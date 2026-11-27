@@ -11,7 +11,7 @@
 //
 // **How a crossed cell is cut.** The boundary is walked once, edge by edge: each polygon point,
 // then each crossing of a lattice line in order along the edge (a crossing of a node, both lines at
-// once, is that node). Every point is made once, so the two cells a crossing divides share it. The
+// once or one line with its other coordinate rounding onto the other, is that node). Every point is made once, so the two cells a crossing divides share it. The
 // boundary between two consecutive points lies in one cell, and a run of it in one cell is a chain,
 // entering and leaving through the cell's sides. A cell's pieces are its chains joined round its
 // sides counter-clockwise — from where one chain leaves to where the next enters, the corners in
@@ -32,6 +32,9 @@ constexpr u32 k_none = 0xffffffffu;
 // The lattice's nodes at most (16 MB of vertex slots): a polygon whose box would pass it at the
 // asked spacing grows the spacing first, as a fill's lattice does.
 constexpr u64 k_max_nodes = 2048ull * 2048ull;
+
+// An f32 widened to f64, said where it happens (GCC and Clang warn on the implicit promotion).
+constexpr f64 wide(f32 v) noexcept { return static_cast<f64>(v); }
 
 f64 orient(f64 ax, f64 az, f64 bx, f64 bz, f64 cx, f64 cz) noexcept {
   return (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
@@ -86,8 +89,8 @@ void ear_clip(const Vector<Vec2>& pts, const Vector<u32>& keys, Vector<u32>& rin
          pts[ring.front()].y == pts[ring.back()].y)
     ring.pop_back();
   const auto at = [&](u32 k, f64& x, f64& z) {
-    x = pts[ring[k]].x;
-    z = pts[ring[k]].y;
+    x = wide(pts[ring[k]].x);
+    z = wide(pts[ring[k]].y);
   };
   while (ring.size() > 3) {
     const u32 m = ring.size();
@@ -128,8 +131,11 @@ void ear_clip(const Vector<Vec2>& pts, const Vector<u32>& keys, Vector<u32>& rin
   }
 }
 
-// One build at `spacing`; false when the lattice or the mesh would pass its budget.
-bool build_at(const Body& body, const scene_gen::Ground& ground, f32 spacing, Mesh& out) {
+enum class Built : u8 { ok, too_large, no_lattice };
+
+// One build at `spacing`: `too_large` when the lattice or the mesh would pass its budget,
+// `no_lattice` when 64 placements of the lattice all met a point of the polygon.
+Built build_at(const Body& body, const scene_gen::Ground& ground, f32 spacing, Mesh& out) {
   out = Mesh{};
   const Vector<Vec2>& poly = body.outline;
   const u32 n = poly.size();
@@ -166,23 +172,23 @@ bool build_at(const Body& body, const scene_gen::Ground& ground, f32 spacing, Me
     lay(lo_x, hi_x, frac, lx);
     lay(lo_z, hi_z, frac, lz);
     if (clear_of(lx, true) && clear_of(lz, false)) break;
-    if (attempt == 63) return false;
+    if (attempt == 63) return Built::no_lattice;
     frac += 0.618033988749895;
     frac -= std::floor(frac);
     if (frac < 0.05) frac += 0.05;
   }
   const u32 cx = lx.size() - 1, cz = lz.size() - 1;  // cells along each axis
   const u32 lnx = lx.size();
-  if (u64{lx.size()} * lz.size() > k_max_nodes) return false;
+  if (u64{lx.size()} * lz.size() > k_max_nodes) return Built::too_large;
   // The mesh's size before it is made: the inside's nodes and twice the boundary's crossings.
   f64 area2 = 0.0, perimeter = 0.0;
   for (u32 i = 0; i < n; ++i) {
     const Vec2 a = poly[i], b = poly[(i + 1) % n];
-    area2 += static_cast<f64>(a.x) * b.y - static_cast<f64>(b.x) * a.y;
-    perimeter += std::sqrt(static_cast<f64>(b.x - a.x) * (b.x - a.x) +
-                           static_cast<f64>(b.y - a.y) * (b.y - a.y));
+    area2 += wide(a.x) * wide(b.y) - wide(b.x) * wide(a.y);
+    perimeter += std::sqrt(wide(b.x - a.x) * wide(b.x - a.x) + wide(b.y - a.y) * wide(b.y - a.y));
   }
-  if (0.5 * std::fabs(area2) / (s * s) + 2.0 * perimeter / s + n > k_max_vertices) return false;
+  if (0.5 * std::fabs(area2) / (s * s) + 2.0 * perimeter / s + n > k_max_vertices)
+    return Built::too_large;
 
   // The boundary walked: each point, then its edge's crossings of the lines in order.
   Vector<BoundaryPoint> walk;
@@ -191,11 +197,11 @@ bool build_at(const Body& body, const scene_gen::Ground& ground, f32 spacing, Me
     const Vec2 a = poly[k], b = poly[(k + 1) % n];
     walk.push_back(BoundaryPoint{a, 0, k, 0});
     crossings.clear();
-    const f64 ax = a.x, az = a.y, bx = b.x, bz = b.y;
+    const f64 ax = wide(a.x), az = wide(a.y), bx = wide(b.x), bz = wide(b.y);
     if (ax != bx) {
       const u32 c0 = cell_along(lx, std::min(ax, bx)), c1 = cell_along(lx, std::max(ax, bx));
       for (u32 i = c0 + 1; i <= c1; ++i) {
-        const f64 line = lx[i];
+        const f64 line = wide(lx[i]);
         if ((ax < line) == (bx < line)) continue;
         const f64 t = (line - ax) / (bx - ax);
         crossings.push_back(Crossing{t, 1, i, az + (bz - az) * t});
@@ -204,7 +210,7 @@ bool build_at(const Body& body, const scene_gen::Ground& ground, f32 spacing, Me
     if (az != bz) {
       const u32 c0 = cell_along(lz, std::min(az, bz)), c1 = cell_along(lz, std::max(az, bz));
       for (u32 j = c0 + 1; j <= c1; ++j) {
-        const f64 line = lz[j];
+        const f64 line = wide(lz[j]);
         if ((az < line) == (bz < line)) continue;
         const f64 t = (line - az) / (bz - az);
         crossings.push_back(Crossing{t, 2, j, ax + (bx - ax) * t});
@@ -214,6 +220,24 @@ bool build_at(const Body& body, const scene_gen::Ground& ground, f32 spacing, Me
       if (p.t != q.t) return p.t < q.t;
       return p.kind < q.kind;
     });
+    // **A crossing whose f32 point is a node is that node, once** (W188, 2026-11-27): an edge
+    // passing within half an f32 unit of a node crosses its two lines at two t's, and both
+    // crossings round onto the node. Kept as two points they made a segment of no length at the
+    // node, which its middle gave to the cell up and to the right of it, on the edge's path or not;
+    // entering that cell on its left side at its low corner and leaving on its bottom, the walk
+    // went the whole way round it and made the cell water (a cell outside the outline, when the
+    // edge ran up and to the left below the node), and either way the node stood in the mesh three
+    // times, a crack of a cell's sides by the indices. One node, once, is what the f32 mesh can
+    // hold of such an edge: the cell it grazes is decided whole or absent by its middle.
+    const auto node = [&](u32 i, u32 j) {
+      const BoundaryPoint& last = walk.back();
+      if (last.kind == 3 && last.line == i && last.line2 == j) return;
+      walk.push_back(BoundaryPoint{Vec2{lx[i], lz[j]}, 3, i, j});
+    };
+    const auto line_at = [](const Vector<f32>& lines, f32 v) {
+      const u32 c = cell_along(lines, static_cast<f64>(v));
+      return lines[c] == v ? c : (lines[c + 1] == v ? c + 1 : k_none);
+    };
     for (u32 c = 0; c < crossings.size(); ++c) {
       const Crossing& x = crossings[c];
       if (c + 1 < crossings.size() && crossings[c + 1].t == x.t &&
@@ -221,14 +245,18 @@ bool build_at(const Body& body, const scene_gen::Ground& ground, f32 spacing, Me
         // Both lines at once: the node.
         const u32 i = x.kind == 1 ? x.line : crossings[c + 1].line;
         const u32 j = x.kind == 2 ? x.line : crossings[c + 1].line;
-        walk.push_back(BoundaryPoint{Vec2{lx[i], lz[j]}, 3, i, j});
+        node(i, j);
         ++c;
         continue;
       }
-      if (x.kind == 1)
-        walk.push_back(BoundaryPoint{Vec2{lx[x.line], static_cast<f32>(x.other)}, 1, x.line, 0});
+      const f32 other = static_cast<f32>(x.other);
+      const u32 on = line_at(x.kind == 1 ? lz : lx, other);
+      if (on != k_none)
+        node(x.kind == 1 ? x.line : on, x.kind == 1 ? on : x.line);
+      else if (x.kind == 1)
+        walk.push_back(BoundaryPoint{Vec2{lx[x.line], other}, 1, x.line, 0});
       else
-        walk.push_back(BoundaryPoint{Vec2{static_cast<f32>(x.other), lz[x.line]}, 2, x.line, 0});
+        walk.push_back(BoundaryPoint{Vec2{other, lz[x.line]}, 2, x.line, 0});
     }
   }
   const u32 m = walk.size();
@@ -325,7 +353,10 @@ bool build_at(const Body& body, const scene_gen::Ground& ground, f32 spacing, Me
                      [](const Chain& a, const Chain& b) { return a.cell < b.cell; });
   }
 
-  // A point's place round its cell's sides, counter-clockwise from the low corner.
+  // A point's place round its cell's sides, counter-clockwise from the low corner, in [0, the way
+  // round): a point on the left side at the low corner is that corner, 0 and not the whole way
+  // round (since crossings rounded onto a node are the node, none is, but the walk must not depend
+  // on it).
   struct Side {
     f64 x0, x1, z0, z1, w, h;
   };
@@ -339,7 +370,9 @@ bool build_at(const Body& body, const scene_gen::Ground& ground, f32 spacing, Me
       if (right && top) return sd.w + sd.h;
       return 2.0 * sd.w + sd.h;
     }
-    if (b.kind == 1) return b.line == ci ? 2.0 * sd.w + sd.h + (sd.z1 - z) : sd.w + (z - sd.z0);
+    if (b.kind == 1)
+      return b.line == ci ? (z > sd.z0 ? 2.0 * sd.w + sd.h + (sd.z1 - z) : 0.0)
+                          : sd.w + (z - sd.z0);
     if (b.kind == 2) return b.line == cj ? x - sd.x0 : sd.w + sd.h + (sd.x1 - x);
     return 0.0;  // a polygon point is never on a side
   };
@@ -353,9 +386,9 @@ bool build_at(const Body& body, const scene_gen::Ground& ground, f32 spacing, Me
     const f64 zc = 0.5 * (static_cast<f64>(lz[cj]) + static_cast<f64>(lz[cj + 1]));
     row_cross.clear();
     for (u32 i = 0, j = n - 1; i < n; j = i++) {
-      const f64 zi = poly[i].y, zj = poly[j].y;
+      const f64 zi = wide(poly[i].y), zj = wide(poly[j].y);
       if ((zi > zc) != (zj > zc)) {
-        const f64 xi = poly[i].x, xj = poly[j].x;
+        const f64 xi = wide(poly[i].x), xj = wide(poly[j].x);
         row_cross.push_back(xj + (zc - zj) * (xi - xj) / (zi - zj));
       }
     }
@@ -371,12 +404,12 @@ bool build_at(const Body& body, const scene_gen::Ground& ground, f32 spacing, Me
         u32 last = next_chain;
         while (last < chains.size() && chains[last].cell == cell)
           ++last;
-        const Side sd{lx[ci],
-                      lx[ci + 1],
-                      lz[cj],
-                      lz[cj + 1],
-                      static_cast<f64>(lx[ci + 1]) - static_cast<f64>(lx[ci]),
-                      static_cast<f64>(lz[cj + 1]) - static_cast<f64>(lz[cj])};
+        const Side sd{wide(lx[ci]),
+                      wide(lx[ci + 1]),
+                      wide(lz[cj]),
+                      wide(lz[cj + 1]),
+                      wide(lx[ci + 1]) - wide(lx[ci]),
+                      wide(lz[cj + 1]) - wide(lz[cj])};
         const f64 round = 2.0 * (sd.w + sd.h);
         const f64 corner_at[4] = {0.0, sd.w, sd.w + sd.h, 2.0 * sd.w + sd.h};
         const u32 corner_node[4] = {n00, n10, n11, n01};
@@ -386,14 +419,14 @@ bool build_at(const Body& body, const scene_gen::Ground& ground, f32 spacing, Me
           for (u32 p = 0; p + 1 < c.count; ++p) {
             const Vec2 a = walk[chain_points[c.first + p]].p;
             const Vec2 b = walk[chain_points[c.first + p + 1]].p;
-            const f64 dx = static_cast<f64>(b.x) - a.x, dz = static_cast<f64>(b.y) - a.y;
+            const f64 dx = wide(b.x) - wide(a.x), dz = wide(b.y) - wide(a.y);
             const f64 len2 = dx * dx + dz * dz;
             for (u32 k4 = 0; k4 < 4; ++k4) {
               const u32 node = corner_node[k4];
-              const f64 px = lx[node % lnx], pz = lz[node / lnx];
-              f64 t = len2 > 0.0 ? ((px - a.x) * dx + (pz - a.y) * dz) / len2 : 0.0;
+              const f64 px = wide(lx[node % lnx]), pz = wide(lz[node / lnx]);
+              f64 t = len2 > 0.0 ? ((px - wide(a.x)) * dx + (pz - wide(a.y)) * dz) / len2 : 0.0;
               t = std::clamp(t, 0.0, 1.0);
-              const f64 ex = px - (a.x + dx * t), ez = pz - (a.y + dz * t);
+              const f64 ex = px - (wide(a.x) + dx * t), ez = pz - (wide(a.y) + dz * t);
               dist[node] = std::min(dist[node], static_cast<f32>(std::sqrt(ex * ex + ez * ez)));
             }
           }
@@ -458,7 +491,7 @@ bool build_at(const Body& body, const scene_gen::Ground& ground, f32 spacing, Me
       tri(n00, n11, n01);
     }
   }
-  if (out.positions.size() > k_max_vertices) return false;
+  if (out.positions.size() > k_max_vertices) return Built::too_large;
 
   // The distance from the edge: the seeds carried over the used nodes by a chamfer (a cell
   // straight, a diagonal by sqrt 2) forwards and backwards; a boundary point is 0.
@@ -492,20 +525,36 @@ bool build_at(const Body& body, const scene_gen::Ground& ground, f32 spacing, Me
     out.uvs[v] = Vec2{from_edge, static_cast<f32>(depth)};
   }
   out.spacing = spacing;
-  return true;
+  return Built::ok;
 }
 
 }  // namespace
 
-void build_polygon_mesh(const Body& body, const scene_gen::Ground& ground, Mesh& out) {
+bool build_polygon_mesh(const Body& body, const scene_gen::Ground& ground, Mesh& out,
+                        std::string* error) {
   out = Mesh{};
-  if (body.outline.size() < 3) return;
-  f32 spacing = spacing_for(body);
+  const auto fail = [&](std::string sentence) {
+    out = Mesh{};
+    if (error != nullptr) *error = "water body \"" + body.name + "\": " + std::move(sentence);
+    return false;
+  };
+  if (body.outline.size() < 3) return fail("its polygon has fewer than three points");
+  const f32 first = spacing_for(body);
+  f32 spacing = first;
+  Built last = Built::ok;
   for (u32 tries = 0; tries < 64; ++tries) {
-    if (build_at(body, ground, spacing, out)) return;
+    last = build_at(body, ground, spacing, out);
+    if (last == Built::ok) return true;
     spacing *= 1.25f;
   }
-  out = Mesh{};
+  // 64 growths by a quarter is 1.6 million times the spacing asked for: only a polygon of more
+  // points than the mesh's budget, or one no lattice can be laid clear of, comes here.
+  if (last == Built::no_lattice)
+    return fail("its polygon's mesh found no lattice clear of its " +
+                std::to_string(body.outline.size()) + " points at any spacing");
+  return fail("its polygon's mesh keeps under " + std::to_string(k_max_vertices) +
+              " vertices at no spacing from " + std::to_string(first) + " m (it has " +
+              std::to_string(body.outline.size()) + " points)");
 }
 
 }  // namespace engine::water

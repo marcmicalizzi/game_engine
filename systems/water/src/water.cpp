@@ -191,6 +191,19 @@ bool read_body(const scene::WaterBody& block, Body& out, std::string* error) {
       out.outline.push_back(
           Vec2{static_cast<f32>(p.x - out.center.x), static_cast<f32>(p.z - out.center.z)});
     }
+    // **The polygon that is meshed is checked too** (W188, 2026-11-27): the mesh is made of the
+    // f32 points about the centroid, and two points distinct in f64 can be one in f32, or two edges
+    // micrometres apart touch or cross after the rounding. The same check on those points, in the
+    // block's order, so the sentence names the block's own point and edge numbers.
+    {
+      Vector<WorldPos> rounded;
+      rounded.reserve(n);
+      for (const Vec2& p : out.outline)
+        rounded.push_back(WorldPos{static_cast<f64>(p.x), 0.0, static_cast<f64>(p.y)});
+      if (!scene_gen::water_polygon_check(rounded, "polygon, in the f32 its mesh is made of,",
+                                          &why))
+        return fail(why);
+    }
     // One turning order: positive area in (x, z).
     if (area2 < 0.0) std::reverse(out.outline.begin(), out.outline.end());
     out.polygon.reserve(n);
@@ -419,15 +432,13 @@ u32 rim_rings(const Body& body, const scene_gen::Ground& ground, const Vector<Ve
 
 }  // namespace
 
-void build_mesh(const Body& body, const scene_gen::Ground& ground, Mesh& out) {
+bool build_mesh(const Body& body, const scene_gen::Ground& ground, Mesh& out,
+                std::string* error) {
   if (body.fill) {
     build_fill_mesh(body, ground, out);
-    return;
+    return true;
   }
-  if (!body.circle() && !body.star) {
-    build_polygon_mesh(body, ground, out);
-    return;
-  }
+  if (!body.circle() && !body.star) return build_polygon_mesh(body, ground, out, error);
   out = Mesh{};
   f32 spacing = spacing_for(body);
   Vector<Vec2> edge;
@@ -531,6 +542,7 @@ void build_mesh(const Body& body, const scene_gen::Ground& ground, Mesh& out) {
   }
   for (u32 j = 0; j < m; ++j)
     tri((rings - 1) * m + j, (rings - 1) * m + (j + 1) % m, centre);
+  return true;
 }
 
 Vector<u8> mesh_glb(const Mesh& mesh, Vec3 shallow, f32 roughness) {

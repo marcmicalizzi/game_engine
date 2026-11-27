@@ -6,6 +6,7 @@
 // fill bounded by a rectangle whose south side runs across the gap — and each is held to the
 // polygon's own area, to its edge, to the point queries, and to what its cut edge carries.
 #include <core/hash/hash.h>
+#include <core/math/deterministic.h>
 #include <core/math/math.h>
 #include <core/math/world.h>
 #include <domain/scene_gen/scene_gen.h>
@@ -24,6 +25,9 @@
 using namespace engine;
 
 namespace {
+
+// An f32 widened to f64, said where it happens (GCC and Clang warn on the implicit promotion).
+constexpr f64 wide(f32 v) noexcept { return static_cast<f64>(v); }
 
 constexpr f64 k_x0 = 2000.0;
 constexpr f64 k_z0 = -1500.0;
@@ -135,8 +139,7 @@ Boundary boundary_of(const water::Mesh& mesh) {
     if (count == 1) {
       const Vec3 a = mesh.positions[static_cast<u32>(edges[i].first >> 32)];
       const Vec3 b = mesh.positions[static_cast<u32>(edges[i].first & 0xffffffffu)];
-      out.length += std::sqrt(static_cast<f64>(b.x - a.x) * (b.x - a.x) +
-                              static_cast<f64>(b.z - a.z) * (b.z - a.z));
+      out.length += std::sqrt(wide(b.x - a.x) * wide(b.x - a.x) + wide(b.z - a.z) * wide(b.z - a.z));
       ++out.open_edges;
     }
     if (count > 2) ++out.overused;
@@ -159,6 +162,168 @@ Vector<u8> glb_of(const water::Body& body, const scene_gen::Ground& g) {
   water::Mesh mesh;
   water::build_mesh(body, g, mesh);
   return water::mesh_glb(mesh, Vec3{0.3f, 0.55f, 0.5f}, 0.08f);
+}
+
+// **The clip's general paths** (W188, 2026-11-27): a polygon mesh held to the outline it was made
+// from — the f32 `outline`, in f64 — on every measure that an overlap, a gap or a crack would move:
+// the area against the shoelace (an overlap adds, a gap takes away), the open edges' length against
+// the perimeter (an overlap and a gap can cancel in area; a crack, or two vertices at one place,
+// adds open edge), no edge had by three triangles, no triangle's middle outside the outline by more
+// than f32's rounding of it, every triangle facing up, and the same bytes twice.
+struct Clipped {
+  f64 area = 0.0, shoelace = 0.0, open = 0.0, perimeter = 0.0;
+  u32 triangles = 0, outside = 0, down = 0, overused = 0;
+  bool same = false;
+};
+Clipped clip_of(const water::Body& body) {
+  water::Mesh mesh, again;
+  water::build_polygon_mesh(body, scene_gen::Ground{}, mesh);
+  water::build_polygon_mesh(body, scene_gen::Ground{}, again);
+  Clipped out;
+  const u32 n = body.outline.size();
+  Vector<WorldPos> poly;
+  for (u32 i = 0; i < n; ++i) {
+    const Vec2 a = body.outline[i], b = body.outline[(i + 1) % n];
+    out.shoelace += 0.5 * (wide(a.x) * wide(b.y) - wide(b.x) * wide(a.y));
+    out.perimeter +=
+        std::sqrt(wide(b.x - a.x) * wide(b.x - a.x) + wide(b.y - a.y) * wide(b.y - a.y));
+    poly.push_back(WorldPos{wide(a.x), 0.0, wide(a.y)});
+  }
+  out.area = mesh_area(mesh);
+  const Boundary edge = boundary_of(mesh);
+  out.open = edge.length;
+  out.overused = edge.overused;
+  out.triangles = mesh.indices.size() / 3;
+  for (u32 t = 0; t + 2 < mesh.indices.size(); t += 3) {
+    const Vec3 a = mesh.positions[mesh.indices[t]], b = mesh.positions[mesh.indices[t + 1]],
+               c = mesh.positions[mesh.indices[t + 2]];
+    const f64 mx = (wide(a.x) + wide(b.x) + wide(c.x)) / 3.0;
+    const f64 mz = (wide(a.z) + wide(b.z) + wide(c.z)) / 3.0;
+    if (scene_gen::water_polygon_signed_distance(poly, mx, mz) < -1e-5) ++out.outside;
+    if ((c.x - a.x) * (b.z - a.z) - (b.x - a.x) * (c.z - a.z) < 0.0f) ++out.down;
+  }
+  const Vector<u8> one = water::mesh_glb(mesh, Vec3{0.3f, 0.55f, 0.5f}, 0.08f);
+  const Vector<u8> two = water::mesh_glb(again, Vec3{0.3f, 0.55f, 0.5f}, 0.08f);
+  out.same = one.size() == two.size() && std::equal(one.begin(), one.end(), two.begin());
+  return out;
+}
+// Held: the area to `area_m2` (f32's rounding of each boundary point moves the edge by half a unit
+// in the last place, a few micrometres on these sizes, times the perimeter), the open edge to a
+// millionth of the perimeter, and the rest exactly.
+void check_clipped(const char* what, const water::Body& body, f64 area_m2) {
+  const Clipped c = clip_of(body);
+  MESSAGE(std::string(what) << ": " << c.triangles << " triangles, area " << c.area << " m2 against "
+               << c.shoelace << " (" << c.area - c.shoelace << "), open edge " << c.open
+               << " m against " << c.perimeter << " (" << c.open - c.perimeter << "), "
+               << c.outside << " middles outside, " << c.down << " facing down, " << c.overused
+               << " edges overused");
+  CHECK(c.triangles > 0u);
+  CHECK(std::fabs(c.area - c.shoelace) < area_m2);
+  CHECK(c.open == doctest::Approx(c.perimeter).epsilon(1e-6));
+  CHECK(c.overused == 0u);
+  CHECK(c.outside == 0u);
+  CHECK(c.down == 0u);
+  CHECK(c.same);
+}
+
+// A body read from local points (x, z) turned by `angle` radians about the origin (the engine's
+// own sine and cosine, never the C library's) and moved 2 km out, as the harbour is.
+water::Body turned_body(const std::vector<std::pair<f64, f64>>& pts, f64 angle) {
+  const f64 c = det::cos(angle), s = det::sin(angle);
+  scene::WaterBody b;
+  b.name = "turned";
+  for (const auto& [x, z] : pts)
+    b.shape.polygon.push_back(WorldPos{k_x0 + c * x - s * z, 0.0, k_z0 + s * x + c * z});
+  water::Body body;
+  std::string error;
+  REQUIRE_MESSAGE(water::read_body(b, body, &error), error);
+  return body;
+}
+
+std::vector<std::pair<f64, f64>> basin_points() {
+  std::vector<std::pair<f64, f64>> out;
+  for (const auto& p : k_basin)
+    out.emplace_back(p[0], p[1]);
+  return out;
+}
+
+// A comb, counter-clockwise: a strip of water 12 m by 2 m with fingers of water 4 m long standing
+// on it, and the fingers and the dry gaps between them narrower than a 0.667 m cell or about one.
+std::vector<std::pair<f64, f64>> comb_points() {
+  const f64 widths[] = {0.3, 0.12, 0.5, 0.21, 0.8, 0.05};
+  const f64 gaps[] = {0.25, 0.07, 0.6, 0.33, 0.9, 0.4};
+  std::vector<std::pair<f64, f64>> out = {{0.0, 0.0}, {12.0, 0.0}, {12.0, 2.0}};
+  f64 x = 11.6;
+  for (u32 k = 0; k < 6; ++k) {
+    out.emplace_back(x, 2.0);
+    out.emplace_back(x, 6.0);
+    out.emplace_back(x - widths[k], 6.0);
+    out.emplace_back(x - widths[k], 2.0);
+    x -= widths[k] + gaps[k];
+  }
+  out.emplace_back(0.0, 2.0);
+  return out;
+}
+
+// A body made from its f32 outline directly, at the origin — so the lattice's lines are known to
+// the case — for the edges built through and beside a node.
+water::Body local_body(const Vector<Vec2>& outline) {
+  water::Body body;
+  body.name = "node";
+  body.outline = outline;
+  for (const Vec2& p : outline)
+    body.polygon.push_back(WorldPos{wide(p.x), 0.0, wide(p.y)});
+  return body;
+}
+
+// The lines `build_polygon_mesh` lays first along one axis (outline_mesh.cpp, `lay`: from a
+// 0.381966 fraction of a cell below the box's low side, each line rounded to f32), which it keeps
+// when no point of the polygon lies on one; a case that relies on them checks that the mesh has a
+// vertex on the node it aimed at.
+Vector<f32> first_lines(f32 lo, f32 spacing, u32 count) {
+  const f64 s = wide(spacing), o = wide(lo) - 0.381966011250105 * s;
+  Vector<f32> lines;
+  for (u32 i = 0; i < count; ++i)
+    lines.push_back(static_cast<f32>(o + static_cast<f64>(i) * s));
+  return lines;
+}
+
+bool on_a_line(const Vector<f32>& lines, f32 v) {
+  return std::find(lines.begin(), lines.end(), v) != lines.end();
+}
+
+f32 ulps(f32 v, i32 k) {
+  while (k > 0) {
+    v = std::nextafter(v, 1e30f);
+    --k;
+  }
+  while (k < 0) {
+    v = std::nextafter(v, -1e30f);
+    ++k;
+  }
+  return v;
+}
+
+// A pentagon whose box's low corner is (x0, z0), so the lattice is `first_lines` of it, with its
+// edge from A up and to the left to B: (x0, z0), (A.x, z0), A, B, (x0, B.z).
+Vector<Vec2> pentagon(f32 x0, f32 z0, Vec2 a, Vec2 b) {
+  return {Vec2{x0, z0}, Vec2{a.x, z0}, a, b, Vec2{x0, b.y}};
+}
+
+// Where an edge from a to b crosses the x line `line` and the z line `zline`, as the mesher finds
+// them (f64 + - * / on the f32 points): the crossings' other coordinates.
+void crossings_of(Vec2 a, Vec2 b, f32 line, f32 zline, f64& z_at_line, f64& x_at_zline) {
+  const f64 ax = wide(a.x), az = wide(a.y), bx = wide(b.x), bz = wide(b.y);
+  z_at_line = az + (bz - az) * ((wide(line) - ax) / (bx - ax));
+  x_at_zline = ax + (bx - ax) * ((wide(zline) - az) / (bz - az));
+}
+
+bool has_vertex(const water::Body& body, f32 x, f32 z) {
+  water::Mesh mesh;
+  water::build_polygon_mesh(body, scene_gen::Ground{}, mesh);
+  for (const Vec3& p : mesh.positions)
+    if (p.x == x && p.z == z) return true;
+  return false;
 }
 
 }  // namespace
@@ -192,19 +357,19 @@ TEST_CASE("water outline: a harbour as a polygon, meshed to its own edge") {
   for (const WorldPos& corner : basin()) {
     bool found = false;
     for (const Vec3& p : mesh.positions)
-      found = found || (std::fabs(body.center.x + p.x - corner.x) < 1e-3 &&
-                        std::fabs(body.center.z + p.z - corner.z) < 1e-3);
+      found = found || (std::fabs(body.center.x + wide(p.x) - corner.x) < 1e-3 &&
+                        std::fabs(body.center.z + wide(p.z) - corner.z) < 1e-3);
     CHECK(found);
   }
   for (const Vec3& p : mesh.positions)
-    CHECK(scene_gen::water_polygon_signed_distance(basin(), body.center.x + p.x,
-                                                   body.center.z + p.z) > -1e-3);
+    CHECK(scene_gen::water_polygon_signed_distance(basin(), body.center.x + wide(p.x),
+                                                   body.center.z + wide(p.z)) > -1e-3);
   u32 outside = 0;
   for (u32 t = 0; t + 2 < mesh.indices.size(); t += 3) {
     const Vec3 a = mesh.positions[mesh.indices[t]], b = mesh.positions[mesh.indices[t + 1]],
                c = mesh.positions[mesh.indices[t + 2]];
-    const f64 mx = body.center.x + (static_cast<f64>(a.x) + b.x + c.x) / 3.0;
-    const f64 mz = body.center.z + (static_cast<f64>(a.z) + b.z + c.z) / 3.0;
+    const f64 mx = body.center.x + (wide(a.x) + wide(b.x) + wide(c.x)) / 3.0;
+    const f64 mz = body.center.z + (wide(a.z) + wide(b.z) + wide(c.z)) / 3.0;
     if (!scene_gen::water_polygon_contains(basin(), mx, mz)) ++outside;
     const f32 ny = (c.x - a.x) * (b.z - a.z) - (b.x - a.x) * (c.z - a.z);
     CHECK(ny >= 0.0f);
@@ -236,11 +401,11 @@ TEST_CASE("water outline: a harbour as a polygon, meshed to its own edge") {
   // at the line. The quays' edges stand on the ground at the level: depth 0, a shore.
   u32 cut = 0, quay = 0;
   for (u32 v = 0; v < mesh.positions.size(); ++v) {
-    const f64 x = body.center.x + mesh.positions[v].x - k_x0;
-    const f64 z = body.center.z + mesh.positions[v].z - k_z0;
+    const f64 x = body.center.x + wide(mesh.positions[v].x) - k_x0;
+    const f64 z = body.center.z + wide(mesh.positions[v].z) - k_z0;
     if (std::fabs(z) < 1e-3 && x > -6.0 && x < 16.0) {
       ++cut;
-      CHECK(mesh.uvs[v].y == doctest::Approx(4.0f).epsilon(1e-3));
+      CHECK(mesh.uvs[v].y == doctest::Approx(4.0).epsilon(1e-3));
     }
     if (std::fabs(x - 60.0) < 1e-3 && z > 31.0 && z < 49.0) {
       ++quay;
@@ -254,9 +419,9 @@ TEST_CASE("water outline: a harbour as a polygon, meshed to its own edge") {
   REQUIRE(map.size > 0u);
   u32 texels = 0;
   for (u32 i = 0; i < map.size; ++i) {
-    const f64 x = body.center.x + map.origin.x + i * map.texel_m - k_x0;
+    const f64 x = body.center.x + wide(map.origin.x) + wide(static_cast<f32>(i) * map.texel_m) - k_x0;
     // The row nearest the gap's line, a texel inside it.
-    const f64 row = (k_z0 + 0.1 - body.center.z - map.origin.y) / map.texel_m;
+    const f64 row = (k_z0 + 0.1 - body.center.z - wide(map.origin.y)) / wide(map.texel_m);
     const u32 j = static_cast<u32>(std::ceil(row));
     if (x < -6.0 || x > 16.0) continue;
     ++texels;
@@ -264,13 +429,13 @@ TEST_CASE("water outline: a harbour as a polygon, meshed to its own edge") {
   }
   CHECK(texels > 20u);
   CHECK(water::depth_at(bodies, g, WorldPos{k_x0 + 5.0, 0.0, k_z0 + 0.01}) ==
-        doctest::Approx(4.0f).epsilon(1e-3));
+        doctest::Approx(4.0).epsilon(1e-3));
   // The island: a polygon's water is where its shape says, so the mesh goes over it, at a depth
   // of 0 there (the ground stands above the level and hides it); the fill below meshes round it.
   bool over_island = false;
   for (u32 v = 0; v < mesh.positions.size(); ++v) {
-    const f64 dx = body.center.x + mesh.positions[v].x - (k_x0 + k_island_x);
-    const f64 dz = body.center.z + mesh.positions[v].z - (k_z0 + k_island_z);
+    const f64 dx = body.center.x + wide(mesh.positions[v].x) - (k_x0 + k_island_x);
+    const f64 dz = body.center.z + wide(mesh.positions[v].z) - (k_z0 + k_island_z);
     if (dx * dx + dz * dz < 1.0) {
       over_island = true;
       CHECK(mesh.uvs[v].y == 0.0f);
@@ -309,38 +474,45 @@ TEST_CASE("water outline: the harbour as a fill bounded across its gap, round it
   // here), and none outside the basin by more than a quarter cell (the quays' contour).
   const scene::WaterBody bounded = fill_block(true);
   const Vector<WorldPos>& bound = bounded.shape.fill->bound;
-  const f64 margin = body.region.spacing / 64.0 + 1e-3;
+  const f64 margin = wide(body.region.spacing) / 64.0 + 1e-3;
   for (const Vec3& p : mesh.positions) {
-    const f64 x = body.center.x + p.x, z = body.center.z + p.z;
+    const f64 x = body.center.x + wide(p.x), z = body.center.z + wide(p.z);
     CHECK(scene_gen::water_polygon_signed_distance(bound, x, z) > -margin);
-    CHECK(scene_gen::water_polygon_signed_distance(basin(), x, z) > -0.25 * body.region.spacing);
+    CHECK(scene_gen::water_polygon_signed_distance(basin(), x, z) > -0.25 * wide(body.region.spacing));
   }
   // Round the island: no triangle's middle on the island a quarter cell in from where its flank
-  // meets the level. (Elsewhere the quays' walls rise 2 m a metre, so a triangle at a corner the
-  // contour cuts stands its middle a few centimetres up the wall: printed, not held.)
+  // meets the level. **And under every middle the ground stands at most the wall's 2 m a metre
+  // times a third of a cell over the level** (W188, 2026-11-27): the contour is exact on a quay's
+  // straight face (the ground is linear along a lattice edge there) and inside the water near a
+  // corner (the ground rises as the distance to the corner, faster than the face's line), so only a
+  // triangle in the one cell holding a convex corner of a quay stands its middle on the quay — two
+  // vertices on the corner's two faces, each within a cell of it, and the third a wet node — and
+  // the middle, a third of the way from each, is at most a third of a cell in from either face.
+  // A quarter cell would be 0.333 m at 0.667 m cells, and a quay's corner reaches 0.408 m.
   u32 on_island = 0;
   f64 highest = 0.0;
   for (u32 t = 0; t + 2 < mesh.indices.size(); t += 3) {
     const Vec3 a = mesh.positions[mesh.indices[t]], b = mesh.positions[mesh.indices[t + 1]],
                c = mesh.positions[mesh.indices[t + 2]];
-    const WorldPos mid{body.center.x + (static_cast<f64>(a.x) + b.x + c.x) / 3.0, 0.0,
-                       body.center.z + (static_cast<f64>(a.z) + b.z + c.z) / 3.0};
+    const WorldPos mid{body.center.x + (wide(a.x) + wide(b.x) + wide(c.x)) / 3.0, 0.0,
+                       body.center.z + (wide(a.z) + wide(b.z) + wide(c.z)) / 3.0};
     highest = std::max(highest, g.surface(mid));
     const f64 dx = mid.x - (k_x0 + k_island_x), dz = mid.z - (k_z0 + k_island_z);
-    if (std::sqrt(dx * dx + dz * dz) < k_island_r - 0.25 * body.region.spacing) ++on_island;
+    if (std::sqrt(dx * dx + dz * dz) < k_island_r - 0.25 * wide(body.region.spacing)) ++on_island;
   }
   MESSAGE("the highest ground under a triangle's middle: " << highest << " m over the level");
   CHECK(on_island == 0u);
+  CHECK(highest <= 2.0 * wide(body.region.spacing) / 3.0);
   // **The cut**: the vertices on the gap's line lie on the bound's line (to the 64th of a cell)
   // and carry the floor's depth, not a shore's zero.
   u32 cut = 0;
   for (u32 v = 0; v < mesh.positions.size(); ++v) {
-    const f64 x = body.center.x + mesh.positions[v].x - k_x0;
-    const f64 z = body.center.z + mesh.positions[v].z - k_z0;
+    const f64 x = body.center.x + wide(mesh.positions[v].x) - k_x0;
+    const f64 z = body.center.z + wide(mesh.positions[v].z) - k_z0;
     if (z < margin && x > -6.0 && x < 16.0) {
       ++cut;
       CHECK(z > -1e-3);
-      CHECK(mesh.uvs[v].y == doctest::Approx(4.0f).epsilon(1e-2));
+      CHECK(mesh.uvs[v].y == doctest::Approx(4.0).epsilon(1e-2));
     }
   }
   CHECK(cut > 20u);
@@ -354,8 +526,8 @@ TEST_CASE("water outline: the harbour as a fill bounded across its gap, round it
       const f64 to_quay = scene_gen::water_polygon_signed_distance(basin(), at.x, at.z);
       const f64 di =
           std::sqrt((x - k_island_x) * (x - k_island_x) + (z - k_island_z) * (z - k_island_z));
-      if (std::fabs(to_quay) < body.region.spacing ||
-          std::fabs(di - k_island_r) < 2.0 * body.region.spacing)
+      if (std::fabs(to_quay) < wide(body.region.spacing) ||
+          std::fabs(di - k_island_r) < 2.0 * wide(body.region.spacing))
         continue;
       const bool in = to_quay > 0.0 && di > k_island_r;
       const f32 lx = static_cast<f32>(at.x - body.center.x),
@@ -396,6 +568,20 @@ TEST_CASE("water outline: refused with a sentence that names the edge") {
   refused({{0, 0}, {10, 0}, {10, 10}, {0, 10}, {10, 5}},
           "crosses itself");  // a point on another edge
   refused({{0, 0}, {10, 0}}, "its polygon has fewer than three points");
+  // Two points distinct in f64 and one in the f32 the mesh is made of, 2 km out (W188, 2026-11-27).
+  {
+    scene::WaterBody b;
+    b.name = "pond";
+    for (const auto& [x, z] : std::vector<std::pair<f64, f64>>{
+             {0, 0}, {10, 0}, {10, 10}, {10 - 1e-9, 10 + 1e-9}, {0, 10}})
+      b.shape.polygon.push_back(WorldPos{k_x0 + x, 0.0, k_z0 + z});
+    error.clear();
+    CHECK_FALSE(water::read_body(b, out, &error));
+    MESSAGE(error);
+    CHECK(error ==
+          "water body \"pond\": its polygon, in the f32 its mesh is made of, repeats a point: "
+          "point 3 is point 2");
+  }
   // A bound is refused as a polygon is, and must hold its seed.
   scene::WaterBody fill = fill_block(true);
   fill.shape.fill->bound = {WorldPos{0, 0, 0}, WorldPos{10, 0, 10}, WorldPos{10, 0, 0},
@@ -415,6 +601,126 @@ TEST_CASE("water outline: refused with a sentence that names the edge") {
   REQUIRE(water::read_body(cw, b, nullptr));
   CHECK(std::fabs(a.center.x - b.center.x) < 1e-9);
   CHECK(std::fabs(a.center.z - b.center.z) < 1e-9);
+}
+
+TEST_CASE("water outline: the clip's general paths, on a turned basin, a comb and a slit") {
+  // The basin turned by a radian, no rational multiple of a right angle: every edge oblique, each
+  // crossing both lattice lines inside one cell somewhere, and the slips' and the pier's reflex
+  // corners between oblique edges.
+  const water::Body basin = turned_body(basin_points(), 1.0);
+  CHECK_FALSE(basin.star);
+  check_clipped("the basin turned by a radian", basin, 1e-3);
+  // The comb: fingers of water 0.05 m to 0.8 m wide and dry gaps 0.07 m to 0.9 m, against 0.667 m
+  // cells, so a cell holds two chains of one finger or of two, as laid and turned by 0.3 radians.
+  check_clipped("the comb", turned_body(comb_points(), 0.0), 1e-4);
+  check_clipped("the comb turned by 0.3 radians", turned_body(comb_points(), 0.3), 1e-4);
+  // A dry slit 0.06 m wide and 6.5 m deep into a pond, square-ended and as a V, turned by 0.7.
+  check_clipped("a square slit",
+                turned_body({{0, 0}, {10, 0}, {10, 8}, {5.03, 8}, {5.03, 1.5}, {4.97, 1.5},
+                             {4.97, 8}, {0, 8}},
+                            0.7),
+                1e-4);
+  check_clipped("a V slit",
+                turned_body({{0, 0}, {10, 0}, {10, 8}, {5.03, 8}, {5.0, 1.5}, {4.97, 8}, {0, 8}},
+                            0.7),
+                1e-4);
+}
+
+TEST_CASE("water outline: an edge through a node, and one within f32's rounding of a node") {
+  // A pentagon whose box's low corner sets the lattice (`first_lines`), with an edge from A up and
+  // to the left to B built through or beside a chosen node N.
+  const f32 x0 = -6.1f, z0 = -5.3f;
+  const f32 s = water::spacing_for(water::Body{});
+  const Vector<f32> lx = first_lines(x0, s, 24), lz = first_lines(z0, s, 24);
+  const auto clear = [&](Vec2 a, Vec2 b) {
+    return !on_a_line(lx, a.x) && !on_a_line(lx, b.x) && !on_a_line(lz, a.y) &&
+           !on_a_line(lz, b.y);
+  };
+  // Through N exactly: A and B at N plus and less (1.75, -1.25), at a node where both are exact in
+  // f32 (and on no line: 2 m would be three cells to f32's rounding), so the edge's two crossings
+  // there have one t and are the node.
+  bool through = false;
+  for (u32 i = 4; i < 15 && !through; ++i)
+    for (u32 j = 4; j < 15 && !through; ++j) {
+      const f32 nx = lx[i], nz = lz[j];
+      const Vec2 a{nx + 1.75f, nz - 1.25f}, b{nx - 1.75f, nz + 1.25f};
+      if (wide(a.x) - wide(nx) != 1.75 || wide(a.y) - wide(nz) != -1.25 ||
+          wide(b.x) - wide(nx) != -1.75 || wide(b.y) - wide(nz) != 1.25 ||
+          !clear(a, b))
+        continue;
+      MESSAGE("through node (" << i << ", " << j << ") at (" << nx << ", " << nz << ")");
+      through = true;
+      const water::Body body = local_body(pentagon(x0, z0, a, b));
+      CHECK(has_vertex(body, nx, nz));
+      check_clipped("an edge through a node", body, 1e-4);
+    }
+  CHECK(through);
+  // Beside N, within half an f32 unit of it: A and B moved by units in the last place until the
+  // edge's crossings of N's two lines both round to N in f32 while neither is on it — so they have
+  // two t's — the edge passing below and to the left of N (N dry: the cell up and to the right of
+  // N is not the edge's) and above and to the right of it (N wet).
+  for (const i32 side : {-1, 1}) {
+    bool found = false;
+    for (u32 i = 4; i < 9 && !found; ++i)
+      for (u32 j = 4; j < 9 && !found; ++j)
+        for (i32 da = -48; da <= 48 && !found; ++da)
+          for (i32 db = -48; db <= 48 && !found; ++db) {
+            const f32 nx = lx[i], nz = lz[j];
+            const Vec2 a{ulps(nx + 2.0f, da), nz - 1.5f}, b{nx - 2.0f, ulps(nz + 1.5f, db)};
+            f64 z_at, x_at;
+            crossings_of(a, b, nx, nz, z_at, x_at);
+            if (static_cast<f32>(z_at) != nz || static_cast<f32>(x_at) != nx) continue;
+            if (side < 0 ? !(z_at < wide(nz) && x_at < wide(nx)) : !(z_at > wide(nz) && x_at > wide(nx))) continue;
+            if (!clear(a, b)) continue;
+            found = true;
+            const water::Body body = local_body(pentagon(x0, z0, a, b));
+            MESSAGE("node (" << i << ", " << j << ") at (" << nx << ", " << nz << "), the edge "
+                             << (side < 0 ? "below" : "above") << " it by " << (z_at - wide(nz))
+                             << " m in z and " << (x_at - wide(nx)) << " m in x");
+            CHECK(has_vertex(body, nx, nz));
+            check_clipped(side < 0 ? "an edge within f32's rounding below a node"
+                                   : "an edge within f32's rounding above a node",
+                          body, 1e-4);
+          }
+    CHECK(found);
+  }
+}
+
+TEST_CASE("water outline: a fill bounded wider than its extent is still refused at its extent") {
+  // Seeded in the lake, 200 m south of the gap, inside a bound 500 m by 450 m that is 190 m from
+  // the seed at its nearest: the flood reaches its 100 m extent first, and the bound does not
+  // stand in for it.
+  scene::WaterBody b = fill_block(true);
+  b.shape.fill->seed = WorldPos{k_x0, 0.0, k_z0 - 200.0};
+  b.shape.fill->bound = {WorldPos{k_x0 - 250.0, 0.0, k_z0 - 390.0},
+                         WorldPos{k_x0 + 250.0, 0.0, k_z0 - 390.0},
+                         WorldPos{k_x0 + 250.0, 0.0, k_z0 + 60.0},
+                         WorldPos{k_x0 - 250.0, 0.0, k_z0 + 60.0}};
+  water::Body body;
+  std::string error;
+  REQUIRE_MESSAGE(water::read_body(b, body, &error), error);
+  CHECK_FALSE(water::fill_body(body, ground(), &error));
+  MESSAGE(error);
+  CHECK(error.find("max_extent_m (100 m)") != std::string::npos);
+}
+
+TEST_CASE("water outline: a polygon no spacing can mesh is refused with a sentence") {
+  // More points than the mesh's budget of vertices: every one of the 64 spacings is too fine.
+  Vector<Vec2> ring;
+  for (u32 k = 0; k < 70000; ++k) {
+    const f64 a = 6.283185307179586 * static_cast<f64>(k) / 70000.0;
+    ring.push_back(Vec2{static_cast<f32>(10.0 * det::cos(a)), static_cast<f32>(10.0 * det::sin(a))});
+  }
+  water::Body body = local_body(ring);
+  body.name = "fine";
+  water::Mesh mesh;
+  std::string error;
+  CHECK_FALSE(water::build_mesh(body, scene_gen::Ground{}, mesh, &error));
+  CHECK(mesh.positions.empty());
+  MESSAGE(error);
+  CHECK(error ==
+        "water body \"fine\": its polygon's mesh keeps under 65536 vertices at no spacing from "
+        "0.666667 m (it has 70000 points)");
 }
 
 TEST_CASE("water outline: the same bytes twice, at one and four threads, and pinned") {

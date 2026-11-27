@@ -184,8 +184,9 @@ inline constexpr u32 k_max_vertices = 65536;
 f32 spacing_for(const Body& body) noexcept;
 // A body that fills is meshed by `build_fill_mesh` (below) from its region; an unflooded one has
 // an empty mesh. The circle and a star-shaped polygon are rings to a fan, the bytes they always
-// were; any other polygon is `build_polygon_mesh`'s.
-void build_mesh(const Body& body, const scene_gen::Ground& ground, Mesh& out);
+// were; any other polygon is `build_polygon_mesh`'s, and false with its sentence when that refuses.
+bool build_mesh(const Body& body, const scene_gen::Ground& ground, Mesh& out,
+                std::string* error = nullptr);
 
 // **A polygon of any shape** (src/outline_mesh.cpp; water.md, "A polygon of any shape"; W188): the
 // lattice at the body's spacing (grown by a quarter until the mesh keeps under `k_max_vertices`),
@@ -196,8 +197,12 @@ void build_mesh(const Body& body, const scene_gen::Ground& ground, Mesh& out);
 // the polygon to f32 rounding, corners and all, and two cells sharing a side share its vertices.
 // The lattice is placed so that no point of the polygon lies on one of its lines. The UV is (the
 // distance from the edge, by a chamfer over the nodes seeded from the boundary's segments in each
-// crossed cell; the depth under the vertex). No rim and no graded rings, as a fill has none.
-void build_polygon_mesh(const Body& body, const scene_gen::Ground& ground, Mesh& out);
+// crossed cell; the depth under the vertex). No rim and no graded rings, as a fill has none. False
+// with a sentence naming the body, and an empty mesh, when no spacing of the 64 grown by a quarter
+// keeps the mesh under its budget (a polygon of more points than `k_max_vertices`) or no lattice
+// can be laid clear of the points (W188, 2026-11-27: until then the empty mesh came with none).
+bool build_polygon_mesh(const Body& body, const scene_gen::Ground& ground, Mesh& out,
+                        std::string* error = nullptr);
 
 // **The flood** (src/fill.cpp; water.md, "A body that fills"): the region of the ground below the
 // body's level connected to its seed through the lattice's four neighbours, on a lattice at

@@ -2,9 +2,9 @@
   "format": "engine.structure-raise.v1",
   "name": "W188",
   "reason": "W188 adds The outline to water.md: the one answer to inside the outline, a polygon of any shape, a fill bounded by a polygon, what a cut edge carries, and three things said and not built",
-  "date": "2026-11-26",
+  "date": "2026-11-27",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/water.md": 13241
+    "page:docs/subsystems/water.md": 17304
   }
 }

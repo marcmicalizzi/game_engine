@@ -120,7 +120,10 @@ bool expand(void* state, const scene_gen::Context& context, scene_gen::Placement
     }
     const scene::WaterBody& block = entry.blocks[k];
     Mesh mesh;
-    build_mesh(body, ground, mesh);
+    if (!build_mesh(body, ground, mesh, &why)) {
+      if (error != nullptr) *error = entry.where + " " + std::to_string(k) + ": " + why;
+      return false;
+    }
     const Vec3 shallow = block.shallow.has_value() ? *block.shallow : Vec3{0.30f, 0.55f, 0.50f};
     const Vector<u8> glb = mesh_glb(mesh, shallow, block.roughness);
     // The depth map beside it (water.md, "The depth map"): the same ground at a quarter of the

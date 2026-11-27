@@ -146,7 +146,8 @@ void simplify(const Vector<Vec2>& pts, u32 a, u32 b, f32 tol, Vector<u8>& keep) 
 Vec2 edge_point(const Body& body, const FillRegion& r, u32 b, Vec2 pa, Vec2 pb, f32 va, f32 vb) {
   f32 t = cross_t(va, vb);
   if (!r.bound_out.empty() && r.bound_out[b] != 0) {
-    const f64 ax = pa.x, az = pa.y, ex = static_cast<f64>(pb.x) - ax,
+    const f64 ax = static_cast<f64>(pa.x), az = static_cast<f64>(pa.y),
+              ex = static_cast<f64>(pb.x) - ax,
               ez = static_cast<f64>(pb.y) - az;
     f64 best = 2.0;
     const u32 n = body.bound.size();
@@ -230,8 +231,9 @@ bool fill_body(Body& body, const scene_gen::Ground& ground, std::string* error) 
     const auto state_at = [&](u32 i, u32 j) { return f.state[(bj + j) * f.side + (bi + i)]; };
     const auto signed_bound = [&](u32 i, u32 j) {
       return static_cast<f32>(scene_gen::water_polygon_signed_distance(
-          body.bound, static_cast<f64>(r.origin.x) + static_cast<f64>(i) * spacing,
-          static_cast<f64>(r.origin.y) + static_cast<f64>(j) * spacing));
+          body.bound,
+          static_cast<f64>(r.origin.x) + static_cast<f64>(i) * static_cast<f64>(spacing),
+          static_cast<f64>(r.origin.y) + static_cast<f64>(j) * static_cast<f64>(spacing)));
     };
     for (u32 j = 0; j < r.nz; ++j)
       for (u32 i = 0; i < r.nx; ++i)
