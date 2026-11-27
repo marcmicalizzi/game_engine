@@ -37,14 +37,11 @@ bool map_depth(const DepthMap& map, f32 x, f32 z, f32& out) noexcept {
   return true;
 }
 
-// Whether body-local (x, z) is in the body: `depth_at`'s rule (water.cpp).
+// Whether body-local (x, z) is in the body: `depth_at`'s rule (water.cpp), through the one answer
+// to "inside the outline" (`in_outline`, W188).
 bool holds(const Body& body, f32 x, f32 z) noexcept {
-  if (body.fill) {
-    if (!body.filled())
-      return std::fabs(x) <= body.fill_extent_m && std::fabs(z) <= body.fill_extent_m;
-    return fill_value(body, x, z) > 0.0f;
-  }
-  return body.open || inside_distance(body, x, z) >= 0.0f;
+  if (body.fill) return in_outline(body, x, z);
+  return body.open || in_outline(body, x, z);
 }
 
 }  // namespace

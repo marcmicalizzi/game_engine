@@ -2,6 +2,7 @@
 #include "domain/scene_gen/site.h"
 
 #include "domain/scene_gen/scene_gen.h"
+#include "domain/scene_gen/water_outline.h"
 
 #include <core/math/deterministic.h>
 
@@ -80,15 +81,12 @@ bool Site::build(f64 latitude_deg, std::span<const scene::WaterBody> water,
       body.z0 = body.cz - r;
       body.z1 = body.cz + r;
     } else {
-      bool ok = block.shape.polygon.size() >= 3;
-      for (const WorldPos& p : block.shape.polygon)
-        ok = ok && finite(p.x) && finite(p.z);
-      if (!ok) continue;
+      // Any simple polygon (W188); one the water capability would refuse is no body here either.
+      if (!water_polygon_check(block.shape.polygon, "polygon", nullptr)) continue;
+      body.polygon.assign(block.shape.polygon.begin(), block.shape.polygon.end());
       body.x0 = body.x1 = block.shape.polygon[0].x;
       body.z0 = body.z1 = block.shape.polygon[0].z;
       for (const WorldPos& p : block.shape.polygon) {
-        body.xs.push_back(p.x);
-        body.zs.push_back(p.z);
         body.x0 = std::min(body.x0, p.x);
         body.x1 = std::max(body.x1, p.x);
         body.z0 = std::min(body.z0, p.z);
@@ -115,20 +113,17 @@ f64 Site::body_distance(f64 x, f64 z) const noexcept {
       best = std::min(best, std::max(0.0, std::sqrt(dx * dx + dz * dz) - body.r));
       continue;
     }
-    // Even-odd over the edges, as the exclusion reads a polygon; inside is 0.
-    bool in = false;
-    f64 edge = k_site_water_reach_m;
-    const u32 n = body.xs.size();
-    for (u32 i = 0, j = n - 1; i < n; j = i++) {
-      const f64 zi = body.zs[i];
-      const f64 zj = body.zs[j];
-      if ((zi > z) != (zj > z)) {
-        const f64 cross = body.xs[j] + (z - zj) * (body.xs[i] - body.xs[j]) / (zi - zj);
-        if (x < cross) in = !in;
-      }
-      edge = std::min(edge, segment_distance(body.xs[j], zj, body.xs[i], zi, x, z));
+    // Inside is the water's own answer (water_outline.h, W188), and is 0.
+    if (water_polygon_contains(body.polygon, x, z)) {
+      best = 0.0;
+      continue;
     }
-    best = std::min(best, in ? 0.0 : edge);
+    f64 edge = k_site_water_reach_m;
+    const u32 n = body.polygon.size();
+    for (u32 i = 0, j = n - 1; i < n; j = i++)
+      edge = std::min(edge, segment_distance(body.polygon[j].x, body.polygon[j].z,
+                                             body.polygon[i].x, body.polygon[i].z, x, z));
+    best = std::min(best, edge);
   }
   return best;
 }

@@ -184,7 +184,8 @@ class Exclusion {
     f64 level = 0.0;
     f64 cx = 0.0, cz = 0.0, r2 = 0.0;  // circle, or a fill's seed
     f64 extent = 0.0;                  // a fill's box half-side
-    Vector<f64> xs, zs;                // polygon
+    // A polygon's points, or a fill's bound (W188): asked through `water_polygon_contains`.
+    Vector<WorldPos> polygon;
     f64 x0 = 0.0, z0 = 0.0, x1 = 0.0, z1 = 0.0;
   };
   struct Segment {

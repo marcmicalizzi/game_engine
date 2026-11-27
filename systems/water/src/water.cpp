@@ -1,6 +1,7 @@
 // The water capability's bodies, meshes and depths (water.h; docs/subsystems/water.md).
 #include <core/hash/hash.h>
 #include <core/schema/json_reflect.h>
+#include <domain/scene_gen/water_outline.h>
 #include <systems/water/channel.h>
 #include <systems/water/water.h>
 
@@ -145,6 +146,17 @@ bool read_body(const scene::WaterBody& block, Body& out, std::string* error) {
     out.fill = true;
     out.fill_extent_m = f.max_extent_m;
     out.center = WorldPos{f.seed.x, block.level_m, f.seed.z};
+    // A fill bounded by a polygon (W188; water.md, "A fill bounded by a polygon"): a simple
+    // polygon, as a body's own is, that holds the seed.
+    if (!f.bound.empty()) {
+      std::string why;
+      if (!scene_gen::water_polygon_check(f.bound, "fill's bound", &why)) return fail(why);
+      if (!scene_gen::water_polygon_contains(f.bound, f.seed.x, f.seed.z))
+        return fail("its fill's seed is outside its bound");
+      out.bound.reserve(f.bound.size());
+      for (const WorldPos& p : f.bound)
+        out.bound.push_back(WorldPos{p.x - f.seed.x, 0.0, p.z - f.seed.z});
+    }
   } else if (circle) {
     const scene::WaterCircle& c = *block.shape.circle;
     if (!(c.radius_m > 0.0f) || !finite(c.radius_m))
@@ -153,7 +165,10 @@ bool read_body(const scene::WaterBody& block, Body& out, std::string* error) {
     out.center = WorldPos{c.center.x, block.level_m, c.center.z};
   } else {
     const u32 n = block.shape.polygon.size();
-    if (n < 3) return fail("its polygon has fewer than three points");
+    // Any simple polygon (W188): the one check every reader of a shape takes, which names the
+    // point or the edges that break it.
+    std::string why;
+    if (!scene_gen::water_polygon_check(block.shape.polygon, "polygon", &why)) return fail(why);
     // The area centroid, in f64 from the first point (the points may be far from the origin).
     const WorldPos p0 = block.shape.polygon[0];
     f64 area2 = 0.0;
@@ -178,12 +193,16 @@ bool read_body(const scene::WaterBody& block, Body& out, std::string* error) {
     }
     // One turning order: positive area in (x, z).
     if (area2 < 0.0) std::reverse(out.outline.begin(), out.outline.end());
+    out.polygon.reserve(n);
     for (u32 i = 0; i < n; ++i) {
-      if (!(cross2(out.outline[i], out.outline[(i + 1) % n]) > 0.0f)) {
-        return fail("its polygon is not star-shaped from its centroid (edge " + std::to_string(i) +
-                    " does not turn the way the others do), which the mesh's rings need");
-      }
+      const WorldPos& p = block.shape.polygon[area2 < 0.0 ? n - 1 - i : i];
+      out.polygon.push_back(WorldPos{p.x - out.center.x, 0.0, p.z - out.center.z});
     }
+    // Star-shaped from its centroid: every edge turning the same way seen from it, which is what
+    // the rings to a fan need (and until W188 what every polygon had to be).
+    out.star = true;
+    for (u32 i = 0; i < n && out.star; ++i)
+      out.star = cross2(out.outline[i], out.outline[(i + 1) % n]) > 0.0f;
   }
   if (!(block.shore_m >= 0.0f) || !finite(block.shore_m))
     return fail("its shore_m must not be negative");
@@ -248,24 +267,25 @@ bool read_body(const scene::WaterBody& block, Body& out, std::string* error) {
 
 f32 inside_distance(const Body& body, f32 x, f32 z) noexcept {
   if (body.fill) return fill_value(body, x, z);
-  const Vec2 q{x, z};
-  const f32 r = length2(q);
-  if (body.circle()) return body.radius_m - r;
-  const u32 n = body.outline.size();
-  // The wedge whose edge the ray from the centre through q crosses.
-  const Vec2 dir = r > 1e-6f ? Vec2{x / r, z / r} : Vec2{1.0f, 0.0f};
-  for (u32 i = 0; i < n; ++i) {
-    const Vec2 a = body.outline[i];
-    const Vec2 b = body.outline[(i + 1) % n];
-    if (cross2(a, dir) < 0.0f || cross2(dir, b) < 0.0f) continue;
-    const Vec2 ab{b.x - a.x, b.y - a.y};
-    const f32 denom = cross2(dir, ab);
-    if (!(denom > 0.0f)) continue;
-    // The edge's point along the ray, at `reach` from the centre.
-    const f32 reach = cross2(a, b) / denom;
-    return reach - r;
+  if (body.circle()) return body.radius_m - length2(Vec2{x, z});
+  // The one answer (scene_gen/water_outline.h, W188): the nearest edge, signed by even-odd.
+  return static_cast<f32>(scene_gen::water_polygon_signed_distance(
+      body.polygon, static_cast<f64>(x), static_cast<f64>(z)));
+}
+
+bool in_outline(const Body& body, f32 x, f32 z) noexcept {
+  if (body.fill) {
+    if (!body.bound.empty() &&
+        !scene_gen::water_polygon_contains(body.bound, static_cast<f64>(x), static_cast<f64>(z)))
+      return false;
+    // One whose flood its holder has not run (`fill_body` needs the ground) answers its square of
+    // the seed, which is the flood's region and any other hollow in it.
+    if (!body.filled())
+      return std::fabs(x) <= body.fill_extent_m && std::fabs(z) <= body.fill_extent_m;
+    return fill_value(body, x, z) > 0.0f;
   }
-  return -1.0f;
+  if (body.circle()) return inside_distance(body, x, z) >= 0.0f;
+  return scene_gen::water_polygon_contains(body.polygon, static_cast<f64>(x), static_cast<f64>(z));
 }
 
 f32 depth_at(std::span<const Body> bodies, const scene_gen::Ground& ground, WorldPos at) noexcept {
@@ -274,19 +294,9 @@ f32 depth_at(std::span<const Body> bodies, const scene_gen::Ground& ground, Worl
     const f32 x = static_cast<f32>(at.x - body.center.x);
     const f32 z = static_cast<f32>(at.z - body.center.z);
     // An open body (water.md, "To the horizon") holds every point whose ground is below its level,
-    // inside its outline or past it, which is where the resolve draws it.
-    if (body.fill) {
-      // A body that fills: its region. One whose flood its holder has not run (`fill_body` needs
-      // the ground) answers the ground below the level within its bound of the seed, which is the
-      // flood's region and any other hollow in that square.
-      if (!body.filled()) {
-        if (std::fabs(x) > body.fill_extent_m || std::fabs(z) > body.fill_extent_m) continue;
-      } else if (!(fill_value(body, x, z) > 0.0f)) {
-        continue;
-      }
-    } else if (!body.open && inside_distance(body, x, z) < 0.0f) {
-      continue;
-    }
+    // inside its outline or past it, which is where the resolve draws it; a body that fills, its
+    // region (or, unflooded, its square of the seed), as `in_outline` says.
+    if (body.fill ? !in_outline(body, x, z) : (!body.open && !in_outline(body, x, z))) continue;
     const f64 depth = body.level_m - ground.surface(at);
     if (depth > static_cast<f64>(deepest)) deepest = static_cast<f32>(depth);
   }
@@ -412,6 +422,10 @@ u32 rim_rings(const Body& body, const scene_gen::Ground& ground, const Vector<Ve
 void build_mesh(const Body& body, const scene_gen::Ground& ground, Mesh& out) {
   if (body.fill) {
     build_fill_mesh(body, ground, out);
+    return;
+  }
+  if (!body.circle() && !body.star) {
+    build_polygon_mesh(body, ground, out);
     return;
   }
   out = Mesh{};
@@ -605,11 +619,12 @@ std::string mesh_file_name(std::span<const u8> glb) {
 void build_depth_map(const Body& body, const Mesh& mesh, const scene_gen::Ground& ground,
                      DepthMap& out) {
   out = DepthMap{};
-  if (mesh.positions.empty() || (mesh.edge == 0 && !body.fill)) return;
-  // The bounding square of the outline: the edge ring is the first `edge` vertices; a body that
-  // fills has no ring, and its every vertex is within its edge.
+  if (mesh.positions.empty()) return;
+  // The bounding square of the outline: the edge ring is the first `edge` vertices; a lattice mesh
+  // (a body that fills, a polygon that is not star-shaped) has no ring, and its every vertex is
+  // within its edge.
   f32 lo_x = 1e30f, lo_z = 1e30f, hi_x = -1e30f, hi_z = -1e30f;
-  const u32 bounding = body.fill ? mesh.positions.size() : mesh.edge;
+  const u32 bounding = mesh.edge == 0 ? mesh.positions.size() : mesh.edge;
   for (u32 i = 0; i < bounding; ++i) {
     lo_x = std::min(lo_x, mesh.positions[i].x);
     hi_x = std::max(hi_x, mesh.positions[i].x);

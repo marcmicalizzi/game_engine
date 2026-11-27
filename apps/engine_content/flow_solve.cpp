@@ -36,6 +36,7 @@
 #include <domain/channels/runs.h>
 #include <domain/scene_gen/scene_gen.h>
 #include <domain/scene_gen/water_channel.h>
+#include <domain/scene_gen/water_outline.h>
 #include <foundation/io/vfs.h>
 #include <systems/renderer/ground_sample.h>
 
@@ -98,7 +99,8 @@ Vector<scene::WaterBody> read_bodies(const JsonValue& scene) {
 // refuses a body whose flood reaches its extent, when the scene is loaded. This is that flood by
 // the water's own rule (water.md, "A body that fills": a spacing of `shore_m / 3` held between
 // 0.25 and 1 m, grown by a quarter while the lattice's side passes 4,097 nodes or the region's
-// nodes and edge crossings pass 65,536; a node is wet where the ground stands under the level),
+// nodes and edge crossings pass 65,536; a node is wet where the ground stands under the level and,
+// for a fill with a bound, inside the bound by the water's own answer, W188),
 // run here, where the cuts are already in the ground, so that a cook names the body a load
 // would refuse. It changes nothing in the scene. The rule is the water's and is mirrored, not
 // called (this command does not link the capability): the two move together.
@@ -132,6 +134,9 @@ FillCheck check_fill(const scene::WaterBody& body, const scene_gen::Ground& grou
   const scene::WaterFill& f = *body.shape.fill;
   const f64 level = static_cast<f64>(body.level_m);
   const f64 extent = static_cast<f64>(f.max_extent_m);
+  Vector<WorldPos> bound;
+  for (const WorldPos& p : f.bound)
+    bound.push_back(WorldPos{p.x - f.seed.x, 0.0, p.z - f.seed.z});
   f32 spacing = std::clamp(body.shore_m / 3.0f, 0.25f, 1.0f);
   while (2.0 * std::ceil(extent / static_cast<f64>(spacing)) + 1.0 > static_cast<f64>(k_max_side))
     spacing *= 1.25f;
@@ -149,6 +154,9 @@ FillCheck check_fill(const scene::WaterBody& body, const scene_gen::Ground& grou
                     static_cast<f64>(spacing);
       const f64 z = static_cast<f64>(static_cast<i64>(node / side) - static_cast<i64>(half)) *
                     static_cast<f64>(spacing);
+      // A bound (W188) stops the flood as the draw's does (systems/water/src/fill.cpp): asked of
+      // the bound's points about the seed, as the water asks it.
+      if (!bound.empty() && !scene_gen::water_polygon_contains(bound, x, z)) return false;
       return level - ground.surface(WorldPos{f.seed.x + x, level, f.seed.z + z}) > 0.0;
     };
     out.spacing = static_cast<f64>(spacing);
@@ -201,21 +209,15 @@ FillCheck check_fill(const scene::WaterBody& body, const scene_gen::Ground& grou
   }
 }
 
-// Whether (x, z) stands inside a body's circle or polygon (a flood's region is not known here).
+// Whether (x, z) stands inside a body's circle or polygon (a flood's region is not known here): a
+// polygon by the water's own answer (scene_gen/water_outline.h, W188), any simple polygon.
 bool inside_body(const scene::WaterBody& body, f64 x, f64 z) {
   if (body.shape.circle.has_value()) {
     const scene::WaterCircle& c = *body.shape.circle;
     const f64 dx = x - c.center.x, dz = z - c.center.z, r = static_cast<f64>(c.radius_m);
     return dx * dx + dz * dz <= r * r;
   }
-  bool in = false;
-  const u32 n = body.shape.polygon.size();
-  for (u32 i = 0, j = n > 0 ? n - 1 : 0; i < n; j = i++) {
-    const WorldPos& a = body.shape.polygon[i];
-    const WorldPos& b = body.shape.polygon[j];
-    if ((a.z > z) != (b.z > z) && x < (b.x - a.x) * (z - a.z) / (b.z - a.z) + a.x) in = !in;
-  }
-  return in;
+  return scene_gen::water_polygon_contains(body.shape.polygon, x, z);
 }
 
 // The sums of every line's stats, the worst kept with where.

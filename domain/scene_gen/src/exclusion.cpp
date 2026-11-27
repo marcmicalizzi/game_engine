@@ -1,6 +1,7 @@
 #include "domain/scene_gen/exclusion.h"
 
 #include "domain/scene_gen/scene_gen.h"
+#include "domain/scene_gen/water_outline.h"
 
 #include <algorithm>
 #include <cmath>
@@ -242,16 +243,30 @@ bool Exclusion::build(std::span<const scene::TerrainHole> holes,
       body.x1 = body.cx + e;
       body.z0 = body.cz - e;
       body.z1 = body.cz + e;
+      // A fill bounded by a polygon (W188) floods inside it alone: the box is the bound's within
+      // the extent's, and a point must be inside the bound as well.
+      if (!f.bound.empty()) {
+        if (!water_polygon_check(f.bound, "fill's bound", nullptr)) continue;
+        body.polygon.assign(f.bound.begin(), f.bound.end());
+        f64 bx0 = f.bound[0].x, bx1 = bx0, bz0 = f.bound[0].z, bz1 = bz0;
+        for (const WorldPos& p : f.bound) {
+          bx0 = std::min(bx0, p.x);
+          bx1 = std::max(bx1, p.x);
+          bz0 = std::min(bz0, p.z);
+          bz1 = std::max(bz1, p.z);
+        }
+        body.x0 = std::max(body.x0, bx0);
+        body.x1 = std::min(body.x1, bx1);
+        body.z0 = std::max(body.z0, bz0);
+        body.z1 = std::min(body.z1, bz1);
+      }
     } else {
-      bool ok = block.shape.polygon.size() >= 3;
-      for (const WorldPos& p : block.shape.polygon)
-        ok = ok && finite(p.x) && finite(p.z);
-      if (!ok) continue;
+      // Any simple polygon (W188); one the water capability would refuse is no body here either.
+      if (!water_polygon_check(block.shape.polygon, "polygon", nullptr)) continue;
+      body.polygon.assign(block.shape.polygon.begin(), block.shape.polygon.end());
       body.x0 = body.x1 = block.shape.polygon[0].x;
       body.z0 = body.z1 = block.shape.polygon[0].z;
       for (const WorldPos& p : block.shape.polygon) {
-        body.xs.push_back(p.x);
-        body.zs.push_back(p.z);
         body.x0 = std::min(body.x0, p.x);
         body.x1 = std::max(body.x1, p.x);
         body.z0 = std::min(body.z0, p.z);
@@ -327,19 +342,9 @@ bool Exclusion::inside(const Body& body, f64 x, f64 z) noexcept {
     const f64 dz = z - body.cz;
     return dx * dx + dz * dz < body.r2;
   }
-  if (body.fill) return true;
-  // Even-odd over the edges: a crossing of the ray towards +x.
-  bool in = false;
-  const u32 n = body.xs.size();
-  for (u32 i = 0, j = n - 1; i < n; j = i++) {
-    const f64 zi = body.zs[i];
-    const f64 zj = body.zs[j];
-    if ((zi > z) != (zj > z)) {
-      const f64 cross = body.xs[j] + (z - zj) * (body.xs[i] - body.xs[j]) / (zi - zj);
-      if (x < cross) in = !in;
-    }
-  }
-  return in;
+  if (body.fill) return body.polygon.empty() || water_polygon_contains(body.polygon, x, z);
+  // The water's own answer (water_outline.h, W188).
+  return water_polygon_contains(body.polygon, x, z);
 }
 
 f64 Exclusion::bank_gap(const Segment& s, f64 x, f64 z) noexcept {

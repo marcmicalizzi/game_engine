@@ -60,6 +60,11 @@ struct FillRegion {
   u32 nx = 0;
   u32 nz = 0;
   Vector<f32> value;
+  // A bounded fill's (W188): 1 where the node is outside the bound, which is then where the region
+  // is **cut** — its edge on a lattice edge to such a node is the bound's own crossing of that
+  // edge, found exactly, and wherever the ground there is below the level that edge is not a shore.
+  // Empty for a fill with no bound, so its bytes are the ones they were.
+  Vector<u8> bound_out;
   u32 inside = 0;     // nodes in the region
   u32 crossings = 0;  // lattice edges the region's edge crosses: the mesh's boundary vertices
   Vector<Vec2> loop_points;
@@ -76,8 +81,18 @@ struct Body {
   // A circle's radius; 0 for a polygon.
   f32 radius_m = 0.0f;
   // A polygon's points less the centre, (x, z), counter-clockwise about +y (x towards -z); empty
-  // for a circle.
+  // for a circle. Any simple polygon (W188); `polygon` holds the same points in f64, which is what
+  // `in_outline` and `inside_distance` ask (scene_gen/water_outline.h), and `outline` the f32 the
+  // mesh's vertices are.
   Vector<Vec2> outline;
+  Vector<WorldPos> polygon;
+  // Whether every edge of the polygon turns the same way seen from its centroid: then its mesh is
+  // the rings to a fan it always was, byte for byte; any other polygon is meshed by the lattice
+  // clipped to it exactly (`build_polygon_mesh`). A property of the points, not a switch.
+  bool star = false;
+  // A fill's bound (the block's `shape.fill.bound`, W188), its points less the seed in f64; empty:
+  // none.
+  Vector<WorldPos> bound;
   f32 shore_m = 2.0f;
   // **Open water** (the block's `open`; water.md, "To the horizon"): the outline is the near shore
   // of a sea that goes on past it wherever the ground is below the level. The mesh and the depth
@@ -108,15 +123,24 @@ struct Body {
   bool filled() const noexcept { return fill && region.nx > 0; }
 };
 
-// The block, checked: exactly one shape, a positive radius, a polygon of at least three points
-// star-shaped from its centroid, finite numbers, the shading numbers in range. False with a
+// The block, checked: exactly one shape, a positive radius, a simple polygon (W188: any, in either
+// winding; a point repeated, an edge meeting another or no area refused naming it), a fill's bound
+// the same and holding its seed, finite numbers, the shading numbers in range. False with a
 // sentence (no path; the caller adds where it is).
 bool read_body(const scene::WaterBody& block, Body& out, std::string* error);
 
-// Whether (x, z), metres from the body's centre, is inside its outline, and how far inside: the
-// distance to the edge along the ray from the centre, scaled as the mesh's rings are, which for a
-// circle is exact. Negative outside.
+// Whether (x, z), metres from the body's centre, is inside its outline, and how far inside: for a
+// circle the distance to its edge, for a polygon the distance to its nearest edge
+// (`scene_gen::water_polygon_signed_distance`; until W188 the distance along the ray from the
+// centre), for a body that fills its region's value. Negative outside.
 f32 inside_distance(const Body& body, f32 x, f32 z) noexcept;
+
+// **Inside the outline** (W188): the one answer the depth, the point query and the mesh's checks
+// take — a circle's disc, a polygon's inside (`scene_gen::water_polygon_contains`, the rule the
+// placements' exclusion and the content build's flow solve ask too), a flooded fill's region
+// (inside its bound where it has one), and an unflooded fill's square of `fill_extent_m` about the
+// seed, inside its bound. An open body's sea past its outline is `depth_at`'s, not this.
+bool in_outline(const Body& body, f32 x, f32 z) noexcept;
 
 // **The depth at a point**: the deepest of the bodies whose outline holds the point's x and z — or,
 // for an open body, wherever the point is (its sea goes on past the outline) — of its level less
@@ -159,8 +183,21 @@ inline constexpr u32 k_max_vertices = 65536;
 // The spacing a body asks for: a third of its shore, within [0.25, 1] m.
 f32 spacing_for(const Body& body) noexcept;
 // A body that fills is meshed by `build_fill_mesh` (below) from its region; an unflooded one has
-// an empty mesh. The circle and the polygon are rings to a fan, the bytes they always were.
+// an empty mesh. The circle and a star-shaped polygon are rings to a fan, the bytes they always
+// were; any other polygon is `build_polygon_mesh`'s.
 void build_mesh(const Body& body, const scene_gen::Ground& ground, Mesh& out);
+
+// **A polygon of any shape** (src/outline_mesh.cpp; water.md, "A polygon of any shape"; W188): the
+// lattice at the body's spacing (grown by a quarter until the mesh keeps under `k_max_vertices`),
+// each cell the polygon's boundary does not cross whole or absent, and each cell it crosses clipped
+// to it exactly — the boundary's own points (the polygon's corners and its crossings of the
+// lattice's lines, each made once and shared by the two cells it divides) chained round the cell's
+// corners (Weiler and Atherton's walk against a rectangle) and ear-clipped — so the mesh's edge is
+// the polygon to f32 rounding, corners and all, and two cells sharing a side share its vertices.
+// The lattice is placed so that no point of the polygon lies on one of its lines. The UV is (the
+// distance from the edge, by a chamfer over the nodes seeded from the boundary's segments in each
+// crossed cell; the depth under the vertex). No rim and no graded rings, as a fill has none.
+void build_polygon_mesh(const Body& body, const scene_gen::Ground& ground, Mesh& out);
 
 // **The flood** (src/fill.cpp; water.md, "A body that fills"): the region of the ground below the
 // body's level connected to its seed through the lattice's four neighbours, on a lattice at

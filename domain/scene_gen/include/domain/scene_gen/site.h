@@ -128,7 +128,7 @@ class Site {
   struct Body {
     bool circle = false;
     f64 cx = 0.0, cz = 0.0, r = 0.0;
-    Vector<f64> xs, zs;
+    Vector<WorldPos> polygon;                    // asked through `water_polygon_contains` (W188)
     f64 x0 = 0.0, z0 = 0.0, x1 = 0.0, z1 = 0.0;  // the outline's box
   };
   f64 body_distance(f64 x, f64 z) const noexcept;

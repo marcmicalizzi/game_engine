@@ -1109,7 +1109,8 @@ TEST_CASE("water: a block is read, and refused with a sentence when it cannot be
   scene::WaterBody chop = circle_block(0.0, 0.0, 5.0f, 0.0);
   chop.chop = 1.5f;
   CHECK_FALSE(water::read_body(chop, out, &error));
-  // A polygon in either winding, its centroid the centre; one not star-shaped from it is refused.
+  // A polygon in either winding, its centroid the centre; since W188 one not star-shaped from it
+  // reads too, and is meshed by the clipped lattice rather than the rings (outline_tests.cpp).
   scene::WaterBody square;
   square.level_m = 1.0;
   square.shape.polygon = {WorldPos{10, 0, 10}, WorldPos{10, 0, 14}, WorldPos{14, 0, 14},
@@ -1124,8 +1125,13 @@ TEST_CASE("water: a block is read, and refused with a sentence when it cannot be
   arrow.shape.polygon = {WorldPos{0, 0, 0},   WorldPos{10, 0, 0}, WorldPos{10, 0, 2},
                          WorldPos{2, 0, 2},   WorldPos{2, 0, 8},  WorldPos{10, 0, 8},
                          WorldPos{10, 0, 10}, WorldPos{0, 0, 10}};
+  REQUIRE_MESSAGE(water::read_body(arrow, out, &error), error);
+  CHECK_FALSE(out.star);
+  CHECK(sq.star);
+  // What is refused is a polygon that is not simple, naming its edges.
+  arrow.shape.polygon[4] = WorldPos{12, 0, 1};
   CHECK_FALSE(water::read_body(arrow, out, &error));
-  CHECK(error.find("star-shaped") != std::string::npos);
+  CHECK(error.find("crosses itself") != std::string::npos);
 }
 
 TEST_CASE("water: inside a body, at its edge, and outside it") {

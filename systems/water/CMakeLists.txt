@@ -15,7 +15,7 @@
 engine_module(NAME water LAYER systems OPTIONAL WHOLE_ARCHIVE
   GENERATOR placement:water placement:water_channel
   DEPS base containers math hash json schema schemas io log geometry scene_gen
-  SOURCES src/water.cpp src/fill.cpp src/channel.cpp src/scene_generator.cpp src/query.cpp)
+  SOURCES src/water.cpp src/fill.cpp src/outline_mesh.cpp src/channel.cpp src/scene_generator.cpp src/query.cpp)
 
 # water_tests.cpp: the shapes, the mesh and its depths over a synthetic ground, `depth_at`, the
 # GLB, the generator through the registry, and the renderer's material packing; no device.
@@ -34,6 +34,8 @@ engine_module_tests(NAME water
           tests/wind_scene_tests.cpp
           # W161: a channel's water lit as the scene lets it, and shaded by its vertices.
           tests/channel_light_scene_tests.cpp
+          # W188: a harbour's outline of any shape, as a polygon and as a fill bounded by one.
+          tests/outline_tests.cpp
   DEPS renderer gfx tunables)
 if(TARGET engine_water_tests)
   target_compile_definitions(engine_water_tests PRIVATE ENGINE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

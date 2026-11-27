@@ -4,6 +4,7 @@
 // lattice's nodes: the flood is on integer indices (a connected component, which no visiting order
 // changes), and the edge's points, the chamfer distance and the simplification are f32 + - * / and
 // sqrt, so the mesh is the same bytes at any job count and on every toolchain.
+#include <domain/scene_gen/water_outline.h>
 #include <systems/water/water.h>
 
 #include <algorithm>
@@ -27,7 +28,9 @@ struct Flood {
   f32 spacing = 0.0f;
   u32 half = 0;
   u32 side = 0;
-  Vector<u8> state;  // 0 not asked, 1 in the region, 2 asked and not in it
+  // 0 not asked, 1 in the region, 2 asked and not in it (the ground at or above the level), 3 asked
+  // and outside the body's bound (W188), whatever the ground there
+  Vector<u8> state;
   u32 i0 = 0, i1 = 0, j0 = 0, j1 = 0;
   u32 inside = 0;
   bool spilled = false;
@@ -46,12 +49,12 @@ void flood(const Body& body, const scene_gen::Ground& ground, f32 spacing, Flood
   f.side = 2 * f.half + 1;
   f.state.resize(f.side * f.side);
   std::fill(f.state.begin(), f.state.end(), u8{0});
+  const auto node_offset = [&](u32 k) {
+    return static_cast<f64>(static_cast<i64>(k) - static_cast<i64>(f.half)) *
+           static_cast<f64>(spacing);
+  };
   const auto depth_of = [&](u32 i, u32 j) {
-    return node_depth(body, ground,
-                      static_cast<f64>(static_cast<i64>(i) - static_cast<i64>(f.half)) *
-                          static_cast<f64>(spacing),
-                      static_cast<f64>(static_cast<i64>(j) - static_cast<i64>(f.half)) *
-                          static_cast<f64>(spacing));
+    return node_depth(body, ground, node_offset(i), node_offset(j));
   };
   f.i0 = f.j0 = f.half;
   f.i1 = f.j1 = f.half;
@@ -80,6 +83,13 @@ void flood(const Body& body, const scene_gen::Ground& ground, f32 spacing, Flood
     const u32 next[4] = {node - 1, node + 1, node - f.side, node + f.side};
     for (const u32 n : next) {
       if (f.state[n] != 0) continue;
+      // A bound (W188) stops the flood as a shore does: a node outside it is never in the region.
+      if (!body.bound.empty() &&
+          !scene_gen::water_polygon_contains(body.bound, node_offset(n % f.side),
+                                             node_offset(n / f.side))) {
+        f.state[n] = 3;
+        continue;
+      }
       const bool wet = depth_of(n % f.side, n / f.side) > 0.0;
       f.state[n] = wet ? 1 : 2;
       if (wet) stack.push_back(n);
@@ -126,6 +136,34 @@ void simplify(const Vector<Vec2>& pts, u32 a, u32 b, f32 tol, Vector<u8>& keep) 
   keep[at] = 1;
   simplify(pts, a, at, tol, keep);
   simplify(pts, at, b, tol, keep);
+}
+
+// **The edge's point on a lattice edge** from node a, in the region, to node b, out of it: where
+// the bilinear value is zero (`cross_t`), unless b is out because it is outside the bound (W188),
+// where it is the bound's own crossing of that edge, found exactly — so a cut follows its polygon
+// and not the zero of a value the bound has no part in. Kept a 64th of a cell off either node, as
+// every edge point is. The trace and the mesher both take it, so the loops are the mesh's edge.
+Vec2 edge_point(const Body& body, const FillRegion& r, u32 b, Vec2 pa, Vec2 pb, f32 va, f32 vb) {
+  f32 t = cross_t(va, vb);
+  if (!r.bound_out.empty() && r.bound_out[b] != 0) {
+    const f64 ax = pa.x, az = pa.y, ex = static_cast<f64>(pb.x) - ax,
+              ez = static_cast<f64>(pb.y) - az;
+    f64 best = 2.0;
+    const u32 n = body.bound.size();
+    for (u32 i = 0; i < n; ++i) {
+      const WorldPos& c = body.bound[i];
+      const WorldPos& d = body.bound[(i + 1) % n];
+      const f64 fx = d.x - c.x, fz = d.z - c.z;
+      const f64 denom = ex * fz - ez * fx;
+      if (denom == 0.0) continue;
+      const f64 gx = c.x - ax, gz = c.z - az;
+      const f64 s = (gx * fz - gz * fx) / denom;  // along the lattice edge
+      const f64 u = (gx * ez - gz * ex) / denom;  // along the bound's edge
+      if (s >= 0.0 && s <= 1.0 && u >= 0.0 && u <= 1.0) best = std::min(best, s);
+    }
+    if (best <= 1.0) t = std::clamp(static_cast<f32>(best), k_edge_margin, 1.0f - k_edge_margin);
+  }
+  return Vec2{pa.x + (pb.x - pa.x) * t, pa.y + (pb.y - pa.y) * t};
 }
 
 }  // namespace
@@ -181,6 +219,44 @@ bool fill_body(Body& body, const scene_gen::Ground& ground, std::string* error) 
           f.state[node] == 1 ? std::max(d, k_fill_outside) : std::min(d, -k_fill_outside);
     }
   }
+  // **A bound** (W188): a node outside it is out of the region whatever its ground, so its value
+  // is the bound's signed distance (negative) where that is below its depth, and a node of the
+  // region beside one takes the smaller of its depth and its distance inside the bound — the
+  // intersection of the two regions' values, so the bilinear value, and `fill_value`, cross zero
+  // along the bound. Every other node is the value it was, so a fill with no bound is its bytes.
+  if (!body.bound.empty()) {
+    r.bound_out.resize(r.nx * r.nz);
+    std::fill(r.bound_out.begin(), r.bound_out.end(), u8{0});
+    const auto state_at = [&](u32 i, u32 j) { return f.state[(bj + j) * f.side + (bi + i)]; };
+    const auto signed_bound = [&](u32 i, u32 j) {
+      return static_cast<f32>(scene_gen::water_polygon_signed_distance(
+          body.bound, static_cast<f64>(r.origin.x) + static_cast<f64>(i) * spacing,
+          static_cast<f64>(r.origin.y) + static_cast<f64>(j) * spacing));
+    };
+    for (u32 j = 0; j < r.nz; ++j)
+      for (u32 i = 0; i < r.nx; ++i)
+        if (state_at(i, j) == 3) r.bound_out[j * r.nx + i] = 1;
+    for (u32 j = 0; j < r.nz; ++j) {
+      for (u32 i = 0; i < r.nx; ++i) {
+        const u32 n = j * r.nx + i;
+        const u8 s = state_at(i, j);
+        bool beside = false;
+        const i32 di[4] = {-1, 1, 0, 0};
+        const i32 dj[4] = {0, 0, -1, 1};
+        for (u32 k = 0; k < 4; ++k) {
+          const i64 ni = static_cast<i64>(i) + di[k], nj = static_cast<i64>(j) + dj[k];
+          if (ni < 0 || nj < 0 || ni >= static_cast<i64>(r.nx) || nj >= static_cast<i64>(r.nz))
+            continue;
+          const u8 t = state_at(static_cast<u32>(ni), static_cast<u32>(nj));
+          beside = beside || (s == 1 ? t == 3 : (s == 3 && t == 1));
+        }
+        if (!beside) continue;
+        const f32 sd = signed_bound(i, j);
+        r.value[n] = s == 1 ? std::max(std::min(r.value[n], sd), k_fill_outside)
+                            : std::min(std::min(r.value[n], sd), -k_fill_outside);
+      }
+    }
+  }
   r.inside = f.inside;
   r.crossings = count_crossings(f);
   // The edge traced: every cell's boundary segments (marching squares, as the mesher cuts them),
@@ -210,8 +286,7 @@ bool fill_body(Body& body, const scene_gen::Ground& ground, std::string* error) 
         const u32 b = in[k] ? k1 : k;
         const Vec2 pa = node_at(c[a] % r.nx, c[a] / r.nx);
         const Vec2 pb = node_at(c[b] % r.nx, c[b] / r.nx);
-        const f32 t = cross_t(v[a], v[b]);
-        point[e[k]] = Vec2{pa.x + (pb.x - pa.x) * t, pa.y + (pb.y - pa.y) * t};
+        point[e[k]] = edge_point(body, r, c[b], pa, pb, v[a], v[b]);
       }
       const bool saddle = in[0] == in[2] && in[1] == in[3] && in[0] != in[1];
       const bool joined = (v[0] + v[1] + v[2] + v[3]) > 0.0f;
@@ -407,8 +482,7 @@ void build_fill_mesh(const Body& body, const scene_gen::Ground& ground, Mesh& ou
           const u32 b = in[k] ? k1 : k;
           const Vec2 pa = node_at(c[a]);
           const Vec2 pb = node_at(c[b]);
-          const f32 t = cross_t(v[a], v[b]);
-          edge_vertex[e[k]] = add(Vec2{pa.x + (pb.x - pa.x) * t, pa.y + (pb.y - pa.y) * t}, 0.0f);
+          edge_vertex[e[k]] = add(edge_point(body, r, c[b], pa, pb, v[a], v[b]), 0.0f);
         }
         return edge_vertex[e[k]];
       };

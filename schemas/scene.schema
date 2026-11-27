@@ -1673,15 +1673,27 @@ struct WaterCircle @version(1) {
 /// level meets the ground. The region need not be star-shaped. A flood that reaches `max_extent_m`
 /// from the seed in x or z is refused with a sentence (the level spills out of the hollow), and so
 /// is a seed whose ground stands at or above the level.
-struct WaterFill @version(1) {
+struct WaterFill @version(2) @additive(2) {
   seed: worldpos @unit(m)
   max_extent_m: f32 = 500 @unit(m)
+  /// **A bound** (version 2; docs/subsystems/water.md, "A fill bounded by a polygon"; roadmap
+  /// W188): a simple polygon of world positions (x and z; y is not read), in either winding, which
+  /// the flood stops at as it stops at a shore — so a harbour fills from its seed and does not run
+  /// out through its gaps to the open water beyond. Where the bound crosses water (the ground below
+  /// the level) the body's edge is a **cut**, not a shore. The seed must be inside it, and it is
+  /// refused as a polygon is (a point repeated, an edge crossing another, no area), naming the edge.
+  /// `max_extent_m` still refuses a fill that reaches it inside the bound. Empty: no bound, the
+  /// fill it was.
+  bound: worldpos[] @since(2)
 }
 
 /// A water body's outline: a circle, a polygon of world positions (x and z; y is not read) that
-/// is **star-shaped from its centroid** — every edge seen from the centroid turning the same way —
-/// in either winding, or a region that fills from a seed (`fill`, version 2). Exactly one of the
-/// three.
+/// is **any simple polygon** (roadmap W188, 2026-11-26: until then it had to be star-shaped from
+/// its centroid) — three or more points, none repeated, no edge meeting another but its two
+/// neighbours, an area — in either winding, or a region that fills from a seed (`fill`, version
+/// 2), bounded by a polygon or not. Exactly one of the three. Where a polygon's edge stands over
+/// ground below the level the edge is a cut, not a shore: the shore is wherever the level meets
+/// the ground (docs/subsystems/water.md, "Where the outline is cut").
 struct WaterShape @version(2) {
   circle: WaterCircle?
   polygon: worldpos[]
