@@ -8,6 +8,8 @@
 #include <chrono>
 #include <cmath>
 #include <string>
+#include <utility>
+#include <vector>
 
 using namespace engine;
 using namespace engine::scene_gen;
@@ -136,6 +138,40 @@ TEST_CASE("exclusion: a 3 m channel excludes its bed and banks, and thins the gr
   CHECK_FALSE(t.excluded_mm(ground, mm(100.0), mm(3.5)));
   CHECK(t.excluded_mm(ground, mm(140.0), mm(1.1)));
   CHECK_FALSE(t.excluded_mm(ground, mm(140.0), mm(1.2)));
+}
+
+TEST_CASE("exclusion: a polygon that is not star-shaped, and a fill bounded by one (W188)") {
+  // A U of water, counter-clockwise: 30 m by 10 m with two arms 20 m long and a dry notch between
+  // them, which a ray from the centroid to the west arm's end crosses.
+  scene::WaterBody u;
+  u.level_m = 0.0;
+  for (const auto& [x, z] : std::vector<std::pair<f64, f64>>{
+           {0, 0}, {30, 0}, {30, 30}, {20, 30}, {20, 10}, {10, 10}, {10, 30}, {0, 30}})
+    u.shape.polygon.push_back(WorldPos{100.0 + x, 0.0, z});
+  // A fill seeded at (205, 5), its extent 100 m, bounded by a 12 m square from (200, 0).
+  scene::WaterBody fill;
+  fill.level_m = 0.0;
+  scene::WaterFill f;
+  f.seed = WorldPos{205.0, 0.0, 5.0};
+  f.max_extent_m = 100.0f;
+  f.bound = {WorldPos{200.0, 0.0, 0.0}, WorldPos{212.0, 0.0, 0.0}, WorldPos{212.0, 0.0, 12.0},
+             WorldPos{200.0, 0.0, 12.0}};
+  fill.shape.fill = f;
+  const scene::WaterBody bodies[] = {u, fill};
+  Exclusion ex;
+  REQUIRE(ex.build({}, {bodies, 2}, {}));
+  CHECK(ex.body_count() == 2u);
+  const f64 low = -1.0;
+  CHECK(ex.excluded_mm(ground_at(low), mm(115.0), mm(5.0), k_exclude_water));    // the base
+  CHECK(ex.excluded_mm(ground_at(low), mm(105.0), mm(25.0), k_exclude_water));   // an arm
+  CHECK(ex.excluded_mm(ground_at(low), mm(125.0), mm(29.0), k_exclude_water));   // the other
+  CHECK_FALSE(ex.excluded_mm(ground_at(low), mm(115.0), mm(20.0), k_exclude_water));  // notch
+  CHECK_FALSE(ex.excluded_mm(ground_at(low), mm(115.0), mm(31.0), k_exclude_water));
+  // The fill: inside its bound, and not past it though the ground is low within its extent.
+  CHECK(ex.excluded_mm(ground_at(low), mm(206.0), mm(6.0), k_exclude_water));
+  CHECK(ex.excluded_mm(ground_at(low), mm(211.9), mm(11.9), k_exclude_water));
+  CHECK_FALSE(ex.excluded_mm(ground_at(low), mm(212.1), mm(6.0), k_exclude_water));
+  CHECK_FALSE(ex.excluded_mm(ground_at(low), mm(230.0), mm(30.0), k_exclude_water));
 }
 
 TEST_CASE("exclusion: a body excludes the points of its outline whose ground is below its level") {

@@ -10,6 +10,8 @@
 
 #include <cmath>
 #include <cstring>
+#include <utility>
+#include <vector>
 
 using namespace engine;
 using namespace engine::scene_gen;
@@ -182,6 +184,26 @@ TEST_CASE("the heat load ranks the folded aspects, by hemisphere") {
   std::string why;
   CHECK_FALSE(pole.build(std::nan(""), {}, {}, &why));
   CHECK(!why.empty());
+}
+
+TEST_CASE("the site measures the distance to a polygon that is not star-shaped (W188)") {
+  // A U of water, counter-clockwise: 30 m by 10 m with two arms 20 m long and a dry notch 10 m wide
+  // between them, which a ray from the centroid to the west arm's end crosses.
+  scene::WaterBody u;
+  for (const auto& [x, z] : std::vector<std::pair<f64, f64>>{
+           {0, 0}, {30, 0}, {30, 30}, {20, 30}, {20, 10}, {10, 10}, {10, 30}, {0, 30}})
+    u.shape.polygon.push_back(WorldPos{x, 0.0, z});
+  Site site;
+  REQUIRE(site.build(46.5, {&u, 1}, {}));
+  CHECK(site.body_count() == 1);
+  const Ground flat;
+  const auto body_m = [&](f64 x, f64 z) {
+    return site.sample_mm(flat, mm(x), mm(z), k_site_water).body_m;
+  };
+  CHECK(body_m(5.0, 25.0) == 0.0);                    // in an arm
+  CHECK(std::fabs(body_m(15.0, 20.0) - 5.0) < k_eps);  // the notch: its walls
+  CHECK(std::fabs(body_m(15.0, 14.0) - 4.0) < k_eps);  // and its back
+  CHECK(std::fabs(body_m(15.0, 40.0) - std::sqrt(125.0)) < k_eps);  // an arm's corner
 }
 
 TEST_CASE("the site measures the distances to a channel's bank and a body's outline") {
