@@ -258,6 +258,7 @@ bool LiveWater::record(gfx::RenderGraph& graph, gfx::GpuTimer* timer, const char
   imported_graph_ = &graph;
   imports_valid_ = false;
   recorded_slot_ = -1;
+  recorded_graph_ = nullptr;
   if (!stepping()) return true;
   if (slot >= k_max_frame_slots)
     return fail(error, "water_live: a frame slot past the four the step keeps read-backs for");
@@ -276,6 +277,7 @@ bool LiveWater::record(gfx::RenderGraph& graph, gfx::GpuTimer* timer, const char
     imports_ = step_.record_ticks(graph, {lengths_, armed_count_}, options_.slots_per_tick,
                                   readback_, offset, timer, zone);
     imports_valid_ = true;
+    recorded_graph_ = &graph;
   }
   recorded_slot_ = static_cast<i32>(slot);
   recorded_tick_ = armed_[armed_count_ - 1].tick;
@@ -302,6 +304,7 @@ void LiveWater::commit(u32 slot) noexcept {
   committed_copy_ = step_.current_copy();
   armed_count_ = 0;
   recorded_slot_ = -1;
+  recorded_graph_ = nullptr;
 }
 
 void LiveWater::fold(u32 slot) noexcept {
@@ -348,12 +351,15 @@ StateView LiveWater::reader(gfx::RenderGraph& graph) {
   }
   // This recording's step, if it recorded, left the copy it wrote; otherwise the last committed one
   // holds the state (a recording that was never submitted changed nothing on the card).
-  const u32 copy = recorded_slot_ >= 0 ? step_.current_copy() : committed_copy_;
+  // Only in the graph that recording built: a reader of another graph (the recording never
+  // reached the queue) reads the committed copy.
+  const bool here = recorded_slot_ >= 0 && recorded_graph_ == &graph;
+  const u32 copy = here ? step_.current_copy() : committed_copy_;
   view.state = imports_.state[copy];
   view.bed = imports_.bed;
   view.state_address = step_.state_buffer(copy).address;
   view.bed_address = step_.bed_buffer().address;
-  view.tick = recorded_slot_ >= 0 ? recorded_tick_ : committed_tick_;
+  view.tick = here ? recorded_tick_ : committed_tick_;
   return view;
 }
 

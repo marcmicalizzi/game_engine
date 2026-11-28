@@ -96,7 +96,7 @@ What a resource is **not** is a query term. `ecs::register_system`'s debug check
 
 The executor is one per scheduler, set with `set_executor` and detached by setting a default one. The scheduler's own tick counter and game clock are the only clock; the executor is told them, and a world an executor drives refuses to step itself.
 
-**A host may step a scheduler with no executor at all** (ADR-0081 decision 5; roadmap W191, 2026-11-27): the executor's functions are null by default and `step()` skips them, so a scheduler whose systems are all in the table needs no ECS and no flecs. engine-view makes one at 60 Hz only for a scene with a live domain of water, holding the one table system `water_live.ticks`, and steps it once for each new frame index of a plain offscreen run ([water_live](water_live.md#a-scenes-domain)); it is not the animated world's `SimWorld::step`, which keeps its own count beside it until ADR-0038 moves engine-view to one scheduler.
+**A host may step a scheduler with no executor at all** (ADR-0081 decision 5; roadmap W191, 2026-11-27): the executor's functions are null by default and `step()` skips them, so a scheduler whose systems are all in the table needs no ECS and no flecs. engine-view makes one at 60 Hz only for a scene with a live domain of water, holding the one table system `water_live.ticks`, and steps it once for each new frame index of a plain offscreen run, from a tick observer in a session (a window's, a replay's), and once a recorded path frame from a timed flight's hook ([water_live](water_live.md#a-scenes-domain)); it is not the animated world's `SimWorld::step`, which keeps its own count beside it until ADR-0038 moves engine-view to one scheduler.
 
 ### The static table and tier filtering
 

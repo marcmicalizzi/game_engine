@@ -252,6 +252,7 @@ class LiveWater {
   gfx::BufferResource readback_;  // k_max_frame_slots blocks of ticks_per_frame() WaterLedgers
   // The handles this recording's step imported, for its reader.
   const gfx::RenderGraph* imported_graph_ = nullptr;
+  const gfx::RenderGraph* recorded_graph_ = nullptr;  // the graph this recording's ticks went into
   StepImports imports_{};
   bool imports_valid_ = false;
   LiveStats stats_{};

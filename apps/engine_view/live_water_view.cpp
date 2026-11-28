@@ -82,6 +82,7 @@ struct State {
   void* next_user = nullptr;
   u32 session_hz = 0;
   const f64* world_rate = nullptr;
+  bool said_freeze = false;
 };
 
 std::unique_ptr<State> g_state;
@@ -93,6 +94,17 @@ bool record_step(const renderer::FrameStepContext& context, void* user, std::str
 
 void commit_step(const renderer::FrameStepCommit& commit, void* user) {
   static_cast<State*>(user)->water.commit(commit.slot);
+}
+
+// The owner's decision A, said once (ADR-0081): the first freeze, and what it dropped from.
+void arm(State& s) {
+  s.water.prepare();
+  if (s.said_freeze || s.water.owed().freezes() == 0) return;
+  s.said_freeze = true;
+  std::fprintf(stderr,
+               "engine-view: live water \"%s\" fell a quarter second behind its ticks and froze "
+               "at tick %llu: ticks owed while it is frozen are dropped and counted\n",
+               s.name.c_str(), static_cast<unsigned long long>(s.water.owed().first_dropped()));
 }
 
 // After the observers chained before it, as the animated world's clock does (animation.h): step k
@@ -117,7 +129,7 @@ bool live_water_flight(bool restart_here, bool recorded, f64 world_rate, std::st
     s.water.set_world_rate(world_rate);
     s.scheduler->step();
   }
-  s.water.prepare();
+  arm(s);
   return true;
 }
 
@@ -175,7 +187,7 @@ void live_water_frame(u64 world_ticks, f64 world_rate) {
   g_state->water.set_world_rate(world_rate);
   while (g_state->scheduler->tick().value < world_ticks)
     g_state->scheduler->step();
-  g_state->water.prepare();
+  arm(*g_state);
 }
 
 JsonValue live_water_summary() {

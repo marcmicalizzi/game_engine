@@ -3407,8 +3407,8 @@ int run_offscreen(Options& options, Interactive& interactive) {
     // like with like.
     [[maybe_unused]] const bool timed_flight = !interactive.on && !options.benchmark.empty();
     auto animate_frame = [&]([[maybe_unused]] renderer::FrameDesc& frame,
-                             [[maybe_unused]] u64 frame_ticks) {
-      view::live_water_frame(frame_ticks, clock.world_rate);  // W191: the same 60 Hz steps
+                             [[maybe_unused]] u64 frame_ticks, bool water_ticks = true) {  // W191
+      view::live_water_frame(interactive.on || !water_ticks ? 0 : frame_ticks, clock.world_rate);
 #if ENGINE_VIEW_ANIMATION
       if (!animated || timed_flight) return;
       if (!interactive.on) {
@@ -4108,7 +4108,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
         frame.frame_index = f;
         frame.sky_time_s = sun_at(frame.frame_index);
         frame.world_time_s = clock.world_at(frame.frame_index);
-        animate_frame(frame, u64{f} + 1);
+        animate_frame(frame, u64{f} + 1, false);  // W191: a marker steps no water
         // A few frames at the marker's camera first, so a streamed scene has its pages and the
         // occlusion history is this view's, and then the picture — and a streamed world its ring.
         ok = world_before(frame.camera, WorldStep::complete, 0, f, false);

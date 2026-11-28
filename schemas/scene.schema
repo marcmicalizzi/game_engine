@@ -2135,10 +2135,6 @@ struct Georeference @version(1) {
   unit_m: f64 = 1
 }
 
-/// A scene: meshes, placements of them, and an optional terrain. Version 5 added `placements`,
-/// version 6 `sky`, version 7 `props`, version 8 `water` and `medium`, version 9 `fires`, version 10
-/// `formation`, version 11 `water_channels`, version 12 `sound`, version 13 `lamps` (R86)
-/// and a mesh's `sound` (S112, `Mesh` version 3), version 14 `georeference` (W186).
 /// Whether a live domain steps (ADR-0080 decision 4 and the owner's sixth: baked is the default for
 /// every scene that says nothing). `Baked`: the domain is carried and nothing steps.
 enum LiveWaterTier : u8 {
@@ -2196,6 +2192,11 @@ struct LiveWater @version(1) {
   water: LiveWaterRegion[]
 }
 
+/// A scene: meshes, placements of them, and an optional terrain. Version 5 added `placements`,
+/// version 6 `sky`, version 7 `props`, version 8 `water` and `medium`, version 9 `fires`, version 10
+/// `formation`, version 11 `water_channels`, version 12 `sound`, version 13 `lamps` (R86)
+/// and a mesh's `sound` (S112, `Mesh` version 3), version 14 `georeference` (W186).
+/// Version 15 `live_water` (W191).
 struct Scene @version(15) @additive(14, 15) {
   /// "engine.scene.v1". Empty is accepted, for the files written before the field existed.
   format: string
@@ -3529,6 +3530,9 @@ struct FlythroughSlow @version(1) {
 /// null and the distribution is under `reconstructed` when the run was not a native measurement.
 ///
 /// Version 22 (T216): `runs`, the visible list's runs, in an offscreen run's summary as well.
+///
+/// Version 23 (W191): `live_water`, the scene's live domain of water (docs/subsystems/water_live.md,
+/// "A scene's domain"), null for a scene with none.
 struct FlythroughSummary @version(23) {
   /// "engine.flythrough.v1".
   format: string

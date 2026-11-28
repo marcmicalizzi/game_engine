@@ -246,3 +246,71 @@ TEST_CASE("water_live: a steady frame's record and commit allocate nothing") {
   }
   CHECK(counted == 0);
 }
+
+TEST_CASE("water_live: a frame owing the most ticks it carries takes one timer zone") {
+  // The renderer's timer holds one zone a registered frame step (R252): however many ticks, slots
+  // and passes a frame records, the step opens its zone in its first pass and closes it in its
+  // last, with nothing nested. A timer with room for two zones keeps both the step's and the one
+  // recorded after it.
+  gfx::Device device;
+  if (!open_device(device)) return;
+  LiveWater live;
+  std::string error;
+  REQUIRE_MESSAGE(live.create(device, dam_domain(), LiveOptions{}, &error), error);
+  gfx::GpuTimer timer;
+  REQUIRE_MESSAGE(timer.create(device, 1, 2, &error), error);
+  if (!timer.supported()) {
+    MESSAGE("no timestamps on this device");
+    return;
+  }
+  gfx::RenderGraph graph(device);
+  for (u64 t = 1; t <= 4; ++t) live.owe_tick(t);  // max_slots / slots_per_tick: four a frame
+  for (u32 f = 0; f < 2; ++f) {
+    live.prepare();
+    graph.reset();
+    REQUIRE(live.record(graph, &timer, "water_live", 0, &error));
+    REQUIRE(graph.compile(&error));
+    REQUIRE(gfx::submit_immediate(
+        device,
+        [&](gfx::CommandList c) {
+          timer.begin_frame(c, 0);
+          graph.execute(c);
+          timer.begin(c, "after");
+          timer.end(c);
+          timer.end_frame(c);
+        },
+        &error));
+    live.commit(0);
+  }
+  // The second frame's begin_frame read the first's zones.
+  REQUIRE(timer.results().size() == 2);
+  CHECK(std::string(timer.results()[0].name) == "water_live");
+  CHECK(std::string(timer.results()[1].name) == "after");
+  CHECK(timer.ms("water_live") > 0.0);
+  CHECK(live.stats().ticks_committed == 4);
+}
+
+TEST_CASE("water_live: a reader of another graph reads the committed copy, not an unsent one") {
+  // Three slots a tick flip the copy an odd number of times, so a recording that never reached
+  // the queue leaves the host's flag on the copy it did not write.
+  gfx::Device device;
+  if (!open_device(device)) return;
+  LiveWater live;
+  std::string error;
+  LiveOptions odd;
+  odd.slots_per_tick = 3;
+  odd.max_slots = 12;
+  REQUIRE_MESSAGE(live.create(device, dam_domain(), odd, &error), error);
+  const u32 committed = live.step().current_copy();
+  live.owe_tick(1);
+  live.prepare();
+  gfx::RenderGraph a(device);
+  REQUIRE(live.record(a, nullptr, "water_live", 0, &error));  // never submitted
+  REQUIRE(live.step().current_copy() != committed);
+  CHECK(live.reader(a).state_address == live.step().state_buffer(live.step().current_copy()).address);
+  CHECK(live.reader(a).tick == 1);
+  gfx::RenderGraph b(device);
+  const water_live::StateView view = live.reader(b);
+  CHECK(view.state_address == live.step().state_buffer(committed).address);
+  CHECK(view.tick == 0);
+}

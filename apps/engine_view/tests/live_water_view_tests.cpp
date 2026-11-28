@@ -138,8 +138,11 @@ TEST_CASE("engine-view: a replayed session steps the live domain on the world's 
   // one set before it; the fixture's session ticks at 240 Hz, so four session ticks a world tick.
   const char* relative = "content/input-logs/sessions/fly-synthetic.jsonl";
   const std::string log = test::data_path(std::string(ENGINE_SOURCE_DIR "/") + relative, relative);
+  // With the final capture where the replay ended: a frame drawn again, which owes no tick.
+  const test::TempDir tmp("live_water_replay");
   const Run run = run_view({"--replay-input", log, "--scene", scene_path(), "--offscreen",
-                            "--width", "160", "--height", "90", "--audio", "off"});
+                            "--width", "160", "--height", "90", "--audio", "off",
+                            "--capture", tmp.file("end.png")});
   if constexpr (ENGINE_VIEW_WATER_LIVE == 0) {
     if (run.exit_code != 3) {
       CHECK(run.exit_code == 1);
@@ -216,4 +219,34 @@ TEST_CASE("engine-view: every repeat of a timed flight steps the same water from
     CHECK(std::string(block2->find("state_hash")->as_string()) ==
           std::string(block->find("state_hash")->as_string()));
   }
+}
+
+TEST_CASE("engine-view: a scene with no live domain has no live water and no frame step time") {
+  // ADR-0081 decision 12: nothing is made, so nothing is reported and nothing is timed.
+  const test::TempDir tmp("live_water_none");
+  const std::string scene = tmp.file("scene.json");
+  REQUIRE(io::write_file(scene, R"({"format":"engine.scene.v1","name":"no live water",
+      "terrain":{"size":65,"extent":96,"seed":1,"dune_height":0.05,"dune_wavelength":40}})") ==
+          io::Status::Ok);
+  const std::string path = tmp.file("path.json");
+  REQUIRE(io::write_file(path, R"({"format":"engine.camera-path.v1","name":"none","fps":30,
+      "keys":[{"time":0,"position":[-30,12,-24],"target":[0,0,0]},
+              {"time":1,"position":[30,12,-24],"target":[0,0,0]}]})") == io::Status::Ok);
+  const Run run = run_view({"--scene", scene, "--camera-path", path, "--benchmark",
+                            tmp.file("b.jsonl"), "--repeat", "1", "--warmup", "2", "--offscreen",
+                            "--width", "160", "--height", "90", "--audio", "off"});
+  if (run.exit_code == 3) {
+    MESSAGE("engine-view unavailable here: " << run.output);
+    return;
+  }
+  REQUIRE_MESSAGE(run.exit_code == 0, run.output);
+  JsonValue summary;
+  REQUIRE_MESSAGE(summary_of(run, summary), run.output);
+  const JsonValue* block = summary.find("live_water");
+  CHECK((block == nullptr || block->is_null()));
+  const JsonValue* gpu = summary.find("gpu_ms");
+  REQUIRE(gpu != nullptr);
+  const JsonValue* steps = gpu->find("frame_steps");
+  REQUIRE_MESSAGE(steps != nullptr, run.output);
+  CHECK(number(*steps, "max") == 0.0);
 }
