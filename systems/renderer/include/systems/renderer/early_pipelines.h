@@ -58,6 +58,9 @@ struct ResolveVariant {
   // A smooth material (R71, `GpuScene::has_reflective_materials`): never predicted, since only the
   // load reads the materials; a scene with one makes one more compile.
   bool reflect = false;
+  // A material seen through (R235, GpuScene::has_transmitting_materials): from the mesh files,
+  // read on the worker (MeshDeclarations::transmit); nothing in the scene file says it.
+  bool transmit = false;
   // A material projected by its surface's facing (R236, `GpuScene::has_projected_materials`): the
   // scene's `Mesh.projection` over a mesh no file of which is read, and the files' own words on the
   // worker (`MeshDeclarations::projection`).
@@ -102,6 +105,7 @@ struct MeshDeclarations {
   // transmission, a generator's own word (`assets::MeshGeneratorDesc::foliage`).
   bool foliage = false;
   bool projection = false;  // a material the load projects by its surface's facing (R236)
+  bool transmit = false;    // a material seen through (R235): a transmission over 0, not masked
   bool operator==(const MeshDeclarations&) const noexcept = default;
 };
 
@@ -128,8 +132,8 @@ struct MeshFileToRead {
 // is unreadable, truncated, of another container version, or whose lengths claim more than it holds
 // declares nothing of its own, and nothing is allocated past its size: a wrong guess is one more
 // compile. A fact `out` already holds true is not read for again (R240): a generator's file is not
-// read once `foliage` is known, nor a container's material records, its section 55 once `specular`
-// is, its section 33 once `stochastic` and `projection` both are.
+// read once `foliage` is known, nor a container's material records, its section 55 once
+// `specular` and `transmit` both are, its section 33 once `stochastic` and `projection` both are.
 // `projection` (R236) is the scene's word on the projection, applied after `sampling` by
 // `apply_mesh_projection`; `MeshDeclarations::projection` is any material projected at the end (a
 // glTF's `extras.projection` of "mesh" or "world" in any case, a container's section 33 bit).
@@ -159,7 +163,8 @@ struct ResolveKey {
   // The bindless set's capacity as the device clamped it: the pipeline layout is a function of it,
   // so a renderer whose scene's set has another shape never takes a pipeline made for this one.
   gfx::BindlessConfig layout;
-  bool reflect = false;  // R71's specialization
+  bool reflect = false;     // R71's specialization
+  bool transmit = false;    // R235's
   bool projection = false;  // R236's
   bool operator==(const ResolveKey&) const noexcept = default;
 };

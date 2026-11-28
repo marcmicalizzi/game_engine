@@ -620,6 +620,42 @@ inline constexpr u32 projection_phase_mm(i32 cell, u32 tile_mm) noexcept {
   const u32 c = cell < 0 && m != 0u ? tile_mm - m : m;
   return (c * (64000u % tile_mm)) % tile_mm;
 }
+// **A pane that is seen through** (R235; renderer.md, "Glass seen through"; surface_reflect.slang):
+// bit 20 of the flags word, a bit of the surface class as `k_material_may_reflect` is (the class
+// table below), set by `set_transmission` where a material states `KHR_materials_transmission` at
+// a factor over zero, the factor (clamped to 0..1) in `uv_offset.w`, a word only an alpha-tested
+// material reads. An alpha-tested material is refused and drawn as it was (it keeps its mask: the
+// two would share the word), and so is a material of another class. Call it after
+// `set_uv_transform` and `set_alpha_mask`. Bit 21 is the row's as well, kept for the transmission
+// map's stage (`transmissionTexture`, not read yet; renderer.md has what it needs).
+inline constexpr u32 k_material_transmits = 1u << 20;
+inline bool set_transmission(ResolveMaterial& material, f32 factor) noexcept {
+  // Another class's bit 20 is its own (the water's shore): it is left as it is.
+  if (!material_surface_class(material.flags)) return false;
+  material.flags &= ~k_material_transmits;
+  if ((material.flags & k_material_alpha_mask) != 0u) return false;
+  if (!(factor > 0.0f)) return true;  // a NaN or nothing: an opaque material, as before
+  material.flags |= k_material_transmits;
+  material.uv_offset.w = factor < 1.0f ? factor : 1.0f;
+  return true;
+}
+// Whether a material row is seen through, and how much of its diffuse becomes transmission.
+inline bool material_transmits(const ResolveMaterial& material) noexcept {
+  return material_surface_class(material.flags) && (material.flags & k_material_transmits) != 0u;
+}
+inline f32 material_transmission(const ResolveMaterial& material) noexcept {
+  return material_transmits(material) ? material.uv_offset.w : 0.0f;
+}
+// The specialization constant surface_reflect.slang's `k_scene_transmit` is: 1 only where the scene
+// has a material that is seen through (`GpuScene::has_transmitting_materials`), so every other
+// scene's resolve has none of the through ray's lines. Unset, it is 0.
+inline constexpr u32 k_spec_scene_transmit = 235u;
+// Set, a pixel of a material that is seen through gives up its diffuse share to what lies behind
+// it, traced straight through the pane (`surface_through`); clear, it draws what it drew before
+// R235. Only the ray-traced modules read it, and only in a pipeline whose `k_spec_scene_transmit`
+// is 1. Bit 26 is the row's as well, kept for light through a pane for the shadow rays (the second
+// half; renderer.md, "Glass seen through").
+inline constexpr u32 k_shadow_surface_transmit = 1u << 25;
 // A share (0..1) as the four-bit code the byte holds: the nearest fifteenth; a NaN reads 0.
 inline u32 foliage_code(f32 share) noexcept {
   const f32 clamped = share > 0.0f ? (share < 1.0f ? share : 1.0f) : 0.0f;
@@ -971,9 +1007,11 @@ static_assert((k_material_terrain_flags & k_material_common_flags) == 0,
               "a terrain flag is a common flag's bit: readers that ask no class would misread it");
 static_assert((k_material_water_flags & k_material_common_flags) == 0,
               "a water flag is a common flag's bit: readers that ask no class would misread it");
-inline constexpr u32 k_material_surface_flags =
-    k_material_may_reflect | k_material_projected | k_material_projected_world;
-static_assert(std::popcount(k_material_surface_flags) == 3, "two surface flags share a bit");
+inline constexpr u32 k_material_surface_flags = k_material_may_reflect | k_material_transmits |
+                                                k_material_projected | k_material_projected_world;
+static_assert(std::popcount(k_material_surface_flags) == 4, "two surface flags share a bit");
+static_assert((k_material_surface_flags & k_material_water_shore) == k_material_transmits,
+              "R235's bit is the water class's shore bit: only the class tells them apart");
 static_assert((k_material_surface_flags & k_material_common_flags) == 0,
               "a surface flag is a common flag's bit: readers that ask no class would misread it");
 

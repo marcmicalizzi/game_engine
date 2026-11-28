@@ -1892,6 +1892,12 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   surface.roughness = roughness;
   surface.metallic = sampled.metallic;
   surface.specular = material_specular(material);  // R234: zero but where the material declares its own
+#ifdef RESOLVE_RAY_SHADOWS
+  // R235: a pane seen through keeps 1 - t of its diffuse (brdf.slang), which every light takes.
+  const float transmission = surface_transmission(params, material);
+  if (k_scene_transmit && transmission > 0.0)
+    surface.albedo = brdf_transmitting_albedo(albedo, transmission);
+#endif
   // **Foliage optics** (R164; brdf.slang, "foliage"; renderer.md, "Foliage lit from both sides"):
   // a material that declares them takes a light from behind its sheet (transmitted) and, for the
   // share of it whose normals are a sphere's, from any side; its shadow ray leaves from the side of
@@ -2122,6 +2128,14 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     // R71: after the occlusion map. The constant first, so a pipeline without it drops the line and
     // the variable at the driver's first fold rather than after its value is propagated.
     if (k_scene_reflect && traced) indirect += traced_specular;
+    // R235: what lies behind a pane seen through, in the share its surface does not reflect
+    // (surface_reflect.slang, `surface_through`), after the occlusion map as the traced share is.
+    if (k_scene_transmit && transmission > 0.0) {
+      const float3 behind = hit_raw_ambient(params, sky, has_sky, -surface.normal);
+      indirect += surface_through(params, s, surface, ray_bias, behind) *
+                  brdf_transmitted_share(albedo, surface.metallic, transmission,
+                                         brdf_env_specular_of(surface, n_dot_v));
+    }
 #endif
     // **A light too faint to test** (renderer.md; R115, after Ward, "Adaptive Shadow Testing for
     // Ray Tracing", 1991): with the lights' shadows traced, a light whose unshadowed contribution

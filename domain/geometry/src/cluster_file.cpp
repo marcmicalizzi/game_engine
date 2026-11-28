@@ -930,9 +930,20 @@ bool read_memory(std::span<const u8> bytes, ClusterFileData& out, std::string* e
   if (const ClusterFileSection* specular =
           found[static_cast<u32>(ClusterSection::MaterialSpecular)];
       specular != nullptr && specular->element_count != 0) {
-    if (specular->element_size != sizeof(ClusterFileMaterialSpecular))
-      return fail(error, "cluster file section material_specular is not 24-byte records");
-    copy_section(bytes, *specular, result.material_specular);
+    // 32-byte records since R235; a section of 24-byte ones, written before, reads as no
+    // transmission (cluster_file.h).
+    if (specular->element_size == k_material_specular_record_v1) {
+      const u32 count = static_cast<u32>(specular->element_count);
+      result.material_specular.resize(count, ClusterFileMaterialSpecular{});
+      for (u32 i = 0; i < count; ++i)
+        std::memcpy(&result.material_specular[i],
+                    bytes.data() + specular->offset + u64{i} * k_material_specular_record_v1,
+                    k_material_specular_record_v1);
+    } else if (specular->element_size != sizeof(ClusterFileMaterialSpecular)) {
+      return fail(error, "cluster file section material_specular is not 24- or 32-byte records");
+    } else {
+      copy_section(bytes, *specular, result.material_specular);
+    }
   }
   if (const ClusterFileSection* lights = found[static_cast<u32>(ClusterSection::Lights)];
       lights != nullptr && lights->element_count != 0) {

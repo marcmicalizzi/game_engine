@@ -197,6 +197,23 @@ float3 brdf_env_albedo(BrdfSurface s, float n_dot_v) {
   return s.albedo * clamp(1.0 - (max(own, 0.0) - max(stand_in, 0.0)), 0.0, 1.0);
 }
 
+// ---- a pane seen through (R235; KHR_materials_transmission, thin-walled) -----------------------
+//
+// The extension moves the transmission factor t of the dielectric's diffuse lobe into a specular
+// transmission lobe tinted by the base colour; a thin-walled pane (no KHR_materials_volume) passes
+// the view straight through. So the diffuse keeps 1 - t of the albedo (`brdf_transmitting_albedo`)
+// and what lies behind the pane reaches the eye at t (1 - metallic) times the base colour times
+// what the surface does not reflect at this view, `share` being `brdf_env_specular_of`. The
+// reflected and transmitted shares therefore never sum past one in a channel. renderer.md, "Glass
+// seen through", has the derivation and what the through ray is.
+float3 brdf_transmitted_share(float3 base_color, float metallic, float transmission, float3 share) {
+  return saturate(base_color) * saturate(float3(1.0) - share) *
+         (saturate(transmission) * (1.0 - metallic));
+}
+float3 brdf_transmitting_albedo(float3 albedo, float transmission) {
+  return albedo * (1.0 - saturate(transmission));
+}
+
 // ---- the environment: the sky above the horizon, the ground below it ---------------------------
 //
 // The resolve's indirect term sees an environment of two halves, the sky above the horizon and the

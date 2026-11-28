@@ -2541,6 +2541,103 @@ water's `shade_hit`), no reflection of a reflection, no refraction (R235 attache
 `surface_trace`), and what stands farther than the shell outside every frustum and every caster
 volume is not in a pane.
 
+## Glass seen through
+
+Roadmap R235 (batch 78, stage A; the Toronto proof of concept's gap G-T4, 2026-11-25: a curtain
+wall was an opaque dark panel, with no lit room behind it). `KHR_materials_transmission` was read
+and not drawn; a pane that states it is now seen through wherever the resolve traces.
+
+**What the extension says** (the Khronos text, read 2026-11-27; the specification's own licence
+lets it be used and reproduced unmodified): the factor, times the R channel of
+`transmissionTexture`, moves that share of the dielectric's **diffuse** lobe into a specular
+transmission lobe tinted by the base colour — `base = mix(diffuse_brdf(baseColor),
+specular_btdf(α) * baseColor, transmission)` under the unchanged Fresnel mix with the specular
+layer. The surface is **infinitely thin** (two surfaces back to back, so there is no average
+refraction: the view passes straight through); `KHR_materials_volume` is what adds a thickness,
+refraction and absorption by distance. A metal absorbs what enters it, so the metallic part
+transmits nothing. `alphaMode` is coverage, not transparency: a pane is `OPAQUE`. The minimum the
+text asks of a real-time renderer is that opaque objects show through.
+
+**The design** (`surface_reflect.slang`, "glass seen through"; `brdf.slang`, "a pane seen
+through"):
+
+- **The shares.** A pane of factor t keeps `1 - t` of its diffuse albedo (`brdf_transmitting_albedo`,
+  applied once to the surface the resolve shades, so the sun, the point lights and the ambient all
+  take it), and what lies behind it reaches the eye at `t (1 - metallic) baseColor (1 - share)`,
+  `share` being what the surface reflects at this view (`brdf_env_specular_of`, R234's reflectance
+  where the material declares one) — so **the reflected and the transmitted shares never sum past
+  one in a channel**, and with t = 1 the diffuse is none and the three together are at most one
+  (`transmission_tests.cpp` holds the reference, `brdf_reference.h`, to that over a grid of 900
+  combinations). The reflected share is R71's ray where the pane is smooth, the ambient where not.
+  Where the metallic parameter is between 0 and 1 the conductor's F0 takes the reduced albedo: exact
+  at metallic 0, which is glass.
+- **The through ray.** One ray from the far side of the pane's plane (lifted by `ray_offset`, the
+  receiver's own grid, as every ray here), **straight along the view**: a thin wall offsets the view
+  by its thickness times a refraction's sine, under a centimetre for a 6 mm pane at any angle, and
+  bends none of it. It meets what a reflection's ray meets — the frame's top-level structure with the
+  shadow rays' masks (`trace_scene_hit`) and, where the frame keeps casters, the eye's shell, which a
+  scene with a pane carries as one with a mirror does — and what it meets is shaded as R71's hit is
+  (`shade_hit`, its sun shadow traced) and seen through the air along the whole path.
+- **How many panes.** A surface the ray meets that is itself seen through is **passed**, its tint
+  taken from its record alone (base colour factor times its factor, less its dielectric's face-on
+  reflectance; no texture read, no light of its own), in at most **three** traces a pixel
+  (`k_transmit_rays`): a box pane's far face, then a second pane's two faces. Past that, what lies
+  along the ray is the sky. A pane modelled as one face costs one ray where the room is behind it, a
+  box pane two, and a second box pane behind the first three.
+- **A rough pane.** The through ray takes the reflection's fade in roughness (whole to 0.10, none
+  from 0.20): past it the pane passes the hemisphere behind it (the ambient at the reversed normal),
+  so frosted glass glows with the light behind it rather than showing a picture. A glossy
+  transmission lobe is the glossy reflection's later stage, in reverse.
+- **The tiers.** Under a rasterized primary with ray queries the resolve traces the through ray from
+  the pane's pixel; under traced primaries (`--raster rt`) the pane is the primary's hit, the same
+  visibility buffer and the same resolve, so the path goes on the same way. **Where the device has
+  no ray queries the pane draws what it drew** (the plain resolve has none of these lines): an
+  opaque panel. The reference path tracer does not draw transmission yet: a pane is opaque there.
+- **Which materials.** By the record: `gfx::k_material_transmits`, bit 20 of the flags word, a bit
+  of the surface class (the class table in `visibility_resolve.h`; the water class's bit 20 is its
+  shore's), set by `gfx::set_transmission` in `fill_material`, the factor in `uv_offset.w`. **An
+  alpha-tested pane is refused** and drawn as it was (the cutoff's word is the same one; the
+  specification allows coverage with transmission, which is a later stage), with a warning naming
+  the material. A tile's mesh arriving later with a pane, in a scene whose load had none, draws it
+  opaque.
+- **A scene with none pays nothing.** Every line sits behind `k_scene_transmit`, the specialization
+  constant `gfx::k_spec_scene_transmit` (235), false unless the scene's load found a material seen
+  through (`GpuScene::has_transmitting_materials`, logged as "materials seen through"); the early
+  compile predicts it from the mesh files on its worker (`MeshDeclarations::transmit`: a glTF's
+  `KHR_materials_transmission` over zero on a material that is not `MASK`, or section 55's
+  transmission). The frame's bit is `gfx::k_shadow_surface_transmit` (25), set where the scene has a
+  pane and the resolve traces, behind `renderer.glass.through` (1 on, 0 the pane opaque as before).
+- **What a through ray cannot see is the reflection's limit**: a room behind a pane that is outside
+  every frustum, or that the camera's occlusion test dropped behind the pane, and farther than the
+  eye's shell, is not in the frame's structures, and the pane shows the sky there (roadmap R257,
+  "what a reflection can see"). The fixture's room is within the shell.
+
+**The texture and the volume, not yet.** `transmissionTexture` is read and **not drawn**: the pane
+is seen through at its factor, which a map can only lower, and the import says so
+(`k_ext_transmission_texture`). Drawing it needs a sixth texture slot carried by the container and
+the GPU record (a texture index with no free word for it in `ResolveMaterial`; bit 21 of the flags
+word is kept for it). `KHR_materials_volume` (a thick pane: refraction by `ior` at both faces,
+absorption by distance from `attenuationColor` and `attenuationDistance` over `thicknessFactor`) is
+read and not drawn: it needs the ray bent at the near face and again at the far one, a thickness the
+pane's record carries, and Beer's law on the segment between, all inside the same loop.
+
+**Light through a pane** (the second half, not built). A shadow ray that meets a pane seen through
+should not be stopped by it: the pane is then built **non-opaque** into the frame's structures, as a
+masked pair is, and the shadow rays' candidate loop decides it by its material — commit where the
+material is not seen through, otherwise multiply the ray's transmittance by the pane's tint and go
+on. That gives the room behind a curtain wall the sun through the glass on its floor (and the bounce,
+whose rays use the same loop), at the cost of every pane's triangles becoming candidates a shadow ray
+must decide (an any-hit's work on what is now an opaque hit) and a transmittance the shadow query
+returns instead of a bit. The frame's bit for it is `shadow_flags` bit 26, kept.
+
+**The fixture** is `content/test-scenes/glass-room`: a box room behind a front of a clear pane
+(transmission 1), glass-street's opaque curtain wall and a tinted pane (0.5), its back wall green;
+`surface_transmit_tests.cpp` counts the green in the clear pane's pixels against none with the
+switch off, fewer in the tinted pane's, none in the curtain wall's, every changed pixel a pane's seen
+through, the ids unmoved and the same frame twice the same bytes, on both tiers; writes the
+exporter's pane (a roughness factor of 1 times a map of 0.06, its transmission a factor and a
+texture) and counts the same; and holds glass-street, which reflects and is not seen through, to the
+same bytes with the switch on and off.
 ## Alpha-tested geometry
 
 Roadmap R65 (plan 04 §4.3). A material whose glTF `alphaMode` is `MASK` draws nothing where its base

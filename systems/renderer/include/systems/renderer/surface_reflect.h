@@ -38,4 +38,10 @@ u32 surface_reflect_flags(u64 frame_index) noexcept;
 // a reflection holds what the frame's cut and its other casters hold.
 f32 surface_reflect_shell_m() noexcept;
 
+// `renderer.glass.through` (R235; renderer.md, "Glass seen through"): the bit a frame sets where
+// the scene has a material seen through and the resolve traces, `gfx::k_shadow_surface_transmit`; 0
+// off, and the pane is drawn opaque as before. Its rays meet what a reflection's meet, the shell
+// included.
+u32 surface_transmit_flags() noexcept;
+
 }  // namespace engine::renderer

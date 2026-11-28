@@ -529,12 +529,24 @@ struct ClusterFileUv1Slots {
 // 2) for whichever the source stated; the numbers are the importer's, validated
 // (`assets::Material::ior`, `specular`, `specular_color`), and a material that stated neither holds
 // the extensions' defaults — 1.5, 1 and white — which draw what it always drew.
+//
+// **Since R235 the record is 32 bytes**: `transmission` is `KHR_materials_transmission`'s factor
+// (0..1, validated by the importer; `extensions` then holds `assets::k_ext_transmission`, bit 4),
+// and `reserved` is zero, kept for the transmission map's stage. The section is written when any
+// material states its own reflectance or a transmission. A reader takes a section of 24-byte
+// records too, as the extensions' defaults with no transmission: a container built before R235
+// keeps its key and its bytes, and one whose source states a transmission was rebuilt under the
+// source hash's tag for it (assets.md, "Material extensions").
 struct ClusterFileMaterialSpecular {
   u32 extensions = 0;
   f32 ior = 1.5f;
   f32 specular = 1.0f;
   Vec3 color{1.0f, 1.0f, 1.0f};
+  f32 transmission = 0.0f;
+  u32 reserved = 0;
 };
+// The record's size before R235, which a reader still takes.
+inline constexpr u32 k_material_specular_record_v1 = 24;
 
 // A punctual light the glTF declares (`KHR_lights_punctual`), as section 51 records it (G2). 80
 // bytes. In the mesh's space, like the positions: `position` the node's world translation,
@@ -636,7 +648,8 @@ static_assert(sizeof(ClusterFileImpostor) == 48, "a cluster file impostor record
 static_assert(sizeof(ClusterFilePerch) == 32, "a cluster file perch is 32 bytes");
 static_assert(sizeof(ClusterFileDoor) == 48, "a cluster file door is 48 bytes");
 static_assert(sizeof(ClusterFileUv1Slots) == 24, "a material's second-UV slots are 24 bytes");
-static_assert(sizeof(ClusterFileMaterialSpecular) == 24, "a material's reflectance record is 24 bytes");
+static_assert(sizeof(ClusterFileMaterialSpecular) == 32,
+              "a material's reflectance record is 32 bytes");
 static_assert(sizeof(ClusterFileLight) == 80, "a cluster file light is 80 bytes");
 static_assert(sizeof(ClusterFileCamera) == 80, "a cluster file camera is 80 bytes");
 static_assert(sizeof(ClusterFileSection) == 24, "a cluster file section record is 24 bytes");

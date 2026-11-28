@@ -1,0 +1,30 @@
+{
+  "format": "engine.scene.v1",
+  "name": "glass-room",
+  "camera_path": "camera-path.json",
+  "description": "A box room behind a front of three panes, seen from the street at Toronto's latitude in late May: a clear pane seen through (KHR_materials_transmission 1), a curtain wall that is not (glass-street's), and a blue pane that lets half through, with the room's back wall green, its other walls white and a lamp under its roof: the fixture of glass seen through (roadmap R235, renderer.md \"Glass seen through\"; README.md).",
+  "sky": {"latitude_deg": 43.65, "day_of_year": 140, "turbidity": 2.5},
+  "meshes": [
+    {"name": "clear", "path": "clear.gltf"},
+    {"name": "opaque", "path": "opaque.gltf"},
+    {"name": "tinted", "path": "tinted.gltf"},
+    {"name": "white", "path": "white.gltf"},
+    {"name": "green", "path": "green.gltf"},
+    {"name": "pavement", "path": "pavement.gltf"}
+  ],
+  "instances": [
+    {"mesh": 5, "name": "street", "translation": [0, -0.1, 0], "scale": [60, 0.2, 60]},
+    {"mesh": 0, "name": "clear pane", "translation": [2, 1.5, -2], "scale": [0.02, 3, 2]},
+    {"mesh": 1, "name": "curtain wall", "translation": [2, 1.5, 0], "scale": [0.02, 3, 2]},
+    {"mesh": 2, "name": "tinted pane", "translation": [2, 1.5, 2], "scale": [0.02, 3, 2]},
+    {"mesh": 4, "name": "green back wall", "translation": [8.1, 1.5, 0], "scale": [0.2, 3.2, 12.4]},
+    {"mesh": 3, "name": "north wall", "translation": [5, 1.5, -6.1], "scale": [6.4, 3.2, 0.2]},
+    {"mesh": 3, "name": "south wall", "translation": [5, 1.5, 6.1], "scale": [6.4, 3.2, 0.2]},
+    {"mesh": 3, "name": "roof", "translation": [5, 3.1, 0], "scale": [6.4, 0.2, 12.4]},
+    {"mesh": 3, "name": "front north of the panes", "translation": [2, 1.5, -4.6], "scale": [0.2, 3.2, 3.2]},
+    {"mesh": 3, "name": "front south of the panes", "translation": [2, 1.5, 4.6], "scale": [0.2, 3.2, 3.2]}
+  ],
+  "lamps": [
+    {"name": "under the roof", "position": [5, 2.7, 0], "color": [1.0, 0.85, 0.65], "intensity": 400, "radius_m": 0.1}
+  ]
+}

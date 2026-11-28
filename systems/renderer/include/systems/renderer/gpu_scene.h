@@ -653,6 +653,9 @@ class GpuScene {
   // family is made with the projection's lines; without, they fold out. A tile's arriving later
   // draws at its UVs (logged).
   bool has_projected_materials() const noexcept { return has_projected_materials_; }
+  // A row seen through (gfx::material_transmits; R235): the resolve's family is made with the
+  // through ray's lines; without, they fold out. A tile's arriving later draws opaque, as before.
+  bool has_transmitting_materials() const noexcept { return has_transmitting_materials_; }
   // The terrain's mask level as uploaded (renderer.md, "Ground materials by place"): its bytes on
   // the GPU (page table and tiles) and its resident tiles; zero for a terrain without masks.
   u64 terrain_mask_bytes() const noexcept { return terrain_mask_bytes_; }
@@ -2466,6 +2469,7 @@ class GpuScene {
   bool has_specular_materials_ = false;    // R234: see has_specular_materials()
   bool has_projected_materials_ = false;   // R236: see has_projected_materials()
   bool has_reflective_materials_ = false;  // R71: see has_reflective_materials()
+  bool has_transmitting_materials_ = false;  // R235: see has_transmitting_materials()
   u64 terrain_mask_bytes_ = 0;
   u32 terrain_mask_tiles_ = 0;
   bool has_water_ = false;                 // a material of the table carries gfx::k_material_water

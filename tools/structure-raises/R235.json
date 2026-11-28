@@ -1,0 +1,15 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R235",
+  "reason": "R235 stage A, glass seen through: the frame's transmit bit and the shell for its rays in record_frame, the scene's has_transmitting_materials flag and its count in gpu_scene, the design section 'Glass seen through' on renderer.md, the specialization and flags-word sentences on gfx.md, section 55's 32-byte record on geometry.md",
+  "date": "2026-11-27",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.record_frame.lines": 7,
+    "renderer.gpu_scene_cpp.lines": 5,
+    "renderer.gpu_scene_h.lines": 4,
+    "page:docs/subsystems/renderer.md": 8234,
+    "page:docs/subsystems/gfx.md": 494,
+    "page:docs/subsystems/geometry.md": 422
+  }
+}

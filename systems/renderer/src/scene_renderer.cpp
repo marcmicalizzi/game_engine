@@ -365,12 +365,13 @@ const char* resolve_module_name(bool shadows, bool water, bool terrain, bool sto
 
 // R177: one SPIR-V, the foliage lines folded out by the driver where the scene has none.
 gfx::Specialization resolve_specialization(bool foliage, bool light_cap, bool specular,
-                                           bool reflect, bool projection) noexcept {
+                                           bool reflect, bool transmit, bool projection) noexcept {
   gfx::Specialization spec;
   if (!foliage) spec.set(gfx::k_spec_scene_foliage, 0u);
   if (!light_cap) spec.set(gfx::k_spec_scene_light_cap, 0u);  // R213
   if (!specular) spec.set(gfx::k_spec_scene_specular, 0u);    // R234
   if (reflect) spec.set(gfx::k_spec_scene_reflect, 1u);        // R71
+  if (transmit) spec.set(gfx::k_spec_scene_transmit, 1u);      // R235
   if (!projection) spec.set(gfx::k_spec_scene_projection, 0u);  // R236
   return spec;
 }
@@ -1107,7 +1108,8 @@ bool SceneRenderer::create_frame_pass_pipelines(std::string* error) {
   resolve_desc.color_format = k_frame_pass_format;
   resolve_desc.specialization = resolve_specialization(
       scene_->has_foliage_materials(), light_cap_, scene_->has_specular_materials(),
-      scene_->has_reflective_materials(), scene_->has_projected_materials());
+      scene_->has_reflective_materials(), scene_->has_transmitting_materials(),
+      scene_->has_projected_materials());
   gfx::GraphicsPipelineDesc encode_desc;
   encode_desc.vertex = encode->module;
   encode_desc.vertex_entry = "vs_encode";
@@ -1592,7 +1594,7 @@ bool SceneRenderer::create_pipelines(std::string* error) {
             device, half->module, "half_sun_main",
             std::span<const gfx::DescriptorSetLayoutHandle>(&set_layout, 1), sizeof(u64),
             resolve_specialization(scene_->has_foliage_materials(), light_cap_,
-                                   scene_->has_specular_materials(), false,
+                                   scene_->has_specular_materials(), false, false,
                                    scene_->has_projected_materials()),
             pipelines_.half_sun, error)) {
       return false;
@@ -1613,7 +1615,7 @@ bool SceneRenderer::create_pipelines(std::string* error) {
             std::span<const gfx::DescriptorSetLayoutHandle>(&set_layout, 1),
             sizeof(gfx::GiStepPush),
             resolve_specialization(scene_->has_foliage_materials(), light_cap_,
-                                   scene_->has_specular_materials(), false,
+                                   scene_->has_specular_materials(), false, false,
                                    scene_->has_projected_materials()),
             pipelines_.gi_sample, error) ||
         !gfx::create_compute_pipeline(
@@ -1780,7 +1782,8 @@ bool SceneRenderer::create_pipelines(std::string* error) {
   resolve_desc.color_format = desc_.color_format;
   resolve_desc.specialization = resolve_specialization(
       scene_->has_foliage_materials(), light_cap_, scene_->has_specular_materials(),
-      scene_->has_reflective_materials(), scene_->has_projected_materials());
+      scene_->has_reflective_materials(), scene_->has_transmitting_materials(),
+      scene_->has_projected_materials());
   // The one draw's pipeline, unless the renderer is made to draw by class (R151): the same module
   // twice in one batch is the driver compiling it twice. Started on a worker when the scene file
   // was read (early_pipelines.h; R205): taken after the batch, so the rest compiles beside it.
@@ -1795,6 +1798,7 @@ bool SceneRenderer::create_pipelines(std::string* error) {
                        scene_->has_specular_materials(),
                        bindless.capacity(),
                        scene_->has_reflective_materials(),
+                       scene_->has_transmitting_materials(),
                        scene_->has_projected_materials()};
   const bool early = one_draw && desc_.early != nullptr && desc_.early->has(key);
   // Asked only where a compile was started and not taken: another key is then a wrong guess, and
@@ -3909,8 +3913,13 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   // bits its pixels read, and, where the frame keeps casters, the eye's shell for their rays.
   const u32 surface_reflect_bits =
       shadows && scene.has_reflective_materials() ? surface_reflect_flags(frame.frame_index) : 0u;
-  const f32 surface_shell_m =
-      surface_reflect_bits != 0u && casters ? surface_reflect_shell_m() : 0.0f;
+  // A pane seen through (R235; renderer.md, "Glass seen through"): its bit, and the same shell for
+  // its through rays, which meet what a reflection's meet.
+  const u32 surface_transmit_bits =
+      shadows && scene.has_transmitting_materials() ? surface_transmit_flags() : 0u;
+  const f32 surface_shell_m = (surface_reflect_bits | surface_transmit_bits) != 0u && casters
+                                  ? surface_reflect_shell_m()
+                                  : 0.0f;
   stats_.surface_reflect = surface_reflect_bits != 0u;
   stats_.surface_reflect_views = 0;
   // ---- what is under the water (S86; water_refract.h, water.md "What is under the water") ------
@@ -4501,6 +4510,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
           gfx::k_shadow_water_reflect | water_reflect_shadow_flags(frame.frame_index);
     // A smooth surface's reflection rays (R71; surface_reflect.slang).
     if (resolve.scene != gfx::k_no_scene) resolve.shadow_flags |= surface_reflect_bits;
+    // And a pane's through rays (R235; surface_reflect.slang, `surface_through`).
+    if (resolve.scene != gfx::k_no_scene) resolve.shadow_flags |= surface_transmit_bits;
     // And the volume tier's refraction rays (S86; water_refract.slang).
     if (water_refract && resolve.scene != gfx::k_no_scene)
       resolve.shadow_flags |= gfx::k_shadow_water_refract;

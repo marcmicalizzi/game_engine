@@ -540,6 +540,12 @@ bool GpuScene::fill_material(const assets::Material& source, bool built, const T
   // declares them is lit from behind its sheet too. Nothing else sets the flags word's top byte.
   if (source.double_sided && (source.transmission > 0.0f || source.normal_spread > 0.0f))
     gfx::set_foliage_optics(material, source.transmission, source.normal_spread);
+  // A pane seen through (R235; renderer.md, "Glass seen through"): after the mask and the foliage
+  // byte, whose class and word it tests. An alpha-tested pane keeps its mask and is drawn opaque.
+  if ((source.extensions & assets::k_ext_transmission) != 0 && source.transmission_factor > 0.0f &&
+      !gfx::set_transmission(material, source.transmission_factor))
+    ENGINE_LOG_WARN(log_renderer, "a transmission not drawn: the material is alpha-tested",
+                    log::field("material", source.name));
   // A smooth surface may reflect (R71; renderer.md, "Which pixels trace"): its factor times the
   // least its roughness map gives at the level nearest 32 x 32, last, so that the class it tests
   // is final. A map whose least is unknown passes 0: the variant is kept rather than a reflection

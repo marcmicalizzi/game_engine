@@ -84,9 +84,10 @@ inline constexpr u8 k_alpha_blend = 2;   // alpha weighs the surface against wha
 
 // The material extensions a file may state, as `Material::extensions` records which it did (G2;
 // assets.md, "Material extensions"). Emissive strength is folded into `emissive`; the IOR and the
-// specular factors are drawn (R234: the dielectric's own F0 and F90, brdf.slang); the others are
-// read into `Material`'s fields and not drawn, because the engine's BSDF has no term for them (no
-// coat lobe, no sorted transmission, no volume, no sheen).
+// specular factors are drawn (R234: the dielectric's own F0 and F90, brdf.slang), and so is the
+// transmission factor (R235: a thin-walled pane seen through, under the traced tiers); the others
+// are read into `Material`'s fields and not drawn, because the engine's BSDF has no term for them
+// (no coat lobe, no volume, no sheen).
 inline constexpr u32 k_ext_emissive_strength = 1u << 0;
 inline constexpr u32 k_ext_ior = 1u << 1;
 inline constexpr u32 k_ext_specular = 1u << 2;
@@ -98,9 +99,13 @@ inline constexpr u32 k_ext_diffuse_transmission = 1u << 7;
 // KHR_materials_specular's `specularTexture` or `specularColorTexture` (R234): the factors are
 // drawn, these two are not read, and the import says so.
 inline constexpr u32 k_ext_specular_textures = 1u << 8;
+// KHR_materials_transmission's `transmissionTexture` (R235): the factor is drawn (a thin-walled
+// pane seen through, renderer.md "Glass seen through"), the map is not read yet, and the import
+// says so.
+inline constexpr u32 k_ext_transmission_texture = 1u << 9;
 // The extensions above the engine reads into a record but does not draw.
-inline constexpr u32 k_ext_not_drawn =
-    k_ext_clearcoat | k_ext_transmission | k_ext_volume | k_ext_sheen | k_ext_specular_textures;
+inline constexpr u32 k_ext_not_drawn = k_ext_clearcoat | k_ext_transmission_texture | k_ext_volume |
+                                       k_ext_sheen | k_ext_specular_textures;
 
 // Metallic-roughness material parameters. Texture slots are indices into MeshData::images, or
 // -1 when the material has no such texture. A slot's texture reads TEXCOORD_0 there; one that

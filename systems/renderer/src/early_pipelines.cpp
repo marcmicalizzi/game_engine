@@ -156,6 +156,8 @@ struct FileFacts {
   bool specular = false;
   bool counted = false;  // its own material count was learned: `flags` holds one word a material
   Vector<u32> flags;     // `geometry::k_material_sampling_stochastic` where a material asks (T150)
+  // R235: a material seen through.
+  bool transmit = false;
 };
 
 bool equal_ignoring_case(std::string_view a, std::string_view b) noexcept {
@@ -205,6 +207,7 @@ void read_gltf_json(std::string_view text, FileFacts& out) {
     if (asks_stochastic(material)) out.flags[index] = geometry::k_material_sampling_stochastic;
     out.flags[index] |= asks_projection(material);  // R236
     ++index;
+    if (out.specular && out.transmit && out.foliage) continue;
     const JsonValue* ext = material.is_object() ? material.find("extensions") : nullptr;
     if (ext == nullptr || !ext->is_object()) continue;
     // R240: the import's foliage (gltf.cpp, R164-3): a two-sided material's diffuse transmission
@@ -216,6 +219,13 @@ void read_gltf_json(std::string_view text, FileFacts& out) {
       const f32 t = json_number(dt->find("diffuseTransmissionFactor"), 0.0f);
       if (t > 0.0f) out.foliage = declares_foliage(true, t >= 0.5f ? 1.0f : t / (1.0f - t), 0.0f);
     }
+    // R235: a transmission over zero on a material that is not alpha-tested, as the load draws it.
+    const JsonValue* through = ext->find("KHR_materials_transmission");
+    const JsonValue* mode = material.find("alphaMode");
+    if (through != nullptr && through->is_object() &&
+        json_number(through->find("transmissionFactor"), 0.0f) > 0.0f &&
+        !(mode != nullptr && mode->is_string() && mode->as_string() == "MASK"))
+      out.transmit = true;
     if (out.specular) continue;
     const JsonValue* ior = ext->find("KHR_materials_ior");
     const JsonValue* spec = ext->find("KHR_materials_specular");
@@ -300,21 +310,27 @@ void read_clusters(const std::string& path, u64 size, const MeshDeclarations& kn
       sampling = &section;
       continue;
     }
-    if (known.specular || out.specular ||
+    // Section 55's records are 32 bytes since R235 and 24 before (cluster_file.h). They hold two
+    // facts, a reflectance and a transmission: read until both are known (R240's rule).
+    const u64 stride = section.element_size;
+    if (((known.specular || out.specular) && (known.transmit || out.transmit)) ||
         section.kind != static_cast<u32>(geometry::ClusterSection::MaterialSpecular) ||
-        section.element_size != sizeof(geometry::ClusterFileMaterialSpecular) ||
+        (stride != sizeof(geometry::ClusterFileMaterialSpecular) &&
+         stride != geometry::k_material_specular_record_v1) ||
         section.element_count > 65536)
       continue;
-    const u64 bytes = section.element_count * sizeof(geometry::ClusterFileMaterialSpecular);
+    const u64 bytes = section.element_count * stride;
     if (section.offset > size || bytes > size - section.offset) return;
-    Vector<geometry::ClusterFileMaterialSpecular> records(static_cast<u32>(section.element_count));
-    if (!read_range(path, section.offset, records.data(), bytes)) return;
-    for (const geometry::ClusterFileMaterialSpecular& r : records) {
+    Vector<u8> raw(static_cast<u32>(bytes));
+    if (!read_range(path, section.offset, raw.data(), bytes)) return;
+    for (u64 k = 0; k < section.element_count; ++k) {
+      geometry::ClusterFileMaterialSpecular r;
+      std::memcpy(&r, raw.data() + k * stride, static_cast<usize>(stride));
       if ((r.extensions & (assets::k_ext_ior | assets::k_ext_specular)) != 0 &&
-          packs_specular(r.ior, r.specular, r.color)) {
+          packs_specular(r.ior, r.specular, r.color))
         out.specular = true;
-        break;
-      }
+      if ((r.extensions & assets::k_ext_transmission) != 0 && r.transmission > 0.0f)
+        out.transmit = true;  // R235 (the alpha mode is the load's to refuse: a guess at worst)
     }
   }
   if (materials > 65536) return;  // past what any record section is trusted with: not counted
@@ -451,6 +467,7 @@ bool read_mesh_declarations(const std::string& path, MeshDeclarations& out,
   }
   out.foliage = out.foliage || facts.foliage;
   out.specular = out.specular || facts.specular;
+  out.transmit = out.transmit || facts.transmit;  // R235
   // The file's own ask, then the scene's word over it in order (T150): the load's one rule.
   if (!facts.counted) {
     plain_stand_in(sampling, facts.flags);
@@ -609,8 +626,9 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     declared.stochastic = predicted.stochastic;
     declared.foliage = predicted.foliage;  // R240
     declared.projection = predicted.projection;
+    declared.transmit = predicted.transmit;  // R235
     const auto known = [](const MeshDeclarations& d) {
-      return d.specular && d.stochastic && d.foliage && d.projection;
+      return d.specular && d.stochastic && d.foliage && d.projection && d.transmit;
     };
     u32 opened = 0;
     {
@@ -641,6 +659,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
       }
       stats_.key.specular = declared.specular;
       stats_.key.foliage = declared.foliage;  // R240
+      stats_.key.transmit = declared.transmit;  // R235
       stats_.key.projection = declared.projection;  // R236
       stats_.mesh_files_read = opened;
       stats_.read = true;
@@ -661,7 +680,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     desc.color_format = stats_.key.color_format;
     desc.specialization =
         resolve_specialization(declared.foliage, stats_.key.light_cap, declared.specular,
-                               stats_.key.reflect, declared.projection);
+                               stats_.key.reflect, declared.transmit, declared.projection);
     gfx::PipelineHandle made;
     std::string failure;
     const i64 begin = time::monotonic_ns();
@@ -708,6 +727,7 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
       if (key.light_cap != stats_.key.light_cap) add("light_cap");
       if (key.specular != stats_.key.specular) add("specular");
       if (key.reflect != stats_.key.reflect) add("reflect");
+      if (key.transmit != stats_.key.transmit) add("transmit");  // R235
       if (key.projection != stats_.key.projection) add("projection");
       if (!(key.layout == stats_.key.layout)) add("layout");
       stats_.reason =

@@ -1,0 +1,14 @@
+{
+  "format": "engine.camera-path.v1",
+  "name": "glass-room held",
+  "description": "Held at a walker's height in the street six metres from the front, looking square at the three panes: the clear pane on the left, the curtain wall in the middle, the tinted pane on the right, the room's green back wall behind them. Nothing moves, so a benchmark along it measures the through rays alone.",
+  "fps": 60,
+  "interpolation": "Smooth",
+  "keys": [
+    {"time": 0, "fov_deg": 60, "position": [-4, 1.6, 0], "target": [8, 1.5, 0]},
+    {"time": 4, "fov_deg": 60, "position": [-4, 1.6, 0], "target": [8, 1.5, 0]}
+  ],
+  "markers": [
+    {"frame": 120, "name": "held"}
+  ]
+}

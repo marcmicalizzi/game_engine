@@ -696,7 +696,7 @@ TEST_CASE("renderer: the foliage the load will find is the early compile's, by t
     before = mesh_declaration_byte_reads();
     CHECK(read_mesh_declarations(path, known));
     CHECK(mesh_declaration_byte_reads() == before + 2);
-    // Section 55 the same way once a reflectance is known.
+    // Section 55 the same way once a reflectance and a transmission are known.
     geometry::ClusterFileMaterialSpecular stated;
     stated.extensions = assets::k_ext_ior;
     stated.ior = 1.8f;
@@ -708,6 +708,7 @@ TEST_CASE("renderer: the foliage the load will find is the early compile's, by t
     const u64 reading = mesh_declaration_byte_reads() - before;
     MeshDeclarations specular;
     specular.specular = true;
+    specular.transmit = true;  // section 55 holds R235's transmission too (the join)
     before = mesh_declaration_byte_reads();
     CHECK(read_mesh_declarations(spec, specular));
     CHECK(mesh_declaration_byte_reads() - before == reading - 1);

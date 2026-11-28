@@ -1154,9 +1154,15 @@ void read_material_extensions(const cgltf_data& data, const cgltf_material& sour
     entry.clearcoat = source.clearcoat.clearcoat_factor;
     entry.clearcoat_roughness = source.clearcoat.clearcoat_roughness_factor;
   }
+  // R235: drawn as a thin-walled pane (renderer.md, "Glass seen through"), the factor validated
+  // here as external input: 0..1, a NaN 0. Its texture is not read yet: the pane is seen through
+  // at its factor, which a map could only lower, and the import says so.
   if (source.has_transmission != 0) {
     entry.extensions |= k_ext_transmission;
-    entry.transmission_factor = source.transmission.transmission_factor;
+    const f32 factor = source.transmission.transmission_factor;
+    entry.transmission_factor = factor > 0.0f ? (factor < 1.0f ? factor : 1.0f) : 0.0f;
+    if (source.transmission.transmission_texture.texture != nullptr)
+      entry.extensions |= k_ext_transmission_texture;
   }
   if (source.has_volume != 0) {
     entry.extensions |= k_ext_volume;
@@ -1634,7 +1640,7 @@ void log_g2_import(const MeshData& mesh, std::string_view name) {
     ENGINE_LOG_INFO(log_assets, "glTF material extensions read and not drawn",
                     log::field("file", name), log::field("materials", not_drawn),
                     log::field("clearcoat", (kinds & k_ext_clearcoat) != 0),
-                    log::field("transmission", (kinds & k_ext_transmission) != 0),
+                    log::field("transmission_texture", (kinds & k_ext_transmission_texture) != 0),
                     log::field("volume", (kinds & k_ext_volume) != 0),
                     log::field("sheen", (kinds & k_ext_sheen) != 0),
                     log::field("specular_textures", (kinds & k_ext_specular_textures) != 0));
@@ -1950,6 +1956,14 @@ bool source_mesh_hash(std::string_view path, u64& out, u64& bytes_out, std::stri
       break;
     }
   }
+  // And for a file whose material states KHR_materials_transmission (R235): section 55 now carries
+  // its factor, which the renderer draws, so an entry built before, an opaque pane, is rebuilt.
+  for (cgltf_size i = 0; i < document.data->materials_count; ++i) {
+    if (document.data->materials[i].has_transmission != 0) {
+      hash = hash_combine(hash, u64{0x4b48525452414e31ull});  // "KHRTRAN1"
+      break;
+    }
+  }
   out = hash;
   return true;
 }
@@ -2131,12 +2145,14 @@ void write_import_sections(const MeshData& mesh, geometry::ClusterFileData& data
             geometry::encode_optional_image(mesh.materials[i].uv1_images[s]);
     }
   }
-  // Section 55 (R234): one record per entry when any material states its own reflectance; a
-  // material that states neither, and a default the caller appended, hold the extensions' defaults.
+  // Section 55 (R234): one record per entry when any material states its own reflectance or (R235)
+  // a transmission; a material that states none, and a default the caller appended, hold the
+  // extensions' defaults.
   data.material_specular.clear();
   bool any_specular = false;
   for (const Material& m : mesh.materials)
-    any_specular = any_specular || (m.extensions & (k_ext_ior | k_ext_specular)) != 0;
+    any_specular =
+        any_specular || (m.extensions & (k_ext_ior | k_ext_specular | k_ext_transmission)) != 0;
   if (any_specular) {
     data.material_specular.resize(data.materials.size(), geometry::ClusterFileMaterialSpecular{});
     for (u32 i = 0; i < mesh.materials.size() && i < data.materials.size(); ++i)
@@ -2148,20 +2164,24 @@ void write_import_sections(const MeshData& mesh, geometry::ClusterFileData& data
 
 geometry::ClusterFileMaterialSpecular cluster_file_specular(const Material& material) noexcept {
   geometry::ClusterFileMaterialSpecular record;
-  record.extensions = material.extensions & (k_ext_ior | k_ext_specular);
+  record.extensions = material.extensions & (k_ext_ior | k_ext_specular | k_ext_transmission);
   record.ior = material.ior;
   record.specular = material.specular;
   record.color = material.specular_color;
+  record.transmission =
+      (material.extensions & k_ext_transmission) != 0 ? material.transmission_factor : 0.0f;
   return record;
 }
 
 void set_material_specular(Material& material,
                            const geometry::ClusterFileMaterialSpecular& record) noexcept {
-  material.extensions = (material.extensions & ~(k_ext_ior | k_ext_specular)) |
-                        (record.extensions & (k_ext_ior | k_ext_specular));
+  constexpr u32 kept = k_ext_ior | k_ext_specular | k_ext_transmission;
+  material.extensions = (material.extensions & ~kept) | (record.extensions & kept);
   material.ior = record.ior;
   material.specular = record.specular;
   material.specular_color = record.color;
+  material.transmission_factor =
+      (record.extensions & k_ext_transmission) != 0 ? record.transmission : 0.0f;
 }
 
 }  // namespace engine::assets

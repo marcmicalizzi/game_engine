@@ -5203,6 +5203,7 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
   has_masked_ = false;
   has_foliage_materials_ = false;
   u32 reflective = 0;
+  u32 transmitting = 0;
   u32 stochastic = 0;
   u32 specular = 0;
   u32 projected = 0;
@@ -5223,6 +5224,7 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
     const Vec4& s = material.specular;
     if (s.x != 0.0f || s.y != 0.0f || s.z != 0.0f || s.w != 0.0f) ++specular;
     if (gfx::material_reflects(material)) ++reflective;  // R71
+    if (gfx::material_transmits(material)) ++transmitting;  // R235
     if (gfx::material_projected(material)) ++projected;  // R236
   }
   // R236: a scene with no projected material compiles none of its lines (k_spec_scene_projection).
@@ -5230,6 +5232,9 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
   if (projected != 0)
     ENGINE_LOG_INFO(log_renderer, "projected materials", log::field("materials", projected));
   has_reflective_materials_ = reflective != 0;
+  has_transmitting_materials_ = transmitting != 0;
+  if (transmitting != 0)  // R235: which scenes compile the through ray, said by the load
+    ENGINE_LOG_INFO(log_renderer, "materials seen through", log::field("materials", transmitting));
   if (reflective != 0)  // R71: which scenes compile the reflection, said by the load
     ENGINE_LOG_INFO(log_renderer, "materials that may reflect",
                     log::field("materials", reflective));

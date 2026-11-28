@@ -223,6 +223,19 @@ inline Dvec3 env_albedo(const Surface& s, double n_dot_v) {
   return s.albedo * clamp01(1.0 - ((own > 0.0 ? own : 0.0) - (stand_in > 0.0 ? stand_in : 0.0)));
 }
 
+// R235 (brdf.slang, "a pane seen through"): what of the light behind a thin-walled pane reaches the
+// eye through it, per channel, and the diffuse albedo the pane keeps. `share` is `env_specular_of`
+// at the view: the two never sum past one in a channel, the diffuse that is left included.
+inline Dvec3 transmitted_share(Dvec3 base_color, double metallic, double transmission,
+                               Dvec3 share) {
+  const Dvec3 base{clamp01(base_color.x), clamp01(base_color.y), clamp01(base_color.z)};
+  const Dvec3 rest{clamp01(1.0 - share.x), clamp01(1.0 - share.y), clamp01(1.0 - share.z)};
+  return base * rest * (clamp01(transmission) * (1.0 - metallic));
+}
+inline Dvec3 transmitting_albedo(Dvec3 albedo, double transmission) {
+  return albedo * (1.0 - clamp01(transmission));
+}
+
 // brdf.slang's `brdf_eval`, with n.v clamped to `k_min_n_dot_v` rather than rejected: a shading
 // normal that leans away from the eye still takes a light it faces.
 inline constexpr double k_min_n_dot_v = 1e-4;
