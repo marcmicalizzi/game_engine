@@ -157,6 +157,13 @@ struct MeshGeneratorDesc {
   // that hashes or builds such a recipe refuses it when it asks for a host anyway
   // (`content_build::GeneratorHosts`), so no mesh is built over a host whose class was not read.
   bool names_hosts = true;
+  // Optional (R240): **whether a file's mesh carries foliage optics of its own** — a two-sided
+  // material that transmits or spreads (`Material::transmission`, `normal_spread`), before any
+  // pack's set is applied over it — read from the file's bytes alone, without building. What the
+  // early compile of the resolve asks of a generated mesh (renderer.md, "The resolve compiles from
+  // the scene file"), so a scene of generated trees starts the variant its load will draw. Null:
+  // none of its own, whatever the file says.
+  bool (*foliage)(std::span<const u8> bytes) = nullptr;
 };
 
 // Whether a file of `desc`'s can name a container host: a host-aware hash, not declared hostless.

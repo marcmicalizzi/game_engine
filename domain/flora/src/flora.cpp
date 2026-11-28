@@ -1009,6 +1009,16 @@ bool generator_source_hash_with(std::span<const u8> bytes,
          flora_source_hash_with(file, inputs, out, error);
 }
 
+// R240: every species but the two grasses builds a two-sided leaf, frond or needle material with
+// the kit's optics (kit.h, `material`), whether or not its crown holds a leaf; the sward's and the
+// tuft's blades declare none. A file the solver refuses declares nothing: its load fails anyway.
+bool generator_foliage(std::span<const u8> bytes) {
+  FloraFile file;
+  std::string error;
+  if (!read_flora_file(text_of(bytes), file, error)) return false;
+  return file.regeneration || (file.species != k_species_tuft && file.species != "sward");
+}
+
 constexpr assets::MeshGeneratorDesc k_flora_generator{
     .name = "flora",
     .source_hash = generator_source_hash,
@@ -1018,6 +1028,7 @@ constexpr assets::MeshGeneratorDesc k_flora_generator{
     // (`read_image`, `hash_image`) and never ask for a mesh to grow over, so the class read at a
     // load reads none of a forest's thousands of trees (C72).
     .names_hosts = false,
+    .foliage = generator_foliage,
 };
 const assets::MeshGeneratorRegistrar k_flora_registrar{k_flora_generator};
 

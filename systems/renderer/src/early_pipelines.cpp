@@ -8,6 +8,7 @@
 #include <core/profiling/startup_trace.h>  // a stage for the mesh-file reads: timing, never logic
 #include <core/time/time.h>
 #include <domain/assets/gltf.h>
+#include <domain/assets/mesh_generator.h>
 #include <domain/geometry/cluster_file.h>
 #include <domain/geometry/material_sampling.h>
 #include <domain/gfx/display.h>
@@ -132,8 +133,25 @@ f32 json_number(const JsonValue* value, f32 fallback) {
   return value != nullptr && value->get_f64(v) ? static_cast<f32>(v) : fallback;
 }
 
+// R240: the GPU scene's foliage rule over one material (gpu_scene_textures.cpp, R164): two-sided,
+// and a transmittance or a spread that codes to other than zero in the flags word's top byte.
+bool declares_foliage(bool double_sided, f32 transmit, f32 spread) noexcept {
+  return double_sided && (gfx::foliage_code(transmit) | gfx::foliage_code(spread)) != 0u;
+}
+
+// A generated mesh's own optics, by its generator's declaration (`MeshGeneratorDesc::foliage`):
+// none where the path names no generator this build carries, or one that declares nothing.
+bool generated_foliage(std::string_view path, std::string_view bytes) {
+  const assets::MeshGeneratorDesc* generator =
+      assets::MeshGeneratorRegistry::global().find(assets::mesh_generator_of(path));
+  return generator != nullptr && generator->foliage != nullptr &&
+         generator->foliage(
+             std::span<const u8>(reinterpret_cast<const u8*>(bytes.data()), bytes.size()));
+}
+
 // What one file says of its own materials, before the scene's word is applied over it.
 struct FileFacts {
+  bool foliage = false;  // R240
   bool specular = false;
   bool counted = false;  // its own material count was learned: `flags` holds one word a material
   Vector<u32> flags;     // `geometry::k_material_sampling_stochastic` where a material asks (T150)
@@ -186,9 +204,18 @@ void read_gltf_json(std::string_view text, FileFacts& out) {
     if (asks_stochastic(material)) out.flags[index] = geometry::k_material_sampling_stochastic;
     out.flags[index] |= asks_projection(material);  // R236
     ++index;
-    if (out.specular) continue;
     const JsonValue* ext = material.is_object() ? material.find("extensions") : nullptr;
     if (ext == nullptr || !ext->is_object()) continue;
+    // R240: the import's foliage (gltf.cpp, R164-3): a two-sided material's diffuse transmission
+    // t > 0, kept as t / (1 - t) and at most 1.
+    const JsonValue* sided = material.find("doubleSided");
+    const JsonValue* dt = ext->find("KHR_materials_diffuse_transmission");
+    if (!out.foliage && sided != nullptr && sided->is_bool() && sided->as_bool() && dt != nullptr &&
+        dt->is_object()) {
+      const f32 t = json_number(dt->find("diffuseTransmissionFactor"), 0.0f);
+      if (t > 0.0f) out.foliage = declares_foliage(true, t >= 0.5f ? 1.0f : t / (1.0f - t), 0.0f);
+    }
+    if (out.specular) continue;
     const JsonValue* ior = ext->find("KHR_materials_ior");
     const JsonValue* spec = ext->find("KHR_materials_specular");
     if (ior == nullptr && spec == nullptr) continue;
@@ -206,7 +233,8 @@ void read_gltf_json(std::string_view text, FileFacts& out) {
   }
 }
 
-enum class MeshFileKind : u8 { none, gltf, glb, clusters };
+// `generated` (R240): a generator's file whose generator declares foliage (`generated_foliage`).
+enum class MeshFileKind : u8 { none, gltf, glb, clusters, generated };
 
 // By suffix, without regard to case: what a file is before anything reads it.
 MeshFileKind mesh_file_kind(std::string_view path) noexcept {
@@ -223,6 +251,9 @@ MeshFileKind mesh_file_kind(std::string_view path) noexcept {
   if (ends(".gltf")) return MeshFileKind::gltf;
   if (ends(".glb")) return MeshFileKind::glb;
   if (ends(".clusters")) return MeshFileKind::clusters;
+  const assets::MeshGeneratorDesc* generator =
+      assets::MeshGeneratorRegistry::global().find(assets::mesh_generator_of(path));
+  if (generator != nullptr && generator->foliage != nullptr) return MeshFileKind::generated;
   return MeshFileKind::none;
 }
 
@@ -254,10 +285,12 @@ void read_clusters(const std::string& path, u64 size, FileFacts& out) {
                   u64{header.section_count} * sizeof(geometry::ClusterFileSection)))
     return;
   const geometry::ClusterFileSection* sampling = nullptr;
+  const geometry::ClusterFileSection* records_of = nullptr;  // R240: the materials themselves
   u64 materials = 0;
   for (const geometry::ClusterFileSection& section : sections) {
     if (section.kind == static_cast<u32>(geometry::ClusterSection::Materials)) {
       materials = section.element_count;
+      records_of = &section;
       continue;
     }
     if (section.kind == static_cast<u32>(geometry::ClusterSection::MaterialSampling)) {
@@ -284,6 +317,19 @@ void read_clusters(const std::string& path, u64 size, FileFacts& out) {
   if (materials > 65536) return;  // past what any record section is trusted with: not counted
   out.counted = true;
   out.flags.resize(static_cast<u32>(materials), 0u);
+  // R240: a material's foliage optics, in its alpha word (`alpha_word_with_foliage`, R164).
+  if (materials != 0 && records_of->element_size == sizeof(geometry::ClusterFileMaterial) &&
+      records_of->offset <= size &&
+      materials * sizeof(geometry::ClusterFileMaterial) <= size - records_of->offset) {
+    Vector<geometry::ClusterFileMaterial> records(static_cast<u32>(materials));
+    if (read_range(path, records_of->offset, records.data(),
+                   materials * sizeof(geometry::ClusterFileMaterial))) {
+      for (const geometry::ClusterFileMaterial& m : records)
+        out.foliage = out.foliage || declares_foliage(geometry::alpha_word_double_sided(m.alpha),
+                                                      geometry::alpha_word_transmit(m.alpha),
+                                                      geometry::alpha_word_spread(m.alpha));
+    }
+  }
   if (materials == 0 || sampling == nullptr ||
       sampling->element_size != sizeof(geometry::ClusterFileMaterialSampling) ||
       sampling->element_count < materials)
@@ -377,8 +423,15 @@ bool read_mesh_declarations(const std::string& path, MeshDeclarations& out,
     }
     case MeshFileKind::glb: read_glb(path, info.size, facts); break;
     case MeshFileKind::clusters: read_clusters(path, info.size, facts); break;
+    case MeshFileKind::generated: {  // R240: the generator's word on its file, never a build
+      std::string text;
+      if (info.size <= (u64{64} << 20) && io::read_file(path, text) == io::Status::Ok)
+        facts.foliage = generated_foliage(path, text);
+      break;
+    }
     case MeshFileKind::none: break;
   }
+  out.foliage = out.foliage || facts.foliage;
   out.specular = out.specular || facts.specular;
   // The file's own ask, then the scene's word over it in order (T150): the load's one rule.
   if (!facts.counted) {
@@ -443,6 +496,10 @@ ResolveVariant predict_resolve_variant(const SceneDesc& desc, const ResolvedSett
   const bool room = GpuScene::wants_mesh_room(world_is_dynamic(desc.world, !desc.streamed.empty()),
                                               resolved.stream, tile_meshes);
   if (room) v.foliage = true;
+  // R240: a handed recipe's own optics by its generator's word (a flora tree's leaves); a mesh
+  // file's, a generator's file included, are the worker's to read.
+  for (u32 r = 0; r < desc.recipes.size() && !v.foliage; ++r)
+    v.foliage = generated_foliage(desc.recipes[r].path, desc.recipes[r].bytes);
   // A declared reflectance (R234): the masked rule, the GPU scene's. The files' own words are read
   // on the early compile's worker (`EarlyPipelines::start`), never here on the load's thread.
   for (const StreamedPlacements& entry : desc.streamed)
@@ -532,9 +589,10 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     MeshDeclarations declared;
     declared.specular = predicted.specular;
     declared.stochastic = predicted.stochastic;
+    declared.foliage = predicted.foliage;  // R240
     declared.projection = predicted.projection;
     const auto known = [](const MeshDeclarations& d) {
-      return d.specular && d.stochastic && d.projection;
+      return d.specular && d.stochastic && d.foliage && d.projection;
     };
     u32 opened = 0;
     {
@@ -564,17 +622,18 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
         stats_.done = true;
       }
       stats_.key.specular = declared.specular;
+      stats_.key.foliage = declared.foliage;  // R240
       stats_.key.projection = declared.projection;  // R236
       stats_.mesh_files_read = opened;
       stats_.read = true;
     }
     read_cv_.notify_all();
-    ENGINE_LOG_INFO(log_renderer, "early pipeline read its mesh files",
-                    log::field("files", files.size()), log::field("read", opened),
-                    log::field("specular", declared.specular),
-                    log::field("stochastic", declared.stochastic),
-                    log::field("shader", module != nullptr ? std::string_view(module->name)
-                                                           : std::string_view()));
+    ENGINE_LOG_INFO(
+        log_renderer, "early pipeline read its mesh files", log::field("files", files.size()),
+        log::field("read", opened), log::field("specular", declared.specular),
+        log::field("stochastic", declared.stochastic), log::field("foliage", declared.foliage),
+        log::field("shader",
+                   module != nullptr ? std::string_view(module->name) : std::string_view()));
     if (module == nullptr) return;
     gfx::GraphicsPipelineDesc desc;
     desc.vertex = desc.fragment = module_->module;
@@ -583,7 +642,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     desc.layout = bindless_.pipeline_layout();
     desc.color_format = stats_.key.color_format;
     desc.specialization =
-        resolve_specialization(stats_.key.foliage, stats_.key.light_cap, declared.specular,
+        resolve_specialization(declared.foliage, stats_.key.light_cap, declared.specular,
                                stats_.key.reflect, declared.projection);
     gfx::PipelineHandle made;
     std::string failure;

@@ -71,7 +71,9 @@ struct ResolveVariant {
 //   - water: a mesh the file's water blocks made (`SceneMeshInfo::water`);
 //   - terrain: the file's terrain with a `materials` block;
 //   - foliage: the GPU scene's own mesh-room rule (`GpuScene::wants_mesh_room`, with
-//     `world_is_dynamic`), or a pack role a recipe names whose set has foliage optics;
+//     `world_is_dynamic`), a pack role a recipe names whose set has foliage optics, or a handed
+//     recipe whose generator declares its own (`assets::MeshGeneratorDesc::foliage`, R240); a mesh
+//     file's, a generator's file among them, is the worker's to read (`MeshDeclarations::foliage`);
 //   - stochastic: a recipe's `material.sampling` field naming `Stochastic`, a stochastic role a
 //     recipe names, or — the one guess — a pack with a stochastic role where the file generates
 //     meshes, since a generator that names no role takes the pack's defaults; and the scene's
@@ -96,6 +98,9 @@ ResolveVariant predict_resolve_variant(const SceneDesc& desc, const ResolvedSett
 struct MeshDeclarations {
   bool specular = false;    // a material packs a reflectance other than the stand-in's (R234)
   bool stochastic = false;  // a material the load samples stochastically (T150; the module)
+  // A two-sided material with foliage optics (R240): a container's alpha word, a glTF's diffuse
+  // transmission, a generator's own word (`assets::MeshGeneratorDesc::foliage`).
+  bool foliage = false;
   bool projection = false;  // a material the load projects by its surface's facing (R236)
   bool operator==(const MeshDeclarations&) const noexcept = default;
 };
@@ -112,9 +117,11 @@ struct MeshFileToRead {
 // Reads one mesh file only as far as its materials' declarations and ORs them into `out`: a
 // `.gltf`'s JSON, a `.glb`'s JSON chunk, a `.clusters` container's sections 55 (the reflectance)
 // and 33 (the sampling flags) with its material count, chosen by suffix without regard to case
-// before the disk is touched. `stochastic` is the file's own ask — section 33's flag, or a glTF
-// material's `extras.sampling` of "stochastic" in any case, as the import reads it (any other value
-// is no request, and nothing refuses) — with `sampling` applied over it in order by
+// before the disk is touched, and a generator's file whose generator declares foliage, read whole
+// for its word (R240; `foliage` also from a container's material records and a glTF's
+// `KHR_materials_diffuse_transmission`). `stochastic` is the file's own ask — section 33's flag, or
+// a glTF material's `extras.sampling` of "stochastic" in any case, as the import reads it (any
+// other value is no request, and nothing refuses) — with `sampling` applied over it in order by
 // `apply_mesh_sampling`; an entry the load would refuse declares nothing, and a file whose material
 // count could not be learned has the scene's word applied over plain materials as many as its
 // entries name plus one. True when the file was opened (what the startup trace counts). A file that
@@ -129,8 +136,8 @@ bool read_mesh_declarations(const std::string& path, MeshDeclarations& out,
                             const Vector<SceneMeshInfo::MaterialProjection>& projection = {});
 
 // The files of `desc.meshes` the worker reads, each with its mesh's `sampling`: a `.gltf`, `.glb`
-// or `.clusters` suffix in any case, less the procedural empty path and every path `desc.recipes`
-// hands as bytes. Touches no file.
+// or `.clusters` suffix in any case, or a generator's file whose generator declares foliage, less
+// the procedural empty path and every path `desc.recipes` hands as bytes. Touches no file.
 Vector<MeshFileToRead> mesh_files_to_read(const SceneDesc& desc);
 
 // How many files `read_mesh_declarations` has opened in this process: for the cases' counts.
@@ -183,8 +190,8 @@ class EarlyPipelines {
   // when nothing was started: the device cannot draw the variant, or `renderer.resolve.classes` is
   // not `off` (the split's pipelines are other keys, made at creation). Once per object.
   // `mesh_files` (`mesh_files_to_read`) are read on the worker before it compiles, and what they
-  // declare joins the key (`specular`, and `stochastic`, which picks the module: the worker takes
-  // it from the library after the reads); a refused start reads none of them.
+  // declare joins the key (`specular`, `foliage`, and `stochastic`, which picks the module: the
+  // worker takes it from the library after the reads); a refused start reads none of them.
   bool start(const gfx::Device& device, const ResolveVariant& variant,
              const std::string& shader_manifest, std::string* error = nullptr,
              Vector<MeshFileToRead> mesh_files = {});

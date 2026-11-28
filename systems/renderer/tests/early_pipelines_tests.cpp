@@ -25,6 +25,7 @@
 
 #include <doctest/doctest.h>
 #include <test_environment.h>
+#include <test_paths.h>
 #include <test_temp_dir.h>
 
 #include <cstring>
@@ -171,6 +172,47 @@ std::string clusters_bytes(const geometry::ClusterFileMaterialSpecular& record,
   std::memcpy(out.data() + 64, &record, sizeof(record));
   header.total_bytes = out.size();
   std::memcpy(out.data(), &header, sizeof(header));
+  return out;
+}
+
+// R240: one triangle as a glTF of the test's own (its buffer a `data:` URI), its one material
+// `material`: what the load can draw, so the GPU scene's flag is the load's and not a guess.
+std::string triangle_gltf(const std::string& material) {
+  return std::string(R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],)") +
+         R"("nodes":[{"mesh":0}],"materials":[)" + material + "]," +
+         R"("meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]}],)"
+         R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3",)"
+         R"("min":[0,0,0],"max":[1,1,0]},{"bufferView":1,"componentType":5123,"count":3,)"
+         R"("type":"SCALAR"}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},)"
+         R"({"buffer":0,"byteOffset":36,"byteLength":6}],)"
+         R"("buffers":[{"byteLength":44,"uri":"data:application/octet-stream;base64,)"
+         R"(AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAABAAIAAAA="}]})";
+}
+
+// A leaf as an exporter states one: two-sided, a roughness factor of 1 with a metallic factor of
+// 0, and `KHR_materials_diffuse_transmission`'s factor (the import's foliage, R164-3).
+std::string leaf_material(const char* factor, bool two_sided = true) {
+  return std::string(R"({"name":"leaf","doubleSided":)") + (two_sided ? "true" : "false") +
+         R"(,"pbrMetallicRoughness":{"baseColorFactor":[0.2,0.4,0.1,1],"metallicFactor":0,)"
+         R"("roughnessFactor":1},"extensions":{"KHR_materials_diffuse_transmission":)"
+         R"({"diffuseTransmissionFactor":)" +
+         factor + "}}}";
+}
+
+// A container of one section, the materials, holding `record` (R240: its alpha word).
+std::string material_container(const geometry::ClusterFileMaterial& record) {
+  geometry::ClusterFileHeader header;
+  header.section_count = 1;
+  geometry::ClusterFileSection section;
+  section.kind = static_cast<u32>(geometry::ClusterSection::Materials);
+  section.element_size = sizeof(record);
+  section.element_count = 1;
+  section.offset = 64;
+  std::string out(64 + sizeof(record), '\0');
+  header.total_bytes = out.size();
+  std::memcpy(out.data(), &header, sizeof(header));
+  std::memcpy(out.data() + sizeof(header), &section, sizeof(section));
+  std::memcpy(out.data() + 64, &record, sizeof(record));
   return out;
 }
 
@@ -551,4 +593,194 @@ TEST_CASE("renderer: a refused early compile reads no mesh file") {
   CHECK_FALSE(refused.stats().started);
   CHECK(refused.stats().mesh_files_read == 0);
   (void)classes->set_from_text(previous);
+}
+
+// R240: the foliage specialization off any device, each kind of file by the load's own rule (the
+// GPU scene's, `has_foliage_materials`: a two-sided material whose optics code to other than zero):
+// a glTF's diffuse transmission, a container's alpha word, a generator's own word on its file and
+// on a handed recipe. Where the prediction stands on the calling thread it opens nothing.
+TEST_CASE("renderer: the foliage the load will find is the early compile's, by the load's rule") {
+  const test::TempDir tmp{"renderer_early_foliage"};
+  const auto write = [&tmp](const char* name, const std::string& bytes) {
+    const std::string path = tmp.file(name);
+    REQUIRE(io::write_file(path, bytes) == io::Status::Ok);
+    return path;
+  };
+  const auto foliage = [](const std::string& path) {
+    MeshDeclarations d;
+    CHECK(read_mesh_declarations(path, d));
+    CHECK_FALSE(d.specular);
+    CHECK_FALSE(d.stochastic);
+    return d.foliage;
+  };
+  // A glTF's leaf, as an exporter states it, in a `.gltf` and a `.glb`; one-sided, a factor of
+  // zero, and one so small it codes to zero (t / (1 - t) under 1/30) declare none, as the load.
+  CHECK(foliage(write("leaf.gltf", triangle_gltf(leaf_material("0.4")))));
+  CHECK(foliage(write("leaf.glb", glb_bytes(triangle_gltf(leaf_material("0.4"))))));
+  CHECK_FALSE(foliage(write("one-sided.gltf", triangle_gltf(leaf_material("0.4", false)))));
+  CHECK_FALSE(foliage(write("zero.gltf", triangle_gltf(leaf_material("0")))));
+  CHECK_FALSE(foliage(write("faint.gltf", triangle_gltf(leaf_material("0.02")))));
+  CHECK_FALSE(foliage(write("plain.gltf", triangle_gltf("{}"))));
+  // A container's material record: its alpha word's two codes on a two-sided material.
+  geometry::ClusterFileMaterial leaf;
+  leaf.alpha = geometry::alpha_word_with_foliage(
+      geometry::encode_alpha_word(assets::k_alpha_mask, true, 0.5f), 0.8f, 0.0f);
+  CHECK(foliage(write("leaf.clusters", material_container(leaf))));
+  geometry::ClusterFileMaterial needles = leaf;
+  needles.alpha = geometry::alpha_word_with_foliage(
+      geometry::encode_alpha_word(assets::k_alpha_opaque, true, 0.5f), 0.0f, 0.8f);
+  CHECK(foliage(write("needles.clusters", material_container(needles))));
+  geometry::ClusterFileMaterial sheet = leaf;
+  sheet.alpha = geometry::alpha_word_with_foliage(
+      geometry::encode_alpha_word(assets::k_alpha_opaque, false, 0.5f), 0.8f, 0.0f);
+  CHECK_FALSE(foliage(write("sheet.clusters", material_container(sheet))));
+  CHECK_FALSE(foliage(write("bark.clusters", material_container(geometry::ClusterFileMaterial{}))));
+  const std::string cut = material_container(leaf);
+  MeshDeclarations truncated;
+  CHECK(read_mesh_declarations(write("cut.clusters", cut.substr(0, cut.size() - 8)), truncated));
+  CHECK_FALSE(truncated.foliage);
+
+#if ENGINE_RENDERER_TESTS_FLORA
+  // A generator's file (R240): the flora generator's word, a tree's leaves and a grass's blades.
+  const std::string spruce =
+      test::data_path(ENGINE_SOURCE_DIR "/content/flora/spruce-tall.flora.json",
+                      "content/flora/spruce-tall.flora.json");
+  const std::string fescue = test::data_path(ENGINE_SOURCE_DIR "/content/flora/fescue.flora.json",
+                                             "content/flora/fescue.flora.json");
+  CHECK(foliage(spruce));
+  CHECK_FALSE(foliage(fescue));
+  // The worker is handed a generator's file by its name; the prediction itself opens nothing.
+  SceneDesc desc = hills();
+  desc.materials = tmp.file("no-pack");
+  desc.meshes.push_back(spruce);
+  REQUIRE(mesh_files_to_read(desc).size() == 1);
+  ResolvedSettings resolved;
+  const u64 before = mesh_declaration_reads();
+  CHECK_FALSE(predict_resolve_variant(desc, resolved, gfx::Format::R8G8B8A8Unorm).foliage);
+  CHECK(mesh_declaration_reads() == before);
+  CHECK(declares(desc).foliage);
+  // A handed recipe is the bytes in hand: the prediction asks its generator, and the worker is
+  // handed nothing for it.
+  std::string tree_bytes;
+  REQUIRE(io::read_file(spruce, tree_bytes) == io::Status::Ok);
+  std::string grass_bytes;
+  REQUIRE(io::read_file(fescue, grass_bytes) == io::Status::Ok);
+  SceneDesc handed = hills();
+  handed.materials = tmp.file("no-pack");
+  handed.meshes.push_back("trees/0.flora.json");
+  handed.recipes.push_back(MeshRecipe{"trees/0.flora.json", tree_bytes});
+  CHECK(mesh_files_to_read(handed).empty());
+  CHECK(predict_resolve_variant(handed, resolved, gfx::Format::R8G8B8A8Unorm).foliage);
+  handed.recipes.back().bytes = grass_bytes;
+  CHECK_FALSE(predict_resolve_variant(handed, resolved, gfx::Format::R8G8B8A8Unorm).foliage);
+#endif
+}
+
+namespace {
+
+// R240: a scene of the test's own through the hosts' path — the prediction and the worker's reads
+// at the file, the load, the GPU scene, the renderer's creation — and what the early compile came
+// to: taken with no mismatch, one compile of the resolve and none at creation, and the key's
+// foliage the GPU scene's.
+void loads_with_one_compile(const gfx::Device& device, const SceneDesc& desc, bool foliage) {
+  ResolvedSettings early_resolved;
+  resolve_settings(RenderSettings{}, device.features(), nullptr, early_resolved);
+  const ResolveVariant variant =
+      predict_resolve_variant(desc, early_resolved, gfx::Format::R8G8B8A8Unorm);
+  Vector<gfx::PipelineCreation> before;
+  gfx::pipeline_creations(device, before);
+  EarlyPipelines early;
+  std::string error;
+  REQUIRE_MESSAGE(early.start(device, variant, std::string(), &error, mesh_files_to_read(desc)),
+                  error);
+  SceneData data;
+  REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+  ResolvedSettings resolved;
+  resolve_settings(RenderSettings{}, device.features(), &data, resolved);
+  REQUIRE(check_availability(resolved, device.features()) == RenderAvailability::Ok);
+  GpuScene scene;
+  REQUIRE_MESSAGE(scene.create(device, data, resolved, &error), error);
+  SceneRenderer renderer;
+  SceneRenderer::Desc rd;
+  rd.width = k_width;
+  rd.height = k_height;
+  rd.early = &early;
+  REQUIRE_MESSAGE(renderer.create(device, scene, resolved, rd, &error), error);
+  const EarlyPipelines::Stats stats = early.stats();
+  CHECK(scene.has_foliage_materials() == foliage);
+  CHECK(stats.key.foliage == scene.has_foliage_materials());
+  CHECK(stats.taken);
+  CHECK(stats.mismatched == 0);
+  CHECK_MESSAGE(stats.reason.empty(), stats.reason);
+  Vector<gfx::PipelineCreation> after;
+  gfx::pipeline_creations(device, after);
+  u32 early_compiles = 0;
+  u32 at_creation = 0;
+  for (u32 i = before.size(); i < after.size(); ++i) {
+    if (after[i].shader != stats.key.module || after[i].entry != "vs_fullscreen/fs_resolve")
+      continue;
+    ++(after[i].batched ? at_creation : early_compiles);
+  }
+  CHECK(early_compiles == 1);
+  CHECK(at_creation == 0);
+}
+
+}  // namespace
+
+// R240 (the Toronto proof of concept's G-T35): each kind of scene the table on renderer.md names —
+// a glTF's leaf, the container its load wrote, a generator's tree by file and by handed recipe, and
+// a plain one — loads with the early compile taken and the resolve compiled once.
+TEST_CASE("renderer: a scene's foliage is known when its early compile starts") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const auto scene_of = [&gpu](const std::string& mesh) {
+    SceneDesc desc;
+    desc.meshes.push_back(mesh);
+    desc.ddc = gpu.tmp.file("ddc");
+    desc.cache = true;
+    desc.materials = gpu.tmp.file("no-pack");
+    return desc;
+  };
+  const std::string leaf = gpu.tmp.file("leaf.gltf");
+  REQUIRE(io::write_file(leaf, triangle_gltf(leaf_material("0.4"))) == io::Status::Ok);
+  const std::string plain = gpu.tmp.file("plain.gltf");
+  REQUIRE(io::write_file(plain, triangle_gltf("{}")) == io::Status::Ok);
+  {
+    INFO("a glTF's two-sided leaf");
+    loads_with_one_compile(gpu.device, scene_of(leaf), true);
+  }
+  {
+    INFO("a plain glTF");
+    loads_with_one_compile(gpu.device, scene_of(plain), false);
+  }
+  {
+    INFO("the container the leaf's load wrote");
+    SceneData built;
+    std::string error;
+    REQUIRE_MESSAGE(load_scene(scene_of(leaf), built, error), error);
+    REQUIRE(built.sources.size() == 1);
+    REQUIRE_FALSE(built.sources[0].container.empty());
+    loads_with_one_compile(gpu.device, scene_of(built.sources[0].container), true);
+  }
+#if ENGINE_RENDERER_TESTS_FLORA
+  // A small palm, so a debug build solves it in a moment (flora_scene_tests.cpp's).
+  const std::string palm_bytes =
+      R"({"species":"date_palm","palm":{"seed":9,"height_m":5,"frond_count":8,)"
+      R"("leaflet_count":12,"dead_skirt_fronds":2,"triangle_budget":8000}})";
+  const std::string palm = gpu.tmp.file("small.flora.json");
+  REQUIRE(io::write_file(palm, palm_bytes) == io::Status::Ok);
+  {
+    INFO("a generator's file");
+    loads_with_one_compile(gpu.device, scene_of(palm), true);
+  }
+  {
+    INFO("a generator's recipe, handed");
+    SceneDesc handed = scene_of("palms/0.flora.json");
+    handed.recipes.push_back(MeshRecipe{"palms/0.flora.json", palm_bytes});
+    loads_with_one_compile(gpu.device, handed, true);
+  }
+#endif
 }
