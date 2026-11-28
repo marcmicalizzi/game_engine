@@ -68,7 +68,7 @@ void SceneRenderer::commit_frame_steps(u32 slot, u64 frame_index, u64 value) noe
 }
 
 // The registered steps' zones in the timer's last results (the slot's previous frame).
-f64 SceneRenderer::frame_steps_ms() const noexcept {
+f64 SceneRenderer::frame_step_zones_ms() const noexcept {
   f64 ms = 0.0;
   for (u32 s = 0; s < frame_step_count_; ++s)
     ms += timer_.ms(frame_steps_[s].zone);

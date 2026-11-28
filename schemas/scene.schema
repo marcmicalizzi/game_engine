@@ -2276,7 +2276,7 @@ struct CameraPath @version(1) {
 
 /// GPU milliseconds of one frame, pass by pass, from `gfx::GpuTimer` (`renderer::Stats` names).
 /// Version 5 added `sky`. Version 6 added `frame_passes`. Version 7 added `half_sun`.
-struct PassMs @version(12) {
+struct PassMs @version(13) {
   cull: f64 = 0
   hw: f64 = 0
   sw: f64 = 0
@@ -2348,6 +2348,10 @@ struct PassMs @version(12) {
   /// shape caches' rebuild, one `deform_cache_main` dispatch per cached instance whose morph
   /// weights changed. Zero on a frame that changed none; until version 12 it was in `unbucketed`.
   deform_cache: f64 = 0 @since(12)
+  /// Version 13 (R252; docs/subsystems/renderer.md, "Frame steps"): every registered frame step's
+  /// zone — a simulation stepping its state on the card before the frame's first pass (ADR-0081).
+  /// Zero in a frame with no step registered, or whose steps had nothing to record.
+  frame_steps: f64 = 0 @since(13)
 }
 
 /// **What sampled the frame over time** (ADR-0064; docs/subsystems/renderer.md, "Sampling over
@@ -2967,8 +2971,9 @@ struct Percentiles @version(1) {
 /// `PassMs`'s descriptor, so a bucket added there and not here fails the flythrough test that walks
 /// it ("the summary carries a median, p95 and p99 for every pass bucket"). Version 6 (T78) added
 /// the fifteen the hand-written list had missed since `PassMs` versions 3 to 9. Version 7 (R151):
-/// `resolve_classify`. Version 8 (R154): `motion`. Version 9 (R124): `deform_cache`.
-struct PassPercentiles @version(9) {
+/// `resolve_classify`. Version 8 (R154): `motion`. Version 9 (R124): `deform_cache`. Version 10
+/// (R252): `frame_steps`.
+struct PassPercentiles @version(10) {
   cull: Percentiles
   hw: Percentiles
   sw: Percentiles
@@ -3008,6 +3013,7 @@ struct PassPercentiles @version(9) {
   resolve_classify: Percentiles @since(7)
   motion: Percentiles @since(8)
   deform_cache: Percentiles @since(9)
+  frame_steps: Percentiles @since(10)
 }
 
 /// A path's times with reconstruction on (see `Reconstruction`): never a cost.

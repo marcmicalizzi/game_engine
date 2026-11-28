@@ -208,6 +208,7 @@ struct GiStats {
 //   gi_trace, gi_fold  the world-space cache's sample pass and fold (R69)
 //   resolve_classify   the resolve's classify pass (R151); the per-class draws are in `resolve`
 //   motion         the motion pass and the pool's second write (R154)
+//   frame_steps    every registered frame step's zone (frame_step.h; R252)
 //   clas, blas, clas_cache  shares of `rt`: the cluster structures, the bottom-level build, the
 //                  cluster cache's build of the frame's misses
 //   rt_records, rt_ranges, rt_drop, rt_emit, rt_cache, tlas  the rest of `rt`, zone by zone (R130):
@@ -238,6 +239,7 @@ struct GiStats {
   X(gi_fold, true)                      \
   X(resolve_classify, true)             \
   X(motion, true)                       \
+  X(frame_steps, true)                  \
   X(clas, false)                        \
   X(blas, false)                        \
   X(clas_cache, false)                  \
@@ -725,6 +727,7 @@ struct Stats {
   f64 resolve_classify_ms() const noexcept { return gpu_resolve_classify / timed(); }
   f64 gi_trace_ms() const noexcept { return gpu_gi_trace / timed(); }
   f64 gi_fold_ms() const noexcept { return gpu_gi_fold / timed(); }
+  f64 frame_steps_ms() const noexcept { return gpu_frame_steps / timed(); }
   f64 total_ms() const noexcept { return gpu_total / timed(); }
   // What one view cost a frame, everything but the shared acceleration structure chain.
   f64 view_ms(u32 view) const noexcept {
@@ -1341,7 +1344,7 @@ class SceneRenderer {
   bool record_frame_steps(gfx::RenderGraph& graph, gfx::BindlessSet& bindless, u32 slot,
                           u64 frame_index, std::string* error);
   void commit_frame_steps(u32 slot, u64 frame_index, u64 value) noexcept;
-  f64 frame_steps_ms() const noexcept;
+  f64 frame_step_zones_ms() const noexcept;
   struct FrameStepEntry {
     FrameStepFn fn = nullptr;
     FrameStepCommitFn commit = nullptr;

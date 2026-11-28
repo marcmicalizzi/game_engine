@@ -2641,6 +2641,7 @@ void SceneRenderer::collect_slot(u32 slot) {
     last.gpu_resolve_classify = timer_.ms("resolve classify");
     last.gpu_gi_trace = timer_.ms("gi sample");
     last.gpu_gi_fold = timer_.ms("gi fold");
+    last.gpu_frame_steps = frame_step_zones_ms();  // R252: every registered step's zone
     for (u32 p = 0; p < frame_pass_count_; ++p)
       last.gpu_frame_passes += timer_.ms(frame_passes_[p].zone);
     last.gpu_frame_passes += timer_.ms("frame encode");
