@@ -316,8 +316,11 @@ TEST_CASE("gltf G2: lights and cameras at their nodes, and the material extensio
   CHECK(m.emissive_strength == 4.0f);
   // The rest are read, recorded and not drawn.
   CHECK((m.extensions & k_ext_emissive_strength) != 0);
-  // (Every one but the specular textures, which this file does not name: R234.)
-  CHECK((m.extensions & k_ext_not_drawn) == (k_ext_not_drawn & ~k_ext_specular_textures));
+  // (Every one but the specular textures and the transmission texture, which this file does not
+  // name: R234, R235. The transmission factor is drawn since R235, and recorded as stated.)
+  CHECK((m.extensions & k_ext_not_drawn) ==
+        (k_ext_not_drawn & ~(k_ext_specular_textures | k_ext_transmission_texture)));
+  CHECK((m.extensions & k_ext_transmission) != 0);
   CHECK(m.ior == 1.4f);
   CHECK(m.clearcoat == 0.5f);
   CHECK(m.clearcoat_roughness == 0.1f);
