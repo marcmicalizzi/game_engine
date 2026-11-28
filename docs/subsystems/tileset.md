@@ -308,6 +308,7 @@ Items 1, 2 and 4 of [world](world.md#an-authored-world)'s list are this module; 
 
 - **Maps** (W25): the material weights are now a level beside the heights ("The mask level", W72); what remains is streaming them with the terrain's tiles rather than holding the whole level resident, and a colour or sand-share map per tile.
 - **Holes and overhangs**: a placement generator reading its own authored set of placements per tile.
+- **What lies past a set's extent** (W189): the edge's heights held forever, so the ground runs on to the horizon as flat strips. A scene may cut it off with terrain `holes` past the edges, and a world tile those holes empty draws nothing ([terrain](terrain.md#holes)); the outside as no ground, a falloff or a far ground of the set's own is proposed and the owner's to decide.
 - **The world's persistent layers**: the overlay's mechanism taken unchanged; an authored set has no lag.
 - **Erosion, hydrology and biomes** (G36) would write this format: a generator's heightfield is an authored one to the set.
 

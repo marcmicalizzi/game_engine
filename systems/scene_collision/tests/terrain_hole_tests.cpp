@@ -118,3 +118,49 @@ TEST_CASE(
   CHECK(feet.y == doctest::Approx(k_floor).epsilon(0.02));
   CHECK(walker.state().ground == physics::Ground::OnGround);
 }
+
+// W189: a hole over every collision tile, so that every sample of every field is the backend's
+// no-collision value. The backend takes such a field: no tile fails, the ground query says none
+// anywhere, and a ray goes through to the floor below.
+TEST_CASE("scene_collision: a field whose every sample is a hole is a body with no surface") {
+  constexpr f32 k_floor = -4.0f;
+  scene_gen::GroundProvider ground(&k_flat_ops, nullptr);
+  renderer::SceneData scene;
+  scene::TerrainHole hole;
+  hole.polygon = {WorldPos{-500.0, 0.0, -500.0}, WorldPos{500.0, 0.0, -500.0},
+                  WorldPos{500.0, 0.0, 500.0}, WorldPos{-500.0, 0.0, 500.0}};
+  REQUIRE(scene.terrain.holes.build({&hole, 1}));
+  physics::World physics;
+  physics::WorldOptions options;
+  options.max_bodies = 256;
+  options.max_body_pairs = 1024;
+  options.max_contact_constraints = 1024;
+  REQUIRE(physics.init(options) == physics::Status::Ok);
+  physics::ShapeId floor_shape;
+  REQUIRE(physics.create_box(Vec3{5.0f, 0.5f, 5.0f}, floor_shape) == physics::Status::Ok);
+  physics::BodyDesc floor;
+  floor.shape = floor_shape;
+  floor.transform.position = place(Vec3{16.0f, k_floor - 0.5f, 16.0f});
+  floor.motion = physics::MotionType::Static;
+  floor.layer = physics::Layer::Static;
+  physics::BodyId floor_body;
+  REQUIRE(physics.create_body(floor, floor_body) == physics::Status::Ok);
+
+  SceneCollision collision;
+  std::string error;
+  REQUIRE_MESSAGE(collision.create(physics, scene, &ground, Config{}, &error), error);
+  world::World world(ring());
+  world.add_consumer(collision.consumer());
+  world.update(observers(16.0f, 16.0f), 0, true);
+  MESSAGE("every sample a hole: " << collision.stats().tiles << " tiles, "
+                                  << collision.stats().bodies << " bodies, "
+                                  << collision.stats().failures << " failures");
+  CHECK(collision.stats().failures == 0u);
+  CHECK(collision.stats().tiles >= 9u);
+  f32 y = 1.0f;
+  CHECK_FALSE(collision.ground_height(WorldPos{16.0, 0.0, 16.0}, y));
+  CHECK_FALSE(collision.ground_height(WorldPos{-20.0, 0.0, 40.0}, y));
+  f32 top = 0.0f;
+  REQUIRE(hit_below(physics, 16.4f, 15.3f, top));
+  CHECK(top == doctest::Approx(k_floor).epsilon(1.0e-3));
+}

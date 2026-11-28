@@ -16,6 +16,7 @@
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
+#include <algorithm>
 #include <cmath>
 
 using namespace engine;
@@ -128,6 +129,61 @@ TEST_CASE("terrain holes: a far level's cells larger than the hole close it; oth
   CHECK(a.locked == b.locked);
 }
 
+TEST_CASE(
+    "terrain holes: a tile wholly inside a hole has no triangles; one exactly on its square "
+    "keeps its rim") {
+  // W189: a 16 m tile of 32 cells at 50 cm, and a square hole over it.
+  const auto square = [](f64 x0, f64 z0, f64 x1, f64 z1) {
+    scene::TerrainHole hole;
+    hole.polygon = {WorldPos{x0, 0.0, z0}, WorldPos{x1, 0.0, z0}, WorldPos{x1, 0.0, z1},
+                    WorldPos{x0, 0.0, z1}};
+    scene_gen::TerrainHoles holes;
+    REQUIRE(holes.build({&hole, 1}));
+    return holes;
+  };
+  const scene_gen::TerrainHoles grown = square(-0.001, -0.001, 16.001, 16.001);
+  const scene_gen::TerrainHoles exact = square(0.0, 0.0, 16.0, 16.0);
+  u64 plain_key = 0, grown_key = 0, exact_key = 0;
+  const TerrainTileMesh plain = flat_tile(0, 0, 32, 500, nullptr, &plain_key);
+  // Grown by a millimetre a side, every corner of every cell is strictly inside: no triangle, no
+  // vertex, and a key of its own.
+  u32 cells = 0;
+  grown.window_hash(500, 0, 0, 32, 32, &cells);
+  CHECK(cells == 32u * 32u);
+  const TerrainTileMesh emptied = flat_tile(0, 0, 32, 500, &grown, &grown_key);
+  CHECK(emptied.indices.empty());
+  CHECK(emptied.positions.empty());
+  CHECK(grown_key != plain_key);
+  // On the tile's square exactly, a corner on the hole's edge is outside it: the 30 x 30 cells
+  // inside are holes and the ring of 124 round them keeps its 248 triangles, every vertex of which
+  // is on the tile's border or the hole's rim, and so locked.
+  u32 exact_cells = 0;
+  exact.window_hash(500, 0, 0, 32, 32, &exact_cells);
+  CHECK(exact_cells == 30u * 30u);
+  const TerrainTileMesh rim = flat_tile(0, 0, 32, 500, &exact, &exact_key);
+  CHECK(rim.indices.size() / 3 == 248u);
+  CHECK(rim.positions.size() == 33u * 33u - 29u * 29u);
+  CHECK(std::all_of(rim.locked.begin(), rim.locked.end(), [](u8 l) { return l == 1; }));
+  CHECK(exact_key != plain_key);
+  CHECK(exact_key != grown_key);
+  // The tile beside it keeps the key it has with no holes under either: the grown hole reaches its
+  // square but leaves it no hole cell, so its neighbours' keys and slots do not move.
+  u64 beside_plain = 0, beside_grown = 0, beside_exact = 0;
+  const TerrainTileMesh a = flat_tile(1, 0, 32, 500, nullptr, &beside_plain);
+  const TerrainTileMesh b = flat_tile(1, 0, 32, 500, &grown, &beside_grown);
+  const TerrainTileMesh c = flat_tile(1, 0, 32, 500, &exact, &beside_exact);
+  CHECK(beside_grown == beside_plain);
+  CHECK(beside_exact == beside_plain);
+  u32 beside_cells = 1;
+  CHECK(grown.window_hash(500, 32, 0, 32, 32, &beside_cells) == 0);
+  CHECK(beside_cells == 0u);
+  CHECK(b.indices.size() == a.indices.size());
+  CHECK(c.indices.size() == a.indices.size());
+  MESSAGE("the tile beside: the grown hole touches its square "
+          << grown.touches_mm(16000.0, 0.0, 32000.0, 16000.0) << ", the exact one "
+          << exact.touches_mm(16000.0, 0.0, 32000.0, 16000.0));
+}
+
 TEST_CASE("terrain holes: the scene's grid leaves the cells out; no holes is the hash it was") {
   TerrainDesc desc;
   desc.enabled = true;
@@ -162,6 +218,28 @@ TEST_CASE("terrain holes: the scene's grid leaves the cells out; no holes is the
   desc.holes = scene_gen::TerrainHoles{};
   REQUIRE(desc.holes.build({}));
   CHECK(terrain_hash(desc) == plain_hash);
+}
+
+// W189's check 5, named and not mended: the scene's grid wholly inside holes has no triangles, and
+// its cluster LOD refuses the load with a sentence rather than drawing nothing as a world tile now
+// does. A scene part with no clusters reaches the GPU scene's parts and the material frame, which
+// is a row of its own; under world tiles the grid is a carrier round the origin that a hole past a
+// tile set's edges does not reach.
+TEST_CASE("terrain holes: the scene's grid wholly inside a hole is refused with a sentence") {
+  test::TempDir ddc("terrain-holes-grid");
+  SceneDesc desc;
+  desc.meshes.push_back("");
+  desc.terrain.enabled = true;
+  desc.terrain.size = 17;
+  desc.terrain.extent = 16.0f;
+  desc.terrain.dune_height = 0.0f;
+  desc.terrain.holes = round_hole(0.0, 0.0, 40.0f);
+  desc.ddc = ddc.path();
+  SceneData data;
+  std::string error;
+  CHECK_FALSE(load_scene(desc, data, error));
+  MESSAGE("the grid wholly inside a hole: " << error);
+  CHECK(error.find("build_cluster_lod") != std::string::npos);
 }
 
 namespace {

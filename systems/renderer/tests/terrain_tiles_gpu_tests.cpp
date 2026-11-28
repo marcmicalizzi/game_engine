@@ -1732,3 +1732,85 @@ TEST_CASE(
     device.destroy();
   }
 }
+
+// W189: a hole over a whole world tile under the camera. The tile is held with no triangles, takes
+// no slot and draws nothing, and the opening shows the sky on the mesh path and the vertex path
+// alike; until W189 the load stopped with "has its heights, and its cluster LOD could not be made".
+TEST_CASE("world tiles: a tile the holes empty takes no slot and shows the sky") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  test::TempDir tmp{"engine_renderer_tiles_empty"};
+  SceneDesc desc = dune_scene(slashes(tmp.native() / "ddc"));
+  scene::TerrainHole hole;
+  hole.polygon = {WorldPos{-0.001, 0.0, -0.001}, WorldPos{8.001, 0.0, -0.001},
+                  WorldPos{8.001, 0.0, 8.001}, WorldPos{-0.001, 0.0, 8.001}};
+  std::string error;
+  REQUIRE_MESSAGE(desc.terrain.holes.build({&hole, 1}, &error), error);
+  const TerrainTilesDesc t = small_tiles();
+  jobs::JobSystem pool(jobs::JobSystemConfig{.performance_workers = 2, .pin_threads = false});
+  constexpr u32 k_width = 256;
+  constexpr u32 k_height = 192;
+  CaptureChannels channels;
+  channels.ids = true;
+  const Vec3 centre{4.0f, 0.0f, 4.0f};
+  const Camera camera = looking_down_at(centre);
+  u32 drawn = 0;
+  u32 hardware_open = 0;
+  for (const RasterMode mode : {RasterMode::Hardware, RasterMode::Vertex}) {
+    CAPTURE(static_cast<u32>(mode));
+    RenderSettings settings;
+    settings.raster = mode;
+    settings.shadows = ShadowMode::Off;
+    settings.lights = false;
+    TileRig rig;
+    if (!rig.build(gpu.device, desc, settings, k_width, k_height, still_lapse(), &pool, &t,
+                   absolute(WorldPos::origin(), centre))) {
+      REQUIRE_MESSAGE(rig.error == "unavailable", rig.error);
+      MESSAGE("raster mode " << static_cast<u32>(mode) << " unavailable here");
+      continue;
+    }
+    u32 level = 0, index = 0;
+    REQUIRE(rig.tiles->find(0, 0, level, index));
+    REQUIRE(rig.tiles->chunks(level)[index].grid_vertices == 0u);
+    CHECK(rig.tiles->empty_tiles() == 1u);
+    rig.follow(camera);
+    FrameDesc frame;
+    frame.camera = camera;
+    CapturedFrame shot;
+    REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, shot, &rig.error), rig.error);
+    // The level's shown slots are one fewer than its tiles: the empty one has none.
+    const JsonValue summary = rig.scene.pair_summary();
+    const JsonValue* rings = summary.find("rings");
+    REQUIRE(rings != nullptr);
+    bool seen = false;
+    for (usize r = 0; r < rings->size(); ++r) {
+      u64 l = 0, used = 0;
+      REQUIRE((*rings)[r].find("level") != nullptr);
+      REQUIRE((*rings)[r].find("level")->get_u64(l));
+      if (l != level) continue;
+      REQUIRE((*rings)[r].find("slots_used")->get_u64(used));
+      CHECK(used + 1u == rig.tiles->chunks(level).size());
+      seen = true;
+    }
+    CHECK(seen);
+    u32 open = 0;
+    for (u32 p = 0; p < k_width * k_height; ++p)
+      open += shot.ids[u64{p} * k_id_words] == k_no_id ? 1u : 0u;
+    MESSAGE("raster mode " << static_cast<u32>(mode) << ": " << open << " pixels of sky through "
+                           << "the emptied tile");
+    // An 8 m square seen from about 27 m: a few thousand pixels of this picture, never none.
+    CHECK(open > 1000u);
+    CHECK(open < k_width * k_height / 2u);
+    if (mode == RasterMode::Hardware) {
+      hardware_open = open;
+    } else if (hardware_open != 0) {
+      CHECK(open + 4u >= hardware_open);
+      CHECK(open <= hardware_open + 4u);
+    }
+    ++drawn;
+  }
+  CHECK(drawn >= 1u);
+}

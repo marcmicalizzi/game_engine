@@ -285,6 +285,13 @@ class TerrainTileSet final : public TerrainLevelSet {
   bool find(i32 x, i32 z, u32& level, u32& index) const noexcept;
   // Tiles the last rebuild left out because their level's window does not cover them.
   u32 withheld() const noexcept { return withheld_; }
+  // Tiles of the layout built last that the terrain's holes leave without a triangle (W189): held
+  // and keyed as any, drawn as nothing — no cluster DAG, no slot, no instance. By level, and over
+  // every level.
+  u32 empty_tiles(u32 level) const noexcept {
+    return level < k_max_terrain_levels ? empty_[level] : 0u;
+  }
+  u32 empty_tiles() const noexcept;
   // Where the last rebuild's time went: deciding what to build (the keys, on the worker's thread),
   // building it (wall, on the pool) and the CPU milliseconds its jobs spent on the source's heights
   // and on the meshes and DAGs, and putting the lists in place under the lock. And what of it was
@@ -376,6 +383,8 @@ class TerrainTileSet final : public TerrainLevelSet {
   bool build_tile(const TerrainTileMeshSpec& spec, u64 key, f64 time_s, TerrainChunk& chunk,
                   Vector<f32>& h, TerrainTileMesh& mesh, std::atomic<i64>& heights_ns,
                   std::atomic<i64>& mesh_ns) const;
+  // The first time a rebuild leaves tiles empty by the holes, one line saying how many.
+  void say_empty();
 
   // `padding` may be asked from another thread while `update` runs: it takes this, and `update`
   // takes it only to swap the chunk lists.
@@ -433,6 +442,10 @@ class TerrainTileSet final : public TerrainLevelSet {
   Vector<TerrainTile> building_;
   u64 generation_ = 0;
   u32 withheld_ = 0;
+  // A level's tiles the holes leave empty (`grid_vertices` 0), kept by both rebuilds, and whether
+  // the log has been told there are any.
+  u32 empty_[k_max_terrain_levels] = {};
+  bool empty_said_ = false;
   f64 last_build_ms_ = 0.0;
   u32 last_built_ = 0;
   u32 last_kept_ = 0;

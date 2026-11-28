@@ -1003,7 +1003,9 @@ bool TerrainTileSet::build(const TerrainDesc& terrain, const TerrainTilesDesc& t
     chunks_[l].clear();
     previous_[l].clear();
     capacity_[l] = Capacity{};
+    empty_[l] = 0;
   }
+  empty_said_ = false;
   const auto fail = [&](std::string sentence) {
     if (error != nullptr) *error = std::move(sentence);
     return false;
@@ -1182,9 +1184,9 @@ bool TerrainTileSet::build(const TerrainDesc& terrain, const TerrainTilesDesc& t
         log_renderer, far ? "far tile level" : "world tile level", log::field("level", level),
         log::field("ring", far ? -static_cast<i64>(far_index(level)) : static_cast<i64>(ring)),
         log::field("cells", level_cells_[level]), log::field("spacing_m", lattice_[level].spacing),
-        log::field("tiles", chunks_[level].size()), log::field("slots", c.slots),
-        log::field("clusters_per_slot", c.clusters_per_slot), log::field("vertices", c.vertices),
-        log::field("triangles", c.triangles),
+        log::field("tiles", chunks_[level].size()), log::field("empty", empty_[level]),
+        log::field("slots", c.slots), log::field("clusters_per_slot", c.clusters_per_slot),
+        log::field("vertices", c.vertices), log::field("triangles", c.triangles),
         log::field("window_m", 2.0 * static_cast<f64>(half_mm_[level]) / 1000.0));
   }
   last_build_ms_ = static_cast<f64>(time::monotonic_ns() - started) / 1.0e6;
@@ -1485,6 +1487,7 @@ bool TerrainTileSet::rebuild_changes(const TerrainRingLayout& target, f64 time_s
       chunk_at_.erase(packed(gone.i, gone.j));
     }
     if (gone.slot != ~0u) released_[level].push_back(gone.slot);
+    if (gone.grid_vertices == 0) --empty_[level];
     previous_[level].push_back(std::move(gone));
     const u32 last = list.size() - 1;
     if (index != last) {
@@ -1498,6 +1501,7 @@ bool TerrainTileSet::rebuild_changes(const TerrainRingLayout& target, f64 time_s
     Vector<TerrainChunk>& list = chunks_[level];
     const u32 index = list.size();
     place(level, todo[t].spec.x, todo[t].spec.z, index);
+    if (built[t].grid_vertices == 0) ++empty_[level];
     list.push_back(std::move(built[t]));
     added_[level].push_back(index);
   }
@@ -1520,15 +1524,32 @@ bool TerrainTileSet::rebuild_changes(const TerrainRingLayout& target, f64 time_s
   for (const Want& w : todo)
     last_phases_.far_built += is_far(w.spec.level) ? 1u : 0u;
   last_phases_.far_moved = far_moved;
-  ENGINE_LOG_DEBUG(log_renderer, "world tiles rebuilt", log::field("built", last_built_),
-                   log::field("kept", last_kept_), log::field("scan_ms", last_phases_.scan_ms),
-                   log::field("build_ms", last_phases_.build_ms),
-                   log::field("heights_cpu_ms", last_phases_.heights_cpu_ms),
-                   log::field("mesh_cpu_ms", last_phases_.mesh_cpu_ms),
-                   log::field("swap_ms", last_phases_.swap_ms),
-                   log::field("far_built", last_phases_.far_built),
-                   log::field("far_moved", last_phases_.far_moved));
+  say_empty();
+  ENGINE_LOG_DEBUG(
+      log_renderer, "world tiles rebuilt", log::field("built", last_built_),
+      log::field("kept", last_kept_), log::field("empty", empty_tiles()),
+      log::field("scan_ms", last_phases_.scan_ms), log::field("build_ms", last_phases_.build_ms),
+      log::field("heights_cpu_ms", last_phases_.heights_cpu_ms),
+      log::field("mesh_cpu_ms", last_phases_.mesh_cpu_ms),
+      log::field("swap_ms", last_phases_.swap_ms), log::field("far_built", last_phases_.far_built),
+      log::field("far_moved", last_phases_.far_moved));
   return true;
+}
+
+u32 TerrainTileSet::empty_tiles() const noexcept {
+  u32 n = 0;
+  for (u32 level = 0; level < k_max_terrain_levels; ++level)
+    n += empty_[level];
+  return n;
+}
+
+void TerrainTileSet::say_empty() {
+  if (empty_said_) return;
+  const u32 n = empty_tiles();
+  if (n == 0) return;
+  ENGINE_LOG_INFO(log_renderer, "world tiles inside the terrain's holes draw nothing",
+                  log::field("tiles", n));
+  empty_said_ = true;
 }
 
 std::string TerrainTileSet::refusal_of(const TerrainTileMeshSpec& spec, f64 time_s) const {
@@ -1566,6 +1587,26 @@ bool TerrainTileSet::build_tile(const TerrainTileMeshSpec& spec, u64 key, f64 ti
   chunk.slot = ~0u;
   chunk.grid_vertices = mesh.positions.size();  // no skirts
   chunk.rest_time_s = time_s;
+  // **A tile the holes leave without a triangle** (W189; terrain.md, "Holes"): held and keyed as
+  // any tile, so its neighbours' seams and the far levels' masks still count it, and drawn as
+  // nothing: no DAG (the GPU scene stages no chunk without one), no rest heights (the padding
+  // measures none) and `grid_vertices` 0, which is how `empty_tiles` knows it after an upload has
+  // emptied every other chunk's DAG. A tile with no triangles that no hole cell reaches is a fault
+  // of the mesher, not a hole, and stays a refusal.
+  if (mesh.indices.empty() && spec.ground_holes != nullptr) {
+    u32 hole_cells = 0;
+    (void)spec.ground_holes->window_hash(spec.spacing_mm, static_cast<i64>(spec.x) * spec.cells,
+                                         static_cast<i64>(spec.z) * spec.cells, spec.cells,
+                                         spec.cells, &hole_cells);
+    if (hole_cells != 0) {
+      chunk.grid_vertices = 0;
+      chunk.lod = geometry::ClusterLodMesh{};
+      chunk.rest_window = gfx::TerrainField{};
+      chunk.rest.clear();
+      mesh_ns.fetch_add(time::monotonic_ns() - t1, std::memory_order_relaxed);
+      return true;
+    }
+  }
   geometry::AttributeSource attributes;
   attributes.normals = std::span<const Vec3>(mesh.normals.data(), mesh.normals.size());
   attributes.uvs = std::span<const Vec2>(mesh.uvs.data(), mesh.uvs.size());
@@ -1771,6 +1812,9 @@ bool TerrainTileSet::rebuild(const TerrainRingLayout& target, f64 time_s, jobs::
       if (taken[level][o] == 0) replaced.push_back(std::move(old[o]));
     }
     chunks_[level] = std::move(next[level]);
+    empty_[level] = 0;
+    for (const TerrainChunk& chunk : chunks_[level])
+      empty_[level] += chunk.grid_vertices == 0 ? 1u : 0u;
     // A level with nothing changed keeps what it replaced last: that is still what its fields may
     // be drawn over until the swap of the rebuild that replaced it.
     if (!changed && replaced.empty()) continue;
@@ -1783,8 +1827,10 @@ bool TerrainTileSet::rebuild(const TerrainRingLayout& target, f64 time_s, jobs::
   last_built_ = todo.size();
   last_kept_ = kept;
   last_phases_.swap_ms = static_cast<f64>(time::monotonic_ns() - built_at) / 1.0e6;
+  say_empty();
   ENGINE_LOG_DEBUG(log_renderer, "world tiles rebuilt", log::field("built", last_built_),
-                   log::field("kept", last_kept_), log::field("scan_ms", last_phases_.scan_ms),
+                   log::field("kept", last_kept_), log::field("empty", empty_tiles()),
+                   log::field("scan_ms", last_phases_.scan_ms),
                    log::field("build_ms", last_phases_.build_ms),
                    log::field("heights_cpu_ms", last_phases_.heights_cpu_ms),
                    log::field("mesh_cpu_ms", last_phases_.mesh_cpu_ms),

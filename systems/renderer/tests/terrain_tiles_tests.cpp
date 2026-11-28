@@ -1001,6 +1001,262 @@ TEST_CASE("world tiles: the far levels tile the ground to their outermost square
   check_tiling(out, "50 km out");
 }
 
+namespace {
+
+// A polygon hole, world metres, its corners in order.
+scene::TerrainHole polygon_hole(std::initializer_list<std::pair<f64, f64>> corners) {
+  scene::TerrainHole hole;
+  for (const auto& [x, z] : corners)
+    hole.polygon.push_back(WorldPos{x, 0.0, z});
+  return hole;
+}
+
+// A chunk's square, grown by a millimetre a side, as a hole: every cell of the tile inside it.
+scene::TerrainHole grown_square(const TerrainTileSet& set, u32 level, const TerrainChunk& chunk) {
+  const f64 side =
+      static_cast<f64>(set.cells(level)) * static_cast<f64>(set.lattice(level).spacing_mm) / 1000.0;
+  const f64 x0 = static_cast<f64>(chunk.corner_x_mm) / 1000.0 - 0.001;
+  const f64 z0 = static_cast<f64>(chunk.corner_z_mm) / 1000.0 - 0.001;
+  return polygon_hole({{x0, z0},
+                       {x0 + side + 0.002, z0},
+                       {x0 + side + 0.002, z0 + side + 0.002},
+                       {x0, z0 + side + 0.002}});
+}
+
+// The chunks drawn as nothing, counted from the chunks themselves (`grid_vertices` 0).
+u32 recount_empty(const TerrainTileSet& set) {
+  u32 n = 0;
+  for (u32 l = 1; l < set.level_count(); ++l) {
+    for (const TerrainChunk& chunk : set.chunks(l))
+      n += chunk.grid_vertices == 0 ? 1u : 0u;
+  }
+  return n;
+}
+
+// The hole cells of a chunk's own square at its level's spacing.
+u32 hole_cells_of(const TerrainDesc& desc, const TerrainTileMeshSpec& spec) {
+  u32 cells = 0;
+  desc.holes.window_hash(spec.spacing_mm, static_cast<i64>(spec.x) * spec.cells,
+                         static_cast<i64>(spec.z) * spec.cells, spec.cells, spec.cells, &cells);
+  return cells;
+}
+
+}  // namespace
+
+// W189: a tile every cell of which is a hole has no triangles and so no cluster LOD. It is held,
+// keyed and indexed as any tile (its neighbours keep their keys, the far masks still count it) and
+// draws nothing; until W189 its LOD was asked of an empty mesh and the load stopped with "has its
+// heights, and its cluster LOD could not be made".
+TEST_CASE("world tiles: a tile the holes empty is held, keyed and drawn as nothing") {
+  const TerrainTilesDesc t = small_far_tiles();
+  const TerrainDesc grid = grid_desc();
+  std::string error;
+  TerrainTileSet plain;
+  REQUIRE_MESSAGE(plain.build(grid, t, k_waves, ground_at(1.0f, 2.0f), nullptr, &error), error);
+  REQUIRE(plain.far_count() == 3);
+  CHECK(plain.empty_tiles() == 0);
+  // Three tiles to empty: the world tile (0, 0), on the finest ring; the first tile of the finest
+  // far level the rings draw nothing of; and the first tile of the coarsest far level outside the
+  // next finer one's square, so no finer far tile lies under it.
+  const u32 ring0 = plain.level_of_ring(0);
+  u32 world_level = 0, world_index = 0;
+  REQUIRE(plain.find(0, 0, world_level, world_index));
+  CHECK(world_level == ring0);
+  const u32 finest_far = plain.far_count();
+  u32 far_index = ~0u;
+  for (u32 c = 0; c < plain.chunks(finest_far).size() && far_index == ~0u; ++c) {
+    TerrainTileMeshSpec spec;
+    REQUIRE(plain.chunk_spec(finest_far, c, spec));
+    if (spec.hole_mask == 0) far_index = c;
+  }
+  REQUIRE(far_index != ~0u);
+  const TerrainRingLayout layout = plain.layout();
+  u32 coarse_index = ~0u;
+  const i64 coarse_side = static_cast<i64>(plain.cells(1)) * plain.lattice(1).spacing_mm;
+  for (u32 c = 0; c < plain.chunks(1).size() && coarse_index == ~0u; ++c) {
+    const TerrainChunk& chunk = plain.chunks(1)[c];
+    const bool outside = chunk.corner_x_mm + coarse_side <= layout.cx[2] - layout.half[2] ||
+                         chunk.corner_x_mm >= layout.cx[2] + layout.half[2] ||
+                         chunk.corner_z_mm + coarse_side <= layout.cz[2] - layout.half[2] ||
+                         chunk.corner_z_mm >= layout.cz[2] + layout.half[2];
+    if (outside) coarse_index = c;
+  }
+  REQUIRE(coarse_index != ~0u);
+  // And a fourth hole, on the world tile (-1, 0): its square less the cell at its corner by the
+  // origin, which leaves that cell and at most the three that share its inner corner — the partial
+  // case at its smallest.
+  u32 l_level = 0, l_index = 0;
+  REQUIRE(plain.find(-1, 0, l_level, l_index));
+  const TerrainChunk& l_chunk = plain.chunks(l_level)[l_index];
+  const f64 cell = static_cast<f64>(plain.lattice(l_level).spacing_mm) / 1000.0;
+  const f64 lx0 = static_cast<f64>(l_chunk.corner_x_mm) / 1000.0 - 0.001;
+  const f64 lz0 = static_cast<f64>(l_chunk.corner_z_mm) / 1000.0 - 0.001;
+  const f64 lx1 = lx0 + 8.002;
+  const f64 lz1 = lz0 + 8.002;
+  const scene::TerrainHole regions[] = {
+      grown_square(plain, world_level, plain.chunks(world_level)[world_index]),
+      grown_square(plain, finest_far, plain.chunks(finest_far)[far_index]),
+      grown_square(plain, 1, plain.chunks(1)[coarse_index]),
+      polygon_hole({{lx0, lz0},
+                    {lx1 - 0.001 - cell, lz0},
+                    {lx1 - 0.001 - cell, lz0 + 0.001 + cell},
+                    {lx1, lz0 + 0.001 + cell},
+                    {lx1, lz1},
+                    {lx0, lz1}}),
+  };
+  TerrainDesc holed = grid_desc();
+  REQUIRE_MESSAGE(holed.holes.build({regions, 4}, &error), error);
+  TerrainTileSet set;
+  REQUIRE_MESSAGE(set.build(holed, t, k_waves, ground_at(1.0f, 2.0f), nullptr, &error), error);
+  REQUIRE(set.layout() == layout);
+  // Each emptied tile is still held where it was: no vertex, no DAG, no rest heights, no slot, and
+  // the key its spec gives, which is not the key it had with no holes.
+  const auto check_empty = [&](u32 level, const TerrainChunk& before) {
+    CAPTURE(level);
+    u32 index = ~0u;
+    for (u32 c = 0; c < set.chunks(level).size(); ++c) {
+      if (set.chunks(level)[c].i == before.i && set.chunks(level)[c].j == before.j) index = c;
+    }
+    REQUIRE(index != ~0u);
+    const TerrainChunk& chunk = set.chunks(level)[index];
+    CHECK(chunk.grid_vertices == 0u);
+    CHECK(chunk.lod.mesh.clusters.empty());
+    CHECK(chunk.rest.empty());
+    CHECK(chunk.rest_window.nx == 0u);
+    CHECK(chunk.rest_window.nz == 0u);
+    CHECK(chunk.slot == ~0u);
+    TerrainTileMeshSpec spec;
+    REQUIRE(set.chunk_spec(level, index, spec));
+    CHECK(terrain_tile_key(spec) == chunk.key);
+    CHECK(chunk.key != before.key);
+  };
+  check_empty(world_level, plain.chunks(world_level)[world_index]);
+  check_empty(finest_far, plain.chunks(finest_far)[far_index]);
+  check_empty(1, plain.chunks(1)[coarse_index]);
+  u32 found_level = 0, found_index = 0;
+  CHECK(set.find(0, 0, found_level, found_index));
+  CHECK(found_level == world_level);
+  for (u32 l = 1; l < set.level_count(); ++l) {
+    CAPTURE(l);
+    const u32 expected = l == world_level || l == finest_far || l == 1 ? 1u : 0u;
+    CHECK(set.empty_tiles(l) == expected);
+  }
+  CHECK(set.empty_tiles() == 3u);
+  CHECK(recount_empty(set) == 3u);
+  // Every other chunk: the same tiles at every level, and every one no hole cell reaches has the
+  // key it had with no holes; its slots' capacity is the plain set's.
+  u32 kept_keys = 0, holed_partly = 0;
+  for (u32 l = 1; l < set.level_count(); ++l) {
+    CAPTURE(l);
+    REQUIRE(set.chunks(l).size() == plain.chunks(l).size());
+    CHECK(set.capacity(l).slots == plain.capacity(l).slots);
+    for (u32 c = 0; c < set.chunks(l).size(); ++c) {
+      const TerrainChunk& chunk = set.chunks(l)[c];
+      const TerrainChunk* before = nullptr;
+      for (const TerrainChunk& p : plain.chunks(l)) {
+        if (p.i == chunk.i && p.j == chunk.j) before = &p;
+      }
+      REQUIRE(before != nullptr);
+      TerrainTileMeshSpec spec;
+      REQUIRE(set.chunk_spec(l, c, spec));
+      CHECK(terrain_tile_key(spec) == chunk.key);
+      if (hole_cells_of(holed, spec) == 0) {
+        CHECK(chunk.key == before->key);
+        ++kept_keys;
+      } else if (chunk.grid_vertices != 0) {
+        CHECK_FALSE(chunk.lod.mesh.clusters.empty());
+        ++holed_partly;
+      }
+    }
+  }
+  MESSAGE(kept_keys << " chunks no hole cell reaches keep their keys; " << holed_partly
+                    << " drawn with some of their cells holes");
+  CHECK(holed_partly >= 1u);
+  // The world tile (-1, 0): a cell or a few at its corner by the origin, and a DAG of them.
+  u32 ll = 0, li = 0;
+  REQUIRE(set.find(-1, 0, ll, li));
+  {
+    const TerrainChunk& chunk = set.chunks(ll)[li];
+    TerrainTileMeshSpec spec;
+    REQUIRE(set.chunk_spec(ll, li, spec));
+    // The corner cell is drawn; whether the three beside it are depends on which side of the
+    // polygon's notch edges a corner on them falls (here none is: the cell alone, two triangles).
+    const u32 left = spec.cells * spec.cells - hole_cells_of(holed, spec);
+    MESSAGE("the L's tile keeps " << left << " cells, " << chunk.lod.mesh.triangles.size()
+                                  << " DAG triangles");
+    CHECK(left >= 1u);
+    CHECK(left <= 4u);
+    CHECK(chunk.grid_vertices > 0u);
+    CHECK(chunk.grid_vertices <= 9u);
+    CHECK_FALSE(chunk.lod.mesh.clusters.empty());
+    CHECK(chunk.lod.mesh.triangles.size() >= 1u);
+  }
+
+  // **A flight** over the holes, as "the far levels tile the ground to their outermost square,
+  // seamed" flies: every incremental rebuild succeeds, and the count it keeps is the recount.
+  Vector<TerrainTile> round;
+  f32 x = 1.0f;
+  f32 z = 2.0f;
+  u32 most = 0;
+  for (u32 k = 0; k < 40; ++k) {
+    x += 2.7f;
+    z += 1.1f;
+    terrain_tiles_round(t, ground_at(x, z), round);
+    set.set_tiles(std::span<const TerrainTile>(round.data(), round.size()));
+    const TerrainRingLayout target = set.next_layout(ground_at(x, z), set.layout());
+    set.prepare(target);
+    u32 moved = 0;
+    REQUIRE_MESSAGE(set.update(ground_at(x, z), 0.0, target, {}, nullptr, moved, &error), error);
+    CAPTURE(k);
+    CHECK(set.empty_tiles() == recount_empty(set));
+    most = std::max(most, set.empty_tiles());
+  }
+  MESSAGE("in flight: at most " << most << " tiles empty, " << set.empty_tiles() << " at the end");
+}
+
+TEST_CASE("world tiles: a world wholly inside a hole builds and draws nothing") {
+  const TerrainTilesDesc t = small_far_tiles();
+  TerrainDesc holed = grid_desc();
+  const scene::TerrainHole everywhere = polygon_hole({{-200'000.0, -200'000.0},
+                                                      {200'000.0, -200'000.0},
+                                                      {200'000.0, 200'000.0},
+                                                      {-200'000.0, 200'000.0}});
+  std::string error;
+  REQUIRE_MESSAGE(holed.holes.build({&everywhere, 1}, &error), error);
+  TerrainTileSet set;
+  REQUIRE_MESSAGE(set.build(holed, t, k_waves, ground_at(1.0f, 2.0f), nullptr, &error), error);
+  u32 chunks = 0;
+  for (u32 l = 1; l < set.level_count(); ++l) {
+    CAPTURE(l);
+    for (const TerrainChunk& chunk : set.chunks(l)) {
+      CHECK(chunk.grid_vertices == 0u);
+      CHECK(chunk.lod.mesh.clusters.empty());
+    }
+    chunks += set.chunks(l).size();
+    CHECK(set.empty_tiles(l) == set.chunks(l).size());
+    // A level of nothing but empty tiles is sized by the hole-free tile built for an empty ring.
+    CHECK(set.capacity(l).slots > 0u);
+    CHECK(set.capacity(l).clusters_per_slot >= 4u);
+  }
+  CHECK(chunks > 0u);
+  CHECK(set.empty_tiles() == chunks);
+  Vector<TerrainTile> round;
+  f32 x = 1.0f;
+  f32 z = 2.0f;
+  for (u32 k = 0; k < 10; ++k) {
+    x += 2.7f;
+    z += 1.1f;
+    terrain_tiles_round(t, ground_at(x, z), round);
+    set.set_tiles(std::span<const TerrainTile>(round.data(), round.size()));
+    const TerrainRingLayout target = set.next_layout(ground_at(x, z), set.layout());
+    set.prepare(target);
+    u32 moved = 0;
+    REQUIRE_MESSAGE(set.update(ground_at(x, z), 0.0, target, {}, nullptr, moved, &error), error);
+    CHECK(set.empty_tiles() == recount_empty(set));
+  }
+  CHECK(set.empty_tiles() == recount_empty(set));
+}
+
 // A first far level at the outermost ring's own spacing (`far_ratio` 1) is a legal layout, and the
 // measured-error rule picks it (`derive_terrain_far`, roadmap F20): it holds no finer lattice than
 // the ring, but it reaches past the ring's radius at that spacing, so what it adds is distance and

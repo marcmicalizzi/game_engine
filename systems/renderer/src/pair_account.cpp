@@ -104,12 +104,16 @@ JsonValue pair_account_summary(const PairAccount& a, TerrainLevelSet* rings) {
       JsonValue ring = JsonValue::object();
       ring.set("level", level);
       ring.set("slots_reserved", c.slots);
-      ring.set("slots_used", rings->chunks(level).size());
+      // A tile the terrain's holes leave empty (`grid_vertices` 0, W189) holds no slot.
+      u64 used = 0;
+      u64 live = 0;
+      for (const auto& chunk : rings->chunks(level)) {
+        used += chunk.grid_vertices != 0 ? 1u : 0u;
+        live += chunk.lod.mesh.clusters.size();
+      }
+      ring.set("slots_used", used);
       ring.set("reserved_tile_pairs", c.clusters_per_slot);
       ring.set("reserved_pairs", u64{c.slots} * c.clusters_per_slot);
-      u64 live = 0;
-      for (const auto& chunk : rings->chunks(level))
-        live += chunk.lod.mesh.clusters.size();
       ring.set("live_pairs", live);
       levels.push_back(std::move(ring));
     }
