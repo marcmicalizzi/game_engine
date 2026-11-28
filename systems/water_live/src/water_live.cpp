@@ -485,11 +485,86 @@ bool DeviceStep::set_source(std::span<const f64> source_m_per_s, u32 every, bool
   return true;
 }
 
+struct DeviceStep::GraphImports {
+  Imports im;
+};
+
 void DeviceStep::record(gfx::RenderGraph& graph, u32 count, f32 max_dt, gfx::GpuTimer* timer) {
-  const Imports im =
-      import_all(graph, state_, bed_, manning_, source_, partials_, ledger_, staging_,
-                 faces_x_buffer_, faces_y_buffer_);
-  for (u32 s = 0; s < count; ++s) {
+  const GraphImports imports{import_all(graph, state_, bed_, manning_, source_, partials_, ledger_,
+                                        staging_, faces_x_buffer_, faces_y_buffer_)};
+  for (u32 s = 0; s < count; ++s) add_step(graph, imports, max_dt, timer);
+}
+
+StepImports DeviceStep::import_for_reader(gfx::RenderGraph& graph) const {
+  constexpr gfx::PipelineStage stage = gfx::PipelineStage::ComputeShader;
+  constexpr gfx::MemoryAccess access = gfx::MemoryAccess::ShaderWrite;
+  StepImports out;
+  out.state[0] = graph.import_buffer("water.state.0", state_[0], stage, access);
+  out.state[1] = graph.import_buffer("water.state.1", state_[1], stage, access);
+  out.bed = graph.import_buffer("water.bed", bed_, stage, access);
+  return out;
+}
+
+StepImports DeviceStep::record_ticks(gfx::RenderGraph& graph, std::span<const f32> lengths,
+                                     u32 slots, const gfx::BufferResource& readback,
+                                     u64 readback_offset, gfx::GpuTimer* timer,
+                                     const char* zone) {
+  const GraphImports imports{import_all(graph, state_, bed_, manning_, source_, partials_, ledger_,
+                                        staging_, faces_x_buffer_, faces_y_buffer_)};
+  const Imports& im = imports.im;
+  const gfx::RgBuffer rb = graph.import_buffer("water.readback", readback);
+  u32 last = 0;
+  u32 stepped = 0;
+  for (u32 k = 0; k < lengths.size(); ++k) {
+    if (lengths[k] > 0.0f) {
+      last = k;
+      ++stepped;
+    }
+  }
+  u32 written = 0;
+  for (u32 k = 0; k < lengths.size() && stepped != 0; ++k) {
+    const f32 length = lengths[k];
+    if (!(length > 0.0f)) continue;
+    // The tick's boundary: its length is the time the card has left, so the length pass lands the
+    // last sub-step on it (dt_main's min with remaining_s) and chooses none after.
+    const bool open_zone = written == 0 && timer != nullptr;
+    graph.add_pass(
+        "water.tick", gfx::PassKind::Transfer,
+        [&](gfx::PassBuilder& b) { b.write(im.ledger, gfx::Access::TransferWrite); },
+        [ledger = im.ledger, length, open_zone, timer, zone](gfx::CommandList commands,
+                                                            gfx::RenderGraph& g) {
+          if (open_zone) timer->begin(commands, zone);
+          commands.update_buffer(g.buffer(ledger).buffer, offsetof(WaterLedger, remaining_s),
+                                 sizeof length, &length);
+        });
+    for (u32 s = 0; s < slots; ++s) add_step(graph, imports, infinity(), nullptr);
+    const u64 at = readback_offset + u64{written} * sizeof(WaterLedger);
+    const bool close_zone = k == last && timer != nullptr;
+    graph.add_pass(
+        "water.readback", gfx::PassKind::Transfer,
+        [&](gfx::PassBuilder& b) {
+          b.read(im.ledger, gfx::Access::TransferRead);
+          b.write(rb, gfx::Access::TransferWrite);
+        },
+        [ledger = im.ledger, rb, at, close_zone, timer](gfx::CommandList commands,
+                                                       gfx::RenderGraph& g) {
+          commands.copy_buffer(g.buffer(ledger).buffer, g.buffer(rb).buffer,
+                               gfx::BufferCopy{0, at, sizeof(WaterLedger)});
+          if (close_zone) timer->end(commands);
+        });
+    ++written;
+  }
+  StepImports out;
+  out.state[0] = im.state[0];
+  out.state[1] = im.state[1];
+  out.bed = im.bed;
+  return out;
+}
+
+void DeviceStep::add_step(gfx::RenderGraph& graph, const GraphImports& imports, f32 max_dt,
+                          gfx::GpuTimer* timer) {
+  const Imports& im = imports.im;
+  {
     const u32 from = current_;
     const u32 to = from ^ 1u;
     StepParams p = params(from);

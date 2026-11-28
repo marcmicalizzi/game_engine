@@ -141,6 +141,17 @@ endif()
 # by the name a scene gives. engine-host and engine-editor link the same list, and the configure
 # stops if the three differ.
 engine_host_generators(engine_view _view_deps)
+# A scene's live domain of water (live_water_view.cpp, docs/subsystems/water_live.md, "A scene's
+# domain"; ADR-0081 decision 13): engine-view links `sim` in every configuration (it is not optional,
+# and a scheduler with no executor needs no ECS), and the capability where it is configured, with
+# the switch below read in that one file. Without it a scene whose domain is live is refused.
+list(APPEND _view_deps sim schema schemas)
+set(_view_live_water live_water_view.cpp)
+if(TARGET engine::water_live)
+  list(APPEND _view_deps water_live)
+endif()
+# The live basin offscreen: the ticks stepped and the volume; without the capability, the refusal.
+list(APPEND _view_tests tests/live_water_view_tests.cpp)
 if(TARGET engine::world)
   # `--world`: a streamed scene's tile ring with the camera as its observer (world_view.cpp,
   # docs/subsystems/world.md). The world capability is optional (ADR-0027), so this is the same
@@ -210,7 +221,7 @@ engine_app(NAME engine_view OUTPUT engine-view
   SOURCES main.cpp report.cpp session_records.cpp crash_records.cpp frame_records.cpp long_frames.cpp startup.cpp loading.cpp memory_report.cpp
           ${_view_interactive} ${_view_world}
           ${_view_game}
-          ${_view_animation}
+          ${_view_animation} ${_view_live_water}
   DEPS ${_view_deps} profiling
   # Four parts, engine_view.1 to engine_view.4 (docs/ci/what-to-run.md, "Parts dealt by cost"): the
   # one test was the longest on the machine, 1,536 s in msvc-debug and 1,941 s in msvc-release on
@@ -296,6 +307,15 @@ if(TARGET engine::water)
   if(TARGET engine_engine_view_tests)
     target_compile_definitions(engine_engine_view_tests PRIVATE ENGINE_VIEW_WATER=1)
   endif()
+endif()
+if(TARGET engine::water_live)
+  target_compile_definitions(engine_engine_view PRIVATE ENGINE_VIEW_WATER_LIVE=1)
+  if(TARGET engine_engine_view_tests)
+    target_compile_definitions(engine_engine_view_tests PRIVATE ENGINE_VIEW_WATER_LIVE=1)
+  endif()
+elseif(TARGET engine_engine_view_tests)
+  # The case reads the switch as a value (tests/live_water_view_tests.cpp), so it is always defined.
+  target_compile_definitions(engine_engine_view_tests PRIVATE ENGINE_VIEW_WATER_LIVE=0)
 endif()
 if(TARGET engine::hotload AND TARGET engine::world_sound)
   target_compile_definitions(engine_engine_view PRIVATE ENGINE_VIEW_WORLD_SOUND=1)

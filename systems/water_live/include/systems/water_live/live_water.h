@@ -1,0 +1,245 @@
+#pragma once
+
+// A scene's live domain (roadmap W191; ADR-0080, ADR-0081; docs/subsystems/water_live.md, "A
+// scene's domain"): one rectangle of the water's state, stepped on the card by the world's 60 Hz
+// ticks. The scheduler counts the ticks (`water_live.ticks`, a `Derived` system at `PostPhysics`
+// that appends each tick to the host's list of owed ticks); the host arms one frame's work with
+// `prepare` before `begin_frame`; the step records it at the top of the frame's graph (`record`,
+// which a host adapts from the renderer's frame step, ADR-0081 decision 13: this module does not
+// depend on the renderer); `commit`, after the queue accepted the recording, marks it as on the
+// card. The read-backs are the frame slot's own, folded when the slot is recorded again.
+//
+// W191's first stage (2026-11-27). Each tick is recorded whole, `slots_per_tick` sub-steps of the
+// reference's step rule with the tick's length as the time left on the card, so the last sub-step
+// lands on the tick's end and those after it are of no length and copy the state to the bit. The
+// bytes are the same whatever the frame rate and whatever ticks a frame carried, while no tick was
+// dropped and no tick ran out of slots (both counted); ADR-0081 decision 6's queue the card walks
+// across shared slots is the next stage's (docs/subsystems/water_live.md, "What the first stage is
+// and is not").
+
+#include <core/base/macros.h>
+#include <core/base/types.h>
+#include <core/containers/vector.h>
+#include <core/math/world.h>
+#include <domain/gfx/render_graph.h>
+#include <systems/water_live/water_live.h>
+
+#include <string>
+
+namespace engine::scene {
+struct LiveWater;
+}  // namespace engine::scene
+
+namespace engine::sim {
+class SimScheduler;
+}  // namespace engine::sim
+
+namespace engine::water_live {
+
+/// The world's step the state advances by (ADR-0081 decision 1): never a frame, never a session's
+/// own tick.
+inline constexpr u32 k_tick_hz = 60;
+/// The owner's decision A, as recommended (ADR-0081; not yet answered, 2026-11-27): past a quarter
+/// second of owed ticks the domain freezes as it stands, every tick owed while it is frozen is
+/// dropped and counted, and it resumes once what it held has been stepped.
+inline constexpr u32 k_freeze_lag_ticks = 15;
+/// The host's list of owed ticks, made at create (ADR-0081 decision 11: nothing grows in a frame).
+inline constexpr u32 k_owed_capacity = 64;
+/// The fastest world rate the state follows (ADR-0080, the owner's seventh decision: four times, to
+/// start). A tick past it carries no length: the state stands while the rate lasts.
+inline constexpr f64 k_fastest_world_rate = 4.0;
+/// The frame slots a host may record in (the renderer's frames in flight, at most).
+inline constexpr u32 k_max_frame_slots = 4;
+
+/// The domain's grid, fixed at load.
+struct DomainGrid {
+  u32 nx = 0;
+  u32 ny = 0;
+  f32 cell_m = 0.0f;
+  /// The domain's low corner in the world, metres, y up: cell (x, y) spans world x in
+  /// [origin.x + x * cell_m, origin.x + (x + 1) * cell_m) and world z likewise with y; origin.y is
+  /// the datum the bed is measured from.
+  WorldPos origin;
+};
+
+/// A domain as the host made it from the scene's block: the grid, the bed above the datum and the
+/// depth at tick 0, cell (x, y) at index y * nx + x.
+struct DomainDesc {
+  std::string name;
+  bool live = false;  // the block's tier
+  DomainGrid grid;
+  f64 manning = 0.0;
+  Vector<f64> bed_m;
+  Vector<f64> depth_m;
+};
+
+/// The scene's block (`engine.scene.LiveWater`) to a domain: the bed a flat floor at the datum with
+/// the boxes and ramps on it (the highest wins at a cell's centre), the water at rest at each
+/// region's level (the highest wins). Refused, with a sentence, for an empty or uneven grid or one
+/// past 4,096 cells a side.
+bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::string* error);
+
+/// A tick owed: its number and its length in the state's time (1/60 s times the world rate the
+/// host published for it; 0 at a rate of 0 or past `k_fastest_world_rate`).
+struct OwedTick {
+  u64 tick = 0;
+  f32 length_s = 0.0f;
+};
+
+/// The host's list of owed ticks and the owner's decision A (`k_freeze_lag_ticks`). No device.
+class OwedTicks {
+ public:
+  /// Appends a tick, or drops and counts it: while frozen, or when the list already holds
+  /// `k_freeze_lag_ticks` (which freezes the domain, once).
+  void owe(const OwedTick& tick) noexcept;
+  /// Moves up to `most` of the oldest ticks into `out`, in order; returns how many. Once the list
+  /// is empty a frozen domain resumes.
+  u32 take(u32 most, OwedTick* out) noexcept;
+  void clear() noexcept;
+  u32 size() const noexcept { return count_; }
+  bool frozen() const noexcept { return frozen_; }
+  u64 dropped() const noexcept { return dropped_; }
+  u64 freezes() const noexcept { return freezes_; }
+  /// The first tick dropped, or 0.
+  u64 first_dropped() const noexcept { return first_dropped_; }
+
+ private:
+  OwedTick ring_[k_owed_capacity]{};
+  u32 head_ = 0;
+  u32 count_ = 0;
+  bool frozen_ = false;
+  u64 dropped_ = 0;
+  u64 freezes_ = 0;
+  u64 first_dropped_ = 0;
+};
+
+struct LiveOptions {
+  StepOptions step;
+  /// Sub-steps recorded for every tick: enough for the domain's fastest tick, or the tick runs out
+  /// and is counted (`LiveStats::overruns`). Four: a surf zone's two at the world rate, doubled.
+  u32 slots_per_tick = 4;
+  /// Sub-steps a frame records at most (ADR-0081's `water_live.frame.max_slots`, 16): the ticks a
+  /// frame carries are `max_slots / slots_per_tick`; the rest wait on the host's list as lag.
+  u32 max_slots = 16;
+};
+
+struct LiveStats {
+  u64 ticks_owed = 0;       // appended or dropped by the tick system
+  u64 ticks_committed = 0;  // recorded into a frame the queue accepted
+  u64 ticks_read = 0;       // whose read-back was folded
+  u64 ticks_still = 0;      // carried no length (a world rate of 0, or past the fastest)
+  u64 substeps = 0;         // sub-steps of non-zero length, by the read-backs
+  u32 most_substeps = 0;    // the most one tick took
+  u64 overruns = 0;         // ticks that had not landed when their slots ran out
+  u64 last_tick_read = 0;   // the last tick a read-back described
+  f64 time_s = 0.0;         // the state's time, by the card's ledger at the last read-back
+  u64 recordings = 0;       // recordings that recorded the step
+  u64 commits = 0;          // of those, accepted by the queue
+  u32 most_lag = 0;         // the longest the host's list was at a prepare
+};
+
+/// What one recording's reader declares and reads (the interface W192's drawing builds on): the
+/// current copy of the state and the bed, as handles of `graph` and as device addresses. The state
+/// is k_state_planes planes of nx * ny floats (depth m; hu, hv m^2/s along world x and z; the
+/// source's remainder), the bed nx * ny floats above the datum.
+struct StateView {
+  gfx::RgBuffer state;
+  gfx::RgBuffer bed;
+  u64 state_address = 0;
+  u64 bed_address = 0;
+  u64 tick = 0;  // the last tick this recording's step records, or the last committed
+};
+
+/// One live domain on one device.
+class LiveWater {
+ public:
+  LiveWater() noexcept = default;
+  ~LiveWater();
+  ENGINE_NON_COPYABLE(LiveWater);
+
+  /// Makes the step, its read-back blocks and the host's list, and writes the bed and the water at
+  /// tick 0 (submitted and waited for: a load, not a frame). False with the device's sentence when
+  /// the device refuses it; the scene then runs without it (ADR-0081 decision 12).
+  bool create(const gfx::Device& device, const DomainDesc& domain, const LiveOptions& options,
+              std::string* error = nullptr);
+  void destroy() noexcept;
+  bool stepping() const noexcept { return step_.valid(); }
+  const DomainGrid& grid() const noexcept { return grid_; }
+  const std::string& name() const noexcept { return name_; }
+  const LiveOptions& options() const noexcept { return options_; }
+
+  // ---- the ticks ------------------------------------------------------------------------------
+
+  /// Installs `water_live.ticks` (`Derived`, `PostPhysics`) in `scheduler`; its index.
+  u16 install(sim::SimScheduler& scheduler);
+  /// The world rate the host published for the ticks it steps next (ADR-0056).
+  void set_world_rate(f64 rate) noexcept { world_rate_ = rate; }
+  /// What the tick system does with tick `tick`: appended at the published rate's length.
+  void owe_tick(u64 tick) noexcept;
+  const OwedTicks& owed() const noexcept { return owed_; }
+
+  // ---- the frame (ADR-0081 decisions 2 to 4) ----------------------------------------------------
+
+  /// Once per frame the host hands over, before `begin_frame`: arms the next recording with the
+  /// oldest owed ticks it has room for. A recording that was never committed keeps its ticks armed.
+  void prepare() noexcept;
+  bool armed() const noexcept { return armed_count_ != 0; }
+  /// At the top of a recording (the frame step): folds the read-back slot `slot` holds from a
+  /// committed recording, then, if armed, records the armed ticks. Records nothing otherwise.
+  bool record(gfx::RenderGraph& graph, gfx::GpuTimer* timer, const char* zone, u32 slot,
+              std::string* error = nullptr);
+  /// After the queue accepted the recording made in `slot`: the armed ticks are on the card.
+  void commit(u32 slot) noexcept;
+  /// The reader's handles for this recording (see StateView). Imports the buffers itself when the
+  /// step recorded nothing in this recording.
+  StateView reader(gfx::RenderGraph& graph);
+
+  /// After the device is idle (the end of a run): folds every read-back not yet folded, in the
+  /// order committed.
+  void finish() noexcept;
+  /// The water's volume, m^3, as the card holds it now (reads the state back: submits and waits).
+  bool read_volume(f64& volume_m3, std::string* error = nullptr);
+  /// The volume at tick 0, the floats the card was given summed in double.
+  f64 initial_volume_m3() const noexcept { return initial_volume_m3_; }
+  /// The last tick committed to the card.
+  u64 committed_tick() const noexcept { return committed_tick_; }
+  const LiveStats& stats() const noexcept { return stats_; }
+  DeviceStep& step() noexcept { return step_; }
+
+ private:
+  struct SlotRead {
+    bool pending = false;
+    u64 sequence = 0;
+    u32 count = 0;
+    u64 ticks[k_owed_capacity] = {};
+  };
+  void fold(u32 slot) noexcept;
+  u32 ticks_per_frame() const noexcept;
+
+  const gfx::Device* device_ = nullptr;
+  DeviceStep step_;
+  LiveOptions options_{};
+  DomainGrid grid_{};
+  std::string name_;
+  f64 initial_volume_m3_ = 0.0;
+  f64 world_rate_ = 1.0;
+  OwedTicks owed_;
+  OwedTick armed_[k_owed_capacity]{};
+  u32 armed_count_ = 0;
+  f32 lengths_[k_owed_capacity] = {};
+  u64 committed_tick_ = 0;
+  u32 committed_copy_ = 0;
+  i32 recorded_slot_ = -1;  // the slot the armed ticks were recorded in, this recording
+  u64 recorded_tick_ = 0;
+  u64 sequence_ = 0;
+  u64 last_steps_ = 0;
+  SlotRead reads_[k_max_frame_slots];
+  gfx::BufferResource readback_;  // k_max_frame_slots blocks of ticks_per_frame() WaterLedgers
+  // The handles this recording's step imported, for its reader.
+  const gfx::RenderGraph* imported_graph_ = nullptr;
+  StepImports imports_{};
+  bool imports_valid_ = false;
+  LiveStats stats_{};
+};
+
+}  // namespace engine::water_live

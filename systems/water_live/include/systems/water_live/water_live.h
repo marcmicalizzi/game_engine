@@ -5,8 +5,8 @@
 // The water's shallow-water step on the card: domain/water_state's reference scheme as a compute
 // shader in single precision (shaders/water_step.slang), the smallest host code that runs it on a
 // device, its device cases against the reference and its bench. It is the capability that will
-// later run the water's state in a scene; as of 2026-11-25 it holds no scene, draws nothing, adds no pass to
-// a frame and has no scheduler entry. docs/subsystems/water_live.md is the contract; the
+// run the water's state in a scene: live_water.h holds a scene's domain (W191, 2026-11-27), which draws
+// nothing yet. docs/subsystems/water_live.md is the contract; the
 // measurements are docs/experiments/water-step-on-the-card.md.
 //
 // Scaffolded by tools/new-capability.ps1. The module is additive by construction: nothing under
@@ -15,9 +15,9 @@
 // entirely. The list is ADR-0027 decision 2; docs/subsystems/water_live.md says why each open box
 // is open.
 //
-//   [-] schema types      none yet: a saved state is W173's design
-//   [-] scheduler entry   none yet: a caller records steps into a graph it owns
-//   [-] render passes     none in a frame: the step's passes go into a graph the caller submits
+//   [x] schema types      the scene's block, engine.scene.LiveWater (W191); a saved state is later
+//   [x] scheduler entry   water_live.ticks (Derived, PostPhysics): live_water.h
+//   [x] render passes     a frame step the host registers (ADR-0081): LiveWater::record
 //   [-] derived data      none
 //   [-] protocol methods  none
 //   [-] tunables          none: run-time parameters arrive in water_state::Config
@@ -31,6 +31,7 @@
 #include <core/base/types.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/pipeline.h>
+#include <domain/gfx/render_graph.h>
 #include <domain/gfx/resources.h>
 #include <domain/water_state/water_state.h>
 
@@ -39,7 +40,6 @@
 
 namespace engine::gfx {
 class GpuTimer;
-class RenderGraph;
 }  // namespace engine::gfx
 
 namespace engine::water_live {
@@ -149,6 +149,13 @@ struct Ledger {
   u64 steps = 0;
 };
 
+/// The state's buffers as one graph imported them (`DeviceStep::record_ticks`): what a reader in the
+/// same graph declares its reads on, so the graph orders it after the step.
+struct StepImports {
+  gfx::RgBuffer state[2];
+  gfx::RgBuffer bed;
+};
+
 /// One rectangle of water on a device: two copies of the state (each cell gathers from one and
 /// writes the other), the bed, Manning's n and the sources as buffers the step reads at every step,
 /// the workgroups' records and the ledger. The grid's positions are its own: cell (x, y) at index
@@ -203,6 +210,24 @@ class DeviceStep {
   void record(gfx::RenderGraph& graph, u32 count, f32 max_dt, gfx::GpuTimer* timer = nullptr);
   /// `count` steps, submitted and waited for.
   bool run_steps(u32 count, f32 max_dt, std::string* error = nullptr);
+  /// A run of whole ticks (W191, docs/subsystems/water_live.md, "Where a step runs in a frame"):
+  /// for each length, the time left on the card is set to it and `slots` steps of min(stable step,
+  /// time left) are recorded, so the last lands on the tick's end and those after it are of no
+  /// length (the state copied to the bit); then the ledger is copied into `readback` at
+  /// `readback_offset` + k * sizeof(WaterLedger), where k counts the lengths that are not 0 (a
+  /// length of 0 records nothing). With `timer`, one zone `zone` spans every pass. Returns the
+  /// imports, for a reader in the same graph. The state's copy flips with each slot.
+  StepImports record_ticks(gfx::RenderGraph& graph, std::span<const f32> lengths, u32 slots,
+                           const gfx::BufferResource& readback, u64 readback_offset,
+                           gfx::GpuTimer* timer, const char* zone);
+  /// Imports the state's buffers into `graph` for a reader, recording nothing.
+  StepImports import_for_reader(gfx::RenderGraph& graph) const;
+  /// The copy that holds the state, as recorded so far; a host that records a step again after a
+  /// recording that was not submitted puts back the copy it had.
+  u32 current_copy() const noexcept { return current_; }
+  void set_current_copy(u32 copy) noexcept { current_ = copy & 1u; }
+  const gfx::BufferResource& state_buffer(u32 copy) const noexcept { return state_[copy & 1u]; }
+  const gfx::BufferResource& bed_buffer() const noexcept { return bed_; }
   /// Steps until `duration_s` has passed, the last step shortened to land on it; returns the
   /// steps taken (0 on an error). The time left is kept on the card in float. Refused (0) while a
   /// source is on a coarser clock (set_source's `every` > 1), which holds with run_steps only.
@@ -224,6 +249,11 @@ class DeviceStep {
   bool run_length_pass(f32 max_dt, std::string* error = nullptr);
 
  private:
+  struct GraphImports;
+  // One step from the current copy into the other (its length pass, its faces where stored, its
+  // update); with `timer`, each pass is a zone of its own.
+  void add_step(gfx::RenderGraph& graph, const GraphImports& imports, f32 max_dt,
+                gfx::GpuTimer* timer);
   bool upload(const gfx::BufferResource& target, const void* data, u64 bytes, std::string* error);
   bool set_remaining(f32 remaining_s, std::string* error);
   StepParams params(u32 from) const noexcept;

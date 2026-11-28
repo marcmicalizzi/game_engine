@@ -18,16 +18,17 @@ engine_capability_requires(water_live water_state)
 engine_shaders(NAME water_live SOURCES shaders/water_step.slang FLAGS -fp-mode precise)
 
 engine_module(NAME water_live LAYER systems OPTIONAL
-  DEPS base containers math gfx water_state
-  SOURCES src/water_live.cpp)
+  DEPS base containers math gfx sim schemas water_state
+  SOURCES src/water_live.cpp src/live_water.cpp)
 if(TARGET engine_water_live AND TARGET engine_shaders_water_live)
   target_link_libraries(engine_water_live PRIVATE engine_shaders_water_live)
 endif()
 
 # DEVICE_FILES: the reference's cases on the card open a device; the stance and the refusals do not.
 engine_module_tests(NAME water_live
-  SOURCES tests/water_live_tests.cpp tests/water_live_device_tests.cpp tests/size_table.cpp
-  DEVICE_FILES water_live_device_tests.cpp)
+  SOURCES tests/water_live_tests.cpp tests/water_live_device_tests.cpp tests/live_water_tests.cpp
+    tests/live_water_device_tests.cpp tests/size_table.cpp
+  DEVICE_FILES water_live_device_tests.cpp live_water_device_tests.cpp)
 # The SPIR-V case reads the embedded module, and the device cases hold it to the reference.
 if(TARGET engine_water_live_tests AND TARGET engine_shaders_water_live)
   target_link_libraries(engine_water_live_tests PRIVATE engine_shaders_water_live)

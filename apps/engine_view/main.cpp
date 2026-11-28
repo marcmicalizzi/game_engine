@@ -24,6 +24,7 @@
 // them: it draws through the vertex-shader baseline tier.
 #include "fly_camera.h"
 #include "frame_records.h"
+#include "live_water_view.h"
 #include "loading.h"
 #include "memory_report.h"
 #include "pacing.h"
@@ -3386,6 +3387,11 @@ int run_offscreen(Options& options, Interactive& interactive) {
         exit_code = fail("collision-draw", error);  // P62
         break;
       }
+      if (!options.scene.empty() &&
+          !view::live_water_load(options.scene, device, view_renderer, &error)) {
+        exit_code = fail("live water", error);  // W191 (live_water_view.h)
+        break;
+      }
     }
     auto camera_at = [&](u32 f) {
       return have_path
@@ -3402,6 +3408,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
     [[maybe_unused]] const bool timed_flight = !interactive.on && !options.benchmark.empty();
     auto animate_frame = [&]([[maybe_unused]] renderer::FrameDesc& frame,
                              [[maybe_unused]] u64 frame_ticks) {
+      view::live_water_frame(frame_ticks, clock.world_rate);  // W191: the same 60 Hz steps
 #if ENGINE_VIEW_ANIMATION
       if (!animated || timed_flight) return;
       if (!interactive.on) {
@@ -4211,6 +4218,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
         renderer::sun_summary(resolved.settings, day_state(sun, world), view_renderer.stats());
     summary.medium = medium_summary(medium, view_renderer.stats());  // brief-volumetrics
     summary.flora = flora_summary(view_renderer.scene());
+    summary.live_water = view::live_water_summary();  // W191: null without a domain
     if (interactive.on) summary.interactive = interactive_summary(interactive, session, options);
 #if ENGINE_VIEW_ANIMATION
     if (animated) summary.animation = view::animation_summary(*animated, rendered);
@@ -4273,6 +4281,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
   collision_draw.draw.destroy();  // P62: its frame pass and buffers, before the renderer
 #endif
   renderer_off.destroy();
+  view::live_water_end(view_renderer);  // W191: its frame step and buffers, before the renderer
   view_renderer.destroy();
   early_resolve.destroy();  // before the device it was made on
   page_source.destroy();

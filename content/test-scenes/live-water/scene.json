@@ -1,0 +1,22 @@
+{
+  "format": "engine.scene.v1",
+  "name": "live-water: a dam breaks in a closed basin",
+  "description": "One live domain of water (W191): a 48 m by 32 m basin of 0.25 m cells with walls for edges, 0.4 m of water standing behind a dam along its western 12 m, a block 1 m high in its middle. At tick 0 the dam is gone: the front reaches the block at about 3 s and the eastern wall at about 9 s. The domain steps on the card by the world's 60 Hz ticks and draws nothing yet (W192).",
+  "terrain": {
+    "size": 65,
+    "extent": 96,
+    "seed": 1,
+    "dune_height": 0.05,
+    "dune_wavelength": 40
+  },
+  "live_water": {
+    "name": "basin",
+    "tier": "Live",
+    "origin": [-24, 0.5, -16],
+    "size": [48, 32],
+    "cell_m": 0.25,
+    "manning": 0.02,
+    "boxes": [{"min": [22, 13], "max": [26, 19], "height_m": 1.0}],
+    "water": [{"min": [0, 0], "max": [12, 32], "level_m": 0.4}]
+  }
+}

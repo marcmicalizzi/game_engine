@@ -2139,7 +2139,64 @@ struct Georeference @version(1) {
 /// version 6 `sky`, version 7 `props`, version 8 `water` and `medium`, version 9 `fires`, version 10
 /// `formation`, version 11 `water_channels`, version 12 `sound`, version 13 `lamps` (R86)
 /// and a mesh's `sound` (S112, `Mesh` version 3), version 14 `georeference` (W186).
-struct Scene @version(14) @additive(14) {
+/// Whether a live domain steps (ADR-0080 decision 4 and the owner's sixth: baked is the default for
+/// every scene that says nothing). `Baked`: the domain is carried and nothing steps.
+enum LiveWaterTier : u8 {
+  Baked = 0
+  Live = 1
+}
+
+/// A box standing on a live domain's floor (`LiveWater.boxes`, W191): the bed is raised to
+/// `height_m` above the domain's datum over the rectangle from `min` to `max`, metres from the
+/// domain's low corner along world x and world z. Where boxes overlap the highest wins.
+struct LiveWaterBox @version(1) {
+  min: vec2
+  max: vec2
+  height_m: f32 = 1 @unit(m)
+}
+
+/// A ramp on a live domain's floor (`LiveWater.ramps`): over the rectangle from `min` to `max` the
+/// bed rises linearly from `from_m` at the rectangle's low edge to `to_m` at its high edge, along
+/// world x (`along_z` false) or world z. Boxes and ramps together: the highest wins.
+struct LiveWaterRamp @version(1) {
+  min: vec2
+  max: vec2
+  from_m: f32 = 0 @unit(m)
+  to_m: f32 = 1 @unit(m)
+  along_z: bool = false
+}
+
+/// Water standing at tick 0 (`LiveWater.water`): over the rectangle from `min` to `max` the surface
+/// is at `level_m` above the datum, so a cell holds `level_m` less its bed, or nothing where the bed
+/// stands above it, at rest. Where regions overlap the highest level wins.
+struct LiveWaterRegion @version(1) {
+  min: vec2
+  max: vec2
+  level_m: f32 = 0 @unit(m)
+}
+
+/// A live domain (ADR-0080, ADR-0081; docs/subsystems/water_live.md, "A scene's domain"; roadmap
+/// W191): one rectangle of shallow water stepped on the card by the world's 60 Hz ticks. Its bed is
+/// authored here, a flat floor at the datum with boxes and ramps on it; the ground's own heights and
+/// its mobile layer (ADR-0080 decision 5) are a later stage's. Its edges are walls. W191's first
+/// stage holds one domain, awake over its whole footprint (a domain of one tile).
+struct LiveWater @version(1) {
+  name: string
+  tier: LiveWaterTier = Baked
+  /// The domain's low corner (its least world x and z); its y is the datum the bed is measured from.
+  origin: worldpos @unit(m)
+  /// The domain's extent along world x and world z, metres; a whole number of cells each way.
+  size: vec2
+  /// The cells' side, metres.
+  cell_m: f32 = 0.25 @unit(m)
+  /// Manning's n over the whole bed, s m^-1/3; 0 is no friction.
+  manning: f32 = 0
+  boxes: LiveWaterBox[]
+  ramps: LiveWaterRamp[]
+  water: LiveWaterRegion[]
+}
+
+struct Scene @version(15) @additive(14, 15) {
   /// "engine.scene.v1". Empty is accepted, for the files written before the field existed.
   format: string
   name: string
@@ -2204,6 +2261,11 @@ struct Scene @version(14) @additive(14) {
   /// Where on the Earth the scene is (`Georeference`, W186): carried for tools and never read by
   /// the picture. Null: the scene says nothing of it, and reads and draws exactly as it did.
   georeference: Georeference? @since(14)
+  /// A live domain of water (`LiveWater`, W191; docs/subsystems/water_live.md), read by the host
+  /// that carries the live water capability and by nothing in the renderer. Null: none, and the
+  /// scene reads and draws exactly as it did; a build without the capability refuses a scene whose
+  /// domain is `Live`, with a sentence.
+  live_water: LiveWater? @since(15)
 }
 
 /// Where the owner's replacements for a scene's placeholders are: a local file, never committed.
@@ -3467,7 +3529,7 @@ struct FlythroughSlow @version(1) {
 /// null and the distribution is under `reconstructed` when the run was not a native measurement.
 ///
 /// Version 22 (T216): `runs`, the visible list's runs, in an offscreen run's summary as well.
-struct FlythroughSummary @version(22) {
+struct FlythroughSummary @version(23) {
   /// "engine.flythrough.v1".
   format: string
   scene: string
@@ -3600,4 +3662,8 @@ struct FlythroughSummary @version(22) {
   /// Version 22 (T216): the visible list's runs and every frame's drops from them
   /// (`renderer::runs_summary`, W156-2), which only a window's summary line carried until now.
   runs: json @since(22)
+  /// Version 23 (W191): the scene's live domain (docs/subsystems/water_live.md, "What a run
+  /// reports"): its grid, the ticks stepped, their sub-steps, the ticks dropped and why, and the
+  /// water's volume at the last read against tick 0's. Null for a scene with none.
+  live_water: json @since(23)
 }
