@@ -375,8 +375,8 @@ u64 differing_ids(const CapturedFrame& a, const CapturedFrame& b) {
 // The corner the camera looks at: the +x+z chamfer, from 16 m out along its normal and a little
 // above the tower's middle.
 WorldPos corner_eye(WorldPos at) {
-  const f64 c = k_half - 0.5 * k_chamfer;
-  return absolute(at, Vec3{static_cast<f32>(c + 11.3), 6.0f, static_cast<f32>(c + 11.3)});
+  const f32 c = k_half - 0.5f * k_chamfer;
+  return absolute(at, Vec3{c + 11.3f, 6.0f, c + 11.3f});
 }
 WorldPos corner_target(WorldPos at) {
   const f32 c = k_half - 0.5f * k_chamfer;
