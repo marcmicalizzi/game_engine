@@ -16,7 +16,7 @@
       "file": "systems/renderer/src/scene_renderer.cpp",
       "function": "SceneRenderer::record_frame",
       "why": "every pass and every feature flag of a frame",
-      "ceiling": 3964
+      "ceiling": 3973
     },
     {
       "id": "renderer.record_frame.add_pass",
@@ -32,21 +32,21 @@
       "measure": "file-lines",
       "file": "systems/renderer/src/gpu_scene.cpp",
       "why": "every feature's GPU state",
-      "ceiling": 6982
+      "ceiling": 7024
     },
     {
       "id": "renderer.gpu_scene_h.lines",
       "measure": "file-lines",
       "file": "systems/renderer/include/systems/renderer/gpu_scene.h",
       "why": "every feature's GPU state",
-      "ceiling": 2630
+      "ceiling": 2639
     },
     {
       "id": "engine_view.main_cpp.lines",
       "measure": "file-lines",
       "file": "apps/engine_view/main.cpp",
       "why": "every play feature and every flag",
-      "ceiling": 7883
+      "ceiling": 7914
     },
     {
       "id": "engine_view.run_view.lines",
@@ -54,7 +54,7 @@
       "file": "apps/engine_view/main.cpp",
       "function": "run_view",
       "why": "the windowed loop",
-      "ceiling": 3341
+      "ceiling": 3354
     },
     {
       "id": "engine_view.run_offscreen.lines",
@@ -62,7 +62,7 @@
       "file": "apps/engine_view/main.cpp",
       "function": "run_offscreen",
       "why": "the offscreen loop",
-      "ceiling": 1225
+      "ceiling": 1238
     },
     {
       "id": "gfx.resolve_modules",
@@ -77,7 +77,7 @@
       "file": "schemas/scene.schema",
       "struct": "Scene",
       "why": "every world feature's data",
-      "ceiling": 23
+      "ceiling": 24
     },
     {
       "id": "engine_view.main_cpp.if_engine_view",
@@ -93,7 +93,7 @@
       "path": "apps/engine_view",
       "macro_prefix": "ENGINE_VIEW_",
       "why": "the same, in every source file of the app and its tests",
-      "ceiling": 161
+      "ceiling": 162
     },
     {
       "id": "engine_host.ops_methods.if_engine_host",
@@ -107,25 +107,25 @@
       "id": "page:docs/subsystems/renderer.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/renderer.md",
-      "ceiling": 1629479
+      "ceiling": 1670451
     },
     {
       "id": "page:docs/subsystems/apps.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/apps.md",
-      "ceiling": 791471
+      "ceiling": 799362
     },
     {
       "id": "page:docs/subsystems/gfx.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/gfx.md",
-      "ceiling": 422079
+      "ceiling": 424148
     },
     {
       "id": "page:docs/subsystems/geometry.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/geometry.md",
-      "ceiling": 322011
+      "ceiling": 325996
     },
     {
       "id": "page:docs/subsystems/flora.md",
@@ -149,13 +149,13 @@
       "id": "page:docs/subsystems/water.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/water.md",
-      "ceiling": 301626
+      "ceiling": 322832
     },
     {
       "id": "page:docs/subsystems/protocol.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/protocol.md",
-      "ceiling": 319784
+      "ceiling": 320615
     },
     {
       "id": "page:docs/experiments/e10-generated-props.md",
@@ -167,7 +167,7 @@
       "id": "page:docs/subsystems/terrain.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/terrain.md",
-      "ceiling": 109224
+      "ceiling": 110087
     },
     {
       "id": "page:docs/subsystems/world.md",
@@ -209,13 +209,13 @@
       "id": "page:docs/subsystems/scene_collision.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/scene_collision.md",
-      "ceiling": 166953
+      "ceiling": 174277
     },
     {
       "id": "page:docs/subsystems/scene_gen.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/scene_gen.md",
-      "ceiling": 112335
+      "ceiling": 112733
     },
     {
       "id": "page:docs/subsystems/texture.md",
@@ -239,7 +239,7 @@
       "id": "page:docs/subsystems/tileset.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/tileset.md",
-      "ceiling": 106514
+      "ceiling": 106892
     },
     {
       "id": "page:docs/subsystems/audio.md",
@@ -257,7 +257,7 @@
       "id": "page:docs/experiments/README.md",
       "measure": "page-bytes",
       "file": "docs/experiments/README.md",
-      "ceiling": 102564
+      "ceiling": 103189
     }
   ],
   "rebaselines": [
@@ -5110,6 +5110,236 @@
           "id": "page:docs/ci/what-to-run.md",
           "old": 130748,
           "new": 130954
+        }
+      ]
+    },
+    {
+      "date": "2026-11-28",
+      "by": "Marc Micalizzi",
+      "reason": "",
+      "commit": "512f229c3",
+      "folded": [
+        {
+          "name": "b78-join",
+          "reason": "the join's one sentence naming all six specialization constants (R235's 235 and R236's 236 beside main's four) and the surface class's four bits in one table (R71, R235, R236)",
+          "date": "2026-11-28",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/gfx.md": 255
+          }
+        },
+        {
+          "name": "R235",
+          "reason": "R235 stage A, glass seen through, and its review's mends: the frame's transmit bit and the shell for its rays in record_frame, the scene's has_transmitting_materials flag and its count in gpu_scene, the design section 'Glass seen through' on renderer.md (the switch off by default and why, what a person sees through a pane today, what a through ray can see inside the frustum, the four traces, the cases), the specialization and flags-word sentences on gfx.md, section 55's two record sizes on geometry.md",
+          "date": "2026-11-28",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.record_frame.lines": 7,
+            "renderer.gpu_scene_cpp.lines": 5,
+            "renderer.gpu_scene_h.lines": 4,
+            "page:docs/subsystems/renderer.md": 14871,
+            "page:docs/subsystems/gfx.md": 494,
+            "page:docs/subsystems/geometry.md": 570
+          }
+        },
+        {
+          "name": "R236",
+          "reason": "R236 stage A, a material mapped by its surface's facing: gpu_scene.cpp sets the projection at upload, refuses the mesh form on a deforming mesh and counts the projected rows for the specialization (37 lines), gpu_scene.h its accessor and member; renderer.md the section A material mapped by its surface's facing with the review's mend (the phase's condition, deforming meshes, the far tile, the footprint's scale, the residency's feedback, the cases), gfx.md the specialization limit at 8, geometry.md the coordinates' storage analysis",
+          "date": "2026-11-28",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.gpu_scene_cpp.lines": 37,
+            "renderer.gpu_scene_h.lines": 5,
+            "page:docs/subsystems/renderer.md": 11903,
+            "page:docs/subsystems/gfx.md": 109,
+            "page:docs/subsystems/geometry.md": 3415
+          }
+        },
+        {
+          "name": "R240",
+          "reason": "R240: the early compile's foliage, its table of where the prediction and the load parted, the generator's parts table, the facts not read again, the guesses left and the count of what a first load compiles",
+          "date": "2026-11-28",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 5564
+          }
+        },
+        {
+          "name": "R252",
+          "reason": "R252 (ADR-0081): the frame steps are called before the first pass of every recorded frame, one call and its comment in record_frame, the rest in src/frame_step.cpp; renderer.md gains the registration point's section, \"Frame steps\", with its bucket, its zone rule and its cases; apps.md the benchmark record's bullet for the frame_steps bucket",
+          "date": "2026-11-27",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.record_frame.lines": 2,
+            "page:docs/subsystems/renderer.md": 7282,
+            "page:docs/subsystems/apps.md": 630
+          }
+        },
+        {
+          "name": "R257",
+          "reason": "R257's pointer to its page in renderer.md (four lines; the detail is on docs/experiments/reflection-reach.md) and its row in the experiments index",
+          "date": "2026-11-27",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 394,
+            "page:docs/experiments/README.md": 625
+          }
+        },
+        {
+          "name": "T239",
+          "reason": "T239 and R256: engine-view's usage text for --no-stand-in-lights and --no-scene-lights and one argument branch for the three light flags; apps.md, gfx.md and protocol.md describe the host's pipeline cache (written off the call's path, kept by no test), the SDK's host, a camera's roll and a capture's date",
+          "date": "2026-11-28",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "engine_view.main_cpp.lines": 6,
+            "engine_view.run_view.lines": 2,
+            "page:docs/subsystems/apps.md": 6094,
+            "page:docs/subsystems/gfx.md": 1211,
+            "page:docs/subsystems/protocol.md": 831
+          }
+        },
+        {
+          "name": "W188",
+          "reason": "W188 adds The outline to water.md: the one answer to inside the outline, a polygon of any shape, a fill bounded by a polygon, what a cut edge carries, three things said and not built, the partial snap, the point beside a node, the corner's tie rule and what it does not handle, the turned basin's pin and the check's cost; renderer.md's water sentence says a polygon is any simple polygon",
+          "date": "2026-11-27",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 68,
+            "page:docs/subsystems/water.md": 21206
+          }
+        },
+        {
+          "name": "W189",
+          "reason": "W189: a tile the holes empty is held and drawn as nothing; terrain.md's Holes, renderer.md's W87 paragraph and tileset.md's list say so",
+          "date": "2026-11-28",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 162,
+            "page:docs/subsystems/terrain.md": 863,
+            "page:docs/subsystems/tileset.md": 378
+          }
+        },
+        {
+          "name": "W191",
+          "reason": "W191 (ADR-0081 decision 13 and its consequences): engine-view's one call each, in run_offscreen and run_view, to load a scene's live domain, attach it to a session's ticks, owe and arm its ticks before a frame (a flight's hook too), report it and remove its frame step; the Scene root's live_water block; one #if ENGINE_VIEW_WATER_LIVE in live_water_view.cpp; apps.md's paragraph on engine-view's scheduler",
+          "date": "2026-11-27",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "engine_view.main_cpp.lines": 25,
+            "engine_view.run_view.lines": 11,
+            "engine_view.run_offscreen.lines": 13,
+            "schemas.scene_root.fields": 1,
+            "engine_view.if_engine_view": 1,
+            "page:docs/subsystems/apps.md": 1167
+          }
+        },
+        {
+          "name": "W206",
+          "reason": "An instance says how it collides (Instance version 5): scene_collision.md's section How an instance collides, with the reader's paragraph on renderer.md and Placement::collider on scene_gen.md",
+          "date": "2026-11-28",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 728,
+            "page:docs/subsystems/scene_collision.md": 7324,
+            "page:docs/subsystems/scene_gen.md": 398
+          }
+        }
+      ],
+      "changes": [
+        {
+          "id": "renderer.record_frame.lines",
+          "old": 3964,
+          "new": 3973
+        },
+        {
+          "id": "renderer.gpu_scene_cpp.lines",
+          "old": 6982,
+          "new": 7024
+        },
+        {
+          "id": "renderer.gpu_scene_h.lines",
+          "old": 2630,
+          "new": 2639
+        },
+        {
+          "id": "engine_view.main_cpp.lines",
+          "old": 7883,
+          "new": 7914
+        },
+        {
+          "id": "engine_view.run_view.lines",
+          "old": 3341,
+          "new": 3354
+        },
+        {
+          "id": "engine_view.run_offscreen.lines",
+          "old": 1225,
+          "new": 1238
+        },
+        {
+          "id": "schemas.scene_root.fields",
+          "old": 23,
+          "new": 24
+        },
+        {
+          "id": "engine_view.if_engine_view",
+          "old": 161,
+          "new": 162
+        },
+        {
+          "id": "page:docs/subsystems/renderer.md",
+          "old": 1629479,
+          "new": 1670451
+        },
+        {
+          "id": "page:docs/subsystems/apps.md",
+          "old": 791471,
+          "new": 799362
+        },
+        {
+          "id": "page:docs/subsystems/gfx.md",
+          "old": 422079,
+          "new": 424148
+        },
+        {
+          "id": "page:docs/subsystems/geometry.md",
+          "old": 322011,
+          "new": 325996
+        },
+        {
+          "id": "page:docs/subsystems/water.md",
+          "old": 301626,
+          "new": 322832
+        },
+        {
+          "id": "page:docs/subsystems/protocol.md",
+          "old": 319784,
+          "new": 320615
+        },
+        {
+          "id": "page:docs/subsystems/terrain.md",
+          "old": 109224,
+          "new": 110087
+        },
+        {
+          "id": "page:docs/subsystems/scene_collision.md",
+          "old": 166953,
+          "new": 174277
+        },
+        {
+          "id": "page:docs/subsystems/scene_gen.md",
+          "old": 112335,
+          "new": 112733
+        },
+        {
+          "id": "page:docs/subsystems/tileset.md",
+          "old": 106514,
+          "new": 106892
+        },
+        {
+          "id": "page:docs/experiments/README.md",
+          "old": 102564,
+          "new": 103189
         }
       ]
     }
