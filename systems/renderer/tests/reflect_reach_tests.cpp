@@ -243,7 +243,8 @@ bool boxes_from_scene(const SceneDesc& desc, const SceneData& data, const char* 
     f64 lo[3] = {1e30, 1e30, 1e30};
     f64 hi[3] = {-1e30, -1e30, -1e30};
     for (u32 k = part.first_vertex; k < end; ++k) {
-      const f64 p[3] = {v[k].x, v[k].y, v[k].z};
+      const f64 p[3] = {static_cast<f64>(v[k].x), static_cast<f64>(v[k].y),
+                        static_cast<f64>(v[k].z)};
       for (u32 a = 0; a < 3; ++a) {
         if (p[a] < lo[a]) lo[a] = p[a];
         if (p[a] > hi[a]) hi[a] = p[a];
@@ -253,9 +254,12 @@ bool boxes_from_scene(const SceneDesc& desc, const SceneData& data, const char* 
       error = "instance " + std::to_string(i) + "'s mesh has no vertices";
       return false;
     }
-    const f64 at[3] = {in.origin.x + in.transform.position.x, in.origin.y + in.transform.position.y,
-                       in.origin.z + in.transform.position.z};
-    const f64 scale[3] = {in.transform.scale.x, in.transform.scale.y, in.transform.scale.z};
+    const f64 at[3] = {in.origin.x + static_cast<f64>(in.transform.position.x),
+                       in.origin.y + static_cast<f64>(in.transform.position.y),
+                       in.origin.z + static_cast<f64>(in.transform.position.z)};
+    const f64 scale[3] = {static_cast<f64>(in.transform.scale.x),
+                          static_cast<f64>(in.transform.scale.y),
+                          static_cast<f64>(in.transform.scale.z)};
     Box b{};
     for (u32 a = 0; a < 3; ++a) {
       b.c[a] = at[a] + scale[a] * 0.5 * (lo[a] + hi[a]);
