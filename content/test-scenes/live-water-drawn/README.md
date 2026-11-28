@@ -9,5 +9,10 @@ each frame. First-order water from the reference's hydrostatic step: a front is 
 several cells.
 
 ```powershell
-build/msvc-debug/bin/engine-view --scene content/test-scenes/live-water-drawn/scene.json --camera-path content/test-scenes/live-water-drawn/camera.json --offscreen --audio off --frames 300 --capture-every 60 --capture <out>.png --raster rt --lod 1e-30
+build/msvc-debug/bin/engine-view --scene content/test-scenes/live-water-drawn/scene.json --camera-path content/test-scenes/live-water-drawn/camera.json --offscreen --audio off --frames 300 --capture-every 60 --capture <out>.png --raster rt
 ```
+
+At the default LOD the cluster DAG, fit to the flat rest pose, may draw a coarser cluster where the
+state is samples apart; from this camera the picture shows the same surface and front as with
+--lod 1e-30 (the leaves wherever a parent's error is above it; the flag refuses 0), though not
+the same bytes. Farther away it coarsens: a grid that keeps its finest level is not built yet.
