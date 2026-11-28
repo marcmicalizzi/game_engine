@@ -3765,7 +3765,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
                            frames,        clock.world_rate};
       view::set_solo_flight_clock(flight_options);
       flight_options.before_frame = [](void* context, const renderer::FlightStep& step,
-                                       std::string* error) {
+                                       std::string* why) {
         const auto* hook = static_cast<const WorldHook*>(context);
         const bool first_step =
             step.warmup == 0 || (hook->no_warmup && step.recorded && step.frame == 0);
@@ -3773,7 +3773,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
             (*hook->before)(step.camera, first_step ? WorldStep::restart : WorldStep::budgeted,
                             step.repeat, step.frame, step.recorded, step.world);
         view::solo_flight_frame(step);  // the world heard with no module, a tick a frame
-        if (ok && !view::live_water_flight(first_step, step.recorded, hook->world_rate, error))
+        if (ok && !view::live_water_flight(first_step, step.recorded, hook->world_rate, why))
           return false;  // W191: a repeat's water starts again; a path frame owes a tick
         const u32 at = step.repeat * hook->frames + step.frame;
         if (step.recorded && at < hook->terrain->size()) {
