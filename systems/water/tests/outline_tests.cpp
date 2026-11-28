@@ -488,7 +488,10 @@ TEST_CASE("water outline: the harbour as a fill bounded across its gap, round it
   // triangle in the one cell holding a convex corner of a quay stands its middle on the quay — two
   // vertices on the corner's two faces, each within a cell of it, and the third a wet node — and
   // the middle, a third of the way from each, is at most a third of a cell in from either face.
-  // A quarter cell would be 0.333 m at 0.667 m cells, and a quay's corner reaches 0.408 m.
+  // A quarter cell would be 0.333 m at 0.667 m cells, and a quay's corner reaches 0.408 m. The
+  // bound is derived for corners along the lattice's axes, as the harbour's are: at a corner
+  // oblique to them the middle can stand √2/3 of a cell in from a face, a bound √2 times as high
+  // (0.629 m), which no fixture with an oblique quay holds yet.
   u32 on_island = 0;
   f64 highest = 0.0;
   for (u32 t = 0; t + 2 < mesh.indices.size(); t += 3) {
@@ -682,6 +685,112 @@ TEST_CASE("water outline: an edge through a node, and one within f32's rounding 
                                    : "an edge within f32's rounding above a node",
                           body, 1e-4);
           }
+    CHECK(found);
+  }
+}
+
+TEST_CASE("water outline: an edge whose crossing of one of a node's lines rounds onto it, the other not") {
+  // **The partial snap** (W188, 2026-11-27): an edge of slope 1/16 (or 16) passing within half an
+  // f32 unit of a node N crosses N's two lines a hair apart, and its crossing of the line it meets
+  // steeply (the x line for slope 1/16) rounds onto N while its crossing of the line it meets at
+  // the shallow angle, 16 times as far off N, does not. A and B are N plus and less (1.5, -0.09375)
+  // (or (0.09375, -1.5)), each an f32 sum IEEE rounds the same on every toolchain, moved by units in
+  // the last place along the shallow axis until the crossings fall so; on either side of N, at both
+  // slopes. Until the mend of that day the walk ran along a cell's side from N to the crossing that
+  // did not round, and the ear clip left a T there.
+  const f32 x0 = -6.1f, z0 = -5.3f;
+  const f32 s = water::spacing_for(water::Body{});
+  const Vector<f32> lx = first_lines(x0, s, 24), lz = first_lines(z0, s, 24);
+  const auto clear = [&](Vec2 a, Vec2 b) {
+    return !on_a_line(lx, a.x) && !on_a_line(lx, b.x) && !on_a_line(lz, a.y) &&
+           !on_a_line(lz, b.y);
+  };
+  for (const bool steep : {false, true})
+    for (const i32 side : {-1, 1}) {
+      bool found = false;
+      for (u32 i = 4; i < 9 && !found; ++i)
+        for (u32 j = 4; j < 9 && !found; ++j)
+          for (i32 da = -48; da <= 48 && !found; ++da)
+            for (i32 db = -48; db <= 48 && !found; ++db) {
+              const f32 nx = lx[i], nz = lz[j];
+              const Vec2 a = steep ? Vec2{ulps(nx + 0.09375f, da), nz - 1.5f}
+                                   : Vec2{nx + 1.5f, ulps(nz - 0.09375f, da)};
+              const Vec2 b = steep ? Vec2{ulps(nx - 0.09375f, db), nz + 1.5f}
+                                   : Vec2{nx - 1.5f, ulps(nz + 0.09375f, db)};
+              f64 z_at, x_at;
+              crossings_of(a, b, nx, nz, z_at, x_at);
+              // The steep crossing's other coordinate rounds onto N and is not on it; the shallow
+              // one's does not round onto N.
+              const f64 steep_at = steep ? x_at : z_at, shallow_at = steep ? z_at : x_at;
+              const f32 steep_n = steep ? nx : nz, shallow_n = steep ? nz : nx;
+              if (static_cast<f32>(steep_at) != steep_n || steep_at == wide(steep_n) ||
+                  static_cast<f32>(shallow_at) == shallow_n)
+                continue;
+              if (side < 0 ? !(z_at < wide(nz) && x_at < wide(nx))
+                           : !(z_at > wide(nz) && x_at > wide(nx)))
+                continue;
+              if (!clear(a, b)) continue;
+              found = true;
+              const water::Body body = local_body(pentagon(x0, z0, a, b));
+              MESSAGE("slope " << std::string(steep ? "16" : "1/16") << ", node (" << i << ", " << j
+                               << ") at (" << nx << ", " << nz << "), the edge "
+                               << (side < 0 ? "below" : "above") << " it by " << (z_at - wide(nz))
+                               << " m in z and " << (x_at - wide(nx)) << " m in x");
+              CHECK(has_vertex(body, nx, nz));
+              check_clipped(steep ? (side < 0 ? "slope 16, the crossings below a node"
+                                              : "slope 16, the crossings above a node")
+                                  : (side < 0 ? "slope 1/16, the crossings below a node"
+                                              : "slope 1/16, the crossings above a node"),
+                            body, 1e-4);
+            }
+      CHECK(found);
+    }
+}
+
+TEST_CASE("water outline: a point within units in the last place of a node, both edges through it") {
+  // A polygon's point P one to four units in the last place up and to the right of node N (i, i),
+  // its two edges leaving it towards the box's low corner — one to the left side, one to the bottom,
+  // half a metre from the corner — each crossing both of N's lines within half an f32 unit of N, so
+  // the walk meets N, P and N again (W188, 2026-11-27). Twice: the wedge between the edges as the
+  // water (P a spit's tip, the cell up and to the right of N dry), and as a dry slit into a square
+  // of water (P the slit's head, that cell wet). Until that day the boundary's run N, P, N was a
+  // chain of that cell entering and leaving at one corner, its piece nothing, so the slit's cell
+  // was a hole.
+  const f32 x0 = -6.1f, z0 = -5.3f;
+  const f32 s = water::spacing_for(water::Body{});
+  const Vector<f32> lx = first_lines(x0, s, 24), lz = first_lines(z0, s, 24);
+  const auto clear = [&](Vec2 a, Vec2 b) {
+    return !on_a_line(lx, a.x) && !on_a_line(lx, b.x) && !on_a_line(lz, a.y) &&
+           !on_a_line(lz, b.y);
+  };
+  const Vec2 left{x0, z0 + 0.5f}, bottom{x0 + 0.5f, z0}, top{x0 + 7.0f, z0 + 7.0f};
+  for (const bool slit : {false, true}) {
+    bool found = false;
+    for (u32 i = 4; i < 9 && !found; ++i)
+      for (i32 px = 1; px <= 4 && !found; ++px)
+        for (i32 pz = 1; pz <= 4 && !found; ++pz) {
+          const f32 nx = lx[i], nz = lz[i];
+          const Vec2 p{ulps(nx, px), ulps(nz, pz)};
+          // The two edges at P in the polygon's own order, as the mesher walks them.
+          const Vec2 into = slit ? left : bottom, out_of = slit ? bottom : left;
+          bool snaps = true;
+          for (const auto& [a, b] : {std::pair{into, p}, std::pair{p, out_of}}) {
+            f64 z_at, x_at;
+            crossings_of(a, b, nx, nz, z_at, x_at);
+            snaps = snaps && static_cast<f32>(z_at) == nz && static_cast<f32>(x_at) == nx;
+          }
+          if (!snaps || !clear(left, bottom) || !clear(p, top)) continue;
+          found = true;
+          const Vector<Vec2> outline =
+              slit ? Vector<Vec2>{bottom, Vec2{top.x, z0}, top, Vec2{x0, top.y}, left, p}
+                   : Vector<Vec2>{Vec2{x0, z0}, bottom, p, left};
+          const water::Body body = local_body(outline);
+          MESSAGE("node (" << i << ", " << i << ") at (" << nx << ", " << nz << "), the point "
+                           << px << " and " << pz << " units up and to the right of it");
+          CHECK(has_vertex(body, nx, nz));
+          check_clipped(slit ? "a dry slit's head beside a node" : "a spit's tip beside a node",
+                        body, 1e-4);
+        }
     CHECK(found);
   }
 }

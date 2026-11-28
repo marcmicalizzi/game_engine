@@ -11,13 +11,17 @@
 //
 // **How a crossed cell is cut.** The boundary is walked once, edge by edge: each polygon point,
 // then each crossing of a lattice line in order along the edge (a crossing of a node, both lines at
-// once or one line with its other coordinate rounding onto the other, is that node). Every point is made once, so the two cells a crossing divides share it. The
+// once or one line with its other coordinate rounding onto the other, is that node, and stands for
+// the edge's crossing of both its lines; a polygon point between two visits of one node goes).
+// Every point is made once, so the two cells a crossing divides share it. The
 // boundary between two consecutive points lies in one cell, and a run of it in one cell is a chain,
 // entering and leaving through the cell's sides. A cell's pieces are its chains joined round its
 // sides counter-clockwise — from where one chain leaves to where the next enters, the corners in
 // between included (Weiler and Atherton's walk, against a rectangle, where it is exact) — and each
-// piece is ear-clipped. The lattice is placed so that no point of the polygon lies on a line, so a
-// chain never runs along a side. Everything is f64 + - * / on the f32 points and the f32 lines, in
+// piece is ear-clipped. The lattice is placed so that no point of the polygon lies on a line, and a
+// crossing on two lines is a node with the edge's other crossing there dropped, so no chain runs
+// along a side from a node to a point that is not one (from node to node only where an edge lies
+// within f32's rounding of a line for a cell or more). Everything is f64 + - * / on the f32 points and the f32 lines, in
 // a fixed order: the same bytes at any job count and on every toolchain.
 #include <systems/water/water.h>
 
@@ -29,6 +33,7 @@ namespace engine::water {
 namespace {
 
 constexpr u32 k_none = 0xffffffffu;
+constexpr u32 k_dropped = 0xfffffffeu;  // a crossing its edge's node stands for
 // The lattice's nodes at most (16 MB of vertex slots): a polygon whose box would pass it at the
 // asked spacing grows the spacing first, as a fill's lattice does.
 constexpr u64 k_max_nodes = 2048ull * 2048ull;
@@ -193,6 +198,7 @@ Built build_at(const Body& body, const scene_gen::Ground& ground, f32 spacing, M
   // The boundary walked: each point, then its edge's crossings of the lines in order.
   Vector<BoundaryPoint> walk;
   Vector<Crossing> crossings;
+  Vector<u32> snapped;
   for (u32 k = 0; k < n; ++k) {
     const Vec2 a = poly[k], b = poly[(k + 1) % n];
     walk.push_back(BoundaryPoint{a, 0, k, 0});
@@ -229,15 +235,32 @@ Built build_at(const Body& body, const scene_gen::Ground& ground, f32 spacing, M
     // edge ran up and to the left below the node), and either way the node stood in the mesh three
     // times, a crack of a cell's sides by the indices. One node, once, is what the f32 mesh can
     // hold of such an edge: the cell it grazes is decided whole or absent by its middle.
+    //
+    // **A polygon point between two visits of one node goes** (W188, 2026-11-27): a point within a
+    // few units in the last place of a node, its edge in and its edge out both crossing there, made
+    // the run node, point, node — a chain of the cell beyond the node, the point's, entering and
+    // leaving at one corner, whose piece was nothing, so that cell was a hole where it is water.
+    // Without the point the boundary passes the node, and that cell is whole or absent by its
+    // middle, as every cell the boundary does not enter is.
     const auto node = [&](u32 i, u32 j) {
       const BoundaryPoint& last = walk.back();
       if (last.kind == 3 && last.line == i && last.line2 == j) return;
+      if (last.kind == 0 && walk.size() >= 2) {
+        const BoundaryPoint& before = walk[walk.size() - 2];
+        if (before.kind == 3 && before.line == i && before.line2 == j) {
+          walk.pop_back();
+          return;
+        }
+      }
       walk.push_back(BoundaryPoint{Vec2{lx[i], lz[j]}, 3, i, j});
     };
     const auto line_at = [](const Vector<f32>& lines, f32 v) {
       const u32 c = cell_along(lines, static_cast<f64>(v));
       return lines[c] == v ? c : (lines[c + 1] == v ? c + 1 : k_none);
     };
+    // Each crossing's node (its index, `j * lnx + i`), `k_none` for a point on one line, or
+    // `k_dropped`.
+    snapped.assign(crossings.size(), k_none);
     for (u32 c = 0; c < crossings.size(); ++c) {
       const Crossing& x = crossings[c];
       if (c + 1 < crossings.size() && crossings[c + 1].t == x.t &&
@@ -245,19 +268,50 @@ Built build_at(const Body& body, const scene_gen::Ground& ground, f32 spacing, M
         // Both lines at once: the node.
         const u32 i = x.kind == 1 ? x.line : crossings[c + 1].line;
         const u32 j = x.kind == 2 ? x.line : crossings[c + 1].line;
-        node(i, j);
+        snapped[c] = snapped[c + 1] = j * lnx + i;
         ++c;
         continue;
       }
+      const u32 on = line_at(x.kind == 1 ? lz : lx, static_cast<f32>(x.other));
+      if (on != k_none) snapped[c] = x.kind == 1 ? on * lnx + x.line : x.line * lnx + on;
+    }
+    // **A crossing rounded onto a node is the edge's crossing of both its lines** (W188,
+    // 2026-11-27): an edge passing within half an f32 unit of a node crosses its two lines a hair
+    // apart, and where it meets one line steeply and the other at a shallow angle (a slope of 1/16
+    // or 16), its crossing of the first rounds onto the node while its crossing of the second, 16
+    // times as far off, does not. Kept, that second crossing put a point on the cell's side beside
+    // the node, the walk ran along the side between the two, and the ear clip left a T at the
+    // point. So the edge's crossing of the line its snap moved onto is dropped, unless it is that
+    // node itself. An edge crosses a line once, and the only crossings between the two are other
+    // nodes on that line (an edge within f32's rounding of it the whole way), so the boundary
+    // still runs node to node.
+    for (u32 c = 0; c < crossings.size(); ++c) {
+      if (snapped[c] == k_none || snapped[c] == k_dropped) continue;
+      const u8 kind = crossings[c].kind == 1 ? 2 : 1;
+      const u32 line = kind == 2 ? snapped[c] / lnx : snapped[c] % lnx;
+      for (u32 d = 0; d < crossings.size(); ++d)
+        if (crossings[d].kind == kind && crossings[d].line == line && snapped[d] == k_none)
+          snapped[d] = k_dropped;
+    }
+    for (u32 c = 0; c < crossings.size(); ++c) {
+      const Crossing& x = crossings[c];
+      if (snapped[c] == k_dropped) continue;
+      if (snapped[c] != k_none) {
+        node(snapped[c] % lnx, snapped[c] / lnx);
+        continue;
+      }
       const f32 other = static_cast<f32>(x.other);
-      const u32 on = line_at(x.kind == 1 ? lz : lx, other);
-      if (on != k_none)
-        node(x.kind == 1 ? x.line : on, x.kind == 1 ? on : x.line);
-      else if (x.kind == 1)
+      if (x.kind == 1)
         walk.push_back(BoundaryPoint{Vec2{lx[x.line], other}, 1, x.line, 0});
       else
         walk.push_back(BoundaryPoint{Vec2{other, lz[x.line]}, 2, x.line, 0});
     }
+  }
+  // The walk's first point, polygon point 0, between two visits of one node goes as any does.
+  if (walk.size() >= 3 && walk[0].kind == 0 && walk[1].kind == 3 && walk.back().kind == 3 &&
+      walk[1].line == walk.back().line && walk[1].line2 == walk.back().line2) {
+    walk.erase(walk.begin());
+    walk.pop_back();
   }
   const u32 m = walk.size();
   // The cell of the boundary from point q to the next: its middle's.
@@ -317,8 +371,11 @@ Built build_at(const Body& body, const scene_gen::Ground& ground, f32 spacing, M
   Vector<Chain> chains;
   Vector<u32> chain_points;
   u32 start = k_none;
+  // A chain also ends at every node, which is a corner of the cells on both sides of it: where the
+  // boundary turns at a node and goes back into the cell it came from (a polygon point beside the
+  // node gone, below), the two runs are two chains, one leaving at the corner and one entering.
   for (u32 q = 0; q < m && start == k_none; ++q)
-    if (seg_cell[(q + m - 1) % m] != seg_cell[q]) start = q;
+    if (seg_cell[(q + m - 1) % m] != seg_cell[q] || walk[q].kind == 3) start = q;
   Vector<Vec2> piece_pts;
   Vector<u32> piece_keys;
   Vector<u32> ring;
@@ -344,7 +401,7 @@ Built build_at(const Body& body, const scene_gen::Ground& ground, f32 spacing, M
         q = (q + 1) % m;
         ++walked;
         chain_points.push_back(q);
-      } while (walked < m && seg_cell[q] == c.cell);
+      } while (walked < m && seg_cell[q] == c.cell && walk[q].kind != 3);
       c.count = chain_points.size() - c.first;
       chains.push_back(c);
     }
@@ -447,12 +504,25 @@ Built build_at(const Body& body, const scene_gen::Ground& ground, f32 spacing, M
               piece_pts.push_back(walk[q].p);
               piece_keys.push_back(nodes + q);
             }
+            const Vec2 at = walk[chain_points[c.first + c.count - 1]].p;
+            const Vec2 back = walk[chain_points[c.first + c.count - 2]].p;
             const f64 leave = param(sd, ci, cj, walk[chain_points[c.first + c.count - 1]]);
             u32 best = cur;
             f64 best_d = 1e300;
             for (u32 k = next_chain; k < last; ++k) {
               f64 d = param(sd, ci, cj, walk[chain_points[chains[k].first]]) - leave;
               if (d < 0.0) d += round;
+              // **A chain entering at the corner another leaves by** (a node the boundary turns
+              // at, W188, 2026-11-27): the water is on the leaving chain's left, which from the
+              // corner is clockwise of the way back along it, so the entering chain is next only
+              // when it leaves the corner clockwise of that way; otherwise the cell's side is
+              // next, and the entry is the whole way round.
+              if (d == 0.0) {
+                const Vec2 ahead = walk[chain_points[chains[k].first + 1]].p;
+                const f64 ux = wide(back.x) - wide(at.x), uz = wide(back.y) - wide(at.y);
+                const f64 vx = wide(ahead.x) - wide(at.x), vz = wide(ahead.y) - wide(at.y);
+                if (!(ux * vz - uz * vx < 0.0)) d = round;
+              }
               if (d < best_d) {
                 best_d = d;
                 best = k;
