@@ -78,9 +78,12 @@ TEST_CASE("engine-view: a live domain steps one 60 Hz tick a frame and keeps its
       "off"};
   const Run run = run_view(args);
   if constexpr (ENGINE_VIEW_WATER_LIVE == 0) {
-    // msvc-minimal and every build without the capability: refused at the load, by name.
-    CHECK(run.exit_code == 1);
-    CHECK(run.output.find("which this build does not have") != std::string::npos);
+    // msvc-minimal and every build without the capability: refused at the load, by name (after
+    // the device: a machine with none exits 3 first).
+    if (run.exit_code != 3) {
+      CHECK(run.exit_code == 1);
+      CHECK(run.output.find("which this build does not have") != std::string::npos);
+    }
   } else {
     check_live(run, args);
   }
@@ -89,6 +92,10 @@ TEST_CASE("engine-view: a live domain steps one 60 Hz tick a frame and keeps its
 namespace {
 
 void check_live(const Run& run, const std::vector<std::string>& args) {
+  if (run.exit_code == 3) {  // no device here (a container, a machine with no driver)
+    MESSAGE("engine-view unavailable here: " << run.output);
+    return;
+  }
   REQUIRE_MESSAGE(run.exit_code == 0, run.output);
   JsonValue summary;
   REQUIRE_MESSAGE(summary_of(run, summary), run.output);
@@ -134,8 +141,12 @@ TEST_CASE("engine-view: a replayed session steps the live domain on the world's 
   const Run run = run_view({"--replay-input", log, "--scene", scene_path(), "--offscreen",
                             "--width", "160", "--height", "90", "--audio", "off"});
   if constexpr (ENGINE_VIEW_WATER_LIVE == 0) {
-    CHECK(run.exit_code == 1);
-    CHECK(run.output.find("which this build does not have") != std::string::npos);
+    if (run.exit_code != 3) {
+      CHECK(run.exit_code == 1);
+      CHECK(run.output.find("which this build does not have") != std::string::npos);
+    }
+  } else if (run.exit_code == 3) {
+    MESSAGE("engine-view unavailable here: " << run.output);
   } else {
     REQUIRE_MESSAGE(run.exit_code == 0, run.output);
     JsonValue summary;
@@ -174,8 +185,12 @@ TEST_CASE("engine-view: every repeat of a timed flight steps the same water from
                                tmp.file("b.jsonl"), "--repeat", "2", "--warmup", "3", "--offscreen",
                                "--width", "160", "--height", "90", "--audio", "off"});
   if constexpr (ENGINE_VIEW_WATER_LIVE == 0) {
-    CHECK(flight.exit_code == 1);
-    CHECK(flight.output.find("which this build does not have") != std::string::npos);
+    if (flight.exit_code != 3) {
+      CHECK(flight.exit_code == 1);
+      CHECK(flight.output.find("which this build does not have") != std::string::npos);
+    }
+  } else if (flight.exit_code == 3) {
+    MESSAGE("engine-view unavailable here: " << flight.output);
   } else {
     REQUIRE_MESSAGE(flight.exit_code == 0, flight.output);
     JsonValue summary;
