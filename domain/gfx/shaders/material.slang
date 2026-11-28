@@ -1000,9 +1000,11 @@ bool material_projected(ResolveMaterial material) {
 
 // (cell * 64000) modulo the tile on one axis, in [0, tile): the cell's corner's phase in whole
 // millimetres. Both factors are under the tile, at most 65535, so their product fits 32 bits.
-// In unsigned arithmetic throughout: a signed `%` compiled here as an unsigned one on the cell's
-// two's complement (a cell of -3 came out 43 modulo 750, the cells case's first run), so the cell's
-// magnitude is reduced and a negative one's remainder turned over by hand.
+// In unsigned arithmetic throughout. The first form, a signed `%` and a fix-up of its sign, drew
+// a scene three cells out and one 3000 out with the same wrong phase in the cells case, which is
+// what an unsigned remainder of the cells' two's complement gives (-3 and -3000 modulo 750 are
+// then 43 and 46, a third of a tile each) and a signed one does not: the cell's magnitude is
+// reduced here and a negative one's remainder turned over by hand. Not traced into the SPIR-V.
 uint projection_phase_mm(int cell, uint tile_mm) {
   const uint m = uint(cell < 0 ? -cell : cell) % tile_mm;
   const uint c = cell < 0 && m != 0u ? tile_mm - m : m;

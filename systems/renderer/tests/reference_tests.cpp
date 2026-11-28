@@ -23,6 +23,7 @@
 
 #include "test_device.h"
 
+#include <domain/geometry/material_sampling.h>
 #include <domain/gfx/device.h>
 #include <foundation/image/metrics.h>
 #include <foundation/image/png.h>
@@ -609,6 +610,10 @@ TEST_CASE("reference: at one bounce it converges to the resolve's picture") {
     bool occluder;
     bool emissive;
     f64 flip_bound;
+    // R236: the emissive plane's material read by its surface's facing (`Mesh.projection`, the
+    // mesh's own space, a tile of 3 m): both integrators read the texture on the plane's own axis
+    // plane and not at its UVs, so they agree only if both project it alike.
+    bool projected = false;
   };
   // The bounds are measurements with room for driver noise and a different GPU, not targets:
   // 0.019, 0.021 and 0.028 on the RTX 5090 when they were set (docs/subsystems/renderer.md), and
@@ -618,15 +623,23 @@ TEST_CASE("reference: at one bounce it converges to the resolve's picture") {
   // better — and the bounds were left where they were. FLIP calls about 0.1 the threshold a
   // person starts to notice, so all four are well under "the same picture" and the bounds are
   // there to catch a regression.
-  const Case cases[4] = {
+  const Case cases[5] = {
       {"diffuse plane, sun and two point lights", true, false, false, 0.05},
       {"diffuse plane, sun only", false, false, false, 0.05},
       {"shadowed: a cube over the plane", true, true, false, 0.06},
       {"emissive: a dark plane lit by its own texture", true, false, true, 0.05},
+      {"emissive, projected by its facing (R236)", true, false, true, 0.05, true},
   };
+  Vector<u8> emissive_shot;  // the emissive case's picture, which the projected one must not be
   for (const Case& c : cases) {
     SceneDesc desc;
     desc.meshes.push_back(c.emissive ? glowing : plane);
+    if (c.projected) {
+      SceneMeshInfo info;
+      info.name = "glowing";
+      info.projection.push_back({-1, geometry::material_sampling_projection(true, false, 3000u)});
+      desc.mesh_info.push_back(std::move(info));
+    }
     desc.ddc = slashes(dir / "ddc");
     desc.instances.push_back(SceneInstance{0, Transform3{}});
     if (c.occluder) {
@@ -649,6 +662,11 @@ TEST_CASE("reference: at one bounce it converges to the resolve's picture") {
     CapturedFrame shot;
     std::string error;
     REQUIRE_MESSAGE(rig.renderer.capture(frame, CaptureChannels{}, shot, &error), error);
+    if (c.emissive && !c.projected) emissive_shot = shot.color;
+    if (c.projected) {  // the projection took: the texture is read at the plane's own axes
+      REQUIRE(emissive_shot.size() == shot.color.size());
+      CHECK(std::memcmp(emissive_shot.data(), shot.color.data(), shot.color.size()) != 0);
+    }
 
     // And the reference of the same frame at one bounce — direct lighting plus the single
     // scattering event whose escaped rays are the sky, which is exactly what the resolve
