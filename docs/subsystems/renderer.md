@@ -2237,8 +2237,9 @@ trees' leaves, and the module, the largest the tree has, compiled a second time 
 The rule over a material is the GPU scene's own (`declares_foliage`: two-sided, and
 `gfx::foliage_code` of the transmittance or the spread not zero), so a factor too faint to code is
 no declaration on either side. A generator declares its own optics from a file's bytes, never by a
-build: flora's is every species but the sward's and the tuft's, whose blades have none (`kit.h`'s
-`material` gives every leaf, frond and needle material its optics whether or not the crown holds a
+build: flora's is every species but the sward's and the tuft's, whose blades have none, and the
+date palm's, whose solver makes its own materials with none (`palm.cpp`; `kit.h`'s `material`
+gives every other leaf, frond and needle material its optics whether or not the crown holds a
 leaf). A generator that declares nothing (`foliage` null) is not read. **What stays a guess**, and
 costs a second compile of the variant's module beside the first: a pack role with optics on a
 material the prediction cannot see is one-sided (said foliage, loads without); a pack's optics
@@ -2254,7 +2255,7 @@ differed in `reflect` as well by batch 77, so it compiles the resolve twice unti
 early compile's, by the load's rule": each kind of file, one-sided, faint and truncated, a tree and a
 grass by file and by recipe, and a prediction that opens nothing) and on the device by counts ("a
 scene's foliage is known when its early compile starts": a glTF's leaf, the container its load
-wrote, a flora palm by file and by handed recipe, and a plain glTF, each taken with no mismatch,
+wrote, a flora fern by file and by handed recipe, a flora palm (none), and a plain glTF, each taken with no mismatch,
 one compile of the resolve on the worker and none at the renderer's creation).
 
 **The backlit sun's tier** (R177; `renderer.foliage.backlit_tier`, default 1). R164's lighting

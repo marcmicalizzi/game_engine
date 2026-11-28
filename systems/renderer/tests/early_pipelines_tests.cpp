@@ -649,6 +649,8 @@ TEST_CASE("renderer: the foliage the load will find is the early compile's, by t
                                              "content/flora/fescue.flora.json");
   CHECK(foliage(spruce));
   CHECK_FALSE(foliage(fescue));
+  // The date palm's solver makes its own materials, with no optics (palm.cpp).
+  CHECK_FALSE(foliage(write("palm.flora.json", R"({"species":"date_palm"})")));
   // The worker is handed a generator's file by its name; the prediction itself opens nothing.
   SceneDesc desc = hills();
   desc.materials = tmp.file("no-pack");
@@ -766,20 +768,30 @@ TEST_CASE("renderer: a scene's foliage is known when its early compile starts") 
     loads_with_one_compile(gpu.device, scene_of(built.sources[0].container), true);
   }
 #if ENGINE_RENDERER_TESTS_FLORA
-  // A small palm, so a debug build solves it in a moment (flora_scene_tests.cpp's).
+  // A fern (determinism_tests.cpp's), whose fronds carry the kit's optics, and a small palm
+  // (flora_scene_tests.cpp's), whose solver's own materials carry none: both a debug build solves
+  // in a moment.
+  const std::string fern_bytes =
+      R"({"species":"fern","fern":{"arching":true,"rhizome_length_m":0.8,"dead_fronds":4}})";
   const std::string palm_bytes =
       R"({"species":"date_palm","palm":{"seed":9,"height_m":5,"frond_count":8,)"
       R"("leaflet_count":12,"dead_skirt_fronds":2,"triangle_budget":8000}})";
+  const std::string fern = gpu.tmp.file("fern.flora.json");
+  REQUIRE(io::write_file(fern, fern_bytes) == io::Status::Ok);
   const std::string palm = gpu.tmp.file("small.flora.json");
   REQUIRE(io::write_file(palm, palm_bytes) == io::Status::Ok);
   {
     INFO("a generator's file");
-    loads_with_one_compile(gpu.device, scene_of(palm), true);
+    loads_with_one_compile(gpu.device, scene_of(fern), true);
+  }
+  {
+    INFO("a generator's file that declares none");
+    loads_with_one_compile(gpu.device, scene_of(palm), false);
   }
   {
     INFO("a generator's recipe, handed");
-    SceneDesc handed = scene_of("palms/0.flora.json");
-    handed.recipes.push_back(MeshRecipe{"palms/0.flora.json", palm_bytes});
+    SceneDesc handed = scene_of("ferns/0.flora.json");
+    handed.recipes.push_back(MeshRecipe{"ferns/0.flora.json", fern_bytes});
     loads_with_one_compile(gpu.device, handed, true);
   }
 #endif

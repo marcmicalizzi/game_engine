@@ -1009,14 +1009,16 @@ bool generator_source_hash_with(std::span<const u8> bytes,
          flora_source_hash_with(file, inputs, out, error);
 }
 
-// R240: every species but the two grasses builds a two-sided leaf, frond or needle material with
-// the kit's optics (kit.h, `material`), whether or not its crown holds a leaf; the sward's and the
-// tuft's blades declare none. A file the solver refuses declares nothing: its load fails anyway.
+// R240: every species the kit builds makes a two-sided leaf, frond or needle material with the
+// kit's optics (kit.h, `material`), whether or not its crown holds a leaf; the sward's and the
+// tuft's blades declare none, and nor does the date palm, whose solver makes its own materials
+// (palm.cpp, `material`) with none. A file the solver refuses declares nothing: its load fails.
 bool generator_foliage(std::span<const u8> bytes) {
   FloraFile file;
   std::string error;
   if (!read_flora_file(text_of(bytes), file, error)) return false;
-  return file.regeneration || (file.species != k_species_tuft && file.species != "sward");
+  return file.regeneration || (file.species != k_species_tuft && file.species != "sward" &&
+                               file.species != k_species_date_palm);
 }
 
 constexpr assets::MeshGeneratorDesc k_flora_generator{
