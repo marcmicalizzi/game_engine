@@ -1892,11 +1892,13 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   surface.roughness = roughness;
   surface.metallic = sampled.metallic;
   surface.specular = material_specular(material);  // R234: zero but where the material declares its own
+  surface.diffuse_keep = 1.0;
 #ifdef RESOLVE_RAY_SHADOWS
-  // R235: a pane seen through keeps 1 - t of its diffuse (brdf.slang), which every light takes.
+  // R235: a pane seen through keeps 1 - t of its diffuse lobe (brdf.slang), which every light and
+  // the ambient take; its albedo stays whole, which a metallic part's reflectance reads.
   const float transmission = surface_transmission(params, material);
   if (k_scene_transmit && transmission > 0.0)
-    surface.albedo = brdf_transmitting_albedo(albedo, transmission);
+    surface.diffuse_keep = brdf_transmitting_keep(transmission);
 #endif
   // **Foliage optics** (R164; brdf.slang, "foliage"; renderer.md, "Foliage lit from both sides"):
   // a material that declares them takes a light from behind its sheet (transmitted) and, for the

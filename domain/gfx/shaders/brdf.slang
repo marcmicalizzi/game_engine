@@ -33,6 +33,11 @@ struct BrdfSurface {
   // declares neither KHR_materials_ior nor KHR_materials_specular holds, is the 4 % and the 1 every
   // material drew before, and takes the lines it always took.
   float4 specular;
+  // The share of the diffuse lobe the surface keeps (R235): 1 everywhere but on a pane seen through,
+  // which gives `1 - diffuse_keep` of it to what lies behind (`brdf_transmitting_keep`). Apart from
+  // the albedo so that a metallic part's reflectance keeps the whole base colour. Every builder of a
+  // surface sets it; at 1 it multiplies the albedo exactly, so no other surface's bytes move.
+  float diffuse_keep;
 };
 
 // Perceptual roughness to the GGX width.
@@ -190,19 +195,20 @@ float3 brdf_env_specular_of(BrdfSurface s, float n_dot_v) {
 // coating of 30 % does not add its reflection to a diffuse term that kept everything, and one that
 // reflects less than 4 % keeps the albedo it always had.
 float3 brdf_env_albedo(BrdfSurface s, float n_dot_v) {
-  if (!brdf_declares_specular(s.specular)) return s.albedo;
+  if (!brdf_declares_specular(s.specular)) return s.albedo * s.diffuse_keep;
   const float2 ab = brdf_env_fit(s.roughness, n_dot_v);
   const float own = brdf_dielectric_f0_max(s.specular) * ab.x + (1.0 - s.specular.w) * ab.y;
   const float stand_in = 0.04 * ab.x + ab.y;
-  return s.albedo * clamp(1.0 - (max(own, 0.0) - max(stand_in, 0.0)), 0.0, 1.0);
+  return (s.albedo * s.diffuse_keep) * clamp(1.0 - (max(own, 0.0) - max(stand_in, 0.0)), 0.0, 1.0);
 }
 
 // ---- a pane seen through (R235; KHR_materials_transmission, thin-walled) -----------------------
 //
 // The extension moves the transmission factor t of the dielectric's diffuse lobe into a specular
 // transmission lobe tinted by the base colour; a thin-walled pane (no KHR_materials_volume) passes
-// the view straight through. So the diffuse keeps 1 - t of the albedo (`brdf_transmitting_albedo`)
-// and what lies behind the pane reaches the eye at t (1 - metallic) times the base colour times
+// the view straight through. So the diffuse lobe keeps 1 - t of itself (`diffuse_keep`, from
+// `brdf_transmitting_keep`; the albedo stays whole, which a metallic part's F0 reads, R235's mend:
+// a metallic pane was a black mirror when the albedo itself was reduced) and what lies behind the pane reaches the eye at t (1 - metallic) times the base colour times
 // what the surface does not reflect at this view, `share` being `brdf_env_specular_of`. The
 // reflected and transmitted shares therefore never sum past one in a channel. renderer.md, "Glass
 // seen through", has the derivation and what the through ray is.
@@ -210,9 +216,7 @@ float3 brdf_transmitted_share(float3 base_color, float metallic, float transmiss
   return saturate(base_color) * saturate(float3(1.0) - share) *
          (saturate(transmission) * (1.0 - metallic));
 }
-float3 brdf_transmitting_albedo(float3 albedo, float transmission) {
-  return albedo * (1.0 - saturate(transmission));
-}
+float brdf_transmitting_keep(float transmission) { return 1.0 - saturate(transmission); }
 
 // ---- the environment: the sky above the horizon, the ground below it ---------------------------
 //
@@ -271,7 +275,8 @@ float3 brdf_eval(BrdfSurface s, float3 light_dir) {
   const float3 f = brdf_fresnel(s, v_dot_h);
   const float3 specular = f * (brdf_d_ggx(n_dot_h, alpha) * brdf_v_smith(n_dot_v, n_dot_l, alpha));
   const float3 diffuse =
-      (float3(1.0) - brdf_diffuse_fresnel(s, f, v_dot_h)) * ((1.0 - s.metallic) / k_brdf_pi) * s.albedo;
+      (float3(1.0) - brdf_diffuse_fresnel(s, f, v_dot_h)) * ((1.0 - s.metallic) / k_brdf_pi) *
+      (s.albedo * s.diffuse_keep);
   return diffuse + specular;
 }
 

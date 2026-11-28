@@ -11,8 +11,14 @@
 //   transmission from `transmissionTexture` as well as its factor) is seen through as the plain one
 //   is.
 // - A scene with no such material compiles nothing of it: glass-street draws the same bytes with
-// the
-//   switch on and off, and its load says it has none.
+//   the switch on and off, and its load says it has none.
+// - **The switch is off by default** and read at the load: a scene that has panes, loaded with it
+//   off, marks none, makes the resolve's family with last night's constants (the early compile's
+//   key and the renderer's agree, `transmit` false) and draws the same bytes when the switch is
+//   turned on after the load; turned off after a load with it on, the panes are opaque at once.
+// - The mends of R235's review: a pane of metallic factor 1 over a map whose B is 0 (the
+//   exporter's glass) shows the room; two box panes in a row show the wall behind them, not the
+//   sky; a pane of the whole factor over a black room is its own shading and nothing more.
 
 #include "test_device.h"
 
@@ -23,6 +29,7 @@
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/camera_path.h>
 #include <systems/renderer/capture.h>
+#include <systems/renderer/early_pipelines.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_renderer.h>
@@ -33,6 +40,7 @@
 #include <test_temp_dir.h>
 
 #include <cstdint>
+#include <initializer_list>
 #include <span>
 #include <string>
 
@@ -65,8 +73,10 @@ struct Gpu {
   }
 };
 
+// Restores the switch's default, off (renderer.md, "Glass seen through"). Each case turns it on
+// before its load: the load is what reads it.
 struct RestoreThrough {
-  ~RestoreThrough() { (void)tunables::apply_overrides("renderer.glass.through=1"); }
+  ~RestoreThrough() { (void)tunables::apply_overrides("renderer.glass.through=0"); }
 };
 
 std::string room_file(const std::string& name) {
@@ -103,7 +113,7 @@ struct Room {
   bool traced = false;
 
   bool build(const gfx::Device& device, const std::string& ddc, RenderSettings settings,
-             const std::string& path) {
+             const std::string& path, EarlyPipelines* early = nullptr) {
     if (!read_scene_file(path, desc, error)) return false;
     desc.ddc = ddc;
     if (!load_scene(desc, data, error)) return false;
@@ -120,6 +130,14 @@ struct Room {
     SceneRenderer::Desc rd;
     rd.width = 480;
     rd.height = 270;
+    if (early != nullptr) {
+      // The early compile as a host starts it (early_pipelines.h): the scene file's variant, the
+      // mesh files read on its worker.
+      if (!early->start(device, predict_resolve_variant(desc, resolved, rd.color_format),
+                        std::string(), &error, mesh_files_to_read(desc)))
+        return false;
+      rd.early = early;
+    }
     return renderer.create(device, scene, resolved, rd, &error);
   }
 
@@ -199,7 +217,8 @@ bool write_png64(const std::string& path, const Vector<u8>& rgba) {
 // The room with its clear pane written again as an exporter writes glass: a roughness factor of 1
 // times a metallic-roughness map of 0.06 (G 15), and its transmission a factor of 1 times a
 // `transmissionTexture` of 0.9 (R 230), each a 64 x 64 PNG the case writes into `dir`.
-std::string write_exported_room(const std::string& dir, bool texture, std::string& error) {
+std::string write_exported_room(const std::string& dir, bool texture, std::string& error,
+                                f32 metallic_factor = 0.0f) {
   const auto copy = [&](const char* name) {
     std::string bytes;
     if (io::read_file(room_file(name), bytes) != io::Status::Ok) return false;
@@ -227,7 +246,9 @@ std::string write_exported_room(const std::string& dir, bool texture, std::strin
               : "{\"transmissionFactor\": 1.0}";
   const std::string material =
       "\"materials\": [{\"name\": \"exported clear pane\", \"pbrMetallicRoughness\": "
-      "{\"baseColorFactor\": [0.92, 0.96, 0.95, 1], \"metallicFactor\": 0, \"roughnessFactor\": 1, "
+      "{\"baseColorFactor\": [0.92, 0.96, 0.95, 1], \"metallicFactor\": " +
+      std::string(metallic_factor > 0.0f ? "1" : "0") +
+      ", \"roughnessFactor\": 1, "
       "\"metallicRoughnessTexture\": {\"index\": 0}}, \"extensions\": "
       "{\"KHR_materials_transmission\": " +
       through + "}}],\n  \"textures\": [{\"source\": 0}" +
@@ -257,7 +278,293 @@ std::string write_exported_room(const std::string& dir, bool texture, std::strin
   return dir + "/scene.json";
 }
 
+// A copy of glass-room in `dir` with each swap's text replaced in its file (every swap must find
+// its text): the fixture's variants for the review's cases, written as text beside a copy of the
+// scene, as the exporter's pane is.
+struct Swap {
+  const char* file;
+  std::string from;
+  std::string to;
+};
+std::string write_room_variant(const std::string& dir, std::initializer_list<Swap> swaps,
+                               std::string& error) {
+  if (io::make_directories(dir) != io::Status::Ok) {
+    error = "no directory " + dir;
+    return {};
+  }
+  for (const char* name : {"scene.json", "camera-path.json", "clear.gltf", "opaque.gltf",
+                           "tinted.gltf", "white.gltf", "green.gltf", "pavement.gltf"}) {
+    std::string bytes;
+    if (io::read_file(room_file(name), bytes) != io::Status::Ok) {
+      error = std::string("no ") + name;
+      return {};
+    }
+    for (const Swap& swap : swaps) {
+      if (std::string_view(swap.file) != name) continue;
+      const size_t at = bytes.find(swap.from);
+      if (at == std::string::npos) {
+        error = std::string(name) + " has no " + swap.from;
+        return {};
+      }
+      bytes.replace(at, swap.from.size(), swap.to);
+    }
+    if (io::write_file(dir + "/" + name, bytes) != io::Status::Ok) {
+      error = std::string(name) + " not written";
+      return {};
+    }
+  }
+  return dir + "/scene.json";
+}
+
+// The sky's blue, over red and green by 16 codes.
+bool sky_blue(const u8* a) { return a[2] >= a[0] + 16 && a[2] >= a[1] + 16; }
+
+u32 channel_difference(const u8* a, const u8* b) {
+  u32 most = 0;
+  for (u32 c = 0; c < 3; ++c) {
+    const u32 d = a[c] > b[c] ? a[c] - b[c] : b[c] - a[c];
+    most = d > most ? d : most;
+  }
+  return most;
+}
+
+// The room's materials as a rough black metal (R235's review, finding 6): F0 0 and no diffuse, and
+// at roughness 1 the ambient's specular fit is zero too.
+Swap black_material(const char* file, const char* from) {
+  return Swap{file, from,
+              "\"baseColorFactor\": [0, 0, 0, 1], \"metallicFactor\": 1, \"roughnessFactor\": 1"};
+}
+
 }  // namespace
+
+TEST_CASE("glass seen through: off at the load, a scene with panes compiles and draws as before") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const RestoreThrough restore;
+  const test::TempDir tmp("renderer_glass_default_off");
+  REQUIRE(tmp.ok());
+  for (const Tier& tier : tiers()) {
+    CAPTURE(tier.name);
+    // The default, off, at the load: nothing marked, and the early compile's key with `transmit`
+    // false, which the renderer's agrees with (it took the pipeline, or it asked with a key that
+    // differs only where the prediction cannot see: R71's `reflect`, which only the load reads), so
+    // the specialization carries no constant 235: the module and the constants a scene compiled
+    // before R235.
+    REQUIRE(tunables::apply_overrides("renderer.glass.through=0"));
+    EarlyPipelines early_off;
+    Room off_room;
+    if (!off_room.build(gpu.device, tmp.file("ddc"), tier.settings, room_file("scene.json"),
+                        &early_off)) {
+      REQUIRE_MESSAGE(off_room.error == "unavailable", off_room.error);
+      MESSAGE(tier.name << ": not on this device");
+      continue;
+    }
+    CHECK_FALSE(off_room.scene.has_transmitting_materials());
+    CapturedFrame off;
+    REQUIRE_MESSAGE(off_room.shoot(off), off_room.error);
+    REQUIRE_MESSAGE(off_room.shoot(off), off_room.error);
+    const EarlyPipelines::Stats off_stats = early_off.stats();
+    CHECK((off_stats.taken || off_stats.mismatched > 0u));  // the renderer asked with its key
+    CHECK(off_stats.reason.find("transmit") == std::string::npos);
+    CHECK_FALSE(off_stats.key.transmit);
+    // Turned on after that load, nothing changes until the next one: the same bytes.
+    REQUIRE(tunables::apply_overrides("renderer.glass.through=1"));
+    CapturedFrame later;
+    REQUIRE_MESSAGE(off_room.shoot(later), off_room.error);
+    CHECK(later.color == off.color);
+    MESSAGE(tier.name << ": off at the load: module " << off_stats.key.module << ", transmit "
+                      << off_stats.key.transmit << ", taken " << off_stats.taken << " ("
+                      << off_stats.reason << ")");
+
+    // On at the load: marked, and the key says so.
+    EarlyPipelines early_on;
+    Room on_room;
+    REQUIRE_MESSAGE(on_room.build(gpu.device, tmp.file("ddc"), tier.settings,
+                                  room_file("scene.json"), &early_on),
+                    on_room.error);
+    CHECK(on_room.scene.has_transmitting_materials());
+    CapturedFrame on;
+    REQUIRE_MESSAGE(on_room.shoot(on), on_room.error);
+    REQUIRE_MESSAGE(on_room.shoot(on), on_room.error);
+    const EarlyPipelines::Stats on_stats = early_on.stats();
+    CHECK((on_stats.taken || on_stats.mismatched > 0u));
+    CHECK(on_stats.reason.find("transmit") == std::string::npos);
+    CHECK(on_stats.key.transmit);
+    // Turned off after a load with it on: the panes are opaque at once, the off load's bytes.
+    REQUIRE(tunables::apply_overrides("renderer.glass.through=0"));
+    CapturedFrame now_off;
+    REQUIRE_MESSAGE(on_room.shoot(now_off), on_room.error);
+    REQUIRE_MESSAGE(on_room.shoot(now_off), on_room.error);
+    CHECK(now_off.color == off.color);
+    if (on_room.traced) CHECK_FALSE(on.color == off.color);
+  }
+}
+
+TEST_CASE("glass seen through: two box panes in a row show the wall behind them, not the sky") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const RestoreThrough restore;
+  const test::TempDir tmp("renderer_glass_two_panes");
+  REQUIRE(tmp.ok());
+  // A second clear box pane a metre behind the first and wider than the view through it (x = 3,
+  // z -4 to 0): a room with windows front and back, a bus shelter. A view through the clear pane
+  // passes four faces before the back wall.
+  const std::string first =
+      "{\"mesh\": 0, \"name\": \"clear pane\", \"translation\": [2, 1.5, -2], \"scale\": [0.02, 3, "
+      "2]},";
+  const std::string second =
+      "\n    {\"mesh\": 0, \"name\": \"second clear pane\", \"translation\": [3, 1.5, -2], "
+      "\"scale\": [0.02, 3, 4]},";
+  std::string error;
+  const std::string scene =
+      write_room_variant(tmp.file("two-panes"), {Swap{"scene.json", first, first + second}}, error);
+  REQUIRE_MESSAGE(!scene.empty(), error);
+  for (const Tier& tier : tiers()) {
+    CAPTURE(tier.name);
+    Room room;
+    REQUIRE(tunables::apply_overrides("renderer.glass.through=1"));  // at the load
+    if (!room.build(gpu.device, tmp.file("ddc"), tier.settings, scene)) {
+      REQUIRE_MESSAGE(room.error == "unavailable", room.error);
+      MESSAGE(tier.name << ": not on this device");
+      continue;
+    }
+    CapturedFrame on;
+    REQUIRE_MESSAGE(room.shoot(on), room.error);
+    REQUIRE_MESSAGE(room.shoot(on), room.error);
+    if (!room.traced) {
+      MESSAGE(tier.name << ": this device does not trace: the panes are opaque");
+      continue;
+    }
+    // The fixture with its one box pane, to show the second is met: what comes through two is
+    // darker by the second's tint.
+    Room one;
+    REQUIRE_MESSAGE(one.build(gpu.device, tmp.file("ddc"), tier.settings, room_file("scene.json")),
+                    one.error);
+    CapturedFrame single;
+    REQUIRE_MESSAGE(one.shoot(single), one.error);
+    REQUIRE_MESSAGE(one.shoot(single), one.error);
+    u32 pane = 0;
+    u32 green_px = 0;
+    u32 sky_px = 0;
+    u32 darker = 0;
+    for (u32 p = 0; p < on.width * on.height; ++p) {
+      // The primary meets the first pane (mesh 0 as well, the instance in front).
+      if (room.mesh_at(on, p) != k_clear) continue;
+      ++pane;
+      const u8* a = &on.color[u64{p} * 4];
+      if (green(a)) ++green_px;
+      if (sky_blue(a)) ++sky_px;
+      if (single.color[u64{p} * 4 + 1] > a[1] + 2) ++darker;
+    }
+    MESSAGE(tier.name << ": through two box panes " << pane << " pixels, green in " << green_px
+                      << ", sky blue in " << sky_px << ", darker than through one " << darker);
+    REQUIRE(pane > 1000u);
+    // The wall's colour is in the pixels as it is through one pane (40 %), the sky's is not, and
+    // the second pane was met on the way.
+    CHECK(green_px * 5 > pane * 2);
+    CHECK(sky_px == 0u);
+    CHECK(darker * 2 > pane);
+  }
+}
+
+TEST_CASE("glass seen through: a pane of the whole factor over a black room is its own shading") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const RestoreThrough restore;
+  const test::TempDir tmp("renderer_glass_black_room");
+  REQUIRE(tmp.ok());
+  // The room, its floor and the street a rough black metal with the lamp out and the sun shut out
+  // by the walls, so what the through ray meets returns nothing. The clear pane's whole factor
+  // leaves it no diffuse, so its pixels are its reflection alone: the pixels of the same pane with
+  // a black base colour, which reflects the same 4 % and lets nothing through. A diffuse counted
+  // twice (the far face's, or a factor not taken off the near face's) is a difference, counted.
+  const Swap white_walls = black_material(
+      "white.gltf",
+      "\"baseColorFactor\": [0.8, 0.8, 0.78, 1], \"metallicFactor\": 0, \"roughnessFactor\": 0.9");
+  const Swap green_wall = black_material(
+      "green.gltf",
+      "\"baseColorFactor\": [0.08, 0.7, 0.12, 1], \"metallicFactor\": 0, \"roughnessFactor\": 0.9");
+  const Swap floor = black_material("pavement.gltf",
+                                    "\"baseColorFactor\": [0.45, 0.43, 0.4, 1],\n        "
+                                    "\"metallicFactor\": 0,\n        \"roughnessFactor\": 0.9");
+  const Swap lamp{
+      "scene.json",
+      "{\"name\": \"under the roof\", \"position\": [5, 2.7, 0], \"color\": [1.0, 0.85, "
+      "0.65], \"intensity\": 400, \"radius_m\": 0.1}",
+      ""};
+  const Swap dark_pane{"clear.gltf", "\"baseColorFactor\": [0.92, 0.96, 0.95, 1]",
+                       "\"baseColorFactor\": [0, 0, 0, 1]"};
+  std::string error;
+  const std::string white_pane =
+      write_room_variant(tmp.file("white-pane"), {white_walls, green_wall, floor, lamp}, error);
+  REQUIRE_MESSAGE(!white_pane.empty(), error);
+  const std::string black_pane = write_room_variant(
+      tmp.file("black-pane"), {white_walls, green_wall, floor, lamp, dark_pane}, error);
+  REQUIRE_MESSAGE(!black_pane.empty(), error);
+  for (const Tier& tier : tiers()) {
+    CAPTURE(tier.name);
+    REQUIRE(tunables::apply_overrides("renderer.glass.through=1"));  // at the load
+    Room white;
+    if (!white.build(gpu.device, tmp.file("ddc"), tier.settings, white_pane)) {
+      REQUIRE_MESSAGE(white.error == "unavailable", white.error);
+      MESSAGE(tier.name << ": not on this device");
+      continue;
+    }
+    Room dark;
+    REQUIRE_MESSAGE(dark.build(gpu.device, tmp.file("ddc"), tier.settings, black_pane), dark.error);
+    CapturedFrame seen;
+    CapturedFrame own;
+    REQUIRE_MESSAGE(white.shoot(seen), white.error);
+    REQUIRE_MESSAGE(white.shoot(seen), white.error);
+    REQUIRE_MESSAGE(dark.shoot(own), dark.error);
+    REQUIRE_MESSAGE(dark.shoot(own), dark.error);
+    if (!white.traced) {
+      MESSAGE(tier.name << ": this device does not trace: the pane is opaque");
+      continue;
+    }
+    // With the switch off after the load the white pane takes its whole diffuse back: the count
+    // below is not empty for want of a difference it could find. What the through ray does bring
+    // from the black room is the air along its 6 to 10 m (surface_seen's in-scatter), which the
+    // black pane, passing nothing, has not: measured at 3 codes at most (2026-11-28, both tiers),
+    // where a diffuse counted twice is the whole pane's, tens of codes.
+    constexpr u32 k_air_codes = 3;
+    REQUIRE(tunables::apply_overrides("renderer.glass.through=0"));
+    CapturedFrame opaque;
+    REQUIRE_MESSAGE(white.shoot(opaque), white.error);
+    REQUIRE(tunables::apply_overrides("renderer.glass.through=1"));
+    u32 pane = 0;
+    u32 differ = 0;
+    u32 opaque_differ = 0;
+    u32 most = 0;
+    u32 opaque_most = 0;
+    for (u32 p = 0; p < seen.width * seen.height; ++p) {
+      if (white.mesh_at(seen, p) != k_clear) continue;
+      ++pane;
+      const u32 d = channel_difference(&seen.color[u64{p} * 4], &own.color[u64{p} * 4]);
+      most = d > most ? d : most;
+      if (d > k_air_codes) ++differ;
+      const u32 o = channel_difference(&opaque.color[u64{p} * 4], &own.color[u64{p} * 4]);
+      opaque_most = o > opaque_most ? o : opaque_most;
+      if (o > k_air_codes) ++opaque_differ;
+    }
+    MESSAGE(tier.name << ": black room, clear pane " << pane << " pixels, past " << k_air_codes
+                      << " codes from its own shading " << differ << " (largest " << most
+                      << "); with its diffuse back (the switch off) " << opaque_differ
+                      << " (largest " << opaque_most << ")");
+    REQUIRE(pane > 1000u);
+    CHECK(differ == 0u);
+    CHECK(opaque_differ * 2 > pane);
+  }
+}
 
 TEST_CASE("glass seen through: the room's green is in the clear pane, and only the panes change") {
   Gpu gpu;
@@ -271,6 +578,7 @@ TEST_CASE("glass seen through: the room's green is in the clear pane, and only t
   for (const Tier& tier : tiers()) {
     CAPTURE(tier.name);
     Room room;
+    REQUIRE(tunables::apply_overrides("renderer.glass.through=1"));  // at the load
     if (!room.build(gpu.device, tmp.file("ddc"), tier.settings, room_file("scene.json"))) {
       REQUIRE_MESSAGE(room.error == "unavailable", room.error);
       MESSAGE(tier.name << ": not on this device");
@@ -312,7 +620,8 @@ TEST_CASE("glass seen through: the room's green is in the clear pane, and only t
     // off.
     CHECK(c.clear_green * 5 > c.clear * 2);
     CHECK(clear_green_off == 0);
-    // The tinted pane lets half through, blue: less of the green.
+    // The tinted pane (0.5) is a closed thin box, tinted at both faces: about a quarter of what
+    // lies behind it comes through, blue, so less of the green.
     CHECK(c.tinted_green < c.clear_green);
     // The curtain wall is not seen through, and nothing but a pane seen through changes.
     CHECK(c.opaque_green == 0);
@@ -332,15 +641,21 @@ TEST_CASE("glass seen through: a pane authored as an exporter writes it is seen 
   const RestoreThrough restore;
   const test::TempDir tmp("renderer_glass_exported");
   REQUIRE(tmp.ok());
-  for (const bool texture : {false, true}) {
-    CAPTURE(texture);
+  // The map alone; the map and the transmission texture; and (R235's review, finding 1) the factor
+  // left at its default of 1 over the same map, whose B is 0: glass as the Khronos FlightHelmet's
+  // lens is written. The pixel and the through ray's passed faces both take the factor times B.
+  for (const u32 form : {0u, 1u, 2u}) {
+    const bool texture = form == 1u;
+    CAPTURE(form);
     std::string error;
-    const std::string scene = write_exported_room(
-        tmp.file(texture ? "exported-texture" : "exported-map"), texture, error);
+    const char* names[] = {"exported-map", "exported-texture", "exported-metallic-1"};
+    const std::string scene =
+        write_exported_room(tmp.file(names[form]), texture, error, form == 2u ? 1.0f : 0.0f);
     REQUIRE_MESSAGE(!scene.empty(), error);
     for (const Tier& tier : tiers()) {
       CAPTURE(tier.name);
       Room room;
+      REQUIRE(tunables::apply_overrides("renderer.glass.through=1"));  // at the load
       if (!room.build(gpu.device, tmp.file("ddc"), tier.settings, scene)) {
         REQUIRE_MESSAGE(room.error == "unavailable", room.error);
         MESSAGE(tier.name << ": not on this device");
@@ -368,7 +683,9 @@ TEST_CASE("glass seen through: a pane authored as an exporter writes it is seen 
         continue;
       }
       const Counts c = count(room, on, off);
-      MESSAGE(tier.name << std::string(texture ? " (map and texture)" : " (map)")
+      MESSAGE(tier.name << std::string(form == 1u   ? " (map and texture)"
+                                       : form == 2u ? " (metallic factor 1 over the map)"
+                                                    : " (map)")
                         << ": exported pane " << c.clear << " pixels, green in " << c.clear_green
                         << "; changed " << c.changed << ", elsewhere " << c.changed_other);
       REQUIRE(c.clear > 1000);
@@ -390,6 +707,7 @@ TEST_CASE("glass seen through: a scene with no pane seen through pays nothing fo
   for (const Tier& tier : tiers()) {
     CAPTURE(tier.name);
     Room street;
+    REQUIRE(tunables::apply_overrides("renderer.glass.through=1"));  // at the load
     if (!street.build(gpu.device, tmp.file("ddc"), tier.settings, street_file("scene.json"))) {
       REQUIRE_MESSAGE(street.error == "unavailable", street.error);
       MESSAGE(tier.name << ": not on this device");

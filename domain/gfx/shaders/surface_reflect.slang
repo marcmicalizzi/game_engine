@@ -167,14 +167,16 @@ float3 surface_reflection(ResolveParams* params, Surface s, BrdfSurface surface,
 // pane**, along the view: a thin wall offsets the view by its thickness times a refraction's sine,
 // under a centimetre for a 6 mm pane at any angle, and bends none of it. The ray leaves from the far
 // side of the pane's plane and meets what a reflection's ray meets (`trace_scene_hit`, the frame's
-// structures with the eye's shell); a surface that is itself seen through is passed, its tint taken
-// from its record (base colour factor times its factor, less its dielectric's face-on reflectance,
-// with no texture read and no light of its own), in at most `k_transmit_rays` traces — a box pane's far
-// face and a second pane's two — after which what lies along the ray is the sky. Every line sits behind
-// `k_scene_transmit`, so a scene with no such material folds them out at the driver's compile.
+// structures with the eye's shell). A surface it meets that is itself seen through — decided by its
+// transmission alone — is **passed**, tinted by its record (`hit_pane_tint`), in at most
+// `k_transmit_rays` traces: a box pane's far face, a second box pane's two faces, and the fourth
+// trace, which shades **whatever it meets as an opaque surface**, a fifth pane face included. Only a
+// ray that meets nothing takes the sky: the sky inside a building is the most wrong answer there is.
+// Every line sits behind `k_scene_transmit`, so a scene with no such material folds them out at the
+// driver's compile.
 static const uint k_shadow_surface_transmit = 1u << 25;  // gfx::k_shadow_surface_transmit
 static const uint k_material_transmits = 1u << 20;        // gfx::k_material_transmits
-static const uint k_transmit_rays = 3u;
+static const uint k_transmit_rays = 4u;
 [vk::constant_id(235)] const bool k_scene_transmit = false;  // gfx::k_spec_scene_transmit
 
 // The share of a material's diffuse that is seen through (0..1): the surface class with the bit, its
@@ -187,8 +189,15 @@ float surface_transmission(ResolveParams* params, ResolveMaterial material) {
   return saturate(material.uv_offset.w);
 }
 
-// What a through ray met, as a pane: its tint where it is seen through, zero where it is not.
-float3 hit_pane_tint(ResolveParams* params, SceneHit hit) {
+// What a through ray met, as a pane: true where it is seen through (its transmission over zero, and
+// nothing else), with the tint it passes — its base colour factor times its factor, times what of it
+// is not metal, less its dielectric's face-on reflectance. The metallic part is the factor times the
+// metallic-roughness map's B, as the pixel's own shading takes it, read at the map's coarsest level
+// (a passed face is shaded by no light, so a single texel's detail would buy nothing): an exporter's
+// glass is a factor left at 1 over a map whose B is 0, and the factor alone made it a metal that
+// passes nothing. The base colour's map is not read (a later stage).
+bool hit_pane_tint(ResolveParams* params, RayDesc ray, SceneHit hit, out float3 tint) {
+  tint = float3(0.0);
   const SceneGeometry geo = geometry_of(params);
   InstanceDesc* instances = (InstanceDesc*)params->instances;
   const uint visible_index =
@@ -196,11 +205,29 @@ float3 hit_pane_tint(ResolveParams* params, SceneHit hit) {
   bool is_static = false;
   const uint2 entry = hit_pair(params->visible, params->instances, params->mesh, visible_index,
                                hit.instance_id, is_static);
-  const ResolveMaterial material = material_of(geo, instances[entry.x], entry.y);
+  const InstanceDesc instance = instances[entry.x];
+  const ResolveMaterial material = material_of(geo, instance, entry.y);
   const float t = surface_transmission(params, material);
-  if (!(t > 0.0)) return float3(0.0);
+  if (!(t > 0.0)) return false;
+  float metallic = material.emissive.w;
+  if (material.metallic_roughness_texture != k_no_texture && metallic > 0.0) {
+    const TriangleFetch tri =
+        fetch_triangle(geo, instance, visible_index, entry.y, hit.primitive & 0xff);
+    const Surface surf = surface_at(geo, instance, tri,
+                                    float3(1.0 - hit.bary.x - hit.bary.y, hit.bary.x, hit.bary.y),
+                                    ray.Origin);
+    const float2 surface_uv =
+        surf.uv + terrain_uv_offset(instance, params->terrain_uv_x0_mm, params->terrain_uv_z0_mm,
+                                    params->terrain_uv_per_mm);
+    const float2 uv = material_uv(material, surface_uv * material.uv_scale);
+    const uint mr_sampler = slot_sampler(material, material.samplers_mr_normal, 0);
+    metallic *= g_textures[NonUniformResourceIndex(material.metallic_roughness_texture)]
+                    .SampleLevel(g_samplers[NonUniformResourceIndex(mr_sampler)], uv, 16.0)
+                    .b;
+  }
   const float f0 = brdf_dielectric_f0_max(material_specular(material));
-  return saturate(material.albedo.rgb) * (t * (1.0 - material.emissive.w) * (1.0 - f0));
+  tint = saturate(material.albedo.rgb) * (t * (1.0 - saturate(metallic)) * (1.0 - f0));
+  return true;
 }
 
 // The radiance behind the pane that comes through it towards the eye: the through ray's, mixed with
@@ -217,28 +244,32 @@ float3 surface_through(ResolveParams* params, Surface s, BrdfSurface surface, fl
   ray.Direction = dir;
   ray.TMin = 0.0;
   ray.TMax = k_surface_reflect_m;
-  float3 miss;
-  if (params->sky_params != 0) {
-    SkyParams* sky = (SkyParams*)params->sky_params;
-    miss = sky_environment(sky, (SkyFrame*)sky->frame, dir);
-  } else {
-    miss = environment_radiance(params->sky.rgb,
-                                ground_radiance(params->sky.rgb, params->ground.rgb, params->sun),
-                                dir);
-  }
   const float path_m = length(s.position - params->camera.xyz);
   float3 tint = float3(1.0);
-  float3 seen = miss;
+  float3 seen = float3(0.0);
   for (uint pass = 0u; pass < k_transmit_rays; ++pass) {
     SceneHit hit;
-    if (!trace_scene_hit(params, ray, hit)) break;
-    const float3 pane = hit_pane_tint(params, hit);
-    if (!any(pane > float3(0.0))) {
-      seen = surface_seen(params, ray, hit, path_m);
+    if (!trace_scene_hit(params, ray, hit)) {
+      // Nothing along the ray: the sky (or the stand-in's environment) in its direction.
+      if (params->sky_params != 0) {
+        SkyParams* sky = (SkyParams*)params->sky_params;
+        seen = sky_environment(sky, (SkyFrame*)sky->frame, dir);
+      } else {
+        seen = environment_radiance(
+            params->sky.rgb, ground_radiance(params->sky.rgb, params->ground.rgb, params->sun), dir);
+      }
       break;
     }
-    tint *= pane;
-    ray.TMin = hit.t + ray_bias;  // past the pane, from the same origin: the air is the whole path
+    float3 pane;
+    if (pass + 1u < k_transmit_rays && hit_pane_tint(params, ray, hit, pane)) {
+      tint *= pane;
+      if (!any(tint > float3(0.0))) break;  // a metal pane: nothing comes through it
+      ray.TMin = hit.t + ray_bias;  // past the pane, from the same origin: the air is the whole path
+      continue;
+    }
+    // Not a pane, or the last trace: shaded as an opaque surface, whatever it is.
+    seen = surface_seen(params, ray, hit, path_m);
+    break;
   }
   return lerp(behind, tint * seen, w);
 }

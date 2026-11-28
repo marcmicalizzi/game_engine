@@ -18,11 +18,16 @@ tunables::Float shell_m{
     "Metres round the eye whose geometry the frame's ray tracing structures hold as casters "
     "whatever the frustum, for the smooth surfaces' reflections, in a scene that has one (0: none, "
     "the frame's cut alone) (renderer.md, Reflections on smooth surfaces; R71)"};
+// Off by default (R235 stage A lands switched off; renderer.md, "Glass seen through", says why):
+// read at the load, which then compiles the through ray's variant and marks the panes; turned off
+// later, the frame's bit goes at once; turned on later, it waits for the next load.
 tunables::Int through{
-    "renderer.glass.through", 1, 0, 1,
+    "renderer.glass.through", 0, 0, 1,
     "A pane seen through (KHR_materials_transmission, thin-walled) gives its diffuse share to what "
-    "one ray finds straight through it where the resolve traces: 0 off (the pane drawn opaque, as "
-    "before), 1 on (renderer.md, Glass seen through; R235)"};
+    "one ray finds straight through it where the resolve traces: 0 off, the default (the pane "
+    "drawn "
+    "opaque, as before, and nothing of it compiled); 1 on from the next load (renderer.md, Glass "
+    "seen through; R235)"};
 
 }  // namespace
 
@@ -42,6 +47,8 @@ u32 surface_reflect_flags(u64 frame_index) noexcept {
 }
 
 f32 surface_reflect_shell_m() noexcept { return static_cast<f32>(shell_m.get()); }
+
+bool surface_transmit_enabled() noexcept { return through.get() != 0; }
 
 u32 surface_transmit_flags() noexcept {
   return through.get() != 0 ? gfx::k_shadow_surface_transmit : 0u;

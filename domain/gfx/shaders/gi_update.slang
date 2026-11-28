@@ -200,6 +200,7 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir) {
   surface.roughness = sampled.roughness;
   surface.metallic = sampled.metallic;
   surface.specular = material_specular(material);  // R234, as the resolve reads it
+  surface.diffuse_keep = 1.0;  // R235: a hit keeps its whole diffuse
   float3 light = sampled.emissive;
   const float3 sun_dir = params->sun.xyz;
   // **A foliage hit is lit as the resolve lights it** (R177; renderer.md, "Foliage lit from both

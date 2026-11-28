@@ -978,8 +978,9 @@ inline void set_water_shore(ResolveMaterial& water, ResolveMaterial& entry, f32 
 //            root), 13 (normal_variance), 17 (stochastic), 24-31 (foliage optics, two codes)
 //   terrain  10-12, 14-16, 18 (a layer's projection, height, stochastic tiles, response, formation)
 //   water    6-8 (depth map, open, spectrum), 20-23 (shore, channel, plunge, volume)
-//   surface  19 (may reflect, R71), 22-23 (projected, in the world's space; R236), on a material
-//            with no class marker: not water, no terrain root, no foliage byte
+//   surface  19 (may reflect, R71), 20 (seen through, R235; 21 kept for its map's stage), 22-23
+//            (projected, in the world's space; R236), on a material with no class marker: not
+//            water, no terrain root, no foliage byte
 //            (`material_surface_class`)
 //   free     none outside a class
 //
@@ -1010,8 +1011,21 @@ static_assert((k_material_water_flags & k_material_common_flags) == 0,
 inline constexpr u32 k_material_surface_flags = k_material_may_reflect | k_material_transmits |
                                                 k_material_projected | k_material_projected_world;
 static_assert(std::popcount(k_material_surface_flags) == 4, "two surface flags share a bit");
-static_assert((k_material_surface_flags & k_material_water_shore) == k_material_transmits,
-              "R235's bit is the water class's shore bit: only the class tells them apart");
+// R235's bit by name rather than the mask's count, so another row's surface bits join the mask
+// without editing these: bit 20, in the mask, apart from R71's bit 19, no common bit, the water
+// class's shore (only the class tells them apart) and no terrain bit.
+static_assert(k_material_transmits == (1u << 20) &&
+                  (k_material_surface_flags & k_material_transmits) == k_material_transmits,
+              "R235's surface bit is bit 20, in the surface mask");
+static_assert((k_material_transmits & k_material_may_reflect) == 0,
+              "R235's bit and R71's are two surface flags on one bit");
+static_assert((k_material_transmits & k_material_common_flags) == 0,
+              "R235's bit is a common flag's: readers that ask no class would misread it");
+static_assert(
+    (k_material_transmits & k_material_water_flags) == k_material_water_shore,
+    "R235's bit is the water class's shore bit, and only that: the class tells them apart");
+static_assert((k_material_transmits & k_material_terrain_flags) == 0,
+              "R235's bit is a terrain layer's bit");
 static_assert((k_material_surface_flags & k_material_common_flags) == 0,
               "a surface flag is a common flag's bit: readers that ask no class would misread it");
 

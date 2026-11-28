@@ -20,6 +20,7 @@
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/settings.h>
+#include <systems/renderer/surface_reflect.h>
 
 #include <algorithm>
 #include <atomic>
@@ -616,7 +617,10 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
   // Creating a pipeline on another thread is the device's normal use (the pipeline cache is not
   // externally synchronized; pipeline_batch.h); the library is the worker's until `take` or
   // `destroy` joins it.
-  worker_ = std::thread([this, files = std::move(mesh_files), predicted = variant] {
+  // R235: the switch as the load will read it, here on the calling thread. Off, no material is
+  // marked seen through, so the fact is known (false) before any file is read.
+  const bool through = surface_transmit_enabled();
+  worker_ = std::thread([this, files = std::move(mesh_files), predicted = variant, through] {
     // **The mesh files' declarations, here and not on the load's thread** (renderer.md, "The
     // resolve compiles from the scene file"): one read a file, in the scene's order, until every
     // fact the key takes from them is known. A fact added to `MeshDeclarations` adds its term to
@@ -626,9 +630,9 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     declared.stochastic = predicted.stochastic;
     declared.foliage = predicted.foliage;  // R240
     declared.projection = predicted.projection;
-    declared.transmit = predicted.transmit;  // R235
-    const auto known = [](const MeshDeclarations& d) {
-      return d.specular && d.stochastic && d.foliage && d.projection && d.transmit;
+    declared.transmit = through && predicted.transmit;  // R235
+    const auto known = [through](const MeshDeclarations& d) {
+      return d.specular && d.stochastic && d.foliage && d.projection && (d.transmit || !through);
     };
     u32 opened = 0;
     {
@@ -659,7 +663,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
       }
       stats_.key.specular = declared.specular;
       stats_.key.foliage = declared.foliage;  // R240
-      stats_.key.transmit = declared.transmit;  // R235
+      stats_.key.transmit = through && declared.transmit;  // R235: off at the load, none
       stats_.key.projection = declared.projection;  // R236
       stats_.mesh_files_read = opened;
       stats_.read = true;
@@ -680,7 +684,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     desc.color_format = stats_.key.color_format;
     desc.specialization =
         resolve_specialization(declared.foliage, stats_.key.light_cap, declared.specular,
-                               stats_.key.reflect, declared.transmit, declared.projection);
+                               stats_.key.reflect, stats_.key.transmit, declared.projection);
     gfx::PipelineHandle made;
     std::string failure;
     const i64 begin = time::monotonic_ns();

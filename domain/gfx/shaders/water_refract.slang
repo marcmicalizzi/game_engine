@@ -169,6 +169,7 @@ float3 water_refraction(ResolveParams* params, SceneGeometry geo, WaterOptics o,
   surface.roughness = roughness;
   surface.metallic = metallic;
   surface.specular = material_specular(material);  // R234, as the resolve reads it
+  surface.diffuse_keep = 1.0;  // R235: a hit keeps its whole diffuse
 
   // The light the water lets down to it (above).
   float3 light = emissive;

@@ -530,13 +530,16 @@ struct ClusterFileUv1Slots {
 // (`assets::Material::ior`, `specular`, `specular_color`), and a material that stated neither holds
 // the extensions' defaults — 1.5, 1 and white — which draw what it always drew.
 //
-// **Since R235 the record is 32 bytes**: `transmission` is `KHR_materials_transmission`'s factor
-// (0..1, validated by the importer; `extensions` then holds `assets::k_ext_transmission`, bit 4),
-// and `reserved` is zero, kept for the transmission map's stage. The section is written when any
-// material states its own reflectance or a transmission. A reader takes a section of 24-byte
-// records too, as the extensions' defaults with no transmission: a container built before R235
-// keeps its key and its bytes, and one whose source states a transmission was rebuilt under the
-// source hash's tag for it (assets.md, "Material extensions").
+// **R235 adds 8 bytes, written only where they say something**: `transmission` is
+// `KHR_materials_transmission`'s factor (0..1, validated by the importer; `extensions` then holds
+// `k_material_specular_transmission`, `assets::k_ext_transmission`'s bit 4), and `reserved` is
+// zero, kept for the transmission map's stage. The section is written when any material states its
+// own reflectance or a transmission, in **32-byte records only when some material of the file
+// states a transmission**, and in the 24-byte records it always had otherwise (the first 24 bytes
+// of each), so a file whose materials state none is the bytes it was under the key it had — the
+// source hash takes its tag for a transmission (`KHRTRAN1`, assets.md, "Material extensions")
+// exactly when the records grow. A reader takes either size; a 24-byte record reads as no
+// transmission.
 struct ClusterFileMaterialSpecular {
   u32 extensions = 0;
   f32 ior = 1.5f;
@@ -545,8 +548,10 @@ struct ClusterFileMaterialSpecular {
   f32 transmission = 0.0f;
   u32 reserved = 0;
 };
-// The record's size before R235, which a reader still takes.
+// The record's size with no transmission stated, as written before R235 and since by every file
+// whose materials state none.
 inline constexpr u32 k_material_specular_record_v1 = 24;
+inline constexpr u32 k_material_specular_transmission = 1u << 4;  // assets::k_ext_transmission
 
 // A punctual light the glTF declares (`KHR_lights_punctual`), as section 51 records it (G2). 80
 // bytes. In the mesh's space, like the positions: `position` the node's world translation,

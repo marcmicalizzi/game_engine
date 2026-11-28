@@ -60,6 +60,9 @@ struct Surface {
   // less 0.04 per channel, and one less its F90. Zero: the 4 % and the 1 of the stand-in.
   Dvec3 specular{};
   double specular_w = 0.0;
+  // The share of the diffuse lobe kept (R235, brdf.slang's `diffuse_keep`): 1 but on a pane seen
+  // through, which gives the rest to what lies behind it; the albedo stays whole for the F0.
+  double diffuse_keep = 1.0;
 };
 
 // Mirrors gfx::ResolveLight, plus what the resolve's shadow ray decides about it: `shadowed`
@@ -215,26 +218,26 @@ inline Dvec3 env_specular_of(const Surface& s, double n_dot_v) {
   return {out.x > 0.0 ? out.x : 0.0, out.y > 0.0 ? out.y : 0.0, out.z > 0.0 ? out.z : 0.0};
 }
 inline Dvec3 env_albedo(const Surface& s, double n_dot_v) {
-  if (!declares_specular(s)) return s.albedo;
+  if (!declares_specular(s)) return s.albedo * s.diffuse_keep;
   double a = 0.0, b = 0.0;
   env_fit(s.roughness, n_dot_v, a, b);
   const double own = dielectric_f0_max(s) * a + (1.0 - s.specular_w) * b;
   const double stand_in = 0.04 * a + b;
-  return s.albedo * clamp01(1.0 - ((own > 0.0 ? own : 0.0) - (stand_in > 0.0 ? stand_in : 0.0)));
+  return s.albedo * s.diffuse_keep *
+         clamp01(1.0 - ((own > 0.0 ? own : 0.0) - (stand_in > 0.0 ? stand_in : 0.0)));
 }
 
 // R235 (brdf.slang, "a pane seen through"): what of the light behind a thin-walled pane reaches the
-// eye through it, per channel, and the diffuse albedo the pane keeps. `share` is `env_specular_of`
-// at the view: the two never sum past one in a channel, the diffuse that is left included.
+// eye through it, per channel, and the share of its diffuse lobe the pane keeps (`diffuse_keep`).
+// `share` is `env_specular_of` at the view: the two never sum past one in a channel, the diffuse
+// that is left included.
 inline Dvec3 transmitted_share(Dvec3 base_color, double metallic, double transmission,
                                Dvec3 share) {
   const Dvec3 base{clamp01(base_color.x), clamp01(base_color.y), clamp01(base_color.z)};
   const Dvec3 rest{clamp01(1.0 - share.x), clamp01(1.0 - share.y), clamp01(1.0 - share.z)};
   return base * rest * (clamp01(transmission) * (1.0 - metallic));
 }
-inline Dvec3 transmitting_albedo(Dvec3 albedo, double transmission) {
-  return albedo * (1.0 - clamp01(transmission));
-}
+inline double transmitting_keep(double transmission) { return 1.0 - clamp01(transmission); }
 
 // brdf.slang's `brdf_eval`, with n.v clamped to `k_min_n_dot_v` rather than rejected: a shading
 // normal that leans away from the eye still takes a light it faces.
@@ -252,8 +255,8 @@ inline Dvec3 eval(const Surface& s, Dvec3 light_dir) {
   const double alpha = alpha_of(s.roughness);
   const Dvec3 f = fresnel_of(s, v_dot_h);
   const Dvec3 specular = f * (d_ggx(n_dot_h, alpha) * v_smith(n_dot_v, n_dot_l, alpha));
-  const Dvec3 diffuse =
-      (splat(1.0) - diffuse_fresnel(s, f, v_dot_h)) * s.albedo * ((1.0 - s.metallic) / k_pi);
+  const Dvec3 diffuse = (splat(1.0) - diffuse_fresnel(s, f, v_dot_h)) *
+                        (s.albedo * s.diffuse_keep) * ((1.0 - s.metallic) / k_pi);
   return diffuse + specular;
 }
 

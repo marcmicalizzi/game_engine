@@ -331,11 +331,27 @@ u64 encode(const ClusterFileData& data, std::string& out) {
                 data.material_uv1.data());
   }
   // A dielectric's own reflectance (R234), only when some material states KHR_materials_ior or
-  // KHR_materials_specular: every other container is the bytes it was.
+  // KHR_materials_specular, or (R235) a transmission: every other container is the bytes it was.
+  // The records are 32 bytes only where a material states a transmission, and the 24 they were
+  // otherwise (cluster_file.h), so the bytes change exactly when the source hash's tag does.
+  Vector<u8> specular_records;  // the 24-byte form, alive until the payloads are written
   if (!data.material_specular.empty()) {
-    add_section(payloads, ClusterSection::MaterialSpecular,
-                static_cast<u32>(sizeof(ClusterFileMaterialSpecular)), data.material_specular.size(),
-                data.material_specular.data());
+    bool transmits = false;
+    for (const ClusterFileMaterialSpecular& r : data.material_specular)
+      transmits = transmits || (r.extensions & k_material_specular_transmission) != 0;
+    if (transmits) {
+      add_section(payloads, ClusterSection::MaterialSpecular,
+                  static_cast<u32>(sizeof(ClusterFileMaterialSpecular)),
+                  data.material_specular.size(), data.material_specular.data());
+    } else {
+      const u32 count = static_cast<u32>(data.material_specular.size());
+      specular_records.resize(count * k_material_specular_record_v1);
+      for (u32 i = 0; i < count; ++i)
+        std::memcpy(specular_records.data() + u64{i} * k_material_specular_record_v1,
+                    &data.material_specular[i], k_material_specular_record_v1);
+      add_section(payloads, ClusterSection::MaterialSpecular, k_material_specular_record_v1, count,
+                  specular_records.data());
+    }
   }
   if (!data.lights.empty()) {
     add_section(payloads, ClusterSection::Lights, static_cast<u32>(sizeof(ClusterFileLight)),

@@ -654,6 +654,25 @@ TEST_CASE("gltf T150: a material's extras.sampling asks for stochastic sampling"
 // materials on four triangles — an IOR alone, a specular factor and colour alone, both out of the
 // extensions' ranges, and neither — read, validated, and carried through section 55 of a container
 // back onto a material, which is what the renderer makes the material's table entry from.
+namespace {
+
+// Section 55's record size as the file on disk has it (R235: 24 bytes unless a material states a
+// transmission), read from the header and the section table; 0 when the file has no section 55.
+u32 section_55_record_size(const std::string& path) {
+  std::ifstream in(path, std::ios::binary);
+  geometry::ClusterFileHeader header;
+  if (!in.read(reinterpret_cast<char*>(&header), sizeof(header))) return 0;
+  for (u32 i = 0; i < header.section_count; ++i) {
+    geometry::ClusterFileSection section;
+    if (!in.read(reinterpret_cast<char*>(&section), sizeof(section))) return 0;
+    if (section.kind == static_cast<u32>(geometry::ClusterSection::MaterialSpecular))
+      return section.element_size;
+  }
+  return 0;
+}
+
+}  // namespace
+
 TEST_CASE("gltf R234: KHR_materials_ior and _specular round-trip through the container") {
   const f32 positions[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
   std::vector<u8> buffer;
@@ -732,6 +751,34 @@ TEST_CASE("gltf R234: KHR_materials_ior and _specular round-trip through the con
     CHECK(back.ior == source.ior);
     CHECK(back.specular == source.specular);
     CHECK(back.specular_color == source.specular_color);
+  }
+
+  // R235: no material states a transmission, so the records are the 24 bytes they always were.
+  CHECK(section_55_record_size(path) == geometry::k_material_specular_record_v1);
+
+  // A material that states KHR_materials_transmission grows every record of the file to 32 bytes,
+  // its factor read back; the others read as no transmission. A 24-byte record reads the same.
+  MeshData through = mesh;
+  through.materials[1].extensions |= k_ext_transmission;
+  through.materials[1].transmission_factor = 0.75f;
+  write_import_sections(through, data);  // section 55 written again from `through`
+  const std::string through_path = tmp.file("through.clusters");
+  REQUIRE_MESSAGE(geometry::write_cluster_file(through_path, data, &error), error);
+  CHECK(section_55_record_size(through_path) == sizeof(geometry::ClusterFileMaterialSpecular));
+  CHECK(sizeof(geometry::ClusterFileMaterialSpecular) == 32u);
+  geometry::ClusterFileData through_read;
+  REQUIRE_MESSAGE(geometry::read_cluster_file(through_path, through_read, &error), error);
+  REQUIRE(through_read.material_specular.size() == 4);
+  for (u32 m = 0; m < 4; ++m) {
+    Material back;
+    set_material_specular(back, through_read.material_specular[m]);
+    CHECK(((back.extensions & k_ext_transmission) != 0) == (m == 1));
+    CHECK(back.transmission_factor == (m == 1 ? 0.75f : 0.0f));
+    CHECK(back.ior == mesh.materials[m].ior);
+  }
+  for (const geometry::ClusterFileMaterialSpecular& r : read.material_specular) {
+    CHECK(r.transmission == 0.0f);
+    CHECK(r.reserved == 0u);
   }
 
   // A file whose materials state neither writes no section 55: its container is the bytes it was.

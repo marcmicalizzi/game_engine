@@ -9,7 +9,12 @@
 // - The shares: what a pane reflects at a view and what it lets through never sum past one in a
 //   channel, at any roughness, view, base colour, metallic and factor; with the whole factor the
 //   diffuse it keeps is none, so the three together are at most one; with none it is the material
-//   it was.
+//   it was. This holds the **reference**'s arithmetic (brdf_reference.h), which restates the
+//   shader's formulas in double: it is not the shader's own arithmetic, which the renderer's cases
+//   (surface_transmit_tests.cpp) hold by counts on the device.
+// - A metallic pane keeps its base colour for its reflectance (R235's mend): the transmission takes
+//   the diffuse lobe alone, so a pane of metallic 1 reflects what a metal of that colour reflects,
+//   and is not a black mirror.
 
 #include "brdf_reference.h"
 
@@ -71,7 +76,8 @@ TEST_CASE("transmission: a pane's reflected and transmitted shares never sum pas
         for (const f64 metallic : metals) {
           for (const f64 t : factors) {
             ref::Surface s;
-            s.albedo = ref::transmitting_albedo(base, t);
+            s.albedo = base;
+            s.diffuse_keep = ref::transmitting_keep(t);
             s.roughness = roughness;
             s.metallic = metallic;
             const ref::Dvec3 share = ref::env_specular_of(s, n_dot_v);
@@ -89,7 +95,7 @@ TEST_CASE("transmission: a pane's reflected and transmitted shares never sum pas
             }
             if (t == 0.0) {
               CHECK(through.x == 0.0);
-              CHECK(s.albedo.x == base.x);
+              CHECK(s.diffuse_keep == 1.0);
             }
             ++checked;
           }
@@ -99,4 +105,49 @@ TEST_CASE("transmission: a pane's reflected and transmitted shares never sum pas
   }
   MESSAGE("combinations " << checked << ", the largest reflected plus transmitted " << most);
   CHECK(checked == 4u * 5u * 5u * 3u * 3u);
+}
+
+TEST_CASE(
+    "transmission: a metallic pane reflects its base colour, and only its diffuse is given up") {
+  const ref::Dvec3 bases[] = {{1, 1, 1}, {0.95, 0.64, 0.54}, {0.55, 0.72, 0.9}};
+  const f64 roughnesses[] = {0.06, 0.5};
+  const f64 views[] = {1.0, 0.5, 0.1};
+  const f64 metals[] = {0.5, 1.0};
+  u32 checked = 0;
+  for (const ref::Dvec3 base : bases) {
+    for (const f64 roughness : roughnesses) {
+      for (const f64 n_dot_v : views) {
+        for (const f64 metallic : metals) {
+          ref::Surface opaque;
+          opaque.albedo = base;
+          opaque.roughness = roughness;
+          opaque.metallic = metallic;
+          ref::Surface pane = opaque;
+          pane.diffuse_keep = ref::transmitting_keep(1.0);
+          // The reflectance is the opaque material's, channel for channel: the albedo was kept.
+          const ref::Dvec3 own = ref::env_specular_of(opaque, n_dot_v);
+          const ref::Dvec3 seen = ref::env_specular_of(pane, n_dot_v);
+          CHECK(seen.x == own.x);
+          CHECK(seen.y == own.y);
+          CHECK(seen.z == own.z);
+          // A metal reflects its colour: at metallic 1 and face on, five times the 4 % of a
+          // dielectric and more, where a reduced albedo made it about none.
+          if (metallic == 1.0 && n_dot_v == 1.0) CHECK(seen.x > 5.0 * 0.04);
+          // The diffuse lobe alone is given up: none of it is left at the whole factor.
+          CHECK(ref::env_albedo(pane, n_dot_v).x == 0.0);
+          const ref::Dvec3 light = ref::normalize(ref::Dvec3{0.3, 1.0, 0.2});
+          pane.normal = opaque.normal = ref::Dvec3{0, 1, 0};
+          pane.view = opaque.view = ref::Dvec3{std::sqrt(1.0 - n_dot_v * n_dot_v), n_dot_v, 0.0};
+          // The direct light's specular lobe is the opaque one's (its Fresnel reads the albedo);
+          // the pane's is no more than it.
+          const ref::Dvec3 a = ref::eval(opaque, light);
+          const ref::Dvec3 b = ref::eval(pane, light);
+          CHECK(b.x <= a.x);
+          CHECK(b.x > 0.0);
+          ++checked;
+        }
+      }
+    }
+  }
+  CHECK(checked == 3u * 2u * 3u * 2u);
 }

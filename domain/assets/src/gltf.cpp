@@ -2162,6 +2162,10 @@ void write_import_sections(const MeshData& mesh, geometry::ClusterFileData& data
   data.cameras = mesh.cameras;
 }
 
+static_assert(
+    geometry::k_material_specular_transmission == k_ext_transmission,
+    "section 55's transmission bit is the import's: the writer picks the record size by it");
+
 geometry::ClusterFileMaterialSpecular cluster_file_specular(const Material& material) noexcept {
   geometry::ClusterFileMaterialSpecular record;
   record.extensions = material.extensions & (k_ext_ior | k_ext_specular | k_ext_transmission);
