@@ -295,7 +295,7 @@ TEST_CASE("glass seen through: the room's green is in the clear pane, and only t
       tmp.keep();
     }
     if (!room.traced) {
-      // No ray queries: the pane draws what it drew (renderer.md, "What the tiers draw").
+      // No ray queries: the pane draws what it drew (renderer.md, "Glass seen through").
       CHECK(on.color == off.color);
       MESSAGE(tier.name << ": this device does not trace: the panes are opaque, byte for byte");
       continue;
