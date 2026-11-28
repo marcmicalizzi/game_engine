@@ -1,0 +1,14 @@
+{
+  "format": "engine.camera-path.v1",
+  "name": "glass-reach held",
+  "description": "Held at a walker's height in the plaza 10 m from the glass front, heading 30 degrees from the front's normal up the street and 10 degrees up: the towers behind and beside the eye are in the glass's reflection and in no view. Nothing moves, so a benchmark along it measures the reflection alone.",
+  "fps": 60,
+  "interpolation": "Smooth",
+  "keys": [
+    {"time": 0, "fov_deg": 60, "position": [0, 1.7, 0], "target": [8.529, 3.436, 4.924]},
+    {"time": 4, "fov_deg": 60, "position": [0, 1.7, 0], "target": [8.529, 3.436, 4.924]}
+  ],
+  "markers": [
+    {"frame": 120, "name": "held"}
+  ]
+}

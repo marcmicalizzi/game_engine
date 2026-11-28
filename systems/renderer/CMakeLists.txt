@@ -74,6 +74,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/dynamic_instances_tests.cpp tests/fire_tests.cpp tests/lamp_tests.cpp
                     # R71: a smooth surface reflects the scene (content/test-scenes/glass-street).
                     tests/surface_reflect_tests.cpp
+                    # R257: what a reflection can see when the eye cannot (content/test-scenes/glass-reach).
+                    tests/reflect_reach_tests.cpp
                     tests/scene_georeference_tests.cpp
                     tests/tile_layout_tests.cpp tests/node_layout_tests.cpp tests/alpha_mask_tests.cpp
                     # R207: the micromaps' stored bake's key and bytes on the CPU; no device.

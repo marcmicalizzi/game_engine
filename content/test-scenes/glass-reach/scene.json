@@ -1,0 +1,27 @@
+{
+  "format": "engine.scene.v1",
+  "name": "glass-reach",
+  "camera_path": "camera-path.json",
+  "description": "A glass front 180 m long beside an open plaza, and concrete towers authored in metres that stand where a camera looking at the glass cannot see them: behind the eye at 20 m (inside the eye's shell), 40, 100 and 250 m; one beside the eye that is in the view on one heading and out of it on another; and one in the view hidden from the eye behind a block. The fixture of what a reflection can see when the eye cannot (roadmap R257, renderer.md \"Reflections on smooth surfaces\"; README.md).",
+  "sky": {"latitude_deg": 43.65, "day_of_year": 140, "turbidity": 2.5},
+  "meshes": [
+    {"name": "glass", "path": "glass.gltf"},
+    {"name": "pavement", "path": "pavement.gltf"},
+    {"name": "tower 6 x 12 m", "path": "tower-6x12.gltf"},
+    {"name": "tower 10 x 30 m", "path": "tower-10x30.gltf"},
+    {"name": "block 8 x 30 m", "path": "block-8x30.gltf"},
+    {"name": "tower 16 x 45 m", "path": "tower-16x45.gltf"},
+    {"name": "tower 30 x 80 m", "path": "tower-30x80.gltf"}
+  ],
+  "instances": [
+    {"mesh": 1, "name": "plaza", "translation": [-124, -0.1, 70], "scale": [272, 0.2, 260]},
+    {"mesh": 0, "name": "glass front", "translation": [10.15, 15, 30], "scale": [0.3, 30, 180]},
+    {"mesh": 2, "name": "tower 20 m behind", "translation": [-12.86, 6, -15.32]},
+    {"mesh": 2, "name": "tower 40 m behind", "translation": [-40, 6, 0]},
+    {"mesh": 5, "name": "tower 100 m behind", "translation": [-86.6, 22.5, 50]},
+    {"mesh": 6, "name": "tower 250 m behind", "translation": [-234.92, 40, 85.51]},
+    {"mesh": 3, "name": "tower beside, in view on one heading", "translation": [-10.42, 15, 59.09]},
+    {"mesh": 4, "name": "block hiding a tower", "translation": [-12.5, 15, 21.65]},
+    {"mesh": 5, "name": "tower hidden behind the block", "translation": [-100, 22.5, 173.21]}
+  ]
+}
