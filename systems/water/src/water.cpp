@@ -432,8 +432,7 @@ u32 rim_rings(const Body& body, const scene_gen::Ground& ground, const Vector<Ve
 
 }  // namespace
 
-bool build_mesh(const Body& body, const scene_gen::Ground& ground, Mesh& out,
-                std::string* error) {
+bool build_mesh(const Body& body, const scene_gen::Ground& ground, Mesh& out, std::string* error) {
   if (body.fill) {
     build_fill_mesh(body, ground, out);
     return true;

@@ -200,9 +200,9 @@ TEST_CASE("the site measures the distance to a polygon that is not star-shaped (
   const auto body_m = [&](f64 x, f64 z) {
     return site.sample_mm(flat, mm(x), mm(z), k_site_water).body_m;
   };
-  CHECK(body_m(5.0, 25.0) == 0.0);                    // in an arm
-  CHECK(std::fabs(body_m(15.0, 20.0) - 5.0) < k_eps);  // the notch: its walls
-  CHECK(std::fabs(body_m(15.0, 14.0) - 4.0) < k_eps);  // and its back
+  CHECK(body_m(5.0, 25.0) == 0.0);                                  // in an arm
+  CHECK(std::fabs(body_m(15.0, 20.0) - 5.0) < k_eps);               // the notch: its walls
+  CHECK(std::fabs(body_m(15.0, 14.0) - 4.0) < k_eps);               // and its back
   CHECK(std::fabs(body_m(15.0, 40.0) - std::sqrt(125.0)) < k_eps);  // an arm's corner
 }
 

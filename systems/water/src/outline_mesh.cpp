@@ -21,8 +21,8 @@
 // piece is ear-clipped. The lattice is placed so that no point of the polygon lies on a line, and a
 // crossing on two lines is a node with the edge's other crossing there dropped, so no chain runs
 // along a side from a node to a point that is not one (from node to node only where an edge lies
-// within f32's rounding of a line for a cell or more). Everything is f64 + - * / on the f32 points and the f32 lines, in
-// a fixed order: the same bytes at any job count and on every toolchain.
+// within f32's rounding of a line for a cell or more). Everything is f64 + - * / on the f32 points
+// and the f32 lines, in a fixed order: the same bytes at any job count and on every toolchain.
 #include <systems/water/water.h>
 
 #include <algorithm>
@@ -241,7 +241,9 @@ Built build_at(const Body& body, const scene_gen::Ground& ground, f32 spacing, M
     // the run node, point, node — a chain of the cell beyond the node, the point's, entering and
     // leaving at one corner, whose piece was nothing, so that cell was a hole where it is water.
     // Without the point the boundary passes the node, and that cell is whole or absent by its
-    // middle, as every cell the boundary does not enter is.
+    // middle, as every cell the boundary does not enter is. Any polygon point between two visits
+    // of one node goes, not only one beside it: so does the tip of a spike of no area, up to a
+    // cell long, whose two edges both pass within half a unit in the last place of the node.
     const auto node = [&](u32 i, u32 j) {
       const BoundaryPoint& last = walk.back();
       if (last.kind == 3 && last.line == i && last.line2 == j) return;
@@ -516,7 +518,13 @@ Built build_at(const Body& body, const scene_gen::Ground& ground, f32 spacing, M
               // at, W188, 2026-11-27): the water is on the leaving chain's left, which from the
               // corner is clockwise of the way back along it, so the entering chain is next only
               // when it leaves the corner clockwise of that way; otherwise the cell's side is
-              // next, and the entry is the whole way round.
+              // next, and the entry is the whole way round. It fires wherever an entry's place is
+              // the leaving's: at such a node, and at two crossings of one side that are one f32
+              // point without being a node. Of the entries that pass, the first in walk order is
+              // kept, which is right when one entry meets that place. **Not handled**: the
+              // boundary passing within half a unit in the last place of one node twice in one
+              // cell gives two, and the first need not be the nearest clockwise (owed, W188; no
+              // case builds it).
               if (d == 0.0) {
                 const Vec2 ahead = walk[chain_points[chains[k].first + 1]].p;
                 const f64 ux = wide(back.x) - wide(at.x), uz = wide(back.y) - wide(at.y);

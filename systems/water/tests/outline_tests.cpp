@@ -139,7 +139,8 @@ Boundary boundary_of(const water::Mesh& mesh) {
     if (count == 1) {
       const Vec3 a = mesh.positions[static_cast<u32>(edges[i].first >> 32)];
       const Vec3 b = mesh.positions[static_cast<u32>(edges[i].first & 0xffffffffu)];
-      out.length += std::sqrt(wide(b.x - a.x) * wide(b.x - a.x) + wide(b.z - a.z) * wide(b.z - a.z));
+      out.length +=
+          std::sqrt(wide(b.x - a.x) * wide(b.x - a.x) + wide(b.z - a.z) * wide(b.z - a.z));
       ++out.open_edges;
     }
     if (count > 2) ++out.overused;
@@ -208,15 +209,16 @@ Clipped clip_of(const water::Body& body) {
   return out;
 }
 // Held: the area to `area_m2` (f32's rounding of each boundary point moves the edge by half a unit
-// in the last place, a few micrometres on these sizes, times the perimeter), the open edge to a
+// in the last place, 0.2 to 0.5 micrometres a few metres from the centre and about 2 at the turned
+// basin's 40, times the perimeter), the open edge to a
 // millionth of the perimeter, and the rest exactly.
 void check_clipped(const char* what, const water::Body& body, f64 area_m2) {
   const Clipped c = clip_of(body);
-  MESSAGE(std::string(what) << ": " << c.triangles << " triangles, area " << c.area << " m2 against "
-               << c.shoelace << " (" << c.area - c.shoelace << "), open edge " << c.open
-               << " m against " << c.perimeter << " (" << c.open - c.perimeter << "), "
-               << c.outside << " middles outside, " << c.down << " facing down, " << c.overused
-               << " edges overused");
+  MESSAGE(std::string(what) << ": " << c.triangles << " triangles, area " << c.area
+                            << " m2 against " << c.shoelace << " (" << c.area - c.shoelace
+                            << "), open edge " << c.open << " m against " << c.perimeter << " ("
+                            << c.open - c.perimeter << "), " << c.outside << " middles outside, "
+                            << c.down << " facing down, " << c.overused << " edges overused");
   CHECK(c.triangles > 0u);
   CHECK(std::fabs(c.area - c.shoelace) < area_m2);
   CHECK(c.open == doctest::Approx(c.perimeter).epsilon(1e-6));
@@ -419,7 +421,8 @@ TEST_CASE("water outline: a harbour as a polygon, meshed to its own edge") {
   REQUIRE(map.size > 0u);
   u32 texels = 0;
   for (u32 i = 0; i < map.size; ++i) {
-    const f64 x = body.center.x + wide(map.origin.x) + wide(static_cast<f32>(i) * map.texel_m) - k_x0;
+    const f64 x =
+        body.center.x + wide(map.origin.x) + wide(static_cast<f32>(i) * map.texel_m) - k_x0;
     // The row nearest the gap's line, a texel inside it.
     const f64 row = (k_z0 + 0.1 - body.center.z - wide(map.origin.y)) / wide(map.texel_m);
     const u32 j = static_cast<u32>(std::ceil(row));
@@ -478,7 +481,8 @@ TEST_CASE("water outline: the harbour as a fill bounded across its gap, round it
   for (const Vec3& p : mesh.positions) {
     const f64 x = body.center.x + wide(p.x), z = body.center.z + wide(p.z);
     CHECK(scene_gen::water_polygon_signed_distance(bound, x, z) > -margin);
-    CHECK(scene_gen::water_polygon_signed_distance(basin(), x, z) > -0.25 * wide(body.region.spacing));
+    CHECK(scene_gen::water_polygon_signed_distance(basin(), x, z) >
+          -0.25 * wide(body.region.spacing));
   }
   // Round the island: no triangle's middle on the island a quarter cell in from where its flank
   // meets the level. **And under every middle the ground stands at most the wall's 2 m a metre
@@ -618,15 +622,14 @@ TEST_CASE("water outline: the clip's general paths, on a turned basin, a comb an
   check_clipped("the comb", turned_body(comb_points(), 0.0), 1e-4);
   check_clipped("the comb turned by 0.3 radians", turned_body(comb_points(), 0.3), 1e-4);
   // A dry slit 0.06 m wide and 6.5 m deep into a pond, square-ended and as a V, turned by 0.7.
-  check_clipped("a square slit",
-                turned_body({{0, 0}, {10, 0}, {10, 8}, {5.03, 8}, {5.03, 1.5}, {4.97, 1.5},
-                             {4.97, 8}, {0, 8}},
-                            0.7),
-                1e-4);
-  check_clipped("a V slit",
-                turned_body({{0, 0}, {10, 0}, {10, 8}, {5.03, 8}, {5.0, 1.5}, {4.97, 8}, {0, 8}},
-                            0.7),
-                1e-4);
+  check_clipped(
+      "a square slit",
+      turned_body(
+          {{0, 0}, {10, 0}, {10, 8}, {5.03, 8}, {5.03, 1.5}, {4.97, 1.5}, {4.97, 8}, {0, 8}}, 0.7),
+      1e-4);
+  check_clipped(
+      "a V slit",
+      turned_body({{0, 0}, {10, 0}, {10, 8}, {5.03, 8}, {5.0, 1.5}, {4.97, 8}, {0, 8}}, 0.7), 1e-4);
 }
 
 TEST_CASE("water outline: an edge through a node, and one within f32's rounding of a node") {
@@ -636,8 +639,7 @@ TEST_CASE("water outline: an edge through a node, and one within f32's rounding 
   const f32 s = water::spacing_for(water::Body{});
   const Vector<f32> lx = first_lines(x0, s, 24), lz = first_lines(z0, s, 24);
   const auto clear = [&](Vec2 a, Vec2 b) {
-    return !on_a_line(lx, a.x) && !on_a_line(lx, b.x) && !on_a_line(lz, a.y) &&
-           !on_a_line(lz, b.y);
+    return !on_a_line(lx, a.x) && !on_a_line(lx, b.x) && !on_a_line(lz, a.y) && !on_a_line(lz, b.y);
   };
   // Through N exactly: A and B at N plus and less (1.75, -1.25), at a node where both are exact in
   // f32 (and on no line: 2 m would be three cells to f32's rounding), so the edge's two crossings
@@ -648,8 +650,7 @@ TEST_CASE("water outline: an edge through a node, and one within f32's rounding 
       const f32 nx = lx[i], nz = lz[j];
       const Vec2 a{nx + 1.75f, nz - 1.25f}, b{nx - 1.75f, nz + 1.25f};
       if (wide(a.x) - wide(nx) != 1.75 || wide(a.y) - wide(nz) != -1.25 ||
-          wide(b.x) - wide(nx) != -1.75 || wide(b.y) - wide(nz) != 1.25 ||
-          !clear(a, b))
+          wide(b.x) - wide(nx) != -1.75 || wide(b.y) - wide(nz) != 1.25 || !clear(a, b))
         continue;
       MESSAGE("through node (" << i << ", " << j << ") at (" << nx << ", " << nz << ")");
       through = true;
@@ -673,7 +674,9 @@ TEST_CASE("water outline: an edge through a node, and one within f32's rounding 
             f64 z_at, x_at;
             crossings_of(a, b, nx, nz, z_at, x_at);
             if (static_cast<f32>(z_at) != nz || static_cast<f32>(x_at) != nx) continue;
-            if (side < 0 ? !(z_at < wide(nz) && x_at < wide(nx)) : !(z_at > wide(nz) && x_at > wide(nx))) continue;
+            if (side < 0 ? !(z_at < wide(nz) && x_at < wide(nx))
+                         : !(z_at > wide(nz) && x_at > wide(nx)))
+              continue;
             if (!clear(a, b)) continue;
             found = true;
             const water::Body body = local_body(pentagon(x0, z0, a, b));
@@ -689,21 +692,22 @@ TEST_CASE("water outline: an edge through a node, and one within f32's rounding 
   }
 }
 
-TEST_CASE("water outline: an edge whose crossing of one of a node's lines rounds onto it, the other not") {
+TEST_CASE(
+    "water outline: an edge whose crossing of one of a node's lines rounds onto it, the other "
+    "not") {
   // **The partial snap** (W188, 2026-11-27): an edge of slope 1/16 (or 16) passing within half an
   // f32 unit of a node N crosses N's two lines a hair apart, and its crossing of the line it meets
   // steeply (the x line for slope 1/16) rounds onto N while its crossing of the line it meets at
   // the shallow angle, 16 times as far off N, does not. A and B are N plus and less (1.5, -0.09375)
-  // (or (0.09375, -1.5)), each an f32 sum IEEE rounds the same on every toolchain, moved by units in
-  // the last place along the shallow axis until the crossings fall so; on either side of N, at both
-  // slopes. Until the mend of that day the walk ran along a cell's side from N to the crossing that
-  // did not round, and the ear clip left a T there.
+  // (or (0.09375, -1.5)), each an f32 sum IEEE rounds the same on every toolchain, moved by units
+  // in the last place along the shallow axis until the crossings fall so; on either side of N, at
+  // both slopes. Until the mend of that day the walk ran along a cell's side from N to the crossing
+  // that did not round, and the ear clip left a T there.
   const f32 x0 = -6.1f, z0 = -5.3f;
   const f32 s = water::spacing_for(water::Body{});
   const Vector<f32> lx = first_lines(x0, s, 24), lz = first_lines(z0, s, 24);
   const auto clear = [&](Vec2 a, Vec2 b) {
-    return !on_a_line(lx, a.x) && !on_a_line(lx, b.x) && !on_a_line(lz, a.y) &&
-           !on_a_line(lz, b.y);
+    return !on_a_line(lx, a.x) && !on_a_line(lx, b.x) && !on_a_line(lz, a.y) && !on_a_line(lz, b.y);
   };
   for (const bool steep : {false, true})
     for (const i32 side : {-1, 1}) {
@@ -747,21 +751,21 @@ TEST_CASE("water outline: an edge whose crossing of one of a node's lines rounds
     }
 }
 
-TEST_CASE("water outline: a point within units in the last place of a node, both edges through it") {
+TEST_CASE(
+    "water outline: a point within units in the last place of a node, both edges through it") {
   // A polygon's point P one to four units in the last place up and to the right of node N (i, i),
-  // its two edges leaving it towards the box's low corner — one to the left side, one to the bottom,
-  // half a metre from the corner — each crossing both of N's lines within half an f32 unit of N, so
-  // the walk meets N, P and N again (W188, 2026-11-27). Twice: the wedge between the edges as the
-  // water (P a spit's tip, the cell up and to the right of N dry), and as a dry slit into a square
-  // of water (P the slit's head, that cell wet). Until that day the boundary's run N, P, N was a
-  // chain of that cell entering and leaving at one corner, its piece nothing, so the slit's cell
-  // was a hole.
+  // its two edges leaving it towards the box's low corner — one to the left side, one to the
+  // bottom, half a metre from the corner — each crossing both of N's lines within half an f32 unit
+  // of N, so the walk meets N, P and N again (W188, 2026-11-27). Twice: the wedge between the edges
+  // as the water (P a spit's tip, the cell up and to the right of N dry), and as a dry slit into a
+  // square of water (P the slit's head, that cell wet). Until that day the boundary's run N, P, N
+  // was a chain of that cell entering and leaving at one corner, its piece nothing, so the slit's
+  // cell was a hole.
   const f32 x0 = -6.1f, z0 = -5.3f;
   const f32 s = water::spacing_for(water::Body{});
   const Vector<f32> lx = first_lines(x0, s, 24), lz = first_lines(z0, s, 24);
   const auto clear = [&](Vec2 a, Vec2 b) {
-    return !on_a_line(lx, a.x) && !on_a_line(lx, b.x) && !on_a_line(lz, a.y) &&
-           !on_a_line(lz, b.y);
+    return !on_a_line(lx, a.x) && !on_a_line(lx, b.x) && !on_a_line(lz, a.y) && !on_a_line(lz, b.y);
   };
   const Vec2 left{x0, z0 + 0.5f}, bottom{x0 + 0.5f, z0}, top{x0 + 7.0f, z0 + 7.0f};
   for (const bool slit : {false, true}) {
@@ -784,12 +788,27 @@ TEST_CASE("water outline: a point within units in the last place of a node, both
           const Vector<Vec2> outline =
               slit ? Vector<Vec2>{bottom, Vec2{top.x, z0}, top, Vec2{x0, top.y}, left, p}
                    : Vector<Vec2>{Vec2{x0, z0}, bottom, p, left};
-          const water::Body body = local_body(outline);
           MESSAGE("node (" << i << ", " << i << ") at (" << nx << ", " << nz << "), the point "
                            << px << " and " << pz << " units up and to the right of it");
-          CHECK(has_vertex(body, nx, nz));
-          check_clipped(slit ? "a dry slit's head beside a node" : "a spit's tip beside a node",
-                        body, 1e-4);
+          // As laid, P is the polygon's last point (the slit) or its third (the spit); turned so
+          // that P is point 0, the walk starts at P between its two visits of N, and the point
+          // goes by the walk's wrap-around (outline_mesh.cpp, "The walk's first point").
+          for (const bool first : {false, true}) {
+            Vector<Vec2> ring = outline;
+            if (first) {
+              const u32 at = slit ? 5u : 2u;
+              std::rotate(ring.begin(), ring.begin() + at, ring.end());
+              REQUIRE(ring[0].x == p.x);
+              REQUIRE(ring[0].y == p.y);
+            }
+            const water::Body body = local_body(ring);
+            CHECK(has_vertex(body, nx, nz));
+            check_clipped(slit ? (first ? "a dry slit's head beside a node, as point 0"
+                                        : "a dry slit's head beside a node")
+                               : (first ? "a spit's tip beside a node, as point 0"
+                                        : "a spit's tip beside a node"),
+                          body, 1e-4);
+          }
         }
     CHECK(found);
   }
@@ -801,10 +820,9 @@ TEST_CASE("water outline: a fill bounded wider than its extent is still refused 
   // stand in for it.
   scene::WaterBody b = fill_block(true);
   b.shape.fill->seed = WorldPos{k_x0, 0.0, k_z0 - 200.0};
-  b.shape.fill->bound = {WorldPos{k_x0 - 250.0, 0.0, k_z0 - 390.0},
-                         WorldPos{k_x0 + 250.0, 0.0, k_z0 - 390.0},
-                         WorldPos{k_x0 + 250.0, 0.0, k_z0 + 60.0},
-                         WorldPos{k_x0 - 250.0, 0.0, k_z0 + 60.0}};
+  b.shape.fill->bound = {
+      WorldPos{k_x0 - 250.0, 0.0, k_z0 - 390.0}, WorldPos{k_x0 + 250.0, 0.0, k_z0 - 390.0},
+      WorldPos{k_x0 + 250.0, 0.0, k_z0 + 60.0}, WorldPos{k_x0 - 250.0, 0.0, k_z0 + 60.0}};
   water::Body body;
   std::string error;
   REQUIRE_MESSAGE(water::read_body(b, body, &error), error);
@@ -818,7 +836,8 @@ TEST_CASE("water outline: a polygon no spacing can mesh is refused with a senten
   Vector<Vec2> ring;
   for (u32 k = 0; k < 70000; ++k) {
     const f64 a = 6.283185307179586 * static_cast<f64>(k) / 70000.0;
-    ring.push_back(Vec2{static_cast<f32>(10.0 * det::cos(a)), static_cast<f32>(10.0 * det::sin(a))});
+    ring.push_back(
+        Vec2{static_cast<f32>(10.0 * det::cos(a)), static_cast<f32>(10.0 * det::sin(a))});
   }
   water::Body body = local_body(ring);
   body.name = "fine";
@@ -875,4 +894,17 @@ TEST_CASE("water outline: the same bytes twice, at one and four threads, and pin
   CHECK(hp == 3681236067540021720ull);
   CHECK(hf == 6978226830836723924ull);
   CHECK(hm == 17042699399074280579ull);
+  // The harbour's edges lie along the axes, so no crossing of them snaps, drops or splits a chain.
+  // The basin turned by a radian takes those paths (every edge oblique, crossings of both lines in
+  // one cell, reflex corners between oblique edges): its mesh pinned too (W188, 2026-11-27).
+  const water::Body turned = turned_body(basin_points(), 1.0);
+  const Vector<u8> turned_glb = glb_of(turned, scene_gen::Ground{});
+  const Vector<u8> turned_again = glb_of(turned, scene_gen::Ground{});
+  REQUIRE(turned_again.size() == turned_glb.size());
+  CHECK(std::equal(turned_glb.begin(), turned_glb.end(), turned_again.begin()));
+  const u64 ht = hash_bytes(turned_glb.data(), turned_glb.size(), 0);
+  MESSAGE("the basin turned by a radian: " << std::dec << turned_glb.size() << " bytes, hash " << ht
+                                           << " (decimal)");
+  // Taken on MSVC (2026-11-27); GCC and Clang must reproduce it.
+  CHECK(ht == 7615048285525100456ull);
 }

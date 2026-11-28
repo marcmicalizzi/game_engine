@@ -147,8 +147,7 @@ Vec2 edge_point(const Body& body, const FillRegion& r, u32 b, Vec2 pa, Vec2 pb, 
   f32 t = cross_t(va, vb);
   if (!r.bound_out.empty() && r.bound_out[b] != 0) {
     const f64 ax = static_cast<f64>(pa.x), az = static_cast<f64>(pa.y),
-              ex = static_cast<f64>(pb.x) - ax,
-              ez = static_cast<f64>(pb.y) - az;
+              ex = static_cast<f64>(pb.x) - ax, ez = static_cast<f64>(pb.y) - az;
     f64 best = 2.0;
     const u32 n = body.bound.size();
     for (u32 i = 0; i < n; ++i) {

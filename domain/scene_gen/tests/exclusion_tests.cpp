@@ -162,9 +162,9 @@ TEST_CASE("exclusion: a polygon that is not star-shaped, and a fill bounded by o
   REQUIRE(ex.build({}, {bodies, 2}, {}));
   CHECK(ex.body_count() == 2u);
   const f64 low = -1.0;
-  CHECK(ex.excluded_mm(ground_at(low), mm(115.0), mm(5.0), k_exclude_water));    // the base
-  CHECK(ex.excluded_mm(ground_at(low), mm(105.0), mm(25.0), k_exclude_water));   // an arm
-  CHECK(ex.excluded_mm(ground_at(low), mm(125.0), mm(29.0), k_exclude_water));   // the other
+  CHECK(ex.excluded_mm(ground_at(low), mm(115.0), mm(5.0), k_exclude_water));         // the base
+  CHECK(ex.excluded_mm(ground_at(low), mm(105.0), mm(25.0), k_exclude_water));        // an arm
+  CHECK(ex.excluded_mm(ground_at(low), mm(125.0), mm(29.0), k_exclude_water));        // the other
   CHECK_FALSE(ex.excluded_mm(ground_at(low), mm(115.0), mm(20.0), k_exclude_water));  // notch
   CHECK_FALSE(ex.excluded_mm(ground_at(low), mm(115.0), mm(31.0), k_exclude_water));
   // The fill: inside its bound, and not past it though the ground is low within its extent.
