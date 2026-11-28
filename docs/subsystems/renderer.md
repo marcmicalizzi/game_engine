@@ -1682,7 +1682,7 @@ its `extras`, and the same tower in metres a face, the pixel pairs across a face
 breaks, counted against the pairs within a face; a 60° roof seen straight on, the checker's cells'
 length up the slope over across, projected against in plan; the world form moved 3000 cells and one
 cell, the mesh form one cell, and the world form with stochastic sampling too, by the pixels that
-differ; and the scene file's and the file's words read with no device. The numbers are on
+differ; and the scene file's and the file's words read with no device. The reference path tracer reads the projection alike: a fifth scene of `reference: at one bounce it converges to the resolve's picture`, the emissive plane projected, agrees with the resolve as the plain one does (FLIP mean 0.0014 both) and is held to differ from it. The numbers are on
 [the roadmap's row](../roadmap.md).
 
 ### Ground materials by place
