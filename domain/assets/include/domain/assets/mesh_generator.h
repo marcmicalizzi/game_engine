@@ -33,6 +33,9 @@
 #include <string>
 #include <string_view>
 
+namespace engine {
+class JsonValue;
+}
 namespace engine::materials {
 struct Pack;
 }
@@ -159,11 +162,12 @@ struct MeshGeneratorDesc {
   bool names_hosts = true;
   // Optional (R240): **whether a file's mesh carries foliage optics of its own** — a two-sided
   // material that transmits or spreads (`Material::transmission`, `normal_spread`), before any
-  // pack's set is applied over it — read from the file's bytes alone, without building. What the
-  // early compile of the resolve asks of a generated mesh (renderer.md, "The resolve compiles from
-  // the scene file"), so a scene of generated trees starts the variant its load will draw. Null:
-  // none of its own, whatever the file says.
-  bool (*foliage)(std::span<const u8> bytes) = nullptr;
+  // pack's set is applied over it — read from the file alone, parsed once by the caller (which also
+  // reads the pack's roles the file names), without building. What the early compile of the
+  // resolve asks of a generated mesh (renderer.md, "The resolve compiles from the scene file"), so
+  // a scene of generated trees starts the variant its load will draw. Null: none of its own,
+  // whatever the file says.
+  bool (*foliage)(const JsonValue& file) = nullptr;
 };
 
 // Whether a file of `desc`'s can name a container host: a host-aware hash, not declared hostless.

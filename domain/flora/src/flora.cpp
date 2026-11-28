@@ -35,6 +35,7 @@ namespace engine::flora {
 
 namespace {
 bool materials_in_range(const FloraFile& file, std::string& error);
+bool read_flora_value(const JsonValue& root, FloraFile& out, std::string& error);
 }  // namespace
 
 bool read_flora_file(std::string_view text, FloraFile& out, std::string& error) {
@@ -45,6 +46,15 @@ bool read_flora_file(std::string_view text, FloraFile& out, std::string& error) 
     error = "line " + std::to_string(parsed.line) + ": " + parsed.message;
     return false;
   }
+  return read_flora_value(root, out, error);
+}
+
+namespace {
+
+// `read_flora_file` past the parse: a caller that holds the parsed file (the generator's foliage
+// word, R240) reads it without a second parse.
+bool read_flora_value(const JsonValue& root, FloraFile& out, std::string& error) {
+  out = FloraFile{};
   schema::ReadContext ctx;
   if (!schema::from_json(out, root, ctx) || !ctx.ok()) {
     std::string text_errors;
@@ -115,8 +125,6 @@ bool read_flora_file(std::string_view text, FloraFile& out, std::string& error) 
   }
   return in_range && materials_in_range(out, error);
 }
-
-namespace {
 
 // A recipe's set in the shape domain/materials takes.
 materials::MaterialSet set_of(const MaterialSet& s) {
@@ -1009,16 +1017,20 @@ bool generator_source_hash_with(std::span<const u8> bytes,
          flora_source_hash_with(file, inputs, out, error);
 }
 
-// R240: every species the kit builds makes a two-sided leaf, frond or needle material with the
-// kit's optics (kit.h, `material`), whether or not its crown holds a leaf; the sward's and the
-// tuft's blades declare none, and nor does the date palm, whose solver makes its own materials
-// (palm.cpp, `material`) with none. A file the solver refuses declares nothing: its load fails.
-bool generator_foliage(std::span<const u8> bytes) {
+// R240: a species' foliage is a part of its `parts_of` list that the kit's table of parts that
+// transmit names (kit.h, `k_part_optics`): the solvers build every such part two-sided whether or
+// not the crown holds a leaf, and the part carries the optics into the container. The roots' one
+// bark, the sward's and the tuft's blades carry none; the date palm's frond is the table's stated
+// exception (its solver's own materials, palm.cpp). A recipe's `materials` block cannot add optics
+// (flora.schema's `MaterialSet` has no field for them); a pack's role can, which the early compile
+// reads beside this word. A file the solver refuses declares nothing: its load fails.
+bool generator_foliage(const JsonValue& root) {
   FloraFile file;
   std::string error;
-  if (!read_flora_file(text_of(bytes), file, error)) return false;
-  return file.regeneration || (file.species != k_species_tuft && file.species != "sward" &&
-                               file.species != k_species_date_palm);
+  if (!read_flora_value(root, file, error) || file.species == k_species_date_palm) return false;
+  for (const PartRole& part : parts_of(file.species))
+    if (detail::part_optics(part.part) != nullptr) return true;
+  return false;
 }
 
 constexpr assets::MeshGeneratorDesc k_flora_generator{

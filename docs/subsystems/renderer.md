@@ -2205,7 +2205,15 @@ container of another version is not trusted. It guesses wrong (one compile more)
 foliage note gives. The second fact the files say, a stochastic request (T150, "Stochastic mesh
 materials"), is `MeshDeclarations::stochastic`, read by the same function in the same loop with
 the scene's `Mesh.sampling` applied over each file, and it picks the module, which the worker
-therefore takes after the reads; the loop stops once every fact is known (the third, foliage, is R240's: below). Nothing writes `specular` into a loaded table, so the
+therefore takes after the reads; the loop stops once every fact is known (the third, foliage, is
+R240's: below), and within a file a fact already known true is not read for again — a generator's
+file is not opened for its word once foliage is known, nor a container's material records, its
+section 55 once a reflectance is, its section 33 once a stochastic request is (one test a fact;
+`mesh_declaration_byte_reads` counts them). **What "stops once every fact is known" means now**:
+since some facts are rarely true (a reflectance, a stochastic request), a scene that declares none
+of them reads every file before the worker compiles, so the compile waits on the reads. The right
+later shape, a row for later, is to start the compile on the scene file's own guess and restart it
+only when a file contradicts it. Nothing writes `specular` into a loaded table, so the
 variant never has to change after the load; a live material edit that did would need the declared
 lines or a rebuild of the family. `mesh_texture_tests.cpp` ("a tile's declared reflectance is drawn
 only where a generator said so") holds an undeclared scene's ior-3 tiles to the same rocks stating
@@ -2237,15 +2245,25 @@ trees' leaves, and the module, the largest the tree has, compiled a second time 
 The rule over a material is the GPU scene's own (`declares_foliage`: two-sided, and
 `gfx::foliage_code` of the transmittance or the spread not zero), so a factor too faint to code is
 no declaration on either side. A generator declares its own optics from a file's bytes, never by a
-build: flora's is every species but the sward's and the tuft's, whose blades have none, and the
-date palm's, whose solver makes its own materials with none (`palm.cpp`; `kit.h`'s `material`
-gives every other leaf, frond and needle material its optics whether or not the crown holds a
-leaf). A generator that declares nothing (`foliage` null) is not read. **What stays a guess**, and
-costs a second compile of the variant's module beside the first: a pack role with optics on a
-material the prediction cannot see is one-sided (said foliage, loads without); a pack's optics
-reaching a generator's file the scene names, or a generator's default roles (read by role only in
-a handed recipe); a file the worker cannot read or a `.gltf` over 64 MiB; and a stream setting the
-load does not find paged, as above. **What a first load compiles**: the resolve once where every
+build, and the file parsed once (a handed recipe's one parse serves its word and its roles):
+flora's is a species whose parts (`parts_of`) include one that `kit.h`'s table of parts that
+transmit names (`k_part_optics`: a leaf, a frond, needles), which `kit.h`'s `material` gives its
+optics from whether or not the crown holds a leaf. So every tree, shrub, alpine, herb, fern and
+regeneration form declares foliage, and none does that has no such part: the roots (one root bark),
+the sward and the tuft (blades); the date palm is the table's stated exception, a frond built by
+its own solver's materials with none (`palm.cpp`). `flora_tests.cpp` ("the generator's foliage word
+is what its build makes") builds every species of `geometry::k_flora_species` from its smallest
+valid recipe and holds the word to the build's materials, the catalogue's mats (cover, ivy,
+litter) refused by both. A recipe's own `materials` block cannot add optics: flora's `MaterialSet`
+has no field for them, so the block only names images. A generator that declares nothing
+(`foliage` null) is not read. **What stays a guess**, and costs a second compile of the variant's
+module beside the first: a pack role with optics on a material the prediction cannot see is
+one-sided (said foliage, loads without); a pack's optics reaching a generator's file the scene
+names, or a species' default roles, which the build applies by role whether or not the recipe names
+one (a pack whose `palm/frond` or `grass/blade` carries optics gives a palm or a tuft foliage the
+prediction does not see; a recipe set naming images rules over the pack's and takes them away
+again); a file the worker cannot read or a `.gltf` over 64 MiB; and a stream setting the load does
+not find paged, as above. **What a first load compiles**: the resolve once where every
 key fact is the file's to say — since R240 every foliage source above but the last row — and twice
 where a guess is wrong, the second compile the largest module of the scene's variant, beside the
 first and after the load. The reflecting variant (R71, constant 71) is still never predicted (R253),

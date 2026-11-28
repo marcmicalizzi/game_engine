@@ -213,6 +213,27 @@ inline constexpr f32 k_leaf_transmission = 0.8f;
 inline constexpr f32 k_needle_transmission = 0.47f;
 inline constexpr f32 k_needle_spread = 0.8f;
 
+// **The parts that transmit** (R240): the one table `material` below gives its optics from and the
+// generator's foliage word reads (flora.cpp, `generator_foliage`, over a species' parts), so the
+// word a scene's early compile asks is what the build makes. A part not named here (bark, a root's
+// bark, a blade, a dead frond, a flower) carries none. The one exception is the date palm, whose
+// solver makes its own materials (palm.cpp, `material`) with none although it has a "frond":
+// `generator_foliage` holds it out by species, and flora_tests.cpp's loop over every species holds
+// the word to the build.
+struct PartOptics {
+  std::string_view part;
+  f32 transmission;
+  f32 spread;
+};
+inline constexpr PartOptics k_part_optics[] = {{"leaf", k_leaf_transmission, 0.0f},
+                                               {"frond", k_leaf_transmission, 0.0f},
+                                               {"needles", k_needle_transmission, k_needle_spread}};
+inline constexpr const PartOptics* part_optics(std::string_view part) noexcept {
+  for (const PartOptics& row : k_part_optics)
+    if (row.part == part) return &row;
+  return nullptr;
+}
+
 inline assets::Material material(const char* name, Vec4 colour, f32 roughness, bool two_sided) {
   assets::Material m;
   m.name = name;
@@ -220,13 +241,9 @@ inline assets::Material material(const char* name, Vec4 colour, f32 roughness, b
   m.metallic = 0.0f;
   m.roughness = roughness;
   m.double_sided = two_sided;
-  if (two_sided) {
-    const std::string_view part = name;
-    if (part == "leaf" || part == "frond") m.transmission = k_leaf_transmission;
-    if (part == "needles") {
-      m.transmission = k_needle_transmission;
-      m.normal_spread = k_needle_spread;
-    }
+  if (const PartOptics* optics = two_sided ? part_optics(name) : nullptr; optics != nullptr) {
+    m.transmission = optics->transmission;
+    if (optics->spread > 0.0f) m.normal_spread = optics->spread;
   }
   return m;
 }

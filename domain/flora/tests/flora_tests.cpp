@@ -2,12 +2,14 @@
 #include "skirt_support.h"
 
 #include <core/hash/hash.h>
+#include <core/json/json.h>
 #include <domain/assets/mesh_generator.h>
 #include <domain/flora/flora.h>
 #include <domain/flora/palm.h>
 #include <domain/flora/trees.h>
 #include <domain/geometry/cluster.h>
 #include <domain/geometry/cluster_pages.h>
+#include <domain/geometry/flora_species.h>
 #include <domain/geometry/material_sampling.h>
 #include <domain/materials/materials.h>
 
@@ -1339,33 +1341,72 @@ TEST_CASE("flora: with no block and no pack the palm's container names no image"
 }
 
 // R240: the generator's word on a file's foliage (`MeshGeneratorDesc::foliage`, which the early
-// compile of the resolve asks) is what its build makes: a two-sided material with optics in the
-// container's alpha word exactly where it says so. A fern's fronds, a grass tuft's blades and the
-// date palm, whose solver makes its own materials with none.
+// compile of the resolve asks) is what its build makes — a two-sided material with optics in the
+// container's alpha word — for **every species of the table** (`geometry::k_flora_species`) and a
+// regeneration form of each needle and leaf, each from its smallest valid recipe: the name alone,
+// with a family's bakes off (a far level copies its part's optics, `bake_chain`, so the word does
+// not hang on them), a profile's tree a year old, and the date palm's recipe the device case
+// builds. A species the reader refuses (the catalogue's mats and wetland plants, which no flora
+// recipe grows) declares nothing.
 TEST_CASE("flora: the generator's foliage word is what its build makes") {
   const assets::MeshGeneratorDesc* flora = assets::MeshGeneratorRegistry::global().find("flora");
   REQUIRE(flora != nullptr);
   REQUIRE(flora->foliage != nullptr);
-  const auto built_foliage = [flora](const std::string& text) {
-    const std::span<const u8> bytes(reinterpret_cast<const u8*>(text.data()), text.size());
+  const auto recipe_of = [](std::string_view name, bool profile) {
+    const std::string species = R"({"species":")" + std::string(name) + R"(")";
+    constexpr const char* k_off = R"({"card_bake_px":0,"impostor_px":0})";
+    if (name == "date_palm")
+      return species + R"(,"palm":{"seed":9,"height_m":5,"frond_count":8,"leaflet_count":12,)"
+                       R"("dead_skirt_fronds":2,"triangle_budget":8000}})";
+    if (profile) return species + R"(,"tree":{"age_years":1,"card_bake_px":0,"impostor_px":0}})";
+    for (const char* family : {"broadleaf", "conifer", "birch", "ancient"})
+      if (name == family) return species + ",\"" + family + "\":" + k_off + "}";
+    for (const char* alpine : {"silene_acaulis", "saxifraga_paniculata", "salix_herbacea"})
+      if (name == alpine) return species + R"(,"alpine":{"impostor_px":0}})";
+    return species + "}";
+  };
+  struct Recipe {
+    std::string label;
+    std::string text;
+  };
+  Vector<Recipe> recipes;
+  for (const geometry::FloraSpeciesInfo& info : geometry::k_flora_species)
+    recipes.push_back(Recipe{std::string(info.name), recipe_of(info.name, info.profile)});
+  recipes.push_back(Recipe{"maple (regeneration)",
+                           R"({"species":"maple","regeneration":{"height_m":0.4,"plants":3,)"
+                           R"("group_radius_m":0.4,"impostor_px":0}})"});
+  recipes.push_back(Recipe{"spruce (regeneration)",
+                           R"({"species":"spruce","regeneration":{"height_m":0.4,"plants":3,)"
+                           R"("group_radius_m":0.4,"impostor_px":0}})"});
+  std::string table;
+  std::string refused;
+  for (const Recipe& recipe : recipes) {
+    CAPTURE(recipe.label);
+    JsonValue root;
+    REQUIRE(parse_json(recipe.text, root).ok);
+    const bool word = flora->foliage(root);
+    const std::span<const u8> bytes(reinterpret_cast<const u8*>(recipe.text.data()),
+                                    recipe.text.size());
     geometry::ClusterFileData out;
     std::string error;
-    REQUIRE_MESSAGE(flora->build(bytes, assets::MeshGeneratorInputs{},
-                                 geometry::ClusterLodOptions{}, 0, out, error),
-                    error);
-    bool any = false;
+    if (!flora->build(bytes, assets::MeshGeneratorInputs{}, geometry::ClusterLodOptions{}, 0, out,
+                      error)) {
+      CHECK_FALSE(word);
+      refused += " " + recipe.label;
+      continue;
+    }
+    bool built = false;
     for (const geometry::ClusterFileMaterial& m : out.materials)
-      any = any || (geometry::alpha_word_double_sided(m.alpha) &&
-                    (geometry::alpha_word_transmit(m.alpha) > 0.0f ||
-                     geometry::alpha_word_spread(m.alpha) > 0.0f));
-    CHECK(any == flora->foliage(bytes));
-    return any;
-  };
-  CHECK(built_foliage(
-      R"({"species":"fern","fern":{"arching":true,"rhizome_length_m":0.8,"dead_fronds":4}})"));
-  CHECK_FALSE(built_foliage(R"({"species":"tuft","tuft":{"seed":10,"blades":90,)"
-                            R"("blade_length_m":0.22,"blade_width_m":0.002}})"));
-  CHECK_FALSE(built_foliage(R"({"species":"date_palm","palm":{"seed":9,"height_m":5,)"
-                            R"("frond_count":8,"leaflet_count":12,"dead_skirt_fronds":2,)"
-                            R"("triangle_budget":8000}})"));
+      built = built || (geometry::alpha_word_double_sided(m.alpha) &&
+                        (geometry::alpha_word_transmit(m.alpha) > 0.0f ||
+                         geometry::alpha_word_spread(m.alpha) > 0.0f));
+    CHECK(word == built);
+    table += " " + recipe.label + (word ? "=T" : "=F") + (built ? "/T" : "/F");
+  }
+  MESSAGE("word/build:" << table);
+  MESSAGE("refused:" << refused);
+  // The catalogue's mats and wetland plants alone: no flora recipe grows them, and every other
+  // recipe above is valid.
+  CHECK(refused ==
+        " cover ivy litter sedge tussock rush reed cattail arrowhead water_lily pond_lily");
 }

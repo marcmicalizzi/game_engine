@@ -114,8 +114,11 @@ void read_recipe(const JsonValue& value, const materials::Pack* pack, ResolveVar
   }
 }
 
+std::atomic<u64> g_mesh_declaration_byte_reads{0};  // R240: every read of a file's bytes
+
 // The whole range or nothing.
 bool read_range(const std::string& path, u64 offset, void* dst, u64 bytes) {
+  g_mesh_declaration_byte_reads.fetch_add(1, std::memory_order_relaxed);
   u64 read = 0;
   return io::read_file_range(path, offset, dst, bytes, read) == io::Status::Ok && read == bytes;
 }
@@ -141,12 +144,10 @@ bool declares_foliage(bool double_sided, f32 transmit, f32 spread) noexcept {
 
 // A generated mesh's own optics, by its generator's declaration (`MeshGeneratorDesc::foliage`):
 // none where the path names no generator this build carries, or one that declares nothing.
-bool generated_foliage(std::string_view path, std::string_view bytes) {
+bool generated_foliage(std::string_view path, const JsonValue& file) {
   const assets::MeshGeneratorDesc* generator =
       assets::MeshGeneratorRegistry::global().find(assets::mesh_generator_of(path));
-  return generator != nullptr && generator->foliage != nullptr &&
-         generator->foliage(
-             std::span<const u8>(reinterpret_cast<const u8*>(bytes.data()), bytes.size()));
+  return generator != nullptr && generator->foliage != nullptr && generator->foliage(file);
 }
 
 // What one file says of its own materials, before the scene's word is applied over it.
@@ -273,7 +274,9 @@ void read_glb(const std::string& path, u64 size, FileFacts& out) {
 // A container's sections, trusted only at this build's version and only within the file's size:
 // section 55's reflectance (R234), and the material count with section 33's flags (T150), as
 // `geometry::ClusterFileReader` would range them; a container without section 33 is all plain.
-void read_clusters(const std::string& path, u64 size, FileFacts& out) {
+// A fact `known` holds true already is not read for again (R240): one test a fact.
+void read_clusters(const std::string& path, u64 size, const MeshDeclarations& known,
+                   FileFacts& out) {
   geometry::ClusterFileHeader header;
   if (size < sizeof(header) || !read_range(path, 0, &header, sizeof(header)) ||
       std::memcmp(header.magic, "CLST", 4) != 0 ||
@@ -297,7 +300,7 @@ void read_clusters(const std::string& path, u64 size, FileFacts& out) {
       sampling = &section;
       continue;
     }
-    if (out.specular ||
+    if (known.specular || out.specular ||
         section.kind != static_cast<u32>(geometry::ClusterSection::MaterialSpecular) ||
         section.element_size != sizeof(geometry::ClusterFileMaterialSpecular) ||
         section.element_count > 65536)
@@ -318,7 +321,8 @@ void read_clusters(const std::string& path, u64 size, FileFacts& out) {
   out.counted = true;
   out.flags.resize(static_cast<u32>(materials), 0u);
   // R240: a material's foliage optics, in its alpha word (`alpha_word_with_foliage`, R164).
-  if (materials != 0 && records_of->element_size == sizeof(geometry::ClusterFileMaterial) &&
+  if (!known.foliage && materials != 0 &&
+      records_of->element_size == sizeof(geometry::ClusterFileMaterial) &&
       records_of->offset <= size &&
       materials * sizeof(geometry::ClusterFileMaterial) <= size - records_of->offset) {
     Vector<geometry::ClusterFileMaterial> records(static_cast<u32>(materials));
@@ -330,7 +334,8 @@ void read_clusters(const std::string& path, u64 size, FileFacts& out) {
                                                       geometry::alpha_word_spread(m.alpha));
     }
   }
-  if (materials == 0 || sampling == nullptr ||
+  // Section 33 holds both the stochastic ask and R236's projection bits: read until both are known.
+  if ((known.stochastic && known.projection) || materials == 0 || sampling == nullptr ||
       sampling->element_size != sizeof(geometry::ClusterFileMaterialSampling) ||
       sampling->element_count < materials)
     return;
@@ -405,6 +410,19 @@ u64 mesh_declaration_reads() noexcept {
   return g_mesh_declaration_reads.load(std::memory_order_relaxed);
 }
 
+u64 mesh_declaration_byte_reads() noexcept {
+  return g_mesh_declaration_byte_reads.load(std::memory_order_relaxed);
+}
+
+namespace {
+// A whole file into `text`, counted with the ranges (`mesh_declaration_byte_reads`).
+bool read_whole(const std::string& path, u64 size, std::string& text) {
+  if (size > (u64{64} << 20)) return false;
+  g_mesh_declaration_byte_reads.fetch_add(1, std::memory_order_relaxed);
+  return io::read_file(path, text) == io::Status::Ok;
+}
+}  // namespace
+
 bool read_mesh_declarations(const std::string& path, MeshDeclarations& out,
                             const Vector<SceneMeshInfo::MaterialSampling>& sampling,
                             const Vector<SceneMeshInfo::MaterialProjection>& projection) {
@@ -417,16 +435,16 @@ bool read_mesh_declarations(const std::string& path, MeshDeclarations& out,
   switch (kind) {
     case MeshFileKind::gltf: {
       std::string text;
-      if (info.size <= (u64{64} << 20) && io::read_file(path, text) == io::Status::Ok)
-        read_gltf_json(text, facts);
+      if (read_whole(path, info.size, text)) read_gltf_json(text, facts);
       break;
     }
     case MeshFileKind::glb: read_glb(path, info.size, facts); break;
-    case MeshFileKind::clusters: read_clusters(path, info.size, facts); break;
+    case MeshFileKind::clusters: read_clusters(path, info.size, out, facts); break;
     case MeshFileKind::generated: {  // R240: the generator's word on its file, never a build
       std::string text;
-      if (info.size <= (u64{64} << 20) && io::read_file(path, text) == io::Status::Ok)
-        facts.foliage = generated_foliage(path, text);
+      JsonValue root;
+      if (!out.foliage && read_whole(path, info.size, text) && parse_json(text, root).ok)
+        facts.foliage = generated_foliage(path, root);
       break;
     }
     case MeshFileKind::none: break;
@@ -496,22 +514,22 @@ ResolveVariant predict_resolve_variant(const SceneDesc& desc, const ResolvedSett
   const bool room = GpuScene::wants_mesh_room(world_is_dynamic(desc.world, !desc.streamed.empty()),
                                               resolved.stream, tile_meshes);
   if (room) v.foliage = true;
-  // R240: a handed recipe's own optics by its generator's word (a flora tree's leaves); a mesh
-  // file's, a generator's file included, are the worker's to read.
-  for (u32 r = 0; r < desc.recipes.size() && !v.foliage; ++r)
-    v.foliage = generated_foliage(desc.recipes[r].path, desc.recipes[r].bytes);
   // A declared reflectance (R234): the masked rule, the GPU scene's. The files' own words are read
   // on the early compile's worker (`EarlyPipelines::start`), never here on the load's thread.
   for (const StreamedPlacements& entry : desc.streamed)
     v.specular = v.specular || (room && entry.tile_meshes_specular);
-  // What the file's recipes use: a role they name, and a rock recipe's own `material.sampling`.
+  // What the file's recipes use: a role they name, a rock recipe's own `material.sampling`, and
+  // (R240) a recipe's own optics by its generator's word (a flora tree's leaves), each recipe
+  // parsed once; a mesh file's, a generator's file included, are the worker's to read.
   const std::string dir = desc.materials.empty()
                               ? materials::default_pack_dir(platform::executable_directory())
                               : desc.materials;
   const materials::Pack* pack = materials::pack_at(dir);
   for (const MeshRecipe& recipe : desc.recipes) {
     JsonValue root;
-    if (parse_json(recipe.bytes, root).ok) read_recipe(root, pack, v);
+    if (!parse_json(recipe.bytes, root).ok) continue;
+    read_recipe(root, pack, v);
+    if (!v.foliage) v.foliage = generated_foliage(recipe.path, root);
   }
   // What only the generators know: a generated mesh that names no role takes the pack's default
   // ones (the rocks', the banks'), so a pack with a stochastic role is read as reaching a scene

@@ -11,6 +11,7 @@
 #include <core/math/math.h>
 #include <core/math/world.h>
 #include <domain/assets/gltf.h>
+#include <domain/assets/mesh_generator.h>
 #include <domain/geometry/cluster_file.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/pipeline_batch.h>
@@ -649,8 +650,69 @@ TEST_CASE("renderer: the foliage the load will find is the early compile's, by t
                                              "content/flora/fescue.flora.json");
   CHECK(foliage(spruce));
   CHECK_FALSE(foliage(fescue));
-  // The date palm's solver makes its own materials, with no optics (palm.cpp).
-  CHECK_FALSE(foliage(write("palm.flora.json", R"({"species":"date_palm"})")));
+  // The date palm's solver makes its own materials, with no optics (palm.cpp): the device case's
+  // whole recipe, which the generator reads (a file it refused would declare nothing either way).
+  const std::string palm_bytes =
+      R"({"species":"date_palm","palm":{"seed":9,"height_m":5,"frond_count":8,)"
+      R"("leaflet_count":12,"dead_skirt_fronds":2,"triangle_budget":8000}})";
+  {
+    const assets::MeshGeneratorDesc* flora = assets::MeshGeneratorRegistry::global().find("flora");
+    REQUIRE(flora != nullptr);
+    u64 hash = 0;
+    std::string error;
+    REQUIRE_MESSAGE(
+        flora->source_hash(
+            std::span<const u8>(reinterpret_cast<const u8*>(palm_bytes.data()), palm_bytes.size()),
+            hash, error),
+        error);
+  }
+  CHECK_FALSE(foliage(write("palm.flora.json", palm_bytes)));
+  // A fact already known is not read for again (R240): a generator's file is not read at all
+  // once foliage is known, and a container's material records are not.
+  {
+    MeshDeclarations known;
+    known.foliage = true;
+    u64 before = mesh_declaration_byte_reads();
+    CHECK(read_mesh_declarations(spruce, known));
+    CHECK(mesh_declaration_byte_reads() == before);
+    MeshDeclarations unknown;
+    before = mesh_declaration_byte_reads();
+    CHECK(read_mesh_declarations(spruce, unknown));
+    CHECK(mesh_declaration_byte_reads() == before + 1);
+    CHECK(unknown.foliage);
+  }
+#endif
+  {
+    // The container of a leaf: its header, its section table and its material records; with
+    // foliage known, the header and the table alone.
+    const std::string path = write("known.clusters", material_container(leaf));
+    MeshDeclarations unknown;
+    u64 before = mesh_declaration_byte_reads();
+    CHECK(read_mesh_declarations(path, unknown));
+    CHECK(mesh_declaration_byte_reads() == before + 3);
+    CHECK(unknown.foliage);
+    MeshDeclarations known;
+    known.foliage = true;
+    before = mesh_declaration_byte_reads();
+    CHECK(read_mesh_declarations(path, known));
+    CHECK(mesh_declaration_byte_reads() == before + 2);
+    // Section 55 the same way once a reflectance is known.
+    geometry::ClusterFileMaterialSpecular stated;
+    stated.extensions = assets::k_ext_ior;
+    stated.ior = 1.8f;
+    const std::string spec = write("known-specular.clusters", clusters_bytes(stated));
+    MeshDeclarations plain;
+    before = mesh_declaration_byte_reads();
+    CHECK(read_mesh_declarations(spec, plain));
+    CHECK(plain.specular);
+    const u64 reading = mesh_declaration_byte_reads() - before;
+    MeshDeclarations specular;
+    specular.specular = true;
+    before = mesh_declaration_byte_reads();
+    CHECK(read_mesh_declarations(spec, specular));
+    CHECK(mesh_declaration_byte_reads() - before == reading - 1);
+  }
+#if ENGINE_RENDERER_TESTS_FLORA
   // The worker is handed a generator's file by its name; the prediction itself opens nothing.
   SceneDesc desc = hills();
   desc.materials = tmp.file("no-pack");

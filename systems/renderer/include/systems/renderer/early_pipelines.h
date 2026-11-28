@@ -127,7 +127,9 @@ struct MeshFileToRead {
 // entries name plus one. True when the file was opened (what the startup trace counts). A file that
 // is unreadable, truncated, of another container version, or whose lengths claim more than it holds
 // declares nothing of its own, and nothing is allocated past its size: a wrong guess is one more
-// compile.
+// compile. A fact `out` already holds true is not read for again (R240): a generator's file is not
+// read once `foliage` is known, nor a container's material records, its section 55 once `specular`
+// is, its section 33 once `stochastic` and `projection` both are.
 // `projection` (R236) is the scene's word on the projection, applied after `sampling` by
 // `apply_mesh_projection`; `MeshDeclarations::projection` is any material projected at the end (a
 // glTF's `extras.projection` of "mesh" or "world" in any case, a container's section 33 bit).
@@ -142,6 +144,9 @@ Vector<MeshFileToRead> mesh_files_to_read(const SceneDesc& desc);
 
 // How many files `read_mesh_declarations` has opened in this process: for the cases' counts.
 u64 mesh_declaration_reads() noexcept;
+// How many reads of a file's bytes (a range, or a whole file) it has made (R240): a fact already
+// known true is never read for again, which the cases hold by this count.
+u64 mesh_declaration_byte_reads() noexcept;
 
 // The key the early compile and the renderer's creation share.
 struct ResolveKey {
