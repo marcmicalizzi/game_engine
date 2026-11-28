@@ -475,6 +475,30 @@ struct Scatter @version(2) {
   y: f32 = 0
 }
 
+/// How a placed prop stops a walker (roadmap P45; docs/subsystems/apps.md, "Props: the objects a
+/// game places").
+enum PropCollisionShape : u8 {
+  /// Its own mesh: the LOD DAG cut at the walk's error and welded, as a placement's proxy is, so a
+  /// cart's bed and a barrel's curve stop a walker where they are drawn.
+  Mesh = 0
+  /// A box the scene declares (`half_extents` about `center`): a prop whose mesh is thin, open or
+  /// many thousand triangles, where a box is what a walker should meet.
+  Box = 1
+  /// No body: a marker, a curtain, a thing a walker goes through.
+  None = 2
+}
+
+/// A prop's body: absent, its mesh. A scene's instance says the same since `Instance` version 5
+/// (W206), in the instance's frame where a prop's is in the prop's.
+struct PropCollision @version(1) {
+  shape: PropCollisionShape = Mesh
+  /// For `Box`: the half sizes in metres in the prop's frame at scale 1 (x, y, z), each above
+  /// zero; the module's scale scales them.
+  half_extents: vec3 @unit(m)
+  /// For `Box`: the box's centre from the prop's origin, metres, in the prop's frame at scale 1.
+  center: vec3 @unit(m)
+}
+
 /// One placement of one mesh.
 ///
 /// Version 3 (ADR-0053): `translation` is a `worldpos`, three f64, where version 2 read a float32
@@ -484,7 +508,11 @@ struct Scatter @version(2) {
 /// Version 4 (C64, ADR-0073 decision 2): `content_classes` raises the class of the mesh this
 /// instance places, never lowers it: the load decides the instance on the join of the two
 /// (docs/subsystems/renderer.md, "Content classes at load").
-struct Instance @version(4) {
+///
+/// Version 5 (W206): `collision` says how the instance stops a walker, as a prop's does: absent,
+/// by its mesh's proxy (what every instance did before); a box the scene declares; or no body
+/// (docs/subsystems/scene_collision.md, "How an instance collides").
+struct Instance @version(5) {
   /// Index into the scene's `meshes`.
   mesh: u32 = 0
   name: string
@@ -504,6 +532,11 @@ struct Instance @version(4) {
   /// sidecar's schema form). A category the scene's data has not given a ladder reads as every
   /// category's top, so it fails closed.
   content_classes: engine.content.ContentClasses? @since(4)
+  /// How this instance stops a walker (W206): absent, by its mesh's proxy, the LOD DAG cut at the
+  /// walk's error; `Box`, the declared box (metres in the instance's frame at scale 1, about its
+  /// translation, turned and scaled as the instance is) and never its mesh; `None`, no body. A
+  /// building's outline as a box, its windows' reveals never met.
+  collision: PropCollision? @since(5)
 }
 
 /// One placed mesh as a **document record**: the `Instance` a layer holds, which this file's header
@@ -1278,6 +1311,11 @@ struct AuthoredForms {
 struct AuthoredInstance {
   /// Which of the set's form sets it draws.
   forms: u32 = 0
+  /// How it collides (W206; `Instance.collision`): 0, by its mesh's proxy; n, the scene's
+  /// `colliders[n - 1]` (`renderer::SceneData::colliders`), which the placement carries as
+  /// `scene_gen::Placement::collider`. Here, in what was the padding after `forms`, so the record
+  /// is 64 bytes still.
+  collision: u32 = 0
   translation: worldpos @unit(m)
   rotation: quat
   scale: vec3
@@ -1572,29 +1610,6 @@ struct Lamp @version(2) @additive(2) {
   /// glTF's KHR_lights_punctual. 90 is a full cut-off head: nothing above the horizontal of a lamp
   /// pointed straight down. Read only with a `direction`.
   outer_cone_deg: f32 = 45 @since(2) @unit(deg)
-}
-
-/// How a placed prop stops a walker (roadmap P45; docs/subsystems/apps.md, "Props: the objects a
-/// game places").
-enum PropCollisionShape : u8 {
-  /// Its own mesh: the LOD DAG cut at the walk's error and welded, as a placement's proxy is, so a
-  /// cart's bed and a barrel's curve stop a walker where they are drawn.
-  Mesh = 0
-  /// A box the scene declares (`half_extents` about `center`): a prop whose mesh is thin, open or
-  /// many thousand triangles, where a box is what a walker should meet.
-  Box = 1
-  /// No body: a marker, a curtain, a thing a walker goes through.
-  None = 2
-}
-
-/// A prop's body: absent, its mesh.
-struct PropCollision @version(1) {
-  shape: PropCollisionShape = Mesh
-  /// For `Box`: the half sizes in metres in the prop's frame at scale 1 (x, y, z), each above
-  /// zero; the module's scale scales them.
-  half_extents: vec3 @unit(m)
-  /// For `Box`: the box's centre from the prop's origin, metres, in the prop's frame at scale 1.
-  center: vec3 @unit(m)
 }
 
 /// A mesh a scene loads and places nowhere, so that a game module running over the scene

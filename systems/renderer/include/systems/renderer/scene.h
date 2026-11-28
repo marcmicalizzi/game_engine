@@ -125,6 +125,10 @@ struct SceneInstance {
   // The plane under its rim the seat fitted (`scene_gen::GroundSlope`, four bytes), kept for the
   // conformed foot (stage 3); zero for an instance that was not seated.
   scene_gen::GroundSlope slope{};
+  // **How it collides** (W206; scene_collision.md, "How an instance collides"): 0 for its mesh's
+  // proxy, else `n` for `SceneDesc::colliders[n - 1]`, a scene file's `Instance.collision`
+  // (version 5). Two bytes in what was the struct's tail padding.
+  u16 collider = 0;
 };
 
 inline constexpr u32 k_motion_key_load = ~0u;
@@ -774,6 +778,10 @@ struct SceneDesc {
   // name: `SceneInstance::content_classes` numbers them from 1. Read at the load, after the scene's
   // containers have taught it their categories' ladders. Empty for a scene that raises nothing.
   Vector<content::ContentClasses> raises;
+  // The bodies the file's instances declare (`Instance.collision`, W206): `SceneInstance::collider`
+  // numbers them from 1, one an instance that declares a box (every `None` shares one). Empty for
+  // a scene whose instances all collide by their meshes, which is every scene before version 5.
+  Vector<PropCollider> colliders;
 };
 
 // What `read_scene_file` may be told besides the path.
@@ -1102,6 +1110,13 @@ struct SceneData {
   u32 pair_count = 0;         // the prefix sum the cull dispatch covers
   bool heightfield = false;   // the procedural scene: procedural materials and fixed bounds
   u32 mesh_primitives = 0;    // of the first mesh, as the summary reports it
+  // **How each instance collides** (W206; scene_collision.md, "How an instance collides"): per
+  // instance, parallel to `instances` and possibly shorter (an instance past its end collides by
+  // its mesh), 0 for its mesh's proxy or `n` for `colliders[n - 1]`; both empty when no instance
+  // declares a body. A streamed instance's is on its placement (`scene_gen::Placement::collider`),
+  // numbered in the same table.
+  Vector<u16> instance_colliders;
+  Vector<PropCollider> colliders;
   const char* mesh_cache = "none";
   i64 build_ns = 0;  // import, weld, cluster, page, and merge
   // The ground's albedo, linear: the lower half of the resolve's hemisphere ambient is this ground

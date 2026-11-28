@@ -188,3 +188,27 @@ TEST_CASE("authored: a set the world cannot hold is refused with a sentence") {
     CHECK_MESSAGE(error.find("no tile reaches") != std::string::npos, error);
   }
 }
+
+// **An instance's declared body goes to its tile** (W206; scene_collision.md, "How an instance
+// collides"): the set's `collision`, the scene's collider the reader numbered, is the placement's
+// `collider` in every ring, through the set's JSON as the reader hands it; an instance with none
+// declared is 0.
+TEST_CASE("authored: an instance's declared body is its placement's, in every ring") {
+  scene::AuthoredSet set = fixture();
+  set.instances[0].collision = 2;  // id 4 on tile (0, 0)
+  set.instances[2].collision = 1;  // id 1 on tile (0, 0)
+  Opened o;
+  std::string error;
+  REQUIRE_MESSAGE(open_set(set, o, error), error);
+  for (u8 ring = 0; ring < 3; ++ring) {
+    const Vector<scene_gen::Placement> t = tile_of(o, scene_gen::TileCoord{0, 0}, ring);
+    REQUIRE(t.size() == 2);
+    CHECK(t[0].id == 1);
+    CHECK(t[0].collider == 1);
+    CHECK(t[1].id == 4);
+    CHECK(t[1].collider == 2);
+    const Vector<scene_gen::Placement> other = tile_of(o, scene_gen::TileCoord{1, 0}, ring);
+    REQUIRE(other.size() == 1);
+    CHECK(other[0].collider == 0);
+  }
+}

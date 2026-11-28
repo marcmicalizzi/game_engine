@@ -2206,6 +2206,7 @@ bool stream_authored(SceneDesc& resolved, Vector<SourceMesh>& sources,
     }
     scene::AuthoredInstance a;
     a.forms = set_of[instance.mesh];
+    a.collision = instance.collider;  // its declared body, carried to the ring's tile (W206)
     a.translation = WorldPos{instance.origin.x + static_cast<f64>(instance.transform.position.x),
                              instance.origin.y + static_cast<f64>(instance.transform.position.y),
                              instance.origin.z + static_cast<f64>(instance.transform.position.z)};
@@ -2654,6 +2655,24 @@ bool prepare_water_channels(JsonValue& value, schema::ReadContext& ctx, void* wi
   return ok;
 }
 
+// A declared body (`engine.scene.PropCollision`): a prop's (P45) and, since `Instance` version 5,
+// an instance's (W206). False for a box that is not one: a half extent at or under zero, or a
+// number that is not finite.
+constexpr const char* k_box_refused =
+    "a box's half_extents must each be above zero, and the box finite";
+bool read_collider(const scene::PropCollision& c, PropCollider& out) noexcept {
+  out.shape = c.shape == scene::PropCollisionShape::Box    ? PropShape::box
+              : c.shape == scene::PropCollisionShape::None ? PropShape::none
+                                                           : PropShape::mesh;
+  out.half_extents = c.half_extents;
+  out.center = c.center;
+  const Vec3 h = c.half_extents;
+  return out.shape != PropShape::box ||
+         (h.x > 0.0f && h.y > 0.0f && h.z > 0.0f && std::isfinite(h.x) && std::isfinite(h.y) &&
+          std::isfinite(h.z) && std::isfinite(c.center.x) && std::isfinite(c.center.y) &&
+          std::isfinite(c.center.z));
+}
+
 }  // namespace
 
 bool read_scene_text(std::string_view text, const std::string& path, bool without_water_channels,
@@ -2958,24 +2977,10 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
       }
       out.props.back().lamp = std::move(lamp);
     }
-    if (prop.collision.has_value()) {  // its body (P45; absent: its mesh)
-      const scene::PropCollision& c = *prop.collision;
-      PropCollider& collider = out.props.back().collider;
-      collider.shape = c.shape == scene::PropCollisionShape::Box    ? PropShape::box
-                       : c.shape == scene::PropCollisionShape::None ? PropShape::none
-                                                                    : PropShape::mesh;
-      collider.half_extents = c.half_extents;
-      collider.center = c.center;
-      const Vec3 h = c.half_extents;
-      if (collider.shape == PropShape::box &&
-          !(h.x > 0.0f && h.y > 0.0f && h.z > 0.0f && std::isfinite(h.x) && std::isfinite(h.y) &&
-            std::isfinite(h.z) && std::isfinite(c.center.x) && std::isfinite(c.center.y) &&
-            std::isfinite(c.center.z))) {
-        error = where + " (\"" + prop.name +
-                "\"): collision: a box's half_extents must each be "
-                "above zero, and the box finite";
-        return false;
-      }
+    if (prop.collision.has_value() &&  // its body (P45; absent: its mesh)
+        !read_collider(*prop.collision, out.props.back().collider)) {
+      error = where + " (\"" + prop.name + "\"): collision: " + k_box_refused;
+      return false;
     }
     out.meshes.push_back(
         io::is_absolute_path(prop.mesh) || dir.empty() ? prop.mesh : io::join_path(dir, prop.mesh));
@@ -3250,6 +3255,7 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
   // Grown once from the file's count: the array's growth was the read's peak (D40).
   out.instances.reserve(out.instances.size() + file.instances.size());
   Vector<Lifted> lifted;  // `ground: false` instances over a metre above the ground
+  u16 none_collider = 0;  // the one `colliders` entry every `None` instance names (W206)
   for (u32 i = 0; i < file.instances.size(); ++i) {
     const scene::Instance& entry = file.instances[i];
     if (entry.mesh >= file_meshes) {
@@ -3313,6 +3319,27 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
       }
       out.raises.push_back(*entry.content_classes);
       instance.content_classes = static_cast<u16>(out.raises.size());
+    }
+    // A declared body (Instance version 5; W206): a box an instance, one `None` for all, and a
+    // `Mesh` the same as none declared. Numbered from 1 in two bytes, which a streamed placement
+    // carries too (`scene_gen::Placement::collider`), so the table is refused past them.
+    if (entry.collision.has_value()) {
+      PropCollider collider;
+      if (!read_collider(*entry.collision, collider)) {
+        error = path + ": instance " + std::to_string(i) + ": collision: " + k_box_refused;
+        return false;
+      }
+      if (collider.shape == PropShape::none && none_collider != 0) {
+        instance.collider = none_collider;
+      } else if (collider.shape != PropShape::mesh) {
+        if (out.colliders.size() >= 0xFFFFu) {
+          error = path + ": more than 65535 instances declare a box";
+          return false;
+        }
+        out.colliders.push_back(collider);
+        instance.collider = static_cast<u16>(out.colliders.size());
+        if (collider.shape == PropShape::none) none_collider = instance.collider;
+      }
     }
     out.instances.push_back(instance);
   }
@@ -3958,6 +3985,8 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
     // instance's sway; the two are the same number when nothing was left out.
     out.motion_keys.push_back(source.motion_key != k_motion_key_load ? source.motion_key : j);
     out.ground_slopes.push_back(source.slope);  // the seat's plane (G201 stage 2)
+    // Its declared body (W206), kept only for a scene that declares one.
+    if (!resolved.colliders.empty()) out.instance_colliders.push_back(source.collider);
     out.skinned_instances += joints > 0 ? 1u : 0u;
     out.instances.push_back(instance);
   }
@@ -3976,6 +4005,9 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   out.pair_count = pair_count;
   out.max_joints = resolved.max_joints;
   if (out.skinned_instances == 0) out.instance_joints.clear();
+  // Every body the scene's instances declare, the streamed ones' among them; none and the table is
+  // empty, so a scene before `Instance` version 5 keeps nothing (W206).
+  out.colliders = resolved.colliders;
   out.mesh_fit = std::move(fit_of_mesh);
   // What a tile's mesh is built with after the load: the load's own options (R142).
   out.mesh_options =

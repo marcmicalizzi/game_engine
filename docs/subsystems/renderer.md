@@ -6386,6 +6386,15 @@ generator's placements streamed. The full v8 forest — 16,675 file instances of
 28,333,343 pairs and the rings' slots 292,408, 28.6 million against the visibility id's 16,777,216,
 and the sentence it got blamed the terrain rings.
 
+**An instance's declared body goes with it** (2026-11-28, roadmap W206; `Instance.collision`,
+version 5, [scene_collision](scene_collision.md#how-an-instance-collides)): the reader numbers each
+declared box (and one shared `None`) in `SceneDesc::colliders` (`SceneInstance::collider`, from 1;
+refused past 65,535 or for a box with a half extent at or under zero), the load carries the table to
+`SceneData::colliders` and, only for a scene that declares one, a number per loaded instance in
+`SceneData::instance_colliders`; an instance the authored entry takes carries its number in the set
+(`AuthoredInstance::collision`) and so on every placement of it (`scene_gen::Placement::collider`).
+Nothing the renderer draws reads it.
+
 **What moves.** When the world streams (`--world` or the file's `world` block) and the registry has
 the placement generator `authored` ([authored](authored.md)), `load_scene` hands the file's own
 instances to it as the last streamed entry (`engine.scene.AuthoredSet`), in the file's order, each

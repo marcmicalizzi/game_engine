@@ -268,6 +268,11 @@ struct Placement {
   // names each `k_handoff_near` or `k_handoff_far`, and the renderer hands one to the other across
   // a band of distance instead of at the tile's edge. 0 for everything else. It sits in padding.
   u8 handoff = 0;
+  // **How it collides** (W206; scene_collision.md, "How an instance collides"): 0, by its mesh's
+  // proxy, which every generator's placement does; `n`, the scene's declared body `n - 1`
+  // (`renderer::SceneData::colliders`), which only the `authored` generator sets, from its
+  // instance's `Instance.collision`. In the two bytes of padding after `handoff`.
+  u16 collider = 0;
   // A stable name the generator gives the placement within its entry, 0 for none: the same
   // whenever and in whatever order its tile comes in (the `authored` generator's, its place in the
   // scene file's own list plus one). It sits in what was padding, so the struct is 64 bytes still.

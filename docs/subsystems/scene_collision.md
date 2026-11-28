@@ -385,6 +385,92 @@ twice it is made again once, as a kinematic body, and stops the walker at its ne
 a removal let it through; the ring moved a kilometre away lets the body go with the tile, and back
 it is made again; a cast names the prop by its key.
 
+## How an instance collides
+
+(2026-11-28, roadmap W206; the Toronto proof of concept's gap G-T37, its first clause.) **A
+scene's instance says what a prop says**: `engine.scene.Instance.collision` (version 5) is the
+prop's own `PropCollision` — absent or `Mesh`, its mesh's proxy, as every instance had until
+then; `Box`, a box the scene declares; `None`, no body — read whole and streamed alike:
+
+```json
+{"mesh": 3, "translation": [412.5, 0, -88.0], "yaw_deg": 17,
+ "collision": {"shape": "Box", "half_extents": [9.5, 21.0, 6.25], "center": [0, 21.0, 0]}}
+```
+
+- **The box is in the instance's frame**: metres at scale 1 about its `translation`, turned by its
+  `rotation` and `yaw_deg` and scaled by its `scale`, never through its mesh's fit (a prop's is in
+  the prop's frame the same way). Its shape is its twelve triangles as a mesh shape
+  (`box_proxy_for`), a piece of its tile's compound beside the proxies, so a walker, a cast and a
+  module's supports meet it as they meet any piece (its supports are its top). One shape a box:
+  the reader gives every box instance an entry of its own in the scene's table
+  (`SceneDesc::colliders`, carried to `SceneData::colliders`), numbered from 1 in two bytes
+  (`SceneInstance::collider`, `SceneData::instance_colliders`), and refuses past 65,535 boxes or a
+  half extent at or under zero, naming the instance. **The mesh is never cut**: no proxy of it is
+  cut, built or built ahead for that instance, and the box is binned by its own bounds, not the
+  mesh's. (The collision's own copy still holds the mesh's clusters, as it holds every placed
+  mesh's: a mesh only box and `None` instances place could be left out of it, which is not done.)
+- **`None` is no piece, no bin and no build**: the walker, a module's cast and the supports pass
+  through it. Every `None` instance names one shared entry.
+- **Streamed, the same**: the reader writes the instance's number into the authored set
+  (`engine.scene.AuthoredInstance.collision`, in the padding after `forms`, so the record is 64
+  bytes still), the `authored` generator hands it on every placement of the instance in every
+  ring (`scene_gen::Placement::collider`, in the two padding bytes after `handoff`, so a placement
+  is 64 bytes still), and a tile's gather reads it there: a `None` is left out after its disc (so
+  what the entries after it keep off is the drawn tile's either way), a box is the box at the
+  placement's origin. No other generator sets it.
+- **The builds ahead skip both** (W200's proxies built ahead round the walker or the flying
+  camera): an instance declared a box or none gets no row, so nothing is handed over for it
+  (`Stats::proxy_ahead_declared` counts them at `create`).
+- **A scene that declares nothing is the bytes and bodies it was**: both tables are empty, the load
+  keeps no per-instance number (it pushes one only for a scene that declares a body), and every
+  piece is the proxy it was.
+
+**How an author chooses.** The proxy is right where the walker should feel the surface's shape: a
+ruin's broken top, a doorway it walks through, a stair, a curb, a bench. A box is right where the
+mesh's detail is only drawn: an imported building's facade, whose reveals, sills, cornices and
+mullions are each a few hundred triangles of proxy a walker would only scrape along, and whose
+proxy is the dearest thing a landing builds (the Toronto city's 1,332 proxies of 13.57 M triangles
+at 5 cm, [A scene of authored meshes](#a-scene-of-authored-meshes)). So a building's **outline** —
+its footprint extruded to its roof, as the proof of concept asks for — is a box, and the parts of
+it a walker uses are instances of their own collided by their meshes: the steps up to its door,
+the arcade it walks under, the plinth it sits on. A building that is open (a doorway in, a
+courtyard, a portico) is not one box: declare the solid masses as boxes on instances of their own,
+or keep its mesh. `None` is for what a walker passes through or never reaches: a canopy over the
+street, a sign, a mesh of windows' glow, a roofline's ornament, a tree's crown drawn as its own
+instance.
+
+**What the walker then stands on.** A box's top is a flat roof at `center.y + half_extents.y`
+times the scale, and its sides are sheer: the walker is stopped at the box's face less its radius,
+a metre proud of the facade if the box was drawn a metre proud, and stands on the box's top, not on
+the roof's drawn pitch or parapet, if it gets there (only a drop, a fall or a jump does: the sides
+are walls). The ground round it is the ground's heightfield, as everywhere, so the box's foot
+should reach below the ground's lowest point under it, or the walker sees light under a building it
+cannot enter. What a box hides is hidden from every reader: a cast passes through a declared
+`None` and meets a box's face where the facade is set back from it, and a module's supports find
+the box's top.
+
+**What it costs**: a box shape is 12 triangles and its piece record; a `None` costs nothing. The
+proxies a city's buildings would have cut — the landing's whole build, at about 600 k triangles a
+second a thread — are not cut.
+
+Five cases hold it (`tests/instance_collision_tests.cpp`, no device, the small facades of
+`tests/support/facade_fixture.h` at 0.9, a box a metre proud of the face): **a box** stops a
+walker at its front less its radius (the same facade by its mesh stops it at its sills, before
+the box's front), and is one shape of twelve triangles with no proxy cut or built (`proxies`,
+`proxy_triangles` and `proxy_cut_ns` zero, `box_shapes` 1, `box_triangles` 12); **a `None`** has
+no piece and no compound, the walker goes through the wall, and with the builds ahead on two
+workers nothing is handed over and the instance is counted skipped; **the builds ahead** over a
+box, a `None` and a plain facade hand over the plain one's proxy alone and count two skipped;
+**the default**: three facades with a table of declared bodies no instance names walk the same
+1,200 states as with no table, with the same proxies; and **streamed**: the three as one entry's
+placements carrying 1, 2 and 0 to their tile stop, pass and stop the walker as read whole, with
+one box piece and one placement left out at the activation. `authored_tests.cpp` holds the
+generator handing its set's number on every placement in every ring, and the renderer's
+`authored_scene_tests.cpp` the reader: a streamed world's first oak declared a box is the set's one
+numbered instance and the one placement of its tile carrying it, the whole read's instance and its
+loaded table name it, and a scene file's `None`s share an entry, a `Mesh` is none declared, and a
+box with a zero half extent refuses the read naming the instance.
+
 ## Doors
 
 (2026-11-18, roadmap S91; [ADR-0070](../adr/0070-a-door-is-a-kinematic-box-held-by-the-walker.md);
@@ -721,11 +807,12 @@ Each is a test in `tests/scene_collision_tests.cpp` (no device, no generator cap
 - At 419 km, 10,000 km and 1e8 m the ground held is the origin's to the bit on and between the lattice points, the backend's field is the origin's, and a walk across a tile's edge is the origin's to a millimetre ([Far from the origin](#far-from-the-origin)).
 - The ground built ahead of the ring changes no body: a 239 m walk across 30 tiles with the builds ahead and without has the same 4,800 character states; a tile the ring activates while its build is pending costs that tile's build at most ([The ground built ahead of the ring](#the-ground-built-ahead-of-the-ring)).
 - The placements built ahead change no body: the same walk over 24 slabs a tile at four scales, stepped onto all the way, has the same 4,800 states with the generators' tiles, the proxies and the compounds built on a worker; and a tile left before activation leaks no shape — the physics world's table holds the held tiles' shapes and nothing else, and alive outside it are the cached proxies and the pending builds' compounds, none once the consumer is gone ([The placements built ahead](#the-placements-built-ahead)).
+- An instance declared a box is one shape of twelve triangles and stops a walker at its face, its mesh never cut; declared `None` it has no body and nothing is built ahead for it; streamed, its placement carries the same to its tile (`tests/instance_collision_tests.cpp`, [How an instance collides](#how-an-instance-collides)).
 - The tunables' defaults are the documented ones; the consumer's ring is one ring of the radius, with the budget.
 
 ## Public API
 
-`include/systems/scene_collision/scene_collision.h`: `k_determinism`; the tunables' readers `spacing_tunable`, `radius_tunable`, `max_tiles_tunable`, `mesh_error_tunable`, `ground_error_tunable`, `max_refreshes_tunable`, `prefetch_tunable`, and since T166 `prefetch_workers_tunable`, `lead_tunable`, `mesh_copies_tunable` and `k_lead_max_tiles`; `k_underfoot_error_m`; `Config` and `config_from_tunables`; `ring_params_from_tunables`; `GroundTime`; `Stats` (with `carries`, `max_carry_m`, `lifts` — past a tenth of a millimetre, below which it is a step's gravity settling — and `max_lift_m`; the builds ahead's `prefetch_*`, `placements_ahead`, `ahead_ground_ns` and `ahead_placement_ns`, and the kept copies' `mesh_copy_hits`, `mesh_copy_reads` and `mesh_copy_bytes`; since W200 `proxy_cut_ns` and `proxy_shape_ns`, and the proxies built ahead's `proxy_ahead_submitted`, `proxy_ahead_built`, `proxy_ahead_waits`, `proxy_ahead_wait_ns`, `max_proxy_ahead_wait_ns` and `proxy_ahead_claimed`, with `Config::proxy_ahead_m`, `proxy_ahead_tunable` and `proxies_ahead_pending`); and `SceneCollision` — `create` (with the tile source its ground comes from, when not the provider's, and the job system the ground is built ahead on), `consumer`, `set_ground_time`, `prefetch` (before the ring's update), `refresh` (at a `WorldPos`, with the walker's `reach`), `follow`, `ground_height` (under a `WorldPos`), `stats`, `streamed`, and what is held for a debug draw — `held_tiles`, `held_tile` (`HeldTile`: the corner, the lattice and its heights), `held_piece` (`HeldPiece`: the mesh, its instance or entry, its place and the proxy's triangles and parts, with `Config::keep_shapes`) and `lattice_hole`. `proxy_source.h`: `ProxySource` (`build`, `add`, `mesh`, `clusters`, `emptied`, `points`, `sources`, `triangles`, `parts`, `bytes`, `counts`) and `k_copy_scale_headroom`, the collision's own copy `create` takes as `proxies` ([The collision's own copy](#the-collisions-own-copy)); `Stats::proxies_coarsened`. `collision_draw.h`: `DrawLine`, `DrawCapsule`, `DrawOptions`, `DrawStats`, `body_color`, `collision_lines` (the lines on the CPU), `CollisionView` (a consumer of its own round a point) and `CollisionDraw` (the frame pass: `create`, `set`, `follow_eye`, `set_capsule`, `destroy`). Positions are `WorldPos` ([Far from the origin](#far-from-the-origin)); the walker is a `physics::CharacterBody`, whose feet are too.
+`include/systems/scene_collision/scene_collision.h`: `k_determinism`; the tunables' readers `spacing_tunable`, `radius_tunable`, `max_tiles_tunable`, `mesh_error_tunable`, `ground_error_tunable`, `max_refreshes_tunable`, `prefetch_tunable`, and since T166 `prefetch_workers_tunable`, `lead_tunable`, `mesh_copies_tunable` and `k_lead_max_tiles`; `k_underfoot_error_m`; `Config` and `config_from_tunables`; `ring_params_from_tunables`; `GroundTime`; `Stats` (with `carries`, `max_carry_m`, `lifts` — past a tenth of a millimetre, below which it is a step's gravity settling — and `max_lift_m`; the builds ahead's `prefetch_*`, `placements_ahead`, `ahead_ground_ns` and `ahead_placement_ns`, and the kept copies' `mesh_copy_hits`, `mesh_copy_reads` and `mesh_copy_bytes`; since W200 `proxy_cut_ns` and `proxy_shape_ns`, and the proxies built ahead's `proxy_ahead_submitted`, `proxy_ahead_built`, `proxy_ahead_waits`, `proxy_ahead_wait_ns`, `max_proxy_ahead_wait_ns` and `proxy_ahead_claimed`, with `Config::proxy_ahead_m`, `proxy_ahead_tunable` and `proxies_ahead_pending`; since W206 `proxy_ahead_declared`, `none_instances`, `box_shapes`, `box_triangles`, `box_pieces` and `none_placements`); and `SceneCollision` — `create` (with the tile source its ground comes from, when not the provider's, and the job system the ground is built ahead on), `consumer`, `set_ground_time`, `prefetch` (before the ring's update), `refresh` (at a `WorldPos`, with the walker's `reach`), `follow`, `ground_height` (under a `WorldPos`), `stats`, `streamed`, and what is held for a debug draw — `held_tiles`, `held_tile` (`HeldTile`: the corner, the lattice and its heights), `held_piece` (`HeldPiece`: the mesh, its instance or entry, its place and the proxy's triangles and parts, with `Config::keep_shapes`) and `lattice_hole`. `proxy_source.h`: `ProxySource` (`build`, `add`, `mesh`, `clusters`, `emptied`, `points`, `sources`, `triangles`, `parts`, `bytes`, `counts`) and `k_copy_scale_headroom`, the collision's own copy `create` takes as `proxies` ([The collision's own copy](#the-collisions-own-copy)); `Stats::proxies_coarsened`. `collision_draw.h`: `DrawLine`, `DrawCapsule`, `DrawOptions`, `DrawStats`, `body_color`, `collision_lines` (the lines on the CPU), `CollisionView` (a consumer of its own round a point) and `CollisionDraw` (the frame pass: `create`, `set`, `follow_eye`, `set_capsule`, `destroy`). Positions are `WorldPos` ([Far from the origin](#far-from-the-origin)); the walker is a `physics::CharacterBody`, whose feet are too.
 
 ## Depends on
 
@@ -903,7 +990,7 @@ The pairs (`msvc-release`, the full block, engine-view's walker's settings — f
 
 - **The proxy cache of the scene's own meshes only grows** (a tile-handed mesh's proxy goes with its last tile: [A tile's meshes](#a-tiles-meshes)). A proxy is kept for the consumer's life, one per mesh and scale, and since W71 a build ahead caches the proxies of tiles the walker never takes too: after the POC's flight to the grove 238 proxies against 16, after its flight to the summit 504, about 1.6 KB a tree's trunk ([the measurement](../experiments/walk-stalls-2026-10-24.md#after-the-placements-were-built-ahead-too-w71)). A tree of a streamed forest is at its own scale, so the cache rarely shares one; letting go of a proxy no held tile and no pending build places — the backend's reference count says which — is the next step, done on the tick while no build runs. Since W200 the proxies within `walk.collision.proxy_ahead_m` of where the walker or the camera has been are built ahead too, so a walk's cache is the scene's meshes and scales within that radius of its path ([A scene of authored meshes](#a-scene-of-authored-meshes)).
 - **A frame still waits for a ring that is not built** (W200's design, [A scene of authored meshes](#a-scene-of-authored-meshes), "What is left"): the walker held where it stands, in ticks an input log records, is not built.
-- **An instance cannot say how it collides**: a scene's instance gets its mesh's proxy, where a game's prop may say a box or none (`engine.scene.Prop.collision`, [Props](#props)). The field on `engine.scene.Instance` is W200's second leg.
+- **An instance says how it collides only as a box or none** (W206, [How an instance collides](#how-an-instance-collides)): a separate collision mesh of its own (a path beside its render mesh, as the Toronto session's gap also names) is not read, nor a hull; a proxy kept in the derived-data cache, a withdrawn job leaving the queue unpopped, and a weld by position are W206's other legs.
 - **Nothing is built ahead under a time-lapse, or over a provider's own grid** ([The ground built ahead of the ring](#the-ground-built-ahead-of-the-ring)): the erg's ruins under moving dunes still gather, cut and build their placements on the activation's tick. Their shapes do not depend on the time, so they could; what keeps them on the tick is the ground a generator is handed, which a worker may read only where it is a tile source's.
 - **The character rig's contribution** — bone capsules against the bodies, foot placement, footprints stamped into the sand's deformation — is a layer over the capsule and these bodies, not a change to them.
 - **Streamed ground tiles are not used**: the ground's heights are the provider's, sampled here, not the world's ground consumer's tiles with their deformation overlays ([world](world.md#the-consumers)); a footprint in the overlay does not dent the collision yet.

@@ -55,7 +55,9 @@ std::string scene_text(bool world) {
       R"("terrain":{"size":65,"extent":256,"seed":7,"dune_height":0.2,"dune_wavelength":40,)"
       R"("generator":"Waves"},)"
       R"("meshes":[{"name":"oak","path":"oak.flora.json"},{"name":"spruce","path":"spruce.flora.json"}],)"
-      R"("instances":[{"mesh":0,"translation":[3,0,4],"ground":true},)"
+      R"("instances":[{"mesh":0,"translation":[3,0,4],"ground":true,)"
+      // W206: the first oak collides by a declared box, which a streamed read carries to its tile.
+      R"("collision":{"shape":"Box","half_extents":[0.5,4,0.5],"center":[0,4,0]}},)"
       R"({"mesh":0,"name":"giant","translation":[40,0,-30],"ground":true,"scale":[6,6,6]},)"
       R"({"mesh":0,"name":"walker","translation":[-20,0,10],"ground":true,"animation":{}}],)"
       R"("scatters":[{"mesh":0,"center":[0,0,0],"radius_min":5,"radius_max":80,"count":60,"seed":11,)"
@@ -216,6 +218,19 @@ TEST_CASE("authored scene: a streamed world's own instances become the generator
   CHECK(whole.data.parts.size() == 3);  // the two trees and the terrain
   CHECK(whole.data.instances.size() == 124);
   CHECK_FALSE(whole.data.dynamic);
+  // The first oak's declared box (W206): one collider, named by the read's instance and by the
+  // loaded one; every other instance collides by its mesh.
+  REQUIRE(whole.desc.colliders.size() == 1);
+  CHECK(whole.desc.colliders[0].shape == PropShape::box);
+  CHECK(whole.desc.colliders[0].half_extents.y == 4.0f);
+  CHECK(whole.desc.instances[whole.desc.authored_first].collider == 1);
+  REQUIRE(whole.data.colliders.size() == 1);
+  REQUIRE(whole.data.instance_colliders.size() > whole.desc.authored_first);
+  u32 declared = 0;
+  for (const u16 c : whole.data.instance_colliders)
+    declared += c != 0 ? 1u : 0u;
+  CHECK(declared == 1);
+  CHECK(whole.data.instance_colliders[whole.desc.authored_first] == 1);
 
   // The 32 m tile leaves margin for the three-plane foliage bounds; the sixfold giant still
   // exceeds it. Streamed: the giant and the walker (an animation block) stay in
@@ -307,6 +322,8 @@ TEST_CASE("authored scene: a streamed world's own instances become the generator
   schema::ReadContext ctx;
   REQUIRE(schema::from_json(set, entry.params, ctx));
   u32 matched = 0;
+  u32 boxed = 0;  // placements carrying the first oak's declared box to their tile (W206)
+  CHECK(streamed.data.colliders.size() == 1);
   for (i32 z = -6; z <= 6; ++z) {
     for (i32 x = -6; x <= 6; ++x) {
       scene_gen::Placements tile;
@@ -321,6 +338,8 @@ TEST_CASE("authored scene: a streamed world's own instances become the generator
         CHECK(p.position.z == w.origin.z);
         CHECK(p.rotation.w == w.transform.rotation.w);
         CHECK(p.scale.x == w.transform.scale.x);
+        CHECK(p.collider == w.collider);
+        boxed += p.collider != 0 ? 1u : 0u;
         ++matched;
       }
       // Farther rings draw the forms, and the ring past the last the last one's.
@@ -336,6 +355,11 @@ TEST_CASE("authored scene: a streamed world's own instances become the generator
   }
   g->close(state);
   CHECK(matched == 121);
+  CHECK(boxed == 1);
+  u32 set_boxed = 0;
+  for (const scene::AuthoredInstance& a : set.instances)
+    set_boxed += a.collision == 1 ? 1u : 0u;
+  CHECK(set_boxed == 1);
 
   // A reload names everything the same: the entry's set, byte for byte.
   Loaded again;
@@ -428,3 +452,53 @@ TEST_CASE(
 }
 
 #endif
+
+// **An instance's declared body is read, and a box that is not one refused** (W206; `Instance`
+// version 5): `None`s share one entry of the scene's table, a box is one of its own, a `Mesh` is
+// none declared, and a half extent of zero refuses the read naming the instance. Read only; no
+// mesh is loaded.
+TEST_CASE("scene file: an instance's collision is read, and a box that is not one refused") {
+  const test::TempDir tmp("renderer_instance_collision");
+  REQUIRE(tmp.ok());
+  const auto scene = [](const char* third) {
+    return std::string(R"({"format":"engine.scene.v1","name":"collision-read",)"
+                       R"("meshes":[{"name":"a","path":"a.glb"}],"instances":[)"
+                       R"({"mesh":0,"translation":[0,0,0],"collision":{"shape":"None"}},)"
+                       R"({"mesh":0,"translation":[4,0,0],"collision":{"shape":"None"}},)") +
+           third +
+           R"(,{"mesh":0,"translation":[12,0,0],"collision":{"shape":"Mesh"}},)"
+           R"({"mesh":0,"translation":[16,0,0]}]})";
+  };
+  const std::string good = tmp.file("good.json");
+  {
+    std::ofstream f(good, std::ios::binary);
+    f << scene(R"({"mesh":0,"translation":[8,0,0],"yaw_deg":30,)"
+               R"("collision":{"shape":"Box","half_extents":[2,3,4],"center":[0,3,1]}})");
+  }
+  SceneDesc desc;
+  std::string error;
+  REQUIRE_MESSAGE(read_scene_file(good, desc, error), error);
+  REQUIRE(desc.instances.size() == 5);
+  REQUIRE(desc.colliders.size() == 2);  // one None for both, and the box
+  CHECK(desc.colliders[0].shape == PropShape::none);
+  CHECK(desc.colliders[1].shape == PropShape::box);
+  CHECK(desc.colliders[1].half_extents.z == 4.0f);
+  CHECK(desc.colliders[1].center.y == 3.0f);
+  CHECK(desc.instances[0].collider == 1);
+  CHECK(desc.instances[1].collider == 1);
+  CHECK(desc.instances[2].collider == 2);
+  CHECK(desc.instances[3].collider == 0);  // `Mesh`: as if none were declared
+  CHECK(desc.instances[4].collider == 0);
+
+  const std::string bad = tmp.file("bad.json");
+  {
+    std::ofstream f(bad, std::ios::binary);
+    f << scene(R"({"mesh":0,"translation":[8,0,0],)"
+               R"("collision":{"shape":"Box","half_extents":[2,0,4],"center":[0,0,0]}})");
+  }
+  SceneDesc refused;
+  CHECK_FALSE(read_scene_file(bad, refused, error));
+  MESSAGE(error);
+  CHECK(error.find("instance 2: collision: a box's half_extents must each be above zero") !=
+        std::string::npos);
+}

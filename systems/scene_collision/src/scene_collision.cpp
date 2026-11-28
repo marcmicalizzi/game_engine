@@ -102,6 +102,25 @@ WorldPos cell_corner(const gfx::InstanceDesc& instance) noexcept {
                   static_cast<f64>(instance.cell.z) * k_world_cell_m};
 }
 
+// **The instance's own frame in its cell's** (W206): the GPU's 3x4 is the instance's transform
+// times its mesh's fit, and a declared box is in the instance's frame, as a prop's is in the
+// prop's, so the fit is taken back out. A mesh with no fit is the 3x4 itself.
+Mat4 instance_frame_matrix(const gfx::InstanceDesc& instance,
+                           const renderer::SceneData& scene) noexcept {
+  const Mat4 frame = cell_frame_matrix(instance);
+  if (instance.mesh >= scene.mesh_fit.size()) return frame;
+  return frame * inverse(scene.mesh_fit[instance.mesh]);
+}
+
+// The declared body of an instance of a scene read whole or a streamed scene's prefix
+// (`SceneData::instance_colliders`), or null for its mesh's proxy.
+const renderer::PropCollider* instance_collider(const renderer::SceneData& scene,
+                                                u32 instance) noexcept {
+  if (instance >= scene.instance_colliders.size()) return nullptr;
+  const u16 n = scene.instance_colliders[instance];
+  return n != 0 && n <= scene.colliders.size() ? &scene.colliders[n - 1u] : nullptr;
+}
+
 u32 bits(f32 v) noexcept {
   if (v == 0.0f) v = 0.0f;
   return std::bit_cast<u32>(v);
@@ -371,6 +390,7 @@ SceneCollision::~SceneCollision() {
   tiles_.clear();
   tick_scratch_.children.clear();
   proxies_.clear();
+  box_proxies_.clear();
   tile_proxies_.clear();
   prop_proxies_.clear();
   entries_.clear();
@@ -491,6 +511,8 @@ bool SceneCollision::create(physics::World& physics, const renderer::SceneData& 
     far_meshes_[far.mesh] = 1;
   }
   stats_.far_forest_left_out = 0;
+  stats_.none_instances = 0;
+  stats_.proxy_ahead_declared = 0;
   {
     // **A drawn leaf is its door's box, never a static piece** (S91; docs: "Doors"): its instance
     // stands where the door does, and a door is made from the house's records.
@@ -524,17 +546,33 @@ bool SceneCollision::create(physics::World& physics, const renderer::SceneData& 
         continue;
       }
       if (i < scene.instance_joints.size() && scene.instance_joints[i] != 0) continue;
+      // **What the instance declares** (W206; docs: "How an instance collides"): `None` has no
+      // piece, no bin and no proxy built ahead; a box is binned by the box's own bounds and has no
+      // proxy built ahead either, since its mesh is never cut.
+      const renderer::PropCollider* declared_body = instance_collider(scene, i);
+      if (declared_body != nullptr && declared_body->shape == renderer::PropShape::none) {
+        ++stats_.none_instances;
+        if (ahead) ++stats_.proxy_ahead_declared;
+        continue;
+      }
+      const bool box = declared_body != nullptr && declared_body->shape == renderer::PropShape::box;
       const geometry::ClusterMeshPart& part = scene.parts[instance.mesh];
       Aabb3 local = Aabb3::empty();
-      for (u32 c = 0; c < part.cluster_count; ++c) {
+      if (box) {
+        local.expand(declared_body->center - declared_body->half_extents);
+        local.expand(declared_body->center + declared_body->half_extents);
+      }
+      for (u32 c = 0; !box && c < part.cluster_count; ++c) {
         const geometry::ClusterDesc& cluster = scene.lod.mesh.clusters[part.first_cluster + c];
         local.expand(cluster.center - Vec3(cluster.radius));
         local.expand(cluster.center + Vec3(cluster.radius));
       }
       if (local.is_empty()) continue;
       // The bounds in the instance's cell's frame (float32 the size of the cell and the mesh), then
-      // to millimetres of the world from the cell's corner in f64 (`cell_frame_matrix`).
-      const Aabb3 bounds = transform_aabb(cell_frame_matrix(instance), local);
+      // to millimetres of the world from the cell's corner in f64 (`cell_frame_matrix`); a box's
+      // through the instance's own frame, which has no fit.
+      const Aabb3 bounds = transform_aabb(
+          box ? instance_frame_matrix(instance, scene) : cell_frame_matrix(instance), local);
       const WorldPos corner = cell_corner(instance);
       const i64 x0 = floor_div(floor_mm(corner.x + static_cast<f64>(bounds.min.x)), tile_mm_);
       const i64 x1 = floor_div(floor_mm(corner.x + static_cast<f64>(bounds.max.x)), tile_mm_);
@@ -549,7 +587,8 @@ bool SceneCollision::create(physics::World& physics, const renderer::SceneData& 
       // ahead from the first `prefetch` on (W200), nearest first by where it stands: the centre of
       // its bounds, not its instance's origin, which an import that keeps its vertices in its
       // tile's coordinates under identity instances puts at one point for every building.
-      if (ahead) {
+      if (ahead && box) ++stats_.proxy_ahead_declared;
+      if (ahead && !box) {
         Placement placed;
         if (decompose(cell_frame_matrix(instance), placed)) {
           AheadRow row;
@@ -679,6 +718,8 @@ void SceneCollision::note_proxies() const noexcept {
   stats_.proxy_ahead_wait_ns = proxy_stats_.ahead_wait_ns;
   stats_.max_proxy_ahead_wait_ns = proxy_stats_.max_ahead_wait_ns;
   stats_.proxy_ahead_claimed = proxy_stats_.ahead_claimed;
+  stats_.box_shapes = proxy_stats_.box_shapes;
+  stats_.box_triangles = proxy_stats_.box_triangles;
 }
 
 // ---- the ground
@@ -1943,6 +1984,89 @@ bool SceneCollision::add_piece(u32 mesh, const Mat4& linear, WorldPos at, WorldP
   return true;
 }
 
+// **A declared box's shape** (W206; docs: "How an instance collides"): the box's eight corners in
+// the instance's frame at its scale — `center` plus and minus `half_extents`, each times the scale
+// — and its twelve triangles, counter-clockwise from outside (put back round by a mirror's scale),
+// as a mesh shape: the backend's mesh, so a box piece sits in the tile's compound beside the
+// proxies and is met as they are. One a collider, since the scene's table holds one box an
+// instance; built on first ask under no lock, as a proxy is, and the second of two threads drops
+// its own. Its supports are its top (no source mesh), and it has no doors: a building declared a
+// box is a box.
+const SceneCollision::Proxy* SceneCollision::box_proxy_for(u16 collider, Vec3 scale,
+                                                           PlacementScratch& scratch) {
+  {
+    std::lock_guard<std::mutex> lock(proxies_mutex_);
+    if (const std::unique_ptr<Proxy>* found = box_proxies_.find_value(collider))
+      return (*found)->shape ? found->get() : nullptr;
+  }
+  const renderer::PropCollider* body = declared(collider);
+  if (body == nullptr || body->shape != renderer::PropShape::box) return nullptr;
+  Vector<Vec3>& vertices = scratch.vertices;
+  Vector<u32>& indices = scratch.indices;
+  vertices.clear();
+  indices.clear();
+  scratch.parts.clear();
+  for (u32 k = 0; k < 8; ++k) {
+    const Vec3 corner{
+        body->center.x + ((k & 1u) != 0 ? body->half_extents.x : -body->half_extents.x),
+        body->center.y + ((k & 2u) != 0 ? body->half_extents.y : -body->half_extents.y),
+        body->center.z + ((k & 4u) != 0 ? body->half_extents.z : -body->half_extents.z)};
+    vertices.push_back(Vec3{corner.x * scale.x, corner.y * scale.y, corner.z * scale.z});
+  }
+  // Two triangles a face, wound counter-clockwise seen from outside: -x, +x, -y, +y, -z, +z.
+  constexpr u32 k_faces[12][3] = {{0, 4, 6}, {0, 6, 2}, {1, 3, 7}, {1, 7, 5}, {0, 1, 5}, {0, 5, 4},
+                                  {2, 6, 7}, {2, 7, 3}, {0, 2, 3}, {0, 3, 1}, {4, 5, 7}, {4, 7, 6}};
+  const bool mirrored = ((scale.x < 0.0f) != (scale.y < 0.0f)) != (scale.z < 0.0f);
+  for (const auto& face : k_faces) {
+    indices.push_back(face[0]);
+    indices.push_back(mirrored ? face[2] : face[1]);
+    indices.push_back(mirrored ? face[1] : face[2]);
+    if (config_.keep_shapes) scratch.parts.push_back(0u);
+  }
+  auto proxy = std::make_unique<Proxy>();
+  if (config_.keep_shapes) {
+    proxy->vertices = vertices;
+    proxy->indices = indices;
+    proxy->parts = scratch.parts;
+  }
+  fill_supports(nullptr, scale, scratch, *proxy);
+  if (physics_->build_mesh(std::span<const Vec3>(vertices.data(), vertices.size()),
+                           std::span<const u32>(indices.data(), indices.size()),
+                           proxy->shape) == physics::Status::Ok)
+    proxy->triangles = indices.size() / 3;
+  std::lock_guard<std::mutex> lock(proxies_mutex_);
+  if (const std::unique_ptr<Proxy>* found = box_proxies_.find_value(collider))
+    return (*found)->shape ? found->get() : nullptr;  // another thread's: this one goes
+  ++proxy_stats_.box_shapes;
+  proxy_stats_.box_triangles += proxy->triangles;
+  const Proxy* out = proxy->shape ? proxy.get() : nullptr;
+  box_proxies_.try_emplace(collider, std::move(proxy));
+  return out;
+}
+
+bool SceneCollision::add_box_piece(u32 mesh, u16 collider, const Mat4& linear, WorldPos at,
+                                   WorldPos corner, PlacementScratch& scratch, u32 instance,
+                                   u32 entry) {
+  Placement placed;
+  if (!decompose(linear, placed)) return false;
+  const Proxy* proxy = box_proxy_for(collider, placed.scale, scratch);
+  if (proxy == nullptr) return false;
+  physics::BuiltChild child;
+  child.shape = &proxy->shape;
+  child.transform.position = relative(at, corner);
+  child.transform.rotation = placed.rotation;
+  scratch.children.push_back(child);
+  PieceRecord record;  // in child order, as every piece's (A43)
+  record.mesh = mesh;
+  record.instance = instance;
+  record.entry = entry;
+  record.offset = child.transform.position;
+  record.rotation = placed.rotation;
+  record.proxy = proxy;  // the box cache's: stable for the consumer's life
+  scratch.records.push_back(record);
+  return true;
+}
+
 // Every piece on the tile as one static compound of shared proxies: one body a tile whatever the
 // tile holds (a ruin laid in blocks is hundreds of pieces), with the compound's own tree doing the
 // culling the broadphase would otherwise do per piece. Its shape is built here, on whichever thread
@@ -1954,6 +2078,8 @@ void SceneCollision::gather_placements(world::TileCoord coord, PlacementScratch&
   out.compound_bytes = 0;
   out.ok = true;
   out.records.clear();
+  out.box_pieces = 0;
+  out.none_placements = 0;
   release_tile_proxies(out.tile_proxies);
   scratch.children.clear();
   scratch.records.clear();
@@ -2071,6 +2197,23 @@ void SceneCollision::gather_placements(world::TileCoord coord, PlacementScratch&
           }
           disc(p, *reach);
         }
+        // **A streamed instance's declared body** (W206): a `None` has no piece and a box is the
+        // box in the placement's own frame at its origin, its mesh never cut. Only after the disc,
+        // so what the entries after it keep off is the drawn tile's either way.
+        if (const renderer::PropCollider* body = declared(p.collider)) {
+          if (body->shape == renderer::PropShape::none) {
+            ++out.none_placements;
+            ++nth;
+            continue;
+          }
+          if (body->shape == renderer::PropShape::box) {
+            const bool added = add_box_piece(mesh, p.collider, mat4_from_transform(p.turn()),
+                                             p.position, corner, scratch, k_no_index, e);
+            out.box_pieces += added ? 1u : 0u;
+            name_piece(added, p);
+            continue;
+          }
+        }
         const Mat4 fit = mesh < scene_->mesh_fit.size() ? scene_->mesh_fit[mesh] : Mat4::identity();
         // Where the renderer stands the same placement (`renderer::instance_translation`): the
         // fit's offset through the rotation and scale in float32, the size of the mesh, and the
@@ -2087,6 +2230,16 @@ void SceneCollision::gather_placements(world::TileCoord coord, PlacementScratch&
   if (const Vector<u32>* bin = bins_.find_value(key)) {
     for (const u32 i : *bin) {
       const gfx::InstanceDesc& instance = scene_->instances[i];
+      // A declared box (W206): binned by its box (`create`), its piece the box at the instance's
+      // origin, in the instance's frame. (A declared `None` was never binned.)
+      if (instance_collider(*scene_, i) != nullptr) {
+        const Mat4 frame = instance_frame_matrix(instance, *scene_);
+        const bool added = add_box_piece(instance.mesh, scene_->instance_colliders[i], frame,
+                                         cell_corner(instance) + DVec3{frame.c[3].xyz()}, corner,
+                                         scratch, i, k_no_index);
+        out.box_pieces += added ? 1u : 0u;
+        continue;
+      }
       if (add_piece(instance.mesh, cell_frame_matrix(instance),
                     to_world(gfx::instance_cell(instance)), corner, scratch, i, k_no_index) &&
           i < hung_houses_.size() && hung_houses_[i] != 0)
@@ -2122,6 +2275,8 @@ bool SceneCollision::build_placements(Tile& tile, Build* build) {
     stats_.placement_ns += time::monotonic_ns() - start;
   }
   tile.pieces = 0;
+  stats_.box_pieces += placed->box_pieces;  // W206: what the tile's declarations made of it
+  stats_.none_placements += placed->none_placements;
   // The references the gather took go with the tile, and are given back when it is let go
   // (`deactivate`) — or here, when the tile gets no body to hold them.
   tile.tile_proxies = std::move(placed->tile_proxies);

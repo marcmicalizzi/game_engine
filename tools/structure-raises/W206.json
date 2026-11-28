@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W206",
+  "reason": "An instance says how it collides (Instance version 5): scene_collision.md's section How an instance collides, with the reader's paragraph on renderer.md and Placement::collider on scene_gen.md",
+  "date": "2026-11-28",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 728,
+    "page:docs/subsystems/scene_collision.md": 7324,
+    "page:docs/subsystems/scene_gen.md": 398
+  }
+}

@@ -120,6 +120,7 @@ scene_gen::Placement placement_of(const Entry& entry, u32 index, u8 ring) noexce
   p.scale = instance.scale;
   p.mesh = rings[ring < rings.size() ? ring : rings.size() - 1];
   p.id = instance.id;
+  p.collider = static_cast<u16>(instance.collision);  // the reader numbers it in two bytes (W206)
   return p;
 }
 

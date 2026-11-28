@@ -57,6 +57,12 @@ The opened set: the instances (`scene::AuthoredInstance`, 64 bytes, pinned in `t
 the form sets (per ring, the entry's resident mesh it draws), and the filing — every instance index
 sorted by (tile, id), the tiles that hold one, and where each tile's run starts.
 
+**An instance's declared body** (2026-11-28, roadmap W206; [scene_collision](scene_collision.md#how-an-instance-collides)):
+`AuthoredInstance::collision` is the number the reader gave the file's `Instance.collision` in the
+scene's table of declared bodies (0: none declared, its mesh's proxy), in the four bytes of padding
+after `forms`, so the record is 64 bytes still; every placement of the instance carries it, in every
+ring, as `scene_gen::Placement::collider`. Nothing here reads it: the walker's collision does.
+
 ## Public API
 
 - `authored::k_generator` — `"authored"`, the registered name.

@@ -318,6 +318,18 @@ struct Stats {
   i64 max_proxy_ahead_wait_ns = 0;
   u64 proxy_ahead_claimed = 0;
   u64 proxy_ahead_withdrawn = 0;
+  // **How an instance collides** (W206; docs: "How an instance collides"): the scene's instances
+  // the builds ahead skip because they declare a box or no body (`proxy_ahead_declared`, at
+  // `create`); the scene's instances given no body by a declared `None` (`none_instances`, at
+  // `create`); the declared boxes' shapes built, one a box and twelve triangles each, never a cut
+  // (`box_shapes`, `box_triangles`); and, over the activations, the pieces placed as a declared box
+  // and the streamed placements left out as a declared `None` (`box_pieces`, `none_placements`).
+  u32 proxy_ahead_declared = 0;
+  u32 none_instances = 0;
+  u32 box_shapes = 0;
+  u32 box_triangles = 0;
+  u64 box_pieces = 0;
+  u64 none_placements = 0;
   // A game's props (`set_props`; docs: "Props"): handed now, with a body now (their tile held, a
   // shape that collides), and the bodies made and let go over the consumer's life.
   // `prop_moves`: bodies put at a prop's new place, which is what a moved prop costs once its body
@@ -787,6 +799,8 @@ class SceneCollision {
     i64 ahead_wait_ns = 0;
     i64 max_ahead_wait_ns = 0;
     u64 ahead_claimed = 0;
+    u32 box_shapes = 0;  // W206, the declared boxes' shapes (`box_proxy_for`)
+    u32 box_triangles = 0;
   };
   // What one thread's placements build uses, reused: the tick has one, a build ahead its own.
   struct PlacementScratch {
@@ -822,6 +836,10 @@ class SceneCollision {
     // The tile-handed proxies this gather took a reference to (`tile_proxies_`' keys), each once:
     // moved to the tile with its body, released by `release_tile_proxies` when either goes.
     Vector<u64> tile_proxies;
+    // W206: its pieces placed as a declared box, and its streamed placements a declared `None`
+    // left out; added to `Stats` when the tile takes them.
+    u32 box_pieces = 0;
+    u32 none_placements = 0;
   };
   struct Tile {
     world::TileCoord coord;
@@ -932,6 +950,19 @@ class SceneCollision {
   // read) standing at `at`, placed in the compound relative to the tile's `corner`.
   bool add_piece(u32 mesh, const Mat4& linear, WorldPos at, WorldPos corner,
                  PlacementScratch& scratch, u32 instance, u32 entry);
+  // **A declared box's piece** (W206; docs: "How an instance collides"): `collider` names
+  // `renderer::SceneData::colliders[collider - 1]`, a box in the instance's frame, which `linear`
+  // (the instance's own rotation and scale, never its mesh's fit) turns and scales, standing at
+  // the instance's origin `at`. Its shape is the box's twelve triangles, one a collider, built on
+  // first ask (`box_proxy_for`); the mesh is never cut. Thread-safe as `add_piece` is.
+  bool add_box_piece(u32 mesh, u16 collider, const Mat4& linear, WorldPos at, WorldPos corner,
+                     PlacementScratch& scratch, u32 instance, u32 entry);
+  const Proxy* box_proxy_for(u16 collider, Vec3 scale, PlacementScratch& scratch);
+  // The body the scene declares for collider `n` (0: none declared, the mesh's proxy).
+  const renderer::PropCollider* declared(u16 collider) const noexcept {
+    return collider != 0 && collider <= scene_->colliders.size() ? &scene_->colliders[collider - 1u]
+                                                                 : nullptr;
+  }
   // A far-forest mesh (`renderer::SceneData::far_forest`): drawn only where the tail is not.
   bool far_mesh(u32 mesh) const noexcept {
     return mesh < far_meshes_.size() && far_meshes_[mesh] != 0;
@@ -989,6 +1020,9 @@ class SceneCollision {
   // By (mesh, scale), under `proxies_mutex_`: a worker building a tile ahead and the tick building
   // one itself may ask at once.
   FlatMap<u64, std::unique_ptr<Proxy>> proxies_;
+  // The declared boxes' shapes (W206), by collider: one an instance that declares one, under
+  // `proxies_mutex_`, kept for the consumer's life as `proxies_` are.
+  FlatMap<u16, std::unique_ptr<Proxy>> box_proxies_;
   // By (identity, scale), under the same lock: the proxies of meshes that arrived with a tile.
   FlatMap<u64, std::unique_ptr<TileProxy>> tile_proxies_;
   ProxyStats proxy_stats_;
