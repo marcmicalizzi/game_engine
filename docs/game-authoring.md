@@ -486,7 +486,7 @@ the repository the SDK's tool builds a committed mesh (`content/test-scenes/tree
 into its `ddc/`, `info` reads it back, `matgen` writes one set at 64 texels into its
 `content/materials/generated`, and `matgen` with no `--out` refuses. Exported from `msvc-release` the
 SDK is 99.5 MB in 102 files and its zip 32.4 MB, of which `engine-content` is 25.4 MiB and 9.5 MiB
-compressed.
+compressed. T239 (2026-11-27) added two more: `bin/engine-host.exe` and `bin/engine-cli.exe` are there, and the SDK's `engine-cli` starts the SDK's `engine-host` outside any checkout and lists `render.load` and `render.capture`; with them the SDK exported from `msvc-debug` was 217.5 MB.
 
 The window host also exposes `GameTick.render_frame_ms`, `render_frame_serial` and
 `render_elapsed_s` (tick schema v3). These are observation only: the last wall-clock
