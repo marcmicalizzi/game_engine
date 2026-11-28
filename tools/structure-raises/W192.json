@@ -1,13 +1,14 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W192",
-  "reason": "W192 first slice: a water body drawn from a live state (the grid's descriptor, its slot copies and the record's wiring in GpuScene; water.md's section on it, renderer.md's sentence)",
+  "reason": "W192 first slice: a water body drawn from a live state (the grid's descriptor, slot copies, reads seam and wiring in GpuScene; the pool pass's two lines declaring the live state as reads; water.md's section, renderer.md's sentence)",
   "date": "2026-11-27",
   "by": "Marc Micalizzi",
   "deltas": {
-    "renderer.gpu_scene_cpp.lines": 121,
-    "renderer.gpu_scene_h.lines": 35,
+    "renderer.record_frame.lines": 2,
+    "renderer.gpu_scene_cpp.lines": 136,
+    "renderer.gpu_scene_h.lines": 55,
     "page:docs/subsystems/renderer.md": 435,
-    "page:docs/subsystems/water.md": 5765
+    "page:docs/subsystems/water.md": 7316
   }
 }
