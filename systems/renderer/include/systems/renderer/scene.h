@@ -782,6 +782,11 @@ struct SceneDesc {
   // Where on the Earth the scene is (`engine.scene.Georeference`, W186; scene_gen's
   // georeference.h), its form checked and nothing in it read. Null: the file says nothing of it.
   std::optional<scene::Georeference> georeference;
+  // The file's live domain of water (`engine.scene.LiveWater`, W191; docs/subsystems/water_live.md,
+  // "A scene's domain"), its form checked by the schema's read and nothing in it read here: the
+  // host that carries the capability makes it from this, so no host parses a scene's file a second
+  // time for one block (the forest's 165 MB file: 3.9 s of a load). Null: the file has none.
+  std::optional<scene::LiveWater> live_water;
   // ---- content classes (C64; renderer.md, "Content classes at load") ---------------------------
   // **The policy the scene is made under** (ADR-0073 decision 5): every instance is decided on it
   // when it is admitted (`admit_instance`), before its mesh's geometry is read. `agent-default`
@@ -1252,6 +1257,9 @@ struct SceneData {
   // Carried from the `SceneDesc`: where on the Earth the scene is (W186), for `render.scenes` and
   // tools; the picture never reads it.
   std::optional<scene::Georeference> georeference;
+  // Carried from the `SceneDesc`: the scene's live domain of water (W191), for the host that
+  // carries the capability; the renderer reads nothing of it.
+  std::optional<scene::LiveWater> live_water;
   // ---- what the scene was made under (C64; docs/content-classes.md, "What decided at
   // instantiation means") -----------------------------------------------------------------------
   // The policy it was loaded with (`SceneDesc::view_policy`), its game caps resolved against

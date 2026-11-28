@@ -3387,8 +3387,8 @@ int run_offscreen(Options& options, Interactive& interactive) {
         exit_code = fail("collision-draw", error);  // P62
         break;
       }
-      if (!options.scene.empty() &&
-          !view::live_water_load(options.scene, device, view_renderer, &error)) {
+      if (!view::live_water_load(scene_data.live_water ? &*scene_data.live_water : nullptr,
+                                 options.scene, device, view_renderer, &error)) {
         exit_code = fail("live water", error);  // W191 (live_water_view.h)
         break;
       }
@@ -6538,8 +6538,8 @@ int run_view(int argc, char** argv) {
       exit_code = fail("collision-draw", error);  // P62
       break;
     }
-    if (!options.scene.empty() &&
-        !view::live_water_load(options.scene, device, view_renderer, &error)) {
+    if (!view::live_water_load(scene_data.live_water ? &*scene_data.live_water : nullptr,
+                               options.scene, device, view_renderer, &error)) {
       exit_code = fail("live water", error);  // W191 (live_water_view.h)
       break;
     }

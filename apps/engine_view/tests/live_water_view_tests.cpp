@@ -212,6 +212,80 @@ TEST_CASE("engine-view: every repeat of a timed flight steps the same water from
   }
 }
 
+TEST_CASE("engine-view: a load reads the scene's file once, with a live domain or without") {
+  // W191's first form read and parsed the file a second time for its one block, inside the
+  // "renderer" stage: 3.9 s of the forest's 165 MB file, for a scene with no domain (2026-11-28).
+  // Held by a count, not a clock: the startup trace's `read_bytes`, the process's own OS reads over
+  // each stage (profiling.md, "The startup trace"). Each scene is padded to 32 MiB of whitespace:
+  // the "scene file" stage reads at least that, and no stage beside it reads as much again.
+  constexpr usize k_pad = usize{32} << 20;
+  const test::TempDir tmp("live_water_read_once");
+  std::string live;
+  REQUIRE(io::read_file(scene_path(), live) == io::Status::Ok);
+  REQUIRE(!live.empty());
+  REQUIRE(live.front() == '{');
+  const std::string none = R"({"format":"engine.scene.v1","name":"no live water",
+      "terrain":{"size":65,"extent":96,"seed":1,"dune_height":0.05,"dune_wavelength":40}})";
+  const std::string sources[2] = {live, none};
+  for (u32 k = 0; k < 2; ++k) {
+    const bool has_domain = k == 0;
+    CAPTURE(has_domain);
+    const std::string scene = tmp.file(has_domain ? "live.json" : "none.json");
+    const std::string text = "{" + std::string(k_pad, ' ') + sources[k].substr(1);
+    REQUIRE(io::write_file(scene, text) == io::Status::Ok);
+    const std::string trace = tmp.file(has_domain ? "live-trace.json" : "none-trace.json");
+    const Run run = run_view({"--scene", scene, "--offscreen", "--frames", "2", "--width", "160",
+                              "--height", "90", "--audio", "off", "--startup-trace", trace});
+    if (run.exit_code == 3) {
+      MESSAGE("engine-view unavailable here: " << run.output);
+      return;
+    }
+    if (ENGINE_VIEW_WATER_LIVE == 0 && has_domain) {
+      CHECK(run.exit_code == 1);
+      CHECK(run.output.find("which this build does not have") != std::string::npos);
+      continue;
+    }
+    REQUIRE_MESSAGE(run.exit_code == 0, run.output);
+    std::string trace_text;
+    REQUIRE(io::read_file(trace, trace_text) == io::Status::Ok);
+    JsonValue doc;
+    REQUIRE(parse_json(trace_text, doc).ok);
+    const JsonValue* events = doc.find("traceEvents");
+    REQUIRE(events != nullptr);
+    const JsonValue* file_stage = nullptr;
+    for (const JsonValue& e : events->as_array()) {
+      std::string_view ph, name;
+      if (e.find("ph")->get_string(ph) && ph == "X" && e.find("name")->get_string(name) &&
+          name == "scene file")
+        file_stage = &e;
+    }
+    REQUIRE_MESSAGE(file_stage != nullptr, trace_text.substr(0, 2000));
+    u64 file_read = 0;
+    REQUIRE(file_stage->find("args")->find("read_bytes")->get_u64(file_read));
+    if (file_read == 0) {
+      MESSAGE("this platform does not count a process's reads");
+      return;
+    }
+    CHECK(file_read >= k_pad);
+    // Every stage beside it: the same thread, the same parent.
+    const std::string tid = write_json(*file_stage->find("tid"));
+    const std::string parent = write_json(*file_stage->find("args")->find("parent"));
+    u32 siblings = 0;
+    for (const JsonValue& e : events->as_array()) {
+      std::string_view ph, name;
+      if (&e == file_stage || !e.find("ph")->get_string(ph) || ph != "X") continue;
+      if (write_json(*e.find("tid")) != tid || write_json(*e.find("args")->find("parent")) != parent)
+        continue;
+      REQUIRE(e.find("name")->get_string(name));
+      u64 read = 0;
+      REQUIRE(e.find("args")->find("read_bytes")->get_u64(read));
+      CHECK_MESSAGE(read < k_pad, std::string(name) << " read " << read << " bytes");
+      ++siblings;
+    }
+    CHECK(siblings > 3);
+  }
+}
+
 TEST_CASE("engine-view: a scene with no live domain has no live water and no frame step time") {
   // ADR-0081 decision 12: nothing is made, so nothing is reported and nothing is timed.
   const test::TempDir tmp("live_water_none");

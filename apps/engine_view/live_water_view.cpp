@@ -3,8 +3,6 @@
 #include "fly_camera.h"
 
 #include <core/json/json.h>
-#include <core/schema/json_reflect.h>
-#include <foundation/io/vfs.h>
 #include <schemas/scene.h>
 
 #include <cstdio>
@@ -12,49 +10,8 @@
 
 // docs/subsystems/water_live.md, "A scene's domain"; ADR-0081 decisions 5, 13 and 15. The one
 // place engine-view reads ENGINE_VIEW_WATER_LIVE, once: the capability's half below, the build
-// without it after the `#else`.
-
-namespace engine::view {
-
-namespace {
-
-std::string schema_errors(const schema::ReadContext& ctx) {
-  std::string text;
-  for (const schema::Diagnostic& d : ctx.diagnostics) {
-    if (!text.empty()) text += "; ";
-    text += d.path.empty() ? d.message : d.path + ": " + d.message;
-  }
-  return text.empty() ? std::string("not a live domain") : text;
-}
-
-// The block, or false with a sentence; `present` false for a scene with none.
-bool read_block(const std::string& scene_path, scene::LiveWater& block, bool& present,
-                std::string* error) {
-  present = false;
-  std::string text;
-  if (io::read_file(scene_path, text) != io::Status::Ok) {
-    if (error != nullptr) *error = scene_path + ": cannot read it for its live_water block";
-    return false;
-  }
-  JsonValue value;
-  if (const JsonParseResult parsed = parse_json(text, value); !parsed.ok) {
-    if (error != nullptr) *error = scene_path + ": " + parsed.message;
-    return false;
-  }
-  const JsonValue* entry = value.find("live_water");
-  if (entry == nullptr || entry->is_null()) return true;
-  schema::ReadContext ctx;
-  if (!schema::from_json(block, *entry, ctx) || !ctx.ok()) {
-    if (error != nullptr) *error = scene_path + ": live_water: " + schema_errors(ctx);
-    return false;
-  }
-  present = true;
-  return true;
-}
-
-}  // namespace
-
-}  // namespace engine::view
+// without it after the `#else`. The block comes from the renderer's one read of the scene's file
+// (`renderer::SceneData::live_water`): this file opens no scene file of its own.
 
 #if ENGINE_VIEW_WATER_LIVE
 
@@ -143,15 +100,13 @@ void live_water_attach(FlySession& session, u32 session_hz, const f64* world_rat
   session.set_tick_observer(&observe_tick, &s);
 }
 
-bool live_water_load(const std::string& scene_path, const gfx::Device& device,
-                     renderer::SceneRenderer& renderer, std::string* error) {
-  scene::LiveWater block;
-  bool present = false;
-  if (!read_block(scene_path, block, present, error)) return false;
-  if (!present) return true;
+bool live_water_load(const scene::LiveWater* block, const std::string& scene_path,
+                     const gfx::Device& device, renderer::SceneRenderer& renderer,
+                     std::string* error) {
+  if (block == nullptr) return true;
   auto state = std::make_unique<State>();
   water_live::DomainDesc domain;
-  if (!water_live::domain_from_block(block, domain, error)) {
+  if (!water_live::domain_from_block(*block, domain, error)) {
     if (error != nullptr) *error = scene_path + ": " + *error;
     return false;
   }
@@ -268,12 +223,9 @@ water_live::LiveWater* live_water() noexcept {
 
 namespace engine::view {
 
-bool live_water_load(const std::string& scene_path, const gfx::Device&, renderer::SceneRenderer&,
-                     std::string* error) {
-  scene::LiveWater block;
-  bool present = false;
-  if (!read_block(scene_path, block, present, error)) return false;
-  if (!present || block.tier != scene::LiveWaterTier::Live) return true;
+bool live_water_load(const scene::LiveWater* block, const std::string& scene_path,
+                     const gfx::Device&, renderer::SceneRenderer&, std::string* error) {
+  if (block == nullptr || block->tier != scene::LiveWaterTier::Live) return true;
   if (error != nullptr)
     *error = scene_path +
              ": live_water names a live domain, which this build does not have: its capability "
