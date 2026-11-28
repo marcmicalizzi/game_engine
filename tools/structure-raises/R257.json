@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R257",
+  "reason": "R257's pointer to its page in renderer.md (four lines; the detail is on docs/experiments/reflection-reach.md) and its row in the experiments index",
+  "date": "2026-11-27",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 394,
+    "page:docs/experiments/README.md": 625
+  }
+}

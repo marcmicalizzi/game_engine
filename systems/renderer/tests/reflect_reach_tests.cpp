@@ -349,6 +349,7 @@ TurnCount count_turn(f64 from_deg, const HeadingCount& from, f64 to_deg, const H
 
 struct TierCount {
   std::string name;
+  std::string error;  // why the tier did not build: "unavailable" on a device without it
   bool ran = false;
   HeadingCount headings[k_heading_count];
   TurnCount turns[k_heading_count - 1];
@@ -385,8 +386,12 @@ const Measurement& measure() {
     }
     tier.name = t == 0 ? "default raster" : "--raster rt --shadows rt";
     Rig rig;
-    if (!rig.build(gpu.device, fixture_file("scene.json"), tmp.file("ddc"), settings) ||
-        !rig.traced) {
+    if (!rig.build(gpu.device, fixture_file("scene.json"), tmp.file("ddc"), settings)) {
+      tier.error = rig.error;
+      m.tiers.push_back(tier);
+      continue;
+    }
+    if (!rig.traced) {
       m.tiers.push_back(tier);
       continue;
     }
@@ -424,6 +429,8 @@ TEST_CASE(
   }
   for (const TierCount& tier : m.tiers) {
     CAPTURE(tier.name);
+    // A tier the device cannot run says so; any other failure to build is the case's.
+    CHECK_MESSAGE((tier.error.empty() || tier.error == "unavailable"), tier.error);
     if (!tier.ran) {
       MESSAGE(tier.name << ": this device does not trace a reflection");
       continue;
@@ -646,8 +653,12 @@ TEST_CASE("reflect reach: the eye's shell by its radius, on the fixture and on a
   // The fixture at 30 degrees: what each radius brings into the pane.
   {
     Rig rig;
-    if (!rig.build(gpu.device, fixture_file("scene.json"), tmp.file("ddc"), settings) ||
-        !rig.traced) {
+    if (!rig.build(gpu.device, fixture_file("scene.json"), tmp.file("ddc"), settings)) {
+      REQUIRE_MESSAGE(rig.error == "unavailable", rig.error);
+      MESSAGE("skipped: this device does not trace");
+      return;
+    }
+    if (!rig.traced) {
       MESSAGE("skipped: this device does not trace a reflection");
       return;
     }

@@ -2280,16 +2280,9 @@ water's mirror — and the sky beyond. `Stats::surface_reflect_views` counts the
 it.
 
 **What that leaves out, counted** (R257, [the page](../experiments/reflection-reach.md)): on
-`content/test-scenes/glass-reach` — a glass front and towers behind and beside the eye at 20 to
-250 m, authored in metres — the front's mirror rays are held against the whole scene traced on the
-CPU (`reflect_reach_tests.cpp`), and at six headings from one eye 0 to 14,094 of the pane's pixels
-show the sky where a tower stands, and 5,357 pixels change between two headings for the same
-direction from the eye (a tower entering the view enters the mirror). A shell of 256 m holds every
-tower at every heading; the page has its cost by radius, on a city of 2,026 towers too, what the
-engines that ship ray-traced reflections hold off screen, and the recommendation. Two facts the
-fixture found: **occlusion drops nothing** from a frame that builds structures, so a tower hidden
-from the eye in the view is in the mirror; and **a non-uniformly scaled instance reaches farther**
-than its size, since the cull's sphere is its mesh's times its largest scale.
+`content/test-scenes/glass-reach` the front's mirror rays are held against the whole scene traced
+on the CPU (`reflect_reach_tests.cpp`): up to 14,094 pane pixels show the sky where a tower stands,
+and 5,357 change as the camera turns; the page has the approaches, their cost and the recommendation.
 
 **A scene with no smooth surface pays nothing.** Every line sits behind a specialization constant,
 `k_scene_reflect` (`gfx::k_spec_scene_reflect`, 71), **false unless a pipeline sets it**, which the
