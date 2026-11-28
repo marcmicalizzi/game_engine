@@ -207,6 +207,11 @@ TEST_CASE("water_live: a recording that was not submitted is recorded again from
     graph.reset();
     REQUIRE(b.record(graph, nullptr, "water_live", 1, &error));
     CHECK(graph.pass_count() == 0);
+    // Its reader still finds the state: the committed copy, imported for it, at the frame's tick.
+    const water_live::StateView view = b.reader(graph);
+    CHECK(view.state_address == b.step().state_buffer(b.step().current_copy()).address);
+    CHECK(view.bed_address == b.step().bed_buffer().address);
+    CHECK(view.tick == t);
   }
   b.finish();
   CHECK(b.step().state_hash(&error) == expected);

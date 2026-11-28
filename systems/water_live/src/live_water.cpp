@@ -346,7 +346,9 @@ StateView LiveWater::reader(gfx::RenderGraph& graph) {
     imported_graph_ = &graph;
     imports_valid_ = true;
   }
-  const u32 copy = step_.current_copy();
+  // This recording's step, if it recorded, left the copy it wrote; otherwise the last committed one
+  // holds the state (a recording that was never submitted changed nothing on the card).
+  const u32 copy = recorded_slot_ >= 0 ? step_.current_copy() : committed_copy_;
   view.state = imports_.state[copy];
   view.bed = imports_.bed;
   view.state_address = step_.state_buffer(copy).address;
