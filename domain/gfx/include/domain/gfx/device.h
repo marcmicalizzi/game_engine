@@ -157,6 +157,13 @@ class Device {
   // nothing to write or the write landed.
   const PipelineCacheReport& pipeline_cache() const noexcept;
   bool save_pipeline_cache() noexcept;
+  // The same write in two halves, for a host that writes the file off its call's path (T239,
+  // `PipelineCacheWriter`): `pipeline_cache_data` gives the driver's bytes when the cache grew
+  // past what was loaded or last saved (false, `bytes` empty, otherwise or with no cache), and
+  // `pipeline_cache_saved` records a write of that many bytes that landed, so neither the next
+  // take nor `destroy` writes the same again. Both on the thread that owns the device.
+  bool pipeline_cache_data(std::string& bytes) noexcept;
+  void pipeline_cache_saved(u64 bytes) noexcept;
 
   // **A lost device** (device_lost.h, roadmap T212). The host's handler, called once with the
   // loss and the device's fault on the first `VK_ERROR_DEVICE_LOST` gfx meets; it must not return.

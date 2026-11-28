@@ -11,8 +11,10 @@
 #include <foundation/io/vfs.h>
 
 #include <doctest/doctest.h>
+#include <test_environment.h>
 #include <test_temp_dir.h>
 
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <shaders/fill.spv.h>
@@ -165,6 +167,14 @@ TEST_CASE("pipeline cache: written when a pipeline grew it, read back, and the s
   REQUIRE(tmp.ok());
   gfx::DeviceOptions options;
   options.pipeline_cache_dir = tmp.file("pipeline-cache");
+  // The test main keeps every device's cache off (test_environment.h, `k_pipeline_cache_env`):
+  // with it off, a directory changes nothing; this case turns it on over its own scratch.
+  {
+    gfx::Device device;
+    if (!gfx_test::open_device(device, options)) return;
+    CHECK_FALSE(device.pipeline_cache().enabled);
+  }
+  const test::ScopedEnv cache_on(test::k_pipeline_cache_env, "1");
 
   Vector<u32> first;
   std::string path;
@@ -223,6 +233,87 @@ TEST_CASE("pipeline cache: written when a pipeline grew it, read back, and the s
     REQUIRE(fill(device, plain));
     CHECK(plain == first);
   }
+}
+
+// **The write off a call's path** (T239; pipeline_cache.h, `PipelineCacheWriter`): held by counts,
+// never a clock. A write that cannot finish until the case lets it go has started when `start`
+// returns and has not landed; a second `start` while it runs is refused (one write in flight); the
+// case lets it go, `finish` waits for it, and its answer is taken once. A failed write is said as
+// failed. The host's calls hand their bytes here, so a reply never waits for the file.
+namespace {
+struct HeldWrite {
+  std::atomic<bool> release{false};
+  std::atomic<u32> writes{0};
+  bool answer = true;
+  std::string last;
+};
+bool held_write(void* context, std::string_view, std::string_view bytes) noexcept {
+  HeldWrite& w = *static_cast<HeldWrite*>(context);
+  while (!w.release.load(std::memory_order_acquire))
+    std::this_thread::yield();
+  w.last = std::string(bytes);
+  w.writes.fetch_add(1, std::memory_order_relaxed);
+  return w.answer;
+}
+}  // namespace
+
+TEST_CASE("pipeline cache: the writer writes off the caller's thread, one write at a time") {
+  HeldWrite held;
+  gfx::PipelineCacheWriter writer(&held_write, &held);
+  gfx::PipelineCacheWriter::Finished done;
+  CHECK_FALSE(writer.take_finished(done));  // nothing written yet
+  REQUIRE(writer.start("a.bin", std::string(64, 'a')));
+  // `start` returned with the write held: started, not landed, and in flight.
+  CHECK(writer.started() == 1);
+  CHECK(writer.written() == 0);
+  CHECK(held.writes.load() == 0);
+  CHECK(writer.busy());
+  CHECK_FALSE(writer.take_finished(done));
+  CHECK_FALSE(writer.start("a.bin", std::string(96, 'b')));  // one in flight
+  CHECK(writer.started() == 1);
+  held.release.store(true, std::memory_order_release);
+  writer.finish();
+  CHECK_FALSE(writer.busy());
+  CHECK(writer.written() == 1);
+  REQUIRE(writer.take_finished(done));
+  CHECK(done.ok);
+  CHECK(done.bytes == 64);
+  CHECK(held.last == std::string(64, 'a'));
+  CHECK_FALSE(writer.take_finished(done));  // taken once
+  // A write that fails is said as failed, and the next one may start.
+  held.answer = false;
+  REQUIRE(writer.start("a.bin", std::string(80, 'c')));
+  writer.finish();
+  REQUIRE(writer.take_finished(done));
+  CHECK_FALSE(done.ok);
+  CHECK(writer.failed() == 1);
+  CHECK(writer.started() == 2);
+}
+
+// **What a crash between the write and the rename leaves** (T239; pipeline_cache.h,
+// `sweep_pipeline_cache_temps`): a temporary copy older than the age is removed when a device
+// opens its cache, one younger is left (it may be a write in flight), and nothing else is touched.
+TEST_CASE("pipeline cache: a crash's temporary file is swept by its age, and nothing else") {
+  const test::TempDir tmp("gfx_pipeline_cache_sweep");
+  REQUIRE(tmp.ok());
+  const std::string dir = tmp.file("pipeline-cache");
+  REQUIRE(io::make_directories(dir) == io::Status::Ok);
+  const char* names[] = {"10de-2b85-9a4a8000.bin.4242.0.tmp", "10de-2b85-9a4a8000.bin", "notes.tmp",
+                         "10de-2b85-9a4a8000.bin.x.0.tmp"};
+  for (const char* name : names)
+    REQUIRE(io::write_file(io::join_path(dir, name), "x") == io::Status::Ok);
+  io::FileInfo info;
+  REQUIRE(io::stat_file(io::join_path(dir, names[0]), info) == io::Status::Ok);
+  // Younger than the age: kept.
+  CHECK(gfx::sweep_pipeline_cache_temps(dir, info.modified_unix_ms + 60 * 1000) == 0);
+  CHECK(io::exists(io::join_path(dir, names[0])));
+  // Older: the crash's copy goes, the cache, an unrelated file and a name not of the form stay.
+  CHECK(gfx::sweep_pipeline_cache_temps(
+            dir, info.modified_unix_ms + gfx::k_pipeline_cache_temp_age_ms + 60 * 1000) == 1);
+  CHECK_FALSE(io::exists(io::join_path(dir, names[0])));
+  for (u32 i = 1; i < 4; ++i)
+    CHECK(io::exists(io::join_path(dir, names[i])));
+  CHECK(gfx::sweep_pipeline_cache_temps(tmp.file("missing"), 0) == 0);
 }
 
 // The batch (pipeline_batch.h; gfx.md, "Pipelines created in parallel"; R149): inside it a create

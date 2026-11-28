@@ -113,6 +113,51 @@ TEST_CASE("engine-view: the summary says which material pack the load used") {
   CHECK(used == tmp.file("pack"));
 }
 
+// T239 (AGENTS.md, "Test hygiene"): an engine-view a case starts with no `--ddc` keeps its pipeline
+// cache under the root found above it, the checkout's `ddc/`, shared by every test process at once.
+// The test main's switch (test_environment.h, `k_pipeline_cache_env`) keeps it off in every child;
+// this holds it, with no root named and with one: the summary's `load.pipeline_cache` says none.
+TEST_CASE("engine-view: a test's engine-view keeps no pipeline cache, with a root named or none") {
+  const test::TempDir tmp("engine_view_no_pipeline_cache");
+  REQUIRE(tmp.ok());
+  const auto cache_enabled = [](const Run& run, bool& out) {
+    usize end = run.output.size();
+    while (end > 0) {
+      usize begin = run.output.find_last_of('\n', end - 1);
+      begin = begin == std::string::npos ? 0 : begin + 1;
+      JsonValue summary;
+      if (begin < end && run.output[begin] == '{' &&
+          parse_json(std::string_view(run.output).substr(begin, end - begin), summary).ok) {
+        const JsonValue* load = summary.find("load");
+        const JsonValue* cache = load != nullptr ? load->find("pipeline_cache") : nullptr;
+        const JsonValue* enabled = cache != nullptr ? cache->find("enabled") : nullptr;
+        return enabled != nullptr && enabled->get_bool(out);
+      }
+      if (begin == 0) break;
+      end = begin - 1;
+    }
+    return false;
+  };
+  const std::vector<std::string> base = {"--offscreen", "--width", "64", "--height",
+                                         "48",          "--grid",  "17", "--frames",
+                                         "1",           "--audio", "off"};
+  std::vector<std::string> rooted = base;
+  rooted.push_back("--ddc");
+  rooted.push_back(tmp.file("ddc"));
+  const std::vector<std::string>* const runs[] = {&base, &rooted};
+  for (const std::vector<std::string>* args : runs) {
+    const Run run = view(*args);
+    if (run.exit_code == 3) {
+      MESSAGE("engine-view unavailable here: " << run.output);
+      return;
+    }
+    REQUIRE_MESSAGE(run.exit_code == 0, run.output);
+    bool enabled = true;
+    REQUIRE_MESSAGE(cache_enabled(run, enabled), run.output);
+    CHECK_MESSAGE(!enabled, "a test's engine-view kept a pipeline cache");
+  }
+}
+
 // R158 (apps.md, renderer.md "Sampling over time: the accumulation"): `--capture-channels motion`
 // writes the motion pass's vectors beside the picture: two f32 a pixel, a picture of them, and a
 // header that says the size and the picture's scale.

@@ -93,6 +93,11 @@ void read_no_default_materials() { set_environment(engine::test::k_default_mater
 // never inherited, like the pack's switch.
 void open_no_audio_device() { set_environment(engine::test::k_audio_auto_env, "null"); }
 
+// No test keeps a pipeline cache (T239; test_environment.h, `k_pipeline_cache_env`): every device
+// this process or a child opens makes its pipelines with none, so nothing writes the checkout's
+// `ddc/pipeline-cache/`. Always set, never inherited, like the switches above.
+void keep_no_pipeline_cache() { set_environment(engine::test::k_pipeline_cache_env, "0"); }
+
 // A test's label against its devices (roadmap T170; foundation/gpu_lock/device_hold.h). The
 // configure gives a test labelled `gpu` ENGINE_TEST_DEVICES=report; here it becomes a file in a
 // scratch directory of this run's own, which `gfx::Device::create` in this process or any process
@@ -142,6 +147,7 @@ int main(int argc, char** argv) {
   take_part_in_the_gpu_lock();
   read_no_default_materials();
   open_no_audio_device();
+  keep_no_pipeline_cache();
   TestRun run;
   run.begin();
   DeviceReport devices;

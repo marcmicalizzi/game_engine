@@ -402,6 +402,15 @@ image::Image image_of(u32 width, u32 height, const Vector<u8>& rgba) {
   return out;
 }
 
+// A camera's roll that is not a finite number is refused, as a date off the calendar is (T239;
+// protocol.md, "A camera's roll"): 1004, before anything is drawn. A JSON number past a float's
+// range is how one arrives.
+bool camera_admitted(const std::optional<protocol::RenderCamera>& camera,
+                     protocol::RpcError& error) {
+  if (!camera.has_value() || std::isfinite(camera->roll_deg)) return true;
+  error = invalid("camera.roll_deg must be a finite number of degrees");
+  return false;
+}
 renderer::Camera camera_of(const RenderHost::Scene& scene,
                            const std::optional<protocol::RenderCamera>& explicit_camera,
                            const std::optional<protocol::RenderOrbit>& orbit) {
@@ -857,13 +866,23 @@ bool render_load_followed(protocol::Context& ctx, const protocol::RenderLoadPara
   const renderer::RenderSettings& asked = request.settings;
 
   // **The device's pipeline cache** (T239; gfx.md, "The pipeline cache"): under the root this load
-  // names, else the host's own, as engine-view's is under its `--ddc` — the same directory from the
-  // same function, so a host and engine-view on one root share one file. It is the process's one
-  // device, so the call that opens it decides; `cache: false` on that call opens it with none.
-  const std::string cache_root = !params.cache ? std::string()
-                                 : !ddc_at.native.empty()
-                                     ? ddc_at.native
-                                     : protocol::derived_data_root(ctx, nullptr);
+  // names, else the root its data goes to — the host's own, or for a session with none its
+  // document's `out/ddc`, as `load_session` puts it — as engine-view's is under its `--ddc` or the
+  // root found above it: the same directory from the same function, so a host and engine-view on
+  // one root share one file. It is the process's one device, so the call that opens it decides;
+  // `cache: false` on that call opens it with none.
+  std::string cache_root;
+  if (params.cache) {
+    if (!ddc_at.native.empty()) {
+      cache_root = ddc_at.native;
+    } else {
+      protocol::RpcError no_session;
+      const protocol::Session* session = params.session.empty() || ctx.sessions == nullptr
+                                             ? nullptr
+                                             : ctx.sessions->require(params.session, no_session);
+      cache_root = protocol::derived_data_root(ctx, session);
+    }
+  }
   std::string device_error;
   gfx::Device* device = host->device(params.adapter, device_error, cache_root);
   if (device == nullptr) {
@@ -1052,7 +1071,9 @@ bool render_capture(protocol::Context& ctx, const protocol::RenderCaptureParams&
   }
   renderer::RenderRequest request;
   renderer::RenderSettings settings;
-  if (!call_request(*scene, params.settings, params.clock, request, settings, error)) return false;
+  if (!call_request(*scene, params.settings, params.clock, request, settings, error) ||
+      !camera_admitted(params.camera, error))
+    return false;
   // The request is read whole before its directory is admitted, so a malformed one is answered as
   // malformed (1004) wherever it would write; still before anything is drawn or written. A kept
   // capture with no directory touches no disk; every other one writes under the roots.
@@ -1226,7 +1247,9 @@ bool render_benchmark(protocol::Context& ctx, const protocol::RenderBenchmarkPar
   }
   renderer::RenderRequest request;
   renderer::RenderSettings settings;
-  if (!call_request(*scene, params.settings, params.clock, request, settings, error)) return false;
+  if (!call_request(*scene, params.settings, params.clock, request, settings, error) ||
+      !camera_admitted(params.camera, error))
+    return false;
   // The camera the moving ground is laid out round: the path's first frame, or the still one.
   const u32 path_frames =
       flythrough ? (params.path_frames != 0 ? params.path_frames : path.frame_count()) : 0u;
@@ -1479,7 +1502,9 @@ bool render_evaluate(protocol::Context& ctx, const protocol::RenderEvaluateParam
   }
   renderer::RenderRequest request;
   renderer::RenderSettings settings;
-  if (!call_request(*scene, params.settings, params.clock, request, settings, error)) return false;
+  if (!call_request(*scene, params.settings, params.clock, request, settings, error) ||
+      !camera_admitted(params.camera, error))
+    return false;
   renderer::ReferenceSettings reference_settings;
   if (!read_reference(params.reference, params.frame, reference_settings, error)) return false;
   // Read whole before the directory is admitted, as render.capture is: a malformed request is
@@ -1698,8 +1723,11 @@ bool render_unload(protocol::Context& ctx, const protocol::RenderUnloadParams& p
 
 bool render_scenes(protocol::Context& ctx, protocol::RenderScenesResult& out, protocol::RpcError&) {
   out.host_heap_bytes = mem::total_stats().bytes_current;
-  const RenderHost* host = host_of(ctx);
+  RenderHost* host = host_of(ctx);
   if (host == nullptr) return true;
+  // A question about the cache waits for the write in flight, so `saved_bytes` is the file's: the
+  // one call that waits for it, and never the call whose pipelines grew it (T239).
+  host->settle_pipeline_cache();
   for (const std::unique_ptr<RenderHost::Scene>& scene : host->scenes()) {
     protocol::RenderLoadedScene entry;
     entry.scene = scene->id;
@@ -1762,6 +1790,9 @@ bool render_scenes(protocol::Context& ctx, protocol::RenderScenesResult& out, pr
 }  // namespace
 
 RenderHost::~RenderHost() {
+  // The write in flight lands first and is recorded, so the device's end writes only what grew
+  // past it (T239).
+  settle_pipeline_cache();
   // The renderers hold pipelines and the scenes hold buffers; both must go before the device.
   for (const std::unique_ptr<Scene>& scene : scenes_)
     release(*scene);
@@ -1857,9 +1888,41 @@ gfx::Device* RenderHost::device(u32 adapter, std::string& error, std::string_vie
 
 void RenderHost::save_pipeline_cache() noexcept {
   if (!device_ready_) return;
+  collect_pipeline_cache();
   const u64 made = gfx::pipeline_creation_count(device_);
-  if (made == saved_creations_) return;
-  if (device_.save_pipeline_cache()) saved_creations_ = made;
+  if (made == saved_creations_ || made == failed_creations_) return;
+  // One write in flight: a later call, or the device's end, writes what this one would have.
+  if (cache_writer_.busy()) return;
+  std::string bytes;
+  if (!device_.pipeline_cache_data(bytes)) {
+    saved_creations_ = made;  // nothing grew (or no cache): nothing to write for this count
+    return;
+  }
+  writing_creations_ = made;
+  (void)cache_writer_.start(device_.pipeline_cache().path, std::move(bytes));
+}
+
+void RenderHost::collect_pipeline_cache() noexcept {
+  gfx::PipelineCacheWriter::Finished done;
+  if (!device_ready_ || !cache_writer_.take_finished(done)) return;
+  if (done.ok) {
+    device_.pipeline_cache_saved(done.bytes);
+    saved_creations_ = writing_creations_;
+    return;
+  }
+  // A root this process may not write (read-only, full): remembered for that pipeline count, so
+  // the calls after it do not copy the driver's cache and fail again, and said once.
+  failed_creations_ = writing_creations_;
+  if (!cache_warned_) {
+    cache_warned_ = true;
+    ENGINE_LOG_WARN(log_render, "pipeline cache not saved; tried again only when pipelines grow",
+                    log::field("path", device_.pipeline_cache().path));
+  }
+}
+
+void RenderHost::settle_pipeline_cache() noexcept {
+  cache_writer_.finish();
+  collect_pipeline_cache();
 }
 
 RenderHost::Scene* RenderHost::add_scene() {
@@ -1993,7 +2056,9 @@ bool compare_leaves_files(const JsonValue& params) {
 
 // **A call that may make pipelines writes the device's pipeline cache after it** (T239), when it
 // made any: a client often ends a host rather than closing it, so a cache written only when the
-// device goes would be lost with the process. The write is atomic, as engine-view's at its exit.
+// device goes would be lost with the process. The write is atomic, as engine-view's at its exit,
+// and off the call's path: the driver's bytes are taken here and the writer's thread writes the
+// file while the reply goes out (`RenderHost::save_pipeline_cache`).
 template <auto Handler, class Params, class Result>
 bool saving_pipelines(protocol::Context& ctx, const Params& params, Result& out,
                       protocol::RpcError& error) {

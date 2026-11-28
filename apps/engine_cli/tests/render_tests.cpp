@@ -17,6 +17,7 @@
 #endif
 
 #include <doctest/doctest.h>
+#include <test_environment.h>
 #include <test_paths.h>
 #include <test_temp_dir.h>
 
@@ -1333,8 +1334,8 @@ TEST_CASE("render: a scene file and its path written 10,000 km out draw the orig
   const test::TempDir tmp("engine_render_far_file");
   const std::string ddc = tmp.file("ddc");
   REQUIRE(write_text(tmp.file("cube.glb"), cube_glb()));
-  const f64 far = 156250.0 * 64.0;  // 10,000 km, whole cells
-  const Site sites[2] = {Site{}, Site{far, -far}};
+  const f64 far_m = 156250.0 * 64.0;  // 10,000 km, whole cells
+  const Site sites[2] = {Site{}, Site{far_m, -far_m}};
   const char* names[2] = {"origin", "far"};
   for (u32 s = 0; s < 2; ++s) {
     REQUIRE(write_text(tmp.file(std::string(names[s]) + ".json"), translated_scene(sites[s])));
@@ -1686,6 +1687,9 @@ bool flag(const JsonValue& object, std::string_view key) {
 TEST_CASE("render: a second host on one derived-data root makes its resolve from the cache") {
   const test::TempDir tmp("engine_render_pipeline_cache");
   REQUIRE(tmp.ok());
+  // Every host this case starts inherits the cache's switch on, and each names its root in the
+  // case's scratch (test_environment.h, `k_pipeline_cache_env`).
+  const test::ScopedEnv cache_on(test::k_pipeline_cache_env, "1");
   const std::string ddc = tmp.file("ddc");
   const std::string load = "{\"grid\":33,\"ddc\":" + json_path(ddc) + "}";
   struct Run {
@@ -1741,6 +1745,29 @@ TEST_CASE("render: a second host on one derived-data root makes its resolve from
   CHECK(runs[1].from_cache == runs[1].created);
   std::error_code ec;
   CHECK(std::filesystem::is_directory(std::filesystem::path(ddc) / "pipeline-cache", ec));
+}
+
+// **No test host writes a pipeline cache outside its scratch** (T239; AGENTS.md, "Test hygiene").
+// A host a case starts with no `ddc` would keep its device's cache in the host's own root, the
+// checkout's `ddc/`, which every test process of every suite would then read and rewrite at once.
+// The test main's switch (test_environment.h, `k_pipeline_cache_env`) is what keeps it off, for
+// every host every case starts however it is started; this holds it: a host started the way the
+// cases start one, loading with no root and with one, reports no cache.
+TEST_CASE("render: a test's host keeps no pipeline cache, with a root named or none") {
+  const test::TempDir tmp("engine_render_no_pipeline_cache");
+  REQUIRE(tmp.ok());
+  for (const std::string& load : {std::string(R"({"grid":17})"),
+                                  "{\"grid\":17,\"ddc\":" + json_path(tmp.file("ddc")) + "}"}) {
+    Host host;
+    REQUIRE(host.ok);
+    const JsonValue loaded = host.call("render.load", load);
+    if (skipped(loaded)) return;
+    (void)result_of(loaded);
+    const JsonValue* cache = pipeline_cache_of(host);
+    REQUIRE_MESSAGE((cache != nullptr && cache->is_object()), "an opened device reports its cache");
+    CHECK_MESSAGE(!flag(*cache, "enabled"), "a test's host kept a pipeline cache for " << load);
+    CHECK(number(*cache, "saved_bytes") == 0);
+  }
 }
 
 // G-T60: a camera's roll. A quarter turn of a square frame takes every pixel centre to a pixel
@@ -1843,6 +1870,13 @@ TEST_CASE("render: a camera rolled a quarter turn draws the level picture turned
     same_place +=
         std::memcmp(&level.ids[p * 3], &rolled.ids[p * 3], 3 * sizeof(u32)) == 0 ? 1u : 0u;
   CHECK(same_place * 2 < pixels);
+  // A roll that is not a finite number is refused, as a date off the calendar is: a JSON number
+  // past a float's range is how one arrives.
+  CHECK(error_code(host.call(
+            "render.capture",
+            "{\"scene\":\"" + id +
+                "\",\"camera\":{\"position\":[0,5,9],\"target\":[0,0,0],\"roll_deg\":1e39},"
+                "\"width\":8,\"height\":8,\"keep\":true}")) == k_invalid_argument);
 }
 
 // G-T65: a capture's date. One loaded scene serves two days: the sun stands where the sky's own

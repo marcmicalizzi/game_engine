@@ -39,6 +39,14 @@ inline constexpr const char* k_default_materials_env = "ENGINE_DEFAULT_MATERIALS
 // and only the opt-in device test (`ENGINE_AUDIO_DEVICE_TEST=1`) may pass one.
 inline constexpr const char* k_audio_auto_env = "ENGINE_AUDIO_AUTO";
 
+// The switch the test main and the bench main set to `0` for every test, bench and child process,
+// so no device keeps a pipeline cache (gfx.md, "The pipeline cache"; T239). An engine-view or
+// engine-host a case starts with no `--ddc` or `ddc` of its own would otherwise read and rewrite
+// `<checkout>/ddc/pipeline-cache/`, one file of tens of megabytes shared by every test process of
+// every suite at once (AGENTS.md, "Test hygiene"). A case that tests the cache names a directory
+// in its own scratch and holds `ScopedEnv(k_pipeline_cache_env, "1")` for the case.
+inline constexpr const char* k_pipeline_cache_env = "ENGINE_PIPELINE_CACHE";
+
 // Sets `name` to `value` (empty removes it) and restores what it was.
 class ScopedEnv {
  public:

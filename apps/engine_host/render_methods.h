@@ -14,6 +14,7 @@
 #include <core/base/macros.h>
 #include <core/containers/vector.h>
 #include <domain/gfx/device.h>
+#include <domain/gfx/pipeline_cache.h>
 #include <domain/protocol/rpc.h>
 #include <systems/doc_scene/doc_scene.h>
 #include <systems/renderer/early_pipelines.h>
@@ -82,8 +83,14 @@ class RenderHost {
   // lives in (gfx.md, "The pipeline cache"; T239), read only by the call that creates the device:
   // `render.load`'s, which names the root it loads under. Empty: no cache, as before.
   gfx::Device* device(u32 adapter, std::string& error, std::string_view cache_root = {});
-  // Writes the device's pipeline cache when pipelines were made since the last write (T239).
+  // Writes the device's pipeline cache when pipelines were made since the last write (T239): the
+  // driver's bytes taken here, the file written by the writer's own thread, so the call's reply
+  // never waits for the file (gfx.md, "The pipeline cache"). One write in flight; one that failed
+  // is not tried again until more pipelines are made, and warns once a process.
   void save_pipeline_cache() noexcept;
+  // Waits for the write in flight and records it: what `render.scenes` reports after, and what
+  // the device's end writes only the rest of.
+  void settle_pipeline_cache() noexcept;
 
   Scene* add_scene();
   Scene* find(std::string_view id) noexcept;
@@ -152,7 +159,12 @@ class RenderHost {
   u32 next_id_ = 1;
   KeptCapture kept_[k_kept_captures];
   u64 next_capture_ = 1;
-  u64 saved_creations_ = 0;  // `gfx::pipeline_creation_count` at the last write of the cache
+  u64 saved_creations_ = 0;         // `gfx::pipeline_creation_count` at the last write of the cache
+  u64 writing_creations_ = 0;       // the count the write in flight was taken at
+  u64 failed_creations_ = ~u64{0};  // the count whose write failed (T239)
+  bool cache_warned_ = false;       // the failure's one warning
+  gfx::PipelineCacheWriter cache_writer_;  // waits for its write in flight as it goes
+  void collect_pipeline_cache() noexcept;
   bool device_ready_ = false;
   bool device_failed_ = false;
   std::string device_error_;

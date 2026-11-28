@@ -157,6 +157,13 @@ void open_pipeline_cache(const DeviceOptions& options, Handles& h, PipelineCache
   std::memcpy(identity.uuid, props.pipelineCacheUUID, sizeof(identity.uuid));
   report.enabled = true;
   report.path = pipeline_cache_file(options.pipeline_cache_dir, identity);
+  // A temporary copy a crash left between the write and its rename (pipeline_cache.h).
+  const i64 now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                         std::chrono::system_clock::now().time_since_epoch())
+                         .count();
+  if (const u32 swept = sweep_pipeline_cache_temps(options.pipeline_cache_dir, now_ms); swept != 0)
+    ENGINE_LOG_INFO(log_device, "pipeline cache: stale temporary files removed",
+                    log::field("count", static_cast<u64>(swept)));
   std::string bytes;
   if (io::exists(report.path)) {
     if (io::read_file(report.path, bytes) != io::Status::Ok) {
@@ -307,6 +314,31 @@ const PipelineCacheReport& Device::pipeline_cache() const noexcept {
 // Written only when the driver's cache is larger than what was loaded or last saved: a cache
 // only grows, so an equal size is the same pipelines, and a launch that compiled nothing new
 // writes nothing. Atomic, so a second process reading it meanwhile sees the old file or the new.
+bool Device::pipeline_cache_data(std::string& bytes) noexcept {
+  bytes.clear();
+  if (impl_ == nullptr || impl_->handles.pipeline_cache == VK_NULL_HANDLE) return false;
+  Handles& h = impl_->handles;
+  size_t size = 0;
+  if (vkGetPipelineCacheData(h.device, h.pipeline_cache, &size, nullptr) != VK_SUCCESS)
+    return false;
+  if (size <= impl_->cache_bytes) return false;
+  bytes.resize(size);
+  if (vkGetPipelineCacheData(h.device, h.pipeline_cache, &size, bytes.data()) != VK_SUCCESS) {
+    bytes.clear();
+    return false;
+  }
+  bytes.resize(size);
+  return true;
+}
+
+void Device::pipeline_cache_saved(u64 bytes) noexcept {
+  if (impl_ == nullptr || bytes <= impl_->cache_bytes) return;
+  impl_->cache_bytes = bytes;
+  impl_->pipeline_cache.saved_bytes = bytes;
+  ENGINE_LOG_INFO(log_device, "pipeline cache saved",
+                  log::field("path", impl_->pipeline_cache.path), log::field("bytes", bytes));
+}
+
 bool Device::save_pipeline_cache() noexcept {
   if (impl_ == nullptr || impl_->handles.pipeline_cache == VK_NULL_HANDLE) return true;
   Handles& h = impl_->handles;
@@ -314,22 +346,14 @@ bool Device::save_pipeline_cache() noexcept {
   if (vkGetPipelineCacheData(h.device, h.pipeline_cache, &size, nullptr) != VK_SUCCESS)
     return false;
   if (size <= impl_->cache_bytes) return true;
-  std::string bytes(size, '\0');
-  if (vkGetPipelineCacheData(h.device, h.pipeline_cache, &size, bytes.data()) != VK_SUCCESS)
-    return false;
-  bytes.resize(size);
-  const std::string_view dir = io::parent_path(impl_->pipeline_cache.path);
-  if (io::make_directories(dir) != io::Status::Ok ||
-      io::write_file_atomic(impl_->pipeline_cache.path, bytes) != io::Status::Ok) {
+  std::string bytes;
+  if (!pipeline_cache_data(bytes)) return false;
+  if (!write_pipeline_cache_file(impl_->pipeline_cache.path, bytes)) {
     ENGINE_LOG_WARN(log_device, "pipeline cache not saved",
                     log::field("path", impl_->pipeline_cache.path));
     return false;
   }
-  impl_->cache_bytes = size;
-  impl_->pipeline_cache.saved_bytes = size;
-  ENGINE_LOG_INFO(log_device, "pipeline cache saved",
-                  log::field("path", impl_->pipeline_cache.path),
-                  log::field("bytes", static_cast<u64>(size)));
+  pipeline_cache_saved(bytes.size());
   return true;
 }
 

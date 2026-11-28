@@ -17,5 +17,8 @@ int main(int argc, char** argv) {
   // speakers").
   [[maybe_unused]] const engine::test::ScopedEnv no_audio_device(engine::test::k_audio_auto_env,
                                                                  "null");
+  // Nor keeps a pipeline cache under the checkout (test_main.cpp, `keep_no_pipeline_cache`).
+  [[maybe_unused]] const engine::test::ScopedEnv no_pipeline_cache(
+      engine::test::k_pipeline_cache_env, "0");
   return engine::bench::run_main(argc, argv);
 }

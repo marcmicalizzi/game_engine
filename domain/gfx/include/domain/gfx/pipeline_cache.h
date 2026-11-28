@@ -19,6 +19,7 @@
 
 #include <core/base/types.h>
 
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -49,6 +50,58 @@ std::string pipeline_cache_file(std::string_view dir, const PipelineCacheIdentit
 // beside the derived data the load reads, so engine-view, engine-host and engine-editor on one
 // root share one file (gfx.md, "The pipeline cache"; T239). Empty for an empty root: no cache.
 std::string pipeline_cache_dir(std::string_view ddc_root);
+
+// Writes a cache's bytes to `path`, its directory made first, atomically (`io::write_file_atomic`):
+// a second process reading the file meanwhile sees the old file or the new one.
+bool write_pipeline_cache_file(std::string_view path, std::string_view bytes) noexcept;
+
+// **A write a crash left behind** (T239): `io::write_file_atomic` writes `<file>.<pid>.<n>.tmp`
+// beside the file and renames it, so a process that ended between the two leaves the temporary
+// file. Removes every `*.bin.<digits>.<digits>.tmp` in `dir` last written more than
+// `k_pipeline_cache_temp_age_ms` before `now_unix_ms` — by age rather than by its pid, since a pid
+// is reused and a write in flight lasts well under a second — and returns how many it removed.
+// The device calls it when it opens its cache; nothing else in `dir` is touched.
+inline constexpr i64 k_pipeline_cache_temp_age_ms = 10 * 60 * 1000;
+u32 sweep_pipeline_cache_temps(std::string_view dir, i64 now_unix_ms) noexcept;
+
+// **The cache written off a call's path** (T239; gfx.md, "The pipeline cache"). A host whose
+// calls make pipelines takes the driver's bytes on its own thread (`Device::pipeline_cache_data`),
+// hands them here and replies; one thread of the writer's own writes the file. At most one write
+// is in flight: `start` refuses a second while the first runs, and the caller tries again on a
+// later call or leaves the rest to the device's end. The caller records a write that landed
+// (`take_finished`, then `Device::pipeline_cache_saved`) on its own thread, so the device's report
+// is only ever written there. The destructor waits for the write in flight.
+class PipelineCacheWriter {
+ public:
+  using WriteFn = bool (*)(void* context, std::string_view path, std::string_view bytes) noexcept;
+  PipelineCacheWriter() noexcept;  // writes with `write_pipeline_cache_file`
+  PipelineCacheWriter(WriteFn write, void* context) noexcept;
+  ~PipelineCacheWriter();
+  PipelineCacheWriter(const PipelineCacheWriter&) = delete;
+  PipelineCacheWriter& operator=(const PipelineCacheWriter&) = delete;
+
+  // Starts writing `bytes` to `path` and returns at once; false, and nothing started, while the
+  // last write is still in flight.
+  bool start(std::string path, std::string bytes) noexcept;
+  bool busy() const noexcept;
+  // Waits for the write in flight, if there is one.
+  void finish() noexcept;
+  // The last write that ended, once: its size and whether it landed. False when none has ended
+  // since the last take (or one is still in flight).
+  struct Finished {
+    u64 bytes = 0;
+    bool ok = false;
+  };
+  bool take_finished(Finished& out) noexcept;
+  // Counts: writes started, landed and failed, for a case and the log.
+  u64 started() const noexcept;
+  u64 written() const noexcept;
+  u64 failed() const noexcept;
+
+ private:
+  struct State;
+  std::unique_ptr<State> state_;
+};
 
 // What the device did with its cache, for the log and a summary.
 struct PipelineCacheReport {

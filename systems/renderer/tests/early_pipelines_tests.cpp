@@ -24,6 +24,7 @@
 #include <systems/renderer/settings.h>
 
 #include <doctest/doctest.h>
+#include <test_environment.h>
 #include <test_temp_dir.h>
 
 #include <cstring>
@@ -40,6 +41,9 @@ constexpr u32 k_height = 144;
 
 struct Gpu {
   test::TempDir tmp{"renderer_early_pipelines"};
+  // The test main keeps caches off (test_environment.h); this one is the case's own, in its
+  // scratch.
+  test::ScopedEnv cache_on{test::k_pipeline_cache_env, "1"};
   gfx::Device device;
   std::string why;
   bool ok = false;
