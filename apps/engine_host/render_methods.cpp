@@ -402,15 +402,6 @@ image::Image image_of(u32 width, u32 height, const Vector<u8>& rgba) {
   return out;
 }
 
-// A camera's roll that is not a finite number is refused, as a date off the calendar is (T239;
-// protocol.md, "A camera's roll"): 1004, before anything is drawn. A JSON number past a float's
-// range is how one arrives.
-bool camera_admitted(const std::optional<protocol::RenderCamera>& camera,
-                     protocol::RpcError& error) {
-  if (!camera.has_value() || std::isfinite(camera->roll_deg)) return true;
-  error = invalid("camera.roll_deg must be a finite number of degrees");
-  return false;
-}
 renderer::Camera camera_of(const RenderHost::Scene& scene,
                            const std::optional<protocol::RenderCamera>& explicit_camera,
                            const std::optional<protocol::RenderOrbit>& orbit) {
@@ -1071,9 +1062,7 @@ bool render_capture(protocol::Context& ctx, const protocol::RenderCaptureParams&
   }
   renderer::RenderRequest request;
   renderer::RenderSettings settings;
-  if (!call_request(*scene, params.settings, params.clock, request, settings, error) ||
-      !camera_admitted(params.camera, error))
-    return false;
+  if (!call_request(*scene, params.settings, params.clock, request, settings, error)) return false;
   // The request is read whole before its directory is admitted, so a malformed one is answered as
   // malformed (1004) wherever it would write; still before anything is drawn or written. A kept
   // capture with no directory touches no disk; every other one writes under the roots.
@@ -1247,9 +1236,7 @@ bool render_benchmark(protocol::Context& ctx, const protocol::RenderBenchmarkPar
   }
   renderer::RenderRequest request;
   renderer::RenderSettings settings;
-  if (!call_request(*scene, params.settings, params.clock, request, settings, error) ||
-      !camera_admitted(params.camera, error))
-    return false;
+  if (!call_request(*scene, params.settings, params.clock, request, settings, error)) return false;
   // The camera the moving ground is laid out round: the path's first frame, or the still one.
   const u32 path_frames =
       flythrough ? (params.path_frames != 0 ? params.path_frames : path.frame_count()) : 0u;
@@ -1502,9 +1489,7 @@ bool render_evaluate(protocol::Context& ctx, const protocol::RenderEvaluateParam
   }
   renderer::RenderRequest request;
   renderer::RenderSettings settings;
-  if (!call_request(*scene, params.settings, params.clock, request, settings, error) ||
-      !camera_admitted(params.camera, error))
-    return false;
+  if (!call_request(*scene, params.settings, params.clock, request, settings, error)) return false;
   renderer::ReferenceSettings reference_settings;
   if (!read_reference(params.reference, params.frame, reference_settings, error)) return false;
   // Read whole before the directory is admitted, as render.capture is: a malformed request is

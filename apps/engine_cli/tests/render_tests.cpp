@@ -1870,13 +1870,13 @@ TEST_CASE("render: a camera rolled a quarter turn draws the level picture turned
     same_place +=
         std::memcmp(&level.ids[p * 3], &rolled.ids[p * 3], 3 * sizeof(u32)) == 0 ? 1u : 0u;
   CHECK(same_place * 2 < pixels);
-  // A roll that is not a finite number is refused, as a date off the calendar is: a JSON number
-  // past a float's range is how one arrives.
+  // A roll that is not a finite number is refused: the only way one arrives is a JSON number past a
+  // float's range, which the params reader refuses as it refuses any (-32602, invalid params).
   CHECK(error_code(host.call(
             "render.capture",
             "{\"scene\":\"" + id +
                 "\",\"camera\":{\"position\":[0,5,9],\"target\":[0,0,0],\"roll_deg\":1e39},"
-                "\"width\":8,\"height\":8,\"keep\":true}")) == k_invalid_argument);
+                "\"width\":8,\"height\":8,\"keep\":true}")) == -32602);
 }
 
 // G-T65: a capture's date. One loaded scene serves two days: the sun stands where the sky's own
