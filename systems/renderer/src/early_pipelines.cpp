@@ -326,7 +326,7 @@ void read_clusters(const std::string& path, u64 size, const MeshDeclarations& kn
     if (!read_range(path, section.offset, raw.data(), bytes)) return;
     for (u64 k = 0; k < section.element_count; ++k) {
       geometry::ClusterFileMaterialSpecular r;
-      std::memcpy(&r, raw.data() + k * stride, static_cast<usize>(stride));
+      std::memcpy(static_cast<void*>(&r), raw.data() + k * stride, static_cast<usize>(stride));
       if ((r.extensions & (assets::k_ext_ior | assets::k_ext_specular)) != 0 &&
           packs_specular(r.ior, r.specular, r.color))
         out.specular = true;

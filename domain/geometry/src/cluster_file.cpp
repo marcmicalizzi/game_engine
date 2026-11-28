@@ -952,7 +952,7 @@ bool read_memory(std::span<const u8> bytes, ClusterFileData& out, std::string* e
       const u32 count = static_cast<u32>(specular->element_count);
       result.material_specular.resize(count, ClusterFileMaterialSpecular{});
       for (u32 i = 0; i < count; ++i)
-        std::memcpy(&result.material_specular[i],
+        std::memcpy(static_cast<void*>(&result.material_specular[i]),
                     bytes.data() + specular->offset + u64{i} * k_material_specular_record_v1,
                     k_material_specular_record_v1);
     } else if (specular->element_size != sizeof(ClusterFileMaterialSpecular)) {
