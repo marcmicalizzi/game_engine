@@ -724,6 +724,84 @@ void field_vertex(MeshDesc mesh, InstanceDesc instance, DeformDesc deform, uint 
   if (len > 0.0) normal_word = encode_oct_normal(n / len);
 }
 
+// ---- a live body's grid (water_live_grid.h; water.md, "A body drawn from the live state"; W192) ---
+// `gfx::WaterLiveGrid`, the one mirror: 64 bytes, in a water record's `cache` word.
+struct WaterLiveGrid {
+  uint64_t state;  // plane 0 of this frame's copy: nx * ny f32 depths
+  uint64_t bed;    // nx * ny f32, above the datum
+  uint nx;
+  uint ny;
+  float cell_m;
+  float level_offset;  // datum - level
+  float origin_x;      // mesh-space low corner of cell (0, 0)
+  float origin_z;
+  float dry_depth_m;
+  float park_m;
+  uint4 reserved;
+};
+
+// The state's depth at cell (x, z), the bed's height beside it. **The one place the stage reads the
+// state**: a later layout (a table of tiles, a page per awake tile) changes only these two.
+float live_cell_depth(WaterLiveGrid grid, uint x, uint z) {
+  return ((float*)grid.state)[z * grid.nx + x];
+}
+float live_cell_bed(WaterLiveGrid grid, uint x, uint z) {
+  return ((float*)grid.bed)[z * grid.nx + x];
+}
+
+// A cell's surface in mesh space, and whether it is wet: `level_offset + bed + h`, in that order.
+bool live_cell_level(WaterLiveGrid grid, uint x, uint z, out float level) {
+  const float h = live_cell_depth(grid, x, z);
+  level = grid.level_offset + live_cell_bed(grid, x, z) + h;
+  return h > grid.dry_depth_m;
+}
+
+// One vertex of a live body: its cell from its own mesh-space (x, z), its height the surface where
+// the cell is wet. A dry vertex beside a wet 4-neighbour takes the lower of the lowest wet
+// neighbour's level and the bed less the park depth — on a bank that rises over the water it lies
+// at the water's level, so the wet-to-dry triangle is flat and meets the ground where the level
+// does; over a dry floor below the water it stays parked, so no sheet runs ahead of a front — and a
+// dry vertex with no wet neighbour parks under the bed. The normal is the central difference of the
+// wet levels (one-sided where a neighbour is dry or off the grid, flat where neither side is wet).
+void live_water_vertex(WaterLiveGrid grid, float3 rest, out float3 moved, out float3 normal) {
+  const float fx = floor((rest.x - grid.origin_x) / grid.cell_m);
+  const float fz = floor((rest.z - grid.origin_z) / grid.cell_m);
+  const uint x = uint(clamp(fx, 0.0, float(grid.nx - 1)));
+  const uint z = uint(clamp(fz, 0.0, float(grid.ny - 1)));
+  float self;
+  const bool wet = live_cell_level(grid, x, z, self);
+  // The four neighbours: -x, +x, -z, +z.
+  // A neighbour off the grid is never read (no reliance on `&&` short-circuiting).
+  float n_level[4] = { 0.0, 0.0, 0.0, 0.0 };
+  bool n_wet[4] = { false, false, false, false };
+  if (x > 0) n_wet[0] = live_cell_level(grid, x - 1, z, n_level[0]);
+  if (x + 1 < grid.nx) n_wet[1] = live_cell_level(grid, x + 1, z, n_level[1]);
+  if (z > 0) n_wet[2] = live_cell_level(grid, x, z - 1, n_level[2]);
+  if (z + 1 < grid.ny) n_wet[3] = live_cell_level(grid, x, z + 1, n_level[3]);
+  float y = self;
+  if (!wet) {
+    y = grid.level_offset + live_cell_bed(grid, x, z) - grid.park_m;
+    for (uint k = 0; k < 4; ++k)
+      if (n_wet[k]) y = min(y, n_level[k]);
+  }
+  moved = float3(rest.x, y, rest.z);
+  float2 grad = float2(0.0, 0.0);
+  for (uint axis = 0; axis < 2; ++axis) {
+    const uint lo = axis * 2;
+    const uint hi = lo + 1;
+    float slope = 0.0;
+    if (n_wet[lo] && n_wet[hi]) {
+      slope = (n_level[hi] - n_level[lo]) / (2.0 * grid.cell_m);
+    } else if (wet && n_wet[hi]) {
+      slope = (n_level[hi] - self) / grid.cell_m;
+    } else if (wet && n_wet[lo]) {
+      slope = (self - n_level[lo]) / grid.cell_m;
+    }
+    grad[axis] = slope;
+  }
+  normal = normalize(float3(-grad.x, 1.0, -grad.y));
+}
+
 [shader("compute")]
 [numthreads(128, 1, 1)]
 void deform_main(uint3 group : SV_GroupID, uint3 group_thread : SV_GroupThreadID) {
@@ -790,6 +868,24 @@ void deform_main(uint3 group : SV_GroupID, uint3 group_thread : SV_GroupThreadID
     // and `first_channel`, float bits a frame writes into its own copy of the table). A vertex whose
     // lift is zero writes its rest pose and its packed normal word as they are, so a body with no
     // waves is the rigid picture to the bit, as the flora stage's tree at rest is.
+    //
+    // **A live body** (W192; `WaterLiveGrid` above): a record whose `cache` word names a grid stands
+    // every vertex at the bed plus the depth the state holds this frame, and nothing else moves it.
+    if (deform.cache != 0) {
+      const WaterLiveGrid grid = ((WaterLiveGrid*)deform.cache)[0];
+      for (uint i = group_thread.x; i < cluster.vertex_count; i += 128) {
+        const uint vertex = cluster.vertex_offset + i;
+        float3 moved;
+        float3 normal;
+        live_water_vertex(grid, load_quantized_position(mesh, vertex), moved, normal);
+        const uint slot = (base + i) * 3;
+        pool[slot] = moved.x;
+        pool[slot + 1] = moved.y;
+        pool[slot + 2] = moved.z;
+        if (g_params.normal_pool != 0) normals[base + i] = encode_oct_normal(normal);
+      }
+      return;
+    }
     WaterSurface* surface = (WaterSurface*)deform.joints;
     const float clock = asfloat(deform.first_part);
     const float tide_phase = asfloat(deform.first_channel);

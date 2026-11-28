@@ -34,10 +34,12 @@
 #include <domain/gfx/gpu_timer.h>
 #include <domain/gfx/ray_visibility.h>
 #include <domain/gfx/render_graph.h>
+#include <domain/gfx/water_live_grid.h>
 #include <domain/gfx/water_swash.h>
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -1322,5 +1324,295 @@ TEST_CASE(
   frames.destroy();
   scene.destroy(device);
   gfx::destroy_buffer(device, host);
+  device.destroy();
+}
+
+// **A live body** (W192, first slice, 2026-11-27; water_live_grid.h; docs/subsystems/water.md, "A
+// body drawn from the live state"). The scene's 97 x 97 grid is the body's: one cell centred on
+// every vertex. Over a stand-in bed (a bowl) the test fills a state (a reservoir standing at 1 m
+// behind a dam at x = 2 m, dry past it and over the bowl's rim) and holds the stage to: (1) every
+// wet vertex at `level_offset + bed + h` in f32, in that order, to the bit; (2) every dry vertex by
+// the rule — beside a wet cell the lower of the lowest wet neighbour's level and the bed less the
+// park depth, and parked under the bed with no wet neighbour — to the bit; (3) x and z untouched;
+// (4) a wet vertex's normal the central difference of its neighbours' levels, within the octahedral
+// word's step; (5) a second state buffer named in the descriptor is the one read; (6) with no grid
+// (`cache` 0) the record is the water stage it was: a still body is the rest pose, word for word.
+TEST_CASE("deform: a live water body stands at the bed plus the depth its state holds") {
+  gfx::Device device;
+  std::string error;
+  if (!gfx_test::open_device(device)) return;
+  if (!gfx_test::require(device, {gfx_test::Need::VisibilityBuffer})) return;
+
+  constexpr u32 k_grid = 97;
+  DeformScene scene;
+  REQUIRE_MESSAGE(scene.create(device, k_grid, gfx::k_deform_identity, &error), error);
+  const u32 cut_count = scene.cut_count();
+  constexpr gfx::BufferUsage k_storage = gfx::BufferUsage::Storage;
+  constexpr gfx::BufferUsage k_address = k_storage | gfx::BufferUsage::ShaderDeviceAddress;
+  const u64 pool_bytes = u64{scene.pool_vertices} * 3 * sizeof(f32);
+  const u64 normal_bytes = u64{scene.pool_vertices} * sizeof(u32);
+  gfx::BufferResource host;
+  gfx::BufferResource host_normals;
+  gfx::BufferResource normals;
+  REQUIRE(
+      gfx::create_buffer(device, pool_bytes, gfx::BufferUsage::TransferDst, true, host, &error));
+  REQUIRE(gfx::create_buffer(device, normal_bytes, gfx::BufferUsage::TransferDst, true,
+                             host_normals, &error));
+  REQUIRE(gfx::create_buffer(device, normal_bytes,
+                             k_address | gfx::BufferUsage::TransferSrc |
+                                 gfx::BufferUsage::TransferDst,
+                             false, normals, &error));
+  gfx::FrameContext frames;
+  REQUIRE(frames.create(device, 1, &error));
+  gfx::ShaderModuleHandle deform_module = gfx::create_shader_module(
+      device, shaders::k_deform_spirv, shaders::k_deform_spirv_size, &error);
+  REQUIRE(deform_module.valid());
+  gfx::ComputePipeline deform_pipeline;
+  REQUIRE_MESSAGE(gfx::create_compute_pipeline(device, deform_module, "deform_main", {},
+                                               sizeof(gfx::DeformParams), deform_pipeline, &error),
+                  error);
+  // One pool pass with `desc` as the deformed instance's record, positions and normals read back.
+  const auto run = [&](const gfx::DeformDesc& desc, Vector<f32>& out, Vector<u32>& out_normals) {
+    gfx::BufferResource table;
+    REQUIRE(gfx::upload_buffer(device, &desc, sizeof(desc), k_storage, table, &error));
+    gfx::DeformParams params = scene.params(0.0f);
+    params.deform = table.address;
+    params.normal_pool = normals.address;
+    gfx::RenderGraph graph(device);
+    const gfx::RgBuffer rg_pool = graph.import_buffer("pool", scene.pool);
+    const gfx::RgBuffer rg_normals = graph.import_buffer("normals", normals);
+    const gfx::RgBuffer rg_host = graph.import_buffer("host", host);
+    const gfx::RgBuffer rg_host_normals = graph.import_buffer("host normals", host_normals);
+    graph.add_pass(
+        "reset", gfx::PassKind::Transfer,
+        [&](gfx::PassBuilder& b) {
+          b.write(rg_pool, gfx::Access::TransferWrite);
+          b.write(rg_normals, gfx::Access::TransferWrite);
+        },
+        [&](gfx::CommandList cb, gfx::RenderGraph&) {
+          cb.fill_buffer(scene.pool.buffer, 0, gfx::k_whole_size, k_sentinel);
+          cb.fill_buffer(normals.buffer, 0, gfx::k_whole_size, k_sentinel);
+        });
+    graph.add_pass(
+        "deform", gfx::PassKind::Compute,
+        [&](gfx::PassBuilder& b) {
+          b.write(rg_pool, gfx::Access::ComputeWrite);
+          b.write(rg_normals, gfx::Access::ComputeWrite);
+        },
+        [&](gfx::CommandList cb, gfx::RenderGraph&) {
+          cb.bind_pipeline(gfx::BindPoint::Compute, deform_pipeline.pipeline);
+          cb.push_constants(deform_pipeline.layout, gfx::ShaderStage::Compute, 0, sizeof(params),
+                            &params);
+          cb.dispatch(cut_count, 1, 1);
+        });
+    graph.add_pass(
+        "readback", gfx::PassKind::Transfer,
+        [&](gfx::PassBuilder& b) {
+          b.read(rg_pool, gfx::Access::TransferRead);
+          b.read(rg_normals, gfx::Access::TransferRead);
+          b.write(rg_host, gfx::Access::TransferWrite);
+          b.write(rg_host_normals, gfx::Access::TransferWrite);
+        },
+        [&](gfx::CommandList cb, gfx::RenderGraph&) {
+          cb.copy_buffer(scene.pool.buffer, host.buffer, gfx::BufferCopy{0, 0, pool_bytes});
+          cb.copy_buffer(normals.buffer, host_normals.buffer, gfx::BufferCopy{0, 0, normal_bytes});
+        });
+    REQUIRE_MESSAGE(graph.compile(&error), error);
+    gfx::CommandList commands = frames.begin_frame();
+    graph.execute(commands);
+    REQUIRE(frames.wait(frames.end_frame()));
+    out.resize(static_cast<u32>(scene.pool_vertices * 3));
+    std::memcpy(out.data(), host.mapped, pool_bytes);
+    out_normals.resize(scene.pool_vertices);
+    std::memcpy(out_normals.data(), host_normals.mapped, normal_bytes);
+    graph.reset();
+    gfx::destroy_buffer(device, table);
+  };
+
+  // The grid: the scene's vertices are at -10 + i * 20 / 96 on both axes, so the cells are that
+  // wide and cell (0, 0)'s low corner is half a cell before the first vertex.
+  const f32 cell = 20.0f / static_cast<f32>(k_grid - 1);
+  gfx::WaterLiveGrid grid{};
+  grid.nx = k_grid;
+  grid.ny = k_grid;
+  grid.cell_m = cell;
+  grid.level_offset = -0.75f;
+  grid.origin_x = -10.0f - 0.5f * cell;
+  grid.origin_z = -10.0f - 0.5f * cell;
+  grid.dry_depth_m = 1.0e-9f;
+  // A centimetre rather than the renderer's 5 cm (k_water_bank_park_m), so more of the rim's dry
+  // vertices beside the reservoir stand at its level than parked: both branches are held below.
+  grid.park_m = 0.01f;
+  // A bowl for the bed, a reservoir at 1 m above the datum behind a dam at x = 2 m: wet where the
+  // bowl is below the reservoir's level, dry past the dam (a floor below the water) and over the
+  // rim (a bank above it). The second buffer holds the reservoir 12.5 cm higher.
+  constexpr f32 k_reservoir = 1.0f;
+  Vector<f32> bed(k_grid * k_grid);
+  Vector<f32> depth(k_grid * k_grid);
+  Vector<f32> deeper(k_grid * k_grid);
+  for (u32 z = 0; z < k_grid; ++z) {
+    for (u32 x = 0; x < k_grid; ++x) {
+      const f32 cx = -10.0f + cell * static_cast<f32>(x);
+      const f32 cz = -10.0f + cell * static_cast<f32>(z);
+      const u32 at = z * k_grid + x;
+      bed[at] = 0.02f * (cx * cx + cz * cz);
+      depth[at] = cx < 2.0f ? std::max(k_reservoir - bed[at], 0.0f) : 0.0f;
+      deeper[at] = cx < 2.0f ? std::max(k_reservoir + 0.125f - bed[at], 0.0f) : 0.0f;
+    }
+  }
+  gfx::BufferResource bed_buffer;
+  gfx::BufferResource state_buffer;
+  gfx::BufferResource deeper_buffer;
+  gfx::BufferResource grid_buffer;
+  gfx::BufferResource deeper_grid_buffer;
+  REQUIRE(gfx::upload_buffer(device, bed.data(), u64{bed.size()} * sizeof(f32), k_address,
+                             bed_buffer, &error));
+  REQUIRE(gfx::upload_buffer(device, depth.data(), u64{depth.size()} * sizeof(f32), k_address,
+                             state_buffer, &error));
+  REQUIRE(gfx::upload_buffer(device, deeper.data(), u64{deeper.size()} * sizeof(f32), k_address,
+                             deeper_buffer, &error));
+  grid.bed = bed_buffer.address;
+  grid.state = state_buffer.address;
+  REQUIRE(gfx::upload_buffer(device, &grid, sizeof(grid), k_address, grid_buffer, &error));
+  gfx::WaterLiveGrid deeper_grid = grid;
+  deeper_grid.state = deeper_buffer.address;
+  REQUIRE(gfx::upload_buffer(device, &deeper_grid, sizeof(deeper_grid), k_address,
+                             deeper_grid_buffer, &error));
+
+  // The CPU's stage, in f32 and the shader's operand order.
+  struct Expected {
+    f32 y = 0.0f;
+    bool wet = false;
+    bool beside = false;    // dry with a wet 4-neighbour
+    bool at_level = false;  // ... and standing at that neighbour's level, not parked
+    Vec3 normal{};
+    bool interior = false;  // wet with all four neighbours wet: the central difference
+  };
+  const auto expected = [&](const Vector<f32>& h, f32 rx, f32 rz) {
+    const f32 fx = std::floor((rx - grid.origin_x) / grid.cell_m);
+    const f32 fz = std::floor((rz - grid.origin_z) / grid.cell_m);
+    const u32 x = static_cast<u32>(std::clamp(fx, 0.0f, static_cast<f32>(k_grid - 1)));
+    const u32 z = static_cast<u32>(std::clamp(fz, 0.0f, static_cast<f32>(k_grid - 1)));
+    const auto level = [&](u32 cx, u32 cz, f32& out) {
+      const u32 at = cz * k_grid + cx;
+      out = grid.level_offset + bed[at] + h[at];
+      return h[at] > grid.dry_depth_m;
+    };
+    Expected e;
+    f32 self = 0.0f;
+    e.wet = level(x, z, self);
+    f32 n[4] = {};
+    bool w[4] = {};
+    w[0] = x > 0 && level(x - 1, z, n[0]);
+    w[1] = x + 1 < k_grid && level(x + 1, z, n[1]);
+    w[2] = z > 0 && level(x, z - 1, n[2]);
+    w[3] = z + 1 < k_grid && level(x, z + 1, n[3]);
+    e.y = self;
+    if (!e.wet) {
+      const f32 parked = grid.level_offset + bed[z * k_grid + x] - grid.park_m;
+      e.y = parked;
+      for (u32 k = 0; k < 4; ++k) {
+        if (w[k]) {
+          e.beside = true;
+          e.y = std::min(e.y, n[k]);
+        }
+      }
+      e.at_level = e.y != parked;
+    }
+    e.interior = e.wet && w[0] && w[1] && w[2] && w[3];
+    const f32 gx = e.interior ? (n[1] - n[0]) / (2.0f * cell) : 0.0f;
+    const f32 gz = e.interior ? (n[3] - n[2]) / (2.0f * cell) : 0.0f;
+    e.normal = normalize(Vec3{-gx, 1.0f, -gz});
+    return e;
+  };
+
+  const Vec3 origin = scene.lod.mesh.quant_origin;
+  const f32 step = scene.lod.mesh.quant_scale;
+  const auto check = [&](const Vector<f32>& h, const Vector<f32>& got, const Vector<u32>& words,
+                         const char* what) {
+    u32 wet = 0, beside_level = 0, beside_parked = 0, parked = 0, wrong = 0, moved_xz = 0;
+    u32 interior = 0, normal_wrong = 0;
+    f32 worst_normal = 0.0f;
+    for (u32 e = 0; e < cut_count; ++e) {
+      const geometry::ClusterDesc& c = scene.lod.mesh.clusters[scene.cut[e]];
+      for (u32 v = 0; v < c.vertex_count; ++v) {
+        const u32 vertex = c.vertex_offset + v;
+        const u32 slot = scene.slot_table[e] + v;
+        const f32 rx = origin.x + static_cast<f32>(scene.lod.mesh.quantized[vertex * 3]) * step;
+        const f32 rz = origin.z + static_cast<f32>(scene.lod.mesh.quantized[vertex * 3 + 2]) * step;
+        const Expected want = expected(h, rx, rz);
+        if (std::bit_cast<u32>(got[slot * 3 + 1]) != std::bit_cast<u32>(want.y)) ++wrong;
+        if (std::fabs(got[slot * 3] - rx) > 1e-5f * (1.0f + std::fabs(rx)) ||
+            std::fabs(got[slot * 3 + 2] - rz) > 1e-5f * (1.0f + std::fabs(rz)))
+          ++moved_xz;
+        if (want.wet) {
+          ++wet;
+        } else if (want.at_level) {
+          ++beside_level;
+        } else if (want.beside) {
+          ++beside_parked;
+        } else {
+          ++parked;
+        }
+        if (want.interior) {
+          ++interior;
+          const Vec3 n = geometry::decode_normal_oct(words[slot]);
+          const f32 err = length(n - want.normal);
+          worst_normal = std::max(worst_normal, err);
+          if (err > 0.01f) ++normal_wrong;
+        }
+      }
+    }
+    CHECK(wrong == 0u);
+    CHECK(moved_xz == 0u);
+    // The cut's vertices (about 1,600 of the grid's 9,409 at the scene's LOD) in each regime.
+    CHECK(wet > 300u);
+    CHECK(beside_level > 3u);   // the rim: a bank above the reservoir
+    CHECK(beside_parked > 3u);  // the dam's face: a floor below it
+    CHECK(parked > 300u);
+    CHECK(interior > 300u);
+    CHECK(normal_wrong == 0u);
+    MESSAGE("live water, " << std::string(what) << ": " << wet << " wet, " << beside_level
+                           << " dry at a neighbour's level, " << beside_parked
+                           << " dry beside water and parked, " << parked << " parked, worst normal "
+                           << worst_normal);
+  };
+
+  gfx::DeformDesc live{};
+  live.stages = gfx::k_deform_stage_water;
+  live.cache = grid_buffer.address;
+  live.first_part = std::bit_cast<u32>(37.25f);  // the clock: the live stage reads none of it
+  Vector<f32> lifted;
+  Vector<u32> words;
+  run(live, lifted, words);
+  check(depth, lifted, words, "the reservoir");
+  live.cache = deeper_grid_buffer.address;
+  run(live, lifted, words);
+  check(deeper, lifted, words, "the second buffer");
+
+  // (6) No grid: a still body's record is the rest pose, word for word, as it was.
+  Vector<f32> identity;
+  Vector<u32> identity_normals;
+  gfx::DeformDesc rigid{};
+  rigid.stages = gfx::k_deform_stage_procedural | gfx::k_deform_identity;
+  run(rigid, identity, identity_normals);
+  gfx::WaterSurface still{};
+  gfx::BufferResource still_buffer;
+  REQUIRE(gfx::upload_buffer(device, &still, sizeof(still), k_address, still_buffer, &error));
+  gfx::DeformDesc water{};
+  water.stages = gfx::k_deform_stage_water;
+  water.joints = still_buffer.address;
+  water.first_part = std::bit_cast<u32>(37.25f);
+  run(water, lifted, words);
+  CHECK(std::memcmp(lifted.data(), identity.data(), u64{scene.cut_vertices} * 3 * sizeof(f32)) ==
+        0);
+
+  for (gfx::BufferResource* b : {&still_buffer, &bed_buffer, &state_buffer, &deeper_buffer,
+                                 &grid_buffer, &deeper_grid_buffer, &normals, &host_normals, &host})
+    gfx::destroy_buffer(device, *b);
+  gfx::destroy_compute_pipeline(device, deform_pipeline);
+  gfx::destroy_shader_module(device, deform_module);
+  frames.destroy();
+  scene.destroy(device);
   device.destroy();
 }
