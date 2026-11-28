@@ -186,7 +186,7 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
       Projection projection = project_surface(
           instance, material, tri, float3(1.0 - hit.bary.x - hit.bary.y, hit.bary.x, hit.bary.y),
           surf.normal);
-      projection.width = footprint_m / material.uv_scale;
+      projection.width = projection_footprint(projection, instance, footprint_m, material.uv_scale);
       sampled = sample_material_projected(material, projection, true);
     } else {
       sampled = sample_material_grad(material, uv, duv_dx, duv_dy);

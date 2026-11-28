@@ -195,3 +195,35 @@ void kept_main(uint3 id : SV_DispatchThreadID) {
   output[2 * id.x] = float4(hex.weight, hex.gain);
   output[2 * id.x + 1] = float4(kept.weight, kept.gain);
 }
+
+// R236's world-form phase (material.slang, `projection_phase_mm`): one (cell, tile) case a uint4,
+// the cell's bits in x and the tile in y, read and the phase written to z, held in
+// world_eye_tests.cpp to gfx::projection_phase_mm and to the exact remainder.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void phase_main(uint3 id : SV_DispatchThreadID) {
+  if (id.x >= g_probe.count) return;
+  uint4* cases = (uint4*)g_probe.output;
+  const uint4 c = cases[id.x];
+  cases[id.x] = uint4(c.x, c.y, projection_phase_mm(int(c.x), c.y), 0u);
+}
+
+// R236's isotropic footprint in tiles (material.slang, `projection_footprint`), the traced hit's and
+// the water's reader: case i is a footprint of (1 + i) cm over a 0.5 m tile on an instance scaled
+// 1 and 10, in the world's form and the mesh's, four widths a float4.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void footprint_projection_main(uint3 id : SV_DispatchThreadID) {
+  if (id.x >= g_probe.count) return;
+  const float footprint = 0.01 * float(id.x + 1u);
+  InstanceDesc one = (InstanceDesc)0;
+  one.scale_max = 1.0;
+  InstanceDesc ten = (InstanceDesc)0;
+  ten.scale_max = 10.0;
+  Projection world = projection_none();
+  world.world = true;
+  const Projection own = projection_none();
+  ((float4*)g_probe.output)[id.x] =
+      float4(projection_footprint(world, one, footprint, 0.5), projection_footprint(world, ten, footprint, 0.5),
+             projection_footprint(own, one, footprint, 0.5), projection_footprint(own, ten, footprint, 0.5));
+}

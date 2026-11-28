@@ -15,11 +15,15 @@
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/pipeline.h>
+#include <domain/gfx/visibility_resolve.h>
 
 #include <doctest/doctest.h>
 
+#include <climits>
+#include <cmath>
 #include <cstring>
 #include <random>
+#include <shaders/terrain_material_probe.spv.h>
 #include <shaders/world_eye_probe.spv.h>
 #include <string>
 #include <vector>
@@ -252,4 +256,151 @@ TEST_CASE("terrain corner: a tile's corner placed from millimetres reads back to
     }
   }
   MESSAGE(checked << " corners, from the origin to 1e8 m: every one back to the millimetre");
+}
+
+// **The world form's phase (R236; renderer.md, "A material mapped by its surface's facing"), to
+// the bit and to the remainder.** material.slang's `projection_phase_mm` against its CPU mirror
+// gfx::projection_phase_mm, and both against (cell x 64000) mod tile in 64-bit floor arithmetic,
+// over cells by the origin, either side of zero, at 1e8 m (1,562,500 cells) and the least and the
+// largest cell, and tiles from 1 mm to 65.535 m with the ones that divide 64 m and the ones that do
+// not; then a sweep of random pairs. A cell's corner whose phase were found from a position, or by
+// a signed remainder, fails here before a picture does.
+TEST_CASE("world eye: a projection's phase is the CPU's to the bit and the exact remainder") {
+  constexpr i32 k_cells[] = {INT_MIN, INT_MIN + 1, -1562500, -3000,   -3,          -1,     0,
+                             1,       3,           3000,     1562500, INT_MAX - 1, INT_MAX};
+  constexpr u32 k_tiles[] = {1u,    2u,    3u,    7u,    250u,   750u,   999u,   1000u,
+                             1024u, 2999u, 3000u, 4096u, 64000u, 64001u, 65534u, 65535u};
+  std::vector<std::pair<i32, u32>> cases;
+  for (const i32 c : k_cells)
+    for (const u32 t : k_tiles)
+      cases.emplace_back(c, t);
+  std::mt19937_64 rng(0x236ull);
+  for (u32 i = 0; i < 8192; ++i) {
+    const u64 r = rng();
+    cases.emplace_back(static_cast<i32>(static_cast<u32>(r)),
+                       1u + static_cast<u32>(r >> 32) % 65535u);
+  }
+  // The CPU mirror against the exact remainder, with or without a device.
+  u32 wrong = 0;
+  for (const auto& [cell, tile] : cases) {
+    const i64 product = i64{cell} * 64000;
+    const i64 exact = ((product % i64{tile}) + i64{tile}) % i64{tile};
+    if (static_cast<i64>(gfx::projection_phase_mm(cell, tile)) != exact && wrong++ < 8)
+      MESSAGE("cpu: cell " << cell << " tile " << tile << " gives "
+                           << gfx::projection_phase_mm(cell, tile) << ", exactly " << exact);
+  }
+  CHECK(wrong == 0u);
+  static_assert(gfx::projection_phase_mm(-1, 3000u) == 2000u, "cell -1's corner on a 3 m tile");
+  static_assert(gfx::projection_phase_mm(3, 750u) == 0u, "three cells are 256 tiles of 0.75 m");
+
+  gfx::Device device;
+  std::string error;
+  if (!gfx_test::open_device(device)) return;
+  const u32 count = static_cast<u32>(cases.size());
+  gfx::BufferResource buffer;
+  REQUIRE_MESSAGE(
+      gfx::create_buffer(device, sizeof(u32) * 4 * count,
+                         gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress, true,
+                         buffer, &error),
+      error);
+  auto* words = static_cast<u32*>(buffer.mapped);
+  for (u32 i = 0; i < count; ++i) {
+    words[4 * i] = static_cast<u32>(cases[i].first);
+    words[4 * i + 1] = cases[i].second;
+    words[4 * i + 2] = ~0u;
+    words[4 * i + 3] = 0u;
+  }
+  gfx::ShaderModuleHandle module =
+      gfx::create_shader_module(device, shaders::k_terrain_material_probe_spirv,
+                                shaders::k_terrain_material_probe_spirv_size, &error);
+  REQUIRE_MESSAGE(module.valid(), error);
+  gfx::ComputePipeline pipeline;
+  REQUIRE_MESSAGE(
+      gfx::create_compute_pipeline(device, module, "phase_main", {}, 16, pipeline, &error), error);
+  struct Params {
+    u64 output;
+    u32 count;
+    u32 pad;
+  };
+  const Params params{buffer.address, count, 0u};
+  REQUIRE_MESSAGE(gfx::submit_immediate(
+                      device,
+                      [&](gfx::CommandList cb) {
+                        cb.bind_pipeline(gfx::BindPoint::Compute, pipeline.pipeline);
+                        cb.push_constants(pipeline.layout, gfx::ShaderStage::Compute, 0,
+                                          sizeof(params), &params);
+                        cb.dispatch((count + 63) / 64, 1, 1);
+                      },
+                      &error),
+                  error);
+  u32 mismatched = 0;
+  for (u32 i = 0; i < count; ++i) {
+    const u32 cpu = gfx::projection_phase_mm(cases[i].first, cases[i].second);
+    if (words[4 * i + 2] != cpu && mismatched++ < 8)
+      MESSAGE("gpu: cell " << cases[i].first << " tile " << cases[i].second << " gives "
+                           << words[4 * i + 2] << ", the cpu " << cpu);
+  }
+  MESSAGE(count << " (cell, tile) cases on the card against the CPU's mirror: " << mismatched
+                << " differ");
+  CHECK(mismatched == 0u);
+  gfx::destroy_compute_pipeline(device, pipeline);
+  gfx::destroy_shader_module(device, module);
+  gfx::destroy_buffer(device, buffer);
+}
+// **A traced hit's footprint in the mesh form is over the instance's scale** (R236; material.slang,
+// `projection_footprint`): the mesh form's coordinates are the mesh's units, so an instance scaled
+// ten times reads its footprint a tenth as many tiles wide, log2(10) = 3.32 levels softer than a
+// division by the tile alone gave; the world's form is the world's at any scale.
+TEST_CASE("world eye: a projection's footprint is over the instance's scale in the mesh form") {
+  gfx::Device device;
+  std::string error;
+  if (!gfx_test::open_device(device)) return;
+  constexpr u32 k_count = 256;
+  gfx::BufferResource buffer;
+  REQUIRE_MESSAGE(
+      gfx::create_buffer(device, sizeof(Vec4) * k_count,
+                         gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress, true,
+                         buffer, &error),
+      error);
+  gfx::ShaderModuleHandle module =
+      gfx::create_shader_module(device, shaders::k_terrain_material_probe_spirv,
+                                shaders::k_terrain_material_probe_spirv_size, &error);
+  REQUIRE_MESSAGE(module.valid(), error);
+  gfx::ComputePipeline pipeline;
+  REQUIRE_MESSAGE(gfx::create_compute_pipeline(device, module, "footprint_projection_main", {}, 16,
+                                               pipeline, &error),
+                  error);
+  struct Params {
+    u64 output;
+    u32 count;
+    u32 pad;
+  };
+  const Params params{buffer.address, k_count, 0u};
+  REQUIRE_MESSAGE(gfx::submit_immediate(
+                      device,
+                      [&](gfx::CommandList cb) {
+                        cb.bind_pipeline(gfx::BindPoint::Compute, pipeline.pipeline);
+                        cb.push_constants(pipeline.layout, gfx::ShaderStage::Compute, 0,
+                                          sizeof(params), &params);
+                        cb.dispatch(k_count / 64, 1, 1);
+                      },
+                      &error),
+                  error);
+  const auto* w = static_cast<const Vec4*>(buffer.mapped);
+  u32 off = 0;
+  f64 levels = 0.0;
+  for (u32 i = 0; i < k_count; ++i) {
+    const f64 world = 0.01 * (i + 1) / 0.5;
+    const bool ok = std::abs(w[i].x - world) <= 1e-6 * world && w[i].y == w[i].x &&
+                    w[i].z == w[i].x && std::abs(w[i].w * 10.0 - world) <= 1e-6 * world;
+    if (!ok && off++ < 4)
+      MESSAGE("case " << i << ": " << w[i].x << " " << w[i].y << " " << w[i].z << " " << w[i].w);
+    levels = std::log2(static_cast<f64>(w[i].z) / w[i].w);
+  }
+  MESSAGE("the mesh form scaled ten times reads " << levels << " levels softer than at scale 1");
+  CHECK(off == 0u);
+  CHECK(std::abs(levels - std::log2(10.0)) < 1e-5);
+  gfx::destroy_compute_pipeline(device, pipeline);
+  gfx::destroy_shader_module(device, module);
+  gfx::destroy_buffer(device, buffer);
 }

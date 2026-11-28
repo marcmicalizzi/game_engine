@@ -2,6 +2,7 @@
 // far forms, one rigid mesh. CPU only: no device.
 #include <domain/geometry/cluster_file.h>
 #include <domain/geometry/far_form.h>
+#include <domain/geometry/material_sampling.h>
 #include <domain/scene_gen/far_tile.h>
 #include <systems/renderer/far_tile.h>
 #include <systems/renderer/scene.h>
@@ -176,4 +177,41 @@ TEST_CASE("placement mesh: a container's declared doors reach the loaded source"
   CHECK(loaded.source.doors[0].swing_z == -1.0f);
   CHECK(loaded.source.doors[0].opening == 7u);
   CHECK(loaded.source.doors[0].open_deg == 45);
+}
+
+// **A projection by the surface's facing in the far tile** (R236; renderer.md, "A material mapped
+// by its surface's facing"): a placement is baked turned and scaled into the tile's space, so a
+// material projected in its mesh's own space would project in the tile's axes there, and its
+// pattern pop at the hand-off: the far tile draws it at its coordinates, its other sampling kept.
+// The world's form is the world's in the tile too, and comes through as it was asked.
+TEST_CASE("far tile: a mesh-space projection draws at its coordinates, the world's is kept") {
+  test::TempDir scratch;
+  std::string error;
+  const u32 own = geometry::material_sampling_projection(true, false, 750u) |
+                  geometry::k_material_sampling_stochastic;
+  const u32 world = geometry::material_sampling_projection(true, true, 3000u);
+  u32 kept[2] = {~0u, ~0u};
+  for (u32 form = 0; form < 2; ++form) {
+    const std::string path = scratch.path() + (form == 0 ? "/own.clusters" : "/world.clusters");
+    geometry::ClusterFileData data = boulders();
+    data.material_sampling.assign(1, geometry::ClusterFileMaterialSampling{});
+    data.material_sampling[0].flags = form == 0 ? own : world;
+    REQUIRE_MESSAGE(geometry::write_cluster_file(path, data, &error), error);
+    scene_gen::FarTile tile;
+    tile.level = 0;
+    tile.meshes.push_back(scene_gen::PlacementMesh(path, "tower"));
+    scene_gen::FarTilePlacement turned;
+    turned.rotation = quat_from_axis_angle(Vec3::unit_y(), 0.5f);
+    turned.scale = Vec3{2.0f, 2.0f, 2.0f};
+    tile.placements.push_back(turned);
+    scene_gen::PlacementMesh mesh;
+    REQUIRE_MESSAGE(scene_gen::far_tile_mesh(tile, scratch.path(), 40.0f, mesh, &error), error);
+    renderer::PlacementMeshOptions options;
+    renderer::PlacementMeshData far;
+    REQUIRE_MESSAGE(renderer::load_far_tile(mesh, options, far, error), error);
+    REQUIRE(far.source.material_sampling_flags.size() == 1u);
+    kept[form] = far.source.material_sampling_flags[0];
+  }
+  CHECK(kept[0] == geometry::k_material_sampling_stochastic);  // the projection dropped, alone
+  CHECK(kept[1] == world);
 }

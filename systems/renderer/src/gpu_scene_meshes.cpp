@@ -282,6 +282,9 @@ bool GpuScene::admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* 
   Vector<gfx::ResolveMaterial> made(nm);
   u32 zeroed = 0;  // materials whose declared reflectance the record drops (R234)
   u32 first_zeroed = 0;
+  u32 projection_refused = 0;  // materials whose projection is refused (R236), said once a mesh
+  u32 first_unprojected = 0;
+  const char* projection_reason = nullptr;
   for (u32 m = 0; m < own; ++m) {
     assets::Material from = mesh_data.materials[m];
     // The masked pipelines are chosen when the scene is made: an alpha-tested material in a scene
@@ -336,10 +339,9 @@ bool GpuScene::admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* 
                     (asked_projection & geometry::k_material_sampling_projected_world) != 0,
                     geometry::material_sampling_tile_mm(asked_projection))
               : "no material of the load is projected, and the resolve was chosen from the load's";
-      if (refused != nullptr) {
-        ENGINE_LOG_WARN(log_renderer, "projection refused; the material draws at its UVs",
-                        log::field("mesh", name), log::field("material", m),
-                        log::field("reason", refused));
+      if (refused != nullptr && projection_refused++ == 0) {
+        first_unprojected = m;
+        projection_reason = refused;
       }
     }
     // Stochastic sampling (R131) where the set asked for it and the scene's resolve is the
@@ -376,6 +378,21 @@ bool GpuScene::admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* 
                       log::field("reason",
                                  "no generator of the scene said its tiles hand one "
                                  "(scene_gen::PlacementGeneratorDesc::tile_meshes_specular)"));
+    }
+  }
+  // The projection's refusal (R236) in the same set, under an identity of its own so a mesh that
+  // is refused both is told both.
+  if (projection_refused > 0) {
+    const u64 identity = hash_combine(
+        hash_combine(data.source.source_hash, hash_bytes(name.data(), name.size())), 236u);
+    const auto at =
+        std::lower_bound(specular_refusals_said_.begin(), specular_refusals_said_.end(), identity);
+    if (at == specular_refusals_said_.end() || *at != identity) {
+      specular_refusals_said_.insert(at, identity);
+      ENGINE_LOG_WARN(log_renderer, "projection refused; the material draws at its UVs",
+                      log::field("mesh", name), log::field("material", first_unprojected),
+                      log::field("materials", projection_refused),
+                      log::field("reason", projection_reason));
     }
   }
   made[own].albedo = Vec4{0.8f, 0.8f, 0.8f, 0.6f};  // the load's default for a part with none

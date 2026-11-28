@@ -201,10 +201,12 @@ struct TriangleFetch {
   // fall back to the rest attribute stream for exactly the cases the position read does.
   uint pool_base;
   uint pool_local[3];
-  // The corners in the mesh's own space, as `load_position` gave them (a deformed instance's out
-  // of its pool): what a material projected by its surface's facing reads (R236, `project_surface`).
-  // A reader that never asks costs nothing, since the driver drops a field nothing reads.
-  float3 rest[3];
+  // The corners in the mesh's own space as `load_position` gave them: the rest pose for a rigid
+  // instance, **the pool's bent corners for a deformed one** (so not a rest pose: a mesh-form
+  // projection on a deforming mesh is refused at the load, `gfx::set_projection`). What a material
+  // projected by its surface's facing reads (R236, `project_surface`). A reader that never asks
+  // costs nothing, since the driver drops a field nothing reads.
+  float3 in_mesh[3];
 };
 
 float sign_or_one(float v) { return v < 0.0 ? -1.0 : 1.0; }
@@ -261,8 +263,8 @@ TriangleFetch fetch_triangle(SceneGeometry geo, InstanceDesc instance, uint entr
     const uint local = (packed >> (8 * i)) & 0xff;
     fetched.local[i] = cluster.vertex_offset + local;
     fetched.pool_local[i] = local;
-    fetched.rest[i] = load_position(mesh, base, cluster.vertex_offset, local);
-    fetched.p[i] = instance_point(instance, from_eye, fetched.rest[i]);
+    fetched.in_mesh[i] = load_position(mesh, base, cluster.vertex_offset, local);
+    fetched.p[i] = instance_point(instance, from_eye, fetched.in_mesh[i]);
   }
   return fetched;
 }
@@ -1005,8 +1007,11 @@ bool material_projected(ResolveMaterial material) {
 // what an unsigned remainder of the cells' two's complement gives (-3 and -3000 modulo 750 are
 // then 43 and 46, a third of a tile each) and a signed one does not: the cell's magnitude is
 // reduced here and a negative one's remainder turned over by hand. Not traced into the SPIR-V.
+// Mirrored operation for operation by gfx::projection_phase_mm (visibility_resolve.h), to which
+// world_eye_tests.cpp holds this bit for bit over the cells and tiles it names.
 uint projection_phase_mm(int cell, uint tile_mm) {
-  const uint m = uint(cell < 0 ? -cell : cell) % tile_mm;
+  const uint magnitude = cell < 0 ? 0u - uint(cell) : uint(cell);
+  const uint m = magnitude % tile_mm;
   const uint c = cell < 0 && m != 0u ? tile_mm - m : m;
   return (c * (64000u % tile_mm)) % tile_mm;
 }
@@ -1040,17 +1045,17 @@ Projection project_surface(InstanceDesc instance, ResolveMaterial material, Tria
   Projection p = projection_none();
   const float tile = material.uv_scale;
   p.world = (material.flags & k_material_projected_world) != 0u;
-  const float3 rest = b.x * tri.rest[0] + b.y * tri.rest[1] + b.z * tri.rest[2];
+  const float3 in_mesh = b.x * tri.in_mesh[0] + b.y * tri.in_mesh[1] + b.z * tri.in_mesh[2];
   if (p.world) {
     const uint tile_mm = uint(round(tile * 1000.0));
     const float3 phase = float3(float(projection_phase_mm(instance.cell.x, tile_mm)),
                                 float(projection_phase_mm(instance.cell.y, tile_mm)),
                                 float(projection_phase_mm(instance.cell.z, tile_mm))) *
                          0.001;
-    p.q = (phase + instance_cell_point(instance, rest)) / tile;
+    p.q = (phase + instance_cell_point(instance, in_mesh)) / tile;
     p.n = normal;
   } else {
-    p.q = rest / tile;
+    p.q = in_mesh / tile;
     // Into the mesh's space by the transpose of the linear part: the normal went out by its
     // cofactor, which is the inverse transpose up to a scale the normalize removes.
     p.n = normalize(float3(
@@ -1068,12 +1073,21 @@ Projection project_surface(InstanceDesc instance, ResolveMaterial material, Tria
   return p;
 }
 
+// An isotropic footprint of `footprint_m` world metres (a traced hit's, the water's view) in the
+// projection's tiles. The mesh form's coordinates are the mesh's units, so a footprint in the
+// world's is divided by the instance's largest axis scale too: an instance scaled ten times then
+// reads the level its footprint on the mesh asks, not 3.3 levels too sharp. A non-uniform scale
+// stretches the mesh form's pattern with the mesh, and the footprint is then the longest axis's.
+float projection_footprint(Projection p, InstanceDesc instance, float footprint_m, float tile) {
+  return p.world ? footprint_m / tile : footprint_m / (tile * max(instance.scale_max, 1e-20));
+}
+
 // The resolve's derivatives: the barycentrics' change per pixel times the corners, as
 // `screen_position_gradients_at` takes them, in the projection's space.
 void projection_screen_gradients(inout Projection p, TriangleFetch tri, ScreenBarycentrics s,
                                  float tile) {
-  const float3 e1 = p.world ? tri.p[1] - tri.p[0] : tri.rest[1] - tri.rest[0];
-  const float3 e2 = p.world ? tri.p[2] - tri.p[0] : tri.rest[2] - tri.rest[0];
+  const float3 e1 = p.world ? tri.p[1] - tri.p[0] : tri.in_mesh[1] - tri.in_mesh[0];
+  const float3 e2 = p.world ? tri.p[2] - tri.p[0] : tri.in_mesh[2] - tri.in_mesh[0];
   p.dq_dx = (s.db_dx.y * e1 + s.db_dx.z * e2) / tile;
   p.dq_dy = (s.db_dy.y * e1 + s.db_dy.z * e2) / tile;
 }

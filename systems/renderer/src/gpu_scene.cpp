@@ -4630,6 +4630,16 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
     SceneTextures scene_textures(share_textures_);
     TexturePrefetch prefetch(*data_);  // T73: the `.tex` reads ahead of the uploads, on a pool
     if (!texture_bound_plan(error)) return false;  // R172: which keys the bound holds, their pairs
+    // R236: the meshes an instance of which deforms (skinned, morphed, or every one under
+    // `--deform`), the rule the deform table is laid out by below, so a mesh-form projection on
+    // one is refused (`gfx::set_projection`) rather than swim as the surface bends.
+    Vector<u8> mesh_deforms(data_->sources.size(), resolved.settings.deform ? u8{1} : u8{0});
+    for (u32 m = 0; m < data_->sources.size() && m < data_->parts.size(); ++m)
+      if (data_->parts[m].morph_channel_count > 0) mesh_deforms[m] = 1;
+    for (u32 i = 0; skinned_ && i < data_->instances.size() && i < data_->instance_joints.size();
+         ++i)
+      if (data_->instance_joints[i] > 0 && data_->instances[i].mesh < mesh_deforms.size())
+        mesh_deforms[data_->instances[i].mesh] = 1;
     for (u32 m = 0; m < data_->sources.size(); ++m) {
       const SourceMesh& source_mesh = data_->sources[m];
       const assets::MeshData& mesh_data = source_mesh.data;
@@ -4928,7 +4938,8 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
                   : gfx::set_projection(
                         material,
                         (asked_projection & geometry::k_material_sampling_projected_world) != 0,
-                        geometry::material_sampling_tile_mm(asked_projection));
+                        geometry::material_sampling_tile_mm(asked_projection),
+                        mesh_deforms[m] != 0);
           if (refused != nullptr)
             ENGINE_LOG_WARN(log_renderer, "projection refused; the material draws at its UVs",
                             log::field("mesh", m), log::field("material", source_material_index),

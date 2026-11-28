@@ -396,6 +396,15 @@ bool load_far_tile(const scene_gen::PlacementMesh& mesh, const PlacementMeshOpti
       if (static_cast<u32>(index) < m.material_sampling_flags.size())
         flags = m.material_sampling_flags[static_cast<u32>(index)];
     }
+    // **A projection in the mesh's own space does not survive the bake** (R236; renderer.md, "A
+    // material mapped by its surface's facing"): every placement is baked turned, scaled and moved
+    // into the tile's space, so the mesh form would project in the tile's axes and its pattern pop
+    // at the hand-off. The far tile keeps one set of positions for all its placements and no frame
+    // per placement, so the mesh form draws at its coordinates here. The world form is the world's
+    // in the tile as in the member, and is kept.
+    if ((flags & geometry::k_material_sampling_projected) != 0 &&
+        (flags & geometry::k_material_sampling_projected_world) == 0)
+      flags &= ~geometry::k_material_sampling_projection_mask;
     i32 images[5] = {image_of(k, material.base_color_image),
                      image_of(k, material.metallic_roughness_image),
                      image_of(k, material.normal_image), image_of(k, material.occlusion_image),

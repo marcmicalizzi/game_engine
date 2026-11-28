@@ -589,18 +589,36 @@ inline constexpr u32 k_material_projected_world = 1u << 23;
 // the resolve, the half pass and the bounce at the driver's compile. Unset (the path tracer, the
 // water's views), it is 1: the material decides.
 inline constexpr u32 k_spec_scene_projection = 236u;
-inline const char* set_projection(ResolveMaterial& material, bool world, u32 tile_mm) noexcept {
+// `deforms`: an instance of the material's mesh deforms (skinned, morphed, or every instance under
+// `--deform`), whose mesh-space corners are the pool's bent ones, so the mesh form's pattern would
+// swim over the surface as it bends; the world form is the world's whichever way the surface moves.
+inline const char* set_projection(ResolveMaterial& material, bool world, u32 tile_mm,
+                                  bool deforms = false) noexcept {
   if (!material_surface_class(material.flags))
     return "a water, terrain-root or foliage material is drawn by its own class";
   if ((material.flags & k_material_alpha_mask) != 0)
     return "an alpha-tested material's mask is tested at its UVs by the rasterizers";
   if (tile_mm == 0u || tile_mm > 65535u) return "the tile is not 1 to 65535 millimetres";
+  if (deforms && !world)
+    return "an instance of the mesh deforms, and the mesh form's pattern would swim as it bends";
   material.flags |= k_material_projected | (world ? k_material_projected_world : 0u);
   material.uv_scale = static_cast<f32>(tile_mm) / 1000.0f;
   return nullptr;
 }
 inline bool material_projected(const ResolveMaterial& material) noexcept {
   return material_surface_class(material.flags) && (material.flags & k_material_projected) != 0u;
+}
+// The world form's phase on one axis: (cell x 64000) modulo the tile, in [0, tile), whole
+// millimetres. **Operation for operation material.slang's `projection_phase_mm`**, the CPU's mirror
+// that world_eye_tests.cpp holds the card's to, bit for bit, and both to the exact remainder: the
+// cell's magnitude in unsigned arithmetic (two's complement, so the least cell's is 2^31), reduced
+// by the tile, turned over for a negative cell, then times 64000 mod the tile, both factors under
+// the tile, so the product fits 32 bits for any tile up to 65535.
+inline constexpr u32 projection_phase_mm(i32 cell, u32 tile_mm) noexcept {
+  const u32 magnitude = cell < 0 ? 0u - static_cast<u32>(cell) : static_cast<u32>(cell);
+  const u32 m = magnitude % tile_mm;
+  const u32 c = cell < 0 && m != 0u ? tile_mm - m : m;
+  return (c * (64000u % tile_mm)) % tile_mm;
 }
 // A share (0..1) as the four-bit code the byte holds: the nearest fifteenth; a NaN reads 0.
 inline u32 foliage_code(f32 share) noexcept {

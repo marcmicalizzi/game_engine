@@ -1626,15 +1626,25 @@ the point's two coordinates across it, blended by the normal's components (mater
   +y on the four walls and -z on a roof, and u runs to the right of a viewer facing the face (the
   normal's sign picks it), so text and courses read the right way round from outside.
 - **In the mesh's own space or the world's** (`k_material_projected_world`, bit 23). The mesh form
-  reads the triangle's corners as `load_position` gave them (`TriangleFetch::rest`, the pool's for a
-  deformed instance) and the shading normal taken back into mesh space by the transpose of the
-  instance's linear part: the pattern travels and turns with the instance. The world form is a brick
+  reads the triangle's corners as `load_position` gave them (`TriangleFetch::in_mesh`) and the
+  shading normal taken back into mesh space by the transpose of the instance's linear part: the
+  pattern travels and turns with a rigid instance. Its tile is in the mesh's units, so it scales
+  with the instance, and a non-uniform scale stretches the pattern with the mesh. **A mesh that
+  deforms is refused the mesh form** at the load (`gfx::set_projection`'s `deforms`, filled from the
+  deform table's own rule: a skinned instance of the mesh, morph channels, or `--deform`), because
+  `load_position` then gives the pool's bent corners and the pattern would swim over the surface as
+  it bends; the world form is kept there. Known at every load: a tail's deforming instance is drawn
+  rigid, a mesh room refuses a deforming mesh, and a swaying tree is foliage, a class of its own.
+  The world form is a brick
   course that runs unbroken from one building to its neighbour: **it holds no absolute position**
   (ADR-0053). The point is the instance's cell's frame (`instance_cell_point`, the 3x4 alone) plus,
   per axis, the cell's corner modulo the tile, `(cell × 64000) mod tile_mm` in 32-bit integers
-  (`projection_phase_mm`: both factors under the tile, at most 65 535 mm, so the product fits). A
-  scene moved by whole cells whose 64 m is a whole number of tiles draws the same bytes; moved by
-  any other number the pattern stays where the world has it.
+  (`projection_phase_mm`: both factors under the tile, at most 65 535 mm, so the product fits;
+  `gfx::projection_phase_mm` is its CPU mirror, held to it bit for bit and to the exact remainder in
+  `world_eye_tests.cpp`). A scene moved by k whole cells draws the same bytes when k × 64 000 mm is
+  a whole number of tiles, (k × 64 000) mod tile_mm = 0: a 0.75 m tile meets it at 3 cells (192 m,
+  256 tiles), though one cell's 64 m is 85⅓ tiles. Moved by any other number of cells the pattern
+  stays where the world has it, and the picture changes.
 - **The tile** is metres a repeat in whole millimetres, 0.001 to 65.535 m (the bound the integer
   phase needs), carried in `ResolveMaterial::uv_scale` (a projected material reads no UV, so the
   word is free) and in section 33's flags (bits 16..31, `geometry::k_material_sampling_tile_shift`).
@@ -1643,8 +1653,11 @@ the point's two coordinates across it, blended by the normal's components (mater
   the triangle's barycentric derivatives (`screen_barycentrics`, as `screen_uv_gradients_at` takes
   the UV's) before any plane is chosen, and each plane reads at its own two components of it with
   `SampleGrad`, so neither a turn nor an edge draws a wrong mip. A traced hit and the water's view
-  of its bed take their isotropic footprint (`shade_hit`'s rule) over the tile; the bounce and the
-  reference path tracer read level 0, as they read every material.
+  of its bed take their isotropic footprint (`shade_hit`'s rule) over the tile
+  (`projection_footprint`), and in the mesh form over the instance's largest axis scale too, since
+  the coordinates are then the mesh's units (an instance scaled ten times would otherwise read 3.3
+  levels too sharp in a reflection); the bounce and the reference path tracer read level 0, as they
+  read every material.
 - **Normal maps under a projection.** On each plane the tangent is the plane's u axis and the
   bitangent its image-up (−dP/dv, the tree's convention: a map's +Y is up the image), through the
   instance's linear part in the mesh form, made orthonormal against the shading normal: right-handed
@@ -1656,7 +1669,17 @@ the point's two coordinates across it, blended by the normal's components (mater
   (`gi_update.slang`) and the reference path tracer. The alpha-tested rasterizers, the micromap
   bake and the water's ground read their UVs still, which is why `gfx::set_projection` refuses an
   alpha-tested material, and a material of another class (water, terrain root, foliage) is its
-  class's.
+  class's. **The texture residency's feedback** (`texture_feedback.slang`, off by default) still asks
+  its levels from the UVs' derivatives: a projected material's UVs are none, so it asks level 0 at
+  every pixel and keeps the whole chain of each of its textures resident, the cost of residency
+  doing nothing for those textures (never a softer picture). Its mend is the projection's own
+  gradients per plane, the finest of the planes read, and is the row's next step.
+- **A far tile draws the mesh form at its coordinates.** A far tile bakes each placement turned,
+  scaled and moved into the tile's space and keeps one set of positions for them all, so a mesh-form
+  material there would project in the tile's axes and its pattern pop at the hand-off; `load_far_tile`
+  drops a mesh-form projection's bits from the tile's material (its other sampling kept) and the
+  tile draws it at its UVs. The world form survives the bake and is kept (`far_tile_tests.cpp`). A
+  tile's refusal is said once a mesh for the life of the scene, in the declared reflectance's set.
 - **With stochastic sampling (T150) the two combine**: each plane reads through the material's own
   sampler, so a projected stochastic material reads every plane at its three tiles, nine reads a
   map at a chamfer; the cells case below holds that it draws, and differs from the projection alone.
@@ -1682,7 +1705,7 @@ its `extras`, and the same tower in metres a face, the pixel pairs across a face
 breaks, counted against the pairs within a face; a 60° roof seen straight on, the checker's cells'
 length up the slope over across, projected against in plan; the world form moved 3000 cells and one
 cell, the mesh form one cell, and the world form with stochastic sampling too, by the pixels that
-differ; and the scene file's and the file's words read with no device. The reference path tracer reads the projection alike: a fifth scene of `reference: at one bounce it converges to the resolve's picture`, the emissive plane projected, agrees with the resolve as the plain one does (FLIP mean 0.0014 both) and is held to differ from it. The numbers are on
+differ; two walls abutting across cells -1 and 0 in the world form against one wall over both, by the pixels that differ (0 of 113 664; the mesh form, which restarts at each origin, 36 851); an asymmetric ramp (red along the image's u, green up it) on a box's four walls and roof, rising to the picture's right and up it on each (about 29 rises to a fall, the falls the tiles' edges), which a transposed or mirrored plane fails; a mesh-form projection on a deforming mesh refused and the world's kept; and the scene file's and the file's words read with no device. In `far_tile_tests.cpp` the far tile's drop of the mesh form; in `world_eye_tests.cpp` the phase's mirror over 8 400 (cell, tile) pairs and the footprint's 3.32 levels at a scale of ten, on the card. **Not yet held by a case**: a normal map's tilt direction on each plane (no view shows the shading normal after the map; the ramp holds the frame's axes the map is read in), and the footprint's level as a reflection reads it against the resolve's pixel of the same scaled surface. The reference path tracer reads the projection alike: a fifth scene of `reference: at one bounce it converges to the resolve's picture`, the emissive plane projected, agrees with the resolve as the plain one does (FLIP mean 0.0014 both) and is held to differ from it. The numbers are on
 [the roadmap's row](../roadmap.md).
 
 ### Ground materials by place

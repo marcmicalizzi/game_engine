@@ -135,14 +135,22 @@ Geometry roof(bool plan) {
   return g;
 }
 
-// The checker, two cells of 32 texels a side, 30 and 220 in every channel.
-bool write_checker(const std::filesystem::path& path) {
+// The checker, two cells of 32 texels a side, 30 and 220 in every channel; or, with `ramp`, the
+// asymmetric mark: red rising along the image's u (4 codes a texel), green rising up the image
+// (glTF's v runs down it), so a plane transposed or mirrored, or read upside down, reads the ramps
+// the wrong way along the picture's rows or columns.
+bool write_checker(const std::filesystem::path& path, bool ramp = false) {
   std::vector<u8> rgba(k_texture * k_texture * 4);
   for (u32 y = 0; y < k_texture; ++y) {
     for (u32 x = 0; x < k_texture; ++x) {
       const u8 v = ((x / 32) ^ (y / 32)) != 0 ? 220 : 30;
       u8* t = &rgba[(y * k_texture + x) * 4];
       t[0] = t[1] = t[2] = v;
+      if (ramp) {
+        t[0] = static_cast<u8>(x * 4);
+        t[1] = static_cast<u8>((k_texture - 1 - y) * 4);
+        t[2] = 128;
+      }
       t[3] = 255;
     }
   }
@@ -154,9 +162,10 @@ bool write_checker(const std::filesystem::path& path) {
 
 // One mesh's glTF in `dir`: one material whose base colour is the checker beside it, with `extras`
 // (empty: none).
-bool write_mesh(const std::filesystem::path& dir, const Geometry& g, const std::string& extras) {
+bool write_mesh(const std::filesystem::path& dir, const Geometry& g, const std::string& extras,
+                bool ramp = false) {
   std::filesystem::create_directories(dir);
-  if (!write_checker(dir / "checker.png")) return false;
+  if (!write_checker(dir / "checker.png", ramp)) return false;
   std::vector<u8> bin;
   Vec3 lo{1e9f, 1e9f, 1e9f};
   Vec3 hi{-1e9f, -1e9f, -1e9f};
@@ -243,7 +252,8 @@ struct Rig {
 
   void build(const gfx::Device& device, const std::string& mesh, const std::string& ddc,
              WorldPos at, const Vector<SceneMeshInfo::MaterialProjection>& projection = {},
-             const Vector<SceneMeshInfo::MaterialSampling>& sampling = {}) {
+             const Vector<SceneMeshInfo::MaterialSampling>& sampling = {},
+             const Vector<WorldPos>& more = {}) {
     std::string error;
     SceneDesc desc;
     desc.meshes.push_back(mesh);
@@ -257,6 +267,10 @@ struct Rig {
     SceneInstance instance;
     instance.origin = at;
     desc.instances.push_back(instance);
+    for (const WorldPos& also : more) {  // further instances of the one mesh
+      instance.origin = also;
+      desc.instances.push_back(instance);
+    }
     REQUIRE_MESSAGE(load_scene(desc, data, error), "scene: " << error);
     RenderSettings settings;
     settings.shadows = ShadowMode::Off;
@@ -607,4 +621,201 @@ TEST_CASE("renderer: a scene's Mesh.projection and a file's extras.projection ar
   MeshDeclarations withdrawn;
   CHECK(read_mesh_declarations((root / "asked" / "mesh.gltf").string(), withdrawn, {}, {{-1, 0u}}));
   CHECK_FALSE(withdrawn.projection);
+}
+
+namespace {
+
+// A wall in the plane z = 0 facing +z, from x0 to x1 and 8 m high, with no coordinates.
+Geometry wall(f32 x0, f32 x1) {
+  Geometry g;
+  g.quad(Vec3{x0, 0.0f, 0.0f}, Vec3{x1, 0.0f, 0.0f}, Vec3{x1, 8.0f, 0.0f}, Vec3{x0, 8.0f, 0.0f},
+         nullptr);
+  return g;
+}
+
+// A 4 m box standing on the ground at the origin, its four walls and its roof, each face's quad
+// counter-clockwise from outside, with no coordinates.
+Geometry box() {
+  Geometry g;
+  const Vec3 centre{0.0f, 2.0f, 0.0f};
+  const auto face = [&](Vec3 a, Vec3 b, Vec3 c, Vec3 d) {
+    const Vec3 n = cross(b - a, d - a);
+    if (dot(n, 0.25f * (a + b + c + d) - centre) < 0.0f)
+      g.quad(d, c, b, a, nullptr);
+    else
+      g.quad(a, b, c, d, nullptr);
+  };
+  face({2, 0, -2}, {2, 0, 2}, {2, 4, 2}, {2, 4, -2});
+  face({-2, 0, -2}, {-2, 0, 2}, {-2, 4, 2}, {-2, 4, -2});
+  face({-2, 0, 2}, {2, 0, 2}, {2, 4, 2}, {-2, 4, 2});
+  face({-2, 0, -2}, {2, 0, -2}, {2, 4, -2}, {-2, 4, -2});
+  face({-2, 4, -2}, {2, 4, -2}, {2, 4, 2}, {-2, 4, 2});
+  return g;
+}
+
+// Pixels whose colour differs in any channel by more than `codes`.
+u64 differing_by(const CapturedFrame& a, const CapturedFrame& b, int codes) {
+  REQUIRE(a.color.size() == b.color.size());
+  u64 n = 0;
+  for (u32 i = 0; i < a.color.size(); i += 4)
+    for (u32 c = 0; c < 3; ++c)
+      if (std::abs(int{a.color[i + c]} - int{b.color[i + c]}) > codes) {
+        ++n;
+        break;
+      }
+  return n;
+}
+
+// The ramps' directions on the pixels whose normal is `normal` (within the normals channel's
+// rounding): neighbours along a row whose red rises to the right or falls, and neighbours along a
+// column whose green rises up the picture or falls.
+struct Ramps {
+  u64 pixels = 0;
+  u64 red_right = 0, red_left = 0, green_up = 0, green_down = 0;
+};
+Ramps ramps(const CapturedFrame& f, Vec3 normal) {
+  const auto on = [&](u32 x, u32 y) {
+    if (!covered(f, x, y)) return false;
+    const u8* n = &f.normals[(y * f.width + x) * 3];
+    for (u32 c = 0; c < 3; ++c) {
+      const int want = static_cast<int>(std::lround((normal[c] * 0.5f + 0.5f) * 255.0f));
+      if (std::abs(int{n[c]} - want) > 3) return false;
+    }
+    return true;
+  };
+  Ramps r;
+  for (u32 y = 1; y < f.height; ++y) {
+    for (u32 x = 0; x + 1 < f.width; ++x) {
+      if (!on(x, y)) continue;
+      ++r.pixels;
+      const u8* p = &f.color[(y * f.width + x) * 4];
+      if (on(x + 1, y)) {
+        const int d = int{f.color[(y * f.width + x + 1) * 4]} - int{p[0]};
+        if (d > 0) ++r.red_right;
+        if (d < 0) ++r.red_left;
+      }
+      if (on(x, y - 1)) {
+        const int d = int{f.color[((y - 1) * f.width + x) * 4 + 1]} - int{p[1]};
+        if (d > 0) ++r.green_up;
+        if (d < 0) ++r.green_down;
+      }
+    }
+  }
+  return r;
+}
+
+}  // namespace
+
+// **The pattern runs on across a cell's edge.** Two instances of one 8 m wall abut at x = 0, the
+// first in cell -1 (its origin at x = -8 m, where a 3 m tile's phase is 2,000 mm) and the second in
+// cell 0, both in the world's form: the picture is the one a single 16 m wall in cell -1 draws,
+// pixel for pixel within rounding, so the second instance's pattern starts where the first's ends.
+// The mesh's own form restarts at each instance's origin, and is held to differ, so the count can
+// fail.
+TEST_CASE("renderer: a projected material's world form runs on across a cell's edge") {
+  const test::TempDir tmp("engine_renderer_projected_seam");
+  const std::filesystem::path root = tmp.native();
+  const std::string ddc = (root / "ddc").string();
+  REQUIRE(write_mesh(root / "half", wall(0.0f, 8.0f), ""));
+  REQUIRE(write_mesh(root / "whole", wall(0.0f, 16.0f), ""));
+  gfx::Device device;
+  std::string error;
+  if (!device.create(renderer_test::device_options(), &error)) {
+    MESSAGE("device unavailable: " << error);
+    return;
+  }
+  static_assert(gfx::projection_phase_mm(-1, 3000u) == 2000u);
+  const Vector<SceneMeshInfo::MaterialProjection> world = {
+      {-1, geometry::material_sampling_projection(true, true, 3000u)}};
+  const Vector<SceneMeshInfo::MaterialProjection> own = {
+      {-1, geometry::material_sampling_projection(true, false, 3000u)}};
+  const WorldPos left{-8.0, 0.0, 0.0};  // cell -1
+  const WorldPos right = WorldPos::origin();
+  const WorldPos eye{0.0, 4.0, 10.0};
+  const WorldPos target{0.0, 4.0, 0.0};
+  const auto draw = [&](const char* mesh, const Vector<SceneMeshInfo::MaterialProjection>& p,
+                        const Vector<WorldPos>& more) {
+    Rig rig;
+    rig.build(device, (root / mesh / "mesh.gltf").string(), ddc, left, p, {}, more);
+    REQUIRE(rig.scene.has_projected_materials());
+    return rig.shot(eye, target);
+  };
+  const CapturedFrame two = draw("half", world, {right});
+  const CapturedFrame one = draw("whole", world, {});
+  const CapturedFrame two_own = draw("half", own, {right});
+  u64 lit = 0;
+  for (u32 i = 0; i < one.ids.size(); i += k_id_words)
+    if (one.ids[i] != k_no_id) ++lit;
+  const u64 seam = differing_by(two, one, 4);
+  const u64 restarted = differing_by(two_own, one, 4);
+  MESSAGE("two walls abutting across cells -1 and 0 against one wall: "
+          << seam << " of " << lit
+          << " pixels differ; the mesh "
+             "form "
+          << restarted);
+  REQUIRE(lit > 40000u);
+  CHECK(seam <= k_size);  // at most the seam's one column
+  CHECK(restarted > 1000u);
+  device.destroy();
+}
+
+// **Each plane is the right way round** ("u right, image up" on every face): the asymmetric ramp
+// (red along the image's u, green up the image) on a box's four walls, each seen straight on from
+// outside, and on its roof seen from above and in front, in the world's form at a 2 m tile. On the
+// pixels of the face looked at, red rises to the picture's right and green up it, many times as
+// often as either falls (the falls are the tile's edges, where a ramp starts again); a plane
+// transposed reads no red ramp along the rows, a mirrored one reads it falling.
+TEST_CASE("renderer: a projected material reads u right and image up on every face") {
+  const test::TempDir tmp("engine_renderer_projected_ramps");
+  const std::filesystem::path root = tmp.native();
+  const std::string ddc = (root / "ddc").string();
+  REQUIRE(write_mesh(root / "box", box(), extras_for("world", 2.0f), true));
+  gfx::Device device;
+  std::string error;
+  if (!device.create(renderer_test::device_options(), &error)) {
+    MESSAGE("device unavailable: " << error);
+    return;
+  }
+  Rig rig;
+  rig.build(device, (root / "box" / "mesh.gltf").string(), ddc, WorldPos::origin());
+  REQUIRE(rig.scene.has_projected_materials());
+  struct View {
+    const char* name;
+    Vec3 normal;
+    WorldPos eye;
+    WorldPos target;
+  };
+  const View views[] = {
+      {"+x", {1, 0, 0}, {10.0, 2.0, 0.0}, {2.0, 2.0, 0.0}},
+      {"-x", {-1, 0, 0}, {-10.0, 2.0, 0.0}, {-2.0, 2.0, 0.0}},
+      {"+z", {0, 0, 1}, {0.0, 2.0, 10.0}, {0.0, 2.0, 2.0}},
+      {"-z", {0, 0, -1}, {0.0, 2.0, -10.0}, {0.0, 2.0, -2.0}},
+      {"roof", {0, 1, 0}, {0.0, 12.0, 4.0}, {0.0, 4.0, 0.0}},
+  };
+  for (const View& v : views) {
+    const Ramps r = ramps(rig.shot(v.eye, v.target), v.normal);
+    MESSAGE(std::string(v.name) << ": " << r.pixels << " pixels; red rises right " << r.red_right << ", falls "
+                   << r.red_left << "; green rises up " << r.green_up << ", falls "
+                   << r.green_down);
+    CHECK(r.pixels > 5000u);
+    CHECK(r.red_right > 8 * r.red_left);
+    CHECK(r.green_up > 8 * r.green_down);
+  }
+}
+
+// **A mesh-form projection on a mesh that deforms is refused at the load** (`gfx::set_projection`,
+// whose `deforms` the GPU scene fills from the deform table's rule): its corners in mesh space are
+// the pool's bent ones, so the pattern would swim as the surface bends. The world's form is kept.
+TEST_CASE("renderer: a mesh-form projection on a deforming mesh is refused, the world's kept") {
+  gfx::ResolveMaterial own{};
+  const u32 before = own.flags;
+  const char* refused = gfx::set_projection(own, false, 750u, true);
+  REQUIRE(refused != nullptr);
+  CHECK(std::string(refused).find("deforms") != std::string::npos);
+  CHECK(own.flags == before);
+  gfx::ResolveMaterial world{};
+  CHECK(gfx::set_projection(world, true, 750u, true) == nullptr);
+  CHECK(gfx::material_projected(world));
+  gfx::ResolveMaterial rigid{};
+  CHECK(gfx::set_projection(rigid, false, 750u, false) == nullptr);
 }

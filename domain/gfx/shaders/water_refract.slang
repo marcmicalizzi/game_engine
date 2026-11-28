@@ -149,7 +149,8 @@ float3 water_refraction(ResolveParams* params, SceneGeometry geo, WaterOptics o,
       Projection projection = project_surface(
           instance, material, tri, float3(1.0 - hit.bary.x - hit.bary.y, hit.bary.x, hit.bary.y),
           surf.normal);
-      projection.width = angle * (to_surface + t) / material.uv_scale;
+      projection.width =
+          projection_footprint(projection, instance, angle * (to_surface + t), material.uv_scale);
       sampled = sample_material_projected(material, projection, true);
     } else {
       sampled = sample_material_grad(material, uv, duv_dx, duv_dy);
