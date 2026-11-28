@@ -5916,6 +5916,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
           if (rg_static_cache.valid()) b.read(rg_static_cache, gfx::Access::ComputeRead);  // D3
           if (rg_normals.valid()) b.write(rg_normals, gfx::Access::ComputeReadWrite);      // D2
           if (motion_pool) b.write(rg_prev_pool, gfx::Access::ComputeWrite);
+          for (const gfx::RgBuffer r : scene.water_live_reads(&graph))  // W192: a live body's state
+            b.read(r, gfx::Access::ComputeRead);
           read_terrain(b);
           read_scene(b, gfx::Access::ComputeRead, false);
         },

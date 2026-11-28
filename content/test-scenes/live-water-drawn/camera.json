@@ -1,0 +1,5 @@
+{
+ "format":"engine.camera-path.v1","name":"The basin from its south-east corner","fps":60,
+ "keys":[{"time":0,"position":[18,12,30],"target":[-6,0,0]},
+         {"time":10,"position":[18,12,30],"target":[-6,0,0]}]
+}

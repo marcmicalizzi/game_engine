@@ -3241,6 +3241,9 @@ bool GpuScene::make_water_live(Vector<u32>& live_of, std::string* error) {
   water_live_deforms_.clear();
   water_live_instances_.clear();
   water_live_load_.clear();
+  water_live_corners_.clear();
+  water_live_graph_ = nullptr;
+  water_live_read_count_ = 0;
   if (water_live_zero_.size != 0) gfx::destroy_buffer(*device_, water_live_zero_);
   if (water_live_grids_.size != 0) gfx::destroy_buffer(*device_, water_live_grids_);
   water_live_zero_ = gfx::BufferResource{};
@@ -3266,6 +3269,7 @@ bool GpuScene::make_water_live(Vector<u32>& live_of, std::string* error) {
     water_live_load_.push_back(grid);
     water_live_instances_.push_back(i);
     water_live_deforms_.push_back(~0u);
+    water_live_corners_.push_back(g.corner);
     cells_max = std::max(cells_max, g.nx * g.nz);
     const f32 padding = std::max(water.depth.depth_max + grid.park_m, water.depth.bank_max + 2.0f);
     if (padding > instance_table_[i].bounds_padding) instance_table_[i].bounds_padding = padding;
@@ -3315,7 +3319,7 @@ u64 GpuScene::water_live_grid_address(u32 slot, u32 k) const noexcept {
          (u64{slot} * water_live_load_.size() + k) * sizeof(gfx::WaterLiveGrid);
 }
 
-bool GpuScene::set_water_live_source(u32 k, u64 state, u64 bed, u32 slot) noexcept {
+bool GpuScene::set_water_live_source(u32 k, u64 state, u64 bed, u32 slot) const noexcept {
   if (k >= water_live_load_.size() || water_live_grids_.mapped == nullptr) return false;
   if (slot != ~0u && slot >= k_joint_slots) return false;
   gfx::WaterLiveGrid grid = water_live_load_[k];
@@ -3326,6 +3330,14 @@ bool GpuScene::set_water_live_source(u32 k, u64 state, u64 bed, u32 slot) noexce
     if (slot == ~0u || s == slot) copies[u64{s} * water_live_load_.size() + k] = grid;
   }
   return true;
+}
+
+void GpuScene::set_water_live_reads(const gfx::RenderGraph* graph, gfx::RgBuffer state,
+                                    gfx::RgBuffer bed) const noexcept {
+  water_live_graph_ = graph;
+  water_live_read_count_ = 0;
+  for (const gfx::RgBuffer r : {state, bed})
+    if (r.valid()) water_live_reads_[water_live_read_count_++] = r;
 }
 
 u32 GpuScene::take_static_cache_rebuilds() noexcept {
@@ -6770,6 +6782,9 @@ void GpuScene::destroy() noexcept {
   water_live_deforms_.clear();  // W192
   water_live_instances_.clear();
   water_live_load_.clear();
+  water_live_corners_.clear();
+  water_live_graph_ = nullptr;
+  water_live_read_count_ = 0;
   if (water_live_zero_.size != 0) gfx::destroy_buffer(device, water_live_zero_);
   water_live_zero_ = gfx::BufferResource{};
   if (water_live_grids_.size != 0) gfx::destroy_buffer(device, water_live_grids_);

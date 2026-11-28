@@ -33,6 +33,7 @@
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/ground_detail.h>
 #include <domain/gfx/opacity_micromap.h>
+#include <domain/gfx/render_graph.h>
 #include <domain/gfx/resources.h>
 #include <domain/gfx/rhi.h>
 #include <domain/gfx/rt_keep.h>
@@ -1059,7 +1060,22 @@ class GpuScene {
   // the grid's datum) in frame slot `slot`'s recordings, or in every slot's with `~0u` (a stand-in
   // set once between frames). Both addresses must outlive the recordings that read them; 0 for
   // either goes back to the zero buffer. False past the live bodies.
-  bool set_water_live_source(u32 k, u64 state, u64 bed, u32 slot = ~0u) noexcept;
+  // Const because it writes only the grids' host-visible copies, which a const scene's renderer
+  // hands a host (`SceneRenderer::scene`).
+  bool set_water_live_source(u32 k, u64 state, u64 bed, u32 slot = ~0u) const noexcept;
+  // **The state's barrier** (W192): the state and bed as `graph` imported them this recording, which
+  // the pool pass declares as reads so the graph orders it after the step that wrote them, not by
+  // the luck of a global barrier. Cleared by naming another graph; none for a stand-in source.
+  void set_water_live_reads(const gfx::RenderGraph* graph, gfx::RgBuffer state,
+                            gfx::RgBuffer bed) const noexcept;
+  std::span<const gfx::RgBuffer> water_live_reads(const gfx::RenderGraph* graph) const noexcept {
+    if (graph == nullptr || graph != water_live_graph_) return {};
+    return {water_live_reads_, water_live_read_count_};
+  }
+  // Live body k's grid's world corner (cell (0, 0)'s low corner; y the datum), as the scene gave it.
+  WorldPos water_live_corner(u32 k) const noexcept {
+    return k < water_live_corners_.size() ? water_live_corners_[k] : WorldPos{};
+  }
   // Live body k's grid as the load made it (the state, bed and slot copies aside).
   const gfx::WaterLiveGrid* water_live_grid(u32 k) const noexcept {
     return k < water_live_load_.size() ? &water_live_load_[k] : nullptr;
@@ -2518,6 +2534,10 @@ class GpuScene {
   Vector<gfx::WaterLiveGrid> water_live_load_;
   gfx::BufferResource water_live_zero_;
   gfx::BufferResource water_live_grids_;
+  Vector<WorldPos> water_live_corners_;
+  mutable const gfx::RenderGraph* water_live_graph_ = nullptr;
+  mutable gfx::RgBuffer water_live_reads_[2];
+  mutable u32 water_live_read_count_ = 0;
   Vector<SurfRecord> water_surf_;  // S113: the surf's records by mesh (`surf_table`)
   Vector<u32> water_surf_first_;   // by mesh: where its records start
   Vector<u32> water_surf_count_;   // and how many (0: not a body, or none)
