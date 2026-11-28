@@ -13,6 +13,7 @@
 #include <core/schema/json_reflect.h>
 #include <core/schema/type_info.h>
 #include <systems/renderer/request.h>
+#include <systems/renderer/scene.h>
 
 #include <doctest/doctest.h>
 
@@ -527,7 +528,7 @@ bool same_camera(const renderer::Camera& a, const renderer::Camera& b) {
   return same_bits(a.position.x, b.position.x) && same_bits(a.position.y, b.position.y) &&
          same_bits(a.position.z, b.position.z) && same_bits(a.target.x, b.target.x) &&
          same_bits(a.target.y, b.target.y) && same_bits(a.target.z, b.target.z) &&
-         same_bits(a.fov_y, b.fov_y) && same_bits(a.znear, b.znear);
+         same_bits(a.fov_y, b.fov_y) && same_bits(a.znear, b.znear) && same_bits(a.roll, b.roll);
 }
 
 }  // namespace
@@ -707,4 +708,56 @@ TEST_CASE("request: the view layout and the ground's file options come from the 
   CHECK(!ground.moving());
   CHECK(ground.level_set() == nullptr);
   CHECK(std::string_view(renderer::ground_layout(ground.motion())).empty());
+}
+
+// T239 (G-T65): a capture's date is a day of the Gregorian calendar within the ephemeris's years,
+// and moves the sky by whole days from the day it stands in — counted from `sky.day_of_year` for
+// the solar form and from `sky.date` for the civil one, the days the clock has already run
+// included. On the CPU, so the calendar is held apart from any picture.
+TEST_CASE("request: a capture's date is a calendar day and moves the sky by whole days") {
+  const auto date = [](i32 y, u32 m, u32 d) {
+    scene::SkyDate out;
+    out.year = y;
+    out.month = m;
+    out.day = d;
+    return out;
+  };
+  CHECK(renderer::valid_sky_date(date(2024, 2, 29)));
+  CHECK(renderer::valid_sky_date(date(2000, 2, 29)));        // every fourth century is a leap year
+  CHECK_FALSE(renderer::valid_sky_date(date(1900, 2, 29)));  // and the others are not
+  CHECK_FALSE(renderer::valid_sky_date(date(2100, 2, 29)));
+  CHECK_FALSE(renderer::valid_sky_date(date(2023, 2, 29)));
+  CHECK(renderer::valid_sky_date(date(2024, 12, 31)));  // a leap year's last day
+  CHECK_FALSE(renderer::valid_sky_date(date(2024, 12, 32)));
+  CHECK_FALSE(renderer::valid_sky_date(date(2023, 4, 31)));
+  CHECK(renderer::valid_sky_date(date(1900, 1, 1)));
+  CHECK(renderer::valid_sky_date(date(2100, 12, 31)));
+  CHECK_FALSE(renderer::valid_sky_date(date(1899, 12, 31)));
+  CHECK_FALSE(renderer::valid_sky_date(date(2101, 1, 1)));
+  CHECK_FALSE(renderer::valid_sky_date(date(2024, 0, 1)));
+  CHECK_FALSE(renderer::valid_sky_date(date(2024, 13, 1)));
+  CHECK_FALSE(renderer::valid_sky_date(date(2024, 1, 0)));
+
+  constexpr f64 k_day = 86400.0;
+  const renderer::SceneData none;
+  CHECK(renderer::sky_day_offset_s(date(2024, 6, 1), none, 0.0) == 0.0);  // no sky, nothing
+  // The solar form: the sky's day is its day of the year, and a date names its own.
+  renderer::SceneData solar;
+  solar.sky.emplace();
+  solar.sky->day_of_year = 1.0f;
+  CHECK(renderer::sky_day_offset_s(date(2024, 1, 1), solar, 0.0) == 0.0);
+  CHECK(renderer::sky_day_offset_s(date(2024, 12, 31), solar, 0.0) == 365.0 * k_day);  // day 366
+  CHECK(renderer::sky_day_offset_s(date(2023, 12, 31), solar, 0.0) == 364.0 * k_day);
+  // Two and a half days run: the clock stands on the third, so the first is two days back.
+  CHECK(renderer::sky_day_offset_s(date(2024, 1, 1), solar, 2.5 * k_day) == -2.0 * k_day);
+  // The civil form: civil days from `sky.date`, the clock starting at its `time_of_day_h`.
+  renderer::SceneData civil;
+  civil.sky.emplace();
+  civil.sky->date = date(2024, 2, 28);
+  civil.sky->time_of_day_h = 18.0;
+  CHECK(renderer::sky_day_offset_s(date(2024, 3, 1), civil, 0.0) == 2.0 * k_day);  // the 29th
+  CHECK(renderer::sky_day_offset_s(date(2023, 3, 1), civil, 0.0) == -364.0 * k_day);
+  CHECK(renderer::sky_day_offset_s(date(2024, 12, 31), civil, 0.0) == 307.0 * k_day);
+  // Seven hours on from 18:00 is past midnight: the clock stands on the 29th.
+  CHECK(renderer::sky_day_offset_s(date(2024, 3, 1), civil, 7.0 * 3600.0) == 1.0 * k_day);
 }

@@ -115,6 +115,9 @@ foreach ($exe in @($engineHost, $engineCli)) {
   if (-not (Test-Path -LiteralPath $exe)) { Refuse "no $exe; build the preset first (tools/dev.ps1 build -Preset $Preset)" }
 }
 $shellDir = Join-Path $BuildDir 'shell'
+# The listener's page beside them: a host --listen whose shell is missing serves nothing a browser
+# can open, so an export without it is refused rather than shipped half (T239).
+if (-not (Test-Path -LiteralPath (Join-Path $shellDir 'index.html') -PathType Leaf)) { Refuse "no $shellDir/index.html; build the preset first (tools/dev.ps1 build -Preset $Preset)" }
 $walkPoc = Join-Path $Bin "game/walk_poc.dll"
 if (-not $IsWin) { $walkPoc = Join-Path $Bin 'game/walk_poc.so' }
 if (-not (Test-Path -LiteralPath $walkPoc)) { Refuse "no $walkPoc; it is built with engine-view when the hotload capability is on" }
@@ -180,9 +183,7 @@ Copy-Item -LiteralPath $engineContent -Destination (Join-Path $OutDir "bin/engin
 Copy-Item -LiteralPath $engineHost -Destination (Join-Path $OutDir "bin/engine-host$ExeSuffix") -Force
 Copy-Item -LiteralPath $engineCli -Destination (Join-Path $OutDir "bin/engine-cli$ExeSuffix") -Force
 # The listener's page: engine-host --listen serves <exe>/../shell, so the SDK keeps the build's layout.
-if (Test-Path -LiteralPath $shellDir -PathType Container) {
-  Copy-Item -LiteralPath $shellDir -Destination (Join-Path $OutDir 'shell') -Recurse -Force
-}
+Copy-Item -LiteralPath $shellDir -Destination (Join-Path $OutDir 'shell') -Recurse -Force
 Copy-Item -LiteralPath $walkPoc -Destination (Join-Path $OutDir 'bin/game') -Force
 
 # cmake/: the command, and its configuration made relocatable. GM_INCLUDES becomes the one merged

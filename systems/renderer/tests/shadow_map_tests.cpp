@@ -258,6 +258,62 @@ TEST_CASE("renderer: the shadow cascades cover the camera's slices and hold stil
   }
 }
 
+// **A rolled camera** (T239, G-T60): a 16:9 frame turned 30 degrees about its line of sight, which
+// a quarter turn of a square frame is too symmetric to test. The cull's frustum is the view's own
+// matrix through `frustum_from_view_proj`, as `SceneRenderer` hands it to the cull pass, so the
+// corners of the rolled picture — rays built here by hand from the rolled frame — are kept by it
+// where the level camera's frustum drops every one; and the cascades fit to the rolled view hold
+// its slices' corners, unprojected through its own matrix (`check_corners`). Counts, on the CPU.
+TEST_CASE(
+    "renderer: a rolled camera's cull keeps its picture's corners and its cascades hold them") {
+  std::string error;
+  ViewSet views;
+  constexpr u32 k_frame_width = 1280;
+  constexpr u32 k_frame_height = 720;
+  REQUIRE(views.build(ViewSetDesc{}, k_frame_width, k_frame_height, &error));
+  Camera camera;
+  camera.position = absolute(WorldPos::origin(), Vec3{5.0f, 4.0f, 30.0f});
+  camera.target = WorldPos::origin();
+  camera.znear = 0.1f;
+  const Camera level = camera;
+  camera.roll = radians(30.0f);
+  views.update(level);
+  const Frustum level_frustum = frustum_from_view_proj(views[0].view_proj);
+  views.update(camera);
+  const Frustum rolled_frustum = frustum_from_view_proj(views[0].view_proj);
+  // The rolled frame by hand, in the frame's space (the eye at the origin): up turned towards
+  // right.
+  const Vec3 forward = camera_forward(camera);
+  const Vec3 level_right = normalize(cross(forward, Vec3{0.0f, 1.0f, 0.0f}));
+  const Vec3 level_up = cross(level_right, forward);
+  const f32 c = std::cos(camera.roll);
+  const f32 s = std::sin(camera.roll);
+  const Vec3 right = level_right * c - level_up * s;
+  const Vec3 up = level_up * c + level_right * s;
+  const f32 ty = std::tan(camera.fov_y * 0.5f) * 0.97f;  // just inside the picture's edge
+  const f32 tx = ty * static_cast<f32>(k_frame_width) / static_cast<f32>(k_frame_height);
+  u32 kept = 0;
+  u32 dropped_level = 0;
+  for (u32 k = 0; k < 4; ++k) {
+    const f32 sx = (k & 1) != 0 ? 1.0f : -1.0f;
+    const f32 sy = (k & 2) != 0 ? 1.0f : -1.0f;
+    const Vec3 p = (forward + right * (sx * tx) + up * (sy * ty)) * 20.0f;
+    kept += frustum_contains_sphere(rolled_frustum, p, 0.01f) ? 1u : 0u;
+    dropped_level += frustum_contains_sphere(level_frustum, p, 0.01f) ? 0u : 1u;
+  }
+  CHECK(kept == 4);           // the rolled cull draws its picture's corners
+  CHECK(dropped_level == 4);  // which the level camera's cull would have dropped, every one
+  ShadowFit fit;
+  fit.distance = 80.0f;
+  ShadowCascades cascades;
+  fit_shadow_cascades(views, camera, k_sun, WorldPos::origin(), 500.0f, fit, cascades);
+  REQUIRE(cascades.count == 4);
+  check_corners(views, camera, cascades);
+  MESSAGE("rolled 30 degrees at 16:9: " << kept << " of 4 corners kept, " << dropped_level
+                                        << " outside the level frustum; " << cascades.count
+                                        << " cascades hold the rolled slices");
+}
+
 // **The hybrid's cascades begin where its rays hand over** (R103; renderer.md, "Rays near, maps
 // far"). With `ShadowFit::begin_distance` the first slice starts at the least view depth a point
 // that far from the eye can have — the distance over the widest corner ray's secant — so every

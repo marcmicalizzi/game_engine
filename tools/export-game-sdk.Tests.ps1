@@ -121,7 +121,7 @@ try {
   $export = Run (Join-Path $Root 'tools/export-game-sdk.ps1') @('-Preset', $preset, '-BuildDir', $BuildDir, '-Out', $sdk)
   Check ($export.Code -eq 0) "export-game-sdk exits 0 ($([int]((Get-Date) - $t).TotalSeconds) s): $($export.Output.Substring(0, [Math]::Min(300, $export.Output.Length)))"
   foreach ($rel in @('sdk.json', 'README.md', 'LICENSE', 'NOTICE', 'third_party/LICENSES.md', 'bin/engine-view.exe', 'bin/schemac.exe',
-                     'bin/engine-content.exe', 'bin/engine-host.exe', 'bin/engine-cli.exe', 'bin/game/walk_poc.dll',
+                     'bin/engine-content.exe', 'bin/engine-host.exe', 'bin/engine-cli.exe', 'shell/index.html', 'bin/game/walk_poc.dll',
                      'cmake/build_config.cmake', 'cmake/EngineGameModuleBuild.cmake',
                      'include/foundation/hotload/module_abi.h', 'include/core/base/types.h', 'schemas/README.md',
                      'content/test-scenes/desert-endless/scene.json', 'content/test-scenes/ruins-walk/kit/kit.json',
