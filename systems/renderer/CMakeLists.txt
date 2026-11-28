@@ -45,6 +45,8 @@ engine_module(NAME renderer LAYER systems
           src/scene_ground_plan.cpp src/sway_forms.cpp src/source_images.cpp
           src/resolve_classes.cpp src/early_pipelines.cpp src/temporal_change.cpp src/texture_feedback.cpp
           src/exposure_pass.cpp
+          # R252: the frame steps' registration, call and commit (frame_step.h, ADR-0081).
+          src/frame_step.cpp
           # R207: the micromaps' bake keyed, stored and read back (micromap_cache.h).
           src/gpu_scene_micromaps.cpp src/micromap_cache.cpp)
 # The renderer's own shader: the output encode after the frame passes (frame_pass.h,
@@ -104,6 +106,9 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     # The frame-pass registration point: a null pass, its context, and the frame
                     # without one to the byte (frame_pass.h).
                     tests/frame_pass_tests.cpp
+                    # R252: the frame-step registration point: a step recorded once and committed
+                    # once a handed-over frame, and the frame's bytes without it (frame_step.h).
+                    tests/frame_step_tests.cpp
     tests/overlay_tests.cpp
                     # One request, two hosts: every RenderSettings and FrameDesc field named with
                     # the protocol field that reaches it or the reason none does, by a structured

@@ -44,6 +44,7 @@
 #include <systems/renderer/far_forest_handoff.h>
 #include <systems/renderer/fire.h>
 #include <systems/renderer/frame_pass.h>
+#include <systems/renderer/frame_step.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/lighting.h>
 #include <systems/renderer/overlay.h>
@@ -1116,6 +1117,19 @@ class SceneRenderer {
   // frees the linear image, so the frames after it are exactly what they were before the first.
   void remove_frame_pass(FramePassFn fn, void* user) noexcept;
   u32 frame_pass_count() const noexcept { return frame_pass_count_; }
+  // **Frame steps** (frame_step.h, renderer.md "Frame steps"; ADR-0081): `fn` is called with
+  // `user` at the top of every recorded frame's graph build, before its first pass, in every frame
+  // mode, in the order registered; `commit`, when not null, by `submit_recorded` once the queue has
+  // accepted that recording, never for one that failed. `zone` names the GPU timer zone the step's
+  // passes record under (a string literal); the renderer sums it into `Stats::gpu_frame_steps`.
+  // Makes nothing and waits for nothing. False, with `error`, past `k_max_frame_steps` or without
+  // a function or a zone. Never between `begin_frame` and `submit_frame`.
+  bool add_frame_step(FrameStepFn fn, FrameStepCommitFn commit, void* user, const char* zone,
+                      std::string* error = nullptr);
+  // Removes the registration of `fn` with `user`, waiting for the device so the frames in flight
+  // have finished with the step's buffers.
+  void remove_frame_step(FrameStepFn fn, void* user) noexcept;
+  u32 frame_step_count() const noexcept { return frame_step_count_; }
   u32 frames_in_flight() const noexcept { return desc_.frames_in_flight; }
   void remove_overlay_texture(u32 texture) noexcept {
     frames_.wait_idle();
@@ -1322,6 +1336,20 @@ class SceneRenderer {
                                 const FramePassView* views, const gfx::FrameEye& eye,
                                 std::string* error);
   u32 view_count() const noexcept { return views_.size(); }
+  // The frame steps (frame_step.h; src/frame_step.cpp): called by `record_frame` before its first
+  // pass and by `submit_recorded` after an accepted submission.
+  bool record_frame_steps(gfx::RenderGraph& graph, gfx::BindlessSet& bindless, u32 slot,
+                          u64 frame_index, std::string* error);
+  void commit_frame_steps(u32 slot, u64 frame_index, u64 value) noexcept;
+  f64 frame_steps_ms() const noexcept;
+  struct FrameStepEntry {
+    FrameStepFn fn = nullptr;
+    FrameStepCommitFn commit = nullptr;
+    void* user = nullptr;
+    const char* zone = "";
+  };
+  FrameStepEntry frame_steps_[k_max_frame_steps];
+  u32 frame_step_count_ = 0;
 
   const gfx::Device* device_ = nullptr;
   GpuScene* scene_ = nullptr;

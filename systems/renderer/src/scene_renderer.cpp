@@ -821,7 +821,9 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
       // accumulation's. One view with every feature on and four cascades opens about 57 of the 67;
       // not raised.
       !timer_.create(device, desc.frames_in_flight,
-                     63 + 16 * (views - 1) + (resolved.reconstruction_inputs ? 4 : 0), error)) {
+                     63 + 16 * (views - 1) + (resolved.reconstruction_inputs ? 4 : 0) +
+                         k_max_frame_steps,  // a zone a frame step (frame_step.h)
+                     error)) {
     destroy();
     return false;
   }
@@ -1911,6 +1913,7 @@ void SceneRenderer::destroy() noexcept {
   destroy_ui_layer();
   destroy_linear_target();
   frame_pass_count_ = 0;
+  frame_step_count_ = 0;
   targets_.destroy(device);
   pipelines_.destroy(device);
   // The overlay's textures and sampler live in the scene's bindless set; a scene destroyed first
@@ -3197,6 +3200,7 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
     value = frames_.end_frame();
   }
   recording_ = false;
+  if (value != 0) commit_frame_steps(slot, frame.frame_index, value);  // accepted (frame_step.h)
   if (slot < slot_frame_.size()) {
     slot_frame_[slot] = frame.frame_index;
     slot_submission_[slot] = submitted_;
@@ -4965,6 +4969,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   Pipelines& pipelines = pipelines_;
   Targets& targets = targets_;
   gfx::BindlessSet& bindless = scene.bindless();
+  // The frame steps (frame_step.h, ADR-0081) before the first pass, in every frame mode.
+  if (!record_frame_steps(graph, bindless, slot, frame.frame_index, error)) return false;
   const gfx::RgImage color = color_handle;
   const gfx::RgImage depth_target =
       depth_on ? graph.import_image("depth", targets.depth) : gfx::RgImage{};
