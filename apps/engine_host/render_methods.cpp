@@ -9,6 +9,8 @@
 #include <core/profiling/startup_trace.h>
 #include <core/time/time.h>
 #include <domain/gfx/cluster_cull.h>
+#include <domain/gfx/pipeline_batch.h>
+#include <domain/gfx/pipeline_cache.h>
 #include <domain/gfx/test_profile.h>
 #include <domain/protocol/paths.h>
 #include <domain/protocol/session.h>
@@ -24,6 +26,7 @@
 #include <systems/renderer/flythrough.h>
 #include <systems/renderer/settings.h>
 
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -125,6 +128,13 @@ bool call_request(const RenderHost::Scene& scene,
   if (!renderer::read_protocol_clock(clock, request.clock, message)) {
     error = invalid(std::move(message));
     return false;
+  }
+  // A date with no sky to move changes nothing (T239), which the log says once a process, as
+  // engine-view says it of its exposure flags.
+  static std::atomic<bool> said_date{false};
+  if (request.clock.date.has_value() && !scene.data.sky.has_value() && !said_date.exchange(true)) {
+    ENGINE_LOG_INFO(log_render, "clock.date given for a scene with no sky: it changes nothing",
+                    log::field("scene", scene.id));
   }
   if (!settings.has_value()) {
     for_scene = scene.requested;
@@ -417,6 +427,16 @@ protocol::RenderFramedCamera framed_camera(const renderer::Camera& camera) {
                                                           : -std::numeric_limits<f32>::infinity());
   }
   out.fov_deg = deg;
+  // The roll (T239) by the same rule: the float whose radians are the camera's own.
+  if (camera.roll != 0.0f) {
+    f32 roll = static_cast<f32>(static_cast<f64>(camera.roll) * (180.0 / 3.14159265358979323846));
+    for (u32 step = 0; step < 16 && radians(roll) != camera.roll; ++step) {
+      roll =
+          std::nextafter(roll, radians(roll) < camera.roll ? std::numeric_limits<f32>::infinity()
+                                                           : -std::numeric_limits<f32>::infinity());
+    }
+    out.roll_deg = roll;
+  }
   const DVec3 d = camera.target - camera.position;
   const f64 length = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
   if (length > 0.0) {
@@ -836,8 +856,16 @@ bool render_load_followed(protocol::Context& ctx, const protocol::RenderLoadPara
   // the request before the scene is.
   const renderer::RenderSettings& asked = request.settings;
 
+  // **The device's pipeline cache** (T239; gfx.md, "The pipeline cache"): under the root this load
+  // names, else the host's own, as engine-view's is under its `--ddc` — the same directory from the
+  // same function, so a host and engine-view on one root share one file. It is the process's one
+  // device, so the call that opens it decides; `cache: false` on that call opens it with none.
+  const std::string cache_root = !params.cache ? std::string()
+                                 : !ddc_at.native.empty()
+                                     ? ddc_at.native
+                                     : protocol::derived_data_root(ctx, nullptr);
   std::string device_error;
-  gfx::Device* device = host->device(params.adapter, device_error);
+  gfx::Device* device = host->device(params.adapter, device_error, cache_root);
   if (device == nullptr) {
     error = unavailable(std::move(device_error));
     return false;
@@ -1705,6 +1733,28 @@ bool render_scenes(protocol::Context& ctx, protocol::RenderScenesResult& out, pr
       out.gpu_used_bytes = budget.used_bytes;
       out.gpu_budget_bytes = budget.budget_bytes;
     }
+    // The device's pipeline cache and every pipeline it made (T239): the count a client — or a
+    // test — holds a warm cache by, from the driver's creation feedback.
+    const gfx::PipelineCacheReport& report = device->pipeline_cache();
+    protocol::RenderPipelineCache cache;
+    cache.enabled = report.enabled;
+    cache.loaded = report.loaded;
+    cache.loaded_bytes = report.loaded_bytes;
+    cache.ignored = report.ignored;
+    cache.saved_bytes = report.saved_bytes;
+    Vector<gfx::PipelineCreation> creations;
+    gfx::pipeline_creations(*device, creations);
+    for (const gfx::PipelineCreation& c : creations) {
+      protocol::RenderPipelineCreation one;
+      one.shader = c.shader;
+      one.entry = c.entry;
+      one.ms = c.seconds * 1.0e3;
+      one.from_cache = c.from_cache;
+      cache.from_cache += c.from_cache ? 1u : 0u;
+      cache.pipelines.push_back(std::move(one));
+    }
+    cache.created = static_cast<u32>(creations.size());
+    out.pipeline_cache = std::move(cache);
   }
   return true;
 }
@@ -1778,7 +1828,7 @@ bool RenderHost::unloaded(std::string_view id) const noexcept {
   return true;
 }
 
-gfx::Device* RenderHost::device(u32 adapter, std::string& error) {
+gfx::Device* RenderHost::device(u32 adapter, std::string& error, std::string_view cache_root) {
   if (device_ready_) return &device_;
   if (device_failed_) {
     error = device_error_;
@@ -1786,6 +1836,7 @@ gfx::Device* RenderHost::device(u32 adapter, std::string& error) {
   }
   gfx::DeviceOptions options;
   options.adapter_index = adapter;  // no surface extensions: this process presents nothing
+  options.pipeline_cache_dir = gfx::pipeline_cache_dir(cache_root);
   // A test's device profile, which only a test's main can give (gfx/test_profile.h; apps.md,
   // "Running as a weaker card"): the host opens the device engine-view opens under the same test,
   // or a case that compares their pictures compares two cards (roadmap R193).
@@ -1799,8 +1850,16 @@ gfx::Device* RenderHost::device(u32 adapter, std::string& error) {
   device_ready_ = true;
   ENGINE_LOG_INFO(log_render, "render device", log::field("adapter", device_.adapter().name),
                   log::field("mesh_shader", device_.features().mesh_shader),
-                  log::field("cluster_as", device_.features().cluster_acceleration_structure));
+                  log::field("cluster_as", device_.features().cluster_acceleration_structure),
+                  log::field("pipeline_cache", device_.pipeline_cache().enabled));
   return &device_;
+}
+
+void RenderHost::save_pipeline_cache() noexcept {
+  if (!device_ready_) return;
+  const u64 made = gfx::pipeline_creation_count(device_);
+  if (made == saved_creations_) return;
+  if (device_.save_pipeline_cache()) saved_creations_ = made;
 }
 
 RenderHost::Scene* RenderHost::add_scene() {
@@ -1932,25 +1991,41 @@ bool compare_leaves_files(const JsonValue& params) {
 
 }  // namespace
 
+// **A call that may make pipelines writes the device's pipeline cache after it** (T239), when it
+// made any: a client often ends a host rather than closing it, so a cache written only when the
+// device goes would be lost with the process. The write is atomic, as engine-view's at its exit.
+template <auto Handler, class Params, class Result>
+bool saving_pipelines(protocol::Context& ctx, const Params& params, Result& out,
+                      protocol::RpcError& error) {
+  const bool ok = Handler(ctx, params, out, error);
+  if (RenderHost* host = host_of(ctx); host != nullptr) host->save_pipeline_cache();
+  return ok;
+}
+
 void add_render_methods(protocol::Dispatcher& d) {
   // A read that leaves a file every time: a load may build derived data (the meshes' clusters, the
   // textures, the ground's tile sets) into the derived-data root, which is the caller's choosing
   // whenever `ddc` is named and the cache is cold.
   d.add(protocol::read_leaving_files(
-      protocol::method<protocol::RenderLoadParams, protocol::RenderSceneInfo, &render_load>(
+      protocol::method<
+          protocol::RenderLoadParams, protocol::RenderSceneInfo,
+          &saving_pipelines<&render_load, protocol::RenderLoadParams, protocol::RenderSceneInfo>>(
           "render.load",
           "Load a mesh or a scene file into a GPU scene the session holds; returns its id and "
           "counts. `settings.stream` also keeps the scene's streaming page table, which "
           "`page_bytes` sizes for the procedural heightfield.")));
   d.add(protocol::read_leaving_files(
       protocol::method<protocol::RenderCaptureParams, protocol::RenderCaptureResult,
-                       &render_capture>(
+                       &saving_pipelines<&render_capture, protocol::RenderCaptureParams,
+                                         protocol::RenderCaptureResult>>(
           "render.capture",
           "Render one frame of a loaded scene offscreen and write the asked-for channels (color, "
           "ids, depth, normals) as files."),
       &capture_leaves_files));
-  d.add(protocol::read_only(protocol::method<protocol::RenderBenchmarkParams,
-                                             protocol::RenderBenchmarkResult, &render_benchmark>(
+  d.add(protocol::read_only(protocol::method<
+                            protocol::RenderBenchmarkParams, protocol::RenderBenchmarkResult,
+                            &saving_pipelines<&render_benchmark, protocol::RenderBenchmarkParams,
+                                              protocol::RenderBenchmarkResult>>(
       "render.benchmark",
       "Render a loaded scene for n frames with the camera held still; returns GPU milliseconds "
       "per pass, CPU milliseconds per frame, and the run's geometry residency in stats.stream.")));
@@ -1961,7 +2036,8 @@ void add_render_methods(protocol::Dispatcher& d) {
       &compare_leaves_files));
   d.add(protocol::read_leaving_files(
       protocol::method<protocol::RenderEvaluateParams, protocol::RenderEvaluateResult,
-                       &render_evaluate>(
+                       &saving_pipelines<&render_evaluate, protocol::RenderEvaluateParams,
+                                         protocol::RenderEvaluateResult>>(
           "render.evaluate",
           "Render one frame of a loaded scene through the real-time path and through the "
           "reference path tracer, compare them, write both pictures and the FLIP heat map, and "

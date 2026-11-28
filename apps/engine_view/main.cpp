@@ -279,6 +279,10 @@ constexpr const char* k_usage =
     "  --no-lights      only the sun and the sky; no point lights: neither the stand-in's two nor\n"
     "                   the scene's fires' and lamps' (a fire still burns in the medium).\n"
     "                   render.*'s settings.lights and settings.scene_lights\n"
+    "  --no-stand-in-lights, --no-scene-lights\n"
+    "                   each half of --no-lights alone (R256): the stand-in's two point lights\n"
+    "                   off and the scene's kept (settings.lights), or the scene's fires' lights\n"
+    "                   and lamps off and the stand-in's kept (settings.scene_lights)\n"
     "  --sun <az,el>    where the sun starts, degrees: azimuth in the ground plane from +x towards\n"
     "                   +z, elevation above the horizon (default: the renderer.sun.* tunables,\n"
     "                   48.37,53.03), still unless its day runs (--sun-rate). Refused for a scene\n"
@@ -2715,9 +2719,9 @@ JsonValue load_summary(const renderer::SceneLoadReport& load, const gfx::Device&
 // and none with `--no-cache`, which reads and writes no derived data at all.
 std::string pipeline_cache_dir(const Options& options) {
   if (!options.cache) return {};
-  const std::string ddc =
-      options.ddc.empty() ? geometry::find_ddc_root(platform::executable_directory()) : options.ddc;
-  return ddc.empty() ? std::string() : io::join_path(ddc, "pipeline-cache");
+  return gfx::pipeline_cache_dir(options.ddc.empty()
+                                     ? geometry::find_ddc_root(platform::executable_directory())
+                                     : options.ddc);
 }
 
 // The offscreen target's colour format, an HDR `--present-format`'s or the renderer's default: the
@@ -4899,9 +4903,11 @@ int run_view(int argc, char** argv) {
       }
     } else if (a == "--no-texture-sharing") {
       options.settings.share_textures = false;
-    } else if (a == "--no-lights") {
-      options.settings.lights = false;
-      options.settings.scene_lights = false;  // the scene's fires' lights and lamps too (R239)
+    } else if (a == "--no-lights" || a == "--no-stand-in-lights" || a == "--no-scene-lights") {
+      // One branch for the three (R256), since MSVC caps this chain's depth: `--no-lights` is both
+      // halves, the stand-in's two and the scene's fires' lights and lamps (R239).
+      if (a != "--no-scene-lights") options.settings.lights = false;
+      if (a != "--no-stand-in-lights") options.settings.scene_lights = false;
     } else if (a == "--terrain-async") {
       options.terrain_async = true;
     } else if (a == "--orbit-lights") {

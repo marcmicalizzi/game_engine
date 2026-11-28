@@ -19,10 +19,13 @@
     schemas/      the schema root schemac resolves `.schema` imports against
     bin/          schemac.exe (the host tool), engine-view.exe (the preset's; shaders embedded),
                   engine-content.exe (the content tool: a container built as a step of its own,
-                  `matgen`; roadmap T233) and game/walk_poc.dll, the worked example a new author
-                  runs first. Both hosts are static executables; outside a checkout neither finds
-                  a derived-data root or a material pack by itself, so both are named one
-                  (`--ddc`, `--materials`, matgen's `--out`; docs/game-authoring.md)
+                  `matgen`; roadmap T233), engine-host.exe and engine-cli.exe (the protocol host
+                  and its client, for a game's own tools: T239) and game/walk_poc.dll, the worked
+                  example a new author runs first. Every one is a static executable; outside a
+                  checkout none finds a derived-data root or a material pack by itself, so each is
+                  named one (`--ddc`, `--materials`, matgen's `--out`, `render.load`'s `ddc`;
+                  docs/game-authoring.md)
+    shell/        the browser shell engine-host --listen serves (from bin/../shell, as in a build)
     cmake/        EngineGameModuleBuild.cmake and a relocatable build_config.cmake: every path
                   into the tree rewritten relative to the config's own directory, so the folder
                   can be moved or unzipped anywhere; the compiler and MSVC environment are the
@@ -104,6 +107,14 @@ if (-not (Test-Path -LiteralPath $engineView)) { Refuse "no $engineView; build t
 # of its own; it is linked statically, like engine-view, and carries no library the viewer does not.
 $engineContent = Join-Path $Bin "engine-content$ExeSuffix"
 if (-not (Test-Path -LiteralPath $engineContent)) { Refuse "no $engineContent; build the preset first (tools/dev.ps1 build -Preset $Preset)" }
+# The protocol host and its client (T239, the Toronto proof of concept's G-T63): a game's own tool
+# runs the host of the SDK it is pinned to, never a copy taken from another build.
+$engineHost = Join-Path $Bin "engine-host$ExeSuffix"
+$engineCli = Join-Path $Bin "engine-cli$ExeSuffix"
+foreach ($exe in @($engineHost, $engineCli)) {
+  if (-not (Test-Path -LiteralPath $exe)) { Refuse "no $exe; build the preset first (tools/dev.ps1 build -Preset $Preset)" }
+}
+$shellDir = Join-Path $BuildDir 'shell'
 $walkPoc = Join-Path $Bin "game/walk_poc.dll"
 if (-not $IsWin) { $walkPoc = Join-Path $Bin 'game/walk_poc.so' }
 if (-not (Test-Path -LiteralPath $walkPoc)) { Refuse "no $walkPoc; it is built with engine-view when the hotload capability is on" }
@@ -166,6 +177,12 @@ Get-ChildItem -LiteralPath $schemaRoot -Recurse -File | Where-Object { $_.Name -
 Copy-Item -LiteralPath $schemac -Destination (Join-Path $OutDir "bin/schemac$ExeSuffix") -Force
 Copy-Item -LiteralPath $engineView -Destination (Join-Path $OutDir "bin/engine-view$ExeSuffix") -Force
 Copy-Item -LiteralPath $engineContent -Destination (Join-Path $OutDir "bin/engine-content$ExeSuffix") -Force
+Copy-Item -LiteralPath $engineHost -Destination (Join-Path $OutDir "bin/engine-host$ExeSuffix") -Force
+Copy-Item -LiteralPath $engineCli -Destination (Join-Path $OutDir "bin/engine-cli$ExeSuffix") -Force
+# The listener's page: engine-host --listen serves <exe>/../shell, so the SDK keeps the build's layout.
+if (Test-Path -LiteralPath $shellDir -PathType Container) {
+  Copy-Item -LiteralPath $shellDir -Destination (Join-Path $OutDir 'shell') -Recurse -Force
+}
 Copy-Item -LiteralPath $walkPoc -Destination (Join-Path $OutDir 'bin/game') -Force
 
 # cmake/: the command, and its configuration made relocatable. GM_INCLUDES becomes the one merged
@@ -395,13 +412,30 @@ bin/engine-content info <file.clusters>                               # what a c
 
 A host reads the generated sets with ``--materials <repo>/content/materials``.
 
+## A game's own tools: the protocol host
+
+``bin/engine-host`` is the engine as a server (JSON-RPC 2.0, ``--stdio`` or a loopback
+``--listen``) and ``bin/engine-cli`` its one-call client, which starts the host beside itself. A
+tool runs these, the SDK's own, so it draws with the engine its game is pinned to. Outside a
+checkout the host finds no derived-data root by itself: give it a root it may write
+(``--root work=<repo>/work:rw``) and name a ``ddc`` under it in every ``render.load``, which is
+where the loaded meshes' cache and the device's pipeline cache go (``<ddc>/pipeline-cache``): the
+first picture of a scene compiles the renderer's pipelines once, and every later process on the
+same ``ddc`` reads them back.
+
+`````powershell
+bin/engine-host --listen 127.0.0.1:0 --root work=<repo>/work:rw    # prints its port and token
+bin/engine-cli --root work=<repo>/work:rw render.load '{"scene":"<repo>/work/scene.json","ddc":"<repo>/work/ddc"}'
+`````
+
 ## What is here
 
 | Path | What |
 |---|---|
 | ``include/`` | the public headers of the engine's core modules and ``foundation/hotload`` (``module_abi.h``, ``module_state.h``): what a module may include; nothing from any ``src/`` |
 | ``schemas/`` | the schema root; a module's ``.schema`` may import from it |
-| ``bin/`` | ``schemac`` (the schema compiler), ``engine-view`` (the preset's build, shaders embedded), ``engine-content`` (the content tool, above), ``game/walk_poc.dll`` (the example) |
+| ``bin/`` | ``schemac`` (the schema compiler), ``engine-view`` (the preset's build, shaders embedded), ``engine-content`` (the content tool, above), ``engine-host`` and ``engine-cli`` (the protocol host and its client, above), ``game/walk_poc.dll`` (the example) |
+| ``shell/`` | the browser page ``engine-host --listen`` serves |
 | ``cmake/`` | ``EngineGameModuleBuild.cmake`` and ``build_config.cmake``: the engine's exact compiler flags, with every path into this folder relative to the config, so the folder can be moved |
 | ``content/`` | the scenes:
 $sceneList

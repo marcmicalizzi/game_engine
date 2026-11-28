@@ -1657,3 +1657,291 @@ TEST_CASE("render: profile.* reports a benchmark's frames, GPU passes and CPU sp
   }
   CHECK(total > 0.0);
 }
+
+// ---- T239: what a tool matching photographs needs (the Toronto proof of concept's G-T60, G-T61,
+// G-T65) ------------------------------------------------------------------------------------------
+
+namespace {
+
+// render.scenes' `pipeline_cache` block, or null when the host opened no device.
+const JsonValue* pipeline_cache_of(Host& host) {
+  const JsonValue response = host.call("render.scenes", "{}");
+  static JsonValue kept;
+  kept = result_of(response);
+  return kept.find("pipeline_cache");
+}
+
+bool flag(const JsonValue& object, std::string_view key) {
+  const JsonValue* value = object.find(key);
+  bool out = false;
+  return value != nullptr && value->get_bool(out) && out;
+}
+
+}  // namespace
+
+// G-T61 (gfx.md, "The pipeline cache"): engine-host's device keeps its pipelines under the
+// derived-data root `render.load` names, `<ddc>/pipeline-cache`, as engine-view's does under its
+// `--ddc`. Held by the driver's creation feedback, never a clock: a second process on the same root
+// loads the file the first wrote and makes its resolve pipeline from it.
+TEST_CASE("render: a second host on one derived-data root makes its resolve from the cache") {
+  const test::TempDir tmp("engine_render_pipeline_cache");
+  REQUIRE(tmp.ok());
+  const std::string ddc = tmp.file("ddc");
+  const std::string load = "{\"grid\":33,\"ddc\":" + json_path(ddc) + "}";
+  struct Run {
+    bool enabled = false;
+    bool loaded = false;
+    u64 created = 0;
+    u64 from_cache = 0;
+    u64 resolves = 0;
+    u64 resolves_from_cache = 0;
+  };
+  Run runs[2];
+  for (u32 r = 0; r < 2; ++r) {
+    Host host;
+    REQUIRE(host.ok);
+    const JsonValue loaded = host.call("render.load", load);
+    if (skipped(loaded)) return;
+    const std::string id = text(result_of(loaded), "scene");
+    const JsonValue captured =
+        host.call("render.capture", "{\"scene\":\"" + id +
+                                        "\",\"orbit\":{\"distance\":22},\"width\":64,\"height\":48,"
+                                        "\"channels\":[\"color\"],\"out_dir\":" +
+                                        json_path(tmp.path()) + ",\"name\":\"shot" +
+                                        std::to_string(r) + "\"}");
+    (void)result_of(captured);
+    const JsonValue* cache = pipeline_cache_of(host);
+    REQUIRE_MESSAGE((cache != nullptr && cache->is_object()), "an opened device reports its cache");
+    Run& run = runs[r];
+    run.enabled = flag(*cache, "enabled");
+    run.loaded = flag(*cache, "loaded");
+    run.created = number(*cache, "created");
+    run.from_cache = number(*cache, "from_cache");
+    const JsonValue* pipelines = cache->find("pipelines");
+    REQUIRE((pipelines != nullptr && pipelines->size() == run.created));
+    for (usize p = 0; p < pipelines->size(); ++p) {
+      const JsonValue& one = (*pipelines)[p];
+      if (text(one, "shader").find("resolve") == std::string::npos) continue;
+      ++run.resolves;
+      run.resolves_from_cache += flag(one, "from_cache") ? 1u : 0u;
+    }
+    MESSAGE("process " << r + 1 << ": cache loaded " << run.loaded << ", " << run.created
+                       << " pipelines, " << run.from_cache << " from the cache, resolve "
+                       << run.resolves_from_cache << " of " << run.resolves);
+    // The host writes the cache after the call that grew it, not only at its exit.
+    if (r == 0) CHECK(number(*cache, "saved_bytes") > 32);
+  }
+  CHECK(runs[0].enabled);
+  CHECK_FALSE(runs[0].loaded);  // a fresh root: nothing to read
+  CHECK(runs[1].enabled);
+  CHECK(runs[1].loaded);                      // the first process's file
+  CHECK(runs[1].created == runs[0].created);  // the same scene makes the same pipelines
+  REQUIRE(runs[1].resolves > 0);
+  CHECK(runs[1].resolves_from_cache == runs[1].resolves);
+  CHECK(runs[1].from_cache == runs[1].created);
+  std::error_code ec;
+  CHECK(std::filesystem::is_directory(std::filesystem::path(ddc) / "pipeline-cache", ec));
+}
+
+// G-T60: a camera's roll. A quarter turn of a square frame takes every pixel centre to a pixel
+// centre, so the rolled picture is the level one turned with no resampling: base (i, j) is rolled
+// (j, W-1-i), the content turned anticlockwise. The bound is for what is not exact between two
+// matrices made two ways — a triangle's edge a rounding away from a pixel centre, a shadow map's
+// texels laid out from the turned frustum — and is a share of the pixels, stated below.
+TEST_CASE("render: a camera rolled a quarter turn draws the level picture turned") {
+  const test::TempDir tmp("engine_render_roll");
+  REQUIRE(tmp.ok());
+  Host host;
+  REQUIRE(host.ok);
+  const JsonValue loaded = host.call("render.load", R"({"grid":33})");
+  if (skipped(loaded)) return;
+  const JsonValue& scene = result_of(loaded);
+  const std::string id = text(scene, "scene");
+  const f64 cx = coordinate(scene, "center", 0);
+  const f64 cy = coordinate(scene, "center", 1);
+  const f64 cz = coordinate(scene, "center", 2);
+  const f64 r = real(scene, "radius");
+  constexpr u32 k_side = 96;
+  struct Shot {
+    image::Image color;
+    image::Image depth;
+    std::vector<u32> ids;
+    JsonValue camera;
+  };
+  const auto shoot = [&](const char* name, const char* roll, Shot& out) {
+    char camera[320];
+    std::snprintf(camera, sizeof(camera),
+                  R"({"position":[%.3f,%.3f,%.3f],"target":[%.3f,%.3f,%.3f],"fov_deg":50%s})",
+                  cx + 1.2 * r, cy + 0.9 * r, cz + 0.7 * r, cx, cy, cz, roll);
+    const JsonValue captured = host.call(
+        "render.capture",
+        "{\"scene\":\"" + id + "\",\"camera\":" + camera + ",\"width\":" + std::to_string(k_side) +
+            ",\"height\":" + std::to_string(k_side) +
+            ",\"channels\":[\"color\",\"ids\",\"depth\"],\"out_dir\":" + json_path(tmp.path()) +
+            ",\"name\":\"" + name + "\"}");
+    const JsonValue& result = result_of(captured);
+    const JsonValue& files = member(result, "files");
+    std::string message;
+    REQUIRE_MESSAGE(
+        image::read_image(uri_at(files, "color"), out.color, 4, &message) == io::Status::Ok,
+        message);
+    REQUIRE_MESSAGE(
+        image::read_image(uri_at(files, "depth"), out.depth, 1, &message) == io::Status::Ok,
+        message);
+    std::string bytes;
+    REQUIRE(read_bytes(uri_at(files, "ids"), bytes));
+    REQUIRE(bytes.size() == usize{k_side} * k_side * 3 * 4);
+    out.ids.resize(bytes.size() / 4);
+    std::memcpy(out.ids.data(), bytes.data(), bytes.size());
+    out.camera = member(result, "camera");
+  };
+  Shot level, zero, rolled;
+  shoot("level", "", level);
+  shoot("zero", ",\"roll_deg\":0", zero);
+  shoot("rolled", ",\"roll_deg\":90", rolled);
+  // Zero is the level camera to the byte, and the framed camera gives the roll back.
+  CHECK(zero.color.pixels == level.color.pixels);
+  CHECK(zero.ids == level.ids);
+  const auto roll_of = [](const JsonValue& camera) {
+    const JsonValue* value = camera.find("roll_deg");
+    f64 out = 0.0;  // a default the writer may leave out
+    return value != nullptr && value->get_f64(out) ? out : 0.0;
+  };
+  CHECK(roll_of(level.camera) == 0.0);
+  CHECK(roll_of(rolled.camera) == 90.0);
+  u32 covered = 0, ids_differ = 0, color_differ = 0, depth_differ = 0;
+  for (u32 j = 0; j < k_side; ++j) {
+    for (u32 i = 0; i < k_side; ++i) {
+      const u32 a = j * k_side + i;                 // the level picture's pixel
+      const u32 b = (k_side - 1 - i) * k_side + j;  // where the quarter turn puts it
+      if (level.ids[a * 3] != 0xFFFFFFFFu) ++covered;
+      if (std::memcmp(&level.ids[a * 3], &rolled.ids[b * 3], 3 * sizeof(u32)) != 0) ++ids_differ;
+      for (u32 c = 0; c < 3; ++c) {
+        if (std::abs(static_cast<i32>(level.color.pixels[a * 4 + c]) -
+                     static_cast<i32>(rolled.color.pixels[b * 4 + c])) > 2) {
+          ++color_differ;
+          break;
+        }
+      }
+      if (std::abs(static_cast<i32>(level.depth.pixels[a]) -
+                   static_cast<i32>(rolled.depth.pixels[b])) > 1) {
+        ++depth_differ;
+      }
+    }
+  }
+  const u32 pixels = k_side * k_side;
+  MESSAGE("covered " << covered << " of " << pixels << "; turned and compared: ids differ at "
+                     << ids_differ << ", colour (over 2 of 255) at " << color_differ
+                     << ", depth (over 1 of 255) at " << depth_differ);
+  CHECK(covered > pixels / 2);          // the comparison is over a picture, not the clear colour
+  CHECK(ids_differ * 100 <= pixels);    // at most 1 % of the pixels
+  CHECK(color_differ * 50 <= pixels);   // at most 2 %
+  CHECK(depth_differ * 100 <= pixels);  // at most 1 %
+  // And it is a turn, not the level picture again: the frame is not symmetric under one.
+  u32 same_place = 0;
+  for (u32 p = 0; p < pixels; ++p)
+    same_place +=
+        std::memcmp(&level.ids[p * 3], &rolled.ids[p * 3], 3 * sizeof(u32)) == 0 ? 1u : 0u;
+  CHECK(same_place * 2 < pixels);
+}
+
+// G-T65: a capture's date. One loaded scene serves two days: the sun stands where the sky's own
+// ephemeris puts it on each date at the hour asked for, in both of a sky's forms — the solar one
+// (`sky.day_of_year`, the erg's own) and the one by place and civil time (`sky.date`, the Toronto
+// scene's). A date that is not a day of the calendar is refused.
+TEST_CASE("render: one load at two dates, each sun where the ephemeris puts it") {
+  const test::TempDir tmp("engine_render_sky_dates");
+  REQUIRE(tmp.ok());
+  SmallErg erg;
+  if (!small_erg(tmp, erg)) {
+    MESSAGE("the erg is not in this bundle");
+    return;
+  }
+  // A small ground under a sky said by place and civil time: Toronto, 2025-07-15, 13:00 EDT (a
+  // civil sky's clock starts at its own date and hour, so its terrain names no time of its own).
+  const std::string civil_path = tmp.file("civil.json");
+  REQUIRE(write_text(
+      civil_path,
+      R"({"format":"engine.scene.v1","name":"civil","terrain":{"size":33,"extent":16,"seed":3},)"
+      R"("sky":{"latitude_deg":43.65,"longitude_deg":-79.38,"date":{"year":2025,"month":7,)"
+      R"("day":15},"time_of_day_h":13,"utc_offset_h":-4}})"));
+
+  Host host;
+  REQUIRE(host.ok);
+  struct Day {
+    i32 year;
+    u32 month;
+    u32 day;
+    u32 day_of_year;
+  };
+  const Day days[2] = {{2025, 3, 21, 80}, {2025, 12, 21, 355}};
+  for (const bool civil : {false, true}) {
+    const JsonValue loaded =
+        host.call("render.load", "{\"scene\":" + json_path(civil ? civil_path : erg.path) +
+                                     ",\"ddc\":" + json_path(tmp.file("ddc")) + "}");
+    if (skipped(loaded)) return;
+    const std::string id = text(result_of(loaded), "scene");
+    f64 elevation[2] = {};
+    for (u32 d = 0; d < 2; ++d) {
+      const Day& day = days[d];
+      char clock[160];
+      std::snprintf(clock, sizeof(clock),
+                    R"({"time_of_day":12,"date":{"year":%d,"month":%u,"day":%u}})", day.year,
+                    day.month, day.day);
+      const JsonValue captured = host.call(
+          "render.capture", "{\"scene\":\"" + id +
+                                "\",\"orbit\":{\"distance\":22},\"width\":64,\"height\":40,"
+                                "\"channels\":[\"color\"],\"out_dir\":" +
+                                json_path(tmp.path()) + ",\"name\":\"" + (civil ? "c" : "s") +
+                                std::to_string(d) + "\",\"clock\":" + clock + "}");
+      const JsonValue& result = result_of(captured);
+      const JsonValue* sky = member(result, "stats").find("sky");
+      REQUIRE_MESSAGE((sky != nullptr && sky->is_object()), "a scene with a sky reports it");
+      elevation[d] = real(*sky, "sun_elevation_deg");
+      // The solar form's hour is the one asked for and its day the date's day of the year; the
+      // civil form's 12 is the clock's, and its reported hour the sun's own (apparent solar time).
+      if (!civil) {
+        CHECK(std::abs(real(*sky, "hour") - 12.0) < 1.0e-6);
+        CHECK(static_cast<u32>(std::floor(real(*sky, "day_of_year"))) == day.day_of_year);
+      }
+#if ENGINE_CLI_TESTS_SKY
+      sky::Ephemeris e;
+      if (civil) {
+        sky::CivilCalendar calendar;
+        calendar.latitude_deg = 43.65;
+        calendar.longitude_deg = -79.38;
+        calendar.utc_offset_h = -4.0;
+        calendar.days_j2000 = sky::days_from_j2000(day.year, day.month, day.day, 12.0, -4.0);
+        sky::ephemeris(calendar, 0.0, e);
+      } else {
+        sky::Calendar calendar;
+        calendar.latitude_deg = erg.latitude_deg;
+        calendar.day_of_year = static_cast<f64>(day.day_of_year);
+        calendar.moon_age_days = erg.moon_age_days;
+        sky::ephemeris(calendar, 12.0 * 3600.0, e);
+      }
+      const f64 expected = std::asin(e.sun.y) * 180.0 / 3.14159265358979323846;
+      INFO((civil ? "civil " : "solar ")
+           << day.year << "-" << day.month << "-" << day.day << ": reported " << elevation[d]
+           << ", ephemeris " << expected);
+      CHECK(std::abs(elevation[d] - expected) < 0.01);
+#endif
+    }
+    // Noon at the March equinox stands higher than noon at the December solstice, north of the
+    // tropics: two days of one load, not one.
+    CHECK(elevation[0] > elevation[1] + 10.0);
+  }
+  // Not a day of the calendar: refused with the range, before anything is drawn.
+  const JsonValue loaded =
+      host.call("render.load", "{\"scene\":" + json_path(erg.path) +
+                                   ",\"ddc\":" + json_path(tmp.file("ddc")) + "}");
+  const std::string id = text(result_of(loaded), "scene");
+  const JsonValue refused = host.call(
+      "render.capture", "{\"scene\":\"" + id +
+                            "\",\"width\":32,\"height\":32,\"channels\":[\"color\"],\"out_dir\":" +
+                            json_path(tmp.path()) +
+                            ",\"name\":\"bad\",\"clock\":{\"date\":{\"year\":2025,\"month\":2,"
+                            "\"day\":29}}}");
+  CHECK(error_code(refused) == k_invalid_argument);
+  CHECK(error_message(refused).find("clock.date") != std::string::npos);
+}

@@ -78,7 +78,12 @@ class RenderHost {
 
   // The device, created on first use. Null with `error` when there is none; the failure is
   // remembered, because retrying a driver that is not installed on every call is only slower.
-  gfx::Device* device(u32 adapter, std::string& error);
+  // `cache_root` is the derived-data root whose `pipeline-cache/` the device's pipeline cache
+  // lives in (gfx.md, "The pipeline cache"; T239), read only by the call that creates the device:
+  // `render.load`'s, which names the root it loads under. Empty: no cache, as before.
+  gfx::Device* device(u32 adapter, std::string& error, std::string_view cache_root = {});
+  // Writes the device's pipeline cache when pipelines were made since the last write (T239).
+  void save_pipeline_cache() noexcept;
 
   Scene* add_scene();
   Scene* find(std::string_view id) noexcept;
@@ -147,6 +152,7 @@ class RenderHost {
   u32 next_id_ = 1;
   KeptCapture kept_[k_kept_captures];
   u64 next_capture_ = 1;
+  u64 saved_creations_ = 0;  // `gfx::pipeline_creation_count` at the last write of the cache
   bool device_ready_ = false;
   bool device_failed_ = false;
   std::string device_error_;

@@ -606,7 +606,9 @@ struct RenderSettings @version(15) @additive(15) {
 /// (renderer.md, "One world clock"). Absent fields are the clock every call drew before
 /// this block: the ground's own hour, standing still. Both hosts turn it into the frame's
 /// `FrameDesc::sun_time_s` through one function (`renderer::frame_clock`).
-struct RenderClock @version(2) {
+///
+/// Version 3: `date` (T239, the Toronto proof of concept's G-T65).
+struct RenderClock @version(3) @additive(3) {
   /// A sky's hour, local apparent solar time, within 0..24 (17.5 is 17:30): the sky's start, the
   /// offset from the scene's epoch that puts its day at this hour. The sky, the sun and the moon
   /// move; the ground stays at its own time. `engine-view --time-of-day`. Null: the scene's own
@@ -626,6 +628,13 @@ struct RenderClock @version(2) {
   /// `world_rate * f / 60` world seconds in. The sky does not follow it. `engine-view
   /// --world-rate`. Null: 1, real time.
   world_rate: f64? @since(2)
+  /// A sky's day, in the form the scene's own `sky.date` has (year within 1900..2100, a day of the
+  /// calendar): the sky stands that many whole days from the scene's own, so one loaded scene
+  /// serves photographs from many dates. A sky by place and civil time moves by the civil days
+  /// between the two dates; the solar form (`sky.day_of_year`) by the date's day of the year less
+  /// its own. The hour is still `time_of_day`'s, or the scene's own. Null: the scene's own day.
+  /// Nothing without a sky (a capture says so once in the host's log, as the exposure flags do).
+  date: engine.scene.SkyDate? @since(3)
 }
 
 /// A sky's frame as the renderer drew it (`renderer::SkyStats`; docs/subsystems/renderer.md, "The
@@ -936,11 +945,17 @@ struct RenderSceneInfo @version(8) {
 /// them as float32 and a camera 420 km out stood on a 3.1 cm grid. The JSON is the same numbers, so
 /// a request written for version 1 names the same camera (its numbers as written, no longer
 /// rounded to a float).
-struct RenderCamera @version(2) {
+///
+/// Version 3: `roll_deg` (T239, the Toronto proof of concept's G-T60).
+struct RenderCamera @version(3) @additive(3) {
   position: worldpos @unit(m)
   target: worldpos @unit(m)
   fov_deg: f32 = 55
   znear: f32 = 0
+  /// The camera turned about its own line of sight, in degrees: positive turns the camera's up
+  /// towards its right, so the picture's content turns the other way (anticlockwise, as a
+  /// photograph taken with the camera tilted clockwise). 0 is every frame before it, to the byte.
+  roll_deg: f32 = 0 @since(3) @unit(deg)
 }
 
 /// A camera on the orbit engine-view uses, in the scene's own scale: `distance` is in tenths of
@@ -1123,13 +1138,17 @@ struct RenderStats @version(9) {
 /// as a `RenderCamera` draw the same view again, bit for bit (`fov_deg` is chosen so that its radians
 /// are the frame's own float). `yaw_deg` and `pitch_deg` are the same look in engine-view's fly
 /// convention, forward = (-cos p sin y, sin p, -cos p cos y), for a client that flies from it.
-struct RenderFramedCamera @version(1) {
+///
+/// Version 2: `roll_deg`, the camera's roll as `RenderCamera` takes it, given back the same way as
+/// `fov_deg` (the float whose radians are the frame's own), so it draws the same view again.
+struct RenderFramedCamera @version(2) @additive(2) {
   position: worldpos @unit(m)
   target: worldpos @unit(m)
   fov_deg: f32 = 55
   znear: f32 = 0
   yaw_deg: f32 = 0
   pitch_deg: f32 = 0
+  roll_deg: f32 = 0 @since(2) @unit(deg)
 }
 struct RenderCaptureResult @version(3) {
   width: u32 = 0
@@ -1432,8 +1451,39 @@ struct RenderLoadedScene @version(3) @additive(3) {
   georeference: engine.scene.Georeference? @since(3)
 }
 
-/// Result of `render.scenes`: every scene the host holds, in load order.
-struct RenderScenesResult @version(1) {
+/// One pipeline the render methods' device made (`gfx::PipelineCreation`): the shader module's
+/// name, its entry points, the driver's milliseconds, and whether the driver's creation feedback
+/// says it was found in the device's pipeline cache.
+struct RenderPipelineCreation @version(1) {
+  shader: string
+  entry: string
+  ms: f64 = 0
+  from_cache: bool = false
+}
+
+/// The render methods' device's pipeline cache (T239; gfx.md, "The pipeline cache"): the file
+/// `<ddc>/pipeline-cache/<vendor>-<device>-<driver>.bin` under the derived-data root the call that
+/// opened the device named (`render.load`'s `ddc`, else the host's own), as engine-view's is under
+/// its `--ddc`. `enabled` false: the device was opened with no root, with `cache: false`, or under
+/// ENGINE_PIPELINE_CACHE=0. `ignored` says why a file that was there was not read.
+struct RenderPipelineCache @version(1) {
+  enabled: bool = false
+  loaded: bool = false
+  loaded_bytes: u64 = 0
+  ignored: string
+  /// What the host's last write of it wrote, 0 for none: the host writes it after a call that made
+  /// pipelines, as well as when the device goes, since a client often ends a host rather than
+  /// closing it.
+  saved_bytes: u64 = 0
+  /// Every pipeline the device made, in the order they finished, and how many came from the cache.
+  created: u32 = 0
+  from_cache: u32 = 0
+  pipelines: RenderPipelineCreation[]
+}
+
+/// Result of `render.scenes`: every scene the host holds, in load order. Version 2:
+/// `pipeline_cache` (T239).
+struct RenderScenesResult @version(2) @additive(2) {
   scenes: RenderLoadedScene[]
   /// The device the render methods opened, and what this process uses of its device-local memory
   /// and may use (VK_EXT_memory_budget). Empty and null until a render call has opened one;
@@ -1443,6 +1493,9 @@ struct RenderScenesResult @version(1) {
   gpu_budget_bytes: u64?
   /// The engine allocator's heap bytes (`memory.heap`), of which the scenes' host arrays are part.
   host_heap_bytes: u64 = 0
+  /// The device's pipeline cache and every pipeline it made; null until a render call has opened
+  /// the device.
+  pipeline_cache: RenderPipelineCache? @since(2)
 }
 
 // ---- content.build -----------------------------------------------------------------------------

@@ -61,6 +61,12 @@ struct PipelineCreation {
   bool batched = false;
   bool ok = true;
   Vector<PipelineStatistic> statistics;  // empty unless the switch is on and the driver reports
+  // The driver's creation feedback (T239; gfx.md, "The pipeline cache"): `feedback` when it gave
+  // any, and `from_cache` when it says the pipeline was found in the device's pipeline cache
+  // (`VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT`) — the count a test holds a
+  // warm cache by, where a time would be the machine's.
+  bool feedback = false;
+  bool from_cache = false;
 };
 
 // One batch's end: how many it compiled, on how many threads, the wall time of the whole and the
@@ -96,6 +102,9 @@ void name_shader_module(const Device& device, ShaderModuleHandle module, std::st
 // Every creation since the device was made, in the order they finished, and every batch.
 void pipeline_creations(const Device& device, Vector<PipelineCreation>& out);
 void pipeline_batches(const Device& device, Vector<PipelineBatchRecord>& out);
+// How many creations the device has made: what a host compares to decide whether its pipeline
+// cache may have grown since it last wrote it (T239), without the driver's size query.
+u64 pipeline_creation_count(const Device& device) noexcept;
 
 // The summary block (apps.md, "The summary's load block"): the count, the sum of the creations'
 // seconds, every batch, and every creation sorted slowest first.

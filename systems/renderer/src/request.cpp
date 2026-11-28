@@ -168,7 +168,53 @@ FrameClock frame_clock(const ClockRequest& clock, const SceneData& scene) {
     // the hours asked for less the scene's. Zero for the solar form, which starts at midnight.
     out.sky_start_s = *clock.time_of_day_h * 3600.0 - into_day - scene_clock_start_s(scene);
   }
+  if (clock.date.has_value() && scene.sky.has_value())
+    out.sky_start_s += sky_day_offset_s(*clock.date, scene, out.epoch_s + out.sky_start_s);
   return out;
+}
+
+namespace {
+
+// Days from 1970-01-01 of a Gregorian date (the March-based count; H. Hinnant, "chrono-compatible
+// low-level date algorithms"): only differences of it are used.
+i64 civil_days(i32 year, u32 month, u32 day) noexcept {
+  const i64 y = static_cast<i64>(year) - (month <= 2 ? 1 : 0);
+  const i64 era = (y >= 0 ? y : y - 399) / 400;
+  const i64 yoe = y - era * 400;
+  const i64 mp = static_cast<i64>(month) + (month > 2 ? -3 : 9);
+  const i64 doy = (153 * mp + 2) / 5 + static_cast<i64>(day) - 1;
+  const i64 doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return era * 146097 + doe - 719468;
+}
+
+}  // namespace
+
+bool valid_sky_date(const scene::SkyDate& date) noexcept {
+  if (date.year < 1900 || date.year > 2100 || date.month < 1 || date.month > 12 || date.day < 1)
+    return false;
+  const u32 next_month = date.month == 12 ? 1u : date.month + 1u;
+  const i32 next_year = date.month == 12 ? date.year + 1 : date.year;
+  const i64 length = civil_days(next_year, next_month, 1) - civil_days(date.year, date.month, 1);
+  return static_cast<i64>(date.day) <= length;
+}
+
+f64 sky_day_offset_s(const scene::SkyDate& date, const SceneData& scene, f64 sky_time_s) noexcept {
+  if (!scene.sky.has_value()) return 0.0;
+  const scene::Sky& sky = *scene.sky;
+  const f64 wanted = static_cast<f64>(civil_days(date.year, date.month, date.day));
+  f64 now = 0.0;  // the day the sky stands in, in the same count
+  if (sky.date.has_value()) {
+    // A sky by place and civil time: its clock starts at the scene's date and time of day.
+    now = static_cast<f64>(civil_days(sky.date->year, sky.date->month, sky.date->day)) +
+          std::floor((sky_time_s + scene_clock_start_s(scene)) / 86400.0);
+  } else {
+    // The solar form: its epoch is midnight at the start of `day_of_year`, and a date names its
+    // day of the year (1 at January 1).
+    const f64 day_of_year = wanted - static_cast<f64>(civil_days(date.year, 1, 1)) + 1.0;
+    now =
+        wanted - day_of_year + static_cast<f64>(sky.day_of_year) + std::floor(sky_time_s / 86400.0);
+  }
+  return (wanted - now) * 86400.0;
 }
 
 FrameDesc frame_at(const FrameClock& clock, const Camera& camera, u64 frame_index) {
@@ -679,10 +725,15 @@ bool read_protocol_clock(const protocol::RenderClock& in, ClockRequest& out, std
     error = "clock.world_rate must be within 0..1e7 world seconds per real second";
     return false;
   }
+  if (in.date.has_value() && !valid_sky_date(*in.date)) {
+    error = "clock.date is a day of the calendar within 1900..2100, as a sky's sky.date is";
+    return false;
+  }
   out.time_of_day_h = in.time_of_day;
   out.sun_rate = in.sun_rate;
   out.day_length_s = in.day_length_s;
   out.world_rate = in.world_rate;
+  out.date = in.date;
   return true;
 }
 
@@ -696,6 +747,10 @@ Camera read_protocol_camera(const SceneData& scene, const protocol::RenderCamera
     out.target = camera->target;
     out.fov_y = radians(camera->fov_deg);
     out.znear = camera->znear > 0.0f ? camera->znear : 0.01f * scene.radius;
+    // T239: 0 is 0, today's matrices; a turn past a whole one is the same view, and a value
+    // that is not a number is no roll rather than a picture of nothing.
+    out.roll =
+        std::isfinite(camera->roll_deg) ? radians(std::fmod(camera->roll_deg, 360.0f)) : 0.0f;
     return out;
   }
   const protocol::RenderOrbit o = orbit != nullptr ? *orbit : protocol::RenderOrbit{};

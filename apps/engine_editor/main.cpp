@@ -35,10 +35,12 @@
 #include <domain/gfx/backend/vulkan/swapchain.h>
 #include <domain/gfx/backend/vulkan/vulkan.h>
 #include <domain/gfx/device.h>
+#include <domain/gfx/pipeline_cache.h>
 #include <domain/protocol/clients.h>
 #include <domain/protocol/listener.h>
 #include <domain/protocol/paths.h>
 #include <domain/protocol/rpc.h>
+#include <domain/scene_gen/derived_root.h>
 #include <foundation/image/png.h>
 #include <foundation/input/input.h>
 #include <foundation/input/input_log.h>
@@ -774,7 +776,12 @@ void finish(Summary& summary, editor::EditorDocument& document, const editor::Vi
 int run_offscreen(const Options& options, editor::EditorDocument& document) {
   gfx::Device device;
   std::string error;
-  if (!device.create(gfx::DeviceOptions{}, &error)) return unavailable("no Vulkan device", error);
+  // The pipeline cache under the root the viewport loads under (gfx.md, "The pipeline cache";
+  // T239).
+  gfx::DeviceOptions device_options;
+  device_options.pipeline_cache_dir =
+      gfx::pipeline_cache_dir(scene_gen::document_derived_root(options.ddc, document.directory()));
+  if (!device.create(device_options, &error)) return unavailable("no Vulkan device", error);
   int code = 0;
   {
     editor::Viewport viewport;
@@ -1037,6 +1044,8 @@ int run_window(const Options& options, editor::EditorDocument& document) {
   gfx::DeviceOptions device_options;
   device_options.instance_extensions = extensions.data();
   device_options.instance_extension_count = static_cast<u32>(extensions.size());
+  device_options.pipeline_cache_dir = gfx::pipeline_cache_dir(
+      scene_gen::document_derived_root(options.ddc, document.directory()));  // T239
   gfx::Device device;
   if (!device.create(device_options, &error) || !device.features().presentation) {
     if (device.valid()) device.destroy();

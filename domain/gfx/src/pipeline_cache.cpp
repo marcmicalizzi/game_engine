@@ -37,4 +37,8 @@ std::string pipeline_cache_file(std::string_view dir, const PipelineCacheIdentit
   return io::join_path(dir, name);
 }
 
+std::string pipeline_cache_dir(std::string_view ddc_root) {
+  return ddc_root.empty() ? std::string() : io::join_path(ddc_root, "pipeline-cache");
+}
+
 }  // namespace engine::gfx

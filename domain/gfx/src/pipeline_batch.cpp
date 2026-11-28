@@ -144,10 +144,15 @@ void record_creation(PipelineRecorder& recorder, const PipelineRequest& made, bo
   c.batched = batched;
   c.ok = made.result == VK_SUCCESS;
   c.statistics = made.statistics;
+  c.feedback = (made.feedback_flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT) != 0;
+  c.from_cache =
+      c.feedback &&
+      (made.feedback_flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) != 0;
   ENGINE_LOG_INFO(log_pipelines, "pipeline created", log::field("shader", c.shader),
                   log::field("entry", c.entry), log::field("kind", pipeline_kind_name(c.kind)),
                   log::field("spirv_bytes", c.spirv_bytes), log::field("ms", c.seconds * 1.0e3),
-                  log::field("batched", batched), log::field("ok", c.ok));
+                  log::field("batched", batched), log::field("ok", c.ok),
+                  log::field("from_cache", c.from_cache));
   const std::lock_guard<std::mutex> lock(recorder.mutex);
   recorder.creations.push_back(std::move(c));
 }
@@ -291,17 +296,30 @@ void pipeline_batches(const Device& device, Vector<PipelineBatchRecord>& out) {
   out = recorder->batches;
 }
 
+u64 pipeline_creation_count(const Device& device) noexcept {
+  detail::PipelineRecorder* recorder = recorder_of(device);
+  if (recorder == nullptr) return 0;
+  const std::lock_guard<std::mutex> lock(recorder->mutex);
+  return recorder->creations.size();
+}
+
 JsonValue pipeline_creations_json(const Device& device) {
   Vector<PipelineCreation> all;
   Vector<PipelineBatchRecord> batches;
   pipeline_creations(device, all);
   pipeline_batches(device, batches);
   f64 sum = 0.0;
-  for (const PipelineCreation& c : all)
+  u64 from_cache = 0;
+  for (const PipelineCreation& c : all) {
     sum += c.seconds;
+    from_cache += c.from_cache ? 1u : 0u;
+  }
   JsonValue out = JsonValue::object();
   out.set("count", JsonValue(all.size()));
   out.set("ms", JsonValue(sum * 1.0e3));  // the creations' own times summed, not wall time
+  // How many the driver said it found in the device's pipeline cache (T239; gfx.md, "The pipeline
+  // cache"): its creation feedback, never a time.
+  out.set("from_cache", JsonValue(from_cache));
   JsonValue batch_list = JsonValue::array();
   for (const PipelineBatchRecord& b : batches) {
     JsonValue one = JsonValue::object();
@@ -329,6 +347,7 @@ JsonValue pipeline_creations_json(const Device& device) {
     one.set("ms", JsonValue(c.seconds * 1.0e3));
     one.set("batched", JsonValue(c.batched));
     one.set("ok", JsonValue(c.ok));
+    one.set("from_cache", JsonValue(c.from_cache));
     // The driver's own numbers (ENGINE_PIPELINE_STATISTICS=1; gfx.md, "What the driver says a
     // pipeline costs"), by its own names.
     if (!c.statistics.empty()) {

@@ -386,6 +386,52 @@ TEST_CASE("engine-view: --deform fills the vertex pool without changing the cut"
 // scene file's lamp as well as the stand-in's two lights, so the scene with its lamp under the
 // flag draws the bytes of the same scene with none; and `--exposure-ev100` holds the exposure of a
 // sky that says `Fixed` at the flag's value, which the summary's `sun.sky.ev100` reports.
+// R256 (the forest session's need): each half of `--no-lights` alone, by the lamp case's method
+// above. `--no-scene-lights` puts out the scene's lamp and keeps the stand-in's two, so the lamp's
+// scene under it draws the bytes of the same ground with no lamp; `--no-stand-in-lights` keeps the
+// lamp, so it draws what `--no-lights` does only on a scene with no light of its own.
+TEST_CASE("engine-view: --no-stand-in-lights and --no-scene-lights each put out one half") {
+  const test::TempDir tmp("engine_view_light_halves");
+  REQUIRE(tmp.ok());
+  const std::string terrain = R"("terrain":{"size":33,"extent":16,"seed":3})";
+  const std::string lit = tmp.file("lit.json");
+  const std::string bare = tmp.file("bare.json");
+  REQUIRE(io::write_file(lit, R"({"format":"engine.scene.v1","name":"lit",)" + terrain +
+                                  R"(,"lamps":[{"name":"l","position":[0,1,0],"ground":true,)"
+                                  R"("intensity":40,"reach_m":30}]})") == io::Status::Ok);
+  REQUIRE(io::write_file(bare, R"({"format":"engine.scene.v1","name":"bare",)" + terrain + "}") ==
+          io::Status::Ok);
+  const auto shot = [&](const std::string& scene, const std::string& png, const char* flag) {
+    std::vector<std::string> args = {
+        "--scene",     scene,   "--offscreen",   "--width", "96",
+        "--height",    "64",    "--frames",      "2",       "--capture",
+        tmp.file(png), "--ddc", tmp.file("ddc"), "--audio", "off"};
+    if (flag != nullptr) args.push_back(flag);
+    const Run run = view(args);
+    std::string bytes;
+    if (run.exit_code == 0) REQUIRE(io::read_file(tmp.file(png), bytes) == io::Status::Ok);
+    return std::make_pair(run, bytes);
+  };
+  const auto [first, lit_scene_off] = shot(lit, "lit-scene-off.png", "--no-scene-lights");
+  if (first.exit_code == 3) {
+    MESSAGE("engine-view unavailable here: " << first.output);
+    return;
+  }
+  REQUIRE_MESSAGE(first.exit_code == 0, first.output);
+  const auto [r1, bare_plain] = shot(bare, "bare.png", nullptr);
+  const auto [r2, lit_plain] = shot(lit, "lit.png", nullptr);
+  const auto [r3, lit_stand_in_off] = shot(lit, "lit-stand-in-off.png", "--no-stand-in-lights");
+  const auto [r4, lit_all_off] = shot(lit, "lit-all-off.png", "--no-lights");
+  const auto [r5, bare_stand_in_off] = shot(bare, "bare-stand-in-off.png", "--no-stand-in-lights");
+  const auto [r6, bare_all_off] = shot(bare, "bare-all-off.png", "--no-lights");
+  for (const Run* run : {&r1, &r2, &r3, &r4, &r5, &r6})
+    REQUIRE_MESSAGE(run->exit_code == 0, run->output);
+  CHECK(lit_scene_off == bare_plain);        // the lamp out, the stand-in's two lit
+  CHECK(lit_plain != lit_scene_off);         // and the lamp is what the flag put out
+  CHECK(lit_stand_in_off != lit_all_off);    // the lamp still lit under the stand-in's half
+  CHECK(lit_stand_in_off != lit_plain);      // and the stand-in's two out
+  CHECK(bare_stand_in_off == bare_all_off);  // with no light of its own, the same as both
+}
 TEST_CASE("engine-view: --no-lights and --exposure-ev100 rule over the scene file") {
   const test::TempDir tmp("engine_view_scene_switches");
   REQUIRE(tmp.ok());

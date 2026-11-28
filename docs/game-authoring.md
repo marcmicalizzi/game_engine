@@ -75,7 +75,7 @@ describes it; in short:
 |---|---|
 | `include/` | the public headers a module compiles against — exactly the directories the engine's exported build command lists (`core/*/include`, `foundation/hotload/include`), merged; nothing from any `src/` |
 | `schemas/` | the schema root a module's `.schema` may import from |
-| `bin/` | `schemac` (the schema compiler), `engine-view` (the preset's, shaders embedded), `engine-content` (the content tool, [below](#building-content-from-the-sdk)), `game/walk_poc.dll` (the worked example: run it before writing a line) |
+| `bin/` | `schemac` (the schema compiler), `engine-view` (the preset's, shaders embedded), `engine-content` (the content tool, [below](#building-content-from-the-sdk)), `engine-host` and `engine-cli` (the protocol host and its client, [below](#a-games-own-tools-the-protocol-host)), `game/walk_poc.dll` (the worked example: run it before writing a line) |
 | `cmake/` | `EngineGameModuleBuild.cmake`, the engine's build command, and a **relocatable** `build_config.cmake`: every path into the SDK is relative to the config itself, so the folder can be moved or unzipped anywhere ([hotload.md, "Building a module"](subsystems/hotload.md#building-a-module)) |
 | `content/` | `test-scenes/desert-endless/` and `ruins-walk/` (with its ruins kit generated at export, since the tree never commits it), with every file each names, `sessions/walk-synthetic.jsonl` (recorded against the map below), `input-map.json`, the action map the SDK's engine-view flies with and its hash (`--dump-action-map`), and `materials/`, the material pack, when the exporting checkout had one ([below](#packaging-and-reading-what-comes-back)) |
 | `tools/` | the three commands below, and `lib/GameContent.psm1` |
@@ -176,6 +176,26 @@ The template has no content step of its own (no `content.ps1`): a game's meshes 
 so these lines are where to start one. `--materials` names one directory, read as its own
 `pack.json` with `generated/` behind it; a game that wants the SDK's fetched pack as well copies it
 into `content/materials/` beside the generated sets.
+
+### A game's own tools: the protocol host
+
+**The SDK carries engine-host and engine-cli** (T239, the Toronto proof of concept's G-T63, whose
+photo-matching tool had to run a host copied out of another build): a game's tool starts
+`bin/engine-host` of the SDK it is pinned to, so it draws with that engine and no other, and
+`shell/` beside `bin/` is the page `--listen` serves. Outside a checkout the host finds no
+derived-data root by itself (as `engine-view` and `engine-content` find none), so the tool names one
+under a root it gives the host leave to write, and names it again in every `render.load`: the
+meshes' cache and the device's pipeline cache both go there (`<ddc>/pipeline-cache`), and the first
+picture of a scene, which compiles the renderer's pipelines, is paid once per machine and driver
+instead of once per process ([apps](subsystems/apps.md), "engine-view's pipeline cache").
+
+```powershell
+& "$sdk/bin/engine-host.exe" --listen 127.0.0.1:0 --root work=$here/work:rw        # prints its port and token
+# then, over the socket: render.load {"scene":"<work>/scene.json","ddc":"<work>/ddc"}, render.capture ...
+& "$sdk/bin/engine-cli.exe" --root work=$here/work:rw gpu.adapters                  # one call, a host of its own
+```
+
+The listener binds loopback only: a non-loopback address is refused, never bound.
 
 ## Rules that keep a run replayable
 

@@ -45,6 +45,9 @@ struct Camera {
   WorldPos target{};
   f32 fov_y = 0.9599310886f;  // radians(55)
   f32 znear = 0.1f;           // reversed-Z: there is no far plane
+  // Radians about the line of sight (T239): positive turns the camera's up towards its right, so
+  // the picture's content turns anticlockwise. 0 is the world's up, and every matrix it ever was.
+  f32 roll = 0.0f;
 };
 
 // The frame's origin a camera gives: its eye as the GPU stores it. Every pass of the frame measures

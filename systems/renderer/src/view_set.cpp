@@ -296,14 +296,25 @@ void ViewSet::update(const Camera& camera, f32 offset_x, f32 offset_y) noexcept 
     lay_out_surround(camera.fov_y);
   }
   const Vec3 forward = camera_forward(camera);
-  const Vec3 right = normalize(cross(forward, Vec3{0.0f, 1.0f, 0.0f}));
-  const Vec3 up = cross(right, forward);
+  Vec3 right = normalize(cross(forward, Vec3{0.0f, 1.0f, 0.0f}));
+  Vec3 up = cross(right, forward);
+  // **A camera's roll** (T239) turns the head frame about the line of sight: up towards right by
+  // the angle, right away from up. Behind the test for zero, so an unrolled camera's matrices are
+  // the bytes they were (the world's up handed to `look_at`, as before).
+  const bool rolled = camera.roll != 0.0f;
+  if (rolled) {
+    const f32 c = std::cos(camera.roll);
+    const f32 s = std::sin(camera.roll);
+    const Vec3 r0 = right;
+    right = r0 * c - up * s;
+    up = up * c + r0 * s;
+  }
   const Vec3 eye{};
   for (u32 v = 0; v < count_; ++v) {
     View& view = views_[v];
     const Mat4 view_matrix =
         view.yaw == 0.0f
-            ? look_at(eye, forward, Vec3{0.0f, 1.0f, 0.0f})
+            ? look_at(eye, forward, rolled ? up : Vec3{0.0f, 1.0f, 0.0f})
             : look_at(eye, forward * std::cos(view.yaw) + right * std::sin(view.yaw), up);
     const Mat4 projection =
         view.symmetric ? perspective_reversed_z(camera.fov_y, view.aspect, camera.znear)

@@ -1427,8 +1427,27 @@ VkPipelineCreateFlags statistics_flags(const Device& device) noexcept {
   return 0;
 }
 
+// **The driver's creation feedback** (T239; gfx.md, "The pipeline cache"), chained into every
+// create info: the pipeline's own flags come back in `pipeline`, and whether the driver found it in
+// the device's pipeline cache is a bit of them, which is how a test holds a warm cache by a count.
+// Core in Vulkan 1.3, which the device asks for; a stage's entry for each stage, since a compute
+// pipeline must give its one.
+struct CreationFeedback {
+  VkPipelineCreationFeedback pipeline{};
+  VkPipelineCreationFeedback stages[3]{};
+  VkPipelineCreationFeedbackCreateInfo info{};
+  CreationFeedback(const void* next, u32 stage_count) noexcept {
+    info.sType = VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO;
+    info.pNext = next;
+    info.pPipelineCreationFeedback = &pipeline;
+    info.pipelineStageCreationFeedbackCount = stage_count;
+    info.pPipelineStageCreationFeedbacks = stages;
+  }
+  ENGINE_NON_COPYABLE(CreationFeedback);
+};
+
 VkResult make_graphics_pipeline(const Device& device, const GraphicsPipelineDesc& desc,
-                                VkPipeline& pipeline) {
+                                VkPipeline& pipeline, u32& feedback_flags) {
   VkPipelineShaderStageCreateInfo stages[2]{};
   stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
   stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
@@ -1511,8 +1530,12 @@ VkResult make_graphics_pipeline(const Device& device, const GraphicsPipelineDesc
   info.pDynamicState = &dynamic;
   info.layout = vk::native(desc.layout);
   info.flags = statistics_flags(device);
-  return vkCreateGraphicsPipelines(device.handles().device, device.handles().pipeline_cache, 1,
-                                   &info, nullptr, &pipeline);
+  CreationFeedback feedback(rendering.pNext, stage_count);
+  rendering.pNext = &feedback.info;
+  const VkResult result = vkCreateGraphicsPipelines(
+      device.handles().device, device.handles().pipeline_cache, 1, &info, nullptr, &pipeline);
+  feedback_flags = feedback.pipeline.flags;
+  return result;
 }
 
 }  // namespace
@@ -1547,7 +1570,7 @@ bool create_mesh_pipeline(const Device& device, const MeshPipelineDesc& desc, Pi
 namespace {
 
 VkResult make_mesh_pipeline(const Device& device, const MeshPipelineDesc& desc,
-                            VkPipeline& pipeline) {
+                            VkPipeline& pipeline, u32& feedback_flags) {
   VkPipelineShaderStageCreateInfo stages[3]{};
   u32 stage_count = 0;
   if (desc.task) {
@@ -1622,13 +1645,17 @@ VkResult make_mesh_pipeline(const Device& device, const MeshPipelineDesc& desc,
   info.pDynamicState = &dynamic;
   info.layout = vk::native(desc.layout);
   info.flags = statistics_flags(device);
-  return vkCreateGraphicsPipelines(device.handles().device, device.handles().pipeline_cache, 1,
-                                   &info, nullptr, &pipeline);
+  CreationFeedback feedback(rendering.pNext, stage_count);
+  rendering.pNext = &feedback.info;
+  const VkResult result = vkCreateGraphicsPipelines(
+      device.handles().device, device.handles().pipeline_cache, 1, &info, nullptr, &pipeline);
+  feedback_flags = feedback.pipeline.flags;
+  return result;
 }
 
 VkResult make_compute_pipeline(const Device& device, ShaderModuleHandle module, const char* entry,
                                PipelineLayoutHandle layout, const Specialization& spec,
-                               VkPipeline& pipeline) {
+                               VkPipeline& pipeline, u32& feedback_flags) {
   VkComputePipelineCreateInfo info{};
   info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
   info.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -1639,8 +1666,12 @@ VkResult make_compute_pipeline(const Device& device, ShaderModuleHandle module, 
   info.stage.pSpecializationInfo = specialization_info(device, spec, specialization);
   info.layout = vk::native(layout);
   info.flags = statistics_flags(device);
-  return vkCreateComputePipelines(device.handles().device, device.handles().pipeline_cache, 1,
-                                  &info, nullptr, &pipeline);
+  CreationFeedback feedback(info.pNext, 1);
+  info.pNext = &feedback.info;
+  const VkResult result = vkCreateComputePipelines(
+      device.handles().device, device.handles().pipeline_cache, 1, &info, nullptr, &pipeline);
+  feedback_flags = feedback.pipeline.flags;
+  return result;
 }
 
 bool create_or_record(const Device& device, detail::PipelineRequest& request, std::string* error) {
@@ -1663,19 +1694,20 @@ VkResult make_request(const Device& device, detail::PipelineRequest& request) {
   switch (request.kind) {
     case PipelineKind::Compute:
       return make_compute_pipeline(device, request.module, request.entries[0].c_str(),
-                                   request.layout, request.specialization, request.pipeline);
+                                   request.layout, request.specialization, request.pipeline,
+                                   request.feedback_flags);
     case PipelineKind::Graphics: {
       GraphicsPipelineDesc desc = request.graphics;
       desc.vertex_entry = request.entries[0].c_str();
       desc.fragment_entry = request.entries[1].c_str();
-      return make_graphics_pipeline(device, desc, request.pipeline);
+      return make_graphics_pipeline(device, desc, request.pipeline, request.feedback_flags);
     }
     case PipelineKind::Mesh: {
       MeshPipelineDesc desc = request.mesh;
       desc.task_entry = request.entries[0].c_str();
       desc.mesh_entry = request.entries[1].c_str();
       desc.fragment_entry = request.entries[2].c_str();
-      return make_mesh_pipeline(device, desc, request.pipeline);
+      return make_mesh_pipeline(device, desc, request.pipeline, request.feedback_flags);
     }
   }
   return VK_ERROR_UNKNOWN;

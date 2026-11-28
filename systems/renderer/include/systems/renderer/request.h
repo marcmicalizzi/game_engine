@@ -71,6 +71,10 @@ struct ClockRequest {
   // World seconds per real second: what every animation and the dunes' time-lapse run at. Unset:
   // 1, real time. The sky's day is in real seconds and does not follow it.
   std::optional<f64> world_rate;
+  // A sky's day (T239, the protocol's `RenderClock.date`): the sky moves by whole days from the
+  // scene's own day to this one (`sky_day_offset_s`). Unset: the scene's own. Nothing without a
+  // sky.
+  std::optional<scene::SkyDate> date;
 };
 
 // Everything a host is asked that decides a picture, in one place.
@@ -117,6 +121,15 @@ struct FrameClock : WorldClocks {
   f64 world_at(u64 frame_index) const noexcept { return world_time_s(frame_index, k_frame_hz); }
 };
 FrameClock frame_clock(const ClockRequest& clock, const SceneData& scene);
+// **The seconds a date moves a sky by** (T239): whole days from the day the sky stands in at
+// `sky_time_s` (game seconds past the epoch) to `date` — counted in civil days from the scene's
+// `sky.date` for a sky by place and civil time, and from `sky.day_of_year` for the solar form,
+// whose date is its day of the year — times 86,400. 0 without a sky. A whole number of days, so
+// the hour stays where `time_of_day` (or the scene) put it. `frame_clock` adds it to `sky_start_s`.
+f64 sky_day_offset_s(const scene::SkyDate& date, const SceneData& scene, f64 sky_time_s) noexcept;
+// Whether `date` is a day of the Gregorian calendar within 1900..2100, the range a sky's own
+// `sky.date` is held to.
+bool valid_sky_date(const scene::SkyDate& date) noexcept;
 // The scene's epoch: its terrain's `time`, 0 without a terrain (clocks.h).
 f64 scene_epoch_s(const SceneData& scene) noexcept;
 // Where the sky's clock stands in its own day at game time 0, seconds past that clock's midnight:

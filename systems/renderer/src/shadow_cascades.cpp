@@ -80,8 +80,17 @@ void fit_shadow_cascades(const ViewSet& views, const Camera& camera, Vec3 toward
   // Each view's frame and its frustum as tangents at unit distance, exactly as ViewSet::update
   // builds its matrices: the head's forward turned by the view's yaw about the head's up.
   const Vec3 world_up{0.0f, 1.0f, 0.0f};
-  const Vec3 head_right = normalize(cross(forward, world_up));
-  const Vec3 head_up = cross(head_right, forward);
+  Vec3 head_right = normalize(cross(forward, world_up));
+  Vec3 head_up = cross(head_right, forward);
+  // A camera's roll (T239) turns the head frame about the line of sight, as ViewSet::update does.
+  const bool rolled = camera.roll != 0.0f;
+  if (rolled) {
+    const f32 c = std::cos(camera.roll);
+    const f32 s = std::sin(camera.roll);
+    const Vec3 r0 = head_right;
+    head_right = r0 * c - head_up * s;
+    head_up = head_up * c + r0 * s;
+  }
   struct ViewFrame {
     Vec3 forward, right, up;
     f32 left, right_tan, bottom, top;
@@ -94,7 +103,7 @@ void fit_shadow_cascades(const ViewSet& views, const Camera& camera, Vec3 toward
     f.forward = view.yaw == 0.0f
                     ? forward
                     : normalize(forward * std::cos(view.yaw) + head_right * std::sin(view.yaw));
-    f.right = normalize(cross(f.forward, view.yaw == 0.0f ? world_up : head_up));
+    f.right = normalize(cross(f.forward, view.yaw == 0.0f && !rolled ? world_up : head_up));
     f.up = cross(f.right, f.forward);
     if (view.symmetric) {
       const f32 ty = std::tan(camera.fov_y * 0.5f);

@@ -14,6 +14,7 @@
   the SDK's package-game.ps1 (-ModuleDll on that module, the SDK's desert scene) and check the zip
   holds package.json, run.cmd and the module. Before the module is built, the SDK's own
   engine-content (T233), from the repository with every root named there: a mesh built into its ddc/ and read back with `info`,
+  the SDK's engine-cli and engine-host (T239) answering engine.methods,
   one generated material set into its content/materials/generated, and matgen's refusal when no
   --out is named outside a checkout. The refusals are checked too: an export inside the
   repository, a template name that is not an identifier.
@@ -120,7 +121,7 @@ try {
   $export = Run (Join-Path $Root 'tools/export-game-sdk.ps1') @('-Preset', $preset, '-BuildDir', $BuildDir, '-Out', $sdk)
   Check ($export.Code -eq 0) "export-game-sdk exits 0 ($([int]((Get-Date) - $t).TotalSeconds) s): $($export.Output.Substring(0, [Math]::Min(300, $export.Output.Length)))"
   foreach ($rel in @('sdk.json', 'README.md', 'LICENSE', 'NOTICE', 'third_party/LICENSES.md', 'bin/engine-view.exe', 'bin/schemac.exe',
-                     'bin/engine-content.exe', 'bin/game/walk_poc.dll',
+                     'bin/engine-content.exe', 'bin/engine-host.exe', 'bin/engine-cli.exe', 'bin/game/walk_poc.dll',
                      'cmake/build_config.cmake', 'cmake/EngineGameModuleBuild.cmake',
                      'include/foundation/hotload/module_abi.h', 'include/core/base/types.h', 'schemas/README.md',
                      'content/test-scenes/desert-endless/scene.json', 'content/test-scenes/ruins-walk/kit/kit.json',
@@ -129,6 +130,10 @@ try {
     Check (Test-Path -LiteralPath (Join-Path $sdk $rel) -PathType Leaf) "the SDK has $rel"
   }
   Check (-not (Test-Path -LiteralPath (Join-Path $sdk 'include/foundation/hotload/src'))) 'and nothing from a src/ directory'
+  # The protocol host and its client (T239, G-T63): the SDK's engine-cli starts the SDK's engine-host
+  # beside it, outside any checkout, and the host answers with the render methods a tool drives.
+  $methods = & (Join-Path $sdk 'bin/engine-cli.exe') engine.methods 2>&1 | Out-String -Width 400
+  Check ($LASTEXITCODE -eq 0 -and $methods -match '"render\.capture"' -and $methods -match '"render\.load"') "the SDK's engine-cli runs the SDK's engine-host: engine.methods lists render.load and render.capture"
   # The action map, as a file, and the synthetic walk recorded against it (roadmap P47): the hash is
   # compared as the digits both files hold, never through a JSON number.
   $mapPath = Join-Path $sdk 'content/input-map.json'

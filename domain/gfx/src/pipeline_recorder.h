@@ -38,6 +38,9 @@ struct PipelineRequest {
   i64 begin_ns = 0;
   i64 end_ns = 0;
   Vector<PipelineStatistic> statistics;  // the driver's, under ENGINE_PIPELINE_STATISTICS=1
+  // The driver's creation feedback (`VkPipelineCreationFeedback`, core in Vulkan 1.3; T239): the
+  // pipeline's own flags, so a creation says whether it came from the device's pipeline cache.
+  u32 feedback_flags = 0;
 };
 
 struct ModuleName {

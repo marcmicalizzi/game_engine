@@ -45,6 +45,11 @@ bool pipeline_cache_header_matches(std::span<const u8> bytes,
 // each in lower-case hexadecimal, so two drivers on one machine keep two files.
 std::string pipeline_cache_file(std::string_view dir, const PipelineCacheIdentity& identity);
 
+// The directory every host gives `DeviceOptions::pipeline_cache_dir`: `<ddc>/pipeline-cache`
+// beside the derived data the load reads, so engine-view, engine-host and engine-editor on one
+// root share one file (gfx.md, "The pipeline cache"; T239). Empty for an empty root: no cache.
+std::string pipeline_cache_dir(std::string_view ddc_root);
+
 // What the device did with its cache, for the log and a summary.
 struct PipelineCacheReport {
   bool enabled = false;  // a directory was given and ENGINE_PIPELINE_CACHE is not 0
