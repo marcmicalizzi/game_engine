@@ -1705,8 +1705,9 @@ TEST_CASE("water: a grid body is a vertex at every cell's centre over its rectan
       CHECK(p.y == 0.0f);
       CHECK(mesh.normals[v].y == 1.0f);
       CHECK(mesh.uvs[v].x == water::k_grid_edge_m);
-      const f64 want = std::max(0.0, 0.5 - bowl(nullptr, static_cast<i64>((100.0 + p.x) * 1000.0),
-                                                 static_cast<i64>((47.5 + p.z) * 1000.0)));
+      const f64 want =
+          std::max(0.0, 0.5 - bowl(nullptr, static_cast<i64>((100.0 + static_cast<f64>(p.x)) * 1000.0),
+                                   static_cast<i64>((47.5 + static_cast<f64>(p.z)) * 1000.0)));
       CHECK(std::fabs(static_cast<f64>(mesh.uvs[v].y) - want) < 2e-3);  // the ground's millimetres
     }
   }
