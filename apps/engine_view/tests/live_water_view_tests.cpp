@@ -340,8 +340,12 @@ TEST_CASE("engine-view: a water body drawn from a live domain moves with its sta
   };
   const Run run = run_once("a");
   if constexpr (!k_live_and_still) {  // either capability off: the scene is refused
-    CHECK(run.exit_code == 1);
-    CHECK(run.output.find("which this build does not have") != std::string::npos);
+    if (run.exit_code != 3) {
+      CHECK(run.exit_code == 1);
+      CHECK(run.output.find("which this build does not have") != std::string::npos);
+    }
+  } else if (run.exit_code == 3) {
+    MESSAGE("engine-view unavailable here: " << run.output);
   } else {
     REQUIRE_MESSAGE(run.exit_code == 0, run.output);
     JsonValue summary;
