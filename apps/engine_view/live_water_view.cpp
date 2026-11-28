@@ -1,5 +1,7 @@
 #include "live_water_view.h"
 
+#include "fly_camera.h"
+
 #include <core/json/json.h>
 #include <core/schema/json_reflect.h>
 #include <foundation/io/vfs.h>
@@ -75,6 +77,11 @@ struct State {
   water_live::LiveWater water;
   std::unique_ptr<sim::SimScheduler> scheduler;
   bool registered = false;
+  // A session's tick observer (live_water_attach).
+  FlySession::TickObserver next = nullptr;
+  void* next_user = nullptr;
+  u32 session_hz = 0;
+  const f64* world_rate = nullptr;
 };
 
 std::unique_ptr<State> g_state;
@@ -88,7 +95,41 @@ void commit_step(const renderer::FrameStepCommit& commit, void* user) {
   static_cast<State*>(user)->water.commit(commit.slot);
 }
 
+// After the observers chained before it, as the animated world's clock does (animation.h): step k
+// of the world falls due at session tick k * session_hz / 60, integer arithmetic.
+void observe_tick(void* user, const FlySession& session, const input::InputState& input) {
+  auto* s = static_cast<State*>(user);
+  if (s->next != nullptr) s->next(s->next_user, session, input);
+  const u64 due = session.tick().value * water_live::k_tick_hz / s->session_hz;
+  while (s->scheduler->tick().value < due) {
+    if (s->world_rate != nullptr) s->water.set_world_rate(*s->world_rate);
+    s->scheduler->step();
+  }
+}
+
 }  // namespace
+
+bool live_water_flight(bool restart_here, bool recorded, f64 world_rate, std::string* error) {
+  if (!g_state || !g_state->scheduler) return true;
+  State& s = *g_state;
+  if (restart_here && !s.water.restart(error)) return false;
+  if (recorded) {
+    s.water.set_world_rate(world_rate);
+    s.scheduler->step();
+  }
+  s.water.prepare();
+  return true;
+}
+
+void live_water_attach(FlySession& session, u32 session_hz, const f64* world_rate) {
+  if (!g_state || !g_state->scheduler) return;
+  State& s = *g_state;
+  s.session_hz = session_hz > 0 ? session_hz : 1u;
+  s.world_rate = world_rate;
+  s.next = session.tick_observer();
+  s.next_user = session.tick_observer_user();
+  session.set_tick_observer(&observe_tick, &s);
+}
 
 bool live_water_load(const std::string& scene_path, const gfx::Device& device,
                      renderer::SceneRenderer& renderer, std::string* error) {
@@ -132,7 +173,8 @@ bool live_water_load(const std::string& scene_path, const gfx::Device& device,
 void live_water_frame(u64 world_ticks, f64 world_rate) {
   if (!g_state || !g_state->scheduler) return;
   g_state->water.set_world_rate(world_rate);
-  while (g_state->scheduler->tick().value < world_ticks) g_state->scheduler->step();
+  while (g_state->scheduler->tick().value < world_ticks)
+    g_state->scheduler->step();
   g_state->water.prepare();
 }
 
@@ -172,6 +214,8 @@ JsonValue live_water_summary() {
   out.set("time_s", st.time_s);
   out.set("recordings", st.recordings);
   out.set("commits", st.commits);
+  out.set("restarts", u64{st.restarts});
+  out.set("ticks_unread", st.ticks_unread);
   out.set("slots_per_tick", u64{s.water.options().slots_per_tick});
   out.set("max_slots", u64{s.water.options().max_slots});
   out.set("freeze_lag_ticks", u64{water_live::k_freeze_lag_ticks});
@@ -181,10 +225,10 @@ JsonValue live_water_summary() {
   if (s.water.read_volume(volume, &error)) {
     out.set("volume_m3", volume);
     out.set("volume_drift_m3", volume - s.water.initial_volume_m3());
-    out.set("volume_drift_relative", s.water.initial_volume_m3() > 0.0
-                                         ? (volume - s.water.initial_volume_m3()) /
-                                               s.water.initial_volume_m3()
-                                         : 0.0);
+    out.set("volume_drift_relative",
+            s.water.initial_volume_m3() > 0.0
+                ? (volume - s.water.initial_volume_m3()) / s.water.initial_volume_m3()
+                : 0.0);
   } else {
     out.set("volume_error", error);
   }
@@ -226,6 +270,8 @@ bool live_water_load(const std::string& scene_path, const gfx::Device&, renderer
 }
 
 void live_water_frame(u64, f64) {}
+bool live_water_flight(bool, bool, f64, std::string*) { return true; }
+void live_water_attach(FlySession&, u32, const f64*) {}
 JsonValue live_water_summary() { return JsonValue::null(); }
 void live_water_end(renderer::SceneRenderer&) {}
 water_live::LiveWater* live_water() noexcept { return nullptr; }

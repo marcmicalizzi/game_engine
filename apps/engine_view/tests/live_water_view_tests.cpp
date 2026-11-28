@@ -8,9 +8,11 @@
 #include "view_process.h"
 
 #include <core/json/json.h>
+#include <foundation/io/vfs.h>
 
 #include <doctest/doctest.h>
 #include <test_paths.h>
+#include <test_temp_dir.h>
 
 #include <cmath>
 #include <string>
@@ -29,7 +31,8 @@ Run run_view(const std::vector<std::string>& args) {
   static const std::string exe = test::app_path(ENGINE_APP_PATH);
   std::vector<std::string_view> argv;
   argv.push_back(exe);
-  for (const std::string& a : args) argv.push_back(a);
+  for (const std::string& a : args)
+    argv.push_back(a);
   Run run;
   run.exit_code = view_test::run_program(
       std::span<const std::string_view>(argv.data(), argv.size()), run.output);
@@ -69,9 +72,10 @@ void check_live(const Run& run, const std::vector<std::string>& args);
 }  // namespace
 
 TEST_CASE("engine-view: a live domain steps one 60 Hz tick a frame and keeps its water") {
-  const std::vector<std::string> args = {"--scene",  scene_path(), "--offscreen", "--frames",
-                                         std::to_string(k_frames), "--width", "160", "--height",
-                                         "90",       "--audio",    "off"};
+  const std::vector<std::string> args = {
+      "--scene", scene_path(), "--offscreen", "--frames", std::to_string(k_frames),
+      "--width", "160",        "--height",    "90",       "--audio",
+      "off"};
   const Run run = run_view(args);
   if constexpr (ENGINE_VIEW_WATER_LIVE == 0) {
     // msvc-minimal and every build without the capability: refused at the load, by name.
@@ -121,3 +125,80 @@ void check_live(const Run& run, const std::vector<std::string>& args) {
 }
 
 }  // namespace
+
+TEST_CASE("engine-view: a replayed session steps the live domain on the world's 60 Hz ticks") {
+  // ADR-0081 decision 5: step k at session tick k * tick_hz / 60, from a tick observer chaining the
+  // one set before it; the fixture's session ticks at 240 Hz, so four session ticks a world tick.
+  const char* relative = "content/input-logs/sessions/fly-synthetic.jsonl";
+  const std::string log = test::data_path(std::string(ENGINE_SOURCE_DIR "/") + relative, relative);
+  const Run run = run_view({"--replay-input", log, "--scene", scene_path(), "--offscreen",
+                            "--width", "160", "--height", "90", "--audio", "off"});
+  if constexpr (ENGINE_VIEW_WATER_LIVE == 0) {
+    CHECK(run.exit_code == 1);
+    CHECK(run.output.find("which this build does not have") != std::string::npos);
+  } else {
+    REQUIRE_MESSAGE(run.exit_code == 0, run.output);
+    JsonValue summary;
+    REQUIRE_MESSAGE(summary_of(run, summary), run.output);
+    const JsonValue* block = summary.find("live_water");
+    REQUIRE_MESSAGE(block != nullptr, run.output);
+    REQUIRE(block->is_object());
+    const JsonValue* interactive = summary.find("interactive");
+    REQUIRE(interactive != nullptr);
+    const JsonValue* session = interactive->find("session");
+    REQUIRE(session != nullptr);
+    const f64 ticks = number(*session, "ticks");
+    const JsonValue* fly = session->find("fly");
+    REQUIRE(fly != nullptr);
+    const f64 hz = number(*fly, "tick_hz");
+    REQUIRE(ticks > 0.0);
+    REQUIRE(hz > 0.0);
+    const f64 world_ticks = std::floor(ticks * 60.0 / hz);
+    CHECK(number(*block, "world_ticks") == world_ticks);
+    CHECK(number(*block, "ticks_stepped") == world_ticks);
+    CHECK(number(*block, "ticks_dropped") == 0.0);
+    CHECK(number(*block, "overruns") == 0.0);
+  }
+}
+
+TEST_CASE("engine-view: every repeat of a timed flight steps the same water from its load") {
+  // ADR-0081 decision 7: the state starts again at warm-up frame 0 of every repeat, a path frame
+  // owes one tick and a warm-up none, so the last repeat ends on the state a plain run of as many
+  // frames ends on.
+  const test::TempDir tmp("live_water_flight");
+  const std::string path = tmp.file("path.json");
+  REQUIRE(io::write_file(path, R"({"format":"engine.camera-path.v1","name":"basin","fps":30,
+      "keys":[{"time":0,"position":[-30,12,-24],"target":[0,0,0]},
+              {"time":1,"position":[30,12,-24],"target":[0,0,0]}]})") == io::Status::Ok);
+  const Run flight = run_view({"--scene", scene_path(), "--camera-path", path, "--benchmark",
+                               tmp.file("b.jsonl"), "--repeat", "2", "--warmup", "3", "--offscreen",
+                               "--width", "160", "--height", "90", "--audio", "off"});
+  if constexpr (ENGINE_VIEW_WATER_LIVE == 0) {
+    CHECK(flight.exit_code == 1);
+    CHECK(flight.output.find("which this build does not have") != std::string::npos);
+  } else {
+    REQUIRE_MESSAGE(flight.exit_code == 0, flight.output);
+    JsonValue summary;
+    REQUIRE_MESSAGE(summary_of(flight, summary), flight.output);
+    const f64 frames = number(summary, "frames");
+    REQUIRE(frames > 0.0);
+    const JsonValue* block = summary.find("live_water");
+    REQUIRE_MESSAGE(block != nullptr, flight.output);
+    CHECK(number(*block, "restarts") == 2.0);
+    CHECK(number(*block, "ticks_committed") == 2.0 * frames);
+    // A read-back still in flight at the second repeat's restart describes the water that went.
+    CHECK(number(*block, "ticks_stepped") + number(*block, "ticks_unread") == 2.0 * frames);
+    CHECK(number(*block, "ticks_dropped") == 0.0);
+    CHECK(number(*block, "overruns") == 0.0);
+    const Run plain = run_view({"--scene", scene_path(), "--offscreen", "--frames",
+                                std::to_string(static_cast<u32>(frames)), "--width", "160",
+                                "--height", "90", "--audio", "off"});
+    REQUIRE_MESSAGE(plain.exit_code == 0, plain.output);
+    JsonValue second;
+    REQUIRE(summary_of(plain, second));
+    const JsonValue* block2 = second.find("live_water");
+    REQUIRE(block2 != nullptr);
+    CHECK(std::string(block2->find("state_hash")->as_string()) ==
+          std::string(block->find("state_hash")->as_string()));
+  }
+}

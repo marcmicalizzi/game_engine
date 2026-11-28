@@ -76,7 +76,8 @@ u64 run(gfx::Device& device, u32 ticks, u32 per_frame, LiveWater& live,
   u64 tick = 0;
   u32 f = 0;
   while (tick < ticks || live.owed().size() != 0) {
-    for (u32 k = 0; k < per_frame && tick < ticks; ++k) live.owe_tick(++tick);
+    for (u32 k = 0; k < per_frame && tick < ticks; ++k)
+      live.owe_tick(++tick);
     REQUIRE_MESSAGE(frame(device, graph, live, f % 2, &error), error);
     ++f;
   }
@@ -169,7 +170,8 @@ TEST_CASE("water_live: a frame owing more than a quarter second drops the rest a
   std::string error;
   REQUIRE_MESSAGE(live.create(device, dam_domain(), LiveOptions{}, &error), error);
   gfx::RenderGraph graph(device);
-  for (u64 t = 1; t <= 20; ++t) live.owe_tick(t);  // a hitch: 20 ticks owed at once
+  for (u64 t = 1; t <= 20; ++t)
+    live.owe_tick(t);  // a hitch: 20 ticks owed at once
   CHECK(live.owed().frozen());
   CHECK(live.owed().dropped() == 20 - water_live::k_freeze_lag_ticks);
   u32 f = 0;
@@ -200,7 +202,7 @@ TEST_CASE("water_live: a recording that was not submitted is recorded again from
     b.prepare();
     graph.reset();
     REQUIRE(b.record(graph, nullptr, "water_live", 0, &error));  // recorded, never submitted
-    REQUIRE_MESSAGE(frame(device, graph, b, 1, &error), error);   // the frame recorded again
+    REQUIRE_MESSAGE(frame(device, graph, b, 1, &error), error);  // the frame recorded again
     // A redraw of the same frame after its commit records no step.
     graph.reset();
     REQUIRE(b.record(graph, nullptr, "water_live", 1, &error));

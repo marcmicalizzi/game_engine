@@ -96,6 +96,12 @@ class OwedTicks {
   /// is empty a frozen domain resumes.
   u32 take(u32 most, OwedTick* out) noexcept;
   void clear() noexcept;
+  /// Empties the list and thaws the domain, keeping the counts (a flight's restart).
+  void empty() noexcept {
+    head_ = 0;
+    count_ = 0;
+    frozen_ = false;
+  }
   u32 size() const noexcept { return count_; }
   bool frozen() const noexcept { return frozen_; }
   u64 dropped() const noexcept { return dropped_; }
@@ -136,6 +142,8 @@ struct LiveStats {
   u64 recordings = 0;       // recordings that recorded the step
   u64 commits = 0;          // of those, accepted by the queue
   u32 most_lag = 0;         // the longest the host's list was at a prepare
+  u32 restarts = 0;         // a flight's repeats started the state again (restart)
+  u64 ticks_unread = 0;     // committed ticks whose read-back a restart discarded unfolded
 };
 
 /// What one recording's reader declares and reads (the interface W192's drawing builds on): the
@@ -201,6 +209,11 @@ class LiveWater {
   bool read_volume(f64& volume_m3, std::string* error = nullptr);
   /// The volume at tick 0, the floats the card was given summed in double.
   f64 initial_volume_m3() const noexcept { return initial_volume_m3_; }
+  /// A flight's repeat (ADR-0081 decision 7): the state written back to its tick-0 water (the bed
+  /// as it stands), the ledger emptied, the host's list, the armed ticks and the read-backs not yet
+  /// folded cleared; the counts stay, and `restarts` says how many. Submits and waits: between
+  /// frames, never in one. The ticks after it are new ticks; their numbers go on.
+  bool restart(std::string* error = nullptr);
   /// The last tick committed to the card.
   u64 committed_tick() const noexcept { return committed_tick_; }
   const LiveStats& stats() const noexcept { return stats_; }
@@ -222,6 +235,8 @@ class LiveWater {
   DomainGrid grid_{};
   std::string name_;
   f64 initial_volume_m3_ = 0.0;
+  Vector<f64> start_depth_;  // the water at tick 0, kept for restart
+  Vector<f64> zeros_;
   f64 world_rate_ = 1.0;
   OwedTicks owed_;
   OwedTick armed_[k_owed_capacity]{};

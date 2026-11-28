@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <utility>
 
 // A scene's live domain (docs/subsystems/water_live.md, "A scene's domain" and "Where a step runs
 // in a frame"; ADR-0081). The host's half: the list of owed ticks, the arming, the read-backs.
@@ -93,7 +94,8 @@ bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::stri
   return true;
 }
 
-// ---- the owed ticks ------------------------------------------------------------------------------
+// ---- the owed ticks
+// ------------------------------------------------------------------------------
 
 void OwedTicks::owe(const OwedTick& tick) noexcept {
   if (!frozen_ && count_ >= k_freeze_lag_ticks) {
@@ -122,7 +124,8 @@ u32 OwedTicks::take(u32 most, OwedTick* out) noexcept {
 
 void OwedTicks::clear() noexcept { *this = OwedTicks{}; }
 
-// ---- the domain ------------------------------------------------------------------------------------
+// ---- the domain
+// ------------------------------------------------------------------------------------
 
 LiveWater::~LiveWater() { destroy(); }
 
@@ -155,8 +158,8 @@ bool LiveWater::create(const gfx::Device& device, const DomainDesc& domain,
   if (domain.manning > 0.0) manning.resize(cells, domain.manning);
   if (!step_.set_bed({domain.bed_m.data(), cells}, 0.0, error) ||
       !step_.set_manning({manning.data(), manning.size()}, error) ||
-      !step_.write_state({domain.depth_m.data(), cells}, {zero.data(), cells},
-                         {zero.data(), cells}, error)) {
+      !step_.write_state({domain.depth_m.data(), cells}, {zero.data(), cells}, {zero.data(), cells},
+                         error)) {
     destroy();
     return false;
   }
@@ -171,6 +174,31 @@ bool LiveWater::create(const gfx::Device& device, const DomainDesc& domain,
   for (u32 i = 0; i < cells; ++i)
     initial_volume_m3_ += static_cast<f64>(static_cast<f32>(domain.depth_m[i])) * area;
   committed_copy_ = step_.current_copy();
+  start_depth_.resize(cells, 0.0);
+  for (u32 i = 0; i < cells; ++i)
+    start_depth_[i] = domain.depth_m[i];
+  zeros_ = std::move(zero);
+  return true;
+}
+
+bool LiveWater::restart(std::string* error) {
+  if (!stepping()) return fail(error, "water_live: no domain");
+  const u32 cells = step_.cell_count();
+  step_.set_current_copy(committed_copy_);
+  if (!step_.write_state({start_depth_.data(), cells}, {zeros_.data(), cells},
+                         {zeros_.data(), cells}, error))
+    return false;
+  owed_.empty();
+  armed_count_ = 0;
+  recorded_slot_ = -1;
+  last_steps_ = 0;
+  // A read-back from before the restart describes the state that went (ADR-0081 decision 7).
+  for (SlotRead& r : reads_) {
+    if (r.pending) stats_.ticks_unread += r.count;
+    r = SlotRead{};
+  }
+  committed_copy_ = step_.current_copy();
+  ++stats_.restarts;
   return true;
 }
 
@@ -186,10 +214,13 @@ void LiveWater::destroy() noexcept {
   recorded_tick_ = 0;
   sequence_ = 0;
   last_steps_ = 0;
-  for (SlotRead& r : reads_) r = SlotRead{};
+  for (SlotRead& r : reads_)
+    r = SlotRead{};
   imported_graph_ = nullptr;
   imports_valid_ = false;
   stats_ = LiveStats{};
+  start_depth_.clear();
+  zeros_.clear();
   device_ = nullptr;
 }
 
@@ -298,7 +329,8 @@ void LiveWater::finish() noexcept {
   for (;;) {
     u32 best = k_max_frame_slots;
     for (u32 s = 0; s < k_max_frame_slots; ++s) {
-      if (reads_[s].pending && (best == k_max_frame_slots || reads_[s].sequence < reads_[best].sequence))
+      if (reads_[s].pending &&
+          (best == k_max_frame_slots || reads_[s].sequence < reads_[best].sequence))
         best = s;
     }
     if (best == k_max_frame_slots) return;
@@ -332,7 +364,8 @@ bool LiveWater::read_volume(f64& volume_m3, std::string* error) {
   if (!step_.read_state_bits({planes.data(), planes.size()}, error)) return false;
   const f64 area = static_cast<f64>(grid_.cell_m) * static_cast<f64>(grid_.cell_m);
   volume_m3 = 0.0;
-  for (u32 i = 0; i < cells; ++i) volume_m3 += static_cast<f64>(planes[i]) * area;
+  for (u32 i = 0; i < cells; ++i)
+    volume_m3 += static_cast<f64>(planes[i]) * area;
   return true;
 }
 

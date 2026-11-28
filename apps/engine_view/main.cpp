@@ -3530,6 +3530,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
       }
 #endif
 #endif
+      view::live_water_attach(session, tick_hz, &clock.world_rate);  // W191: as the window's
       if (!session.start(interactive.map, interactive.header, &error)) {
         exit_code = fail("replay", error);
         break;
@@ -3756,13 +3757,15 @@ int run_offscreen(Options& options, Interactive& interactive) {
         const renderer::TerrainMotion* lapse = nullptr;
         Vector<std::optional<scene::FrameTerrain>>* terrain = nullptr;
         u32 frames = 0;
+        f64 world_rate = 1.0;  // W191: a path frame's tick of the live water
       };
       Vector<std::optional<scene::FrameTerrain>> terrain_of;
       if (time_lapse.active()) terrain_of.resize(static_cast<usize>(frames) * repeats);
-      WorldHook world_hook{&world_before, options.warmup == 0, &time_lapse, &terrain_of, frames};
+      WorldHook world_hook{&world_before, options.warmup == 0, &time_lapse, &terrain_of,
+                           frames,        clock.world_rate};
       view::set_solo_flight_clock(flight_options);
       flight_options.before_frame = [](void* context, const renderer::FlightStep& step,
-                                       std::string*) {
+                                       std::string* error) {
         const auto* hook = static_cast<const WorldHook*>(context);
         const bool first_step =
             step.warmup == 0 || (hook->no_warmup && step.recorded && step.frame == 0);
@@ -3770,6 +3773,8 @@ int run_offscreen(Options& options, Interactive& interactive) {
             (*hook->before)(step.camera, first_step ? WorldStep::restart : WorldStep::budgeted,
                             step.repeat, step.frame, step.recorded, step.world);
         view::solo_flight_frame(step);  // the world heard with no module, a tick a frame
+        if (ok && !view::live_water_flight(first_step, step.recorded, hook->world_rate, error))
+          return false;  // W191: a repeat's water starts again; a path frame owes a tick
         const u32 at = step.repeat * hook->frames + step.frame;
         if (step.recorded && at < hook->terrain->size()) {
           // The record's time-lapse state is the benchmark's, not the frame loop's.
@@ -6533,6 +6538,11 @@ int run_view(int argc, char** argv) {
       exit_code = fail("collision-draw", error);  // P62
       break;
     }
+    if (!options.scene.empty() &&
+        !view::live_water_load(options.scene, device, view_renderer, &error)) {
+      exit_code = fail("live water", error);  // W191 (live_water_view.h)
+      break;
+    }
     renderer_stage.end();
     // In a window the fields are never waited for: a late one holds the surface where it is, and
     // a re-centre's chunks are uploaded a few a frame and swapped in when they are all there.
@@ -6650,6 +6660,9 @@ int run_view(int argc, char** argv) {
       }
 #endif
 #endif
+      view::live_water_attach(  // W191: the world's 60 Hz steps on the session's ticks
+          session, interactive.header.params.tick_hz > 0 ? interactive.header.params.tick_hz : 240u,
+          &world.rate);
       if (!session.start(interactive.map, interactive.header, &error)) {
         exit_code = fail("interactive", error);
         break;
@@ -7403,6 +7416,7 @@ int run_view(int argc, char** argv) {
         frame.morph_weights = {morph_pose_weights.data(), morph_pose_weights.size()};
       }
 #endif
+      view::live_water_frame(interactive.on ? 0 : rendered + 1, world.rate);  // W191: arm the ticks
       frame.color = swapchain.image(image_index);
       frame.final_layout = gfx::ImageLayout::Present;
       frame.wait = view_renderer.acquire_semaphore();
@@ -7701,6 +7715,7 @@ int run_view(int argc, char** argv) {
           renderer::sun_summary(resolved.settings, day_state(sun, world), view_renderer.stats());
       summary.medium = medium_summary(medium, view_renderer.stats());  // brief-volumetrics
       summary.flora = flora_summary(view_renderer.scene());
+      summary.live_water = view::live_water_summary();  // W191: null without a domain
 #if ENGINE_VIEW_WORLD
       if (view_world.valid()) summary.world = view_world.summary_json();
 #endif
@@ -7777,6 +7792,7 @@ int run_view(int argc, char** argv) {
 #if ENGINE_VIEW_WALK_PHYSICS
   collision_draw.draw.destroy();  // P62: its frame pass and buffers, before the renderer
 #endif
+  view::live_water_end(view_renderer);  // W191: its frame step and buffers, before the renderer
   view_renderer.destroy();
   page_source.destroy();
   scene.destroy();

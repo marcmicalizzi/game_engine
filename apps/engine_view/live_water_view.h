@@ -4,9 +4,9 @@
 // docs/subsystems/water_live.md, "A scene's domain"; docs/subsystems/apps.md, "engine-view's
 // scheduler"). The scene file's `live_water` block is read here, beside the renderer's read (which
 // carries it and reads nothing of it); a domain whose tier is `Live` makes the capability's
-// `LiveWater`, a `sim::SimScheduler` at 60 Hz with `water_live.ticks` in it, and the renderer's frame
-// step that records the ticks it owes. A scene with none makes nothing: no scheduler, no step, no
-// summary block. The capability's switch, `ENGINE_VIEW_WATER_LIVE`, is read once, in
+// `LiveWater`, a `sim::SimScheduler` at 60 Hz with `water_live.ticks` in it, and the renderer's
+// frame step that records the ticks it owes. A scene with none makes nothing: no scheduler, no
+// step, no summary block. The capability's switch, `ENGINE_VIEW_WATER_LIVE`, is read once, in
 // live_water_view.cpp; without it a `Live` domain is refused with the registry's form of sentence.
 
 #include <core/base/types.h>
@@ -26,6 +26,8 @@ class LiveWater;
 
 namespace engine::view {
 
+class FlySession;
+
 /// Reads `scene_path`'s `live_water` block and, for a live domain, makes the domain, the scheduler
 /// and the frame step on `renderer`. True with nothing made for a scene with none or a baked one;
 /// true with the domain running baked (one line on stderr, the summary saying why) when the device
@@ -34,10 +36,21 @@ namespace engine::view {
 bool live_water_load(const std::string& scene_path, const gfx::Device& device,
                      renderer::SceneRenderer& renderer, std::string* error);
 
-/// Once for each frame the host hands over, before its `begin_frame` (or the capture that draws
-/// it): the scheduler is stepped up to `world_ticks` 60 Hz ticks since the run began (a frame drawn
-/// again owes none), at `world_rate`, and the next recording is armed with what is owed.
+/// Once for each frame the host hands over, before the `submit_frame` (or the capture) that draws
+/// it: the scheduler is stepped up to `world_ticks` 60 Hz ticks since the run began (a frame drawn
+/// again owes none; 0 steps nothing, for a session whose tick observer steps it), at
+/// `world_rate`, and the next recording is armed with what is owed.
 void live_water_frame(u64 world_ticks, f64 world_rate);
+
+/// A timed flight's frame (ADR-0081 decision 7), from the flight's `before_frame` hook: the state
+/// starts again from its load at warm-up frame 0 of every repeat (`restart_here`); a recorded path
+/// frame owes one 60 Hz tick at `world_rate`; warm-ups and the drain owe none; then it arms.
+bool live_water_flight(bool restart_here, bool recorded, f64 world_rate, std::string* error);
+
+/// A window's or a replay's session: a tick observer chaining the one set before it (ADR-0081
+/// decision 5), stepping the scheduler to step k at session tick k * session_hz / 60, the world
+/// rate read from `world_rate` where each step falls due. Nothing without a live domain.
+void live_water_attach(FlySession& session, u32 session_hz, const f64* world_rate);
 
 /// The summary's block (`FlythroughSummary.live_water`): call once the device is idle. Null for a
 /// scene with no domain.

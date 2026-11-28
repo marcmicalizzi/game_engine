@@ -89,7 +89,8 @@ TEST_CASE("water_live: past a quarter second of owed ticks the domain freezes, d
   // ticks past it are dropped and counted, every tick owed while frozen is dropped too, and once
   // what it held has been taken the domain takes ticks again.
   OwedTicks owed;
-  for (u64 t = 1; t <= 20; ++t) owed.owe(OwedTick{t, 1.0f / 60.0f});
+  for (u64 t = 1; t <= 20; ++t)
+    owed.owe(OwedTick{t, 1.0f / 60.0f});
   CHECK(owed.size() == water_live::k_freeze_lag_ticks);
   CHECK(owed.frozen());
   CHECK(owed.dropped() == 5);
@@ -140,7 +141,8 @@ TEST_CASE("water_live: the tick system appends every tick of an executor-less sc
   CHECK(std::string(scheduler.system(index).name) == "water_live.ticks");
   CHECK(scheduler.system(index).phase == sim::TickPhase::PostPhysics);
   CHECK(scheduler.system(index).determinism == sim::Determinism::Derived);
-  for (int i = 0; i < 5; ++i) scheduler.step();
+  for (int i = 0; i < 5; ++i)
+    scheduler.step();
   CHECK(scheduler.tick().value == 5);
   OwedTicks owed = live.owed();
   OwedTick out[8];
