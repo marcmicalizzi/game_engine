@@ -6,6 +6,7 @@
 #include <core/memory/memory.h>
 #include <domain/gfx/commands.h>
 #include <domain/gfx/device.h>
+#include <domain/gfx/gpu_timer.h>
 #include <domain/gfx/render_graph.h>
 #include <domain/water_state/water_state.h>
 #include <systems/water_live/live_water.h>
