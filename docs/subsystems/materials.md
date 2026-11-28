@@ -250,6 +250,7 @@ pipe, not a sandstone.
 - **A host's pack over the protocol**: engine-host finds the repository's pack whatever `ddc` a
   client names (T103), and `RenderSceneInfo.materials` says which it used; but `render.load` has no
   `materials` field yet, so a client cannot name another one.
+- **A set that asks for a projection by its surface's facing** (R236): an imported mesh's material asks through its glTF `extras.projection` or the scene's `Mesh.projection` ([renderer](renderer.md#a-material-mapped-by-its-surfaces-facing)), but a set has no `projection` key beside its `sampling` one yet, so a generated mesh's role cannot ask; a building kit's walls would be the first to want it.
 - **Per-role keys**: the pack's key is over the whole manifest, so changing one role rebuilds every
   generated mesh (a second each, and the textures are keyed by their bytes, so none of them
   rebuild).

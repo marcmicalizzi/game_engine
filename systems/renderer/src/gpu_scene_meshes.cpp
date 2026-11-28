@@ -322,6 +322,26 @@ bool GpuScene::admit_mesh(u32 mesh, const PlacementMeshData& data, std::string* 
                                  "no material of the load is under the reflection's roughness, "
                                  "and the resolve was chosen from the load's"));
     }
+    // A projection by the surface's facing (R236) where the file asked for it and the scene's
+    // resolve was made with the projection's lines, which is chosen from the load's materials as
+    // the reflection is: a tile's in a scene whose load had none draws at its UVs, and says so.
+    const u32 asked_projection = m < data.source.material_sampling_flags.size()
+                                     ? data.source.material_sampling_flags[m]
+                                     : 0u;
+    if ((asked_projection & geometry::k_material_sampling_projected) != 0) {
+      const char* refused =
+          has_projected_materials_
+              ? gfx::set_projection(
+                    made[m],
+                    (asked_projection & geometry::k_material_sampling_projected_world) != 0,
+                    geometry::material_sampling_tile_mm(asked_projection))
+              : "no material of the load is projected, and the resolve was chosen from the load's";
+      if (refused != nullptr) {
+        ENGINE_LOG_WARN(log_renderer, "projection refused; the material draws at its UVs",
+                        log::field("mesh", name), log::field("material", m),
+                        log::field("reason", refused));
+      }
+    }
     // Stochastic sampling (R131) where the set asked for it and the scene's resolve is the
     // stochastic one, which is chosen from the load's materials when the scene is made.
     const bool stochastic =

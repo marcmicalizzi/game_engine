@@ -105,6 +105,49 @@ SamplingRead sampling_word(const cgltf_material& material) {
   return read;
 }
 
+// **What a material's `extras.projection` and `extras.projection_tile_m` say** (R236; gltf.h,
+// `Material::projection`): the projection's bits, and in `seen` a value the engine does not read
+// (for the line that says it was ignored; `extras` refuses nothing).
+struct ProjectionRead {
+  u32 bits = 0;
+  std::string seen;
+};
+
+ProjectionRead projection_word(const cgltf_material& material) {
+  ProjectionRead read;
+  if (material.extras.data == nullptr) return read;
+  JsonValue extras;
+  if (!parse_json(material.extras.data, extras).ok || !extras.is_object()) return read;
+  const JsonValue* projection = extras.find("projection");
+  if (projection == nullptr) return read;
+  bool world = false;
+  if (!projection->is_string()) {
+    read.seen = "projection " + write_json(*projection);
+    return read;
+  }
+  const std::string_view word = projection->as_string();
+  if (equal_ignoring_case(word, "world")) {
+    world = true;
+  } else if (equal_ignoring_case(word, "none")) {
+    return read;
+  } else if (!equal_ignoring_case(word, "mesh")) {
+    read.seen = "projection \"" + std::string(word) + "\"";
+    return read;
+  }
+  u32 tile_mm = geometry::k_projection_default_tile_mm;
+  if (const JsonValue* tile = extras.find("projection_tile_m")) {
+    f64 metres = 0.0;
+    if (tile->get_f64(metres) && metres >= 0.0005 &&
+        metres < (geometry::k_projection_max_tile_mm + 0.5) / 1000.0) {
+      tile_mm = static_cast<u32>(metres * 1000.0 + 0.5);
+    } else {
+      read.seen = "projection_tile_m " + write_json(*tile);  // the metre, said
+    }
+  }
+  read.bits = geometry::material_sampling_projection(true, world, tile_mm);
+  return read;
+}
+
 const char* result_text(cgltf_result result) noexcept {
   switch (result) {
     case cgltf_result_success: return "success";
@@ -1218,6 +1261,8 @@ bool collect_materials(const cgltf_data& data, MeshData& out, std::string* error
     // `Material::stochastic`). Any other value is ignored with a line (`log_import`): `extras`
     // is every tool's, so nothing in it refuses the file.
     entry.stochastic = sampling_word(source).word == SamplingWord::Stochastic;
+    // R236: `extras.projection` asks for the maps by the surface's facing, the same rule.
+    entry.projection = projection_word(source).bits;
     out.materials.push_back(std::move(entry));
   }
   return true;
@@ -1521,6 +1566,14 @@ void log_import(const cgltf_data& data, std::string_view name) {
                       "glTF material extras.sampling is neither stochastic nor tiled; drawn tiled",
                       log::field("file", name), log::field("material", material),
                       log::field("index", static_cast<u32>(i)), log::field("value", read.seen));
+    }
+    // And its `extras.projection` (R236): a value the engine does not read, ignored and said.
+    const ProjectionRead projection = projection_word(data.materials[i]);
+    if (!projection.seen.empty()) {
+      ENGINE_LOG_WARN(log_assets, "glTF material extras projection value not read; ignored",
+                      log::field("file", name), log::field("material", material),
+                      log::field("index", static_cast<u32>(i)),
+                      log::field("value", projection.seen));
     }
   }
   const cgltf_scene* scene = data.scene;
@@ -1889,6 +1942,14 @@ bool source_mesh_hash(std::string_view path, u64& out, u64& bytes_out, std::stri
       break;
     }
   }
+  // And for a material whose `extras.projection` asks for one (R236): its container's section 33
+  // now carries the projection's bits, so an entry built from the same bytes before is rebuilt.
+  for (cgltf_size i = 0; i < document.data->materials_count; ++i) {
+    if (projection_word(document.data->materials[i]).bits != 0) {
+      hash = hash_combine(hash, u64{0x523233365052304aull});  // "R236PR0J"
+      break;
+    }
+  }
   out = hash;
   return true;
 }
@@ -2032,6 +2093,7 @@ geometry::ClusterFileMaterialSampling cluster_file_material_sampling(
   geometry::ClusterFileMaterialSampling record =
       geometry::encode_material_sampling(source.sampling, source.occlusion_strength);
   if (source.stochastic) record.flags |= geometry::k_material_sampling_stochastic;  // T150
+  record.flags |= source.projection & geometry::k_material_sampling_projection_mask;  // R236
   return record;
 }
 

@@ -159,6 +159,19 @@ bool asks_stochastic(const JsonValue& material) {
          equal_ignoring_case(sampling->as_string(), "stochastic");
 }
 
+// A glTF material's `extras.projection` by the import's rule (gltf.cpp, `projection_word`): "mesh"
+// or "world" in any case asks, as the projection's bits at the default tile (the prediction needs
+// only whether); anything else is no request.
+u32 asks_projection(const JsonValue& material) {
+  const JsonValue* extras = material.is_object() ? material.find("extras") : nullptr;
+  const JsonValue* projection =
+      extras != nullptr && extras->is_object() ? extras->find("projection") : nullptr;
+  if (projection == nullptr || !projection->is_string()) return 0u;
+  const bool world = equal_ignoring_case(projection->as_string(), "world");
+  if (!world && !equal_ignoring_case(projection->as_string(), "mesh")) return 0u;
+  return geometry::material_sampling_projection(true, world, 0u);
+}
+
 // A glTF's JSON, parsed once for both facts: does a material state KHR_materials_ior or _specular
 // at other than the defaults, and which materials ask for stochastic sampling.
 void read_gltf_json(std::string_view text, FileFacts& out) {
@@ -171,6 +184,7 @@ void read_gltf_json(std::string_view text, FileFacts& out) {
   u32 index = 0;
   for (const JsonValue& material : materials->as_array()) {
     if (asks_stochastic(material)) out.flags[index] = geometry::k_material_sampling_stochastic;
+    out.flags[index] |= asks_projection(material);  // R236
     ++index;
     if (out.specular) continue;
     const JsonValue* ext = material.is_object() ? material.find("extensions") : nullptr;
@@ -292,14 +306,36 @@ void plain_stand_in(const Vector<SceneMeshInfo::MaterialSampling>& sampling, Vec
   flags.assign(static_cast<u32>(highest + 2), 0u);
 }
 
-// The load's rule over one mesh's materials (`apply_mesh_sampling`): any stochastic at the end.
-bool samples_stochastic(const Vector<SceneMeshInfo::MaterialSampling>& sampling,
-                        Vector<u32>& flags) {
+// The load's rule over one mesh's materials (`apply_mesh_sampling`, then `apply_mesh_projection`,
+// R236): whether any material is stochastic, and whether any is projected, at the end. An entry the
+// load would refuse declares nothing.
+struct SampledFacts {
+  bool stochastic = false;
+  bool projection = false;
+};
+SampledFacts sampled_facts(const Vector<SceneMeshInfo::MaterialSampling>& sampling,
+                           const Vector<SceneMeshInfo::MaterialProjection>& projection,
+                           Vector<u32>& flags) {
   std::string ignored;
-  if (!sampling.empty() && !apply_mesh_sampling(sampling, flags, ignored)) return false;  // refused
-  for (const u32 f : flags)
-    if ((f & geometry::k_material_sampling_stochastic) != 0) return true;
-  return false;
+  SampledFacts facts;
+  if (!sampling.empty() && !apply_mesh_sampling(sampling, flags, ignored)) return facts;
+  if (!projection.empty() && !apply_mesh_projection(projection, flags, ignored)) return facts;
+  for (const u32 f : flags) {
+    if ((f & geometry::k_material_sampling_stochastic) != 0) facts.stochastic = true;
+    if ((f & geometry::k_material_sampling_projected) != 0) facts.projection = true;
+  }
+  return facts;
+}
+
+// The scene's projection entries over a file whose material count is not known (R236), as
+// `plain_stand_in` does for its sampling entries: the larger of the two counts they need.
+void plain_stand_in_projection(const Vector<SceneMeshInfo::MaterialProjection>& projection,
+                               Vector<u32>& flags) {
+  i32 highest = -1;
+  for (const SceneMeshInfo::MaterialProjection& entry : projection)
+    highest = entry.material > highest ? entry.material : highest;
+  if (!projection.empty() && flags.size() < static_cast<u32>(highest + 2))
+    flags.resize(static_cast<u32>(highest + 2), 0u);
 }
 
 // Whether the worker reads `mesh` (`mesh_files_to_read`): by suffix, and never a recipe's path
@@ -324,7 +360,8 @@ u64 mesh_declaration_reads() noexcept {
 }
 
 bool read_mesh_declarations(const std::string& path, MeshDeclarations& out,
-                            const Vector<SceneMeshInfo::MaterialSampling>& sampling) {
+                            const Vector<SceneMeshInfo::MaterialSampling>& sampling,
+                            const Vector<SceneMeshInfo::MaterialProjection>& projection) {
   const MeshFileKind kind = mesh_file_kind(path);
   if (kind == MeshFileKind::none) return false;
   io::FileInfo info;
@@ -344,8 +381,13 @@ bool read_mesh_declarations(const std::string& path, MeshDeclarations& out,
   }
   out.specular = out.specular || facts.specular;
   // The file's own ask, then the scene's word over it in order (T150): the load's one rule.
-  if (!facts.counted) plain_stand_in(sampling, facts.flags);
-  out.stochastic = out.stochastic || samples_stochastic(sampling, facts.flags);
+  if (!facts.counted) {
+    plain_stand_in(sampling, facts.flags);
+    plain_stand_in_projection(projection, facts.flags);
+  }
+  const SampledFacts sampled = sampled_facts(sampling, projection, facts.flags);
+  out.stochastic = out.stochastic || sampled.stochastic;
+  out.projection = out.projection || sampled.projection;  // R236
   return true;
 }
 
@@ -356,7 +398,10 @@ Vector<MeshFileToRead> mesh_files_to_read(const SceneDesc& desc) {
     if (!read_on_worker(desc.meshes[m], handed)) continue;
     MeshFileToRead file;
     file.path = desc.meshes[m];
-    if (m < desc.mesh_info.size()) file.sampling = desc.mesh_info[m].sampling;
+    if (m < desc.mesh_info.size()) {
+      file.sampling = desc.mesh_info[m].sampling;
+      file.projection = desc.mesh_info[m].projection;  // R236
+    }
     out.push_back(std::move(file));
   }
   return out;
@@ -377,10 +422,16 @@ ResolveVariant predict_resolve_variant(const SceneDesc& desc, const ResolvedSett
   // (`read_mesh_declarations`), so nothing here opens a file.
   const Vector<std::string> handed = handed_paths(desc);
   for (u32 m = 0; m < desc.meshes.size() && m < desc.mesh_info.size(); ++m) {
-    if (desc.mesh_info[m].sampling.empty() || read_on_worker(desc.meshes[m], handed)) continue;
+    const SceneMeshInfo& info = desc.mesh_info[m];
+    if ((info.sampling.empty() && info.projection.empty()) ||
+        read_on_worker(desc.meshes[m], handed))
+      continue;
     Vector<u32> flags;
-    plain_stand_in(desc.mesh_info[m].sampling, flags);
-    if (samples_stochastic(desc.mesh_info[m].sampling, flags)) v.stochastic = true;
+    plain_stand_in(info.sampling, flags);
+    plain_stand_in_projection(info.projection, flags);  // R236, by the same rule
+    const SampledFacts sampled = sampled_facts(info.sampling, info.projection, flags);
+    if (sampled.stochastic) v.stochastic = true;
+    if (sampled.projection) v.projection = true;
   }
   v.terrain = desc.terrain.enabled && desc.terrain.materials.has_value();
   // The mesh room keeps the foliage lines whatever was declared (gpu_scene.cpp, R177's review
@@ -459,6 +510,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
   stats_.key.light_cap = variant.light_cap;
   stats_.key.specular = variant.specular;
   stats_.key.reflect = variant.reflect;  // R71
+  stats_.key.projection = variant.projection;  // R236
   stats_.key.layout = bindless_.capacity();
   stats_.mesh_files = mesh_files.size();
   stats_.started = true;
@@ -480,13 +532,17 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     MeshDeclarations declared;
     declared.specular = predicted.specular;
     declared.stochastic = predicted.stochastic;
-    const auto known = [](const MeshDeclarations& d) { return d.specular && d.stochastic; };
+    declared.projection = predicted.projection;
+    const auto known = [](const MeshDeclarations& d) {
+      return d.specular && d.stochastic && d.projection;
+    };
     u32 opened = 0;
     {
       ENGINE_STARTUP_STAGE("early resolve mesh reads");
       for (const MeshFileToRead& file : files) {
         if (known(declared)) break;
-        opened += read_mesh_declarations(file.path, declared, file.sampling) ? 1u : 0u;
+        opened +=
+            read_mesh_declarations(file.path, declared, file.sampling, file.projection) ? 1u : 0u;
       }
       profiling::trace_items(opened);
     }
@@ -508,6 +564,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
         stats_.done = true;
       }
       stats_.key.specular = declared.specular;
+      stats_.key.projection = declared.projection;  // R236
       stats_.mesh_files_read = opened;
       stats_.read = true;
     }
@@ -525,8 +582,9 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     desc.fragment_entry = "fs_resolve";
     desc.layout = bindless_.pipeline_layout();
     desc.color_format = stats_.key.color_format;
-    desc.specialization = resolve_specialization(stats_.key.foliage, stats_.key.light_cap,
-                                                 declared.specular, stats_.key.reflect);
+    desc.specialization =
+        resolve_specialization(stats_.key.foliage, stats_.key.light_cap, declared.specular,
+                               stats_.key.reflect, declared.projection);
     gfx::PipelineHandle made;
     std::string failure;
     const i64 begin = time::monotonic_ns();
@@ -573,6 +631,7 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
       if (key.light_cap != stats_.key.light_cap) add("light_cap");
       if (key.specular != stats_.key.specular) add("specular");
       if (key.reflect != stats_.key.reflect) add("reflect");
+      if (key.projection != stats_.key.projection) add("projection");
       if (!(key.layout == stats_.key.layout)) add("layout");
       stats_.reason =
           "asked for " + key.module + ", started " + stats_.key.module + "; differs in " + differs;

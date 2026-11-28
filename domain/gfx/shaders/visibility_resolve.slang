@@ -1745,9 +1745,18 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     duv_dx = material_duv(material, duv_dx * material.uv_scale);
     duv_dy = material_duv(material, duv_dy * material.uv_scale);
   }
+  // R236: a material projected by its surface's facing reads on three planes in place of the UVs
+  // above, at the footprint of the pixel's own ray (material.slang, "projected").
+  const bool projected = material_projected(material);
+  Projection projection = projection_none();
+  if (projected) {
+    projection = project_surface(instance, material, tri, at.b, s.normal);
+    projection_screen_gradients(projection, tri, at, material.uv_scale);
+  }
   // The occlusion view (ResolveMode::Occlusion): the map's value as data, unencoded.
   if (params->mode == 8) {
-    const float o = sample_occlusion(material, uv, duv_dx, duv_dy);
+    const float o = projected ? sample_occlusion_projected(material, projection)
+                              : sample_occlusion(material, uv, duv_dx, duv_dy);
     return float4(o, o, o, 1.0);
   }
   // The wet ground (S99): the saturation the shore's records give this pixel, handed to the
@@ -1798,10 +1807,12 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
                                       s.normal, dp_dx, dp_dy, length(from_eye), true, terrain_normal,
                                       params->mode != 12, wet_s, wet_film, s.geometric);
   } else {
-    sampled = sample_material_grad(material, uv, duv_dx, duv_dy);
+    sampled = projected ? sample_material_projected(material, projection, true)
+                        : sample_material_grad(material, uv, duv_dx, duv_dy);
   }
 #else
-  const MaterialSample sampled = sample_material_grad(material, uv, duv_dx, duv_dy);
+  const MaterialSample sampled = projected ? sample_material_projected(material, projection, true)
+                                           : sample_material_grad(material, uv, duv_dx, duv_dy);
 #endif
   float3 albedo = sampled.albedo;
   if (params->mode == 7) return float4(display_encode(albedo), 1.0);
@@ -1810,7 +1821,9 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
 #else
   float3 shading_normal = s.normal;
 #endif
-  if (material.normal_texture != k_no_texture) {
+  if (material.normal_texture != k_no_texture && projected) {
+    shading_normal = apply_normal_map_projected(material, instance, projection, true, s.normal);
+  } else if (material.normal_texture != k_no_texture) {
     float3 tangent;
     float3 bitangent;
     // The triangle the reconstruction kept (R148): until then this block fetched it a second time.
@@ -2102,7 +2115,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
                             brdf_env_specular_of(surface, n_dot_v));
     }
     if (material.occlusion_texture != k_no_texture) {
-      indirect *= sample_occlusion(material, uv, duv_dx, duv_dy);
+      indirect *= projected ? sample_occlusion_projected(material, projection)
+                            : sample_occlusion(material, uv, duv_dx, duv_dy);
     }
 #ifdef RESOLVE_RAY_SHADOWS
     // R71: after the occlusion map. The constant first, so a pipeline without it drops the line and

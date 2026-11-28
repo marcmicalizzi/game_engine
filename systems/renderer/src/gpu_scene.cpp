@@ -4914,6 +4914,26 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
             refused_reason = refused;
           }
         }
+        // **By the surface's facing** (R236; renderer.md, "A material mapped by its surface's
+        // facing"): a material whose file or scene asked for a projection reads its maps on three
+        // planes, in its mesh's space or the world's. A refusal draws it at its UVs, and says so.
+        const u32 asked_projection =
+            source_material_index < source_mesh.material_sampling_flags.size()
+                ? source_mesh.material_sampling_flags[source_material_index]
+                : 0u;
+        if ((asked_projection & geometry::k_material_sampling_projected) != 0) {
+          const char* refused =
+              m == data_->terrain_mesh
+                  ? "a terrain material is sampled by its own layers"
+                  : gfx::set_projection(
+                        material,
+                        (asked_projection & geometry::k_material_sampling_projected_world) != 0,
+                        geometry::material_sampling_tile_mm(asked_projection));
+          if (refused != nullptr)
+            ENGINE_LOG_WARN(log_renderer, "projection refused; the material draws at its UVs",
+                            log::field("mesh", m), log::field("material", source_material_index),
+                            log::field("reason", refused));
+        }
         // An open sea's waves from the spectrum (water.md, "The spectrum"): the table in the five
         // entries after the material's next one, which is then always there (empty at the low
         // tier with no map).
@@ -5174,6 +5194,7 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
   u32 reflective = 0;
   u32 stochastic = 0;
   u32 specular = 0;
+  u32 projected = 0;
   ENGINE_ASSERT(table_material.size() == material_table.size(), "one mark per table entry");
   for (u32 e = 0; e < material_table.size(); ++e) {
     // Only the materials: a record's word at `flags`' offset is not flags (R141, above).
@@ -5191,7 +5212,12 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
     const Vec4& s = material.specular;
     if (s.x != 0.0f || s.y != 0.0f || s.z != 0.0f || s.w != 0.0f) ++specular;
     if (gfx::material_reflects(material)) ++reflective;  // R71
+    if (gfx::material_projected(material)) ++projected;  // R236
   }
+  // R236: a scene with no projected material compiles none of its lines (k_spec_scene_projection).
+  has_projected_materials_ = projected != 0;
+  if (projected != 0)
+    ENGINE_LOG_INFO(log_renderer, "projected materials", log::field("materials", projected));
   has_reflective_materials_ = reflective != 0;
   if (reflective != 0)  // R71: which scenes compile the reflection, said by the load
     ENGINE_LOG_INFO(log_renderer, "materials that may reflect",

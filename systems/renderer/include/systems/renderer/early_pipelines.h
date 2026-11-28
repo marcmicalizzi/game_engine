@@ -58,6 +58,10 @@ struct ResolveVariant {
   // A smooth material (R71, `GpuScene::has_reflective_materials`): never predicted, since only the
   // load reads the materials; a scene with one makes one more compile.
   bool reflect = false;
+  // A material projected by its surface's facing (R236, `GpuScene::has_projected_materials`): the
+  // scene's `Mesh.projection` over a mesh no file of which is read, and the files' own words on the
+  // worker (`MeshDeclarations::projection`).
+  bool projection = false;
   gfx::Format color_format = gfx::Format::R8G8B8A8Unorm;
   bool operator==(const ResolveVariant&) const noexcept = default;
 };
@@ -92,6 +96,7 @@ ResolveVariant predict_resolve_variant(const SceneDesc& desc, const ResolvedSett
 struct MeshDeclarations {
   bool specular = false;    // a material packs a reflectance other than the stand-in's (R234)
   bool stochastic = false;  // a material the load samples stochastically (T150; the module)
+  bool projection = false;  // a material the load projects by its surface's facing (R236)
   bool operator==(const MeshDeclarations&) const noexcept = default;
 };
 
@@ -100,6 +105,8 @@ struct MeshDeclarations {
 struct MeshFileToRead {
   std::string path;
   Vector<SceneMeshInfo::MaterialSampling> sampling;
+  Vector<SceneMeshInfo::MaterialProjection>
+      projection;  // R236: `SceneMeshInfo::projection`, after it
 };
 
 // Reads one mesh file only as far as its materials' declarations and ORs them into `out`: a
@@ -114,8 +121,12 @@ struct MeshFileToRead {
 // is unreadable, truncated, of another container version, or whose lengths claim more than it holds
 // declares nothing of its own, and nothing is allocated past its size: a wrong guess is one more
 // compile.
+// `projection` (R236) is the scene's word on the projection, applied after `sampling` by
+// `apply_mesh_projection`; `MeshDeclarations::projection` is any material projected at the end (a
+// glTF's `extras.projection` of "mesh" or "world" in any case, a container's section 33 bit).
 bool read_mesh_declarations(const std::string& path, MeshDeclarations& out,
-                            const Vector<SceneMeshInfo::MaterialSampling>& sampling = {});
+                            const Vector<SceneMeshInfo::MaterialSampling>& sampling = {},
+                            const Vector<SceneMeshInfo::MaterialProjection>& projection = {});
 
 // The files of `desc.meshes` the worker reads, each with its mesh's `sampling`: a `.gltf`, `.glb`
 // or `.clusters` suffix in any case, less the procedural empty path and every path `desc.recipes`
@@ -137,6 +148,7 @@ struct ResolveKey {
   // so a renderer whose scene's set has another shape never takes a pipeline made for this one.
   gfx::BindlessConfig layout;
   bool reflect = false;  // R71's specialization
+  bool projection = false;  // R236's
   bool operator==(const ResolveKey&) const noexcept = default;
 };
 

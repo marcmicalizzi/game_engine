@@ -201,6 +201,10 @@ struct TriangleFetch {
   // fall back to the rest attribute stream for exactly the cases the position read does.
   uint pool_base;
   uint pool_local[3];
+  // The corners in the mesh's own space, as `load_position` gave them (a deformed instance's out
+  // of its pool): what a material projected by its surface's facing reads (R236, `project_surface`).
+  // A reader that never asks costs nothing, since the driver drops a field nothing reads.
+  float3 rest[3];
 };
 
 float sign_or_one(float v) { return v < 0.0 ? -1.0 : 1.0; }
@@ -257,8 +261,8 @@ TriangleFetch fetch_triangle(SceneGeometry geo, InstanceDesc instance, uint entr
     const uint local = (packed >> (8 * i)) & 0xff;
     fetched.local[i] = cluster.vertex_offset + local;
     fetched.pool_local[i] = local;
-    fetched.p[i] =
-        instance_point(instance, from_eye, load_position(mesh, base, cluster.vertex_offset, local));
+    fetched.rest[i] = load_position(mesh, base, cluster.vertex_offset, local);
+    fetched.p[i] = instance_point(instance, from_eye, fetched.rest[i]);
   }
   return fetched;
 }
@@ -952,6 +956,225 @@ float3 apply_normal_map_grad(ResolveMaterial material, float2 uv, float2 duv_dx,
   return apply_normal_map_plain_grad(material, uv, duv_dx, duv_dy, normal, tangent, bitangent);
 }
 #endif  // MATERIAL_STOCHASTIC
+
+// ---- a material mapped by its surface's own facing (R236) ----------------------------------------
+//
+// **Three planes by the normal** (docs/subsystems/renderer.md, "A material mapped by its surface's
+// facing"; gfx::k_material_projected). A material that asks reads every map not at the mesh's UVs
+// but on the three axis planes of a space — the mesh's own, or the world's — each at the point's
+// two coordinates across it, and blends the three by the normal's components to the fourth power,
+// so a face that looks along an axis reads that axis's plane alone and a turn between two blends
+// them (the triplanar mapping of Geiss 2007 and Golus 2017; the sharpness is theirs). A plane whose
+// weight is under a 256th is not read: an upright wall pays one read a map, a chamfer or a roof two,
+// a corner where all three meet three. The coordinates are in tiles (`uv_scale` holds metres a
+// tile) and go through the material's own UV transform after it, as the UVs would have.
+//
+// The planes' axes are chosen so the image's up is the space's +y on the four walls and its -z on a
+// roof, and so each looks right way round from outside: u runs to the right of a viewer facing the
+// face (the sign of the normal's component picks it). The tangent frame a normal map is read in is
+// the same plane's u and image-up, through the instance's linear part in the mesh form, made
+// orthonormal against the shading normal: right-handed with it on every plane, so a map authored for
+// glTF's convention (v down the image, +Y up it) tilts the way it was drawn.
+//
+// **The world's form holds no absolute position** (ADR-0053): the point is the instance's cell's
+// frame (`instance_cell_point`) plus each axis's phase, the cell's corner modulo the tile, found in
+// 32-bit integers from the cell (`projection_phase_mm`). A scene moved by a whole number of tiles'
+// worth of cells draws the same bytes, and a course runs on from one instance to the next.
+//
+// Every reader calls these: the resolve with the derivatives of its pixel's own ray (the triangle's,
+// as `screen_uv_gradients_at` takes them, here of the position), a traced hit and the water's view
+// with an isotropic footprint, the bounce and the reference path tracer at level 0.
+static const uint k_material_projected = 4194304u;        // gfx::k_material_projected, bit 22
+static const uint k_material_projected_world = 8388608u;  // gfx::k_material_projected_world, 23
+// gfx::k_spec_scene_projection: false where no material of the scene is projected, so every line
+// below a `material_projected` folds out at the driver's compile. Unset (the path tracer), true.
+[vk::constant_id(236)] const bool k_scene_projection = true;
+static const float k_projection_least_weight = 1.0 / 256.0;
+
+// The surface class (gfx::material_surface_class: not water, not a terrain root (512), no foliage
+// byte) with the bit, under the scene's constant.
+bool material_projected(ResolveMaterial material) {
+  return k_scene_projection && (material.flags & k_material_projected) != 0u &&
+         (material.flags & (k_material_water | 512u | 0xff000000u)) == 0u;
+}
+
+// (cell * 64000) modulo the tile on one axis, in [0, tile): the cell's corner's phase in whole
+// millimetres. Both factors are under the tile, at most 65535, so their product fits 32 bits.
+// In unsigned arithmetic throughout: a signed `%` compiled here as an unsigned one on the cell's
+// two's complement (a cell of -3 came out 43 modulo 750, the cells case's first run), so the cell's
+// magnitude is reduced and a negative one's remainder turned over by hand.
+uint projection_phase_mm(int cell, uint tile_mm) {
+  const uint m = uint(cell < 0 ? -cell : cell) % tile_mm;
+  const uint c = cell < 0 && m != 0u ? tile_mm - m : m;
+  return (c * (64000u % tile_mm)) % tile_mm;
+}
+
+struct Projection {
+  float3 q;      // the point in the projection's space, in tiles
+  float3 dq_dx;  // its change per pixel along the picture's x and y, in tiles (zero: none)
+  float3 dq_dy;
+  float width;   // or an isotropic footprint, in tiles (a traced hit's), where those are zero
+  float3 n;      // the shading normal in the projection's space
+  float3 w;      // the planes' weights: x, y and z facing, summing to 1
+  bool world;
+};
+
+Projection projection_none() {
+  Projection p;
+  p.q = float3(0.0, 0.0, 0.0);
+  p.dq_dx = float3(0.0, 0.0, 0.0);
+  p.dq_dy = float3(0.0, 0.0, 0.0);
+  p.width = 0.0;
+  p.n = float3(0.0, 1.0, 0.0);
+  p.w = float3(0.0, 1.0, 0.0);
+  p.world = false;
+  return p;
+}
+
+// The projected point at barycentrics `b` of a fetched triangle, `normal` the shading normal in the
+// frame (whose axes are the world's).
+Projection project_surface(InstanceDesc instance, ResolveMaterial material, TriangleFetch tri,
+                           float3 b, float3 normal) {
+  Projection p = projection_none();
+  const float tile = material.uv_scale;
+  p.world = (material.flags & k_material_projected_world) != 0u;
+  const float3 rest = b.x * tri.rest[0] + b.y * tri.rest[1] + b.z * tri.rest[2];
+  if (p.world) {
+    const uint tile_mm = uint(round(tile * 1000.0));
+    const float3 phase = float3(float(projection_phase_mm(instance.cell.x, tile_mm)),
+                                float(projection_phase_mm(instance.cell.y, tile_mm)),
+                                float(projection_phase_mm(instance.cell.z, tile_mm))) *
+                         0.001;
+    p.q = (phase + instance_cell_point(instance, rest)) / tile;
+    p.n = normal;
+  } else {
+    p.q = rest / tile;
+    // Into the mesh's space by the transpose of the linear part: the normal went out by its
+    // cofactor, which is the inverse transpose up to a scale the normalize removes.
+    p.n = normalize(float3(
+        instance.rows[0].x * normal.x + instance.rows[1].x * normal.y + instance.rows[2].x * normal.z,
+        instance.rows[0].y * normal.x + instance.rows[1].y * normal.y + instance.rows[2].y * normal.z,
+        instance.rows[0].z * normal.x + instance.rows[1].z * normal.y +
+            instance.rows[2].z * normal.z));
+  }
+  const float3 sq = p.n * p.n;
+  float3 w = sq * sq;
+  w /= max(w.x + w.y + w.z, 1e-20);
+  w = float3(w.x < k_projection_least_weight ? 0.0 : w.x, w.y < k_projection_least_weight ? 0.0 : w.y,
+             w.z < k_projection_least_weight ? 0.0 : w.z);
+  p.w = w / (w.x + w.y + w.z);  // the largest is at least a third, never dropped
+  return p;
+}
+
+// The resolve's derivatives: the barycentrics' change per pixel times the corners, as
+// `screen_position_gradients_at` takes them, in the projection's space.
+void projection_screen_gradients(inout Projection p, TriangleFetch tri, ScreenBarycentrics s,
+                                 float tile) {
+  const float3 e1 = p.world ? tri.p[1] - tri.p[0] : tri.rest[1] - tri.rest[0];
+  const float3 e2 = p.world ? tri.p[2] - tri.p[0] : tri.rest[2] - tri.rest[0];
+  p.dq_dx = (s.db_dx.y * e1 + s.db_dx.z * e2) / tile;
+  p.dq_dy = (s.db_dy.y * e1 + s.db_dy.z * e2) / tile;
+}
+
+// Plane k's coordinates of a point (or, linear, of a change of one): 0 faces x, 1 y, 2 z.
+float2 projection_plane_uv(float3 q, float3 n, uint k) {
+  if (k == 0u) return float2(-sign_or_one(n.x) * q.z, -q.y);
+  if (k == 1u) return float2(q.x, sign_or_one(n.y) * q.z);
+  return float2(sign_or_one(n.z) * q.x, -q.y);
+}
+
+void projection_plane_duv(Projection p, uint k, out float2 dx, out float2 dy) {
+  if (p.width > 0.0) {
+    dx = float2(p.width, 0.0);
+    dy = float2(0.0, p.width);
+  } else {
+    dx = projection_plane_uv(p.dq_dx, p.n, k);
+    dy = projection_plane_uv(p.dq_dy, p.n, k);
+  }
+}
+
+// The material's factors after its textures, read on the planes and blended. `grad` reads at the
+// level the derivatives or the footprint select, else at level 0. A stochastic material reads each
+// plane at its three tiles (the two combine: nine reads a map where three planes are read).
+MaterialSample sample_material_projected(ResolveMaterial material, Projection p, bool grad) {
+  MaterialSample out;
+  out.albedo = float3(0.0, 0.0, 0.0);
+  out.roughness = 0.0;
+  out.metallic = 0.0;
+  out.emissive = float3(0.0, 0.0, 0.0);
+  out.detail_mask = 0.0;
+  out.normal_filter = (material.flags & k_material_normal_variance) != 0;
+  [unroll] for (uint k = 0; k < 3; ++k) {
+    const float wk = p.w[k];
+    if (wk == 0.0) continue;
+    const float2 uv = material_uv(material, projection_plane_uv(p.q, p.n, k));
+    MaterialSample s;
+    if (grad) {
+      float2 dx;
+      float2 dy;
+      projection_plane_duv(p, k, dx, dy);
+      s = sample_material_grad(material, uv, material_duv(material, dx), material_duv(material, dy));
+    } else {
+      s = sample_material(material, uv);
+    }
+    out.albedo += wk * s.albedo;
+    out.roughness += wk * s.roughness;
+    out.metallic += wk * s.metallic;
+    out.emissive += wk * s.emissive;
+    out.detail_mask += wk * s.detail_mask;
+  }
+  return out;
+}
+
+float sample_occlusion_projected(ResolveMaterial material, Projection p) {
+  if (material.occlusion_texture == k_no_texture) return 1.0;
+  float o = 0.0;
+  [unroll] for (uint k = 0; k < 3; ++k) {
+    const float wk = p.w[k];
+    if (wk == 0.0) continue;
+    float2 dx;
+    float2 dy;
+    projection_plane_duv(p, k, dx, dy);
+    o += wk * sample_occlusion(material, material_uv(material, projection_plane_uv(p.q, p.n, k)),
+                               material_duv(material, dx), material_duv(material, dy));
+  }
+  return o;
+}
+
+// The normal map on each plane in that plane's frame (above), the three perturbed normals blended
+// by the weights. `normal` is the shading normal in the frame.
+float3 apply_normal_map_projected(ResolveMaterial material, InstanceDesc instance, Projection p,
+                                  bool grad, float3 normal) {
+  float3 sum = float3(0.0, 0.0, 0.0);
+  [unroll] for (uint k = 0; k < 3; ++k) {
+    const float wk = p.w[k];
+    if (wk == 0.0) continue;
+    // dP/du and -dP/dv of plane k's coordinates (`projection_plane_uv`).
+    float3 t = k == 0u ? float3(0.0, 0.0, -sign_or_one(p.n.x))
+                       : (k == 1u ? float3(1.0, 0.0, 0.0) : float3(sign_or_one(p.n.z), 0.0, 0.0));
+    float3 bt = k == 1u ? float3(0.0, 0.0, -sign_or_one(p.n.y)) : float3(0.0, 1.0, 0.0);
+    if (!p.world) {
+      t = instance_direction(instance, t);
+      bt = instance_direction(instance, bt);
+    }
+    t = normalize(t - normal * dot(normal, t));
+    bt = normalize(bt - normal * dot(normal, bt) - t * dot(t, bt));
+    const float2 uv = material_uv(material, projection_plane_uv(p.q, p.n, k));
+    float3 nk;
+    if (grad) {
+      float2 dx;
+      float2 dy;
+      projection_plane_duv(p, k, dx, dy);
+      nk = apply_normal_map_grad(material, uv, material_duv(material, dx),
+                                 material_duv(material, dy), normal, t, bt);
+    } else {
+      nk = apply_normal_map(material, uv, normal, t, bt);
+    }
+    sum += wk * nk;
+  }
+  const float len = length(sum);
+  return len > 1e-8 ? sum / len : normal;
+}
 
 // One analytic light at a surface point: the direction towards it, the radiance that arrives,
 // and how far away it is, with the windowed inverse square and the spot cone already in the

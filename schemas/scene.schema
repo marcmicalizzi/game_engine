@@ -68,12 +68,35 @@ struct MeshMaterialSampling @version(1) {
   sampling: MeshSampling = Stochastic
 }
 
+/// Where a mesh material's maps are read when it is projected by its surface's facing (R236;
+/// docs/subsystems/renderer.md, "A material mapped by its surface's facing").
+enum MeshProjectionSpace : u8 {
+  /// At the material's own UVs, as the file says.
+  None = 0
+  /// On three planes of the mesh's own space: the pattern moves and turns with the instance.
+  Mesh = 1
+  /// On three planes of the world's: a course runs on from one building to the next.
+  World = 2
+}
+
+/// The scene's word on how one of a mesh's materials is projected (R236), for a file that cannot
+/// say it in its own `extras.projection`. It wins over the file's, as `sampling` does.
+struct MeshMaterialProjection @version(1) {
+  /// The material's index in the file's `materials`. -1: every material of the mesh. An index past
+  /// the file's materials refuses the load.
+  material: i32 = -1
+  space: MeshProjectionSpace = World
+  /// Metres a repeat of the texture, rounded to whole millimetres: 0.001 to 65.535.
+  tile_m: f32 = 1 @unit(m)
+}
+
 /// One mesh a scene draws.
 ///
 /// Version 2: `texel_density` (roadmap G14; docs/subsystems/texture.md, "Sized by the asset").
 /// Version 3: `sound` (roadmap S112).
 /// Version 4: `sampling` (roadmap T150).
-struct Mesh @version(4) @additive(3, 4) {
+/// Version 5: `projection` (roadmap R236).
+struct Mesh @version(5) @additive(3, 4, 5) {
   /// What the README, the overlay and a run's summary call it.
   name: string
   /// A glTF, GLB or .clusters file, relative to the scene file.
@@ -101,6 +124,9 @@ struct Mesh @version(4) @additive(3, 4) {
   /// How its materials place their texels, in order, a later entry over an earlier one for the
   /// same material (T150). Empty: as the file says.
   sampling: MeshMaterialSampling[] @since(4)
+  /// How its materials are projected by their surfaces' facing, in order, a later entry over an
+  /// earlier one for the same material (R236). Empty: as the file says.
+  projection: MeshMaterialProjection[] @since(5)
 }
 
 /// A skinned instance's clip, carried for the host and never read by the renderer.

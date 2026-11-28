@@ -41,8 +41,10 @@ std::string resolve_manifest_path(const std::string& named);
 // `GpuScene::has_specular_materials`), so the record's read and brdf.slang's declared lines do.
 // `gfx::k_spec_scene_reflect` true only where the scene has a smooth material (R71,
 // `GpuScene::has_reflective_materials`): every other scene's resolve has none of its lines.
+// `gfx::k_spec_scene_projection` false where no material is projected by its surface's facing
+// (R236, `GpuScene::has_projected_materials`), so the projection's lines fold out the same way.
 gfx::Specialization resolve_specialization(bool foliage, bool light_cap, bool specular,
-                                           bool reflect = false) noexcept;
+                                           bool reflect, bool projection) noexcept;
 // R213: whether a scene of these fires, lamps and props can light more lights than the cap
 // (`shadow_light_cap_compiled`, settings.h).
 bool scene_light_cap(std::span<const FireDesc> fires, std::span<const FireDesc> lamps,

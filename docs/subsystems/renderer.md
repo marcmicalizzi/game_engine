@@ -1589,6 +1589,102 @@ every frame, view, cut and eye cell reads the same tiles.
   frames byte-identical, and an alpha-tested row carrying the bit drawn as the plain alpha-tested
   row; the helper's refusals and the means' packing on the CPU. `renderer: an imported material that asks for stochastic sampling loses its repeat` (T150) counts a tiled glTF plane's pixel pairs a texture period apart within 4 codes, plain and asked for by the file or the scene; [assets](assets.md#stochastic-sampling-an-imported-material-asks-for) has the numbers.
 
+### A material mapped by its surface's facing
+
+**A mesh material may read its maps by the surface's own facing instead of at its UVs** (R236,
+2026-11-27; the Toronto proof of concept's gap G-T11). A city's surveyed buildings arrive with no
+coordinates, their faces turning every way; the pipeline gave them metres a face itself (walls u
+along the wall, v up; roofs in plan), which leaves a seam at every corner where the faces' u
+directions part and stretches a steep roof by 1 / cos of its slope. `gfx::k_material_projected`
+(flags bit 22, a surface-class bit) makes every map of the material — base colour,
+metallic-roughness, normal, occlusion, emissive — read on the three axis planes of a space, each at
+the point's two coordinates across it, blended by the normal's components (material.slang,
+`project_surface`, `sample_material_projected`, `apply_normal_map_projected`,
+`sample_occlusion_projected`).
+
+- **Grounded in what is published, briefly.** Triplanar mapping as Geiss sets it out (GPU Gems 3,
+  chapter 1, 2007, read): each plane takes the two world coordinates across it (yz, zx, xy), the
+  weights are the normal's absolute components less 0.2, times 7, clamped and normalized, and each
+  plane reads its own normal map in a frame of its own, the three perturbations blended by the same
+  weights; six fetches for a colour and a bump map, three a map. Biplanar mapping (Quílez, read)
+  keeps the two planes the normal faces most, remaps the weights so 1/√3 is zero (the diagonal,
+  where the dropped third plane would otherwise show as a crease) and sharpens them to look like
+  triplanar at a sharpness of about 8, and takes the position's screen derivatives **before** it
+  picks the planes so a plane's change does not draw a line of wrong mips; two fetches a map. Golus's
+  survey of triplanar normal mapping (2017) was **not read** (the page refused the fetch), and none
+  of its figures is used. What each does at a 45° face: triplanar's two planes meet at equal
+  weights, each stretched by √2 along the face; at a cube's corner direction all three are a third
+  each; biplanar there drops one of three equal planes.
+- **The choice, and why.** Three planes, weights the normal's components to the fourth power,
+  normalized, and a plane whose weight is under a 256th not read (renormalized after): an upright
+  wall pays one read a map, a chamfer or a roof two, only a surface facing a cube's diagonal three.
+  The fourth power is the smallest that keeps a 60° roof to a tenth of its stretched plane (0.866^4
+  against 0.5^4: 0.90 and 0.10), so the blended-in plane is a ghost under any texture's contrast;
+  Geiss's offset form drops planes earlier but has a kink in its weights at 0.2. Biplanar's saving
+  is the third fetch at diagonal normals only, which a city's walls and roofs rarely have; it is
+  the next step if a measured scene says otherwise. The planes' axes are chosen so the image's up is
+  +y on the four walls and -z on a roof, and u runs to the right of a viewer facing the face (the
+  normal's sign picks it), so text and courses read the right way round from outside.
+- **In the mesh's own space or the world's** (`k_material_projected_world`, bit 23). The mesh form
+  reads the triangle's corners as `load_position` gave them (`TriangleFetch::rest`, the pool's for a
+  deformed instance) and the shading normal taken back into mesh space by the transpose of the
+  instance's linear part: the pattern travels and turns with the instance. The world form is a brick
+  course that runs unbroken from one building to its neighbour: **it holds no absolute position**
+  (ADR-0053). The point is the instance's cell's frame (`instance_cell_point`, the 3x4 alone) plus,
+  per axis, the cell's corner modulo the tile, `(cell × 64000) mod tile_mm` in 32-bit integers
+  (`projection_phase_mm`: both factors under the tile, at most 65 535 mm, so the product fits). A
+  scene moved by whole cells whose 64 m is a whole number of tiles draws the same bytes; moved by
+  any other number the pattern stays where the world has it.
+- **The tile** is metres a repeat in whole millimetres, 0.001 to 65.535 m (the bound the integer
+  phase needs), carried in `ResolveMaterial::uv_scale` (a projected material reads no UV, so the
+  word is free) and in section 33's flags (bits 16..31, `geometry::k_material_sampling_tile_shift`).
+  The coordinates are in tiles and then go through the material's own UV transform, as UVs would.
+- **The footprint is the pixel's own ray's.** The resolve takes the position's change per pixel from
+  the triangle's barycentric derivatives (`screen_barycentrics`, as `screen_uv_gradients_at` takes
+  the UV's) before any plane is chosen, and each plane reads at its own two components of it with
+  `SampleGrad`, so neither a turn nor an edge draws a wrong mip. A traced hit and the water's view
+  of its bed take their isotropic footprint (`shade_hit`'s rule) over the tile; the bounce and the
+  reference path tracer read level 0, as they read every material.
+- **Normal maps under a projection.** On each plane the tangent is the plane's u axis and the
+  bitangent its image-up (−dP/dv, the tree's convention: a map's +Y is up the image), through the
+  instance's linear part in the mesh form, made orthonormal against the shading normal: right-handed
+  with it on all six faces, so a glTF-convention map tilts as it was drawn. The three perturbed
+  normals are blended by the weights and renormalized, Geiss's form with a frame per plane.
+- **Every reader, one function each**: the resolve (and so its half pass, the split's classes and
+  the early compile, one source), the traced hit's shading (`shade_hit`, which the reflection and
+  the ray path call), the water's view of its bed (`water_refract.slang`), the bounce
+  (`gi_update.slang`) and the reference path tracer. The alpha-tested rasterizers, the micromap
+  bake and the water's ground read their UVs still, which is why `gfx::set_projection` refuses an
+  alpha-tested material, and a material of another class (water, terrain root, foliage) is its
+  class's.
+- **With stochastic sampling (T150) the two combine**: each plane reads through the material's own
+  sampler, so a projected stochastic material reads every plane at its three tiles, nine reads a
+  map at a chamfer; the cells case below holds that it draws, and differs from the projection alone.
+- **A scene with none pays nothing.** The specialization constant `gfx::k_spec_scene_projection`
+  (236; `k_max_specialization` is 8 since tonight) is set 0 wherever no material row is projected
+  (`GpuScene::has_projected_materials`), so every projected line folds out of the resolve, its
+  classes, its half pass and the bounce at the driver's compile; the early compile predicts it from
+  the scene's `Mesh.projection` over a mesh no file of which it reads, and from the files' own words
+  on its worker (`MeshDeclarations::projection`, `ResolveKey::projection`, a mismatch named
+  "projection"). A tile's projected material in a scene whose load had none draws at its UVs, and
+  says so.
+- **How a material asks**: a glTF material's `extras.projection` and `extras.projection_tile_m`
+  ([assets](assets.md#a-projection-an-imported-material-asks-for)), and a scene's `Mesh.projection`
+  (scene schema `Mesh` version 5: entries of a material index, -1 for all, a space `None`, `Mesh` or
+  `World`, and `tile_m`), applied after `Mesh.sampling` and in order, the scene's word over the
+  file's. Section 33's flags carry it into a container (no new section: its bits 1, 2 and 16..31 are
+  zero in every container written before), and a file that asks gets an `R236PR0J` tag in its
+  source hash so an entry built from the same bytes before is rebuilt.
+
+Cases (`systems/renderer/tests/projected_material_tests.cpp`), each against the form a city's
+pipeline writes today: a chamfered tower with no coordinates asking for the world's projection in
+its `extras`, and the same tower in metres a face, the pixel pairs across a face's edge whose albedo
+breaks, counted against the pairs within a face; a 60° roof seen straight on, the checker's cells'
+length up the slope over across, projected against in plan; the world form moved 3000 cells and one
+cell, the mesh form one cell, and the world form with stochastic sampling too, by the pixels that
+differ; and the scene file's and the file's words read with no device. The numbers are on
+[the roadmap's row](../roadmap.md).
+
 ### Ground materials by place
 
 **A palette, per-tile selection and authored regions** (roadmap W72, 2026-10-24; the grounding:

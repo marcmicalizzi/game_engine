@@ -182,7 +182,14 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir) {
     const float2 surface_uv =
         hit.uv + terrain_uv_offset(instance, params->terrain_uv_x0_mm, params->terrain_uv_z0_mm,
                                    params->terrain_uv_per_mm);
-    sampled = sample_material(material, material_uv(material, surface_uv * material.uv_scale));
+    // R236: a projected material on its planes at level 0, as the bounce reads every material.
+    sampled = material_projected(material)
+                  ? sample_material_projected(
+                        material,
+                        project_surface(instance, material, tri,
+                                        float3(1.0 - bary.x - bary.y, bary.x, bary.y), hit.normal),
+                        false)
+                  : sample_material(material, material_uv(material, surface_uv * material.uv_scale));
   }
   float3 n = hit.normal;
   if (dot(n, hit.geometric) < 0.0) n = -n;

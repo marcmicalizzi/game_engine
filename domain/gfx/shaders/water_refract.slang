@@ -141,7 +141,19 @@ float3 water_refraction(ResolveParams* params, SceneGeometry geo, WaterOptics o,
       duv_dx = material_duv(material, float2(width, 0.0) * material.uv_scale);
       duv_dy = material_duv(material, float2(0.0, width) * material.uv_scale);
     }
-    const MaterialSample sampled = sample_material_grad(material, uv, duv_dx, duv_dy);
+    // R236: a projected material on its planes, at the view's footprint in tiles.
+    MaterialSample sampled;
+    if (material_projected(material)) {
+      const float p11 = length(params->view_proj[1].xyz);
+      const float angle = 2.0 / max(p11 * float(params->height), 1e-6);
+      Projection projection = project_surface(
+          instance, material, tri, float3(1.0 - hit.bary.x - hit.bary.y, hit.bary.x, hit.bary.y),
+          surf.normal);
+      projection.width = angle * (to_surface + t) / material.uv_scale;
+      sampled = sample_material_projected(material, projection, true);
+    } else {
+      sampled = sample_material_grad(material, uv, duv_dx, duv_dy);
+    }
     albedo = sampled.albedo;
     roughness = sampled.roughness;
     metallic = sampled.metallic;

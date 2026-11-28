@@ -1366,6 +1366,30 @@ combinations of the sampler word round-trip, and a wrap value of 3 or an unknown
 decodes to the default. `domain/assets/tests/sampler_tests.cpp` takes the same records from a glTF
 through the container and back ([assets](assets.md)).
 
+## Texture coordinates in metres: what a half float holds
+
+**Measured and proposed, not changed** (R236 stage A, 2026-11-27; the Toronto proof of concept's gap G-T11). A vertex's UV reaches the card as two IEEE binary16 halves (`VertexAttributes::uv_half2`, written by the builders, read by `decode_half2` in every reader). A half has ten bits of mantissa, so its step doubles with every power of two of the value, and a coordinate in metres loses precision with its distance from the origin of the mesh's UVs:
+
+| UV magnitude | step | worst rounding |
+|---|---|---|
+| 1 to 2 | 0.98 mm | 0.49 mm |
+| 8 to 16 | 7.8 mm | 3.9 mm |
+| 32 to 64 | 31 mm | 16 mm |
+| 128 to 256 | 0.125 m | 62 mm |
+| 256 to 512 (the top of a 300 m tower) | 0.25 m | 0.125 m |
+| 2048 to 4096 | 2 m | 1 m |
+| past 65 504 | infinity | |
+
+The table is the format's arithmetic (a step is 2^(e-10) for a value in [2^e, 2^(e+1))), not a sample. At the top of a 300 m tower a coordinate in metres is off by up to an eighth of a metre, 4 % of a 3 m limestone tile, different at each vertex: the pattern swims across a face. It does not show in the Toronto stills because shared vertices round alike (the session measured a uniform stretch of 0.05 %), but it rules out coordinates in metres on any large mesh.
+
+The options, with what each costs:
+
+1. **Keep the halves** and keep authored coordinates in repeats from a local origin. Free; it is what every asset in the tree does. A city's facades no longer need coordinates in metres at all: the projection by the surface's facing ([renderer](renderer.md#a-material-mapped-by-its-surfaces-facing)) computes its coordinates from the positions, which are on the mesh's 16-bit grid (0.23 mm a step over 15 m, 4.6 mm over 300 m), and stores none.
+2. **A 16-bit grid per mesh, as positions have** (`quantize_positions`): the UVs as two unorm16 over the mesh's own UV bounds, the origin and the step in `gfx::MeshDesc`. The same four bytes a vertex; the error is the mesh's UV range over 65 535, the same everywhere on it — 2.3 mm at worst over a 300 m range — instead of growing towards one end. It costs a section (kinds are append-only: the next free kind, or the attribute record redefined, which bumps `k_cluster_cache_version` and rebuilds every container in every derived-data root, the forest staging's included), 16 bytes a mesh in a GPU-mirrored struct with its size table, one multiply-add a component in every reader of a UV (the resolve, its gradients, the tangent frame, the traced hit, the water's view, the bounce, the path tracer, the alpha-tested rasterizers, the micromap bake), and a merge that keeps one grid per mesh as positions do (`merge_cluster_meshes`).
+3. **Halves from an origin per cluster**: a cluster's UVs span a few metres, so a half's step there is millimetres. Eight bytes a cluster (`ClusterDesc` is GPU-mirrored and pinned), a second origin in every reader, and simplification that merges clusters must re-origin their UVs.
+4. **Floats**: eight bytes a vertex instead of four, on the stream every pixel reads.
+
+**Recommendation**: option 1 now — the projection takes the city's case away from stored coordinates — and option 2, the grid per mesh, the first time an asset that must carry authored coordinates over a large extent is measured needing it, in one change with its version bump, flown by the coordinator on the staging. No format moves in this stage.
 ## Canonical vertex identity
 
 **Why a vertex needs a name.** The character system binds a dense render surface to a coarse control cage and will ship authoring sidecars beside a base mesh — bindings, region membership, corrective residuals — and every one of them names vertices. Until cluster cache version 12 the only name a built vertex had was `vertex_source`: the index the weld gave it. That index changes whenever the weld's input does (a re-export that reorders the file, a UV repair that folds two corners together, a stream added to the weld key), and after a merge it is not even one number — each part's is shifted into its own range of a doubled source. The torso reviews' conclusion was that an id stream in the weld key is needed before any sidecar survives the content build ([07 §7.11](../plan/07-content-pipeline.md#711-characters), "identity has to survive the weld"). This is that stream.

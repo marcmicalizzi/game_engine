@@ -1,0 +1,14 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R236",
+  "reason": "R236 stage A, a material mapped by its surface's facing: gpu_scene.cpp sets the projection at upload and counts the projected rows for the specialization (26 lines), gpu_scene.h its accessor and member; renderer.md the section A material mapped by its surface's facing, gfx.md the specialization limit at 8, geometry.md the coordinates' storage analysis",
+  "date": "2026-11-27",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_cpp.lines": 26,
+    "renderer.gpu_scene_h.lines": 5,
+    "page:docs/subsystems/renderer.md": 8458,
+    "page:docs/subsystems/gfx.md": 109,
+    "page:docs/subsystems/geometry.md": 3415
+  }
+}

@@ -370,6 +370,15 @@ struct SceneMeshInfo {
     bool stochastic = true;
   };
   Vector<MaterialSampling> sampling;
+  // **How its materials are projected by their surfaces' facing, declared** (schema
+  // `Mesh.projection`; R236): in order, each a material index (-1 for all) and the projection's
+  // section 33 bits (`geometry::material_sampling_projection`; 0 none), applied over what the file
+  // says after `sampling`. Empty: as the file says.
+  struct MaterialProjection {
+    i32 material = -1;
+    u32 bits = 0;
+  };
+  Vector<MaterialProjection> projection;
   // A water body's (`SceneWater`): set for a mesh the scene's `water` block made, and only then.
   std::optional<SceneWater> water{};
 };
@@ -382,6 +391,10 @@ struct SceneMeshInfo {
 // `flags.size()`.
 bool apply_mesh_sampling(const Vector<SceneMeshInfo::MaterialSampling>& asked, Vector<u32>& flags,
                          std::string& error);
+// The same rule for `SceneMeshInfo::projection` (R236): the projection's bits of each material
+// replaced by the entry's, in order, the stochastic bit left alone.
+bool apply_mesh_projection(const Vector<SceneMeshInfo::MaterialProjection>& asked,
+                           Vector<u32>& flags, std::string& error);
 
 // A scene streamed tile by tile (schema `engine.scene.WorldRings`), **carried and never
 // interpreted**, like `SceneAnimation`: the tile ring is the world capability's

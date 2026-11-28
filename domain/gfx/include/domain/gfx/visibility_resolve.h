@@ -574,6 +574,34 @@ inline void set_may_reflect(ResolveMaterial& material, f32 least_roughness) noex
 inline bool material_reflects(const ResolveMaterial& material) noexcept {
   return material_surface_class(material.flags) && (material.flags & k_material_may_reflect) != 0u;
 }
+// **A material mapped by its surface's own facing** (R236; renderer.md, "A material mapped by its
+// surface's facing"; material.slang, "projected"): bits 22 and 23 of the flags word, surface-class
+// bits. Bit 22: every map is read on three planes by the surface's normal, blended at the turns,
+// instead of at the mesh's UVs — on the planes of the mesh's own space, or with bit 23 too the
+// world's, whose phase is found from the instance's cell in integers, never from an absolute
+// position. `uv_scale` then holds the tile, metres a repeat, a whole number of millimetres. Set at
+// upload by `set_projection`, which refuses (a reason, nothing changed) a material of another class
+// and an alpha-tested one, whose mask the rasterizers test at its UVs.
+inline constexpr u32 k_material_projected = 1u << 22;
+inline constexpr u32 k_material_projected_world = 1u << 23;
+// The specialization constant material.slang's `k_scene_projection` is: 0 where no material of the
+// scene is projected (`GpuScene::has_projected_materials`), so every projected line folds out of
+// the resolve, the half pass and the bounce at the driver's compile. Unset (the path tracer, the
+// water's views), it is 1: the material decides.
+inline constexpr u32 k_spec_scene_projection = 236u;
+inline const char* set_projection(ResolveMaterial& material, bool world, u32 tile_mm) noexcept {
+  if (!material_surface_class(material.flags))
+    return "a water, terrain-root or foliage material is drawn by its own class";
+  if ((material.flags & k_material_alpha_mask) != 0)
+    return "an alpha-tested material's mask is tested at its UVs by the rasterizers";
+  if (tile_mm == 0u || tile_mm > 65535u) return "the tile is not 1 to 65535 millimetres";
+  material.flags |= k_material_projected | (world ? k_material_projected_world : 0u);
+  material.uv_scale = static_cast<f32>(tile_mm) / 1000.0f;
+  return nullptr;
+}
+inline bool material_projected(const ResolveMaterial& material) noexcept {
+  return material_surface_class(material.flags) && (material.flags & k_material_projected) != 0u;
+}
 // A share (0..1) as the four-bit code the byte holds: the nearest fifteenth; a NaN reads 0.
 inline u32 foliage_code(f32 share) noexcept {
   const f32 clamped = share > 0.0f ? (share < 1.0f ? share : 1.0f) : 0.0f;
@@ -896,8 +924,9 @@ inline void set_water_shore(ResolveMaterial& water, ResolveMaterial& entry, f32 
 //            root), 13 (normal_variance), 17 (stochastic), 24-31 (foliage optics, two codes)
 //   terrain  10-12, 14-16, 18 (a layer's projection, height, stochastic tiles, response, formation)
 //   water    6-8 (depth map, open, spectrum), 20-23 (shore, channel, plunge, volume)
-//   surface  19 (may reflect, R71), on a material with no class marker: not water, no terrain root,
-//            no foliage byte (`material_surface_class`)
+//   surface  19 (may reflect, R71), 22-23 (projected, in the world's space; R236), on a material
+//            with no class marker: not water, no terrain root, no foliage byte
+//            (`material_surface_class`)
 //   free     none outside a class
 //
 // A new bit takes a free one and joins exactly one of the three masks below; the static_asserts
@@ -924,7 +953,9 @@ static_assert((k_material_terrain_flags & k_material_common_flags) == 0,
               "a terrain flag is a common flag's bit: readers that ask no class would misread it");
 static_assert((k_material_water_flags & k_material_common_flags) == 0,
               "a water flag is a common flag's bit: readers that ask no class would misread it");
-inline constexpr u32 k_material_surface_flags = k_material_may_reflect;
+inline constexpr u32 k_material_surface_flags =
+    k_material_may_reflect | k_material_projected | k_material_projected_world;
+static_assert(std::popcount(k_material_surface_flags) == 3, "two surface flags share a bit");
 static_assert((k_material_surface_flags & k_material_common_flags) == 0,
               "a surface flag is a common flag's bit: readers that ask no class would misread it");
 

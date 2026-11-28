@@ -328,8 +328,13 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
         s.uv + terrain_uv_offset(instance, params->terrain_uv_x0_mm, params->terrain_uv_z0_mm,
                                  params->terrain_uv_per_mm);
     const float2 uv = material_uv(material, surface_uv * material.uv_scale);
+    // R236: a projected material on its planes at level 0, as the resolve reads them at its level.
+    const bool projected = material_projected(material);
+    const Projection projection =
+        projected ? project_surface(instance, material, tri, b, s.normal) : projection_none();
 #ifdef MATERIAL_TERRAIN
-    MaterialSample sampled = sample_material(material, uv);
+    MaterialSample sampled = projected ? sample_material_projected(material, projection, false)
+                                       : sample_material(material, uv);
     float3 shading_normal = s.normal;
     if ((material.flags & k_material_terrain_layers) != 0) {
       sampled = sample_terrain_material(geo, material, surface_uv, float2(0), float2(0),
@@ -338,10 +343,13 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
                                         shading_normal, true, 0.0, 0.0, s.geometric);
     }
 #else
-    const MaterialSample sampled = sample_material(material, uv);
+    const MaterialSample sampled = projected ? sample_material_projected(material, projection, false)
+                                             : sample_material(material, uv);
     float3 shading_normal = s.normal;
 #endif
-    if (material.normal_texture != k_no_texture) {
+    if (material.normal_texture != k_no_texture && projected) {
+      shading_normal = apply_normal_map_projected(material, instance, projection, false, s.normal);
+    } else if (material.normal_texture != k_no_texture) {
       float3 tangent;
       float3 bitangent;
       if (tangent_frame(geo, instance, tri, b, s.normal, tangent, bitangent)) {

@@ -113,6 +113,37 @@ struct ClusterFileSlotSampling {
 // mesh materials"), which a material set's `sampling` key sets (materials.md). A bit this build
 // does not know is ignored.
 inline constexpr u32 k_material_sampling_stochastic = 1u;
+// **A projection by the surface's own facing** (R236; renderer.md, "A material mapped by its
+// surface's facing"): bit 1 asks the renderer to read the material's maps on three planes by the
+// surface's normal instead of at its UVs — in the mesh's own space, or with bit 2 too in the
+// world's — and bits 16..31 are the tile, whole millimetres a repeat of the texture (0 reads as a
+// metre). A material that asks for nothing has all of them zero, which every file written before
+// them holds. The tile is at most 65.535 m, which is what lets the card find the world form's phase
+// from a cell in 32-bit integers (material.slang, `projection_phase_mm`).
+inline constexpr u32 k_material_sampling_projected = 2u;
+inline constexpr u32 k_material_sampling_projected_world = 4u;
+inline constexpr u32 k_material_sampling_tile_shift = 16u;
+inline constexpr u32 k_material_sampling_projection_mask =
+    k_material_sampling_projected | k_material_sampling_projected_world | 0xFFFF0000u;
+inline constexpr u32 k_projection_default_tile_mm = 1000u;
+inline constexpr u32 k_projection_max_tile_mm = 65535u;
+
+// The projection's bits for a request: zero for none; a tile of 0 is the metre, one past the
+// largest is the largest.
+inline constexpr u32 material_sampling_projection(bool projected, bool world,
+                                                  u32 tile_mm) noexcept {
+  if (!projected) return 0u;
+  const u32 tile = tile_mm == 0u
+                       ? k_projection_default_tile_mm
+                       : (tile_mm > k_projection_max_tile_mm ? k_projection_max_tile_mm : tile_mm);
+  return k_material_sampling_projected | (world ? k_material_sampling_projected_world : 0u) |
+         (tile << k_material_sampling_tile_shift);
+}
+// The tile a projection's bits name, in millimetres (the metre for 0).
+inline constexpr u32 material_sampling_tile_mm(u32 flags) noexcept {
+  const u32 tile = flags >> k_material_sampling_tile_shift;
+  return tile == 0u ? k_projection_default_tile_mm : tile;
+}
 
 struct ClusterFileMaterialSampling {
   ClusterFileSlotSampling slots[k_material_slots];

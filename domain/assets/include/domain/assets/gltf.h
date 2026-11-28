@@ -166,6 +166,14 @@ struct Material {
   f32 clearcoat_roughness = 0.0f;
   f32 transmission_factor = 0.0f;  // KHR_materials_transmission, not the foliage share above
   f32 thickness = 0.0f;            // KHR_materials_volume
+  // **A projection by the surface's facing** (R236; assets.md, "A projection an imported material
+  // asks for"): section 33's projection bits (`geometry::k_material_sampling_projected`, `_world`,
+  // the tile in millimetres), 0 for none — from the material's `extras.projection` ("mesh" or
+  // "world" in any case; "none" or no key asks nothing) and `extras.projection_tile_m` (metres a
+  // repeat, rounded to whole millimetres, 0.001 to 65.535; 1 when absent). A value the engine does
+  // not read is ignored with a log line, never refused. In the tail padding: the record keeps its
+  // size.
+  u32 projection = 0;
 };
 
 // An image referenced by a material, undecoded. `bytes` holds the encoded file for images that

@@ -685,6 +685,7 @@ void adopt_container(geometry::ClusterFileData& container_data, const std::strin
     // says the same (T150), as the import's did on the miss.
     const u32 sampling_flags = geometry::cluster_material_sampling(container_data, m).flags;
     material.stochastic = (sampling_flags & geometry::k_material_sampling_stochastic) != 0;
+    material.projection = sampling_flags & geometry::k_material_sampling_projection_mask;  // R236
     // What it states of its own reflectance (R234; section 55), or the defaults where it is absent.
     if (m < container_data.material_specular.size())
       assets::set_material_specular(material, container_data.material_specular[m]);
@@ -2902,6 +2903,22 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
       }
       info.sampling.push_back({entry.material, entry.sampling == scene::MeshSampling::Stochastic});
     }
+    for (const scene::MeshMaterialProjection& entry : mesh.projection) {  // R236
+      if (entry.material < -1) {
+        error = where + ": projection.material must be -1 (every material) or an index";
+        return false;
+      }
+      const f64 tile_mm = static_cast<f64>(entry.tile_m) * 1000.0;
+      if (!(tile_mm >= 0.5 && tile_mm < geometry::k_projection_max_tile_mm + 0.5)) {
+        error = where + ": projection.tile_m must be 0.001 to 65.535 (metres a repeat)";
+        return false;
+      }
+      const bool projected = entry.space != scene::MeshProjectionSpace::None;
+      info.projection.push_back(
+          {entry.material, geometry::material_sampling_projection(
+                               projected, entry.space == scene::MeshProjectionSpace::World,
+                               static_cast<u32>(tile_mm + 0.5))});
+    }
     std::string resolved =
         io::is_absolute_path(mesh.path) || dir.empty() ? mesh.path : io::join_path(dir, mesh.path);
     if (!mesh.overlay.empty()) {
@@ -3518,6 +3535,26 @@ bool apply_mesh_sampling(const Vector<SceneMeshInfo::MaterialSampling>& asked, V
   return true;
 }
 
+bool apply_mesh_projection(const Vector<SceneMeshInfo::MaterialProjection>& asked,
+                           Vector<u32>& flags, std::string& error) {
+  const u32 materials = flags.size();
+  for (const SceneMeshInfo::MaterialProjection& entry : asked) {
+    if (entry.material < -1 || entry.material >= static_cast<i64>(materials)) {
+      error = "projection names material " + std::to_string(entry.material) + " of " +
+              std::to_string(materials) + " (-1 is every material)";
+      return false;
+    }
+  }
+  for (const SceneMeshInfo::MaterialProjection& entry : asked) {
+    for (u32 k = 0; k < materials; ++k) {
+      if (entry.material >= 0 && static_cast<u32>(entry.material) != k) continue;
+      flags[k] = (flags[k] & ~geometry::k_material_sampling_projection_mask) |
+                 (entry.bits & geometry::k_material_sampling_projection_mask);
+    }
+  }
+  return true;
+}
+
 bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   if (desc.meshes.empty()) {
     error = "a scene needs at least one mesh";
@@ -3677,7 +3714,8 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   // reads.
   for (u32 m = 0; described && m < resolved.meshes.size(); ++m) {
     const Vector<SceneMeshInfo::MaterialSampling>& asked = resolved.mesh_info[m].sampling;
-    if (asked.empty() || admission.load[m] == 0) continue;
+    const Vector<SceneMeshInfo::MaterialProjection>& projected = resolved.mesh_info[m].projection;
+    if ((asked.empty() && projected.empty()) || admission.load[m] == 0) continue;
     SourceMesh& source = out.sources[m];
     // The file's own materials, on a cache hit as on its miss: never the default a build appended.
     const u32 own = std::min<u32>(source.file_materials, source.data.materials.size());
@@ -3686,7 +3724,8 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
     for (u32 k = 0; k < own && k < source.material_sampling_flags.size(); ++k)
       flags[k] = source.material_sampling_flags[k];
     std::string why;
-    if (!apply_mesh_sampling(asked, flags, why)) {
+    // Then its word on their projection (R236; schema `Mesh.projection`), by the same rule.
+    if (!apply_mesh_sampling(asked, flags, why) || !apply_mesh_projection(projected, flags, why)) {
       error = resolved.mesh_info[m].name + ": " + why;
       return false;
     }
@@ -3695,6 +3734,8 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
       source.material_sampling_flags[k] = flags[k];
       source.data.materials[k].stochastic =
           (flags[k] & geometry::k_material_sampling_stochastic) != 0;
+      source.data.materials[k].projection =
+          flags[k] & geometry::k_material_sampling_projection_mask;
     }
   }
   out.load.meshes_ms = static_cast<f64>(time::monotonic_ns() - meshes_start_ns) / 1.0e6;
