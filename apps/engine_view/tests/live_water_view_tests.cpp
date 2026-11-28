@@ -67,10 +67,11 @@ f64 number(const JsonValue& block, const char* key) {
 
 constexpr u32 k_frames = 120;
 
-void check_live(const Run& run, const std::vector<std::string>& args);
-
 }  // namespace
 
+// The live half of each case is written in the case, never in a helper: a helper only a build with
+// the capability calls is one Clang refuses in a build without it (-Wunneeded-internal-declaration,
+// linux-clang-minimal, batch 78's gate).
 TEST_CASE("engine-view: a live domain steps one 60 Hz tick a frame and keeps its water") {
   const std::vector<std::string> args = {
       "--scene", scene_path(), "--offscreen", "--frames", std::to_string(k_frames),
@@ -84,54 +85,44 @@ TEST_CASE("engine-view: a live domain steps one 60 Hz tick a frame and keeps its
       CHECK(run.exit_code == 1);
       CHECK(run.output.find("which this build does not have") != std::string::npos);
     }
-  } else {
-    check_live(run, args);
-  }
-}
-
-namespace {
-
-void check_live(const Run& run, const std::vector<std::string>& args) {
-  if (run.exit_code == 3) {  // no device here (a container, a machine with no driver)
+  } else if (run.exit_code == 3) {  // no device here (a container, a machine with no driver)
     MESSAGE("engine-view unavailable here: " << run.output);
-    return;
+  } else {
+    REQUIRE_MESSAGE(run.exit_code == 0, run.output);
+    JsonValue summary;
+    REQUIRE_MESSAGE(summary_of(run, summary), run.output);
+    const JsonValue* block = summary.find("live_water");
+    REQUIRE_MESSAGE(block != nullptr, run.output);
+    REQUIRE(block->is_object());
+    CHECK(std::string(block->find("tier")->as_string()) == "live");
+    CHECK(number(*block, "nx") == 192.0);
+    CHECK(number(*block, "ny") == 128.0);
+    CHECK(number(*block, "world_ticks") == k_frames);
+    CHECK(number(*block, "ticks_stepped") == k_frames);
+    CHECK(number(*block, "ticks_dropped") == 0.0);
+    CHECK(number(*block, "overruns") == 0.0);
+    CHECK(number(*block, "ticks_waiting") == 0.0);
+    // The scene is sized for one sub-step a tick (its README).
+    CHECK(number(*block, "most_substeps") == 1.0);
+    const f64 substeps = number(*block, "substeps");
+    CHECK(substeps == k_frames);
+    // Closed walls and no source: what the card adds to the volume is single precision's
+    // round-off, at most about an ulp of the water a step (water_live_device_tests.cpp's argument).
+    const f64 drift = std::fabs(number(*block, "volume_drift_relative"));
+    CHECK(drift <= substeps / 16777216.0);
+    CHECK(number(*block, "volume_m3_tick0") == doctest::Approx(12.0 * 32.0 * 0.4));
+
+    // The same ticks give the same bytes (ADR-0081 decision 8, on one device).
+    const Run again = run_view(args);
+    REQUIRE_MESSAGE(again.exit_code == 0, again.output);
+    JsonValue second;
+    REQUIRE(summary_of(again, second));
+    const JsonValue* block2 = second.find("live_water");
+    REQUIRE(block2 != nullptr);
+    CHECK(std::string(block2->find("state_hash")->as_string()) ==
+          std::string(block->find("state_hash")->as_string()));
   }
-  REQUIRE_MESSAGE(run.exit_code == 0, run.output);
-  JsonValue summary;
-  REQUIRE_MESSAGE(summary_of(run, summary), run.output);
-  const JsonValue* block = summary.find("live_water");
-  REQUIRE_MESSAGE(block != nullptr, run.output);
-  REQUIRE(block->is_object());
-  CHECK(std::string(block->find("tier")->as_string()) == "live");
-  CHECK(number(*block, "nx") == 192.0);
-  CHECK(number(*block, "ny") == 128.0);
-  CHECK(number(*block, "world_ticks") == k_frames);
-  CHECK(number(*block, "ticks_stepped") == k_frames);
-  CHECK(number(*block, "ticks_dropped") == 0.0);
-  CHECK(number(*block, "overruns") == 0.0);
-  CHECK(number(*block, "ticks_waiting") == 0.0);
-  // The scene is sized for one sub-step a tick (its README).
-  CHECK(number(*block, "most_substeps") == 1.0);
-  const f64 substeps = number(*block, "substeps");
-  CHECK(substeps == k_frames);
-  // Closed walls and no source: what the card adds to the volume is single precision's round-off,
-  // at most about an ulp of the water a step (water_live_device_tests.cpp's argument).
-  const f64 drift = std::fabs(number(*block, "volume_drift_relative"));
-  CHECK(drift <= substeps / 16777216.0);
-  CHECK(number(*block, "volume_m3_tick0") == doctest::Approx(12.0 * 32.0 * 0.4));
-
-  // The same ticks give the same bytes (ADR-0081 decision 8, on one device).
-  const Run again = run_view(args);
-  REQUIRE_MESSAGE(again.exit_code == 0, again.output);
-  JsonValue second;
-  REQUIRE(summary_of(again, second));
-  const JsonValue* block2 = second.find("live_water");
-  REQUIRE(block2 != nullptr);
-  CHECK(std::string(block2->find("state_hash")->as_string()) ==
-        std::string(block->find("state_hash")->as_string()));
 }
-
-}  // namespace
 
 TEST_CASE("engine-view: a replayed session steps the live domain on the world's 60 Hz ticks") {
   // ADR-0081 decision 5: step k at session tick k * tick_hz / 60, from a tick observer chaining the
