@@ -35,8 +35,8 @@ visibility_resolve_rt_water 2536 26.8  # 33ff2824, first build
 visibility_resolve_water_terrain 2430 22.1  # 33ff2824, first build
 visibility_resolve_water_stochastic 1886 16.8  # W161, slangc alone
 visibility_resolve_water 1854 15.8  # W161, slangc alone
+visibility_resolve_rt_terrain_stochastic 1883 14.9  # b78 join (R235's through ray and R236's projection in one module; 1143 on main 43d5662b), msvc-debug meter, builds beside it
 visibility_resolve_terrain_stochastic 805 6.5  # 33ff2824, first build
-visibility_resolve_rt_terrain_stochastic 772 6.2  # 33ff2824, first build
 visibility_resolve_rt_terrain 708 4.2  # 33ff2824, first build
 path_trace_terrain 548 3.8  # 33ff2824, first build
 terrain_footprint_reads 548 3.6  # 33ff2824, first build
