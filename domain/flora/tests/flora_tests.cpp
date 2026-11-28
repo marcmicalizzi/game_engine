@@ -2,6 +2,7 @@
 #include "skirt_support.h"
 
 #include <core/hash/hash.h>
+#include <domain/assets/mesh_generator.h>
 #include <domain/flora/flora.h>
 #include <domain/flora/palm.h>
 #include <domain/flora/trees.h>
@@ -1335,4 +1336,36 @@ TEST_CASE("flora: with no block and no pack the palm's container names no image"
     CHECK(m.base_color_image == -1);
     CHECK(m.normal_image == -1);
   }
+}
+
+// R240: the generator's word on a file's foliage (`MeshGeneratorDesc::foliage`, which the early
+// compile of the resolve asks) is what its build makes: a two-sided material with optics in the
+// container's alpha word exactly where it says so. A fern's fronds, a grass tuft's blades and the
+// date palm, whose solver makes its own materials with none.
+TEST_CASE("flora: the generator's foliage word is what its build makes") {
+  const assets::MeshGeneratorDesc* flora = assets::MeshGeneratorRegistry::global().find("flora");
+  REQUIRE(flora != nullptr);
+  REQUIRE(flora->foliage != nullptr);
+  const auto built_foliage = [flora](const std::string& text) {
+    const std::span<const u8> bytes(reinterpret_cast<const u8*>(text.data()), text.size());
+    geometry::ClusterFileData out;
+    std::string error;
+    REQUIRE_MESSAGE(flora->build(bytes, assets::MeshGeneratorInputs{},
+                                 geometry::ClusterLodOptions{}, 0, out, error),
+                    error);
+    bool any = false;
+    for (const geometry::ClusterFileMaterial& m : out.materials)
+      any = any || (geometry::alpha_word_double_sided(m.alpha) &&
+                    (geometry::alpha_word_transmit(m.alpha) > 0.0f ||
+                     geometry::alpha_word_spread(m.alpha) > 0.0f));
+    CHECK(any == flora->foliage(bytes));
+    return any;
+  };
+  CHECK(built_foliage(
+      R"({"species":"fern","fern":{"arching":true,"rhizome_length_m":0.8,"dead_fronds":4}})"));
+  CHECK_FALSE(built_foliage(R"({"species":"tuft","tuft":{"seed":10,"blades":90,)"
+                            R"("blade_length_m":0.22,"blade_width_m":0.002}})"));
+  CHECK_FALSE(built_foliage(R"({"species":"date_palm","palm":{"seed":9,"height_m":5,)"
+                            R"("frond_count":8,"leaflet_count":12,"dead_skirt_fronds":2,)"
+                            R"("triangle_budget":8000}})"));
 }
