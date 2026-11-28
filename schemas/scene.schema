@@ -2742,7 +2742,8 @@ struct FrameWind @version(1) {
 /// Version 27 (R213): `light_cap_pixels`, the pixels whose lights' shadow rays stopped at the cap.
 ///
 /// Version 28 (R71): `surface_reflect_rays`, the rays the resolve traced off smooth surfaces.
-struct FrameRecord @version(28) {
+/// Version 29 (R252): `gpu_ms` carries `frame_steps`.
+struct FrameRecord @version(29) {
   /// Which pass over the path, from 0.
   repeat: u32 = 0
   /// The path frame, from 0; an interactive session's frame, from 0.

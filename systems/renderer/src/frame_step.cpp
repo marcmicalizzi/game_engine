@@ -7,6 +7,8 @@
 #include <domain/gfx/device.h>
 #include <systems/renderer/scene_renderer.h>
 
+#include <cstring>
+
 namespace engine::renderer {
 
 bool SceneRenderer::add_frame_step(FrameStepFn fn, FrameStepCommitFn commit, void* user,
@@ -19,6 +21,18 @@ bool SceneRenderer::add_frame_step(FrameStepFn fn, FrameStepCommitFn commit, voi
   if (frame_step_count_ >= k_max_frame_steps) {
     if (error != nullptr) *error = "the renderer holds no more frame steps";
     return false;
+  }
+  for (u32 s = 0; s < frame_step_count_; ++s) {
+    // Registered twice, a step would step twice a frame; and `GpuTimer::ms` sums every zone of a
+    // name, so two steps under one name would each be counted with the other's time.
+    if (frame_steps_[s].fn == fn && frame_steps_[s].user == user) {
+      if (error != nullptr) *error = "the frame step is registered already";
+      return false;
+    }
+    if (std::strcmp(frame_steps_[s].zone, zone) == 0) {
+      if (error != nullptr) *error = "another frame step records under that timer zone";
+      return false;
+    }
   }
   // Nothing is made and nothing waited for: a step is not a picture's stage (ADR-0081 decision 3),
   // so registering one leaves every target and pipeline of the frame as it was.

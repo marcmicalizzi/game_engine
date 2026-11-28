@@ -1125,8 +1125,9 @@ class SceneRenderer {
   // mode, in the order registered; `commit`, when not null, by `submit_recorded` once the queue has
   // accepted that recording, never for one that failed. `zone` names the GPU timer zone the step's
   // passes record under (a string literal); the renderer sums it into `Stats::gpu_frame_steps`.
-  // Makes nothing and waits for nothing. False, with `error`, past `k_max_frame_steps` or without
-  // a function or a zone. Never between `begin_frame` and `submit_frame`.
+  // Makes nothing and waits for nothing. False, with `error`, past `k_max_frame_steps`, without a
+  // function or a zone, for `fn` with `user` registered already, or for a zone name another step
+  // uses (frame_step.h, "One zone a frame"). Never between `begin_frame` and `submit_frame`.
   bool add_frame_step(FrameStepFn fn, FrameStepCommitFn commit, void* user, const char* zone,
                       std::string* error = nullptr);
   // Removes the registration of `fn` with `user`, waiting for the device so the frames in flight

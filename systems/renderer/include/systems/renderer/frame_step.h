@@ -26,9 +26,24 @@
 // on the card. So a recording that failed stages and steps again in the next.
 //
 // **What a step must not do in a frame**: allocate (an engine allocation, a device buffer, a
-// pipeline: everything is made at attach), wait for the device, or read back. Its GPU time is its
-// own timer zone, opened by the step's pass bodies under the name it registered with, and summed
-// into `Stats::gpu_frame_steps` and the frame record's `PassMs::frame_steps`.
+// pipeline: everything is made at attach), wait for the device, or read back. A commit must not add
+// or remove a step (the list is being walked when it is called). The `error` a step is handed may
+// be null.
+//
+// **One zone a frame, under one name.** Its GPU time is its own timer zone, summed into
+// `Stats::gpu_frame_steps` and the frame record's `PassMs::frame_steps`. The renderer's timer has
+// room for **one** zone per registered step a frame, and `GpuTimer::begin` takes a slot per begin,
+// drops a zone past its room without a word and stops the process on a nested begin. So a step
+// begins its zone in the body of the first pass it records in a frame and ends it in the body of
+// its last (its passes are the graph's first, consecutive, and execute in that order): one slot a
+// frame however many passes, nothing nested inside it and no second name. The name must be its own:
+// `GpuTimer::ms` sums every zone of a name, so a name another step or the renderer uses ("cull",
+// "resolve", "sky", ...) would be counted in `frame_steps` and in that bucket both, and
+// `add_frame_step` refuses one another registered step already uses.
+//
+// **Removal and the frames in flight.** `remove_frame_step` waits for the device, but the frames it
+// waited for are folded into `Stats` later, against the list without the removed step: up to
+// `frames_in_flight` frames of its time land in `unbucketed`, not in `frame_steps`.
 
 #include <core/base/types.h>
 
@@ -51,8 +66,8 @@ inline constexpr u32 k_max_frame_steps = 4;
 // `timer`) and nothing with which to touch the picture.
 struct FrameStepContext {
   gfx::RenderGraph* graph = nullptr;
-  // The frame's GPU timer: a step's pass body brackets its work with `timer->begin(cb, zone)` and
-  // `timer->end(cb)`, `zone` the name it registered (zones do not nest across passes).
+  // The frame's GPU timer: `timer->begin(cb, zone)` in the body of the step's first pass this
+  // frame, `timer->end(cb)` in the body of its last, `zone` the name it registered (above).
   gfx::GpuTimer* timer = nullptr;
   const gfx::Device* device = nullptr;
   // The scene's bindless set, for a step whose shader reads through an address or a slot it holds.

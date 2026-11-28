@@ -22,6 +22,7 @@
 
 #include <cstring>
 #include <string>
+#include <string_view>
 
 using namespace engine;
 using namespace engine::renderer;
@@ -105,56 +106,75 @@ FrameDesc looking(u64 frame_index, u32 view_mode = ~u32{0}) {
 struct Step {
   gfx::BufferResource buffer;
   gfx::RgBuffer rg{};
+  const char* zone = "test step";  // its own name (frame_step.h, "One zone a frame")
+  u32 passes = 1;                  // the passes an armed recording adds, under one zone
   bool armed = false;
+  bool fail = false;            // the next call fails the frame
   bool pending = false;         // recorded into the latest recording, not yet committed
   u32 word = 0;                 // what the armed recording writes
   u32 calls = 0;                // the renderer's calls, one a recording
-  u32 recorded = 0;             // recordings that carried the step's pass
-  u32 committed = 0;            // commits that found the step's pass in their recording
+  u32 failures = 0;             // calls that failed the frame
+  u32 recorded = 0;             // recordings that carried the step's passes
+  u32 committed = 0;            // commits that found the step's passes in their recording
   u32 commits = 0;              // the renderer's commits, one an accepted recording
   u32 passes_before = ~u32{0};  // the graph's passes when the step was called last
   u64 frame_index = 0;
+  u32 slot = ~u32{0};  // the slot of the recording it was called for last
   u32 frames_in_flight = 0;
   bool bindless = false;
   bool device = false;
+  FrameStepCommit last_commit{};
 };
 
 constexpr const char* k_step_zone = "test step";
+constexpr const char* k_step_error = "the test step failed";
 
-bool step_fn(const FrameStepContext& context, void* user, std::string*) {
+bool step_fn(const FrameStepContext& context, void* user, std::string* error) {
   Step& step = *static_cast<Step*>(user);
   ++step.calls;
   step.passes_before = context.graph->pass_count();
   step.frame_index = context.frame_index;
+  step.slot = context.slot;
   step.frames_in_flight = context.frames_in_flight;
   step.bindless = context.bindless != nullptr;
   step.device = context.device != nullptr;
   step.pending = false;
+  if (step.fail) {
+    step.fail = false;
+    ++step.failures;
+    if (error != nullptr) *error = k_step_error;
+    return false;
+  }
   if (!step.armed) return true;  // nothing to do: no pass, no import, no zone
   step.pending = true;
   ++step.recorded;
   step.rg = context.graph->import_buffer("test step word", step.buffer);
   gfx::GpuTimer* timer = context.timer;
-  context.graph->add_pass(
-      "test step", gfx::PassKind::Transfer,
-      [&step](gfx::PassBuilder& b) { b.write(step.rg, gfx::Access::TransferWrite); },
-      [&step, timer](gfx::CommandList cb, gfx::RenderGraph&) {
-        timer->begin(cb, k_step_zone);
-        cb.fill_buffer(step.buffer.buffer, 0, step.buffer.size, step.word);
-        timer->end(cb);
-      });
+  // Its one zone begun in its first pass's body and ended in its last's (frame_step.h).
+  for (u32 p = 0; p < step.passes; ++p) {
+    const bool first = p == 0;
+    const bool last = p + 1 == step.passes;
+    context.graph->add_pass(
+        step.zone, gfx::PassKind::Transfer,
+        [&step](gfx::PassBuilder& b) { b.write(step.rg, gfx::Access::TransferWrite); },
+        [&step, timer, first, last](gfx::CommandList cb, gfx::RenderGraph&) {
+          if (first) timer->begin(cb, step.zone);
+          cb.fill_buffer(step.buffer.buffer, 0, step.buffer.size, step.word);
+          if (last) timer->end(cb);
+        });
+  }
   return true;
 }
 
-void step_commit(const FrameStepCommit&, void* user) {
+void step_commit(const FrameStepCommit& commit, void* user) {
   Step& step = *static_cast<Step*>(user);
   ++step.commits;
+  step.last_commit = commit;
   if (!step.pending) return;
   step.pending = false;
   step.armed = false;
   ++step.committed;
 }
-
 u32 word_of(const Step& step) {
   u32 value = 0;
   std::memcpy(&value, step.buffer.mapped, sizeof(value));
@@ -198,9 +218,11 @@ struct ScopedTunable {
 };
 
 // One frame as a host draws it in flight: begun, submitted, and not waited for here.
-bool flown(Rig& rig, u64 frame_index) {
+bool flown(Rig& rig, u64 frame_index, u64* value = nullptr) {
   rig.renderer.begin_frame();
-  return rig.renderer.submit_frame(looking(frame_index), &rig.error) != 0;
+  const u64 submitted = rig.renderer.submit_frame(looking(frame_index), &rig.error);
+  if (value != nullptr) *value = submitted;
+  return submitted != 0;
 }
 
 }  // namespace
@@ -261,7 +283,9 @@ TEST_CASE(
   gfx::destroy_buffer(gpu.device, step.buffer);
 }
 
-TEST_CASE("frame step: the registration is refused past the limit and without a function or zone") {
+TEST_CASE(
+    "frame step: the registration is refused past the limit, without a function or zone, "
+    "and twice") {
   Gpu gpu;
   if (!gpu.ok) {
     MESSAGE("skipped: " << gpu.why);
@@ -270,43 +294,113 @@ TEST_CASE("frame step: the registration is refused past the limit and without a 
   Rig rig;
   REQUIRE_MESSAGE(rig.build(gpu.device), rig.error);
   std::string error;
+  constexpr const char* k_zones[k_max_frame_steps + 1] = {
+      "test step 0", "test step 1", "test step 2", "test step 3", "test step 4"};
   Step steps[k_max_frame_steps + 1];
-  CHECK_FALSE(rig.renderer.add_frame_step(nullptr, step_commit, &steps[0], k_step_zone, &error));
+  for (u32 i = 0; i <= k_max_frame_steps; ++i) {
+    steps[i].zone = k_zones[i];
+    REQUIRE_MESSAGE(make_step(gpu.device, steps[i], 256, error), error);
+  }
+  CHECK_FALSE(rig.renderer.add_frame_step(nullptr, step_commit, &steps[0], k_zones[0], &error));
   CHECK_FALSE(error.empty());
   error.clear();
   CHECK_FALSE(rig.renderer.add_frame_step(step_fn, step_commit, &steps[0], nullptr, &error));
   CHECK_FALSE(error.empty());
   CHECK(rig.renderer.frame_step_count() == 0);
   // A commit is optional: a step with nothing to mark on the card registers without one.
-  CHECK(rig.renderer.add_frame_step(step_fn, nullptr, &steps[0], k_step_zone, &error));
+  CHECK(rig.renderer.add_frame_step(step_fn, nullptr, &steps[0], k_zones[0], &error));
+  // The same function and user again, and another step under a name the first uses (compared as
+  // strings, not pointers): each would be counted twice.
+  error.clear();
+  CHECK_FALSE(rig.renderer.add_frame_step(step_fn, step_commit, &steps[0], k_zones[1], &error));
+  CHECK_FALSE(error.empty());
+  const std::string same_name = k_zones[0];
+  error.clear();
+  CHECK_FALSE(
+      rig.renderer.add_frame_step(step_fn, step_commit, &steps[1], same_name.c_str(), &error));
+  CHECK_FALSE(error.empty());
+  CHECK(rig.renderer.frame_step_count() == 1);
   for (u32 i = 1; i < k_max_frame_steps; ++i)
-    CHECK(rig.renderer.add_frame_step(step_fn, step_commit, &steps[i], k_step_zone, &error));
+    CHECK(rig.renderer.add_frame_step(step_fn, step_commit, &steps[i], k_zones[i], &error));
   error.clear();
   CHECK_FALSE(rig.renderer.add_frame_step(step_fn, step_commit, &steps[k_max_frame_steps],
-                                          k_step_zone, &error));
+                                          k_zones[k_max_frame_steps], &error));
   CHECK_FALSE(error.empty());
   CHECK(rig.renderer.frame_step_count() == k_max_frame_steps);
   CHECK(rig.renderer.frame_pass_count() == 0);
-  // Called in the order registered: each sees the passes the steps before it added (none here,
-  // since none is armed) and the frame's first pass after all of them.
+  // **Called in the order registered, observed**: every step armed adds one pass, so step i finds
+  // the i passes of the steps before it, and the frame's own first pass comes after all of them.
+  for (u32 i = 0; i < k_max_frame_steps; ++i)
+    arm(steps[i], i + 1);
   CapturedFrame shot;
   REQUIRE_MESSAGE(shoot(rig, looking(1), shot), rig.error);
   for (u32 i = 0; i < k_max_frame_steps; ++i) {
     CHECK(steps[i].calls > 0);
-    CHECK(steps[i].passes_before == 0);
+    CHECK_MESSAGE(steps[i].passes_before == i, "step " << i);
+    CHECK(word_of(steps[i]) == i + 1);
   }
   CHECK(steps[0].commits == 0);  // registered with no commit
   CHECK(steps[1].commits == steps[1].calls);
-  rig.renderer.remove_frame_step(step_fn,
-                                 &steps[2]);  // from the middle: the order of the rest kept
+  // The third removed: the rest keep their order.
+  rig.renderer.remove_frame_step(step_fn, &steps[2]);
   CHECK(rig.renderer.frame_step_count() == k_max_frame_steps - 1);
   rig.renderer.remove_frame_step(step_fn, &steps[k_max_frame_steps]);  // never registered: nothing
   CHECK(rig.renderer.frame_step_count() == k_max_frame_steps - 1);
+  const u32 third_calls = steps[2].calls;
+  for (u32 i = 0; i < k_max_frame_steps; ++i)
+    arm(steps[i], 10 + i);
+  REQUIRE_MESSAGE(shoot(rig, looking(2), shot), rig.error);
+  CHECK(steps[0].passes_before == 0);
+  CHECK(steps[1].passes_before == 1);
+  CHECK(steps[3].passes_before == 2);
+  CHECK(steps[2].calls == third_calls);
+  CHECK(word_of(steps[3]) == 13u);
   for (u32 i = 0; i < k_max_frame_steps; ++i)
     rig.renderer.remove_frame_step(step_fn, &steps[i]);
   CHECK(rig.renderer.frame_step_count() == 0);
+  for (Step& step : steps)
+    gfx::destroy_buffer(gpu.device, step.buffer);
 }
 
+// **A step that fails fails its frame** (frame_step.h): `submit_frame` returns 0 with the step's
+// error, no commit is called for the recording that failed, and the next recording steps again.
+TEST_CASE("frame step: a step that fails fails the frame, commits nothing and steps again") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  Rig rig;
+  REQUIRE_MESSAGE(rig.build(gpu.device), rig.error);
+  u64 frame = 1;
+  for (u32 f = 0; f < 4; ++f)
+    REQUIRE_MESSAGE(flown(rig, frame++), rig.error);
+  Step step;
+  REQUIRE_MESSAGE(make_step(gpu.device, step, 256, rig.error), rig.error);
+  REQUIRE(rig.renderer.add_frame_step(step_fn, step_commit, &step, k_step_zone, &rig.error));
+  arm(step, 21u);
+  step.fail = true;
+  rig.error.clear();
+  u64 value = 1;
+  CHECK_FALSE(flown(rig, frame++, &value));
+  CHECK(value == 0);
+  CHECK(rig.error == k_step_error);
+  CHECK(step.failures == 1);
+  CHECK(step.commits == 0);
+  CHECK(step.recorded == 0);
+  CHECK(step.armed);  // still owed: nothing reached the card
+  // The next recording steps again and is committed.
+  REQUIRE_MESSAGE(flown(rig, frame++, &value), rig.error);
+  CHECK(step.recorded == 1);
+  CHECK(step.commits == 1);
+  CHECK(step.committed == 1);
+  CHECK(step.last_commit.value == value);
+  CHECK_FALSE(step.armed);
+  rig.renderer.wait_idle();
+  CHECK(word_of(step) == 21u);
+  rig.renderer.remove_frame_step(step_fn, &step);
+  gfx::destroy_buffer(gpu.device, step.buffer);
+}
 // **Every frame mode calls it, and none draws otherwise for it** (ADR-0081 decisions 2 and 3):
 // under each rasterizer the device has, the ray path and `--raster direct`, in the shaded view and
 // every debug view, a registered step that adds nothing leaves every capture's bytes as they were
@@ -512,6 +606,7 @@ TEST_CASE("frame step: its zone reaches the stats and it allocates nothing in a 
   u64 frame = 1;
   for (u32 f = 0; f < k_warm; ++f)
     REQUIRE_MESSAGE(flown(rig, frame++), rig.error);
+  rig.renderer.reset_stats();
   u64 allocations = mem::allocations_on_thread();
   u64 buffers = gfx::buffers_created_on_thread();
   for (u32 f = 0; f < k_counted; ++f)
@@ -520,8 +615,19 @@ TEST_CASE("frame step: its zone reaches the stats and it allocates nothing in a 
   const u64 plain_buffers = gfx::buffers_created_on_thread() - buffers;
   rig.renderer.wait_idle();
   CHECK(rig.renderer.stats().gpu_frame_steps == 0.0);  // nothing registered: nothing timed
+  // The buckets the plain flight timed, which the step's flight must still time: the step's one
+  // zone over its three passes takes one slot of the timer and leaves every other zone its own.
+  bool timed[k_pass_bucket_count] = {};
+  {
+    u32 b = 0;
+    const Stats& plain = rig.renderer.stats();
+#define ENGINE_FRAME_STEP_TIMED(name, top) timed[b++] = plain.gpu_##name > 0.0;
+    ENGINE_RENDERER_PASS_BUCKETS(ENGINE_FRAME_STEP_TIMED)
+#undef ENGINE_FRAME_STEP_TIMED
+  }
 
   Step step;
+  step.passes = 3;
   REQUIRE_MESSAGE(make_step(gpu.device, step, u64{1} << 20, rig.error), rig.error);
   REQUIRE(rig.renderer.add_frame_step(step_fn, step_commit, &step, k_step_zone, &rig.error));
   for (u32 f = 0; f < k_warm; ++f) {
@@ -531,9 +637,17 @@ TEST_CASE("frame step: its zone reaches the stats and it allocates nothing in a 
   rig.renderer.reset_stats();
   allocations = mem::allocations_on_thread();
   buffers = gfx::buffers_created_on_thread();
+  // **What a commit is told** (frame_step.h): the value `submit_frame` returned, the slot the step
+  // was called for and the frame's index. Counted here and checked after the flight.
+  u32 commit_wrong = 0;
   for (u32 f = 0; f < k_counted; ++f) {
     arm(step, f);
-    REQUIRE_MESSAGE(flown(rig, frame++), rig.error);
+    u64 value = 0;
+    const u64 index = frame++;
+    REQUIRE_MESSAGE(flown(rig, index, &value), rig.error);
+    const bool right = step.last_commit.value == value && step.last_commit.slot == step.slot &&
+                       step.last_commit.frame_index == index && step.frame_index == index;
+    commit_wrong += right ? 0u : 1u;
   }
   const u64 step_allocations = mem::allocations_on_thread() - allocations;
   const u64 step_buffers = gfx::buffers_created_on_thread() - buffers;
@@ -541,8 +655,11 @@ TEST_CASE("frame step: its zone reaches the stats and it allocates nothing in a 
                                  << " allocations and " << plain_buffers << " buffers without the "
                                  << "step, " << step_allocations << " and " << step_buffers
                                  << " with it");
-  CHECK(step_allocations == plain_allocations);
-  CHECK(step_buffers == plain_buffers);
+  CHECK(plain_allocations == 0);
+  CHECK(plain_buffers == 0);
+  CHECK(step_allocations == 0);
+  CHECK(step_buffers == 0);
+  CHECK(commit_wrong == 0);
   CHECK(step.recorded == k_warm + k_counted);
   CHECK(step.committed == k_warm + k_counted);
   // Folded as each slot came round again: the step's zone, named and inside the total.
@@ -550,10 +667,21 @@ TEST_CASE("frame step: its zone reaches the stats and it allocates nothing in a 
   MESSAGE("frame_steps " << stats.gpu_frame_steps << " ms over " << stats.timed_frames
                          << " timed frames, total " << stats.gpu_total << " ms, unbucketed "
                          << stats.gpu_unbucketed << " ms");
-  if (stats.timed_frames > 0) {
-    CHECK(stats.gpu_frame_steps > 0.0);
-    CHECK(stats.gpu_frame_steps <= stats.gpu_total);
-    CHECK(stats.last.gpu_frame_steps > 0.0);
+  REQUIRE(stats.timed_frames > 0);
+  CHECK(stats.gpu_frame_steps > 0.0);
+  CHECK(stats.gpu_frame_steps <= stats.gpu_total);
+  CHECK(stats.last.gpu_frame_steps > 0.0);
+  {
+    u32 b = 0;
+#define ENGINE_FRAME_STEP_STILL(name, top)                                              \
+  {                                                                                     \
+    const bool still =                                                                  \
+        !timed[b] || std::string_view(#name) == "unbucketed" || stats.gpu_##name > 0.0; \
+    CHECK_MESSAGE(still, #name " is no longer timed");                                  \
+    ++b;                                                                                \
+  }
+    ENGINE_RENDERER_PASS_BUCKETS(ENGINE_FRAME_STEP_STILL)
+#undef ENGINE_FRAME_STEP_STILL
   }
   rig.renderer.wait_idle();
   rig.renderer.remove_frame_step(step_fn, &step);
