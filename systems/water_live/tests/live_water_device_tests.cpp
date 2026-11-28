@@ -107,7 +107,7 @@ TEST_CASE("water_live: a live domain's ticks give the reference's state") {
   water_state::Config config;
   config.nx = d.grid.nx;
   config.ny = d.grid.ny;
-  config.cell_m = d.grid.cell_m;
+  config.cell_m = static_cast<f64>(d.grid.cell_m);
   water_state::Solver reference(config);
   for (u32 i = 0; i < d.depth_m.size(); ++i)
     reference.depth()[i] = static_cast<f64>(static_cast<f32>(d.depth_m[i]));

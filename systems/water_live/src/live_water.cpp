@@ -73,8 +73,8 @@ bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::stri
       }
       for (const scene::LiveWaterRamp& ramp : block.ramps) {
         if (!inside(cx, cz, ramp.min, ramp.max)) continue;
-        const f64 lo = ramp.along_z ? ramp.min.y : ramp.min.x;
-        const f64 hi = ramp.along_z ? ramp.max.y : ramp.max.x;
+        const f64 lo = static_cast<f64>(ramp.along_z ? ramp.min.y : ramp.min.x);
+        const f64 hi = static_cast<f64>(ramp.along_z ? ramp.max.y : ramp.max.x);
         const f64 at = ramp.along_z ? cz : cx;
         const f64 t = hi > lo ? (at - lo) / (hi - lo) : 0.0;
         const f64 h = static_cast<f64>(ramp.from_m) +
