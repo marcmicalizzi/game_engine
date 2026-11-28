@@ -391,11 +391,12 @@ TEST_CASE("world eye: a projection's footprint is over the instance's scale in t
   f64 levels = 0.0;
   for (u32 i = 0; i < k_count; ++i) {
     const f64 world = 0.01 * (i + 1) / 0.5;
-    const bool ok = std::abs(w[i].x - world) <= 1e-6 * world && w[i].y == w[i].x &&
-                    w[i].z == w[i].x && std::abs(w[i].w * 10.0 - world) <= 1e-6 * world;
-    if (!ok && off++ < 4)
-      MESSAGE("case " << i << ": " << w[i].x << " " << w[i].y << " " << w[i].z << " " << w[i].w);
-    levels = std::log2(static_cast<f64>(w[i].z) / w[i].w);
+    const f64 x = static_cast<f64>(w[i].x), z = static_cast<f64>(w[i].z);
+    const f64 scaled = static_cast<f64>(w[i].w);
+    const bool ok = std::abs(x - world) <= 1e-6 * world && w[i].y == w[i].x && w[i].z == w[i].x &&
+                    std::abs(scaled * 10.0 - world) <= 1e-6 * world;
+    if (!ok && off++ < 4) MESSAGE("case " << i << ": " << x << " " << z << " " << scaled);
+    levels = std::log2(z / scaled);
   }
   MESSAGE("the mesh form scaled ten times reads " << levels << " levels softer than at scale 1");
   CHECK(off == 0u);
