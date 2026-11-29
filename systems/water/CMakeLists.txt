@@ -36,6 +36,8 @@ engine_module_tests(NAME water
           tests/channel_light_scene_tests.cpp
           # W188: a harbour's outline of any shape, as a polygon and as a fill bounded by one.
           tests/outline_tests.cpp
+          # W192: a live body drawn by every rasterizer and the ray path, which agree.
+          tests/live_body_scene_tests.cpp
   DEPS renderer gfx tunables)
 if(TARGET engine_water_tests)
   target_compile_definitions(engine_water_tests PRIVATE ENGINE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
