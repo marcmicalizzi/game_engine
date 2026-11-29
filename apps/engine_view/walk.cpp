@@ -589,11 +589,8 @@ struct Walker::Impl {
     f32 h[4];
     for (u32 k = 0; k < 4; ++k)
       h[k] = cell.a[k] * (1.0f - t) + cell.b[k] * t;
-    // h[0] (i, j), h[1] (i + 1, j), h[2] (i, j + 1), h[3] (i + 1, j + 1)
-    const f32 u = static_cast<f32>(fx - static_cast<f64>(i));
-    const f32 v = static_cast<f32>(fz - static_cast<f64>(j));
-    if (u + v <= 1.0f) return h[0] + u * (h[1] - h[0]) + v * (h[2] - h[0]);
-    return h[3] + (1.0f - u) * (h[2] - h[3]) + (1.0f - v) * (h[1] - h[3]);
+    return drawn_triangle(h, static_cast<f32>(fx - static_cast<f64>(i)),
+                          static_cast<f32>(fz - static_cast<f64>(j)));
   }
 
   void note(WorldPos before, WorldPos after, f32 held) {

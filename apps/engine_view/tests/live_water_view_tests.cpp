@@ -15,6 +15,8 @@
 #include <test_temp_dir.h>
 
 #include <cmath>
+#include <cstdio>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -380,5 +382,127 @@ TEST_CASE("engine-view: a hollow on the scene's own ground fills, spills and lea
     REQUIRE(block2 != nullptr);
     CHECK(std::string(block2->find("state_hash")->as_string()) ==
           std::string(block->find("state_hash")->as_string()));
+  }
+}
+
+TEST_CASE("engine-view: a still lake on a streamed tiles ground stays at rest, across a seam") {
+  // W211 (water_live.md, "A domain over a scene's own ground"): the forest's kind of ground, a tile
+  // set built from a heightfield into the test's own derived-data root. engine-content writes a
+  // bowl 33 points a side at 1 m (`basin`: 5 m outside a rim of 16 m radius, 15 m below zero at
+  // its centre, no roughness), and the set is cut into tiles of 16 cells, so four tiles meet at the
+  // bowl's centre. Two domains, each its bed from the ground and a still level in it, walls for
+  // edges, no source: one of 16 m across the four tiles' corner (both seams cross the lake), and
+  // one of 7 m inside one tile, its lake held by its west and south walls. Each holds: the bed came
+  // from the tiles kind; the bed lies on the drawn ground within the bound the page states; the
+  // lake stays at rest (its deepest point and its wet cells after 120 ticks are tick 2's) and the
+  // account closes; and two runs give the same bytes.
+  const test::TempDir tmp("live_water_tiles");
+  const std::filesystem::path view(test::app_path(ENGINE_APP_PATH));
+  const std::string content =
+      (view.parent_path() / ("engine-content" + view.extension().string())).generic_string();
+  const std::string field = tmp.file("basin.json");
+  std::string synth_output;
+  {
+    const std::vector<std::string_view> argv = {
+        content,        "terrain-synth", field,    "--kind", "basin",       "--size",       "33",
+        "--spacing-mm", "1000",          "--seed", "0",      "--origin-mm", "-16000,-16000"};
+    (void)view_test::run_program(std::span<const std::string_view>(argv.data(), argv.size()),
+                                 synth_output);
+  }
+  // origin.y is 16 m below zero, so a level_m is the world's level plus 16.
+  struct Domain {
+    const char* name;
+    const char* place;  // the origin and the size
+    f64 size_m;
+    f64 level_m;
+    f64 cells;
+    f64 reach_m;  // the largest |x| or |z| of the field's cells under the domain
+  };
+  const Domain domains[2] = {
+      {"seam", R"("origin": [-8, -16, -8], "size": [16, 16])", 16.0, 4.0, 64.0, 9.0},
+      {"tile", R"("origin": [0.5, -16, 0.5], "size": [7, 7])", 7.0, 6.0, 28.0, 9.0},
+  };
+  for (const Domain& d : domains) {
+    const std::string name = d.name;
+    CAPTURE(name);
+    const std::string scene = tmp.file(name + ".json");
+    char block[512];
+    std::snprintf(block, sizeof block,
+                  R"("live_water": {"name": "%s", "tier": "Live", %s, "cell_m": 0.25,
+      "manning": 0.03, "bed_from_ground": true,
+      "water": [{"min": [0, 0], "max": [%.1f, %.1f], "level_m": %.1f}]})",
+                  d.name, d.place, d.size_m, d.size_m, d.level_m);
+    REQUIRE(io::write_file(scene, std::string(R"({"format": "engine.scene.v1", "name": "tiles lake",
+  "terrain": {"size": 33, "extent": 16, "provider": "tiles",
+    "tiles": {"heightfield": "basin.json", "cells": 16}}, )") +
+                                      block + "}\n") == io::Status::Ok);
+    const std::string ddc = tmp.file("ddc");
+    const auto run_frames = [&scene, &ddc](u32 frames) {
+      return run_view({"--scene", scene, "--offscreen", "--frames", std::to_string(frames),
+                       "--width", "64", "--height", "36", "--audio", "off", "--ddc", ddc});
+    };
+    const Run run = run_frames(k_frames);
+    if constexpr (ENGINE_VIEW_WATER_LIVE == 0) {
+      // Without the capability (and in the minimal builds without the tile set's provider either):
+      // refused at the load, by the registry's form of sentence.
+      if (run.exit_code != 3) {
+        CHECK(run.exit_code == 1);
+        CHECK(run.output.find("which this build does not have") != std::string::npos);
+      }
+    } else if (run.exit_code == 3) {
+      MESSAGE("engine-view unavailable here: " << run.output);
+    } else {
+      REQUIRE_MESSAGE(io::exists(field), synth_output);
+      REQUIRE_MESSAGE(run.exit_code == 0, run.output);
+      JsonValue summary;
+      REQUIRE_MESSAGE(summary_of(run, summary), run.output);
+      const JsonValue* lw = summary.find("live_water");
+      REQUIRE_MESSAGE(lw != nullptr, run.output);
+      REQUIRE(lw->is_object());
+      CHECK(std::string(lw->find("tier")->as_string()) == "live");
+      CHECK(std::string(lw->find("bed")->as_string()) == "ground");
+      CHECK(std::string(lw->find("bed_ground")->as_string()) == "tiles");
+      CHECK(std::string(lw->find("open_edges")->as_string()).empty());
+      CHECK(number(*lw, "nx") == d.cells);
+      CHECK(number(*lw, "ny") == d.cells);
+      CHECK(number(*lw, "ticks_stepped") == k_frames);
+      CHECK(number(*lw, "overruns") == 0.0);
+      // The drawn triangles depart from the bilinear surface they sample by at most a quarter of a
+      // drawn cell's twist (the page): the bowl's |d2h/dx dz| is 160 |x z| / 65536 per m^2, and
+      // the drawn lattice is 0.5 m (the world's default ring 0), a quarter of a square metre.
+      const f64 bound = 160.0 * d.reach_m * d.reach_m / 65536.0 * 0.25 / 4.0;
+      CHECK(number(*lw, "bed_point_diff_max_m") <= bound);
+      // Closed walls and no source: the volume is tick 0's to single precision's round-off.
+      const f64 substeps = number(*lw, "substeps");
+      CHECK(std::fabs(number(*lw, "volume_drift_relative")) <= substeps / 16777216.0);
+      CHECK(std::fabs(number(*lw, "account_drift_m3")) <= number(*lw, "account_bound_m3"));
+      CHECK(number(*lw, "volume_m3_tick0") > 1.0);
+      // At rest: the deepest point and the wet cells after 120 ticks are tick 2's.
+      const Run early = run_frames(2);
+      REQUIRE_MESSAGE(early.exit_code == 0, early.output);
+      JsonValue first;
+      REQUIRE(summary_of(early, first));
+      const JsonValue* lw0 = first.find("live_water");
+      REQUIRE(lw0 != nullptr);
+      CHECK(number(*lw, "wet_cells") == number(*lw0, "wet_cells"));
+      CHECK(number(*lw, "max_depth_m") ==
+            doctest::Approx(number(*lw0, "max_depth_m")).epsilon(1e-5));
+      MESSAGE("tiles " << d.name << ": points " << number(*lw, "bed_points") << " load_ms "
+                       << number(*lw, "bed_load_ms") << " diff "
+                       << number(*lw, "bed_point_diff_max_m") << " bound " << bound << " volume "
+                       << number(*lw, "volume_m3") << " drift "
+                       << number(*lw, "volume_drift_relative") << " depth "
+                       << number(*lw, "max_depth_m") << " wet " << number(*lw, "wet_cells")
+                       << " hash " << lw->find("state_hash")->as_string());
+
+      const Run again = run_frames(k_frames);
+      REQUIRE_MESSAGE(again.exit_code == 0, again.output);
+      JsonValue second;
+      REQUIRE(summary_of(again, second));
+      const JsonValue* lw2 = second.find("live_water");
+      REQUIRE(lw2 != nullptr);
+      CHECK(std::string(lw2->find("state_hash")->as_string()) ==
+            std::string(lw->find("state_hash")->as_string()));
+    }
   }
 }

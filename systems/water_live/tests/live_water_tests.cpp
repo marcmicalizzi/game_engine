@@ -378,3 +378,54 @@ TEST_CASE("water_live: a live domain over baked water it does not name is refuse
   CHECK_FALSE(water_live::domain_from_block(block, d, &error, nullptr, &waters));
   CHECK(error.find("\"brook\"") != std::string::npos);
 }
+
+TEST_CASE("water_live: a baked block naming a body that fills loads, and floods nothing") {
+  // The tier's documented fallback (water_live.md, "A domain over a scene's own ground"): a baked
+  // block steps nothing, so its start body is never flooded over a floor it does not sample. Here
+  // the fill's seed is outside the domain, which a live block refuses.
+  scene::LiveWater block = basin_block();
+  block.start_body = "pond";
+  std::vector<scene::WaterBody> bodies(1);
+  bodies[0].name = "pond";
+  bodies[0].level_m = 5.0;
+  scene::WaterFill fill;
+  fill.seed = WorldPos{90.0, 0.0, -49.0};
+  bodies[0].shape.fill = fill;
+  water_live::DomainWaters waters;
+  waters.bodies = {bodies.data(), bodies.size()};
+  DomainDesc d;
+  std::string error;
+  CHECK_FALSE(water_live::domain_from_block(block, d, &error, nullptr, &waters));
+  block.tier = scene::LiveWaterTier::Baked;
+  REQUIRE_MESSAGE(water_live::domain_from_block(block, d, &error, nullptr, &waters), error);
+  CHECK_FALSE(d.live);
+  // The block's own region and nothing from the body: 0.75 m over the flat floor's first cell.
+  CHECK(d.depth_m[0] == doctest::Approx(0.75));
+  CHECK(d.depth_m[7] == 0.0);
+}
+
+TEST_CASE("water_live: a winding channel is judged segment by segment, not by its box") {
+  // A stream round two sides of the domain (x 100 to 104, z -50 to -48): its centreline's box
+  // covers the domain, no segment's reach does, so it loads; a reach that turns in across it is
+  // refused.
+  scene::LiveWater block = basin_block();
+  std::vector<scene::WaterChannel> channels(1);
+  channels[0].name = "brook";
+  for (const WorldPos p :
+       {WorldPos{98.0, 1.0, -52.0}, WorldPos{106.0, 0.8, -52.0}, WorldPos{106.0, 0.6, -46.0}}) {
+    channels[0].points.push_back(p);
+    channels[0].width_m.push_back(1.0f);
+  }
+  water_live::DomainWaters waters;
+  waters.channels = {channels.data(), channels.size()};
+  DomainDesc d;
+  std::string error;
+  CHECK_MESSAGE(water_live::domain_from_block(block, d, &error, nullptr, &waters), error);
+  channels[0].points.push_back(WorldPos{102.0, 0.4, -46.0});
+  channels[0].points.push_back(WorldPos{102.0, 0.2, -49.0});
+  channels[0].width_m.push_back(1.0f);
+  channels[0].width_m.push_back(1.0f);
+  waters.channels = {channels.data(), channels.size()};
+  CHECK_FALSE(water_live::domain_from_block(block, d, &error, nullptr, &waters));
+  CHECK(error.find("\"brook\"") != std::string::npos);
+}

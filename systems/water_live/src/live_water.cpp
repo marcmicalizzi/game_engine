@@ -95,8 +95,10 @@ Rect body_rect(const scene::WaterBody& body) {
   return r;
 }
 
-// A channel's footprint: its centreline's bounds out to its widest reach either side.
-Rect channel_rect(const scene::WaterChannel& channel) {
+// Whether a channel's footprint crosses `area`: segment by segment, each segment's bounds out to
+// the channel's widest reach either side, so a winding stream is judged where it runs and not by
+// the box round its whole centreline.
+bool channel_overlaps(const scene::WaterChannel& channel, const Rect& area) {
   f64 reach = 0.0;
   for (const f32 w : channel.width_m)
     reach = std::max(reach, 0.5 * static_cast<f64>(w));
@@ -104,13 +106,17 @@ Rect channel_rect(const scene::WaterChannel& channel) {
     reach = std::max(reach, static_cast<f64>(w));
   for (const f32 w : channel.wet_right_m)
     reach = std::max(reach, static_cast<f64>(w));
-  Rect r;
-  bool any = false;
-  for (const WorldPos& p : channel.points) {
-    grow(r, any, p.x - reach, p.z - reach);
-    grow(r, any, p.x + reach, p.z + reach);
+  const u32 n = static_cast<u32>(channel.points.size());
+  for (u32 k = 0; k < n; ++k) {
+    const WorldPos& a = channel.points[k];
+    const WorldPos& b = channel.points[k + 1 < n ? k + 1 : k];
+    Rect r;
+    bool any = false;
+    grow(r, any, std::min(a.x, b.x) - reach, std::min(a.z, b.z) - reach);
+    grow(r, any, std::max(a.x, b.x) + reach, std::max(a.z, b.z) + reach);
+    if (overlaps(r, area)) return true;
   }
-  return r;
+  return false;
 }
 
 // Even-odd: whether world (x, z) is inside the polygon.
@@ -170,7 +176,7 @@ bool check_baked_water(const scene::LiveWater& block, const DomainWaters& waters
                              "start_body, or move one of them");
   }
   for (const scene::WaterChannel& channel : waters.channels) {
-    if (overlaps(channel_rect(channel), domain))
+    if (channel_overlaps(channel, domain))
       return fail(error, who + " and the baked water channel \"" + channel.name +
                              "\" cover the same ground: a channel inside a live domain is a "
                              "later stage's");
@@ -216,6 +222,9 @@ bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::stri
                              "\", which is not one of the scene's water bodies");
   }
   if (out.live && waters != nullptr && !check_baked_water(block, *waters, error)) return false;
+  // A baked block steps nothing, so it takes no water from a body: its fill is never flooded over
+  // the floor it does not sample (the tier's documented fallback loads as it did).
+  if (!out.live) start = nullptr;
   out.edges.west = block.open_west ? water_state::Edge::open : water_state::Edge::closed;
   out.edges.east = block.open_east ? water_state::Edge::open : water_state::Edge::closed;
   out.edges.south = block.open_south ? water_state::Edge::open : water_state::Edge::closed;
@@ -229,17 +238,27 @@ bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::stri
     const f64 area = cell * cell;
     for (u32 k = 0; k < static_cast<u32>(block.sources.size()); ++k) {
       const scene::LiveWaterSource& src = block.sources[k];
+      // Only the rectangle's own range of cells (and one either side) is asked, not the grid.
+      const auto range = [cell](f64 lo, f64 hi, u32 n, u32& a, u32& b) {
+        const f64 fa = std::floor(lo / cell) - 1.0;
+        const f64 fb = std::ceil(hi / cell) + 1.0;
+        a = fa <= 0.0 ? 0u : (fa >= static_cast<f64>(n) ? n : static_cast<u32>(fa));
+        b = fb <= 0.0 ? 0u : (fb >= static_cast<f64>(n) ? n : static_cast<u32>(fb));
+      };
+      u32 x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+      range(static_cast<f64>(src.min.x), static_cast<f64>(src.max.x), out.grid.nx, x0, x1);
+      range(static_cast<f64>(src.min.y), static_cast<f64>(src.max.y), out.grid.ny, y0, y1);
       u32 covered = 0;
-      for (u32 y = 0; y < out.grid.ny; ++y)
-        for (u32 x = 0; x < out.grid.nx; ++x)
+      for (u32 y = y0; y < y1; ++y)
+        for (u32 x = x0; x < x1; ++x)
           if (inside((x + 0.5) * cell, (y + 0.5) * cell, src.min, src.max)) ++covered;
       if (covered == 0)
         return fail(error, "live_water.sources[" + std::to_string(k) +
                                "] covers no cell's centre: a source must cover at least one cell");
       const f64 q = static_cast<f64>(src.discharge_m3s);
       const f64 rate = q / (static_cast<f64>(covered) * area);
-      for (u32 y = 0; y < out.grid.ny; ++y)
-        for (u32 x = 0; x < out.grid.nx; ++x)
+      for (u32 y = y0; y < y1; ++y)
+        for (u32 x = x0; x < x1; ++x)
           if (inside((x + 0.5) * cell, (y + 0.5) * cell, src.min, src.max))
             out.source_m_per_s[y * out.grid.nx + x] += rate;
       out.discharge_m3s += q;

@@ -159,6 +159,15 @@ struct DrawnGround {
   f64 blend = 0.0;
 };
 
+// The drawn ground inside one cell of its lattice, as the renderer triangulates a quad: corners
+// h[0] (i, j), h[1] (i + 1, j), h[2] (i, j + 1), h[3] (i + 1, j + 1), split by the (i + 1, j)-(i, j
+// + 1) diagonal, at fractions (u, v) of the cell. The walker and a live domain's bed both read it
+// (water_live.md, "A domain over a scene's own ground"), so the two stand on one surface.
+inline f32 drawn_triangle(const f32 h[4], f32 u, f32 v) noexcept {
+  if (u + v <= 1.0f) return h[0] + u * (h[1] - h[0]) + v * (h[2] - h[0]);
+  return h[3] + (1.0f - u) * (h[2] - h[3]) + (1.0f - v) * (h[1] - h[3]);
+}
+
 // **Wading** (docs/subsystems/water.md, "Wading"; roadmap S63): the depth of water at the walker's
 // feet scales its speed by a declared curve — full speed to the ankle (0.3 m), halving by the waist
 // (1 m), a slow wade to the chest (1.4 m) at a quarter — and **at the chest the water is a wall**:
