@@ -950,6 +950,14 @@ inline void set_water_depth_map(ResolveMaterial& water, ResolveMaterial& entry,
   entry.emissive.w = map.bank_max;
 }
 
+// `k_material_water_live`: the water material's body is **drawn from a live state** (docs/subsystems/
+// water.md, "A body drawn from the live state"; roadmap W192, R265): the pool lifted its mesh to the
+// state's surface, so the branch takes the depth under a pixel from that surface's height over the
+// ground (the depth map's ground, or the vertex depth, lifted by the pixel's height over the level)
+// and its normal from the surface's own (the pool's), with no sines, no spectrum and no shore, and
+// fades to the wet bed as the depth goes to nothing. Bit 18 of the water class (granted 2026-11-27).
+inline constexpr u32 k_material_water_live = 1u << 18;
+
 // `k_material_water_shore`: the water material's body is drawn to **the shore where its level meets
 // the ground** (docs/subsystems/water.md, "The shore"; roadmap S97). The fade from the bottom alone
 // to reflecting is over `shore_m` of distance from where the depth map's depth is zero — the depth
@@ -977,7 +985,8 @@ inline void set_water_shore(ResolveMaterial& water, ResolveMaterial& entry, f32 
 //   common   0-5 (mipped, normal_rg, uv_transform, ground_detail, water, alpha_mask), 9 (terrain
 //            root), 13 (normal_variance), 17 (stochastic), 24-31 (foliage optics, two codes)
 //   terrain  10-12, 14-16, 18 (a layer's projection, height, stochastic tiles, response, formation)
-//   water    6-8 (depth map, open, spectrum), 20-23 (shore, channel, plunge, volume)
+//   water    6-8 (depth map, open, spectrum), 18 (live, R265), 20-23 (shore, channel, plunge,
+//            volume)
 //   surface  19 (may reflect, R71), 20 (seen through, R235; 21 kept for its map's stage), 22-23
 //            (projected, in the world's space; R236), on a material with no class marker: not
 //            water, no terrain root, no foliage byte
@@ -1000,10 +1009,12 @@ inline constexpr u32 k_material_water_spectrum_bit = 256u;  // water_spectrum.h'
 inline constexpr u32 k_material_water_flags = k_material_water_depth_map | k_material_water_open |
                                               k_material_water_spectrum_bit |
                                               k_material_water_shore | k_material_water_channel |
-                                              k_material_water_plunge | k_material_water_volume;
+                                              k_material_water_plunge | k_material_water_volume |
+                                              k_material_water_live;
 static_assert(std::popcount(k_material_common_flags) == 17, "two common flags share a bit");
 static_assert(std::popcount(k_material_terrain_flags) == 7, "two terrain flags share a bit");
-static_assert(std::popcount(k_material_water_flags) == 7, "two water flags share a bit");
+static_assert(std::popcount(k_material_water_flags) == 8, "two water flags share a bit");
+static_assert(k_material_water_live == (1u << 18), "live water's bit is 18 of the water class");
 static_assert((k_material_terrain_flags & k_material_common_flags) == 0,
               "a terrain flag is a common flag's bit: readers that ask no class would misread it");
 static_assert((k_material_water_flags & k_material_common_flags) == 0,

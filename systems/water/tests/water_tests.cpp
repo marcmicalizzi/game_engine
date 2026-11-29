@@ -1669,3 +1669,160 @@ TEST_CASE("water: the volume tier's optics are read and refused with a sentence"
   CHECK_FALSE(water::read_body(silty, out, &error));
   CHECK(error.find("turbidity") != std::string::npos);
 }
+
+// ---- a body drawn from a live state (W192; water.md, "A body drawn from the live state") -------
+
+TEST_CASE("water: a grid body is a vertex at every cell's centre over its rectangle") {
+  scene::WaterBody block;
+  block.name = "basin";
+  block.level_m = 0.5;
+  scene::WaterGrid g;
+  g.corner = WorldPos{90.0, -2.0, 40.0};
+  g.nx = 40;
+  g.nz = 30;
+  g.cell_m = 0.5f;
+  block.shape.grid = g;
+  const water::Body body = read(block);
+  CHECK(body.grid);
+  CHECK_FALSE(body.circle());
+  CHECK(body.center.x == 100.0);  // the grid's centre, at the level
+  CHECK(body.center.y == 0.5);
+  CHECK(body.center.z == 47.5);
+  const scene_gen::Ground ground = bowl_ground();
+  water::Mesh mesh;
+  water::build_mesh(body, ground, mesh);
+  REQUIRE(mesh.positions.size() == 40u * 30u);
+  CHECK(mesh.indices.size() == 39u * 29u * 6u);
+  CHECK(mesh.edge == 0u);
+  CHECK(mesh.rings == 0u);
+  for (u32 j = 0; j < 30; ++j) {
+    for (u32 i = 0; i < 40; ++i) {
+      const u32 v = j * 40 + i;
+      const Vec3 p = mesh.positions[v];
+      // Cell (i, j)'s centre, from the grid's corner, less the centre.
+      CHECK(p.x == static_cast<f32>(90.0 + 0.5 * (i + 0.5) - 100.0));
+      CHECK(p.z == static_cast<f32>(40.0 + 0.5 * (j + 0.5) - 47.5));
+      CHECK(p.y == -(mesh.max_depth + water::k_grid_park_m));  // parked under the deepest ground
+      CHECK(mesh.normals[v].y == 1.0f);
+      CHECK(mesh.uvs[v].x == water::k_grid_edge_m);
+      const f64 want =
+          std::max(0.0, 0.5 - bowl(nullptr, static_cast<i64>((100.0 + static_cast<f64>(p.x)) * 1000.0),
+                                   static_cast<i64>((47.5 + static_cast<f64>(p.z)) * 1000.0)));
+      CHECK(std::fabs(static_cast<f64>(mesh.uvs[v].y) - want) < 2e-3);  // the ground's millimetres
+    }
+  }
+  // Every triangle faces +y.
+  for (u32 t = 0; t < mesh.indices.size(); t += 3) {
+    const Vec3 a = mesh.positions[mesh.indices[t]];
+    const Vec3 b = mesh.positions[mesh.indices[t + 1]];
+    const Vec3 c = mesh.positions[mesh.indices[t + 2]];
+    CHECK(cross(b - a, c - a).y > 0.0f);
+  }
+  // Inside is the rectangle; the depth map covers it.
+  CHECK(water::inside_distance(body, 0.0f, 0.0f) == doctest::Approx(7.5));
+  CHECK(water::inside_distance(body, 11.0f, 0.0f) < 0.0f);
+  water::DepthMap map;
+  water::build_depth_map(body, mesh, ground, map);
+  CHECK(map.size >= water::k_depth_map_min);
+  CHECK(map.origin.x <= mesh.positions[0].x);
+  CHECK(map.depth_max > 2.0f);
+
+  // Refused: a second shape beside the grid, too few cells, no cell size, past the budget.
+  std::string error;
+  water::Body out;
+  scene::WaterBody two = block;
+  two.shape.circle = scene::WaterCircle{};
+  CHECK_FALSE(water::read_body(two, out, &error));
+  CHECK(error.find("grid") != std::string::npos);
+  scene::WaterBody thin = block;
+  thin.shape.grid->nx = 1;
+  CHECK_FALSE(water::read_body(thin, out, &error));
+  scene::WaterBody flat = block;
+  flat.shape.grid->cell_m = 0.0f;
+  CHECK_FALSE(water::read_body(flat, out, &error));
+  scene::WaterBody huge = block;
+  huge.shape.grid->nx = 257;
+  huge.shape.grid->nz = 256;
+  CHECK_FALSE(water::read_body(huge, out, &error));
+  CHECK(error.find("65536") != std::string::npos);
+}
+
+namespace {
+
+// Ground that leans 0.75 m a metre along x and 0.1 along z: over a 40 x 30 m grid it stands 30 m
+// above a level of 0.5 m at its high side. And a cliff, 20 m a metre: 800 m over the same grid.
+f64 lean(const void*, i64 x_mm, i64 z_mm) noexcept {
+  return -1.0 + 0.75 * (static_cast<f64>(x_mm) / 1000.0) + 0.1 * (static_cast<f64>(z_mm) / 1000.0);
+}
+f64 cliff(const void*, i64 x_mm, i64) noexcept {
+  return -1.0 + 20.0 * (static_cast<f64>(x_mm) / 1000.0);
+}
+
+}  // namespace
+
+// **A grid body's map holds all of its ground** (R265, 2026-11-29; water.md, "How a live body is
+// shaded"): the resolve lifts the map to the live surface, so ground clipped at a still body's 2 m
+// bank would read as metres of water under a film. Every texel answers the ground within one step
+// of the 16 bits; a circle over the same ground keeps its 2 m bank; past 655.35 m of range the bank
+// is clipped where a step is a centimetre.
+TEST_CASE("water: a grid body's depth map holds its ground however high it stands over the level") {
+  scene::WaterBody block;
+  block.name = "slope";
+  block.level_m = 0.5;
+  scene::WaterGrid g;
+  g.corner = WorldPos{0.0, -2.0, 0.0};
+  g.nx = 40;
+  g.nz = 30;
+  g.cell_m = 1.0f;
+  block.shape.grid = g;
+  const water::Body body = read(block);
+  REQUIRE(body.grid);
+  scene_gen::Ground ground;
+  ground.surface_fn = &lean;
+  water::Mesh mesh;
+  water::build_mesh(body, ground, mesh);
+  water::DepthMap map;
+  water::build_depth_map(body, mesh, ground, map);
+  REQUIRE(map.size >= water::k_depth_map_min);
+  const f64 range = static_cast<f64>(map.depth_max) + static_cast<f64>(map.bank_max);
+  const f64 step = range / 65535.0;
+  CHECK(map.bank_max > 30.0f);  // the ground's highest texel over the level, not 2 m
+  CHECK(step < 0.001);  // 33 m of range (the map's square runs 4.5 m past the grid in z): 0.5 mm
+  f64 worst = 0.0;
+  for (u32 j = 0; j < map.size; ++j) {
+    for (u32 i = 0; i < map.size; ++i) {
+      const WorldPos at{
+          body.center.x + static_cast<f64>(map.origin.x) + i * static_cast<f64>(map.texel_m),
+          body.level_m,
+          body.center.z + static_cast<f64>(map.origin.y) + j * static_cast<f64>(map.texel_m)};
+      const f64 want = body.level_m - ground.surface(at);
+      worst =
+          std::max(worst, std::fabs(static_cast<f64>(water::depth_map_depth(map, i, j)) - want));
+    }
+  }
+  MESSAGE("a grid over 30 m of relief: bank " << map.bank_max << " m, depth " << map.depth_max
+                                              << " m, step " << step * 1000.0 << " mm, worst "
+                                              << worst * 1000.0 << " mm");
+  CHECK(worst <= step);
+
+  // A still body over the same ground keeps the bank rule it had: 2 m.
+  scene::WaterBody still = circle_block(10.0, 15.0, 6.0f, 0.5);
+  const water::Body circle = read(still);
+  water::Mesh circle_mesh;
+  water::build_mesh(circle, ground, circle_mesh);
+  water::DepthMap circle_map;
+  water::build_depth_map(circle, circle_mesh, ground, circle_map);
+  CHECK(circle_map.bank_max == water::k_depth_map_bank_min);
+
+  // A cliff: the range is held at 655.35 m, a centimetre a step, and the ground over it clipped.
+  scene_gen::Ground steep;
+  steep.surface_fn = &cliff;
+  water::Mesh steep_mesh;
+  water::build_mesh(body, steep, steep_mesh);
+  water::DepthMap steep_map;
+  water::build_depth_map(body, steep_mesh, steep, steep_map);
+  CHECK(static_cast<f64>(steep_map.depth_max) + static_cast<f64>(steep_map.bank_max) ==
+        doctest::Approx(static_cast<f64>(water::k_grid_depth_map_range_m)).epsilon(1e-6));
+  CHECK(water::depth_map_depth(steep_map, steep_map.size - 1, 0) ==
+        doctest::Approx(-static_cast<f64>(steep_map.bank_max)).epsilon(1e-6));
+}

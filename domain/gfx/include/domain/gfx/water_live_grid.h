@@ -1,0 +1,47 @@
+#pragma once
+
+// **A live water body's grid** (docs/subsystems/water.md, "A body drawn from the live state";
+// roadmap W192, first slice, 2026-11-27): what the pool's water stage reads to stand every vertex
+// of a grid body at the bed plus the depth a buffer on the card holds this frame. The state itself
+// is the shallow-water solver's (W191; ADR-0080): `nx * ny` cells, cell (x, z) at index
+// `z * nx + x`, plane 0 of a copy the depth `h` in metres, and the bed beside it in metres above
+// the grid's datum. The body's mesh is a regular grid with one vertex at every cell's centre, so a
+// vertex finds its cell from its own mesh-space position (never its index: the cluster build
+// reorders vertices, and LOD keeps original vertices, so the rule holds at every level).
+//
+// It rides in the water stage's `DeformDesc::cache`, which a water record never uses for a static
+// cache (cluster_cull.h, `k_deform_stage_water`): no pinned struct and no shared buffer moves. A
+// zero there is today's water stage, word for word.
+//
+// Mirrored once on the shader side, in deform.slang (`WaterLiveGrid`); pinned by the size table.
+
+#include <core/base/types.h>
+
+namespace engine::gfx {
+
+struct WaterLiveGrid {
+  // Plane 0 of the state copy the stage reads: `nx * ny` f32 depths, metres. The live state's
+  // current copy (its writer chooses it on the host each recording), or a stand-in a test fills.
+  u64 state = 0;
+  // `nx * ny` f32: the bed's height above the grid's datum, metres.
+  u64 bed = 0;
+  u32 nx = 0;
+  u32 ny = 0;
+  f32 cell_m = 0.0f;  // square cells
+  // The datum less the body's level: the instance stands at the level, so a vertex's mesh-space
+  // height is `level_offset + bed + h`, in that order (contraction is off; the test holds it).
+  f32 level_offset = 0.0f;
+  // Mesh-space (x, z) of cell (0, 0)'s low corner: cell (x, z) spans
+  // [origin + x cell_m, origin + (x + 1) cell_m).
+  f32 origin_x = 0.0f;
+  f32 origin_z = 0.0f;
+  // A cell at or below this depth is dry (the solver's `dry_depth_m`).
+  f32 dry_depth_m = 0.0f;
+  // How far under the bed a dry vertex with no wet neighbour parks, metres (the rim's rule,
+  // `k_water_bank_park_m`): the ground's depth test hides it.
+  f32 park_m = 0.0f;
+  u32 reserved[4] = {};
+};
+static_assert(sizeof(WaterLiveGrid) == 64);
+
+}  // namespace engine::gfx

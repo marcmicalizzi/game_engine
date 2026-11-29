@@ -2727,6 +2727,11 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
         return false;
       }
     }
+    // **The bodies drawn from a live state** (W192; water.md, "A body drawn from the live state"):
+    // a body whose shape is a grid takes a water record whose `cache` names its grid, whatever its
+    // wind, and its spheres take the surface's reach.
+    Vector<u32> water_live_of(instance_count_, ~0u);
+    if (!make_water_live(water_live_of, error)) return false;
     for (u32 i = 0; i < instance_count_; ++i) {
       // A skinned instance is deformed whatever the settings say; a rigid one only under
       // `--deform`, so a scene of one character and a hundred props allocates pool blocks for the
@@ -2744,9 +2749,11 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
       const bool flora_level = !ring_slot && !terrain_level && instance_joints == 0 &&
                                mesh_index < flora_meshes_.size() &&
                                flora_meshes_[mesh_index].part_count() > 0;
-      const bool water_level = !ring_slot && !terrain_level && !flora_level &&
-                               instance_joints == 0 && i < water_surface_of_.size() &&
-                               water_surface_of_[i] != ~0u;
+      const bool water_live = !ring_slot && !terrain_level && !flora_level &&
+                              instance_joints == 0 && water_live_of[i] != ~0u;
+      const bool water_level = water_live || (!ring_slot && !terrain_level && !flora_level &&
+                                              instance_joints == 0 && i < water_surface_of_.size() &&
+                                              water_surface_of_[i] != ~0u);
       if (instance_joints == 0 && part.morph_channel_count == 0 && !resolved.settings.deform &&
           !terrain_level && !flora_level && !water_level)
         continue;
@@ -2800,8 +2807,13 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
         // A water body runs the water stage and nothing else: its record names its surface, and a
         // frame writes its clock and its tide's phase into its own copy (scene_renderer.cpp).
         desc.stages = gfx::k_deform_stage_water;
-        desc.joints =
-            water_surfaces_.address + u64{water_surface_of_[i]} * sizeof(gfx::WaterSurface);
+        if (i < water_surface_of_.size() && water_surface_of_[i] != ~0u)
+          desc.joints =
+              water_surfaces_.address + u64{water_surface_of_[i]} * sizeof(gfx::WaterSurface);
+        if (water_live) {  // W192: slot 0's copy of its grid; a frame names its own slot's
+          desc.cache = water_live_grid_address(0, water_live_of[i]);
+          water_live_deforms_[water_live_of[i]] = deform_descs_.size();
+        }
         water_deforms_.push_back(deform_descs_.size());
       }
       desc.first_vertex = part.first_vertex;
@@ -3218,11 +3230,128 @@ bool GpuScene::set_instance_static_weights(u32 instance, std::span<const f32> we
   return true;
 }
 
+// **The bodies drawn from a live state** (W192; water.md, "A body drawn from the live state"). The
+// grid is the block's, as the water capability meshed it (`water::grid_vertex`: cell (i, j)'s
+// centre less the grid's centre, so cell (0, 0)'s low corner is half the grid back from the
+// instance), the level's offset the grid's datum less the body's level, the dry depth the live
+// state's (`water_live::Config`'s default, until a host names the state's own with its source) and
+// the park the rim's (`k_water_bank_park_m`). The spheres take the surface's reach: from the rest
+// pose, parked under the deepest ground, to two metres over the highest bank the depth map stores —
+// a ceiling stated rather than known, since the state is not read at load (water.md lists what a
+// reach per tile would take).
+bool GpuScene::make_water_live(Vector<u32>& live_of, std::string* error) {
+  water_live_deforms_.clear();
+  water_live_instances_.clear();
+  water_live_load_.clear();
+  water_live_corners_.clear();
+  water_live_graph_ = nullptr;
+  water_live_read_count_ = 0;
+  if (water_live_zero_.size != 0) gfx::destroy_buffer(*device_, water_live_zero_);
+  if (water_live_grids_.size != 0) gfx::destroy_buffer(*device_, water_live_grids_);
+  water_live_zero_ = gfx::BufferResource{};
+  water_live_grids_ = gfx::BufferResource{};
+  u32 cells_max = 0;
+  for (u32 i = 0; i < instance_count_ && i < data_->instances.size(); ++i) {
+    const u32 m = data_->instances[i].mesh;
+    if (m >= data_->mesh_info.size() || !data_->mesh_info[m].water.has_value()) continue;
+    const SceneWater& water = *data_->mesh_info[m].water;
+    if (water.channel || !water.body.shape.grid.has_value()) continue;
+    const scene::WaterGrid& g = *water.body.shape.grid;
+    if (g.nx < 2 || g.nz < 2 || !(g.cell_m > 0.0f)) continue;  // the capability refused it first
+    gfx::WaterLiveGrid grid{};
+    grid.nx = g.nx;
+    grid.ny = g.nz;
+    grid.cell_m = g.cell_m;
+    grid.level_offset = static_cast<f32>(g.corner.y - water.body.level_m);
+    grid.origin_x = static_cast<f32>(-0.5 * static_cast<f64>(g.cell_m) * static_cast<f64>(g.nx));
+    grid.origin_z = static_cast<f32>(-0.5 * static_cast<f64>(g.cell_m) * static_cast<f64>(g.nz));
+    grid.dry_depth_m = 1.0e-9f;
+    grid.park_m = static_cast<f32>(gfx::k_water_bank_park_m);
+    live_of[i] = water_live_load_.size();
+    water_live_load_.push_back(grid);
+    water_live_instances_.push_back(i);
+    water_live_deforms_.push_back(~0u);
+    water_live_corners_.push_back(g.corner);
+    cells_max = std::max(cells_max, g.nx * g.nz);
+    // The rest pose stands parked under the deepest ground (water::build_grid_mesh), so the reach
+    // is from there to two metres over the highest bank.
+    const f32 padding = water.depth.depth_max + grid.park_m + water.depth.bank_max + 2.0f;
+    if (padding > instance_table_[i].bounds_padding) instance_table_[i].bounds_padding = padding;
+    ENGINE_LOG_INFO(log_renderer, "water drawn from a live grid", log::field("body", water.body.name),
+                    log::field("nx", g.nx), log::field("nz", g.nz), log::field("cell_m", g.cell_m),
+                    log::field("padding_m", padding));
+  }
+  if (water_live_load_.empty()) return true;
+  // The zero bed and depth every grid reads until its host names a source: dry everywhere.
+  Vector<f32> zeros(cells_max, 0.0f);
+  if (!gfx::upload_buffer(*device_, zeros.data(), u64{cells_max} * sizeof(f32), k_address,
+                          water_live_zero_, error)) {
+    return false;
+  }
+  for (gfx::WaterLiveGrid& grid : water_live_load_) {
+    grid.state = water_live_zero_.address;
+    grid.bed = water_live_zero_.address;
+  }
+  const u64 bytes = u64{k_joint_slots} * water_live_load_.size() * sizeof(gfx::WaterLiveGrid);
+  if (!gfx::create_buffer(*device_, bytes, k_address, true, water_live_grids_, error)) return false;
+  for (u32 slot = 0; slot < k_joint_slots; ++slot) {
+    std::memcpy(static_cast<u8*>(water_live_grids_.mapped) +
+                    u64{slot} * water_live_load_.size() * sizeof(gfx::WaterLiveGrid),
+                water_live_load_.data(), water_live_load_.size() * sizeof(gfx::WaterLiveGrid));
+  }
+  return true;
+}
+
+// Each slot's copy of a live record names that slot's copy of its grid. The copies are written here,
+// with the table; a skinned or morphed frame rewrites its records from the static table, whose live
+// record names slot 0's grid, and the frame's recording puts its own slot's grid back in each
+// (scene_renderer.cpp), so every slot reads its own (water.md, "A body drawn from the live
+// state").
+void GpuScene::stamp_water_live_slots() noexcept {
+  if (deform_frames.mapped == nullptr) return;
+  for (u32 slot = 0; slot < k_joint_slots; ++slot) {
+    for (u32 k = 0; k < water_live_deforms_.size(); ++k) {
+      const u32 d = water_live_deforms_[k];
+      if (d < deform_capacity_) deform_frame(slot)[d].cache = water_live_grid_address(slot, k);
+    }
+  }
+}
+
+u64 GpuScene::water_live_grid_address(u32 slot, u32 k) const noexcept {
+  if (k >= water_live_load_.size() || slot >= k_joint_slots) return 0;
+  return water_live_grids_.address +
+         (u64{slot} * water_live_load_.size() + k) * sizeof(gfx::WaterLiveGrid);
+}
+
+bool GpuScene::set_water_live_source(u32 k, u64 state, u64 bed, u32 slot,
+                                     f32 dry_depth_m) const noexcept {
+  if (k >= water_live_load_.size() || water_live_grids_.mapped == nullptr) return false;
+  if (slot != ~0u && slot >= k_joint_slots) return false;
+  gfx::WaterLiveGrid grid = water_live_load_[k];
+  grid.state = state != 0 ? state : water_live_zero_.address;
+  grid.bed = bed != 0 ? bed : water_live_zero_.address;
+  if (dry_depth_m >= 0.0f) grid.dry_depth_m = dry_depth_m;
+  auto* copies = static_cast<gfx::WaterLiveGrid*>(water_live_grids_.mapped);
+  for (u32 s = 0; s < k_joint_slots; ++s) {
+    if (slot == ~0u || s == slot) copies[u64{s} * water_live_load_.size() + k] = grid;
+  }
+  return true;
+}
+
+void GpuScene::set_water_live_reads(const gfx::RenderGraph* graph, gfx::RgBuffer state,
+                                    gfx::RgBuffer bed) const noexcept {
+  water_live_graph_ = graph;
+  water_live_read_count_ = 0;
+  for (const gfx::RgBuffer r : {state, bed})
+    if (r.valid()) water_live_reads_[water_live_read_count_++] = r;
+}
+
 u32 GpuScene::take_static_cache_rebuilds() noexcept {
   u32 rebuilds = 0;
   for (u32 d = 0; d < static_cache_rebuild_.size(); ++d) {
     const bool due = d < static_cache_pending_.size() && static_cache_pending_[d] != 0 &&
-                     d < deform_descs_.size() && deform_descs_[d].cache != 0;
+                     d < deform_descs_.size() && deform_descs_[d].cache != 0 &&
+                     (deform_descs_[d].stages & gfx::k_deform_stage_static) != 0;  // W192: a grid
     static_cache_rebuild_[d] = due ? u8{1} : u8{0};
     if (due) ++rebuilds;
   }
@@ -3455,6 +3584,7 @@ bool GpuScene::make_deform_tables(bool frames, std::string* error) {
       for (u32 slot = 0; slot < k_joint_slots; ++slot)
         std::memcpy(deform_frame(slot), deform_descs_.data(), used < room ? used : room);
     }
+    stamp_water_live_slots();
     return true;
   }
   gfx::destroy_buffer(device, deform_frames);
@@ -3465,6 +3595,7 @@ bool GpuScene::make_deform_tables(bool frames, std::string* error) {
   for (u32 slot = 0; slot < k_joint_slots; ++slot) {
     if (used > 0) std::memcpy(deform_frame(slot), deform_descs_.data(), used);
   }
+  stamp_water_live_slots();
   return true;
 }
 
@@ -4904,6 +5035,10 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
         // A channel (water.md, "Channels"; S96): its UV.x is the flow phase.
         if (water && data_->mesh_info[m].water->channel)
           material.flags |= gfx::k_material_water_channel;
+        // A body drawn from a live state (water.md, "A body drawn from the live state"; R265).
+        if (water && !data_->mesh_info[m].water->channel &&
+            data_->mesh_info[m].water->body.shape.grid.has_value())
+          material.flags |= gfx::k_material_water_live;
         // **Stochastic sampling** (R131; renderer.md, "Stochastic mesh materials"): a material
         // whose set asked for it (`ClusterFileMaterialSampling::flags`) reads its maps at three
         // tiles of the hex lattice, blended about its means — the factors times the built
@@ -4986,7 +5121,9 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
           // The shore where the level meets the ground (water.md, "The shore"; S97): every body
           // with a map. **No foam line on a still shore** (W153): the entry's reach is 0, since a
           // body with no train (no wind over the onset, no swell, no tide) has nothing that breaks.
-          gfx::set_water_shore(material, optics, 0.0f);
+          // A live body has no shore of the still level: its film fades by the state's depth (R265).
+          if ((material.flags & gfx::k_material_water_live) == 0)
+            gfx::set_water_shore(material, optics, 0.0f);
         }
         bool record_entry = false;  // the terrain's record: an entry no cluster names
         if (m == data_->terrain_mesh && data_->terrain.materials.has_value()) {
@@ -6661,6 +6798,16 @@ void GpuScene::destroy() noexcept {
   water_fields_.clear();
   water_surface_of_.clear();
   water_deforms_.clear();
+  water_live_deforms_.clear();  // W192
+  water_live_instances_.clear();
+  water_live_load_.clear();
+  water_live_corners_.clear();
+  water_live_graph_ = nullptr;
+  water_live_read_count_ = 0;
+  if (water_live_zero_.size != 0) gfx::destroy_buffer(device, water_live_zero_);
+  water_live_zero_ = gfx::BufferResource{};
+  if (water_live_grids_.size != 0) gfx::destroy_buffer(device, water_live_grids_);
+  water_live_grids_ = gfx::BufferResource{};
   water_surf_.clear();  // S113
   water_surf_first_.clear();
   water_surf_count_.clear();

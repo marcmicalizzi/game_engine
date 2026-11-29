@@ -1,0 +1,57 @@
+{
+  "format": "engine.scene.v1",
+  "name": "live-water-hollow: a hollow on a slope fills, spills and leaves",
+  "description": "One live domain of water over the scene's own ground (W211), drawn and shaded (W212): a slope of bare soil falling east from a ridge, a hollow on its flank, a source of 0.6 m^3/s on the uphill side and the domain's east edge open on the slope. The hollow fills and is spilling over its downhill lip by about six seconds, and the water runs out through the east edge; a water body whose grid is the domain's draws it, under a late afternoon sun low in the west that the camera, on the downhill side, looks towards.",
+  "camera_path": "camera.json",
+  "sky": {
+    "latitude_deg": 31.1,
+    "day_of_year": 100,
+    "turbidity": 2.2,
+    "ground_albedo": 0.3
+  },
+  "terrain": {
+    "size": 161,
+    "extent": 20,
+    "seed": 1,
+    "dune_height": 0,
+    "dune_wavelength": 40,
+    "time": 61200.0,
+    "ridges": [{"from": [-12, -30], "to": [-12, 30], "height": 2, "width": 20, "roughness": 0},
+               {"from": [-30, -5], "to": [30, -5], "height": 0.6, "width": 4.5, "roughness": 0},
+               {"from": [-30, 5], "to": [30, 5], "height": 0.6, "width": 4.5, "roughness": 0}],
+    "basins": [{"center": [0, 0], "radius": 3.5, "depth": 0.65}],
+    "materials": {
+      "layers": [
+        {"name": "soil", "base_color": "../../materials/generated/ground/soil/base_color.png", "normal": "../../materials/generated/ground/soil/normal.png",
+         "roughness": "../../materials/generated/ground/soil/roughness.png", "height": "../../materials/generated/ground/soil/height.png", "tile_m": 2, "porosity": 0.7}
+      ]
+    }
+  },
+  "live_water": {
+    "name": "hollow",
+    "tier": "Live",
+    "origin": [-8, -0.5, -4],
+    "size": [15, 8],
+    "cell_m": 0.25,
+    "manning": 0.04,
+    "bed_from_ground": true,
+    "open_east": true,
+    "sources": [{"min": [1, 3], "max": [3, 5], "discharge_m3s": 0.6}]
+  },
+  "water": [
+    {
+      "name": "hollow",
+      "level_m": 0.5,
+      "shape": {"grid": {"corner": [-8, -0.5, -4], "nx": 60, "nz": 32, "cell_m": 0.25}},
+      "wave_amplitude_m": 0,
+      "wet_m": 0,
+      "foam_m": 0,
+      "depth_fade_m": 1.0,
+      "roughness": 0.06,
+      "absorption": [0.6, 0.12, 0.06],
+      "scattering": [0.04, 0.07, 0.085],
+      "transmission": 1,
+      "turbidity": 0.3
+    }
+  ]
+}

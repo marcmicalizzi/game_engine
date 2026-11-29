@@ -1,0 +1,31 @@
+{
+  "format": "engine.scene.v1",
+  "name": "live-water-drawn: a dam breaks in a closed basin, drawn",
+  "description": "The live-water scene's dam break (W191) with the water drawn (W192, first slice): a 48 m by 32 m basin of 0.25 m cells with walls for edges, 0.4 m of water behind a dam along its western 12 m, on flat ground at the domain's datum and with no block (the drawn ground carries no box), and a water body whose grid is the domain's. First-order water from the reference's hydrostatic step.",
+  "terrain": {
+    "size": 65,
+    "extent": 96,
+    "seed": 1,
+    "dune_height": 0,
+    "dune_wavelength": 40
+  },
+  "live_water": {
+    "name": "basin",
+    "tier": "Live",
+    "origin": [-24, 0, -16],
+    "size": [48, 32],
+    "cell_m": 0.25,
+    "manning": 0.02,
+    "water": [{"min": [0, 0], "max": [12, 32], "level_m": 0.4}]
+  },
+  "water": [
+    {
+      "name": "basin",
+      "level_m": 0.4,
+      "shape": {"grid": {"corner": [-24, 0, -16], "nx": 192, "nz": 128, "cell_m": 0.25}},
+      "wave_amplitude_m": 0,
+      "wet_m": 0,
+      "foam_m": 0
+    }
+  ]
+}

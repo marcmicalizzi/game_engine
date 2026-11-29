@@ -2834,6 +2834,7 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
     }
     out.georeference = file.georeference;
   }
+  out.live_water = file.live_water;  // W191: carried for the host, nothing of it read here
 
   // The overlay: a map from content hash to a local file, read before the meshes so that a mesh
   // it names is loaded from there and checked against the hash the scene gave for it.
@@ -4082,6 +4083,7 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   out.fires = resolved.fires;
   out.lamps = resolved.lamps;
   out.georeference = resolved.georeference;
+  out.live_water = resolved.live_water;
   // The drawn leaves, by the loaded instances: a leaf whose house or own instance the load did not
   // keep is left out (S91).
   out.leaves.clear();

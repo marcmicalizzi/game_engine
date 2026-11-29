@@ -1687,17 +1687,32 @@ struct WaterFill @version(2) @additive(2) {
   bound: worldpos[] @since(2)
 }
 
+/// A live water body's grid (roadmap W192): `nx` by `nz` square cells `cell_m` wide, cell (0, 0)'s
+/// low corner at `corner` (x and z), whose y is the datum a live state's bed is measured from. The
+/// mesh keeps under 65,536 vertices (256 by 256 cells).
+struct WaterGrid @version(1) {
+  corner: worldpos @unit(m)
+  nx: u32 = 0
+  nz: u32 = 0
+  cell_m: f32 = 0.25 @unit(m)
+}
+
 /// A water body's outline: a circle, a polygon of world positions (x and z; y is not read) that
 /// is **any simple polygon** (roadmap W188, 2026-11-26: until then it had to be star-shaped from
 /// its centroid) — three or more points, none repeated, no edge meeting another but its two
-/// neighbours, an area — in either winding, or a region that fills from a seed (`fill`, version
-/// 2), bounded by a polygon or not. Exactly one of the three. Where a polygon's edge stands over
-/// ground below the level the edge is a cut, not a shore: the shore is wherever the level meets
-/// the ground (docs/subsystems/water.md, "Where the outline is cut").
-struct WaterShape @version(2) {
+/// neighbours, an area — in either winding, a region that fills from a seed (`fill`, version 2),
+/// bounded by a polygon (its own `bound`) or not, or a live state's grid (`grid`, version 3;
+/// roadmap W192). Exactly one of the four. Where a polygon's edge stands over ground below the
+/// level the edge is a cut, not a shore: the shore is wherever the level meets the ground
+/// (docs/subsystems/water.md, "Where the outline is cut").
+struct WaterShape @version(3) {
   circle: WaterCircle?
   polygon: worldpos[]
   fill: WaterFill? @since(2)
+  /// **A body drawn from a live state** (docs/subsystems/water.md, "A body drawn from the live
+  /// state"; roadmap W192, 2026-11-27): a regular grid, one vertex at every cell's centre, which
+  /// the pool stands at the bed plus the depth the state holds each frame.
+  grid: WaterGrid? @since(3)
 }
 
 /// One water surface (docs/subsystems/water.md; roadmap S63): a flat surface at `level_m` over the
@@ -2183,12 +2198,24 @@ struct LiveWaterRegion @version(1) {
   level_m: f32 = 0 @unit(m)
 }
 
-/// A live domain (ADR-0080, ADR-0081; docs/subsystems/water_live.md, "A scene's domain"; roadmap
-/// W191): one rectangle of shallow water stepped on the card by the world's 60 Hz ticks. Its bed is
-/// authored here, a flat floor at the datum with boxes and ramps on it; the ground's own heights and
-/// its mobile layer (ADR-0080 decision 5) are a later stage's. Its edges are walls. W191's first
-/// stage holds one domain, awake over its whole footprint (a domain of one tile).
-struct LiveWater @version(1) {
+/// A source of a live domain (`LiveWater.sources`, W211): `discharge_m3s` cubic metres a second
+/// entering over the rectangle from `min` to `max` (metres from the domain's low corner), spread
+/// evenly over the cells whose centres lie in it, constant from tick 0. Negative takes.
+struct LiveWaterSource @version(1) {
+  min: vec2
+  max: vec2
+  discharge_m3s: f32 = 0
+}
+
+/// A live domain (ADR-0080, ADR-0081; docs/subsystems/water_live.md, "A scene's domain" and "A
+/// domain over a scene's own ground"; roadmaps W191, W211): one rectangle of shallow water stepped
+/// on the card by the world's 60 Hz ticks. Its bed is a flat floor at the datum, or the scene's own
+/// ground (`bed_from_ground`, version 2), with boxes and ramps on it; the ground's mobile layer
+/// (ADR-0080 decision 5) is a later stage's. Its edges are walls unless opened (version 2). W191's
+/// first stage holds one domain, awake over its whole footprint (a domain of one tile). Version 2
+/// (W211) adds the open edges, the sources, the bed from the ground and the first water from a
+/// baked body.
+struct LiveWater @version(2) @additive(2) {
   name: string
   tier: LiveWaterTier = Baked
   /// The domain's low corner (its least world x and z); its y is the datum the bed is measured from.
@@ -2202,6 +2229,21 @@ struct LiveWater @version(1) {
   boxes: LiveWaterBox[]
   ramps: LiveWaterRamp[]
   water: LiveWaterRegion[]
+  /// Which edges let water leave (a transmissive edge, its outflow counted): west is the least x,
+  /// east the greatest, south the least z, north the greatest. False, the default: a wall.
+  open_west: bool = false @since(2)
+  open_east: bool = false @since(2)
+  open_south: bool = false @since(2)
+  open_north: bool = false @since(2)
+  /// Water entering at a constant discharge from tick 0 (`LiveWaterSource`).
+  sources: LiveWaterSource[] @since(2)
+  /// The bed is the scene's own ground: each cell's bed is the drawn ground's height at the cell's
+  /// centre less `origin.y`, boxes and ramps over it (the highest wins). False: the flat floor.
+  bed_from_ground: bool = false @since(2)
+  /// The water at tick 0 from a baked body of the scene (`WaterBody.name`): its level over its own
+  /// outline inside the footprint, with `water` over it (the highest wins). The body must lie
+  /// wholly inside the domain. Empty: none.
+  start_body: string @since(2)
 }
 
 /// A scene: meshes, placements of them, and an optional terrain. Version 5 added `placements`,

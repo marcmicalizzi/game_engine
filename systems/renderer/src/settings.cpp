@@ -1276,7 +1276,10 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   bool lifts_water = false;
   if (scene != nullptr && !s.stream) {
     for (const SceneMeshInfo& info : scene->mesh_info) {
-      if (!info.water.has_value() || info.water->channel || info.water->depth.size < 2) continue;
+      if (!info.water.has_value() || info.water->channel) continue;
+      // W192: a body drawn from a live state stands on the pool whatever its wind.
+      lifts_water = lifts_water || info.water->body.shape.grid.has_value();
+      if (info.water->depth.size < 2) continue;
       const auto& body = info.water->body;
       lifts_water = lifts_water || body.wind_m_s > 0.0f ||
                     (body.open && (info.water->wind_m_s > 0.0f || body.tide_m > 0.0f ||

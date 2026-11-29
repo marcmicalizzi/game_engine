@@ -727,7 +727,10 @@ inline constexpr u32 k_deform_flora_field = 1u << 15;
 // runs beside the others, so its record's words carry what it needs instead: `joints` the body's
 // `gfx::WaterSurface` (water_swash.h), `first_part` the frame's water clock and `first_channel` the
 // tide's phase, both as float bits a frame writes into its own copy of the table; `channel_count`
-// stays 0, so nothing reads them as morphs.
+// stays 0, so nothing reads them as morphs. **A live body's** record (W192) carries its
+// `gfx::WaterLiveGrid` (water_live_grid.h) in `cache`, which no water record uses for a static
+// cache: the stage then stands every vertex at the bed plus this frame's depth and reads nothing
+// else; zero is the height function above, word for word.
 inline constexpr u32 k_deform_stage_water = 1u << 16;
 inline constexpr u32 k_deform_stage_mask =
     k_deform_stage_static | k_deform_stage_pose | k_deform_stage_skin | k_deform_stage_procedural |
