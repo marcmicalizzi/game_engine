@@ -31,10 +31,13 @@ const MeshRecipe* handed_recipe(const SceneDesc& desc, const std::string& path);
 // do not hash to `expected_hash` when that is not zero. `identities`, when not null, is the load's
 // table of its source images (content_build/image_identities.h): a baked tree's source hash takes
 // its base colours' hashes from it, so a cooked load reads none of them (roadmap W75).
+// `handed_out`, when not null, is the recipe the scene handed for `path` (`handed_recipe`), or
+// null: the load's record of what may reflect names it without a second scan of the recipes (R263).
 bool load_generated_mesh(const std::string& path, const SceneDesc& desc, u64 expected_hash,
                          geometry::ClusterFileData& data, std::string& container,
                          const char*& cache, u64& source_hash, std::string& error,
                          content_build::ImageIdentities* identities = nullptr, u64 class_hash = 0,
-                         const Vector<u8>* class_record = nullptr);
+                         const Vector<u8>* class_record = nullptr,
+                         const MeshRecipe** handed_out = nullptr);
 
 }  // namespace engine::renderer

@@ -1049,15 +1049,19 @@ bool load_source_mesh(const std::string& path, const SceneDesc& desc, u64 expect
   if (is_generated_mesh(path)) {
     geometry::ClusterFileData generated;
     std::string where;
+    const MeshRecipe* handed = nullptr;
     if (!load_generated_mesh(path, desc, expected_hash, generated, where, out.cache,
-                             out.source_hash, error, identities, class_hash, class_record)) {
+                             out.source_hash, error, identities, class_hash, class_record,
+                             &handed)) {
       return false;
     }
     // The images its parts sample — a recipe's sets, a material pack's — are the load's texture
     // pass's, as a glTF's are (`prepare_scene_textures`; renderer.md, "Built textures").
     adopt_container(generated, where, desc, out, lod, pages);
-    // R263: a handed recipe's identity, what an early compile's record of it holds.
-    if (const MeshRecipe* handed = handed_recipe(desc, path); handed != nullptr)
+    // R263: a handed recipe's identity, what an early compile's record of it holds: only for one
+    // the worker can name (its exact path) under a root records are kept in.
+    out.handed = handed != nullptr;
+    if (handed != nullptr && handed->path == path && !out.texture_ddc.empty())
       out.handed_hash = hash_bytes(handed->bytes.data(), handed->bytes.size());
     return true;
   }

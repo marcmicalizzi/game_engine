@@ -42,7 +42,7 @@ bool load_generated_mesh(const std::string& path, const SceneDesc& desc, u64 exp
                          geometry::ClusterFileData& data, std::string& container,
                          const char*& cache, u64& source_hash, std::string& error,
                          content_build::ImageIdentities* identities, u64 class_hash,
-                         const Vector<u8>* class_record) {
+                         const Vector<u8>* class_record, const MeshRecipe** handed_out) {
   container.clear();
   cache = "none";
   const std::string_view name = assets::mesh_generator_of(path);
@@ -56,6 +56,7 @@ bool load_generated_mesh(const std::string& path, const SceneDesc& desc, u64 exp
   // generator gave for this path are the file, and nothing is read.
   std::string text;
   const MeshRecipe* handed = handed_recipe(desc, path);
+  if (handed_out != nullptr) *handed_out = handed;  // R263
   if (handed != nullptr) {
     text = handed->bytes;
   } else {

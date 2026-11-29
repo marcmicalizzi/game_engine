@@ -1029,14 +1029,89 @@ TEST_CASE("renderer: what may reflect is the file's factor, or an earlier load's
     (void)io::read_file(reflect_record_path(root, mesh), bytes);
     return bytes;
   };
-  // No derived-data root: nothing written, and nothing to read.
+  // No derived-data root: nothing written (an empty root would be a path under the working
+  // directory), and nothing to read.
+  const u64 writes = reflect_record_writes();
   record_reflecting_mesh(data, base, table, marks);
+  CHECK(reflect_record_writes() == writes);
+  CHECK_FALSE(io::exists(reflect_record_path("", mesh)));
   const std::string first = record_under(tmp.file("ddc-a"));
   CHECK(first.starts_with("engine.early.reflect/1\n"));
+  CHECK(reflect_record_writes() == writes + 1);
   CHECK_FALSE(io::exists(reflect_record_path(tmp.file("ddc-a"), data.sources[0].path)));
-  // Two writers of one mesh write the same bytes, and a second write leaves them as they are.
+  // Two writers of one mesh write the same bytes, and a second write under one root is not made:
+  // the record already holds them.
   CHECK(record_under(tmp.file("ddc-b")) == first);
+  CHECK(reflect_record_writes() == writes + 2);
   CHECK(record_under(tmp.file("ddc-a")) == first);
+  CHECK(reflect_record_writes() == writes + 2);
+  {
+    INFO("a recipe handed by its path's end is passed over for a mesh the worker can confirm");
+    SceneData handed;
+    handed.sources.resize(3);
+    handed.sources[0].path = "trees/0.flora.json";
+    handed.sources[0].handed = true;  // by its end: no identity the worker could form
+    handed.sources[1].path = data.sources[0].path;
+    handed.sources[2].path = mesh;
+    const std::string root = tmp.file("ddc-handed");
+    for (SourceMesh& source : handed.sources)
+      source.texture_ddc = root;
+    Vector<gfx::ResolveMaterial> rows(3);
+    rows[0] = rows[2] = table[1];
+    const Vector<u32> bases{0u, 1u, 2u};
+    const Vector<u8> all{1u, 1u, 1u};
+    record_reflecting_mesh(handed, bases, rows, all);
+    CHECK_FALSE(io::exists(reflect_record_path(root, "trees/0.flora.json")));
+    std::string bytes;
+    CHECK(io::read_file(reflect_record_path(root, mesh), bytes) == io::Status::Ok);
+    CHECK(bytes == first);
+  }
+  {
+    // The worker's reads, counted off any device: a water body's file says nothing of reflection,
+    // neither by its factor nor through a record that names it; the same files as surfaces do.
+    const std::string root = tmp.file("ddc-water");
+    const std::string mapped_pane = tmp.file("mapped.clusters");  // a map: the record's to say
+    SceneData lake;
+    lake.sources.resize(1);
+    lake.sources[0].path = mapped_pane;
+    lake.sources[0].texture_ddc = root;
+    const Vector<u32> one{0u};
+    const Vector<u8> marked{1u};
+    Vector<gfx::ResolveMaterial> row(1, table[1]);
+    record_reflecting_mesh(lake, one, row, marked);
+    REQUIRE(io::exists(reflect_record_path(root, mapped_pane)));
+    ReflectRecords records;
+    records.cache = true;
+    records.ddc = root;
+    const auto files_of = [&](bool water) {
+      Vector<MeshFileToRead> files(3);
+      files[0].path = tmp.file("smooth.clusters");  // a factor alone under the end
+      files[1].path = mapped_pane;                  // named by the record
+      files[2].path = tmp.file("rough.gltf");
+      files[0].water = files[1].water = water;
+      return files;
+    };
+    const u64 reads = reflect_record_reads();
+    const DeclarationReads water = read_declarations(files_of(true), records, {}, false);
+    CHECK_FALSE(water.declared.reflect);
+    CHECK(water.reflect_record.empty());
+    CHECK(water.reflect_from.empty());
+    CHECK(water.opened == 3);
+    CHECK(water.listed == 1);
+    CHECK(reflect_record_reads() == reads);  // the water's record is never read
+    // The same files as surfaces: the factor says it first, and no record is read.
+    const DeclarationReads surfaces = read_declarations(files_of(false), records, {}, false);
+    CHECK(surfaces.declared.reflect);
+    CHECK(surfaces.reflect_from == tmp.file("smooth.clusters"));
+    CHECK(surfaces.reflect_record.empty());
+    // The mapped pane alone as a surface: its record says it, and is the one named.
+    Vector<MeshFileToRead> pane_only(1);
+    pane_only[0].path = mapped_pane;
+    const DeclarationReads recorded = read_declarations(pane_only, records, {}, false);
+    CHECK(recorded.declared.reflect);
+    CHECK(recorded.reflect_record == reflect_record_path(root, mapped_pane));
+    CHECK(reflect_record_reads() == reads + 1);
+  }
   // Its identity is the file's bytes: the same file, the same identity; another, another.
   u64 identity = 0;
   u64 again = 0;
@@ -1153,5 +1228,62 @@ TEST_CASE("renderer: a map's reflection is predicted from the record of the load
       CHECK(plain.record_reads == 0);
     }
     CHECK_FALSE(io::exists(reflect_record_path(gpu.tmp.file("ddc"), rough)));
+  }
+}
+
+// R263: a record goes wrong when an input its identity does not cover changes (here the map a
+// glTF names by path, repainted rough under the same JSON). The load it misleads compiles twice and
+// removes it; the load after guesses from the file again and is right. Held by counts.
+TEST_CASE("renderer: a reflect record a repainted map made wrong misleads one load") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const std::string ddc = gpu.tmp.file("ddc");
+  SceneDesc desc;
+  const std::string dir = gpu.tmp.file("pane");
+  REQUIRE(io::make_directories(dir) == io::Status::Ok);
+  REQUIRE(write_map(dir + "/mr.png", 15));
+  const std::string pane = dir + "/pane.gltf";
+  REQUIRE(io::write_file(pane, uv_triangle_gltf(map_smooth_material(), k_map_images)) ==
+          io::Status::Ok);
+  desc.meshes.push_back(pane);
+  desc.ddc = ddc;
+  desc.cache = true;
+  desc.materials = gpu.tmp.file("no-pack");
+  const std::string record = reflect_record_path(ddc, pane);
+  {
+    INFO("the smooth map's load writes the record");
+    const LoadOutcome smooth = load_once(gpu.device, desc);
+    CHECK(smooth.reflective);
+    CHECK(io::exists(record));
+  }
+  REQUIRE(write_map(dir + "/mr.png", 204));  // the same JSON; the map now rough
+  {
+    INFO("the load the record misleads: one mismatch, the resolve made again, the record gone");
+    const LoadOutcome misled = load_once(gpu.device, desc);
+    CHECK_FALSE(misled.reflective);
+    CHECK(misled.stats.key.reflect);
+    CHECK(misled.stats.reflect_record == record);
+    CHECK_FALSE(misled.stats.taken);
+    CHECK(misled.stats.mismatched == 1);
+    CHECK(misled.early_compiles == 1);
+    CHECK(misled.at_creation == 1);
+    CHECK(misled.record_reads == 1);
+    CHECK_FALSE(io::exists(record));
+  }
+  {
+    INFO("the load after: no record, the plain guess, taken");
+    const LoadOutcome after = load_once(gpu.device, desc);
+    CHECK_FALSE(after.reflective);
+    CHECK_FALSE(after.stats.key.reflect);
+    CHECK(after.stats.reflect_record.empty());
+    CHECK(after.stats.taken);
+    CHECK(after.stats.mismatched == 0);
+    CHECK(after.early_compiles == 1);
+    CHECK(after.at_creation == 0);
+    CHECK(after.record_reads == 0);
+    CHECK_FALSE(io::exists(record));
   }
 }

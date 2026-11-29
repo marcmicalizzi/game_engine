@@ -532,6 +532,7 @@ bool read_mesh_declarations(const std::string& path, MeshDeclarations& out,
 
 namespace {
 std::atomic<u64> g_reflect_record_reads{0};
+std::atomic<u64> g_reflect_record_writes{0};
 constexpr std::string_view k_reflect_record_format = "engine.early.reflect/1\n";
 
 u64 record_name_hash(std::string_view mesh_path) {
@@ -613,15 +614,21 @@ ReflectRecords reflect_records_of(const SceneDesc& desc) {
   out.cache = desc.cache;
   out.ddc = desc.ddc;
   if (!desc.cache || desc.recipes.empty()) return out;
+  // Only a recipe a record names is hashed: one listing of the records here, and none at all for a
+  // scene nothing was recorded for (the worker lists them again; it is one small directory).
+  const Vector<u64> names = listed_records(record_root(out));
+  if (names.empty()) return out;
   // Named by the scene's mesh path, as the load's `SourceMesh::path` is; a recipe is found by its
-  // path exactly here (a mesh whose recipe the load finds by its end only is not predicted).
+  // path exactly here (a mesh whose recipe the load finds by its end only is never recorded).
   HashMap<u64, u32> recipe_of;
   for (u32 r = 0; r < desc.recipes.size(); ++r)
     recipe_of.try_emplace(record_name_hash(desc.recipes[r].path), r);
   for (const std::string& mesh : desc.meshes) {
     const u64 name = record_name_hash(mesh);
     const u32* r = recipe_of.find_value(name);
-    if (r == nullptr || desc.recipes[*r].path != mesh) continue;
+    if (r == nullptr || desc.recipes[*r].path != mesh ||
+        !std::binary_search(names.begin(), names.end(), name))
+      continue;
     const std::string& bytes = desc.recipes[*r].bytes;
     out.handed.push_back({name, hash_bytes(bytes.data(), bytes.size())});
   }
@@ -670,16 +677,19 @@ void record_reflecting_mesh(const SceneData& data, const Vector<u32>& mesh_base,
     for (u32 e = mesh_base[m]; e < end && e < table.size() && !reflects; ++e)
       reflects = (e >= table_material.size() || table_material[e] != 0) &&
                  gfx::material_reflects(table[e]);
+    if (!reflects || source.texture_ddc.empty()) continue;
+    // A recipe handed by its path's end has no identity the worker can form (it matches handed
+    // recipes by their exact path, `reflect_records_of`): passed over, as a file of no kind the
+    // worker reads is by `mesh_file_identity`, so a later mesh it can confirm is recorded.
     u64 identity = source.handed_hash;  // a handed recipe's bytes, or the file's
-    if (!reflects || source.texture_ddc.empty() ||
-        (identity == 0 && !mesh_file_identity(source.path, identity)))
-      continue;
+    if (source.handed ? identity == 0 : !mesh_file_identity(source.path, identity)) continue;
     // The first such mesh is enough: the worker stops at the first file that says so.
     const std::string path = reflect_record_path(source.texture_ddc, source.path);
     const std::string bytes = record_bytes(identity);
     std::string held;
     if (io::read_file(path, held) == io::Status::Ok && held == bytes) return;
     const io::Status made = io::make_directories(record_dir(source.texture_ddc));
+    g_reflect_record_writes.fetch_add(1, std::memory_order_relaxed);
     const io::Status wrote =
         made == io::Status::Ok ? io::write_file_atomic(path, bytes) : made;  // whole or old
     ENGINE_LOG_INFO(log_renderer, "a mesh that may reflect, recorded for the early compile",
@@ -691,6 +701,60 @@ void record_reflecting_mesh(const SceneData& data, const Vector<u32>& mesh_base,
 
 u64 reflect_record_reads() noexcept {
   return g_reflect_record_reads.load(std::memory_order_relaxed);
+}
+
+u64 reflect_record_writes() noexcept {
+  return g_reflect_record_writes.load(std::memory_order_relaxed);
+}
+
+DeclarationReads read_declarations(const Vector<MeshFileToRead>& files,
+                                   const ReflectRecords& records, MeshDeclarations declared,
+                                   bool through) {
+  // **The mesh files' declarations, on the worker and not on the load's thread** (renderer.md,
+  // "The resolve compiles from the scene file"): one read a file, in the scene's order, until every
+  // fact the key takes from them is known. A fact added to `MeshDeclarations` adds its term to
+  // `known` and its field to the worker's key; the loop stays the one pass.
+  const auto known = [through](const MeshDeclarations& d) {
+    return d.specular && d.stochastic && d.foliage && d.projection && d.reflect &&
+           (d.transmit || !through);
+  };
+  DeclarationReads out;
+  // R263: what earlier loads recorded may reflect, listed once; a record is read only for a file
+  // of this list whose path names one.
+  const std::string root = declared.reflect ? std::string() : record_root(records);
+  const Vector<u64> names = listed_records(root);
+  out.listed = names.size();
+  for (const auto& [name, identity] : records.handed) {  // a handed recipe: no file to read
+    if (declared.reflect || names.empty()) break;
+    if (std::binary_search(names.begin(), names.end(), name) &&
+        record_holds(root, name, identity)) {
+      declared.reflect = true;
+      out.reflect_record = record_file(root, name);
+    }
+  }
+  for (const MeshFileToRead& file : files) {
+    if (known(declared)) break;
+    // A water body's file is the water class at the load: no record of it is taken, as nothing its
+    // materials say of reflection is.
+    const bool named = !file.water && !declared.reflect && !names.empty() &&
+                       std::binary_search(names.begin(), names.end(), record_name_hash(file.path));
+    // R240's left-over: a generator's file says only its foliage, and through a record its
+    // reflection, so once both are known or unrecorded it is not opened at all.
+    if (!named && mesh_file_kind(file.path) == MeshFileKind::generated &&
+        (declared.foliage || !says_foliage(file.path)))
+      continue;
+    const bool reflect_before = declared.reflect;
+    out.opened +=
+        read_mesh_declarations(file.path, declared, file.sampling, file.projection) ? 1u : 0u;
+    if (file.water) declared.reflect = reflect_before;  // the water class: never a surface's
+    if (named && !declared.reflect && record_confirms(root, file.path)) {
+      declared.reflect = true;
+      out.reflect_record = record_file(root, record_name_hash(file.path));
+    }
+    if (declared.reflect && !reflect_before) out.reflect_from = file.path;
+  }
+  out.declared = declared;
+  return out;
 }
 
 Vector<MeshFileToRead> mesh_files_to_read(const SceneDesc& desc) {
@@ -836,56 +900,22 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
   const bool through = surface_transmit_enabled();
   worker_ = std::thread([this, files = std::move(mesh_files), predicted = variant, through,
                          records = std::move(records)] {
-    // **The mesh files' declarations, here and not on the load's thread** (renderer.md, "The
-    // resolve compiles from the scene file"): one read a file, in the scene's order, until every
-    // fact the key takes from them is known. A fact added to `MeshDeclarations` adds its term to
-    // `known` and its field to the key below; the loop stays the one pass.
-    MeshDeclarations declared;
-    declared.specular = predicted.specular;
-    declared.stochastic = predicted.stochastic;
-    declared.foliage = predicted.foliage;  // R240
-    declared.projection = predicted.projection;
-    declared.transmit = through && predicted.transmit;  // R235
-    declared.reflect = predicted.reflect;               // R263
-    const auto known = [through](const MeshDeclarations& d) {
-      return d.specular && d.stochastic && d.foliage && d.projection && d.reflect &&
-             (d.transmit || !through);
-    };
-    u32 opened = 0;
-    u32 listed = 0;
-    std::string reflect_from;  // the file that said `reflect`, for the log
+    // The mesh files' declarations (`read_declarations`), from what the scene file said.
+    MeshDeclarations predicted_facts;
+    predicted_facts.specular = predicted.specular;
+    predicted_facts.stochastic = predicted.stochastic;
+    predicted_facts.foliage = predicted.foliage;  // R240
+    predicted_facts.projection = predicted.projection;
+    predicted_facts.transmit = through && predicted.transmit;  // R235
+    predicted_facts.reflect = predicted.reflect;               // R263
+    DeclarationReads reads;
     {
       ENGINE_STARTUP_STAGE("early resolve mesh reads");
-      // R263: what earlier loads recorded may reflect, listed once; a record is read only for a
-      // file of this list whose path names one.
-      const std::string root = declared.reflect ? std::string() : record_root(records);
-      const Vector<u64> names = listed_records(root);
-      listed = names.size();
-      for (const auto& [name, identity] : records.handed) {  // a handed recipe: no file to read
-        if (declared.reflect || names.empty()) break;
-        if (std::binary_search(names.begin(), names.end(), name) &&
-            record_holds(root, name, identity))
-          declared.reflect = true;
-      }
-      for (const MeshFileToRead& file : files) {
-        if (known(declared)) break;
-        const bool named =
-            !declared.reflect && !names.empty() &&
-            std::binary_search(names.begin(), names.end(), record_name_hash(file.path));
-        // R240's left-over: a generator's file says only its foliage, and through a record its
-        // reflection, so once both are known or unrecorded it is not opened at all.
-        if (!named && mesh_file_kind(file.path) == MeshFileKind::generated &&
-            (declared.foliage || !says_foliage(file.path)))
-          continue;
-        const bool reflect_before = declared.reflect;
-        opened +=
-            read_mesh_declarations(file.path, declared, file.sampling, file.projection) ? 1u : 0u;
-        if (file.water) declared.reflect = reflect_before;  // the water class: never a surface's
-        if (named && !declared.reflect && record_confirms(root, file.path)) declared.reflect = true;
-        if (declared.reflect && !reflect_before) reflect_from = file.path;
-      }
-      profiling::trace_items(opened);
+      reads = read_declarations(files, records, predicted_facts, through);
+      profiling::trace_items(reads.opened);
     }
+    const MeshDeclarations& declared = reads.declared;
+    const u32 opened = reads.opened;
     std::string missing;
     const gfx::Shader* module =
         shaders_.get(resolve_module_name(predicted.shadows, predicted.water, predicted.terrain,
@@ -908,6 +938,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
       stats_.key.transmit = through && declared.transmit;  // R235: off at the load, none
       stats_.key.projection = declared.projection;         // R236
       stats_.key.reflect = declared.reflect;               // R263
+      stats_.reflect_record = reads.reflect_record;        // R263: removed if proven wrong
       stats_.mesh_files_read = opened;
       stats_.read = true;
     }
@@ -916,8 +947,8 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
         log_renderer, "early pipeline read its mesh files", log::field("files", files.size()),
         log::field("read", opened), log::field("specular", declared.specular),
         log::field("stochastic", declared.stochastic), log::field("foliage", declared.foliage),
-        log::field("reflect", declared.reflect), log::field("reflect_records", listed),
-        log::field("reflect_from", std::string_view(reflect_from)),
+        log::field("reflect", declared.reflect), log::field("reflect_records", reads.listed),
+        log::field("reflect_from", std::string_view(reads.reflect_from)),
         log::field("shader",
                    module != nullptr ? std::string_view(module->name) : std::string_view()));
     if (module == nullptr) return;
@@ -983,6 +1014,17 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
           "asked for " + key.module + ", started " + stats_.key.module + "; differs in " + differs;
       ENGINE_LOG_INFO(log_renderer, "early pipeline not taken", log::field("asked", key.module),
                       log::field("started", stats_.key.module), log::field("differs", differs));
+      // R263: a record said `reflect` and the load found nothing that may reflect, so the record
+      // is wrong for good (an input its identity does not cover changed: a repainted map, the
+      // pack, the generator's code). It goes, best effort and silent, so one load is misled and
+      // the next guesses from the file again; left, it would mislead every later load.
+      if (stats_.key.reflect && !key.reflect && !stats_.reflect_record.empty()) {
+        const io::Status removed = io::remove_file(stats_.reflect_record);
+        if (removed != io::Status::Ok)
+          ENGINE_LOG_INFO(log_renderer, "a wrong reflect record was not removed",
+                          log::field("record", std::string_view(stats_.reflect_record)),
+                          log::field("status", io::status_name(removed)));
+      }
       return false;
     }
   }

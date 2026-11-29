@@ -132,7 +132,8 @@ struct ReflectRecords {
   // its identity, `hash_bytes` over its bytes (`SourceMesh::handed_hash` at the load).
   Vector<std::pair<u64, u64>> handed;
 };
-// The scene's, as its load will read its derived data: touches no file, and hashes the recipes.
+// The scene's, as its load will read its derived data: lists the records' directory when the scene
+// hands recipes, and hashes only a recipe a listed record names (none for a scene with no record).
 ReflectRecords reflect_records_of(const SceneDesc& desc);
 // `<ddc>/early/reflect/<16 hex>.txt` for a mesh path.
 std::string reflect_record_path(const std::string& ddc, std::string_view mesh_path);
@@ -142,13 +143,18 @@ std::string reflect_record_path(const std::string& ddc, std::string_view mesh_pa
 bool mesh_file_identity(const std::string& path, u64& identity);
 // The load's half: the first mesh of `data`, in its order, one of whose material rows (the rows
 // `table_material` marks, from `mesh_base[m]` to the next mesh's) may reflect, recorded under its
-// derived-data root (`SourceMesh::texture_ddc`) unless the same record is there. Best effort: a
-// record not written costs the next load its compile, never a picture.
+// derived-data root (`SourceMesh::texture_ddc`) unless the same record is there. A mesh the worker
+// could never confirm is passed over for the next one: a recipe handed by its path's end (the
+// worker matches handed recipes by their exact path), or a file of no kind it reads. Best effort:
+// a record not written costs the next load its compile, never a picture.
 void record_reflecting_mesh(const SceneData& data, const Vector<u32>& mesh_base,
                             const Vector<gfx::ResolveMaterial>& table,
                             const Vector<u8>& table_material);
 // How many records the worker has read in this process (a listed one, for a mesh it reads).
 u64 reflect_record_reads() noexcept;
+// How many records the load has written in this process (an attempt, whether or not it landed):
+// a record already holding the same bytes is never written again.
+u64 reflect_record_writes() noexcept;
 
 // One mesh file the worker reads, with the scene's word over its materials (T150): the mesh's
 // `SceneMeshInfo::sampling`, applied in order over what the file asks, as the load applies it.
@@ -195,6 +201,21 @@ bool read_mesh_declarations(const std::string& path, MeshDeclarations& out,
 // `desc.recipes` hands as bytes. Touches no file.
 Vector<MeshFileToRead> mesh_files_to_read(const SceneDesc& desc);
 
+// **The worker's reads, as a function of their own** (so a case off any device counts them): the
+// records listed once, a handed recipe's record, then `files` in order until every fact is known,
+// from `declared` (what the scene file said). A water body's file (`MeshFileToRead::water`) says
+// nothing of reflection, its own or through a record. `through` is `surface_transmit_enabled()`.
+struct DeclarationReads {
+  MeshDeclarations declared;
+  u32 opened = 0;              // files opened (`read_mesh_declarations` true)
+  u32 listed = 0;              // records listed under the root
+  std::string reflect_from;    // the mesh that said `reflect`, empty when none did
+  std::string reflect_record;  // the record that said it (a path), empty for a factor or none
+};
+DeclarationReads read_declarations(const Vector<MeshFileToRead>& files,
+                                   const ReflectRecords& records, MeshDeclarations declared,
+                                   bool through);
+
 // How many files `read_mesh_declarations` has opened in this process: for the cases' counts.
 u64 mesh_declaration_reads() noexcept;
 // How many reads of a file's bytes (a range, or a whole file) it has made (R240): a fact already
@@ -237,6 +258,10 @@ class EarlyPipelines {
     // Why nothing was started, or what the last mismatched key differed in ("module", "hash",
     // "format", "foliage", "layout"), or why the compile failed; empty otherwise.
     std::string reason;
+    // R263: the record that said `reflect` (`DeclarationReads::reflect_record`), empty otherwise.
+    // A renderer that asks with `reflect` false proves it wrong, and `take` removes it, so a record
+    // made wrong by an input its identity does not cover misleads one load, never every later one.
+    std::string reflect_record;
   };
 
   EarlyPipelines() noexcept = default;
