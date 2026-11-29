@@ -218,6 +218,8 @@ TEST_CASE("engine-view: a load reads the scene's file once, with a live domain o
   // Held by a count, not a clock: the startup trace's `read_bytes`, the process's own OS reads over
   // each stage (profiling.md, "The startup trace"). Each scene is padded to 32 MiB of whitespace:
   // the "scene file" stage reads at least that, and no stage beside it reads as much again.
+  // `--offscreen` only: in a window the "scene file" stage runs on the load's own thread, where no
+  // stage beside it could hold the count; the window's call is the same expression as this one.
   constexpr usize k_pad = usize{32} << 20;
   const test::TempDir tmp("live_water_read_once");
   std::string live;
@@ -267,6 +269,9 @@ TEST_CASE("engine-view: a load reads the scene's file once, with a live domain o
       return;
     }
     CHECK(file_read >= k_pad);
+    // And from above: a second read inside the stage itself (the reader, the rules, the early
+    // resolve) would pass every sibling's bound.
+    CHECK_MESSAGE(file_read < 2 * k_pad, "scene file read " << file_read << " bytes");
     // Every stage beside it: the same thread, the same parent.
     const std::string tid = write_json(*file_stage->find("tid"));
     const std::string parent = write_json(*file_stage->find("args")->find("parent"));
