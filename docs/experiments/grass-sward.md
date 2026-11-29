@@ -948,8 +948,15 @@ form's cut over a walker's meadow draws 47 % more triangles at 4K (at 1080p the 
   the 4K figure). A view three screens wide at 2160 rows (11520 x 2160) as one projection at the
   same 55-degree height widens the frame's half-angle from 43 to 70 degrees, which multiplies the
   meadow's patches, and so its triangles and clusters, by about 1.6; as three 16:9 views, by 3.
-- **The frame time.** Frame time: measured at the merge, see the roadmap row. `k_sward_version`
-  moves, so this row does not load the staging with its tip.
+- **The frame time.** The walker's meadow at 3840 x 2160, `--raster rt --shadows rt` with the
+  bounce (guide, memory and micromaps on), swaying, no accumulation, main's binary against the
+  row's in interleaved flights: at 1.4 m/s the median frame is 16.280 ms before and 16.220 after,
+  noise (the traced primaries 0.42 ms cheaper, the ray tracing chain 0.37 ms dearer, nearly all
+  of it cluster structures); at 4.5 m/s 16.574 to 16.691 ms (+0.12, the same sign in both pairs);
+  the chain's memory 2,799 to 3,033 MB. Measured beside others' load with the owner's session
+  locked, so read as differences and not as costs, and on an earlier tip of the row, which built
+  four card clusters a patch where the tree now has three, so the memory is an upper bound.
+  `k_sward_version` moves, so this row does not load the staging with its tip.
 
 **Where the owner stands.** Any sward at 3840 x 2160, walking: before, a ring of grass about 5 m
 ahead (2.5 m at 1080p) where blades change shape as the walker passes; after, no change of form
