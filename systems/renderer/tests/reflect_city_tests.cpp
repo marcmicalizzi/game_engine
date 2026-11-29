@@ -393,7 +393,10 @@ bool write_city(const test::TempDir& tmp, City& city) {
     const std::string stem = "building-" + std::to_string(k);
     if (!write_building(tmp, stem, m)) return false;
     s += ",{\"name\":\"" + stem + "\",\"path\":\"" + stem + ".gltf\"}";
-    city.boxes.push_back(Box{{b.at[0], 0.5 * b.h, b.at[2]}, {b.w, b.h, b.d}});
+    const f64 w = static_cast<f64>(b.w);
+    const f64 h = static_cast<f64>(b.h);
+    const f64 d = static_cast<f64>(b.d);
+    city.boxes.push_back(Box{{b.at[0], 0.5 * h, b.at[2]}, {w, h, d}});
   }
   // The pool: still water's surface as the renderer's own tests can draw it, a smooth plate of the
   // front's glass (roughness 0.06) a hand's depth above the square. The water capability is not
@@ -869,10 +872,10 @@ struct CityMeasurement {
   u64 triangles = 0;
   u32 buildings = 0;
   u32 union_clusters = 0;
-  WalkResult device;  // the device's own budget and cache ceiling
-  WalkResult bound;   // the cache's slots and the chain's budget set to bind as Toronto's did
-  WalkResult shell;   // the same, with the shell at 256 m
-  WalkResult starved; // and with the frame's own set far too small for what the cache cannot hold
+  WalkResult device;   // the device's own budget and cache ceiling
+  WalkResult bound;    // the cache's slots and the chain's budget set to bind as Toronto's did
+  WalkResult shell;    // the same, with the shell at 256 m
+  WalkResult starved;  // and with the frame's own set far too small for what the cache cannot hold
   u32 bound_slots = 0;
   u32 bound_budget_mib = 0;
 };

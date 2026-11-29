@@ -5982,17 +5982,10 @@ bool GpuScene::create_rt_cache(std::string* error) {
                     c.slots.size + c.tables.size;
   write_rt_cache_tables();
   count_rt_cache_instances();
-  // **What the scene can ask, against what the ceiling allows, said at load** (R264): every cluster
-  // of a served mesh in its drawn and caster forms; past the slots a frame builds the rest in its
-  // own set every frame it draws them, and draws nothing of them when that set is full too.
+  // **What the scene can ask, beside what the ceiling allows, said at load** (R264): every cluster
+  // of a served mesh in its drawn and caster forms. An info and not a warning: a frame asks its
+  // cut, and the forest's staging, whose need is 41 times its slots, overflows none of them.
   const u64 need = 2 * cached + 1;
-  if (need > slot_total) {
-    ENGINE_LOG_WARN(
-        log_renderer, "the cluster structure cache holds less than the scene can draw",
-        log::field("need_slots", need), log::field("slots", slot_count),
-        log::field("ceiling_mib", rt_cache_ceiling_mib_),
-        log::field("remedy", "raise renderer.rt.cache_mib, or the frames build the rest"));
-  }
   ENGINE_LOG_INFO(log_renderer, "cluster structure cache ready",
                   log::field("meshes", rt_cache_meshes_), log::field("clusters", cached),
                   log::field("need_slots", need), log::field("slots", slot_count),
