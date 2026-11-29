@@ -67,6 +67,33 @@ f64 number(const JsonValue& block, const char* key) {
 
 constexpr u32 k_frames = 120;
 
+// The hollow fixture's text without its ground's images or its camera path, for a case's own
+// scratch directory (W212): git ignores the generated material sets the fixture's soil names and
+// no build step makes them, so a case reading the committed file would fail its load on any
+// checkout that never ran `engine-content matgen`; the state reads no material.
+std::string hollow_scene_text() {
+  const char* relative = "content/test-scenes/live-water-hollow/scene.json";
+  std::string text;
+  REQUIRE(io::read_file(test::data_path(std::string(ENGINE_SOURCE_DIR "/") + relative, relative),
+                        text) == io::Status::Ok);
+  const usize key = text.find("\"materials\": {");
+  REQUIRE(key != std::string::npos);
+  const usize comma = text.rfind(',', key);
+  REQUIRE(comma != std::string::npos);
+  usize end = text.find('{', key);
+  for (usize depth = 0; end < text.size(); ++end) {
+    if (text[end] == '{') ++depth;
+    if (text[end] == '}' && --depth == 0) break;
+  }
+  REQUIRE(end < text.size());
+  text.erase(comma, end + 1 - comma);
+  const std::string camera = "\"camera_path\": \"camera.json\",";
+  const usize at = text.find(camera);
+  REQUIRE(at != std::string::npos);
+  text.erase(at, camera.size());
+  return text;
+}
+
 }  // namespace
 
 // The live half of each case is written in the case, never in a helper: a helper only a build with
@@ -377,9 +404,9 @@ TEST_CASE("engine-view: a hollow on the scene's own ground fills, spills and lea
   // grid body over the domain. The bed is the drawn ground (the window of it under the right
   // cells), the source gives the discharge the scene states, a plain share of it has left through
   // the open east edge by the end, the account closes, and two runs give the same bytes.
-  const char* relative = "content/test-scenes/live-water-hollow/scene.json";
-  const std::string scene =
-      test::data_path(std::string(ENGINE_SOURCE_DIR "/") + relative, relative);
+  const test::TempDir tmp("live_water_hollow");
+  const std::string scene = tmp.file("scene.json");
+  REQUIRE(io::write_file(scene, hollow_scene_text()) == io::Status::Ok);
   constexpr u32 k_hollow_frames = 1200;
   const std::vector<std::string> args = {
       "--scene", scene, "--offscreen", "--frames", std::to_string(k_hollow_frames),
@@ -413,7 +440,10 @@ TEST_CASE("engine-view: a hollow on the scene's own ground fills, spills and lea
     CHECK(number(*block, "ticks_stepped") == k_hollow_frames);
     CHECK(number(*block, "ticks_dropped") == 0.0);
     CHECK(number(*block, "overruns") == 0.0);
-    CHECK(number(*block, "most_substeps") == 1.0);
+    CHECK(block->find("body_not_drawn") == nullptr);  // the grid body is the domain's, lifted
+    // One sub-step every tick on the RTX 5090 (2026-11-29); the card chooses from the speeds it
+    // computes, two nearby tunings took two, and the margin to a second was not measured.
+    CHECK(number(*block, "most_substeps") <= 2.0);
     const f64 substeps = number(*block, "substeps");
     // The sources gave the discharge the scene states over the card's time, less what is still
     // owed, to single precision's round-off a step.
@@ -460,11 +490,7 @@ TEST_CASE("engine-view: a grid body that nothing lifts is said, not parked in si
   // baked. The grid body stays parked under the ground; the load says so on stderr and the
   // summary's block says why, and the run goes on. The scene is the fixture's text with the tier
   // changed, its camera path dropped and its ground's images named from the source tree.
-  const char* relative = "content/test-scenes/live-water-hollow/scene.json";
-  const std::string fixture =
-      test::data_path(std::string(ENGINE_SOURCE_DIR "/") + relative, relative);
-  std::string text;
-  REQUIRE(io::read_file(fixture, text) == io::Status::Ok);
+  std::string text = hollow_scene_text();
   const auto swap = [&text](const std::string& from, const std::string& to) {
     usize at = 0;
     usize count = 0;
@@ -476,14 +502,16 @@ TEST_CASE("engine-view: a grid body that nothing lifts is said, not parked in si
     return count;
   };
   REQUIRE(swap("\"tier\": \"Live\"", "\"tier\": \"Baked\"") == 1);
-  REQUIRE(swap("\"camera_path\": \"camera.json\",", "") == 1);
-  REQUIRE(swap("../../materials/", std::string(ENGINE_SOURCE_DIR "/content/materials/")) > 0);
+
   const test::TempDir tmp("live_water_not_drawn");
   REQUIRE(io::write_file(tmp.file("scene.json"), text) == io::Status::Ok);
   const Run run = run_view({"--scene", tmp.file("scene.json"), "--offscreen", "--frames", "2",
                             "--width", "64", "--height", "36", "--audio", "off"});
-  if constexpr (!k_live_and_still) {  // the sentence is the live capability's load's
-    MESSAGE("a build without both capabilities: exit " << run.exit_code);
+  if constexpr (!k_live_and_still) {  // either capability off: the scene is refused
+    if (run.exit_code != 3) {
+      CHECK(run.exit_code == 1);
+      CHECK(run.output.find("which this build does not have") != std::string::npos);
+    }
   } else if (run.exit_code == 3) {
     MESSAGE("engine-view unavailable here: " << run.output);
   } else {

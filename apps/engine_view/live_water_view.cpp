@@ -501,7 +501,8 @@ JsonValue live_water_summary() {
   if (!s.start_body.empty()) {
     out.set("start_body", s.start_body);
     out.set("start_body_drawn_baked", true);  // R266
-  }  water_live::Account account;
+  }
+  water_live::Account account;
   std::string error;
   if (s.water.read_account(account, &error)) {
     const f64 volume = account.volume_m3;
