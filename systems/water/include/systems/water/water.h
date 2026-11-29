@@ -276,6 +276,11 @@ inline constexpr u32 k_depth_map_max = 1024;
 // and the tide's range are in it and a hill beside a pool does not spend the 16 bits.
 inline constexpr f32 k_depth_map_bank_min = 2.0f;
 struct DepthMap {
+// A grid body's map (R265) stores all of its ground instead, the bank its highest texel over the
+// level, so a live surface lifted anywhere over the grid finds the ground under it; its range (the
+// deepest plus the bank) is held to 655.35 m, where one of the 65,535 steps is a centimetre (a film
+// fades over its last 3 cm), and ground higher than that over the deepest is clipped.
+inline constexpr f32 k_grid_depth_map_range_m = 655.35f;
   u32 size = 0;            // texels a side; 0 is no map
   Vec2 origin{};           // body-local (x, z) of texel (0, 0)'s centre, metres
   f32 texel_m = 0.0f;      // metres between texel centres
