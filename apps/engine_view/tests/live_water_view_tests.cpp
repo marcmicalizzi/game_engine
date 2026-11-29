@@ -316,6 +316,12 @@ TEST_CASE("engine-view: a scene with no live domain has no live water and no fra
   CHECK(number(*steps, "max") == 0.0);
 }
 
+#if ENGINE_VIEW_WATER_LIVE && ENGINE_VIEW_WATER
+constexpr bool k_live_and_still = true;  // the scene names both blocks
+#else
+constexpr bool k_live_and_still = false;
+#endif
+
 // **The body drawn from the domain** (W192, first slice; docs/subsystems/water.md, "A body drawn
 // from the live state"): content/test-scenes/live-water-drawn, a water body whose grid is the
 // domain's. Every recording hands the body this frame's state, so the picture at one second and at
@@ -333,7 +339,7 @@ TEST_CASE("engine-view: a water body drawn from a live domain moves with its sta
                      "1e-30", "--width", "160", "--height", "90", "--audio", "off"});
   };
   const Run run = run_once("a");
-  if constexpr (ENGINE_VIEW_WATER_LIVE == 0) {
+  if constexpr (!k_live_and_still) {  // either capability off: the scene is refused
     CHECK(run.exit_code == 1);
     CHECK(run.output.find("which this build does not have") != std::string::npos);
   } else {

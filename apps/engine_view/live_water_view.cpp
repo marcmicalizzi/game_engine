@@ -57,7 +57,8 @@ bool record_step(const renderer::FrameStepContext& context, void* user, std::str
   if (state.body != ~0u && state.renderer != nullptr) {
     const water_live::StateView view = state.water.reader(*context.graph);
     const renderer::GpuScene& scene = state.renderer->scene();
-    scene.set_water_live_source(state.body, view.state_address, view.bed_address, context.slot);
+    scene.set_water_live_source(state.body, view.state_address, view.bed_address, context.slot,
+                                water_live::StepParams{}.dry_depth_m);  // the state's own
     scene.set_water_live_reads(context.graph, view.state, view.bed);
   }
   return true;
@@ -117,7 +118,17 @@ void live_water_attach(FlySession& session, u32 session_hz, const f64* world_rat
 bool live_water_load(const scene::LiveWater* block, const std::string& scene_path,
                      const gfx::Device& device, renderer::SceneRenderer& renderer,
                      std::string* error) {
-  if (block == nullptr) return true;
+  if (block == nullptr) {
+    // W192: a water body whose shape is a grid is drawn from a live domain, and with none it would
+    // stand parked under the ground for the whole run: refused, as a grid no domain matches is.
+    if (renderer.scene().water_live_count() > 0) {
+      if (error != nullptr)
+        *error = scene_path + ": a water body's shape is a grid, which is drawn from a live domain, " +
+                 "and the scene names none (its live_water block)";
+      return false;
+    }
+    return true;
+  }
   auto state = std::make_unique<State>();
   water_live::DomainDesc domain;
   if (!water_live::domain_from_block(*block, domain, error)) {

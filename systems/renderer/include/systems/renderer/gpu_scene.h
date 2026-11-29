@@ -1056,13 +1056,22 @@ class GpuScene {
   }
   // Slot `slot`'s copy of live body k's grid, for that slot's copy of the record.
   u64 water_live_grid_address(u32 slot, u32 k) const noexcept;
+  // The same for deform record `d`: its slot's grid when `d` is a live body's record, else 0 (a
+  // frame that rewrites its records from the static table puts each slot's grid back by it).
+  u64 water_live_cache(u32 slot, u32 d) const noexcept {
+    for (u32 k = 0; k < water_live_deforms_.size(); ++k)
+      if (water_live_deforms_[k] == d) return water_live_grid_address(slot, k);
+    return 0;
+  }
   // Live body k reads `state` (plane 0 of a copy: nx * nz f32 depths) and `bed` (nx * nz f32 above
   // the grid's datum) in frame slot `slot`'s recordings, or in every slot's with `~0u` (a stand-in
   // set once between frames). Both addresses must outlive the recordings that read them; 0 for
   // either goes back to the zero buffer. False past the live bodies.
   // Const because it writes only the grids' host-visible copies, which a const scene's renderer
   // hands a host (`SceneRenderer::scene`).
-  bool set_water_live_source(u32 k, u64 state, u64 bed, u32 slot = ~0u) const noexcept;
+  // `dry_depth_m` at or above zero replaces the grid's dry depth with the state's own.
+  bool set_water_live_source(u32 k, u64 state, u64 bed, u32 slot = ~0u,
+                             f32 dry_depth_m = -1.0f) const noexcept;
   // **The state's barrier** (W192): the state and bed as `graph` imported them this recording, which
   // the pool pass declares as reads so the graph orders it after the step that wrote them, not by
   // the luck of a global barrier. Cleared by naming another graph; none for a stand-in source.

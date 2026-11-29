@@ -233,7 +233,7 @@ f32 fill_value(const Body& body, f32 x, f32 z) noexcept;
 // rings' is.
 void build_fill_mesh(const Body& body, const scene_gen::Ground& ground, Mesh& out);
 // **A live body's mesh** (W192): one vertex at every cell's centre, row z along +z, metres from the
-// grid's centre at height 0, +y normals, two triangles a cell facing +y; the UV is (a distance from
+// grid's centre, parked at -(max_depth + k_grid_park_m) under the level, +y normals, two triangles a cell facing +y; the UV is (a distance from
 // the edge past any shore, so the still shore's fade is off; the depth under the vertex). Empty past
 // `k_max_vertices` (`read_body` refuses that grid first).
 void build_grid_mesh(const Body& body, const scene_gen::Ground& ground, Mesh& out);
@@ -242,6 +242,8 @@ void build_grid_mesh(const Body& body, const scene_gen::Ground& ground, Mesh& ou
 Vec2 grid_vertex(const Body& body, u32 i, u32 j) noexcept;
 // What a live body's UV.x carries in place of the distance from the edge.
 inline constexpr f32 k_grid_edge_m = 1000.0f;
+// How far under the deepest ground a grid's rest pose stands (the rim's park, gfx::k_water_bank_park_m).
+inline constexpr f32 k_grid_park_m = 0.05f;
 
 // The mesh as a GLB: positions, normals, TEXCOORD_0 and indices, one primitive with one material
 // named "water" whose base colour is `shallow` and roughness `roughness` — what stage 1 drew, and

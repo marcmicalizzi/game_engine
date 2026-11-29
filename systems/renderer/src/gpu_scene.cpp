@@ -3233,9 +3233,9 @@ bool GpuScene::set_instance_static_weights(u32 instance, std::span<const f32> we
 // grid is the block's, as the water capability meshed it (`water::grid_vertex`: cell (i, j)'s
 // centre less the grid's centre, so cell (0, 0)'s low corner is half the grid back from the
 // instance), the level's offset the grid's datum less the body's level, the dry depth the live
-// state's (`water_live::Config`) and the park the rim's (`k_water_bank_park_m`). The spheres take
-// the surface's reach: from the deepest ground under the level less the park, to two metres over
-// the highest bank the depth map stores — a ceiling stated rather than known, since the state is
+// state's (`water_live::Config`'s default, until a host names the state's own with its source) and
+// the park the rim's (`k_water_bank_park_m`). The spheres take the surface's reach: from the rest
+// pose, parked under the deepest ground, to two metres over the highest bank the depth map stores — a ceiling stated rather than known, since the state is
 // not read at load (water.md lists what a reach per tile would take).
 bool GpuScene::make_water_live(Vector<u32>& live_of, std::string* error) {
   water_live_deforms_.clear();
@@ -3271,7 +3271,9 @@ bool GpuScene::make_water_live(Vector<u32>& live_of, std::string* error) {
     water_live_deforms_.push_back(~0u);
     water_live_corners_.push_back(g.corner);
     cells_max = std::max(cells_max, g.nx * g.nz);
-    const f32 padding = std::max(water.depth.depth_max + grid.park_m, water.depth.bank_max + 2.0f);
+    // The rest pose stands parked under the deepest ground (water::build_grid_mesh), so the reach
+    // is from there to two metres over the highest bank.
+    const f32 padding = water.depth.depth_max + grid.park_m + water.depth.bank_max + 2.0f;
     if (padding > instance_table_[i].bounds_padding) instance_table_[i].bounds_padding = padding;
     ENGINE_LOG_INFO(log_renderer, "water drawn from a live grid", log::field("body", water.body.name),
                     log::field("nx", g.nx), log::field("nz", g.nz), log::field("cell_m", g.cell_m),
@@ -3319,12 +3321,14 @@ u64 GpuScene::water_live_grid_address(u32 slot, u32 k) const noexcept {
          (u64{slot} * water_live_load_.size() + k) * sizeof(gfx::WaterLiveGrid);
 }
 
-bool GpuScene::set_water_live_source(u32 k, u64 state, u64 bed, u32 slot) const noexcept {
+bool GpuScene::set_water_live_source(u32 k, u64 state, u64 bed, u32 slot,
+                                     f32 dry_depth_m) const noexcept {
   if (k >= water_live_load_.size() || water_live_grids_.mapped == nullptr) return false;
   if (slot != ~0u && slot >= k_joint_slots) return false;
   gfx::WaterLiveGrid grid = water_live_load_[k];
   grid.state = state != 0 ? state : water_live_zero_.address;
   grid.bed = bed != 0 ? bed : water_live_zero_.address;
+  if (dry_depth_m >= 0.0f) grid.dry_depth_m = dry_depth_m;
   auto* copies = static_cast<gfx::WaterLiveGrid*>(water_live_grids_.mapped);
   for (u32 s = 0; s < k_joint_slots; ++s) {
     if (slot == ~0u || s == slot) copies[u64{s} * water_live_load_.size() + k] = grid;

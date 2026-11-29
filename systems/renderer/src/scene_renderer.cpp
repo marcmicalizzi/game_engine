@@ -3685,6 +3685,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
         }
       }
       table[d] = desc;
+      if (const u64 grid = scene.water_live_cache(slot, d)) table[d].cache = grid;  // W192
     }
     deform_table_address = scene.deform_frame_address(slot);
   }
@@ -3734,6 +3735,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     const u64 weights_base = scene.morph_weight_slot_address(slot);
     for (u32 d = 0; d < statics.size(); ++d) {
       if (!scene.skinned()) table[d] = statics[d];
+      if (const u64 grid = scene.water_live_cache(slot, d)) table[d].cache = grid;  // W192
       if (d < weighted) table[d].weights = weights_base + u64{d} * 2 * channels * sizeof(f32);
     }
     deform_table_address = scene.deform_frame_address(slot);
@@ -6177,6 +6179,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
             b.write(rg_pool, gfx::Access::ComputeReadWrite);
             if (rg_static_cache.valid()) b.read(rg_static_cache, gfx::Access::ComputeRead);  // D3
             if (rg_normals.valid()) b.write(rg_normals, gfx::Access::ComputeReadWrite);      // D2
+            for (const gfx::RgBuffer r : scene.water_live_reads(&graph))  // W192: as the pool's
+              b.read(r, gfx::Access::ComputeRead);
             read_terrain(b);
             read_scene(b, gfx::Access::ComputeRead, false);
           },

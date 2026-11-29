@@ -608,11 +608,17 @@ void build_grid_mesh(const Body& body, const scene_gen::Ground& ground, Mesh& ou
       // body's depth at the block's level).
       const f32 depth = static_cast<f32>(std::max(0.0, body.level_m - ground.surface(at)));
       out.max_depth = std::max(out.max_depth, depth);
-      out.positions.push_back(Vec3{p.x, 0.0f, p.y});
+      out.positions.push_back(Vec3{p.x, 0.0f, p.y});  // parked below, once the deepest is known
       out.normals.push_back(Vec3{0.0f, 1.0f, 0.0f});
       out.uvs.push_back(Vec2{k_grid_edge_m, depth});
     }
   }
+  // **The rest pose is parked** under the deepest ground the grid lies over, by the rim's park:
+  // whatever draws the rest pose (an entry the pool had no room for, a pass with no pool) draws
+  // nothing above the ground, where a sheet at the level would cover dry ground with still water.
+  const f32 rest_y = -(out.max_depth + k_grid_park_m);
+  for (Vec3& p : out.positions)
+    p.y = rest_y;
   out.indices.reserve((nx - 1) * (nz - 1) * 6);
   for (u32 j = 0; j + 1 < nz; ++j) {
     for (u32 i = 0; i + 1 < nx; ++i) {

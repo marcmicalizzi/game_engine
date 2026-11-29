@@ -1702,7 +1702,7 @@ TEST_CASE("water: a grid body is a vertex at every cell's centre over its rectan
       // Cell (i, j)'s centre, from the grid's corner, less the centre.
       CHECK(p.x == static_cast<f32>(90.0 + 0.5 * (i + 0.5) - 100.0));
       CHECK(p.z == static_cast<f32>(40.0 + 0.5 * (j + 0.5) - 47.5));
-      CHECK(p.y == 0.0f);
+      CHECK(p.y == -(mesh.max_depth + water::k_grid_park_m));  // parked under the deepest ground
       CHECK(mesh.normals[v].y == 1.0f);
       CHECK(mesh.uvs[v].x == water::k_grid_edge_m);
       const f64 want =
