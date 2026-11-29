@@ -2266,9 +2266,10 @@ again); a file the worker cannot read or a `.gltf` over 64 MiB; and a stream set
 not find paged, as above. **What a first load compiles**: the resolve once where every
 key fact is the file's to say — since R240 every foliage source above but the last row — and twice
 where a guess is wrong, the second compile the largest module of the scene's variant, beside the
-first and after the load. The reflecting variant (R71, constant 71) is still never predicted (R253),
-so a scene with a smooth material compiles twice whatever its foliage: the waterfront's first load
-differed in `reflect` as well by batch 77, so it compiles the resolve twice until R253.
+first and after the load. The reflecting variant (R71, constant 71) is predicted since R263 from a
+factor alone and from an earlier load's record, so a scene whose smooth surface is a map's compiles
+twice on its first load ever only ("Reflections on smooth surfaces"; a generator's file the worker
+leaves unopened once foliage is known and no record names it).
 `early_pipelines_tests.cpp` holds the rule off any device ("the foliage the load will find is the
 early compile's, by the load's rule": each kind of file, one-sided, faint and truncated, a tree and a
 grass by file and by recipe, and a prediction that opens nothing) and on the device by counts ("a
@@ -2471,9 +2472,12 @@ pipeline is the module without it. Only the ray-traced modules include the file.
 arriving later with a smooth material**, in a scene whose load had none, draws as before and is
 logged once by mesh and material ("a smooth material of a tile's mesh reflects the ambient") — the
 masked and stochastic rule, not foliage's, because the constant is fixed when the pipelines are
-made and the forest would otherwise pay for the lines. The early compile (R205) does not predict
-the constant — only the load reads the materials — so a scene with a smooth material makes one
-more compile at load (`early pipeline not taken`, differs in `reflect`). After batch 77's join the worker's one pass over the mesh files still returns only the reflectance and the stochastic request; predicting `reflect` would need the roughness maps' least level too, and is roadmap R263.
+made and the forest would otherwise pay for the lines. **The early compile (R205) predicts the
+constant** (R263, [the decision and its costs](../experiments/early-reflect-prediction.md)): from
+a mesh file's factor alone, and from the record the load writes in `<ddc>/early/reflect/` for the
+first mesh that may reflect, which the next load's worker reads; a map's reflection nothing has
+recorded is guessed false, one compile more on the first load ever, and costs a scene with none
+nothing.
 
 **Where it does not trace**: a device without ray queries, or shadows from the cascaded maps or
 off, draws with a module without the ray, and a smooth surface draws what it drew (the second

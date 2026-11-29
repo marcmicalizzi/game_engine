@@ -22,6 +22,7 @@
 #include <foundation/image/decode.h>
 #include <foundation/io/vfs.h>
 #include <foundation/tunables/tunables.h>
+#include <systems/renderer/early_pipelines.h>  // R263: the record of what may reflect
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/page_source.h>
 #include <systems/renderer/rt_capacity.h>
@@ -5238,6 +5239,9 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
   if (reflective != 0)  // R71: which scenes compile the reflection, said by the load
     ENGINE_LOG_INFO(log_renderer, "materials that may reflect",
                     log::field("materials", reflective));
+  // R263: and recorded, so that the next load's early compile predicts it (early_pipelines.h).
+  if (reflective != 0)
+    record_reflecting_mesh(*data_, mesh_material_base, material_table, table_material);
   // The masked pipelines are chosen before any tile is, from `tile_meshes_masked`. A scene with a
   // mesh room keeps the foliage lines whatever was declared, since a tile may hand a foliage
   // material at any frame (R177; review finding A7): only a closed scene with none drops them.

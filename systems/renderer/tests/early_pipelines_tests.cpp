@@ -15,6 +15,7 @@
 #include <domain/geometry/cluster_file.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/pipeline_batch.h>
+#include <foundation/image/png.h>
 #include <foundation/io/vfs.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
@@ -693,9 +694,15 @@ TEST_CASE("renderer: the foliage the load will find is the early compile's, by t
     CHECK(unknown.foliage);
     MeshDeclarations known;
     known.foliage = true;
+    known.reflect = true;  // R263: the records say a factor's reflection too
     before = mesh_declaration_byte_reads();
     CHECK(read_mesh_declarations(path, known));
     CHECK(mesh_declaration_byte_reads() == before + 2);
+    MeshDeclarations reflect_unknown;
+    reflect_unknown.foliage = true;
+    before = mesh_declaration_byte_reads();
+    CHECK(read_mesh_declarations(path, reflect_unknown));
+    CHECK(mesh_declaration_byte_reads() == before + 3);
     // Section 55 the same way once a reflectance and a transmission are known.
     geometry::ClusterFileMaterialSpecular stated;
     stated.extensions = assets::k_ext_ior;
@@ -858,4 +865,280 @@ TEST_CASE("renderer: a scene's foliage is known when its early compile starts") 
     loads_with_one_compile(gpu.device, handed, true);
   }
 #endif
+}
+
+namespace {
+
+// R263: one triangle with UVs whose one material is `material`, its images `images` (a glTF's
+// `textures` and `images` blocks, or empty).
+std::string uv_triangle_gltf(const std::string& material, const std::string& images) {
+  return std::string(R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],)") +
+         R"("nodes":[{"mesh":0}],"materials":[)" + material + "]," + images +
+         R"("meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":2},"indices":1,)"
+         R"("material":0}]}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,)"
+         R"("type":"VEC3","min":[0,0,0],"max":[1,1,0]},{"bufferView":1,"componentType":5123,)"
+         R"("count":3,"type":"SCALAR"},{"bufferView":2,"componentType":5126,"count":3,)"
+         R"("type":"VEC2"}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},)"
+         R"({"buffer":0,"byteOffset":36,"byteLength":6},{"buffer":0,"byteOffset":44,)"
+         R"("byteLength":24}],"buffers":[{"byteLength":68,"uri":"data:application/)"
+         R"(octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAABAAIAAAAAAAAAAAAAAA)"
+         R"(AAgD8AAAAAAAAAAAAAgD8="}]})";
+}
+
+// A pane as an exporter writes curtain-wall glass: a roughness factor of 1, the value in the
+// metallic-roughness map (G 15, 0.06: surface_reflect_tests.cpp's smooth map), beside the glTF.
+std::string map_smooth_material() {
+  return R"({"name":"pane","pbrMetallicRoughness":{"baseColorFactor":[0.04,0.05,0.06,1],)"
+         R"("metallicFactor":1,"roughnessFactor":1,"metallicRoughnessTexture":{"index":0}}})";
+}
+const char* k_map_images = R"("textures":[{"source":0}],"images":[{"uri":"mr.png"}],)";
+
+bool write_map(const std::string& path, u8 green) {
+  Vector<u8> rgba(64 * 64 * 4);
+  for (u32 i = 0; i < 64 * 64; ++i) {
+    rgba[i * 4 + 0] = 255;
+    rgba[i * 4 + 1] = green;
+    rgba[i * 4 + 2] = 0;
+    rgba[i * 4 + 3] = 255;
+  }
+  return image::write_png(path, 64, 64, 4, std::span<const u8>(rgba.data(), rgba.size())) ==
+         io::Status::Ok;
+}
+
+// What one load of `desc` came to, through the hosts' path: the early compile and its counts,
+// the GPU scene's flag, and the records the worker read.
+struct LoadOutcome {
+  EarlyPipelines::Stats stats;
+  bool reflective = false;
+  u32 early_compiles = 0;
+  u32 at_creation = 0;
+  u64 record_reads = 0;
+};
+LoadOutcome load_once(const gfx::Device& device, const SceneDesc& desc) {
+  LoadOutcome out;
+  ResolvedSettings early_resolved;
+  resolve_settings(RenderSettings{}, device.features(), nullptr, early_resolved);
+  Vector<gfx::PipelineCreation> before;
+  gfx::pipeline_creations(device, before);
+  const u64 reads = reflect_record_reads();
+  EarlyPipelines early;
+  std::string error;
+  REQUIRE_MESSAGE(
+      early.start(device, predict_resolve_variant(desc, early_resolved, gfx::Format::R8G8B8A8Unorm),
+                  std::string(), &error, mesh_files_to_read(desc), reflect_records_of(desc)),
+      error);
+  SceneData data;
+  REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+  ResolvedSettings resolved;
+  resolve_settings(RenderSettings{}, device.features(), &data, resolved);
+  REQUIRE(check_availability(resolved, device.features()) == RenderAvailability::Ok);
+  GpuScene scene;
+  REQUIRE_MESSAGE(scene.create(device, data, resolved, &error), error);
+  SceneRenderer renderer;
+  SceneRenderer::Desc rd;
+  rd.width = k_width;
+  rd.height = k_height;
+  rd.early = &early;
+  REQUIRE_MESSAGE(renderer.create(device, scene, resolved, rd, &error), error);
+  out.stats = early.stats();
+  out.reflective = scene.has_reflective_materials();
+  early.destroy();  // an untaken compile is waited for, so the creations below count it
+  out.record_reads = reflect_record_reads() - reads;
+  Vector<gfx::PipelineCreation> after;
+  gfx::pipeline_creations(device, after);
+  for (u32 i = before.size(); i < after.size(); ++i) {
+    if (after[i].entry != "vs_fullscreen/fs_resolve") continue;
+    ++(after[i].batched ? out.at_creation : out.early_compiles);
+  }
+  return out;
+}
+
+}  // namespace
+
+// R263 (the forest proof of concept's need 186): the reflecting constant by the load's own rule —
+// a factor alone read from the file, a map's least from the record the first load wrote — and the
+// record's bytes, which are a function of the mesh file alone. Off any device.
+TEST_CASE("renderer: what may reflect is the file's factor, or an earlier load's record") {
+  const test::TempDir tmp{"renderer_early_reflect"};
+  const auto write = [&tmp](const char* name, const std::string& bytes) {
+    const std::string path = tmp.file(name);
+    REQUIRE(io::write_file(path, bytes) == io::Status::Ok);
+    return path;
+  };
+  const auto reflects = [](const std::string& path) {
+    MeshDeclarations d;
+    CHECK(read_mesh_declarations(path, d));
+    return d.reflect;
+  };
+  // A glTF's factor under the reflection's end with no map; a map, or a factor of 1, is not the
+  // file's to say; a two-sided leaf's foliage byte keeps it out of the surface class.
+  const auto gltf = [](const char* rough, const char* more) {
+    return uv_triangle_gltf(
+        std::string(R"({"pbrMetallicRoughness":{"roughnessFactor":)") + rough + more + "}}", "");
+  };
+  CHECK(reflects(write("smooth.gltf", gltf("0.05", ""))));
+  CHECK(reflects(write("smooth.glb", glb_bytes(gltf("0.05", "")))));
+  CHECK_FALSE(
+      reflects(write("mapped.gltf", gltf("0.05", R"(,"metallicRoughnessTexture":{"index":0})"))));
+  CHECK_FALSE(reflects(write("rough.gltf", gltf("1", ""))));
+  CHECK_FALSE(reflects(write("plain.gltf", triangle_gltf("{}"))));
+  CHECK_FALSE(reflects(write("leaf.gltf", triangle_gltf(leaf_material("0.4")))));
+  // A container's records the same way: a factor alone, a one-based map slot, a leaf's alpha word.
+  geometry::ClusterFileMaterial pane;
+  pane.roughness = 0.05f;
+  CHECK(reflects(write("smooth.clusters", material_container(pane))));
+  geometry::ClusterFileMaterial mapped = pane;
+  mapped.metallic_roughness_image = geometry::encode_optional_image(0);
+  CHECK_FALSE(reflects(write("mapped.clusters", material_container(mapped))));
+  geometry::ClusterFileMaterial leaf = pane;
+  leaf.alpha = geometry::alpha_word_with_foliage(
+      geometry::encode_alpha_word(assets::k_alpha_opaque, true, 0.5f), 0.8f, 0.0f);
+  CHECK_FALSE(reflects(write("leaf.clusters", material_container(leaf))));
+  CHECK_FALSE(
+      reflects(write("bark.clusters", material_container(geometry::ClusterFileMaterial{}))));
+
+  // The load's half: the first mesh one of whose rows may reflect, under its root.
+  const std::string mesh =
+      write("pane.gltf", uv_triangle_gltf(map_smooth_material(), k_map_images));
+  SceneData data;
+  data.sources.resize(2);
+  data.sources[0].path = write("plain-first.gltf", triangle_gltf("{}"));
+  data.sources[1].path = mesh;
+  Vector<gfx::ResolveMaterial> table(2);
+  table[1].albedo.w = 1.0f;
+  gfx::set_may_reflect(table[1], 15.0f / 255.0f);  // the factor of 1 times the map's least
+  REQUIRE(gfx::material_reflects(table[1]));
+  const Vector<u32> base{0u, 1u};
+  const Vector<u8> marks{1u, 1u};
+  const auto record_under = [&](const std::string& root) {
+    for (SourceMesh& source : data.sources)
+      source.texture_ddc = root;
+    record_reflecting_mesh(data, base, table, marks);
+    std::string bytes;
+    (void)io::read_file(reflect_record_path(root, mesh), bytes);
+    return bytes;
+  };
+  // No derived-data root: nothing written, and nothing to read.
+  record_reflecting_mesh(data, base, table, marks);
+  const std::string first = record_under(tmp.file("ddc-a"));
+  CHECK(first.starts_with("engine.early.reflect/1\n"));
+  CHECK_FALSE(io::exists(reflect_record_path(tmp.file("ddc-a"), data.sources[0].path)));
+  // Two writers of one mesh write the same bytes, and a second write leaves them as they are.
+  CHECK(record_under(tmp.file("ddc-b")) == first);
+  CHECK(record_under(tmp.file("ddc-a")) == first);
+  // Its identity is the file's bytes: the same file, the same identity; another, another.
+  u64 identity = 0;
+  u64 again = 0;
+  REQUIRE(mesh_file_identity(mesh, identity));
+  REQUIRE(mesh_file_identity(mesh, again));
+  CHECK(identity == again);
+  u64 other = 0;
+  REQUIRE(mesh_file_identity(data.sources[0].path, other));
+  CHECK(other != identity);
+  CHECK_FALSE(mesh_file_identity(tmp.file("absent.gltf"), other));
+  // A mesh none of whose rows may reflect records nothing.
+  table[1] = gfx::ResolveMaterial{};
+  const std::string none = tmp.file("ddc-none");
+  for (SourceMesh& source : data.sources)
+    source.texture_ddc = none;
+  record_reflecting_mesh(data, base, table, marks);
+  CHECK_FALSE(io::exists(reflect_record_path(none, mesh)));
+}
+
+// R263: a scene whose only smooth surface is a map's compiles the resolve twice on its first load
+// (the map's least is the load's to find), writes the record, and takes its early pipeline on the
+// second; a factor alone is predicted on the first; a scene with none reads no record.
+TEST_CASE("renderer: a map's reflection is predicted from the record of the load before") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const auto scene_of = [&gpu](const std::string& mesh) {
+    SceneDesc desc;
+    desc.meshes.push_back(mesh);
+    desc.ddc = gpu.tmp.file("ddc");
+    desc.cache = true;
+    desc.materials = gpu.tmp.file("no-pack");
+    return desc;
+  };
+  const std::string dir = gpu.tmp.file("pane");
+  REQUIRE(io::make_directories(dir) == io::Status::Ok);
+  REQUIRE(write_map(dir + "/mr.png", 15));
+  const std::string pane = dir + "/pane.gltf";
+  REQUIRE(io::write_file(pane, uv_triangle_gltf(map_smooth_material(), k_map_images)) ==
+          io::Status::Ok);
+  {
+    INFO("the first load: the map's least is the load's, so the early guess is the plain one");
+    const LoadOutcome first = load_once(gpu.device, scene_of(pane));
+    CHECK(first.reflective);
+    CHECK_FALSE(first.stats.key.reflect);
+    CHECK_FALSE(first.stats.taken);
+    CHECK(first.stats.mismatched == 1);
+    CHECK(first.early_compiles == 1);
+    CHECK(first.at_creation == 1);
+    CHECK(first.record_reads == 0);
+    CHECK(io::exists(reflect_record_path(gpu.tmp.file("ddc"), pane)));
+  }
+  {
+    INFO("the second load: the record names the pane, and the early pipeline is the one drawn");
+    const LoadOutcome second = load_once(gpu.device, scene_of(pane));
+    CHECK(second.reflective);
+    CHECK(second.stats.key.reflect);
+    CHECK(second.stats.taken);
+    CHECK(second.stats.mismatched == 0);
+    CHECK_MESSAGE(second.stats.reason.empty(), second.stats.reason);
+    CHECK(second.early_compiles == 1);
+    CHECK(second.at_creation == 0);
+    CHECK(second.record_reads == 1);
+  }
+  {
+    INFO("the pane's file changed: its record is not taken, and the next load records it again");
+    std::string bytes;
+    REQUIRE(io::read_file(pane, bytes) == io::Status::Ok);
+    REQUIRE(io::write_file(pane, bytes + "\n") == io::Status::Ok);
+    const LoadOutcome changed = load_once(gpu.device, scene_of(pane));
+    CHECK(changed.reflective);
+    CHECK_FALSE(changed.stats.key.reflect);
+    CHECK(changed.stats.mismatched == 1);
+    CHECK(changed.record_reads == 1);
+    const LoadOutcome after = load_once(gpu.device, scene_of(pane));
+    CHECK(after.stats.taken);
+    CHECK(after.stats.key.reflect);
+  }
+  {
+    INFO("a factor alone, on the first load, with no record read");
+    const std::string smooth = gpu.tmp.file("smooth.gltf");
+    REQUIRE(io::write_file(smooth,
+                           uv_triangle_gltf(R"({"pbrMetallicRoughness":{"roughnessFactor":0.05}})",
+                                            "")) == io::Status::Ok);
+    const LoadOutcome first = load_once(gpu.device, scene_of(smooth));
+    CHECK(first.reflective);
+    CHECK(first.stats.key.reflect);
+    CHECK(first.stats.taken);
+    CHECK(first.stats.mismatched == 0);
+    CHECK(first.early_compiles == 1);
+    CHECK(first.at_creation == 0);
+    CHECK(first.record_reads == 0);
+  }
+  {
+    INFO("a scene with none: no record read, the plain resolve compiled once");
+    const std::string rough_dir = gpu.tmp.file("rough");
+    REQUIRE(io::make_directories(rough_dir) == io::Status::Ok);
+    REQUIRE(write_map(rough_dir + "/mr.png", 204));
+    const std::string rough = rough_dir + "/rough.gltf";
+    REQUIRE(io::write_file(rough, uv_triangle_gltf(map_smooth_material(), k_map_images)) ==
+            io::Status::Ok);
+    for (u32 load = 0; load < 2; ++load) {
+      CAPTURE(load);
+      const LoadOutcome plain = load_once(gpu.device, scene_of(rough));
+      CHECK_FALSE(plain.reflective);
+      CHECK_FALSE(plain.stats.key.reflect);
+      CHECK(plain.stats.taken);
+      CHECK(plain.early_compiles == 1);
+      CHECK(plain.at_creation == 0);
+      CHECK(plain.record_reads == 0);
+    }
+    CHECK_FALSE(io::exists(reflect_record_path(gpu.tmp.file("ddc"), rough)));
+  }
 }

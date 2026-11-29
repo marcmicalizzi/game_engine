@@ -32,11 +32,13 @@
 #include <domain/gfx/device.h>
 #include <domain/gfx/rhi.h>
 #include <domain/gfx/shader_library.h>
+#include <domain/gfx/visibility_resolve.h>
 #include <systems/renderer/scene.h>
 
 #include <condition_variable>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 
 namespace engine::renderer {
@@ -55,8 +57,9 @@ struct ResolveVariant {
   bool foliage = false;     // a foliage material (`GpuScene::has_foliage_materials`)
   bool light_cap = false;   // the cap on the shadow rays compiled in (R213, `scene_light_cap`)
   bool specular = false;    // a declared reflectance (R234, `GpuScene::has_specular_materials`)
-  // A smooth material (R71, `GpuScene::has_reflective_materials`): never predicted, since only the
-  // load reads the materials; a scene with one makes one more compile.
+  // A smooth material (R71, `GpuScene::has_reflective_materials`): nothing in the scene file says
+  // it, so it is the worker's (R263, `MeshDeclarations::reflect`): a mesh file's factor alone, or
+  // what an earlier load recorded (`ReflectRecords`).
   bool reflect = false;
   // A material seen through (R235, GpuScene::has_transmitting_materials): from the mesh files,
   // read on the worker (MeshDeclarations::transmit); nothing in the scene file says it.
@@ -106,8 +109,46 @@ struct MeshDeclarations {
   bool foliage = false;
   bool projection = false;  // a material the load projects by its surface's facing (R236)
   bool transmit = false;    // a material seen through (R235): a transmission over 0, not masked
+  // A material that may reflect (R263, `gfx::material_reflects`): a container's or a glTF's
+  // material of the surface class whose roughness factor alone is under the reflection's end, with
+  // no roughness map; a map's least is the load's to find, and the worker's from a record.
+  bool reflect = false;
   bool operator==(const MeshDeclarations&) const noexcept = default;
 };
+
+// **What an earlier load found may reflect** (R263; renderer.md, "Reflections on smooth surfaces";
+// docs/experiments/early-reflect-prediction.md). A roughness map's least is the load's to find
+// (gpu_scene_textures.cpp), and a generated mesh's maps are its generator's, so the worker cannot
+// know them; the load that finds a mesh one of whose materials may reflect records that mesh, and
+// the next load's worker reads the record. One file a mesh, `<ddc>/early/reflect/<16 hex>.txt` (the
+// hash of the mesh's path as the scene names it, normalized), holding the identity of the mesh
+// file's bytes (`mesh_file_identity`) and nothing else, so two writers of one mesh write the same
+// bytes. A record whose identity is not the file's now is not taken; a load with no derived-data
+// root reads and writes none.
+struct ReflectRecords {
+  bool cache = false;  // `SceneDesc::cache`
+  std::string ddc;  // `SceneDesc::ddc`; empty under `cache`: the root the load finds the same way
+  // A handed recipe (`SceneDesc::recipes`) is no file the worker reads: its path's record hash and
+  // its identity, `hash_bytes` over its bytes (`SourceMesh::handed_hash` at the load).
+  Vector<std::pair<u64, u64>> handed;
+};
+// The scene's, as its load will read its derived data: touches no file, and hashes the recipes.
+ReflectRecords reflect_records_of(const SceneDesc& desc);
+// `<ddc>/early/reflect/<16 hex>.txt` for a mesh path.
+std::string reflect_record_path(const std::string& ddc, std::string_view mesh_path);
+// The identity a record holds: the hash of what the worker reads of the file — a container's
+// header (which holds the hash of every byte after it), a `.glb`'s head and JSON chunk, a `.gltf`
+// or a generator's file whole. False for a file of no kind the worker reads, or one unreadable.
+bool mesh_file_identity(const std::string& path, u64& identity);
+// The load's half: the first mesh of `data`, in its order, one of whose material rows (the rows
+// `table_material` marks, from `mesh_base[m]` to the next mesh's) may reflect, recorded under its
+// derived-data root (`SourceMesh::texture_ddc`) unless the same record is there. Best effort: a
+// record not written costs the next load its compile, never a picture.
+void record_reflecting_mesh(const SceneData& data, const Vector<u32>& mesh_base,
+                            const Vector<gfx::ResolveMaterial>& table,
+                            const Vector<u8>& table_material);
+// How many records the worker has read in this process (a listed one, for a mesh it reads).
+u64 reflect_record_reads() noexcept;
 
 // One mesh file the worker reads, with the scene's word over its materials (T150): the mesh's
 // `SceneMeshInfo::sampling`, applied in order over what the file asks, as the load applies it.
@@ -137,13 +178,18 @@ struct MeshFileToRead {
 // `projection` (R236) is the scene's word on the projection, applied after `sampling` by
 // `apply_mesh_projection`; `MeshDeclarations::projection` is any material projected at the end (a
 // glTF's `extras.projection` of "mesh" or "world" in any case, a container's section 33 bit).
+// `reflect` (R263) is a material's factor alone by `gfx::set_may_reflect`'s rule, from a
+// container's material records (read while `foliage` or `reflect` is unknown) or a glTF's
+// materials.
 bool read_mesh_declarations(const std::string& path, MeshDeclarations& out,
                             const Vector<SceneMeshInfo::MaterialSampling>& sampling = {},
                             const Vector<SceneMeshInfo::MaterialProjection>& projection = {});
 
 // The files of `desc.meshes` the worker reads, each with its mesh's `sampling`: a `.gltf`, `.glb`
-// or `.clusters` suffix in any case, or a generator's file whose generator declares foliage, less
-// the procedural empty path and every path `desc.recipes` hands as bytes. Touches no file.
+// or `.clusters` suffix in any case, or a generator's file (R263: any generator's, which a record
+// may name; only one whose generator declares foliage is read for it, and the worker opens neither
+// once foliage is known and no record names it), less the procedural empty path and every path
+// `desc.recipes` hands as bytes. Touches no file.
 Vector<MeshFileToRead> mesh_files_to_read(const SceneDesc& desc);
 
 // How many files `read_mesh_declarations` has opened in this process: for the cases' counts.
@@ -202,9 +248,11 @@ class EarlyPipelines {
   // `mesh_files` (`mesh_files_to_read`) are read on the worker before it compiles, and what they
   // declare joins the key (`specular`, `foliage`, and `stochastic`, which picks the module: the
   // worker takes it from the library after the reads); a refused start reads none of them.
+  // `records` (`reflect_records_of`) is where the worker looks for what an earlier load found may
+  // reflect (R263): listed once, a record read only for a mesh file it reads.
   bool start(const gfx::Device& device, const ResolveVariant& variant,
              const std::string& shader_manifest, std::string* error = nullptr,
-             Vector<MeshFileToRead> mesh_files = {});
+             Vector<MeshFileToRead> mesh_files = {}, ReflectRecords records = {});
 
   // For `SceneRenderer`: whether a pipeline of `key` was started and not taken. Waits for the
   // worker's mesh-file reads (the key is not final before them), never for the compile.

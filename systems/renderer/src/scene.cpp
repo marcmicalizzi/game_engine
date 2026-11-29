@@ -1056,6 +1056,9 @@ bool load_source_mesh(const std::string& path, const SceneDesc& desc, u64 expect
     // The images its parts sample — a recipe's sets, a material pack's — are the load's texture
     // pass's, as a glTF's are (`prepare_scene_textures`; renderer.md, "Built textures").
     adopt_container(generated, where, desc, out, lod, pages);
+    // R263: a handed recipe's identity, what an early compile's record of it holds.
+    if (const MeshRecipe* handed = handed_recipe(desc, path); handed != nullptr)
+      out.handed_hash = hash_bytes(handed->bytes.data(), handed->bytes.size());
     return true;
   }
   // Where a built mesh may already be: a container named outright, or the cache entry this

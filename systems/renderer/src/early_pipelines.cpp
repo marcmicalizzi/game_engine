@@ -3,6 +3,8 @@
 #include "renderer_log.h"
 #include "resolve_classes.h"
 
+#include <core/containers/hash_map.h>
+#include <core/hash/hash.h>
 #include <core/json/json.h>
 #include <core/platform/process.h>
 #include <core/profiling/startup_trace.h>  // a stage for the mesh-file reads: timing, never logic
@@ -143,12 +145,31 @@ bool declares_foliage(bool double_sided, f32 transmit, f32 spread) noexcept {
   return double_sided && (gfx::foliage_code(transmit) | gfx::foliage_code(spread)) != 0u;
 }
 
+// R263: whether a material with no roughness map may reflect, by the load's own rule
+// (`fill_material`, gpu_scene_textures.cpp): its foliage byte first, whose class it tests, then
+// `gfx::set_may_reflect` with the least a material with no map passes, 1.
+bool factor_reflects(f32 roughness, bool double_sided, f32 transmit, f32 spread) noexcept {
+  gfx::ResolveMaterial material;
+  material.albedo.w = roughness;
+  if (double_sided && (transmit > 0.0f || spread > 0.0f))
+    gfx::set_foliage_optics(material, transmit, spread);
+  gfx::set_may_reflect(material, 1.0f);
+  return gfx::material_reflects(material);
+}
+
 // A generated mesh's own optics, by its generator's declaration (`MeshGeneratorDesc::foliage`):
 // none where the path names no generator this build carries, or one that declares nothing.
 bool generated_foliage(std::string_view path, const JsonValue& file) {
   const assets::MeshGeneratorDesc* generator =
       assets::MeshGeneratorRegistry::global().find(assets::mesh_generator_of(path));
   return generator != nullptr && generator->foliage != nullptr && generator->foliage(file);
+}
+
+// Whether the generator `path` names declares foliage on its file.
+bool says_foliage(std::string_view path) {
+  const assets::MeshGeneratorDesc* generator =
+      assets::MeshGeneratorRegistry::global().find(assets::mesh_generator_of(path));
+  return generator != nullptr && generator->foliage != nullptr;
 }
 
 // What one file says of its own materials, before the scene's word is applied over it.
@@ -159,6 +180,7 @@ struct FileFacts {
   Vector<u32> flags;     // `geometry::k_material_sampling_stochastic` where a material asks (T150)
   // R235: a material seen through.
   bool transmit = false;
+  bool reflect = false;  // R263: by its factor alone
 };
 
 bool equal_ignoring_case(std::string_view a, std::string_view b) noexcept {
@@ -208,13 +230,28 @@ void read_gltf_json(std::string_view text, FileFacts& out) {
     if (asks_stochastic(material)) out.flags[index] = geometry::k_material_sampling_stochastic;
     out.flags[index] |= asks_projection(material);  // R236
     ++index;
-    if (out.specular && out.transmit && out.foliage) continue;
+    if (out.specular && out.transmit && out.foliage && out.reflect) continue;
     const JsonValue* ext = material.is_object() ? material.find("extensions") : nullptr;
+    const JsonValue* sided = material.is_object() ? material.find("doubleSided") : nullptr;
+    const JsonValue* dt = ext != nullptr && ext->is_object()
+                              ? ext->find("KHR_materials_diffuse_transmission")
+                              : nullptr;
+    const bool two_sided = sided != nullptr && sided->is_bool() && sided->as_bool();
+    // R263: the import's factor (glTF's default 1) and whether a map multiplies it.
+    const JsonValue* pbr = material.is_object() ? material.find("pbrMetallicRoughness") : nullptr;
+    if (!out.reflect && pbr != nullptr && pbr->is_object()) {
+      const JsonValue* map = pbr->find("metallicRoughnessTexture");
+      const f32 t = dt != nullptr && dt->is_object()
+                        ? json_number(dt->find("diffuseTransmissionFactor"), 0.0f)
+                        : 0.0f;
+      if (!(map != nullptr && map->is_object()) &&
+          factor_reflects(json_number(pbr->find("roughnessFactor"), 1.0f), two_sided,
+                          t <= 0.0f ? 0.0f : (t >= 0.5f ? 1.0f : t / (1.0f - t)), 0.0f))
+        out.reflect = true;
+    }
     if (ext == nullptr || !ext->is_object()) continue;
     // R240: the import's foliage (gltf.cpp, R164-3): a two-sided material's diffuse transmission
     // t > 0, kept as t / (1 - t) and at most 1.
-    const JsonValue* sided = material.find("doubleSided");
-    const JsonValue* dt = ext->find("KHR_materials_diffuse_transmission");
     if (!out.foliage && sided != nullptr && sided->is_bool() && sided->as_bool() && dt != nullptr &&
         dt->is_object()) {
       const f32 t = json_number(dt->find("diffuseTransmissionFactor"), 0.0f);
@@ -263,9 +300,11 @@ MeshFileKind mesh_file_kind(std::string_view path) noexcept {
   if (ends(".gltf")) return MeshFileKind::gltf;
   if (ends(".glb")) return MeshFileKind::glb;
   if (ends(".clusters")) return MeshFileKind::clusters;
+  // Every generator this build carries (R263: an earlier load's record may name its file); only one
+  // that declares foliage has its file read (`read_mesh_declarations`).
   const assets::MeshGeneratorDesc* generator =
       assets::MeshGeneratorRegistry::global().find(assets::mesh_generator_of(path));
-  if (generator != nullptr && generator->foliage != nullptr) return MeshFileKind::generated;
+  if (generator != nullptr) return MeshFileKind::generated;
   return MeshFileKind::none;
 }
 
@@ -337,18 +376,24 @@ void read_clusters(const std::string& path, u64 size, const MeshDeclarations& kn
   if (materials > 65536) return;  // past what any record section is trusted with: not counted
   out.counted = true;
   out.flags.resize(static_cast<u32>(materials), 0u);
-  // R240: a material's foliage optics, in its alpha word (`alpha_word_with_foliage`, R164).
-  if (!known.foliage && materials != 0 &&
+  // R240: a material's foliage optics, in its alpha word (`alpha_word_with_foliage`, R164); R263: a
+  // material with no roughness map whose factor alone may reflect, after that byte.
+  if ((!known.foliage || !known.reflect) && materials != 0 &&
       records_of->element_size == sizeof(geometry::ClusterFileMaterial) &&
       records_of->offset <= size &&
       materials * sizeof(geometry::ClusterFileMaterial) <= size - records_of->offset) {
     Vector<geometry::ClusterFileMaterial> records(static_cast<u32>(materials));
     if (read_range(path, records_of->offset, records.data(),
                    materials * sizeof(geometry::ClusterFileMaterial))) {
-      for (const geometry::ClusterFileMaterial& m : records)
-        out.foliage = out.foliage || declares_foliage(geometry::alpha_word_double_sided(m.alpha),
-                                                      geometry::alpha_word_transmit(m.alpha),
-                                                      geometry::alpha_word_spread(m.alpha));
+      for (const geometry::ClusterFileMaterial& m : records) {
+        const bool sided = geometry::alpha_word_double_sided(m.alpha);
+        const f32 transmit = geometry::alpha_word_transmit(m.alpha);
+        const f32 spread = geometry::alpha_word_spread(m.alpha);
+        out.foliage = out.foliage || declares_foliage(sided, transmit, spread);
+        out.reflect =
+            out.reflect || (geometry::decode_optional_image(m.metallic_roughness_image) < 0 &&
+                            factor_reflects(m.roughness, sided, transmit, spread));
+      }
     }
   }
   // Section 33 holds both the stochastic ask and R236's projection bits: read until both are known.
@@ -460,7 +505,8 @@ bool read_mesh_declarations(const std::string& path, MeshDeclarations& out,
     case MeshFileKind::generated: {  // R240: the generator's word on its file, never a build
       std::string text;
       JsonValue root;
-      if (!out.foliage && read_whole(path, info.size, text) && parse_json(text, root).ok)
+      if (!out.foliage && says_foliage(path) && read_whole(path, info.size, text) &&
+          parse_json(text, root).ok)
         facts.foliage = generated_foliage(path, root);
       break;
     }
@@ -469,6 +515,7 @@ bool read_mesh_declarations(const std::string& path, MeshDeclarations& out,
   out.foliage = out.foliage || facts.foliage;
   out.specular = out.specular || facts.specular;
   out.transmit = out.transmit || facts.transmit;  // R235
+  out.reflect = out.reflect || facts.reflect;     // R263
   // The file's own ask, then the scene's word over it in order (T150): the load's one rule.
   if (!facts.counted) {
     plain_stand_in(sampling, facts.flags);
@@ -478,6 +525,172 @@ bool read_mesh_declarations(const std::string& path, MeshDeclarations& out,
   out.stochastic = out.stochastic || sampled.stochastic;
   out.projection = out.projection || sampled.projection;  // R236
   return true;
+}
+
+// ---- what an earlier load found may reflect (R263)
+// --------------------------------------------------------------------------------------------------
+
+namespace {
+std::atomic<u64> g_reflect_record_reads{0};
+constexpr std::string_view k_reflect_record_format = "engine.early.reflect/1\n";
+
+u64 record_name_hash(std::string_view mesh_path) {
+  const std::string normalized = io::normalize_path(mesh_path);
+  return hash_bytes(normalized.data(), normalized.size());
+}
+
+std::string hex16(u64 v) {
+  char text[17];
+  for (i32 i = 15; i >= 0; --i, v >>= 4)
+    text[i] = "0123456789abcdef"[v & 15u];
+  text[16] = '\0';
+  return text;
+}
+
+bool parse_hex16(std::string_view text, u64& out) {
+  if (text.size() != 16) return false;
+  out = 0;
+  for (const char c : text) {
+    const u64 digit = c >= '0' && c <= '9'   ? u64(c - '0')
+                      : c >= 'a' && c <= 'f' ? u64(c - 'a' + 10)
+                                             : u64{16};
+    if (digit == 16) return false;
+    out = out << 4 | digit;
+  }
+  return true;
+}
+
+std::string record_bytes(u64 identity) {
+  return std::string(k_reflect_record_format) + hex16(identity) + "\n";
+}
+
+// The root the load will read its derived data under (`load_scene`'s rule): `desc.ddc`, or the root
+// above the executable when the file names none; empty when the load reads no cache.
+std::string record_root(const ReflectRecords& records) {
+  if (!records.cache) return {};
+  return records.ddc.empty() ? geometry::find_ddc_root(platform::executable_directory())
+                             : records.ddc;
+}
+
+std::string record_dir(const std::string& ddc) { return io::join_path(ddc, "early/reflect"); }
+
+// The records under `ddc` by name, sorted: a listing, no record read.
+Vector<u64> listed_records(const std::string& ddc) {
+  Vector<u64> out;
+  Vector<io::DirEntry> entries;
+  if (ddc.empty() || io::list_directory(record_dir(ddc), entries) != io::Status::Ok) return out;
+  for (const io::DirEntry& entry : entries) {
+    u64 name = 0;
+    if (!entry.is_directory && entry.name.size() == 20 && entry.name.ends_with(".txt") &&
+        parse_hex16(std::string_view(entry.name).substr(0, 16), name))
+      out.push_back(name);
+  }
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
+std::string record_file(const std::string& ddc, u64 name) {
+  return io::join_path(record_dir(ddc), hex16(name) + ".txt");
+}
+
+// Whether the record named `name` holds `identity`.
+bool record_holds(const std::string& ddc, u64 name, u64 identity) {
+  g_reflect_record_reads.fetch_add(1, std::memory_order_relaxed);
+  std::string text;
+  return io::read_file(record_file(ddc, name), text) == io::Status::Ok &&
+         text == record_bytes(identity);
+}
+
+// Whether the record for `path` holds the file's identity now.
+bool record_confirms(const std::string& ddc, const std::string& path) {
+  u64 identity = 0;
+  return mesh_file_identity(path, identity) && record_holds(ddc, record_name_hash(path), identity);
+}
+}  // namespace
+
+ReflectRecords reflect_records_of(const SceneDesc& desc) {
+  ReflectRecords out;
+  out.cache = desc.cache;
+  out.ddc = desc.ddc;
+  if (!desc.cache || desc.recipes.empty()) return out;
+  // Named by the scene's mesh path, as the load's `SourceMesh::path` is; a recipe is found by its
+  // path exactly here (a mesh whose recipe the load finds by its end only is not predicted).
+  HashMap<u64, u32> recipe_of;
+  for (u32 r = 0; r < desc.recipes.size(); ++r)
+    recipe_of.try_emplace(record_name_hash(desc.recipes[r].path), r);
+  for (const std::string& mesh : desc.meshes) {
+    const u64 name = record_name_hash(mesh);
+    const u32* r = recipe_of.find_value(name);
+    if (r == nullptr || desc.recipes[*r].path != mesh) continue;
+    const std::string& bytes = desc.recipes[*r].bytes;
+    out.handed.push_back({name, hash_bytes(bytes.data(), bytes.size())});
+  }
+  return out;
+}
+
+std::string reflect_record_path(const std::string& ddc, std::string_view mesh_path) {
+  return record_file(ddc, record_name_hash(mesh_path));
+}
+
+bool mesh_file_identity(const std::string& path, u64& identity) {
+  const MeshFileKind kind = mesh_file_kind(path);
+  io::FileInfo info;
+  if (kind == MeshFileKind::none || io::stat_file(path, info) != io::Status::Ok) return false;
+  if (kind == MeshFileKind::clusters) {
+    // The header holds the hash of every byte after it (`ClusterFileHeader::content_hash`).
+    geometry::ClusterFileHeader header;
+    if (info.size < sizeof(header) || !read_range(path, 0, &header, sizeof(header))) return false;
+    identity = hash_bytes(&header, sizeof(header));
+    return true;
+  }
+  if (kind == MeshFileKind::glb) {
+    u32 head[5] = {};
+    if (info.size < sizeof(head) || !read_range(path, 0, head, sizeof(head)) ||
+        u64{head[3]} > info.size - sizeof(head) || head[3] > (64u << 20))
+      return false;
+    std::string text(head[3], '\0');
+    if (!read_range(path, sizeof(head), text.data(), head[3])) return false;
+    identity = hash_combine(hash_bytes(head, sizeof(head)), hash_bytes(text.data(), text.size()));
+    return true;
+  }
+  std::string text;
+  if (!read_whole(path, info.size, text)) return false;
+  identity = hash_bytes(text.data(), text.size());
+  return true;
+}
+
+void record_reflecting_mesh(const SceneData& data, const Vector<u32>& mesh_base,
+                            const Vector<gfx::ResolveMaterial>& table,
+                            const Vector<u8>& table_material) {
+  const u32 meshes = std::min<u32>(data.sources.size(), mesh_base.size());
+  for (u32 m = 0; m < meshes; ++m) {
+    const SourceMesh& source = data.sources[m];
+    const u32 end = m + 1 < meshes ? mesh_base[m + 1] : table.size();
+    bool reflects = false;
+    for (u32 e = mesh_base[m]; e < end && e < table.size() && !reflects; ++e)
+      reflects = (e >= table_material.size() || table_material[e] != 0) &&
+                 gfx::material_reflects(table[e]);
+    u64 identity = source.handed_hash;  // a handed recipe's bytes, or the file's
+    if (!reflects || source.texture_ddc.empty() ||
+        (identity == 0 && !mesh_file_identity(source.path, identity)))
+      continue;
+    // The first such mesh is enough: the worker stops at the first file that says so.
+    const std::string path = reflect_record_path(source.texture_ddc, source.path);
+    const std::string bytes = record_bytes(identity);
+    std::string held;
+    if (io::read_file(path, held) == io::Status::Ok && held == bytes) return;
+    const io::Status made = io::make_directories(record_dir(source.texture_ddc));
+    const io::Status wrote =
+        made == io::Status::Ok ? io::write_file_atomic(path, bytes) : made;  // whole or old
+    ENGINE_LOG_INFO(log_renderer, "a mesh that may reflect, recorded for the early compile",
+                    log::field("mesh", source.path), log::field("record", path),
+                    log::field("written", wrote == io::Status::Ok));
+    return;
+  }
+}
+
+u64 reflect_record_reads() noexcept {
+  return g_reflect_record_reads.load(std::memory_order_relaxed);
 }
 
 Vector<MeshFileToRead> mesh_files_to_read(const SceneDesc& desc) {
@@ -575,7 +788,7 @@ void EarlyPipelines::wait_for_reads(std::unique_lock<std::mutex>& lock) const {
 
 bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& variant,
                            const std::string& shader_manifest, std::string* error,
-                           Vector<MeshFileToRead> mesh_files) {
+                           Vector<MeshFileToRead> mesh_files, ReflectRecords records) {
   const auto fail = [&](std::string sentence) {
     stats_.reason = sentence;
     if (error != nullptr) *error = std::move(sentence);
@@ -602,7 +815,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
   stats_.key.foliage = variant.foliage;
   stats_.key.light_cap = variant.light_cap;
   stats_.key.specular = variant.specular;
-  stats_.key.reflect = variant.reflect;  // R71
+  stats_.key.reflect = variant.reflect;        // R71
   stats_.key.projection = variant.projection;  // R236
   stats_.key.layout = bindless_.capacity();
   stats_.mesh_files = mesh_files.size();
@@ -620,7 +833,8 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
   // R235: the switch as the load will read it, here on the calling thread. Off, no material is
   // marked seen through, so the fact is known (false) before any file is read.
   const bool through = surface_transmit_enabled();
-  worker_ = std::thread([this, files = std::move(mesh_files), predicted = variant, through] {
+  worker_ = std::thread([this, files = std::move(mesh_files), predicted = variant, through,
+                         records = std::move(records)] {
     // **The mesh files' declarations, here and not on the load's thread** (renderer.md, "The
     // resolve compiles from the scene file"): one read a file, in the scene's order, until every
     // fact the key takes from them is known. A fact added to `MeshDeclarations` adds its term to
@@ -631,16 +845,39 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     declared.foliage = predicted.foliage;  // R240
     declared.projection = predicted.projection;
     declared.transmit = through && predicted.transmit;  // R235
+    declared.reflect = predicted.reflect;               // R263
     const auto known = [through](const MeshDeclarations& d) {
-      return d.specular && d.stochastic && d.foliage && d.projection && (d.transmit || !through);
+      return d.specular && d.stochastic && d.foliage && d.projection && d.reflect &&
+             (d.transmit || !through);
     };
     u32 opened = 0;
+    u32 listed = 0;
     {
       ENGINE_STARTUP_STAGE("early resolve mesh reads");
+      // R263: what earlier loads recorded may reflect, listed once; a record is read only for a
+      // file of this list whose path names one.
+      const std::string root = declared.reflect ? std::string() : record_root(records);
+      const Vector<u64> names = listed_records(root);
+      listed = names.size();
+      for (const auto& [name, identity] : records.handed) {  // a handed recipe: no file to read
+        if (declared.reflect || names.empty()) break;
+        if (std::binary_search(names.begin(), names.end(), name) &&
+            record_holds(root, name, identity))
+          declared.reflect = true;
+      }
       for (const MeshFileToRead& file : files) {
         if (known(declared)) break;
+        const bool named =
+            !declared.reflect && !names.empty() &&
+            std::binary_search(names.begin(), names.end(), record_name_hash(file.path));
+        // R240's left-over: a generator's file says only its foliage, and through a record its
+        // reflection, so once both are known or unrecorded it is not opened at all.
+        if (!named && mesh_file_kind(file.path) == MeshFileKind::generated &&
+            (declared.foliage || !says_foliage(file.path)))
+          continue;
         opened +=
             read_mesh_declarations(file.path, declared, file.sampling, file.projection) ? 1u : 0u;
+        if (named && !declared.reflect && record_confirms(root, file.path)) declared.reflect = true;
       }
       profiling::trace_items(opened);
     }
@@ -662,9 +899,10 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
         stats_.done = true;
       }
       stats_.key.specular = declared.specular;
-      stats_.key.foliage = declared.foliage;  // R240
+      stats_.key.foliage = declared.foliage;               // R240
       stats_.key.transmit = through && declared.transmit;  // R235: off at the load, none
-      stats_.key.projection = declared.projection;  // R236
+      stats_.key.projection = declared.projection;         // R236
+      stats_.key.reflect = declared.reflect;               // R263
       stats_.mesh_files_read = opened;
       stats_.read = true;
     }
@@ -673,6 +911,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
         log_renderer, "early pipeline read its mesh files", log::field("files", files.size()),
         log::field("read", opened), log::field("specular", declared.specular),
         log::field("stochastic", declared.stochastic), log::field("foliage", declared.foliage),
+        log::field("reflect", declared.reflect), log::field("reflect_records", listed),
         log::field("shader",
                    module != nullptr ? std::string_view(module->name) : std::string_view()));
     if (module == nullptr) return;
@@ -684,7 +923,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     desc.color_format = stats_.key.color_format;
     desc.specialization =
         resolve_specialization(declared.foliage, stats_.key.light_cap, declared.specular,
-                               stats_.key.reflect, stats_.key.transmit, declared.projection);
+                               declared.reflect, stats_.key.transmit, declared.projection);
     gfx::PipelineHandle made;
     std::string failure;
     const i64 begin = time::monotonic_ns();
@@ -784,7 +1023,7 @@ void start_early_resolve(EarlyPipelines& early, const gfx::Device& device, const
   // Neither argument touches a file: the mesh files are read on the worker, after `start`'s
   // refusals, so a refused start reads none of them, and the load's thread reads none at all.
   if (!early.start(device, predict_resolve_variant(desc, resolved, color_format), shader_manifest,
-                   &why, mesh_files_to_read(desc))) {
+                   &why, mesh_files_to_read(desc), reflect_records_of(desc))) {
     ENGINE_LOG_INFO(log_renderer, "early pipeline not started", log::field("reason", why));
   }
 }

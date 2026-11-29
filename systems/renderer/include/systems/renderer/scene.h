@@ -888,6 +888,7 @@ struct SourceMesh {
   u32 file_materials = ~0u;
   std::string image_dir;  // what the relative image paths are relative to
   std::string path;       // the mesh as the scene named it (a form: its source's); for sentences
+  u64 handed_hash = 0;    // R263: `hash_bytes` over a handed recipe's bytes (`MeshRecipe`), or 0
   u32 primitives = 0;     // glTF primitives merged into it; 0 from a container
   const char* cache = "none";  // "file", "hit", "miss", or "none"
   // The `.clusters` container this mesh's bytes are in: the file a `--mesh x.clusters` named, the

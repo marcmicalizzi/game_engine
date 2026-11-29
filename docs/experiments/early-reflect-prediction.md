@@ -1,0 +1,78 @@
+# The early compile predicts the reflecting constant (R263)
+
+Roadmap R263 (the forest proof of concept's need 186; R253's item). The page for the decision and
+its costs; the behaviour is on [renderer](../subsystems/renderer.md) ("Reflections on smooth
+surfaces", the paragraph on the early compile) and the API in `systems/renderer/early_pipelines.h`.
+
+## What was measured
+
+Since the mirror rays (R71) the resolve's family sets `k_scene_reflect` (specialization constant
+71) where one material row of the load passes `gfx::material_reflects`: a material of the surface
+class whose roughness factor times the least its roughness map gives at the level nearest 32 x 32
+(`gfx::set_may_reflect`, found in `gpu_scene_textures.cpp` from the built chain) is under
+`k_reflect_roughness_end`. The early compile's worker read the mesh files for every other fact of
+the key and left this one false, so a scene with one such material started the right module with
+the wrong constant, and the renderer's creation threw it away and compiled the largest module again
+on the load's own thread. On the forest's world (binaries 512f229c, 3840 x 2160) every load
+mismatched ("differs in reflect"), and the first load on new binaries spent 338 s of one thread in
+`renderer` / `pipelines` on `visibility_resolve_rt_water_terrain_stochastic` before its first
+frame, its trace 986 s against 624 s; with the driver's cache warm it costs nothing, so it lands on
+the first load after every change of binaries. The forest staging's materials hold none that may
+reflect, which is why the join's staging loads showed no mismatch.
+
+## Where the answer can be known before the load reads an image
+
+| Where | What it costs | Why not, or why |
+|---|---|---|
+| The load's pass moved to the worker | the worker would build the generated meshes and hash every image before it compiles: the load itself | the worker's job is to start minutes earlier, not to repeat the load |
+| The least kept with the built texture, keyed by its `.tex` key (the brief's starting form) | one small entry per roughness map; the worker must name each map's key | the worker cannot name the keys: a generated mesh's maps are its generator's (its container's key is the generator's inputs, its maps' options the part's UV edges, the scene's caps and classes move them), and an image named by path has no key until the load hashes it |
+| The least keyed by the source image's bytes | the worker would need each image's identity (a pack's from its index, any other file read) | the least is the built chain's, which depends on the options, so two writers of one source could write two values and the prediction and the load could disagree |
+| **The load's own answer, recorded per mesh file** (chosen) | one record per scene load at most (the first mesh that may reflect), a listing of one directory and one small read on the next load | the answer is `gfx::material_reflects` itself, so the two cannot disagree for the same bytes; the worker can name every mesh file it reads, and a handed recipe by its bytes |
+
+**The record.** `<ddc>/early/reflect/<16 hex>.txt`, the hash of the mesh's path as the scene names
+it (normalized), holding a format line and the identity of the mesh file's bytes as the worker reads
+them: a container's header (which holds the hash of every byte after it), a `.glb`'s head and JSON
+chunk, a `.gltf` or a generator's file whole, a handed recipe's bytes. The load writes it for the
+first mesh, in the scene's order, one of whose material rows may reflect (`record_reflecting_mesh`,
+from `GpuScene::create` where the scene's count is taken), unless the same bytes are there: the
+worker stops at the first file that says so, so one is enough. Two processes writing the same
+record write the same bytes (the content is a function of the file alone), through
+`io::write_file_atomic`, so a reader sees one whole record or none. A load with no derived-data
+root reads and writes none.
+
+**What a stale record does.** A record whose identity is not the file's now is not taken, and the
+next load that finds the mesh reflects writes it again. What a record cannot see — a glTF's sibling
+image repainted under the same JSON, a pack changed under a generator's file, a binary whose
+generator makes other materials from the same file — makes it wrong either way at worst, and a wrong
+prediction is one more compile, never a wrong picture: the renderer's creation asks with the load's
+own flag and makes its own pipeline when the keys differ.
+
+**One rule, one source.** The factor-only case is the worker's own on the first load: a container's
+material records and a glTF's materials, through the load's functions (`gfx::set_foliage_optics`
+for the class, then `gfx::set_may_reflect` with the least a material with no map passes, 1, then
+`gfx::material_reflects`). A map's least is never computed on the worker: the record is the load's
+answer.
+
+## The guess for a mesh nothing has recorded yet
+
+| Guess | Wrong when | What it costs then |
+|---|---|---|
+| **false** (kept) | a scene whose only smooth surface is a map's, on the first load ever (and after its first such mesh's file changes) | one compile on the load's thread: the forest's 338 s cold, nothing warm, and the record makes it once |
+| true | every scene with a map and no smooth surface: the staging, most imported content | the same compile, on every such scene's first load after new binaries, which is most scenes |
+| start both | never wrong | a second driver compile beside the first on every scene the worker cannot decide: the cold resolve's 6 GiB of commit (W156, [the resolve's cold compile](resolve-cold-compile.md)) and a core for minutes, for a pipeline a scene with no smooth surface never draws |
+
+A scene with no smooth surface must pay nothing: only false does that. It also reads no record (the
+listing is empty, or names none of its files).
+
+## R240's left-over
+
+The worker listed and read 3,531 mesh files on the forest's staging (175 ms against 107 ms warm,
+6.9 s cold) because it opened every generator's file even with the foliage word known from the
+scene file. A generator's file says only its foliage (by its generator) and, through a record, its
+reflection, so once foliage is known and no record names the file it is not opened at all. Every
+generator's file is now on the worker's list (a record may name a rock's or a ruin's), and only one
+whose generator declares foliage is ever read for it.
+
+## The staging pair
+
+Owed at the time of writing: see roadmap R263 for the figures once flown.
