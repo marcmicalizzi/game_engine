@@ -10,16 +10,20 @@
 //   H1  the near rung to the coarse rung inside the near form's cluster DAG, by projected error
 //       (the distance the CPU cut finds, printed below);
 //   H2  the near form to the card form across the band of distance (`renderer.flora.sward_near_m`,
-//       the band's centre: both forms whole, the step the band spreads over its width);
+//       the band's centre: both forms whole, the step the band spreads over its width). Here it is
+//       the near form's own DAG forced to its card rung (`lod_px` 1000), the rung the card form is
+//       cut from, not the band's two instances: the fixture has no hand-off pair;
 //   H3  the card form to nothing at the next ring's outer edge (160 m here, where the world's
 //       second ring ends at its least).
 //
 // The load-in's ramp (a tile's blades fading in over 30 frames) and the far field coming to rest
 // (`renderer.flora.field_rest_m`) are motion over frames, not a level of the picture; the walk's
-// rates are counted on the CPU (`crossings_per_second`). The case's checks are counts: each side of
-// each pair drew the level it was asked for, and a strip handed to nothing drew nothing; the
-// table is the measure. `ENGINE_SWARD_STEPS_HEIGHT` (2160 for the owner's 3840 x 2160) sets the
-// frame's height, 1080 by default so the suites' run stays small.
+// rates are counted on the CPU (`crossings_per_second`). The case's checks are counts: H1 is no
+// nearer than the coarse rung's geometric error allows (a check of the CPU cut, so it holds with
+// no device too), each side of each pair drew the level it was asked for, a strip handed to
+// nothing drew nothing, and at least one configuration was measured; the table is the measure.
+// `ENGINE_SWARD_STEPS_HEIGHT` (2160 for the owner's 3840 x 2160) sets the frame's height, 1080 by
+// default so the suites' run stays small.
 
 #include "shadow_fixture.h"
 #include "sward_steps.h"
@@ -242,11 +246,8 @@ struct Config {
 }  // namespace
 
 TEST_CASE("sward steps: each hand-off's step, the patch drawn either side of its level change") {
-  Gpu gpu;
-  if (!gpu.ok) {
-    MESSAGE("renderer unavailable here: " << gpu.why);
-    return;
-  }
+  // The CPU cook, the CPU cut and the walk come first and need no device, so the card (and the
+  // machine's GPU lock, which the device takes) is held only for the frames.
   const test::TempDir tmp("renderer_sward_steps");
   REQUIRE(tmp.ok());
   const std::string ground = slashes(tmp.file("ground.gltf"));
@@ -262,6 +263,7 @@ TEST_CASE("sward steps: each hand-off's step, the patch drawn either side of its
   // default, no fade, seen from a 1.7 m eye `d` metres away: the triangles of each DAG level it
   // draws, and the distances where that changes.
   f64 h1 = 0.0;
+  f32 coarse_error = 0.0f;  // the coarse rung's geometric error: its clusters' own, the smallest
   {
     SceneDesc desc;
     desc.meshes.push_back(ground);
@@ -308,6 +310,7 @@ TEST_CASE("sward steps: each hand-off's step, the patch drawn either side of its
           pcov_hi = std::max(pcov_hi, par_c);
         }
       }
+      if (l == 1 && clusters > 0) coarse_error = own_lo;
       MESSAGE("level " << l << ": " << clusters << " clusters, " << tris << " triangles, own error "
                        << own_lo << ".." << own_hi << " m, parent " << par_lo << ".." << par_hi
                        << " m, coverage own " << cov_lo << ".." << cov_hi << " parent " << pcov_lo
@@ -341,7 +344,7 @@ TEST_CASE("sward steps: each hand-off's step, the patch drawn either side of its
     // frame's horizontal half-angle and out to the band's end (29 m, where the near form ends),
     // and the triangles the near form's cut draws for them.
     const f64 half_w = std::atan(std::tan(static_cast<f64>(k_fov_y) * 0.5) * 16.0 / 9.0);
-    u64 meadow_tris = 0;
+    u64 meadow_tris = 0, meadow_clusters = 0;
     u32 meadow_patches = 0;
     for (i32 j = 0; j < 30; ++j) {
       for (i32 i = -30; i < 30; ++i) {
@@ -357,16 +360,25 @@ TEST_CASE("sward steps: each hand-off's step, the patch drawn either side of its
         for (u32 c = 0; c < part.cluster_count; ++c) {
           const u32 g = part.first_cluster + c;
           const u32 cover = coverage.empty() ? geometry::k_lod_no_coverage : coverage[c];
-          if (geometry::lod_selects(data.lod.lod[g], view, cover))
+          if (geometry::lod_selects(data.lod.lod[g], view, cover)) {
             meadow_tris += data.lod.mesh.clusters[g].triangle_count;
+            ++meadow_clusters;
+          }
         }
       }
     }
-    MESSAGE("the walker's meadow to 29 m (" << height << " rows): " << meadow_patches
-                                            << " patches in the frame, " << meadow_tris
-                                            << " triangles in the near form's cut");
+    // The clusters as well as the triangles: under `--raster rt` each drawn cluster of a sward is a
+    // cluster acceleration structure built from its pool block every frame.
+    MESSAGE("the walker's meadow to 29 m ("
+            << height << " rows): " << meadow_patches << " patches in the frame, " << meadow_tris
+            << " triangles and " << meadow_clusters << " clusters in the near form's cut");
   }
   REQUIRE(h1 > 0.0);
+  REQUIRE(coarse_error > 0.0f);
+  // H1 is where the coarse rung's geometric error is a pixel off (less the patch's sphere, and the
+  // 0.25 m step of the walk above): the blades are not handed to it nearer. Before G236 the
+  // coverage word handed them over five times nearer (2.75 m at 1080 rows, against 12.25 m).
+  CHECK(h1 >= 0.97 * static_cast<f64>(coarse_error) * static_cast<f64>(proj));
 
   // ---- the walk's rates (CPU) -----------------------------------------------------------------
   const f64 half_h = std::atan(std::tan(static_cast<f64>(k_fov_y) * 0.5) * 16.0 / 9.0);
@@ -386,6 +398,11 @@ TEST_CASE("sward steps: each hand-off's step, the patch drawn either side of its
   }
 
   // ---- the fixture -----------------------------------------------------------------------------
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
   const Config configs[] = {
       {"traced walker flat noon", true, 1.7f, 0.0f, 90.0f, 60.0f},
       {"traced walker flat low-with", true, 1.7f, 0.0f, 90.0f, 10.0f},
@@ -473,8 +490,12 @@ TEST_CASE("sward steps: each hand-off's step, the patch drawn either side of its
       }
     };
     CapturedFrame fine, coarse, whole, cards, none;
+    // H1's two sides: half and one and a half times the threshold, so the strip is the near rung
+    // alone before and the coarse rung alone after. The card rung's switch is about 2.5 times
+    // H1's distance, so twice the threshold reached it on the strip's far side from 10 m up at
+    // 1080 rows; one and a half keeps every strip of every configuration short of it.
     shot(0.5f, fine);
-    shot(2.0f, coarse);
+    shot(1.5f, coarse);
     shot(1.0f, whole);
     shot(1000.0f, cards);
     Vector<u32> moved;
@@ -529,6 +550,7 @@ TEST_CASE("sward steps: each hand-off's step, the patch drawn either side of its
       if (p.strip == &a) {
         CHECK(lb[1] + lb[2] == 0);  // before: the near rung alone
         CHECK(la[0] == 0);          // after: none of it
+        CHECK(la[2] == 0);          // and none of the cards: the coarse rung alone
       }
       if (p.strip == &b) CHECK(la[0] + la[1] == 0);  // the card form: the card rung alone
     }
@@ -537,6 +559,9 @@ TEST_CASE("sward steps: each hand-off's step, the patch drawn either side of its
     scene.destroy();
   }
   MESSAGE(measured << " configurations measured at " << width << " x " << height);
+  // Every configuration may skip on its own (no ray queries, no posed field), but a device that
+  // runs the case measures at least one: the cascaded maps' run on every tier.
+  CHECK(measured > 0);
 }
 
 #endif  // ENGINE_RENDERER_TESTS_FLORA

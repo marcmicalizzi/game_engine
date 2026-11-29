@@ -145,10 +145,16 @@ shorter than the natural source range. Both rungs sample the taper shoulder; coa
 retain every shoot and reduce curve tessellation. Sixteen spatial bake groups/m² each have
 three orthogonal cards, 128-pixel tiles and one-texel margins. `fit_lods` (default true) fits coarse width (0.75–1.25 scale) and card alpha cutoff at cook time against four 128-pixel near projections; the public 256-pixel probe checks the result independently. `card_cutoff` is the initial fit candidate, or the exact cutoff when fitting is off. Fitting preserves near geometry and costs no runtime work. It fits covered area, not pixelwise silhouettes or parallax. Coverage acceptance is measured,
 not implied by those geometry counts. **The levels nest by bake group and are never decimated**
-(G236, `k_sward_version` 9): a group's blades, its coarse ribbons and its three cards are one
-sub-tree of `build_cluster_lod_hierarchy`, so a group hands over on its own sphere, and the coarse
-rung's coverage error is its geometric error times the foliage threshold's default, so the blades
-go to it where it is a pixel off (25 m at 3840 x 2160), not five times nearer
+(G236, `k_sward_version` 9): a group's blades and its coarse ribbons are one sub-tree of
+`build_cluster_lod_hierarchy` and the cards one element over all of them, so the blades hand over
+on the sphere of the coarse level's cluster group above them (one bake group each at the default
+recipe, whose group's ribbons fill more than a cluster) and the card rung clusters as three, as
+before. The coarse rung's coverage error is its geometric error times the foliage threshold's
+default (0.0599976 m as a half float for 12 mm), so the blades go to it where it is a pixel off
+(24.75 to 25.5 m at 3840 x 2160, inside the 21 to 29 m hand-off band; 12.25 m at 1080 rows), not
+five times nearer. That is the geometric rule only while `renderer.lod.foliage_px` is at most five
+times `lod_px`: at 10 px the step comes back at half the distance. Above about 2,500 rows the near
+form never draws the coarse rung
 ([the steps, measured](../experiments/grass-sward.md#the-steps-between-the-swards-levels-g236)).
 
 The 2400/m² default budget still counts every emitted level and refuses an insufficient cap.

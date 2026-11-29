@@ -381,14 +381,20 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
   chain.leaf_first_index = 0;
   chain.leaf_index_end = near_end;
   // G236: **the levels nest by bake group** (geometry's `build_cluster_lod_hierarchy`, as the
-  // alpine mat's and the trees' do): a near blade's triangles name its group, the group's coarse
-  // ribbons name it too and stand under its three cards, so each group hands over on its own
-  // sphere and **no decimation runs**. Until this date the near rung was decimated as any mesh is
-  // before the first authored level, six levels down to 20 triangles a patch, and those levels
-  // (blades collapsed at a few millimetres of error, most of the patch's coverage gone) were kept
-  // off the picture only by the coverage word they inherited from the coarse rung, which handed the
-  // whole patch to the coarse ribbons at five times their geometric distance (grass-sward.md, "The
-  // steps between the sward's levels (G236)"). Elements are the groups that hold a blade, in order.
+  // alpine mat's and the trees' do): a near blade's triangles name its group and the group's coarse
+  // ribbons name it too, so the blades hand over to the coarse rung on the sphere of the coarse
+  // level's cluster group above them (at the default recipe one bake group each, because a group's
+  // ribbons fill more than one cluster) and **no decimation runs**. The cards are one element,
+  // under which every coarse group stands: sixteen elements of 12 vertices would be cut into runs
+  // of at most a cluster's 64 (5 + 5 + 5 + 1, four clusters where the patch had three), and the
+  // card rung is every far patch of a world's sward; the coarse-to-card switch (about 62 m at
+  // 3840 x 2160) is past the near form's band, so per-group spheres there buy nothing. Until this
+  // date the near rung was decimated as any mesh is before the first authored level, six levels
+  // down to 20 triangles a patch, and those levels (blades collapsed at a few millimetres of error,
+  // most of the patch's coverage gone) were kept off the picture only by the coverage word they
+  // inherited from the coarse rung, which handed the whole patch to the coarse ribbons at five
+  // times their geometric distance (grass-sward.md, "The steps between the sward's levels (G236)").
+  // Elements are the groups that hold a blade, in order.
   Vector<u32> element_of_group(groups, ~0u);
   u32 elements = 0;
   for (const Blade& b : blades)
@@ -417,8 +423,7 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
     coarse.indices.push_back(out.indices[i]);
   out.indices.resize(near_end);
   coarse.elements = elements;
-  for (u32 e = 0; e < elements; ++e)
-    coarse.parent_of_element.push_back(e);  // a group's ribbons stand under its own cards
+  coarse.parent_of_element.assign(elements, 0u);  // every group's ribbons stand under the cards
   chain.levels.push_back(std::move(coarse));
   TreeLevel cards;
   cards.error = std::max(.05f, profile.length_max_m * .5f);
@@ -489,10 +494,10 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
       cards.jobs.push_back(std::move(job));
     }
     for (u32 t = cards_before; t < out.indices.size(); t += 3)
-      cards.element_of_triangle.push_back(element_of_group[group]);
+      cards.element_of_triangle.push_back(0u);
     ++cards.groups;
   }
-  cards.elements = elements;  // the last level: no parents
+  cards.elements = 1;  // the last level, one element: no parents
   for (u32 i = near_end; i < out.indices.size(); ++i)
     cards.indices.push_back(out.indices[i]);
   out.indices.resize(near_end);

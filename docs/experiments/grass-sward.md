@@ -741,7 +741,9 @@ band's centre (25 m) and 16 x 24 at 160 m. Each strip is drawn **one frame befor
 after its level changes, with everything else held**: the same eye, the world clock at 0 (so the
 same gust phase), no accumulation, `lod_fade` 0 (the levels themselves: the cross-fade spreads a
 step over 10 % of the distance, it does not size it). The level is forced through the frame's LOD
-threshold (`FrameDesc::lod_px`): 0.5 against 2 px for H1, 1 against 1000 px for H2, and the
+threshold (`FrameDesc::lod_px`): 0.5 against 1.5 px for H1 (2 px until the mend's read: from
+10 m up at 1080 rows it reached the card rung on the strip's far side, whose switch is about 2.5
+times H1's distance; at 4K both draw the coarse rung alone), 1 against 1000 px for H2, and the
 strip moved out of view for H3; the case checks by the ids' cluster levels that each side drew the
 level it was asked for. Nine configurations: the owner's `--raster rt --shadows rt` and the
 second column's hardware rasterizer with the cascaded maps; a walker's eye (1.7 m) and 10 m up;
@@ -755,7 +757,9 @@ after over before); **ΔE\*ab (CIE 1976)** between the mean colours of the strip
 of the whole window, a mean being the mean of linear light converted once to CIELAB (sRGB
 primaries, D65, the CIE's ε and κ), where 2.3 is the usual just-noticeable difference (Sharma
 2003); the top edge's rise, the mean over columns of the topmost strip pixel, in pixels and in cm
-at the strip; and the share of the window whose pixel moves by more than 10 ΔE\*ab. Along a walk
+at the strip; and the share of the window whose pixel moves by more than 10 ΔE\*ab (a threshold
+that is this row's own choice, well above the noticeable, so it counts redrawn structure rather
+than shading noise; it has no citation). Along a walk
 (CPU, `crossings_per_second`): the patches a second whose centre crosses a hand-off's distance
 inside the frame, at 1.4 and 4.5 m/s on a 1 m lattice, which the tool's case holds to the flux
 v 2d sin(half-angle) within 5 %.
@@ -803,7 +807,8 @@ the fixture: owed.
 
 ### Which step is the worst, and why it is a step
 
-**By pixels redrawn, H1**, under every configuration that sees it: half the strip's pixels change
+**By pixels redrawn, H1** (ranking the steps by the pixels they redraw a second is this row's own
+choice of what jars most), under every configuration that sees it: half the strip's pixels change
 by more than 10 ΔE\*ab while its coverage and mean colour hold (x1.01, ΔE under 1), so it is not a
 change of tone but of **structure**: the blades are redrawn as other blades, about 4,500 pixels a
 patch at 4K, eleven to thirty-six patches a second, **5.5 m in front of the walker** (2.75 m at
@@ -851,17 +856,32 @@ is not held for a 128-texel tile seen at 10 texels. Both are rows of their own (
 Two changes, both in the sward's build, both full forms and not shortcuts:
 
 1. **The levels nest by bake group** (`solve_sward` fills the chain's elements: each near blade's
-   triangles name its group, the group's coarse ribbons name it too and stand under its three
-   cards), so the flora build takes `build_cluster_lod_hierarchy`, as the alpine mat and the
-   trees do: **no decimation runs**, the near rung's parent is the coarse rung, and each of the
-   sixteen groups a square metre hands over on its own sphere, a group at a time across about a
-   metre of distance rather than a patch at once.
+   triangles name its group and the group's coarse ribbons name it too; the cards are one element
+   over all of them), so the flora build takes `build_cluster_lod_hierarchy`, as the alpine mat
+   and the trees do: **no decimation runs**, the near rung's parent is the coarse rung, and the
+   blades hand over on the spheres of the coarse level's cluster groups, a group at a time across
+   about a metre of distance rather than a patch at once. Those groups are runs of at most one
+   cluster's worth under one card group; at the default recipe they are one bake group each (16
+   a square metre) only because a group's coarse ribbons fill more than a cluster, so a sparser
+   recipe hands over in fewer, larger pieces. The CPU cut changes in four 0.25 m steps from 24.75
+   to 25.5 m at 4K. **The cards are one element** and not sixteen: the hierarchy builder cuts a
+   level into runs of at most 64 vertices, and sixteen card elements of 12 vertices pack 5 + 5 +
+   5 + 1, four clusters where the patch's card rung had three, one more pair for every card-form
+   instance (every far patch of a world's sward). One element clusters as three again (the flora
+   case "the levels nest" holds it: 3 clusters, 96 triangles); the per-group spheres it gives up
+   are those of the coarse-to-card switch, at 62 m at 4K, past the near form's band.
 2. **The coarse rung's coverage error is its geometric error times the foliage threshold's
-   default over the geometric one's** (5 px / 1 px), so at the defaults the foliage test of it is
-   the geometric test exactly and the blades stay blades until their coarse form is a pixel off.
+   default over the geometric one's** (5 px / 1 px; 0.0599976 m for the default patch's 12 mm,
+   as the half float the container keeps), and the blades stay blades until their coarse form is
+   a pixel off. The switch is where d - r = e P min(1 / `lod_px`, 5 / `foliage_px`), so this is
+   the geometric rule while `renderer.lod.foliage_px` is at most five times `lod_px` (a frame's
+   `lod_px` and the view and shadow LOD scales keep the ratio; only the tunable changes it); a
+   coarser foliage setting brings the step back nearer, at 10 px to half the distance, which is
+   what a coarser foliage setting asks for.
 
 **Before and after, 3840 x 2160** (the same case, main's sward against the mend's; the patch's
-DAG after is three levels, 35 + 28 + 4 clusters, coverage words 0 / 60 mm, 60 / 150 mm, 150 mm):
+DAG after is three levels, 35 + 28 + 4 clusters as first built and 35 + 28 + 3 with the cards as
+one element, coverage words 0 / 60 mm, 60 / 150 mm, 150 mm):
 
 | | Before | After |
 |---|---|---|
@@ -872,14 +892,29 @@ DAG after is three levels, 35 + 28 + 4 clusters, coverage words 0 / 60 mm, 60 / 
 | H1 from 10 m up | not seen | x1.00, ΔE window 0.38, 58 % of 5,306 px |
 | H2, traced walker: coverage | x0.91 | x0.96 (the near side is part coarse now) |
 | H2, maps walker: coverage | x0.55 | x0.58 |
-| clusters a near patch (its pairs a sward instance) | 91 | **67** |
+| clusters a near patch (its pairs a sward instance) | 91 | **66** (67 before the cards were one element) |
+| clusters of the card rung (a card-form instance's pairs) | 3 | **3** (4 before the cards were one element) |
 | triangles a near patch's container holds | 3,404 | **2,144** |
 | the near form's cut over the walker's meadow (624 patches to 29 m) | 488,448 triangles | **716,848** (+47 %) |
 
 The card side of H2 and the whole of H3 are unchanged to the printed digit, as they must be:
-the card form's geometry and shading did not move. The case holds,
-in every configuration, that H1's two sides drew the near rung alone and the coarse rung alone,
-H2's card side the card rung alone, and H3's handed strip nothing.
+the card form's triangles and shading did not move (with the cards as one element they are
+clustered as main's were, three clusters, where the first build of the mend had four). The case
+holds, in every configuration, that H1's two sides drew the near rung alone and the coarse rung
+alone, H2's card side the card rung alone, and H3's handed strip nothing; that H1 is no nearer
+than 0.97 times the coarse rung's geometric error times the projection (12.1 m at 1080 rows,
+where main's sward handed over at 2.75 m); and that a device measured at least one configuration.
+Flora's no-driver case "the levels nest" holds the DAG itself: three levels, the leaves' parent
+coverage and the coarse rung's own five times its geometric error, no cluster between, and the
+card rung's 3 clusters and 96 triangles. Reverting the coverage line in `flora.cpp` fails both.
+
+**H2 here is not the band's two instances.** The fixture has no hand-off pair, so its H2 is the
+near form's own DAG forced to its card rung (`lod_px` 1000): the rung the card form is cut from.
+
+**The coarse width was fitted for a nearer switch** (open, not refitted tonight). `fit_lods` fits
+the coarse ribbons' width against 128-pixel projections, where a 1 m patch is about 16 m away at
+4K, and the switch is now at 25 m; H1's coverage step grew from x1.015 to x1.058 (its ΔE over the
+window from 0.27 to 0.58, still under 2.3). A fit at the new distance is the next step for H1.
 
 **At 1920 x 1080** (the suites' run) the switch moves from 2.75 m to 12.25 to 13 m and the near
 form's cut over the walker's meadow draws 537,728 triangles. The before row there is cut by the
@@ -891,15 +926,37 @@ picture's**, and at 1080p it trades a step at the frame's edge for a smaller one
 
 **What it costs.** The blades stay blades out to where their coarse form is a pixel off: the near
 form's cut over a walker's meadow draws 47 % more triangles at 4K (at 1080p the switch is at
-12.4 m, so less), and the pool pass poses those vertices. Against that, every near-form sward
-instance holds 26 % fewer pairs (the decimated levels are gone) and its container 37 % fewer
-triangles, which is memory at launch and the cull pass's pairs. A frame-time pair on the forest
-staging is owed: `k_sward_version` moves, so this row does not load the staging with its tip (the
-coordinator's flight does).
+12.4 m, so less), and the pool pass poses those vertices.
+
+- **Where the owner's tier pays.** Under `--raster rt` a sward's *drawn* entries are built into
+  the ray tracing chain every frame from their pool blocks ([renderer](../subsystems/renderer.md#the-ray-tracing-chains-memory)):
+  one cluster structure a drawn cluster, so that work follows the drawn clusters, and they rise
+  more than the triangles. A patch drew 21 coarse clusters from 5.5 to 25 m and now draws 35 near
+  ones there. Over the walker's meadow the case counts 20,757 drawn clusters at 4K (33.3 a patch)
+  against about 21.3 a patch before (derived from main's DAG: its 29 near clusters to 5.5 m, its
+  21 coarse ones beyond; about 13,300), **about +56 % clusters against +47 % triangles**; at 1080
+  rows it counts 18,290 clusters and 537,728 triangles.
+- **Pairs and containers.** Every near-form sward instance holds 27 % fewer pairs (91 clusters to
+  66: the decimated levels are gone), which the cull pass walks, and the card form's 3 are as they
+  were. The container holds 37 % fewer triangles, but a container is a recipe's and not an
+  instance's: a few hundred kilobytes over a world's recipes, not memory that grows with a field.
+- **The bound.** The near rung reaches 12 mm x 0.9605 a row of the frame, about 0.0115 m a row,
+  give or take the group spheres' radii and places in the patch (the case's cut: 12.25 to 13 m at
+  1080 rows, 24.75 to 25.5 m at 2160), so its cost grows with the rows
+  squared until that reach meets the band's end at 29 m, at about 2,500 rows; from there the whole
+  near form is the near rung, 624 x 1,280 = 798,720 triangles for the walker's meadow (11 % above
+  the 4K figure). A view three screens wide at 2160 rows (11520 x 2160) as one projection at the
+  same 55-degree height widens the frame's half-angle from 43 to 70 degrees, which multiplies the
+  meadow's patches, and so its triangles and clusters, by about 1.6; as three 16:9 views, by 3.
+- **The frame time.** Frame time: measured at the merge, see the roadmap row. `k_sward_version`
+  moves, so this row does not load the staging with its tip.
 
 **Where the owner stands.** Any sward at 3840 x 2160, walking: before, a ring of grass about 5 m
 ahead (2.5 m at 1080p) where blades change shape as the walker passes; after, no change of form
-nearer than the band (21 to 29 m), where the near form already hands to the cards. On the tree's
+nearer than the band (21 to 29 m), where the near form already hands to the cards. At 4K H1 (24.75
+to 25.5 m) now sits inside that band, so the band's patches part blades, part coarse ribbons and
+part cards; at 1080 rows it is before the band (12.25 m), and above about 2,500 rows the near form
+never draws the coarse rung at all. On the tree's
 own scenes, `content/test-scenes/meadow` (its README cooks the recipes) at a walker's height, the
 ground 3 to 8 m ahead.
 

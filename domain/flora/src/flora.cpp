@@ -624,7 +624,11 @@ bool bake_chain(const assets::MeshData& mesh, const TreeLevels& chain,
       // G236: a geometric rung is a change of shape, not of coverage, so the cut's foliage term
       // must not hand the blades to it before its geometric error allows. Its coverage error is
       // that error times the foliage threshold's default over the geometric one's (5 px over
-      // 1 px), so at the defaults the foliage test of it is the geometric test exactly. Until
+      // 1 px; 0.0599976 m for the default patch's 12 mm once rounded to the word's half float).
+      // The switch is where d - r = e P min(1 / lod_px, 5 / foliage_px), so it is the geometric
+      // test's while `renderer.lod.foliage_px` is at most five times `lod_px` (a frame's `lod_px`
+      // and the view and shadow scales keep the ratio); a coarser foliage setting brings it nearer
+      // (10 px: half the distance), which a coarser foliage setting should. Until
       // this date it was the error itself, judged at 5 px: the coarse ribbons replaced the blades
       // five times nearer than their error said, 2.5 m from the eye at 1080p and 5 m at 4K,
       // redrawing half the patch's pixels in a ring in front of the walker (grass-sward.md,

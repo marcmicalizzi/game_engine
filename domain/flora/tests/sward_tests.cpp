@@ -2,11 +2,13 @@
 #include <core/schema/json_reflect.h>
 #include <domain/flora/flora.h>
 #include <domain/flora/sward.h>
+#include <domain/geometry/cluster_lod.h>
 #include <domain/scene_gen/scene_gen.h>
 
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -206,11 +208,72 @@ TEST_CASE("sward: section 41 survives container roundtrip in cluster vertex orde
   const u64 pin = hash_bytes(data.sward_vertices.data(), data.sward_vertices.size() * 4);
   // G90 v5: tillered arched blades, coarse curve rung and remapped card vertices.
   // v4: 17839441404926445449; new arc stations change the flex/AO bytes and cluster ordering.
-  // v9 (G236): 8707601967473198806 until the levels nested by bake group. The near rung is no
-  // longer decimated and the clusters are grouped by group, so the records (one per cluster
-  // vertex, in cluster order) are the new clusters' vertices': the decimated levels' are gone and
-  // the rest reordered; each is still its source vertex's ao, thickness, hue and age.
+  // v9 (G236): 8707601967473198806 until the levels nested by bake group. The patch was
+  // re-clustered (the near rung undecimated and clustered by group: 5,471 cluster vertices in the
+  // default patch before, 3,288 after), so the records (one per cluster vertex, in cluster order)
+  // are the new clusters' vertices'; each is still its source vertex's ao, thickness, hue and age.
+  // The cards as one element (G236's mend, four card clusters to three) moved only card vertices,
+  // whose records repeat card by card, and left this value as it was.
   CHECK(pin == 17776286994892990127ull);
+}
+
+// G236 (grass-sward.md, "The steps between the sward's levels (G236)"): the default patch's DAG is
+// three levels nested by bake group, never decimated, and the coarse rung's coverage error is its
+// geometric error times the foliage threshold's default, so the blades hand over to it where its
+// geometric error says and not five times nearer. The card rung is one element, so it clusters as
+// the patch's three clusters did before the levels nested: the card rung is every far patch.
+TEST_CASE("sward: the levels nest, and the coarse rung's coverage is five times its error") {
+  flora::FloraFile file;
+  file.species = "sward";
+  file.sward.species = "perennial_ryegrass";
+  file.sward.seed = 8801;
+  geometry::ClusterFileData data;
+  std::string error;
+  REQUIRE_MESSAGE(flora::build_flora_container(file, {}, 0, data, nullptr, error), error);
+  const flora::SwardProfile* profile = flora::sward_profile("perennial_ryegrass");
+  REQUIRE(profile != nullptr);
+  const f32 coarse_error = profile->width_max_m * 2;  // solve_sward's coarse rung
+  // Five times that error as the container keeps it, a half float: 0.0599976 for the 12 mm here.
+  const f32 coarse_coverage = geometry::lod_coverage_own(
+      geometry::pack_lod_coverage(coarse_error * geometry::k_default_foliage_px, 0.0f));
+  CHECK(coarse_coverage == doctest::Approx(0.0599976).epsilon(1e-6));
+  const geometry::ClusterLodMesh& mesh = data.mesh;
+  const u32 clusters = static_cast<u32>(mesh.lod.size());
+  REQUIRE(clusters > 0);
+  REQUIRE(data.lod_coverage.size() == clusters);
+  u32 levels = 0;
+  u32 count[3]{}, triangles[3]{};
+  for (u32 c = 0; c < clusters; ++c) {
+    const geometry::ClusterLodDesc& lod = mesh.lod[c];
+    CAPTURE(c);
+    CAPTURE(lod.level);
+    levels = std::max(levels, lod.level + 1);
+    // No decimated level between the blades and the coarse ribbons.
+    CHECK_FALSE((lod.own_error > 0.0f && lod.own_error < coarse_error));
+    if (lod.level < 3) {
+      ++count[lod.level];
+      triangles[lod.level] += mesh.mesh.clusters[c].triangle_count;
+    }
+    const u32 word = data.lod_coverage[c];
+    if (lod.level == 0) {
+      CHECK(lod.own_error == 0.0f);
+      CHECK(lod.parent_error == coarse_error);
+      CHECK(geometry::lod_coverage_parent(word) == coarse_coverage);
+    }
+    if (lod.level == 1) {
+      CHECK(lod.own_error == coarse_error);
+      CHECK(geometry::lod_coverage_own(word) == coarse_coverage);
+    }
+  }
+  MESSAGE("the default patch: " << clusters << " clusters (" << count[0] << "/" << count[1] << "/"
+                                << count[2] << "), triangles " << triangles[0] << "/"
+                                << triangles[1] << "/" << triangles[2] << ", "
+                                << mesh.mesh.vertices.size() << " cluster vertices");
+  CHECK(levels == 3);
+  // The card rung as main's sward clustered it before the levels nested (3 clusters, 96
+  // triangles): one more cluster here is one more pair for every card-form instance of a world.
+  CHECK(count[2] == 3);
+  CHECK(triangles[2] == 96);
 }
 
 namespace {
