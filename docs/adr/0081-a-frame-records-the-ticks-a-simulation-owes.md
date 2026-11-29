@@ -1,7 +1,7 @@
 # ADR-0081: A simulation that steps on the card is recorded at the top of every frame, through a registration point of its own, for the ticks the scheduler says it owes
 
-- **Status:** Proposed
-- **Date:** 2026-11-26
+- **Status:** Accepted
+- **Date:** 2026-11-26 (accepted by the owner 2026-11-29, the decisions that were theirs each as recommended)
 - **Plan references:** [02 §2.8](../plan/02-architecture.md#28-adding-a-capability) (the registration points), [04 §4.2](../plan/04-renderer.md#42-frame-architecture) (frame architecture), [05 §5.2](../plan/05-simulation.md#52-sim-scheduler) (the scheduler), [11 §11.10](../plan/11-performance-principles.md#1110-absent-capabilities-are-free) (absent capabilities are free). Extends the registration points of [ADR-0027](0027-additive-capabilities.md) by the path its decision 3 keeps open; builds on [ADR-0038](0038-the-scheduler-owns-the-tick.md) (the scheduler owns the tick), [ADR-0056](0056-one-world-clock-and-the-days-length.md) (the world clock and its rate), [ADR-0080](0080-water-carries-a-state.md) (decisions 1, 3, 4, 6, 7, 10, 11 and 12), [ADR-0049](0049-tests-take-the-gpu-lock-per-device.md) and [ADR-0018](0018-frame-budgets-as-merge-gates.md).
 - **Docs touched:** `docs/subsystems/water_live.md` ("Where a step runs in a frame", new), `docs/adr/README.md`, `docs/roadmap.md` (W191, and the row that builds the registration point). When that row is built: `docs/plan/02-architecture.md` §2.8 (a "Frame steps" line in the table of registration points, and a dated note beside its "anything that ticks links `domain/ecs`", which decision 14 reads otherwise), `docs/subsystems/renderer.md` ("Frame steps", new, beside "Frame passes"). When W191 is built: `docs/subsystems/apps.md` (engine-view's scheduler), `docs/subsystems/sim.md` (a host that steps a scheduler with no executor).
 

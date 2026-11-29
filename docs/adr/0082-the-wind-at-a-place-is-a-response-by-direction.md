@@ -1,7 +1,7 @@
 # ADR-0082: The wind at a place is the scene's wind times a response stored by direction
 
-- **Status:** Proposed
-- **Date:** 2026-11-28
+- **Status:** Accepted
+- **Date:** 2026-11-28 (accepted by the owner 2026-11-29; the flow a pressure difference draws along a side street, their picture of that day, stays outside it as the consequences say, W219's)
 - **Plan references:** docs/plan/05-simulation.md §5.15 (the capability inventory); docs/plan/13-reference-consumer-games.md §13.1 (shelter, drifts); roadmap W210, W214 to W219
 - **Docs touched:** `docs/experiments/wind-among-obstacles.md`, `docs/experiments/wind-field-proposal.md`, `docs/experiments/wind.md` ("Not grounded here, and why")
 
