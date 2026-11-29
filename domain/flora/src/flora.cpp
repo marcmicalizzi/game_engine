@@ -17,6 +17,7 @@
 #include <domain/flora/sward.h>
 #include <domain/flora/trees.h>
 #include <domain/flora/understory.h>
+#include <domain/geometry/cluster_lod.h>
 #include <domain/geometry/cluster_pages.h>
 #include <domain/geometry/flora_species.h>
 #include <domain/geometry/material_sampling.h>
@@ -620,7 +621,15 @@ bool bake_chain(const assets::MeshData& mesh, const TreeLevels& chain,
       // impostor record for this level; section 38 describes only actual clump cards.
       out.materials.push_back(out.materials[0]);
       out.material_sampling.push_back(out.material_sampling[0]);
-      coverage.push_back(level.error);
+      // G236: a geometric rung is a change of shape, not of coverage, so the cut's foliage term
+      // must not hand the blades to it before its geometric error allows. Its coverage error is
+      // that error times the foliage threshold's default over the geometric one's (5 px over
+      // 1 px), so at the defaults the foliage test of it is the geometric test exactly. Until
+      // this date it was the error itself, judged at 5 px: the coarse ribbons replaced the blades
+      // five times nearer than their error said, 2.5 m from the eye at 1080p and 5 m at 4K,
+      // redrawing half the patch's pixels in a ring in front of the walker (grass-sward.md,
+      // "The steps between the sward's levels (G236)").
+      coverage.push_back(level.error * geometry::k_default_foliage_px);
       continue;
     }
     BakedAtlas atlas;

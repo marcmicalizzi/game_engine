@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G236",
+  "reason": "G236: flora.md says the sward levels nest by bake group, undecimated, with the coarse rung at its geometric distance; the measure lives on grass-sward.md",
+  "date": "2026-11-28",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": -3,
+    "page:docs/subsystems/flora.md": 524
+  }
+}

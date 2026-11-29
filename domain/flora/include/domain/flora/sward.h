@@ -14,7 +14,8 @@ namespace engine::flora {
 // 6 (G137): the tussock layout, the raised crown base, the between-crown turf and two profiles.
 // 7 (G138): the stature rule's transition band, and the slope's arctangent the sward's own.
 // 8 (G141): the blade's albedo a live grass leaf's measured visible one.
-inline constexpr u32 k_sward_version = 8;
+// 9 (G236): the coarse rung's coverage error its geometric error at the geometric threshold.
+inline constexpr u32 k_sward_version = 9;
 struct SwardProfile {
   std::string_view name;
   f32 length_min_m, length_max_m, width_min_m, width_max_m;

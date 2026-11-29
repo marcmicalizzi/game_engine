@@ -144,7 +144,12 @@ grazing. It does not scale whole blades down or regrow pointed tips. A clipped l
 shorter than the natural source range. Both rungs sample the taper shoulder; coarse ribbons
 retain every shoot and reduce curve tessellation. Sixteen spatial bake groups/m² each have
 three orthogonal cards, 128-pixel tiles and one-texel margins. `fit_lods` (default true) fits coarse width (0.75–1.25 scale) and card alpha cutoff at cook time against four 128-pixel near projections; the public 256-pixel probe checks the result independently. `card_cutoff` is the initial fit candidate, or the exact cutoff when fitting is off. Fitting preserves near geometry and costs no runtime work. It fits covered area, not pixelwise silhouettes or parallax. Coverage acceptance is measured,
-not implied by those geometry counts.
+not implied by those geometry counts. **The levels nest by bake group and are never decimated**
+(G236, `k_sward_version` 9): a group's blades, its coarse ribbons and its three cards are one
+sub-tree of `build_cluster_lod_hierarchy`, so a group hands over on its own sphere, and the coarse
+rung's coverage error is its geometric error times the foliage threshold's default, so the blades
+go to it where it is a pixel off (25 m at 3840 x 2160), not five times nearer
+([the steps, measured](../experiments/grass-sward.md#the-steps-between-the-swards-levels-g236)).
 
 The 2400/m² default budget still counts every emitted level and refuses an insufficient cap.
 Uncut default patches cost 1280 near + 768 coarse + at most 96 card triangles. Dense candidate

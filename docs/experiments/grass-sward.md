@@ -723,3 +723,189 @@ roadmap status. Raw results and the reproducible release harness are retained un
 performance acceptance items, nor claim the deferred full matrix has run on this tip.
 
 Grass shadows under traced shadows, what other pipelines do and what the clearing costs: [grass-shadows-2026-10-31.md](grass-shadows-2026-10-31.md) (G119).
+
+## The steps between the sward's levels (G236)
+
+2026-11-28, roadmap G236 (the owner: grass needs "good LOD levels ... that aren't jarring"). This
+section makes "jarring" a number, takes the baseline, finds why the worst step is a step, and
+records the mend.
+
+### The measure
+
+`systems/renderer/tests/sward_steps_tests.cpp` ("each hand-off's step") and its tool
+`sward_steps.h` (held by "the tool's colour, step and walk arithmetic", no GPU). The fixture is the
+test's own: the default full-density patch (`solve_sward` defaults, perennial ryegrass, seed 8801,
+1 m cells), an 800 m ground quad of soil-and-litter brown (a stand-in for G141's floor, said as
+one), and three strips of patches turned by the golden angle: 4 x 4 at H1's distance, 4 x 4 at the
+band's centre (25 m) and 16 x 24 at 160 m. Each strip is drawn **one frame before and one frame
+after its level changes, with everything else held**: the same eye, the world clock at 0 (so the
+same gust phase), no accumulation, `lod_fade` 0 (the levels themselves: the cross-fade spreads a
+step over 10 % of the distance, it does not size it). The level is forced through the frame's LOD
+threshold (`FrameDesc::lod_px`): 0.5 against 2 px for H1, 1 against 1000 px for H2, and the
+strip moved out of view for H3; the case checks by the ids' cluster levels that each side drew the
+level it was asked for. Nine configurations: the owner's `--raster rt --shadows rt` and the
+second column's hardware rasterizer with the cascaded maps; a walker's eye (1.7 m) and 10 m up;
+flat and a 15 degree slope; noon (60 degrees) and a low sun (10 degrees) with and against the
+light. The bounce is off on the fixture: it is a cache with a history, and the two sides of a pair
+would then measure its convergence. `ENGINE_SWARD_STEPS_HEIGHT=2160` runs it at 3840 x 2160; the
+suites run it at 1080 rows.
+
+Per pair, over the **window** (the strip's pixels on either side): coverage (the strip's pixels,
+after over before); **ΔE\*ab (CIE 1976)** between the mean colours of the strip's own pixels and
+of the whole window, a mean being the mean of linear light converted once to CIELAB (sRGB
+primaries, D65, the CIE's ε and κ), where 2.3 is the usual just-noticeable difference (Sharma
+2003); the top edge's rise, the mean over columns of the topmost strip pixel, in pixels and in cm
+at the strip; and the share of the window whose pixel moves by more than 10 ΔE\*ab. Along a walk
+(CPU, `crossings_per_second`): the patches a second whose centre crosses a hand-off's distance
+inside the frame, at 1.4 and 4.5 m/s on a 1 m lattice, which the tool's case holds to the flux
+v 2d sin(half-angle) within 5 %.
+
+### The hand-offs, counted from the code
+
+| | From | To | Where | How |
+|---|---|---|---|---|
+| H1 | near rung (1,280 triangles a patch) | coarse ribbons (768) | the near form's DAG, by projected error and coverage error (`lod_selects`) | one frame, dithered over ±10 % of the threshold |
+| H2 | near form | card form (96) | the band `renderer.flora.sward_near_m` ± `sward_fade_m`/2, 21 to 29 m | blade by blade and group by group across the band (G136) |
+| ramp | card form | near form | a tile coming into the inner ring | 30 frames (`k_handoff_ramp_frames`); nothing where the ring reaches past the band |
+| H3 | card form | nothing (the ground's own layer) | the next ring's outer edge, 150 m or more | one frame, a patch at a time |
+| | near form's card rung | | 62 m at 4K, past the band's end | never drawn in the inner ring |
+| | motion | rest | `renderer.flora.field_rest_m` (120 m) | a fade of the wind's share; not a level |
+
+### The baseline, 3840 x 2160 (main 2d9ed3189's sward; the same run twice, byte for byte)
+
+The CPU cut of one patch from a 1.7 m eye: the near rung to 5.5 m, the coarse ribbons from there,
+the near form's own cards from 63 m. The near form's cut over a walker's meadow (624 one-metre
+patches in the frame out to 29 m): 488,448 triangles.
+
+| Configuration | H1 at 5.5 m: coverage, ΔE strip / window, edge, changed | H2 at 25 m | H3 at 160 m: ΔE window, changed |
+|---|---|---|---|
+| traced, walker, noon | x1.015, 0.37 / 0.27, -0.12 cm, **58 %** | x0.91, 2.16 / 1.38, -0.4 cm, 82 % | 13.5, 100 % |
+| traced, walker, low with | x1.015, 0.19 / 0.25, -0.12 cm, 44 % | x0.91, **3.28** / 2.74, -0.4 cm, 71 % | 10.1, 71 % |
+| traced, walker, low against | x1.015, 0.88 / 0.65, -0.12 cm, 45 % | x0.91, 3.09 / 2.56, -0.4 cm, 71 % | 13.1, 74 % |
+| traced, walker, slope noon | x1.010, 0.60 / 0.43, -0.28 cm, 58 % | x0.93, 1.63 / 0.75, -0.8 cm, 80 % | 14.1, 100 % |
+| traced, 10 m, noon | not seen (the eye is never 5.5 m from it) | x1.09, 3.58 / 2.04, +1.9 cm, 90 % | 13.6, 100 % |
+| traced, 10 m, low against | not seen | x1.09, 1.06 / 0.83, +1.9 cm, 76 % | 11.1, 71 % |
+| maps, walker, noon | x1.015, 0.28 / 0.15, -0.13 cm, 57 % | **x0.55**, 2.59 / 4.50, **-5.3 cm**, 83 % | 14.5, 100 % |
+| maps, walker, low against | x1.015, 0.78 / 0.58, -0.13 cm, 41 % | x0.55, 1.61 / **9.25**, -5.3 cm, 77 % | 16.6, 76 % |
+| maps, 10 m, noon | not seen | x0.56, 4.13 / 4.71, **-14.7 cm**, 91 % | 14.5, 100 % |
+
+At 1920 x 1080 (the suites' run) H1 is at **2.75 m** and the rest alike: H1 39 to 57 % changed at
+x1.00 coverage; H2 x0.94 to 0.96 traced and x0.47 to 0.51 on the hardware rasterizer.
+
+Along a walk at 3840 x 2160, patches a second changing level in the frame: H1 11.5 at 1.4 m/s and
+36 at 4.5 m/s; entering the band 38.5 and 126 (inside it a patch's share moves 0.29 and 0.94 % a
+frame); H3 304 and 981.
+
+**What H3's row is not.** The fixture's ground is a stand-in brown, so H3 measures grass against
+soil (10 to 17 ΔE\*ab); the world's ground past the ring is the sward's own top view over G141's
+floor, and the step there is that bake against the card. Measuring it needs the G141 ground under
+the fixture: owed.
+
+### Which step is the worst, and why it is a step
+
+**By pixels redrawn, H1**, under every configuration that sees it: half the strip's pixels change
+by more than 10 ΔE\*ab while its coverage and mean colour hold (x1.01, ΔE under 1), so it is not a
+change of tone but of **structure**: the blades are redrawn as other blades, about 4,500 pixels a
+patch at 4K, eleven to thirty-six patches a second, **5.5 m in front of the walker** (2.75 m at
+1080p), where the grass is largest on the screen. H2's changed share is higher but it is spread
+over the band's 8 m (0.3 to 0.9 % of a patch a frame), and 175 pixels a patch; H3 is 2 pixels a
+patch.
+
+Why it is there, from the code and the patch's own DAG (the case prints it):
+
+| Level | Clusters | Triangles | Own error | Parent error | Coverage own / parent |
+|---|---|---|---|---|---|
+| 0, the near rung | 29 | 1,280 | 0 | 3.8 mm | 0 / 12 mm |
+| 1 to 6, decimated | 18 to 1 | 640 to 20 | 3.8 to 5.5 mm | to 12 mm | 12 / 12 mm |
+| 7, the coarse ribbons | 21 | 768 | 12 mm | 0.1 m | 12 / 150 mm |
+| 8, the cards | 3 | 96 | 0.1 m | none | 150 mm / none |
+
+- **The coarse rung's coverage error was its geometric error, judged at the foliage threshold.**
+  `bake_chain` (`flora.cpp`) gave the geometric rung `coverage = level.error`, 2 w_max = 12 mm,
+  and the cut accepts a transition when its projected geometric error is at most 1 px **or** its
+  projected coverage error at most `renderer.lod.foliage_px`, 5 px. So the blades went to the
+  coarse ribbons where 12 mm is 5 px, five times nearer than where it is a pixel: 5 m at 4K and
+  2.5 m at 1080p instead of 25 and 12.4 m. The coverage error is the impostor chain's measure of
+  what a *card* changes at the pixel; a geometric rung changes shape, which the geometric error
+  already says.
+- **The near rung was decimated before the first authored level.** `build_cluster_lod_levels`
+  decimates the finest as any mesh is, and cuts the chain where its error reaches the first
+  authored level's: six levels of blades collapsed at 3.8 to 5.5 mm of error, down to 20
+  triangles a patch, most of its coverage gone. They were kept off the picture only because they
+  inherited the coarse rung's coverage word, which handed the whole patch past them; mending the
+  first cause alone would have drawn them from 8 to 25 m.
+- **A patch switched whole**: one sphere for the patch's transition, so a 1 m square of blades
+  changed at once.
+
+The other two, measured and left: **the card is darker** than the blades it replaces under the
+owner's tier (L\* 24.6 to 22.5 at noon, 25.5 to 22.4 with a low sun behind; lighter against the
+sun, 21.0 to 23.9): the card's baked normal faces its plane where the blades' lean, which the
+low sun weighs most. And **on the hardware rasterizer the card form covers half the near form**
+(x0.55 at 4K, x0.47 to 0.51 at 1080p, the top edge 5 to 15 cm lower) where the ray path covers
+x0.91: both read the same built atlas (2 built textures, 0 decoded), the rays at level 0 and the
+rasterizer at the footprint's level, so the mip chain's coverage, held for the atlas as a whole,
+is not held for a 128-texel tile seen at 10 texels. Both are rows of their own (below).
+
+### The mend (k_sward_version 9)
+
+Two changes, both in the sward's build, both full forms and not shortcuts:
+
+1. **The levels nest by bake group** (`solve_sward` fills the chain's elements: each near blade's
+   triangles name its group, the group's coarse ribbons name it too and stand under its three
+   cards), so the flora build takes `build_cluster_lod_hierarchy`, as the alpine mat and the
+   trees do: **no decimation runs**, the near rung's parent is the coarse rung, and each of the
+   sixteen groups a square metre hands over on its own sphere, a group at a time across about a
+   metre of distance rather than a patch at once.
+2. **The coarse rung's coverage error is its geometric error times the foliage threshold's
+   default over the geometric one's** (5 px / 1 px), so at the defaults the foliage test of it is
+   the geometric test exactly and the blades stay blades until their coarse form is a pixel off.
+
+**Before and after, 3840 x 2160** (the same case, main's sward against the mend's; the patch's
+DAG after is three levels, 35 + 28 + 4 clusters, coverage words 0 / 60 mm, 60 / 150 mm, 150 mm):
+
+| | Before | After |
+|---|---|---|
+| H1's distance from a 1.7 m eye | 5.5 m, the patch at once | 24.75 to 25.5 m, a group at a time |
+| H1, traced walker noon: coverage, ΔE window, changed | x1.015, 0.27, 58 % of 124,909 px | x1.058, 0.58, 53 % of 4,755 px |
+| pixels redrawn a patch at H1 (changed share x window / 16) | about 4,500 | about 160 |
+| ... a second at 1.4 / 4.5 m/s (x patches a second) | 52,000 / 163,000 | 7,400 / 24,000 |
+| H1 from 10 m up | not seen | x1.00, ΔE window 0.38, 58 % of 5,306 px |
+| H2, traced walker: coverage | x0.91 | x0.96 (the near side is part coarse now) |
+| H2, maps walker: coverage | x0.55 | x0.58 |
+| clusters a near patch (its pairs a sward instance) | 91 | **67** |
+| triangles a near patch's container holds | 3,404 | **2,144** |
+| the near form's cut over the walker's meadow (624 patches to 29 m) | 488,448 triangles | **716,848** (+47 %) |
+
+The card side of H2 and the whole of H3 are unchanged to the printed digit, as they must be:
+the card form's geometry and shading did not move. The case holds,
+in every configuration, that H1's two sides drew the near rung alone and the coarse rung alone,
+H2's card side the card rung alone, and H3's handed strip nothing.
+
+**What it costs.** The blades stay blades out to where their coarse form is a pixel off: the near
+form's cut over a walker's meadow draws 47 % more triangles at 4K (at 1080p the switch is at
+12.4 m, so less), and the pool pass poses those vertices. Against that, every near-form sward
+instance holds 26 % fewer pairs (the decimated levels are gone) and its container 37 % fewer
+triangles, which is memory at launch and the cull pass's pairs. A frame-time pair on the forest
+staging is owed: `k_sward_version` moves, so this row does not load the staging with its tip (the
+coordinator's flight does).
+
+**Where the owner stands.** Any sward at 3840 x 2160, walking: before, a ring of grass about 5 m
+ahead (2.5 m at 1080p) where blades change shape as the walker passes; after, no change of form
+nearer than the band (21 to 29 m), where the near form already hands to the cards. On the tree's
+own scenes, `content/test-scenes/meadow` (its README cooks the recipes) at a walker's height, the
+ground 3 to 8 m ahead.
+
+### Not measured tonight, and rows proposed
+
+- **H3 against the ground's own layer**: the fixture's ground is a stand-in; the step past the
+  next ring is the card against G141's top view, which needs that bake under the fixture.
+- **The ramp frame by frame on the GPU**: counted on the CPU only (a tile's 4,096 patches fade in
+  over 30 frames, 3.3 % of each a frame); with the inner ring past the band (1.2 tiles, flora.md)
+  it fades in blades that are beyond the band and draw nothing.
+- **The forest staging's stand**: not flown (the tip moves the sward's version), and no stand of
+  the staging is known to be a meadow filling the view.
+- **The card's tone** (proposed): the card is 2 to 3.5 L\* darker than the blades at noon and with
+  a low sun behind, lighter against it; its baked normal faces its plane, where the blades lean.
+- **The card's coverage on the rasterizer** (proposed): x0.55 of the near form on the hardware
+  rasterizer and the vertex path against x0.91 on the ray path, the atlas's mips held to its
+  coverage as a whole and not per tile; the second column's and the baseline tier's worst step.

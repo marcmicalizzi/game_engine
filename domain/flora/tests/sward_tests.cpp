@@ -206,7 +206,11 @@ TEST_CASE("sward: section 41 survives container roundtrip in cluster vertex orde
   const u64 pin = hash_bytes(data.sward_vertices.data(), data.sward_vertices.size() * 4);
   // G90 v5: tillered arched blades, coarse curve rung and remapped card vertices.
   // v4: 17839441404926445449; new arc stations change the flex/AO bytes and cluster ordering.
-  CHECK(pin == 8707601967473198806ull);
+  // v9 (G236): 8707601967473198806 until the levels nested by bake group. The near rung is no
+  // longer decimated and the clusters are grouped by group, so the records (one per cluster
+  // vertex, in cluster order) are the new clusters' vertices': the decimated levels' are gone and
+  // the rest reordered; each is still its source vertex's ao, thickness, hue and age.
+  CHECK(pin == 17776286994892990127ull);
 }
 
 namespace {

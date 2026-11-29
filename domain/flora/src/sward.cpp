@@ -380,6 +380,26 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
   TreeLevels chain;
   chain.leaf_first_index = 0;
   chain.leaf_index_end = near_end;
+  // G236: **the levels nest by bake group** (geometry's `build_cluster_lod_hierarchy`, as the
+  // alpine mat's and the trees' do): a near blade's triangles name its group, the group's coarse
+  // ribbons name it too and stand under its three cards, so each group hands over on its own
+  // sphere and **no decimation runs**. Until this date the near rung was decimated as any mesh is
+  // before the first authored level, six levels down to 20 triangles a patch, and those levels
+  // (blades collapsed at a few millimetres of error, most of the patch's coverage gone) were kept
+  // off the picture only by the coverage word they inherited from the coarse rung, which handed the
+  // whole patch to the coarse ribbons at five times their geometric distance (grass-sward.md, "The
+  // steps between the sward's levels (G236)"). Elements are the groups that hold a blade, in order.
+  Vector<u32> element_of_group(groups, ~0u);
+  u32 elements = 0;
+  for (const Blade& b : blades)
+    element_of_group[b.group] = 0;
+  for (u32 g = 0; g < groups; ++g)
+    if (element_of_group[g] == 0) element_of_group[g] = elements++;
+  chain.leaf_element.resize(near_end / 3, 0u);
+  for (u32 i = 0; i < count; ++i) {
+    for (u32 t = ranges[i].first_index; t < ranges[i].first_index + ranges[i].index_count; t += 3)
+      chain.leaf_element[t / 3] = element_of_group[blades[i].group];
+  }
   TreeLevel coarse;
   coarse.error = profile.width_max_m * 2;
   coarse.feature_m = profile.length_max_m;
@@ -388,11 +408,17 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
   // patches shift across the LOD boundary; reduce curve sampling instead.
   for (u32 i = 0; i < count; ++i) {
     emit.part = i;
+    const u32 before = out.indices.size();
     ribbon(blades[i], axes[i], 2, 1, emit);
+    for (u32 t = before; t < out.indices.size(); t += 3)
+      coarse.element_of_triangle.push_back(element_of_group[blades[i].group]);
   }
   for (u32 i = near_end; i < out.indices.size(); ++i)
     coarse.indices.push_back(out.indices[i]);
   out.indices.resize(near_end);
+  coarse.elements = elements;
+  for (u32 e = 0; e < elements; ++e)
+    coarse.parent_of_element.push_back(e);  // a group's ribbons stand under its own cards
   chain.levels.push_back(std::move(coarse));
   TreeLevel cards;
   cards.error = std::max(.05f, profile.length_max_m * .5f);
@@ -416,6 +442,7 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
       }
     }
     if (selected.empty()) continue;
+    const u32 cards_before = out.indices.size();
     const D3 centre = (lo + hi) * .5;
     begin_structural_part(emit, {centre.x, 0, centre.z}, k_up, hi.y, geometry::k_motion_no_parent,
                           0, 0, 0);
@@ -461,8 +488,11 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
       card(job.card, job.tile, cards.columns, cards.rows, p.card_px, emit);
       cards.jobs.push_back(std::move(job));
     }
+    for (u32 t = cards_before; t < out.indices.size(); t += 3)
+      cards.element_of_triangle.push_back(element_of_group[group]);
     ++cards.groups;
   }
+  cards.elements = elements;  // the last level: no parents
   for (u32 i = near_end; i < out.indices.size(); ++i)
     cards.indices.push_back(out.indices[i]);
   out.indices.resize(near_end);

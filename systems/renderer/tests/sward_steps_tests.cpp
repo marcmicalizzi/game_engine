@@ -1,0 +1,542 @@
+// The steps between the sward's levels (roadmap G236; docs/experiments/grass-sward.md, "The steps
+// between the sward's levels (G236)"). The owner, 2026-11-28: grass needs "good LOD levels ... that
+// aren't jarring". These cases make the step a number: a strip of patches seen from a walker's eye
+// (1.7 m, grazing) and from 10 m up, on flat ground and on a 15-degree slope, at noon and at a low
+// sun with and against the light, drawn one frame before and one frame after it changes level
+// with everything else held (the same eye, the same gust phase, no accumulation), and compared as
+// coverage, mean colour (CIE 1976 ΔE*ab), the top edge's height and the pixels that change by more
+// than 10 ΔE*ab (sward_steps.h). The hand-offs are counted from the code:
+//
+//   H1  the near rung to the coarse rung inside the near form's cluster DAG, by projected error
+//       (the distance the CPU cut finds, printed below);
+//   H2  the near form to the card form across the band of distance (`renderer.flora.sward_near_m`,
+//       the band's centre: both forms whole, the step the band spreads over its width);
+//   H3  the card form to nothing at the next ring's outer edge (160 m here, where the world's
+//       second ring ends at its least).
+//
+// The load-in's ramp (a tile's blades fading in over 30 frames) and the far field coming to rest
+// (`renderer.flora.field_rest_m`) are motion over frames, not a level of the picture; the walk's
+// rates are counted on the CPU (`crossings_per_second`). The case's checks are counts: each side of
+// each pair drew the level it was asked for, and a strip handed to nothing drew nothing; the
+// table is the measure. `ENGINE_SWARD_STEPS_HEIGHT` (2160 for the owner's 3840 x 2160) sets the
+// frame's height, 1080 by default so the suites' run stays small.
+
+#include "shadow_fixture.h"
+#include "sward_steps.h"
+
+#include <doctest/doctest.h>
+
+#if ENGINE_RENDERER_TESTS_FLORA
+#include <domain/geometry/cluster_lod.h>
+#include <systems/renderer/capture.h>
+#include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/scene.h>
+#include <systems/renderer/scene_renderer.h>
+#include <systems/renderer/settings.h>
+
+#include <test_temp_dir.h>
+
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <span>
+#include <string>
+#include <vector>
+#endif
+
+using namespace engine;
+using namespace engine::renderer;
+
+TEST_CASE("sward steps: the tool's colour, step and walk arithmetic") {
+  using namespace sward_steps;
+  const u8 white[3] = {255, 255, 255}, black[3] = {0, 0, 0}, grey[3] = {119, 119, 119};
+  CHECK(lab_of_srgb8(white).l == doctest::Approx(100.0).epsilon(1e-4));
+  CHECK(std::abs(lab_of_srgb8(white).a) < 1e-3);
+  CHECK(std::abs(lab_of_srgb8(white).b) < 1e-3);
+  CHECK(lab_of_srgb8(black).l == doctest::Approx(0.0));
+  CHECK(lab_of_srgb8(grey).l == doctest::Approx(50.0).epsilon(0.01));  // sRGB 119 is L* 50
+  CHECK(delta_e76(lab_of_srgb8(grey), lab_of_srgb8(grey)) == 0.0);
+  // A 4 x 4 frame: the strip (instance 1) is a column two pixels tall in `a` and three in `b`,
+  // white on black, so b covers 1.5 times a, its top is a pixel higher and the one pixel it adds
+  // changes by L* 100.
+  CapturedFrame a, b;
+  for (u32 i = 0; i < 16 * k_id_words; ++i) {
+    a.ids.push_back(0u);
+    b.ids.push_back(0u);
+  }
+  for (u32 i = 0; i < 64; ++i) {
+    a.color.push_back(0);
+    b.color.push_back(0);
+  }
+  auto paint = [](CapturedFrame& f, u32 x, u32 y) {
+    const u32 px = y * 4 + x;
+    f.ids[px * k_id_words] = 1;
+    for (u32 c = 0; c < 3; ++c)
+      f.color[px * 4 + c] = 255;
+  };
+  paint(a, 1, 2);
+  paint(a, 1, 3);
+  paint(b, 1, 1);
+  paint(b, 1, 2);
+  paint(b, 1, 3);
+  const Step s = measure_step(a, b, 4, 4, 1, 2, 10.0);
+  CHECK(s.pixels_a == 2);
+  CHECK(s.pixels_b == 3);
+  CHECK(s.window == 3);
+  CHECK(s.coverage_ratio == doctest::Approx(1.5));
+  CHECK(s.de_covered == doctest::Approx(0.0).epsilon(1e-6));  // white either side
+  CHECK(s.silhouette_px == doctest::Approx(1.0));
+  CHECK(s.changed_share == doctest::Approx(1.0 / 3.0));
+  // The walk's count against the flux it estimates, speed * 2 d sin(half_fov) / cell², within 5 %.
+  const f64 half = 0.7470;  // 42.8 degrees: a 16:9 frame's half width at a 55-degree height
+  for (const f64 d : {12.0, 25.0, 60.0}) {
+    for (const f64 v : {1.4, 4.5}) {
+      const f64 counted = crossings_per_second(d, v, half, 1.0, 60.0, 10.0);
+      const f64 flux = v * 2.0 * d * std::sin(half);
+      CAPTURE(d);
+      CAPTURE(v);
+      CHECK(counted == doctest::Approx(flux).epsilon(0.05));
+    }
+  }
+}
+
+#if ENGINE_RENDERER_TESTS_FLORA
+
+namespace {
+
+using namespace engine::renderer::shadow_fixture;
+
+// The patch: the default full-density sward (`solve_sward`'s defaults, the reference patch of
+// grass-sward.md's coverage table), perennial ryegrass, a 1 m cell, its card at the cook's fit.
+constexpr const char* k_patch =
+    R"({"species":"sward","sward":{"species":"perennial_ryegrass","seed":8801}})";
+
+std::string slashes(const std::filesystem::path& p) {
+  std::string s = p.string();
+  for (char& c : s) {
+    if (c == '\\') c = '/';
+  }
+  return s;
+}
+
+std::string base64(const std::vector<u8>& bytes) {
+  static const char* table = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  for (std::size_t i = 0; i < bytes.size(); i += 3) {
+    const u32 b0 = bytes[i];
+    const u32 b1 = i + 1 < bytes.size() ? bytes[i + 1] : 0u;
+    const u32 b2 = i + 2 < bytes.size() ? bytes[i + 2] : 0u;
+    const u32 triple = (b0 << 16) | (b1 << 8) | b2;
+    out += table[(triple >> 18) & 63u];
+    out += table[(triple >> 12) & 63u];
+    out += i + 1 < bytes.size() ? table[(triple >> 6) & 63u] : '=';
+    out += i + 2 < bytes.size() ? table[triple & 63u] : '=';
+  }
+  return out;
+}
+
+// The ground: one 800 m square at y = 0 facing up, a soil-and-litter brown at roughness 0.9 (the
+// floor G141 composes under a sward is darker and browner than the canopy; this is a stand-in for
+// it, said as one).
+bool write_ground(const std::string& path) {
+  const f32 h = 400.0f;
+  const f32 positions[12] = {-h, 0, -h, -h, 0, h, h, 0, h, h, 0, -h};
+  const f32 normals[12] = {0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0};
+  const f32 uvs[8] = {0, 0, 0, 1, 1, 1, 1, 0};
+  const u16 indices[6] = {0, 1, 2, 0, 2, 3};  // counter-clockwise seen from above
+  std::vector<u8> buffer;
+  auto put = [&](const void* p, std::size_t n) {
+    const auto* bytes = static_cast<const u8*>(p);
+    buffer.insert(buffer.end(), bytes, bytes + n);
+  };
+  put(positions, sizeof positions);  // 48
+  put(normals, sizeof normals);      // 48
+  put(uvs, sizeof uvs);              // 32
+  put(indices, sizeof indices);      // 12
+  const std::string json =
+      "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
+      "\"nodes\":[{\"mesh\":0}],\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorFactor\":"
+      "[0.11,0.085,0.05,1],\"metallicFactor\":0,\"roughnessFactor\":0.9}}],"
+      "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,"
+      "\"TEXCOORD_0\":2},\"indices\":3,\"material\":0}]}],\"accessors\":["
+      "{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\","
+      "\"min\":[-400,0,-400],\"max\":[400,0,400]},"
+      "{\"bufferView\":1,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"},"
+      "{\"bufferView\":2,\"componentType\":5126,\"count\":4,\"type\":\"VEC2\"},"
+      "{\"bufferView\":3,\"componentType\":5123,\"count\":6,\"type\":\"SCALAR\"}],"
+      "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":48},"
+      "{\"buffer\":0,\"byteOffset\":48,\"byteLength\":48},"
+      "{\"buffer\":0,\"byteOffset\":96,\"byteLength\":32},"
+      "{\"buffer\":0,\"byteOffset\":128,\"byteLength\":12}],"
+      "\"buffers\":[{\"byteLength\":140,\"uri\":\"data:application/octet-stream;base64," +
+      base64(buffer) + "\"}]}";
+  std::ofstream f(path, std::ios::binary);
+  f << json;
+  return f.good();
+}
+
+bool write_text(const std::string& path, const std::string& text) {
+  std::ofstream f(path, std::ios::binary);
+  f << text;
+  return f.good();
+}
+
+constexpr f64 k_pi_d = 3.14159265358979323846;
+constexpr f32 k_fov_y = 0.9599310886f;  // the renderer's 55 degrees
+
+u32 frame_height() {
+  long h = 0;
+#if defined(_WIN32)
+  char* v = nullptr;
+  std::size_t size = 0;
+  if (_dupenv_s(&v, &size, "ENGINE_SWARD_STEPS_HEIGHT") == 0 && v != nullptr)
+    h = std::strtol(v, nullptr, 10);
+  std::free(v);
+#else
+  const char* v = std::getenv("ENGINE_SWARD_STEPS_HEIGHT");
+  if (v != nullptr) h = std::strtol(v, nullptr, 10);
+#endif
+  return h >= 270 && h <= 4320 ? static_cast<u32>(h) : 1080u;
+}
+
+// A strip of `nx` x `nz` one-metre patches centred `d` metres out along `azimuth` radians from the
+// walking direction (-z), each turned by the golden angle from the last, the whole tipped by
+// `slope` radians about x so the ground rises ahead.
+struct Strip {
+  u32 first = 0, end = 0;  // its instances
+  f64 d = 0.0;
+};
+
+void add_strip(Vector<SceneInstance>& out, Strip& s, f64 d, f64 azimuth, u32 nx, u32 nz,
+               Quat slope) {
+  s.first = out.size();
+  s.d = d;
+  const f64 cx = d * std::sin(azimuth), cz = -d * std::cos(azimuth);
+  for (u32 j = 0; j < nz; ++j) {
+    for (u32 i = 0; i < nx; ++i) {
+      SceneInstance p;
+      p.mesh = 1;
+      const Vec3 local{static_cast<f32>(cx + (i + 0.5) - nx * 0.5), 0.0f,
+                       static_cast<f32>(cz + (j + 0.5) - nz * 0.5)};
+      p.transform.position = rotate(slope, local);
+      const u32 k = out.size();
+      const Quat yaw = quat_from_axis_angle(Vec3{0.0f, 1.0f, 0.0f},
+                                            static_cast<f32>(std::fmod(k * 2.39996, 2.0 * k_pi_d)));
+      p.transform.rotation = slope * yaw;
+      out.push_back(p);
+    }
+  }
+  s.end = out.size();
+}
+
+struct Config {
+  const char* name;
+  bool traced;     // the owner's raster rt and shadows rt; else hardware and the cascaded maps
+  f32 eye_m;       // the eye's height
+  f32 slope_deg;   // the ground's rise ahead
+  f32 sun_az_deg;  // 90: behind the viewer (with the light); 270: ahead (against it)
+  f32 sun_el_deg;
+};
+
+}  // namespace
+
+TEST_CASE("sward steps: each hand-off's step, the patch drawn either side of its level change") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const test::TempDir tmp("renderer_sward_steps");
+  REQUIRE(tmp.ok());
+  const std::string ground = slashes(tmp.file("ground.gltf"));
+  const std::string patch = slashes(tmp.file("patch.flora.json"));
+  REQUIRE(write_ground(ground));
+  REQUIRE(write_text(patch, k_patch));
+  const u32 height = frame_height();
+  const u32 width = height * 16 / 9;
+  const f32 proj = static_cast<f32>(height) * 0.5f / std::tan(k_fov_y * 0.5f);
+
+  // ---- H1's distance, from the CPU cut of the patch's own DAG ----------------------------------
+  // The cut of one patch at the frame's projection, threshold 1 px and the foliage threshold's
+  // default, no fade, seen from a 1.7 m eye `d` metres away: the triangles of each DAG level it
+  // draws, and the distances where that changes.
+  f64 h1 = 0.0;
+  {
+    SceneDesc desc;
+    desc.meshes.push_back(ground);
+    desc.meshes.push_back(patch);
+    desc.ddc = tmp.file("ddc");
+    desc.cache = true;
+    SceneInstance one;
+    one.mesh = 1;
+    desc.instances.push_back(one);
+    SceneData data;
+    std::string error;
+    REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+    REQUIRE(data.parts.size() == 2);
+    const geometry::ClusterMeshPart& part = data.parts[1];
+    const Vector<u32>& coverage = data.sources[1].lod_coverage;
+    u32 levels = 0;
+    for (u32 c = 0; c < part.cluster_count; ++c)
+      levels = std::max(levels, data.lod.lod[part.first_cluster + c].level + 1);
+    MESSAGE("the patch: " << part.cluster_count << " clusters over " << levels
+                          << " DAG levels, coverage errors "
+                          << std::string(coverage.empty() ? "none" : "yes"));
+    // What each level carries: its clusters, triangles, own and parent errors (mesh metres) and
+    // coverage errors (the halves of `pack_lod_coverage`, own low), the smallest and largest.
+    for (u32 l = 0; l < levels; ++l) {
+      u32 clusters = 0, tris = 0;
+      f32 own_lo = 3e38f, own_hi = 0.0f, par_lo = 3e38f, par_hi = 0.0f;
+      f32 cov_lo = 3e38f, cov_hi = 0.0f, pcov_lo = 3e38f, pcov_hi = 0.0f;
+      for (u32 c = 0; c < part.cluster_count; ++c) {
+        const u32 g = part.first_cluster + c;
+        const geometry::ClusterLodDesc& lod = data.lod.lod[g];
+        if (lod.level != l) continue;
+        ++clusters;
+        tris += data.lod.mesh.clusters[g].triangle_count;
+        own_lo = std::min(own_lo, lod.own_error);
+        own_hi = std::max(own_hi, lod.own_error);
+        par_lo = std::min(par_lo, lod.parent_error);
+        par_hi = std::max(par_hi, lod.parent_error);
+        if (!coverage.empty()) {
+          const f32 own_c = geometry::f16_to_f32(static_cast<u16>(coverage[c] & 0xffffu));
+          const f32 par_c = geometry::f16_to_f32(static_cast<u16>(coverage[c] >> 16));
+          cov_lo = std::min(cov_lo, own_c);
+          cov_hi = std::max(cov_hi, own_c);
+          pcov_lo = std::min(pcov_lo, par_c);
+          pcov_hi = std::max(pcov_hi, par_c);
+        }
+      }
+      MESSAGE("level " << l << ": " << clusters << " clusters, " << tris << " triangles, own error "
+                       << own_lo << ".." << own_hi << " m, parent " << par_lo << ".." << par_hi
+                       << " m, coverage own " << cov_lo << ".." << cov_hi << " parent " << pcov_lo
+                       << ".." << pcov_hi);
+    }
+    std::string last;
+    for (f64 d = 1.0; d <= 400.0; d += 0.25) {
+      geometry::LodView view;
+      view.camera = Vec3{0.0f, 1.7f, static_cast<f32>(d)};
+      view.proj_scale = proj;
+      view.threshold_px = 1.0f;
+      view.foliage_px = geometry::k_default_foliage_px;
+      u32 by_level[8] = {};
+      for (u32 c = 0; c < part.cluster_count; ++c) {
+        const u32 g = part.first_cluster + c;
+        const geometry::ClusterLodDesc& lod = data.lod.lod[g];
+        const u32 cover = coverage.empty() ? geometry::k_lod_no_coverage : coverage[c];
+        if (geometry::lod_selects(lod, view, cover))
+          by_level[std::min(lod.level, 7u)] += data.lod.mesh.clusters[g].triangle_count;
+      }
+      std::string cut;
+      for (u32 l = 0; l < std::min(levels, 8u); ++l)
+        cut += (l ? "/" : "") + std::to_string(by_level[l]);
+      if (cut != last) {
+        MESSAGE("cut at " << d << " m (" << height << " rows): triangles by level " << cut);
+        if (!last.empty() && h1 == 0.0) h1 = d;
+        last = cut;
+      }
+    }
+    // What the cut costs a walker: 1 m patches on a lattice ahead of a 1.7 m eye, inside the
+    // frame's horizontal half-angle and out to the band's end (29 m, where the near form ends),
+    // and the triangles the near form's cut draws for them.
+    const f64 half_w = std::atan(std::tan(k_fov_y * 0.5) * 16.0 / 9.0);
+    u64 meadow_tris = 0;
+    u32 meadow_patches = 0;
+    for (i32 j = 0; j < 30; ++j) {
+      for (i32 i = -30; i < 30; ++i) {
+        const f64 x = i + 0.5, z = -(j + 0.5);
+        const f64 d = std::sqrt(x * x + z * z);
+        if (d > 29.0 || std::abs(std::atan2(x, -z)) > half_w) continue;
+        ++meadow_patches;
+        geometry::LodView view;
+        view.camera = Vec3{static_cast<f32>(-x), 1.7f, static_cast<f32>(-z)};
+        view.proj_scale = proj;
+        view.threshold_px = 1.0f;
+        view.foliage_px = geometry::k_default_foliage_px;
+        for (u32 c = 0; c < part.cluster_count; ++c) {
+          const u32 g = part.first_cluster + c;
+          const u32 cover = coverage.empty() ? geometry::k_lod_no_coverage : coverage[c];
+          if (geometry::lod_selects(data.lod.lod[g], view, cover))
+            meadow_tris += data.lod.mesh.clusters[g].triangle_count;
+        }
+      }
+    }
+    MESSAGE("the walker's meadow to 29 m (" << height << " rows): " << meadow_patches
+                                            << " patches in the frame, " << meadow_tris
+                                            << " triangles in the near form's cut");
+  }
+  REQUIRE(h1 > 0.0);
+
+  // ---- the walk's rates (CPU) -----------------------------------------------------------------
+  const f64 half_h = std::atan(std::tan(k_fov_y * 0.5) * 16.0 / 9.0);
+  const f64 band_mid = 25.0, band_w = 8.0, ring_end = 160.0;
+  for (const f64 v : {1.4, 4.5}) {
+    MESSAGE("walk at " << v
+                       << " m/s, 1 m patches, 60 fps: patches a second changing level in the "
+                          "frame: H1 ("
+                       << h1 << " m) "
+                       << sward_steps::crossings_per_second(h1, v, half_h, 1.0, 60.0, 4.0)
+                       << ", H2 entering the band (21 m) "
+                       << sward_steps::crossings_per_second(21.0, v, half_h, 1.0, 60.0, 4.0)
+                       << ", H3 (" << ring_end << " m) "
+                       << sward_steps::crossings_per_second(ring_end, v, half_h, 1.0, 60.0, 4.0)
+                       << "; inside the band a patch's share moves " << 100.0 * v / (60.0 * band_w)
+                       << " % a frame");
+  }
+
+  // ---- the fixture -----------------------------------------------------------------------------
+  const Config configs[] = {
+      {"traced walker flat noon", true, 1.7f, 0.0f, 90.0f, 60.0f},
+      {"traced walker flat low-with", true, 1.7f, 0.0f, 90.0f, 10.0f},
+      {"traced walker flat low-against", true, 1.7f, 0.0f, 270.0f, 10.0f},
+      {"traced walker slope noon", true, 1.7f, 15.0f, 90.0f, 60.0f},
+      {"traced 10m flat noon", true, 10.0f, 0.0f, 90.0f, 60.0f},
+      {"traced 10m flat low-against", true, 10.0f, 0.0f, 270.0f, 10.0f},
+      {"maps walker flat noon", false, 1.7f, 0.0f, 90.0f, 60.0f},
+      {"maps walker flat low-against", false, 1.7f, 0.0f, 270.0f, 10.0f},
+      {"maps 10m flat noon", false, 10.0f, 0.0f, 90.0f, 60.0f},
+  };
+  u32 measured = 0;
+  for (const Config& cfg : configs) {
+    CAPTURE(cfg.name);
+    const Quat slope =
+        quat_from_axis_angle(Vec3{1, 0, 0}, static_cast<f32>(cfg.slope_deg * k_pi_d / 180.0));
+    SceneDesc desc;
+    desc.meshes.push_back(ground);
+    desc.meshes.push_back(patch);
+    desc.ddc = tmp.file("ddc");
+    desc.cache = true;
+    SceneInstance floor;
+    floor.mesh = 0;
+    floor.transform.rotation = slope;
+    desc.instances.push_back(floor);
+    Strip a, b, c;
+    add_strip(desc.instances, a, h1, -0.45, 4, 4, slope);
+    add_strip(desc.instances, b, band_mid, 0.0, 4, 4, slope);
+    add_strip(desc.instances, c, ring_end, 0.30, 16, 24, slope);
+    SceneData data;
+    std::string error;
+    REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+    RenderSettings settings;
+    settings.raster = cfg.traced ? RasterMode::RayTrace : RasterMode::Hardware;
+    settings.shadows = cfg.traced ? ShadowMode::RayTraced : ShadowMode::Cascaded;
+    settings.lights = false;
+    settings.lod_fade =
+        0.0f;  // the levels themselves: the fade spreads the step, it does not size it
+    settings.sun_azimuth_deg = cfg.sun_az_deg;
+    settings.sun_elevation_deg = cfg.sun_el_deg;
+    ResolvedSettings resolved;
+    resolve_settings(settings, gpu.device.features(), &data, resolved);
+    if (check_availability(resolved, gpu.device.features()) != RenderAvailability::Ok) {
+      MESSAGE(std::string(cfg.name) << ": not on this device");
+      continue;
+    }
+    if (!resolved.flora_motion) {
+      MESSAGE(std::string(cfg.name) << ": the field is not posed here");
+      continue;
+    }
+    GpuScene scene;
+    REQUIRE_MESSAGE(scene.create(gpu.device, data, resolved, &error), error);
+    SceneRenderer renderer;
+    SceneRenderer::Desc rd;
+    rd.width = width;
+    rd.height = height;
+    REQUIRE_MESSAGE(renderer.create(gpu.device, scene, resolved, rd, &error), error);
+    if (measured == 0) {
+      MESSAGE("textures: " << scene.textures_built() << " built, " << scene.textures_decoded()
+                           << " decoded");
+    }
+    FrameDesc frame;
+    frame.camera.position = absolute(WorldPos::origin(), Vec3{0.0f, cfg.eye_m, 0.0f});
+    const Vec3 look{0.0f, 0.0f, cfg.eye_m > 5.0f ? -45.0f : -30.0f};
+    const Vec3 target = rotate(slope, look);
+    frame.camera.target = absolute(WorldPos::origin(), target);
+    CaptureChannels channels;
+    channels.color = true;
+    channels.ids = true;
+    // Each frame twice: the second is the one measured, with the first's Hi-Z behind it.
+    auto shot = [&](f32 lod_px, CapturedFrame& out) {
+      frame.lod_px = lod_px;
+      REQUIRE_MESSAGE(renderer.capture(frame, channels, out, &error), error);
+      REQUIRE_MESSAGE(renderer.capture(frame, channels, out, &error), error);
+    };
+    // The DAG levels a strip's pixels came from on one side.
+    auto levels_of = [&](const CapturedFrame& f, const Strip& s, u32 out[3]) {
+      out[0] = out[1] = out[2] = 0;
+      for (u32 px = 0; px < width * height; ++px) {
+        const u32 inst = f.ids[px * k_id_words];
+        if (inst < s.first || inst >= s.end) continue;
+        const u32 cl = f.ids[px * k_id_words + 1];
+        const u32 level = cl < data.lod.lod.size() ? data.lod.lod[cl].level : 0u;
+        ++out[std::min(level, 2u)];
+      }
+    };
+    CapturedFrame fine, coarse, whole, cards, none;
+    shot(0.5f, fine);
+    shot(2.0f, coarse);
+    shot(1.0f, whole);
+    shot(1000.0f, cards);
+    Vector<u32> moved;
+    Vector<SceneInstance> away;
+    for (u32 i = c.first; i < c.end; ++i) {
+      moved.push_back(i);
+      SceneInstance p = desc.instances[i];
+      p.transform.position.z += 5000.0f;  // behind the eye, out of every view
+      away.push_back(p);
+    }
+    REQUIRE_MESSAGE(
+        renderer.move_instances(std::span<const u32>(moved.data(), moved.size()),
+                                std::span<const SceneInstance>(away.data(), away.size()), &error),
+        error);
+    shot(1000.0f, none);
+    struct Pair {
+      const char* hand_off;
+      const CapturedFrame* before;
+      const CapturedFrame* after;
+      const Strip* strip;
+    };
+    const Pair pairs[] = {{"H1 near->coarse", &fine, &coarse, &a},
+                          {"H2 near form->card form", &whole, &cards, &b},
+                          {"H3 card form->nothing", &cards, &none, &c}};
+    for (const Pair& p : pairs) {
+      const sward_steps::Step s = sward_steps::measure_step(*p.before, *p.after, width, height,
+                                                            p.strip->first, p.strip->end, 10.0);
+      u32 lb[3], la[3];
+      levels_of(*p.before, *p.strip, lb);
+      levels_of(*p.after, *p.strip, la);
+      if (s.pixels_a == 0 && s.pixels_b == 0 && cfg.eye_m > 5.0f && p.strip == &a) {
+        // From 10 m up the eye is never as close as H1's distance: the near rung is not seen.
+        MESSAGE("STEP | " << std::string(cfg.name) << " | " << std::string(p.hand_off)
+                          << " | not in view: the eye is farther than " << p.strip->d << " m");
+        continue;
+      }
+      const f64 cm_per_px = 100.0 * p.strip->d / proj;
+      MESSAGE("STEP | " << std::string(cfg.name) << " | " << std::string(p.hand_off) << " | "
+                        << p.strip->d << " m | px " << s.pixels_a << " -> " << s.pixels_b << " (x"
+                        << s.coverage_ratio << ") | dE covered " << s.de_covered << " (L* "
+                        << s.l_covered_a << " -> " << s.l_covered_b << ") | dE window "
+                        << s.de_window << " | top edge " << s.silhouette_px << " px ("
+                        << s.silhouette_px * cm_per_px << " cm) | changed >10 dE "
+                        << 100.0 * s.changed_share << " % | levels before " << lb[0] << "/" << lb[1]
+                        << "/" << lb[2] << " after " << la[0] << "/" << la[1] << "/" << la[2]);
+      CHECK(s.pixels_a > 0);
+      if (p.strip == &c) {
+        CHECK(s.pixels_b == 0);  // handed to nothing, it draws nothing
+      } else {
+        CHECK(s.pixels_b > 0);
+      }
+      if (p.strip == &a) {
+        CHECK(lb[1] + lb[2] == 0);  // before: the near rung alone
+        CHECK(la[0] == 0);          // after: none of it
+      }
+      if (p.strip == &b) CHECK(la[0] + la[1] == 0);  // the card form: the card rung alone
+    }
+    ++measured;
+    renderer.destroy();
+    scene.destroy();
+  }
+  MESSAGE(measured << " configurations measured at " << width << " x " << height);
+}
+
+#endif  // ENGINE_RENDERER_TESTS_FLORA
