@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R264",
+  "reason": "R264: the cluster cache says at load what the scene needs against its slots (gpu_scene.cpp, the cache's creation), and renderer.md points at the city's measurement from the cache's ceiling",
+  "date": "2026-11-28",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_cpp.lines": 11,
+    "page:docs/subsystems/renderer.md": 423
+  }
+}

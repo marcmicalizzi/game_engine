@@ -80,6 +80,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/surface_reflect_tests.cpp
                     # R257: what a reflection can see when the eye cannot (content/test-scenes/glass-reach).
                     tests/reflect_reach_tests.cpp
+                    # R264: a city of unique facades along a walk (reflection-reach.md).
+                    tests/reflect_city_tests.cpp
                     tests/surface_transmit_tests.cpp
                     tests/scene_georeference_tests.cpp
                     tests/tile_layout_tests.cpp tests/node_layout_tests.cpp tests/alpha_mask_tests.cpp

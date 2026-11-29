@@ -1,0 +1,983 @@
+// A city's reflections along a walk (roadmap R264; docs/experiments/reflection-reach.md, "A city of
+// real facades"; the Toronto proof of concept's gap G-T71: "the reflected buildings keep loading in
+// and changing as the walker approaches"). R257's fixture is boxes of one cluster and its city five
+// flat meshes placed 2,025 times; this one is a street of **unique** buildings with relief — every
+// building its own mesh, its facades bays of windows set back in reveals with a mullion, the glass
+// a material of its own as an exporter writes a part — so a coarse level keeps clusters at a
+// distance, the resident cluster cache holds a cluster per building and not per mesh shape, and
+// what a frame wants of the cache and the chain grows as a walker approaches, as on Toronto's
+// streets. A glass front closes the street; the walk goes towards it and round a pool in a square
+// beside the street.
+//
+// What is counted: the chain's and the cache's words frame by frame along the walk, drawn in flight
+// as a window draws them (both of the walk's log lines, "the cluster structure cache had no room
+// for a frame's misses" and "the ray tracing chain dropped instances' structures", with their
+// counts), and, at each stop, the front's mirror rays against the whole scene on the CPU — every
+// building is a box its mesh fills (the reveals are pockets inside it), so a ray that enters a box
+// meets the building — as reflect_reach_tests.cpp counts the fixture's.
+#include "test_device.h"
+
+#include <domain/gfx/device.h>
+#include <foundation/tunables/tunables.h>
+#include <systems/renderer/capture.h>
+#include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/rt_capacity.h>
+#include <systems/renderer/scene.h>
+#include <systems/renderer/scene_renderer.h>
+#include <systems/renderer/settings.h>
+
+#include <doctest/doctest.h>
+#include <test_paths.h>
+#include <test_temp_dir.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <string>
+
+using namespace engine;
+using namespace engine::renderer;
+
+namespace {
+
+constexpr u32 k_width = 480;
+constexpr u32 k_height = 270;
+constexpr f64 k_pi = 3.14159265358979323846;
+constexpr f64 k_morning_s = 10.0 * 3600.0;
+constexpr f64 k_fov_y = 60.0 * k_pi / 180.0;
+constexpr f64 k_pitch_deg = 10.0;
+// A quarter of the default threshold at 480 x 270 is the cut 3840 x 2160 draws at about two pixels
+// (the threshold is in pixels; 4K is eight times as wide): finer than the default, so the frame's
+// clusters are nearer what a 4K walk asks of the cache and the chain.
+constexpr f32 k_lod_px = 0.25f;
+
+struct V3 {
+  f64 x, y, z;
+};
+V3 operator+(V3 a, V3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+V3 operator*(V3 a, f64 k) { return {a.x * k, a.y * k, a.z * k}; }
+f64 dot(V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+V3 cross(V3 a, V3 b) {
+  return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+V3 normalized(V3 a) { return a * (1.0 / std::sqrt(dot(a, a))); }
+
+struct Box {
+  f64 c[3];
+  f64 s[3];
+};
+
+f64 hit_box(const Box& b, V3 o, V3 d) {
+  const f64 origin[3] = {o.x, o.y, o.z};
+  const f64 dir[3] = {d.x, d.y, d.z};
+  f64 t0 = 0.0;
+  f64 t1 = 1e30;
+  for (u32 a = 0; a < 3; ++a) {
+    const f64 lo = b.c[a] - 0.5 * b.s[a];
+    const f64 hi = b.c[a] + 0.5 * b.s[a];
+    if (std::fabs(dir[a]) < 1e-300) {
+      if (origin[a] < lo || origin[a] > hi) return -1.0;
+      continue;
+    }
+    f64 ta = (lo - origin[a]) / dir[a];
+    f64 tb = (hi - origin[a]) / dir[a];
+    if (ta > tb) {
+      const f64 t = ta;
+      ta = tb;
+      tb = t;
+    }
+    if (ta > t0) t0 = ta;
+    if (tb < t1) t1 = tb;
+    if (t0 > t1) return -1.0;
+  }
+  return t0;
+}
+
+// ---- the city --------------------------------------------------------------------------------
+
+// The instances, in the scene file's order: the pavement, the glass front, then the buildings.
+constexpr i32 k_front = 1;
+constexpr i32 k_pool_instance = 2;
+constexpr i32 k_first_building = 3;
+constexpr i32 k_sky = -1;
+constexpr i32 k_not_front = -2;
+constexpr i32 k_edge = -3;
+// The street runs along x into the front, whose face is the plane x = 10 (the fixture's glass,
+// content/test-scenes/glass-reach/glass.gltf, a unit cube scaled 0.3 x 30 x 180 about x = 10.15).
+constexpr f64 k_front_x = 10.0;
+// Ten blocks a side, three rows deep; the pool takes one block's place.
+constexpr u32 k_columns = 10;
+constexpr u32 k_rows = 3;
+constexpr f64 k_column_step = 42.0;
+constexpr f64 k_row_step = 45.0;
+constexpr f64 k_pool[3] = {-114.0, 0.0, 30.0};
+constexpr f64 k_pool_radius = 12.0;
+
+u32 mix(u32 h) {
+  h ^= h >> 16;
+  h *= 0x7feb352du;
+  h ^= h >> 15;
+  h *= 0x846ca68bu;
+  h ^= h >> 16;
+  return h;
+}
+f32 unit(u32 seed, u32 salt) {
+  return static_cast<f32>(mix(seed * 0x9e3779b9u + salt) >> 8) / static_cast<f32>(1u << 24);
+}
+
+struct Building {
+  f32 w, h, d;  // its size along x, y and z, metres; its base at y = 0, centred on its place
+  f32 recess;   // how far its windows stand back from the face
+  f64 at[3];    // its place
+  u32 seed;
+};
+
+struct Mesh {
+  Vector<f32> pos, nrm, uv;
+  Vector<u32> frame;  // the facade's frame, reveals, mullions and roof: concrete
+  Vector<u32> glass;  // the window panes
+};
+
+// One quad, wound counter-clockwise seen from the side `out` points to, into `idx`.
+void push_quad(Mesh& m, Vector<u32>& idx, const f32 (&p)[4][3], const f32 (&out)[3]) {
+  const u32 base = static_cast<u32>(m.pos.size() / 3);
+  const f32 e1[3] = {p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]};
+  const f32 e2[3] = {p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]};
+  const f32 n[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2],
+                    e1[0] * e2[1] - e1[1] * e2[0]};
+  const bool flip = n[0] * out[0] + n[1] * out[1] + n[2] * out[2] < 0.0f;
+  const f32 corner_uv[4][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+  for (u32 k = 0; k < 4; ++k) {
+    for (u32 a = 0; a < 3; ++a) {
+      m.pos.push_back(p[k][a]);
+      m.nrm.push_back(out[a]);
+    }
+    m.uv.push_back(corner_uv[k][0]);
+    m.uv.push_back(corner_uv[k][1]);
+  }
+  const u32 order[2][6] = {{0, 1, 2, 0, 2, 3}, {0, 2, 1, 0, 3, 2}};
+  for (const u32 v : order[flip ? 1 : 0])
+    idx.push_back(base + v);
+}
+
+// A face of the building: `axis` 0 (x) or 2 (z), `sign` its side. A point of it is (u along the
+// face, v up, depth into the building from its face).
+struct Face {
+  u32 axis;
+  f32 sign;
+  f32 half_axis;
+  f32 half_u;
+  u32 u_axis;
+  void point(f32 u, f32 v, f32 depth, f32 (&out)[3]) const {
+    out[axis] = sign * (half_axis - depth);
+    out[u_axis] = u - half_u;
+    out[1] = v;
+  }
+  void quad(Mesh& m, Vector<u32>& idx, f32 u0, f32 v0, f32 u1, f32 v1, f32 depth) const {
+    f32 p[4][3];
+    point(u0, v0, depth, p[0]);
+    point(u1, v0, depth, p[1]);
+    point(u1, v1, depth, p[2]);
+    point(u0, v1, depth, p[3]);
+    f32 out[3] = {0, 0, 0};
+    out[axis] = sign;
+    push_quad(m, idx, p, out);
+  }
+  // A reveal or a mullion's side: the strip at u (or at v, `across_v`) from depth d0 to d1, facing
+  // `dir` along u (or v).
+  void side_u(Mesh& m, f32 u, f32 v0, f32 v1, f32 d0, f32 d1, f32 dir) const {
+    f32 p[4][3];
+    point(u, v0, d0, p[0]);
+    point(u, v0, d1, p[1]);
+    point(u, v1, d1, p[2]);
+    point(u, v1, d0, p[3]);
+    f32 out[3] = {0, 0, 0};
+    out[u_axis] = dir;
+    push_quad(m, m.frame, p, out);
+  }
+  void side_v(Mesh& m, f32 v, f32 u0, f32 u1, f32 d0, f32 d1, f32 dir) const {
+    f32 p[4][3];
+    point(u0, v, d0, p[0]);
+    point(u1, v, d0, p[1]);
+    point(u1, v, d1, p[2]);
+    point(u0, v, d1, p[3]);
+    const f32 out[3] = {0.0f, dir, 0.0f};
+    push_quad(m, m.frame, p, out);
+  }
+};
+
+// The building's facades: bays about 3.5 m wide and floors about 4 m tall, each bay a frame on the
+// face round a window set back by `recess` in its reveals, with a mullion down the middle standing
+// 0.1 m proud of the glass; and a flat roof. 28 triangles a bay: a 28 x 60 x 24 m building is about
+// 12,000. Everything is inside the box the faces bound.
+Mesh building_mesh(const Building& b) {
+  Mesh m;
+  const f32 size[3] = {b.w, b.h, b.d};
+  for (u32 f = 0; f < 4; ++f) {
+    Face face;
+    face.axis = (f / 2) == 0 ? 0u : 2u;
+    face.sign = (f % 2) == 0 ? 1.0f : -1.0f;
+    face.u_axis = face.axis == 0 ? 2u : 0u;
+    face.half_axis = 0.5f * size[face.axis];
+    face.half_u = 0.5f * size[face.u_axis];
+    const f32 width = size[face.u_axis];
+    const u32 bays = std::max(1u, static_cast<u32>(std::lround(width / 3.5f)));
+    const u32 floors = std::max(1u, static_cast<u32>(std::lround(b.h / 4.0f)));
+    const f32 bay = width / static_cast<f32>(bays);
+    const f32 storey = b.h / static_cast<f32>(floors);
+    constexpr f32 k_side = 0.35f;  // the frame's width beside a window
+    constexpr f32 k_sill = 0.55f;  // and below and above it
+    constexpr f32 k_mullion = 0.04f;
+    constexpr f32 k_proud = 0.1f;
+    const f32 r = b.recess;
+    for (u32 j = 0; j < floors; ++j) {
+      const f32 v0 = storey * static_cast<f32>(j);
+      const f32 v1 = v0 + storey;
+      const f32 va = v0 + k_sill;
+      const f32 vb = v1 - k_sill;
+      for (u32 i = 0; i < bays; ++i) {
+        const f32 u0 = bay * static_cast<f32>(i);
+        const f32 u1 = u0 + bay;
+        const f32 ua = u0 + k_side;
+        const f32 ub = u1 - k_side;
+        const f32 um = 0.5f * (ua + ub);
+        // The frame on the face.
+        face.quad(m, m.frame, u0, v0, u1, va, 0.0f);
+        face.quad(m, m.frame, u0, vb, u1, v1, 0.0f);
+        face.quad(m, m.frame, u0, va, ua, vb, 0.0f);
+        face.quad(m, m.frame, ub, va, u1, vb, 0.0f);
+        // The reveals, facing into the opening.
+        face.side_u(m, ua, va, vb, 0.0f, r, 1.0f);
+        face.side_u(m, ub, va, vb, 0.0f, r, -1.0f);
+        face.side_v(m, va, ua, ub, 0.0f, r, 1.0f);
+        face.side_v(m, vb, ua, ub, 0.0f, r, -1.0f);
+        // Two panes either side of the mullion, and the mullion's face and sides.
+        face.quad(m, m.glass, ua, va, um - k_mullion, vb, r);
+        face.quad(m, m.glass, um + k_mullion, va, ub, vb, r);
+        face.quad(m, m.frame, um - k_mullion, va, um + k_mullion, vb, r - k_proud);
+        face.side_u(m, um - k_mullion, va, vb, r - k_proud, r, -1.0f);
+        face.side_u(m, um + k_mullion, va, vb, r - k_proud, r, 1.0f);
+      }
+    }
+  }
+  const f32 hx = 0.5f * b.w;
+  const f32 hz = 0.5f * b.d;
+  const f32 roof[4][3] = {{-hx, b.h, -hz}, {hx, b.h, -hz}, {hx, b.h, hz}, {-hx, b.h, hz}};
+  const f32 up[3] = {0.0f, 1.0f, 0.0f};
+  push_quad(m, m.frame, roof, up);
+  return m;
+}
+
+// The building as text glTF beside its .bin, as an exporter writes a part: one mesh of two
+// primitives, a material each — the frame's concrete (rough) and the glass (0.06) — sharing the
+// vertex arrays.
+bool write_building(const test::TempDir& tmp, const std::string& stem, const Mesh& m) {
+  f32 lo[3] = {1e30f, 1e30f, 1e30f};
+  f32 hi[3] = {-1e30f, -1e30f, -1e30f};
+  for (u32 i = 0; i + 2 < static_cast<u32>(m.pos.size()); i += 3) {
+    for (u32 a = 0; a < 3; ++a) {
+      lo[a] = std::min(lo[a], m.pos[i + a]);
+      hi[a] = std::max(hi[a], m.pos[i + a]);
+    }
+  }
+  const u64 pos_bytes = m.pos.size() * 4;
+  const u64 nrm_bytes = m.nrm.size() * 4;
+  const u64 uv_bytes = m.uv.size() * 4;
+  const u64 frame_bytes = m.frame.size() * 4;
+  const u64 glass_bytes = m.glass.size() * 4;
+  {
+    std::ofstream bin(tmp.file(stem + ".bin"), std::ios::binary);
+    bin.write(reinterpret_cast<const char*>(m.pos.data()), static_cast<std::streamsize>(pos_bytes));
+    bin.write(reinterpret_cast<const char*>(m.nrm.data()), static_cast<std::streamsize>(nrm_bytes));
+    bin.write(reinterpret_cast<const char*>(m.uv.data()), static_cast<std::streamsize>(uv_bytes));
+    bin.write(reinterpret_cast<const char*>(m.frame.data()),
+              static_cast<std::streamsize>(frame_bytes));
+    bin.write(reinterpret_cast<const char*>(m.glass.data()),
+              static_cast<std::streamsize>(glass_bytes));
+    if (!bin) return false;
+  }
+  const u32 verts = static_cast<u32>(m.pos.size() / 3);
+  const u64 offsets[5] = {0, pos_bytes, pos_bytes + nrm_bytes, pos_bytes + nrm_bytes + uv_bytes,
+                          pos_bytes + nrm_bytes + uv_bytes + frame_bytes};
+  const u64 lengths[5] = {pos_bytes, nrm_bytes, uv_bytes, frame_bytes, glass_bytes};
+  std::string g =
+      "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
+      "\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":["
+      "{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,\"TEXCOORD_0\":2},\"indices\":3,"
+      "\"material\":0},"
+      "{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,\"TEXCOORD_0\":2},\"indices\":4,"
+      "\"material\":1}]}],"
+      "\"materials\":[{\"name\":\"precast concrete\",\"pbrMetallicRoughness\":"
+      "{\"baseColorFactor\":[0.46,0.44,0.41,1],\"metallicFactor\":0,\"roughnessFactor\":0.75}},"
+      "{\"name\":\"window glass\",\"pbrMetallicRoughness\":"
+      "{\"baseColorFactor\":[0.04,0.05,0.06,1],\"metallicFactor\":0,\"roughnessFactor\":0.06}}],";
+  g += "\"buffers\":[{\"uri\":\"" + stem +
+       ".bin\",\"byteLength\":" + std::to_string(offsets[4] + glass_bytes) + "}],\"bufferViews\":[";
+  for (u32 v = 0; v < 5; ++v) {
+    g += std::string(v == 0 ? "" : ",") +
+         "{\"buffer\":0,\"byteOffset\":" + std::to_string(offsets[v]) +
+         ",\"byteLength\":" + std::to_string(lengths[v]) + "}";
+  }
+  g += "],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":" +
+       std::to_string(verts) + ",\"type\":\"VEC3\",\"min\":[" + std::to_string(lo[0]) + "," +
+       std::to_string(lo[1]) + "," + std::to_string(lo[2]) + "],\"max\":[" + std::to_string(hi[0]) +
+       "," + std::to_string(hi[1]) + "," + std::to_string(hi[2]) + "]},";
+  g += "{\"bufferView\":1,\"componentType\":5126,\"count\":" + std::to_string(verts) +
+       ",\"type\":\"VEC3\"},{\"bufferView\":2,\"componentType\":5126,\"count\":" +
+       std::to_string(verts) + ",\"type\":\"VEC2\"},";
+  g += "{\"bufferView\":3,\"componentType\":5125,\"count\":" + std::to_string(m.frame.size()) +
+       ",\"type\":\"SCALAR\"},{\"bufferView\":4,\"componentType\":5125,\"count\":" +
+       std::to_string(m.glass.size()) + ",\"type\":\"SCALAR\"}]}";
+  std::ofstream out(tmp.file(stem + ".gltf"), std::ios::binary);
+  out << g;
+  return static_cast<bool>(out);
+}
+
+std::string fixture_url(const char* name) {
+  std::string p =
+      test::data_path(ENGINE_SOURCE_DIR "/content/test-scenes/glass-reach/" + std::string(name),
+                      "content/test-scenes/glass-reach/" + std::string(name));
+  for (char& ch : p) {
+    if (ch == '\\') ch = '/';
+  }
+  return p;
+}
+
+struct City {
+  Vector<Building> buildings;
+  Vector<Box> boxes;  // the instances', in the scene's order
+  u64 triangles = 0;
+  std::string scene;
+};
+
+// The street of unique buildings, the front and the pool, written into `tmp`.
+bool write_city(const test::TempDir& tmp, City& city) {
+  city.buildings.clear();
+  city.boxes.clear();
+  for (u32 side = 0; side < 2; ++side) {
+    for (u32 r = 0; r < k_rows; ++r) {
+      for (u32 i = 0; i < k_columns; ++i) {
+        const f64 x = -30.0 - k_column_step * i;
+        const f64 z = (side == 0 ? 1.0 : -1.0) * (30.0 + k_row_step * r);
+        if (std::fabs(x - k_pool[0]) < 1.0 && std::fabs(z - k_pool[2]) < 1.0) continue;
+        Building b;
+        b.seed = side * 1000u + r * 100u + i;
+        b.w = 22.0f + 12.0f * unit(b.seed, 1);
+        b.d = 18.0f + 12.0f * unit(b.seed, 2);
+        b.h = 24.0f + 72.0f * unit(b.seed, 3);
+        b.recess = 0.25f + 0.15f * unit(b.seed, 4);
+        b.at[0] = x;
+        b.at[1] = 0.0;
+        b.at[2] = z;
+        city.buildings.push_back(b);
+      }
+    }
+  }
+  city.boxes.push_back(Box{{-150.0, -0.1, 0.0}, {700.0, 0.2, 500.0}});  // the pavement
+  city.boxes.push_back(Box{{10.15, 15.0, 30.0}, {0.3, 30.0, 180.0}});   // the front
+  city.boxes.push_back(Box{{k_pool[0], 0.05, k_pool[2]},                // the pool
+                           {2.0 * k_pool_radius, 0.1, 2.0 * k_pool_radius}});
+  std::string s =
+      "{\"format\":\"engine.scene.v1\",\"name\":\"reflect city\",\"sky\":"
+      "{\"latitude_deg\":43.65,\"day_of_year\":140,\"turbidity\":2.5},\"meshes\":["
+      "{\"name\":\"pavement\",\"path\":\"" +
+      fixture_url("pavement.gltf") + "\"},{\"name\":\"glass\",\"path\":\"" +
+      fixture_url("glass.gltf") + "\"}";
+  for (u32 k = 0; k < static_cast<u32>(city.buildings.size()); ++k) {
+    const Building& b = city.buildings[k];
+    const Mesh m = building_mesh(b);
+    city.triangles += (m.frame.size() + m.glass.size()) / 3;
+    const std::string stem = "building-" + std::to_string(k);
+    if (!write_building(tmp, stem, m)) return false;
+    s += ",{\"name\":\"" + stem + "\",\"path\":\"" + stem + ".gltf\"}";
+    city.boxes.push_back(Box{{b.at[0], 0.5 * b.h, b.at[2]}, {b.w, b.h, b.d}});
+  }
+  // The pool: still water's surface as the renderer's own tests can draw it, a smooth plate of the
+  // front's glass (roughness 0.06) a hand's depth above the square. The water capability is not
+  // linked into this module's tests (a scene naming "water" stops at load here); what a pool's
+  // pixels trace is the same mirror ray a pane's does.
+  s += "],\"instances\":["
+       "{\"mesh\":0,\"translation\":[-150,-0.1,0],\"scale\":[700,0.2,500]},"
+       "{\"mesh\":1,\"translation\":[10.15,15,30],\"scale\":[0.3,30,180]},"
+       "{\"mesh\":1,\"translation\":[" +
+       std::to_string(k_pool[0]) + ",0.05," + std::to_string(k_pool[2]) + "],\"scale\":[" +
+       std::to_string(2.0 * k_pool_radius) + ",0.1," + std::to_string(2.0 * k_pool_radius) + "]}";
+  for (u32 k = 0; k < static_cast<u32>(city.buildings.size()); ++k) {
+    const Building& b = city.buildings[k];
+    s += ",{\"mesh\":" + std::to_string(k + 2) + ",\"translation\":[" + std::to_string(b.at[0]) +
+         ",0," + std::to_string(b.at[2]) + "]}";
+  }
+  s += "]}";
+  if (static_cast<i32>(city.boxes.size()) !=
+          k_first_building + static_cast<i32>(city.buildings.size()) ||
+      k_pool_instance + 1 != k_first_building) {
+    return false;
+  }
+  city.scene = tmp.file("city.json");
+  std::ofstream out(city.scene, std::ios::binary);
+  out << s;
+  return static_cast<bool>(out);
+}
+
+// ---- the camera and the CPU's answer ---------------------------------------------------------
+
+struct Pose {
+  V3 eye;
+  f64 heading_deg;  // from +x towards +z
+};
+struct Basis {
+  V3 f, s, u;
+  f64 tx, ty;
+};
+V3 heading_dir(f64 deg) {
+  const f64 h = deg * k_pi / 180.0;
+  const f64 p = k_pitch_deg * k_pi / 180.0;
+  return {std::cos(p) * std::cos(h), std::sin(p), std::cos(p) * std::sin(h)};
+}
+Basis basis_at(const Pose& pose) {
+  Basis b;
+  b.f = normalized(heading_dir(pose.heading_deg));
+  b.s = normalized(cross(b.f, V3{0, 1, 0}));
+  b.u = cross(b.s, b.f);
+  b.ty = std::tan(k_fov_y * 0.5);
+  b.tx = b.ty * static_cast<f64>(k_width) / static_cast<f64>(k_height);
+  return b;
+}
+Camera camera_at(const Pose& pose) {
+  const V3 d = heading_dir(pose.heading_deg);
+  Camera c;
+  c.position = WorldPos(pose.eye.x, pose.eye.y, pose.eye.z);
+  c.target = WorldPos(pose.eye.x + 10.0 * d.x, pose.eye.y + 10.0 * d.y, pose.eye.z + 10.0 * d.z);
+  c.fov_y = static_cast<f32>(k_fov_y);
+  return c;
+}
+V3 pixel_ray(const Basis& b, f64 px, f64 py) {
+  const f64 nx = 2.0 * px / k_width - 1.0;
+  const f64 ny = 1.0 - 2.0 * py / k_height;
+  return normalized(b.f + b.s * (nx * b.tx) + b.u * (ny * b.ty));
+}
+
+i32 nearest_box(const Vector<Box>& boxes, V3 o, V3 d, i32 skip, f64* t_out) {
+  i32 best = k_sky;
+  f64 best_t = 1e30;
+  for (i32 i = 0; i < static_cast<i32>(boxes.size()); ++i) {
+    if (i == skip) continue;
+    const f64 t = hit_box(boxes[i], o, d);
+    if (t > 0.0 && t < best_t) {
+      best_t = t;
+      best = i;
+    }
+  }
+  if (t_out != nullptr) *t_out = best_t;
+  return best;
+}
+// The box the front's mirror ray meets at a point of the image, k_sky, or k_not_front.
+i32 truth_at(const Vector<Box>& boxes, const Pose& pose, const Basis& b, f64 px, f64 py) {
+  const V3 d = pixel_ray(b, px, py);
+  f64 t = 0.0;
+  if (nearest_box(boxes, pose.eye, d, -1, &t) != k_front) return k_not_front;
+  const V3 p = pose.eye + d * t;
+  const V3 r{-d.x, d.y, d.z};  // the front's face is the plane x = 10, its normal -x
+  return nearest_box(boxes, p + r * 1e-6, r, k_front, nullptr);
+}
+i32 interior_truth(const Vector<Box>& boxes, const Pose& pose, const Basis& b, u32 x, u32 y) {
+  const f64 cx = x + 0.5;
+  const f64 cy = y + 0.5;
+  const i32 c = truth_at(boxes, pose, b, cx, cy);
+  constexpr f64 k_o = 0.45;
+  const f64 offsets[4][2] = {{-k_o, -k_o}, {k_o, -k_o}, {-k_o, k_o}, {k_o, k_o}};
+  for (const auto& o : offsets) {
+    if (truth_at(boxes, pose, b, cx + o[0], cy + o[1]) != c) return k_edge;
+  }
+  return c;
+}
+
+// ---- the walk --------------------------------------------------------------------------------
+
+// The approach: down the middle of the street towards the front at 5.6 m/s and 60 frames a second
+// (0.093 m a frame: four times a walker's pace, so the case's frames are a quarter of a walk's),
+// from 96 m out to 6 m, looking 15 degrees off the street's line; a stop every
+// 2.25 m, where the pane is counted. Then round the pool, 20 m from its centre, facing it.
+constexpr f64 k_step_m = 5.6 / 60.0;
+constexpr u32 k_approach_stops = 40;
+constexpr f64 k_approach_from_x = -86.0;
+constexpr f64 k_approach_to_x = 4.0;
+constexpr u32 k_pool_stops = 12;
+constexpr f64 k_pool_walk_radius = 20.0;
+
+Pose approach_pose(f64 x) { return Pose{V3{x, 1.7, 0.0}, 15.0}; }
+Pose pool_pose(f64 angle_deg) {
+  const f64 a = angle_deg * k_pi / 180.0;
+  const V3 eye{k_pool[0] + k_pool_walk_radius * std::cos(a), 1.7,
+               k_pool[2] + k_pool_walk_radius * std::sin(a)};
+  // Facing the pool's centre.
+  const f64 heading = std::atan2(k_pool[2] - eye.z, k_pool[0] - eye.x) * 180.0 / k_pi;
+  return Pose{eye, heading};
+}
+
+struct RestoreCity {
+  ~RestoreCity() {
+    for (const char* name :
+         {"renderer.reflect.surfaces", "renderer.reflect.shell_m", "renderer.rt.cache",
+          "renderer.rt.cache_slots", "renderer.rt.budget_mib"}) {
+      if (tunables::Tunable* t = tunables::find(name)) t->reset();
+    }
+  }
+};
+
+struct Gpu {
+  gfx::Device device;
+  std::string why;
+  bool ok = false;
+  Gpu() {
+    std::string error;
+    if (!device.create(renderer_test::device_options(), &error)) {
+      why = "no Vulkan device: " + error;
+      return;
+    }
+    if (!device.features().buffer_int64_atomics) {
+      why = std::string(device.adapter().name) + " has no 64-bit buffer atomics";
+      return;
+    }
+    ok = true;
+  }
+};
+
+struct Rig {
+  SceneDesc desc;
+  SceneData data;
+  ResolvedSettings resolved;
+  GpuScene scene;
+  SceneRenderer renderer;
+  std::string error;
+  bool traced = false;
+
+  bool build(const gfx::Device& device, const std::string& path, const std::string& ddc,
+             RenderSettings settings) {
+    if (!read_scene_file(path, desc, error)) return false;
+    desc.ddc = ddc;
+    if (!load_scene(desc, data, error)) return false;
+    resolve_settings(settings, device.features(), &data, resolved);
+    if (check_availability(resolved, device.features()) != RenderAvailability::Ok) {
+      error = "unavailable";
+      return false;
+    }
+    traced = resolved.shadows;
+    if (!scene.create(device, data, resolved, &error)) return false;
+    SceneRenderer::Desc rd;
+    rd.width = k_width;
+    rd.height = k_height;
+    return renderer.create(device, scene, resolved, rd, &error);
+  }
+  FrameDesc frame_at(const Pose& pose) const {
+    FrameDesc frame;
+    frame.camera = camera_at(pose);
+    frame.sky_time_s = k_morning_s;
+    return frame;
+  }
+  // One frame in flight, as a window draws it: nothing waits for it, and what it counted is folded
+  // when its slot comes round.
+  bool fly(const Pose& pose) {
+    renderer.begin_frame();
+    return renderer.submit_frame(frame_at(pose), &error) != 0;
+  }
+};
+
+// The chain's and the cache's words over a run of frames in flight (the sums are RtStats', taken
+// as differences; the rest the largest a frame of the run said).
+struct ChainRun {
+  u32 frames = 0;
+  u32 wanted_max = 0, built_min = ~0u, capacity_max = 0, limit = 0;
+  u32 references_wanted_max = 0, misses_max = 0, occupied_max = 0, casters_max = 0;
+  u64 overflow_frames = 0, dropped = 0, dropped_casters = 0;
+  u64 cache_overflow = 0, cache_unbuilt = 0, cache_unbuilt_frames = 0, evictions = 0;
+  u64 cache_built = 0;
+};
+struct ChainMark {
+  u64 overflow_frames, dropped, dropped_casters, cache_overflow, cache_unbuilt,
+      cache_unbuilt_frames, evictions, cache_built;
+};
+ChainMark mark(const RtStats& rt) {
+  return ChainMark{rt.overflow_frames, rt.dropped_instances, rt.dropped_caster_instances,
+                   rt.cache_overflow,  rt.cache_unbuilt,     rt.cache_unbuilt_frames,
+                   rt.cache_evictions, rt.cache_built_total};
+}
+void fold(ChainRun& run, const Stats& st) {
+  const RtStats& rt = st.rt;
+  ++run.frames;
+  run.wanted_max = std::max(run.wanted_max, rt.wanted);
+  run.built_min = std::min(run.built_min, rt.built);
+  run.capacity_max = std::max(run.capacity_max, rt.capacity);
+  run.limit = rt.limit;
+  run.references_wanted_max = std::max(run.references_wanted_max, rt.references_wanted);
+  run.misses_max = std::max(run.misses_max, rt.cache_misses);
+  run.occupied_max = std::max(run.occupied_max, rt.cache_occupied);
+  run.casters_max = std::max(run.casters_max, st.shadow_casters);
+}
+void close(ChainRun& run, const ChainMark& from, const RtStats& rt) {
+  run.overflow_frames = rt.overflow_frames - from.overflow_frames;
+  run.dropped = rt.dropped_instances - from.dropped;
+  run.dropped_casters = rt.dropped_caster_instances - from.dropped_casters;
+  run.cache_overflow = rt.cache_overflow - from.cache_overflow;
+  run.cache_unbuilt = rt.cache_unbuilt - from.cache_unbuilt;
+  run.cache_unbuilt_frames = rt.cache_unbuilt_frames - from.cache_unbuilt_frames;
+  run.evictions = rt.cache_evictions - from.evictions;
+  run.cache_built = rt.cache_built_total - from.cache_built;
+}
+
+// The pane at one stop, by building.
+struct Pane {
+  u32 front = 0;
+  u32 should_meet = 0;
+  u32 lost = 0;
+  Vector<u32> shown;  // per instance: pane pixels whose mirror ray should meet it
+  Vector<u32> lost_by;
+  u32 casters = 0;
+  u32 shell_views = 0;
+};
+bool count_pane(Rig& rig, const Vector<Box>& boxes, const Pose& pose, Pane& out) {
+  CapturedFrame shot;
+  CaptureChannels channels;
+  channels.ids = true;
+  const FrameDesc frame = rig.frame_at(pose);
+  if (!rig.renderer.render_offscreen(frame, &rig.error)) return false;
+  if (!rig.renderer.capture(frame, channels, shot, &rig.error)) return false;
+  out = Pane{};
+  out.shown.assign(static_cast<u32>(boxes.size()), 0u);
+  out.lost_by.assign(static_cast<u32>(boxes.size()), 0u);
+  out.casters = rig.renderer.stats().shadow_casters;
+  out.shell_views = rig.renderer.stats().surface_reflect_views;
+  const Basis b = basis_at(pose);
+  for (u32 y = 0; y < k_height; ++y) {
+    for (u32 x = 0; x < k_width; ++x) {
+      const u32 p = y * k_width + x;
+      if (shot.ids[u64{p} * k_id_words] != static_cast<u32>(k_front)) continue;
+      const i32 truth = interior_truth(boxes, pose, b, x, y);
+      if (truth == k_edge || truth == k_not_front) continue;
+      ++out.front;
+      const u8* a = &shot.color[u64{p} * 4];
+      const bool red = a[0] == 255 && a[1] < 200;
+      if (truth < 0) continue;
+      ++out.should_meet;
+      ++out.shown[truth];
+      if (red) {
+        ++out.lost;
+        ++out.lost_by[truth];
+      }
+    }
+  }
+  return true;
+}
+
+// The property along the walk, building by building: once a building has been met in the pane it
+// is met wherever the pane shows it, so it never leaves and comes back.
+struct Property {
+  u32 stops = 0;
+  u64 should_meet = 0;      // pane pixels whose mirror ray should meet something
+  u64 lost = 0;             // of them, met nothing
+  u64 lost_after_seen = 0;  // of them, of a building the pane had already shown met
+  u32 departures = 0;       // a building met at one stop and wholly lost at a later one
+  u32 returns = 0;  // a building met, wholly lost, then met again: an arrival after the first
+  u32 buildings_seen = 0;
+};
+struct Tracker {
+  Vector<u8> seen, gone;
+  void begin(u64 n) {
+    seen.assign(static_cast<u32>(n), u8{0});
+    gone.assign(static_cast<u32>(n), u8{0});
+  }
+  void stop(const Pane& pane, Property& prop) {
+    ++prop.stops;
+    prop.should_meet += pane.should_meet;
+    prop.lost += pane.lost;
+    for (u32 i = k_first_building; i < static_cast<u32>(pane.shown.size()); ++i) {
+      constexpr u32 k_min_pixels = 12;  // a building the pane shows by a handful is not counted
+      if (pane.shown[i] < k_min_pixels) continue;
+      const u32 met = pane.shown[i] - pane.lost_by[i];
+      if (seen[i] != 0) prop.lost_after_seen += pane.lost_by[i];
+      if (met == 0) {
+        if (seen[i] != 0 && gone[i] == 0) {
+          ++prop.departures;
+          gone[i] = 1;
+        }
+        continue;
+      }
+      if (gone[i] != 0) {
+        ++prop.returns;
+        gone[i] = 0;
+      }
+      if (seen[i] == 0) ++prop.buildings_seen;
+      seen[i] = 1;
+    }
+  }
+};
+
+struct WalkResult {
+  Property approach;
+  ChainRun approach_chain;
+  ChainRun pool_chain;
+  u32 cache_slots = 0;
+  u32 cache_clusters = 0;
+  u32 first_misses = 0;  // the walk's first frame: every cluster it draws is a miss
+  u32 peak_wanted = 0;
+  u32 budget_mib = 0;
+  u32 limit = 0;
+  u64 bytes_per_cluster = 0;
+  u32 first_bound = 0;
+  u32 last_bound = 0;
+};
+
+// The walk, stop by stop: the frames in flight between two stops, then the pane at the stop.
+bool walk(Rig& rig, const City& city, bool print, WalkResult& out) {
+  out = WalkResult{};
+  Tracker tracker;
+  tracker.begin(city.boxes.size());
+  rig.renderer.reset_stats();
+  const RtStats& rt = rig.renderer.stats().rt;
+  out.cache_slots = rig.scene.rt_cache_slots();
+  out.cache_clusters = rt.cache_clusters;
+  const f64 span = (k_approach_to_x - k_approach_from_x) / (k_approach_stops - 1);
+  const u32 frames_between = static_cast<u32>(std::lround(span / k_step_m));
+  ChainMark whole = mark(rt);
+  for (u32 s = 0; s < k_approach_stops; ++s) {
+    const f64 x = k_approach_from_x + span * s;
+    ChainRun run;
+    const ChainMark from = mark(rt);
+    const u32 frames = s == 0 ? 4u : frames_between;
+    for (u32 f = 0; f < frames; ++f) {
+      const f64 at = s == 0 ? x : x - span + span * (f + 1) / frames;
+      if (!rig.fly(approach_pose(at))) return false;
+      fold(run, rig.renderer.stats());
+      fold(out.approach_chain, rig.renderer.stats());
+      // The walk's first frame misses every cluster it draws; it is folded a frame or two late.
+      if (s == 0) out.first_misses = std::max(out.first_misses, rt.cache_misses);
+    }
+    close(run, from, rt);
+    Pane pane;
+    if (!count_pane(rig, city.boxes, approach_pose(x), pane)) return false;
+    tracker.stop(pane, out.approach);
+    if (print) {
+      MESSAGE("approach x " << x << ": pane " << pane.should_meet << " lost " << pane.lost
+                            << ", casters " << pane.casters << ", shell views " << pane.shell_views
+                            << " | in flight " << run.frames << " frames: wanted <= "
+                            << run.wanted_max << ", built >= " << run.built_min
+                            << ", capacity <= " << run.capacity_max << " of " << run.limit
+                            << ", dropped " << run.dropped << " (casters " << run.dropped_casters
+                            << ") in " << run.overflow_frames << " frames, references wanted <= "
+                            << run.references_wanted_max << ", misses <= " << run.misses_max
+                            << ", cache built " << run.cache_built << ", no slot "
+                            << run.cache_overflow << ", unbuilt " << run.cache_unbuilt << " in "
+                            << run.cache_unbuilt_frames << " frames, evicted " << run.evictions
+                            << ", occupied <= " << run.occupied_max << " of " << out.cache_slots);
+    }
+  }
+  close(out.approach_chain, whole, rt);
+  whole = mark(rt);
+  for (u32 s = 0; s <= k_pool_stops; ++s) {
+    const f64 angle = -90.0 + 360.0 * s / k_pool_stops;
+    const f64 arc = 2.0 * k_pi * k_pool_walk_radius / k_pool_stops;
+    const u32 frames = s == 0 ? 4u : static_cast<u32>(std::lround(arc / k_step_m));
+    for (u32 f = 0; f < frames; ++f) {
+      const f64 a = s == 0 ? angle : angle - 360.0 / k_pool_stops * (1.0 - (f + 1.0) / frames);
+      if (!rig.fly(pool_pose(a))) return false;
+      fold(out.pool_chain, rig.renderer.stats());
+    }
+  }
+  close(out.pool_chain, whole, rt);
+  rig.renderer.wait_idle();
+  out.peak_wanted = rt.peak_wanted;
+  out.budget_mib = rt.budget_mib;
+  out.limit = rt.limit;
+  out.bytes_per_cluster = rt.bytes_per_cluster;
+  out.first_bound = rt.first_drop_bound;
+  out.last_bound = rt.last_drop_bound;
+  if (print) {
+    const ChainRun& p = out.pool_chain;
+    MESSAGE("round the pool, " << p.frames << " frames in flight: wanted <= " << p.wanted_max
+                               << ", capacity <= " << p.capacity_max << " of " << p.limit
+                               << ", dropped " << p.dropped << " in " << p.overflow_frames
+                               << " frames, misses <= " << p.misses_max << ", no slot "
+                               << p.cache_overflow << ", unbuilt " << p.cache_unbuilt
+                               << ", evicted " << p.evictions);
+  }
+  return true;
+}
+
+void report(const char* what, const WalkResult& w) {
+  const Property& p = w.approach;
+  const ChainRun& c = w.approach_chain;
+  MESSAGE(std::string(what)
+          << ": " << p.stops << " stops, " << p.buildings_seen << " buildings met; lost " << p.lost
+          << " of " << p.should_meet << " pane pixels, " << p.lost_after_seen
+          << " of a building already met; departures " << p.departures << ", returns " << p.returns
+          << " | approach in flight " << c.frames << " frames: wanted <= " << c.wanted_max
+          << " (peak " << w.peak_wanted << "), capacity <= " << c.capacity_max << " of " << w.limit
+          << " (" << w.budget_mib << " MiB), dropped instances " << c.dropped << " in "
+          << c.overflow_frames << " frames (bounds "
+          << std::string(w.first_bound != 0 ? rt_bound_name(w.first_bound) : "none") << ", "
+          << std::string(w.last_bound != 0 ? rt_bound_name(w.last_bound) : "none") << "); cache "
+          << w.cache_slots << " slots for " << w.cache_clusters
+          << " clusters, first frame's misses " << w.first_misses << ", no slot "
+          << c.cache_overflow << ", unbuilt " << c.cache_unbuilt << " in " << c.cache_unbuilt_frames
+          << " frames, evicted " << c.evictions);
+}
+
+// Whether the environment names a variable (the city's files are kept for a flight when it does).
+std::string environment(const char* name) {
+#if defined(_MSC_VER)
+  char* value = nullptr;
+  size_t size = 0;
+  if (_dupenv_s(&value, &size, name) != 0 || value == nullptr) return {};
+  std::string out(value);
+  std::free(value);
+  return out;
+#else
+  const char* value = std::getenv(name);
+  return value != nullptr ? std::string(value) : std::string{};
+#endif
+}
+
+struct CityMeasurement {
+  bool done = false;
+  std::string skipped;
+  u64 triangles = 0;
+  u32 buildings = 0;
+  u32 union_clusters = 0;
+  WalkResult device;  // the device's own budget and cache ceiling
+  WalkResult bound;   // the cache's slots and the chain's budget set to bind as Toronto's did
+  WalkResult shell;   // the same, with the shell at 256 m
+  u32 bound_slots = 0;
+  u32 bound_budget_mib = 0;
+};
+
+const CityMeasurement& measure_city() {
+  static CityMeasurement m;
+  if (m.done) return m;
+  m.done = true;
+  Gpu gpu;
+  if (!gpu.ok) {
+    m.skipped = gpu.why;
+    return m;
+  }
+  const RestoreCity restore;
+  const test::TempDir tmp("renderer_reflect_city");
+  City city;
+  if (!tmp.ok() || !write_city(tmp, city)) {
+    m.skipped = "could not write the city";
+    return m;
+  }
+  m.triangles = city.triangles;
+  m.buildings = static_cast<u32>(city.buildings.size());
+  if (!environment("ENGINE_REFLECT_CITY_KEEP").empty()) {
+    tmp.keep();  // for a flight of engine-view over the same files (docs: reflection-reach.md)
+    MESSAGE("the city is kept at " << city.scene);
+  }
+  RenderSettings settings;
+  settings.raster = RasterMode::RayTrace;
+  settings.shadows = ShadowMode::RayTraced;
+  settings.lod_px = k_lod_px;
+  // 1. As the device has it.
+  {
+    Rig rig;
+    if (!rig.build(gpu.device, city.scene, tmp.file("ddc"), settings)) {
+      m.skipped = rig.error == "unavailable" ? "this device does not trace" : rig.error;
+      return m;
+    }
+    if (!rig.traced || !rig.scene.has_reflective_materials()) {
+      m.skipped = "this device does not trace a reflection";
+      return m;
+    }
+    m.union_clusters = rig.scene.rt_union_clusters();
+    (void)tunables::apply_overrides("renderer.reflect.surfaces=3");
+    if (!walk(rig, city, true, m.device)) {
+      m.skipped = rig.error;
+      return m;
+    }
+  }
+  // 2. Bound as the owner's walk was: the cache's slots 0.917 of the first frame's misses
+  // (Toronto's 60,074 slots for 65,478), and the chain's budget at 0.9 of the walk's peak demand.
+  // What binds is a count against a count — distinct clusters against slots, structures against a
+  // capacity — so a smaller city with smaller ceilings binds the same way.
+  m.bound_slots = static_cast<u32>(0.917 * m.device.first_misses);
+  // The chain's budget past which the scene is, as a city's is (Toronto's every pair is many times
+  // the card's sixteenth): half its pairs, at the device's own bytes a cluster.
+  m.bound_budget_mib = static_cast<u32>(
+      std::max<u64>(1, (u64{m.union_clusters / 2} * m.device.bytes_per_cluster) >> 20));
+  (void)tunables::apply_overrides("renderer.rt.cache_slots=" + std::to_string(m.bound_slots));
+  for (u32 run = 0; run < 2; ++run) {
+    Rig rig;
+    RenderSettings bound = settings;
+    bound.rt_budget_mib = m.bound_budget_mib;
+    if (!rig.build(gpu.device, city.scene, tmp.file("ddc"), bound)) {
+      m.skipped = rig.error;
+      return m;
+    }
+    (void)tunables::apply_overrides("renderer.reflect.surfaces=3");
+    (void)tunables::apply_overrides(run == 0 ? "renderer.reflect.shell_m=32"
+                                             : "renderer.reflect.shell_m=256");
+    if (!walk(rig, city, run == 0, run == 0 ? m.bound : m.shell)) {
+      m.skipped = rig.error;
+      return m;
+    }
+  }
+  return m;
+}
+
+}  // namespace
+
+TEST_CASE("reflect city: a street of unique facades along a walk, frame by frame") {
+  const CityMeasurement& m = measure_city();
+  if (!m.skipped.empty()) {
+    MESSAGE("skipped: " << m.skipped);
+    return;
+  }
+  MESSAGE("city: " << m.buildings << " unique buildings, " << m.triangles << " triangles, "
+                   << m.union_clusters << " clusters in every pair");
+  report("as the device has it (shell 32 m)", m.device);
+  report(("bound (cache " + std::to_string(m.bound_slots) + " slots, budget " +
+          std::to_string(m.bound_budget_mib) + " MiB), shell 32 m")
+             .c_str(),
+         m.bound);
+  report("bound, shell 256 m", m.shell);
+  // What is true today and stays so: the walk met buildings in the pane, every unique building is
+  // a mesh of its own with relief, and the bound run is bound as the owner's walk was — its first
+  // frame's misses past the cache's slots.
+  CHECK(m.buildings >= 50);
+  CHECK(m.triangles >= 50u * 8000u);
+  CHECK(m.device.approach.buildings_seen > 0);
+  CHECK(m.bound.first_misses > m.bound.cache_slots);
+  // A larger shell holds at least what the smaller did.
+  CHECK(m.shell.approach.lost <= m.bound.approach.lost);
+}
+
+TEST_CASE("reflect city: a building met in a pane stays met along the walk" * doctest::may_fail()) {
+  // R264's promise: along the approach, a building that stands within reach of a pane's rays is in
+  // the structures on every frame once it has been, and a pane never shows the sky where it stands.
+  const CityMeasurement& m = measure_city();
+  if (!m.skipped.empty()) {
+    MESSAGE("skipped: " << m.skipped);
+    return;
+  }
+  for (const WalkResult* w : {&m.device, &m.bound}) {
+    CHECK(w->approach.returns == 0);
+    CHECK(w->approach.departures == 0);
+    CHECK(w->approach.lost_after_seen == 0);
+    CHECK(w->approach_chain.cache_unbuilt == 0);
+  }
+}
+
+TEST_CASE("reflect city: the city written out for a flight") {
+  // With ENGINE_REFLECT_CITY_KEEP set, writes the case's city and keeps it, for engine-view's
+  // flights over the same files (reflection-reach.md, "A city of real facades"); else nothing.
+  if (environment("ENGINE_REFLECT_CITY_KEEP").empty()) return;
+  const test::TempDir tmp("renderer_reflect_city_files");
+  REQUIRE(tmp.ok());
+  City city;
+  REQUIRE(write_city(tmp, city));
+  tmp.keep();
+  MESSAGE("the city is kept at " << city.scene << ": " << city.buildings.size() << " buildings, "
+                                 << city.triangles << " triangles");
+}

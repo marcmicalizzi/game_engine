@@ -5982,10 +5982,21 @@ bool GpuScene::create_rt_cache(std::string* error) {
                     c.slots.size + c.tables.size;
   write_rt_cache_tables();
   count_rt_cache_instances();
+  // **What the scene can ask, against what the ceiling allows, said at load** (R264): every cluster
+  // of a served mesh in its drawn and caster forms; past the slots a frame builds the rest in its
+  // own set every frame it draws them, and draws nothing of them when that set is full too.
+  const u64 need = 2 * cached + 1;
+  if (need > slot_total) {
+    ENGINE_LOG_WARN(
+        log_renderer, "the cluster structure cache holds less than the scene can draw",
+        log::field("need_slots", need), log::field("slots", slot_count),
+        log::field("ceiling_mib", rt_cache_ceiling_mib_),
+        log::field("remedy", "raise renderer.rt.cache_mib, or the frames build the rest"));
+  }
   ENGINE_LOG_INFO(log_renderer, "cluster structure cache ready",
                   log::field("meshes", rt_cache_meshes_), log::field("clusters", cached),
-                  log::field("slots", slot_count), log::field("slot_bytes", rt_cache_stride_),
-                  log::field("bytes", rt_cache_bytes_),
+                  log::field("need_slots", need), log::field("slots", slot_count),
+                  log::field("slot_bytes", rt_cache_stride_), log::field("bytes", rt_cache_bytes_),
                   log::field("ceiling_mib", rt_cache_ceiling_mib_),
                   log::field("ceiling_source", rt_budget_source_name(rt_cache_ceiling_source_)),
                   log::field("device_local_mib", memory.device_local_bytes >> 20));
