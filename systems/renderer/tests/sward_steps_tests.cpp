@@ -340,7 +340,7 @@ TEST_CASE("sward steps: each hand-off's step, the patch drawn either side of its
     // What the cut costs a walker: 1 m patches on a lattice ahead of a 1.7 m eye, inside the
     // frame's horizontal half-angle and out to the band's end (29 m, where the near form ends),
     // and the triangles the near form's cut draws for them.
-    const f64 half_w = std::atan(std::tan(k_fov_y * 0.5) * 16.0 / 9.0);
+    const f64 half_w = std::atan(std::tan(static_cast<f64>(k_fov_y) * 0.5) * 16.0 / 9.0);
     u64 meadow_tris = 0;
     u32 meadow_patches = 0;
     for (i32 j = 0; j < 30; ++j) {
@@ -369,7 +369,7 @@ TEST_CASE("sward steps: each hand-off's step, the patch drawn either side of its
   REQUIRE(h1 > 0.0);
 
   // ---- the walk's rates (CPU) -----------------------------------------------------------------
-  const f64 half_h = std::atan(std::tan(k_fov_y * 0.5) * 16.0 / 9.0);
+  const f64 half_h = std::atan(std::tan(static_cast<f64>(k_fov_y) * 0.5) * 16.0 / 9.0);
   const f64 band_mid = 25.0, band_w = 8.0, ring_end = 160.0;
   for (const f64 v : {1.4, 4.5}) {
     MESSAGE("walk at " << v
@@ -400,8 +400,8 @@ TEST_CASE("sward steps: each hand-off's step, the patch drawn either side of its
   u32 measured = 0;
   for (const Config& cfg : configs) {
     CAPTURE(cfg.name);
-    const Quat slope =
-        quat_from_axis_angle(Vec3{1, 0, 0}, static_cast<f32>(cfg.slope_deg * k_pi_d / 180.0));
+    const Quat slope = quat_from_axis_angle(
+        Vec3{1, 0, 0}, static_cast<f32>(static_cast<f64>(cfg.slope_deg) * k_pi_d / 180.0));
     SceneDesc desc;
     desc.meshes.push_back(ground);
     desc.meshes.push_back(patch);
@@ -511,7 +511,7 @@ TEST_CASE("sward steps: each hand-off's step, the patch drawn either side of its
                           << " | not in view: the eye is farther than " << p.strip->d << " m");
         continue;
       }
-      const f64 cm_per_px = 100.0 * p.strip->d / proj;
+      const f64 cm_per_px = 100.0 * p.strip->d / static_cast<f64>(proj);
       MESSAGE("STEP | " << std::string(cfg.name) << " | " << std::string(p.hand_off) << " | "
                         << p.strip->d << " m | px " << s.pixels_a << " -> " << s.pixels_b << " (x"
                         << s.coverage_ratio << ") | dE covered " << s.de_covered << " (L* "

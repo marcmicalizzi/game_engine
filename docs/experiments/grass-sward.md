@@ -881,6 +881,14 @@ the card form's geometry and shading did not move. The case holds,
 in every configuration, that H1's two sides drew the near rung alone and the coarse rung alone,
 H2's card side the card rung alone, and H3's handed strip nothing.
 
+**At 1920 x 1080** (the suites' run) the switch moves from 2.75 m to 12.25 to 13 m and the near
+form's cut over the walker's meadow draws 537,728 triangles. The before row there is cut by the
+frame: the view looking 30 m ahead sees the ground only past 2.9 m, so the old switch fell at the
+frame's bottom edge, half out of view. After it, H1 is inside the view and redraws about 200
+pixels a patch (57 % of 5,538 over 16) against about 900 before, at 23 patches a second against
+5.5, so about as many pixels a second at 1080p and seven times fewer at 4K: **the mend is the 4K
+picture's**, and at 1080p it trades a step at the frame's edge for a smaller one inside it.
+
 **What it costs.** The blades stay blades out to where their coarse form is a pixel off: the near
 form's cut over a walker's meadow draws 47 % more triangles at 4K (at 1080p the switch is at
 12.4 m, so less), and the pool pass poses those vertices. Against that, every near-form sward
