@@ -390,9 +390,10 @@ TEST_CASE("engine-view: a still lake on a streamed tiles ground stays at rest, a
   // set built from a heightfield into the test's own derived-data root. engine-content writes a
   // bowl 33 points a side at 1 m (`basin`: 5 m outside a rim of 16 m radius, 15 m below zero at
   // its centre, no roughness), and the set is cut into tiles of 16 cells, so four tiles meet at the
-  // bowl's centre. Two domains, each its bed from the ground and a still level in it, walls for
-  // edges, no source: one of 16 m across the four tiles' corner (both seams cross the lake), and
-  // one of 7 m inside one tile, its lake held by its west and south walls. Each holds: the bed came
+  // bowl's centre. Three domains, each its bed from the ground and a still level in it, walls for
+  // edges, no source: one of 16 m across the four tiles' corner (both seams cross the lake), one
+  // of 7 m inside one tile, its lake held by its west and south walls, and one hanging over the
+  // set's edge, which loads (a tile set holds its edge past its data). Each holds: the bed came
   // from the tiles kind; the bed lies on the drawn ground within the bound the page states; the
   // lake stays at rest (its deepest point and its wet cells after 120 ticks are tick 2's) and the
   // account closes; and two runs give the same bytes.
@@ -418,9 +419,12 @@ TEST_CASE("engine-view: a still lake on a streamed tiles ground stays at rest, a
     f64 cells;
     f64 reach_m;  // the largest |x| or |z| of the field's cells under the domain
   };
-  const Domain domains[2] = {
+  const Domain domains[3] = {
       {"seam", R"("origin": [-8, -16, -8], "size": [16, 16])", 16.0, 4.0, 64.0, 9.0},
       {"tile", R"("origin": [0.5, -16, 0.5], "size": [7, 7])", 7.0, 6.0, 28.0, 9.0},
+      // Over the set's east edge (x = 16) and 4 m past it, where the set holds its edge's height:
+      // no refusal, a flat bed past the edge, the level 1 m over the rim (|x z| at most 17 x 5).
+      {"edge", R"("origin": [12, -16, -4], "size": [8, 8])", 8.0, 22.0, 32.0, 9.3},
   };
   for (const Domain& d : domains) {
     const std::string name = d.name;
@@ -487,7 +491,7 @@ TEST_CASE("engine-view: a still lake on a streamed tiles ground stays at rest, a
       CHECK(number(*lw, "wet_cells") == number(*lw0, "wet_cells"));
       CHECK(number(*lw, "max_depth_m") ==
             doctest::Approx(number(*lw0, "max_depth_m")).epsilon(1e-5));
-      MESSAGE("tiles " << d.name << ": points " << number(*lw, "bed_points") << " load_ms "
+      MESSAGE("tiles " << name << ": points " << number(*lw, "bed_points") << " load_ms "
                        << number(*lw, "bed_load_ms") << " diff "
                        << number(*lw, "bed_point_diff_max_m") << " bound " << bound << " volume "
                        << number(*lw, "volume_m3") << " drift "
