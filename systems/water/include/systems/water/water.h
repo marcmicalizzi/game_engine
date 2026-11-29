@@ -233,9 +233,10 @@ f32 fill_value(const Body& body, f32 x, f32 z) noexcept;
 // rings' is.
 void build_fill_mesh(const Body& body, const scene_gen::Ground& ground, Mesh& out);
 // **A live body's mesh** (W192): one vertex at every cell's centre, row z along +z, metres from the
-// grid's centre, parked at -(max_depth + k_grid_park_m) under the level, +y normals, two triangles a cell facing +y; the UV is (a distance from
-// the edge past any shore, so the still shore's fade is off; the depth under the vertex). Empty past
-// `k_max_vertices` (`read_body` refuses that grid first).
+// grid's centre, parked at -(max_depth + k_grid_park_m) under the level, +y normals, two triangles
+// a cell facing +y; the UV is (a distance from the edge past any shore, so the still shore's fade
+// is off; the depth under the vertex). Empty past `k_max_vertices` (`read_body` refuses that grid
+// first).
 void build_grid_mesh(const Body& body, const scene_gen::Ground& ground, Mesh& out);
 // A grid's vertex (x, z) less the grid's centre, as the mesh and a renderer's descriptor both name
 // it: cell (i, j)'s centre.
@@ -275,6 +276,11 @@ inline constexpr u32 k_depth_map_max = 1024;
 // How high a bank the map stores: the larger of 2 m and twice the tide plus a metre, so the swash
 // and the tide's range are in it and a hill beside a pool does not spend the 16 bits.
 inline constexpr f32 k_depth_map_bank_min = 2.0f;
+// A grid body's map (R265) stores all of its ground instead, the bank its highest texel over the
+// level, so a live surface lifted anywhere over the grid finds the ground under it; its range (the
+// deepest plus the bank) is held to 655.35 m, where one of the 65,535 steps is a centimetre (a film
+// fades over its last 3 cm), and ground higher than that over the deepest is clipped.
+inline constexpr f32 k_grid_depth_map_range_m = 655.35f;
 struct DepthMap {
   u32 size = 0;            // texels a side; 0 is no map
   Vec2 origin{};           // body-local (x, z) of texel (0, 0)'s centre, metres

@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 
 namespace engine::water {
 
@@ -743,9 +744,14 @@ void build_depth_map(const Body& body, const Mesh& mesh, const scene_gen::Ground
   out.mesh_near_m = mesh.near_spacing > 0.0f ? mesh.near_spacing : mesh.spacing;
   out.mesh_grade = mesh.grade;
   // The depths in f64 first, signed (the bank negative, down to the bank the map stores), then the
-  // range they are quantized over.
-  const f64 bank_cap =
-      std::max(static_cast<f64>(k_depth_map_bank_min), 2.0 * static_cast<f64>(body.tide_m) + 1.0);
+  // range they are quantized over. A grid body's bank is all of its ground (R265, 2026-11-29): its
+  // live surface can stand anywhere over the grid, and the resolve lifts this map to it, so ground
+  // clipped at a bank would read as water metres deep; the range is held to
+  // `k_grid_depth_map_range_m` below instead. Every other body takes the bank rule it had, so its
+  // map is the bytes it was.
+  const f64 bank_cap = body.grid ? std::numeric_limits<f64>::infinity()
+                                 : std::max(static_cast<f64>(k_depth_map_bank_min),
+                                            2.0 * static_cast<f64>(body.tide_m) + 1.0);
   Vector<f64> depth(size * size);
   f64 deepest = 0.0;
   f64 highest = 0.0;
@@ -762,6 +768,13 @@ void build_depth_map(const Body& body, const Mesh& mesh, const scene_gen::Ground
       deepest = std::max(deepest, d);
       highest = std::max(highest, -d);
     }
+  }
+  // A grid's range is held where a step of the 16 bits is a centimetre: ground higher than that
+  // over the level is clipped there, as every body's bank is at its own cap.
+  if (body.grid && deepest + highest > static_cast<f64>(k_grid_depth_map_range_m)) {
+    highest = std::max(static_cast<f64>(k_grid_depth_map_range_m) - deepest, 0.0);
+    for (f64& d : depth)
+      d = std::max(d, -highest);
   }
   out.depth_max = static_cast<f32>(deepest);
   out.bank_max = static_cast<f32>(highest);
