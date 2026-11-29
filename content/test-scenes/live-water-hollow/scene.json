@@ -1,0 +1,26 @@
+{
+  "format": "engine.scene.v1",
+  "name": "live-water-hollow: a hollow on a slope fills, spills and leaves",
+  "description": "One live domain of water over the scene's own ground (W211): a slope falling east from a ridge, a hollow on its flank, a source of 0.5 m^3/s on the uphill side and the domain's east edge open. The hollow fills, spills over its downhill lip and the water leaves through the east edge within about twenty seconds. No drawn body: the drawing is W192's.",
+  "camera_path": "camera.json",
+  "terrain": {
+    "size": 161,
+    "extent": 20,
+    "seed": 1,
+    "dune_height": 0,
+    "dune_wavelength": 40,
+    "ridges": [{"from": [-12, -30], "to": [-12, 30], "height": 2, "width": 20, "roughness": 0}],
+    "basins": [{"center": [0, 0], "radius": 3, "depth": 0.8}]
+  },
+  "live_water": {
+    "name": "hollow",
+    "tier": "Live",
+    "origin": [-8, -0.5, -5],
+    "size": [18, 10],
+    "cell_m": 0.25,
+    "manning": 0.03,
+    "bed_from_ground": true,
+    "open_east": true,
+    "sources": [{"min": [1, 4], "max": [3, 6], "discharge_m3s": 0.5}]
+  }
+}

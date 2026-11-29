@@ -265,7 +265,8 @@ TEST_CASE("water_live: a frame owing the most ticks it carries takes one timer z
     return;
   }
   gfx::RenderGraph graph(device);
-  for (u64 t = 1; t <= 4; ++t) live.owe_tick(t);  // max_slots / slots_per_tick: four a frame
+  for (u64 t = 1; t <= 4; ++t)
+    live.owe_tick(t);  // max_slots / slots_per_tick: four a frame
   for (u32 f = 0; f < 2; ++f) {
     live.prepare();
     graph.reset();
@@ -308,7 +309,8 @@ TEST_CASE("water_live: a reader of another graph reads the committed copy, not a
   gfx::RenderGraph a(device);
   REQUIRE(live.record(a, nullptr, "water_live", 0, &error));  // never submitted
   REQUIRE(live.step().current_copy() != committed);
-  CHECK(live.reader(a).state_address == live.step().state_buffer(live.step().current_copy()).address);
+  CHECK(live.reader(a).state_address ==
+        live.step().state_buffer(live.step().current_copy()).address);
   CHECK(live.reader(a).tick == 1);
   gfx::RenderGraph b(device);
   const water_live::StateView view = live.reader(b);

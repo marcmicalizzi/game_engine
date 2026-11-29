@@ -3,10 +3,11 @@
 #include "fly_camera.h"
 
 #include <core/json/json.h>
-#include <schemas/scene.h>
+#include <systems/renderer/scene.h>
 
 #include <cstdio>
 #include <memory>
+#include <schemas/scene.h>
 
 // docs/subsystems/water_live.md, "A scene's domain"; ADR-0081 decisions 5, 13 and 15. The one
 // place engine-view reads ENGINE_VIEW_WATER_LIVE, once: the capability's half below, the build
@@ -15,16 +16,161 @@
 
 #if ENGINE_VIEW_WATER_LIVE
 
+#include <domain/scene_gen/scene_gen.h>
+#include <domain/scene_gen/tile_source.h>
 #include <domain/sim/scheduler.h>
 #include <systems/renderer/frame_step.h>
 #include <systems/renderer/scene_renderer.h>
+#include <systems/renderer/terrain.h>
+#include <systems/renderer/terrain_tiles.h>
 #include <systems/water_live/live_water.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <limits>
+#include <span>
 
 namespace engine::view {
 
 namespace {
 
 constexpr const char* k_zone = "water_live";
+
+// ---- W211: the drawn ground under a domain, the scene's baked water
+// ------------------------------
+
+// The drawn ground over the domain's footprint (water_live.md, "A domain over a scene's own
+// ground"): the window of the finest drawn lattice's points under it, asked for once, and the cell
+// of that lattice under a point split by the grid's diagonal, as walk.cpp's `drawn_at` holds the
+// walker to the drawn ground.
+struct DrawnWindow {
+  scene_gen::Lattice lattice;
+  bool tiled = false;
+  i64 i0 = 0;
+  i64 j0 = 0;
+  u32 nx = 0;
+  u32 nz = 0;
+  Vector<f32> heights;
+};
+
+bool drawn_height(const void* context, f64 x, f64 z, f64& out) {
+  const auto& w = *static_cast<const DrawnWindow*>(context);
+  const scene_gen::Lattice& l = w.lattice;
+  const f64 fx =
+      w.tiled ? (x * 1000.0) / static_cast<f64>(l.spacing_mm) : (x - l.origin_x) / l.spacing;
+  const f64 fz =
+      w.tiled ? (z * 1000.0) / static_cast<f64>(l.spacing_mm) : (z - l.origin_z) / l.spacing;
+  const i64 i = static_cast<i64>(std::floor(fx));
+  const i64 j = static_cast<i64>(std::floor(fz));
+  const i64 li = i - w.i0;
+  const i64 lj = j - w.j0;
+  if (li < 0 || lj < 0 || li + 1 >= i64{w.nx} || lj + 1 >= i64{w.nz}) return false;
+  const u32 row = w.nx;
+  const u32 at = static_cast<u32>(lj) * row + static_cast<u32>(li);
+  const f32 h0 = w.heights[at];
+  const f32 h1 = w.heights[at + 1];
+  const f32 h2 = w.heights[at + row];
+  const f32 h3 = w.heights[at + row + 1];
+  if (!(h0 == h0) || !(h1 == h1) || !(h2 == h2) || !(h3 == h3)) return false;
+  const f32 u = static_cast<f32>(fx - static_cast<f64>(i));
+  const f32 v = static_cast<f32>(fz - static_cast<f64>(j));
+  const f32 h = u + v <= 1.0f ? h0 + u * (h1 - h0) + v * (h2 - h0)
+                              : h3 + (1.0f - u) * (h2 - h3) + (1.0f - v) * (h1 - h3);
+  out = static_cast<f64>(h);
+  return true;
+}
+
+// Whether the ground is drawn from the world's tiles: a tiles ground (the forest's kind), or a
+// world that asks for its ground as tiles.
+bool drawn_from_tiles(const renderer::SceneData& data) {
+  return renderer::terrain_provider(data.terrain) == "tiles" || data.world.ground;
+}
+
+// The finest drawn lattice's index of world metres `m` along one axis.
+i64 lattice_index(const DrawnWindow& w, f64 m, bool z_axis) {
+  const scene_gen::Lattice& l = w.lattice;
+  const f64 f = w.tiled ? (m * 1000.0) / static_cast<f64>(l.spacing_mm)
+                        : (m - (z_axis ? l.origin_z : l.origin_x)) / l.spacing;
+  return static_cast<i64>(std::floor(f));
+}
+
+// The window of the finest drawn lattice under the domain, asked for once: a tiles ground's tile
+// source at its finest world ring's spacing, a terrain grid's provider on its own lattice (the
+// part of the window off the grid is left NaN, so a cell there refuses the load by name).
+bool make_window(const renderer::SceneData& data, const scene::LiveWater& block,
+                 const renderer::TerrainSampler& sampler, DrawnWindow& w, std::string* error) {
+  const renderer::TerrainDesc& terrain = data.terrain;
+  w.tiled = drawn_from_tiles(data);
+  if (w.tiled) {
+    const renderer::TerrainTilesDesc tiles = renderer::terrain_tiles_desc(data.world);
+    const i64 tile_mm = static_cast<i64>(std::llround(static_cast<f64>(tiles.tile_size) * 1000.0));
+    const u32 cells = renderer::terrain_tile_cells(tiles, 0);
+    w.lattice = renderer::terrain_ring_lattice(tile_mm / static_cast<i64>(cells == 0 ? 1 : cells));
+  } else {
+    w.lattice = renderer::terrain_scene_lattice(terrain);
+  }
+  const f64 x1 = block.origin.x + static_cast<f64>(block.size.x);
+  const f64 z1 = block.origin.z + static_cast<f64>(block.size.y);
+  w.i0 = lattice_index(w, block.origin.x, false);
+  w.j0 = lattice_index(w, block.origin.z, true);
+  const i64 nx = lattice_index(w, x1, false) + 2 - w.i0;
+  const i64 nz = lattice_index(w, z1, true) + 2 - w.j0;
+  constexpr i64 k_most_points = i64{1} << 26;  // 256 MiB of heights
+  if (nx < 2 || nz < 2 || nx * nz > k_most_points) {
+    if (error != nullptr)
+      *error =
+          "live_water.bed_from_ground: the domain's footprint spans too many of the ground's "
+          "points";
+    return false;
+  }
+  w.nx = static_cast<u32>(nx);
+  w.nz = static_cast<u32>(nz);
+  w.heights.resize(static_cast<u32>(nx * nz), std::numeric_limits<f32>::quiet_NaN());
+  const f64 time = terrain.time_s;
+  if (w.tiled) {
+    const scene_gen::TileSource source = sampler.provider().tiles();
+    constexpr i64 k_i32 = std::numeric_limits<i32>::max();
+    if (w.i0 < -k_i32 || w.j0 < -k_i32 || w.i0 + nx > k_i32 || w.j0 + nz > k_i32 ||
+        !source.heights(time, w.lattice.spacing_mm, static_cast<i32>(w.i0), static_cast<i32>(w.j0),
+                        w.nx, w.nz, std::span<f32>(w.heights.data(), w.heights.size()))) {
+      // The set has nothing somewhere under the window: each cell then asks for its own corners,
+      // and the first with none refuses the load by name.
+      std::fill(w.heights.begin(), w.heights.end(), std::numeric_limits<f32>::quiet_NaN());
+      for (i64 j = 0; j + 1 < nz; ++j) {
+        for (i64 i = 0; i + 1 < nx; ++i) {
+          f32 corners[4];
+          if (!source.heights(time, w.lattice.spacing_mm, static_cast<i32>(w.i0 + i),
+                              static_cast<i32>(w.j0 + j), 2, 2, std::span<f32>(corners, 4)))
+            continue;
+          const u32 at = static_cast<u32>(j * nx + i);
+          w.heights[at] = corners[0];
+          w.heights[at + 1] = corners[1];
+          w.heights[at + w.nx] = corners[2];
+          w.heights[at + w.nx + 1] = corners[3];
+        }
+      }
+    }
+    return true;
+  }
+  // The grid: the part of the window on it, row by row.
+  const i64 size = static_cast<i64>(w.lattice.size);
+  const i64 a0 = std::max<i64>(w.i0, 0);
+  const i64 a1 = std::min<i64>(w.i0 + nx, size);
+  const i64 b0 = std::max<i64>(w.j0, 0);
+  const i64 b1 = std::min<i64>(w.j0 + nz, size);
+  if (a1 <= a0 || b1 <= b0) return true;
+  Vector<f32> part;
+  part.resize(static_cast<u32>((a1 - a0) * (b1 - b0)), 0.0f);
+  sampler.provider().grid(w.lattice, static_cast<i32>(a0), static_cast<i32>(b0),
+                          static_cast<u32>(a1 - a0), static_cast<u32>(b1 - b0),
+                          std::span<f32>(part.data(), part.size()));
+  for (i64 j = b0; j < b1; ++j)
+    for (i64 i = a0; i < a1; ++i)
+      w.heights[static_cast<u32>((j - w.j0) * nx + (i - w.i0))] =
+          part[static_cast<u32>((j - b0) * (a1 - a0) + (i - a0))];
+  return true;
+}
 
 struct State {
   std::string name;
@@ -38,6 +184,15 @@ struct State {
   FlySession::TickObserver next = nullptr;
   void* next_user = nullptr;
   u32 session_hz = 0;
+  // W211: what the bed was taken from and what it cost (water_live.md, "A domain over a scene's
+  // own ground").
+  bool bed_from_ground = false;
+  bool bed_tiled = false;
+  f64 bed_spacing_m = 0.0;
+  u64 bed_points = 0;
+  f64 bed_load_ms = 0.0;
+  f64 bed_point_diff_max_m = 0.0;
+  std::string start_body;
   const f64* world_rate = nullptr;
   bool said_freeze = false;
 };
@@ -100,16 +255,82 @@ void live_water_attach(FlySession& session, u32 session_hz, const f64* world_rat
   session.set_tick_observer(&observe_tick, &s);
 }
 
-bool live_water_load(const scene::LiveWater* block, const std::string& scene_path,
+bool live_water_load(const renderer::SceneData& data, const std::string& scene_path,
                      const gfx::Device& device, renderer::SceneRenderer& renderer,
                      std::string* error) {
-  if (block == nullptr) return true;
+  if (!data.live_water) return true;
+  // A baked block steps nothing, so it takes nothing from the ground.
+  scene::LiveWater local = *data.live_water;
+  if (local.tier != scene::LiveWaterTier::Live) local.bed_from_ground = false;
+  const scene::LiveWater* block = &local;
   auto state = std::make_unique<State>();
+  // W211: the bed from the drawn ground, the scene's baked water (water_live.md, "A domain over a
+  // scene's own ground"). Only for a block that asks, so a scene with none samples nothing.
+  std::unique_ptr<renderer::TerrainSampler> sampler;
+  std::unique_ptr<DrawnWindow> window;
+  water_live::DomainGround ground;
+  const auto bed_start = std::chrono::steady_clock::now();
+  if (block->bed_from_ground && data.terrain.enabled) {
+    sampler = std::make_unique<renderer::TerrainSampler>(data.terrain);
+    if (!sampler->ok()) {
+      if (error != nullptr)
+        *error = scene_path + ": live_water.bed_from_ground: " + sampler->error();
+      return false;
+    }
+    window = std::make_unique<DrawnWindow>();
+    if (!make_window(data, *block, *sampler, *window, error)) {
+      if (error != nullptr) *error = scene_path + ": " + *error;
+      return false;
+    }
+    ground = water_live::DomainGround{&drawn_height, window.get()};
+  }
+  Vector<scene::WaterBody> bodies;
+  Vector<scene::WaterChannel> channels;
+  for (const renderer::SceneMeshInfo& info : data.mesh_info) {
+    if (!info.water) continue;
+    if (info.water->channel)
+      channels.push_back(info.water->channel_source);
+    else
+      bodies.push_back(info.water->body);
+  }
+  water_live::DomainWaters waters;
+  waters.bodies = {bodies.data(), bodies.size()};
+  waters.channels = {channels.data(), channels.size()};
   water_live::DomainDesc domain;
-  if (!water_live::domain_from_block(*block, domain, error)) {
+  if (!water_live::domain_from_block(*block, domain, error, ground.height ? &ground : nullptr,
+                                     &waters)) {
     if (error != nullptr) *error = scene_path + ": " + *error;
     return false;
   }
+  if (window) {
+    state->bed_from_ground = true;
+    state->bed_tiled = window->tiled;
+    state->bed_spacing_m = window->tiled ? static_cast<f64>(window->lattice.spacing_mm) / 1000.0
+                                         : window->lattice.spacing;
+    state->bed_points = u64{window->nx} * window->nz;
+    state->bed_load_ms =
+        std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - bed_start)
+            .count();
+    // How far the provider's own surface at the cells' centres (what the ground-follow stands on)
+    // lies from the drawn ground the bed is: at most 65,536 cells, evenly strided.
+    const u32 cells = domain.grid.nx * domain.grid.ny;
+    const u32 stride = cells > 65536u ? cells / 65536u : 1u;
+    const f64 cell = static_cast<f64>(domain.grid.cell_m);
+    for (u32 c = 0; c < cells; c += stride) {
+      const f64 x = block->origin.x + (c % domain.grid.nx + 0.5) * cell;
+      const f64 z = block->origin.z + (c / domain.grid.nx + 0.5) * cell;
+      const f64 point = static_cast<f64>(sampler->provider().height_mm(
+          data.terrain.time_s, scene_gen::nearest_mm(x), scene_gen::nearest_mm(z)));
+      const f64 diff = std::fabs(point - (domain.bed_m[c] + block->origin.y));
+      state->bed_point_diff_max_m = std::max(state->bed_point_diff_max_m, diff);
+    }
+  }
+  state->start_body = domain.start_body;
+  if (domain.live && !domain.start_body.empty())
+    std::fprintf(stderr,
+                 "engine-view: live water \"%s\" starts from the baked body \"%s\", which is still "
+                 "drawn baked (R266)\n",
+                 domain.name.c_str(), domain.start_body.c_str());
   state->name = domain.name;
   state->live = domain.live;
   state->grid = domain.grid;
@@ -187,15 +408,58 @@ JsonValue live_water_summary() {
   out.set("max_slots", u64{s.water.options().max_slots});
   out.set("freeze_lag_ticks", u64{water_live::k_freeze_lag_ticks});
   out.set("volume_m3_tick0", s.water.initial_volume_m3());
-  f64 volume = 0.0;
+  // W211 (water_live.md, "A domain over a scene's own ground"): the bed, the edges, the sources
+  // and the whole account.
+  out.set("bed", s.bed_from_ground ? "ground" : "floor");
+  if (s.bed_from_ground) {
+    out.set("bed_ground", s.bed_tiled ? "tiles" : "grid");
+    out.set("bed_spacing_m", s.bed_spacing_m);
+    out.set("bed_points", s.bed_points);
+    out.set("bed_load_ms", s.bed_load_ms);
+    out.set("bed_point_diff_max_m", s.bed_point_diff_max_m);
+  }
+  const water_state::Edges& edges = s.water.edges();
+  std::string open;
+  const auto edge = [&open](water_state::Edge e, const char* name) {
+    if (e != water_state::Edge::open) return;
+    if (!open.empty()) open += ",";
+    open += name;
+  };
+  edge(edges.west, "west");
+  edge(edges.east, "east");
+  edge(edges.south, "south");
+  edge(edges.north, "north");
+  out.set("open_edges", open);
+  out.set("discharge_m3s", s.water.discharge_m3s());
+  out.set("source_m3", st.source_m3);
+  out.set("source_owed_m3", s.water.discharge_m3s() * st.time_s);
+  out.set("open_out_m3", st.open_out_m3);
+  out.set("roundoff_m3", st.roundoff_m3);
+  if (!s.start_body.empty()) {
+    out.set("start_body", s.start_body);
+    out.set("start_body_drawn_baked", true);  // R266
+  }
+  water_live::Account account;
   std::string error;
-  if (s.water.read_volume(volume, &error)) {
+  if (s.water.read_account(account, &error)) {
+    const f64 volume = account.volume_m3;
     out.set("volume_m3", volume);
     out.set("volume_drift_m3", volume - s.water.initial_volume_m3());
     out.set("volume_drift_relative",
             s.water.initial_volume_m3() > 0.0
                 ? (volume - s.water.initial_volume_m3()) / s.water.initial_volume_m3()
                 : 0.0);
+    out.set("source_remainder_m3", account.remainder_m3);
+    out.set("max_depth_m", account.max_depth_m);
+    out.set("wet_cells", account.wet_cells);
+    // held + out == tick 0 + sources + round-off, to the update's own rounding (water_live.md,
+    // "Invariants": S x cells x 2^-24 x h_max x area).
+    out.set("account_drift_m3",
+            volume + st.open_out_m3 - s.water.initial_volume_m3() - st.source_m3 - st.roundoff_m3);
+    const f64 area = static_cast<f64>(s.grid.cell_m) * static_cast<f64>(s.grid.cell_m);
+    out.set("account_bound_m3", static_cast<f64>(st.substeps) * static_cast<f64>(s.grid.nx) *
+                                    static_cast<f64>(s.grid.ny) * account.max_depth_m * area /
+                                    16777216.0);
   } else {
     out.set("volume_error", error);
   }
@@ -223,9 +487,9 @@ water_live::LiveWater* live_water() noexcept {
 
 namespace engine::view {
 
-bool live_water_load(const scene::LiveWater* block, const std::string& scene_path,
+bool live_water_load(const renderer::SceneData& data, const std::string& scene_path,
                      const gfx::Device&, renderer::SceneRenderer&, std::string* error) {
-  if (block == nullptr || block->tier != scene::LiveWaterTier::Live) return true;
+  if (!data.live_water || data.live_water->tier != scene::LiveWaterTier::Live) return true;
   if (error != nullptr)
     *error = scene_path +
              ": live_water names a live domain, which this build does not have: its capability "

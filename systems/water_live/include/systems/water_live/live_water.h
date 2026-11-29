@@ -22,9 +22,9 @@
 #include <core/containers/vector.h>
 #include <core/math/world.h>
 #include <domain/gfx/render_graph.h>
-#include <schemas/scene.h>
 #include <systems/water_live/water_live.h>
 
+#include <schemas/scene.h>
 #include <span>
 #include <string>
 
@@ -61,8 +61,8 @@ struct DomainGrid {
 };
 
 /// A domain as the host made it from the scene's block: the grid, the bed above the datum and the
-/// depth at tick 0, cell (x, y) at index y * nx + x; the edges, and the sources as the per-area rate
-/// the step takes (W211, 2026-11-28).
+/// depth at tick 0, cell (x, y) at index y * nx + x; the edges, and the sources as the per-area
+/// rate the step takes (W211, 2026-11-28).
 struct DomainDesc {
   std::string name;
   bool live = false;  // the block's tier

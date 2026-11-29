@@ -1,15 +1,14 @@
-#include <systems/water_live/live_water.h>
-
 #include <domain/gfx/gpu_timer.h>
 #include <domain/gfx/render_graph.h>
 #include <domain/sim/scheduler.h>
-#include <schemas/scene.h>
+#include <systems/water_live/live_water.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <schemas/scene.h>
 #include <utility>
 
 // A scene's live domain (docs/subsystems/water_live.md, "A scene's domain" and "Where a step runs
@@ -297,8 +296,8 @@ bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::stri
     const f64 seed_x = (fill.seed.x - block.origin.x) / cell;
     const f64 seed_z = (fill.seed.z - block.origin.z) / cell;
     if (!(seed_x >= 0.0 && seed_z >= 0.0 && seed_x < out.grid.nx && seed_z < out.grid.ny))
-      return fail(error, "live_water.start_body \"" + start->name +
-                             "\": its seed is outside the domain");
+      return fail(error,
+                  "live_water.start_body \"" + start->name + "\": its seed is outside the domain");
     const u32 row = out.grid.nx;
     const u32 seed = static_cast<u32>(seed_z) * row + static_cast<u32>(seed_x);
     if (!(out.bed_m[seed] < level))
@@ -321,9 +320,8 @@ bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::stri
       const u32 next[4] = {i - 1, i + 1, i - row, i + row};
       for (const u32 j : next) {
         if (seen[j] != 0 || !(out.bed_m[j] < level)) continue;
-        if (!fill.bound.empty() &&
-            !in_polygon(fill.bound, block.origin.x + (j % row + 0.5) * cell,
-                        block.origin.z + (j / row + 0.5) * cell))
+        if (!fill.bound.empty() && !in_polygon(fill.bound, block.origin.x + (j % row + 0.5) * cell,
+                                               block.origin.z + (j / row + 0.5) * cell))
           continue;
         seen[j] = 1;
         todo.push_back(j);
@@ -397,8 +395,9 @@ bool LiveWater::create(const gfx::Device& device, const DomainDesc& domain,
   Vector<f64> manning;
   if (domain.manning > 0.0) manning.resize(cells, domain.manning);
   // The sources with the compensated remainder, the frame step's one form ("Sources", above): a
-  // stream's rate spread over a few cells is a few millimetres a tick, but a spring's or a seep's is
-  // under the last bit of a metre's depth, and the coarser clock cannot follow the card's sub-steps.
+  // stream's rate spread over a few cells is a few millimetres a tick, but a spring's or a seep's
+  // is under the last bit of a metre's depth, and the coarser clock cannot follow the card's
+  // sub-steps.
   if (!step_.set_bed({domain.bed_m.data(), cells}, 0.0, error) ||
       !step_.set_manning({manning.data(), manning.size()}, error) ||
       !step_.set_source({domain.source_m_per_s.data(), domain.source_m_per_s.size()}, 1,

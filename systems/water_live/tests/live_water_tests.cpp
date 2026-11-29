@@ -2,12 +2,12 @@
 // block read into a grid, a bed and a start; the owed ticks and the owner's decision A; the tick
 // system in an executor-less scheduler.
 #include <domain/sim/scheduler.h>
-#include <schemas/scene.h>
 #include <systems/water_live/live_water.h>
 
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <schemas/scene.h>
 #include <string>
 #include <vector>
 
@@ -153,12 +153,13 @@ TEST_CASE("water_live: the tick system appends every tick of an executor-less sc
 }
 
 // ---- W211: the edges, the sources, the bed from the ground, the first water and the rule beside
-// baked water (water_live.md, "A domain over a scene's own ground") ---------------------------------
+// baked water (water_live.md, "A domain over a scene's own ground")
+// ---------------------------------
 
 namespace {
 
-// A plane rising 0.1 m a metre along world x from 2.0 m at x = 100, with no ground east of x = 103.6
-// (a hole in the ground, for the refusal).
+// A plane rising 0.1 m a metre along world x from 2.0 m at x = 100, with no ground east of x =
+// 103.6 (a hole in the ground, for the refusal).
 bool plane_ground(const void*, f64 x, f64, f64& out) {
   if (x > 103.6) return false;
   out = 2.0 + 0.1 * (x - 100.0);
@@ -239,7 +240,8 @@ TEST_CASE("water_live: the bed from the ground is its height at each centre less
   block.ramps.clear();
   block.boxes[0].min = Vec2{3.0f, 0.0f};
   block.boxes[0].max = Vec2{3.5f, 1.0f};
-  block.boxes[0].height_m = 0.2f;  // under the ground there (0.325 above the datum): the ground wins
+  block.boxes[0].height_m =
+      0.2f;  // under the ground there (0.325 above the datum): the ground wins
   scene::LiveWaterBox dam;
   dam.min = Vec2{1.0f, 0.0f};
   dam.max = Vec2{1.5f, 2.0f};
