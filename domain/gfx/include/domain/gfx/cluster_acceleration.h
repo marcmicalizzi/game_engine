@@ -549,10 +549,14 @@ inline constexpr u32 k_cluster_cache_geometry = 1u << 23;      // a cached struc
 inline constexpr u32 k_cluster_cache_caster = 1u << 22;        // ... and its caster form's
 inline constexpr u32 k_cluster_cache_max_clusters = 1u << 22;  // a cached mesh's most clusters
 inline constexpr u32 k_cluster_cache_ages = 64;                // the eviction's age histogram
-// free count, eviction threshold, quota, taken, then the histogram — cleared every frame by the
-// ranges' first pass — and then the slots occupied, which a frame with no miss leaves as it was,
+// free count, the drawn misses and the caster misses (R264: the emit pass lists them from the two
+// ends of the misses' list, so a caster goes without room before any drawn cluster), taken, then
+// the histogram — cleared every frame by the ranges' first pass — and then the slots occupied,
+// which a frame with no miss leaves as it was,
 // and the frame's own records before the misses it builds (R114: the slot scan copies word 0 of the
 // record count there, which `cache_assign_main` then raises)
+inline constexpr u32 k_cluster_cache_scratch_drawn = 1;
+inline constexpr u32 k_cluster_cache_scratch_casters = 2;
 inline constexpr u32 k_cluster_cache_scratch_occupied = 4 + k_cluster_cache_ages;
 inline constexpr u32 k_cluster_cache_scratch_built = k_cluster_cache_scratch_occupied + 1;
 inline constexpr u32 k_cluster_cache_scratch_words = k_cluster_cache_scratch_built + 1;

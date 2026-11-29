@@ -6460,6 +6460,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
                 b.write(rt.cache_reference_keys, gfx::Access::ComputeWrite);
                 b.write(rt.cache_references, gfx::Access::ComputeWrite);
                 b.write(rt.cache_args, gfx::Access::ComputeReadWrite);
+                b.write(rt.cache_scratch, gfx::Access::ComputeReadWrite);  // the misses' two ends
               }
               read_scene(b, gfx::Access::ComputeRead, false);
             },

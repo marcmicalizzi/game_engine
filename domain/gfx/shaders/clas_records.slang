@@ -202,6 +202,10 @@ static const uint k_cache_workgroup = 64;          // gfx::k_cluster_cache_workg
 // The scratch's words: what `ranges_count_main` clears every frame, and the occupied count after
 // them, which only a frame with misses changes (gfx::k_cluster_cache_scratch_occupied).
 static const uint k_scratch_cleared = 4 + k_cache_ages;
+// Words 1 and 2 (cleared with them): the frame's drawn misses and its caster misses, which the emit
+// pass lists from the two ends of the misses' list (R264; gfx::k_cluster_cache_scratch_drawn).
+static const uint k_scratch_drawn = 1;
+static const uint k_scratch_casters = 2;
 static const uint k_scratch_occupied = k_scratch_cleared;
 // The frame's own records before its misses (gfx::k_cluster_cache_scratch_built): word 0 of the
 // record count as the ranges left it, copied by the slot scan, which `cache_assign_main` raises.
@@ -1183,7 +1187,15 @@ void emit_cached(uint dense, uint cluster_id, MeshDesc mesh, InstanceDesc instan
   const bool opaque = !caster && !masked;
   const uint geometry = local | k_cache_geometry | (caster ? k_cache_caster : 0u);
   uint4* misses = (uint4*)tables->misses;
-  misses[index] = uint4(key, cluster_id, geometry | ((opaque ? k_geometry_opaque : 0u) << 29), 0u);
+  // **The drawn forms first** (R264): the drawn misses fill the list from its front and the
+  // casters' from its back, so `cache_assign_main`, which walks the drawn and then the casters,
+  // leaves a caster without room before any drawn cluster — the ranges' order on the ray path
+  // (every drawn structure before any caster), where a drawn miss with no room is a hole in the
+  // picture and not only in a shadow or a pane.
+  Atomic<uint>* scratch = (Atomic<uint>*)tables->scratch;
+  const uint at = caster ? tables->reference_capacity - 1u - scratch[k_scratch_casters].add(1)
+                         : scratch[k_scratch_drawn].add(1);
+  misses[at] = uint4(key, cluster_id, geometry | ((opaque ? k_geometry_opaque : 0u) << 29), 0u);
 }
 
 // Move the kept entries down to the dense array and write their CLAS build records, or, in the
@@ -1459,8 +1471,10 @@ void cache_assign_main(uint3 thread_id : SV_DispatchThreadID) {
     record_count[1] += claimed - assigned;
   }
   if (i >= misses) return;
+  // The drawn misses, then the casters' from the list's back (R264, the emit pass).
+  const uint drawn = scratch[k_scratch_drawn];
   uint4* list = (uint4*)tables->misses;
-  const uint4 miss = list[i];
+  const uint4 miss = list[i < drawn ? i : tables->reference_capacity - 1u - (i - drawn)];
   Atomic<uint>* keys = (Atomic<uint>*)tables->keys;
   if (i >= free) {
     const uint own = i - free;

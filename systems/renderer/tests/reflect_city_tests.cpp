@@ -637,8 +637,23 @@ struct Pane {
   Vector<u32> lost_by;
   u32 casters = 0;
   u32 shell_views = 0;
+  u32 holes = 0;  // picture pixels whose eye ray meets a box and whose id is another instance's
 };
-bool count_pane(Rig& rig, const Vector<Box>& boxes, const Pose& pose, Pane& out) {
+// The box the eye's ray meets first at a pixel, where its centre and four points 0.45 px from it
+// agree (k_edge where they do not, k_sky where it meets none).
+i32 interior_seen(const Vector<Box>& boxes, const Pose& pose, const Basis& b, u32 x, u32 y) {
+  const f64 cx = x + 0.5;
+  const f64 cy = y + 0.5;
+  const i32 c = nearest_box(boxes, pose.eye, pixel_ray(b, cx, cy), -1, nullptr);
+  constexpr f64 k_o = 0.45;
+  const f64 offsets[4][2] = {{-k_o, -k_o}, {k_o, -k_o}, {-k_o, k_o}, {k_o, k_o}};
+  for (const auto& o : offsets) {
+    if (nearest_box(boxes, pose.eye, pixel_ray(b, cx + o[0], cy + o[1]), -1, nullptr) != c)
+      return k_edge;
+  }
+  return c;
+}
+bool count_pane(Rig& rig, const Vector<Box>& boxes, const Pose& pose, bool holes, Pane& out) {
   CapturedFrame shot;
   CaptureChannels channels;
   channels.ids = true;
@@ -654,6 +669,12 @@ bool count_pane(Rig& rig, const Vector<Box>& boxes, const Pose& pose, Pane& out)
   for (u32 y = 0; y < k_height; ++y) {
     for (u32 x = 0; x < k_width; ++x) {
       const u32 p = y * k_width + x;
+      if (holes) {
+        // A hole in the picture: the eye's ray meets a building, the front or the ground, and
+        // the ids name something else (a cluster that drew nothing this frame).
+        const i32 seen = interior_seen(boxes, pose, b, x, y);
+        if (seen >= 0 && shot.ids[u64{p} * k_id_words] != static_cast<u32>(seen)) ++out.holes;
+      }
       if (shot.ids[u64{p} * k_id_words] != static_cast<u32>(k_front)) continue;
       const i32 truth = interior_truth(boxes, pose, b, x, y);
       if (truth == k_edge || truth == k_not_front) continue;
@@ -681,6 +702,7 @@ struct Property {
   u64 lost_after_seen = 0;  // of them, of a building the pane had already shown met
   u32 departures = 0;       // a building met at one stop and wholly lost at a later one
   u32 returns = 0;  // a building met, wholly lost, then met again: an arrival after the first
+  u64 holes = 0;    // picture pixels a missing cluster left (counted where asked)
   u32 buildings_seen = 0;
 };
 struct Tracker {
@@ -692,6 +714,7 @@ struct Tracker {
   void stop(const Pane& pane, Property& prop) {
     ++prop.stops;
     prop.should_meet += pane.should_meet;
+    prop.holes += pane.holes;
     prop.lost += pane.lost;
     for (u32 i = k_first_building; i < static_cast<u32>(pane.shown.size()); ++i) {
       constexpr u32 k_min_pixels = 12;  // a building the pane shows by a handful is not counted
@@ -731,7 +754,7 @@ struct WalkResult {
 };
 
 // The walk, stop by stop: the frames in flight between two stops, then the pane at the stop.
-bool walk(Rig& rig, const City& city, bool print, WalkResult& out) {
+bool walk(Rig& rig, const City& city, bool print, bool holes, WalkResult& out) {
   out = WalkResult{};
   Tracker tracker;
   tracker.begin(city.boxes.size());
@@ -757,7 +780,7 @@ bool walk(Rig& rig, const City& city, bool print, WalkResult& out) {
     }
     close(run, from, rt);
     Pane pane;
-    if (!count_pane(rig, city.boxes, approach_pose(x), pane)) return false;
+    if (!count_pane(rig, city.boxes, approach_pose(x), holes, pane)) return false;
     tracker.stop(pane, out.approach);
     if (print) {
       MESSAGE("approach x " << x << ": pane " << pane.should_meet << " lost " << pane.lost
@@ -849,6 +872,7 @@ struct CityMeasurement {
   WalkResult device;  // the device's own budget and cache ceiling
   WalkResult bound;   // the cache's slots and the chain's budget set to bind as Toronto's did
   WalkResult shell;   // the same, with the shell at 256 m
+  WalkResult starved; // and with the frame's own set far too small for what the cache cannot hold
   u32 bound_slots = 0;
   u32 bound_budget_mib = 0;
 };
@@ -863,6 +887,21 @@ const CityMeasurement& measure_city() {
     return m;
   }
   const RestoreCity restore;
+  {
+    // A device that cannot trace the walk says so before the city is built: its 680,000
+    // triangles take minutes of cluster building in a debug build (a preliminary resolve, with no
+    // scene, as settings.h allows).
+    RenderSettings probe;
+    probe.raster = RasterMode::RayTrace;
+    probe.shadows = ShadowMode::RayTraced;
+    ResolvedSettings resolved;
+    resolve_settings(probe, gpu.device.features(), nullptr, resolved);
+    if (check_availability(resolved, gpu.device.features()) != RenderAvailability::Ok ||
+        !resolved.shadows) {
+      m.skipped = "this device does not trace a reflection";
+      return m;
+    }
+  }
   const test::TempDir tmp("renderer_reflect_city");
   City city;
   if (!tmp.ok() || !write_city(tmp, city)) {
@@ -892,13 +931,13 @@ const CityMeasurement& measure_city() {
     }
     m.union_clusters = rig.scene.rt_union_clusters();
     (void)tunables::apply_overrides("renderer.reflect.surfaces=3");
-    if (!walk(rig, city, true, m.device)) {
+    if (!walk(rig, city, true, false, m.device)) {
       m.skipped = rig.error;
       return m;
     }
   }
   // 2. Bound as the owner's walk was: the cache's slots 0.917 of the first frame's misses
-  // (Toronto's 60,074 slots for 65,478), and the chain's budget at 0.9 of the walk's peak demand.
+  // (Toronto's 60,074 slots for 65,478), and the chain's budget past the scene's pairs.
   // What binds is a count against a count — distinct clusters against slots, structures against a
   // capacity — so a smaller city with smaller ceilings binds the same way.
   m.bound_slots = static_cast<u32>(0.917 * m.device.first_misses);
@@ -907,10 +946,15 @@ const CityMeasurement& measure_city() {
   m.bound_budget_mib = static_cast<u32>(
       std::max<u64>(1, (u64{m.union_clusters / 2} * m.device.bytes_per_cluster) >> 20));
   (void)tunables::apply_overrides("renderer.rt.cache_slots=" + std::to_string(m.bound_slots));
-  for (u32 run = 0; run < 2; ++run) {
+  // 3. The same at 256 m, and 4. at 256 m with the frame's own set far too small for the cache's
+  // overflow (1 MiB, about 160 structures): the misses nothing has room for draw nothing, and the
+  // walk counts the picture's holes — a drawn cluster's miss is placed before any caster's (R264),
+  // so they are the casters' (the shadows and the panes), not the picture's.
+  WalkResult* runs[3] = {&m.bound, &m.shell, &m.starved};
+  for (u32 run = 0; run < 3; ++run) {
     Rig rig;
     RenderSettings bound = settings;
-    bound.rt_budget_mib = m.bound_budget_mib;
+    bound.rt_budget_mib = run == 2 ? 1u : m.bound_budget_mib;
     if (!rig.build(gpu.device, city.scene, tmp.file("ddc"), bound)) {
       m.skipped = rig.error;
       return m;
@@ -918,7 +962,7 @@ const CityMeasurement& measure_city() {
     (void)tunables::apply_overrides("renderer.reflect.surfaces=3");
     (void)tunables::apply_overrides(run == 0 ? "renderer.reflect.shell_m=32"
                                              : "renderer.reflect.shell_m=256");
-    if (!walk(rig, city, run == 0, run == 0 ? m.bound : m.shell)) {
+    if (!walk(rig, city, run == 0, run == 2, *runs[run])) {
       m.skipped = rig.error;
       return m;
     }
@@ -942,6 +986,8 @@ TEST_CASE("reflect city: a street of unique facades along a walk, frame by frame
              .c_str(),
          m.bound);
   report("bound, shell 256 m", m.shell);
+  report("starved (budget 1 MiB), shell 256 m", m.starved);
+  MESSAGE("starved: " << m.starved.approach.holes << " picture pixels a missing cluster left");
   // What is true today and stays so: the walk met buildings in the pane, every unique building is
   // a mesh of its own with relief, and the bound run is bound as the owner's walk was — its first
   // frame's misses past the cache's slots.
@@ -951,6 +997,11 @@ TEST_CASE("reflect city: a street of unique facades along a walk, frame by frame
   CHECK(m.bound.first_misses > m.bound.cache_slots);
   // A larger shell holds at least what the smaller did.
   CHECK(m.shell.approach.lost <= m.bound.approach.lost);
+  // The starved walk is starved — misses drew nothing — and its picture has no hole: what drew
+  // nothing were casters, since a drawn miss is placed first (R264; before it, the glass front
+  // itself, a cached instance, went missing from the traced picture in such a walk).
+  CHECK(m.starved.approach_chain.cache_unbuilt > 0);
+  CHECK(m.starved.approach.holes == 0);
 }
 
 TEST_CASE("reflect city: a building met in a pane stays met along the walk" * doctest::may_fail()) {
