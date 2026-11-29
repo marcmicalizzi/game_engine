@@ -148,7 +148,7 @@ The first leg's gale had no silhouette at the horizon and its calm a straight ed
 
 ## Not grounded here, and why
 
-The wind's **direction near a coast** (the sea breeze, a land breeze at night), **terrain's speed-up** over a hill and its lee (Jackson and Hunt 1975), a forest's **sheltering** of the ground and a lake within it, and **squalls** (a gust front's minutes of a doubled wind) are each a model of the wind at a place, where everything built here is uniform over the scene but the gusts' travel; they are rows below, and the interface (`wind(place, time)`) is shaped to take them.
+The wind's **direction near a coast** (the sea breeze, a land breeze at night), **terrain's speed-up** over a hill and its lee (Jackson and Hunt 1975), a forest's **sheltering** of the ground and a lake within it, and **squalls** (a gust front's minutes of a doubled wind) are each a model of the wind at a place, where everything built here is uniform over the scene but the gusts' travel; they are rows below, and the interface (`wind(place, time)`) is shaped to take them. **The wind among buildings, over a ridge and behind trees** is grounded on [its own page](wind-among-obstacles.md) (W210, 2026-11-28) and designed on [another](wind-field-proposal.md): a response per direction sector, scaled by the speed ([ADR-0082](../adr/0082-the-wind-at-a-place-is-a-response-by-direction.md), proposed; rows W214 to W219).
 
 ## A gust on demand
 
