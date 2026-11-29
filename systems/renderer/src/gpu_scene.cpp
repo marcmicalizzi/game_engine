@@ -5033,6 +5033,10 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
         // A channel (water.md, "Channels"; S96): its UV.x is the flow phase.
         if (water && data_->mesh_info[m].water->channel)
           material.flags |= gfx::k_material_water_channel;
+        // A body drawn from a live state (water.md, "A body drawn from the live state"; R265).
+        if (water && !data_->mesh_info[m].water->channel &&
+            data_->mesh_info[m].water->body.shape.grid.has_value())
+          material.flags |= gfx::k_material_water_live;
         // **Stochastic sampling** (R131; renderer.md, "Stochastic mesh materials"): a material
         // whose set asked for it (`ClusterFileMaterialSampling::flags`) reads its maps at three
         // tiles of the hex lattice, blended about its means — the factors times the built
@@ -5115,7 +5119,9 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
           // The shore where the level meets the ground (water.md, "The shore"; S97): every body
           // with a map. **No foam line on a still shore** (W153): the entry's reach is 0, since a
           // body with no train (no wind over the onset, no swell, no tide) has nothing that breaks.
-          gfx::set_water_shore(material, optics, 0.0f);
+          // A live body has no shore of the still level: its film fades by the state's depth (R265).
+          if ((material.flags & gfx::k_material_water_live) == 0)
+            gfx::set_water_shore(material, optics, 0.0f);
         }
         bool record_entry = false;  // the terrain's record: an entry no cluster names
         if (m == data_->terrain_mesh && data_->terrain.materials.has_value()) {

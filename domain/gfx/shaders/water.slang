@@ -72,7 +72,9 @@ static const uint k_material_terrain_flags_mirror =
 static const uint k_material_water_flags_mirror =
     k_material_water_depth_map | k_material_water_open | k_material_water_spectrum |
     k_material_water_shore | k_material_water_channel | k_material_water_plunge |
-    k_material_water_volume;
+    k_material_water_volume | k_material_water_live;
+// gfx::k_material_water_live (1 << 18; R265): a body the pool lifted to a live state's surface.
+static const uint k_material_water_live = 262144u;
 void material_flag_classes_are_apart() {
   static_assert(0u == (k_material_water_flags_mirror & k_material_common_flags_mirror),
                 "a water flag is a common flag's bit (gfx::k_material_water_flags)");
@@ -386,6 +388,10 @@ struct WaterDepthMap {
   float half_texel;  // in UV
   float depth_max;   // the range a texel of 65535 spans: the deepest plus the bank (S94)
   float bank;        // the signed map's bank: a texel of 0 is this high above the level
+  // The surface's height over the level the map was made at, metres (R265): 0 but for a body drawn
+  // from a live state, whose surface the pool lifted to the state's, so every reader of the map —
+  // the depth at a pixel, the march, the refraction — measures the ground from that surface.
+  float lift;
 };
 
 WaterDepthMap water_depth_map_of(ResolveMaterial m) {
@@ -397,6 +403,7 @@ WaterDepthMap water_depth_map_of(ResolveMaterial m) {
   d.depth_max = m.uv_offset.w;
   d.half_texel = m.uv_transform.w;
   d.bank = m.emissive.w;
+  d.lift = 0.0;
   return d;
 }
 
@@ -407,7 +414,7 @@ float water_depth_signed(WaterDepthMap d, float2 p) {
   const float2 uv = clamp(d.uv_origin + p * d.uv_per_m, d.half_texel, 1.0 - d.half_texel);
   const float4 t = g_textures[NonUniformResourceIndex(d.texture)]
                        .SampleLevel(g_samplers[NonUniformResourceIndex(d.sampler)], uv, 0);
-  return (t.r * (65280.0 / 65535.0) + t.g * (255.0 / 65535.0)) * d.depth_max - d.bank;
+  return (t.r * (65280.0 / 65535.0) + t.g * (255.0 / 65535.0)) * d.depth_max - d.bank + d.lift;
 }
 
 // The depth at body-local (x, z), never below zero: what the bottom, the march and the calm read,

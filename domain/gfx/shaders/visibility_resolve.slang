@@ -1145,11 +1145,18 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
   float depth = s.uv.y;
   bool has_map = (material.flags & k_material_water_depth_map) != 0;
   WaterDepthMap map = {};
+  // **A body drawn from a live state** (k_material_water_live; water.md, "A body drawn from the
+  // live state"; R265): the pool stood the mesh on the state's surface, so the depth is that
+  // surface's height over the ground — the map's ground or the vertex's, lifted by the pixel's own
+  // height over the level (`WaterDepthMap::lift`, which every reader of the map then measures from).
+  const bool live = (material.flags & k_material_water_live) != 0;
   if (has_map) {
     ResolveMaterial* materials = (ResolveMaterial*)geo.materials;
     map = water_depth_map_of(materials[index + 1]);
+    if (live) map.lift = local.y;
     depth = water_depth_sample(map, local.xz);
   }
+  if (live) depth = max(has_map ? depth : depth + local.y, 0.0);
   // What the one call below is made with (S108): a body's from its waves, its shore and its swash,
   // a channel's from its flow (`water_channel_pixel`). `white` is white water laid over the result:
   // a channel's foam, a body's plunge.
@@ -1179,6 +1186,17 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
     // **The top tier's white is a layer of bubbly water** (W139): multiple scattering carries the
     // sun past the terminator of its lumps, so it is lit with a wrap and its far sides are not black.
     if (params->water_white_tier != 0u) white_wrap = k_water_white_wrap;
+  } else if (live) {
+    // The live body's surface is the state's (R265): its normal is the lifted mesh's own, the pool's
+    // central differences interpolated (the sines, the spectrum, the shore and the swash are a still
+    // body's, and none is read). **A film fades to its wet bed** as its depth goes to nothing, over
+    // S108's last 3 cm (`k_channel_shore_depth`: 2 cm of water mirrors the sky as a metre does), so
+    // the waterline is where the state's depth ends and not a line of the mesh; a pixel with no
+    // depth left is the bed alone, wet.
+    n = dot(s.normal, s.geometric) < 0.0 ? -s.normal : s.normal;
+    w.shore = 1.0;
+    edge = clamp(depth / k_channel_shore_depth, 0.0, 1.0);
+    if (!(depth > 0.0)) bared_wet = 1.0;
   } else {
   // The body's record of a wind or a tide (S94; water.md, "The shore"), found by its material, and
   // with it the body's surface (S100): a body whose mesh the pool lifted is shaded with the height
