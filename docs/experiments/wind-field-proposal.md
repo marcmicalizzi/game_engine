@@ -58,6 +58,8 @@ The response of a place is the coarse layer's times the fine layer's (factors mu
 
 **What the build costs is the reference's to measure** (W214's bench), against a budget of **under a second of one worker for a 256 m city tile** at 4 m and 16 sectors: 64 × 64 × 16 cells × 16 sectors is 1.05 million cell-sectors, and a few hundred relaxation sweeps of a 7-point stencil at a few nanoseconds a cell is a fraction of a second, which QUIC-URB's minutes for several square kilometres at finer cells is consistent with. A streamed city's tiles arrive faster than that only when flown over, and a tile whose field is not built yet reads the coarse layer meanwhile (the trees and water in it sway with the open wind for a second). If the measured cost is over budget, the build moves to the card at a tile's arrival (W219), held to the CPU reference.
 
+**What the reference found** (W214's first leg, 2026-11-28; [wind_field](../subsystems/wind_field.md)): one direction of a 256 m block at 4 m cells costs 102.7 ms on a loaded machine, so sixteen are 1.64 s, over this budget, from a single-threaded Gauss–Seidel in double that sixteen workers, a red-black order and a warm start from the neighbouring sector would each cut; and URock's equal moduli make the Venturi effect the measurements deny (a passage at 1.24 of the free field's flow against at most 1.08), which a vertical modulus of 3 removes (1.05) while a cube's reattachment stays in the measured range (1.49 H) — a calibration on two cases until Sherman's stability-dependent moduli are read.
+
 **A document edit** to a building or the ground marks its tile's field and the tiles in its reach stale; the old field is read until the worker's new one is swapped in.
 
 ### How each reader samples it

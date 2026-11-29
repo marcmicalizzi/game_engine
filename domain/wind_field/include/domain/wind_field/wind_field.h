@@ -1,0 +1,186 @@
+#pragma once
+
+// **The wind field's reference** (roadmap W210, W214; docs/subsystems/wind_field.md; the sources
+// are docs/experiments/wind-among-obstacles.md and the design
+// docs/experiments/wind-field-proposal.md; ADR-0082, proposed). On the CPU, in double: the closed
+// forms the grounding read (a block's cavity and displacement, a street canyon's regime, a
+// windbreak's lee, a canopy's profile, a ridge's crest, the terrain's maximum upwind slope), and
+// the field round a set of boxes for one wind direction — Röckle's zones as URock writes them, made
+// mass-consistent by the variational adjustment on a staggered grid — whose response at a place is
+// what a later stage stores per direction sector and every reader samples. It owns no scene, no
+// tile and no reader: nothing consumes it yet, and the content build's step and the sampler are
+// rows W215 and W216.
+//
+// Scaffolded by tools/new-capability.ps1 (ADR-0027). ENGINE_WITH_WIND_FIELD=OFF and
+// ENGINE_MINIMAL=ON remove it; nothing outside domain/wind_field names it.
+//
+//   [x] schema types      none yet: it holds no visible state (W215 adds the scene's opt-in)
+//   [x] scheduler entry   none: the field is derived data built off the tick (k_phase is "none")
+//   [x] render passes     none
+//   [ ] derived data      W215's content-build step keyed by the boxes, terrain and flora it reads
+//   [x] protocol methods  none
+//   [x] tunables          none: a build's options are its desc, part of its key
+//   [x] LOD policy        two levels, a coarse terrain layer and fine bricks (the design page)
+//   [x] determinism       k_determinism below
+//   [x] zero cost unused  nothing links it; a scene with no field has no view (the design page)
+//   [x] docs, tests, size table
+//   [x] bench             bench/wind_field_bench.cpp
+
+#include <core/base/types.h>
+#include <core/containers/vector.h>
+
+namespace engine::wind_field {
+
+/// Not a tick system: a builder of derived data, run where the content build or a worker runs it.
+inline constexpr const char* k_phase = "none";
+/// "derived": the field is presentation for the trees, the water and the ears, a function of the
+/// scene's geometry and the build's options alone, and never read back into a hashed tick. A game's
+/// shelter query reading it later reads the same bytes on every machine that built the same scene.
+inline constexpr const char* k_determinism = "derived";
+/// The direction sectors a response is stored for (the terrain rose's sixteen; the design page).
+inline constexpr u32 k_sectors = 16;
+
+// ---- closed forms ------------------------------------------------------------------------------
+
+/// The cavity's length behind a block (Fackrell 1984 as URock writes it): width `w` across the
+/// wind, length `l` along it, height `h`, metres. 1.452 h for a cube.
+f64 cavity_length(f64 w, f64 l, f64 h) noexcept;
+/// The upwind displacement zone's length ahead of a face (URock: 1.5 w / (1 + 0.8 w / h)).
+f64 displacement_length(f64 w, f64 h) noexcept;
+
+/// Oke's three regimes for a wind across a long street of height `h` and width `street_w`.
+enum class CanyonRegime : u8 { isolated_roughness, wake_interference, skimming };
+CanyonRegime canyon_regime(f64 h, f64 street_w) noexcept;
+inline constexpr f64 k_wake_interference_hw = 0.3;  // H/W at which wake interference begins
+inline constexpr f64 k_skimming_hw = 0.7;           // and skimming
+
+/// The wind `x_over_h` belt heights downwind of a windbreak of optical `density` in [0, 1], as a
+/// share of the open wind: the extension service's table (deciduous 0.30, conifer 0.50, multi-row
+/// 0.70, a solid fence 1.0, at the classes' middles), linear between rows and distances, 1 past
+/// 30 heights and for a density under 0.2.
+f64 windbreak_share(f64 x_over_h, f64 density) noexcept;
+
+/// The mean wind at `z_over_h` of a canopy's height inside it, over the wind at its top: Cionco's
+/// exp(a (z / h - 1)); 1 at and above the top.
+f64 canopy_share(f64 z_over_h, f64 attenuation) noexcept;
+
+/// Taylor and Lee's fractional speed-up at a crest: 2 h / L for a two-dimensional ridge, 1.6 h / L
+/// for an axisymmetric hill, `half_length` the distance from the crest to half its height. Their
+/// guidelines hold to a slope of 0.3; past it the crest is less and the lee separates.
+f64 ridge_speed_up(f64 height, f64 half_length, bool two_dimensional) noexcept;
+
+/// A heightfield, row-major `heights[k * nx + i]`, cells `cell_m` square.
+struct Heights {
+  const f64* heights = nullptr;
+  u32 nx = 0;
+  u32 nz = 0;
+  f64 cell_m = 1.0;
+};
+/// Winstral's maximum upwind slope at cell (i, k) for a wind blowing to (to_x, to_z): the largest
+/// tangent from the cell up to the ground at any cell centre upwind within `search_m` (marched at
+/// a cell a step). Positive is sheltered, negative exposed; 0 on flat ground.
+f64 max_upwind_slope(const Heights& ground, u32 i, u32 k, f64 to_x, f64 to_z,
+                     f64 search_m) noexcept;
+
+// ---- the field round boxes ---------------------------------------------------------------------
+
+/// A building's footprint and height, in the world's ground plane (x, z), metres: its centre, its
+/// half extents along its own axes, its yaw (radians, its x axis turned towards +z), its height.
+struct Box {
+  f64 x = 0.0;
+  f64 z = 0.0;
+  f64 half_x = 1.0;
+  f64 half_z = 1.0;
+  f64 yaw = 0.0;
+  f64 height = 1.0;
+};
+
+/// One build: a grid aligned with the wind, `x` downwind, `y` up, `z` across; its origin is the
+/// world point `origin_x`, `origin_z` and its cells `cell_m` across and `cell_y_m` high. The wind
+/// blows to `to_rad` (from +x towards +z) with the log profile of roughness `z0_m`, 1 at `ref_m`.
+struct BlockDesc {
+  const Box* boxes = nullptr;
+  u32 box_count = 0;
+  u32 nx = 32;
+  u32 ny = 16;
+  u32 nz = 32;
+  f64 cell_m = 2.0;
+  f64 cell_y_m = 2.0;
+  f64 origin_x = 0.0;
+  f64 origin_z = 0.0;
+  f64 to_rad = 0.0;
+  f64 z0_m = 0.1;
+  f64 ref_m = 10.0;
+  /// The mass-consistent step: Gauss's precision moduli, the largest divergence it leaves (|div|
+  /// times a cell over the reference wind) and an iteration ceiling. URock's moduli are 1 and 1;
+  /// with them the step sends a block's blocked wind through a passage beside it (24 % over the
+  /// free field's where Blocken et al. measure at most 8 %), so the vertical one is 3, which lets
+  /// it go over the roofs instead (5 %) and keeps a cube's reattachment in the measured range
+  /// (docs/subsystems/wind_field.md, "The moduli": a calibration on two cases, not a source's).
+  f64 alpha_h = 1.0;
+  f64 alpha_v = 3.0;
+  f64 tolerance = 1.0e-4;
+  u32 max_iterations = 4000;
+  f64 sor_omega = 1.8;
+  bool solve = true;  // false keeps the zones' field, for the cases that compare the two
+};
+
+/// The field: face velocities on a staggered grid (`u` on the x faces, `v` on the y faces, `w` on
+/// the z faces, each over the reference wind), the solid cells, and what the solve did.
+struct BlockField {
+  u32 nx = 0;
+  u32 ny = 0;
+  u32 nz = 0;
+  f64 cell_m = 0.0;
+  f64 cell_y_m = 0.0;
+  f64 z0_m = 0.1;
+  f64 ref_m = 10.0;
+  Vector<f64> u;           // (nx + 1) * ny * nz, index (k * ny + j) * (nx + 1) + i
+  Vector<f64> v;           // nx * (ny + 1) * nz, index (k * (ny + 1) + j) * nx + i
+  Vector<f64> w;           // nx * ny * (nz + 1), index (k * ny + j) * nx + i, k to nz
+  Vector<f64> turbulence;  // a cell's gust factor over the free wind's, nx * ny * nz
+  Vector<u8> solid;        // nx * ny * nz, index (k * ny + j) * nx + i
+  u32 iterations = 0;
+  f64 divergence_before = 0.0;  // the zones' field's largest |div| cell / U_ref
+  f64 divergence_after = 0.0;
+};
+
+/// The free wind of the build's profile at height `y_m` over its value at `ref_m`.
+f64 free_profile(const BlockField& field, f64 y_m) noexcept;
+
+/// Builds the field for one direction. False (and `field` empty) for a desc with no cells.
+bool build_block_field(const BlockDesc& desc, BlockField& field);
+
+/// The largest |div u| of the field, times a cell over the reference wind.
+f64 max_divergence(const BlockField& field) noexcept;
+
+/// The response at cell (i, j, k): the mean wind's components along, across and up over the free
+/// wind at the cell's height, and the gusts' factor. Zero in a solid cell.
+struct Response {
+  f64 along = 1.0;
+  f64 across = 0.0;
+  f64 up = 0.0;
+  f64 turbulence = 1.0;
+};
+Response response_at(const BlockField& field, u32 i, u32 j, u32 k) noexcept;
+
+/// The flow through the plane x = (face index) `i`, cells [k0, k1) by [0, j1), over the free
+/// wind's through the same section: a passage's flow rate against the free field's.
+f64 flow_ratio(const BlockField& field, u32 i, u32 k0, u32 k1, u32 j1) noexcept;
+
+/// The four bytes a cell and a sector keep (the design page): along, across and up in steps of
+/// 1/64 over ±2, the turbulence factor in steps of 1/64 to 4.
+struct Encoded {
+  i8 along = 0;
+  i8 across = 0;
+  i8 up = 0;
+  u8 turbulence = 0;
+};
+Encoded encode(const Response& r) noexcept;
+Response decode(Encoded e) noexcept;
+
+/// The zones' choices that are the engine's, not a source's (docs/subsystems/wind_field.md).
+inline constexpr f64 k_cavity_turbulence = 1.5;  // a cavity's gusts over the free wind's
+inline constexpr f64 k_wake_length = 3.0;        // the wake, in cavity lengths (URock)
+
+}  // namespace engine::wind_field

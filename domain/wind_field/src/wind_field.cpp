@@ -1,0 +1,552 @@
+#include <domain/wind_field/wind_field.h>
+
+#include <cmath>
+
+// The reference's arithmetic is the grounding page's (docs/experiments/wind-among-obstacles.md);
+// the choices that are the engine's are named on docs/subsystems/wind_field.md.
+
+namespace engine::wind_field {
+
+namespace {
+
+// The extension service's table (wind-among-obstacles.md, "By vegetation"): the share of the open
+// wind at 5, 10, 15, 20 and 30 belt heights downwind, by the classes' middle densities.
+constexpr f64 k_belt_x[5] = {5.0, 10.0, 15.0, 20.0, 30.0};
+constexpr f64 k_belt_density[4] = {0.30, 0.50, 0.70, 1.00};
+constexpr f64 k_belt_share[4][5] = {
+    {0.50, 0.65, 0.80, 0.85, 1.00},  // deciduous, 25-35 %
+    {0.30, 0.50, 0.60, 0.75, 0.95},  // conifer, 40-60 %
+    {0.25, 0.35, 0.65, 0.85, 0.95},  // multi-row, 60-80 %
+    {0.25, 0.70, 0.90, 0.95, 1.00},  // solid fence (the page's "10 %" at 30 H read as 100 %)
+};
+// Under 20 % density a belt gives no useful shelter (EC1763); past 30 H the share returns to the
+// open wind by 40 H (a choice: the table stops at 30 H, and a step there would show).
+constexpr f64 k_belt_least_density = 0.20;
+constexpr f64 k_belt_open_x = 40.0;
+
+f64 belt_row(u32 row, f64 x) noexcept {
+  const f64* s = k_belt_share[row];
+  if (x <= k_belt_x[0]) return s[0];  // held nearer than 5 H: the table has no nearer row
+  for (u32 n = 1; n < 5; ++n) {
+    if (x <= k_belt_x[n]) {
+      const f64 t = (x - k_belt_x[n - 1]) / (k_belt_x[n] - k_belt_x[n - 1]);
+      return s[n - 1] + (s[n] - s[n - 1]) * t;
+    }
+  }
+  if (x >= k_belt_open_x) return 1.0;
+  const f64 t = (x - k_belt_x[4]) / (k_belt_open_x - k_belt_x[4]);
+  return s[4] + (1.0 - s[4]) * t;
+}
+
+f64 bilinear(const Heights& g, f64 x, f64 z, bool& inside) noexcept {
+  const f64 fx = x / g.cell_m - 0.5;
+  const f64 fz = z / g.cell_m - 0.5;
+  inside = fx >= 0.0 && fz >= 0.0 && fx <= static_cast<f64>(g.nx - 1) &&
+           fz <= static_cast<f64>(g.nz - 1);
+  if (!inside) return 0.0;
+  u32 i = static_cast<u32>(fx);
+  u32 k = static_cast<u32>(fz);
+  if (i + 1 >= g.nx) i = g.nx > 1 ? g.nx - 2 : 0;
+  if (k + 1 >= g.nz) k = g.nz > 1 ? g.nz - 2 : 0;
+  const f64 tx = g.nx > 1 ? fx - static_cast<f64>(i) : 0.0;
+  const f64 tz = g.nz > 1 ? fz - static_cast<f64>(k) : 0.0;
+  const u32 i1 = g.nx > 1 ? i + 1 : i;
+  const u32 k1 = g.nz > 1 ? k + 1 : k;
+  const f64 a = g.heights[k * g.nx + i] * (1.0 - tx) + g.heights[k * g.nx + i1] * tx;
+  const f64 b = g.heights[k1 * g.nx + i] * (1.0 - tx) + g.heights[k1 * g.nx + i1] * tx;
+  return a * (1.0 - tz) + b * tz;
+}
+
+// One box seen in the wind's frame: its upwind and leeward extents along x, its centre across,
+// URock's effective width and length (the bounding box's times the footprint's share of it), its
+// height, and its zones' lengths.
+struct WindBox {
+  f64 x_up = 0.0;
+  f64 x_lee = 0.0;
+  f64 z_centre = 0.0;
+  f64 width = 0.0;
+  f64 height = 0.0;
+  f64 cavity = 0.0;
+  f64 displacement = 0.0;
+};
+
+struct Frame {
+  f64 ex_x, ex_z;  // the wind's x axis in the world
+  f64 ez_x, ez_z;  // its z axis (across)
+  f64 origin_x, origin_z;
+};
+
+WindBox wind_box(const Box& b, const Frame& f) noexcept {
+  const f64 c = std::cos(b.yaw);
+  const f64 s = std::sin(b.yaw);
+  f64 x_min = 1e300, x_max = -1e300, z_min = 1e300, z_max = -1e300;
+  for (u32 n = 0; n < 4; ++n) {
+    const f64 lx = (n & 1u) ? b.half_x : -b.half_x;
+    const f64 lz = (n & 2u) ? b.half_z : -b.half_z;
+    const f64 wx = b.x + lx * c - lz * s - f.origin_x;
+    const f64 wz = b.z + lx * s + lz * c - f.origin_z;
+    const f64 px = wx * f.ex_x + wz * f.ex_z;
+    const f64 pz = wx * f.ez_x + wz * f.ez_z;
+    x_min = px < x_min ? px : x_min;
+    x_max = px > x_max ? px : x_max;
+    z_min = pz < z_min ? pz : z_min;
+    z_max = pz > z_max ? pz : z_max;
+  }
+  WindBox out;
+  const f64 bbox = (x_max - x_min) * (z_max - z_min);
+  const f64 share = bbox > 0.0 ? (4.0 * b.half_x * b.half_z) / bbox : 1.0;
+  out.x_up = x_min;
+  out.x_lee = x_max;
+  out.width = (z_max - z_min) * share;
+  const f64 length = (x_max - x_min) * share;
+  out.z_centre = 0.5 * (z_min + z_max);
+  out.height = b.height;
+  out.cavity = cavity_length(out.width, length, b.height);
+  out.displacement = displacement_length(out.width, b.height);
+  return out;
+}
+
+bool inside_box(const Box& b, f64 wx, f64 wz) noexcept {
+  const f64 dx = wx - b.x;
+  const f64 dz = wz - b.z;
+  const f64 c = std::cos(b.yaw);
+  const f64 s = std::sin(b.yaw);
+  const f64 bx = dx * c + dz * s;
+  const f64 bz = -dx * s + dz * c;
+  return std::fabs(bx) <= b.half_x && std::fabs(bz) <= b.half_z;
+}
+
+f64 log_profile(f64 y, f64 z0, f64 ref) noexcept {
+  const f64 yy = y < 2.0 * z0 ? 2.0 * z0 : y;
+  return std::log(yy / z0) / std::log(ref / z0);
+}
+
+// The zones' wind along x at (x, y, z) in the wind's frame, over the reference wind, and its gust
+// factor (wind-among-obstacles.md, "The fast models": URock's cavity, wake and displacement).
+void zone_wind(const Vector<WindBox>& boxes, f64 x, f64 y, f64 z, f64 z0, f64 ref, f64& u,
+               f64& turbulence) noexcept {
+  const f64 free = log_profile(y, z0, ref);
+  bool cavity = false;
+  f64 cavity_u = 0.0;
+  f64 wake = 1.0;
+  bool displaced = false;
+  f64 displaced_u = 0.0;
+  turbulence = 1.0;
+  for (u32 n = 0; n < boxes.size(); ++n) {
+    const WindBox& b = boxes[n];
+    const f64 half = 0.5 * b.width;
+    const f64 dz = std::fabs(z - b.z_centre);
+    if (!(half > 0.0) || dz >= half) continue;
+    const f64 lateral = std::sqrt(1.0 - (dz / half) * (dz / half));
+    const f64 u_h = log_profile(b.height, z0, ref);
+    const f64 d = x - b.x_lee;
+    if (d >= 0.0) {
+      const f64 dc = b.cavity * lateral;
+      if (dc > 0.0 && d < dc) {
+        const f64 hc = b.height * std::sqrt(1.0 - (d / dc) * (d / dc));
+        if (y < hc) {
+          const f64 q = 1.0 - (y / b.height) * (y / b.height);
+          const f64 value = -u_h * (1.0 - d / dc) * q * q;
+          cavity_u = cavity ? (value < cavity_u ? value : cavity_u) : value;
+          cavity = true;
+          turbulence = turbulence > k_cavity_turbulence ? turbulence : k_cavity_turbulence;
+        }
+      } else if (dc > 0.0) {
+        const f64 dw = k_wake_length * dc;
+        if (d < dw) {
+          const f64 hw = b.height * std::sqrt(1.0 - (d / dw) * (d / dw));
+          if (y < hw) {
+            wake *= 1.0 - std::pow(dc / d, 1.5);
+            const f64 t = 1.0 + (k_cavity_turbulence - 1.0) * (1.0 - (d - dc) / (dw - dc));
+            turbulence = turbulence > t ? turbulence : t;
+          }
+        }
+      }
+    }
+    const f64 d_up = b.x_up - x;
+    if (d_up > 0.0) {
+      const f64 df = b.displacement * lateral;
+      if (df > 0.0 && d_up < df) {
+        const f64 hd = 0.6 * b.height * std::sqrt(1.0 - (d_up / df) * (d_up / df));
+        if (y < hd) {
+          const f64 value = u_h * 0.4 * std::pow(y / b.height, 0.16);
+          displaced_u = displaced ? (value < displaced_u ? value : displaced_u) : value;
+          displaced = true;
+        }
+      }
+    }
+  }
+  if (cavity) {
+    u = cavity_u;
+    return;
+  }
+  u = free * wake;
+  if (displaced && displaced_u < u) u = displaced_u;
+}
+
+}  // namespace
+
+f64 cavity_length(f64 w, f64 l, f64 h) noexcept {
+  if (!(w > 0.0) || !(l > 0.0) || !(h > 0.0)) return 0.0;
+  return 1.8 * w / (std::pow(l / h, 0.3) * (1.0 + 0.24 * w / h));
+}
+
+f64 displacement_length(f64 w, f64 h) noexcept {
+  if (!(w > 0.0) || !(h > 0.0)) return 0.0;
+  return 1.5 * w / (1.0 + 0.8 * w / h);
+}
+
+CanyonRegime canyon_regime(f64 h, f64 street_w) noexcept {
+  const f64 r = street_w > 0.0 ? h / street_w : 1e300;
+  if (r < k_wake_interference_hw) return CanyonRegime::isolated_roughness;
+  if (r < k_skimming_hw) return CanyonRegime::wake_interference;
+  return CanyonRegime::skimming;
+}
+
+f64 windbreak_share(f64 x_over_h, f64 density) noexcept {
+  if (!(x_over_h > 0.0) || !(density > k_belt_least_density)) return 1.0;
+  const f64 d = density > 1.0 ? 1.0 : density;
+  if (d <= k_belt_density[0]) {
+    const f64 t = (d - k_belt_least_density) / (k_belt_density[0] - k_belt_least_density);
+    return 1.0 + (belt_row(0, x_over_h) - 1.0) * t;
+  }
+  for (u32 r = 1; r < 4; ++r) {
+    if (d <= k_belt_density[r]) {
+      const f64 t = (d - k_belt_density[r - 1]) / (k_belt_density[r] - k_belt_density[r - 1]);
+      return belt_row(r - 1, x_over_h) + (belt_row(r, x_over_h) - belt_row(r - 1, x_over_h)) * t;
+    }
+  }
+  return belt_row(3, x_over_h);
+}
+
+f64 canopy_share(f64 z_over_h, f64 attenuation) noexcept {
+  if (z_over_h >= 1.0) return 1.0;
+  const f64 z = z_over_h < 0.0 ? 0.0 : z_over_h;
+  return std::exp(attenuation * (z - 1.0));
+}
+
+f64 ridge_speed_up(f64 height, f64 half_length, bool two_dimensional) noexcept {
+  if (!(half_length > 0.0)) return 0.0;
+  return (two_dimensional ? 2.0 : 1.6) * height / half_length;
+}
+
+f64 max_upwind_slope(const Heights& ground, u32 i, u32 k, f64 to_x, f64 to_z,
+                     f64 search_m) noexcept {
+  if (ground.heights == nullptr || i >= ground.nx || k >= ground.nz) return 0.0;
+  const f64 len = std::sqrt(to_x * to_x + to_z * to_z);
+  if (!(len > 0.0)) return 0.0;
+  const f64 fx = -to_x / len;
+  const f64 fz = -to_z / len;
+  const f64 cx = (static_cast<f64>(i) + 0.5) * ground.cell_m;
+  const f64 cz = (static_cast<f64>(k) + 0.5) * ground.cell_m;
+  const f64 h0 = ground.heights[k * ground.nx + i];
+  bool any = false;
+  f64 best = 0.0;
+  const u32 steps = static_cast<u32>(search_m / ground.cell_m);
+  for (u32 n = 1; n <= steps; ++n) {
+    const f64 d = static_cast<f64>(n) * ground.cell_m;
+    bool inside = false;
+    const f64 h = bilinear(ground, cx + fx * d, cz + fz * d, inside);
+    if (!inside) break;
+    const f64 t = (h - h0) / d;
+    best = any ? (t > best ? t : best) : t;
+    any = true;
+  }
+  return any ? best : 0.0;
+}
+
+f64 free_profile(const BlockField& field, f64 y_m) noexcept {
+  return log_profile(y_m, field.z0_m, field.ref_m);
+}
+
+namespace {
+
+inline u32 cell_index(const BlockField& f, u32 i, u32 j, u32 k) noexcept {
+  return static_cast<u32>((static_cast<u64>(k) * f.ny + j) * f.nx + i);
+}
+inline u32 u_index(const BlockField& f, u32 i, u32 j, u32 k) noexcept {
+  return static_cast<u32>((static_cast<u64>(k) * f.ny + j) * (f.nx + 1) + i);
+}
+inline u32 v_index(const BlockField& f, u32 i, u32 j, u32 k) noexcept {
+  return static_cast<u32>((static_cast<u64>(k) * (f.ny + 1) + j) * f.nx + i);
+}
+inline u32 w_index(const BlockField& f, u32 i, u32 j, u32 k) noexcept {
+  return static_cast<u32>((static_cast<u64>(k) * f.ny + j) * f.nx + i);
+}
+
+// The six faces of a cell that the adjustment may move: bit 0 west, 1 east, 2 ground side, 3 top
+// side, 4 south (k - 1), 5 north. A face is fixed at zero where it touches a solid cell or the
+// ground; the domain's other sides are open (lambda 0 beyond them).
+u8 open_faces(const BlockField& f, u32 i, u32 j, u32 k) noexcept {
+  u8 m = 0;
+  if (i == 0 || !f.solid[cell_index(f, i - 1, j, k)]) m |= 1u;
+  if (i + 1 == f.nx || !f.solid[cell_index(f, i + 1, j, k)]) m |= 2u;
+  if (j > 0 && !f.solid[cell_index(f, i, j - 1, k)]) m |= 4u;
+  if (j + 1 == f.ny || !f.solid[cell_index(f, i, j + 1, k)]) m |= 8u;
+  if (k == 0 || !f.solid[cell_index(f, i, j, k - 1)]) m |= 16u;
+  if (k + 1 == f.nz || !f.solid[cell_index(f, i, j, k + 1)]) m |= 32u;
+  return m;
+}
+
+f64 cell_divergence(const BlockField& f, u32 i, u32 j, u32 k) noexcept {
+  const f64 du = f.u[u_index(f, i + 1, j, k)] - f.u[u_index(f, i, j, k)];
+  const f64 dv = f.v[v_index(f, i, j + 1, k)] - f.v[v_index(f, i, j, k)];
+  const f64 dw = f.w[w_index(f, i, j, k + 1)] - f.w[w_index(f, i, j, k)];
+  return du / f.cell_m + dv / f.cell_y_m + dw / f.cell_m;
+}
+
+}  // namespace
+
+f64 max_divergence(const BlockField& f) noexcept {
+  f64 worst = 0.0;
+  for (u32 k = 0; k < f.nz; ++k)
+    for (u32 j = 0; j < f.ny; ++j)
+      for (u32 i = 0; i < f.nx; ++i) {
+        if (f.solid[cell_index(f, i, j, k)]) continue;
+        const f64 d = std::fabs(cell_divergence(f, i, j, k)) * f.cell_m;
+        worst = d > worst ? d : worst;
+      }
+  return worst;
+}
+
+bool build_block_field(const BlockDesc& desc, BlockField& f) {
+  f = BlockField{};
+  if (desc.nx == 0 || desc.ny == 0 || desc.nz == 0 || !(desc.cell_m > 0.0) ||
+      !(desc.cell_y_m > 0.0))
+    return false;
+  f.nx = desc.nx;
+  f.ny = desc.ny;
+  f.nz = desc.nz;
+  f.cell_m = desc.cell_m;
+  f.cell_y_m = desc.cell_y_m;
+  f.z0_m = desc.z0_m;
+  f.ref_m = desc.ref_m;
+  const u64 cells = static_cast<u64>(f.nx) * f.ny * f.nz;
+  f.solid.resize(static_cast<u32>(cells), u8{0});
+  f.turbulence.resize(static_cast<u32>(cells), 1.0);
+  f.u.resize(static_cast<u32>(static_cast<u64>(f.nx + 1) * f.ny * f.nz), 0.0);
+  f.v.resize(static_cast<u32>(static_cast<u64>(f.nx) * (f.ny + 1) * f.nz), 0.0);
+  f.w.resize(static_cast<u32>(static_cast<u64>(f.nx) * f.ny * (f.nz + 1)), 0.0);
+
+  Frame frame{std::cos(desc.to_rad), std::sin(desc.to_rad), -std::sin(desc.to_rad),
+              std::cos(desc.to_rad), desc.origin_x,         desc.origin_z};
+  Vector<WindBox> boxes;
+  boxes.resize(desc.box_count);
+  for (u32 n = 0; n < desc.box_count; ++n)
+    boxes[n] = wind_box(desc.boxes[n], frame);
+
+  const f64 h = f.cell_m;
+  const f64 hy = f.cell_y_m;
+  auto world_x = [&](f64 x, f64 z) { return frame.origin_x + x * frame.ex_x + z * frame.ez_x; };
+  auto world_z = [&](f64 x, f64 z) { return frame.origin_z + x * frame.ex_z + z * frame.ez_z; };
+
+  // The solid cells: a cell is solid where its centre stands inside a box below its roof.
+  for (u32 k = 0; k < f.nz; ++k)
+    for (u32 i = 0; i < f.nx; ++i) {
+      const f64 x = (static_cast<f64>(i) + 0.5) * h;
+      const f64 z = (static_cast<f64>(k) + 0.5) * h;
+      const f64 wx = world_x(x, z);
+      const f64 wz = world_z(x, z);
+      for (u32 n = 0; n < desc.box_count; ++n) {
+        const Box& b = desc.boxes[n];
+        if (!inside_box(b, wx, wz)) continue;
+        for (u32 j = 0; j < f.ny; ++j)
+          if ((static_cast<f64>(j) + 0.5) * hy < b.height) f.solid[cell_index(f, i, j, k)] = 1;
+      }
+    }
+
+  // The zones' field on the x faces, and the gusts' factor at the cell centres.
+  for (u32 k = 0; k < f.nz; ++k)
+    for (u32 j = 0; j < f.ny; ++j) {
+      const f64 y = (static_cast<f64>(j) + 0.5) * hy;
+      const f64 z = (static_cast<f64>(k) + 0.5) * h;
+      for (u32 i = 0; i <= f.nx; ++i) {
+        const bool west_solid = i > 0 && f.solid[cell_index(f, i - 1, j, k)];
+        const bool east_solid = i < f.nx && f.solid[cell_index(f, i, j, k)];
+        f64 u = 0.0, t = 1.0;
+        if (!west_solid && !east_solid)
+          zone_wind(boxes, static_cast<f64>(i) * h, y, z, f.z0_m, f.ref_m, u, t);
+        f.u[u_index(f, i, j, k)] = u;
+      }
+      for (u32 i = 0; i < f.nx; ++i) {
+        f64 u = 0.0, t = 1.0;
+        zone_wind(boxes, (static_cast<f64>(i) + 0.5) * h, y, z, f.z0_m, f.ref_m, u, t);
+        f.turbulence[cell_index(f, i, j, k)] = f.solid[cell_index(f, i, j, k)] ? 0.0 : t;
+      }
+    }
+
+  f.divergence_before = max_divergence(f);
+  if (!desc.solve) {
+    f.divergence_after = f.divergence_before;
+    return true;
+  }
+
+  // **The mass-consistent step** (Sherman's variational form as URock writes it): u = u0 + ½ α_h²
+  // ∂λ/∂x, v = v0 + ½ α_v² ∂λ/∂y, w = w0 + ½ α_h² ∂λ/∂z, with ∇·u = 0; so in each fluid cell
+  // Σ c_n (λ_n − λ) = −2 div0 over its open faces, c = α² / h², λ = 0 beyond the open sides.
+  // Gauss–Seidel with over-relaxation in a fixed order, so the bytes do not depend on anything but
+  // the desc.
+  const f64 cx = desc.alpha_h * desc.alpha_h / (h * h);
+  const f64 cy = desc.alpha_v * desc.alpha_v / (hy * hy);
+  Vector<f64> lambda;
+  lambda.resize(static_cast<u32>(cells), 0.0);
+  Vector<f64> div0;
+  div0.resize(static_cast<u32>(cells), 0.0);
+  Vector<u8> faces;
+  faces.resize(static_cast<u32>(cells), u8{0});
+  for (u32 k = 0; k < f.nz; ++k)
+    for (u32 j = 0; j < f.ny; ++j)
+      for (u32 i = 0; i < f.nx; ++i) {
+        const u32 c = cell_index(f, i, j, k);
+        if (f.solid[c]) continue;
+        div0[static_cast<u32>(c)] = cell_divergence(f, i, j, k);
+        faces[static_cast<u32>(c)] = open_faces(f, i, j, k);
+      }
+  auto neighbours = [&](u32 i, u32 j, u32 k, u8 m, f64& sum, f64& weight) {
+    sum = 0.0;
+    weight = 0.0;
+    if (m & 1u) {
+      weight += cx;
+      if (i > 0) sum += cx * lambda[static_cast<u32>(cell_index(f, i - 1, j, k))];
+    }
+    if (m & 2u) {
+      weight += cx;
+      if (i + 1 < f.nx) sum += cx * lambda[static_cast<u32>(cell_index(f, i + 1, j, k))];
+    }
+    if (m & 4u) {
+      weight += cy;
+      sum += cy * lambda[static_cast<u32>(cell_index(f, i, j - 1, k))];
+    }
+    if (m & 8u) {
+      weight += cy;
+      if (j + 1 < f.ny) sum += cy * lambda[static_cast<u32>(cell_index(f, i, j + 1, k))];
+    }
+    if (m & 16u) {
+      weight += cx;
+      if (k > 0) sum += cx * lambda[static_cast<u32>(cell_index(f, i, j, k - 1))];
+    }
+    if (m & 32u) {
+      weight += cx;
+      if (k + 1 < f.nz) sum += cx * lambda[static_cast<u32>(cell_index(f, i, j, k + 1))];
+    }
+  };
+  u32 iteration = 0;
+  for (; iteration < desc.max_iterations; ++iteration) {
+    for (u32 k = 0; k < f.nz; ++k)
+      for (u32 j = 0; j < f.ny; ++j)
+        for (u32 i = 0; i < f.nx; ++i) {
+          const u32 c = static_cast<u32>(cell_index(f, i, j, k));
+          if (f.solid[c] || faces[c] == 0) continue;
+          f64 sum, weight;
+          neighbours(i, j, k, faces[c], sum, weight);
+          const f64 target = (sum + 2.0 * div0[c]) / weight;
+          lambda[c] += desc.sor_omega * (target - lambda[c]);
+        }
+    if ((iteration & 15u) != 15u) continue;
+    // The divergence the field would have now: div0 + ½ Σ c (λ_n − λ).
+    f64 worst = 0.0;
+    for (u32 k = 0; k < f.nz; ++k)
+      for (u32 j = 0; j < f.ny; ++j)
+        for (u32 i = 0; i < f.nx; ++i) {
+          const u32 c = static_cast<u32>(cell_index(f, i, j, k));
+          if (f.solid[c]) continue;
+          f64 sum, weight;
+          neighbours(i, j, k, faces[c], sum, weight);
+          const f64 d = std::fabs(div0[c] + 0.5 * (sum - weight * lambda[c])) * h;
+          worst = d > worst ? d : worst;
+        }
+    if (worst < desc.tolerance) {
+      ++iteration;
+      break;
+    }
+  }
+  f.iterations = iteration;
+
+  // The faces moved by the gradient of λ (zero beyond the open sides); fixed faces keep zero.
+  auto lam = [&](i64 i, i64 j, i64 k) -> f64 {
+    if (i < 0 || j < 0 || k < 0 || i >= i64{f.nx} || j >= i64{f.ny} || k >= i64{f.nz}) return 0.0;
+    return lambda[static_cast<u32>(
+        cell_index(f, static_cast<u32>(i), static_cast<u32>(j), static_cast<u32>(k)))];
+  };
+  auto solid_at = [&](i64 i, i64 j, i64 k) -> bool {
+    if (j < 0) return true;  // the ground
+    if (i < 0 || k < 0 || i >= i64{f.nx} || j >= i64{f.ny} || k >= i64{f.nz}) return false;
+    return f.solid[cell_index(f, static_cast<u32>(i), static_cast<u32>(j), static_cast<u32>(k))];
+  };
+  const f64 gx = 0.5 * desc.alpha_h * desc.alpha_h / h;
+  const f64 gy = 0.5 * desc.alpha_v * desc.alpha_v / hy;
+  for (u32 k = 0; k < f.nz; ++k)
+    for (u32 j = 0; j < f.ny; ++j)
+      for (u32 i = 0; i <= f.nx; ++i) {
+        if (solid_at(i64{i} - 1, j, k) || solid_at(i, j, k)) continue;
+        f.u[u_index(f, i, j, k)] += gx * (lam(i, j, k) - lam(i64{i} - 1, j, k));
+      }
+  for (u32 k = 0; k < f.nz; ++k)
+    for (u32 j = 0; j <= f.ny; ++j)
+      for (u32 i = 0; i < f.nx; ++i) {
+        if (solid_at(i, i64{j} - 1, k) || solid_at(i, j, k)) continue;
+        f.v[v_index(f, i, j, k)] += gy * (lam(i, j, k) - lam(i, i64{j} - 1, k));
+      }
+  for (u32 k = 0; k <= f.nz; ++k)
+    for (u32 j = 0; j < f.ny; ++j)
+      for (u32 i = 0; i < f.nx; ++i) {
+        if (solid_at(i, j, i64{k} - 1) || solid_at(i, j, k)) continue;
+        f.w[w_index(f, i, j, k)] += gx * (lam(i, j, k) - lam(i, j, i64{k} - 1));
+      }
+  f.divergence_after = max_divergence(f);
+  return true;
+}
+
+Response response_at(const BlockField& f, u32 i, u32 j, u32 k) noexcept {
+  Response r;
+  if (i >= f.nx || j >= f.ny || k >= f.nz || f.solid[cell_index(f, i, j, k)]) {
+    r.along = 0.0;
+    r.turbulence = 0.0;
+    return r;
+  }
+  const f64 free = free_profile(f, (static_cast<f64>(j) + 0.5) * f.cell_y_m);
+  const f64 u = 0.5 * (f.u[u_index(f, i, j, k)] + f.u[u_index(f, i + 1, j, k)]);
+  const f64 v = 0.5 * (f.v[v_index(f, i, j, k)] + f.v[v_index(f, i, j + 1, k)]);
+  const f64 w = 0.5 * (f.w[w_index(f, i, j, k)] + f.w[w_index(f, i, j, k + 1)]);
+  r.along = u / free;
+  r.up = v / free;
+  r.across = w / free;
+  r.turbulence = f.turbulence[cell_index(f, i, j, k)];
+  return r;
+}
+
+f64 flow_ratio(const BlockField& f, u32 i, u32 k0, u32 k1, u32 j1) noexcept {
+  if (i > f.nx) return 0.0;
+  f64 flow = 0.0, open = 0.0;
+  for (u32 k = k0; k < k1 && k < f.nz; ++k)
+    for (u32 j = 0; j < j1 && j < f.ny; ++j) {
+      flow += f.u[u_index(f, i, j, k)];
+      open += free_profile(f, (static_cast<f64>(j) + 0.5) * f.cell_y_m);
+    }
+  return open > 0.0 ? flow / open : 0.0;
+}
+
+Encoded encode(const Response& r) noexcept {
+  auto q = [](f64 x) -> i8 {
+    const long n = std::lround(x * 64.0);
+    return static_cast<i8>(n < -128 ? -128 : (n > 127 ? 127 : n));
+  };
+  Encoded e;
+  e.along = q(r.along);
+  e.across = q(r.across);
+  e.up = q(r.up);
+  const long t = std::lround(r.turbulence * 64.0);
+  e.turbulence = static_cast<u8>(t < 0 ? 0 : (t > 255 ? 255 : t));
+  return e;
+}
+
+Response decode(Encoded e) noexcept {
+  Response r;
+  r.along = static_cast<f64>(e.along) / 64.0;
+  r.across = static_cast<f64>(e.across) / 64.0;
+  r.up = static_cast<f64>(e.up) / 64.0;
+  r.turbulence = static_cast<f64>(e.turbulence) / 64.0;
+  return r;
+}
+
+}  // namespace engine::wind_field
