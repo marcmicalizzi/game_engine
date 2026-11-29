@@ -996,6 +996,17 @@ TEST_CASE("renderer: what may reflect is the file's factor, or an earlier load's
   CHECK_FALSE(reflects(write("leaf.clusters", material_container(leaf))));
   CHECK_FALSE(
       reflects(write("bark.clusters", material_container(geometry::ClusterFileMaterial{}))));
+  // A water body's mesh is the water class at the load, however smooth its factor: the worker is
+  // told so with the file, and leaves what it says of reflection out.
+  {
+    SceneDesc lake = hills();
+    lake.meshes.push_back(tmp.file("smooth.clusters"));
+    lake.mesh_info.resize(lake.meshes.size());
+    lake.mesh_info.back().water.emplace();
+    const Vector<MeshFileToRead> files = mesh_files_to_read(lake);
+    REQUIRE(files.size() == 1);
+    CHECK(files[0].water);
+  }
 
   // The load's half: the first mesh one of whose rows may reflect, under its root.
   const std::string mesh =
@@ -1126,8 +1137,10 @@ TEST_CASE("renderer: a map's reflection is predicted from the record of the load
     const std::string rough_dir = gpu.tmp.file("rough");
     REQUIRE(io::make_directories(rough_dir) == io::Status::Ok);
     REQUIRE(write_map(rough_dir + "/mr.png", 204));
+    // Not the pane's bytes: a cache hit on a glTF's bytes resolves its images beside the glTF that
+    // wrote the entry (`adopt_container`), so a copy of the pane would sample the pane's map.
     const std::string rough = rough_dir + "/rough.gltf";
-    REQUIRE(io::write_file(rough, uv_triangle_gltf(map_smooth_material(), k_map_images)) ==
+    REQUIRE(io::write_file(rough, uv_triangle_gltf(map_smooth_material(), k_map_images) + "\n\n") ==
             io::Status::Ok);
     for (u32 load = 0; load < 2; ++load) {
       CAPTURE(load);

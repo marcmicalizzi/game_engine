@@ -702,7 +702,8 @@ Vector<MeshFileToRead> mesh_files_to_read(const SceneDesc& desc) {
     file.path = desc.meshes[m];
     if (m < desc.mesh_info.size()) {
       file.sampling = desc.mesh_info[m].sampling;
-      file.projection = desc.mesh_info[m].projection;  // R236
+      file.projection = desc.mesh_info[m].projection;    // R236
+      file.water = desc.mesh_info[m].water.has_value();  // R263
     }
     out.push_back(std::move(file));
   }
@@ -852,6 +853,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     };
     u32 opened = 0;
     u32 listed = 0;
+    std::string reflect_from;  // the file that said `reflect`, for the log
     {
       ENGINE_STARTUP_STAGE("early resolve mesh reads");
       // R263: what earlier loads recorded may reflect, listed once; a record is read only for a
@@ -875,9 +877,12 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
         if (!named && mesh_file_kind(file.path) == MeshFileKind::generated &&
             (declared.foliage || !says_foliage(file.path)))
           continue;
+        const bool reflect_before = declared.reflect;
         opened +=
             read_mesh_declarations(file.path, declared, file.sampling, file.projection) ? 1u : 0u;
+        if (file.water) declared.reflect = reflect_before;  // the water class: never a surface's
         if (named && !declared.reflect && record_confirms(root, file.path)) declared.reflect = true;
+        if (declared.reflect && !reflect_before) reflect_from = file.path;
       }
       profiling::trace_items(opened);
     }
@@ -912,6 +917,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
         log::field("read", opened), log::field("specular", declared.specular),
         log::field("stochastic", declared.stochastic), log::field("foliage", declared.foliage),
         log::field("reflect", declared.reflect), log::field("reflect_records", listed),
+        log::field("reflect_from", std::string_view(reflect_from)),
         log::field("shader",
                    module != nullptr ? std::string_view(module->name) : std::string_view()));
     if (module == nullptr) return;

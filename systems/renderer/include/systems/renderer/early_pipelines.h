@@ -157,6 +157,9 @@ struct MeshFileToRead {
   Vector<SceneMeshInfo::MaterialSampling> sampling;
   Vector<SceneMeshInfo::MaterialProjection>
       projection;  // R236: `SceneMeshInfo::projection`, after it
+  // R263: a water body's mesh (`SceneMeshInfo::water`), whose one material the load makes the water
+  // class, so nothing it says may reflect.
+  bool water = false;
 };
 
 // Reads one mesh file only as far as its materials' declarations and ORs them into `out`: a
