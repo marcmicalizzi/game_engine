@@ -1,0 +1,480 @@
+# Grass for a whole world: the kinds, what the sward lacks, mown turf, and the plan (G235)
+
+**Row** G235, 2026-11-28 (batch 79). **The owner's words**: "we need a lot of work on grasses. the city
+will end up calling for dense mowed lawns at some point, but we need better grass and more variety of
+grass across the board for targeting AAA quality too ... and good LOD levels for them too that aren't
+jarring." **What this page is**: the grounding and the plan the grass work is built from. Nothing here
+was built or run on a device. The levels' hand-off mechanics are G236's (measured and mended the same
+night); their **requirements** are this page's ("The levels' requirements", below). **Lands on**
+[flora](../subsystems/flora.md#grass-sward-g90) (the sward), [grass-sward.md](grass-sward.md) (the
+sward's own grounding, which this page extends and does not repeat).
+
+The page keeps four things apart: what the tree draws today (from the code and the pages), what the
+sources say (each marked), what that means for the engine (the reading, which is a recommendation), and
+the plan (roadmap rows G237 to G244).
+
+**How the sources were read.** Web reading only, through the fetch and search tools, nothing saved; the
+row's three research legs (mown turf; the other kinds of grassland; rendering and canopy optics) and the
+row's own reads. Every number is marked: **read** (the source's own text, fetched), **abstract** (its
+abstract only), **excerpt** (a search engine's excerpt of the named page, not fetched: a lead to check,
+not a reading), **memory** (stated without a source read tonight; few, and never used as if read), or
+**chosen** (a design value, with why). Many primaries could not be read (refused, over the fetch's size
+limit, or behind a bot wall); each is listed under "Not read" with what it would have given. Numbers in
+this page come from the text of floras, extension pages and papers, not from code or datasets, so no
+licence governs them; where a dataset or code is named as a next step its licence is to be read first.
+
+## 1. What the tree draws today
+
+From `domain/flora/src/sward.cpp` (the profile table, the blade material), `domain/flora/schemas/flora.schema`
+(`Sward`), `domain/flora/src/kit.h` (the parts that transmit), the recipes in `content/test-scenes/meadow/`,
+and the pages named in each row.
+
+### The forms and their budgets
+
+| What | Profile (species, leaf length × width, source) | Blades a m² | Triangles a m² (near + coarse + card) | Shape | Where measured |
+|---|---|---|---|---|---|
+| default patch | perennial ryegrass, 3–20 cm × 2–6 mm (Kew) | 256 | 1,280 + 768 + ≤ 96 (2,400 cap) | ribbon, 3 segments near (5 triangles), 2 coarse (3), taper shoulder kept | flora.md |
+| `dense` | tall fescue, 5–70 cm × 3–13 mm (FEIS) | 1,024 | 5,120 + 3,072 + ≤ 96 = 8,288 | as above, growth 0.45–1 | grass-sward.md, v5 table |
+| `dense-low` | tall fescue | 384 | 2,400 all rungs | 2 segments | v5 table |
+| `tall` | tall fescue, growth from 0.8 | 768 | 6,240 | crowns of 8 shoots, clumpiness 0.6 | v5 table |
+| `mown` | perennial ryegrass, cut at 5 cm, no variation | 1,024 | 10,096 | flat cut end (one triangle) | v5 table; modelled LAI 0.27 |
+| `grazed` | perennial ryegrass, cut 8 cm ± 50 % | 768 | 7,186 | uneven cut | v5 table; LAI 0.30 |
+| `trodden` | perennial ryegrass, cut 3.5 cm, density 0.5 | 384 | 1,976 | | v5 table; LAI 0.03 |
+| `clumps` | cocksfoot, 10–45 cm × 2–14 mm (Kew) | 384 | 1,578 | crowns of 2.5 cm radius | v5 table |
+| tall sod (G137) | red fescue, 3–40 cm × 0.5–1 mm (Kew) | 768 | 3,840 near | dispersed shoots | grass-sward.md, G137 |
+| tall tussock | tufted hair-grass, 10–60 cm × 2–5 mm (Kew) | 640 | 3,200 near | crowns 0.5 m apart, 5 cm raised base, 30 % turf between | G137 |
+| short sod | bent, 2–15 cm × 1–4 mm (Flora of China) | 1,024 | 3,072 near (2 segments) | | G137 |
+| short tussock | mat-grass, 4–30 cm × 0.5–1 mm (Kew) | 512 | 2,560 + 1,536 + 96 = 4,192 | crowns 0.25 m apart | grass-sward.md, G141 stage 4 |
+| the grass tuft (G75) | tufted hair-grass, 0.45 m, 4 mm | 120 a tuft | 1,080 a tuft (fescue tuft 630) | every blade a part, posed on the CPU | understory.md |
+| meadow drift (G167) | thirteen herbs, sedge, rush, dwarf shrub | — | 264–3,144 a drift, 640 a m² near at the cap | a field-kind herb | meadow-community.md |
+
+Ten profiles exist (`k_profiles`): tall fescue, perennial ryegrass, timothy, cocksfoot, wood melick,
+wavy hair-grass, bent, red fescue, tufted hair-grass, mat-grass, each a leaf length and width range from
+a flora, two with field tiller counts (ryegrass 5,815–7,414 a m², tall fescue 3,080–3,093, Praat 1995)
+and a seed-head word that nothing builds. **There is no lawn species** (no Kentucky bluegrass, no
+creeping bentgrass, no chewings or hard fescue, no annual bluegrass, no warm-season grass) and **no grass
+of a prairie, a dune, a steppe or a tundra**.
+
+### What varies, what does not, and the light
+
+| Aspect | Today | From |
+|---|---|---|
+| Patch to patch | yaw, a jitter of a quarter cell, a tilt to the ground up to 15°, one of up to 16 variants, the density class (four, interpolated by hash), the form by the stature rule (wetness, slope, shade, a 20 m mosaic, a 3 m band) | flora.md, "Grass sward" and G137–G139 |
+| Blade to blade | length inside the growth range, direction, horizontal curvature 0.15–0.55 (outer leaves 0.9–1.25), ±0.2 rad twist, droop to 0.65 for outer leaves, cut height ± variation | grass-sward.md |
+| **Colour** | **one material a kind**: the blade is `k_sward_leaf_albedo` (0.055, 0.12, 0.035) linear at roughness 0.7, for every profile, every season, wet or dry. Section 41 stores per-vertex ao, thickness, hue and age, and **no shader reads it** (no `systems/` or `gfx` source names it; R95's open item): grass-sward.md's "AO (base 0.35 to tip 1), thickness (0.5), hue (0.4–0.6) ... and dry share (0.1) are uncalibrated appearance inputs", and none reaches the picture | sward.cpp, grass-sward.md |
+| Colour by site or season | none for grass ("wetness-dependent colour is not implemented", flora.md; G168 open); the meadow's forbs flower by `day_of_year` (G167) | flora.md |
+| Ground | one bake per scene from one form: the floor (thatch, moss, soil) under the undrawn canopy's leaves near, the canopy's far colour past `detail_far_m`, at one stated 10° of elevation | flora.md, G141 |
+| **Light through a blade** | **none**. A blade's material is `"blade"`, which `kit.h`'s table of parts that transmit (`leaf`, `frond`, `needles`) does not name, so a back-lit blade does not glow; the meadow's herbs' leaves do (0.8 of what they reflect) | kit.h, flora.md "Foliage optics" |
+| Shadow | never traced as a caster, the nearest cascade only, at rest (R95, R110): under `--shadows rt` "the sward is lit and shadowless by design ... a uniformly lit mat" (grass-shadows-2026-10-31.md); it receives other casters' shadows | renderer.md, "The caster policy" |
+| Motion | the field kind: lean and flutter about the root from four plane gust waves (a 1.4 m honami at 1.8 m/s, a 57 m sweep at 4.5 m/s, flutter 1.26 Hz), a walker's push with no history; the card sways in its patch's phases; the far ground is still ("far-ground wind sheen remain future work") | renderer.md, "The field kind" |
+| Levels | near blades, coarse ribbons, cards (16 bake groups a m², three orthogonal cards each, 128 px), handed over by distance from the eye over `[21, 29)` m (`renderer.flora.sward_near_m` 25, `sward_fade_m` 8) for **every** sward entry alike; the card ring to about 64 m; then the ground | renderer.md, "The hand-off by distance" |
+| Seed heads, culms | none ("Seed-head habits are recorded; reproductive geometry is not yet built") | grass-sward.md |
+| Lawn on a mesh | none: the sward grows on a terrain's masks only (G229, the Toronto proof of concept's G-T40) | roadmap G229 |
+
+**The sentences on the pages that already admit a gap**: "uncalibrated appearance inputs" (grass-sward.md,
+the blade's AO, thickness, hue, dry share); "Main's resolve does not yet read the hue bytes"; "the far
+handover is visibly discontinuous"; "an obvious card-to-ground boundary ... a failed visual acceptance
+item"; "Card forms still flatten the canopy from elevated angles"; "Mown/grazed outputs ... remain sparse
+as standalone lawn geometry (modeled LAI approximately 0.27/0.30)"; "A dense short-grass surface needs
+further representation work"; "flat paint" past the edge (G136's coverage section); the drawn swards
+"carry 1 to 2 % of a measured sward's leaf area" (flora.md, G141); "the grass is still thin blades in
+visible rows over a flat floor; from 50 m the flowers vanish into one olive tint ... the light is flat"
+(meadow-community.md, G167's pictures).
+
+## 2. The botany a world needs
+
+### Mown turf (the city's lawns first)
+
+Status words as above. Inches converted at 25.4 mm.
+
+**The species and their mixes.**
+
+| Quantity | Value | Source | Status |
+|---|---|---|---|
+| A southern Ontario sunny lawn mix | about 60 % Kentucky bluegrass, 20 % perennial ryegrass, 20 % red fescue (basis not stated) | City of Guelph, "Water smart lawn care", [guelph.ca](https://guelph.ca/?p=16339) | read |
+| The same in shade | about 20 / 20 / 60 % fine fescues | same | read |
+| Ontario's provincial mix, heavy or medium soil | 60–75 % Kentucky bluegrass, 15–25 % fine fescue, 10–20 % perennial ryegrass; fine fescue 40–50 % on light soil | OMAFRA, "Lawn establishment", [ontario.ca](https://www.ontario.ca/page/lawn-establishment) | excerpt (403) |
+| Pennsylvania sunny lawn mixes, by weight | bluegrass 100 %; bluegrass 80–90 % + ryegrass 10–20 %; bluegrass 40–60 % + fine fescue 30–40 % + ryegrass 10–20 %; turf-type tall fescue 100 % | Landschoot, Penn State Extension, ["Turfgrass seed and seed mixtures"](https://extension.psu.edu/turfgrass-seed-and-seed-mixtures) | read |
+| Shade mixes | fine fescue 40–50 % + bluegrass 40–50 % + ryegrass 10–20 %; heavy shade fine fescue alone; wet shade *Poa trivialis* | same | read |
+| Golf | greens creeping bentgrass alone; tees and fairways bentgrass or ryegrass | same | read |
+| Sports fields | bluegrass, ryegrass, or bluegrass 80–90 % + ryegrass 10–20 %; *Poa annua* "becoming a common problem in athletic fields" | same; Reicher and others, [UNL](https://turf.unl.edu/turf-advice/turf-fact-sheets-nebguides/management-grass-athletic-fields-nebraska-north-central) | read |
+| Growth habit | Kentucky bluegrass and creeping red fescue rhizomatous; creeping bentgrass stoloniferous; perennial ryegrass, tall fescue, chewings and hard fescue bunch-type | NC State TurfFiles; Penn State, ["Managing thatch in lawns"](https://extension.psu.edu/managing-thatch-in-lawns) | read |
+| Warm-season lawns | bermudagrass, zoysia, St. Augustine ("warm, humid areas", cold its limit), centipede, buffalograss (Great Plains native) | [NC State TurfFiles](https://www.turffiles.ncsu.edu/grasses/st-augustinegrass) | read |
+
+**Leaf width** (NC State TurfFiles species pages, read): Kentucky bluegrass 2–4 mm, "medium to fine",
+"dark green"; perennial ryegrass 2–5 mm; creeping bentgrass 2–5 mm, "fine-textured"; fine fescues "some
+of the most fine-textured" (no figure there; red fescue's 0.5–1 mm is Kew's, already in the profile
+table); bermudagrass 1.5–3 mm; zoysia about 2–4 mm, stiff; centipede 2.5–5 mm, "light-green";
+St. Augustine 4–10 mm, "the coarsest"; buffalograss 1–3 mm, bluish grey. Tall fescue's 3–13 mm (FEIS) is
+in the profile table. Kentucky bluegrass leaves "about 3 to 4 inches" (76–102 mm) long in late spring
+and summer unmown, a new leaf every 10 days in spring and 22 in summer, each green 10–12 days (Duble,
+Texas A&M AgriLife, [Kentucky bluegrass](https://www.plantanswers.com/turf/publications/bluegrass.html),
+read). Leaves a tiller in a mown lawn: **not read** (the 1978 *Agronomy Journal* study of 62 bluegrass
+cultivars measured leaf number; not reachable).
+
+**Mowing heights by use.**
+
+| Use | Height | Source | Status |
+|---|---|---|---|
+| Bowling green | 2–14 mm, cover ≥ 95 % | City of Edinburgh landscape standards | excerpt |
+| Golf putting green | at or below 3.2 mm | USGA | excerpt (403) |
+| Creeping bentgrass, its optimum | 3–13 mm (Penn State: 4.8–19 mm) | Reicher, Purdue, ["Turf 101: optimum mowing heights"](https://turf.purdue.edu/turf-101-optimum-mowing-heights-for-turf/); [Penn State species](https://extension.psu.edu/turfgrass-species-for-pennsylvania) | read |
+| Cricket square, outfield | 10–20 mm; outfield 10–25 mm by tier | GMA performance quality standards | excerpt |
+| Golf fairway | 10–25 mm, "generally" 13 mm | USGA | excerpt |
+| Football pitch (Premier League) | ≤ 27 mm, one height over the pitch | Premier League pitch standards 2025 | excerpt |
+| Athletic field (north-central US) | 32–64 mm, the same all year | UNL | read |
+| Home lawn, bluegrass, ryegrass, fine fescue | 51–89 mm optimum (Purdue); 51–76 mm (K-State) | Purdue; [K-State, "Mowing"](https://www.k-state.edu/turf/resources/lawn-problem-solver/maintenance/mowing/) | read |
+| Tall fescue lawn | 76–102 mm | Purdue | read |
+| Guelph's advice | set at 75 mm, mow when it reaches 110 mm | City of Guelph | read |
+| A city park (Brampton, Ontario) | about 75 mm ("3 to 4" inches in its FAQ); high-profile parks cut 24 times a season, parkland and boulevards 14 (May to October), ditches 6 | [City of Brampton](https://www.brampton.ca/EN/residents/parks/Pages/Park-Grass-and-Weed-Maintenance.aspx) | read |
+| Golf rough | step cut 25–32 mm; rough 51–76 mm | USGA | excerpt |
+| Toronto's bylaw for private land | turfgrass to be cut past 20 cm (a 2021 staff report; adoption not confirmed) | City of Toronto, Chapter 489 | excerpt |
+| The one-third rule | no more than a third of the blade at a mowing | K-State | read |
+
+So a mown lawn's standing blades run from its cut height to about 1.5 times it between cuts (75 to
+110 mm at Guelph's advice).
+
+**Shoot density.** Mowing lower raises shoot density and makes leaves finer and more horizontal ("as the
+cutting height decreased, tiller density increased", the 1978 *Agronomy Journal* study, title and excerpt;
+mowing above a species' range gives "a less dense turf with coarser leaf blades", Purdue, read). Counts:
+creeping bentgrass putting greens 760–2,160 shoots a dm² through a season, that is **76,000–216,000 a m²**
+(Moeller 2008, Michigan State thesis, excerpt; the scan could not be read); a ryegrass sward 5,815–7,414
+tillers a m² and tall fescue about 3,080 (Praat 1995, read, already in the profile table). **No count for
+a bluegrass or fescue lawn at 50–90 mm was read.** A lawn sits between the sward's field counts and a
+green's.
+
+**Leaf area.** Each 3.2 mm more cutting height on bluegrass adds 375 ft² of leaf to 1,000 ft² of ground,
+about 0.375 of leaf area index (the Lawn Institute, quoted in a 1994 Michigan State newsletter; excerpt).
+Grassland as a biome: 1.71 (0.29–5.0), Scurlock, Asner and Gower 2001 (read, grass-sward.md).
+
+**Colour through the year, and by water and nitrogen.** NTEP's ratings (Morris, ["A guide to NTEP
+turfgrass ratings"](https://ntep.org/reports/ratings.htm), read): genetic colour 1 light green to 9 dark
+green, on unstressed turf; spring green-up 1 "straw brown" to 9 "completely green"; winter colour the
+same scale; drought 1 = "100% leaf firing, complete dormancy"; and "Mowing direction causes difference in
+light reflection and may influence color ratings" (raters work on cloudy days for that reason). A lawn
+can stay dormant 5–6 weeks in drought, "Brown Means Dormant, Not Dead", watered at about 25 mm a week
+(Guelph, read). Bluegrass is "medium- to dark-green color when properly fertilized" at 2–4 lb N a
+1,000 ft² a season (Penn State, read). Reflectance by band of turf (Bremer and others 2011, *Crop
+Science* 51:2212–2218 and 2219–2227; Lee and others 2011, *Crop Science* 51:323–332, NDVI against mowing
+height): **not read**; radiometer bands near 559, 661 and 813 nm and NDVI against visual quality
+r = 0.88 (a K-State report, excerpt). Southern Ontario's green-up and autumn dates: not found.
+
+**Thatch** (Penn State, "Managing thatch in lawns", read): beneficial at 13 mm or less, a problem past
+25 mm; about 25 % lignin, the rest cellulose and hemicellulose, mostly stem nodes, crowns and roots;
+bluegrass, creeping red fescue and creeping bentgrass form it, ryegrass and tall fescue (bunch grasses)
+do not; "little evidence supports" clippings as its cause. Clippings are 75–85 % water and decay in about
+14 days (K-State, read). A cricket square keeps it to about 2 mm (Pitchcare, read).
+
+**Wear** (Miller, NC State AG-726, ["Maximizing the durability of athletic
+fields"](https://content.ces.ncsu.edu/publication/maximizing-the-durability-of-athletic-fields), read): a
+soccer field wears first "in the middle of the field, in front of the goal mouths", then sidelines and
+corners; an American football field "between the hash marks"; by hours of use a year: up to 200 good,
+400–600 some thinning, 800–1,000 significant thinning, past 1,000 significant loss. Bluegrass and ryegrass
+are wear tolerant, fine fescue poorly suited to traffic, bermudagrass high (Penn State, NC State, read).
+*Poa annua* colonises compacted, bare ground (NC State, read). A path's wear is the village's G209.
+
+**Clover and the lawn's weeds.** In 17 suburban yards at Springfield, Massachusetts, 63 species, most not
+planted; the commonest flowers dandelion and clover (Lerman and Milam 2016, *Ann. Entomol. Soc. Am.*
+109(5); abstract). Dandelions flower again "within 24 to 48 hours" after a cut, peaking in May and August
+(Brampton, read). Percent cover of clover and weeds in residential lawns of seven US metro areas (Wheeler
+and others 2017, *Landscape and Urban Planning*): not read. White clover's share in an Ontario lawn: not
+found.
+
+**The mower's stripe** (Odom, NALP, ["The art of mowing
+patterns"](https://blog.landscapeprofessionals.org/technically-speaking-the-art-of-mowing-patterns/),
+read): blades bent away from the viewer look lighter, "more blade surface" toward the light; blades bent
+toward the viewer look darker, only their tips showing; cool-season grasses bend more easily, warm-season
+ones need a roller; taller cuts bend more; the direction is changed about every two weeks. Reel mowers cut
+stripes and checks into sports fields (K-State, read). They last about a week (a patent, excerpt). The
+size of the light-to-dark contrast against view direction: **not read** (no measurement found; the
+lawn's BRDF below is the route to it).
+
+**A lawn's directional reflectance.** A lawn is an erectophile canopy (leaves near vertical), and its
+nadir-normalised anisotropy depends strongly on wavelength through multiple scattering: strongest where the
+leaf absorbs (blue, red), weakest in the green and near infrared (Sandmeier, Müller, Hosgood and Andreoli
+1998, "Physical mechanisms in hyperspectral BRDF data of grass and watercress", *Remote Sensing of
+Environment* 66:222–233; abstract). Sampling every 15° of zenith and 30° of azimuth captures it except at
+the hot spot (Sandmeier, Hosgood and Andreoli 1998, JRC; abstract). The magnitudes (the hot spot's peak,
+the forward rise): not read.
+
+### The other kinds
+
+Each kind's dominant grasses, with the numbers read. Floras' figures are ranges of the species, not of
+a stand. FEIS is the US Forest Service's Fire Effects Information System (species reviews, read as
+fetched); Kew is GrassBase; FNA's text was read through NEON's biorepository mirror (FNA's own site
+refused).
+
+**Unmown amenity grass, verge, old field (MG1, *Arrhenatheretum*).** "Coarse-leaved tussock grasses,
+notably *Arrhenatherum elatius*" over a fine layer of red fescue and smooth meadow-grass; "a large amount
+of standing dead material in winter", litter all year; umbellifers' "creamy-white haze" in late spring
+and summer (Rodwell 1992, *British Plant Communities* 3, MG1; abstract). False oat-grass culms 50–180 cm,
+blades 10–40 cm × 4–10 mm, an open panicle 10–30 cm (Kew GrassBase, excerpt).
+
+**Hay meadow (MG5; Ontario's timothy and clover).** MG5 runs from "a tight, low-growing sward" to "a fairly
+lush growth up to 60 cm", red fescue, crested dog's-tail and common bent the commonest grasses, the forbs
+"always ... a substantial proportion", exceptionally 95 % of the cover (Rodwell 1992, MG5; abstract).
+Timothy: a "perennial bunchgrass", culms 51–102 cm, blades 7.6–33 cm, a cylindrical spike-like panicle
+about 15 cm, flowering June to September, cut for hay "a few days after maximum flowering" (Esser 1993,
+FEIS; read). The meadow community (G140) already carries MG3/MG8's forbs.
+
+**Pasture, short and tussocky.** Under continuous cattle grazing short, often-grazed patches and tall,
+rarely grazed ones stand side by side and the pattern holds for years; at target heights of 6 cm
+(moderate) and 12 cm (lenient) the short patches are 0.72 and 0.32 of the area (0.19 very lenient), and
+the tall patches larger as stocking falls (the Göttingen grazing experiment, *Grass and Forage Science*
+2018, doi 10.1111/gfs.12389; excerpt). Tufted hair-grass culms 20–120 cm, blades 2–33 cm × 1–4 mm, an open
+panicle 10–30 cm, flowering May to August, the green leaves overwintering under "dead but undeteriorated
+leaves from the previous summer" (Walsh 1995, FEIS; read). Soft rush 46–122 cm tall and 30–61 cm across
+(a University of Washington protocol, excerpt); a rush pasture's graminoids 78.8 cm mean (Irish
+Vegetation Classification GL2, excerpt). The 2 m height mosaic (Olofsson and others 2008) is
+grass-sward.md's.
+
+**Tallgrass prairie** (FEIS: Uchytil 1988 and 1993, Steinberg 2002, Walkup 1991; FNA; all read).
+
+| Species | Habit | Leafy canopy | Flowering culms | Leaves | Head | In flower | Colour |
+|---|---|---|---|---|---|---|---|
+| big bluestem | rhizomatous sod, bunches on dry ground; tillers about 1 cm apart | 0.75–0.9 m by midsummer | 0.9 m on slopes, 2.1–3.6 m on bottomland | 5–50 cm × (2)5–10 mm | 2–6 digitate racemes ("turkey-foot"), 5–11 cm, "usually purplish" | July, to August–September | stands "steel gray to wine red"; stalks stand through snow |
+| little bluestem | bunchgrass: dry-site clumps 10–25 cm across and 13–25 cm apart, 100–300 stems in a 10 cm bunch, bare ground between | leaf height 51 cm wet, 8–13 cm xeric | 0.5–2 m | 20–36 cm | rames 3.5–5 cm | August–September | "light green" in summer, "a purplish- or reddish-brown" at maturity, red in autumn and winter |
+| Indiangrass | short rhizomes, "distinct bunches" | — | 50–240 cm | 10–70 cm × 1–4 mm | panicle 20–75 cm, "a striking yellow or golden color" | July–September | — |
+| switchgrass | sod (lowland) or bunch (upland) | 0.9–1.5 m | 1.5–2.1 m | 20–50 cm × to 15 mm | open panicle 15–46 cm | July–August | "remains standing throughout the winter" |
+
+Big bluestem was 70–90 % of tallgrass vegetation historically; its foliage cuts the light at the soil by
+up to 58 %; fuel 443–1,032 g/m², litter back to unburned levels 2–5 years after a fire (Uchytil 1988);
+little bluestem's standing dead 430 kg/ha and litter 3,490 kg/ha unburned (Steinberg 2002).
+
+**Woodland floor.** Pennsylvania sedge: "low-growing, grasslike rhizomatous", "clustered, resilient,
+persistent tufts", leaves 10–45 cm, flowering mid-April to mid-May in southern Ontario (Cope 1992, FEIS;
+read). Wavy hair-grass 5–20 cm × 0.3–0.8 mm, filiform (Kew, already a profile). False brome culms
+30–90 cm, blades 15–35 cm × 4–12 mm, "flaccid", one drooping raceme 6–20 cm (Kew, excerpt). Wood melick
+is a profile already.
+
+**Dune.** Marram grass (*Ammophila arenaria*): "caespitose. Rhizomes elongated", culms 50–120 cm, blades
+20–60 cm × 2–6 mm, "convolute" and "stiff", a dense panicle 7–22 cm × 1–2.5 cm (Kew GrassBase, read);
+American beachgrass culms 50–100 cm, blades 4–8 mm unrolled, flowering July to September (Gleason and
+Cronquist via NEON, read). Shoot density and bare sand: not found.
+
+**Steppe bunchgrass.** Bluebunch wheatgrass: "densely tufted culms" 30–100 cm, divergent awns; in central
+Utah growth from 8 April, heads out 14 June, seed ripe 17 July, dry by 4 September, dormant in summer
+(Zlatnik 1999, FEIS; read). Idaho fescue: "strongly caespitose", a leaf tuft 15–25 cm high "usually more
+than 1/2 the length of culms" (0.3–1 m), first bloom about 14 June, dry about 21 September, "The foliage
+cures well" (Zouhar 2000, FEIS; read). Bare ground 2–7 % (with 7 % rock) in the Blue Mountains'
+fescue associations, fescue outnumbering bluebunch 2:1 undisturbed (USFS PNW-GTR-641, excerpt); basal
+and crown cover 30–60 % on sagebrush-grass sites (NRCS, excerpt). Feather grasses' awns often over 30 cm,
+to 50 cm (Watson and Dallwitz, excerpt).
+
+**Alpine and tundra tussock.** Cottongrass (*Eriophorum vaginatum*): tussocks 5–80 cm high with
+"abundant, persistent dead leaves", 1.25 to over 11.25 a m² across 34 Alaskan plots, usually under 50 cm
+apart, moss hollows between, leaves 0.5–1.2 mm, heads 1.7–5 cm in fruit with white bristles 6–19 mm,
+flowering late April to mid-July, dead leaves intact for years (Innes 2014, FEIS; read). Bigelow's sedge:
+"not tussock-forming", stoloniferous, culms 10–41 cm, "stiff, dark-green" leaves, last year's dried
+leaves persisting (Matthews 1992, FEIS; read). Mat-grass is a profile already.
+
+**Wet margin** (where G116 stands). Reed canary grass: rhizomatous, a sward or tussocks to 1 m across,
+0.6–2 m, blades 5–25 mm wide, a panicle 5–30 cm brown by midsummer, stands near 100 % cover at
+520–1,180 shoots a m², shoots collapsing into a mat in late summer, litter over 80 % of the biomass in May
+(Waggy 2010, FEIS; read). Common reed: to 6 m, blades 10–60 cm × 1–6 cm, a feathery panicle 15–50 cm,
+flowers persisting through winter, 12–93 stems a m², litter to 46 cm (Gucker 2008, FEIS; read): a reed
+bed, not a sward.
+
+**How kinds mix.** At a metre: the sod against the tussock (G137), a pasture's short and tall patches
+(above), little bluestem's clumps 13–25 cm apart. At tens of metres: the 2 m height mosaic (Olofsson
+2008) and the patches of stocking (Göttingen). At a hundred metres: the site, its moisture and light
+(G140's Ellenberg axes), and its use (mown, grazed, left), which no source read gives as a scale of its
+own; it is a scene's decision.
+
+## 3. What makes drawn grass read as grass
+
+Features from what has shipped and been published, each with its cost and whether the sward has it.
+Most primaries could not be read (the Ghost of Tsushima slides exceed the fetch's size limit; Jahrmann and
+Wimmer's draft too; Boulanger's paper and thesis refused); the entries say so.
+
+| Feature | What it is | Source, status | Cost | The sward |
+|---|---|---|---|---|
+| A blade as a curve | a Bezier blade, more vertices toward the tip where it bends; 15 vertices near, 7 far | Wohllaib, "Procedural grass in Ghost of Tsushima", GDC 2021 (not read); secondary: [Stylized Station's thread](https://threadreaderapp.com/thread/1688939411575119872), [Unity-Grass](https://cainrademan.github.io/Unity-Grass/) | about 13 and 5 triangles a blade | ribbons of 5 and 3 triangles; a curved axis, not a Bezier |
+| Fewer, wider blades with distance, continuously | blade count falls from 32 to 2 a patch with distance (a 0.75 power), the last blade's width the count's fraction, every width × 32 / count | AMD GPUOpen, ["Procedural grass rendering"](https://gpuopen.com/learn/mesh_shaders/mesh_shaders-procedural_grass_rendering/), read | a mesh shader's patch of ≤ 32 blades, 6 triangles each | the coarse rung keeps every shoot (width fit 0.75–1.25); the hand-off thins near blades and thickens cards by hash, it does not widen |
+| A blended LOD switch | near the switch the near vertices move onto the far shape | GoT (secondary) | none | the hand-off is a dither of whole parts |
+| Rounded normals | normals tilted outward across the blade so a flat blade reads round | GoT (secondary); Horizon's absolute-value normal, never facing away (Sanders, GDC 2018, garbled transcript, secondary) | none | flat ribbon normals |
+| Edge-on blades turned to the eye | blades near edge-on widened or turned slightly toward the camera | GoT (secondary); [GodotGrass](https://github.com/2Retr0/GodotGrass), MIT, read | none | none |
+| Normals toward the ground's far away | blade normals blend to a clump or terrain normal with distance, against specular aliasing | GoT (secondary) | none | none |
+| Root darkening | occlusion by height in the blade, fading with distance ("dark spots at a distance looked unnatural") | AMD (read: root darkening by height^1.5, brightness noise 0.75–1); Unity-Grass (secondary) | one value a vertex | **stored (section 41 ao), never read** |
+| Colour along the blade and by clump | a gradient root to tip times a clump's colour; Voronoi clumps drive height, colour, facing and lean | GoT (secondary); Unity-Grass | none | one colour a kind |
+| Short-blade folding | a short blade's vertices folded at the middle into two blades: twice the apparent density | GoT (secondary) | 0 triangles | none |
+| Translucency | thickness, absorption and scattering per vegetation; GoT outputs translucency and AO values | Sanders (secondary); GoT summary (secondary) | a term in shading | **none for grass** (the blade is not a transmitting part) |
+| Shadows | GoT: impostors approximating grass height cast, plus screen-space shadows for fine detail, "full compute and vertex-pixel shadow pipelines were judged too costly"; Horizon: separate caster geometry, a fixed shadow LOD a cascade | GoT summary ([gist.ly](https://gist.ly/youtube-summarizer/procedural-grass-systems-in-ghost-of-tsushima-achieving-art-direction), secondary); Sanders (secondary) | an impostor height pass; a screen-space march | the nearest cascade at rest; no contact shadow (G119's second step) |
+| Far field | GoT: artist-authored textures stand for the far grass; Horizon: far animation off, clumps scaled down | GoT (secondary); Sanders (secondary) | a texture | the ground's far colour (G141) |
+| Clumping | Voronoi clumps with a pull to the centre | GoT, Unity-Grass (secondary) | none | crowns and tussock lattices (G137) |
+| Wind as travelling patches | 2D noise scrolled along the wind sets strength and bend, a sine bob added | GoT (secondary); Horizon: a cascaded 3D wind texture (secondary) | a texture read | four plane waves grounded in the canopy mixing layer (R95) |
+| Culling per blade | orientation, frustum, distance and occlusion per blade; up to 75 % culled | Jahrmann and Wimmer 2017, I3D (abstract; the 75 % from a poster, excerpt) | a compute pass | per pair (instance, cluster) |
+
+**A blade's optics.** Chlorophyll absorbs across 400–750 nm with its minimum near 550 nm; little absorption
+from 750 to 1,250 nm, where reflectance and transmittance are both high (Jacquemoud and Baret 1990,
+PROSPECT, excerpt). A grass leaf's transmittance in the visible: **not read** (the maize and wheat
+measurements found were refused or would not parse; 43 North American grasses were measured from 350 to
+2,500 nm by Slapikas and others 2024, *JGR Biogeosciences*, abstract, no figures taken). The engine's
+broadleaf rule is 0.8 of reflectance (R164), and its needle 0.47 (Hovi and others 2022, read for R164);
+neither is a grass leaf's. The cuticle's first-surface reflection, white and strongest at grazing and
+forward, is the sheen of a field seen toward the sun (memory; Vanderbilt and Grant on leaf polarisation,
+not read).
+
+**Honami.** The wave-like motion of a crop in wind is honami (Inoue 1955, named in Py, de Langre and Moulia
+2006, *J. Fluid Mech.* 568:425–449, abstract): their field video of wheat and alfalfa found the waves'
+frequency and wavelength set by the plants' stiffness, locked in near their natural frequency, not the
+mixing layer alone. The eddies' spacing of about 8 shear lengths and convection at about 1.8 U(h)
+(Raupach, Finnigan and Brunet 1996) are R95's, with its 1.4 m wave at 1.8 m/s (grass-sward.md, "Engine
+hand-back: field sway"). What the near sward lacks is not the wave but its **look from afar**: past the
+cards a honami is a moving brightness on the ground (the blades' sheen tilting), which the far ground does
+not draw ("far-ground wind sheen", flora.md).
+
+## 4. The reading: what this means for the engine
+
+*A recommendation, kept apart from the sources above.*
+
+**The two kinds of grass a world draws differently.** At 3840 × 2160 with the renderer's 55° vertical
+field of view a pixel is 4.82 × 10⁻⁴ rad at the centre. So:
+
+| Object | 1 pixel at | 4 pixels at |
+|---|---|---|
+| a red fescue leaf, 0.5–1 mm | 1.0–2.1 m | 0.3–0.5 m |
+| a bluegrass or ryegrass leaf, 2–4 mm | 4.1–8.3 m | 1.0–2.1 m |
+| a tall fescue leaf, 8–13 mm | 17–27 m | 4–7 m |
+| a mown lawn's 50 mm pile, its height | 104 m | 26 m |
+| a tussock or clump, 0.1–0.5 m | 207 m–1 km | 52–260 m |
+| a meadow's 0.3–0.6 m stand, its height | 0.6–1.2 km | 155–310 m |
+
+and a walker's eye at 1.7 m sees the ground at 25 m at 3.9° of elevation, where one pixel covers 1.2 cm
+across the view and 18 cm along it (at 10 m: 9.6°, 0.5 cm and 2.9 cm). Two consequences:
+
+- **A lawn's blades are geometry only within a few metres.** A 2–4 mm leaf is under a pixel past 4–8 m;
+  past that a lawn is a surface whose look is its BRDF (the leaves' angles, the stripes' lean, the
+  sheen), its colour and its mosaic. Today's sward hands over at 21–29 m for every entry, which for a lawn
+  is five times further than a blade is visible and spends its triangles where they draw nothing. A lawn
+  needs **dense** blades in a small radius and a **turf surface** beyond it, and a hand-off band of its
+  own (a band per entry, not one tunable for every sward).
+- **A meadow's blades are visible far further by their length than by their width.** Its silhouette
+  against the light and the sky, its seed heads and its height steps are what reads, to a hundred metres
+  and more; the cards and their top edge carry it. Its levels' problem is the silhouette and the light,
+  not the blade count.
+
+**What a lawn costs as geometry.** At a lawn's chosen leaf area index of 3 (inside the grassland range
+1.7 ± 1.2, Scurlock and others, read; the Lawn Institute's 0.375 per 3.2 mm, excerpt, would give more),
+75 mm leaves 3 mm wide (one side 2.25 cm²) are about 13,000 leaves a m² (**chosen**, derived). At one
+triangle a leaf (G141 stage 4's sliver) inside 6 m of the eye — 19 m² of ground in a level 4K view (the
+ground first meets the view 3.3 m out, across 85.5° of width), about 30 m² looking a little down — that
+is 0.25 to 0.4 million triangles, a sixth of one meadow tile's near drifts (2.62 million, G167). The full canopy
+is affordable as geometry **only because the radius is small**; at 25 m it would be 6 million.
+
+**What a sward profile must gain** (each with its grounded range from section 2):
+
+| Parameter | Range | From |
+|---|---|---|
+| species of a lawn | Kentucky bluegrass 2–4 mm × 76–102 mm unmown; creeping bentgrass 2–5 mm; chewings and hard fescue (fine, bunch); annual bluegrass; warm-season bermudagrass 1.5–3 mm, zoysia 2–4 mm, St. Augustine 4–10 mm | NC State, Duble, Kew |
+| a seed mix in one patch | up to four profiles by share (60/20/20 Guelph; 60–75/15–25/10–20 OMAFRA, excerpt) | Guelph, Penn State |
+| culm and head | culm height range (timothy 51–102 cm; bluestem 0.9–3.6 m), the head's type (panicle, spike, digitate racemes, cotton), length (7–75 cm), colour, flowering months, persistence (switchgrass stands all winter) | FEIS, Kew, FNA |
+| leaf form | flat or rolled (marram convolute, mat-grass setaceous), stiff or lax (false brome "flaccid"), glaucous | Kew |
+| season | green-up, flowering, senescence colour (little bluestem red-brown; Indiangrass golden heads), summer dormancy (bluebunch, a drought lawn), winter straw | FEIS, NTEP, Guelph |
+| standing dead | a share by kind and season (MG1 "a large amount" in winter; cottongrass's persistent dead leaves; prairie standing dead 430 kg/ha) | Rodwell, FEIS |
+| condition | a lawn's water and nitrogen as its NTEP colour (1 light to 9 dark), drought as leaf firing | NTEP |
+| management | the cut and its interval (a lawn 1 to 1.5 × its cut height between cuts), the mowing direction, grazing's two heights (6 and 12 cm) and short share (0.19–0.72) | Guelph, K-State, Göttingen |
+
+**How many kinds a frame carries.** The frame's cost is set by triangles in reach and the pairs the
+inner ring holds, not by how many kinds stand there: a patch of one kind costs what a patch of another
+does at the same triangles (the G137 forms changed the v36 frame by tenths of a millisecond at the
+placements' pair budget, grass-sward.md). Variety costs **meshes and images**: each kind, density class
+and variant is a mesh with its cluster DAG and its card and ground bakes, resident whether or not a
+frame draws it (the forest's 52 field meshes; four forms × four densities × two variants = 32). The
+budget is therefore memory and cook time, and G237's first leg is to count a sward mesh's bytes; until
+then the recommendation is a palette of about **eight kinds in a scene, two variants and four density
+classes each** (64 meshes), chosen by the scene, with the seed mix (one mesh holding several species)
+the way a lawn gets its variety without more meshes.
+
+**How a community of kinds is placed: extend, do not replace.** The meadow community (G140) already places
+species by Ellenberg's moisture and light with a Gaussian response, and the stature rule picks a sward
+form from the same moisture. The grass kinds fit it as members whose covers decide which sward families a
+cell draws, with **use** (mown, grazed, left) a third axis the scene paints, since the sources make use,
+not site, the decider between a lawn, a pasture and a meadow on the same ground. Replacing the rule would
+throw away its determinism and its tests for nothing the sources ask.
+
+**What a scene or a game says.** A grassland entry names a kind (`lawn`, `amenity`, `hay`, `pasture`,
+`prairie`, `woodland`, `dune`, `steppe`, `tundra`, `wet`), and the kind names its families, community and
+defaults; a lawn adds its mix, cut height, mowing interval and stripe direction and width. Paint (the
+existing masks) says where; use is a paint layer. A game asks for a lawn by kind, not by profile.
+
+**A lawn on an authored ground mesh (G229)** needs the same lawn as a terrain's, placed on a primitive by
+its material: the sward's placement reads the mesh's triangles (their heights and normals) where it reads
+the terrain's, under the same exclusion, and the turf surface (below) is a material layer the mesh's
+primitive can name. Its blend band against paving is a ground-material question the turf surface shares.
+
+### The levels' requirements (for G236's later legs)
+
+What must be conserved across every hand-off (near blades to coarse, coarse to card, card to ground, and
+for a lawn blades to turf surface), each measurable by G236's tool:
+
+1. **Coverage at the elevation the hand-off is seen at.** A walker sees the 21–29 m band at 3.4–4.6°;
+   the card is held to the near form at 10°, 30° and 60° (91 %, 99 %, 96 %, G136), not at 4°. The card's
+   coverage must be measured and held at 2–5°.
+2. **Mean colour**, as a CIELAB difference against the side it replaces, under the sun with and against
+   the light; the threshold is G236's to state (a ΔE*ab of about 2.3 is the commonly quoted just
+   noticeable difference: memory, not read tonight).
+3. **The silhouette's height against the sky**: the canopy's top envelope (its upper percentiles of leaf
+   height), so a card's flat top edge and a ground's zero height do not lower the horizon of a field.
+4. **The highlight**: the canopy's distribution of leaf normals (an erect canopy's, Sandmeier 1998), so
+   the sheen toward the sun and the darkening away from it survive onto the card and the ground; a flat
+   ground's normal is the wrong lobe. For a lawn this is the stripe's lean.
+5. **The occlusion of the base** (section 41's ao once read) and its fade with distance.
+6. **The motion's amplitude**: a field that sways near must not freeze at the card or the ground; past
+   the cards the honami is a moving sheen.
+
+**Where each scale stops being distinguishable** is the table above: a lawn's blade at 4–8 m, a meadow's
+blade by width at 2–27 m but by length past 100 m, a clump at 50–250 m, the 2 m height mosaic to the
+horizon. So the levels a world needs are: **blades** to the blade's pixel (a lawn 6–8 m, a meadow as
+now); **clumps** (cards) to a clump's few pixels, which for a meadow is past today's 64 m; and **a
+surface** whose BRDF, colour, mosaic and motion carry the rest.
+
+**The far field of a lawn** is a ground with a lawn's reflectance: the canopy's colour at the view's
+elevation (G141's cover law, taken per pixel rather than at one stated 10°), the stripes as alternating
+leaf lean along the mowing direction (lighter where the blades lean away from the eye), a mosaic of
+species, clover and weeds at a metre and wear where the use is, and the season's colour. None needs a
+triangle.
+
+## 5. The plan
+
+Rows G237 to G244 in `docs/roadmap.md`, in the order that shows the owner the most the soonest. Each is
+a night's work or less. "Stand" says where the owner would look.
+
+| Row | What | The owner sees | Stand | Budget | Depends on |
+|---|---|---|---|---|---|
+| G237 | Blades take light as leaves do: the blade a transmitting part (a grass leaf's transmittance read first), section 41's ao, hue and age read by the resolve (R95's open item, G119's first step), the base's occlusion fading with distance | a meadow glowing against a low sun; dark bases in the sward under traced shadows, no longer "a uniformly lit mat"; blade-to-blade colour | `content/test-scenes/meadow/community`, its markers at sky hour 18–19 facing the sun; the forest staging's grass clearing (the coordinator flies) | one byte a sward pixel read; the foliage variant compiled for sward scenes (R240); `k_sward_version` moves; zero for a scene with no sward | R95, R164 |
+| G238 | Mown turf, stage 1: the lawn's species (Kentucky bluegrass, creeping bentgrass, chewings and hard fescue, annual bluegrass), a seed mix of up to four profiles in one patch, one-triangle blades at a lawn's density near the eye, and a hand-off band per entry (a lawn's ends at 6–8 m) | a park lawn at his feet that is a lawn, not a sparse ribbon field | a new `content/test-scenes/lawn/` (a 64 m park lawn, a path, low sun), standing on it at 1.7 m | about 13,000 leaves a m² as single triangles inside 6 m, 0.4 M triangles a view; under today's 25 m band it would be 6 M | G136, G141, G236 |
+| G239 | Mown turf, stage 2: the lawn past its blades, a turf surface (a terrain layer and a mesh material) whose reflectance follows an erect canopy's and the mowing stripe's lean, from a published canopy reflectance model; and the far colour by view elevation | stripes across a park from 20 to 200 m that change as he walks round them; no card band on a lawn | the lawn scene from its edge and from a bench 30 m off | a shader term on the layer's pixels only; zero for a layer that names no turf | G238 |
+| G240 | The kinds: profiles and recipes for the grasses section 2 read (false oat-grass, timothy, big and little bluestem, Indiangrass, switchgrass, marram, bluebunch wheatgrass, Idaho fescue, cottongrass, reed canary grass, Pennsylvania sedge), each with its habit, spacing and ranges, and a profile's new fields (culm height, leaf form, flowering months, autumn colour) | eight biomes' grass in one row of stands, each its own look | a new `content/test-scenes/grass-kinds/` row of 20 m stands | data and cooks; no frame cost beyond the meshes; meshes counted | G137 |
+| G241 | Seed heads: flowering culms and their heads (panicle, spike, digitate racemes, cotton) as parts of a patch by the profile, standing by `day_of_year`, carried into the card bake and the far colour | a hay field in June with timothy's spikes over the leaves; a prairie's purple and gold in September; cottongrass white | the meadow community scene at day 170; the kinds scene at day 250 | a culm and head a few triangles each at a stated share; cards rebaked | G240, G167 |
+| G242 | The year in the grass: green-up, flowering, senescence and dormancy as the blade's age and the far colour, standing dead by kind and season, a lawn's water and nitrogen as its colour, and the wet margin's (closes G168) | the same lawn and meadow at day 110, 170, 220 (a dry August) and 300 | the lawn and kinds scenes, four days | none beyond G237's byte | G237, G240, G168 |
+| G243 | Grassland by place and use: a scene's grassland entry names a kind, use (mown, grazed, left) is a painted axis, and the meadow community's rule takes the grass kinds as members | a park, a pasture and a verge on one hillside, meeting over a few metres | a new hillside fixture, from 50 m up and at the fence | at activation only (the community's 1.3 ms a tile, G140) | G240, G140 |
+| G244 | A lawn's wear and its weeds: desire lines and goalmouth wear by use, *Poa annua* and bare soil where worn, clover and dandelion in flower at a share | the city's worn path across a lawn; clover patches; a June dandelion lawn | the lawn scene's desire line | placement only; meshes for two weeds | G238, G209 |
+
+**And the Toronto lawn**: G229 (an existing row: grass on a mesh's primitive by its material, and a blend
+between two ground materials) takes G238's lawn and G239's surface onto the city's authored ground; its
+requirements are in section 4. It can follow G238 directly.
+
+The order trades as follows: G237 is first because it changes every grass in every scene for the least
+work and closes an item open since R95; G238 is the owner's city request and the largest step a person
+sees; G239 is what a lawn is from the street; G240–G242 are variety, which is data once the light and
+the levels are right; G243 and G244 are the world's arrangement.
+
+## Not read
+
+| Source | What it would have given |
+|---|---|
+| Wohllaib, "Procedural grass in Ghost of Tsushima", GDC 2021, slides (over the fetch's size limit) | blades a tile, tile size, LOD distances, the shading model, shadow cost, milliseconds |
+| Jahrmann and Wimmer 2017, I3D, full text (over the limit) | culling constants, counts, timings |
+| Boulanger, Pattanaik and Bouatouch 2009, IEEE CG&A 29(1):32–41, and Boulanger's 2008 thesis (refused) | the transition distances and blend between geometry, slices and texture |
+| Sanders, GDC 2018 (only a garbled transcript); Horizon Forbidden West's vegetation | Horizon's grass shading and LOD, read |
+| Bremer and others 2011 (two papers), Lee and others 2011, *Crop Science* | turf reflectance by band, NDVI by mowing height and drought |
+| Sandmeier and others 1998, *RSE* 66, full text; Kimes 1983 | a lawn's hot spot and forward scatter, by band |
+| maize and wheat leaf transmittance papers; Slapikas and others 2024 data; LOPEX93, ANGERS (licences unread) | a grass leaf's visible transmittance (G237 reads one first) |
+| Moeller 2008; Razmjoo and others 1995; the 1978 *Agronomy Journal* study of 62 bluegrass cultivars | shoots a dm² and leaves a tiller of a lawn by mowing height |
+| OMAFRA, USGA, GMA and Edinburgh standards (refused or unreadable) | read values of Ontario's mix and the sports heights given above as excerpts |
+| Wheeler and others 2017 and its data | clover and weed cover in residential lawns |
+| Toronto's parks turf standard | Toronto's own park heights and cycles (Brampton's and Guelph's stand in) |
+| Inoue 1955; Finnigan 1979, 2000; Py and others 2006 full text; Dupont and others 2010 | honami wavelength, frequency and speed in metres and hertz |
+| Rodwell 1992's MG1, MG3–MG5 tables in full; Natural England TIN147 | heights, cut dates and standing dead of hay meadows and verges |
+| *Glyceria*, *Carex acuta* and *nigra*, lyme grass, wood melick, *Luzula*, alpine fescues, *Festuca valesiaca*, *Stipa pennata* | their dimensions (no source reached) |

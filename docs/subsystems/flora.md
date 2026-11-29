@@ -88,7 +88,8 @@ tests before handoff.
 
 `engine.flora.Sward` in a `.flora.json` (`species: "sward"`) builds grass as square patches,
 distinct from the unchanged Tuft solver. [Grounding and limitations](../experiments/grass-sward.md)
-record the eight botanical profiles, field tiller counts, source dimensions and rendering papers.
+record the eight botanical profiles, field tiller counts, source dimensions and rendering papers;
+[grass for a whole world](../experiments/grass-kinds.md) (G235) the kinds a world needs, mown turf first, and the plan.
 The public pure API is `sward_profiles`, `sward_profile`, `sward_in_range`, `solve_sward` and
 `bake_sward_ground`, `bake_sward_ground_over` (G141) and `measure_sward_coverage` in `domain/flora/sward.h`. `k_sward_version` keys only sward output; adding it
 does not invalidate or change accepted tree/understory meshes. The shared catalogue has one

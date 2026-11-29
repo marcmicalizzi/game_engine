@@ -104,6 +104,7 @@ A write-up is not a benchmark log. It is the page a future contributor reads ins
 | W73 allocations | [streamed-tree-allocations-2026-10-26.md](streamed-tree-allocations-2026-10-26.md) | frame-thread allocation attribution for streamed trees, retained tile storage and the zero-allocation gate |
 | R97 | [normal-filtering.md](normal-filtering.md) | Normal-map variance, GGX footprint filtering and terrain scale continuity; on by default since 2026-10-27 |
 | G90 | [grass-sward.md](grass-sward.md) | species grounding, patch/card/ground coverage, placement and the sward budget ladder; work in progress |
+| G235 | [grass-kinds.md](grass-kinds.md) | Grass for a whole world (2026-11-28, read, nothing built): the sward today from the code, mown turf and nine kinds of grassland with every number marked, what drawn grass needs, the levels' requirements, and the plan G237 to G244 |
 | R95 ivy | [ivy-stem-mechanics.md](ivy-stem-mechanics.md) | published stem mechanics, the explicit climber analogue and the catalogue's ivy compliance |
 | Rock structure | [rock-structure.md](rock-structure.md) | Joint-directed rock detail, physical feature scales, budget filtering and the owner's photographic references |
 | G94 | [rock-lithology.md](rock-lithology.md) | Rock families, lithology-specific fabrics and weathering, mixed sharp/worn edges, PBR controls and quality tiers |

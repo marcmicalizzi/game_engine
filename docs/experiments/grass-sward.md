@@ -8,6 +8,9 @@ The solver builds on W72's ground masks and W73's streamed placements. Field swa
 and caster policies are separately briefed engine work. The owner confirmed on
 2026-10-25 that existing cooked paint and distance forms cover the other seams.
 
+The kinds a whole world needs (mown turf first), what this sward lacks against them and the plan
+(G235, 2026-11-28) are on [grass-kinds.md](grass-kinds.md).
+
 Research, implementation and acceptance are in progress. Measurements below distinguish
 the passing reference patch from the unfinished family. The owner's visual acceptance remains required.
 
