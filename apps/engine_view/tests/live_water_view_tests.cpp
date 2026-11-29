@@ -374,10 +374,11 @@ TEST_CASE("engine-view: a water body drawn from a live domain moves with its sta
 }
 
 TEST_CASE("engine-view: a hollow on the scene's own ground fills, spills and leaves, counted") {
-  // W211 (water_live.md, "A domain over a scene's own ground"): content/test-scenes/
-  // live-water-hollow, offscreen for twenty seconds of the world's ticks. The bed is the drawn
-  // ground, a source of 0.5 m^3/s gives what the block says, water has left through the open east
-  // edge by the end, the account closes, and two runs give the same bytes.
+  // W211 and W212 (water_live.md, "A domain over a scene's own ground"): content/test-scenes/
+  // live-water-hollow, offscreen for twenty seconds of the world's ticks, its water drawn by the
+  // grid body over the domain. The bed is the drawn ground (the window of it under the right
+  // cells), the source gives the discharge the scene states, a plain share of it has left through
+  // the open east edge by the end, the account closes, and two runs give the same bytes.
   const char* relative = "content/test-scenes/live-water-hollow/scene.json";
   const std::string scene =
       test::data_path(std::string(ENGINE_SOURCE_DIR "/") + relative, relative);
@@ -387,7 +388,7 @@ TEST_CASE("engine-view: a hollow on the scene's own ground fills, spills and lea
       "--width", "64",  "--height",    "36",       "--audio",
       "off"};
   const Run run = run_view(args);
-  if constexpr (ENGINE_VIEW_WATER_LIVE == 0) {
+  if constexpr (!k_live_and_still) {  // either capability off: the scene is refused
     if (run.exit_code != 3) {
       CHECK(run.exit_code == 1);
       CHECK(run.output.find("which this build does not have") != std::string::npos);
@@ -405,20 +406,37 @@ TEST_CASE("engine-view: a hollow on the scene's own ground fills, spills and lea
     CHECK(std::string(block->find("bed")->as_string()) == "ground");
     CHECK(std::string(block->find("bed_ground")->as_string()) == "grid");
     CHECK(std::string(block->find("open_edges")->as_string()) == "east");
-    CHECK(number(*block, "nx") == 72.0);
-    CHECK(number(*block, "ny") == 40.0);
+    CHECK(number(*block, "nx") == 60.0);
+    CHECK(number(*block, "ny") == 32.0);
+    // The bed is the drawn ground under the right cells: a window of the ground flipped or off by a
+    // cell would put the bed tens of centimetres from the provider's surface on this slope.
+    CHECK(number(*block, "bed_point_diff_max_m") >= 0.0);
+    CHECK(number(*block, "bed_point_diff_max_m") < 0.02);
     CHECK(number(*block, "ticks_stepped") == k_hollow_frames);
     CHECK(number(*block, "ticks_dropped") == 0.0);
     CHECK(number(*block, "overruns") == 0.0);
+    CHECK(number(*block, "most_substeps") == 1.0);
     const f64 substeps = number(*block, "substeps");
-    // The sources gave the block's discharge over the card's time, less what is still owed, to
-    // single precision's round-off a step.
-    const f64 owed = number(*block, "source_owed_m3");
-    CHECK(owed == doctest::Approx(0.5 * number(*block, "time_s")));
+    // The sources gave the discharge the scene states over the card's time, less what is still
+    // owed, to single precision's round-off a step.
+    std::string scene_text;
+    REQUIRE(io::read_file(scene, scene_text) == io::Status::Ok);
+    JsonValue scene_json;
+    REQUIRE(parse_json(scene_text, scene_json).ok);
+    const JsonValue* sources = scene_json.find("live_water")->find("sources");
+    REQUIRE((sources != nullptr && sources->is_array() && sources->size() == 1));
+    const f64 discharge = number((*sources)[0], "discharge_m3s");
+    REQUIRE(discharge > 0.0);
+    const f64 owed = discharge * number(*block, "time_s");
+    CHECK(number(*block, "source_owed_m3") == doctest::Approx(owed));
     CHECK(std::fabs(number(*block, "source_m3") + number(*block, "source_remainder_m3") - owed) <=
           substeps / 16777216.0 * owed);
-    // Water has left through the open edge.
-    CHECK(number(*block, "open_out_m3") > 0.0);
+    // A plain share of it has left through the open edge: 4.05 m^3 of the 12.0 given on the RTX
+    // 5090, 2026-11-29, against an account bound of 4.4e-3 m^3; held to a fifth, and far above
+    // what the bound could hide.
+    const f64 out = number(*block, "open_out_m3");
+    CHECK(out >= 0.2 * number(*block, "source_m3"));
+    CHECK(out >= 100.0 * number(*block, "account_bound_m3"));
     // The account closes: held + out == tick 0 + sources + round-off.
     CHECK(std::fabs(number(*block, "account_drift_m3")) <= number(*block, "account_bound_m3"));
     MESSAGE("hollow: source " << number(*block, "source_m3") << " out "
@@ -562,5 +580,51 @@ TEST_CASE("engine-view: a still lake on a streamed tiles ground stays at rest, a
       CHECK(std::string(lw2->find("state_hash")->as_string()) ==
             std::string(lw->find("state_hash")->as_string()));
     }
+  }
+}
+
+TEST_CASE("engine-view: a grid body that nothing lifts is said, not parked in silence") {
+  // W212 (water_live.md, "A domain over a scene's own ground"): the hollow with its domain's tier
+  // baked. The grid body stays parked under the ground; the load says so on stderr and the
+  // summary's block says why, and the run goes on. The scene is the fixture's text with the tier
+  // changed, its camera path dropped and its ground's images named from the source tree.
+  const char* relative = "content/test-scenes/live-water-hollow/scene.json";
+  const std::string fixture =
+      test::data_path(std::string(ENGINE_SOURCE_DIR "/") + relative, relative);
+  std::string text;
+  REQUIRE(io::read_file(fixture, text) == io::Status::Ok);
+  const auto swap = [&text](const std::string& from, const std::string& to) {
+    usize at = 0;
+    usize count = 0;
+    while ((at = text.find(from, at)) != std::string::npos) {
+      text.replace(at, from.size(), to);
+      at += to.size();
+      ++count;
+    }
+    return count;
+  };
+  REQUIRE(swap("\"tier\": \"Live\"", "\"tier\": \"Baked\"") == 1);
+  REQUIRE(swap("\"camera_path\": \"camera.json\",", "") == 1);
+  REQUIRE(swap("../../materials/", std::string(ENGINE_SOURCE_DIR "/content/materials/")) > 0);
+  const test::TempDir tmp("live_water_not_drawn");
+  REQUIRE(io::write_file(tmp.file("scene.json"), text) == io::Status::Ok);
+  const Run run = run_view({"--scene", tmp.file("scene.json"), "--offscreen", "--frames", "2",
+                            "--width", "64", "--height", "36", "--audio", "off"});
+  if constexpr (!k_live_and_still) {  // the sentence is the live capability's load's
+    MESSAGE("a build without both capabilities: exit " << run.exit_code);
+  } else if (run.exit_code == 3) {
+    MESSAGE("engine-view unavailable here: " << run.output);
+  } else {
+    REQUIRE_MESSAGE(run.exit_code == 0, run.output);
+    CHECK(run.output.find("engine-view: water body \"hollow\" is not drawn: the domain's tier is "
+                          "baked") != std::string::npos);
+    JsonValue summary;
+    REQUIRE_MESSAGE(summary_of(run, summary), run.output);
+    const JsonValue* block = summary.find("live_water");
+    REQUIRE_MESSAGE(block != nullptr, run.output);
+    CHECK(std::string(block->find("tier")->as_string()) == "baked");
+    const JsonValue* why = block->find("body_not_drawn");
+    REQUIRE_MESSAGE(why != nullptr, run.output);
+    CHECK(std::string(why->as_string()) == "the domain's tier is baked");
   }
 }

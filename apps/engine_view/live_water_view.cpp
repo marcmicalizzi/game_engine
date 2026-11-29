@@ -198,6 +198,7 @@ struct State {
   f64 bed_load_ms = 0.0;
   f64 bed_point_diff_max_m = 0.0;
   std::string start_body;
+  std::string body_not_drawn;  // W212: why the scene's grid body stays parked, or empty
   const f64* world_rate = nullptr;
   bool said_freeze = false;
   // W192: the renderer, and the scene's body drawn from this domain (its live body index), or ~0u.
@@ -314,12 +315,15 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
   }
   Vector<scene::WaterBody> bodies;
   Vector<scene::WaterChannel> channels;
+  std::string grid_body;
   for (const renderer::SceneMeshInfo& info : data.mesh_info) {
     if (!info.water) continue;
     if (info.water->channel)
       channels.push_back(info.water->channel_source);
     else if (!info.water->body.shape.grid)  // W192's grid body is the domain's drawing, not baked
       bodies.push_back(info.water->body);
+    else if (grid_body.empty())
+      grid_body = info.water->body.name;
   }
   water_live::DomainWaters waters;
   waters.bodies = {bodies.data(), bodies.size()};
@@ -405,6 +409,16 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
       state->renderer = &renderer;
     }
   }
+  // W212: a grid body nothing lifts stays parked under the ground; said, not silent. The state
+  // still steps where it can.
+  if (!grid_body.empty() && state->body == ~0u) {
+    state->body_not_drawn = !domain.live           ? "the domain's tier is baked"
+                            : !state->baked.empty() ? "the domain runs baked: " + state->baked
+                                                    : "this run lifts no grid body (a streamed "
+                                                      "scene's pool pass does not)";
+    std::fprintf(stderr, "engine-view: water body \"%s\" is not drawn: %s\n", grid_body.c_str(),
+                 state->body_not_drawn.c_str());
+  }
   g_state = std::move(state);
   return true;
 }
@@ -424,6 +438,7 @@ JsonValue live_water_summary() {
   out.set("name", s.name);
   out.set("tier", s.live && s.baked.empty() ? "live" : "baked");
   if (!s.baked.empty()) out.set("baked_because", s.baked);
+  if (!s.body_not_drawn.empty()) out.set("body_not_drawn", s.body_not_drawn);  // W212
   out.set("nx", u64{s.grid.nx});
   out.set("ny", u64{s.grid.ny});
   out.set("cell_m", static_cast<f64>(s.grid.cell_m));
@@ -489,8 +504,7 @@ JsonValue live_water_summary() {
   if (!s.start_body.empty()) {
     out.set("start_body", s.start_body);
     out.set("start_body_drawn_baked", true);  // R266
-  }
-  water_live::Account account;
+  }  water_live::Account account;
   std::string error;
   if (s.water.read_account(account, &error)) {
     const f64 volume = account.volume_m3;
