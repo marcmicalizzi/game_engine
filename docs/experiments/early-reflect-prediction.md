@@ -75,4 +75,25 @@ whose generator declares foliage is ever read for it.
 
 ## The staging pair
 
-Owed at the time of writing: see roadmap R263 for the figures once flown.
+The forest staging (4,236 meshes, no material that may reflect), warm, the standing path, offscreen
+at 3840 x 2160 with `--raster rt --shadows rt`, the bounce and micromaps, both binaries copied out
+(base: main 512f229c; tip: this row's), the same `--ddc` and `--materials`, 2026-11-29 between
+00:13 and 00:33 on a shared machine (other rows' flights and builds between the loads, the tip's
+second load started at 100 % CPU and the base's at 3 %): every figure is an upper bound.
+
+| Load | Listed / opened | Mesh reads (worker) | `renderer` stage | Load total | Early pipeline |
+|---|---|---|---|---|---|
+| base | 3,531 / 3,531 | 5.94 s | 5.20 s | 128.5 s | taken, 0 mismatched, 0.10 s |
+| tip, first load | 4,235 / 371 | 6.13 s | 4.93 s | 132.3 s | taken, 0 mismatched, 0.21 s |
+| tip | 4,235 / 371 | 5.60 s | 4.75 s | 155.7 s | taken, 0 mismatched, 0.10 s |
+
+The early pipeline is still taken; the worker opens a ninth of the files it did (every generator's
+file is listed now, and none is opened once foliage is known and no record names it); the stage's
+wall time did not move with the count on this machine tonight, so what it holds is not the
+generators' stats. Nothing was recorded (the staging reflects nothing), and no record was read.
+
+**What the first flight found.** The tip's first build predicted `reflect` on the staging with no
+record and its load found none (one compile more, "differs in reflect"): a water body's mesh, a
+container whose factor is smooth, is the water class at the load. The worker is now told which
+files are water (`MeshFileToRead::water`) and leaves what they say of reflection out; the flights
+above are that build's.
