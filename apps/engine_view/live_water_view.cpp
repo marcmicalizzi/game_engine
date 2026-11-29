@@ -1,6 +1,7 @@
 #include "live_water_view.h"
 
 #include "fly_camera.h"
+#include "walk.h"
 
 #include <core/json/json.h>
 #include <systems/renderer/scene.h>
@@ -70,16 +71,11 @@ bool drawn_height(const void* context, f64 x, f64 z, f64& out) {
   if (li < 0 || lj < 0 || li + 1 >= i64{w.nx} || lj + 1 >= i64{w.nz}) return false;
   const u32 row = w.nx;
   const u32 at = static_cast<u32>(lj) * row + static_cast<u32>(li);
-  const f32 h0 = w.heights[at];
-  const f32 h1 = w.heights[at + 1];
-  const f32 h2 = w.heights[at + row];
-  const f32 h3 = w.heights[at + row + 1];
-  if (!(h0 == h0) || !(h1 == h1) || !(h2 == h2) || !(h3 == h3)) return false;
-  const f32 u = static_cast<f32>(fx - static_cast<f64>(i));
-  const f32 v = static_cast<f32>(fz - static_cast<f64>(j));
-  const f32 h = u + v <= 1.0f ? h0 + u * (h1 - h0) + v * (h2 - h0)
-                              : h3 + (1.0f - u) * (h2 - h3) + (1.0f - v) * (h1 - h3);
-  out = static_cast<f64>(h);
+  const f32 h[4] = {w.heights[at], w.heights[at + 1], w.heights[at + row], w.heights[at + row + 1]};
+  for (const f32 corner : h)
+    if (!(corner == corner)) return false;
+  out = static_cast<f64>(drawn_triangle(h, static_cast<f32>(fx - static_cast<f64>(i)),
+                                        static_cast<f32>(fz - static_cast<f64>(j))));
   return true;
 }
 
@@ -132,6 +128,13 @@ bool make_window(const renderer::SceneData& data, const scene::LiveWater& block,
   const f64 time = terrain.time_s;
   if (w.tiled) {
     const scene_gen::TileSource source = sampler.provider().tiles();
+    if (!source.valid()) {
+      if (error != nullptr)
+        *error = "live_water.bed_from_ground: the ground is drawn from tiles, but its provider \"" +
+                 std::string(renderer::terrain_provider(terrain)) +
+                 "\" gives no tile source to sample";
+      return false;
+    }
     constexpr i64 k_i32 = std::numeric_limits<i32>::max();
     if (w.i0 < -k_i32 || w.j0 < -k_i32 || w.i0 + nx > k_i32 || w.j0 + nz > k_i32 ||
         !source.heights(time, w.lattice.spacing_mm, static_cast<i32>(w.i0), static_cast<i32>(w.j0),
