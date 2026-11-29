@@ -3,11 +3,11 @@
 # OPTIONAL creates ENGINE_WITH_WIND_FIELD (ON by default): switching it off, or configuring with
 # ENGINE_MINIMAL=ON, removes this module, its tests, and its bench from the build, and the rest
 # of the tree still builds and passes. That is the proof that the capability is additive.
-# WHOLE_ARCHIVE keeps the module's static registration objects — the scheduler entry, tunables,
-# schema types — from being dropped by the linker because nothing references them.
+# No WHOLE_ARCHIVE: the module registers nothing statically (no scheduler entry, tunable or schema
+# type), so there is nothing for the linker to drop.
 
-engine_module(NAME wind_field LAYER domain OPTIONAL WHOLE_ARCHIVE
-  DEPS base containers math
+engine_module(NAME wind_field LAYER domain OPTIONAL
+  DEPS base containers
   SOURCES src/wind_field.cpp)
 
 engine_module_tests(NAME wind_field

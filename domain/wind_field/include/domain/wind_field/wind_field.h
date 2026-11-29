@@ -29,13 +29,17 @@
 #include <core/base/types.h>
 #include <core/containers/vector.h>
 
+#include <string>
+
 namespace engine::wind_field {
 
 /// Not a tick system: a builder of derived data, run where the content build or a worker runs it.
 inline constexpr const char* k_phase = "none";
 /// "derived": the field is presentation for the trees, the water and the ears, a function of the
-/// scene's geometry and the build's options alone, and never read back into a hashed tick. A game's
-/// shelter query reading it later reads the same bytes on every machine that built the same scene.
+/// scene's geometry and the build's options alone, and never read back into a hashed tick. The same
+/// bytes on every toolchain is **intended and not yet held**: the build calls the C library's cos,
+/// sin, pow and log, and cos and sin decide which cells are solid; replacing them and pinning a
+/// golden on every compiler is W215's prerequisite (docs/subsystems/wind_field.md).
 inline constexpr const char* k_determinism = "derived";
 /// The direction sectors a response is stored for (the terrain rose's sixteen; the design page).
 inline constexpr u32 k_sectors = 16;
@@ -114,9 +118,11 @@ struct BlockDesc {
   /// The mass-consistent step: Gauss's precision moduli, the largest divergence it leaves (|div|
   /// times a cell over the reference wind) and an iteration ceiling. URock's moduli are 1 and 1;
   /// with them the step sends a block's blocked wind through a passage beside it (24 % over the
-  /// free field's where Blocken et al. measure at most 8 %), so the vertical one is 3, which lets
-  /// it go over the roofs instead (5 %) and keeps a cube's reattachment in the measured range
-  /// (docs/subsystems/wind_field.md, "The moduli": a calibration on two cases, not a source's).
+  /// free field's where Blocken et al. find at most 8 %), so the vertical one is 3, which lets
+  /// it go over the roofs instead (5 %) and keeps a cube's reattachment near the LES spread.
+  /// **A modulus tuned on two cases** (the cube and the passage, the calibration set), not a
+  /// source's number, and partly the passage's domain's doing (docs/subsystems/wind_field.md,
+  /// "The moduli"); one held-out case is checked against it.
   f64 alpha_h = 1.0;
   f64 alpha_v = 3.0;
   f64 tolerance = 1.0e-4;
@@ -148,8 +154,13 @@ struct BlockField {
 /// The free wind of the build's profile at height `y_m` over its value at `ref_m`.
 f64 free_profile(const BlockField& field, f64 y_m) noexcept;
 
-/// Builds the field for one direction. False (and `field` empty) for a desc with no cells.
-bool build_block_field(const BlockDesc& desc, BlockField& field);
+/// Builds the field for one direction. A null or empty box list is the open field (the log
+/// profile, nothing solid). False, `field` empty and the reason in `error`, for a desc the build
+/// refuses: no cells or a cell not over zero, a roughness `z0_m` not over zero, a reference
+/// height not over the roughness (the profile's normalisation would divide by zero), a grid whose
+/// arrays pass the index type (2^32 entries), moduli not over zero, or an over-relaxation outside
+/// (0, 2). The desc is validated, never asserted: W215 feeds it a scene's data.
+bool build_block_field(const BlockDesc& desc, BlockField& field, std::string* error = nullptr);
 
 /// The largest |div u| of the field, times a cell over the reference wind.
 f64 max_divergence(const BlockField& field) noexcept;
@@ -169,15 +180,22 @@ Response response_at(const BlockField& field, u32 i, u32 j, u32 k) noexcept;
 f64 flow_ratio(const BlockField& field, u32 i, u32 k0, u32 k1, u32 j1) noexcept;
 
 /// The four bytes a cell and a sector keep (the design page): along, across and up in steps of
-/// 1/64 over ±2, the turbulence factor in steps of 1/64 to 4.
+/// 1/32 over -4 to +3.97 (the foot of a tall tower over the free wind at 2 m can pass 2), the
+/// turbulence factor in steps of 1/64 to 3.98.
 struct Encoded {
   i8 along = 0;
   i8 across = 0;
   i8 up = 0;
   u8 turbulence = 0;
 };
-Encoded encode(const Response& r) noexcept;
+inline constexpr f64 k_response_steps = 32.0;    // steps a unit of along, across and up
+inline constexpr f64 k_turbulence_steps = 64.0;  // steps a unit of the turbulence factor
+/// Encodes a response; `clamped`, when given, is set when any of the four left its range.
+Encoded encode(const Response& r, bool* clamped = nullptr) noexcept;
 Response decode(Encoded e) noexcept;
+/// The layer `j` of a build encoded cell by cell, `out[k * nx + i]`; returns the number of cells
+/// whose response the encoding clamped, which a build that stores the layer reports, never hides.
+u32 encode_layer(const BlockField& field, u32 j, Vector<Encoded>& out);
 
 /// The zones' choices that are the engine's, not a source's (docs/subsystems/wind_field.md).
 inline constexpr f64 k_cavity_turbulence = 1.5;  // a cavity's gusts over the free wind's

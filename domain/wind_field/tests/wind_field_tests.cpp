@@ -1,11 +1,16 @@
-// The wind field's reference held to the literature's own numbers (docs/subsystems/wind_field.md,
-// "Invariants"; the numbers are docs/experiments/wind-among-obstacles.md's).
+// The wind field's reference against the literature's numbers (docs/subsystems/wind_field.md,
+// "Invariants"; the numbers are docs/experiments/wind-among-obstacles.md's). Three kinds of case,
+// told apart in each one's comment: the closed forms against their own formula or table (they
+// check the code, not the model); **the calibration set**, the cube's reattachment and the
+// passage's flow, on which the vertical modulus 3 was chosen, so they cannot judge it; and **the
+// held-out case**, a configuration the modulus was not chosen on.
 #include <domain/wind_field/wind_field.h>
 
 #include <doctest/doctest.h>
 
 #include <cmath>
 #include <cstring>
+#include <string>
 #include <string_view>
 
 using namespace engine;
@@ -44,6 +49,27 @@ f64 reattachment(const BlockField& f, f64 x_lee, u32 k_left, u32 k_right) {
   return -1.0;
 }
 
+// Two 20 by 30 by 20 m blocks side by side across the wind, a 10 m gap centred at z `zc`, their
+// middle at x `xc`, in a grid of 2.5 m cells `nx` by `ny` by `nz`.
+BlockDesc passage_desc(Box* blocks, u32 nx, u32 ny, u32 nz, f64 xc, f64 zc) {
+  blocks[0] = Box{xc, zc - 20.0, 10.0, 15.0, 0.0, 20.0};
+  blocks[1] = Box{xc, zc + 20.0, 10.0, 15.0, 0.0, 20.0};
+  BlockDesc d;
+  d.boxes = blocks;
+  d.box_count = 2;
+  d.nx = nx;
+  d.ny = ny;
+  d.nz = nz;
+  d.cell_m = 2.5;
+  d.cell_y_m = 2.5;
+  return d;
+}
+
+// The response's along at the gap's centre at 2 m, between the cell centres at 1.25 and 3.75 m.
+f64 along_at_2m(const BlockField& f, u32 i, u32 k) {
+  return 0.7 * response_at(f, i, 0, k).along + 0.3 * response_at(f, i, 1, k).along;
+}
+
 }  // namespace
 
 TEST_CASE("wind_field declares a determinism stance") {
@@ -52,8 +78,9 @@ TEST_CASE("wind_field declares a determinism stance") {
 }
 
 TEST_CASE("wind_field: a block's cavity and displacement are Fackrell's and URock's lengths") {
-  // A cube: 1.452 H, inside the LES range ERCOFTAC gives about Martinuzzi and Tropea's measured
-  // 1.612 H (1.43 to 1.72 H).
+  // A closed form against its own formula. A cube: 1.452 H, inside the spread of four LES runs
+  // ERCOFTAC lists (1.43 to 1.72 H) about Martinuzzi and Tropea's one measurement, 1.612 H for a
+  // cube in a developed channel flow (not a log-law boundary layer).
   CHECK(cavity_length(1.0, 1.0, 1.0) == doctest::Approx(1.8 / 1.24));
   CHECK(cavity_length(20.0, 20.0, 20.0) / 20.0 > 1.43);
   CHECK(cavity_length(20.0, 20.0, 20.0) / 20.0 < 1.72);
@@ -117,7 +144,12 @@ TEST_CASE("wind_field: the maximum upwind slope is sheltered behind a ridge, exp
   CHECK(max_upwind_slope(Heights{flat, 2, 2, 10.0}, 1, 1, 1.0, 0.0, 100.0) == 0.0);
 }
 
-TEST_CASE("wind_field: behind a cube the floor's wind reattaches inside the measured range") {
+// **The calibration set** (with the passage below): the vertical modulus 3 was chosen on this case
+// and the passage's, so it cannot judge the modulus. The bounds are the four LES runs' spread round
+// one measurement (1.612 H, a cube in a channel flow); the model's 1.491 H is Fackrell's prescribed
+// 1.452 H surviving the step (1.454 H before it), so the case is loose: it tests the formula and
+// that the step does not destroy it, not the solver's own answer.
+TEST_CASE("wind_field: calibration: behind a cube the floor's wind reattaches in the LES spread") {
   const Box cube{40.0, 40.0, 10.0, 10.0, 0.0, 20.0};
   BlockDesc desc = cube_desc(&cube);
   BlockField zones, solved;
@@ -154,24 +186,21 @@ TEST_CASE("wind_field: the mass-consistent step leaves the divergence under its 
   CHECK(f.divergence_before > 100.0 * f.divergence_after);
 }
 
-TEST_CASE("wind_field: a passage between two buildings is no nozzle") {
-  // Blocken et al. 2007: through a passage between two parallel buildings the flow is at most 8 %
-  // over the free field's. Two 20 by 30 by 20 m blocks side by side across the wind, a 10 m gap.
-  const Box blocks[2] = {{60.0, 30.0, 10.0, 15.0, 0.0, 20.0}, {60.0, 70.0, 10.0, 15.0, 0.0, 20.0}};
-  BlockDesc desc;
-  desc.boxes = blocks;
-  desc.box_count = 2;
-  desc.nx = 64;
-  desc.ny = 20;
-  desc.nz = 40;
-  desc.cell_m = 2.5;
-  desc.cell_y_m = 2.5;
+// **The calibration set** (with the cube above): the vertical modulus 3 was chosen on this case.
+// Blocken et al. 2007: through a passage between two parallel buildings the flow is at most 8 %
+// over the free field's. Two 20 by 30 by 20 m blocks side by side across the wind, a 10 m gap, in
+// a domain that confines the flow (24 % frontal blockage; the page's sweep shows how much of the
+// ratio is the box's doing).
+TEST_CASE("wind_field: calibration: a passage between two buildings is no nozzle") {
+  Box blocks[2];
+  BlockDesc desc = passage_desc(blocks, 64, 20, 40, 60.0, 50.0);
   BlockField f;
   REQUIRE(build_block_field(desc, f));
   // The plane through the blocks' middle (x 60 m, face 24), the gap z 45 to 55 (cells 18 to 22),
   // from the ground to the roofs (8 cells).
   const f64 ratio = flow_ratio(f, 24, 18, 22, 8);
-  MESSAGE("passage flow over the free field's: ", ratio);
+  MESSAGE("passage flow over the free field's: ", ratio, "; along at 2 m in the gap's middle ",
+          along_at_2m(f, 23, 20), " of the free wind there");
   CHECK(ratio <= 1.08);
   CHECK(ratio > 0.5);
   // URock's equal moduli (1 and 1) push the blocked wind through the gap instead of over the
@@ -180,11 +209,65 @@ TEST_CASE("wind_field: a passage between two buildings is no nozzle") {
   BlockField equal;
   REQUIRE(build_block_field(desc, equal));
   const f64 equal_ratio = flow_ratio(equal, 24, 18, 22, 8);
-  MESSAGE("with equal moduli: ", equal_ratio);
+  MESSAGE("with equal moduli: ", equal_ratio, "; along at 2 m ", along_at_2m(equal, 23, 20));
   CHECK(equal_ratio > 1.08);
 }
 
-TEST_CASE("wind_field: a build is the same bytes twice, and a cube turned a quarter stands alike") {
+// **The held-out case**: the modulus was not chosen on it. Blocken, Moonen, Stathopoulos and
+// Carmeliet 2008 (J. Eng. Mech. 134(12); its abstract and the search's excerpts, the paper itself
+// not read): through a converging passage between two perpendicular buildings the flow rate stays
+// below the free field's at every passage width they tried. Here two long narrow slabs, 60 by 10
+// by 20 m, at right angles to each other and each at 45 degrees to the wind, open upwind and
+// leaving a gap of about 20 m (one height) at their downwind ends. The source's own dimensions
+// and widths were not read, so the configuration is the kind theirs is, not theirs; the domain
+// confines the flow as the passage's does (about 25 % frontal blockage).
+// **The row's open promise** (W214): the model gives 1.21 of the free field's flow (1.58 with
+// URock's moduli) where the source finds under 1, so the tuned modulus cuts the excess from 0.58
+// to 0.21 and does not remove it. Committed failing, `may_fail`, and never mended by retuning the
+// modulus: the next leg's moduli and zones are what it waits for (docs/subsystems/wind_field.md).
+TEST_CASE("wind_field: held out: a converging passage carries less than the free field" *
+          doctest::may_fail()) {
+  const f64 r = 0.70710678118654752;
+  Box arms[2] = {{110.0 - 30.0 * r, 93.6 + 30.0 * r, 30.0, 5.0, -0.78539816339744831, 20.0},
+                 {110.0 - 30.0 * r, 66.4 - 30.0 * r, 30.0, 5.0, 0.78539816339744831, 20.0}};
+  BlockDesc desc;
+  desc.boxes = arms;
+  desc.box_count = 2;
+  desc.nx = 80;
+  desc.ny = 20;
+  desc.nz = 64;
+  desc.cell_m = 2.5;
+  desc.cell_y_m = 2.5;
+  BlockField f;
+  REQUIRE(build_block_field(desc, f));
+  // The plane at x 107.5 m (face 43), across the slabs' downwind ends: the gap is the run of open
+  // cells either side of the centre z 80 m in the two columns that share the face.
+  const u32 face = 43;
+  auto open = [&](u32 k) {
+    return f.solid[(k * f.ny) * f.nx + face - 1] == 0 && f.solid[(k * f.ny) * f.nx + face] == 0;
+  };
+  u32 k0 = 32, k1 = 32;
+  while (k0 > 0 && open(k0 - 1))
+    --k0;
+  while (k1 < f.nz && open(k1))
+    ++k1;
+  REQUIRE(k0 > 0);
+  REQUIRE(k1 < f.nz);
+  const f64 ratio = flow_ratio(f, face, k0, k1, 8);
+  desc.alpha_v = 1.0;
+  BlockField equal;
+  REQUIRE(build_block_field(desc, equal));
+  MESSAGE("converging passage, gap ", static_cast<f64>(k1 - k0) * 2.5,
+          " m: flow over the free "
+          "field's ",
+          ratio, " (the source: under 1 at every width), along at 2 m ", along_at_2m(f, face, 32),
+          "; with equal moduli ", flow_ratio(equal, face, k0, k1, 8));
+  CHECK(ratio < 1.0);
+}
+
+// A box's yaw is read: an oblong 10 by 20 m box turned a quarter stands on the cells of the same
+// box with its sides swapped, and not on the cells of the box unturned.
+TEST_CASE("wind_field: a build is the same bytes twice, and an oblong turned a quarter is read") {
   const Box cube{40.0, 40.0, 10.0, 10.0, 0.0, 20.0};
   BlockDesc desc = cube_desc(&cube);
   BlockField a, b;
@@ -193,26 +276,107 @@ TEST_CASE("wind_field: a build is the same bytes twice, and a cube turned a quar
   REQUIRE(a.u.size() == b.u.size());
   CHECK(std::memcmp(a.u.data(), b.u.data(), a.u.size() * sizeof(f64)) == 0);
   CHECK(std::memcmp(a.w.data(), b.w.data(), a.w.size() * sizeof(f64)) == 0);
-  // The cube turned a quarter about its centre: the same solid cells (the yaw is read).
-  const Box turned{40.0, 40.0, 10.0, 10.0, 1.5707963267948966, 20.0};
-  BlockDesc t = cube_desc(&turned);
-  BlockField c;
-  REQUIRE(build_block_field(t, c));
-  u32 same = 0;
-  for (u32 n = 0; n < a.solid.size(); ++n)
-    same += a.solid[n] == c.solid[n] ? 1u : 0u;
-  CHECK(same == a.solid.size());
+  const Box turned{40.0, 40.0, 5.0, 10.0, 1.5707963267948966, 20.0};
+  const Box swapped{40.0, 40.0, 10.0, 5.0, 0.0, 20.0};
+  const Box unturned{40.0, 40.0, 5.0, 10.0, 0.0, 20.0};
+  BlockField ft, fs, fu;
+  REQUIRE(build_block_field(cube_desc(&turned), ft));
+  REQUIRE(build_block_field(cube_desc(&swapped), fs));
+  REQUIRE(build_block_field(cube_desc(&unturned), fu));
+  u32 same = 0, differ = 0;
+  for (u32 n = 0; n < ft.solid.size(); ++n) {
+    same += ft.solid[n] == fs.solid[n] ? 1u : 0u;
+    differ += ft.solid[n] != fu.solid[n] ? 1u : 0u;
+  }
+  CHECK(same == ft.solid.size());
+  CHECK(differ > 0u);
 }
 
-TEST_CASE("wind_field: four bytes keep a response to a 128th") {
+TEST_CASE("wind_field: four bytes keep a response to a 64th and say when they clamp") {
   const Response r{0.73, -0.41, 0.12, 1.5};
-  const Response back = decode(encode(r));
-  CHECK(std::fabs(back.along - r.along) <= 1.0 / 128.0);
-  CHECK(std::fabs(back.across - r.across) <= 1.0 / 128.0);
-  CHECK(std::fabs(back.up - r.up) <= 1.0 / 128.0);
+  bool clamped = true;
+  const Response back = decode(encode(r, &clamped));
+  CHECK_FALSE(clamped);
+  CHECK(std::fabs(back.along - r.along) <= 1.0 / 64.0);
+  CHECK(std::fabs(back.across - r.across) <= 1.0 / 64.0);
+  CHECK(std::fabs(back.up - r.up) <= 1.0 / 64.0);
   CHECK(std::fabs(back.turbulence - r.turbulence) <= 1.0 / 128.0);
-  const Encoded e = encode(Response{5.0, -5.0, 0.0, 9.0});
+  // A tower's foot at three times the free wind is inside the range now.
+  CHECK(decode(encode(Response{3.0, -3.0, 0.0, 1.0})).along == doctest::Approx(3.0));
+  const Encoded e = encode(Response{5.0, -5.0, 0.0, 9.0}, &clamped);
+  CHECK(clamped);
   CHECK(e.along == 127);
   CHECK(e.across == -128);
   CHECK(e.turbulence == 255);
+}
+
+// A build whose layer the encoding clamps says how many cells it clamped: a 120 m tower over rough
+// ground (z0 1 m), whose floor's response runs from -3.4 to +2.7 of the free wind at 1.25 m (past
+// the old +-2 both ways) and clamps two cells even at +-4; a cube over the default ground clamps
+// none.
+TEST_CASE("wind_field: a layer the encoding clamps counts its clamped cells") {
+  const Box tower{40.0, 40.0, 10.0, 10.0, 0.0, 120.0};
+  BlockDesc desc = cube_desc(&tower);
+  desc.ny = 64;
+  desc.z0_m = 1.0;
+  BlockField f;
+  REQUIRE(build_block_field(desc, f));
+  Vector<Encoded> layer;
+  const u32 tower_clamped = encode_layer(f, 0, layer);
+  CHECK(layer.size() == f.nx * f.nz);
+  const Box cube{40.0, 40.0, 10.0, 10.0, 0.0, 20.0};
+  BlockField c;
+  REQUIRE(build_block_field(cube_desc(&cube), c));
+  const u32 cube_clamped = encode_layer(c, 0, layer);
+  MESSAGE("cells clamped at the floor: the tower ", tower_clamped, ", the cube ", cube_clamped);
+  CHECK(tower_clamped > 0u);
+  CHECK(cube_clamped == 0u);
+}
+
+TEST_CASE("wind_field: a desc is validated at the door") {
+  BlockDesc open;
+  open.box_count = 3;  // and no boxes: the open field, not a fault
+  BlockField f;
+  std::string error;
+  REQUIRE(build_block_field(open, f, &error));
+  CHECK(error.empty());
+  u32 solid = 0;
+  for (u32 n = 0; n < f.solid.size(); ++n)
+    solid += f.solid[n];
+  CHECK(solid == 0u);
+  CHECK(response_at(f, 5, 3, 5).along == doctest::Approx(1.0));
+  CHECK(f.divergence_after < 1e-12);
+
+  auto refused = [](BlockDesc d) {
+    BlockField out;
+    std::string why;
+    const bool built = build_block_field(d, out, &why);
+    MESSAGE("refused: ", why);
+    return !built && !why.empty() && out.u.empty();
+  };
+  BlockDesc d;
+  d.z0_m = 0.0;
+  CHECK(refused(d));
+  d = BlockDesc{};
+  d.z0_m = -0.1;
+  CHECK(refused(d));
+  d = BlockDesc{};
+  d.ref_m = d.z0_m;
+  CHECK(refused(d));
+  d = BlockDesc{};
+  d.nx = 65536;
+  d.ny = 65536;
+  d.nz = 1;
+  CHECK(refused(d));
+  d = BlockDesc{};
+  d.nx = 4096;
+  d.ny = 4096;
+  d.nz = 256;  // 2^32 cells, past the index type
+  CHECK(refused(d));
+  d = BlockDesc{};
+  d.nz = 0;
+  CHECK(refused(d));
+  d = BlockDesc{};
+  d.sor_omega = 2.0;
+  CHECK(refused(d));
 }

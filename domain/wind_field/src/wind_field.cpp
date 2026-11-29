@@ -116,6 +116,9 @@ bool inside_box(const Box& b, f64 wx, f64 wz) noexcept {
   return std::fabs(bx) <= b.half_x && std::fabs(bz) <= b.half_z;
 }
 
+// The engine's choice: the profile is held at its value at 2 z0 below that height, so a cell
+// nearer the ground than the roughness elements keeps a small positive wind (the log law has none
+// there; docs/subsystems/wind_field.md, "Choices that are the engine's").
 f64 log_profile(f64 y, f64 z0, f64 ref) noexcept {
   const f64 yy = y < 2.0 * z0 ? 2.0 * z0 : y;
   return std::log(yy / z0) / std::log(ref / z0);
@@ -156,6 +159,8 @@ void zone_wind(const Vector<WindBox>& boxes, f64 x, f64 y, f64 z, f64 z0, f64 re
         if (d < dw) {
           const f64 hw = b.height * std::sqrt(1.0 - (d / dw) * (d / dw));
           if (y < hw) {
+            // The recovery law and the wakes' product are the engine's choices, not URock's
+            // equation as read (wind-among-obstacles.md, "The fast models", the wake's row).
             wake *= 1.0 - std::pow(dc / d, 1.5);
             const f64 t = 1.0 + (k_cavity_turbulence - 1.0) * (1.0 - (d - dc) / (dw - dc));
             turbulence = turbulence > t ? turbulence : t;
@@ -309,11 +314,31 @@ f64 max_divergence(const BlockField& f) noexcept {
   return worst;
 }
 
-bool build_block_field(const BlockDesc& desc, BlockField& f) {
+bool build_block_field(const BlockDesc& desc, BlockField& f, std::string* error) {
   f = BlockField{};
-  if (desc.nx == 0 || desc.ny == 0 || desc.nz == 0 || !(desc.cell_m > 0.0) ||
-      !(desc.cell_y_m > 0.0))
+  auto refuse = [error](const char* why) {
+    if (error != nullptr) *error = why;
     return false;
+  };
+  if (desc.nx == 0 || desc.ny == 0 || desc.nz == 0) return refuse("the grid has no cells");
+  if (!(desc.cell_m > 0.0) || !(desc.cell_y_m > 0.0)) return refuse("a cell is not over zero");
+  if (!(desc.z0_m > 0.0)) return refuse("the roughness z0 is not over zero");
+  if (!(desc.ref_m > desc.z0_m)) return refuse("the reference height is not over z0");
+  if (!(desc.alpha_h > 0.0) || !(desc.alpha_v > 0.0)) return refuse("a modulus is not over zero");
+  if (!(desc.sor_omega > 0.0) || !(desc.sor_omega < 2.0))
+    return refuse("the over-relaxation is outside (0, 2)");
+  {
+    // Every array is indexed in u32: the largest is a face array, one cell longer on an axis.
+    // (n + 1) * m * l = cells + cells / n, largest for the shortest axis n.
+    const u64 nx = desc.nx, ny = desc.ny, nz = desc.nz;
+    const u64 limit = u64{0xffffffffu};
+    if (nx > limit / ny || nx * ny > limit / nz)
+      return refuse("the grid's arrays pass 2^32 entries");
+    const u64 cells = nx * ny * nz;
+    const u64 shortest = nx < ny ? (nx < nz ? nx : nz) : (ny < nz ? ny : nz);
+    if (cells + cells / shortest > limit) return refuse("the grid's arrays pass 2^32 entries");
+  }
+  const u32 box_count = desc.boxes != nullptr ? desc.box_count : 0;
   f.nx = desc.nx;
   f.ny = desc.ny;
   f.nz = desc.nz;
@@ -331,8 +356,8 @@ bool build_block_field(const BlockDesc& desc, BlockField& f) {
   Frame frame{std::cos(desc.to_rad), std::sin(desc.to_rad), -std::sin(desc.to_rad),
               std::cos(desc.to_rad), desc.origin_x,         desc.origin_z};
   Vector<WindBox> boxes;
-  boxes.resize(desc.box_count);
-  for (u32 n = 0; n < desc.box_count; ++n)
+  boxes.resize(box_count);
+  for (u32 n = 0; n < box_count; ++n)
     boxes[n] = wind_box(desc.boxes[n], frame);
 
   const f64 h = f.cell_m;
@@ -347,7 +372,7 @@ bool build_block_field(const BlockDesc& desc, BlockField& f) {
       const f64 z = (static_cast<f64>(k) + 0.5) * h;
       const f64 wx = world_x(x, z);
       const f64 wz = world_z(x, z);
-      for (u32 n = 0; n < desc.box_count; ++n) {
+      for (u32 n = 0; n < box_count; ++n) {
         const Box& b = desc.boxes[n];
         if (!inside_box(b, wx, wz)) continue;
         for (u32 j = 0; j < f.ny; ++j)
@@ -526,27 +551,45 @@ f64 flow_ratio(const BlockField& f, u32 i, u32 k0, u32 k1, u32 j1) noexcept {
   return open > 0.0 ? flow / open : 0.0;
 }
 
-Encoded encode(const Response& r) noexcept {
-  auto q = [](f64 x) -> i8 {
-    const long n = std::lround(x * 64.0);
+Encoded encode(const Response& r, bool* clamped) noexcept {
+  bool any = false;
+  auto q = [&any](f64 x) -> i8 {
+    const long n = std::lround(x * k_response_steps);
+    if (n < -128 || n > 127) any = true;
     return static_cast<i8>(n < -128 ? -128 : (n > 127 ? 127 : n));
   };
   Encoded e;
   e.along = q(r.along);
   e.across = q(r.across);
   e.up = q(r.up);
-  const long t = std::lround(r.turbulence * 64.0);
+  const long t = std::lround(r.turbulence * k_turbulence_steps);
+  if (t < 0 || t > 255) any = true;
   e.turbulence = static_cast<u8>(t < 0 ? 0 : (t > 255 ? 255 : t));
+  if (clamped != nullptr) *clamped = any;
   return e;
 }
 
 Response decode(Encoded e) noexcept {
   Response r;
-  r.along = static_cast<f64>(e.along) / 64.0;
-  r.across = static_cast<f64>(e.across) / 64.0;
-  r.up = static_cast<f64>(e.up) / 64.0;
-  r.turbulence = static_cast<f64>(e.turbulence) / 64.0;
+  r.along = static_cast<f64>(e.along) / k_response_steps;
+  r.across = static_cast<f64>(e.across) / k_response_steps;
+  r.up = static_cast<f64>(e.up) / k_response_steps;
+  r.turbulence = static_cast<f64>(e.turbulence) / k_turbulence_steps;
   return r;
+}
+
+u32 encode_layer(const BlockField& f, u32 j, Vector<Encoded>& out) {
+  out.clear();
+  if (j >= f.ny) return 0;
+  out.resize(f.nx * f.nz, Encoded{});
+  u32 clamped = 0;
+  for (u32 k = 0; k < f.nz; ++k)
+    for (u32 i = 0; i < f.nx; ++i) {
+      bool c = false;
+      out[k * f.nx + i] = encode(response_at(f, i, j, k), &c);
+      clamped += c ? 1u : 0u;
+    }
+  return clamped;
 }
 
 }  // namespace engine::wind_field

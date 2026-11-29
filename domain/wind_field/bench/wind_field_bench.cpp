@@ -9,31 +9,45 @@
 using namespace engine;
 using namespace engine::wind_field;
 
-// One direction of a 256 m square at 4 m cells, 64 m high: a block of nine 30 m towers on a 60 m
-// grid, 30 m streets between them. The argument is the cell size in centimetres across.
-ENGINE_BENCH_ARGS(wind_field_block, "wind_field.block_direction", 800, 400) {
+// One direction of what a 256 m city tile's build solves (the design page, "Where it is built"):
+// the tile turned into a wind blowing to 0.3 rad, plus its apron, five heights of the tallest
+// building upwind (150 m) and three across each side (90 m), 30 m downwind, to twice the roofs'
+// height (60 m); 30 m towers 30 m square on a 60 m grid over the tile and the apron alike (the
+// city goes on). The grid covers the turned tile (320 m each way) and the apron: 500 m square.
+// The argument is the cell size in centimetres.
+ENGINE_BENCH_ARGS(wind_field_tile, "wind_field.tile_direction", 800, 400) {
   const f64 cell = static_cast<f64>(state.arg()) / 100.0;
-  Box towers[9];
-  for (u32 n = 0; n < 9; ++n)
-    towers[n] = Box{68.0 + 60.0 * static_cast<f64>(n % 3),
-                    68.0 + 60.0 * static_cast<f64>(n / 3),
-                    15.0,
-                    15.0,
-                    0.0,
-                    30.0};
+  const f64 to = 0.3;
+  const f64 ex_x = std::cos(to), ex_z = std::sin(to), ez_x = -ex_z, ez_z = ex_x;
+  const f64 turned = 256.0 * (ex_x + ex_z);  // the tile's extent along either of the wind's axes
+  const f64 up = 0.5 * turned + 150.0, down = 0.5 * turned + 30.0, side = 0.5 * turned + 90.0;
+  const f64 origin_x = 128.0 - up * ex_x - side * ez_x;
+  const f64 origin_z = 128.0 - up * ex_z - side * ez_z;
+  Box towers[256];
+  u32 count = 0;
+  for (i32 a = -6; a < 10; ++a)
+    for (i32 b = -6; b < 10; ++b) {
+      const f64 x = 68.0 + 60.0 * static_cast<f64>(a), z = 68.0 + 60.0 * static_cast<f64>(b);
+      const f64 px = (x - origin_x) * ex_x + (z - origin_z) * ex_z;
+      const f64 pz = (x - origin_x) * ez_x + (z - origin_z) * ez_z;
+      if (px < 0.0 || pz < 0.0 || px > up + down || pz > 2.0 * side) continue;
+      towers[count++] = Box{x, z, 15.0, 15.0, 0.0, 30.0};
+    }
   BlockDesc desc;
   desc.boxes = towers;
-  desc.box_count = 9;
+  desc.box_count = count;
   desc.cell_m = cell;
   desc.cell_y_m = cell;
-  desc.nx = static_cast<u32>(256.0 / cell);
-  desc.nz = desc.nx;
-  desc.ny = static_cast<u32>(64.0 / cell);
-  desc.to_rad = 0.3;
+  desc.nx = static_cast<u32>(std::ceil((up + down) / cell));
+  desc.nz = static_cast<u32>(std::ceil(2.0 * side / cell));
+  desc.ny = static_cast<u32>(std::ceil(60.0 / cell));
+  desc.origin_x = origin_x;
+  desc.origin_z = origin_z;
+  desc.to_rad = to;
   BlockField field;
   while (state.keep_running()) {
     build_block_field(desc, field);
-    bench::keep(field.divergence_after);
+    bench::keep(field.divergence_after + static_cast<f64>(field.iterations));
   }
   state.set_items(static_cast<u64>(desc.nx) * desc.ny * desc.nz);
 }
