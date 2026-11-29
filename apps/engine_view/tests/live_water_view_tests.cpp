@@ -131,9 +131,9 @@ TEST_CASE("engine-view: a replayed session steps the live domain on the world's 
   const std::string log = test::data_path(std::string(ENGINE_SOURCE_DIR "/") + relative, relative);
   // With the final capture where the replay ended: a frame drawn again, which owes no tick.
   const test::TempDir tmp("live_water_replay");
-  const Run run = run_view({"--replay-input", log, "--scene", scene_path(), "--offscreen",
-                            "--width", "160", "--height", "90", "--audio", "off",
-                            "--capture", tmp.file("end.png")});
+  const Run run =
+      run_view({"--replay-input", log, "--scene", scene_path(), "--offscreen", "--width", "160",
+                "--height", "90", "--audio", "off", "--capture", tmp.file("end.png")});
   if constexpr (ENGINE_VIEW_WATER_LIVE == 0) {
     if (run.exit_code != 3) {
       CHECK(run.exit_code == 1);
@@ -279,7 +279,8 @@ TEST_CASE("engine-view: a load reads the scene's file once, with a live domain o
     for (const JsonValue& e : events->as_array()) {
       std::string_view ph, name;
       if (&e == file_stage || !e.find("ph")->get_string(ph) || ph != "X") continue;
-      if (write_json(*e.find("tid")) != tid || write_json(*e.find("args")->find("parent")) != parent)
+      if (write_json(*e.find("tid")) != tid ||
+          write_json(*e.find("args")->find("parent")) != parent)
         continue;
       REQUIRE(e.find("name")->get_string(name));
       u64 read = 0;
@@ -367,5 +368,71 @@ TEST_CASE("engine-view: a water body drawn from a live domain moves with its sta
     std::string again_two;
     REQUIRE(io::read_file(tmp.file("b-00119.png"), again_two) == io::Status::Ok);
     CHECK(again_two == two);
+  }
+}
+
+TEST_CASE("engine-view: a hollow on the scene's own ground fills, spills and leaves, counted") {
+  // W211 (water_live.md, "A domain over a scene's own ground"): content/test-scenes/
+  // live-water-hollow, offscreen for twenty seconds of the world's ticks. The bed is the drawn
+  // ground, a source of 0.5 m^3/s gives what the block says, water has left through the open east
+  // edge by the end, the account closes, and two runs give the same bytes.
+  const char* relative = "content/test-scenes/live-water-hollow/scene.json";
+  const std::string scene =
+      test::data_path(std::string(ENGINE_SOURCE_DIR "/") + relative, relative);
+  constexpr u32 k_hollow_frames = 1200;
+  const std::vector<std::string> args = {
+      "--scene", scene, "--offscreen", "--frames", std::to_string(k_hollow_frames),
+      "--width", "64",  "--height",    "36",       "--audio",
+      "off"};
+  const Run run = run_view(args);
+  if constexpr (ENGINE_VIEW_WATER_LIVE == 0) {
+    if (run.exit_code != 3) {
+      CHECK(run.exit_code == 1);
+      CHECK(run.output.find("which this build does not have") != std::string::npos);
+    }
+  } else if (run.exit_code == 3) {
+    MESSAGE("engine-view unavailable here: " << run.output);
+  } else {
+    REQUIRE_MESSAGE(run.exit_code == 0, run.output);
+    JsonValue summary;
+    REQUIRE_MESSAGE(summary_of(run, summary), run.output);
+    const JsonValue* block = summary.find("live_water");
+    REQUIRE_MESSAGE(block != nullptr, run.output);
+    REQUIRE(block->is_object());
+    CHECK(std::string(block->find("tier")->as_string()) == "live");
+    CHECK(std::string(block->find("bed")->as_string()) == "ground");
+    CHECK(std::string(block->find("bed_ground")->as_string()) == "grid");
+    CHECK(std::string(block->find("open_edges")->as_string()) == "east");
+    CHECK(number(*block, "nx") == 72.0);
+    CHECK(number(*block, "ny") == 40.0);
+    CHECK(number(*block, "ticks_stepped") == k_hollow_frames);
+    CHECK(number(*block, "ticks_dropped") == 0.0);
+    CHECK(number(*block, "overruns") == 0.0);
+    const f64 substeps = number(*block, "substeps");
+    // The sources gave the block's discharge over the card's time, less what is still owed, to
+    // single precision's round-off a step.
+    const f64 owed = number(*block, "source_owed_m3");
+    CHECK(owed == doctest::Approx(0.5 * number(*block, "time_s")));
+    CHECK(std::fabs(number(*block, "source_m3") + number(*block, "source_remainder_m3") - owed) <=
+          substeps / 16777216.0 * owed);
+    // Water has left through the open edge.
+    CHECK(number(*block, "open_out_m3") > 0.0);
+    // The account closes: held + out == tick 0 + sources + round-off.
+    CHECK(std::fabs(number(*block, "account_drift_m3")) <= number(*block, "account_bound_m3"));
+    MESSAGE("hollow: source " << number(*block, "source_m3") << " out "
+                              << number(*block, "open_out_m3") << " held "
+                              << number(*block, "volume_m3") << " drift "
+                              << number(*block, "account_drift_m3") << " bound "
+                              << number(*block, "account_bound_m3") << " hash "
+                              << block->find("state_hash")->as_string());
+
+    const Run again = run_view(args);
+    REQUIRE_MESSAGE(again.exit_code == 0, again.output);
+    JsonValue second;
+    REQUIRE(summary_of(again, second));
+    const JsonValue* block2 = second.find("live_water");
+    REQUIRE(block2 != nullptr);
+    CHECK(std::string(block2->find("state_hash")->as_string()) ==
+          std::string(block->find("state_hash")->as_string()));
   }
 }

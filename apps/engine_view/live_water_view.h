@@ -20,10 +20,8 @@ class Device;
 }  // namespace engine::gfx
 namespace engine::renderer {
 class SceneRenderer;
+struct SceneData;
 }  // namespace engine::renderer
-namespace engine::scene {
-struct LiveWater;
-}  // namespace engine::scene
 namespace engine::water_live {
 class LiveWater;
 }  // namespace engine::water_live
@@ -33,12 +31,14 @@ namespace engine::view {
 class FlySession;
 
 /// Takes the scene's `live_water` block as the renderer's read of the file carried it
-/// (`renderer::SceneData::live_water`; null for a scene with none, `scene_path` for the sentences)
-/// and, for a live domain, makes the domain, the scheduler and the frame step on `renderer`. True
-/// with nothing made for a scene with none or a baked one; true with the domain running baked (one
-/// line on stderr, the summary saying why) when the device refuses it; false with a sentence for a
-/// block the capability refuses, or a live domain in a build without the capability.
-bool live_water_load(const scene::LiveWater* block, const std::string& scene_path,
+/// (`renderer::SceneData::live_water`; none for a scene with none, `scene_path` for the sentences)
+/// and, for a live domain, makes the domain, the scheduler and the frame step on `renderer`; the
+/// bed from the scene's drawn ground and its baked water from the same `scene` (W211,
+/// water_live.md, "A domain over a scene's own ground"). True with nothing made for a scene with
+/// none or a baked one; true with the domain running baked (one line on stderr, the summary saying
+/// why) when the device refuses it; false with a sentence for a block the capability refuses, or a
+/// live domain in a build without the capability.
+bool live_water_load(const renderer::SceneData& scene, const std::string& scene_path,
                      const gfx::Device& device, renderer::SceneRenderer& renderer,
                      std::string* error);
 
