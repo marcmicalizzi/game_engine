@@ -4,7 +4,7 @@ A live domain of water over the scene's own ground, drawn and shaded: a source o
 
 ## Watch it
 
-From the repository's root, a release build, in a window:
+From the repository's root, a release build, in a window. Once per checkout first, `build\msvc-release\bin\engine-content.exe matgen`: the ground's soil is one of its generated sets, which git ignores and no build step makes, and without them the load stops naming the missing image (the cases read the scene with its ground's materials removed, so they need none).
 
 ```powershell
 build\msvc-release\bin\engine-view.exe --scene content\test-scenes\live-water-hollow\scene.json --camera-path content\test-scenes\live-water-hollow\camera.json --width 1280 --height 720 --lod 1e-30
@@ -33,12 +33,12 @@ The domain is 15 m by 8 m from (−8, −4), cells of 0.25 m (60 by 32), datum �
 
 ## What it does at the world's own rate
 
-Measured on the RTX 5090 (`msvc-debug`, 2026-11-29, offscreen, 1,200 frames at 1280 × 720): the source gave 12.0000009 m³ over the card's 20.000001 s; 4.0507 m³ had left through the east edge, a third of it; the domain held 7.9493 m³ over 934 of its 1,920 cells, 0.51 m at the deepest; the account (held + out − sources − round-off) closed to 7.2e-7 m³ against its bound of 4.4e-3 m³; one sub-step every tick, no overrun, nothing dropped. The bed took 2.0 ms to sample (2,108 points of the grid), and the drawn grid's triangles lie within 5.5 mm of the terrain's own height function at the cells' centres (`bed_point_diff_max_m`). State hash `238cc9de24474e3f`, the same at 64 × 36.
+Measured on the RTX 5090 (`msvc-debug`, 2026-11-29, offscreen, 1,200 frames at 1280 × 720): the source gave 12.0000009 m³ over the card's 20.000001 s; 4.0507 m³ had left through the east edge, a third of it; the domain held 7.9493 m³ over 934 of its 1,920 cells, 0.51 m at the deepest; the account (held + out − sources − round-off) closed to 7.2e-7 m³ against its bound of 4.4e-3 m³; one sub-step every tick, no overrun, nothing dropped (the card chooses its sub-steps from the speeds it computes, two nearby tunings took two, and the margin to a second was not measured; the case allows two). The bed took 2.0 ms to sample (2,108 points of the grid), and the drawn grid's triangles lie within 5.5 mm of the terrain's own height function at the cells' centres (`bed_point_diff_max_m`). State hash `238cc9de24474e3f`, the same at 64 × 36.
 
 ## The cases
 
 `apps/engine_view/tests/live_water_view_tests.cpp`:
-- "a hollow on the scene's own ground fills, spills and leaves, counted": 1,200 frames offscreen at 64 × 36; the bed within 2 cm of the provider's surface, one sub-step a tick, the source's volume against the discharge the scene states, at least a fifth of it out through the open edge and a hundred times the account's bound, the account closed, and two runs on one state hash.
+- "a hollow on the scene's own ground fills, spills and leaves, counted": 1,200 frames offscreen at 64 × 36; the bed within 2 cm of the provider's surface, at most two sub-steps a tick, the body lifted, the source's volume against the discharge the scene states, at least a fifth of it out through the open edge and a hundred times the account's bound, the account closed, and two runs on one state hash.
 - "a grid body that nothing lifts is said, not parked in silence": the same scene with its tier baked says on stderr and in the summary's `body_not_drawn` that the body is not drawn and why.
 
 The captures, offscreen (each a flight of its own; `--raster rt` for the ray path):

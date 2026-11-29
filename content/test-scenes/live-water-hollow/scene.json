@@ -1,7 +1,7 @@
 {
   "format": "engine.scene.v1",
   "name": "live-water-hollow: a hollow on a slope fills, spills and leaves",
-  "description": "One live domain of water over the scene's own ground (W211), drawn and shaded (W212): a slope of bare soil falling east from a ridge, a hollow on its flank, a source of 1 m^3/s on the uphill side and the domain's east edge open on the slope. The hollow fills in about seven seconds, spills over its downhill lip and the water runs out through the east edge; a water body whose grid is the domain's draws it, under a late afternoon sun low in the west that the camera, on the downhill side, looks towards.",
+  "description": "One live domain of water over the scene's own ground (W211), drawn and shaded (W212): a slope of bare soil falling east from a ridge, a hollow on its flank, a source of 0.6 m^3/s on the uphill side and the domain's east edge open on the slope. The hollow fills and is spilling over its downhill lip by about six seconds, and the water runs out through the east edge; a water body whose grid is the domain's draws it, under a late afternoon sun low in the west that the camera, on the downhill side, looks towards.",
   "camera_path": "camera.json",
   "sky": {
     "latitude_deg": 31.1,
