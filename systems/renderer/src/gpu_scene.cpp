@@ -3235,8 +3235,9 @@ bool GpuScene::set_instance_static_weights(u32 instance, std::span<const f32> we
 // instance), the level's offset the grid's datum less the body's level, the dry depth the live
 // state's (`water_live::Config`'s default, until a host names the state's own with its source) and
 // the park the rim's (`k_water_bank_park_m`). The spheres take the surface's reach: from the rest
-// pose, parked under the deepest ground, to two metres over the highest bank the depth map stores — a ceiling stated rather than known, since the state is
-// not read at load (water.md lists what a reach per tile would take).
+// pose, parked under the deepest ground, to two metres over the highest bank the depth map stores —
+// a ceiling stated rather than known, since the state is not read at load (water.md lists what a
+// reach per tile would take).
 bool GpuScene::make_water_live(Vector<u32>& live_of, std::string* error) {
   water_live_deforms_.clear();
   water_live_instances_.clear();
@@ -3301,9 +3302,9 @@ bool GpuScene::make_water_live(Vector<u32>& live_of, std::string* error) {
 }
 
 // Each slot's copy of a live record names that slot's copy of its grid. The copies are written here,
-// with the table, and a frame writes only the water's words of a scene that neither skins nor
-// morphs; a skinned or morphed frame rewrites its records from the static table, whose live record
-// names slot 0's grid, so there every slot reads slot 0's (water.md, "A body drawn from the live
+// with the table; a skinned or morphed frame rewrites its records from the static table, whose live
+// record names slot 0's grid, and the frame's recording puts its own slot's grid back in each
+// (scene_renderer.cpp), so every slot reads its own (water.md, "A body drawn from the live
 // state").
 void GpuScene::stamp_water_live_slots() noexcept {
   if (deform_frames.mapped == nullptr) return;

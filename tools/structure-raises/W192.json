@@ -1,15 +1,15 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W192",
-  "reason": "W192 (2026-11-27 and 28): a water body drawn from a live state (the grid's descriptor, slot copies, reads seam and wiring in GpuScene; in record_frame the pool and shadow deform passes declaring the live state as reads and the per-slot grid restored where a frame rewrites its records; engine_view's guard in its case; water.md's section with what the rasterizers and the ray path draw and the case that holds them, renderer.md's sentence)",
+  "reason": "W192 (2026-11-27 and 28): a water body drawn from a live state (the grid's descriptor, slot copies, reads seam and wiring in GpuScene; in record_frame the pool and shadow deform passes declaring the live state as reads and the per-slot grid restored where a frame rewrites its records; engine_view's guard in its case; water.md's section with what the rasterizers and the ray path draw and the case that holds them, renderer.md's sentence); 2026-11-29, the read's mends: the dry depth as passed, the skinned frame's slot grids, the open items and the commands to look",
   "date": "2026-11-29",
   "by": "Marc Micalizzi",
   "deltas": {
     "renderer.record_frame.lines": 6,
-    "renderer.gpu_scene_cpp.lines": 140,
+    "renderer.gpu_scene_cpp.lines": 141,
     "renderer.gpu_scene_h.lines": 64,
     "engine_view.if_engine_view": 1,
-    "page:docs/subsystems/renderer.md": 432,
-    "page:docs/subsystems/water.md": 9994
+    "page:docs/subsystems/renderer.md": 591,
+    "page:docs/subsystems/water.md": 11915
   }
 }

@@ -58,7 +58,7 @@ bool record_step(const renderer::FrameStepContext& context, void* user, std::str
     const water_live::StateView view = state.water.reader(*context.graph);
     const renderer::GpuScene& scene = state.renderer->scene();
     scene.set_water_live_source(state.body, view.state_address, view.bed_address, context.slot,
-                                water_live::StepParams{}.dry_depth_m);  // the state's own
+                                water_live::StepParams{}.dry_depth_m);  // the solver's default
     scene.set_water_live_reads(context.graph, view.state, view.bed);
   }
   return true;
