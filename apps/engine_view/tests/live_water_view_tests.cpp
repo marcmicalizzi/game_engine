@@ -320,3 +320,52 @@ TEST_CASE("engine-view: a scene with no live domain has no live water and no fra
   REQUIRE_MESSAGE(steps != nullptr, run.output);
   CHECK(number(*steps, "max") == 0.0);
 }
+
+#if ENGINE_VIEW_WATER_LIVE && ENGINE_VIEW_WATER
+constexpr bool k_live_and_still = true;  // the scene names both blocks
+#else
+constexpr bool k_live_and_still = false;
+#endif
+
+// **The body drawn from the domain** (W192, first slice; docs/subsystems/water.md, "A body drawn
+// from the live state"): content/test-scenes/live-water-drawn, a water body whose grid is the
+// domain's. Every recording hands the body this frame's state, so the picture at one second and at
+// two differ (the dam break's front has moved), and two runs give the same bytes at each.
+TEST_CASE("engine-view: a water body drawn from a live domain moves with its state") {
+  const char* relative = "content/test-scenes/live-water-drawn/scene.json";
+  const std::string scene = test::data_path(std::string(ENGINE_SOURCE_DIR "/") + relative, relative);
+  const char* camera_relative = "content/test-scenes/live-water-drawn/camera.json";
+  const std::string camera =
+      test::data_path(std::string(ENGINE_SOURCE_DIR "/") + camera_relative, camera_relative);
+  const test::TempDir tmp("live_water_drawn");
+  const auto run_once = [&](const std::string& stem) {
+    return run_view({"--scene", scene, "--camera-path", camera, "--offscreen", "--frames", "120",
+                     "--capture-every", "60", "--capture", tmp.file(stem + ".png"), "--lod",
+                     "1e-30", "--width", "160", "--height", "90", "--audio", "off"});
+  };
+  const Run run = run_once("a");
+  if constexpr (!k_live_and_still) {  // either capability off: the scene is refused
+    if (run.exit_code != 3) {
+      CHECK(run.exit_code == 1);
+      CHECK(run.output.find("which this build does not have") != std::string::npos);
+    }
+  } else if (run.exit_code == 3) {
+    MESSAGE("engine-view unavailable here: " << run.output);
+  } else {
+    REQUIRE_MESSAGE(run.exit_code == 0, run.output);
+    JsonValue summary;
+    REQUIRE_MESSAGE(summary_of(run, summary), run.output);
+    const JsonValue* block = summary.find("live_water");
+    REQUIRE_MESSAGE(block != nullptr, run.output);
+    CHECK(number(*block, "ticks_stepped") == 120.0);
+    std::string one, two;
+    REQUIRE(io::read_file(tmp.file("a-00059.png"), one) == io::Status::Ok);
+    REQUIRE(io::read_file(tmp.file("a-00119.png"), two) == io::Status::Ok);
+    CHECK(one != two);  // the front moved between the first second and the second
+    const Run again = run_once("b");
+    REQUIRE_MESSAGE(again.exit_code == 0, again.output);
+    std::string again_two;
+    REQUIRE(io::read_file(tmp.file("b-00119.png"), again_two) == io::Status::Ok);
+    CHECK(again_two == two);
+  }
+}

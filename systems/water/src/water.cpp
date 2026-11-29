@@ -133,9 +133,33 @@ bool read_body(const scene::WaterBody& block, Body& out, std::string* error) {
   const bool circle = block.shape.circle.has_value();
   const bool polygon = !block.shape.polygon.empty();
   const bool fill = block.shape.fill.has_value();
-  if (static_cast<int>(circle) + static_cast<int>(polygon) + static_cast<int>(fill) != 1)
-    return fail("its shape must be exactly one of a circle and a polygon, or a fill");
-  if (fill) {
+  const bool grid = block.shape.grid.has_value();
+  if (static_cast<int>(circle) + static_cast<int>(polygon) + static_cast<int>(fill) +
+          static_cast<int>(grid) !=
+      1) {
+    return fail(grid ? "its shape must be exactly one of a circle, a polygon, a fill and a grid"
+                     : "its shape must be exactly one of a circle and a polygon, or a fill");
+  }
+  if (grid) {
+    // A body drawn from a live state (water.md, "A body drawn from the live state"; W192): centred
+    // on its grid, one vertex a cell.
+    const scene::WaterGrid& g = *block.shape.grid;
+    if (g.nx < 2 || g.nz < 2) return fail("its grid needs at least two cells along each axis");
+    if (!(g.cell_m > 0.0f) || !finite(g.cell_m)) return fail("its grid's cell_m must be positive");
+    if (u64{g.nx} * u64{g.nz} > k_max_vertices)
+      return fail("its grid has " + std::to_string(u64{g.nx} * u64{g.nz}) +
+                  " cells, past the mesh's " + std::to_string(k_max_vertices) + " vertices");
+    if (!std::isfinite(g.corner.x) || !std::isfinite(g.corner.y) || !std::isfinite(g.corner.z))
+      return fail("its grid's corner is not a number");
+    out.grid = true;
+    out.grid_nx = g.nx;
+    out.grid_nz = g.nz;
+    out.grid_cell_m = g.cell_m;
+    out.grid_corner = g.corner;
+    const f64 cell = static_cast<f64>(g.cell_m);
+    out.center = WorldPos{g.corner.x + 0.5 * cell * static_cast<f64>(g.nx), block.level_m,
+                          g.corner.z + 0.5 * cell * static_cast<f64>(g.nz)};
+  } else if (fill) {
     // A body that fills (water.md, "A body that fills"): centred on its seed; the flood needs the
     // ground, so it is `fill_body`'s, when the scene's ground is known.
     const scene::WaterFill& f = *block.shape.fill;
@@ -280,6 +304,12 @@ bool read_body(const scene::WaterBody& block, Body& out, std::string* error) {
 
 f32 inside_distance(const Body& body, f32 x, f32 z) noexcept {
   if (body.fill) return fill_value(body, x, z);
+  if (body.grid) {
+    // The grid's rectangle, about its centre: the nearest side.
+    const f32 hx = 0.5f * body.grid_cell_m * static_cast<f32>(body.grid_nx);
+    const f32 hz = 0.5f * body.grid_cell_m * static_cast<f32>(body.grid_nz);
+    return std::min(hx - std::fabs(x), hz - std::fabs(z));
+  }
   if (body.circle()) return body.radius_m - length2(Vec2{x, z});
   // The one answer (scene_gen/water_outline.h, W188): the nearest edge, signed by even-odd.
   return static_cast<f32>(scene_gen::water_polygon_signed_distance(
@@ -297,7 +327,8 @@ bool in_outline(const Body& body, f32 x, f32 z) noexcept {
       return std::fabs(x) <= body.fill_extent_m && std::fabs(z) <= body.fill_extent_m;
     return fill_value(body, x, z) > 0.0f;
   }
-  if (body.circle()) return inside_distance(body, x, z) >= 0.0f;
+  // A grid (W192): its rectangle, as a circle is its disc.
+  if (body.circle() || body.grid) return inside_distance(body, x, z) >= 0.0f;
   return scene_gen::water_polygon_contains(body.polygon, static_cast<f64>(x), static_cast<f64>(z));
 }
 
@@ -437,6 +468,10 @@ bool build_mesh(const Body& body, const scene_gen::Ground& ground, Mesh& out, st
     build_fill_mesh(body, ground, out);
     return true;
   }
+  if (body.grid) {
+    build_grid_mesh(body, ground, out);
+    return true;
+  }
   if (!body.circle() && !body.star) return build_polygon_mesh(body, ground, out, error);
   out = Mesh{};
   f32 spacing = spacing_for(body);
@@ -544,6 +579,57 @@ bool build_mesh(const Body& body, const scene_gen::Ground& ground, Mesh& out, st
   return true;
 }
 
+Vec2 grid_vertex(const Body& body, u32 i, u32 j) noexcept {
+  const f64 cell = static_cast<f64>(body.grid_cell_m);
+  const f64 hx = 0.5 * cell * static_cast<f64>(body.grid_nx);
+  const f64 hz = 0.5 * cell * static_cast<f64>(body.grid_nz);
+  return Vec2{static_cast<f32>((static_cast<f64>(i) + 0.5) * cell - hx),
+              static_cast<f32>((static_cast<f64>(j) + 0.5) * cell - hz)};
+}
+
+void build_grid_mesh(const Body& body, const scene_gen::Ground& ground, Mesh& out) {
+  out = Mesh{};
+  const u32 nx = body.grid_nx;
+  const u32 nz = body.grid_nz;
+  if (nx < 2 || nz < 2 || u64{nx} * u64{nz} > k_max_vertices) return;
+  out.spacing = body.grid_cell_m;
+  out.near_spacing = body.grid_cell_m;
+  const u32 count = nx * nz;
+  out.positions.reserve(count);
+  out.normals.reserve(count);
+  out.uvs.reserve(count);
+  for (u32 j = 0; j < nz; ++j) {
+    for (u32 i = 0; i < nx; ++i) {
+      const Vec2 p = grid_vertex(body, i, j);
+      const WorldPos at{body.center.x + static_cast<f64>(p.x), body.level_m,
+                        body.center.z + static_cast<f64>(p.y)};
+      // The depth under the vertex at the load, as every water mesh carries it: the cluster DAG
+      // keeps its detail over relief by it (the live state draws the surface; this is the still
+      // body's depth at the block's level).
+      const f32 depth = static_cast<f32>(std::max(0.0, body.level_m - ground.surface(at)));
+      out.max_depth = std::max(out.max_depth, depth);
+      out.positions.push_back(Vec3{p.x, 0.0f, p.y});  // parked below, once the deepest is known
+      out.normals.push_back(Vec3{0.0f, 1.0f, 0.0f});
+      out.uvs.push_back(Vec2{k_grid_edge_m, depth});
+    }
+  }
+  // **The rest pose is parked** under the deepest ground the grid lies over, by the rim's park:
+  // whatever draws the rest pose (an entry the pool had no room for, a pass with no pool) draws
+  // nothing above the ground, where a sheet at the level would cover dry ground with still water.
+  const f32 rest_y = -(out.max_depth + k_grid_park_m);
+  for (Vec3& p : out.positions)
+    p.y = rest_y;
+  out.indices.reserve((nx - 1) * (nz - 1) * 6);
+  for (u32 j = 0; j + 1 < nz; ++j) {
+    for (u32 i = 0; i + 1 < nx; ++i) {
+      // (x, z), (x, z + 1), (x + 1, z) turns counter-clockwise seen from +y.
+      const u32 a = j * nx + i;
+      for (const u32 v : {a, a + nx, a + 1, a + 1, a + nx, a + nx + 1})
+        out.indices.push_back(v);
+    }
+  }
+}
+
 Vector<u8> mesh_glb(const Mesh& mesh, Vec3 shallow, f32 roughness) {
   Vector<u8> bin;
   Vec3 lo{1e30f, 1e30f, 1e30f};
@@ -632,8 +718,8 @@ void build_depth_map(const Body& body, const Mesh& mesh, const scene_gen::Ground
   out = DepthMap{};
   if (mesh.positions.empty()) return;
   // The bounding square of the outline: the edge ring is the first `edge` vertices; a lattice mesh
-  // (a body that fills, a polygon that is not star-shaped) has no ring, and its every vertex is
-  // within its edge.
+  // (a body that fills, a polygon that is not star-shaped, a grid) has no ring, and its every
+  // vertex is within its edge.
   f32 lo_x = 1e30f, lo_z = 1e30f, hi_x = -1e30f, hi_z = -1e30f;
   const u32 bounding = mesh.edge == 0 ? mesh.positions.size() : mesh.edge;
   for (u32 i = 0; i < bounding; ++i) {

@@ -21,6 +21,7 @@
 #include <domain/gfx/rt_keep.h>
 #include <domain/gfx/sky.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <domain/gfx/water_live_grid.h>
 #include <domain/gfx/water_spectrum.h>
 #include <domain/gfx/water_swash.h>
 
@@ -343,6 +344,11 @@ ENGINE_EXPECT_SIZE(112, 8, gfx::WaterShore);
 // second pass: the first train's own height (in the old pad) and the second train's height, period
 // and wavenumber, and a pad to the address's alignment.
 ENGINE_EXPECT_SIZE(648, 8, gfx::WaterSurface);
+// A live body's grid (water_live_grid.h; W192, 2026-11-27), GPU-mirrored by deform.slang's
+// `WaterLiveGrid` and named by a water record's `cache` word: the state's and the bed's
+// addresses, the grid, the level's offset from the datum, the dry depth and the park depth, and
+// four reserved words to a 16-byte stride.
+ENGINE_EXPECT_SIZE(64, 8, gfx::WaterLiveGrid);
 
 // The sky (sky.h; docs/subsystems/gfx.md, "The sky"): the air, the lights, the eye, the celestial
 // frame, the exposure, the tables' addresses, and a view's inverse projection and pixel angle for

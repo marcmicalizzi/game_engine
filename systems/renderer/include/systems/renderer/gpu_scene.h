@@ -33,11 +33,13 @@
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/ground_detail.h>
 #include <domain/gfx/opacity_micromap.h>
+#include <domain/gfx/render_graph.h>
 #include <domain/gfx/resources.h>
 #include <domain/gfx/rhi.h>
 #include <domain/gfx/rt_keep.h>
 #include <domain/gfx/shader_library.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <domain/gfx/water_live_grid.h>
 #include <systems/renderer/crown_priors.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/flora_poser.h>
@@ -1039,6 +1041,54 @@ class GpuScene {
   std::span<const u32> water_deforms() const noexcept {
     return {water_deforms_.data(), water_deforms_.size()};
   }
+  // **The bodies drawn from a live state** (W192; water.md, "A body drawn from the live state"):
+  // a body whose shape is a grid has a water record whose `cache` word names its
+  // `gfx::WaterLiveGrid`, one copy per frame slot in a host-visible buffer, so a host can name each
+  // recording's state copy without racing a frame in flight. Until a source is set the grid reads
+  // a zero bed and a zero depth, which is dry everywhere: every vertex parked under the datum.
+  // `water_live_deforms()[k]` is live body k's record; its `water_live_instance(k)` its instance.
+  u32 water_live_count() const noexcept { return water_live_deforms_.size(); }
+  std::span<const u32> water_live_deforms() const noexcept {
+    return {water_live_deforms_.data(), water_live_deforms_.size()};
+  }
+  u32 water_live_instance(u32 k) const noexcept {
+    return k < water_live_instances_.size() ? water_live_instances_[k] : ~0u;
+  }
+  // Slot `slot`'s copy of live body k's grid, for that slot's copy of the record.
+  u64 water_live_grid_address(u32 slot, u32 k) const noexcept;
+  // The same for deform record `d`: its slot's grid when `d` is a live body's record, else 0 (a
+  // frame that rewrites its records from the static table puts each slot's grid back by it).
+  u64 water_live_cache(u32 slot, u32 d) const noexcept {
+    for (u32 k = 0; k < water_live_deforms_.size(); ++k)
+      if (water_live_deforms_[k] == d) return water_live_grid_address(slot, k);
+    return 0;
+  }
+  // Live body k reads `state` (plane 0 of a copy: nx * nz f32 depths) and `bed` (nx * nz f32 above
+  // the grid's datum) in frame slot `slot`'s recordings, or in every slot's with `~0u` (a stand-in
+  // set once between frames). Both addresses must outlive the recordings that read them; 0 for
+  // either goes back to the zero buffer. False past the live bodies.
+  // Const because it writes only the grids' host-visible copies, which a const scene's renderer
+  // hands a host (`SceneRenderer::scene`).
+  // `dry_depth_m` at or above zero replaces the grid's dry depth with the state's own.
+  bool set_water_live_source(u32 k, u64 state, u64 bed, u32 slot = ~0u,
+                             f32 dry_depth_m = -1.0f) const noexcept;
+  // **The state's barrier** (W192): the state and bed as `graph` imported them this recording, which
+  // the pool pass declares as reads so the graph orders it after the step that wrote them, not by
+  // the luck of a global barrier. Cleared by naming another graph; none for a stand-in source.
+  void set_water_live_reads(const gfx::RenderGraph* graph, gfx::RgBuffer state,
+                            gfx::RgBuffer bed) const noexcept;
+  std::span<const gfx::RgBuffer> water_live_reads(const gfx::RenderGraph* graph) const noexcept {
+    if (graph == nullptr || graph != water_live_graph_) return {};
+    return {water_live_reads_, water_live_read_count_};
+  }
+  // Live body k's grid's world corner (cell (0, 0)'s low corner; y the datum), as the scene gave it.
+  WorldPos water_live_corner(u32 k) const noexcept {
+    return k < water_live_corners_.size() ? water_live_corners_[k] : WorldPos{};
+  }
+  // Live body k's grid as the load made it (the state, bed and slot copies aside).
+  const gfx::WaterLiveGrid* water_live_grid(u32 k) const noexcept {
+    return k < water_live_load_.size() ? &water_live_load_[k] : nullptr;
+  }
   // **The scene's wind on the water** (scene_wind.h; gfx.md, "The wind a scene names"; W136): the
   // copies that bring every body that draws a wave table to the sea of sky time `sky_time_s`, made
   // by the frame's "water wind" transfer into `materials` and `water_surfaces()`; empty when
@@ -1919,6 +1969,9 @@ class GpuScene {
   bool create_flora(std::string* error);
   bool make_flora_poses(std::string* error);
   bool make_deform_tables(bool frames, std::string* error);
+  // W192: the live bodies' grids and their slot copies; `live_of[i]` the instance's live body.
+  bool make_water_live(Vector<u32>& live_of, std::string* error);
+  void stamp_water_live_slots() noexcept;
   // One record of the deform table, written into the static table and, when a frame keeps copies
   // and nothing rewrites them every frame, into every copy (S100).
   void put_deform_record(u32 index, const gfx::DeformDesc& desc) noexcept;
@@ -2483,6 +2536,17 @@ class GpuScene {
   Vector<gfx::BufferResource> water_fields_;
   Vector<u32> water_surface_of_;
   Vector<u32> water_deforms_;
+  // W192: the live bodies' records and instances, their grids as loaded, the zero buffer their
+  // grids read until a source is set, and the grids' slot copies (k_joint_slots x count, mapped).
+  Vector<u32> water_live_deforms_;
+  Vector<u32> water_live_instances_;
+  Vector<gfx::WaterLiveGrid> water_live_load_;
+  gfx::BufferResource water_live_zero_;
+  gfx::BufferResource water_live_grids_;
+  Vector<WorldPos> water_live_corners_;
+  mutable const gfx::RenderGraph* water_live_graph_ = nullptr;
+  mutable gfx::RgBuffer water_live_reads_[2];
+  mutable u32 water_live_read_count_ = 0;
   Vector<SurfRecord> water_surf_;  // S113: the surf's records by mesh (`surf_table`)
   Vector<u32> water_surf_first_;   // by mesh: where its records start
   Vector<u32> water_surf_count_;   // and how many (0: not a body, or none)

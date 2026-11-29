@@ -5,6 +5,7 @@
 #include <core/json/json.h>
 #include <schemas/scene.h>
 
+#include <cmath>
 #include <cstdio>
 #include <memory>
 
@@ -17,6 +18,7 @@
 
 #include <domain/sim/scheduler.h>
 #include <systems/renderer/frame_step.h>
+#include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/water_live/live_water.h>
 
@@ -40,13 +42,26 @@ struct State {
   u32 session_hz = 0;
   const f64* world_rate = nullptr;
   bool said_freeze = false;
+  // W192: the renderer, and the scene's body drawn from this domain (its live body index), or ~0u.
+  renderer::SceneRenderer* renderer = nullptr;
+  u32 body = ~0u;
 };
 
 std::unique_ptr<State> g_state;
 
 bool record_step(const renderer::FrameStepContext& context, void* user, std::string* error) {
-  return static_cast<State*>(user)->water.record(*context.graph, context.timer, k_zone,
-                                                 context.slot, error);
+  State& state = *static_cast<State*>(user);
+  if (!state.water.record(*context.graph, context.timer, k_zone, context.slot, error)) return false;
+  // W192 (water.md, "A body drawn from the live state"): the body's grid reads this recording's
+  // current copy, and the pool pass declares the step's buffers as reads.
+  if (state.body != ~0u && state.renderer != nullptr) {
+    const water_live::StateView view = state.water.reader(*context.graph);
+    const renderer::GpuScene& scene = state.renderer->scene();
+    scene.set_water_live_source(state.body, view.state_address, view.bed_address, context.slot,
+                                water_live::StepParams{}.dry_depth_m);  // the state's own
+    scene.set_water_live_reads(context.graph, view.state, view.bed);
+  }
+  return true;
 }
 
 void commit_step(const renderer::FrameStepCommit& commit, void* user) {
@@ -103,7 +118,17 @@ void live_water_attach(FlySession& session, u32 session_hz, const f64* world_rat
 bool live_water_load(const scene::LiveWater* block, const std::string& scene_path,
                      const gfx::Device& device, renderer::SceneRenderer& renderer,
                      std::string* error) {
-  if (block == nullptr) return true;
+  if (block == nullptr) {
+    // W192: a water body whose shape is a grid is drawn from a live domain, and with none it would
+    // stand parked under the ground for the whole run: refused, as a grid no domain matches is.
+    if (renderer.scene().water_live_count() > 0) {
+      if (error != nullptr)
+        *error = scene_path + ": a water body's shape is a grid, which is drawn from a live domain, " +
+                 "and the scene names none (its live_water block)";
+      return false;
+    }
+    return true;
+  }
   auto state = std::make_unique<State>();
   water_live::DomainDesc domain;
   if (!water_live::domain_from_block(*block, domain, error)) {
@@ -131,6 +156,29 @@ bool live_water_load(const scene::LiveWater* block, const std::string& scene_pat
         return false;
       }
       state->registered = true;
+      // W192: the body drawn from this domain is the grid body whose grid is the domain's.
+      const renderer::GpuScene& scene = renderer.scene();
+      for (u32 k = 0; k < scene.water_live_count(); ++k) {
+        const gfx::WaterLiveGrid* g = scene.water_live_grid(k);
+        const WorldPos c = scene.water_live_corner(k);
+        const bool same = g->nx == domain.grid.nx && g->ny == domain.grid.ny &&
+                          g->cell_m == domain.grid.cell_m &&
+                          std::fabs(c.x - domain.grid.origin.x) < 1e-6 &&
+                          std::fabs(c.y - domain.grid.origin.y) < 1e-6 &&
+                          std::fabs(c.z - domain.grid.origin.z) < 1e-6;
+        if (same) {
+          state->body = k;
+          break;
+        }
+      }
+      if (scene.water_live_count() > 0 && state->body == ~0u) {
+        if (error != nullptr)
+          *error = scene_path + ": no water body's grid is live domain \"" + domain.name +
+                   "\"'s (the same corner, cells and cell size)";
+        renderer.remove_frame_step(&record_step, state.get());
+        return false;
+      }
+      state->renderer = &renderer;
     }
   }
   g_state = std::move(state);
