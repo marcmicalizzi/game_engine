@@ -1,5 +1,5 @@
 // The wind field's reference held to the literature's own numbers (docs/subsystems/wind_field.md,
-// "How it is tested"; the numbers are docs/experiments/wind-among-obstacles.md's).
+// "Invariants"; the numbers are docs/experiments/wind-among-obstacles.md's).
 #include <domain/wind_field/wind_field.h>
 
 #include <doctest/doctest.h>
