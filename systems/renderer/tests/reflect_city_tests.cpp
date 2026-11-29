@@ -15,6 +15,13 @@
 // counts), and, at each stop, the front's mirror rays against the whole scene on the CPU — every
 // building is a box its mesh fills (the reveals are pockets inside it), so a ray that enters a box
 // meets the building — as reflect_reach_tests.cpp counts the fixture's.
+//
+// Two cities, one code: the **standing** one every suite runs (nine buildings on the reflected side
+// of the street, coarse bays, six stops eight frames apart, no walk round the pool: about two
+// minutes in msvc-debug), which holds the case's three properties by counts; and, with
+// ENGINE_REFLECT_CITY_FULL set, the **full** one the page's tables were measured on (59 buildings,
+// 680,902 triangles, 40 stops and the pool: about 13 minutes in msvc-debug), for a measurement by
+// hand.
 #include "test_device.h"
 
 #include <domain/gfx/device.h>
@@ -107,9 +114,7 @@ constexpr i32 k_not_front = -2;
 constexpr i32 k_edge = -3;
 // The street runs along x into the front, whose face is the plane x = 10 (the fixture's glass,
 // content/test-scenes/glass-reach/glass.gltf, a unit cube scaled 0.3 x 30 x 180 about x = 10.15).
-// Ten blocks a side, three rows deep; the pool takes one block's place.
-constexpr u32 k_columns = 10;
-constexpr u32 k_rows = 3;
+// The pool takes one block's place.
 constexpr f64 k_column_step = 42.0;
 constexpr f64 k_row_step = 45.0;
 constexpr f64 k_pool[3] = {-114.0, 0.0, 30.0};
@@ -125,6 +130,37 @@ u32 mix(u32 h) {
 }
 f32 unit(u32 seed, u32 salt) {
   return static_cast<f32>(mix(seed * 0x9e3779b9u + salt) >> 8) / static_cast<f32>(1u << 24);
+}
+
+// What the city is and how it is walked (the standing city, or the full one by the environment).
+struct Shape {
+  bool full = false;
+  u32 sides = 1;    // side 0 is +z, the side the front's mirror rays reach from the street
+  u32 rows = 2;     // blocks deep
+  u32 columns = 5;  // blocks along the street
+  f32 bay_m = 7.0f;
+  f32 storey_m = 6.0f;
+  u32 approach_stops = 6;
+  u32 frames_between = 8;  // 0: as many as the walking pace takes between two stops
+  bool pool_walk = false;
+  u32 min_buildings = 8;
+  u64 min_triangles = 8u * 2500u;
+};
+Shape city_shape() {
+  Shape s;
+  if (test::detail::environment("ENGINE_REFLECT_CITY_FULL").empty()) return s;
+  s.full = true;
+  s.sides = 2;
+  s.rows = 3;
+  s.columns = 10;
+  s.bay_m = 3.5f;
+  s.storey_m = 4.0f;
+  s.approach_stops = 40;
+  s.frames_between = 0;
+  s.pool_walk = true;
+  s.min_buildings = 50;
+  s.min_triangles = 50u * 8000u;
+  return s;
 }
 
 struct Building {
@@ -208,11 +244,12 @@ struct Face {
   }
 };
 
-// The building's facades: bays about 3.5 m wide and floors about 4 m tall, each bay a frame on the
-// face round a window set back by `recess` in its reveals, with a mullion down the middle standing
-// 0.1 m proud of the glass; and a flat roof. 28 triangles a bay: a 28 x 60 x 24 m building is about
-// 12,000. Everything is inside the box the faces bound.
-Mesh building_mesh(const Building& b) {
+// The building's facades: bays about `bay_m` wide and floors about `storey_m` tall (the full city's
+// 3.5 and 4 m, the standing one's 7 and 6 m), each bay a frame on the face round a window set back
+// by `recess` in its reveals, with a mullion down the middle standing 0.1 m proud of the glass; and
+// a flat roof. 26 triangles a bay: a 28 x 60 x 24 m building is about 11,000 in the full city and
+// about 3,900 in the standing one. Everything is inside the box the faces bound.
+Mesh building_mesh(const Building& b, f32 bay_m, f32 storey_m) {
   Mesh m;
   const f32 size[3] = {b.w, b.h, b.d};
   for (u32 f = 0; f < 4; ++f) {
@@ -223,8 +260,8 @@ Mesh building_mesh(const Building& b) {
     face.half_axis = 0.5f * size[face.axis];
     face.half_u = 0.5f * size[face.u_axis];
     const f32 width = size[face.u_axis];
-    const u32 bays = std::max(1u, static_cast<u32>(std::lround(width / 3.5f)));
-    const u32 floors = std::max(1u, static_cast<u32>(std::lround(b.h / 4.0f)));
+    const u32 bays = std::max(1u, static_cast<u32>(std::lround(width / bay_m)));
+    const u32 floors = std::max(1u, static_cast<u32>(std::lround(b.h / storey_m)));
     const f32 bay = width / static_cast<f32>(bays);
     const f32 storey = b.h / static_cast<f32>(floors);
     constexpr f32 k_side = 0.35f;  // the frame's width beside a window
@@ -353,12 +390,12 @@ struct City {
 };
 
 // The street of unique buildings, the front and the pool, written into `tmp`.
-bool write_city(const test::TempDir& tmp, City& city) {
+bool write_city(const test::TempDir& tmp, const Shape& shape, City& city) {
   city.buildings.clear();
   city.boxes.clear();
-  for (u32 side = 0; side < 2; ++side) {
-    for (u32 r = 0; r < k_rows; ++r) {
-      for (u32 i = 0; i < k_columns; ++i) {
+  for (u32 side = 0; side < shape.sides; ++side) {
+    for (u32 r = 0; r < shape.rows; ++r) {
+      for (u32 i = 0; i < shape.columns; ++i) {
         const f64 x = -30.0 - k_column_step * i;
         const f64 z = (side == 0 ? 1.0 : -1.0) * (30.0 + k_row_step * r);
         if (std::fabs(x - k_pool[0]) < 1.0 && std::fabs(z - k_pool[2]) < 1.0) continue;
@@ -387,7 +424,7 @@ bool write_city(const test::TempDir& tmp, City& city) {
       fixture_url("glass.gltf") + "\"}";
   for (u32 k = 0; k < static_cast<u32>(city.buildings.size()); ++k) {
     const Building& b = city.buildings[k];
-    const Mesh m = building_mesh(b);
+    const Mesh m = building_mesh(b, shape.bay_m, shape.storey_m);
     city.triangles += (m.frame.size() + m.glass.size()) / 3;
     const std::string stem = "building-" + std::to_string(k);
     if (!write_building(tmp, stem, m)) return false;
@@ -501,10 +538,12 @@ i32 interior_truth(const Vector<Box>& boxes, const Pose& pose, const Basis& b, u
 
 // The approach: down the middle of the street towards the front at 5.6 m/s and 60 frames a second
 // (0.093 m a frame: four times a walker's pace, so the case's frames are a quarter of a walk's),
-// from 96 m out to 6 m, looking 15 degrees off the street's line; a stop every
-// 2.25 m, where the pane is counted. Then round the pool, 20 m from its centre, facing it.
+// from 96 m out to 6 m, looking 15 degrees off the street's line; in the full city a stop every
+// 2.31 m (40 stops, 25 frames apart), where the pane is counted, then round the pool, 20 m from its
+// centre, facing it; in the standing city 6 stops 18 m apart with 8 frames between them (2.25 m a
+// frame: the counts are taken at the stops, and the frames between keep the chain and the cache
+// moving as a walk does) and no pool walk, which nothing asserted reads.
 constexpr f64 k_step_m = 5.6 / 60.0;
-constexpr u32 k_approach_stops = 40;
 constexpr f64 k_approach_from_x = -86.0;
 constexpr f64 k_approach_to_x = 4.0;
 constexpr u32 k_pool_stops = 12;
@@ -592,6 +631,7 @@ struct Rig {
 // as differences; the rest the largest a frame of the run said).
 struct ChainRun {
   u32 frames = 0;
+  u32 drawn_max = 0;  // the largest cut a frame drew (its visible pairs, every view)
   u32 wanted_max = 0, built_min = ~0u, capacity_max = 0, limit = 0;
   u32 references_wanted_max = 0, misses_max = 0, occupied_max = 0, casters_max = 0;
   u64 overflow_frames = 0, dropped = 0, dropped_casters = 0;
@@ -610,6 +650,7 @@ ChainMark mark(const RtStats& rt) {
 void fold(ChainRun& run, const Stats& st) {
   const RtStats& rt = st.rt;
   ++run.frames;
+  run.drawn_max = std::max(run.drawn_max, st.visible_pairs());
   run.wanted_max = std::max(run.wanted_max, rt.wanted);
   run.built_min = std::min(run.built_min, rt.built);
   run.capacity_max = std::max(run.capacity_max, rt.capacity);
@@ -706,6 +747,11 @@ struct Property {
   u32 returns = 0;  // a building met, wholly lost, then met again: an arrival after the first
   u64 holes = 0;    // picture pixels a missing cluster left (counted where asked)
   u32 buildings_seen = 0;
+  // The cache's misses that drew nothing in the stops' own frames — the waited frames whose
+  // pictures are counted, with the one frame in flight whose slot the first of them folds — so a
+  // zero of `holes` is taken on frames that were starved.
+  u64 stop_unbuilt = 0;
+  u32 stops_unbuilt = 0;  // the stops that had any
 };
 struct Tracker {
   Vector<u8> seen, gone;
@@ -756,7 +802,7 @@ struct WalkResult {
 };
 
 // The walk, stop by stop: the frames in flight between two stops, then the pane at the stop.
-bool walk(Rig& rig, const City& city, bool print, bool holes, WalkResult& out) {
+bool walk(Rig& rig, const City& city, const Shape& shape, bool print, bool holes, WalkResult& out) {
   out = WalkResult{};
   Tracker tracker;
   tracker.begin(city.boxes.size());
@@ -764,10 +810,12 @@ bool walk(Rig& rig, const City& city, bool print, bool holes, WalkResult& out) {
   const RtStats& rt = rig.renderer.stats().rt;
   out.cache_slots = rig.scene.rt_cache_slots();
   out.cache_clusters = rt.cache_clusters;
-  const f64 span = (k_approach_to_x - k_approach_from_x) / (k_approach_stops - 1);
-  const u32 frames_between = static_cast<u32>(std::lround(span / k_step_m));
+  const f64 span = (k_approach_to_x - k_approach_from_x) / (shape.approach_stops - 1);
+  const u32 frames_between = shape.frames_between != 0
+                                 ? shape.frames_between
+                                 : static_cast<u32>(std::lround(span / k_step_m));
   ChainMark whole = mark(rt);
-  for (u32 s = 0; s < k_approach_stops; ++s) {
+  for (u32 s = 0; s < shape.approach_stops; ++s) {
     const f64 x = k_approach_from_x + span * s;
     ChainRun run;
     const ChainMark from = mark(rt);
@@ -782,7 +830,11 @@ bool walk(Rig& rig, const City& city, bool print, bool holes, WalkResult& out) {
     }
     close(run, from, rt);
     Pane pane;
+    const u64 unbuilt_before = rt.cache_unbuilt;
     if (!count_pane(rig, city.boxes, approach_pose(x), holes, pane)) return false;
+    const u64 stop_unbuilt = rt.cache_unbuilt - unbuilt_before;
+    out.approach.stop_unbuilt += stop_unbuilt;
+    out.approach.stops_unbuilt += stop_unbuilt > 0 ? 1u : 0u;
     tracker.stop(pane, out.approach);
     if (print) {
       MESSAGE("approach x " << x << ": pane " << pane.should_meet << " lost " << pane.lost
@@ -801,7 +853,7 @@ bool walk(Rig& rig, const City& city, bool print, bool holes, WalkResult& out) {
   }
   close(out.approach_chain, whole, rt);
   whole = mark(rt);
-  for (u32 s = 0; s <= k_pool_stops; ++s) {
+  for (u32 s = 0; shape.pool_walk && s <= k_pool_stops; ++s) {
     const f64 angle = -90.0 + 360.0 * s / k_pool_stops;
     const f64 arc = 2.0 * k_pi * k_pool_walk_radius / k_pool_stops;
     const u32 frames = s == 0 ? 4u : static_cast<u32>(std::lround(arc / k_step_m));
@@ -819,7 +871,7 @@ bool walk(Rig& rig, const City& city, bool print, bool holes, WalkResult& out) {
   out.bytes_per_cluster = rt.bytes_per_cluster;
   out.first_bound = rt.first_drop_bound;
   out.last_bound = rt.last_drop_bound;
-  if (print) {
+  if (print && shape.pool_walk) {
     const ChainRun& p = out.pool_chain;
     MESSAGE("round the pool, " << p.frames << " frames in flight: wanted <= " << p.wanted_max
                                << ", capacity <= " << p.capacity_max << " of " << p.limit
@@ -847,42 +899,55 @@ void report(const char* what, const WalkResult& w) {
           << w.cache_slots << " slots for " << w.cache_clusters
           << " clusters, first frame's misses " << w.first_misses << ", no slot "
           << c.cache_overflow << ", unbuilt " << c.cache_unbuilt << " in " << c.cache_unbuilt_frames
-          << " frames, evicted " << c.evictions);
-}
-
-// Whether the environment names a variable (the city's files are kept for a flight when it does).
-std::string environment(const char* name) {
-#if defined(_MSC_VER)
-  char* value = nullptr;
-  size_t size = 0;
-  if (_dupenv_s(&value, &size, name) != 0 || value == nullptr) return {};
-  std::string out(value);
-  std::free(value);
-  return out;
-#else
-  const char* value = std::getenv(name);
-  return value != nullptr ? std::string(value) : std::string{};
-#endif
+          << " frames, evicted " << c.evictions << "; drawn cut <= " << c.drawn_max
+          << " | the stops' frames: unbuilt " << p.stop_unbuilt << " at " << p.stops_unbuilt
+          << " stops, picture holes " << p.holes);
 }
 
 struct CityMeasurement {
   bool done = false;
+  bool full = false;
   std::string skipped;
   u64 triangles = 0;
   u32 buildings = 0;
   u32 union_clusters = 0;
-  WalkResult device;   // the device's own budget and cache ceiling
-  WalkResult bound;    // the cache's slots and the chain's budget set to bind as Toronto's did
-  WalkResult shell;    // the same, with the shell at 256 m
-  WalkResult starved;  // and with the frame's own set far too small for what the cache cannot hold
+  WalkResult device;        // the device's own budget and cache ceiling, shell 32 m
+  WalkResult device_shell;  // the same at 256 m (the standing city's)
+  WalkResult bound;         // the cache's slots short of the frame, shell 32 m
+  WalkResult shell;         // the same, with the shell at 256 m
+  WalkResult starved;       // and with the frame's own set far too small for the cache's overflow
+  WalkResult control;       // and with the slots and the room below the drawn cut: holes must show
   u32 bound_slots = 0;
-  u32 bound_budget_mib = 0;
+  u32 bound_budget_mib = 0;  // 0: the device's own
+  u32 control_slots = 0;
 };
+
+// One load of the city's derived data and one walk over it, under `settings` and the shell's
+// radius; `slots` the cache's ceiling (`renderer.rt.cache_slots`, 0 the device's own).
+bool walk_city(const gfx::Device& device, const City& city, const Shape& shape,
+               const std::string& ddc, RenderSettings settings, u32 slots, u32 shell_m, bool print,
+               bool holes, WalkResult& out, std::string& error) {
+  (void)tunables::apply_overrides("renderer.rt.cache_slots=" + std::to_string(slots));
+  Rig rig;
+  if (!rig.build(device, city.scene, ddc, settings)) {
+    error = rig.error;
+    return false;
+  }
+  (void)tunables::apply_overrides("renderer.reflect.surfaces=3");
+  (void)tunables::apply_overrides("renderer.reflect.shell_m=" + std::to_string(shell_m));
+  if (!walk(rig, city, shape, print, holes, out)) {
+    error = rig.error;
+    return false;
+  }
+  return true;
+}
 
 const CityMeasurement& measure_city() {
   static CityMeasurement m;
   if (m.done) return m;
   m.done = true;
+  const Shape shape = city_shape();
+  m.full = shape.full;
   Gpu gpu;
   if (!gpu.ok) {
     m.skipped = gpu.why;
@@ -890,9 +955,9 @@ const CityMeasurement& measure_city() {
   }
   const RestoreCity restore;
   {
-    // A device that cannot trace the walk says so before the city is built: its 680,000
-    // triangles take minutes of cluster building in a debug build (a preliminary resolve, with no
-    // scene, as settings.h allows).
+    // A device that cannot trace the walk, or has no resident cluster cache to be short of, says
+    // so before the city is built: the full city's 680,000 triangles take minutes of cluster
+    // building in a debug build (a preliminary resolve, with no scene, as settings.h allows).
     RenderSettings probe;
     probe.raster = RasterMode::RayTrace;
     probe.shadows = ShadowMode::RayTraced;
@@ -903,19 +968,26 @@ const CityMeasurement& measure_city() {
       m.skipped = "this device does not trace a reflection";
       return m;
     }
+    // The cache is the cluster path's (R101): the KHR fallback has none, its slots are 0 and no
+    // walk can be short of it.
+    if (!gpu.device.features().cluster_acceleration_structure) {
+      m.skipped = "this device has no resident cluster cache (no cluster acceleration structures)";
+      return m;
+    }
   }
   const test::TempDir tmp("renderer_reflect_city");
   City city;
-  if (!tmp.ok() || !write_city(tmp, city)) {
+  if (!tmp.ok() || !write_city(tmp, shape, city)) {
     m.skipped = "could not write the city";
     return m;
   }
   m.triangles = city.triangles;
   m.buildings = static_cast<u32>(city.buildings.size());
-  if (!environment("ENGINE_REFLECT_CITY_KEEP").empty()) {
+  if (!test::detail::environment("ENGINE_REFLECT_CITY_KEEP").empty()) {
     tmp.keep();  // for a flight of engine-view over the same files (docs: reflection-reach.md)
     MESSAGE("the city is kept at " << city.scene);
   }
+  const std::string ddc = tmp.file("ddc");
   RenderSettings settings;
   settings.raster = RasterMode::RayTrace;
   settings.shadows = ShadowMode::RayTraced;
@@ -923,7 +995,7 @@ const CityMeasurement& measure_city() {
   // 1. As the device has it.
   {
     Rig rig;
-    if (!rig.build(gpu.device, city.scene, tmp.file("ddc"), settings)) {
+    if (!rig.build(gpu.device, city.scene, ddc, settings)) {
       m.skipped = rig.error == "unavailable" ? "this device does not trace" : rig.error;
       return m;
     }
@@ -931,43 +1003,66 @@ const CityMeasurement& measure_city() {
       m.skipped = "this device does not trace a reflection";
       return m;
     }
+    if (rig.scene.rt_cache_slots() == 0) {
+      m.skipped = "this device has no resident cluster cache (its slots are 0)";
+      return m;
+    }
     m.union_clusters = rig.scene.rt_union_clusters();
     (void)tunables::apply_overrides("renderer.reflect.surfaces=3");
-    if (!walk(rig, city, true, false, m.device)) {
+    if (!walk(rig, city, shape, true, false, m.device)) {
       m.skipped = rig.error;
       return m;
     }
   }
-  // 2. Bound as the owner's walk was: the cache's slots 0.917 of the first frame's misses
-  // (Toronto's 60,074 slots for 65,478), and the chain's budget past the scene's pairs.
-  // What binds is a count against a count — distinct clusters against slots, structures against a
-  // capacity — so a smaller city with smaller ceilings binds the same way.
-  m.bound_slots = static_cast<u32>(0.917 * m.device.first_misses);
-  // The chain's budget past which the scene is, as a city's is (Toronto's every pair is many times
-  // the card's sixteenth): half its pairs, at the device's own bytes a cluster.
-  m.bound_budget_mib = static_cast<u32>(
-      std::max<u64>(1, (u64{m.union_clusters / 2} * m.device.bytes_per_cluster) >> 20));
-  (void)tunables::apply_overrides("renderer.rt.cache_slots=" + std::to_string(m.bound_slots));
-  // 3. The same at 256 m, and 4. at 256 m with the frame's own set far too small for the cache's
-  // overflow (1 MiB, about 160 structures): the misses nothing has room for draw nothing, and the
-  // walk counts the picture's holes — a drawn cluster's miss is placed before any caster's (R264),
-  // so they are the casters' (the shadows and the panes), not the picture's.
-  WalkResult* runs[3] = {&m.bound, &m.shell, &m.starved};
-  for (u32 run = 0; run < 3; ++run) {
-    Rig rig;
-    RenderSettings bound = settings;
-    bound.rt_budget_mib = run == 2 ? 1u : m.bound_budget_mib;
-    if (!rig.build(gpu.device, city.scene, tmp.file("ddc"), bound)) {
-      m.skipped = rig.error;
+  std::string error;
+  const u32 drawn = m.device.approach_chain.drawn_max;
+  if (shape.full) {
+    // 2. Bound as the owner's walk was, as the page's tables were measured: the cache's slots 0.917
+    // of the first frame's misses (Toronto's 60,074 slots for 65,478), and the chain's budget at
+    // half the scene's pairs. What binds is a count against a count — distinct clusters against
+    // slots, structures against a capacity — so a smaller city with smaller ceilings binds the
+    // same way.
+    m.bound_slots = static_cast<u32>(0.917 * m.device.first_misses);
+    m.bound_budget_mib = static_cast<u32>(
+        std::max<u64>(1, (u64{m.union_clusters / 2} * m.device.bytes_per_cluster) >> 20));
+  } else {
+    // The standing city: 1b. as the device has it at 256 m, the walk the short cache's is held
+    // against; and the short cache's slots the largest cut the device's walk drew, so the drawn
+    // cut alone always fits and drawn and casters together do not (at 256 m, by many times). The
+    // chain's budget stays the device's, so the frame's own set has room for the overflow.
+    if (!walk_city(gpu.device, city, shape, ddc, settings, 0, 256, false, false, m.device_shell,
+                   error)) {
+      m.skipped = error;
       return m;
     }
-    (void)tunables::apply_overrides("renderer.reflect.surfaces=3");
-    (void)tunables::apply_overrides(run == 0 ? "renderer.reflect.shell_m=32"
-                                             : "renderer.reflect.shell_m=256");
-    if (!walk(rig, city, run == 0, run == 2, *runs[run])) {
-      m.skipped = rig.error;
-      return m;
-    }
+    m.bound_slots = std::max(1u, drawn);
+  }
+  RenderSettings bound = settings;
+  bound.rt_budget_mib = m.bound_budget_mib;
+  // 2. The short cache at 32 m, 3. at 256 m; 4. at 256 m with the frame's own set far too small
+  // for the cache's overflow (1 MiB, about 160 structures): the misses nothing has room for draw
+  // nothing, and the walk counts the picture's holes — a drawn cluster's miss is placed before
+  // any caster's (R264), so with the slots holding the drawn cut they are the casters' (the
+  // shadows and the panes), not the picture's.
+  RenderSettings starved = settings;
+  starved.rt_budget_mib = 1;
+  if (!walk_city(gpu.device, city, shape, ddc, bound, m.bound_slots, 32, true, false, m.bound,
+                 error) ||
+      !walk_city(gpu.device, city, shape, ddc, bound, m.bound_slots, 256, false, false, m.shell,
+                 error) ||
+      !walk_city(gpu.device, city, shape, ddc, starved, m.bound_slots, 256, false, true, m.starved,
+                 error)) {
+    m.skipped = error;
+    return m;
+  }
+  // 5. The control: the slots a sixteenth of the drawn cut and the same 1 MiB, so the drawn cut
+  // does not fit the slots and the room together and the picture must show holes — the counter
+  // that reads 0 in the starved walk is shown to see them.
+  m.control_slots = std::max(1u, drawn / 16u);
+  if (!walk_city(gpu.device, city, shape, ddc, starved, m.control_slots, 256, false, true,
+                 m.control, error)) {
+    m.skipped = error;
+    return m;
   }
   return m;
 }
@@ -980,41 +1075,76 @@ TEST_CASE("reflect city: a street of unique facades along a walk, frame by frame
     MESSAGE("skipped: " << m.skipped);
     return;
   }
-  MESSAGE("city: " << m.buildings << " unique buildings, " << m.triangles << " triangles, "
-                   << m.union_clusters << " clusters in every pair");
+  MESSAGE(std::string(m.full ? "the full city: " : "the standing city: ")
+          << m.buildings << " unique buildings, " << m.triangles << " triangles, "
+          << m.union_clusters << " clusters in every pair");
   report("as the device has it (shell 32 m)", m.device);
+  if (!m.full) report("as the device has it, shell 256 m", m.device_shell);
   report(("bound (cache " + std::to_string(m.bound_slots) + " slots, budget " +
-          std::to_string(m.bound_budget_mib) + " MiB), shell 32 m")
+          (m.bound_budget_mib != 0 ? std::to_string(m.bound_budget_mib) + " MiB"
+                                   : std::string("the device's")) +
+          "), shell 32 m")
              .c_str(),
          m.bound);
   report("bound, shell 256 m", m.shell);
   report("starved (budget 1 MiB), shell 256 m", m.starved);
-  MESSAGE("starved: " << m.starved.approach.holes << " picture pixels a missing cluster left");
-  // What is true today and stays so: the walk met buildings in the pane, every unique building is
-  // a mesh of its own with relief, and the bound run is bound as the owner's walk was — its first
-  // frame's misses past the cache's slots.
-  CHECK(m.buildings >= 50);
-  CHECK(m.triangles >= 50u * 8000u);
+  report(
+      ("control (cache " + std::to_string(m.control_slots) + " slots, budget 1 MiB), shell 256 m")
+          .c_str(),
+      m.control);
+  // What is true of the fixture: unique buildings with relief, met in the pane.
+  CHECK(m.buildings >= (m.full ? 50u : 8u));
+  CHECK(m.triangles >= (m.full ? 50u * 8000u : 8u * 2500u));
   CHECK(m.device.approach.buildings_seen > 0);
-  CHECK(m.bound.first_misses > m.bound.cache_slots);
-  // A larger shell holds at least what the smaller did.
-  CHECK(m.shell.approach.lost <= m.bound.approach.lost);
-  // The starved walk is starved — misses drew nothing — and its picture has no hole: what drew
-  // nothing were casters, since a drawn miss is placed first (R264; before it, the glass front
-  // itself, a cached instance, went missing from the traced picture in such a walk).
+  // The short cache is short: at 256 m the first frame's drawn and caster misses pass its slots.
+  CHECK(m.shell.first_misses > m.shell.cache_slots);
+  if (m.full) CHECK(m.bound.first_misses > m.bound.cache_slots);
+  // (i) The shell binds the pane: it loses more at 32 m than at 256 m.
+  CHECK(m.bound.approach.lost > 0);
+  CHECK(m.shell.approach.lost < m.bound.approach.lost);
+  // (ii) A short cache moves no pixel while the frame's own set has room: the frame built what the
+  // cache had no slot for, nothing drew nothing, nothing was dropped, and the pane lost exactly
+  // what the whole cache's walk lost.
+  CHECK(m.bound.approach_chain.cache_unbuilt == 0);
+  CHECK(m.bound.approach_chain.dropped == 0);
+  CHECK(m.bound.approach.lost == m.device.approach.lost);
+  CHECK(m.bound.approach.should_meet == m.device.approach.should_meet);
+  if (!m.full) {
+    CHECK(m.shell.approach_chain.cache_overflow > 0);
+    CHECK(m.shell.approach_chain.cache_unbuilt == 0);
+    CHECK(m.shell.approach_chain.dropped == 0);
+    CHECK(m.shell.approach.lost == m.device_shell.approach.lost);
+    CHECK(m.shell.approach.should_meet == m.device_shell.approach.should_meet);
+  }
+  // (iii) The starved walk is starved — misses drew nothing, in the very frames whose pictures are
+  // counted — and its picture has no hole: what drew nothing were casters, since a drawn miss is
+  // placed first among the frame's misses (R264; before it, the glass front itself, a cached
+  // instance, went missing from the traced picture in such a walk).
+  CHECK(m.starved.first_misses > m.starved.cache_slots);
   CHECK(m.starved.approach_chain.cache_unbuilt > 0);
+  CHECK(m.starved.approach.stop_unbuilt > 0);
   CHECK(m.starved.approach.holes == 0);
+  // The control: with the drawn cut past the slots and the room, the same counter sees holes.
+  CHECK(m.control.approach.stop_unbuilt > 0);
+  CHECK(m.control.approach.holes > 0);
 }
 
 TEST_CASE("reflect city: a building met in a pane stays met along the walk" * doctest::may_fail()) {
-  // R264's promise: along the approach, a building that stands within reach of a pane's rays is in
-  // the structures on every frame once it has been, and a pane never shows the sky where it stands.
+  // The open promise: along the approach, a building that stands within reach of a pane's rays is
+  // in the structures on every frame once it has been, and a pane never shows the sky where it
+  // stands. Today the eye's shell (32 m) binds it, not the cache (reflection-reach.md, "A city of
+  // real facades"); a reach that covers the street — R260's far field, or a shell the owner raises
+  // — is what lifts the may_fail.
   const CityMeasurement& m = measure_city();
   if (!m.skipped.empty()) {
     MESSAGE("skipped: " << m.skipped);
     return;
   }
   for (const WalkResult* w : {&m.device, &m.bound}) {
+    MESSAGE(std::string(w == &m.device ? "as the device has it" : "bound")
+            << ", shell 32 m: returns " << w->approach.returns << ", departures "
+            << w->approach.departures << ", lost after seen " << w->approach.lost_after_seen
+            << ", unbuilt " << w->approach_chain.cache_unbuilt);
     CHECK(w->approach.returns == 0);
     CHECK(w->approach.departures == 0);
     CHECK(w->approach.lost_after_seen == 0);
@@ -1023,13 +1153,14 @@ TEST_CASE("reflect city: a building met in a pane stays met along the walk" * do
 }
 
 TEST_CASE("reflect city: the city written out for a flight") {
-  // With ENGINE_REFLECT_CITY_KEEP set, writes the case's city and keeps it, for engine-view's
-  // flights over the same files (reflection-reach.md, "A city of real facades"); else nothing.
-  if (environment("ENGINE_REFLECT_CITY_KEEP").empty()) return;
+  // With ENGINE_REFLECT_CITY_KEEP set, writes the case's city (the full one with
+  // ENGINE_REFLECT_CITY_FULL set too) and keeps it, for engine-view's flights over the same files
+  // (reflection-reach.md, "A city of real facades"); else nothing.
+  if (test::detail::environment("ENGINE_REFLECT_CITY_KEEP").empty()) return;
   const test::TempDir tmp("renderer_reflect_city_files");
   REQUIRE(tmp.ok());
   City city;
-  REQUIRE(write_city(tmp, city));
+  REQUIRE(write_city(tmp, city_shape(), city));
   tmp.keep();
   MESSAGE("the city is kept at " << city.scene << ": " << city.buildings.size() << " buildings, "
                                  << city.triangles << " triangles");

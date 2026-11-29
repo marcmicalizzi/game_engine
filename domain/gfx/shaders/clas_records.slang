@@ -1189,9 +1189,12 @@ void emit_cached(uint dense, uint cluster_id, MeshDesc mesh, InstanceDesc instan
   uint4* misses = (uint4*)tables->misses;
   // **The drawn forms first** (R264): the drawn misses fill the list from its front and the
   // casters' from its back, so `cache_assign_main`, which walks the drawn and then the casters,
-  // leaves a caster without room before any drawn cluster — the ranges' order on the ray path
-  // (every drawn structure before any caster), where a drawn miss with no room is a hole in the
-  // picture and not only in a shadow or a pane.
+  // offers every drawn miss of this frame a slot, then the frame's room, before any caster miss —
+  // the ranges' order on the ray path, where a drawn miss with no room is a hole in the picture
+  // and not only in a shadow or a pane. Among this frame's misses only: a caster already resident
+  // (a hit, stamped this frame) keeps its slot, which the eviction never takes, and the ranges keep
+  // the frame's own instances' casters before the overflow is placed, so a drawn miss can still go
+  // without room while a caster holds a slot or room.
   Atomic<uint>* scratch = (Atomic<uint>*)tables->scratch;
   const uint at = caster ? tables->reference_capacity - 1u - scratch[k_scratch_casters].add(1)
                          : scratch[k_scratch_drawn].add(1);
@@ -1442,8 +1445,10 @@ ClusterRecord cache_record(uint4 miss) {
 // also writes the count the explicit build reads and how many slots are occupied after it, which
 // the scratch keeps for the frames with no miss (`ranges_count_cached_main` copies it into theirs).
 //
-// Which misses take the slots follows the atomics, as before; it changes which structures are
-// built where and never what they are, so the picture is the same whichever it is.
+// The drawn misses come before the casters' (R264, the emit pass); within each the order follows
+// the atomics. Where every miss is served, by a slot or by the frame's room, that order changes
+// which structures are built where and never what they are, so the picture is the same whichever
+// it is; where room runs out it decides which misses draw nothing, and the picture differs.
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void cache_assign_main(uint3 thread_id : SV_DispatchThreadID) {

@@ -550,7 +550,8 @@ inline constexpr u32 k_cluster_cache_caster = 1u << 22;        // ... and its ca
 inline constexpr u32 k_cluster_cache_max_clusters = 1u << 22;  // a cached mesh's most clusters
 inline constexpr u32 k_cluster_cache_ages = 64;                // the eviction's age histogram
 // free count, the drawn misses and the caster misses (R264: the emit pass lists them from the two
-// ends of the misses' list, so a caster goes without room before any drawn cluster), taken, then
+// ends of the misses' list, so among this frame's misses every drawn one is offered a slot and
+// then the frame's room before any caster's; a resident caster keeps its slot), taken, then
 // the histogram — cleared every frame by the ranges' first pass — and then the slots occupied,
 // which a frame with no miss leaves as it was,
 // and the frame's own records before the misses it builds (R114: the slot scan copies word 0 of the

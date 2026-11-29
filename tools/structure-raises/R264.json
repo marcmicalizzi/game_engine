@@ -1,12 +1,12 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R264",
-  "reason": "R264: the cluster cache says at load what the scene needs beside its slots (gpu_scene.cpp), the emit pass declares the cache scratch it now counts the misses' two ends in (record_frame, one line), and renderer.md says both and points at the city's measurement",
+  "reason": "R264: the cluster cache says at load what the scene needs beside its slots (gpu_scene.cpp), the emit pass declares the cache scratch it now counts the misses' two ends in (record_frame, one line), and renderer.md says both, says exactly what the drawn-first order guarantees and what it does not (a resident caster keeps its slot), and points at the city's measurement",
   "date": "2026-11-29",
   "by": "Marc Micalizzi",
   "deltas": {
     "renderer.record_frame.lines": 1,
     "renderer.gpu_scene_cpp.lines": 4,
-    "page:docs/subsystems/renderer.md": 1036
+    "page:docs/subsystems/renderer.md": 1294
   }
 }

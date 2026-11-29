@@ -1535,6 +1535,87 @@ TEST_CASE("rt cache: a frame wanting more than the cache holds builds the rest i
   device.destroy();
 }
 
+// Among a frame's cache misses the drawn ones are offered a slot and the frame's room before any
+// caster's (R264; renderer.md, "What a frame does with a miss the cache cannot place"): with the
+// slots a third of the frame's room short of the drawn cut and the chain's budget at 1 MiB, the
+// drawn misses past the slots take the room first and the casters' misses find too little of it
+// and draw nothing, while the traced picture's ids are still the per-frame build's. The city's
+// starved walk (reflect_city_tests.cpp) holds the same along a walk; this holds it in seconds. In a
+// function of its own so that its scenes and renderers are gone before the device.
+static void run_drawn_first(const gfx::Device& device) {
+  std::string error;
+  RenderSettings settings;
+  settings.raster = RasterMode::RayTrace;
+  settings.shadows = ShadowMode::RayTraced;
+  settings.lights = false;
+  settings.lod_px = 0.25f;
+  const f32 distance = 0.8f;
+  Rig per_frame;
+  {
+    ScopedTunable off("renderer.rt.cache", "false");
+    REQUIRE_MESSAGE(per_frame.build(device, settings, error), error);
+  }
+  u64 frame_index = 0;
+  REQUIRE_MESSAGE(
+      per_frame.renderer.render_offscreen(frame_at(per_frame.data, distance, frame_index), &error),
+      error);
+  const u32 drawn = per_frame.renderer.stats().visible_pairs();
+  const u32 casters = per_frame.renderer.stats().shadow_casters;
+  const u64 bytes = per_frame.renderer.stats().rt.bytes_per_cluster;
+  REQUIRE(drawn > 0);
+  REQUIRE(bytes > 0);
+  // The frame's room at 1 MiB, and the slots a third of it short of the drawn cut.
+  const u32 room = static_cast<u32>((u64{1} << 20) / bytes);
+  const u32 slots = drawn > room / 3 + 1 ? drawn - room / 3 : 1u;
+  RenderSettings short_settings = settings;
+  short_settings.rt_budget_mib = 1;
+  Rig starved;
+  {
+    ScopedTunable tight("renderer.rt.cache_slots", std::to_string(slots).c_str());
+    REQUIRE_MESSAGE(starved.build(device, short_settings, error), error);
+  }
+  if (!starved.scene.rt_cache()) {
+    MESSAGE("this device has no resident cluster cache");
+    return;
+  }
+  REQUIRE_MESSAGE(
+      starved.renderer.render_offscreen(frame_at(starved.data, distance, frame_index), &error),
+      error);
+  ++frame_index;
+  u64 ids = 0;
+  for (u32 f = 0; f < 2; ++f, ++frame_index) {
+    CapturedFrame a;
+    CapturedFrame b;
+    REQUIRE_MESSAGE(per_frame.renderer.capture(frame_at(per_frame.data, distance, frame_index),
+                                               {.color = true, .ids = true}, a, &error),
+                    error);
+    REQUIRE_MESSAGE(starved.renderer.capture(frame_at(starved.data, distance, frame_index),
+                                             {.color = true, .ids = true}, b, &error),
+                    error);
+    ids += compare(a, b).ids;
+  }
+  const RtStats& rt = starved.renderer.stats().rt;
+  MESSAGE("drawn " << drawn << ", casters " << casters << ", room at 1 MiB " << room
+                   << "; the cache's " << rt.cache_slots << " slots, the frame's capacity "
+                   << rt.capacity << " of " << rt.limit << "; misses without a slot "
+                   << rt.cache_overflow << ", of them drew nothing " << rt.cache_unbuilt << "; "
+                   << ids << " id words differ");
+  CHECK(rt.cache_overflow > rt.cache_unbuilt);  // drawn misses past the slots took the room
+  CHECK(rt.cache_unbuilt > 0);  // the casters' misses had neither a slot nor room left
+  CHECK(ids == 0);              // ... and the picture kept every drawn cluster
+}
+
+TEST_CASE("rt cache: a frame short of room draws its drawn misses before the casters'") {
+  ScopedTunable on("renderer.rt.cache", "true");
+  gfx::Device device;
+  std::string error;
+  if (!device.create(renderer_test::device_options(), &error) || !traces(device)) {
+    MESSAGE("tracing unavailable: " << error);
+    return;
+  }
+  run_drawn_first(device);
+  device.destroy();
+}
 // ---- the resize swapped at a frame boundary (renderer.md, "The ray tracing chain's memory"; R116)
 
 // A chain that resizes while frames are in flight — its new buffers made beside the old ones,

@@ -115,6 +115,7 @@ gfx world_eye_tests.cpp 1  # b60-msvc-debug
 renderer flora_motion_tests.cpp 161  # b60-msvc-debug
 renderer terrain_tiles_gpu_tests.cpp 109  # b60-msvc-debug
 renderer terrain_motion_tests.cpp 80  # b60-msvc-debug
+renderer reflect_city_tests.cpp 70  # b79-R264-msvc-debug (RTX 5090, the slower of two runs, less its lock wait)
 renderer terrain_materials_tests.cpp 41  # b60-msvc-debug
 renderer terrain_footprint_tests.cpp 38  # b60-msvc-debug
 renderer impostor_view_tests.cpp 35  # b60-msvc-debug
