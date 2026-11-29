@@ -22,13 +22,11 @@
 #include <core/containers/vector.h>
 #include <core/math/world.h>
 #include <domain/gfx/render_graph.h>
+#include <schemas/scene.h>
 #include <systems/water_live/water_live.h>
 
+#include <span>
 #include <string>
-
-namespace engine::scene {
-struct LiveWater;
-}  // namespace engine::scene
 
 namespace engine::sim {
 class SimScheduler;
@@ -63,7 +61,8 @@ struct DomainGrid {
 };
 
 /// A domain as the host made it from the scene's block: the grid, the bed above the datum and the
-/// depth at tick 0, cell (x, y) at index y * nx + x.
+/// depth at tick 0, cell (x, y) at index y * nx + x; the edges, and the sources as the per-area rate
+/// the step takes (W211, 2026-11-28).
 struct DomainDesc {
   std::string name;
   bool live = false;  // the block's tier
@@ -71,13 +70,46 @@ struct DomainDesc {
   f64 manning = 0.0;
   Vector<f64> bed_m;
   Vector<f64> depth_m;
+  water_state::Edges edges{};  // walls unless the block opens them
+  Vector<f64> source_m_per_s;  // empty: no source
+  f64 discharge_m3s = 0.0;     // the sources' sum, as the block gives it
+  bool bed_from_ground = false;
+  std::string start_body;  // the baked body the water at tick 0 came from, or empty
 };
 
-/// The scene's block (`engine.scene.LiveWater`) to a domain: the bed a flat floor at the datum with
-/// the boxes and ramps on it (the highest wins at a cell's centre), the water at rest at each
-/// region's level (the highest wins). Refused, with a sentence, for an empty or uneven grid or one
-/// past 4,096 cells a side.
-bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::string* error);
+/// **The scene's ground, as the host reads it** (W211; water_live.md, "A domain over a scene's own
+/// ground"): the drawn ground's height at world (x, z), metres, a world y; false where there is no
+/// ground there. This module names no ground and no renderer (ADR-0081 decision 13): the host
+/// adapts the one it has.
+struct DomainGround {
+  bool (*height)(const void* context, f64 x, f64 z, f64& out_m) = nullptr;
+  const void* context = nullptr;
+};
+
+/// The scene's baked water, for the first water and the rule beside it (W211): every body and
+/// every channel the scene draws baked.
+struct DomainWaters {
+  std::span<const scene::WaterBody> bodies;
+  std::span<const scene::WaterChannel> channels;
+};
+
+/// The scene's block (`engine.scene.LiveWater`) to a domain: the bed a flat floor at the datum, or
+/// with `bed_from_ground` the ground's height at each cell's centre less the datum (`ground` must
+/// then be given, and a cell with no ground refuses the block naming its world position), with the
+/// boxes and ramps on it (the highest wins at a cell's centre); the water at rest at each region's
+/// level and over `start_body`'s outline at its level (the highest wins); the open edges; each
+/// source spread over the cells whose centres it covers. Refused, with a sentence, for an empty or
+/// uneven grid or one past 4,096 cells a side, a source that covers no cell, a `start_body` the
+/// scene does not have or that does not lie wholly inside the domain, and, for a live domain, a
+/// baked body or channel the block does not name whose footprint crosses or lies in the domain
+/// (water_live.md, "Beside baked water").
+bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::string* error,
+                       const DomainGround* ground = nullptr, const DomainWaters* waters = nullptr);
+
+/// The rule beside baked water alone (`domain_from_block` calls it for a live domain): false with a
+/// sentence naming the domain and the body or channel.
+bool check_baked_water(const scene::LiveWater& block, const DomainWaters& waters,
+                       std::string* error);
 
 /// A tick owed: its number and its length in the state's time (1/60 s times the world rate the
 /// host published for it; 0 at a rate of 0 or past `k_fastest_world_rate`).
@@ -144,6 +176,18 @@ struct LiveStats {
   u32 most_lag = 0;         // the longest the host's list was at a prepare
   u32 restarts = 0;         // a flight's repeats started the state again (restart)
   u64 ticks_unread = 0;     // committed ticks whose read-back a restart discarded unfolded
+  // The card's ledger at the last read-back (W211): each a TwoSum pair summed in double.
+  f64 source_m3 = 0.0;    // what the sources gave
+  f64 open_out_m3 = 0.0;  // net out through open edges
+  f64 roundoff_m3 = 0.0;  // depth added by clamping a negative round-off
+};
+
+/// The water's account read back at the end of a run (`LiveWater::read_account`, W211).
+struct Account {
+  f64 volume_m3 = 0.0;     // held, the depths summed in double
+  f64 remainder_m3 = 0.0;  // the sources' remainders not yet added (plane 3)
+  f64 max_depth_m = 0.0;
+  u64 wet_cells = 0;
 };
 
 /// What one recording's reader declares and reads (the interface W192's drawing builds on): the
@@ -207,6 +251,11 @@ class LiveWater {
   void finish() noexcept;
   /// The water's volume, m^3, as the card holds it now (reads the state back: submits and waits).
   bool read_volume(f64& volume_m3, std::string* error = nullptr);
+  /// The same read, with the sources' remainders, the deepest cell and the wet cells (W211).
+  bool read_account(Account& out, std::string* error = nullptr);
+  /// The sources' discharge the domain was made with, m^3/s; 0 without one.
+  f64 discharge_m3s() const noexcept { return discharge_m3s_; }
+  const water_state::Edges& edges() const noexcept { return edges_; }
   /// The volume at tick 0, the floats the card was given summed in double.
   f64 initial_volume_m3() const noexcept { return initial_volume_m3_; }
   /// A flight's repeat (ADR-0081 decision 7): the state written back to its tick-0 water (the bed
@@ -235,6 +284,8 @@ class LiveWater {
   DomainGrid grid_{};
   std::string name_;
   f64 initial_volume_m3_ = 0.0;
+  f64 discharge_m3s_ = 0.0;
+  water_state::Edges edges_{};
   Vector<f64> start_depth_;  // the water at tick 0, kept for restart
   Vector<f64> zeros_;
   f64 world_rate_ = 1.0;

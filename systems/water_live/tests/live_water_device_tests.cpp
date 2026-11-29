@@ -315,3 +315,99 @@ TEST_CASE("water_live: a reader of another graph reads the committed copy, not a
   CHECK(view.state_address == live.step().state_buffer(committed).address);
   CHECK(view.tick == 0);
 }
+
+namespace {
+
+// A slope falling east, 0.1 m a metre from 1.0 m at world x = 10 (W211's ground, as a host's
+// height function gives it).
+bool slope_ground(const void*, f64 x, f64, f64& out) {
+  out = 1.0 - 0.1 * (x - 10.0);
+  return true;
+}
+
+}  // namespace
+
+TEST_CASE("water_live: a source on the ground's slope leaves through the open edge, counted") {
+  // W211 (water_live.md, "A domain over a scene's own ground"): the bed from a host's ground, a
+  // source of 0.05 m^3/s in the west, the east edge open. Held to the reference's own count of the
+  // same domain (water_state's source and open edge), and to its own account: held + out == tick 0
+  // + sources + round-off, and what the sources gave plus the remainders still owed is the
+  // discharge times the time.
+  gfx::Device device;
+  if (!open_device(device)) return;
+  scene::LiveWater block;
+  block.name = "slope";
+  block.tier = scene::LiveWaterTier::Live;
+  block.origin = WorldPos{10.0, 0.0, -2.0};
+  block.size = Vec2{8.0f, 4.0f};
+  block.cell_m = 0.25f;
+  block.bed_from_ground = true;
+  block.open_east = true;
+  scene::LiveWaterSource source;
+  source.min = Vec2{0.0f, 1.0f};
+  source.max = Vec2{1.0f, 3.0f};
+  source.discharge_m3s = 0.05f;
+  block.sources.push_back(source);
+  water_live::DomainGround ground{&slope_ground, nullptr};
+  DomainDesc d;
+  std::string error;
+  REQUIRE_MESSAGE(water_live::domain_from_block(block, d, &error, &ground), error);
+  constexpr u32 k_ticks = 480;
+  LiveWater live;
+  REQUIRE_MESSAGE(live.create(device, d, LiveOptions{}, &error), error);
+  gfx::RenderGraph graph(device);
+  for (u32 t = 1; t <= k_ticks; ++t) {
+    live.owe_tick(t);
+    REQUIRE_MESSAGE(frame(device, graph, live, t % 2, &error), error);
+  }
+  live.finish();
+  const water_live::LiveStats& s = live.stats();
+  REQUIRE(s.ticks_read == k_ticks);
+  CHECK(s.overruns == 0);
+  water_live::Account account;
+  REQUIRE_MESSAGE(live.read_account(account, &error), error);
+  const f64 steps = static_cast<f64>(s.substeps);
+  const f64 area = 0.25 * 0.25;
+  const f64 cells = static_cast<f64>(d.bed_m.size());
+  MESSAGE("source " << s.source_m3 << " out " << s.open_out_m3 << " held " << account.volume_m3
+                    << " remainder " << account.remainder_m3 << " substeps " << steps);
+  CHECK(s.open_out_m3 > 0.0);
+  // The account closes to the update's own rounding (water_live.md, "Invariants": a closed basin's
+  // bound, S x cells x 2^-24 x h_max x area).
+  const f64 bound = steps * cells * k_ulp_f32 * account.max_depth_m * area;
+  CHECK(std::fabs(account.volume_m3 + s.open_out_m3 - live.initial_volume_m3() - s.source_m3 -
+                  s.roundoff_m3) <= bound);
+  // The sources gave the block's discharge over the state's time, less what is still owed.
+  const f64 owed = 0.05 * s.time_s;
+  CHECK(std::fabs(s.source_m3 + account.remainder_m3 - owed) <= steps * k_ulp_f32 * owed);
+
+  // The reference's count of the same domain over the same ticks.
+  water_state::Config config;
+  config.nx = d.grid.nx;
+  config.ny = d.grid.ny;
+  config.cell_m = static_cast<f64>(d.grid.cell_m);
+  config.edges = d.edges;
+  water_state::Solver reference(config);
+  water_state::Inputs in;
+  std::vector<f64> bed(d.bed_m.size());
+  std::vector<f64> rate(d.bed_m.size());
+  for (u32 i = 0; i < static_cast<u32>(bed.size()); ++i) {
+    bed[i] = static_cast<f64>(static_cast<f32>(d.bed_m[i]));
+    rate[i] = static_cast<f64>(static_cast<f32>(d.source_m_per_s[i]));
+  }
+  in.bed_m = {bed.data(), bed.size()};
+  in.source_m_per_s = {rate.data(), rate.size()};
+  for (u32 t = 0; t < k_ticks; ++t)
+    reference.advance(in, static_cast<f64>(static_cast<f32>(1.0 / 60.0)));
+  f64 ref_volume = 0.0;
+  for (usize i = 0; i < bed.size(); ++i)
+    ref_volume += reference.depth()[i] * area;
+  const water_state::Ledger& ref = reference.ledger();
+  MESSAGE("reference source " << ref.source_m3 << " out " << ref.open_edge_out_m3 << " held "
+                              << ref_volume);
+  // W175's bound for the count's flow: the volume and the outflow within S x 2^-23 of the
+  // reference's, of the water involved.
+  const f64 involved = ref.source_m3;
+  CHECK(std::fabs(account.volume_m3 - ref_volume) <= steps * 2.0 * k_ulp_f32 * involved);
+  CHECK(std::fabs(s.open_out_m3 - ref.open_edge_out_m3) <= steps * 2.0 * k_ulp_f32 * involved);
+}

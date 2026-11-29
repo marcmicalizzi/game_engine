@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <utility>
@@ -37,12 +38,154 @@ void ticks_tick(sim::SystemContext& context, sim::Batch) {
   static_cast<LiveWater*>(context.context)->owe_tick(context.tick.value);
 }
 
+// A world rectangle over x and z.
+struct Rect {
+  f64 x0 = 0.0, z0 = 0.0, x1 = 0.0, z1 = 0.0;
+};
+
+Rect domain_rect(const scene::LiveWater& block) {
+  return {block.origin.x, block.origin.z, block.origin.x + static_cast<f64>(block.size.x),
+          block.origin.z + static_cast<f64>(block.size.y)};
+}
+
+void grow(Rect& r, bool& any, f64 x, f64 z) {
+  if (!any) {
+    r = {x, z, x, z};
+    any = true;
+    return;
+  }
+  r.x0 = std::min(r.x0, x);
+  r.z0 = std::min(r.z0, z);
+  r.x1 = std::max(r.x1, x);
+  r.z1 = std::max(r.z1, z);
+}
+
+bool overlaps(const Rect& a, const Rect& b) {
+  return a.x0 < b.x1 && b.x0 < a.x1 && a.z0 < b.z1 && b.z0 < a.z1;
+}
+
+bool within(const Rect& inner, const Rect& outer) {
+  return inner.x0 >= outer.x0 && inner.x1 <= outer.x1 && inner.z0 >= outer.z0 &&
+         inner.z1 <= outer.z1;
+}
+
+// A body's footprint: its circle's square, its polygon's bounds, or a fill's bound's. A fill with
+// no bound is judged by its seed alone: its outline is the reader's flood, which this rule does not
+// see, and its seed's square out to `max_extent_m` (500 m by default) would refuse every domain
+// within half a kilometre of a pond (water_live.md, "Beside baked water").
+Rect body_rect(const scene::WaterBody& body) {
+  Rect r;
+  bool any = false;
+  const scene::WaterShape& s = body.shape;
+  if (s.circle) {
+    const f64 rad = static_cast<f64>(s.circle->radius_m);
+    grow(r, any, s.circle->center.x - rad, s.circle->center.z - rad);
+    grow(r, any, s.circle->center.x + rad, s.circle->center.z + rad);
+  } else if (!s.polygon.empty()) {
+    for (const WorldPos& p : s.polygon)
+      grow(r, any, p.x, p.z);
+  } else if (s.fill) {
+    if (!s.fill->bound.empty()) {
+      for (const WorldPos& p : s.fill->bound)
+        grow(r, any, p.x, p.z);
+    } else {
+      grow(r, any, s.fill->seed.x - 1e-3, s.fill->seed.z - 1e-3);
+      grow(r, any, s.fill->seed.x + 1e-3, s.fill->seed.z + 1e-3);
+    }
+  }
+  return r;
+}
+
+// A channel's footprint: its centreline's bounds out to its widest reach either side.
+Rect channel_rect(const scene::WaterChannel& channel) {
+  f64 reach = 0.0;
+  for (const f32 w : channel.width_m)
+    reach = std::max(reach, 0.5 * static_cast<f64>(w));
+  for (const f32 w : channel.wet_left_m)
+    reach = std::max(reach, static_cast<f64>(w));
+  for (const f32 w : channel.wet_right_m)
+    reach = std::max(reach, static_cast<f64>(w));
+  Rect r;
+  bool any = false;
+  for (const WorldPos& p : channel.points) {
+    grow(r, any, p.x - reach, p.z - reach);
+    grow(r, any, p.x + reach, p.z + reach);
+  }
+  return r;
+}
+
+// Even-odd: whether world (x, z) is inside the polygon.
+template <typename Points>
+bool in_polygon(const Points& poly, f64 x, f64 z) {
+  bool in = false;
+  if (poly.size() < 3) return false;
+  const u32 n = static_cast<u32>(poly.size());
+  for (u32 i = 0, j = n - 1; i < n; j = i++) {
+    const f64 zi = poly[i].z;
+    const f64 zj = poly[j].z;
+    if ((zi > z) != (zj > z)) {
+      const f64 xc = poly[j].x + (z - zj) * (poly[i].x - poly[j].x) / (zi - zj);
+      if (x < xc) in = !in;
+    }
+  }
+  return in;
+}
+
+// Whether a circle's or a polygon's outline covers world (x, z); a fill is flooded on the grid
+// after the bed is known (`flood_start`).
+bool start_covers(const scene::WaterBody& body, f64 x, f64 z) {
+  const scene::WaterShape& s = body.shape;
+  if (s.circle) {
+    const f64 dx = x - s.circle->center.x;
+    const f64 dz = z - s.circle->center.z;
+    const f64 r = static_cast<f64>(s.circle->radius_m);
+    return dx * dx + dz * dz <= r * r;
+  }
+  if (!s.polygon.empty()) return in_polygon(s.polygon, x, z);
+  return false;
+}
+
+std::string metres(f64 v) {
+  char text[32];
+  std::snprintf(text, sizeof text, "%.3f", v);
+  return text;
+}
+
 }  // namespace
 
-bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::string* error) {
+bool check_baked_water(const scene::LiveWater& block, const DomainWaters& waters,
+                       std::string* error) {
+  const Rect domain = domain_rect(block);
+  const std::string who = "live_water \"" + block.name + "\"";
+  for (const scene::WaterBody& body : waters.bodies) {
+    const Rect r = body_rect(body);
+    if (!block.start_body.empty() && body.name == block.start_body) {
+      if (!within(r, domain))
+        return fail(error, who + " starts from the baked body \"" + body.name +
+                               "\", which does not lie wholly inside the domain");
+      continue;
+    }
+    if (overlaps(r, domain))
+      return fail(error, who + " and the baked water body \"" + body.name +
+                             "\" cover the same ground: name the body as the domain's "
+                             "start_body, or move one of them");
+  }
+  for (const scene::WaterChannel& channel : waters.channels) {
+    if (overlaps(channel_rect(channel), domain))
+      return fail(error, who + " and the baked water channel \"" + channel.name +
+                             "\" cover the same ground: a channel inside a live domain is a "
+                             "later stage's");
+  }
+  return true;
+}
+
+bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::string* error,
+                       const DomainGround* ground, const DomainWaters* waters) {
   out = DomainDesc{};
   out.name = block.name;
   out.live = block.tier == scene::LiveWaterTier::Live;
+  out.bed_from_ground = block.bed_from_ground;
+  out.start_body = block.start_body;
   const f64 cell = static_cast<f64>(block.cell_m);
   if (!(cell > 0.0)) return fail(error, "live_water.cell_m must be above 0");
   const f64 sx = static_cast<f64>(block.size.x) / cell;
@@ -60,17 +203,69 @@ bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::stri
   out.grid.origin = block.origin;
   out.manning = static_cast<f64>(block.manning);
   if (!(out.manning >= 0.0)) return fail(error, "live_water.manning must be 0 or above");
+  if (block.bed_from_ground && (ground == nullptr || ground->height == nullptr))
+    return fail(error, "live_water.bed_from_ground: the scene has no ground to take the bed from");
+  // The rule beside baked water, before anything is sampled (water_live.md, "Beside baked water").
+  const scene::WaterBody* start = nullptr;
+  if (!block.start_body.empty()) {
+    if (waters != nullptr) {
+      for (const scene::WaterBody& body : waters->bodies)
+        if (body.name == block.start_body) start = &body;
+    }
+    if (start == nullptr)
+      return fail(error, "live_water.start_body names \"" + block.start_body +
+                             "\", which is not one of the scene's water bodies");
+  }
+  if (out.live && waters != nullptr && !check_baked_water(block, *waters, error)) return false;
+  out.edges.west = block.open_west ? water_state::Edge::open : water_state::Edge::closed;
+  out.edges.east = block.open_east ? water_state::Edge::open : water_state::Edge::closed;
+  out.edges.south = block.open_south ? water_state::Edge::open : water_state::Edge::closed;
+  out.edges.north = block.open_north ? water_state::Edge::open : water_state::Edge::closed;
   const u32 cells = out.grid.nx * out.grid.ny;
   out.bed_m.resize(cells, 0.0);
   out.depth_m.resize(cells, 0.0);
+  // The sources: each discharge over the cells whose centres it covers, as a rate per area.
+  if (!block.sources.empty()) {
+    out.source_m_per_s.resize(cells, 0.0);
+    const f64 area = cell * cell;
+    for (u32 k = 0; k < static_cast<u32>(block.sources.size()); ++k) {
+      const scene::LiveWaterSource& src = block.sources[k];
+      u32 covered = 0;
+      for (u32 y = 0; y < out.grid.ny; ++y)
+        for (u32 x = 0; x < out.grid.nx; ++x)
+          if (inside((x + 0.5) * cell, (y + 0.5) * cell, src.min, src.max)) ++covered;
+      if (covered == 0)
+        return fail(error, "live_water.sources[" + std::to_string(k) +
+                               "] covers no cell's centre: a source must cover at least one cell");
+      const f64 q = static_cast<f64>(src.discharge_m3s);
+      const f64 rate = q / (static_cast<f64>(covered) * area);
+      for (u32 y = 0; y < out.grid.ny; ++y)
+        for (u32 x = 0; x < out.grid.nx; ++x)
+          if (inside((x + 0.5) * cell, (y + 0.5) * cell, src.min, src.max))
+            out.source_m_per_s[y * out.grid.nx + x] += rate;
+      out.discharge_m3s += q;
+    }
+  }
+  const f64 datum = block.origin.y;
   for (u32 y = 0; y < out.grid.ny; ++y) {
     for (u32 x = 0; x < out.grid.nx; ++x) {
       const f64 cx = (x + 0.5) * cell;
       const f64 cz = (y + 0.5) * cell;
+      const f64 wx = block.origin.x + cx;
+      const f64 wz = block.origin.z + cz;
       f64 bed = 0.0;
+      if (block.bed_from_ground) {
+        f64 h = 0.0;
+        if (!ground->height(ground->context, wx, wz, h) || !(h == h))
+          return fail(error, "live_water.bed_from_ground: no ground under cell (" +
+                                 std::to_string(x) + ", " + std::to_string(y) + ") at world (" +
+                                 metres(wx) + ", " + metres(wz) + ")");
+        bed = h - datum;
+      }
       for (const scene::LiveWaterBox& box : block.boxes) {
         if (inside(cx, cz, box.min, box.max)) bed = std::max(bed, static_cast<f64>(box.height_m));
       }
+      // (A box or ramp over the ground: the highest wins, so a dam stands on real ground.)
       for (const scene::LiveWaterRamp& ramp : block.ramps) {
         if (!inside(cx, cz, ramp.min, ramp.max)) continue;
         const f64 lo = static_cast<f64>(ramp.along_z ? ramp.min.y : ramp.min.x);
@@ -86,9 +281,53 @@ bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::stri
         if (inside(cx, cz, region.min, region.max))
           level = std::max(level, static_cast<f64>(region.level_m));
       }
+      if (start != nullptr && start_covers(*start, wx, wz))
+        level = std::max(level, start->level_m - datum);
       const u32 i = y * out.grid.nx + x;
       out.bed_m[i] = bed;
       out.depth_m[i] = level > bed ? level - bed : 0.0;
+    }
+  }
+  if (start != nullptr && start->shape.fill) {
+    // A body that fills: flooded on the domain's grid from its seed's cell over the cells whose bed
+    // is below its level (four neighbours, inside its bound where it has one), as the reader floods
+    // its own lattice. A flood that reaches the domain's edge spills past it: refused.
+    const scene::WaterFill& fill = *start->shape.fill;
+    const f64 level = start->level_m - datum;
+    const f64 seed_x = (fill.seed.x - block.origin.x) / cell;
+    const f64 seed_z = (fill.seed.z - block.origin.z) / cell;
+    if (!(seed_x >= 0.0 && seed_z >= 0.0 && seed_x < out.grid.nx && seed_z < out.grid.ny))
+      return fail(error, "live_water.start_body \"" + start->name +
+                             "\": its seed is outside the domain");
+    const u32 row = out.grid.nx;
+    const u32 seed = static_cast<u32>(seed_z) * row + static_cast<u32>(seed_x);
+    if (!(out.bed_m[seed] < level))
+      return fail(error, "live_water.start_body \"" + start->name +
+                             "\": the bed at its seed stands at or above its level");
+    Vector<u8> seen;
+    seen.resize(cells, 0);
+    Vector<u32> todo;
+    todo.push_back(seed);
+    seen[seed] = 1;
+    while (!todo.empty()) {
+      const u32 i = todo.back();
+      todo.pop_back();
+      const u32 x = i % row;
+      const u32 y = i / row;
+      if (x == 0 || y == 0 || x + 1 == row || y + 1 == out.grid.ny)
+        return fail(error, "live_water.start_body \"" + start->name +
+                               "\" fills past the domain's edge: it must lie wholly inside");
+      out.depth_m[i] = std::max(out.depth_m[i], level - out.bed_m[i]);
+      const u32 next[4] = {i - 1, i + 1, i - row, i + row};
+      for (const u32 j : next) {
+        if (seen[j] != 0 || !(out.bed_m[j] < level)) continue;
+        if (!fill.bound.empty() &&
+            !in_polygon(fill.bound, block.origin.x + (j % row + 0.5) * cell,
+                        block.origin.z + (j / row + 0.5) * cell))
+          continue;
+        seen[j] = 1;
+        todo.push_back(j);
+      }
     }
   }
   return true;
@@ -146,18 +385,24 @@ bool LiveWater::create(const gfx::Device& device, const DomainDesc& domain,
   config.nx = domain.grid.nx;
   config.ny = domain.grid.ny;
   config.cell_m = static_cast<f64>(domain.grid.cell_m);
-  config.edges = water_state::Edges{};  // walls
+  config.edges = domain.edges;  // walls unless the block opened them (W211)
   const u32 cells = config.nx * config.ny;
-  if (domain.bed_m.size() != cells || domain.depth_m.size() != cells)
-    return fail(error, "water_live: a domain whose bed or water does not fit its grid");
+  if (domain.bed_m.size() != cells || domain.depth_m.size() != cells ||
+      (!domain.source_m_per_s.empty() && domain.source_m_per_s.size() != cells))
+    return fail(error, "water_live: a domain whose bed, water or sources do not fit its grid");
   if (!step_.create(device, config, options_.step, error)) return false;
   device_ = &device;
   Vector<f64> zero;
   zero.resize(cells, 0.0);
   Vector<f64> manning;
   if (domain.manning > 0.0) manning.resize(cells, domain.manning);
+  // The sources with the compensated remainder, the frame step's one form ("Sources", above): a
+  // stream's rate spread over a few cells is a few millimetres a tick, but a spring's or a seep's is
+  // under the last bit of a metre's depth, and the coarser clock cannot follow the card's sub-steps.
   if (!step_.set_bed({domain.bed_m.data(), cells}, 0.0, error) ||
       !step_.set_manning({manning.data(), manning.size()}, error) ||
+      !step_.set_source({domain.source_m_per_s.data(), domain.source_m_per_s.size()}, 1,
+                        !domain.source_m_per_s.empty(), error) ||
       !step_.write_state({domain.depth_m.data(), cells}, {zero.data(), cells}, {zero.data(), cells},
                          error)) {
     destroy();
@@ -178,6 +423,8 @@ bool LiveWater::create(const gfx::Device& device, const DomainDesc& domain,
   for (u32 i = 0; i < cells; ++i)
     start_depth_[i] = domain.depth_m[i];
   zeros_ = std::move(zero);
+  discharge_m3s_ = domain.discharge_m3s;
+  edges_ = domain.edges;
   return true;
 }
 
@@ -199,6 +446,10 @@ bool LiveWater::restart(std::string* error) {
   }
   committed_copy_ = step_.current_copy();
   ++stats_.restarts;
+  // The ledger was emptied with the water: what the last read-back said is the water that went.
+  stats_.source_m3 = 0.0;
+  stats_.open_out_m3 = 0.0;
+  stats_.roundoff_m3 = 0.0;
   return true;
 }
 
@@ -221,6 +472,8 @@ void LiveWater::destroy() noexcept {
   stats_ = LiveStats{};
   start_depth_.clear();
   zeros_.clear();
+  discharge_m3s_ = 0.0;
+  edges_ = water_state::Edges{};
   device_ = nullptr;
 }
 
@@ -322,6 +575,9 @@ void LiveWater::fold(u32 slot) noexcept {
     stats_.most_substeps = std::max(stats_.most_substeps, taken);
     if (l.remaining_s > 0.0f) ++stats_.overruns;
     stats_.time_s = static_cast<f64>(l.time_hi) + static_cast<f64>(l.time_lo);
+    stats_.source_m3 = static_cast<f64>(l.source_hi) + static_cast<f64>(l.source_lo);
+    stats_.open_out_m3 = static_cast<f64>(l.open_hi) + static_cast<f64>(l.open_lo);
+    stats_.roundoff_m3 = static_cast<f64>(l.roundoff_hi) + static_cast<f64>(l.roundoff_lo);
     stats_.last_tick_read = r.ticks[k];
     ++stats_.ticks_read;
   }
@@ -374,6 +630,25 @@ bool LiveWater::read_volume(f64& volume_m3, std::string* error) {
   volume_m3 = 0.0;
   for (u32 i = 0; i < cells; ++i)
     volume_m3 += static_cast<f64>(planes[i]) * area;
+  return true;
+}
+
+bool LiveWater::read_account(Account& out, std::string* error) {
+  out = Account{};
+  if (!stepping()) return fail(error, "water_live: no domain");
+  const u32 cells = step_.cell_count();
+  Vector<f32> planes;
+  planes.resize(k_state_planes * cells, 0.0f);
+  step_.set_current_copy(committed_copy_);
+  if (!step_.read_state_bits({planes.data(), planes.size()}, error)) return false;
+  const f64 area = static_cast<f64>(grid_.cell_m) * static_cast<f64>(grid_.cell_m);
+  for (u32 i = 0; i < cells; ++i) {
+    const f64 h = static_cast<f64>(planes[i]);
+    out.volume_m3 += h * area;
+    out.remainder_m3 += static_cast<f64>(planes[3 * cells + i]) * area;
+    out.max_depth_m = std::max(out.max_depth_m, h);
+    if (h > 0.0) ++out.wet_cells;
+  }
   return true;
 }
 

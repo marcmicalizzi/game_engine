@@ -9,6 +9,7 @@
 
 #include <cmath>
 #include <string>
+#include <vector>
 
 using namespace engine;
 using water_live::DomainDesc;
@@ -149,4 +150,229 @@ TEST_CASE("water_live: the tick system appends every tick of an executor-less sc
   REQUIRE(owed.take(8, out) == 5);
   CHECK(out[0].tick == 1);
   CHECK(out[4].tick == 5);
+}
+
+// ---- W211: the edges, the sources, the bed from the ground, the first water and the rule beside
+// baked water (water_live.md, "A domain over a scene's own ground") ---------------------------------
+
+namespace {
+
+// A plane rising 0.1 m a metre along world x from 2.0 m at x = 100, with no ground east of x = 103.6
+// (a hole in the ground, for the refusal).
+bool plane_ground(const void*, f64 x, f64, f64& out) {
+  if (x > 103.6) return false;
+  out = 2.0 + 0.1 * (x - 100.0);
+  return true;
+}
+
+scene::WaterBody circle_body(const char* name, f64 x, f64 z, f32 radius, f64 level) {
+  scene::WaterBody body;
+  body.name = name;
+  body.level_m = level;
+  scene::WaterCircle circle;
+  circle.center = WorldPos{x, 0.0, z};
+  circle.radius_m = radius;
+  body.shape.circle = circle;
+  return body;
+}
+
+}  // namespace
+
+TEST_CASE("water_live: a version 1 block is walls with no source, the bed its own floor") {
+  DomainDesc d;
+  std::string error;
+  REQUIRE_MESSAGE(water_live::domain_from_block(basin_block(), d, &error), error);
+  CHECK(d.edges.west == water_state::Edge::closed);
+  CHECK(d.edges.east == water_state::Edge::closed);
+  CHECK(d.edges.south == water_state::Edge::closed);
+  CHECK(d.edges.north == water_state::Edge::closed);
+  CHECK(d.source_m_per_s.empty());
+  CHECK(d.discharge_m3s == 0.0);
+  CHECK_FALSE(d.bed_from_ground);
+}
+
+TEST_CASE("water_live: a block's open edges and sources reach the domain") {
+  scene::LiveWater block = basin_block();
+  block.open_east = true;
+  block.open_north = true;
+  scene::LiveWaterSource a;
+  a.min = Vec2{0.0f, 0.0f};
+  a.max = Vec2{1.0f, 1.0f};  // four cells of 0.25 m^2
+  a.discharge_m3s = 0.5f;
+  scene::LiveWaterSource b;
+  b.min = Vec2{0.5f, 0.5f};
+  b.max = Vec2{1.5f, 1.0f};  // two cells, one shared with a
+  b.discharge_m3s = 0.25f;
+  block.sources.push_back(a);
+  block.sources.push_back(b);
+  DomainDesc d;
+  std::string error;
+  REQUIRE_MESSAGE(water_live::domain_from_block(block, d, &error), error);
+  CHECK(d.edges.west == water_state::Edge::closed);
+  CHECK(d.edges.east == water_state::Edge::open);
+  CHECK(d.edges.south == water_state::Edge::closed);
+  CHECK(d.edges.north == water_state::Edge::open);
+  REQUIRE(d.source_m_per_s.size() == d.bed_m.size());
+  CHECK(d.discharge_m3s == doctest::Approx(0.75));
+  // a: 0.5 m^3/s over 1 m^2; b: 0.25 m^3/s over 0.5 m^2.
+  CHECK(d.source_m_per_s[0 * 8 + 0] == doctest::Approx(0.5));
+  CHECK(d.source_m_per_s[1 * 8 + 1] == doctest::Approx(0.5 + 0.5));
+  CHECK(d.source_m_per_s[1 * 8 + 2] == doctest::Approx(0.5));
+  CHECK(d.source_m_per_s[0 * 8 + 2] == 0.0);
+  // The rates times the area are the discharge.
+  f64 sum = 0.0;
+  for (const f64 r : d.source_m_per_s)
+    sum += r * 0.25;
+  CHECK(sum == doctest::Approx(0.75));
+  // A source over no cell's centre is refused.
+  block.sources[1].min = Vec2{0.6f, 0.6f};
+  block.sources[1].max = Vec2{0.7f, 0.7f};
+  CHECK_FALSE(water_live::domain_from_block(block, d, &error));
+  CHECK(error.find("sources[1]") != std::string::npos);
+}
+
+TEST_CASE("water_live: the bed from the ground is its height at each centre less the datum") {
+  scene::LiveWater block = basin_block();
+  block.size = Vec2{3.5f, 2.0f};  // x in [100, 103.5]: all on the ground
+  block.bed_from_ground = true;
+  block.water.clear();
+  block.ramps.clear();
+  block.boxes[0].min = Vec2{3.0f, 0.0f};
+  block.boxes[0].max = Vec2{3.5f, 1.0f};
+  block.boxes[0].height_m = 0.2f;  // under the ground there (0.325 above the datum): the ground wins
+  scene::LiveWaterBox dam;
+  dam.min = Vec2{1.0f, 0.0f};
+  dam.max = Vec2{1.5f, 2.0f};
+  dam.height_m = 0.8f;  // over the ground (0.125): the dam wins
+  block.boxes.push_back(dam);
+  water_live::DomainGround ground{&plane_ground, nullptr};
+  DomainDesc d;
+  std::string error;
+  REQUIRE_MESSAGE(water_live::domain_from_block(block, d, &error, &ground), error);
+  REQUIRE(d.grid.nx == 7);
+  CHECK(d.bed_from_ground);
+  // Cell 0's centre is world x 100.25: 2.025 m, the datum 2.0.
+  CHECK(d.bed_m[0] == doctest::Approx(0.025));
+  CHECK(d.bed_m[2 * 7 + 5] == doctest::Approx(0.275));
+  CHECK(d.bed_m[0 * 7 + 6] == doctest::Approx(0.325));
+  CHECK(d.bed_m[1 * 7 + 2] == doctest::Approx(0.8));
+  // The same bytes twice.
+  DomainDesc again;
+  REQUIRE(water_live::domain_from_block(block, again, &error, &ground));
+  CHECK(again.bed_m.size() == d.bed_m.size());
+  bool same = true;
+  for (u32 i = 0; i < static_cast<u32>(d.bed_m.size()); ++i)
+    same = same && again.bed_m[i] == d.bed_m[i];
+  CHECK(same);
+  // A cell with no ground refuses the block, naming its world position.
+  block.size = Vec2{4.0f, 2.0f};
+  CHECK_FALSE(water_live::domain_from_block(block, d, &error, &ground));
+  CHECK(error.find("world (103.750, -49.750)") != std::string::npos);
+  // No ground at all.
+  CHECK_FALSE(water_live::domain_from_block(block, d, &error));
+  CHECK(error.find("no ground") != std::string::npos);
+}
+
+TEST_CASE("water_live: the first water from a baked body over its own outline") {
+  scene::LiveWater block = basin_block();
+  block.water.clear();
+  block.start_body = "pond";
+  std::vector<scene::WaterBody> bodies;
+  // A circle 0.8 m round world (101, -49), its level 2.5: 0.5 above the datum.
+  bodies.push_back(circle_body("pond", 101.0, -49.0, 0.8f, 2.5));
+  water_live::DomainWaters waters;
+  waters.bodies = {bodies.data(), bodies.size()};
+  DomainDesc d;
+  std::string error;
+  REQUIRE_MESSAGE(water_live::domain_from_block(block, d, &error, nullptr, &waters), error);
+  CHECK(d.start_body == "pond");
+  // Cell (1, 1)'s centre is world (100.75, -49.25): inside; (4, 1)'s (102.25, -49.25): outside.
+  CHECK(d.depth_m[1 * 8 + 1] == doctest::Approx(0.5));
+  CHECK(d.depth_m[1 * 8 + 4] == 0.0);
+  // A body the scene does not have.
+  block.start_body = "lake";
+  CHECK_FALSE(water_live::domain_from_block(block, d, &error, nullptr, &waters));
+  CHECK(error.find("\"lake\"") != std::string::npos);
+  // A body reaching past the domain.
+  bodies[0] = circle_body("pond", 101.0, -49.0, 1.5f, 2.5);
+  block.start_body = "pond";
+  CHECK_FALSE(water_live::domain_from_block(block, d, &error, nullptr, &waters));
+  CHECK(error.find("wholly inside") != std::string::npos);
+}
+
+TEST_CASE("water_live: a body that fills is flooded on the domain's grid from its seed") {
+  scene::LiveWater block = basin_block();
+  block.water.clear();
+  block.boxes.clear();
+  block.ramps.clear();
+  block.size = Vec2{4.0f, 4.0f};
+  // A rim one cell wide, 1 m high, round the domain's edge, and a wall across x = 2: the fill
+  // from (100.75, -49.25) keeps to the west half.
+  scene::LiveWaterBox rim;
+  rim.height_m = 1.0f;
+  rim.min = Vec2{0.0f, 0.0f};
+  rim.max = Vec2{4.0f, 0.5f};
+  block.boxes.push_back(rim);
+  rim.min = Vec2{0.0f, 3.5f};
+  rim.max = Vec2{4.0f, 4.0f};
+  block.boxes.push_back(rim);
+  rim.min = Vec2{0.0f, 0.0f};
+  rim.max = Vec2{0.5f, 4.0f};
+  block.boxes.push_back(rim);
+  rim.min = Vec2{3.5f, 0.0f};
+  rim.max = Vec2{4.0f, 4.0f};
+  block.boxes.push_back(rim);
+  rim.min = Vec2{2.0f, 0.0f};
+  rim.max = Vec2{2.5f, 4.0f};
+  block.boxes.push_back(rim);
+  block.start_body = "hollow";
+  std::vector<scene::WaterBody> bodies(1);
+  bodies[0].name = "hollow";
+  bodies[0].level_m = 2.4;
+  scene::WaterFill fill;
+  fill.seed = WorldPos{100.75, 0.0, -49.25};
+  bodies[0].shape.fill = fill;
+  water_live::DomainWaters waters;
+  waters.bodies = {bodies.data(), bodies.size()};
+  DomainDesc d;
+  std::string error;
+  REQUIRE_MESSAGE(water_live::domain_from_block(block, d, &error, nullptr, &waters), error);
+  CHECK(d.depth_m[1 * 8 + 1] == doctest::Approx(0.4));
+  CHECK(d.depth_m[6 * 8 + 3] == doctest::Approx(0.4));
+  CHECK(d.depth_m[3 * 8 + 5] == 0.0);  // beyond the wall
+  CHECK(d.depth_m[0] == 0.0);          // the rim
+  // With the level over the rim, the flood reaches the edge: refused.
+  bodies[0].level_m = 3.5;
+  CHECK_FALSE(water_live::domain_from_block(block, d, &error, nullptr, &waters));
+  CHECK(error.find("past the domain's edge") != std::string::npos);
+}
+
+TEST_CASE("water_live: a live domain over baked water it does not name is refused, naming both") {
+  scene::LiveWater block = basin_block();
+  std::vector<scene::WaterBody> bodies;
+  bodies.push_back(circle_body("far", 200.0, 0.0, 5.0f, 1.0));
+  bodies.push_back(circle_body("near", 104.5, -49.0, 1.0f, 1.0));  // crosses the east edge
+  water_live::DomainWaters waters;
+  waters.bodies = {bodies.data(), bodies.size()};
+  DomainDesc d;
+  std::string error;
+  CHECK_FALSE(water_live::domain_from_block(block, d, &error, nullptr, &waters));
+  CHECK(error.find("\"basin\"") != std::string::npos);
+  CHECK(error.find("\"near\"") != std::string::npos);
+  // Baked, the domain draws nothing live, and nothing is refused.
+  block.tier = scene::LiveWaterTier::Baked;
+  CHECK(water_live::domain_from_block(block, d, &error, nullptr, &waters));
+  // A channel through it.
+  block.tier = scene::LiveWaterTier::Live;
+  bodies.pop_back();
+  waters.bodies = {bodies.data(), bodies.size()};
+  std::vector<scene::WaterChannel> channels(1);
+  channels[0].name = "brook";
+  channels[0].points.push_back(WorldPos{99.0, 1.0, -49.0});
+  channels[0].points.push_back(WorldPos{105.0, 0.5, -49.0});
+  channels[0].width_m.push_back(1.0f);
+  channels[0].width_m.push_back(1.0f);
+  waters.channels = {channels.data(), channels.size()};
+  CHECK_FALSE(water_live::domain_from_block(block, d, &error, nullptr, &waters));
+  CHECK(error.find("\"brook\"") != std::string::npos);
 }
