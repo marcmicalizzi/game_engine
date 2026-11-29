@@ -8,8 +8,8 @@
 // the field round a set of boxes for one wind direction — Röckle's zones as URock writes them, made
 // mass-consistent by the variational adjustment on a staggered grid — whose response at a place is
 // what a later stage stores per direction sector and every reader samples. It owns no scene, no
-// tile and no reader: nothing consumes it yet, and the content build's step and the sampler are
-// rows W215 and W216.
+// tile and no reader: nothing consumes it yet; the build at load, the sampler and the first
+// readers are row W215, the content build's cached step W216.
 //
 // Scaffolded by tools/new-capability.ps1 (ADR-0027). ENGINE_WITH_WIND_FIELD=OFF and
 // ENGINE_MINIMAL=ON remove it; nothing outside domain/wind_field names it.
