@@ -906,6 +906,280 @@ TEST_CASE("material resolve: a channel's reach is shaded by its vertices' normal
   device.destroy();
 }
 
+// **A body drawn from a live state** (gfx::k_material_water_live; water.md, "A body drawn from the
+// live state"; roadmap R265). The pool stands a live body's mesh on the state's surface; the branch
+// then takes the depth from that surface's height over the ground (here the vertex's still depth,
+// UV.y, lifted by the pixel's height over the level) and the normal from the surface's own (the
+// vertices', which the pool writes), with no sines: the material keeps a wind's waves, and a pixel
+// that read them would miss the reference by far more than its tolerance. The quad leans so its
+// water runs from 8 cm deep through a film to nothing, over a bed that stays wet: the film fades
+// to the bed over its last 3 cm with no edge, and every pixel is held to the reference's volume.
+TEST_CASE("material resolve: a live body is shaded by its lifted surface's depth and normal") {
+  gfx::Device device;
+  std::string error;
+  if (!gfx_test::open_device(device)) return;
+  if (!gfx_test::require(device, {gfx_test::Need::VisibilityBuffer})) return;
+
+  constexpr double k_sun = 0.05;
+  // The still depth every vertex carries (a half's exact value) and the lean, metres a metre of x:
+  // the depth is 0 at x = -1.25 m and 3 cm, the film's end, at x = 1.15 m.
+  constexpr f32 k_still = 0.015625f;
+  constexpr f32 k_lean = 0.0125f;
+  constexpr double k_film = 0.03;  // water.slang's k_channel_shore_depth (S108)
+  const Vec3 positions[4] = {Vec3{-5.0f, -5.0f * k_lean, -5.0f}, Vec3{5.0f, 5.0f * k_lean, -5.0f},
+                             Vec3{5.0f, 5.0f * k_lean, 5.0f}, Vec3{-5.0f, -5.0f * k_lean, 5.0f}};
+  const u32 indices[6] = {0, 2, 1, 0, 3, 2};
+  // The surface's normal as the pool would write it, on purpose not the quad's own facing.
+  const ref::Dvec3 n_ref = ref::normalize(ref::Dvec3{0.05, 1.0, 0.02});
+  const Vec3 n_f{static_cast<f32>(n_ref.x), static_cast<f32>(n_ref.y), static_cast<f32>(n_ref.z)};
+  const Vec3 normals[4] = {n_f, n_f, n_f, n_f};
+  const Vec2 uvs[4] = {Vec2{1.0f, k_still}, Vec2{1.0f, k_still}, Vec2{1.0f, k_still},
+                       Vec2{1.0f, k_still}};
+  geometry::ClusterMesh mesh;
+  {
+    geometry::AttributeSource source;
+    source.normals = normals;
+    source.uvs = uvs;
+    REQUIRE(geometry::build_clusters(positions, indices, geometry::ClusterBuildOptions{}, mesh,
+                                     &error, source));
+  }
+  REQUIRE(mesh.clusters.size() == 1);
+
+  // A live body at roughness 0.1, its wind's waves left in the material (which it must not read).
+  gfx::WaterShading still;
+  still.shallow = Vec3{0.30f, 0.55f, 0.50f};
+  still.deep = Vec3{0.02f, 0.06f, 0.08f};
+  still.roughness = 0.1f;
+  still.depth_fade_m = 2.0f;
+  still.wave_amplitude_m = 0.05f;
+  still.shore_m = 2.0f;  // a still body's fade over its outline, which a live body does not take
+  still.seed = 9;
+  gfx::WaterOptics clear;
+  clear.turbidity = 0.3f;
+  clear.ground = 2;
+  gfx::ResolveMaterial material_table[3];
+  gfx::set_water_material(material_table[0], still);
+  material_table[0].flags |= gfx::k_material_water_live;
+  gfx::set_water_optics(material_table[0], material_table[1], clear);
+  material_table[2].albedo = Vec4{0.55f, 0.45f, 0.32f, 0.9f};
+  const u32 material_index[1] = {0};
+
+  constexpr gfx::BufferUsage k_storage = gfx::BufferUsage::Storage;
+  gfx::BufferResource clusters;
+  gfx::BufferResource triangles;
+  gfx::BufferResource attributes;
+  gfx::BufferResource materials;
+  gfx::BufferResource cluster_materials;
+  gfx_test::SingleInstance scene;
+  REQUIRE(gfx::upload_buffer(device, mesh.clusters.data(), sizeof(geometry::ClusterDesc), k_storage,
+                             clusters, &error));
+  REQUIRE(scene.create(device, mesh, 1, &error));
+  REQUIRE(gfx::upload_buffer(device, mesh.triangles.data(), mesh.triangles.size() * sizeof(u32),
+                             k_storage, triangles, &error));
+  REQUIRE(gfx::upload_buffer(device, mesh.attributes.data(),
+                             mesh.attributes.size() * sizeof(geometry::VertexAttributes), k_storage,
+                             attributes, &error));
+  REQUIRE(gfx::upload_buffer(device, material_table, sizeof(material_table), k_storage, materials,
+                             &error));
+  REQUIRE(gfx::upload_buffer(device, material_index, sizeof(material_index), k_storage,
+                             cluster_materials, &error));
+
+  const Vec3 eye{0.0f, 600.0f, 0.0f};
+  const Vec3 target{};
+  const Vec3 view_up{0.0f, 0.0f, -1.0f};
+  const f32 fov_y = radians(1.0f);
+  const Mat4 view_proj = perspective_reversed_z(fov_y, 1.0f, 0.1f) * look_at(eye, target, view_up);
+  gfx::BufferResource vis;
+  gfx::BufferResource params;
+  gfx::BufferResource host_color;
+  REQUIRE(gfx::create_buffer(
+      device, u64{k_size} * k_size * sizeof(u64),
+      k_storage | gfx::BufferUsage::ShaderDeviceAddress | gfx::BufferUsage::TransferDst, false, vis,
+      &error));
+  REQUIRE(gfx::create_buffer(device, sizeof(gfx::ResolveParams),
+                             k_storage | gfx::BufferUsage::ShaderDeviceAddress, true, params,
+                             &error));
+  REQUIRE(gfx::create_buffer(device, u64{k_size} * k_size * 4, gfx::BufferUsage::TransferDst, true,
+                             host_color, &error));
+  gfx::FrameContext frames;
+  REQUIRE(frames.create(device, 2, &error));
+  gfx::BindlessSet bindless;
+  REQUIRE(bindless.create(device, gfx::BindlessConfig{}, &error));
+  gfx::ShaderModuleHandle resolve_module =
+      gfx::create_shader_module(device, shaders::k_visibility_resolve_water_spirv,
+                                shaders::k_visibility_resolve_water_spirv_size, &error);
+  REQUIRE(resolve_module.valid());
+  gfx_test::ClusterRaster raster;
+  REQUIRE_MESSAGE(raster.create(device, bindless.pipeline_layout(),
+                                geometry::ClusterBuildOptions{}.max_triangles, &error),
+                  error);
+  gfx::GraphicsPipelineDesc resolve_desc;
+  resolve_desc.vertex = resolve_module;
+  resolve_desc.vertex_entry = "vs_fullscreen";
+  resolve_desc.fragment = resolve_module;
+  resolve_desc.fragment_entry = "fs_resolve";
+  resolve_desc.layout = bindless.pipeline_layout();
+  resolve_desc.color_format = gfx::Format::R8G8B8A8Unorm;
+  gfx::PipelineHandle resolve_pipeline = {};
+  REQUIRE_MESSAGE(gfx::create_graphics_pipeline(device, resolve_desc, resolve_pipeline, &error),
+                  error);
+
+  gfx::ClusterDrawParams draw{};
+  draw.view_proj = view_proj;
+  draw.clusters = clusters.address;
+  draw.mesh = scene.meshes.address;
+  draw.instances = scene.instances.address;
+  draw.triangles = triangles.address;
+  draw.visibility = vis.address;
+  draw.extent = gfx::draw_extent(k_size, k_size);
+
+  // The sun where the eye overhead sees its mirror in the surface's normal: the glitter's peak, which
+  // any other normal (a wave's) moves off by many times the lobe's width.
+  const ref::Dvec3 up_d{0.0, 1.0, 0.0};
+  const ref::Dvec3 sun_ref = ref::normalize(n_ref * (2.0 * ref::dot(n_ref, up_d)) - up_d);
+  auto* block = static_cast<gfx::ResolveParams*>(params.mapped);
+  *block = gfx::ResolveParams{};
+  block->sky = Vec4{0.0f, 0.0f, 0.0f, 1.0f};
+  block->sun = Vec4{static_cast<f32>(sun_ref.x), static_cast<f32>(sun_ref.y),
+                    static_cast<f32>(sun_ref.z), static_cast<f32>(k_sun)};
+  block->camera = Vec4{eye, 0.0f};
+  block->view_proj = view_proj;
+  block->visibility = vis.address;
+  block->clusters = clusters.address;
+  block->mesh = scene.meshes.address;
+  block->instances = scene.instances.address;
+  block->triangles = triangles.address;
+  block->materials = materials.address;
+  block->cluster_materials = cluster_materials.address;
+  block->attributes = attributes.address;
+  block->width = k_size;
+  block->height = k_size;
+  const u64 block_address = params.address;
+
+  gfx::RenderGraph graph(device);
+  const gfx::RgBuffer rg_vis = graph.import_buffer("vis", vis);
+  const gfx::RgBuffer rg_host = graph.import_buffer("host", host_color);
+  const gfx::RgImage target_image = graph.create_image(
+      "resolved", {k_size, k_size, gfx::Format::R8G8B8A8Unorm,
+                   gfx::ImageUsage::ColorAttachment | gfx::ImageUsage::TransferSrc});
+  graph.add_pass(
+      "clear", gfx::PassKind::Transfer,
+      [&](gfx::PassBuilder& b) { b.write(rg_vis, gfx::Access::TransferWrite); },
+      [&](gfx::CommandList cb, gfx::RenderGraph&) {
+        cb.fill_buffer(vis.buffer, 0, gfx::k_whole_size, 0);
+      });
+  graph.add_pass(
+      "visibility", gfx::PassKind::Raster,
+      [&](gfx::PassBuilder& b) {
+        b.render_area(k_size, k_size);
+        b.write(rg_vis, gfx::Access::FragmentReadWrite);
+      },
+      [&](gfx::CommandList cb, gfx::RenderGraph&) { raster.draw(cb, bindless, draw, 1); });
+  graph.add_pass(
+      "resolve", gfx::PassKind::Raster,
+      [&](gfx::PassBuilder& b) {
+        gfx::ClearColor clear_color{};
+        b.color_attachment(target_image, gfx::LoadOp::Clear, clear_color);
+        b.read(rg_vis, gfx::Access::FragmentRead);
+      },
+      [&](gfx::CommandList cb, gfx::RenderGraph&) {
+        cb.bind_pipeline(gfx::BindPoint::Graphics, resolve_pipeline);
+        bindless.bind(cb, gfx::BindPoint::Graphics);
+        cb.push_constants(bindless.pipeline_layout(), gfx::ShaderStage::All, 0, sizeof(u64),
+                          &block_address);
+        cb.draw(3, 1, 0, 0);
+      });
+  graph.add_pass(
+      "readback", gfx::PassKind::Transfer,
+      [&](gfx::PassBuilder& b) {
+        b.read(target_image, gfx::Access::TransferRead);
+        b.write(rg_host, gfx::Access::TransferWrite);
+      },
+      [&](gfx::CommandList cb, gfx::RenderGraph& g) {
+        VkBufferImageCopy region{};
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.imageExtent = {k_size, k_size, 1};
+        vkCmdCopyImageToBuffer(gfx::vk::native(cb), gfx::vk::native(g.image(target_image).image),
+                               gfx::vk::native(g.image_layout(target_image)),
+                               gfx::vk::native(host_color.buffer), 1, &region);
+      });
+  REQUIRE_MESSAGE(graph.compile(&error), error);
+  gfx::CommandList commands = frames.begin_frame();
+  graph.execute(commands);
+  REQUIRE(frames.wait(frames.end_frame()));
+
+  // The reference, a pixel at a time: the view ray meets the quad's plane; the depth is the still
+  // depth plus the height there, never below nothing; the film's share of the surface is its depth
+  // over 3 cm; the bed under any of it, and where none is left, wet.
+  const wref::Params w = wref::params_of(material_table[0]);
+  const wref::Optics o = wref::optics_of(material_table[1]);
+  const ref::Dvec3 sand = ref::dvec3(material_table[2].albedo);
+  namespace wet = gfx::wet_reference;
+  const ref::Dvec3 bed{wet::albedo(sand.x, 1.0, 0.5), wet::albedo(sand.y, 1.0, 0.5),
+                       wet::albedo(sand.z, 1.0, 0.5)};
+  const ref::Dvec3 eye_d = ref::dvec3(eye);
+  const ref::Dvec3 p0 = ref::dvec3(positions[0]);
+  const ref::Dvec3 plane = ref::normalize(ref::cross(ref::dvec3(positions[3]) - p0,
+                                                     ref::dvec3(positions[1]) - p0));
+  int worst = 0;
+  u32 compared = 0;
+  u32 dry = 0;
+  u32 film = 0;
+  u32 deep = 0;
+  for (u32 y = 0; y < k_size; ++y) {
+    for (u32 x = 0; x < k_size; ++x) {
+      const ref::Dvec3 dir = ref::pixel_direction(
+          eye_d, ref::dvec3(target), ref::dvec3(view_up), static_cast<double>(fov_y), 1.0, k_size,
+          k_size, static_cast<double>(x) + 0.5, static_cast<double>(y) + 0.5);
+      const double t = ref::dot(p0 - eye_d, plane) / ref::dot(dir, plane);
+      const ref::Dvec3 p = eye_d + dir * t;
+      // Clear of the quad's outline by 0.3 m, so no pixel is part water and part nothing.
+      if (std::abs(p.x) > 4.7 || std::abs(p.z) > 4.7) continue;
+      const double depth = std::max(static_cast<double>(k_still) + p.y, 0.0);
+      const double edge = std::clamp(depth / k_film, 0.0, 1.0);
+      const ref::Dvec3 v = ref::normalize(eye_d - p);
+      const wref::Path path = wref::path(n_ref, v, depth, 0.0, 0.0);
+      const ref::Dvec3 under =
+          wref::volume(o, path, up_d, bed, sun_ref, ref::splat(k_sun), 1.0, 1.0, ref::splat(0.0));
+      const ref::Dvec3 linear = wref::radiance_volume(w, n_ref, v, edge * w.shore, sun_ref,
+                                                      ref::splat(k_sun), ref::splat(0.0), under);
+      const u8 expect[3] = {ref::display(linear.x), ref::display(linear.y), ref::display(linear.z)};
+      const u8* got = static_cast<const u8*>(host_color.mapped) + (u64{y} * k_size + x) * 4;
+      for (u32 c = 0; c < 3; ++c)
+        worst = std::max(worst, std::abs(int{got[c]} - int{expect[c]}));
+      ++compared;
+      if (depth <= 0.0) {
+        ++dry;
+      } else if (depth < k_film) {
+        ++film;
+      } else {
+        ++deep;
+      }
+    }
+  }
+  MESSAGE("the live body: worst " << worst << " of 255 against the reference over " << compared
+                                  << " pixels (" << dry << " bed, " << film << " film, " << deep
+                                  << " deeper; " << std::string(raster.name()) << " path)");
+  CHECK(compared > 10000);
+  CHECK(dry > 1000);
+  CHECK(film > 1000);
+  CHECK(deep > 1000);
+  CHECK(worst <= 2);
+
+  graph.reset();
+  gfx::destroy_pipeline(device, resolve_pipeline);
+  raster.destroy(device);
+  gfx::destroy_shader_module(device, resolve_module);
+  bindless.destroy();
+  scene.destroy(device);
+  for (gfx::BufferResource* b : {&host_color, &params, &vis, &attributes, &cluster_materials,
+                                 &materials, &triangles, &clusters}) {
+    gfx::destroy_buffer(device, *b);
+  }
+  frames.destroy();
+  device.destroy();
+}
+
 // ---- S100 stage B, on the CPU: the wind's sea, the lee and the shallows -------------------------
 // (water_spectrum.h, water_swash.h and water_reference.h, which mirrors water_waves.slang; the pool
 // pass holds the shader to the same reference in deform_tests.cpp.)
