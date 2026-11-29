@@ -107,7 +107,6 @@ constexpr i32 k_not_front = -2;
 constexpr i32 k_edge = -3;
 // The street runs along x into the front, whose face is the plane x = 10 (the fixture's glass,
 // content/test-scenes/glass-reach/glass.gltf, a unit cube scaled 0.3 x 30 x 180 about x = 10.15).
-constexpr f64 k_front_x = 10.0;
 // Ten blocks a side, three rows deep; the pool takes one block's place.
 constexpr u32 k_columns = 10;
 constexpr u32 k_rows = 3;
