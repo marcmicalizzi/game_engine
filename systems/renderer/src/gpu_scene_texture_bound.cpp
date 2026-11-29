@@ -451,7 +451,6 @@ bool GpuScene::texture_bound_plan(std::string* error) {
   s->done.reserve(std::max<u32>(s->textures.size() * 3u, 64u));
   s->taken.reserve(std::max<u32>(s->textures.size() * 3u, 64u));
   s->in_hand_bound = std::max<u64>(u64{64} << 20, u64(bound_promote_kib.get()) * 1024 * 4);
-  pending_images_.reserve(pending_images_.size() + 64);
   texture_bound_.reset(s.release());
   return true;
 }
@@ -544,6 +543,10 @@ void GpuScene::texture_bound_materials(const Vector<gfx::ResolveMaterial>& table
   // W167: a frame's swaps copy each of their records once; room for every record named, so a
   // frame whose swaps meet more records than any before allocates nothing for them.
   pending_geometry_.reserve(pending_geometry_.size() + s.materials.size() + 64);
+  // F29: a frame's swaps stage at most two images each (the levels and the variance chain), and
+  // each takes a free pair, which come back only at the frame's start; every placed texture keeps
+  // one, so the pairs free now (the spares and any texture not placed) bound a frame's swaps.
+  pending_images_.reserve(pending_images_.size() + 2 * s.free_pairs.size());
   // Nothing placed (every user's mesh drew decoded): the run stays, holding nothing.
   ENGINE_LOG_INFO(log_renderer, "texture bound", log::field("textures", s.use.managed),
                   log::field("pairs", s.pairs), log::field("materials", s.materials.size()),

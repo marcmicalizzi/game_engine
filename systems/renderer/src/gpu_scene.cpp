@@ -3936,12 +3936,17 @@ void GpuScene::terrain_prepare(u32 slot, TerrainUpdate& out) {
   // The copies staged since the last frame — the rings' chunks, and the meshes admitted into the
   // mesh room (gpu_scene_meshes.cpp), which a scene with no terrain levels has too.
   // Swapped and cleared rather than moved from, so both lists keep what they grew to and a frame
-  // of chunk uploads allocates nothing once they have (the long-flight test counts it).
+  // of chunk uploads allocates nothing once they have (the long-flight test counts it). The swap
+  // makes each list two vectors taking turns, so the one now pending is given the capacity of the
+  // one handed over (F29): a load's reserve (the residency's, texture.md "Stage 3") lands in one
+  // of them, and a swap in the frame of the other parity allocated where the two had not grown.
   const auto hand_over_geometry = [&] {
     std::swap(out.geometry, pending_geometry_);
     pending_geometry_.clear();
+    pending_geometry_.reserve(out.geometry.capacity());
     std::swap(out.images, pending_images_);  // the textures admitted since (`acquire_texture`)
     pending_images_.clear();
+    pending_images_.reserve(out.images.capacity());
     for (const gfx::BufferResource& staging : pending_staging_)
       out.retire.push_back(staging);
     pending_staging_.clear();
