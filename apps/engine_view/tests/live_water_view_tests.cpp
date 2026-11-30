@@ -401,15 +401,16 @@ TEST_CASE("engine-view: a water body drawn from a live domain moves with its sta
 }
 
 TEST_CASE("engine-view: a hollow on the scene's own ground fills, spills and leaves, counted") {
-  // W211 and W212 (water_live.md, "A domain over a scene's own ground"): content/test-scenes/
-  // live-water-hollow, offscreen for twenty seconds of the world's ticks, its water drawn by the
+  // W211, W212 and W225 (water_live.md, "A domain over a scene's own ground"): content/test-scenes/
+  // live-water-hollow, offscreen for five minutes of the world's ticks, its water drawn by the
   // grid body over the domain. The bed is the drawn ground (the window of it under the right
-  // cells), the source gives the discharge the scene states, a plain share of it has left through
-  // the open east edge by the end, the account closes, and two runs give the same bytes.
+  // cells), the source gives the discharge the scene states, the run-off stands in the pond at the
+  // slope's foot, the full pond sheds through the open east edge and no water stands against a
+  // wall, the account closes, and two runs give the same bytes.
   const test::TempDir tmp("live_water_hollow");
   const std::string scene = tmp.file("scene.json");
   REQUIRE(io::write_file(scene, hollow_scene_text()) == io::Status::Ok);
-  constexpr u32 k_hollow_frames = 1200;
+  constexpr u32 k_hollow_frames = 18000;
   const std::vector<std::string> args = {
       "--scene", scene, "--offscreen", "--frames", std::to_string(k_hollow_frames),
       "--width", "64",  "--height",    "36",       "--audio",
@@ -433,8 +434,8 @@ TEST_CASE("engine-view: a hollow on the scene's own ground fills, spills and lea
     CHECK(std::string(block->find("bed")->as_string()) == "ground");
     CHECK(std::string(block->find("bed_ground")->as_string()) == "grid");
     CHECK(std::string(block->find("open_edges")->as_string()) == "east");
-    CHECK(number(*block, "nx") == 60.0);
-    CHECK(number(*block, "ny") == 32.0);
+    CHECK(number(*block, "nx") == 144.0);
+    CHECK(number(*block, "ny") == 112.0);
     // The bed is the drawn ground under the right cells: a window of the ground flipped or off by a
     // cell would put the bed tens of centimetres from the provider's surface on this slope.
     CHECK(number(*block, "bed_point_diff_max_m") >= 0.0);
@@ -461,16 +462,51 @@ TEST_CASE("engine-view: a hollow on the scene's own ground fills, spills and lea
     CHECK(number(*block, "source_owed_m3") == doctest::Approx(owed));
     CHECK(std::fabs(number(*block, "source_m3") + number(*block, "source_remainder_m3") - owed) <=
           substeps / 16777216.0 * owed);
-    // A plain share of it has left through the open edge: 4.05 m^3 of the 12.0 given on the RTX
-    // 5090, 2026-11-29, against an account bound of 4.4e-3 m^3; held to a fifth, and far above
-    // what the bound could hide.
+    // The run-off ends in the pond at the slope's foot, the scene's second basin (W225): the
+    // summary's pools (water deeper than 5 cm at a Froude number under 0.3) whose rectangles centre
+    // in that basin's circle hold 49.3 of the 63.2 m^3 the domain holds at the end on the RTX 5090,
+    // 2026-11-29; held to half.
+    const JsonValue* basins = scene_json.find("terrain")->find("basins");
+    REQUIRE((basins != nullptr && basins->is_array() && basins->size() >= 2));
+    const JsonValue* centre = (*basins)[1].find("center");
+    REQUIRE((centre != nullptr && centre->is_array() && centre->size() == 2));
+    f64 pond_x = 0.0;
+    f64 pond_z = 0.0;
+    REQUIRE(((*centre)[0].get_f64(pond_x) && (*centre)[1].get_f64(pond_z)));
+    const f64 pond_r = number((*basins)[1], "radius");
+    const JsonValue* pools = block->find("pools");
+    REQUIRE_MESSAGE((pools != nullptr && pools->is_array()), run.output);
+    f64 in_pond = 0.0;
+    for (usize i = 0; i < pools->size(); ++i) {
+      const JsonValue& pool = (*pools)[i];
+      f64 low[2] = {0.0, 0.0};
+      f64 high[2] = {0.0, 0.0};
+      REQUIRE(((*pool.find("min"))[0].get_f64(low[0]) && (*pool.find("min"))[1].get_f64(low[1])));
+      REQUIRE(((*pool.find("max"))[0].get_f64(high[0]) && (*pool.find("max"))[1].get_f64(high[1])));
+      const f64 dx = 0.5 * (low[0] + high[0]) - pond_x;
+      const f64 dz = 0.5 * (low[1] + high[1]) - pond_z;
+      if (dx * dx + dz * dz < pond_r * pond_r) in_pond += number(pool, "volume_m3");
+    }
+    CHECK(in_pond >= 0.5 * number(*block, "volume_m3"));
+    // No water stands against a wall (W225: the walls stand where the ground keeps the water off
+    // them), and the full pond sheds through the open edge, behind the camera: 116.8 of the 180.0
+    // m^3 given on the RTX 5090, 2026-11-29, against an account bound of 0.81 m^3; held to half of
+    // the source, and far above what the bound could hide.
+    const JsonValue* edges = block->find("edge_depth_m");
+    REQUIRE_MESSAGE(edges != nullptr, run.output);
+    for (const char* wall : {"west", "south", "north"}) {
+      CAPTURE(wall);
+      CHECK(number(*edges, wall) == 0.0);
+    }
+    CHECK(number(*edges, "east") > 0.0);
     const f64 out = number(*block, "open_out_m3");
-    CHECK(out >= 0.2 * number(*block, "source_m3"));
+    CHECK(out >= 0.5 * number(*block, "source_m3"));
     CHECK(out >= 100.0 * number(*block, "account_bound_m3"));
     // The account closes: held + out == tick 0 + sources + round-off.
     CHECK(std::fabs(number(*block, "account_drift_m3")) <= number(*block, "account_bound_m3"));
     MESSAGE("hollow: source " << number(*block, "source_m3") << " out "
-                              << number(*block, "open_out_m3") << " held "
+                              << number(*block, "open_out_m3") << " in the pond " << in_pond
+                              << " depth " << number(*block, "max_depth_m") << " held "
                               << number(*block, "volume_m3") << " drift "
                               << number(*block, "account_drift_m3") << " bound "
                               << number(*block, "account_bound_m3") << " hash "
