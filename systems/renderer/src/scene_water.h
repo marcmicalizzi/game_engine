@@ -21,7 +21,8 @@ namespace engine::renderer {
 // `claimed` (R266; water_live.md, "Beside baked water"): the name of the body a live domain the
 // host runs starts from, or empty. That body, when the file has it, its shape is not a grid and the
 // file has a grid body to draw the domain (the claim follows the drawing), is handed to no
-// generator and makes no mesh and no instance; its description goes to `out.live_water_start`. Every other body is read exactly as with `claimed` empty.
+// generator and makes no mesh and no instance; its description goes to `out.live_water_start`.
+// Every other body is read exactly as with `claimed` empty.
 bool read_scene_water(const scene::Scene& file, const std::string& path, const std::string& dir,
                       const TerrainSampler& ground, std::string_view claimed, SceneDesc& out,
                       std::string& error);
