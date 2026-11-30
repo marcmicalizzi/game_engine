@@ -178,6 +178,10 @@ picture with traced shadows the untraced instance has no structure at all, so (d
     the first steps stays inside it, and a neighbour a centimetre off the plane still shadows). This
     replaced the relative bias's other job, the ground's own pixels. Blades of the same cluster
     still shadow each other: the test is by plane, not by pair.
+- **Chosen, not read** (every design value above and in section 7): the 16 steps, the 3 cm
+  thickness (a few 5–8 mm blades deep, so a sample inside a blade's neighbour counts and one far
+  behind it does not), the 30 m reach, the walk's 12 m radius and 0.5 m length. None is tuned; the
+  walk judges them.
 
 ## 5. Measurements
 
@@ -281,6 +285,13 @@ the loads above.
   `domain/gfx/tests/size_table.cpp` and read by the gfx cases `docs/ci/what-to-run.md` names: the
   records' and the shading cases ran with a driver (22 of 22 on the RTX 5090 and on the TITAN Xp tier); the rest of that list
   gave up waiting for the card tonight and is the merge's.
+- **What the file costs** (`cmake/test-costs.txt`): its nine cases took 106 s on the RTX 5090 in
+  `msvc-debug` (the largest, both switches at once, 27 s) and 268 s on the TITAN Xp tier, lock
+  waits included (the largest 96 s, a case that only says "unavailable" there, so nearly all of it
+  waiting for the card). No case is past two minutes on either, so none has a long form.
+- **The resolve's heaviest module after the mend** (its `.cost`, `msvc-debug`, 02:07 with other
+  rows' builds on the machine): `visibility_resolve_rt_water_terrain_stochastic` 29,981 MB and
+  425 s, the next 13,116 MB; the mend adds a few lines to one function and moves neither much.
 - **Not held tonight**: a patch's mean luminance against the gap law's range (section 1) on a real
   sward, which needs a sward fixture under a stated sun in the renderer's tests (G250 takes it with
   its attenuation, the case that law is for).
@@ -303,7 +314,7 @@ no tool makes: a first load there built the masks again, cold.)
       --tunable renderer.flora.motion=true `
       --tunable renderer.sward.caster_m=12        # (d); or renderer.sward.contact_m=0.5 for (c)
 
-The view command is run offscreen by the mend before it is handed over (its result is the next commit's).
+**Run offscreen by the mend, 2026-11-30 02:22**, exactly as written above with `--offscreen --audio off --frames 60` added, the row's `msvc-release` engine-view (built before the mend's shader change) on the row's own cook, under the GPU lock: exit 0 after 765 s, of which 297 s the driver's pipeline compiles in a new derived-data root (the resolve's `visibility_resolve_rt_water_terrain`, 293 s; the owner's first load in a fresh root pays the same once). It read the cook's terrain masks ("terrain masks tiles=81", no rebuild), streamed the sward's 64 meshes from the scene's generator, and reported 64 field-kind meshes; the switch's line was taken without complaint.
 
 **Where to stand**: on the trail at (4, 16) facing −z, at 07:00 (the sun low), once looking along the
 light and once against it, then at 13:00. **What each should look like if it works**: with (d), every
