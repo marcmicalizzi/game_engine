@@ -42,6 +42,22 @@
           that fell in it. An instant that falls in no label (between passes, or in another
           process's work) is counted as `(none)`. About 40 s for five seconds of metrics at 2 kHz.
 
+  record -MetricsOnly and the label-free read (R219 stage 2, 2026-11-30). `--trace=none`: no
+          Vulkan layer, so no registry write, and an unelevated agent can make it. The owner's
+          settings are flown as given (no labels tunable); `nvidia-smi dmon -s pucvmt -o DT -d 1`
+          is written beside as dmon.txt and the machine's state at both ends as state.txt; the
+          wrapper refuses the launch (exit 6) unless, inside the lock, physical memory free is at
+          least -MinFreeGb, the card under -MaxBusyPct busy on three looks and -MinCardFreeGb of
+          it free. `read` on an export with no VULKAN_WORKLOAD table prints (a) every instant
+          classed by the kinds of warp at least -KindThreshold % of the slots (pixel, compute,
+          vtg, both, neither) with each class's share and the 10th/50th/90th percentiles of SM
+          issue, warps in flight, SMs active and DRAM read and write; (b) the fold over the frame,
+          anchored on the signal (a run of pixel instants at least -MinRunMs long is a frame's
+          resolve), checked against the frame records' raster buckets and frame period, in 1 ms
+          bins; (c) dmon's power over the window and over the flight's other busy seconds.
+          -FromS/-ToS read part of the capture. The records carry no start time for a pass or a
+          frame, which is why the fold is anchored on the signal (docs/subsystems/bench.md).
+
   What the join rests on:
   - GPU metrics are device-wide samples: they know no process, context or pass. The join is by
     time alone, so it is a pass's average over the samples inside its GPU range; a range shorter
@@ -84,6 +100,11 @@ param(
   [int]$Delay = 150,
   [int]$Duration = 60,
   [switch]$Serialize,
+  [switch]$MetricsOnly, # record: --trace=none, the counters alone (no labels); dmon and the machine's state beside
+  [double]$MinFreeGb = 24, [double]$MinCardFreeGb = 22, [double]$MaxBusyPct = 15,   # record: the machine's state the flight starts only in
+  [double]$KindThreshold = 2.0, # read: a kind of warp is in flight at an instant when its share of the slots is at least this (%)
+  [double]$MinRunMs = 2.0, # read: the shortest run of pixel-warp instants taken as a frame's resolve in the fold
+  [double]$FromS = 0, [double]$ToS = 0, # read, metrics only: the part of the capture read (seconds from its first instant; 0 = its end)
   [switch]$NoLock,
   [switch]$JsonlOnly   # read: the export (profile.jsonl) is already made; no nsys command runs
 )
@@ -107,11 +128,16 @@ if ($Action -eq 'record') {
   New-Item -ItemType Directory -Force $Out | Out-Null
   $Out = (Resolve-Path $Out).Path
   $view = @($EngineArgs) + @('--offscreen', '--audio', 'off', '--camera-path', $CameraPath,
-    '--tunable', 'renderer.graph.labels=true', '--benchmark', "$Out\frames.jsonl", '--report', "$Out\report.json")
+    '--benchmark', "$Out\frames.jsonl", '--report', "$Out\report.json")
+  # The labels only where the Vulkan trace can see them: a metrics-only flight is the owner's settings as written.
+  if (-not $MetricsOnly) { $view += @('--tunable', 'renderer.graph.labels=true') }
   if ($Serialize) { $view += @('--tunable', 'renderer.graph.serialize=true') }
-  # --kill=false: nsys never ends engine-view. The flight is sized to end by itself inside
-  # -Delay + -Duration (the path, --warmup and --repeat), and the profile ends when it exits.
-  $prof = @('profile', '--trace=vulkan', '--vulkan-gpu-workload=individual', '--sample=none', '--cpuctxsw=none',
+  # --kill=false: nsys never ends engine-view. The flight is sized to end by itself after
+  # -Delay + -Duration (the path, --warmup and --repeat), and the wrapper waits for it.
+  # -MetricsOnly (R219 stage 2): no Vulkan trace, so no layer and no registry write, which is what
+  # an unelevated capture on this machine can make; the reader splits its samples by warp kind.
+  $trace = if ($MetricsOnly) { @('--trace=none') } else { @('--trace=vulkan', '--vulkan-gpu-workload=individual') }
+  $prof = @('profile') + $trace + @('--sample=none', '--cpuctxsw=none',
     '--gpu-metrics-devices=0', "--gpu-metrics-frequency=$Frequency", "--delay=$Delay", "--duration=$Duration",
     '--kill=false', '--force-overwrite=true', '-o', "$Out\profile")
   if ($MetricSet) { $prof += "--gpu-metrics-set=$MetricSet" }
@@ -133,17 +159,35 @@ if ($Action -eq 'record') {
     ('$out = ' + (& $lit $Out))
     ('$argv = @(' + (($all | ForEach-Object { & $lit $_ }) -join ', ') + ')')
     'if ($argv -notcontains ''--offscreen'') { Write-Error ''refused: the flight is not --offscreen''; exit 2 }'
+    # The machine's state at each end (the counters are device-wide: a capture beside another
+    # program's work is not this flight's), and the card's own once-a-second figures across the
+    # flight for the watts (dmon ends by itself after its count; nothing is stopped by force).
+    'function Get-State { $os = Get-CimInstance Win32_OperatingSystem; $cpu = (Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average'
+    '  $g = (& nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,power.draw --format=csv,noheader) -join '' '''
+    '  ''{0:o} free_physical_gb={1:F1} cpu_pct={2} gpu={3}'' -f (Get-Date), ($os.FreePhysicalMemory / 1MB), $cpu, $g }'
+    '$state = Join-Path $out ''state.txt''; ''start '' + (Get-State) | Set-Content $state'
+    # The machine is looked at here, inside the lock and just before the launch, because the queue
+    # can be minutes long and another session's flight can end just before ours (2026-11-30).
+    ('$minFree = ' + $MinFreeGb + '; $minCard = ' + $MinCardFreeGb + '; $maxBusy = ' + $MaxBusyPct)
+    '$ok = ((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB) -ge $minFree'
+    'for ($i = 0; $i -lt 3; $i++) { $l = (& nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits) -split '',\s*'''
+    '  if ([double]$l[0] -ge $maxBusy -or ([double]$l[2] - [double]$l[1]) / 1024 -lt $minCard) { $ok = $false }; Start-Sleep -Seconds 1 }'
+    'if (-not $ok) { "refused: the machine is not quiet enough (physical memory free under $minFree GB, the card $maxBusy % busy or more, or under $minCard GB of it free)" | Add-Content $state; exit 6 }'
+    $(if ($MetricsOnly) { ('$dmon = Start-Process nvidia-smi -ArgumentList ''dmon -s pucvmt -o DT -d 1 -c ' + ($Delay + $Duration + 90) + ''' -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path $out ''dmon.txt'')') } else { '$dmon = $null' })
     '$t0 = Get-Date'
+    '''launch '' + $t0.ToString(''o'') | Add-Content $state'
     '& $nsys @argv 1> (Join-Path $out ''stdout.log'') 2> (Join-Path $out ''stderr.log'')'
     '$code = $LASTEXITCODE'
     'Get-Process engine-view -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe -and $_.StartTime -ge $t0 } | Wait-Process'
+    '''end '' + (Get-State) | Add-Content $state'
+    'if ($dmon) { $dmon | Wait-Process }'
     'exit $code'
   ) | Set-Content $wrapper
   $exec = 'pwsh -NoProfile -File ' + $(if ($wrapper -match '\s') { & $lit $wrapper } else { $wrapper })
   if ($NoLock) { pwsh -NoProfile -File $wrapper }
   else {
     $lock = Join-Path $PSScriptRoot 'gpu-lock.ps1'
-    pwsh -NoProfile -File $lock run -Minutes ([math]::Ceiling(($Delay + $Duration) / 60) + 5) `
+    pwsh -NoProfile -File $lock run -Minutes ([math]::Ceiling(($Delay + $Duration) / 60) + 8) `
       -Purpose 'R219: the per-pass GPU metrics under Nsight' -Exec $exec
   }
   $code = $LASTEXITCODE
@@ -157,6 +201,7 @@ if ($Action -eq 'record') {
   #   writing permissions." Without the layer there are no pass labels and nothing to join.
   # Either refusal ends the record with exit 4 and nsys's own words; no agent elevates, writes a
   # registry key or changes a driver setting to get past it.
+  if ($code -eq 6) { "record: refused before the launch, the machine not quiet: $(Get-Content "$Out\state.txt" -Raw)"; exit 6 }
   $log = (Get-Content "$Out\stdout.log", "$Out\stderr.log" -Raw -ErrorAction SilentlyContinue) -join "`n"
   $denied = $log -match 'ERR_NVGPUCTRPERM|GPU performance counters|insufficient privilege|permission to access|requires administrator|registry writing permissions'
   if ($denied) {
@@ -196,7 +241,7 @@ if (-not $JsonlOnly) { & $nsys stats --report vulkan_gpu_marker_sum --format csv
 $tables = [ordered]@{}
 $strings = @{}; $names = @{}; $metricIndex = @{}
 $ts = [Collections.Generic.List[long]]::new(); $ms = [Collections.Generic.List[int]]::new(); $vs = [Collections.Generic.List[double]]::new()
-$labels = [Collections.Generic.List[object]]::new(); $workloads = 0
+$labels = [Collections.Generic.List[object]]::new(); $workloads = 0; $sessionStart = $null
 $tmp = [Text.Json.JsonElement]::new()   # typed, so TryGetProperty's out parameter binds
 function Has($o, $k) { return $o.TryGetProperty($k, [ref]$script:tmp) -and $script:tmp.ValueKind -ne [Text.Json.JsonValueKind]::Null }
 $rx = [Text.RegularExpressions.RegexOptions]::Compiled
@@ -243,6 +288,7 @@ while ($null -ne ($line = $reader.ReadLine())) {
         $names["$dev/" + $o.GetProperty('metricId').ToString()] = $o.GetProperty('metricName').GetString()
       }
     }
+    'TARGET_INFO_SESSION_START_TIME' { if (Has $o 'localTime') { $sessionStart = [datetime]::Parse($o.GetProperty('localTime').GetString(), [Globalization.CultureInfo]::InvariantCulture) } }
     'StringIds' { if ((Has $o 'id') -and (Has $o 'value')) { $strings[$o.GetProperty('id').ToString()] = $o.GetProperty('value').GetString() } }
     'VULKAN_WORKLOAD' {
       if ((Has $o 'textId') -and (Has $o 'start') -and (Has $o 'end')) {
@@ -257,7 +303,10 @@ if ($tables.Contains('GPU_METRICS')) { $tables['GPU_METRICS'].count = $metricRow
 $missing = @()
 if (-not $tables.Contains('TARGET_INFO_GPU_METRICS')) { $missing += 'GPU metrics (no TARGET_INFO_GPU_METRICS: the capture sampled none; were the counters readable?)' }
 elseif ($ts.Count -eq 0) { $missing += 'GPU metric samples (GPU_METRICS rows with timestamp, metricId, value)' }
-if (-not $tables.Contains('VULKAN_WORKLOAD')) { $missing += 'the Vulkan trace (no VULKAN_WORKLOAD table: the capture was made without --trace=vulkan, or nsys could not install its layer)' }
+# No Vulkan trace at all is a metrics-only capture (`record -MetricsOnly`): read without labels,
+# below. A trace that holds no label is a capture that meant to label and did not.
+$labelFree = -not $tables.Contains('VULKAN_WORKLOAD')
+if ($labelFree) { }
 elseif ($labels.Count -eq 0) { $missing += "the render graph's labels on the GPU (VULKAN_WORKLOAD rows with a textId; $workloads workloads had none: was renderer.graph.labels on, and the device's debug_labels?)" }
 if ($missing.Count -gt 0) {
   'The export does not hold what the join needs. Missing: ' + ($missing -join '; ')
@@ -266,8 +315,6 @@ if ($missing.Count -gt 0) {
   exit 3
 }
 $metricName = @{}; foreach ($kv in $metricIndex.GetEnumerator()) { $metricName[$kv.Value] = $(if ($names.ContainsKey($kv.Key)) { $names[$kv.Key] } else { "metric $($kv.Key)" }) }
-$ranges = @($labels | ForEach-Object { [pscustomobject]@{ start = $_[0]; end = $_[1]; text = $(if ($strings.ContainsKey($_[2])) { $strings[$_[2]] } else { "string $($_[2])" }) } } | Sort-Object start)
-"labels: $($ranges.Count) GPU ranges of $(@($ranges.text | Select-Object -Unique).Count) passes, $workloads unlabelled workloads; $($ts.Count) metric rows of $($metricIndex.Count) metrics"
 
 # The columns a pass is read by. Warps in flight is the sum of the three kinds the set samples
 # (vertex/tess/geometry, pixel, compute), each a share of the SMs' warp slots; GB20x's general set
@@ -283,6 +330,189 @@ $col = [ordered]@{
   dread   = Find-Metric '^DRAM Read Bandwidth \[Throughput %\]'
   dwrite  = Find-Metric '^DRAM Write Bandwidth \[Throughput %\]'
 }
+
+# The engine's frame records of the same flight, the summary line (percentiles, no `frame`) skipped.
+# With accumulation on a record's times are under `reconstructed` (ADR-0064), and read from there.
+function Read-FrameRecords([string]$file) {
+  $recs = [Collections.Generic.List[object]]::new()
+  if (-not (Test-Path $file)) { return , $recs }
+  foreach ($l in [IO.File]::ReadLines($file)) {
+    $j = $l | ConvertFrom-Json -Depth 8
+    if ($null -eq $j.PSObject.Properties['frame']) { continue }
+    $g = if ($j.reconstructed -and $j.reconstructed.gpu_ms) { $j.reconstructed.gpu_ms } else { $j.gpu_ms }
+    if ($g) { $recs.Add([pscustomobject]@{ gpu = $g; frame = $j.gpu_frame }) }
+  }
+  return , $recs
+}
+
+if ($labelFree) {
+  # ---- the label-free read (R219 stage 2) ----
+  # Without labels a sampling instant cannot be given to a pass, but it can be given to the kind
+  # of shader that was running: the GB20x general set samples warps in flight separately for
+  # vertex/tess/geometry, pixel and compute warps. In the flown frame the raster passes (the
+  # resolve, its classify draw, the accumulation's encode, and under `--raster hw` the visibility
+  # raster) run pixel warps and everything else compute warps, so the split by kind is a split
+  # between those two groups of passes, with no join and no clock.
+  $period = 0.0
+  $q = @{ issue = $col.issue; vtg = $col.vtg; pixel = $col.pixel; compute = $col.compute; active = $col.active; dread = $col.dread; dwrite = $col.dwrite }
+  foreach ($k in @($q.Keys)) { if ($q[$k] -lt 0) { "the export has no metric for '$k'; the read needs SM issue, the three warp kinds, SMs active and DRAM read and write"; exit 3 } }
+  $slot = @{}; $slot[$q.issue] = 1; $slot[$q.vtg] = 2; $slot[$q.pixel] = 3; $slot[$q.compute] = 4; $slot[$q.active] = 5; $slot[$q.dread] = 6; $slot[$q.dwrite] = 7
+  # One row an instant: [time ns, issue, vtg, pixel, compute, active, dram read, dram write, warps summed]
+  $order = [int[]](0..($ts.Count - 1)); $keys = $ts.ToArray(); [Array]::Sort($keys, $order)
+  $inst = [Collections.Generic.List[double[]]]::new()
+  $i = 0
+  while ($i -lt $order.Length) {
+    $t = $keys[$i]; $row = [double[]]::new(9); for ($c = 1; $c -lt 9; $c++) { $row[$c] = [double]::NaN }; $row[0] = $t
+    while ($i -lt $order.Length -and $keys[$i] -eq $t) { $m = $ms[$order[$i]]; if ($slot.ContainsKey($m)) { $row[$slot[$m]] = $vs[$order[$i]] }; $i++ }
+    $row[8] = 0.0; foreach ($c in 2, 3, 4) { if (-not [double]::IsNaN($row[$c])) { $row[8] += $row[$c] } }
+    $inst.Add($row)
+  }
+  # -FromS / -ToS: read only part of the capture (seconds from its first instant), to leave out a
+  # pause the flight made inside the window (a repeat's warm-up, a hitch) that is not its frames.
+  if ($FromS -gt 0 -or $ToS -gt 0) {
+    $t0 = $inst[0][0]; $kept = [Collections.Generic.List[double[]]]::new()
+    foreach ($r in $inst) { $s = ($r[0] - $t0) / 1e9; if ($s -ge $FromS -and ($ToS -le 0 -or $s -lt $ToS)) { $kept.Add($r) } }
+    "read from $FromS s to $(if ($ToS -gt 0) { "$ToS s" } else { 'the end' }) of the capture: $($kept.Count) of $($inst.Count) instants"
+    $inst = $kept
+  }
+  $dts = [Collections.Generic.List[double]]::new(); for ($k = 1; $k -lt $inst.Count; $k++) { $dts.Add($inst[$k][0] - $inst[$k - 1][0]) }
+  $dts.Sort(); $period = if ($dts.Count) { $dts[[int][math]::Floor(($dts.Count - 1) / 2)] } else { 0.0 }
+  $spanS = if ($inst.Count -gt 1) { ($inst[$inst.Count - 1][0] - $inst[0][0]) / 1e9 } else { 0 }
+  "metrics only (no Vulkan trace, no labels): $($inst.Count) sampling instants over {0:F2} s, one every {1:F1} us; $($metricIndex.Count) metrics" -f $spanS, ($period / 1e3)
+  "a kind of warp is in flight at an instant when its share of the SMs' warp slots is at least $KindThreshold % (the set gives whole percents; the desktop alone, the card otherwise idle, reads 0 or 1 % pixel warps at its 90th percentile, 2026-11-30)"
+
+  function Get-Quantiles($rows, [int]$c) {
+    $l = [Collections.Generic.List[double]]::new($rows.Count)
+    foreach ($r in $rows) { if (-not [double]::IsNaN($r[$c])) { $l.Add($r[$c]) } }
+    if ($l.Count -eq 0) { return @([double]::NaN, [double]::NaN, [double]::NaN) }
+    $l.Sort(); $n = $l.Count - 1
+    return @($l[[int][math]::Floor(0.1 * $n)], $l[[int][math]::Floor(0.5 * $n)], $l[[int][math]::Floor(0.9 * $n)])
+  }
+  function Format-Q($v) { if ([double]::IsNaN($v[1])) { 'n/a' } else { '{0:F0} ({1:F0}–{2:F0})' -f $v[1], $v[0], $v[2] } }
+  function Format-M($v) { if ([double]::IsNaN($v[1])) { 'n/a' } else { '{0:F0}' -f $v[1] } }
+  function Get-Kind($r) {
+    $k = @(); if ($r[2] -ge $KindThreshold) { $k += 'vtg' }; if ($r[3] -ge $KindThreshold) { $k += 'pixel' }; if ($r[4] -ge $KindThreshold) { $k += 'compute' }
+    if ($k.Count) { return ($k -join '+') } else { return 'neither' }
+  }
+  $byKind = [ordered]@{}
+  foreach ($r in $inst) { $k = Get-Kind $r; if (-not $byKind.Contains($k)) { $byKind[$k] = [Collections.Generic.List[double[]]]::new() }; $byKind[$k].Add($r) }
+  ''
+  'The split by warp kind (every figure a share of its peak, %: median, then 10th to 90th percentile; warps in flight is the three kinds summed, a share of the SMs'' warp slots):'
+  ''
+  'kind in flight | instants | share | SM issue | warps in flight | pixel | compute | vtg | SMs active | DRAM read | DRAM write'
+  '---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:'
+  $kindOrder = @('pixel', 'compute', 'pixel+compute', 'vtg+pixel', 'vtg', 'vtg+compute', 'vtg+pixel+compute', 'neither')
+  $sets = @($kindOrder | Where-Object { $byKind.Contains($_) }) + @($byKind.Keys | Where-Object { $_ -notin $kindOrder })
+  foreach ($k in $sets + @('(all)')) {
+    $rows = if ($k -eq '(all)') { $inst } else { $byKind[$k] }
+    '{0} | {1} | {2:P1} | {3} | {4} | {5} | {6} | {7} | {8} | {9} | {10}' -f $k, $rows.Count, ($rows.Count / [math]::Max(1, $inst.Count)),
+      (Format-Q (Get-Quantiles $rows 1)), (Format-Q (Get-Quantiles $rows 8)), (Format-Q (Get-Quantiles $rows 3)), (Format-Q (Get-Quantiles $rows 4)),
+      (Format-M (Get-Quantiles $rows 2)), (Format-Q (Get-Quantiles $rows 5)), (Format-Q (Get-Quantiles $rows 6)), (Format-Q (Get-Quantiles $rows 7))
+  }
+
+  # ---- the fold over the frame, anchored on the signal ----
+  # The frame records carry every pass's duration (`gpu_ms`) and the frame's span, but no time a
+  # pass or a frame began on any clock (GpuTimer::FrameSpan's first_ns is kept by the renderer and
+  # not written; a zone's start is never kept), so the records cannot place a sample in a frame.
+  # The signal can: the resolve is the frame's one long run of pixel warps, so a run of pixel
+  # instants at least -MinRunMs long (a gap of one instant allowed) is taken as a frame's resolve,
+  # and every instant is folded by its time since the latest such run began.
+  $runs = [Collections.Generic.List[double[]]]::new()   # [start ns, end ns]
+  $start = -1.0; $last = -1.0
+  foreach ($r in $inst) {
+    if ($r[3] -ge $KindThreshold) {
+      if ($start -ge 0 -and ($r[0] - $last) -le 2.5 * $period) { $last = $r[0] }
+      else { if ($start -ge 0) { $runs.Add(@($start, ($last + $period))) }; $start = $r[0]; $last = $r[0] }
+    }
+  }
+  if ($start -ge 0) { $runs.Add(@($start, ($last + $period))) }
+  $anchors = [Collections.Generic.List[double[]]]::new()
+  foreach ($run in $runs) { if (($run[1] - $run[0]) / 1e6 -ge $MinRunMs) { $anchors.Add($run) } }
+  ''
+  "The fold over the frame, anchored on the signal: $($runs.Count) runs of pixel-warp instants, $($anchors.Count) of them at least $MinRunMs ms (taken as a frame's resolve)"
+  if ($anchors.Count -ge 3) {
+    $len = [Collections.Generic.List[double]]::new(); $gap = [Collections.Generic.List[double]]::new()
+    for ($k = 0; $k -lt $anchors.Count; $k++) {
+      $len.Add(($anchors[$k][1] - $anchors[$k][0]) / 1e6)
+      if ($k -gt 0) { $gap.Add(($anchors[$k][0] - $anchors[$k - 1][0]) / 1e6) }
+    }
+    $len.Sort(); $gap.Sort()
+    $qq = { param($l, $p) $l[[int][math]::Floor($p * ($l.Count - 1))] }
+    $runMs = & $qq $len 0.5; $periodMs = & $qq $gap 0.5
+    "  the run (the resolve, by the signal): {0:F2} ms at the median ({1:F2}–{2:F2}); from one run's start to the next: {3:F2} ms ({4:F2}–{5:F2})" -f $runMs, (& $qq $len 0.1), (& $qq $len 0.9), $periodMs, (& $qq $gap 0.1), (& $qq $gap 0.9)
+    $recs = Read-FrameRecords (Join-Path $Out 'frames.jsonl')
+    if ($recs.Count) {
+      $med = { param($vals) $a = @($vals | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_ } | Sort-Object); if ($a.Count) { $a[[int][math]::Floor(($a.Count - 1) / 2)] } else { [double]::NaN } }
+      $raster = & $med ($recs | ForEach-Object { [double]$_.gpu.resolve + [double]$_.gpu.resolve_classify + [double]$_.gpu.hw })
+      $frameP = & $med ($recs | Where-Object { $_.frame } | ForEach-Object { [double]$_.frame.span_ms + [double]$_.frame.idle_ms })
+      $spanM = & $med ($recs | Where-Object { $_.frame } | ForEach-Object { [double]$_.frame.span_ms })
+      "  the records ($($recs.Count) frames of the flight): the raster buckets (resolve + resolve_classify + hw) {0:F2} ms at the median; the frame on the card (gpu_frame span + idle) {1:F2} ms, its span {2:F2}" -f $raster, $frameP, $spanM
+      "  the check: run against the raster buckets {0:+0.00;-0.00} ms ({1:P0}), run-to-run against the frame {2:+0.00;-0.00} ms ({3:P0})" -f ($runMs - $raster), (($runMs - $raster) / [math]::Max(1e-9, $raster)), ($periodMs - $frameP), (($periodMs - $frameP) / [math]::Max(1e-9, $frameP))
+      ''
+      "The records' buckets at the median (ms a frame; the GPU's own timer, every bucket over 0.05):"
+      $bucketNames = @($recs[0].gpu.PSObject.Properties | Where-Object { $_.Value -is [ValueType] } | ForEach-Object Name)
+      $line = foreach ($n in $bucketNames) { $m = & $med ($recs | ForEach-Object { $_.gpu.$n }); if ($m -gt 0.05) { [pscustomobject]@{ n = $n; m = $m } } }
+      '  ' + ((@($line) | Sort-Object m -Descending | ForEach-Object { '{0} {1:F2}' -f $_.n, $_.m }) -join ', ')
+    }
+    # Fold: 1 ms bins from the latest anchor's start, up to the 90th percentile of the period.
+    $binMs = 1.0; $nBins = [int][math]::Ceiling((& $qq $gap 0.9) / $binMs)
+    $bins = @(for ($b = 0; $b -lt $nBins; $b++) { , [Collections.Generic.List[double[]]]::new() })
+    $ai = 0
+    foreach ($r in $inst) {
+      while ($ai + 1 -lt $anchors.Count -and $anchors[$ai + 1][0] -le $r[0]) { $ai++ }
+      if ($anchors[$ai][0] -gt $r[0]) { continue }
+      $ph = ($r[0] - $anchors[$ai][0]) / 1e6
+      $b = [int][math]::Floor($ph / $binMs); if ($b -lt $nBins) { $bins[$b].Add($r) }
+    }
+    ''
+    'ms after the run began | instants | SM issue | warps in flight | pixel | compute | vtg | SMs active | DRAM read | nothing in flight'
+    '---:|---:|---:|---:|---:|---:|---:|---:|---:|---:'
+    for ($b = 0; $b -lt $nBins; $b++) {
+      if ($bins[$b].Count -eq 0) { continue }
+      $idle = 0; foreach ($r in $bins[$b]) { if ((Get-Kind $r) -eq 'neither') { $idle++ } }
+      '{0:F0}–{1:F0} | {2} | {3} | {4} | {5} | {6} | {7} | {8} | {9} | {10:P0}' -f ($b * $binMs), (($b + 1) * $binMs), $bins[$b].Count,
+        (Format-Q (Get-Quantiles $bins[$b] 1)), (Format-Q (Get-Quantiles $bins[$b] 8)), (Format-M (Get-Quantiles $bins[$b] 3)),
+        (Format-M (Get-Quantiles $bins[$b] 4)), (Format-M (Get-Quantiles $bins[$b] 2)), (Format-M (Get-Quantiles $bins[$b] 5)), (Format-M (Get-Quantiles $bins[$b] 6)),
+        ($idle / $bins[$b].Count)
+    }
+  }
+  else { '  too few runs to fold (fewer than three): no frame shape in the signal at this threshold' }
+
+  # The card's own once-a-second figures over the captured window (record -MetricsOnly writes
+  # dmon.txt; the window is the session's start, to the second, plus the samples' own times).
+  $dmonFile = Join-Path $Out 'dmon.txt'
+  if ((Test-Path $dmonFile) -and $sessionStart) {
+    $w0 = $sessionStart.AddMilliseconds($inst[0][0] / 1e6); $w1 = $sessionStart.AddMilliseconds($inst[$inst.Count - 1][0] / 1e6)
+    # Inside the window, and over the flight's other busy seconds (sm at least 50) for comparison:
+    # sampling the counters at 2 kHz is not free (2026-11-30: the forest's frames drew about 55 W
+    # more inside the window than the same frames after it).
+    $sets = @{}; foreach ($w in 'in', 'out') { $sets[$w] = @{ pwr = [Collections.Generic.List[double]]::new(); sm = [Collections.Generic.List[double]]::new(); mem = [Collections.Generic.List[double]]::new(); pclk = [Collections.Generic.List[double]]::new() } }
+    $head = $null
+    foreach ($l in [IO.File]::ReadLines($dmonFile)) {
+      $f = ($l.Trim() -replace '^#\s*', '') -split '\s+'
+      if ($l.StartsWith('#')) { if (-not $head -and $f -contains 'pwr') { $head = $f }; continue }
+      if (-not $head -or $f.Count -lt $head.Count) { continue }
+      $at = [datetime]::ParseExact($f[0] + ' ' + $f[1], 'yyyyMMdd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
+      $get = { param($n) $x = [array]::IndexOf($head, $n); if ($x -ge 0 -and $f[$x] -match '^[0-9.]+$') { [double]$f[$x] } else { $null } }
+      $inside = $at -ge $w0.AddSeconds(-0.5) -and $at -le $w1.AddSeconds(0.5)
+      $smv = & $get 'sm'
+      if (-not $inside -and ($null -eq $smv -or $smv -lt 50 -or ($at -ge $w0.AddSeconds(-2) -and $at -le $w1.AddSeconds(2)))) { continue }
+      $set = $sets[$(if ($inside) { 'in' } else { 'out' })]
+      foreach ($n in 'pwr', 'sm', 'mem', 'pclk') { $v = & $get $n; if ($null -ne $v) { $set[$n].Add($v) } }
+    }
+    $fmt = { param($l) if ($l.Count) { $l.Sort(); '{0:F0} ({1:F0}–{2:F0})' -f $l[[int][math]::Floor(0.5 * ($l.Count - 1))], $l[[int][math]::Floor(0.1 * ($l.Count - 1))], $l[[int][math]::Floor(0.9 * ($l.Count - 1))] } else { 'n/a' } }
+    ''
+    $i_ = $sets['in']; $o_ = $sets['out']
+    "The card over the captured window ($($w0.ToString('HH:mm:ss')) to $($w1.ToString('HH:mm:ss')), $($i_.pwr.Count) seconds of dmon): power $(& $fmt $i_.pwr) W, sm $(& $fmt $i_.sm) %, mem $(& $fmt $i_.mem) %, clock $(& $fmt $i_.pclk) MHz"
+    "The flight's other busy seconds (sm at least 50, outside the window, $($o_.pwr.Count) of them): power $(& $fmt $o_.pwr) W, sm $(& $fmt $o_.sm) %, mem $(& $fmt $o_.mem) %, clock $(& $fmt $o_.pclk) MHz"
+  }
+  $stateFile = Join-Path $Out 'state.txt'
+  if (Test-Path $stateFile) { ''; 'The machine at the flight''s ends:'; Get-Content $stateFile | ForEach-Object { '  ' + $_ } }
+  exit 0
+}
+
+$ranges = @($labels | ForEach-Object { [pscustomobject]@{ start = $_[0]; end = $_[1]; text = $(if ($strings.ContainsKey($_[2])) { $strings[$_[2]] } else { "string $($_[2])" }) } } | Sort-Object start)
+"labels: $($ranges.Count) GPU ranges of $(@($ranges.text | Select-Object -Unique).Count) passes, $workloads unlabelled workloads; $($ts.Count) metric rows of $($metricIndex.Count) metrics"
 $warpIdx = @($col.vtg, $col.pixel, $col.compute | Where-Object { $_ -ge 0 })
 $nCols = $metricIndex.Count + 1; $warpCol = $metricIndex.Count   # one derived column: all warps in flight
 
