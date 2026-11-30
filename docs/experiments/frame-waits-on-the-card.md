@@ -115,6 +115,61 @@ Proposals only; nothing here is built. Ranked by the milliseconds the tables abo
 
 **Below the three**: accumulation's own passes (1.9 to 2.4 ms; the owner's quality setting, the motion pass and the deformed vertices' second write being most of it); the surround's grazing side rays (6.7 ms at 11520 beyond the pixels: a coarser LOD is not taken for the side views under traced shadows, [one cut for every view](../subsystems/renderer.md#one-cut-for-every-view), so the lever would be the side views' primary rays by the rasterizer, lever 3 again, or a shorter ray against a far proxy); the 3.9-fold casters of the surround (a chain 2.9 times dearer in its records for clusters that only cast); the masks with the micromaps on (0.7 to 0.8 ms).
 
+## 6. Where the standing frame waits (R228, batch 80, 2026-11-29)
+
+Roadmap R228 asked where the 3.2 ms by which the standing frame's wall exceeded its GPU span (above, "The base: two things no frame record said") went. **In four lines.** The 3.2 ms was a median of the two flights flown before the machine's hard reset of 2026-11-24 20:44, and no other: the 24 flights after it have the wall equal to the span (0.02 ms apart on the mean) and the thread waking 0.1 ms after the card. Tonight, on a machine others' builds kept at 40 to 100 % of its CPU, the standing frame's card does wait — 1.6 to 1.9 ms a frame on the mean — and **the wait is the frame's thread waiting for a core**, after its slot wait and while it records: at the highest thread priority it is gone on the walk and halved standing. The renderer now runs its frame thread at the highest priority (`renderer.frame.priority`, 2), and the record says how long the card waited for the thread (`gpu_frame.starved_ms`). Nothing of it is the offscreen path's.
+
+### The figure again
+
+**R219's own flights, read again** (their records are in that row's scratch: every flight's `gpu_frame` and `sections`, standing frames 30 to 600 and the walk's 721 to 3090 of `stand-walk.json`). The flight the page quoted (20:29, "20.25 ms against 17.04") and the one before it (19:56) have a median wall of 20.2 to 20.3 ms over a span of 17.0 to 17.3 and `wait_late_ms` 3.5 at the median, 7 to 8 at the 90th percentile; the walk the same (3.8 to 4.0). **Every one of the 24 flights after the reset has `wait_late_ms` 0.08 to 0.15 at the median** and, for the two bases among them (22:47), the wall equal to the span: standing 17.79 against 17.77 on the mean, walking 20.97 against 20.97. So the figure is a state the machine was in that evening and the reset cleared, not the engine's.
+
+**And the median overstated it.** In those two flights the frame's interval alternated, three of about 20.5 ms and one of about 10 (the wake's lateness growing by about 2.9 ms a frame and resetting every fourth), so the median wall is 3 ms over the span while **the mean is 1.4 to 1.6 ms over it** (standing 18.85 against 17.27, walking 21.94 against 20.58): with two frames in flight a late wake costs the card only when it and the thread's own work outlast the frame queued behind it. **A median of `frame_ms` or `sections.wall_ms` is not a frame's cost whenever its intervals beat like this; the GPU's median, or the wall's mean, is** — and the record now carries the difference itself (below).
+
+**Tonight, main's code** (`<local>\coordinator\b79\bin-gated`, 3f710067, copied out), the same path and settings as R219's (the owner's: 3840 × 2160 offscreen, `--raster rt --shadows rt`, micromaps, the bounce with its guide and memory, accumulation on, flora motion at wind 0.7, `--time-of-day 15`; the fires' lights on), the frame thread pinned to logical CPU 4 as [bench](../subsystems/bench.md) pins it, 22:23 with others' CPU at 16 % at the start and 100 % at the end:
+
+| part | wall median (p10–p90) | wall mean | GPU span median | mean wall − mean span | `wait_late_ms` median / p90 | submission (`sections.submit_ms`) median / p90 |
+|---|---:|---:|---:|---:|---:|---:|
+| standing | 17.79 (5.02–32.11) | 18.85 | 17.18 | **1.64** | 0.25 / 14.31 | 4.62 / 12.89 |
+| walking | 19.88 (9.82–32.75) | 21.47 | 20.57 | **0.96** | 0.21 / 8.69 | 2.10 / 5.85 |
+
+If the wait were zero the standing frame's wall would be its span, 17.2 ms (58 frames a second against 53), and the walk's 20.5.
+
+### Where it waits
+
+The frame's thread can stop in four places in a flight's steady state, and the record measures each (`sections`, `gpu_frame`, `cpu`); this table is the standing part of the base flown at 22:23 (A1 below), from the code for the windowed column:
+
+| where the thread stops | standing ms (median / p90) | what it waits for | the owner's windowed frame |
+|---|---:|---|---|
+| the slot wait in `begin_frame` (`sections.slot_wait_ms`) | 13.74 / 20.47 | the frame two back to complete on the card: its own GPU time (`wait_gpu_ms` 6.39 / 14.20), then the thread's wake (`wait_late_ms` 0.25 / 14.31) | yes, the same call |
+| the host's turn (`sections.host_ms`) | 0.99 / 1.21 | the streamed world's update between frames; no device wait | yes |
+| the recording and submission (`sections.submit_ms`; `cpu.passes` 3.68 / 11.99 of it) | 4.62 / 12.89 | nothing on the device: the pass setup is CPU work, and its spread is the thread off its core (`thread_cpu_ms` 2.85 a frame on the mean against 7.2 of sections) | yes |
+| a stop for the whole device (`gpu_frame.device_waits`, B1) | 0 in every frame | — | yes, when a resize cannot be swapped |
+
+There is no other: the statistics words, the visible list's counts and the timers are read from mapped memory once the slot wait has returned (`collect_slot`), so none of them blocks; the offscreen copy, its read-back and the PNG encode run only for `--capture`, after the flight; and `vkQueueSubmit2` is inside `cpu.submit`, 0.27 ms. **So nothing of the figure is the offscreen path's**: the windowed frame has the same slot wait, host turn and recording, and the acquire, present and pacing besides. **What the card waited for is the thread**: B1's new counts put the card's time between frames at 1.94 ms a frame standing on the mean (`idle_ms`, equal to the wall's mean over the span's, as it must be) and 1.76 of it before the frame had reached the queue (`starved_ms`); 22 % of the standing frames found their slot's frame already done (`wait_blocked` false). With two frames in flight the card runs dry only when the late wake and the recording together outlast the frame queued behind them, and on a busy machine they did: a wake 14 ms late, a recording 13 ms long.
+
+### The mend, and the pairs
+
+**The frame's thread at the highest priority** (`renderer.frame.priority`, 2: the renderer sets it on the thread that begins its frames, again whenever that thread or the value changes; 1 is above normal, 0 normal as before). First tried from outside on main's binary (H1: `SetThreadPriority` on the pinned thread at the flight's start), then built in. Every flight below is the stand-walk path above, the frame thread pinned to logical CPU 4, both binaries copied out (main's 3f710067 and this branch's), the staging's own derived-data root and `materials-b69`; the card's power is the flight's median over the seconds the SMs were busy; the machine's CPU (every process, `Win32_Processor`) at each flight's start and end, and what else of ours ran:
+
+| flight | part | GPU median | wall median | wall mean | mean wall − mean span | `starved_ms` mean | `wait_late_ms` median / p90 | `submit_ms` median / p90 | W | the machine's CPU, start → end |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| A1 main, 22:23 | stand | 17.18 | 17.79 | 18.85 | **1.64** | — | 0.25 / 14.31 | 4.62 / 12.89 | 371 | 16 → 100 % |
+| | walk | 20.57 | 19.88 | 21.47 | **0.96** | — | 0.21 / 8.69 | 2.10 / 5.85 | | |
+| B1 the counts only, 22:40 | stand | 17.15 | 17.39 | 19.12 | **1.94** | 1.76 | 0.34 / 13.05 | 4.08 / 12.76 | 369 | 52 → 100 % |
+| | walk | 20.73 | 20.20 | 21.59 | **0.70** | 0.65 | 0.21 / 8.33 | 2.10 / 6.19 | | |
+| H1 main, the thread raised from outside, 22:49 | stand | 17.48 | 17.46 | 18.16 | 0.73 | — | 0.19 / 2.10 | 1.70 / 1.92 | 394 | 87 → 57 % |
+| | walk | 20.38 | 20.60 | 20.56 | 0.04 | — | 0.17 / 0.50 | 1.74 / 2.41 | | |
+| A2 main, 23:24 | stand | 17.03 | 17.11 | 17.77 | 0.59 | — | 0.14 / 0.41 | 1.57 / 2.37 | 394 | 15 → 9 % |
+| | walk | 20.48 | 20.27 | 20.66 | 0.04 | — | 0.13 / 0.43 | 1.75 / 2.61 | | |
+| B2 the mend, 23:36, beside this row's own debug build | stand | 16.99 | 17.09 | 17.17 | **0.01** | 0.00 | 0.17 / 0.19 | 1.45 / 1.61 | 393 | 39 → 79 % |
+| | walk | 20.50 | 20.51 | 20.72 | 0.04 | 0.04 | 0.17 / 0.21 | 1.77 / 2.21 | | |
+
+**The picture.** The mend records no command and moves no byte the card reads: it changes when the frame's thread runs, and the counts are read from marks the timer already wrote. The capture pair on the standing pose was flown for main's side only (A3, 01:02, the standing path's 600 frames: wall 17.30 ms on the mean against a span of 17.19, the machine at 27 % → 10 %); this branch's side was refused three times by the flight's own floor of 24 GB of free physical memory (14.9, 21.4 and 21.9 GB at its start) and is owed. The cases that hold the frame loop and the record (`engine_view.frame_loop`'s eight cases and the renderer's sections case) pass on both tiers.
+
+**What it says.** The GPU's own frame does not move (16.99 to 17.48 standing, 20.38 to 20.73 walking, inside the spread of the same binary between hours); what moves is the wall, and it moves with the machine's other work. At normal priority the standing wall's mean was 0.6 ms over the span on a quiet machine and 1.6 to 1.9 on a busy one, the card drawing 370 W instead of 394 while it waited; at the highest priority it was 0.7 from outside on a busy machine and 0.01 built in beside a build of this row's own. The walk's is 0.04 wherever the thread is raised. Every figure is an upper bound of a shared machine, and the busy flights' load is not the same load twice, so the pairs say the direction and the size of the effect, not a cost to two decimals.
+
+**What it costs.** Nothing measurable on a quiet machine (A2 against B2's GPU and wall medians). The thread sleeps in its slot wait for most of a frame, so it takes a core from the machine's other work only for the 2 to 3 ms it records; where the card is faster than the thread it holds one core, as it did before, now ahead of normal-priority work. Linux leaves an unprivileged thread's priority where it is (`platform::set_current_thread_priority` cannot raise a niceness), so a Linux frame thread is as it was.
+
 ## What this does not cover, and stage 2
 
 - **Why a pass waits is inferred, not measured.** Power and `sm` say that time grew without work; only the device's counters say on what (issue stalls, warps in flight, L1 and L2 hit rates) and only per pass with the labels. That is the owner's one run (above), and stage 2 reads it: the worst pass's stalls, then whether the bounce's read and the water's ray wait on memory latency or on the RT cores.
