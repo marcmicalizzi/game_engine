@@ -20,7 +20,7 @@
 
 #include "scene.slang"
 
-// Mirrors gfx::TlasReferenceParams (120 bytes).
+// Mirrors gfx::TlasReferenceParams (128 bytes).
 struct TlasReferenceParams {
   uint64_t addresses;  // uint64_t[count]: ClusterBlasSet::addresses, what the build wrote
   uint64_t records;    // VkAccelerationStructureInstanceKHR[count], 64 bytes each
@@ -41,7 +41,11 @@ struct TlasReferenceParams {
   uint64_t blas_dense;    // BlasRecord[]: only the records that reference anything
   uint64_t blas_slots;    // uint[count]: an instance's place in `blas_dense`
   uint64_t blas_count;    // uint: the records in `blas_dense`; the ranges clear it every frame
+  // Metres: a field-kind instance nearer the eye is met by the lights' rays (G249 candidate d).
+  float field_caster_m;
+  uint field_caster_pad;
 };
+
 
 // Mirrors VkClusterAccelerationStructureBuildClustersBottomLevelInfoNV (16 bytes).
 struct BlasRecord {
@@ -52,6 +56,21 @@ struct BlasRecord {
 static const uint k_blas_none = 0xffffffffu;  // gfx::k_cluster_blas_none
 
 [[vk::push_constant]] ConstantBuffer<TlasReferenceParams> g_params;
+
+// **Blades as casters near the eye** (G249 candidate d; gfx::TlasReferenceParams::field_caster_m):
+// the caster policy's `{false, 1, true}` — untraced, casting its rest pose into the nearest
+// cascade, the sward's and the meadow drift's — inside the radius takes every bit, so the lights'
+// rays meet the blades the ray path built this frame from their pool blocks; outside it, and with
+// the radius 0, the mask is `instance_ray_mask`'s. A water body is untraced with no rest pose, so
+// it never takes the bit.
+uint record_mask(InstanceDesc instance, float3 from_eye) {
+  const uint field = k_instance_untraced | k_instance_shadow_rest;
+  if (g_params.field_caster_m > 0.0 && (instance.flags & field) == field &&
+      dot(from_eye, from_eye) < g_params.field_caster_m * g_params.field_caster_m) {
+    return k_ray_mask_all;
+  }
+  return instance_ray_mask(instance.flags);
+}
 
 // **Only the instances that drew something are built** (R143). The ranges leave one bottom-level
 // record per instance slot, and the build costs the records it is handed whether they reference
@@ -166,12 +185,12 @@ void tlas_references_main(uint3 thread_id : SV_DispatchThreadID) {
   // every frame, beside the transform, so a flag that changes reaches the top level without the CPU
   // rewriting the record; a record whose mask is 0 — a dynamic scene's hole, which the CPU writes
   // so (`GpuScene::tlas_record`) — stays inactive. Word 12 is instanceCustomIndex | mask << 24.
+  const float3 from_eye = instance_from_eye(instance, g_params.eye);
   uint* words = (uint*)(g_params.records + uint64_t(i) * k_record_floats * 4);
   const uint index_mask = words[k_record_mask_word];
   if ((index_mask >> 24) != 0u) {
-    words[k_record_mask_word] = (index_mask & 0xffffffu) | (instance_ray_mask(instance.flags) << 24);
+    words[k_record_mask_word] = (index_mask & 0xffffffu) | (record_mask(instance, from_eye) << 24);
   }
-  const float3 from_eye = instance_from_eye(instance, g_params.eye);
   float4* rows = (float4*)(g_params.records + uint64_t(i) * k_record_floats * 4);
   rows[0] = float4(instance.rows[0].xyz, from_eye.x);
   rows[1] = float4(instance.rows[1].xyz, from_eye.y);

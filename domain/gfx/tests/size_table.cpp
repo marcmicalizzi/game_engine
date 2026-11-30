@@ -164,7 +164,8 @@ ENGINE_EXPECT_SIZE(88, 8, gfx::ClusterKeepTables);
 // place among those and their count — the module's second entry point compacts them so the
 // bottom-level build is over the instances that drew something and not over every instance slot
 // (renderer.md, "The bottom-level build is over what the frame drew", R143, 2026-11-10).
-ENGINE_EXPECT_SIZE(120, 8, gfx::TlasReferenceParams);
+// 128, not 120: G249's radius inside which a field-kind instance is a caster, and its pad.
+ENGINE_EXPECT_SIZE(128, 8, gfx::TlasReferenceParams);
 // clas_chunks.slang's push block: the frame's built count, the chunks' counts, and how the
 // capacity is cut into chunks (renderer.md, "The frame's set stands in chunks", R152).
 ENGINE_EXPECT_SIZE(32, 8, gfx::ClusterChunkParams);
@@ -317,8 +318,9 @@ ENGINE_EXPECT_SIZE(48, 8, gfx::HizParams);
 // "Indirect light", "Stage 7"), a row of its own. 608, not 592: the imported streams' address
 // (`extra`, roadmap G2; gfx.md, "The author's tangent frame"), a row of its own. 624, not 608: the
 // cap on the lights' shadow rays — the count's address, the rays and the share (R213; renderer.md,
-// "A cap on the shadow rays a pixel traces"), a row of its own.
-ENGINE_EXPECT_SIZE(624, 8, gfx::ResolveParams);
+// "A cap on the shadow rays a pixel traces"), a row of its own. 640, not 624: the sun's contact
+// shadow in the grass (G249 candidate c), a row of its own.
+ENGINE_EXPECT_SIZE(640, 8, gfx::ResolveParams);
 // One per mesh of a scene with crowns, mirrored on the GPU (gi_cache.slang, `CrownPrior`): where
 // the mesh's grid of its own shade is, in mesh space and in the table's bytes (crown_prior.h).
 ENGINE_EXPECT_SIZE(32, 4, gfx::CrownPriorDesc);

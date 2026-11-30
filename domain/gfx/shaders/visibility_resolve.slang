@@ -225,6 +225,11 @@ struct ResolveParams {
   uint64_t light_cap_count;
   uint light_cap_rays;
   float light_cap_share;
+  // The sun's contact shadow in the grass (gfx::ResolveParams::sward_contact_*; G249): 0 m is off.
+  float sward_contact_m;
+  uint sward_contact_steps;
+  float sward_contact_thickness_m;
+  float sward_contact_reach_m;
 };
 // gfx::k_max_light_cap_rays: the most `light_cap_rays` names, the ranking's registers (R213).
 static const uint k_max_light_cap_rays = 8u;
@@ -752,6 +757,52 @@ float shadow_visibility(ResolveParams* params, uint bit, uint owner, float3 posi
   const float ray = shadow_ray_blocked(params, bit, origin, direction, t_max) ? 0.0 : 1.0;
   if (maps_share <= 0.0) return ray;
   return lerp(ray, map_visibility(params, owner, position, geometric), maps_share);
+}
+
+// **The sun's contact shadow in the grass** (G249 candidate c; gfx::ResolveParams::sward_contact_*;
+// docs/experiments/grass-shadows-g249.md). A receiver — a field-kind pixel (the caster policy's
+// untraced at rest: the sward, the meadow's drifts) or a terrain layer's — within the reach of the
+// eye marches towards the sun through this view's visibility buffer, and a sample that lies behind
+// a field-kind surface by at most the thickness takes the sun away: the blades' own shadow on one
+// another and on the ground, from the blades this frame drew, so it moves as they do, on every
+// tier. The march starts a pixel's interleaved-gradient offset into its first step (Jimenez 2014).
+// The projection is the renderer's infinite reversed one, so a depth word d is `near / d` metres.
+float sward_contact(ResolveParams* params, InstanceDesc instance, uint material_flags,
+                    float3 position, uint2 pixel) {
+  if (!(params->sward_contact_m > 0.0)) return 1.0;
+  const uint field = k_instance_untraced | k_instance_shadow_rest;
+  // 512: k_material_terrain_layers, whose name only the terrain variant includes.
+  if ((instance.flags & field) != field && (material_flags & 512u) == 0) return 1.0;
+  const float3 at = position - params->camera.xyz;
+  if (dot(at, at) > params->sward_contact_reach_m * params->sward_contact_reach_m) return 1.0;
+  const float near = mul(params->view_proj, float4(0.0, 0.0, 0.0, 1.0)).z;
+  const uint steps = max(params->sward_contact_steps, 1u);
+  const float step = params->sward_contact_m / float(steps);
+  const float jitter = frac(52.9829189 * frac(dot(float2(pixel), float2(0.06711056, 0.00583715))));
+  uint64_t* visibility = (uint64_t*)params->visibility;
+  InstanceDesc* instances = (InstanceDesc*)params->instances;
+  for (uint i = 0; i < steps; ++i) {
+    const float3 q = at + params->sun.xyz * (step * (float(i) + jitter));
+    const float4 c = mul(params->view_proj, float4(q, 0.0));
+    if (!(c.w > 1e-4)) break;
+    const float2 p = float2((c.x / c.w * 0.5 + 0.5) * float(params->width),
+                            (0.5 - c.y / c.w * 0.5) * float(params->height));
+    if (!(p.x >= 0.0 && p.y >= 0.0 && p.x < float(params->width) && p.y < float(params->height)))
+      break;
+    const uint2 hit_px = uint2(p);
+    if (all(hit_px == pixel)) continue;
+    const uint64_t word = visibility[hit_px.y * params->width + hit_px.x];
+    const float depth = asfloat(uint(word >> 32));
+    if (word == 0 || !(depth > 0.0)) continue;
+    const float gap = c.w - near / depth;
+    if (!(gap > 1e-3 * c.w) || gap > params->sward_contact_thickness_m) continue;
+    const uint pair = uint(word & 0xffffffffu) >> 8;
+    const uint owner = params->pairs != 0
+                           ? ((uint2*)params->pairs)[pair].x
+                           : visible_entry(params->visible, entry_of_pair(params->pair_entries, pair)).x;
+    if ((instances[owner].flags & field) == field) return 0.0;
+  }
+  return 1.0;
 }
 
 // The hemisphere ambient along `x` and along `-x` before the scene's cache scales it — the sky's
@@ -1952,7 +2003,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
 #endif
     const float v = shadow_visibility(params, k_shadow_sun, 0u, s.position,
                                       foliage ? ray_side(s.geometric, params->sun.xyz) : s.geometric,
-                                      ray_bias, params->sun.xyz, 1e30);
+                                      ray_bias, params->sun.xyz, 1e30) *
+                    sward_contact(params, instance, material.flags, s.position, pixel);  // G249
     return float4(v, v, v, 1.0);
   }
 
@@ -2024,7 +2076,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
                           : shadow_visibility(params, k_shadow_sun, 0u, s.position,
                                               foliage ? ray_side(s.geometric, params->sun.xyz)
                                                       : s.geometric,
-                                              ray_bias, params->sun.xyz, 1e30);
+                                              ray_bias, params->sun.xyz, 1e30) *
+                                sward_contact(params, instance, material.flags, s.position, pixel);
       g_count_sun = false;
 #ifdef RESOLVE_RAY_SHADOWS
       g_sun_block = k_half_none;  // the lights' queries trace their own rays

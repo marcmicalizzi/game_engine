@@ -1520,6 +1520,16 @@ struct ResolveParams {
   u64 light_cap_count = 0;
   u32 light_cap_rays = 0;
   f32 light_cap_share = 0.0f;
+  // **The sun's contact shadow in the grass** (G249 candidate c; docs/experiments/
+  // grass-shadows-g249.md): from a field-kind pixel (the caster policy's `{false, 1, true}`) or a
+  // terrain layer's within `sward_contact_reach_m` of the eye, `sward_contact_steps` samples over
+  // `sward_contact_m` towards the sun through this view's visibility buffer, and a sample behind a
+  // field-kind surface by at most `sward_contact_thickness_m` takes the sun away. `sward_contact_m`
+  // 0, the default, asks nothing. A new 16-byte row: the block grew from 624 to 640 bytes.
+  f32 sward_contact_m = 0.0f;
+  u32 sward_contact_steps = 0;
+  f32 sward_contact_thickness_m = 0.0f;
+  f32 sward_contact_reach_m = 0.0f;
 };
 // The most `ResolveParams::light_cap_rays` can name: the resolve's ranking is this many registers.
 inline constexpr u32 k_max_light_cap_rays = 8;
@@ -1540,7 +1550,7 @@ inline f32 water_clock(f64 time_s) noexcept {
   const f64 t = std::fmod(time_s, k_water_period_s);
   return static_cast<f32>(t < 0.0 ? t + k_water_period_s : t);
 }
-static_assert(sizeof(ResolveParams) == 624);
+static_assert(sizeof(ResolveParams) == 640);
 static_assert(sizeof(ResolveParams) % 16 == 0, "the block is read as float4 rows on the GPU");
 
 // ---- the sun's masks by region and by distance (renderer.md; R139) -----------------------------

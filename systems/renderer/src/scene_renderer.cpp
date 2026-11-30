@@ -4494,6 +4494,13 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     // shadows are traced, and 0 traces every light.
     resolve.light_tolerance = shadow_light_tolerance_tunable();
     set_light_cap(resolve, light_cap_word, settings.cull, scene);  // R213
+    {
+      const SwardContact contact = sward_contact_tunables();  // G249 candidate c, 0 off
+      resolve.sward_contact_m = contact.length_m;
+      resolve.sward_contact_steps = contact.steps;
+      resolve.sward_contact_thickness_m = contact.thickness_m;
+      resolve.sward_contact_reach_m = contact.reach_m;
+    }
     resolve.water_white_tier = water_white_tier_tunable();  // W139
     if (resolved_.hybrid) {
       // **Rays near, maps far** (R102): every light is traced as above within the ray distance of
@@ -4873,6 +4880,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     // And each record's transform, from the instance's cell and this frame's eye (ADR-0053).
     tlas_references.instances = scene.instances.address;
     tlas_references.eye = gpu_eye;
+    tlas_references.field_caster_m = sward_caster_m_tunable();  // G249 candidate d, 0 off
     // A rigid form's instance takes its mesh's structure, built once (renderer.md, "Static
     // structures for rigid forms"): one u64 per mesh, 0 for a mesh with none.
     tlas_references.static_addresses = scene.static_addresses();

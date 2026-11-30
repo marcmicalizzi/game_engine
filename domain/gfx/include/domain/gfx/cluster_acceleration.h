@@ -601,7 +601,7 @@ inline constexpr u32 k_cluster_cache_args_words = 13;
 // reads `addresses[blas_slots[i]]`. The places are an atomic's, so their order is not the frame's
 // function; nothing reads it but this pair, and the top-level records stay in instance order. With
 // `blas_slots` zero — a caller that builds over every instance — `addresses` is per instance, as
-// before. 120 bytes.
+// before. 128 bytes.
 struct TlasReferenceParams {
   u64 addresses = 0;  // u64[count], or with `blas_slots` u64 per compacted record
   u64 records = 0;    // top-level instance records, k_instance_record_bytes each
@@ -624,8 +624,16 @@ struct TlasReferenceParams {
   u64 blas_dense = 0;        // the same records, only those with a reference, out
   u64 blas_slots = 0;        // u32 per instance: its record's place in `blas_dense`, or none
   u64 blas_count = 0;        // u32: the records in `blas_dense`, zero before the dispatch
+  // **Field-kind blades as casters near the eye** (G249 candidate d; renderer.md, "The caster
+  // policy"): metres. An instance the caster policy leaves untraced and casting its rest pose (the
+  // sward's and the meadow drift's `{false, 1, true}`) whose origin is nearer the eye than this
+  // takes every mask bit, caster included, so the lights' rays meet the blades the ray path built
+  // this frame from their pool blocks, and the shadow moves with them. 0 (the default): the mask is
+  // `instance_ray_mask`'s, as before. 128 bytes with the pad, the push constants' guaranteed room.
+  f32 field_caster_m = 0.0f;
+  u32 field_caster_pad = 0;
 };
-static_assert(sizeof(TlasReferenceParams) == 120);
+static_assert(sizeof(TlasReferenceParams) == 128);
 inline constexpr u32 k_cluster_blas_none = 0xffffffffu;
 inline constexpr u32 k_tlas_references_workgroup = 64;
 inline constexpr u32 k_cluster_records_workgroup = 64;

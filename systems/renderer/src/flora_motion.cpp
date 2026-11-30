@@ -65,6 +65,26 @@ tunables::Float sward_near_m{"renderer.flora.sward_near_m", 25.0, 0.0, 600.0,
 tunables::Float sward_fade_m{"renderer.flora.sward_fade_m", 8.0, 0.0, 100.0,
                              "Metres: the width of the sward's hand-off band; 0 switches at the "
                              "centre"};
+// **G249's candidates, each off** (docs/experiments/grass-shadows-g249.md): the sward's blades
+// traced as casters inside a radius, and a contact shadow marched in screen space towards the sun.
+tunables::Float sward_caster_m{
+    "renderer.sward.caster_m", 0.0, 0.0, 200.0,
+    "Metres: a field-kind instance (the sward, the meadow's drifts) whose origin is nearer the eye "
+    "than this is met by the lights' rays where the ray path builds it (--raster rt); 0, the "
+    "default, keeps the caster policy's never (G249 candidate d)"};
+tunables::Float sward_contact_m{
+    "renderer.sward.contact_m", 0.0, 0.0, 4.0,
+    "Metres: the length of the sun's contact shadow marched through the visibility buffer from a "
+    "field-kind pixel and the ground near the eye; 0, the default, is off (G249 candidate c)"};
+tunables::Int sward_contact_steps{"renderer.sward.contact_steps", 16, 1, 64,
+                                  "The contact shadow's samples along its length (G249)"};
+tunables::Float sward_contact_thickness_m{
+    "renderer.sward.contact_thickness_m", 0.03, 0.001, 1.0,
+    "Metres: how deep behind its visible surface an occluder is taken to be by the contact "
+    "shadow (G249)"};
+tunables::Float sward_contact_reach_m{
+    "renderer.sward.contact_reach_m", 30.0, 0.0, 600.0,
+    "Metres from the eye inside which the contact shadow is marched (G249)"};
 
 // **The trees' shadows stop swaying past a distance** (renderer.md, "The caster policy"; R95):
 // a cascade's texel past a few tens of metres is larger than a twig's travel, so a tree there can
@@ -179,6 +199,15 @@ u32 sward_handoff_band_tunable() noexcept {
   const f32 near = static_cast<f32>(sward_near_m.get());
   const f32 half = 0.5f * static_cast<f32>(sward_fade_m.get());
   return gfx::pack_handoff_band(near - half > 0.0f ? near - half : 0.0f, near + half);
+}
+f32 sward_caster_m_tunable() noexcept { return static_cast<f32>(sward_caster_m.get()); }
+SwardContact sward_contact_tunables() noexcept {
+  SwardContact out;
+  out.length_m = static_cast<f32>(sward_contact_m.get());
+  out.steps = static_cast<u32>(sward_contact_steps.get());
+  out.thickness_m = static_cast<f32>(sward_contact_thickness_m.get());
+  out.reach_m = static_cast<f32>(sward_contact_reach_m.get());
+  return out;
 }
 f32 flora_rest_pose_cascades_m_tunable() noexcept {
   return static_cast<f32>(flora_rest_pose_cascades_m.get());

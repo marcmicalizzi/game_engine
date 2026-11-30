@@ -72,18 +72,45 @@ struct Options {
   bool policy = true;
   bool deform = false;
   bool reference = false;
+  // G249's candidates (docs/experiments/grass-shadows-g249.md), each 0 (off) unless a case asks.
+  f32 caster_m = 0.0f;   // renderer.sward.caster_m
+  f32 contact_m = 0.0f;  // renderer.sward.contact_m, with the thickness below
+  f32 contact_thickness_m = 0.03f;
+  ShadowMode shadows = ShadowMode::RayTraced;
+  bool ground_field = false;  // the ground named the sward's species too: a contact receiver
+  u64 frame_index = 7;        // the wave's phase, when deformed
+};
+
+// A tunable set from text for a scope, put back after it.
+struct ScopedTunable {
+  tunables::Tunable* tunable = nullptr;
+  std::string previous;
+  ScopedTunable(const char* name, const std::string& value) {
+    tunable = tunables::find(name);
+    REQUIRE(tunable != nullptr);
+    tunable->append_value(previous);
+    REQUIRE(tunable->set_from_text(value));
+  }
+  ~ScopedTunable() {
+    if (tunable != nullptr) (void)tunable->set_from_text(previous);
+  }
 };
 
 Picture draw(const gfx::Device& device, const Options& options) {
   Picture out;
   const ScopedPolicy policy(options.policy);
+  const ScopedTunable caster("renderer.sward.caster_m", std::to_string(options.caster_m));
+  const ScopedTunable contact("renderer.sward.contact_m", std::to_string(options.contact_m));
+  const ScopedTunable thickness("renderer.sward.contact_thickness_m",
+                                std::to_string(options.contact_thickness_m));
   SceneData data;
   std::string error;
   REQUIRE_MESSAGE(make_scene(Caster::cube, data, error), error);
   data.sources[k_cube].species = "sward";  // the field species' policy: never met by a light's ray
+  if (options.ground_field) data.sources[k_ground].species = "sward";
   RenderSettings settings;
   settings.raster = options.raster;
-  settings.shadows = ShadowMode::RayTraced;
+  settings.shadows = options.shadows;
   settings.lights = false;  // the sun alone
   if (options.deform) {
     settings.deform = true;
@@ -113,7 +140,7 @@ Picture draw(const gfx::Device& device, const Options& options) {
   frame.camera.position = absolute(WorldPos::origin(), to_world(rotation, k_eye_local));
   frame.camera.target = absolute(WorldPos::origin(), to_world(rotation, k_target_local));
   frame.view_mode = static_cast<u32>(gfx::ResolveMode::Shadow);
-  frame.frame_index = 7;  // the wave's phase, when deformed
+  frame.frame_index = options.frame_index;  // the wave's phase, when deformed
   CaptureChannels channels;
   channels.color = true;
   channels.ids = true;
@@ -351,4 +378,109 @@ TEST_CASE(
   // Its camera ray sees the cube (the frame built its drawn entries, `rt_complete`): every cube
   // pixel the same as the policy-off reference's, where before R110 it held the ground behind.
   CHECK(cube_differ <= cube / 100);
+}
+
+namespace {
+// The ground pixels whose shadow answer differs between two pictures of the same camera.
+u32 shadow_differences(const Picture& a, const Picture& b) {
+  u32 n = 0;
+  for (u32 px = 0; px < k_width * k_height; ++px) {
+    if (!is_ground_px(a, px) || !is_ground_px(b, px)) continue;
+    n += (a.frame.color[u64{px} * 4] == 0) != (b.frame.color[u64{px} * 4] == 0) ? 1u : 0u;
+  }
+  return n;
+}
+}  // namespace
+
+TEST_CASE("renderer: a field-kind instance inside renderer.sward.caster_m casts on the ray path") {
+  // G249 candidate d (docs/experiments/grass-shadows-g249.md; renderer.md, "The caster policy"):
+  // inside the radius the sward's instance takes the caster bit, so the lights' rays meet the
+  // clusters the ray path built for its picture, and its shadow moves with its pose. Outside the
+  // radius, and with the radius 0, the policy's "never" holds as before.
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  Options off{RasterMode::RayTrace, true, false, false};
+  const Picture none = draw(gpu.device, off);
+  if (!none.available) {
+    MESSAGE("rt path unavailable here: " << none.why);
+    return;
+  }
+  Options near = off;
+  near.caster_m = 100.0f;  // the cube's origin is about 6 m from the eye
+  const Picture cast = draw(gpu.device, near);
+  Options short_reach = off;
+  short_reach.caster_m = 1.0f;
+  const Picture beyond = draw(gpu.device, short_reach);
+  const Picture traced = draw(gpu.device, Options{RasterMode::RayTrace, false, false, false});
+  MESSAGE("shadowed ground: radius 0 " << shadowed_ground(none) << ", 100 m "
+                                       << shadowed_ground(cast) << ", 1 m " << shadowed_ground(beyond)
+                                       << ", the policy off " << shadowed_ground(traced)
+                                       << "; structures wanted " << none.wanted << " / " << cast.wanted);
+  CHECK(shadowed_ground(none) == 0);
+  CHECK(shadowed_ground(beyond) == 0);
+  CHECK(shadowed_ground(cast) > 200);
+  // The radius builds nothing: the frame's structures are the ones its picture asked for.
+  CHECK(cast.wanted == none.wanted);
+  // The same picture: only the mask changed.
+  CHECK(id_differences_of(cast, none) == 0);
+  // Its shadow is the drawn clusters' (the facing ones): at most the policy-off shadow, which has
+  // the cube's back faces as casters too.
+  CHECK(shadowed_ground(cast) <= shadowed_ground(traced));
+
+  // And it moves: the same camera at two phases of the wave, the cube's pose and its shadow apart.
+  Options wave = near;
+  wave.deform = true;
+  const Picture a = draw(gpu.device, wave);
+  wave.frame_index = 23;
+  const Picture b = draw(gpu.device, wave);
+  MESSAGE("deformed: shadowed ground " << shadowed_ground(a) << " / " << shadowed_ground(b) << ", "
+                                       << shadow_differences(a, b) << " ground pixels differ");
+  CHECK(shadowed_ground(a) > 200);
+  CHECK(shadow_differences(a, b) > 0);
+}
+
+TEST_CASE("renderer: renderer.sward.contact_m shadows the ground under a field-kind instance") {
+  // G249 candidate c (docs/experiments/grass-shadows-g249.md): the sun's contact shadow marched
+  // through the visibility buffer. With shadows off, the only shadow is the march's: a ground that
+  // is a receiver (named the sward's species here) darkens where the sun's line from it passes
+  // behind the field-kind cube, on every tier; with the length 0 nothing is asked.
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  Options off{};
+  off.shadows = ShadowMode::Off;
+  off.ground_field = true;
+  const Picture none = draw(gpu.device, off);
+  REQUIRE(none.available);
+  Options on = off;
+  on.contact_m = 2.0f;  // the cube's underside is 0.5 m up, the sun 53 degrees
+  on.contact_thickness_m = 1.0f;  // the cube's depth: a march behind its face is inside it
+  const Picture contact = draw(gpu.device, on);
+  // A ground that is no receiver takes nothing from the march.
+  Options plain = on;
+  plain.ground_field = false;
+  const Picture not_receiver = draw(gpu.device, plain);
+  MESSAGE("shadowed ground: contact off " << shadowed_ground(none) << ", on "
+                                          << shadowed_ground(contact) << ", the ground no receiver "
+                                          << shadowed_ground(not_receiver));
+  CHECK(shadowed_ground(none) == 0);
+  CHECK(shadowed_ground(not_receiver) == 0);
+  CHECK(shadowed_ground(contact) > 200);
+  CHECK(id_differences_of(contact, none) == 0);
+
+  // It moves with the pose the frame drew.
+  Options wave = on;
+  wave.deform = true;
+  const Picture a = draw(gpu.device, wave);
+  wave.frame_index = 23;
+  const Picture b = draw(gpu.device, wave);
+  MESSAGE("deformed: shadowed ground " << shadowed_ground(a) << " / " << shadowed_ground(b) << ", "
+                                       << shadow_differences(a, b) << " ground pixels differ");
+  CHECK(shadowed_ground(a) > 200);
+  CHECK(shadow_differences(a, b) > 0);
 }
