@@ -262,4 +262,51 @@ no cost is taken from it: **the witness's cost is unmeasured**, and it stays off
 has walked it and the pairs are flown. `light_follow=off` records nothing new (no buffer, no read)
 and draws main's frame; that its pipeline costs nothing is by reading, not by a pair.
 
-STAGING PAIRS: measured at the join (R272-measure).
+### The pairs (batch 80's measuring leg, 2026-11-30)
+
+The row's tip before its last mend (`6422a5866`), `msvc-release`, one copied-out binary for every
+flight, the same flags as above (`--time-rate 0`, `--terrain-far 6`, 300 frames on the standing
+path), one lock a flight, 01:48 to 03:11 local. A first warm load was thrown away (every pipeline
+from the driver's cache, no resolve module compiled). The machine was shared: every flight waited 6
+to 15 minutes for the card behind other rows' device cases, others' CPU 19 to 100 %, 14.6 to 29.1 GB
+free physical at the flights' starts, 18.8 to 19.5 GB in use on the card by all its clients; every
+figure is an upper bound. **The staging is not the forest's present world** (an older copy: 4,236
+meshes against the world's 6,950, older materials) and its sward is pre-cooked; these numbers are
+the staging's.
+
+**(A) The gale** (`renderer.flora.wind_strength=3.0`), milliseconds. GPU is the reconstructed
+`gpu_ms.total`; "passes" is `gpu_ms.frame_passes` (the accumulation's zone and the frame's encode:
+the accumulation has no zone of its own in the record).
+
+| flight | GPU median | p95 | p99 | passes median | p95 | CPU median | wall median | device MiB |
+|---|---|---|---|---|---|---|---|---|
+| off, 1 | 17.091 | 17.315 | 17.609 | 1.585 | 1.643 | 1.407 | 17.383 | 13,459 |
+| clip, 1 | 17.232 | 17.903 | 18.221 | 1.713 | 1.838 | 1.304 | 17.585 | 13,459 |
+| off, 2 | 17.109 | 17.251 | 17.706 | 1.587 | 1.620 | 1.915 | 17.774 | 13,459 |
+| clip, 2 | 17.142 | 17.264 | 17.644 | 1.615 | 1.647 | 1.243 | 17.420 | 13,459 |
+
+`clip` less `off`: pair 1 +0.141 GPU median, +0.588 p95, +0.128 passes; pair 2 +0.033, +0.013,
++0.028. The two `off` flights differ by 0.018, 0.064 and 0.002, and the two pairs' differences
+disagree by more than that, so **no cost is resolved at this noise**: on these two pairs `clip`
+costs between +0.03 and +0.14 ms of GPU median and +0.03 to +0.13 ms of the frame's passes, bound
+above by pair 1 (+0.59 ms at p95). A third pair is owed (the card's line would have run it past the
+leg's clock), and so is peak commit for the gale flights (they ran without `--memory-report`).
+
+**(B) Calm** (`renderer.flora.wind_strength=0.0`; the water bodies still wave on the world clock),
+one flight a setting, the last frame captured.
+
+| flight | GPU median | passes median | peak commit MiB | device MiB |
+|---|---|---|---|---|
+| off | 16.815 | 1.583 | 18,827.1 | 13,417 |
+| clip | 16.800 | 1.612 | 18,865.5 | 13,417 |
+| cut | 16.594 | 1.613 | 18,858.5 | 13,417 |
+
+The captures at 3840 × 2160 (8,294,400 pixels, colour channels): `clip` against `off` differs at
+402,638 pixels (4.854 %), 64,757 (0.781 %) by more than 2 codes in a channel, 0.0568 codes a channel
+on average, 83 at most; `cut` against `off` at 676,101 (8.151 %), 283,022 (3.412 %), 0.2558, 116;
+`cut` against `clip` at 674,149 (8.128 %), 261,547 (3.153 %), 0.2359, 122. No two captures are the
+same bytes. `off` was flown once at calm, so the frame's own run-to-run difference there is not
+measured (an `off` against `off` at calm is owed); for reference only, two `off` flights in the
+gale, whose trees sway on the world clock, differ at 8.46 % of pixels, 3.12 % by more than 2 codes.
+Device memory in use is the same in every flight of one wind; peak private commit is +38.4 MiB for
+`clip` and +31.4 MiB for `cut` over `off`, one flight each, so its own spread is unknown.
