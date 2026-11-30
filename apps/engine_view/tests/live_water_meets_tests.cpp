@@ -43,8 +43,10 @@ Run run_view(const std::vector<std::string>& args) {
   return run;
 }
 
-// The summary line: the last line of output that is a JSON object.
-bool summary_of(const Run& run, JsonValue& out) {
+// The summary line: the last line of output that is a JSON object. The two helpers are named only
+// by the live half, a discarded branch where either capability is off, so they are marked: Clang
+// refuses a function referenced and never emitted (-Wunneeded-internal-declaration).
+[[maybe_unused]] bool summary_of(const Run& run, JsonValue& out) {
   usize end = run.output.size();
   while (end > 0) {
     usize begin = run.output.find_last_of('\n', end - 1);
@@ -57,7 +59,7 @@ bool summary_of(const Run& run, JsonValue& out) {
   return false;
 }
 
-f64 number(const JsonValue& block, const char* key) {
+[[maybe_unused]] f64 number(const JsonValue& block, const char* key) {
   const JsonValue* found = block.find(key);
   f64 out = -1.0;
   if (found == nullptr || !found->get_f64(out)) return -1.0;
