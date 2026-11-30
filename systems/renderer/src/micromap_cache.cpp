@@ -1,5 +1,6 @@
 #include <core/hash/hash.h>
 #include <core/platform/random.h>
+#include <core/platform/thread.h>
 #include <core/time/time.h>
 #include <foundation/io/vfs.h>
 #include <systems/renderer/micromap_cache.h>
@@ -240,10 +241,13 @@ bool write_micromap_pack(const std::string& path, u64 generation, const Micromap
   (void)platform::secure_random(std::span<u8>(reinterpret_cast<u8*>(&token), sizeof(token)));
   const std::string temp =
       path + "." + std::to_string(time::monotonic_ns()) + "." + hex16(token) + ".tmp";
-  if (io::write_file(temp, micromap_pack_header(generation, pack)) != io::Status::Ok)
-    return fail("cannot write " + temp, temp);
+  const std::string header = micromap_pack_header(generation, pack);
+  if (io::write_file(temp, header) != io::Status::Ok) return fail("cannot write " + temp, temp);
   Section parts[3];
   sections_of(pack, parts);
+  u64 file_bytes = header.size();
+  for (const Section& part : parts)
+    file_bytes += part.size;
   constexpr u64 k_chunk = u64{64} << 20;
   for (const Section& part : parts) {
     const auto* p = static_cast<const char*>(part.bytes);
@@ -253,15 +257,31 @@ bool write_micromap_pack(const std::string& path, u64 generation, const Micromap
         return fail("cannot append to " + temp, temp);
     }
   }
-  if (io::rename_path(temp, path) != io::Status::Ok) {
-    // Not stored (R207-L2): the file at `path` may be held open by another load reading it; its
-    // parts are the same keys, so nothing is lost but this write.
-    return fail(io::exists(path)
-                    ? "cannot rename " + temp + " over " + path + ": the file there is in use"
-                    : "cannot rename " + temp,
-                temp);
+  // A rename over a file someone holds without sharing its deletion — a scanner reading the file
+  // just written, a reader of another build — fails on Windows (F30). The name is a hash of the
+  // parts' keys, so a pack there whose generation, length and content hash are this one's is the
+  // same answer: it stays, and the publish succeeded. Anything else is tried again briefly, never
+  // on the frame's path (a store runs at load), and then not stored (R207-L2): nothing is lost
+  // but this write.
+  const u64 content_hash = get_u64(reinterpret_cast<const u8*>(header.data()) + k_hash_offset);
+  auto holds_this_pack = [&] {
+    MicromapPackIndex there;
+    return read_micromap_pack_index(path, generation, there) && there.file_bytes == file_bytes &&
+           there.content_hash == content_hash;
+  };
+  for (u32 attempt = 1;; ++attempt) {
+    if (io::rename_path(temp, path) == io::Status::Ok) return true;
+    if (holds_this_pack()) {
+      (void)io::remove_file(temp);
+      return true;
+    }
+    if (attempt == k_micromap_publish_tries) break;
+    platform::sleep_ms(k_micromap_publish_wait_ms);
   }
-  return true;
+  return fail(io::exists(path)
+                  ? "cannot rename " + temp + " over " + path + ": the file there is in use"
+                  : "cannot rename " + temp,
+              temp);
 }
 
 MicromapPackView MicromapPackData::view() const {

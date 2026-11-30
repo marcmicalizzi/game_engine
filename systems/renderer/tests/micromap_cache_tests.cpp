@@ -314,6 +314,55 @@ TEST_CASE("micromap cache: a pack is refused by its header, its bytes and its ta
   }
 }
 
+// **A publish over a held pack** (roadmap F30): a reader that denies deletion — a scanner opening
+// the file just written, a reader of another build — makes a rename over the pack fail on Windows.
+// A pack's name is a hash of its parts' keys, so the same pack there is the same answer: the
+// publish succeeds and leaves it. Another pack there is retried briefly and then refused by name.
+// Either way no temporary file is left. Held here as MSVC's runtime opens a file (an `ifstream`
+// shares reading and writing, never deletion), which is what stops the rename; on POSIX a held
+// file stops no rename, and both publishes replace it.
+TEST_CASE("micromap cache: a publish over a held pack keeps the same pack and leaves no temp") {
+  test::TempDir dir{"omm_held"};
+  namespace fs = std::filesystem;
+  const u64 generation = 0x5678;
+  const PackFixture good;
+  PackFixture other;
+  other.data[2] = 0x5a5affffu;  // the same parts, so the same path, and other states
+  const std::string path = micromap_pack_path(dir.path(), generation, good.view().parts);
+  REQUIRE(micromap_pack_path(dir.path(), generation, other.view().parts) == path);
+  auto temps = [&] {
+    u32 n = 0;
+    for (const fs::directory_entry& e : fs::directory_iterator(fs::path(path).parent_path()))
+      if (e.path().extension() == ".tmp") ++n;
+    return n;
+  };
+  std::string error;
+  REQUIRE_MESSAGE(write_micromap_pack(path, generation, good.view(), &error), error);
+  const std::string first = read_all(path);
+  bool replaced = false;
+  {
+    std::ifstream holder(path, std::ios::binary);
+    REQUIRE(holder.is_open());
+    error.clear();
+    CHECK_MESSAGE(write_micromap_pack(path, generation, good.view(), &error), error);
+    CHECK(temps() == 0);
+    error.clear();
+    replaced = write_micromap_pack(path, generation, other.view(), &error);
+#if defined(_WIN32)
+    CHECK_FALSE(replaced);
+    CHECK(error.find("the file there is in use") != std::string::npos);
+#else
+    CHECK_MESSAGE(replaced, error);
+#endif
+    CHECK(temps() == 0);
+  }
+  CHECK((read_all(path) == first) == !replaced);
+  // Released, the other pack replaces it on every platform.
+  REQUIRE_MESSAGE(write_micromap_pack(path, generation, other.view(), &error), error);
+  CHECK(read_all(path) != first);
+  CHECK(temps() == 0);
+}
+
 // **The micromap is a function of the triangles' states, not of where they were stored** (R208):
 // the scene's five triangles assembled from one pack, and from two packs that hold its parts
 // apart (one of them storing the shared words under an entry of its own), give the same indices,

@@ -66,6 +66,10 @@ inline constexpr u32 k_micromap_file_magic = 0x4d4d4f45u;  // "EOMM", little-end
 inline constexpr u32 k_micromap_generations_kept = 2;
 // A temporary file younger than this may be another process's store under way.
 inline constexpr i64 k_micromap_temp_age_ms = 60'000;
+// A publish whose rename is refused (a reader holding the pack there without sharing its
+// deletion) tries this many times in all, this far apart, unless the pack there is its own (F30).
+inline constexpr u32 k_micromap_publish_tries = 6;
+inline constexpr u32 k_micromap_publish_wait_ms = 50;
 // The bytes of one part's record in a pack's header: key, triangle count, the wanted histogram.
 inline constexpr u32 k_micromap_part_record_bytes = 8 + 4 + 4 * (gfx::k_micromap_max_level + 1);
 // A pack's header before its part records: the prefix (magic, version, generation, content hash,
@@ -187,8 +191,10 @@ std::string micromap_pack_path(std::string_view ddc_root, u64 generation,
 // Little-endian, every field written by itself (no struct is copied whole).
 std::string micromap_pack_header(u64 generation, const MicromapPackView& pack);
 // Writes the header and the sections to a file of its own beside `path` and renames it over
-// `path`, so a reader sees a whole file or none. False with the reason; a failed write leaves
-// nothing.
+// `path`, so a reader sees a whole file or none. A rename refused because `path` is held is a
+// success when the pack there is this one (its generation, length and content hash), and is
+// otherwise tried again `k_micromap_publish_tries` times in all (F30). False with the reason; a
+// failed write leaves nothing, and neither does a success.
 bool write_micromap_pack(const std::string& path, u64 generation, const MicromapPackView& pack,
                          std::string* error = nullptr);
 
