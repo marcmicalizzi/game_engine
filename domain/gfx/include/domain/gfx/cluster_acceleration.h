@@ -626,10 +626,13 @@ struct TlasReferenceParams {
   u64 blas_count = 0;        // u32: the records in `blas_dense`, zero before the dispatch
   // **Field-kind blades as casters near the eye** (G249 candidate d; renderer.md, "The caster
   // policy"): metres. An instance the caster policy leaves untraced and casting its rest pose (the
-  // sward's and the meadow drift's `{false, 1, true}`) whose origin is nearer the eye than this
-  // takes every mask bit, caster included, so the lights' rays meet the blades the ray path built
-  // this frame from their pool blocks, and the shadow moves with them. 0 (the default): the mask is
-  // `instance_ray_mask`'s, as before. 128 bytes with the pad, the push constants' guaranteed room.
+  // fourteen `{false, 1, true}` species of flora_species.h: the sward and the meadow, the forest's
+  // litter, the wetland's and the water's plants, the alpine mats) whose origin is nearer the eye
+  // than this takes every mask bit, caster included, so the lights' rays (the bounce's too) meet the
+  // clusters the ray path built this frame from their pool blocks, and the shadow moves with them.
+  // Only drawn clusters: none outside the view. 0 (the default): the mask is `instance_ray_mask`'s,
+  // as before. 128 bytes with the pad, the push constants' guaranteed room: a further field moves
+  // the block behind an address.
   f32 field_caster_m = 0.0f;
   u32 field_caster_pad = 0;
 };

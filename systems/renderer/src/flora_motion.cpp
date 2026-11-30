@@ -69,7 +69,8 @@ tunables::Float sward_fade_m{"renderer.flora.sward_fade_m", 8.0, 0.0, 100.0,
 // traced as casters inside a radius, and a contact shadow marched in screen space towards the sun.
 tunables::Float sward_caster_m{
     "renderer.sward.caster_m", 0.0, 0.0, 200.0,
-    "Metres: a field-kind instance (the sward, the meadow's drifts) whose origin is nearer the eye "
+    "Metres: a field-kind instance (a {false, 1, true} species: the sward, the meadow, litter, "
+    "the wetland and water plants, the alpine mats) whose origin is nearer the eye "
     "than this is met by the lights' rays where the ray path builds it (--raster rt); 0, the "
     "default, keeps the caster policy's never (G249 candidate d)"};
 tunables::Float sward_contact_m{

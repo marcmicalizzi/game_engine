@@ -115,8 +115,8 @@ millisecond on a 2013 console. The hair literature's lesson is that a canopy's s
 |---|---|---|---|---|---|
 | **(a)** the canopy's own attenuation | the sun at a blade's point times `exp(−k(β) Ω L_above)`, the leaf area above the point from its height in the blade and the patch's canopy | blade on blade (statistically), not the ground | yes, through the point's posed height | the cards and the ground need the same law (the ground bake has the spherical one at 10°) | the same |
 | **(b)** a caster for the canopy | a shell at the sward's top carrying the gap fraction as coverage, swayed by the blades' wind phase, a caster only | the ground and the lower blades, dappled | yes | its own level | in the cascades |
-| **(c)** a contact shadow | the sun's line marched through the visibility buffer from a blade or the ground near the eye | blade on blade, blade on ground, grass on what stands in it | yes: the buffer is this frame's pose | none past its reach; no new step at the near band (it marches whatever is drawn) | yes: every tier has the visibility buffer |
-| **(d)** blades as casters near the eye | the sward's instances inside a radius met by the lights' rays | everything the drawn blades really shadow | exactly | none past the radius | nothing (no rays; the cascade at rest stands) |
+| **(c)** a contact shadow | the sun's line marched through the visibility buffer from a blade or the ground near the eye | blade on blade and blade on ground; **not** grass on what stands in it (a rock, a trunk or a body is no receiver, as built) | yes: the buffer is this frame's pose | none past its reach; at the near band it marches whatever is drawn, cards included (not measured) | yes: every tier has the visibility buffer |
+| **(d)** blades as casters near the eye | the sward's instances inside a radius met by the lights' rays | everything the drawn blades really shadow, and only the drawn ones: a blade outside the view casts nothing (section 7) | exactly | none past the radius | nothing (no rays; the cascade at rest stands) |
 
 **Chosen tonight: (d) and (c)**, because the reading says a sward's shadow on itself is sharp and
 moves (so the real geometry near and a march through the drawn picture are both right in kind), and
@@ -137,20 +137,47 @@ picture with traced shadows the untraced instance has no structure at all, so (d
 ## 4. What was built (behind switches, every one off)
 
 - **(d)** `renderer.sward.caster_m` (metres, default 0): `tlas_references.slang` writes the caster bit
-  into the top-level record of an instance whose flags hold the policy's untraced-at-rest pair (the
-  sward's and the meadow drift's `{false, 1, true}`; a water body is untraced with no rest pose and
-  never takes it) and whose origin is nearer the eye than the radius
-  (`gfx::TlasReferenceParams::field_caster_m`, the block 120 → 128 bytes). Every light's ray then meets
-  the clusters the ray path built from this frame's pool blocks. Only `--raster rt` (and the
-  reference renderer's frame) has them.
+  into the top-level record of an instance whose flags hold the policy's untraced-at-rest pair (a
+  water body is untraced with no rest pose and never takes it) and whose origin is nearer the eye
+  than the radius (`gfx::TlasReferenceParams::field_caster_m`, the block 120 → 128 bytes, which is
+  the push constants' guaranteed room: nothing more fits in it). Every light's ray, the bounce's
+  included, then meets the clusters the ray path built from this frame's pool blocks. Only
+  `--raster rt` (and the reference renderer's frame) has them. The radius is measured from each
+  instance's origin, so its edge is the sward's patches (1 m cells), not a circle.
+- **Which plants** (both candidates; `domain/geometry/flora_species.h`): every species whose caster
+  policy is `{false, 1, true}` — fourteen, not only the sward: `sward` and `meadow`, the forest's
+  `litter`, the wetland's `sedge`, `tussock`, `rush`, `reed`, `cattail` and `arrowhead`, the water's
+  `water_lily` and `pond_lily`, and the alpine mats `silene_acaulis`, `saxifraga_paniculata` and
+  `salix_herbacea`. On the forest staging the litter inside the radius becomes a caster for every
+  light and the bounce under (d), and under (c) the litter is both a receiver and an occluder;
+  lilies on water cast too. **None of this was measured with a switch on**: the staging was never
+  flown with either (the one staging pair the row owed, with both off, was not flown either).
 - **(c)** `renderer.sward.contact_m` (metres, default 0), `contact_steps` (16), `contact_thickness_m`
   (0.03), `contact_reach_m` (30): `sward_contact` in `visibility_resolve.slang`, multiplied into the
-  sun's visibility in the shaded and the shadow views. A receiver is a field-kind pixel or a terrain
-  layer's within the reach; the march takes `steps` samples over the length towards the sun, each
-  projected into this view's visibility buffer, and a sample behind a **field-kind** surface by at most
-  the thickness takes the sun away (an occluder of any other kind is the rays' or the maps' already).
-  The start is offset by a pixel's interleaved-gradient noise, so a miss between steps is noise and
-  not a band. `gfx::ResolveParams` 624 → 640 bytes.
+  sun's visibility in the shaded and the shadow views, and in nothing else (no point light's term).
+  A receiver is a field-kind pixel or a terrain layer's within the reach; the march takes `steps`
+  samples over the length towards the sun, each projected into this view's visibility buffer, and a
+  sample behind a **field-kind** surface by more than nothing and at most the thickness takes the sun
+  away (an occluder of any other kind is the rays' or the maps' already). The start is offset by a
+  pixel's interleaved-gradient noise (Jimenez 2014, the constants the tree already uses in
+  `display.slang`), so a miss between steps is noise and not a band. `gfx::ResolveParams` 624 → 640
+  bytes.
+  - **The thickness is metres of view depth at any range** (the mend of 2026-11-30). The sample's
+    view depth is its clip w and the surface's is `near / d` for the depth word d, which assumes the
+    renderer's projection: perspective, **infinite and reversed** (`perspective_reversed_z`), so a
+    depth word is `near / w` exactly; an orthographic or finite projection would need its own
+    inverse. The row first tested `gap > 1e-3 w`, a relative bias against its own surface, which a
+    3 cm thickness closed entirely at 30 m and halved by 15 m, so "it ends at 30 m" was not true:
+    it thinned out from about 10 m.
+  - **A blade is no occluder of its own sheet** (the same mend). Seen from its dark side, a blade lit
+    through itself marched behind its own sheet, and every sample whose pixel showed that sheet a
+    little nearer took its sun, so backlit grass lost its translucent sun to itself. A hit whose
+    point (on the sample's own line of sight, at the surface's depth) lies within the receiver's
+    plane is skipped: within one pixel's width there (the depth word is the pixel centre's) or, for
+    a field-kind receiver, a quarter of the thickness (7.5 mm at 3 cm; chosen so a blade's bend over
+    the first steps stays inside it, and a neighbour a centimetre off the plane still shadows). This
+    replaced the relative bias's other job, the ground's own pixels. Blades of the same cluster
+    still shadow each other: the test is by plane, not by pair.
 
 ## 5. Measurements
 
@@ -164,8 +191,24 @@ the harness's three repeats); sky hours 07:00 (a low sun) and 13:00 (a high one)
 200 at 46.5° N. The radius was 12 m and the contact 0.5 m (16 steps, 3 cm thick, 30 m reach). Each
 flight under the GPU lock alone; the first load of the binary (its cold resolve compile, 330 s) was no
 side. **The machine was never quiet**: other sessions' CPU 24–100 % at the flights' ends, other rows'
-device tests and flights queued on the card between every flight, and this row's no-driver test run
-beside the first three flights; every figure is an upper bound.
+device tests and flights queued on the card between every flight, and **this row's own load beside
+them**: its `linux-clang-debug` container build ran from 23:16 to 23:53, beside the low-sun off
+flight (which ended at 23:54), and its no-driver test run from 23:53 to 00:27, beside the low-sun
+(d) flight (which ended at 00:26): the pair that carries the 2.9 ms had the row's own compile under
+one side and its own test run under the other. Each flight's harness state (others' CPU at its
+start and end, the card's memory in use by everyone):
+
+| Flight | others' CPU start / end | card in use start / end (MiB) |
+|---|---|---|
+| low sun, off | 43 % / 56 % | 9,553 / 12,040 |
+| low sun, (d) | 36 % / 100 % | 9,715 / 12,207 |
+| low sun, (c) | 19 % / 24 % | 9,724 / 12,214 |
+| high sun, off | 33 % / 16 % | 9,582 / 12,069 |
+| high sun, (d) | 18 % / 24 % | 9,580 / 12,063 |
+| high sun, (c) | 18 % / 28 % | 9,564 / 12,056 |
+
+**Every figure below is a single unpaired upper bound**: one flight a side, not interleaved, beside
+the loads above.
 
 | Flight | GPU span median / p95 (ms) | frame median (ms) | chain bytes | structures built (median) | device memory (MiB) |
 |---|---:|---:|---:|---:|---:|
@@ -178,11 +221,22 @@ beside the first three flights; every figure is an upper bound.
 
 - **(d) costs about 2.9 ms at a low sun and 1.2 ms at a high one** on this walk (a pair, not interleaved three times: the card's
   queue gave a flight every ten minutes tonight) and **builds nothing**: the chain's bytes and its
-  median structure count are the same to the byte, as the reading said. The cost is the rays: the
-  resolve's sun rays and the bounce's meeting the near blades' clusters, which are 5–8 mm ribbons,
-  long and thin, the worst case for a bounding volume hierarchy.
+  median structure count are the same to the byte, as the reading said. **The cost is the rays**, by
+  the flights' own per-pass medians (ms, off → (d)): at the low sun the resolve 4.79 → 6.04 and the
+  bounce's trace 0.79 → 2.18 (its fold 0.37 → 0.51), while the primary trace (6.77 → 6.86), the
+  chain's builds (CLAS 1.92, the chain 2.35 → 2.34) and the motion pass did not move; at the high sun
+  the resolve 4.80 → 5.49 and the bounce 1.09 → 1.63. That the near blades, 5–8 mm ribbons, are a
+  hard case for a bounding volume hierarchy is the likely reason the rays cost that much, and is not
+  measured.
 - **(c) is 0.6 ms at a low sun and 0.05 ms at a high one, one pair each**, under a millisecond, so by the brief's rule it is **not a figure**
   until it is flown interleaved three times; it says the march is cheap beside (d), not how cheap.
+  Per pass it is the resolve alone (4.79 → 5.12 ms at the low sun, 4.80 → 5.26 at the high one).
+- **The device's +143 MiB** (6,022 → 6,165) under (d) and (c) at the low sun is **unexplained**:
+  every pool and buffer the records name — the ray tracing chain (3,179,046,134 bytes in all three),
+  its cache, the textures, the micromaps, the flora's pose table and tail, the time-lapse rings —
+  is the same to the byte across the three low-sun flights, (c) allocates nothing, and the three
+  high-sun flights read 6,022 alike. It does not follow the driver's pipeline compiles either (the
+  high-sun off flight compiled for 7.9 s and read 6,022).
 - **The pictures** (the last frame of each, screened for defects, not judged): with (d) the blades'
   shadows lie on the trail and the dense side darkens down into the stand; with (c) short contact
   shadows mark the trail's edges and the blades' bases, and the trail itself stays lit, because a low
@@ -200,11 +254,29 @@ beside the first three flights; every figure is an upper bound.
   two phases, 1,481 and 1,363 pixels, 290 of them different. Only where the device traces (the
   RTX 5090); the TITAN Xp's tier says unavailable.
 - "renderer.sward.contact_m shadows the ground under a field-kind instance": shadows off, the ground a
-  receiver: 1,546 ground pixels under the march, 0 with the length 0 and 0 where the ground is no
-  receiver, the same ids; at two phases of the wave 1,726 and 1,583, 273 different. **The same counts
+  receiver: 1,557 ground pixels under the march (1,546 before the mend below), 0 with the length 0
+  and 0 where the ground is no receiver, the same ids; at two phases of the wave 1,739 and 1,602, 267
+  different (1,726, 1,583 and 273 before it). **The same counts
   on both tiers.**
 - Each fails with its one line out (the CPU line that hands the tunable to the frame): 0 shadowed
   pixels and 0 differences in both cases.
+- **The mend's cases** (2026-11-30, after an independent read), each run first on the row's own
+  shaders, where the two mends' cases failed, then on the mended ones:
+  - "renderer.sward.contact_m leaves a leaf's own sheet lit from either side": one two-sided leaf
+    (`Caster::sheet`, a foliage material with a transmission of 0.5) alone, shadows off, the walk's
+    0.5 m with 16 steps and 3 cm. The row's march took the sun from 1,109 of the backlit leaf's
+    1,219 pixels and from none of the front-lit one's; mended, from none of either (all 1,219 asked, on both tiers).
+  - "renderer.sward.contact_m's thickness holds at 2 m and at 29 m": the slab over a ground that
+    receives, the march 2 m and 3 cm, seen from 2, 20 and 29 m with the field of view narrowed so a
+    pixel is as wide on the ground at each. The row's relative bias found 610, 173 and 9 shadowed
+    pixels; mended, 655, 534 and 523.
+  - "renderer.sward.contact_m takes the sun and leaves the point lights": inside the contact shadow
+    the stand-in point lights still change every pixel they change without it (1,557 of 1,557), and
+    outside it the switch changes no byte of the shaded view. It held on the row's shaders too; no
+    mutation was built to see it fail.
+  - "renderer.sward.caster_m and contact_m together shadow a pixel once": where the device traces,
+    the pair's shadow is the union of the two, pixel for pixel (rays 1,133, march 1,557, both 1,597,
+    1,093 in both, 0 mismatched), and no lit byte moves. It held on the row's shaders too.
 - The two mirrored blocks that grew (`TlasReferenceParams` 128, `ResolveParams` 640) are pinned by
   `domain/gfx/tests/size_table.cpp` and read by the gfx cases `docs/ci/what-to-run.md` names: the
   records' and the shading cases ran with a driver (22 of 22 on the RTX 5090 and on the TITAN Xp tier); the rest of that list
@@ -215,21 +287,67 @@ beside the first three flights; every figure is an upper bound.
 
 ## 7. For the owner's walk
 
-Cook the meadow once, outside the checkout, then open it with the candidate's line (every root
-named; run offscreen by this row first):
+Cook the meadow once, outside the checkout, then open it with the candidate's line. Every root is
+named, because an installed engine-view has no repository above it; `<repo>` is the checkout the
+binary and the material pack come from. **The `--ddc` is the cook's own `ddc`**, where
+`sward-cook.ps1` writes the meadow's terrain masks (the trail and the pond); engine-view adds its
+clusters, textures and pipeline cache beside them. (The row's first text named a `ddc-engine` that
+no tool makes: a first load there built the masks again, cold.)
 
-    tools/sward-cook.ps1 -Out $env:ENGINE_LOCAL_ROOT\sward\g249-meadow -Preset msvc-release
-    build\msvc-release\bin\engine-view --scene $env:ENGINE_LOCAL_ROOT\sward\g249-meadow\scene.json `
-      --ddc $env:ENGINE_LOCAL_ROOT\sward\g249-meadow\ddc-engine --materials <repo>\content\materials `
+    <repo>\tools\sward-cook.ps1 -Out $env:ENGINE_LOCAL_ROOT\sward\g249-meadow -Preset msvc-release
+    <repo>\build\msvc-release\bin\engine-view --scene $env:ENGINE_LOCAL_ROOT\sward\g249-meadow\scene.json `
+      --ddc $env:ENGINE_LOCAL_ROOT\sward\g249-meadow\ddc --materials <repo>\content\materials `
       --terrain-far 0 --time-of-day 7 --time-rate 0 --width 3840 --height 2160 --raster rt --shadows rt `
       --tunable renderer.gi.mode=bounce --tunable renderer.gi.guide=true --tunable renderer.gi.memory=true `
-      --tunable renderer.reconstruction.accumulation=on --tunable renderer.flora.motion=true `
+      --tunable renderer.reconstruction.accumulation=on --tunable renderer.shadow.micromaps=true `
+      --tunable renderer.flora.motion=true `
       --tunable renderer.sward.caster_m=12        # (d); or renderer.sward.contact_m=0.5 for (c)
+
+The view command is run offscreen by the mend before it is handed over (its result is the next commit's).
 
 **Where to stand**: on the trail at (4, 16) facing −z, at 07:00 (the sun low), once looking along the
 light and once against it, then at 13:00. **What each should look like if it works**: with (d), every
 blade within 12 m throws a thin sharp shadow on the trail and on the blades below it, the stand
 darkens towards its base, and in a wind the shadows flicker with the blades (the windflecks of
-section 1); past 12 m the sward is lit as before, so look for the radius as a ring where the
-darkening stops (G252 is the band that would hide it). With (c), the blades' bases and the ground
-right at their feet darken, the shadow is short at any sun, and it ends at 30 m.
+section 1). With (c), the blades' bases and the ground right at their feet darken, a backlit blade
+keeps its glow, and the shadow is short at any sun and is marched to 30 m from the eye, the same
+thickness at every distance.
+
+### What the owner will see wrong (known before the walk)
+
+- **(d) only under `--raster rt`.** With rasterized primaries and traced shadows the untraced sward
+  has no structure, so the switch does nothing there (G252); on the vertex tier and under the
+  cascaded maps nothing changes either.
+- **(d)'s edge is a hard step.** Inside the radius a patch casts, outside it does not, with no fade;
+  the edge follows the sward's 1 m patches (the radius is measured from each instance's origin), so
+  it is a ragged ring that steps as patches cross it while walking. The bounce meets the blades
+  inside it too, so with `renderer.gi.memory` on the cached light near the walker carries the
+  occlusion of a radius that moves with him: lag or ghosting at the ring is possible and not
+  checked. Above about 21 m the far form's cards (field kind too) become casters as well.
+- **(d) stops at the frame's edge.** Only the blades the camera drew are in the structure: the cull
+  keeps no untraced instance as an off-screen caster (`cluster_cull.slang`, and the records pass
+  refuses one too), so a blade below the bottom of the picture or beside it casts nothing. Looking
+  along a low sun, the blades at the walker's feet are not drawn and their shadows, 1.4 to 2.8 m
+  long for a 0.5 m blade at 07:00, are missing in a band at the bottom of the picture and cut off at
+  its sides as the camera turns: the fault R54 mended for the other casters. Keeping them is a new
+  mechanism (a radius in the cull's parameters, the records pass taking an untraced caster, and the
+  deformed-vertex pool posing it, since the pool poses only the visible list): G252.
+- **(c) under the cascaded maps** (the vertex tier, `--shadows csm`, and the far band of hybrid
+  shadows) multiplies into a sun that already has the sward's **rest-pose** shadow in the nearest
+  cascade, so the ground shows a static long shadow and a moving short one at once; and under
+  filtered maps it darkens a penumbra's partial value again, a little.
+- **(c)'s pattern is fixed to the screen.** Its start is jittered by a per-pixel noise that does not
+  change from frame to frame, so the accumulation has nothing to average and the pattern slides over
+  the world as the camera moves; at 4K it may show as a fine grain at the contact shadow's ends.
+  R272 is the row that settles shadows under the accumulation.
+- **(c) shades only grass and the ground**: a rock, a trunk or a body standing in the grass takes no
+  contact shadow from it.
+- **Which plants**: every `{false, 1, true}` species (section 4), the forest's litter and the
+  wetland's and water's plants among them, not the meadow's grass alone.
+- **What was not measured**: any switch on the forest staging; the staging pair with both off; (c)
+  as an interleaved pair (section 5); the near band (21–29 m) under either; a gust's flicker; the
+  bounce's memory at the ring.
+
+**Both switches on at once** shadow a pixel once: each answer is 0 or 1 and the two are multiplied
+into the sun, so a pixel either shadows is black, a pixel both shadow is black too and no darker, and
+the shadow is the union of the two (held by a case, section 6).

@@ -132,7 +132,9 @@ inline void add_box(MeshSource& m, f32 x0, f32 y0, f32 z0, f32 x1, f32 y1, f32 z
   add_prism(m, profile, std::span<const Rect>(&cap, 1), z0, z1);
 }
 
-enum class Caster : u8 { card, slab, cube, ell };
+// `sheet` is the card with a back face of its own (a blade's two sides), for the contact shadow's
+// own-sheet case (untraced_tests.cpp, G249); it is not one of the four the shadow cases sweep.
+enum class Caster : u8 { card, slab, cube, ell, sheet };
 inline constexpr Caster k_casters[4] = {Caster::card, Caster::slab, Caster::cube, Caster::ell};
 
 inline const char* caster_name(Caster c) {
@@ -141,6 +143,7 @@ inline const char* caster_name(Caster c) {
     case Caster::slab: return "slab";
     case Caster::cube: return "cube";
     case Caster::ell: return "ell";
+    case Caster::sheet: return "sheet";
   }
   return "?";
 }
@@ -161,6 +164,10 @@ inline MeshSource caster_mesh(Caster c) {
       add_prism(m, profile, caps, -0.5f, 0.5f);
       break;
     }
+    case Caster::sheet:  // the card, and the same square facing away from the sun: -x
+      add_face(m, Vec3{0.0f, 0.5f, -0.5f}, Vec3{0.0f, 1.0f, 0.0f}, Vec3{0.0f, 0.0f, 1.0f});
+      add_face(m, Vec3{0.0f, 0.5f, -0.5f}, Vec3{0.0f, 0.0f, 1.0f}, Vec3{0.0f, 1.0f, 0.0f});
+      break;
   }
   return m;
 }

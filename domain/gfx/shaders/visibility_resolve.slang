@@ -761,21 +761,31 @@ float shadow_visibility(ResolveParams* params, uint bit, uint owner, float3 posi
 
 // **The sun's contact shadow in the grass** (G249 candidate c; gfx::ResolveParams::sward_contact_*;
 // docs/experiments/grass-shadows-g249.md). A receiver — a field-kind pixel (the caster policy's
-// untraced at rest: the sward, the meadow's drifts) or a terrain layer's — within the reach of the
-// eye marches towards the sun through this view's visibility buffer, and a sample that lies behind
-// a field-kind surface by at most the thickness takes the sun away: the blades' own shadow on one
-// another and on the ground, from the blades this frame drew, so it moves as they do, on every
-// tier. The march starts a pixel's interleaved-gradient offset into its first step (Jimenez 2014).
-// The projection is the renderer's infinite reversed one, so a depth word d is `near / d` metres.
+// untraced at rest: the sward, the meadow's drifts and the other `{false, 1, true}` species) or a
+// terrain layer's — within the reach of the eye marches towards the sun through this view's
+// visibility buffer, and a sample that lies behind a field-kind surface by more than nothing and at
+// most the thickness takes the sun away: the blades' own shadow on one another and on the ground,
+// from the blades this frame drew, so it moves as they do, on every tier. The march starts a pixel's
+// interleaved-gradient offset into its first step (Jimenez 2014). The projection is the renderer's
+// infinite reversed one, so a depth word d is `near / d` metres and the thickness is metres of view
+// depth at any range. **The receiver's own sheet is no occluder**: a hit whose point, on the
+// sample's line of sight at the surface's depth, lies within the receiver's plane by one pixel's
+// width there (or, for a field-kind receiver, a quarter of the thickness) is skipped, so a blade
+// lit through itself and seen from its dark side keeps its sun, and its neighbours still shadow it.
 float sward_contact(ResolveParams* params, InstanceDesc instance, uint material_flags,
-                    float3 position, uint2 pixel) {
+                    float3 position, float3 geometric, uint2 pixel) {
   if (!(params->sward_contact_m > 0.0)) return 1.0;
   const uint field = k_instance_untraced | k_instance_shadow_rest;
+  const bool field_receiver = (instance.flags & field) == field;
   // 512: k_material_terrain_layers, whose name only the terrain variant includes.
-  if ((instance.flags & field) != field && (material_flags & 512u) == 0) return 1.0;
+  if (!field_receiver && (material_flags & 512u) == 0) return 1.0;
   const float3 at = position - params->camera.xyz;
   if (dot(at, at) > params->sward_contact_reach_m * params->sward_contact_reach_m) return 1.0;
   const float near = mul(params->view_proj, float4(0.0, 0.0, 0.0, 1.0)).z;
+  // A pixel's width in metres per metre of view depth: 2 / (height * P11), P11 the length of the
+  // view-projection's second row (the view is a rotation; a jitter's term there is negligible).
+  const float pixel_m = 2.0 / (float(params->height) * length(params->view_proj[1].xyz));
+  const float sheet = field_receiver ? 0.25 * params->sward_contact_thickness_m : 0.0;
   const uint steps = max(params->sward_contact_steps, 1u);
   const float step = params->sward_contact_m / float(steps);
   const float jitter = frac(52.9829189 * frac(dot(float2(pixel), float2(0.06711056, 0.00583715))));
@@ -794,13 +804,17 @@ float sward_contact(ResolveParams* params, InstanceDesc instance, uint material_
     const uint64_t word = visibility[hit_px.y * params->width + hit_px.x];
     const float depth = asfloat(uint(word >> 32));
     if (word == 0 || !(depth > 0.0)) continue;
-    const float gap = c.w - near / depth;
-    if (!(gap > 1e-3 * c.w) || gap > params->sward_contact_thickness_m) continue;
+    const float surface = near / depth;
+    const float gap = c.w - surface;
+    if (!(gap > 0.0) || gap > params->sward_contact_thickness_m) continue;
     const uint pair = uint(word & 0xffffffffu) >> 8;
     const uint owner = params->pairs != 0
                            ? ((uint2*)params->pairs)[pair].x
                            : visible_entry(params->visible, entry_of_pair(params->pair_entries, pair)).x;
-    if ((instances[owner].flags & field) == field) return 0.0;
+    if ((instances[owner].flags & field) != field) continue;
+    const float3 hit = q * (surface / c.w);
+    if (abs(dot(hit - at, geometric)) <= max(pixel_m * c.w, sheet)) continue;
+    return 0.0;
   }
   return 1.0;
 }
@@ -2004,7 +2018,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     const float v = shadow_visibility(params, k_shadow_sun, 0u, s.position,
                                       foliage ? ray_side(s.geometric, params->sun.xyz) : s.geometric,
                                       ray_bias, params->sun.xyz, 1e30) *
-                    sward_contact(params, instance, material.flags, s.position, pixel);  // G249
+                    sward_contact(params, instance, material.flags, s.position, s.geometric,
+                                  pixel);  // G249
     return float4(v, v, v, 1.0);
   }
 
@@ -2077,7 +2092,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
                                               foliage ? ray_side(s.geometric, params->sun.xyz)
                                                       : s.geometric,
                                               ray_bias, params->sun.xyz, 1e30) *
-                                sward_contact(params, instance, material.flags, s.position, pixel);
+                                sward_contact(params, instance, material.flags, s.position,
+                                              s.geometric, pixel);
       g_count_sun = false;
 #ifdef RESOLVE_RAY_SHADOWS
       g_sun_block = k_half_none;  // the lights' queries trace their own rays

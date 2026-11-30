@@ -79,6 +79,15 @@ struct Options {
   ShadowMode shadows = ShadowMode::RayTraced;
   bool ground_field = false;  // the ground named the sward's species too: a contact receiver
   u64 frame_index = 7;        // the wave's phase, when deformed
+  // The mend's cases (G249): another caster, another camera, the point lights, the shaded view, and
+  // the caster a two-sided leaf (foliage optics: lit through itself, as a blade is).
+  Caster caster = Caster::cube;
+  Vec3 eye = k_eye_local;
+  Vec3 target = k_target_local;
+  f32 fov_y = 0.9599310886f;
+  bool lights = false;
+  gfx::ResolveMode view = gfx::ResolveMode::Shadow;
+  bool leaf = false;
 };
 
 // A tunable set from text for a scope, put back after it.
@@ -105,13 +114,25 @@ Picture draw(const gfx::Device& device, const Options& options) {
                                 std::to_string(options.contact_thickness_m));
   SceneData data;
   std::string error;
-  REQUIRE_MESSAGE(make_scene(Caster::cube, data, error), error);
+  REQUIRE_MESSAGE(make_scene(options.caster, data, error), error);
   data.sources[k_cube].species = "sward";  // the field species' policy: never met by a light's ray
   if (options.ground_field) data.sources[k_ground].species = "sward";
+  if (options.leaf) {
+    // A leaf as an exporter states one (two-sided, KHR_materials_diffuse_transmission's share).
+    assets::Material leaf;
+    leaf.name = "leaf";
+    leaf.base_color = Vec4{0.2f, 0.4f, 0.1f, 1.0f};
+    leaf.metallic = 0.0f;
+    leaf.double_sided = true;
+    leaf.transmission = 0.5f;
+    data.sources[k_cube].data.materials.push_back(leaf);
+    std::fill(data.sources[k_cube].part_material.begin(), data.sources[k_cube].part_material.end(),
+              0);
+  }
   RenderSettings settings;
   settings.raster = options.raster;
   settings.shadows = options.shadows;
-  settings.lights = false;  // the sun alone
+  settings.lights = options.lights;  // the sun alone unless a case asks
   if (options.deform) {
     settings.deform = true;
     settings.deform_kind = gfx::k_deform_wave;
@@ -137,9 +158,10 @@ Picture draw(const gfx::Device& device, const Options& options) {
   REQUIRE_MESSAGE(renderer.create(device, scene, resolved, desc, &error), error);
   const Mat4 rotation = fixture_frame();
   FrameDesc frame;
-  frame.camera.position = absolute(WorldPos::origin(), to_world(rotation, k_eye_local));
-  frame.camera.target = absolute(WorldPos::origin(), to_world(rotation, k_target_local));
-  frame.view_mode = static_cast<u32>(gfx::ResolveMode::Shadow);
+  frame.camera.position = absolute(WorldPos::origin(), to_world(rotation, options.eye));
+  frame.camera.target = absolute(WorldPos::origin(), to_world(rotation, options.target));
+  frame.camera.fov_y = options.fov_y;
+  frame.view_mode = static_cast<u32>(options.view);
   frame.frame_index = options.frame_index;  // the wave's phase, when deformed
   CaptureChannels channels;
   channels.color = true;
@@ -483,4 +505,191 @@ TEST_CASE("renderer: renderer.sward.contact_m shadows the ground under a field-k
                                        << shadow_differences(a, b) << " ground pixels differ");
   CHECK(shadowed_ground(a) > 200);
   CHECK(shadow_differences(a, b) > 0);
+}
+
+namespace {
+// A picture's pixels of the caster (the leaf), those the sun's answer was asked for (0 or 255: with
+// shadows off a pixel either keeps the sun or the march took it), and those it took.
+struct SheetCount {
+  u32 pixels = 0;
+  u32 asked = 0;
+  u32 shadowed = 0;
+};
+SheetCount sheet_count(const Picture& p) {
+  SheetCount out;
+  for (u32 px = 0; px < k_width * k_height; ++px) {
+    if (instance_at(p, px) != k_cube) continue;
+    const u8 c = p.frame.color[u64{px} * 4];
+    out.pixels += 1;
+    out.asked += c == 0 || c == 255 ? 1u : 0u;
+    out.shadowed += c == 0 ? 1u : 0u;
+  }
+  return out;
+}
+}  // namespace
+
+TEST_CASE("renderer: renderer.sward.contact_m leaves a leaf's own sheet lit from either side") {
+  // G249's mend (docs/experiments/grass-shadows-g249.md, section 4): a blade lit through itself,
+  // seen from its dark side, marches towards the sun behind its own sheet, and every sample whose
+  // pixel shows that sheet a little nearer was taken as an occluder, so a backlit blade lost its
+  // translucent sun to itself. One two-sided leaf alone (nothing else is field kind), shadows off so
+  // the march is the only answer, the walk's length and the defaults' 16 steps and 3 cm: from its
+  // sun side and from its dark side the term is 1 on every pixel of it that asks.
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  Options behind{};
+  behind.shadows = ShadowMode::Off;
+  behind.caster = Caster::sheet;
+  behind.leaf = true;
+  behind.contact_m = 0.5f;
+  Options front = behind;  // the camera on the sun's side, mirrored
+  front.eye = Vec3{6.0f, 3.0f, 1.2f};
+  front.target = Vec3{0.6f, 0.5f, 0.0f};
+  const Picture back_lit = draw(gpu.device, behind);
+  REQUIRE(back_lit.available);
+  const Picture front_lit = draw(gpu.device, front);
+  const SheetCount b = sheet_count(back_lit);
+  const SheetCount f = sheet_count(front_lit);
+  MESSAGE("leaf pixels: lit from behind " << b.pixels << " (asked " << b.asked << ", shadowed "
+                                          << b.shadowed << "), from the front " << f.pixels
+                                          << " (asked " << f.asked << ", shadowed " << f.shadowed
+                                          << ")");
+  CHECK(b.asked > 200);
+  CHECK(f.asked > 200);
+  CHECK(b.shadowed == 0);
+  CHECK(f.shadowed == 0);
+}
+
+TEST_CASE("renderer: renderer.sward.contact_m's thickness holds at 2 m and at 29 m") {
+  // G249's mend (docs/experiments/grass-shadows-g249.md, section 4): the thickness is metres of
+  // view depth at any range. It was a window (1e-3 w, thickness], which a 3 cm thickness closes at
+  // 30 m, inside the 30 m reach. The slab (6 cm through, 0.5 to 1.5 m up) over a ground that
+  // receives, the march 2 m, 3 cm thick, seen from 2 m, 20 m and 29 m with the field of view
+  // narrowed so a pixel is the same width on the ground at each: the three find it alike.
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  Options base{};
+  base.shadows = ShadowMode::Off;
+  base.ground_field = true;
+  base.caster = Caster::slab;
+  base.contact_m = 2.0f;
+  const Vec3 strip{-0.75f, 0.0f, 0.0f};  // the ground under the slab along the sun
+  const Vec3 away = normalize(Vec3{-1.0f, 0.6f, 0.25f});
+  const f32 half = std::tan(0.5f * 0.9599310886f);
+  const f32 distances[3] = {2.0f, 20.0f, 29.0f};
+  u32 counts[3] = {};
+  for (u32 i = 0; i < 3; ++i) {
+    Options o = base;
+    o.eye = strip + away * distances[i];
+    o.target = strip;
+    o.fov_y = 2.0f * std::atan(half * 2.0f / distances[i]);
+    const Picture p = draw(gpu.device, o);
+    REQUIRE(p.available);
+    counts[i] = shadowed_ground(p);
+  }
+  MESSAGE("contact-shadowed ground pixels from 2 m " << counts[0] << ", 20 m " << counts[1]
+                                                     << ", 29 m " << counts[2]);
+  CHECK(counts[0] > 100);
+  CHECK(counts[1] * 2 >= counts[0]);
+  CHECK(counts[2] * 2 >= counts[0]);
+}
+
+TEST_CASE("renderer: renderer.sward.contact_m takes the sun and leaves the point lights") {
+  // G249 (docs/experiments/grass-shadows-g249.md, section 6): the march multiplies the sun's
+  // visibility and nothing else. The contact case's ground under the cube, shaded with and
+  // without the renderer's stand-in point lights: inside the contact shadow the lights still add
+  // to every pixel they add to without it, and outside it the switch changes no byte.
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  Options on{};
+  on.shadows = ShadowMode::Off;
+  on.ground_field = true;
+  on.contact_m = 2.0f;
+  on.contact_thickness_m = 1.0f;
+  const Picture mask = draw(gpu.device, on);
+  REQUIRE(mask.available);
+  on.view = gfx::ResolveMode::Shaded;
+  Options off = on;
+  off.contact_m = 0.0f;
+  Picture shaded[4];  // contact on / off, each with the lights and without
+  for (u32 i = 0; i < 4; ++i) {
+    Options o = i < 2 ? on : off;
+    o.lights = (i % 2) == 0;
+    shaded[i] = draw(gpu.device, o);
+  }
+  u32 inside = 0, lit_with = 0, lit_without = 0, outside_changed = 0;
+  for (u32 px = 0; px < k_width * k_height; ++px) {
+    if (!is_ground_px(mask, px)) continue;
+    const u32 r = px * 4;
+    if (mask.frame.color[r] == 0) {
+      inside += 1;
+      lit_with += shaded[0].frame.color[r] != shaded[1].frame.color[r] ? 1u : 0u;
+      lit_without += shaded[2].frame.color[r] != shaded[3].frame.color[r] ? 1u : 0u;
+    } else {
+      for (u32 k = 0; k < 3; ++k)
+        outside_changed += shaded[0].frame.color[r + k] != shaded[2].frame.color[r + k] ? 1u : 0u;
+    }
+  }
+  MESSAGE("contact-shadowed ground " << inside << ": the lights add to " << lit_with
+                                     << " with the contact, " << lit_without
+                                     << " without; bytes changed outside it " << outside_changed);
+  CHECK(inside > 200);
+  CHECK(lit_without > 0);
+  CHECK(lit_with >= lit_without);
+  CHECK(outside_changed == 0);
+}
+
+TEST_CASE("renderer: renderer.sward.caster_m and contact_m together shadow a pixel once") {
+  // G249 (docs/experiments/grass-shadows-g249.md, section 6): both candidates on multiply two
+  // answers of 0 or 1 into the sun, so a pixel either shadows is black once and the pair's shadow
+  // is the union of the two; no pixel is darker for being in both. Where the device traces.
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  Options d{RasterMode::RayTrace, true, false, false};
+  d.ground_field = true;
+  d.caster_m = 100.0f;
+  const Picture rays = draw(gpu.device, d);
+  if (!rays.available) {
+    MESSAGE("rt path unavailable here: " << rays.why);
+    return;
+  }
+  Options c{RasterMode::RayTrace, true, false, false};
+  c.ground_field = true;
+  c.contact_m = 2.0f;
+  c.contact_thickness_m = 1.0f;
+  const Picture march = draw(gpu.device, c);
+  Options both = d;
+  both.contact_m = c.contact_m;
+  both.contact_thickness_m = c.contact_thickness_m;
+  const Picture pair = draw(gpu.device, both);
+  u32 overlap = 0, mismatched = 0, ground = 0;
+  for (u32 px = 0; px < k_width * k_height; ++px) {
+    if (!is_ground_px(pair, px)) continue;
+    const u32 r = px * 4;
+    const bool by_rays = rays.frame.color[r] == 0;
+    const bool by_march = march.frame.color[r] == 0;
+    ground += 1;
+    overlap += by_rays && by_march ? 1u : 0u;
+    mismatched += (pair.frame.color[r] == 0) != (by_rays || by_march) ? 1u : 0u;
+    mismatched += pair.frame.color[r] != 0 && pair.frame.color[r] != rays.frame.color[r] ? 1u : 0u;
+  }
+  MESSAGE("ground " << ground << ": shadowed by the rays " << shadowed_ground(rays)
+                    << ", the march " << shadowed_ground(march) << ", both on "
+                    << shadowed_ground(pair) << ", in both " << overlap << "; mismatched "
+                    << mismatched);
+  CHECK(overlap > 100);
+  CHECK(mismatched == 0);
+  CHECK(id_differences_of(pair, rays) == 0);
 }

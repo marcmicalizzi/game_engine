@@ -59,10 +59,11 @@ static const uint k_blas_none = 0xffffffffu;  // gfx::k_cluster_blas_none
 
 // **Blades as casters near the eye** (G249 candidate d; gfx::TlasReferenceParams::field_caster_m):
 // the caster policy's `{false, 1, true}` — untraced, casting its rest pose into the nearest
-// cascade, the sward's and the meadow drift's — inside the radius takes every bit, so the lights'
-// rays meet the blades the ray path built this frame from their pool blocks; outside it, and with
-// the radius 0, the mask is `instance_ray_mask`'s. A water body is untraced with no rest pose, so
-// it never takes the bit.
+// cascade: fourteen species, the sward and the meadow, the forest's litter, the wetland's and the
+// water's plants, the alpine mats — inside the radius takes every bit, so the lights' rays meet the
+// clusters the ray path built this frame from their pool blocks (only the drawn ones: nothing
+// outside the view); outside it, and with the radius 0, the mask is `instance_ray_mask`'s. A water
+// body is untraced with no rest pose, so it never takes the bit.
 uint record_mask(InstanceDesc instance, float3 from_eye) {
   const uint field = k_instance_untraced | k_instance_shadow_rest;
   if (g_params.field_caster_m > 0.0 && (instance.flags & field) == field &&
