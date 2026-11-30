@@ -783,10 +783,15 @@ struct SceneDesc {
   // georeference.h), its form checked and nothing in it read. Null: the file says nothing of it.
   std::optional<scene::Georeference> georeference;
   // The file's live domain of water (`engine.scene.LiveWater`, W191; docs/subsystems/water_live.md,
-  // "A scene's domain"), its form checked by the schema's read and nothing in it read here: the
-  // host that carries the capability makes it from this, so no host parses a scene's file a second
+  // "A scene's domain"), its form checked by the schema's read and nothing in it read here but its
+  // `tier` and `start_body` when `SceneFileOptions::live_water` asks (R266): the host that carries
+  // the capability makes it from this, so no host parses a scene's file a second
   // time for one block (the forest's 165 MB file: 3.9 s of a load). Null: the file has none.
   std::optional<scene::LiveWater> live_water;
+  // The baked body that live domain starts from, when the reader was told the host runs it live
+  // (`SceneFileOptions::live_water`, R266): its description as the file gave it, for the start
+  // state, with no mesh and no instance made of it. Null otherwise: every body is drawn.
+  std::optional<scene::WaterBody> live_water_start;
   // ---- content classes (C64; renderer.md, "Content classes at load") ---------------------------
   // **The policy the scene is made under** (ADR-0073 decision 5): every instance is decided on it
   // when it is admitted (`admit_instance`), before its mesh's geometry is read. `agent-default`
@@ -834,6 +839,12 @@ struct SceneFileOptions {
   // (`engine-content flow solve`), so a scene whose channels were cooked before W120 — which any
   // other reader refuses — still gives the cook its ground. The exclusion then holds no channel.
   bool without_water_channels = false;
+  // **The host runs the file's live domain of water** (R266; water_live.md, "Beside baked water"):
+  // only engine-view with the water_live capability says so. A live block's `start_body` is then
+  // the domain's water at tick 0, so the water stage makes no mesh and no instance of that body and
+  // keeps its description in `SceneDesc::live_water_start`. False, and with a baked tier: every
+  // body is drawn as it always was.
+  bool live_water = false;
 };
 
 // Reads a scene file (schema `engine.scene.Scene`): meshes with an optional name, content hash,
@@ -1264,6 +1275,7 @@ struct SceneData {
   // Carried from the `SceneDesc`: the scene's live domain of water (W191), for the host that
   // carries the capability; the renderer reads nothing of it.
   std::optional<scene::LiveWater> live_water;
+  std::optional<scene::WaterBody> live_water_start;  // `SceneDesc::live_water_start` (R266)
   // ---- what the scene was made under (C64; docs/content-classes.md, "What decided at
   // instantiation means") -----------------------------------------------------------------------
   // The policy it was loaded with (`SceneDesc::view_policy`), its game caps resolved against

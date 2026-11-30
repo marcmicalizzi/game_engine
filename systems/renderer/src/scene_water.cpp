@@ -151,8 +151,28 @@ f64 closed_fetch_m(const SceneWaterDepth& map, Vec2 wind, f64 fetch_m) {
 }  // namespace
 
 bool read_scene_water(const scene::Scene& file, const std::string& path, const std::string& dir,
-                      const TerrainSampler& ground, SceneDesc& out, std::string& error) {
+                      const TerrainSampler& ground, std::string_view claimed, SceneDesc& out,
+                      std::string& error) {
   if (file.water.empty()) return true;
+  // R266 (water_live.md, "Beside baked water"): the body a live domain the host runs starts from is
+  // the domain's water, so it is drawn by nothing baked: no mesh, no instance, no depth map, no
+  // shore record. Its description stays, for the start state; the file's `water` stays whole for
+  // every reader that takes an outline from it (a ground mask region's `water_body`).
+  u32 claim = file.water.size();
+  if (!claimed.empty()) {
+    bool grid = false;  // only a grid body draws the domain: with none, the pool stays drawn baked
+    for (const scene::WaterBody& body : file.water)
+      grid = grid || body.shape.grid.has_value();
+    for (u32 k = 0; grid && k < file.water.size(); ++k)
+      if (file.water[k].name == claimed && !file.water[k].shape.grid.has_value()) claim = k;
+  }
+  Vector<scene::WaterBody> drawn;
+  if (claim < file.water.size()) {
+    out.live_water_start = file.water[claim];
+    for (u32 k = 0; k < file.water.size(); ++k)
+      if (k != claim) drawn.push_back(file.water[k]);
+  }
+  const Vector<scene::WaterBody>& bodies = claim < file.water.size() ? drawn : file.water;
   const scene_gen::GeneratorRegistry& registry = scene_gen::GeneratorRegistry::global();
   const scene_gen::PlacementGeneratorDesc* generator = registry.find_placement("water");
   if (generator == nullptr) {
@@ -162,6 +182,7 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
             registry.unknown_placement("water");
     return false;
   }
+  if (bodies.empty()) return true;  // R266: the claimed body was the file's only one
   scene_gen::Context context;
   context.world_seed = out.terrain.enabled ? out.terrain.seed : 0;
   context.dir = dir;
@@ -174,7 +195,7 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
   context.ddc = root;
   if (out.terrain.enabled) context.ground = ground.provider().view();
   void* state = nullptr;
-  if (!generator->open(water_params(file.water), context, &state, &error)) return false;
+  if (!generator->open(water_params(bodies), context, &state, &error)) return false;
   struct Close {
     const scene_gen::PlacementGeneratorDesc* generator;
     void* state;
@@ -183,19 +204,20 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
   scene_gen::Placements placed;
   if (!generator->expand(state, context, placed, &error)) return false;
   // Mesh k and instance k are body k (systems/water, `generator_params`).
-  if (placed.meshes.size() != file.water.size() || placed.instances.size() != file.water.size()) {
+  if (placed.meshes.size() != bodies.size() || placed.instances.size() != bodies.size()) {
     error = where + ": the water generator made " + std::to_string(placed.meshes.size()) +
-            " meshes for " + std::to_string(file.water.size()) + " bodies";
+            " meshes for " + std::to_string(bodies.size()) + " bodies";
     return false;
   }
   // After the authored meshes and instances, and that order is nothing a host may rely on or need
   // to predict: engine-view's clip loader asks each mesh's `origin` and never opens a generated
   // one as a clip source (docs/subsystems/apps.md, "Mixed scenes"), whatever its index.
-  for (u32 k = 0; k < file.water.size(); ++k) {
+  for (u32 k = 0, p = 0; k < file.water.size(); ++k) {
+    if (k == claim) continue;  // R266: mesh p is body k, the claimed body handed to no generator
     const u32 mesh = out.meshes.size();
-    out.meshes.push_back(placed.meshes[k].path);
+    out.meshes.push_back(placed.meshes[p].path);
     SceneMeshInfo info;
-    info.name = placed.meshes[k].name;
+    info.name = placed.meshes[p].name;
     info.origin = "water";
     SceneWater water;
     water.body = file.water[k];
@@ -219,7 +241,7 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
       wind = static_cast<f32>(now.speed_m_s);
     }
     water.wind_m_s = wind;
-    water.depth = read_depth_map(placed.meshes[k].path);
+    water.depth = read_depth_map(placed.meshes[p].path);
     water.fetch_m = file.water[k].fetch_km * 1000.0f;
     if (!file.water[k].open && (wind > 0.0f || scene_wind))
       water.fetch_m = static_cast<f32>(
@@ -285,9 +307,10 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
     out.mesh_info.push_back(std::move(info));
     SceneInstance instance;
     instance.mesh = mesh;
-    instance.transform = placed.instances[k].turn();
-    instance.origin = placed.instances[k].position;
+    instance.transform = placed.instances[p].turn();
+    instance.origin = placed.instances[p].position;
     out.instances.push_back(instance);
+    ++p;
   }
   return true;
 }
