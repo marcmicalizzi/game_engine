@@ -60,6 +60,46 @@ struct DomainGrid {
   WorldPos origin;
 };
 
+/// **What an open edge meets** (W223; water_live.md, "An open edge meets the water beside it"): of
+/// the baked waters drawn just past the edge — at a point half a cell or a cell and a half outside
+/// it, abeam each of its cells — the one drawn past the most of its cells. The edge's outflow is
+/// handed to that water and counted; what the water does with it is W194's ledger. No name: the
+/// edge lets its water into nothing.
+struct EdgeMeets {
+  std::string name;
+  bool channel = false;
+  u32 index = 0;  // in `DomainWaters::channels`, or `bodies`
+  u32 cells = 0;  // of the edge's cells, those the water is drawn past
+  u32 first = 0;  // the first and last of them, along the edge from its low end
+  u32 last = 0;
+  u32 edge_cells = 0;  // the edge's cells
+};
+
+/// The edges in `DomainDesc::meets`' order, and their names.
+enum EdgeSide : u32 { k_edge_west = 0, k_edge_east = 1, k_edge_south = 2, k_edge_north = 3 };
+inline constexpr const char* k_edge_names[4] = {"west", "east", "south", "north"};
+/// How far past an edge its meeting is looked for, in cells: two rows of points.
+inline constexpr u32 k_meet_rows = 2;
+
+/// **A stream that runs in** (W223; water_live.md, "A stream that runs in"): a baked channel whose
+/// course ends at one of the domain's edges — its last station on the edge's line or no more than
+/// `k_meet_rows` cells outside it, within the edge's length, its last stretch heading in within
+/// `k_inflow_heading_deg` of the edge's inward normal — enters as a source: its discharge at that
+/// station over the edge's own row of cells under the station's wet reach. Only through a wall: a
+/// stream that ends at an open edge is listed and not `taken` (a source on an open edge's own row
+/// draws water in through its copied ghost, W229). A course that runs on into the domain is drawn
+/// there and is refused by the rule beside baked water.
+inline constexpr f64 k_inflow_heading_deg = 60.0;
+struct EdgeInflow {
+  std::string channel;
+  u32 index = 0;  // in `DomainWaters::channels`
+  u32 edge = 0;   // `EdgeSide`
+  u32 first = 0;  // the edge's cells it enters over, along the edge from its low end
+  u32 last = 0;
+  f64 discharge_m3s = 0.0;
+  bool taken = true;  // a source of the domain's; false through an open edge
+};
+
 /// A domain as the host made it from the scene's block: the grid, the bed above the datum and the
 /// depth at tick 0, cell (x, y) at index y * nx + x; the edges, and the sources as the per-area
 /// rate the step takes (W211, 2026-11-28).
@@ -75,6 +115,13 @@ struct DomainDesc {
   f64 discharge_m3s = 0.0;     // the sources' sum, as the block gives it
   bool bed_from_ground = false;
   std::string start_body;  // the baked body the water at tick 0 came from, or empty
+  // W223: the questions the rule beside baked water asked the host, and what the rule took.
+  u64 baked_cells_asked = 0;
+  f64 baked_check_ms = 0.0;
+  // W223: what each open edge meets, in `EdgeSide` order (a wall meets nothing).
+  EdgeMeets meets[4];
+  // W223: the streams that run in, each a source in `source_m_per_s` and `discharge_m3s`.
+  Vector<EdgeInflow> inflows;
 };
 
 /// **The scene's ground, as the host reads it** (W211; water_live.md, "A domain over a scene's own
@@ -86,11 +133,23 @@ struct DomainGround {
   const void* context = nullptr;
 };
 
+/// **Whether a baked water is drawn at a world point** (W223; water_live.md, "Beside baked water"):
+/// the host's one answer, from the water capability's own footprint of what it draws there (a
+/// channel's sheet, a body's outline, a fill's flooded region, an open body's sea). `channel` with
+/// `index` names `DomainWaters::channels[index]`, otherwise `bodies[index]`. This module names no
+/// water capability (ADR-0081 decision 13): the host adapts the one it has.
+struct BakedDrawn {
+  bool (*at)(const void* context, bool channel, u32 index, f64 x, f64 z) = nullptr;
+  const void* context = nullptr;
+};
+
 /// The scene's baked water, for the first water and the rule beside it (W211): every body and
-/// every channel the scene draws baked.
+/// every channel the scene draws baked, and where each is drawn (W223; without `drawn`, each is
+/// judged by its rough footprint, which refuses more and never less).
 struct DomainWaters {
   std::span<const scene::WaterBody> bodies;
   std::span<const scene::WaterChannel> channels;
+  BakedDrawn drawn{};
 };
 
 /// The scene's block (`engine.scene.LiveWater`) to a domain: the bed a flat floor at the datum, or
@@ -107,9 +166,23 @@ bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::stri
                        const DomainGround* ground = nullptr, const DomainWaters* waters = nullptr);
 
 /// The rule beside baked water alone (`domain_from_block` calls it for a live domain): false with a
-/// sentence naming the domain and the body or channel.
+/// sentence naming the domain and the body or channel. With `waters.drawn`, a water is refused only
+/// where it is drawn at a cell's centre inside the domain (W223), and `cells_asked`, when given,
+/// counts the questions that took.
 bool check_baked_water(const scene::LiveWater& block, const DomainWaters& waters,
-                       std::string* error);
+                       std::string* error, u64* cells_asked = nullptr);
+
+/// What each of the block's open edges meets (W223; `domain_from_block` calls it for a live
+/// domain): `out` in `EdgeSide` order, nothing for a wall or without `waters.drawn`. A claimed body
+/// (`start_body`) meets no edge. `cells_asked`, when given, grows by the questions it asked.
+void edge_meets(const scene::LiveWater& block, const DomainWaters& waters, EdgeMeets out[4],
+                u64* cells_asked = nullptr);
+
+/// The baked channels that run into the block's domain through an edge (W223; `domain_from_block`
+/// calls it for a live domain and adds each as a source), in the channels' order. From the
+/// channels' own stations alone: no question is asked of the host.
+void edge_inflows(const scene::LiveWater& block, std::span<const scene::WaterChannel> channels,
+                  Vector<EdgeInflow>& out);
 
 /// A tick owed: its number and its length in the state's time (1/60 s times the world rate the
 /// host published for it; 0 at a rate of 0 or past `k_fastest_world_rate`).
