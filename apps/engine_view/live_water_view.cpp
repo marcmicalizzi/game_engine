@@ -526,6 +526,109 @@ JsonValue live_water_summary() {
     out.set("account_bound_m3", static_cast<f64>(st.substeps) * static_cast<f64>(s.grid.nx) *
                                     static_cast<f64>(s.grid.ny) * account.max_depth_m * area /
                                     16777216.0);
+    // W225 (water_live.md, "Where the water ends"): what tells an author the water reached an
+    // edge of the domain, and where it stands. Read once at the end, from the copy just summed.
+    const u32 nx = s.grid.nx;
+    const u32 ny = s.grid.ny;
+    Vector<f32> planes;
+    planes.resize(water_live::k_state_planes * nx * ny, 0.0f);
+    if (s.water.step().read_state_bits({planes.data(), planes.size()}, &error)) {
+      // The deepest water in each edge's row of cells: on a wall, water standing against it; on an
+      // open edge, water crossing it as the run ends (`open_out_m3` is what crossed in all).
+      f64 edge_m[4] = {0.0, 0.0, 0.0, 0.0};  // west, east, south, north
+      for (u32 y = 0; y < ny; ++y) {
+        edge_m[0] = std::max(edge_m[0], static_cast<f64>(planes[y * nx]));
+        edge_m[1] = std::max(edge_m[1], static_cast<f64>(planes[y * nx + nx - 1]));
+      }
+      for (u32 x = 0; x < nx; ++x) {
+        edge_m[2] = std::max(edge_m[2], static_cast<f64>(planes[x]));
+        edge_m[3] = std::max(edge_m[3], static_cast<f64>(planes[(ny - 1) * nx + x]));
+      }
+      JsonValue edge_depth = JsonValue::object();
+      edge_depth.set("west", edge_m[0]);
+      edge_depth.set("east", edge_m[1]);
+      edge_depth.set("south", edge_m[2]);
+      edge_depth.set("north", edge_m[3]);
+      out.set("edge_depth_m", std::move(edge_depth));
+      // Where water stands: each connected run (four neighbours) of cells deeper than k_pool_m
+      // whose Froude number |u| / sqrt(g h) is under k_pool_froude, so a pond, a current through it
+      // included, and the sheet running down to it or out of it are told apart (on a slope of two
+      // per cent or more, Manning's n 0.04 runs a sheet 5 to 20 cm deep at a Froude number of 0.7
+      // or more); largest first, at most k_pools, each with its volume, deepest cell and world
+      // rectangle.
+      constexpr f32 k_pool_m = 0.05f;
+      constexpr f32 k_pool_froude = 0.3f;
+      constexpr f32 k_gravity = 9.81f;
+      constexpr u32 k_pools = 8;
+      const u32 cells = nx * ny;
+      const auto standing = [&planes, cells](u32 i) {
+        const f32 h = planes[i];
+        if (!(h > k_pool_m)) return false;
+        const f32 hu = planes[cells + i];
+        const f32 hv = planes[2 * cells + i];
+        return hu * hu + hv * hv < k_pool_froude * k_pool_froude * k_gravity * h * h * h;
+      };
+      struct Pool {
+        f64 volume_m3 = 0.0;
+        f64 deepest_m = 0.0;
+        u32 count = 0;
+        u32 x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+      };
+      Vector<Pool> pools;
+      Vector<u32> label;
+      label.resize(nx * ny, 0u);
+      Vector<u32> stack;
+      for (u32 i = 0; i < nx * ny; ++i) {
+        if (label[i] != 0u || !standing(i)) continue;
+        pools.push_back(Pool{});
+        Pool& p = pools.back();
+        p.x0 = p.x1 = i % nx;
+        p.y0 = p.y1 = i / nx;
+        label[i] = static_cast<u32>(pools.size());
+        stack.push_back(i);
+        while (!stack.empty()) {
+          const u32 c = stack.back();
+          stack.pop_back();
+          const u32 cx = c % nx;
+          const u32 cy = c / nx;
+          p.volume_m3 += static_cast<f64>(planes[c]) * area;
+          p.deepest_m = std::max(p.deepest_m, static_cast<f64>(planes[c]));
+          ++p.count;
+          p.x0 = std::min(p.x0, cx);
+          p.x1 = std::max(p.x1, cx);
+          p.y0 = std::min(p.y0, cy);
+          p.y1 = std::max(p.y1, cy);
+          const u32 next[4] = {cx > 0 ? c - 1 : c, cx + 1 < nx ? c + 1 : c, cy > 0 ? c - nx : c,
+                               cy + 1 < ny ? c + nx : c};
+          for (const u32 n : next) {
+            if (label[n] != 0u || !standing(n)) continue;
+            label[n] = static_cast<u32>(pools.size());
+            stack.push_back(n);
+          }
+        }
+      }
+      std::sort(pools.begin(), pools.end(),
+                [](const Pool& a, const Pool& b) { return a.volume_m3 > b.volume_m3; });
+      JsonValue list = JsonValue::array();
+      const f64 cell = static_cast<f64>(s.grid.cell_m);
+      for (u32 k = 0; k < pools.size() && k < k_pools; ++k) {
+        const Pool& p = pools[k];
+        JsonValue pool = JsonValue::object();
+        pool.set("volume_m3", p.volume_m3);
+        pool.set("deepest_m", p.deepest_m);
+        pool.set("cells", u64{p.count});
+        JsonValue low = JsonValue::array();
+        low.push_back(s.grid.origin.x + static_cast<f64>(p.x0) * cell);
+        low.push_back(s.grid.origin.z + static_cast<f64>(p.y0) * cell);
+        JsonValue high = JsonValue::array();
+        high.push_back(s.grid.origin.x + static_cast<f64>(p.x1 + 1) * cell);
+        high.push_back(s.grid.origin.z + static_cast<f64>(p.y1 + 1) * cell);
+        pool.set("min", std::move(low));
+        pool.set("max", std::move(high));
+        list.push_back(std::move(pool));
+      }
+      out.set("pools", std::move(list));
+    }
   } else {
     out.set("volume_error", error);
   }
