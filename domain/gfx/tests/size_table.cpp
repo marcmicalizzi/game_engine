@@ -318,9 +318,12 @@ ENGINE_EXPECT_SIZE(48, 8, gfx::HizParams);
 // "Indirect light", "Stage 7"), a row of its own. 608, not 592: the imported streams' address
 // (`extra`, roadmap G2; gfx.md, "The author's tangent frame"), a row of its own. 624, not 608: the
 // cap on the lights' shadow rays — the count's address, the rays and the share (R213; renderer.md,
-// "A cap on the shadow rays a pixel traces"), a row of its own. 640, not 624: the sun's contact
-// shadow in the grass (G249 candidate c), a row of its own.
-ENGINE_EXPECT_SIZE(640, 8, gfx::ResolveParams);
+// "A cap on the shadow rays a pixel traces"), a row of its own. 640, not 624: a reflection's far
+// field — its slot and sun bit, the shell's radius, its reach and the pane's own margin (R260;
+// docs/experiments/reflection-reach.md, "The far field"), a row of its own. 656, not 640: the sun's
+// contact shadow in the grass (G249 candidate c), a row of its own after R260's (the two rows
+// were written apart on one base and laid in the order batch 80's join carried them).
+ENGINE_EXPECT_SIZE(656, 8, gfx::ResolveParams);
 // One per mesh of a scene with crowns, mirrored on the GPU (gi_cache.slang, `CrownPrior`): where
 // the mesh's grid of its own shade is, in mesh space and in the table's bytes (crown_prior.h).
 ENGINE_EXPECT_SIZE(32, 4, gfx::CrownPriorDesc);

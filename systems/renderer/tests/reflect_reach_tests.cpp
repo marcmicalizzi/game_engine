@@ -213,8 +213,8 @@ struct Gpu {
 // REQUIRE as well as at its end.
 struct RestoreReflect {
   ~RestoreReflect() {
-    for (const char* name :
-         {"renderer.reflect.surfaces", "renderer.reflect.shell_m", "renderer.rt.cache"}) {
+    for (const char* name : {"renderer.reflect.surfaces", "renderer.reflect.shell_m",
+                             "renderer.rt.cache", "renderer.reflect.far"}) {
       if (tunables::Tunable* t = tunables::find(name)) t->reset();
     }
   }
@@ -430,23 +430,28 @@ struct Measurement {
   bool done = false;
   std::string skipped;
   Vector<TierCount> tiers;
+  u32 far_meshes = 0;  // with the far field (R260): what the last tier's load built
+  u32 far_instances = 0;
 };
 
-// Both cases read one measurement: the second asserts what the first reports.
-const Measurement& measure() {
-  static Measurement m;
-  if (m.done) return m;
+// Both cases read one measurement: the second asserts what the first reports. With `far`, the
+// same with `renderer.reflect.far` on from the load (R260), at today's shell.
+void measure_into(Measurement& m, bool far) {
   m.done = true;
   Gpu gpu;
   if (!gpu.ok) {
     m.skipped = gpu.why;
-    return m;
+    return;
   }
   const RestoreReflect restore;
+  if (far && !tunables::apply_overrides("renderer.reflect.far=1")) {
+    m.skipped = "no renderer.reflect.far tunable";
+    return;
+  }
   const test::TempDir tmp("renderer_reflect_reach");
   if (!tmp.ok()) {
     m.skipped = "no scratch directory";
-    return m;
+    return;
   }
   for (u32 t = 0; t < 2; ++t) {
     TierCount tier;
@@ -468,9 +473,9 @@ const Measurement& measure() {
     }
     if (rig.desc.instances.size() != static_cast<u64>(k_fixture_count)) {
       m.skipped = "the scene file's instances are not the case's boxes";
-      return m;
+      return;
     }
-    if (!boxes_from_scene(rig.desc, rig.data, k_fixture_names, g_boxes, m.skipped)) return m;
+    if (!boxes_from_scene(rig.desc, rig.data, k_fixture_names, g_boxes, m.skipped)) return;
     (void)tunables::apply_overrides("renderer.reflect.surfaces=3");
     tier.ran = true;
     for (u32 h = 0; h < k_heading_count; ++h) {
@@ -478,15 +483,28 @@ const Measurement& measure() {
       tier.headings[h] = count_heading(rig, k_headings_deg[h], error);
       if (!error.empty()) {
         m.skipped = error;
-        return m;
+        return;
       }
     }
     for (u32 h = 0; h + 1 < k_heading_count; ++h) {
       tier.turns[h] = count_turn(k_headings_deg[h], tier.headings[h], k_headings_deg[h + 1],
                                  tier.headings[h + 1]);
     }
+    m.far_meshes = rig.scene.reflect_far().meshes;
+    m.far_instances = rig.scene.reflect_far().instances;
     m.tiers.push_back(tier);
   }
+}
+
+const Measurement& measure() {
+  static Measurement m;
+  if (!m.done) measure_into(m, false);
+  return m;
+}
+
+const Measurement& measure_far() {
+  static Measurement m;
+  if (!m.done) measure_into(m, true);
   return m;
 }
 
@@ -552,7 +570,9 @@ TEST_CASE(
 // **The row's open promise** (R257): what a fixed pane shows of a fixed scene from a fixed eye is
 // what a structure of the whole scene shows, whatever the camera looks at. Live and expected to
 // fail until the design lands; `may_fail` rather than `should_fail` because a device that does not
-// trace has nothing to assert and passes.
+// trace has nothing to assert and passes. R260's far field keeps it, off by default, in a case of
+// its own: `reflect reach: with the far field a reflection does not depend on where the camera
+// looks`, below.
 TEST_CASE("reflect reach: a reflection does not depend on where the camera looks" *
           doctest::may_fail()) {
   const Measurement& m = measure();
@@ -563,6 +583,42 @@ TEST_CASE("reflect reach: a reflection does not depend on where the camera looks
     for (u32 h = 0; h < k_heading_count; ++h) {
       CAPTURE(k_headings_deg[h]);
       CHECK(tier.headings[h].lost == 0);
+    }
+    for (u32 h = 0; h + 1 < k_heading_count; ++h) {
+      CAPTURE(k_headings_deg[h]);
+      CHECK(tier.turns[h].changed == 0);
+    }
+  }
+}
+
+// **The promise kept by the far field** (R260; reflection-reach.md, "The far field"): the same
+// fixture, headings and counts with `renderer.reflect.far` on from the load and today's 32 m
+// shell. Past the shell a pane's ray meets the far field's copy of every tower, so nothing is
+// lost at any heading and nothing changes with the turn; and nothing is met where the whole scene
+// has nothing, so the far field adds no surface that is not there.
+TEST_CASE("reflect reach: with the far field a reflection does not depend on where the camera "
+          "looks") {
+  const Measurement& m = measure_far();
+  if (!m.skipped.empty()) {
+    MESSAGE("skipped: " << m.skipped);
+    return;
+  }
+  for (const TierCount& tier : m.tiers) {
+    if (!tier.ran) continue;
+    CAPTURE(tier.name);
+    MESSAGE(tier.name << ", the far field: " << m.far_meshes << " meshes, " << m.far_instances
+                      << " instances");
+    CHECK(m.far_meshes > 0);
+    CHECK(m.far_instances == static_cast<u32>(k_fixture_count));
+    for (u32 h = 0; h < k_heading_count; ++h) {
+      CAPTURE(k_headings_deg[h]);
+      const HeadingCount& c = tier.headings[h];
+      MESSAGE(tier.name << " heading " << k_headings_deg[h] << ", the far field: should meet "
+                        << c.should_meet << ", lost " << c.lost << ", extra " << c.extra
+                        << ", untraced " << c.untraced << ", casters " << c.casters);
+      CHECK(c.lost == 0);
+      CHECK(c.extra == 0);
+      CHECK(c.untraced == 0);
     }
     for (u32 h = 0; h + 1 < k_heading_count; ++h) {
       CAPTURE(k_headings_deg[h]);
@@ -1094,9 +1150,8 @@ SlabHeading count_slab(Rig& rig, f64 deg, std::string& error) {
   return out;
 }
 
-const SlabMeasurement& measure_slab() {
-  static SlabMeasurement m;
-  if (m.done) return m;
+// With `far`, the far field on from the load (R260) and the shell at `shell_m`.
+SlabMeasurement& measure_slab_into(SlabMeasurement& m, bool far, u32 shell_m) {
   m.done = true;
   Gpu gpu;
   if (!gpu.ok) {
@@ -1104,6 +1159,11 @@ const SlabMeasurement& measure_slab() {
     return m;
   }
   const RestoreReflect restore;
+  if (far && (!tunables::apply_overrides("renderer.reflect.far=1") ||
+              !tunables::apply_overrides("renderer.reflect.shell_m=" + std::to_string(shell_m)))) {
+    m.skipped = "no renderer.reflect.far tunable";
+    return m;
+  }
   const test::TempDir tmp("renderer_reflect_reach_slab");
   std::string scene;
   if (!tmp.ok() || !write_slab_scene(tmp, scene)) {
@@ -1140,6 +1200,21 @@ const SlabMeasurement& measure_slab() {
   }
   m.ran = true;
   return m;
+}
+
+const SlabMeasurement& measure_slab() {
+  static SlabMeasurement m;
+  return m.done ? m : measure_slab_into(m, false, 32);
+}
+
+// The far field at today's shell, and with the shell at 110 m, which the slab's 86 to 139 m from
+// the eye straddles: its near part is the frame's casters and its far part the far field's.
+constexpr u32 k_slab_straddle_shell_m = 110;
+const SlabMeasurement& measure_slab_far(u32 shell_m) {
+  static SlabMeasurement at_32;
+  static SlabMeasurement straddled;
+  SlabMeasurement& m = shell_m == 32 ? at_32 : straddled;
+  return m.done ? m : measure_slab_into(m, true, shell_m);
 }
 
 }  // namespace
@@ -1185,6 +1260,42 @@ TEST_CASE("reflect reach: a tower's part out of view is reflected whatever part 
     for (u32 h = 0; h < k_slab_heading_count; ++h) {
       CAPTURE(k_slab_headings_deg[h]);
       CHECK(lod.headings[h].off_lost == 0);
+    }
+  }
+}
+
+// **The promise at a building's size, kept by the far field** (R260): at today's shell every ray to
+// the slab is past it, and with the shell at 110 m the slab stands across it, near part in the
+// frame's casters and far part in the far field — the case the withdrawn rule by instance failed
+// (17,489 of the 17,883 rays to the part out of view lost at 30 degrees). Either way the whole slab
+// is in the mirror, the part in view as the frame holds it and the rest from the far field, and
+// nothing is met where the scene has nothing.
+TEST_CASE("reflect reach: with the far field a tower's part out of view is reflected, across the "
+          "shell too") {
+  for (const u32 shell_m : {32u, k_slab_straddle_shell_m}) {
+    const SlabMeasurement& m = measure_slab_far(shell_m);
+    if (!m.skipped.empty()) {
+      MESSAGE("skipped: " << m.skipped);
+      return;
+    }
+    if (!m.ran) return;
+    CAPTURE(shell_m);
+    for (const SlabLod& lod : m.lods) {
+      CAPTURE(lod.lod_px);
+      for (u32 h = 0; h < k_slab_heading_count; ++h) {
+        CAPTURE(k_slab_headings_deg[h]);
+        const SlabHeading& s = lod.headings[h];
+        MESSAGE("slab, far field, shell " << shell_m << " m, lod_px " << lod.lod_px << ", heading "
+                                          << k_slab_headings_deg[h] << ": in view " << s.on
+                                          << ", lost " << s.on_lost << "; out of view " << s.off
+                                          << ", lost " << s.off_lost << "; extra "
+                                          << s.base.extra << ", casters " << s.base.casters);
+        CHECK(s.on_lost == 0);
+        CHECK(s.off_lost == 0);
+        CHECK(s.off > 0);
+        CHECK(s.base.extra == 0);
+        CHECK(s.base.untraced == 0);
+      }
     }
   }
 }

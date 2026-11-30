@@ -2463,6 +2463,9 @@ it.
 `content/test-scenes/glass-reach` the front's mirror rays are held against the whole scene traced
 on the CPU (`reflect_reach_tests.cpp`): up to 14,094 pane pixels show the sky where a tower stands,
 and 5,357 change as the camera turns; the page has the approaches, their cost and the recommendation.
+**Past the shell, a far field** (R260, `reflect_far.h`, behind `renderer.reflect.far`, off): every
+rigid instance at one coarse cut, built once at load, which a ray that met nothing inside the shell
+is traced on against; [the far field](../experiments/reflection-reach.md#the-far-field).
 
 **A scene with no smooth surface pays nothing.** Every line sits behind a specialization constant,
 `k_scene_reflect` (`gfx::k_spec_scene_reflect`, 71), **false unless a pipeline sets it**, which the

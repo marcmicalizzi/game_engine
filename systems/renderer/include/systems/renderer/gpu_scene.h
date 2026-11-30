@@ -46,6 +46,7 @@
 #include <systems/renderer/micromap_cache.h>
 #include <systems/renderer/pair_account.h>
 #include <systems/renderer/place_bytes.h>
+#include <systems/renderer/reflect_far.h>
 #include <systems/renderer/rt_capacity.h>
 #include <systems/renderer/rt_step.h>
 #include <systems/renderer/scene.h>
@@ -999,6 +1000,8 @@ class GpuScene {
   u64 static_addresses() const noexcept {
     return static_build_ ? static_blas_.addresses.address : 0u;
   }
+  // A reflection's far field (reflect_far.h; R260): what the load built, empty without one.
+  const ReflectFar& reflect_far() const noexcept { return reflect_far_; }
   // The vertex path's indexed draw (gfx::VertexDrawHeader): for each view and each of the two
   // hardware runs, run-major like the visible list, a header, a record per pair and an index array
   // of `vertex_index_capacity()` triangles, in three buffers. Empty unless the resolved settings
@@ -2661,6 +2664,8 @@ class GpuScene {
   bool rt_caster_records_ = false;
   gfx::ClusterSet static_clas_;
   gfx::ClusterBlasSet static_blas_;
+  ReflectFar reflect_far_;           // R260 (reflect_far.cpp)
+  Vector<u8> reflect_far_masked_;  // per cluster: alpha-tested, for the far field's build
   // The resident cluster structure cache (`rt_cache()`): per mesh its first cluster's key / 3 or
   // ~0, the slots, and the reference capacity's policy inputs.
   Vector<u32> rt_cache_base_;
@@ -2689,6 +2694,8 @@ class GpuScene {
   void destroy_rt_chunks() noexcept;
   void plan_static_forms();
   bool build_static_forms(std::string* error);
+  bool build_reflect_far(std::string* error);
+  void destroy_reflect_far() noexcept;
   void uncount_static(u32 slot) noexcept;
   // Each slot's rank (0 the prefix, ring + 1 a tail block's).
   Vector<u32> slot_rank_;

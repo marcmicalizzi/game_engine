@@ -161,7 +161,7 @@ picture with traced shadows the untraced instance has no structure at all, so (d
   away (an occluder of any other kind is the rays' or the maps' already). The start is offset by a
   pixel's interleaved-gradient noise (Jimenez 2014, the constants the tree already uses in
   `display.slang`), so a miss between steps is noise and not a band. `gfx::ResolveParams` 624 → 640
-  bytes.
+  bytes on its own base; 640 → 656 joined, its row after R260's far field (batch 80).
   - **The thickness is metres of view depth at any range** (the mend of 2026-11-30). The sample's
     view depth is its clip w and the surface's is `near / d` for the depth word d, which assumes the
     renderer's projection: perspective, **infinite and reversed** (`perspective_reversed_z`), so a
@@ -281,7 +281,7 @@ the loads above.
   - "renderer.sward.caster_m and contact_m together shadow a pixel once": where the device traces,
     the pair's shadow is the union of the two, pixel for pixel (rays 1,133, march 1,557, both 1,597,
     1,093 in both, 0 mismatched), and no lit byte moves. It held on the row's shaders too.
-- The two mirrored blocks that grew (`TlasReferenceParams` 128, `ResolveParams` 640) are pinned by
+- The two mirrored blocks that grew (`TlasReferenceParams` 128, `ResolveParams` 656 joined) are pinned by
   `domain/gfx/tests/size_table.cpp` and read by the gfx cases `docs/ci/what-to-run.md` names: the
   records' and the shading cases ran with a driver (22 of 22 on the RTX 5090 and on the TITAN Xp tier); the rest of that list
   gave up waiting for the card tonight and is the merge's.

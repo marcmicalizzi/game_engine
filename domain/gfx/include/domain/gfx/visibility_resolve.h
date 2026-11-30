@@ -656,6 +656,17 @@ inline constexpr u32 k_spec_scene_transmit = 235u;
 // is 1. Bit 26 is the row's as well, kept for light through a pane for the shadow rays (the second
 // half; renderer.md, "Glass seen through").
 inline constexpr u32 k_shadow_surface_transmit = 1u << 25;
+// **A reflection's far field** (R260; docs/experiments/reflection-reach.md, "The far field"): set,
+// a smooth surface's reflection ray that met nothing of the frame's structures before it left the
+// eye's shell (`ResolveParams::far_from_m` about the eye) goes on against the scene's far field,
+// `far_word`'s top-level structure, from there; clear, it is the ray it was. Only the ray-traced
+// modules read it, and only in a pipeline whose `k_spec_scene_reflect` is 1.
+inline constexpr u32 k_shadow_surface_far = 1u << 27;
+// `ResolveParams::far_word`: the far field's top-level structure's bindless slot in the low 24
+// bits, and bit 31 set where a far hit's sun ray traces the far field (unset: the far hit is lit
+// as if nothing stood beside it).
+inline constexpr u32 k_far_word_slot = 0xffffffu;
+inline constexpr u32 k_far_word_sun = 1u << 31;
 // A share (0..1) as the four-bit code the byte holds: the nearest fifteenth; a NaN reads 0.
 inline u32 foliage_code(f32 share) noexcept {
   const f32 clamped = share > 0.0f ? (share < 1.0f ? share : 1.0f) : 0.0f;
@@ -1520,12 +1531,22 @@ struct ResolveParams {
   u64 light_cap_count = 0;
   u32 light_cap_rays = 0;
   f32 light_cap_share = 0.0f;
+  // **A reflection's far field** (`k_shadow_surface_far`, above; R260): the far field's slot and
+  // its sun bit (`k_far_word_*`); the eye's shell's radius, metres, past which along a reflection's
+  // ray the far field answers (the frame's own shell, so the two fields meet with no gap); how far
+  // along the ray from its pane the far field is traced at most; and the least distance from the
+  // pane at which it may answer, so a pane far from the eye never meets the coarse copy of its own
+  // facade. Read only with the bit. A new 16-byte row: the block grew from 624 to 640 bytes.
+  u32 far_word = 0;
+  f32 far_from_m = 0.0f;
+  f32 far_reach_m = 0.0f;
+  f32 far_self_m = 0.0f;
   // **The sun's contact shadow in the grass** (G249 candidate c; docs/experiments/
   // grass-shadows-g249.md): from a field-kind pixel (the caster policy's `{false, 1, true}`) or a
   // terrain layer's within `sward_contact_reach_m` of the eye, `sward_contact_steps` samples over
   // `sward_contact_m` towards the sun through this view's visibility buffer, and a sample behind a
   // field-kind surface by at most `sward_contact_thickness_m` takes the sun away. `sward_contact_m`
-  // 0, the default, asks nothing. A new 16-byte row: the block grew from 624 to 640 bytes.
+  // 0, the default, asks nothing. A new 16-byte row: the block grew from 640 to 656 bytes.
   f32 sward_contact_m = 0.0f;
   u32 sward_contact_steps = 0;
   f32 sward_contact_thickness_m = 0.0f;
@@ -1550,7 +1571,7 @@ inline f32 water_clock(f64 time_s) noexcept {
   const f64 t = std::fmod(time_s, k_water_period_s);
   return static_cast<f32>(t < 0.0 ? t + k_water_period_s : t);
 }
-static_assert(sizeof(ResolveParams) == 640);
+static_assert(sizeof(ResolveParams) == 656);
 static_assert(sizeof(ResolveParams) % 16 == 0, "the block is read as float4 rows on the GPU");
 
 // ---- the sun's masks by region and by distance (renderer.md; R139) -----------------------------

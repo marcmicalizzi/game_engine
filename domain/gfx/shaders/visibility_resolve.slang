@@ -225,6 +225,12 @@ struct ResolveParams {
   uint64_t light_cap_count;
   uint light_cap_rays;
   float light_cap_share;
+  // A reflection's far field (gfx::ResolveParams::far_*; R260): its slot and sun bit, the shell's
+  // radius it answers past, its reach along the ray and the pane's own margin. A row of its own.
+  uint far_word;
+  float far_from_m;
+  float far_reach_m;
+  float far_self_m;
   // The sun's contact shadow in the grass (gfx::ResolveParams::sward_contact_*; G249): 0 m is off.
   float sward_contact_m;
   uint sward_contact_steps;

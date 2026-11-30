@@ -44,24 +44,27 @@ struct SceneHit {
   uint primitive;
   float2 bary;
   float t;
+  // Met in the reflection's far field (R260; surface_reflect.slang, `surface_trace`), whose
+  // structure is not the frame's: its sun ray traces the far field or none (`shade_hit`).
+  bool far;
 };
 
-// The nearest surface along `ray`, with the shadow rays' rule for a non-opaque candidate (above).
-// False when the ray met nothing before `ray.TMax`.
-bool trace_scene_hit(ResolveParams* params, RayDesc ray, out SceneHit hit) {
+// The nearest surface along `ray` in top-level structure `scene` under `mask`, with the shadow
+// rays' rule for a non-opaque candidate (above). False when the ray met nothing before `ray.TMax`.
+bool trace_hit_in(ResolveParams* params, uint scene, uint mask, RayDesc ray, out SceneHit hit) {
   hit.instance_id = 0u;
   hit.geometry = 0u;
   hit.primitive = 0u;
   hit.bary = float2(0.0, 0.0);
   hit.t = 0.0;
+  hit.far = false;
   RayQuery<RAY_FLAG_NONE> query;
   const bool masked = (params->shadow_flags & k_shadow_alpha_masks) != 0;
   const uint flags =
       masked ? ((params->shadow_flags & k_shadow_micromap_2state) != 0 ? k_ray_flag_force_omm_2_state
                                                                         : 0u)
              : RAY_FLAG_FORCE_OPAQUE;
-  query.TraceRayInline(g_scenes[NonUniformResourceIndex(params->scene)], flags, k_ray_mask_caster,
-                       ray);
+  query.TraceRayInline(g_scenes[NonUniformResourceIndex(scene)], flags, mask, ray);
   MaskTables masks = no_mask_tables();
   masks.materials = params->materials;
   masks.cluster_materials = params->cluster_materials;
@@ -103,6 +106,28 @@ bool trace_scene_hit(ResolveParams* params, RayDesc ray, out SceneHit hit) {
   hit.bary = query.CommittedTriangleBarycentrics();
   hit.t = query.CommittedRayT();
   return true;
+}
+
+// The frame's own structure with the shadow rays' mask: what every reflection, through ray and
+// bounce meets.
+bool trace_scene_hit(ResolveParams* params, RayDesc ray, out SceneHit hit) {
+  return trace_hit_in(params, params->scene, k_ray_mask_caster, ray, hit);
+}
+
+// A far hit's sun ray (R260): blocked by anything of the far field, every candidate opaque, the
+// field being the scene's rigid instances at one coarse cut of their own, so a far surface is
+// shadowed by its coarse neighbours and never by a finer copy of itself.
+bool far_sun_blocked(ResolveParams* params, float3 origin, float3 direction) {
+  RayDesc ray;
+  ray.Origin = origin;
+  ray.Direction = direction;
+  ray.TMin = 0.0;
+  ray.TMax = 1e30;
+  RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
+  query.TraceRayInline(g_scenes[NonUniformResourceIndex(params->far_word & 0xffffffu)],
+                       RAY_FLAG_NONE, 0xffu, ray);
+  query.Proceed();
+  return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
 }
 
 // The hemisphere ambient a normal `x` receives before the scene's cache scales it: the sky's
@@ -220,7 +245,15 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
     if (shadow) {
       const float bias = ray_offset(geo, instance, params->shadow_bias, params->shadow_bias_steps);
       const float3 side = foliage ? ray_side(surf.geometric, sun_dir) : surf.geometric;
-      blocked = shadow_ray_blocked(params, k_shadow_sun, surf.position + side * bias, sun_dir, 1e30);
+      // A far hit (R260) is shadowed by the far field where the frame asks it to be, and by
+      // nothing otherwise: the frame's structures hold a finer copy of it, or none.
+      if (hit.far) {
+        blocked = (params->far_word & 0x80000000u) != 0u &&
+                  far_sun_blocked(params, surf.position + side * bias, sun_dir);
+      } else {
+        blocked =
+            shadow_ray_blocked(params, k_shadow_sun, surf.position + side * bias, sun_dir, 1e30);
+      }
     }
     if (!blocked) {
       float3 sun = float3(params->sun.w);

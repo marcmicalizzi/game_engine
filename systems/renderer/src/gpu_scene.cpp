@@ -5463,6 +5463,21 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
       }
     }
   }
+  // Which clusters a reflection's far field builds non-opaque (R260; reflect_far.cpp).
+  reflect_far_masked_.clear();
+  if (ray_tracing_ && has_masked_ && !streamed_ && reflect_far_settings().on) {
+    reflect_far_masked_.assign(cluster_count_, u8{0});
+    for (u32 m = 0; m < data_->parts.size(); ++m) {
+      const geometry::ClusterMeshPart& part = data_->parts[m];
+      for (u32 c = part.first_cluster; c < part.first_cluster + part.cluster_count; ++c) {
+        const u32 material = c < cluster_count_ ? cluster_material[c] + mesh_material_base[m] : ~0u;
+        if (material < material_table.size() &&
+            (material_table[material].flags & gfx::k_material_alpha_mask) != 0) {
+          reflect_far_masked_[c] = 1u;
+        }
+      }
+    }
+  }
   {  // R207: what keys the stored bake (micromap_cache.h)
     Vector<u32> sampler_slots;
     Vector<u32> sampler_keys;
@@ -5764,6 +5779,7 @@ bool GpuScene::create_ray_tracing(const ResolvedSettings& resolved, std::string*
   // The rigid meshes' cluster structures, built once each as frames first draw them (renderer.md,
   // "The resident cluster structure cache").
   if (ok) ok = create_rt_cache(error);
+  if (ok) ok = build_reflect_far(error);  // R260, behind its switch (reflect_far.h)
   if (!ok) return false;
   return lay_out_ray_tracing(error);
 }
@@ -6865,6 +6881,7 @@ void GpuScene::destroy() noexcept {
   gfx::destroy_cluster_set(device, static_clas_);
   gfx::destroy_cluster_blas_set(device, static_blas_);
   destroy_rt_cache();
+  destroy_reflect_far();
   static_forms_ = static_build_ = false;
   static_of_mesh_.clear();
   static_count_ = static_clusters_ = static_instances_live_ = 0;

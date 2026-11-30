@@ -563,7 +563,7 @@ struct RestoreCity {
   ~RestoreCity() {
     for (const char* name :
          {"renderer.reflect.surfaces", "renderer.reflect.shell_m", "renderer.rt.cache",
-          "renderer.rt.cache_slots", "renderer.rt.budget_mib"}) {
+          "renderer.rt.cache_slots", "renderer.rt.budget_mib", "renderer.reflect.far"}) {
       if (tunables::Tunable* t = tunables::find(name)) t->reset();
     }
   }
@@ -1134,7 +1134,8 @@ TEST_CASE("reflect city: a building met in a pane stays met along the walk" * do
   // in the structures on every frame once it has been, and a pane never shows the sky where it
   // stands. Today the eye's shell (32 m) binds it, not the cache (reflection-reach.md, "A city of
   // real facades"); a reach that covers the street — R260's far field, or a shell the owner raises
-  // — is what lifts the may_fail.
+  // — is what lifts the may_fail. The far field, off by default, keeps it in a case of its own
+  // (`reflect city: with the far field a building met in a pane stays met`, below).
   const CityMeasurement& m = measure_city();
   if (!m.skipped.empty()) {
     MESSAGE("skipped: " << m.skipped);
@@ -1150,6 +1151,104 @@ TEST_CASE("reflect city: a building met in a pane stays met along the walk" * do
     CHECK(w->approach.lost_after_seen == 0);
     CHECK(w->approach_chain.cache_unbuilt == 0);
   }
+}
+
+namespace {
+
+// **The far field on the same city** (R260; reflection-reach.md, "The far field"): one walk as the
+// device has it at today's 32 m shell with `renderer.reflect.far` on, beside the walk at 32 m and
+// at 256 m without it (the standing city's three; the full city has no 256 m walk as the device
+// has it, so there the 256 m column is the bound walk's).
+struct FarCityMeasurement {
+  bool done = false;
+  bool full = false;
+  std::string skipped;
+  WalkResult far;            // the far field on, shell 32 m
+  u32 far_meshes = 0;        // what the load built
+  u32 far_clusters = 0;
+  u32 far_source_clusters = 0;
+  u64 far_bytes = 0;
+  u64 shell_lost = 0;  // the pane's loss at 256 m without the far field
+  u64 shell_should_meet = 0;
+  u64 near_lost = 0;  // and at 32 m without it
+};
+
+const FarCityMeasurement& measure_far_city() {
+  static FarCityMeasurement m;
+  if (m.done) return m;
+  m.done = true;
+  const CityMeasurement& base = measure_city();
+  if (!base.skipped.empty()) {
+    m.skipped = base.skipped;
+    return m;
+  }
+  m.full = base.full;
+  m.near_lost = base.device.approach.lost;
+  const WalkResult& shell = base.full ? base.shell : base.device_shell;
+  m.shell_lost = shell.approach.lost;
+  m.shell_should_meet = shell.approach.should_meet;
+  Gpu gpu;
+  if (!gpu.ok) {
+    m.skipped = gpu.why;
+    return m;
+  }
+  const RestoreCity restore;
+  const Shape shape = city_shape();
+  const test::TempDir tmp("renderer_reflect_city_far");
+  City city;
+  if (!tmp.ok() || !write_city(tmp, shape, city)) {
+    m.skipped = "could not write the city";
+    return m;
+  }
+  RenderSettings settings;
+  settings.raster = RasterMode::RayTrace;
+  settings.shadows = ShadowMode::RayTraced;
+  settings.lod_px = k_lod_px;
+  if (!tunables::apply_overrides("renderer.reflect.far=1")) {
+    m.skipped = "no renderer.reflect.far tunable";
+    return m;
+  }
+  Rig rig;
+  if (!rig.build(gpu.device, city.scene, tmp.file("ddc"), settings)) {
+    m.skipped = rig.error;
+    return m;
+  }
+  const ReflectFar& far = rig.scene.reflect_far();
+  m.far_meshes = far.meshes;
+  m.far_clusters = far.clusters;
+  m.far_source_clusters = far.source_clusters;
+  m.far_bytes = far.bytes;
+  (void)tunables::apply_overrides("renderer.reflect.surfaces=3");
+  if (!walk(rig, city, shape, false, false, m.far)) m.skipped = rig.error;
+  return m;
+}
+
+}  // namespace
+
+// The open promise above, kept by the far field at today's 32 m shell: a building the pane has
+// shown is never lost from it again, and the pane loses no more than the 256 m shell's walk does
+// without it (both 0 on the standing city).
+TEST_CASE("reflect city: with the far field a building met in a pane stays met") {
+  const FarCityMeasurement& m = measure_far_city();
+  if (!m.skipped.empty()) {
+    MESSAGE("skipped: " << m.skipped);
+    return;
+  }
+  MESSAGE("far field: " << m.far_meshes << " meshes, " << m.far_clusters << " clusters of "
+                        << m.far_source_clusters << " at the finest level, " << m.far_bytes
+                        << " bytes");
+  report("as the device has it, shell 32 m, the far field on", m.far);
+  MESSAGE("the pane's loss: 32 m " << m.near_lost << ", 256 m " << m.shell_lost << " (of "
+                                   << m.shell_should_meet << "), 32 m with the far field "
+                                   << m.far.approach.lost << " (of " << m.far.approach.should_meet
+                                   << ")");
+  CHECK(m.far_meshes > 0);
+  CHECK(m.far_clusters > 0);
+  CHECK(m.far.approach.should_meet == m.shell_should_meet);
+  CHECK(m.far.approach.lost <= m.shell_lost);
+  CHECK(m.far.approach.returns == 0);
+  CHECK(m.far.approach.departures == 0);
+  CHECK(m.far.approach.lost_after_seen == 0);
 }
 
 TEST_CASE("reflect city: the city written out for a flight") {
