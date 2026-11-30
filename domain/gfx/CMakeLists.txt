@@ -7,28 +7,12 @@
 # scene.slang, and visibility_resolve.slang (which visibility_resolve_rt.slang includes with the
 # shadow rays defined in, and the two _water modules with the water branch) reach exactly the
 # shaders that include them (cmake/EngineShaders.cmake).
-# The material resolve's sixteen modules are a call of their own because slangc inlines each into
-# one function of up to 300,000 instructions, and spirv-opt's global redundancy elimination over a
-# function that size is the build's largest memory cost (30 GB for the largest variant): they take
-# the `large-function` optimizer, Slang's -O2 with that pass made block-local (roadmap F31,
-# cmake/EngineShaders.cmake, docs/experiments/resolve-cold-compile.md).
-engine_shaders(NAME gfx_resolve OPTIMIZER large-function
-                             SOURCES shaders/visibility_resolve.slang
-                             shaders/visibility_resolve_rt.slang
-                             shaders/visibility_resolve_water.slang
-                             shaders/visibility_resolve_rt_water.slang
-                             shaders/visibility_resolve_terrain.slang
-                             shaders/visibility_resolve_rt_terrain.slang
-                             shaders/visibility_resolve_water_terrain.slang
-                             shaders/visibility_resolve_rt_water_terrain.slang
-                             # R131: the same eight with stochastic mesh materials, drawn only by a scene that has one.
-                             shaders/visibility_resolve_stochastic.slang shaders/visibility_resolve_rt_stochastic.slang
-                             shaders/visibility_resolve_water_stochastic.slang
-                             shaders/visibility_resolve_rt_water_stochastic.slang
-                             shaders/visibility_resolve_terrain_stochastic.slang
-                             shaders/visibility_resolve_rt_terrain_stochastic.slang
-                             shaders/visibility_resolve_water_terrain_stochastic.slang
-                             shaders/visibility_resolve_rt_water_terrain_stochastic.slang)
+# The material resolve's sixteen modules are LARGE_FUNCTION_SOURCES: slangc inlines each into one
+# function of up to 300,000 instructions, and spirv-opt's global redundancy elimination over a
+# function that size was the build's largest memory cost (30 GB for the largest variant), so they
+# compile with Slang's -O2 with that pass made block-local (roadmap F31, cmake/EngineShaders.cmake,
+# docs/experiments/resolve-cold-compile.md). Same call and directory as the rest, so no build tree
+# keeps an old header of theirs ahead of the new one.
 engine_shaders(NAME gfx SOURCES shaders/cluster_mesh.slang shaders/cluster_cull.slang
                              shaders/cluster_sw_raster.slang
                              shaders/resolve_half_sun.slang
@@ -50,7 +34,24 @@ engine_shaders(NAME gfx SOURCES shaders/cluster_mesh.slang shaders/cluster_cull.
                              # R152: each chunk of the frame's cluster set's count.
                              shaders/clas_chunks.slang
                              shaders/overlay.slang shaders/alpha_coverage.slang
-                             shaders/opacity_micromap_bake.slang)
+                             shaders/opacity_micromap_bake.slang
+               LARGE_FUNCTION_SOURCES
+                             shaders/visibility_resolve.slang
+                             shaders/visibility_resolve_rt.slang
+                             shaders/visibility_resolve_water.slang
+                             shaders/visibility_resolve_rt_water.slang
+                             shaders/visibility_resolve_terrain.slang
+                             shaders/visibility_resolve_rt_terrain.slang
+                             shaders/visibility_resolve_water_terrain.slang
+                             shaders/visibility_resolve_rt_water_terrain.slang
+                             # R131: the same eight with stochastic mesh materials, drawn only by a scene that has one.
+                             shaders/visibility_resolve_stochastic.slang shaders/visibility_resolve_rt_stochastic.slang
+                             shaders/visibility_resolve_water_stochastic.slang
+                             shaders/visibility_resolve_rt_water_stochastic.slang
+                             shaders/visibility_resolve_terrain_stochastic.slang
+                             shaders/visibility_resolve_rt_terrain_stochastic.slang
+                             shaders/visibility_resolve_water_terrain_stochastic.slang
+                             shaders/visibility_resolve_rt_water_terrain_stochastic.slang)
 engine_module(NAME gfx LAYER domain
   DEPS base containers memory hash json log math platform schemas io gpu_lock time jobs tunables
   SOURCES src/adapter.cpp src/device.cpp src/device_memory.cpp src/device_caps.cpp
@@ -60,7 +61,7 @@ engine_module(NAME gfx LAYER domain
           src/pipeline_batch.cpp
           src/gpu_timer.cpp src/acceleration.cpp src/cluster_acceleration.cpp src/opacity_micromap.cpp
           src/display_probe.cpp src/rt_keep.cpp src/image_chunks.cpp src/light_grid.cpp)
-target_link_libraries(engine_gfx PUBLIC engine_shaders_gfx engine_shaders_gfx_resolve)
+target_link_libraries(engine_gfx PUBLIC engine_shaders_gfx)
 # The display probe (display_probe.h, E39) asks DXGI for the outputs' luminances on Windows.
 if(WIN32)
   target_link_libraries(engine_gfx PRIVATE dxgi)

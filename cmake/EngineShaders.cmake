@@ -152,9 +152,10 @@ endfunction()
 
 # The optimizer a compile runs (roadmap F31; docs/experiments/resolve-cold-compile.md, "Where
 # slangc's memory goes"). `-O2` is Slang's own HIGH preset of spirv-opt passes, which every shader
-# compiles with unless its engine_shaders() call names OPTIMIZER large-function. That preset is the
+# compiles with but the large-function sources. The large-function preset is the
 # same 46 passes in the same order, given to spirv-opt as flags after `-O0` (which then runs exactly
-# them: -O0 plus the HIGH list as flags writes -O2's bytes, checked on 2026-11-29), with one change:
+# them: -O0 plus the HIGH list as flags writes -O2's bytes, checked on 2026-11-29), with one change.
+# A source takes it by being listed under LARGE_FUNCTION_SOURCES instead of SOURCES. The change:
 # its two RedundancyElimination passes are LocalRedundancyElimination. The global pass numbers values
 # across the whole dominator tree and copies its table at every node, and on a module that slangc
 # inlines into one function of 300,000 instructions (the material resolve's) that copy is the
@@ -178,23 +179,26 @@ set(ENGINE_SHADER_OPT_LARGE_FUNCTION
   --local-redundancy-elimination   # HIGH: --redundancy-elimination
   --eliminate-dead-branches --merge-blocks --simplify-instructions --compact-ids)
 
+#   LARGE_FUNCTION_SOURCES <file.slang>...: sources compiled with the large-function optimizer, in
+#   the same call and the same output directory as SOURCES. One directory on purpose: a shader moved
+#   to a call of its own would leave its old `<stem>.spv.h` in every existing build tree, on the
+#   include path ahead of the new one, and that tree would embed the old bytes (seen on 2026-11-29).
 function(engine_shaders)
-  set(_one NAME PROFILE OPTIMIZER)
-  set(_multi SOURCES FLAGS DEPENDS)
+  set(_one NAME PROFILE)
+  set(_multi SOURCES LARGE_FUNCTION_SOURCES FLAGS DEPENDS)
   cmake_parse_arguments(SH "" "${_one}" "${_multi}" ${ARGN})
-  if(NOT SH_NAME OR NOT SH_SOURCES)
+  if(NOT SH_NAME OR (NOT SH_SOURCES AND NOT SH_LARGE_FUNCTION_SOURCES))
     message(FATAL_ERROR "engine_shaders: NAME and SOURCES are required")
   endif()
   if(NOT SH_PROFILE)
     set(SH_PROFILE spirv_1_6)
   endif()
-  if(NOT SH_OPTIMIZER OR SH_OPTIMIZER STREQUAL "slang")
-    set(_opt -O2)
-  elseif(SH_OPTIMIZER STREQUAL "large-function")
-    set(_opt -O0 -Xspirv-opt... ${ENGINE_SHADER_OPT_LARGE_FUNCTION} -X.)
-  else()
-    message(FATAL_ERROR "engine_shaders: OPTIMIZER is '${SH_OPTIMIZER}': `slang` (the default, -O2) or `large-function`")
-  endif()
+  set(_large_abs "")
+  foreach(_src IN LISTS SH_LARGE_FUNCTION_SOURCES)
+    get_filename_component(_abs "${_src}" ABSOLUTE)
+    list(APPEND _large_abs "${_abs}")
+  endforeach()
+  list(APPEND SH_SOURCES ${SH_LARGE_FUNCTION_SOURCES})
   set(_target engine_shaders_${SH_NAME})
   add_library(${_target} INTERFACE)
   if(NOT ENGINE_SHADERS)
@@ -215,6 +219,11 @@ function(engine_shaders)
     set(_spv "${_gen}/${_stem}.spv")
     set(_header "${_gen}/include/shaders/${_stem}.spv.h")
     _engine_shader_include_tree("${_abs}" _scanned)
+    if("${_abs}" IN_LIST _large_abs)
+      set(_opt -O0 -Xspirv-opt... ${ENGINE_SHADER_OPT_LARGE_FUNCTION} -X.)
+    else()
+      set(_opt -O2)
+    endif()
     # The meter's measurement is an output beside the SPIR-V, so a build that lost it compiles
     # the shader again rather than leave the check without its number.
     set(_cost "${_gen}/${_stem}.cost")
