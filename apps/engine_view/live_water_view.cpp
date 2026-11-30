@@ -34,6 +34,100 @@
 #include <limits>
 #include <span>
 
+#if ENGINE_VIEW_WATER
+#include <systems/water/channel.h>
+#include <systems/water/water.h>
+
+namespace engine::view {
+namespace {
+
+// **Whether a baked water is drawn at a point** (W223; water_live.md, "Beside baked water"): the
+// water capability's own footprint of what it draws there. A channel's sheet is `channel_at`'s
+// `inside`: the wet reach and the margin under the bank, between the ends of its runs of drawn
+// stretches, which the sheet's lattice is clipped to. A body's is its outline (`in_outline`: a
+// circle's disc, a polygon's inside, a fill's region, flooded over the same ground the scene's
+// reader flooded it over, as the walker's wading floods it), and an open body's sea past it
+// wherever the ground is below its level (`depth_at`). Each water is read the first time it is
+// asked about, so a load reads nothing of a water no domain comes near.
+struct BakedFootprints {
+  const renderer::SceneData* data = nullptr;
+  std::span<const scene::WaterBody> bodies;
+  std::span<const scene::WaterChannel> channels;
+  Vector<water::Body> body;
+  Vector<u8> body_state;  // 0 not read, 1 read, 2 refused
+  Vector<water::Channel> channel;
+  Vector<water::ChannelLine> line;
+  Vector<u8> channel_state;
+  std::unique_ptr<renderer::TerrainSampler> terrain;
+  scene_gen::Ground ground{};
+  bool ground_made = false;
+};
+
+bool baked_drawn_at(const void* context, bool channel, u32 index, f64 x, f64 z) {
+  // The context is this file's own (`make_footprints`), which the load holds non-const.
+  auto& f = *const_cast<BakedFootprints*>(static_cast<const BakedFootprints*>(context));
+  if (channel) {
+    if (f.channel_state[index] == 0) {
+      const bool ok = water::read_channel(f.channels[index], f.channel[index], nullptr);
+      f.channel_state[index] = ok ? 1 : 2;
+      if (ok) f.line[index] = water::channel_line(f.channel[index]);
+    }
+    // A channel the water cannot read was refused by the scene's reader first; judged drawn.
+    if (f.channel_state[index] != 1) return true;
+    const water::Channel& c = f.channel[index];
+    return water::channel_at(c, f.line[index], static_cast<f32>(x - c.origin.x),
+                             static_cast<f32>(z - c.origin.z))
+               .inside > 0.0f;
+  }
+  if (f.body_state[index] == 0) {
+    water::Body& b = f.body[index];
+    bool ok = water::read_body(f.bodies[index], b, nullptr);
+    if (ok && (b.fill || b.open) && !f.ground_made) {
+      f.ground_made = true;
+      if (f.data->terrain.enabled) {
+        f.terrain = std::make_unique<renderer::TerrainSampler>(f.data->terrain);
+        if (f.terrain->ok()) f.ground = f.terrain->provider().view();
+      }
+    }
+    if (ok && b.fill) ok = water::fill_body(b, f.ground, nullptr);
+    f.body_state[index] = ok ? 1 : 2;
+  }
+  if (f.body_state[index] != 1) return true;
+  const water::Body& b = f.body[index];
+  if (water::in_outline(b, static_cast<f32>(x - b.center.x), static_cast<f32>(z - b.center.z)))
+    return true;
+  return b.open && water::depth_at(std::span<const water::Body>(&b, 1), f.ground,
+                                   WorldPos{x, b.level_m, z}) > 0.0f;
+}
+
+// The host's answer for a live domain's rule beside baked water, or none for a scene with none.
+void make_footprints(BakedFootprints& f, const renderer::SceneData& data,
+                     water_live::DomainWaters& waters) {
+  if (waters.bodies.empty() && waters.channels.empty()) return;
+  f.data = &data;
+  f.bodies = waters.bodies;
+  f.channels = waters.channels;
+  const u32 bodies = static_cast<u32>(waters.bodies.size());
+  const u32 channels = static_cast<u32>(waters.channels.size());
+  f.body.resize(bodies, water::Body{});
+  f.body_state.resize(bodies, 0);
+  f.channel.resize(channels, water::Channel{});
+  f.line.resize(channels, water::ChannelLine{});
+  f.channel_state.resize(channels, 0);
+  waters.drawn = water_live::BakedDrawn{&baked_drawn_at, &f};
+}
+
+}  // namespace
+}  // namespace engine::view
+#else  // no water capability: a scene has no baked water to judge
+namespace engine::view {
+namespace {
+struct BakedFootprints {};
+void make_footprints(BakedFootprints&, const renderer::SceneData&, water_live::DomainWaters&) {}
+}  // namespace
+}  // namespace engine::view
+#endif
+
 namespace engine::view {
 
 namespace {
@@ -199,6 +293,9 @@ struct State {
   f64 bed_point_diff_max_m = 0.0;
   std::string start_body;
   std::string body_not_drawn;  // W212: why the scene's grid body stays parked, or empty
+  // W223: what the rule beside baked water asked of the water's footprints, and took.
+  u64 baked_cells_asked = 0;
+  f64 baked_check_ms = 0.0;
   const f64* world_rate = nullptr;
   bool said_freeze = false;
   // W192: the renderer, and the scene's body drawn from this domain (its live body index), or ~0u.
@@ -328,6 +425,10 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
   water_live::DomainWaters waters;
   waters.bodies = {bodies.data(), bodies.size()};
   waters.channels = {channels.data(), channels.size()};
+  // W223: the rule beside baked water judged by where each is drawn (water_live.md, "Beside baked
+  // water"); a scene with no baked water makes nothing here.
+  BakedFootprints footprints;
+  make_footprints(footprints, data, waters);
   water_live::DomainDesc domain;
   if (!water_live::domain_from_block(*block, domain, error, ground.height ? &ground : nullptr,
                                      &waters)) {
@@ -358,6 +459,8 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
     }
   }
   state->start_body = domain.start_body;
+  state->baked_cells_asked = domain.baked_cells_asked;
+  state->baked_check_ms = domain.baked_check_ms;
   if (domain.live && !domain.start_body.empty())
     std::fprintf(stderr,
                  "engine-view: live water \"%s\" starts from the baked body \"%s\", which is still "
@@ -501,6 +604,9 @@ JsonValue live_water_summary() {
   out.set("source_owed_m3", s.water.discharge_m3s() * st.time_s);
   out.set("open_out_m3", st.open_out_m3);
   out.set("roundoff_m3", st.roundoff_m3);
+  // W223: the rule beside baked water's questions and what they took (0 for a scene with none).
+  out.set("baked_cells_asked", s.baked_cells_asked);
+  out.set("baked_check_ms", s.baked_check_ms);
   if (!s.start_body.empty()) {
     out.set("start_body", s.start_body);
     out.set("start_body_drawn_baked", true);  // R266

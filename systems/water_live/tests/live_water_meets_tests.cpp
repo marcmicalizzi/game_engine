@@ -1,0 +1,135 @@
+// A live domain beside the scene's baked water, without a device (roadmap W223; W213;
+// docs/subsystems/water_live.md, "Beside baked water"): the rule judged by where each baked water
+// is drawn, as the host answers it (`DomainWaters::drawn`), rather than by its rough footprint.
+#include <systems/water_live/live_water.h>
+
+#include <doctest/doctest.h>
+
+#include <cmath>
+#include <schemas/scene.h>
+#include <string>
+#include <vector>
+
+using namespace engine;
+using water_live::DomainDesc;
+
+namespace {
+
+// A domain 4 m by 2 m of 0.5 m cells, x 100 to 104 and z -50 to -48, its bed a flat floor.
+scene::LiveWater meets_block() {
+  scene::LiveWater block;
+  block.name = "pool";
+  block.tier = scene::LiveWaterTier::Live;
+  block.origin = WorldPos{100.0, 2.0, -50.0};
+  block.size = Vec2{4.0f, 2.0f};
+  block.cell_m = 0.5f;
+  return block;
+}
+
+// A straight brook along world x at z = -47: a bankfull width of 4 m (the rough footprint's
+// reach, 2 m) and a wet reach of half a metre each side.
+scene::WaterChannel brook() {
+  scene::WaterChannel c;
+  c.name = "brook";
+  for (const f64 x : {96.0, 108.0}) {
+    c.points.push_back(WorldPos{x, 2.2, -47.0});
+    c.width_m.push_back(4.0f);
+    c.wet_left_m.push_back(0.5f);
+    c.wet_right_m.push_back(0.5f);
+  }
+  return c;
+}
+
+// The host's answer, as a test writes it: the brook's sheet is the band within `half` of its
+// line (its wet reach and the half metre under its bank); a body is drawn west of `body_east`.
+struct Drawn {
+  f64 half = 1.0;
+  f64 body_east = 99.0;
+  u64 asked = 0;
+};
+
+bool drawn_at(const void* context, bool channel, u32, f64 x, f64 z) {
+  auto& d = *const_cast<Drawn*>(static_cast<const Drawn*>(context));
+  ++d.asked;
+  if (channel) return std::fabs(z + 47.0) < d.half;
+  return x < d.body_east;
+}
+
+}  // namespace
+
+TEST_CASE("water_live: a domain may stand right up to a channel's drawn water, not over it") {
+  scene::LiveWater block = meets_block();
+  std::vector<scene::WaterChannel> channels{brook()};
+  water_live::DomainWaters waters;
+  waters.channels = {channels.data(), channels.size()};
+  DomainDesc d;
+  std::string error;
+  // W211's rule, kept for a host with no answer: the brook's bankfull half-width reaches z = -49,
+  // inside the domain, so the domain is refused although no water is drawn there.
+  CHECK_FALSE(water_live::domain_from_block(block, d, &error, nullptr, &waters));
+  CHECK(error.find("\"brook\"") != std::string::npos);
+  // W223: judged by the water drawn. The sheet ends at z = -48, the domain's north edge.
+  Drawn drawn;
+  waters.drawn = water_live::BakedDrawn{&drawn_at, &drawn};
+  REQUIRE_MESSAGE(water_live::domain_from_block(block, d, &error, nullptr, &waters), error);
+  // Every cell whose centre lies within the rough footprint (z >= -49: two rows of 8) was asked.
+  CHECK(d.baked_cells_asked == 16);
+  CHECK(drawn.asked == 16);
+  CHECK(d.baked_check_ms >= 0.0);
+  // One cell north, the domain's last row of centres (z = -47.75) is in the sheet: refused, naming
+  // the channel and the first place it is drawn.
+  block.origin.z = -49.5;
+  CHECK_FALSE(water_live::domain_from_block(block, d, &error, nullptr, &waters));
+  CHECK(error.find("\"brook\"") != std::string::npos);
+  CHECK(error.find("world (100.250, -47.750)") != std::string::npos);
+  CHECK(error.find("cell (0, 3)") != std::string::npos);
+  // A baked tier asks nothing.
+  block.tier = scene::LiveWaterTier::Baked;
+  drawn.asked = 0;
+  REQUIRE(water_live::domain_from_block(block, d, &error, nullptr, &waters));
+  CHECK(drawn.asked == 0);
+  CHECK(d.baked_cells_asked == 0);
+}
+
+TEST_CASE("water_live: a fill seeded outside the domain is judged by what it flooded (W213)") {
+  scene::LiveWater block = meets_block();
+  std::vector<scene::WaterBody> bodies(1);
+  bodies[0].name = "pond";
+  bodies[0].level_m = 2.5;
+  scene::WaterFill fill;
+  fill.seed = WorldPos{95.0, 0.0, -49.0};
+  bodies[0].shape.fill = fill;
+  water_live::DomainWaters waters;
+  waters.bodies = {bodies.data(), bodies.size()};
+  DomainDesc d;
+  std::string error;
+  // W211's rule judged a fill with no bound by its seed alone: it passed, whatever it flooded.
+  CHECK(water_live::domain_from_block(block, d, &error, nullptr, &waters));
+  // Flooded to x = 100.6, over the domain's first column of centres (x = 100.25): refused.
+  Drawn drawn;
+  drawn.body_east = 100.6;
+  waters.drawn = water_live::BakedDrawn{&drawn_at, &drawn};
+  CHECK_FALSE(water_live::domain_from_block(block, d, &error, nullptr, &waters));
+  CHECK(error.find("\"pond\"") != std::string::npos);
+  CHECK(error.find("world (100.250, -49.750)") != std::string::npos);
+  // Flooded to x = 100.2, short of every centre: the domain loads beside it.
+  drawn.body_east = 100.2;
+  REQUIRE_MESSAGE(water_live::domain_from_block(block, d, &error, nullptr, &waters), error);
+  CHECK(d.baked_cells_asked == 32);
+}
+
+TEST_CASE("water_live: a domain with no baked water near it asks nothing") {
+  scene::LiveWater block = meets_block();
+  std::vector<scene::WaterChannel> channels{brook()};
+  for (WorldPos& p : channels[0].points)
+    p.z = 0.0;  // 47 m away
+  water_live::DomainWaters waters;
+  waters.channels = {channels.data(), channels.size()};
+  Drawn drawn;
+  waters.drawn = water_live::BakedDrawn{&drawn_at, &drawn};
+  DomainDesc d;
+  std::string error;
+  REQUIRE_MESSAGE(water_live::domain_from_block(block, d, &error, nullptr, &waters), error);
+  CHECK(drawn.asked == 0);
+  CHECK(d.baked_cells_asked == 0);
+}

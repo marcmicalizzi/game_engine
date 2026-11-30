@@ -75,6 +75,9 @@ struct DomainDesc {
   f64 discharge_m3s = 0.0;     // the sources' sum, as the block gives it
   bool bed_from_ground = false;
   std::string start_body;  // the baked body the water at tick 0 came from, or empty
+  // W223: the questions the rule beside baked water asked the host, and what the rule took.
+  u64 baked_cells_asked = 0;
+  f64 baked_check_ms = 0.0;
 };
 
 /// **The scene's ground, as the host reads it** (W211; water_live.md, "A domain over a scene's own
@@ -86,11 +89,23 @@ struct DomainGround {
   const void* context = nullptr;
 };
 
+/// **Whether a baked water is drawn at a world point** (W223; water_live.md, "Beside baked water"):
+/// the host's one answer, from the water capability's own footprint of what it draws there (a
+/// channel's sheet, a body's outline, a fill's flooded region, an open body's sea). `channel` with
+/// `index` names `DomainWaters::channels[index]`, otherwise `bodies[index]`. This module names no
+/// water capability (ADR-0081 decision 13): the host adapts the one it has.
+struct BakedDrawn {
+  bool (*at)(const void* context, bool channel, u32 index, f64 x, f64 z) = nullptr;
+  const void* context = nullptr;
+};
+
 /// The scene's baked water, for the first water and the rule beside it (W211): every body and
-/// every channel the scene draws baked.
+/// every channel the scene draws baked, and where each is drawn (W223; without `drawn`, each is
+/// judged by its rough footprint, which refuses more and never less).
 struct DomainWaters {
   std::span<const scene::WaterBody> bodies;
   std::span<const scene::WaterChannel> channels;
+  BakedDrawn drawn{};
 };
 
 /// The scene's block (`engine.scene.LiveWater`) to a domain: the bed a flat floor at the datum, or
@@ -107,9 +122,11 @@ bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::stri
                        const DomainGround* ground = nullptr, const DomainWaters* waters = nullptr);
 
 /// The rule beside baked water alone (`domain_from_block` calls it for a live domain): false with a
-/// sentence naming the domain and the body or channel.
+/// sentence naming the domain and the body or channel. With `waters.drawn`, a water is refused only
+/// where it is drawn at a cell's centre inside the domain (W223), and `cells_asked`, when given,
+/// counts the questions that took.
 bool check_baked_water(const scene::LiveWater& block, const DomainWaters& waters,
-                       std::string* error);
+                       std::string* error, u64* cells_asked = nullptr);
 
 /// A tick owed: its number and its length in the state's time (1/60 s times the world rate the
 /// host published for it; 0 at a rate of 0 or past `k_fastest_world_rate`).

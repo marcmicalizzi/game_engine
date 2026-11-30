@@ -4,6 +4,7 @@
 #include <systems/water_live/live_water.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -97,16 +98,22 @@ Rect body_rect(const scene::WaterBody& body) {
 
 // Whether a channel's footprint crosses `area`: segment by segment, each segment's bounds out to
 // the channel's widest reach either side, so a winding stream is judged where it runs and not by
-// the box round its whole centreline.
-bool channel_overlaps(const scene::WaterChannel& channel, const Rect& area) {
-  f64 reach = 0.0;
+// the box round its whole centreline. `hit`, when given, is grown by every segment's bounds that
+// cross it (the rough footprint the predicate is then asked over, W223).
+bool channel_overlaps(const scene::WaterChannel& channel, const Rect& area, Rect* hit = nullptr) {
+  // W223: the drawn sheet runs half a metre past the wet edge under the bank (the water
+  // capability's `k_channel_under_bank_m`); the rough footprint takes a metre, so it holds it.
+  f64 reach = hit != nullptr ? 1.0 : 0.0;
   for (const f32 w : channel.width_m)
     reach = std::max(reach, 0.5 * static_cast<f64>(w));
+  f64 wet = 0.0;
   for (const f32 w : channel.wet_left_m)
-    reach = std::max(reach, static_cast<f64>(w));
+    wet = std::max(wet, static_cast<f64>(w));
   for (const f32 w : channel.wet_right_m)
-    reach = std::max(reach, static_cast<f64>(w));
+    wet = std::max(wet, static_cast<f64>(w));
+  reach = std::max(reach, wet + (hit != nullptr ? 1.0 : 0.0));
   const u32 n = static_cast<u32>(channel.points.size());
+  bool any_hit = false;
   for (u32 k = 0; k < n; ++k) {
     const WorldPos& a = channel.points[k];
     const WorldPos& b = channel.points[k + 1 < n ? k + 1 : k];
@@ -114,9 +121,85 @@ bool channel_overlaps(const scene::WaterChannel& channel, const Rect& area) {
     bool any = false;
     grow(r, any, std::min(a.x, b.x) - reach, std::min(a.z, b.z) - reach);
     grow(r, any, std::max(a.x, b.x) + reach, std::max(a.z, b.z) + reach);
-    if (overlaps(r, area)) return true;
+    if (!overlaps(r, area)) continue;
+    if (hit == nullptr) return true;
+    grow(*hit, any_hit, r.x0, r.z0);
+    grow(*hit, any_hit, r.x1, r.z1);
+  }
+  return any_hit;
+}
+
+// A body's rough footprint for the predicate (W223): a superset of everything it draws. A fill
+// with no bound reaches at most `max_extent_m` from its seed; an open body's sea goes on past its
+// outline, so it is everywhere.
+Rect body_rough(const scene::WaterBody& body) {
+  const scene::WaterShape& s = body.shape;
+  if (body.open) return {-1e300, -1e300, 1e300, 1e300};
+  if (s.fill && s.fill->bound.empty()) {
+    const f64 e = static_cast<f64>(s.fill->max_extent_m) + 1.0;
+    return {s.fill->seed.x - e, s.fill->seed.z - e, s.fill->seed.x + e, s.fill->seed.z + e};
+  }
+  Rect r = body_rect(body);
+  r.x0 -= 1.0;  // a lattice cell's interpolation past the outline, and the swash's rim
+  r.z0 -= 1.0;
+  r.x1 += 1.0;
+  r.z1 += 1.0;
+  return r;
+}
+
+// **The one question** (W223; water_live.md, "Beside baked water"): whether baked water `index`
+// (a channel or a body) is drawn at world (x, z), by the host's answer.
+bool baked_drawn(const DomainWaters& waters, bool channel, u32 index, f64 x, f64 z) {
+  return waters.drawn.at(waters.drawn.context, channel, index, x, z);
+}
+
+// The domain's cells whose centres lie inside `r`, as [x0, x1) x [y0, y1).
+void cells_in(const scene::LiveWater& block, u32 nx, u32 ny, const Rect& r, u32& x0, u32& x1,
+              u32& y0, u32& y1) {
+  const f64 cell = static_cast<f64>(block.cell_m);
+  const auto range = [cell](f64 lo, f64 hi, u32 n, u32& a, u32& b) {
+    // centre (i + 0.5) * cell in [lo, hi): i in [ceil(lo / cell - 0.5), ceil(hi / cell - 0.5))
+    const f64 fa = std::ceil(lo / cell - 0.5);
+    const f64 fb = std::ceil(hi / cell - 0.5);
+    a = fa <= 0.0 ? 0u : (fa >= static_cast<f64>(n) ? n : static_cast<u32>(fa));
+    b = fb <= 0.0 ? 0u : (fb >= static_cast<f64>(n) ? n : static_cast<u32>(fb));
+    if (b < a) b = a;
+  };
+  range(r.x0 - block.origin.x, r.x1 - block.origin.x, nx, x0, x1);
+  range(r.z0 - block.origin.z, r.z1 - block.origin.z, ny, y0, y1);
+}
+
+// The first of the domain's cell centres inside `rough` at which water (channel, index) is drawn;
+// false where it is drawn at none. `asked` counts the questions.
+bool first_drawn_cell(const scene::LiveWater& block, u32 nx, u32 ny, const DomainWaters& waters,
+                      bool channel, u32 index, const Rect& rough, u32& cx, u32& cy, u64& asked) {
+  u32 x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+  cells_in(block, nx, ny, rough, x0, x1, y0, y1);
+  const f64 cell = static_cast<f64>(block.cell_m);
+  for (u32 y = y0; y < y1; ++y) {
+    for (u32 x = x0; x < x1; ++x) {
+      ++asked;
+      if (baked_drawn(waters, channel, index, block.origin.x + (x + 0.5) * cell,
+                      block.origin.z + (y + 0.5) * cell)) {
+        cx = x;
+        cy = y;
+        return true;
+      }
+    }
   }
   return false;
+}
+
+// The block's grid, as `domain_from_block` makes it (0 where it is not whole).
+void grid_of(const scene::LiveWater& block, u32& nx, u32& ny) {
+  const f64 cell = static_cast<f64>(block.cell_m);
+  nx = 0;
+  ny = 0;
+  if (!(cell > 0.0)) return;
+  const f64 fx = std::round(static_cast<f64>(block.size.x) / cell);
+  const f64 fz = std::round(static_cast<f64>(block.size.y) / cell);
+  if (fx >= 1.0 && fx <= k_most_cells_a_side) nx = static_cast<u32>(fx);
+  if (fz >= 1.0 && fz <= k_most_cells_a_side) ny = static_cast<u32>(fz);
 }
 
 // Even-odd: whether world (x, z) is inside the polygon.
@@ -159,28 +242,62 @@ std::string metres(f64 v) {
 }  // namespace
 
 bool check_baked_water(const scene::LiveWater& block, const DomainWaters& waters,
-                       std::string* error) {
+                       std::string* error, u64* cells_asked) {
   const Rect domain = domain_rect(block);
   const std::string who = "live_water \"" + block.name + "\"";
-  for (const scene::WaterBody& body : waters.bodies) {
-    const Rect r = body_rect(body);
+  u32 nx = 0, ny = 0;
+  grid_of(block, nx, ny);
+  u64 asked = 0;
+  const bool drawn = waters.drawn.at != nullptr;
+  // W223: with the host's answer, a water is refused only where it is drawn at one of the domain's
+  // cell centres; without it, by its rough footprint, as W211 judged it.
+  const auto at = [&](u32 cx, u32 cy) {
+    const f64 cell = static_cast<f64>(block.cell_m);
+    return " (it is drawn at world (" + metres(block.origin.x + (cx + 0.5) * cell) + ", " +
+           metres(block.origin.z + (cy + 0.5) * cell) + "), the domain's cell (" +
+           std::to_string(cx) + ", " + std::to_string(cy) + "))";
+  };
+  for (u32 k = 0; k < static_cast<u32>(waters.bodies.size()); ++k) {
+    const scene::WaterBody& body = waters.bodies[k];
     if (!block.start_body.empty() && body.name == block.start_body) {
-      if (!within(r, domain))
+      if (!within(body_rect(body), domain))
         return fail(error, who + " starts from the baked body \"" + body.name +
                                "\", which does not lie wholly inside the domain");
       continue;
     }
-    if (overlaps(r, domain))
-      return fail(error, who + " and the baked water body \"" + body.name +
-                             "\" cover the same ground: name the body as the domain's "
-                             "start_body, or move one of them");
+    const std::string sentence = who + " and the baked water body \"" + body.name +
+                                 "\" cover the same ground: name the body as the domain's "
+                                 "start_body, or move one of them";
+    if (!drawn) {
+      if (overlaps(body_rect(body), domain)) return fail(error, sentence);
+      continue;
+    }
+    const Rect rough = body_rough(body);
+    u32 cx = 0, cy = 0;
+    if (overlaps(rough, domain) &&
+        first_drawn_cell(block, nx, ny, waters, false, k, rough, cx, cy, asked)) {
+      if (cells_asked != nullptr) *cells_asked = asked;
+      return fail(error, sentence + at(cx, cy));
+    }
   }
-  for (const scene::WaterChannel& channel : waters.channels) {
-    if (channel_overlaps(channel, domain))
-      return fail(error, who + " and the baked water channel \"" + channel.name +
-                             "\" cover the same ground: a channel inside a live domain is a "
-                             "later stage's");
+  for (u32 k = 0; k < static_cast<u32>(waters.channels.size()); ++k) {
+    const scene::WaterChannel& channel = waters.channels[k];
+    const std::string sentence = who + " and the baked water channel \"" + channel.name +
+                                 "\" cover the same ground: a channel inside a live domain is a "
+                                 "later stage's";
+    if (!drawn) {
+      if (channel_overlaps(channel, domain)) return fail(error, sentence);
+      continue;
+    }
+    Rect rough;
+    u32 cx = 0, cy = 0;
+    if (channel_overlaps(channel, domain, &rough) &&
+        first_drawn_cell(block, nx, ny, waters, true, k, rough, cx, cy, asked)) {
+      if (cells_asked != nullptr) *cells_asked = asked;
+      return fail(error, sentence + at(cx, cy));
+    }
   }
+  if (cells_asked != nullptr) *cells_asked = asked;
   return true;
 }
 
@@ -221,7 +338,14 @@ bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::stri
       return fail(error, "live_water.start_body names \"" + block.start_body +
                              "\", which is not one of the scene's water bodies");
   }
-  if (out.live && waters != nullptr && !check_baked_water(block, *waters, error)) return false;
+  if (out.live && waters != nullptr) {
+    const auto start_check = std::chrono::steady_clock::now();
+    const bool ok = check_baked_water(block, *waters, error, &out.baked_cells_asked);
+    out.baked_check_ms =
+        std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - start_check)
+            .count();
+    if (!ok) return false;
+  }
   // A baked block steps nothing, so it takes no water from a body: its fill is never flooded over
   // the floor it does not sample (the tier's documented fallback loads as it did).
   if (!out.live) start = nullptr;
