@@ -178,10 +178,11 @@ step is. The still edge is the same bytes on this tier too (0.15 codes from the 
 13.6 pixels a frame.
 
 **What a mend must not roughen.** The box held still for two cycles, the host's move made once in
-place so the witness is gated on: the 32nd frame is **the same bytes** with `clip` as with `off`
-(0 pixels differ), and both stand 0 codes rms from `mean` mode's converged frame over the 47
-pixels of the shadow's edge (the ray-traced sun's edge on this flat ground is the same in every
-offset's frame here), so it shows nothing about a frame that varies: the next part does.
+place so the witness is gated on: the 32nd frame is **the same bytes** with `clip` and with `cut`
+as with `off` (0 pixels differ; the census counts nothing taken), and all three stand 0 codes rms
+from `mean` mode's converged frame over the 47 pixels of the shadow's edge (0.15 on the vertex
+tier, all three alike). The ray-traced sun's edge on this flat ground is the same in every offset's
+frame, so this shows nothing about a frame that varies: the next part does.
 
 ### A still view whose frames vary
 
@@ -242,6 +243,12 @@ which the witness does change), are the same bytes with the switch on as off.
 - The box case requires that at least three of its four speeds moved the shadow past the 3 × 3,
   so a drift measured wrong no longer skips its checks, and the still edge compares `cut` as well
   as `clip` (the same bytes as `off`, 0 codes from the mean, on the RTX 5090).
+
+**How long the cases take**, `msvc-debug`, each less its wait for the card (the quieter of two
+runs; others' builds beside them): the box 61 s on the RTX 5090 and 62 under `titanxp`, the still
+edge 17 and 8, the varying view 26 and 11 (flown once, read by both its cases), the palm 110 and
+89. The palm is over a minute and under two, so it stays a suite's case, and the file has its row
+in `cmake/test-costs.txt` (215 s).
 
 ## On the forest staging
 
