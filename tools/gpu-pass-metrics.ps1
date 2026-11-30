@@ -417,10 +417,13 @@ if ($labelFree) {
   # The signal can: the resolve is the frame's one long run of pixel warps, so a run of pixel
   # instants at least -MinRunMs long (a gap of one instant allowed) is taken as a frame's resolve,
   # and every instant is folded by its time since the latest such run began.
+  # An instant with vertex/tess/geometry warps as well is the visibility raster's (`--raster hw`:
+  # mesh shaders and their fragments), never the resolve's, and does not extend or start a run
+  # (2026-11-30: counted, it made every hw frame two runs and the fold's check failed by 30 %).
   $runs = [Collections.Generic.List[double[]]]::new()   # [start ns, end ns]
   $start = -1.0; $last = -1.0
   foreach ($r in $inst) {
-    if ($r[3] -ge $KindThreshold) {
+    if ($r[3] -ge $KindThreshold -and -not ($r[2] -ge $KindThreshold)) {
       if ($start -ge 0 -and ($r[0] - $last) -le 2.5 * $period) { $last = $r[0] }
       else { if ($start -ge 0) { $runs.Add(@($start, ($last + $period))) }; $start = $r[0]; $last = $r[0] }
     }
@@ -429,7 +432,7 @@ if ($labelFree) {
   $anchors = [Collections.Generic.List[double[]]]::new()
   foreach ($run in $runs) { if (($run[1] - $run[0]) / 1e6 -ge $MinRunMs) { $anchors.Add($run) } }
   ''
-  "The fold over the frame, anchored on the signal: $($runs.Count) runs of pixel-warp instants, $($anchors.Count) of them at least $MinRunMs ms (taken as a frame's resolve)"
+  "The fold over the frame, anchored on the signal: $($runs.Count) runs of pixel-warp instants with no vtg warps, $($anchors.Count) of them at least $MinRunMs ms (taken as a frame's resolve)"
   if ($anchors.Count -ge 3) {
     $len = [Collections.Generic.List[double]]::new(); $gap = [Collections.Generic.List[double]]::new()
     for ($k = 0; $k -lt $anchors.Count; $k++) {
@@ -443,11 +446,12 @@ if ($labelFree) {
     $recs = Read-FrameRecords (Join-Path $Out 'frames.jsonl')
     if ($recs.Count) {
       $med = { param($vals) $a = @($vals | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_ } | Sort-Object); if ($a.Count) { $a[[int][math]::Floor(($a.Count - 1) / 2)] } else { [double]::NaN } }
-      $raster = & $med ($recs | ForEach-Object { [double]$_.gpu.resolve + [double]$_.gpu.resolve_classify + [double]$_.gpu.hw })
+      $raster = & $med ($recs | ForEach-Object { [double]$_.gpu.resolve + [double]$_.gpu.resolve_classify })
+      $hwMs = & $med ($recs | ForEach-Object { [double]$_.gpu.hw })
       $frameP = & $med ($recs | Where-Object { $_.frame } | ForEach-Object { [double]$_.frame.span_ms + [double]$_.frame.idle_ms })
       $spanM = & $med ($recs | Where-Object { $_.frame } | ForEach-Object { [double]$_.frame.span_ms })
-      "  the records ($($recs.Count) frames of the flight): the raster buckets (resolve + resolve_classify + hw) {0:F2} ms at the median; the frame on the card (gpu_frame span + idle) {1:F2} ms, its span {2:F2}" -f $raster, $frameP, $spanM
-      "  the check: run against the raster buckets {0:+0.00;-0.00} ms ({1:P0}), run-to-run against the frame {2:+0.00;-0.00} ms ({3:P0})" -f ($runMs - $raster), (($runMs - $raster) / [math]::Max(1e-9, $raster)), ($periodMs - $frameP), (($periodMs - $frameP) / [math]::Max(1e-9, $frameP))
+      "  the records ($($recs.Count) frames of the flight): the resolve's buckets (resolve + resolve_classify) {0:F2} ms at the median; the frame on the card (gpu_frame span + idle) {1:F2} ms, its span {2:F2}; the visibility raster (hw, vtg and pixel warps, never an anchor) {3:F2}" -f $raster, $frameP, $spanM, $hwMs
+      "  the check: run against the resolve's buckets {0:+0.00;-0.00} ms ({1:P0}), run-to-run against the frame {2:+0.00;-0.00} ms ({3:P0})" -f ($runMs - $raster), (($runMs - $raster) / [math]::Max(1e-9, $raster)), ($periodMs - $frameP), (($periodMs - $frameP) / [math]::Max(1e-9, $frameP))
       ''
       "The records' buckets at the median (ms a frame; the GPU's own timer, every bucket over 0.05):"
       $bucketNames = @($recs[0].gpu.PSObject.Properties | Where-Object { $_.Value -is [ValueType] } | ForEach-Object Name)

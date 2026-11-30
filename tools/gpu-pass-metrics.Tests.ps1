@@ -151,14 +151,27 @@ try {
   Test-That 'compute only: 50 instants, issue 10, warps 40' { ($r.lines | Where-Object { $_ -like 'compute | 50 | 50.0% | 10 (10–10) | 40 (40–40) | 0 (0–0) | 40 (40–40) |*' }).Count -eq 1 }
   Test-That 'both: 5 instants, warps the kinds summed (25)' { ($r.lines | Where-Object { $_ -like 'pixel+compute | 5 | 5.0% | 15 (15–15) | 25 (25–25) |*' }).Count -eq 1 }
   Test-That 'neither: 5 instants under the threshold' { ($r.lines | Where-Object { $_ -like 'neither | 5 | 5.0% | 1 (1–1) |*' }).Count -eq 1 }
-  Test-That 'the fold finds five runs, each a frame''s resolve' { $r.text -match '5 runs of pixel-warp instants, 5 of them at least 2 ms' }
+  Test-That 'the fold finds five runs, each a frame''s resolve' { $r.text -match '5 runs of pixel-warp instants with no vtg warps, 5 of them at least 2 ms' }
   Test-That 'the run is 4.5 ms and the period 10 ms' { $r.text -match 'the run \(the resolve, by the signal\): 4\.50 ms at the median \(4\.50–4\.50\); from one run''s start to the next: 10\.00 ms' }
-  Test-That 'the records are read from reconstructed, and the join checked against them' { $r.text -match 'the raster buckets \(resolve \+ resolve_classify \+ hw\) 4\.50 ms at the median; the frame on the card \(gpu_frame span \+ idle\) 10\.00 ms' -and $r.text -match 'run against the raster buckets \+0\.00 ms' }
+  Test-That 'the records are read from reconstructed, and the join checked against them' { $r.text -match 'the resolve''s buckets \(resolve \+ resolve_classify\) 4\.50 ms at the median; the frame on the card \(gpu_frame span \+ idle\) 10\.00 ms' -and $r.text -match 'run against the resolve''s buckets \+0\.00 ms' }
   Test-That 'the fold''s first millisecond is the resolve''s (issue 20, pixel 30)' { ($r.lines | Where-Object { $_ -like '0–1 | 10 | 20 (20–20) | 30 (30–30) | 30 | 0 |*' }).Count -eq 1 }
   Test-That 'the fold''s fifth millisecond holds the edge (both, then compute)' { ($r.lines | Where-Object { $_ -like '4–5 | 10 | 10 (10–15) |*' }).Count -eq 1 }
   Test-That 'the watts are the dmon seconds inside the captured window' { $r.text -match 'seconds of dmon\): power 400 \(400–400\) W, sm 100 \(100–100\) %' }
   Test-That 'and beside them the flight''s busy seconds outside it, idle seconds left out' { $r.text -match 'outside the window, 1 of them\): power 350 \(350–350\) W' }
   Test-That 'the fold says how much of each millisecond had nothing in flight' { ($r.lines | Where-Object { $_ -like '9–10 | 10 | *| 50%' }).Count -eq 1 }
+
+  # Under --raster hw the visibility raster draws pixel warps beside its mesh shaders' vtg warps:
+  # the same frames with five of each frame's compute instants (2.5 ms) made vtg+pixel instead.
+  $hw = Join-Path $root 'kinds-hw'; New-Item -ItemType Directory -Force $hw | Out-Null
+  $hwRows = foreach ($line in [System.IO.File]::ReadLines((Join-Path $dir 'profile.jsonl'))) {
+    if ($line -match '"timestamp":(\d+)' -and (([long]$Matches[1] - 1000000) % 10000000) / 500000 -in 11..15) {
+      $line -replace '("metricId":10,.*"value":)[0-9.]+', '${1}30.0' -replace '("metricId":13,.*"value":)[0-9.]+', '${1}30.0' -replace '("metricId":16,.*"value":)[0-9.]+', '${1}0.0'
+    } else { $line }
+  }
+  [System.IO.File]::WriteAllLines((Join-Path $hw 'profile.jsonl'), [string[]]$hwRows)
+  $r = Invoke-Read $hw
+  Test-That 'under --raster hw the vtg+pixel instants are a class of their own' { ($r.lines | Where-Object { $_ -like 'vtg+pixel | 25 | 25.0% |*' }).Count -eq 1 }
+  Test-That 'and never a frame''s resolve: still five runs, five anchors, 4.5 ms apart 10' { $r.text -match '5 runs of pixel-warp instants with no vtg warps, 5 of them at least 2 ms' -and $r.text -match 'signal\): 4\.50 ms at the median \(4\.50–4\.50\); from one run''s start to the next: 10\.00 ms' }
 }
 finally {
   if ($KeepTemp) { Write-Host "kept $root" } else { Remove-Item -Recurse -Force -LiteralPath $root -ErrorAction SilentlyContinue }
