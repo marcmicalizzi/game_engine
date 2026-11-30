@@ -5,7 +5,7 @@
 
 .DESCRIPTION
   tools/remote-build.ps1 -Host <ssh alias> [-Preset <name>] [-Test] [-Filter <regex>]
-                         [-Jobs <n>] [-Clean] [-Fetch <dir>] [-Sync:$false]
+                         [-Jobs <n>] [-Clean] [-Fetch <dir>] [-Sync:$false] [-DryRun]
   tools/remote-build.ps1 -Host <ssh alias> -Prune [-Stale [-KeepUnknown]] [-WhatIf]
 
   The third way to build Linux here, beside the hosted runner and `tools/linux-build.ps1`'s
@@ -28,6 +28,8 @@
                 every test binary's own output), the failed-test list, and the `gpu.adapters`
                 report taken on the remote machine.
     -Sync:$false  build what is already on the remote machine.
+    -DryRun     print the script the build's one connection would run, and connect to nothing:
+                no reach, no sync, no build. The jobs are the shell's own $(nproc) unless -Jobs.
     -Prune      remove this checkout's tree on the server (~/game_engine-remote/<id>, about 2 GB
                 with its build and dependencies) and say what it held, then exit. Run it once you
                 are done with the server; nothing else removes a tree. The compiler cache stays.
@@ -95,6 +97,7 @@ param(
   [switch]$Prune,
   [switch]$Stale,
   [switch]$KeepUnknown,
+  [switch]$DryRun,
   [ValidateRange(1, 3600)][int]$ReachSeconds = 60,
   [ValidateRange(1, 10)][int]$ReachAttempts = 3
 )
@@ -428,13 +431,17 @@ function Invoke-RemotePrune {
 
 if ($Stale -and -not $Prune) { throw '-Stale is a -Prune option: tools/remote-build.ps1 -Host <alias> -Prune -Stale -WhatIf' }
 if ($KeepUnknown -and -not $Stale) { throw '-KeepUnknown is a -Prune -Stale option' }
-if ($WhatIfPreference -and -not $Prune) { throw '-WhatIf applies to -Prune only; a build has no dry run' }
+if ($WhatIfPreference -and -not $Prune) { throw '-WhatIf applies to -Prune only; a build''s is -DryRun' }
 
-Test-Reachable
-if ($Prune) { Invoke-RemotePrune }
-if ($Sync) { Invoke-SyncTree }
+if ($DryRun -and $Prune) { throw '-DryRun prints a build''s remote script; -Prune has -WhatIf' }
+if (-not $DryRun) {
+  Test-Reachable
+  if ($Prune) { Invoke-RemotePrune }
+  if ($Sync) { Invoke-SyncTree }
+}
 
-$jobCount = Get-RemoteJobs
+# A dry run never connects, so it does not know the server's nproc: it prints the shell's own.
+$jobCount = if ($DryRun -and $Jobs -le 0) { '$(nproc)' } else { Get-RemoteJobs }
 Write-Step "$Preset on $Server (jobs=$jobCount$(if ($Test) { ', with tests' }))"
 
 # FETCHCONTENT_BASE_DIR outside the build tree, so -Clean costs a compile and not a 300 MB
@@ -462,6 +469,13 @@ $lines += Get-CcacheReportScript
 $lines += "cmake --preset $Preset -DFETCHCONTENT_BASE_DIR=`"$RemoteDeps/$Preset`" -DFETCHCONTENT_UPDATES_DISCONNECTED=ON -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON"
 $lines += "ccache_snapshot `"$RemoteRoot/tmp/ccache.before`""
 $lines += 'build_status=0'
+# The shaders first, alone, then everything else (roadmap F31; docs/ci/remote-linux.md, "The
+# shaders build first"). Ninja's heavy pool caps how many large slangc compiles run together but
+# cannot keep the C++ jobs from running beside one: a pool limits its members and nothing else. On
+# 2026-11-29 the server's kernel killed the resolve's largest compile at 17.8 GB resident with a
+# 16-job C++ build beside it. With `engine_shaders_all` built on its own, a heavy compile shares the
+# machine only with other shader compiles, which the pool and the ceiling (build.shader_pool) bound.
+$lines += "cmake --build --preset $Preset --target engine_shaders_all -j $jobCount -- -k 0 || build_status=`$?"
 $lines += "cmake --build --preset $Preset -j $jobCount -- -k 0 || build_status=`$?"
 $lines += "ccache_snapshot `"$RemoteRoot/tmp/ccache.after`""
 $lines += "ccache_report `"$RemoteRoot/tmp/ccache.before`" `"$RemoteRoot/tmp/ccache.after`""
@@ -491,6 +505,12 @@ if ($Fetch) {
   $lines += "tar -cf `"$RemoteRoot/artifacts.tar`" -C `"$RemoteRoot`" artifacts"
 }
 $lines += 'exit $status'
+
+if ($DryRun) {
+  Write-Step "dry run: the script one connection would run on $Server (nothing was sent)"
+  $lines | ForEach-Object { Write-Host $_ }
+  exit 0
+}
 
 Invoke-Remote ($lines -join "`n")
 $status = $LASTEXITCODE

@@ -14,11 +14,21 @@
 # at 2.5 GB and over, cmake/shader-costs.txt), and 1.5 GiB sits in it with room for a light one to
 # grow by half before the check asks for its row.
 set(ENGINE_SHADER_HEAVY_MB 1536)
-# The share of the build machine's physical memory the heavy compiles of one build may hold at once
-# when ENGINE_SHADER_HEAVY_JOBS is `auto`: a third, leaving the rest to the same build's C++ jobs,
-# the other builds a shared machine runs, and the system.
+# The share of the build machine's memory the heavy compiles of one build may hold at once when
+# ENGINE_SHADER_HEAVY_JOBS is `auto`: a third of what is free when the configure runs (never more
+# than a third of what is installed), leaving the rest to the same build's C++ jobs, the other
+# builds a shared machine runs, and the system. Free and not installed because the machines that
+# build the tree are not empty: the GPU server has 32 GB and about 18.7 GB free beside what else it
+# runs (roadmap F31), and a third of the 32 GB is more than that free memory can give.
 set(ENGINE_SHADER_HEAVY_SHARE_DIVISOR 3)
 set(ENGINE_SHADER_HEAVY_POOL engine_shader_heavy)
+# The ceiling: no shader of the tree may measure a peak above this many MiB (build.shader_pool fails
+# when one does, cmake/CheckShaderCosts.cmake). It is chosen from the smallest machine that must
+# build the tree, not from this desktop: the GPU server's free memory less what its C++ jobs hold
+# beside a compile, and a Linux container's 15.6 GiB (docs/experiments/resolve-cold-compile.md,
+# "The ceiling"). A shader that grows past it is mended, or the ceiling is raised on that page with
+# the machine that pays for it named.
+set(ENGINE_SHADER_PEAK_CEILING_MB 4096)
 
 #   engine_read_shader_costs(<file>)
 # Reads the table into the global properties ENGINE_SHADER_COST_NAMES (the stems, in the table's
@@ -91,9 +101,10 @@ function(engine_check_shader_cost_names file)
   endif()
 endfunction()
 
-#   engine_shader_pool_depth(<physical MiB> <out var> <heavy peak MiB>...)
+#   engine_shader_pool_depth(<memory MiB> <out var> <heavy peak MiB>...)
 # The `auto` depth: the most heavy compiles whose peaks, largest first, sum to no more than the
-# share of <physical MiB>, and never fewer than one, since a heavy shader has to compile at all.
+# share of <memory MiB> (the configure passes what is free), and never fewer than one, since a
+# heavy shader has to compile at all.
 # The largest first because the pool does not choose which heavy compiles run together, so the
 # depth has to fit the worst set it could pick.
 function(engine_shader_pool_depth physical_mb out_var)

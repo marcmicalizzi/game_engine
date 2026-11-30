@@ -13,6 +13,8 @@
 #   - a shader measured at or above the line is not heavy in the table (it grew, or is new): the
 #     failure prints the row to add to cmake/shader-costs.txt;
 #   - a heavy shader measured under half the line (it shrank, and holds a pool slot for nothing);
+#   - any shader measured over the ceiling, ENGINE_SHADER_PEAK_CEILING_MB (more than the smallest
+#     machine that builds the tree can give one compile; roadmap F31);
 #   - a shader's SPIR-V exists with no measurement beside it (built by something other than the
 #     meter, so the check cannot see it).
 # A shader not built yet has neither and is counted, not failed. The half-line hysteresis keeps a
@@ -36,12 +38,15 @@ function(_engine_shader_pool_problems pool_file ninja out_var summary_var)
   set(_problems "")
   file(STRINGS "${pool_file}" _pool_lines)
   set(_line_mb "")
+  set(_ceiling_mb "")
   set(_pool "")
   set(_depth "")
   set(_entries "")
   foreach(_l IN LISTS _pool_lines)
     if(_l MATCHES "^line_mb ([0-9]+)$")
       set(_line_mb "${CMAKE_MATCH_1}")
+    elseif(_l MATCHES "^ceiling_mb ([0-9]+)$")
+      set(_ceiling_mb "${CMAKE_MATCH_1}")
     elseif(_l MATCHES "^pool (.+)$")
       set(_pool "${CMAKE_MATCH_1}")
     elseif(_l MATCHES "^depth ([0-9]+)$")
@@ -50,8 +55,8 @@ function(_engine_shader_pool_problems pool_file ninja out_var summary_var)
       list(APPEND _entries "${CMAKE_MATCH_1}")
     endif()
   endforeach()
-  if(_line_mb STREQUAL "" OR _pool STREQUAL "" OR _depth STREQUAL "")
-    list(APPEND _problems "${pool_file} has no line, pool or depth; configure again")
+  if(_line_mb STREQUAL "" OR _ceiling_mb STREQUAL "" OR _pool STREQUAL "" OR _depth STREQUAL "")
+    list(APPEND _problems "${pool_file} has no line, ceiling, pool or depth; configure again")
     set(${out_var} "${_problems}" PARENT_SCOPE)
     set(${summary_var} "" PARENT_SCOPE)
     return()
@@ -144,6 +149,9 @@ function(_engine_shader_pool_problems pool_file ninja out_var summary_var)
       continue()
     endif()
     math(EXPR _measured "${_measured} + 1")
+    if(_peak GREATER _ceiling_mb)
+      list(APPEND _problems "${_stem} measured ${_peak} MiB, over the ceiling of ${_ceiling_mb} MiB that the smallest machine building the tree can give one compile (ENGINE_SHADER_PEAK_CEILING_MB, cmake/EngineShaderCosts.cmake): bring the shader's compile down, or raise the ceiling on docs/experiments/resolve-cold-compile.md naming the machine that pays for it")
+    endif()
     if(NOT _peak LESS _line_mb)
       list(APPEND _rows "${_stem} ${_peak} ${_seconds}")
     endif()
@@ -155,7 +163,7 @@ function(_engine_shader_pool_problems pool_file ninja out_var summary_var)
   endforeach()
   list(LENGTH _entries _count)
   string(JOIN ", " _rows_shown ${_rows})
-  set(${summary_var} "${_count} shader compiles, ${_heavy_count} heavy in ${_pool} at depth ${_depth}, ${_measured} measured, ${_unbuilt} not built; at or above the line: ${_rows_shown}" PARENT_SCOPE)
+  set(${summary_var} "${_count} shader compiles, ${_heavy_count} heavy in ${_pool} at depth ${_depth}, ${_measured} measured, ${_unbuilt} not built, ceiling ${_ceiling_mb} MiB; at or above the line: ${_rows_shown}" PARENT_SCOPE)
   set(${out_var} "${_problems}" PARENT_SCOPE)
 endfunction()
 
@@ -241,7 +249,7 @@ if(SELF_TEST)
   set(_b "${_dir}/build")
   file(MAKE_DIRECTORY "${_b}/sh")
   function(_fixture pool_body heavy_measured light_measured)
-    file(WRITE "${_b}/pool.txt" "line_mb 1536\npool engine_shader_heavy\ndepth 2\nshader big|TRUE|sh/big.spv|${_b}/sh/big.cost\nshader small|FALSE|sh/small.spv|${_b}/sh/small.cost\nshader later|FALSE|sh/later.spv|${_b}/sh/later.cost\n")
+    file(WRITE "${_b}/pool.txt" "line_mb 1536\nceiling_mb 13000\npool engine_shader_heavy\ndepth 2\nshader big|TRUE|sh/big.spv|${_b}/sh/big.cost\nshader small|FALSE|sh/small.spv|${_b}/sh/small.cost\nshader later|FALSE|sh/later.spv|${_b}/sh/later.cost\n")
     file(WRITE "${_b}/build.ninja" "${pool_body}")
     file(REMOVE "${_b}/sh/big.cost" "${_b}/sh/small.cost" "${_b}/sh/small.spv")
     if(NOT heavy_measured STREQUAL "")
@@ -263,6 +271,8 @@ if(SELF_TEST)
     "a light shader grew to just under the line|${_good}|12699|1535|0|-"
     "a heavy shader shrank under half the line|${_good}|700|997|1|under half the line"
     "a heavy shader shrank, not under half|${_good}|800|997|0|-"
+    "a heavy shader at the ceiling|${_good}|13000|997|0|-"
+    "a heavy shader over the ceiling|${_good}|13001|997|1|over the ceiling of 13000"
     "a SPIR-V with no measurement|${_good}|12699|none|1|not compiled through tools/shader_meter")
   foreach(_case IN LISTS _cases)
     string(REPLACE "|" ";" _parts "${_case}")

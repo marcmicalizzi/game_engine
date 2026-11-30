@@ -150,8 +150,36 @@ function(_engine_shader_include_tree source out_var)
   set(${out_var} "${_result}" PARENT_SCOPE)
 endfunction()
 
+# The optimizer a compile runs (roadmap F31; docs/experiments/resolve-cold-compile.md, "Where
+# slangc's memory goes"). `-O2` is Slang's own HIGH preset of spirv-opt passes, which every shader
+# compiles with unless its engine_shaders() call names OPTIMIZER large-function. That preset is the
+# same 46 passes in the same order, given to spirv-opt as flags after `-O0` (which then runs exactly
+# them: -O0 plus the HIGH list as flags writes -O2's bytes, checked on 2026-11-29), with one change:
+# its two RedundancyElimination passes are LocalRedundancyElimination. The global pass numbers values
+# across the whole dominator tree and copies its table at every node, and on a module that slangc
+# inlines into one function of 300,000 instructions (the material resolve's) that copy is the
+# compile's peak: 29,982 MiB for the largest variant, 2,383 MiB with the local pass. Keep the list in
+# Slang's order when the release moves (slang-glslang.cpp, glslang_optimizeSPIRV): compiled with
+# `large-function` minus the change, a module must still write -O2's bytes.
+set(ENGINE_SHADER_OPT_LARGE_FUNCTION
+  --wrap-opkill --eliminate-dead-branches --merge-return --inline-entry-points-exhaustive
+  --eliminate-dead-functions --eliminate-dead-code-aggressive --private-to-local
+  --eliminate-local-single-block --eliminate-local-single-store --eliminate-dead-code-aggressive
+  --scalar-replacement=100 --convert-local-access-chains --eliminate-local-single-block
+  --eliminate-local-single-store --eliminate-dead-code-aggressive --compact-ids
+  --eliminate-local-multi-store --eliminate-dead-code-aggressive --ccp --eliminate-dead-code-aggressive
+  --loop-unroll --eliminate-dead-branches
+  --local-redundancy-elimination   # HIGH: --redundancy-elimination
+  --combine-access-chains --simplify-instructions --scalar-replacement=100
+  --convert-local-access-chains --eliminate-local-single-block --eliminate-local-single-store
+  --eliminate-dead-code-aggressive --ssa-rewrite --eliminate-dead-code-aggressive --vector-dce
+  --eliminate-dead-inserts --eliminate-dead-branches --simplify-instructions --if-conversion
+  --copy-propagate-arrays --reduce-load-size --eliminate-dead-code-aggressive --merge-blocks
+  --local-redundancy-elimination   # HIGH: --redundancy-elimination
+  --eliminate-dead-branches --merge-blocks --simplify-instructions --compact-ids)
+
 function(engine_shaders)
-  set(_one NAME PROFILE)
+  set(_one NAME PROFILE OPTIMIZER)
   set(_multi SOURCES FLAGS DEPENDS)
   cmake_parse_arguments(SH "" "${_one}" "${_multi}" ${ARGN})
   if(NOT SH_NAME OR NOT SH_SOURCES)
@@ -159,6 +187,13 @@ function(engine_shaders)
   endif()
   if(NOT SH_PROFILE)
     set(SH_PROFILE spirv_1_6)
+  endif()
+  if(NOT SH_OPTIMIZER OR SH_OPTIMIZER STREQUAL "slang")
+    set(_opt -O2)
+  elseif(SH_OPTIMIZER STREQUAL "large-function")
+    set(_opt -O0 -Xspirv-opt... ${ENGINE_SHADER_OPT_LARGE_FUNCTION} -X.)
+  else()
+    message(FATAL_ERROR "engine_shaders: OPTIMIZER is '${SH_OPTIMIZER}': `slang` (the default, -O2) or `large-function`")
   endif()
   set(_target engine_shaders_${SH_NAME})
   add_library(${_target} INTERFACE)
@@ -203,7 +238,7 @@ function(engine_shaders)
       OUTPUT "${_spv}" "${_cost}"
       COMMAND engine_shader_meter ${_cache_args} "${_cost}" "${ENGINE_SLANGC}" "${_abs}"
               -target spirv -profile ${SH_PROFILE} -emit-spirv-directly
-              -fvk-use-entrypoint-name -O2 -warnings-disable 41012 ${SH_FLAGS}
+              -fvk-use-entrypoint-name ${_opt} -warnings-disable 41012 ${SH_FLAGS}
               -o "${_spv}"
       DEPENDS "${_abs}" ${_included} ${_scanned}
       ${_pool}
@@ -220,7 +255,11 @@ function(engine_shaders)
     list(APPEND _headers "${_header}")
     # Manifest entry for the runtime shader library (gfx::ShaderLibrary): where the source and
     # the SPIR-V live and how slangc was invoked, so a running app can recompile on edit.
-    set(_args "\"-target\", \"spirv\", \"-profile\", \"${SH_PROFILE}\", \"-emit-spirv-directly\", \"-fvk-use-entrypoint-name\", \"-O2\", \"-warnings-disable\", \"41012\"")
+    set(_args "\"-target\", \"spirv\", \"-profile\", \"${SH_PROFILE}\", \"-emit-spirv-directly\", \"-fvk-use-entrypoint-name\"")
+    foreach(_flag IN LISTS _opt)
+      string(APPEND _args ", \"${_flag}\"")
+    endforeach()
+    string(APPEND _args ", \"-warnings-disable\", \"41012\"")
     foreach(_flag IN LISTS SH_FLAGS)
       string(APPEND _args ", \"${_flag}\"")
     endforeach()
@@ -229,6 +268,7 @@ function(engine_shaders)
   endforeach()
   add_custom_target(${_target}_build DEPENDS ${_headers})
   add_dependencies(${_target} ${_target}_build)
+  set_property(GLOBAL APPEND PROPERTY ENGINE_SHADER_BUILD_TARGETS ${_target}_build)
   target_include_directories(${_target} INTERFACE "${_gen}/include")
   message(STATUS "engine shaders: ${SH_NAME} (${SH_PROFILE})")
 endfunction()
@@ -247,6 +287,13 @@ function(engine_write_shader_manifest)
     "{\n  \"slangc\": \"${ENGINE_SLANGC}\",\n  \"shaders\": [\n    ${_joined}\n  ]\n}\n")
   list(LENGTH _entries _count)
   message(STATUS "engine shaders: manifest with ${_count} shaders at ${CMAKE_BINARY_DIR}/shaders/manifest.json")
+  # Every shader of the build as one target, so a build can compile them before anything else and
+  # keep the C++ jobs away from the heavy compiles (tools/remote-build.ps1; roadmap F31).
+  get_property(_build_targets GLOBAL PROPERTY ENGINE_SHADER_BUILD_TARGETS)
+  add_custom_target(engine_shaders_all)
+  if(_build_targets)
+    add_dependencies(engine_shaders_all ${_build_targets})
+  endif()
   _engine_shader_pool_finalize()
 endfunction()
 
@@ -281,10 +328,16 @@ function(_engine_shader_pool_finalize)
     endif()
   endforeach()
 
+  # What is free, not what is installed (EngineShaderCosts.cmake says why); read once, here, so the
+  # depth is the configure's and build.shader_pool can hold build.ninja to it.
   cmake_host_system_information(RESULT _physical_mb QUERY TOTAL_PHYSICAL_MEMORY)
+  cmake_host_system_information(RESULT _free_mb QUERY AVAILABLE_PHYSICAL_MEMORY)
+  if(_free_mb GREATER _physical_mb OR _free_mb LESS 1)
+    set(_free_mb "${_physical_mb}")
+  endif()
   if(ENGINE_SHADER_HEAVY_JOBS STREQUAL "auto")
-    engine_shader_pool_depth("${_physical_mb}" _depth ${_heavy_peaks})
-    set(_how "auto: a third of ${_physical_mb} MiB")
+    engine_shader_pool_depth("${_free_mb}" _depth ${_heavy_peaks})
+    set(_how "auto: a third of ${_free_mb} MiB free of ${_physical_mb}")
   elseif(ENGINE_SHADER_HEAVY_JOBS MATCHES "^[1-9][0-9]*$")
     set(_depth "${ENGINE_SHADER_HEAVY_JOBS}")
     set(_how "ENGINE_SHADER_HEAVY_JOBS")
@@ -293,7 +346,7 @@ function(_engine_shader_pool_finalize)
   endif()
   set_property(GLOBAL APPEND PROPERTY JOB_POOLS "${ENGINE_SHADER_HEAVY_POOL}=${_depth}")
 
-  set(_text "line_mb ${ENGINE_SHADER_HEAVY_MB}\npool ${ENGINE_SHADER_HEAVY_POOL}\ndepth ${_depth}\n")
+  set(_text "line_mb ${ENGINE_SHADER_HEAVY_MB}\nceiling_mb ${ENGINE_SHADER_PEAK_CEILING_MB}\npool ${ENGINE_SHADER_HEAVY_POOL}\ndepth ${_depth}\n")
   foreach(_entry IN LISTS _pool_entries)
     string(APPEND _text "shader ${_entry}\n")
   endforeach()

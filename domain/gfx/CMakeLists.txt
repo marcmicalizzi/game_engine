@@ -7,8 +7,13 @@
 # scene.slang, and visibility_resolve.slang (which visibility_resolve_rt.slang includes with the
 # shadow rays defined in, and the two _water modules with the water branch) reach exactly the
 # shaders that include them (cmake/EngineShaders.cmake).
-engine_shaders(NAME gfx SOURCES shaders/cluster_mesh.slang shaders/cluster_cull.slang
-                             shaders/cluster_sw_raster.slang shaders/visibility_resolve.slang
+# The material resolve's sixteen modules are a call of their own because slangc inlines each into
+# one function of up to 300,000 instructions, and spirv-opt's global redundancy elimination over a
+# function that size is the build's largest memory cost (30 GB for the largest variant): they take
+# the `large-function` optimizer, Slang's -O2 with that pass made block-local (roadmap F31,
+# cmake/EngineShaders.cmake, docs/experiments/resolve-cold-compile.md).
+engine_shaders(NAME gfx_resolve OPTIMIZER large-function
+                             SOURCES shaders/visibility_resolve.slang
                              shaders/visibility_resolve_rt.slang
                              shaders/visibility_resolve_water.slang
                              shaders/visibility_resolve_rt_water.slang
@@ -23,7 +28,9 @@ engine_shaders(NAME gfx SOURCES shaders/cluster_mesh.slang shaders/cluster_cull.
                              shaders/visibility_resolve_terrain_stochastic.slang
                              shaders/visibility_resolve_rt_terrain_stochastic.slang
                              shaders/visibility_resolve_water_terrain_stochastic.slang
-                             shaders/visibility_resolve_rt_water_terrain_stochastic.slang
+                             shaders/visibility_resolve_rt_water_terrain_stochastic.slang)
+engine_shaders(NAME gfx SOURCES shaders/cluster_mesh.slang shaders/cluster_cull.slang
+                             shaders/cluster_sw_raster.slang
                              shaders/resolve_half_sun.slang
                              # R154: where each pixel's surface was last frame, from the visibility buffer.
                              shaders/motion.slang
@@ -53,7 +60,7 @@ engine_module(NAME gfx LAYER domain
           src/pipeline_batch.cpp
           src/gpu_timer.cpp src/acceleration.cpp src/cluster_acceleration.cpp src/opacity_micromap.cpp
           src/display_probe.cpp src/rt_keep.cpp src/image_chunks.cpp src/light_grid.cpp)
-target_link_libraries(engine_gfx PUBLIC engine_shaders_gfx)
+target_link_libraries(engine_gfx PUBLIC engine_shaders_gfx engine_shaders_gfx_resolve)
 # The display probe (display_probe.h, E39) asks DXGI for the outputs' luminances on Windows.
 if(WIN32)
   target_link_libraries(engine_gfx PRIVATE dxgi)
