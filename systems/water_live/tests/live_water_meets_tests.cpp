@@ -133,3 +133,46 @@ TEST_CASE("water_live: a domain with no baked water near it asks nothing") {
   CHECK(drawn.asked == 0);
   CHECK(d.baked_cells_asked == 0);
 }
+
+TEST_CASE("water_live: an open edge meets the baked water drawn just past it, or nothing") {
+  // W223, part 2 (water_live.md, "An open edge meets the water beside it"): the north edge at
+  // z = -48 against the brook's sheet, the south edge open on dry ground.
+  scene::LiveWater block = meets_block();
+  block.open_north = true;
+  block.open_south = true;
+  std::vector<scene::WaterChannel> channels{brook()};
+  water_live::DomainWaters waters;
+  waters.channels = {channels.data(), channels.size()};
+  Drawn drawn;  // the sheet from z = -48
+  waters.drawn = water_live::BakedDrawn{&drawn_at, &drawn};
+  DomainDesc d;
+  std::string error;
+  REQUIRE_MESSAGE(water_live::domain_from_block(block, d, &error, nullptr, &waters), error);
+  const water_live::EdgeMeets& north = d.meets[water_live::k_edge_north];
+  CHECK(north.name == "brook");
+  CHECK(north.channel);
+  CHECK(north.index == 0);
+  CHECK(north.cells == 8);
+  CHECK(north.edge_cells == 8);
+  CHECK(north.first == 0);
+  CHECK(north.last == 7);
+  const water_live::EdgeMeets& south = d.meets[water_live::k_edge_south];
+  CHECK(south.name.empty());
+  CHECK(south.edge_cells == 8);
+  CHECK(d.meets[water_live::k_edge_west].edge_cells == 0);  // a wall
+  // A sheet that starts 0.4 m past the edge is met by the second row of points (0.75 m out).
+  drawn.half = 0.6;
+  REQUIRE(water_live::domain_from_block(block, d, &error, nullptr, &waters));
+  CHECK(d.meets[water_live::k_edge_north].name == "brook");
+  // One that starts 0.8 m past it is not: the edge lets its water into nothing.
+  drawn.half = 0.2;
+  REQUIRE(water_live::domain_from_block(block, d, &error, nullptr, &waters));
+  CHECK(d.meets[water_live::k_edge_north].name.empty());
+  // Without the host's answer nothing is met.
+  waters.drawn = water_live::BakedDrawn{};
+  drawn.half = 1.0;
+  block.size = Vec2{4.0f, 1.0f};  // clear of W211's rough rule
+  block.origin.z = -51.0;
+  REQUIRE_MESSAGE(water_live::domain_from_block(block, d, &error, nullptr, &waters), error);
+  CHECK(d.meets[water_live::k_edge_north].name.empty());
+}

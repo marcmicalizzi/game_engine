@@ -60,6 +60,27 @@ struct DomainGrid {
   WorldPos origin;
 };
 
+/// **What an open edge meets** (W223; water_live.md, "An open edge meets the water beside it"): of
+/// the baked waters drawn just past the edge — at a point half a cell or a cell and a half outside
+/// it, abeam each of its cells — the one drawn past the most of its cells. The edge's outflow is
+/// handed to that water and counted; what the water does with it is W194's ledger. No name: the
+/// edge lets its water into nothing.
+struct EdgeMeets {
+  std::string name;
+  bool channel = false;
+  u32 index = 0;       // in `DomainWaters::channels`, or `bodies`
+  u32 cells = 0;       // of the edge's cells, those the water is drawn past
+  u32 first = 0;       // the first and last of them, along the edge from its low end
+  u32 last = 0;
+  u32 edge_cells = 0;  // the edge's cells
+};
+
+/// The edges in `DomainDesc::meets`' order, and their names.
+enum EdgeSide : u32 { k_edge_west = 0, k_edge_east = 1, k_edge_south = 2, k_edge_north = 3 };
+inline constexpr const char* k_edge_names[4] = {"west", "east", "south", "north"};
+/// How far past an edge its meeting is looked for, in cells: two rows of points.
+inline constexpr u32 k_meet_rows = 2;
+
 /// A domain as the host made it from the scene's block: the grid, the bed above the datum and the
 /// depth at tick 0, cell (x, y) at index y * nx + x; the edges, and the sources as the per-area
 /// rate the step takes (W211, 2026-11-28).
@@ -78,6 +99,8 @@ struct DomainDesc {
   // W223: the questions the rule beside baked water asked the host, and what the rule took.
   u64 baked_cells_asked = 0;
   f64 baked_check_ms = 0.0;
+  // W223: what each open edge meets, in `EdgeSide` order (a wall meets nothing).
+  EdgeMeets meets[4];
 };
 
 /// **The scene's ground, as the host reads it** (W211; water_live.md, "A domain over a scene's own
@@ -127,6 +150,12 @@ bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::stri
 /// counts the questions that took.
 bool check_baked_water(const scene::LiveWater& block, const DomainWaters& waters,
                        std::string* error, u64* cells_asked = nullptr);
+
+/// What each of the block's open edges meets (W223; `domain_from_block` calls it for a live
+/// domain): `out` in `EdgeSide` order, nothing for a wall or without `waters.drawn`. A claimed body
+/// (`start_body`) meets no edge. `cells_asked`, when given, grows by the questions it asked.
+void edge_meets(const scene::LiveWater& block, const DomainWaters& waters, EdgeMeets out[4],
+                u64* cells_asked = nullptr);
 
 /// A tick owed: its number and its length in the state's time (1/60 s times the world rate the
 /// host published for it; 0 at a rate of 0 or past `k_fastest_world_rate`).

@@ -134,3 +134,64 @@ TEST_CASE("engine-view: a live domain stands right up to a brook's drawn water, 
                   refused.output);
   }
 }
+
+TEST_CASE("engine-view: an open edge against the brook hands its outflow to it, counted") {
+  // W223, part 2 (water_live.md, "An open edge meets the water beside it"): the domain against the
+  // brook's sheet, its north edge open, a source of 0.5 m^3/s over two rows across its middle,
+  // 1.5 m from the edge (a source against a transmissive edge draws water in through it, since the
+  // copied ghost carries the inward flow the source drives). The water that crosses the edge is
+  // reported under the brook's name, and the account closes.
+  const test::TempDir tmp("live_water_meets_out");
+  const std::string scene = tmp.file("scene.json");
+  REQUIRE(io::write_file(scene, meets_scene(3.5, R"(, "open_north": true,
+    "sources": [{"min": [0, 1.5], "max": [12, 2], "discharge_m3s": 0.5}])")) == io::Status::Ok);
+  const Run run = run_view({"--scene", scene, "--offscreen", "--frames", "300", "--width", "64",
+                            "--height", "36", "--audio", "off"});
+  if constexpr (!k_live_and_baked) {
+    if (run.exit_code != 3) CHECK(run.exit_code == 1);
+  } else if (run.exit_code == 3) {
+    MESSAGE("engine-view unavailable here: " << run.output);
+  } else {
+    REQUIRE_MESSAGE(run.exit_code == 0, run.output);
+    CHECK(run.output.find("its open north edge hands what crosses it to the baked channel "
+                          "\"brook\" (48 of its 48 cells)") != std::string::npos);
+    JsonValue summary;
+    REQUIRE_MESSAGE(summary_of(run, summary), run.output);
+    const JsonValue* block = summary.find("live_water");
+    REQUIRE_MESSAGE((block != nullptr && block->is_object()), run.output);
+    CHECK(number(*block, "ticks_stepped") == 300.0);
+    CHECK(number(*block, "overruns") == 0.0);
+    const JsonValue* edges = block->find("edges");
+    REQUIRE((edges != nullptr && edges->is_array() && edges->size() == 1));
+    const JsonValue& north = (*edges)[0];
+    CHECK(std::string(north.find("edge")->as_string()) == "north");
+    CHECK(std::string(north.find("meets")->as_string()) == "brook");
+    CHECK(std::string(north.find("meets_kind")->as_string()) == "channel");
+    CHECK(number(north, "cells_met") == 48.0);
+    CHECK(number(north, "cells") == 48.0);
+    // Water has crossed, all of it into the brook (the only open edge), and far more than the
+    // account's bound could hide.
+    const f64 out = number(north, "out_m3");
+    CHECK(out == number(*block, "open_out_m3"));
+    CHECK(out > 0.05 * number(*block, "source_m3"));
+    CHECK(out >= 100.0 * number(*block, "account_bound_m3"));
+    CHECK(std::fabs(number(*block, "account_drift_m3")) <= number(*block, "account_bound_m3"));
+    MESSAGE("into the brook: source " << number(*block, "source_m3") << " out " << out
+                                      << " held " << number(*block, "volume_m3") << " drift "
+                                      << number(*block, "account_drift_m3") << " bound "
+                                      << number(*block, "account_bound_m3"));
+    // The same domain with its south edge open instead lets its water into nothing.
+    REQUIRE(io::write_file(scene, meets_scene(3.5, R"(, "open_south": true,
+    "sources": [{"min": [0, 0], "max": [12, 0.5], "discharge_m3s": 0.5}])")) == io::Status::Ok);
+    const Run south = run_view({"--scene", scene, "--offscreen", "--frames", "4", "--width", "64",
+                                "--height", "36", "--audio", "off"});
+    REQUIRE_MESSAGE(south.exit_code == 0, south.output);
+    JsonValue second;
+    REQUIRE(summary_of(south, second));
+    const JsonValue* edges2 = second.find("live_water")->find("edges");
+    REQUIRE((edges2 != nullptr && edges2->is_array() && edges2->size() == 1));
+    CHECK(std::string((*edges2)[0].find("edge")->as_string()) == "south");
+    CHECK(std::string((*edges2)[0].find("meets")->as_string()) == "nothing");
+    CHECK(std::string((*edges2)[0].find("meets_kind")->as_string()) == "nothing");
+  }
+}

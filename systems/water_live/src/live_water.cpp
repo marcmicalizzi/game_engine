@@ -301,6 +301,83 @@ bool check_baked_water(const scene::LiveWater& block, const DomainWaters& waters
   return true;
 }
 
+void edge_meets(const scene::LiveWater& block, const DomainWaters& waters, EdgeMeets out[4],
+                u64* cells_asked) {
+  for (u32 e = 0; e < 4; ++e)
+    out[e] = EdgeMeets{};
+  u32 nx = 0, ny = 0;
+  grid_of(block, nx, ny);
+  if (waters.drawn.at == nullptr || nx == 0 || ny == 0) return;
+  const bool open[4] = {block.open_west, block.open_east, block.open_south, block.open_north};
+  const f64 cell = static_cast<f64>(block.cell_m);
+  const f64 reach = static_cast<f64>(k_meet_rows) * cell;
+  const Rect d = domain_rect(block);
+  u64 asked = 0;
+  for (u32 e = 0; e < 4; ++e) {
+    if (!open[e]) continue;
+    const bool along_z = e == k_edge_west || e == k_edge_east;
+    const u32 n = along_z ? ny : nx;
+    EdgeMeets& m = out[e];
+    m.edge_cells = n;
+    // The strip `k_meet_rows` cells wide past the edge, for the rough footprints.
+    Rect strip = d;
+    if (e == k_edge_west) {
+      strip.x1 = d.x0;
+      strip.x0 = d.x0 - reach;
+    } else if (e == k_edge_east) {
+      strip.x0 = d.x1;
+      strip.x1 = d.x1 + reach;
+    } else if (e == k_edge_south) {
+      strip.z1 = d.z0;
+      strip.z0 = d.z0 - reach;
+    } else {
+      strip.z0 = d.z1;
+      strip.z1 = d.z1 + reach;
+    }
+    // How many of the edge's cells water (channel, k) is drawn past, and the first and last.
+    const auto take = [&](bool channel, u32 k, const std::string& name) {
+      u32 met = 0, first = 0, last = 0;
+      for (u32 i = 0; i < n; ++i) {
+        const f64 along = (i + 0.5) * cell;
+        bool hit = false;
+        for (u32 r = 0; r < k_meet_rows && !hit; ++r) {
+          const f64 past = (r + 0.5) * cell;
+          f64 x = d.x0 + along;
+          f64 z = d.z0 + along;
+          if (e == k_edge_west) x = d.x0 - past;
+          if (e == k_edge_east) x = d.x1 + past;
+          if (e == k_edge_south) z = d.z0 - past;
+          if (e == k_edge_north) z = d.z1 + past;
+          ++asked;
+          hit = baked_drawn(waters, channel, k, x, z);
+        }
+        if (!hit) continue;
+        if (met == 0) first = i;
+        last = i;
+        ++met;
+      }
+      if (met <= m.cells) return;
+      m.name = name;
+      m.channel = channel;
+      m.index = k;
+      m.cells = met;
+      m.first = first;
+      m.last = last;
+    };
+    for (u32 k = 0; k < static_cast<u32>(waters.bodies.size()); ++k) {
+      const scene::WaterBody& body = waters.bodies[k];
+      if (!block.start_body.empty() && body.name == block.start_body) continue;
+      if (overlaps(body_rough(body), strip)) take(false, k, body.name);
+    }
+    for (u32 k = 0; k < static_cast<u32>(waters.channels.size()); ++k) {
+      Rect rough;
+      if (channel_overlaps(waters.channels[k], strip, &rough))
+        take(true, k, waters.channels[k].name);
+    }
+  }
+  if (cells_asked != nullptr) *cells_asked += asked;
+}
+
 bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::string* error,
                        const DomainGround* ground, const DomainWaters* waters) {
   out = DomainDesc{};
@@ -341,6 +418,7 @@ bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::stri
   if (out.live && waters != nullptr) {
     const auto start_check = std::chrono::steady_clock::now();
     const bool ok = check_baked_water(block, *waters, error, &out.baked_cells_asked);
+    if (ok) edge_meets(block, *waters, out.meets, &out.baked_cells_asked);  // W223's edges
     out.baked_check_ms =
         std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - start_check)
             .count();

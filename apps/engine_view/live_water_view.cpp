@@ -296,6 +296,7 @@ struct State {
   // W223: what the rule beside baked water asked of the water's footprints, and took.
   u64 baked_cells_asked = 0;
   f64 baked_check_ms = 0.0;
+  water_live::EdgeMeets meets[4];  // W223: what each open edge hands its outflow to
   const f64* world_rate = nullptr;
   bool said_freeze = false;
   // W192: the renderer, and the scene's body drawn from this domain (its live body index), or ~0u.
@@ -461,6 +462,19 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
   state->start_body = domain.start_body;
   state->baked_cells_asked = domain.baked_cells_asked;
   state->baked_check_ms = domain.baked_check_ms;
+  // W223 (water_live.md, "An open edge meets the water beside it"): said once at the load, for each
+  // open edge that gives its water to baked water.
+  for (u32 e = 0; e < 4; ++e) {
+    state->meets[e] = domain.meets[e];
+    const water_live::EdgeMeets& m = domain.meets[e];
+    if (!domain.live || m.name.empty()) continue;
+    std::fprintf(stderr,
+                 "engine-view: live water \"%s\": its open %s edge hands what crosses it to the "
+                 "baked %s \"%s\" (%u of its %u cells), counted; the baked water does nothing "
+                 "with it yet (W194)\n",
+                 domain.name.c_str(), water_live::k_edge_names[e], m.channel ? "channel" : "body",
+                 m.name.c_str(), m.cells, m.edge_cells);
+  }
   if (domain.live && !domain.start_body.empty())
     std::fprintf(stderr,
                  "engine-view: live water \"%s\" starts from the baked body \"%s\", which is still "
@@ -607,7 +621,26 @@ JsonValue live_water_summary() {
   // W223: the rule beside baked water's questions and what they took (0 for a scene with none).
   out.set("baked_cells_asked", s.baked_cells_asked);
   out.set("baked_check_ms", s.baked_check_ms);
-  if (!s.start_body.empty()) {
+  // W223: each open edge, what it meets and what crossed it. The card's ledger keeps one sum for
+  // every open edge, so an edge's own volume is that sum where it is the only open edge.
+  const water_state::Edge sides[4] = {edges.west, edges.east, edges.south, edges.north};
+  u32 open_count = 0;
+  for (const water_state::Edge e : sides)
+    if (e == water_state::Edge::open) ++open_count;
+  JsonValue crossings = JsonValue::array();
+  for (u32 e = 0; e < 4; ++e) {
+    if (sides[e] != water_state::Edge::open) continue;
+    const water_live::EdgeMeets& m = s.meets[e];
+    JsonValue item = JsonValue::object();
+    item.set("edge", water_live::k_edge_names[e]);
+    item.set("meets", m.name.empty() ? "nothing" : m.name);
+    item.set("meets_kind", m.name.empty() ? "nothing" : (m.channel ? "channel" : "body"));
+    item.set("cells_met", u64{m.cells});
+    item.set("cells", u64{m.edge_cells});
+    if (open_count == 1) item.set("out_m3", st.open_out_m3);
+    crossings.push_back(std::move(item));
+  }
+  out.set("edges", std::move(crossings));  if (!s.start_body.empty()) {
     out.set("start_body", s.start_body);
     out.set("start_body_drawn_baked", true);  // R266
   }
