@@ -210,11 +210,14 @@ struct Gpu {
 };
 
 // Every tunable a case here sets goes back to its own default when the case leaves, by a failed
-// REQUIRE as well as at its end.
+// REQUIRE as well as at its end. `far_sun` too: the shaded case's probe sets it to 0, and until
+// R260's second mend it was not reset, so the probe's 0 leaked into the next tier's shots and the
+// `--raster rt --shadows rt` tier was drawn with the far field's sun ray off.
 struct RestoreReflect {
   ~RestoreReflect() {
     for (const char* name : {"renderer.reflect.surfaces", "renderer.reflect.shell_m",
-                             "renderer.rt.cache", "renderer.reflect.far"}) {
+                             "renderer.rt.cache", "renderer.reflect.far",
+                             "renderer.reflect.far_sun"}) {
       if (tunables::Tunable* t = tunables::find(name)) t->reset();
     }
   }
