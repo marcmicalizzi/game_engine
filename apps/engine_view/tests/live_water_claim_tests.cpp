@@ -137,6 +137,12 @@ TEST_CASE("engine-view: a baked body a live domain starts from is not drawn whil
                      "2", "--width", "64", "--height", "36", "--audio", "off"});
   };
   const Run live = run_scene("live");
+  // Called here in every configuration, not only in the live half: a helper a discarded branch
+  // alone names is one Clang refuses in a build without the capability.
+  JsonValue summary;
+  const bool summarized = summary_of(live, summary);
+  const f64 live_instances = number(summary, "instances");
+  const f64 pond = pond_volume_m3();
   if constexpr (!k_claim_both) {  // either capability off: the scene is refused
     if (live.exit_code != 3) {
       CHECK(live.exit_code == 1);
@@ -150,8 +156,7 @@ TEST_CASE("engine-view: a baked body a live domain starts from is not drawn whil
                            "\"pond\", which is its water at tick 0 and is not drawn baked") !=
           std::string::npos);
     CHECK(live.output.find("still drawn baked") == std::string::npos);
-    JsonValue summary;
-    REQUIRE_MESSAGE(summary_of(live, summary), live.output);
+    REQUIRE_MESSAGE(summarized, live.output);
     const JsonValue* block = summary.find("live_water");
     REQUIRE_MESSAGE(block != nullptr, live.output);
     REQUIRE(block->is_object());
@@ -165,7 +170,6 @@ TEST_CASE("engine-view: a baked body a live domain starts from is not drawn whil
     // The water at tick 0 is the pond's: its level over its outline on the domain's grid, the
     // floats the card was given summed in double, so within single precision's rounding of a
     // depth of 0.7 m a cell (2^-24 of each cell's water, relative).
-    const f64 pond = pond_volume_m3();
     CHECK(pond > 30.0);
     CHECK(std::fabs(number(*block, "volume_m3_tick0") - pond) <= pond / 16777216.0);
     // The same scene with its tier baked draws the pond (and parks the grid body): the live run
@@ -175,7 +179,7 @@ TEST_CASE("engine-view: a baked body a live domain starts from is not drawn whil
     JsonValue baked_summary;
     REQUIRE_MESSAGE(summary_of(baked, baked_summary), baked.output);
     CHECK(baked.output.find("starts from the baked body") == std::string::npos);
-    CHECK(number(summary, "instances") == 2.0);
+    CHECK(live_instances == 2.0);
     CHECK(number(baked_summary, "instances") == 3.0);
     MESSAGE("claim: live instances " << number(summary, "instances") << ", baked instances "
                                      << number(baked_summary, "instances") << "; tick 0 "
