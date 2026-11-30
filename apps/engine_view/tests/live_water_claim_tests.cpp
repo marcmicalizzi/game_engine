@@ -4,9 +4,10 @@
 // 64 cells round it that names the pond as its `start_body`, drawn by a grid body. Live, the reader
 // makes no mesh and no instance of the pond (one of each fewer than the same scene with its tier
 // baked), the load says so once, and the water at tick 0 is the pond's; with no grid body to draw
-// the domain nothing is claimed and the pond stays drawn baked. Baked, the pond is drawn
-// to the bytes the scene with no `live_water` block draws. A build without either capability
-// refuses the scene with the registry's form of sentence, which is what the cases check there.
+// the domain, or under --stream, nothing is claimed and the pond stays drawn baked, once.
+// Baked, the pond is drawn to the bytes the scene with no `live_water` block draws. A build
+// without either capability refuses the scene with the registry's form of sentence, which is what
+// the cases check there.
 #include "view_process.h"
 
 #include <core/json/json.h>
@@ -169,7 +170,7 @@ TEST_CASE("engine-view: a baked body a live domain starts from is not drawn whil
     REQUIRE(claimed != nullptr);
     CHECK(claimed->as_bool());
     CHECK(block->find("start_body_drawn_baked") == nullptr);
-    CHECK(block->find("body_not_drawn") == nullptr);  // the grid body is lifted: the picture's water
+    CHECK(block->find("body_not_drawn") == nullptr);  // the grid body is lifted: the water drawn
     // The water at tick 0 is the pond's: its level over its outline on the domain's grid, the
     // floats the card was given summed in double, so within single precision's rounding of a
     // depth of 0.7 m a cell (2^-24 of each cell's water, relative).
@@ -239,6 +240,79 @@ TEST_CASE("engine-view: a start body nothing would draw live stays drawn baked")
     REQUIRE_MESSAGE(summary_of(baked, baked_summary), baked.output);
     CHECK(live_instances == 2.0);
     CHECK(number(baked_summary, "instances") == live_instances);
+  }
+}
+
+TEST_CASE("engine-view: a start body under --stream stays drawn baked, never twice") {
+  // The host's half of the claim: under --stream engine-view does not tell the read to claim, so
+  // the pond is drawn baked. Streaming then either holds (no grid body is lifted) or is refused by
+  // the settings (a deform pass for another reason), and the grid body lifted after all is left
+  // parked: either way one water draws the pond, the baked tier's instances, and the load says why.
+  const test::TempDir tmp("live_water_claim_stream");
+  REQUIRE(io::write_file(tmp.file("live.json"), scene_text("Live", true, true)) == io::Status::Ok);
+  REQUIRE(io::write_file(tmp.file("baked.json"), scene_text("Baked", true, true)) ==
+          io::Status::Ok);
+  const auto run_scene = [&tmp](const char* stem) {
+    return run_view({"--scene", tmp.file(std::string(stem) + ".json"), "--offscreen", "--stream",
+                     "--frames", "2", "--width", "64", "--height", "36", "--audio", "off"});
+  };
+  const Run live = run_scene("live");
+  JsonValue summary;
+  const bool summarized = summary_of(live, summary);
+  const f64 live_instances = number(summary, "instances");
+  if constexpr (!k_claim_both) {  // either capability off: the scene is refused
+    if (live.exit_code != 3) {
+      CHECK(live.exit_code == 1);
+      CHECK(live.output.find("which this build does not have") != std::string::npos);
+    }
+  } else if (live.exit_code == 3) {
+    MESSAGE("engine-view unavailable here: " << live.output);
+  } else {
+    REQUIRE_MESSAGE(live.exit_code == 0, live.output);
+    CHECK(live.output.find("is not drawn baked") == std::string::npos);
+    REQUIRE_MESSAGE(summarized, live.output);
+    const JsonValue* block = summary.find("live_water");
+    REQUIRE_MESSAGE(block != nullptr, live.output);
+    const JsonValue* claimed = block->find("start_body_claimed");
+    REQUIRE(claimed != nullptr);
+    CHECK_FALSE(claimed->as_bool());
+    const JsonValue* because = block->find("start_body_baked_because");
+    REQUIRE_MESSAGE(because != nullptr, live.output);
+    const std::string why(because->as_string());
+    const bool kept = why.find("left parked") != std::string::npos;
+    CHECK((why == "this run lifts no grid body" || kept));
+    CHECK(live.output.find("which stays drawn baked: nothing draws the live domain (" + why +
+                           ")") != std::string::npos);
+    const JsonValue* parked = block->find("body_not_drawn");
+    REQUIRE(parked != nullptr);
+    if (kept) CHECK(std::string(parked->as_string()) == "the baked body \"pond\" is drawn instead");
+    const Run baked = run_scene("baked");
+    REQUIRE_MESSAGE(baked.exit_code == 0, baked.output);
+    JsonValue baked_summary;
+    REQUIRE_MESSAGE(summary_of(baked, baked_summary), baked.output);
+    CHECK(number(baked_summary, "instances") == live_instances);
+    MESSAGE("stream: " << why << "; instances " << live_instances);
+    // A deform pass makes the settings refuse the streaming after the read, and the pool pass then
+    // lifts the grid body after all: it is left parked under the baked pond, said by both keys.
+    const Run refused =
+        run_view({"--scene", tmp.file("live.json"), "--offscreen", "--stream", "--deform",
+                  "identity", "--frames", "2", "--width", "64", "--height", "36", "--audio", "off"});
+    REQUIRE_MESSAGE(refused.exit_code == 0, refused.output);
+    JsonValue refused_summary;
+    REQUIRE_MESSAGE(summary_of(refused, refused_summary), refused.output);
+    const JsonValue* rblock = refused_summary.find("live_water");
+    REQUIRE_MESSAGE(rblock != nullptr, refused.output);
+    const JsonValue* rclaimed = rblock->find("start_body_claimed");
+    const JsonValue* rbecause = rblock->find("start_body_baked_because");
+    REQUIRE_MESSAGE((rclaimed != nullptr && rbecause != nullptr), refused.output);
+    CHECK_FALSE(rclaimed->as_bool());
+    CHECK(std::string(rbecause->as_string()) ==
+          "streaming was asked for, so the grid body the run lifted after all is left parked");
+    const JsonValue* rparked = rblock->find("body_not_drawn");
+    REQUIRE_MESSAGE(rparked != nullptr, refused.output);  // not lifted under the baked pond
+    CHECK(std::string(rparked->as_string()) == "the baked body \"pond\" is drawn instead");
+    CHECK(refused.output.find("is not drawn baked") == std::string::npos);
+    CHECK(number(refused_summary, "instances") == live_instances);
   }
 }
 

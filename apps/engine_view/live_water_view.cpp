@@ -362,7 +362,7 @@ struct State {
   f64 bed_load_ms = 0.0;
   f64 bed_point_diff_max_m = 0.0;
   std::string start_body;
-  bool start_claimed = false;  // R266: the reader made no mesh of it (`SceneData::live_water_start`)
+  bool start_claimed = false;  // R266: the reader made no mesh of it (`live_water_start`)
   std::string start_baked;     // R266: why an unclaimed start body stays drawn baked, or empty
   std::string body_not_drawn;  // W212: why the scene's grid body stays parked, or empty
   // W223: what the rule beside baked water asked of the water's footprints, and took.
@@ -602,6 +602,7 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
       state->registered = true;
       // W192: the body drawn from this domain is the grid body whose grid is the domain's.
       const renderer::GpuScene& scene = renderer.scene();
+      u32 lifted = ~0u;
       for (u32 k = 0; k < scene.water_live_count(); ++k) {
         const gfx::WaterLiveGrid* g = scene.water_live_grid(k);
         const WorldPos c = scene.water_live_corner(k);
@@ -611,11 +612,11 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
                           std::fabs(c.y - domain.grid.origin.y) < 1e-6 &&
                           std::fabs(c.z - domain.grid.origin.z) < 1e-6;
         if (same) {
-          state->body = k;
+          lifted = k;
           break;
         }
       }
-      if (scene.water_live_count() > 0 && state->body == ~0u) {
+      if (scene.water_live_count() > 0 && lifted == ~0u) {
         if (error != nullptr)
           *error = scene_path + ": no water body's grid is live domain \"" + domain.name +
                    "\"'s (the same corner, cells and cell size)";
@@ -623,6 +624,9 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
         return false;
       }
       state->renderer = &renderer;
+      // R266: a start body the read kept (streaming was asked for) is drawn baked, so a grid body
+      // the run lifted after all (streaming refused) stays parked rather than draw the pool twice.
+      if (state->start_claimed || domain.start_body.empty()) state->body = lifted;
       // R266: said once, what the scene's drawing left out; the reader claims the body only where
       // a grid body draws the domain, so an unclaimed one stays drawn baked, and why is said.
       if (state->start_claimed)
@@ -631,8 +635,10 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
                      "its water at tick 0 and is not drawn baked\n",
                      domain.name.c_str(), domain.start_body.c_str());
       else if (!domain.start_body.empty() && state->body == ~0u) {
-        state->start_baked = grid_body.empty() ? "the scene has no grid body"
-                                               : "this run lifts no grid body";
+        state->start_baked = grid_body.empty()  ? "the scene has no grid body"
+                             : lifted == ~0u    ? "this run lifts no grid body"
+                                                : "streaming was asked for, so the grid body "
+                                                  "the run lifted after all is left parked";
         std::fprintf(stderr,
                      "engine-view: live water \"%s\" starts from the baked body \"%s\", which "
                      "stays drawn baked: nothing draws the live domain (%s)\n",
@@ -643,10 +649,13 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
   // W212: a grid body nothing lifts stays parked under the ground; said, not silent. The state
   // still steps where it can.
   if (!grid_body.empty() && state->body == ~0u) {
+    // R266: lifted, and kept parked under the start body drawn baked.
+    const bool kept = !state->start_baked.empty() && renderer.scene().water_live_count() > 0;
     state->body_not_drawn = !domain.live           ? "the domain's tier is baked"
                             : !state->baked.empty() ? "the domain runs baked: " + state->baked
-                                                    : "this run lifts no grid body (a streamed "
-                                                      "scene's pool pass does not)";
+                            : kept ? "the baked body \"" + domain.start_body + "\" is drawn instead"
+                                   : "this run lifts no grid body (a streamed scene's pool pass "
+                                     "does not)";
     std::fprintf(stderr, "engine-view: water body \"%s\" is not drawn: %s\n", grid_body.c_str(),
                  state->body_not_drawn.c_str());
   }
