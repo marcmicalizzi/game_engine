@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "F31",
+  "reason": "F31: what-to-run.md's heavy pool says its auto depth is a third of the memory free at configure (no longer of what is installed) and that its table's figures are history since the resolve's large-function optimizer, with the ceiling build.shader_pool now holds; the measurement is on the experiment page",
+  "date": "2026-11-29",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/ci/what-to-run.md": 699
+  }
+}

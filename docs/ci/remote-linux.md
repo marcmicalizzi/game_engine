@@ -135,6 +135,7 @@ tools/remote-build.ps1 -Host titanxp -Test -Filter anim                # one mod
 tools/remote-build.ps1 -Host titanxp -Preset linux-server-debug -Test
 tools/remote-build.ps1 -Host titanxp -Test -Fetch .\out\titanxp        # bring the artefacts back
 tools/remote-build.ps1 -Host titanxp -Clean                            # drop the remote build tree
+tools/remote-build.ps1 -Host titanxp -Test -DryRun                     # print the remote script; connect to nothing
 ```
 
 It syncs the working tree, configures, builds with `-k 0`, runs CTest, streams everything to the
@@ -145,6 +146,25 @@ remote machine.
 One remote directory per local checkout, keyed by a hash of the checkout's path — the same rule
 `linux-build.ps1` applies to its volumes, and for the same reason: every agent worktree is a
 different tree and two of them must not share a build directory.
+
+### The shaders build first
+
+On 2026-11-29 the server's kernel killed `slangc` at 17.8 GB resident, compiling the resolve's
+largest module at step 278 of 838 with fifteen C++ compiles beside it (roadmap F31). Two things
+changed. The module itself now peaks at 2.4 GB on Windows, from 30 ([the resolve's cold
+compile](../experiments/resolve-cold-compile.md#where-slangcs-memory-goes-f31-2026-11-29)), and no
+shader may measure over the ceiling `build.shader_pool` holds. And the script builds
+`engine_shaders_all` — every `engine_shaders()` target — before the rest, so a heavy compile shares
+the machine only with other shader compiles: Ninja's heavy pool caps how many heavy compiles run at
+once but cannot keep the C++ jobs from running beside one, since a pool limits its own members and
+nothing else. The pool's depth is a third of the memory free at the configure, not of the 32 GB
+installed. `-DryRun` prints the script the build's one connection would run and connects to
+nothing; that is how the order was checked, the server leg not being run the night it was written:
+
+```
+cmake --build --preset linux-server --target engine_shaders_all -j $(nproc) -- -k 0 || build_status=$?
+cmake --build --preset linux-server -j $(nproc) -- -k 0 || build_status=$?
+```
 
 ### The sync, and what it costs
 

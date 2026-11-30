@@ -198,3 +198,58 @@ Compiled side by side in `create_pipelines`' batch (eight threads), the cold sta
 
 **What it does not change.** Every pixel computes what it computes today: the water module and the wet module are the same source's functions compiled into smaller entry points, so the picture is held as `modules` is held today (R151's cases, the water suite's `resolve_class_water_tests.cpp`), including R151's open finding that two modules may round one sum differently (2 pixels of 8.3 million by one code on the mountain).
 
+
+## Where slangc's memory goes (F31, 2026-11-29)
+
+**What this settles.** Why one `slangc` compile of `visibility_resolve_rt_water_terrain_stochastic` held 29,982 MiB for most of a minute (12,571 MiB at batch 61; the GPU server's kernel killed it at 17.8 GB resident on 2026-11-29, roadmap F31), and the mend: the compile's own optimizer, not the shader text, holds the peak, and one of its passes made block-local takes the largest module to **2,384 MiB**. Nothing in the renderer changes; the modules' bytes do (below, and what holds them).
+
+**The machine and the method.** This desktop (i9-10980XE, 64 GB, the RTX 5090 not involved), shared with two other rows compiling the old resolve and other agents building; the seconds are upper bounds and the peaks are each compile's own. Each experiment is the build's own command for one module (`build.ninja`'s `slangc ... -target spirv -profile spirv_1_6 -emit-spirv-directly -fvk-use-entrypoint-name -O2 -warnings-disable 41012`), run into scratch with the shader cache off and the process's private bytes sampled every 0.5 s. slangc's own switches (`slangc -h`): `-report-detailed-perf-benchmark` times its front end and every IR pass; `-report-downstream-time` times the downstream compiler, which for `-emit-spirv-directly` at `-O2` is the SPIRV-Tools optimizer inside `slang-glslang`; `-Xspirv-opt... <flags> -X.` hands flags to that optimizer, after its preset (Slang's `glslang_optimizeSPIRV`, read in its source), and at `-O0` instead of it.
+
+**The phases**, the largest module (269.7 s alone, peak 29,981 MiB at 157 s, 6,882,324 bytes):
+
+| phase | seconds | memory |
+|---|---|---|
+| front end: parse, semantic checking, IR generation | 0.58 | under 1 GB |
+| Slang's IR passes (`linkAndOptimizeIR`: specialization, simplification, legalization) | 0.86 | under 1 GB |
+| spirv-opt's preset (the rest of `generateOutput`) | about 267 | 2 GB to 90 s; 5 to 30 GB from 110 to 170 s; 1.4 GB to 230 s; 7.6 GB at 250 s |
+
+On `visibility_resolve_water_terrain_stochastic` (6,479 MiB, 55 s) the downstream time is 51.06 of the compile's 54.1 s. So the shader text's size reaches the peak only through the optimizer: the front end and Slang's own passes cost a second.
+
+**The pass that holds it.** Slang's `-O2` is a fixed list of 46 spirv-opt passes. Given as flags after `-O0`, the same list writes `-O2`'s bytes exactly (`water_terrain_stochastic`: 3,065,596 bytes, the same SHA-256), so the list can be cut and each cut measured. On that module:
+
+| the preset | peak MiB | seconds | bytes |
+|---|---|---|---|
+| all 46 (`-O2`) | 6,319 to 6,575 | 55 to 84 | 3,065,596 |
+| `-O1` (Slang's default preset, 14 passes) | 669 | 9.6 | 4,494,976 |
+| passes 1 to 16 (wrap, branch, return, exhaustive inlining, the early load and store passes) | 611 | 12.4 | 5,530,392 |
+| 1 to 17 (adds `LocalMultiStoreElim`, the SSA rewriter) | 804 | 25.8 | 5,803,184 |
+| all but the two `RedundancyElimination` passes (23 and 42) | 804 | 53.7 | 3,146,392 |
+| all but pass 23 | 3,369 | 64.3 | 3,065,544 |
+| all but pass 42 | 6,575 | 78.6 | 3,083,956 |
+| both made `LocalRedundancyElimination` | **804** | 50.8 | 3,123,908 (+1.9 %) |
+
+`RedundancyElimination` numbers values across a whole function and walks its dominator tree carrying the table of values seen so far, copied at every node; over the one function exhaustive inlining makes of the resolve (300,000 instructions, [above](#what-the-time-is-made-of)), the copies are the peak. Pass 23 runs on the function as inlined, before the SSA rewrite and the block merges, and holds the peak; pass 42 redoes nearly all its work (without 23 the module is 52 bytes from `-O2`'s). The local form numbers values within a block, as the driver's own compiler does across them after it. The largest module, the same cuts: pass 23 local and 42 kept, 12,347 MiB and 6,885,580 bytes; both local, **2,383 MiB** and 7,024,524 bytes (+2.1 %). `-skip-spirv-validation` changes nothing (Slang runs no validator in the optimizer). `-O1` would cut the peak as far, but drops most of the preset (the SPIR-V 47 % larger) and is a different program for the driver to compile; the local pass keeps the other 44 passes and their order.
+
+**The mend.** `engine_shaders(... OPTIMIZER large-function)` (`cmake/EngineShaders.cmake`) compiles with `-O0 -Xspirv-opt... <the 46 passes, both RE passes local> -X.`; the resolve's sixteen modules are a call of their own in `domain/gfx/CMakeLists.txt` that names it, and every other shader keeps `-O2`. The list is Slang's, in its order, so a Slang release that changes its preset is a list to read again (the check is the one above: the list with the two passes put back writes `-O2`'s bytes). What it asks of the renderer: nothing. The levers the brief also named — the shading paths as precompiled Slang modules, no one module carrying the water, the terrain, the stochastic lights and the rays, fewer variants — are not needed for the peak: the front end, where precompiled modules would save, is a second, and the cost is the optimizer's over one inlined function, which a split would shrink only as far as it shrinks that function. They stay the levers for the driver's cold compile ([the third leg](#the-third-leg-the-water-as-a-pixel-class-with-a-module-of-its-own-the-design)).
+
+**The sixteen modules before and after**, each a compile of the `msvc-debug` build (before: the base's measurement, `cache hit`; after: the branch's first build, the heavy pool at depth 1, other rows' compiles of the old modules beside it). Every module's SPIR-V moved:
+
+| module | peak MiB before | after | seconds before | after | bytes before | after |
+|---|---|---|---|---|---|---|
+| rt_water_terrain_stochastic | 29,982 | **2,384** | 464.3 | 277.6 | 6,882,324 | 7,024,524 |
+| rt_water_terrain | 13,116 | 1,798 | 179.9 | 137.5 | 5,832,136 | 5,967,968 |
+| rt_water_stochastic | 6,640 | 1,285 | 101.0 | 100.0 | 4,500,344 | 4,600,500 |
+| water_terrain_stochastic | 6,576 | 804 | 49.0 | 54.0 | 3,065,596 | 3,123,908 |
+| rt_water | 5,261 | 1,157 | 77.2 | 72.2 | 4,111,480 | 4,209,196 |
+| water_terrain | 3,049 | 676 | 31.3 | 32.3 | 2,765,464 | 2,820,696 |
+| water_stochastic | 1,924 | 515 | 16.9 | 18.1 | 1,936,592 | 1,968,468 |
+| rt_terrain_stochastic | 1,883 | 666 | 28.4 | 18.4 | 1,309,592 | 1,334,984 |
+| water | 1,857 | 511 | 18.2 | 15.5 | 1,887,384 | 1,918,668 |
+| rt_stochastic | 1,125 | 516 | 16.2 | 9.3 | 921,876 | 940,344 |
+| the other six | 515 to 1,016 | 388 to 538 | 7.5 to 20.9 | 4.0 to 12.2 | 469,736 to 1,089,884 | 477,200 to 1,113,628 |
+
+**The seconds stay.** The optimizer's time is in the passes the local form keeps (the SSA rewriters, the dead-code passes over the inlined function: 25.8 s of the mid module's 50.8 is passes 1 to 17), so the largest module is still four to five minutes of a build that edits what the resolve includes; the peak is what fell. A row that edits the resolve pays the minutes and no longer the memory.
+
+**The ceiling.** `build.shader_pool` now fails when any shader measures over `ENGINE_SHADER_PEAK_CEILING_MB`, **4,096 MiB** (`cmake/EngineShaderCosts.cmake`; `tools.shader_costs` holds a case at it and one over). The figure is the smallest machine that must build the tree, read and not assumed: a GitHub-hosted runner for a public repository has 4 processors and 16 GB (GitHub's runner reference, read 2026-11-29), the Linux container here sees 15.6 GiB, and the GPU server has about 18.7 GB free beside what else it runs, of which a 16-job C++ build holds most. On the hosted runner, four jobs at once — one heavy compile at the ceiling and three light ones under the line (1,536 MiB each at most) — come to 8,704 MiB, leaving the system and the runner's own processes the rest of 16. The target the brief gave was 12 GB; the tree is at 2,384 MiB and the ceiling has room for the largest to grow by 70 % before the check asks for a mend or a page that names the machine paying for more. Before this mend the largest module could not have built on a hosted runner at all.
+
+**The pool's depth** is now a third of the memory free when the configure runs (`AVAILABLE_PHYSICAL_MEMORY`), not of what is installed: the server's third of 32 GB was 10.7 GB while its free memory beside a build was not. The configure prints it (`at most 2 at once (auto: a third of 29636 MiB free of 65216)`). It is read once, at configure: a Ninja pool's depth is fixed in `build.ninja`. **What Ninja's pools cannot do** is keep other jobs from running beside a pool's members: a pool limits its own members and nothing else, so a 16-job build ran fifteen C++ compiles beside the heavy shader on the server. `tools/remote-build.ps1` therefore builds `engine_shaders_all` (every `engine_shaders()` target, `cmake/EngineShaders.cmake`) first and the rest after ([remote Linux](../ci/remote-linux.md#the-shaders-build-first)); its `-DryRun` prints the script without connecting, which is how the order was checked tonight (the server leg is not run).

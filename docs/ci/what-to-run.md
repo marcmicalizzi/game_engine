@@ -560,8 +560,9 @@ shaders and every C++ step — runs as parallel as the build's jobs allow, as be
 in the measured gap (light at 805 MiB and under, heavy at 1,854 and over) with room for a light
 shader to grow by nine tenths before the check below asks for its row. The depth is the cache variable
 `ENGINE_SHADER_HEAVY_JOBS`: a whole number, or `auto` (the default), which is **as many of the
-heaviest compiles, largest first, as fit in a third of the build machine's physical memory, and
-never fewer than one**. Largest first, because the pool does not choose which heavy compiles run
+heaviest compiles, largest first, as fit in a third of the memory free on the build machine when
+the configure runs, and never fewer than one** (a third of what was installed until F31: the GPU
+server's free memory beside a build was less than that). Largest first, because the pool does not choose which heavy compiles run
 together, so the depth has to fit the worst pair it could pick. A third, because the same build's
 C++ jobs, the other builds on a shared machine and the system need the rest. The configure prints
 the depth and the heavy set (`engine shaders: 8 heavy ..., at most 2 at once`).
@@ -601,6 +602,13 @@ W161's own measurement, `slangc` alone with the shader cache off, `cmake/shader-
 
 The water branch and not the terrain is what makes a variant heavy: every heavy variant carries
 water, and the terrain variants without it peak at 805 MiB and under.
+
+**Since F31 (2026-11-29) the figures above are history.** The resolve's sixteen modules compile
+with the `large-function` optimizer, Slang's `-O2` with its global redundancy elimination made
+block-local, which was the peak: the largest module measures 2,384 MiB (29,982 before), two modules
+are heavy, and `build.shader_pool` fails any shader measured over the ceiling,
+`ENGINE_SHADER_PEAK_CEILING_MB` = 4,096, chosen from the smallest machine that builds the tree
+([the measurement](../experiments/resolve-cold-compile.md#where-slangcs-memory-goes-f31-2026-11-29)).
 
 **Measured, as a pair** (2026-11-12, `msvc-debug`, a clean rebuild of the shaders alone: every
 `.spv` and `.cost` removed, then `ninja -j6` over the twelve `engine_shaders_*_build` targets; another
