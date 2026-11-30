@@ -154,4 +154,78 @@ picture with traced shadows the untraced instance has no structure at all, so (d
 
 ## 5. Measurements
 
-See the row's hand-back on the roadmap; filled in below when taken.
+**Setup.** `msvc-release` engine-view of this row's tip, RTX 5090, 3840 x 2160 `--offscreen`, the
+owner's settings (`--raster rt --shadows rt`, `renderer.gi.mode=bounce`, `gi.guide` and `gi.memory`
+on, `renderer.reconstruction.accumulation=on`, `renderer.shadow.micromaps=true`), flora motion on,
+`--time-rate 0`. The scene is `content/test-scenes/meadow` cooked by `tools/sward-cook.ps1` (the
+dense tall-fescue family, eight variants, outside the checkout) with `--terrain-far 0`; the path is a
+walker's eye 1.7 m over the ground at 1.4 m/s for 20 s along the trail, looking 10 m ahead (600 frames,
+the harness's three repeats); sky hours 07:00 (a low sun) and 13:00 (a high one) on the scene's day
+200 at 46.5° N. The radius was 12 m and the contact 0.5 m (16 steps, 3 cm thick, 30 m reach). Each
+flight under the GPU lock alone; the first load of the binary (its cold resolve compile, 330 s) was no
+side. **The machine was never quiet**: other sessions' CPU 24–100 % at the flights' ends, other rows'
+device tests and flights queued on the card between every flight, and this row's no-driver test run
+beside the first three flights; every figure is an upper bound.
+
+| Flight | GPU span median / p95 (ms) | frame median (ms) | chain bytes | structures built (median) | device memory (MiB) |
+|---|---:|---:|---:|---:|---:|
+| low sun, off | 16.63 / 19.74 | 16.66 | 3,179 MB | 79,013 | 6,022 |
+| low sun, (d) 12 m | 19.53 / 22.61 | 19.54 | 3,179 MB | 79,013 | 6,165 |
+| low sun, (c) 0.5 m | 17.23 / 20.18 | 17.21 | 3,179 MB | 79,013 | 6,165 |
+| high sun, off | 17.09 / 20.21 | 17.12 | 3,179 MB | 80,354 | 6,022 |
+| high sun, (d) 12 m | 18.25 / 22.04 | 18.29 | 3,179 MB | 80,354 | 6,022 |
+| high sun, (c) 0.5 m | 17.14 / 20.56 | 17.15 | 3,179 MB | 80,354 | 6,022 |
+
+- **(d) costs about 2.9 ms at a low sun and 1.2 ms at a high one** on this walk (a pair, not interleaved three times: the card's
+  queue gave a flight every ten minutes tonight) and **builds nothing**: the chain's bytes and its
+  median structure count are the same to the byte, as the reading said. The cost is the rays: the
+  resolve's sun rays and the bounce's meeting the near blades' clusters, which are 5–8 mm ribbons,
+  long and thin, the worst case for a bounding volume hierarchy.
+- **(c) is 0.6 ms at a low sun and 0.05 ms at a high one, one pair each**, under a millisecond, so by the brief's rule it is **not a figure**
+  until it is flown interleaved three times; it says the march is cheap beside (d), not how cheap.
+- **The pictures** (the last frame of each, screened for defects, not judged): with (d) the blades'
+  shadows lie on the trail and the dense side darkens down into the stand; with (c) short contact
+  shadows mark the trail's edges and the blades' bases, and the trail itself stays lit, because a low
+  sun's shadow of a 0.5 m blade is metres long and the march is half a metre. No noise was seen at full
+  frame; the owner's eye is the judge, with accumulation on.
+
+**The forest staging pair with every switch off was not flown** (owed): the card's queue gave this row a flight about every ten minutes, and the shared-struct cases (section 6) re-queue for every device they make. What stands for it tonight: with the switches at 0 the TLAS records' mask is `instance_ray_mask`'s and the resolve's contact function returns before it reads anything, so a frame is the same work but for one comparison a record and one a sun-lit pixel; the byte comparison and the frame pair are the coordinator's to fly.
+
+## 6. What each holds, and what is not held
+
+- `untraced_tests.cpp`, "a field-kind instance inside renderer.sward.caster_m casts on the ray path":
+  the fixture's floating cube named the sward's species casts 1,133 shadowed ground pixels at a 100 m
+  radius against 0 at 0 and at 1 m (its origin is 6 m away), at most the policy-off cube's 1,249 (its
+  back faces cast there too), the same structures wanted (63) and the same ids; deformed by the wave at
+  two phases, 1,481 and 1,363 pixels, 290 of them different. Only where the device traces (the
+  RTX 5090); the TITAN Xp's tier says unavailable.
+- "renderer.sward.contact_m shadows the ground under a field-kind instance": shadows off, the ground a
+  receiver: 1,546 ground pixels under the march, 0 with the length 0 and 0 where the ground is no
+  receiver, the same ids; at two phases of the wave 1,726 and 1,583, 273 different. **The same counts
+  on both tiers.**
+- Each fails with its one line out (the CPU line that hands the tunable to the frame): 0 shadowed
+  pixels and 0 differences in both cases.
+- **Not held tonight**: a patch's mean luminance against the gap law's range (section 1) on a real
+  sward, which needs a sward fixture under a stated sun in the renderer's tests (G250 takes it with
+  its attenuation, the case that law is for).
+
+## 7. For the owner's walk
+
+Cook the meadow once, outside the checkout, then open it with the candidate's line (every root
+named; run offscreen by this row first):
+
+    tools/sward-cook.ps1 -Out $env:ENGINE_LOCAL_ROOT\sward\g249-meadow -Preset msvc-release
+    build\msvc-release\bin\engine-view --scene $env:ENGINE_LOCAL_ROOT\sward\g249-meadow\scene.json `
+      --ddc $env:ENGINE_LOCAL_ROOT\sward\g249-meadow\ddc-engine --materials <repo>\content\materials `
+      --terrain-far 0 --time-of-day 7 --time-rate 0 --width 3840 --height 2160 --raster rt --shadows rt `
+      --tunable renderer.gi.mode=bounce --tunable renderer.gi.guide=true --tunable renderer.gi.memory=true `
+      --tunable renderer.reconstruction.accumulation=on --tunable renderer.flora.motion=true `
+      --tunable renderer.sward.caster_m=12        # (d); or renderer.sward.contact_m=0.5 for (c)
+
+**Where to stand**: on the trail at (4, 16) facing −z, at 07:00 (the sun low), once looking along the
+light and once against it, then at 13:00. **What each should look like if it works**: with (d), every
+blade within 12 m throws a thin sharp shadow on the trail and on the blades below it, the stand
+darkens towards its base, and in a wind the shadows flicker with the blades (the windflecks of
+section 1); past 12 m the sward is lit as before, so look for the radius as a ring where the
+darkening stops (G252 is the band that would hide it). With (c), the blades' bases and the ground
+right at their feet darken, the shadow is short at any sun, and it ends at 30 m.
