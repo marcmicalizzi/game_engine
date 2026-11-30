@@ -113,7 +113,7 @@ TEST_CASE("wind places: the fixture's lee, street and open trees and its two poo
           ", gusts ", lee_r.turbulence, "), street ", street, " leaning (", lean.x, ", ", lean.y,
           ")");
   // The open oak, 27 m off the street's blocks across the wind: the free wind.
-  CHECK(open == doctest::Approx(1.0f).epsilon(0.1));
+  CHECK(static_cast<f64>(open) == doctest::Approx(1.0).epsilon(0.1));
   // The lee: a solid obstacle's near lee is at most 0.70 of the open wind to 10 heights and 0.25 at
   // five (the extension service's fence row), the cavity gustier than the open wind.
   CHECK(lee <= 0.70f * open);
@@ -173,7 +173,7 @@ TEST_CASE("wind places: a turn of the wind moves the calm with it") {
   f32 s1 = 0.0f, s2 = 0.0f;
   flora_place_wind(place, 1.0f, unit_deg(0.0), 1.0f, 1.0f, a, s1);
   flora_place_wind(place, 1.0f, unit_deg(0.0), 2.0f, 2.0f, b, s2);
-  CHECK(s2 == doctest::Approx(2.0f * s1));
+  CHECK(static_cast<f64>(s2) == doctest::Approx(2.0 * static_cast<f64>(s1)));
   CHECK(a.x == b.x);
   CHECK(a.y == b.y);
 }

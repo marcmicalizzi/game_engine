@@ -20,8 +20,9 @@ std::string field_of(const std::string& path, const char* what) {
 // A point of an instance's mesh space in the world, in f64 from its cell (ADR-0053).
 WorldPos place_of(const gfx::InstanceDesc& d, Vec3 p) noexcept {
   const auto row = [&](u32 r) {
-    return static_cast<f64>(d.rows[r].x) * p.x + static_cast<f64>(d.rows[r].y) * p.y +
-           static_cast<f64>(d.rows[r].z) * p.z + static_cast<f64>(d.rows[r].w);
+    return static_cast<f64>(d.rows[r].x) * static_cast<f64>(p.x) +
+           static_cast<f64>(d.rows[r].y) * static_cast<f64>(p.y) +
+           static_cast<f64>(d.rows[r].z) * static_cast<f64>(p.z) + static_cast<f64>(d.rows[r].w);
   };
   return WorldPos{static_cast<f64>(d.cell.x) * k_world_cell_m + row(0),
                   static_cast<f64>(d.cell.y) * k_world_cell_m + row(1),
@@ -105,7 +106,8 @@ void scene_wind_boxes(const SceneData& data, Vector<gfx::WindFieldBox>& out) {
     const gfx::InstanceDesc& d = data.instances[i];
     f64 m[3][4];
     for (u32 r = 0; r < 3; ++r) {
-      m[r][0] = d.rows[r].x, m[r][1] = d.rows[r].y, m[r][2] = d.rows[r].z, m[r][3] = d.rows[r].w;
+      m[r][0] = static_cast<f64>(d.rows[r].x), m[r][1] = static_cast<f64>(d.rows[r].y);
+      m[r][2] = static_cast<f64>(d.rows[r].z), m[r][3] = static_cast<f64>(d.rows[r].w);
     }
     const WorldPos origin{static_cast<f64>(d.cell.x) * k_world_cell_m,
                           static_cast<f64>(d.cell.y) * k_world_cell_m,

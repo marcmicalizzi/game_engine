@@ -113,11 +113,11 @@ WindResponse wind_response(const WindFieldView& view, Vec2 to, const WorldPos& p
   const u32 s1 = (s0 + 1) % k_wind_place_sectors;
   f64 blend0 = 0.0, blend1 = 0.0;
   const auto slices = [&](u32 s, f64& blend) {
-    const Decoded a = bilinear(*tile, l0, s, fx, fz, blend);
-    if (tl == 0.0) return a;
-    const Decoded b = bilinear(*tile, l1, s, fx, fz, blend);
-    return Decoded{a.along + (b.along - a.along) * tl, a.across + (b.across - a.across) * tl,
-                   a.up + (b.up - a.up) * tl, a.turbulence + (b.turbulence - a.turbulence) * tl};
+    const Decoded lo = bilinear(*tile, l0, s, fx, fz, blend);
+    if (tl == 0.0) return lo;
+    const Decoded hi = bilinear(*tile, l1, s, fx, fz, blend);
+    return Decoded{lo.along + (hi.along - lo.along) * tl, lo.across + (hi.across - lo.across) * tl,
+                   lo.up + (hi.up - lo.up) * tl, lo.turbulence + (hi.turbulence - lo.turbulence) * tl};
   };
   const Decoded d0 = slices(s0, blend0);
   const Decoded d1 = slices(s1, blend1);
