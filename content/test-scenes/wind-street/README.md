@@ -10,3 +10,5 @@
 - **The camera path** (`camera-path.json`): held at 1.7 m south-east of the street's mouth looking north-west, the open pool and oak in front, the street beyond, the lone block with its lee oak and pool at the right.
 
 What the cases count (`systems/water/tests/wind_street_tests.cpp`) and what the model does not show yet are on [the wind field's page](../../../docs/subsystems/wind_field.md#the-wind-at-a-place-as-it-is-read). Every box is a declared collision box: an instance colliding by its mesh is no obstacle to the field yet (W216).
+
+**To walk it**: `engine-view --scene <repo>/content/test-scenes/wind-street/scene.json --ddc <repo>/ddc --materials <repo>/content/materials --tunable renderer.flora.motion=true` (run offscreen on 2026-11-30 with every root named). Stand at the street's west mouth (−45, 1.7, 0) looking east along it, then by the lone block's lee face (82, 1.7, 52) looking at the lee oak and pool. `;` and `'` step the wind a Beaufort force down and up; the wind's direction is the hand tunable's (`--tunable renderer.wind.speed_m_s=8 --tunable renderer.wind.to_deg=90` blows it across the street, and the lone block's calm moves off the lee oak).
