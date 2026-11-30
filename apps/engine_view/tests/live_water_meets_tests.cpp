@@ -216,6 +216,30 @@ TEST_CASE("engine-view: a pond with a wind is drawn over its rim, and a domain t
   }
 }
 
+TEST_CASE(
+    "engine-view: an open pond with a swell and no wind is drawn over its rim, refused there") {
+  // An open body's swell sizes the rim as a wind does (water.md, "The swell"): the square pond
+  // opened, its level 0.1 m under the plain (so no sea past its outline), a swell of 0.5 m at 6 s
+  // and no wind or tide. The domain against its south side stands in the rim's water.
+  const test::TempDir tmp("live_water_meets_swell");
+  const std::string scene = tmp.file("scene.json");
+  REQUIRE(io::write_file(scene, waters_scene(5.0, R"(, "water": [{"name": "pond", "level_m": -0.1,
+    "shape": {"polygon": [[-1, 0, 3], [1, 0, 3], [1, 0, 5], [-1, 0, 5]]}, "wind_follow": false,
+    "open": true, "swell_height_m": 0.5, "swell_period_s": 6}])")) == io::Status::Ok);
+  const Run run = run_view({"--scene", scene, "--offscreen", "--frames", "4", "--width", "64",
+                            "--height", "36", "--audio", "off"});
+  if constexpr (!k_live_and_baked) {
+    if (run.exit_code != 3) CHECK(run.exit_code == 1);
+  } else if (run.exit_code == 3) {
+    MESSAGE("engine-view unavailable here: " << run.output);
+  } else {
+    CHECK(run.exit_code == 1);
+    CHECK_MESSAGE(
+        run.output.find("baked water body \"pond\" cover the same ground") != std::string::npos,
+        run.output);
+  }
+}
+
 TEST_CASE("engine-view: a fill seeded outside the domain is refused where its flood reaches in") {
   // W213: a hollow in the plain 0.65 m deep at (0, 6), a body that fills it to 0.3 m under the
   // plain seeded at its middle, outside the domain, whose north edge at z = 5 stands over the

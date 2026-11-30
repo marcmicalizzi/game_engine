@@ -133,10 +133,11 @@ bool baked_drawn_at(const void* context, bool channel, u32 index, f64 x, f64 z) 
   if (f.body_state[index] == 0) {
     water::Body& b = f.body[index];
     bool ok = water::read_body(f.bodies[index], b, nullptr);
-    // The water capability's own rule for a rim (water.cpp, `rim_height`): a wind, or an open
-    // body's tide. A fill has none.
-    const bool rim = !b.fill && (b.wind_m_s > 0.0f || (b.open && b.tide_m > 0.0f));
-    if (ok && (b.fill || b.open || rim) && !f.ground_made) {
+    // A rim is the mesh builder's to decide (water.cpp, `rim_height`: a wind, or an open body's
+    // tide or swell), so every body but a fill, which has none, has its mesh built and the rim
+    // read from it: the answer cannot drift from the builder's rule.
+    const bool rim = !b.fill;
+    if (ok && !f.ground_made) {
       f.ground_made = true;
       if (f.data->terrain.enabled) {
         f.terrain = std::make_unique<renderer::TerrainSampler>(f.data->terrain);
