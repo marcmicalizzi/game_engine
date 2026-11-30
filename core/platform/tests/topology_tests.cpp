@@ -1,3 +1,4 @@
+#include <core/base/macros.h>
 #include <core/platform/thread.h>
 #include <core/platform/topology.h>
 
@@ -133,7 +134,16 @@ TEST_CASE("thread: naming, priority, and thread index") {
   std::thread th([] {
     CHECK(set_current_thread_name("engine-test-thread"));
     CHECK(set_current_thread_priority(ThreadPriority::BelowNormal));
+    CHECK(current_thread_priority() == ThreadPriority::BelowNormal);  // read back as the OS has it
+#if ENGINE_PLATFORM_WINDOWS
+    CHECK(set_current_thread_priority(ThreadPriority::High));
+    CHECK(current_thread_priority() == ThreadPriority::High);
+#endif
     CHECK(set_current_thread_priority(ThreadPriority::Normal));
+#if ENGINE_PLATFORM_WINDOWS
+    CHECK(current_thread_priority() ==
+          ThreadPriority::Normal);  // Linux cannot raise a niceness back
+#endif
   });
   th.join();
   const u32 mine = current_thread_index();

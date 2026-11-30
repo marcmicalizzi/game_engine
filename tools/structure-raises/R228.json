@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R228",
+  "reason": "R228: the slot wait's paragraph says what FrameGpu version 2 adds (the card waiting for the frame thread) and why the frame thread runs at the highest priority, pointing at the measurement",
+  "date": "2026-11-29",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 704
+  }
+}

@@ -2,6 +2,7 @@
 #include <core/containers/small_vector.h>
 #include <core/jobs/job_system.h>
 #include <core/platform/process.h>
+#include <core/platform/thread.h>
 #include <core/profiling/frame_capture.h>
 #include <core/profiling/startup_trace.h>
 #include <core/time/time.h>
@@ -126,6 +127,14 @@ tunables::Bool graph_labels{
 // zone, the first view's, so nothing between them can; the frame's buckets keep their meaning and
 // `Stats::views` carries the pass's time on view 0. Measured at 11520 x 2160 it changed nothing
 // that shows, so it stays on, the comparison for another card or driver.
+// **The frame's thread is raised above the machine's other work** (R228;
+// frame-waits-on-the-card.md, "Where the standing frame waits"): on a machine whose cores are busy,
+// a frame thread at normal priority waits for a core after its slot wait and again while it
+// records, and the card waits with it.
+tunables::Int frame_priority{
+    "renderer.frame.priority", 2, 0, 2,
+    "Scheduling priority the renderer gives the thread that begins its frames: 0 normal (as before "
+    "R228), 1 above normal, 2 highest (Windows; elsewhere an unprivileged thread keeps its own)"};
 tunables::Bool timer_view_zones{
     "renderer.timing.view_zones", true,
     "Time each view of a multi-view frame (a surround) in a GPU timer zone of its own; off, a "
@@ -2698,6 +2707,12 @@ void SceneRenderer::collect_slot(u32 slot) {
       last.gpu.queued_ms = std::max(0.0, static_cast<f64>(span.first_ns - submitted) / 1.0e6);
       const i64 free_from = std::max(submitted, gpu_last_ns_);
       last.gpu.elsewhere_ms = std::max(0.0, static_cast<f64>(span.first_ns - free_from) / 1.0e6);
+      // R228: the card between our frames, and the part of it it waited for our submission.
+      if (gpu_last_ns_ != 0) {
+        last.gpu.idle_ms = std::max(0.0, static_cast<f64>(span.first_ns - gpu_last_ns_) / 1.0e6);
+        const i64 handed = std::min(submitted, span.first_ns);
+        last.gpu.starved_ms = std::max(0.0, static_cast<f64>(handed - gpu_last_ns_) / 1.0e6);
+      }
     }
     gpu_last_ns_ = span.last_ns;
   }
@@ -2795,11 +2810,29 @@ void SceneRenderer::begin_frame() {
   // The wait for the slot first, on its own clock: it is the GPU's time, and what follows it — the
   // slot's deferred frees, its timestamps, the fold, a step of the chain's capacity — is the CPU's
   // (`FrameCpu`).
+  // The thread that begins the frames runs at `renderer.frame.priority` (R228), set again when the
+  // value or the thread changes.
+  if (const i64 priority = frame_priority.get();
+      priority != frame_priority_applied_ || platform::current_thread_index() != frame_thread_) {
+    frame_priority_applied_ = priority;
+    frame_thread_ = platform::current_thread_index();
+    platform::ThreadPriority level = platform::ThreadPriority::Normal;
+    if (priority == 1) level = platform::ThreadPriority::AboveNormal;
+    if (priority >= 2) level = platform::ThreadPriority::High;
+    (void)platform::set_current_thread_priority(level);
+  }
+  device_waits_begun_ = gfx::device_waits_on_thread();
   const i64 wait_started = time::monotonic_ns();
-  if (const u64 value = frames_.next_slot_value(); value != 0) (void)frames_.wait(value);
+  // R228: whether the wait stops at all.
+  bool blocked = false;
+  if (const u64 value = frames_.next_slot_value(); value != 0) {
+    blocked = frames_.completed() < value;
+    if (blocked) (void)frames_.wait(value);
+  }
   const i64 begin_started = time::monotonic_ns();
   frame_cpu_ = FrameCpu{};
   frame_cpu_.wait_ms = static_cast<f64>(begin_started - wait_started) / 1.0e6;
+  frame_cpu_.wait_blocked = blocked;
   // Between frames: a little of the tail's next CPU table block, ahead of its growth (W155).
   if (scene_ != nullptr && scene_->dynamic())
     scene_->prepare_table_room(static_cast<usize>(table_room_kib.get()) * 1024u);
@@ -3257,6 +3290,7 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
     frame_cpu_.slowest_pass = graph_->pass_name(p);
   }
   frame_cpu_.slowest_pass_ms = static_cast<f64>(slowest) / 1.0e6;
+  frame_cpu_.device_waits = static_cast<u32>(gfx::device_waits_on_thread() - device_waits_begun_);
   if (slot < slot_cpu_.size()) slot_cpu_[slot] = frame_cpu_;
   if (capture_frame_ != 0) profiling::capture_frame_end(capture_frame_);
   // **A frame whose recording took long says where** (renderer.md, "What a frame waits for"): the

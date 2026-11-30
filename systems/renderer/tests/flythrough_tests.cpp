@@ -8,10 +8,12 @@
 // and occlusion culling changes no pixel anywhere on it while it does cull the hidden cubes.
 #include "test_device.h"
 
+#include <core/base/macros.h>
 #include <core/json/json.h>
 #include <core/json/json_value.h>
 #include <core/math/math.h>
 #include <core/memory/memory.h>
+#include <core/platform/thread.h>
 #include <core/schema/json_reflect.h>
 #include <core/schema/type_info.h>
 #include <domain/assets/gltf.h>
@@ -1422,7 +1424,13 @@ TEST_CASE("flythrough: a frame's sections sum to its wall time, and a slow host 
       CHECK(g.queued_ms >= 0.0);
       CHECK(g.elsewhere_ms >= 0.0);
       CHECK(g.elsewhere_ms <= g.queued_ms + 1e-9);
+      // R228: the card between two frames, and of it what waited for the submission.
+      CHECK(g.idle_ms >= 0.0);
+      CHECK(g.starved_ms >= 0.0);
+      CHECK(g.starved_ms <= g.idle_ms + 1e-9);
     }
+    CHECK(g.device_waits == 0u);  // no frame of a steady flight stops for the whole device
+    if (!g.wait_blocked) CHECK(r.cpu.wait < 1.0);  // a wait that did not stop returned at once
     if (g.wait_split) {
       ++split;
       CHECK(g.wait_gpu_ms >= 0.0);
@@ -1435,6 +1443,17 @@ TEST_CASE("flythrough: a frame's sections sum to its wall time, and a slow host 
                         << " waits split, of " << flight.records.size());
   CHECK(spans == flight.records.size());
   CHECK(split == calibrated);
+  // R228: frame 5 reached the queue 30 ms after frame 4 had, and the card had finished frame 4 in a
+  // fraction of that, so most of the 30 ms is the card waiting for the frame's thread.
+  const scene::FrameRecord& slept = flight.records[5];
+  if (slept.gpu_frame.has_value() && slept.gpu_frame->calibrated)
+    CHECK(slept.gpu_frame->starved_ms >= 15.0);
+  // R228: the thread that began the frames runs at `renderer.frame.priority`'s default, the highest
+  // (Linux keeps an unprivileged thread's own). Put back for the cases after this one.
+#if ENGINE_PLATFORM_WINDOWS
+  CHECK(platform::current_thread_priority() == platform::ThreadPriority::High);
+#endif
+  (void)platform::set_current_thread_priority(platform::ThreadPriority::Normal);
 }
 
 TEST_CASE("flythrough: occlusion culling changes no pixel on the path, and culls what is hidden") {

@@ -208,6 +208,10 @@ scene::FrameRecord frame_record(const FrameStats& stats, u32 repeat, u32 frame, 
     gpu.wait_gpu_ms = stats.cpu.wait_gpu_ms;
     gpu.wait_before_ms = stats.cpu.wait_before_ms;
     gpu.wait_late_ms = stats.cpu.wait_late_ms;
+    gpu.idle_ms = stats.gpu.idle_ms;  // R228
+    gpu.starved_ms = stats.gpu.starved_ms;
+    gpu.wait_blocked = stats.cpu.wait_blocked;
+    gpu.device_waits = stats.cpu.device_waits;
     out.gpu_frame = gpu;
   }
   return out;

@@ -148,6 +148,12 @@ struct FrameCpu {
   f64 wait_gpu_ms = 0.0;
   f64 wait_before_ms = 0.0;
   f64 wait_late_ms = 0.0;
+  // **Whether the frame's thread stopped, and how** (R228; frame-waits-on-the-card.md): the slot's
+  // frame had not completed when the wait began (`wait_blocked`; false, the wait returned at once),
+  // and the stops for the whole device this frame's `begin_frame` and submission made
+  // (`device_waits`, `gfx::device_waits_on_thread`: zero in the steady state).
+  bool wait_blocked = false;
+  u32 device_waits = 0;
 };
 
 // **The frame on the GPU's own clock** (W155; renderer.md, "What a slot wait was"): its first
@@ -161,6 +167,12 @@ struct FrameGpu {
   f64 span_ms = 0.0;
   f64 queued_ms = 0.0;
   f64 elsewhere_ms = 0.0;
+  // R228: from the frame before's last command to this one's first (`idle_ms`: the card on none of
+  // our frames, so a run's GPU wall is its spans plus these), and of that the part before this
+  // frame had been handed to the queue (`starved_ms`: the card waiting for our thread). Calibrated
+  // only.
+  f64 idle_ms = 0.0;
+  f64 starved_ms = 0.0;
 };
 
 // The world-space cache's counts for a frame (`FrameStats::gi`; R69 stage 2).
@@ -1509,6 +1521,9 @@ class SceneRenderer {
   i64 gpu_last_ns_ = 0;              // the last folded frame's last mark, host clock (W155)
   Vector<f32> slot_visibility_;      // per frame slot: what its frame passes reported
   FrameCpu frame_cpu_;               // the frame being begun and recorded's, until submit_frame
+  u64 device_waits_begun_ = 0;       // this thread's device stops when begin_frame began (R228)
+  i64 frame_priority_applied_ = -1;  // `renderer.frame.priority` as last set, and on which thread
+  u32 frame_thread_ = ~0u;
   GpuScene::TableUpdate tables_;     // the frame being recorded's table update; its copies are kept
   // The frame being recorded's terrain levels: its table, the fields it copies in and reads.
   GpuScene::TerrainUpdate terrain_frame_;

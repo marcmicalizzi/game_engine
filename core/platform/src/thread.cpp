@@ -3,6 +3,7 @@
 #include <core/platform/thread.h>
 
 #include <atomic>
+#include <cerrno>
 #include <cstring>
 #include <thread>
 
@@ -14,6 +15,8 @@
 #elif ENGINE_PLATFORM_LINUX
 #include <pthread.h>
 #include <sched.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 #if defined(__x86_64__)
@@ -86,6 +89,15 @@ bool set_current_thread_priority(ThreadPriority priority) {
   return ::SetThreadPriority(::GetCurrentThread(), p) != 0;
 }
 
+ThreadPriority current_thread_priority() {
+  const int p = ::GetThreadPriority(::GetCurrentThread());
+  if (p >= THREAD_PRIORITY_HIGHEST) return ThreadPriority::High;
+  if (p >= THREAD_PRIORITY_ABOVE_NORMAL) return ThreadPriority::AboveNormal;
+  if (p >= THREAD_PRIORITY_NORMAL) return ThreadPriority::Normal;
+  if (p >= THREAD_PRIORITY_BELOW_NORMAL) return ThreadPriority::BelowNormal;
+  return ThreadPriority::Low;
+}
+
 bool set_current_thread_name(const char* name) {
   remember_thread_name(name);
   wchar_t wide[64];
@@ -139,6 +151,16 @@ bool set_current_thread_priority(ThreadPriority priority) {
     default: return true;
   }
   return ::nice(nice_value) != -1;
+}
+
+ThreadPriority current_thread_priority() {
+  // The calling thread's own niceness (Linux threads carry their own); what
+  // set_current_thread_priority can change. errno distinguishes a niceness of -1 from a failure,
+  // which reads as Normal.
+  errno = 0;
+  const int n = ::getpriority(PRIO_PROCESS, static_cast<id_t>(::syscall(SYS_gettid)));
+  if (errno != 0 || n < 5) return ThreadPriority::Normal;
+  return n >= 15 ? ThreadPriority::Low : ThreadPriority::BelowNormal;
 }
 
 bool set_current_thread_name(const char* name) {

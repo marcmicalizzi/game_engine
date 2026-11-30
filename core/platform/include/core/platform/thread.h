@@ -15,6 +15,9 @@ bool pin_current_thread(u16 cpu);
 // Pins the calling thread to any CPU in the set (must be non-empty).
 bool pin_current_thread(const CpuSet& cpus);
 bool set_current_thread_priority(ThreadPriority priority);
+// The calling thread's priority as the OS has it, in the same five steps (Linux: from its niceness,
+// so never above Normal for an unprivileged thread).
+ThreadPriority current_thread_priority();
 // Names are truncated to 63 characters.
 bool set_current_thread_name(const char* name);
 

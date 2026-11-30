@@ -2810,7 +2810,12 @@ struct FrameWorld @version(3) {
 /// waited for (`wait_split`): the GPU inside that frame (`wait_gpu_ms`), before it had started it
 /// (`wait_before_ms`), and after its last command until the frame's thread woke (`wait_late_ms`),
 /// which sum to the wait. So a slow GPU, a card busy elsewhere and a late wake are three rows.
-struct FrameGpu @version(1) {
+/// Version 2 (R228; docs/experiments/frame-waits-on-the-card.md): the card between the frame before
+/// and this one (`idle_ms`, calibrated only: a run's GPU wall is its spans plus these) and the part
+/// of it before this frame reached the queue (`starved_ms`: the card waiting for the frame's
+/// thread); whether the slot wait stopped at all (`wait_blocked`), and the stops for the whole
+/// device the frame's `begin_frame` and submission made (`device_waits`, zero in the steady state).
+struct FrameGpu @version(2) {
   span_ms: f64 = 0
   untimed_ms: f64 = 0
   calibrated: bool = false
@@ -2820,6 +2825,10 @@ struct FrameGpu @version(1) {
   wait_gpu_ms: f64 = 0
   wait_before_ms: f64 = 0
   wait_late_ms: f64 = 0
+  idle_ms: f64 = 0 @since(2)
+  starved_ms: f64 = 0 @since(2)
+  wait_blocked: bool = false @since(2)
+  device_waits: u32 = 0 @since(2)
 }
 
 /// The live wind of one frame (W151; docs/subsystems/gfx.md, "The live wind"): its mean 10 m up,
