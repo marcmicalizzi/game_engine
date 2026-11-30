@@ -36,13 +36,20 @@ namespace engine::wind_field {
 /// Not a tick system: a builder of derived data, run where the content build or a worker runs it.
 inline constexpr const char* k_phase = "none";
 /// "derived": the field is presentation for the trees, the water and the ears, a function of the
-/// scene's geometry and the build's options alone, and never read back into a hashed tick. The same
-/// bytes on every toolchain is **intended and not yet held**: the build calls the C library's cos,
-/// sin, pow and log, and cos and sin decide which cells are solid; replacing them and pinning a
-/// golden on every compiler is W215's prerequisite (docs/subsystems/wind_field.md).
+/// scene's geometry and the build's options alone, and never read back into a hashed tick. **The
+/// same bytes on every toolchain** (W215): the build's turns come from the sector table below, its
+/// box yaws, powers and logarithms from core/math's deterministic ports, and a golden of an encoded
+/// slice taken on MSVC is reproduced by GCC and Clang (docs/subsystems/wind_field.md).
 inline constexpr const char* k_determinism = "derived";
 /// The direction sectors a response is stored for (the terrain rose's sixteen; the design page).
 inline constexpr u32 k_sectors = 16;
+/// Where sector `s` blows to, a unit vector in the ground plane (x, z): s * 22.5 degrees from +x
+/// towards +z, from a table of the nearest doubles, so a build's turn is the same bits everywhere.
+struct SectorTo {
+  f64 x = 1.0;
+  f64 z = 0.0;
+};
+SectorTo sector_to(u32 sector) noexcept;
 
 // ---- closed forms ------------------------------------------------------------------------------
 
@@ -101,7 +108,7 @@ struct Box {
 
 /// One build: a grid aligned with the wind, `x` downwind, `y` up, `z` across; its origin is the
 /// world point `origin_x`, `origin_z` and its cells `cell_m` across and `cell_y_m` high. The wind
-/// blows to `to_rad` (from +x towards +z) with the log profile of roughness `z0_m`, 1 at `ref_m`.
+/// blows to `sector_to(sector)` with the log profile of roughness `z0_m`, 1 at `ref_m`.
 struct BlockDesc {
   const Box* boxes = nullptr;
   u32 box_count = 0;
@@ -112,7 +119,7 @@ struct BlockDesc {
   f64 cell_y_m = 2.0;
   f64 origin_x = 0.0;
   f64 origin_z = 0.0;
-  f64 to_rad = 0.0;
+  u32 sector = 0;  // [0, k_sectors): where the wind blows to, sector_to's
   f64 z0_m = 0.1;
   f64 ref_m = 10.0;
   /// The mass-consistent step: Gauss's precision moduli, the largest divergence it leaves (|div|
@@ -159,7 +166,8 @@ f64 free_profile(const BlockField& field, f64 y_m) noexcept;
 /// refuses: no cells or a cell not over zero, a roughness `z0_m` not over zero, a reference
 /// height not over the roughness (the profile's normalisation would divide by zero), a grid whose
 /// arrays pass the index type (2^32 entries), moduli not over zero, or an over-relaxation outside
-/// (0, 2). The desc is validated, never asserted: W215 feeds it a scene's data.
+/// (0, 2), or a sector past the sixteen. The desc is validated, never asserted: W215 feeds it a
+/// scene's data.
 bool build_block_field(const BlockDesc& desc, BlockField& field, std::string* error = nullptr);
 
 /// The largest |div u| of the field, times a cell over the reference wind.

@@ -12,6 +12,7 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <utility>
 
 using namespace engine;
 using namespace engine::wind_field;
@@ -379,4 +380,76 @@ TEST_CASE("wind_field: a desc is validated at the door") {
   d = BlockDesc{};
   d.sor_omega = 2.0;
   CHECK(refused(d));
+}
+
+// **The same bytes from every toolchain** (docs/subsystems/wind_field.md, "Determinism"): the
+// sector table is exact on the axes and unit everywhere, and a build turned off the grid, among
+// three boxes one of them yawed, encodes its floor and its 6 m layer to bytes whose hash is pinned:
+// taken on MSVC (x64, msvc-debug) and reproduced by Clang 18 (linux-clang-debug) and GCC 13
+// (linux-gcc-release). A move of it is a change of the build's arithmetic, said in the commit.
+TEST_CASE("wind_field: the sector table and an encoded build are the same bytes everywhere") {
+  CHECK(sector_to(0).x == 1.0);
+  CHECK(sector_to(0).z == 0.0);
+  CHECK(sector_to(4).x == 0.0);
+  CHECK(sector_to(4).z == 1.0);
+  CHECK(sector_to(8).x == -1.0);
+  CHECK(sector_to(12).z == -1.0);
+  for (u32 s = 0; s < k_sectors; ++s) {
+    const SectorTo to = sector_to(s);
+    CHECK(std::fabs(to.x * to.x + to.z * to.z - 1.0) < 1.0e-15);
+    const f64 a = static_cast<f64>(s) * 3.14159265358979323846 / 8.0;
+    CHECK(std::fabs(to.x - std::cos(a)) < 1.0e-15);
+    CHECK(std::fabs(to.z - std::sin(a)) < 1.0e-15);
+  }
+  const Box boxes[3] = {{30.0, 40.0, 8.0, 8.0, 0.0, 16.0},
+                        {62.0, 28.0, 12.0, 5.0, 0.5, 24.0},
+                        {58.0, 66.0, 6.0, 14.0, -0.3, 10.0}};
+  BlockDesc desc;
+  desc.boxes = boxes;
+  desc.box_count = 3;
+  desc.nx = 40;
+  desc.ny = 12;
+  desc.nz = 40;
+  desc.cell_m = 2.5;
+  desc.cell_y_m = 2.0;
+  desc.origin_x = 12.0;
+  desc.origin_z = -18.0;
+  desc.sector = 3;
+  desc.z0_m = 0.5;
+  BlockField f;
+  REQUIRE(build_block_field(desc, f));
+  u64 hash = 0xcbf29ce484222325ull;  // FNV-1a over the two layers' bytes and the sweeps
+  const auto mix = [&hash](const void* data, size_t bytes) {
+    const u8* p = static_cast<const u8*>(data);
+    for (size_t n = 0; n < bytes; ++n)
+      hash = (hash ^ p[n]) * 0x100000001b3ull;
+  };
+  u32 solid = 0;
+  for (u32 n = 0; n < f.solid.size(); ++n)
+    solid += f.solid[n];
+  Vector<Encoded> layer;
+  for (u32 j : {0u, 3u}) {
+    CHECK(encode_layer(f, j, layer) == 0u);
+    mix(layer.data(), layer.size() * sizeof(Encoded));
+  }
+  mix(&f.iterations, sizeof(f.iterations));
+  mix(&solid, sizeof(solid));
+  // And the faces themselves, every bit: the encoding's 1/32 steps hide a last bit, so this is
+  // what tells the C library's pow and log (MSVC's give the same encoded bytes here) from the
+  // ports, and what a toolchain that computed one face differently would move.
+  u64 faces = 0xcbf29ce484222325ull;
+  std::swap(faces, hash);
+  mix(f.u.data(), f.u.size() * sizeof(f64));
+  mix(f.v.data(), f.v.size() * sizeof(f64));
+  mix(f.w.data(), f.w.size() * sizeof(f64));
+  std::swap(faces, hash);
+  MESSAGE("golden: solid ", solid, ", sweeps ", f.iterations, ", encoded ", hash, ", faces ",
+          faces);
+  CHECK(solid == 288u);
+  CHECK(hash == 0xf2328dde6f9e5e36ull);
+  CHECK(faces == 0xf88cd9de839c3f48ull);
+  desc.sector = k_sectors;  // a seventeenth sector is refused, never wrapped
+  std::string error;
+  CHECK_FALSE(build_block_field(desc, f, &error));
+  CHECK(error == "the sector is not one of the sixteen");
 }

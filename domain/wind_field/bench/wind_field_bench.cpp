@@ -17,8 +17,8 @@ using namespace engine::wind_field;
 // The argument is the cell size in centimetres.
 ENGINE_BENCH_ARGS(wind_field_tile, "wind_field.tile_direction", 800, 400) {
   const f64 cell = static_cast<f64>(state.arg()) / 100.0;
-  const f64 to = 0.3;
-  const f64 ex_x = std::cos(to), ex_z = std::sin(to), ez_x = -ex_z, ez_z = ex_x;
+  const SectorTo to = sector_to(1);  // 22.5 degrees: a sector's own turn (it was 0.3 rad)
+  const f64 ex_x = to.x, ex_z = to.z, ez_x = -ex_z, ez_z = ex_x;
   const f64 turned = 256.0 * (ex_x + ex_z);  // the tile's extent along either of the wind's axes
   const f64 up = 0.5 * turned + 150.0, down = 0.5 * turned + 30.0, side = 0.5 * turned + 90.0;
   const f64 origin_x = 128.0 - up * ex_x - side * ez_x;
@@ -43,7 +43,7 @@ ENGINE_BENCH_ARGS(wind_field_tile, "wind_field.tile_direction", 800, 400) {
   desc.ny = static_cast<u32>(std::ceil(60.0 / cell));
   desc.origin_x = origin_x;
   desc.origin_z = origin_z;
-  desc.to_rad = to;
+  desc.sector = 1;
   BlockField field;
   while (state.keep_running()) {
     build_block_field(desc, field);

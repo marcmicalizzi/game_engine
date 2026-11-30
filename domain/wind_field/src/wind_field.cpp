@@ -1,3 +1,4 @@
+#include <core/math/deterministic.h>
 #include <domain/wind_field/wind_field.h>
 
 #include <cmath>
@@ -8,6 +9,15 @@
 namespace engine::wind_field {
 
 namespace {
+
+// **The tree's own arithmetic** (docs/subsystems/wind_field.md, "Determinism"): the C library's
+// pow, log, cos and sin round differently in the last place on MSVC, glibc and LLVM's libc, and a
+// last bit here can move a zone's edge or a box's side across a cell centre, so the build calls
+// core/math's deterministic ports (fdlibm's: the same bits from every toolchain) and sqrt, which
+// IEEE rounds correctly everywhere. A power is exp(b log a): within a few ulp of std::pow, and the
+// same bits on every compiler.
+f64 power(f64 a, f64 b) noexcept { return a > 0.0 ? det::exp(b * det::log(a)) : 0.0; }
+f64 power_1_5(f64 a) noexcept { return a > 0.0 ? a * std::sqrt(a) : 0.0; }
 
 // The extension service's table (wind-among-obstacles.md, "By vegetation"): the share of the open
 // wind at 5, 10, 15, 20 and 30 belt heights downwind, by the classes' middle densities.
@@ -77,8 +87,8 @@ struct Frame {
 };
 
 WindBox wind_box(const Box& b, const Frame& f) noexcept {
-  const f64 c = std::cos(b.yaw);
-  const f64 s = std::sin(b.yaw);
+  const f64 c = det::cos(b.yaw);
+  const f64 s = det::sin(b.yaw);
   f64 x_min = 1e300, x_max = -1e300, z_min = 1e300, z_max = -1e300;
   for (u32 n = 0; n < 4; ++n) {
     const f64 lx = (n & 1u) ? b.half_x : -b.half_x;
@@ -109,8 +119,8 @@ WindBox wind_box(const Box& b, const Frame& f) noexcept {
 bool inside_box(const Box& b, f64 wx, f64 wz) noexcept {
   const f64 dx = wx - b.x;
   const f64 dz = wz - b.z;
-  const f64 c = std::cos(b.yaw);
-  const f64 s = std::sin(b.yaw);
+  const f64 c = det::cos(b.yaw);
+  const f64 s = det::sin(b.yaw);
   const f64 bx = dx * c + dz * s;
   const f64 bz = -dx * s + dz * c;
   return std::fabs(bx) <= b.half_x && std::fabs(bz) <= b.half_z;
@@ -121,7 +131,7 @@ bool inside_box(const Box& b, f64 wx, f64 wz) noexcept {
 // there; docs/subsystems/wind_field.md, "Choices that are the engine's").
 f64 log_profile(f64 y, f64 z0, f64 ref) noexcept {
   const f64 yy = y < 2.0 * z0 ? 2.0 * z0 : y;
-  return std::log(yy / z0) / std::log(ref / z0);
+  return det::log(yy / z0) / det::log(ref / z0);
 }
 
 // The zones' wind along x at (x, y, z) in the wind's frame, over the reference wind, and its gust
@@ -161,7 +171,7 @@ void zone_wind(const Vector<WindBox>& boxes, f64 x, f64 y, f64 z, f64 z0, f64 re
           if (y < hw) {
             // The recovery law and the wakes' product are the engine's choices, not URock's
             // equation as read (wind-among-obstacles.md, "The fast models", the wake's row).
-            wake *= 1.0 - std::pow(dc / d, 1.5);
+            wake *= 1.0 - power_1_5(dc / d);
             const f64 t = 1.0 + (k_cavity_turbulence - 1.0) * (1.0 - (d - dc) / (dw - dc));
             turbulence = turbulence > t ? turbulence : t;
           }
@@ -174,7 +184,7 @@ void zone_wind(const Vector<WindBox>& boxes, f64 x, f64 y, f64 z, f64 z0, f64 re
       if (df > 0.0 && d_up < df) {
         const f64 hd = 0.6 * b.height * std::sqrt(1.0 - (d_up / df) * (d_up / df));
         if (y < hd) {
-          const f64 value = u_h * 0.4 * std::pow(y / b.height, 0.16);
+          const f64 value = u_h * 0.4 * power(y / b.height, 0.16);
           displaced_u = displaced ? (value < displaced_u ? value : displaced_u) : value;
           displaced = true;
         }
@@ -191,9 +201,26 @@ void zone_wind(const Vector<WindBox>& boxes, f64 x, f64 y, f64 z, f64 z0, f64 re
 
 }  // namespace
 
+SectorTo sector_to(u32 sector) noexcept {
+  // cos and sin of s * 22.5 degrees, s = 0..4, to 17 digits (the nearest doubles); the other
+  // quadrants by exact sign changes and swaps, so the table is the same bits everywhere and the
+  // axis sectors are exactly 0 and 1 where cos(pi / 2) in floating point is 6e-17.
+  constexpr f64 k_quarter[5] = {1.0, 0.92387953251128674, 0.70710678118654757, 0.38268343236508978,
+                                0.0};
+  const u32 s = sector % k_sectors;
+  const u32 q = s / 4, r = s % 4;
+  const f64 c = k_quarter[r], n = k_quarter[4 - r];
+  switch (q) {
+    case 0: return SectorTo{c, n};
+    case 1: return SectorTo{-n, c};
+    case 2: return SectorTo{-c, -n};
+    default: return SectorTo{n, -c};
+  }
+}
+
 f64 cavity_length(f64 w, f64 l, f64 h) noexcept {
   if (!(w > 0.0) || !(l > 0.0) || !(h > 0.0)) return 0.0;
-  return 1.8 * w / (std::pow(l / h, 0.3) * (1.0 + 0.24 * w / h));
+  return 1.8 * w / (power(l / h, 0.3) * (1.0 + 0.24 * w / h));
 }
 
 f64 displacement_length(f64 w, f64 h) noexcept {
@@ -227,7 +254,7 @@ f64 windbreak_share(f64 x_over_h, f64 density) noexcept {
 f64 canopy_share(f64 z_over_h, f64 attenuation) noexcept {
   if (z_over_h >= 1.0) return 1.0;
   const f64 z = z_over_h < 0.0 ? 0.0 : z_over_h;
-  return std::exp(attenuation * (z - 1.0));
+  return det::exp(attenuation * (z - 1.0));
 }
 
 f64 ridge_speed_up(f64 height, f64 half_length, bool two_dimensional) noexcept {
@@ -327,6 +354,7 @@ bool build_block_field(const BlockDesc& desc, BlockField& f, std::string* error)
   if (!(desc.alpha_h > 0.0) || !(desc.alpha_v > 0.0)) return refuse("a modulus is not over zero");
   if (!(desc.sor_omega > 0.0) || !(desc.sor_omega < 2.0))
     return refuse("the over-relaxation is outside (0, 2)");
+  if (desc.sector >= k_sectors) return refuse("the sector is not one of the sixteen");
   {
     // Every array is indexed in u32: the largest is a face array, one cell longer on an axis.
     // (n + 1) * m * l = cells + cells / n, largest for the shortest axis n.
@@ -353,8 +381,8 @@ bool build_block_field(const BlockDesc& desc, BlockField& f, std::string* error)
   f.v.resize(static_cast<u32>(static_cast<u64>(f.nx) * (f.ny + 1) * f.nz), 0.0);
   f.w.resize(static_cast<u32>(static_cast<u64>(f.nx) * f.ny * (f.nz + 1)), 0.0);
 
-  Frame frame{std::cos(desc.to_rad), std::sin(desc.to_rad), -std::sin(desc.to_rad),
-              std::cos(desc.to_rad), desc.origin_x,         desc.origin_z};
+  const SectorTo to = sector_to(desc.sector);
+  Frame frame{to.x, to.z, -to.z, to.x, desc.origin_x, desc.origin_z};
   Vector<WindBox> boxes;
   boxes.resize(box_count);
   for (u32 n = 0; n < box_count; ++n)

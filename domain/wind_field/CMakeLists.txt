@@ -7,7 +7,7 @@
 # type), so there is nothing for the linker to drop.
 
 engine_module(NAME wind_field LAYER domain OPTIONAL
-  DEPS base containers
+  DEPS base containers math
   SOURCES src/wind_field.cpp)
 
 engine_module_tests(NAME wind_field
