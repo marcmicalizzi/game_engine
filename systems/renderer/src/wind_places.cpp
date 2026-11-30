@@ -1,5 +1,6 @@
 // The wind at a place, read by the trees and the water (wind_places.h; gfx.md, "The wind at a
 // place"; roadmap W215).
+#include <foundation/tunables/tunables.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_wind.h>
@@ -12,6 +13,12 @@
 namespace engine::renderer {
 
 namespace {
+
+tunables::Bool wind_field_wait{
+    "renderer.wind.field_wait", true,
+    "A scene's wind field (W215): the first frame waits for its build, so every picture has it; "
+    "false draws the free wind until the worker is done and then eases the trees in over 2 s (the "
+    "form a streamed tile's arrival will take)"};
 
 std::string field_of(const std::string& path, const char* what) {
   return path + ": sky.wind.field" + what;
@@ -219,15 +226,19 @@ bool WindPlaces::start(const SceneData& data, const WindFieldOptIn& opt_in, std:
   return true;
 }
 
-bool WindPlaces::frame(f64 world_time_s) {
-  if (ready_ || !done_.load(std::memory_order_acquire)) return ready_;
+bool WindPlaces::frame(f64 world_time_s, bool wait) {
+  if (ready_) return true;
+  // Waited for (the default): the first frame joins the worker, so the field is there from the
+  // first picture and a capture is the same however fast the frames ran; the trees take their
+  // places at once. Not waited for: the frames read the free wind until it is done, then ease.
+  if (!wait && !done_.load(std::memory_order_acquire)) return false;
   if (worker_.joinable()) worker_.join();
   if (!built_) {
     ENGINE_LOG_WARN(log_renderer, "the wind field was not built", log::field("why", error_));
     return false;
   }
   ready_ = true;
-  arrived_s_ = world_time_s;
+  arrived_s_ = wait ? world_time_s - k_wind_place_ease_s : world_time_s;
   trees_fresh = false;
   ENGINE_LOG_INFO(log_renderer, "the wind field is there", log::field("cells", tile_.nx * tile_.nz),
                   log::field("slices", tile_.layers_m.size()), log::field("bytes", tile_.bytes()),
@@ -267,7 +278,7 @@ void GpuScene::wind_places_frame(f64 sky_time_s, f64 world_time_s, const gfx::Wi
         !wind_places_->start(*data_, opt_in, &error))
       ENGINE_LOG_WARN(log_renderer, "the wind field does not start", log::field("why", error));
   }
-  if (!wind_places_->frame(world_time_s)) return;
+  if (!wind_places_->frame(world_time_s, wind_field_wait.get())) return;
   const gfx::WindFieldView view = wind_places_->view();
   gfx::WindLive free = live;
   if (!free.set) {

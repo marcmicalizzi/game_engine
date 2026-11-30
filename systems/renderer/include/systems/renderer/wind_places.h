@@ -8,10 +8,12 @@
 // readers: each swaying tree at its crown, and each water body over its area. A scene with no field
 // never makes one of these, and every reader draws exactly what it drew.
 //
-// **Before the tile is there** every reader takes the free wind, as a scene with no field does;
-// when it arrives the trees ease from the free wind to their place's over `k_wind_place_ease_s` of
-// the world's time, and each body's sea steps to its place's wind by the sea's own growth law
-// (`gfx::sea_step`), so the field's arrival never shows as a step.
+// **The first frame waits for the tile** (`renderer.wind.field_wait`, on), so every picture of the
+// scene has its field and a capture does not depend on how fast the frames ran. With the wait off
+// every reader takes the free wind until the tile is there, as a scene with no field does; then
+// the trees ease from the free wind to their place's over `k_wind_place_ease_s` of the world's
+// time, and each body's sea steps to its place's wind by the sea's own growth law
+// (`gfx::sea_step`), so the arrival never shows as a step (a streamed tile's arrival, W216).
 
 #include <core/base/types.h>
 #include <core/containers/vector.h>
@@ -86,9 +88,11 @@ class WindPlaces {
   // Gathers the boxes and starts the build on a worker thread; false and a sentence where the
   // executable carries no builder by the opt-in's name or the tile is refused.
   bool start(const SceneData& data, const WindFieldOptIn& opt_in, std::string* error);
-  // Once a frame on the frame's thread: true while the tile is there. The frame the worker
-  // finishes in is the tile's arrival (`arrived_s`, the world's time then) and the summary's line.
-  bool frame(f64 world_time_s);
+  // Once a frame on the frame's thread: true while the tile is there. With `wait` (the tunable
+  // `renderer.wind.field_wait`, on by default) the first frame joins the worker and the trees take
+  // their places at once; without, the frame the worker finishes in is the tile's arrival and the
+  // trees ease in from it. The arrival is the log's "the wind field is there".
+  bool frame(f64 world_time_s, bool wait);
   bool ready() const noexcept { return ready_; }
   gfx::WindFieldView view() const noexcept;
   f64 arrived_s() const noexcept { return arrived_s_; }

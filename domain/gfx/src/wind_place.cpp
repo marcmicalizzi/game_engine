@@ -117,7 +117,8 @@ WindResponse wind_response(const WindFieldView& view, Vec2 to, const WorldPos& p
     if (tl == 0.0) return lo;
     const Decoded hi = bilinear(*tile, l1, s, fx, fz, blend);
     return Decoded{lo.along + (hi.along - lo.along) * tl, lo.across + (hi.across - lo.across) * tl,
-                   lo.up + (hi.up - lo.up) * tl, lo.turbulence + (hi.turbulence - lo.turbulence) * tl};
+                   lo.up + (hi.up - lo.up) * tl,
+                   lo.turbulence + (hi.turbulence - lo.turbulence) * tl};
   };
   const Decoded d0 = slices(s0, blend0);
   const Decoded d1 = slices(s1, blend1);
