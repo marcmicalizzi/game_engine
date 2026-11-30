@@ -63,8 +63,9 @@ f64 number(const JsonValue& block, const char* key) {
 
 // The pond and the domain round it: the domain's corner at (-8, -8) with its datum, its floor, at
 // -0.5 m; the pond a circle of 4 m radius at the origin, its level 0.2 m, so 0.7 m deep over the
-// floor; it lies wholly inside the domain, as a start body must. Its wet band (`wet_m`) is a field
-// that takes its outline from the body, which a claimed body keeps in its description.
+// floor; it lies wholly inside the domain, as a start body must. Its wet band (`wet_m`) is drawn
+// from its shore records, which the GPU scene makes from its instance and depth map: a claimed
+// body has neither, so live its own wet band is gone; the field only has to load.
 constexpr f64 k_corner = -8.0;
 constexpr f64 k_datum = -0.5;
 constexpr f64 k_cell = 0.25;
