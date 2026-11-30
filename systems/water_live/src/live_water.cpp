@@ -140,10 +140,14 @@ Rect body_rough(const scene::WaterBody& body) {
     return {s.fill->seed.x - e, s.fill->seed.z - e, s.fill->seed.x + e, s.fill->seed.z + e};
   }
   Rect r = body_rect(body);
-  r.x0 -= 1.0;  // a lattice cell's interpolation past the outline, and the swash's rim
-  r.z0 -= 1.0;
-  r.x1 += 1.0;
-  r.z1 += 1.0;
+  // A lattice cell's interpolation past the outline; and a closed body with a wind draws its
+  // swash's rim over the bank, at most 60 m past the outline (the water capability's
+  // `rim_rings`), which the host's answer then measures from the body's own mesh.
+  const f64 past = !s.fill && body.wind_m_s > 0.0f ? 61.0 : 1.0;
+  r.x0 -= past;
+  r.z0 -= past;
+  r.x1 += past;
+  r.z1 += past;
   return r;
 }
 

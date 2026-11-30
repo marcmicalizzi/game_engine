@@ -86,6 +86,31 @@ std::string meets_scene(f64 size_z, const char* edges, const char* channels = ""
   return text;
 }
 
+// The same plain and a domain of 0.25 m cells from (-6, -2) whose extent along z is `size_z`, its
+// datum a metre down, beside the caller's baked water: `waters` the scene's `water_channels` or
+// `water` member with its leading comma, `terrain` more of the terrain block's members (a hollow).
+std::string waters_scene(f64 size_z, const char* waters, const char* terrain = "") {
+  char text[6144];
+  std::snprintf(text, sizeof text,
+                R"({"format": "engine.scene.v1", "name": "live water meets baked water",
+  "terrain": {"size": 161, "extent": 40, "seed": 1, "dune_height": 0, "dune_wavelength": 40%s}%s,
+  "live_water": {"name": "pool", "tier": "Live", "origin": [-6, -1, -2],
+    "size": [12, %.2f], "cell_m": 0.25, "manning": 0.04, "bed_from_ground": true}})",
+                terrain, waters, size_z);
+  return text;
+}
+
+// A square pond 2 m a side from (-1, 3) to (1, 5), its level 0.2 m over the plain; `wind` its own
+// wind, m/s.
+std::string pond(f64 wind) {
+  char text[512];
+  std::snprintf(text, sizeof text, R"(, "water": [{"name": "pond", "level_m": 0.2,
+    "shape": {"polygon": [[-1, 0, 3], [1, 0, 3], [1, 0, 5], [-1, 0, 5]]}, "wind_follow": false,
+    "wind_m_s": %.1f}])",
+                wind);
+  return text;
+}
+
 }  // namespace
 
 #if ENGINE_VIEW_WATER_LIVE && ENGINE_VIEW_WATER
@@ -132,6 +157,112 @@ TEST_CASE("engine-view: a live domain stands right up to a brook's drawn water, 
                   refused.output);
     CHECK_MESSAGE(refused.output.find("world (-5.875, 1.625)") != std::string::npos,
                   refused.output);
+  }
+}
+
+TEST_CASE("engine-view: a live domain stands right up to a baked pond's outline, not over it") {
+  // The host's answer for a body (water_live.md, "Beside baked water"): a square pond whose south
+  // side is at z = 3. 5 m along z: the domain's north edge on that side. 5.25 m: its last row of
+  // centres (z = 3.125) is in the pond from x = -0.875.
+  const test::TempDir tmp("live_water_meets_pond");
+  const std::string against = tmp.file("against.json");
+  const std::string over = tmp.file("over.json");
+  REQUIRE(io::write_file(against, waters_scene(5.0, pond(0.0).c_str())) == io::Status::Ok);
+  REQUIRE(io::write_file(over, waters_scene(5.25, pond(0.0).c_str())) == io::Status::Ok);
+  const Run run = run_view({"--scene", against, "--offscreen", "--frames", "4", "--width", "64",
+                            "--height", "36", "--audio", "off"});
+  if constexpr (!k_live_and_baked) {
+    if (run.exit_code != 3) CHECK(run.exit_code == 1);
+  } else if (run.exit_code == 3) {
+    MESSAGE("engine-view unavailable here: " << run.output);
+  } else {
+    REQUIRE_MESSAGE(run.exit_code == 0, run.output);
+    JsonValue summary;
+    REQUIRE_MESSAGE(summary_of(run, summary), run.output);
+    const JsonValue* block = summary.find("live_water");
+    REQUIRE_MESSAGE((block != nullptr && block->is_object()), run.output);
+    CHECK(number(*block, "ticks_stepped") == 4.0);
+    CHECK(number(*block, "baked_cells_asked") > 0.0);  // the rough footprint reached it
+    const Run refused = run_view({"--scene", over, "--offscreen", "--frames", "4", "--width", "64",
+                                  "--height", "36", "--audio", "off"});
+    CHECK(refused.exit_code == 1);
+    CHECK_MESSAGE(refused.output.find("baked water body \"pond\" cover the same ground") !=
+                      std::string::npos,
+                  refused.output);
+    CHECK_MESSAGE(refused.output.find("world (-0.875, 3.125), the domain's cell (20, 20)") !=
+                      std::string::npos,
+                  refused.output);
+  }
+}
+
+TEST_CASE("engine-view: a pond with a wind is drawn over its rim, and a domain there is refused") {
+  // The swash's rim (water.md, "The mesh"): the same pond with a wind of 8 m/s draws rings past its
+  // outline over the plain, so the domain that stood against the windless pond's side stands in
+  // the rim's water.
+  const test::TempDir tmp("live_water_meets_rim");
+  const std::string scene = tmp.file("scene.json");
+  REQUIRE(io::write_file(scene, waters_scene(5.0, pond(8.0).c_str())) == io::Status::Ok);
+  const Run run = run_view({"--scene", scene, "--offscreen", "--frames", "4", "--width", "64",
+                            "--height", "36", "--audio", "off"});
+  if constexpr (!k_live_and_baked) {
+    if (run.exit_code != 3) CHECK(run.exit_code == 1);
+  } else if (run.exit_code == 3) {
+    MESSAGE("engine-view unavailable here: " << run.output);
+  } else {
+    CHECK(run.exit_code == 1);
+    CHECK_MESSAGE(run.output.find("baked water body \"pond\" cover the same ground") !=
+                      std::string::npos,
+                  run.output);
+  }
+}
+
+TEST_CASE("engine-view: a fill seeded outside the domain is refused where its flood reaches in") {
+  // W213: a hollow in the plain 0.65 m deep at (0, 6), a body that fills it to 0.3 m under the
+  // plain seeded at its middle, outside the domain, whose north edge at z = 5 stands over the
+  // hollow's south side: the flood reaches in, and the domain is refused naming the fill.
+  const test::TempDir tmp("live_water_meets_fill");
+  const std::string scene = tmp.file("scene.json");
+  REQUIRE(io::write_file(scene, waters_scene(7.0, R"(, "water": [{"name": "hollow",
+    "level_m": -0.3, "shape": {"fill": {"seed": [0, 0, 6], "max_extent_m": 20}}}])",
+                                                R"(, "basins": [{"center": [0, 6], "radius": 3.5,
+    "depth": 0.65}])")) == io::Status::Ok);
+  const Run run = run_view({"--scene", scene, "--offscreen", "--frames", "4", "--width", "64",
+                            "--height", "36", "--audio", "off"});
+  if constexpr (!k_live_and_baked) {
+    if (run.exit_code != 3) CHECK(run.exit_code == 1);
+  } else if (run.exit_code == 3) {
+    MESSAGE("engine-view unavailable here: " << run.output);
+  } else {
+    CHECK(run.exit_code == 1);
+    CHECK_MESSAGE(run.output.find("baked water body \"hollow\" cover the same ground") !=
+                      std::string::npos,
+                  run.output);
+  }
+}
+
+TEST_CASE("engine-view: a channel's round end in another's water is drawn, and refused there") {
+  // S108's round end (channel.h, `Channel::cap_head`): a rill heading south along x = 0 ends on
+  // the brook's line, so its tail is round and its sheet reaches 3.5 m past that station, over
+  // the brook's south bank to z = -0.5. The domain's north edge at z = 1 stands clear of the
+  // brook's sheet (z = 1.5) and of a square end, and in the round one.
+  const test::TempDir tmp("live_water_meets_join");
+  const std::string scene = tmp.file("scene.json");
+  REQUIRE(io::write_file(scene, meets_scene(3.0, "", R"(, {"name": "rill",
+    "points": [[0, 0.2, 14], [0, 0.2, 3]],
+    "width_m": [6, 6], "depth_m": [0.2, 0.2], "slope": [0.0001, 0.0001],
+    "discharge_m3s": [0.5, 0.5], "speed_mps": [0.5, 0.5], "froude": [0.357, 0.357],
+    "wet_left_m": [3, 3], "wet_right_m": [3, 3], "flags": [0, 0]})")) == io::Status::Ok);
+  const Run run = run_view({"--scene", scene, "--offscreen", "--frames", "4", "--width", "64",
+                            "--height", "36", "--audio", "off"});
+  if constexpr (!k_live_and_baked) {
+    if (run.exit_code != 3) CHECK(run.exit_code == 1);
+  } else if (run.exit_code == 3) {
+    MESSAGE("engine-view unavailable here: " << run.output);
+  } else {
+    CHECK(run.exit_code == 1);
+    CHECK_MESSAGE(run.output.find("baked water channel \"rill\" cover the same ground") !=
+                      std::string::npos,
+                  run.output);
   }
 }
 

@@ -46,33 +46,84 @@ namespace {
 // `inside`: the wet reach and the margin under the bank, between the ends of its runs of drawn
 // stretches, which the sheet's lattice is clipped to. A body's is its outline (`in_outline`: a
 // circle's disc, a polygon's inside, a fill's region, flooded over the same ground the scene's
-// reader flooded it over, as the walker's wading floods it), and an open body's sea past it
-// wherever the ground is below its level (`depth_at`). Each water is read the first time it is
-// asked about, so a load reads nothing of a water no domain comes near.
+// reader flooded it over, as the walker's wading floods it), grown by the swash's rim a body with
+// a wind or a tide draws past it (`water::Mesh::rim`), and an open body's sea past it wherever the
+// ground is below its level (`depth_at`). A body is read the first time it is asked about, and
+// the channels together the first time one is, so a load reads nothing of a water no domain comes
+// near.
 struct BakedFootprints {
   const renderer::SceneData* data = nullptr;
   std::span<const scene::WaterBody> bodies;
   std::span<const scene::WaterChannel> channels;
   Vector<water::Body> body;
   Vector<u8> body_state;  // 0 not read, 1 read, 2 refused
+  Vector<f32> rim_m;      // how far past its outline a body's rim is drawn, metres (0: none)
   Vector<water::Channel> channel;
   Vector<water::ChannelLine> line;
   Vector<u8> channel_state;
+  bool channels_read = false;
   std::unique_ptr<renderer::TerrainSampler> terrain;
   scene_gen::Ground ground{};
   bool ground_made = false;
 };
 
+// Every channel at once, with its round ends as the scene's reader sets them (S108; channel.h,
+// `Channel::cap_head`): an end that stands in another channel's water is drawn round, past its
+// station as far as the sheet is wide, which a channel read alone draws square.
+void read_channels(BakedFootprints& f) {
+  f.channels_read = true;
+  const u32 n = static_cast<u32>(f.channels.size());
+  bool all = true;
+  for (u32 k = 0; k < n; ++k) {
+    const bool ok = water::read_channel(f.channels[k], f.channel[k], nullptr);
+    f.channel_state[k] = ok ? 1 : 2;
+    all = all && ok;
+  }
+  // A scene with a channel the water cannot read was refused by its reader first: judged drawn.
+  if (!all) {
+    for (u32 k = 0; k < n; ++k)
+      f.channel_state[k] = 2;
+    return;
+  }
+  for (u32 k = 0; k < n; ++k)
+    f.line[k] = water::channel_line(f.channel[k]);
+  const std::span<const water::Channel> all_channels(f.channel.data(), f.channel.size());
+  const std::span<const water::ChannelLine> all_lines(f.line.data(), f.line.size());
+  Vector<u8> caps(n * 2);
+  for (u32 k = 0; k < n; ++k) {
+    bool head = false;
+    bool tail = false;
+    (void)water::channel_joins(all_channels, all_lines, k, head, tail);
+    caps[2 * k] = head ? 1 : 0;
+    caps[2 * k + 1] = tail ? 1 : 0;
+  }
+  for (u32 k = 0; k < n; ++k) {
+    f.channel[k].cap_head = caps[2 * k] != 0;
+    f.channel[k].cap_tail = caps[2 * k + 1] != 0;
+    f.line[k] = water::channel_line(f.channel[k]);  // a round head's line reaches before it
+  }
+}
+
+// How far past its outline a body's mesh draws its swash's rim (S100; water.md, "The mesh"): the
+// rim's outermost ring, first in the vertex order, against the outline's ring, sample by sample
+// along the rays the mesh scales them on; the widest of them. 0 for a mesh with no rim.
+f32 rim_reach(const water::Mesh& mesh) {
+  if (mesh.rim == 0 || mesh.positions.size() < u64{mesh.rim + 1} * mesh.edge) return 0.0f;
+  f32 reach = 0.0f;
+  for (u32 j = 0; j < mesh.edge; ++j) {
+    const Vec3& out = mesh.positions[j];
+    const Vec3& edge = mesh.positions[u64{mesh.rim} * mesh.edge + j];
+    reach = std::max(reach, std::sqrt(out.x * out.x + out.z * out.z) -
+                                std::sqrt(edge.x * edge.x + edge.z * edge.z));
+  }
+  return reach;
+}
+
 bool baked_drawn_at(const void* context, bool channel, u32 index, f64 x, f64 z) {
   // The context is this file's own (`make_footprints`), which the load holds non-const.
   auto& f = *const_cast<BakedFootprints*>(static_cast<const BakedFootprints*>(context));
   if (channel) {
-    if (f.channel_state[index] == 0) {
-      const bool ok = water::read_channel(f.channels[index], f.channel[index], nullptr);
-      f.channel_state[index] = ok ? 1 : 2;
-      if (ok) f.line[index] = water::channel_line(f.channel[index]);
-    }
-    // A channel the water cannot read was refused by the scene's reader first; judged drawn.
+    if (!f.channels_read) read_channels(f);
     if (f.channel_state[index] != 1) return true;
     const water::Channel& c = f.channel[index];
     return water::channel_at(c, f.line[index], static_cast<f32>(x - c.origin.x),
@@ -82,7 +133,10 @@ bool baked_drawn_at(const void* context, bool channel, u32 index, f64 x, f64 z) 
   if (f.body_state[index] == 0) {
     water::Body& b = f.body[index];
     bool ok = water::read_body(f.bodies[index], b, nullptr);
-    if (ok && (b.fill || b.open) && !f.ground_made) {
+    // The water capability's own rule for a rim (water.cpp, `rim_height`): a wind, or an open
+    // body's tide. A fill has none.
+    const bool rim = !b.fill && (b.wind_m_s > 0.0f || (b.open && b.tide_m > 0.0f));
+    if (ok && (b.fill || b.open || rim) && !f.ground_made) {
       f.ground_made = true;
       if (f.data->terrain.enabled) {
         f.terrain = std::make_unique<renderer::TerrainSampler>(f.data->terrain);
@@ -90,12 +144,26 @@ bool baked_drawn_at(const void* context, bool channel, u32 index, f64 x, f64 z) 
       }
     }
     if (ok && b.fill) ok = water::fill_body(b, f.ground, nullptr);
+    if (ok && rim) {
+      water::Mesh mesh;
+      if (water::build_mesh(b, f.ground, mesh, nullptr)) f.rim_m[index] = rim_reach(mesh);
+    }
     f.body_state[index] = ok ? 1 : 2;
   }
   if (f.body_state[index] != 1) return true;
   const water::Body& b = f.body[index];
-  if (water::in_outline(b, static_cast<f32>(x - b.center.x), static_cast<f32>(z - b.center.z)))
-    return true;
+  const f32 px = static_cast<f32>(x - b.center.x);
+  const f32 pz = static_cast<f32>(z - b.center.z);
+  if (water::in_outline(b, px, pz)) return true;
+  // Within the rim's reach of the outline along the ray from the centre, as the rim's rings are
+  // laid (the widest sample's reach on every ray, so the rim is never left out).
+  const f32 rim = f.rim_m[index];
+  if (rim > 0.0f) {
+    const f32 d = std::sqrt(px * px + pz * pz);
+    if (d <= rim) return true;
+    const f32 s = (d - rim) / d;
+    if (water::in_outline(b, px * s, pz * s)) return true;
+  }
   return b.open && water::depth_at(std::span<const water::Body>(&b, 1), f.ground,
                                    WorldPos{x, b.level_m, z}) > 0.0f;
 }
@@ -111,6 +179,7 @@ void make_footprints(BakedFootprints& f, const renderer::SceneData& data,
   const u32 channels = static_cast<u32>(waters.channels.size());
   f.body.resize(bodies, water::Body{});
   f.body_state.resize(bodies, 0);
+  f.rim_m.resize(bodies, 0.0f);
   f.channel.resize(channels, water::Channel{});
   f.line.resize(channels, water::ChannelLine{});
   f.channel_state.resize(channels, 0);
