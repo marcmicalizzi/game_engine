@@ -27,7 +27,7 @@ endif()
 # DEVICE_FILES: the reference's cases on the card open a device; the stance and the refusals do not.
 engine_module_tests(NAME water_live
   SOURCES tests/water_live_tests.cpp tests/water_live_device_tests.cpp tests/live_water_tests.cpp
-    tests/live_water_device_tests.cpp tests/size_table.cpp
+    tests/live_water_device_tests.cpp tests/size_table.cpp tests/live_water_meets_tests.cpp
   DEVICE_FILES water_live_device_tests.cpp live_water_device_tests.cpp)
 # The SPIR-V case reads the embedded module, and the device cases hold it to the reference.
 if(TARGET engine_water_live_tests AND TARGET engine_shaders_water_live)

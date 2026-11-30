@@ -3491,7 +3491,11 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
         log::field("threshold_m", k_off_ground_m));
   }
   profiling::TraceStage water_stage("water");
-  if (!read_scene_water(file, path, dir, ground, out, error)) return false;           // water.md
+  // R266: a host running the live domain claims the baked body it starts from (scene_water.h).
+  const bool claims = options.live_water && file.live_water.has_value() &&
+                      file.live_water->tier == scene::LiveWaterTier::Live;
+  const std::string_view claimed = claims ? std::string_view(file.live_water->start_body) : "";
+  if (!read_scene_water(file, path, dir, ground, claimed, out, error)) return false;  // water.md
   if (!read_scene_water_channels(file, path, dir, ground, out, error)) return false;  // S96
   water_stage.end();
   if (file.instances.empty() && file.scatters.empty() && file.ruins.empty() &&
@@ -4091,6 +4095,7 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   out.lamps = resolved.lamps;
   out.georeference = resolved.georeference;
   out.live_water = resolved.live_water;
+  out.live_water_start = resolved.live_water_start;  // R266
   // The drawn leaves, by the loaded instances: a leaf whose house or own instance the load did not
   // keep is left out (S91).
   out.leaves.clear();
