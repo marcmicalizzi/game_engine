@@ -345,6 +345,14 @@ if(ENGINE_PWSH)
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.disk_writes PROPERTIES LABELS "tools")
 
+  # The per-pass GPU metrics reader's join (R219, docs/subsystems/bench.md) over synthetic exports
+  # in Nsight's jsonlines row shape: no Nsight runs and no device is opened.
+  add_test(NAME tools.gpu_pass_metrics
+    COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
+            -File "${CMAKE_SOURCE_DIR}/tools/gpu-pass-metrics.Tests.ps1"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+  set_tests_properties(tools.gpu_pass_metrics PROPERTIES LABELS "tools")
+
   # The miscompile scan's matcher (T197, docs/experiments/msvc-ob2-avx2-miscompile.md) over canned
   # listings: no compiler runs, so it holds on every system though the scan itself is MSVC's.
   add_test(NAME tools.miscompile_scan
