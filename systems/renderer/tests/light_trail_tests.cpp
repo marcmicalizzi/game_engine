@@ -761,7 +761,7 @@ const StillNoise& still_noise(Gpu& gpu) {
   ScopedTunable guide("renderer.gi.guide", "true");
   ScopedTunable memory("renderer.gi.memory", "true");
   constexpr u32 k_held = 32;
-  const auto converge = [&](const char* accumulation, const char* follow, CapturedFrame& out,
+  const auto converge = [&](const char* accumulation, const char* follow, CapturedFrame& captured,
                             u64& witnessed, u32& varied) {
     ScopedTunable mode("renderer.reconstruction.accumulation", accumulation);
     ScopedTunable rule("renderer.reconstruction.light_follow", follow);
@@ -783,13 +783,13 @@ const StillNoise& still_noise(Gpu& gpu) {
     for (u32 k = 0; k < frames; ++k) {
       frame.history_reset = k == 0;
       frame.frame_index = k;
-      REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, out, &rig.error), rig.error);
+      REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, captured, &rig.error), rig.error);
       witnessed += rig.renderer.stats().last.history_witnessed;
       if (k + 1 == frames && k > 0) {
         for (u32 p = 0; p < (g_width * g_height); ++p)
-          varied += std::memcmp(&before.color[p * 4], &out.color[p * 4], 4) != 0 ? 1u : 0u;
+          varied += std::memcmp(&before.color[p * 4], &captured.color[p * 4], 4) != 0 ? 1u : 0u;
       }
-      if (k + 2 == frames) before = out;
+      if (k + 2 == frames) before = captured;
     }
   };
   CapturedFrame mean;
