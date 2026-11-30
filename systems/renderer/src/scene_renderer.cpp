@@ -90,6 +90,15 @@ void set_light_cap(gfx::ResolveParams& resolve, u32 word, bool cull,
   resolve.light_cap_share = shadow_light_cap_share_tunable();
   resolve.light_cap_count = cull ? scene.visible.address + light_cap_offset(scene) : 0;
 }
+// The sun's contact shadow in the grass (G249 candidate c; renderer.sward.contact_*, read once a
+// frame): a length of 0, the default, asks nothing.
+void set_sward_contact(gfx::ResolveParams& resolve) noexcept {
+  const SwardContact contact = sward_contact_tunables();
+  resolve.sward_contact_m = contact.length_m;
+  resolve.sward_contact_steps = contact.steps;
+  resolve.sward_contact_thickness_m = contact.thickness_m;
+  resolve.sward_contact_reach_m = contact.reach_m;
+}
 // The deformed-vertex pool's allocation record, copied in behind every view's block: it is one
 // record for the frame, not one per view, because the pool's budget is the frame's.
 constexpr u32 k_alloc_words = sizeof(gfx::DeformAlloc) / sizeof(u32);
@@ -4494,13 +4503,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     // shadows are traced, and 0 traces every light.
     resolve.light_tolerance = shadow_light_tolerance_tunable();
     set_light_cap(resolve, light_cap_word, settings.cull, scene);  // R213
-    {
-      const SwardContact contact = sward_contact_tunables();  // G249 candidate c, 0 off
-      resolve.sward_contact_m = contact.length_m;
-      resolve.sward_contact_steps = contact.steps;
-      resolve.sward_contact_thickness_m = contact.thickness_m;
-      resolve.sward_contact_reach_m = contact.reach_m;
-    }
+    set_sward_contact(resolve);
     resolve.water_white_tier = water_white_tier_tunable();  // W139
     if (resolved_.hybrid) {
       // **Rays near, maps far** (R102): every light is traced as above within the ray distance of

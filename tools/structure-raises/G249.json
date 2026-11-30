@@ -1,0 +1,13 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G249",
+  "reason": "G249: two shadow candidates for the sward behind switches; record_frame two lines (the TLAS radius and the contact fill), renderer.md the caster policy's bullet, flora.md a pointer, the experiments index the new page",
+  "date": "2026-11-29",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.record_frame.lines": 2,
+    "page:docs/subsystems/renderer.md": 776,
+    "page:docs/subsystems/flora.md": 195,
+    "page:docs/experiments/README.md": 426
+  }
+}

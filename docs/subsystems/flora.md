@@ -360,6 +360,8 @@ leaf, a bilberry's leaf), grazing and soil as niche axes, per-species tolerances
 and the sward's colour by wetness; zero-footprint
 host support; field sway, persistent contact/recovery fields and caster policy on the engine side; far-ground wind sheen. The
 current-main shadow stand-in is CSM with a short shadow distance, never claimed as final policy.
+The sward's own shadow under the rays has two candidates behind switches that are off, and a plan
+(G249, [grass shadows](../experiments/grass-shadows-g249.md); renderer.md, "The caster policy").
 
 ### The meadow community (G140)
 

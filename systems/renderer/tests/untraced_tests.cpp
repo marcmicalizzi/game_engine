@@ -415,10 +415,10 @@ TEST_CASE("renderer: a field-kind instance inside renderer.sward.caster_m casts 
   short_reach.caster_m = 1.0f;
   const Picture beyond = draw(gpu.device, short_reach);
   const Picture traced = draw(gpu.device, Options{RasterMode::RayTrace, false, false, false});
-  MESSAGE("shadowed ground: radius 0 " << shadowed_ground(none) << ", 100 m "
-                                       << shadowed_ground(cast) << ", 1 m " << shadowed_ground(beyond)
-                                       << ", the policy off " << shadowed_ground(traced)
-                                       << "; structures wanted " << none.wanted << " / " << cast.wanted);
+  MESSAGE("shadowed ground: radius 0 "
+          << shadowed_ground(none) << ", 100 m " << shadowed_ground(cast) << ", 1 m "
+          << shadowed_ground(beyond) << ", the policy off " << shadowed_ground(traced)
+          << "; structures wanted " << none.wanted << " / " << cast.wanted);
   CHECK(shadowed_ground(none) == 0);
   CHECK(shadowed_ground(beyond) == 0);
   CHECK(shadowed_ground(cast) > 200);
@@ -458,7 +458,7 @@ TEST_CASE("renderer: renderer.sward.contact_m shadows the ground under a field-k
   const Picture none = draw(gpu.device, off);
   REQUIRE(none.available);
   Options on = off;
-  on.contact_m = 2.0f;  // the cube's underside is 0.5 m up, the sun 53 degrees
+  on.contact_m = 2.0f;            // the cube's underside is 0.5 m up, the sun 53 degrees
   on.contact_thickness_m = 1.0f;  // the cube's depth: a march behind its face is inside it
   const Picture contact = draw(gpu.device, on);
   // A ground that is no receiver takes nothing from the march.
