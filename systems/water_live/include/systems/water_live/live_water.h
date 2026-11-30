@@ -83,10 +83,13 @@ inline constexpr u32 k_meet_rows = 2;
 
 /// **A stream that runs in** (W223; water_live.md, "A stream that runs in"): a baked channel whose
 /// course ends at one of the domain's edges — its last station on the edge's line or no more than
-/// `k_meet_rows` cells outside it, within the edge's length, its last stretch heading in — enters
-/// as a source: its discharge at that station over the edge's own row of cells under the
-/// station's wet reach. A course that runs on into the domain is drawn there and is refused by the
-/// rule beside baked water.
+/// `k_meet_rows` cells outside it, within the edge's length, its last stretch heading in within
+/// `k_inflow_heading_deg` of the edge's inward normal — enters as a source: its discharge at that
+/// station over the edge's own row of cells under the station's wet reach. Only through a wall: a
+/// stream that ends at an open edge is listed and not `taken` (a source on an open edge's own row
+/// draws water in through its copied ghost, W229). A course that runs on into the domain is drawn
+/// there and is refused by the rule beside baked water.
+inline constexpr f64 k_inflow_heading_deg = 60.0;
 struct EdgeInflow {
   std::string channel;
   u32 index = 0;  // in `DomainWaters::channels`
@@ -94,6 +97,7 @@ struct EdgeInflow {
   u32 first = 0;  // the edge's cells it enters over, along the edge from its low end
   u32 last = 0;
   f64 discharge_m3s = 0.0;
+  bool taken = true;  // a source of the domain's; false through an open edge
 };
 
 /// A domain as the host made it from the scene's block: the grid, the bed above the datum and the

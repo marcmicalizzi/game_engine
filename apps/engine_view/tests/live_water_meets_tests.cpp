@@ -186,9 +186,9 @@ TEST_CASE("engine-view: a live domain stands right up to a baked pond's outline,
     const Run refused = run_view({"--scene", over, "--offscreen", "--frames", "4", "--width", "64",
                                   "--height", "36", "--audio", "off"});
     CHECK(refused.exit_code == 1);
-    CHECK_MESSAGE(refused.output.find("baked water body \"pond\" cover the same ground") !=
-                      std::string::npos,
-                  refused.output);
+    CHECK_MESSAGE(
+        refused.output.find("baked water body \"pond\" cover the same ground") != std::string::npos,
+        refused.output);
     CHECK_MESSAGE(refused.output.find("world (-0.875, 3.125), the domain's cell (20, 20)") !=
                       std::string::npos,
                   refused.output);
@@ -210,9 +210,9 @@ TEST_CASE("engine-view: a pond with a wind is drawn over its rim, and a domain t
     MESSAGE("engine-view unavailable here: " << run.output);
   } else {
     CHECK(run.exit_code == 1);
-    CHECK_MESSAGE(run.output.find("baked water body \"pond\" cover the same ground") !=
-                      std::string::npos,
-                  run.output);
+    CHECK_MESSAGE(
+        run.output.find("baked water body \"pond\" cover the same ground") != std::string::npos,
+        run.output);
   }
 }
 
@@ -224,7 +224,7 @@ TEST_CASE("engine-view: a fill seeded outside the domain is refused where its fl
   const std::string scene = tmp.file("scene.json");
   REQUIRE(io::write_file(scene, waters_scene(7.0, R"(, "water": [{"name": "hollow",
     "level_m": -0.3, "shape": {"fill": {"seed": [0, 0, 6], "max_extent_m": 20}}}])",
-                                                R"(, "basins": [{"center": [0, 6], "radius": 3.5,
+                                             R"(, "basins": [{"center": [0, 6], "radius": 3.5,
     "depth": 0.65}])")) == io::Status::Ok);
   const Run run = run_view({"--scene", scene, "--offscreen", "--frames", "4", "--width", "64",
                             "--height", "36", "--audio", "off"});
@@ -234,9 +234,9 @@ TEST_CASE("engine-view: a fill seeded outside the domain is refused where its fl
     MESSAGE("engine-view unavailable here: " << run.output);
   } else {
     CHECK(run.exit_code == 1);
-    CHECK_MESSAGE(run.output.find("baked water body \"hollow\" cover the same ground") !=
-                      std::string::npos,
-                  run.output);
+    CHECK_MESSAGE(
+        run.output.find("baked water body \"hollow\" cover the same ground") != std::string::npos,
+        run.output);
   }
 }
 
@@ -260,9 +260,9 @@ TEST_CASE("engine-view: a channel's round end in another's water is drawn, and r
     MESSAGE("engine-view unavailable here: " << run.output);
   } else {
     CHECK(run.exit_code == 1);
-    CHECK_MESSAGE(run.output.find("baked water channel \"rill\" cover the same ground") !=
-                      std::string::npos,
-                  run.output);
+    CHECK_MESSAGE(
+        run.output.find("baked water channel \"rill\" cover the same ground") != std::string::npos,
+        run.output);
   }
 }
 

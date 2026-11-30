@@ -545,11 +545,18 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
   // baked water.
   state->inflows = domain.inflows;
   for (const water_live::EdgeInflow& in : domain.inflows)
-    std::fprintf(stderr,
-                 "engine-view: live water \"%s\": the baked channel \"%s\" runs in through its %s "
-                 "edge, %.4g m^3/s over %u of its cells, a source\n",
-                 domain.name.c_str(), in.channel.c_str(), water_live::k_edge_names[in.edge],
-                 in.discharge_m3s, in.last - in.first + 1);
+    if (in.taken)
+      std::fprintf(stderr,
+                   "engine-view: live water \"%s\": the baked channel \"%s\" runs in through its "
+                   "%s edge, %.4g m^3/s over %u of its cells, a source\n",
+                   domain.name.c_str(), in.channel.c_str(), water_live::k_edge_names[in.edge],
+                   in.discharge_m3s, in.last - in.first + 1);
+    else
+      std::fprintf(stderr,
+                   "engine-view: live water \"%s\": the baked channel \"%s\" ends at its open %s "
+                   "edge and is not taken in: a source on an open edge draws water in through "
+                   "it (W229)\n",
+                   domain.name.c_str(), in.channel.c_str(), water_live::k_edge_names[in.edge]);
   for (u32 e = 0; e < 4; ++e) {
     state->meets[e] = domain.meets[e];
     const water_live::EdgeMeets& m = domain.meets[e];
@@ -722,6 +729,8 @@ JsonValue live_water_summary() {
     item.set("channel", in.channel);
     item.set("discharge_m3s", in.discharge_m3s);
     item.set("cells", u64{in.last - in.first + 1});
+    item.set("taken", in.taken);
+    if (!in.taken) item.set("why", "open edge");
     inflows.push_back(std::move(item));
   }
   out.set("inflows", std::move(inflows));

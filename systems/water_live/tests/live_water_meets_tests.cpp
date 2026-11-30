@@ -216,6 +216,32 @@ TEST_CASE("water_live: a channel that runs in through an edge is a source of its
   CHECK(d.source_m_per_s[0 * 8 + 2] == doctest::Approx(0.3));
   CHECK(d.source_m_per_s[0 * 8 + 1] == 0.0);
   CHECK(d.source_m_per_s[1 * 8 + 3] == 0.0);  // the edge's own row only
+  // Through an open edge it is listed and not taken: a source on an open edge's own row draws
+  // water in through the copied ghost (W229), so the stream adds nothing.
+  block.open_south = true;
+  REQUIRE(water_live::domain_from_block(block, d, &error, nullptr, &waters));
+  REQUIRE(d.inflows.size() == 1);
+  CHECK_FALSE(d.inflows[0].taken);
+  CHECK(d.source_m_per_s.empty());
+  CHECK(d.discharge_m3s == 0.0);
+  block.open_south = false;
+  // Its last stretch at a slant: taken within 60 degrees of the edge's inward normal (50 here),
+  // not past it (70).
+  channels[0].points[0] =
+      WorldPos{102.0 - 5.75 * std::sin(0.8727), 2.1, -50.25 - 5.75 * std::cos(0.8727)};
+  REQUIRE(water_live::domain_from_block(block, d, &error, nullptr, &waters));
+  REQUIRE(d.inflows.size() == 1);
+  CHECK(d.inflows[0].taken);
+  channels[0].points[0] =
+      WorldPos{102.0 - 5.75 * std::sin(1.2217), 2.1, -50.25 - 5.75 * std::cos(1.2217)};
+  REQUIRE(water_live::domain_from_block(block, d, &error, nullptr, &waters));
+  CHECK(d.inflows.empty());
+  // Arrays shorter than the points: no inflow, and nothing read past their ends.
+  channels[0].points[0] = WorldPos{102.0, 2.1, -56.0};
+  channels[0].wet_left_m.pop_back();
+  REQUIRE(water_live::domain_from_block(block, d, &error, nullptr, &waters));
+  CHECK(d.inflows.empty());
+  channels[0].wet_left_m.push_back(0.75f);
   // Heading away from the domain it is no source: its last stretch runs south, from 0.1 m outside
   // the edge to 0.25 m outside it.
   channels[0].points[0].z = -50.1;

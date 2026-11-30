@@ -391,10 +391,15 @@ void edge_inflows(const scene::LiveWater& block, std::span<const scene::WaterCha
   const f64 cell = static_cast<f64>(block.cell_m);
   const f64 reach = static_cast<f64>(k_meet_rows) * cell;
   const Rect d = domain_rect(block);
+  const bool open[4] = {block.open_west, block.open_east, block.open_south, block.open_north};
+  const f64 heading_cos = std::cos(k_inflow_heading_deg * 3.14159265358979323846 / 180.0);
   for (u32 k = 0; k < static_cast<u32>(channels.size()); ++k) {
     const scene::WaterChannel& c = channels[k];
     const u32 n = static_cast<u32>(c.points.size());
-    if (n < 2 || c.discharge_m3s.empty()) continue;
+    // Every station's arrays as long as its points (the scene's reader refuses a channel whose
+    // are not; the rule's own callers may not have read it).
+    if (n < 2 || c.discharge_m3s.size() < n || c.wet_left_m.size() < n || c.wet_right_m.size() < n)
+      continue;
     const WorldPos& p = c.points[n - 1];
     const WorldPos& q = c.points[n - 2];
     const f64 hx = p.x - q.x;
@@ -427,17 +432,20 @@ void edge_inflows(const scene::LiveWater& block, std::span<const scene::WaterCha
       }
       const f64 extent = static_cast<f64>(cells) * cell;
       if (outside < 0.0 || outside > reach || along < 0.0 || along > extent) continue;
-      if (!(hx * in_x + hz * in_z > 0.0)) continue;  // heading out, or along the edge
+      // Heading in within `k_inflow_heading_deg` of the inward normal: one heading out, along the
+      // edge or across it at a slant would lay its wet reach along the edge's whole length.
+      if (!((hx * in_x + hz * in_z) / length >= heading_cos)) continue;
       // The edge's cells whose centres on the edge's line lie within the station's wet reach,
       // left the side of (-hz, hx).
       const f64 lx = -hz / length;
       const f64 lz = hx / length;
-      const f64 wet_l = c.wet_left_m.empty() ? 0.0 : static_cast<f64>(c.wet_left_m[n - 1]);
-      const f64 wet_r = c.wet_right_m.empty() ? 0.0 : static_cast<f64>(c.wet_right_m[n - 1]);
+      const f64 wet_l = static_cast<f64>(c.wet_left_m[n - 1]);
+      const f64 wet_r = static_cast<f64>(c.wet_right_m[n - 1]);
       EdgeInflow in;
       in.channel = c.name;
       in.index = k;
       in.edge = e;
+      in.taken = !open[e];  // only through a wall (W229: an open edge's ghost draws water in)
       bool any = false;
       for (u32 i = 0; i < cells; ++i) {
         const f64 s = (i + 0.5) * cell;
@@ -453,7 +461,7 @@ void edge_inflows(const scene::LiveWater& block, std::span<const scene::WaterCha
         const f64 i = std::floor(along / cell);
         in.first = in.last = i >= static_cast<f64>(cells) ? cells - 1 : static_cast<u32>(i);
       }
-      in.discharge_m3s = static_cast<f64>(c.discharge_m3s[c.discharge_m3s.size() - 1]);
+      in.discharge_m3s = static_cast<f64>(c.discharge_m3s[n - 1]);
       out.push_back(std::move(in));
       break;  // one edge a stream
     }
@@ -552,8 +560,9 @@ bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::stri
   // cells under its wet reach (water_live.md, "A stream that runs in").
   if (out.live && waters != nullptr) {
     edge_inflows(block, waters->channels, out.inflows);
-    if (!out.inflows.empty() && out.source_m_per_s.empty()) out.source_m_per_s.resize(cells, 0.0);
     for (const EdgeInflow& in : out.inflows) {
+      if (!in.taken) continue;  // through an open edge: listed, no source
+      if (out.source_m_per_s.empty()) out.source_m_per_s.resize(cells, 0.0);
       const f64 rate = in.discharge_m3s / (static_cast<f64>(in.last - in.first + 1) * cell * cell);
       for (u32 i = in.first; i <= in.last; ++i) {
         const u32 x = in.edge == k_edge_west ? 0 : (in.edge == k_edge_east ? out.grid.nx - 1 : i);
