@@ -134,8 +134,18 @@ and left a tenth to two fifths of the contrast where the edge landed (17.8, 13.7
 at 4.6 pixels a frame; 4.8, 4.5, 2.7, 3.5 at 13.6): those pixels hold both lights in their 3 × 3
 the frame the edge arrives, and nothing changes at them after. Taking the pixels beside a
 witnessed one for a frame more brought every age past the first to 0. **`clip` and `cut` agree**
-wherever the ground is flat, because a uniform 3 × 3 clips to its own mean; `clip` is the default
-of the two for the switch because it keeps a textured ground's history inside its box.
+wherever the ground is flat, because a uniform 3 × 3 clips to its own mean; `clip` is the one to
+walk first, because on a textured ground it keeps what of the history lies inside the box, where
+`cut` shows one frame's sample and its aliasing.
+
+**The vertex tier and the cascaded maps** (`ENGINE_GFX_TEST_DEVICE=titanxp`, 2026-11-30 01:00 to
+01:09): the maps draw the palm's swaying poses into their atlas, so its shadow moves as on the
+rays, filtered by the maps' 3 × 3 PCF (contrast 35.1 codes). The box: 33.6, 30.4, 24.8, 17.0 with
+`off` to 1.49, 0.37, 0.09, 0.18 with `clip` at 4.6 pixels a frame, and 24.3, 21.8, 18.0, 6.2 to
+1.68, 0.11, 0.42, 0 at 13.5; the palm in a gale 6.51, 7.13, 4.36, 3.52 to 2.44, 2.46, 1.29,
+0.86, and in a breeze 8.47, 10.3, 6.44, 4.52 to 7.53, 9.58, 6.07, 3.76: the maps' penumbra is a
+gradient a few pixels wide, so a slow edge is bracketed by its neighbours more often than a ray's
+step is. The still edge is the same bytes on this tier too (0.15 codes from the mean either way).
 
 **Taken out to see it fail** (the mend's line, `witnessed = light_mark || beside`, set false): the
 `clip` and `cut` flights draw `off`'s figures to the hundredth and the case fails at 4.6, 6.8 and
@@ -146,3 +156,19 @@ place so the witness is gated on: the 32nd frame is **the same bytes** with `cli
 (0 pixels differ), and both stand 0 codes rms from `mean` mode's converged frame over the 47
 pixels of the shadow's edge (the ray-traced sun's edge on this flat ground is the same in every
 offset's frame here). Neither tier's crowns are asked (a deformed instance is never witnessed).
+
+## On the forest staging
+
+The staging (`scene-staging.json`, its own `--ddc` and `--materials-b69`), standing
+(`standing-path.json`), `renderer.flora.wind_strength=3.0`, 3840 × 2160, `--raster rt --shadows
+rt`, the bounce with `renderer.gi.guide` and `renderer.gi.memory`, micromaps, the accumulation on,
+the fires' lights on, `msvc-release`, 2026-11-29 23:05 to 23:24 local, the CPU 33 to 100 % others'
+and other rows' flights in the card's line between ours (upper bounds). The frame passes (the
+accumulation and the encode), median: main's copied-out build (b79's gated binaries) **1.563 ms**
+(p99 1.610, the frame 17.08); this build with `light_follow=clip` **1.733** (p99 1.831, the frame
+17.30), but that flight was this binary's first staging load and so is not a side of a pair. **Not
+a figure**: the card's line stood four to seven deep, ten minutes and more a slot, and the
+interleaved pairs (three of each) were not flown. What the one pair says is the order: about
+0.17 ms at 4K in the pass, which is the nine extra loads and the store a pixel and the two 33 MB
+buffers' traffic, so the witness is not free and stays off until the owner has walked it.
+`light_follow=off` records nothing new (no buffer, no read) and draws main's frame.
