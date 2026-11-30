@@ -291,6 +291,22 @@ TEST_CASE("frame loop: the desert overlook heard allocates nothing in its second
   CHECK(flown.buffers == 0);
 }
 
+// Roadmap R260 (reflection-reach.md, "The far field"): with a reflection's far field on, its two
+// passes (the top level's records from the eye, then its build) are in every frame, and the frame's
+// thread allocates nothing for them in the second flight. The glass-reach fixture, whose glass
+// reflects, traced, along its own path.
+TEST_CASE("frame loop: glass reach with the far field allocates nothing in its second flight" *
+          doctest::skip()) {
+  const test::TempDir tmp("engine_view_frame_loop_glass_far");
+  const std::string dir = committed_dir("glass-reach");
+  const Flown flown = fly(tmp, "glass-reach far field", dir + "/scene.json",
+                          dir + "/camera-path.json",
+                          {"--raster", "rt", "--shadows", "rt", "--tunable", "renderer.reflect.far=1"});
+  if (!flown.ran) return;
+  CHECK_MESSAGE(flown.allocations == 0, flown.first << '\n' << flown.allocation_sites);
+  CHECK(flown.buffers == 0);
+}
+
 TEST_CASE("frame loop: the erg's walk on its rings allocates nothing in its second pass" *
           doctest::skip()) {
   const test::TempDir tmp("engine_view_frame_loop_erg");

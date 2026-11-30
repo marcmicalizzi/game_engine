@@ -114,10 +114,11 @@ gfx wet_ground_tests.cpp 1  # b60-msvc-debug
 gfx world_eye_tests.cpp 1  # b60-msvc-debug
 renderer light_trail_tests.cpp 215  # b80-R272-msvc-debug (RTX 5090, the quieter of two runs, less its lock wait)
 renderer flora_motion_tests.cpp 161  # b60-msvc-debug
+renderer reflect_reach_tests.cpp 126  # b80-R260-msvc-debug (RTX 5090, its cases' own times less the lock wait; the longest case 32 s)
 renderer terrain_tiles_gpu_tests.cpp 109  # b60-msvc-debug
 renderer untraced_tests.cpp 106  # b80-G249-msvc-debug (RTX 5090, its nine cases with --duration=true; the TITAN Xp tier read 268 s with its lock waits in it)
 renderer terrain_motion_tests.cpp 80  # b60-msvc-debug
-renderer reflect_city_tests.cpp 70  # b79-R264-msvc-debug (RTX 5090, the slower of two runs, less its lock wait)
+renderer reflect_city_tests.cpp 78  # b80-R260-msvc-debug (R264's slower run's 70 plus the far field's walk, 8 s; this run 49 less its lock wait)
 renderer terrain_materials_tests.cpp 41  # b60-msvc-debug
 renderer terrain_footprint_tests.cpp 38  # b60-msvc-debug
 renderer impostor_view_tests.cpp 35  # b60-msvc-debug

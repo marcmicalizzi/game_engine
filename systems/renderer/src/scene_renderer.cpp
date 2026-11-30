@@ -2637,8 +2637,10 @@ void SceneRenderer::collect_slot(u32 slot) {
     last.gpu_clas = timer_.ms("clas");
     last.gpu_clas_cache = timer_.ms("clas cache");
     last.gpu_blas = timer_.ms("blas");
+    // R260: the reflections' far field's top level, built per frame with the switch on.
     last.gpu_rt = last.gpu_rt_records + last.gpu_rt_ranges + last.gpu_rt_drop + last.gpu_rt_emit +
-                  last.gpu_clas + last.gpu_blas + last.gpu_tlas + cache_ms(timer_);
+                  last.gpu_clas + last.gpu_blas + last.gpu_tlas + cache_ms(timer_) +
+                  timer_.ms("far tlas instances") + timer_.ms("far tlas");
     // The instance passes and the meshes' spheres are the cull's (R16, R173): counted in its zones.
     last.gpu_cull += timer_.ms("cull instances") + timer_.ms("mesh bounds");
     last.gpu_shadow_cull = timer_.ms("shadow cull") + timer_.ms("shadow cull instances");
@@ -4214,6 +4216,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
         e.count = scene.draw_args[run].address + vf.args_offset + u64{count_index} * sizeof(u32);
       }
     }
+    f32 view_shell_m = 0.0f;  // the eye's shell this view was given, if any (R260's hand-off)
     // What the cone test rejects, kept for the shadows: this view's caster run, counted in this
     // view's software argument block (docs/subsystems/renderer.md, "Shadows").
     if (casters) {
@@ -4280,6 +4283,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
       if (shell_m > 0.0f && count < gfx::k_max_caster_volumes &&
           fit_eye_shell_volume(eye, shell_m, volumes[count])) {
         ++count;
+        view_shell_m = shell_m;
         if (gi_shell_m > 0.0f) ++stats_.gi_shell_views;
         if (surface_shell_m > 0.0f) ++stats_.surface_reflect_views;
       }
@@ -4534,9 +4538,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
           gfx::k_shadow_water_reflect | water_reflect_shadow_flags(frame.frame_index);
     // A smooth surface's reflection rays (R71; surface_reflect.slang).
     if (resolve.scene != gfx::k_no_scene) resolve.shadow_flags |= surface_reflect_bits;
-    // R260: past the shell, the far field.
+    // R260: past the shell this view was given (none: from the pane), the far field.
     if (reflect_far_on && resolve.scene != gfx::k_no_scene)
-      set_reflect_far(resolve, scene.reflect_far(), surface_shell_m);
+      set_reflect_far(resolve, scene.reflect_far(), view_shell_m);
     // And a pane's through rays (R235; surface_reflect.slang, `surface_through`).
     if (resolve.scene != gfx::k_no_scene) resolve.shadow_flags |= surface_transmit_bits;
     // And the volume tier's refraction rays (S86; water_refract.slang).
@@ -5368,17 +5372,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     // R186 D1: every build of the chain starts its scratch at the same address.
     rt.scratch = import_chain("rt scratch", scene.rt_scratch);
   }
-  // The far field's (R260; reflect_far.h): built once, its top level rebuilt each frame.
-  gfx::RgBuffer far_tlas, far_records, far_addresses, far_blas, far_clas, far_scratch;
-  if (reflect_far_on) {
-    const ReflectFar& far = scene.reflect_far();
-    far_tlas = import_chain("far tlas", far.tlas.buffer);
-    far_records = import_chain("far tlas instances", far.records);
-    far_addresses = import_chain("far blas references", far.addresses);
-    far_blas = import_chain("far blas", far.blas.data);
-    far_clas = import_chain("far clas", far.clas.data);
-    far_scratch = import_chain("far scratch", far.scratch);
-  }
+  ReflectFarHandles far_rg;  // R260: the far field's, added with the chain's passes below
   gfx::ClearColor sky{};
   const Vec4 clear_sky = stand_in_sky(k_sky, desc_.display, resolved_.settings);
   sky.float32[0] = clear_sky.x;
@@ -6743,40 +6737,14 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
             timer.end(cb);
           });
     }
-    if (reflect_far_on) {
-      // **The far field's top level** (R260; reflect_far.h): its records' transforms from this
-      // frame's eye and their references from the load's table (tlas_references.slang, the frame's
-      // own pass over another block), then the build. Nothing below it is built per frame.
-      const gfx::TlasReferenceParams far_refs =
-          reflect_far_references(scene.reflect_far(), scene.instances.address, gpu_eye);
-      graph.add_pass(
-          "far tlas instances", gfx::PassKind::Compute,
-          [&](gfx::PassBuilder& b) {
-            read_scene(b, gfx::Access::ComputeRead, false);
-            b.read(far_addresses, gfx::Access::ComputeRead);
-            b.write(far_records, gfx::Access::ComputeReadWrite);  // reads its mask word
+    if (reflect_far_on) {  // R260: the far field's top level, rebuilt each frame (reflect_far.h)
+      far_rg = add_reflect_far_passes(
+          graph, timer, scene.reflect_far(), pipelines.tlas_references,
+          reflect_far_references(scene.reflect_far(), scene.instances.address, gpu_eye),
+          [](void* user, gfx::PassBuilder& b) {
+            (*static_cast<decltype(read_scene)*>(user))(b, gfx::Access::ComputeRead, false);
           },
-          [&, far_refs](gfx::CommandList cb, gfx::RenderGraph&) {
-            cb.bind_pipeline(gfx::BindPoint::Compute, pipelines.tlas_references.pipeline);
-            cb.push_constants(pipelines.tlas_references.layout, gfx::ShaderStage::Compute, 0,
-                              sizeof(gfx::TlasReferenceParams), &far_refs);
-            cb.dispatch((far_refs.count + gfx::k_tlas_references_workgroup - 1) /
-                            gfx::k_tlas_references_workgroup,
-                        1, 1);
-          });
-      graph.add_pass(
-          "far tlas", gfx::PassKind::Compute,
-          [&](gfx::PassBuilder& b) {
-            b.read(far_blas, gfx::Access::AccelerationBuildRead);
-            b.read(far_records, gfx::Access::AccelerationBuildRead);
-            b.write(far_tlas, gfx::Access::AccelerationBuildWrite);
-            b.write(far_scratch, gfx::Access::AccelerationBuildWrite);
-          },
-          [&](gfx::CommandList cb, gfx::RenderGraph&) {
-            const ReflectFar& built = scene.reflect_far();
-            gfx::build_tlas(cb, built.tlas, built.records.address, built.record_count,
-                            gfx::k_build_fast_trace, built.scratch);
-          });
+          &read_scene);
     }
     if (ray_path) {
       graph.add_pass(
@@ -7110,9 +7078,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
             if (rt_cache) b.read(rt.cache_slots, gfx::Access::FragmentRayQueryRead);
           }
           if (reflect_far_on) {  // R260: the reflections' far field
-            b.read(far_tlas, gfx::Access::FragmentRayQueryRead);
-            b.read(far_blas, gfx::Access::FragmentRayQueryRead);
-            b.read(far_clas, gfx::Access::FragmentRayQueryRead);
+            b.read(far_rg.tlas, gfx::Access::FragmentRayQueryRead);
+            b.read(far_rg.blas, gfx::Access::FragmentRayQueryRead);
+            b.read(far_rg.clas, gfx::Access::FragmentRayQueryRead);
           }
           if (half_on) b.read(rg_half, gfx::Access::FragmentRead);  // the half pass's answers
           if (gi_on) b.read(rg_gi, gfx::Access::FragmentRead);      // the cache's cells (R69)

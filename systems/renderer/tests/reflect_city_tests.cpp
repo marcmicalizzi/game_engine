@@ -1214,6 +1214,12 @@ const FarCityMeasurement& measure_far_city() {
     return m;
   }
   const ReflectFar& far = rig.scene.reflect_far();
+  // A device that traces with no cluster structures builds no far field (its log line says why):
+  // nothing to hold, so the case skips as it does where nothing traces.
+  if (!far.built()) {
+    m.skipped = "this device builds no far field (no cluster structures, or nothing traced)";
+    return m;
+  }
   m.far_meshes = far.meshes;
   m.far_clusters = far.clusters;
   m.far_source_clusters = far.source_clusters;

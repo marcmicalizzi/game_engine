@@ -471,6 +471,10 @@ void measure_into(Measurement& m, bool far) {
       m.tiers.push_back(tier);
       continue;
     }
+    if (far && !rig.scene.reflect_far().built()) {
+      m.skipped = "this device builds no far field (no cluster structures)";
+      return;
+    }
     if (rig.desc.instances.size() != static_cast<u64>(k_fixture_count)) {
       m.skipped = "the scene file's instances are not the case's boxes";
       return;
@@ -623,6 +627,181 @@ TEST_CASE("reflect reach: with the far field a reflection does not depend on whe
     for (u32 h = 0; h + 1 < k_heading_count; ++h) {
       CAPTURE(k_headings_deg[h]);
       CHECK(tier.turns[h].changed == 0);
+    }
+  }
+}
+
+namespace {
+
+// **What a far hit shows** (R260's mend): the counts above read the diagnostic, which says only
+// that a ray met something. Here the pane is drawn shaded, two ways that must agree: (a) today's
+// 32 m shell with the far field on, so every tower past it is a far hit (its decode, material,
+// cluster, UVs and sun ray), and (b) a 256 m shell that holds the whole fixture with the far field
+// off, so every tower is the frame's own hit (R257's shell that loses 0). At the far field's
+// 0.1 m cut a box tower's cut is its finest level, so the two must give the same colour.
+struct PaneShots {
+  std::string error;
+  bool ran = false;
+  bool no_far = false;  // the device traces but built no far field
+  CapturedFrame shots[k_heading_count];
+};
+void shoot_panes(const gfx::Device& device, const std::string& ddc, RenderSettings settings,
+                 bool far, u32 shell_m, PaneShots& out, const char* extra = nullptr) {
+  const RestoreReflect restore;
+  if ((extra != nullptr && !tunables::apply_overrides(extra)) ||
+      !tunables::apply_overrides(far ? "renderer.reflect.far=1" : "renderer.reflect.far=0") ||
+      !tunables::apply_overrides("renderer.reflect.shell_m=" + std::to_string(shell_m))) {
+    out.error = "no renderer.reflect tunables";
+    return;
+  }
+  Rig rig;
+  if (!rig.build(device, fixture_file("scene.json"), ddc, settings)) {
+    out.error = rig.error;
+    return;
+  }
+  if (!rig.traced) return;
+  if (far && !rig.scene.reflect_far().built()) {
+    out.no_far = true;
+    return;
+  }
+  if (!boxes_from_scene(rig.desc, rig.data, k_fixture_names, g_boxes, out.error)) return;
+  for (u32 h = 0; h < k_heading_count; ++h) {
+    if (!rig.shoot(camera_at(k_headings_deg[h]), out.shots[h]) ||
+        !rig.shoot(camera_at(k_headings_deg[h]), out.shots[h])) {
+      out.error = rig.error;
+      return;
+    }
+  }
+  out.ran = true;
+}
+
+}  // namespace
+
+TEST_CASE("reflect reach: a far hit is shaded as the frame's own hit on the same tower") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const test::TempDir tmp("renderer_reflect_reach_far_shade");
+  REQUIRE(tmp.ok());
+  for (u32 t = 0; t < 2; ++t) {
+    RenderSettings settings;
+    if (t == 1) {
+      settings.raster = RasterMode::RayTrace;
+      settings.shadows = ShadowMode::RayTraced;
+    }
+    const std::string tier = t == 0 ? "default raster" : "--raster rt --shadows rt";
+    CAPTURE(tier);
+    PaneShots far_on;
+    PaneShots whole;
+    shoot_panes(gpu.device, tmp.file("ddc"), settings, true, 32, far_on);
+    if (far_on.error == "unavailable" || (!far_on.ran && far_on.error.empty())) {
+      MESSAGE(tier << (far_on.no_far ? ": this device builds no far field"
+                                     : ": this device does not trace a reflection"));
+      continue;
+    }
+    REQUIRE_MESSAGE(far_on.error.empty(), far_on.error);
+    shoot_panes(gpu.device, tmp.file("ddc"), settings, false, 256, whole);
+    REQUIRE_MESSAGE(whole.error.empty(), whole.error);
+    REQUIRE(whole.ran);
+    // The far hits' sun ray, seen: the same as `far_on` with `renderer.reflect.far_sun=0`, so a
+    // pane pixel that changes is one whose far hit the far field shadows.
+    PaneShots unsunned;
+    shoot_panes(gpu.device, tmp.file("ddc"), settings, true, 32, unsunned,
+                "renderer.reflect.far_sun=0");
+    REQUIRE_MESSAGE(unsunned.error.empty(), unsunned.error);
+    for (u32 h = 0; h < k_heading_count; ++h) {
+      CAPTURE(k_headings_deg[h]);
+      const Basis b = basis_at(k_headings_deg[h]);
+      const CapturedFrame& a = far_on.shots[h];
+      const CapturedFrame& w = whole.shots[h];
+      u32 compared = 0;
+      u32 outside = 0;
+      u32 largest = 0;
+      u32 by_box[k_max_boxes + 1] = {};
+      u32 largest_by_box[k_max_boxes + 1] = {};
+      std::string samples;
+      u32 far_shadowed = 0;  // pane pixels the far sun ray changed
+      u32 brighter = 0;      // of `outside`, brighter with the far field
+      u32 darker = 0;
+      for (u32 y = 0; y < k_height; ++y) {
+        for (u32 x = 0; x < k_width; ++x) {
+          const u32 p = y * k_width + x;
+          const i32 truth = interior_truth(b, x, y);
+          if (truth == k_edge || truth == k_not_front) continue;
+          if (a.ids[u64{p} * k_id_words] != static_cast<u32>(k_front) ||
+              w.ids[u64{p} * k_id_words] != static_cast<u32>(k_front)) {
+            continue;
+          }
+          ++compared;
+          u32 d = 0;
+          for (u32 c = 0; c < 3; ++c) {
+            const i32 da = static_cast<i32>(a.color[u64{p} * 4 + c]) -
+                           static_cast<i32>(w.color[u64{p} * 4 + c]);
+            const u32 ad = static_cast<u32>(da < 0 ? -da : da);
+            if (ad > d) d = ad;
+          }
+          if (d > largest) largest = d;
+          if (unsunned.ran) {
+            for (u32 c = 0; c < 3; ++c) {
+              const u8 sa = a.color[u64{p} * 4 + c];
+              const u8 su = unsunned.shots[h].color[u64{p} * 4 + c];
+              if ((sa > su ? sa - su : su - sa) > 2) {
+                ++far_shadowed;
+                break;
+              }
+            }
+          }
+          if (d > 2 && a.color[u64{p} * 4 + 1] > w.color[u64{p} * 4 + 1]) ++brighter;
+          if (d > 2 && a.color[u64{p} * 4 + 1] <= w.color[u64{p} * 4 + 1]) ++darker;
+          const i32 box = truth >= 0 ? truth : k_max_boxes;
+          if (d > largest_by_box[box]) largest_by_box[box] = d;
+          if (d > 2) {
+            ++outside;
+            ++by_box[box];
+            if (samples.size() < 600) {
+              // Where the mirror ray meets what it shows: its length and the point's distance
+              // from the eye (the hand-off is the shell's ball about the eye).
+              const V3 eye{k_eye[0], k_eye[1], k_eye[2]};
+              const V3 dir = pixel_ray(b, x + 0.5, y + 0.5);
+              f64 t_front = 0.0;
+              (void)nearest_box(eye, dir, -1, &t_front);
+              const V3 at = eye + dir * t_front;
+              const V3 r{-dir.x, dir.y, dir.z};
+              f64 s = 0.0;
+              (void)nearest_box(at + r * 1e-6, r, k_front, &s);
+              const V3 q = at + r * s;
+              const V3 e{q.x - eye.x, q.y - eye.y, q.z - eye.z};
+              samples += " [" + std::to_string(x) + "," + std::to_string(y) + " ray " +
+                         std::to_string(static_cast<i32>(s)) + " m, from eye " +
+                         std::to_string(static_cast<i32>(std::sqrt(dot(e, e)))) + " m, at (" +
+                         std::to_string(static_cast<i32>(q.x)) + "," +
+                         std::to_string(static_cast<i32>(q.z)) + "), far " +
+                         std::to_string(a.color[u64{p} * 4]) + "/" +
+                         std::to_string(a.color[u64{p} * 4 + 1]) + "/" +
+                         std::to_string(a.color[u64{p} * 4 + 2]) + " whole " +
+                         std::to_string(w.color[u64{p} * 4]) + "/" +
+                         std::to_string(w.color[u64{p} * 4 + 1]) + "/" +
+                         std::to_string(w.color[u64{p} * 4 + 2]) + "]";
+            }
+          }
+        }
+      }
+      if (!samples.empty()) MESSAGE("outside, the first: " << samples);
+      std::string boxes;
+      for (i32 i = 0; i <= k_max_boxes; ++i) {
+        if (largest_by_box[i] == 0) continue;
+        boxes += std::string("; ") + (i < box_count() ? g_boxes[i].name : "the sky") + " " +
+                 std::to_string(by_box[i]) + " outside, largest " +
+                 std::to_string(largest_by_box[i]);
+      }
+      MESSAGE(tier << " heading " << k_headings_deg[h] << ": pane pixels " << compared
+                   << ", outside 2 of 255 " << outside << " (brighter " << brighter << ", darker "
+                   << darker << "), largest difference " << largest << boxes
+                   << "; pixels the far sun ray shadows " << far_shadowed);
+      CHECK(compared > 10000);
+      CHECK(outside == 0);
     }
   }
 }
@@ -1185,6 +1364,10 @@ SlabMeasurement& measure_slab_into(SlabMeasurement& m, bool far, u32 shell_m) {
     }
     if (!rig.traced) {
       m.skipped = "this device does not trace a reflection";
+      return m;
+    }
+    if (far && !rig.scene.reflect_far().built()) {
+      m.skipped = "this device builds no far field (no cluster structures)";
       return m;
     }
     if (!boxes_from_scene(rig.desc, rig.data, k_slab_names, g_boxes, m.skipped)) return m;

@@ -47,6 +47,10 @@ struct SceneHit {
   // Met in the reflection's far field (R260; surface_reflect.slang, `surface_trace`), whose
   // structure is not the frame's: its sun ray traces the far field or none (`shade_hit`).
   bool far;
+  // A reflection's hit the frame holds, on a frame with the far field: its sun ray traces the far
+  // field too where the frame's structures let it through (`shade_hit`), since a caster outside
+  // every view and past the shell is in no structure of the frame's.
+  bool far_shadow;
 };
 
 // The nearest surface along `ray` in top-level structure `scene` under `mask`, with the shadow
@@ -58,6 +62,7 @@ bool trace_hit_in(ResolveParams* params, uint scene, uint mask, RayDesc ray, out
   hit.bary = float2(0.0, 0.0);
   hit.t = 0.0;
   hit.far = false;
+  hit.far_shadow = false;
   RayQuery<RAY_FLAG_NONE> query;
   const bool masked = (params->shadow_flags & k_shadow_alpha_masks) != 0;
   const uint flags =
@@ -116,12 +121,14 @@ bool trace_scene_hit(ResolveParams* params, RayDesc ray, out SceneHit hit) {
 
 // A far hit's sun ray (R260): blocked by anything of the far field, every candidate opaque, the
 // field being the scene's rigid instances at one coarse cut of their own, so a far surface is
-// shadowed by its coarse neighbours and never by a finer copy of itself.
-bool far_sun_blocked(ResolveParams* params, float3 origin, float3 direction) {
+// shadowed by its coarse neighbours and never by a finer copy of itself. `t_min`: 0 from a far
+// hit; the cut's band (`far_self_m`) from a hit the frame holds, which its own coarse copy may
+// stand over by up to the cut's error.
+bool far_sun_blocked(ResolveParams* params, float3 origin, float3 direction, float t_min) {
   RayDesc ray;
   ray.Origin = origin;
   ray.Direction = direction;
-  ray.TMin = 0.0;
+  ray.TMin = t_min;
   ray.TMax = 1e30;
   RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
   query.TraceRayInline(g_scenes[NonUniformResourceIndex(params->far_word & 0xffffffu)],
@@ -249,10 +256,17 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
       // nothing otherwise: the frame's structures hold a finer copy of it, or none.
       if (hit.far) {
         blocked = (params->far_word & 0x80000000u) != 0u &&
-                  far_sun_blocked(params, surf.position + side * bias, sun_dir);
+                  far_sun_blocked(params, surf.position + side * bias, sun_dir, 0.0);
       } else {
         blocked =
             shadow_ray_blocked(params, k_shadow_sun, surf.position + side * bias, sun_dir, 1e30);
+        // A reflection's hit the frame holds (R260's mend, reflection-reach.md "The far field"):
+        // a plaza in view is in the frame's structures, the tower behind the eye that shades it
+        // is not, so with the far field its sun ray goes on against the far field past the band.
+        if (!blocked && hit.far_shadow && (params->far_word & 0x80000000u) != 0u) {
+          blocked = far_sun_blocked(params, surf.position + side * bias, sun_dir,
+                                    params->far_self_m);
+        }
       }
     }
     if (!blocked) {

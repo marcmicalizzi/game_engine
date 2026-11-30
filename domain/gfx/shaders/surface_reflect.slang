@@ -105,32 +105,41 @@ float3 surface_seen(ResolveParams* params, RayDesc ray, SceneHit hit, float path
 // no gap), and a ray that met nothing there, or met something only past it, is traced on against
 // the far field from where it leaves the shell (and no nearer its pane than `far_self_m`, so a pane
 // far from the eye never meets the coarse copy of its own facade beside it) up to the frame's hit
-// or `far_reach_m`. A far hit wins only where it is nearer and is another instance than the frame's
-// hit: the frame's finer copy of an instance is kept wherever it holds one.
+// or `far_reach_m`. A far hit wins only where it is nearer than the frame's hit, and where it is the
+// same instance only when it is nearer by more than the cut's band (`far_self_m`): within the band
+// it is the coarse copy of the frame's finer hit, which is kept; past it, a part of the instance
+// the frame's structures do not hold (a near wall outside every view), which wins.
+// `sine` is the ray's sine over its pane's geometric plane: the margin from the pane is
+// `far_self_m` over it (floored at 0.1), so a grazing ray climbs the cut's error before the far
+// field may answer (reflection-reach.md, "The far field").
 static const uint k_shadow_surface_far = 1u << 27;  // gfx::k_shadow_surface_far
 
-void surface_far(ResolveParams* params, RayDesc ray, inout bool met, inout SceneHit hit) {
+void surface_far(ResolveParams* params, RayDesc ray, float sine, inout bool met,
+                 inout SceneHit hit) {
   // Where the ray leaves the eye's ball of `far_from_m`: the larger root of |o + t d - e| = D.
   const float3 rel = ray.Origin - params->camera.xyz;
   const float b = dot(rel, ray.Direction);
   const float disc = b * b - (dot(rel, rel) - params->far_from_m * params->far_from_m);
   const float leave = disc > 0.0 ? max(-b + sqrt(disc), 0.0) : 0.0;
   RayDesc far_ray = ray;
-  far_ray.TMin = max(leave, params->far_self_m);
+  far_ray.TMin = max(leave, params->far_self_m / max(sine, 0.1));
   far_ray.TMax = met ? min(hit.t, params->far_reach_m) : params->far_reach_m;
+  hit.far_shadow = true;  // the frame's hit, if it stands, takes the far field's sun ray too
   if (!(far_ray.TMax > far_ray.TMin)) return;
   SceneHit far_hit;
   if (!trace_hit_in(params, params->far_word & 0xffffffu, 0xffu, far_ray, far_hit)) return;
-  if (met && far_hit.instance_id == hit.instance_id) return;
+  if (met && far_hit.instance_id == hit.instance_id && hit.t - far_hit.t < params->far_self_m)
+    return;
   far_hit.far = true;
+  far_hit.far_shadow = true;
   hit = far_hit;
   met = true;
 }
 
 // What a ray from `origin` along `dir` meets within `k_surface_reflect_m`, as `surface_seen` shades
-// it, or `miss`. `met` says which.
-float3 surface_trace(ResolveParams* params, float3 origin, float3 dir, float path_m, float3 miss,
-                     out bool met) {
+// it, or `miss`. `met` says which. `sine`: `dir`'s over the pane's geometric plane (`surface_far`).
+float3 surface_trace(ResolveParams* params, float3 origin, float3 dir, float sine, float path_m,
+                     float3 miss, out bool met) {
   RayDesc ray;
   ray.Origin = origin;
   ray.Direction = dir;
@@ -138,7 +147,7 @@ float3 surface_trace(ResolveParams* params, float3 origin, float3 dir, float pat
   ray.TMax = k_surface_reflect_m;
   SceneHit hit;
   met = trace_scene_hit(params, ray, hit);
-  if ((params->shadow_flags & k_shadow_surface_far) != 0u) surface_far(params, ray, met, hit);
+  if ((params->shadow_flags & k_shadow_surface_far) != 0u) surface_far(params, ray, sine, met, hit);
   if (!met) return miss;
   return surface_seen(params, ray, hit, path_m);
 }
@@ -186,7 +195,8 @@ float3 surface_reflection(ResolveParams* params, Surface s, BrdfSurface surface,
   surface_reflect_count(params);
   bool met = false;
   const float3 seen = surface_trace(params, s.position + s.geometric * ray_bias, r,
-                                    length(s.position - params->camera.xyz), miss, met);
+                                    dot(r, s.geometric), length(s.position - params->camera.xyz),
+                                    miss, met);
   if ((params->shadow_flags & k_shadow_surface_reflect_diagnostic) != 0u) {
     return float3(met ? 0.0 : 1.0, met ? 1.0 : 0.0, 0.0) * k_surface_reflect_diagnostic_scale;
   }

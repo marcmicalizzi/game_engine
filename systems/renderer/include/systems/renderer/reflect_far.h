@@ -36,6 +36,9 @@
 #include <domain/gfx/acceleration.h>
 #include <domain/gfx/cluster_acceleration.h>
 #include <domain/gfx/cluster_cull.h>
+#include <domain/gfx/gpu_timer.h>
+#include <domain/gfx/pipeline.h>
+#include <domain/gfx/render_graph.h>
 #include <domain/gfx/resources.h>
 #include <domain/gfx/visibility_resolve.h>
 
@@ -57,8 +60,12 @@ ReflectFarSettings reflect_far_settings() noexcept;
 inline constexpr u64 k_reflect_far_cluster_estimate = 1600;
 
 // The least distance from its pane at which a far hit may answer, for a cut of mesh-space error
-// `error_m`: four errors and never under half a metre, so a ray leaving a fine facade at a grazing
-// six degrees clears a coarse copy that stands its error in front of it.
+// `error_m`: four errors and never under half a metre. Along the ray that is too little at a
+// grazing angle (four errors climb one error only above asin(1/4) = 14.5 degrees), so the resolve
+// divides it by the ray's sine over the pane's plane, floored at 0.1 (surface_reflect.slang,
+// `surface_far`): the margin then climbs four errors at any angle over 5.7 degrees and one error
+// down to 1.4; below that a far hit may still be the coarse copy of the pane's own facade
+// (reflection-reach.md, "The far field", what the owner will see wrong).
 inline f32 reflect_far_self_m(f32 error_m) noexcept {
   const f32 four = 4.0f * error_m;
   return four > 0.5f ? four : 0.5f;
@@ -96,6 +103,26 @@ struct ReflectFar {
 // shell is `shell_m` (`gfx::k_shadow_surface_far` and `ResolveParams::far_*`).
 gfx::TlasReferenceParams reflect_far_references(const ReflectFar& far, u64 instances,
                                                 const gfx::FrameEye& eye) noexcept;
+// `shell_m` is the radius of the eye's shell this view's structures were given (the larger of the
+// cache's and the reflections'), or 0 when the view got none (its five caster volumes went to the
+// lights and the water first): the far field then answers from the pane's own margin.
 void set_reflect_far(gfx::ResolveParams& resolve, const ReflectFar& far, f32 shell_m) noexcept;
+
+// **The frame's two far passes** (R260), kept out of `record_frame`: the far top level's records
+// from this frame's eye (`refs`, the frame's own `tlas_references` pipeline), then its build, timed
+// as "far tlas instances" and "far tlas" (the frame's `gpu_rt` counts both). Its buffers are
+// imported as the frame's chain imports its own (every frame in flight shares them); `read_scene`
+// declares the scene's tables as the records pass reads them (`user` is its context). The handles
+// the resolve reads come back.
+struct ReflectFarHandles {
+  gfx::RgBuffer tlas;
+  gfx::RgBuffer blas;
+  gfx::RgBuffer clas;
+};
+using ReflectFarReadScene = void (*)(void* user, gfx::PassBuilder& b);
+ReflectFarHandles add_reflect_far_passes(gfx::RenderGraph& graph, gfx::GpuTimer& timer,
+                                         const ReflectFar& far, const gfx::ComputePipeline& refs,
+                                         const gfx::TlasReferenceParams& params,
+                                         ReflectFarReadScene read_scene, void* user);
 
 }  // namespace engine::renderer

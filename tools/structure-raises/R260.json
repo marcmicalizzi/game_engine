@@ -1,12 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R260",
-  "reason": "R260: a reflection's far field, behind its switch: the frame's two passes for its top level and the resolve's reads in record_frame, the build's call, its masked clusters and its destroy in gpu_scene.cpp, its member and accessor in gpu_scene.h, and renderer.md's pointer to the page",
-  "date": "2026-11-29",
+  "reason": "R260: a reflection's far field, behind its switch: record_frame's switch, the view's shell radius handed to the resolve, the call that adds the far field's two passes (reflect_far.cpp's add_reflect_far_passes), the resolve's reads and their timing in the chain's total; the build's call, its masked clusters and its destroy in gpu_scene.cpp, its member and accessor in gpu_scene.h, and renderer.md's pointer to the page",
+  "date": "2026-11-30",
   "by": "Marc Micalizzi",
   "deltas": {
-    "renderer.record_frame.lines": 58,
-    "renderer.record_frame.add_pass": 2,
+    "renderer.record_frame.lines": 24,
     "renderer.gpu_scene_cpp.lines": 17,
     "renderer.gpu_scene_h.lines": 7,
     "page:docs/subsystems/renderer.md": 288

@@ -9,6 +9,7 @@
 #include <systems/renderer/reflect_far.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <renderer_log.h>
@@ -22,7 +23,8 @@ tunables::Int far_on{
     "A smooth surface's reflection ray that meets nothing of the frame's structures inside the "
     "eye's shell goes on against a far field: every rigid instance of a scene read whole at one "
     "coarse cut, built once at the load (0 off, the default: nothing built or kept; 1 on from the "
-    "next load) (docs/experiments/reflection-reach.md, The far field; R260)"};
+    "next load; set to 0 while running, the frame stops reading it but what was built stays "
+    "resident until the next load) (docs/experiments/reflection-reach.md, The far field; R260)"};
 tunables::Float far_reach_m{
     "renderer.reflect.far_reach_m", 4000.0, 0.0, 4000.0,
     "How far along a reflection's ray from its pane the far field answers, metres (4000: the "
@@ -34,9 +36,11 @@ tunables::Float far_error_m{
     "the finest level), read at the load (R260)"};
 tunables::Int far_mib{
     "renderer.reflect.far_mib", 256, 0, 4096,
-    "The memory the far field may hold, MiB, counted at 1.6 KB a cluster before the build; past it "
-    "the meshes whose largest instance is smallest are left out first (0: no ceiling), read at the "
-    "load (R260)"};
+    "A ceiling, MiB, on the far field's cut alone, estimated at 1.6 KB a cluster before the build; "
+    "past it the meshes whose largest instance is smallest are left out first (0: no ceiling), "
+    "read at the load. It does not bound the top level and its records (sized by every instance "
+    "slot), the build's transient peak, or the packed size the build reports, and it is outside "
+    "renderer.rt.budget_mib: the built line logs each (R260; R276)"};
 tunables::Int far_sun{
     "renderer.reflect.far_sun", 1, 0, 1,
     "Whether a reflected hit in the far field takes its sun ray against the far field (1, its "
@@ -89,6 +93,66 @@ void set_reflect_far(gfx::ResolveParams& resolve, const ReflectFar& far, f32 she
   resolve.far_self_m = reflect_far_self_m(far.error_m);
 }
 
+ReflectFarHandles add_reflect_far_passes(gfx::RenderGraph& graph, gfx::GpuTimer& timer,
+                                         const ReflectFar& far, const gfx::ComputePipeline& refs,
+                                         const gfx::TlasReferenceParams& params,
+                                         ReflectFarReadScene read_scene, void* user) {
+  // Imported as the frame's own chain imports its buffers: every frame in flight shares them.
+  const auto import = [&graph](const char* name, const gfx::BufferResource& buffer) {
+    return graph.import_buffer(name, buffer,
+                               gfx::PipelineStage::AccelerationBuild |
+                                   gfx::PipelineStage::ComputeShader |
+                                   gfx::PipelineStage::FragmentShader,
+                               gfx::MemoryAccess::MemoryRead | gfx::MemoryAccess::MemoryWrite);
+  };
+  ReflectFarHandles out;
+  out.tlas = import("far tlas", far.tlas.buffer);
+  const gfx::RgBuffer records = import("far tlas instances", far.records);
+  const gfx::RgBuffer addresses = import("far blas references", far.addresses);
+  out.blas = import("far blas", far.blas.data);
+  out.clas = import("far clas", far.clas.data);
+  const gfx::RgBuffer scratch = import("far scratch", far.scratch);
+  gfx::GpuTimer* const clock = &timer;
+  const ReflectFar* const built = &far;
+  const gfx::ComputePipeline* const pipeline = &refs;
+  // **The far field's top level**: its records' transforms from this frame's eye and their
+  // references from the load's table (tlas_references.slang, the frame's own pass over another
+  // block), then the build. Nothing below it is built per frame.
+  graph.add_pass(
+      "far tlas instances", gfx::PassKind::Compute,
+      [read_scene, user, addresses, records](gfx::PassBuilder& b) {
+        read_scene(user, b);
+        b.read(addresses, gfx::Access::ComputeRead);
+        b.write(records, gfx::Access::ComputeReadWrite);  // reads its mask word
+      },
+      [clock, pipeline, params](gfx::CommandList cb, gfx::RenderGraph&) {
+        clock->begin(cb, "far tlas instances");
+        cb.bind_pipeline(gfx::BindPoint::Compute, pipeline->pipeline);
+        cb.push_constants(pipeline->layout, gfx::ShaderStage::Compute, 0,
+                          sizeof(gfx::TlasReferenceParams), &params);
+        cb.dispatch(
+            (params.count + gfx::k_tlas_references_workgroup - 1) / gfx::k_tlas_references_workgroup,
+            1, 1);
+        clock->end(cb);
+      });
+  const ReflectFarHandles handles = out;
+  graph.add_pass(
+      "far tlas", gfx::PassKind::Compute,
+      [handles, records, scratch](gfx::PassBuilder& b) {
+        b.read(handles.blas, gfx::Access::AccelerationBuildRead);
+        b.read(records, gfx::Access::AccelerationBuildRead);
+        b.write(handles.tlas, gfx::Access::AccelerationBuildWrite);
+        b.write(scratch, gfx::Access::AccelerationBuildWrite);
+      },
+      [clock, built](gfx::CommandList cb, gfx::RenderGraph&) {
+        clock->begin(cb, "far tlas");
+        gfx::build_tlas(cb, built->tlas, built->records.address, built->record_count,
+                        gfx::k_build_fast_trace, built->scratch);
+        clock->end(cb);
+      });
+  return out;
+}
+
 void GpuScene::destroy_reflect_far() noexcept {
   if (device_ == nullptr) return;
   const gfx::Device& device = *device_;
@@ -111,16 +175,28 @@ void GpuScene::destroy_reflect_far() noexcept {
 bool GpuScene::build_reflect_far(std::string* error) {
   destroy_reflect_far();
   const ReflectFarSettings settings = reflect_far_settings();
-  if (!settings.on || !ray_tracing_ || streamed_ || rt_limits_.instantiate ||
-      !has_reflective_materials_ || !bindless_.has_acceleration_structures()) {
+  if (!settings.on) return true;
+  // **Every refusal says why** in one line, so a walk with the switch on and no far field tells a
+  // streamed world from a device or a setting (reflection-reach.md, "The far field").
+  const auto refuse = [](const char* reason) {
+    ENGINE_LOG_INFO(log_renderer, "reflection far field not built", log::field("reason", reason));
     return true;
+  };
+  if (!ray_tracing_) return refuse("the scene is not ray traced");
+  if (streamed_) return refuse("a streamed scene");
+  if (rt_limits_.instantiate) return refuse("cluster templates (renderer.rt.templates)");
+  if (!has_reflective_materials_) return refuse("no material that may reflect");
+  if (!bindless_.has_acceleration_structures()) {
+    return refuse("no acceleration structures in the bindless set");
   }
   const gfx::Device& device = *device_;
   gfx::ClusterAsProperties props;
-  if (!gfx::cluster_as_properties(device, props) || props.max_geometry_index < 0xffffffu) {
-    return true;  // a far hit's name needs bit 23 (gfx::k_cluster_cache_geometry)
+  if (!gfx::cluster_as_properties(device, props)) return refuse("no cluster structures");
+  if (props.max_geometry_index < 0xffffffu) {
+    return refuse("geometry indices under 24 bits");  // a far hit's name needs bit 23
   }
   ENGINE_STARTUP_STAGE("reflection far field");
+  const auto started = std::chrono::steady_clock::now();
   const SceneData& data = *data_;
   const geometry::ClusterLodMesh& lod = data.lod;
   const u32 mesh_count = static_cast<u32>(data.parts.size());
@@ -141,10 +217,14 @@ bool GpuScene::build_reflect_far(std::string* error) {
   Vector<u32> cut;
   Vector<u32> cut_first(mesh_count, 0u);
   Vector<u32> cut_count(mesh_count, 0u);
+  u32 too_large = 0;
   for (u32 m = 0; m < mesh_count; ++m) {
     if (!(largest[m] > 0.0f)) continue;
     const geometry::ClusterMeshPart& part = data.parts[m];
-    if (part.cluster_count > gfx::k_cluster_cache_max_clusters) continue;
+    if (part.cluster_count > gfx::k_cluster_cache_max_clusters) {
+      ++too_large;
+      continue;
+    }
     cut_first[m] = static_cast<u32>(cut.size());
     reflect_far_cut(lod, part.first_cluster, part.cluster_count, settings.error_m, cut);
     cut_count[m] = static_cast<u32>(cut.size()) - cut_first[m];
@@ -194,7 +274,13 @@ bool GpuScene::build_reflect_far(std::string* error) {
     most_clusters = std::max(most_clusters, data.parts[m].cluster_count);
     source_clusters += data.parts[m].leaf_cluster_count;
   }
-  if (far_count == 0) return true;
+  if (far_count == 0) {
+    ENGINE_LOG_INFO(log_renderer, "reflection far field not built",
+                    log::field("reason", "no rigid mesh fits (the ceiling, or a mesh too large)"),
+                    log::field("meshes_left_out", left_out), log::field("meshes_too_large", too_large),
+                    log::field("ceiling_mib", settings.mib));
+    return true;
+  }
   // The far meshes in mesh order, so a structure's place is a function of the scene.
   Vector<u32> far_meshes;
   {
@@ -308,6 +394,8 @@ bool GpuScene::build_reflect_far(std::string* error) {
     ok = far.tlas_slot != gfx::BindlessSet::k_invalid_slot;
     if (!ok && error != nullptr) *error = "no bindless slot for the far field's top level";
   }
+  const u64 build_transient =
+      clas_records.size + far_blas_records.size + build_scratch.size + readback.size;
   gfx::destroy_buffer(device, clas_records);
   gfx::destroy_buffer(device, far_blas_records);
   gfx::destroy_buffer(device, build_scratch);
@@ -323,15 +411,29 @@ bool GpuScene::build_reflect_far(std::string* error) {
   far.clusters = cut_clusters;
   far.source_clusters = source_clusters;
   far.error_m = settings.error_m;
-  far.bytes = far.clas.data.size + far.clas.addresses.size + far.clas.sizes.size +
-              far.blas.data.size + far.blas.addresses.size + far.records.size + far.addresses.size +
-              far.tlas.buffer.size + far.scratch.size;
+  // What it holds after the build, by part: the cut's structures as packed, the per-mesh bottom
+  // levels, the slot-sized top level with its records, table and scratch. The ceiling bounded only
+  // the cut's estimate; the build's transient peak (the records, the bottom levels' scratch, the
+  // readback) is freed above and logged beside it.
+  const u64 cut_bytes = far.clas.data.size + far.clas.addresses.size + far.clas.sizes.size;
+  const u64 blas_bytes = far.blas.data.size + far.blas.addresses.size;
+  const u64 top_bytes =
+      far.records.size + far.addresses.size + far.tlas.buffer.size + far.scratch.size;
+  far.bytes = cut_bytes + blas_bytes + top_bytes;
+  const f64 seconds =
+      std::chrono::duration<f64>(std::chrono::steady_clock::now() - started).count();
   ENGINE_LOG_INFO(log_renderer, "reflection far field built", log::field("meshes", far_count),
-                  log::field("meshes_left_out", left_out), log::field("instances", held_instances),
+                  log::field("meshes_left_out", left_out),
+                  log::field("meshes_too_large", too_large),
+                  log::field("instances", held_instances), log::field("slots", slot_count),
                   log::field("clusters", cut_clusters),
                   log::field("source_clusters", source_clusters),
                   log::field("error_m", settings.error_m), log::field("bytes", far.bytes),
-                  log::field("ceiling_mib", settings.mib));
+                  log::field("cut_bytes", cut_bytes), log::field("blas_bytes", blas_bytes),
+                  log::field("top_level_bytes", top_bytes),
+                  log::field("estimate_bytes", estimate),
+                  log::field("build_transient_bytes", build_transient),
+                  log::field("ceiling_mib", settings.mib), log::field("seconds", seconds));
   return true;
 }
 
