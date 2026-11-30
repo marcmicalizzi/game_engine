@@ -20,7 +20,8 @@
 //      names alone, which left a still view of four trees' crowns against a sky 12.6 codes from
 //      the reference where the plain mean of the same sixteen frames is 6.0.
 //   3. *The colours*: what is left is clipped towards the 3x3's mean, to its mean +/- gamma sigma in
-//      YCoCg (Salvi 2016), with gamma wider where the pixel hardly moved.
+//      YCoCg (Salvi 2016), with gamma wider where the pixel hardly moved, unless the light's
+//      witness (R272, `light_follow`) says the light changed over its still surface.
 //
 // `mean` mode is none of that: the plain running mean of the frames since the last reset at the
 // pixel's own place, so that the picture after one cycle of offsets is the mean of the cycle's
@@ -38,7 +39,7 @@
 
 [[vk::binding(1, 0)]] RWTexture2D<float4> g_storage_images[];
 
-// Mirrors renderer::AccumulateParams (176 bytes).
+// Mirrors renderer::AccumulateParams (208 bytes).
 struct AccumulateParams {
   uint64_t visibility;       // u64[width * height]: this view's region of this frame's buffer
   uint64_t prev_visibility;  // the same region of last frame's
@@ -83,7 +84,20 @@ struct AccumulateParams {
   uint64_t census;  // u32[8 + 4 * 64]: a header, then 64 buckets of four counts; 0: none
   uint fresh_count;
   uint pad;
+  // **Light that moves over a still surface** (R272; renderer.md, "Light that moves over a still
+  // surface"): f32 a pixel of the whole image (`light_stride` wide), this frame's sample as shown,
+  // its Y, written by every pixel; and last frame's, read. 0: the witness is off this frame.
+  uint64_t light_now;
+  uint64_t light_before;
+  uint light_stride;
+  uint light_follow;   // k_light_*: what a witnessed pixel does to its history
+  float light_margin;  // the witness's slack, a share of the brighter of the two
+  uint light_pad;
 };
+
+static const uint k_light_off = 0u;
+static const uint k_light_clip = 1u;  // clipped as a moving pixel is (`clip_moving`)
+static const uint k_light_cut = 2u;   // the history is not taken: this frame's sample stands
 
 // Whether instance is in one of the sorted runs p->fresh holds (motion.slang's `in_fresh_runs`).
 bool fresh_slot(AccumulateParams* p, uint instance) {
@@ -299,6 +313,11 @@ void accumulate_main(uint3 id : SV_DispatchThreadID) {
   bool counted_trusted = false;
   bool counted_fresh = false;
   const bool counted_had = (p->flags & k_accumulate_history) != 0;
+  bool counted_witnessed = false;
+  // This frame's sample at the pixel, for the next frame's witness (R272).
+  if (p->light_now != 0) {
+    ((float*)p->light_now)[at.y * p->light_stride + at.x] = to_ycocg(colour.rgb).x;
+  }
   if ((p->flags & k_accumulate_history) != 0) {
     // The 3x3 round the pixel: its colours' mean and spread, the nearest surface (reversed-Z, so
     // the largest depth; an empty pixel is the farthest) and the instances it holds.
@@ -308,6 +327,8 @@ void accumulate_main(uint3 id : SV_DispatchThreadID) {
     float3 sum2 = float3(0.0, 0.0, 0.0);
     float alpha_lo = colour.a;
     float alpha_hi = colour.a;
+    float y_lo = 65504.0;  // the 3x3's least and greatest Y, the witness's bracket (R272)
+    float y_hi = -65504.0;
     uint held[9];
     float nearest = -1.0;
     int2 nearest_at = local;
@@ -318,6 +339,8 @@ void accumulate_main(uint3 id : SV_DispatchThreadID) {
       const float3 y = to_ycocg(c.rgb);
       sum += y;
       sum2 += y * y;
+      y_lo = min(y_lo, y.x);
+      y_hi = max(y_hi, y.x);
       alpha_lo = min(alpha_lo, c.a);
       alpha_hi = max(alpha_hi, c.a);
       const uint64_t word = now[n.y * size.x + n.x];
@@ -371,6 +394,49 @@ void accumulate_main(uint3 id : SV_DispatchThreadID) {
     const float expected = depths ? ((float*)p->prev_depth)[source.y * size.x + source.x] : 0.0;
     const float slope = depths ? depth_slope(now, source, size, source_depth) : 0.0;
     const uint own = held[4];
+    // **The witness: light that moved over a still surface** (R272). The clip runs only where a
+    // surface moved (`clip_still` is 0, for the thin leaves above), so a shadow sweeping a still
+    // ground used to follow over the blend's length. Here the pixel's surface is the one it was last
+    // frame (the same instance at the pixel), rigid, never moved by the host and still on the
+    // screen, and last frame's sample at the pixel lies outside the least and greatest of this
+    // frame's nine, by more than the margin: the offsets move a sample by under a pixel, so a still
+    // picture's last sample is bracketed by this one's neighbours, and one that is not saw other
+    // light. A thin leaf every sample of this frame missed is not witnessed: last frame named it
+    // at the pixel, or saw the same ground. The frame's gate (the CPU's) is that something that
+    // casts can move: a deformed-vertex pool, or an instance the host has moved.
+    bool witnessed = false;
+    bool light_mark = false;  // witnessed by its own samples (not only beside one): kept marked
+    if (p->light_before != 0 && names && !own_fresh && own != k_sky && own < 0xfffffffdu &&
+        own_packed != k_motion_invalid) {
+      const float2 own_motion = float2(f16tof32(own_packed & 0xffffu), f16tof32(own_packed >> 16));
+      const uint64_t last_word = ((uint64_t*)p->prev_visibility)[local.y * size.x + local.x];
+      const bool rigid = *(uint*)(p->instances + uint64_t(own) * 96u + 80u) == 0xffffffffu;
+      if (rigid && instance_of(p, last_word) == own &&
+          dot(own_motion, own_motion) <= p->motion_match * p->motion_match &&
+          (p->moved_count == 0 || !ever_moved(p, own))) {
+        // A witnessed sample is kept negated less one (`light_mark`), so last frame's witness is
+        // read with its value. **And a pixel beside one witnessed last frame is taken too**: at the
+        // frame an edge jumps, the pixels at its new place hold both lights in their 3x3 and are
+        // not witnessed, and in the frame after, the edge gone on, nothing changes at them, so they
+        // would keep the old light for the blend's length (the case's residual: a tenth of the
+        // contrast at a jump of 13 pixels a frame). Their neighbours, deeper in the jump, were.
+        float* before = (float*)p->light_before;
+        float was = before[at.y * p->light_stride + at.x];
+        bool beside = was < 0.0;
+        was = beside ? -was - 1.0 : was;
+        for (int k = 0; k < 9; ++k) {
+          const int2 n = corner + clamp(local + int2(k % 3 - 1, k / 3 - 1), int2(0, 0), size - 1);
+          beside = beside || before[n.y * p->light_stride + n.x] < 0.0;
+        }
+        const float margin = p->light_margin * max(max(was, y_hi), 1e-4);
+        light_mark = was < y_lo - margin || was > y_hi + margin;
+        witnessed = light_mark || beside;
+      }
+    }
+    if (light_mark) {
+      ((float*)p->light_now)[at.y * p->light_stride + at.x] = -to_ycocg(colour.rgb).x - 1.0;
+    }
+    counted_witnessed = witnessed;
     if (packed != k_motion_invalid) {
       const float2 motion = float2(f16tof32(packed & 0xffffu), f16tof32(packed >> 16));
       // Where the pixel's centre was, in last frame's picture; its four neighbours there.
@@ -449,11 +515,13 @@ void accumulate_main(uint3 id : SV_DispatchThreadID) {
         // the nine samples of this frame happened to miss back out of the picture. A reactive
         // surface is clipped as a moving one is, whatever it did, and weighs the new frame more.
         const bool shifting = reactive(p, now[local.y * size.x + local.x]);
-        const float gamma = shifting || boundary ||
+        // A witnessed pixel (R272) is clipped as a moving one, or takes this frame's sample alone.
+        const float gamma = shifting || boundary || witnessed ||
                                     dot(motion, motion) > p->motion_match * p->motion_match
                                 ? p->clip_moving
                                 : p->clip_still;
-        const float weight = shifting ? max(p->weight, p->reactive_weight) : p->weight;
+        float weight = shifting ? max(p->weight, p->reactive_weight) : p->weight;
+        if (witnessed && p->light_follow == k_light_cut) weight = 1.0;
         if (gamma > 0.0) {
           const float3 mean = sum / 9.0;
           const float3 extent = gamma * sqrt(max(sum2 / 9.0 - mean * mean, 0.0)) + 1e-6;
@@ -480,7 +548,10 @@ void accumulate_main(uint3 id : SV_DispatchThreadID) {
     const uint taken = WaveActiveCountBits(counted_taken);
     const uint trusted = WaveActiveCountBits(counted_taken && counted_trusted);
     const uint fresh = WaveActiveCountBits(counted_fresh);
+    const uint witnessed_count = WaveActiveCountBits(counted_witnessed);
     if (WaveIsFirstLane()) {
+      // The header's word 6: the pixels the light's witness took (R272).
+      if (witnessed_count != 0) InterlockedAdd(((uint*)p->census)[6], witnessed_count);
       if (had != 0) InterlockedAdd(counts[0], had);
       if (taken != 0) InterlockedAdd(counts[1], taken);
       if (trusted != 0) InterlockedAdd(counts[2], trusted);

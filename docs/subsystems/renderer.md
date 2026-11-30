@@ -8377,8 +8377,10 @@ says why.
    the clip on everywhere (γ 3 still, 1.25 moving) the crowns' held view stood 10.6 and 10.4 codes
    from the reference, and 9.9 and 9.8 at γ 6; without it 6.2 and 7.3. What is given up: under a
    surface that does not move, light that changes (a shadow sweeping a still ground) follows over
-   the blend's length and is not cut short; and inside one instance, a part that crosses another
-   slower than the match trails by up to the match over the weight.
+   the blend's length unless the light's witness is on, which clips it where the change is wider
+   than the offsets explain ([below](#light-that-moves-over-a-still-surface), R272, off by
+   default); and inside one instance, a part that crosses another slower than the match trails by
+   up to the match over the weight.
 
 Then the blend: the new frame's share is one over the frames since the last reset while that is
 more than `renderer.reconstruction.weight` (so the frames after a reset weigh alike), and the
@@ -8781,6 +8783,30 @@ palm in a streamed scene under a camera stepping a centimetre a frame, with a ta
 every frame behind it, draws every frame to the byte as with the tail placed once; under the first
 leg's rule 39 of the 40 frames differ, the last 0.83 codes a pixel), the shimmer case above, "a tile that leaves leaves none", and every case
 of the first leg, on the card and under `ENGINE_GFX_TEST_DEVICE=titanxp`.
+
+### Light that moves over a still surface
+
+Roadmap R272, 2026-11-29; the grounding, the two witnesses and the case's figures are on
+[their own page](../experiments/light-under-accumulation.md). Standing still in a high wind, a
+frond's shadow on the ground was every place it had been in the last half second at once: the clip
+runs only where a surface moved, and the ground does not. **The light's witness**
+(`renderer.reconstruction.light_follow`: `off`, the default; `clip`; `cut`) takes a pixel whose
+surface is the one it was last frame (the same instance at the pixel), rigid, never moved by the
+host and still on the screen, where last frame's sample lies outside the least and greatest of
+this frame's nine by more than `light_margin` (0.25 of the brighter), and the pixels beside one so
+taken last frame; there the history is clipped as a moving pixel's is (`clip`) or not taken
+(`cut`). The pass keeps each frame's sample as shown, one f32 a pixel in two buffers swapped as its
+images are (8 bytes a pixel, 66 MB at 3840 × 2160, counted by `accumulation_bytes`), a witnessed
+sample negated less one so the next frame reads the mark with the value. It runs only on a frame
+where something that casts can move (a deformed-vertex pool, an instance the host has moved): a
+scene where nothing can is drawn as it was to the byte. A swaying tree's own leaves are not rigid
+and are never asked, so R194's crowns are untouched; an edge slower than about a pixel a frame is
+a change the offsets could have made, and still follows over the blend's length, a little less.
+The census counts the pixels taken (its header's word 6, `Census::witnessed`).
+
+**Held by** `tests/light_trail_tests.cpp`: a box the host moves 4 m above a still ground at four
+speeds and the young palm in a breeze, a strong wind and a gale, each against a frame drawn fresh,
+and a still shadow's edge after two cycles the same bytes with the witness gated on as off.
 
 ## Sampling over time: a reconstruction provider
 

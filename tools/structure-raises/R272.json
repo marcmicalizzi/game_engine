@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R272",
+  "reason": "R272: the light's witness under the accumulation, its section in renderer.md and its grounding page's index line",
+  "date": "2026-11-29",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 2096,
+    "page:docs/experiments/README.md": 407
+  }
+}

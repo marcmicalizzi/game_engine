@@ -72,6 +72,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/motion_tests.cpp tests/accumulation_tests.cpp
                     # R194: the trail a mover leaves under the accumulation, by kind of motion.
                     tests/trail_tests.cpp
+                    # R272: light that moves over a still surface under the accumulation.
+                    tests/light_trail_tests.cpp
                     tests/shadow_map_tests.cpp tests/texture_tests.cpp tests/imported_streams_tests.cpp tests/imported_stochastic_tests.cpp
                     # R236: a material mapped by its surface's own facing.
                     tests/projected_material_tests.cpp

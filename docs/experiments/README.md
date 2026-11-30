@@ -257,6 +257,8 @@ Tree expansion: [species profiles](tree-species-expansion.md) and [season design
 
 [R153: sampling over time](temporal-sampling.md) measures what one sample a pixel costs dense foliage against the same view supersampled (leaf-cards and the forest's staging), names the content faults no accumulation fixes, and designs the inputs, the engine's own accumulation, a reconstruction provider's registration point and the vendors' methods against ADR-0014, with a proposed decision that every measurement stays native.
 
+[R272: light that moves under a temporal filter](light-under-accumulation.md) grounds the accumulation's witness of light that changes over a still surface (SVGF and A-SVGF, history rectification, NRD, FidelityFX's shadow denoiser, FSR 2's shading change detection), designs a witness from the sun's ray and builds one from the accumulation's own samples, and measures what each leaves of a moving shadow.
+
 [G69: the plan of a village](village-plan-grounding.md) grounds the village filler's row plan: plan forms, the perch plots are laid out in, frontages and depths, the street's width, how many houses make a hamlet and a village, each with how far its source was read and which numbers are inferences or choices.
 
 [G206: a village that grew](village-growth-grounding.md) grounds the grown plan beside it: regular and grown forms in one village, ways found over the ground, the green, tofts and cottages of uneven size, a house's turn to the slope and the sun, back lanes, where the church and the well stand, with how far each source was read (the procedural papers' constants were not).

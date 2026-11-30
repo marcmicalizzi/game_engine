@@ -503,6 +503,11 @@ struct ResolvedSettings {
   // wrote to their depth; false: the whole frame, as before.
   bool accumulation_layout_follow = true;
   bool accumulation_census = false;  // `renderer.reconstruction.census` (R194 leg 2)
+  // R272: what a pixel does whose light changed over a still surface (`renderer.reconstruction.
+  // light_follow`: 0 nothing, 1 clipped as a moving pixel, 2 the history not taken) and the
+  // witness's slack (`.light_margin`).
+  u32 accumulation_light_follow = 0;
+  f32 accumulation_light_margin = 0.25f;
   bool gi_shell_clip = false;   // `renderer.gi.shell_clip`: the eye's rays stop at `gi_shell_m`
   bool gi_shell_first = false;  // `renderer.gi.shell_first`: the directions are the first threads
   u32 gi_preroll = 0;           // `renderer.gi.preroll`: steps before a cold frame's own (stage 5)

@@ -73,8 +73,24 @@ struct AccumulateParams {
   u64 census = 0;
   u32 fresh_count = 0;
   u32 pad = 0;
+  // **Light that moves over a still surface** (R272; renderer.md, "Light that moves over a still
+  // surface"): f32 a pixel of the whole image, `light_stride` wide, this frame's sample as shown
+  // (its Y), and last frame's. 0 / 0: the witness is off this frame (the switch is off, there is no
+  // last frame, or nothing that casts can move), and nothing is read or written.
+  u64 light_now = 0;
+  u64 light_before = 0;
+  u32 light_stride = 0;
+  u32 light_follow = 0;     // k_accumulate_light_*
+  f32 light_margin = 0.0f;  // `renderer.reconstruction.light_margin`
+  u32 light_pad = 0;
 };
-static_assert(sizeof(AccumulateParams) == 176, "accumulate.slang's AccumulateParams");
+static_assert(sizeof(AccumulateParams) == 208, "accumulate.slang's AccumulateParams");
+
+// What a pixel the light's witness took does with its history (`renderer.reconstruction.
+// light_follow`, R272): nothing (off), clipped as a moving pixel, or not taken.
+inline constexpr u32 k_accumulate_light_off = 0u;
+inline constexpr u32 k_accumulate_light_clip = 1u;
+inline constexpr u32 k_accumulate_light_cut = 2u;
 
 inline constexpr u32 k_accumulate_history = 1u;  // there is a frame before this one to read
 inline constexpr u32 k_accumulate_mean = 2u;     // the running mean at the pixel's own place
@@ -101,6 +117,8 @@ class AccumulationPass {
     u32 filter = k_accumulate_filter_catmull_rom;  // `renderer.reconstruction.history_filter`
     bool census =
         false;  // `renderer.reconstruction.census`: count what each frame took (R194 leg 2)
+    u32 light_follow = k_accumulate_light_off;  // `renderer.reconstruction.light_follow` (R272)
+    f32 light_margin = 0.25f;                   // `renderer.reconstruction.light_margin`
   };
 
   bool create(const gfx::Device& device, GpuScene& scene, const MotionPass& motion,
@@ -130,6 +148,8 @@ class AccumulationPass {
     u32 fresh = 0;
     u32 runs = 0;
     bool whole = false;
+    // Pixels the light's witness took (R272): a light changed on a still surface.
+    u32 witnessed = 0;
   };
   Census census(u32 slot) const noexcept;
   // What it keeps on the device: the two images and the per-slot blocks.
@@ -151,6 +171,11 @@ class AccumulationPass {
   u32 sampled_slots_[2] = {gfx::BindlessSet::k_invalid_slot, gfx::BindlessSet::k_invalid_slot};
   Vector<gfx::BufferResource> params_;  // per frame slot: AccumulateParams a view, host-visible
   Vector<gfx::BufferResource> census_;  // per frame slot: u32[8], host-visible
+  // R272: each frame's samples as shown (f32 Y a pixel), two swapped as the images are; only under
+  // `light_follow`.
+  gfx::BufferResource light_[2];
+  bool light_written_ = false;  // the last recorded frame kept its samples in light_[current_]
+  u64 light_serial_ = 0;        // and the motion pass's frame count then
   u32 width_ = 0;
   u32 height_ = 0;
   u32 current_ = 0;         // the image the last recorded frame wrote

@@ -742,6 +742,24 @@ tunables::Bool reconstruction_census{
     "history_* fields; a measurement's switch, which costs the pass milliseconds at 4K "
     "(renderer.md, "
     "What a layout change costs the accumulation; read at load)"};
+// What a pixel does whose light changed over a still surface (R272; renderer.md, "Light that moves
+// over a still surface"). Indexed by the accumulation pass's `k_accumulate_light_*`.
+enum class LightFollow : u32 { Off = 0, Clip = 1, Cut = 2 };
+constexpr const char* k_light_follow_choices[] = {"off", "clip", "cut"};
+tunables::Enum<LightFollow> reconstruction_light_follow{
+    "renderer.reconstruction.light_follow", LightFollow::Off, k_light_follow_choices,
+    "Under the accumulation, where a pixel's surface is the one it was last frame, rigid and still, "
+    "and last frame's sample there lies outside this frame's 3x3 by more than "
+    "renderer.reconstruction.light_margin (a shadow swept over it): clip, its history is clipped "
+    "as a moving pixel's is; cut, this frame's sample stands alone; off, the default, the history "
+    "is kept and the light follows over the blend's length. Only on frames where something that "
+    "casts can move (a deformed-vertex pool, an instance the host moved); keeps 8 bytes a pixel "
+    "(renderer.md, Light that moves over a still surface; read at load)"};
+tunables::Float reconstruction_light_margin{
+    "renderer.reconstruction.light_margin", 0.25, 0.0, 4.0,
+    "The light witness's slack: last frame's sample must lie outside this frame's 3x3 by more "
+    "than this share of the brighter of the two (renderer.md, Light that moves over a still "
+    "surface; read at load)"};
 tunables::Bool gi_shell_clip{
     "renderer.gi.shell_clip", false,
     "The rays the cache traces from the eye stop at renderer.gi.shell_m, the reach of the volume "
@@ -1164,6 +1182,8 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
       out.accumulation != Accumulation::Off && reconstruction_fade_turn.get();
   out.accumulation_layout_follow = reconstruction_layout_follow.get();
   out.accumulation_census = reconstruction_census.get();
+  out.accumulation_light_follow = static_cast<u32>(reconstruction_light_follow.get());
+  out.accumulation_light_margin = static_cast<f32>(reconstruction_light_margin.get());
   out.gi_shell_clip = gi_shell_clip.get();
   out.gi_shell_first = gi_shell_first.get();
   out.gi_preroll = static_cast<u32>(gi_preroll.get());

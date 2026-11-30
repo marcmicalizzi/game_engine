@@ -75,6 +75,18 @@ bool AccumulationPass::create_images(std::string* error) {
   }
   written_ = false;
   count_ = 0;
+  light_written_ = false;
+  // R272: the light's witness keeps each frame's samples as shown, one f32 a pixel, only when
+  // asked.
+  if (options_.light_follow != k_accumulate_light_off && !options_.mean) {
+    for (gfx::BufferResource& block : light_) {
+      if (!gfx::create_buffer(*device_, u64{width_} * height_ * sizeof(f32),
+                              gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress,
+                              false, block, error)) {
+        return false;
+      }
+    }
+  }
   return true;
 }
 
@@ -94,6 +106,8 @@ void AccumulationPass::destroy_images() noexcept {
     if (images_[i].image.valid()) gfx::destroy_image(*device_, images_[i]);
     image_views_[i] = {};
     images_[i] = gfx::ImageResource{};
+    if (light_[i].buffer.valid()) gfx::destroy_buffer(*device_, light_[i]);
+    light_[i] = gfx::BufferResource{};
   }
   if (slots) scene_->bindless().recycle(0);
   written_ = false;
@@ -123,6 +137,8 @@ u64 AccumulationPass::device_bytes() const noexcept {
     bytes += block.size;
   for (const gfx::BufferResource& block : census_)
     bytes += block.size;
+  for (const gfx::BufferResource& block : light_)
+    bytes += block.size;
   return bytes;
 }
 
@@ -139,6 +155,7 @@ AccumulationPass::Census AccumulationPass::census(u32 slot) const noexcept {
   }
   out.runs = words[4];
   out.whole = words[5] != 0;
+  out.witnessed = words[6];
   return out;
 }
 
@@ -182,6 +199,16 @@ bool AccumulationPass::record(const FramePassContext& context, std::string* erro
   std::memset(census, 0, k_census_words * sizeof(u32));
   census[4] = motion_->fresh_count();
   census[5] = history && !options_.mean && !trusted ? 1u : 0u;
+  // **The light's witness** (R272): on only where something that casts can move this frame (a
+  // deformed-vertex pool, an instance the host has moved), so a scene where nothing can is drawn as
+  // it was to the byte; it reads last frame's samples, so the frame before must have kept them.
+  const bool light_kept = light_[0].buffer.valid();
+  const bool light_gate = light_kept && (motion_->has_pool() || motion_->moved_count() != 0);
+  const bool light_read =
+      light_gate && history && names && light_written_ && light_serial_ + 1 == serial;
+  const u32 light_out = current_;
+  light_written_ = light_gate;
+  light_serial_ = serial;
   for (u32 v = 0; v < view_count_; ++v) {
     const FramePassView& view = context.views[v];
     AccumulateParams p{};
@@ -216,6 +243,14 @@ bool AccumulationPass::record(const FramePassContext& context, std::string* erro
       p.materials = scene_->materials.address;
       p.cluster_materials = scene_->cluster_materials.address;
       p.instances = scene_->instances.address;
+    }
+    if (light_gate) {
+      p.light_now = light_[light_out].address;
+      p.light_before = light_read ? light_[1 - light_out].address : 0;
+      p.light_stride = width_;
+      p.light_follow = options_.light_follow;
+      p.light_margin = options_.light_margin;
+      p.instances = scene_->instances.address;  // the pixel's instance's deform word
     }
     // A view that resamples a wider source (Panini) has no pixel-for-pixel motion or names: its
     // mean is still its mean, and otherwise it is drawn as it was.
@@ -256,6 +291,12 @@ bool AccumulationPass::record(const FramePassContext& context, std::string* erro
   const gfx::RgBuffer motion_depth = context.motion_depth;
   const bool mean = options_.mean;
   const gfx::RgBuffer census_buffer = graph.import_buffer("accumulate census", census_[slot]);
+  gfx::RgBuffer light_now{};
+  gfx::RgBuffer light_before{};
+  if (light_gate) light_now = graph.import_buffer("accumulate light", light_[light_out]);
+  if (light_read) {
+    light_before = graph.import_buffer("accumulate light before", light_[1 - light_out]);
+  }
   graph.add_pass(
       "accumulate", gfx::PassKind::Compute,
       [&](gfx::PassBuilder& b) {
@@ -272,6 +313,8 @@ bool AccumulationPass::record(const FramePassContext& context, std::string* erro
         read_scene_tables(context, b, gfx::Access::ComputeRead);
         b.write(out, gfx::Access::ComputeWrite);
         b.write(census_buffer, gfx::Access::ComputeWrite);  // counted by atomics: read and written
+        if (light_before.valid()) b.read(light_before, gfx::Access::ComputeRead);
+        if (light_now.valid()) b.write(light_now, gfx::Access::ComputeWrite);
       },
       [this, slot, timer = context.timer, bindless = context.bindless](gfx::CommandList cb,
                                                                        gfx::RenderGraph&) {
