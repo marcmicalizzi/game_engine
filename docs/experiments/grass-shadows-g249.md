@@ -205,6 +205,10 @@ beside the first three flights; every figure is an upper bound.
   on both tiers.**
 - Each fails with its one line out (the CPU line that hands the tunable to the frame): 0 shadowed
   pixels and 0 differences in both cases.
+- The two mirrored blocks that grew (`TlasReferenceParams` 128, `ResolveParams` 640) are pinned by
+  `domain/gfx/tests/size_table.cpp` and read by the gfx cases `docs/ci/what-to-run.md` names: the
+  records' and the shading cases ran with a driver (22 of 22 on the RTX 5090 and on the TITAN Xp tier); the rest of that list
+  gave up waiting for the card tonight and is the merge's.
 - **Not held tonight**: a patch's mean luminance against the gap law's range (section 1) on a real
   sward, which needs a sward fixture under a stated sun in the renderer's tests (G250 takes it with
   its attenuation, the case that law is for).
