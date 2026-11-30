@@ -355,7 +355,7 @@ struct Rig {
   std::string error;
 
   bool build(const gfx::Device& device, const SceneDesc& desc, const RenderSettings& settings,
-             u32 width, u32 height) {
+             u32 width, u32 height, u8 frame_priority = 0) {
     if (!load_scene(desc, data, error)) return false;
     resolve_settings(settings, device.features(), &data, resolved);
     if (check_availability(resolved, device.features()) != RenderAvailability::Ok) {
@@ -366,6 +366,7 @@ struct Rig {
     SceneRenderer::Desc rd;
     rd.width = width;
     rd.height = height;
+    rd.frame_priority = frame_priority;
     return renderer.create(device, scene, resolved, rd, &error);
   }
 };
@@ -1346,6 +1347,21 @@ TEST_CASE("flythrough: with the inputs on, every repeat draws the same pairs") {
   CHECK(summary.deterministic);
 }
 
+// **The thread's own facts do not wait for the card's** (R228, record version 30): whether the slot
+// wait stopped and the frame's stops for the whole device are the CPU's, so a frame whose GPU span
+// did not come back (a device without timestamps, a span lost) still carries them. Under FrameGpu,
+// where they were first put, such a frame read as "did not stop" and "no stop".
+TEST_CASE("flythrough: a record with no GPU span still says whether its thread stopped") {
+  FrameStats stats;
+  stats.gpu.valid = false;
+  stats.cpu.wait_blocked = true;
+  stats.cpu.device_waits = 3;
+  const scene::FrameRecord record = frame_record(stats, 0, 0, 0.0);
+  CHECK_FALSE(record.gpu_frame.has_value());
+  CHECK(record.wait_blocked);
+  CHECK(record.device_waits == 3u);
+}
+
 // **Every millisecond of a frame is named** (R130, roadmap T71 part 3; apps.md, "The frame record's
 // sections"): on a flight, each record's sections partition its own interval — host, slot wait,
 // begin, fold, submission, tail — and sum to the wall time, which is the next record's `frame_ms`.
@@ -1369,11 +1385,15 @@ TEST_CASE("flythrough: a frame's sections sum to its wall time, and a slow host 
   options.warmup = 2;
   options.frames_in_flight = 2;
   options.measure_world = true;
-  // Frame 5's host turn sleeps 30 ms: it must come back as that frame's `host_ms`.
+  // Frame 5's host turn sleeps 30 ms: it must come back as that frame's `host_ms`. Frame 8's keeps
+  // the thread away for a quarter of a second (R228), a margin no slow or shared card closes on a
+  // 160 x 96 frame, so what follows it is known by construction (the checks below).
   struct Sleeper {
     static bool turn(void*, const FlightStep& step, std::string*) {
       if (step.recorded && step.frame == 5)
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
+      if (step.recorded && step.frame == 8)
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
       return true;
     }
   };
@@ -1427,10 +1447,7 @@ TEST_CASE("flythrough: a frame's sections sum to its wall time, and a slow host 
       // R228: the card between two frames, and of it what waited for the submission.
       CHECK(g.idle_ms >= 0.0);
       CHECK(g.starved_ms >= 0.0);
-      CHECK(g.starved_ms <= g.idle_ms + 1e-9);
     }
-    CHECK(g.device_waits == 0u);  // no frame of a steady flight stops for the whole device
-    if (!g.wait_blocked) CHECK(r.cpu.wait < 1.0);  // a wait that did not stop returned at once
     if (g.wait_split) {
       ++split;
       CHECK(g.wait_gpu_ms >= 0.0);
@@ -1443,17 +1460,67 @@ TEST_CASE("flythrough: a frame's sections sum to its wall time, and a slow host 
                         << " waits split, of " << flight.records.size());
   CHECK(spans == flight.records.size());
   CHECK(split == calibrated);
-  // R228: frame 5 reached the queue 30 ms after frame 4 had, and the card had finished frame 4 in a
-  // fraction of that, so most of the 30 ms is the card waiting for the frame's thread.
-  const scene::FrameRecord& slept = flight.records[5];
+  // R228, the thread's own facts (record version 30), by construction and not by a clock: no frame
+  // of a steady flight stops for the whole device, and frame 8 began a quarter of a second after
+  // frame 7 was submitted, so the slot it waits for (frame 6's, two in flight) had completed and
+  // its wait did not stop; and the card, done with frame 7 long before, waited for the thread
+  // nearly all of that quarter second (half of it is the bound, the other half the card's for frame
+  // 7).
+  for (const scene::FrameRecord& r : flight.records) {
+    CAPTURE(r.frame);
+    CHECK(r.device_waits == 0u);
+  }
+  const scene::FrameRecord& slept = flight.records[8];
+  CHECK(slept.sections->host_ms >= 250.0);
+  CHECK_FALSE(slept.wait_blocked);
   if (slept.gpu_frame.has_value() && slept.gpu_frame->calibrated)
-    CHECK(slept.gpu_frame->starved_ms >= 15.0);
-  // R228: the thread that began the frames runs at `renderer.frame.priority`'s default, the highest
-  // (Linux keeps an unprivileged thread's own). Put back for the cases after this one.
+    CHECK(slept.gpu_frame->starved_ms >= 125.0);
+  else
+    MESSAGE("frame 8 not calibrated on this device: its starved_ms is not checked");
+}
+
+// **The frame thread's priority is the host's** (R228; renderer.md, "What a slot wait was"): a
+// renderer made with the default leaves the thread that begins its frames as it found it; one made
+// with `frame_priority` 2 raises it to the highest (Windows: elsewhere an unprivileged thread
+// cannot be raised), and puts back what it found when it goes. Before the mend every renderer
+// raised its caller's thread and nothing put it back, so every later case of the executable ran
+// at the highest priority.
+TEST_CASE("flythrough: the frame thread's priority is the host's, and the renderer puts it back") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  World world;
+  REQUIRE_MESSAGE(world.write(), world.error);
+  // On a thread of its own, which starts at the OS's default: the executable's main thread is
+  // whatever the cases before this one left it, which is the fault this case is about.
+  std::thread frames([&] {
+    const platform::ThreadPriority found = platform::current_thread_priority();
+    for (const u8 asked : {u8{0}, u8{2}}) {
+      CAPTURE(int(asked));
+      {
+        Rig rig;
+        CameraPath path;
+        FlightOptions options;
+        options.frames = 3;
+        options.warmup = 1;
+        Flight flight;
+        std::string error;
+        const bool flown = rig.build(gpu.device, world.desc, RenderSettings{}, 64, 48, asked) &&
+                           parse_camera_path(k_path_json, &rig.data.terrain, path, error) &&
+                           fly_camera_path(rig.renderer, path, options, flight, &error);
+        CHECK_MESSAGE(flown, rig.error << error);
+        if (!flown) return;
 #if ENGINE_PLATFORM_WINDOWS
-  CHECK(platform::current_thread_priority() == platform::ThreadPriority::High);
+        CHECK(platform::current_thread_priority() ==
+              (asked == 2 ? platform::ThreadPriority::High : found));
 #endif
-  (void)platform::set_current_thread_priority(platform::ThreadPriority::Normal);
+      }
+      CHECK(platform::current_thread_priority() == found);  // the renderer is gone, and its raise
+    }
+  });
+  frames.join();
 }
 
 TEST_CASE("flythrough: occlusion culling changes no pixel on the path, and culls what is hidden") {

@@ -77,16 +77,37 @@ bool pin_current_thread(const CpuSet& cpus) {
   return ::SetThreadGroupAffinity(::GetCurrentThread(), &ga, nullptr) != 0;
 }
 
-bool set_current_thread_priority(ThreadPriority priority) {
-  int p = THREAD_PRIORITY_NORMAL;
+static int windows_priority(ThreadPriority priority) {
   switch (priority) {
-    case ThreadPriority::Low: p = THREAD_PRIORITY_LOWEST; break;
-    case ThreadPriority::BelowNormal: p = THREAD_PRIORITY_BELOW_NORMAL; break;
-    case ThreadPriority::Normal: p = THREAD_PRIORITY_NORMAL; break;
-    case ThreadPriority::AboveNormal: p = THREAD_PRIORITY_ABOVE_NORMAL; break;
-    case ThreadPriority::High: p = THREAD_PRIORITY_HIGHEST; break;
+    case ThreadPriority::Low: return THREAD_PRIORITY_LOWEST;
+    case ThreadPriority::BelowNormal: return THREAD_PRIORITY_BELOW_NORMAL;
+    case ThreadPriority::Normal: return THREAD_PRIORITY_NORMAL;
+    case ThreadPriority::AboveNormal: return THREAD_PRIORITY_ABOVE_NORMAL;
+    case ThreadPriority::High: return THREAD_PRIORITY_HIGHEST;
   }
-  return ::SetThreadPriority(::GetCurrentThread(), p) != 0;
+  return THREAD_PRIORITY_NORMAL;
+}
+
+bool set_current_thread_priority(ThreadPriority priority) {
+  return ::SetThreadPriority(::GetCurrentThread(), windows_priority(priority)) != 0;
+}
+
+u64 hold_current_thread() {
+  HANDLE self = nullptr;
+  if (!::DuplicateHandle(::GetCurrentProcess(), ::GetCurrentThread(), ::GetCurrentProcess(), &self,
+                         THREAD_SET_LIMITED_INFORMATION | THREAD_QUERY_LIMITED_INFORMATION, FALSE,
+                         0))
+    return 0;
+  return reinterpret_cast<u64>(self);
+}
+
+bool set_held_thread_priority(u64 hold, ThreadPriority priority) {
+  if (hold == 0) return false;
+  return ::SetThreadPriority(reinterpret_cast<HANDLE>(hold), windows_priority(priority)) != 0;
+}
+
+void release_held_thread(u64 hold) {
+  if (hold != 0) ::CloseHandle(reinterpret_cast<HANDLE>(hold));
 }
 
 ThreadPriority current_thread_priority() {
@@ -162,6 +183,23 @@ ThreadPriority current_thread_priority() {
   if (errno != 0 || n < 5) return ThreadPriority::Normal;
   return n >= 15 ? ThreadPriority::Low : ThreadPriority::BelowNormal;
 }
+
+u64 hold_current_thread() { return static_cast<u64>(::syscall(SYS_gettid)); }
+
+bool set_held_thread_priority(u64 hold, ThreadPriority priority) {
+  // As set_current_thread_priority: an unprivileged thread cannot be raised, so Normal and above
+  // change nothing; below it the niceness is set outright, not added to.
+  if (hold == 0) return false;
+  int nice_value = 0;
+  switch (priority) {
+    case ThreadPriority::Low: nice_value = 15; break;
+    case ThreadPriority::BelowNormal: nice_value = 5; break;
+    default: return true;
+  }
+  return ::setpriority(PRIO_PROCESS, static_cast<id_t>(hold), nice_value) == 0;
+}
+
+void release_held_thread(u64) {}
 
 bool set_current_thread_name(const char* name) {
   remember_thread_name(name);

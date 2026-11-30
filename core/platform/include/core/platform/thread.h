@@ -18,6 +18,14 @@ bool set_current_thread_priority(ThreadPriority priority);
 // The calling thread's priority as the OS has it, in the same five steps (Linux: from its niceness,
 // so never above Normal for an unprivileged thread).
 ThreadPriority current_thread_priority();
+// A hold on the calling thread, so that another thread can set its priority later (R228: the
+// renderer gives a thread back the priority it had when its frames move elsewhere). Windows: a
+// duplicated handle, which keeps the thread's id from naming another thread while it is held;
+// Linux: the thread's id. 0 is no hold. Every hold is released once.
+u64 hold_current_thread();
+// The held thread's priority (it may be another thread, or gone: false then).
+bool set_held_thread_priority(u64 hold, ThreadPriority priority);
+void release_held_thread(u64 hold);
 // Names are truncated to 63 characters.
 bool set_current_thread_name(const char* name);
 

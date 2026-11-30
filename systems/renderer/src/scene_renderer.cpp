@@ -121,20 +121,22 @@ tunables::Bool graph_labels{
     "renderer.graph.labels", false,
     "Wrap every render graph pass in a VK_EXT_debug_utils label of its name, for a Vulkan capture "
     "(Nsight Systems' Vulkan trace); nothing where the instance lacks the extension (R219)"};
+// **The frame's thread above the machine's other work, when asked** (R228;
+// frame-waits-on-the-card.md, "Where the standing frame waits"): on a machine whose cores are busy,
+// a frame thread at normal priority waits for a core after its slot wait and again while it
+// records, and the card waits with it. The host owns the thread and says (`Desc::frame_priority`);
+// named, this overrides it either way, and -1 is the host's.
+tunables::Int frame_priority{
+    "renderer.frame.priority", -1, -1, 2,
+    "Scheduling priority of the thread that begins the renderer's frames: -1 the host's "
+    "(SceneRenderer::Desc::frame_priority), 0 the thread's own, 1 above normal, 2 highest "
+    "(Windows; elsewhere an unprivileged thread keeps its own)"};
 // **A zone a view, or one a pass** (R195; renderer.md, "Per-view statistics, and what the
 // milliseconds mean"): every zone's two timestamps are written at ALL_COMMANDS, which was taken to
 // hold a pass's views apart on the queue. Off, a pass with more than one view times them as one
 // zone, the first view's, so nothing between them can; the frame's buckets keep their meaning and
 // `Stats::views` carries the pass's time on view 0. Measured at 11520 x 2160 it changed nothing
 // that shows, so it stays on, the comparison for another card or driver.
-// **The frame's thread is raised above the machine's other work** (R228;
-// frame-waits-on-the-card.md, "Where the standing frame waits"): on a machine whose cores are busy,
-// a frame thread at normal priority waits for a core after its slot wait and again while it
-// records, and the card waits with it.
-tunables::Int frame_priority{
-    "renderer.frame.priority", 2, 0, 2,
-    "Scheduling priority the renderer gives the thread that begins its frames: 0 normal (as before "
-    "R228), 1 above normal, 2 highest (Windows; elsewhere an unprivileged thread keeps its own)"};
 tunables::Bool timer_view_zones{
     "renderer.timing.view_zones", true,
     "Time each view of a multi-view frame (a surround) in a GPU timer zone of its own; off, a "
@@ -1862,6 +1864,7 @@ bool SceneRenderer::create_pipelines(std::string* error) {
 }
 
 void SceneRenderer::destroy() noexcept {
+  restore_frame_priority();  // R228: what it changed of a thread, put back
   if (device_ == nullptr) return;
   const gfx::Device& device = *device_;
   // A streamed world's changes since the last reset, once: what a run's changes cost the renderer
@@ -2798,6 +2801,42 @@ void SceneRenderer::collect_visible() {
   fold_gi(frames_.slot());
 }
 
+// R228 (Desc::frame_priority): a call a frame costs a tunable read and a thread index; the OS is
+// asked only when the level or the thread changes. A thread's own priority is read before the
+// renderer first changes it, and given back through a hold, from whichever thread is running.
+void SceneRenderer::apply_frame_priority() noexcept {
+  const i64 named = frame_priority.get();
+  const i64 wanted = named >= 0 ? named : static_cast<i64>(desc_.frame_priority);
+  const u32 thread = platform::current_thread_index();
+  if (thread == frame_thread_ && wanted == frame_priority_applied_) return;
+  if (thread != frame_thread_) {
+    restore_frame_priority();  // the thread the frames leave gets its own back
+    frame_thread_ = thread;
+    frame_priority_applied_ = 0;
+    if (wanted == 0) return;
+  }
+  if (frame_thread_hold_ == 0) {
+    frame_thread_prior_ = static_cast<u8>(platform::current_thread_priority());
+    frame_thread_hold_ = platform::hold_current_thread();
+  }
+  platform::ThreadPriority level = static_cast<platform::ThreadPriority>(frame_thread_prior_);
+  if (wanted == 1) level = platform::ThreadPriority::AboveNormal;
+  if (wanted >= 2) level = platform::ThreadPriority::High;
+  (void)platform::set_current_thread_priority(level);
+  frame_priority_applied_ = wanted;
+}
+
+void SceneRenderer::restore_frame_priority() noexcept {
+  if (frame_thread_hold_ != 0) {
+    (void)platform::set_held_thread_priority(
+        frame_thread_hold_, static_cast<platform::ThreadPriority>(frame_thread_prior_));
+    platform::release_held_thread(frame_thread_hold_);
+  }
+  frame_thread_hold_ = 0;
+  frame_thread_ = ~0u;
+  frame_priority_applied_ = 0;
+}
+
 void SceneRenderer::begin_frame() {
   // The frame capture's mark (profiling.md, "The frame capture"; renderer.md, "The frame
   // capture"): a frame begins with its wait for the slot, under a number no other renderer of the
@@ -2810,17 +2849,7 @@ void SceneRenderer::begin_frame() {
   // The wait for the slot first, on its own clock: it is the GPU's time, and what follows it — the
   // slot's deferred frees, its timestamps, the fold, a step of the chain's capacity — is the CPU's
   // (`FrameCpu`).
-  // The thread that begins the frames runs at `renderer.frame.priority` (R228), set again when the
-  // value or the thread changes.
-  if (const i64 priority = frame_priority.get();
-      priority != frame_priority_applied_ || platform::current_thread_index() != frame_thread_) {
-    frame_priority_applied_ = priority;
-    frame_thread_ = platform::current_thread_index();
-    platform::ThreadPriority level = platform::ThreadPriority::Normal;
-    if (priority == 1) level = platform::ThreadPriority::AboveNormal;
-    if (priority >= 2) level = platform::ThreadPriority::High;
-    (void)platform::set_current_thread_priority(level);
-  }
+  apply_frame_priority();  // R228: the host's, or the named tunable's
   device_waits_begun_ = gfx::device_waits_on_thread();
   const i64 wait_started = time::monotonic_ns();
   // R228: whether the wait stops at all.

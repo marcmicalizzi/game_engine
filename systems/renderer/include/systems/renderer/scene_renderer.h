@@ -886,6 +886,14 @@ class SceneRenderer {
     // when its key is this renderer's, waited for and never compiled a second time; null, or
     // another key, and the renderer makes its own. Read inside `create` only.
     EarlyPipelines* early = nullptr;
+    // **The frame thread's priority is the host's** (R228; renderer.md, "What a slot wait was"):
+    // 0 leaves the thread that begins the frames as its host made it, 1 raises it above normal, 2
+    // to the highest. A library does not change its caller's thread unasked: engine-view's frame
+    // thread is a render loop of its own, engine-host's is the one that serves every request and
+    // engine-editor's pumps the window, so each host says. `renderer.frame.priority`, when named,
+    // overrides it either way. What the renderer changes it puts back, the priority the thread had
+    // before: on that thread when the frames move to another, and when the renderer goes.
+    u8 frame_priority = 0;
   };
 
   SceneRenderer() noexcept = default;
@@ -1319,6 +1327,10 @@ class SceneRenderer {
   // a body pushes has to still be alive when execute() records it.
   bool record_frame(const FrameDesc& frame, gfx::RgImage color_handle, std::string* error);
   void collect_slot(u32 slot);
+  // R228: the calling thread at the frame priority asked of it (`Desc::frame_priority` or the
+  // named tunable), and the priority a thread had put back to it.
+  void apply_frame_priority() noexcept;
+  void restore_frame_priority() noexcept;
   void record_capture(u32 slot) const;
   void fold_visible(u32 slot);
   void fold_sky(u32 slot);
@@ -1522,9 +1534,11 @@ class SceneRenderer {
   Vector<f32> slot_visibility_;      // per frame slot: what its frame passes reported
   FrameCpu frame_cpu_;               // the frame being begun and recorded's, until submit_frame
   u64 device_waits_begun_ = 0;       // this thread's device stops when begin_frame began (R228)
-  i64 frame_priority_applied_ = -1;  // `renderer.frame.priority` as last set, and on which thread
+  i64 frame_priority_applied_ = 0;   // the level (0 to 2) last asked of `frame_thread_` (R228)
   u32 frame_thread_ = ~0u;
-  GpuScene::TableUpdate tables_;     // the frame being recorded's table update; its copies are kept
+  u64 frame_thread_hold_ = 0;     // a hold on that thread while its priority is the renderer's
+  u8 frame_thread_prior_ = 0;     // the priority it had before (`platform::ThreadPriority`)
+  GpuScene::TableUpdate tables_;  // the frame being recorded's table update; its copies are kept
   // The frame being recorded's terrain levels: its table, the fields it copies in and reads.
   GpuScene::TerrainUpdate terrain_frame_;
   // The frame being recorded's record upload: instances moved and ring slots' records since the

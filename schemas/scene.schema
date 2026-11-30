@@ -2813,9 +2813,12 @@ struct FrameWorld @version(3) {
 /// Version 2 (R228; docs/experiments/frame-waits-on-the-card.md): the card between the frame before
 /// and this one (`idle_ms`, calibrated only: a run's GPU wall is its spans plus these) and the part
 /// of it before this frame reached the queue (`starved_ms`: the card waiting for the frame's
-/// thread); whether the slot wait stopped at all (`wait_blocked`), and the stops for the whole
-/// device the frame's `begin_frame` and submission made (`device_waits`, zero in the steady state).
-struct FrameGpu @version(2) {
+/// thread, which is starvation only offscreen with nothing paced: a window's pacing, a host's time
+/// between requests and a long host turn are in it too). Both are zero on the first calibrated
+/// frame and the one after a frame with no span, and `starved_ms` mixes the host's clock with the
+/// card's through the calibration. The thread's own facts, whether its slot wait stopped and its
+/// stops for the whole device, are `FrameRecord.wait_blocked` and `device_waits` (version 30).
+struct FrameGpu @version(2) @additive(2) {
   span_ms: f64 = 0
   untimed_ms: f64 = 0
   calibrated: bool = false
@@ -2827,8 +2830,6 @@ struct FrameGpu @version(2) {
   wait_late_ms: f64 = 0
   idle_ms: f64 = 0 @since(2)
   starved_ms: f64 = 0 @since(2)
-  wait_blocked: bool = false @since(2)
-  device_waits: u32 = 0 @since(2)
 }
 
 /// The live wind of one frame (W151; docs/subsystems/gfx.md, "The live wind"): its mean 10 m up,
@@ -2894,7 +2895,7 @@ struct FrameWind @version(1) {
 ///
 /// Version 28 (R71): `surface_reflect_rays`, the rays the resolve traced off smooth surfaces.
 /// Version 29 (R252): `gpu_ms` carries `frame_steps`.
-struct FrameRecord @version(29) {
+struct FrameRecord @version(30) @additive(30) {
   /// Which pass over the path, from 0.
   repeat: u32 = 0
   /// The path frame, from 0; an interactive session's frame, from 0.
@@ -3094,6 +3095,14 @@ struct FrameRecord @version(29) {
   /// resolve traced along a smooth surface's mirror direction, one a pixel that traced, every view.
   /// Zero with `renderer.reflect.surfaces` off, untraced shadows, or a scene with no smooth material.
   surface_reflect_rays: u32 = 0 @since(28)
+  /// Version 30 (R228; docs/experiments/frame-waits-on-the-card.md): facts of the frame's thread,
+  /// filled whether or not the GPU span came back. Whether its slot wait stopped at all
+  /// (`wait_blocked`: the slot's frame had not completed when the wait began; false, the wait
+  /// returned at once), and the stops for the whole device its `begin_frame` and submission made
+  /// (`device_waits`, zero in the steady state; a resize before `begin_frame` is outside it). A
+  /// record before version 30 carries neither, which reads as false and 0: read the version first.
+  wait_blocked: bool = false @since(30)
+  device_waits: u32 = 0 @since(30)
 }
 
 /// What a flight's frame loop allocated on the frame's thread, over its recorded frames (every

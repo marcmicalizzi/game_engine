@@ -1,10 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R228",
-  "reason": "R228: the slot wait's paragraph says what FrameGpu version 2 adds (the card waiting for the frame thread) and why the frame thread runs at the highest priority, pointing at the measurement",
-  "date": "2026-11-29",
+  "reason": "R228: renderer.md and apps.md say whose the frame thread is in each host, why the renderer raises it only when asked and gives it back, and the record's version 30 fields; the measurement page holds the rest",
+  "date": "2026-11-30",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/renderer.md": 704
+    "page:docs/subsystems/renderer.md": 1272,
+    "page:docs/subsystems/apps.md": 645
   }
 }

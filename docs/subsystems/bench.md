@@ -17,6 +17,8 @@
 
 The development machine is not an idle benchmark rig. It runs GPU diffusion jobs that hold the whole card and most of its memory for minutes at a time, and several agents compile and test on it at once. A number taken beside those is an **upper bound** on the cost, not the cost — and the numbers that decided the first budgets were taken with no record of what else was running, so nobody can tell which of them were. The harness therefore records the machine's state around every measured run, says when it was busy, and can refuse to measure or wait.
 
+**A median of a beating interval is not a frame's cost** (R228, 2026-11-30). When a frame's interval alternates (on R219's forest flights, as read, three of about 20.5 ms and one of about 10: a wake later each frame and reset every fourth), the median of `frame_ms` or `sections.wall_ms` lands on the long interval and overstates the frame by the beat, 3.2 ms over the GPU span there against 1.4 to 1.6 on the mean. Read the GPU span's median (`gpu_frame.span_ms`), or the wall's mean beside the span's mean, and the card's idle between frames (`gpu_frame.idle_ms`, `starved_ms`) for what the thread cost it ([frame waits](../experiments/frame-waits-on-the-card.md#6-where-the-standing-frame-waits-r228-batch-80-2026-11-29)). **The frame thread's priority is a variable too**: on a busy machine a frame thread at normal priority waits for a core and the card with it, so a flight with `--tunable renderer.frame.priority=2` and one without are not a pair; no host raises the thread by default.
+
 **What is recorded**, at the start and at the end of a run (`foundation/bench/machine_state.h`):
 
 | Field | Where it comes from | Absent when |
