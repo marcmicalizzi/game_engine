@@ -36,8 +36,9 @@ class FlySession;
 /// bed from the scene's drawn ground and its baked water from the same `scene` (W211,
 /// water_live.md, "A domain over a scene's own ground"). True with nothing made for a scene with
 /// none or a baked one; true with the domain running baked (one line on stderr, the summary saying
-/// why) when the device refuses it; false with a sentence for a block the capability refuses, or a
-/// live domain in a build without the capability.
+/// why) when the device refuses it, unless the reader left its start body out of the drawing for it
+/// (`SceneData::live_water_start`, R266), which refuses the load naming both; false with a sentence
+/// for a block the capability refuses, or a live domain in a build without the capability.
 bool live_water_load(const renderer::SceneData& scene, const std::string& scene_path,
                      const gfx::Device& device, renderer::SceneRenderer& renderer,
                      std::string* error);
