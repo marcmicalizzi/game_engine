@@ -607,8 +607,11 @@ JsonValue live_water_summary() {
           }
         }
       }
-      std::sort(pools.begin(), pools.end(),
-                [](const Pool& a, const Pool& b) { return a.volume_m3 > b.volume_m3; });
+      // Stable, so pools of equal volume (a fixture mirrored about an axis makes them) keep the
+      // scan's row-major order: the list, and which eight survive the cut, are the state's alone
+      // and not the standard library's (std::sort leaves equal elements in any order).
+      std::stable_sort(pools.begin(), pools.end(),
+                       [](const Pool& a, const Pool& b) { return a.volume_m3 > b.volume_m3; });
       JsonValue list = JsonValue::array();
       const f64 cell = static_cast<f64>(s.grid.cell_m);
       for (u32 k = 0; k < pools.size() && k < k_pools; ++k) {
