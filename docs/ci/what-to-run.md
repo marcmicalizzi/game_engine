@@ -645,8 +645,10 @@ Ninja builds) reads `build/<preset>/shaders/pool.txt`, which the configure write
 `CMakeFiles/rules.ninja`, and the cost files, and fails when a heavy compile's build statement does
 not carry the pool or a light one's does, when the declared depth is not the configure's, when a
 shader measured at or above the line has no heavy row (it grew or is new: the failure prints the
-row to add), when a heavy row's shader measured under half the line, and when a SPIR-V has no
-measurement beside it. The half-line hysteresis keeps a shader near the line from changing class
+row to add), when a heavy row's shader measured under half the line, when any shader measured over
+the one-compile ceiling (`ENGINE_SHADER_PEAK_CEILING_MB`, F31), and when a SPIR-V has no
+measurement beside it. It runs in every `test -Affected`, since a `.slang` edit selects no test of
+its own (`tools/lib/Affected.psm1`). The half-line hysteresis keeps a shader near the line from changing class
 between a Windows build's commit and a Linux build's resident set. A row that names no `.slang`
 source in the tree stops the configure; a source that exists but is not compiled in this
 configuration (a capability switched off) is not an unknown name. `tools.shader_costs` is the same

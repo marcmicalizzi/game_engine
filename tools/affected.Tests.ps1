@@ -65,6 +65,7 @@ Write-Host 'a module in the middle'
 $r = Affected @('domain/gfx/shaders/scene.slang')
 Test-That 'reaches its dependents transitively' { ($r.Modules -join ',') -eq 'engine_view,gfx,renderer' }
 Test-That 'and not a host that does not link it' { -not (Runs $r 'engine_cli') }
+Test-That 'a shader edit runs the shader pool''s check, which holds the one-compile ceiling (F31)' { (Runs $r 'build.shader_pool') -and -not (Runs $r 'build.shader_pool_extra') }
 
 Write-Host 'the bottom'
 $r = Affected @('core/base/include/core/base/types.h')

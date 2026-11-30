@@ -3,8 +3,8 @@
 # and tools need no file lookup. Runtime loading through the VFS and a hash-keyed cache arrive
 # with the renderer's shader library.
 #
-#   engine_shaders(NAME <name> SOURCES <file.slang>... [PROFILE spirv_1_6] [FLAGS ...]
-#                  [DEPENDS <included.slang>...])
+#   engine_shaders(NAME <name> SOURCES <file.slang>... [LARGE_FUNCTION_SOURCES <file.slang>...]
+#                  [PROFILE spirv_1_6] [FLAGS ...] [DEPENDS <included.slang>...])
 #
 # Each source's `#include "..."` graph is walked at configure time and every file it reaches is
 # added to that source's build dependencies, so editing a shared header (brdf.slang,
@@ -26,6 +26,53 @@ include(FetchContent)
 
 option(ENGINE_SHADERS "Fetch the Slang compiler and build shaders" ON)
 set(ENGINE_SLANG_VERSION "2026.17.1" CACHE STRING "Slang release to fetch")
+
+# The optimizer a compile runs (roadmap F31; docs/experiments/resolve-cold-compile.md, "Where
+# slangc's memory goes"). `-O2` is Slang's own HIGH preset of spirv-opt passes, which every shader
+# compiles with but the large-function sources. The large-function preset is the
+# same 46 passes in the same order, given to spirv-opt as flags after `-O0` (which then runs exactly
+# them: -O0 plus the HIGH list as flags writes -O2's bytes, checked on 2026-11-29), with one change.
+# A source takes it by being listed under LARGE_FUNCTION_SOURCES instead of SOURCES. The change:
+# its two RedundancyElimination passes are LocalRedundancyElimination. The global pass numbers values
+# across the whole dominator tree and copies its table at every node, and on a module that slangc
+# inlines into one function of 300,000 instructions (the material resolve's) that copy is the
+# compile's peak: 29,982 MiB for the largest variant, 2,383 MiB with the local pass.
+#
+# Where the list comes from: Slang's HIGH preset, `glslang_optimizeSPIRV` in
+# source/slang-glslang/slang-glslang.cpp (Slang is Apache-2.0 WITH LLVM-exception,
+# third_party/LICENSES.md), read on Slang's master branch and confirmed against the release named in
+# ENGINE_SHADER_OPT_LARGE_FUNCTION_SLANG by bytes: -O0 plus the list with both passes global writes
+# -O2's SPIR-V. So the list belongs to that release, and nothing else would say when it stops being
+# -O2 minus one change: the configure stops below on any other ENGINE_SLANG_VERSION, and
+# tools.shader_opt_preset (cmake/CheckShaderOptPreset.cmake) compiles one large-function source both
+# ways with this build's slangc and fails when the bytes differ. On a release change, re-read the
+# preset in that release's source, keep Slang's order, update the list and the release together.
+set(ENGINE_SHADER_OPT_LARGE_FUNCTION_SLANG "2026.17.1")
+set(ENGINE_SHADER_OPT_LARGE_FUNCTION
+  --wrap-opkill --eliminate-dead-branches --merge-return --inline-entry-points-exhaustive
+  --eliminate-dead-functions --eliminate-dead-code-aggressive --private-to-local
+  --eliminate-local-single-block --eliminate-local-single-store --eliminate-dead-code-aggressive
+  --scalar-replacement=100 --convert-local-access-chains --eliminate-local-single-block
+  --eliminate-local-single-store --eliminate-dead-code-aggressive --compact-ids
+  --eliminate-local-multi-store --eliminate-dead-code-aggressive --ccp --eliminate-dead-code-aggressive
+  --loop-unroll --eliminate-dead-branches
+  --local-redundancy-elimination   # HIGH: --redundancy-elimination
+  --combine-access-chains --simplify-instructions --scalar-replacement=100
+  --convert-local-access-chains --eliminate-local-single-block --eliminate-local-single-store
+  --eliminate-dead-code-aggressive --ssa-rewrite --eliminate-dead-code-aggressive --vector-dce
+  --eliminate-dead-inserts --eliminate-dead-branches --simplify-instructions --if-conversion
+  --copy-propagate-arrays --reduce-load-size --eliminate-dead-code-aggressive --merge-blocks
+  --local-redundancy-elimination   # HIGH: --redundancy-elimination
+  --eliminate-dead-branches --merge-blocks --simplify-instructions --compact-ids)
+# Before the fetch, so a release change stops here and not after a download.
+if(ENGINE_SHADERS AND NOT ENGINE_SLANG_VERSION STREQUAL ENGINE_SHADER_OPT_LARGE_FUNCTION_SLANG)
+  message(FATAL_ERROR "engine shaders: ENGINE_SLANG_VERSION is ${ENGINE_SLANG_VERSION}, but "
+    "ENGINE_SHADER_OPT_LARGE_FUNCTION was read from Slang ${ENGINE_SHADER_OPT_LARGE_FUNCTION_SLANG}'s "
+    "HIGH preset. Re-read the preset in the new release's source/slang-glslang/slang-glslang.cpp "
+    "(glslang_optimizeSPIRV), keep its order with the two redundancy-elimination passes made local, "
+    "update the list and ENGINE_SHADER_OPT_LARGE_FUNCTION_SLANG together in cmake/EngineShaders.cmake, "
+    "and run tools.shader_opt_preset (docs/experiments/resolve-cold-compile.md, \"Where slangc's memory goes\").")
+endif()
 
 if(ENGINE_SHADERS)
   if(WIN32)
@@ -150,35 +197,6 @@ function(_engine_shader_include_tree source out_var)
   set(${out_var} "${_result}" PARENT_SCOPE)
 endfunction()
 
-# The optimizer a compile runs (roadmap F31; docs/experiments/resolve-cold-compile.md, "Where
-# slangc's memory goes"). `-O2` is Slang's own HIGH preset of spirv-opt passes, which every shader
-# compiles with but the large-function sources. The large-function preset is the
-# same 46 passes in the same order, given to spirv-opt as flags after `-O0` (which then runs exactly
-# them: -O0 plus the HIGH list as flags writes -O2's bytes, checked on 2026-11-29), with one change.
-# A source takes it by being listed under LARGE_FUNCTION_SOURCES instead of SOURCES. The change:
-# its two RedundancyElimination passes are LocalRedundancyElimination. The global pass numbers values
-# across the whole dominator tree and copies its table at every node, and on a module that slangc
-# inlines into one function of 300,000 instructions (the material resolve's) that copy is the
-# compile's peak: 29,982 MiB for the largest variant, 2,383 MiB with the local pass. Keep the list in
-# Slang's order when the release moves (slang-glslang.cpp, glslang_optimizeSPIRV): compiled with
-# `large-function` minus the change, a module must still write -O2's bytes.
-set(ENGINE_SHADER_OPT_LARGE_FUNCTION
-  --wrap-opkill --eliminate-dead-branches --merge-return --inline-entry-points-exhaustive
-  --eliminate-dead-functions --eliminate-dead-code-aggressive --private-to-local
-  --eliminate-local-single-block --eliminate-local-single-store --eliminate-dead-code-aggressive
-  --scalar-replacement=100 --convert-local-access-chains --eliminate-local-single-block
-  --eliminate-local-single-store --eliminate-dead-code-aggressive --compact-ids
-  --eliminate-local-multi-store --eliminate-dead-code-aggressive --ccp --eliminate-dead-code-aggressive
-  --loop-unroll --eliminate-dead-branches
-  --local-redundancy-elimination   # HIGH: --redundancy-elimination
-  --combine-access-chains --simplify-instructions --scalar-replacement=100
-  --convert-local-access-chains --eliminate-local-single-block --eliminate-local-single-store
-  --eliminate-dead-code-aggressive --ssa-rewrite --eliminate-dead-code-aggressive --vector-dce
-  --eliminate-dead-inserts --eliminate-dead-branches --simplify-instructions --if-conversion
-  --copy-propagate-arrays --reduce-load-size --eliminate-dead-code-aggressive --merge-blocks
-  --local-redundancy-elimination   # HIGH: --redundancy-elimination
-  --eliminate-dead-branches --merge-blocks --simplify-instructions --compact-ids)
-
 #   LARGE_FUNCTION_SOURCES <file.slang>...: sources compiled with the large-function optimizer, in
 #   the same call and the same output directory as SOURCES. One directory on purpose: a shader moved
 #   to a call of its own would leave its old `<stem>.spv.h` in every existing build tree, on the
@@ -188,7 +206,7 @@ function(engine_shaders)
   set(_multi SOURCES LARGE_FUNCTION_SOURCES FLAGS DEPENDS)
   cmake_parse_arguments(SH "" "${_one}" "${_multi}" ${ARGN})
   if(NOT SH_NAME OR (NOT SH_SOURCES AND NOT SH_LARGE_FUNCTION_SOURCES))
-    message(FATAL_ERROR "engine_shaders: NAME and SOURCES are required")
+    message(FATAL_ERROR "engine_shaders: NAME and SOURCES (or LARGE_FUNCTION_SOURCES) are required")
   endif()
   if(NOT SH_PROFILE)
     set(SH_PROFILE spirv_1_6)
@@ -197,6 +215,7 @@ function(engine_shaders)
   foreach(_src IN LISTS SH_LARGE_FUNCTION_SOURCES)
     get_filename_component(_abs "${_src}" ABSOLUTE)
     list(APPEND _large_abs "${_abs}")
+    set_property(GLOBAL APPEND PROPERTY ENGINE_SHADER_LARGE_FUNCTION_SOURCES "${_abs}")
   endforeach()
   list(APPEND SH_SOURCES ${SH_LARGE_FUNCTION_SOURCES})
   set(_target engine_shaders_${SH_NAME})
@@ -287,6 +306,10 @@ endfunction()
 # gfx::ShaderLibrary::load_manifest() reads it to load shaders from files and to recompile
 # them when their sources change while an app runs.
 function(engine_write_shader_manifest)
+  # Every shader of the build as one target, so a build can compile them before anything else and
+  # keep the C++ jobs away from the heavy compiles (tools/remote-build.ps1; roadmap F31). Declared
+  # before the early return, so a build with no shaders has it too, empty.
+  add_custom_target(engine_shaders_all)
   if(NOT ENGINE_SHADERS)
     return()
   endif()
@@ -296,10 +319,7 @@ function(engine_write_shader_manifest)
     "{\n  \"slangc\": \"${ENGINE_SLANGC}\",\n  \"shaders\": [\n    ${_joined}\n  ]\n}\n")
   list(LENGTH _entries _count)
   message(STATUS "engine shaders: manifest with ${_count} shaders at ${CMAKE_BINARY_DIR}/shaders/manifest.json")
-  # Every shader of the build as one target, so a build can compile them before anything else and
-  # keep the C++ jobs away from the heavy compiles (tools/remote-build.ps1; roadmap F31).
   get_property(_build_targets GLOBAL PROPERTY ENGINE_SHADER_BUILD_TARGETS)
-  add_custom_target(engine_shaders_all)
   if(_build_targets)
     add_dependencies(engine_shaders_all ${_build_targets})
   endif()
@@ -378,6 +398,20 @@ function(_engine_shader_pool_finalize)
               "-DMETER=$<TARGET_FILE:engine_shader_meter>" "-DSLANGC=${ENGINE_SLANGC}"
               -P "${CMAKE_SOURCE_DIR}/cmake/CheckShaderCache.cmake")
     set_tests_properties(tools.shader_cache PROPERTIES LABELS "tools")
+    # The large-function pass list against this build's slangc, by bytes (roadmap F31): the first
+    # large-function source compiled at -O2 and at -O0 with the list's two block-local passes made
+    # global again must write the same SPIR-V, or the release's HIGH preset is no longer what the
+    # list was read from. The first source is the plain resolve, the smallest of them: seconds.
+    get_property(_large_sources GLOBAL PROPERTY ENGINE_SHADER_LARGE_FUNCTION_SOURCES)
+    if(_large_sources)
+      list(GET _large_sources 0 _opt_source)
+      string(JOIN "|" _opt_passes ${ENGINE_SHADER_OPT_LARGE_FUNCTION})
+      add_test(NAME tools.shader_opt_preset
+        COMMAND "${CMAKE_COMMAND}" "-DWORK=${CMAKE_BINARY_DIR}/Testing/Temporary"
+                "-DSLANGC=${ENGINE_SLANGC}" "-DSOURCE=${_opt_source}" "-DPASSES=${_opt_passes}"
+                -P "${CMAKE_SOURCE_DIR}/cmake/CheckShaderOptPreset.cmake")
+      set_tests_properties(tools.shader_opt_preset PROPERTIES LABELS "tools")
+    endif()
     if(CMAKE_GENERATOR MATCHES "Ninja")
       add_test(NAME build.shader_pool
         COMMAND "${CMAKE_COMMAND}" "-DBINARY_DIR=${CMAKE_BINARY_DIR}"

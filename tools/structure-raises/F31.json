@@ -1,10 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "F31",
-  "reason": "F31: what-to-run.md's heavy pool says its auto depth is a third of the memory free at configure (no longer of what is installed) and that its table's figures are history since the resolve's large-function optimizer, with the ceiling build.shader_pool now holds; the measurement is on the experiment page",
-  "date": "2026-11-29",
+  "reason": "F31: the shader build's second optimizer, its release guard and the ceiling in every test -Affected, said where the build and the shader pool are described",
+  "date": "2026-11-30",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/ci/what-to-run.md": 699
+    "page:docs/subsystems/gfx.md": 986,
+    "page:docs/ci/what-to-run.md": 906
   }
 }

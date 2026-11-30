@@ -21,7 +21,9 @@
                 x86-64-v2, ENGINE_WINDOW_BACKENDS=none, which is what a headless v2 server is.
     -Test       run CTest after the build.
     -Filter     a regex on test names, passed to `ctest -R`.
-    -Jobs       parallel compile jobs. Default: the remote machine's own `nproc`.
+    -Jobs       parallel compile jobs. Default: the remote machine's own `nproc`. The shaders, built
+                first, take at most this many and no more than the server's free memory over the
+                one-compile ceiling (docs/ci/remote-linux.md, "The shaders build first").
     -Clean      delete the remote build directory for this preset first. The downloaded
                 dependencies live outside it and survive, so this costs a compile, not a download.
     -Fetch      a local directory to copy the run's artefacts into: the CTest log (which carries
@@ -353,6 +355,26 @@ echo "   $kept files on the remote, $stale stale removed"
 # three uploads go in one `scp`; unpacking, configuring, building, testing and the adapter report
 # are one `ssh`; and `-Fetch` brings back a single tarball the remote built rather than four files.
 # Four connections a run, five with -Fetch, against the eight a naive version used — a minute.
+# The ceiling on one shader compile's measured peak (cmake/EngineShaderCosts.cmake), read from the
+# tree being sent, so the shader step's job count and build.shader_pool name the same figure.
+function Get-ShaderCeilingMb {
+  $file = Join-Path $Root 'cmake/EngineShaderCosts.cmake'
+  $m = Select-String -Path $file -Pattern '^\s*set\(ENGINE_SHADER_PEAK_CEILING_MB\s+(\d+)\)' | Select-Object -First 1
+  if (-not $m) { throw "no ENGINE_SHADER_PEAK_CEILING_MB in $file" }
+  return [int]$m.Matches[0].Groups[1].Value
+}
+
+# POSIX sh that sets $shader_jobs: free MiB (the first argument; MemAvailable on the server) over the
+# ceiling, at least 1 and at most the build's jobs. A function of its arguments alone, so
+# tools/linux-build.Tests.ps1 runs it with a free-memory figure of its own.
+function Get-ShaderJobsScript([int]$CeilingMb, [string]$MaxJobs) {
+  @(
+    'shader_jobs() { j=$(( ${1:-0} / $2 )); if [ "$j" -lt 1 ]; then j=1; fi; if [ "$j" -gt "$3" ]; then j=$3; fi; echo "$j"; }'
+    "shader_jobs=`$(shader_jobs `"`$(awk '/^MemAvailable:/ { print int(`$2 / 1024) }' /proc/meminfo)`" $CeilingMb $MaxJobs)"
+    "echo `"shaders first: `$shader_jobs job(s), the free memory over the $CeilingMb MiB ceiling`""
+  )
+}
+
 function Get-RemoteJobs {
   if ($Jobs -gt 0) { return $Jobs }
   if ($script:RemoteCpus -gt 0) { return $script:RemoteCpus }
@@ -474,8 +496,14 @@ $lines += 'build_status=0'
 # cannot keep the C++ jobs from running beside one: a pool limits its members and nothing else. On
 # 2026-11-29 the server's kernel killed the resolve's largest compile at 17.8 GB resident with a
 # 16-job C++ build beside it. With `engine_shaders_all` built on its own, a heavy compile shares the
-# machine only with other shader compiles, which the pool and the ceiling (build.shader_pool) bound.
-$lines += "cmake --build --preset $Preset --target engine_shaders_all -j $jobCount -- -k 0 || build_status=`$?"
+# machine only with other shader compiles. Those the pool does not bound: it holds the two heavy
+# rows, and every shader edge is ready at once, so at the build's own job count the resolve's sixteen
+# modules can all run together. So the step's job count is the server's free memory, read there when
+# the step starts (MemAvailable), over the most any one compile may measure (the ceiling
+# build.shader_pool holds every shader under), at least one and at most the build's jobs: the worst
+# case, every job at the ceiling, is the free memory and no more.
+$lines += Get-ShaderJobsScript -CeilingMb (Get-ShaderCeilingMb) -MaxJobs $jobCount
+$lines += "cmake --build --preset $Preset --target engine_shaders_all -j `"`$shader_jobs`" -- -k 0 || build_status=`$?"
 $lines += "cmake --build --preset $Preset -j $jobCount -- -k 0 || build_status=`$?"
 $lines += "ccache_snapshot `"$RemoteRoot/tmp/ccache.after`""
 $lines += "ccache_report `"$RemoteRoot/tmp/ccache.before`" `"$RemoteRoot/tmp/ccache.after`""

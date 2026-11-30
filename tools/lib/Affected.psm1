@@ -55,11 +55,15 @@
 #     here.
 # The lint, the documentation check and the structure check (the hubs' ceilings, T81) always run:
 # they are seconds, and they are the checks a change of any kind can fail — a page that grows is
-# documentation and selects no module, and it can still pass its ceiling.
+# documentation and selects no module, and it can still pass its ceiling. So does the shader pool's
+# check (build.shader_pool, roadmap F31): no module's test, so a `.slang` edit selected its modules'
+# tests and never it, and a shader grown past the one-compile ceiling was red only at the gate. It
+# reads build.ninja and the meter's cost files, needs no binary, counts a shader not built yet
+# instead of failing it, and takes a second.
 
 Set-StrictMode -Version Latest
 
-$script:AlwaysTests = @('lint.banned_patterns', 'lint.licenses', 'docs_check', 'structure_check')
+$script:AlwaysTests = @('lint.banned_patterns', 'lint.licenses', 'docs_check', 'structure_check', 'build.shader_pool')
 $script:LayerDirs = @('core', 'foundation', 'domain', 'systems', 'apps', 'game')
 
 function Get-AffectedTests {

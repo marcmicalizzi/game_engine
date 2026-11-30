@@ -158,11 +158,27 @@ shader may measure over the ceiling `build.shader_pool` holds. And the script bu
 the machine only with other shader compiles: Ninja's heavy pool caps how many heavy compiles run at
 once but cannot keep the C++ jobs from running beside one, since a pool limits its own members and
 nothing else. The pool's depth is a third of the memory free at the configure, not of the 32 GB
-installed. `-DryRun` prints the script the build's one connection would run and connects to
-nothing; that is how the order was checked, the server leg not being run the night it was written:
+installed.
+
+The pool holds only the heavy rows (two today), and when `engine_shaders_all` starts every shader
+edge is ready at once, so at the build's own job count the resolve's sixteen modules could all run
+together: their measured peaks add up to about 13 GB (Windows private commit; 12,980 MiB), against
+the 18.7 GB the server has free beside what else it runs. So the shader step has a job count of its
+own, computed on the server when the step starts: `MemAvailable` from `/proc/meminfo` over the
+ceiling `build.shader_pool` holds every shader under (`ENGINE_SHADER_PEAK_CEILING_MB`, 4,096 MiB),
+at least one and at most the build's jobs. **The worst case is that many compiles at the ceiling
+each, which is the free memory and no more**: at 18.7 GB free, four jobs, 16 GiB at the very worst,
+and the four largest modules measured today come to 6.5 GB. Only the shaders run in that step, so
+a lower count costs minutes of a step whose compiles are mostly seconds each.
+
+`-DryRun` prints the script the build's one connection would run and connects to nothing; that is
+how the order was checked, the server leg not being run the night it was written, and
+`tools.linux_build` holds it (the order, the job count's line and, through a local `sh`, the job
+count's arithmetic over figures of its own):
 
 ```
-cmake --build --preset linux-server --target engine_shaders_all -j $(nproc) -- -k 0 || build_status=$?
+shader_jobs=$(shader_jobs "$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo)" 4096 $(nproc))
+cmake --build --preset linux-server --target engine_shaders_all -j "$shader_jobs" -- -k 0 || build_status=$?
 cmake --build --preset linux-server -j $(nproc) -- -k 0 || build_status=$?
 ```
 

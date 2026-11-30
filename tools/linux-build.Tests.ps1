@@ -697,6 +697,82 @@ if (-not $sshExe) {
   }
 }
 
+# --- remote-build.ps1 -DryRun: the shaders first, at a job count the server's memory allows (F31) -------
+#
+# The script one connection would run, printed and never sent. ssh and scp on PATH are stand-ins of
+# this test's own that leave a file behind if anything starts them, so a dry run that connected
+# would show. The job count is POSIX sh computed on the server; the function that computes it is a
+# function of its arguments, so it is run here through a local sh with free-memory figures of the
+# test's own, where a sh is found (Git for Windows ships one; every Linux has one).
+
+$remoteScript = Join-Path $PSScriptRoot 'remote-build.ps1'
+$standIns = Join-Path ([IO.Path]::GetTempPath()) "engine-remote-dryrun-$([guid]::NewGuid().ToString('N'))"
+New-Item -ItemType Directory -Force -Path $standIns | Out-Null
+$started = Join-Path $standIns 'started.txt'
+foreach ($tool in @('ssh', 'scp')) {
+  if ($IsWindows) {
+    Set-Content -Path (Join-Path $standIns "$tool.cmd") -Value "@echo $tool>> `"%~dp0started.txt`"" -Encoding ascii
+  } else {
+    $p = Join-Path $standIns $tool
+    Set-Content -Path $p -Value "#!/bin/sh`necho $tool >> `"`$(dirname `"`$0`")/started.txt`"" -Encoding ascii
+    & chmod +x $p
+  }
+}
+function Invoke-RemoteDryRun([string[]]$arguments) {
+  $savedPath = $env:PATH
+  $env:PATH = $standIns + [IO.Path]::PathSeparator + $env:PATH
+  try { $out = & pwsh -NoProfile -File $remoteScript @arguments 2>&1; $code = $LASTEXITCODE }
+  finally { $env:PATH = $savedPath }
+  return [pscustomobject]@{ Code = $code; Lines = @($out | ForEach-Object { "$_" }) }
+}
+$ceilingLine = Select-String -Path (Join-Path $PSScriptRoot '../cmake/EngineShaderCosts.cmake') -Pattern '^\s*set\(ENGINE_SHADER_PEAK_CEILING_MB\s+(\d+)\)' | Select-Object -First 1
+$ceiling = if ($ceilingLine) { $ceilingLine.Matches[0].Groups[1].Value } else { 'none' }
+$dry = Invoke-RemoteDryRun @('-Host', 'no-such-host.invalid', '-DryRun')
+function Find-Line([string[]]$lines, [string]$pattern) { for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match $pattern) { return $i } }; return -1 }
+
+Test-That 'remote-build -DryRun: exit 0, and nothing started ssh or scp' { $dry.Code -eq 0 -and -not (Test-Path $started) }
+Test-That 'remote-build -DryRun: every shader before the build, at $shader_jobs and not at the build''s jobs' {
+  $shaders = Find-Line $dry.Lines '^cmake --build --preset \S+ --target engine_shaders_all -j "\$shader_jobs" '
+  $all = Find-Line $dry.Lines '^cmake --build --preset \S+ -j \$\(nproc\) '
+  $set = Find-Line $dry.Lines '^shader_jobs=\$\(shader_jobs '
+  $set -ge 0 -and $shaders -gt $set -and $all -gt $shaders -and
+    -not ($dry.Lines -match 'engine_shaders_all -j \$\(nproc\)')
+}
+Test-That 'remote-build -DryRun: the shader jobs are the server''s MemAvailable over the ceiling build.shader_pool holds, at most nproc' {
+  $line = $dry.Lines[(Find-Line $dry.Lines '^shader_jobs=\$\(shader_jobs ')]
+  $line -match 'MemAvailable' -and $line -match '/proc/meminfo' -and $line -match " $ceiling \`$\(nproc\)\)$"
+}
+Test-That 'remote-build -DryRun -Jobs 6: the shader step''s cap is 6' {
+  $r = Invoke-RemoteDryRun @('-Host', 'no-such-host.invalid', '-DryRun', '-Jobs', '6')
+  $r.Code -eq 0 -and ($r.Lines -match "^shader_jobs=\`$\(shader_jobs .* $ceiling 6\)$") -and ($r.Lines -match '^cmake --build --preset \S+ -j 6 ')
+}
+Test-That 'remote-build -DryRun -Prune and a build''s -WhatIf are refused' {
+  $a = Invoke-RemoteDryRun @('-Host', 'no-such-host.invalid', '-DryRun', '-Prune')
+  $b = Invoke-RemoteDryRun @('-Host', 'no-such-host.invalid', '-WhatIf')
+  $a.Code -ne 0 -and ($a.Lines -match '-DryRun prints a build') -and $b.Code -ne 0 -and ($b.Lines -match '-WhatIf applies to -Prune only') -and
+    -not (Test-Path $started)
+}
+$shExe = Get-Command sh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 | ForEach-Object Source
+if (-not $shExe -and $IsWindows) {
+  $gitExe = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 | ForEach-Object Source
+  if ($gitExe) {
+    $candidate = Join-Path (Split-Path (Split-Path $gitExe)) 'usr/bin/sh.exe'
+    if (Test-Path $candidate) { $shExe = $candidate }
+  }
+}
+$jobsFunction = $dry.Lines[(Find-Line $dry.Lines '^shader_jobs\(\) \{')]
+if (-not $shExe) {
+  Test-That 'the shader step''s job count over figures of the test''s own: not run, no sh found' { $true }
+} else {
+  Test-That 'the shader step''s job count: free MiB over the ceiling, at least 1, at most the build''s jobs' {
+    $jobs = foreach ($case in @('18700 4096 16', '3000 4096 16', '200000 4096 16', '"" 4096 16', '9000 4096 1')) {
+      "$(& $shExe -c "$jobsFunction; shader_jobs $case")".Trim()
+    }
+    ($jobs -join ',') -eq '4,1,16,1,1'
+  }
+}
+Remove-Item -Recurse -Force $standIns -ErrorAction SilentlyContinue
+
 # --- the formatter's pin: tools/dev.ps1 format (tools/lib/Format.psm1) -----------------------------------
 #
 # Here beside the compiler cache's Windows half, for the same reason: the one CTest test these
