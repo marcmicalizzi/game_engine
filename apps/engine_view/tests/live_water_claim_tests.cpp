@@ -17,6 +17,7 @@
 #include <test_temp_dir.h>
 
 #include <cmath>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -238,6 +239,66 @@ TEST_CASE("engine-view: a start body nothing would draw live stays drawn baked")
     REQUIRE_MESSAGE(summary_of(baked, baked_summary), baked.output);
     CHECK(live_instances == 2.0);
     CHECK(number(baked_summary, "instances") == live_instances);
+  }
+}
+
+TEST_CASE("engine-view: a ground mask region naming a claimed body keeps its outline") {
+  // The forest's fault before R266: its pool taken out of the scene by hand, a mask region naming
+  // it lost its outline and the load refused. Claimed, the body stays in the file's water, which
+  // mask regions resolve from before the water stage: the claim scene on a flat tile set the test
+  // builds, a palette of tints alone (nothing git ignores) and a region whose outline is the pond.
+  // A region naming a body the scene lacks refuses the load naming it, so loading is resolving.
+  const test::TempDir tmp("live_water_claim_mask");
+  const std::filesystem::path view(test::app_path(ENGINE_APP_PATH));
+  const std::string content =
+      (view.parent_path() / ("engine-content" + view.extension().string())).generic_string();
+  std::string synth_output;
+  {
+    const std::string field = tmp.file("flat.json");
+    const std::vector<std::string_view> argv = {
+        content,        "terrain-synth", field,    "--kind", "flat",        "--size",       "33",
+        "--spacing-mm", "1000",          "--seed", "0",      "--origin-mm", "-16000,-16000"};
+    (void)view_test::run_program(std::span<const std::string_view>(argv.data(), argv.size()),
+                                 synth_output);
+  }
+  std::string text = scene_text("Live", true, true);
+  const std::string ground = R"("terrain": {"size": 33, "extent": 16, "provider": "tiles",
+    "tiles": {"heightfield": "flat.json", "cells": 16},
+    "materials": {"layer_budget": 4, "layers": [
+      {"name": "soil", "tint": [0.22, 0.17, 0.12], "roughness_factor": 0.9},
+      {"name": "mud", "tint": [0.1, 0.08, 0.05], "roughness_factor": 0.9}]},
+    "masks": {"spacing_mm": 1000, "tile_cells": 16, "regions": [
+      {"name": "floor", "polygon": [[-16, 0, -16], [16, 0, -16], [16, 0, 16], [-16, 0, 16]],
+       "base": "soil", "feather_m": 0},
+      {"name": "pond bed", "water_body": "pond", "bed": "mud", "margin": "soil", "margin_m": 1,
+       "feather_m": 0.5, "wet_m": 2}]}},)";
+  const usize at = text.find("\"terrain\"");
+  const usize end = text.find("\n", at);
+  REQUIRE(at != std::string::npos);
+  text.replace(at, end - at, ground);
+  REQUIRE(io::write_file(tmp.file("mask.json"), text) == io::Status::Ok);
+  const Run run =
+      run_view({"--scene", tmp.file("mask.json"), "--offscreen", "--frames", "2", "--width", "64",
+                "--height", "36", "--audio", "off", "--ddc", tmp.file("ddc")});
+  JsonValue summary;
+  const bool summarized = summary_of(run, summary);
+  if constexpr (!k_claim_both) {  // a capability off (and the minimal build's tile provider)
+    if (run.exit_code != 3) {
+      CHECK(run.exit_code == 1);
+      CHECK(run.output.find("which this build does not have") != std::string::npos);
+    }
+  } else if (run.exit_code == 3) {
+    MESSAGE("engine-view unavailable here: " << run.output);
+  } else {
+    REQUIRE_MESSAGE(run.exit_code == 0, synth_output << run.output);
+    CHECK(run.output.find("which is its water at tick 0 and is not drawn baked") !=
+          std::string::npos);
+    REQUIRE_MESSAGE(summarized, run.output);
+    const JsonValue* block = summary.find("live_water");
+    REQUIRE_MESSAGE(block != nullptr, run.output);
+    const JsonValue* claimed = block->find("start_body_claimed");
+    REQUIRE(claimed != nullptr);
+    CHECK(claimed->as_bool());
   }
 }
 
