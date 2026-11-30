@@ -115,6 +115,35 @@ TEST_CASE("wind_place: an area's speed is the root of its mean square") {
   CHECK(wind_area_response(WindFieldView{}, unit_deg(0.0), 0, 0, 1, 1, 1.0).speed == 1.0);
 }
 
+// A sea far larger than the tile (the Toronto shape, a city on a lake): only the tile's share is
+// sampled, on a lattice of at most `k_wind_area_samples_side` a side, and the rest reads the free
+// wind with no sample taken. Unclipped and unbounded it was 5000 x 5000 responses a frame.
+TEST_CASE("wind_place: a body larger than the tile samples the tile's share, at most the bound") {
+  WindFieldTile t;
+  t.nx = 64;
+  t.nz = 64;
+  t.cell_m = 16.0f;
+  t.layers_m.push_back(2.0f);
+  t.cells.resize(64 * 64 * k_wind_place_sectors, WindCell{0, 0, 0, 64});  // calm everywhere
+  t.blend_m.resize(64 * 64, u8{10});
+  const WindFieldView view{std::span<const WindFieldTile>(&t, 1)};
+  const WindAreaResponse a =
+      wind_area_response(view, unit_deg(0.0), -10000.0, -10000.0, 10000.0, 10000.0, 1.0);
+  const u32 side = k_wind_area_samples_side;
+  CHECK(a.inside);
+  CHECK(a.samples <= side * side);
+  // The tile's 1024 m square of a 20 km one is calm; everything else is the free wind.
+  const f64 share = (1024.0 * 1024.0) / (20000.0 * 20000.0);
+  CHECK(a.along == doctest::Approx(1.0 - share).epsilon(1e-12));
+  CHECK(a.across == doctest::Approx(0.0));
+  CHECK(a.speed == doctest::Approx(std::sqrt(1.0 - share)).epsilon(1e-12));
+  // A body wholly outside the tile takes no sample and reads the free wind.
+  const WindAreaResponse out = wind_area_response(view, unit_deg(0.0), 2000, 2000, 3000, 3000, 1.0);
+  CHECK_FALSE(out.inside);
+  CHECK(out.samples == 0u);
+  CHECK(out.speed == 1.0);
+}
+
 TEST_CASE("wind_place: the builders' registry refuses a nameless one and a second of a name") {
   auto build = [](const WindFieldBuildDesc&, WindFieldTile&, WindFieldBuildReport*, std::string*) {
     return true;

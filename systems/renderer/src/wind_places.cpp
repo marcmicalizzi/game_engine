@@ -24,30 +24,11 @@ std::string field_of(const std::string& path, const char* what) {
   return path + ": sky.wind.field" + what;
 }
 
-// A point of an instance's mesh space in the world, in f64 from its cell (ADR-0053).
-WorldPos place_of(const gfx::InstanceDesc& d, Vec3 p) noexcept {
-  const auto row = [&](u32 r) {
-    return static_cast<f64>(d.rows[r].x) * static_cast<f64>(p.x) +
-           static_cast<f64>(d.rows[r].y) * static_cast<f64>(p.y) +
-           static_cast<f64>(d.rows[r].z) * static_cast<f64>(p.z) + static_cast<f64>(d.rows[r].w);
-  };
-  return WorldPos{static_cast<f64>(d.cell.x) * k_world_cell_m + row(0),
-                  static_cast<f64>(d.cell.y) * k_world_cell_m + row(1),
-                  static_cast<f64>(d.cell.z) * k_world_cell_m + row(2)};
-}
-
-}  // namespace
-
-bool read_scene_wind_field(const scene::WindField& field, const std::string& path,
-                           WindFieldOptIn& out, std::string& error) {
+// The opt-in's numbers, checked; the builder is named but not looked for.
+bool wind_field_numbers(const scene::WindField& field, const std::string& path, WindFieldOptIn& out,
+                        std::string& error) {
   out = WindFieldOptIn{};
   out.builder = field.builder.empty() ? std::string("field") : field.builder;
-  if (gfx::find_wind_field_builder(out.builder) == nullptr) {
-    error = field_of(path, ".builder") + " names \"" + out.builder +
-            "\", a wind field builder which this build does not have (the wind_field capability "
-            "registers \"field\"; ENGINE_WITH_WIND_FIELD)";
-    return false;
-  }
   if (!(field.cell_m >= 2.0f && field.cell_m <= 16.0f)) {
     error = field_of(path, ".cell_m") + " is outside [2, 16] m";
     return false;
@@ -71,6 +52,64 @@ bool read_scene_wind_field(const scene::WindField& field, const std::string& pat
   }
   out.cell_m = static_cast<f64>(field.cell_m);
   out.margin_m = static_cast<f64>(field.margin_m);
+  return true;
+}
+
+// The builder by the opt-in's name, last, so a build without the capability refuses a file for
+// its numbers or its boxes with the same sentence a build with it does.
+const gfx::WindFieldBuilder* wind_field_builder(const WindFieldOptIn& opt_in,
+                                                const std::string& path, std::string& error) {
+  const gfx::WindFieldBuilder* builder = gfx::find_wind_field_builder(opt_in.builder);
+  if (builder == nullptr)
+    error = field_of(path, ".builder") + " names \"" + opt_in.builder +
+            "\", a wind field builder which this build does not have (the wind_field capability "
+            "registers \"field\"; ENGINE_WITH_WIND_FIELD)";
+  return builder;
+}
+
+}  // namespace
+
+// A point of an instance's mesh space in the world, in f64 from its cell (ADR-0053).
+WorldPos wind_place_of(const gfx::InstanceDesc& d, Vec3 p) noexcept {
+  const auto row = [&](u32 r) {
+    return static_cast<f64>(d.rows[r].x) * static_cast<f64>(p.x) +
+           static_cast<f64>(d.rows[r].y) * static_cast<f64>(p.y) +
+           static_cast<f64>(d.rows[r].z) * static_cast<f64>(p.z) + static_cast<f64>(d.rows[r].w);
+  };
+  return WorldPos{static_cast<f64>(d.cell.x) * k_world_cell_m + row(0),
+                  static_cast<f64>(d.cell.y) * k_world_cell_m + row(1),
+                  static_cast<f64>(d.cell.z) * k_world_cell_m + row(2)};
+}
+
+bool read_scene_wind_field(const scene::WindField& field, const std::string& path,
+                           WindFieldOptIn& out, std::string& error) {
+  return wind_field_numbers(field, path, out, error) &&
+         wind_field_builder(out, path, error) != nullptr;
+}
+
+bool check_scene_wind_field(const scene::WindField& field, const SceneDesc& desc,
+                            const std::string& path, std::string& error) {
+  WindFieldOptIn opt_in;
+  if (!wind_field_numbers(field, path, opt_in, error)) return false;
+  Vector<gfx::WindFieldBox> boxes;
+  scene_wind_boxes(desc, boxes);
+  gfx::WindFieldBuildDesc tile;
+  if (!scene_wind_tile(std::span<const gfx::WindFieldBox>(boxes.data(), boxes.size()), opt_in, tile,
+                       &error)) {
+    error = path + ": " + error;
+    return false;
+  }
+  const gfx::WindFieldBuilder* builder = wind_field_builder(opt_in, path, error);
+  if (builder == nullptr) return false;
+  const u64 cells = builder->sector_cells != nullptr ? builder->sector_cells(tile) : 0u;
+  if (cells > tile.max_sector_cells) {
+    error = field_of(path, "") + ": its tallest box makes a sector's grid of " +
+            std::to_string(cells) + " cells, over the build's ceiling of " +
+            std::to_string(tile.max_sector_cells) +
+            " (gfx::k_wind_field_max_sector_cells; a lower box, a smaller margin or coarser "
+            "cells)";
+    return false;
+  }
   return true;
 }
 
@@ -176,6 +215,26 @@ bool scene_wind_tile(std::span<const gfx::WindFieldBox> boxes, const WindFieldOp
   return true;
 }
 
+f32 sample_tree_places(const gfx::WindFieldView& view, Vec2 to,
+                       std::span<const FloraInstance> trees,
+                       std::span<const gfx::InstanceDesc> instances, std::span<const Vec4> bounds,
+                       Vector<FloraPlace>& out) {
+  out.resize(static_cast<u32>(trees.size()), FloraPlace{});
+  f32 most = 1.0f;
+  for (u32 i = 0; i < trees.size(); ++i) {
+    const FloraInstance& fi = trees[i];
+    if (fi.instance >= instances.size() || fi.mesh >= bounds.size()) continue;
+    const Vec4 b = bounds[fi.mesh];
+    const WorldPos crown = wind_place_of(instances[fi.instance], Vec3{b.x, b.y, b.z});
+    const gfx::WindResponse r = gfx::wind_response(view, to, crown, crown.y);
+    out[i] = FloraPlace{static_cast<f32>(r.along), static_cast<f32>(r.across),
+                        static_cast<f32>(r.turbulence)};
+    most = std::max(most, std::max(static_cast<f32>(std::hypot(r.along, r.across)),
+                                   static_cast<f32>(r.turbulence)));
+  }
+  return most;
+}
+
 void flora_place_wind(const FloraPlace& place, f32 weight, Vec2 to, f32 strength, f32 mean,
                       Vec2& to_here, f32& strength_here) noexcept {
   const f32 along = 1.0f + (place.along - 1.0f) * weight;
@@ -226,15 +285,24 @@ bool WindPlaces::start(const SceneData& data, const WindFieldOptIn& opt_in, std:
   return true;
 }
 
+void WindPlaces::fail(const std::string& why) {
+  failed_ = true;
+  error_ = why;
+  ++warnings_;
+  ENGINE_LOG_WARN(log_renderer, "the wind field is not built, the free wind holds",
+                  log::field("why", error_));
+}
+
 bool WindPlaces::frame(f64 world_time_s, bool wait) {
   if (ready_) return true;
+  if (failed_) return false;
   // Waited for (the default): the first frame joins the worker, so the field is there from the
   // first picture and a capture is the same however fast the frames ran; the trees take their
   // places at once. Not waited for: the frames read the free wind until it is done, then ease.
   if (!wait && !done_.load(std::memory_order_acquire)) return false;
   if (worker_.joinable()) worker_.join();
   if (!built_) {
-    ENGINE_LOG_WARN(log_renderer, "the wind field was not built", log::field("why", error_));
+    fail(error_);
     return false;
   }
   ready_ = true;
@@ -274,9 +342,11 @@ void GpuScene::wind_places_frame(f64 sky_time_s, f64 world_time_s, const gfx::Wi
     wind_places_ = std::make_unique<WindPlaces>();
     WindFieldOptIn opt_in;
     std::string error;
+    // The load refused what the schema refuses (check_scene_wind_field); a start that still fails
+    // (a scene made by hand, not read from a file) is said once and the free wind holds.
     if (!read_scene_wind_field(*data_->sky->wind->field, "the scene", opt_in, error) ||
         !wind_places_->start(*data_, opt_in, &error))
-      ENGINE_LOG_WARN(log_renderer, "the wind field does not start", log::field("why", error));
+      wind_places_->fail(error);
   }
   if (!wind_places_->frame(world_time_s, wind_field_wait.get())) return;
   const gfx::WindFieldView view = wind_places_->view();
@@ -295,12 +365,15 @@ void GpuScene::wind_places_frame(f64 sky_time_s, f64 world_time_s, const gfx::Wi
   for (WaterWindBody& b : water_wind_) {
     if (b.mesh >= data_->parts.size()) continue;
     const geometry::ClusterMeshPart& part = data_->parts[b.mesh];
-    const u32 at = b.instance != ~0u ? b.instance : 0u;
+    // A body with no instance has no place in the world to read: the free wind holds.
+    const u32 at = b.instance;
     if (at >= data_->instances.size()) continue;
-    // The body's area: its mesh's grid square in the world (its x and z extents).
+    // The body's area: its mesh's grid square in the world (its x and z extents), clipped to the
+    // tile and sampled at most k_wind_area_samples_side a side by the sampler.
     const f32 side = 65535.0f * part.quant_scale;
-    const WorldPos lo = place_of(data_->instances[at], part.quant_origin);
-    const WorldPos hi = place_of(data_->instances[at], part.quant_origin + Vec3{side, 0.0f, side});
+    const WorldPos lo = wind_place_of(data_->instances[at], part.quant_origin);
+    const WorldPos hi =
+        wind_place_of(data_->instances[at], part.quant_origin + Vec3{side, 0.0f, side});
     const gfx::WindAreaResponse area =
         gfx::wind_area_response(view, to, std::min(lo.x, hi.x), std::min(lo.z, hi.z),
                                 std::max(lo.x, hi.x), std::max(lo.z, hi.z), lo.y + 1.0);
@@ -324,24 +397,14 @@ void GpuScene::wind_places_pose(FloraPoseFrame& frame, f64 sky_time_s, const gfx
   const bool turned =
       to.x * places.trees_to.x + to.y * places.trees_to.y < std::cos(k_wind_place_turn);
   if (!places.trees_fresh || turned || places.trees.size() != flora_instances_.size()) {
-    const gfx::WindFieldView view = places.view();
-    places.trees.resize(flora_instances_.size(), FloraPlace{});
-    f32 most = 1.0f;
-    for (u32 i = 0; i < flora_instances_.size(); ++i) {
-      const FloraInstance& fi = flora_instances_[i];
-      if (fi.instance >= instance_table_.size() || fi.mesh >= flora_bounds_.size()) continue;
-      const Vec4 b = flora_bounds_[fi.mesh];
-      const WorldPos crown = place_of(instance_table_[fi.instance], Vec3{b.x, b.y, b.z});
-      const gfx::WindResponse r = gfx::wind_response(view, to, crown, crown.y);
-      places.trees[i] = FloraPlace{static_cast<f32>(r.along), static_cast<f32>(r.across),
-                                   static_cast<f32>(r.turbulence)};
-      most = std::max(most, std::max(static_cast<f32>(std::hypot(r.along, r.across)),
-                                     static_cast<f32>(r.turbulence)));
-      ++places.tree_samples;
-    }
+    places.trees_most = sample_tree_places(
+        places.view(), to,
+        std::span<const FloraInstance>(flora_instances_.data(), flora_instances_.size()),
+        std::span<const gfx::InstanceDesc>(instance_table_.data(), instance_table_.size()),
+        std::span<const Vec4>(flora_bounds_.data(), flora_bounds_.size()), places.trees);
+    places.tree_samples += flora_instances_.size();
     places.trees_to = to;
     places.trees_fresh = true;
-    places.trees_most = most;
   }
   // The free mean the gust is over: the live wind's (through the trees' lag), the hand's, or the
   // scene's at the sky's hour, over the mean day's 5 m/s; the frame's own strength where none is.

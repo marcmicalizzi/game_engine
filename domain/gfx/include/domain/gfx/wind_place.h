@@ -99,9 +99,16 @@ struct WindAreaResponse {
   f64 across = 0.0;
   f64 speed = 1.0;
   bool inside = false;
+  u32 samples = 0;  // the responses it took (a count the cases read)
 };
+// The rectangle is clipped to the tiles' extent first, and the share outside it is the free wind's
+// (1, 0, 1) with no sample taken; the clipped part is sampled on a lattice of at most
+// `samples_side` a side (fewer where the cells are fewer), so a sea beside a city tile costs the
+// tile's share and never the sea's extent.
+inline constexpr u32 k_wind_area_samples_side = 32;
 WindAreaResponse wind_area_response(const WindFieldView& view, Vec2 to, f64 x0, f64 z0, f64 x1,
-                                    f64 z1, f64 height_m) noexcept;
+                                    f64 z1, f64 height_m,
+                                    u32 samples_side = k_wind_area_samples_side) noexcept;
 
 // The free wind's direction turned by a response: unit, in the ground plane. `along` and `across`
 // are over the free wind, so the speed factor is their length.
@@ -130,9 +137,17 @@ struct WindFieldBox {
   f64 top_y = 1.0;
 };
 
+// The most 3-D cells one sector's grid of a build may have: what bounds a build's own memory and
+// time, where the tile bounds only what is kept. The grids are built one sector at a time at about
+// 50 bytes a cell (wind_field's `u`, `v`, `w`, gusts, the solve's two f64 arrays and two byte
+// arrays), so 16 million cells peak under 0.9 GiB with the largest tile beside them
+// (docs/subsystems/wind_field.md, "What it costs").
+inline constexpr u64 k_wind_field_max_sector_cells = 16'000'000;
+
 // One tile's build: its boxes (the tile's own and its apron's), its corner and cells, the slices'
 // heights (ascending; empty: the pedestrian layer alone, 2 m), the ground's roughness the free
-// wind's profile has.
+// wind's profile has, and the ceiling on a sector grid's cells (a build past it is refused before
+// anything is allocated, and the load refuses it first through `WindFieldBuilder::sector_cells`).
 struct WindFieldBuildDesc {
   std::span<const WindFieldBox> boxes;
   i64 corner_x_mm = 0;
@@ -143,6 +158,7 @@ struct WindFieldBuildDesc {
   std::span<const f64> layers_m;
   f64 ground_y = 0.0;
   f64 z0_m = 0.5;
+  u64 max_sector_cells = k_wind_field_max_sector_cells;
 };
 
 // What a build did, for the load's summary.
@@ -159,6 +175,9 @@ struct WindFieldBuilder {
   const char* name = nullptr;
   bool (*build)(const WindFieldBuildDesc& desc, WindFieldTile& out, WindFieldBuildReport* report,
                 std::string* error) = nullptr;
+  // The cells of the largest sector grid `build` would solve for `desc`, computed without building
+  // or allocating: what the load holds to `desc.max_sector_cells`.
+  u64 (*sector_cells)(const WindFieldBuildDesc& desc) = nullptr;
 };
 // Registers a builder; false (and nothing registered) for a null name or function, or a second
 // builder under a name. Called from a capability's static registrar, before main.

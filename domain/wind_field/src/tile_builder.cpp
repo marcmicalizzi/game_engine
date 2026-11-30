@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <string>
 
 namespace engine::wind_field {
 
@@ -25,6 +26,79 @@ constexpr f64 k_top = 2.5;
 constexpr f64 k_cell_y_m = 2.0;
 // A cell's blending height is the tallest box within this many of its heights of the cell.
 constexpr f64 k_blend_reach = 3.0;
+// The slice a desc with none names: the pedestrian layer alone.
+constexpr f64 k_pedestrian_m = 2.0;
+
+std::span<const f64> layers_of(const gfx::WindFieldBuildDesc& d) noexcept {
+  return d.layers_m.empty() ? std::span<const f64>(&k_pedestrian_m, 1) : d.layers_m;
+}
+
+// The tallest box over the tile's ground, of those the build keeps.
+f64 tallest_of(const gfx::WindFieldBuildDesc& d) noexcept {
+  f64 tallest = 0.0;
+  for (const gfx::WindFieldBox& b : d.boxes) {
+    const f64 h = b.top_y - d.ground_y;
+    if (!(h > 0.0) || !(b.half_x > 0.0) || !(b.half_z > 0.0)) continue;
+    tallest = std::max(tallest, h);
+  }
+  return tallest;
+}
+
+// One sector's grid: the tile turned into the sector's wind plus its apron, to the grid's top. Its
+// `px_min`, `pz_min` and axes are what the resample finds a tile cell's centre in it by.
+struct SectorGrid {
+  BlockDesc desc;
+  f64 ex_x = 1.0, ex_z = 0.0, ez_x = 0.0, ez_z = 1.0;
+  f64 px_min = 0.0, pz_min = 0.0;
+};
+
+SectorGrid sector_grid(const gfx::WindFieldBuildDesc& d, f64 tallest, f64 top_slice,
+                       u32 s) noexcept {
+  SectorGrid g;
+  const SectorTo to = sector_to(s);
+  g.ex_x = to.x, g.ex_z = to.z, g.ez_x = -to.z, g.ez_z = to.x;
+  const f64 size_x = d.cell_m * d.nx, size_z = d.cell_m * d.nz;
+  // The tile's corners in the wind's frame (about the tile's corner), and the grid round them.
+  f64 px_min = 0.0, px_max = 0.0, pz_min = 0.0, pz_max = 0.0;
+  for (u32 n = 0; n < 4; ++n) {
+    const f64 wx = (n & 1u) ? size_x : 0.0, wz = (n & 2u) ? size_z : 0.0;
+    const f64 px = wx * g.ex_x + wz * g.ex_z, pz = wx * g.ez_x + wz * g.ez_z;
+    px_min = std::min(px_min, px), px_max = std::max(px_max, px);
+    pz_min = std::min(pz_min, pz), pz_max = std::max(pz_max, pz);
+  }
+  px_min -= k_apron_up * tallest, px_max += k_apron_down * tallest;
+  pz_min -= k_apron_side * tallest, pz_max += k_apron_side * tallest;
+  const f64 cx0 = static_cast<f64>(d.corner_x_mm) * 0.001;
+  const f64 cz0 = static_cast<f64>(d.corner_z_mm) * 0.001;
+  g.desc.cell_m = d.cell_m;
+  g.desc.cell_y_m = k_cell_y_m;
+  g.desc.nx = static_cast<u32>(std::ceil((px_max - px_min) / d.cell_m));
+  g.desc.nz = static_cast<u32>(std::ceil((pz_max - pz_min) / d.cell_m));
+  g.desc.ny = std::max(
+      4u, static_cast<u32>(std::ceil(std::max(k_top * tallest, 2.0 * top_slice) / k_cell_y_m)));
+  g.desc.origin_x = cx0 + px_min * g.ex_x + pz_min * g.ez_x;
+  g.desc.origin_z = cz0 + px_min * g.ex_z + pz_min * g.ez_z;
+  g.desc.sector = s;
+  g.desc.z0_m = d.z0_m;
+  g.desc.ref_m = std::max(10.0, 2.0 * d.z0_m);
+  g.px_min = px_min;
+  g.pz_min = pz_min;
+  return g;
+}
+
+// The largest sector grid's cells; 0 for a desc with no cells or no box (nothing is solved).
+u64 largest_sector_cells(const gfx::WindFieldBuildDesc& d) noexcept {
+  if (d.nx == 0 || d.nz == 0 || !(d.cell_m > 0.0)) return 0;
+  const f64 tallest = tallest_of(d);
+  if (!(tallest > 0.0)) return 0;
+  const f64 top_slice = layers_of(d).back();
+  u64 most = 0;
+  for (u32 s = 0; s < k_sectors; ++s) {
+    const BlockDesc g = sector_grid(d, tallest, top_slice, s).desc;
+    most = std::max(most, u64{g.nx} * g.ny * g.nz);
+  }
+  return most;
+}
 
 bool build_tile(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
                 gfx::WindFieldBuildReport* report, std::string* error) {
@@ -36,15 +110,21 @@ bool build_tile(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
   };
   if (d.nx == 0 || d.nz == 0 || !(d.cell_m > 0.0)) return refuse("the tile has no cells");
   // The slices: the desc's, ascending and over zero; none given is the pedestrian layer alone.
-  constexpr f64 k_pedestrian_m = 2.0;
-  const std::span<const f64> layers =
-      d.layers_m.empty() ? std::span<const f64>(&k_pedestrian_m, 1) : d.layers_m;
+  const std::span<const f64> layers = layers_of(d);
   for (u32 l = 0; l < layers.size(); ++l)
     if (!(layers[l] > 0.0) || (l > 0 && !(layers[l] > layers[l - 1])))
       return refuse("the slices' heights are not ascending and over zero");
+  // The build's own memory and time, before anything is allocated: every sector's grid under the
+  // ceiling (the load refuses the same through `sector_cells`).
+  const u64 wanted = largest_sector_cells(d);
+  if (wanted > d.max_sector_cells) {
+    if (error != nullptr)
+      *error = "a sector's grid wants " + std::to_string(wanted) + " cells, over the ceiling of " +
+               std::to_string(d.max_sector_cells);
+    return false;
+  }
   const f64 cx0 = static_cast<f64>(d.corner_x_mm) * 0.001;
   const f64 cz0 = static_cast<f64>(d.corner_z_mm) * 0.001;
-  const f64 size_x = d.cell_m * d.nx, size_z = d.cell_m * d.nz;
   // The boxes in the reference's terms: heights over the tile's ground.
   Vector<Box> boxes;
   f64 tallest = 0.0;
@@ -86,33 +166,12 @@ bool build_tile(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
     return true;
   }
   for (u32 s = 0; s < k_sectors; ++s) {
-    const SectorTo to = sector_to(s);
-    const f64 ex_x = to.x, ex_z = to.z, ez_x = -to.z, ez_z = to.x;
-    // The tile's corners in the wind's frame (about the tile's corner), and the grid round them.
-    f64 px_min = 0.0, px_max = 0.0, pz_min = 0.0, pz_max = 0.0;
-    for (u32 n = 0; n < 4; ++n) {
-      const f64 wx = (n & 1u) ? size_x : 0.0, wz = (n & 2u) ? size_z : 0.0;
-      const f64 px = wx * ex_x + wz * ex_z, pz = wx * ez_x + wz * ez_z;
-      px_min = std::min(px_min, px), px_max = std::max(px_max, px);
-      pz_min = std::min(pz_min, pz), pz_max = std::max(pz_max, pz);
-    }
-    px_min -= k_apron_up * tallest, px_max += k_apron_down * tallest;
-    pz_min -= k_apron_side * tallest, pz_max += k_apron_side * tallest;
-    BlockDesc desc;
+    const SectorGrid g = sector_grid(d, tallest, layers.back(), s);
+    const f64 ex_x = g.ex_x, ex_z = g.ex_z, ez_x = g.ez_x, ez_z = g.ez_z;
+    const f64 px_min = g.px_min, pz_min = g.pz_min;
+    BlockDesc desc = g.desc;
     desc.boxes = boxes.data();
     desc.box_count = boxes.size();
-    desc.cell_m = d.cell_m;
-    desc.cell_y_m = k_cell_y_m;
-    desc.nx = static_cast<u32>(std::ceil((px_max - px_min) / d.cell_m));
-    desc.nz = static_cast<u32>(std::ceil((pz_max - pz_min) / d.cell_m));
-    desc.ny = std::max(
-        4u,
-        static_cast<u32>(std::ceil(std::max(k_top * tallest, 2.0 * layers.back()) / k_cell_y_m)));
-    desc.origin_x = cx0 + px_min * ex_x + pz_min * ez_x;
-    desc.origin_z = cz0 + px_min * ex_z + pz_min * ez_z;
-    desc.sector = s;
-    desc.z0_m = d.z0_m;
-    desc.ref_m = std::max(10.0, 2.0 * d.z0_m);
     BlockField field;
     if (!build_block_field(desc, field, error)) return false;
     rep.cells_solved += u64{field.nx} * field.ny * field.nz;
@@ -151,7 +210,8 @@ bool build_tile(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
 }
 
 // The registrar: kept by the whole-archive link (CMakeLists.txt), as the scene generators' are.
-const bool k_registered = gfx::add_wind_field_builder(gfx::WindFieldBuilder{"field", &build_tile});
+const bool k_registered =
+    gfx::add_wind_field_builder(gfx::WindFieldBuilder{"field", &build_tile, &largest_sector_cells});
 
 }  // namespace
 

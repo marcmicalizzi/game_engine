@@ -18,6 +18,7 @@
 #include <core/base/types.h>
 #include <core/containers/vector.h>
 #include <core/math/math.h>
+#include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/wind.h>
 #include <domain/gfx/wind_place.h>
 #include <systems/renderer/flora_poser.h>
@@ -52,8 +53,20 @@ struct WindFieldOptIn {
   Vector<f64> layers_m;  // ascending; the pedestrian layer alone when the file gives none
   f64 margin_m = 32.0;
 };
+// The numbers first and the builder last, so a build without the capability refuses an
+// out-of-range number with the same sentence a build with it does.
 bool read_scene_wind_field(const scene::WindField& field, const std::string& path,
                            WindFieldOptIn& out, std::string& error);
+// The whole check the scene reader makes (`read_scene_file`), everything the schema's `WindField`
+// says is refused: the numbers, then the tile the scene's declared boxes make (a box at all, at
+// most `k_wind_place_max_cells` a side), then the builder, then the largest sector grid the build
+// would solve against `gfx::k_wind_field_max_sector_cells`, the sentence naming both. A file that
+// passes is one the first frame can start.
+bool check_scene_wind_field(const scene::WindField& field, const SceneDesc& desc,
+                            const std::string& path, std::string& error);
+
+// A point of an instance's mesh space in the world, in f64 from its cell and its rows (ADR-0053).
+WorldPos wind_place_of(const gfx::InstanceDesc& d, Vec3 p) noexcept;
 
 // The boxes the scene's instances declare (`Instance.collision` with shape `Box`), in the world:
 // each instance's box, turned and scaled as the instance is, its footprint in the ground plane by
@@ -76,6 +89,15 @@ bool scene_wind_tile(std::span<const gfx::WindFieldBox> boxes, const WindFieldOp
 void flora_place_wind(const FloraPlace& place, f32 weight, Vec2 to, f32 strength, f32 mean,
                       Vec2& to_here, f32& strength_here) noexcept;
 
+// The trees' places as the GPU scene samples them: each swaying instance's response at its mesh's
+// bound's centre (`bounds[tree.mesh]`, mesh space) placed by its instance (`instances[tree.
+// instance]`, cell and rows), parallel to `trees`; the largest factor or turbulence returned (the
+// padding's scale, at least 1). Serial, one response a tree (wind_field.md, "What it costs").
+f32 sample_tree_places(const gfx::WindFieldView& view, Vec2 to,
+                       std::span<const FloraInstance> trees,
+                       std::span<const gfx::InstanceDesc> instances, std::span<const Vec4> bounds,
+                       Vector<FloraPlace>& out);
+
 // The field's state for one scene: the build on its worker, the tile once it is there, and what
 // the readers sampled from it.
 class WindPlaces {
@@ -93,6 +115,11 @@ class WindPlaces {
   // their places at once; without, the frame the worker finishes in is the tile's arrival and the
   // trees ease in from it. The arrival is the log's "the wind field is there".
   bool frame(f64 world_time_s, bool wait);
+  // A start or a build that failed: said once ("the wind field is not built"), and every frame
+  // after reads the free wind without a word.
+  void fail(const std::string& why);
+  bool failed() const noexcept { return failed_; }
+  u32 warnings() const noexcept { return warnings_; }
   bool ready() const noexcept { return ready_; }
   gfx::WindFieldView view() const noexcept;
   f64 arrived_s() const noexcept { return arrived_s_; }
@@ -116,6 +143,8 @@ class WindPlaces {
   std::atomic<bool> done_{false};
   bool ready_ = false;
   bool built_ = false;
+  bool failed_ = false;
+  u32 warnings_ = 0;
   f64 arrived_s_ = 0.0;
   Vector<gfx::WindFieldBox> boxes_;
   Vector<f64> layers_;

@@ -435,9 +435,12 @@ TEST_CASE("wind_field: the sector table and an encoded build are the same bytes 
   }
   mix(&f.iterations, sizeof(f.iterations));
   mix(&solid, sizeof(solid));
-  // And the faces themselves, every bit: the encoding's 1/32 steps hide a last bit, so this is
-  // what tells the C library's pow and log (MSVC's give the same encoded bytes here) from the
-  // ports, and what a toolchain that computed one face differently would move.
+  // And the faces themselves, every bit: the encoding's 1/32 steps hide a last bit, so this is what
+  // a toolchain that computed one face differently would move. It records the bytes the three
+  // toolchains agree on; it does not by itself prove the C library is off the build's path (with
+  // std::pow and std::log put back the hash did not move on MSVC, whose answers at these arguments
+  // are the ports' to the bit). What holds that today is the code as read: no libm call is left on
+  // the build's path and the sector table is literal constants (roadmap T248: a lint for it).
   u64 faces = 0xcbf29ce484222325ull;
   std::swap(faces, hash);
   mix(f.u.data(), f.u.size() * sizeof(f64));

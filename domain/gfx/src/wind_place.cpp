@@ -138,9 +138,8 @@ WindResponse wind_response(const WindFieldView& view, Vec2 to, const WorldPos& p
   d.along = wx * ux + wz * uz;
   d.across = -wx * uz + wz * ux;
   d.up = w0 * d0.up + w1 * d1.up;
-  d.turbulence =
-      w0 * d0.turbulence + w1 * d1.turbulence;  // Above the last slice and the blending height, to
-                                                // the free wind by twice the larger (the 2.5-D
+  d.turbulence = w0 * d0.turbulence + w1 * d1.turbulence;
+  // Above the last slice and the blending height, to the free wind by twice the larger (the 2.5-D
   // form's choice).
   const f64 hb = std::max(std::max(blend0, blend1), static_cast<f64>(tile->layers_m[layers - 1]));
   const f64 share = above <= hb ? 1.0 : above >= 2.0 * hb ? 0.0 : (2.0 * hb - above) / hb;
@@ -153,20 +152,33 @@ WindResponse wind_response(const WindFieldView& view, Vec2 to, const WorldPos& p
 }
 
 WindAreaResponse wind_area_response(const WindFieldView& view, Vec2 to, f64 x0, f64 z0, f64 x1,
-                                    f64 z1, f64 height_m) noexcept {
+                                    f64 z1, f64 height_m, u32 samples_side) noexcept {
   WindAreaResponse out;
   if (view.empty()) return out;
+  // The tiles' extent: outside it the free wind holds, which needs no sample.
   f64 step = 4.0;
-  for (const WindFieldTile& t : view.tiles)
+  f64 tx0 = 1e300, tz0 = 1e300, tx1 = -1e300, tz1 = -1e300;
+  for (const WindFieldTile& t : view.tiles) {
     step = std::min(step, static_cast<f64>(t.cell_m));
-  const u32 nx = std::max(1u, static_cast<u32>(std::ceil((x1 - x0) / step)));
-  const u32 nz = std::max(1u, static_cast<u32>(std::ceil((z1 - z0) / step)));
+    const f64 cx = static_cast<f64>(t.corner_x_mm) * 0.001;
+    const f64 cz = static_cast<f64>(t.corner_z_mm) * 0.001;
+    tx0 = std::min(tx0, cx), tx1 = std::max(tx1, cx + static_cast<f64>(t.cell_m) * t.nx);
+    tz0 = std::min(tz0, cz), tz1 = std::max(tz1, cz + static_cast<f64>(t.cell_m) * t.nz);
+  }
+  const f64 cx0 = std::max(x0, tx0), cx1 = std::min(x1, tx1);
+  const f64 cz0 = std::max(z0, tz0), cz1 = std::min(z1, tz1);
+  if (!(cx1 > cx0) || !(cz1 > cz0)) return out;
+  const f64 whole = (x1 - x0) * (z1 - z0);
+  const f64 share = whole > 0.0 ? std::min((cx1 - cx0) * (cz1 - cz0) / whole, 1.0) : 1.0;
+  const u32 side = std::max(1u, samples_side);
+  const u32 nx = std::clamp(static_cast<u32>(std::ceil((cx1 - cx0) / step)), 1u, side);
+  const u32 nz = std::clamp(static_cast<u32>(std::ceil((cz1 - cz0) / step)), 1u, side);
   f64 along = 0.0, across = 0.0, square = 0.0;
   u32 n = 0;
   for (u32 k = 0; k < nz; ++k)
     for (u32 i = 0; i < nx; ++i) {
-      const WorldPos p{x0 + (x1 - x0) * (static_cast<f64>(i) + 0.5) / nx, height_m,
-                       z0 + (z1 - z0) * (static_cast<f64>(k) + 0.5) / nz};
+      const WorldPos p{cx0 + (cx1 - cx0) * (static_cast<f64>(i) + 0.5) / nx, height_m,
+                       cz0 + (cz1 - cz0) * (static_cast<f64>(k) + 0.5) / nz};
       const WindResponse r = wind_response(view, to, p, height_m);
       out.inside = out.inside || r.inside;
       along += r.along;
@@ -174,9 +186,11 @@ WindAreaResponse wind_area_response(const WindFieldView& view, Vec2 to, f64 x0, 
       square += r.along * r.along + r.across * r.across;
       ++n;
     }
-  out.along = along / n;
-  out.across = across / n;
-  out.speed = std::sqrt(square / n);
+  out.samples = n;
+  // The clipped part's means, and the free wind's (along 1, across 0, speed 1) over the rest.
+  out.along = share * (along / n) + (1.0 - share);
+  out.across = share * (across / n);
+  out.speed = std::sqrt(share * (square / n) + (1.0 - share));
   return out;
 }
 

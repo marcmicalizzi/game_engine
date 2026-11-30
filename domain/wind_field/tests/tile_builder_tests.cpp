@@ -8,6 +8,7 @@
 #include <doctest/doctest.h>
 
 #include <cstring>
+#include <string>
 
 using namespace engine;
 
@@ -90,4 +91,42 @@ TEST_CASE("wind_field: a tile with no box is the open response, nothing solved")
   std::string error;
   CHECK_FALSE(builder->build(bad, tile, nullptr, &error));
   CHECK(error == "the tile has no cells");
+}
+
+// **The build's own memory and time are bounded** (gfx::k_wind_field_max_sector_cells;
+// wind_field.md, "What it costs"): a sector's grid past the desc's ceiling is refused with a
+// sentence naming both, before anything is allocated. The small tile at one cell under its own
+// largest grid comes first, so a build that lost the check stops there rather than reaching the
+// tower.
+TEST_CASE("wind_field: a sector grid past the ceiling is refused before anything is allocated") {
+  const gfx::WindFieldBuilder* builder = gfx::find_wind_field_builder("field");
+  REQUIRE(builder != nullptr);
+  REQUIRE(builder->sector_cells != nullptr);
+  const gfx::WindFieldBox block{32.0, 32.0, 8.0, 8.0, 1.0, 0.0, 0.0, 12.0};
+  gfx::WindFieldBuildDesc small = block_tile(&block, 1);
+  const u64 wanted = builder->sector_cells(small);
+  CHECK(wanted > 0u);
+  CHECK(wanted < gfx::k_wind_field_max_sector_cells);
+  small.max_sector_cells = wanted - 1u;
+  gfx::WindFieldTile tile;
+  std::string error;
+  REQUIRE_FALSE(builder->build(small, tile, nullptr, &error));
+  CHECK(error == "a sector's grid wants " + std::to_string(wanted) +
+                     " cells, over the ceiling of " + std::to_string(wanted - 1u));
+  CHECK(tile.cells.empty());
+  CHECK(tile.blend_m.empty());
+  // A 200 m tower in a tile of 512 cells of 2 m: about 4.4e8 cells a sector, 22 GB at the build's
+  // 50 bytes a cell, where the tile kept would be 16 MiB.
+  const gfx::WindFieldBox tower{512.0, 512.0, 10.0, 10.0, 1.0, 0.0, 0.0, 200.0};
+  gfx::WindFieldBuildDesc tall = block_tile(&tower, 1);
+  tall.nx = 512;
+  tall.nz = 512;
+  tall.cell_m = 2.0;
+  const u64 tall_cells = builder->sector_cells(tall);
+  MESSAGE("a 200 m tower in a 1024 m tile at 2 m: ", tall_cells, " cells in its largest sector");
+  CHECK(tall_cells > gfx::k_wind_field_max_sector_cells);
+  REQUIRE_FALSE(builder->build(tall, tile, nullptr, &error));
+  CHECK(error.find(std::to_string(tall_cells) + " cells, over the ceiling of " +
+                   std::to_string(gfx::k_wind_field_max_sector_cells)) != std::string::npos);
+  CHECK(tile.cells.empty());
 }

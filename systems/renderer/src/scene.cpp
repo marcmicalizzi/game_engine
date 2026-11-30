@@ -36,7 +36,6 @@
 #include <foundation/image/png.h>
 #include <foundation/io/vfs.h>
 #include <foundation/tunables/tunables.h>
-#include <systems/renderer/wind_places.h>
 #include <systems/renderer/far_tile.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gpu_scene.h>  // k_max_pairs: the bound a scatter's count is held to
@@ -46,6 +45,7 @@
 #include <systems/renderer/sway_forms.h>
 #include <systems/renderer/terrain.h>
 #include <systems/renderer/terrain_materials.h>
+#include <systems/renderer/wind_places.h>
 
 #include <algorithm>
 #include <atomic>
@@ -2812,12 +2812,7 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
     // draw refuses the file.
     if (file.sky->wind.has_value() && !read_scene_wind(*file.sky->wind, path, out.wind, error))
       return false;
-    // Its field (W215; wind_places.h): a builder this build carries and numbers in range, or the
-    // file is refused; the field itself is built when the scene's first frame asks for it.
-    if (file.sky->wind.has_value() && file.sky->wind->field.has_value()) {
-      WindFieldOptIn opt_in;
-      if (!read_scene_wind_field(*file.sky->wind->field, path, opt_in, error)) return false;
-    }
+    // Its field (W215) is checked at the end, once every instance and its box is placed.
     // The swell arriving beside it (gfx.md, "A swell a scene names"; W136-3).
     if (file.sky->swell.has_value() &&
         !read_scene_swell(*file.sky->swell, path, out.wind.swell, error))
@@ -3522,6 +3517,11 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
     out.mesh_info.push_back(std::move(info));
     out.instances.push_back(SceneInstance{terrain_mesh, Transform3::identity()});
   }
+  // The sky's wind field (W215; wind_places.h, `check_scene_wind_field`): everything the schema
+  // refuses, so a file the load accepts is one its first frame can build.
+  if (out.sky.has_value() && out.sky->wind.has_value() && out.sky->wind->field.has_value() &&
+      !check_scene_wind_field(*out.sky->wind->field, out, path, error))
+    return false;
   return true;
 }
 

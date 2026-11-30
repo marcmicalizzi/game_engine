@@ -6819,6 +6819,7 @@ void GpuScene::destroy() noexcept {
   water_surf_count_.clear();
   water_wind_.clear();  // W136
   water_wind_ready_ = false;
+  wind_places_.reset();  // W215: joins a build still running, so a re-create starts its own
   micromap_list_.clear();
   micromap_triangles_.clear();
   if (!sets_.empty()) {
