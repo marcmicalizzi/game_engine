@@ -10,13 +10,17 @@
   agent may make a capture. This tool and its pages never ask anyone to open the counters, to
   elevate, to write a registry key or to change a driver setting (on 2026-11-24 the control
   panel's counter switch reset the owner's display driver about fifty times).
-  What an unelevated capture cannot do: nsys installs its Vulkan layer by writing the layer's
-  manifest into the registry before it starts the application, and an unelevated `--trace=vulkan`
-  stops there, before engine-view starts ("Failed to register Vulkan extension JSON file(s). This
-  operation requires registry writing permissions.", 2026-11-30). The metrics alone are read
-  unelevated; the pass labels need that trace. `record` reports either refusal in nsys's own
-  words and exits 4. Whether an elevated run's registration lets later unelevated runs through is
-  not known (docs/experiments/frame-waits-on-the-card.md §4).
+  The Vulkan trace and its registration: nsys installs its Vulkan layer by writing the layer's
+  manifest into the registry before it starts the application, and on a machine where that has
+  never been done an unelevated trace stops there, before engine-view starts ("Failed to register
+  Vulkan extension JSON file(s). This operation requires registry writing permissions.",
+  2026-11-30, 14:40). The owner ran one capture elevated that afternoon, at the owner's own offer; the
+  registration stayed, and an unelevated capture with the trace has started since (the desert
+  and the forest, the same day). Where the registration is missing `record` reports the refusal
+  in nsys's own words and exits 4, and `-MetricsOnly` still records.
+  The labels are `--trace=vulkan-annotations`: plain `--trace=vulkan` records the API calls and
+  one GPU workload a submitted command buffer and no debug label, which is what the owner's
+  elevated capture held (docs/experiments/frame-waits-on-the-card.md §8).
 
   Two actions:
 
@@ -72,15 +76,20 @@
     forum has reports (2025, and 2026.3.1) of GPU label ranges that overlap or end early around
     ray-tracing work. So the reader also prints, per bucket of the engine's own `gpu_ms` from the
     same flight's frame records, the labels named for it: a bucket whose two times disagree by
-    more than a fifth is marked, and its passes' metrics are not to be trusted.
+    more than a fifth is marked, and its passes' metrics are not to be trusted. Seen here on
+    2026-11-30: the resolve, the cull and the structure builds agree with the engine's timer;
+    `trace` and `motion` read as nothing (0.001 ms against 1.79 and 0.73 on the forest), the
+    bounce's passes the same, `deform` nearly double, and their samples fall in `(none)`.
+    `-Serialize` does not change it.
   - The export's shape, read from 2026.6.1's own export on 2026-11-30 (a metrics-only capture):
     one JSON object a line, its table named by a "table" field. GPU_METRICS (timestamp, metricId,
     typeId, value; timestamps in ns from the session's start, every metric of a sample at one
     timestamp), TARGET_INFO_GPU_METRICS (metricId, metricName, typeId), StringIds (id, value). The
     labels' GPU ranges are VULKAN_WORKLOAD rows carrying a textId, which is what Nsight's own
-    vulkan_gpu_marker_sum report sums; that table has not been seen in an export from this
-    machine yet (the Vulkan trace above). Where a table is missing the reader prints every table
-    it found with its columns and exits 3, naming what is missing.
+    vulkan_gpu_marker_sum report sums, and what the annotated captures of 2026-11-30 held
+    (start, end, eventClass, globalTid, correlationId, endCorrelationId, nameId, gpu, contextId,
+    color, textId; a row with no textId is a submit's workload). Where a table is missing the
+    reader prints every table it found with its columns and exits 3, naming what is missing.
 
 .EXAMPLE
   # The desert's shake-down shape (2026-11-30): load about 14 s, 2.5 ms a frame offscreen at 4K.
@@ -136,7 +145,10 @@ if ($Action -eq 'record') {
   # -Delay + -Duration (the path, --warmup and --repeat), and the wrapper waits for it.
   # -MetricsOnly (R219 stage 2): no Vulkan trace, so no layer and no registry write, which is what
   # an unelevated capture on this machine can make; the reader splits its samples by warp kind.
-  $trace = if ($MetricsOnly) { @('--trace=none') } else { @('--trace=vulkan', '--vulkan-gpu-workload=individual') }
+  # vulkan-annotations, not vulkan: the plain trace records the API calls and one GPU workload a
+  # submitted command buffer and no debug label (its report says COLLECT_DEBUG_MARKERS = false,
+  # the owner's elevated capture of 2026-11-30), and the labels are the whole of the join.
+  $trace = if ($MetricsOnly) { @('--trace=none') } else { @('--trace=vulkan-annotations', '--vulkan-gpu-workload=individual') }
   $prof = @('profile') + $trace + @('--sample=none', '--cpuctxsw=none',
     '--gpu-metrics-devices=0', "--gpu-metrics-frequency=$Frequency", "--delay=$Delay", "--duration=$Duration",
     '--kill=false', '--force-overwrite=true', '-o', "$Out\profile")
@@ -198,7 +210,9 @@ if ($Action -eq 'record') {
   #   registry before it starts the application, which an unelevated process may not do. On
   #   2026-11-30 an unelevated `nsys profile --trace=vulkan` stopped there, before engine-view
   #   started: "Failed to register Vulkan extension JSON file(s). This operation requires registry
-  #   writing permissions." Without the layer there are no pass labels and nothing to join.
+  #   writing permissions." Without the layer there are no pass labels and nothing to join. The
+  #   registration is on this machine since the owner's own elevated capture of that afternoon;
+  #   the refusal is still read here for a machine, or an Nsight, where it is not.
   # Either refusal ends the record with exit 4 and nsys's own words; no agent elevates, writes a
   # registry key or changes a driver setting to get past it.
   if ($code -eq 6) { "record: refused before the launch, the machine not quiet: $(Get-Content "$Out\state.txt" -Raw)"; exit 6 }
