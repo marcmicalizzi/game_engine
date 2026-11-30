@@ -42,6 +42,13 @@ bool live_water_load(const renderer::SceneData& scene, const std::string& scene_
                      const gfx::Device& device, renderer::SceneRenderer& renderer,
                      std::string* error);
 
+/// Whether this build runs a scene's live domain, which is what the scene's read is told
+/// (`renderer::SceneFileOptions::live_water`, R266): a live block's start body is then the
+/// domain's water and the reader draws nothing baked of it; a device that refuses the domain then
+/// refuses the load in `live_water_load`, naming the domain and the body. False without the
+/// capability, where every body is drawn and a live block is refused.
+bool live_water_claims() noexcept;
+
 /// Once for each frame the host hands over, before the `submit_frame` (or the capture) that draws
 /// it: the scheduler is stepped up to `world_ticks` 60 Hz ticks since the run began (a frame drawn
 /// again owes none; 0 steps nothing, for a session whose tick observer steps it), at

@@ -8,6 +8,7 @@
 
 #include <schemas/scene.h>
 #include <string>
+#include <string_view>
 
 namespace engine::renderer {
 
@@ -17,8 +18,13 @@ namespace engine::renderer {
 // shading (`SceneWater`) and the origin "water". Nothing for a file with no block — the scene is
 // then the one it always was. False with a sentence for a build that carries no water capability
 // (ENGINE_WITH_WATER off, the minimal build), or a body the capability refuses.
+// `claimed` (R266; water_live.md, "Beside baked water"): the name of the body a live domain the
+// host runs starts from, or empty. That body, when the file has it and its shape is not a grid, is
+// handed to no generator and makes no mesh and no instance; its description goes to
+// `out.live_water_start`. Every other body is read exactly as with `claimed` empty.
 bool read_scene_water(const scene::Scene& file, const std::string& path, const std::string& dir,
-                      const TerrainSampler& ground, SceneDesc& out, std::string& error);
+                      const TerrainSampler& ground, std::string_view claimed, SceneDesc& out,
+                      std::string& error);
 
 // The file's `water_channels` (engine.scene.WaterChannel; docs/subsystems/water.md, "Channels";
 // roadmap S96) through the water capability's placement generator "water_channel": one mesh and

@@ -152,6 +152,7 @@ if(TARGET engine::water_live)
 endif()
 # The live basin offscreen: the ticks stepped and the volume; without the capability, the refusal.
 list(APPEND _view_tests tests/live_water_view_tests.cpp)
+list(APPEND _view_tests tests/live_water_claim_tests.cpp)  # R266: a start body is not drawn twice
 if(TARGET engine::world)
   # `--world`: a streamed scene's tile ring with the camera as its observer (world_view.cpp,
   # docs/subsystems/world.md). The world capability is optional (ADR-0027), so this is the same
