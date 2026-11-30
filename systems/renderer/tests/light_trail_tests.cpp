@@ -264,29 +264,6 @@ bool make_rigid_scene(f32 step, SceneData& out, std::string& error, bool texture
   return true;
 }
 
-// The young palm of trail_tests.cpp standing on a square of ground 24 m across.
-bool make_palm_scene(const test::TempDir& tmp, SceneData& out, std::string& error) {
-  const std::string palm = tmp.file("young.flora.json");
-  const std::string ground = tmp.file("ground.glb");
-  {
-    std::ofstream f(palm, std::ios::binary);
-    f << R"({"species":"date_palm","palm":{"seed":4,"height_m":3.5,"frond_count":10,)"
-         R"("leaflet_count":12,"dead_skirt_fronds":3,"triangle_budget":9000}})";
-  }
-  if (!shadow_fixture::write_ground_glb(ground)) {
-    error = "cannot write the ground";
-    return false;
-  }
-  SceneDesc desc;
-  desc.meshes.push_back(ground);
-  desc.meshes.push_back(palm);
-  desc.instances.push_back(placed(0, Vec3{}, Vec3{24.0f, 1.0f, 24.0f}));
-  desc.instances.push_back(placed(1, Vec3{}, Vec3{1.0f, 1.0f, 1.0f}));
-  desc.ddc = tmp.file("ddc");
-  desc.cache = true;
-  return load_scene(desc, out, error);
-}
-
 struct Rig {
   SceneData data;
   ResolvedSettings resolved;
@@ -878,6 +855,29 @@ TEST_CASE("light trails: a still view whose frames vary is not roughened" * doct
 TEST_CASE("light trails: a swaying tree's shadow over a still ground") {
   const test::TempDir tmp("renderer_light_trail_palm");
   REQUIRE(tmp.ok());
+  // The young palm of trail_tests.cpp standing on a square of ground 24 m across (in the case: a
+  // helper that only the flora build calls is refused by Clang's minimal build).
+  const auto make_palm_scene = [&tmp](SceneData& out, std::string& error) {
+    const std::string palm = tmp.file("young.flora.json");
+    const std::string ground = tmp.file("ground.glb");
+    {
+      std::ofstream f(palm, std::ios::binary);
+      f << R"({"species":"date_palm","palm":{"seed":4,"height_m":3.5,"frond_count":10,)"
+           R"("leaflet_count":12,"dead_skirt_fronds":3,"triangle_budget":9000}})";
+    }
+    if (!shadow_fixture::write_ground_glb(ground)) {
+      error = "cannot write the ground";
+      return false;
+    }
+    SceneDesc desc;
+    desc.meshes.push_back(ground);
+    desc.meshes.push_back(palm);
+    desc.instances.push_back(placed(0, Vec3{}, Vec3{24.0f, 1.0f, 24.0f}));
+    desc.instances.push_back(placed(1, Vec3{}, Vec3{1.0f, 1.0f, 1.0f}));
+    desc.ddc = tmp.file("ddc");
+    desc.cache = true;
+    return load_scene(desc, out, error);
+  };
   Gpu gpu;
   if (!gpu.ok) {
     MESSAGE("skipped: " << gpu.why);
@@ -902,8 +902,8 @@ TEST_CASE("light trails: a swaying tree's shadow over a still ground") {
       ScopedTunable follow("renderer.reconstruction.light_follow", rules[r]);
       Rig accumulated;
       Rig fresh;
-      REQUIRE_MESSAGE(make_palm_scene(tmp, accumulated.data, accumulated.error), accumulated.error);
-      REQUIRE_MESSAGE(make_palm_scene(tmp, fresh.data, fresh.error), fresh.error);
+      REQUIRE_MESSAGE(make_palm_scene(accumulated.data, accumulated.error), accumulated.error);
+      REQUIRE_MESSAGE(make_palm_scene(fresh.data, fresh.error), fresh.error);
       REQUIRE_MESSAGE(accumulated.finish(gpu.device), accumulated.error);
       REQUIRE_MESSAGE(fresh.finish(gpu.device), fresh.error);
       REQUIRE(accumulated.resolved.deform_pass);
