@@ -3711,6 +3711,7 @@ u64 GpuScene::flora_frame(u32 slot, const FrameFlora& frame, u64 frame_index, f6
   pose_frame.time_s = world_time_s;
   pose_frame.frame_index = frame_index;
   pose_frame.flora = &frame;
+  wind_places_pose(pose_frame, sky_time_s, live);  // each tree's place, in a field (W215)
   FloraPoseInputs inputs;
   inputs.instances = std::span<FloraInstance>(flora_instances_.data(), flora_instances_.size());
   inputs.meshes = std::span<const FloraMesh>(flora_meshes_.data(), flora_meshes_.size());

@@ -31,7 +31,7 @@ ENGINE_BENCH_ARGS(wind_field_tile, "wind_field.tile_direction", 800, 400) {
       const f64 px = (x - origin_x) * ex_x + (z - origin_z) * ex_z;
       const f64 pz = (x - origin_x) * ez_x + (z - origin_z) * ez_z;
       if (px < 0.0 || pz < 0.0 || px > up + down || pz > 2.0 * side) continue;
-      towers[count++] = Box{x, z, 15.0, 15.0, 0.0, 30.0};
+      towers[count++] = Box{x, z, 15.0, 15.0, 30.0};
     }
   BlockDesc desc;
   desc.boxes = towers;

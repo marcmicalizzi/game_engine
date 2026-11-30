@@ -69,6 +69,10 @@ inline constexpr f64 k_flora_wind_mean_m_s = 5.0;
 // One water body that draws a wave table (it had a wind at load), as the GPU scene keeps it.
 struct WaterWindBody {
   u32 mesh = 0;
+  // In a wind field (W215; wind_places.h): the body's own wind, the free wind times its area's
+  // response, which it draws as a live wind; unset outside a field and before the tile is there.
+  gfx::WindLive place_live{};
+  f64 place_speed = 1.0;  // the area's speed factor, for the cases and the summary
   u64 entry_offset = ~u64{0};    // bytes into the material table of its first wave entry
   u64 surface_offset = ~u64{0};  // bytes into the surfaces buffer of its `WaterSurface`, or none
   bool scene_wind = false;       // it follows a varying scene wind (`SceneWater::scene_wind`)

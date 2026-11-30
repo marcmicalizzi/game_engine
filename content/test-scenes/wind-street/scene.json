@@ -1,0 +1,69 @@
+{
+  "format": "engine.scene.v1",
+  "name": "wind-street",
+  "camera_path": "camera-path.json",
+  "description": "A street between two rows of blocks along the wind, a block standing alone with a lee, oaks along the street, behind the lone block and in the open, and two pools, one in the block's lee and one in the open: the fixture of the wind field first seen (roadmap W215, gfx.md \"The wind at a place\"; README.md). The wind blows to +x at 8 m/s; the buildings are meshes whose instances declare their collision boxes, the street's as scaled unit cubes and the lone block as an exporter writes it.",
+  "sky": {
+    "latitude_deg": 43.65,
+    "day_of_year": 140,
+    "turbidity": 2.5,
+    "wind": {
+      "speed_m_s": 8,
+      "to_deg": 0,
+      "roughness_m": 0.5,
+      "field": {"cell_m": 4, "layers_m": [2, 6], "margin_m": 32}
+    }
+  },
+  "terrain": {
+    "size": 129,
+    "extent": 256,
+    "seed": 3,
+    "dune_height": 0.02,
+    "dune_wavelength": 60,
+    "basins": [
+      {"center": [94, 58], "radius": 8, "depth": 1.5},
+      {"center": [50, -55], "radius": 8, "depth": 1.5}
+    ],
+    "generator": "Dunes"
+  },
+  "meshes": [
+    {"name": "block", "path": "block.gltf"},
+    {"name": "tower-block", "path": "tower-block.gltf"},
+    {"name": "oak", "path": "../../flora/oak.flora.json"}
+  ],
+  "instances": [
+    {"mesh": 0, "name": "north row", "translation": [0, 6, 18], "scale": [80, 12, 20],
+     "collision": {"shape": "Box", "half_extents": [0.5, 0.5, 0.5], "center": [0, 0, 0]}},
+    {"mesh": 0, "name": "south row", "translation": [0, 6, -18], "scale": [80, 12, 20],
+     "collision": {"shape": "Box", "half_extents": [0.5, 0.5, 0.5], "center": [0, 0, 0]}},
+    {"mesh": 1, "name": "lone block", "translation": [70, 0, 60],
+     "collision": {"shape": "Box", "half_extents": [10, 6, 10], "center": [0, 6, 0]}},
+    {"mesh": 2, "name": "street oak west", "translation": [-20, 0, 0], "ground": true, "scale": [0.6, 0.6, 0.6]},
+    {"mesh": 2, "name": "street oak middle", "translation": [0, 0, 0], "ground": true, "yaw_deg": 120, "scale": [0.6, 0.6, 0.6]},
+    {"mesh": 2, "name": "street oak east", "translation": [20, 0, 0], "ground": true, "yaw_deg": 240, "scale": [0.6, 0.6, 0.6]},
+    {"mesh": 2, "name": "lee oak", "translation": [86, 0, 64], "ground": true, "yaw_deg": 60, "scale": [0.6, 0.6, 0.6]},
+    {"mesh": 2, "name": "open oak", "translation": [20, 0, -55], "ground": true, "yaw_deg": 200, "scale": [0.6, 0.6, 0.6]}
+  ],
+  "water": [
+    {
+      "name": "lee pool",
+      "level_m": -0.4,
+      "shape": {"circle": {"center": [94, 0, 58], "radius_m": 5}},
+      "shore_m": 1.0,
+      "depth_fade_m": 1.5,
+      "roughness": 0.05,
+      "seed": 21,
+      "wind_follow": true
+    },
+    {
+      "name": "open pool",
+      "level_m": -0.4,
+      "shape": {"circle": {"center": [50, 0, -55], "radius_m": 5}},
+      "shore_m": 1.0,
+      "depth_fade_m": 1.5,
+      "roughness": 0.05,
+      "seed": 22,
+      "wind_follow": true
+    }
+  ]
+}

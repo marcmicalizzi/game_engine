@@ -1,0 +1,13 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W215",
+  "reason": "W215: the wind at a place - the GPU scene holds the field's state and asks it for the trees' places (one call in flora_frame, a member and three declarations), gfx.md names the wind field's section and water.md points a body at it",
+  "date": "2026-11-29",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_cpp.lines": 1,
+    "renderer.gpu_scene_h.lines": 5,
+    "page:docs/subsystems/gfx.md": 800,
+    "page:docs/subsystems/water.md": 193
+  }
+}

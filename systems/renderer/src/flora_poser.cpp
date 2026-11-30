@@ -3,6 +3,7 @@
 #include <core/platform/topology.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/flora_poser.h>
+#include <systems/renderer/wind_places.h>
 
 #include <algorithm>
 
@@ -31,10 +32,16 @@ FloraPoseResult flora_pose_instances(const FloraPoseInputs& in, const FloraPoseF
       return Vec3{dot(fi.inverse[0], v), dot(fi.inverse[1], v), dot(fi.inverse[2], v)};
     };
     FloraWind wind;
-    const Vec3 along = to_mesh(Vec3{to.x, 0.0f, to.y});
+    // A scene with a wind field (W215): the tree's own wind at its place (wind_places.h).
+    Vec2 here = to;
+    f32 strength = frame.wind_strength;
+    if (frame.places != nullptr)
+      flora_place_wind(frame.places[i], frame.place_weight, to, frame.wind_strength, frame.wind_mean,
+                       here, strength);
+    const Vec3 along = to_mesh(Vec3{here.x, 0.0f, here.y});
     const f32 along_length = length(along);
     wind.to = along_length > 0.0f ? along * (1.0f / along_length) : Vec3{1.0f, 0.0f, 0.0f};
-    wind.strength = frame.wind_strength;
+    wind.strength = strength;
     wind.max_load = frame.max_load;
     FloraPush push;
     if (frame.flora != nullptr && frame.flora->walker) {

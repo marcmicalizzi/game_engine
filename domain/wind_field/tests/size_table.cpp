@@ -7,4 +7,4 @@
 using namespace engine;
 
 ENGINE_EXPECT_SIZE(4, 1, wind_field::Encoded);
-ENGINE_EXPECT_SIZE(48, 8, wind_field::Box);
+ENGINE_EXPECT_SIZE(56, 8, wind_field::Box);

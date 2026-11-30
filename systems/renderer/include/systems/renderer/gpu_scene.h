@@ -50,6 +50,7 @@
 #include <systems/renderer/rt_step.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_wind.h>
+#include <systems/renderer/wind_places.h>
 #include <systems/renderer/settings.h>
 #include <systems/renderer/table_room.h>
 #include <systems/renderer/terrain_levels.h>
@@ -2251,6 +2252,10 @@ class GpuScene {
   bool flora_moving_ = false;                // any part of any tree off its rest pose this frame
   const char* flora_wind_source_ = nullptr;  // the last frame's: "frame", "ground", "tunables"
   FloraWindLag flora_wind_lag_{};  // the live mean as the trees take it (W154; scene_wind.h)
+  std::unique_ptr<WindPlaces> wind_places_;  // the wind at a place (W215): null with no field
+  void wind_places_frame(f64 sky_time_s, f64 world_time_s, const gfx::WindLive& live);
+  void wind_places_pose(FloraPoseFrame& frame, f64 sky_time_s, const gfx::WindLive& live);
+  f32 wind_places_ceiling() const noexcept;
   // The padding ladder (W154-2): its rungs, what the scene's meshes can take, and the walk a step
   // makes over the swaying records (the trees in `flora_instances_`, the grass in `field_slots_`).
   FloraLadder flora_ladder_{};

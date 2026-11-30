@@ -351,11 +351,17 @@ void water_wind_frame(std::span<WaterWindBody> bodies, f64 sky_time_s,
   const gfx::WindSample live_wind{gfx::wind_live_speed(live, z0), gfx::wind_unit(live.to_deg)};
   for (WaterWindBody& b : bodies) {
     const u64 frame = b.frames++;
-    if (!live.set && b.live) {
+    // A body in a wind field takes its place's wind as a live wind of its own (W215).
+    const gfx::WindLive& here = b.place_live.set ? b.place_live : live;
+    const gfx::WindSample here_wind =
+        b.place_live.set
+            ? gfx::WindSample{gfx::wind_live_speed(here, z0), gfx::wind_unit(here.to_deg)}
+            : live_wind;
+    if (!here.set && b.live) {
       b.live = false;  // the live wind cleared: the body's own sea is written again
       b.key_kind = ~0u;
     }
-    if (live.set) {
+    if (here.set) {
       // **The live wind** (W151): the body's own sea, stepped by the sea's growth law over the
       // world's seconds, from the sea it drew last on the grid it drew it on.
       if (!b.live) {
@@ -363,7 +369,7 @@ void water_wind_frame(std::span<WaterWindBody> bodies, f64 sky_time_s,
         if (frame == 0) {
           // Set from the first frame (the hand tunable at launch): that wind's grown sea at once,
           // on the grid the hand wind draws it on.
-          const gfx::WindDesc w = fixed_wind(live_wind.speed_m_s, live.to_deg);
+          const gfx::WindDesc w = fixed_wind(here_wind.speed_m_s, here.to_deg);
           b.live_sea = gfx::sea_state(w, 0.0, b.fetch_m);
           b.live_grid = gfx::water_wind_range(w, b.fetch_m).grid;
           if (!b.live_grid.valid()) b.live_grid = b.grid;
@@ -376,7 +382,7 @@ void water_wind_frame(std::span<WaterWindBody> bodies, f64 sky_time_s,
       }
       const f64 dt = std::max(world_time_s - b.live_world_s, 0.0);
       b.live_world_s = world_time_s;
-      gfx::sea_step(b.live_sea, live_wind, dt, b.fetch_m);
+      gfx::sea_step(b.live_sea, here_wind, dt, b.fetch_m);
       gfx::SeaState state = b.live_sea;
       state.groundswell_height_m = 0.0;
       if (hand_swell.set && b.open) {
@@ -705,6 +711,8 @@ std::span<const WaterWindUpload> GpuScene::water_wind_frame(f64 sky_time_s,
       if (!found) water_wind_.push_back(b);
     }
   }
+  // The wind at a place (W215; wind_places.cpp): the field's build and each body's wind from it.
+  wind_places_frame(sky_time_s, world_time_s, live);
   if (water_wind_.empty() || data_ == nullptr) return {};
   renderer::water_wind_frame(std::span<WaterWindBody>(water_wind_.data(), water_wind_.size()),
                              sky_time_s, water_wind_uploads_, live, world_time_s,
@@ -750,6 +758,7 @@ void GpuScene::flora_padding_frame(const FrameFlora& frame, f64 sky_time_s,
   } else {
     ceiling = flora_wind_default().strength;
   }
+  ceiling *= wind_places_ceiling();  // a street's trees are padded for their street (W215)
   f32 demand = flora_hold_max_ > 0.0f
                    ? flora_storm_load(ceiling, flora_streamline_max_, flora_hold_max_)
                    : 0.0f;

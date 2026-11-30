@@ -1,0 +1,125 @@
+#pragma once
+
+// **The wind at a place, read by the trees and the water** (roadmap W215; ADR-0082;
+// docs/subsystems/gfx.md, "The wind at a place"; docs/experiments/wind-field-proposal.md, "How
+// each reader samples it"). A scene opts in under its wind (`Wind.field`); its tile's field is
+// built from the instances' declared collision boxes on a worker when the scene's first frame asks
+// for it, through the builder a capability registered in gfx (wind_place.h), and read here by two
+// readers: each swaying tree at its crown, and each water body over its area. A scene with no field
+// never makes one of these, and every reader draws exactly what it drew.
+//
+// **Before the tile is there** every reader takes the free wind, as a scene with no field does;
+// when it arrives the trees ease from the free wind to their place's over `k_wind_place_ease_s` of
+// the world's time, and each body's sea steps to its place's wind by the sea's own growth law
+// (`gfx::sea_step`), so the field's arrival never shows as a step.
+
+#include <core/base/types.h>
+#include <core/containers/vector.h>
+#include <core/math/math.h>
+#include <domain/gfx/wind.h>
+#include <domain/gfx/wind_place.h>
+#include <systems/renderer/flora_poser.h>
+
+#include <atomic>
+#include <memory>
+#include <schemas/scene.h>
+#include <span>
+#include <string>
+#include <thread>
+
+namespace engine::renderer {
+
+struct SceneData;
+struct SceneDesc;
+
+// The world seconds the trees take to go from the free wind to their place's when the tile arrives.
+inline constexpr f64 k_wind_place_ease_s = 2.0;
+// A direction the trees are sampled again at, after the free wind turned by more (radians: half a
+// degree), or at the tile's arrival. The speed only scales a response, so it never resamples.
+inline constexpr f32 k_wind_place_turn = 0.0087f;
+// The most cells a scene's tile may have a side, and the most slices: what bounds its memory
+// (512 x 512 cells x 4 slices x 16 sectors x 4 bytes = 64 MiB at the most; the fixture's is 0.2).
+inline constexpr u32 k_wind_place_max_cells = 512;
+inline constexpr u32 k_wind_place_max_layers = 4;
+
+// A scene's opt-in, checked: `Wind.field` read and refused with a sentence where it is out of
+// range.
+struct WindFieldOptIn {
+  std::string builder = "field";
+  f64 cell_m = 4.0;
+  Vector<f64> layers_m;  // ascending; the pedestrian layer alone when the file gives none
+  f64 margin_m = 32.0;
+};
+bool read_scene_wind_field(const scene::WindField& field, const std::string& path,
+                           WindFieldOptIn& out, std::string& error);
+
+// The boxes the scene's instances declare (`Instance.collision` with shape `Box`), in the world:
+// each instance's box, turned and scaled as the instance is, its footprint in the ground plane by
+// the instance's x and z axes and its height by its y axis. Instances that collide by their mesh
+// or not at all are not obstacles to the field tonight (W216 takes a mesh's proxy).
+void scene_wind_boxes(const SceneData& data, Vector<gfx::WindFieldBox>& out);
+// The same from a scene file as read (`read_scene_file`), before any mesh is built: the cases'.
+void scene_wind_boxes(const SceneDesc& desc, Vector<gfx::WindFieldBox>& out);
+
+// The tile a scene's field covers: its boxes' extent and the opt-in's margin, on whole cells from
+// a corner in whole millimetres, at most `k_wind_place_max_cells` a side (false and a sentence
+// past it, or with no box).
+bool scene_wind_tile(std::span<const gfx::WindFieldBox> boxes, const WindFieldOptIn& opt_in,
+                     gfx::WindFieldBuildDesc& out, std::string* error);
+
+// A tree's wind at its place (the poser's rule; wind-field-proposal.md, "How each reader samples
+// it"): the free wind's direction turned by the response, and its strength the mean times the
+// place's factor plus the place's turbulence times the free gust over its mean, never below zero.
+// `weight` eases the response in from the free wind's (0) to its own (1).
+void flora_place_wind(const FloraPlace& place, f32 weight, Vec2 to, f32 strength, f32 mean,
+                      Vec2& to_here, f32& strength_here) noexcept;
+
+// The field's state for one scene: the build on its worker, the tile once it is there, and what
+// the readers sampled from it.
+class WindPlaces {
+ public:
+  WindPlaces() = default;
+  ~WindPlaces();
+  WindPlaces(const WindPlaces&) = delete;
+  WindPlaces& operator=(const WindPlaces&) = delete;
+
+  // Gathers the boxes and starts the build on a worker thread; false and a sentence where the
+  // executable carries no builder by the opt-in's name or the tile is refused.
+  bool start(const SceneData& data, const WindFieldOptIn& opt_in, std::string* error);
+  // Once a frame on the frame's thread: true while the tile is there. The frame the worker
+  // finishes in is the tile's arrival (`arrived_s`, the world's time then) and the summary's line.
+  bool frame(f64 world_time_s);
+  bool ready() const noexcept { return ready_; }
+  gfx::WindFieldView view() const noexcept;
+  f64 arrived_s() const noexcept { return arrived_s_; }
+  // The ease of the trees' response at `world_time_s`, 0 before the tile and 1 from its arrival
+  // plus `k_wind_place_ease_s`.
+  f32 weight(f64 world_time_s) const noexcept;
+  const gfx::WindFieldBuildReport& report() const noexcept { return report_; }
+  u32 boxes() const noexcept { return boxes_.size(); }
+  const std::string& error() const noexcept { return error_; }
+
+  // What the trees read, parallel to the GPU scene's swaying instances; sampled again when the
+  // free wind turned past `k_wind_place_turn` or the tile arrived.
+  Vector<FloraPlace> trees;
+  Vec2 trees_to{0.0f, 0.0f};
+  bool trees_fresh = false;
+  f32 trees_most = 1.0f;  // the largest factor or turbulence of any tree: the padding's scale
+  u64 tree_samples = 0;   // trees sampled since the load (a count the cases read)
+
+ private:
+  std::thread worker_;
+  std::atomic<bool> done_{false};
+  bool ready_ = false;
+  bool built_ = false;
+  f64 arrived_s_ = 0.0;
+  Vector<gfx::WindFieldBox> boxes_;
+  Vector<f64> layers_;
+  gfx::WindFieldBuildDesc desc_{};
+  const gfx::WindFieldBuilder* builder_ = nullptr;
+  gfx::WindFieldTile tile_;
+  gfx::WindFieldBuildReport report_;
+  std::string error_;
+};
+
+}  // namespace engine::renderer

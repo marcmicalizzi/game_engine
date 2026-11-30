@@ -6,11 +6,11 @@
 #   engine_test_generators(<test target> <module>...)   # a test's own few (T83)
 #
 # A generator is a capability that registers itself — into the scene-generator registry
-# (`scene_gen::Registrar`: a ground, a placement generator or a sky; ADR-0046) or into the mesh
-# generators' (`assets::MeshGeneratorRegistrar`) — and that nothing calls by name: a host links it
+# (`scene_gen::Registrar`: a ground, a placement generator or a sky; ADR-0046), into the mesh
+# generators' (`assets::MeshGeneratorRegistrar`) or into gfx's wind field builders (W215) — and that nothing calls by name: a host links it
 # for its registrars alone, and a scene reaches it by the name it gives. `GENERATOR` on its
 # engine_module() line says so, with every registration its sources make as `<kind>:<name>`
-# (`ground`, `placement`, `sky` or `mesh`), and a tagged module that this configuration builds joins
+# (`ground`, `placement`, `sky`, `mesh` or `wind`), and a tagged module that this configuration builds joins
 # one build-wide list (read sorted by name).
 #
 # Why. Until T79 the hosts that read a scene each wrote the list out by hand (engine-view's,
@@ -27,7 +27,7 @@
 # them and the configure cannot see a registrar; the run-time check's second half is what keeps
 # them true (a registrar added to a tagged module without its name fails `<host>.generators`).
 
-set(ENGINE_GENERATOR_KINDS ground placement sky mesh)
+set(ENGINE_GENERATOR_KINDS ground placement sky mesh wind)
 
 # The hosts that read a scene, and so carry every generator the build has: engine-view
 # (`--scene`, `--mesh x.<gen>.json`, `--world`), engine-host (`render.load`) and engine-editor (a

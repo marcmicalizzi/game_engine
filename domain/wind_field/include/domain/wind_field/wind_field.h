@@ -96,14 +96,17 @@ f64 max_upwind_slope(const Heights& ground, u32 i, u32 k, f64 to_x, f64 to_z,
 // ---- the field round boxes ---------------------------------------------------------------------
 
 /// A building's footprint and height, in the world's ground plane (x, z), metres: its centre, its
-/// half extents along its own axes, its yaw (radians, its x axis turned towards +z), its height.
+/// half extents along its own axes, its height, and its own x axis in the world (a unit vector:
+/// cos and sin of its yaw from +x towards +z). An axis rather than an angle, so that a box taken
+/// from an instance's rotation needs no arctangent, whose last bit the C library decides.
 struct Box {
   f64 x = 0.0;
   f64 z = 0.0;
   f64 half_x = 1.0;
   f64 half_z = 1.0;
-  f64 yaw = 0.0;
   f64 height = 1.0;
+  f64 axis_x = 1.0;
+  f64 axis_z = 0.0;
 };
 
 /// One build: a grid aligned with the wind, `x` downwind, `y` up, `z` across; its origin is the
@@ -204,6 +207,10 @@ Response decode(Encoded e) noexcept;
 /// The layer `j` of a build encoded cell by cell, `out[k * nx + i]`; returns the number of cells
 /// whose response the encoding clamped, which a build that stores the layer reports, never hides.
 u32 encode_layer(const BlockField& field, u32 j, Vector<Encoded>& out);
+
+/// True once the tile's builder (src/tile_builder.cpp) is in gfx's registry as "field": what a case
+/// asks to know the whole-archive link kept the registrar.
+bool tile_builder_registered() noexcept;
 
 /// The zones' choices that are the engine's, not a source's (docs/subsystems/wind_field.md).
 inline constexpr f64 k_cavity_turbulence = 1.5;  // a cavity's gusts over the free wind's

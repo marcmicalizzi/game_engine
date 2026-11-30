@@ -39,7 +39,7 @@ engine_module(NAME renderer LAYER systems
           src/pair_account.cpp src/ground_sample.cpp src/ring_forms.cpp src/scene_admission.cpp
           src/terrain_time.cpp
           src/terrain_rings.cpp src/terrain_tiles.cpp src/sky.cpp src/request.cpp
-          src/overlay.cpp src/scene_leaves.cpp src/scene_water.cpp src/water_surf.cpp src/scene_wind.cpp src/scene_flora.cpp src/flora_motion.cpp
+          src/overlay.cpp src/scene_leaves.cpp src/scene_water.cpp src/water_surf.cpp src/scene_wind.cpp src/wind_places.cpp src/scene_flora.cpp src/flora_motion.cpp
           src/flora_poser.cpp src/flora_census.cpp src/sway_lod.cpp src/scene_fire.cpp src/far_forest.cpp src/far_tile.cpp src/far_offered.cpp src/water_reflect.cpp
           src/water_refract.cpp src/surface_reflect.cpp
           src/scene_ground_plan.cpp src/sway_forms.cpp src/source_images.cpp
@@ -162,6 +162,7 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/flora_storm_tests.cpp
                     # The trees posed on a pool: every worker count the serial loop's bytes.
                     tests/flora_poser_tests.cpp
+                    tests/wind_places_tests.cpp
                     # The streamed trees' budget: records counted once, the nearest tiles first (R137).
                     tests/tail_budget_tests.cpp tests/mesh_room_tests.cpp tests/mesh_texture_tests.cpp
                     # R69: indirect light from the world-space cache.
@@ -251,6 +252,8 @@ endif()
 # The generators reach the scene reader through the registry, so the tests that read a scene naming
 # one link its capability as a host does: its registrar is what makes the name one the reader knows.
 engine_test_generators(engine_renderer_tests authored ruins sky terrain)
+# The wind at a place's cases build a field through the capability's builder (W215).
+engine_test_generators(engine_renderer_tests wind_field)
 # The flora capability the same way (docs/subsystems/flora.md, "In a scene"): linked for its mesh
 # generator's registrar, and the oasis scene's capture where the dunes it stands on are built too.
 if(TARGET engine_renderer_tests AND TARGET engine::flora)

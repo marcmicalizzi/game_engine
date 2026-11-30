@@ -1,0 +1,14 @@
+{
+  "format": "engine.camera-path.v1",
+  "name": "wind-street held",
+  "description": "Held at a walker's height south-east of the street's mouth, looking north-west over the open pool and the open oak towards the street, the lone block and its lee oak and pool at the right: every place the fixture compares in one view. The wind blows to +x, from the left of the street towards the lone block.",
+  "fps": 60,
+  "interpolation": "Smooth",
+  "keys": [
+    {"time": 0, "fov_deg": 70, "position": [70, 1.7, -75], "target": [40, 3, 20]},
+    {"time": 6, "fov_deg": 70, "position": [70, 1.7, -75], "target": [40, 3, 20]}
+  ],
+  "markers": [
+    {"frame": 300, "name": "held"}
+  ]
+}

@@ -38,6 +38,8 @@ engine_module_tests(NAME water
           tests/outline_tests.cpp
           # W192: a live body drawn by every rasterizer and the ray path, which agree.
           tests/live_body_scene_tests.cpp
+          # W215: the wind street's trees and pools read the wind at their places; no device.
+          tests/wind_street_tests.cpp
   DEPS renderer gfx tunables)
 if(TARGET engine_water_tests)
   target_compile_definitions(engine_water_tests PRIVATE ENGINE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
@@ -47,6 +49,8 @@ if(TARGET engine_water_tests)
   target_include_directories(engine_water_tests PRIVATE ${CMAKE_SOURCE_DIR}/domain/gfx/tests
                                                         ${CMAKE_SOURCE_DIR}/systems/renderer/tests)
 endif()
+# W215: the wind street's field is built through the wind field capability's builder.
+engine_test_generators(engine_water_tests wind_field)
 # W67: the native authored source and water's ground view must describe the same bottom.
 if(TARGET engine_water_tests AND TARGET engine::tileset)
   target_sources(engine_water_tests PRIVATE tests/tileset_ground_tests.cpp)

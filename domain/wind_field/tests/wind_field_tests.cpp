@@ -4,6 +4,7 @@
 // check the code, not the model); **the calibration set**, the cube's reattachment and the
 // passage's flow, on which the vertical modulus 3 was chosen, so they cannot judge it; and **the
 // held-out case**, a configuration the modulus was not chosen on.
+#include <core/math/deterministic.h>
 #include <domain/wind_field/wind_field.h>
 
 #include <doctest/doctest.h>
@@ -53,8 +54,8 @@ f64 reattachment(const BlockField& f, f64 x_lee, u32 k_left, u32 k_right) {
 // Two 20 by 30 by 20 m blocks side by side across the wind, a 10 m gap centred at z `zc`, their
 // middle at x `xc`, in a grid of 2.5 m cells `nx` by `ny` by `nz`.
 BlockDesc passage_desc(Box* blocks, u32 nx, u32 ny, u32 nz, f64 xc, f64 zc) {
-  blocks[0] = Box{xc, zc - 20.0, 10.0, 15.0, 0.0, 20.0};
-  blocks[1] = Box{xc, zc + 20.0, 10.0, 15.0, 0.0, 20.0};
+  blocks[0] = Box{xc, zc - 20.0, 10.0, 15.0, 20.0};
+  blocks[1] = Box{xc, zc + 20.0, 10.0, 15.0, 20.0};
   BlockDesc d;
   d.boxes = blocks;
   d.box_count = 2;
@@ -151,7 +152,7 @@ TEST_CASE("wind_field: the maximum upwind slope is sheltered behind a ridge, exp
 // 1.452 H surviving the step (1.454 H before it), so the case is loose: it tests the formula and
 // that the step does not destroy it, not the solver's own answer.
 TEST_CASE("wind_field: calibration: behind a cube the floor's wind reattaches in the LES spread") {
-  const Box cube{40.0, 40.0, 10.0, 10.0, 0.0, 20.0};
+  const Box cube{40.0, 40.0, 10.0, 10.0, 20.0};
   BlockDesc desc = cube_desc(&cube);
   BlockField zones, solved;
   desc.solve = false;
@@ -176,7 +177,7 @@ TEST_CASE("wind_field: calibration: behind a cube the floor's wind reattaches in
 }
 
 TEST_CASE("wind_field: the mass-consistent step leaves the divergence under its tolerance") {
-  const Box cube{40.0, 40.0, 10.0, 10.0, 0.0, 20.0};
+  const Box cube{40.0, 40.0, 10.0, 10.0, 20.0};
   BlockDesc desc = cube_desc(&cube);
   BlockField f;
   REQUIRE(build_block_field(desc, f));
@@ -229,8 +230,8 @@ TEST_CASE("wind_field: calibration: a passage between two buildings is no nozzle
 TEST_CASE("wind_field: held out: a converging passage carries less than the free field" *
           doctest::may_fail()) {
   const f64 r = 0.70710678118654752;
-  Box arms[2] = {{110.0 - 30.0 * r, 93.6 + 30.0 * r, 30.0, 5.0, -0.78539816339744831, 20.0},
-                 {110.0 - 30.0 * r, 66.4 - 30.0 * r, 30.0, 5.0, 0.78539816339744831, 20.0}};
+  Box arms[2] = {{110.0 - 30.0 * r, 93.6 + 30.0 * r, 30.0, 5.0, 20.0, r, -r},
+                 {110.0 - 30.0 * r, 66.4 - 30.0 * r, 30.0, 5.0, 20.0, r, r}};
   BlockDesc desc;
   desc.boxes = arms;
   desc.box_count = 2;
@@ -266,10 +267,10 @@ TEST_CASE("wind_field: held out: a converging passage carries less than the free
   CHECK(ratio < 1.0);
 }
 
-// A box's yaw is read: an oblong 10 by 20 m box turned a quarter stands on the cells of the same
+// A box's axis is read: an oblong 10 by 20 m box turned a quarter stands on the cells of the same
 // box with its sides swapped, and not on the cells of the box unturned.
 TEST_CASE("wind_field: a build is the same bytes twice, and an oblong turned a quarter is read") {
-  const Box cube{40.0, 40.0, 10.0, 10.0, 0.0, 20.0};
+  const Box cube{40.0, 40.0, 10.0, 10.0, 20.0};
   BlockDesc desc = cube_desc(&cube);
   BlockField a, b;
   REQUIRE(build_block_field(desc, a));
@@ -277,9 +278,9 @@ TEST_CASE("wind_field: a build is the same bytes twice, and an oblong turned a q
   REQUIRE(a.u.size() == b.u.size());
   CHECK(std::memcmp(a.u.data(), b.u.data(), a.u.size() * sizeof(f64)) == 0);
   CHECK(std::memcmp(a.w.data(), b.w.data(), a.w.size() * sizeof(f64)) == 0);
-  const Box turned{40.0, 40.0, 5.0, 10.0, 1.5707963267948966, 20.0};
-  const Box swapped{40.0, 40.0, 10.0, 5.0, 0.0, 20.0};
-  const Box unturned{40.0, 40.0, 5.0, 10.0, 0.0, 20.0};
+  const Box turned{40.0, 40.0, 5.0, 10.0, 20.0, 0.0, 1.0};  // its x axis along +z
+  const Box swapped{40.0, 40.0, 10.0, 5.0, 20.0};
+  const Box unturned{40.0, 40.0, 5.0, 10.0, 20.0};
   BlockField ft, fs, fu;
   REQUIRE(build_block_field(cube_desc(&turned), ft));
   REQUIRE(build_block_field(cube_desc(&swapped), fs));
@@ -316,7 +317,7 @@ TEST_CASE("wind_field: four bytes keep a response to a 64th and say when they cl
 // the old +-2 both ways) and clamps two cells even at +-4; a cube over the default ground clamps
 // none.
 TEST_CASE("wind_field: a layer the encoding clamps counts its clamped cells") {
-  const Box tower{40.0, 40.0, 10.0, 10.0, 0.0, 120.0};
+  const Box tower{40.0, 40.0, 10.0, 10.0, 120.0};
   BlockDesc desc = cube_desc(&tower);
   desc.ny = 64;
   desc.z0_m = 1.0;
@@ -325,7 +326,7 @@ TEST_CASE("wind_field: a layer the encoding clamps counts its clamped cells") {
   Vector<Encoded> layer;
   const u32 tower_clamped = encode_layer(f, 0, layer);
   CHECK(layer.size() == f.nx * f.nz);
-  const Box cube{40.0, 40.0, 10.0, 10.0, 0.0, 20.0};
+  const Box cube{40.0, 40.0, 10.0, 10.0, 20.0};
   BlockField c;
   REQUIRE(build_block_field(cube_desc(&cube), c));
   const u32 cube_clamped = encode_layer(c, 0, layer);
@@ -401,9 +402,9 @@ TEST_CASE("wind_field: the sector table and an encoded build are the same bytes 
     CHECK(std::fabs(to.x - std::cos(a)) < 1.0e-15);
     CHECK(std::fabs(to.z - std::sin(a)) < 1.0e-15);
   }
-  const Box boxes[3] = {{30.0, 40.0, 8.0, 8.0, 0.0, 16.0},
-                        {62.0, 28.0, 12.0, 5.0, 0.5, 24.0},
-                        {58.0, 66.0, 6.0, 14.0, -0.3, 10.0}};
+  const Box boxes[3] = {{30.0, 40.0, 8.0, 8.0, 16.0},
+                        {62.0, 28.0, 12.0, 5.0, 24.0, det::cos(0.5), det::sin(0.5)},
+                        {58.0, 66.0, 6.0, 14.0, 10.0, det::cos(-0.3), det::sin(-0.3)}};
   BlockDesc desc;
   desc.boxes = boxes;
   desc.box_count = 3;

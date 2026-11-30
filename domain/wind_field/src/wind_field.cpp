@@ -87,8 +87,8 @@ struct Frame {
 };
 
 WindBox wind_box(const Box& b, const Frame& f) noexcept {
-  const f64 c = det::cos(b.yaw);
-  const f64 s = det::sin(b.yaw);
+  const f64 c = b.axis_x;
+  const f64 s = b.axis_z;
   f64 x_min = 1e300, x_max = -1e300, z_min = 1e300, z_max = -1e300;
   for (u32 n = 0; n < 4; ++n) {
     const f64 lx = (n & 1u) ? b.half_x : -b.half_x;
@@ -119,8 +119,8 @@ WindBox wind_box(const Box& b, const Frame& f) noexcept {
 bool inside_box(const Box& b, f64 wx, f64 wz) noexcept {
   const f64 dx = wx - b.x;
   const f64 dz = wz - b.z;
-  const f64 c = det::cos(b.yaw);
-  const f64 s = det::sin(b.yaw);
+  const f64 c = b.axis_x;
+  const f64 s = b.axis_z;
   const f64 bx = dx * c + dz * s;
   const f64 bz = -dx * s + dz * c;
   return std::fabs(bx) <= b.half_x && std::fabs(bz) <= b.half_z;

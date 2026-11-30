@@ -1398,11 +1398,34 @@ struct WindClimate @version(1) {
   seed: u32 = 1
 }
 
+/// **A wind that knows what stands in it** (`Wind.field`, W215; ADR-0082; docs/subsystems/gfx.md,
+/// "The wind at a place"): the scene asks for its field, a response by direction sector built from
+/// its instances' declared collision boxes on a worker when its first frame is drawn, and its trees
+/// and water bodies read the wind at their places from it. Absent, the scene draws exactly what it
+/// drew. Refused with a sentence: a builder the executable does not carry, a cell out of [2, 16] m,
+/// more than four slices or one out of (0, 60] m or out of order, a margin out of [0, 256] m, a tile
+/// past 512 cells a side, or no instance declaring a box.
+struct WindField @version(1) {
+  /// The builder, by the name a capability registered it under: empty is "field", the wind field
+  /// capability's (domain/wind_field).
+  builder: string
+  /// The tile's cells, metres, [2, 16]: 4 among buildings (a street is a few cells across).
+  cell_m: f32 = 4 @unit(m)
+  /// The slices' heights above the ground, metres, ascending, at most four, each (0, 60]: empty is
+  /// the pedestrian layer alone (2). A reader between two takes their blend, so a crown's slice (6
+  /// to 10 among low buildings) reads a crown its own height's wind rather than the floor's.
+  layers_m: f32[]
+  /// How far the tile reaches past the boxes' extent, metres, [0, 256].
+  margin_m: f32 = 32 @unit(m)
+}
+
 /// The scene's wind (`Sky.wind`; docs/subsystems/gfx.md, "The wind a scene names"): exactly one of a fixed wind (no `track`
 /// and no `climate`), a track through the period, or a climate drawn with a seed. Refused with a
 /// sentence: a speed out of [0, 60] m/s, a track key out of its period or out of order, a track and
 /// a climate both, a climate's numbers out of their ranges, a roughness out of (0, 2] m.
-struct Wind @version(1) {
+///
+/// Version 2 (W215): `field`, the wind at a place.
+struct Wind @version(2) @additive(2) {
   /// A fixed wind: the mean wind 10 m up, m/s, [0, 60], blowing **to** `to_deg`.
   speed_m_s: f32 = 0 @unit("m/s")
   to_deg: f32 = 0 @unit(deg)
@@ -1417,6 +1440,8 @@ struct Wind @version(1) {
   /// gusts' strength (turbulence intensity 1 / ln(10 m / z0)): 0.0002 the open sea, 0.03 open
   /// grassland, 0.5 to 1 a forest or a town.
   roughness_m: f32 = 0.03 @unit(m)
+  /// The wind at a place (W215): absent, one wind for the whole scene.
+  field: WindField? @since(2)
 }
 
 /// One key of an arriving swell's track (`Swell.track`): the swell at an hour of the track's period.

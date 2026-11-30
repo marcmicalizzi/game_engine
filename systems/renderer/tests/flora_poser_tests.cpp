@@ -136,3 +136,41 @@ TEST_CASE("flora poser: a walker pushing through the grove gives the serial loop
   MESSAGE("the walker bent at most " << pushed << " parts in a frame");
   CHECK(pushed > 0);
 }
+
+// **A tree reads its place** (W215; wind_places.h): with every place the open air's (1 along, 0
+// across, 1 gusts) the poses are the free wind's byte for byte at any ease, and with a calm place
+// at full ease a tree is posed in less wind than without one, so the poser reads the places.
+TEST_CASE("flora poser: a tree in a calm place is posed in less wind, an open place in the same") {
+  Grove free_grove, open_grove, calm_grove;
+  REQUIRE(make_grove(12, 4.0f, free_grove));
+  REQUIRE(make_grove(12, 4.0f, open_grove));
+  REQUIRE(make_grove(12, 4.0f, calm_grove));
+  Vector<FloraPlace> open, calm;
+  open.resize(12, FloraPlace{});
+  calm.resize(12, FloraPlace{0.2f, 0.0f, 1.0f});
+  u32 open_differ = 0;
+  f32 calm_most = 0.0f, free_most = 0.0f;
+  for (u32 f = 0; f < 40; ++f) {
+    FrameFlora flora;
+    FloraPoseFrame frame = frame_of(f, false, flora);
+    flora_pose_instances(free_grove.inputs(), frame, 0, 12);
+    frame.wind_mean = frame.wind_strength;
+    frame.place_weight = 1.0f;
+    frame.places = open.data();
+    flora_pose_instances(open_grove.inputs(), frame, 0, 12);
+    frame.places = calm.data();
+    flora_pose_instances(calm_grove.inputs(), frame, 0, 12);
+    open_differ += std::memcmp(free_grove.poses.data(), open_grove.poses.data(),
+                               free_grove.poses.size() * sizeof(gfx::FloraPartPose)) != 0
+                       ? 1u
+                       : 0u;
+    for (u32 p = 0; p < free_grove.poses.size(); ++p) {
+      free_most = std::max(free_most, std::fabs(free_grove.poses[p].pivot_angle.w));
+      calm_most = std::max(calm_most, std::fabs(calm_grove.poses[p].pivot_angle.w));
+    }
+  }
+  MESSAGE("the largest bend: free ", free_most, ", calm place (0.2 of the wind) ", calm_most);
+  CHECK(open_differ == 0u);
+  CHECK(free_most > 0.0f);
+  CHECK(calm_most < 0.5f * free_most);
+}

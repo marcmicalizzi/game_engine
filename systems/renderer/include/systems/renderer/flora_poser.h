@@ -54,11 +54,23 @@ struct FloraInstance {
   f32 base_padding = 0.0f;  // the caller's padding before the sway's (W154-2: a step keeps it)
 };
 
+// One swaying tree's place (W215; wind_places.h): its response to the free wind as last sampled.
+struct FloraPlace {
+  f32 along = 1.0f;
+  f32 across = 0.0f;
+  f32 turbulence = 1.0f;
+};
+
 // What every instance of a frame shares: the wind in the ground plane (a unit `wind_to`), its
-// strength, the sway's clock, the frame index the push eases by, and the walker.
+// strength, the sway's clock, the frame index the push eases by, and the walker; and, in a scene
+// with a wind field (W215), each instance's place, parallel to the instances, the response's ease
+// and the free mean the gusts are over (null places: every tree takes the frame's wind).
 struct FloraPoseFrame {
   Vec2 wind_to{1.0f, 0.0f};
   f32 wind_strength = 0.0f;
+  const FloraPlace* places = nullptr;
+  f32 place_weight = 0.0f;
+  f32 wind_mean = 0.0f;
   f32 max_load = 3.0e38f;  // the padding ladder's hold (`FloraWind::max_load`)
   f64 time_s = 0.0;
   u64 frame_index = 0;

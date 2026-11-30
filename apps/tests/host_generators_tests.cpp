@@ -19,6 +19,7 @@
 // registers from its own source, which by convention has `test` in its name.
 
 #include <domain/assets/mesh_generator.h>
+#include <domain/gfx/wind_place.h>
 #include <domain/scene_gen/scene_gen.h>
 #include <domain/scene_gen/sky.h>
 
@@ -63,6 +64,7 @@ bool registered(const Tag& tag) {
   if (tag.kind == "placement") return scenes.find_placement(tag.name) != nullptr;
   if (tag.kind == "sky") return scenes.find_sky(tag.name) != nullptr;
   if (tag.kind == "mesh") return assets::MeshGeneratorRegistry::global().find(tag.name) != nullptr;
+  if (tag.kind == "wind") return gfx::find_wind_field_builder(tag.name) != nullptr;
   return false;
 }
 
@@ -107,6 +109,7 @@ TEST_CASE("generators: nothing is registered in " ENGINE_HOST_NAME " that no tag
   untagged(tags, "placement", scenes.placement_names(), extra);
   untagged(tags, "sky", scenes.sky_names(), extra);
   untagged(tags, "mesh", assets::MeshGeneratorRegistry::global().names(), extra);
+  untagged(tags, "wind", gfx::wind_field_builder_names(), extra);
   CHECK_MESSAGE(extra.empty(), "registered in " ENGINE_HOST_NAME
                                " and named by no GENERATOR tag (add each to its module's "
                                "engine_module() line):"
