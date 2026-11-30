@@ -160,7 +160,10 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
   // every reader that takes an outline from it (a ground mask region's `water_body`).
   u32 claim = file.water.size();
   if (!claimed.empty()) {
-    for (u32 k = 0; k < file.water.size(); ++k)
+    bool grid = false;  // only a grid body draws the domain: with none, the pool stays drawn baked
+    for (const scene::WaterBody& body : file.water)
+      grid = grid || body.shape.grid.has_value();
+    for (u32 k = 0; grid && k < file.water.size(); ++k)
       if (file.water[k].name == claimed && !file.water[k].shape.grid.has_value()) claim = k;
   }
   Vector<scene::WaterBody> drawn;
@@ -168,7 +171,6 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
     out.live_water_start = file.water[claim];
     for (u32 k = 0; k < file.water.size(); ++k)
       if (k != claim) drawn.push_back(file.water[k]);
-    if (drawn.empty()) return true;
   }
   const Vector<scene::WaterBody>& bodies = claim < file.water.size() ? drawn : file.water;
   const scene_gen::GeneratorRegistry& registry = scene_gen::GeneratorRegistry::global();
@@ -180,6 +182,7 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
             registry.unknown_placement("water");
     return false;
   }
+  if (bodies.empty()) return true;  // R266: the claimed body was the file's only one
   scene_gen::Context context;
   context.world_seed = out.terrain.enabled ? out.terrain.seed : 0;
   context.dir = dir;

@@ -3,7 +3,8 @@
 // own: a near-flat procedural ground, a baked pond 4 m across a circle, and a live domain of 64 x
 // 64 cells round it that names the pond as its `start_body`, drawn by a grid body. Live, the reader
 // makes no mesh and no instance of the pond (one of each fewer than the same scene with its tier
-// baked), the load says so once, and the water at tick 0 is the pond's. Baked, the pond is drawn
+// baked), the load says so once, and the water at tick 0 is the pond's; with no grid body to draw
+// the domain nothing is claimed and the pond stays drawn baked. Baked, the pond is drawn
 // to the bytes the scene with no `live_water` block draws. A build without either capability
 // refuses the scene with the registry's form of sentence, which is what the cases check there.
 #include "view_process.h"
@@ -185,6 +186,58 @@ TEST_CASE("engine-view: a baked body a live domain starts from is not drawn whil
     MESSAGE("claim: live instances " << number(summary, "instances") << ", baked instances "
                                      << number(baked_summary, "instances") << "; tick 0 "
                                      << number(*block, "volume_m3_tick0") << " pond " << pond);
+  }
+}
+
+TEST_CASE("engine-view: a start body nothing would draw live stays drawn baked") {
+  // The claim follows the drawing: the same live scene with no grid body to draw the domain claims
+  // nothing, so the pond is drawn baked (the baked tier's instances: the ground and the pond), the
+  // domain still starts from it, and the load and the summary say why.
+  const test::TempDir tmp("live_water_claim_no_grid");
+  REQUIRE(io::write_file(tmp.file("live.json"), scene_text("Live", true, false)) ==
+          io::Status::Ok);
+  REQUIRE(io::write_file(tmp.file("baked.json"), scene_text("Baked", true, false)) ==
+          io::Status::Ok);
+  const auto run_scene = [&tmp](const char* stem) {
+    return run_view({"--scene", tmp.file(std::string(stem) + ".json"), "--offscreen", "--frames",
+                     "2", "--width", "64", "--height", "36", "--audio", "off"});
+  };
+  const Run live = run_scene("live");
+  JsonValue summary;
+  const bool summarized = summary_of(live, summary);
+  const f64 live_instances = number(summary, "instances");
+  const f64 pond = pond_volume_m3();
+  if constexpr (!k_claim_both) {  // either capability off: the scene is refused
+    if (live.exit_code != 3) {
+      CHECK(live.exit_code == 1);
+      CHECK(live.output.find("which this build does not have") != std::string::npos);
+    }
+  } else if (live.exit_code == 3) {
+    MESSAGE("engine-view unavailable here: " << live.output);
+  } else {
+    REQUIRE_MESSAGE(live.exit_code == 0, live.output);
+    CHECK(live.output.find("engine-view: live water \"claim\" starts from the baked body "
+                           "\"pond\", which stays drawn baked: nothing draws the live domain "
+                           "(the scene has no grid body)") != std::string::npos);
+    CHECK(live.output.find("is not drawn baked") == std::string::npos);
+    REQUIRE_MESSAGE(summarized, live.output);
+    const JsonValue* block = summary.find("live_water");
+    REQUIRE_MESSAGE(block != nullptr, live.output);
+    REQUIRE(block->is_object());
+    CHECK(std::string(block->find("tier")->as_string()) == "live");
+    const JsonValue* claimed = block->find("start_body_claimed");
+    REQUIRE(claimed != nullptr);
+    CHECK_FALSE(claimed->as_bool());
+    const JsonValue* because = block->find("start_body_baked_because");
+    REQUIRE(because != nullptr);
+    CHECK(std::string(because->as_string()) == "the scene has no grid body");
+    CHECK(std::fabs(number(*block, "volume_m3_tick0") - pond) <= pond / 16777216.0);
+    const Run baked = run_scene("baked");
+    REQUIRE_MESSAGE(baked.exit_code == 0, baked.output);
+    JsonValue baked_summary;
+    REQUIRE_MESSAGE(summary_of(baked, baked_summary), baked.output);
+    CHECK(live_instances == 2.0);
+    CHECK(number(baked_summary, "instances") == live_instances);
   }
 }
 

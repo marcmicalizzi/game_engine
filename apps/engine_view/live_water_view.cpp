@@ -199,6 +199,7 @@ struct State {
   f64 bed_point_diff_max_m = 0.0;
   std::string start_body;
   bool start_claimed = false;  // R266: the reader made no mesh of it (`SceneData::live_water_start`)
+  std::string start_baked;     // R266: why an unclaimed start body stays drawn baked, or empty
   std::string body_not_drawn;  // W212: why the scene's grid body stays parked, or empty
   const f64* world_rate = nullptr;
   bool said_freeze = false;
@@ -253,7 +254,7 @@ void observe_tick(void* user, const FlySession& session, const input::InputState
 
 }  // namespace
 
-bool live_water_claims() noexcept { return true; }
+bool live_water_claims(bool lifts_grid) noexcept { return lifts_grid; }
 
 bool live_water_flight(bool restart_here, bool recorded, f64 world_rate, std::string* error) {
   if (!g_state || !g_state->scheduler) return true;
@@ -419,15 +420,21 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
         return false;
       }
       state->renderer = &renderer;
-      // R266: said once, what the scene's drawing left out, and whether anything draws the pool.
+      // R266: said once, what the scene's drawing left out; the reader claims the body only where
+      // a grid body draws the domain, so an unclaimed one stays drawn baked, and why is said.
       if (state->start_claimed)
         std::fprintf(stderr,
                      "engine-view: live water \"%s\" starts from the baked body \"%s\", which is "
-                     "its water at tick 0 and is not drawn baked%s\n",
-                     domain.name.c_str(), domain.start_body.c_str(),
-                     state->body != ~0u     ? ""
-                     : grid_body.empty()    ? ", and no grid body draws the domain"
-                                            : ", and this run lifts no grid body to draw it");
+                     "its water at tick 0 and is not drawn baked\n",
+                     domain.name.c_str(), domain.start_body.c_str());
+      else if (!domain.start_body.empty() && state->body == ~0u) {
+        state->start_baked = grid_body.empty() ? "the scene has no grid body"
+                                               : "this run lifts no grid body";
+        std::fprintf(stderr,
+                     "engine-view: live water \"%s\" starts from the baked body \"%s\", which "
+                     "stays drawn baked: nothing draws the live domain (%s)\n",
+                     domain.name.c_str(), domain.start_body.c_str(), state->start_baked.c_str());
+      }
     }
   }
   // W212: a grid body nothing lifts stays parked under the ground; said, not silent. The state
@@ -525,6 +532,7 @@ JsonValue live_water_summary() {
   if (!s.start_body.empty()) {
     out.set("start_body", s.start_body);
     out.set("start_body_claimed", s.start_claimed);  // R266: not drawn baked
+    if (!s.start_baked.empty()) out.set("start_body_baked_because", s.start_baked);
   }
   water_live::Account account;
   std::string error;
@@ -584,7 +592,7 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
   return false;
 }
 
-bool live_water_claims() noexcept { return false; }
+bool live_water_claims(bool) noexcept { return false; }
 void live_water_frame(u64, f64) {}
 bool live_water_flight(bool, bool, f64, std::string*) { return true; }
 void live_water_attach(FlySession&, u32, const f64*) {}
