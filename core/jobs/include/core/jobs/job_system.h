@@ -89,14 +89,24 @@ class Counter {
 
   // Blocks the calling thread without helping. Prefer JobSystem::wait. Blocks while jobs are
   // outstanding; spins through the short window between the last signal's notify and its mark
-  // coming off, which no notify follows.
+  // coming off, which no notify follows. **Past a few spins it yields the processor** (R228;
+  // jobs.md, "A counter outlives its last signal"): a waiter above the signaller's priority, woken
+  // on the one CPU the signaller can run on, preempts it inside that window, and a spin that never
+  // yields holds the CPU the mark's removal needs (150 to 290 ms on this machine, measured
+  // in priority_tests.cpp). `yield_thread` is SwitchToThread, documented to yield "to another
+  // thread that is ready to run on the current processor", naming no priority, for up to a time
+  // slice; Sleep(0) leaves the caller ready, so a raised caller is the one chosen again. Linux:
+  // sched_yield. The usual window, closed within the spins, costs no system call.
   void wait_blocking() noexcept {
     u32 v = state_.load(std::memory_order_acquire);
+    u32 spins = 0;
     while (v != 0) {
       if ((v & k_count_mask) != 0)
         state_.wait(v, std::memory_order_acquire);
-      else
+      else if (++spins <= k_notify_spins)
         platform::pause_cpu();
+      else
+        platform::yield_thread();
       v = state_.load(std::memory_order_acquire);
     }
   }
@@ -108,6 +118,9 @@ class Counter {
   // has not returned (more than one only when a counter is added to again as it reaches zero).
   static constexpr u32 k_notifying = 1u << 28;
   static constexpr u32 k_count_mask = k_notifying - 1;
+  // Pauses through the notify window before `wait_blocking` yields (about 6 us at 45 ns a pause,
+  // several times a notify's return on an uncontended CPU).
+  static constexpr u32 k_notify_spins = 128;
   alignas(64) std::atomic<u32> state_{0};
   std::atomic<u32> queued_{0};  // scheduled with this counter and not yet started; a hint
 };
