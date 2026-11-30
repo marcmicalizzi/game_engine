@@ -69,8 +69,8 @@ f64 number(const JsonValue& block, const char* key) {
 // reach and the half metre under the bank, ends at z = 1.5) and a bankfull width of 6 m (W211's
 // rule reached 3 m from the line, to z = 0), and a live domain of 0.25 m cells
 // from (-6, -2) whose extent along z is `size_z` and whose `edges` are the block's own text.
-std::string meets_scene(f64 size_z, const char* edges) {
-  char text[4096];
+std::string meets_scene(f64 size_z, const char* edges, const char* channels = "") {
+  char text[6144];
   std::snprintf(text, sizeof text,
                 R"({"format": "engine.scene.v1", "name": "live water meets a brook",
   "terrain": {"size": 161, "extent": 40, "seed": 1, "dune_height": 0, "dune_wavelength": 40},
@@ -79,10 +79,10 @@ std::string meets_scene(f64 size_z, const char* edges) {
     "width_m": [6, 6, 6], "depth_m": [0.2, 0.2, 0.2], "slope": [0.0001, 0.0001, 0.0001],
     "discharge_m3s": [0.2, 0.2, 0.2], "speed_mps": [0.5, 0.5, 0.5],
     "froude": [0.357, 0.357, 0.357], "wet_left_m": [1, 1, 1], "wet_right_m": [1, 1, 1],
-    "flags": [0, 0, 0]}],
+    "flags": [0, 0, 0]}%s],
   "live_water": {"name": "pool", "tier": "Live", "origin": [-6, -0.5, -2],
     "size": [12, %.2f], "cell_m": 0.25, "manning": 0.04, "bed_from_ground": true%s}})",
-                size_z, edges);
+                channels, size_z, edges);
   return text;
 }
 
@@ -176,8 +176,8 @@ TEST_CASE("engine-view: an open edge against the brook hands its outflow to it, 
     CHECK(out > 0.05 * number(*block, "source_m3"));
     CHECK(out >= 100.0 * number(*block, "account_bound_m3"));
     CHECK(std::fabs(number(*block, "account_drift_m3")) <= number(*block, "account_bound_m3"));
-    MESSAGE("into the brook: source " << number(*block, "source_m3") << " out " << out
-                                      << " held " << number(*block, "volume_m3") << " drift "
+    MESSAGE("into the brook: source " << number(*block, "source_m3") << " out " << out << " held "
+                                      << number(*block, "volume_m3") << " drift "
                                       << number(*block, "account_drift_m3") << " bound "
                                       << number(*block, "account_bound_m3"));
     // The same domain with its south edge open instead lets its water into nothing.
@@ -193,5 +193,53 @@ TEST_CASE("engine-view: an open edge against the brook hands its outflow to it, 
     CHECK(std::string((*edges2)[0].find("edge")->as_string()) == "south");
     CHECK(std::string((*edges2)[0].find("meets")->as_string()) == "nothing");
     CHECK(std::string((*edges2)[0].find("meets_kind")->as_string()) == "nothing");
+  }
+}
+
+TEST_CASE("engine-view: a rill that runs in through an edge is a source of its discharge") {
+  // W223, part 3 (water_live.md, "A stream that runs in"): a rill heading north along x = 0 whose
+  // last station stands half a cell south of the domain's south edge (z = -2), 0.1 m^3/s, its wet
+  // reach 0.5 m either side. It enters over the edge's four cells under that reach, and what the
+  // sources gave is the rill's discharge over the card's time.
+  const test::TempDir tmp("live_water_meets_in");
+  const std::string scene = tmp.file("scene.json");
+  REQUIRE(io::write_file(scene, meets_scene(3.5, "", R"(, {"name": "rill",
+    "points": [[0, 0.15, -12], [0, 0.15, -2.125]],
+    "width_m": [1, 1], "depth_m": [0.15, 0.15], "slope": [0.0001, 0.0001],
+    "discharge_m3s": [0.1, 0.1], "speed_mps": [0.3, 0.3], "froude": [0.25, 0.25],
+    "wet_left_m": [0.5, 0.5], "wet_right_m": [0.5, 0.5], "flags": [0, 0]})")) == io::Status::Ok);
+  const Run run = run_view({"--scene", scene, "--offscreen", "--frames", "120", "--width", "64",
+                            "--height", "36", "--audio", "off"});
+  if constexpr (!k_live_and_baked) {
+    if (run.exit_code != 3) CHECK(run.exit_code == 1);
+  } else if (run.exit_code == 3) {
+    MESSAGE("engine-view unavailable here: " << run.output);
+  } else {
+    REQUIRE_MESSAGE(run.exit_code == 0, run.output);
+    CHECK(run.output.find("the baked channel \"rill\" runs in through its south edge") !=
+          std::string::npos);
+    JsonValue summary;
+    REQUIRE_MESSAGE(summary_of(run, summary), run.output);
+    const JsonValue* block = summary.find("live_water");
+    REQUIRE_MESSAGE((block != nullptr && block->is_object()), run.output);
+    CHECK(number(*block, "ticks_stepped") == 120.0);
+    const JsonValue* inflows = block->find("inflows");
+    REQUIRE((inflows != nullptr && inflows->is_array() && inflows->size() == 1));
+    const JsonValue& rill = (*inflows)[0];
+    CHECK(std::string(rill.find("edge")->as_string()) == "south");
+    CHECK(std::string(rill.find("channel")->as_string()) == "rill");
+    CHECK(number(rill, "discharge_m3s") == doctest::Approx(0.1));
+    CHECK(number(rill, "cells") == 4.0);
+    CHECK(number(*block, "discharge_m3s") == doctest::Approx(0.1));
+    // The sources gave the rill's discharge over the card's time, less what is still owed.
+    const f64 owed = 0.1 * number(*block, "time_s");
+    CHECK(owed > 0.19);
+    CHECK(std::fabs(number(*block, "source_m3") + number(*block, "source_remainder_m3") - owed) <=
+          1e-4 * owed);
+    CHECK(number(*block, "volume_m3") > 0.9 * owed);
+    CHECK(std::fabs(number(*block, "account_drift_m3")) <= number(*block, "account_bound_m3"));
+    MESSAGE("the rill: source " << number(*block, "source_m3") << " held "
+                                << number(*block, "volume_m3") << " drift "
+                                << number(*block, "account_drift_m3"));
   }
 }

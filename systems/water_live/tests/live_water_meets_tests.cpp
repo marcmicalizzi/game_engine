@@ -176,3 +176,60 @@ TEST_CASE("water_live: an open edge meets the baked water drawn just past it, or
   REQUIRE_MESSAGE(water_live::domain_from_block(block, d, &error, nullptr, &waters), error);
   CHECK(d.meets[water_live::k_edge_north].name.empty());
 }
+
+TEST_CASE("water_live: a channel that runs in through an edge is a source of its discharge") {
+  // W223, part 3 (water_live.md, "A stream that runs in"): a rill heading north whose last station
+  // stands a quarter metre south of the domain's south edge (z = -50), its wet reach 0.75 m either
+  // side of x = 102, 0.3 m^3/s there.
+  scene::LiveWater block = meets_block();
+  std::vector<scene::WaterChannel> channels(1);
+  channels[0].name = "rill";
+  for (const f64 z : {-56.0, -50.25}) {
+    channels[0].points.push_back(WorldPos{102.0, 2.1, z});
+    channels[0].width_m.push_back(2.0f);
+    channels[0].wet_left_m.push_back(0.75f);
+    channels[0].wet_right_m.push_back(0.75f);
+    channels[0].discharge_m3s.push_back(0.3f);
+  }
+  water_live::DomainWaters waters;
+  waters.channels = {channels.data(), channels.size()};
+  Drawn drawn;
+  drawn.half = 0.0;  // its sheet ends at its last station, outside the domain
+  waters.drawn = water_live::BakedDrawn{&drawn_at, &drawn};
+  DomainDesc d;
+  std::string error;
+  REQUIRE_MESSAGE(water_live::domain_from_block(block, d, &error, nullptr, &waters), error);
+  REQUIRE(d.inflows.size() == 1);
+  const water_live::EdgeInflow& in = d.inflows[0];
+  CHECK(in.channel == "rill");
+  CHECK(in.edge == water_live::k_edge_south);
+  // The south row's centres at x = 101.25 to 102.75 (cells 2 to 5) are under the wet reach.
+  CHECK(in.first == 2);
+  CHECK(in.last == 5);
+  CHECK(in.discharge_m3s == doctest::Approx(0.3));
+  CHECK(d.discharge_m3s == doctest::Approx(0.3));
+  REQUIRE(d.source_m_per_s.size() == d.bed_m.size());
+  f64 sum = 0.0;
+  for (const f64 r : d.source_m_per_s)
+    sum += r * 0.25;
+  CHECK(sum == doctest::Approx(0.3));
+  CHECK(d.source_m_per_s[0 * 8 + 2] == doctest::Approx(0.3));
+  CHECK(d.source_m_per_s[0 * 8 + 1] == 0.0);
+  CHECK(d.source_m_per_s[1 * 8 + 3] == 0.0);  // the edge's own row only
+  // Heading away from the domain it is no source: its last stretch runs south, from 0.1 m outside
+  // the edge to 0.25 m outside it.
+  channels[0].points[0].z = -50.1;
+  REQUIRE(water_live::domain_from_block(block, d, &error, nullptr, &waters));
+  CHECK(d.inflows.empty());
+  CHECK(d.source_m_per_s.empty());
+  // Nor is a course that ends more than two cells short of the edge.
+  channels[0].points[0].z = -56.0;
+  channels[0].points[1].z = -51.25;
+  REQUIRE(water_live::domain_from_block(block, d, &error, nullptr, &waters));
+  CHECK(d.inflows.empty());
+  // A baked tier steps nothing and takes nothing in.
+  channels[0].points[1].z = -50.25;
+  block.tier = scene::LiveWaterTier::Baked;
+  REQUIRE(water_live::domain_from_block(block, d, &error, nullptr, &waters));
+  CHECK(d.inflows.empty());
+}

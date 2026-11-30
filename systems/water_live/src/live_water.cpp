@@ -378,6 +378,84 @@ void edge_meets(const scene::LiveWater& block, const DomainWaters& waters, EdgeM
   if (cells_asked != nullptr) *cells_asked += asked;
 }
 
+void edge_inflows(const scene::LiveWater& block, std::span<const scene::WaterChannel> channels,
+                  Vector<EdgeInflow>& out) {
+  out.clear();
+  u32 nx = 0, ny = 0;
+  grid_of(block, nx, ny);
+  if (nx == 0 || ny == 0) return;
+  const f64 cell = static_cast<f64>(block.cell_m);
+  const f64 reach = static_cast<f64>(k_meet_rows) * cell;
+  const Rect d = domain_rect(block);
+  for (u32 k = 0; k < static_cast<u32>(channels.size()); ++k) {
+    const scene::WaterChannel& c = channels[k];
+    const u32 n = static_cast<u32>(c.points.size());
+    if (n < 2 || c.discharge_m3s.empty()) continue;
+    const WorldPos& p = c.points[n - 1];
+    const WorldPos& q = c.points[n - 2];
+    const f64 hx = p.x - q.x;
+    const f64 hz = p.z - q.z;
+    const f64 length = std::sqrt(hx * hx + hz * hz);
+    if (!(length > 0.0)) continue;
+    for (u32 e = 0; e < 4; ++e) {
+      // How far the station stands outside the edge's line, where it is along the edge, and the
+      // inward normal.
+      f64 outside = 0.0, along = 0.0, in_x = 0.0, in_z = 0.0;
+      u32 cells = nx;
+      if (e == k_edge_west) {
+        outside = d.x0 - p.x;
+        along = p.z - d.z0;
+        in_x = 1.0;
+        cells = ny;
+      } else if (e == k_edge_east) {
+        outside = p.x - d.x1;
+        along = p.z - d.z0;
+        in_x = -1.0;
+        cells = ny;
+      } else if (e == k_edge_south) {
+        outside = d.z0 - p.z;
+        along = p.x - d.x0;
+        in_z = 1.0;
+      } else {
+        outside = p.z - d.z1;
+        along = p.x - d.x0;
+        in_z = -1.0;
+      }
+      const f64 extent = static_cast<f64>(cells) * cell;
+      if (outside < 0.0 || outside > reach || along < 0.0 || along > extent) continue;
+      if (!(hx * in_x + hz * in_z > 0.0)) continue;  // heading out, or along the edge
+      // The edge's cells whose centres on the edge's line lie within the station's wet reach,
+      // left the side of (-hz, hx).
+      const f64 lx = -hz / length;
+      const f64 lz = hx / length;
+      const f64 wet_l = c.wet_left_m.empty() ? 0.0 : static_cast<f64>(c.wet_left_m[n - 1]);
+      const f64 wet_r = c.wet_right_m.empty() ? 0.0 : static_cast<f64>(c.wet_right_m[n - 1]);
+      EdgeInflow in;
+      in.channel = c.name;
+      in.index = k;
+      in.edge = e;
+      bool any = false;
+      for (u32 i = 0; i < cells; ++i) {
+        const f64 s = (i + 0.5) * cell;
+        const f64 x = e == k_edge_west ? d.x0 : (e == k_edge_east ? d.x1 : d.x0 + s);
+        const f64 z = e == k_edge_south ? d.z0 : (e == k_edge_north ? d.z1 : d.z0 + s);
+        const f64 lateral = (x - p.x) * lx + (z - p.z) * lz;
+        if (lateral < -wet_r || lateral > wet_l) continue;
+        if (!any) in.first = i;
+        in.last = i;
+        any = true;
+      }
+      if (!any) {  // a stream narrower than a cell: the cell it enters through
+        const f64 i = std::floor(along / cell);
+        in.first = in.last = i >= static_cast<f64>(cells) ? cells - 1 : static_cast<u32>(i);
+      }
+      in.discharge_m3s = static_cast<f64>(c.discharge_m3s[c.discharge_m3s.size() - 1]);
+      out.push_back(std::move(in));
+      break;  // one edge a stream
+    }
+  }
+}
+
 bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::string* error,
                        const DomainGround* ground, const DomainWaters* waters) {
   out = DomainDesc{};
@@ -464,6 +542,21 @@ bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::stri
           if (inside((x + 0.5) * cell, (y + 0.5) * cell, src.min, src.max))
             out.source_m_per_s[y * out.grid.nx + x] += rate;
       out.discharge_m3s += q;
+    }
+  }
+  // W223: a baked channel that runs in through an edge is a source over the edge's own row of
+  // cells under its wet reach (water_live.md, "A stream that runs in").
+  if (out.live && waters != nullptr) {
+    edge_inflows(block, waters->channels, out.inflows);
+    if (!out.inflows.empty() && out.source_m_per_s.empty()) out.source_m_per_s.resize(cells, 0.0);
+    for (const EdgeInflow& in : out.inflows) {
+      const f64 rate = in.discharge_m3s / (static_cast<f64>(in.last - in.first + 1) * cell * cell);
+      for (u32 i = in.first; i <= in.last; ++i) {
+        const u32 x = in.edge == k_edge_west ? 0 : (in.edge == k_edge_east ? out.grid.nx - 1 : i);
+        const u32 y = in.edge == k_edge_south ? 0 : (in.edge == k_edge_north ? out.grid.ny - 1 : i);
+        out.source_m_per_s[y * out.grid.nx + x] += rate;
+      }
+      out.discharge_m3s += in.discharge_m3s;
     }
   }
   const f64 datum = block.origin.y;

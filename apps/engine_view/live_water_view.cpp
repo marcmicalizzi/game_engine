@@ -296,7 +296,8 @@ struct State {
   // W223: what the rule beside baked water asked of the water's footprints, and took.
   u64 baked_cells_asked = 0;
   f64 baked_check_ms = 0.0;
-  water_live::EdgeMeets meets[4];  // W223: what each open edge hands its outflow to
+  water_live::EdgeMeets meets[4];          // W223: what each open edge hands its outflow to
+  Vector<water_live::EdgeInflow> inflows;  // W223: the streams that run in
   const f64* world_rate = nullptr;
   bool said_freeze = false;
   // W192: the renderer, and the scene's body drawn from this domain (its live body index), or ~0u.
@@ -460,10 +461,26 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
     }
   }
   state->start_body = domain.start_body;
+  if (domain.live && !domain.start_body.empty())
+    std::fprintf(stderr,
+                 "engine-view: live water \"%s\" starts from the baked body \"%s\", which is still "
+                 "drawn baked (R266)\n",
+                 domain.name.c_str(), domain.start_body.c_str());
+  state->name = domain.name;
+  state->live = domain.live;
+  state->grid = domain.grid;
   state->baked_cells_asked = domain.baked_cells_asked;
   state->baked_check_ms = domain.baked_check_ms;
-  // W223 (water_live.md, "An open edge meets the water beside it"): said once at the load, for each
-  // open edge that gives its water to baked water.
+  // W223 (water_live.md, "A stream that runs in" and "An open edge meets the water beside it"):
+  // said once at the load, each stream that runs in and each open edge that gives its water to
+  // baked water.
+  state->inflows = domain.inflows;
+  for (const water_live::EdgeInflow& in : domain.inflows)
+    std::fprintf(stderr,
+                 "engine-view: live water \"%s\": the baked channel \"%s\" runs in through its %s "
+                 "edge, %.4g m^3/s over %u of its cells, a source\n",
+                 domain.name.c_str(), in.channel.c_str(), water_live::k_edge_names[in.edge],
+                 in.discharge_m3s, in.last - in.first + 1);
   for (u32 e = 0; e < 4; ++e) {
     state->meets[e] = domain.meets[e];
     const water_live::EdgeMeets& m = domain.meets[e];
@@ -475,14 +492,6 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
                  domain.name.c_str(), water_live::k_edge_names[e], m.channel ? "channel" : "body",
                  m.name.c_str(), m.cells, m.edge_cells);
   }
-  if (domain.live && !domain.start_body.empty())
-    std::fprintf(stderr,
-                 "engine-view: live water \"%s\" starts from the baked body \"%s\", which is still "
-                 "drawn baked (R266)\n",
-                 domain.name.c_str(), domain.start_body.c_str());
-  state->name = domain.name;
-  state->live = domain.live;
-  state->grid = domain.grid;
   if (domain.live) {
     std::string why;
     if (!state->water.create(device, domain, water_live::LiveOptions{}, &why)) {
@@ -613,11 +622,6 @@ JsonValue live_water_summary() {
   edge(edges.south, "south");
   edge(edges.north, "north");
   out.set("open_edges", open);
-  out.set("discharge_m3s", s.water.discharge_m3s());
-  out.set("source_m3", st.source_m3);
-  out.set("source_owed_m3", s.water.discharge_m3s() * st.time_s);
-  out.set("open_out_m3", st.open_out_m3);
-  out.set("roundoff_m3", st.roundoff_m3);
   // W223: the rule beside baked water's questions and what they took (0 for a scene with none).
   out.set("baked_cells_asked", s.baked_cells_asked);
   out.set("baked_check_ms", s.baked_check_ms);
@@ -640,7 +644,24 @@ JsonValue live_water_summary() {
     if (open_count == 1) item.set("out_m3", st.open_out_m3);
     crossings.push_back(std::move(item));
   }
-  out.set("edges", std::move(crossings));  if (!s.start_body.empty()) {
+  out.set("edges", std::move(crossings));
+  // W223: the streams that run in (their discharge is in `discharge_m3s` and the sources' sums).
+  JsonValue inflows = JsonValue::array();
+  for (const water_live::EdgeInflow& in : s.inflows) {
+    JsonValue item = JsonValue::object();
+    item.set("edge", water_live::k_edge_names[in.edge]);
+    item.set("channel", in.channel);
+    item.set("discharge_m3s", in.discharge_m3s);
+    item.set("cells", u64{in.last - in.first + 1});
+    inflows.push_back(std::move(item));
+  }
+  out.set("inflows", std::move(inflows));
+  out.set("discharge_m3s", s.water.discharge_m3s());
+  out.set("source_m3", st.source_m3);
+  out.set("source_owed_m3", s.water.discharge_m3s() * st.time_s);
+  out.set("open_out_m3", st.open_out_m3);
+  out.set("roundoff_m3", st.roundoff_m3);
+  if (!s.start_body.empty()) {
     out.set("start_body", s.start_body);
     out.set("start_body_drawn_baked", true);  // R266
   }
