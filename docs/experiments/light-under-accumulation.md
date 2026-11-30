@@ -97,14 +97,40 @@ host and still on the screen, asks whether last frame's sample lies outside the 
 of this frame's nine by more than the margin (`light_margin`, a quarter of the brighter). The
 offsets move a sample by under a pixel, so a still picture's last sample is bracketed by this
 one's 3 × 3; one that is not saw other light. Then the pixel is clipped as a moving pixel is
-(`clip`) or takes this frame's sample alone (`cut`). It needs no word from the resolve, so it sees
-every light that changes over a still surface, on both tiers: the sun's shadow from a moving
-caster, a point light's, the bounce's change. What it cannot see: an edge slower than about a pixel
-a frame, whose change the offsets could have made (it still follows over the blend's length), and
-a swaying tree's own leaves, which are not rigid and are not asked (R194's ground is untouched). It
-runs only on a frame where something that casts can move (a deformed-vertex pool, an instance the
-host moved), so a scene where nothing can draws the same bytes, and costs 8 bytes a pixel kept
-(66 MB at 3840 × 2160) while the switch is on, nothing while it is off.
+(`clip`) or takes this frame's sample alone (`cut`). It needs no word from the resolve, so it
+answers to any change of light over a still surface, on both tiers, whatever its cause: the sun's
+shadow from a moving caster, and also **the fires' flicker and the bounce's change over rigid
+ground, which it takes too when the frame's gate is open** (a flicker that moves a pixel's Y by
+more than a third of the brighter takes the lit pool's pixels that frame). It runs only on a frame
+where something that casts can move (a deformed-vertex pool, an instance the host moved), so a
+scene where nothing can draws the same bytes; but **the gate opens when a pool exists**, so in the
+forest it is open on every frame, wind or no wind. It keeps 8 bytes a pixel while the switch is
+on: 66 MB at 3840 × 2160 and **199 MB at the owner's 11520 × 2160**; nothing while it is off.
+
+**What it does not reach, and what it risks** (the row's open questions, 2026-11-30):
+
+- **A deformed surface is never asked.** The rigid test leaves out every instance with a deform
+  word, and a sward is a deformed field, as water is: lit ground covered by grass is helped only
+  where the grass itself moves past the motion match, and in a breeze it does not. So the owner
+  judges it on bare ground, a path, rock or a trunk beside grass, not on the grass; a shadow on
+  grass is what the witness from the sun's ray (a, row R278) would reach. A swaying tree's own
+  leaves are not asked either (R194's crowns are not asked; the palm case holds its own pixels
+  within two codes of `off`, below). A crown drawn as a rigid instance (a far form or impostor, a
+  tree with no deform record) **is** asked, and its leaves over its own leaves are one instance:
+  the thin-leaf fault could come back there under `clip`. Not measured tonight.
+- **An edge slower than about a pixel a frame** is a change the offsets could have made and is
+  only partly caught: at 0.54 pixels a frame the box's trail at age 1 is 25.9 codes with `clip`
+  against 34.1 with `off` (the table below).
+- **A pan slower than the motion match** (0.25 pixels a frame) is compared at the same pixel
+  without reprojection, and last frame's sample can then lie up to 1.25 pixels from this frame's
+  centre, past the 3 × 3: a hard edge on a rigid surface can be taken under such a turn. Under
+  `clip` that is a clip a moving pixel would have had anyway; under `cut` the pixel shows one raw
+  sample.
+- **The frame's own noise.** The witness compares last frame's raw sample with this frame's raw
+  3 × 3, so noise that moves a pixel's Y by a third between frames (the bounce's samples, a
+  one-ray penumbra, a sub-pixel glint or texel at the mip's limit) takes still pixels too, and
+  each one taken is clipped or restarted. What a still view whose frames vary measured is below
+  ("A still view whose frames vary").
 
 ## What the case measured
 
@@ -155,7 +181,67 @@ step is. The still edge is the same bytes on this tier too (0.15 codes from the 
 place so the witness is gated on: the 32nd frame is **the same bytes** with `clip` as with `off`
 (0 pixels differ), and both stand 0 codes rms from `mean` mode's converged frame over the 47
 pixels of the shadow's edge (the ray-traced sun's edge on this flat ground is the same in every
-offset's frame here). Neither tier's crowns are asked (a deformed instance is never witnessed).
+offset's frame here), so it shows nothing about a frame that varies: the next part does.
+
+### A still view whose frames vary
+
+The still edge above shows nothing about a frame that varies. So a second still view whose frames
+do vary (`light trails: a still view whose frames vary ...`, the reader's first finding): the
+ground and the box sample a grey noise texture, 512 texels square, one value a texel from 0.15 to
+0.85, a texel about a pixel wide from the held eye (the mip's limit, where the offsets change most);
+the bounce on where the device traces (`renderer.gi.mode bounce` with the guide and the memory: its
+cache's samples change every frame); the box moved once in place by the host so the gate is open;
+nothing moves. Each rule flies 32 frames and its last is held against `mean` mode's converged
+cycle, rms luma over the ground away from the box. **The promise** written as a check: with nothing
+moving, `clip` and `cut` stand no further from that picture than a quarter more than `off`.
+
+| 512 × 288, 32 frames held | `off` | `clip` | `cut` |
+|---|---|---|---|
+| the RTX 5090, rays and the bounce: codes rms from the converged mean | 0.50 | 0.99 | 4.04 |
+| pixels the witness took a frame (of 116,772 ground pixels) | 0 | 3,439 (2.9 %) | 3,439 |
+| the vertex tier and the maps (`titanxp`), no bounce: codes rms | 0.50 | 0.99 | 4.05 |
+| pixels the witness took a frame | 0 | 3,430 (2.9 %) | 3,430 (2.9 %) |
+
+**The promise does not hold** (RTX 5090, `msvc-debug`, 2026-11-30 01:34, other rows' work beside
+it; codes and counts, never times). With nothing moving the witness takes about 3 % of the still
+ground a frame, from the frame's own variation alone, and the vertex tier, with the maps and no
+bounce, takes as many and stands as far (01:50 to 02:15): so the cause is the texel at the mip's
+limit under the offsets, not the bounce, and any textured rigid ground in the forest has it. Each
+pixel it takes is set back: `clip` clips it as a moving pixel
+(twice `off`'s distance from the converged picture) and `cut` restarts its history (eight times,
+4 codes rms, which is grain the eye sees on a still textured ground). So the case is committed as
+`may_fail`, the margin is not tuned to pass it, and the owner judges the switch knowing it: **on
+textured, still ground `clip` roughens a little and `cut` visibly**. A witness that takes no noise
+is the one from the sun's ray (a, R278); a wider margin would trade the shadow's trail back for
+the noise, and is a measurement for after the owner's walk, not a fix.
+
+### What holds the witness's own tests
+
+The flights above compare ground only, so they would pass with the witness's rigid and
+`ever_moved` tests taken out. The casters' own pixels hold them: the pixels that are the caster in
+both rules' last frames, away from its silhouette (whose history read reaches the ground behind,
+which the witness does change), are the same bytes with the switch on as off.
+
+- **The palm** (a deformed instance, the rigid test): the pixels whose 5 × 5 is all palm, because
+  its fronds move under a pixel a frame and the Catmull-Rom read takes texels up to two pixels
+  away. **They are not the same bytes**, which the brief asked: 7, 2 and 2 of about 8,300 differ (in
+  a breeze, a strong wind and a gale), and within the 3 × 3 24, 28 and 58 of about 14,000, by one
+  or two codes. No palm pixel is asked; its history read still reaches ground whose history the
+  witness changed, and the change spreads into the fronds' history by rounding. With the rigid
+  test taken out 125, 107 and 265 of the 8,300 differ, and within the 3 × 3 242, 179 and 347, by
+  up to 11, 18 and 29 codes. So the check is the gap between the two: no pixel inside the palm's
+  3 × 3 more than two codes from `off`, which fails with the test taken out at every wind. The
+  two codes are this run's guarded worst, said as such.
+- **The box held still and moved once in place** (the still view whose frames vary, `ever_moved`):
+  0 of its 26,390 pixels differ; with the test taken out 4,579 (`clip`) and 22,900 (`cut`) do, and
+  the case fails. The moving box's own pixels are compared too, and are 0 apart either way: it
+  moves past the motion match, so it is never asked whatever `ever_moved` says.
+- **The census** (`FrameStats::history_witnessed`): nothing with the switch off or on the still
+  edge, above zero on every flight where a shadow moved; with the word's count taken out of the
+  shader the box case fails at 4.6, 6.8 and 13.6 pixels a frame and the palm case at every wind.
+- The box case requires that at least three of its four speeds moved the shadow past the 3 × 3,
+  so a drift measured wrong no longer skips its checks, and the still edge compares `cut` as well
+  as `clip` (the same bytes as `off`, 0 codes from the mean, on the RTX 5090).
 
 ## On the forest staging
 
@@ -163,12 +249,10 @@ The staging (`scene-staging.json`, its own `--ddc` and `--materials-b69`), stand
 (`standing-path.json`), `renderer.flora.wind_strength=3.0`, 3840 × 2160, `--raster rt --shadows
 rt`, the bounce with `renderer.gi.guide` and `renderer.gi.memory`, micromaps, the accumulation on,
 the fires' lights on, `msvc-release`, 2026-11-29 23:05 to 23:24 local, the CPU 33 to 100 % others'
-and other rows' flights in the card's line between ours (upper bounds). The frame passes (the
-accumulation and the encode), median: main's copied-out build (b79's gated binaries) **1.563 ms**
-(p99 1.610, the frame 17.08); this build with `light_follow=clip` **1.733** (p99 1.831, the frame
-17.30), but that flight was this binary's first staging load and so is not a side of a pair. **Not
-a figure**: the card's line stood four to seven deep, ten minutes and more a slot, and the
-interleaved pairs (three of each) were not flown. What the one pair says is the order: about
-0.17 ms at 4K in the pass, which is the nine extra loads and the store a pixel and the two 33 MB
-buffers' traffic, so the witness is not free and stays off until the owner has walked it.
-`light_follow=off` records nothing new (no buffer, no read) and draws main's frame.
+and other rows' flights in the card's line between ours. The row's one flight of its own build
+was that binary's first staging load, beside a copied-out main, so it is not a side of a pair and
+no cost is taken from it: **the witness's cost is unmeasured**, and it stays off until the owner
+has walked it and the pairs are flown. `light_follow=off` records nothing new (no buffer, no read)
+and draws main's frame; that its pipeline costs nothing is by reading, not by a pair.
+
+STAGING PAIRS: measured at the join (R272-measure).

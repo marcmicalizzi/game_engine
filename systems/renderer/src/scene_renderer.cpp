@@ -2602,6 +2602,7 @@ void SceneRenderer::collect_slot(u32 slot) {
     last.history_fresh = census.fresh;
     last.history_runs = census.runs;
     last.history_whole = census.whole;
+    last.history_witnessed = census.witnessed;
   }
   last.resolve_stop = resolve_stop_tunable(last.frame);
   last.light_cap_pixels = stats_.light_cap_pixels;  // R213

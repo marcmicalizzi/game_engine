@@ -305,6 +305,8 @@ struct FrameStats {
   u32 history_fresh = 0;
   u32 history_runs = 0;
   bool history_whole = false;
+  // The pixels the light's witness took (R272, `Census::witnessed`; not in the frame record, R279).
+  u32 history_witnessed = 0;
   // Every pass bucket, `gpu_<name>`, from the pass list above (T85). A frame past its capacity
   // without "ranges drop" takes the one-thread rule inside "ranges".
   ENGINE_RENDERER_PASS_BUCKETS(ENGINE_RENDERER_PASS_FIELD)

@@ -1,11 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R272",
-  "reason": "R272: the light's witness under the accumulation, its section in renderer.md and its grounding page's index line",
-  "date": "2026-11-29",
+  "reason": "R272: the light's witness under the accumulation, its section in renderer.md and its grounding page's index line; the mend: the witness's open questions (the gate always open in the forest, a sward not asked, noise on a still view measured, the memory at the owner's width) and how its cases hold it",
+  "date": "2026-11-30",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/renderer.md": 2096,
+    "page:docs/subsystems/renderer.md": 3568,
     "page:docs/experiments/README.md": 407
   }
 }

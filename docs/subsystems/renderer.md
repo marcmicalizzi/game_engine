@@ -8796,17 +8796,33 @@ host and still on the screen, where last frame's sample lies outside the least a
 this frame's nine by more than `light_margin` (0.25 of the brighter), and the pixels beside one so
 taken last frame; there the history is clipped as a moving pixel's is (`clip`) or not taken
 (`cut`). The pass keeps each frame's sample as shown, one f32 a pixel in two buffers swapped as its
-images are (8 bytes a pixel, 66 MB at 3840 × 2160, counted by `accumulation_bytes`), a witnessed
-sample negated less one so the next frame reads the mark with the value. It runs only on a frame
-where something that casts can move (a deformed-vertex pool, an instance the host has moved): a
-scene where nothing can is drawn as it was to the byte. A swaying tree's own leaves are not rigid
-and are never asked, so R194's crowns are untouched; an edge slower than about a pixel a frame is
-a change the offsets could have made, and still follows over the blend's length, a little less.
-The census counts the pixels taken (its header's word 6, `Census::witnessed`).
+images are (8 bytes a pixel, 66 MB at 3840 × 2160 and 199 MB at 11520 × 2160, counted by
+`accumulation_bytes`), a witnessed sample negated less one so the next frame reads the mark with
+the value. It runs only on a frame where something that casts can move (a deformed-vertex pool, an
+instance the host has moved): a scene where nothing can is drawn as it was to the byte. **The gate
+opens when a pool exists**, so in the forest it is open on every frame, wind or no wind, and then
+any change of light over rigid ground is taken, not only a moving shadow: the fires' flicker, the
+bounce's change, and the frame's own noise where it moves a pixel's Y by a third: on a still
+textured ground under the bounce about 3 % of it a frame, `clip` standing twice and `cut` eight
+times as far from the converged picture as `off` ([the
+page](../experiments/light-under-accumulation.md#a-still-view-whose-frames-vary); a `may_fail`
+case). **A deformed instance is never asked**: a swaying tree's own leaves (R194's crowns; a crown
+drawn rigid, a far form, is asked), and a sward, so lit ground under grass is helped only where the
+grass itself moves past the match; a shadow on grass is the witness from the sun's ray's (R278). An edge slower than about a pixel a
+frame is a change the offsets could have made and is only partly caught (0.54 px a frame: 25.9
+codes at age 1 against 34.1); a pan slower than the match (0.25 px) compares at the same pixel and
+can take a hard edge, which under `cut` shows one raw sample. The census counts the pixels taken
+(its header's word 6, `Census::witnessed`, and `FrameStats::history_witnessed`; not in the frame
+record, R279).
 
 **Held by** `tests/light_trail_tests.cpp`: a box the host moves 4 m above a still ground at four
 speeds and the young palm in a breeze, a strong wind and a gale, each against a frame drawn fresh,
-and a still shadow's edge after two cycles the same bytes with the witness gated on as off.
+the casters' own pixels as off (the box's the same bytes, the palm's within two codes, its history
+read reaching changed ground; each fails with its test taken out); a still shadow's edge after two
+cycles the same bytes under `clip` and `cut` as off, the census taking nothing; and a still view
+whose frames vary (a noise texture, the bounce) against `mean` mode's cycle. In `msvc-debug` on
+the RTX 5090 the box takes 61 s, the still edge 17, the varying view 26 (its flights are flown
+once and read by its two cases) and the palm 110 (a row in `cmake/test-costs.txt`).
 
 ## Sampling over time: a reconstruction provider
 

@@ -25,6 +25,7 @@
 #include <domain/geometry/cluster.h>
 #include <domain/geometry/cluster_lod.h>
 #include <domain/gfx/device.h>
+#include <foundation/image/png.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/gpu_scene.h>
@@ -100,6 +101,7 @@ f64 luma(const Vector<u8>& color, u32 p) {
 struct MeshSource {
   Vector<Vec3> positions;
   Vector<Vec3> normals;
+  Vector<Vec2> uvs;  // a face's own square, read only by a textured scene
   Vector<u32> indices;
 };
 
@@ -112,6 +114,7 @@ void add_face(MeshSource& m, Vec3 origin, Vec3 du, Vec3 dv, u32 n) {
       const f32 t = static_cast<f32>(j) / static_cast<f32>(n);
       m.positions.push_back(origin + du * s + dv * t);
       m.normals.push_back(normal);
+      m.uvs.push_back(Vec2{s, t});
     }
   }
   for (u32 j = 0; j < n; ++j) {
@@ -146,9 +149,11 @@ MeshSource sheet_mesh() {
 }
 
 // The LOD builder's leaves as roots, so every frame draws the same cut (trail_tests.cpp's).
-bool leaves_as_roots(const MeshSource& source, geometry::ClusterLodMesh& out, std::string& error) {
+bool leaves_as_roots(const MeshSource& source, geometry::ClusterLodMesh& out, std::string& error,
+                     bool uvs = false) {
   geometry::AttributeSource attributes;
   attributes.normals = std::span<const Vec3>(source.normals.data(), source.normals.size());
+  if (uvs) attributes.uvs = std::span<const Vec2>(source.uvs.data(), source.uvs.size());
   if (!geometry::build_cluster_lod(
           std::span<const Vec3>(source.positions.data(), source.positions.size()),
           std::span<const u32>(source.indices.data(), source.indices.size()),
@@ -187,21 +192,55 @@ SceneInstance box_at(f32 step, u32 k) {
   return placed(1, Vec3{step * (static_cast<f32>(k) - 15.0f), 4.0f, 0.0f}, Vec3{1.0f, 1.0f, 1.0f});
 }
 
-bool make_rigid_scene(f32 step, SceneData& out, std::string& error) {
+// A grey of white noise, 512 texels square, one value a texel from 0.15 to 0.85: on the 12 m ground
+// a texel is 2.3 cm, about a pixel at 512 x 288 from the held eye, so the offsets move every
+// pixel's sample across texels of other values (the mip's limit, where a still picture varies
+// most).
+bool noise_texture(assets::ImageRef& out) {
+  constexpr u32 k_side = 512;
+  Vector<u8> texels(k_side * k_side * 4);
+  for (u32 i = 0; i < k_side * k_side; ++i) {
+    u32 h = i * 0x9e3779b9u;
+    h ^= h >> 16;
+    h *= 0x85ebca6bu;
+    h ^= h >> 13;
+    const u8 v = static_cast<u8>(38u + (h & 0xffu) * 179u / 255u);
+    texels[i * 4] = v;
+    texels[i * 4 + 1] = v;
+    texels[i * 4 + 2] = v;
+    texels[i * 4 + 3] = 255;
+  }
+  out.name = "noise";
+  out.mime_type = "image/png";
+  return image::encode_png(k_side, k_side, 4, std::span<const u8>(texels.data(), texels.size()),
+                           out.bytes);
+}
+
+// `textured`: both meshes sample the noise above (the box's albedo raised to show it).
+bool make_rigid_scene(f32 step, SceneData& out, std::string& error, bool textured = false) {
   geometry::ClusterLodMesh parts[2];
-  if (!leaves_as_roots(sheet_mesh(), parts[0], error) ||
-      !leaves_as_roots(box_mesh(), parts[1], error) ||
+  if (!leaves_as_roots(sheet_mesh(), parts[0], error, textured) ||
+      !leaves_as_roots(box_mesh(), parts[1], error, textured) ||
       !geometry::merge_cluster_meshes(std::span<const geometry::ClusterLodMesh>(parts, 2), out.lod,
                                       out.parts, &error)) {
     return false;
   }
-  const f32 albedo[2] = {0.8f, 0.05f};
+  const f32 albedo[2] = {0.8f, textured ? 0.5f : 0.05f};
   for (u32 m = 0; m < 2; ++m) {
     SourceMesh source;
     assets::Material material;
     material.base_color = Vec4{albedo[m], albedo[m], albedo[m], 1.0f};
     material.metallic = 0.0f;
     material.roughness = 0.9f;
+    if (textured) {
+      assets::ImageRef image;
+      if (!noise_texture(image)) {
+        error = "cannot encode the noise texture";
+        return false;
+      }
+      source.data.images.push_back(std::move(image));
+      material.base_color_image = 0;
+    }
     source.data.materials.push_back(material);
     source.part_material.push_back(0);
     source.part_of_cluster.resize(out.parts[m].cluster_count, 0u);
@@ -297,6 +336,8 @@ struct LightTrail {
   f64 contrast = 0.0;  // lit ground against shadowed, in the last fresh frame
   f64 speed = 0.0;     // pixels a frame the shadow's edge moved: changed pixels over edge pixels
   f64 drift = 0.0;     // pixels a frame the shadow's centroid moved (a rigid caster's speed)
+  u64 witnessed = 0;   // the census's pixels the witness took, over the flight (census on)
+  CapturedFrame last;  // the accumulated renderer's last frame, with its ids
   bool ok = false;
   std::string error;
 };
@@ -327,6 +368,7 @@ LightTrail fly(Rig& accumulated, Rig& fresh, Setup setup) {
       out.error = accumulated.error + fresh.error;
       return out;
     }
+    out.witnessed += accumulated.renderer.stats().last.history_witnessed;
     // Lit or not by the fresh frame's luma against the middle of the ground's two levels, which the
     // first frame finds (the ground's brightest and darkest pixels).
     if (k == 0) {
@@ -439,7 +481,45 @@ LightTrail fly(Rig& accumulated, Rig& fresh, Setup setup) {
   out.speed = edges > 0 ? static_cast<f64>(changed) /
                               (static_cast<f64>(k_frames - 1) * (static_cast<f64>(edges) / 2.0))
                         : 0.0;
+  out.last = std::move(shot);
   out.ok = true;
+  return out;
+}
+
+// The pixels that are instance `id` in both frames with every pixel within `reach` so, how many of
+// them differ in colour and by how many codes at most. A silhouette's pixels are left out: the
+// history read there reaches the ground behind, whose history the witness does change. The
+// Catmull-Rom read takes texels up to two pixels from where the pixel was, so a reach of 2 leaves
+// a caster that moves under a pixel a frame (the palm's fronds) only pixels whose read is its own;
+// a rigid box that moves whole keeps its history's footprint on itself with a reach of 1.
+struct Own {
+  u32 pixels = 0;
+  u32 differ = 0;
+  u32 worst = 0;
+};
+
+Own own_pixels(const CapturedFrame& a, const CapturedFrame& b, u32 id, u32 reach = 1) {
+  Own out;
+  const u32 side = 2 * reach + 1;
+  for (u32 p = 0; p < (g_width * g_height); ++p) {
+    const u32 x = p % g_width;
+    const u32 y = p / g_width;
+    if (x < reach || y < reach || x + reach >= g_width || y + reach >= g_height) continue;
+    bool inside = true;
+    for (u32 n = 0; n < side * side; ++n) {
+      const u32 q = (y + n / side - reach) * g_width + (x + n % side - reach);
+      inside = inside && a.ids[q * k_id_words] == id && b.ids[q * k_id_words] == id;
+    }
+    if (!inside) continue;
+    ++out.pixels;
+    u32 apart = 0;
+    for (u32 c = 0; c < 3; ++c) {
+      const i32 d = static_cast<i32>(a.color[p * 4 + c]) - static_cast<i32>(b.color[p * 4 + c]);
+      apart = std::max(apart, static_cast<u32>(d < 0 ? -d : d));
+    }
+    out.differ += apart != 0 ? 1u : 0u;
+    out.worst = std::max(out.worst, apart);
+  }
   return out;
 }
 
@@ -492,9 +572,12 @@ TEST_CASE("light trails: a shadow the host moves over a still ground") {
     return;
   }
   ScopedTunable mode("renderer.reconstruction.accumulation", "on");
+  ScopedTunable census("renderer.reconstruction.census", "true");
   g_width = 512;
   g_height = 288;
   const f32 steps[] = {0.03f, 0.1f, 0.2f, 0.4f};
+  u32 moving = 0;    // the speeds whose shadow moved past the 3 x 3 (the checks below ran)
+  u32 own_seen = 0;  // the box's own pixels compared, over every speed
   for (const f32 step : steps) {
     CAPTURE(step);
     LightTrail off;
@@ -521,14 +604,31 @@ TEST_CASE("light trails: a shadow the host moves over a still ground") {
     report("cut, " + at, cut);
     CHECK(off.contrast > 40.0);
     CHECK(off.pixels[0] + off.pixels[1] + off.pixels[2] + off.pixels[3] > 40);
+    // The box's own pixels: an instance the host moved is never asked (`ever_moved`), so they are
+    // the same bytes whatever the rule.
+    const Own own_clip = own_pixels(off.last, clip.last, k_caster);
+    const Own own_cut = own_pixels(off.last, cut.last, k_caster);
+    MESSAGE(at << ": the witness took " << clip.witnessed << " (clip) and " << cut.witnessed
+               << " (cut) pixels over the flight; of the box's own " << own_clip.pixels
+               << " pixels " << own_clip.differ << " and " << own_cut.differ << " differ from off");
+    CHECK(off.witnessed == 0u);   // the switch off asks nothing
+    own_seen += own_clip.pixels;  // the fastest box has left the picture by the last frame
+    CHECK(own_clip.differ == 0u);
+    CHECK(own_cut.differ == 0u);
     if (off.drift > 1.5) {
+      ++moving;
       // Main's rule leaves the light's old place: the case can fail...
       CHECK_FALSE(within(off));
-      // ...and the witness takes it out, by a clip or a cut.
+      // ...and the witness takes it out, by a clip or a cut, having run.
       CHECK(within(clip));
       CHECK(within(cut));
+      CHECK(clip.witnessed > 0u);
+      CHECK(cut.witnessed > 0u);
     }
   }
+  // The three faster speeds move the shadow past the 3 x 3: a drift measured wrong skips nothing.
+  REQUIRE(moving >= 3u);
+  CHECK(own_seen > 1000u);
 }
 
 // **What a mend must not roughen.** The box held still above the ground for two cycles: a shadow
@@ -543,6 +643,8 @@ TEST_CASE("light trails: a still shadow's edge converges as before") {
   }
   g_width = 512;
   g_height = 288;
+  ScopedTunable census("renderer.reconstruction.census", "true");
+  u64 witnessed = 0;  // the census's pixels the witness took, over every flight
   const auto converge = [&](const char* accumulation, const char* follow, CapturedFrame& out) {
     ScopedTunable mode("renderer.reconstruction.accumulation", accumulation);
     ScopedTunable rule("renderer.reconstruction.light_follow", follow);
@@ -561,14 +663,17 @@ TEST_CASE("light trails: a still shadow's edge converges as before") {
     for (u32 k = 0; k < frames; ++k) {
       frame.history_reset = k == 0;
       REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, out, &rig.error), rig.error);
+      witnessed += rig.renderer.stats().last.history_witnessed;
     }
   };
   CapturedFrame mean;
   CapturedFrame off;
   CapturedFrame clip;
+  CapturedFrame cut;
   converge("mean", "off", mean);
   converge("on", "off", off);
   converge("on", "clip", clip);
+  converge("on", "cut", cut);
   f64 hi = 0.0;
   f64 lo = 255.0;
   for (u32 p = 0; p < (g_width * g_height); ++p) {
@@ -578,10 +683,12 @@ TEST_CASE("light trails: a still shadow's edge converges as before") {
   }
   f64 off_sum = 0.0;
   f64 clip_sum = 0.0;
+  f64 cut_sum = 0.0;
   u32 edge = 0;
   u32 apart = 0;
   for (u32 p = 0; p < (g_width * g_height); ++p) {
     apart += std::memcmp(&off.color[p * 4], &clip.color[p * 4], 4) != 0 ? 1u : 0u;
+    apart += std::memcmp(&off.color[p * 4], &cut.color[p * 4], 4) != 0 ? 1u : 0u;
     if (mean.ids[p * k_id_words] != k_ground) continue;
     const u32 x = p % g_width;
     const u32 y = p / g_width;
@@ -598,19 +705,170 @@ TEST_CASE("light trails: a still shadow's edge converges as before") {
     if (!ground || nhi - nlo < 0.5 * (hi - lo)) continue;
     const f64 a = luma(off.color, p) - luma(mean.color, p);
     const f64 b = luma(clip.color, p) - luma(mean.color, p);
+    const f64 c = luma(cut.color, p) - luma(mean.color, p);
     off_sum += a * a;
     clip_sum += b * b;
+    cut_sum += c * c;
     ++edge;
   }
   const f64 off_rms = edge > 0 ? std::sqrt(off_sum / edge) : 0.0;
   const f64 clip_rms = edge > 0 ? std::sqrt(clip_sum / edge) : 0.0;
-  MESSAGE("a still shadow's edge over " << edge << " px after 32 frames, rms from the converged "
-                                        << "mean: main's rule " << off_rms << " codes, the witness "
-                                        << clip_rms << "; " << apart << " pixels differ");
+  const f64 cut_rms = edge > 0 ? std::sqrt(cut_sum / edge) : 0.0;
+  MESSAGE("a still shadow's edge over "
+          << edge << " px after 32 frames, rms from the converged mean: main's rule " << off_rms
+          << " codes, clip " << clip_rms << ", cut " << cut_rms << "; " << apart
+          << " pixels differ; the witness took " << witnessed);
   REQUIRE(edge > 30);
-  // The witness takes nothing from a shadow that does not move: the same bytes as main's rule.
+  // The witness takes nothing from a shadow that does not move: the same bytes as main's rule,
+  // and the census says it took nothing (the gate was open: the host's move in place).
   CHECK(apart == 0u);
+  CHECK(witnessed == 0u);
   CHECK(clip_rms <= off_rms);
+  CHECK(cut_rms <= off_rms);
+}
+
+// **A still view whose frames vary** (the reader's first finding): the still edge above is the same
+// picture in every frame on the rays, so it cannot show the witness taking noise. Here the ground
+// and the box sample a noise texture a texel about a pixel wide, the bounce is on where the device
+// traces (its cache's samples change every frame), the box is moved once in place so the gate is
+// open, and nothing moves. Each rule's 32nd frame against `mean` mode's converged cycle, rms luma
+// over the ground away from the box; and the pixels the witness took a frame. **The promise**: with
+// nothing moving, `clip` and `cut` stand no further from the converged picture than a quarter more
+// than main's rule does. **It does not hold** (2026-11-30, the RTX 5090: off 0.50 codes, clip 0.99,
+// cut 4.04, the witness taking 3,439 pixels a frame of 116,772 ground pixels; renderer.md, "Light
+// that moves over a still surface"): `may_fail` until a witness that takes no noise lands (R278),
+// and the margin is not tuned to pass it. The flights are flown once and read by two cases: the
+// promise (`may_fail`), and what does hold, the box's own pixels (`ever_moved`) and the premises.
+namespace {
+struct StillNoise {
+  bool ran = false;
+  bool traces = false;
+  f64 rms[3] = {};
+  u64 witnessed[3] = {};
+  u32 varied[3] = {};
+  Own own_clip;
+  Own own_cut;
+};
+
+const StillNoise& still_noise(Gpu& gpu) {
+  static StillNoise out;
+  if (out.ran) return out;
+  g_width = 512;
+  g_height = 288;
+  const bool traces = gpu.device.features().ray_query;
+  ScopedTunable census("renderer.reconstruction.census", "true");
+  ScopedTunable gi("renderer.gi.mode", traces ? "bounce" : "off");
+  ScopedTunable guide("renderer.gi.guide", "true");
+  ScopedTunable memory("renderer.gi.memory", "true");
+  constexpr u32 k_held = 32;
+  const auto converge = [&](const char* accumulation, const char* follow, CapturedFrame& out,
+                            u64& witnessed, u32& varied) {
+    ScopedTunable mode("renderer.reconstruction.accumulation", accumulation);
+    ScopedTunable rule("renderer.reconstruction.light_follow", follow);
+    Rig rig;
+    std::string error;
+    REQUIRE_MESSAGE(make_rigid_scene(0.0f, rig.data, error, true), error);
+    REQUIRE_MESSAGE(rig.finish(gpu.device), rig.error);
+    const SceneInstance at = box_at(0.0f, 0);
+    REQUIRE_MESSAGE(rig.renderer.move_instances(std::span<const u32>(&k_caster, 1),
+                                                std::span<const SceneInstance>(&at, 1), &rig.error),
+                    rig.error);
+    FrameDesc frame = held_frame();
+    CaptureChannels channels;
+    channels.ids = true;
+    const u32 frames = std::strcmp(accumulation, "mean") == 0 ? 1u : k_held;
+    CapturedFrame before;
+    witnessed = 0;
+    varied = 0;
+    for (u32 k = 0; k < frames; ++k) {
+      frame.history_reset = k == 0;
+      frame.frame_index = k;
+      REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, out, &rig.error), rig.error);
+      witnessed += rig.renderer.stats().last.history_witnessed;
+      if (k + 1 == frames && k > 0) {
+        for (u32 p = 0; p < (g_width * g_height); ++p)
+          varied += std::memcmp(&before.color[p * 4], &out.color[p * 4], 4) != 0 ? 1u : 0u;
+      }
+      if (k + 2 == frames) before = out;
+    }
+  };
+  CapturedFrame mean;
+  CapturedFrame runs[3];
+  u64 witnessed[3] = {};
+  u32 varied[3] = {};
+  u64 unused = 0;
+  u32 unused_varied = 0;
+  const char* rules[3] = {"off", "clip", "cut"};
+  converge("mean", "off", mean, unused, unused_varied);
+  for (u32 r = 0; r < 3; ++r)
+    converge("on", rules[r], runs[r], witnessed[r], varied[r]);
+  // The ground away from the box: its 3 x 3 all ground in the converged frame.
+  f64 sum[3] = {};
+  u32 ground = 0;
+  for (u32 p = 0; p < (g_width * g_height); ++p) {
+    const u32 x = p % g_width;
+    const u32 y = p / g_width;
+    if (x == 0 || y == 0 || x + 1 == g_width || y + 1 == g_height) continue;
+    bool inside = true;
+    for (u32 n = 0; n < 9; ++n)
+      inside = inside &&
+               mean.ids[((y + n / 3 - 1) * g_width + (x + n % 3 - 1)) * k_id_words] == k_ground;
+    if (!inside) continue;
+    ++ground;
+    for (u32 r = 0; r < 3; ++r) {
+      const f64 d = luma(runs[r].color, p) - luma(mean.color, p);
+      sum[r] += d * d;
+    }
+  }
+  REQUIRE(ground > 1000u);
+  out.traces = traces;
+  for (u32 r = 0; r < 3; ++r) {
+    out.rms[r] = std::sqrt(sum[r] / ground);
+    out.witnessed[r] = witnessed[r];
+    out.varied[r] = varied[r];
+    MESSAGE(
+        (std::string(rules[r]) + (traces ? " (rays, the bounce)" : " (cascaded maps, no bounce)"))
+                              << ": " << out.rms[r] << " codes rms from the converged mean over "
+                              << ground << " ground pixels; the witness took "
+                              << static_cast<f64>(witnessed[r]) / (k_held - 1)
+                              << " pixels a frame; " << varied[r]
+                              << " pixels changed between the last two frames");
+  }
+  // The box held still but moved by the host: its own pixels are never asked.
+  out.own_clip = own_pixels(runs[0], runs[1], k_caster);
+  out.own_cut = own_pixels(runs[0], runs[2], k_caster);
+  MESSAGE("the box's own " << out.own_clip.pixels << " pixels: " << out.own_clip.differ
+                           << " (clip) and " << out.own_cut.differ << " (cut) differ from off");
+  out.ran = true;
+  return out;
+}
+}  // namespace
+
+TEST_CASE("light trails: a still view whose frames vary leaves a moved instance alone") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const StillNoise& still = still_noise(gpu);
+  REQUIRE(still.ran);
+  CHECK(still.varied[0] > 1000u);  // the fixture's premise: the frames vary on a still view
+  CHECK(still.witnessed[0] == 0u);
+  CHECK(still.own_clip.pixels > 100u);
+  CHECK(still.own_clip.differ == 0u);
+  CHECK(still.own_cut.differ == 0u);
+}
+
+TEST_CASE("light trails: a still view whose frames vary is not roughened" * doctest::may_fail()) {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const StillNoise& still = still_noise(gpu);
+  REQUIRE(still.ran);
+  CHECK(still.rms[1] <= 1.25 * still.rms[0]);
+  CHECK(still.rms[2] <= 1.25 * still.rms[0]);
 }
 
 #if ENGINE_RENDERER_TESTS_FLORA
@@ -626,6 +884,7 @@ TEST_CASE("light trails: a swaying tree's shadow over a still ground") {
     return;
   }
   ScopedTunable mode("renderer.reconstruction.accumulation", "on");
+  ScopedTunable census("renderer.reconstruction.census", "true");
   // A gale's frond shadows move several pixels a frame at the owner's 3840 x 2160; a quarter of
   // that across here.
   g_width = 960;
@@ -665,6 +924,26 @@ TEST_CASE("light trails: a swaying tree's shadow over a still ground") {
     report(std::string("off, ") + w.what + tier, runs[0]);
     report(std::string("clip, ") + w.what + tier, runs[1]);
     CHECK(runs[0].contrast > 20.0);
+    // The palm's own pixels: a deformed instance is never asked (the witness's rigid test), so its
+    // swaying fronds keep their history as main's rule keeps it (R194's crowns).
+    // Its fronds move under a pixel a frame, so only the pixels whose history read is all palm
+    // (a reach of 2); the 3 x 3's count is said beside it (its rim reads the ground's history).
+    const Own own = own_pixels(runs[0].last, runs[1].last, k_caster, 2);
+    const Own rim = own_pixels(runs[0].last, runs[1].last, k_caster, 1);
+    MESSAGE(std::string(w.what) << tier << ": the witness took " << runs[1].witnessed
+                                << " pixels over the flight; of the palm's own " << own.pixels
+                                << " pixels " << own.differ
+                                << " differ from off (within its 3 x 3: " << rim.differ << " of "
+                                << rim.pixels << ", at most " << rim.worst << " codes)");
+    CHECK(runs[0].witnessed == 0u);
+    CHECK(runs[1].witnessed > 0u);
+    CHECK(own.pixels > 100u);
+    // Not the same bytes: a frond's history read still reaches ground whose history the witness
+    // changed, and that shows as rounding, 2 to 7 of its 8,300 pixels a code or two apart (the RTX
+    // 5090, 2026-11-30). An asked frond is clipped or restarted instead: with the rigid test taken
+    // out, 11 to 29 codes within the 3 x 3 and 107 to 265 of the 8,300 pixels apart. So the bound
+    // is two codes anywhere inside the palm's 3 x 3.
+    CHECK(rim.worst <= 2u);
     // Where main's rule left a trail past the bound, the witness leaves less of it at every age.
     if (!within(runs[0])) {
       for (u32 i = 0; i < 4; ++i) {
