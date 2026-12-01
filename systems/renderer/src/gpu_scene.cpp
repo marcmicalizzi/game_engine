@@ -1067,6 +1067,19 @@ u32 grown_instance_capacity(u32 end) noexcept {
   return static_cast<u32>((capacity + 1023) / 1024 * 1024);
 }
 
+// A frame's table update is the caller's from frame to frame: each of its lists is given its bound
+// when it has less (the first frame, and the first after a growth), never what a grouping of
+// hand-overs once reached (F37): the fresh runs merge `fresh_slots_`, which holds at most
+// `k_fresh_capacity`; a copy is a merged pending run; three buffers retire and one pair run copies.
+void reserve_table_update(GpuScene::TableUpdate& out, u32 runs) {
+  if (out.fresh.capacity() < GpuScene::TableUpdate::k_fresh_capacity)
+    out.fresh.reserve(GpuScene::TableUpdate::k_fresh_capacity);
+  if (out.copies.capacity() < runs) out.copies.reserve(runs);
+  if (out.rt_copies.capacity() < runs) out.rt_copies.reserve(runs);
+  if (out.pair_copies.capacity() < 2) out.pair_copies.reserve(2);
+  if (out.retire.capacity() < 4) out.retire.reserve(4);
+}
+
 }  // namespace
 
 void GpuScene::mark_instance_written(u32 instance) {
@@ -2097,6 +2110,7 @@ bool GpuScene::prepare_tables(u32 slot, TableUpdate& out, std::string* error) {
   out.fresh.clear();
   out.whole = false;
   if (!dynamic_ || !tables_changed_ || sets_.empty()) return true;
+  reserve_table_update(out, pending_run_bound(instance_capacity_));  // F37
   ENGINE_STARTUP_STAGE("table set");
   tables_changed_ = false;
   // A frame whose changes were all records written in place (a move: `mark_instance_written`) still

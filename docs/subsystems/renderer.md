@@ -5908,7 +5908,14 @@ half of the slots. At the storm's capacity of 1,024 slots that is 4 KiB of ranks
 and keys (148 bytes a slot) and 4 KiB of runs a set; at a forest-sized capacity of 750,000 slots,
 3 MB, 111 MB and 3 MB a set. The table's part is not new: a table grown by the container to exactly
 the end of a commit is full, so its room was made at once at half again, and a table at the
-capacity holds that much with no room until it is three quarters full. **Whoever adds a container a hand-over grows
+capacity holds that much with no room until it is three quarters full. A frame's table update,
+which the renderer keeps from frame to frame, has its lists sized in `prepare_tables` when they
+have less than their bounds (a later sighting grew its fresh runs at a flip): the fresh runs
+`k_fresh_capacity`, the copies and the records' copies the pending runs' bound. **Still open**:
+the tile layout's own lists (`TileLayout`'s free runs, its blocks by slot, a change's writes, and
+`GpuScene`'s requests) grow the same way, and the only bound the renderer knows at load is the
+capacity over the block's four slots, tens of megabytes at a forest's capacity where the ring
+holds a few thousand tiles; the caller's tile count is the bound that fits. **Whoever adds a container a hand-over grows
 gives it its bound in the same function**, and says the bound beside it.
 `dynamic instances: no grouping of hand-overs grows a list on the frame's thread` holds it.
 
