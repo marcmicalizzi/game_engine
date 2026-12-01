@@ -134,8 +134,8 @@ void TrailField::allocate(const WorldPos& centre) {
   dirty_.resize(u64{slots_} * words);
   for (u64& w : dirty_)
     w = 0;
-  corner_[0] = lattice(centre.x, config_.cell_m) - static_cast<i32>(n / 2);
-  corner_[1] = lattice(centre.z, config_.cell_m) - static_cast<i32>(n / 2);
+  corner_[0] = lattice(centre.x, static_cast<f64>(config_.cell_m)) - static_cast<i32>(n / 2);
+  corner_[1] = lattice(centre.z, static_cast<f64>(config_.cell_m)) - static_cast<i32>(n / 2);
   ENGINE_LOG_INFO(log_renderer, "the trail's window", log::field("cells", n),
                   log::field("cell_m", config_.cell_m), log::field("host_bytes", host_bytes()));
 }
@@ -164,7 +164,8 @@ void TrailField::follow(const WorldPos& centre) {
   if (!allocated()) return;
   const i32 n = static_cast<i32>(config_.side);
   const i32 mask = n - 1;
-  const i32 at[2] = {lattice(centre.x, config_.cell_m), lattice(centre.z, config_.cell_m)};
+  const i32 at[2] = {lattice(centre.x, static_cast<f64>(config_.cell_m)),
+                     lattice(centre.z, static_cast<f64>(config_.cell_m))};
   for (u32 axis = 0; axis < 2; ++axis) {
     const i32 middle = corner_[axis] + n / 2;
     const i32 off = at[axis] - middle;

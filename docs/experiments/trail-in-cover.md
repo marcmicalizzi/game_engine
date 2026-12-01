@@ -113,10 +113,81 @@ trail through the vertex pipeline.
 
 ## 5. Measurements
 
-To be filled by the flights (section 5 of the row's hand-back): the meadow, 3840 x 2160, the
-owner's settings, a walker's path stamping, interleaved pairs off and on.
+**What holds it** (`systems/renderer/tests/trail_field_tests.cpp`). On the CPU: no stamp allocates
+nothing and writes no word; the same stamps write the same bytes; a line stamped twice across a
+patch lays all 180 roots on it by at least `pass x angle` (0.72 rad) within 5° of the way of travel,
+and leaves all 968 roots outside it at an exact zero; at the cover's time the frame's words are zero
+and every root reads none; the window moved past its middle half keeps all 13 roots' leans to the
+bit; a walker stamps 28 times over 7.09 m at 60 and at 30 frames a second. On the card, two sward
+patches 3 m apart, a line stamped across the first: 206 of its 278 pixels move (ids and depth), 0 of
+its neighbour's 186, **the same counts on the RTX 5090 (rasterized and traced) and the TITAN Xp
+tier** (its vertex pipeline; it has no traced path); nothing stamped draws the switch-off bytes;
+after the cover's time, the unwalked bytes again; the field 32 KiB on the host and 96 KiB on the
+card at the case's 64 cells. With the line that hands the trail to the frame taken out the case
+fails (0 of 202 pixels move, 0 bytes on the card). It takes 30 s in `msvc-debug` with its lock
+wait, 14 s on the TITAN Xp tier.
 
-## 6. What it does not do yet, and the rows
+**Flights** (2026-11-30 22:55 to 00:07; RTX 5090; this row's `msvc-release` engine-view, offscreen,
+the cooked meadow `g249-meadow` with `--terrain-far 0`, 3840 x 2160, `--raster rt --shadows rt`, the
+bounce with its guide and memory, accumulation, micromaps, flora motion, `--time-of-day 7
+--time-rate 0`; a 25 s path at 1.4 m/s flown three times a flight after 60 frames of warm-up, 2,253
+frames; "on" is `renderer.trail.enabled=true renderer.trail.eye_stamps=true`; three pairs flown
+interleaved, each flight under its own lock after a 10 to 15 minute wait in the card's line; board
+power by `nvidia-smi` every ~0.6 s over the measured frames, which is another instrument than the
+owner's meter on the cable). **Never quiet**: others' CPU 18 to 98 % at the flights' ends, and this
+row's own no-driver test run beside the first pair. **The path is flawed for the picture and sound
+for the cost**: its eye stood 2 to 3.6 m too high (the ground read in the wrong unit) and walked
+the meadow's bare authored path, so its stamps laid almost no grass, but every blade in the window
+read the field (the cost does not depend on where the stamps fall).
+
+| Pair | GPU span median / p95, off (ms) | on (ms) | board W median, off / on |
+|---|---|---|---|
+| 1 | 16.91 / 18.74 | 17.08 / 18.77 | 410 / 409 |
+| 2 | 16.60 / 18.43 | 17.01 / 18.50 | 418 / 410 |
+| 3 | 16.98 / 18.55 | 16.63 / 18.45 | 410 / 420 |
+
+The three differences are +0.17, +0.41 and -0.35 ms: **the read costs nothing this machine can
+tell from its noise on this scene**, an upper bound of a few tenths of a millisecond, at the same
+board power. The device's local memory read 5,497 or 5,640 MiB with either setting (the +143 MiB
+G249 also saw, unexplained there and not this row's); the field itself is host-visible, **6 MiB on
+the card and 2 MiB on the host** at the defaults, and nothing until the first stamp.
+
+**Through the grass** (00:13 to 00:19, the same settings, a walker's eye 1.7 m over the ground along
+x = 10 from z = 38 to 10, then turned to look back from (10.6, 10)): one more pair, flown once a
+side, **18.79 / 20.54 ms off and 19.09 / 21.02 on, 396 and 392 W**: +0.3 ms, an upper bound under a
+millisecond and not a figure by the rule (one pair). The last frames' pictures differ by more than 8
+of 255 in 1.86 M of their 8.29 M pixels: **a solid band along the walked line**, and a sparse
+speckle over the rest of the field that two runs of the same setting also show (the shading's
+run-to-run noise). Looking back, the laid blades lie towards the viewer, so the band reads to the eye
+as a darker, flatter strip rather than as blades seen lying; the owner's eye is the judge.
+**Shader cost** (`.cost`, `msvc-debug`): `deform` 334 MB and 2.4 s (333 MB before, in this slot's
+older release tree), `deform_alloc` 286 MB, `clas_records` 297 MB; none of the resolve's modules
+includes the changed files.
+
+## 6. For the owner's walk
+
+Run offscreen first by this row (the "on" capture above), every root named; `<repo>` is the
+checkout the binary comes from, and the material sets are the engine's generated ones:
+
+    <repo>\build\msvc-release\bin\engine-view --scene $env:ENGINE_LOCAL_ROOT\sward\g249-meadow\scene.json `
+      --ddc $env:ENGINE_LOCAL_ROOT\sward\g249-meadow\ddc --materials <repo>\content\materials `
+      --terrain-far 0 --time-of-day 7 --time-rate 0 --width 3840 --height 2160 --raster rt --shadows rt `
+      --tunable renderer.gi.mode=bounce --tunable renderer.gi.guide=true --tunable renderer.gi.memory=true `
+      --tunable renderer.reconstruction.accumulation=on --tunable renderer.shadow.micromaps=true `
+      --tunable renderer.flora.motion=true --tunable renderer.trail.enabled=true
+
+Walking, the walker stamps (`FrameFlora`'s walker; the walk itself was not flown offscreen by this
+row: its flight stamped from the eye, `renderer.trail.eye_stamps=true`, which a walk does not need).
+**Where**: off the authored path, in the tall stand east of it (x about 10, z from 38 down to 10),
+then turn and look back along the way, and once from the side of it. **What to look for**: a strip
+about 0.6 m wide whose blades lie along the way walked, the wind moving the blades beside it more
+than those in it, the strip unchanged after the window moves (walk on 32 m and come back), and the
+blades springing back by about a third within half a minute. **What this stage does not show**: prints
+in sand and snow, what a body or a wheel leaves, the trail past 64 m from the window's centre (the
+card levels there read no field: G253), the blades' damage (a trail never browns or thins), and any
+recovery the owner can see in a session: the rest takes 4 hours of world time
+(`renderer.trail.recovery_s`; set it to 120 to watch it).
+## 7. What it does not do yet, and the rows
 
 - **Prints in sand** (W237): the ground's displacement under a foot, from W39's stamps and R99's
   substrate; the field's window and ring are the shape for it, with a height instead of a lean.
