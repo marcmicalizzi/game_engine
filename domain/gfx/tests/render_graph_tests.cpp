@@ -748,8 +748,8 @@ TEST_CASE("render graph: pass labels, one a pass, and none when off") {
   device.destroy();
 }
 
-// **A frame's attachment views outlive the frame that draws into them** (F34; gfx.md, "Render
-// graph v0"). One graph is shared by a FrameContext's two slots, as the renderer and engine-view's
+// **A frame's attachment views outlive the frame that draws into them** (F34; gfx.md,
+// "Frames"). One graph is shared by a FrameContext's two slots, as the renderer and engine-view's
 // loading frame share theirs, and its reset for frame f runs while frame f-1 may still be
 // executing: `begin_frame(f)` waited for frame f-2 and no later. So at that reset the views
 // destroyed so far may be at most those frames up to f-2 made, and frame f-1's must still live.

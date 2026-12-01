@@ -184,7 +184,7 @@ RenderGraph::~RenderGraph() {
   mem::deallocate(barriers_, sizeof(Barriers), alignof(Barriers));
 }
 
-// **Retired, not destroyed** (F34; gfx.md, "Render graph v0"): with a frame context named, what the
+// **Retired, not destroyed** (F34; gfx.md, "Frames"): with a frame context named, what the
 // graph made goes to its deferral, because the frame that drew through it may still be executing.
 void RenderGraph::reset() noexcept {
   for (BufferNode& b : buffers_) {

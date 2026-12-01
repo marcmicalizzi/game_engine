@@ -691,38 +691,69 @@ TEST_CASE("frame step: its zone reaches the stats and it allocates nothing in a 
   gfx::destroy_buffer(gpu.device, step.buffer);
 }
 
-// **A steady frame makes no image view, and retires none** (F34; gfx.md, "Render graph v0"): every
+// **A steady frame makes no image view, and retires none** (F34; gfx.md, "Frames"): every
 // attachment the frame's graph draws into — the renderer's own colour target, the cascades' depth
 // atlas, and on the direct path its depth — is imported with the view its owner keeps, so the graph
 // makes none a frame and has none to retire through the slots. Before the mend each frame made and
 // destroyed two to five, and destroyed the frame before's while it could still be executing. The
-// frames are flown as a host flies them, two in flight (`begin_frame`, `submit_frame`).
+// frames are flown as a host flies them, two in flight (`begin_frame`, `submit_frame`), once with
+// the cascades drawn (the atlas) and once on the direct path (its depth target). And a frame that
+// names a colour target without its view is refused rather than given one a frame.
 TEST_CASE("frame loop: a steady frame makes no image view and retires none") {
   Gpu gpu;
   if (!gpu.ok) {
     MESSAGE("skipped: " << gpu.why);
     return;
   }
-  Rig rig;
-  if (!rig.build(gpu.device, {}, false, ShadowMode::Cascaded)) {
-    REQUIRE_MESSAGE(rig.unavailable, rig.error);
-    MESSAGE("cascaded shadows unavailable here");
-    return;
-  }
   constexpr u32 k_warm = 4;
   constexpr u32 k_counted = 24;
-  u64 frame = 1;
-  for (u32 f = 0; f < k_warm; ++f)
-    REQUIRE_MESSAGE(flown(rig, frame++), rig.error);
-  const u64 made = gfx::image_views_created_on_thread();
-  const u64 gone = gfx::image_views_destroyed_on_thread();
-  for (u32 f = 0; f < k_counted; ++f)
-    REQUIRE_MESSAGE(flown(rig, frame++), rig.error);
-  const u64 made_steady = gfx::image_views_created_on_thread() - made;
-  const u64 gone_steady = gfx::image_views_destroyed_on_thread() - gone;
-  rig.renderer.wait_idle();
-  MESSAGE("over " << k_counted << " frames: " << made_steady << " views made, " << gone_steady
-                  << " destroyed");
-  CHECK(made_steady == 0);
-  CHECK(gone_steady == 0);
+  u32 legs = 0;
+  for (const bool direct : {false, true}) {
+    Rig rig;
+    RenderSettings settings;
+    if (direct) settings.raster = RasterMode::Direct;
+    if (!rig.build(gpu.device, settings, false, direct ? ShadowMode::Off : ShadowMode::Cascaded)) {
+      REQUIRE_MESSAGE(rig.unavailable, rig.error);
+      MESSAGE("unavailable here: " << std::string(direct ? "the direct path" : "cascaded shadows"));
+      continue;
+    }
+    if (direct) {
+      REQUIRE(rig.resolved.direct);  // its depth target is an attachment of every frame
+    } else {
+      REQUIRE(rig.resolved.csm);  // the atlas is an attachment of every frame
+      REQUIRE(rig.scene.shadow_cascades() > 0);
+    }
+    u64 frame = 1;
+    for (u32 f = 0; f < k_warm; ++f)
+      REQUIRE_MESSAGE(flown(rig, frame++), rig.error);
+    const u64 made = gfx::image_views_created_on_thread();
+    const u64 gone = gfx::image_views_destroyed_on_thread();
+    for (u32 f = 0; f < k_counted; ++f)
+      REQUIRE_MESSAGE(flown(rig, frame++), rig.error);
+    const u64 made_steady = gfx::image_views_created_on_thread() - made;
+    const u64 gone_steady = gfx::image_views_destroyed_on_thread() - gone;
+    MESSAGE("leg " << std::string(direct ? "direct" : "cascaded") << ", over " << k_counted
+                   << " frames: " << made_steady << " views made, " << gone_steady << " destroyed");
+    CHECK(made_steady == 0);
+    CHECK(gone_steady == 0);
+    if (!direct) {
+      // A colour target named without its view: refused, and nothing recorded through it.
+      gfx::ImageResource target;
+      REQUIRE_MESSAGE(
+          gfx::create_image_2d(gpu.device, k_width, k_height, gfx::Format::R8G8B8A8Unorm,
+                               gfx::ImageUsage::ColorAttachment, target, &rig.error),
+          rig.error);
+      FrameDesc named = looking(frame++);
+      named.color = target;
+      rig.renderer.begin_frame();
+      std::string refused;
+      CHECK(rig.renderer.submit_frame(named, &refused) == 0);
+      CHECK(refused.find("view") != std::string::npos);
+      rig.renderer.wait_idle();
+      gfx::destroy_image(gpu.device, target);
+    }
+    rig.renderer.wait_idle();
+    ++legs;
+  }
+  MESSAGE(legs << " of 2 legs ran");
 }

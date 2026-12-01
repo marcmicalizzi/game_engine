@@ -82,7 +82,7 @@ class FrameContext {
   // resource is attached to the most recently submitted frame.
   void defer_destroy(BufferResource buffer);
   void defer_destroy(ImageResource image);
-  // **A view the frame may still draw through** (F34; gfx.md, "Render graph v0"): the render
+  // **A view the frame may still draw through** (F34; gfx.md, "Frames"): the render
   // graph's own attachment views and transients come this way at its reset, because one graph is
   // shared by every slot and its reset runs while the frame before may still be executing. Each
   // slot's three lists are reserved at `create` (`k_reserved_retirements`), so a frame that retires

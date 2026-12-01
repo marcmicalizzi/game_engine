@@ -1,11 +1,13 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "F34",
-  "reason": "F34: the cascades' atlas and the frame passes' linear image are imported with the views their owner keeps (one argument each, a line each in record_frame), so a steady frame makes no view; gfx.md's Frames paragraph says the views retire by slot and why",
-  "date": "2026-11-30",
+  "reason": "F34: a frame's attachment views retire by slot and come from their owners; after its review, gfx.md's Frames paragraph states the rule for a new caller and what of the transients is held, and renderer.md and apps.md say FrameDesc carries the target's view",
+  "date": "2026-12-01",
   "by": "Marc Micalizzi",
   "deltas": {
     "renderer.record_frame.lines": 2,
-    "page:docs/subsystems/gfx.md": 972
+    "page:docs/subsystems/renderer.md": 82,
+    "page:docs/subsystems/apps.md": 38,
+    "page:docs/subsystems/gfx.md": 1357
   }
 }

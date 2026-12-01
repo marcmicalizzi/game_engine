@@ -6,6 +6,7 @@
 
 #include <domain/gfx/backend/vulkan/swapchain.h>
 #include <domain/gfx/backend/vulkan/vulkan.h>
+#include <domain/gfx/bindless.h>
 #include <domain/gfx/capture.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/display.h>
@@ -78,12 +79,18 @@ TEST_CASE("swapchain: acquire, render, present, resize, capture") {
                         << swapchain.transfer_src() << ", offers 10 bits "
                         << swapchain.offers_ten_bit());
 
+  // The present recipe (gfx.md, "Frames"): one graph shared by the two slots retires through them,
+  // and the swapchain image comes with the view the chain keeps, so a frame makes no view (F34).
+  // `frames` is declared first so that it outlives the graph, whose destructor retires into it.
   gfx::FrameContext frames;
   REQUIRE(frames.create(device, 2, &error));
   gfx::RenderGraph graph(device);
+  graph.set_frames(&frames);
+  u64 graph_views = 0;  // views made while recording a frame: none, the chain's are kept
 
   // Six frames: clear the acquired image to a frame-dependent color and present it.
   auto render_frame = [&](u32 frame, u32& image_index) {
+    const u64 views_before = gfx::image_views_created_on_thread();
     gfx::CommandList commands = frames.begin_frame();
     const gfx::PresentStatus acquired = swapchain.acquire(frames.acquire_semaphore(), image_index);
     if (acquired != gfx::PresentStatus::Ok) {
@@ -91,7 +98,8 @@ TEST_CASE("swapchain: acquire, render, present, resize, capture") {
       return acquired;
     }
     graph.reset();
-    const gfx::RgImage color = graph.import_image("swapchain", swapchain.image(image_index));
+    const gfx::RgImage color =
+        graph.import_image("swapchain", swapchain.image(image_index), swapchain.view(image_index));
     gfx::ClearColor clear{};
     clear.float32[0] = static_cast<f32>(frame) / 8.0f;
     clear.float32[1] = 0.25f;
@@ -109,6 +117,7 @@ TEST_CASE("swapchain: acquire, render, present, resize, capture") {
     sync.wait = frames.acquire_semaphore();
     sync.signal = swapchain.render_finished(image_index);
     frames.end_frame(sync);
+    graph_views += gfx::image_views_created_on_thread() - views_before;
     return swapchain.present(image_index, swapchain.render_finished(image_index));
   };
 
@@ -187,6 +196,9 @@ TEST_CASE("swapchain: acquire, render, present, resize, capture") {
       CHECK(p[2] < 60);
     }
   }
+
+  MESSAGE("views made while recording the frames: " << graph_views);
+  CHECK(graph_views == 0);
 
   frames.wait_idle();
   graph.reset();

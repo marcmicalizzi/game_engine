@@ -809,8 +809,8 @@ struct FrameDesc {
   bool rt_complete = false;
   gfx::ImageResource color;  // a swapchain image, or null for the renderer's own target
   // `color`'s whole-image view, kept by its owner (a swapchain's), which the frame's attachments
-  // use, so that a steady frame makes no view (F34). Null: the render graph makes one a frame and
-  // retires it when the frame's slot comes round.
+  // use, so that a steady frame makes no view (F34). Required with `color`: a frame naming a target
+  // without it is refused. Set both with `set_color`.
   gfx::ImageViewHandle color_view;
   void set_color(const gfx::ImageResource& image, gfx::ImageViewHandle view) noexcept {
     color = image;

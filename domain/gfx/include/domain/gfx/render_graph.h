@@ -121,12 +121,13 @@ class RenderGraph {
   ENGINE_NON_COPYABLE(RenderGraph);
 
   // Releases every transient resource and every pass, ready for a new frame. **What the graph made
-  // for the last execute() — its attachment views and its transients — is retired, not destroyed,
-  // when the graph is told its frames** (`set_frames`; F34): one graph shared by the slots of a
-  // FrameContext is reset while the frame before may still be executing, so they go to the frame
-  // context's deferral and are destroyed when the slot comes round. Without it they are destroyed
-  // at once, which is right only for a caller that waited for the last execute() (a blocking
-  // submission, a test). Views an import was given are its owner's and are never touched.
+  // for the last execute() — its attachment views, and its transients by the same road (no caller
+  // makes one yet, and only the views are held by a case) — is retired, not destroyed, when the
+  // graph is told its frames** (`set_frames`; F34; gfx.md, "Frames"): one graph shared by the slots
+  // of a FrameContext is reset while the frame before may still be executing, so they go to the
+  // frame context's deferral and are destroyed when the slot comes round. Without it they are
+  // destroyed at once, which is right only for a caller that waited for the last execute() (a
+  // blocking submission, a test). Views an import was given are its owner's and are never touched.
   void reset() noexcept;
   // The frame context whose slots this graph's executions are recorded into; it outlives reset()
   // and must outlive the graph (the destructor's reset retires into it). Null: destroy at reset.

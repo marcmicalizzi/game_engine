@@ -3260,6 +3260,14 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
     recording_ = false;
     return 0;
   }
+  // A caller's target comes with the view its owner keeps (`FrameDesc::set_color`; F34): one made
+  // a frame is the cost the import with a view removed, so a target without one is refused.
+  if (!own_color && !frame.color_view) {
+    if (error != nullptr) *error = "the frame names a color target without its view (set_color)";
+    frames_.end_frame();
+    recording_ = false;
+    return 0;
+  }
   graph_->reset();
   graph_->set_serialize(graph_serialize.get());  // the pass audit's guard check 3 (R186)
   graph_->set_labels(graph_labels.get() && device_->features().debug_labels);  // R219
