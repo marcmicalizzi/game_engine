@@ -79,6 +79,23 @@
           -SampleAt start (the default) takes a timestamp as its sample period's start and deals
           the instant half a period after it; mid half a period before it; end at it. The default
           is the reading of the desert's labelled capture (frame-waits-on-the-card.md §9).
+          The check's outcomes: tied (within -TieToleranceMs); anchored (past it, under -MaxSkewMs,
+          the differences spread no wider than the tolerance: the zones shifted); refused, exit 3
+          (past -MaxSkewMs, or spread wider: the one-counter premise failed); and "the tie is not
+          checked" when fewer labels or runs fall within reach of a recorded resolve than half the
+          recorded frames, every table then marked ON AN UNCHECKED TIE. A whole number of frames
+          plus a small offset reads as the small offset and is not found. The tie is Windows only:
+          there the records' clock (`time::monotonic_ns`, steady_clock, the performance counter) is
+          the one `systemClockNs` is on; on Linux the two are not known to be one clock, and where
+          the device has no calibrated timestamps `first_ns` is 0: both are read by the layout.
+          The records carry zones only when engine-view ran with `--tunable renderer.frame.zones=true`,
+          which `record` passes; a file without them says so and is read as before.
+
+  The capture and the environment. A `.nsys-rep` and its export hold the environment nsys and
+          engine-view were started with. `record` starts nsys from its wrapper with every variable
+          whose name reads as a secret (KEY, TOKEN, SECRET, PASSWORD, PASSWD, CREDENTIAL, AUTH,
+          COOKIE, any case) removed from that process alone; the rest of the environment is still
+          in the capture. A capture is local: never shared, never committed.
 
   What the join rests on:
   - GPU metrics are device-wide samples: they know no process, context or pass. The join is by
@@ -134,6 +151,7 @@ param(
   [double]$FromS = 0, [double]$ToS = 0, # read: the part of the capture read (seconds from its first instant; 0 = its end); metrics only and the read by starts
   [ValidateSet('start', 'mid', 'end')][string]$SampleAt = 'start', # read by starts: where in its sample period an instant's timestamp stands (start: dealt half a period after it; mid: half a period before; end: at it)
   [double]$TieToleranceMs = 1.0, # read by starts: the clocks are taken as tied when the check finds them within this; past it the zones are shifted by what it found
+  [double]$MaxSkewMs = 4.0, # read by starts: a check that finds the clocks further apart than this, or spread wider than -TieToleranceMs, refuses (exit 3): one counter is the premise
   [switch]$NoLock,
   [switch]$JsonlOnly   # read: the export (profile.jsonl) is already made; no nsys command runs
 )
@@ -149,6 +167,16 @@ function Find-Nsys {
   return $found
 }
 
+# **A capture stores the capturing process's whole environment** (2026-11-30): every `.nsys-rep`,
+# and its export, holds every variable nsys and engine-view were started with, keys and tokens
+# included. `record` starts nsys from a wrapper whose environment has every variable whose name
+# reads as a secret removed (this function, names only: no value is read, printed or kept); the
+# rest of the environment is still in the capture, which is local and never shared or committed.
+function Select-ScrubbedNames {
+  param([string[]]$Names)   # a param block, not inline: the wrapper is written from this body
+  return @($Names | Where-Object { $_ -match '(?i)KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|COOKIE' })
+}
+
 if ($Action -eq 'record') {
   if (-not $Exe -or -not (Test-Path $Exe)) { throw "-Exe: engine-view.exe not found ($Exe)" }
   if (-not $CameraPath -or -not (Test-Path $CameraPath)) { throw "-CameraPath not found ($CameraPath)" }
@@ -161,6 +189,9 @@ if ($Action -eq 'record') {
   # The labels only where the Vulkan trace can see them: a metrics-only flight is the owner's settings as written.
   if (-not $MetricsOnly) { $view += @('--tunable', 'renderer.graph.labels=true') }
   if ($Serialize) { $view += @('--tunable', 'renderer.graph.serialize=true') }
+  # The zones' starts in the records (R285): off by default, since every other record has no use
+  # for them; the read by starts needs them.
+  $view += @('--tunable', 'renderer.frame.zones=true')
   # --kill=false: nsys never ends engine-view. The flight is sized to end by itself after
   # -Delay + -Duration (the path, --warmup and --repeat), and the wrapper waits for it.
   # -MetricsOnly (R219 stage 2): no Vulkan trace, so no layer and no registry write, which is what
@@ -206,6 +237,11 @@ if ($Action -eq 'record') {
     '  if ([double]$l[0] -ge $maxBusy -or ([double]$l[2] - [double]$l[1]) / 1024 -lt $minCard) { $ok = $false }; Start-Sleep -Seconds 1 }'
     'if (-not $ok) { "refused: the machine is not quiet enough (physical memory free under $minFree GB, the card $maxBusy % busy or more, or under $minCard GB of it free)" | Add-Content $state; exit 6 }'
     $(if ($MetricsOnly) { ('$dmon = Start-Process nvidia-smi -ArgumentList ''dmon -s pucvmt -o DT -d 1 -c ' + ($Delay + $Duration + 90) + ''' -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path $out ''dmon.txt'')') } else { '$dmon = $null' })
+    # The wrapper is its own process: what it removes is gone from nsys's and engine-view's
+    # environment only, never from the caller's. Names only, counted; no value is read.
+    ('function Select-ScrubbedNames {' + ${function:Select-ScrubbedNames}.ToString() + '}')
+    '$scrubbed = Select-ScrubbedNames @((Get-ChildItem Env:).Name); foreach ($n in $scrubbed) { Remove-Item -LiteralPath "Env:$n" }'
+    '''scrubbed '' + $scrubbed.Count + '' variables whose names read as secrets from the capture''''s environment'' | Add-Content $state'
     '$t0 = Get-Date'
     '''launch '' + $t0.ToString(''o'') | Add-Content $state'
     '& $nsys @argv 1> (Join-Path $out ''stdout.log'') 2> (Join-Path $out ''stderr.log'')'
@@ -382,9 +418,13 @@ $col = [ordered]@{
 # -TieToleranceMs apart shifts the zones by what it found (anchored on the resolve), and records
 # with no first mark (an uncalibrated device) or a capture with no session clock fall back to one
 # frame's layout, the zones' median offsets from the resolve's start, placed at every run of pixel
-# warps (the label-free read's anchor). An instant stands for the counters' average over the
-# sample period before its timestamp, so it is dealt by its middle (-SampleAt mid) unless told
-# otherwise (-SampleAt end).
+# warps (the label-free read's anchor). Where in its sample period an instant's timestamp stands is
+# inferred, not documented: by default (-SampleAt start) at the period's start, so the instant is
+# dealt half a period after it; -SampleAt mid half a period before it, -SampleAt end at it. The check
+# never reads "tied" on no evidence: with fewer resolve labels or runs within reach of a recorded
+# resolve than half the recorded frames the tie is said to be unchecked and the tables say so, and a
+# check finding the clocks past -MaxSkewMs apart, or spread wider than -TieToleranceMs, refuses
+# (exit 3). An offset of whole frames plus a small one reads as the small one; that is not found.
 function Get-Q([Collections.Generic.List[double]]$l, [double]$p) { if ($l.Count -eq 0) { return [double]::NaN }; return $l[[int][math]::Floor($p * ($l.Count - 1))] }
 function Invoke-ByStarts {
   $framesFile = Join-Path $Out 'frames.jsonl'
@@ -412,10 +452,10 @@ function Invoke-ByStarts {
   if ($FromS -gt 0) { $tLo = $times[0] + [long]($FromS * 1e9) }; if ($ToS -gt 0) { $tHi = $times[0] + [long]($ToS * 1e9) }
   # The records: only the frames whose first mark falls in the capture's window are parsed whole.
   $reFirst = [regex]'"first_ns":(-?\d+)'
-  $frames = [Collections.Generic.List[object]]::new(); $withZones = 0; $uncal = 0
+  $frames = [Collections.Generic.List[object]]::new(); $withZones = 0; $uncal = 0; $emptyZones = 0
   $lo = $sessionClockNs + $tLo - 100000000; $hi = $sessionClockNs + $tHi
   foreach ($l in [IO.File]::ReadLines($framesFile)) {
-    if (-not $l.Contains('"zones"')) { continue }
+    if (-not $l.Contains('"zones":[{')) { if ($l.Contains('"gpu_frame"')) { $emptyZones++ }; continue }
     $m = $reFirst.Match($l); $f = if ($m.Success) { [long]$m.Groups[1].Value } else { 0L }
     $withZones++
     if ($f -eq 0) { $uncal++ } elseif ($sessionClockNs -gt 0 -and ($f -lt $lo -or $f -gt $hi)) { continue }
@@ -424,7 +464,7 @@ function Invoke-ByStarts {
     $frames.Add([pscustomobject]@{ first = $f; span = [double]$j.gpu_frame.span_ms; zones = @($j.gpu_frame.zones) })
   }
   ''
-  if ($withZones -eq 0) { "The read by starts: the frame records carry no zone starts (FrameGpu before version 3); nothing to deal by start."; return }
+  if ($withZones -eq 0) { "The read by starts: the frame records carry no zone starts ($emptyZones records with a GPU block and no zones: recorded without renderer.frame.zones, which ``record`` turns on, or before FrameGpu version 3); nothing to deal by start."; return }
   # The resolve's runs of pixel warps (no vtg warps), as the label-free fold finds them.
   $runs = [Collections.Generic.List[long]]::new(); $start = -1L; $last = -1L
   for ($k = 0; $k -lt $rows.Count; $k++) {
@@ -435,7 +475,11 @@ function Invoke-ByStarts {
     }
   }
   if ($start -ge 0 -and ($last + $period - $start) / 1e6 -ge $MinRunMs) { $runs.Add($start) }
-  $isResolve = { param($n) $n -eq 'resolve' }
+  $isResolve = { param($n) $n -match '^resolve(\.\d+)?$' }   # a surround's resolve zones are resolve.1, resolve.2
+  if ($sessionClockNs -gt 0 -and $uncal -eq 0 -and $frames.Count -eq 0) {
+    "The read by starts: the tie is not checked: none of the $withZones records' first marks falls in the capture's window on the session clock (systemClockNs $sessionClockNs): the capture holds no recorded frame, or the two clocks are further apart than it is long. Nothing dealt."
+    return
+  }
   $tied = $sessionClockNs -gt 0 -and $uncal -eq 0 -and $frames.Count -gt 0
   $mode = ''; $offset = 0L
   $zs = [Collections.Generic.List[double]]::new(); $ze = [Collections.Generic.List[double]]::new(); $zn = [Collections.Generic.List[string]]::new()
@@ -460,13 +504,23 @@ function Invoke-ByStarts {
     $resL.Sort(); $resR.Sort()
     $by = if ($resL.Count) { 'the labels'' resolve ranges' } else { 'the resolve''s runs of pixel warps' }
     $res = if ($resL.Count) { $resL } else { $resR }
-    $med = Get-Q $res 0.5
+    $med = Get-Q $res 0.5; $spread = (Get-Q $res 0.9) - (Get-Q $res 0.1)
+    # Evidence enough to call the tie checked: at least one label or run within reach for every
+    # second recorded frame (a recorded frame has one resolve, so a matched share under half is
+    # the clocks apart by more than the reach, or a window holding few recorded frames).
+    $floor = [math]::Max(1, [math]::Ceiling($frames.Count / 2))
+    $checked = $res.Count -ge $floor
     "The read by starts: $($frames.Count) frames of the records fall in the capture's window ($withZones carry zones); the clocks tied by the session's start on the host's counter (systemClockNs $sessionClockNs)."
     if ($resL.Count) { "  the check, the labels: each resolve label's start less the nearest resolve zone's start, {0:F3} ms at the median ({1:F3} to {2:F3}; {3} of {4} labels within {5:F2} ms of a recorded resolve, the rest in frames the records do not hold)" -f (Get-Q $resL 0.5), (Get-Q $resL 0.1), (Get-Q $resL 0.9), $resL.Count, $nL, $reach }
     if ($resR.Count) { "  the check, the signal: each run of pixel warps' start (moved to where -SampleAt deals it) less the nearest resolve zone's start, {0:F3} ms at the median ({1:F3} to {2:F3}; {3} of {4} runs within {5:F2} ms of a recorded resolve)" -f (Get-Q $resR 0.5), (Get-Q $resR 0.1), (Get-Q $resR 0.9), $resR.Count, $nR, $reach }
-    if ($res.Count -and [math]::Abs($med) -gt $TieToleranceMs) {
+    if (-not $checked) {
+      $mode = "the tie is not checked: $($res.Count) resolve labels or runs of pixel warps fell within $('{0:F2}' -f $reach) ms of a recorded resolve, under the $floor (half the $($frames.Count) recorded frames) a check needs; the zones are dealt on the session clock alone, and every table below rests on that unchecked tie"
+    } elseif ([math]::Abs($med) -gt $MaxSkewMs -or ([math]::Abs($med) -gt $TieToleranceMs -and $spread -gt $TieToleranceMs)) {
+      "The read by starts refuses: the check finds the clocks $('{0:F3}' -f $med) ms apart by $by, spread $('{0:F3}' -f $spread) ms (10th to 90th), past -MaxSkewMs $MaxSkewMs or -TieToleranceMs $TieToleranceMs. The records' first marks and the capture are on one counter, so a skew this size means that premise failed, not that a shift is due."
+      exit 3
+    } elseif ([math]::Abs($med) -gt $TieToleranceMs) {
       $offset = $offset - [long]($med * 1e6); $mode = "anchored: the clocks disagree by $('{0:F3}' -f $med) ms by $by, past -TieToleranceMs $TieToleranceMs; the zones are shifted by it"
-    } else { $mode = "tied: the clocks agree within -TieToleranceMs $TieToleranceMs ms by $by" }
+    } else { $mode = "tied: the clocks agree within -TieToleranceMs $TieToleranceMs ms by $by ($($res.Count) of $($frames.Count) recorded frames matched, spread $('{0:F3}' -f $spread) ms)" }
     foreach ($f in $frames) {
       $b = $f.first - $offset; $fs.Add($b); $fe.Add($b + $f.span * 1e6)
       foreach ($z in $f.zones) { $s = $b + [double]$z.start_ms * 1e6; $zs.Add($s); $ze.Add($s + [double]$z.ms * 1e6); $zn.Add([string]$z.name) }
@@ -498,7 +552,7 @@ function Invoke-ByStarts {
   if ($tied) { "  $mode" }
   # Deal: the zones in start order, every instant (its middle) to the zone that holds it.
   $zo = [int[]](0..($zs.Count - 1)); $zk = $zs.ToArray(); [Array]::Sort($zk, $zo)
-  $acc = @{}; $zi = 0; $fi = 0
+  $acc = @{}; $zi = 0; $fi = 0; $dealt = @{}   # row -> the zone it was dealt to (the labels' cross-table)
   $winFrames = @{}; $zoneMs = @{}
   for ($k = 0; $k -lt $rows.Count; $k++) {
     if ($times[$k] -lt $tLo -or $times[$k] -gt $tHi) { continue }
@@ -513,7 +567,7 @@ function Invoke-ByStarts {
       $name = if ($fi -lt $fs.Count -and $fs[$fi] -le $h) { '(between zones)' } else { '(between frames)' }
     }
     if (-not $acc.ContainsKey($name)) { $acc[$name] = [Collections.Generic.List[double[]]]::new() }
-    $acc[$name].Add($rows[$k])
+    $acc[$name].Add($rows[$k]); $dealt[$k] = $name
   }
   # Milliseconds a frame by zone, over the frames and zones whose middle falls inside the read window
   # (its first instant stands for the period before it).
@@ -527,7 +581,8 @@ function Invoke-ByStarts {
   $total = 0; foreach ($v in $acc.Values) { $total += $v.Count }
   "  $total instants dealt over $nWin frames (the frame $('{0:F2}' -f $spanMean) ms on the card at the mean; an instant dealt at -SampleAt $SampleAt, $('{0:+0.000;-0.000}' -f (- $shift / 1e6)) ms from its timestamp)"
   ''
-  'By zone (every zone of at least 0.05 ms a frame; every figure a share of its peak, %: the median, then the 10th to 90th percentile; warps in flight is the three kinds summed):'
+  $unchecked = if ($tied -and -not $checked) { 'ON AN UNCHECKED TIE: ' } else { '' }
+  $unchecked + 'By zone (every zone of at least 0.05 ms a frame; every figure a share of its peak, %: the median, then the 10th to 90th percentile; warps in flight is the three kinds summed):'
   ''
   'zone | ms a frame | share of the frame | instants | SM issue | warps in flight | pixel | compute | vtg | SMs active | DRAM read | DRAM write'
   '---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:'
@@ -565,15 +620,18 @@ function Invoke-ByStarts {
       while ($a -lt $b) { $m = [int][math]::Ceiling(($a + $b) / 2); if ($fsA[$m] -le $x) { $a = $m } else { $b = $m - 1 } }; return $x -lt $feA[$a] }
     $lr = @($labels | ForEach-Object { [pscustomobject]@{ s = [double]$_[0]; e = [double]$_[1]; n = $(if ($strings.ContainsKey($_[2])) { $strings[$_[2]] } else { '' }) } } | Where-Object { $_.s -ge $tLo -and $_.s -le $tHi -and (& $inFrame $_.s) } | Sort-Object s)
     foreach ($x in $lr) { $labMs[$x.n] = $labMs[$x.n] + ($x.e - $x.s) / 1e6 }
-    $li = 0; $open = [Collections.Generic.List[object]]::new()
+    $li = 0; $open = [Collections.Generic.List[object]]::new(); $cross = @{}
     for ($k = 0; $k -lt $rows.Count; $k++) {
       $t = [double]$times[$k]; if ($t -lt $tLo -or $t -gt $tHi -or -not (& $inFrame ($t - $shift))) { continue }; $t = $t - $shift   # where the zones' join deals it
       while ($li -lt $lr.Count -and $lr[$li].s -le $t) { $open.Add($lr[$li]); $li++ }
       for ($q = $open.Count - 1; $q -ge 0; $q--) { if ($open[$q].e -le $t) { $open.RemoveAt($q) } }
-      foreach ($n in @($open | ForEach-Object n | Select-Object -Unique)) { if (-not $lab.ContainsKey($n)) { $lab[$n] = [Collections.Generic.List[double[]]]::new() }; $lab[$n].Add($rows[$k]) }
+      foreach ($n in @($open | ForEach-Object n | Select-Object -Unique)) {
+        if (-not $lab.ContainsKey($n)) { $lab[$n] = [Collections.Generic.List[double[]]]::new(); $cross[$n] = @{} }
+        $lab[$n].Add($rows[$k]); $z = if ($dealt.ContainsKey($k)) { $dealt[$k] } else { '(not dealt)' }; $cross[$n][$z] = 1 + $cross[$n][$z]
+      }
     }
     ''
-    'By starts against the labels, where a label is named as a zone, inside the frames the records hold (ms a frame, instants, SM issue and warps in flight at the median; the difference as a fraction of the labels'' figure):'
+    $unchecked + 'By starts against the labels, where a label is named as a zone, inside the frames the records hold (ms a frame, instants, SM issue and warps in flight at the median; the difference as a fraction of the labels'' figure):'
     ''
     'pass | ms: labels / starts | instants: labels / starts | SM issue: labels / starts | warps in flight: labels / starts | the largest difference'
     '---|---:|---:|---:|---:|---:'
@@ -590,6 +648,14 @@ function Invoke-ByStarts {
       '{0} | {1:F3} / {2:F3} | {3} / {4} | {5:F0} / {6:F0} | {7:F0} / {8:F0} | {9:P1}' -f $n, $m1, $m2, $a.Count, $b.Count, $i1, $i2, $w1, $w2, $mx
     }
     "  (a pass whose labels read under a tenth of a millisecond is listed and not counted in the agreement: those are the ranges Nsight ends at once)"
+    # Where each label's instants went by starts (S4 of the R285 review): a label whose instants the
+    # zones give to a neighbour is a label and a zone that do not cover the same work.
+    ''
+    'Where each label''s instants were dealt by starts (label: zone instants, the most first):'
+    ''
+    foreach ($n in @($cross.Keys | Sort-Object { - $lab[$_].Count })) {
+      '  ' + $n + ': ' + ((@($cross[$n].GetEnumerator() | Sort-Object Value -Descending) | ForEach-Object { '{0} {1}' -f $_.Key, $_.Value }) -join ', ')
+    }
   }
 }
 Invoke-ByStarts

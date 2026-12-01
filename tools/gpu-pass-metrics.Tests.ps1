@@ -21,7 +21,12 @@
     finds each frame's resolve as a run of pixel instants, holds its length and spacing against
     the records (read from `reconstructed` where present), bins the frame by milliseconds with the
     share that had nothing in flight; and dmon's watts are read inside the window and, apart,
-    over the flight's other busy seconds.
+    over the flight's other busy seconds;
+  - the read by starts (R285): three 10 ms frames of zones dealt their own instants at each
+    -SampleAt (the default, start, included); the tie tied, shifted, refused past -MaxSkewMs, and
+    "not checked" with its tables marked when nothing falls within reach (never "tied"); each
+    label's instants by the zone they were dealt to; records with no zones named as recorded
+    without renderer.frame.zones; and the names `record` scrubs from the capture's environment.
 
       pwsh tools/gpu-pass-metrics.Tests.ps1 [-KeepTemp]
 #>
@@ -159,7 +164,7 @@ try {
   Test-That 'the watts are the dmon seconds inside the captured window' { $r.text -match 'seconds of dmon\): power 400 \(400–400\) W, sm 100 \(100–100\) %' }
   Test-That 'and beside them the flight''s busy seconds outside it, idle seconds left out' { $r.text -match 'outside the window, 1 of them\): power 350 \(350–350\) W' }
   Test-That 'the fold says how much of each millisecond had nothing in flight' { ($r.lines | Where-Object { $_ -like '9–10 | 10 | *| 50%' }).Count -eq 1 }
-  Test-That 'records with no zone starts say so and deal nothing by start' { $r.text -match 'carry no zone starts \(FrameGpu before version 3\)' }
+  Test-That 'records with no zone starts say so and deal nothing by start' { $r.text -match 'carry no zone starts \(2 records with a GPU block and no zones: recorded without renderer\.frame\.zones, which `record` turns on, or before FrameGpu version 3\)' }
 
   # Under --raster hw the visibility raster draws pixel warps beside its mesh shaders' vtg warps:
   # the same frames with five of each frame's compute instants (2.5 ms) made vtg+pixel instead.
@@ -230,6 +235,50 @@ try {
   $r = Invoke-Read (New-Starts 'starts-uncal' -Uncalibrated) @('-SampleAt', 'mid')
   Test-That 'with no first mark one frame''s layout is placed at each run' { $r.text -match 'anchored on the resolve''s runs: no clock tie \(session clock 5000000000000, 3 of 3 records with no first mark\), so one frame''s layout \(4 zones, the median offsets from the resolve''s start over 3 frames\) is placed at each of 3 runs' }
   Test-That 'and the layout deals the resolve its thirty and trace its twelve' { ($r.lines | Where-Object { $_ -like 'resolve | 5.00 | 50.0% | 30 |*' }).Count -eq 1 -and ($r.lines | Where-Object { $_ -like 'trace | 2.00 | 20.0% | 12 |*' }).Count -eq 1 }
+
+  # The default, -SampleAt start: every instant dealt a quarter millisecond after its timestamp, so
+  # the resolve's run reads 0.85 ms after its zone's start, still inside the tolerance.
+  $r = Invoke-Read (Join-Path $root 'starts')
+  Test-That 'by default an instant is dealt at its period''s start, +0.25 ms' { $r.code -eq 0 -and $r.text -match 'an instant dealt at -SampleAt start, \+0\.250 ms from its timestamp' }
+  Test-That 'and the check reads 0.85 ms, tied, with its share and spread' { $r.text -match 'less the nearest resolve zone''s start, 0\.850 ms at the median' -and $r.text -match 'tied: the clocks agree within -TieToleranceMs 1 ms by the resolve''s runs of pixel warps \(3 of 3 recorded frames matched, spread 0\.000 ms\)' }
+
+  # M3 of the R285 review: records 60 ms off the capture's clock on 10 ms frames and no labels: no
+  # run falls within reach of a recorded resolve, so nothing checked the tie, and it never reads
+  # "tied"; every table says it rests on an unchecked tie. (Early, so the records stay inside the
+  # window the reader takes them from; 60 ms late puts every first mark past the capture's end,
+  # which is said in its own words.)
+  $r = Invoke-Read (New-Starts 'starts-far' -Skew -60)
+  Test-That 'no label and no run within reach: the tie is not checked, never "tied"' { $r.code -eq 0 -and $r.text -match 'the tie is not checked: 0 resolve labels or runs of pixel warps fell within 5\.00 ms of a recorded resolve, under the 2 \(half the 3 recorded frames\)' -and $r.text -notmatch 'tied: the clocks agree' }
+  Test-That 'and the tables are marked as resting on it' { ($r.lines | Where-Object { $_ -like 'ON AN UNCHECKED TIE: By zone*' }).Count -eq 1 }
+
+  $r = Invoke-Read (New-Starts 'starts-late' -Skew 60)
+  Test-That 'every first mark past the capture''s window: not checked, nothing dealt, never "tied"' { $r.code -eq 0 -and $r.text -match 'the tie is not checked: none of the 3 records'' first marks falls in the capture''s window' -and $r.text -notmatch 'tied: the clocks agree' }
+
+  # S5: a skew past -MaxSkewMs (4.5 ms against 4) is the premise failing, not a shift: exit 3.
+  $r = Invoke-Read (New-Starts 'starts-refuse' -Skew 4.5 -Labels)
+  Test-That 'a skew past -MaxSkewMs refuses (exit 3) and says why' { $r.code -eq 3 -and $r.text -match 'The read by starts refuses: the check finds the clocks -4\.500 ms apart by the labels'' resolve ranges' }
+
+  # S4: where each label's instants went by starts, from the labelled capture shifted by 3 ms.
+  $r = Invoke-Read (Join-Path $root 'starts-skew') @('-SampleAt', 'mid')
+  Test-That 'each label''s instants by the zone they were dealt to' { ($r.lines | Where-Object { $_ -eq '  resolve: resolve 30' }).Count -eq 1 -and ($r.lines | Where-Object { $_ -eq '  trace: trace 12' }).Count -eq 1 }
+
+  # Version-3 records written with renderer.frame.zones off: a GPU block and no zones.
+  $nz = Join-Path $root 'starts-nozones'; New-Item -ItemType Directory -Force $nz | Out-Null
+  Copy-Item (Join-Path $root 'starts\profile.jsonl') $nz
+  [System.IO.File]::WriteAllLines((Join-Path $nz 'frames.jsonl'), @('{"frame":0,"gpu_ms":{"resolve":5.0,"total":9.5},"gpu_frame":{"span_ms":10.0,"first_ns":5000001000000,"zones":[]}}'))
+  $r = Invoke-Read $nz
+  Test-That 'records without zones say they were recorded without renderer.frame.zones' { $r.code -eq 0 -and $r.text -match '1 records with a GPU block and no zones: recorded without renderer\.frame\.zones' }
+
+  # The capture's environment: the names `record` removes before nsys starts (names only; no test
+  # reads or prints a value). The function is the tool's own, taken from its text.
+  $ast = [System.Management.Automation.Language.Parser]::ParseFile($tool, [ref]$null, [ref]$null)
+  $fn = $ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Select-ScrubbedNames' }, $true) | Select-Object -First 1
+  Invoke-Expression $fn.Extent.Text
+  $names = @('PATH', 'OPENAI_API_KEY', 'gh_token', 'My_Secret', 'DB_PASSWORD', 'PASSWD', 'AWS_CREDENTIALS', 'HTTP_AUTH', 'COOKIE_JAR', 'HOME', 'TEMP', 'ENGINE_GPU_LOCK_OWNER', 'NUMBER_OF_PROCESSORS')
+  $gone = @(Select-ScrubbedNames $names)
+  Test-That 'the scrub removes every name that reads as a secret, any case' { ($gone -join ',') -eq 'OPENAI_API_KEY,gh_token,My_Secret,DB_PASSWORD,PASSWD,AWS_CREDENTIALS,HTTP_AUTH,COOKIE_JAR' }
+  Test-That 'and keeps the rest' { @($names | Where-Object { $_ -notin $gone }) -join ',' -eq 'PATH,HOME,TEMP,ENGINE_GPU_LOCK_OWNER,NUMBER_OF_PROCESSORS' }
+  Test-That 'the wrapper record writes runs it before nsys starts' { $src = Get-Content $tool -Raw; $src.IndexOf('foreach ($n in $scrubbed) { Remove-Item -LiteralPath "Env:$n" }') -gt 0 -and $src.IndexOf('foreach ($n in $scrubbed)') -lt $src.IndexOf('''& $nsys @argv') }
 }
 finally {
   if ($KeepTemp) { Write-Host "kept $root" } else { Remove-Item -Recurse -Force -LiteralPath $root -ErrorAction SilentlyContinue }
