@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W234",
+  "reason": "W234, the channels' stretches indexed for the rule beside baked water: water_live.md gains the index, why it cannot change an answer, what it does not bound, its measured pair and what bed_load_ms holds (2026-11-30)",
+  "date": "2026-12-01",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/water_live.md": 3456
+  }
+}

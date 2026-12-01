@@ -62,6 +62,13 @@ struct BakedFootprints {
   Vector<water::ChannelLine> line;
   Vector<u8> channel_state;
   bool channels_read = false;
+  // W234: the channels' stretches by place over the places the rule asks (the domain and the open
+  // edges' strips past it), so a cell asks only the stretches near it.
+  f64 ask_x0 = 0.0;
+  f64 ask_z0 = 0.0;
+  f64 ask_x1 = 0.0;
+  f64 ask_z1 = 0.0;
+  water::ChannelIndex index;
   std::unique_ptr<renderer::TerrainSampler> terrain;
   scene_gen::Ground ground{};
   bool ground_made = false;
@@ -102,6 +109,7 @@ void read_channels(BakedFootprints& f) {
     f.channel[k].cap_tail = caps[2 * k + 1] != 0;
     f.line[k] = water::channel_line(f.channel[k]);  // a round head's line reaches before it
   }
+  f.index = water::channel_index(all_channels, all_lines, f.ask_x0, f.ask_z0, f.ask_x1, f.ask_z1);
 }
 
 // How far past its outline a body's mesh draws its swash's rim (S100; water.md, "The mesh"): the
@@ -125,9 +133,14 @@ bool baked_drawn_at(const void* context, bool channel, u32 index, f64 x, f64 z) 
   if (channel) {
     if (!f.channels_read) read_channels(f);
     if (f.channel_state[index] != 1) return true;
+    // W234: only the stretches near the place, which answer as the whole line does (channel.h,
+    // `ChannelIndex`); none near it, dry with no call.
+    u32 first = 0;
+    u32 last = 0;
+    if (!water::channel_index_span(f.index, index, x, z, first, last)) return false;
     const water::Channel& c = f.channel[index];
     return water::channel_at(c, f.line[index], static_cast<f32>(x - c.origin.x),
-                             static_cast<f32>(z - c.origin.z))
+                             static_cast<f32>(z - c.origin.z), first, last)
                .inside > 0.0f;
   }
   if (f.body_state[index] == 0) {
@@ -171,9 +184,16 @@ bool baked_drawn_at(const void* context, bool channel, u32 index, f64 x, f64 z) 
 
 // The host's answer for a live domain's rule beside baked water, or none for a scene with none.
 void make_footprints(BakedFootprints& f, const renderer::SceneData& data,
-                     water_live::DomainWaters& waters) {
+                     const scene::LiveWater& block, water_live::DomainWaters& waters) {
   if (waters.bodies.empty() && waters.channels.empty()) return;
   f.data = &data;
+  // The rule asks at the domain's cell centres and its open edges' at most `k_meet_rows` cells past
+  // them; a place outside this is asked of the whole line, as before.
+  const f64 past = static_cast<f64>(water_live::k_meet_rows) * static_cast<f64>(block.cell_m);
+  f.ask_x0 = block.origin.x - past;
+  f.ask_z0 = block.origin.z - past;
+  f.ask_x1 = block.origin.x + static_cast<f64>(block.size.x) + past;
+  f.ask_z1 = block.origin.z + static_cast<f64>(block.size.y) + past;
   f.bodies = waters.bodies;
   f.channels = waters.channels;
   const u32 bodies = static_cast<u32>(waters.bodies.size());
@@ -193,7 +213,8 @@ void make_footprints(BakedFootprints& f, const renderer::SceneData& data,
 namespace engine::view {
 namespace {
 struct BakedFootprints {};
-void make_footprints(BakedFootprints&, const renderer::SceneData&, water_live::DomainWaters&) {}
+void make_footprints(BakedFootprints&, const renderer::SceneData&, const scene::LiveWater&,
+                     water_live::DomainWaters&) {}
 }  // namespace
 }  // namespace engine::view
 #endif
@@ -506,7 +527,7 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
   // W223: the rule beside baked water judged by where each is drawn (water_live.md, "Beside baked
   // water"); a scene with no baked water makes nothing here.
   BakedFootprints footprints;
-  make_footprints(footprints, data, waters);
+  make_footprints(footprints, data, *block, waters);
   water_live::DomainDesc domain;
   if (!water_live::domain_from_block(*block, domain, error, ground.height ? &ground : nullptr,
                                      &waters)) {

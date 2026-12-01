@@ -379,6 +379,50 @@ ChannelAt channel_at_stretch(const Channel& channel, const ChannelLine& line, u3
 ChannelAt channel_at(const Channel& channel, const ChannelLine& line, f32 x, f32 z, u32 first = 0,
                      u32 last = 0xffffffffu) noexcept;
 
+// **Many channels' stretches by place, over one rectangle** (W234; water_live.md, "Beside baked
+// water"): a grid of `k_channel_index_cell_m` cells over a world rectangle (the cell doubled until
+// the grid is at most `k_channel_index_cells_max` a side), holding for each cell one span of
+// stretches a channel, sorted by channel: from the first stretch whose bounds, grown by its
+// channel's reach, touch the cell to the last. The reach is the widest wet reach of the line, the
+// margin under the bank and `k_channel_index_slack_m` (for the f32 arithmetic of `channel_at`,
+// which works metres from the channel's origin): no place of the sheet lies further from its
+// stretch.
+// **The span cannot change `channel_at`'s answer where the sheet is**: a place is inside the sheet
+// only within its nearest stretch's reach, every stretch within the reach of a place is in that
+// place's span (with every stretch between), so the nearest of the span is the line's nearest and
+// the lowest of any that tie with it; a place whose span lacks the line's nearest is further than
+// the reach from every stretch of the span, and outside the sheet either way. Built once, after the
+// channels' round ends are set (`channel_joins`); `WaterQuery` keeps its own over every stretch of
+// a scene (query.h), this one over the place a caller will ask, at a finer cell.
+inline constexpr f64 k_channel_index_cell_m = 4.0;
+inline constexpr u32 k_channel_index_cells_max = 512;
+inline constexpr f32 k_channel_index_slack_m = 1.0f;
+struct ChannelIndex {
+  struct Span {
+    u32 channel;
+    u32 first;
+    u32 last;
+  };
+  f64 x0 = 0.0;
+  f64 z0 = 0.0;
+  f64 x1 = 0.0;
+  f64 z1 = 0.0;
+  f64 cell_m = k_channel_index_cell_m;
+  u32 cells_x = 0;
+  u32 cells_z = 0;
+  Vector<u32> cell_start;  // cell k's spans are [cell_start[k], cell_start[k + 1]) (row-major in x)
+  Vector<Span> spans;
+};
+// The index of `channels` (their lines in `lines`, one each) over the world rectangle
+// [x0, x1] x [z0, z1]. An empty or inverted rectangle indexes nothing, and every place is outside.
+ChannelIndex channel_index(std::span<const Channel> channels, std::span<const ChannelLine> lines,
+                           f64 x0, f64 z0, f64 x1, f64 z1);
+// The stretches [first, last] of `channels[channel]` that `channel_at` at world (x, z) must look
+// among. False: no stretch of it comes within its reach of the place, which is outside its sheet
+// with no call. Outside the index's rectangle: true with the whole line, as an unindexed search.
+bool channel_index_span(const ChannelIndex& index, u32 channel, f64 x, f64 z, u32& first,
+                        u32& last) noexcept;
+
 // **Where channels meet** (S108; water.md, "Where channels meet"). A network's links are separate
 // descriptions that share a station: two end at a confluence and a third begins there, each
 // carrying the level of the water it meets. Drawn each by itself they overlap as plates (a
