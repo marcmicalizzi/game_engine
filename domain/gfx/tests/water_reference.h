@@ -397,15 +397,21 @@ inline Dvec3 sun_under(Dvec3 sun_dir, double& cos_l) {
   return {sun_dir.x * eta, cos_l, sun_dir.z * eta};
 }
 
-// water_refract.slang's `water_submerged_sun` (S86): the sun's beam at `depth` under a level
-// surface — Schlick's share of `sun` let in at the sun's angle, dimmed by Beer–Lambert over the
-// refracted path up to the surface, depth / cos l — and `cos_l`, that path's cosine with the
-// vertical.
+// water.slang's `water_sun_in` (R277): the sun's beam as it enters the water, normal to it —
+// `sun` (normal to the beam above the surface) times sin e, the level surface's foreshortening,
+// times the (1 - F) let through, over cos l, the refracted beam's on the same square metre.
+inline Dvec3 sun_in(Dvec3 sun_dir, Dvec3 sun, double cos_l) {
+  const double up = std::max(sun_dir.y, 0.0);
+  return sun * ((1.0 - schlick(up)) * (up / cos_l));
+}
+
+// water_refract.slang's `water_submerged_sun` (S86, R277): the sun's beam at `depth` under a level
+// surface — `sun_in`, dimmed by Beer–Lambert over the refracted path up to the surface,
+// depth / cos l — and `cos_l`, that path's cosine with the vertical.
 inline Dvec3 submerged_sun(Dvec3 extinction, Dvec3 sun_dir, Dvec3 sun, double depth,
                            double& cos_l) {
   (void)sun_under(sun_dir, cos_l);
-  const Dvec3 sun_in = sun * (1.0 - schlick(std::max(sun_dir.y, 0.0)));
-  return sun_in * exp3(extinction * -(std::max(depth, 0.0) / cos_l));
+  return sun_in(sun_dir, sun, cos_l) * exp3(extinction * -(std::max(depth, 0.0) / cos_l));
 }
 
 // water.slang's `water_volume`.
@@ -413,19 +419,19 @@ inline Dvec3 volume(const Optics& o, const Path& p, Dvec3 n_b, Dvec3 albedo, Dve
                     Dvec3 sun, double sun_surface, double sun_bottom, Dvec3 ambient) {
   double cos_l = 1.0;
   const Dvec3 l = sun_under(sun_dir, cos_l);
-  const Dvec3 sun_in = sun * (1.0 - schlick(std::max(sun_dir.y, 0.0)));
+  const Dvec3 beam = sun_in(sun_dir, sun, cos_l);
   const Dvec3 sky_in = ambient * (1.0 - k_f0);
   const Dvec3 down_sun = exp3(o.extinction * (-p.depth / cos_l));
   const Dvec3 down_sky = exp3(o.extinction * (-p.depth * k_diffuse_path));
   const Dvec3 lit =
-      sun_in * (sun_bottom * std::max(brdf_ref::dot(n_b, l), 0.0) / brdf_ref::k_pi) * down_sun +
+      beam * (sun_bottom * std::max(brdf_ref::dot(n_b, l), 0.0) / brdf_ref::k_pi) * down_sun +
       sky_in * down_sky;
   const Dvec3 bottom = albedo * lit * exp3(o.extinction * (-p.length)) * o.transmission;
   const double mu = p.length > 0.0 ? p.depth / p.length : 1.0;
   const Dvec3 a_sun = o.extinction * (1.0 + mu / cos_l);
   const Dvec3 a_sky = o.extinction * (1.0 + mu * k_diffuse_path);
   const Dvec3 scattered =
-      o.scattering * (sun_in * (sun_surface / (4.0 * brdf_ref::k_pi)) * gather3(a_sun, p.length) +
+      o.scattering * (beam * (sun_surface / (4.0 * brdf_ref::k_pi)) * gather3(a_sun, p.length) +
                       sky_in * 0.25 * gather3(a_sky, p.length));
   return bottom + scattered;
 }
