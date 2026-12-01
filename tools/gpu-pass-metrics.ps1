@@ -576,7 +576,7 @@ function Invoke-ByStarts {
   for ($q = 0; $q -lt $zs.Count; $q++) { $mid = ($zs[$q] + $ze[$q]) / 2; if ($mid -ge $wLo -and $mid -le $tHi) { $zoneMs[$zn[$q]] = $zoneMs[$zn[$q]] + ($ze[$q] - $zs[$q]) / 1e6 } }
   $nWin = [math]::Max(1, $nWin); $spanMean = $spanSum / $nWin
   $pick = { param($rs, $c, $p) if ($c -lt 0) { return [double]::NaN }; $l = [Collections.Generic.List[double]]::new($rs.Count); foreach ($r in $rs) { if (-not [double]::IsNaN($r[$c])) { $l.Add($r[$c]) } }; $l.Sort(); return (Get-Q $l $p) }
-  $fq = { param($rs, $c) $m = & $pick $rs $c 0.5; if ([double]::IsNaN($m)) { 'n/a' } else { '{0:F0} ({1:F0}–{2:F0})' -f $m, (& $pick $rs $c 0.1), (& $pick $rs $c 0.9) } }
+  $fq = { param($rs, $c) $m = & $pick $rs $c 0.5; if ([double]::IsNaN($m)) { 'n/a' } else { '{0:F0} ({1:F0}-{2:F0})' -f $m, (& $pick $rs $c 0.1), (& $pick $rs $c 0.9) } }
   $fm = { param($rs, $c) $m = & $pick $rs $c 0.5; if ([double]::IsNaN($m)) { 'n/a' } else { '{0:F0}' -f $m } }
   $total = 0; foreach ($v in $acc.Values) { $total += $v.Count }
   "  $total instants dealt over $nWin frames (the frame $('{0:F2}' -f $spanMean) ms on the card at the mean; an instant dealt at -SampleAt $SampleAt, $('{0:+0.000;-0.000}' -f (- $shift / 1e6)) ms from its timestamp)"
@@ -717,7 +717,7 @@ if ($labelFree) {
     $l.Sort(); $n = $l.Count - 1
     return @($l[[int][math]::Floor(0.1 * $n)], $l[[int][math]::Floor(0.5 * $n)], $l[[int][math]::Floor(0.9 * $n)])
   }
-  function Format-Q($v) { if ([double]::IsNaN($v[1])) { 'n/a' } else { '{0:F0} ({1:F0}–{2:F0})' -f $v[1], $v[0], $v[2] } }
+  function Format-Q($v) { if ([double]::IsNaN($v[1])) { 'n/a' } else { '{0:F0} ({1:F0}-{2:F0})' -f $v[1], $v[0], $v[2] } }
   function Format-M($v) { if ([double]::IsNaN($v[1])) { 'n/a' } else { '{0:F0}' -f $v[1] } }
   function Get-Kind($r) {
     $k = @(); if ($r[2] -ge $KindThreshold) { $k += 'vtg' }; if ($r[3] -ge $KindThreshold) { $k += 'pixel' }; if ($r[4] -ge $KindThreshold) { $k += 'compute' }
@@ -771,7 +771,7 @@ if ($labelFree) {
     $len.Sort(); $gap.Sort()
     $qq = { param($l, $p) $l[[int][math]::Floor($p * ($l.Count - 1))] }
     $runMs = & $qq $len 0.5; $periodMs = & $qq $gap 0.5
-    "  the run (the resolve, by the signal): {0:F2} ms at the median ({1:F2}–{2:F2}); from one run's start to the next: {3:F2} ms ({4:F2}–{5:F2})" -f $runMs, (& $qq $len 0.1), (& $qq $len 0.9), $periodMs, (& $qq $gap 0.1), (& $qq $gap 0.9)
+    "  the run (the resolve, by the signal): {0:F2} ms at the median ({1:F2}-{2:F2}); from one run's start to the next: {3:F2} ms ({4:F2}-{5:F2})" -f $runMs, (& $qq $len 0.1), (& $qq $len 0.9), $periodMs, (& $qq $gap 0.1), (& $qq $gap 0.9)
     $recs = Read-FrameRecords (Join-Path $Out 'frames.jsonl')
     if ($recs.Count) {
       $med = { param($vals) $a = @($vals | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_ } | Sort-Object); if ($a.Count) { $a[[int][math]::Floor(($a.Count - 1) / 2)] } else { [double]::NaN } }
@@ -803,7 +803,7 @@ if ($labelFree) {
     for ($b = 0; $b -lt $nBins; $b++) {
       if ($bins[$b].Count -eq 0) { continue }
       $idle = 0; foreach ($r in $bins[$b]) { if ((Get-Kind $r) -eq 'neither') { $idle++ } }
-      '{0:F0}–{1:F0} | {2} | {3} | {4} | {5} | {6} | {7} | {8} | {9} | {10:P0}' -f ($b * $binMs), (($b + 1) * $binMs), $bins[$b].Count,
+      '{0:F0}-{1:F0} | {2} | {3} | {4} | {5} | {6} | {7} | {8} | {9} | {10:P0}' -f ($b * $binMs), (($b + 1) * $binMs), $bins[$b].Count,
         (Format-Q (Get-Quantiles $bins[$b] 1)), (Format-Q (Get-Quantiles $bins[$b] 8)), (Format-M (Get-Quantiles $bins[$b] 3)),
         (Format-M (Get-Quantiles $bins[$b] 4)), (Format-M (Get-Quantiles $bins[$b] 2)), (Format-M (Get-Quantiles $bins[$b] 5)), (Format-M (Get-Quantiles $bins[$b] 6)),
         ($idle / $bins[$b].Count)
@@ -833,7 +833,7 @@ if ($labelFree) {
       $set = $sets[$(if ($inside) { 'in' } else { 'out' })]
       foreach ($n in 'pwr', 'sm', 'mem', 'pclk') { $v = & $get $n; if ($null -ne $v) { $set[$n].Add($v) } }
     }
-    $fmt = { param($l) if ($l.Count) { $l.Sort(); '{0:F0} ({1:F0}–{2:F0})' -f $l[[int][math]::Floor(0.5 * ($l.Count - 1))], $l[[int][math]::Floor(0.1 * ($l.Count - 1))], $l[[int][math]::Floor(0.9 * ($l.Count - 1))] } else { 'n/a' } }
+    $fmt = { param($l) if ($l.Count) { $l.Sort(); '{0:F0} ({1:F0}-{2:F0})' -f $l[[int][math]::Floor(0.5 * ($l.Count - 1))], $l[[int][math]::Floor(0.1 * ($l.Count - 1))], $l[[int][math]::Floor(0.9 * ($l.Count - 1))] } else { 'n/a' } }
     ''
     $i_ = $sets['in']; $o_ = $sets['out']
     "The card over the captured window ($($w0.ToString('HH:mm:ss')) to $($w1.ToString('HH:mm:ss')), $($i_.pwr.Count) seconds of dmon): power $(& $fmt $i_.pwr) W, sm $(& $fmt $i_.sm) %, mem $(& $fmt $i_.mem) %, clock $(& $fmt $i_.pclk) MHz"

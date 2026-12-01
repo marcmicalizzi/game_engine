@@ -152,18 +152,18 @@ try {
   Test-That 'a metrics-only export is read without labels (exit 0)' { $r.code -eq 0 }
   Test-That 'it says it is metrics only, with its instants and their period' { $r.text -match 'metrics only \(no Vulkan trace, no labels\): 100 sampling instants over 0\.05 s, one every 500\.0 us' }
   # kind | instants | share | issue | warps | pixel | compute | vtg | active | dram read | dram write
-  Test-That 'pixel only: 40 instants, issue 20, warps 30' { ($r.lines | Where-Object { $_ -like 'pixel | 40 | 40.0% | 20 (20–20) | 30 (30–30) | 30 (30–30) | 0 (0–0) | 0 | 90 (90–90) | 4 (4–4) | 2 (2–2)' }).Count -eq 1 }
-  Test-That 'compute only: 50 instants, issue 10, warps 40' { ($r.lines | Where-Object { $_ -like 'compute | 50 | 50.0% | 10 (10–10) | 40 (40–40) | 0 (0–0) | 40 (40–40) |*' }).Count -eq 1 }
-  Test-That 'both: 5 instants, warps the kinds summed (25)' { ($r.lines | Where-Object { $_ -like 'pixel+compute | 5 | 5.0% | 15 (15–15) | 25 (25–25) |*' }).Count -eq 1 }
-  Test-That 'neither: 5 instants under the threshold' { ($r.lines | Where-Object { $_ -like 'neither | 5 | 5.0% | 1 (1–1) |*' }).Count -eq 1 }
+  Test-That 'pixel only: 40 instants, issue 20, warps 30' { ($r.lines | Where-Object { $_ -like 'pixel | 40 | 40.0% | 20 (20-20) | 30 (30-30) | 30 (30-30) | 0 (0-0) | 0 | 90 (90-90) | 4 (4-4) | 2 (2-2)' }).Count -eq 1 }
+  Test-That 'compute only: 50 instants, issue 10, warps 40' { ($r.lines | Where-Object { $_ -like 'compute | 50 | 50.0% | 10 (10-10) | 40 (40-40) | 0 (0-0) | 40 (40-40) |*' }).Count -eq 1 }
+  Test-That 'both: 5 instants, warps the kinds summed (25)' { ($r.lines | Where-Object { $_ -like 'pixel+compute | 5 | 5.0% | 15 (15-15) | 25 (25-25) |*' }).Count -eq 1 }
+  Test-That 'neither: 5 instants under the threshold' { ($r.lines | Where-Object { $_ -like 'neither | 5 | 5.0% | 1 (1-1) |*' }).Count -eq 1 }
   Test-That 'the fold finds five runs, each a frame''s resolve' { $r.text -match '5 runs of pixel-warp instants with no vtg warps, 5 of them at least 2 ms' }
-  Test-That 'the run is 4.5 ms and the period 10 ms' { $r.text -match 'the run \(the resolve, by the signal\): 4\.50 ms at the median \(4\.50–4\.50\); from one run''s start to the next: 10\.00 ms' }
+  Test-That 'the run is 4.5 ms and the period 10 ms' { $r.text -match 'the run \(the resolve, by the signal\): 4\.50 ms at the median \(4\.50-4\.50\); from one run''s start to the next: 10\.00 ms' }
   Test-That 'the records are read from reconstructed, and the join checked against them' { $r.text -match 'the resolve''s buckets \(resolve \+ resolve_classify\) 4\.50 ms at the median; the frame on the card \(gpu_frame span \+ idle\) 10\.00 ms' -and $r.text -match 'run against the resolve''s buckets \+0\.00 ms' }
-  Test-That 'the fold''s first millisecond is the resolve''s (issue 20, pixel 30)' { ($r.lines | Where-Object { $_ -like '0–1 | 10 | 20 (20–20) | 30 (30–30) | 30 | 0 |*' }).Count -eq 1 }
-  Test-That 'the fold''s fifth millisecond holds the edge (both, then compute)' { ($r.lines | Where-Object { $_ -like '4–5 | 10 | 10 (10–15) |*' }).Count -eq 1 }
-  Test-That 'the watts are the dmon seconds inside the captured window' { $r.text -match 'seconds of dmon\): power 400 \(400–400\) W, sm 100 \(100–100\) %' }
-  Test-That 'and beside them the flight''s busy seconds outside it, idle seconds left out' { $r.text -match 'outside the window, 1 of them\): power 350 \(350–350\) W' }
-  Test-That 'the fold says how much of each millisecond had nothing in flight' { ($r.lines | Where-Object { $_ -like '9–10 | 10 | *| 50%' }).Count -eq 1 }
+  Test-That 'the fold''s first millisecond is the resolve''s (issue 20, pixel 30)' { ($r.lines | Where-Object { $_ -like '0-1 | 10 | 20 (20-20) | 30 (30-30) | 30 | 0 |*' }).Count -eq 1 }
+  Test-That 'the fold''s fifth millisecond holds the edge (both, then compute)' { ($r.lines | Where-Object { $_ -like '4-5 | 10 | 10 (10-15) |*' }).Count -eq 1 }
+  Test-That 'the watts are the dmon seconds inside the captured window' { $r.text -match 'seconds of dmon\): power 400 \(400-400\) W, sm 100 \(100-100\) %' }
+  Test-That 'and beside them the flight''s busy seconds outside it, idle seconds left out' { $r.text -match 'outside the window, 1 of them\): power 350 \(350-350\) W' }
+  Test-That 'the fold says how much of each millisecond had nothing in flight' { ($r.lines | Where-Object { $_ -like '9-10 | 10 | *| 50%' }).Count -eq 1 }
   Test-That 'records with no zone starts say so and deal nothing by start' { $r.text -match 'carry no zone starts \(2 records with a GPU block and no zones: recorded without renderer\.frame\.zones, which `record` turns on, or before FrameGpu version 3\)' }
 
   # Under --raster hw the visibility raster draws pixel warps beside its mesh shaders' vtg warps:
@@ -177,7 +177,7 @@ try {
   [System.IO.File]::WriteAllLines((Join-Path $hw 'profile.jsonl'), [string[]]$hwRows)
   $r = Invoke-Read $hw
   Test-That 'under --raster hw the vtg+pixel instants are a class of their own' { ($r.lines | Where-Object { $_ -like 'vtg+pixel | 25 | 25.0% |*' }).Count -eq 1 }
-  Test-That 'and never a frame''s resolve: still five runs, five anchors, 4.5 ms apart 10' { $r.text -match '5 runs of pixel-warp instants with no vtg warps, 5 of them at least 2 ms' -and $r.text -match 'signal\): 4\.50 ms at the median \(4\.50–4\.50\); from one run''s start to the next: 10\.00 ms' }
+  Test-That 'and never a frame''s resolve: still five runs, five anchors, 4.5 ms apart 10' { $r.text -match '5 runs of pixel-warp instants with no vtg warps, 5 of them at least 2 ms' -and $r.text -match 'signal\): 4\.50 ms at the median \(4\.50-4\.50\); from one run''s start to the next: 10\.00 ms' }
 
   # The read by starts (R285): three frames of 10 ms from 1 ms into the session, each zone a class
   # of its own figures — cull [0, 1) ms, trace [1, 3), resolve [3, 8), accumulate [8, 9.5), and
@@ -220,16 +220,16 @@ try {
   $r = Invoke-Read (New-Starts 'starts') @('-SampleAt', 'mid')
   Test-That 'by starts: the clocks tie by the session''s start on the host''s counter' { $r.code -eq 0 -and $r.text -match '3 frames of the records fall in the capture''s window \(3 carry zones\); the clocks tied' -and $r.text -match 'tied: the clocks agree within -TieToleranceMs 1 ms by the resolve''s runs of pixel warps' }
   Test-That 'the check by the signal reads the run''s start 0.35 ms after the zone''s (the sample''s phase)' { $r.text -match 'less the nearest resolve zone''s start, 0\.350 ms at the median' }
-  Test-That 'the resolve holds its thirty instants, issue 15, pixel 20' { ($r.lines | Where-Object { $_ -like 'resolve | 5.00 | 50.0% | 30 | 15 (15–15) | 20 (20–20) | 20 | 0 | 0 | 90 | 4 | 2' }).Count -eq 1 }
-  Test-That 'trace, a compute zone, its twelve: issue 12, compute 50' { ($r.lines | Where-Object { $_ -like 'trace | 2.00 | 20.0% | 12 | 12 (12–12) | 50 (50–50) | 0 | 50 |*' }).Count -eq 1 }
-  Test-That 'the zone after the resolve its nine, at issue 44' { ($r.lines | Where-Object { $_ -like 'accumulate | 1.50 | 15.0% | 9 | 44 (44–44) |*' }).Count -eq 1 }
-  Test-That 'cull its six' { ($r.lines | Where-Object { $_ -like 'cull | 1.00 | 10.0% | 6 | 11 (11–11) |*' }).Count -eq 1 }
-  Test-That 'what no zone names inside a frame, and after the last frame, apart' { ($r.lines | Where-Object { $_ -like '(between zones) |  | * | 3 | 1 (1–1) |*' }).Count -eq 1 -and ($r.lines | Where-Object { $_ -like '(between frames) |  | * | 1 | 1 (1–1) |*' }).Count -eq 1 }
+  Test-That 'the resolve holds its thirty instants, issue 15, pixel 20' { ($r.lines | Where-Object { $_ -like 'resolve | 5.00 | 50.0% | 30 | 15 (15-15) | 20 (20-20) | 20 | 0 | 0 | 90 | 4 | 2' }).Count -eq 1 }
+  Test-That 'trace, a compute zone, its twelve: issue 12, compute 50' { ($r.lines | Where-Object { $_ -like 'trace | 2.00 | 20.0% | 12 | 12 (12-12) | 50 (50-50) | 0 | 50 |*' }).Count -eq 1 }
+  Test-That 'the zone after the resolve its nine, at issue 44' { ($r.lines | Where-Object { $_ -like 'accumulate | 1.50 | 15.0% | 9 | 44 (44-44) |*' }).Count -eq 1 }
+  Test-That 'cull its six' { ($r.lines | Where-Object { $_ -like 'cull | 1.00 | 10.0% | 6 | 11 (11-11) |*' }).Count -eq 1 }
+  Test-That 'what no zone names inside a frame, and after the last frame, apart' { ($r.lines | Where-Object { $_ -like '(between zones) |  | * | 3 | 1 (1-1) |*' }).Count -eq 1 -and ($r.lines | Where-Object { $_ -like '(between frames) |  | * | 1 | 1 (1-1) |*' }).Count -eq 1 }
   Test-That 'the other rates the set samples, by zone' { $r.text -match 'zone \| GR Active \[Throughput %\]' -and ($r.lines | Where-Object { $_ -like 'trace | 82' }).Count -eq 1 }
 
   $r = Invoke-Read (New-Starts 'starts-skew' -Skew 3 -Labels) @('-SampleAt', 'mid')
   Test-That 'clocks 3 ms apart are found by the labels and the zones shifted by it' { $r.text -match 'the check, the labels: each resolve label''s start less the nearest resolve zone''s start, -3\.000 ms at the median' -and $r.text -match 'anchored: the clocks disagree by -3\.000 ms by the labels'' resolve ranges' }
-  Test-That 'and once shifted every zone holds its own instants' { ($r.lines | Where-Object { $_ -like 'resolve | 5.00 | 50.0% | 30 | 15 (15–15) |*' }).Count -eq 1 -and ($r.lines | Where-Object { $_ -like 'trace | 2.00 | 20.0% | 12 |*' }).Count -eq 1 }
+  Test-That 'and once shifted every zone holds its own instants' { ($r.lines | Where-Object { $_ -like 'resolve | 5.00 | 50.0% | 30 | 15 (15-15) |*' }).Count -eq 1 -and ($r.lines | Where-Object { $_ -like 'trace | 2.00 | 20.0% | 12 |*' }).Count -eq 1 }
   Test-That 'the two joins side by side, agreeing where the labels hold' { ($r.lines | Where-Object { $_ -like 'resolve | 5.000 / 5.000 | 30 / 30 | 15 / 15 | 20 / 20 | 0.0%' }).Count -eq 1 -and ($r.lines | Where-Object { $_ -like 'trace | 2.000 / 2.000 | 12 / 12 | 12 / 12 | 50 / 50 | 0.0%' }).Count -eq 1 }
 
   $r = Invoke-Read (New-Starts 'starts-uncal' -Uncalibrated) @('-SampleAt', 'mid')
