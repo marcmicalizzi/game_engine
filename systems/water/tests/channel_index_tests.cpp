@@ -127,11 +127,14 @@ void ask_grid(const Scene& s, const water::ChannelIndex& index, u32 k, f64 x0, f
   const u32 nz = static_cast<u32>(std::round((z1 - z0) / cell));
   for (u32 j = 0; j < nz; ++j) {
     const f64 z = z0 + (j + 0.5) * cell;
-    if (grow >= 0.0 && (z < c.origin.z + l.lo.y - grow || z > c.origin.z + l.hi.y + grow)) continue;
+    const f64 lo_z = c.origin.z + static_cast<f64>(l.lo.y) - grow;
+    const f64 hi_z = c.origin.z + static_cast<f64>(l.hi.y) + grow;
+    if (grow >= 0.0 && (z < lo_z || z > hi_z)) continue;
     for (u32 i = 0; i < nx; ++i) {
       const f64 x = x0 + (i + 0.5) * cell;
-      if (grow >= 0.0 && (x < c.origin.x + l.lo.x - grow || x > c.origin.x + l.hi.x + grow))
-        continue;
+      const f64 lo_x = c.origin.x + static_cast<f64>(l.lo.x) - grow;
+      const f64 hi_x = c.origin.x + static_cast<f64>(l.hi.x) + grow;
+      if (grow >= 0.0 && (x < lo_x || x > hi_x)) continue;
       ask(s, index, k, x, z, t);
     }
   }
