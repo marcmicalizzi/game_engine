@@ -608,6 +608,10 @@ threshold with 95 % of the area; and the words carried through `merge_cluster_lo
 that has none); and `measure_mask_cover` on a quad over a half-opaque mask, through a transform,
 with no UVs, with no image, and with a mask that keeps nothing.
 
+## A mesh built at one level
+
+`ClusterLodOptions::finest_only` (W226, 2026-11-30) builds the source's clusters and nothing above them: the first pass groups them as it always does, and every group is output as a group whose simplification was refused is — terminal, its parent error `k_lod_terminal_error`, unsimplified — so the loop ends after one pass and `select_lod` takes every leaf at any threshold. It is for a mesh whose coarse levels' errors would not say what they lose: a rest pose another pass moves (the water's grid body, [scene_gen](scene_gen.md#a-mesh-drawn-at-its-finest-level)). It is a smaller mesh than the full build and not the full build with its parents' errors raised, so it keeps none of the coarse levels' bytes. The cache key mixes it in only when it is set, so every other build keeps its key, and `k_cluster_cache_version` did not move. `cluster_lod_tests.cpp`, "a mesh built at one level draws its leaves at any threshold", and `cluster_file_tests.cpp`'s key case hold it.
+
 ## Authored levels
 
 Roadmap R89 (2026-10-21). Decimation is the right coarse form of a connected surface and the

@@ -363,15 +363,16 @@ constexpr bool k_live_and_still = false;
 // two differ (the dam break's front has moved), and two runs give the same bytes at each.
 TEST_CASE("engine-view: a water body drawn from a live domain moves with its state") {
   const char* relative = "content/test-scenes/live-water-drawn/scene.json";
-  const std::string scene = test::data_path(std::string(ENGINE_SOURCE_DIR "/") + relative, relative);
+  const std::string scene =
+      test::data_path(std::string(ENGINE_SOURCE_DIR "/") + relative, relative);
   const char* camera_relative = "content/test-scenes/live-water-drawn/camera.json";
   const std::string camera =
       test::data_path(std::string(ENGINE_SOURCE_DIR "/") + camera_relative, camera_relative);
   const test::TempDir tmp("live_water_drawn");
   const auto run_once = [&](const std::string& stem) {
     return run_view({"--scene", scene, "--camera-path", camera, "--offscreen", "--frames", "120",
-                     "--capture-every", "60", "--capture", tmp.file(stem + ".png"), "--lod",
-                     "1e-30", "--width", "160", "--height", "90", "--audio", "off"});
+                     "--capture-every", "60", "--capture", tmp.file(stem + ".png"), "--width",
+                     "160", "--height", "90", "--audio", "off"});
   };
   const Run run = run_once("a");
   if constexpr (!k_live_and_still) {  // either capability off: the scene is refused

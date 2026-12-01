@@ -219,6 +219,7 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
     SceneMeshInfo info;
     info.name = placed.meshes[p].name;
     info.origin = "water";
+    info.finest_only = placed.meshes[p].finest_only;  // W226: the generator's word, read as said
     SceneWater water;
     water.body = file.water[k];
     f32 wind = 0.0f;

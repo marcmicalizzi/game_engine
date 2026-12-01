@@ -489,6 +489,116 @@ ChannelAt channel_at(const Channel& c, const ChannelLine& line, f32 x, f32 z, u3
   return channel_at_stretch(c, line, best, x, z);
 }
 
+// ---- many channels' stretches by place (channel.h, `ChannelIndex`; W234) ----------------------
+
+ChannelIndex channel_index(std::span<const Channel> channels, std::span<const ChannelLine> lines,
+                           f64 x0, f64 z0, f64 x1, f64 z1) {
+  ChannelIndex index;
+  index.x0 = x0;
+  index.z0 = z0;
+  index.x1 = x1;
+  index.z1 = z1;
+  if (!(x1 > x0) || !(z1 > z0)) {
+    index.x1 = x0;
+    index.z1 = z0;
+    return index;
+  }
+  f64 cell = k_channel_index_cell_m;
+  const auto count = [&](f64 extent) { return static_cast<u64>(std::ceil(extent / cell)); };
+  while (count(x1 - x0) > k_channel_index_cells_max || count(z1 - z0) > k_channel_index_cells_max)
+    cell *= 2.0;
+  index.cell_m = cell;
+  index.cells_x = static_cast<u32>(std::max<u64>(count(x1 - x0), 1));
+  index.cells_z = static_cast<u32>(std::max<u64>(count(z1 - z0), 1));
+  // The same mapping `channel_index_span` asks by, so a place inside a stretch's grown bounds falls
+  // in a cell of that stretch's range: floor is monotone, and both clamp alike.
+  const auto cell_x = [&](f64 x) {
+    const f64 f = std::floor((x - x0) / cell);
+    return f <= 0.0 ? 0u : (f >= index.cells_x - 1.0 ? index.cells_x - 1 : static_cast<u32>(f));
+  };
+  const auto cell_z = [&](f64 z) {
+    const f64 f = std::floor((z - z0) / cell);
+    return f <= 0.0 ? 0u : (f >= index.cells_z - 1.0 ? index.cells_z - 1 : static_cast<u32>(f));
+  };
+  struct Entry {
+    u32 cell;
+    u32 channel;
+    u32 stretch;
+  };
+  Vector<Entry> entries;
+  for (u32 k = 0; k < static_cast<u32>(channels.size()); ++k) {
+    const Channel& c = channels[k];
+    const u32 n = static_cast<u32>(c.points.size());
+    if (n < 2) continue;
+    const f64 reach = static_cast<f64>(lines[k].widest) + static_cast<f64>(k_channel_under_bank_m) +
+                      static_cast<f64>(k_channel_index_slack_m);
+    for (u32 i = 0; i + 1 < n; ++i) {
+      const f64 ax = c.origin.x + static_cast<f64>(c.points[i].x);
+      const f64 az = c.origin.z + static_cast<f64>(c.points[i].z);
+      const f64 bx = c.origin.x + static_cast<f64>(c.points[i + 1].x);
+      const f64 bz = c.origin.z + static_cast<f64>(c.points[i + 1].z);
+      const f64 lo_x = std::min(ax, bx) - reach;
+      const f64 hi_x = std::max(ax, bx) + reach;
+      const f64 lo_z = std::min(az, bz) - reach;
+      const f64 hi_z = std::max(az, bz) + reach;
+      if (hi_x < x0 || lo_x > x1 || hi_z < z0 || lo_z > z1) continue;
+      const u32 i0 = cell_x(lo_x);
+      const u32 i1 = cell_x(hi_x);
+      const u32 j0 = cell_z(lo_z);
+      const u32 j1 = cell_z(hi_z);
+      for (u32 j = j0; j <= j1; ++j)
+        for (u32 ci = i0; ci <= i1; ++ci)
+          entries.push_back(Entry{j * index.cells_x + ci, k, i});
+    }
+  }
+  std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
+    if (a.cell != b.cell) return a.cell < b.cell;
+    if (a.channel != b.channel) return a.channel < b.channel;
+    return a.stretch < b.stretch;
+  });
+  const u32 cells = index.cells_x * index.cells_z;
+  index.cell_start.resize(cells + 1, 0u);
+  u32 next = 0;
+  for (u32 e = 0; e < static_cast<u32>(entries.size()); ++e) {
+    const Entry& entry = entries[e];
+    const bool same =
+        e > 0 && entries[e - 1].cell == entry.cell && entries[e - 1].channel == entry.channel;
+    if (same) {
+      index.spans.back().last = entry.stretch;
+      continue;
+    }
+    while (next <= entry.cell)
+      index.cell_start[next++] = static_cast<u32>(index.spans.size());
+    index.spans.push_back(ChannelIndex::Span{entry.channel, entry.stretch, entry.stretch});
+  }
+  while (next <= cells)
+    index.cell_start[next++] = static_cast<u32>(index.spans.size());
+  return index;
+}
+
+bool channel_index_span(const ChannelIndex& index, u32 channel, f64 x, f64 z, u32& first,
+                        u32& last) noexcept {
+  first = 0;
+  last = 0xffffffffu;
+  if (index.cells_x == 0 || !(x >= index.x0 && x <= index.x1 && z >= index.z0 && z <= index.z1))
+    return true;
+  const f64 fx = std::floor((x - index.x0) / index.cell_m);
+  const f64 fz = std::floor((z - index.z0) / index.cell_m);
+  const u32 i =
+      fx <= 0.0 ? 0u : (fx >= index.cells_x - 1.0 ? index.cells_x - 1 : static_cast<u32>(fx));
+  const u32 j =
+      fz <= 0.0 ? 0u : (fz >= index.cells_z - 1.0 ? index.cells_z - 1 : static_cast<u32>(fz));
+  const u32 cell = j * index.cells_x + i;
+  const ChannelIndex::Span* lo = index.spans.data() + index.cell_start[cell];
+  const ChannelIndex::Span* hi = index.spans.data() + index.cell_start[cell + 1];
+  const ChannelIndex::Span* at = std::lower_bound(
+      lo, hi, channel, [](const ChannelIndex::Span& s, u32 k) { return s.channel < k; });
+  if (at == hi || at->channel != channel) return false;
+  first = at->first;
+  last = at->last;
+  return true;
+}
+
 // ---- where channels meet (channel.h, "Where channels meet"; S108) -------------------------------
 
 ChannelJoins channel_joins(std::span<const Channel> channels, std::span<const ChannelLine> lines,

@@ -381,6 +381,9 @@ struct SceneMeshInfo {
   Vector<MaterialProjection> projection;
   // A water body's (`SceneWater`): set for a mesh the scene's `water` block made, and only then.
   std::optional<SceneWater> water{};
+  // **Built at one level** (W226): its generator's `scene_gen::PlacementMesh::finest_only`, which
+  // the load's cluster build of a glTF honours (`geometry::ClusterLodOptions::finest_only`).
+  bool finest_only = false;
 };
 
 // **The scene's word over a mesh's materials, the one rule** (T150; `SceneMeshInfo::sampling`):
@@ -438,7 +441,7 @@ struct StreamedPlacements {
   Vector<u32> meshes;
   // The generator's `tile_meshes`: its tiles hand meshes, so the scene makes room for them.
   bool tile_meshes = false;
-  bool tile_meshes_masked = false;  // and they may be alpha-tested (`tile_meshes_masked`)
+  bool tile_meshes_masked = false;    // and they may be alpha-tested (`tile_meshes_masked`)
   bool tile_meshes_specular = false;  // or declare a reflectance (`tile_meshes_specular`, R234)
   // The derived-data root the reader opened the entry with (`scene_gen::host_derived_root`, T119):
   // the host's, else the scene's own. Every consumer that opens the entry again (the world's
@@ -1396,7 +1399,8 @@ struct PlacementMeshData {
 
 // What a host keeps one resident mesh per: over the generator `path` names and the recipe's bytes
 // for a mesh handed as its recipe (so two tiles, or two paths, handing one recipe share one mesh),
-// over the path and its expected hash for a file.
+// over the path and its expected hash for a file; and, only when it is set, over `finest_only`
+// (W226: one source built at one level is another resident mesh).
 u64 placement_mesh_identity(const scene_gen::PlacementMesh& mesh) noexcept;
 
 // Builds or finds `mesh` exactly as the load does one of its own (`load_scene`'s per-mesh pass:

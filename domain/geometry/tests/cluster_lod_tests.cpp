@@ -83,6 +83,35 @@ TEST_CASE("cluster lod: a terrain builds a multi-level DAG that validates") {
   CHECK(triangles_of(lod, cut) < 32768 / 8);
 }
 
+TEST_CASE("cluster lod: a mesh built at one level draws its leaves at any threshold (W226)") {
+  Vector<Vec3> positions;
+  Vector<u32> indices;
+  make_terrain(65, 10.0f, positions, indices);  // 8,192 triangles
+  ClusterLodMesh full;
+  std::string error;
+  REQUIRE_MESSAGE(build_cluster_lod(positions, indices, ClusterLodOptions{}, full, &error), error);
+  ClusterLodOptions one;
+  one.finest_only = true;
+  ClusterLodMesh lod;
+  REQUIRE_MESSAGE(build_cluster_lod(positions, indices, one, lod, &error), error);
+  CHECK_MESSAGE(validate_cluster_lod(lod, indices, &error), error);
+  REQUIRE(lod.level_cluster_counts.size() == 1);
+  // The first pass's clusters, the full build's leaves, and nothing above them.
+  CHECK(lod.level_cluster_counts[0] == full.level_cluster_counts[0]);
+  CHECK(lod.mesh.clusters.size() == full.level_cluster_counts[0]);
+  CHECK(lod.mesh.triangles.size() == 8192);
+  CHECK(lod.leaf_triangle_count == 8192);
+  for (const ClusterLodDesc& desc : lod.lod) {
+    CHECK(desc.own_error == 0.0f);
+    CHECK(desc.parent_error >= k_lod_terminal_error);
+  }
+  for (const f32 threshold : {1e-30f, 1.0f, 1e30f}) {
+    Vector<u32> cut;
+    CHECK(select_lod_raw(lod, threshold, cut) == lod.level_cluster_counts[0]);
+    CHECK(triangles_of(lod, cut) == 8192);
+  }
+}
+
 TEST_CASE("cluster lod: view-dependent selection coarsens with distance") {
   Vector<Vec3> positions;
   Vector<u32> indices;

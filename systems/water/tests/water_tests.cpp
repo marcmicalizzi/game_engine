@@ -14,6 +14,7 @@
 #include <domain/gfx/water_swash.h>
 #include <domain/scene_gen/scene_gen.h>
 #include <foundation/io/vfs.h>
+#include <systems/renderer/scene.h>
 #include <systems/water/water.h>
 
 #include <doctest/doctest.h>
@@ -1705,9 +1706,9 @@ TEST_CASE("water: a grid body is a vertex at every cell's centre over its rectan
       CHECK(p.y == -(mesh.max_depth + water::k_grid_park_m));  // parked under the deepest ground
       CHECK(mesh.normals[v].y == 1.0f);
       CHECK(mesh.uvs[v].x == water::k_grid_edge_m);
-      const f64 want =
-          std::max(0.0, 0.5 - bowl(nullptr, static_cast<i64>((100.0 + static_cast<f64>(p.x)) * 1000.0),
-                                   static_cast<i64>((47.5 + static_cast<f64>(p.z)) * 1000.0)));
+      const f64 want = std::max(
+          0.0, 0.5 - bowl(nullptr, static_cast<i64>((100.0 + static_cast<f64>(p.x)) * 1000.0),
+                          static_cast<i64>((47.5 + static_cast<f64>(p.z)) * 1000.0)));
       CHECK(std::fabs(static_cast<f64>(mesh.uvs[v].y) - want) < 2e-3);  // the ground's millimetres
     }
   }
@@ -1745,6 +1746,47 @@ TEST_CASE("water: a grid body is a vertex at every cell's centre over its rectan
   huge.shape.grid->nz = 256;
   CHECK_FALSE(water::read_body(huge, out, &error));
   CHECK(error.find("65536") != std::string::npos);
+}
+
+// **A grid body draws at its finest level** (W226; water.md, "A body drawn from the live state"):
+// the generator hands its mesh with `finest_only`, and a still body's without it.
+TEST_CASE("water: the generator hands a grid body to be drawn at its finest level, and only it") {
+  const test::TempDir tmp("water_generator_finest");
+  const scene_gen::PlacementGeneratorDesc* generator =
+      scene_gen::GeneratorRegistry::global().find_placement(water::k_generator);
+  REQUIRE(generator != nullptr);
+  scene::WaterBody blocks[2] = {circle_block(100.0, 50.0, 12.0f, 0.0), scene::WaterBody{}};
+  blocks[1].name = "basin";
+  blocks[1].level_m = 0.5;
+  scene::WaterGrid g;
+  g.corner = WorldPos{90.0, -2.0, 40.0};
+  g.nx = 40;
+  g.nz = 30;
+  g.cell_m = 0.5f;
+  blocks[1].shape.grid = g;
+  scene_gen::Context context;
+  context.ground = bowl_ground();
+  const std::string dir = tmp.path();
+  context.dir = dir;
+  context.where = "test";
+  void* state = nullptr;
+  std::string error;
+  REQUIRE_MESSAGE(generator->open(water::generator_params(blocks), context, &state, &error), error);
+  scene_gen::Placements placed;
+  REQUIRE_MESSAGE(generator->expand(state, context, placed, &error), error);
+  generator->close(state);
+  REQUIRE(placed.meshes.size() == 2);
+  CHECK_FALSE(placed.meshes[0].finest_only);
+  CHECK(placed.meshes[1].finest_only);
+  // The identity a host keeps one resident mesh per (`renderer::placement_mesh_identity`): with
+  // the field unset, the words a file mesh had before W226 (its path, then its hash); set, another.
+  scene_gen::PlacementMesh unset = placed.meshes[1];
+  unset.finest_only = false;
+  const u64 words[2] = {hash_bytes(unset.path.data(), unset.path.size()), unset.hash};
+  const u64 before = hash_bytes(words, sizeof(words));
+  CHECK(renderer::placement_mesh_identity(unset) == (before != 0 ? before : 1));
+  CHECK(renderer::placement_mesh_identity(placed.meshes[1]) !=
+        renderer::placement_mesh_identity(unset));
 }
 
 namespace {

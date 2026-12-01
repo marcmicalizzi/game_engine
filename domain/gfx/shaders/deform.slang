@@ -757,12 +757,21 @@ bool live_cell_level(WaterLiveGrid grid, uint x, uint z, out float level) {
 }
 
 // One vertex of a live body: its cell from its own mesh-space (x, z), its height the surface where
-// the cell is wet. A dry vertex beside a wet 4-neighbour takes the lower of the lowest wet
-// neighbour's level and the bed less the park depth — on a bank that rises over the water it lies
-// at the water's level, so the wet-to-dry triangle is flat and meets the ground where the level
-// does; over a dry floor below the water it stays parked, so no sheet runs ahead of a front — and a
-// dry vertex with no wet neighbour parks under the bed. The normal is the central difference of the
-// wet levels (one-sided where a neighbour is dry or off the grid, flat where neither side is wet).
+// the cell is wet (a wet vertex reads its cell and its four neighbours, for the normal). A dry
+// vertex beside a wet cell — of its four neighbours, or of the two the mesh's diagonal joins it to
+// (water::build_grid_mesh cuts each quad from (i + 1, j) to (i, j + 1)) — carries each wet one's
+// level to itself: the level plus its rise from the cell beyond it on the same step, where that
+// cell is wet, kept within the park depth of the level either way (W233). A wet neighbour is a bank
+// where its level or its carried level is not over the vertex's bed, and the vertex stands at the
+// lowest of the banks' carried levels, none over its bed: on a bank, still or flowing, the
+// wet-to-dry triangle lies on the surface and meets the ground where the surface does, and a film
+// thinning towards the bank more slowly than a plane stands the vertex at its bed, never diving
+// to the park as its rise crosses the bed. Where no wet neighbour is a bank it is a dry floor below
+// the water a front has not reached, and it parks, so no sheet runs ahead of a front; a dry vertex
+// with no wet neighbour parks under the bed. So no dry vertex stands over its own bed, nor more
+// than the park over a wet neighbour's level. The normal is the central difference of the wet
+// 4-neighbours' levels (one-sided where a neighbour is dry or off the grid, flat where neither
+// side is wet).
 void live_water_vertex(WaterLiveGrid grid, float3 rest, out float3 moved, out float3 normal) {
   const float fx = floor((rest.x - grid.origin_x) / grid.cell_m);
   const float fz = floor((rest.z - grid.origin_z) / grid.cell_m);
@@ -770,19 +779,44 @@ void live_water_vertex(WaterLiveGrid grid, float3 rest, out float3 moved, out fl
   const uint z = uint(clamp(fz, 0.0, float(grid.ny - 1)));
   float self;
   const bool wet = live_cell_level(grid, x, z, self);
-  // The four neighbours: -x, +x, -z, +z.
-  // A neighbour off the grid is never read (no reliance on `&&` short-circuiting).
-  float n_level[4] = { 0.0, 0.0, 0.0, 0.0 };
-  bool n_wet[4] = { false, false, false, false };
-  if (x > 0) n_wet[0] = live_cell_level(grid, x - 1, z, n_level[0]);
-  if (x + 1 < grid.nx) n_wet[1] = live_cell_level(grid, x + 1, z, n_level[1]);
-  if (z > 0) n_wet[2] = live_cell_level(grid, x, z - 1, n_level[2]);
-  if (z + 1 < grid.ny) n_wet[3] = live_cell_level(grid, x, z + 1, n_level[3]);
+  // The four neighbours: -x, +x, -z, +z; then the mesh's diagonal: (+x, -z), (-x, +z), which
+  // only a dry vertex reads. A neighbour off the grid is never read (no reliance on `&&`
+  // short-circuiting).
+  const int step_x[6] = { -1, 1, 0, 0, 1, -1 };
+  const int step_z[6] = { 0, 0, -1, 1, -1, 1 };
+  float n_level[6] = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
+  bool n_wet[6] = { false, false, false, false, false, false };
+  const uint reads = wet ? 4 : 6;
+  for (uint k = 0; k < reads; ++k) {
+    const int cx = int(x) + step_x[k];
+    const int cz = int(z) + step_z[k];
+    if (cx >= 0 && cx < int(grid.nx) && cz >= 0 && cz < int(grid.ny))
+      n_wet[k] = live_cell_level(grid, uint(cx), uint(cz), n_level[k]);
+  }
   float y = self;
   if (!wet) {
-    y = grid.level_offset + live_cell_bed(grid, x, z) - grid.park_m;
-    for (uint k = 0; k < 4; ++k)
-      if (n_wet[k]) y = min(y, n_level[k]);
+    const float ground = grid.level_offset + live_cell_bed(grid, x, z);
+    y = ground - grid.park_m;
+    bool bank = false;
+    float lowest = 0.0;
+    for (uint k = 0; k < 6; ++k) {
+      if (!n_wet[k]) continue;
+      float carried = n_level[k];
+      const int cx = int(x) + 2 * step_x[k];
+      const int cz = int(z) + 2 * step_z[k];
+      if (cx >= 0 && cx < int(grid.nx) && cz >= 0 && cz < int(grid.ny)) {
+        float beyond;
+        if (live_cell_level(grid, uint(cx), uint(cz), beyond))
+          carried = min(max(n_level[k] + (n_level[k] - beyond), n_level[k] - grid.park_m),
+                        n_level[k] + grid.park_m);
+      }
+      if (min(n_level[k], carried) <= ground) {
+        const float at = min(carried, ground);
+        lowest = bank ? min(lowest, at) : at;
+        bank = true;
+      }
+    }
+    if (bank) y = lowest;
   }
   moved = float3(rest.x, y, rest.z);
   float2 grad = float2(0.0, 0.0);

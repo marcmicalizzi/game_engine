@@ -1802,6 +1802,9 @@ u64 cluster_cache_key(u64 source_hash, const ClusterLodOptions& options, bool we
   // errors for an alpha-tested part); `mask_cover` is not mixed in, because the importer measures
   // it per part from the source this key already names.
   if (options.loose_islands) key = hash_combine(key, 0x6c6f6f73653032ull);
+  // One level (W226; geometry.md, "A mesh built at one level") is another mesh from the same
+  // source. Mixed in only when it is set, so every mesh built with its levels keeps its key.
+  if (options.finest_only) key = hash_combine(key, 0x66696e657374ull);
   return hash_combine(key, page_bytes);
 }
 

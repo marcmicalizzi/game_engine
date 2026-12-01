@@ -38,8 +38,12 @@ engine_module_tests(NAME water
           tests/outline_tests.cpp
           # W192: a live body drawn by every rasterizer and the ray path, which agree.
           tests/live_body_scene_tests.cpp
+          # W233: a live body's drawn waterline on a shallow bank lies on its depth's zero.
+          tests/live_body_shore_tests.cpp
           # W215: the wind street's trees and pools read the wind at their places; no device.
           tests/wind_street_tests.cpp
+          # W234: many channels' stretches by place answer as the scan of every stretch; no device.
+          tests/channel_index_tests.cpp
   DEPS renderer gfx tunables)
 if(TARGET engine_water_tests)
   target_compile_definitions(engine_water_tests PRIVATE ENGINE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
