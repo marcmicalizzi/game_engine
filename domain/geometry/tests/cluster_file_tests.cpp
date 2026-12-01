@@ -1668,6 +1668,18 @@ TEST_CASE("cluster file: the cache key answers to everything that went into the 
   other.refuse_folds = false;
   CHECK(cluster_cache_key(0x1234'5678'9abc'def0ull, other, true, k_page_bytes) != key);
   CHECK(cluster_cache_key(0x1234'5678'9abc'def0ull, other, true, k_page_bytes) != held);
+  // One level (W226) is another mesh; unset, the key is the one it was, for an import's options
+  // too.
+  other = options;
+  other.finest_only = false;
+  CHECK(cluster_cache_key(0x1234'5678'9abc'def0ull, other, true, k_page_bytes) == key);
+  other.finest_only = true;
+  CHECK(cluster_cache_key(0x1234'5678'9abc'def0ull, other, true, k_page_bytes) != key);
+  const ClusterLodOptions imported = imported_lod_options(options);
+  ClusterLodOptions imported_finest = imported;
+  imported_finest.finest_only = true;
+  CHECK(cluster_cache_key(0x1234'5678'9abc'def0ull, imported_finest, true, k_page_bytes) !=
+        cluster_cache_key(0x1234'5678'9abc'def0ull, imported, true, k_page_bytes));
   // And the page target, because paging renumbers the clusters: two page sizes are two
   // containers, and "no pages" is a third.
   CHECK(cluster_cache_key(0x1234'5678'9abc'def0ull, options, true, k_page_bytes / 2) != key);

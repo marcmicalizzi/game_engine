@@ -137,6 +137,10 @@ bool expand(void* state, const scene_gen::Context& context, scene_gen::Placement
     scene_gen::PlacementMesh placed;
     placed.path = stem + ".glb";
     placed.name = "water/" + (body.name.empty() ? std::to_string(k) : body.name);
+    // **A grid body draws at its finest level** (W226; water.md, "A body drawn from the live
+    // state"): its rest pose is parked flat, so a simplifier sees no error in any collapse and
+    // its coarse levels would carry none while the pool lifts their few vertices to the surface.
+    placed.finest_only = body.grid;
     // The map first and the mesh last: a mesh under its name means both are there.
     const std::string map_path = stem + ".depth";
     for (const auto& [path, file] :

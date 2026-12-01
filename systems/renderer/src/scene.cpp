@@ -960,10 +960,13 @@ bool load_terrain(const SceneDesc& desc, SourceMesh& out, geometry::ClusterLodMe
 // `assets::source_bytes_hash`; for a generated mesh the generator's source hash).
 // `identities` is the load's table of its source images, when it has one (load_scene's); its
 // textures are not this function's — the load's pass builds or trusts them after every mesh is in.
+// `finest_only` (W226; `scene_gen::PlacementMesh::finest_only`): a glTF's DAG is built at one
+// level, under its own cache key; a container or a recipe is read as it was built.
 bool load_source_mesh(const std::string& path, const SceneDesc& desc, u64 expected_hash,
-                      SourceMesh& out, geometry::ClusterLodMesh& lod, geometry::ClusterPages& pages,
-                      std::string& error, content_build::ImageIdentities* identities = nullptr,
-                      u64 class_hash = 0, const Vector<u8>* class_record = nullptr,
+                      bool finest_only, SourceMesh& out, geometry::ClusterLodMesh& lod,
+                      geometry::ClusterPages& pages, std::string& error,
+                      content_build::ImageIdentities* identities = nullptr, u64 class_hash = 0,
+                      const Vector<u8>* class_record = nullptr,
                       Vector<u8>* loaded_classes = nullptr, u8* read_whole = nullptr) {
   auto page_layout = [&](const char* what, u32 page_bytes) {
     lay_out_pages(desc, what, page_bytes, out, lod, pages);
@@ -1072,6 +1075,9 @@ bool load_source_mesh(const std::string& path, const SceneDesc& desc, u64 expect
   std::string cache_path;
   u64 source_hash = 0;  // what a cache entry written below records it was built from (T78)
   u64 cache_key = 0;
+  // An import's levels: the loose-island rule always, one level where the placement asks (W226).
+  geometry::ClusterLodOptions import_options = geometry::imported_lod_options(desc.lod);
+  import_options.finest_only = finest_only;
   u32 gltf_materials = 0;  // the glTF's own, from the hash's parse (T150, `file_materials`)
   if (io::extension(path) == ".clusters") {
     container = path;
@@ -1096,8 +1102,8 @@ bool load_source_mesh(const std::string& path, const SceneDesc& desc, u64 expect
       // and the one engine-content uses by default, or the two apps would stop sharing entries.
       // An import's levels are built with the loose-island rule, here and in engine-content alike
       // (`geometry::imported_lod_options`), and the key says so.
-      cache_key = geometry::cluster_cache_key(source_hash, geometry::imported_lod_options(desc.lod),
-                                              true, geometry::ClusterPagesOptions{}.page_bytes);
+      cache_key = geometry::cluster_cache_key(source_hash, import_options, true,
+                                              geometry::ClusterPagesOptions{}.page_bytes);
       // A classified source's entry is its own (C62's rule, C64 at the load): the class by name,
       // only when there is one, so an unclassified glTF keeps the key it had.
       cache_key = content_class::classified_key(cache_key, class_hash);
@@ -1206,7 +1212,7 @@ bool load_source_mesh(const std::string& path, const SceneDesc& desc, u64 expect
     if (primitive.index_count < 3) continue;
     const std::span<const u32> range(out.data.indices.data() + primitive.first_index,
                                      primitive.index_count);
-    geometry::ClusterLodOptions part_options = geometry::imported_lod_options(desc.lod);
+    geometry::ClusterLodOptions part_options = import_options;
     part_options.mask_cover =
         mask_covers[static_cast<u32>(&primitive - out.data.primitives.data())];
     geometry::ClusterLodMesh part;
@@ -1304,6 +1310,7 @@ struct MeshKey {
   u64 hash = 0;
   // A mesh handed as its recipe (scene_gen.md, "A tile's meshes"): what it is, whatever its path.
   u64 identity = 0;
+  bool finest_only = false;  // W226: one file at one level and with its levels is two meshes
 };
 Vector<u32> append_placement_meshes(std::span<const scene_gen::PlacementMesh> meshes,
                                     Vector<std::pair<MeshKey, u32>>& seen, SceneDesc& out,
@@ -1318,7 +1325,7 @@ Vector<u32> append_placement_meshes(std::span<const scene_gen::PlacementMesh> me
     for (const auto& [key, scene_mesh] : seen) {
       if (identity != 0 ? key.identity == identity
                         : key.identity == 0 && key.path == mesh.path && key.name == mesh.name &&
-                              key.hash == mesh.hash) {
+                              key.hash == mesh.hash && key.finest_only == mesh.finest_only) {
         found = scene_mesh;
         break;
       }
@@ -1337,8 +1344,9 @@ Vector<u32> append_placement_meshes(std::span<const scene_gen::PlacementMesh> me
       SceneMeshInfo info;
       info.name = mesh.name;
       info.hash = mesh.hash;
+      info.finest_only = mesh.finest_only;
       out.mesh_info.push_back(std::move(info));
-      seen.push_back({MeshKey{mesh.path, mesh.name, mesh.hash, identity}, found});
+      seen.push_back({MeshKey{mesh.path, mesh.name, mesh.hash, identity, mesh.finest_only}, found});
     }
     index.push_back(found);
   }
@@ -1398,6 +1406,7 @@ bool expand_placements(const scene::Scene& file, const std::string& path, const 
     geometry::ClusterLodMesh lod;
     geometry::ClusterPages pages;
     const u64 hash = mesh < out.mesh_info.size() ? out.mesh_info[mesh].hash : 0;
+    const bool finest = mesh < out.mesh_info.size() && out.mesh_info[mesh].finest_only;
     // **The path is the load's as it stands** (G210, 2026-11-17): every path in `out.meshes` is
     // resolved when it is put there — the file's own meshes and props against the scene's
     // directory as they are read, a generator's as its entry resolved them — so joining the
@@ -1407,7 +1416,7 @@ bool expand_placements(const scene::Scene& file, const std::string& path, const 
     // until then.
     const std::string& mesh_path = out.meshes[mesh];
     radius = 0.0f;
-    if (load_source_mesh(mesh_path, out, hash, source, lod, pages, why)) {
+    if (load_source_mesh(mesh_path, out, hash, finest, source, lod, pages, why)) {
       radius = ground_radius(lod, 0, lod.mesh.clusters.size());
     } else {
       ENGINE_LOG_WARN(log_renderer, "a placement's mesh was not measured for the entries after it",
@@ -3654,6 +3663,7 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
       const SceneDesc* desc = nullptr;
       const std::string* path = nullptr;
       u64 expected = 0;
+      bool finest_only = false;  // W226: `SceneMeshInfo::finest_only`
       SourceMesh* source = nullptr;
       geometry::ClusterLodMesh* lod = nullptr;
       geometry::ClusterPages* pages = nullptr;
@@ -3676,6 +3686,7 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
       job.desc = &resolved;
       job.path = &resolved.meshes[m];
       job.expected = described ? resolved.mesh_info[m].hash : 0;
+      job.finest_only = described && resolved.mesh_info[m].finest_only;
       job.source = &out.sources[m];
       job.lod = &dags[m];
       job.pages = &tables[m];
@@ -3706,8 +3717,8 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
     const auto run = [](void* data) {
       MeshJob& job = *static_cast<MeshJob*>(data);
       ENGINE_STARTUP_STAGE_DETAIL("mesh", *job.path);
-      job.ok = load_source_mesh(*job.path, *job.desc, job.expected, *job.source, *job.lod,
-                                *job.pages, job.error, job.identities, job.class_hash,
+      job.ok = load_source_mesh(*job.path, *job.desc, job.expected, job.finest_only, *job.source,
+                                *job.lod, *job.pages, job.error, job.identities, job.class_hash,
                                 job.class_record, job.loaded_classes, job.read_whole);
     };
     ENGINE_STARTUP_STAGE("meshes");
@@ -4438,7 +4449,8 @@ bool load_placement_mesh(const scene_gen::PlacementMesh& mesh, const PlacementMe
   if (!mesh.recipe.empty()) desc.recipes.push_back(MeshRecipe{mesh.path, mesh.recipe});
   Vector<geometry::ClusterLodMesh> dags(1);
   geometry::ClusterPages pages;
-  if (!load_source_mesh(mesh.path, desc, mesh.hash, out.source, dags[0], pages, error))
+  if (!load_source_mesh(mesh.path, desc, mesh.hash, mesh.finest_only, out.source, dags[0], pages,
+                        error))
     return false;
   if (!dags[0].mesh.skin.empty() || !dags[0].mesh.morph_channels.empty()) {
     error = mesh.path + ": a mesh that arrives with a tile is drawn rigid, and this one is " +

@@ -1263,9 +1263,13 @@ std::vector<unsigned int> simplify_loose(const clodConfig& config, clodMesh& mes
 // (geometry.md, "Two errors"; read only for an alpha-tested part): merged up the DAG exactly as
 // the geometric error is, from each level's own (`simplify_loose`), so it rises along every path
 // as the geometric one does, and terminal for a group that is not refined.
+//
+// `finest_only` (W226; geometry.md, "A mesh built at one level") outputs every group of the first
+// pass as a group whose simplification was refused is output, terminal and unsimplified, so the
+// loop ends after one pass with the source's clusters alone.
 size_t build_lod_groups(const clodConfig& config, clodMesh& mesh, const FoldGuard* guard,
                         FoldGuardStats& stats, LooseBuild& loose, f32* group_cover,
-                        void* output_context, clodOutput output_callback) {
+                        void* output_context, clodOutput output_callback, bool finest_only) {
   using namespace clod;
 
   std::vector<unsigned char> locks(mesh.vertex_count);
@@ -1311,6 +1315,13 @@ size_t build_lod_groups(const clodConfig& config, clodMesh& mesh, const FoldGuar
 
       size_t target_size = size_t((merged.size() / 3) * config.simplify_ratio) * 3;
       clodBounds bounds = mergeGroups(clusters, groups[i]);
+      if (finest_only) {
+        bounds.error = FLT_MAX;
+        *group_cover = k_lod_terminal_error;
+        outputGroup(config, mesh, clusters, groups[i], bounds, depth, output_context,
+                    output_callback);
+        continue;
+      }
       float below = 0.f;
       for (size_t j = 0; j < groups[i].size(); ++j)
         below = std::max(below, cluster_cover[static_cast<size_t>(groups[i][j])]);
@@ -2024,8 +2035,9 @@ bool build_lod(std::span<const Vec3> positions, std::span<const u32> indices,
   const bool heightfield = up.x != 0.0 || up.y != 0.0 || up.z != 0.0;
   FoldGuardStats fold_guard;
   const FoldGuard guard = heightfield ? fold_guard_of(options, positions, indices) : FoldGuard{};
-  const size_t produced = build_lod_groups(config, mesh, heightfield ? &guard : nullptr, fold_guard,
-                                           loose, &ctx.pending_cover, &ctx, &emit_group);
+  const size_t produced =
+      build_lod_groups(config, mesh, heightfield ? &guard : nullptr, fold_guard, loose,
+                       &ctx.pending_cover, &ctx, &emit_group, options.finest_only);
   if (ctx.failed) {
     if (error != nullptr) *error = "build_cluster_lod: a cluster exceeded the format limits";
     out = ClusterLodMesh{};
