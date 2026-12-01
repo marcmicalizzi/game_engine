@@ -16,6 +16,7 @@
 // small (a few thousand threads, a 4 MB buffer, a four-instance structure); the gigabyte buffer and
 // the long steps are the measured run's alone. A device with no Vulkan driver skips the whole bench
 // with a line, and one without ray queries skips the ray loads.
+#include <core/base/assert.h>
 #include <core/base/macros.h>
 #include <core/base/types.h>
 #include <core/containers/vector.h>
@@ -37,6 +38,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <shaders/occupancy_loads.spv.h>
 #include <shaders/occupancy_rays.spv.h>
 #include <string>
@@ -128,7 +130,27 @@ class Fixture {
   ENGINE_NON_COPYABLE(Fixture);
 
   bool ready() const noexcept { return ready_; }
+  // A device opened and something after it failed: a fault of the bench, not a machine without a
+  // driver, so it fails the run rather than skipping it.
+  bool opened() const noexcept { return opened_; }
   const std::string& why() const noexcept { return why_; }
+  u32 threads() const noexcept { return sizes_.threads; }
+
+  // The smoke run's check that a load wrote its output (occupancy_common.slang: one word a thread,
+  // the end of a hash chain, which is zero once in 2^32). It asks nothing of the driver's register
+  // choices or of a time, so no driver and no load on the card can turn it red; a load whose
+  // dispatch, address or store went missing leaves the zeros this writes.
+  void clear_output() noexcept {
+    if (out_.mapped != nullptr) std::memset(out_.mapped, 0, u64{sizes_.threads} * sizeof(u32));
+  }
+  u32 output_written() const noexcept {
+    if (out_.mapped == nullptr) return 0;
+    const u32* words = static_cast<const u32*>(out_.mapped);
+    u32 written = 0;
+    for (u32 i = 0; i < sizes_.threads; ++i)
+      written += words[i] != 0 ? 1u : 0u;
+    return written;
+  }
   bool has_rays() const noexcept { return scene_ != gfx::BindlessSet::k_invalid_slot; }
 
   // One dispatch of `kind`'s form, timed, waited for.
@@ -206,6 +228,7 @@ class Fixture {
       }
     }
     if (!device_.create(options, &why_)) return false;
+    opened_ = true;
     if (!frames_.create(device_, 2, &why_)) return false;
     if (!timer_.create(device_, 2, 4, &why_)) return false;
     if (!bindless_.create(device_, gfx::BindlessConfig{}, &why_)) return false;
@@ -215,8 +238,10 @@ class Fixture {
     gfx::name_shader_module(device_, loads_module_, "occupancy_loads");
     constexpr gfx::BufferUsage k_address =
         gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
-    if (!gfx::create_buffer(device_, u64{sizes_.threads} * sizeof(u32), k_address, false, out_,
-                            &why_)) {
+    // The smoke run reads the output back to see that every load wrote it (run_load), so there it
+    // is host-visible; the measured run keeps it in device memory.
+    if (!gfx::create_buffer(device_, u64{sizes_.threads} * sizeof(u32), k_address,
+                            bench::smoke_mode(), out_, &why_)) {
       return false;
     }
     if (!gfx::create_buffer(device_, (u64{1} << sizes_.data_log2) * sizeof(u32), k_address, false,
@@ -359,6 +384,7 @@ class Fixture {
         load.pipeline, &error);
     if (!load.ok) {
       std::fprintf(stderr, "occupancy: %s: %s\n", k_entries[kind][form], error.c_str());
+      why_ = error;
       return;
     }
     // The driver's own count for this pipeline (gfx.md, "What the driver says a pipeline costs"):
@@ -438,6 +464,7 @@ class Fixture {
   }
 
   bool ready_ = false;
+  bool opened_ = false;
   std::string why_;
   Sizes sizes_{};
   gfx::Device device_;
@@ -464,6 +491,12 @@ class Fixture {
 void run_load(bench::State& state, Kind kind) {
   Fixture& fixture = Fixture::get();
   if (!fixture.ready()) {
+    // Only a device that did not open is a skip; anything that failed after it is the bench's.
+    if (fixture.opened()) {
+      std::fprintf(stderr, "occupancy: the device opened and the setup failed: %s\n",
+                   fixture.why().c_str());
+      ENGINE_VERIFY(false, "occupancy bench: setup failed on a device that opened");
+    }
     static bool said = false;
     if (!said) std::printf("occupancy: skipped, no device: %s\n", fixture.why().c_str());
     said = true;
@@ -476,8 +509,28 @@ void run_load(bench::State& state, Kind kind) {
     return;
   }
   const u32 form = static_cast<u32>(state.arg());
+  const bool check = bench::smoke_mode();
+  if (check) fixture.clear_output();
   while (state.keep_running()) {
-    if (!fixture.run(kind, form)) return;
+    if (!fixture.run(kind, form)) {
+      // A pipeline that would not build (its line is on stderr), a graph that would not compile,
+      // or a frame that never finished, on a device that has what the load needs.
+      std::fprintf(stderr, "occupancy: %s/%u failed: %s\n", k_kind_names[kind], form,
+                   fixture.why().c_str());
+      ENGINE_VERIFY(false, "occupancy bench: a load failed to run");
+    }
+  }
+  if (check) {
+    // Every thread wrote its word. The few and many forms seed their step differently (the many
+    // form's step starts from the chain's last link alone), so their words differ by design and
+    // are not compared; a word is zero by chance once in 2^32, hence the slack of one in 1,024.
+    const u32 written = fixture.output_written();
+    if (written + fixture.threads() / 1024 < fixture.threads()) {
+      std::fprintf(stderr, "occupancy: %s/%u wrote %u of %u words\n", k_kind_names[kind], form,
+                   written, fixture.threads());
+    }
+    ENGINE_VERIFY(written + fixture.threads() / 1024 >= fixture.threads(),
+                  "occupancy bench: a load did not write its output");
   }
 }
 
