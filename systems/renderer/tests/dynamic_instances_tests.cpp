@@ -20,6 +20,7 @@
 #include "test_device.h"
 
 #include <core/math/math.h>
+#include <core/memory/memory.h>
 #include <domain/anim/skeleton.h>
 #include <domain/geometry/cluster.h>
 #include <domain/geometry/cluster_lod.h>
@@ -2824,4 +2825,97 @@ TEST_CASE("dynamic instances: indirect dispatches fold past 65,535 workgroups, t
     CHECK(u64{same} * 100 >= u64{both} * 90);
     CHECK(delta / static_cast<f64>(std::max(both, 1u)) < 1.0e-3);
   }
+}
+
+// **No grouping of hand-overs grows a list on a frame** (F37; renderer.md, "The frame loop
+// allocates nothing"). engine_view's frame loop once found the streamed trees' second flight
+// allocating where its first had not: the world handed over a grouping of tiles in one frame the
+// first flight never had, and three lists kept by the slot — each table set's pending runs, the
+// drop order's ranks and the CPU's instance table with its room — passed what the first flight had
+// grown them to. Here the same twelve tiles, one box and nine in turn, go by as a ring of two
+// handed over one a frame; then, as the worst grouping, in another order (the small ones first,
+// so a large one finds only small holes and the table reaches further than the first pass did),
+// every hand-over between the same two frames. Over that second pass the frame thread makes no
+// engine allocation and no device buffer: each list was sized by the instance capacity when the
+// scene was loaded, which no grouping inside the capacity can pass.
+TEST_CASE("dynamic instances: no grouping of hand-overs grows a list on the frame's thread") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE(gpu.why);
+    return;
+  }
+  RenderSettings settings;
+  settings.raster = RasterMode::Hardware;
+  settings.shadows = ShadowMode::Off;
+  settings.occlusion = true;
+  const Vector<SceneInstance> head = prefix();
+  Rig rig;
+  REQUIRE_MESSAGE(rig.build(gpu.device, std::span<const SceneInstance>(head.data(), head.size()),
+                            true, settings),
+                  rig.error);
+  constexpr u32 k_tiles = 12;
+  Vector<Tile> tiles;
+  for (u32 k = 0; k < k_tiles; ++k) {
+    Vector<SceneInstance> boxes;
+    const u32 count = k % 2 == 0 ? 1u : 9u;
+    for (u32 i = 0; i < count; ++i) {
+      boxes.push_back(placed(0,
+                             Vec3{-6.0f + static_cast<f32>(k), 0.2f * static_cast<f32>(i),
+                                  -4.0f - 0.5f * static_cast<f32>(i)},
+                             0.3f));
+    }
+    tiles.push_back(make_tile(1000 + k, boxes));
+  }
+  // The caller's own tail, sized for every tile as a world sizes its combined tail at load: what
+  // is counted below is the renderer's.
+  Vector<SceneInstance> tail;
+  tail.reserve(2 * 9);
+  Vector<DynamicBlock> blocks;
+  blocks.reserve(2);
+  std::string error;
+  const auto hand_over = [&](const Tile* first, const Tile* second) {
+    const Tile* held[2] = {first, second};
+    tail_of(std::span<const Tile* const>(held, 2), tail, blocks);
+    return rig.renderer.set_dynamic_instances(
+        std::span<const SceneInstance>(tail.data(), tail.size()),
+        std::span<const DynamicBlock>(blocks.data(), blocks.size()), &error);
+  };
+  const auto next_frame = [&]() {
+    rig.renderer.begin_frame();
+    return rig.renderer.submit_frame(frame_at(k_eye), &error) != 0;
+  };
+  // The first pass: the ring of two passes over the tiles in order, one hand-over a frame.
+  u32 first_end = 0;
+  for (u32 k = 0; k <= k_tiles; ++k) {
+    REQUIRE_MESSAGE(hand_over(k > 0 ? &tiles[k - 1] : nullptr, k < k_tiles ? &tiles[k] : nullptr),
+                    error);
+    first_end = std::max(first_end, rig.scene.tile_layout().instance_end());
+    REQUIRE_MESSAGE(next_frame(), error);
+  }
+  for (u32 f = 0; f < 4; ++f)
+    REQUIRE_MESSAGE(next_frame(), error);
+
+  // The second pass: the small tiles first, then the large, every hand-over between two frames.
+  u32 order[k_tiles];
+  for (u32 k = 0; k < k_tiles; ++k)
+    order[k] = k < k_tiles / 2 ? 2 * k : 2 * (k - k_tiles / 2) + 1;
+  u32 second_end = 0;
+  const u64 allocations = mem::allocations_on_thread();
+  const u64 buffers = gfx::buffers_created_on_thread();
+  for (u32 k = 0; k <= k_tiles; ++k) {
+    REQUIRE_MESSAGE(
+        hand_over(k > 0 ? &tiles[order[k - 1]] : nullptr, k < k_tiles ? &tiles[order[k]] : nullptr),
+        error);
+    second_end = std::max(second_end, rig.scene.tile_layout().instance_end());
+  }
+  for (u32 f = 0; f < 4; ++f)
+    REQUIRE_MESSAGE(next_frame(), error);
+  const u64 made = mem::allocations_on_thread() - allocations;
+  const u64 made_buffers = gfx::buffers_created_on_thread() - buffers;
+  MESSAGE("the first pass reached slot " << first_end << ", the second " << second_end
+                                         << "; the second pass made " << made << " allocations and "
+                                         << made_buffers << " device buffers");
+  CHECK(second_end > first_end);  // the grouping reached past what the first pass grew
+  CHECK(made == 0);
+  CHECK(made_buffers == 0);
 }

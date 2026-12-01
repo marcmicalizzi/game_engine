@@ -1032,6 +1032,43 @@ gfx::TlasInstance GpuScene::tlas_record(u32 slot) const noexcept {
   return record;
 }
 
+namespace {
+
+// **A set's pending runs never grow on a frame** (F37; renderer.md, "The frame loop allocates
+// nothing"): each list holds `pending_run_bound` runs from the capacity's setting, and a list that
+// is full is sorted and merged in place, as `prepare_tables` would merge it, before it takes
+// another. Merged runs are disjoint and not touching, so `[0, capacity)` holds at most half its
+// slots of them, rounded up, which leaves the bound room for one more. How many runs the
+// hand-overs between two flips push follows how the tiles bunch, which is timing.
+u32 pending_run_bound(u32 capacity) noexcept { return capacity / 2 + 2; }
+
+template <class Run>
+void push_run(Vector<Run>& runs, Run run) {
+  if (!runs.empty() && runs.size() == runs.capacity()) {
+    std::sort(runs.begin(), runs.end(),
+              [](const Run& a, const Run& b) { return a.begin < b.begin; });
+    u32 merged = 0;
+    for (u32 i = 0; i < runs.size(); ++i) {
+      if (merged > 0 && runs[i].begin <= runs[merged - 1].end) {
+        if (runs[i].end > runs[merged - 1].end) runs[merged - 1].end = runs[i].end;
+      } else {
+        runs[merged++] = runs[i];
+      }
+    }
+    runs.resize(merged);
+  }
+  runs.push_back(run);
+}
+
+// The instance capacity a table of `end` slots grows to: half as much again, in pages of 1,024
+// slots. `fit_tables` sets it, and the CPU's table grows to it in the same change (F37).
+u32 grown_instance_capacity(u32 end) noexcept {
+  const u64 capacity = u64{end} + u64{end} / 2;
+  return static_cast<u32>((capacity + 1023) / 1024 * 1024);
+}
+
+}  // namespace
+
 void GpuScene::mark_instance_written(u32 instance) {
   if (!dynamic_) {
     pending_instance_writes_.push_back(instance);
@@ -1041,12 +1078,12 @@ void GpuScene::mark_instance_written(u32 instance) {
   // chain's top-level record with it. The caller is between frames, before the next one's
   // `prepare_tables`, so the slot's mesh record (`pending_mesh_writes_`) lands in the same frame.
   for (TableSet& set : sets_) {
-    if (!set.all) set.pending.push_back(InstanceRange{instance, instance + 1});
+    if (!set.all) push_run(set.pending, InstanceRange{instance, instance + 1});
   }
   // And the set a growth carries over, as `write_slots` does: after a growth every set is new and
   // skipped above, and the set the next frame carries from that one takes its pending runs and no
   // others, so a slot marked between the growth and that frame reached no set at all (T167).
-  if (grown_from_.valid) grown_from_.pending.push_back(InstanceRange{instance, instance + 1});
+  if (grown_from_.valid) push_run(grown_from_.pending, InstanceRange{instance, instance + 1});
   tables_changed_ = true;
 }
 
@@ -1715,8 +1752,10 @@ bool GpuScene::set_dynamic_instances(std::span<const SceneInstance> tail,
 
 void GpuScene::prepare_table_room(usize budget_bytes) {
   if (!dynamic_ || budget_bytes == 0) return;
-  (void)table_room_.prepare(instance_table_, budget_bytes);
-  (void)keys_room_.prepare(tail_keys_, budget_bytes);
+  // The room a growth takes is the capacity that growth sets (F37), at least.
+  const u32 next = grown_instance_capacity(instance_capacity_ + 1);
+  (void)table_room_.prepare(instance_table_, budget_bytes, next);
+  (void)keys_room_.prepare(tail_keys_, budget_bytes, next);
 }
 
 bool GpuScene::write_slots(std::span<const SceneInstance> tail,
@@ -1754,12 +1793,18 @@ bool GpuScene::write_slots(std::span<const SceneInstance> tail,
   note_fresh(end, had);  // a pair of last frame's in a slot past the end names nothing now (R194)
   part.reset();
   part.emplace("slots table moved");
-  // Past the capacity, into the room made ahead when there is one (W155; table_room.h).
-  if (table_room_.take(instance_table_, end)) {
+  // Past the capacity, into the room made ahead when there is one (W155; table_room.h), and either
+  // way to the instance capacity `fit_tables` is about to set: the CPU's table grows only with the
+  // GPU's, never inside it (F37).
+  const u32 grown = end > instance_table_.capacity() ? grown_instance_capacity(end) : 0u;
+  if (table_room_.take(instance_table_, end, grown)) {
     ENGINE_LOG_INFO(log_renderer, "the tail's table grew into room made ahead",
                     log::field("slots", end), log::field("capacity", instance_table_.capacity()));
+  } else if (grown != 0) {
+    instance_table_.reserve(grown);
   }
-  (void)keys_room_.take(tail_keys_, end);
+  if (!keys_room_.take(tail_keys_, end, grown) && end > tail_keys_.capacity())
+    tail_keys_.reserve(grown_instance_capacity(end));
   part.reset();
   part.emplace("slots table sized");
   instance_table_.resize(end);
@@ -1839,11 +1884,11 @@ bool GpuScene::write_slots(std::span<const SceneInstance> tail,
     // Every set has to take these slots, each when a frame next flips to it.
     for (TableSet& set : sets_) {
       if (!set.all)
-        set.pending.push_back(InstanceRange{write.inst_begin, write.inst_begin + write.inst_count});
+        push_run(set.pending, InstanceRange{write.inst_begin, write.inst_begin + write.inst_count});
     }
     if (grown_from_.valid)  // and the set a growth carries over, until a frame has (T167)
-      grown_from_.pending.push_back(
-          InstanceRange{write.inst_begin, write.inst_begin + write.inst_count});
+      push_run(grown_from_.pending,
+               InstanceRange{write.inst_begin, write.inst_begin + write.inst_count});
     note_fresh(write.inst_begin, write.inst_begin + write.inst_count);  // R194
     written += write.inst_count;
   }
@@ -1903,6 +1948,16 @@ void GpuScene::reserve_shift_lists() {
     reserve_shift_runs(*runs, tail);
   for (TableSet& set : sets_)
     reserve_shift_runs(set.shift, tail);
+  // F37: and what a hand-over grows by the slot, to the instance capacity, so no grouping of tiles
+  // inside it grows one on a frame: each set's pending runs (`push_run`), the drop order's ranks,
+  // and the CPU's table and keys, whose room (W155) is then made only toward the next capacity.
+  for (TableSet& set : sets_) {
+    if (set.pending.capacity() < pending_run_bound(instance_capacity_))
+      set.pending.reserve(pending_run_bound(instance_capacity_));
+  }
+  if (slot_rank_.capacity() < instance_capacity_) slot_rank_.reserve(instance_capacity_);
+  if (instance_table_.capacity() < instance_capacity_) instance_table_.reserve(instance_capacity_);
+  if (tail_keys_.capacity() < instance_capacity_) tail_keys_.reserve(instance_capacity_);
 }
 
 u32 GpuScene::table_first_pair(u32 slot) const noexcept {
@@ -1950,9 +2005,7 @@ bool GpuScene::fit_tables(TileChange& change, Vector<gfx::BufferResource>* retir
     sets_again = true;
   }
   if (inst_end > instance_capacity_) {
-    u64 capacity = u64{inst_end} + u64{inst_end} / 2;
-    capacity = (capacity + 1023) / 1024 * 1024;
-    instance_capacity_ = static_cast<u32>(capacity);
+    instance_capacity_ = grown_instance_capacity(inst_end);
     sets_again = true;
     // The tail's trees' per-slot arrays follow the slots, so tiles that come and go inside the
     // capacity never allocate.

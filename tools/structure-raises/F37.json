@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "F37",
+  "reason": "F37: every list a hand-over grows by the slot is given its room where the instance capacity is set (the pending runs' merge in place and their bound, the CPU table's growth to the capacity), and the page says the rule for the next such list",
+  "date": "2026-12-01",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_cpp.lines": 53,
+    "page:docs/subsystems/renderer.md": 1634
+  }
+}

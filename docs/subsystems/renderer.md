@@ -5894,6 +5894,24 @@ rebuild into the held storage. Distance forms change meshes without changing the
 No instance, pair, motion key or rendered byte changes. See the
 [allocation hunt](../experiments/streamed-tree-allocations-2026-10-26.md).
 
+**A list a hand-over grows is sized by a bound no grouping of hand-overs can pass, never by what
+the first flight reached** (2026-12-01, F37). How the world's tiles bunch into hand-overs is
+timing, so a list grown to its first flight's high-water mark grows again in some later one: the
+streamed trees' second flight once grew each table set's pending runs (frame 55, 504 bytes), the
+CPU instance table's room (45,504 bytes) and the drop order's ranks (frame 57, 1,456 bytes).
+`GpuScene::reserve_shift_lists` now gives every such list its room where the instance capacity is
+set (the load, or a growth, which makes device buffers anyway): the ranks and the CPU's table and
+keys the capacity itself, so the CPU's table grows only with the GPU's and its room (W155, below)
+is made toward the next capacity; each set's pending runs half the capacity and two, with a full
+list merged in place before it takes another, since merged runs that do not touch fill at most
+half of the slots. At the storm's capacity of 1,024 slots that is 4 KiB of ranks, 148 KiB of table
+and keys (148 bytes a slot) and 4 KiB of runs a set; at a forest-sized capacity of 750,000 slots,
+3 MB, 111 MB and 3 MB a set. The table's part is not new: a table grown by the container to exactly
+the end of a commit is full, so its room was made at once at half again, and a table at the
+capacity holds that much with no room until it is three quarters full. **Whoever adds a container a hand-over grows
+gives it its bound in the same function**, and says the bound beside it.
+`dynamic instances: no grouping of hand-overs grows a list on the frame's thread` holds it.
+
 In debug builds, every counted submission captures up to 64 distinct allocation stacks (16 return
 addresses, count and requested bytes per stack) in caller-owned storage. `FlightBookkeeping`
 pauses capture as it excludes its allocations from the metric; submission-list and frame-record

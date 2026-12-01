@@ -27,8 +27,9 @@ template <class T>
 class TableRoom {
  public:
   // Between frames: once `table` is three quarters full, make the block its next growth takes (the
-  // container's own half again) and fault in `budget_bytes` more of it. Returns the bytes touched.
-  usize prepare(const Vector<T>& table, usize budget_bytes) {
+  // container's own half again, or `next` when that is more: the capacity the owner's next growth
+  // sets, F37) and fault in `budget_bytes` more of it. Returns the bytes touched.
+  usize prepare(const Vector<T>& table, usize budget_bytes, u64 next = 0) {
     using size_type = typename Vector<T>::size_type;
     // The block a growth left behind goes on the frame after it, not on the growth's own.
     if (old_pending_) {
@@ -38,7 +39,7 @@ class TableRoom {
     }
     const u64 capacity = table.capacity();
     if (capacity == 0 || u64{table.size()} * 4 < capacity * 3) return 0;
-    const u64 want = std::min<u64>(capacity + capacity / 2, table.max_size());
+    const u64 want = std::min<u64>(std::max<u64>(capacity + capacity / 2, next), table.max_size());
     if (room_.capacity() < want) {
       room_.clear();
       room_.reserve(static_cast<size_type>(want));  // exactly: an address range, no page touched
@@ -55,9 +56,11 @@ class TableRoom {
   // Before `table` is sized to `end`: when that passes its capacity and the room holds it, the
   // table moves into the room (a copy into resident pages, no allocation); the old block is freed
   // by the next `prepare`, so the growth's frame pays neither the allocation nor the free.
-  // False when it did not, and the caller's resize grows the table as it always did.
-  bool take(Vector<T>& table, usize end) {
-    if (old_pending_ || end <= table.capacity() || room_.capacity() < end) return false;
+  // False when it did not, and the caller's resize grows the table as it always did. A room under
+  // `at_least` (the capacity the owner grows to, F37) is not taken either.
+  bool take(Vector<T>& table, usize end, usize at_least = 0) {
+    if (old_pending_ || end <= table.capacity() || room_.capacity() < std::max(end, at_least))
+      return false;
     room_.clear();
     room_.append(std::span<const T>(table.data(), table.size()));
     table.swap(room_);
