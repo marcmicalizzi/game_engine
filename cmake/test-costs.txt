@@ -112,7 +112,7 @@ gfx stochastic_material_tests.cpp 1  # b60-msvc-debug
 gfx stream_tests.cpp 1  # b60-msvc-debug
 gfx vertex_path_tests.cpp 1  # b60-msvc-debug
 gfx visibility_tests.cpp 1  # b60-msvc-debug
-gfx water_shading_tests.cpp 1  # b60-msvc-debug
+gfx water_shading_tests.cpp 10  # R277-msvc-debug, the file alone on the RTX 5090 (2026-12-01: 9.8 s, 8.3 of it the first case's; R277's case 0.27 s)
 gfx wet_ground_tests.cpp 1  # b60-msvc-debug
 gfx world_eye_tests.cpp 1  # b60-msvc-debug
 doc_scene * 26  # b66-msvc-debug

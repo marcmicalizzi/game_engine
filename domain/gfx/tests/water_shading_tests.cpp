@@ -919,8 +919,8 @@ TEST_CASE("material resolve: a channel's reach is shaded by its vertices' normal
 // the refracted view's d / cos θt, out through (1 - F) at the view. With no sky the surface reflects
 // nothing, and the glitter at roughness 0.1 is under 1e-4 of the bed's light with the half vector
 // 30 degrees off the normal. Before R277 the shader lit the bed with E (1 - F) cos θl, too bright by
-// cos θl / sin e = 1.52 at this sun: the guard below says the two predictions are more than the
-// tolerance apart on every channel, so a missing factor cannot pass.
+// cos θl / sin e = 1.52 at this sun: the guard below says the two predictions are more than twice
+// the tolerance apart on every channel, so a missing factor cannot pass.
 TEST_CASE("material resolve: the sun under a centimetre of water is foreshortened") {
   gfx::Device device;
   std::string error;
@@ -1165,10 +1165,10 @@ TEST_CASE("material resolve: the sun under a centimetre of water is foreshortene
           << worst << " of 255 over " << compared << " pixels; mean drawn " << got_sum[0] / n_px
           << ", " << got_sum[1] / n_px << ", " << got_sum[2] / n_px << " against the physics' "
           << expect_sum[0] / n_px << ", " << expect_sum[1] / n_px << ", " << expect_sum[2] / n_px
-          << "; cos(theta_l) / sin(e) " << cos_l / sin_e << " (" << std::string(raster.name())
-          << " path)");
+          << "; cos(theta_l) / sin(e) " << cos_l / sin_e << "; the unmended prediction " << apart
+          << " codes or more off it (" << std::string(raster.name()) << " path)");
   CHECK(compared > 10000);
-  CHECK(apart > 2);
+  CHECK(apart > 4);
   CHECK(worst <= 2);
 
   graph.reset();
