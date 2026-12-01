@@ -232,6 +232,47 @@ class TileSet {
   u32 prefetch(u32 level, i32 tx0, i32 tz0, i32 tx1, i32 tz1) const noexcept;
   u32 prefetch_level(u32 level) const noexcept;
 
+  // ---- reading ahead off the asking thread (W235; tileset.md, "Reading ahead of a walker") ----
+  // **A region kept resident**: slot `slot`'s finest tiles within `radius_mm` of (x_mm, z_mm), at
+  // most `k_hold_side` a side round the centre's tile, read on the set's own thread and **pinned**
+  // there, so the cache's FIFO cannot evict them under a caller that keeps asking them, until the
+  // slot moves off them or is let go (a radius under 0). Posting reads nothing, waits for no read
+  // and allocates nothing (it is a frame's call; the thread starts on the first post). The slots
+  // hold at most `k_hold_slots * k_hold_side^2` tiles and never more than a quarter of the cache;
+  // the first post also pins the stand-in level whole (`point_mm_seen`).
+  static constexpr u32 k_hold_slots = 4;
+  static constexpr u32 k_hold_side = 5;
+  void hold(u32 slot, i64 x_mm, i64 z_mm, i64 radius_mm) const noexcept;
+  // Returns once every region posted so far is read and pinned: a test's stand-in for the time a
+  // frame gives the thread. At once when nothing was ever posted.
+  void settle() const noexcept;
+  struct HoldStats {
+    u32 tiles = 0;          // finest tiles the slots pin now
+    u64 bytes = 0;          // their payload and the stand-in's
+    u64 reads = 0;          // tiles the thread has read, over the set's life
+    u32 standin_tiles = 0;  // the stand-in level's tiles, pinned whole (0: no stand-in)
+    i64 standin_spacing_mm = 0;
+  };
+  HoldStats hold_stats() const noexcept;
+
+  // **Resident answers only** (W235): while one lives, the constructing thread's requests on every
+  // set read nothing and wait for no other caller's read: a tile not resident fails the request
+  // (`heights` false, a point NaN) and counts in `ReaderStats::unread`. For a question whose answer
+  // is only seen, asked on a thread that must not stall.
+  class ResidentOnly {
+   public:
+    ResidentOnly() noexcept;
+    ~ResidentOnly();
+    ResidentOnly(const ResidentOnly&) = delete;
+    ResidentOnly& operator=(const ResidentOnly&) = delete;
+  };
+  // **A point for what is only seen** (W235; tileset.md, "What may be answered approximately"):
+  // the exact surface (`point_mm`) where its finest tiles are resident; else the stand-in level's
+  // bilinear surface — the first far level, box-filtered, pinned whole by the read-ahead thread —
+  // where there is one; else NaN and `none`. Reads nothing and waits for nothing.
+  enum class Seen : u8 { none, standin, exact };
+  Seen point_mm_seen(i64 x_mm, i64 z_mm, f64& out) const noexcept;
+
   // Tiles read so far, and reads that failed (a tile missing or not the manifest's).
   u32 reads() const noexcept { return reads_.load(std::memory_order_relaxed); }
   u32 failures() const noexcept { return failures_.load(std::memory_order_relaxed); }
@@ -268,6 +309,8 @@ class TileSet {
     u64 batch_tiles = 0;
     u64 runs = 0;
     u64 most_in_flight = 0;
+    // Tiles a request under `ResidentOnly` did not read because they were not resident (W235).
+    u64 unread = 0;
   };
   ReaderStats reader_stats() const noexcept;
   // `take_max`: the thread's maxima start again after this read, so a caller reads them per frame.
@@ -295,6 +338,13 @@ class TileSet {
   static void landed(void* context, u32 first, u32 count) noexcept;
   bool valid_record(const i32* record, const Level& level, i32 tx, i32 tz) const noexcept;
   u32 record_words() const noexcept;
+  // The read-ahead thread (`hold`): its loop, a resident tile pinned for it (reading it first when
+  // it is not), and the stand-in level pinned whole.
+  struct Ahead;
+  void ahead_run() const noexcept;
+  void* pin_held(const Level& level, i32 tx, i32 tz) const noexcept;
+  void pin_standin() const noexcept;
+  void stop_ahead() const noexcept;
 
   struct Cache;
   std::unique_ptr<Cache> cache_;
@@ -308,6 +358,8 @@ class TileSet {
   std::unique_ptr<Counters> counters_;
   mutable std::atomic<u32> reads_{0};
   mutable std::atomic<u32> failures_{0};
+  // Last, so it is destroyed first: its thread is joined before the cache it pins goes.
+  std::unique_ptr<Ahead> ahead_;
 };
 
 // A level's archive inside a set's directory: the finest's (filter 0) "<spacing_mm>.tiles", a far

@@ -23,6 +23,69 @@
 #endif
 #if ENGINE_VIEW_TILESET
 #include <domain/tileset/tileset.h>
+
+#include <optional>
+
+namespace engine::view {
+namespace {
+
+// **The read-ahead's seam to an authored ground** (W235), one block for a build with and without
+// the capability: `ReadCount` adds the tiles this thread reads from disk inside a scope to `into`;
+// `SeenAsk` makes the drawn ground's ask answer from resident tiles alone while the read-ahead is
+// on, and says whether it was refused; `HeldSet` is the set a provider or a source reads, whose
+// regions `hold` posts and whose held tiles `add_held` counts.
+struct ReadCount {
+  u64& into;
+  u64 start = tileset::TileSet::thread_reader_stats().misses;
+  ~ReadCount() { into += tileset::TileSet::thread_reader_stats().misses - start; }
+};
+struct SeenAsk {
+  explicit SeenAsk(bool on) noexcept {
+    if (on) only.emplace();
+  }
+  bool refused() const noexcept { return tileset::TileSet::thread_reader_stats().unread != before; }
+  std::optional<tileset::TileSet::ResidentOnly> only;
+  u64 before = tileset::TileSet::thread_reader_stats().unread;
+};
+using HeldSet = tileset::TileSet;
+const HeldSet* held_set(const scene_gen::GroundProvider& ground) noexcept {
+  return tileset::tile_set_of(ground);
+}
+const HeldSet* held_set(const scene_gen::TileSource& source) noexcept {
+  return tileset::tile_set_of(source);
+}
+void hold(const HeldSet* set, u32 slot, f64 x, f64 z, i64 radius_mm) noexcept {
+  set->hold(slot, scene_gen::nearest_mm(x), scene_gen::nearest_mm(z), radius_mm);
+}
+void add_held(const HeldSet* set, WalkTiming& out) noexcept {
+  const tileset::TileSet::HoldStats h = set->hold_stats();
+  out.ahead_reads += h.reads;
+  out.ahead_tiles += h.tiles + h.standin_tiles;
+  out.ahead_bytes += h.bytes;
+}
+
+}  // namespace
+}  // namespace engine::view
+#else
+namespace engine::view {
+namespace {
+
+struct ReadCount {
+  u64& into;
+  ~ReadCount() {}
+};
+struct SeenAsk {
+  explicit SeenAsk(bool) noexcept {}
+  bool refused() const noexcept { return false; }
+};
+struct HeldSet {};
+const HeldSet* held_set(const scene_gen::GroundProvider&) noexcept { return nullptr; }
+const HeldSet* held_set(const scene_gen::TileSource&) noexcept { return nullptr; }
+void hold(const HeldSet*, u32, f64, f64, i64) noexcept {}
+void add_held(const HeldSet*, WalkTiming&) noexcept {}
+
+}  // namespace
+}  // namespace engine::view
 #endif
 
 #include <algorithm>
@@ -30,12 +93,24 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <optional>
 
 namespace engine::view {
 
 namespace {
 
 ENGINE_LOG_CATEGORY_DEFINE(log_walk, "view.walk");
+
+// **The ground read ahead of the walker** (W235; tileset.md, "Reading ahead of a walker"): the
+// radius of authored ground kept resident round the feet (and round a flying camera, and round the
+// points a game asked last frame), and how far ahead along the walker's velocity a second region
+// is held. 0 m reads nothing ahead and lets the drawn ground's statistic read as it did. Neither
+// changes an answer, so neither is in a session's header.
+tunables::Float ground_ahead_m{"walk.ground.ahead_m", 96.0, 0.0, 4000.0,
+                               "Authored ground kept read and resident round the walker, metres; "
+                               "0 reads nothing ahead"};
+tunables::Float ground_ahead_s{"walk.ground.ahead_s", 1.0, 0.0, 30.0,
+                               "Seconds of the walker's velocity a second region is held ahead"};
 
 // Read once, when a live session starts, into its header (apps.md, "Walking").
 tunables::Float walk_height{"view.walk.height", 1.8, 0.5, 5.0,
@@ -245,6 +320,68 @@ struct Walker::Impl {
   DrawnGround drawn;
   WalkStats stats;
   WalkTiming timing;
+  // **The ground read ahead** (W235; tileset.md, "Reading ahead of a walker"): the walker's own
+  // set (its provider's, which its exact queries read) and the drawn one (the renderer's, which the
+  // drawn ground and the collision read), each holding slot 0 round the feet or the flying camera
+  // and slot 2 ahead along the velocity; the own set's slot 1 round the points a game asked since
+  // the last frame. Posting reads nothing; the sets' threads read and pin.
+  f64 ahead_m = 0.0;
+  f64 ahead_s = 0.0;
+  u64 ahead_ticks = 0;  // a tick walked or flown: the velocity's clock
+  bool game_asked = false;
+  f64 ask_x0 = 0.0, ask_x1 = 0.0, ask_z0 = 0.0, ask_z1 = 0.0;
+  const HeldSet* own_set = nullptr;
+  const HeldSet* drawn_set = nullptr;
+  WorldPos posted_at{};
+  u64 posted_tick = 0;
+  bool posted = false;
+  void post_ahead(WorldPos at) noexcept {
+    if (!(ahead_m > 0.0)) return;
+    // The velocity since the last post, by the walk's own ticks (a frame's are several), its lead
+    // held to four radii: it decides only which tiles are read first, never an answer.
+    f64 lx = 0.0, lz = 0.0;
+    if (posted && ahead_ticks > posted_tick) {
+      const f64 seconds = static_cast<f64>(ahead_ticks - posted_tick) * static_cast<f64>(dt);
+      lx = (at.x - posted_at.x) / seconds * ahead_s;
+      lz = (at.z - posted_at.z) / seconds * ahead_s;
+      const f64 most = 4.0 * ahead_m;
+      const f64 length = std::sqrt(lx * lx + lz * lz);
+      if (length > most) {
+        lx *= most / length;
+        lz *= most / length;
+      }
+    }
+    posted_at = at;
+    posted_tick = ahead_ticks;
+    posted = true;
+    const i64 radius = scene_gen::nearest_mm(ahead_m);
+    const bool leads = lx * lx + lz * lz > 1.0;
+    for (const HeldSet* set : {own_set, drawn_set != own_set ? drawn_set : nullptr}) {
+      if (set == nullptr) continue;
+      hold(set, 0, at.x, at.z, radius);
+      hold(set, 2, at.x + lx, at.z + lz, leads ? radius : -1);
+    }
+    if (own_set != nullptr && game_asked) {
+      // The box of a game's asks, a margin round it: its actors are near where they were.
+      const f64 half = 0.5 * std::sqrt((ask_x1 - ask_x0) * (ask_x1 - ask_x0) +
+                                       (ask_z1 - ask_z0) * (ask_z1 - ask_z0));
+      hold(own_set, 1, 0.5 * (ask_x0 + ask_x1), 0.5 * (ask_z0 + ask_z1),
+           scene_gen::nearest_mm(half + 16.0));
+      game_asked = false;
+    }
+  }
+  void note_ask(f64 x, f64 z) noexcept {
+    if (!game_asked) {
+      ask_x0 = ask_x1 = x;
+      ask_z0 = ask_z1 = z;
+      game_asked = true;
+      return;
+    }
+    ask_x0 = std::min(ask_x0, x);
+    ask_x1 = std::max(ask_x1, x);
+    ask_z0 = std::min(ask_z0, z);
+    ask_z1 = std::max(ask_z1, z);
+  }
   // A game's props (walk.h `set_props`, P45): asked on the tick, handed to the collision when the
   // count moved.
   PropsFn props_fn = nullptr;
@@ -567,8 +704,13 @@ struct Walker::Impl {
         const f64 still = scene->terrain.time_s;
         const std::span<f32> a(cell.a, 4);
         const std::span<f32> b(cell.b, 4);
+        // **Only seen, so never read** (W235; tileset.md, "What may be answered approximately"):
+        // the drawn ground here feeds the error statistic alone, so with the read-ahead on, a cell
+        // whose tiles are not resident is skipped this tick rather than read on the frame's thread.
+        const SeenAsk seen(ahead_m > 0.0);
         if (!drawn.tiles->heights(moving ? drawn.time_a : still, l.spacing_mm, ci, cj, 2, 2, a) ||
             !drawn.tiles->heights(moving ? drawn.time_b : still, l.spacing_mm, ci, cj, 2, 2, b)) {
+          if (seen.refused()) ++timing.unread;
           return std::numeric_limits<f32>::quiet_NaN();
         }
       } else if (moving) {
@@ -635,6 +777,10 @@ bool Walker::start(const WalkParams& params, u32 tick_hz, const renderer::SceneD
     return true;
   }
   w.ground = &w.terrain->provider();
+  w.ahead_m = ground_ahead_m.get();
+  w.ahead_s = ground_ahead_s.get();
+  w.own_set = held_set(*w.ground);
+  w.drawn_set = tiles != nullptr ? held_set(*tiles) : nullptr;
   w.drawn.lattice = renderer::terrain_scene_lattice(scene.terrain);
   w.stats.hash = hash_combine(k_hash_seed, k_walk_version);
   w.collision = "ground-follow";
@@ -743,6 +889,9 @@ WalkTiming Walker::timing() const noexcept {
     out.prefetch_inline = c.prefetch_inline;
   }
 #endif
+  if (impl_->own_set != nullptr) add_held(impl_->own_set, out);
+  if (impl_->drawn_set != nullptr && impl_->drawn_set != impl_->own_set)
+    add_held(impl_->drawn_set, out);
   return out;
 }
 
@@ -751,6 +900,9 @@ void Walker::set_drawn(const DrawnGround& drawn) noexcept {
   impl_->drawn = drawn;
   // The caller's may be empty; a tile level's has no edge, so no size.
   if (drawn.tiles == nullptr && drawn.lattice.size < 2) impl_->drawn.lattice = lattice;
+  // Once a frame, before its ticks: the ground round the feet read ahead (W235).
+  if (drawn.tiles != nullptr) impl_->drawn_set = held_set(*drawn.tiles);
+  if (impl_->placed) impl_->post_ahead(impl_->feet);
 }
 
 WorldPos Walker::eye() const noexcept {
@@ -1005,6 +1157,11 @@ f32 walk_turn_toward(f32 heading, f32 target, f32 max_step) noexcept {
 bool Walker::ground_height(f64 x, f64 z, f64& out) {
   Impl& w = *impl_;
   if (w.ground == nullptr) return false;
+  // **Exact, always** (W235; tileset.md, "What may be answered approximately"): a game's state
+  // reads it, so it is never a stand-in; its place joins the region read ahead for the next frame,
+  // and a read it still makes here is counted as the fault it is.
+  w.note_ask(x, z);
+  const ReadCount counted{w.timing.frame_reads};
   out = static_cast<f64>(w.ground_at(x, z));
   return true;
 }
@@ -1072,6 +1229,12 @@ WorldPos Walker::teleport(WorldPos at) {
 }
 
 void Walker::look_ahead(WorldPos camera) {
+  // The authored ground round a flying camera read ahead (W235), so a switch to walking here finds
+  // it resident.
+  if (impl_->ground != nullptr) {
+    ++impl_->ahead_ticks;
+    impl_->post_ahead(camera);
+  }
 #if ENGINE_VIEW_WALK_PHYSICS
   Impl& w = *impl_;
   if (w.ground == nullptr || !w.physical) return;
@@ -1088,6 +1251,10 @@ WorldPos Walker::drop(WorldPos camera) {
   Impl& w = *impl_;
   if (w.ground == nullptr) return camera;
   ++w.stats.drops;
+  // A drop or a teleport stands on ground it may never have read: its reads are the jump's
+  // (W239), counted apart from a step's; the region round it is posted for the frames after.
+  const ReadCount counted{w.timing.drop_reads};
+  w.post_ahead(camera);
 #if ENGINE_VIEW_WALK_PHYSICS
   if (w.physical) {
     // Every tile round the camera, and its ground as drawn, before anything is looked for; and
@@ -1153,6 +1320,9 @@ WorldPos Walker::step(const WalkInput& input) {
       into.recent_max_step_ns = std::max(into.recent_max_step_ns, took);
     }
   } const timed{w.timing};
+  // A step's reads from disk on this thread are the fault W235 holds at zero.
+  const ReadCount counted{w.timing.frame_reads};
+  ++w.ahead_ticks;
   const Vec3 direction = heading_direction(input);
   const WorldPos before = w.feet;
   // Wading (walk.h): the depth at the feet before the step scales it, and at the chest a step that
@@ -1338,6 +1508,23 @@ JsonValue Walker::summary_json() const {
   out.set("bodies", std::move(bodies));
   out.set("ground", std::move(ground));
   out.set("ms", std::move(ms));
+  // **The ground's reads on the walker's thread** (W235; apps.md, "The walk's ground, read
+  // ahead"): `frame` is the fault, held at zero by the case that walks into unread ground with a
+  // cold reader; `drop` the drops' and teleports' (the jump's, W239); `unread` the drawn ground's
+  // asks skipped rather than read; `ahead` what the read-ahead read and holds.
+  const WalkTiming t = timing();
+  JsonValue reads = JsonValue::object();
+  reads.set("frame", t.frame_reads);
+  reads.set("drop", t.drop_reads);
+  reads.set("unread", t.unread);
+  JsonValue ahead = JsonValue::object();
+  ahead.set("radius_m", JsonValue(w.ahead_m));
+  ahead.set("lead_s", JsonValue(w.ahead_s));
+  ahead.set("reads", t.ahead_reads);
+  ahead.set("tiles", static_cast<u64>(t.ahead_tiles));
+  ahead.set("bytes", t.ahead_bytes);
+  reads.set("ahead", std::move(ahead));
+  out.set("ground_reads", std::move(reads));
   return out;
 }
 
@@ -1472,6 +1659,11 @@ scene::FrameWalk WalkProbe::end() noexcept {
   out.all_reader_io_ms = ms_of(all.io_ns - all_.io_ns);
   out.all_reader_load_waits = count_of(all.load_waits - all_.load_waits);
   out.terrain_stage = stage_;
+  out.frame_reads = count_of(t.frame_reads - timing_.frame_reads);
+  out.drop_reads = count_of(t.drop_reads - timing_.drop_reads);
+  out.unread = count_of(t.unread - timing_.unread);
+  out.ahead_reads = count_of(t.ahead_reads - timing_.ahead_reads);
+  out.ahead_tiles = t.ahead_tiles;
   timing_ = t;
   thread_ = thread;
   all_ = all;

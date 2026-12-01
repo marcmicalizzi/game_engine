@@ -2670,7 +2670,7 @@ struct FrameTerrain @version(4) {
 /// record's walk"): where the frame's ticks spent wall time, against the simulated time beside it.
 /// Every number is this frame's, the difference of the walk's counters across its ticks, so a
 /// multi-second frame says which of these it went to. Wall milliseconds unless named otherwise.
-struct FrameWalk @version(2) {
+struct FrameWalk @version(3) @additive(3) {
   /// Wall seconds since the run's first frame, beside the record's simulated `time`: a stall is a
   /// jump in this that `time` does not make.
   wall_s: f64 = 0
@@ -2720,6 +2720,16 @@ struct FrameWalk @version(2) {
   /// The terrain's re-centre at the frame's start (`TerrainMotion::recentre_stage`): 0 none,
   /// 1 rebuilding, 2 uploading, 3 pairs asked, 4 pairing, 5 swapping.
   terrain_stage: u32 = 0
+  /// Version 3 (W235; docs/subsystems/tileset.md, "Reading ahead of a walker"): the tiles the
+  /// walker's own thread read from disk for its steps and a game's exact queries this frame — a
+  /// fault, zero while the read-ahead keeps up — and for a drop or a teleport (the jump's, W239);
+  /// the drawn ground's asks skipped because their tiles were not resident; the read-ahead
+  /// threads' reads this frame and the tiles they hold at its end, the stand-in level's included.
+  frame_reads: u32 = 0 @since(3)
+  drop_reads: u32 = 0 @since(3)
+  unread: u32 = 0 @since(3)
+  ahead_reads: u32 = 0 @since(3)
+  ahead_tiles: u32 = 0 @since(3)
 }
 
 /// **The host's time between frames, by what it did** (W82; docs/subsystems/apps.md, "The frame

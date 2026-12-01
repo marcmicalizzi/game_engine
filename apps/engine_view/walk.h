@@ -242,6 +242,18 @@ struct WalkTiming {
   // The most one step and one ground query took since `Walker::take_max_ns` last asked.
   i64 recent_max_step_ns = 0;
   i64 recent_max_query_ns = 0;
+  // **The ground read ahead of the walker** (W235; tileset.md, "Reading ahead of a walker"): tiles
+  // read from disk on the walker's own thread by its steps and exact queries (`frame_reads`, a
+  // fault: zero while the read-ahead keeps up) and by its drops and teleports (`drop_reads`, the
+  // jump's, W239); the drawn ground's asks refused because their tiles were not resident
+  // (`unread`: the error statistic skips that tick); and the read-ahead threads' tiles read so far
+  // and held now, with their payload.
+  u64 frame_reads = 0;
+  u64 drop_reads = 0;
+  u64 unread = 0;
+  u64 ahead_reads = 0;
+  u32 ahead_tiles = 0;
+  u64 ahead_bytes = 0;
 };
 
 // **What a cast met** (`Walker::cast`): `what` 0 nothing, 1 the ground, 2 a piece of the

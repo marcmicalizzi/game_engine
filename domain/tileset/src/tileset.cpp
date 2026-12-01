@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <thread>
 
 namespace engine::tileset {
 
@@ -956,6 +957,7 @@ struct TileSet::Counters {
   std::atomic<u64> batch_tiles{0};
   std::atomic<u64> runs{0};
   std::atomic<u64> most_in_flight{0};
+  std::atomic<u64> unread{0};
   std::atomic<u32> resident{0};
   std::atomic<u32> evictions{0};
 };
@@ -964,6 +966,9 @@ namespace {
 
 // The calling thread's share, over every set (`TileSet::thread_reader_stats`).
 thread_local TileSet::ReaderStats t_reader;
+// The calling thread's `TileSet::ResidentOnly` scopes: above zero, a tile not resident is refused
+// rather than read or waited for (W235).
+thread_local u32 t_resident_only = 0;
 
 // The calling thread's shard of every set's hit count: threads are dealt shards in the order they
 // first hit, round the table.
@@ -1036,14 +1041,60 @@ class TimedLock {
 
 }  // namespace
 
+// **The read-ahead thread** (W235; tileset.md, "Reading ahead of a walker"): the regions posted by
+// `hold`, a generation each post, and what the thread pins for them. The posted half is under its
+// own mutex, never the cache's; the held half is the thread's alone while it runs.
+struct TileSet::Ahead {
+  struct Region {
+    bool on = false;
+    i32 tx0 = 0, tz0 = 0, tx1 = -1, tz1 = -1;
+    bool operator==(const Region&) const = default;
+  };
+  std::mutex mutex;
+  std::condition_variable wake;
+  std::condition_variable done;
+  Region slots[k_hold_slots];
+  u64 posted = 0;
+  u64 served = 0;
+  bool stop = false;
+  std::thread thread;
+  // The thread's own.
+  Vector<u64> want;
+  Vector<u64> missing;
+  Vector<u64> held_keys;  // ascending, beside `held`
+  Vector<Cache::Entry*> held;
+  Vector<u64> next_keys;
+  Vector<Cache::Entry*> next;
+  Vector<Cache::Entry*> standin;
+  bool standin_tried = false;
+  // Read by anyone.
+  std::atomic<const Level*> standin_level{nullptr};  // published once its tiles are all pinned
+  std::atomic<u32> tiles{0};
+  std::atomic<u64> reads{0};
+  std::atomic<u32> standin_tiles{0};
+  std::atomic<i64> standin_spacing{0};
+  ~Ahead() {
+    {
+      const std::lock_guard<std::mutex> lock(mutex);
+      stop = true;
+    }
+    wake.notify_all();
+    if (thread.joinable()) thread.join();
+  }
+};
+
 TileSet::TileSet(u64 cache_bytes) : TileSet(cache_bytes, ReadOptions{}) {}
 
 TileSet::TileSet(u64 cache_bytes, ReadOptions read)
     : cache_(std::make_unique<Cache>()),
       cache_bytes_(cache_bytes),
       read_(read),
-      counters_(std::make_unique<Counters>()) {}
+      counters_(std::make_unique<Counters>()),
+      ahead_(std::make_unique<Ahead>()) {}
 TileSet::~TileSet() = default;
+
+TileSet::ResidentOnly::ResidentOnly() noexcept { ++t_resident_only; }
+TileSet::ResidentOnly::~ResidentOnly() { --t_resident_only; }
 
 TileSet::ReaderStats TileSet::reader_stats() const noexcept {
   const Counters& c = *counters_;
@@ -1064,6 +1115,7 @@ TileSet::ReaderStats TileSet::reader_stats() const noexcept {
   out.batch_tiles = c.batch_tiles.load(std::memory_order_relaxed);
   out.runs = c.runs.load(std::memory_order_relaxed);
   out.most_in_flight = c.most_in_flight.load(std::memory_order_relaxed);
+  out.unread = c.unread.load(std::memory_order_relaxed);
   return out;
 }
 
@@ -1078,6 +1130,7 @@ TileSet::ReaderStats TileSet::thread_reader_stats(bool take_max) noexcept {
 
 bool TileSet::open(const std::string& manifest_path, std::string& error) {
   ENGINE_STARTUP_STAGE_DETAIL("tileset open", manifest_path);
+  stop_ahead();  // its pins name entries cleared here
   levels_.clear();
   cache_->hints.reset();  // before the entries they point at
   cache_->hint_mask = 0;
@@ -1289,8 +1342,16 @@ const i32* TileSet::tile(const Level& level, i32 tx, i32 tz, Pins& pins) const n
         pins.last = pins.count++;
         return grid;
       }
-      // Another caller is reading it: wait for that read, then look again (it may have failed).
+      // Another caller is reading it: wait for that read, then look again (it may have failed);
+      // under `ResidentOnly`, refused instead (W235).
+      if (t_resident_only > 0) break;
       lock.wait(cache.ready);
+    }
+    // **Resident answers only** (W235): no read, no claim, no wait.
+    if (t_resident_only > 0) {
+      counters_->unread.fetch_add(1, std::memory_order_relaxed);
+      ++t_reader.unread;
+      return nullptr;
     }
     // A tile the archive's table lacks is refused as a missing tile file was: no read, no slot.
     if (entry_at == archive::Reader::k_absent) {
@@ -1667,7 +1728,7 @@ bool TileSet::heights(i64 spacing_mm, i64 filter_mm, i32 i0, i32 j0, u32 nx, u32
   // read, found per axis, claimed together and read with one queue of range reads before a point is
   // evaluated, so a cold window costs its deepest read rather than the sum of them. Anything not
   // read here (more than half the cache, or a read that failed) is read alone below, as before.
-  if (block_begin < block_end) {
+  if (block_begin < block_end && t_resident_only == 0) {
     const Level& read_level = level != nullptr ? *level : *levels_[0];
     Vector<i32> xs;
     Vector<i32> zs;
@@ -1747,7 +1808,7 @@ bool TileSet::surface_mm(i64 spacing_mm, i64 i0, i64 j0, u32 nx, u32 nz,
     for (i32 tx = tx0; tx <= tx1; ++tx)
       if (!hinted(finest, tx, tz)) keys.push_back(archive::tile_key(tx, tz));
   // Only the misses' claim takes the lock: a window whose tiles are resident takes none.
-  if (!keys.empty())
+  if (!keys.empty() && t_resident_only == 0)
     (void)fetch(finest, std::span<const u64>(keys.data(), keys.size()),
                 std::max<u32>(1, cache_->capacity / 2));
   Pins pins(*this);
@@ -1756,6 +1817,270 @@ bool TileSet::surface_mm(i64 spacing_mm, i64 i0, i64 j0, u32 nx, u32 nz,
       out[static_cast<usize>(z) * nx + x] =
           point_mm_pinned((i0 + x) * spacing_mm, (j0 + z) * spacing_mm, pins);
   return true;
+}
+
+// ---- reading ahead off the asking thread (W235; tileset.md, "Reading ahead of a walker") -------
+
+namespace {
+// The stand-in level is pinned whole only when it is this small (and a quarter of the cache holds
+// it): the forest's first far level is about 36 tiles, a few hundred kilobytes.
+constexpr u64 k_standin_tiles = 64;
+void key_tile(u64 key, i32& tx, i32& tz) noexcept {
+  tz = static_cast<i32>(static_cast<u32>(key >> 32) ^ 0x8000'0000u);
+  tx = static_cast<i32>(static_cast<u32>(key) ^ 0x8000'0000u);
+}
+}  // namespace
+
+void TileSet::hold(u32 slot, i64 x_mm, i64 z_mm, i64 radius_mm) const noexcept {
+  if (slot >= k_hold_slots || !is_open()) return;
+  Ahead::Region region;
+  if (radius_mm >= 0) {
+    // The finest tiles the points within the radius read, both corners of the bilinear surface
+    // included, clamped as `value` clamps (a point past the data reads its edge's tiles), and at
+    // most `k_hold_side` a side round the centre's tile.
+    const Level& f = *levels_[0];
+    const i64 c = manifest_.cells;
+    const i64 s = f.spacing;
+    const i64 reach = std::min<i64>(radius_mm, i64{1} << 40);
+    const i64 x = clamp_i64(x_mm, -(i64{1} << 61), i64{1} << 61);
+    const i64 z = clamp_i64(z_mm, -(i64{1} << 61), i64{1} << 61);
+    const auto tile_of = [&](i64 mm, i64 lo, i64 hi) {
+      return static_cast<i32>(floor_div(clamp_i64(floor_div(mm, s), lo, hi), c));
+    };
+    const i32 half = static_cast<i32>(k_hold_side / 2);
+    const i32 cx = tile_of(x, f.imin, f.imax);
+    const i32 cz = tile_of(z, f.jmin, f.jmax);
+    region.on = true;
+    region.tx0 = std::max(tile_of(x - reach, f.imin, f.imax), cx - half);
+    region.tx1 = std::min(tile_of(x + reach + s, f.imin, f.imax), cx + half);
+    region.tz0 = std::max(tile_of(z - reach, f.jmin, f.jmax), cz - half);
+    region.tz1 = std::min(tile_of(z + reach + s, f.jmin, f.jmax), cz + half);
+  }
+  Ahead& a = *ahead_;
+  {
+    const std::lock_guard<std::mutex> lock(a.mutex);
+    if (a.slots[slot] == region) return;  // the same tiles: nothing to wake
+    a.slots[slot] = region;
+    ++a.posted;
+    if (!a.thread.joinable()) a.thread = std::thread([this] { ahead_run(); });
+  }
+  a.wake.notify_one();
+}
+
+void TileSet::settle() const noexcept {
+  Ahead& a = *ahead_;
+  std::unique_lock<std::mutex> lock(a.mutex);
+  a.done.wait(lock, [&] { return a.stop || a.served == a.posted; });
+}
+
+TileSet::HoldStats TileSet::hold_stats() const noexcept {
+  const Ahead& a = *ahead_;
+  HoldStats out;
+  out.tiles = a.tiles.load(std::memory_order_relaxed);
+  out.standin_tiles = a.standin_tiles.load(std::memory_order_relaxed);
+  out.standin_spacing_mm = a.standin_spacing.load(std::memory_order_relaxed);
+  out.reads = a.reads.load(std::memory_order_relaxed);
+  out.bytes = (u64{out.tiles} + out.standin_tiles) * cache_->payload_bytes;
+  return out;
+}
+
+// A tile resident for the thread, pinned once more: found under the lock (a read in flight waited
+// for: this is the reading thread), read as a batch of one first when it is not resident. Null for
+// a tile the level lacks or a read that failed twice.
+void* TileSet::pin_held(const Level& level, i32 tx, i32 tz) const noexcept {
+  const Cache::Key key{level.index, tx, tz};
+  Cache& cache = *cache_;
+  for (u32 attempt = 0; attempt < 2; ++attempt) {
+    {
+      TimedLock lock(mutex_, *counters_);
+      for (;;) {
+        const u32* found = cache.index.find_value(key);
+        if (found == nullptr) break;
+        Cache::Entry& entry = *cache.entries[*found];
+        if (!entry.loading) {
+          entry.pins.fetch_add(1, std::memory_order_relaxed);
+          return &entry;
+        }
+        lock.wait(cache.ready);
+      }
+    }
+    if (level.archive.find(tx, tz) == archive::Reader::k_absent) return nullptr;
+    const u64 one = archive::tile_key(tx, tz);
+    ahead_->reads.fetch_add(fetch(level, std::span<const u64>(&one, 1), 1),
+                            std::memory_order_relaxed);
+  }
+  return nullptr;
+}
+
+// **The stand-in** (tileset.md, "What may be answered approximately"): the first far level, pinned
+// whole once, when it is small. Published only when every tile of it is pinned.
+void TileSet::pin_standin() const noexcept {
+  Ahead& a = *ahead_;
+  a.standin_tried = true;
+  if (levels_.size() < 2) return;
+  const Level& l = *levels_[1];
+  const u32 count = l.archive.entries();
+  if (l.filter == 0 || count == 0 || count > k_standin_tiles || count > cache_->capacity / 4)
+    return;
+  Vector<u64> keys;
+  keys.reserve(count);
+  for (u32 i = 0; i < count; ++i) {
+    const archive::Entry e = l.archive.entry(i);
+    keys.push_back(archive::tile_key(e.tx, e.tz));
+  }
+  a.reads.fetch_add(fetch(l, std::span<const u64>(keys.data(), keys.size()), cache_->capacity),
+                    std::memory_order_relaxed);
+  a.standin.reserve(count);
+  for (const u64 key : keys) {
+    i32 tx = 0, tz = 0;
+    key_tile(key, tx, tz);
+    auto* entry = static_cast<Cache::Entry*>(pin_held(l, tx, tz));
+    if (entry == nullptr) {
+      for (Cache::Entry* e : a.standin)
+        e->pins.fetch_sub(1, std::memory_order_release);
+      a.standin.clear();
+      return;
+    }
+    a.standin.push_back(entry);
+  }
+  a.standin_tiles.store(static_cast<u32>(a.standin.size()), std::memory_order_relaxed);
+  a.standin_spacing.store(l.spacing, std::memory_order_relaxed);
+  a.standin_level.store(&l, std::memory_order_release);
+}
+
+// The thread: each generation of posted regions read (what is not resident, as one batch) and
+// pinned, the tiles no region names any more let go, then the generation marked served.
+void TileSet::ahead_run() const noexcept {
+  Ahead& a = *ahead_;
+  const Level& f = *levels_[0];
+  const u32 cap = std::max<u32>(
+      1, std::min<u32>(k_hold_slots * k_hold_side * k_hold_side, cache_->capacity / 4));
+  a.want.reserve(cap);
+  a.missing.reserve(cap);
+  a.next.reserve(cap);
+  a.next_keys.reserve(cap);
+  a.held.reserve(cap);
+  a.held_keys.reserve(cap);
+  for (;;) {
+    Ahead::Region regions[k_hold_slots];
+    u64 generation = 0;
+    {
+      std::unique_lock<std::mutex> lock(a.mutex);
+      a.wake.wait(lock, [&] { return a.stop || a.posted != a.served; });
+      if (a.stop) return;
+      for (u32 k = 0; k < k_hold_slots; ++k)
+        regions[k] = a.slots[k];
+      generation = a.posted;
+    }
+    if (!a.standin_tried) pin_standin();
+    a.want.clear();
+    for (const Ahead::Region& r : regions) {
+      if (!r.on) continue;
+      for (i32 tz = r.tz0; tz <= r.tz1; ++tz)
+        for (i32 tx = r.tx0; tx <= r.tx1; ++tx)
+          if (a.want.size() < cap) a.want.push_back(archive::tile_key(tx, tz));
+    }
+    std::sort(a.want.begin(), a.want.end());
+    a.want.erase(std::unique(a.want.begin(), a.want.end()), a.want.end());
+    a.missing.clear();
+    for (const u64 key : a.want) {
+      i32 tx = 0, tz = 0;
+      key_tile(key, tx, tz);
+      if (!hinted(f, tx, tz)) a.missing.push_back(key);
+    }
+    if (!a.missing.empty())
+      a.reads.fetch_add(fetch(f, std::span<const u64>(a.missing.data(), a.missing.size()), cap),
+                        std::memory_order_relaxed);
+    // Keep what is held and still wanted, pin what is new, let go of the rest.
+    a.next.clear();
+    a.next_keys.clear();
+    for (const u64 key : a.want) {
+      const auto at = std::lower_bound(a.held_keys.begin(), a.held_keys.end(), key);
+      Cache::Entry* entry = nullptr;
+      if (at != a.held_keys.end() && *at == key) {
+        entry = a.held[static_cast<u32>(at - a.held_keys.begin())];
+      } else {
+        i32 tx = 0, tz = 0;
+        key_tile(key, tx, tz);
+        entry = static_cast<Cache::Entry*>(pin_held(f, tx, tz));
+      }
+      if (entry == nullptr) continue;
+      a.next.push_back(entry);
+      a.next_keys.push_back(key);
+    }
+    for (u32 k = 0; k < a.held_keys.size(); ++k)
+      if (!std::binary_search(a.next_keys.begin(), a.next_keys.end(), a.held_keys[k]))
+        a.held[k]->pins.fetch_sub(1, std::memory_order_release);
+    std::swap(a.held, a.next);
+    std::swap(a.held_keys, a.next_keys);
+    a.tiles.store(static_cast<u32>(a.held.size()), std::memory_order_relaxed);
+    {
+      const std::lock_guard<std::mutex> lock(a.mutex);
+      a.served = generation;
+    }
+    a.done.notify_all();
+  }
+}
+
+// Joins the thread and lets go of every pin it held: before a reopen clears the entries.
+void TileSet::stop_ahead() const noexcept {
+  Ahead& a = *ahead_;
+  {
+    const std::lock_guard<std::mutex> lock(a.mutex);
+    a.stop = true;
+  }
+  a.wake.notify_all();
+  a.done.notify_all();
+  if (a.thread.joinable()) a.thread.join();
+  for (Cache::Entry* e : a.held)
+    e->pins.fetch_sub(1, std::memory_order_release);
+  for (Cache::Entry* e : a.standin)
+    e->pins.fetch_sub(1, std::memory_order_release);
+  a.held.clear();
+  a.held_keys.clear();
+  a.standin.clear();
+  a.standin_tried = false;
+  a.standin_level.store(nullptr, std::memory_order_release);
+  a.tiles.store(0, std::memory_order_relaxed);
+  a.standin_tiles.store(0, std::memory_order_relaxed);
+  a.standin_spacing.store(0, std::memory_order_relaxed);
+  const std::lock_guard<std::mutex> lock(a.mutex);
+  a.stop = false;
+  for (Ahead::Region& r : a.slots)
+    r = Ahead::Region{};
+  a.posted = 0;
+  a.served = 0;
+}
+
+TileSet::Seen TileSet::point_mm_seen(i64 x_mm, i64 z_mm, f64& out) const noexcept {
+  out = std::numeric_limits<f64>::quiet_NaN();
+  if (!is_open()) return Seen::none;
+  const ResidentOnly only;
+  Pins pins(*this);
+  const f64 exact = point_mm_pinned(x_mm, z_mm, pins);
+  if (std::isfinite(exact)) {
+    out = exact;
+    return Seen::exact;
+  }
+  const Level* l = ahead_->standin_level.load(std::memory_order_acquire);
+  if (l == nullptr) return Seen::none;
+  // The level's bilinear surface between its points (each one the box filter of the finest's over
+  // its own cell), the edge held past its window as `value` holds it.
+  const i64 s = l->spacing;
+  const i64 x = clamp_i64(x_mm, -(i64{1} << 61), i64{1} << 61);
+  const i64 z = clamp_i64(z_mm, -(i64{1} << 61), i64{1} << 61);
+  const i64 i = floor_div(x, s);
+  const i64 j = floor_div(z, s);
+  const f64 u = static_cast<f64>(x - i * s) / static_cast<f64>(s);
+  const f64 v = static_cast<f64>(z - j * s) / static_cast<f64>(s);
+  const f64 h00 = value(*l, i, j, pins);
+  const f64 h10 = value(*l, i + 1, j, pins);
+  const f64 h01 = value(*l, i, j + 1, pins);
+  const f64 h11 = value(*l, i + 1, j + 1, pins);
+  const f64 top = h00 + u * (h10 - h00);
+  const f64 bottom = h01 + u * (h11 - h01);
+  out = top + v * (bottom - top);
+  return std::isfinite(out) ? Seen::standin : Seen::none;
 }
 
 // Atomics only: a caller reading the cache's numbers waits for nobody.

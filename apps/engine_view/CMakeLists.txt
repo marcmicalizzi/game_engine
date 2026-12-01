@@ -70,6 +70,9 @@ if(TARGET engine::tileset)
   # A scene naming a built tile set drawn offscreen, the set written by engine-content beside it;
   # and a provider no build has refused with a sentence that lists `tiles` (tileset.md).
   list(APPEND _view_tests tests/tiles_view_tests.cpp)
+  # The walker's read-ahead of an authored ground, with no GPU (tileset.md, "Reading ahead of a
+  # walker", W235).
+  list(APPEND _view_tests tests/walk_ground_tests.cpp)
 endif()
 if(TARGET engine::tileset AND TARGET engine::village AND TARGET engine::dwellings
    AND TARGET engine::structures)

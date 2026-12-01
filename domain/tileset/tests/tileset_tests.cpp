@@ -1276,3 +1276,194 @@ TEST_CASE("tileset hostile: an origin past 10^9 m is refused") {
   CHECK_FALSE(desc->make(entry, context, ground, &error));
   CHECK(error.find("10^9 m") != std::string::npos);
 }
+
+// ---- reading ahead off the asking thread (W235; tileset.md, "Reading ahead of a walker") -------
+
+namespace {
+
+// A seeded ridge 513 points a side at 1 m round the origin, in tiles of 16 cells (32 by 32 of
+// them), with the renderer's default chain: its first far level, 8 m, is the stand-in.
+struct WalkSet {
+  test::TempDir tmp{"engine_tileset_walk"};
+  Heightfield field = synth_heightfield(SynthKind::ridge, 513, 1000, 3, -256000, -256000);
+  BuildOptions options;
+  BuildResult built;
+  std::string error;
+  WalkSet() {
+    options.cells = 16;
+    REQUIRE_MESSAGE(write_heightfield(tmp.file("ridge.json"), field, error), error);
+    REQUIRE_MESSAGE(
+        ensure_tileset(tmp.file("ridge.json"), options, tmp.file("set"), "", false, built, error),
+        error);
+  }
+};
+// A cache of 128 tiles of 16 cells: smaller than the set, so the far windows below evict.
+constexpr u64 k_walk_cache = 128ull * 19 * 19 * sizeof(i32);
+
+struct Walked {
+  u64 reads = 0;   // tiles read from disk on the walking thread
+  u64 unread = 0;  // refused under `ResidentOnly` on it
+  u32 most_held = 0;
+  u64 ahead_reads = 0;
+};
+
+// A point walked 400 m east along z = 3 m, 40 cm a tick and 8 ticks a frame, through a cold reader,
+// while another thread (the terrain's workers' stand-in) reads a window of 8 far tiles each frame
+// round the set; with `ahead`, a region of 40 m round the walker posted at each frame's start and
+// the frame's time given to the read-ahead thread at its end (`settle`).
+Walked walk_cold(const WalkSet& s, bool ahead) {
+  TileSet set(k_walk_cache);
+  std::string error;
+  REQUIRE_MESSAGE(set.open(s.built.manifest, error), error);
+  i64 x = -200000;
+  const i64 z = 3000;
+  if (ahead) {
+    set.hold(0, x, z, 40000);
+    set.settle();
+  }
+  const TileSet::ReaderStats before = TileSet::thread_reader_stats();
+  Walked out;
+  for (u32 frame = 0; frame < 125; ++frame) {
+    if (ahead) set.hold(0, x, z, 40000);
+    for (u32 tick = 0; tick < 8; ++tick) {
+      CHECK(std::isfinite(set.point_mm(x, z)));
+      x += 400;
+    }
+    const i32 i0 = -256 + static_cast<i32>((frame * 64) % 512);
+    std::thread far([&set, i0] {
+      std::vector<f32> heights(64 * 32);
+      CHECK(set.heights(1000, 0, i0, 160, 64, 32, 0, scene_gen::window_blocks(64, 32),
+                        std::span<f32>(heights.data(), heights.size())));
+    });
+    far.join();
+    if (ahead) set.settle();
+    out.most_held = std::max(out.most_held, set.hold_stats().tiles);
+  }
+  const TileSet::ReaderStats after = TileSet::thread_reader_stats();
+  out.reads = after.misses - before.misses;
+  out.unread = after.unread - before.unread;
+  out.ahead_reads = set.hold_stats().reads;
+  return out;
+}
+
+}  // namespace
+
+// **The walker's own reads, by count** (W235): walked into ground a cold reader has not read, the
+// asking thread reads every tile it crosses and rereads what the far windows evicted; with the
+// region round it read ahead and pinned, it reads none (the read-ahead thread does), and what it
+// pins is bounded by the slot's side.
+TEST_CASE("tileset: a walk read ahead leaves its asking thread nothing to read") {
+  WalkSet s;
+  const Walked base = walk_cold(s, false);
+  const Walked ahead = walk_cold(s, true);
+  MESSAGE("asking thread's reads: "
+          << base.reads << " without the read-ahead, " << ahead.reads << " with it ("
+          << ahead.ahead_reads << " on its thread, at most " << ahead.most_held << " tiles held)");
+  CHECK(base.reads > 0);
+  CHECK(ahead.reads == 0);
+  CHECK(ahead.unread == 0);
+  CHECK(ahead.ahead_reads > 0);
+  CHECK(ahead.most_held > 0);
+  CHECK(ahead.most_held <= TileSet::k_hold_side * TileSet::k_hold_side);
+}
+
+// **A point for what is only seen** (W235; tileset.md, "What may be answered approximately"):
+// nothing before the read-ahead has run, the stand-in level's bilinear surface wherever the finest
+// is not resident (to the bit the 8 m level's points interpolated here), the exact surface once a
+// region holds it, and never a read on the asking thread. Its error against the exact surface is
+// printed, not held: it is the ground's, and the page says what it was here.
+TEST_CASE("tileset: a point for what is only seen is exact, the stand-in, or nothing, never read") {
+  WalkSet s;
+  // Twice the walk's cache: a quarter of it holds the stand-in's 36 tiles.
+  TileSet set(2 * k_walk_cache);
+  REQUIRE_MESSAGE(set.open(s.built.manifest, s.error), s.error);
+  TileSet exact;
+  REQUIRE_MESSAGE(exact.open(s.built.manifest, s.error), s.error);
+  f64 h = 0.0;
+  CHECK(set.point_mm_seen(0, 0, h) == TileSet::Seen::none);
+  CHECK(std::isnan(h));
+  set.hold(0, -250000, -250000, 0);
+  set.settle();
+  const TileSet::HoldStats held = set.hold_stats();
+  CHECK(held.standin_spacing_mm == 8000);
+  CHECK(held.standin_tiles > 0);
+  CHECK(held.bytes == u64{held.tiles + held.standin_tiles} * 19 * 19 * sizeof(i32));
+  u32 asked = 0;
+  u32 standins = 0;
+  u32 differ = 0;
+  f64 worst = 0.0;
+  f64 squares = 0.0;
+  for (i64 z = -100000; z <= 200000; z += 3700) {
+    for (i64 x = -100000; x <= 200000; x += 3700) {
+      ++asked;
+      if (set.point_mm_seen(x, z, h) != TileSet::Seen::standin) continue;
+      ++standins;
+      // The 8 m level's four points round (x, z), as the chain answers them, interpolated here.
+      const i64 s8 = 8000;
+      const i64 i = floor_div(x, s8);
+      const i64 j = floor_div(z, s8);
+      f32 corners[4] = {};
+      REQUIRE(exact.heights(s8, s8, static_cast<i32>(i), static_cast<i32>(j), 2, 2, 0,
+                            scene_gen::window_blocks(2, 2), std::span<f32>(corners, 4)));
+      f64 mm[4];
+      for (u32 k = 0; k < 4; ++k)
+        mm[k] = std::round(static_cast<f64>(corners[k]) * 1000.0);
+      const f64 u = static_cast<f64>(x - i * s8) / static_cast<f64>(s8);
+      const f64 v = static_cast<f64>(z - j * s8) / static_cast<f64>(s8);
+      const f64 top = mm[0] + u * (mm[1] - mm[0]);
+      const f64 bottom = mm[2] + u * (mm[3] - mm[2]);
+      differ += h == top + v * (bottom - top) ? 0u : 1u;
+      const f64 e = std::fabs(h - exact.point_mm(x, z)) / 1000.0;
+      worst = std::max(worst, e);
+      squares += e * e;
+    }
+  }
+  MESSAGE(standins << " of " << asked << " points from the 8 m stand-in: off the exact surface by "
+                   << worst << " m at most, " << std::sqrt(squares / standins) << " m rms");
+  CHECK(standins == asked);
+  CHECK(differ == 0);
+  // The set's reads were all the read-ahead thread's (the exact surface is another set's).
+  CHECK(set.reader_stats().misses == set.hold_stats().reads);
+  CHECK(set.reader_stats().unread > 0);
+  // Held, the finest answers: the exact surface, to the bit, and still nothing read here.
+  set.hold(1, 0, 0, 8000);
+  set.settle();
+  CHECK(set.point_mm_seen(0, 0, h) == TileSet::Seen::exact);
+  CHECK(h == exact.point_mm(0, 0));
+  CHECK(set.reader_stats().misses == set.hold_stats().reads);
+  // A reopen joins the thread and lets every pin go.
+  REQUIRE_MESSAGE(set.open(s.built.manifest, s.error), s.error);
+  CHECK(set.hold_stats().tiles == 0);
+  CHECK(set.hold_stats().standin_tiles == 0);
+  CHECK(set.point_mm_seen(0, 0, h) == TileSet::Seen::none);
+}
+
+// **Resident answers only** (W235): a cold window under `ResidentOnly` is refused with nothing read
+// and nothing claimed; the same window once resident answers what it answers without it.
+TEST_CASE("tileset: a window under ResidentOnly is refused cold and answered resident") {
+  WalkSet s;
+  TileSet set(k_walk_cache);
+  REQUIRE_MESSAGE(set.open(s.built.manifest, s.error), s.error);
+  std::vector<f32> a(32 * 32);
+  std::vector<f32> b(32 * 32);
+  const u64 reads = TileSet::thread_reader_stats().misses;
+  {
+    const TileSet::ResidentOnly only;
+    CHECK_FALSE(set.heights(1000, 0, -10, -10, 32, 32, 0, scene_gen::window_blocks(32, 32),
+                            std::span<f32>(a.data(), a.size())));
+    CHECK(std::isnan(set.point_mm(5000, 5000)));
+  }
+  CHECK(TileSet::thread_reader_stats().misses == reads);
+  CHECK(set.reader_stats().unread > 0);
+  CHECK(set.reads() == 0);
+  REQUIRE(set.heights(1000, 0, -10, -10, 32, 32, 0, scene_gen::window_blocks(32, 32),
+                      std::span<f32>(b.data(), b.size())));
+  const u64 warm = TileSet::thread_reader_stats().misses;
+  {
+    const TileSet::ResidentOnly only;
+    REQUIRE(set.heights(1000, 0, -10, -10, 32, 32, 0, scene_gen::window_blocks(32, 32),
+                        std::span<f32>(a.data(), a.size())));
+  }
+  CHECK(a == b);
+  CHECK(TileSet::thread_reader_stats().misses == warm);
+}
