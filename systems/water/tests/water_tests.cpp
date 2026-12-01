@@ -14,6 +14,7 @@
 #include <domain/gfx/water_swash.h>
 #include <domain/scene_gen/scene_gen.h>
 #include <foundation/io/vfs.h>
+#include <systems/renderer/scene.h>
 #include <systems/water/water.h>
 
 #include <doctest/doctest.h>
@@ -1777,6 +1778,15 @@ TEST_CASE("water: the generator hands a grid body to be drawn at its finest leve
   REQUIRE(placed.meshes.size() == 2);
   CHECK_FALSE(placed.meshes[0].finest_only);
   CHECK(placed.meshes[1].finest_only);
+  // The identity a host keeps one resident mesh per (`renderer::placement_mesh_identity`): with
+  // the field unset, the words a file mesh had before W226 (its path, then its hash); set, another.
+  scene_gen::PlacementMesh unset = placed.meshes[1];
+  unset.finest_only = false;
+  const u64 words[2] = {hash_bytes(unset.path.data(), unset.path.size()), unset.hash};
+  const u64 before = hash_bytes(words, sizeof(words));
+  CHECK(renderer::placement_mesh_identity(unset) == (before != 0 ? before : 1));
+  CHECK(renderer::placement_mesh_identity(placed.meshes[1]) !=
+        renderer::placement_mesh_identity(unset));
 }
 
 namespace {

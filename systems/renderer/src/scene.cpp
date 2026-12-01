@@ -4426,7 +4426,10 @@ u64 placement_mesh_identity(const scene_gen::PlacementMesh& mesh) noexcept {
     words[0] = hash_bytes(mesh.path.data(), mesh.path.size());
     words[1] = mesh.hash;
   }
-  const u64 identity = hash_bytes(words, sizeof(words));
+  u64 identity = hash_bytes(words, sizeof(words));
+  // A mesh drawn at its finest level is another build of the same source (W226), so it is another
+  // resident mesh; mixed in only when set, so every other mesh keeps the identity it had.
+  if (mesh.finest_only) identity = hash_bytes(&identity, sizeof(identity), identity);
   return identity != 0 ? identity : 1;  // zero is "no recipe" to a reader
 }
 
