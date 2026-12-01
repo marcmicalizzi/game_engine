@@ -25,7 +25,10 @@
     - the integrity read: a record that gave up needs a later one with a verdict, and a record of no
       doctest case is a fault except the three that are so by design;
     - the waves (three suites together, then release), the follow-up's -Reach and -Skip, the
-      listener check and the budgets only after green suites and red when they fail, the weaker
+      budgets flown first (after the release build, before the Linux leg, the other builds and the
+      suites; carried by their bytes from an earlier verdict, a red only when it is a quiet over;
+      their busy runs flown once more at the end, after the Linux leg has ended), the listener check
+      only after green suites and red when it fails, the weaker
       card red when it fails, the server leg never holding the verdict, and a file left at the gate
       worktree's root (Sunday's `$null`) or a tracked file changed during the run failing the gate;
     - every build attempt in the verdict, a pass on a retry named, a build failing every attempt red;
@@ -182,6 +185,9 @@ switch ($me) {
   }
   { $_ -in 'linux-build', 'remote-build' } {
     $code = if ($sc.linux -and $sc.linux.ContainsKey($preset)) { $sc.linux[$preset] } else { 0 }
+    # 'linux-hold': { preset: ms } keeps that container running a while and logs its end, so a
+    # scenario can see what ran beside it.
+    if ($sc.ContainsKey('linux-hold') -and $sc['linux-hold'].ContainsKey($preset)) { Start-Sleep -Milliseconds ([int]$sc['linux-hold'][$preset]); Log "linux-build-end $preset" }
     if ($sc.ContainsKey('linux-silent') -and $sc['linux-silent'] -eq $preset) { exit 0 }
     if ($code -eq 0) { '100% tests passed, 0 tests failed out of 3' } else { '67% tests passed, 1 tests failed out of 3' }
     exit $code
@@ -190,15 +196,19 @@ switch ($me) {
   'frame-budget' {
     # 'budgets': an exit code for every flight, or a list of { exit; busy = [run ids] }, one a flight
     # in order. Each flight writes report.json in its -Out as the real one does: two runs, r1 and r2,
-    # those named busy over on a busy machine and the rest within budget.
+    # those named busy over on a busy machine, those named failed as runs that did not measure, and
+    # the rest within budget, except that an exit 1 naming no failed run holds r1 over on a quiet
+    # machine (the real exit 1 always has a run that is over, failed or malformed).
     $out = ''; for ($i = 0; $i -lt $args.Count; $i++) { if ($args[$i] -eq '-Out') { $out = $args[$i + 1] } }
     $k = Next 'budgets'
     $b = if ($sc.ContainsKey('budgets')) { $sc.budgets } else { 0 }
     $flight = if ($b -is [System.Collections.IList]) { if ($k -lt $b.Count) { $b[$k] } else { @{ exit = 0 } } } else { @{ exit = [int]$b } }
     $busy = if ($flight.ContainsKey('busy')) { @($flight.busy) } else { @() }
+    $failed = if ($flight.ContainsKey('failed')) { @($flight.failed) } else { @() }
+    $over = if ([int]$flight.exit -eq 1 -and -not $failed) { @('r1') } else { @() }
     if ($out) {
       New-Item -ItemType Directory -Force -Path $out | Out-Null
-      $report = @('r1', 'r2' | ForEach-Object { [ordered]@{ Id = $_; Verdict = $(if ($_ -in $busy) { 'busy' } else { 'pass' }) } })
+      $report = @('r1', 'r2' | ForEach-Object { [ordered]@{ Id = $_; Verdict = $(if ($_ -in $busy) { 'busy' } elseif ($_ -in $failed) { 'failed' } elseif ($_ -in $over) { 'over' } else { 'pass' }) } })
       Set-Content -LiteralPath (Join-Path $out 'report.json') (ConvertTo-Json -InputObject $report -Depth 4)
     }
     exit $flight.exit
@@ -485,6 +495,9 @@ try {
       -not $in1.files.Contains('content/test-scenes/s/absent.glb') -and $in1.digest -ne $in2.digest -and $in1.digest -eq $in1b.digest -and
       $in2.digest -eq (Get-BudgetInputs -Root $bi).digest
   }
+  Test-That 'the device line names the session''s state, which selects the budget rows (T252, S4)' {
+    -not $IsWindows -or $in1.device -match '(^|; )session (locked|unlocked)$'
+  }
   $cv = Join-Path $base 'carry-verdicts'
   $mk = { param($name, $ended, $state, $digest, $carryable = $true)
     Write-Text (Join-Path $cv "$name-gate.verdict.json") (@{ batch = $name; ended = $ended; budgets = @{ state = $state; inputs = @{ digest = $digest; carryable = $carryable } }; steps = @{ budgets = 0 } } | ConvertTo-Json -Depth 6)
@@ -498,6 +511,31 @@ try {
     $c = Find-BudgetCarry -Digest 'd1' -Paths @($older, $newer, $undecided, $other, $changed)
     $c.Path -eq $newer -and $c.State -eq 'red' -and $c.Sources[0].batch -eq 'new' -and
       $null -eq (Find-BudgetCarry -Digest 'd3' -Paths @($older, $newer)) -and $null -eq (Find-BudgetCarry -Digest 'd1' -Paths @($undecided, $changed))
+  }
+  $redOld = & $mk 'redold' '2026-11-30T00:30:00' 'red' 'd4'
+  $greenNew = & $mk 'greennew' '2026-11-30T06:00:00' 'green' 'd4'
+  Test-That 'verdicts of one digest that disagree carry the red, never a later green of the same bytes (T252, S3)' {
+    $c = Find-BudgetCarry -Digest 'd4' -Paths @($greenNew, $redOld)
+    $c2 = Find-BudgetCarry -Digest 'd4' -Paths @($redOld, $greenNew)
+    $c.Path -eq $redOld -and $c.State -eq 'red' -and $c2.Path -eq $redOld -and (Find-BudgetCarry -Digest 'd4' -Paths @($greenNew)).State -eq 'green'
+  }
+  # A re-gate of the same -Batch: the verdict was written as x-gate.verdict.json and set aside.
+  $aside = Join-Path $cv 'x-gate.verdict.previous-20261130-010000-000.json'
+  Write-Text $aside (@{ batch = 'x'; started = '2026-11-30T00:00:00'; ended = '2026-11-30T01:00:00'; budgets = @{ state = 'green'; inputs = @{ digest = 'd5'; carryable = $true } }
+                        sources = @{ budgets = @(@{ verdict = (Join-Path $cv 'x-gate.verdict.json'); batch = 'x'; started = '2026-11-30T00:00:00'; ended = '2026-11-30T01:00:00' }) } } | ConvertTo-Json -Depth 6)
+  Test-That 'a carry from a set-aside verdict names the file as it is found, not the name this run is about to write (T252, S2)' {
+    $c = Find-BudgetCarry -Digest 'd5' -Paths @($aside)
+    $c.Sources[0].verdict -eq $aside -and $c.Sources[0].batch -eq 'x'
+  }
+  $rep = { param($name, $json) $p = Join-Path $cv "$name-report.json"; Write-Text $p $json; $p }
+  Test-That 'only a quiet over is a red of its bytes: a failed, malformed or unreadable flight, or none, is not carried (T252, M1)' {
+    (Get-BudgetRedWhy -Path (& $rep 'over' '[{"Id":"r1","Verdict":"over"},{"Id":"r2","Verdict":"pass"}]')) -eq '' -and
+      (Get-BudgetRedWhy -Path (& $rep 'failed' '[{"Id":"r1","Verdict":"over"},{"Id":"r2","Verdict":"failed"}]')) -match 'did not measure: r2 failed' -and
+      (Get-BudgetRedWhy -Path (& $rep 'malformed' '{"Id":"r1","Verdict":"malformed"}')) -match 'r1 malformed' -and
+      (Get-BudgetRedWhy -Path (& $rep 'reconstructed' '[{"Id":"r1","Verdict":"reconstructed"}]')) -match 'r1 reconstructed' -and
+      (Get-BudgetRedWhy -Path (& $rep 'allpass' '[{"Id":"r1","Verdict":"pass"}]')) -match 'no run over' -and
+      (Get-BudgetRedWhy -Path (& $rep 'torn' '[{"Id":')) -match 'could not be read' -and
+      (Get-BudgetRedWhy -Path (Join-Path $cv 'no-report.json')) -match 'no report'
   }
   Write-Host ("unit part: {0:N1} s" -f $clock.Elapsed.TotalSeconds)
   }
@@ -696,6 +734,12 @@ try {
     $k.Code -eq 0 -and $k.Verdict.green -and $k.Verdict.states.budgets -eq 'green' -and ($k.Calls -match 'frame-budget -Preset msvc-release -Run r1 ').Count -eq 1 -and
       (@($k.Verdict.budgets.flights | ForEach-Object { $_.exit }) -join ',') -eq '4,0'
   }
+  $kl = Invoke-Gate 'batchKL' ($busyGreen + @{ budgets = @(@{ exit = 4; busy = @('r1') }, @{ exit = 0 }); 'linux-hold' = @{ 'linux-clang-minimal' = 4000 } })
+  Test-That 'the end flight waits for the Linux leg: no container of the gate''s runs beside it (T252, S1)' {
+    $end = Get-CallTime $kl.Calls 'frame-budget -Preset msvc-release -Run r1 '
+    $kl.Code -eq 0 -and $kl.Verdict.states.budgets -eq 'green' -and $kl.Verdict.states.linux -eq 'green' -and
+      $end -gt (Get-CallTime $kl.Calls 'linux-build-end linux-clang-minimal') -and $kl.Out -match 'waiting for the linux leg'
+  }
   Test-That 'a follow-up is refused for a verdict of another commit or of a tree that changed while it ran' {
     $hv = Get-Content -LiteralPath $hVerdict -Raw | ConvertFrom-Json
     $other = Join-Path $base 'other-tip.json'; $hv.tip = '0000000000000000000000000000000000000000'; Write-Text $other ($hv | ConvertTo-Json -Depth 8)
@@ -857,6 +901,15 @@ try {
     & git clone -q $repo $mainT6 2>$null
     $o = (& pwsh -NoProfile -File $afterScript -Gate $repo -Main $mainT6 -Verdict (Join-Path $t6.Logs 'batchT6-gate.verdict.json') -CopyTo (Join-Path $base 't6-copy') -Install (Join-Path $base 't6-install') -Sdk (Join-Path $base 't6-sdk') *>&1 | Out-String)
     $o -match "batchT6's budgets were carried from .*batchT4-gate\.verdict\.json \(batchT4\)"
+  }
+  # A red from a run that did not measure, then a gate of the same bytes in the same -Logs.
+  $t7 = Invoke-Gate 'batchT7' ($busyGreen + @{ budgets = @(@{ exit = 1; failed = @('r2') }) }) @('-Skip', 'linux') 'carry-failed'
+  $t8 = Invoke-Gate 'batchT8' ($busyGreen + @{ budgets = 0 }) @('-Skip', 'linux') 'carry-failed'
+  Test-That 'a red from a run that failed is not carried: a gate of the same bytes flies it again (T252, M1)' {
+    $t7.Code -eq 1 -and $t7.Verdict.states.budgets -eq 'red' -and -not $t7.Verdict.budgets.inputs.carryable -and
+      (@($t7.Verdict.budgets.inputs.why) -join ' ') -match 'did not measure: r2 failed' -and
+      $t8.Code -eq 0 -and ($t8.Calls -match 'frame-budget').Count -eq 1 -and $t8.Verdict.states.budgets -eq 'green' -and
+      $t8.Verdict.budgets.inputs.digest -eq $t7.Verdict.budgets.inputs.digest
   }
   $repo = $mainRepo
 

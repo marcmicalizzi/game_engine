@@ -332,6 +332,25 @@ function Read-BudgetBusyRuns {
   @(@($r) | Where-Object { $_ -and $_.PSObject.Properties['Verdict'] -and $_.Verdict -eq 'busy' } | ForEach-Object { "$($_.Id)" })
 }
 
+function Get-BudgetRedWhy {
+  <#
+  .SYNOPSIS
+    Why a red flight's verdict is no verdict of its bytes, or '' when it is one (T252, M1): only a
+    quiet over is. frame-budget.ps1's exit 1 also covers a run that failed (engine-view exited
+    non-zero, a prepare failed, no output) and a malformed one, and a missing or torn report.json is
+    a flight that threw; a re-gate of the same bytes flies those again rather than inherit the red.
+  #>
+  param([Parameter(Mandatory)][string]$Path)
+  if (-not (Test-Path -LiteralPath $Path)) { return "red with no report ($Path)" }
+  try { $r = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop } catch { return "red with a report that could not be read ($Path)" }
+  $notPass = @(@($r) | Where-Object { $_ } | ForEach-Object { [pscustomobject]@{ Id = "$($_.Id)"; Verdict = $(if ($_.PSObject.Properties['Verdict']) { "$($_.Verdict)" } else { '' }) } } |
+      Where-Object { $_.Verdict -ne 'pass' })
+  $unmeasured = @($notPass | Where-Object { $_.Verdict -ne 'over' })
+  if ($unmeasured.Count) { return "red by a run that did not measure: $(@($unmeasured | ForEach-Object { "$($_.Id) $($_.Verdict)" }) -join ', ')" }
+  if (-not $notPass.Count) { return 'red with no run over in its report' }
+  ''
+}
+
 function Get-BudgetInputs {
   <#
   .SYNOPSIS
@@ -403,6 +422,10 @@ function Get-BudgetInputs {
   $device = ''
   $smi = Get-Command nvidia-smi -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
   if ($smi) { $device = (@(& $smi.Source --query-gpu=name,driver_version --format=csv,noheader 2>$null) -join '; ').Trim() }
+  # The session's state selects the budget rows the judge holds a run to (a locked session is a
+  # slower card; docs/subsystems/bench.md), so it is a byte of the flight like the adapter (S4). A
+  # lock screen is a LogonUI process, as foundation/bench reads it.
+  if ($IsWindows) { $device += "; session $(if (Get-Process -Name LogonUI -ErrorAction SilentlyContinue) { 'locked' } else { 'unlocked' })" }
   $lines = @($files.Keys | Sort-Object -CaseSensitive | ForEach-Object { "file $_ $($files[$_])" }) + "device $device"
   $sha = [Security.Cryptography.SHA256]::Create()
   try { $digest = -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($lines -join "`n")) | ForEach-Object { $_.ToString('x2') }) } finally { $sha.Dispose() }
@@ -416,6 +439,8 @@ function Find-BudgetCarry {
     or $null. Paths are verdict files; one unreadable, undecided, flown over inputs that changed
     while it flew, or of another digest is passed over. A red is carried as surely as a green: a
     quiet over is a verdict of those bytes, and flying them again would retry a check into passing.
+    So when decided verdicts of the digest disagree, the newest red stands over any green, older or
+    newer (S3); the gate marks a red that is not a quiet over not carryable (Get-BudgetRedWhy).
   #>
   param([Parameter(Mandatory)][string]$Digest, [string[]]$Paths = @())
   $best = $null
@@ -426,8 +451,10 @@ function Find-BudgetCarry {
     if (-not $b -or -not $b.PSObject.Properties['inputs'] -or -not $b.inputs) { continue }
     try { if ("$($b.inputs.digest)" -ne $Digest -or -not $b.inputs.carryable -or "$($b.state)" -notin 'green', 'red') { continue } } catch { continue }
     $ended = if ($v.PSObject.Properties['ended']) { "$($v.ended)" } else { '' }
-    if ($best -and $ended -le $best.Ended) { continue }
-    $best = [pscustomobject]@{ Path = $p; Verdict = $v; Ended = $ended }
+    $isRed = "$($b.state)" -eq 'red'
+    if ($best -and ($best.Red -and -not $isRed)) { continue }
+    if ($best -and ($best.Red -eq $isRed) -and $ended -le $best.Ended) { continue }
+    $best = [pscustomobject]@{ Path = $p; Verdict = $v; Ended = $ended; Red = $isRed }
   }
   if (-not $best) { return $null }
   $v = $best.Verdict
@@ -435,7 +462,13 @@ function Find-BudgetCarry {
   # (it may itself have carried), else that verdict.
   $get = { param($n) if ($v.PSObject.Properties[$n]) { "$($v.$n)" } else { '' } }
   $sources = @([ordered]@{ verdict = $best.Path; batch = (& $get 'batch'); started = (& $get 'started'); ended = (& $get 'ended') })
-  if ($v.PSObject.Properties['sources'] -and $v.sources -and $v.sources.PSObject.Properties['budgets']) { $sources = @($v.sources.budgets) }
+  if ($v.PSObject.Properties['sources'] -and $v.sources -and $v.sources.PSObject.Properties['budgets']) {
+    # Its own entry names the file by the name it was written under, which a re-gate of the same
+    # -Batch has since set aside and is about to write again: name the file as it is found (S2).
+    $sources = @($v.sources.budgets | ForEach-Object {
+        if ($_ -and $_.PSObject.Properties['batch'] -and "$($_.batch)" -eq (& $get 'batch') -and $_.PSObject.Properties['started'] -and "$($_.started)" -eq (& $get 'started')) { $_.verdict = $best.Path }
+        $_ })
+  }
   [pscustomobject]@{ Path = $best.Path; Batch = (& $get 'batch'); State = "$($v.budgets.state)"; Budgets = $v.budgets
                      Step = $(if ($v.PSObject.Properties['steps'] -and $v.steps.PSObject.Properties['budgets']) { $v.steps.budgets } else { $null }); Sources = $sources }
 }
@@ -561,4 +594,4 @@ function Start-GateProcess {
 Export-ModuleMember -Function Get-GateFilters, Get-WeakerCardFilter, ConvertTo-CommandLine, Read-CTestLog,
   Test-NoCaseByDesign, Get-SuiteState, Get-RerunPlan, Test-RunExplained, Get-IntegrityFindings, Read-ContainerVerdict,
   Read-LegVerdict, Get-WorktreeDirt, Get-TreeLitter, Get-TreeEntries, Start-GateProcess, Get-GateSteps, Get-BudgetStepState,
-  Read-BudgetBusyRuns, Get-BudgetInputs, Find-BudgetCarry, Get-FoldPlan, Get-OpenStepsText
+  Read-BudgetBusyRuns, Get-BudgetRedWhy, Get-BudgetInputs, Find-BudgetCarry, Get-FoldPlan, Get-OpenStepsText

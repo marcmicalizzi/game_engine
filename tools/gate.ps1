@@ -30,7 +30,8 @@
        and engine_editor when it is the suite's only failure;
     6. only when every suite is green: the listener check and the weaker card's leg (the
        renderer's set as a Titan Xp, T162); between them, whatever the suites did, the budgets'
-       runs that were over only on a busy machine at the front, flown once more by themselves;
+       runs that were over only on a busy machine at the front, flown once more by themselves
+       once the Linux leg has ended, so that no container of the gate's runs beside them;
     7. the Linux leg waited for; the integrity read of every kept CTest log; the litter check of the
        gate worktree; the summary and `<Logs>/<Batch>-gate.verdict.json`.
 
@@ -58,7 +59,7 @@
   states: exit 0 green; 4 (over only on a busy machine) flies the busy runs once more by themselves
   (-Run) at the end, green if they pass then, inconclusive if they come back busy; 6 inconclusive;
   anything else red, and nothing flown again turns a quiet over green. A red at the front stops
-  nothing. Exit 4 of the gate: nothing red, a step inconclusive.
+  nothing, and only a red that is a quiet over is carried by a later gate of the same bytes. Exit 4 of the gate: nothing red, a step inconclusive.
 
   What it never does: push, merge, install, copy binaries out (tools/after-gate.ps1 does those, after
   the verdict is read), take or wait on the GPU lock itself (every test takes it, ADR-0049), kill a
@@ -357,6 +358,8 @@ function Invoke-BudgetsFront {
     elseif ($first -eq 4) { 'BUDGETS exit 4 with no busy run in its report: the code and the report disagree' }
   }
   $state = Get-BudgetStepState -First $first -Busy $busy
+  # Only a quiet over is a verdict of these bytes; a red from a run that did not measure flies again (M1).
+  if ($state -eq 'red') { $w = Get-BudgetRedWhy -Path (Join-Path $out1 'report.json'); if ($w) { $inputs.carryable = $false; $inputs.why = @($inputs.why) + $w } }
   $script:result.steps['budgets'] = $first
   $script:result.budgets = [ordered]@{ state = $state; rests_on = @('front'); wait_quiet_s = $BudgetWaitQuiet; flights = $flights; inputs = $inputs }
   if ($script:budgetOwed) { "BUDGETS busy at the front: $($busy -join ', ') fly once more, by themselves, after the suites" }
@@ -368,6 +371,8 @@ function Complete-Budgets {
   # The front flight's busy runs, once more by themselves at the step's old place (T220, T252); the
   # step rests on both flights, and the verdict says so.
   if (-not $script:budgetOwed) { return }
+  # Nothing of the gate's own runs beside the end flight: the Linux leg's containers end first (S1).
+  Wait-LinuxLeg
   $o = $script:budgetOwed
   $script_ = Join-Path $Root 'tools/frame-budget.ps1'
   $out2 = Join-Path $Logs "$Batch-budgets-2"
@@ -381,6 +386,7 @@ function Complete-Budgets {
   $b.rests_on = @('front', 'end')
   $after = Get-BudgetInputs -Root $Root -Preset 'msvc-release'
   if ($after.digest -ne $b.inputs.digest) { $b.inputs.carryable = $false; $b.inputs.why = @($b.inputs.why) + 'the inputs changed between the two flights' }
+  if ($b.state -eq 'red') { $w = Get-BudgetRedWhy -Path (Join-Path $out2 'report.json'); if ($w) { $b.inputs.carryable = $false; $b.inputs.why = @($b.inputs.why) + $w } }
   $script:result.steps['budgets'] = $again
   $script:budgetOwed = $null
   "BUDGETS $($b.state.ToUpper()) (the busy runs on the end flight, the rest on the front one)"
@@ -397,6 +403,18 @@ function Start-LinuxLeg {
   Remove-Item -LiteralPath (Join-Path $Logs "$Batch-linux.verdict.json") -ErrorAction SilentlyContinue
   $legs.linux = Start-GateProcess -Script $PSCommandPath -Arguments @('-Leg', 'linux', '-Spec', $legSpec) -Log (Join-Path $Logs "$Batch-linux.log") -WorkingDirectory $Root -NoWait
   "linux leg started ($($legs.linux.Id)) $(Stamp)"
+}
+function Wait-LinuxLeg {
+  # Once: at the end (step 7), or before the budgets' end flight, whichever comes first (S1).
+  if (-not $legs.linux -or $legs.linuxWaited) { return }
+  $legs.linuxWaited = $true
+  "waiting for the linux leg $(Stamp)"
+  $legs.linux.WaitForExit()
+  $lr = Read-LegVerdict -Path (Join-Path $Logs "$Batch-linux.verdict.json") -Expected 3
+  $script:result.linux = $lr.Verdict
+  $lr.Lines
+  foreach ($n in $lr.Red) { $red.Add($n) }
+  if ($lr.NoVerdict) { "NO VERDICT: $($lr.NoVerdict)"; $script:result.no_verdict += 'linux' }
 }
 $serverVerdict = Join-Path $Logs "$Batch-server.verdict.json"
 if ($Server) {
@@ -500,15 +518,7 @@ if ($suitesGreen) {
 } else { 'LISTENERS, WEAKER CARD not run: the suites are not all green' }
 
 # 7. The Linux leg, the integrity read, the litter, the summary.
-if ($legs.linux) {
-  "waiting for the linux leg $(Stamp)"
-  $legs.linux.WaitForExit()
-  $lr = Read-LegVerdict -Path (Join-Path $Logs "$Batch-linux.verdict.json") -Expected 3
-  $result.linux = $lr.Verdict
-  $lr.Lines
-  foreach ($n in $lr.Red) { $red.Add($n) }
-  if ($lr.NoVerdict) { "NO VERDICT: $($lr.NoVerdict)"; $result.no_verdict += 'linux' }
-}
+Wait-LinuxLeg
 '---- integrity'
 $integrity = Get-IntegrityFindings -Logs $keptLogs.ToArray()
 $integrity.Lines

@@ -198,7 +198,9 @@ them, and its follow-up flew them at 09:58 beside another project's build, twice
 - **A front flight refused a verdict for a busy machine** (exit 4, or 6, with busy runs in its
   report) flies those runs once more, by themselves, at the step's old place: after the waves and
   the listener check, before the weaker card, **whatever the suites did**, since they need only the
-  release binary the front flew. The verdict's `budgets.flights` hold each flight's `at` (`front`,
+  release binary the front flew. That end flight waits for the Linux leg to end first, in a gate and
+  in a `-Completes` alike, so that no container of the gate's own runs beside it (a cold container
+  build runs for hours, and a `-Completes` starts the leg just before). The verdict's `budgets.flights` hold each flight's `at` (`front`,
   `end`), runs, exit, output and times, and `budgets.rests_on` says which flights the state rests
   on: `front`, `front` and `end` (the busy runs on the end flight, the rest on the front one), or
   `carried`.
@@ -207,17 +209,29 @@ them, and its follow-up flew them at 09:58 beside another project's build, twice
   it; the budget file; the judge (`tools/frame-budget.ps1`, `tools/lib/FrameBudget.psm1`); each
   run's scene and camera path and every file a scene names, followed through the JSON and glTF
   files it reaches (a string that resolves to a file from the naming file's folder); a run's
-  `prepare` tool; and the adapter and driver `nvidia-smi` names. Keys are paths under the gate
+  `prepare` tool; and the adapter and driver `nvidia-smi` names, with the Windows session's state
+  (locked or unlocked, a `LogonUI` process as `foundation/bench` reads it), which selects the
+  budget rows a run is judged by ([bench](../subsystems/bench.md)). Keys are paths under the gate
   worktree, so another worktree of the same bytes gives the same `digest`. Before it flies, a gate
   or a `-Completes` looks through every `*-gate.verdict*.json` in its `-Logs` (and the verdict
   `-Completes` names) for the newest whose budgets were **decided** over the same digest, and
   carries that state: nothing is flown, `budgets.carried_from` and `sources.budgets` name the
-  verdict it rests on (through a chain of carries, the one that flew), the console says `BUDGETS
-  CARRIED from`, and `tools/after-gate.ps1` says it too. Green and red are carried alike: a quiet
-  over is a verdict of those bytes, and flying them again would retry a check into passing. An
+  verdict it rests on (through a chain of carries, the one that flew; a re-gate of the same
+  `-Batch` names the earlier verdict by the name it was set aside under), the console says
+  `BUDGETS CARRIED from`, and `tools/after-gate.ps1` says it too. Green and red are carried alike:
+  a quiet over is a verdict of those bytes, and flying them again would retry a check into passing.
+  So **only a quiet over is a red to carry**: `frame-budget.ps1`'s exit 1 also covers a run that
+  failed (engine-view exited non-zero, a prepare failed, no output, a lock wait that ran out) and a
+  malformed one, and a red flight whose `report.json` holds any run neither `pass` nor `over`, or
+  that left no readable report, is marked not carryable (`Get-BudgetRedWhy`), so a gate of the same
+  bytes flies it again. When decided verdicts of one digest disagree, the newest red stands over
+  any green, older or newer: a later green of the same bytes never replaces a quiet over. An
   inconclusive is not carried; it is flown. A digest over a missing `engine-view` or budget file
   is not one to carry by (`carryable` false, with why), and neither is one whose inputs changed
-  between the start of its flights and their end.
+  between the start of its flights and their end. That includes **the first verdict of a fresh
+  gate tree** wherever a run's `prepare` writes its kit during the flight (static-world's
+  `kit/*.gltf`): the digest before the flight lacks the kit and the one after has it, so that
+  verdict carries nothing; the persistent gate tree keeps its kit, and its later verdicts carry.
 - **What the bytes are in practice.** Every app links the build stamp (`cmake/EngineBuildStamp.cmake`),
   the commit it was built from, and MSVC links with a time stamp and a PDB signature of its own, so
   a release `engine-view` of another commit is never the same bytes: today a carry happens between
@@ -302,7 +316,9 @@ processes), eight refusals and eleven after-gate runs: 228 s on 2026-11-23 with 
 (127 s and 202 s before them), the machine shared with other rows' builds each time; T252 added
 six gate runs over a stand-in tree of their own that holds a budget file and its scene (the order,
 a red at the front, a carry, a changed binary, a changed input, a carry into `-Completes`) and one
-after-gate run, and the whole part took 653 s on 2026-11-30 with eight rows building beside it. With neither, the file runs both. The wave case proves
+after-gate run, and the whole part took 653 s on 2026-11-30 with eight rows building beside it;
+its mend added three (a busy end flight that waits for a held Linux leg, a red from a failed run
+and the gate of the same bytes that flies it again). With neither, the file runs both. The wave case proves
 side by side with a barrier, not a clock: each wave-one stand-in ends only once all three have
 started (a deadline of 60 s, logged as `barrier-timeout` if it passes), so a loaded machine slows it
 and cannot fail it.
