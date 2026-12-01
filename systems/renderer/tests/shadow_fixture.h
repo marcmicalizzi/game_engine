@@ -305,6 +305,9 @@ struct Shot {
   bool hybrid = false;      // and traced rays near the eye beside them
   u32 horizon_casters = 0;  // Stats::horizon_casters
   Mat4 view_proj;           // the view's, in the frame's space (the eye at the origin)
+  u32 resolve_diagnose = 0;     // SceneRenderer::resolve_diagnose (R283)
+  bool sun_pass_built = false;  // SceneRenderer::sun_pass_built (R283)
+  bool water = false;           // GpuScene::has_water
   bool available = true;
   std::string why;
 };
@@ -340,6 +343,9 @@ struct ShotOptions {
   // R94's caster horizon at `shadow_distance` (`RenderSettings::rt_caster_horizon`).
   bool rt_caster_horizon = false;
   f32 shadow_distance = 0.0f;
+  // The ground a water body's mesh (`SceneMeshInfo::water`, the default shading): its material is
+  // the water class, which the resolve's water modules shade by the water's own model (R283 M1).
+  bool water_ground = false;
 };
 
 // One picture of the scene, with its ids, under the options given.
@@ -349,6 +355,14 @@ inline Shot render(const gfx::Device& device, Caster caster, const ShotOptions& 
   std::string error;
   REQUIRE_MESSAGE(make_scene(caster, data, error, options.ground_reach, options.caster_offset),
                   error);
+  if (options.water_ground) {
+    // A material of its own, since the GPU scene makes the water class of a mesh's own materials
+    // (the default material is every mesh's, and stays plain).
+    data.sources[k_ground].data.materials.push_back(assets::Material{});
+    data.sources[k_ground].part_material[0] = 0;
+    data.mesh_info.resize(data.parts.size());
+    data.mesh_info[k_ground].water.emplace();
+  }
   RenderSettings settings;
   settings.raster = options.raster;
   settings.shadows = options.shadows;
@@ -402,6 +416,9 @@ inline Shot render(const gfx::Device& device, Caster caster, const ShotOptions& 
   shot.shadow_pairs = renderer.stats().shadow_pairs;
   shot.deform_overflow = renderer.stats().deform_overflow_entries;
   shot.deform_entries = renderer.stats().deform_entries;
+  shot.resolve_diagnose = renderer.resolve_diagnose();
+  shot.sun_pass_built = renderer.sun_pass_built();
+  shot.water = scene.has_water();
   return shot;
 }
 

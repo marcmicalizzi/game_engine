@@ -608,6 +608,11 @@ TEST_CASE("renderer: the sun pass draws the resolve's own sun shadow, byte for b
         REQUIRE(tunables::apply_overrides("renderer.shadow.sun_pass=true"));
         const Shot on = render(gpu.device, Caster::cube, options);
         REQUIRE(tunables::apply_overrides("renderer.shadow.sun_pass=false"));
+        // The pass ran (R283 S4): its bit in the resolve's word and its pipeline made; off, neither.
+        CHECK(on.resolve_diagnose == gfx::k_resolve_diagnose_sun_pass);
+        CHECK(on.sun_pass_built);
+        CHECK(off.resolve_diagnose == 0u);
+        CHECK(!off.sun_pass_built);
         // The control: the same picture drawn again with the switch off, by a renderer of its own.
         const Shot again = render(gpu.device, Caster::cube, options);
         u32 shadow = 0;
@@ -651,4 +656,66 @@ TEST_CASE("renderer: the sun pass draws the resolve's own sun shadow, byte for b
   MESSAGE("diagnose=1: " << shadow << " shadowed ground px; " << compared << " pairs compared");
   CHECK(shadow == 0);
   CHECK(compared > 0);
+  // R283 M5: the renderer names the word a wrong picture was drawn with, which both hosts copy
+  // into a flight's summary (`FlythroughSummary::resolve_diagnose`) and engine-view into its report
+  // (`renderer::resolve_diagnose_of`, the same word before the renderer exists).
+  CHECK(lit.resolve_diagnose == 1u);
+}
+
+// **The sun pass over water** (R283 M1): the pass leaves a water pixel to the resolve only where
+// the resolve shades it by the water's own model, which asks its own rays — the shaded view. The
+// shadow view asks a water pixel's sun before the water branch and reads the pass's bit, so the
+// pass traces it there; without that the shadow view under the switch drew every water pixel lit.
+// A ground that is a water body under the cube's shadow, the shadow view and the shaded picture,
+// the switch off against on: the same bytes, with the shadowed water pixels as the witness.
+TEST_CASE("renderer: the sun pass draws the same shadow over water") {
+  struct Restore {
+    ~Restore() { (void)tunables::apply_overrides("renderer.shadow.sun_pass=false"); }
+  } restore;
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const RasterMode mode =
+      gpu.device.features().mesh_shader ? RasterMode::Hardware : RasterMode::Vertex;
+  for (const u32 view : {static_cast<u32>(gfx::ResolveMode::Shadow),
+                         static_cast<u32>(gfx::ResolveMode::Shaded)}) {
+    ShotOptions options;
+    options.raster = mode;
+    options.view_mode = view;
+    options.water_ground = true;
+    REQUIRE(tunables::apply_overrides("renderer.shadow.sun_pass=false"));
+    const Shot off = render(gpu.device, Caster::cube, options);
+    if (!off.available) {
+      MESSAGE("ray-traced shadows unavailable here: " << off.why);
+      return;
+    }
+    REQUIRE(tunables::apply_overrides("renderer.shadow.sun_pass=true"));
+    const Shot on = render(gpu.device, Caster::cube, options);
+    REQUIRE(tunables::apply_overrides("renderer.shadow.sun_pass=false"));
+    CHECK(off.water);
+    CHECK(on.resolve_diagnose == gfx::k_resolve_diagnose_sun_pass);
+    CHECK(on.sun_pass_built);
+    u32 shadow = 0;
+    u32 differ = 0;
+    const u32 pixels = off.frame.width * off.frame.height;
+    for (u32 p = 0; p < pixels; ++p) {
+      if (is_ground(off, p) && shadowed(off, p)) ++shadow;
+      if (std::memcmp(&off.frame.color[u64{p} * 4], &on.frame.color[u64{p} * 4], 4) != 0) {
+        if (differ < 12)
+          MESSAGE("differs at " << p % off.frame.width << "," << p / off.frame.width
+                                << std::string(is_ground(off, p) ? " water " : " caster ")
+                                << u32{off.frame.color[u64{p} * 4]} << " -> "
+                                << u32{on.frame.color[u64{p} * 4]});
+        ++differ;
+      }
+    }
+    MESSAGE(std::string(raster_name(mode)) << " view " << view << ": " << shadow
+                                           << " shadowed water px, " << differ
+                                           << " differ with the sun pass");
+    if (view == static_cast<u32>(gfx::ResolveMode::Shadow)) CHECK(shadow > 200);
+    CHECK(differ == 0);
+    CHECK(id_differences(off, on) == 0);
+  }
 }

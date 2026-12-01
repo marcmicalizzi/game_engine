@@ -409,6 +409,9 @@ u32 resolve_diagnose_word(bool shadows) noexcept {
   return (resolve_diagnose_tunable() & gfx::k_resolve_diagnose_measure) |
          (sun_pass_tunable() ? gfx::k_resolve_diagnose_sun_pass : 0u);
 }
+u32 resolve_diagnose_of(const ResolvedSettings& resolved) noexcept {
+  return resolved.direct ? 0u : resolve_diagnose_word(resolved.shadows);
+}
 gfx::Specialization resolve_diagnosed(gfx::Specialization spec, u32 diagnose) noexcept {
   if (diagnose != 0u) spec.set(gfx::k_spec_resolve_diagnose, diagnose);  // R283
   return spec;
@@ -721,12 +724,18 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   width_ = desc.width;
   // R283: the resolve's diagnostic word, and the sun pass wherever the resolve traces the sun's ray
   // (the rays, or the rays near and the maps far); refused, said once, where it traces none.
-  resolve_diagnose_ = resolved.direct ? 0u : resolve_diagnose_word(resolved.shadows);
+  resolve_diagnose_ = resolve_diagnose_of(resolved);
   if (sun_pass_tunable() && (resolve_diagnose_ & gfx::k_resolve_diagnose_sun_pass) == 0u) {
     ENGINE_LOG_INFO(log_renderer, "sun pass refused: this resolve traces no sun ray",
                     log::field("shadows", resolved.shadows), log::field("direct", resolved.direct));
   }
+  if ((resolve_diagnose_ & gfx::k_resolve_diagnose_measure) != 0u) {  // R283 M5: said once
+    ENGINE_LOG_WARN(log_renderer, "resolve diagnostic word: a wrong picture by design",
+                    log::field("word", resolve_diagnose_));
+  }
   height_ = desc.height;
+  // R283 S2: a Panini view samples its source off the pixel's centre, which the pass cannot know,
+  // so the switch is refused under one (below, once the views are built).
 
   // An HDR encoding writes PQ codes or scRGB's linear light, which only its own target holds
   // (gfx/display.h): PQ a 10-bit packed format, scRGB half floats.
@@ -752,6 +761,10 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   if (!views_.build(desc.views, width_, height_, error)) {
     destroy();
     return false;
+  }
+  if ((resolve_diagnose_ & gfx::k_resolve_diagnose_sun_pass) != 0u && views_.resample()) {
+    resolve_diagnose_ &= ~gfx::k_resolve_diagnose_sun_pass;
+    ENGINE_LOG_INFO(log_renderer, "sun pass refused: a Panini view samples off the pixel's centre");
   }
   // The scene's per-frame working set was sized by `resolve_settings`' view count, so a renderer
   // whose layout disagrees would index past the end of the visible list. Say so rather than draw.

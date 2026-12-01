@@ -1318,6 +1318,7 @@ bool render_benchmark(protocol::Context& ctx, const protocol::RenderBenchmarkPar
     summary.scene_hash = renderer::hash_hex(scene->data.file_hash);
     summary.path = path.name;
     summary.path_hash = renderer::hash_hex(path.hash);
+    summary.resolve_diagnose = scene->view->resolve_diagnose();  // R283
     u64 identity = hash_combine(scene->data.file_hash, path.hash);
     for (const renderer::SourceMesh& source : scene->data.sources)
       identity = hash_combine(identity, source.source_hash);

@@ -719,6 +719,10 @@ bool half_rate_centre_tunable() noexcept;
 // design; and `renderer.shadow.sun_pass` (false), the sun's shadow ray in a pass of its own.
 u32 resolve_diagnose_tunable() noexcept;
 bool sun_pass_tunable() noexcept;
+// The word a renderer made with `resolved` now gives its resolve (`SceneRenderer::resolve_diagnose`):
+// the two tunables' bits where the resolve traces shadows and does not draw direct, else 0. A host
+// names it in its report before the renderer exists (engine-view's `machine.resolve_diagnose`).
+u32 resolve_diagnose_of(const ResolvedSettings& resolved) noexcept;
 // `renderer.shadow.light_tolerance` (2^-12): `gfx::ResolveParams::light_tolerance`, the share of a
 // pixel's other light below which a traced light is not tested for its shadow (R115; renderer.md,
 // "A light too faint to test"). 0 traces every light.

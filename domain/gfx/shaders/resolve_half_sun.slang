@@ -111,7 +111,8 @@ uint half_sun_block(ResolveParams* params, uint2 block) {
 // **Which pixels ask.** Every pixel the resolve could ask the sun for: a covered, non-empty pixel
 // of the shaded picture or the shadow view with the sun's bit, a scene and a ray in its query (not
 // the maps alone, nor past the hybrid's band), and not a water pixel where the resolve shades water
-// by its own model (`k_diagnose_pass_water`; the water asks its own rays). A pixel whose shading
+// by its own model (`k_diagnose_pass_water`; the water asks its own rays) — the shaded view only,
+// since the shadow view and a measurement stop read the bit for water too. A pixel whose shading
 // normal cannot face the sun asks nothing in the resolve; the pass proves that only for a material
 // that perturbs nothing — no normal map, no layered ground, no ground detail, not foliage — whose
 // shading normal is the interpolated one turned to the triangle's side, and traces every other.
@@ -142,8 +143,13 @@ bool sun_pass_pixel(ResolveParams* params, uint2 p) {
   InstanceDesc* instances = (InstanceDesc*)params->instances;
   const InstanceDesc instance = instances[entry.x];
   const ResolveMaterial material = material_of(geo, instance, entry.y);
-  if ((k_resolve_diagnose & k_diagnose_pass_water) != 0u &&
-      (material.flags & k_material_water) != 0u) {
+  // Only where the resolve will shade the water by its own model: the shaded view with no
+  // measurement stop before the water (`stop_skips(k_stop_water)`). The shadow view asks a water
+  // pixel's sun before the water branch, and a stop sends it down the generic path, so both read
+  // this bit and are traced here (R283 M1: under the switch they read lit).
+  const uint stop = params->resolve_stop & 0xffu;
+  if ((k_resolve_diagnose & k_diagnose_pass_water) != 0u && params->mode == 3u &&
+      (stop == 0u || stop >= k_stop_water) && (material.flags & k_material_water) != 0u) {
     return false;
   }
   const uint visible_index =

@@ -3662,6 +3662,8 @@ struct MeasuredWindow @version(1) {
 ///
 /// Version 24 (T257): `measured`, when each repeat's recorded frames began and ended on the wall
 /// clock (`MeasuredWindow`), so a sampler beside the run reads the measured frames only.
+///
+/// Version 24 (R283): `resolve_diagnose`, the resolve's diagnostic word.
 struct FlythroughSummary @version(24) @additive(24) {
   /// "engine.flythrough.v1".
   format: string
@@ -3804,4 +3806,9 @@ struct FlythroughSummary @version(24) @additive(24) {
   /// drain left out. Empty for a run that flew no timed pass, and from the protocol's
   /// `render.benchmark`, which does not carry the windows yet (engine-view's summary does).
   measured: MeasuredWindow[] @since(24)
+  /// Version 24 (R283; docs/experiments/resolve-in-passes.md): the resolve's diagnostic word
+  /// (`renderer.resolve.diagnose`'s bits and the sun pass's, `gfx::k_spec_resolve_diagnose`) the
+  /// run's pipelines were made with. Not 0 with a measurement bit (1, 2, 4): a wrong picture by
+  /// design, every number in this summary a diagnostic's and none a real frame's.
+  resolve_diagnose: u32 = 0 @since(24)
 }

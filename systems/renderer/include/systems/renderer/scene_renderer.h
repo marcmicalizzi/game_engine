@@ -1120,6 +1120,13 @@ class SceneRenderer {
   // **What samples this renderer's frames over time** (ADR-0064; settings.h, `Reconstruction`): the
   // block every frame's statistics carry. Its `native()` says whether a frame's times are a cost.
   Reconstruction reconstruction() const noexcept;
+  // R283 (docs/experiments/resolve-in-passes.md): the word of `gfx::k_spec_resolve_diagnose` the
+  // resolve's pipelines were made with, 0 for every real picture; a flight's summary and a
+  // capture's report name it, since a measurement bit (`k_resolve_diagnose_measure`) draws a wrong
+  // picture by design. The sun pass's bit draws the same picture (renderer.md, "Shadows").
+  u32 resolve_diagnose() const noexcept { return resolve_diagnose_; }
+  // Whether the sun pass's pipeline was made, which a frame that shades then records (R283).
+  bool sun_pass_built() const noexcept { return pipelines_.sun_pass.pipeline.valid(); }
   // **The eye's adaptation as the last submitted frame left it** (exposure.h): waits for the
   // device. False when adaptation is off in this renderer.
   bool exposure_state(ExposureState& out);

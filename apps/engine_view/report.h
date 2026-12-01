@@ -74,6 +74,9 @@ struct RunReport {
   std::string tier;    // the device's verdict: "raster", "rt" or "rt-cluster"
   std::string raster;  // what the session drew with ("mesh", "vertex", ...)
   std::string shadows;
+  // R283: the resolve's diagnostic word (`renderer::resolve_diagnose_of`); not 0 with a
+  // measurement bit, a wrong picture by design.
+  u32 resolve_diagnose = 0;
   u32 width = 0;
   u32 height = 0;
   FrameTimes frames;

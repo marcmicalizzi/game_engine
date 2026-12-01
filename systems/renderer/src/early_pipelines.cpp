@@ -778,6 +778,7 @@ ResolveVariant predict_resolve_variant(const SceneDesc& desc, const ResolvedSett
                                        gfx::Format color_format) {
   ResolveVariant v;
   v.shadows = resolved.shadows;
+  v.diagnose = resolve_diagnose_of(resolved);  // R283 S6: zero with `direct`, as the renderer's
   v.color_format = color_format;
   for (const SceneMeshInfo& info : desc.mesh_info) {
     if (info.water.has_value()) v.water = true;
@@ -883,7 +884,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
   stats_.key.reflect = variant.reflect;        // R71
   stats_.key.projection = variant.projection;  // R236
   stats_.key.layout = bindless_.capacity();
-  stats_.key.diagnose = resolve_diagnose_word(variant.shadows);  // R283
+  stats_.key.diagnose = variant.diagnose;  // R283
   stats_.mesh_files = mesh_files.size();
   stats_.started = true;
   ENGINE_LOG_INFO(log_renderer, "early pipeline started",

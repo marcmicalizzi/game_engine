@@ -68,6 +68,8 @@ struct ResolveVariant {
   // scene's `Mesh.projection` over a mesh no file of which is read, and the files' own words on the
   // worker (`MeshDeclarations::projection`).
   bool projection = false;
+  // R283: the diagnostic word (`resolve_diagnose_of`, which reads `direct` too).
+  u32 diagnose = 0;
   gfx::Format color_format = gfx::Format::R8G8B8A8Unorm;
   bool operator==(const ResolveVariant&) const noexcept = default;
 };

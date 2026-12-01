@@ -1440,6 +1440,7 @@ void report_device(const gfx::Device& device, const renderer::ResolvedSettings& 
   g_report.tier = a.verdict.tier;
   g_report.raster = renderer::raster_name(resolved.settings.raster);
   g_report.shadows = renderer::resolved_shadow_name(resolved);
+  g_report.resolve_diagnose = renderer::resolve_diagnose_of(resolved);  // R283
   g_report.width = width;
   g_report.height = height;
   note_game_graphics(device, resolved, width, height);
@@ -2518,6 +2519,7 @@ void describe_run(const renderer::SceneData& scene_data, const Options& options,
   summary.path = path_name;
   summary.path_hash = renderer::hash_hex(path_hash);
   summary.reconstruction = renderer::reconstruction_block(view.reconstruction());  // ADR-0064
+  summary.resolve_diagnose = view.resolve_diagnose();  // R283: not 0, a diagnostic's numbers
   u64 identity = hash_combine(scene_data.file_hash, path_hash);
   for (u32 m = 0; m < scene_data.parts.size(); ++m) {
     const renderer::SourceMesh& source = scene_data.sources[m];

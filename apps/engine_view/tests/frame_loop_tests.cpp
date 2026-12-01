@@ -274,6 +274,24 @@ TEST_CASE("frame loop: the desert overlook accumulating allocates nothing in its
   CHECK(flown.buffers == 0);
 }
 
+// Roadmap R283 (resolve-in-passes.md): with the sun's shadow ray in a pass of its own, its mask
+// buffer is made by the first frame that records it and every later frame dispatches into it, so
+// the second flight allocates nothing and makes no buffer. The summary names the resolve's word,
+// the sun pass's bit alone, which is also the premise that the pass was on (M5).
+TEST_CASE("frame loop: the desert overlook with the sun pass allocates nothing in its second flight" *
+          doctest::skip()) {
+  const test::TempDir tmp("engine_view_frame_loop_sun_pass");
+  const std::string file = overlook_scene(tmp);
+  if (file.empty()) return;
+  const Flown flown = fly(tmp, "desert-overlook sun pass", file,
+                          committed_dir("desert-overlook") + "/camera-path.json",
+                          {"--shadows", "rt", "--tunable", "renderer.shadow.sun_pass=true"});
+  if (!flown.ran) return;
+  REQUIRE(number(flown.summary, "resolve_diagnose") == 8u);  // gfx::k_resolve_diagnose_sun_pass
+  CHECK_MESSAGE(flown.allocations == 0, flown.first << '\n' << flown.allocation_sites);
+  CHECK(flown.buffers == 0);
+}
+
 // Roadmap S122 (world_sound.md, "The refresh off the frame's thread"): the same flight heard, the
 // world's sound on the null backend in a hand wind, its refresh gathered on the frame's thread,
 // computed on `page_jobs`' Efficiency pool and applied at its tick. The frame's thread allocates
