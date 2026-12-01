@@ -58,6 +58,7 @@
 #include <systems/renderer/terrain_rings.h>
 #include <systems/renderer/texture_bound.h>
 #include <systems/renderer/tile_layout.h>
+#include <systems/renderer/trail_field.h>
 
 #include <memory>
 #include <mutex>
@@ -1184,6 +1185,7 @@ class GpuScene {
   // A scene with grass posed as a field (renderer.md, "The field kind") has the stage whether or
   // not a tree sways: its frame block is what the pool pass bends the blades from.
   bool flora() const noexcept { return !flora_instances_.empty() || flora_field_; }
+  TrailState& trail() noexcept { return trail_; }  // W222: a host's stamps go to its field
   // Whether the tail's trees sway: a dynamic scene with a mesh the tail may name that does.
   bool flora_tail() const noexcept { return flora_tail_; }
   u64 flora_motion_address() const noexcept { return flora() ? flora_motion_.address : 0; }
@@ -2395,6 +2397,7 @@ class GpuScene {
   Vector<u32> field_deform_;
   FloraFieldRest field_rest_;        // the far field at rest's scene part (R152)
   gfx::FloraFieldFrame field_last_;  // the last frame's field block, for the census
+  TrailState trail_;                 // the walker's trail (W222; trail_field.h)
   gfx::BufferResource flora_field_parts_;
   bool flora_field_ = false;
   bool flora_tail_parts_ = false;  // the tail may name a mesh posed by parts: it reserves room

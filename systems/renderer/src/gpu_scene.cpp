@@ -3756,12 +3756,13 @@ u64 GpuScene::flora_frame(u32 slot, const FrameFlora& frame, u64 frame_index, f6
     flora_field_frame(to, strength, world_time_s, eye, frame, block, field_rest_.hold,
                       flora_hold_load());
     flora_field_rest(field_rest_, frame, block);  // the far field at rest (R152)
+    trail_.frame(*device_, slot, k_joint_slots, frame, eye, world_time_s, block);  // W222
     // The hand-off's clock (G136): what the pool pass counts a patch's load-in age from.
     const u32 tick = handoff_tick();
     std::memcpy(&block.push.w, &tick, sizeof(tick));
     std::memcpy(region, &block, sizeof(block));
     field_last_ = block;
-    field_moving = block.wind.z > 0.0f || block.walker.w > 0.0f;
+    field_moving = block.wind.z > 0.0f || block.walker.w > 0.0f || gfx::trail_present(block);
   }
   if (flora_instances_.empty()) {
     flora_moving_ = field_moving;
@@ -7039,6 +7040,7 @@ void GpuScene::destroy() noexcept {
   gfx::destroy_buffer(device, sway_caps_);
   sway_lod_on_ = false;
   gfx::destroy_buffer(device, flora_field_parts_);
+  trail_.destroy(device);
   flora_meshes_.clear();
   flora_bounds_.clear();
   flora_instances_.clear();

@@ -1,0 +1,469 @@
+// The trail a walker leaves in the cover (trail_field.h; roadmap W222;
+// docs/experiments/trail-in-cover.md). On the CPU: nothing is allocated before a stamp, the same
+// stamps write the same bytes, a line stamped across a patch lays the blades inside it by at least
+// the stated angle toward the way of travel and leaves those outside untouched, after the cover's
+// time every root is upright again and the frame's words are zero, and the window moves under a
+// trail without moving it. Where the flora capability is built, on the card: a sward patch walked
+// across draws differently and its neighbour draws the same bytes, nothing stamped draws the bytes
+// the switch off draws, and after the cover's time the walked patch is its unwalked bytes again.
+
+#include <domain/gfx/flora_motion.h>
+#include <systems/renderer/flora_motion.h>
+#include <systems/renderer/trail_field.h>
+
+#include <doctest/doctest.h>
+
+#include <cmath>
+#include <cstddef>
+#include <cstring>
+
+using namespace engine;
+using namespace engine::renderer;
+
+namespace {
+
+TrailConfig small_config() {
+  TrailConfig c;
+  c.cell_m = 0.25f;
+  c.side = 64;  // 16 m
+  return c;
+}
+
+// A line across the ground along +x at z = 0 from x = -2 to 2, a stamp every 0.25 m, each laying
+// what is under its centre by `strength`.
+void stamp_line(TrailField& field, f64 time_s, f32 strength) {
+  for (u32 k = 0; k <= 16; ++k) {
+    TrailStamp s;
+    s.at = WorldPos{-2.0 + 0.25 * static_cast<f64>(k), 0.0, 0.0};
+    s.direction = Vec2{1.0f, 0.0f};
+    s.radius_m = 0.3f;
+    s.strength = strength;
+    s.time_s = time_s;
+    field.stamp(s);
+  }
+}
+
+gfx::FloraFieldFrame words(const TrailField& field, const WorldPos& eye, f64 time_s) {
+  gfx::FloraFieldFrame f;
+  field.frame_words(to_eye(eye), time_s, 0x10000u, f);
+  return f;
+}
+
+// The angle and way a blade rooted at world (x, z) lies, as the pool pass computes it.
+Vec2 lean_at(const TrailField& field, const gfx::FloraFieldFrame& f, const WorldPos& eye, f64 x,
+             f64 z) {
+  const Vec3 root = relative(WorldPos{x, 0.0, z}, eye);
+  return gfx::trail_lean(f, field.cells(), root);
+}
+
+}  // namespace
+
+TEST_CASE("renderer: a trail with no stamp allocates nothing and writes no word") {
+  TrailField field(small_config());
+  CHECK_FALSE(field.allocated());
+  CHECK(field.host_bytes() == 0);
+  CHECK_FALSE(field.active(10.0));
+  field.follow(WorldPos{100.0, 0.0, 100.0});  // a window that does not exist does not move
+  CHECK_FALSE(field.allocated());
+  gfx::FloraFieldFrame f;
+  std::memset(&f, 0xab, sizeof(f));
+  const gfx::FloraFieldFrame before = f;
+  field.frame_words(to_eye(WorldPos{}), 10.0, 0x10000u, f);
+  CHECK_FALSE(gfx::trail_present(f));
+  CHECK(f.trail_side == 0);
+  CHECK(f.trail_angle == 0.0f);
+  // Only the trail's words were written: the wind's and the walker's are the caller's.
+  CHECK(std::memcmp(&f, &before, offsetof(gfx::FloraFieldFrame, trail_address)) == 0);
+  // A stamp of no strength or no way is no stamp.
+  TrailStamp none;
+  none.strength = 0.0f;
+  field.stamp(none);
+  TrailStamp still;
+  still.direction = Vec2{};
+  field.stamp(still);
+  CHECK_FALSE(field.allocated());
+}
+
+TEST_CASE("renderer: the same stamps write the same trail bytes") {
+  TrailField a(small_config());
+  TrailField b(small_config());
+  stamp_line(a, 5.0, 0.7f);
+  stamp_line(b, 5.0, 0.7f);
+  REQUIRE(a.allocated());
+  CHECK(a.host_bytes() == 64u * 64u * sizeof(gfx::TrailCell));
+  CHECK(std::memcmp(a.cells(), b.cells(), a.host_bytes()) == 0);
+  u32 written = 0;
+  for (u32 i = 0; i < 64 * 64; ++i)
+    written += a.cells()[i].lean != 0 ? 1u : 0u;
+  MESSAGE("cells written by the line: " << written);
+  CHECK(written > 0);
+  // A different strength writes different bytes, so the comparison can tell.
+  TrailField c(small_config());
+  stamp_line(c, 5.0, 0.5f);
+  CHECK(std::memcmp(a.cells(), c.cells(), a.host_bytes()) != 0);
+}
+
+TEST_CASE("renderer: a line stamped across a patch lays the blades inside it and none outside") {
+  TrailConfig config = small_config();
+  TrailField field(config);
+  // Two passes of a walker's strength, as a walker's stamps lay a point on its centre line.
+  const f32 strength = trail_stamp_strength(config.pass, config.step_m, 0.3f);
+  stamp_line(field, 5.0, strength);
+  stamp_line(field, 5.0, strength);
+  const WorldPos eye{0.5, 1.7, 3.0};
+  const gfx::FloraFieldFrame f = words(field, eye, 5.0);
+  REQUIRE(gfx::trail_present(f));
+  // The stated angle: a root on the line, two passes on it, lies at least `pass` of the whole
+  // angle down (the second pass lays it further), within 5 degrees of the way of travel.
+  const f32 stated = config.pass * config.angle;
+  u32 inside = 0;
+  u32 laid = 0;
+  for (f64 x = -1.5; x <= 1.5; x += 0.05) {
+    for (f64 z = -0.05; z <= 0.05; z += 0.05) {
+      const Vec2 lean = lean_at(field, f, eye, x, z);
+      const f32 amount = std::sqrt(lean.x * lean.x + lean.y * lean.y);
+      ++inside;
+      const bool along = amount > 0.0f && lean.x / amount >= std::cos(5.0f * 3.14159265f / 180.0f);
+      if (amount * config.angle >= stated && along) ++laid;
+    }
+  }
+  MESSAGE("roots on the line laid at least " << stated << " rad toward the way: " << laid << " of "
+                                             << inside);
+  CHECK(laid == inside);
+  // Outside the stamps' reach and a cell's interpolation, nothing at all: the exact zero the
+  // pool pass needs to write a blade's rest pose to the bit.
+  u32 outside = 0;
+  u32 untouched = 0;
+  for (f64 x = -6.0; x <= 6.0; x += 0.1) {
+    for (f64 z : {-1.0, -0.6, 0.6, 1.0, 3.0}) {
+      ++outside;
+      const Vec2 lean = lean_at(field, f, eye, x, z);
+      if (lean.x == 0.0f && lean.y == 0.0f) ++untouched;
+    }
+  }
+  for (f64 z = -6.0; z <= 6.0; z += 0.1) {
+    for (f64 x : {-3.0, 2.9, 5.0}) {
+      ++outside;
+      const Vec2 lean = lean_at(field, f, eye, x, z);
+      if (lean.x == 0.0f && lean.y == 0.0f) ++untouched;
+    }
+  }
+  MESSAGE("roots outside untouched: " << untouched << " of " << outside);
+  CHECK(untouched == outside);
+}
+
+TEST_CASE("renderer: after its cover's time a trail is upright again and its words are zero") {
+  TrailConfig config = small_config();
+  config.rebound_s = 30.0;
+  config.recovery_s = 600.0;
+  TrailField field(config);
+  stamp_line(field, 100.0, 0.8f);
+  const WorldPos eye{0.0, 1.7, 2.0};
+  const Vec2 fresh = lean_at(field, words(field, eye, 100.0), eye, 0.0, 0.0);
+  const Vec2 sprung = lean_at(field, words(field, eye, 130.0), eye, 0.0, 0.0);
+  const Vec2 half = lean_at(field, words(field, eye, 400.0), eye, 0.0, 0.0);
+  MESSAGE("lean on the line: fresh " << fresh.x << ", after the rebound " << sprung.x
+                                     << ", half way " << half.x);
+  CHECK(fresh.x > 0.5f);
+  // The springing share is gone after its 30 s, and the rest falls linearly.
+  CHECK(std::fabs(sprung.x - fresh.x * (1.0f - config.rebound) * (1.0f - 30.0f / 600.0f)) < 2e-3f);
+  CHECK(std::fabs(half.x - fresh.x * (1.0f - config.rebound) * 0.5f) < 2e-3f);
+  CHECK(field.active(699.0));
+  CHECK_FALSE(field.active(700.0));
+  // Recovered: the frame names no trail, and every root reads none even through the ring.
+  gfx::FloraFieldFrame f = words(field, eye, 700.0);
+  CHECK_FALSE(gfx::trail_present(f));
+  gfx::FloraFieldFrame forced = words(field, eye, 699.0);
+  forced.trail_now = trail_tick(700.5);
+  u32 upright = 0;
+  u32 roots = 0;
+  for (f64 x = -3.0; x <= 3.0; x += 0.1) {
+    for (f64 z = -0.5; z <= 0.5; z += 0.1) {
+      const Vec2 lean = lean_at(field, forced, eye, x, z);
+      ++roots;
+      upright += lean.x == 0.0f && lean.y == 0.0f ? 1u : 0u;
+    }
+  }
+  CHECK(upright == roots);
+}
+
+TEST_CASE("renderer: the trail's window moves without moving the trail") {
+  TrailField field(small_config());
+  stamp_line(field, 5.0, 0.7f);
+  const WorldPos eye{0.0, 1.7, 2.0};
+  const i32 i0 = field.corner_i();
+  const i32 j0 = field.corner_j();
+  Vec2 before[13];
+  for (u32 k = 0; k < 13; ++k)
+    before[k] = lean_at(field, words(field, eye, 6.0), eye, -1.5 + 0.25 * k, 0.0);
+  // Within the middle half: the window stays.
+  field.follow(WorldPos{1.5, 0.0, 0.0});
+  CHECK(field.corner_i() == i0);
+  // Past it: the window moves by whole cells (its west edge to -3.5 m, the line's reach from
+  // -2.3 m still inside), and the line reads the same at every root.
+  field.follow(WorldPos{4.5, 0.0, 1.0});
+  CHECK(field.corner_i() != i0);
+  CHECK(field.corner_j() == j0);
+  const gfx::FloraFieldFrame moved = words(field, eye, 6.0);
+  u32 same = 0;
+  for (u32 k = 0; k < 13; ++k) {
+    const Vec2 after = lean_at(field, moved, eye, -1.5 + 0.25 * k, 0.0);
+    same += std::memcmp(&after, &before[k], sizeof(Vec2)) == 0 ? 1u : 0u;
+  }
+  MESSAGE("roots reading the same lean after the move: " << same << " of 13");
+  CHECK(same == 13);
+  // Moved away by more than the window: the trail is gone, and the window is all new ground.
+  field.follow(WorldPos{200.0, 0.0, 0.0});
+  u32 nonzero = 0;
+  for (u32 i = 0; i < 64 * 64; ++i)
+    nonzero += field.cells()[i].lean != 0 ? 1u : 0u;
+  CHECK(nonzero == 0);
+}
+
+TEST_CASE("renderer: a walker stamps by the ground it covers, not by the frames it takes") {
+  TrailConfig config = small_config();
+  TrailField a(config);
+  TrailField b(config);
+  TrailWalk wa;
+  TrailWalk wb;
+  // 1.4 m/s for about 5 s: at 60 frames a second and at 30, the same 7.09 m, the same stamps.
+  u32 sa = 0;
+  u32 sb = 0;
+  for (u32 f = 0; f <= 304; ++f)
+    sa += wa.step(a, WorldPos{1.4 * f / 60.0, 0.0, 0.0}, 0.3f, f / 60.0);
+  for (u32 f = 0; f <= 152; ++f)
+    sb += wb.step(b, WorldPos{1.4 * f / 30.0, 0.0, 0.0}, 0.3f, 10.0);
+  MESSAGE("stamps over 7 m: " << sa << " at 60 Hz, " << sb << " at 30 Hz");
+  CHECK(sa == 28);  // 7.09 m at 0.25 m
+  CHECK(sb == 28);
+  // Standing still stamps nothing.
+  CHECK(wa.step(a, WorldPos{1.4 * 304 / 60.0, 0.0, 0.0}, 0.3f, 6.0) == 0);
+  // A teleport is not a walk.
+  CHECK(wa.step(a, WorldPos{60.0, 0.0, 0.0}, 0.3f, 6.1) == 0);
+}
+
+#if ENGINE_RENDERER_TESTS_FLORA
+
+#include "shadow_fixture.h"
+
+#include <foundation/tunables/tunables.h>
+#include <systems/renderer/capture.h>
+#include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/scene.h>
+#include <systems/renderer/scene_renderer.h>
+#include <systems/renderer/settings.h>
+
+#include <test_temp_dir.h>
+
+#include <fstream>
+#include <string>
+
+using namespace engine::renderer::shadow_fixture;
+
+namespace {
+
+constexpr const char* k_trail_sward =
+    R"({"species":"sward","sward":{"species":"perennial_ryegrass","blades_m2":192,"density":0.5,)"
+    R"("tillers_per_clump":4,"leaves_per_tiller":3,"clumpiness":0.6,"seed":8801,)"
+    R"("triangle_budget":2400,"card_px":32}})";
+constexpr u32 k_tw = 960;
+constexpr u32 k_th = 720;
+
+struct TrailTunable {
+  tunables::Tunable* tunable = nullptr;
+  std::string previous;
+  TrailTunable(const char* name, const char* value) {
+    tunable = tunables::find(name);
+    REQUIRE_MESSAGE(tunable != nullptr, name);
+    tunable->append_value(previous);
+    REQUIRE(tunable->set_from_text(value));
+  }
+  ~TrailTunable() {
+    if (tunable != nullptr) (void)tunable->set_from_text(previous);
+  }
+};
+
+enum class Walked { None, Line, LineRecovered };
+
+struct TrailShot {
+  CapturedFrame frame;
+  bool available = true;
+  std::string why;
+  u64 device_bytes = 0;
+  u64 host_bytes = 0;
+  bool allocated = false;
+  i32 corner_j_first = 0;
+  i32 corner_j_last = 0;
+};
+
+// Two sward patches side by side, 3 m apart along x, seen from 4 m up and 5 m back; `walked` a
+// line stamped across the first along x, read at once or after its cover's time.
+bool draw_patches(const gfx::Device& device, const test::TempDir& tmp, RasterMode raster,
+                  Walked walked, TrailShot& out, std::string& error) {
+  SceneDesc desc;
+  desc.meshes.push_back(tmp.file("sward.flora.json"));
+  desc.ddc = tmp.file("ddc");
+  desc.cache = true;
+  for (u32 i = 0; i < 2; ++i) {
+    SceneInstance p;
+    p.mesh = 0;
+    p.transform.position = Vec3{-1.5f + 3.0f * static_cast<f32>(i), 0.0f, 0.0f};
+    desc.instances.push_back(p);
+  }
+  SceneData data;
+  if (!load_scene(desc, data, error)) return false;
+  RenderSettings settings;
+  settings.raster = raster;
+  settings.shadows = ShadowMode::Off;
+  settings.lights = false;
+  ResolvedSettings resolved;
+  resolve_settings(settings, device.features(), &data, resolved);
+  const RenderAvailability availability = check_availability(resolved, device.features());
+  if (availability != RenderAvailability::Ok) {
+    out.available = false;
+    out.why = unavailable_reason(availability, device);
+    return true;
+  }
+  if (!resolved.flora_motion) {
+    out.available = false;
+    out.why = "the field is not posed here";
+    return true;
+  }
+  GpuScene scene;
+  if (!scene.create(device, data, resolved, &error)) return false;
+  SceneRenderer renderer;
+  SceneRenderer::Desc rd;
+  rd.width = k_tw;
+  rd.height = k_th;
+  if (!renderer.create(device, scene, resolved, rd, &error)) return false;
+  const f64 t0 = 50.0;
+  if (walked != Walked::None) {
+    // The engine's own call: across the first patch's middle, a walker's two passes.
+    TrailField& field = scene.trail().field();
+    const f32 strength = trail_stamp_strength(field.config().pass, field.config().step_m, 0.3f);
+    for (u32 pass = 0; pass < 2; ++pass) {
+      for (u32 k = 0; k <= 12; ++k) {
+        TrailStamp s;
+        s.at = WorldPos{-3.0 + 0.25 * static_cast<f64>(k), 0.0, 0.0};
+        s.direction = Vec2{1.0f, 0.0f};
+        s.strength = strength;
+        s.time_s = t0;
+        field.stamp(s);
+      }
+    }
+    out.corner_j_first = field.corner_j();
+  }
+  FrameDesc frame;
+  frame.camera.position = absolute(WorldPos::origin(), Vec3{0.0f, 4.0f, 5.0f});
+  frame.camera.target = absolute(WorldPos::origin(), Vec3{0.0f, 0.0f, -0.5f});
+  frame.world_time_s = walked == Walked::LineRecovered ? t0 + 4.0 * 3600.0 + 1.0 : t0 + 1.0;
+  frame.flora.wind_set = true;
+  frame.flora.wind_strength = 0.0f;  // calm: what moves is the trail
+  CaptureChannels channels;
+  channels.ids = true;
+  channels.depth = true;
+  bool ok = renderer.capture(frame, channels, out.frame, &error) &&
+            renderer.capture(frame, channels, out.frame, &error) &&
+            renderer.capture(frame, channels, out.frame, &error);
+  out.device_bytes = scene.trail().device_bytes();
+  out.host_bytes = scene.trail().field().host_bytes();
+  out.allocated = scene.trail().field().allocated();
+  out.corner_j_last = scene.trail().field().corner_j();
+  renderer.destroy();
+  scene.destroy();
+  return ok;
+}
+
+// Pixels of instance `instance` (in either capture) that differ in id or depth between the two.
+u32 patch_differs(const CapturedFrame& a, const CapturedFrame& b, u32 instance, u32& pixels) {
+  u32 differ = 0;
+  pixels = 0;
+  for (u32 px = 0; px < k_tw * k_th; ++px) {
+    const bool in_a = a.depth[px] != 0.0f && a.ids[u64{px} * k_id_words] == instance;
+    const bool in_b = b.depth[px] != 0.0f && b.ids[u64{px} * k_id_words] == instance;
+    if (!in_a && !in_b) continue;
+    ++pixels;
+    const bool same = std::memcmp(&a.ids[u64{px} * k_id_words], &b.ids[u64{px} * k_id_words],
+                                  k_id_words * sizeof(u32)) == 0 &&
+                      std::memcmp(&a.depth[px], &b.depth[px], sizeof(f32)) == 0;
+    differ += same ? 0u : 1u;
+  }
+  return differ;
+}
+
+u32 frame_differs(const CapturedFrame& a, const CapturedFrame& b) {
+  u32 n = 0;
+  for (u32 px = 0; px < k_tw * k_th; ++px) {
+    const bool same = std::memcmp(&a.ids[u64{px} * k_id_words], &b.ids[u64{px} * k_id_words],
+                                  k_id_words * sizeof(u32)) == 0 &&
+                      std::memcmp(&a.depth[px], &b.depth[px], sizeof(f32)) == 0 &&
+                      std::memcmp(&a.color[u64{px} * 4], &b.color[u64{px} * 4], 4) == 0;
+    n += same ? 0u : 1u;
+  }
+  return n;
+}
+
+}  // namespace
+
+TEST_CASE("renderer: a walked sward patch lies down, its neighbour does not, and both recover") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const test::TempDir tmp("renderer_trail_field");
+  REQUIRE(tmp.ok());
+  {
+    std::ofstream file(tmp.file("sward.flora.json"), std::ios::binary);
+    file << k_trail_sward;
+    REQUIRE(file.good());
+  }
+  const TrailTunable cells("renderer.trail.cells", "64");
+  for (const RasterMode raster : {RasterMode::Hardware, RasterMode::RayTrace}) {
+    CAPTURE(static_cast<u32>(raster));
+    std::string error;
+    TrailShot off;
+    {
+      const TrailTunable enabled("renderer.trail.enabled", "false");
+      REQUIRE_MESSAGE(draw_patches(gpu.device, tmp, raster, Walked::None, off, error), error);
+    }
+    if (!off.available) {
+      MESSAGE("path " << static_cast<u32>(raster) << " unavailable here: " << off.why);
+      continue;
+    }
+    const TrailTunable enabled("renderer.trail.enabled", "true");
+    TrailShot none;
+    TrailShot walked;
+    TrailShot recovered;
+    REQUIRE_MESSAGE(draw_patches(gpu.device, tmp, raster, Walked::None, none, error), error);
+    REQUIRE_MESSAGE(draw_patches(gpu.device, tmp, raster, Walked::Line, walked, error), error);
+    REQUIRE_MESSAGE(draw_patches(gpu.device, tmp, raster, Walked::LineRecovered, recovered, error),
+                    error);
+    // Nothing stamped: nothing allocated, and the switch's bytes are the switch off's.
+    CHECK_FALSE(none.allocated);
+    CHECK(none.device_bytes == 0);
+    CHECK(frame_differs(none.frame, off.frame) == 0);
+    // Walked: the first patch draws differently, the second the same bytes.
+    u32 pixels0 = 0;
+    u32 pixels1 = 0;
+    const u32 moved0 = patch_differs(walked.frame, off.frame, 0, pixels0);
+    const u32 moved1 = patch_differs(walked.frame, off.frame, 1, pixels1);
+    MESSAGE("path " << static_cast<u32>(raster) << ": walked patch " << moved0 << " of " << pixels0
+                    << " pixels moved, its neighbour " << moved1 << " of " << pixels1
+                    << "; the field " << walked.host_bytes << " B on the host, "
+                    << walked.device_bytes << " B on the card; the window's corner row "
+                    << walked.corner_j_first << " -> " << walked.corner_j_last);
+    CHECK(pixels0 > 100);
+    CHECK(pixels1 > 100);
+    CHECK(moved0 * 10 > pixels0);  // a tenth of the walked patch's pixels at least
+    CHECK(moved1 == 0);
+    CHECK(walked.host_bytes == 64u * 64u * sizeof(gfx::TrailCell));
+    CHECK(walked.device_bytes == walked.host_bytes * k_joint_slots);
+    // The eye stands 5 m south of the line: the window followed it and the trail is still drawn.
+    CHECK(walked.corner_j_last != walked.corner_j_first);
+    // After the cover's time: the unwalked bytes again.
+    CHECK(frame_differs(recovered.frame, off.frame) == 0);
+  }
+}
+
+#endif  // ENGINE_RENDERER_TESTS_FLORA

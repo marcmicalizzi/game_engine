@@ -113,7 +113,25 @@ struct FloraFieldFrame {
   // field mesh, made together at load. How a pass that reads no DeformDesc knows a field instance.
   u32 field_first = 0;
   u32 field_count = 0;
-  u32 reserved[14] = {};
+  // **The walker's trail** (W222; `TrailCell` below; docs/experiments/trail-in-cover.md): the
+  // address of the window's ring of cells as two words (low, high; both 0: no trail this frame,
+  // and the pool pass reads none of the rest), the window's low corner from the eye (x, z metres),
+  // that corner's cell on the world's trail lattice (whole cells from the world's origin, which
+  // the ring is addressed by, so the window moves without a cell moving), the cells a side (a
+  // power of two), a cell's width, the world clock in `k_trail_ticks_per_s` ticks, the angle a
+  // wholly laid blade lies at, and the recovery: the share that springs back and one over its
+  // ticks, and one over the ticks the rest takes.
+  u32 trail_address[2] = {};
+  Vec2 trail_corner{};
+  i32 trail_cell[2] = {};
+  u32 trail_side = 0;
+  f32 trail_cell_m = 0.0f;
+  u32 trail_now = 0;
+  f32 trail_angle = 0.0f;
+  f32 trail_rebound = 0.0f;
+  f32 trail_rebound_inv = 0.0f;
+  f32 trail_recovery_inv = 0.0f;
+  u32 reserved = 0;
 };
 static_assert(sizeof(FloraFieldFrame) == 240);
 inline constexpr u64 k_flora_field_frame_bytes = sizeof(FloraFieldFrame);
@@ -157,7 +175,102 @@ inline bool field_rests(const InstanceDesc& instance, Vec3 from_eye,
     const f32 near = field.rest.w + reach;
     if (dx * dx + dz * dz < near * near) return false;
   }
+  // Nor one whose roots the trail's window may reach (W222): a cell past the window's edge is
+  // read by a root up to a cell outside it, so the window is widened by a cell and the reach.
+  if (field.trail_address[0] != 0 || field.trail_address[1] != 0) {
+    const f32 widen = reach + field.trail_cell_m;
+    const f32 span = static_cast<f32>(field.trail_side) * field.trail_cell_m;
+    const f32 x0 = field.trail_corner.x - widen;
+    const f32 z0 = field.trail_corner.y - widen;
+    const f32 x1 = field.trail_corner.x + span + widen;
+    const f32 z1 = field.trail_corner.y + span + widen;
+    if (from_eye.x > x0 && from_eye.x < x1 && from_eye.z > z0 && from_eye.z < z1) return false;
+  }
   return true;
+}
+
+// ---- the walker's trail (W222; docs/experiments/trail-in-cover.md) ------------------------------
+//
+// **A blade lies where it was walked, and stands up again over its cover's time.** A field of
+// cells on a lattice of `trail_cell_m` from the world's origin, a window of `trail_side` cells a
+// side kept round a centre, addressed as a ring by the cell's lattice index modulo the side, so
+// the window moves by changing its corner and nothing in it is copied. A cell holds the blade's
+// lean as a vector (x, z; its direction where the blades lie, its length the share of the way
+// down, 0..1) as it was when last stamped, and the tick it was stamped at; the shader takes the
+// recovery since from the frame's clock, so a cell changes only when it is stamped and the card's
+// copy follows the CPU's by the rows a stamp touched.
+//
+//     lean(t) = v * (rebound * max(0, 1 - age / T_rebound) + (1 - rebound) * max(0, 1 - age / T))
+//
+// Both ramps reach zero, so after T a patch is its unstamped bytes again.
+struct TrailCell {
+  u32 lean = 0;  // two snorm16: x in the low half, z in the high
+  u32 tick = 0;  // the world clock's tick it was stamped at
+};
+static_assert(sizeof(TrailCell) == 8);
+inline constexpr f64 k_trail_ticks_per_s = 16.0;
+inline constexpr f32 k_trail_snorm = 32767.0f;
+
+inline bool trail_present(const FloraFieldFrame& field) noexcept {
+  return field.trail_address[0] != 0 || field.trail_address[1] != 0;
+}
+
+// The recovered share of a cell stamped `age` ticks ago. deform.slang's `trail_recovered`,
+// operation for operation.
+inline f32 trail_recovered(const FloraFieldFrame& field, u32 age) noexcept {
+  const f32 a = static_cast<f32>(age);
+  const f32 fast = 1.0f - a * field.trail_rebound_inv;
+  const f32 slow = 1.0f - a * field.trail_recovery_inv;
+  return field.trail_rebound * (fast > 0.0f ? fast : 0.0f) +
+         (1.0f - field.trail_rebound) * (slow > 0.0f ? slow : 0.0f);
+}
+
+// The lean of a cell's word, as the shader unpacks it.
+inline Vec2 trail_unpack(u32 lean) noexcept {
+  const i32 x = static_cast<i32>(lean << 16) >> 16;
+  const i32 z = static_cast<i32>(lean) >> 16;
+  return Vec2{static_cast<f32>(x) * (1.0f / k_trail_snorm),
+              static_cast<f32>(z) * (1.0f / k_trail_snorm)};
+}
+
+// **The lean at a root** `root` in the frame's space (from the eye), over `cells` (the ring the
+// block's address names): the cells' recovered leans, bilinear between the four cell centres
+// round the root, a cell outside the window taken as none. deform.slang's `trail_lean`, operation
+// for operation; its length is at most 1.
+inline Vec2 trail_lean(const FloraFieldFrame& field, const TrailCell* cells, Vec3 root) noexcept {
+  if (!trail_present(field) || cells == nullptr || field.trail_side == 0) return Vec2{};
+  const f32 inv = 1.0f / field.trail_cell_m;
+  const f32 u = (root.x - field.trail_corner.x) * inv - 0.5f;
+  const f32 v = (root.z - field.trail_corner.y) * inv - 0.5f;
+  const i32 n = static_cast<i32>(field.trail_side);
+  if (!(u > -1.0f && v > -1.0f && u < static_cast<f32>(n) && v < static_cast<f32>(n)))
+    return Vec2{};
+  const f32 fu = std::floor(u);
+  const f32 fv = std::floor(v);
+  const i32 i0 = static_cast<i32>(fu);
+  const i32 j0 = static_cast<i32>(fv);
+  const f32 tu = u - fu;
+  const f32 tv = v - fv;
+  const u32 mask = field.trail_side - 1;
+  Vec2 sum{};
+  for (i32 dj = 0; dj < 2; ++dj) {
+    for (i32 di = 0; di < 2; ++di) {
+      const i32 i = i0 + di;
+      const i32 j = j0 + dj;
+      if (i < 0 || j < 0 || i >= n || j >= n) continue;
+      const f32 w = (di != 0 ? tu : 1.0f - tu) * (dj != 0 ? tv : 1.0f - tv);
+      if (!(w > 0.0f)) continue;
+      const u32 gi = static_cast<u32>(field.trail_cell[0] + i) & mask;
+      const u32 gj = static_cast<u32>(field.trail_cell[1] + j) & mask;
+      const TrailCell cell = cells[gj * field.trail_side + gi];
+      if (cell.lean == 0) continue;
+      const f32 r = trail_recovered(field, field.trail_now - cell.tick) * w;
+      const Vec2 lean = trail_unpack(cell.lean);
+      sum.x += lean.x * r;
+      sum.y += lean.y * r;
+    }
+  }
+  return sum;
 }
 
 // Rodrigues' rotation of `v` about the unit `k` by the angle whose cosine and sine are `c`, `s`:

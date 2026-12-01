@@ -89,6 +89,8 @@ ENGINE_EXPECT_SIZE(80, 4, gfx::FloraPartPose);
 // chain's records read the rule from the same block the pool pass poses from.
 ENGINE_EXPECT_SIZE(16, 4, gfx::FloraFieldPart);
 ENGINE_EXPECT_SIZE(240, 4, gfx::FloraFieldFrame);
+// W222: a trail cell, mirrored by deform.slang's `TrailCell`: the lean as two snorm16 and its tick.
+ENGINE_EXPECT_SIZE(8, 4, gfx::TrailCell);
 
 // A terrain level's height field and its frame (gfx.md, "The deform chain"; renderer.md, "The dunes
 // in time-lapse"): 24 bytes a field — the heights' address, the window's lattice origin and its

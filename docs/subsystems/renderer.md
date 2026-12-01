@@ -7142,7 +7142,7 @@ blade it keeps still writes its rest pose to the bit.
 capsule's radius, a margin and its own length of the capsule's axis, and within its height, is
 turned away from the axis by up to `k_flora_push_max`, most at the capsule's skin. It springs back
 the frame the walker leaves: the CPU path's 12-tick ease and a walked track's history
-(grass-sward.md, "Engine hand-back for walked tracks") need state this kind deliberately has not.
+(grass-sward.md, "Engine hand-back for walked tracks") need state this kind deliberately has not. **The walked track's memory is a field of its own** (W222, [trail in cover](../experiments/trail-in-cover.md)): a window of cells round the walker that this pass reads at the root beside the wind, behind `renderer.trail.enabled`, off.
 
 **What it costs per vertex**: the motion record (4 bytes), the blade (16), the instance's offset
 from the eye (once per thread), a 3×3 product for the root, four sines for the gust, one for the
