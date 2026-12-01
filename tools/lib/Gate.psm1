@@ -358,7 +358,8 @@ function Get-BudgetInputs {
     their bytes"), each as a SHA-256 and one digest over them all.
   .DESCRIPTION
     The release engine-view and every library beside it; the budget file; the judge
-    (tools/frame-budget.ps1 and tools/lib/FrameBudget.psm1); each run's scene and camera path, and
+    (tools/frame-budget.ps1 and the modules it imports that shape a verdict, tools/lib/FrameBudget.psm1 and
+    tools/lib/BoardPower.psm1); each run's scene and camera path, and
     every file a scene names, followed through the JSON and glTF files it reaches (a string that
     resolves to a file from the naming file's folder is a file it names); a run's `prepare` tool;
     and the adapter and its driver as nvidia-smi names them. Keys are the files' paths under Root
@@ -407,7 +408,7 @@ function Get-BudgetInputs {
     if (Test-Path -LiteralPath $bin) {
       foreach ($l in @(Get-ChildItem -LiteralPath $bin -File | Where-Object { $_.Extension -in '.dll', '.so' } | Sort-Object Name)) { [void](& $add $l.FullName) }
     }
-    foreach ($judge in 'tools/frame-budget.ps1', 'tools/lib/FrameBudget.psm1') { [void](& $add (Join-Path $Root $judge)) }
+    foreach ($judge in 'tools/frame-budget.ps1', 'tools/lib/FrameBudget.psm1', 'tools/lib/BoardPower.psm1') { [void](& $add (Join-Path $Root $judge)) }
     $budget = Join-Path $Root 'content/budgets/frame-budgets.json'
     [void](& $add $budget)
     if (-not (Test-Path -LiteralPath $budget -PathType Leaf)) { $why.Add("no budget file at $budget") }

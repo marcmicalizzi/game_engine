@@ -497,6 +497,9 @@ try {
       -not $in1.files.Contains('content/test-scenes/s/absent.glb') -and $in1.digest -ne $in2.digest -and $in1.digest -eq $in1b.digest -and
       $in2.digest -eq (Get-BudgetInputs -Root $bi).digest
   }
+  Test-That 'the budgets'' inputs name the judge and the modules it imports that shape a verdict: frame-budget.ps1, FrameBudget.psm1, BoardPower.psm1 (T252, T257)' {
+    $in1.files.Contains('tools/frame-budget.ps1') -and $in1.files.Contains('tools/lib/FrameBudget.psm1') -and $in1.files.Contains('tools/lib/BoardPower.psm1')
+  }
   Test-That 'the device line names the session''s state, which selects the budget rows (T252, S4)' {
     -not $IsWindows -or $in1.device -match '(^|; )session (locked|unlocked)$'
   }

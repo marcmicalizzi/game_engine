@@ -206,7 +206,8 @@ them, and its follow-up flew them at 09:58 beside another project's build, twice
   `carried`.
 - **Carried by bytes.** `budgets.inputs` records a SHA-256 of everything a flight is a function of
   (`Get-BudgetInputs`, `tools/lib/Gate.psm1`): the release `engine-view` and every library beside
-  it; the budget file; the judge (`tools/frame-budget.ps1`, `tools/lib/FrameBudget.psm1`); each
+  it; the budget file; the judge (`tools/frame-budget.ps1`, `tools/lib/FrameBudget.psm1`, and the
+  watts sampler it imports, `tools/lib/BoardPower.psm1`, whose report column is in a verdict); each
   run's scene and camera path and every file a scene names, followed through the JSON and glTF
   files it reaches (a string that resolves to a file from the naming file's folder); a run's
   `prepare` tool; and the adapter and driver `nvidia-smi` names, with the Windows session's state
