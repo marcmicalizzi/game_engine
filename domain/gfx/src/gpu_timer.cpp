@@ -100,15 +100,31 @@ void GpuTimer::begin_frame(CommandList commands, u32 slot_index) {
   Slot& slot = slots_[slot_index];
   const Handles& h = device_->handles();
   results_.clear();
-  // The frame's first mark, read before the zones so each zone's start can be given from it (R285):
-  // it is written at the head of every frame's commands, `end_frame` or not.
+  // The frame's marks (W155), when both were written: the GPU's first and last commands of it. Read
+  // before the zones so each zone's start is given from the first (R285), in the one read the span
+  // always made: a lone first mark, whose frame may never have been submitted, is never waited on.
+  span_ = FrameSpan{};
   const u32 mark = max_zones_ * 2;
   u64 first_mark = 0;
   bool have_first = false;
-  if ((slot.marks & 1) != 0) {
-    have_first = vkGetQueryPoolResults(
-                     h.device, vk::native(slot.pool), mark, 1, sizeof(first_mark), &first_mark,
-                     sizeof(u64), VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT) == VK_SUCCESS;
+  if (slot.marks == 3) {
+    u64 marks[2] = {};
+    const VkResult r =
+        vkGetQueryPoolResults(h.device, vk::native(slot.pool), mark, 2, sizeof(marks), marks,
+                              sizeof(u64), VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
+    if (r == VK_SUCCESS && marks[1] >= marks[0]) {
+      first_mark = marks[0];
+      have_first = true;
+      span_.valid = true;
+      span_.span_ms = static_cast<f64>(marks[1] - marks[0]) * period_ns_ / 1.0e6;
+      if (calibrated_) {
+        // Calibrated again every half second: the tick rate does not move, so this only keeps the
+        // two clocks' drift out of a long session's numbers.
+        if (time::monotonic_ns() - calibration_ns_ > 500'000'000) (void)calibrate();
+        span_.first_ns = to_host_ns(marks[0]);
+        span_.last_ns = to_host_ns(marks[1]);
+      }
+    }
   }
   if (slot.used > 0) {
     const u64* stamps = stamps_.data();
@@ -131,25 +147,6 @@ void GpuTimer::begin_frame(CommandList commands, u32 slot_index) {
       }
     }
     vkResetQueryPool(h.device, vk::native(slot.pool), 0, slot.used);
-  }
-  // The frame's marks (W155), when both were written: the GPU's first and last commands of it.
-  span_ = FrameSpan{};
-  if (slot.marks == 3) {
-    u64 marks[2] = {};
-    const VkResult r = vkGetQueryPoolResults(h.device, vk::native(slot.pool), mark, 2,
-                                             sizeof(marks), marks, sizeof(u64),
-                                             VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
-    if (r == VK_SUCCESS && marks[1] >= marks[0]) {
-      span_.valid = true;
-      span_.span_ms = static_cast<f64>(marks[1] - marks[0]) * period_ns_ / 1.0e6;
-      if (calibrated_) {
-        // Calibrated again every half second: the tick rate does not move, so this only keeps the
-        // two clocks' drift out of a long session's numbers.
-        if (time::monotonic_ns() - calibration_ns_ > 500'000'000) (void)calibrate();
-        span_.first_ns = to_host_ns(marks[0]);
-        span_.last_ns = to_host_ns(marks[1]);
-      }
-    }
   }
   if (slot.marks != 0) vkResetQueryPool(h.device, vk::native(slot.pool), mark, 2);
   slot.marks = 0;

@@ -1406,6 +1406,26 @@ TEST_CASE("flythrough: a record with no GPU span still says whether its thread s
   CHECK(record.device_waits == 3u);
 }
 
+namespace {
+
+// `renderer.frame.zones` for one case, put back after it (R285). The renderer reads it once, when
+// it is made, so a case sets it before building its rig.
+struct ZonesTunable {
+  tunables::Tunable* tunable = nullptr;
+  std::string previous;
+  explicit ZonesTunable(const char* value) {
+    tunable = tunables::find("renderer.frame.zones");
+    REQUIRE(tunable != nullptr);
+    tunable->append_value(previous);
+    REQUIRE(tunable->set_from_text(value));
+  }
+  ~ZonesTunable() {
+    if (tunable != nullptr) (void)tunable->set_from_text(previous);
+  }
+};
+
+}  // namespace
+
 // **Every zone, when it began** (R285, FrameGpu version 3; frame-waits-on-the-card.md §9): the
 // record carries the frame's first mark on the host's clock and the timer's zones in the order they
 // were recorded, each under the timer's own name with its start from that mark and its length, so a
@@ -1434,6 +1454,47 @@ TEST_CASE("flythrough: a record carries each zone's start from the frame's first
   CHECK_FALSE(frame_record(stats, 0, 0, 0.0).gpu_frame.has_value());
 }
 
+// **What the zones cost the frame's thread, counted** (R285; bench.md, "The read by starts"): a
+// frame the renderer publishes no zones for (`renderer.frame.zones` off, the default) builds
+// nothing for them in its record, so the GPU block allocates exactly what a record without one
+// does, which is the version-2 block's nothing; a frame of sixty zones, the forest's count, builds
+// a vector and every name past the library's small-string room. The counter sees the engine's own
+// allocations, the vector (1 in msvc-debug); the names are `std::string`, outside it. The count is
+// printed, not pinned past "more than none".
+TEST_CASE("flythrough: a record allocates nothing for zones it was not given") {
+  const char* const names[] = {"cull",      "cull instances", "resolve classify", "trace",
+                               "gi sample", "gi fold",        "accumulate",       "resolve.1"};
+  gfx::GpuTimer::Zone zones[60];
+  for (u32 z = 0; z < 60; ++z)
+    zones[z] = gfx::GpuTimer::Zone{names[z % 8], 0.1, 0.2 * static_cast<f64>(z)};
+  FrameStats stats;
+  stats.gpu.valid = false;
+  (void)frame_record(stats, 0, 0, 0.0);  // whatever a first call settles, before any count
+  u64 before = mem::allocations_on_thread();
+  (void)frame_record(stats, 0, 0, 0.0);
+  const u64 no_block = mem::allocations_on_thread() - before;
+  stats.gpu.valid = true;
+  stats.gpu.span_ms = 12.0;
+  stats.gpu.first_ns = 1'000'000;
+  before = mem::allocations_on_thread();
+  const scene::FrameRecord off = frame_record(stats, 0, 0, 0.0);
+  const u64 block_no_zones = mem::allocations_on_thread() - before;
+  REQUIRE(off.gpu_frame.has_value());
+  CHECK(off.gpu_frame->zones.empty());
+  CHECK(off.gpu_frame->first_ns == 1'000'000);
+  stats.gpu.zones = zones;
+  before = mem::allocations_on_thread();
+  const scene::FrameRecord on = frame_record(stats, 0, 0, 0.0);
+  const u64 block_sixty = mem::allocations_on_thread() - before;
+  REQUIRE(on.gpu_frame.has_value());
+  CHECK(on.gpu_frame->zones.size() == 60u);
+  MESSAGE("frame_record allocations: " << no_block << " with no GPU block, " << block_no_zones
+                                       << " with one and no zones, " << block_sixty
+                                       << " with sixty zones");
+  CHECK(block_no_zones == no_block);
+  CHECK(block_sixty > block_no_zones);
+}
+
 // **Every millisecond of a frame is named** (R130, roadmap T71 part 3; apps.md, "The frame record's
 // sections"): on a flight, each record's sections partition its own interval — host, slot wait,
 // begin, fold, submission, tail — and sum to the wall time, which is the next record's `frame_ms`.
@@ -1447,6 +1508,8 @@ TEST_CASE("flythrough: a frame's sections sum to its wall time, and a slow host 
   }
   World world;
   REQUIRE_MESSAGE(world.write(), world.error);
+  // The zones are published only by a renderer made with `renderer.frame.zones` on (R285).
+  const ZonesTunable zones_on("true");
   Rig rig;
   REQUIRE_MESSAGE(rig.build(gpu.device, world.desc, RenderSettings{}, 160, 96), rig.error);
   CameraPath path;
@@ -1566,6 +1629,43 @@ TEST_CASE("flythrough: a frame's sections sum to its wall time, and a slow host 
     CHECK(slept.gpu_frame->starved_ms >= 125.0);
   else
     MESSAGE("frame 8 not calibrated on this device: its starved_ms is not checked");
+}
+
+// **The zones are opt-in** (R285; bench.md, "The read by starts"): a renderer made with
+// `renderer.frame.zones` at its default, off, publishes no zones, so every record of a flight has
+// its GPU block (the span came back) and no zone in it, and its first mark is still there where the
+// clock is calibrated. The other side, on, is the case above.
+TEST_CASE("flythrough: a flight's records carry no zones unless renderer.frame.zones is on") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  World world;
+  REQUIRE_MESSAGE(world.write(), world.error);
+  const ZonesTunable zones_off("false");
+  Rig rig;
+  REQUIRE_MESSAGE(rig.build(gpu.device, world.desc, RenderSettings{}, 160, 96), rig.error);
+  CameraPath path;
+  REQUIRE_MESSAGE(parse_camera_path(k_path_json, &rig.data.terrain, path, world.error),
+                  world.error);
+  FlightOptions options;
+  options.frames = 6;
+  options.warmup = 2;
+  options.frames_in_flight = 2;
+  Flight flight;
+  std::string error;
+  REQUIRE_MESSAGE(fly_camera_path(rig.renderer, path, options, flight, &error), error);
+  REQUIRE(flight.records.size() == 6);
+  u32 spans = 0;
+  for (const scene::FrameRecord& r : flight.records) {
+    CAPTURE(r.frame);
+    if (!r.gpu_frame.has_value()) continue;
+    ++spans;
+    CHECK(r.gpu_frame->zones.empty());
+    if (r.gpu_frame->calibrated) CHECK(r.gpu_frame->first_ns != 0);
+  }
+  CHECK(spans == flight.records.size());
 }
 
 // **The frame thread's priority is the host's** (R228; renderer.md, "What a slot wait was"): a

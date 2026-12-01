@@ -210,15 +210,19 @@ scene::FrameRecord frame_record(const FrameStats& stats, u32 repeat, u32 frame, 
     gpu.wait_late_ms = stats.cpu.wait_late_ms;
     gpu.idle_ms = stats.gpu.idle_ms;  // R228
     gpu.starved_ms = stats.gpu.starved_ms;
-    // R285: the first mark on the host's clock and every zone from it, in recording order.
+    // R285: the first mark on the host's clock and, when the renderer publishes them
+    // (`renderer.frame.zones`), every zone from it in recording order: a vector and a string a
+    // zone, on the frame's thread, outside the frame-loop count. Off, nothing is built here.
     gpu.first_ns = stats.gpu.first_ns;
-    gpu.zones.reserve(static_cast<u32>(stats.gpu.zones.size()));
-    for (const gfx::GpuTimer::Zone& zone : stats.gpu.zones) {
-      scene::FrameZone z;
-      z.name = zone.name;
-      z.start_ms = zone.start_ms;
-      z.ms = zone.ms;
-      gpu.zones.push_back(std::move(z));
+    if (!stats.gpu.zones.empty()) {
+      gpu.zones.reserve(static_cast<u32>(stats.gpu.zones.size()));
+      for (const gfx::GpuTimer::Zone& zone : stats.gpu.zones) {
+        scene::FrameZone z;
+        z.name = zone.name;
+        z.start_ms = zone.start_ms;
+        z.ms = zone.ms;
+        gpu.zones.push_back(std::move(z));
+      }
     }
     out.gpu_frame = std::move(gpu);
   }

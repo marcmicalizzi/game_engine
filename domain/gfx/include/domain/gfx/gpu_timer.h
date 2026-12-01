@@ -42,7 +42,8 @@ class GpuTimer {
   // A zone of the last completed frame, in recording order: its milliseconds, and when it began,
   // milliseconds after the frame's first mark (R285: the begin mark is read back anyway, so a
   // counter sample taken on the host's clock can be dealt to the zone that holds it). `start_ms` is
-  // 0 when the frame's first mark did not come back.
+  // 0 when the frame's span did not come back: the first mark is read with the last, in the span's
+  // one read, never alone.
   struct Zone {
     const char* name = "";
     f64 ms = 0.0;

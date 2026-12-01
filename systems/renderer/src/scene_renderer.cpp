@@ -141,6 +141,15 @@ tunables::Bool timer_view_zones{
     "renderer.timing.view_zones", true,
     "Time each view of a multi-view frame (a surround) in a GPU timer zone of its own; off, a "
     "multi-view pass is one zone, the first view's, and nothing between its views can order them"};
+// **Each zone's start, in the frame record** (R285; bench.md, "The read by starts"): off, a frame
+// publishes no zones and its record carries none, the frame's thread doing exactly what it did
+// before; on, `FrameGpu::zones` names the timer's zones and `frame_record` copies them (a vector
+// and a string each). Read once, when the renderer is made. `gpu-pass-metrics.ps1 record` turns it
+// on.
+tunables::Bool frame_zones{"renderer.frame.zones", false,
+                           "Put every GPU timer zone of a frame, with its start from the frame's "
+                           "first mark, in the frame record (FrameGpu.zones), for "
+                           "tools/gpu-pass-metrics.ps1's read by starts (R285)"};
 // **The tail's CPU table grows into room made ahead** (W155; renderer.md, "The tail's CPU table
 // grows into room made ahead"): bytes of the next growth's block faulted in a frame, between frames,
 // once the table is three quarters full. 0 grows it as the container always did, on the frame.
@@ -696,6 +705,7 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   light_grid_cells_.resize(gfx::k_light_grid_words);
   resolved_ = resolved;
   desc_ = desc;
+  frame_zones_ = frame_zones.get();  // R285: read once, here
   width_ = desc.width;
   height_ = desc.height;
 
@@ -2715,7 +2725,7 @@ void SceneRenderer::collect_slot(u32 slot) {
     last.gpu.valid = true;
     last.gpu.span_ms = span.span_ms;
     last.gpu.first_ns = span.first_ns;  // R285: the zones' starts are from this mark
-    last.gpu.zones = timer_.results();
+    if (frame_zones_) last.gpu.zones = timer_.results();
     const i64 submitted = slot < slot_submit_ns_.size() ? slot_submit_ns_[slot] : 0;
     if (span.first_ns != 0 && submitted != 0) {
       last.gpu.calibrated = true;

@@ -175,9 +175,12 @@ struct FrameGpu {
   f64 starved_ms = 0.0;
   // R285 (frame-waits-on-the-card.md §9): the frame's first mark on the host's clock
   // (`time::monotonic_ns`; 0 uncalibrated), and every timer zone of the frame in recording order
-  // with its start from that mark, so a sample taken on the host's clock falls in a named zone. The
-  // zones are the timer's own results, valid until the next `begin_frame` replaces this record (a
-  // record is built from them at once: `frame_record`); nothing is copied or allocated for them.
+  // with its start from that mark, so a sample taken on the host's clock falls in a named zone.
+  // `zones` is empty unless the renderer was made with `renderer.frame.zones` on. It is a view of
+  // the timer's own results, not a copy: valid only until the next `begin_frame` refills them (a
+  // record is built from it at once, `frame_record`), so a copy of `Stats::last` kept past that
+  // frame must not read it; `destroy` resets the stats, and with them this view, before the timer
+  // goes.
   i64 first_ns = 0;
   std::span<const gfx::GpuTimer::Zone> zones;
 };
@@ -1553,6 +1556,7 @@ class SceneRenderer {
   FrameCpu frame_cpu_;               // the frame being begun and recorded's, until submit_frame
   u64 device_waits_begun_ = 0;       // this thread's device stops when begin_frame began (R228)
   i64 frame_priority_applied_ = 0;   // the level (0 to 2) last asked of `frame_thread_` (R228)
+  bool frame_zones_ = false;         // `renderer.frame.zones` as `create` read it (R285)
   u32 frame_thread_ = ~0u;
   u64 frame_thread_hold_ = 0;     // a hold on that thread while its priority is the renderer's
   u8 frame_thread_prior_ = 0;     // the priority it had before (`platform::ThreadPriority`)
