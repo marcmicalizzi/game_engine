@@ -242,6 +242,11 @@ try {
   Test-That 'by default an instant is dealt at its period''s start, +0.25 ms' { $r.code -eq 0 -and $r.text -match 'an instant dealt at -SampleAt start, \+0\.250 ms from its timestamp' }
   Test-That 'and the check reads 0.85 ms, tied, with its share and spread' { $r.text -match 'less the nearest resolve zone''s start, 0\.850 ms at the median' -and $r.text -match 'tied: the clocks agree within -TieToleranceMs 1 ms by the resolve''s runs of pixel warps \(3 of 3 recorded frames matched, spread 0\.000 ms\)' }
 
+  # -ToS: the read's window ends 12 ms after the first instant, so the records taken are the two
+  # whose first mark falls in it, and the third frame's run is out of reach of them.
+  $r = Invoke-Read (Join-Path $root 'starts') @('-SampleAt', 'mid', '-ToS', '0.012')
+  Test-That 'a read window takes the records whose first mark falls in it' { $r.code -eq 0 -and $r.text -match '2 frames of the records fall in the capture''s window \(3 carry zones\)' -and $r.text -match 'tied: the clocks agree' }
+
   # M3 of the R285 review: records 60 ms off the capture's clock on 10 ms frames and no labels: no
   # run falls within reach of a recorded resolve, so nothing checked the tie, and it never reads
   # "tied"; every table says it rests on an unchecked tie. (Early, so the records stay inside the

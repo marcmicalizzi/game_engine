@@ -733,7 +733,8 @@ if ($labelFree) {
   $kindOrder = @('pixel', 'compute', 'pixel+compute', 'vtg+pixel', 'vtg', 'vtg+compute', 'vtg+pixel+compute', 'neither')
   $sets = @($kindOrder | Where-Object { $byKind.Contains($_) }) + @($byKind.Keys | Where-Object { $_ -notin $kindOrder })
   foreach ($k in $sets + @('(all)')) {
-    $rows = if ($k -eq '(all)') { $inst } else { $byKind[$k] }
+    # (The unary comma keeps a kind of one instant a list: an `if` enumerates what it returns.)
+    $rows = if ($k -eq '(all)') { , $inst } else { , $byKind[$k] }
     '{0} | {1} | {2:P1} | {3} | {4} | {5} | {6} | {7} | {8} | {9} | {10}' -f $k, $rows.Count, ($rows.Count / [math]::Max(1, $inst.Count)),
       (Format-Q (Get-Quantiles $rows 1)), (Format-Q (Get-Quantiles $rows 8)), (Format-Q (Get-Quantiles $rows 3)), (Format-Q (Get-Quantiles $rows 4)),
       (Format-M (Get-Quantiles $rows 2)), (Format-Q (Get-Quantiles $rows 5)), (Format-Q (Get-Quantiles $rows 6)), (Format-Q (Get-Quantiles $rows 7))
