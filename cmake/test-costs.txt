@@ -153,7 +153,7 @@ renderer shadow_map_tests.cpp 49  # gate-b80-msvc-debug
 renderer reflect_city_tests.cpp 45  # gate-b80-msvc-debug
 renderer motion_tests.cpp 42  # gate-b80-msvc-debug
 renderer field_rest_tests.cpp 35  # gate-b80-msvc-debug
-renderer trail_field_tests.cpp 30  # W222-b81-msvc-debug (RTX 5090 30 s with its lock wait; the TITAN Xp tier 14 s)
+renderer trail_field_tests.cpp 53  # W222-b81-mend-msvc-debug (RTX 5090 53 s with its lock wait, the cull, frame-loop and whole-cell cases added)
 renderer fire_tests.cpp 35  # gate-b79-msvc-debug
 renderer flora_scene_tests.cpp 30  # gate-b80-msvc-debug
 renderer surface_transmit_tests.cpp 30  # gate-b80-msvc-debug

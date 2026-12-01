@@ -191,11 +191,18 @@ Their compiles (`.cost`): `deform` 333 MB and 1.8 s, `deform_trail` 356 MB and 1
 `cmake/shader-costs.txt`. The `_trail` pipelines' register counts were not read. **Culling keeps a
 laid blade**: twenty patches across the frame's left edge, every blade laid the whole way into the
 picture at 1.5 rad, against the same scene with its spheres padded by 100 m: 0 pixels differ
-rasterized, and 0 in id or depth with traced shadows. **The frame loop with the trail on**: a
+rasterized, and 0 in id or depth with traced shadows (the colour differs in 4,563 pixels there, and
+in 3,919 with nothing laid: the reference's own off-screen cut shades the picture). **With the
+trail's padding taken out the case still reads 0**: on this sward the calm rung's padding, or the
+clusters' own spheres, already hold a blade laid at 1.5 rad, so the case is the identity's check
+here and not the padding's proof; a field of stiffer blades, whose calm padding is under the
+trail's, is the case that would fail without it (owed on the W222 row). **The frame loop with the trail on**: a
 walker (`FrameFlora::walker`, the owner's path) crossing twelve patches, stamping as it goes, the
 window moving in the counted half: 0 engine allocations and 0 device buffers on the frame's
 thread over 120 frames, as with the trail off. **Whole cells**: the patches, the camera and the
-stamps moved 2 and 1,000 world cells draw the same bytes as at home.
+stamps moved 2 and 1,000 world cells draw the same bytes as at home. The same counts on the TITAN
+Xp tier (`ENGINE_GFX_TEST_DEVICE=titanxp`: the vertex pipeline, no traced shadows). The trail's
+cases take 53 s in `msvc-debug` with their lock wait.
 
 **Flights** (2026-11-30 22:55 to 00:07; RTX 5090; this row's `msvc-release` engine-view, offscreen,
 the cooked meadow `g249-meadow` with `--terrain-far 0`, 3840 x 2160, `--raster rt --shadows rt`, the
