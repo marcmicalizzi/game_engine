@@ -1,11 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W235",
-  "reason": "W235: tileset.md gains the read-ahead's section and the determinism stance (what may be answered approximately); apps.md one bullet pointing the walk record's version 3 fields there",
-  "date": "2026-11-30",
+  "reason": "W235: tileset.md gains the read-ahead's section, the determinism stance and, on review, the frame thread's waits, the slot's reach and the stand-in pinned on asking; apps.md one bullet pointing the walk record's version 3 fields there",
+  "date": "2026-12-01",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/apps.md": 446,
-    "page:docs/subsystems/tileset.md": 6524
+    "page:docs/subsystems/apps.md": 523,
+    "page:docs/subsystems/tileset.md": 9511
   }
 }

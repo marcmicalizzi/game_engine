@@ -2730,6 +2730,10 @@ struct FrameWalk @version(3) @additive(3) {
   unread: u32 = 0 @since(3)
   ahead_reads: u32 = 0 @since(3)
   ahead_tiles: u32 = 0 @since(3)
+  /// The rest of the fault: tiles those steps and queries found in flight on a read-ahead thread
+  /// and waited for, and the wall milliseconds of every wait for another thread's read they made.
+  frame_waits: u32 = 0 @since(3)
+  frame_wait_ms: f64 = 0 @since(3)
 }
 
 /// **The host's time between frames, by what it did** (W82; docs/subsystems/apps.md, "The frame

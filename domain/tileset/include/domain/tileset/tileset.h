@@ -237,11 +237,12 @@ class TileSet {
   // most `k_hold_side` a side round the centre's tile, read on the set's own thread and **pinned**
   // there, so the cache's FIFO cannot evict them under a caller that keeps asking them, until the
   // slot moves off them or is let go (a radius under 0). Posting reads nothing, waits for no read
-  // and allocates nothing (it is a frame's call; the thread starts on the first post). The slots
-  // hold at most `k_hold_slots * k_hold_side^2` tiles and never more than a quarter of the cache;
-  // the first post also pins the stand-in level whole (`point_mm_seen`).
+  // and allocates nothing (it is a frame's call; the thread starts on the first post). A slot's
+  // region is at most `k_hold_side` tiles a side; the slots together hold at most a quarter of the
+  // cache, the tiles nearest each centre first. The stand-in level (`point_mm_seen`) is pinned
+  // beside them, on that function's first call only, in at most another quarter: at most half.
   static constexpr u32 k_hold_slots = 4;
-  static constexpr u32 k_hold_side = 5;
+  static constexpr u32 k_hold_side = 9;
   void hold(u32 slot, i64 x_mm, i64 z_mm, i64 radius_mm) const noexcept;
   // Returns once every region posted so far is read and pinned: a test's stand-in for the time a
   // frame gives the thread. At once when nothing was ever posted.
@@ -269,7 +270,9 @@ class TileSet {
   // **A point for what is only seen** (W235; tileset.md, "What may be answered approximately"):
   // the exact surface (`point_mm`) where its finest tiles are resident; else the stand-in level's
   // bilinear surface — the first far level, box-filtered, pinned whole by the read-ahead thread —
-  // where there is one; else NaN and `none`. Reads nothing and waits for nothing.
+  // where there is one; else NaN and `none`. Reads nothing and waits for nothing. The first call
+  // asks the thread to pin the stand-in (and answers `none` or `exact` until it has): a set nobody
+  // asks this of pins no stand-in.
   enum class Seen : u8 { none, standin, exact };
   Seen point_mm_seen(i64 x_mm, i64 z_mm, f64& out) const noexcept;
 
@@ -311,6 +314,10 @@ class TileSet {
     u64 most_in_flight = 0;
     // Tiles a request under `ResidentOnly` did not read because they were not resident (W235).
     u64 unread = 0;
+    // Of `hits`, the tiles answered by another caller's read this request waited for (W235): a
+    // tile a request reaches is exactly one of resident (`hits - waited_hits`), read here
+    // (`misses`), or waited for (`waited_hits`). `load_waits` counts the waits themselves.
+    u64 waited_hits = 0;
   };
   ReaderStats reader_stats() const noexcept;
   // `take_max`: the thread's maxima start again after this read, so a caller reads them per frame.

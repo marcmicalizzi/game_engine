@@ -247,9 +247,17 @@ struct WalkTiming {
   // fault: zero while the read-ahead keeps up) and by its drops and teleports (`drop_reads`, the
   // jump's, W239); the drawn ground's asks refused because their tiles were not resident
   // (`unread`: the error statistic skips that tick); and the read-ahead threads' tiles read so far
-  // and held now, with their payload.
+  // and held now, with their payload. `frame_waits` and `frame_wait_ns` are the rest of the fault:
+  // tiles the same steps and queries found in flight on a read-ahead thread and waited for, and
+  // the time every wait for another's read took (a drop's are `drop_waits`/`drop_wait_ns`). Only
+  // steps and `ground_height` are counted; the walker thread's other ground readers (the cast, the
+  // supports, the sound's surface, the flying camera's physics prefetch) are in `reader_misses`.
   u64 frame_reads = 0;
+  u64 frame_waits = 0;
+  u64 frame_wait_ns = 0;
   u64 drop_reads = 0;
+  u64 drop_waits = 0;
+  u64 drop_wait_ns = 0;
   u64 unread = 0;
   u64 ahead_reads = 0;
   u32 ahead_tiles = 0;

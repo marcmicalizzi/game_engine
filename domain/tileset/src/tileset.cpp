@@ -5,6 +5,7 @@
 #include <core/hash/hash.h>
 #include <core/json/json.h>
 #include <core/json/json_value.h>
+#include <core/platform/thread.h>
 #include <core/profiling/startup_trace.h>
 #include <core/schema/json_reflect.h>
 #include <core/time/time.h>
@@ -958,6 +959,7 @@ struct TileSet::Counters {
   std::atomic<u64> runs{0};
   std::atomic<u64> most_in_flight{0};
   std::atomic<u64> unread{0};
+  std::atomic<u64> waited_hits{0};
   std::atomic<u32> resident{0};
   std::atomic<u32> evictions{0};
 };
@@ -1048,6 +1050,7 @@ struct TileSet::Ahead {
   struct Region {
     bool on = false;
     i32 tx0 = 0, tz0 = 0, tx1 = -1, tz1 = -1;
+    i32 cx = 0, cz = 0;  // the centre's tile: the region is read nearest it first
     bool operator==(const Region&) const = default;
   };
   std::mutex mutex;
@@ -1067,6 +1070,8 @@ struct TileSet::Ahead {
   Vector<Cache::Entry*> next;
   Vector<Cache::Entry*> standin;
   bool standin_tried = false;
+  // Set by the first `point_mm_seen`: the stand-in is pinned only for a set that is asked for it.
+  std::atomic<bool> standin_wanted{false};
   // Read by anyone.
   std::atomic<const Level*> standin_level{nullptr};  // published once its tiles are all pinned
   std::atomic<u32> tiles{0};
@@ -1116,6 +1121,7 @@ TileSet::ReaderStats TileSet::reader_stats() const noexcept {
   out.runs = c.runs.load(std::memory_order_relaxed);
   out.most_in_flight = c.most_in_flight.load(std::memory_order_relaxed);
   out.unread = c.unread.load(std::memory_order_relaxed);
+  out.waited_hits = c.waited_hits.load(std::memory_order_relaxed);
   return out;
 }
 
@@ -1327,6 +1333,7 @@ const i32* TileSet::tile(const Level& level, i32 tx, i32 tz, Pins& pins) const n
   const u32 entry_at = level.archive.find(tx, tz);
   {
     TimedLock lock(mutex_, *counters_);
+    bool waited = false;  // for another caller's read of this tile (W235: counted apart)
     for (;;) {
       const u32* found = cache.index.find_value(key);
       if (found == nullptr) break;
@@ -1337,6 +1344,10 @@ const i32* TileSet::tile(const Level& level, i32 tx, i32 tz, Pins& pins) const n
         entry.pins.fetch_add(1, std::memory_order_relaxed);
         cache.hint(want, &entry);
         count_hit(*counters_);
+        if (waited) {
+          counters_->waited_hits.fetch_add(1, std::memory_order_relaxed);
+          ++t_reader.waited_hits;
+        }
         const i32* grid = entry.grid.load(std::memory_order_relaxed);
         pins.pins[pins.count] = Pins::Pin{key, &entry, grid};
         pins.last = pins.count++;
@@ -1346,6 +1357,7 @@ const i32* TileSet::tile(const Level& level, i32 tx, i32 tz, Pins& pins) const n
       // under `ResidentOnly`, refused instead (W235).
       if (t_resident_only > 0) break;
       lock.wait(cache.ready);
+      waited = true;
     }
     // **Resident answers only** (W235): no read, no claim, no wait.
     if (t_resident_only > 0) {
@@ -1851,6 +1863,8 @@ void TileSet::hold(u32 slot, i64 x_mm, i64 z_mm, i64 radius_mm) const noexcept {
     const i32 cx = tile_of(x, f.imin, f.imax);
     const i32 cz = tile_of(z, f.jmin, f.jmax);
     region.on = true;
+    region.cx = cx;
+    region.cz = cz;
     region.tx0 = std::max(tile_of(x - reach, f.imin, f.imax), cx - half);
     region.tx1 = std::min(tile_of(x + reach + s, f.imin, f.imax), cx + half);
     region.tz0 = std::max(tile_of(z - reach, f.jmin, f.jmax), cz - half);
@@ -1951,6 +1965,9 @@ void TileSet::pin_standin() const noexcept {
 // The thread: each generation of posted regions read (what is not resident, as one batch) and
 // pinned, the tiles no region names any more let go, then the generation marked served.
 void TileSet::ahead_run() const noexcept {
+  // A thread of its own rather than `core/jobs`: it blocks on disk for whole batches, which a
+  // pinned compute pool must never do (tileset.md, "Reading ahead of a walker").
+  (void)platform::set_current_thread_name("tileset read-ahead");
   Ahead& a = *ahead_;
   const Level& f = *levels_[0];
   const u32 cap = std::max<u32>(
@@ -1972,13 +1989,22 @@ void TileSet::ahead_run() const noexcept {
         regions[k] = a.slots[k];
       generation = a.posted;
     }
-    if (!a.standin_tried) pin_standin();
+    if (!a.standin_tried && a.standin_wanted.load(std::memory_order_acquire)) pin_standin();
+    // Nearest first, ring by ring round every slot's centre, so when the regions together pass the
+    // cap it keeps the tiles nearest the feet and the lead, never one side of a region.
     a.want.clear();
-    for (const Ahead::Region& r : regions) {
-      if (!r.on) continue;
-      for (i32 tz = r.tz0; tz <= r.tz1; ++tz)
-        for (i32 tx = r.tx0; tx <= r.tx1; ++tx)
-          if (a.want.size() < cap) a.want.push_back(archive::tile_key(tx, tz));
+    for (i32 ring = 0; ring < static_cast<i32>(k_hold_side); ++ring) {
+      for (const Ahead::Region& r : regions) {
+        if (!r.on) continue;
+        for (i32 tz = std::max(r.tz0, r.cz - ring); tz <= std::min(r.tz1, r.cz + ring); ++tz) {
+          for (i32 tx = std::max(r.tx0, r.cx - ring); tx <= std::min(r.tx1, r.cx + ring); ++tx) {
+            const i32 dx = tx > r.cx ? tx - r.cx : r.cx - tx;
+            const i32 dz = tz > r.cz ? tz - r.cz : r.cz - tz;
+            if (std::max(dx, dz) == ring && a.want.size() < cap)
+              a.want.push_back(archive::tile_key(tx, tz));
+          }
+        }
+      }
     }
     std::sort(a.want.begin(), a.want.end());
     a.want.erase(std::unique(a.want.begin(), a.want.end()), a.want.end());
@@ -2040,6 +2066,7 @@ void TileSet::stop_ahead() const noexcept {
   a.held_keys.clear();
   a.standin.clear();
   a.standin_tried = false;
+  a.standin_wanted.store(false, std::memory_order_relaxed);
   a.standin_level.store(nullptr, std::memory_order_release);
   a.tiles.store(0, std::memory_order_relaxed);
   a.standin_tiles.store(0, std::memory_order_relaxed);
@@ -2055,6 +2082,17 @@ void TileSet::stop_ahead() const noexcept {
 TileSet::Seen TileSet::point_mm_seen(i64 x_mm, i64 z_mm, f64& out) const noexcept {
   out = std::numeric_limits<f64>::quiet_NaN();
   if (!is_open()) return Seen::none;
+  // **Pinned on first asking** (W235): a set nobody asks for a seen point pins no stand-in.
+  Ahead& a = *ahead_;
+  if (!a.standin_wanted.load(std::memory_order_acquire)) {
+    {
+      const std::lock_guard<std::mutex> lock(a.mutex);
+      a.standin_wanted.store(true, std::memory_order_release);
+      ++a.posted;
+      if (!a.thread.joinable()) a.thread = std::thread([this] { ahead_run(); });
+    }
+    a.wake.notify_one();
+  }
   const ResidentOnly only;
   Pins pins(*this);
   const f64 exact = point_mm_pinned(x_mm, z_mm, pins);

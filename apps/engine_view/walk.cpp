@@ -30,14 +30,22 @@ namespace engine::view {
 namespace {
 
 // **The read-ahead's seam to an authored ground** (W235), one block for a build with and without
-// the capability: `ReadCount` adds the tiles this thread reads from disk inside a scope to `into`;
-// `SeenAsk` makes the drawn ground's ask answer from resident tiles alone while the read-ahead is
-// on, and says whether it was refused; `HeldSet` is the set a provider or a source reads, whose
-// regions `hold` posts and whose held tiles `add_held` counts.
+// the capability: `ReadCount` adds the tiles this thread reads from disk inside a scope to `reads`,
+// the tiles it waited for another thread's read of to `waits`, and every such wait's time to
+// `wait_ns`; `SeenAsk` makes the drawn ground's ask answer from resident tiles alone while the
+// read-ahead is on, and says whether it was refused; `HeldSet` is the set a provider or a source
+// reads, whose regions `hold` posts and whose held tiles `add_held` counts.
 struct ReadCount {
-  u64& into;
-  u64 start = tileset::TileSet::thread_reader_stats().misses;
-  ~ReadCount() { into += tileset::TileSet::thread_reader_stats().misses - start; }
+  u64& reads;
+  u64& waits;
+  u64& wait_ns;
+  tileset::TileSet::ReaderStats start = tileset::TileSet::thread_reader_stats();
+  ~ReadCount() {
+    const tileset::TileSet::ReaderStats now = tileset::TileSet::thread_reader_stats();
+    reads += now.misses - start.misses;
+    waits += now.waited_hits - start.waited_hits;
+    wait_ns += now.load_wait_ns - start.load_wait_ns;
+  }
 };
 struct SeenAsk {
   explicit SeenAsk(bool on) noexcept {
@@ -71,7 +79,9 @@ namespace engine::view {
 namespace {
 
 struct ReadCount {
-  u64& into;
+  u64& reads;
+  u64& waits;
+  u64& wait_ns;
   ~ReadCount() {}
 };
 struct SeenAsk {
@@ -370,6 +380,19 @@ struct Walker::Impl {
       game_asked = false;
     }
   }
+  // Lets go of every region this walker posted, on both sets, so neither keeps its tiles pinned for
+  // a walker that is gone or starting again (the sets' threads let go at their next pass).
+  void release_ahead() noexcept {
+    for (const HeldSet* set : {own_set, drawn_set != own_set ? drawn_set : nullptr}) {
+      if (set == nullptr) continue;
+      for (u32 slot = 0; slot < 3; ++slot)
+        hold(set, slot, 0.0, 0.0, -1);
+    }
+    own_set = nullptr;
+    drawn_set = nullptr;
+    posted = false;
+  }
+  ~Impl() { release_ahead(); }
   void note_ask(f64 x, f64 z) noexcept {
     if (!game_asked) {
       ask_x0 = ask_x1 = x;
@@ -700,6 +723,9 @@ struct Walker::Impl {
       const Query query{timing};
       const i32 ci = static_cast<i32>(i);
       const i32 cj = static_cast<i32>(j);
+      // The cell names no cell until both asks answer: a refused ask may have written part of
+      // `a` or all of it, and a cell still naming the last one would answer it with these.
+      cell.i = std::numeric_limits<i64>::min();
       if (tiled) {
         const f64 still = scene->terrain.time_s;
         const std::span<f32> a(cell.a, 4);
@@ -758,6 +784,7 @@ bool Walker::start(const WalkParams& params, u32 tick_hz, const renderer::SceneD
   (void)tiles;    // the collision's, where the build has it
   (void)proxies;  // likewise
   Impl& w = *impl_;
+  w.release_ahead();  // a walker started again lets go of its last start's regions (W235)
   w.params = params;
   w.eye_now = params.eye_height;
   w.crouched = false;
@@ -1161,7 +1188,7 @@ bool Walker::ground_height(f64 x, f64 z, f64& out) {
   // reads it, so it is never a stand-in; its place joins the region read ahead for the next frame,
   // and a read it still makes here is counted as the fault it is.
   w.note_ask(x, z);
-  const ReadCount counted{w.timing.frame_reads};
+  const ReadCount counted{w.timing.frame_reads, w.timing.frame_waits, w.timing.frame_wait_ns};
   out = static_cast<f64>(w.ground_at(x, z));
   return true;
 }
@@ -1253,7 +1280,7 @@ WorldPos Walker::drop(WorldPos camera) {
   ++w.stats.drops;
   // A drop or a teleport stands on ground it may never have read: its reads are the jump's
   // (W239), counted apart from a step's; the region round it is posted for the frames after.
-  const ReadCount counted{w.timing.drop_reads};
+  const ReadCount counted{w.timing.drop_reads, w.timing.drop_waits, w.timing.drop_wait_ns};
   w.post_ahead(camera);
 #if ENGINE_VIEW_WALK_PHYSICS
   if (w.physical) {
@@ -1321,7 +1348,7 @@ WorldPos Walker::step(const WalkInput& input) {
     }
   } const timed{w.timing};
   // A step's reads from disk on this thread are the fault W235 holds at zero.
-  const ReadCount counted{w.timing.frame_reads};
+  const ReadCount counted{w.timing.frame_reads, w.timing.frame_waits, w.timing.frame_wait_ns};
   ++w.ahead_ticks;
   const Vec3 direction = heading_direction(input);
   const WorldPos before = w.feet;
@@ -1515,7 +1542,10 @@ JsonValue Walker::summary_json() const {
   const WalkTiming t = timing();
   JsonValue reads = JsonValue::object();
   reads.set("frame", t.frame_reads);
+  reads.set("frame_waits", t.frame_waits);
+  reads.set("frame_wait_ms", JsonValue(static_cast<f64>(t.frame_wait_ns) * 1.0e-6));
   reads.set("drop", t.drop_reads);
+  reads.set("drop_waits", t.drop_waits);
   reads.set("unread", t.unread);
   JsonValue ahead = JsonValue::object();
   ahead.set("radius_m", JsonValue(w.ahead_m));
@@ -1664,6 +1694,8 @@ scene::FrameWalk WalkProbe::end() noexcept {
   out.unread = count_of(t.unread - timing_.unread);
   out.ahead_reads = count_of(t.ahead_reads - timing_.ahead_reads);
   out.ahead_tiles = t.ahead_tiles;
+  out.frame_waits = count_of(t.frame_waits - timing_.frame_waits);
+  out.frame_wait_ms = ms_of(t.frame_wait_ns - timing_.frame_wait_ns);
   timing_ = t;
   thread_ = thread;
   all_ = all;

@@ -1305,6 +1305,7 @@ struct Walked {
   u64 unread = 0;  // refused under `ResidentOnly` on it
   u32 most_held = 0;
   u64 ahead_reads = 0;
+  u32 standin_tiles = 0;  // nothing asks `point_mm_seen`: none
 };
 
 // A point walked 400 m east along z = 3 m, 40 cm a tick and 8 ticks a frame, through a cold reader,
@@ -1343,6 +1344,7 @@ Walked walk_cold(const WalkSet& s, bool ahead) {
   out.reads = after.misses - before.misses;
   out.unread = after.unread - before.unread;
   out.ahead_reads = set.hold_stats().reads;
+  out.standin_tiles = set.hold_stats().standin_tiles;
   return out;
 }
 
@@ -1365,6 +1367,7 @@ TEST_CASE("tileset: a walk read ahead leaves its asking thread nothing to read")
   CHECK(ahead.ahead_reads > 0);
   CHECK(ahead.most_held > 0);
   CHECK(ahead.most_held <= TileSet::k_hold_side * TileSet::k_hold_side);
+  CHECK(ahead.standin_tiles == 0);
 }
 
 // **A point for what is only seen** (W235; tileset.md, "What may be answered approximately"):
@@ -1466,4 +1469,54 @@ TEST_CASE("tileset: a window under ResidentOnly is refused cold and answered res
   }
   CHECK(a == b);
   CHECK(TileSet::thread_reader_stats().misses == warm);
+}
+
+// **Every tile an ask reaches is counted once, whoever wins the race** (W235; tileset.md, "Reading
+// ahead of a walker"): an asker that never gives the read-ahead thread its time (no `settle`) posts
+// a region and at once asks a point in its middle tile, after a spin that differs from tile to
+// tile, so the read-ahead thread may not have woken, may be reading the tile, or may be done. The
+// asker then finds the tile resident, reads it itself, or waits for the thread's read in flight,
+// as the race falls: no count here assumes which. What is held is the accounting: each ask is
+// exactly one of the three, and an ask that waited for another's read is never counted resident.
+TEST_CASE("tileset: an ask that races the read-ahead is resident, read here, or waited for") {
+  WalkSet s;
+  TileSet set(k_walk_cache);
+  REQUIRE_MESSAGE(set.open(s.built.manifest, s.error), s.error);
+  u64 asks = 0;
+  u64 resident = 0;
+  u64 read_here = 0;
+  u64 waited = 0;
+  u64 neither = 0;
+  for (i32 tz = -16; tz < 16; ++tz) {
+    for (i32 tx = -16; tx < 16; ++tx) {
+      // The middle of tile (tx, tz): 16 cells of 1 m, so every point the ask reads is that tile's.
+      const i64 x = (i64{tx} * 16 + 8) * 1000;
+      const i64 z = (i64{tz} * 16 + 8) * 1000;
+      set.hold(0, x, z, 0);
+      const u32 spins = static_cast<u32>((tx * 7 + tz * 13) & 31) * 16;
+      for (u32 spin = 0; spin < spins; ++spin)
+        std::this_thread::yield();
+      const TileSet::ReaderStats before = TileSet::thread_reader_stats();
+      CHECK(std::isfinite(set.point_mm(x + 300, z + 300)));
+      const TileSet::ReaderStats after = TileSet::thread_reader_stats();
+      const u64 hits = after.hits - before.hits;
+      const u64 misses = after.misses - before.misses;
+      const u64 waited_hits = after.waited_hits - before.waited_hits;
+      const u64 waits = after.load_waits - before.load_waits;
+      ++asks;
+      if (hits == 1 && misses == 0 && waited_hits == 0 && waits == 0)
+        ++resident;
+      else if (hits == 0 && misses == 1 && waited_hits == 0)
+        ++read_here;
+      else if (hits == 1 && misses == 0 && waited_hits == 1 && waits > 0)
+        ++waited;
+      else
+        ++neither;
+    }
+  }
+  MESSAGE(asks << " asks racing the read-ahead: " << resident << " resident, " << read_here
+               << " read here, " << waited << " waited for its read");
+  CHECK(asks == 32 * 32);
+  CHECK(neither == 0);
+  CHECK(resident + read_here + waited == asks);
 }

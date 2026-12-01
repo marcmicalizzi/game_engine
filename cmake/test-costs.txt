@@ -56,7 +56,6 @@ engine_view tiles_view_tests.cpp 24  # b60-msvc-debug
 engine_view ruins_view_tests.cpp 23  # b60-msvc-release
 engine_view game_end_tests.cpp 20  # b60-msvc-release
 engine_view player_gait_tests.cpp 20  # b60-msvc-release
-engine_view walk_ground_tests.cpp 16  # b81-W235 msvc-debug, the file alone
 engine_view player_look_tests.cpp 15  # b60-msvc-release
 engine_view walk_ruins_view_tests.cpp 14  # b60-msvc-debug
 engine_view game_hud_tests.cpp 13  # b60-msvc-debug
@@ -66,6 +65,7 @@ engine_view walk_tests.cpp 6  # b60-msvc-debug
 engine_view game_placements_tests.cpp 4  # b60-msvc-debug
 engine_view game_runner_tests.cpp 4  # b60-msvc-debug
 engine_view player_boom_tests.cpp 4  # b60-msvc-debug
+engine_view walk_ground_tests.cpp 3  # b81-W235 msvc-debug, the file alone (2.3 s)
 engine_view far_tests.cpp 2  # b60-msvc-no-ecs
 engine_view anim_lod_tests.cpp 1  # b60-msvc-debug
 engine_view fly_tests.cpp 1  # b60-msvc-debug
