@@ -8,10 +8,10 @@ From the repository's root, a release build, in a window. Once per checkout firs
 
 ```powershell
 build\msvc-release\bin\engine-content.exe matgen --out content\materials\generated --role ground/soil
-build\msvc-release\bin\engine-view.exe --scene content\test-scenes\live-water-hollow\scene.json --camera-path content\test-scenes\live-water-hollow\camera.json --materials content\materials --ddc ddc --width 1280 --height 720 --lod 1e-30
+build\msvc-release\bin\engine-view.exe --scene content\test-scenes\live-water-hollow\scene.json --camera-path content\test-scenes\live-water-hollow\camera.json --materials content\materials --ddc ddc --width 1280 --height 720
 ```
 
-An installed copy outside a checkout is named by its own path in place of `build\msvc-release\bin\` and needs exactly these roots: it finds nothing by walking up from itself, so `matgen` refuses without `--out`, and engine-view finds no material sets without `--materials` and no derived-data cache without `--ddc`. `--lod 1e-30` asks for the finest level everywhere (the flag refuses 0): at the default level the grid's coarser clusters cut the pond's surface into ledges, and nothing in the scene can ask for the finest level of one body yet.
+An installed copy outside a checkout is named by its own path in place of `build\msvc-release\bin\` and needs exactly these roots: it finds nothing by walking up from itself, so `matgen` refuses without `--out`, and engine-view finds no material sets without `--materials` and no derived-data cache without `--ddc`. The water body draws at its finest level at any `--lod` (W226, 2026-11-30: until then the command carried `--lod 1e-30`, since at the default level the grid's coarser clusters cut the pond's surface into ledges).
 
 The camera stands still 7 m up on the east side of the pond, looking west up the slope towards a late afternoon sun low over the ridge. The water's clock starts with the window.
 
@@ -50,5 +50,5 @@ Measured on the RTX 5090 (2026-11-29, offscreen, 18,000 frames: `msvc-debug` at 
 The captures, offscreen (`--raster rt` for the ray path; five minutes is 18,000 frames):
 
 ```powershell
-build\msvc-release\bin\engine-view.exe --scene content\test-scenes\live-water-hollow\scene.json --camera-path content\test-scenes\live-water-hollow\camera.json --materials content\materials --ddc ddc --offscreen --audio off --frames 18000 --capture-every 120 --width 1280 --height 720 --lod 1e-30 --capture hollow.png
+build\msvc-release\bin\engine-view.exe --scene content\test-scenes\live-water-hollow\scene.json --camera-path content\test-scenes\live-water-hollow\camera.json --materials content\materials --ddc ddc --offscreen --audio off --frames 18000 --capture-every 120 --width 1280 --height 720 --capture hollow.png
 ```

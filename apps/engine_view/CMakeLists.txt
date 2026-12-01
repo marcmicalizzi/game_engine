@@ -155,6 +155,8 @@ list(APPEND _view_tests tests/live_water_view_tests.cpp)
 list(APPEND _view_tests tests/live_water_claim_tests.cpp)  # R266: a start body is not drawn twice
 # A live domain beside the scene's baked water (W223): the rule by the drawn water, the edges.
 list(APPEND _view_tests tests/live_water_meets_tests.cpp)
+# A live grid body at its finest level at any `--lod` (W226): the ids at two thresholds.
+list(APPEND _view_tests tests/live_water_lod_tests.cpp)
 if(TARGET engine::world)
   # `--world`: a streamed scene's tile ring with the camera as its observer (world_view.cpp,
   # docs/subsystems/world.md). The world capability is optional (ADR-0027), so this is the same
@@ -310,6 +312,9 @@ if(TARGET engine::water)
   if(TARGET engine_engine_view_tests)
     target_compile_definitions(engine_engine_view_tests PRIVATE ENGINE_VIEW_WATER=1)
   endif()
+elseif(TARGET engine_engine_view_tests)
+  # Read as a value by tests/live_water_lod_tests.cpp (W226), so it is always defined there.
+  target_compile_definitions(engine_engine_view_tests PRIVATE ENGINE_VIEW_WATER=0)
 endif()
 if(TARGET engine::water_live)
   target_compile_definitions(engine_engine_view PRIVATE ENGINE_VIEW_WATER_LIVE=1)

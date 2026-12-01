@@ -163,6 +163,13 @@ struct ClusterLodOptions {
   // (`measure_mask_cover`). It moves no geometry: the triangles, the vertices and the geometric
   // errors of a part are the same with it and without.
   f32 mask_cover = 0.0f;
+
+  // **One level, drawn at any threshold** (W226; geometry.md, "A mesh built at one level"): the
+  // source's clusters, grouped as the first pass groups them, each group terminal (its parent error
+  // `k_lod_terminal_error`), and nothing simplified, so the cut is the finest level whatever the
+  // threshold and the coarse levels cost no memory. For a mesh whose coarse levels' errors do not
+  // say what they lose (a rest pose another pass moves). False builds every level, byte for byte.
+  bool finest_only = false;
 };
 
 // The options an imported mesh's levels are built with: the caller's, with the loose-island rule

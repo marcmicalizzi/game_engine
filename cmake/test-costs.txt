@@ -50,6 +50,7 @@ engine_view live_water_claim_tests.cpp 45  # b80-water, estimated (R266's file, 
 engine_view view_tests.cpp 43  # b60-msvc-release
 engine_view live_water_view_tests.cpp 40  # b80-water, estimated (W225's case flies 18,000 frames, about 40 s by its coordinator; the file's other cases not timed; not timed by the join)
 engine_view game_props_view_tests.cpp 30  # b60-msvc-debug
+engine_view live_water_lod_tests.cpp 30  # W226, estimated (four engine-view runs of 60 frames at 320 x 180, 2026-11-30; not timed: each waited on the card's line)
 engine_view walk_water_view_tests.cpp 25  # b60-msvc-debug
 engine_view tiles_view_tests.cpp 24  # b60-msvc-debug
 engine_view ruins_view_tests.cpp 23  # b60-msvc-release

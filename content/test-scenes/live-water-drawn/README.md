@@ -12,7 +12,6 @@ several cells.
 build/msvc-debug/bin/engine-view --scene content/test-scenes/live-water-drawn/scene.json --camera-path content/test-scenes/live-water-drawn/camera.json --offscreen --audio off --frames 300 --capture-every 60 --capture <out>.png --raster rt
 ```
 
-At the default LOD the cluster DAG, fit to the flat rest pose, may draw a coarser cluster where the
-state is samples apart; from this camera the picture shows the same surface and front as with
---lod 1e-30 (the leaves wherever a parent's error is above it; the flag refuses 0), though not
-the same bytes. Farther away it coarsens: a grid that keeps its finest level is not built yet.
+The body draws at its finest level at any LOD (W226, 2026-11-30): its rest pose is parked flat, so
+its file is built at one level, and the body's ids at the default level are those at --lod 1e-30
+(`apps/engine_view/tests/live_water_lod_tests.cpp`, on this scene one second into the break).

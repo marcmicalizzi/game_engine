@@ -228,12 +228,21 @@ inline constexpr u8 k_no_ring = 0xFFu;
 // in the tree — the sward's, the wetland's, the litter's — a missing-field error on Clang and GCC
 // (`-Wmissing-field-initializers`; MSVC says nothing), in files that had nothing to say about a
 // recipe. The arguments past the name default to what a file's mesh has.
+//
+// **`finest_only`: the mesh draws at its finest level at any threshold** (W226; scene_gen.md, "A
+// mesh drawn at its finest level"): the reader builds its file at one level
+// (`geometry::ClusterLodOptions::finest_only`), under a cache key of its own. For a mesh whose
+// coarse levels' errors do not say what they lose — a rest pose another pass moves, which a
+// simplifier measures as flat — so any generator may set it; the reader honours it where it
+// builds a DAG from a glTF and nowhere else (a `.clusters` file and a recipe are built as they
+// say).
 struct PlacementMesh {
   std::string path;
   std::string name;
   u64 hash = 0;
   std::string recipe;
   f32 reach = 0.0f;
+  bool finest_only = false;
 
   PlacementMesh() = default;
   PlacementMesh(std::string mesh_path, std::string mesh_name, u64 mesh_hash = 0,
@@ -398,8 +407,9 @@ struct PlacementGeneratorDesc {
   // nothing"): a material stating `KHR_materials_ior` or `KHR_materials_specular` at other than
   // their defaults. The rule is the masked one above: the resolve's declared lines are chosen when
   // the scene is made, so a generator whose tiles may hand such a material says so here, and one
-  // that hands it without saying so has it drawn at the stand-in's 4 %, said once a mesh for the scene's life. It costs
-  // a scene what its first declared material costs any scene (about 0.12 ms of resolve on the erg).
+  // that hands it without saying so has it drawn at the stand-in's 4 %, said once a mesh for the
+  // scene's life. It costs a scene what its first declared material costs any scene (about 0.12 ms
+  // of resolve on the erg).
   bool tile_meshes_specular = false;
   // **What the entry plans for the ground** (R144; `GroundPlan`; scene_gen.md, "What an entry
   // plans for the ground"): its edits of the heights and its openings, for the host to add to the
