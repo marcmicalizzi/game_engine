@@ -49,6 +49,8 @@ void GpuScene::measure_flora_padding() {
   flora_hold_max_ = 0.0f;
   flora_has_field_ = false;
   flora_field_hold_ = k_flora_max_wind;
+  // W222: the trail's switch and shape, read here once for the session (trail_field.h, `arm`).
+  trail_.arm(trail_enabled_tunable(), k_joint_slots);
   const geometry::ClusterMesh& mesh = data_->lod.mesh;
   for (u32 m = 0; m < flora_meshes_.size() && m < data_->sources.size(); ++m) {
     const FloraMesh& tree = flora_meshes_[m];
@@ -63,6 +65,18 @@ void GpuScene::measure_flora_padding() {
         k_flora_calm_load);
     if (tree.field) {
       flora_has_field_ = true;
+      // A laid blade turns about its root by up to the trail's angle, whatever its compliance: its
+      // instances are padded for the larger of that and the wind's rung (M2; trail-in-cover.md).
+      if (trail_.on()) {
+        trail_.set_padding(
+            m, flora_padding_at_angle(
+                   tree,
+                   std::span<const Vec3>(mesh.vertices.data() + data_->parts[m].first_vertex,
+                                         source.motion_vertices.size()),
+                   std::span<const geometry::ClusterFileMotionVertex>(
+                       source.motion_vertices.data(), source.motion_vertices.size()),
+                   trail_.field().config().angle));
+      }
       flora_field_hold_ = std::min(flora_field_hold_, tree.hold);
       flora_ladder_top_ = std::max(flora_ladder_top_, flora_field_load(tree.hold, tree.hold));
     } else {

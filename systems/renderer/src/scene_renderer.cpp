@@ -41,6 +41,7 @@
 #include <shaders/alpha_coverage.spv.h>
 #include <shaders/clas_chunks.spv.h>
 #include <shaders/clas_records.spv.h>
+#include <shaders/clas_records_trail.spv.h>
 #include <shaders/cluster_cull.spv.h>
 #include <shaders/cluster_mesh.spv.h>
 #include <shaders/cluster_sw_raster.spv.h>
@@ -48,6 +49,8 @@
 #include <shaders/cluster_vertex_indexed.spv.h>
 #include <shaders/deform.spv.h>
 #include <shaders/deform_alloc.spv.h>
+#include <shaders/deform_alloc_trail.spv.h>
+#include <shaders/deform_trail.spv.h>
 #include <shaders/fold_args.spv.h>
 #include <shaders/frame_encode.spv.h>
 #include <shaders/gi_update.spv.h>
@@ -991,6 +994,13 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   shaders_.add_embedded("deform", shaders::k_deform_spirv, shaders::k_deform_spirv_size);
   shaders_.add_embedded("deform_alloc", shaders::k_deform_alloc_spirv,
                         shaders::k_deform_alloc_spirv_size);
+  // W222: the three with the walker's trail, which a session loads only with it on (trail_field.h).
+  shaders_.add_embedded("deform_trail", shaders::k_deform_trail_spirv,
+                        shaders::k_deform_trail_spirv_size);
+  shaders_.add_embedded("deform_alloc_trail", shaders::k_deform_alloc_trail_spirv,
+                        shaders::k_deform_alloc_trail_spirv_size);
+  shaders_.add_embedded("clas_records_trail", shaders::k_clas_records_trail_spirv,
+                        shaders::k_clas_records_trail_spirv_size);
   shaders_.add_embedded("pair_expand", shaders::k_pair_expand_spirv,
                         shaders::k_pair_expand_spirv_size);
   shaders_.add_embedded("motion", shaders::k_motion_spirv, shaders::k_motion_spirv_size);
@@ -1547,8 +1557,11 @@ bool SceneRenderer::create_pipelines(std::string* error) {
   if (resolve == nullptr || vertex == nullptr) return false;
   gfx::BindlessSet& bindless = scene_->bindless();
   if (resolved_.deform_pass) {
-    const gfx::Shader* deform = shaders_.get("deform", error);
-    const gfx::Shader* alloc = deform != nullptr ? shaders_.get("deform_alloc", error) : nullptr;
+    const bool trail = scene_->trail().on();  // W222: chosen once, at the load
+    const gfx::Shader* deform = shaders_.get(trail ? "deform_trail" : "deform", error);
+    const gfx::Shader* alloc =
+        deform != nullptr ? shaders_.get(trail ? "deform_alloc_trail" : "deform_alloc", error)
+                          : nullptr;
     if (alloc == nullptr ||
         !gfx::create_compute_pipeline(device, deform->module, "deform_main", {},
                                       sizeof(gfx::DeformParams), pipelines_.deform, error) ||
@@ -1576,7 +1589,8 @@ bool SceneRenderer::create_pipelines(std::string* error) {
     }
   }
   if (resolved_.rt_chain) {
-    const gfx::Shader* records = shaders_.get("clas_records", error);
+    const gfx::Shader* records =
+        shaders_.get(scene_->trail().on() ? "clas_records_trail" : "clas_records", error);
     const gfx::Shader* references =
         records != nullptr ? shaders_.get("tlas_references", error) : nullptr;
     const gfx::Shader* chunks =
@@ -3574,6 +3588,40 @@ void record_fold_args(gfx::CommandList cb, const gfx::ComputePipeline& fold, u64
 // ends, so bracketing each view separately orders the views on the queue. The per-view numbers are
 // therefore what each view costs on its own, and their sum is what the frame costs measured this
 // way — an upper bound on what the views would cost if the driver were free to overlap them.
+namespace {
+
+// **The walker's trail** (W222; trail_field.h): the rows of this slot's region the field changed,
+// from the slot's staging into the slot's device-local region the pool pass reads, before it. The
+// slot's region is read by its own frame and, for the motion pool's last-frame pose, by the next
+// one, which may still be in flight: on a frame that copies, the buffer is imported as last read
+// everywhere, as the record upload's are, so the copy's first barrier waits for them. A frame
+// with no row changed copies nothing; the pool pass declares the read of what this returns.
+gfx::RgBuffer add_trail_upload(gfx::RenderGraph& graph, GpuScene& scene) {
+  if (!scene.trail().cells().buffer.valid()) return gfx::RgBuffer{};
+  const bool copies = !scene.trail().copies().empty();
+  const gfx::RgBuffer cells =
+      copies ? graph.import_buffer("trail cells", scene.trail().cells(),
+                                   gfx::PipelineStage::AllCommands, gfx::MemoryAccess::MemoryRead)
+             : graph.import_buffer("trail cells", scene.trail().cells());
+  if (!copies) return cells;
+  const gfx::RgBuffer staging =
+      graph.import_buffer("trail staging", scene.trail().staging(), gfx::PipelineStage::Host,
+                          gfx::MemoryAccess::HostWrite);
+  graph.add_pass(
+      "trail upload", gfx::PassKind::Transfer,
+      [cells, staging](gfx::PassBuilder& b) {
+        b.read(staging, gfx::Access::TransferRead);
+        b.write(cells, gfx::Access::TransferWrite);
+      },
+      [&scene](gfx::CommandList cb, gfx::RenderGraph&) {
+        cb.copy_buffer(scene.trail().staging().buffer, scene.trail().cells().buffer,
+                       scene.trail().copies());
+      });
+  return cells;
+}
+
+}  // namespace
+
 bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_handle,
                                  std::string* error) {
   GpuScene& scene = *scene_;
@@ -5756,6 +5804,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
         });
   }
 
+  const gfx::RgBuffer rg_trail = add_trail_upload(graph, scene);  // W222 (trail_field.h)
   // **The water's wind** (W136; scene_wind.h): each moved body's wave table into its material
   // entries and its surface into its record, written inline (half a kilobyte each). Like the
   // record upload, the buffers were imported as last read everywhere, so the barrier waits for the
@@ -6103,6 +6152,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
           if (motion_pool) b.write(rg_prev_pool, gfx::Access::ComputeWrite);
           for (const gfx::RgBuffer r : scene.water_live_reads(&graph))  // W192: a live body's state
             b.read(r, gfx::Access::ComputeRead);
+          if (rg_trail.valid()) b.read(rg_trail, gfx::Access::ComputeRead);  // W222
           read_terrain(b);
           read_scene(b, gfx::Access::ComputeRead, false);
         },

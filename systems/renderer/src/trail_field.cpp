@@ -18,18 +18,18 @@ tunables::Bool trail_enabled{
     "renderer.trail.enabled", false,
     "Keep the trail a walker leaves in a field (the sward): blades lie down along the way they "
     "were "
-    "walked and stand up again over the cover's time (W222; off: nothing is kept or allocated)"};
+    "walked and stand up again over the cover's time (W222; read at the load with every "
+    "renderer.trail tunable but eye_stamps; off: the base's shader modules, nothing kept)"};
 tunables::Bool trail_eye_stamps{
     "renderer.trail.eye_stamps", false,
     "With renderer.trail.enabled, a frame with no walker stamps the ground under its eye as a "
     "walker would (a --camera-path flight's trail)"};
-tunables::Float trail_cell_m{
-    "renderer.trail.cell_m", 0.25, 0.05, 4.0,
-    "Metres: the width of one of the trail's cells (read at the first stamp)"};
+tunables::Float trail_cell_m{"renderer.trail.cell_m", 0.25, 0.05, 4.0,
+                             "Metres: the width of one of the trail's cells (read at the load)"};
 tunables::Int trail_cells{
     "renderer.trail.cells", 512, 16, 4096,
     "The trail window's cells a side, rounded down to a power of two (read at "
-    "the first stamp; 512 at 0.25 m is 128 m, 2 MiB on the host)"};
+    "the load; 512 at 0.25 m is 128 m, 2 MiB on the host)"};
 tunables::Float trail_angle{"renderer.trail.angle", 1.2, 0.0, 1.5,
                             "Radians from upright a blade laid the whole way by the trail lies at"};
 tunables::Float trail_pass{
@@ -132,8 +132,13 @@ void TrailField::allocate(const WorldPos& centre) {
   std::memset(cells_.data(), 0, cells_.size() * sizeof(gfx::TrailCell));
   const u32 words = (n + 63) / 64;
   dirty_.resize(u64{slots_} * words);
+  // Every row of every slot dirty: a slot's first upload is the whole ring (zeros round the stamp).
   for (u64& w : dirty_)
-    w = 0;
+    w = ~u64{0};
+  if (n % 64 != 0) {
+    for (u32 s = 0; s < slots_; ++s)
+      dirty_[u64{s} * words + words - 1] = (u64{1} << (n % 64)) - 1;
+  }
   corner_[0] = lattice(centre.x, static_cast<f64>(config_.cell_m)) - static_cast<i32>(n / 2);
   corner_[1] = lattice(centre.z, static_cast<f64>(config_.cell_m)) - static_cast<i32>(n / 2);
   ENGINE_LOG_INFO(log_renderer, "the trail's window", log::field("cells", n),
@@ -323,76 +328,107 @@ u32 TrailWalk::step(TrailField& field, const WorldPos& at, f32 radius_m, f64 tim
   return written;
 }
 
-bool TrailState::frame(const gfx::Device& device, u32 slot, u32 slots, const FrameFlora& flora,
+void TrailState::arm(bool on, u32 slots) {
+  on_ = on;
+  slots_ = slots == 0 ? 1u : slots;
+  field_ = TrailField(trail_config_from_tunables());
+  field_.set_slots(slots_);
+  walker_.reset();
+  eye_.reset();
+}
+
+void TrailState::set_padding(u32 mesh, f32 padding) {
+  if (padding_.size() <= mesh) padding_.resize(u64{mesh} + 1, 0.0f);
+  padding_[mesh] = padding;
+}
+
+bool TrailState::frame(const gfx::Device& device, u32 slot, const FrameFlora& flora,
                        const WorldEye& eye, f64 world_time_s, gfx::FloraFieldFrame& block) {
-  if (!trail_enabled_tunable()) {
+  copies_.clear();
+  copied_bytes_ = 0;
+  if (!on_) {
     field_.frame_words(eye, world_time_s, 0, block);
     return true;
   }
-  configure(slots);
   const WorldPos eye_at{eye_axis(eye.cell.x, eye.local.x, eye.residual.x),
                         eye_axis(eye.cell.y, eye.local.y, eye.residual.y),
                         eye_axis(eye.cell.z, eye.local.z, eye.residual.z)};
   if (flora.walker && flora.walker_radius > 0.0f) {
-    walker_.step(field_, flora.walker_feet, flora.walker_radius, world_time_s);
+    // A walker in the air lays nothing, and lands where it lands: no chord across the jump.
+    if (flora.walker_grounded)
+      walker_.step(field_, flora.walker_feet, flora.walker_radius, world_time_s);
+    else
+      walker_.reset();
     eye_.reset();
   } else if (trail_eye_stamps_tunable()) {
     eye_.step(field_, eye_at, field_.config().radius_m, world_time_s);
     walker_.reset();
   }
   field_.follow(eye_at);
-  if (!field_.allocated() || failed_) {
+  if (!field_.allocated() || failed_ || slot >= slots_) {
     field_.frame_words(eye, world_time_s, 0, block);
     return !failed_;
   }
   const u64 region = field_.host_bytes();
-  if (buffer_.mapped == nullptr) {
+  const u32 side = field_.config().side;
+  if (staging_.mapped == nullptr) {
+    // Once, at the first frame after the first stamp: the slots' device regions the pool pass
+    // reads, the slots' staging the rows go up through, and room for a copy a ring row, so no
+    // later frame allocates. Every row of every slot is dirty then (the field marks them at its
+    // allocation), so the first upload carries the whole ring, zeros and the first stamps.
     std::string error;
-    constexpr gfx::BufferUsage usage =
-        gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
-    if (!gfx::create_buffer(device, region * slots, usage, true, buffer_, &error)) {
+    if (!gfx::create_buffer(device, region * slots_,
+                            gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress |
+                                gfx::BufferUsage::TransferDst,
+                            false, device_, &error) ||
+        !gfx::create_buffer(device, region * slots_, gfx::BufferUsage::TransferSrc, true, staging_,
+                            &error) ||
+        staging_.mapped == nullptr) {
       failed_ = true;
-      ENGINE_LOG_INFO(log_renderer, "the trail's buffer was refused", log::field("error", error));
+      ENGINE_LOG_INFO(log_renderer, "the trail's buffers were refused", log::field("error", error));
+      gfx::destroy_buffer(device, device_);
+      gfx::destroy_buffer(device, staging_);
+      device_ = gfx::BufferResource{};
+      staging_ = gfx::BufferResource{};
       field_.frame_words(eye, world_time_s, 0, block);
       return false;
     }
-    // Every slot's region from the CPU's ring as it is; the rows marked so far are then copied
-    // again below, which is the same bytes.
-    for (u32 s = 0; s < slots; ++s)
-      std::memcpy(static_cast<u8*>(buffer_.mapped) + region * s, field_.cells(), region);
-    device_bytes_ = region * slots;
+    copies_.reserve(side);
+    device_bytes_ = region * slots_;
+    staging_bytes_ = region * slots_;
   }
-  u8* base = static_cast<u8*>(buffer_.mapped) + region * slot;
-  const u64 row_bytes = u64{field_.config().side} * sizeof(gfx::TrailCell);
+  const u64 offset = region * slot;
+  u8* base = static_cast<u8*>(staging_.mapped) + offset;
+  const u64 row_bytes = u64{side} * sizeof(gfx::TrailCell);
   const u8* cells = reinterpret_cast<const u8*>(field_.cells());
+  // The slot's dirty rows, ascending: each into the slot's staging, and a run of neighbours one
+  // copy into the slot's device region at the same offset.
   field_.take_dirty(slot, [&](u32 row) {
     std::memcpy(base + row * row_bytes, cells + row * row_bytes, row_bytes);
+    const u64 at = offset + u64{row} * row_bytes;
+    if (!copies_.empty() && copies_.back().src_offset + copies_.back().size == at) {
+      copies_.back().size += row_bytes;
+    } else {
+      copies_.push_back(gfx::BufferCopy{at, at, row_bytes});
+    }
+    copied_bytes_ += row_bytes;
   });
-  field_.frame_words(eye, world_time_s, buffer_.address + region * slot, block);
+  field_.frame_words(eye, world_time_s, device_.address + offset, block);
   return true;
 }
 
-void TrailState::configure(u32 slots) {
-  if (configured_) return;
-  field_ = TrailField(trail_config_from_tunables());
-  field_.set_slots(slots);
-  configured_ = true;
-}
-
-TrailField& TrailState::field(u32 slots) {
-  configure(slots);
-  return field_;
-}
-
 void TrailState::destroy(const gfx::Device& device) noexcept {
-  gfx::destroy_buffer(device, buffer_);
-  buffer_ = gfx::BufferResource{};
-  device_bytes_ = 0;
+  gfx::destroy_buffer(device, device_);
+  gfx::destroy_buffer(device, staging_);
+  device_ = gfx::BufferResource{};
+  staging_ = gfx::BufferResource{};
+  device_bytes_ = staging_bytes_ = copied_bytes_ = 0;
+  copies_.clear();
+  padding_.clear();
   field_ = TrailField{};
   walker_.reset();
   eye_.reset();
-  configured_ = false;
+  on_ = false;
   failed_ = false;
 }
-
 }  // namespace engine::renderer

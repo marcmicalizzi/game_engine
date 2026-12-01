@@ -1,13 +1,14 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W222",
-  "reason": "W222: the walker's trail (trail_field.h) needs GpuScene's member, its accessor and its include, the frame's one call and its destroy, and a pointer from renderer.md's field kind, flora.md's sward and the experiments index to its own page",
-  "date": "2026-11-30",
+  "reason": "W222: the walker's trail (trail_field.h) needs GpuScene's member, its accessor and its include, the frame's one call and its destroy, and a pointer from renderer.md's field kind, flora.md's sward and the experiments index to its own page; W222's mend: the trail's padding beside the wind's rung in flora_padding_of (M2), the pool pass's read of the trail's device-local cells and the upload's one call in record_frame (the upload itself is a helper outside it), and renderer.md's field kind saying the switch chooses the _trail modules at the load",
+  "date": "2026-12-01",
   "by": "Marc Micalizzi",
   "deltas": {
-    "renderer.gpu_scene_cpp.lines": 2,
+    "renderer.record_frame.lines": 2,
+    "renderer.gpu_scene_cpp.lines": 4,
     "renderer.gpu_scene_h.lines": 3,
-    "page:docs/subsystems/renderer.md": 235,
+    "page:docs/subsystems/renderer.md": 395,
     "page:docs/subsystems/flora.md": 156,
     "page:docs/experiments/README.md": 448
   }

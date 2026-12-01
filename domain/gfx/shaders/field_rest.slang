@@ -33,7 +33,10 @@ struct FloraFieldFrame {
   float4 rest;
   uint field_first;  // the scene's field records: deform entries [first, first + count)
   uint field_count;
-  // The walker's trail (W222; gfx::FloraFieldFrame, gfx::TrailCell; deform.slang, `trail_lean`).
+#ifdef FIELD_TRAIL
+  // The walker's trail (W222; gfx::FloraFieldFrame, gfx::TrailCell; deform.slang, `trail_lean`):
+  // only the `_trail` modules name these words, so a session with `renderer.trail.enabled` off at
+  // load runs the modules the base builds, byte for byte (docs/experiments/trail-in-cover.md).
   uint2 trail_address;  // the ring's address, low and high words; 0: no trail
   float2 trail_corner;  // the window's low corner from the eye, x and z metres
   int2 trail_cell;      // that corner's cell on the world's trail lattice
@@ -45,11 +48,16 @@ struct FloraFieldFrame {
   float trail_rebound_inv;
   float trail_recovery_inv;
   uint reserved;
+#else
+  uint reserved[14];
+#endif
 };
 
+#ifdef FIELD_TRAIL
 bool trail_present(FloraFieldFrame field) {
   return field.trail_address.x != 0u || field.trail_address.y != 0u;
 }
+#endif
 static const uint k_field_frame_bytes = 240;      // gfx::k_flora_field_frame_bytes
 static const float k_field_rest_margin_m = 0.25;  // gfx::k_field_rest_margin_m
 
@@ -83,6 +91,7 @@ bool field_rests(InstanceDesc instance, float3 from_eye, FloraFieldFrame field) 
     precise const float near2 = near * near;
     if (w2 < near2) return false;
   }
+#ifdef FIELD_TRAIL
   // Nor one whose roots the trail's window may reach (W222), widened by a cell and the reach.
   if (trail_present(field)) {
     precise const float widen = reach + field.trail_cell_m;
@@ -93,6 +102,7 @@ bool field_rests(InstanceDesc instance, float3 from_eye, FloraFieldFrame field) 
     precise const float z1 = field.trail_corner.y + span + widen;
     if (from_eye.x > x0 && from_eye.x < x1 && from_eye.z > z0 && from_eye.z < z1) return false;
   }
+#endif
   return true;
 }
 

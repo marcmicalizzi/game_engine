@@ -1152,8 +1152,10 @@ f32 GpuScene::flora_padding_of(u32 mesh) {
   // The rung is the one the records are written to (W154-2): an instance placed during a step's
   // walk is placed as the walk will leave it, never under the hold.
   if (m >= flora_padding_.size()) return 0.0f;
-  return flora_rung_padding(flora_padding_[m], m < flora_meshes_.size() && flora_meshes_[m].field,
-                            flora_rung_load(flora_ladder_.target, flora_ladder_top_));
+  const f32 rung =
+      flora_rung_padding(flora_padding_[m], m < flora_meshes_.size() && flora_meshes_[m].field,
+                         flora_rung_load(flora_ladder_.target, flora_ladder_top_));
+  return std::max(rung, trail_.padding(m));  // W222: a laid blade's reach (trail_field.h)
 }
 
 FloraInstance GpuScene::flora_instance(u32 instance, u32 mesh, u32 first_part,
@@ -3756,7 +3758,7 @@ u64 GpuScene::flora_frame(u32 slot, const FrameFlora& frame, u64 frame_index, f6
     flora_field_frame(to, strength, world_time_s, eye, frame, block, field_rest_.hold,
                       flora_hold_load());
     flora_field_rest(field_rest_, frame, block);  // the far field at rest (R152)
-    trail_.frame(*device_, slot, k_joint_slots, frame, eye, world_time_s, block);  // W222
+    trail_.frame(*device_, slot, frame, eye, world_time_s, block);  // W222
     // The hand-off's clock (G136): what the pool pass counts a patch's load-in age from.
     const u32 tick = handoff_tick();
     std::memcpy(&block.push.w, &tick, sizeof(tick));

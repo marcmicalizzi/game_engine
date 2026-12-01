@@ -5,7 +5,9 @@
 // time every root is upright again and the frame's words are zero, and the window moves under a
 // trail without moving it. Where the flora capability is built, on the card: a sward patch walked
 // across draws differently and its neighbour draws the same bytes, nothing stamped draws the bytes
-// the switch off draws, and after the cover's time the walked patch is its unwalked bytes again.
+// the switch off draws, and after the cover's time the walked patch is its unwalked bytes again;
+// a laid trail across the frame's edge is culled by spheres that hold it, a walker laying a trail
+// allocates nothing in steady state, and a trail moved by whole world cells draws the same bytes.
 
 #include <domain/gfx/flora_motion.h>
 #include <systems/renderer/flora_motion.h>
@@ -246,6 +248,8 @@ TEST_CASE("renderer: a walker stamps by the ground it covers, not by the frames 
 
 #include "shadow_fixture.h"
 
+#include <core/memory/memory.h>
+#include <domain/gfx/resources.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/gpu_scene.h>
@@ -466,4 +470,336 @@ TEST_CASE("renderer: a walked sward patch lies down, its neighbour does not, and
   }
 }
 
+namespace {
+
+// **A general trail scene** (the mend's cases): sward patches at `at` (plus `origin`, whole world
+// cells), lines of stamps along +x at the given z's, passed `passes` times, a camera from `eye` to
+// `target` (plus `origin`), and the instances' own padding `padding` (the reference's "widest").
+struct TrailScene {
+  RasterMode raster = RasterMode::Hardware;
+  ShadowMode shadows = ShadowMode::Off;
+  f32 lod_px = 1.0f;
+  WorldPos origin{};
+  f32 padding = 0.0f;
+  Vec3 eye{0.0f, 4.0f, 5.0f};
+  Vec3 target{0.0f, 0.0f, -0.5f};
+  f32 first_x = -1.5f;  // patches from here along x, `count` of them `step` apart, at z = 0
+  f32 step = 3.0f;
+  u32 count = 2;
+  f32 line_from = -3.0f;
+  f32 line_to = 0.0f;
+  f32 line_z[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+  u32 lines = 1;
+  u32 passes = 2;
+};
+
+bool draw_trail(const gfx::Device& device, const test::TempDir& tmp, const TrailScene& ts,
+                bool stamped, TrailShot& out, std::string& error) {
+  SceneDesc desc;
+  desc.meshes.push_back(tmp.file("sward.flora.json"));
+  desc.ddc = tmp.file("ddc");
+  desc.cache = true;
+  for (u32 i = 0; i < ts.count; ++i) {
+    SceneInstance p;
+    p.mesh = 0;
+    p.origin = ts.origin;
+    p.transform.position = Vec3{ts.first_x + ts.step * static_cast<f32>(i), 0.0f, 0.0f};
+    p.bounds_padding = ts.padding;
+    desc.instances.push_back(p);
+  }
+  SceneData data;
+  if (!load_scene(desc, data, error)) return false;
+  RenderSettings settings;
+  settings.raster = ts.raster;
+  settings.shadows = ts.shadows;
+  settings.lights = ts.shadows != ShadowMode::Off;
+  settings.lod_px = ts.lod_px;
+  ResolvedSettings resolved;
+  resolve_settings(settings, device.features(), &data, resolved);
+  const RenderAvailability availability = check_availability(resolved, device.features());
+  if (availability != RenderAvailability::Ok || !resolved.flora_motion) {
+    out.available = false;
+    out.why = availability != RenderAvailability::Ok ? unavailable_reason(availability, device)
+                                                     : std::string("the field is not posed here");
+    return true;
+  }
+  GpuScene scene;
+  if (!scene.create(device, data, resolved, &error)) return false;
+  SceneRenderer renderer;
+  SceneRenderer::Desc rd;
+  rd.width = k_tw;
+  rd.height = k_th;
+  if (!renderer.create(device, scene, resolved, rd, &error)) return false;
+  const f64 t0 = 50.0;
+  if (stamped) {
+    TrailField& field = scene.trail().field();
+    const f32 strength = trail_stamp_strength(field.config().pass, field.config().step_m, 0.3f);
+    for (u32 pass = 0; pass < ts.passes; ++pass) {
+      for (u32 l = 0; l < ts.lines; ++l) {
+        for (f32 x = ts.line_from; x <= ts.line_to; x += 0.25f) {
+          TrailStamp s;
+          s.at = WorldPos{ts.origin.x + static_cast<f64>(x), ts.origin.y,
+                          ts.origin.z + static_cast<f64>(ts.line_z[l])};
+          s.direction = Vec2{1.0f, 0.0f};
+          s.strength = strength;
+          s.time_s = t0;
+          field.stamp(s);
+        }
+      }
+    }
+  }
+  FrameDesc frame;
+  frame.camera.position = absolute(ts.origin, ts.eye);
+  frame.camera.target = absolute(ts.origin, ts.target);
+  frame.world_time_s = t0 + 1.0;
+  frame.flora.wind_set = true;
+  frame.flora.wind_strength = 0.0f;
+  CaptureChannels channels;
+  channels.ids = true;
+  channels.depth = true;
+  bool ok = renderer.capture(frame, channels, out.frame, &error) &&
+            renderer.capture(frame, channels, out.frame, &error) &&
+            renderer.capture(frame, channels, out.frame, &error);
+  out.device_bytes = scene.trail().device_bytes();
+  out.host_bytes = scene.trail().field().host_bytes();
+  out.allocated = scene.trail().field().allocated();
+  renderer.destroy();
+  scene.destroy();
+  return ok;
+}
+
+void write_sward(const test::TempDir& tmp) {
+  std::ofstream file(tmp.file("sward.flora.json"), std::ios::binary);
+  file << k_trail_sward;
+  REQUIRE(file.good());
+}
+
+}  // namespace
+
+// **Culling never changes the picture with a trail laid** (M2): a row of patches across the
+// frame's left edge, every blade laid the whole way into the picture at the widest angle the
+// tunable takes, and a second row behind the first, so laid tips swing out of the frustum's edge
+// and from behind the patches in front. The instances' spheres are padded for the trail's angle
+// (GpuScene::flora_padding_of); the reference pads them by 100 m, which no cull rejects, at the
+// same cut (`lod_px` so fine both cuts are the leaves). Hardware rasterizer, and with traced
+// shadows where the device traces: 0 pixels differ.
+TEST_CASE("renderer: a laid trail at the frame's edge is culled by spheres that hold it") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const test::TempDir tmp("renderer_trail_cull");
+  REQUIRE(tmp.ok());
+  write_sward(tmp);
+  const TrailTunable cells("renderer.trail.cells", "64");
+  const TrailTunable enabled("renderer.trail.enabled", "true");
+  const TrailTunable angle("renderer.trail.angle", "1.5");
+  const bool traces =
+      gpu.device.features().ray_query && gpu.device.features().acceleration_structure;
+  for (const ShadowMode shadows : {ShadowMode::Off, ShadowMode::RayTraced}) {
+    if (shadows == ShadowMode::RayTraced && !traces) {
+      MESSAGE("traced shadows skipped: the device traces no rays");
+      continue;
+    }
+    CAPTURE(static_cast<u32>(shadows));
+    TrailScene ts;
+    ts.shadows = shadows;
+    ts.lod_px = 0.05f;
+    ts.first_x = -7.0f;
+    ts.step = 0.35f;
+    ts.count = 20;
+    ts.eye = Vec3{0.0f, 1.2f, 3.0f};
+    ts.target = Vec3{0.0f, 0.2f, -1.0f};
+    ts.line_from = -8.0f;
+    ts.line_to = 0.0f;
+    ts.line_z[0] = -0.6f;
+    ts.line_z[1] = -0.3f;
+    ts.line_z[2] = 0.0f;
+    ts.line_z[3] = 0.3f;
+    ts.line_z[4] = 0.6f;
+    ts.lines = 5;
+    ts.passes = 6;
+    std::string error;
+    TrailShot culled;
+    TrailShot widest;
+    TrailShot upright;
+    REQUIRE_MESSAGE(draw_trail(gpu.device, tmp, ts, true, culled, error), error);
+    if (!culled.available) {
+      MESSAGE("unavailable here: " << culled.why);
+      continue;
+    }
+    TrailScene wide = ts;
+    wide.padding = 100.0f;
+    REQUIRE_MESSAGE(draw_trail(gpu.device, tmp, wide, true, widest, error), error);
+    REQUIRE_MESSAGE(draw_trail(gpu.device, tmp, ts, false, upright, error), error);
+    TrailShot upright_widest;
+    REQUIRE_MESSAGE(draw_trail(gpu.device, tmp, wide, false, upright_widest, error), error);
+    u32 covered = 0;
+    u32 lost_ids = 0;  // the visibility buffer: ids and depth
+    for (u32 px = 0; px < k_tw * k_th; ++px) {
+      covered += widest.frame.depth[px] != 0.0f ? 1u : 0u;
+      const bool same =
+          std::memcmp(&culled.frame.ids[u64{px} * k_id_words],
+                      &widest.frame.ids[u64{px} * k_id_words], k_id_words * sizeof(u32)) == 0 &&
+          std::memcmp(&culled.frame.depth[px], &widest.frame.depth[px], sizeof(f32)) == 0;
+      lost_ids += same ? 0u : 1u;
+    }
+    const u32 laid = frame_differs(culled.frame, upright.frame);
+    const u32 lost = frame_differs(culled.frame, widest.frame);
+    const u32 lost_upright = frame_differs(upright.frame, upright_widest.frame);
+    MESSAGE("trail at the edge: " << covered << " pixels drawn, " << laid
+                                  << " moved by the trail; against the unculled reference "
+                                  << lost_ids << " differ in id or depth, " << lost
+                                  << " in anything (" << lost_upright << " with nothing laid)");
+    CHECK(covered > 2000);
+    CHECK(laid > 1000);
+    CHECK(lost_ids == 0);
+    // Rasterized and unshadowed, the whole picture. With traced shadows the visibility buffer: the
+    // reference's own cut off the screen is not the culled run's (its 100 m spheres hold every
+    // cluster at the finest level, the culled run's off-screen casters are at their own), which
+    // shades the picture differently with nothing laid too (`lost_upright`), so its colour is said,
+    // not held.
+    if (shadows == ShadowMode::Off) CHECK(lost == 0);
+  }
+}
+
+// **The frame loop with the trail on allocates nothing** (decision 4; AGENTS.md, "No allocations
+// in the frame loop"): a walker crossing the patches at 1.4 m/s, stamping every frame through the
+// host's own path (`FrameFlora::walker`, as engine-view's walker sets it), the window following
+// it over several moves; over the second half, the frame's thread makes no engine allocation and
+// no device buffer, with the trail on, as with it off.
+TEST_CASE("renderer: a walk laying a trail allocates nothing in steady state") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const test::TempDir tmp("renderer_trail_frames");
+  REQUIRE(tmp.ok());
+  write_sward(tmp);
+  const TrailTunable cells("renderer.trail.cells", "64");
+  static const mem::TagId k_tag = mem::register_tag("trail-walk-frames");
+  u64 allocations[2] = {};
+  u64 buffers[2] = {};
+  u32 stamps = 0;
+  i32 corner_first = 0;
+  i32 corner_last = 0;
+  u64 copied = 0;
+  for (u32 on = 0; on < 2; ++on) {
+    const TrailTunable enabled("renderer.trail.enabled", on != 0 ? "true" : "false");
+    SceneDesc desc;
+    desc.meshes.push_back(tmp.file("sward.flora.json"));
+    desc.ddc = tmp.file("ddc");
+    desc.cache = true;
+    for (u32 i = 0; i < 12; ++i) {
+      SceneInstance p;
+      p.mesh = 0;
+      p.transform.position = Vec3{-2.0f + 3.0f * static_cast<f32>(i), 0.0f, 0.0f};
+      desc.instances.push_back(p);
+    }
+    SceneData data;
+    std::string error;
+    REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+    RenderSettings settings;
+    settings.shadows = ShadowMode::Off;
+    settings.lights = false;
+    ResolvedSettings resolved;
+    resolve_settings(settings, gpu.device.features(), &data, resolved);
+    if (check_availability(resolved, gpu.device.features()) != RenderAvailability::Ok ||
+        !resolved.flora_motion) {
+      MESSAGE("the field is not drawn here");
+      return;
+    }
+    GpuScene scene;
+    REQUIRE_MESSAGE(scene.create(gpu.device, data, resolved, &error), error);
+    SceneRenderer renderer;
+    SceneRenderer::Desc rd;
+    rd.width = k_tw;
+    rd.height = k_th;
+    REQUIRE_MESSAGE(renderer.create(gpu.device, scene, resolved, rd, &error), error);
+    constexpr u32 k_frames = 240;  // 1.4 m/s at 60 Hz for 4 s, then the counted half
+    for (u32 f = 0; f < k_frames; ++f) {
+      // 0.1 m a frame (6 m/s) so the 16 m window moves several times in the counted half.
+      const f64 x = -3.0 + 0.1 * static_cast<f64>(f);
+      FrameDesc frame;
+      frame.frame_index = f;
+      frame.world_time_s = 50.0 + static_cast<f64>(f) / 60.0;
+      frame.camera.position = WorldPos{x, 1.6, 4.0};
+      frame.camera.target = WorldPos{x, 0.0, -1.0};
+      frame.flora.wind_set = true;
+      frame.flora.wind_strength = 0.0f;
+      frame.flora.walker = true;
+      frame.flora.walker_feet = WorldPos{x, 0.0, 0.0};
+      frame.flora.walker_radius = 0.3f;
+      const u64 a0 = mem::stats(k_tag).allocation_count;
+      const u64 b0 = gfx::buffers_created_on_thread();
+      {
+        const mem::TagScope scope(k_tag);
+        renderer.begin_frame();
+        REQUIRE_MESSAGE(renderer.submit_frame(frame, &error) != 0, error);
+      }
+      if (f >= k_frames / 2) {
+        allocations[on] += mem::stats(k_tag).allocation_count - a0;
+        buffers[on] += gfx::buffers_created_on_thread() - b0;
+        if (on != 0) copied += scene.trail().copied_bytes();
+      }
+      if (on != 0 && f == k_frames / 2) corner_first = scene.trail().field().corner_i();
+    }
+    if (on != 0) {
+      stamps = scene.trail().field().stamps();
+      corner_last = scene.trail().field().corner_i();
+    }
+    renderer.destroy();
+    scene.destroy();
+  }
+  MESSAGE("the counted half: " << allocations[0] << " allocations and " << buffers[0]
+                               << " buffers off, " << allocations[1] << " and " << buffers[1]
+                               << " on; " << stamps << " stamps, the window's corner column "
+                               << corner_first << " -> " << corner_last << ", " << copied
+                               << " bytes copied up");
+  CHECK(stamps > 80);                  // 24 m at a stamp every 0.25 m
+  CHECK(corner_last != corner_first);  // the window moved in the counted half
+  CHECK(copied > 0);
+  CHECK(allocations[1] == allocations[0]);
+  CHECK(allocations[1] == 0);
+  CHECK(buffers[1] == 0);
+}
+
+// **A trail moved by whole world cells draws the same bytes** (decision 5; ADR-0053; the model is
+// world_translation_tests.cpp): the patches, the camera and the stamps two cells east and three
+// north of the first draw, and far out (1,000 cells), give the first draw's ids, depth and colour.
+TEST_CASE("renderer: a laid trail moved by whole world cells draws the same bytes") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const test::TempDir tmp("renderer_trail_cells");
+  REQUIRE(tmp.ok());
+  write_sward(tmp);
+  const TrailTunable cells("renderer.trail.cells", "64");
+  const TrailTunable enabled("renderer.trail.enabled", "true");
+  TrailScene ts;
+  std::string error;
+  TrailShot home;
+  REQUIRE_MESSAGE(draw_trail(gpu.device, tmp, ts, true, home, error), error);
+  if (!home.available) {
+    MESSAGE("unavailable here: " << home.why);
+    return;
+  }
+  TrailShot upright;
+  REQUIRE_MESSAGE(draw_trail(gpu.device, tmp, ts, false, upright, error), error);
+  const u32 laid = frame_differs(home.frame, upright.frame);
+  CHECK(laid > 100);
+  for (const f64 cells_out : {2.0, 1000.0}) {
+    TrailScene moved = ts;
+    moved.origin = WorldPos{cells_out * k_world_cell_m, 0.0, -1.5 * cells_out * k_world_cell_m};
+    TrailShot there;
+    REQUIRE_MESSAGE(draw_trail(gpu.device, tmp, moved, true, there, error), error);
+    const u32 differ = frame_differs(home.frame, there.frame);
+    MESSAGE(cells_out << " cells out: " << differ << " pixels differ; the trail moved " << laid);
+    CHECK(differ == 0);
+  }
+}
 #endif  // ENGINE_RENDERER_TESTS_FLORA

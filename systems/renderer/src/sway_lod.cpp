@@ -97,7 +97,8 @@ f32 GpuScene::sway_cap_of(u32 mesh) const noexcept {
 // record may then hold more than the calm padding), its slot's region rewritten only when stale.
 void GpuScene::write_sway_caps(u32 slot) noexcept {
   sway_lod_on_ = sway_caps_.mapped != nullptr && slot < k_joint_slots && calm_cut.get() &&
-                 (flora_ladder_.hold > 0 || flora_ladder_.target > 0 || ladder_walking_);
+                 (flora_ladder_.hold > 0 || flora_ladder_.target > 0 || ladder_walking_ ||
+                  trail_.on());  // W222: the trail's padding is the culling's, not the cut's
   if (!sway_lod_on_ || sway_cap_written_[slot] == sway_cap_version_) return;
   f32* caps = reinterpret_cast<f32*>(static_cast<u8*>(sway_caps_.mapped) +
                                      u64{slot} * sway_cap_count_ * sizeof(f32));

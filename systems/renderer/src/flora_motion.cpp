@@ -640,6 +640,30 @@ void flora_part_poses(const FloraMesh& mesh, const FloraWind& wind, f64 time_s, 
   }
 }
 
+f32 flora_padding_at_angle(const FloraMesh& mesh, std::span<const Vec3> vertices,
+                           std::span<const geometry::ClusterFileMotionVertex> motion,
+                           f32 angle) noexcept {
+  // `flora_bounds_padding`'s sum with every part's most turn `angle`: a rotation by a about a
+  // pivot moves a point at r from it at most a r, and a chain's bends compose.
+  const u32 n = mesh.part_count();
+  if (n == 0 || vertices.size() != motion.size() || !(angle > 0.0f)) return 0.0f;
+  f32 worst = 0.0f;
+  for (u32 v = 0; v < vertices.size(); ++v) {
+    u32 p = motion[v].part;
+    if (p >= n) continue;
+    const Vec3 at = vertices[v];
+    f32 bound = angle * (static_cast<f32>(motion[v].weight) * (1.0f / 65535.0f)) *
+                length(at - mesh.parts[p].pivot);
+    for (u32 guard = 0; guard < 64 && mesh.parts[p].parent != geometry::k_motion_no_parent;
+         ++guard) {
+      p = mesh.parts[p].parent;
+      bound += angle * length(at - mesh.parts[p].pivot);
+    }
+    worst = bound > worst ? bound : worst;
+  }
+  return worst * (1.0f + 1.0e-6f);
+}
+
 f32 flora_bounds_padding(const FloraMesh& mesh, std::span<const Vec3> vertices,
                          std::span<const geometry::ClusterFileMotionVertex> motion,
                          f32 strength) noexcept {

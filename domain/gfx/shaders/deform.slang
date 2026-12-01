@@ -624,6 +624,7 @@ uint field_seed(InstanceDesc instance) {
   return field_hash(h ^ asuint(instance.rows[1].w));
 }
 
+#ifdef FIELD_TRAIL
 // ---- the walker's trail (W222; gfx/flora_motion.h, `trail_lean`, the CPU mirror operation for
 // operation; docs/experiments/trail-in-cover.md). A cell's lean as stamped, recovered by its age on
 // the frame's clock: the share that springs back over its short ramp, the rest over the cover's.
@@ -679,6 +680,7 @@ float2 trail_lean(FloraFieldFrame field, float3 root) {
   }
   return sum;
 }
+#endif  // FIELD_TRAIL: the `_trail` modules only (deform_trail.slang)
 
 void field_vertex(MeshDesc mesh, InstanceDesc instance, DeformDesc deform, uint vertex,
                   out float3 position, out uint normal_word) {
@@ -718,13 +720,19 @@ void field_vertex(MeshDesc mesh, InstanceDesc instance, DeformDesc deform, uint 
   if (fraction == 0) return;  // the root stays where it is
   const float strength = field.wind.z;
   const bool walker = field.walker.w > 0.0;
+#ifdef FIELD_TRAIL
   const bool trail = trail_present(field);
   if (strength <= 0.0 && !walker && !trail) return;  // calm and untouched: the rest pose, to the bit
+#else
+  if (strength <= 0.0 && !walker) return;  // calm and untouched: the rest pose, to the bit
+#endif
   const float3 from_eye = instance_from_eye(instance, field.eye);
   const float3 root = instance_point(instance, from_eye, blade.xyz);  // in the frame's space
+#ifdef FIELD_TRAIL
   // ---- the trail (W222): how far down the walked blades lie and which way, at the root
   const float2 lean = trail ? trail_lean(field, root) : float2(0.0, 0.0);
   const float laid = length(lean);
+#endif
   // ---- the wind: lean and flutter about the axis across it, the gust from the field at the root
   float3 omega = float3(0.0, 0.0, 0.0);
   if (strength > 0.0) {
@@ -745,11 +753,18 @@ void field_vertex(MeshDesc mesh, InstanceDesc instance, DeformDesc deform, uint 
         compliance * strength * field_fade(field, length(root)) *
         ((k_field_lean + k_field_lean_gust * gust) +
          (k_field_flutter + k_field_flutter_gust * gust) * sin(field.wind.w + phase));
+#ifdef FIELD_TRAIL
     // cross(up, to): the axis that turns up towards where the wind blows. The wind moves what
     // stands: a blade laid by the trail takes the share of it that it still stands by.
     omega = float3(field.wind.y, 0.0, -field.wind.x) * (laid > 0.0 ? angle * (1.0 - min(laid, 1.0)) : angle);
+#else
+    // cross(up, to): the axis that turns up towards where the wind blows.
+    omega = float3(field.wind.y, 0.0, -field.wind.x) * angle;
+#endif
   }
+#ifdef FIELD_TRAIL
   if (laid > 0.0) omega += float3(lean.y, 0.0, -lean.x) * field.trail_angle;
+#endif
   // ---- the walker: a blade whose root is within its radius plus the blade's length of the
   // capsule's axis, and within its height, is turned away from it, most at the capsule's skin.
   if (walker) {

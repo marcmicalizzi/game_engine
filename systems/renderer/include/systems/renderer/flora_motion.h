@@ -162,6 +162,8 @@ struct FrameFlora {
   WorldPos walker_feet{};
   f32 walker_radius = 0.3f;
   f32 walker_height = 1.8f;
+  // Whether the walker's feet are on the ground: a walker in the air lays no trail (W222).
+  bool walker_grounded = true;
 };
 
 // The wind at an instance, in the instance's mesh frame: where it blows **to** (a unit vector) and
@@ -339,6 +341,13 @@ void flora_part_poses(const FloraMesh& mesh, const FloraWind& wind, f64 time_s, 
                       const FloraPush& push, u32 ticks, std::span<FloraPartState> state,
                       std::span<gfx::FloraPartPose> out) noexcept;
 
+// **A field mesh's padding at a fixed angle** (W222's trail): the most a vertex moves when every
+// part turns by `angle` radians about its pivot (a hair over, as the rung's), which bounds a blade
+// the trail lays by up to that angle; the larger of it and the rung's bounds a blade the wind and
+// the trail share (the wind takes only what the blade still stands by). 0 for a mesh with no parts.
+f32 flora_padding_at_angle(const FloraMesh& mesh, std::span<const Vec3> vertices,
+                           std::span<const geometry::ClusterFileMotionVertex> motion,
+                           f32 angle) noexcept;
 // A bound on how far any vertex of the mesh leaves its rest position under any wind up to
 // `strength` (by default `k_flora_max_wind`, every wind the sway takes), mesh units: what the
 // instance's spheres are padded by (renderer.md, "The flora stage", "Bounds"). `vertices` and

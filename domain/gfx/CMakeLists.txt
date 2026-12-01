@@ -27,6 +27,8 @@ engine_shaders(NAME gfx SOURCES shaders/cluster_mesh.slang shaders/cluster_cull.
                              shaders/cluster_vertex_indexed.slang shaders/vertex_expand.slang
                              shaders/ray_visibility.slang shaders/clas_records.slang
                              shaders/deform.slang shaders/deform_alloc.slang
+                             # W222: the three with the walker's trail, drawn only when renderer.trail.enabled is on at load.
+                             shaders/deform_trail.slang shaders/deform_alloc_trail.slang shaders/clas_records_trail.slang
                              # T165: folded arguments for the dispatches whose counts the GPU writes.
                              shaders/fold_args.slang
                              shaders/path_trace.slang shaders/pair_expand.slang

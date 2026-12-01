@@ -1562,6 +1562,7 @@ void set_frame_walker(const Walker& walker, bool walking, renderer::FrameFlora& 
   out.walker = walking && walker.available();
   if (!out.walker) return;
   out.walker_feet = walker.feet();
+  out.walker_grounded = walker.on_ground();  // W222: no trail from the air
   out.walker_radius = walker.params().radius;
   // Crouched, the shorter capsule: the fronds a crouching walker passes under stay where they are.
   out.walker_height = walker.crouched() ? walker.params().crouch_height : walker.params().height;

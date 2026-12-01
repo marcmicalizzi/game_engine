@@ -12,15 +12,19 @@
 //   called; the falloff and the blend are products). A cell holds its lean **as stamped** and the
 //   tick it was stamped at; the recovery since is the shader's, from the frame's clock, so a cell
 //   changes only when it is stamped.
-// - **The card's copy follows by rows**: one region per frame slot, each with a bit a ring row
-//   that says the CPU's row changed since the slot was written; a frame copies its slot's dirty
-//   rows and nothing else.
+// - **The card's copy follows by rows**: one device-local region per frame slot, which the pool
+//   pass reads, and one host-visible staging region per slot beside it, each slot with a bit a
+//   ring row that says the CPU's row changed since the slot was written; a frame writes its slot's
+//   dirty rows into the slot's staging and copies those rows, and nothing else, into the slot's
+//   device region in a transfer pass before the pool pass ("trail upload", SceneRenderer).
 // - **The window moves without a copy**: a cell's place in the ring is its lattice index modulo
 //   the side, so moving the window changes its corner and clears only the rows and columns that
 //   left it (they are the ones the new ground takes). A trail inside both windows stays where it
 //   was, byte for byte.
-// - **Absent free**: until the first stamp nothing is allocated, the block's trail words are zero,
-//   and every pipeline and byte is main's; once every stamp has recovered the words are zero again.
+// - **Absent free**: with `renderer.trail.enabled` off at load the pool pass, its allocator and the
+//   chain's records run the base's modules, byte for byte, and nothing here is allocated or read;
+//   on, the `_trail` modules run, and nothing is allocated until the first stamp; once every stamp
+//   has recovered the block's trail words are zero again.
 // - **What a save keeps**: the window's corner and side, the cell width, the ring's cells and the
 //   clock's tick they are counted on. The stamps themselves are not kept: the cells are the state.
 
@@ -30,6 +34,8 @@
 #include <core/math/world.h>
 #include <domain/gfx/flora_motion.h>
 #include <domain/gfx/resources.h>
+
+#include <span>
 
 namespace engine::renderer {
 
@@ -154,32 +160,59 @@ class TrailWalk {
 f32 trail_stamp_strength(f32 pass, f32 step_m, f32 radius_m) noexcept;
 
 // **What a scene keeps for its trail** (GpuScene's): the field, the walker's and the eye's steps,
-// and the card's copy, one region per frame slot, host-visible.
+// and the card's copy: one device-local region per frame slot that the pool pass reads, and a
+// host-visible staging region per slot the dirty rows go up through.
 class TrailState {
  public:
+  // **At load, once** (GpuScene, with the scene's frame slots): `renderer.trail.enabled` and the
+  // field's shape and response are read here and nowhere after, so the switch, the shader modules
+  // (SceneRenderer: the `_trail` three only when on) and the padding agree for the session.
+  void arm(bool on, u32 slots);
+  bool on() const noexcept { return on_; }
   // The frame's part, called with the frame's field block after the wind's words are in it: the
-  // frame's walker (or, with `renderer.trail.eye_stamps`, its eye) stamps, the window follows the
-  // eye, `slot`'s dirty rows are copied and the block's trail words written. Nothing while
-  // `renderer.trail.enabled` is off. False when the card's copy could not be made (the trail is
-  // then absent from the frame, and the log says why once).
-  bool frame(const gfx::Device& device, u32 slot, u32 slots, const FrameFlora& flora,
-             const WorldEye& eye, f64 world_time_s, gfx::FloraFieldFrame& block);
+  // frame's walker on the ground (or, with `renderer.trail.eye_stamps`, its eye) stamps, the window
+  // follows the eye, `slot`'s dirty rows are written into the slot's staging and listed as copies
+  // (`copies()`), and the block's trail words written. Nothing while the trail is off. False when
+  // the card's copy could not be made (the trail is then absent from the frame, and the log says
+  // why once).
+  bool frame(const gfx::Device& device, u32 slot, const FrameFlora& flora, const WorldEye& eye,
+             f64 world_time_s, gfx::FloraFieldFrame& block);
   void destroy(const gfx::Device& device) noexcept;
-  // The field a host stamps into (configured from the tunables on first use, for `slots`
-  // regions: GpuScene's frame slots).
-  TrailField& field(u32 slots = 3);
+  // The field a host stamps into (configured at `arm`).
+  TrailField& field() noexcept { return field_; }
   const TrailField& field() const noexcept { return field_; }
-  u64 device_bytes() const noexcept { return device_bytes_; }
+  // This frame's copies from `staging()` into `cells()`, made by the last `frame` (empty when no
+  // row changed); the slots' regions are at the same offsets in both.
+  std::span<const gfx::BufferCopy> copies() const noexcept {
+    return std::span<const gfx::BufferCopy>(copies_.data(), copies_.size());
+  }
+  const gfx::BufferResource& staging() const noexcept { return staging_; }
+  const gfx::BufferResource& cells() const noexcept { return device_; }
+  u64 device_bytes() const noexcept { return device_bytes_; }    // device-local, every slot
+  u64 staging_bytes() const noexcept { return staging_bytes_; }  // host-visible, every slot
+  u64 copied_bytes() const noexcept { return copied_bytes_; }    // the last frame's upload
+  // **A field mesh's padding for the trail** (M2): the most a laid blade's vertex moves, at the
+  // trail's angle (`flora_padding_at_angle`), which GpuScene pads the field's instances by beside
+  // the wind's rung while the trail is on. 0 for a mesh that is not a field's or with it off.
+  void set_padding(u32 mesh, f32 padding);
+  f32 padding(u32 mesh) const noexcept {
+    return on_ && mesh < padding_.size() ? padding_[mesh] : 0.0f;
+  }
 
  private:
   TrailField field_{};
   TrailWalk walker_{};
   TrailWalk eye_{};
-  gfx::BufferResource buffer_{};
+  gfx::BufferResource staging_{};
+  gfx::BufferResource device_{};
+  Vector<gfx::BufferCopy> copies_;  // reserved at the first stamp: a frame allocates nothing
+  Vector<f32> padding_;
   u64 device_bytes_ = 0;
-  bool configured_ = false;
+  u64 staging_bytes_ = 0;
+  u64 copied_bytes_ = 0;
+  u32 slots_ = 1;
+  bool on_ = false;
   bool failed_ = false;
-  void configure(u32 slots);
 };
 
 }  // namespace engine::renderer
