@@ -202,7 +202,9 @@ switch ($me) {
     $out = ''; for ($i = 0; $i -lt $args.Count; $i++) { if ($args[$i] -eq '-Out') { $out = $args[$i + 1] } }
     $k = Next 'budgets'
     $b = if ($sc.ContainsKey('budgets')) { $sc.budgets } else { 0 }
-    $flight = if ($b -is [System.Collections.IList]) { if ($k -lt $b.Count) { $b[$k] } else { @{ exit = 0 } } } else { @{ exit = [int]$b } }
+    # A list of one flight reaches here as that flight (the scenario file's JSON unrolls it).
+    $flight = if ($b -is [System.Collections.IList]) { if ($k -lt $b.Count) { $b[$k] } else { @{ exit = 0 } } }
+              elseif ($b -is [System.Collections.IDictionary]) { if ($k -eq 0) { $b } else { @{ exit = 0 } } } else { @{ exit = [int]$b } }
     $busy = if ($flight.ContainsKey('busy')) { @($flight.busy) } else { @() }
     $failed = if ($flight.ContainsKey('failed')) { @($flight.failed) } else { @() }
     $over = if ([int]$flight.exit -eq 1 -and -not $failed) { @('r1') } else { @() }
