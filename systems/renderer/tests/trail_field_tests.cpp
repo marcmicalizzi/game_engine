@@ -68,7 +68,7 @@ TEST_CASE("renderer: a trail with no stamp allocates nothing and writes no word"
   field.follow(WorldPos{100.0, 0.0, 100.0});  // a window that does not exist does not move
   CHECK_FALSE(field.allocated());
   gfx::FloraFieldFrame f;
-  std::memset(&f, 0xab, sizeof(f));
+  std::memset(static_cast<void*>(&f), 0xab, sizeof(f));
   const gfx::FloraFieldFrame before = f;
   field.frame_words(to_eye(WorldPos{}), 10.0, 0x10000u, f);
   CHECK_FALSE(gfx::trail_present(f));

@@ -129,7 +129,7 @@ f32 trail_stamp_strength(f32 pass, f32 step_m, f32 radius_m) noexcept {
 void TrailField::allocate(const WorldPos& centre) {
   const u32 n = config_.side;
   cells_.resize(u64{n} * n);
-  std::memset(cells_.data(), 0, cells_.size() * sizeof(gfx::TrailCell));
+  std::memset(static_cast<void*>(cells_.data()), 0, cells_.size() * sizeof(gfx::TrailCell));
   const u32 words = (n + 63) / 64;
   dirty_.resize(u64{slots_} * words);
   // Every row of every slot dirty: a slot's first upload is the whole ring (zeros round the stamp).
@@ -152,7 +152,8 @@ void TrailField::mark_row(u32 row) {
 }
 
 void TrailField::clear_ring_row(u32 row) {
-  std::memset(&cells_[u64{row} * config_.side], 0, u64{config_.side} * sizeof(gfx::TrailCell));
+  std::memset(static_cast<void*>(&cells_[u64{row} * config_.side]), 0,
+              u64{config_.side} * sizeof(gfx::TrailCell));
   mark_row(row);
 }
 
