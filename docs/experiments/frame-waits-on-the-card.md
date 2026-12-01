@@ -360,16 +360,44 @@ Every pass of 0.05 ms or more a frame, the median and 10th to 90th percentile; t
 
 **What it says, on the desert.** The primary rays (`trace`) hold 62 % of the slots and issue on 7 % of cycles with the DRAM at 1 %: warps resident and not waiting on bandwidth, which on a pass that is one ray query a pixel is traversal (inferred: the general set does not separate the RT cores' latency from a cache miss's). The resolve issues on 43 % at 30 % of the slots, the best-issuing work of this frame. The three structure builds hold under a third of the slots on under half the SMs (39 to 51 % active): they do not fill the card at all, which no label could have said since their labels read nothing. This is the shape §7 and §8 left as "the compute passes hold many warps that do not issue", now with a pass's name on it — on the desert, where the frame is 2.5 ms. Whether the forest's 5.8 ms divides the same way is the flight below.
 
-### Owed: the forest by pass
+### The forest by pass
 
-What was read is the desert (D1, above): the tie, the two joins side by side, the desert by pass. What is owed is the forest: the afternoon's arguments (§"How it was measured", first bullet; `--no-lights`, the standing pose held 150 s) with `--tunable renderer.frame.zones=true`, the joined binary, `record` labelled with `-Delay 200 -Duration 30`, then `read` (the default `-SampleAt start`): two flights of the standing pose and one of the grounded walk, each in 24 GB of free physical memory. The by-zone table above is what each prints, with every other rate the set samples beside it; the side-by-side table checks the forest's resolve and builds against their labels as D1's were, and the cross-table says where each label's instants went. Which pass is the 1 to 2 ms after the resolve that issues at 44 % (§7), and which compute pass waits on traversal and which on memory, are that table's to say. The two commands, with the staging's arguments in `<args>` (the list in `$env:ENGINE_LOCAL_ROOT\coordinator\b81\R285\fly.ps1`, which flies one capture of them):
+What was read first is the desert (D1, above): the tie, the two joins side by side, the desert by pass. The forest is flown with the afternoon's arguments (§"How it was measured", first bullet; `--no-lights`, the standing pose held 150 s) with `--tunable renderer.frame.zones=true`, the joined binary, `record` labelled with `-Delay 200 -Duration 30`, then `read` (the default `-SampleAt start`): two flights of the standing pose and one of the grounded walk, each in 24 GB of free physical memory. The by-zone table above is what each prints, with every other rate the set samples beside it; the side-by-side table checks the forest's resolve and builds against their labels as D1's were, and the cross-table says where each label's instants went. Which pass is the 1 to 2 ms after the resolve that issues at 44 % (§7), and which compute pass waits on traversal and which on memory, are that table's to say. The two commands, with the staging's arguments in `<args>` (the list in `$env:ENGINE_LOCAL_ROOT\coordinator\b81\R285\fly.ps1`, which flies one capture of them):
 
 ```powershell
 pwsh tools/gpu-pass-metrics.ps1 record -Exe <engine-view.exe> -Out <dir outside the tree> -CameraPath <standing-150s.json> -Delay 200 -Duration 30 -EngineArgs @(<args>, '--tunable', 'renderer.frame.zones=true')
 pwsh tools/gpu-pass-metrics.ps1 read -Out <dir>
 ```
 
-**Not flown at batch 81's join** (2026-12-01): the join's flights were the forest's pairs ([resolve in passes](resolve-in-passes.md#the-pairs)), and the two standing captures and the walk under Nsight's counters are flown after the merge, on the merged binaries. Roadmap T260 makes the same read a record of every gate, so that the occupancy by pass is tracked for drift rather than read once.
+**Flown after batch 81's merge** (2026-12-01, 11:24 to 12:10; the merged tip's gated binaries; the RTX 5090, driver 621.24; the join's own flights were the forest's pairs, on [resolve in passes](resolve-in-passes.md#the-pairs)). **By day, beside the owner's desktop**: before each flight other processes held 8.4 to 9.1 GB of the card and 3 to 10 % of it, and others' CPU stood at 9 to 19 %, so every millisecond is an upper bound. Two captures of the standing pose (S1, S2: 30 s from 200 s) and one of the grounded walk (W: the 80 s walk, 30 s captured from 125 s, about 20 s into it, the load taking about 105 s; a first walk flown with `-Delay 200` held no capture, the walk having ended). Each read tied its clocks by the labels' resolve ranges, spread 0.009 ms. A figure is the median over the zone's instants, a share of the counter's peak; the milliseconds are a frame's on the card by the zones' starts; `trace` is the primary rays (`--raster rt`) and `gi sample` the bounce's.
+
+| zone | S1 ms | issue | warps in flight | S2 ms | issue | warps in flight | walk ms | issue | warps in flight |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| resolve | 10.40 | 15 | 20 | 10.18 | 15 | 21 | 8.40 | 21 | 22 |
+| trace | 1.79 | 10 | 51 | 1.75 | 10 | 66 | 4.12 | 2 | 67 |
+| medium | 0.96 | 44 | 23 | 1.01 | 40 | 36 | 0.72 | 34 | 18 |
+| gi sample | 0.90 | 15 | 32 | 0.86 | 15 | 33 | 1.48 | 19 | 35 |
+| accumulate | 0.69 | 57 | 55 | 0.71 | 56 | 55 | 0.85 | 50 | 53 |
+| deform | 0.66 | 10 | 35 | 0.58 | 10 | 36 | 1.17 | 9 | 50 |
+| tlas | 0.60 | 18 | 42 | 0.62 | 19 | 43 | 0.50 | 14 | 45 |
+| motion pool | 0.57 | 10 | 35 | 0.57 | 10 | 35 | 1.19 | 7 | 49 |
+| records | 0.27 | 10 | 30 | 0.28 | 10 | 30 | 0.14 | 13 | 44 |
+| blas | 0.22 | 22 | 47 | 0.22 | 23 | 48 | 0.47 | 21 | 53 |
+| clas | 0.19 | 40 | 57 | 0.19 | 40 | 57 | 2.19 | 49 | 52 |
+| emit | 0.18 | 36 | 52 | 0.19 | 36 | 52 | 0.10 | 26 | 44 |
+| the frame on the card, mean | 18.88 | | | 18.73 | | | 23.39 | | |
+| board watts while busy, median (`nvidia-smi`) | 396 | | | 396 | | | 421 | | |
+
+**What it says, on the forest.**
+- **The frame issues on about a fifth of its cycles.** The zones' issue medians weighted by their milliseconds give 18 % standing and 20 % in the walk (arithmetic over the table, not a counter of its own). No zone of half a millisecond or more issues above 57 %.
+- **The resolve is over half the standing frame and waits through most of it**: 10.2 to 10.4 ms, 54 to 55 % of the frame, issuing on 15 % of cycles with a fifth of the warp slots in flight, every SM active, the DRAM at 3 % read and 5 to 7 % write. Its slots are near what a twelve-warp cap would allow (a quarter of forty-eight an SM; R283's ladder read 168 registers, that cap, on the beach's module of the same family, and the forest module's own count is still owed on [its page](resolve-in-passes.md#the-pairs)): it holds about what it can hold and issues little, which is a pass waiting on latency and not on bandwidth.
+- **The 1 to 2 ms after the resolve that §7 read at 44 %** is `medium` (1.0 ms at 40 to 44 %) and `accumulate` (0.7 ms at 56 to 57 %, the one zone with memory traffic to speak of, DRAM read 28 %): the two best-issuing zones of the frame.
+- **The ray passes hold slots and do not issue.** The primary rays hold 51 to 66 % of the slots and issue on 10 % with the DRAM at 3 %, as on the desert: traversal (inferred, as there). `deform` and `motion pool` issue on 10 % with a third of the slots and the DRAM at 1 to 2 %: not bandwidth either.
+- **The walk's longer frame is three things**: the primary rays, 4.1 ms against 1.8 and issuing on 2 % of cycles with two thirds of the slots held, the lowest-issuing zone of a millisecond or more read on the forest; `clas`, 2.2 ms against 0.2, the cluster structures rebuilt as the cut changes; and `deform` with `motion pool`, 2.4 ms against 1.2. The resolve is shorter there (8.4 ms, the walk's view) and issues on 21 %.
+- **Watts**: 396 W in both standing captures and 421 W in the walk, against the 535 W the most a single kind of load drew in the bottle ([occupancy reference loads](occupancy-reference-loads.md)) and the card's 600 W limit.
+- **The floor between two flights**: the two standing captures agree on every zone's issue within 4 points and on its milliseconds within 0.22; warps in flight agree within 2 points except the primary rays (51 against 66) and `medium` (23 against 36). Issue is the steadier figure to track for drift (T260), and a move of the primary rays' slots under 15 points is not one.
+
+The raw captures and their exports are deleted (they hold the capturing process's environment); the reads' text, the records and the board's power are kept beside the coordinator's files for batch 81. Roadmap T260 makes this read a record of every gate, so that the occupancy by pass is tracked for drift rather than read once.
 
 R283's first leg, the sun's ray in a pass of its own and which consumers hold the resolve's registers, is on [its own page](resolve-in-passes.md).
 
