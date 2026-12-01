@@ -1399,7 +1399,8 @@ struct PlacementMeshData {
 
 // What a host keeps one resident mesh per: over the generator `path` names and the recipe's bytes
 // for a mesh handed as its recipe (so two tiles, or two paths, handing one recipe share one mesh),
-// over the path and its expected hash for a file.
+// over the path and its expected hash for a file; and, only when it is set, over `finest_only`
+// (W226: one source built at one level is another resident mesh).
 u64 placement_mesh_identity(const scene_gen::PlacementMesh& mesh) noexcept;
 
 // Builds or finds `mesh` exactly as the load does one of its own (`load_scene`'s per-mesh pass:
