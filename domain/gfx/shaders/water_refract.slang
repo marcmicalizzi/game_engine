@@ -18,7 +18,7 @@
 // **The hit's light under the water.** Its material is decoded as `shade_hit` (hit_shade.slang)
 // decodes one — the base colour at the mip the ray's footprint selects, a terrain hit's first
 // layer's mean — and lit by the light the water lets down to it: the sun's beam refracted at the
-// level surface (Schlick's share in, Snell's direction) and dimmed by Beer–Lambert over its path
+// level surface (foreshortened there, Schlick's share in, Snell's direction) and dimmed by Beer–Lambert over its path
 // from the hit up to the surface, `depth / cos θl` (no caustics: the waves' focusing of the beam is
 // not drawn); and the sky's light that entered (`(1 − F0)` of a level surface's) dimmed over 1.25
 // times the depth, as the ground's is, on a face turned by its normal from a downwelling field
@@ -43,16 +43,15 @@ static const float k_water_refract_min_m = 0.15;          // gfx::k_water_refrac
 static const float k_water_refract_ground_m = 0.08;       // gfx::k_water_refract_ground_m
 static const float k_water_refract_extinctions = 5.5413;  // gfx::k_water_refract_extinctions
 
-// The sun's beam under a level surface at `depth`: the irradiance `sun` arriving at the surface
-// (normal to the beam), Schlick's share of it let in at the sun's angle, dimmed by Beer–Lambert over
-// the refracted path up to the surface, `depth / cos θl`. `l` the beam's direction under the
-// surface (towards the sun) and `cos_l` its cosine with the vertical. Mirrored by
-// water_reference.h's `submerged_sun`.
+// The sun's beam under a level surface at `depth`, normal to it: the irradiance `sun` arriving at
+// the surface (normal to the beam) as it enters the water (`water_sun_in`: foreshortened at the
+// level surface, Schlick's share let in, R277), dimmed by Beer–Lambert over the refracted path up
+// to the surface, `depth / cos θl`. `l` the beam's direction under the surface (towards the sun)
+// and `cos_l` its cosine with the vertical. Mirrored by water_reference.h's `submerged_sun`.
 float3 water_submerged_sun(float3 extinction, float3 sun_dir, float3 sun, float depth,
                            out float3 l, out float cos_l) {
   l = water_sun_under(sun_dir, cos_l);
-  const float3 sun_in = sun * (1.0 - brdf_f_schlick(float3(k_water_f0), max(sun_dir.y, 0.0)).x);
-  return sun_in * exp(-extinction * (max(depth, 0.0) / cos_l));
+  return water_sun_in(sun_dir, sun, cos_l) * exp(-extinction * (max(depth, 0.0) / cos_l));
 }
 
 // The volume tier's light from under the surface with what stands in the water in it: `under` (the

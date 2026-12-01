@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R277",
+  "reason": "R277: the volume tier's optical model states the sun's foreshortening at the level surface (water_sun_in), 218 bytes",
+  "date": "2026-11-30",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/water.md": 218
+  }
+}

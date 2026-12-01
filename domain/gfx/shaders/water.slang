@@ -485,9 +485,23 @@ float3 water_sun_under(float3 sun_dir, out float cos_l) {
   return float3(sun_dir.x * eta, cos_l, sun_dir.z * eta);
 }
 
+// **The sun's beam as it enters the water** (R277, 2026-11-30): its irradiance normal to the beam
+// under a level surface. `sun` is the sun's normal to the beam above it (`sky_light_at`'s), so a
+// square metre of level surface takes `sun` sin e, lets (1 - F) of it through, and the refracted
+// beam crosses that metre at cos θl: sun sin e (1 - F) / cos θl, which lights a level bed with
+// sun sin e (1 - F). The level surface's normal, not the pixel's rippled one: the refraction
+// (`water_sun_under`) and the Fresnel are taken there too, and averaged over the ripples the power
+// through the surface is the level surface's (where the ripples send it is the caustics this model
+// does not draw). Mirrored by water_reference.h's `sun_in`.
+float3 water_sun_in(float3 sun_dir, float3 sun, float cos_l) {
+  const float up = max(sun_dir.y, 0.0);
+  return sun * ((1.0 - brdf_f_schlick(float3(k_water_f0), up).x) * (up / cos_l));
+}
+
 // The radiance coming up out of the water along the refracted view, before the surface's Fresnel
 // split: the bottom (`albedo`, its normal `n_b`) lit by the sun through the water — `sun` the
-// irradiance arriving at the surface, `sun_bottom` the share of it its shadow lets through where
+// irradiance arriving at the surface, normal to the beam (`water_sun_in` foreshortens it at the
+// level surface), `sun_bottom` the share of it its shadow lets through where
 // the ray to the bottom leaves the surface — and by the sky's light `ambient` (a level surface's,
 // as the opaque path takes it), both dimmed on the way down, then dimmed again on the way up and
 // passed by the transmission; plus the light the water scatters towards the eye along the path,
@@ -497,9 +511,10 @@ float3 water_volume(WaterOptics o, WaterPath p, float3 n_b, float3 albedo, float
                     float3 sun, float sun_surface, float sun_bottom, float3 ambient) {
   float cos_l;
   const float3 l = water_sun_under(sun_dir, cos_l);
-  // What the surface lets into the water: Schlick at the sun's angle, and at normal incidence for
-  // the sky's light.
-  const float3 sun_in = sun * (1.0 - brdf_f_schlick(float3(k_water_f0), max(sun_dir.y, 0.0)).x);
+  // What the surface lets into the water: the sun's beam foreshortened at the level surface and
+  // Schlick's share of it at the sun's angle (`water_sun_in`), and the sky's light at normal
+  // incidence.
+  const float3 sun_in = water_sun_in(sun_dir, sun, cos_l);
   const float3 sky_in = ambient * (1.0 - k_water_f0);
   const float3 down_sun = exp(-o.extinction * (p.depth / cos_l));
   const float3 down_sky = exp(-o.extinction * (p.depth * k_water_diffuse_path));
