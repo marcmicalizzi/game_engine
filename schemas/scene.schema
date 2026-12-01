@@ -3645,7 +3645,7 @@ struct MeasuredWindow @version(1) {
 ///
 /// Version 24 (T257): `measured`, when each repeat's recorded frames began and ended on the wall
 /// clock (`MeasuredWindow`), so a sampler beside the run reads the measured frames only.
-struct FlythroughSummary @version(24) {
+struct FlythroughSummary @version(24) @additive(24) {
   /// "engine.flythrough.v1".
   format: string
   scene: string
@@ -3784,6 +3784,7 @@ struct FlythroughSummary @version(24) {
   live_water: json @since(23)
   /// Version 24 (T257; docs/subsystems/bench.md, "The card's watts beside a flight"): one window
   /// per repeat of a flythrough, its recorded frames' submission on the wall clock, warm-up and
-  /// drain left out. Empty for a run that flew no timed pass.
+  /// drain left out. Empty for a run that flew no timed pass, and from the protocol's
+  /// `render.benchmark`, which does not carry the windows yet (engine-view's summary does).
   measured: MeasuredWindow[] @since(24)
 }
