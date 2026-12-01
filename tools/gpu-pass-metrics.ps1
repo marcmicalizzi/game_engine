@@ -156,6 +156,12 @@ param(
   [switch]$JsonlOnly   # read: the export (profile.jsonl) is already made; no nsys command runs
 )
 $ErrorActionPreference = 'Stop'
+# One text on every machine: `-f` formats by the thread's culture, and a table this tool prints is
+# quoted on pages and matched by its test. Under pwsh in a Linux container the culture is the
+# invariant one, where `{0:P1}` prints `55.6 %` and Windows' en-* prints `55.6%` (batch 81's gate:
+# 15 checks red in three Linux legs, green on Windows). So the culture is pinned here, and a share
+# is written `{0:F1}%` of a hundred times the fraction, never with the `P` format.
+[cultureinfo]::CurrentCulture = [cultureinfo]::InvariantCulture
 
 function Find-Nsys {
   if ($Nsys) { return $Nsys }
@@ -590,7 +596,7 @@ function Invoke-ByStarts {
   foreach ($n in $names) {
     $rs = if ($acc.ContainsKey($n)) { , $acc[$n] } else { , [Collections.Generic.List[double[]]]::new() }
     $perFrame = if ($zoneMs.ContainsKey($n)) { '{0:F2}' -f ($zoneMs[$n] / $nWin) } else { '' }
-    $share = if ($zoneMs.ContainsKey($n)) { '{0:P1}' -f ($zoneMs[$n] / $nWin / [math]::Max(1e-9, $spanMean)) } else { '{0:P1}' -f ($rs.Count / [math]::Max(1, $total)) }
+    $share = if ($zoneMs.ContainsKey($n)) { '{0:F1}%' -f (100 * $zoneMs[$n] / $nWin / [math]::Max(1e-9, $spanMean)) } else { '{0:F1}%' -f (100 * $rs.Count / [math]::Max(1, $total)) }
     '{0} | {1} | {2} | {3} | {4} | {5} | {6} | {7} | {8} | {9} | {10} | {11}' -f $n, $perFrame, $share, $rs.Count, (& $fq $rs $col.issue), (& $fq $rs $warpCol),
       (& $fm $rs $col.pixel), (& $fm $rs $col.compute), (& $fm $rs $col.vtg), (& $fm $rs $col.active), (& $fm $rs $col.dread), (& $fm $rs $col.dwrite)
   }
@@ -645,7 +651,7 @@ function Invoke-ByStarts {
       $d = @(([math]::Abs($m2 - $m1) / [math]::Max(1e-9, $m1)), ([math]::Abs($b.Count - $a.Count) / [math]::Max(1, $a.Count)), ([math]::Abs($i2 - $i1) / [math]::Max(1e-9, $i1)), ([math]::Abs($w2 - $w1) / [math]::Max(1e-9, $w1))) | Where-Object { -not [double]::IsNaN($_) } | Measure-Object -Maximum
       $mx = if ($d.Count) { $d.Maximum } else { [double]::NaN }
       if ($m1 -ge 0.1) { $fracs += $mx }
-      '{0} | {1:F3} / {2:F3} | {3} / {4} | {5:F0} / {6:F0} | {7:F0} / {8:F0} | {9:P1}' -f $n, $m1, $m2, $a.Count, $b.Count, $i1, $i2, $w1, $w2, $mx
+      '{0} | {1:F3} / {2:F3} | {3} / {4} | {5:F0} / {6:F0} | {7:F0} / {8:F0} | {9:F1}%' -f $n, $m1, $m2, $a.Count, $b.Count, $i1, $i2, $w1, $w2, (100 * $mx)
     }
     "  (a pass whose labels read under a tenth of a millisecond is listed and not counted in the agreement: those are the ranges Nsight ends at once)"
     # Where each label's instants went by starts (S4 of the R285 review): a label whose instants the
@@ -735,7 +741,7 @@ if ($labelFree) {
   foreach ($k in $sets + @('(all)')) {
     # (The unary comma keeps a kind of one instant a list: an `if` enumerates what it returns.)
     $rows = if ($k -eq '(all)') { , $inst } else { , $byKind[$k] }
-    '{0} | {1} | {2:P1} | {3} | {4} | {5} | {6} | {7} | {8} | {9} | {10}' -f $k, $rows.Count, ($rows.Count / [math]::Max(1, $inst.Count)),
+    '{0} | {1} | {2:F1}% | {3} | {4} | {5} | {6} | {7} | {8} | {9} | {10}' -f $k, $rows.Count, (100 * $rows.Count / [math]::Max(1, $inst.Count)),
       (Format-Q (Get-Quantiles $rows 1)), (Format-Q (Get-Quantiles $rows 8)), (Format-Q (Get-Quantiles $rows 3)), (Format-Q (Get-Quantiles $rows 4)),
       (Format-M (Get-Quantiles $rows 2)), (Format-Q (Get-Quantiles $rows 5)), (Format-Q (Get-Quantiles $rows 6)), (Format-Q (Get-Quantiles $rows 7))
   }
@@ -780,7 +786,7 @@ if ($labelFree) {
       $frameP = & $med ($recs | Where-Object { $_.frame } | ForEach-Object { [double]$_.frame.span_ms + [double]$_.frame.idle_ms })
       $spanM = & $med ($recs | Where-Object { $_.frame } | ForEach-Object { [double]$_.frame.span_ms })
       "  the records ($($recs.Count) frames of the flight): the resolve's buckets (resolve + resolve_classify) {0:F2} ms at the median; the frame on the card (gpu_frame span + idle) {1:F2} ms, its span {2:F2}; the visibility raster (hw, vtg and pixel warps, never an anchor) {3:F2}" -f $raster, $frameP, $spanM, $hwMs
-      "  the check: run against the resolve's buckets {0:+0.00;-0.00} ms ({1:P0}), run-to-run against the frame {2:+0.00;-0.00} ms ({3:P0})" -f ($runMs - $raster), (($runMs - $raster) / [math]::Max(1e-9, $raster)), ($periodMs - $frameP), (($periodMs - $frameP) / [math]::Max(1e-9, $frameP))
+      "  the check: run against the resolve's buckets {0:+0.00;-0.00} ms ({1:F0}%), run-to-run against the frame {2:+0.00;-0.00} ms ({3:F0}%)" -f ($runMs - $raster), (100 * ($runMs - $raster) / [math]::Max(1e-9, $raster)), ($periodMs - $frameP), (100 * ($periodMs - $frameP) / [math]::Max(1e-9, $frameP))
       ''
       "The records' buckets at the median (ms a frame; the GPU's own timer, every bucket over 0.05):"
       $bucketNames = @($recs[0].gpu.PSObject.Properties | Where-Object { $_.Value -is [ValueType] } | ForEach-Object Name)
@@ -803,10 +809,10 @@ if ($labelFree) {
     for ($b = 0; $b -lt $nBins; $b++) {
       if ($bins[$b].Count -eq 0) { continue }
       $idle = 0; foreach ($r in $bins[$b]) { if ((Get-Kind $r) -eq 'neither') { $idle++ } }
-      '{0:F0}-{1:F0} | {2} | {3} | {4} | {5} | {6} | {7} | {8} | {9} | {10:P0}' -f ($b * $binMs), (($b + 1) * $binMs), $bins[$b].Count,
+      '{0:F0}-{1:F0} | {2} | {3} | {4} | {5} | {6} | {7} | {8} | {9} | {10:F0}%' -f ($b * $binMs), (($b + 1) * $binMs), $bins[$b].Count,
         (Format-Q (Get-Quantiles $bins[$b] 1)), (Format-Q (Get-Quantiles $bins[$b] 8)), (Format-M (Get-Quantiles $bins[$b] 3)),
         (Format-M (Get-Quantiles $bins[$b] 4)), (Format-M (Get-Quantiles $bins[$b] 2)), (Format-M (Get-Quantiles $bins[$b] 5)), (Format-M (Get-Quantiles $bins[$b] 6)),
-        ($idle / $bins[$b].Count)
+        (100 * $idle / $bins[$b].Count)
     }
   }
   else { '  too few runs to fold (fewer than three): no frame shape in the signal at this threshold' }
@@ -887,7 +893,7 @@ $passOrder = @($acc.Keys | Where-Object { $_ -ne '(none)' } | Sort-Object { - $t
 if ($acc.ContainsKey('(none)')) { $passOrder += '(none)' }
 foreach ($p in $passOrder) {
   $n = if ($acc.ContainsKey($p)) { $acc[$p].Count } else { 0 }
-  $share = if ($p -ne '(none)' -and $total) { '{0:P1}' -f ($time[$p] / $total) } else { '' }
+  $share = if ($p -ne '(none)' -and $total) { '{0:F1}%' -f (100 * $time[$p] / $total) } else { '' }
   $perFrame = if ($p -ne '(none)') { '{0:F3}' -f ($time[$p] / 1e6 / $nFrames) } else { '' }
   '{0} | {1} | {2} | {3} | {4} | {5} / {6} | {7} / {8} ({9} / {10}) | {11} | {12} | {13} / {14}' -f $p, $share, $perFrame, $count[$p], $n,
     (Format-Pct (Get-Pct $p $col.issue 0.5)), (Format-Pct (Get-Pct $p $col.issue 0.9)),

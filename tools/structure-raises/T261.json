@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T261",
+  "reason": "The lesson of batch 81's red gate: a tools test meets pwsh on Linux in the invariant culture, and the pre-gate check runs the tools' tests in one container",
+  "date": "2026-12-01",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/water.md": -25,
+    "page:docs/ci/what-to-run.md": 815
+  }
+}
