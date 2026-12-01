@@ -718,7 +718,13 @@ TEST_CASE("frame loop: a steady frame makes no image view and retires none") {
       continue;
     }
     if (direct) {
-      REQUIRE(rig.resolved.direct);  // its depth target is an attachment of every frame
+      // The direct path is a mesh-shader path: a device without them resolves it to the vertex
+      // path, which has no depth target to count. Where it resolves, its depth target is an
+      // attachment of every frame.
+      if (!rig.resolved.direct) {
+        MESSAGE("no mesh shaders here: the direct path resolves to the vertex path");
+        continue;
+      }
     } else {
       REQUIRE(rig.resolved.csm);  // the atlas is an attachment of every frame
       REQUIRE(rig.scene.shadow_cascades() > 0);
