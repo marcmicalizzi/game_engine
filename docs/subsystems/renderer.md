@@ -5911,13 +5911,33 @@ the end of a commit is full, so its room was made at once at half again, and a t
 capacity holds that much with no room until it is three quarters full. A frame's table update,
 which the renderer keeps from frame to frame, has its lists sized in `prepare_tables` when they
 have less than their bounds (a later sighting grew its fresh runs at a flip): the fresh runs
-`k_fresh_capacity`, the copies and the records' copies the pending runs' bound. **Still open**:
-the tile layout's own lists (`TileLayout`'s free runs, its blocks by slot, a change's writes, and
-`GpuScene`'s requests) grow the same way, and the only bound the renderer knows at load is the
-capacity over the block's four slots, tens of megabytes at a forest's capacity where the ring
-holds a few thousand tiles; the caller's tile count is the bound that fits. **Whoever adds a container a hand-over grows
-gives it its bound in the same function**, and says the bound beside it.
-`dynamic instances: no grouping of hand-overs grows a list on the frame's thread` holds it.
+`k_fresh_capacity`, the copies and the records' copies the pending runs' bound.
+
+The lists a hand-over grows **by the block** are bounded by a count the caller declares, not by
+the capacity, whose bound over a block's four slots is tens of megabytes at a forest's size where
+its ring holds a few thousand tiles. `SceneRenderer::declare_dynamic_tiles` (`GpuScene`'s) takes
+the most blocks one hand-over will name, once after the load; engine-view's streamed world
+declares the square of tiles round its one observer out to the outer radius widened by the
+hysteresis and a tile, plus a rate-limited update's activations, the hand-off cells within twice
+the band's end, its margin, its hold and a tile of the eye, and the game's props' block
+(`most_hand_over_blocks`, `world_view.cpp`). From it `TileLayout::reserve` gives the live blocks,
+the new ones, the keys, the blocks by slot and a change's actions that count each, the free runs
+three times it (one a block at rest, and one more for each block a change frees or moves, since a
+run a split left with no pairs may not merge) and the numbering's runs four times; `GpuScene`
+gives its requests and admitted blocks the count, the layout's writes `TileLayout::writes_bound`
+(six a block: a freed block's one, a placement's two, a move's three) and the blocks' ages and
+their pruning's other half three times it and 256. About 0.8 kB a block: the streamed-trees storm
+of the frame-loop test (outer radius 3 tiles) declares about 2,500 blocks, 2 MB, most of them
+hand-off cells; the streamed forest (34 tiles) about 9,300, 7 MB. A hand-over naming more than was
+declared is the caller's fault: an assertion in debug, and in release the lists grow with one
+warning naming both counts. A caller that declares nothing keeps the growth as it was; a load
+forgets the count. **The rule for the next author: a list a hand-over grows is reserved at load
+from a bound its caller declares or the scene's capacity sets, never from what a flight reached;
+a new one joins `GpuScene::reserve_shift_lists` (by the slot) or `TileLayout::reserve` and
+`declare_dynamic_tiles` (by the block), and the cases' take-outs.**
+`dynamic instances: no grouping of hand-overs grows a list on the frame's thread` holds the lists
+by the slot, and `tile layout: no grouping of changes grows a list past its declared tiles` those
+by the block, with no device.
 
 In debug builds, every counted submission captures up to 64 distinct allocation stacks (16 return
 addresses, count and requested bytes per stack) in caller-owned storage. `FlightBookkeeping`

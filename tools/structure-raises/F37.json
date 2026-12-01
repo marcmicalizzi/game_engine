@@ -1,11 +1,12 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "F37",
-  "reason": "F37: every list a hand-over or a flip grows is given its room where its bound is set (the pending runs' merge in place and their bound, the CPU table's growth to the capacity, the table update's lists), and the page says the rule and what is still open",
+  "reason": "F37: every list a hand-over grows is reserved where its bound is set: by the slot from the instance capacity, by the block from the tile count the streamed world's caller declares once after the load (declare_dynamic_tiles, TileLayout::reserve), and the page says the rule, the bounds and their bytes",
   "date": "2026-12-01",
   "by": "Marc Micalizzi",
   "deltas": {
-    "renderer.gpu_scene_cpp.lines": 67,
-    "page:docs/subsystems/renderer.md": 2306
+    "renderer.gpu_scene_cpp.lines": 93,
+    "renderer.gpu_scene_h.lines": 12,
+    "page:docs/subsystems/renderer.md": 4012
   }
 }

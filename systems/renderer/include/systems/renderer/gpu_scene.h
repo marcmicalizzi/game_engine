@@ -414,6 +414,15 @@ class GpuScene {
                              std::span<const DynamicBlock> blocks, TileChange& change,
                              Vector<gfx::BufferResource>* retired, std::string* error = nullptr,
                              bool compact = false);
+  // **The most blocks one `set_dynamic_instances` will name, declared by its caller** (F37;
+  // renderer.md, "The frame loop allocates nothing"): once, after the load and outside any frame —
+  // a streamed world's tiles within its ring and their hand-off cells. Every list a hand-over grows
+  // by the block (the tile layout's, the requests, the writes, the blocks' ages) is reserved from
+  // it here, so no grouping of tiles into hand-overs grows one on the frame's thread. A hand-over
+  // naming more is the caller's fault: an assertion in debug, and in release the lists grow with
+  // one warning. Undeclared (0, and after each load), the lists grow as they always did.
+  void declare_dynamic_tiles(u32 tiles);
+  u32 declared_dynamic_tiles() const noexcept { return declared_tiles_; }
   const TileLayout& tile_layout() const noexcept { return layout_; }
   // The blocks the last `set_dynamic_instances` placed: the ones it was handed, or, when the tail's
   // budget withheld some (`TileChange::withheld_tiles`), the rest of them in the same order. Valid
@@ -2474,10 +2483,13 @@ class GpuScene {
   TableRoom<InstanceKey> keys_room_;
   Vector<TileLayout::Request> requests_;  // a change's scratch
   Vector<SlotWrite> writes_;              // and the layout's answer
+  u32 declared_tiles_ = 0;                // the caller's most blocks a hand-over (F37), 0 none
+  bool over_declared_said_ = false;       // its one warning
+  HashMap<u64, BlockStamp> stamps_kept_;  // the ages' pruning's other half, reserved beside them
   Vector<TableSet> sets_;                 // the table sets; `instances`/`pair_table` alias one
   u32 current_set_ = 0;                   // the set the last frame read
   bool tables_changed_ = false;           // a change since the last frame flipped
-  bool layout_changed_ = false;           // of them, one that was not a record changed in place
+  bool layout_changed_ = false;          // of them, one that was not a record changed in place
   // The slots those changes wrote, and whether one followed nothing (`TableUpdate::fresh`, R194).
   Vector<TableUpdate::SlotRun> fresh_slots_;
   bool fresh_whole_ = false;

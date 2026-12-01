@@ -54,6 +54,24 @@ void TileLayout::reset(u32 static_instances, u32 static_pairs) noexcept {
   move_slots_ = tile_move_slots_tunable();
 }
 
+// Each list's bound for `tiles` requests a change (F37). A change's requests, the live blocks the
+// last one left, the new ones, the keys, the blocks by slot, the actions: `tiles` each. Free runs:
+// at rest no two touch and none ends the table, so at most one a block, and a change inserts one
+// more for each block it frees or moves (a run a split left with no pairs may not merge), so three
+// a tile. The numbering's runs are the blocks and the free runs: four a tile.
+void TileLayout::reserve(u32 tiles) {
+  live_.reserve(tiles);
+  next_.reserve(tiles);
+  by_key_.reserve(tiles);
+  seen_.reserve(tiles);
+  action_.reserve(tiles);
+  old_block_.reserve(tiles);
+  stays_.reserve(tiles);
+  order_.reserve(tiles);
+  free_.reserve(3 * tiles + 2);
+  renumbered_.reserve(4 * tiles + 3);
+}
+
 const TileBlock* TileLayout::find(u64 key) const noexcept {
   const u32* index = by_key_.find_value(key);
   return index != nullptr ? &live_[*index] : nullptr;

@@ -1001,6 +1001,11 @@ class SceneRenderer {
   bool set_dynamic_instances(std::span<const SceneInstance> tail, std::string* error) {
     return set_dynamic_instances(tail, {}, error);
   }
+  // The most blocks a hand-over will name, once after the load (F37,
+  // `GpuScene::declare_dynamic_tiles`): a streamed world's caller declares its ring's.
+  void declare_dynamic_tiles(u32 tiles) {
+    if (scene_ != nullptr) scene_->declare_dynamic_tiles(tiles);
+  }
   // **A tile's mesh, admitted and retired between frames** (renderer.md, "Meshes that come and
   // go"; `GpuScene::admit_mesh`, `retire_mesh`): `mesh` is a slot of `scene().mesh_room()`. An
   // admission is staged for the next frame to copy and nothing waits for the device; a tail handed

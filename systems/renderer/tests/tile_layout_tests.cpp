@@ -988,3 +988,134 @@ TEST_CASE("pair shifts: lists reserved to the tail's slots allocate nothing in a
   // The same changes either way: the reservation changes no run.
   CHECK(held.second_peak == bare.second_peak);
 }
+
+// **No grouping of tiles into changes grows a list past its declared tiles** (F37; renderer.md,
+// "The frame loop allocates nothing"). engine_view's frame loop once allocated in a streamed
+// world's second flight: it handed tiles over in a grouping the first never had, and the layout's
+// writes, blocks by slot and free runs passed what the first flight had grown them to. Here forty
+// tiles go by first as a ring of three, one tile a change, placed, freed and numbered again; then,
+// counted, in the worst groupings and other orders — all at once, half freed, rewritten smaller,
+// reversed, laid out again on request, a third, none — and that second pass allocates nothing,
+// because every list was reserved from the caller's declared forty (`TileLayout::reserve`,
+// `writes_bound`), which no grouping of those tiles can pass.
+TEST_CASE("tile layout: no grouping of changes grows a list past its declared tiles") {
+  constexpr u32 k_tiles = 40;
+  // Tiles of 100 to 1,300 instances, smaller by 40 for each step of `shrink`: enough slots that
+  // free ones past the minimum move blocks (T164) and holes past it number the pairs again.
+  const auto count_of = [](u32 k, u32 shrink) { return 100 * (1 + (k * 7) % 13) - 40 * shrink; };
+  const auto pairs_of = [&](u32 k, u32 shrink) { return count_of(k, shrink) * (2 + k % 4); };
+  TileLayout layout;
+  layout.reset(64, 512);
+  layout.set_move_slots(4096);
+  layout.reserve(k_tiles);
+  Vector<SlotWrite> writes;
+  writes.reserve(TileLayout::writes_bound(k_tiles));
+  Vector<PairShift> shifts;
+  shifts.reserve(4 * k_tiles + 3);  // a run a block or free run (the caller's, by its slots)
+  Vector<Request> requests;
+  requests.reserve(k_tiles);  // the caller's, one a block it hands over
+  struct Pick {
+    u32 k = 0;
+    u32 shrink = 0;
+  };
+  TileLayoutChange change;
+  u64 counted = 0;
+  bool tight = false, moved = false, compacted = false, reused = false;
+  u32 most_blocks[2] = {0, 0};
+  std::string why;
+  const auto apply = [&](std::span<const Pick> picks, u32 pass, bool force) {
+    const u64 before = mem::allocations_on_thread();
+    requests.clear();
+    u32 first = 0;
+    for (const Pick& pick : picks) {
+      Request r =
+          tile(1000 + pick.k, first, count_of(pick.k, pick.shrink), pairs_of(pick.k, pick.shrink));
+      const TileBlock* held = layout.find(r.key);
+      r.same = held != nullptr && held->instances == r.instances && held->pairs == r.pairs;
+      requests.push_back(r);
+      first += r.instances;
+    }
+    const bool ok = layout.apply(std::span<const Request>(requests.data(), requests.size()), 25,
+                                 force, 1u << 20, writes, change, nullptr, &shifts);
+    if (pass == 1) counted += mem::allocations_on_thread() - before;
+    most_blocks[pass] = std::max(most_blocks[pass], layout.block_count());
+    if (pass == 1) {
+      tight = tight || change.tight;
+      moved = moved || change.moved > 0;
+      compacted = compacted || change.compacted;
+      reused = reused || change.reused > 0;
+    }
+    return ok && layout.validate(&why);  // after the count: the check allocates
+  };
+  Vector<Pick> picks;
+  picks.reserve(k_tiles);
+  // The first pass: a ring of three over the tiles in order, one in and one out a change.
+  for (u32 k = 0; k < k_tiles + 3; ++k) {
+    picks.clear();
+    for (u32 t = k >= 2 ? k - 2 : 0; t <= k && t < k_tiles; ++t)
+      picks.push_back(Pick{t, 0});
+    REQUIRE_MESSAGE(apply(std::span<const Pick>(picks.data(), picks.size()), 0, false), why);
+  }
+  // The second pass, counted.
+  const auto pass = [&](auto select, bool force = false) {
+    picks.clear();
+    for (u32 i = 0; i < k_tiles; ++i) {
+      Pick pick;
+      if (select(i, pick)) picks.push_back(pick);
+    }
+    return apply(std::span<const Pick>(picks.data(), picks.size()), 1, force);
+  };
+  const auto spread = [](u32 i) { return (i * 17) % k_tiles; };  // 17 is prime to 40
+  CHECK_MESSAGE(pass([&](u32 i, Pick& p) {
+                  p = Pick{spread(i), 0};
+                  return true;
+                }),
+                why);
+  CHECK_MESSAGE(pass([&](u32 i, Pick& p) {
+                  p = Pick{spread(i), 0};
+                  return p.k % 5 != 0;
+                }),
+                why);
+  CHECK_MESSAGE(pass([&](u32 i, Pick& p) {
+                  p = Pick{spread(i), 0};
+                  return p.k % 2 == 1;
+                }),
+                why);
+  CHECK_MESSAGE(pass([&](u32 i, Pick& p) {
+                  p = Pick{spread(i), spread(i) % 2 == 0 ? 1u : 0u};
+                  return true;
+                }),
+                why);
+  CHECK_MESSAGE(pass([&](u32 i, Pick& p) {
+                  p = Pick{k_tiles - 1 - i, 0};
+                  return true;
+                }),
+                why);
+  CHECK_MESSAGE(pass(
+                    [&](u32 i, Pick& p) {
+                      p = Pick{i, 0};
+                      return true;
+                    },
+                    true),
+                why);
+  CHECK_MESSAGE(pass([&](u32 i, Pick& p) {
+                  p = Pick{spread(i), 0};
+                  return p.k % 3 == 0;
+                }),
+                why);
+  CHECK_MESSAGE(pass([&](u32, Pick&) { return false; }), why);
+  CHECK_MESSAGE(pass([&](u32 i, Pick& p) {
+                  p = Pick{spread(k_tiles - 1 - i), 2};
+                  return true;
+                }),
+                why);
+  MESSAGE("the first pass held at most " << most_blocks[0] << " blocks, the second "
+                                         << most_blocks[1] << "; the second made " << counted
+                                         << " allocations");
+  CHECK(most_blocks[1] > most_blocks[0]);  // the grouping reached past what the first pass grew
+  CHECK(tight);  // and took every path a change has: numbered again, moved, laid out, reused
+  CHECK(moved);
+  CHECK(compacted);
+  CHECK(reused);
+  CHECK(counted == 0);
+}

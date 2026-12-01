@@ -1610,6 +1610,16 @@ bool GpuScene::set_dynamic_instances(std::span<const SceneInstance> tail,
     into += now - mark;
     mark = now;
   };
+  // F37: more blocks than the caller declared is the caller's fault; correct anyway, said once.
+  if (declared_tiles_ != 0 && blocks.size() > declared_tiles_) {
+    ENGINE_ASSERT(blocks.size() <= declared_tiles_, "a hand-over passed its declared tiles");
+    if (!over_declared_said_) {
+      over_declared_said_ = true;
+      ENGINE_LOG_WARN(log_renderer, "a hand-over named more blocks than its caller declared",
+                      log::field("declared", declared_tiles_),
+                      log::field("needed", static_cast<u64>(blocks.size())));
+    }
+  }
   requests_.resize(static_cast<u32>(blocks.size()));
   for (u32 b = 0; b < blocks.size(); ++b) {
     const DynamicBlock& block = blocks[b];
@@ -1700,12 +1710,13 @@ bool GpuScene::set_dynamic_instances(std::span<const SceneInstance> tail,
   // names are dropped once they outnumber the held ones.
   first_fill_ = layout_.block_count() == 0;
   if (block_stamps_.size() > 2 * blocks.size() + 256) {
-    HashMap<u64, BlockStamp> kept;
+    stamps_kept_.clear();  // reserved beside the ages (F37), so a prune allocates nothing
     for (const DynamicBlock& block : blocks) {
       const auto found = block_stamps_.find(block.key);
-      if (found != block_stamps_.end()) kept[block.key] = (*found).second;
+      if (found != block_stamps_.end())
+        stamps_kept_.insert_or_assign(block.key, (*found).second);
     }
-    block_stamps_.swap(kept);
+    block_stamps_.swap(stamps_kept_);
   }
   withheld_any_ = false;
   if (flora_tail_parts_) {
@@ -1973,6 +1984,20 @@ void GpuScene::reserve_shift_lists() {
   if (slot_rank_.capacity() < instance_capacity_) slot_rank_.reserve(instance_capacity_);
   if (instance_table_.capacity() < instance_capacity_) instance_table_.reserve(instance_capacity_);
   if (tail_keys_.capacity() < instance_capacity_) tail_keys_.reserve(instance_capacity_);
+}
+
+// F37: what a hand-over grows by the block, from its caller's declared bound. The ages are pruned
+// past twice the blocks and 256, and a change adds at most its blocks, so three times and 256.
+void GpuScene::declare_dynamic_tiles(u32 tiles) {
+  declared_tiles_ = tiles;
+  over_declared_said_ = false;
+  if (tiles == 0) return;
+  layout_.reserve(tiles);
+  requests_.reserve(tiles);
+  admitted_.reserve(tiles);
+  writes_.reserve(TileLayout::writes_bound(tiles));
+  block_stamps_.reserve(3 * tiles + 256);
+  stamps_kept_.reserve(3 * tiles + 256);
 }
 
 u32 GpuScene::table_first_pair(u32 slot) const noexcept {
@@ -6940,6 +6965,7 @@ void GpuScene::destroy() noexcept {
   writes_.clear();
   compactions_ = 0;
   null_mesh_ = 0;
+  declared_tiles_ = 0;  // a load's caller declares again (F37)
   pair_limit_ = k_max_pairs;
   relayout_pending_ = false;
   ring_pair_begin_ = 0;

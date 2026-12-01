@@ -181,6 +181,14 @@ class TileLayout {
   void reset(u32 static_instances, u32 static_pairs) noexcept;
   // The most slots a change moves to close free slots at the end (T164); 0 moves none.
   void set_move_slots(u32 slots) noexcept { move_slots_ = slots; }
+  // **Every list a change grows, sized once for `tiles` requests a change** (F37; renderer.md,
+  // "The frame loop allocates nothing"): the caller's declared bound, so no grouping of tiles into
+  // changes grows one on the frame's thread. Kept across `reset`. A change of more requests than
+  // were reserved for still works and grows the lists, as an undeclared layout always does.
+  void reserve(u32 tiles);
+  // The most writes a change of `tiles` requests makes, for the caller's `writes`: a freed block's
+  // one, a rewrite's one or a placement's two (a split leaves a run), and a move's three.
+  static u32 writes_bound(u32 tiles) noexcept { return 6 * tiles + 2; }
 
   // The live block of `key`, or null.
   const TileBlock* find(u64 key) const noexcept;
