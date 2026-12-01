@@ -335,7 +335,7 @@ function Read-BudgetBusyRuns {
 function Get-BudgetInputs {
   <#
   .SYNOPSIS
-    The bytes a frame-budget flight is a function of (T252; docs/ci/gate.md, "The budgets carried by
+    The bytes a frame-budget flight is a function of (T252; docs/ci/gate.md, "The budgets first, and carried by
     their bytes"), each as a SHA-256 and one digest over them all.
   .DESCRIPTION
     The release engine-view and every library beside it; the budget file; the judge
