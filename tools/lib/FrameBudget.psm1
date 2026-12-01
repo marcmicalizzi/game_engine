@@ -554,6 +554,24 @@ function Format-FrameBudgetReport {
   [CmdletBinding()]
   param([Parameter(Mandatory)] [AllowEmptyCollection()] [object[]]$Results, $Budget)
   $out = @()
+  # The card's watts beside each run's verdict (T257; bench.md, "The card's watts beside a flight"):
+  # a column that is recorded and held to no limit, absent with its reason where nothing was read.
+  $powered = @($Results | Where-Object { $_.PSObject.Properties['BoardPower'] })
+  if ($powered.Count -gt 0) {
+    $out += '| run | verdict | board W median | p10 | p90 | GPU util % median | samples | recorded, no limit |'
+    $out += '|---|---|---|---|---|---|---|---|'
+    foreach ($r in $powered) {
+      $b = $r.BoardPower
+      if ($null -eq $b -or $b.absent) {
+        $why = if ($null -eq $b) { 'not sampled' } else { "absent: $($b.absent)" }
+        $out += '| {0} | {1} | - | - | - | - | {2} | {3} |' -f $r.Id, $r.Verdict, $(if ($null -eq $b) { 0 } else { $b.count }), $why
+      } else {
+        $u = if ($null -ne $b.util_pct) { '{0:N0}' -f $b.util_pct.median } else { '-' }
+        $out += '| {0} | {1} | {2:N1} | {3:N1} | {4:N1} | {5} | {6} | |' -f $r.Id, $r.Verdict, $b.watts.median, $b.watts.p10, $b.watts.p90, $u, $b.count
+      }
+    }
+    $out += ''
+  }
   foreach ($r in $Results) {
     $out += "## $($r.Id): $($r.Verdict)"
     $out += ''

@@ -176,6 +176,9 @@ struct Flight {
   Vector<scene::FrameRecord> records;  // one per path frame per repeat, in fold order
   f64 seconds = 0.0;                   // wall time of the path frames, all repeats
   u64 submitted = 0;                   // every frame submitted, warm-ups and the drain included
+  // One per repeat: its recorded frames on the wall clock (T257, `scene::MeasuredWindow`), what a
+  // sampler beside the flight reduces over so the load, the warm-up and the drain stay out.
+  Vector<scene::MeasuredWindow> windows;
 };
 
 // The timed pass: `repeats` flights of `path`, each after `warmup` frames at its first camera,

@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T257",
+  "reason": "the summary's measured windows reach engine-view's timed pass (one line) and apps.md's pointer to the watts section",
+  "date": "2026-11-30",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "engine_view.main_cpp.lines": 1,
+    "engine_view.run_offscreen.lines": 1,
+    "page:docs/subsystems/apps.md": 299
+  }
+}

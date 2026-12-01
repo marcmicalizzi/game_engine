@@ -515,6 +515,15 @@ bool fly_camera_path(SceneRenderer& renderer, const CameraPath& path, const Flig
     SceneRenderer& renderer;
     ~Counting() { renderer.count_frames(true); }
   } counting{renderer};
+  // The measured windows on the wall clock (T257): one wall reading, the rest from the monotonic
+  // clock, so a clock step during the flight cannot reorder or overlap them.
+  const i64 wall_anchor_ms = time::wall_unix_ms();
+  const i64 mono_anchor_ns = time::monotonic_ns();
+  const auto on_wall = [&](i64 mono_ns) {
+    return wall_anchor_ms + (mono_ns - mono_anchor_ns) / 1'000'000;
+  };
+  out.windows.clear();
+  out.windows.reserve(repeats);
   for (u32 r = 0; r < repeats; ++r) {
     const i64 warm_from = time::monotonic_ns();
     const i64 warm_ns = static_cast<i64>(options.warmup_seconds * 1.0e9);
@@ -528,7 +537,13 @@ bool fly_camera_path(SceneRenderer& renderer, const CameraPath& path, const Flig
     for (u32 f = 0; f < frames; ++f) {
       if (!submit(f, true, r, ~0u)) return false;
     }
-    out.seconds += static_cast<f64>(time::monotonic_ns() - started) / 1.0e9;
+    const i64 ended = time::monotonic_ns();
+    out.seconds += static_cast<f64>(ended - started) / 1.0e9;
+    scene::MeasuredWindow window;
+    window.repeat = r;
+    window.start_unix_ms = on_wall(started);
+    window.end_unix_ms = on_wall(ended);
+    out.windows.push_back(window);
   }
   // A frame's numbers fold in when its slot comes around, so the last path frames need that many
   // submissions behind them; these are drawn and not recorded.

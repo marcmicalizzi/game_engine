@@ -31,6 +31,11 @@
   counts, `free` flies it free as before T221, <n> names one. A pin that cannot be applied or does
   not hold makes the run inconclusive (exit 4) unless it is already over on a quiet machine.
 
+  Every flight has the card's watts beside it (T257; docs/subsystems/bench.md, "The card's watts
+  beside a flight"): nvidia-smi sampled every 250 ms into `<id>.power.csv` while the run flies,
+  reduced over the summary's measured windows only, said under the verdict and written into
+  report.json (`BoardPower`) and report.md as a column that is recorded and held to no limit.
+
   The budgets hold on one machine, the file's `machine.device`: elsewhere the script measures
   nothing and exits 3 (nvidia-smi names the adapter before anything runs; the summary's `device`
   is checked after each run too). -AnyDevice compares anyway, to read a number, never to gate.
@@ -86,6 +91,7 @@ $Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $IsWin = $IsWindows -or ($env:OS -eq 'Windows_NT')
 Import-Module (Join-Path $PSScriptRoot 'lib/FrameBudget.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'lib/MachineLock.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'lib/BoardPower.psm1') -Force
 
 if (-not $Budget) { $Budget = Join-Path $Root 'content/budgets/frame-budgets.json' }
 $plan = Read-FrameBudget -Path $Budget
@@ -155,6 +161,9 @@ foreach ($r in $runs) {
     $session = Open-MachineLockSession -Kind gpu -Purpose "frame budget $($r.id)"
     $started = Get-Date
     $pin = $null
+    # The card's watts beside the flight (T257): the sampler is this script's child for the flight
+    # alone, stopped in the `finally` below on every way out, and kept as `<id>.power.csv`.
+    $sampler = Start-BoardPowerSampler -Path (Join-Path $Out "$($r.id).power.csv")
     try {
       if ($pinCpu -lt 0) {
         $output = @(& $Exe @argv 2>&1 | ForEach-Object { "$_" })
@@ -193,6 +202,7 @@ foreach ($r in $runs) {
         Write-Host "   $(Format-FramePin $pin)"
       }
     } finally {
+      Stop-BoardPowerSampler $sampler
       Close-MachineLockSession -Session $session
     }
     $output | Set-Content (Join-Path $Out "$($r.id).log")
@@ -237,6 +247,10 @@ foreach ($r in $runs) {
     $result = Test-FrameBudgetRun -Budget $plan -Run $r -Summary $summary -Frames $frames -Pin $pin -GpuShare $share
     $plan.machine.device = $saved
   }
+  # The board's watts over the measured frames (T257), from the flight's own sampler file (a
+  # re-reading reads the one the flight left): recorded beside the verdict, held to no limit.
+  $powerFile = Join-Path $(if ($FromSummaries) { $FromSummaries } else { $Out }) "$($r.id).power.csv"
+  $result | Add-Member -NotePropertyName BoardPower -NotePropertyValue (Get-BoardPower -Path $powerFile -Summary $summary) -Force
   $results += $result
   if ($result.Verdict -eq 'reconstructed') {
     Write-Host "   $($r.id): refused: $($result.MachineState)" -ForegroundColor Red
@@ -255,6 +269,7 @@ foreach ($r in $runs) {
   Write-Host $line -ForegroundColor $(if ($result.Verdict -eq 'pass') { 'Green' } elseif ($result.Verdict -eq 'busy') { 'Yellow' } else { 'Red' })
   # The frame thread's modes, said beside the verdict and deciding nothing (T221).
   if ($null -ne $result.Modes) { Write-Host "     $(Format-CpuModes $result.Modes)" }
+  Write-Host "     board power (recorded, no limit): $(Format-BoardPower $result.BoardPower)"
   foreach ($row in $overRows) {
     Write-Host ('     over: {0} {1} {2:N3} ms, budget {3:N3}, limit {4:N3}' -f $row.Line, $row.Stat, $row.Measured, $row.Budget, $row.Limit) -ForegroundColor Red
   }

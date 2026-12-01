@@ -3796,6 +3796,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
         if (at < terrain_of.size()) record.terrain = terrain_of[at];
       }
       timed_seconds = flight.seconds;
+      summary.measured = std::move(flight.windows);  // T257: the frames a sampler reduces over
       view_renderer.sample_gpu_memory();
       machine_end = bench::sample_machine_state_after_own_gpu_work(bench::k_sample_window_ms);
       rendered = flight.submitted;

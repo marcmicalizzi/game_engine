@@ -16,6 +16,7 @@
 #include <core/platform/thread.h>
 #include <core/schema/json_reflect.h>
 #include <core/schema/type_info.h>
+#include <core/time/time.h>
 #include <domain/assets/gltf.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/path_trace.h>
@@ -1345,6 +1346,49 @@ TEST_CASE("flythrough: with the inputs on, every repeat draws the same pairs") {
   CHECK(summary.reconstruction.inputs);
   CHECK(summary.mismatched_frames == 0);
   CHECK(summary.deterministic);
+}
+
+// **A flight says when its measured frames were flown** (T257; bench.md, "The card's watts beside a
+// flight"): one wall-clock window per repeat, in order, none overlapping, each inside the flight's
+// own call, with the timed warm-up between two repeats outside both. A sampler beside the run
+// (tools/lib/BoardPower.psm1) reduces over these windows, so the load, the warm-up and the drain
+// never reach the watts a summary carries. The windows are placed by one wall reading and the
+// monotonic clock, which is why the warm-up's quarter second is a lower bound the test can hold.
+TEST_CASE("flythrough: every repeat's measured frames carry their wall-clock window") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  World world;
+  REQUIRE_MESSAGE(world.write(), world.error);
+  Rig rig;
+  REQUIRE_MESSAGE(rig.build(gpu.device, world.desc, RenderSettings{}, 160, 96), rig.error);
+  CameraPath path;
+  REQUIRE_MESSAGE(parse_camera_path(k_path_json, &rig.data.terrain, path, world.error),
+                  world.error);
+  FlightOptions options;
+  options.frames = 6;
+  options.repeats = 3;
+  options.warmup = 1;
+  options.warmup_seconds = 0.25;
+  options.frames_in_flight = 2;
+  Flight flight;
+  std::string error;
+  const i64 before = time::wall_unix_ms();
+  REQUIRE_MESSAGE(fly_camera_path(rig.renderer, path, options, flight, &error), error);
+  const i64 after = time::wall_unix_ms();
+  REQUIRE(flight.windows.size() == 3);
+  for (u32 r = 0; r < 3; ++r) {
+    const scene::MeasuredWindow& w = flight.windows[r];
+    CHECK(w.repeat == r);
+    CHECK(w.start_unix_ms <= w.end_unix_ms);
+    // The one wall reading is taken inside the call, so a window cannot start a millisecond (the
+    // wall clock's own rounding) before the call began or end after it returned.
+    CHECK(w.start_unix_ms >= before - 1);
+    CHECK(w.end_unix_ms <= after + 1);
+    if (r > 0) CHECK(w.start_unix_ms - flight.windows[r - 1].end_unix_ms >= 249);
+  }
 }
 
 // **The thread's own facts do not wait for the card's** (R228, record version 30): whether the slot

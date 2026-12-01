@@ -1,0 +1,225 @@
+<#
+  The card's watts beside a flight (roadmap T257; docs/subsystems/bench.md, "The card's watts
+  beside a flight").
+
+  A sampler is `nvidia-smi --query-gpu=timestamp,power.draw,utilization.gpu,memory.used
+  --format=csv,noheader,nounits -lms 250` started beside a run, writing into the run's own output
+  folder, and stopped when the run is over. Its lines are reduced over the run's measured windows
+  only (the summary's `measured`, version 24: one per repeat, the warm-up and the drain left out)
+  to a median, a 10th and a 90th percentile and a count per field. Nothing elevated, no counter
+  switch, no library: `nvidia-smi` reads the board without rights.
+
+  The sampler is the starting tool's child and gone when the tool returns: the callers stop it in a
+  `finally`, and on Windows it is also put in a job object that kills it when the job's last handle
+  closes, which is when the tool's process ends however it ends (a killed tool included).
+
+  Where there is nothing to read the block is absent with a reason, never a zero: no `nvidia-smi`,
+  no such card (`nvidia-smi` says so and exits), a field that reads `[N/A]`, no sample inside the
+  windows, or a summary that carries no windows (an engine-view older than summary version 24).
+  `ENGINE_BOARD_POWER_SMI` names another program to start in its place (a `.ps1` runs under pwsh),
+  which is how the tests feed canned output; `ENGINE_BOARD_POWER=0` turns the sampler off.
+#>
+
+$script:Fields = @('watts', 'util_pct', 'memory_mib')
+
+function Initialize-BoardPowerJobApi {
+  if ('EngineBoardPower.Job' -as [type]) { return }
+  Add-Type -Namespace EngineBoardPower -Name Job -MemberDefinition @'
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+public struct BasicLimit { public long PerProcessUserTimeLimit; public long PerJobUserTimeLimit; public uint LimitFlags; public UIntPtr MinimumWorkingSetSize; public UIntPtr MaximumWorkingSetSize; public uint ActiveProcessLimit; public UIntPtr Affinity; public uint PriorityClass; public uint SchedulingClass; }
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+public struct IoCounters { public ulong a, b, c, d, e, f; }
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+public struct ExtendedLimit { public BasicLimit Basic; public IoCounters Io; public UIntPtr ProcessMemoryLimit; public UIntPtr JobMemoryLimit; public UIntPtr PeakProcessMemoryUsed; public UIntPtr PeakJobMemoryUsed; }
+[System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)] public static extern IntPtr CreateJobObject(IntPtr attributes, string name);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)] public static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref ExtendedLimit info, uint length);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)] public static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)] public static extern bool CloseHandle(IntPtr handle);
+public static IntPtr KillOnClose(IntPtr process) {
+  IntPtr job = CreateJobObject(IntPtr.Zero, null);
+  if (job == IntPtr.Zero) return IntPtr.Zero;
+  ExtendedLimit info = new ExtendedLimit();
+  info.Basic.LimitFlags = 0x2000;  // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+  bool ok = SetInformationJobObject(job, 9, ref info, (uint)System.Runtime.InteropServices.Marshal.SizeOf(typeof(ExtendedLimit))) && AssignProcessToJobObject(job, process);
+  if (!ok) { CloseHandle(job); return IntPtr.Zero; }
+  return job;
+}
+'@
+}
+
+# The program a sampler starts: ENGINE_BOARD_POWER_SMI, else nvidia-smi on the PATH. $null when
+# there is none.
+function Resolve-BoardPowerCommand {
+  if ($env:ENGINE_BOARD_POWER_SMI) {
+    $p = $env:ENGINE_BOARD_POWER_SMI
+    if (-not (Test-Path -LiteralPath $p)) { return $null }
+    if ($p -like '*.ps1') {
+      $pwsh = (Get-Process -Id $PID).Path
+      return [pscustomobject]@{ File = $pwsh; Prefix = @('-NoProfile', '-File', $p) }
+    }
+    return [pscustomobject]@{ File = $p; Prefix = @() }
+  }
+  $smi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
+  if (-not $smi) { return $null }
+  return [pscustomobject]@{ File = $smi.Source; Prefix = @() }
+}
+
+<#
+  Starts a sampler writing to `Path` (stdout) and `Path`.err (stderr). Returns the sampler:
+  Process, Path, Job, Absent (a reason when nothing was started). Stop it with
+  Stop-BoardPowerSampler, in a `finally`.
+#>
+function Start-BoardPowerSampler {
+  [CmdletBinding()]
+  param([Parameter(Mandatory)] [string]$Path, [int]$IntervalMs = 250)
+  $sampler = [pscustomobject]@{ Process = $null; Path = $Path; Job = [IntPtr]::Zero; Absent = '' }
+  if ($env:ENGINE_BOARD_POWER -eq '0') { $sampler.Absent = 'the sampler is off (ENGINE_BOARD_POWER=0)'; return $sampler }
+  $cmd = Resolve-BoardPowerCommand
+  if ($null -eq $cmd) { $sampler.Absent = 'no nvidia-smi on this machine'; return $sampler }
+  $argv = @($cmd.Prefix) + @('--query-gpu=timestamp,power.draw,utilization.gpu,memory.used',
+                             '--format=csv,noheader,nounits', '-lms', "$IntervalMs")
+  $quoted = @($argv | ForEach-Object { '"' + ("$_" -replace '"', '\"') + '"' })
+  try {
+    $sampler.Process = Start-Process -FilePath $cmd.File -ArgumentList $quoted -PassThru -NoNewWindow `
+      -RedirectStandardOutput $Path -RedirectStandardError "$Path.err"
+    $null = $sampler.Process.Handle  # kept, so the exit code is there after the exit
+  } catch {
+    $sampler.Absent = "nvidia-smi did not start: $($_.Exception.Message)"
+    return $sampler
+  }
+  if ($IsWindows -or ($env:OS -eq 'Windows_NT')) {
+    try {
+      Initialize-BoardPowerJobApi
+      $sampler.Job = [EngineBoardPower.Job]::KillOnClose($sampler.Process.Handle)
+    } catch { $sampler.Job = [IntPtr]::Zero }
+  }
+  return $sampler
+}
+
+# Stops a sampler and waits for it to be gone. Safe to call twice and on an absent one.
+function Stop-BoardPowerSampler {
+  [CmdletBinding()]
+  param($Sampler)
+  if ($null -eq $Sampler) { return }
+  $p = $Sampler.Process
+  if ($null -ne $p) {
+    try { if (-not $p.HasExited) { $p.Kill() } } catch { }
+    try { $null = $p.WaitForExit(10000) } catch { }
+  }
+  if ($Sampler.Job -ne [IntPtr]::Zero) {
+    try { [void][EngineBoardPower.Job]::CloseHandle($Sampler.Job) } catch { }
+    $Sampler.Job = [IntPtr]::Zero
+  }
+}
+
+# One nvidia-smi line's number, or $null for `[N/A]`, `[Not Supported]` and anything else that is
+# not one.
+function ConvertFrom-SmiNumber([string]$text) {
+  $v = 0.0
+  if ([double]::TryParse($text.Trim(), [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$v)) { return $v }
+  return $null
+}
+
+<#
+  The sampler's lines as samples: UnixMs (nvidia-smi's local-time stamp on the wall clock), and
+  watts, util_pct, memory_mib ($null where the field read `[N/A]`). Lines that are not samples
+  ("No devices were found", an error) are returned as `Said`, the first of them, for the reason.
+#>
+function Read-BoardPowerSamples {
+  [CmdletBinding()]
+  param([Parameter(Mandatory)] [AllowEmptyCollection()] [AllowEmptyString()] [string[]]$Lines)
+  $samples = New-Object System.Collections.Generic.List[object]
+  $said = ''
+  foreach ($line in $Lines) {
+    if (-not $line -or -not $line.Trim()) { continue }
+    $parts = @($line -split ',')
+    $at = [datetime]::MinValue
+    if ($parts.Count -eq 4 -and [datetime]::TryParseExact($parts[0].Trim(), 'yyyy/MM/dd HH:mm:ss.fff',
+          [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeLocal, [ref]$at)) {
+      $samples.Add([pscustomobject]@{
+        UnixMs = ([DateTimeOffset]$at).ToUnixTimeMilliseconds()
+        watts = ConvertFrom-SmiNumber $parts[1]
+        util_pct = ConvertFrom-SmiNumber $parts[2]
+        memory_mib = ConvertFrom-SmiNumber $parts[3]
+      })
+    } elseif (-not $said) { $said = $line.Trim() }
+  }
+  return [pscustomobject]@{ Samples = [object[]]$samples.ToArray(); Said = $said }
+}
+
+# The k-th percentile (0..100) of a sorted list, interpolated between the closest ranks as
+# renderer::percentiles does.
+function Get-BoardPercentile([double[]]$sorted, [double]$k) {
+  if ($sorted.Count -eq 0) { return 0.0 }
+  $rank = ($k / 100.0) * ($sorted.Count - 1)
+  $lo = [math]::Floor($rank); $hi = [math]::Ceiling($rank)
+  return $sorted[$lo] + ($sorted[$hi] - $sorted[$lo]) * ($rank - $lo)
+}
+
+<#
+  The block a summary carries: the samples inside any of `Windows` (objects with start_unix_ms and
+  end_unix_ms, both ends included), reduced per field to median, p10, p90 and count. Returns
+  { count, watts, util_pct, memory_mib, absent, instrument }; `absent` is '' when the watts were
+  read and a reason when they were not (the other two fields may still be there).
+#>
+function Get-BoardPowerWindow {
+  [CmdletBinding()]
+  param([Parameter(Mandatory)] [AllowEmptyCollection()] [object[]]$Samples, [AllowEmptyCollection()] [object[]]$Windows = @(),
+        [string]$Said = '', [string]$Absent = '')
+  $block = [ordered]@{ count = 0; watts = $null; util_pct = $null; memory_mib = $null; absent = ''
+                       instrument = 'nvidia-smi power.draw (the board; a 1 s average on Ampere and newer)' }
+  if ($Absent) { $block.absent = $Absent; return [pscustomobject]$block }
+  if (@($Windows).Count -eq 0) { $block.absent = 'the summary carries no measured window (engine-view before summary version 24, or no timed pass)'; return [pscustomobject]$block }
+  if (@($Samples).Count -eq 0) {
+    $block.absent = if ($Said) { "nvidia-smi said: $Said" } else { 'nvidia-smi wrote no sample' }
+    return [pscustomobject]$block
+  }
+  $inside = @($Samples | Where-Object {
+      $t = $_.UnixMs
+      @($Windows | Where-Object { $t -ge [long]$_.start_unix_ms -and $t -le [long]$_.end_unix_ms }).Count -gt 0 })
+  $block.count = $inside.Count
+  if ($inside.Count -eq 0) { $block.absent = "no sample inside the measured frames ($(@($Samples).Count) outside them)"; return [pscustomobject]$block }
+  foreach ($f in $script:Fields) {
+    $values = @($inside | ForEach-Object { $_.$f } | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_ })
+    if ($values.Count -eq 0) { continue }
+    $sorted = [double[]]@($values | Sort-Object)
+    $block[$f] = [pscustomobject]@{
+      median = [math]::Round((Get-BoardPercentile $sorted 50), 2)
+      p10 = [math]::Round((Get-BoardPercentile $sorted 10), 2)
+      p90 = [math]::Round((Get-BoardPercentile $sorted 90), 2)
+      count = $values.Count
+    }
+  }
+  if ($null -eq $block.watts) { $block.absent = 'power.draw reads [N/A] on this card' }
+  return [pscustomobject]$block
+}
+
+<#
+  A stopped sampler's file reduced over a summary's windows: the one call the flight tools make.
+  `Sampler` may be $null (a re-reading), in which case `Path` names the kept file.
+#>
+function Get-BoardPower {
+  [CmdletBinding()]
+  param($Sampler, [string]$Path = '', $Summary)
+  if ($null -ne $Sampler -and $Sampler.Absent) { return Get-BoardPowerWindow -Samples @() -Absent $Sampler.Absent }
+  if ($null -ne $Sampler) { $Path = $Sampler.Path }
+  if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return Get-BoardPowerWindow -Samples @() -Absent 'no sampler file beside the run' }
+  $lines = @(Get-Content -LiteralPath $Path -ErrorAction SilentlyContinue)
+  if (Test-Path -LiteralPath "$Path.err") { $lines += @(Get-Content -LiteralPath "$Path.err" -ErrorAction SilentlyContinue) }
+  $read = Read-BoardPowerSamples -Lines @($lines | ForEach-Object { "$_" })
+  $windows = @()
+  if ($null -ne $Summary -and $Summary.PSObject.Properties['measured'] -and $null -ne $Summary.measured) { $windows = @($Summary.measured) }
+  return Get-BoardPowerWindow -Samples $read.Samples -Windows $windows -Said $read.Said
+}
+
+# One line for a table or a console: "412 W (398-431), 97 %, n 37" or "absent: <reason>".
+function Format-BoardPower($Block) {
+  if ($null -eq $Block) { return 'not sampled' }
+  if ($Block.absent) { return "absent: $($Block.absent)" }
+  $w = $Block.watts
+  $u = if ($null -ne $Block.util_pct) { ', {0:N0} %' -f $Block.util_pct.median } else { '' }
+  return '{0:N0} W ({1:N0}-{2:N0}){3}, n {4}' -f $w.median, $w.p10, $w.p90, $u, $Block.count
+}
+
+Export-ModuleMember -Function Start-BoardPowerSampler, Stop-BoardPowerSampler, Read-BoardPowerSamples,
+  Get-BoardPowerWindow, Get-BoardPower, Format-BoardPower

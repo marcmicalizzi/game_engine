@@ -42,6 +42,11 @@
   internal size below the output's, or times under `reconstructed`) gets a row that says
   "refused" in place of its numbers and fails the script.
 
+  Every run has the card's watts beside it (T257; docs/subsystems/bench.md, "The card's watts
+  beside a flight"): nvidia-smi sampled every 250 ms into `<tag>.power.csv` in -Out while the run
+  flies, reduced over the summary's measured windows only, and written into summary.json as
+  `board_power` and into the table; absent with a reason where nothing could be read.
+
   Exit code: 0 when every run succeeded, 1 otherwise.
 #>
 [CmdletBinding()]
@@ -73,6 +78,9 @@ $Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $IsWin = $IsWindows -or ($env:OS -eq 'Windows_NT')
 # The measurement rule's one implementation (ADR-0064): Get-ReconstructionRefusal.
 Import-Module (Join-Path $PSScriptRoot 'lib/FrameBudget.psm1') -Force
+# The card's watts beside each run, over its measured frames only (T257; bench.md, "The card's
+# watts beside a flight").
+Import-Module (Join-Path $PSScriptRoot 'lib/BoardPower.psm1') -Force
 if (-not $Exe) {
   $Exe = Join-Path $Root ("build/$Preset/bin/engine-view" + $(if ($IsWin) { '.exe' } else { '' }))
 }
@@ -182,7 +190,9 @@ foreach ($res in $Resolutions) {
     if ($WaitQuiet -gt 0) { $argv += @('--wait-quiet', "$WaitQuiet") }
     if ($RequireQuiet) { $argv += '--require-quiet' }
     Write-Host "== $tag" -ForegroundColor Cyan
-    $r = Invoke-View $argv
+    # The sampler is this script's child for exactly the run: stopped on every way out of it.
+    $sampler = Start-BoardPowerSampler -Path (Join-Path $Out "$tag.power.csv")
+    try { $r = Invoke-View $argv } finally { Stop-BoardPowerSampler $sampler }
     if ($r.Code -ne 0 -or $null -eq $r.Summary) {
       $failed++
       Write-Warning "flythrough: $tag exited $($r.Code)"
@@ -190,6 +200,10 @@ foreach ($res in $Resolutions) {
       continue
     }
     $r.Warnings | ForEach-Object { Write-Host $_ -ForegroundColor Yellow }
+    # The watts go into the run's summary beside its milliseconds (summary.json's `board_power`).
+    $power = Get-BoardPower -Sampler $sampler -Summary $r.Summary
+    $r.Summary | Add-Member -NotePropertyName board_power -NotePropertyValue $power -Force
+    Write-Host "   board power over the measured frames: $(Format-BoardPower $power)"
     $results += [pscustomobject]@{ Tag = $tag; Resolution = $res; Occlusion = $o; Summary = $r.Summary; Warnings = $r.Warnings }
   }
 }
@@ -198,10 +212,10 @@ $results | ForEach-Object { $_.Summary } | ConvertTo-Json -Depth 12 | Set-Conten
 $md = @(
   "# Flythrough: $Set, raster $Raster, shadows $Shadows",
   '',
-  "engine-view $Exe; scene $Scene; path $CameraPath. Milliseconds are GPU time from gfx::GpuTimer, per frame: each frame's median over the repeats, then the median, p95 and p99 over the path.",
+  "engine-view $Exe; scene $Scene; path $CameraPath. Milliseconds are GPU time from gfx::GpuTimer, per frame: each frame's median over the repeats, then the median, p95 and p99 over the path. Board watts are nvidia-smi's power.draw sampled every 250 ms over the measured frames only (the summary's measured windows; docs/subsystems/bench.md, The card's watts beside a flight).",
   '',
-  '| resolution | views | occlusion | raster | shadows | frames x repeats | frame median | p95 | p99 | cull | raster pass | hiz | resolve | rt chain | shadow maps | visible pairs (median) | shadow pairs (median) | wall ms/frame | deterministic | machine state |',
-  '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|'
+  '| resolution | views | occlusion | raster | shadows | frames x repeats | frame median | p95 | p99 | cull | raster pass | hiz | resolve | rt chain | shadow maps | visible pairs (median) | shadow pairs (median) | wall ms/frame | board W median (p10-p90), GPU util, samples | deterministic | machine state |',
+  '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|'
 )
 foreach ($r in $results) {
   $s = $r.Summary
@@ -212,19 +226,19 @@ foreach ($r in $results) {
   if ($refusal) {
     $failed++
     Write-Warning "flythrough: $($r.Tag) refused: $refusal"
-    $md += '| {0} | {1} | {2} | {3} | {4} | {5} x {6} | refused: {7} |||||||||||||' -f $r.Resolution, $s.views, $r.Occlusion, $s.raster, $s.shadows, $s.frames, $s.repeats, $refusal
+    $md += '| {0} | {1} | {2} | {3} | {4} | {5} x {6} | refused: {7} ||||||||||||||' -f $r.Resolution, $s.views, $r.Occlusion, $s.raster, $s.shadows, $s.frames, $s.repeats, $refusal
     continue
   }
   $raster = [double]$s.gpu_ms.hw.median + [double]$s.gpu_ms.sw.median
   # The shadow maps' column is every pass that draws them; an older engine-view's summary has none.
   $shadow = if ($null -ne $s.gpu_ms.shadow) { Format-Ms $s.gpu_ms.shadow.median } else { '-' }
   $shadowPairs = if ($null -ne $s.shadow_pairs) { '{0:N0}' -f [double]$s.shadow_pairs.median } else { '-' }
-  $md += '| {0} | {1} | {2} | {3} | {4} | {5} x {6} | {7} | {8} | {9} | {10} | {11} | {12} | {13} | {14} | {15} | {16:N0} | {17} | {18:N3} | {19} | {20} |' -f `
+  $md += '| {0} | {1} | {2} | {3} | {4} | {5} x {6} | {7} | {8} | {9} | {10} | {11} | {12} | {13} | {14} | {15} | {16:N0} | {17} | {18:N3} | {19} | {20} | {21} |' -f `
     $r.Resolution, $s.views, $r.Occlusion, $s.raster, $s.shadows, $s.frames, $s.repeats,
     (Format-Ms $s.gpu_ms.total.median), (Format-Ms $s.gpu_ms.total.p95), (Format-Ms $s.gpu_ms.total.p99),
     (Format-Ms $s.gpu_ms.cull.median), (Format-Ms $raster), (Format-Ms $s.gpu_ms.hiz.median),
     (Format-Ms $s.gpu_ms.resolve.median), (Format-Ms $s.gpu_ms.rt.median), $shadow,
-    $s.visible_pairs.median, $shadowPairs, $s.wall_ms_per_frame, $s.deterministic, (Get-State $s)
+    $s.visible_pairs.median, $shadowPairs, $s.wall_ms_per_frame, (Format-BoardPower $s.board_power), $s.deterministic, (Get-State $s)
 }
 if ($results.Count -gt 0) {
   $first = $results[0].Summary

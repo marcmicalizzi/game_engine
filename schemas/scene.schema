@@ -3601,6 +3601,18 @@ struct FlythroughSlow @version(1) {
   worst: SlowFrame[]
 }
 
+/// When one repeat's recorded frames were flown, in Unix milliseconds (T257): from the first
+/// recorded frame's start to the last one's submission, read from the monotonic clock and placed
+/// on the wall clock by one reading taken as the flight began, so the windows of one run never
+/// disagree with each other. The card finishes a window's last frames up to `frames_in_flight`
+/// frames after `end_unix_ms`, and was still drawing the warm-up's for as long after
+/// `start_unix_ms`: a sampler at 250 ms reads that as noise at its edges.
+struct MeasuredWindow @version(1) {
+  repeat: u32 = 0
+  start_unix_ms: i64 = 0
+  end_unix_ms: i64 = 0
+}
+
 /// The last line of a flythrough benchmark's `.jsonl`, and engine-view's summary line. An
 /// interactive session measured with `--benchmark` ends its `.jsonl` with one too.
 ///
@@ -3630,7 +3642,10 @@ struct FlythroughSlow @version(1) {
 ///
 /// Version 23 (W191): `live_water`, the scene's live domain of water (docs/subsystems/water_live.md,
 /// "A scene's domain"), null for a scene with none.
-struct FlythroughSummary @version(23) {
+///
+/// Version 24 (T257): `measured`, when each repeat's recorded frames began and ended on the wall
+/// clock (`MeasuredWindow`), so a sampler beside the run reads the measured frames only.
+struct FlythroughSummary @version(24) {
   /// "engine.flythrough.v1".
   format: string
   scene: string
@@ -3767,4 +3782,8 @@ struct FlythroughSummary @version(23) {
   /// reports"): its grid, the ticks stepped, their sub-steps, the ticks dropped and why, and the
   /// water's volume at the last read against tick 0's. Null for a scene with none.
   live_water: json @since(23)
+  /// Version 24 (T257; docs/subsystems/bench.md, "The card's watts beside a flight"): one window
+  /// per repeat of a flythrough, its recorded frames' submission on the wall clock, warm-up and
+  /// drain left out. Empty for a run that flew no timed pass.
+  measured: MeasuredWindow[] @since(24)
 }

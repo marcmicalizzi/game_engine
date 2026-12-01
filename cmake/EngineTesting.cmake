@@ -490,6 +490,15 @@ if(ENGINE_PWSH)
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.frame_budget PROPERTIES LABELS "tools")
 
+  # The card's watts beside a flight (tools/lib/BoardPower.psm1, roadmap T257): canned nvidia-smi
+  # lines reduced over measured windows, a stand-in sampler started and stopped, and the two flight
+  # tools over stand-ins for engine-view. No GPU and no nvidia-smi.
+  add_test(NAME tools.board_power
+    COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
+            -File "${CMAKE_SOURCE_DIR}/tools/board-power.Tests.ps1"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+  set_tests_properties(tools.board_power PROPERTIES LABELS "tools")
+
   # The game author's kit (tools/export-game-sdk.ps1, tools/new-game-repo.ps1, templates/game-repo;
   # docs/game-authoring.md, roadmap P42), end to end from this build: an SDK exported into the
   # test's scratch directory, the template instantiated from it, its module built with the SDK's

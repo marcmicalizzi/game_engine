@@ -350,6 +350,16 @@ TEST_CASE("engine-view: --benchmark flies a camera path and writes a frame per l
   CHECK(format->as_string() == "engine.flythrough.v1");
   CHECK(number_of(summary, "frames") == 6);
   CHECK(number_of(summary, "repeats") == 2);
+  // T257: one wall-clock window per repeat, what tools/lib/BoardPower.psm1 reduces the watts over.
+  const JsonValue* measured = summary.find("measured");
+  REQUIRE(measured != nullptr);
+  REQUIRE(measured->size() == 2);
+  for (usize r = 0; r < 2; ++r) {
+    const JsonValue& window = (*measured)[r];
+    CHECK(number_of(window, "repeat") == r);
+    CHECK(number_of(window, "start_unix_ms") > 1'700'000'000'000ull);
+    CHECK(number_of(window, "start_unix_ms") <= number_of(window, "end_unix_ms"));
+  }
   CHECK(number_of(summary, "census_mismatched_frames") == 0);
   const JsonValue* deterministic = summary.find("deterministic");
   REQUIRE(deterministic != nullptr);
