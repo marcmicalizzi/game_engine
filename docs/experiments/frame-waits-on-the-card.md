@@ -369,7 +369,7 @@ pwsh tools/gpu-pass-metrics.ps1 record -Exe <engine-view.exe> -Out <dir outside 
 pwsh tools/gpu-pass-metrics.ps1 read -Out <dir>
 ```
 
-FOREST BY PASS: measured at the join (R285-measure).
+**Not flown at batch 81's join** (2026-12-01): the join's flights were the forest's pairs ([resolve in passes](resolve-in-passes.md#the-pairs)), and the two standing captures and the walk under Nsight's counters are flown after the merge, on the merged binaries. Roadmap T260 makes the same read a record of every gate, so that the occupancy by pass is tracked for drift rather than read once.
 
 R283's first leg, the sun's ray in a pass of its own and which consumers hold the resolve's registers, is on [its own page](resolve-in-passes.md).
 
