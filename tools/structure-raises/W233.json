@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W233",
+  "reason": "W233: the experiments index gains its row for the live waterline's grounding page (new page, its own row)",
+  "date": "2026-11-30",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/README.md": 573
+  }
+}
