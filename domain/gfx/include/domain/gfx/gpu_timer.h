@@ -39,9 +39,14 @@ namespace engine::gfx {
 
 class GpuTimer {
  public:
+  // A zone of the last completed frame, in recording order: its milliseconds, and when it began,
+  // milliseconds after the frame's first mark (R285: the begin mark is read back anyway, so a
+  // counter sample taken on the host's clock can be dealt to the zone that holds it). `start_ms` is
+  // 0 when the frame's first mark did not come back.
   struct Zone {
     const char* name = "";
     f64 ms = 0.0;
+    f64 start_ms = 0.0;
   };
   // The frame `results()` describe, mark to mark (see "The frame's own span" above). `valid` when
   // both marks came back; `first_ns` and `last_ns` are on the host's clock and zero when the device

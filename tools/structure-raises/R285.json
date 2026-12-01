@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R285",
+  "reason": "the frame record's zone starts (FrameGpu version 3), one pointer sentence to bench.md's read by starts",
+  "date": "2026-11-30",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 284
+  }
+}

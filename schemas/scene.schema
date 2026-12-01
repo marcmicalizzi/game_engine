@@ -2799,6 +2799,16 @@ struct FrameWorld @version(3) {
   sound_ms: f64 = 0 @since(3)
 }
 
+/// One `gfx::GpuTimer` zone of a frame (R285): the timer's name for it (a bucket of `PassMs` sums
+/// one or several of these), when it began, milliseconds after the frame's first mark, and how long
+/// it ran. A frame's zones are in recording order and, the timer writing its marks after every
+/// earlier command, do not overlap.
+struct FrameZone @version(1) {
+  name: string
+  start_ms: f64 = 0
+  ms: f64 = 0
+}
+
 /// **The frame on the GPU's own clock** (W155; docs/subsystems/renderer.md, "What a slot wait
 /// was"): beside the zones' sum in `gpu_ms`, the frame's first command to its last as the GPU ran
 /// them (`span_ms`, from `gfx::GpuTimer`'s two marks, never a CPU clock), and what of it no zone
@@ -2818,7 +2828,12 @@ struct FrameWorld @version(3) {
 /// frame and the one after a frame with no span, and `starved_ms` mixes the host's clock with the
 /// card's through the calibration. The thread's own facts, whether its slot wait stopped and its
 /// stops for the whole device, are `FrameRecord.wait_blocked` and `device_waits` (version 30).
-struct FrameGpu @version(2) @additive(2) {
+/// Version 3 (R285; docs/experiments/frame-waits-on-the-card.md §9): the frame's first mark on the
+/// host's clock (`first_ns`, `time::monotonic_ns`'s nanoseconds — on Windows the performance
+/// counter's, the clock an Nsight capture's `systemClockNs` is on; 0 uncalibrated), and every timer
+/// zone of the frame in recording order (`zones`, `FrameZone`), each with its start from that mark,
+/// so a counter sample taken on the host's clock can be dealt to the zone that holds it.
+struct FrameGpu @version(3) @additive(2, 3) {
   span_ms: f64 = 0
   untimed_ms: f64 = 0
   calibrated: bool = false
@@ -2830,6 +2845,8 @@ struct FrameGpu @version(2) @additive(2) {
   wait_late_ms: f64 = 0
   idle_ms: f64 = 0 @since(2)
   starved_ms: f64 = 0 @since(2)
+  first_ns: i64 = 0 @since(3)
+  zones: FrameZone[] @since(3)
 }
 
 /// The live wind of one frame (W151; docs/subsystems/gfx.md, "The live wind"): its mean 10 m up,

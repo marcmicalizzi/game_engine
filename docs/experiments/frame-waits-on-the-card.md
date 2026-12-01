@@ -318,6 +318,52 @@ The passes whose labels agree with the engine's own timer (within a fifth; the r
 - **So the wait in the resolve is one of occupancy by construction**: for 55 % of the standing frame no SM can hold more than a quarter of its warps, and the ten it holds issue on 15 % of cycles, each waiting on its ray queries and its reads with too few neighbours to fill the gap. That is the megakernel's published case (R283), measured here as far as the cap. **What it does not say is what filling the slots returns**: the cold-compile page's own caution stands (the module without water holds 255 registers, eight warps, and drew the five classes that cannot be water 0.39 ms slower, not a third slower; "a register count is not a cost until a class's time says so"), and the two modules there are different shaders, not one shader at two sizes. R283's first leg is that measurement: one consumer's ray query in a small pass of its own, the milliseconds and the watts before and after.
 - **What filling the slots returns, measured in a bottle** (R286): pure loads whose time is set by a unit they already saturate (FMA pipes, scattered DRAM reads, RT units against a structure the L2 holds) ran 0 to 10 % slower at twelve warps an SM than at forty to forty-eight, by measuring mode; the bottle does not measure a pass that waits on latency with no unit saturated, which the resolve may be, so it neither predicts that splitting the resolve will pay nor that it will not ([the reference loads](occupancy-reference-loads.md#what-it-predicts-for-a-pass-that-mixes-them-and-its-limits)).
 
+## 9. The frame by pass, by the timer's own starts (R285, 2026-11-30)
+
+**In four lines.** The engine's GPU timer now keeps each zone's start from the frame's first mark, and the frame record carries the first mark on the host's clock and every zone in recording order (`FrameGpu` version 3: `first_ns`, `zones`). An Nsight capture's session start is on the same clock — the host's performance counter, which MSVC's `steady_clock` and so `time::monotonic_ns` read — so `tools/gpu-pass-metrics.ps1 read` ties the two with no anchor and deals every counter sample to its zone, compute passes included ([bench](../subsystems/bench.md#the-frames-gpu-metrics-by-pass), "The read by starts"). **On the desert's labelled capture the tie holds to 4 µs**: each resolve label begins 0.004 ms after the record's resolve zone at the median (−0.001 to 0.009 between the 10th and 90th percentiles, 2,407 labels), and the passes whose labels hold read the same by starts within 0.7 % (the resolve) and 0.5 % (`clas`) in milliseconds, instants, SM issue and warps in flight. **The forest by pass was not flown**: the machine never had the 24 GB of physical memory free a staging flight starts in between 22:43 and the hand-back (16.9 to 19.0 GB at every look; two flights refused inside the lock), so §8's 5.8 ms under no label is still unsplit, and the first read of it is the command at the end of this section.
+
+### What ran
+
+- **The binary**: this row's own `msvc-release` engine-view (branch `b81-R285`), in the slot's tree. The C++ change reads one more query result a frame (the first mark, before the zones; it was read after them already) and copies nothing on the frame's thread: the renderer's `FrameGpu::zones` is a view of the timer's results, which `frame_record` copies into the record right after `begin_frame`, as it builds the rest of the record.
+- **D1, the desert erg's walk labelled** (`content/test-scenes/desert-erg`, `walk-path.json`, `--repeat 10`, 3840 × 2160, `--terrain-rings --raster rt --shadows rt`, the slot's own derived data and materials; `record -Delay 24 -Duration 10 -MinFreeGb 14`, a small scene's floor), 23:21 to 23:26, under the GPU lock, 18 GB of physical memory free, others' CPU at about 70 %, the card otherwise at the desktop. 3,919 frames labelled in the 10 s window, 2,451 of them recorded: the flight's warm-up between repeats (2 s each, `--repeat`) is drawn and labelled and never recorded, so 40 % of the window's instants fall `(between frames)` and every check below keeps to the recorded frames.
+
+### The tie, and where in its period a sample stands
+
+- **The clocks** (read from the forest's capture of §8, `L1`): `TARGET_INFO_SESSION_START_TIME.systemClockNs` 504,807,297,369,600 ns at the session's start, 2026-11-30 16:57:56 local, which is 5 days 20 h 13 min after the machine's hard reset of 2026-11-24 20:44: a counter since boot, which the export's `TIME_DOMAIN` table names `WindowsQpcNsec` among its domains. MSVC builds `std::chrono::steady_clock` on `QueryPerformanceCounter`, so `first_ns` is on it too (inferred from the two figures and the library's implementation; no NVIDIA page read says what `systemClockNs` is). Every GPU metric and label time in the export is ns from the session's start.
+- **Checked on D1**: the labels' resolve starts against the records' resolve zones, 0.004 ms at the median (−0.001 to 0.009), 2,407 of 3,919 labels within 1.25 ms of a recorded resolve (the rest in the unrecorded warm-ups). The clocks agree to the timestamps' own precision; nothing is shifted.
+- **Where a sample stands in its period** is not documented on any page read, and it matters at this grain: at 2 kHz a sample covers 0.5 ms and the desert's passes are 0.1 to 0.8 ms long. Read three ways from D1: dealt at its timestamp less half a period (the period before it), the resolve's zone holds pixel and compute warps alike (9 % and 9 %) and `trace` 13 % pixel warps; dealt half a period *after* its timestamp, the resolve holds pixel warps only (26 %, compute 1) and `trace` compute only (62 %, pixel 0), and the runs of pixel warps begin 0.16 ms before the resolve's zone at the median against 0.65 ms the other way. **A sample is stamped at its period's start** (inferred from those two readings, the second the resolve being the frame's one pixel pass); the reader's default is `-SampleAt start`, and the two joins compared below deal every instant at the same point.
+
+### The two joins side by side (D1, inside the recorded frames)
+
+| pass | ms a frame: labels / starts | instants | SM issue % | warps in flight % | the largest difference |
+|---|---:|---:|---:|---:|---:|
+| `resolve` | 0.817 / 0.820 | 3,978 / 4,004 | 43 / 43 | 30 / 30 | 0.7 % |
+| `clas` | 0.178 / 0.179 | 877 / 879 | 12 / 12 | 17 / 17 | 0.5 % |
+| `cull` | 0.042 / 0.035 | 198 / 155 | 14 / 15 | 21 / 21 | 21.7 % |
+| `deform` | 0.022 / 0.009 | 104 / 48 | 10 / 11 | 19 / 19 | 59.5 % |
+| `cull instances` | 0.131 / 0.002 | 570 / 9 | 20 / 18 | 21 / 22 | 98.4 % |
+
+The resolve and the cluster build agree where both instruments are right. The three below them are the timer's zones and the graph's passes not being the same span of commands: a label wraps a pass from before its barriers to after its body, a zone the commands its pass body brackets, and `cull instances` is a pass whose zone covers a fraction of its label (0.002 against 0.131 ms) — a label is not a zone, and below a tenth of a millisecond neither is a figure at 2 kHz. `trace`, `tlas`, `blas` and the chain's other passes read 0.000 to 0.001 ms by their labels (the ranges §8 found Nsight ending at once) and 0.81, 0.08 and 0.12 ms by starts: they are the passes the starts exist for.
+
+### The desert by pass (D1, by starts)
+
+Every pass of 0.05 ms or more a frame, the median and 10th to 90th percentile; the frame 2.47 ms on the card at the mean.
+
+| zone | ms a frame | share | instants | SM issue % | warps in flight % | pixel / compute | SMs active % | DRAM read / write % |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `resolve` | 0.82 | 33.2 % | 4,004 | 43 (29–53) | 30 (23–32) | 26 / 1 | 90 | 2 / 3 |
+| `trace` | 0.81 | 32.7 % | 3,977 | **7** (4–11) | **62** (42–74) | 0 / 62 | 89 | 1 / 4 |
+| `clas` | 0.18 | 7.2 % | 879 | 12 (10–13) | 17 (14–18) | 0 / 17 | 39 | 7 / 3 |
+| `blas` | 0.12 | 4.8 % | 546 | 12 (8–13) | 24 (17–28) | 0 / 24 | 43 | 1 / 3 |
+| `tlas` | 0.08 | 3.3 % | 350 | 6 (4–7) | 31 (27–36) | 0 / 31 | 51 | 1 / 4 |
+| between zones | — | 7.5 % | 1,514 | 20 (9–26) | 22 (15–46) | 9 / 17 | 53 | 7 / 7 |
+
+**What it says, on the desert.** The primary rays (`trace`) hold 62 % of the slots and issue on 7 % of cycles with the DRAM at 1 %: warps resident and not waiting on bandwidth, which on a pass that is one ray query a pixel is traversal (inferred: the general set does not separate the RT cores' latency from a cache miss's). The resolve issues on 43 % at 30 % of the slots, the best-issuing work of this frame. The three structure builds hold under a third of the slots on under half the SMs (39 to 51 % active): they do not fill the card at all, which no label could have said since their labels read nothing. This is the shape §7 and §8 left as "the compute passes hold many warps that do not issue", now with a pass's name on it — on the desert, where the frame is 2.5 ms. Whether the forest's 5.8 ms divides the same way is the flight below.
+
+### Owed: the forest by pass
+
+The afternoon's arguments (§"How it was measured", first bullet; `--no-lights`, the standing pose held 150 s), this row's binary, `record` labelled with `-Delay 200 -Duration 30`, then `read` (the default `-SampleAt start`): two flights of the standing pose and one of the grounded walk, each in 24 GB of free physical memory. The by-zone table above is what each prints, with every other rate the set samples beside it; the side-by-side table checks the forest's resolve and builds against their labels as D1's were. Which pass is the 1 to 2 ms after the resolve that issues at 44 % (§7), and which compute pass waits on traversal and which on memory, are that table's to say.
+
 ## What this does not cover, and stage 2
 
 - **Why a pass waits is inferred, not measured.** Power and `sm` say that time grew without work; only the device's counters say on what (issue stalls, warps in flight, L1 and L2 hit rates) and only per pass with the labels. §7 splits the counters by shader kind, which separates the resolve from the compute passes; §8's labelled capture names the resolve, the cull and the structure builds and loses the rest. The resolve holds few warps, at the cap its register count sets; the compute passes hold many that do not issue, and which of them waits longest is not split yet.

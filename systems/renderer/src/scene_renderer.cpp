@@ -2714,6 +2714,8 @@ void SceneRenderer::collect_slot(u32 slot) {
   if (const gfx::GpuTimer::FrameSpan& span = timer_.frame_span(); span.valid) {
     last.gpu.valid = true;
     last.gpu.span_ms = span.span_ms;
+    last.gpu.first_ns = span.first_ns;  // R285: the zones' starts are from this mark
+    last.gpu.zones = timer_.results();
     const i64 submitted = slot < slot_submit_ns_.size() ? slot_submit_ns_[slot] : 0;
     if (span.first_ns != 0 && submitted != 0) {
       last.gpu.calibrated = true;

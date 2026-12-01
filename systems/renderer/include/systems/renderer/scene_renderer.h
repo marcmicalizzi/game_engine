@@ -173,6 +173,13 @@ struct FrameGpu {
   // only.
   f64 idle_ms = 0.0;
   f64 starved_ms = 0.0;
+  // R285 (frame-waits-on-the-card.md §9): the frame's first mark on the host's clock
+  // (`time::monotonic_ns`; 0 uncalibrated), and every timer zone of the frame in recording order
+  // with its start from that mark, so a sample taken on the host's clock falls in a named zone. The
+  // zones are the timer's own results, valid until the next `begin_frame` replaces this record (a
+  // record is built from them at once: `frame_record`); nothing is copied or allocated for them.
+  i64 first_ns = 0;
+  std::span<const gfx::GpuTimer::Zone> zones;
 };
 
 // The world-space cache's counts for a frame (`FrameStats::gi`; R69 stage 2).

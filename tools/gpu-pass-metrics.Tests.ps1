@@ -80,8 +80,8 @@ function New-Export([string]$name, [switch]$NoVulkan, [switch]$NoLabels, [switch
   return $dir
 }
 
-function Invoke-Read([string]$dir) {
-  $out = & pwsh -NoProfile -File $tool read -Out $dir -JsonlOnly 2>&1 | ForEach-Object { "$_" }
+function Invoke-Read([string]$dir, [string[]]$More = @()) {
+  $out = & pwsh -NoProfile -File $tool read -Out $dir -JsonlOnly @More 2>&1 | ForEach-Object { "$_" }
   return [pscustomobject]@{ code = $LASTEXITCODE; lines = $out; text = ($out -join "`n") }
 }
 function Get-Row($r, [string]$pass) { $r.lines | Where-Object { $_ -like "$pass | *" } | Select-Object -First 1 }
@@ -159,6 +159,7 @@ try {
   Test-That 'the watts are the dmon seconds inside the captured window' { $r.text -match 'seconds of dmon\): power 400 \(400–400\) W, sm 100 \(100–100\) %' }
   Test-That 'and beside them the flight''s busy seconds outside it, idle seconds left out' { $r.text -match 'outside the window, 1 of them\): power 350 \(350–350\) W' }
   Test-That 'the fold says how much of each millisecond had nothing in flight' { ($r.lines | Where-Object { $_ -like '9–10 | 10 | *| 50%' }).Count -eq 1 }
+  Test-That 'records with no zone starts say so and deal nothing by start' { $r.text -match 'carry no zone starts \(FrameGpu before version 3\)' }
 
   # Under --raster hw the visibility raster draws pixel warps beside its mesh shaders' vtg warps:
   # the same frames with five of each frame's compute instants (2.5 ms) made vtg+pixel instead.
@@ -172,6 +173,63 @@ try {
   $r = Invoke-Read $hw
   Test-That 'under --raster hw the vtg+pixel instants are a class of their own' { ($r.lines | Where-Object { $_ -like 'vtg+pixel | 25 | 25.0% |*' }).Count -eq 1 }
   Test-That 'and never a frame''s resolve: still five runs, five anchors, 4.5 ms apart 10' { $r.text -match '5 runs of pixel-warp instants with no vtg warps, 5 of them at least 2 ms' -and $r.text -match 'signal\): 4\.50 ms at the median \(4\.50–4\.50\); from one run''s start to the next: 10\.00 ms' }
+
+  # The read by starts (R285): three frames of 10 ms from 1 ms into the session, each zone a class
+  # of its own figures — cull [0, 1) ms, trace [1, 3), resolve [3, 8), accumulate [8, 9.5), and
+  # 9.5 to 10 between zones — sampled every 500 us with timestamps 0.1 ms past the half
+  # milliseconds, so each instant's middle falls inside one zone: 2, 4, 10 and 3 instants a frame,
+  # 1 between zones, and one more instant after the last frame. The session starts at 5000 s on the
+  # host's counter; the records' first marks are on it, or off it by -Skew ms, or zero.
+  function New-Starts([string]$name, [double]$Skew = 0, [switch]$Uncalibrated, [switch]$Labels) {
+    $d = Join-Path $root $name; New-Item -ItemType Directory -Force $d | Out-Null
+    $S = 5000000000000
+    $rows = [System.Collections.Generic.List[string]]::new()
+    $rows.Add(('{{"localTime":"2026-11-30T14:40:00","systemClockNs":{0},"table":"TARGET_INFO_SESSION_START_TIME","utcEpochNs":1,"utcTime":"2026-11-30T19:40:00"}}' -f $S))
+    foreach ($kv in $metricNames.GetEnumerator()) { $rows.Add(('{{"metricId":{0},"metricName":"{1}","sourceId":{2},"table":"TARGET_INFO_GPU_METRICS","typeId":{2},"typeName":""}}' -f $kv.Key, $kv.Value, $type)) }
+    $rows.Add('{"metricId":6,"metricName":"GR Active [Throughput %]","sourceId":281479271677952,"table":"TARGET_INFO_GPU_METRICS","typeId":281479271677952,"typeName":""}')
+    for ($k = 0; $k -le 60; $k++) {
+      $t = 1100000 + 500000 * ($k + 1); $l = $k % 20
+      # issue, pixel, compute, GR active by zone: cull, trace, resolve, accumulate, between.
+      $v = if ($k -eq 60) { @(1, 0, 0, 5) } elseif ($l -lt 2) { @(11, 0, 20, 81) } elseif ($l -lt 6) { @(12, 0, 50, 82) } elseif ($l -lt 16) { @(15, 20, 0, 83) } elseif ($l -lt 19) { @(44, 0, 30, 84) } else { @(1, 0, 0, 5) }
+      foreach ($m in @(@(6, $v[3]), @(7, 90), @(8, $v[0]), @(10, 0), @(13, $v[1]), @(16, $v[2]), @(19, 4), @(20, 2))) {
+        $rows.Add(('{{"metricId":{0},"rawTimestamp":{1},"table":"GPU_METRICS","timestamp":{1},"typeId":{2},"value":{3}.0}}' -f $m[0], $t, $type, $m[1]))
+      }
+    }
+    if ($Labels) {
+      $rows.Add('{"id":501,"table":"StringIds","value":"resolve"}'); $rows.Add('{"id":502,"table":"StringIds","value":"trace"}')
+      for ($f = 0; $f -lt 3; $f++) {
+        $b = 1000000 + 10000000 * $f
+        $rows.Add(('{{"end":{0},"globalPid":1,"start":{1},"table":"VULKAN_WORKLOAD","textId":501}}' -f ($b + 8000000), ($b + 3000000)))
+        $rows.Add(('{{"end":{0},"globalPid":1,"start":{1},"table":"VULKAN_WORKLOAD","textId":502}}' -f ($b + 3000000), ($b + 1000000)))
+      }
+    }
+    [System.IO.File]::WriteAllLines((Join-Path $d 'profile.jsonl'), $rows)
+    $recs = for ($f = 0; $f -lt 3; $f++) {
+      $first = if ($Uncalibrated) { 0 } else { $S + 1000000 + 10000000 * $f + [long]($Skew * 1e6) }
+      ('{{"frame":{0},"gpu_ms":{{"cull":1.0,"trace":2.0,"resolve":5.0,"total":9.5}},"gpu_frame":{{"span_ms":10.0,"idle_ms":0.0,"first_ns":{1},"zones":[{{"name":"cull","start_ms":0.0,"ms":1.0}},{{"name":"trace","start_ms":1.0,"ms":2.0}},{{"name":"resolve","start_ms":3.0,"ms":5.0}},{{"name":"accumulate","start_ms":8.0,"ms":1.5}}]}}}}' -f $f, $first)
+    }
+    [System.IO.File]::WriteAllLines((Join-Path $d 'frames.jsonl'), [string[]]$recs)
+    return $d
+  }
+  # zone | ms a frame | share | instants | issue | warps | pixel | compute | vtg | active | dram r | dram w
+  $r = Invoke-Read (New-Starts 'starts') @('-SampleAt', 'mid')
+  Test-That 'by starts: the clocks tie by the session''s start on the host''s counter' { $r.code -eq 0 -and $r.text -match '3 frames of the records fall in the capture''s window \(3 carry zones\); the clocks tied' -and $r.text -match 'tied: the clocks agree within -TieToleranceMs 1 ms by the resolve''s runs of pixel warps' }
+  Test-That 'the check by the signal reads the run''s start 0.35 ms after the zone''s (the sample''s phase)' { $r.text -match 'less the nearest resolve zone''s start, 0\.350 ms at the median' }
+  Test-That 'the resolve holds its thirty instants, issue 15, pixel 20' { ($r.lines | Where-Object { $_ -like 'resolve | 5.00 | 50.0% | 30 | 15 (15–15) | 20 (20–20) | 20 | 0 | 0 | 90 | 4 | 2' }).Count -eq 1 }
+  Test-That 'trace, a compute zone, its twelve: issue 12, compute 50' { ($r.lines | Where-Object { $_ -like 'trace | 2.00 | 20.0% | 12 | 12 (12–12) | 50 (50–50) | 0 | 50 |*' }).Count -eq 1 }
+  Test-That 'the zone after the resolve its nine, at issue 44' { ($r.lines | Where-Object { $_ -like 'accumulate | 1.50 | 15.0% | 9 | 44 (44–44) |*' }).Count -eq 1 }
+  Test-That 'cull its six' { ($r.lines | Where-Object { $_ -like 'cull | 1.00 | 10.0% | 6 | 11 (11–11) |*' }).Count -eq 1 }
+  Test-That 'what no zone names inside a frame, and after the last frame, apart' { ($r.lines | Where-Object { $_ -like '(between zones) |  | * | 3 | 1 (1–1) |*' }).Count -eq 1 -and ($r.lines | Where-Object { $_ -like '(between frames) |  | * | 1 | 1 (1–1) |*' }).Count -eq 1 }
+  Test-That 'the other rates the set samples, by zone' { $r.text -match 'zone \| GR Active \[Throughput %\]' -and ($r.lines | Where-Object { $_ -like 'trace | 82' }).Count -eq 1 }
+
+  $r = Invoke-Read (New-Starts 'starts-skew' -Skew 3 -Labels) @('-SampleAt', 'mid')
+  Test-That 'clocks 3 ms apart are found by the labels and the zones shifted by it' { $r.text -match 'the check, the labels: each resolve label''s start less the nearest resolve zone''s start, -3\.000 ms at the median' -and $r.text -match 'anchored: the clocks disagree by -3\.000 ms by the labels'' resolve ranges' }
+  Test-That 'and once shifted every zone holds its own instants' { ($r.lines | Where-Object { $_ -like 'resolve | 5.00 | 50.0% | 30 | 15 (15–15) |*' }).Count -eq 1 -and ($r.lines | Where-Object { $_ -like 'trace | 2.00 | 20.0% | 12 |*' }).Count -eq 1 }
+  Test-That 'the two joins side by side, agreeing where the labels hold' { ($r.lines | Where-Object { $_ -like 'resolve | 5.000 / 5.000 | 30 / 30 | 15 / 15 | 20 / 20 | 0.0%' }).Count -eq 1 -and ($r.lines | Where-Object { $_ -like 'trace | 2.000 / 2.000 | 12 / 12 | 12 / 12 | 50 / 50 | 0.0%' }).Count -eq 1 }
+
+  $r = Invoke-Read (New-Starts 'starts-uncal' -Uncalibrated) @('-SampleAt', 'mid')
+  Test-That 'with no first mark one frame''s layout is placed at each run' { $r.text -match 'anchored on the resolve''s runs: no clock tie \(session clock 5000000000000, 3 of 3 records with no first mark\), so one frame''s layout \(4 zones, the median offsets from the resolve''s start over 3 frames\) is placed at each of 3 runs' }
+  Test-That 'and the layout deals the resolve its thirty and trace its twelve' { ($r.lines | Where-Object { $_ -like 'resolve | 5.00 | 50.0% | 30 |*' }).Count -eq 1 -and ($r.lines | Where-Object { $_ -like 'trace | 2.00 | 20.0% | 12 |*' }).Count -eq 1 }
 }
 finally {
   if ($KeepTemp) { Write-Host "kept $root" } else { Remove-Item -Recurse -Force -LiteralPath $root -ErrorAction SilentlyContinue }

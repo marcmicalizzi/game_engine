@@ -59,8 +59,26 @@
           anchored on the signal (a run of pixel instants at least -MinRunMs long is a frame's
           resolve), checked against the frame records' raster buckets and frame period, in 1 ms
           bins; (c) dmon's power over the window and over the flight's other busy seconds.
-          -FromS/-ToS read part of the capture. The records carry no start time for a pass or a
-          frame, which is why the fold is anchored on the signal (docs/subsystems/bench.md).
+          -FromS/-ToS read part of the capture. Records before FrameGpu version 3 carry no start time for a
+          pass or a frame, which is why the fold is anchored on the signal (docs/subsystems/bench.md);
+          records of version 3 are also read by starts (below).
+
+  read by starts (R285, 2026-11-30). Where the flight's frame records are FrameGpu version 3
+          (`gpu_frame.first_ns`, the frame's first mark on the host's clock, and `gpu_frame.zones`,
+          every timer zone with its start from that mark), `read` first deals every sampling
+          instant to the zone that held it, labelled capture or metrics-only alike: the capture's
+          session start is on the host's performance counter (`systemClockNs`), the clock the
+          records' marks are on, so the two tie with no anchor. The tie is checked against the
+          resolve's labels where the capture holds them, else against its runs of pixel warps, and
+          the zones are shifted by what the check finds when it is past -TieToleranceMs; with no
+          tie (no first mark, no session clock) one frame's layout is placed at each run of pixel
+          warps. Prints per zone its ms a frame, share of the frame, instants, SM issue, warps in
+          flight by kind, SMs active and DRAM read and write; then every other rate the set
+          samples for the zones of 0.2 ms or more; then, in a labelled capture, the two joins side
+          by side where a label is named as a zone, both dealing an instant at the same point.
+          -SampleAt start (the default) takes a timestamp as its sample period's start and deals
+          the instant half a period after it; mid half a period before it; end at it. The default
+          is the reading of the desert's labelled capture (frame-waits-on-the-card.md §9).
 
   What the join rests on:
   - GPU metrics are device-wide samples: they know no process, context or pass. The join is by
@@ -113,7 +131,9 @@ param(
   [double]$MinFreeGb = 24, [double]$MinCardFreeGb = 22, [double]$MaxBusyPct = 15,   # record: the machine's state the flight starts only in
   [double]$KindThreshold = 2.0, # read: a kind of warp is in flight at an instant when its share of the slots is at least this (%)
   [double]$MinRunMs = 2.0, # read: the shortest run of pixel-warp instants taken as a frame's resolve in the fold
-  [double]$FromS = 0, [double]$ToS = 0, # read, metrics only: the part of the capture read (seconds from its first instant; 0 = its end)
+  [double]$FromS = 0, [double]$ToS = 0, # read: the part of the capture read (seconds from its first instant; 0 = its end); metrics only and the read by starts
+  [ValidateSet('start', 'mid', 'end')][string]$SampleAt = 'start', # read by starts: where in its sample period an instant's timestamp stands (start: dealt half a period after it; mid: half a period before; end: at it)
+  [double]$TieToleranceMs = 1.0, # read by starts: the clocks are taken as tied when the check finds them within this; past it the zones are shifted by what it found
   [switch]$NoLock,
   [switch]$JsonlOnly   # read: the export (profile.jsonl) is already made; no nsys command runs
 )
@@ -255,7 +275,7 @@ if (-not $JsonlOnly) { & $nsys stats --report vulkan_gpu_marker_sum --format csv
 $tables = [ordered]@{}
 $strings = @{}; $names = @{}; $metricIndex = @{}
 $ts = [Collections.Generic.List[long]]::new(); $ms = [Collections.Generic.List[int]]::new(); $vs = [Collections.Generic.List[double]]::new()
-$labels = [Collections.Generic.List[object]]::new(); $workloads = 0; $sessionStart = $null
+$labels = [Collections.Generic.List[object]]::new(); $workloads = 0; $sessionStart = $null; $sessionClockNs = 0L
 $tmp = [Text.Json.JsonElement]::new()   # typed, so TryGetProperty's out parameter binds
 function Has($o, $k) { return $o.TryGetProperty($k, [ref]$script:tmp) -and $script:tmp.ValueKind -ne [Text.Json.JsonValueKind]::Null }
 $rx = [Text.RegularExpressions.RegexOptions]::Compiled
@@ -302,7 +322,13 @@ while ($null -ne ($line = $reader.ReadLine())) {
         $names["$dev/" + $o.GetProperty('metricId').ToString()] = $o.GetProperty('metricName').GetString()
       }
     }
-    'TARGET_INFO_SESSION_START_TIME' { if (Has $o 'localTime') { $sessionStart = [datetime]::Parse($o.GetProperty('localTime').GetString(), [Globalization.CultureInfo]::InvariantCulture) } }
+    'TARGET_INFO_SESSION_START_TIME' {
+      if (Has $o 'localTime') { $sessionStart = [datetime]::Parse($o.GetProperty('localTime').GetString(), [Globalization.CultureInfo]::InvariantCulture) }
+      # The session's start on the host's performance counter, in ns (R285: 504807297369600 on
+      # 2026-11-30 16:57, 5.8 days after the machine's restart): the clock the frame record's
+      # `gpu_frame.first_ns` is on, so the capture's own times tie to the records' with no anchor.
+      if (Has $o 'systemClockNs') { $sessionClockNs = $tmp.GetInt64() }
+    }
     'StringIds' { if ((Has $o 'id') -and (Has $o 'value')) { $strings[$o.GetProperty('id').ToString()] = $o.GetProperty('value').GetString() } }
     'VULKAN_WORKLOAD' {
       if ((Has $o 'textId') -and (Has $o 'start') -and (Has $o 'end')) {
@@ -344,6 +370,229 @@ $col = [ordered]@{
   dread   = Find-Metric '^DRAM Read Bandwidth \[Throughput %\]'
   dwrite  = Find-Metric '^DRAM Write Bandwidth \[Throughput %\]'
 }
+
+# ---- the read by starts (R285; docs/subsystems/bench.md, "The read by starts") ----
+# A frame record of FrameGpu version 3 carries the frame's first mark on the host's clock
+# (`gpu_frame.first_ns`) and every timer zone with its start from that mark (`gpu_frame.zones`), so
+# every sampling instant can be given to the zone that held it, compute passes included, with no
+# label. The capture's own times are ns from its session's start, and the session's start is on the
+# host's performance counter (`systemClockNs`), the clock `first_ns` is on: the two tie with no
+# anchor. The tie is checked, not assumed: against the labels' GPU ranges where the capture holds
+# them, else against the resolve's run of pixel warps; a check that finds the clocks more than
+# -TieToleranceMs apart shifts the zones by what it found (anchored on the resolve), and records
+# with no first mark (an uncalibrated device) or a capture with no session clock fall back to one
+# frame's layout, the zones' median offsets from the resolve's start, placed at every run of pixel
+# warps (the label-free read's anchor). An instant stands for the counters' average over the
+# sample period before its timestamp, so it is dealt by its middle (-SampleAt mid) unless told
+# otherwise (-SampleAt end).
+function Get-Q([Collections.Generic.List[double]]$l, [double]$p) { if ($l.Count -eq 0) { return [double]::NaN }; return $l[[int][math]::Floor($p * ($l.Count - 1))] }
+function Invoke-ByStarts {
+  $framesFile = Join-Path $Out 'frames.jsonl'
+  if (-not (Test-Path $framesFile)) { return }
+  $order = [int[]](0..($ts.Count - 1)); $keys = $ts.ToArray(); [Array]::Sort($keys, $order)
+  $nCols = $metricIndex.Count + 1; $warpCol = $metricIndex.Count
+  $warpIdx = @($col.vtg, $col.pixel, $col.compute | Where-Object { $_ -ge 0 })
+  $rows = [Collections.Generic.List[double[]]]::new(); $times = [Collections.Generic.List[long]]::new()
+  $i = 0
+  while ($i -lt $order.Length) {
+    $t = $keys[$i]; $row = [double[]]::new($nCols); for ($c = 0; $c -lt $nCols; $c++) { $row[$c] = [double]::NaN }
+    while ($i -lt $order.Length -and $keys[$i] -eq $t) { $row[$ms[$order[$i]]] = $vs[$order[$i]]; $i++ }
+    $w = 0.0; foreach ($c in $warpIdx) { if (-not [double]::IsNaN($row[$c])) { $w += $row[$c] } }; $row[$warpCol] = $w
+    $rows.Add($row); $times.Add($t)
+  }
+  if ($rows.Count -lt 2) { return }
+  $dts = [Collections.Generic.List[double]]::new(); for ($k = 1; $k -lt $times.Count; $k++) { $dts.Add($times[$k] - $times[$k - 1]) }
+  $dts.Sort(); $period = Get-Q $dts 0.5
+  # An instant is dealt at its timestamp less this. 'start' is the default because the resolve's runs
+  # of pixel warps begin before its zone does by their timestamps (the desert, 2026-11-30:
+  # frame-waits-on-the-card.md §9), which a sample stamped at its period's start reads and one
+  # stamped at its end does not.
+  $shift = switch ($SampleAt) { 'end' { 0.0 } 'mid' { $period / 2 } default { - $period / 2 } }
+  $tLo = $times[0]; $tHi = $times[$times.Count - 1]
+  if ($FromS -gt 0) { $tLo = $times[0] + [long]($FromS * 1e9) }; if ($ToS -gt 0) { $tHi = $times[0] + [long]($ToS * 1e9) }
+  # The records: only the frames whose first mark falls in the capture's window are parsed whole.
+  $reFirst = [regex]'"first_ns":(-?\d+)'
+  $frames = [Collections.Generic.List[object]]::new(); $withZones = 0; $uncal = 0
+  $lo = $sessionClockNs + $tLo - 100000000; $hi = $sessionClockNs + $tHi
+  foreach ($l in [IO.File]::ReadLines($framesFile)) {
+    if (-not $l.Contains('"zones"')) { continue }
+    $m = $reFirst.Match($l); $f = if ($m.Success) { [long]$m.Groups[1].Value } else { 0L }
+    $withZones++
+    if ($f -eq 0) { $uncal++ } elseif ($sessionClockNs -gt 0 -and ($f -lt $lo -or $f -gt $hi)) { continue }
+    $j = $l | ConvertFrom-Json -Depth 8
+    if ($null -eq $j.PSObject.Properties['frame'] -or -not $j.gpu_frame -or -not $j.gpu_frame.zones) { continue }
+    $frames.Add([pscustomobject]@{ first = $f; span = [double]$j.gpu_frame.span_ms; zones = @($j.gpu_frame.zones) })
+  }
+  ''
+  if ($withZones -eq 0) { "The read by starts: the frame records carry no zone starts (FrameGpu before version 3); nothing to deal by start."; return }
+  # The resolve's runs of pixel warps (no vtg warps), as the label-free fold finds them.
+  $runs = [Collections.Generic.List[long]]::new(); $start = -1L; $last = -1L
+  for ($k = 0; $k -lt $rows.Count; $k++) {
+    $r = $rows[$k]; $px = if ($col.pixel -ge 0) { $r[$col.pixel] } else { 0 }; $vt = if ($col.vtg -ge 0) { $r[$col.vtg] } else { 0 }
+    if ($px -ge $KindThreshold -and -not ($vt -ge $KindThreshold)) {
+      if ($start -ge 0 -and ($times[$k] - $last) -le 2.5 * $period) { $last = $times[$k] }
+      else { if ($start -ge 0 -and ($last + $period - $start) / 1e6 -ge $MinRunMs) { $runs.Add($start) }; $start = $times[$k]; $last = $times[$k] }
+    }
+  }
+  if ($start -ge 0 -and ($last + $period - $start) / 1e6 -ge $MinRunMs) { $runs.Add($start) }
+  $isResolve = { param($n) $n -eq 'resolve' }
+  $tied = $sessionClockNs -gt 0 -and $uncal -eq 0 -and $frames.Count -gt 0
+  $mode = ''; $offset = 0L
+  $zs = [Collections.Generic.List[double]]::new(); $ze = [Collections.Generic.List[double]]::new(); $zn = [Collections.Generic.List[string]]::new()
+  $fs = [Collections.Generic.List[double]]::new(); $fe = [Collections.Generic.List[double]]::new()
+  if ($tied) {
+    $offset = $sessionClockNs
+    # Every resolve zone's start on the capture's clock, for the check.
+    $rz = [Collections.Generic.List[double]]::new()
+    foreach ($f in $frames) { foreach ($z in $f.zones) { if (& $isResolve $z.name) { $rz.Add($f.first - $offset + [double]$z.start_ms * 1e6) } } }
+    $rz.Sort()
+    $nearest = { param($x) $a = 0; $b = $rz.Count - 1; while ($a -lt $b) { $mid = [int][math]::Floor(($a + $b) / 2); if ($rz[$mid] -lt $x) { $a = $mid + 1 } else { $b = $mid } }
+      $best = $rz[$a]; if ($a -gt 0 -and [math]::Abs($rz[$a - 1] - $x) -lt [math]::Abs($best - $x)) { $best = $rz[$a - 1] }; return $x - $best }
+    # Only what falls near a recorded frame is a check: a flight's warm-up frames between repeats
+    # are drawn and labelled and never recorded (2 s a repeat on the desert, 2026-11-30), and a
+    # resolve there would be held against a recorded frame's a pass or more away. Half the frame's
+    # median span is the reach.
+    $spanL = [Collections.Generic.List[double]]::new(); foreach ($f in $frames) { $spanL.Add($f.span) }; $spanL.Sort()
+    $reach = (Get-Q $spanL 0.5) / 2
+    $resL = [Collections.Generic.List[double]]::new(); $resR = [Collections.Generic.List[double]]::new(); $nL = 0; $nR = 0
+    foreach ($lab in $labels) { if ($strings.ContainsKey($lab[2]) -and (& $isResolve $strings[$lab[2]]) -and $rz.Count) { $nL++; $x = (& $nearest ([double]$lab[0])) / 1e6; if ([math]::Abs($x) -le $reach) { $resL.Add($x) } } }
+    foreach ($a in $runs) { if ($rz.Count) { $nR++; $x = (& $nearest ([double]$a - $shift)) / 1e6; if ([math]::Abs($x) -le $reach) { $resR.Add($x) } } }
+    $resL.Sort(); $resR.Sort()
+    $by = if ($resL.Count) { 'the labels'' resolve ranges' } else { 'the resolve''s runs of pixel warps' }
+    $res = if ($resL.Count) { $resL } else { $resR }
+    $med = Get-Q $res 0.5
+    "The read by starts: $($frames.Count) frames of the records fall in the capture's window ($withZones carry zones); the clocks tied by the session's start on the host's counter (systemClockNs $sessionClockNs)."
+    if ($resL.Count) { "  the check, the labels: each resolve label's start less the nearest resolve zone's start, {0:F3} ms at the median ({1:F3} to {2:F3}; {3} of {4} labels within {5:F2} ms of a recorded resolve, the rest in frames the records do not hold)" -f (Get-Q $resL 0.5), (Get-Q $resL 0.1), (Get-Q $resL 0.9), $resL.Count, $nL, $reach }
+    if ($resR.Count) { "  the check, the signal: each run of pixel warps' start (moved to where -SampleAt deals it) less the nearest resolve zone's start, {0:F3} ms at the median ({1:F3} to {2:F3}; {3} of {4} runs within {5:F2} ms of a recorded resolve)" -f (Get-Q $resR 0.5), (Get-Q $resR 0.1), (Get-Q $resR 0.9), $resR.Count, $nR, $reach }
+    if ($res.Count -and [math]::Abs($med) -gt $TieToleranceMs) {
+      $offset = $offset - [long]($med * 1e6); $mode = "anchored: the clocks disagree by $('{0:F3}' -f $med) ms by $by, past -TieToleranceMs $TieToleranceMs; the zones are shifted by it"
+    } else { $mode = "tied: the clocks agree within -TieToleranceMs $TieToleranceMs ms by $by" }
+    foreach ($f in $frames) {
+      $b = $f.first - $offset; $fs.Add($b); $fe.Add($b + $f.span * 1e6)
+      foreach ($z in $f.zones) { $s = $b + [double]$z.start_ms * 1e6; $zs.Add($s); $ze.Add($s + [double]$z.ms * 1e6); $zn.Add([string]$z.name) }
+    }
+  } else {
+    # No tie: one frame's layout, the median of every zone's offset from the resolve's start by its
+    # place in the frame, over the frames that have the modal count of zones, at every run.
+    $counts = @{}; foreach ($f in $frames) { $counts[$f.zones.Count] = 1 + $counts[$f.zones.Count] }
+    $modal = ($counts.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 1).Key
+    $same = @($frames | Where-Object { $_.zones.Count -eq $modal -and @($_.zones | Where-Object { & $isResolve $_.name }).Count -gt 0 })
+    if ($same.Count -eq 0 -or $runs.Count -eq 0) { "The read by starts: no clock tie (session clock $sessionClockNs, $uncal of $withZones records with no first mark) and no layout to anchor ($($same.Count) frames with a resolve zone, $($runs.Count) runs): nothing dealt."; return }
+    $tmpl = for ($k = 0; $k -lt $modal; $k++) {
+      $off = [Collections.Generic.List[double]]::new(); $len = [Collections.Generic.List[double]]::new()
+      foreach ($f in $same) { $r0 = [double](@($f.zones | Where-Object { & $isResolve $_.name })[0].start_ms); $off.Add([double]$f.zones[$k].start_ms - $r0); $len.Add([double]$f.zones[$k].ms) }
+      $off.Sort(); $len.Sort(); [pscustomobject]@{ name = [string]$same[0].zones[$k].name; off = Get-Q $off 0.5; ms = Get-Q $len 0.5 }
+    }
+    $spanL = [Collections.Generic.List[double]]::new(); foreach ($f in $same) { $spanL.Add($f.span) }; $spanL.Sort(); $spanM = Get-Q $spanL 0.5
+    $first = ($tmpl | Measure-Object off -Minimum).Minimum
+    $mode = "anchored on the resolve's runs: no clock tie (session clock $sessionClockNs, $uncal of $withZones records with no first mark), so one frame's layout ($modal zones, the median offsets from the resolve's start over $($same.Count) frames) is placed at each of $($runs.Count) runs"
+    "The read by starts: $mode."
+    $prevEnd = [double]::MinValue
+    foreach ($a in $runs) {
+      $r0 = [double]$a - $shift
+      $b = $r0 + $first * 1e6; if ($b -lt $prevEnd) { $b = $prevEnd }
+      $fs.Add($b); $fe.Add([math]::Max($b, $r0 + ($first * 1e6) + $spanM * 1e6)); $prevEnd = $fe[$fe.Count - 1]
+      foreach ($z in $tmpl) { $s = $r0 + $z.off * 1e6; $zs.Add($s); $ze.Add($s + $z.ms * 1e6); $zn.Add($z.name) }
+    }
+  }
+  if ($tied) { "  $mode" }
+  # Deal: the zones in start order, every instant (its middle) to the zone that holds it.
+  $zo = [int[]](0..($zs.Count - 1)); $zk = $zs.ToArray(); [Array]::Sort($zk, $zo)
+  $acc = @{}; $zi = 0; $fi = 0
+  $winFrames = @{}; $zoneMs = @{}
+  for ($k = 0; $k -lt $rows.Count; $k++) {
+    if ($times[$k] -lt $tLo -or $times[$k] -gt $tHi) { continue }
+    $h = [double]$times[$k] - $shift
+    while ($zi -lt $zo.Length -and $ze[$zo[$zi]] -le $h) { $zi++ }
+    $name = $null
+    # Zones of one frame do not overlap; a later zone can start before an earlier one ends only
+    # across frames, so look at the next few.
+    for ($q = $zi; $q -lt [math]::Min($zo.Length, $zi + 4); $q++) { if ($zs[$zo[$q]] -le $h -and $h -lt $ze[$zo[$q]]) { $name = $zn[$zo[$q]]; break } }
+    if (-not $name) {
+      while ($fi -lt $fs.Count -and $fe[$fi] -le $h) { $fi++ }
+      $name = if ($fi -lt $fs.Count -and $fs[$fi] -le $h) { '(between zones)' } else { '(between frames)' }
+    }
+    if (-not $acc.ContainsKey($name)) { $acc[$name] = [Collections.Generic.List[double[]]]::new() }
+    $acc[$name].Add($rows[$k])
+  }
+  # Milliseconds a frame by zone, over the frames and zones whose middle falls inside the read window
+  # (its first instant stands for the period before it).
+  $nWin = 0; $spanSum = 0.0; $wLo = $tLo - $period
+  for ($q = 0; $q -lt $fs.Count; $q++) { $mid = ($fs[$q] + $fe[$q]) / 2; if ($mid -ge $wLo -and $mid -le $tHi) { $nWin++; $spanSum += ($fe[$q] - $fs[$q]) / 1e6 } }
+  for ($q = 0; $q -lt $zs.Count; $q++) { $mid = ($zs[$q] + $ze[$q]) / 2; if ($mid -ge $wLo -and $mid -le $tHi) { $zoneMs[$zn[$q]] = $zoneMs[$zn[$q]] + ($ze[$q] - $zs[$q]) / 1e6 } }
+  $nWin = [math]::Max(1, $nWin); $spanMean = $spanSum / $nWin
+  $pick = { param($rs, $c, $p) if ($c -lt 0) { return [double]::NaN }; $l = [Collections.Generic.List[double]]::new($rs.Count); foreach ($r in $rs) { if (-not [double]::IsNaN($r[$c])) { $l.Add($r[$c]) } }; $l.Sort(); return (Get-Q $l $p) }
+  $fq = { param($rs, $c) $m = & $pick $rs $c 0.5; if ([double]::IsNaN($m)) { 'n/a' } else { '{0:F0} ({1:F0}–{2:F0})' -f $m, (& $pick $rs $c 0.1), (& $pick $rs $c 0.9) } }
+  $fm = { param($rs, $c) $m = & $pick $rs $c 0.5; if ([double]::IsNaN($m)) { 'n/a' } else { '{0:F0}' -f $m } }
+  $total = 0; foreach ($v in $acc.Values) { $total += $v.Count }
+  "  $total instants dealt over $nWin frames (the frame $('{0:F2}' -f $spanMean) ms on the card at the mean; an instant dealt at -SampleAt $SampleAt, $('{0:+0.000;-0.000}' -f (- $shift / 1e6)) ms from its timestamp)"
+  ''
+  'By zone (every zone of at least 0.05 ms a frame; every figure a share of its peak, %: the median, then the 10th to 90th percentile; warps in flight is the three kinds summed):'
+  ''
+  'zone | ms a frame | share of the frame | instants | SM issue | warps in flight | pixel | compute | vtg | SMs active | DRAM read | DRAM write'
+  '---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:'
+  $names = @($zoneMs.Keys | Where-Object { $zoneMs[$_] / $nWin -ge 0.05 } | Sort-Object { - $zoneMs[$_] }) + @('(between zones)', '(between frames)')
+  foreach ($n in $names) {
+    $rs = if ($acc.ContainsKey($n)) { , $acc[$n] } else { , [Collections.Generic.List[double[]]]::new() }
+    $perFrame = if ($zoneMs.ContainsKey($n)) { '{0:F2}' -f ($zoneMs[$n] / $nWin) } else { '' }
+    $share = if ($zoneMs.ContainsKey($n)) { '{0:P1}' -f ($zoneMs[$n] / $nWin / [math]::Max(1e-9, $spanMean)) } else { '{0:P1}' -f ($rs.Count / [math]::Max(1, $total)) }
+    '{0} | {1} | {2} | {3} | {4} | {5} | {6} | {7} | {8} | {9} | {10} | {11}' -f $n, $perFrame, $share, $rs.Count, (& $fq $rs $col.issue), (& $fq $rs $warpCol),
+      (& $fm $rs $col.pixel), (& $fm $rs $col.compute), (& $fm $rs $col.vtg), (& $fm $rs $col.active), (& $fm $rs $col.dread), (& $fm $rs $col.dwrite)
+  }
+  # What else the counters part, for the zones of at least 0.2 ms: every other rate the set samples.
+  $main = @($col.Values)
+  $others = @($metricName.GetEnumerator() | Where-Object { $_.Key -notin $main -and $_.Value -match '\[(Throughput %|GB/s|MHz)\]$' } | Sort-Object Key)
+  if ($others.Count) {
+    ''
+    'What else the counters part (zones of at least 0.2 ms a frame; the median):'
+    ''
+    'zone | ' + (($others | ForEach-Object { $_.Value }) -join ' | ')
+    '---|' + (($others | ForEach-Object { '---:' }) -join '|')
+    foreach ($n in $names) {
+      if ($zoneMs.ContainsKey($n) -and $zoneMs[$n] / $nWin -lt 0.2) { continue }
+      $rs = if ($acc.ContainsKey($n)) { , $acc[$n] } else { , [Collections.Generic.List[double[]]]::new() }
+      $n + ' | ' + (($others | ForEach-Object { $m = & $pick $rs $_.Key 0.5; if ([double]::IsNaN($m)) { 'n/a' } else { '{0:G4}' -f $m } }) -join ' | ')
+    }
+  }
+  # Held against the labels where a label is named as a zone: the same instants' figures by the two
+  # joins (the labels' by timestamp, [start, end), as the label join below reads them).
+  if ($labels.Count) {
+    $lab = @{}; $labMs = @{}
+    # Inside a recorded frame only, for both joins: the warm-up frames between a flight's repeats are
+    # labelled and never recorded, and their ranges would be counted against no zone.
+    $fsA = $fs.ToArray(); $feA = $fe.ToArray()
+    $inFrame = { param([double]$x) $a = 0; $b = $fsA.Length - 1; if ($b -lt 0 -or $x -lt $fsA[0]) { return $false }
+      while ($a -lt $b) { $m = [int][math]::Ceiling(($a + $b) / 2); if ($fsA[$m] -le $x) { $a = $m } else { $b = $m - 1 } }; return $x -lt $feA[$a] }
+    $lr = @($labels | ForEach-Object { [pscustomobject]@{ s = [double]$_[0]; e = [double]$_[1]; n = $(if ($strings.ContainsKey($_[2])) { $strings[$_[2]] } else { '' }) } } | Where-Object { $_.s -ge $tLo -and $_.s -le $tHi -and (& $inFrame $_.s) } | Sort-Object s)
+    foreach ($x in $lr) { $labMs[$x.n] = $labMs[$x.n] + ($x.e - $x.s) / 1e6 }
+    $li = 0; $open = [Collections.Generic.List[object]]::new()
+    for ($k = 0; $k -lt $rows.Count; $k++) {
+      $t = [double]$times[$k]; if ($t -lt $tLo -or $t -gt $tHi -or -not (& $inFrame ($t - $shift))) { continue }; $t = $t - $shift   # where the zones' join deals it
+      while ($li -lt $lr.Count -and $lr[$li].s -le $t) { $open.Add($lr[$li]); $li++ }
+      for ($q = $open.Count - 1; $q -ge 0; $q--) { if ($open[$q].e -le $t) { $open.RemoveAt($q) } }
+      foreach ($n in @($open | ForEach-Object n | Select-Object -Unique)) { if (-not $lab.ContainsKey($n)) { $lab[$n] = [Collections.Generic.List[double[]]]::new() }; $lab[$n].Add($rows[$k]) }
+    }
+    ''
+    'By starts against the labels, where a label is named as a zone, inside the frames the records hold (ms a frame, instants, SM issue and warps in flight at the median; the difference as a fraction of the labels'' figure):'
+    ''
+    'pass | ms: labels / starts | instants: labels / starts | SM issue: labels / starts | warps in flight: labels / starts | the largest difference'
+    '---|---:|---:|---:|---:|---:'
+    $fracs = @()
+    foreach ($n in @($labMs.Keys | Where-Object { $zoneMs.ContainsKey($_) } | Sort-Object { - $labMs[$_] })) {
+      $a = if ($lab.ContainsKey($n)) { , $lab[$n] } else { , [Collections.Generic.List[double[]]]::new() }
+      $b = if ($acc.ContainsKey($n)) { , $acc[$n] } else { , [Collections.Generic.List[double[]]]::new() }
+      $m1 = $labMs[$n] / $nWin; $m2 = $zoneMs[$n] / $nWin
+      $i1 = & $pick $a $col.issue 0.5; $i2 = & $pick $b $col.issue 0.5; $w1 = & $pick $a $warpCol 0.5; $w2 = & $pick $b $warpCol 0.5
+      # (Each term in its own parentheses: a comma binds tighter than a division.)
+      $d = @(([math]::Abs($m2 - $m1) / [math]::Max(1e-9, $m1)), ([math]::Abs($b.Count - $a.Count) / [math]::Max(1, $a.Count)), ([math]::Abs($i2 - $i1) / [math]::Max(1e-9, $i1)), ([math]::Abs($w2 - $w1) / [math]::Max(1e-9, $w1))) | Where-Object { -not [double]::IsNaN($_) } | Measure-Object -Maximum
+      $mx = if ($d.Count) { $d.Maximum } else { [double]::NaN }
+      if ($m1 -ge 0.1) { $fracs += $mx }
+      '{0} | {1:F3} / {2:F3} | {3} / {4} | {5:F0} / {6:F0} | {7:F0} / {8:F0} | {9:P1}' -f $n, $m1, $m2, $a.Count, $b.Count, $i1, $i2, $w1, $w2, $mx
+    }
+    "  (a pass whose labels read under a tenth of a millisecond is listed and not counted in the agreement: those are the ranges Nsight ends at once)"
+  }
+}
+Invoke-ByStarts
 
 # The engine's frame records of the same flight, the summary line (percentiles, no `frame`) skipped.
 # With accumulation on a record's times are under `reconstructed` (ADR-0064), and read from there.
@@ -425,10 +674,9 @@ if ($labelFree) {
   }
 
   # ---- the fold over the frame, anchored on the signal ----
-  # The frame records carry every pass's duration (`gpu_ms`) and the frame's span, but no time a
-  # pass or a frame began on any clock (GpuTimer::FrameSpan's first_ns is kept by the renderer and
-  # not written; a zone's start is never kept), so the records cannot place a sample in a frame.
-  # The signal can: the resolve is the frame's one long run of pixel warps, so a run of pixel
+  # Records before FrameGpu version 3 carry every pass's duration (`gpu_ms`) and the frame's span,
+  # but no time a pass or a frame began on any clock, so they cannot place a sample in a frame (the
+  # read by starts, above, does it for version 3). The signal can: the resolve is the frame's one long run of pixel warps, so a run of pixel
   # instants at least -MinRunMs long (a gap of one instant allowed) is taken as a frame's resolve,
   # and every instant is folded by its time since the latest such run began.
   # An instant with vertex/tess/geometry warps as well is the visibility raster's (`--raster hw`:

@@ -100,6 +100,16 @@ void GpuTimer::begin_frame(CommandList commands, u32 slot_index) {
   Slot& slot = slots_[slot_index];
   const Handles& h = device_->handles();
   results_.clear();
+  // The frame's first mark, read before the zones so each zone's start can be given from it (R285):
+  // it is written at the head of every frame's commands, `end_frame` or not.
+  const u32 mark = max_zones_ * 2;
+  u64 first_mark = 0;
+  bool have_first = false;
+  if ((slot.marks & 1) != 0) {
+    have_first = vkGetQueryPoolResults(
+                     h.device, vk::native(slot.pool), mark, 1, sizeof(first_mark), &first_mark,
+                     sizeof(u64), VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT) == VK_SUCCESS;
+  }
   if (slot.used > 0) {
     const u64* stamps = stamps_.data();
     const VkResult r = vkGetQueryPoolResults(h.device, vk::native(slot.pool), 0, slot.used,
@@ -114,6 +124,9 @@ void GpuTimer::begin_frame(CommandList commands, u32 slot_index) {
         zone.ms = end_stamp > begin_stamp
                       ? static_cast<f64>(end_stamp - begin_stamp) * period_ns_ / 1.0e6
                       : 0.0;
+        zone.start_ms = have_first && begin_stamp > first_mark
+                            ? static_cast<f64>(begin_stamp - first_mark) * period_ns_ / 1.0e6
+                            : 0.0;
         results_.push_back(zone);
       }
     }
@@ -121,7 +134,6 @@ void GpuTimer::begin_frame(CommandList commands, u32 slot_index) {
   }
   // The frame's marks (W155), when both were written: the GPU's first and last commands of it.
   span_ = FrameSpan{};
-  const u32 mark = max_zones_ * 2;
   if (slot.marks == 3) {
     u64 marks[2] = {};
     const VkResult r = vkGetQueryPoolResults(h.device, vk::native(slot.pool), mark, 2,

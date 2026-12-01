@@ -1406,6 +1406,34 @@ TEST_CASE("flythrough: a record with no GPU span still says whether its thread s
   CHECK(record.device_waits == 3u);
 }
 
+// **Every zone, when it began** (R285, FrameGpu version 3; frame-waits-on-the-card.md §9): the
+// record carries the frame's first mark on the host's clock and the timer's zones in the order they
+// were recorded, each under the timer's own name with its start from that mark and its length, so a
+// counter sample on the host's clock falls in a named zone. Two zones of one name stay two.
+TEST_CASE("flythrough: a record carries each zone's start from the frame's first mark") {
+  const gfx::GpuTimer::Zone zones[] = {
+      {"cull", 0.25, 0.5}, {"trace", 1.5, 1.0}, {"resolve", 9.0, 2.5}, {"trace", 0.5, 11.5}};
+  FrameStats stats;
+  stats.gpu.valid = true;
+  stats.gpu.span_ms = 12.5;
+  stats.gpu.first_ns = 7'000'000'123;
+  stats.gpu.zones = zones;
+  const scene::FrameRecord record = frame_record(stats, 0, 0, 0.0);
+  REQUIRE(record.gpu_frame.has_value());
+  CHECK(record.gpu_frame->first_ns == 7'000'000'123);
+  REQUIRE(record.gpu_frame->zones.size() == 4u);
+  const char* names[] = {"cull", "trace", "resolve", "trace"};
+  for (u32 z = 0; z < 4; ++z) {
+    CAPTURE(z);
+    CHECK(record.gpu_frame->zones[z].name == names[z]);
+    CHECK(record.gpu_frame->zones[z].ms == zones[z].ms);
+    CHECK(record.gpu_frame->zones[z].start_ms == zones[z].start_ms);
+  }
+  // A frame whose span did not come back has no gpu_frame, and so no zones.
+  stats.gpu.valid = false;
+  CHECK_FALSE(frame_record(stats, 0, 0, 0.0).gpu_frame.has_value());
+}
+
 // **Every millisecond of a frame is named** (R130, roadmap T71 part 3; apps.md, "The frame record's
 // sections"): on a flight, each record's sections partition its own interval — host, slot wait,
 // begin, fold, submission, tail — and sum to the wall time, which is the next record's `frame_ms`.
@@ -1483,8 +1511,25 @@ TEST_CASE("flythrough: a frame's sections sum to its wall time, and a slow host 
     CHECK(g.span_ms + 1e-3 >= r.gpu_ms->total);
     CHECK(g.untimed_ms >= 0.0);
     CHECK(std::abs(g.untimed_ms - std::max(0.0, g.span_ms - r.gpu_ms->total)) < 1e-9);
+    // R285 (FrameGpu version 3): every zone the timer named, in recording order, each beginning
+    // inside the span, at or after the end of the zone before it (the timer writes each mark after
+    // every earlier command), and ending inside the span; their lengths are the buckets' total.
+    REQUIRE_FALSE(g.zones.empty());
+    f64 zones_ms = 0.0;
+    for (u32 z = 0; z < g.zones.size(); ++z) {
+      CAPTURE(z);
+      const scene::FrameZone& zone = g.zones[z];
+      CHECK(zone.start_ms >= 0.0);
+      CHECK(zone.start_ms + zone.ms <= g.span_ms + 1e-3);
+      if (z > 0) CHECK(zone.start_ms + 1e-3 >= g.zones[z - 1].start_ms + g.zones[z - 1].ms);
+      zones_ms += zone.ms;
+    }
+    // The last zone ends past the first's start: the starts are read, not left at zero.
+    CHECK(g.zones.back().start_ms > g.zones.front().start_ms);
+    CHECK(std::abs(zones_ms - r.gpu_ms->total) < 1e-6);
     if (g.calibrated) {
       ++calibrated;
+      CHECK(g.first_ns != 0);
       CHECK(g.queued_ms >= 0.0);
       CHECK(g.elsewhere_ms >= 0.0);
       CHECK(g.elsewhere_ms <= g.queued_ms + 1e-9);
