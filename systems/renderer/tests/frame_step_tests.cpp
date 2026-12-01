@@ -6,6 +6,7 @@
 #include "test_device.h"
 
 #include <core/memory/memory.h>
+#include <domain/gfx/bindless.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/render_graph.h>
 #include <domain/gfx/resources.h>
@@ -68,10 +69,12 @@ struct Rig {
   bool unavailable = false;
 
   // `dynamic`: a scene that takes a tail (renderer.md, "Instances that come and go").
-  bool build(const gfx::Device& device, RenderSettings settings = {}, bool dynamic = false) {
+  // `shadows`: off but for the case that counts the cascades' atlas view (F34).
+  bool build(const gfx::Device& device, RenderSettings settings = {}, bool dynamic = false,
+             ShadowMode shadows = ShadowMode::Off) {
     if (!load_scene(hills(), data, error)) return false;
     data.dynamic = dynamic;
-    settings.shadows = ShadowMode::Off;
+    settings.shadows = shadows;
     resolve_settings(settings, device.features(), &data, resolved);
     if (check_availability(resolved, device.features()) != RenderAvailability::Ok) {
       error = "unavailable";
@@ -686,4 +689,40 @@ TEST_CASE("frame step: its zone reaches the stats and it allocates nothing in a 
   rig.renderer.wait_idle();
   rig.renderer.remove_frame_step(step_fn, &step);
   gfx::destroy_buffer(gpu.device, step.buffer);
+}
+
+// **A steady frame makes no image view, and retires none** (F34; gfx.md, "Render graph v0"): every
+// attachment the frame's graph draws into — the renderer's own colour target, the cascades' depth
+// atlas, and on the direct path its depth — is imported with the view its owner keeps, so the graph
+// makes none a frame and has none to retire through the slots. Before the mend each frame made and
+// destroyed two to five, and destroyed the frame before's while it could still be executing. The
+// frames are flown as a host flies them, two in flight (`begin_frame`, `submit_frame`).
+TEST_CASE("frame loop: a steady frame makes no image view and retires none") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  Rig rig;
+  if (!rig.build(gpu.device, {}, false, ShadowMode::Cascaded)) {
+    REQUIRE_MESSAGE(rig.unavailable, rig.error);
+    MESSAGE("cascaded shadows unavailable here");
+    return;
+  }
+  constexpr u32 k_warm = 4;
+  constexpr u32 k_counted = 24;
+  u64 frame = 1;
+  for (u32 f = 0; f < k_warm; ++f)
+    REQUIRE_MESSAGE(flown(rig, frame++), rig.error);
+  const u64 made = gfx::image_views_created_on_thread();
+  const u64 gone = gfx::image_views_destroyed_on_thread();
+  for (u32 f = 0; f < k_counted; ++f)
+    REQUIRE_MESSAGE(flown(rig, frame++), rig.error);
+  const u64 made_steady = gfx::image_views_created_on_thread() - made;
+  const u64 gone_steady = gfx::image_views_destroyed_on_thread() - gone;
+  rig.renderer.wait_idle();
+  MESSAGE("over " << k_counted << " frames: " << made_steady << " views made, " << gone_steady
+                  << " destroyed");
+  CHECK(made_steady == 0);
+  CHECK(gone_steady == 0);
 }

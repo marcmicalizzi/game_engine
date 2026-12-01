@@ -227,6 +227,7 @@ bool LoadingPresenter::create(const gfx::Device& device, gfx::Swapchain& swapcha
     return give_up("the loading frame's overlay");
   if (!frames_.create(device, 2, error)) return give_up("the loading frame's frames");
   graph_ = std::make_unique<gfx::RenderGraph>(device);
+  graph_->set_frames(&frames_);  // one graph, two slots: its frame's views retire by slot (F34)
   const gfx::ColorSpace space = swapchain.surface_color_space();
   encoding_ = space == gfx::ColorSpace::Hdr10St2084          ? renderer::OverlayEncoding::Pq
               : space == gfx::ColorSpace::ExtendedSrgbLinear ? renderer::OverlayEncoding::ScRgb
@@ -284,7 +285,8 @@ bool LoadingPresenter::present(const renderer::OverlayDrawData* overlay, u32 wid
   }
   gfx::RenderGraph& graph = *graph_;
   graph.reset();
-  const gfx::RgImage color = graph.import_image("swapchain", swapchain_->image(image_index));
+  const gfx::RgImage color = graph.import_image("swapchain", swapchain_->image(image_index),
+                                                swapchain_->view(image_index));
   gfx::ClearColor clear{};
   // A dark slate: no picture yet, and nothing a viewer reads as a fault.
   clear.float32[0] = encoding_ == renderer::OverlayEncoding::Encoded ? 0.055f : 0.004f;

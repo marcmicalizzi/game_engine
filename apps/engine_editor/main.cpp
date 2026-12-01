@@ -1653,7 +1653,7 @@ int run_window(const Options& options, editor::EditorDocument& document) {
       renderer::FrameDesc frame;
       frame.camera = view;
       frame.frame_index = summary.frames;
-      frame.color = swapchain.image(image);
+      frame.set_color(swapchain.image(image), swapchain.view(image));
       frame.final_layout = gfx::ImageLayout::Present;
       frame.wait = r.acquire_semaphore();
       frame.signal = swapchain.render_finished(image);

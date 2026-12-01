@@ -4,6 +4,7 @@
 #include "raster_path.h"
 
 #include <domain/gfx/backend/vulkan/vulkan.h>
+#include <domain/gfx/bindless.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/frame.h>
 #include <domain/gfx/render_graph.h>
@@ -744,5 +745,102 @@ TEST_CASE("render graph: pass labels, one a pass, and none when off") {
   frames.destroy();
   gfx::destroy_buffer(device, readback);
   gfx::destroy_buffer(device, data);
+  device.destroy();
+}
+
+// **A frame's attachment views outlive the frame that draws into them** (F34; gfx.md, "Render
+// graph v0"). One graph is shared by a FrameContext's two slots, as the renderer and engine-view's
+// loading frame share theirs, and its reset for frame f runs while frame f-1 may still be
+// executing: `begin_frame(f)` waited for frame f-2 and no later. So at that reset the views
+// destroyed so far may be at most those frames up to f-2 made, and frame f-1's must still live.
+// The proof is by order and count (`gfx::image_views_created_on_thread`, `_destroyed_`), never by
+// faulting the card: before the mend every reset destroyed the frame before's view at once. Then
+// an import given its owner's view makes none, and retires none, a steady frame.
+TEST_CASE("render graph: a frame's views outlive its reset, and a kept view makes none") {
+  gfx::Device device;
+  std::string error;
+  if (!gfx_test::open_device(device)) return;
+  constexpr u32 k_size = 16;
+  gfx::ImageResource target;
+  REQUIRE(gfx::create_image_2d(device, k_size, k_size, gfx::Format::R8G8B8A8Unorm,
+                               gfx::ImageUsage::ColorAttachment, target, &error));
+  gfx::FrameContext frames;
+  REQUIRE(frames.create(device, 2, &error));
+  const u64 made0 = gfx::image_views_created_on_thread();
+  const u64 gone0 = gfx::image_views_destroyed_on_thread();
+  constexpr u32 k_frames = 8;
+  u64 made[k_frames] = {};  // views made by the end of frame f's compile
+  u64 gone[k_frames] = {};  // views destroyed by frame f's reset
+  u32 early = 0;            // resets that destroyed a view a frame not yet waited for made
+  u32 held = 0;             // resets after which the frame before's view still lived
+  u32 one_each = 0;         // frames that made exactly one view
+  u32 kept_wrong = 0;       // frames whose attachment was not the owner's view
+  gfx::ImageViewHandle kept;
+  u64 kept_made = 0;
+  u64 kept_gone = 0;
+  {
+    gfx::RenderGraph graph(device);
+    graph.set_frames(&frames);
+    for (u32 f = 0; f < k_frames; ++f) {
+      gfx::CommandList commands = frames.begin_frame();
+      graph.reset();
+      gone[f] = gfx::image_views_destroyed_on_thread() - gone0;
+      const gfx::RgImage color = graph.import_image("target", target);
+      graph.add_pass(
+          "clear", gfx::PassKind::Raster,
+          [&](gfx::PassBuilder& b) { b.color_attachment(color, gfx::LoadOp::Clear); },
+          [](gfx::CommandList, gfx::RenderGraph&) {});
+      REQUIRE_MESSAGE(graph.compile(&error), error);
+      graph.execute(commands);
+      frames.end_frame();
+      made[f] = gfx::image_views_created_on_thread() - made0;
+      if (made[f] == (f == 0 ? 0u : made[f - 1]) + 1) ++one_each;
+      if (f == 0) continue;
+      const u64 waited_for = f >= 2 ? made[f - 2] : 0;  // what begin_frame(f) let go
+      if (gone[f] > waited_for) ++early;
+      if (gone[f] < made[f - 1]) ++held;
+    }
+    // A kept view: made once by its owner, handed to every frame's import, made and retired by
+    // none of them.
+    REQUIRE(gfx::create_image_view(device, target, kept, &error));
+    frames.wait_idle();
+    for (u32 f = 0; f < 4; ++f) {  // past the slots, so the ring has let go of the loop's views
+      frames.begin_frame();
+      graph.reset();
+      frames.end_frame();
+    }
+    frames.wait_idle();
+    kept_made = gfx::image_views_created_on_thread();
+    kept_gone = gfx::image_views_destroyed_on_thread();
+    for (u32 f = 0; f < k_frames; ++f) {
+      gfx::CommandList commands = frames.begin_frame();
+      graph.reset();
+      const gfx::RgImage color = graph.import_image("target", target, kept);
+      graph.add_pass(
+          "clear", gfx::PassKind::Raster,
+          [&](gfx::PassBuilder& b) { b.color_attachment(color, gfx::LoadOp::Clear); },
+          [](gfx::CommandList, gfx::RenderGraph&) {});
+      REQUIRE_MESSAGE(graph.compile(&error), error);
+      if (graph.image_view(color) != kept) ++kept_wrong;
+      graph.execute(commands);
+      frames.end_frame();
+    }
+    kept_made = gfx::image_views_created_on_thread() - kept_made;
+    kept_gone = gfx::image_views_destroyed_on_thread() - kept_gone;
+  }
+  frames.destroy();  // the graph's last reset retired into the ring; this drains it
+  const u64 made_all = gfx::image_views_created_on_thread() - made0;
+  const u64 gone_all = gfx::image_views_destroyed_on_thread() - gone0;
+  INFO("views made " << made[k_frames - 1] << ", destroyed by the last reset "
+                     << gone[k_frames - 1]);
+  CHECK(one_each == k_frames);
+  CHECK(early == 0);
+  CHECK(held == k_frames - 1);
+  CHECK(kept_wrong == 0);
+  CHECK(kept_made == 0);
+  CHECK(kept_gone == 0);
+  CHECK(gone_all + 1 == made_all);  // every view the graph made is gone; the owner's is not
+  gfx::destroy_image_view(device, kept);
+  gfx::destroy_image(device, target);
   device.destroy();
 }

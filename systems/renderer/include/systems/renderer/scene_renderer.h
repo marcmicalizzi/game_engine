@@ -808,6 +808,14 @@ struct FrameDesc {
   // sized for real-time cuts holds. The next ordinary frame shrinks the chain back to the budget.
   bool rt_complete = false;
   gfx::ImageResource color;  // a swapchain image, or null for the renderer's own target
+  // `color`'s whole-image view, kept by its owner (a swapchain's), which the frame's attachments
+  // use, so that a steady frame makes no view (F34). Null: the render graph makes one a frame and
+  // retires it when the frame's slot comes round.
+  gfx::ImageViewHandle color_view;
+  void set_color(const gfx::ImageResource& image, gfx::ImageViewHandle view) noexcept {
+    color = image;
+    color_view = view;
+  }
   gfx::ImageLayout final_layout = gfx::ImageLayout::TransferSrc;
   gfx::SemaphoreHandle wait;                  // the swapchain acquire, for a presented frame
   gfx::SemaphoreHandle signal;                // the swapchain image's render-finished semaphore
@@ -1286,6 +1294,8 @@ class SceneRenderer {
   // targets a frame reads"): under traced shadows neither is read on the defaults.
   struct Targets {
     gfx::ImageResource depth;  // the direct path's depth buffer, and the resolve's pixel classes
+    // The depth image's view, the render graph's depth attachment (F34).
+    gfx::ImageViewHandle depth_view;
     gfx::BufferResource vis;   // the visibility buffer: u64 per pixel, the views back to back
     gfx::BufferResource hiz;   // the Hi-Z pyramids of the farthest depth, the views back to back
     u64 hiz_words = 0;         // its size in f32 words, laid out by `create` whether made or not
@@ -1423,6 +1433,7 @@ class SceneRenderer {
   Vector<gfx::RenderGraph::Lifetime> lifetimes_;
   bool lifetimes_logged_ = false;
   gfx::ImageResource color_;  // the offscreen target, when the renderer owns one
+  gfx::ImageViewHandle color_view_;  // its view, the render graph's attachment (F34)
   // The sun's depth atlas: one `shadow_map`-texel square per cascade, side by side, D32, drawn as
   // a depth attachment and sampled by the resolve through the scene's bindless set. It is sized
   // by the settings, not the screen, so a resize leaves it alone.

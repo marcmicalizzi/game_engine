@@ -89,6 +89,7 @@ enum class Access : u8 {
 bool access_writes(Access access) noexcept;
 
 class RenderGraph;
+class FrameContext;
 
 class PassBuilder {
  public:
@@ -119,9 +120,17 @@ class RenderGraph {
   ~RenderGraph();
   ENGINE_NON_COPYABLE(RenderGraph);
 
-  // Releases every transient resource and every pass, ready for a new frame. The GPU must have
-  // finished the previous execute() (a FrameContext slot recycle guarantees that).
+  // Releases every transient resource and every pass, ready for a new frame. **What the graph made
+  // for the last execute() — its attachment views and its transients — is retired, not destroyed,
+  // when the graph is told its frames** (`set_frames`; F34): one graph shared by the slots of a
+  // FrameContext is reset while the frame before may still be executing, so they go to the frame
+  // context's deferral and are destroyed when the slot comes round. Without it they are destroyed
+  // at once, which is right only for a caller that waited for the last execute() (a blocking
+  // submission, a test). Views an import was given are its owner's and are never touched.
   void reset() noexcept;
+  // The frame context whose slots this graph's executions are recorded into; it outlives reset()
+  // and must outlive the graph (the destructor's reset retires into it). Null: destroy at reset.
+  void set_frames(FrameContext* frames) noexcept { frames_ = frames; }
 
   // --- resources ---
   RgBuffer create_buffer(const char* name, const RgBufferDesc& desc);
@@ -132,6 +141,12 @@ class RenderGraph {
                          PipelineStage last_stage = PipelineStage::None,
                          MemoryAccess last_access = MemoryAccess::None);
   RgImage import_image(const char* name, const ImageResource& image,
+                       ImageLayout current_layout = ImageLayout::Undefined,
+                       PipelineStage last_stage = PipelineStage::None,
+                       MemoryAccess last_access = MemoryAccess::None);
+  // The same with a whole-image view its owner keeps (a swapchain's, a renderer's target's), which
+  // an attachment then uses instead of a view the graph makes: a steady frame makes no view (F34).
+  RgImage import_image(const char* name, const ImageResource& image, ImageViewHandle view,
                        ImageLayout current_layout = ImageLayout::Undefined,
                        PipelineStage last_stage = PipelineStage::None,
                        MemoryAccess last_access = MemoryAccess::None);
@@ -185,8 +200,8 @@ class RenderGraph {
   const ImageResource& image(RgImage handle) const noexcept;
   // The layout an image is in during the currently executing pass (after that pass's barriers).
   ImageLayout image_layout(RgImage handle) const noexcept;
-  // A whole-image view, created at compile for images used as attachments (null otherwise);
-  // owned by the graph for transients and for imported images alike.
+  // A whole-image view: the one an import was given, or one created at compile for an image used
+  // as an attachment (null otherwise), which the graph owns and retires at reset.
   ImageViewHandle image_view(RgImage handle) const noexcept;
   // Extent of the current raster pass's attachments.
   Extent2D render_area() const noexcept { return render_area_; }
@@ -271,7 +286,8 @@ class RenderGraph {
     const char* name;
     RgImageDesc desc;
     ImageResource resource;
-    ImageViewHandle view;  // created at compile when used as an attachment
+    ImageViewHandle view;     // the import's, or created at compile when used as an attachment
+    bool view_owned = false;  // created by the graph: retired at reset
     bool imported = false;
     State state;
     ImageLayout final_layout = ImageLayout::Undefined;
@@ -322,6 +338,7 @@ class RenderGraph {
   void compute_barriers();
 
   const Device* device_;
+  FrameContext* frames_ = nullptr;  // where reset() retires what the graph made (set_frames)
   mem::Arena arena_;
   Vector<BufferNode> buffers_;
   Vector<ImageNode> images_;

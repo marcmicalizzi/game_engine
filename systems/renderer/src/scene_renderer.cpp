@@ -624,8 +624,10 @@ bool SceneRenderer::Targets::ensure(const gfx::Device& device, bool want_hiz, bo
   // pixel classes (R151; resolve_classes.cpp), which a census reads back: TRANSFER_SRC.
   if (want_depth && !depth.image.valid()) {
     return gfx::create_image_2d(
-        device, depth_width, depth_height, gfx::Format::D32Sfloat,
-        gfx::ImageUsage::DepthStencilAttachment | gfx::ImageUsage::TransferSrc, depth, error);
+               device, depth_width, depth_height, gfx::Format::D32Sfloat,
+               gfx::ImageUsage::DepthStencilAttachment | gfx::ImageUsage::TransferSrc, depth,
+               error) &&
+           gfx::create_image_view(device, depth, depth_view, error);  // the graph's (F34)
   }
   return true;
 }
@@ -642,6 +644,8 @@ bool SceneRenderer::targets_depth_wanted() const noexcept {
 }
 
 void SceneRenderer::Targets::destroy(const gfx::Device& device) noexcept {
+  gfx::destroy_image_view(device, depth_view);
+  depth_view = {};
   if (depth.image.valid()) gfx::destroy_image(device, depth);
   gfx::destroy_buffer(device, vis);
   gfx::destroy_buffer(device, hiz);
@@ -977,7 +981,8 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
     scene.set_ground_time(scene.data().terrain.time_s);
   }
 
-  graph_ = new gfx::RenderGraph(device);
+  graph_ = new gfx::RenderGraph(device);  // shared by the slots: its views retire by slot (F34)
+  graph_->set_frames(&frames_);
   if (!create_pipelines(error) || !scene.bake_shadow_coverage(shaders_, error) ||
       !scene.bake_micromaps(shaders_, error) ||
       !targets_.create(device, views_, targets_hiz_wanted(), targets_depth_wanted(), error) ||
@@ -1451,11 +1456,14 @@ bool SceneRenderer::read_motion(CapturedFrame& out, std::string* error) {
 
 bool SceneRenderer::create_color_target(std::string* error) {
   if (!desc_.offscreen) return true;
+  gfx::destroy_image_view(*device_, color_view_);
+  color_view_ = {};
   if (color_.image.valid()) gfx::destroy_image(*device_, color_);
   color_ = gfx::ImageResource{};
   return gfx::create_image_2d(*device_, width_, height_, desc_.color_format,
                               gfx::ImageUsage::ColorAttachment | gfx::ImageUsage::TransferSrc,
-                              color_, error);
+                              color_, error) &&
+         gfx::create_image_view(*device_, color_, color_view_, error);  // the graph's (F34)
 }
 
 bool SceneRenderer::create_pipelines(std::string* error) {
@@ -1956,6 +1964,8 @@ void SceneRenderer::destroy() noexcept {
   gi_count_ = 0;
   gi_reset_ = true;
   shaders_.destroy();
+  gfx::destroy_image_view(device, color_view_);
+  color_view_ = {};
   if (color_.image.valid()) gfx::destroy_image(device, color_);
   color_ = gfx::ImageResource{};
   for (gfx::BufferResource& b : params_)
@@ -3242,7 +3252,8 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
   ENGINE_ASSERT(recording_, "SceneRenderer::submit_frame: begin_frame was not called");
   const i64 started = time::monotonic_ns();
   const u32 slot = frames_.slot();
-  const gfx::ImageResource& color = frame.color.image.valid() ? frame.color : color_;
+  const bool own_color = !frame.color.image.valid();
+  const gfx::ImageResource& color = own_color ? color_ : frame.color;
   if (!color.image.valid()) {
     if (error != nullptr) *error = "the frame names no color target and the renderer owns none";
     frames_.end_frame();
@@ -3252,7 +3263,9 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
   graph_->reset();
   graph_->set_serialize(graph_serialize.get());  // the pass audit's guard check 3 (R186)
   graph_->set_labels(graph_labels.get() && device_->features().debug_labels);  // R219
-  const gfx::RgImage color_handle = graph_->import_image("color", color);
+  // The target's own view, kept by its owner, so that a steady frame makes none (F34).
+  const gfx::RgImage color_handle =
+      graph_->import_image("color", color, own_color ? color_view_ : frame.color_view);
   if (!record_frame(frame, color_handle, error)) {
     frames_.end_frame();
     recording_ = false;
@@ -5064,7 +5077,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   if (!record_frame_steps(graph, bindless, slot, frame.frame_index, error)) return false;
   const gfx::RgImage color = color_handle;
   const gfx::RgImage depth_target =
-      depth_on ? graph.import_image("depth", targets.depth) : gfx::RgImage{};
+      depth_on ? graph.import_image("depth", targets.depth, targets.depth_view) : gfx::RgImage{};
   const gfx::RgBuffer rg_args[2] = {graph.import_buffer("draw_args", scene.draw_args[0]),
                                     graph.import_buffer("draw_args2", scene.draw_args[1])};
   const gfx::RgBuffer rg_visible = graph.import_buffer("visible", scene.visible);
@@ -5093,22 +5106,24 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   if (csm) {
     rg_shadow_args = graph.import_buffer("shadow args", scene.shadow_args);
     // With frame passes registered a compute pass may have read it last (frame_pass.h).
-    rg_atlas = graph.import_image("shadow atlas", shadow_atlas_, gfx::ImageLayout::Undefined,
-                                  frame_pass_count_ > 0 ? gfx::PipelineStage::FragmentShader |
-                                                              gfx::PipelineStage::ComputeShader
-                                                        : gfx::PipelineStage::FragmentShader,
-                                  gfx::MemoryAccess::ShaderSampledRead);
+    rg_atlas =
+        graph.import_image("shadow atlas", shadow_atlas_, shadow_view_, gfx::ImageLayout::Undefined,
+                           frame_pass_count_ > 0 ? gfx::PipelineStage::FragmentShader |
+                                                       gfx::PipelineStage::ComputeShader
+                                                 : gfx::PipelineStage::FragmentShader,
+                           gfx::MemoryAccess::ShaderSampledRead);
   }
   // The frame passes' linear image: the resolve clears it, the passes read and write it, and the
   // encode samples it last, which this frame's clear has to wait for.
   gfx::RgImage rg_linear{};
   if (frame_passes_on) {
     // (Under the accumulation its last reader was that pass's compute read, not the encode.)
-    rg_linear = graph.import_image("frame pass color", linear_, gfx::ImageLayout::Undefined,
-                                   accumulation_ != nullptr ? gfx::PipelineStage::FragmentShader |
-                                                                  gfx::PipelineStage::ComputeShader
-                                                            : gfx::PipelineStage::FragmentShader,
-                                   gfx::MemoryAccess::ShaderSampledRead);
+    rg_linear =
+        graph.import_image("frame pass color", linear_, linear_view_, gfx::ImageLayout::Undefined,
+                           accumulation_ != nullptr ? gfx::PipelineStage::FragmentShader |
+                                                          gfx::PipelineStage::ComputeShader
+                                                    : gfx::PipelineStage::FragmentShader,
+                           gfx::MemoryAccess::ShaderSampledRead);
   }
   const gfx::RgBuffer rg_vis = graph.import_buffer("visibility", targets.vis);
   const gfx::RgBuffer rg_hiz = hiz_on ? graph.import_buffer("hiz", targets.hiz) : gfx::RgBuffer{};
@@ -7293,8 +7308,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     gfx::RgImage rg_ui{};
     if (ui_layer_on) {
       if (!overlay_.stage(slot, *frame.overlay, frames_, error)) return false;
-      rg_ui = graph.import_image("overlay layer", ui_layer_, gfx::ImageLayout::Undefined,
-                                 gfx::PipelineStage::FragmentShader,
+      rg_ui = graph.import_image("overlay layer", ui_layer_, ui_layer_view_,
+                                 gfx::ImageLayout::Undefined, gfx::PipelineStage::FragmentShader,
                                  gfx::MemoryAccess::ShaderSampledRead);
       const OverlayDrawData* overlay = frame.overlay;
       const u32 overlay_width = width_;

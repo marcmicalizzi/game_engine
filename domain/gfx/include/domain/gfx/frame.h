@@ -82,6 +82,13 @@ class FrameContext {
   // resource is attached to the most recently submitted frame.
   void defer_destroy(BufferResource buffer);
   void defer_destroy(ImageResource image);
+  // **A view the frame may still draw through** (F34; gfx.md, "Render graph v0"): the render
+  // graph's own attachment views and transients come this way at its reset, because one graph is
+  // shared by every slot and its reset runs while the frame before may still be executing. Each
+  // slot's three lists are reserved at `create` (`k_reserved_retirements`), so a frame that retires
+  // no more than that allocates nothing.
+  void defer_destroy(ImageViewHandle view);
+  static constexpr u32 k_reserved_retirements = 16;
 
   SemaphoreHandle timeline() const noexcept { return timeline_; }
 
@@ -93,7 +100,9 @@ class FrameContext {
     u64 submitted_value = 0;  // 0: never submitted
     Vector<BufferResource> buffers;
     Vector<ImageResource> images;
+    Vector<ImageViewHandle> views;
   };
+  u32 retire_slot() const noexcept;
   void recycle(Slot& slot);
 
   const Device* device_ = nullptr;

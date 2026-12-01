@@ -129,6 +129,12 @@ class BindlessSet {
 bool create_image_view(const Device& device, const ImageResource& image, ImageViewHandle& out,
                        std::string* error = nullptr);
 void destroy_image_view(const Device& device, ImageViewHandle view) noexcept;
+// The views the calling thread has made and destroyed through the two functions above since it
+// started: a frame loop's test counts them to show a steady frame makes none and that the render
+// graph destroys none while the frame that drew through it may still be executing (F34; gfx.md,
+// "Render graph v0").
+u64 image_views_created_on_thread() noexcept;
+u64 image_views_destroyed_on_thread() noexcept;
 // Nearest or linear filtering, clamp to edge, no anisotropy, no mips: the tooling default.
 bool create_sampler(const Device& device, Filter filter, SamplerHandle& out,
                     std::string* error = nullptr);

@@ -4,6 +4,7 @@
 #include <core/time/time.h>
 #include <domain/gfx/backend/vulkan/vulkan.h>
 #include <domain/gfx/bindless.h>
+#include <domain/gfx/frame.h>
 #include <domain/gfx/render_graph.h>
 
 #include <memory>
@@ -183,13 +184,31 @@ RenderGraph::~RenderGraph() {
   mem::deallocate(barriers_, sizeof(Barriers), alignof(Barriers));
 }
 
+// **Retired, not destroyed** (F34; gfx.md, "Render graph v0"): with a frame context named, what the
+// graph made goes to its deferral, because the frame that drew through it may still be executing.
 void RenderGraph::reset() noexcept {
   for (BufferNode& b : buffers_) {
-    if (!b.imported) destroy_buffer(*device_, b.resource);
+    if (b.imported) continue;
+    if (frames_ != nullptr) {
+      frames_->defer_destroy(b.resource);
+    } else {
+      destroy_buffer(*device_, b.resource);
+    }
   }
   for (ImageNode& i : images_) {
-    destroy_image_view(*device_, i.view);
-    if (!i.imported) destroy_image(*device_, i.resource);
+    if (i.view_owned) {
+      if (frames_ != nullptr) {
+        frames_->defer_destroy(i.view);
+      } else {
+        destroy_image_view(*device_, i.view);
+      }
+    }
+    if (i.imported) continue;
+    if (frames_ != nullptr) {
+      frames_->defer_destroy(i.resource);
+    } else {
+      destroy_image(*device_, i.resource);
+    }
   }
   buffers_.clear();
   images_.clear();
@@ -275,6 +294,14 @@ RgImage RenderGraph::import_image(const char* name, const ImageResource& image,
   return RgImage{images_.size() - 1};
 }
 
+RgImage RenderGraph::import_image(const char* name, const ImageResource& image,
+                                  ImageViewHandle view, ImageLayout current_layout,
+                                  PipelineStage last_stage, MemoryAccess last_access) {
+  const RgImage handle = import_image(name, image, current_layout, last_stage, last_access);
+  images_[handle.index].view = view;  // the owner's: never retired here
+  return handle;
+}
+
 u32 RenderGraph::add_pass_raw(const char* name, PassKind kind, ExecuteFn body, void* context) {
   ENGINE_VERIFY(!compiled_, "RenderGraph: cannot add passes after compile");
   Pass pass{};
@@ -317,6 +344,7 @@ bool RenderGraph::create_attachment_views(std::string* error) {
       if (error != nullptr) error->insert(0, std::string("attachment view '") + node.name + "': ");
       return false;
     }
+    node.view_owned = true;
   }
   return true;
 }

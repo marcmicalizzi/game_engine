@@ -321,6 +321,14 @@ void BindlessSet::bind(CommandList commands, BindPoint bind_point) const noexcep
 
 // ---- views and samplers ----------------------------------------------------------------------
 
+namespace {
+thread_local u64 t_views_created = 0;
+thread_local u64 t_views_destroyed = 0;
+}  // namespace
+
+u64 image_views_created_on_thread() noexcept { return t_views_created; }
+u64 image_views_destroyed_on_thread() noexcept { return t_views_destroyed; }
+
 bool create_image_view(const Device& device, const ImageResource& image, ImageViewHandle& out,
                        std::string* error) {
   // A depth format's view names the depth aspect: a shadow map is sampled through one, and the
@@ -351,11 +359,14 @@ bool create_image_view(const Device& device, const ImageResource& image, ImageVi
     return false;
   }
   out = vk::wrap(view);
+  ++t_views_created;
   return true;
 }
 
 void destroy_image_view(const Device& device, ImageViewHandle view) noexcept {
-  if (view) vkDestroyImageView(device.handles().device, vk::native(view), nullptr);
+  if (!view) return;
+  vkDestroyImageView(device.handles().device, vk::native(view), nullptr);
+  ++t_views_destroyed;
 }
 
 bool create_sampler(const Device& device, Filter filter, SamplerHandle& out, std::string* error) {

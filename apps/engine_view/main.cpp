@@ -7418,7 +7418,7 @@ int run_view(int argc, char** argv) {
       }
 #endif
       view::live_water_frame(interactive.on ? 0 : rendered + 1, world.rate);  // W191: arm the ticks
-      frame.color = swapchain.image(image_index);
+      frame.set_color(swapchain.image(image_index), swapchain.view(image_index));
       frame.final_layout = gfx::ImageLayout::Present;
       frame.wait = view_renderer.acquire_semaphore();
       frame.signal = swapchain.render_finished(image_index);

@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "F34",
+  "reason": "F34: the cascades' atlas and the frame passes' linear image are imported with the views their owner keeps (one argument each, a line each in record_frame), so a steady frame makes no view; gfx.md's Frames paragraph says the views retire by slot and why",
+  "date": "2026-11-30",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.record_frame.lines": 2,
+    "page:docs/subsystems/gfx.md": 972
+  }
+}

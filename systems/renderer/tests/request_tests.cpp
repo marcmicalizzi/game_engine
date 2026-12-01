@@ -232,6 +232,7 @@ const FrameRow k_frame_rows[] = {
     {"lod_fade", "the reference renderer's own (its rays have no fade table)"},
     {"rt_complete", "the reference renderer's own"},
     {"color", "a presenting host's swapchain image; render.* draws into the renderer's own target"},
+    {"color_view", "a presenting host's swapchain view (F34); the renderer keeps its own target's"},
     {"final_layout", "a presenting host's"},
     {"wait", "a presenting host's"},
     {"signal", "a presenting host's"},
@@ -276,8 +277,8 @@ TEST_CASE("request: every RenderSettings and FrameDesc field says how a request 
   // the row says which.
   renderer::FrameDesc frame;
   [[maybe_unused]] auto& [f00, f01, f02, f03, f04, f05, f06, f07, f08, f09, f10, f11, f12, f13, f14,
-                          f15, f16, f17, f18, f19, f20] = frame;
-  static_assert(std::size(k_frame_rows) == 21, "one row per FrameDesc field");
+                          f15, f16, f17, f18, f19, f20, f21] = frame;
+  static_assert(std::size(k_frame_rows) == 22, "one row per FrameDesc field");
   for (const FrameRow& row : k_frame_rows) {
     CHECK_MESSAGE(std::strlen(row.source) > 0, row.field);
   }

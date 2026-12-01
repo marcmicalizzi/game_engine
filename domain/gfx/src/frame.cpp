@@ -3,6 +3,7 @@
 #include <core/base/assert.h>
 #include <core/log/log.h>
 #include <domain/gfx/backend/vulkan/vulkan.h>
+#include <domain/gfx/bindless.h>
 #include <domain/gfx/frame.h>
 
 namespace engine::gfx {
@@ -74,6 +75,9 @@ bool FrameContext::create(const Device& device, u32 frames_in_flight, std::strin
       return false;
     }
     slot.acquire = vk::wrap(acquire);
+    slot.buffers.reserve(k_reserved_retirements);
+    slot.images.reserve(k_reserved_retirements);
+    slot.views.reserve(k_reserved_retirements);
   }
   device_ = &device;
   lose_at_ = test_lose_device_at();
@@ -91,8 +95,11 @@ void FrameContext::destroy() noexcept {
       destroy_buffer(*device_, b);
     for (ImageResource& i : slot.images)
       destroy_image(*device_, i);
+    for (const ImageViewHandle view : slot.views)
+      destroy_image_view(*device_, view);
     slot.buffers.clear();
     slot.images.clear();
+    slot.views.clear();
     if (slot.pool) vkDestroyCommandPool(h.device, vk::native(slot.pool), nullptr);
     if (slot.acquire) vkDestroySemaphore(h.device, vk::native(slot.acquire), nullptr);
   }
@@ -128,8 +135,11 @@ void FrameContext::recycle(Slot& slot) {
     destroy_buffer(*device_, b);
   for (ImageResource& i : slot.images)
     destroy_image(*device_, i);
+  for (const ImageViewHandle view : slot.views)
+    destroy_image_view(*device_, view);
   slot.buffers.clear();
   slot.images.clear();
+  slot.views.clear();
 }
 
 CommandList FrameContext::begin_frame() {
@@ -215,23 +225,30 @@ void FrameContext::wait_idle() const noexcept {
   if (device_ != nullptr) vkDeviceWaitIdle(device_->handles().device);
 }
 
+// While recording, the current slot; otherwise the slot of the last submitted frame. Either is
+// recycled only after a frame submitted after every frame before it has finished, and a timeline
+// signal's first scope holds every command earlier in submission order on the queue.
+u32 FrameContext::retire_slot() const noexcept {
+  return recording_ || frame_index_ == 0 ? slot_
+                                         : static_cast<u32>((frame_index_ - 1) % slots_.size());
+}
+
 void FrameContext::defer_destroy(BufferResource buffer) {
   ENGINE_VERIFY(device_ != nullptr, "FrameContext::defer_destroy: not created");
   if (!buffer.buffer) return;
-  // While recording, the current slot; otherwise the slot of the last submitted frame.
-  const u32 target = recording_ || frame_index_ == 0
-                         ? slot_
-                         : static_cast<u32>((frame_index_ - 1) % slots_.size());
-  slots_[target].buffers.push_back(buffer);
+  slots_[retire_slot()].buffers.push_back(buffer);
 }
 
 void FrameContext::defer_destroy(ImageResource image) {
   ENGINE_VERIFY(device_ != nullptr, "FrameContext::defer_destroy: not created");
   if (!image.image) return;
-  const u32 target = recording_ || frame_index_ == 0
-                         ? slot_
-                         : static_cast<u32>((frame_index_ - 1) % slots_.size());
-  slots_[target].images.push_back(image);
+  slots_[retire_slot()].images.push_back(image);
+}
+
+void FrameContext::defer_destroy(ImageViewHandle view) {
+  ENGINE_VERIFY(device_ != nullptr, "FrameContext::defer_destroy: not created");
+  if (!view) return;
+  slots_[retire_slot()].views.push_back(view);
 }
 
 }  // namespace engine::gfx
