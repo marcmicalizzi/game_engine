@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R286",
+  "reason": "R286 indexes its experiment page, occupancy-reference-loads.md, in the experiments index",
+  "date": "2026-11-30",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/README.md": 464
+  }
+}

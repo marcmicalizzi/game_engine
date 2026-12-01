@@ -115,6 +115,7 @@ gfx visibility_tests.cpp 1  # b60-msvc-debug
 gfx water_shading_tests.cpp 1  # b60-msvc-debug
 gfx wet_ground_tests.cpp 1  # b60-msvc-debug
 gfx world_eye_tests.cpp 1  # b60-msvc-debug
+bench.gfx * 2  # b81-R286 msvc-debug: under a second once its device opened (5 s with a cold driver cache); the occupancy loads' smoke run
 doc_scene * 26  # b66-msvc-debug
 engine_cli.gpu * 78  # b66-msvc-debug, its three files' cases (T170)
 engine_editor * 56  # b66-msvc-debug

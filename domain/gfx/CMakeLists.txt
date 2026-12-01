@@ -172,3 +172,20 @@ if(TARGET engine_gfx_tests)
                                                  engine::anim engine::assets engine::window
                                                  engine::image engine::gfx_vulkan)
 endif()
+
+# The occupancy reference loads (roadmap R286; docs/experiments/occupancy-reference-loads.md): the
+# same work with little and with much live state, for arithmetic, dependent reads and ray queries.
+# The bench opens a device, so its smoke run is a `gpu` test and takes the GPU lock per device as a
+# test does (the bench main does not set the switch; its environment here does), with no pipeline
+# cache, like every test.
+engine_module_bench(NAME gfx SOURCES bench/occupancy_bench.cpp)
+if(TARGET engine_gfx_bench)
+  engine_shaders(NAME gfx_bench
+    SOURCES bench/shaders/occupancy_loads.slang bench/shaders/occupancy_rays.slang)
+  target_link_libraries(engine_gfx_bench PRIVATE engine_shaders_gfx_bench)
+  engine_test_waits_for_gpu(bench.gfx)
+  if(TEST bench.gfx)
+    set_property(TEST bench.gfx APPEND PROPERTY ENVIRONMENT "ENGINE_GPU_LOCK_ON_DEVICE=1"
+                                                            "ENGINE_PIPELINE_CACHE=0")
+  endif()
+endif()
