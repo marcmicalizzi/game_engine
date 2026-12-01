@@ -67,6 +67,10 @@ if (-not $v.green) {
 if ($v.PSObject.Properties['completes'] -and $v.completes -and $v.PSObject.Properties['sources']) {
   "after-gate: $($v.batch) completes $($v.completes): $(@($v.sources.PSObject.Properties | ForEach-Object { "$($_.Name) from $(@($_.Value | ForEach-Object { "$($_.batch) $($_.ended)" }) -join ' + ')" }) -join '; ')"
 }
+# Budgets carried by their bytes from an earlier verdict (T252) are said too: no flight of this gate's.
+if ($v.PSObject.Properties['budgets'] -and $v.budgets -and $v.budgets.PSObject.Properties['carried_from'] -and $v.budgets.carried_from) {
+  "after-gate: $($v.batch)'s budgets were carried from $($v.budgets.carried_from) ($($v.budgets.carried_batch)): the same release engine-view and inputs, byte for byte"
+}
 # The binaries it installs are the gate worktree's, so that tree must be exactly the gated commit
 # (T217-H1): no tracked change, no untracked file git does not ignore, no unfinished merge.
 try { $gateDirt = @(Get-WorktreeDirt -Root $Gate) } catch { "after-gate: $($_.Exception.Message); nothing done"; exit 2 }

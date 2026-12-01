@@ -332,6 +332,114 @@ function Read-BudgetBusyRuns {
   @(@($r) | Where-Object { $_ -and $_.PSObject.Properties['Verdict'] -and $_.Verdict -eq 'busy' } | ForEach-Object { "$($_.Id)" })
 }
 
+function Get-BudgetInputs {
+  <#
+  .SYNOPSIS
+    The bytes a frame-budget flight is a function of (T252; docs/ci/gate.md, "The budgets carried by
+    their bytes"), each as a SHA-256 and one digest over them all.
+  .DESCRIPTION
+    The release engine-view and every library beside it; the budget file; the judge
+    (tools/frame-budget.ps1 and tools/lib/FrameBudget.psm1); each run's scene and camera path, and
+    every file a scene names, followed through the JSON and glTF files it reaches (a string that
+    resolves to a file from the naming file's folder is a file it names); a run's `prepare` tool;
+    and the adapter and its driver as nvidia-smi names them. Keys are the files' paths under Root
+    with forward slashes, so two gate worktrees of the same bytes give the same digest. Carryable
+    is false, with Why, when engine-view or the budget file is missing or the file cannot be read:
+    a digest over a missing binary carries nothing.
+  #>
+  param([Parameter(Mandatory)][string]$Root, [string]$Preset = 'msvc-release')
+  $Root = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/')
+  $files = [ordered]@{}
+  $why = New-Object System.Collections.Generic.List[string]
+  $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+  $keyOf = { param($p)
+    $full = [IO.Path]::GetFullPath($p)
+    if ($full.StartsWith($Root + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { $full.Substring($Root.Length + 1).Replace('\', '/') } else { $full }
+  }
+  $add = { param($p)
+    $full = [IO.Path]::GetFullPath($p)
+    if (-not $seen.Add($full)) { return $false }
+    $files[(& $keyOf $full)] = if (Test-Path -LiteralPath $full -PathType Leaf) { (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash.ToLowerInvariant() } else { 'missing' }
+    $true
+  }
+  # A scene, a path or a glTF file, and every file its strings name, breadth first.
+  $follow = { param($start)
+    $queue = New-Object System.Collections.Generic.Queue[string]
+    if (& $add $start) { $queue.Enqueue([IO.Path]::GetFullPath($start)) }
+    while ($queue.Count) {
+      $f = $queue.Dequeue()
+      if ($f -notmatch '\.(json|gltf)$' -or -not (Test-Path -LiteralPath $f -PathType Leaf)) { continue }
+      $dir = Split-Path -Parent $f
+      $text = [IO.File]::ReadAllText($f)
+      foreach ($m in [regex]::Matches($text, '"((?:[^"\\\r\n]|\\.){1,400})"')) {
+        $v = $m.Groups[1].Value -replace '\\/', '/' -replace '\\\\', '\'
+        if ($v -like 'data:*' -or $v.IndexOfAny([IO.Path]::GetInvalidPathChars()) -ge 0 -or $v -notmatch '\.[A-Za-z0-9]+$') { continue }
+        try { $cand = [IO.Path]::GetFullPath([IO.Path]::Combine($dir, $v)) } catch { continue }
+        if ((Test-Path -LiteralPath $cand -PathType Leaf) -and (& $add $cand)) { $queue.Enqueue($cand) }
+      }
+    }
+  }
+  try {
+    $exe = if ($IsWindows) { '.exe' } else { '' }
+    $bin = Join-Path $Root "build/$Preset/bin"
+    $view = Join-Path $bin "engine-view$exe"
+    [void](& $add $view)
+    if (-not (Test-Path -LiteralPath $view -PathType Leaf)) { $why.Add("no release engine-view at $view") }
+    if (Test-Path -LiteralPath $bin) {
+      foreach ($l in @(Get-ChildItem -LiteralPath $bin -File | Where-Object { $_.Extension -in '.dll', '.so' } | Sort-Object Name)) { [void](& $add $l.FullName) }
+    }
+    foreach ($judge in 'tools/frame-budget.ps1', 'tools/lib/FrameBudget.psm1') { [void](& $add (Join-Path $Root $judge)) }
+    $budget = Join-Path $Root 'content/budgets/frame-budgets.json'
+    [void](& $add $budget)
+    if (-not (Test-Path -LiteralPath $budget -PathType Leaf)) { $why.Add("no budget file at $budget") }
+    else {
+      $plan = Get-Content -LiteralPath $budget -Raw | ConvertFrom-Json
+      foreach ($r in @($plan.runs)) {
+        foreach ($n in 'scene', 'path') { if ($r.PSObject.Properties[$n] -and $r.$n) { & $follow (Join-Path $Root "$($r.$n)") } }
+        if ($r.PSObject.Properties['prepare'] -and $r.prepare) { [void](& $add (Join-Path $bin ("$(@($r.prepare)[0])" + $exe))) }
+      }
+    }
+  } catch { $why.Add("the inputs could not be read: $($_.Exception.Message)") }
+  $device = ''
+  $smi = Get-Command nvidia-smi -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($smi) { $device = (@(& $smi.Source --query-gpu=name,driver_version --format=csv,noheader 2>$null) -join '; ').Trim() }
+  $lines = @($files.Keys | Sort-Object -CaseSensitive | ForEach-Object { "file $_ $($files[$_])" }) + "device $device"
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try { $digest = -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($lines -join "`n")) | ForEach-Object { $_.ToString('x2') }) } finally { $sha.Dispose() }
+  [ordered]@{ digest = $digest; carryable = ($why.Count -eq 0); why = @($why); device = $device; files = $files }
+}
+
+function Find-BudgetCarry {
+  <#
+  .SYNOPSIS
+    The newest earlier verdict whose budgets were decided (green or red) over the same bytes (T252),
+    or $null. Paths are verdict files; one unreadable, undecided, flown over inputs that changed
+    while it flew, or of another digest is passed over. A red is carried as surely as a green: a
+    quiet over is a verdict of those bytes, and flying them again would retry a check into passing.
+  #>
+  param([Parameter(Mandatory)][string]$Digest, [string[]]$Paths = @())
+  $best = $null
+  foreach ($p in @($Paths | Where-Object { $_ } | Select-Object -Unique)) {
+    if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { continue }
+    try { $v = Get-Content -LiteralPath $p -Raw | ConvertFrom-Json } catch { continue }
+    $b = if ($v -and $v.PSObject.Properties['budgets']) { $v.budgets } else { $null }
+    if (-not $b -or -not $b.PSObject.Properties['inputs'] -or -not $b.inputs) { continue }
+    try { if ("$($b.inputs.digest)" -ne $Digest -or -not $b.inputs.carryable -or "$($b.state)" -notin 'green', 'red') { continue } } catch { continue }
+    $ended = if ($v.PSObject.Properties['ended']) { "$($v.ended)" } else { '' }
+    if ($best -and $ended -le $best.Ended) { continue }
+    $best = [pscustomobject]@{ Path = $p; Verdict = $v; Ended = $ended }
+  }
+  if (-not $best) { return $null }
+  $v = $best.Verdict
+  # Where the flight it rests on was made: the earlier verdict's own sources when it records them
+  # (it may itself have carried), else that verdict.
+  $get = { param($n) if ($v.PSObject.Properties[$n]) { "$($v.$n)" } else { '' } }
+  $sources = @([ordered]@{ verdict = $best.Path; batch = (& $get 'batch'); started = (& $get 'started'); ended = (& $get 'ended') })
+  if ($v.PSObject.Properties['sources'] -and $v.sources -and $v.sources.PSObject.Properties['budgets']) { $sources = @($v.sources.budgets) }
+  [pscustomobject]@{ Path = $best.Path; Batch = (& $get 'batch'); State = "$($v.budgets.state)"; Budgets = $v.budgets
+                     Step = $(if ($v.PSObject.Properties['steps'] -and $v.steps.PSObject.Properties['budgets']) { $v.steps.budgets } else { $null }); Sources = $sources }
+}
+
 function Get-FoldPlan {
   <#
   .SYNOPSIS
@@ -453,4 +561,4 @@ function Start-GateProcess {
 Export-ModuleMember -Function Get-GateFilters, Get-WeakerCardFilter, ConvertTo-CommandLine, Read-CTestLog,
   Test-NoCaseByDesign, Get-SuiteState, Get-RerunPlan, Test-RunExplained, Get-IntegrityFindings, Read-ContainerVerdict,
   Read-LegVerdict, Get-WorktreeDirt, Get-TreeLitter, Get-TreeEntries, Start-GateProcess, Get-GateSteps, Get-BudgetStepState,
-  Read-BudgetBusyRuns, Get-FoldPlan, Get-OpenStepsText
+  Read-BudgetBusyRuns, Get-BudgetInputs, Find-BudgetCarry, Get-FoldPlan, Get-OpenStepsText

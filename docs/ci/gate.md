@@ -61,9 +61,11 @@ not at the verdict's commit, a main not on `main`, a main the gated tip does not
 Every step is a process of its own with its whole output in `-Logs`, and the gate starts nothing
 through `cmd` or a Unix shell. In order:
 
-1. **The Linux leg and the server leg start first.** The Linux leg runs the three containers
+1. **The server leg starts first; the Linux leg after the budgets' front flight** (step 2). The
+   Linux leg runs the three containers
    (`linux-gcc-release`, `linux-clang-debug`, `linux-clang-minimal`) one after another, beside
-   everything below, and is waited for at the end. The server leg (`-Server`, `remote-build.ps1
+   everything after it, and is waited for at the end. The server leg runs on another machine, so it
+   loads nothing here the budgets measure; it (`-Server`, `remote-build.ps1
    -Test`) starts detached, writes `<batch>-server.verdict.json` itself when it ends, and never holds
    the gate's verdict: the summary prints its result if it has one, and where to read it if not.
    **It inherits no handle of the gate** (T231). Until 2026-11-25 it was started with its log
@@ -87,9 +89,13 @@ through `cmd` or a Unix shell. In order:
    longer says it trails; and a start that fails inside the wrapper (a log it cannot open) writes
    the error to `<batch>-server.log.err` and exits 1, so no leg runs and none is said to trail. The
    gate's verdict depends on neither: the server's is its own file.
-2. **The documentation check and the lint**, then **the four Windows builds** (configured when a
-   preset has no build tree; three attempts each, each after the short wait for memory described in
-   [how long things take](what-to-run.md#how-long-things-take)). A failed check or build runs no suite.
+2. **The documentation check and the lint**, then **the release build, the frame budgets alone,
+   and the other three Windows builds** (each configured when a preset has no build tree; three
+   attempts each, each after the short wait for memory described in
+   [how long things take](what-to-run.md#how-long-things-take)). The budgets fly between the
+   release build and everything else the gate starts here: the Linux leg, the three builds and the
+   suites ([the budgets first](#the-budgets-first-and-carried-by-their-bytes)). A failed check or
+   build runs no suite; the budgets need only the release build.
    **Every attempt is in the verdict** with its exit code and its log (`steps.builds.<preset>`), and
    a build that passed on a retry is named (`passed_on_retry`, `retried_builds`, and its console
    line): still green, never folded into a plain pass.
@@ -103,14 +109,17 @@ through `cmd` or a Unix shell. In order:
    the card (exit 75) runs again by name, and `engine_editor` does when it is a suite's only failure
    (its end-to-end cases depend on which window the desktop has in front, A40). Nothing else is run
    again: a failure is a verdict. Each second look is named in the suite's line and the verdict file.
-5. **Only when every suite is green**: the listener check, the frame budgets, and the weaker card's
-   leg (the renderer's parts, `water` and `engine_cli.gpu` as a Titan Xp, T162). `-Skip` leaves any
-   of them, or the Linux leg, out by name, and the summary says what was skipped. Each that fails
+5. **Only when every suite is green**: the listener check and the weaker card's
+   leg (the renderer's parts, `water` and `engine_cli.gpu` as a Titan Xp, T162); between the two,
+   **whatever the suites did**, the budgets' runs that the front flight found over only on a busy
+   machine, flown once more. `-Skip` leaves the listener check, the budgets, the weaker card or the
+   Linux leg out by name, and the summary says what was skipped. Each that fails
    is red by its name (`listeners`, `budgets`, `weaker card msvc-debug`). **The budgets have three
-   states** (T220): `tools/frame-budget.ps1 -WaitQuiet <-BudgetWaitQuiet> -Out <Logs>/<batch>-budgets-1`
+   states** (T220): `tools/frame-budget.ps1 -WaitQuiet <-BudgetWaitQuiet> -Out <Logs>/<batch>-budgets-1`,
+   flown at the front (step 2),
    exits 0 (green), 1 (a run over on a quiet machine, a failed run: red), 4 (over only on a busy
    machine) or 6 (a run compared with nothing for its session state: inconclusive). On a 4 the runs
-   its `report.json` holds busy are flown **once more, by themselves** (`-Run <ids>`, into
+   its `report.json` holds busy are flown **once more, by themselves**, here at the end (`-Run <ids>`, into
    `-budgets-2`): within budget then is green, busy again (4 or 6) is **inconclusive**, over on a
    quiet machine is red. A 4 whose report names no busy run is red (the code and the report
    disagree). A quiet over is never flown again: a check is not retried into passing. Every flight
@@ -159,7 +168,8 @@ is the form for that:
   build is in the verdict (`steps.follow_up_build`) and in `builds`' sources; a build that fails is
   red (`build msvc-release`, exit 1) and nothing earned is flown over what it left. The weaker
   card's leg builds through `tools/dev.ps1 test` and the Linux leg in its containers, as in a plain
-  gate.
+  gate. Its order is a plain gate's: the release build, the budgets (carried or flown), the Linux
+  leg, the listener check, the budgets' busy runs again, the weaker card.
 - It writes one **folded verdict** under its own batch name: the earlier verdict's record of what it
   does not run again, this run's of what it does, `completes` naming the earlier file, the earlier
   verdict's `reach` (its suites ran under it, and the start line says so), and
@@ -167,6 +177,55 @@ is the form for that:
   name both runs, since both read their own logs and tree). It is green only when every step is.
   `tools/after-gate.ps1` reads it like any other and prints where each step came from; it refuses an
   inconclusive one and names what `-Completes` can complete.
+
+## The budgets first, and carried by their bytes
+
+Until batch 81 the budgets flew last, once every suite was green (T252, the owner, 2026-11-30: one
+shared machine has no quiet hour to count on). A batch's gate reached them three hours in, and a
+follow-up reached them by day: batch 80's first gate (05:32) went red in one suite and never flew
+them, and its follow-up flew them at 09:58 beside another project's build, twice inconclusive. Now:
+
+- **They fly first**: the documentation check and the lint, the release build, then the budgets
+  with nothing else of the gate's running (the server leg runs on another machine), and only then
+  the Linux leg, the other three builds and the suites. That is the quietest ten minutes a batch's
+  night has.
+- **A red at the front stops nothing.** The suites, the listener check and the weaker card run as
+  they would have, so one gate reports everything, and the verdict is what it would have been: red,
+  with `budgets` among its reasons. Ending the gate there was the other choice, and it would leave a
+  batch with a red budget not knowing whether its suites pass, which is the next thing the
+  coordinator needs to decide what to drop; a red budget is a merge the owner takes by hand, never
+  one a script turns, so nothing is saved by stopping.
+- **A front flight refused a verdict for a busy machine** (exit 4, or 6, with busy runs in its
+  report) flies those runs once more, by themselves, at the step's old place: after the waves and
+  the listener check, before the weaker card, **whatever the suites did**, since they need only the
+  release binary the front flew. The verdict's `budgets.flights` hold each flight's `at` (`front`,
+  `end`), runs, exit, output and times, and `budgets.rests_on` says which flights the state rests
+  on: `front`, `front` and `end` (the busy runs on the end flight, the rest on the front one), or
+  `carried`.
+- **Carried by bytes.** `budgets.inputs` records a SHA-256 of everything a flight is a function of
+  (`Get-BudgetInputs`, `tools/lib/Gate.psm1`): the release `engine-view` and every library beside
+  it; the budget file; the judge (`tools/frame-budget.ps1`, `tools/lib/FrameBudget.psm1`); each
+  run's scene and camera path and every file a scene names, followed through the JSON and glTF
+  files it reaches (a string that resolves to a file from the naming file's folder); a run's
+  `prepare` tool; and the adapter and driver `nvidia-smi` names. Keys are paths under the gate
+  worktree, so another worktree of the same bytes gives the same `digest`. Before it flies, a gate
+  or a `-Completes` looks through every `*-gate.verdict*.json` in its `-Logs` (and the verdict
+  `-Completes` names) for the newest whose budgets were **decided** over the same digest, and
+  carries that state: nothing is flown, `budgets.carried_from` and `sources.budgets` name the
+  verdict it rests on (through a chain of carries, the one that flew), the console says `BUDGETS
+  CARRIED from`, and `tools/after-gate.ps1` says it too. Green and red are carried alike: a quiet
+  over is a verdict of those bytes, and flying them again would retry a check into passing. An
+  inconclusive is not carried; it is flown. A digest over a missing `engine-view` or budget file
+  is not one to carry by (`carryable` false, with why), and neither is one whose inputs changed
+  between the start of its flights and their end.
+- **What the bytes are in practice.** Every app links the build stamp (`cmake/EngineBuildStamp.cmake`),
+  the commit it was built from, and MSVC links with a time stamp and a PDB signature of its own, so
+  a release `engine-view` of another commit is never the same bytes: today a carry happens between
+  two gates of **the same tip** (a gate run again after a red suite read as a flake; a `-Completes`
+  whose earlier verdict skipped the budgets or lacks them while another verdict in `-Logs` flew
+  them). A follow-up after a mend that touches no engine code still flies, because its stamp moved;
+  carrying those as well needs a link that does not stamp time and a digest that reads past the
+  build stamp, which is roadmap T258.
 
 ## Verdicts that cannot lie
 
@@ -240,7 +299,10 @@ the run that mended it). `-Part scenarios` is `tools.gate_scenarios`, registered
 only (`cmake/EngineTesting.cmake`): the scripts are the same in every configuration, and the
 scenarios are the time — eleven gate runs over the stand-in repository (each a few dozen pwsh
 processes), eight refusals and eleven after-gate runs: 228 s on 2026-11-23 with T220's four runs
-(127 s and 202 s before them), the machine shared with other rows' builds each time. With neither, the file runs both. The wave case proves
+(127 s and 202 s before them), the machine shared with other rows' builds each time; T252 added
+six gate runs over a stand-in tree of their own that holds a budget file and its scene (the order,
+a red at the front, a carry, a changed binary, a changed input, a carry into `-Completes`) and one
+after-gate run, and the whole part took 653 s on 2026-11-30 with eight rows building beside it. With neither, the file runs both. The wave case proves
 side by side with a barrier, not a clock: each wave-one stand-in ends only once all three have
 started (a deadline of 60 s, logged as `barrier-timeout` if it passes), so a loaded machine slows it
 and cannot fail it.

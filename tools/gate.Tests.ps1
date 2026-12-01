@@ -242,11 +242,11 @@ function Set-Scenario([string]$name, [hashtable]$scenario) {
   $state
 }
 
-function Invoke-Gate([string]$name, [hashtable]$scenario, [string[]]$extra = @()) {
+function Invoke-Gate([string]$name, [hashtable]$scenario, [string[]]$extra = @(), [string]$logsName = '') {
   $state = Set-Scenario $name $scenario
   # Each scenario's suites keep logs of their own: the last scenario's are not this one's.
   foreach ($d in 'msvc-debug', 'msvc-minimal', 'msvc-no-ecs', 'msvc-release') { Remove-Item -LiteralPath (Join-Path $script:repo "build/$d/Testing") -Recurse -Force -ErrorAction SilentlyContinue }
-  $logs = Join-Path $base "logs-$name"
+  $logs = Join-Path $base "logs-$(if ($logsName) { $logsName } else { $name })"
   $out = (& pwsh -NoProfile -File $gateScript -Root $script:repo -Batch $name -Logs $logs -MemoryWaitMinutes 0 @extra *>&1 | Out-String)
   $code = $LASTEXITCODE
   $vf = Join-Path $logs "$name-gate.verdict.json"
@@ -465,6 +465,40 @@ try {
     $o = (& pwsh -NoProfile -File $gateScript -Root $fx -Batch x -Logs (Join-Path $base 'completes-logs') -Completes 'v.json' -Reach 'x' *>&1 | Out-String)
     $LASTEXITCODE -eq 2 -and $o -match 'takes no -Reach' -and -not (Test-Path -LiteralPath (Join-Path $base 'completes-logs'))
   }
+  # ---- T252: the budgets' bytes, and the verdict they are carried from ------------------------------
+  $bi = Join-Path $base 'budget-inputs'
+  $viewName = 'engine-view' + $(if ($IsWindows) { '.exe' } else { '' })
+  Write-Text (Join-Path $bi 'content/budgets/frame-budgets.json') '{"runs":[{"id":"r1","scene":"content/test-scenes/s/scene.json","path":"content/test-scenes/s/path.json"}]}'
+  Write-Text (Join-Path $bi 'content/test-scenes/s/scene.json') '{"meshes":[{"file":"../../samples/m/m.gltf"},{"file":"absent.glb"}],"note":"a sentence, not a file."}'
+  Write-Text (Join-Path $bi 'content/test-scenes/s/path.json') '{"keys":[]}'
+  Write-Text (Join-Path $bi 'content/samples/m/m.gltf') '{"buffers":[{"uri":"m.bin"}],"images":[{"uri":"data:image/png;base64,AAAA"}]}'
+  Write-Text (Join-Path $bi 'content/samples/m/m.bin') 'mesh bytes'
+  $noView = Get-BudgetInputs -Root $bi
+  Write-Text (Join-Path $bi "build/msvc-release/bin/$viewName") 'view bytes'
+  $in1 = Get-BudgetInputs -Root $bi
+  $in1b = Get-BudgetInputs -Root $bi
+  Write-Text (Join-Path $bi 'content/samples/m/m.bin') 'other mesh bytes'
+  $in2 = Get-BudgetInputs -Root $bi
+  Test-That 'the budgets'' inputs: the binary, the budget file, each scene and path and what they name, by bytes; no binary, nothing to carry by (T252)' {
+    -not $noView.carryable -and ($noView.why -join ' ') -match 'no release engine-view' -and $in1.carryable -and
+      $in1.files.Contains('content/samples/m/m.bin') -and $in1.files.Contains('content/test-scenes/s/path.json') -and $in1.files.Contains("build/msvc-release/bin/$viewName") -and
+      -not $in1.files.Contains('content/test-scenes/s/absent.glb') -and $in1.digest -ne $in2.digest -and $in1.digest -eq $in1b.digest -and
+      $in2.digest -eq (Get-BudgetInputs -Root $bi).digest
+  }
+  $cv = Join-Path $base 'carry-verdicts'
+  $mk = { param($name, $ended, $state, $digest, $carryable = $true)
+    Write-Text (Join-Path $cv "$name-gate.verdict.json") (@{ batch = $name; ended = $ended; budgets = @{ state = $state; inputs = @{ digest = $digest; carryable = $carryable } }; steps = @{ budgets = 0 } } | ConvertTo-Json -Depth 6)
+    Join-Path $cv "$name-gate.verdict.json" }
+  $older = & $mk 'old' '2026-11-30T01:00:00' 'green' 'd1'
+  $newer = & $mk 'new' '2026-11-30T02:00:00' 'red' 'd1'
+  $undecided = & $mk 'busy' '2026-11-30T03:00:00' 'inconclusive' 'd1'
+  $other = & $mk 'other' '2026-11-30T04:00:00' 'green' 'd2'
+  $changed = & $mk 'moved' '2026-11-30T05:00:00' 'green' 'd1' $false
+  Test-That 'a carry takes the newest decided verdict of the same digest, red as surely as green, and never an undecided one or one whose inputs moved as it flew (T252)' {
+    $c = Find-BudgetCarry -Digest 'd1' -Paths @($older, $newer, $undecided, $other, $changed)
+    $c.Path -eq $newer -and $c.State -eq 'red' -and $c.Sources[0].batch -eq 'new' -and
+      $null -eq (Find-BudgetCarry -Digest 'd3' -Paths @($older, $newer)) -and $null -eq (Find-BudgetCarry -Digest 'd1' -Paths @($undecided, $changed))
+  }
   Write-Host ("unit part: {0:N1} s" -f $clock.Elapsed.TotalSeconds)
   }
 
@@ -521,6 +555,12 @@ try {
     ($g.Calls -match 'check-no-listeners -Preset msvc-release').Count -eq 1 -and ($g.Calls -match 'frame-budget -Preset msvc-release -WaitQuiet 120').Count -eq 1 -and
       ($g.Calls -match [regex]::Escape('dev test -Preset msvc-debug -Filter ^(renderer\.[0-9]+|water|engine_cli\.gpu)$ -Jobs 3 | device=titanxp')).Count -eq 1
   }
+  Test-That 'the order: the release build, then the budgets alone, then the Linux leg, the other builds and wave one (T252)' {
+    $budget = Get-CallTime $g.Calls 'frame-budget'
+    $budget -gt (Get-CallTime $g.Calls 'dev build -Preset msvc-release') -and $budget -lt (Get-CallTime $g.Calls 'linux-build') -and
+      $budget -lt (Get-CallTime $g.Calls 'dev build -Preset msvc-debug') -and $budget -lt (Get-CallTime $g.Calls 'dev test') -and
+      (@($g.Verdict.budgets.rests_on) -join ',') -eq 'front' -and $g.Verdict.budgets.flights[0].at -eq 'front'
+  }
   Test-That 'the three containers ran, each judged from its transcript' {
     @('linux-gcc-release', 'linux-clang-debug', 'linux-clang-minimal' | Where-Object { $g.Out -match "LINUX $_ exit 0: 100% tests passed" }).Count -eq 3
   }
@@ -559,11 +599,12 @@ try {
   }
   Test-That 'a record of no case outside the three by design is an integrity fault' { $r.Out -match 'NO-CASE \S+msvc-release\S+ engine_view\.1' -and $r.Verdict.integrity.faults -ge 2 }
   Test-That 'a container that printed no CTest summary is not green, though it exited 0' { $r.Out -match 'LINUX linux-clang-debug exit 0: no CTest summary' -and ($r.Verdict.red -contains 'linux linux-clang-debug') }
-  Test-That 'red suites earn no listener check, no budgets and no weaker card' {
-    ($r.Calls -match 'check-no-listeners|frame-budget|device=titanxp').Count -eq 0 -and $r.Out -match 'not run: the suites are not all green'
+  Test-That 'red suites earn no listener check and no weaker card; the budgets flew first, before any suite, and say what they found (T252)' {
+    ($r.Calls -match 'check-no-listeners|device=titanxp').Count -eq 0 -and $r.Out -match 'not run: the suites are not all green' -and
+      ($r.Calls -match 'frame-budget').Count -eq 1 -and $r.Verdict.states.budgets -eq 'green'
   }
   Test-That 'the Linux leg, which runs beside red suites, records what it did: red here, never "not run" (T220-L3)' {
-    $r.Verdict.states.linux -eq 'red' -and $r.Verdict.states.listeners -eq 'not run' -and $r.Verdict.states.budgets -eq 'not run'
+    $r.Verdict.states.linux -eq 'red' -and $r.Verdict.states.listeners -eq 'not run' -and $r.Verdict.states.'weaker-card' -eq 'not run'
   }
 
   # ---- exit codes the logs do not explain --------------------------------------------------------
@@ -754,6 +795,70 @@ try {
   $mh = Invoke-GateRaw 'dirty' $dirtyLogs
   Remove-Item -LiteralPath $mergeHead -Force
   Test-That 'the gate refuses a worktree with an unfinished merge' { $mh.Code -eq 2 -and $mh.Out -match 'MERGE_HEAD exists' }
+
+  # ---- T252: the budgets first, and carried by their bytes -----------------------------------------
+  # A stand-in tree of its own, with a budget file, a scene that names a glTF that names a buffer, and
+  # a release engine-view (git-ignored, as build/ is), so a verdict records bytes it can carry by.
+  $mainRepo = $repo
+  $repo = Join-Path $base 'repo-carry'
+  New-GateRepo $repo
+  Write-Text (Join-Path $repo 'content/budgets/frame-budgets.json') '{"runs":[{"id":"r1","scene":"content/test-scenes/s/scene.json","path":"content/test-scenes/s/path.json"},{"id":"r2","scene":"content/test-scenes/s/scene.json","path":"content/test-scenes/s/path.json"}]}'
+  Write-Text (Join-Path $repo 'content/test-scenes/s/scene.json') '{"meshes":[{"file":"m.gltf"}]}'
+  Write-Text (Join-Path $repo 'content/test-scenes/s/path.json') '{"keys":[]}'
+  Write-Text (Join-Path $repo 'content/test-scenes/s/m.gltf') '{"buffers":[{"uri":"m.bin"}]}'
+  Write-Text (Join-Path $repo 'content/test-scenes/s/m.bin') 'mesh bytes'
+  Invoke-TGit $repo @('add', '.') | Out-Null
+  Invoke-TGit $repo @('commit', '-q', '-m', 'a budget file and its scene') | Out-Null
+  $view = Join-Path $repo ('build/msvc-release/bin/engine-view' + $(if ($IsWindows) { '.exe' } else { '' }))
+  Write-Text $view 'the release engine-view, first build'
+  $t1 = Invoke-Gate 'batchT1' ($busyGreen + @{ budgets = 1 }) @('-Skip', 'linux') 'carry'
+  Test-That 'a budget over at the front is red, and the gate goes on: the suites, the listener check and the weaker card all run, and the verdict is red as before (T252)' {
+    $t1.Code -eq 1 -and $t1.Verdict.states.budgets -eq 'red' -and ($t1.Verdict.red -contains 'budgets') -and $t1.Out -match 'BUDGETS RED at the front: the gate goes on' -and
+      $t1.Verdict.states.suites -eq 'green' -and $t1.Verdict.states.listeners -eq 'green' -and $t1.Verdict.states.'weaker-card' -eq 'green' -and
+      (Get-CallTime $t1.Calls 'frame-budget') -lt (Get-CallTime $t1.Calls 'dev test') -and $t1.Verdict.budgets.inputs.carryable -and
+      $t1.Verdict.budgets.inputs.files.'content/test-scenes/s/m.bin' -match '^[0-9a-f]{64}$'
+  }
+  # A follow-up on the same bytes, in the same -Logs: carried, red, from batchT1, nothing flown.
+  $t2 = Invoke-Gate 'batchT2' ($busyGreen + @{ budgets = 0 }) @('-Skip', 'linux') 'carry'
+  Test-That 'a follow-up whose release engine-view and inputs are the same bytes carries the step, flies nothing, and names the verdict it carried from (T252)' {
+    $t2.Code -eq 1 -and ($t2.Calls -match 'frame-budget').Count -eq 0 -and $t2.Verdict.states.budgets -eq 'red' -and
+      $t2.Verdict.budgets.carried_from -eq (Join-Path $t2.Logs 'batchT1-gate.verdict.json') -and $t2.Verdict.sources.budgets[0].batch -eq 'batchT1' -and
+      $t2.Out -match 'BUDGETS CARRIED from .*batchT1-gate\.verdict\.json \(batchT1\): red' -and $t2.Verdict.budgets.inputs.digest -eq $t1.Verdict.budgets.inputs.digest
+  }
+  Write-Text $view 'the release engine-view, second build'
+  $t3 = Invoke-Gate 'batchT3' ($busyGreen + @{ budgets = @(@{ exit = 4; busy = @('r1') }, @{ exit = 0 }) }) @('-Skip', 'linux') 'carry'
+  Test-That 'a changed binary flies; a run busy at the front flies once more by itself after the suites, and the verdict says which flight the step rests on (T252)' {
+    $front = Get-CallTime $t3.Calls 'frame-budget -Preset msvc-release -WaitQuiet'
+    $end = Get-CallTime $t3.Calls 'frame-budget -Preset msvc-release -Run r1 '
+    $t3.Code -eq 0 -and $t3.Verdict.states.budgets -eq 'green' -and $front -lt (Get-CallTime $t3.Calls 'dev build -Preset msvc-debug') -and
+      $end -gt (Get-CallTime $t3.Calls 'test-start msvc-release') -and $end -gt (Get-CallTime $t3.Calls 'check-no-listeners') -and
+      $end -lt (Get-CallTime $t3.Calls 'device=titanxp') -and (@($t3.Verdict.budgets.rests_on) -join ',') -eq 'front,end' -and
+      (@($t3.Verdict.budgets.flights | ForEach-Object { "$($_.at) $($_.exit)" }) -join ',') -eq 'front 4,end 0' -and
+      $t3.Verdict.budgets.inputs.digest -ne $t1.Verdict.budgets.inputs.digest -and -not $t3.Verdict.budgets.PSObject.Properties['carried_from']
+  }
+  Write-Text (Join-Path $repo 'content/test-scenes/s/m.bin') 'mesh bytes, edited'
+  Invoke-TGit $repo @('commit', '-q', '-am', 'a scene''s buffer changed') | Out-Null
+  $t4 = Invoke-Gate 'batchT4' ($busyGreen + @{ budgets = 0 }) @('-Skip', 'linux') 'carry'
+  Test-That 'a changed input the budgets read (a buffer a scene''s glTF names) flies, over the same binary (T252)' {
+    $t4.Code -eq 0 -and ($t4.Calls -match 'frame-budget').Count -eq 1 -and $t4.Verdict.states.budgets -eq 'green' -and
+      $t4.Verdict.budgets.inputs.digest -ne $t3.Verdict.budgets.inputs.digest -and
+      $t4.Verdict.budgets.inputs.files.'content/test-scenes/s/m.bin' -ne $t3.Verdict.budgets.inputs.files.'content/test-scenes/s/m.bin'
+  }
+  $t5 = Invoke-Gate 'batchT5' $busyGreen @('-Skip', 'linux,budgets') 'carry'
+  $t6 = Invoke-Gate 'batchT6' @{ budgets = 1 } @('-Skip', 'linux', '-Completes', (Join-Path $t5.Logs 'batchT5-gate.verdict.json')) 'carry'
+  Test-That 'a -Completes whose binary and inputs are the bytes another verdict flew carries the step from it, after its release build, and flies nothing (T252)' {
+    $t5.Code -eq 0 -and $t5.Verdict.states.budgets -eq 'skipped' -and
+      $t6.Code -eq 0 -and $t6.Verdict.green -and ($t6.Calls -match 'frame-budget').Count -eq 0 -and ($t6.Calls -match 'dev build -Preset msvc-release').Count -eq 1 -and
+      $t6.Verdict.states.budgets -eq 'green' -and $t6.Verdict.budgets.carried_batch -eq 'batchT4' -and $t6.Verdict.sources.budgets[0].batch -eq 'batchT4' -and
+      $t6.Verdict.completes -eq (Join-Path $t5.Logs 'batchT5-gate.verdict.json')
+  }
+  Test-That 'after-gate says a carried step''s source (T252)' {
+    $mainT6 = Join-Path $base 'main-t6'
+    & git clone -q $repo $mainT6 2>$null
+    $o = (& pwsh -NoProfile -File $afterScript -Gate $repo -Main $mainT6 -Verdict (Join-Path $t6.Logs 'batchT6-gate.verdict.json') -CopyTo (Join-Path $base 't6-copy') -Install (Join-Path $base 't6-install') -Sdk (Join-Path $base 't6-sdk') *>&1 | Out-String)
+    $o -match "batchT6's budgets were carried from .*batchT4-gate\.verdict\.json \(batchT4\)"
+  }
+  $repo = $mainRepo
 
   # ---- after the gate ----------------------------------------------------------------------------
   $afterState = Set-Scenario 'after' @{ 'sdk-writes' = 'sdk-stray.txt' }

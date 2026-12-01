@@ -14,20 +14,23 @@
       pwsh tools/gate.ps1 -Root <gate worktree> -Batch b73b -Logs <dir> -Reach '<regex>' [-Skip listeners,budgets,weaker-card]
 
   In order, every step a process of its own with its whole output in -Logs:
-    1. the Linux leg (the three containers, one after another) started beside everything below, and
-       the GPU server leg (-Server) started detached: it writes its own verdict file and never holds
+    1. the GPU server leg (-Server) started detached: it writes its own verdict file and never holds
        this one;
     2. the documentation check and the lint;
-    3. the four Windows builds (configured if the preset has no build tree, three attempts each,
-       each after a short wait for memory to spare);
+    3. the release build, then the frame budgets alone (T252): carried by their bytes from an
+       earlier verdict when the release engine-view and everything they read are the same bytes,
+       else flown; then the Linux leg (the three containers, one after another) started beside
+       everything below, and the other three Windows builds (configured if the preset has no build
+       tree, three attempts each, each after a short wait for memory to spare);
     4. the suites in two waves through the tree's own `tools/dev.ps1 test`, `-Jobs` each:
        msvc-debug, msvc-minimal and msvc-no-ecs together (the two off-configurations with
        -SkipInvariantGpu), then msvc-release's end-to-end set alone: four suites at once put long
        parts past the GPU lock's 30-minute deadline (b72). -Reach anchors wave one's filter;
     5. each suite's second look, once and alone: a test that gave up waiting for the card (exit 75)
        and engine_editor when it is the suite's only failure;
-    6. only when every suite is green: the listener check, the frame budgets and the weaker card's
-       leg (the renderer's set as a Titan Xp, T162);
+    6. only when every suite is green: the listener check and the weaker card's leg (the
+       renderer's set as a Titan Xp, T162); between them, whatever the suites did, the budgets'
+       runs that were over only on a busy machine at the front, flown once more by themselves;
     7. the Linux leg waited for; the integrity read of every kept CTest log; the litter check of the
        gate worktree; the summary and `<Logs>/<Batch>-gate.verdict.json`.
 
@@ -53,9 +56,9 @@
 
   The budgets (-BudgetWaitQuiet, default 120 s, is frame-budget.ps1's -WaitQuiet) keep their own
   states: exit 0 green; 4 (over only on a busy machine) flies the busy runs once more by themselves
-  (-Run), green if they pass then, inconclusive if they come back busy; 6 inconclusive; anything
-  else red, and nothing flown again turns a quiet over green. Exit 4 of the gate: nothing red, a
-  step inconclusive.
+  (-Run) at the end, green if they pass then, inconclusive if they come back busy; 6 inconclusive;
+  anything else red, and nothing flown again turns a quiet over green. A red at the front stops
+  nothing. Exit 4 of the gate: nothing red, a step inconclusive.
 
   What it never does: push, merge, install, copy binaries out (tools/after-gate.ps1 does those, after
   the verdict is read), take or wait on the GPU lock itself (every test takes it, ADR-0049), kill a
@@ -304,43 +307,96 @@ function Invoke-Step([string]$name, [string]$script, [string[]]$arguments) {
   if ($code -ne 0) { $red.Add($name) }
 }
 
-function Invoke-Budgets {
-  # The frame budgets as a step with three states (T220): the whole flight, and when it came back
-  # over only on a busy machine (exit 4), the busy runs once more by themselves before the step is
-  # called inconclusive. A quiet over (exit 1) is red and is never flown again. Each flight's
-  # report.json and per-frame records go in -Logs, never under -Root.
+$budgetOwed = $null   # the front flight's busy runs, flown once more at the end (T252)
+$budgetCarry = $null  # the earlier verdict the step was carried from (T252)
+function Invoke-BudgetsFront {
+  # The frame budgets as a step with three states (T220), flown first (T252): right after the
+  # release build, before wave one, the other builds and the Linux leg, which is the quietest ten
+  # minutes a gate has. When the release engine-view and everything the budgets read are the bytes
+  # an earlier verdict in -Logs (or the one -Completes names) decided green or red, the step is
+  # carried from it and nothing flies. A flight over only on a busy machine (4, or 6 with busy runs)
+  # leaves those runs owed: they fly once more by themselves at the step's old place, after the
+  # suites (Complete-Budgets). A quiet over (exit 1) is red, is never flown again, and does not stop
+  # the gate: one gate reports everything. Each flight's report.json and per-frame records go in
+  # -Logs, never under -Root.
+  # The one write the gate itself makes inside -Root: the budgets' sample models into the
+  # git-ignored content/samples, the folder's entries copied into it whether or not it exists yet
+  # (T217-L3: copying the folder made content/samples/<leaf> when content/samples existed).
+  $samplesDir = Join-Path $Root 'content/samples'
+  if ($SamplesFrom -and -not (Test-Path -LiteralPath (Join-Path $samplesDir 'Lantern/Lantern.glb'))) {
+    New-Item -ItemType Directory -Force -Path $samplesDir | Out-Null
+    Get-ChildItem -LiteralPath $SamplesFrom -Force | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $samplesDir -Recurse -Force }
+    "copied the entries of $SamplesFrom into content/samples"
+  }
+  $inputs = Get-BudgetInputs -Root $Root -Preset 'msvc-release'
+  $candidates = @(Get-ChildItem -LiteralPath $Logs -File -Filter '*-gate.verdict*.json' | ForEach-Object { $_.FullName })
+  if ($completesPath) { $candidates += $completesPath }
+  $carry = if ($inputs.carryable) { Find-BudgetCarry -Digest $inputs.digest -Paths $candidates } else { $null }
+  if ($carry) {
+    $script:budgetCarry = $carry
+    $script:result.steps['budgets'] = $carry.Step
+    $script:result.budgets = [ordered]@{ state = $carry.State; carried_from = $carry.Path; carried_batch = $carry.Batch; rests_on = @('carried')
+                                         wait_quiet_s = $BudgetWaitQuiet; flights = @($carry.Budgets.flights); inputs = $inputs }
+    "BUDGETS CARRIED from $($carry.Path) ($($carry.Batch)): $($carry.State), the release engine-view and every input the same bytes (digest $($inputs.digest.Substring(0, 16))); nothing flown $(Stamp)"
+    return
+  }
+  if (-not $inputs.carryable) { "budgets: nothing to carry by ($($inputs.why -join '; '))" }
   $script_ = Join-Path $Root 'tools/frame-budget.ps1'
   $out1 = Join-Path $Logs "$Batch-budgets-1"
+  $t0 = (Get-Date).ToString('s')
   $first = Start-GateProcess -Script $script_ -Arguments @('-Preset', 'msvc-release', '-WaitQuiet', "$BudgetWaitQuiet", '-Out', $out1) -Log (Join-Path $Logs "$Batch-budgets.log") -WorkingDirectory $Root
-  $flights = @([ordered]@{ runs = 'all'; exit = $first; out = $out1 })
+  $flights = @([ordered]@{ at = 'front'; runs = 'all'; exit = $first; out = $out1; started = $t0; ended = (Get-Date).ToString('s') })
   "BUDGETS exit $first $(Stamp)"
+  # Inputs that changed while they flew (a build beside the gate) are no bytes to carry by.
+  $afterFlight = Get-BudgetInputs -Root $Root -Preset 'msvc-release'
+  if ($afterFlight.digest -ne $inputs.digest) { $inputs.carryable = $false; $inputs.why = @($inputs.why) + 'the inputs changed while they flew' }
   $busy = @()
-  $again = $null
   if ($first -in 4, 6) {
     $busy = @(Read-BudgetBusyRuns -Path (Join-Path $out1 'report.json'))
-    if ($busy) {
-      $out2 = Join-Path $Logs "$Batch-budgets-2"
-      "BUDGETS again, by themselves: $($busy -join ', ') $(Stamp)"
-      $again = Start-GateProcess -Script $script_ -Arguments @('-Preset', 'msvc-release', '-Run', ($busy -join ','), '-WaitQuiet', "$BudgetWaitQuiet", '-Out', $out2) -Log (Join-Path $Logs "$Batch-budgets-2.log") -WorkingDirectory $Root
-      $flights += [ordered]@{ runs = ($busy -join ','); exit = $again; out = $out2 }
-      "BUDGETS again exit $again $(Stamp)"
-    } elseif ($first -eq 4) { 'BUDGETS exit 4 with no busy run in its report: the code and the report disagree' }
+    if ($busy) { $script:budgetOwed = [pscustomobject]@{ First = $first; Busy = $busy } }
+    elseif ($first -eq 4) { 'BUDGETS exit 4 with no busy run in its report: the code and the report disagree' }
   }
-  $state = Get-BudgetStepState -First $first -Busy $busy -Again $again
-  $script:result.steps['budgets'] = $(if ($null -ne $again) { $again } else { $first })
-  $script:result.budgets = [ordered]@{ state = $state; wait_quiet_s = $BudgetWaitQuiet; flights = $flights }
-  "BUDGETS $($state.ToUpper())"
+  $state = Get-BudgetStepState -First $first -Busy $busy
+  $script:result.steps['budgets'] = $first
+  $script:result.budgets = [ordered]@{ state = $state; rests_on = @('front'); wait_quiet_s = $BudgetWaitQuiet; flights = $flights; inputs = $inputs }
+  if ($script:budgetOwed) { "BUDGETS busy at the front: $($busy -join ', ') fly once more, by themselves, after the suites" }
+  elseif ($state -eq 'red') { 'BUDGETS RED at the front: the gate goes on, so that one gate reports everything' }
+  else { "BUDGETS $($state.ToUpper())" }
 }
 
-# 1. The legs beside everything: Linux (waited for at the end) and the server (never waited for).
+function Complete-Budgets {
+  # The front flight's busy runs, once more by themselves at the step's old place (T220, T252); the
+  # step rests on both flights, and the verdict says so.
+  if (-not $script:budgetOwed) { return }
+  $o = $script:budgetOwed
+  $script_ = Join-Path $Root 'tools/frame-budget.ps1'
+  $out2 = Join-Path $Logs "$Batch-budgets-2"
+  "BUDGETS again, by themselves: $($o.Busy -join ', ') $(Stamp)"
+  $t0 = (Get-Date).ToString('s')
+  $again = Start-GateProcess -Script $script_ -Arguments @('-Preset', 'msvc-release', '-Run', ($o.Busy -join ','), '-WaitQuiet', "$BudgetWaitQuiet", '-Out', $out2) -Log (Join-Path $Logs "$Batch-budgets-2.log") -WorkingDirectory $Root
+  "BUDGETS again exit $again $(Stamp)"
+  $b = $script:result.budgets
+  $b.flights = @($b.flights) + [ordered]@{ at = 'end'; runs = ($o.Busy -join ','); exit = $again; out = $out2; started = $t0; ended = (Get-Date).ToString('s') }
+  $b.state = Get-BudgetStepState -First $o.First -Busy $o.Busy -Again $again
+  $b.rests_on = @('front', 'end')
+  $after = Get-BudgetInputs -Root $Root -Preset 'msvc-release'
+  if ($after.digest -ne $b.inputs.digest) { $b.inputs.carryable = $false; $b.inputs.why = @($b.inputs.why) + 'the inputs changed between the two flights' }
+  $script:result.steps['budgets'] = $again
+  $script:budgetOwed = $null
+  "BUDGETS $($b.state.ToUpper()) (the busy runs on the end flight, the rest on the front one)"
+}
+
+# 1. The legs beside everything: the server (another machine, started first, never waited for), and
+# Linux (waited for at the end), which starts after the budgets' front flight (T252).
 $legs = @{}
-if (Test-Runs 'linux') {
+function Start-LinuxLeg {
+  if (-not (Test-Runs 'linux')) { return }
   $legSpec = Join-Path $Logs "$Batch-linux.spec.json"
   Write-Json $legSpec @{ Root = $Root; Logs = $Logs; Batch = $Batch; Verdict = (Join-Path $Logs "$Batch-linux.verdict.json")
                          Presets = @('linux-gcc-release', 'linux-clang-debug', 'linux-clang-minimal') }
   Remove-Item -LiteralPath (Join-Path $Logs "$Batch-linux.verdict.json") -ErrorAction SilentlyContinue
   $legs.linux = Start-GateProcess -Script $PSCommandPath -Arguments @('-Leg', 'linux', '-Spec', $legSpec) -Log (Join-Path $Logs "$Batch-linux.log") -WorkingDirectory $Root -NoWait
-  "linux leg started ($($legs.linux.Id))"
+  "linux leg started ($($legs.linux.Id)) $(Stamp)"
 }
 $serverVerdict = Join-Path $Logs "$Batch-server.verdict.json"
 if ($Server) {
@@ -392,7 +448,15 @@ if (-not $fold) {
 Invoke-Step 'docs' $dev @('docs')
 Invoke-Step 'lint' $dev @('lint')
 $checksOk = ($result.steps.docs -eq 0) -and ($result.steps.lint -eq 0)
-foreach ($preset in 'msvc-debug', 'msvc-minimal', 'msvc-no-ecs', 'msvc-release') { Invoke-Build $preset }
+# The release build first, then the budgets alone on a machine nothing of the gate's is loading, then
+# the Linux leg and the other three builds (T252). A failed check does not hold the budgets back:
+# they need only the release binary, and one gate reports everything.
+Invoke-Build 'msvc-release'
+if (Test-Runs 'budgets') {
+  if ($builds['msvc-release'].ok) { Invoke-BudgetsFront } else { 'BUDGETS not flown: the release build failed' }
+}
+Start-LinuxLeg
+foreach ($preset in 'msvc-debug', 'msvc-minimal', 'msvc-no-ecs') { Invoke-Build $preset }
 $result.steps.builds = $builds
 
 # 4. and 5. The suites in two waves, each with its second looks.
@@ -417,30 +481,23 @@ $suitesGreen = $checksOk -and $buildsOk -and $result.suites.Count -eq 4 -and -no
   }
   $suitesGreen = $buildsOk
   if (-not $buildsOk) { 'LISTENERS, BUDGETS, WEAKER CARD not run: the follow-up''s release build failed' }
+  # The budgets first here too, before the Linux leg (T252).
+  elseif (Test-Runs 'budgets') { Invoke-BudgetsFront }
+  Start-LinuxLeg
 }
 
-# 6. What only a green set of suites earns.
+# 6. What only a green set of suites earns, and the budgets' busy runs flown again at their old place
+# whatever the suites did (they need only the release binary the front flight flew).
+if ($suitesGreen -and (Test-Runs 'listeners')) { Invoke-Step 'listeners' (Join-Path $Root 'tools/ci/check-no-listeners.ps1') @('-Preset', 'msvc-release') }
+Complete-Budgets
 if ($suitesGreen) {
-  if (Test-Runs 'listeners') { Invoke-Step 'listeners' (Join-Path $Root 'tools/ci/check-no-listeners.ps1') @('-Preset', 'msvc-release') }
-  if (Test-Runs 'budgets') {
-    # The one write the gate makes inside -Root itself: the budgets' sample models into the
-    # git-ignored content/samples, the folder's entries copied into it whether or not it exists
-    # yet (T217-L3: copying the folder made content/samples/<leaf> when content/samples existed).
-    $samplesDir = Join-Path $Root 'content/samples'
-    if ($SamplesFrom -and -not (Test-Path -LiteralPath (Join-Path $samplesDir 'Lantern/Lantern.glb'))) {
-      New-Item -ItemType Directory -Force -Path $samplesDir | Out-Null
-      Get-ChildItem -LiteralPath $SamplesFrom -Force | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $samplesDir -Recurse -Force }
-      "copied the entries of $SamplesFrom into content/samples"
-    }
-    Invoke-Budgets
-  }
   if (Test-Runs 'weaker-card') {
     $w = @{ 'msvc-debug' = (Get-WeakerCardFilter) }
     $saved = $result.suites['msvc-debug']
     Invoke-Wave @('msvc-debug') $w 'WEAKER CARD' @{ ENGINE_GFX_TEST_DEVICE = $WeakerCard }
     $result.weaker_card = $result.suites['msvc-debug']; $result.suites['msvc-debug'] = $saved
   }
-} else { 'LISTENERS, BUDGETS, WEAKER CARD not run: the suites are not all green' }
+} else { 'LISTENERS, WEAKER CARD not run: the suites are not all green' }
 
 # 7. The Linux leg, the integrity read, the litter, the summary.
 if ($legs.linux) {
@@ -523,7 +580,11 @@ $linuxRed = @($red | Where-Object { $_ -like 'linux *' }).Count -or $result.no_v
 if ($legs.linux) { Set-State 'linux' $(if ($linuxRed) { 'red' } else { 'green' }) }
 else { & $earned 'linux' $linuxRed }
 if ($fold -and 'budgets' -notin $fold.Run) { & $earned 'budgets' $false }
-elseif ($result.Contains('budgets') -and $result.budgets -is [System.Collections.IDictionary]) { Set-State 'budgets' $result.budgets.state }
+elseif ($result.Contains('budgets') -and $result.budgets -is [System.Collections.IDictionary]) {
+  Set-State 'budgets' $result.budgets.state
+  # A carried step's source is the flight it rests on, in the verdict it was carried from (T252).
+  if ($budgetCarry) { $result.sources['budgets'] = @($budgetCarry.Sources) }
+}
 else { & $earned 'budgets' $false }
 Set-State 'integrity' $(if ($integrity.Faults -gt 0) { 'red' } else { 'green' })
 Set-State 'tree' $(if ($litter -or $changed) { 'red' } else { 'green' })
