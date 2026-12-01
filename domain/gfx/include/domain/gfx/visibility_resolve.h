@@ -1610,6 +1610,28 @@ inline constexpr u32 k_half_sun_not_taken = 0xffffffffu;
 // The half pass's workgroup: 8 x 8 blocks, a thread a block.
 inline constexpr u32 k_half_sun_workgroup = 8;
 // Above this width over height a frame is a surround, and its sides go to half rate by default.
+
+// **The sun pass and the resolve's diagnostic mask** (R283; docs/experiments/resolve-in-passes.md):
+// one specialization constant of the resolve's family. Bits 1, 2 and 4 are a measurement's
+// (`renderer.resolve.diagnose`; a wrong picture by design): the sun's shadow rays, the lights' and
+// every reflection, refraction and through ray taken out at the driver's compile, so its register
+// count says what each consumer holds. Bit 8 is the sun pass (`renderer.shadow.sun_pass`): the
+// resolve reads the pixel's own sun answer from the pass's mask (`ResolveParams::half_sun`, a bit a
+// pixel in rows of `sun_pass_words_per_row` words) instead of tracing it. Bit 16 is set on the sun
+// pass's own pipeline where the resolve shades water by the water's model: the pass skips water.
+inline constexpr u32 k_spec_resolve_diagnose = 283u;
+inline constexpr u32 k_resolve_diagnose_sun = 1u;
+inline constexpr u32 k_resolve_diagnose_lights = 2u;
+inline constexpr u32 k_resolve_diagnose_hits = 4u;
+inline constexpr u32 k_resolve_diagnose_measure = 7u;  // the measurement's bits
+inline constexpr u32 k_resolve_diagnose_sun_pass = 8u;
+inline constexpr u32 k_resolve_diagnose_pass_water = 16u;
+// The sun pass's workgroup: rows of 32 threads, a pixel a thread and a mask word a row.
+inline constexpr u32 k_sun_pass_rows = 4;
+constexpr u32 sun_pass_words_per_row(u32 width) noexcept { return (width + 31u) / 32u; }
+constexpr u64 sun_pass_words(u32 width, u32 height) noexcept {
+  return u64{sun_pass_words_per_row(width)} * height;
+}
 inline constexpr f32 k_half_rate_surround_aspect = 2.5f;
 // The sides' default share of a surround frame's width at each side: its outer monitors.
 inline constexpr f32 k_half_rate_surround_sides = 1.0f / 3.0f;

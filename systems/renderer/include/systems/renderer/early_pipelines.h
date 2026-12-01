@@ -236,6 +236,7 @@ struct ResolveKey {
   bool reflect = false;     // R71's specialization
   bool transmit = false;    // R235's
   bool projection = false;  // R236's
+  u32 diagnose = 0;         // R283's word (`gfx::k_spec_resolve_diagnose`)
   bool operator==(const ResolveKey&) const noexcept = default;
 };
 

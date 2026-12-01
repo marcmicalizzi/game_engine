@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R283",
+  "reason": "R283: the sun pass recorded in the half pass's place (its decision, dispatch and the deformed normals' read), its pointer paragraph in renderer.md and its page's index row",
+  "date": "2026-11-30",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.record_frame.lines": 22,
+    "page:docs/subsystems/renderer.md": 1166,
+    "page:docs/experiments/README.md": 455
+  }
+}

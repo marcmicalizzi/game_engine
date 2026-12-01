@@ -133,11 +133,12 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
     desc.depth_test = true;
     desc.depth_write = false;
     desc.depth_compare = gfx::CompareOp::Equal;
-    desc.specialization =
+    desc.specialization = resolve_diagnosed(
         resolve_specialization(scene_->has_foliage_materials(), light_cap_,
                                scene_->has_specular_materials(), scene_->has_reflective_materials(),
                                scene_->has_transmitting_materials(),
-                               scene_->has_projected_materials());  // R177, R234, R71, R235, R236
+                               scene_->has_projected_materials()),  // R177, R234, R71, R235, R236
+        resolve_diagnose_);                                         // R283
     if (!pipelines_.resolve_class[f].valid() &&
         !gfx::create_graphics_pipeline(device, desc, pipelines_.resolve_class[f], error)) {
       return false;

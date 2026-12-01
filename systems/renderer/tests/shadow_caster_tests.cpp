@@ -561,3 +561,94 @@ TEST_CASE("renderer: shadow casters on the Khronos samples" * doctest::skip()) {
     }
   }
 }
+
+// **The sun's shadow in a pass of its own** (R283; docs/experiments/resolve-in-passes.md): under
+// `renderer.shadow.sun_pass` the sun's ray is asked by a compute pass before the resolve and the
+// resolve reads its bit, so the picture is the same bytes — the shadow view and the shaded picture,
+// a rigid caster and the same caster read out of the deformed-vertex pool (a wave, so the pool's
+// positions are not the rest pose), on every raster path that traces. The witnesses: the caster
+// throws a shadow the comparison covers, and the diagnostic mask's sun bit
+// (`renderer.resolve.diagnose=1`, a wrong picture by design) takes it away, which says the
+// specialization reaches the resolve's pipeline. Alpha-tested casters are alpha_mask_tests.cpp's.
+TEST_CASE("renderer: the sun pass draws the resolve's own sun shadow, byte for byte") {
+  struct Restore {
+    ~Restore() {
+      (void)tunables::apply_overrides("renderer.shadow.sun_pass=false");
+      (void)tunables::apply_overrides("renderer.resolve.diagnose=0");
+    }
+  } restore;
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const RasterMode modes[2] = {RasterMode::Hardware, RasterMode::Vertex};
+  u32 compared = 0;
+  for (const RasterMode mode : modes) {
+    if (mode == RasterMode::Hardware && !gpu.device.features().mesh_shader) {
+      MESSAGE("hw path unavailable here: " << gpu.device.adapter().name
+                                           << " has no VK_EXT_mesh_shader");
+      continue;
+    }
+    for (const bool deform : {false, true}) {
+      for (const u32 view : {static_cast<u32>(gfx::ResolveMode::Shadow),
+                             static_cast<u32>(gfx::ResolveMode::Shaded)}) {
+        ShotOptions options;
+        options.raster = mode;
+        options.view_mode = view;
+        options.deform = deform;
+        options.deform_kind = gfx::k_deform_wave;
+        options.frame_index = 17;
+        REQUIRE(tunables::apply_overrides("renderer.shadow.sun_pass=false"));
+        const Shot off = render(gpu.device, Caster::cube, options);
+        if (!off.available) {
+          MESSAGE("ray-traced shadows unavailable here: " << off.why);
+          return;
+        }
+        REQUIRE(tunables::apply_overrides("renderer.shadow.sun_pass=true"));
+        const Shot on = render(gpu.device, Caster::cube, options);
+        REQUIRE(tunables::apply_overrides("renderer.shadow.sun_pass=false"));
+        // The control: the same picture drawn again with the switch off, by a renderer of its own.
+        const Shot again = render(gpu.device, Caster::cube, options);
+        u32 shadow = 0;
+        u32 differ = 0;
+        u32 control = 0;
+        const u32 pixels = off.frame.width * off.frame.height;
+        for (u32 p = 0; p < pixels; ++p) {
+          if (is_ground(off, p) && shadowed(off, p)) ++shadow;
+          if (std::memcmp(&off.frame.color[u64{p} * 4], &on.frame.color[u64{p} * 4], 4) != 0) {
+            if (differ < 12)
+              MESSAGE("differs at " << p % off.frame.width << "," << p / off.frame.width
+                                    << (is_ground(off, p) ? " ground " : " caster ")
+                                    << u32{off.frame.color[u64{p} * 4]} << " -> "
+                                    << u32{on.frame.color[u64{p} * 4]});
+            ++differ;
+          }
+          if (std::memcmp(&off.frame.color[u64{p} * 4], &again.frame.color[u64{p} * 4], 4) != 0)
+            ++control;
+        }
+        MESSAGE("control (off twice): " << control << " px differ");
+        MESSAGE(std::string(raster_name(mode))
+                << std::string(deform ? " deformed" : " rigid") << " view " << view << ": " << shadow
+                << " shadowed ground px, " << differ << " differ with the sun pass");
+        if (view == static_cast<u32>(gfx::ResolveMode::Shadow)) CHECK(shadow > 200);
+        CHECK(differ == 0);
+        CHECK(id_differences(off, on) == 0);
+        if (deform) CHECK(on.deform_entries > 0);
+        ++compared;
+      }
+    }
+  }
+  // The diagnostic mask reaches the pipeline: with the sun's rays taken out, nothing is shadowed.
+  REQUIRE(tunables::apply_overrides("renderer.resolve.diagnose=1"));
+  ShotOptions options;
+  options.raster = gpu.device.features().mesh_shader ? RasterMode::Hardware : RasterMode::Vertex;
+  const Shot lit = render(gpu.device, Caster::cube, options);
+  REQUIRE(tunables::apply_overrides("renderer.resolve.diagnose=0"));
+  u32 shadow = 0;
+  for (u32 p = 0; p < lit.frame.width * lit.frame.height; ++p)
+    if (is_ground(lit, p) && shadowed(lit, p)) ++shadow;
+  MESSAGE("diagnose=1: " << shadow << " shadowed ground px; " << compared << " pairs compared");
+  CHECK(shadow == 0);
+  CHECK(compared > 0);
+}

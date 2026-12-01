@@ -404,6 +404,15 @@ gfx::Specialization resolve_specialization(bool foliage, bool light_cap, bool sp
   if (!projection) spec.set(gfx::k_spec_scene_projection, 0u);  // R236
   return spec;
 }
+u32 resolve_diagnose_word(bool shadows) noexcept {
+  if (!shadows) return 0u;
+  return (resolve_diagnose_tunable() & gfx::k_resolve_diagnose_measure) |
+         (sun_pass_tunable() ? gfx::k_resolve_diagnose_sun_pass : 0u);
+}
+gfx::Specialization resolve_diagnosed(gfx::Specialization spec, u32 diagnose) noexcept {
+  if (diagnose != 0u) spec.set(gfx::k_spec_resolve_diagnose, diagnose);  // R283
+  return spec;
+}
 bool scene_light_cap(std::span<const FireDesc> fires, std::span<const FireDesc> lamps,
                      std::span<const SceneProp> props) noexcept {
   bool props_light = false;
@@ -549,6 +558,7 @@ void SceneRenderer::Pipelines::destroy(const gfx::Device& device) noexcept {
   gfx::destroy_compute_pipeline(device, half_sun);
   gfx::destroy_compute_pipeline(device, motion);
   gfx::destroy_compute_pipeline(device, gi_sample);
+  gfx::destroy_compute_pipeline(device, sun_pass);
   gfx::destroy_compute_pipeline(device, gi_fold);
   gfx::destroy_compute_pipeline(device, pair_expand);
   gfx::destroy_compute_pipeline(device, pair_shift);
@@ -610,7 +620,9 @@ bool SceneRenderer::Targets::create(const gfx::Device& device, const ViewSet& se
   half_words = 0;
   for (u32 v = 0; v < set.size(); ++v) {
     views[v].half_offset = half_words;
-    half_words += gfx::half_rate_blocks(views[v].width, views[v].height);
+    // R283: or the sun pass's mask, a bit a pixel, whichever is the more words.
+    half_words += std::max(gfx::half_rate_blocks(views[v].width, views[v].height),
+                           gfx::sun_pass_words(views[v].width, views[v].height));
   }
   hiz_levels.resize(level_base);
   hiz_words = hiz_elements;
@@ -707,6 +719,13 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   desc_ = desc;
   frame_zones_ = frame_zones.get();  // R285: read once, here
   width_ = desc.width;
+  // R283: the resolve's diagnostic word, and the sun pass wherever the resolve traces the sun's ray
+  // (the rays, or the rays near and the maps far); refused, said once, where it traces none.
+  resolve_diagnose_ = resolved.direct ? 0u : resolve_diagnose_word(resolved.shadows);
+  if (sun_pass_tunable() && (resolve_diagnose_ & gfx::k_resolve_diagnose_sun_pass) == 0u) {
+    ENGINE_LOG_INFO(log_renderer, "sun pass refused: this resolve traces no sun ray",
+                    log::field("shadows", resolved.shadows), log::field("direct", resolved.direct));
+  }
   height_ = desc.height;
 
   // An HDR encoding writes PQ codes or scRGB's linear light, which only its own target holds
@@ -1143,10 +1162,12 @@ bool SceneRenderer::create_frame_pass_pipelines(std::string* error) {
   resolve_desc.fragment_entry = "fs_resolve";
   resolve_desc.layout = bindless.pipeline_layout();
   resolve_desc.color_format = k_frame_pass_format;
-  resolve_desc.specialization = resolve_specialization(
-      scene_->has_foliage_materials(), light_cap_, scene_->has_specular_materials(),
-      scene_->has_reflective_materials(), scene_->has_transmitting_materials(),
-      scene_->has_projected_materials());
+  resolve_desc.specialization = resolve_diagnosed(
+      resolve_specialization(scene_->has_foliage_materials(), light_cap_,
+                             scene_->has_specular_materials(), scene_->has_reflective_materials(),
+                             scene_->has_transmitting_materials(),
+                             scene_->has_projected_materials()),
+      resolve_diagnose_);  // R283
   gfx::GraphicsPipelineDesc encode_desc;
   encode_desc.vertex = encode->module;
   encode_desc.vertex_entry = "vs_encode";
@@ -1641,6 +1662,19 @@ bool SceneRenderer::create_pipelines(std::string* error) {
             pipelines_.half_sun, error)) {
       return false;
     }
+    // R283: the sun pass, from the same module, where the resolve's pipelines read its mask; told
+    // whether the resolve shades water by the water's model, whose pixels it then skips.
+    if ((resolve_diagnose_ & gfx::k_resolve_diagnose_sun_pass) != 0u &&
+        !gfx::create_compute_pipeline(
+            device, half->module, "sun_pass_main",
+            std::span<const gfx::DescriptorSetLayoutHandle>(&set_layout, 1), sizeof(u64),
+            resolve_diagnosed(resolve_specialization(scene_->has_foliage_materials(), light_cap_,
+                                                     scene_->has_specular_materials(), false, false,
+                                                     scene_->has_projected_materials()),
+                              scene_->has_water() ? gfx::k_resolve_diagnose_pass_water : 0u),
+            pipelines_.sun_pass, error)) {
+      return false;
+    }
   }
   // **Indirect light: the world-space cache** (R69; renderer.md, "Indirect light: the world-space
   // cache"): its sample and fold passes, one module, wherever `renderer.gi.mode` is on (which
@@ -1822,10 +1856,12 @@ bool SceneRenderer::create_pipelines(std::string* error) {
   resolve_desc.fragment_entry = "fs_resolve";
   resolve_desc.layout = bindless.pipeline_layout();
   resolve_desc.color_format = desc_.color_format;
-  resolve_desc.specialization = resolve_specialization(
-      scene_->has_foliage_materials(), light_cap_, scene_->has_specular_materials(),
-      scene_->has_reflective_materials(), scene_->has_transmitting_materials(),
-      scene_->has_projected_materials());
+  resolve_desc.specialization = resolve_diagnosed(
+      resolve_specialization(scene_->has_foliage_materials(), light_cap_,
+                             scene_->has_specular_materials(), scene_->has_reflective_materials(),
+                             scene_->has_transmitting_materials(),
+                             scene_->has_projected_materials()),
+      resolve_diagnose_);  // R283
   // The one draw's pipeline, unless the renderer is made to draw by class (R151): the same module
   // twice in one batch is the driver compiling it twice. Started on a worker when the scene file
   // was read (early_pipelines.h; R205): taken after the batch, so the rest compiles beside it.
@@ -1841,7 +1877,8 @@ bool SceneRenderer::create_pipelines(std::string* error) {
                        bindless.capacity(),
                        scene_->has_reflective_materials(),
                        scene_->has_transmitting_materials(),
-                       scene_->has_projected_materials()};
+                       scene_->has_projected_materials(),
+                       resolve_diagnose_};  // R283
   const bool early = one_draw && desc_.early != nullptr && desc_.early->has(key);
   // Asked only where a compile was started and not taken: another key is then a wrong guess, and
   // is counted as one (a re-create after the take, or nothing started, is not).
@@ -4109,7 +4146,14 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   gfx::HalfRateWindow half_windows[k_max_views];
   gfx::RgBuffer rg_half{};  // the answers, in the graph while the pass is recorded
   gfx::RgBuffer rg_gi{};  // the world-space cache (R69), in the graph while its passes are recorded
-  bool half_on = !direct && shadows && (!csm || resolved_.hybrid) &&
+  // R283: the sun pass, every frame whose resolve was made to read it and shades (the shaded
+  // picture or the shadow view, the two that ask the sun); it writes where the half pass would, so
+  // the two never run together and the half pass stands aside.
+  const bool sun_on = !direct && (resolve_diagnose_ & gfx::k_resolve_diagnose_sun_pass) != 0u &&
+                      pipelines_.sun_pass.pipeline.valid() &&
+                      (shade_mode == static_cast<u32>(gfx::ResolveMode::Shaded) ||
+                       shade_mode == static_cast<u32>(gfx::ResolveMode::Shadow));
+  bool half_on = !sun_on && !direct && shadows && (!csm || resolved_.hybrid) &&
                  pipelines_.half_sun.pipeline.valid() && (half_sides > 0.0f || half_centre) &&
                  (shade_mode == static_cast<u32>(gfx::ResolveMode::Shaded) ||
                   shade_mode == static_cast<u32>(gfx::ResolveMode::Shadow));
@@ -4123,7 +4167,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     half_on = any;
   }
   // The answers' buffer, made once by the first frame that wants it and kept with the targets.
-  if (half_on && !targets_.half.buffer.valid()) {
+  if ((half_on || sun_on) && !targets_.half.buffer.valid()) {
     if (!gfx::create_buffer(*device_, targets_.half_words * sizeof(u32),
                             gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress,
                             false, targets_.half, error)) {
@@ -4671,6 +4715,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     }
     // The world-space cache (R69): what the sample and fold passes read from this same block, and
     // what the resolve's ambient reads (`scene_ambient`, material.slang).
+    if (sun_on)
+      resolve.half_sun = targets_.half.address + target.half_offset * sizeof(u32);  // R283
     if (gi_on) {
       resolve.gi_cells = gi_cache_.address;
       resolve.gi_flags = gi_flags;
@@ -6944,8 +6990,10 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     // 2x2 block of each view's half-rate columns, reading the view's own resolve block, tracing the
     // sun's ray from the block's top-left pixel where the block holds one pair, and writing an
     // answer per block that the resolve takes instead of tracing. A pass of its own, not three
-    // lanes of a quad masked off, because a masked lane saves no warp time.
-    if (half_on) {
+    // lanes of a quad masked off, because a masked lane saves no warp time. **The sun pass** (R283,
+    // docs/experiments/resolve-in-passes.md) is the same pass at every pixel, a thread a pixel and
+    // a bit a pixel, recorded here in its place, timed in the same bucket.
+    if (half_on || sun_on) {
       rg_half = graph.import_buffer("half sun", targets_.half);
       graph.add_pass(
           "half sun", gfx::PassKind::Compute,
@@ -6957,6 +7005,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
               b.read(rg_pool, gfx::Access::ComputeRead);
               b.read(rg_slots, gfx::Access::ComputeRead);
             }
+            // A deformed receiver's normals (D2), which the reconstruction reads as the resolve does:
+            // undeclared, the pass read them before the frame's normal pass had finished (R283).
+            if (rg_normals.valid()) b.read(rg_normals, gfx::Access::ComputeRead);
             read_scene(b, gfx::Access::ComputeRead, true);
             if (fading) b.read(rg_fade, gfx::Access::ComputeRead);
             b.read(rg_visible, gfx::Access::ComputeRead);  // a masked candidate's pair (R186 A1)
@@ -6968,10 +7019,18 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
             b.write(rg_half, gfx::Access::ComputeWrite);
           },
           [&](gfx::CommandList cb, gfx::RenderGraph&) {
-            cb.bind_pipeline(gfx::BindPoint::Compute, pipelines.half_sun.pipeline);
+            const gfx::ComputePipeline& pass = sun_on ? pipelines.sun_pass : pipelines.half_sun;
+            cb.bind_pipeline(gfx::BindPoint::Compute, pass.pipeline);
             bindless.bind(cb, gfx::BindPoint::Compute);
             timer.begin(cb, "half sun");
-            for (u32 v = 0; v < views; ++v) {
+            for (u32 v = 0; v < views && sun_on; ++v) {
+              cb.push_constants(pass.layout, gfx::ShaderStage::Compute, 0, sizeof(u64),
+                                &view_frames[v].resolve_address);
+              cb.dispatch(gfx::sun_pass_words_per_row(view_frames[v].width),
+                          (view_frames[v].height + gfx::k_sun_pass_rows - 1) / gfx::k_sun_pass_rows,
+                          1);
+            }
+            for (u32 v = 0; v < views && half_on; ++v) {
               if (half_windows[v].columns == 0) continue;
               cb.push_constants(pipelines.half_sun.layout, gfx::ShaderStage::Compute, 0,
                                 sizeof(u64), &view_frames[v].resolve_address);
@@ -7180,8 +7239,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
             b.read(far_rg.blas, gfx::Access::FragmentRayQueryRead);
             b.read(far_rg.clas, gfx::Access::FragmentRayQueryRead);
           }
-          if (half_on) b.read(rg_half, gfx::Access::FragmentRead);  // the half pass's answers
-          if (gi_on) b.read(rg_gi, gfx::Access::FragmentRead);      // the cache's cells (R69)
+          if (half_on || sun_on) b.read(rg_half, gfx::Access::FragmentRead);  // their answers
+          if (gi_on) b.read(rg_gi, gfx::Access::FragmentRead);  // the cache's cells (R69)
         },
         [&, class_plan](gfx::CommandList cb, gfx::RenderGraph&) {
           if (class_plan.classes == 0) {

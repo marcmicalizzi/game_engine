@@ -2164,3 +2164,49 @@ TEST_CASE(
   CHECK(by_hand.baked == has);
   CHECK(differing_pixels(defaults.frame, by_hand.frame) == 0);
 }
+
+// **The sun pass through the holes** (R283; docs/experiments/resolve-in-passes.md): the masked
+// caster's shadow with the sun's ray asked by the sun pass is the resolve's own, byte for byte —
+// the pass makes the same masked query from the same point (the mask's sample, the micromaps' rule,
+// the cross-fade's hash) — from under the quad and from above it, where the mask's edges are in
+// view. The witness is the half rate's: the picture holds the mask's checker of shadow.
+TEST_CASE("alpha mask: the sun pass lets the sun through the same holes, byte for byte") {
+  Fixture fx;
+  HalfRateRestore restore;
+  struct Restore {
+    ~Restore() { (void)tunables::apply_overrides("renderer.shadow.sun_pass=false"); }
+  } sun_restore;
+  ShotView above;
+  above.eye = Vec3{-2.5f, 4.0f, -2.5f};
+  above.target = Vec3{-0.4f, 0.0f, -0.4f};
+  above.mode = static_cast<u32>(gfx::ResolveMode::Shaded);
+  ShotView low_shadow = half_rate_low_view();
+  low_shadow.mode = static_cast<u32>(gfx::ResolveMode::Shadow);
+  ShotView above_shadow = above;
+  above_shadow.mode = low_shadow.mode;
+  for (const ShotView& view : {half_rate_low_view(), above, low_shadow, above_shadow}) {
+    std::string skip;
+    REQUIRE(tunables::apply_overrides("renderer.shadow.sun_pass=false"));
+    const std::vector<CapturedFrame> off =
+        shoot_half_rate(fx.caster_masked, k_size, view, {"0"}, skip);
+    if (!skip.empty()) {
+      MESSAGE("skipped: " << skip);
+      return;
+    }
+    REQUIRE(tunables::apply_overrides("renderer.shadow.sun_pass=true"));
+    const std::vector<CapturedFrame> on =
+        shoot_half_rate(fx.caster_masked, k_size, view, {"0"}, skip);
+    REQUIRE(tunables::apply_overrides("renderer.shadow.sun_pass=false"));
+    REQUIRE(off.size() == 1);
+    REQUIRE(on.size() == 1);
+    u32 differ = 0;
+    u32 dark = 0;
+    for (u32 p = 0; p < k_size * k_size; ++p) {
+      if (!same_pixel(off[0], on[0], p)) ++differ;
+      if (covered(off[0], p) && off[0].color[p * 4] == 0) ++dark;
+    }
+    MESSAGE("masked caster: " << dark << " dark covered px, " << differ << " differ");
+    if (view.mode == low_shadow.mode) CHECK(dark > 20);  // the shadow view: black where blocked
+    CHECK(differ == 0);
+  }
+}

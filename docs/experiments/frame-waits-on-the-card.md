@@ -371,6 +371,8 @@ pwsh tools/gpu-pass-metrics.ps1 read -Out <dir>
 
 FOREST BY PASS: measured at the join (R285-measure).
 
+R283's first leg, the sun's ray in a pass of its own and which consumers hold the resolve's registers, is on [its own page](resolve-in-passes.md).
+
 ## What this does not cover, and stage 2
 
 - **Why a pass waits is inferred, not measured.** Power and `sm` say that time grew without work; only the device's counters say on what (issue stalls, warps in flight, L1 and L2 hit rates) and only per pass with the labels. §7 splits the counters by shader kind, which separates the resolve from the compute passes; §8's labelled capture names the resolve, the cull and the structure builds and loses the rest. The resolve holds few warps, at the cap its register count sets; the compute passes hold many that do not issue, and which of them waits longest is not split yet.

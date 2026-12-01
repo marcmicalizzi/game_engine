@@ -367,6 +367,18 @@ tunables::Float resolve_half_rate_sides{
     "The share of the frame's width at each side whose sun ray is asked once per 2x2 block of one "
     "pair; negative: a third on a frame wider than 2.5:1, none otherwise (renderer.md, A shading "
     "rate by region)"};
+// R283 (docs/experiments/resolve-in-passes.md): the resolve's diagnostic mask, a measurement's, and
+// the sun's shadow in a pass of its own; both key the resolve's pipeline
+// (gfx::k_spec_resolve_diagnose).
+tunables::Int resolve_diagnose{
+    "renderer.resolve.diagnose", 0, 0, 7,
+    "Measurement only, a wrong picture by design: the resolve's rays taken out at its compile, a "
+    "bit a consumer (the sun's shadow rays 1, the lights' 2, reflection, refraction and through "
+    "rays 4) (R283)"};
+tunables::Bool shadow_sun_pass{
+    "renderer.shadow.sun_pass", false,
+    "The sun's shadow ray in a pass of its own before the resolve, a bit a pixel, which the "
+    "resolve reads instead of tracing; the picture is the same (R283; renderer.md, Shadows)"};
 tunables::Bool resolve_half_rate_centre{
     "renderer.resolve.half_rate_centre", false,
     "The centre's sun ray at half rate too, so the whole frame's (renderer.md, A shading rate by "
@@ -894,6 +906,8 @@ f32 half_rate_sides_tunable(u64 frame_index) noexcept {
 }
 bool half_rate_centre_tunable() noexcept { return resolve_half_rate_centre.get(); }
 
+u32 resolve_diagnose_tunable() noexcept { return static_cast<u32>(resolve_diagnose.get()); }
+bool sun_pass_tunable() noexcept { return shadow_sun_pass.get(); }
 ResolveClassMode resolve_classes_tunable() noexcept { return resolve_classes.get(); }
 ResolveClassMode resolve_classes_tunable(u64 frame_index) noexcept {
   const ResolveClassMode mode = resolve_classes.get();

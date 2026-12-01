@@ -714,6 +714,11 @@ ResolveClassMeasure resolve_class_measure_tunables() noexcept;
 f32 half_rate_sides_tunable(u64 frame_index) noexcept;
 inline constexpr u32 k_half_rate_sweeps = 3;
 bool half_rate_centre_tunable() noexcept;
+// R283 (docs/experiments/resolve-in-passes.md): `renderer.resolve.diagnose` (0), the measurement's
+// bits of `gfx::k_spec_resolve_diagnose` the resolve's pipeline is made with, a wrong picture by
+// design; and `renderer.shadow.sun_pass` (false), the sun's shadow ray in a pass of its own.
+u32 resolve_diagnose_tunable() noexcept;
+bool sun_pass_tunable() noexcept;
 // `renderer.shadow.light_tolerance` (2^-12): `gfx::ResolveParams::light_tolerance`, the share of a
 // pixel's other light below which a traced light is not tested for its shadow (R115; renderer.md,
 // "A light too faint to test"). 0 traces every light.

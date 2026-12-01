@@ -1257,6 +1257,9 @@ class SceneRenderer {
     // renderer.md, "A shading rate by region"), built only where the resolve traces shadows.
     gfx::ComputePipeline half_sun;
     // motion.slang (R154): built only under `renderer.reconstruction.inputs`.
+    // The same module's `sun_pass_main`: the sun's ray for every pixel, a bit a pixel (R283), built
+    // only where the resolve's pipelines are made with the sun pass.
+    gfx::ComputePipeline sun_pass;
     gfx::ComputePipeline motion;
     // gi_update.slang: the world-space cache's sample and fold passes (R69; renderer.md, "Indirect
     // light: the world-space cache"), built only where `renderer.gi.mode` is on.
@@ -1459,6 +1462,9 @@ class SceneRenderer {
   // R213: the resolve's pipelines were made with the capped walk compiled in (`scene_light_cap`).
   bool light_cap_ = false;
   // **The far forest's hand-off** (renderer.md, "The far forest"): which of the load's far tiles
+  // R283: the resolve's pipelines' `gfx::k_spec_resolve_diagnose` word (`resolve_diagnose_word`);
+  // with its sun-pass bit every frame that shades records the sun pass before the resolve.
+  u32 resolve_diagnose_ = 0;
   // are drawn, moved with every tail handed over (`set_dynamic_instances`).
   FarForestHandOff far_forest_;
   Vector<FrameFire> frame_fires_;

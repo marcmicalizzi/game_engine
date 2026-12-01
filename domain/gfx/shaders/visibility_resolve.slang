@@ -242,6 +242,22 @@ static const uint k_max_light_cap_rays = 8u;
 // gfx::k_spec_scene_light_cap: false where the scene cannot light more lights than the cap, so the
 // capped walk and its ranking's registers fold out at the driver's compile (R213).
 [vk::constant_id(213)] const bool k_scene_light_cap = true;
+// **The resolve's diagnostic mask, and the sun pass** (gfx::k_spec_resolve_diagnose; R283,
+// docs/experiments/resolve-in-passes.md). One specialization constant, 0 in every pipeline unless
+// `renderer.resolve.diagnose` or `renderer.shadow.sun_pass` sets it on the resolve's, so the driver
+// removes what a set bit makes dead and the register count it reports is the module without it. The
+// first three draw a wrong picture by design, for a measurement: every sun shadow ray lit, every
+// light's shadow ray lit, every reflection, refraction and through ray meeting nothing. The fourth
+// is the sun pass: the pixel's own sun query reads the pass's answer (resolve_half_sun.slang,
+// `sun_pass_main`) where it traced a ray, and the picture is the same. The fifth is set on the sun
+// pass's own pipeline alone: the resolve it feeds shades water by the water's model, which asks its
+// own rays, so the pass asks none for a water pixel.
+[vk::constant_id(283)] const uint k_resolve_diagnose = 0u;
+static const uint k_diagnose_sun = 1u;
+static const uint k_diagnose_lights = 2u;
+static const uint k_diagnose_hits = 4u;
+static const uint k_diagnose_sun_pass = 8u;
+static const uint k_diagnose_pass_water = 16u;
 // A light's weight in the cap's ranking: its unshadowed irradiance at the point, its luminance there
 // times its cosine to the normal, which no eye moves. `precise`, because the walks that rank, trace
 // and add the rest each compute it and must agree on it to the bit.
@@ -530,6 +546,9 @@ bool shadow_ray_blocked(ResolveParams* params, uint bit, float3 origin, float3 d
   if ((params->shadow_flags & bit) == 0 || params->scene == k_no_scene || t_max <= 0.0) {
     return false;
   }
+  // R283's diagnostic mask (above): a consumer's rays taken away, lit, at the driver's compile.
+  if (bit == k_shadow_sun && (k_resolve_diagnose & k_diagnose_sun) != 0u) return false;
+  if (bit == k_shadow_lights && (k_resolve_diagnose & k_diagnose_lights) != 0u) return false;
   // The half pass's answer for this pixel's block (above): the same question, asked once a block.
   if (bit == k_shadow_sun && g_sun_block != k_half_none) return g_sun_block != 0u;
   const uint flags = RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH;
@@ -750,8 +769,13 @@ float hybrid_weight(ResolveParams* params, float3 position) {
   return (d - traced) / band;
 }
 
-float shadow_visibility(ResolveParams* params, uint bit, uint owner, float3 position,
-                        float3 geometric, float offset, float3 direction, float t_max) {
+// `given` (R283, the sun pass): the ray's answer is `given_blocked`, which the sun pass found for
+// this pixel with this function's own origin and `shadow_ray_blocked`, so no ray is asked here; the
+// maps and the blend are the same. Every caller passes `given` from the specialization constant, so
+// a pipeline without the sun pass has the ray and one with it has none.
+float shadow_visibility_given(ResolveParams* params, uint bit, uint owner, float3 position,
+                              float3 geometric, float offset, float3 direction, float t_max,
+                              bool given, bool given_blocked) {
   if ((params->shadow_flags & bit) == 0) return 1.0;
   float maps_share = 0.0;
   if ((params->shadow_flags & k_shadow_cascades) != 0) {
@@ -759,10 +783,28 @@ float shadow_visibility(ResolveParams* params, uint bit, uint owner, float3 posi
                                                                : 1.0;
     if (maps_share >= 1.0) return map_visibility(params, owner, position, geometric);
   }
-  const float3 origin = position + geometric * offset;
-  const float ray = shadow_ray_blocked(params, bit, origin, direction, t_max) ? 0.0 : 1.0;
+  float ray = given_blocked ? 0.0 : 1.0;
+  if (!given) {
+    const float3 origin = position + geometric * offset;
+    ray = shadow_ray_blocked(params, bit, origin, direction, t_max) ? 0.0 : 1.0;
+  }
   if (maps_share <= 0.0) return ray;
   return lerp(ray, map_visibility(params, owner, position, geometric), maps_share);
+}
+float shadow_visibility(ResolveParams* params, uint bit, uint owner, float3 position,
+                        float3 geometric, float offset, float3 direction, float t_max) {
+  return shadow_visibility_given(params, bit, owner, position, geometric, offset, direction, t_max,
+                                 false, false);
+}
+
+// **The sun pass's answer** for this view's `pixel` (R283; resolve_half_sun.slang, `sun_pass_main`):
+// a bit a pixel, 1 where the sun's ray from the pixel's own surface is blocked, in rows of
+// `(width + 31) / 32` words at `ResolveParams::half_sun`, which under the sun pass holds the mask
+// and not the half pass's blocks (the renderer records the one or the other).
+bool sun_pass_blocked(ResolveParams* params, uint2 pixel) {
+  const uint pitch = (params->width + 31u) >> 5;
+  const uint word = ((uint*)params->half_sun)[pixel.y * pitch + (pixel.x >> 5)];
+  return ((word >> (pixel.x & 31u)) & 1u) != 0u;
 }
 
 // **The sun's contact shadow in the grass** (G249 candidate c; gfx::ResolveParams::sward_contact_*;
@@ -2016,14 +2058,19 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
                 : dot(surface.normal, params->sun.xyz) <= 0.0) {
       return float4(0.5, 0.5, 0.5, 1.0);
     }
+    // The sun pass's answer (R283), read only by a pipeline made with it.
+    const bool shadow_from_pass = (k_resolve_diagnose & k_diagnose_sun_pass) != 0u;
+    bool shadow_pass_blocked = false;
+    if (shadow_from_pass) shadow_pass_blocked = sun_pass_blocked(params, pixel);
 #ifdef RESOLVE_RAY_SHADOWS
     // The half pass asks a foliage block's ray from the light's side too (resolve_half_sun.slang),
     // so a sheet lit through itself takes its block's answer like any other pixel (R164-2).
-    g_sun_block = half_sun_answer(params, pixel, pair);
+    if (!shadow_from_pass) g_sun_block = half_sun_answer(params, pixel, pair);
 #endif
-    const float v = shadow_visibility(params, k_shadow_sun, 0u, s.position,
-                                      foliage ? ray_side(s.geometric, params->sun.xyz) : s.geometric,
-                                      ray_bias, params->sun.xyz, 1e30) *
+    const float v = shadow_visibility_given(
+                        params, k_shadow_sun, 0u, s.position,
+                        foliage ? ray_side(s.geometric, params->sun.xyz) : s.geometric, ray_bias,
+                        params->sun.xyz, 1e30, shadow_from_pass, shadow_pass_blocked) *
                     sward_contact(params, instance, material.flags, s.position, s.geometric,
                                   pixel);  // G249
     return float4(v, v, v, 1.0);
@@ -2087,17 +2134,22 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     } else if (foliage ? foliage_lights(material, surface, params->sun.xyz)
                        : dot(surface.normal, params->sun.xyz) > 0.0) {
       g_count_sun = g_count;
+      // The sun pass's answer (R283; above, the shadow view's), read only by a pipeline made with it.
+      const bool sun_from_pass = (k_resolve_diagnose & k_diagnose_sun_pass) != 0u;
+      bool sun_pass_said = false;
+      if (sun_from_pass) sun_pass_said = sun_pass_blocked(params, pixel);
 #ifdef RESOLVE_RAY_SHADOWS
       // The half pass's answer where this pixel's block was taken for its pair (R126), a foliage
       // block's asked from the light's side of its plane as this pixel's own ray would be.
-      g_sun_block = half_sun_answer(params, pixel, pair);
+      if (!sun_from_pass) g_sun_block = half_sun_answer(params, pixel, pair);
 #endif
       const float v = stop_skips(k_stop_sun_shadow)
                           ? 1.0
-                          : shadow_visibility(params, k_shadow_sun, 0u, s.position,
-                                              foliage ? ray_side(s.geometric, params->sun.xyz)
-                                                      : s.geometric,
-                                              ray_bias, params->sun.xyz, 1e30) *
+                          : shadow_visibility_given(params, k_shadow_sun, 0u, s.position,
+                                                    foliage ? ray_side(s.geometric, params->sun.xyz)
+                                                            : s.geometric,
+                                                    ray_bias, params->sun.xyz, 1e30, sun_from_pass,
+                                                    sun_pass_said) *
                                 sward_contact(params, instance, material.flags, s.position,
                                               s.geometric, pixel);
       g_count_sun = false;

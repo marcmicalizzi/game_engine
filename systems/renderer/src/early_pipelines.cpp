@@ -883,6 +883,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
   stats_.key.reflect = variant.reflect;        // R71
   stats_.key.projection = variant.projection;  // R236
   stats_.key.layout = bindless_.capacity();
+  stats_.key.diagnose = resolve_diagnose_word(variant.shadows);  // R283
   stats_.mesh_files = mesh_files.size();
   stats_.started = true;
   ENGINE_LOG_INFO(log_renderer, "early pipeline started",
@@ -958,9 +959,10 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     desc.fragment_entry = "fs_resolve";
     desc.layout = bindless_.pipeline_layout();
     desc.color_format = stats_.key.color_format;
-    desc.specialization =
+    desc.specialization = resolve_diagnosed(
         resolve_specialization(declared.foliage, stats_.key.light_cap, declared.specular,
-                               declared.reflect, stats_.key.transmit, declared.projection);
+                               declared.reflect, stats_.key.transmit, declared.projection),
+        stats_.key.diagnose);  // R283
     gfx::PipelineHandle made;
     std::string failure;
     const i64 begin = time::monotonic_ns();
@@ -1009,6 +1011,7 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
       if (key.reflect != stats_.key.reflect) add("reflect");
       if (key.transmit != stats_.key.transmit) add("transmit");  // R235
       if (key.projection != stats_.key.projection) add("projection");
+      if (key.diagnose != stats_.key.diagnose) add("diagnose");  // R283
       if (!(key.layout == stats_.key.layout)) add("layout");
       stats_.reason =
           "asked for " + key.module + ", started " + stats_.key.module + "; differs in " + differs;

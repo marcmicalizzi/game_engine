@@ -95,6 +95,102 @@ uint half_sun_block(ResolveParams* params, uint2 block) {
   return (pair << 1) | (blocked ? 1u : 0u);
 }
 
+// ---- the sun pass (R283; docs/experiments/resolve-in-passes.md) -------------------------------
+//
+// **The sun's shadow in a pass of its own.** The resolve holds its whole shading state across every
+// ray query it makes, and the driver allocates its registers for the most it holds anywhere, so its
+// warps fill a quarter of an SM's slots (frame-waits-on-the-card.md, §8). Under
+// `renderer.shadow.sun_pass` this pass asks the sun's ray for every pixel of a view, at full rate,
+// before the resolve, with little alive across the query, and writes a bit a pixel; the resolve's
+// pipeline is made with `k_diagnose_sun_pass`, which takes the pixel's own sun query out of it and
+// reads the bit instead (visibility_resolve.slang, `sun_pass_blocked`). The ray is the half pass's
+// rule at every pixel: the pixel's own point reconstructed at its centre as `fs_resolve` does it,
+// the same offset, side, flags, masks, micromaps and cross-fade hash, through the same
+// `shadow_ray_blocked`, so the bit is the answer the resolve's own ray gave.
+//
+// **Which pixels ask.** Every pixel the resolve could ask the sun for: a covered, non-empty pixel
+// of the shaded picture or the shadow view with the sun's bit, a scene and a ray in its query (not
+// the maps alone, nor past the hybrid's band), and not a water pixel where the resolve shades water
+// by its own model (`k_diagnose_pass_water`; the water asks its own rays). A pixel whose shading
+// normal cannot face the sun asks nothing in the resolve; the pass proves that only for a material
+// that perturbs nothing — no normal map, no layered ground, no ground detail, not foliage — whose
+// shading normal is the interpolated one turned to the triangle's side, and traces every other.
+// A pixel that asks nothing reads 0, lit, which the resolve never reads.
+bool sun_pass_pixel(ResolveParams* params, uint2 p) {
+  if (p.x >= params->width || p.y >= params->height) return false;
+  if (params->mode != 3u && params->mode != 6u) return false;
+  if ((params->shadow_flags & k_shadow_sun) == 0 || params->scene == k_no_scene) return false;
+  if ((params->shadow_flags & (k_shadow_cascades | k_shadow_hybrid)) == k_shadow_cascades) {
+    return false;
+  }
+  if (params->coverage != 0) {
+    uint* tiles = (uint*)params->coverage;
+    if (tiles[(p.y >> 5) * params->coverage_pitch + (p.x >> 5)] == 0) return false;
+  }
+  uint64_t* visibility = (uint64_t*)params->visibility;
+  const uint64_t value = visibility[p.y * params->width + p.x];
+  if (value == 0) return false;
+  const uint id = uint(value & 0xffffffffu);
+  const uint pair = id >> 8;
+  uint2 entry;
+  if (params->pairs != 0) {
+    entry = ((uint2*)params->pairs)[pair];
+  } else {
+    entry = visible_entry(params->visible, entry_of_pair(params->pair_entries, pair));
+  }
+  const SceneGeometry geo = geometry_of(params);
+  InstanceDesc* instances = (InstanceDesc*)params->instances;
+  const InstanceDesc instance = instances[entry.x];
+  const ResolveMaterial material = material_of(geo, instance, entry.y);
+  if ((k_resolve_diagnose & k_diagnose_pass_water) != 0u &&
+      (material.flags & k_material_water) != 0u) {
+    return false;
+  }
+  const uint visible_index =
+      instance.deform == k_invalid_deform ? 0u : entry_of_pair(params->pair_entries, pair);
+  float3 from_eye;
+  const Surface s = reconstruct_screen(geo, instance, visible_index, entry.y, id & 0xff,
+                                       float2(p) + 0.5, params->view_proj, params->camera.xyz,
+                                       params->width, params->height, from_eye);
+  const float3 sun = params->sun.xyz;
+  const bool foliage = material_is_foliage(material);
+  // 512: k_material_terrain_layers, whose name only the terrain variant includes.
+  const bool perturbs = foliage || material.normal_texture != k_no_texture ||
+                        (material.flags & (512u | k_material_ground_detail)) != 0u;
+  if (!perturbs) {
+    const float3 n = dot(s.normal, s.geometric) < 0.0 ? -s.normal : s.normal;
+    // A margin, not 0: the resolve's own test is the same expression in a fragment stage, which the
+    // driver may round otherwise; a pixel within it is traced, never left lit (R283, the deformed
+    // case: 11 terminator pixels of a wave-deformed cube said lit here and blocked there at 0).
+    if (dot(n, sun) < -1.0e-3) return false;
+  }
+  if ((params->shadow_flags & k_shadow_hybrid) != 0 && hybrid_weight(params, s.position) >= 1.0) {
+    return false;
+  }
+  const float ray_bias = ray_offset(geo, instance, params->shadow_bias, params->shadow_bias_steps);
+  g_fade_pixel = p;
+  const float3 origin = s.position + (foliage ? ray_side(s.geometric, sun) : s.geometric) * ray_bias;
+  return shadow_ray_blocked(params, k_shadow_sun, origin, sun, 1e30);
+}
+
+// A word of the mask a row of 32 threads: each sets its pixel's bit in the group's word for its
+// row, and the row's first thread writes it. Every thread reaches both barriers.
+groupshared uint g_sun_words[4];  // gfx::k_sun_pass_rows
+
+[shader("compute")]
+[numthreads(32, 4, 1)]  // gfx::k_sun_pass_rows rows of 32
+void sun_pass_main(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID) {
+  ResolveParams* params = (ResolveParams*)g_push.params;
+  if (local.x == 0u) g_sun_words[local.y] = 0u;
+  GroupMemoryBarrierWithGroupSync();
+  if (sun_pass_pixel(params, id.xy)) InterlockedOr(g_sun_words[local.y], 1u << local.x);
+  GroupMemoryBarrierWithGroupSync();
+  const uint pitch = (params->width + 31u) >> 5;
+  if (local.x == 0u && id.y < params->height) {
+    ((uint*)params->half_sun)[id.y * pitch + (id.x >> 5)] = g_sun_words[local.y];
+  }
+}
+
 // One thread a block of the half-rate columns: the view's left side, then its right, packed into
 // one dispatch `gfx::HalfRateWindow::columns` blocks wide.
 [shader("compute")]
