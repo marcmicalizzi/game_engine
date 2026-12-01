@@ -11,7 +11,13 @@
 
   The sampler is the starting tool's child and gone when the tool returns: the callers stop it in a
   `finally`, and on Windows it is also put in a job object that kills it when the job's last handle
-  closes, which is when the tool's process ends however it ends (a killed tool included).
+  closes, which is when the tool's process ends however it ends (a killed tool included). The job's
+  type is compiled before the sampler starts, and a sampler no job will hold is stopped at once and
+  reported absent: never run unheld. On Linux there is no job object, and the `finally` alone holds
+  it (a SIGKILLed tool orphans its sampler there; the budgets fly on Windows only).
+
+  A sample counts from a window's start plus one second (the trailing average's length) to its end
+  plus 250 ms, so a window reads its own frames and not the warm-up's or the load's.
 
   Where there is nothing to read the block is absent with a reason, never a zero: no `nvidia-smi`,
   no such card (`nvidia-smi` says so and exits), a field that reads `[N/A]`, no sample inside the
@@ -21,6 +27,9 @@
 #>
 
 $script:Fields = @('watts', 'util_pct', 'memory_mib')
+# How a measured window is read against a one-second trailing average (Get-BoardPowerWindow).
+$script:LeadMs = 1000
+$script:TailMs = 250
 
 function Initialize-BoardPowerJobApi {
   if ('EngineBoardPower.Job' -as [type]) { return }
@@ -72,14 +81,30 @@ function Resolve-BoardPowerCommand {
 function Start-BoardPowerSampler {
   [CmdletBinding()]
   param([Parameter(Mandatory)] [string]$Path, [int]$IntervalMs = 250)
-  $sampler = [pscustomobject]@{ Process = $null; Path = $Path; Job = [IntPtr]::Zero; Absent = '' }
+  # The local offset nvidia-smi's stamps are written in, taken once as the sampler starts and kept
+  # beside the samples (`<Path>.offset`, minutes), so a stamp in the hour a clock falls back is not
+  # read an hour off (a flight never spans an offset change in a way that matters).
+  $sampler = [pscustomobject]@{ Process = $null; Path = $Path; Job = [IntPtr]::Zero; Absent = ''; Offset = [DateTimeOffset]::Now.Offset }
   if ($env:ENGINE_BOARD_POWER -eq '0') { $sampler.Absent = 'the sampler is off (ENGINE_BOARD_POWER=0)'; return $sampler }
   $cmd = Resolve-BoardPowerCommand
   if ($null -eq $cmd) { $sampler.Absent = 'no nvidia-smi on this machine'; return $sampler }
+  $isWin = $IsWindows -or ($env:OS -eq 'Windows_NT')
+  # The job API is compiled before the process exists, so what lies between the start and the job
+  # is a few calls and not the compile's second: a tool that dies there orphans nothing that never
+  # ends (an escaped `nvidia-smi -lms` holds its caller's inherited pipe for ever).
+  if ($isWin) {
+    try { Initialize-BoardPowerJobApi } catch {
+      $sampler.Absent = "the sampler could not be held in a job object (the job API did not compile: $($_.Exception.Message)), so none was started"
+      return $sampler
+    }
+  }
+  # One GPU, the first: nvidia-smi prints a line per GPU per tick, and a second card's lines would
+  # be mixed into the first's median.
   $argv = @($cmd.Prefix) + @('--query-gpu=timestamp,power.draw,utilization.gpu,memory.used',
-                             '--format=csv,noheader,nounits', '-lms', "$IntervalMs")
+                             '--format=csv,noheader,nounits', '-i', '0', '-lms', "$IntervalMs")
   $quoted = @($argv | ForEach-Object { '"' + ("$_" -replace '"', '\"') + '"' })
   try {
+    Set-Content -LiteralPath "$Path.offset" -Value ([int]$sampler.Offset.TotalMinutes)
     $sampler.Process = Start-Process -FilePath $cmd.File -ArgumentList $quoted -PassThru -NoNewWindow `
       -RedirectStandardOutput $Path -RedirectStandardError "$Path.err"
     $null = $sampler.Process.Handle  # kept, so the exit code is there after the exit
@@ -87,11 +112,19 @@ function Start-BoardPowerSampler {
     $sampler.Absent = "nvidia-smi did not start: $($_.Exception.Message)"
     return $sampler
   }
-  if ($IsWindows -or ($env:OS -eq 'Windows_NT')) {
-    try {
-      Initialize-BoardPowerJobApi
-      $sampler.Job = [EngineBoardPower.Job]::KillOnClose($sampler.Process.Handle)
-    } catch { $sampler.Job = [IntPtr]::Zero }
+  if ($isWin) {
+    $job = [IntPtr]::Zero
+    # ENGINE_BOARD_POWER_TEST_NO_JOB=1 stands in for a job the system refused (the tests' hook).
+    if ($env:ENGINE_BOARD_POWER_TEST_NO_JOB -ne '1') {
+      try { $job = [EngineBoardPower.Job]::KillOnClose($sampler.Process.Handle) } catch { $job = [IntPtr]::Zero }
+    }
+    if ($job -eq [IntPtr]::Zero) {
+      # Never run unheld: a sampler nothing would take with the tool is stopped at once, and said.
+      Stop-BoardPowerSampler $sampler
+      $sampler.Absent = 'the sampler could not be held in a job object, so it was stopped at once'
+      return $sampler
+    }
+    $sampler.Job = $job
   }
   return $sampler
 }
@@ -127,17 +160,24 @@ function ConvertFrom-SmiNumber([string]$text) {
 #>
 function Read-BoardPowerSamples {
   [CmdletBinding()]
-  param([Parameter(Mandatory)] [AllowEmptyCollection()] [AllowEmptyString()] [string[]]$Lines)
+  param([Parameter(Mandatory)] [AllowEmptyCollection()] [AllowEmptyString()] [string[]]$Lines,
+        [Nullable[int]]$OffsetMinutes = $null)
   $samples = New-Object System.Collections.Generic.List[object]
   $said = ''
+  # With the sampler's one offset every stamp is read in it; without (a file kept with no
+  # `.offset` beside it) each stamp is read as this machine's local time.
+  $style = if ($null -ne $OffsetMinutes) { [Globalization.DateTimeStyles]::None } else { [Globalization.DateTimeStyles]::AssumeLocal }
   foreach ($line in $Lines) {
     if (-not $line -or -not $line.Trim()) { continue }
     $parts = @($line -split ',')
     $at = [datetime]::MinValue
     if ($parts.Count -eq 4 -and [datetime]::TryParseExact($parts[0].Trim(), 'yyyy/MM/dd HH:mm:ss.fff',
-          [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeLocal, [ref]$at)) {
+          [Globalization.CultureInfo]::InvariantCulture, $style, [ref]$at)) {
+      $stamp = if ($null -ne $OffsetMinutes) {
+        [DateTimeOffset]::new([datetime]::SpecifyKind($at, [DateTimeKind]::Unspecified), [TimeSpan]::FromMinutes([int]$OffsetMinutes))
+      } else { [DateTimeOffset]$at }
       $samples.Add([pscustomobject]@{
-        UnixMs = ([DateTimeOffset]$at).ToUnixTimeMilliseconds()
+        UnixMs = $stamp.ToUnixTimeMilliseconds()
         watts = ConvertFrom-SmiNumber $parts[1]
         util_pct = ConvertFrom-SmiNumber $parts[2]
         memory_mib = ConvertFrom-SmiNumber $parts[3]
@@ -174,9 +214,15 @@ function Get-BoardPowerWindow {
     $block.absent = if ($Said) { "nvidia-smi said: $Said" } else { 'nvidia-smi wrote no sample' }
     return [pscustomobject]$block
   }
+  # power.draw is a trailing one-second average on Ampere and newer, so a window's first second
+  # still carries the warm-up's (or the load's idle) watts, and its last frames are on the card
+  # after it closes: a sample counts from `start + LeadMs` to `end + TailMs`. A window shorter than
+  # the average has no sample of its own frames alone.
+  $usable = @($Windows | Where-Object { ([long]$_.end_unix_ms - [long]$_.start_unix_ms) -ge $script:LeadMs })
+  if ($usable.Count -eq 0) { $block.absent = "every measured window is shorter than the average ($($script:LeadMs) ms)"; return [pscustomobject]$block }
   $inside = @($Samples | Where-Object {
       $t = $_.UnixMs
-      @($Windows | Where-Object { $t -ge [long]$_.start_unix_ms -and $t -le [long]$_.end_unix_ms }).Count -gt 0 })
+      @($usable | Where-Object { $t -ge ([long]$_.start_unix_ms + $script:LeadMs) -and $t -le ([long]$_.end_unix_ms + $script:TailMs) }).Count -gt 0 })
   $block.count = $inside.Count
   if ($inside.Count -eq 0) { $block.absent = "no sample inside the measured frames ($(@($Samples).Count) outside them)"; return [pscustomobject]$block }
   foreach ($f in $script:Fields) {
@@ -206,7 +252,12 @@ function Get-BoardPower {
   if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return Get-BoardPowerWindow -Samples @() -Absent 'no sampler file beside the run' }
   $lines = @(Get-Content -LiteralPath $Path -ErrorAction SilentlyContinue)
   if (Test-Path -LiteralPath "$Path.err") { $lines += @(Get-Content -LiteralPath "$Path.err" -ErrorAction SilentlyContinue) }
-  $read = Read-BoardPowerSamples -Lines @($lines | ForEach-Object { "$_" })
+  $offset = $null
+  if (Test-Path -LiteralPath "$Path.offset") {
+    $o = 0
+    if ([int]::TryParse("$(Get-Content -LiteralPath "$Path.offset" -TotalCount 1)".Trim(), [ref]$o)) { $offset = $o }
+  }
+  $read = Read-BoardPowerSamples -Lines @($lines | ForEach-Object { "$_" }) -OffsetMinutes $offset
   $windows = @()
   if ($null -ne $Summary -and $Summary.PSObject.Properties['measured'] -and $null -ne $Summary.measured) { $windows = @($Summary.measured) }
   return Get-BoardPowerWindow -Samples $read.Samples -Windows $windows -Said $read.Said

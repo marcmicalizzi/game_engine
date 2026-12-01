@@ -45,7 +45,8 @@
   Every run has the card's watts beside it (T257; docs/subsystems/bench.md, "The card's watts
   beside a flight"): nvidia-smi sampled every 250 ms into `<tag>.power.csv` in -Out while the run
   flies, reduced over the summary's measured windows only, and written into summary.json as
-  `board_power` and into the table; absent with a reason where nothing could be read.
+  `board_power` and into the table; absent with a reason where nothing could be read. On by default
+  here (ENGINE_BOARD_POWER=0 turns it off); tools/frame-budget.ps1 samples only with =1 (T259).
 
   Exit code: 0 when every run succeeded, 1 otherwise.
 #>
@@ -191,8 +192,11 @@ foreach ($res in $Resolutions) {
     if ($RequireQuiet) { $argv += '--require-quiet' }
     Write-Host "== $tag" -ForegroundColor Cyan
     # The sampler is this script's child for exactly the run: stopped on every way out of it.
-    $sampler = Start-BoardPowerSampler -Path (Join-Path $Out "$tag.power.csv")
-    try { $r = Invoke-View $argv } finally { Stop-BoardPowerSampler $sampler }
+    $sampler = $null
+    try {
+      $sampler = Start-BoardPowerSampler -Path (Join-Path $Out "$tag.power.csv")
+      $r = Invoke-View $argv
+    } finally { Stop-BoardPowerSampler $sampler }
     if ($r.Code -ne 0 -or $null -eq $r.Summary) {
       $failed++
       Write-Warning "flythrough: $tag exited $($r.Code)"

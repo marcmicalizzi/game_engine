@@ -565,15 +565,21 @@ try {
   @("if (`$env:ENGINE_TEST_STUB_RECONSTRUCTED -eq '1') { @'", $reconLine, "'@ } else { @'", $nativeLine, "'@ }", 'exit 0') | Set-Content $stub
   $flyArgs = @('-NoProfile', '-File', (Join-Path $PSScriptRoot 'flythrough.ps1'), '-Exe', $stub, '-Resolutions', '640x360', '-Occlusion', 'on', '-WaitQuiet', '0')
   $env:ENGINE_TEST_STUB_RECONSTRUCTED = '0'
+  # Hermetic: no real nvidia-smi beside these stand-in flights (the sampler is flythrough.ps1's
+  # default; tools/board-power.Tests.ps1 tests it with a stand-in of its own).
+  $savedPower = $env:ENGINE_BOARD_POWER
+  $env:ENGINE_BOARD_POWER = '0'
   $nativeOut = Join-Path $scratch 'fly-native'
   & pwsh @flyArgs -Out $nativeOut *> $null
   Test-That 'flythrough.ps1 tabulates a native run' { $LASTEXITCODE -eq 0 -and (Get-Content (Join-Path $nativeOut 'summary.md') -Raw) -match '\| 2\.000 \|' }
+  Test-That 'and starts no sampler beside a stand-in' { @(Get-Content (Join-Path $nativeOut 'summary.json') -Raw | ConvertFrom-Json)[0].board_power.absent -match 'ENGINE_BOARD_POWER=0' }
   $env:ENGINE_TEST_STUB_RECONSTRUCTED = '1'
   $reconOut = Join-Path $scratch 'fly-reconstructed'
   & pwsh @flyArgs -Out $reconOut *> $null
   $table = Get-Content (Join-Path $reconOut 'summary.md') -Raw
   Test-That 'flythrough.ps1 refuses a reconstructed run: exit 1, a row that says refused, and no number of it' { $LASTEXITCODE -eq 1 -and $table -match 'refused: reconstructed \(engine' -and $table -notmatch '\| 2\.000 \|' }
   Remove-Item Env:ENGINE_TEST_STUB_RECONSTRUCTED -ErrorAction SilentlyContinue
+  $env:ENGINE_BOARD_POWER = $savedPower
 } finally {
   Remove-Item -Recurse -Force -LiteralPath $scratch -ErrorAction SilentlyContinue
 }

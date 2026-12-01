@@ -31,10 +31,11 @@
   counts, `free` flies it free as before T221, <n> names one. A pin that cannot be applied or does
   not hold makes the run inconclusive (exit 4) unless it is already over on a quiet machine.
 
-  Every flight has the card's watts beside it (T257; docs/subsystems/bench.md, "The card's watts
-  beside a flight"): nvidia-smi sampled every 250 ms into `<id>.power.csv` while the run flies,
-  reduced over the summary's measured windows only, said under the verdict and written into
-  report.json (`BoardPower`) and report.md as a column that is recorded and held to no limit.
+  With ENGINE_BOARD_POWER=1 a flight has the card's watts beside it (T257; docs/subsystems/bench.md,
+  "The card's watts beside a flight"): nvidia-smi sampled every 250 ms into `<id>.power.csv` while
+  the run flies, reduced over the summary's measured windows only, said under the verdict and
+  written into report.json (`BoardPower`) and report.md as a column that is recorded and held to no
+  limit. Without it (the default until T259's pairs) the block says it was not sampled and why.
 
   The budgets hold on one machine, the file's `machine.device`: elsewhere the script measures
   nothing and exits 3 (nvidia-smi names the adapter before anything runs; the summary's `device`
@@ -133,6 +134,12 @@ function Get-Measured($summary, [string]$stat) { if ($summary.gpu_ms.total) { [d
 # budget scenes has a generated mesh that falls back to a pack, so the milliseconds do not move.
 $env:ENGINE_DEFAULT_MATERIALS = '0'
 
+# The card's watts beside the budget flights are off unless ENGINE_BOARD_POWER=1 (T257, T259;
+# docs/subsystems/bench.md, "The card's watts beside a flight"): flythrough.ps1 samples by default,
+# this gate does not until pairs show the sampler leaves a budget's p99 alone.
+$sampleWatts = $env:ENGINE_BOARD_POWER -eq '1'
+$wattsOff = "not sampled: the budgets fly without the sampler until T259's pairs (ENGINE_BOARD_POWER=1 samples)"
+
 $results = @()
 $summaries = @{}
 foreach ($r in $runs) {
@@ -161,10 +168,13 @@ foreach ($r in $runs) {
     $session = Open-MachineLockSession -Kind gpu -Purpose "frame budget $($r.id)"
     $started = Get-Date
     $pin = $null
-    # The card's watts beside the flight (T257): the sampler is this script's child for the flight
-    # alone, stopped in the `finally` below on every way out, and kept as `<id>.power.csv`.
-    $sampler = Start-BoardPowerSampler -Path (Join-Path $Out "$($r.id).power.csv")
+    $sampler = $null
     try {
+      # The card's watts beside the flight (T257), only with ENGINE_BOARD_POWER=1: the budgets
+      # judge p99 frame times, and nothing yet shows a 4 Hz driver query leaves a traced flight's
+      # p99 alone (T259 owes the pairs). Started inside the `try`, so the `finally` below stops it
+      # and releases the lock on every way out; kept as `<id>.power.csv`.
+      if ($sampleWatts) { $sampler = Start-BoardPowerSampler -Path (Join-Path $Out "$($r.id).power.csv") }
       if ($pinCpu -lt 0) {
         $output = @(& $Exe @argv 2>&1 | ForEach-Object { "$_" })
         $code = $LASTEXITCODE
@@ -249,8 +259,12 @@ foreach ($r in $runs) {
   }
   # The board's watts over the measured frames (T257), from the flight's own sampler file (a
   # re-reading reads the one the flight left): recorded beside the verdict, held to no limit.
-  $powerFile = Join-Path $(if ($FromSummaries) { $FromSummaries } else { $Out }) "$($r.id).power.csv"
-  $result | Add-Member -NotePropertyName BoardPower -NotePropertyValue (Get-BoardPower -Path $powerFile -Summary $summary) -Force
+  $power = if ($FromSummaries) {
+    Get-BoardPower -Path (Join-Path $FromSummaries "$($r.id).power.csv") -Summary $summary
+  } elseif (-not $sampleWatts) {
+    Get-BoardPowerWindow -Samples @() -Absent $wattsOff
+  } else { Get-BoardPower -Sampler $sampler -Summary $summary }
+  $result | Add-Member -NotePropertyName BoardPower -NotePropertyValue $power -Force
   $results += $result
   if ($result.Verdict -eq 'reconstructed') {
     Write-Host "   $($r.id): refused: $($result.MachineState)" -ForegroundColor Red

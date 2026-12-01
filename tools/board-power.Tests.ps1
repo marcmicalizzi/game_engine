@@ -59,19 +59,30 @@ for ($i = 0; $i -lt 10; $i++) { $lines += Line (5000 + 250 * $i) ("{0}" -f (400 
 $lines += Line 9000 '50'
 $samples = (Read-BoardPowerSamples -Lines $lines).Samples
 $b = Get-BoardPowerWindow -Samples $samples -Windows @((Window 1000 3250 0), (Window 5000 7250 1))
-Test-That 'only the samples inside a window count, both ends included' { $b.count -eq 20 -and -not $b.absent }
+# A window counts from its start plus a second (the trailing average) to its end plus 250 ms:
+# 2000..3500 and 6000..7500, six samples each (440..490 W), the 999 W warm-up at 4000 outside.
+Test-That 'only the samples of a window''s own frames count, both ends included' { $b.count -eq 12 -and -not $b.absent }
 Test-That 'the median and the 10th and 90th percentiles are interpolated between ranks' {
-  $b.watts.median -eq 445 -and $b.watts.p10 -eq 409 -and $b.watts.p90 -eq 481 -and $b.watts.count -eq 20
+  $b.watts.median -eq 465 -and $b.watts.p10 -eq 441 -and $b.watts.p90 -eq 489 -and $b.watts.count -eq 12
 }
 Test-That 'utilisation and memory are reduced the same way' { $b.util_pct.median -eq 97 -and $b.memory_mib.p90 -eq 12000 }
-Test-That 'and the line says watts, range, utilisation and count' { (Format-BoardPower $b) -eq '445 W (409-481), 97 %, n 20' }
+Test-That 'and the line says watts, range, utilisation and count' { (Format-BoardPower $b) -eq '465 W (441-489), 97 %, n 12' }
+$lead = Get-BoardPowerWindow -Samples (Read-BoardPowerSamples -Lines @((Line 10500 '999'), (Line 11000 '400'), (Line 11500 '400'), (Line 12000 '400'))).Samples -Windows @((Window 10000 12000))
+Test-That 'a sample in the window''s first second (the warm-up''s average) is left out' { $lead.count -eq 3 -and $lead.watts.median -eq 400 -and $lead.watts.p90 -eq 400 }
+$short = Get-BoardPowerWindow -Samples $samples -Windows @((Window 1000 1500))
+Test-That 'a window shorter than the average: absent, saying so' { $short.absent -match 'shorter than the average' -and $null -eq $short.watts }
+# The sampler's one offset (`<csv>.offset`): a stamp read in it, not in whatever the local zone says
+# that hour is (the hour a clock falls back is ambiguous).
+$localMin = [int]([DateTimeOffset]$t0).Offset.TotalMinutes
+$off = Read-BoardPowerSamples -Lines @((Line 0 '400')) -OffsetMinutes ($localMin + 60)
+Test-That 'a stamp is read in the sampler''s own offset' { $off.Samples[0].UnixMs -eq ($t0ms - 3600000) }
 
 # A scratch directory of the test's own, removed at the end.
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ("engine-board-power-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $scratch | Out-Null
 
 Write-Host 'absent, with a reason'
-$na = Get-BoardPowerWindow -Samples (Read-BoardPowerSamples -Lines @((Line 0 '[N/A]'), (Line 250 '[N/A]'))).Samples -Windows @((Window 0 500))
+$na = Get-BoardPowerWindow -Samples (Read-BoardPowerSamples -Lines @((Line 1000 '[N/A]'), (Line 1250 '[N/A]'))).Samples -Windows @((Window 0 2000))
 Test-That 'a board that reads [N/A] for power is absent, its utilisation still read' { $na.absent -match '\[N/A\]' -and $null -eq $na.watts -and $na.util_pct.median -eq 97 }
 $nocard = Read-BoardPowerSamples -Lines @('No devices were found')
 $nc = Get-BoardPowerWindow -Samples $nocard.Samples -Windows @((Window 0 500)) -Said $nocard.Said
@@ -102,8 +113,17 @@ $smi = Join-Path $scratch "smi-stub-$tag.ps1"
   '  Start-Sleep -Milliseconds 50'
   '}'
 ) | Set-Content $smi
-function Get-Stubs { @(Get-CimInstance Win32_Process -Filter "Name like 'pwsh%'" -ErrorAction SilentlyContinue | Where-Object { "$($_.CommandLine)" -like "*smi-stub-$tag*" }) }
 $IsWin = $IsWindows -or ($env:OS -eq 'Windows_NT')
+# The stand-ins still alive: CIM on Windows; elsewhere Get-Process, whose CommandLine PowerShell 7
+# reads from /proc (CimCmdlets exists on Windows only).
+function Get-Stubs([string]$like = "*smi-stub-$tag*") {
+  if ($IsWin) { return @(Get-CimInstance Win32_Process -Filter "Name like 'pwsh%'" -ErrorAction SilentlyContinue | Where-Object { "$($_.CommandLine)" -like $like }) }
+  @(Get-Process -Name pwsh -ErrorAction SilentlyContinue | Where-Object { "$($_.CommandLine)" -like $like })
+}
+# A second stand-in that ends by itself within three seconds, for the case that must see a sampler
+# left unheld: nothing it starts outlives the test even with the mend taken out.
+$shortSmi = Join-Path $scratch "smi-short-$tag.ps1"
+(Get-Content $smi) -replace '1200', '60' | Set-Content $shortSmi
 
 try {
   $env:ENGINE_BOARD_POWER_SMI = $smi
@@ -111,10 +131,11 @@ try {
   $csv = Join-Path $scratch 'run.power.csv'
   $sampler = Start-BoardPowerSampler -Path $csv
   $from = [DateTimeOffset]::Now.ToUnixTimeMilliseconds()
-  Start-Sleep -Milliseconds 1500
+  Start-Sleep -Milliseconds 2500
   $to = [DateTimeOffset]::Now.ToUnixTimeMilliseconds()
   Stop-BoardPowerSampler $sampler
-  Test-That 'it started, and is gone once stopped' { $null -ne $sampler.Process -and $sampler.Process.HasExited }
+  Test-That 'it started, and is gone once stopped' { $null -ne $sampler.Process -and $sampler.Process.HasExited -and -not $sampler.Absent }
+  Test-That 'the offset its stamps are written in is kept beside them' { [int](Get-Content "$csv.offset") -eq [int][DateTimeOffset]::Now.Offset.TotalMinutes }
   $block = Get-BoardPower -Sampler $sampler -Summary ([pscustomobject]@{ measured = @([pscustomobject]@{ repeat = 0; start_unix_ms = $from; end_unix_ms = $to }) })
   Test-That 'its lines are in the run''s folder and reduce over the window' { (Test-Path $csv) -and $block.count -ge 5 -and $block.watts.median -ge 300 -and $block.watts.median -le 302 -and $block.util_pct.median -eq 88 }
   Stop-BoardPowerSampler $sampler
@@ -134,19 +155,34 @@ try {
     & pwsh -NoProfile -File $child
     Start-Sleep -Milliseconds 500
     Test-That 'the sampler is gone with the tool that started it' { (Test-Path (Join-Path $scratch 'abrupt.power.csv')) -and (Get-Stubs).Count -eq 0 }
+
+    Write-Host 'a sampler no job object will hold'
+    # ENGINE_BOARD_POWER_TEST_NO_JOB stands in for a job the system refused; the stand-in here ends
+    # by itself within three seconds, so the case leaves nothing running even when it fails.
+    $env:ENGINE_BOARD_POWER_SMI = $shortSmi
+    $env:ENGINE_BOARD_POWER_TEST_NO_JOB = '1'
+    try { $unheld = Start-BoardPowerSampler -Path (Join-Path $scratch 'unheld.power.csv') } finally { $env:ENGINE_BOARD_POWER_TEST_NO_JOB = ''; $env:ENGINE_BOARD_POWER_SMI = $smi }
+    $alive = @(Get-Stubs "*smi-short-$tag*").Count
+    Test-That 'is stopped at once and reported absent with the reason, never run unheld' {
+      $unheld.Absent -match 'could not be held in a job object' -and $null -ne $unheld.Process -and $unheld.Process.HasExited -and $alive -eq 0 -and
+      (Get-BoardPower -Sampler $unheld -Summary $null).absent -match 'job object'
+    }
   }
 
   Write-Host 'tools/flythrough.ps1 with the watts'
-  # A stand-in engine-view: flies for a second and a half, then prints a summary whose one measured
-  # window is its last second.
+  # A stand-in engine-view: flies for three seconds, then prints a summary whose one measured window
+  # is its last two (the reduction reads the second of them and 250 ms after). With `--benchmark
+  # <file>` (frame-budget's flights) it writes the summary there too.
   $view = Join-Path $scratch 'view-stub.ps1'
   @(
-    'Start-Sleep -Milliseconds 1500'
+    'Start-Sleep -Milliseconds 3000'
     '$end = [DateTimeOffset]::Now.ToUnixTimeMilliseconds()'
-    '$s = [ordered]@{ format = ''engine.flythrough.v1''; views = ''single''; frames = 10; repeats = 1; quiet = $true'
+    '$s = [ordered]@{ format = ''engine.flythrough.v1''; views = ''single''; frames = 10; repeats = 1; quiet = $true; device = ''Test GPU 9000'''
     '  gpu_ms = @{ total = @{ median = 2.0; p95 = 2.1; p99 = 2.2 }; cull = @{ median = 0.1 }; hw = @{ median = 0.5 }; sw = @{ median = 0.0 }; hiz = @{ median = 0.0 }; resolve = @{ median = 1.0 }; rt = @{ median = 0.0 } }'
-    '  visible_pairs = @{ median = 10 }; measured = @(@{ repeat = 0; start_unix_ms = $end - 1000; end_unix_ms = $end }) }'
-    '$s | ConvertTo-Json -Depth 6 -Compress'
+    '  visible_pairs = @{ median = 10 }; measured = @(@{ repeat = 0; start_unix_ms = $end - 2000; end_unix_ms = $end }) }'
+    '$line = $s | ConvertTo-Json -Depth 6 -Compress'
+    '$i = [array]::IndexOf($args, ''--benchmark''); if ($i -ge 0) { $line | Set-Content $args[$i + 1] }'
+    '$line'
     'exit 0'
   ) | Set-Content $view
   $flyOut = Join-Path $scratch 'fly'
@@ -192,17 +228,42 @@ try {
   $lines | Set-Content (Join-Path $kept 'scene-1080p.power.csv')
   $said = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $kept -Out (Join-Path $scratch 'kept-report') 2>&1 | Out-String
   $report = Get-Content (Join-Path $scratch 'kept-report/report.md') -Raw
-  Test-That 'the verdict is the milliseconds'' alone, and the watts are said beside it' { $LASTEXITCODE -eq 0 -and $said -match 'board power \(recorded, no limit\): 445 W \(409-481\)' }
-  Test-That 'the report has the watts as a column held to no limit' { $report -match '\| scene-1080p \| pass \| 445\.0 \| 409\.0 \| 481\.0 \| 97 \| 10 \| \|' }
+  Test-That 'the verdict is the milliseconds'' alone, and the watts are said beside it' { $LASTEXITCODE -eq 0 -and $said -match 'board power \(recorded, no limit\): 465 W \(445-485\)' }
+  Test-That 'the report has the watts as a column held to no limit' { $report -match '\| scene-1080p \| pass \| 465\.0 \| 445\.0 \| 485\.0 \| 97 \| 6 \| \|' }
   Test-That 'and report.json carries the block as numbers' {
     $j = @(Get-Content (Join-Path $scratch 'kept-report/report.json') -Raw | ConvertFrom-Json)[0]
-    $j.BoardPower.watts.median -eq 445 -and $j.BoardPower.count -eq 10
+    $j.BoardPower.watts.median -eq 465 -and $j.BoardPower.count -eq 6
   }
   Remove-Item (Join-Path $kept 'scene-1080p.power.csv')
   $null = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -FromSummaries $kept -Out (Join-Path $scratch 'kept-report-2') 2>&1
   Test-That 'a flight with no sampler file is reported absent, and still judged' {
     $LASTEXITCODE -eq 0 -and (Get-Content (Join-Path $scratch 'kept-report-2/report.md') -Raw) -match 'absent: no sampler file beside the run'
   }
+
+  Write-Host 'tools/frame-budget.ps1 flies without the sampler unless ENGINE_BOARD_POWER=1'
+  # Two flights of the stand-in engine-view under a lock of the test's own: the budgets judge p99
+  # frame times, and until T259's pairs the gate's flights are not sampled.
+  $savedLock = $env:ENGINE_GPU_LOCK; $savedBp = $env:ENGINE_BOARD_POWER
+  try {
+    $env:ENGINE_GPU_LOCK = Join-Path $scratch 'gpu.lock'
+    foreach ($mode in @('', '1')) {
+      $env:ENGINE_BOARD_POWER = $mode
+      $liveOut = Join-Path $scratch "live-$(if ($mode) { 'on' } else { 'off' })"
+      $null = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -Exe $view -AnyDevice -FrameCpu free -WaitQuiet 0 -Out $liveOut 2>&1
+      $j = @(Get-Content (Join-Path $liveOut 'report.json') -Raw | ConvertFrom-Json)[0]
+      $stubs = (Get-Stubs).Count
+      if (-not $mode) {
+        Test-That 'by default a budget flight starts no sampler, and its block says why' {
+          $j.BoardPower.absent -eq "not sampled: the budgets fly without the sampler until T259's pairs (ENGINE_BOARD_POWER=1 samples)" -and
+          -not (Test-Path (Join-Path $liveOut 'scene-1080p.power.csv')) -and $stubs -eq 0
+        }
+      } else {
+        Test-That 'with ENGINE_BOARD_POWER=1 the flight''s measured frames are sampled, and nothing outlives it' {
+          -not $j.BoardPower.absent -and $j.BoardPower.count -ge 5 -and $j.BoardPower.watts.median -ge 300 -and $stubs -eq 0
+        }
+      }
+    }
+  } finally { $env:ENGINE_GPU_LOCK = $savedLock; $env:ENGINE_BOARD_POWER = $savedBp }
 } finally {
   $env:ENGINE_BOARD_POWER_SMI = $savedSmi
   Remove-Item -Recurse -Force -LiteralPath $scratch -ErrorAction SilentlyContinue
