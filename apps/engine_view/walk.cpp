@@ -1508,8 +1508,8 @@ JsonValue Walker::summary_json() const {
   out.set("bodies", std::move(bodies));
   out.set("ground", std::move(ground));
   out.set("ms", std::move(ms));
-  // **The ground's reads on the walker's thread** (W235; apps.md, "The walk's ground, read
-  // ahead"): `frame` is the fault, held at zero by the case that walks into unread ground with a
+  // **The ground's reads on the walker's thread** (W235; tileset.md, "Reading ahead of a
+  // walker"): `frame` is the fault, held at zero by the case that walks into unread ground with a
   // cold reader; `drop` the drops' and teleports' (the jump's, W239); `unread` the drawn ground's
   // asks skipped rather than read; `ahead` what the read-ahead read and holds.
   const WalkTiming t = timing();
