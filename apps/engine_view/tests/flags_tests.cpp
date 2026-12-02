@@ -88,6 +88,12 @@ TEST_CASE("flags: every row parses its example and takes exactly its values") {
     // missing: either is `usage`, so `run` says the count is right. The same again followed by a
     // flag that takes nothing shows the parse goes on past the row.
     CHECK(parse(args, options, quiet.file) == want);
+    // land_text's last arm is --dump-action-map, which run_view obeys by writing a map and exiting
+    // 0: a text row its list left out would fall through to it, so no other row may land there.
+    if (flag.name == "--dump-action-map")
+      CHECK(options.dump_action_map == flag.example);
+    else
+      CHECK(options.dump_action_map.empty());
     if (want == view::FlagResult::run) {
       args.emplace_back("--offscreen");
       view::Options after;
@@ -156,7 +162,8 @@ TEST_CASE(
       if (!flag.alias.empty()) CHECK(table[other].name != flag.alias);
     }
     // Every flag is named in the usage, in its own block, another row's, or the synopsis. `--help`
-    // is the one the usage has never named (a sighting of T243's: T264).
+    // is the one the usage has never named (seen in T243, 2026-12-01; the usage's text is
+    // unchanged).
     if (flag.name != "--help") CHECK(names_flag(text, flag.name));
     if (flag.help.empty()) continue;
     // A block is the row's own: it opens with the row's name, ends a line, and names no other flag
