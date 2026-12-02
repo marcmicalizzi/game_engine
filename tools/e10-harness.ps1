@@ -809,8 +809,8 @@ if ($FromReport) {
 
     Set-Verdict $row
     if (-not $KeepContainers) { Remove-Item -LiteralPath $clusters -Force -ErrorAction SilentlyContinue }
-    Write-Log ("  {0}: {1:N0} tri, {2} clusters, {3} levels, {4} warn, {5} islands, seam {6:P1}, smallest {7:0.###} texels, FLIP {8}, PSNR {9}" -f `
-        $row.status, $row.triangles, $row.clusters, $row.lod_levels, $row.warnings, $row.islands, $row.seam_fraction, $row.smallest_island_texels_4096, $row.flip_mean, $row.psnr)
+    Write-Log ("  {0}: {1:N0} tri, {2} clusters, {3} levels, {4} warn, {5} islands, seam {6:F1}%, smallest {7:0.###} texels, FLIP {8}, PSNR {9}" -f `
+        $row.status, $row.triangles, $row.clusters, $row.lod_levels, $row.warnings, $row.islands, $(if ($null -ne $row.seam_fraction) { 100 * $row.seam_fraction }), $row.smallest_island_texels_4096, $row.flip_mean, $row.psnr)
     $rows += [pscustomobject]$row
   }
   $finished = [DateTime]::UtcNow

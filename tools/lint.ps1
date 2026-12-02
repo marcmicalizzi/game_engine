@@ -39,6 +39,12 @@
   is closed by a person (AGENTS.md). Its marker, on the line, in a comment of the file's own kind:
 
       # engine-lint: allow-person-flag <reason>
+
+  One rule reads the tools' own PowerShell (`culture-format`): no script or module under tools/,
+  tests included, formats with `P` or `C`, whose text differs between Windows' culture and the
+  invariant one a Linux container runs (docs/ci/tool-output.md). Its marker, on the line:
+
+      # engine-lint: allow-culture-format <reason>
 #>
 [CmdletBinding()]
 param(
@@ -516,6 +522,50 @@ foreach ($file in $personFiles) {
       continue
     }
     $violations.Add(("{0}:{1}: [person-flag] {2}`n    {3}" -f $rel, ($i + 1), $personMessage, $lines[$i].Trim()))
+  }
+}
+
+# `culture-format` (docs/ci/tool-output.md; roadmap T261). A tool prints one text on every machine:
+# `-f`, `[string]::Format` and `ToString(<format>)` format by the thread's culture, and pwsh in a
+# Linux container runs the invariant one, where `{0:P1}` prints `55.6 %` and Windows' en-* prints
+# `55.6%` (batch 81's first gate: 15 checks of `tools.gpu_pass_metrics` red in three Linux legs and
+# green on Windows). The two standard numeric formats whose text differs between those two cultures
+# are the percent (`P`) and the currency (`C`: the generic currency sign against `$`), so every PowerShell script
+# and module under tools/, tests included, is held to naming neither, in a composite item
+# (`{0:P1}`, `{1,8:C}`) or a `ToString('P…')`: a share is `{0:F1}%` of a hundred times the
+# fraction. `p` is the same percent; a lower-case `c` is not reported, because on a TimeSpan it is
+# the constant format, the one that is invariant. Comments are not read (`<# #>` blanked with its
+# line breaks kept, `#` to the line's end dropped), so a `#` inside a string hides the rest of its
+# line: a missed report, never a false one. The marker opts one line out and says why; the lint's own
+# two files name the formats to define and test the rule.
+$cultureOwn = @('tools/lint.ps1', 'tools/lint.Tests.ps1')
+$cultureFormat = '\{\s*\d+\s*(,\s*-?\d+\s*)?:\s*[PpC]\d*\s*\}|\.ToString\(\s*[''"][PpC]\d*[''"]'
+$cultureMarker = 'engine-lint:\s*allow-culture-format\b(.*)$'
+$cultureMessage = 'a P (percent) or C (currency) format prints by the thread''s culture, and the invariant one a Linux container runs prints `55.6 %` where Windows'' en-* prints `55.6%`: write a share as {0:F1}% of a hundred times the fraction, or mark the line with engine-lint: allow-culture-format <reason>; see docs/ci/tool-output.md'
+$cultureBlank = { param($m) $m.Value -replace '[^\n]', '' }
+$toolsDir = Join-Path $Root 'tools'
+if (Test-Path -LiteralPath $toolsDir) {
+  $cultureFiles = Get-ChildItem -LiteralPath $toolsDir -Recurse -File |
+    Where-Object { $_.Extension -in @('.ps1', '.psm1') -and $_.FullName -notmatch '[\\/](third_party|build|_deps|node_modules)[\\/]' }
+  foreach ($file in $cultureFiles) {
+    $rel = ([IO.Path]::GetRelativePath($Root, $file.FullName)) -replace '\\', '/'
+    if ($rel -in $cultureOwn) { continue }
+    $scanned++
+    $raw = Get-Content -LiteralPath $file.FullName -Raw
+    if ([string]::IsNullOrEmpty($raw)) { continue }
+    $raw = $raw -replace "`r`n", "`n"
+    $lines = $raw -split "`n"
+    $codeLines = ([regex]::Replace($raw, '(?s)<#.*?#>', $cultureBlank)) -split "`n"
+    for ($i = 0; $i -lt $codeLines.Count; $i++) {
+      if (($codeLines[$i] -replace '#.*$', '') -cnotmatch $cultureFormat) { continue }
+      if ($lines[$i] -match $cultureMarker) {
+        if ($Matches[1].Trim() -eq '') {
+          $violations.Add(("{0}:{1}: [culture-format] an allow-culture-format marker says why: engine-lint: allow-culture-format <reason>`n    {2}" -f $rel, ($i + 1), $lines[$i].Trim()))
+        }
+        continue
+      }
+      $violations.Add(("{0}:{1}: [culture-format] {2}`n    {3}" -f $rel, ($i + 1), $cultureMessage, $lines[$i].Trim()))
+    }
   }
 }
 

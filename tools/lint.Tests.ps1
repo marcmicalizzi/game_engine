@@ -124,6 +124,18 @@ $editor = Join-Path $bin 'engine-editor.exe'
   Set-FixtureFile $root '.github/workflows/editor.yml' "jobs:`n  editor:`n    steps:`n      # never with --person`n      - run: build/msvc-debug/bin/engine-editor --doc world --no-shell`n"
   Set-FixtureFile $root 'apps/engine_editor/CMakeLists.txt' "#[[ A seat (--person) is a person's.`n]]`nadd_test(NAME editor.doc COMMAND `$<TARGET_FILE:engine_engine_editor> --doc world)  # no --person`n"
   Set-FixtureFile $root 'tools/greet.ps1' "& greeter --person ada`n"
+  # A tool that prints one text on every machine (culture-format): the formats named only in
+  # comments of both kinds, a share written F1 and a percent sign, strings that hold `:P` and `:C`
+  # without being a format item, and a TimeSpan's `c`, which is its invariant constant format.
+  Set-FixtureFile $root 'tools/share.ps1' @'
+<#
+  Never {0:P1} or .ToString('P1') here.
+#>
+$line = 'share {0:F1}%' -f (100 * $fraction)  # not {0:P1}
+$url = 'http://host:Port/x'; $drive = 'C:Cache'
+$lab = '{0}:P {1}:C' -f $a, $b
+$took = '{0:c}' -f $elapsed
+'@
   return $root
 }
 
@@ -476,6 +488,42 @@ $editor = Join-Path $bin 'engine-editor.exe'
           Select-String -SimpleMatch 'engine-lint: allow-person-flag' -List)
       $uses.Count -eq 0
     }
+  }
+
+  # culture-format (docs/ci/tool-output.md, roadmap T261): no PowerShell under tools/ formats with P
+  # or C, whose text differs between Windows' culture and the container's invariant one. The clean
+  # fixture's tool names both in comments of each kind, writes a share as F1 and a percent sign, and
+  # holds strings that merely contain `:P` and `:C`, and a TimeSpan's invariant `c`.
+  Test-That 'a share as F1%, the formats in comments, a string holding :P or :C and a TimeSpan''s c pass' {
+    ($result.Code -eq 0) -and -not $result.Out.Contains('culture-format')
+  }
+  $formats = [ordered]@{
+    'a P format in a composite item'       = @('tools/report.ps1', "`$f = 0.556`n'share {0:P1}' -f `$f`n", 2)
+    'a lower-case p with an alignment'     = @('tools/report.ps1', "'{0} {1,8:p}' -f `$a, `$b`n", 1)
+    'a P format through ToString'          = @('tools/report.ps1', "Write-Host (`$f.ToString('P2'))`n", 1)
+    'a C format in a composite item'       = @('tools/report.ps1', "[string]::Format('{0:C}', `$cost)`n", 1)
+    'a C format through ToString'          = @('tools/report.ps1', "`$cost.ToString(`"C0`")`n", 1)
+    'a P format in a tool''s test'         = @('tools/report.Tests.ps1', "# a test`nTest-That 'x' { (('{0:P0}' -f 0.5)) -eq '50%' }`n", 2)
+    'a P format in a module under tools/' = @('tools/lib/Share.psm1', "function Format-Share(`$f) { '{0:P1}' -f `$f }`n", 1)
+  }
+  foreach ($name in $formats.Keys) {
+    $root = New-Fixture
+    $case = $formats[$name]
+    Set-FixtureFile $root $case[0] $case[1]
+    Test-Reports "$name is reported" $root "$($case[0]):$($case[2]): [culture-format]"
+  }
+  Test-Reports 'and the message says how to write a share' $root 'write a share as {0:F1}% of a hundred times the fraction'
+  $root = New-Fixture
+  Set-FixtureFile $root 'tools/report.ps1' "'{0:P1}' -f `$f  # engine-lint: allow-culture-format the reason, stated`n"
+  Test-That 'a line-level allow-culture-format marker with its reason opts a line out' { (Invoke-Lint $root).Code -eq 0 }
+  $root = New-Fixture
+  Set-FixtureFile $root 'tools/report.ps1' "'{0:P1}' -f `$f  # engine-lint: allow-culture-format`n"
+  Test-Reports 'the marker without a reason is refused' $root 'tools/report.ps1:1: [culture-format] an allow-culture-format marker says why'
+  $root = New-Fixture
+  Set-FixtureFile $root 'core/base/src/fmt.cpp' "auto s = std::format(`"{0:P1}`", x);`n"
+  Test-That 'engine C++ is not the rule''s' { (Invoke-Lint $root).Code -eq 0 }
+  Test-That 'culture-format finds nothing in the tree today' {
+    -not [string]::IsNullOrEmpty($tree.Out) -and -not $tree.Out.Contains('[culture-format]')
   }
 
   # machine-path (docs/ci/machine-paths.md, roadmap T175): every tracked text file, whatever its

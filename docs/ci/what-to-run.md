@@ -1146,8 +1146,8 @@ the modules the rows changed, never select it. Batch 81's gate was red by that a
 `tools.gpu_pass_metrics` failed 15 of 56 checks in all three Linux legs and passed on Windows,
 because `-f` formats by the thread's culture, the container's is the invariant one, and there
 `{0:P1}` prints `55.6 %` where Windows' en-* prints `55.6%`. A tool whose output a test matches or
-a page quotes pins the invariant culture at its top and writes a share as `{0:F1}%` of a hundred
-times the fraction, so that its Windows run prints what its Linux run will.
+a page quotes pins the invariant culture, and the lint refuses a `P` or `C` format in
+any tool, so Windows prints what Linux will ([tool output](tool-output.md)).
 
 ## The gate script
 

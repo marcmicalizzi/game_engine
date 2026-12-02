@@ -129,7 +129,7 @@ function Write-MaskedGltf($item, [string]$tool) {
     $diffUri = "textures/$($stem)_diff_$res.jpg"
     $rgbaUri = "textures/$($stem)_rgba_$res.png"
     $merged = Invoke-AlphaMerge $tool (Join-Path $dir $diffUri) (Join-Path $dir $file.path) (Join-Path $dir $rgbaUri)
-    if ($merged) { Write-Host ("   {0}: coverage {1:P1} at the cut" -f $rgbaUri, $merged.coverage) }
+    if ($merged) { Write-Host ("   {0}: coverage {1:F1}% at the cut" -f $rgbaUri, (100 * $merged.coverage)) }
     $imageIndex = $gltf.images.Count
     $gltf.images += [pscustomobject]@{ mimeType = 'image/png'; name = "$($stem)_rgba"; uri = $rgbaUri }
     $textureIndex = $gltf.textures.Count
