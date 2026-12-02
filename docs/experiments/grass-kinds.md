@@ -582,7 +582,7 @@ law's `1 − exp(−0.5 L)` for the canopy leaf area `L` the ground bake stands 
 `canopy_lai`, or the drawn leaf area where that is more), and **`blades_m2_for_target_cover`**: the
 drawn leaves a square metre that would hide the target at this recipe's leaf shape, the gap law's
 count `N ln(1 − target) / ln(1 − cover)` (`SwardGround::target_cover`,
-`sward_blades_for_cover`). `domain/flora/tests/sward_cover_tests.cpp` holds the figures the two helpers give (no case yet reads the keys from a cook's `provenance.json`; G256's author or a second leg adds one), profile by
+`sward_blades_for_cover`). `domain/flora/tests/sward_cover_tests.cpp` holds the figures the two helpers give (and engine-content's `flora_tests.cpp`, "a sward cook's provenance holds its cover target", cooks a small cocksfoot patch and holds both keys of its `provenance.json` to them), profile by
 profile, at the ceiling, the meadow's dense recipe with the species swapped (1,024 leaves, 4 a shoot,
 grown 0.45–1, the form the recipe's own; identical in `msvc-release` and `msvc-debug`, no driver):
 
