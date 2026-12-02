@@ -45,8 +45,9 @@ struct AnswerAll final : net::ServerHandler {
 // the host's echo: 1000 with no reason, because an echo carries the code alone. The old form always
 // ended with the closing thread's own reason written over it ("engine-mcp is done"), or with 1006
 // when it had taken the echo from under the reader. The race itself is the thread sanitizer's to
-// see (`linux-clang-tsan` with a filter of mcp_bridge); this holds the protocol of the close, every
-// round of twenty, each its own connection.
+// see (`linux-clang-tsan` with a filter of mcp_bridge), a run not yet made (net.md, "Closing from
+// another thread", says what rests on reading meanwhile); this holds the protocol of the close,
+// every round of twenty, each its own connection.
 TEST_CASE("mcp: an attached bridge's close only sends, and its reader takes the host's echo") {
   AnswerAll host;
   net::Server server;

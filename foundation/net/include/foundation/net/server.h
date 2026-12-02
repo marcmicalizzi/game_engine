@@ -70,7 +70,9 @@ class Server {
   // GET being answered) are at most `k_max_pending`; a new one past that shuts down the oldest of
   // them, so a local process holding silent sockets open delays a client by one eviction rather
   // than refusing it for the head timeout. A connection the handler refused is pending again for
-  // its close, which lingers one deadline (WebSocket::close). Together they bound the threads.
+  // its close, which lingers one deadline (WebSocket::close). Together they bound the threads that
+  // read a head; a refused connection's thread lives up to its close's linger, bounded in time and
+  // not in count.
   static constexpr u32 k_max_connections = 32;
   static constexpr u32 k_max_pending = 16;
   // How long a connection may take to send its request head.
