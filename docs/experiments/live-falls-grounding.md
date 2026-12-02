@@ -41,19 +41,21 @@ The three kinds are told apart by the flow's own numbers against the ground's, n
 
 **β on a steep stream** (*derived*). The engine's default resistance is Ferguson's variable-power law ([stream-speed](stream-speed.md); its form, with constants from memory, on [water-obstacles](water-obstacles.md#the-approach-flows-regime)). Deep, its speed goes as R^(2/3) and β = 5/3; in water a few grains deep its speed goes as R^(3/2), so q ∝ h^(5/2) and **β = 5/2**; neither limit needs the constants. So on a step-pool reach at low flow the wave runs at 1.7 to 2.5 times the mean speed. The routing reads its rating from the baked stations themselves (their discharge against their area), so the β it uses is the solve's own, not a constant chosen here.
 
-**A steep reach of the forest's kind** (W130's line on [steep-streams](steep-streams.md#what-a-small-flow-on-a-steep-bed-looks-like): 21 l/s a metre at a slope of 0.37, a reach-mean speed of 0.4 to 0.7 m/s at 4 to 10 cm; *derived* below from those):
+**A steep reach of the forest's kind** (W130's line on [steep-streams](steep-streams.md#what-a-small-flow-on-a-steep-bed-looks-like): 21 l/s a metre at a slope of 0.37, a reach-mean speed of 0.4 to 0.7 m/s, a Froude number of 0.3 to 0.9; *derived* below with the discharge held at 21 l/s a metre, so the depth is q / V, 5.2 to 3.0 cm; past 0.55 m/s that depth gives a Froude number over 0.9 and at 0.7 m/s 1.3, outside the subcritical range W130 reports, so the fast end is an edge of the range and not a reach it measured):
 
 | | value |
 |---|---|
 | celerity, β 5/3 to 5/2 | 0.67 to 1.75 m/s; 100 m in 57 to 150 s |
 | diffusivity ν = q / 2S₀ | 0.028 m²/s |
-| kinematic holds (95 %) for changes slower than | 26 to 116 s |
-| diffusion, so Muskingum-Cunge, holds for changes slower than | 5.2 to 8.2 s |
-| a sine of period 10 s after 100 m (c 0.92 to 1.17 m/s) | 24 to 50 % of its amplitude left |
-| the same at 30 s, 60 s, 300 s | 85 to 93 %, 96 to 98 %, over 99.8 % |
-| Muskingum-Cunge at Δx 0.5 m (the stations' own spacing on a steep reach), c 0.92 to 1.17 | X 0.44 to 0.45; a Courant number of 1 at 0.43 to 0.54 s, 26 to 33 ticks |
+| kinematic holds (95 %) for changes slower than | 20 to 61 s (32 to 61 s at a Froude number up to 0.9) |
+| diffusion, so Muskingum-Cunge, holds for changes slower than | 4.5 to 5.9 s (5.1 to 5.9 s up to 0.9) |
+| a sine of period 10 s after 100 m (c 0.67 to 1.75 m/s) | 2 to 81 % of its amplitude left |
+| the same at 30 s, 60 s, 300 s | 66 to 98 %, 90 to 99 %, over 99.6 % |
+| Muskingum-Cunge at Δx 0.5 m (the stations are 0.5 to 1 m apart on a steep reach, [steep-streams](steep-streams.md#the-step-pool-form-solved-or-drawn)), c 0.67 to 1.75 | X 0.42 to 0.47; its coefficients stay non-negative only for a Courant number between 2X and 2(1 − X), 0.83 to 1.17 at the slow end and 0.94 to 1.06 at the fast, so a routing interval of 0.29 to 0.75 s of state time (17 to 45 ticks at a world rate of 1) |
 
-So a routed reach holds what a live pool or a dam's breach upstream sends down it as long as the change takes more than five to eight seconds; a surge's front, which rises in a second, is carried as a diffused wave and lands smoother than the dynamic equations would bring it. For contrast, the forest's live stream itself (slope 5 × 10⁻⁴, 0.2 m deep at 0.143 m/s) would need periods over 2.4 hours for the diffusion criterion: the gentle reaches are the step's, and the steep ones are routing's best case (*derived*; the grounding page says the same in general).
+**The interval is chosen a reach at a time from its wave speed, and chosen again as the discharge moves the wave speed** (the variable-parameter form; *derived*): a fixed interval over this range of c puts the Courant number at 0.67 to 1.75, where one of C₀ and C₂ is negative and the routed discharge dips or overshoots. The bound is the method's own arithmetic; Ponce's page says only that the method is strongly stable near a Courant number of 1 and sets no such limit itself. The interval is state time: a routing step is taken when that much state time has passed in the ticks' lengths, so at four times the world rate it is a quarter as many ticks and at a rate of 0 none.
+
+So a routed reach holds what a live pool or a dam's breach upstream sends down it as long as the change takes more than about 4.5 to 6 seconds; a surge's front, which rises in a second, is carried as a diffused wave and lands smoother than the dynamic equations would bring it. For contrast, the forest's live stream itself (slope 5 × 10⁻⁴, 0.2 m deep at 0.143 m/s) would need periods over 2.4 hours for the diffusion criterion: the gentle reaches are the step's, and the steep ones are routing's best case (*derived*; the grounding page says the same in general).
 
 ## The lip as ADR-0083's critical edge
 
@@ -65,15 +67,15 @@ ADR-0083's fourth decision gives a live reach that drops onto a steep baked one 
 
 ## The fall as a link
 
-**Travel time.** A free nappe leaves a level lip with no vertical speed, so its time to fall H is **√(2H/g) whatever the discharge** (*derived*): q moves where it lands, not when. Past the break-up length its drops slow towards 7 to 9 m/s ([waterfalls](waterfalls.md#break-up): Gunn and Kinzer's table there from memory), which lengthens a tall fall's time a little and depends on q only through where it breaks. A face's film runs its length at Manning's film speed, which goes as q^(2/5): **the link's delay is fixed at the solved discharge's time** (a choice; the error is the difference in travel time, a fraction of a second for the forest's faces), so the delay is a whole number of ticks known at load.
+**Travel time.** A free nappe leaves a level lip with no vertical speed, so its time to fall H is **√(2H/g) whatever the discharge** (*derived*): q moves where it lands, not when. Past the break-up length its drops slow towards 7 to 9 m/s ([waterfalls](waterfalls.md#break-up): Gunn and Kinzer's table there from memory), which lengthens a tall fall's time a little and depends on q only through where it breaks. A face's film runs its length at Manning's film speed, which goes as q^(2/5): **the link's delay is fixed at the solved discharge's time** (a choice; the error is the difference in travel time, a fraction of a second for the forest's faces), so the delay is a length of **state time** known at load. It is not a number of ticks: a tick carries 1/60 s times the world rate and none at a rate of 0 (ADR-0081), so the ring keeps each tick's lip sum with that tick's length and releases what has been in flight for the delay, a tick's sum split by length where the delay ends inside it. The ticks in flight then follow the rate and the delay does not; the figures in ticks below are at a world rate of 1 (a fixed count of 38 ticks would land the forest stream's fall 2.5 s of state time late at four times the rate, and at a rate of 0 would land water while the state stands still; *derived*).
 
-**The water in flight** is the delay's ticks of lip flux: Q √(2H/g). It sits in no cell, so the ledger counts it as the link's own store; the link's sum is lip-in less foot-out less in flight, zero to the rounding.
+**The water in flight** is the lip flux of the last √(2H/g) of state time: Q √(2H/g) while Q holds. It sits in no cell, so the ledger counts it as the link's own store; the link's sum is lip-in less foot-out less in flight, zero to the rounding.
 
 **Sleeping and waking.** The baked answer of a link is its solved discharge in flight, Q_s √(2H/g). A link wakes with the tile above it already filled with that (ADR-0080's fourth decision: everything starts from the baked answer); a lower tile that wakes takes what the link delivers from that tick on. When the upper tile sleeps the link carries Q_s (today's source, ADR-0083's second decision); when the lower one sleeps the link delivers into the seam's count of that tile, as an edge's crossing does (ADR-0083's third decision). When both sleep the fall is today's baked one. At a retirement of the upper tile the lip's input returns to Q_s and the ring drains its live water within one delay, counted.
 
 **A save** carries what ADR-0083's seventh decision does: the link's contents are `derived`, bounded by the bound in discharge times the delay, and dropped, counted, at a save; a load refills them with the solved discharge. A link of a reach whose far field is stale is saved with that reach's depth and momentum (ADR-0080's third and eighth owner's decisions).
 
-**Determinism.** Its input is the card's edge sum, which is `derived` (ADR-0080's eleventh decision), so the link is `derived`; on one device its bytes are a function of the ticks because the delay is a whole number of ticks fixed at load and the sum is the edge's fixed-order sum. A link between two sleeping tiles reads only the solve and is as `hashed` as the baked fall is.
+**Determinism.** Its input is the card's edge sum, which is `derived` (ADR-0080's eleventh decision), so the link is `derived`; on one device its bytes are a function of the ticks because the delay is a fixed length of state time, the ticks' lengths are in the tick records, and the sum is the edge's fixed-order sum. A link between two sleeping tiles reads only the solve and is as `hashed` as the baked fall is.
 
 ## The foot
 
@@ -87,7 +89,7 @@ ADR-0083's fourth decision gives a live reach that drops onto a steep baked one 
 
 ## The picture at the live discharge
 
-Every drawn quantity in the first table is a closed form of q at the lip, so each follows the live q by the same formula the baked fall uses: the brink's thickness 0.715 d_c and the lip's sheet go as q^(2/3); v_b and so the landing distance as q^(1/3); the scaled break-up length as q^(2/3) (Horeni's drawn rule as q^0.319); the thickness down the fall as q / v; the mist's source by the impact speed, which hardly moves with q. At q equal to the solved discharge each is the baked fall's own number, so **a live fall draws what the baked one did when its discharge is the baked one** (ADR-0083's sixth decision met by construction, and testable as the same bytes).
+Every drawn quantity in the first table is a closed form of q at the lip, so each follows the live q by the same formula the baked fall uses: the brink's thickness 0.715 d_c and the lip's sheet go as q^(2/3); v_b and so the landing distance as q^(1/3); the scaled break-up length as q^(2/3) (Horeni's drawn rule as q^0.319); the thickness down the fall as q / v; the mist's source by the impact speed, which hardly moves with q, so a source by that speed alone would leave mist over a dry face: it goes with the discharge broken to fines as well (S104's line source carries the discharge), and how is W257's to settle. At q equal to the solved discharge each is the baked fall's own number, so **a live fall draws what the baked one did when its discharge is the baked one** (ADR-0083's sixth decision met by construction, and testable as the same bytes).
 
 **Towards nothing** (*derived*): under d_c = 1 cm (q = 3.1 × 10⁻³ m²/s: 11 % of the forest stream's solved discharge, 0.9 % of the tall fall's) the lip fails the fall test and the face is wet rock with no sheet; under the curtain's limit ρ q v > 2σ, about 1.4 × 10⁻⁴ m²/s at 1 m/s (0.5 % of the forest stream's; [waterfalls](waterfalls.md#the-path), from memory there), there is no sheet at all, only rivulets; at zero the face dries as the ground's store lets it (W197).
 
@@ -104,7 +106,7 @@ Every drawn quantity in the first table is a closed form of q at the lip, so eac
 | drawdown against a 0.25 m cell | 0.13 to 0.17 m, under one cell | 0.67 to 0.90 m, three to four cells |
 | the brink's own time | 0.19 s, 11 ticks | 0.43 s, 26 ticks |
 | speed at the foot, sheet thickness there | 6.3 m/s, 4.5 mm | 14.2 m/s, 2.3 cm |
-| fall time (whole sheet) | 0.64 s, **38 ticks** (10 at four times the world rate) | 1.43 s, **86 ticks** (21); broken, about 1.7 s, 102 ticks (S104's scene A) |
+| fall time (whole sheet), state time; ticks at a world rate of 1 | 0.64 s, **38 ticks** (10 at four times the world rate) | 1.43 s, **86 ticks** (21); broken, about 1.7 s, 102 ticks (S104's scene A) |
 | landing: projectile, Rand | 0.58 m, 0.39 m | 2.96 m, 1.99 m |
 | break-up: scaled 10.5 / 6.9 / 4.7 d_c; Horeni | 0.46 / 0.30 / 0.21 m; 1.9 m | 2.4 / 1.6 / 1.1 m; 4.2 m |
 | water in flight | 0.064 m³ | 1.4 m³ |
