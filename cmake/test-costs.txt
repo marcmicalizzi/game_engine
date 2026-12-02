@@ -92,6 +92,7 @@ engine_view game_placements_tests.cpp 5  # b81-msvc-debug
 engine_view walk_ground_tests.cpp 5  # b81-msvc-debug
 engine_view anim_lod_tests.cpp 1  # b81-msvc-debug
 engine_view far_tests.cpp 1  # b81-msvc-debug
+engine_view flags_tests.cpp 1  # b82-msvc-debug
 engine_view fly_tests.cpp 1  # b81-msvc-debug
 engine_view frame_records_tests.cpp 1  # b81-msvc-debug
 engine_view game_props_tests.cpp 1  # b81-msvc-debug

@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T243",
+  "reason": "T243: engine-view's flags are a table (flags.h, flags.cpp): the parser's else-if chain, the usage string, Options and the parse helpers leave main.cpp and run_view (a drop); apps.md gains the section 'engine-view's flags are a table' saying the table's shape, the hard rows and why",
+  "date": "2026-12-01",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "engine_view.main_cpp.lines": -1471,
+    "engine_view.run_view.lines": -699,
+    "page:docs/subsystems/apps.md": 2999
+  }
+}

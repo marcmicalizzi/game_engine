@@ -54,6 +54,9 @@ set(_view_tests tests/test_device_tests.cpp
 # The startup trace's feed (startup.h, `StartupTrace::feed`): the window loop's per-frame decision,
 # which no test can run in a window, driven with no GPU in tests/startup_feed_tests.cpp (T211).
 list(APPEND _view_tests tests/startup_feed_tests.cpp startup.cpp)
+# The flags as one table (flags.h, T243): the parser and the usage walk it, and the case walks it
+# with no GPU in every configuration (tests/flags_tests.cpp).
+list(APPEND _view_tests tests/flags_tests.cpp flags.cpp)
 # A lost device's turn (session_records.h, T212): the synthetic fly session replayed offscreen with
 # the test seam making a frame wait answer "lost"; its records, report, trace and exit code.
 list(APPEND _view_tests tests/device_lost_view_tests.cpp)
@@ -226,7 +229,7 @@ if(TARGET engine::animation)
 endif()
 
 engine_app(NAME engine_view OUTPUT engine-view
-  SOURCES main.cpp report.cpp session_records.cpp crash_records.cpp frame_records.cpp long_frames.cpp startup.cpp loading.cpp memory_report.cpp
+  SOURCES main.cpp flags.cpp report.cpp session_records.cpp crash_records.cpp frame_records.cpp long_frames.cpp startup.cpp loading.cpp memory_report.cpp
           ${_view_interactive} ${_view_world}
           ${_view_game}
           ${_view_animation} ${_view_live_water}

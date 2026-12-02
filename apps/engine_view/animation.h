@@ -66,7 +66,7 @@ namespace engine::view {
 // N steps and a session's tick at `tick_hz` maps onto it by `tick * 60 / tick_hz`.
 inline constexpr u32 k_animation_hz = 60;
 
-// What the command line asks of the animated world (main.cpp's `Options`, the five flags).
+// What the command line asks of the animated world (flags.h's `Options`, the five flags).
 struct AnimationOptions {
   bool animate = false;  // --animate: every skinned instance plays
   std::string clip;      // --animate <clip>: the clip an instance with no block of its own plays
