@@ -16,7 +16,7 @@
       "file": "systems/renderer/src/scene_renderer.cpp",
       "function": "SceneRenderer::record_frame",
       "why": "every pass and every feature flag of a frame",
-      "ceiling": 4032
+      "ceiling": 4067
     },
     {
       "id": "renderer.record_frame.add_pass",
@@ -32,21 +32,21 @@
       "measure": "file-lines",
       "file": "systems/renderer/src/gpu_scene.cpp",
       "why": "every feature's GPU state",
-      "ceiling": 7300
+      "ceiling": 7302
     },
     {
       "id": "renderer.gpu_scene_h.lines",
       "measure": "file-lines",
       "file": "systems/renderer/include/systems/renderer/gpu_scene.h",
       "why": "every feature's GPU state",
-      "ceiling": 2730
+      "ceiling": 2739
     },
     {
       "id": "engine_view.main_cpp.lines",
       "measure": "file-lines",
       "file": "apps/engine_view/main.cpp",
       "why": "every play feature and every flag",
-      "ceiling": 7917
+      "ceiling": 6446
     },
     {
       "id": "engine_view.run_view.lines",
@@ -54,7 +54,7 @@
       "file": "apps/engine_view/main.cpp",
       "function": "run_view",
       "why": "the windowed loop",
-      "ceiling": 3354
+      "ceiling": 2655
     },
     {
       "id": "engine_view.run_offscreen.lines",
@@ -107,19 +107,19 @@
       "id": "page:docs/subsystems/renderer.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/renderer.md",
-      "ceiling": 1687663
+      "ceiling": 1688807
     },
     {
       "id": "page:docs/subsystems/apps.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/apps.md",
-      "ceiling": 801044
+      "ceiling": 804142
     },
     {
       "id": "page:docs/subsystems/gfx.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/gfx.md",
-      "ceiling": 428230
+      "ceiling": 428493
     },
     {
       "id": "page:docs/subsystems/geometry.md",
@@ -131,7 +131,7 @@
       "id": "page:docs/subsystems/flora.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/flora.md",
-      "ceiling": 272787
+      "ceiling": 273623
     },
     {
       "id": "page:docs/plan/05-simulation.md",
@@ -149,13 +149,13 @@
       "id": "page:docs/subsystems/water.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/water.md",
-      "ceiling": 342312
+      "ceiling": 342548
     },
     {
       "id": "page:docs/subsystems/protocol.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/protocol.md",
-      "ceiling": 320615
+      "ceiling": 322204
     },
     {
       "id": "page:docs/experiments/e10-generated-props.md",
@@ -227,7 +227,7 @@
       "id": "page:docs/ci/what-to-run.md",
       "measure": "page-bytes",
       "file": "docs/ci/what-to-run.md",
-      "ceiling": 133432
+      "ceiling": 134025
     },
     {
       "id": "page:docs/subsystems/animation.md",
@@ -239,7 +239,7 @@
       "id": "page:docs/subsystems/tileset.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/tileset.md",
-      "ceiling": 116403
+      "ceiling": 125195
     },
     {
       "id": "page:docs/subsystems/audio.md",
@@ -257,13 +257,13 @@
       "id": "page:docs/experiments/README.md",
       "measure": "page-bytes",
       "file": "docs/experiments/README.md",
-      "ceiling": 108532
+      "ceiling": 109745
     },
     {
       "id": "page:docs/subsystems/water_live.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/water_live.md",
-      "ceiling": 103841
+      "ceiling": 110803
     }
   ],
   "rebaselines": [
@@ -5933,6 +5933,199 @@
           "id": "page:docs/subsystems/water_live.md",
           "old": 100000,
           "new": 103841
+        }
+      ]
+    },
+    {
+      "date": "2026-12-02",
+      "by": "Marc Micalizzi",
+      "reason": "",
+      "commit": "f29d22470",
+      "folded": [
+        {
+          "name": "A70",
+          "reason": "A70 (2) and (4): protocol.md says, under editor.pick_file, that its wait keeps its caller's connection and lock, and states the two bounds a render call's parameters keep (a capture's frame, a benchmark's warm-up) with their reasons; the review of 2026-11-29 found both",
+          "date": "2026-12-01",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/protocol.md": 1589
+          }
+        },
+        {
+          "name": "G255",
+          "reason": "G255: flora.md names the two cover figures a sward cook's provenance now carries and the sliver switch's rule (the measure and the design live on grass-kinds.md)",
+          "date": "2026-12-01",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/flora.md": 836
+          }
+        },
+        {
+          "name": "R287",
+          "reason": "R287: renderer.md names renderer.resolve.class_fold, a pipeline a resolve class with the class a constant, beside the split's other switches",
+          "date": "2026-12-02",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 445
+          }
+        },
+        {
+          "name": "R293",
+          "reason": "R293: renderer.trace.tie_scan, the ray path's second look as a measurement switch: record_frame sets the pass's flags word (one line), gfx.md's tie rule points at the switch and its page, and the experiments index gains the page primary-rays-second-look.md",
+          "date": "2026-12-01",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.record_frame.lines": 1,
+            "page:docs/subsystems/gfx.md": 263,
+            "page:docs/experiments/README.md": 385
+          }
+        },
+        {
+          "name": "R294",
+          "reason": "the experiments index names R294's page on the bounce's cache read, a null result kept as a record",
+          "date": "2026-12-02",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/README.md": 451
+          }
+        },
+        {
+          "name": "R295",
+          "reason": "R295: the deform and motion pools dispatched over the dense list (the passes' second form, the slots' sizing, the normal pool copyable for the case, the renderer page's paragraph); the experiments index names the deform dispatch page",
+          "date": "2026-12-02",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.record_frame.lines": 34,
+            "renderer.gpu_scene_cpp.lines": 2,
+            "renderer.gpu_scene_h.lines": 9,
+            "page:docs/subsystems/renderer.md": 699,
+            "page:docs/experiments/README.md": 377
+          }
+        },
+        {
+          "name": "T243",
+          "reason": "T243: engine-view's flags are a table (flags.h, flags.cpp): the parser's else-if chain, the usage string, Options and the parse helpers leave main.cpp and run_view (a drop); apps.md gains the section 'engine-view's flags are a table' saying the table's shape, the hard rows and why",
+          "date": "2026-12-01",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "engine_view.main_cpp.lines": -1471,
+            "engine_view.run_view.lines": -699,
+            "page:docs/subsystems/apps.md": 2999
+          }
+        },
+        {
+          "name": "T268",
+          "reason": "what-to-run.md's 'Parts dealt by cost' says why the water suite has three parts: gate b82's seconds, the driver's first compiles inside them, and what gate b81's cache answered",
+          "date": "2026-12-02",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/ci/what-to-run.md": 593
+          }
+        },
+        {
+          "name": "W235",
+          "reason": "W235/F38: tileset.md gains whose reads are on the frame's thread, a game's actors held a tile each, F38's reading and its engine rows W247, W248, and what the larger pin takes from the set's other readers; apps.md one pointer clause to it",
+          "date": "2026-12-01",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/apps.md": 99,
+            "page:docs/subsystems/tileset.md": 8792
+          }
+        },
+        {
+          "name": "W242",
+          "reason": "W242: the water page's dry-cell sentence says a floor sinks by the least excess, the park at most, and points at the design",
+          "date": "2026-12-01",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/water.md": 236
+          }
+        },
+        {
+          "name": "W246",
+          "reason": "W246: water_live.md says what the rule beside baked water cost by water (baked_by_water: each water's questions, its first reading, the split read on the forest's mix at a small size) and how a body's outline is walked only where it can reach (the index, why it cannot change an answer, the cases and the pair)",
+          "date": "2026-12-02",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/water_live.md": 6962
+          }
+        }
+      ],
+      "changes": [
+        {
+          "id": "renderer.record_frame.lines",
+          "old": 4032,
+          "new": 4067
+        },
+        {
+          "id": "renderer.gpu_scene_cpp.lines",
+          "old": 7300,
+          "new": 7302
+        },
+        {
+          "id": "renderer.gpu_scene_h.lines",
+          "old": 2730,
+          "new": 2739
+        },
+        {
+          "id": "engine_view.main_cpp.lines",
+          "old": 7917,
+          "new": 6446
+        },
+        {
+          "id": "engine_view.run_view.lines",
+          "old": 3354,
+          "new": 2655
+        },
+        {
+          "id": "page:docs/subsystems/renderer.md",
+          "old": 1687663,
+          "new": 1688807
+        },
+        {
+          "id": "page:docs/subsystems/apps.md",
+          "old": 801044,
+          "new": 804142
+        },
+        {
+          "id": "page:docs/subsystems/gfx.md",
+          "old": 428230,
+          "new": 428493
+        },
+        {
+          "id": "page:docs/subsystems/flora.md",
+          "old": 272787,
+          "new": 273623
+        },
+        {
+          "id": "page:docs/subsystems/water.md",
+          "old": 342312,
+          "new": 342548
+        },
+        {
+          "id": "page:docs/subsystems/protocol.md",
+          "old": 320615,
+          "new": 322204
+        },
+        {
+          "id": "page:docs/ci/what-to-run.md",
+          "old": 133432,
+          "new": 134025
+        },
+        {
+          "id": "page:docs/subsystems/tileset.md",
+          "old": 116403,
+          "new": 125195
+        },
+        {
+          "id": "page:docs/experiments/README.md",
+          "old": 108532,
+          "new": 109745
+        },
+        {
+          "id": "page:docs/subsystems/water_live.md",
+          "old": 103841,
+          "new": 110803
         }
       ]
     }
