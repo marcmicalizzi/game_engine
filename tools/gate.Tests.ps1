@@ -508,6 +508,21 @@ try {
       -not $in1.files.Contains('content/test-scenes/s/absent.glb') -and $in1.digest -ne $in2.digest -and $in1.digest -eq $in1b.digest -and
       $in2.digest -eq (Get-BudgetInputs -Root $bi).digest
   }
+  # The occupancy list is not a budget's input (T260's read): editing it keeps the digest, editing a
+  # budget changes it.
+  $budgetFile = Join-Path $bi 'content/budgets/frame-budgets.json'
+  $budgetText = Get-Content -LiteralPath $budgetFile -Raw
+  Write-Text $budgetFile '{"occupancy":[{"id":"o1","run":"r1","width":3840}],"runs":[{"id":"r1","scene":"content/test-scenes/s/scene.json","path":"content/test-scenes/s/path.json"}]}'
+  $inOcc1 = Get-BudgetInputs -Root $bi
+  Write-Text $budgetFile '{"occupancy":[{"id":"o1","run":"r1","width":1920,"duration_s":4}],"runs":[{"id":"r1","scene":"content/test-scenes/s/scene.json","path":"content/test-scenes/s/path.json"}]}'
+  $inOcc2 = Get-BudgetInputs -Root $bi
+  Write-Text $budgetFile '{"occupancy":[{"id":"o1","run":"r1","width":1920,"duration_s":4}],"runs":[{"id":"r1","scene":"content/test-scenes/s/scene.json","path":"content/test-scenes/s/path.json","width":64}]}'
+  $inOcc3 = Get-BudgetInputs -Root $bi
+  Write-Text $budgetFile $budgetText
+  Test-That 'the budgets'' digest: an edit to the occupancy list keeps it, an edit to a run changes it (T260''s read)' {
+    $inOcc1.carryable -and $inOcc1.digest -eq $inOcc2.digest -and $inOcc2.digest -ne $inOcc3.digest -and
+      $inOcc1.files.Contains('content/budgets/frame-budgets.json') -and $inOcc1.digest -eq $in2.digest -and $in2.digest -eq (Get-BudgetInputs -Root $bi).digest
+  }
   Test-That 'the budgets'' inputs name the judge and the modules it imports that shape a verdict: frame-budget.ps1, FrameBudget.psm1, BoardPower.psm1 (T252, T257)' {
     $in1.files.Contains('tools/frame-budget.ps1') -and $in1.files.Contains('tools/lib/FrameBudget.psm1') -and $in1.files.Contains('tools/lib/BoardPower.psm1')
   }

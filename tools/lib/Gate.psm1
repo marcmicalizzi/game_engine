@@ -357,7 +357,8 @@ function Get-BudgetInputs {
     The bytes a frame-budget flight is a function of (T252; docs/ci/gate.md, "The budgets first, and carried by
     their bytes"), each as a SHA-256 and one digest over them all.
   .DESCRIPTION
-    The release engine-view and every library beside it; the budget file; the judge
+    The release engine-view and every library beside it; the budget file less its `occupancy` list
+    (the occupancy step's, which decides nothing; T260); the judge
     (tools/frame-budget.ps1 and the modules it imports that shape a verdict, tools/lib/FrameBudget.psm1 and
     tools/lib/BoardPower.psm1); each run's scene and camera path, and
     every file a scene names, followed through the JSON and glTF files it reaches (a string that
@@ -410,10 +411,17 @@ function Get-BudgetInputs {
     }
     foreach ($judge in 'tools/frame-budget.ps1', 'tools/lib/FrameBudget.psm1', 'tools/lib/BoardPower.psm1') { [void](& $add (Join-Path $Root $judge)) }
     $budget = Join-Path $Root 'content/budgets/frame-budgets.json'
-    [void](& $add $budget)
-    if (-not (Test-Path -LiteralPath $budget -PathType Leaf)) { $why.Add("no budget file at $budget") }
+    if (-not (Test-Path -LiteralPath $budget -PathType Leaf)) { [void](& $add $budget); $why.Add("no budget file at $budget") }
     else {
       $plan = Get-Content -LiteralPath $budget -Raw | ConvertFrom-Json
+      # The budget file is keyed by what the judge reads of it: its text with the `occupancy` list
+      # taken out, as compact JSON. That list is the occupancy step's (T260), which decides nothing,
+      # so editing it never voids a carried budget; editing a run, a budget or a tolerance still does.
+      $judged = $plan | Select-Object -Property * -ExcludeProperty occupancy
+      $sha = [Security.Cryptography.SHA256]::Create()
+      try { $files[(& $keyOf $budget)] = -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($judged | ConvertTo-Json -Depth 64 -Compress))) | ForEach-Object { $_.ToString('x2') }) }
+      finally { $sha.Dispose() }
+      [void]$seen.Add([IO.Path]::GetFullPath($budget))
       foreach ($r in @($plan.runs)) {
         foreach ($n in 'scene', 'path') { if ($r.PSObject.Properties[$n] -and $r.$n) { & $follow (Join-Path $Root "$($r.$n)") } }
         if ($r.PSObject.Properties['prepare'] -and $r.prepare) { [void](& $add (Join-Path $bin ("$(@($r.prepare)[0])" + $exe))) }
