@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R294",
+  "reason": "the experiments index names R294's page on the bounce's cache read, a null result kept as a record",
+  "date": "2026-12-02",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/README.md": 451
+  }
+}

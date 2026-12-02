@@ -1,0 +1,321 @@
+# The bounce's cache read: the cell without a 64-bit division, tried and not merged (R294)
+
+Roadmap [R294](../roadmap.md); the occupancy track. The world-space cache and its read are
+[renderer](../subsystems/renderer.md#indirect-light-the-world-space-cache)'s; the stages that built
+the read are [the cache's page](gi-cache-2026-11-07.md); the forest's frame by pass, which this
+row's figures stand beside, is [frame waits](frame-waits-on-the-card.md#the-forest-by-pass).
+
+**In short: a null result, and the change was not merged.**
+
+- **The question.** The resolve's read of the bounce's cache found a point's cell by three
+  **signed 64-bit floor divisions a level** (`terrain_floor_div(shifted, 25 << l)` in
+  `gi_read_level`, and the same in the sample pass's `gi_cell_hash`), a division the card has no
+  instruction for, run up to 24 times a pixel. Was that what the read waits on?
+- **What was tried** (batch 82, 2026-12-01, on a branch of its own): the cell as the level's
+  arithmetic shift followed by a floor division by **the constant 25**, the floor below zero
+  written out on the magnitude, in one function every writer and reader of the cache called. The
+  function is given as text [below](#the-function-that-was-tried), so the trial can be made again
+  without the branch.
+- **Exact.** The two forms gave the same cell, bit for bit on the card and against a CPU mirror,
+  for **66,045 coordinates at each of nine levels**, on both test tiers.
+- **What the forest measured.** Standing, the resolve was **0.04 to 0.09 ms dearer in all three
+  interleaved pairs** (9.09 against 9.15 ms at the mean, 0.7 %); walking, no difference outside
+  the walk's own spread; the board's watts the same. Every figure is an upper bound: the machine
+  was shared (others' processes at 21 to 75 % of the CPU at the pairs' starts and ends), and some
+  flights were started under the staging's memory line.
+- **What the driver said.** The forest's resolve pipeline held 168 registers a thread on both
+  sides; its local memory was 720 bytes on the base and 704 with the change; its binary 0.8 %
+  larger.
+- **The verdict: the 64-bit divisions are not what the resolve waits on.** The change was **not
+  merged**, because it measured 0.7 % slower standing and changed nothing walking. The tree keeps
+  `terrain_floor_div` in the cache's read and its sample pass, as before; nothing in the tree
+  calls the function below.
+- **The probes.** What the read does wait on, by the read's own rules, is its probes: 8 to 64 a
+  pixel through a hash, two dependent reads each, a level waiting on the one before it. That is
+  **an estimate from the read's rules, not a count**: nothing reads the cache's state back.
+  The one exact lever costed here is a quad's four pixels sharing a level's probes where they
+  fall in the same cells (R299, open); the others change the picture.
+
+## Why the read was looked at
+
+R219's first stage put about two thirds of the bounce's cost in the resolve's read of the cache,
+and the forest by pass of 2026-12-01 has the resolve at 10.2 to 10.4 ms of an 18.8 ms standing
+frame, issuing on 15 % of cycles with a fifth of the warp slots held. An outside reading of
+2026-12-01 pointed at two things in the read, both confirmed by reading `gi_cache.slang`:
+
+- `gi_read_level` finds a point's cell by three **signed 64-bit floor divisions** a level, by a
+  cell size of 25 mm shifted by the level (`terrain_floor_div(shifted, 25 << l)`). The card has no
+  64-bit integer division: a division by a value the compiler cannot see is a subroutine of a few
+  dozen instructions, and the read runs it up to 24 times a pixel (three axes, up to four levels,
+  up to two faces).
+- Each level then **probes up to eight corners through a hash**: three 64-bit mixes, a read of the
+  bucket's eight keys, and on a hit the cell's words, each read waiting on the one before it.
+
+The row tried the first, because it is exact and small; the second is costed below and is R299.
+
+## The cell without a 64-bit division
+
+floor(x / (a·b)) is floor(floor(x / a) / b) for every signed integer x and positive integers a and
+b, and an arithmetic shift right by l is floor(x / 2^l) for a negative x too. A cell at level l is
+25·2^l mm wide, so the cell index is the level's shift followed by a floor division by **the
+constant 25**, which the compiler turns into a multiply-high and a shift.
+
+### The function that was tried
+
+In `gi_cache.slang`, beside `gi_cell_mm`:
+
+```slang
+// floor(mm / (25 << level)), as the level's shift and then a floor division by the constant 25.
+int64_t gi_cell_index(int64_t mm, uint level) {
+  const int64_t s = mm >> level;
+  if (s >= 0) return int64_t(uint64_t(s) / 25ull);
+  return -int64_t(uint64_t(-(s + 1)) / 25ull) - 1;
+}
+
+int64_t3 gi_cell_of(int64_t3 mm, uint level) {
+  return int64_t3(gi_cell_index(mm.x, level), gi_cell_index(mm.y, level),
+                  gi_cell_index(mm.z, level));
+}
+```
+
+The negative branch is the floor written out on the magnitude, −⌊(−(s+1))/25⌋ − 1 for s < 0,
+which never overflows (`INT64_MIN` included), rather than left to the division's rounding towards
+zero; the unsigned division also keeps clear of the signed `%` and `/` of a negative i64 that
+[the native terrain materials](native-terrain-materials.md) found unreliable on this compiler and
+device. The trial called it from both sides of the cache, so a key the sample pass writes could
+not differ from the one the read looks for:
+
+- the read: in `gi_read_level`, `base = gi_cell_of(shifted, l)` in place of the three
+  `terrain_floor_div(shifted.*, size)` (the point still shifted half a cell back first);
+- the keys: in `gi_update.slang`'s `gi_cell_hash`, which every insert, young test and guide lookup
+  goes through, `gi_cell_of(gi_point_mm(params->eye, s.position), l)` in place of the three
+  divisions by `gi_cell_mm(l)`;
+- a CPU mirror operation for operation (`gfx::gi_cell_index` in `gi_cache.h`), which replaced the
+  CPU helper `gi_floor_div` that only tests called.
+
+### How the two forms were held equal
+
+A device case (`gi cell: the shift and the constant 25 find the variable division's cell`, in a
+test file and a probe shader of the trial's branch) ran both forms on the card, one coordinate a
+thread, at every one of the nine levels: 44,000 random values (40,000 over the world's range,
+±2^31 cells of 64 m, and 4,000 over all of an i64), every multiple of each level's cell from −200
+to 200 with one less and one more, the read's half-cell-shifted points the same way, the world's
+edge on both sides, zero, and the two ends of an i64 — **66,045 coordinates**. It held the new form
+to the old bit for bit, the old to a CPU floor computed by the truncating division and its
+correction, and the CPU mirror to the card's new form. It passed on the RTX 5090 and again on the
+baseline tier (`ENGINE_GFX_TEST_DEVICE=titanxp`), 26 of 26 cases each, the cache's key cases with
+it. **Taken out, it failed**: with the floor's correction removed (the negative branch truncating,
+as a plain division would) the case read `forms differ at -1 level 0: 0 against -1`, and two of
+the cache's key cases failed (a point moved by whole world cells landed one cell short).
+
+### What the compiled code said
+
+The case also compiled one point's three cells a thread by each form alone and read the driver's
+statistics (`ENGINE_PIPELINE_STATISTICS=1`):
+
+| form | registers | binary, bytes |
+|---|---:|---:|
+| a divisor the compiler cannot see | 24 | 2,048 |
+| the old form, `25 << l` with `l` from the input | 24 | 2,176 |
+| the tried form, the shift and the constant 25 | 22 | 2,176 |
+| the constant division written out as a 64 × 64 multiply-high in 32-bit limbs | 18 | 2,560 |
+
+(Registers from the case's run log; the first row and the binary sizes are the author's log, not
+checked against a record here.) **The statistics do not part the forms.** The binary's size is the
+code laid down, not the instructions a thread runs: a division by a variable is a subroutine laid
+down once and run every call, a division by a constant a multiply-high laid down inline at each
+axis. The driver offers no instruction count, so the forest's pair below was the measure.
+
+In the trial's build the sixteen large resolve modules and the sample pass's two changed SPIR-V,
+0.1 to 0.9 % larger each (the floor's two branches inlined at every call), with no compile peak
+higher than the base's beyond 32 MB and the largest 2,436 MB, under `build.shader_pool`'s
+4,096 MB (the author's build records, not checked here).
+
+## Every 64-bit division and modulo the frame's shaders run
+
+`git grep` under `domain/gfx/shaders` (where every shader of the frame lives; `systems/renderer`
+has none) for a `/` or `%` on a 64-bit operand, comments not counted, at `15617adb1`. This is the
+tree as it stands: the cache's two rows are still divisions by a variable.
+
+| where | what divides what | how often | by a constant? | what R294 found |
+|---|---|---|---|---|
+| `gi_cache.slang` `gi_read_level` | a point's mm by the cell, `25 << l`, three axes | a level a face: 3 to 24 a pixel of the bounce's read, and again in every hit the sample pass shades (`hit_shade.slang`'s `scene_ambient`) | no | tried as the constant form; no faster on the forest; not merged |
+| `gi_update.slang` `gi_cell_hash` | the same, at the surface's level | each sample: its ladder (four levels), the young test, the guide's cell; each direction round the eye | no | the same |
+| `scene.slang` `terrain_lattice_index` (`terrain_floor_div`) | a terrain tile's corner mm by the lattice spacing | two a vertex of the deform pool's terrain stage (`deform.slang`) | no | the corner's quotient is the tile's, the same for every vertex of it, so it could be found once a tile; not proposed (below) |
+| `terrain_material.slang` `terrain_mask_axis` | the point's mm by the mask's spacing, then the mask cell by the tile's cells | four a ground pixel a mask sample (two axes, two divisions) | no | not proposed (below) |
+| `terrain_material.slang` `terrain_hex` | `97·cell·64000 − 56·cell·64000` and `112·cell·64000` by `28·pitch` | two a stochastic layer's projection a ground pixel | no | both dividends are the frame eye's cell, the same for every pixel of the frame |
+| `terrain_material.slang` `terrain_phase` | `|cell·64000|` modulo the layer's pitch | three a tiled or stochastic layer a ground pixel (`terrain_phase3`) | no | the dividend is the frame eye's cell |
+| `terrain_material.slang` `terrain_glint_axis` | the point's mm by the glint's cell | two a ground pixel with glints | no | not proposed (below) |
+| `terrain_material.slang` the map's UV, twice | the eye's offset from the map's corner by 1024 | only past 16.7 km from the map's corner | yes (a shift) | nothing to do |
+| `formation.slang` `formation_floor_div` | a distance along a direction by the period | a banded pixel, but in 32 bits within 2,147 km (T94); the 64-bit path is beyond it | no, beyond 2,147 km only | nothing to do |
+
+**What the ground could do, and why it is not proposed as a row.** Three of the ground's divisions
+divide a number that is the same for every pixel of the frame — the frame eye's cell times 64,000 —
+by a layer's pitch, which is the same for every pixel of a layer. Their quotients and remainders
+could be a table a frame (a layer's phase origin and hex origin by projection, the mask's cell
+origin), found on the CPU in integers or in a one-thread pass, and read by the resolve in place of
+the division; what a pixel then divides is its own offset from the eye, a float the size of the
+view and not of the world, as `terrain_uv_offset` and ADR-0053 do it. It would change no picture if
+the table held the same integers. But the cache's own divisions, up to 24 a pixel, measured as not
+what the resolve waits on, so the ground's, a few a ground pixel, are not likely to be either; this
+is written down for a day a capture shows the ground's arithmetic on the critical path.
+
+## The probes a pixel makes
+
+**An estimate, from the read's own rules and the forest's settings; not a count.** A count needs
+the forest's cache as the frame holds it, and nothing reads the cache's cells back: the header's
+sixteen words are all taken (`gfx::k_gi_stat_*`), the frame record carries none of them, and a
+counting pass of the resolve's own would be the sixteen large modules built again for a
+measurement. So the figures below are what the code does in each state a pixel can be in, with
+the share of the forest's pixels in each named where it is known and said to be unknown where it
+is not.
+
+**What one probe is.** `gi_hash` (three `gi_mix`, six 64-bit multiplies and their shifts, about 40
+instructions), then `gi_find`: the bucket's eight keys, one 32-byte block in two 16-byte loads,
+which waits on the hash; on a match `gi_mean`, the cell's last 8 bytes, which waits on the key
+read. Two dependent reads a hit, one a miss, and the hash before them. A level's eight corners do
+not depend on each other, so they can be in flight together; **a level depends on the one before
+it** (the walk decides from what a level took whether to read the next), so a face's levels are
+in series, and the two faces of a blended normal are independent of each other.
+
+**What a pixel reads** at the owner's settings (the read on, `face_blend` on, `reveal` on,
+`spread` off, `confident` 255, the ladder of four):
+
+| the pixel | faces | levels | probes | reads in series (memory round trips) | 64-bit divisions by a variable |
+|---|---:|---:|---:|---:|---:|
+| ground or wall, its own cells whole (every corner at 255 samples) | 1 | 1 | 8 | 2 | 3 |
+| the same near a face's edge | 2 | 1 + 1 | 16 | 2 | 6 |
+| its own level not whole, the next one whole | 1 | 2 | 16 | 4 | 6 |
+| young: the walk to the ladder's top | 1 | 4 | 32 | 8 | 12 |
+| young near a face's edge | 2 | 4 + 4 | 64 | 8 | 24 |
+| foliage with a crown prior (one face, two levels from two up) | 1 | 1 to 2 | 8 to 16 | 2 to 4 | 3 to 6 |
+
+(A corner whose trilinear weight is zero is skipped, which happens where the point lies exactly on
+a cell's centre plane: one coordinate in 25 · 2^l, a few in a hundred pixels at the finest level,
+none to speak of above it.)
+
+Where the forest's pixels stand. **A normal is near a face's edge** (the second component over 0.6
+of the largest, the blend's threshold) for about half of directions uniform on the sphere and about
+a third of horizontal ones (a trunk's) — 49 % and 31 % by the author's draw of 200,000 normals, not
+checked here; the ground's are nearly all one face. **Whether a pixel's own level is whole** is the
+cache's state, which the frame does not report; R69 stage 5 found the crowns' cells never reach
+255 samples and walk two to four levels, and the ground's and the near trees' converge within the
+turn's first frames. So on the forest a pixel makes **8 to 16 probes where the cache is converged
+and up to 32 to 64 where it is not**, two to eight memory round trips deep, and 3 to 24 64-bit
+divisions by a variable on the way. The resolve's warps spend most of their time not issuing
+(15 %), which is what a chain of dependent reads looks like; the pair below says the divisions'
+arithmetic is not where the time goes, which leaves the probes' round trips as the likelier cost.
+
+## The forest, base against the trial
+
+The forest staging at the owner's settings (3840 × 2160, `--raster rt --shadows rt`, the bounce with
+the guide and the memory, accumulation on, micromaps on, `--no-lights` as the forest's launchers
+run, the clock held). The base: the copied-out binaries of main (`07fad734`, main's code at
+`15617adb1`). The trial: its branch's release binary, copied out. Both given the staging's `--ddc`
+and `--materials`. Standing: the standing pose held 75 s (4,501 frames measured). Walking: the
+grounded walk, 80 s (2,401 frames). Three pairs each, interleaved base then trial, one GPU lock a
+flight; the trial's first two loads (its cold compiles, one with the driver's statistics) were
+flown first and are in no pair. Milliseconds are the medians of the flight's reconstructed GPU
+buckets (`resolve`, `gi_trace` — the sample pass — and `total`, the frame's GPU span); watts are
+the board's median from `nvidia-smi` (500 ms samples, its own instrument and not the owner's meter)
+over the flight's measured window.
+
+**The machine's state; every figure is an upper bound.** The machine was shared all night: others'
+processes held 21 to 75 % of the CPU at the pair flights' starts and ends (each flight's recorded
+`machine_state`), other rows flew the card between ours, and another session's Linux VM held about
+14 GB. The staging asks for 24 GB of free physical memory before a load; when it stood at 19 to
+20 GB for eight looks, the flights from the trial's first standing flight on were started at the
+general 14 GB line instead (the author's log; the free memory at each start is not in the flights'
+records).
+
+| standing | resolve ms | `gi_trace` ms | frame GPU ms | board W |
+|---|---|---|---|---|
+| base, three flights | 9.097, 9.072, 9.111 | 0.971, 0.970, 0.970 | 16.304, 16.282, 16.312 | 418.9, 416.3, 418.1 |
+| trial, three flights | 9.154, 9.160, 9.148 | 0.976, 0.976, 0.976 | 16.380, 16.379, 16.354 | 416.6, 417.0, 416.5 |
+| trial − base, by pair | +0.057, +0.088, +0.037 | +0.005, +0.006, +0.006 | +0.076, +0.097, +0.042 | −2.3, +0.7, −1.5 |
+
+| walking | resolve ms | `gi_trace` ms | frame GPU ms | board W |
+|---|---|---|---|---|
+| base, three flights | 7.374, 7.346, 7.355 | 1.542, 1.491, 1.541 | 19.853, 19.816, 19.897 | 395.4, 395.7, 396.4 |
+| trial, three flights | 7.393, 7.556, 7.414 | 1.562, 1.277, 1.265 | 19.870, 19.810, 19.733 | 393.8, 396.4, 399.9 |
+| trial − base, by pair | +0.019, +0.210, +0.059 | +0.020, −0.214, −0.276 | +0.017, −0.006, −0.164 | −1.6, +0.7, +3.5 |
+
+**What it says.** Standing, where a flight repeats itself to a few hundredths, **the trial's
+resolve was 0.04 to 0.09 ms dearer in all three pairs** (+0.06 at the mean, 0.7 %), the sample
+pass 0.005 dearer, the frame 0.04 to 0.10, and the watts the same within the board's own scatter.
+Walking, the walk's own spread between flights of one binary (the sample pass 1.49 to 1.54 ms on
+the base, 1.27 to 1.56 on the trial; the primary rays 2.98 or 3.08 on either) is larger than
+anything the change could move, and the pairs say no more than that the frame is the same within
+it. **So the 64-bit divisions were not where the read's time goes**, and the form that removes them
+is not cheaper on this card. The driver may also have done part of the old form's work already: a
+division by `25 << l` is a division by a value whose shape it can see, and the case's statistics
+could not part the two.
+
+**What the driver made of it** (`ENGINE_PIPELINE_STATISTICS=1`, one standing load of each binary
+on the forest with the driver compiling under the flag, read from those flights' records): the
+forest's resolve pipeline (`visibility_resolve_rt_water_terrain_stochastic`, `fs_resolve`) held
+**168 registers a thread on both** (the twelve-warp cap R283 read), **local memory 720 bytes a
+thread on the base and 704 with the trial**, and a binary of 5,713,152 bytes against 5,759,104
+(+0.8 %); the sample pass (`gi_sample_main`, the terrain module) 96 registers and 128 bytes of
+local memory on both, its binary 648,064 against 653,696. So the trial spilled no more than the
+base (16 bytes less), and its 0.06 ms is not a spill: the larger binary is the one thing the
+statistics show moving, and whether the inlined floor's code is what cost it, or where the driver
+laid the rest, they cannot say.
+
+**Not flown**: a labelled Nsight capture a side (the resolve's issue and slots). With the pairs
+0.04 to 0.09 ms apart, a capture that costs the flight up to 2 % of its frame (0.3 ms here) cannot
+part them, and the night's lock queue (five rows on the forest) gave the time to the pairs.
+
+**Why it was not merged.** A change to the cache's key function is a change to every writer and
+reader of the cache and to the sixteen largest shader modules; it is worth that only for a
+measured saving. It measured 0.7 % slower standing and nothing walking, so the tree keeps the
+division by a variable, and this page keeps the function, the case's design and the figures for
+whoever asks the question again (on another card, or with the probes reduced so the arithmetic
+is more of what is left).
+
+## What removes probes, costed
+
+Three ways to make fewer probes, each costed with the estimate above. None is built: none is
+exact as the cache stands except the second, and it needs a count first.
+
+**1. A level's eight corners in one bucket.** Today each corner hashes to its own bucket, so a
+level is eight key blocks. If the bucket were chosen by the cell's coordinates shifted down by one
+(an aligned 2 × 2 × 2 block of cells to a bucket of eight slots) and the low bits went into the
+key, an aligned block's keys would be one 32-byte read and its cells 256 contiguous bytes. The
+eight corners round a point straddle a block's boundary on each axis unless the base is even on
+it, so they touch 1, 2, 4 or 8 blocks — (3/2)³ = 3.4 on average — and the key reads a level fall
+from 8 to about 3.4 (−58 %) and the cell reads stay 8 but share cache lines. The cost is that a
+bucket then holds one block's cells and nothing else: a floor fills four of a block's eight slots
+(the layer above it has no cells), so half the slots of the ground's buckets stand empty, where
+today a bucket's eight slots take any eight keys that hash to it. That changes which cells live
+when the cache is under pressure (the forest's ran full at 32 MiB, R69 stage 4), so **it is not
+exact**: the picture moves wherever a bucket fills. Saving at best: 4.6 key reads a level, a
+quarter of a converged pixel's dependent reads, on the read and on every insert.
+
+**2. A quad's pixels sharing a level's probes (exact where it applies).** Pixels of a 2 × 2 quad
+whose point falls in the same cell at the same level and face read the same eight cells: the same
+keys, the same slots, the same means and counts, only the trilinear weights differ. If every lane
+of the quad agrees on (base cell, level, face), lane k probes corners 2k and 2k + 1 and the quad
+exchanges the four answers (`QuadReadLaneAt`), so each pixel sums the same eight terms in the same
+order it does today — **the same bytes** — for a quarter of the probes. The resolve is a fragment
+shader, so its quads exist (helper lanes included); a lane that disagrees, or a quad whose lanes do
+not all reach the read, takes today's path. What it saves is the quads that agree times three
+quarters of their probes, and **how many agree is the count this row could not take** (it needs a
+measurement build); a cell at level l is 25 · 2^l mm and the level is chosen so a cell is several
+pixels wide, so most quads on the ground should agree and fewer on a crown's edge. The cost is a
+quad exchange per corner pair and the agreement test, and the walk's later levels: whether the
+quad's lanes agree on the next level too is decided level by level. This is the one worth building
+next (row R299: first the count of agreeing quads on the forest, then the read), behind a switch,
+held by an ids-and-colour capture equal with it on and off.
+
+**3. A block of pixels reading once (R219's stage 2: the read per 2 × 2 block).** One read at the
+block's centre, the four pixels interpolating or taking it whole, a quarter of every probe.
+**Not exact**: it moves the read's sample point by up to a pixel's footprint, so it is a shortcut
+— one tunable, off, its error stated against the full read on the forest — and the owner judges
+it. It saves more than 2 (every quad, agreeing or not) and is the fallback if 2's agreement turns
+out low on the forest.
+
+**What none of them touches**: the young walk's length. A pixel whose own level is not whole
+reads two to four levels in series whatever the probes cost; on crowns that is R69's stage 5
+finding (they never reach 255), and its lever is the walk's (a cap of three levels, the stop at an
+eighth), which changes the picture and is the cache's own row.
