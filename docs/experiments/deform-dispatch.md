@@ -127,3 +127,26 @@ none has more than 64. A group of 128 threads therefore leaves at least half its
 vertex for nearly every entry it runs, which says a group of 64 would do the same work with half the
 threads. That is the brief's step 3 and its own row (R300 proposed): a group's size is one
 `numthreads` and one stride in `deform_main`, but it wants its own pair, and this row did not fly it.
+
+## The pair on the forest's walk
+
+**One pair, not three** (the forest staging was shared by five rows; each side is its own load):
+the same copied-out binary, `renderer.deform.dense=false` then `=true`, the walk resampled to 240
+frames flown three times after 60 warm-up frames, the census pass after it. **Never quiet**: other
+rows' builds and flights on the machine, and every figure an upper bound. Board power is
+`nvidia-smi`'s, the median of the samples at 80 % utilisation or more over the flight (30 and 31
+samples), which is another instrument than the owner's meter on the cable.
+
+| Figure (ms, over 720 frames) | list off | list on |
+|---|---|---|
+| deform, median / mean / p95 | 0.564 / 1.033 / 2.080 | 0.357 / 0.594 / 1.083 |
+| motion (its pass and the motion pool), median / mean / p95 | 0.786 / 1.240 / 2.260 | 0.640 / 0.827 / 1.322 |
+| the frame's GPU total, median / mean / p95 | 19.95 / 20.70 / 26.14 | 20.29 / 20.12 / 24.69 |
+| board power, median W | 377 | 389 |
+
+The two pools' zones fall by about a third at the median and by half at the p95, which is the
+size of what the list takes out (four groups in five do nothing). The frame's total moved by less
+than the flights' own spread (a single forest pose read 17.35 to 18.63 ms of span in four single
+flights on 2026-11-30), so this pair does not show the frame faster or slower, and the watts are
+inside that noise too. Three interleaved pairs, the standing pose, the meadow's pairs and one
+labelled capture a side are owed.
