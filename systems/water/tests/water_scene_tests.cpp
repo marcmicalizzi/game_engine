@@ -787,10 +787,18 @@ namespace {
 // error, from the scatter of the steps inside the triangles — and `ratio` is 1 within the noise
 // and well above it when the triangles show. The pixels within `k_shore_px` of one that is not the
 // pool are left out: the shore's own edge is not a facet.
+//
+// **How far `ratio` moves by the dither alone** (R292): an edge's |excess| over its expected noise
+// is, with no facet, a |Z| over E|Z|, whose variance is pi / 2 - 1; the ratio is a weighted mean
+// of them, so its standard deviation with no facet is sqrt(pi / 2 - 1) sqrt(sum (n e)^2) / sum n e,
+// n an edge's pairs and e its noise (`null_spread`). `spread` is the same ratio's standard error
+// from the edges as they are (a ratio estimator's, linearized), which facets widen.
 struct FacetContrast {
   f64 excess = 0.0;  // the edges' mean |excess|, weighted by their pairs
   f64 noise = 0.0;   // what the dither alone would make of it
   u32 edges = 0;
+  f64 null_spread = 0.0;  // the ratio's standard deviation from the dither alone
+  f64 spread = 0.0;       // and its standard error from the edges themselves
   f64 ratio() const noexcept { return noise > 0.0 ? excess / noise : 0.0; }
 };
 
@@ -858,6 +866,11 @@ FacetContrast facet_contrast(const Shot& shot) {
   const f64 variance = scatter_n != 0 ? scatter / scatter_n : 0.0;
   FacetContrast out;
   u32 pairs = 0;
+  struct Edge {
+    f64 excess;  // |excess|, weighted by the pairs
+    f64 noise;   // its expected noise, weighted by the pairs
+  };
+  std::vector<Edge> kept;
   for (const auto& [key, s] : across) {
     const auto a = within.find({std::get<0>(key), std::get<2>(key)});
     const auto b = within.find({std::get<1>(key), std::get<2>(key)});
@@ -868,8 +881,21 @@ FacetContrast facet_contrast(const Shot& shot) {
     const f64 error = std::sqrt(variance * (1.0 / s.n + 0.25 / a->second.n + 0.25 / b->second.n));
     out.excess += std::abs(excess) * s.n;
     out.noise += std::sqrt(2.0 / 3.141592653589793) * error * s.n;
+    kept.push_back(Edge{std::abs(excess) * s.n, std::sqrt(2.0 / 3.141592653589793) * error * s.n});
     pairs += s.n;
     ++out.edges;
+  }
+  if (out.noise > 0.0) {
+    const f64 r = out.excess / out.noise;
+    f64 noise_squares = 0.0;
+    f64 residual_squares = 0.0;
+    for (const Edge& e : kept) {
+      noise_squares += e.noise * e.noise;
+      residual_squares += (e.excess - r * e.noise) * (e.excess - r * e.noise);
+    }
+    out.null_spread =
+        std::sqrt(3.141592653589793 / 2.0 - 1.0) * std::sqrt(noise_squares) / out.noise;
+    out.spread = std::sqrt(residual_squares) / out.noise;
   }
   if (pairs != 0) {
     out.excess /= pairs;
@@ -934,11 +960,26 @@ TEST_CASE("water: the bottom seen through the pool shows no ring or fan of the m
                     << "with the map " << with.excess << " / " << with.noise << " = "
                     << with.ratio() << " over " << with.edges
                     << " edges; with the triangles' planes " << without.excess << " / "
-                    << without.noise << " = " << without.ratio() << " over " << without.edges);
+                    << without.noise << " = " << without.ratio() << " over " << without.edges
+                    << " edges; the dither alone moves them by " << with.null_spread << " and "
+                    << without.null_spread << ", the edges' own standard errors " << with.spread
+                    << " and " << without.spread);
     CHECK(with.edges > 200u);
     CHECK(with.ratio() < 1.15);
-    CHECK(without.ratio() > 1.4);
-    keep = keep || !(with.ratio() < 1.15) || !(without.ratio() > 1.4);
+    // **The positive control is a separation** (R292): the planes' picture is told from the map's
+    // by more than k_apart of the dither's standard deviations of the difference. Under the dither
+    // alone the difference is near normal (a mean over hundreds of edges), so four of them is a
+    // false pass of 3e-5; an absolute bound on the planes' ratio instead wore down as the bed's
+    // light changed (1.64 when set, 2026-10-19; 1.41 at R277), each change a fair one.
+    constexpr f64 k_apart = 4.0;
+    const f64 margin = k_apart * std::sqrt(with.null_spread * with.null_spread +
+                                           without.null_spread * without.null_spread);
+    MESSAGE("view " << v << ": the planes' ratio over the map's by "
+                    << without.ratio() - with.ratio() << " against a margin of " << margin << " ("
+                    << (without.ratio() - with.ratio()) / (margin / k_apart)
+                    << " of the dither's)");
+    CHECK(without.ratio() - with.ratio() > margin);
+    keep = keep || !(with.ratio() < 1.15) || !(without.ratio() - with.ratio() > margin);
   }
   if (keep) {
     tmp.keep();
