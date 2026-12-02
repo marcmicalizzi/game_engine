@@ -377,12 +377,43 @@ u32 ping_round(Vector<RawPeer>& peers) {
 
 // net.md, "A refused connection gives its place back" (roadmap A70 (1), from the outside review of
 // 2026-11-29). A connection's place among the accepted ones was taken before the handler was asked
-// and kept through the close of a refusal, and that close lingered a second *for each frame* the
-// peer sent: 32 peers with a bad token and a ping now and then held every place, and every later
-// client was closed with 1013. Now the place goes back before the close and the close lingers one
-// deadline. The peers ping every 50 ms, well inside the linger, until the server shuts them; the
-// bound on that is a count of rounds (200, ten seconds) that only a failure reaches.
-TEST_CASE("net: refused peers that keep pinging hold no place and are cut at one deadline") {
+// and kept through the close of a refusal, and that close lingered afresh for every frame the peer
+// sent: 32 peers with a bad token and a ping now and then held every place, and every later client
+// was refused 1013. The two halves of the mend are held apart. Here the refusals' closes linger
+// 30 s (Server::set_refusal_linger_ms), far past the case, so only the place given back before the
+// close decides whether the 33rd connection is served.
+TEST_CASE("net: refused peers hold no place while their close lingers") {
+  EchoHandler handler;
+  Server server;
+  server.set_refusal_linger_ms(30000);
+  std::string error;
+  REQUIRE_MESSAGE(server.start(0, handler, error), error);
+  Vector<RawPeer> peers;
+  peers.reserve(Server::k_max_connections);
+  for (u32 i = 0; i < Server::k_max_connections; ++i) {
+    RawPeer& p = peers.emplace_back();
+    REQUIRE_MESSAGE(refused_raw_upgrade(server.port(), p, error), error);
+  }
+  // The 33rd connection, with its handshake good: accepted and echoed, never refused as full.
+  WebSocket ws;
+  const bool connected = websocket_connect(server.port(), "/", {}, ws, error);
+  CHECK_MESSAGE(connected, error);
+  Message m;
+  const bool echoed = connected && ws.send_text("through") && ws.receive(m, 10000);
+  CHECK_MESSAGE(echoed, "closed " << ws.close_code() << ": " << ws.close_reason());
+  if (echoed) CHECK(m.data == "echo:7:through");
+  if (connected && echoed) ws.close(close_code::k_normal, "done");
+  // The peers go first, so every lingering close sees its peer's end rather than its deadline.
+  peers.clear();
+  server.stop();
+  CHECK(server.connections() == 0);
+}
+
+// The other half: the close's linger is one deadline, however often the peer sends. The 32 refused
+// peers ping every 50 ms, well inside the 1 s linger, and never answer the close; the server must
+// shut every one of them (a newer arrival may shut some sooner, as pending ones) within a count of
+// rounds (200, ten seconds) that only a failure reaches.
+TEST_CASE("net: refused peers that keep pinging are cut at the close's one deadline") {
   EchoHandler handler;
   Server server;
   std::string error;
@@ -393,31 +424,17 @@ TEST_CASE("net: refused peers that keep pinging hold no place and are cut at one
     RawPeer& p = peers.emplace_back();
     REQUIRE_MESSAGE(refused_raw_upgrade(server.port(), p, error), error);
   }
-  // The trickle runs beside the newcomer, so its pings keep every lingering close alive as long as
-  // a per-frame linger would let them.
   constexpr u32 k_rounds = 200;
   u32 ended = 0;
   u32 rounds = 0;
-  std::thread trickle([&] {
-    for (; rounds < k_rounds; ++rounds) {
-      ended = ping_round(peers);
-      if (ended == peers.size()) break;
-      std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    }
-  });
-  // The 33rd connection, with its handshake good: accepted and echoed, never 1013.
-  WebSocket ws;
-  const bool connected = websocket_connect(server.port(), "/", {}, ws, error);
-  CHECK_MESSAGE(connected, error);
-  Message m;
-  const bool echoed = connected && ws.send_text("through") && ws.receive(m, 10000);
-  CHECK_MESSAGE(echoed, "closed " << ws.close_code() << ": " << ws.close_reason());
-  if (echoed) CHECK(m.data == "echo:7:through");
-  if (connected && echoed) ws.close(close_code::k_normal, "done");
-  // Every trickling peer is shut by the server while it is still pinging.
-  trickle.join();
+  for (; rounds < k_rounds; ++rounds) {
+    ended = ping_round(peers);
+    if (ended == peers.size()) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
   CHECK(ended == Server::k_max_connections);
-  MESSAGE("the peers were all shut within " << rounds << " rounds of 50 ms");
+  MESSAGE(ended << " of " << peers.size() << " peers shut within " << rounds << " rounds of 50 ms");
+  peers.clear();
   server.stop();
   CHECK(server.connections() == 0);
 }

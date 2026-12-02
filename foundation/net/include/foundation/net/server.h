@@ -75,6 +75,12 @@ class Server {
   static constexpr u32 k_max_pending = 16;
   // How long a connection may take to send its request head.
   static constexpr i32 k_head_timeout_ms = 10000;
+  // How long the close that answers a refused upgrade (the handler's refusal, or 1013 when full)
+  // waits for the peer's answer, in all: one deadline (WebSocket::close). Set before `start`; a
+  // test sets it long to hold the place given back apart from the linger (net.md, "A refused
+  // connection gives its place back").
+  static constexpr i32 k_refusal_linger_ms = 1000;
+  void set_refusal_linger_ms(i32 ms) noexcept { refusal_linger_ms_ = ms; }
 
   Server() noexcept = default;
   ENGINE_NON_COPYABLE(Server);
@@ -140,6 +146,7 @@ class Server {
 
   Listener listener_;
   ServerHandler* handler_ = nullptr;
+  i32 refusal_linger_ms_ = k_refusal_linger_ms;
   std::thread listen_thread_;
   std::atomic<bool> stopping_{false};
   mutable std::mutex mutex_;  // connections_, and every socket close of a connection

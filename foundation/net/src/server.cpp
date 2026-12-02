@@ -215,7 +215,7 @@ void Server::serve(Connection& connection, Socket socket) {
       connection.established = room;
     }
     if (!room) {
-      ws.close(close_code::k_try_again_later, "too many connections");
+      ws.close(close_code::k_try_again_later, "too many connections", refusal_linger_ms_);
     } else if (!handler_->accept(connection.id, request, code, reason)) {
       // **The place goes back before the close** (net.md, "A refused connection gives its place
       // back"): a connection the handler refused has proved nothing, so while its close lingers it
@@ -225,7 +225,7 @@ void Server::serve(Connection& connection, Socket socket) {
         std::lock_guard<std::mutex> lock(mutex_);
         connection.established = false;
       }
-      ws.close(code, reason);
+      ws.close(code, reason, refusal_linger_ms_);
     } else {
       {
         std::lock_guard<std::mutex> out(connection.out_mutex);

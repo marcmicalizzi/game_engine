@@ -2084,9 +2084,10 @@ TEST_CASE("engine-editor: pick_file's wait keeps its caller's connection and loc
     REQUIRE(a_id > 0);
     REQUIRE(b_id > 0);
     REQUIRE(a_id != b_id);
-    // A's batch: the dialog, then a call that says which connection it ran as.
+    // A's batch: the dialog, a call that says which connection it ran as, and a second dialog.
     REQUIRE(a.send_text(R"([{"jsonrpc":"2.0","id":1,"method":"editor.pick_file","params":{}},)"
-                        R"({"jsonrpc":"2.0","id":2,"method":"client.list"}])"));
+                        R"({"jsonrpc":"2.0","id":2,"method":"client.list"},)"
+                        R"({"jsonrpc":"2.0","id":3,"method":"editor.pick_file","params":{}}])"));
     // While A waits on its dialog (seen pending, not yet answered), B is served.
     bool pending = false;
     for (u32 a_look = 0; a_look < 1000 && !pending; ++a_look) {
@@ -2099,6 +2100,9 @@ TEST_CASE("engine-editor: pick_file's wait keeps its caller's connection and loc
     CHECK(pending);
     CHECK(you(b, list) == b_id);
     // The dialog is cancelled; A's batch finishes as A.
+    CHECK(answer_pick(1000, std::string(), nullptr));
+    // The batch's second dialog waits again, so the first gave the lock back to the request:
+    // without that restore it finds no dispatch lock named and answers null at once, never pending.
     CHECK(answer_pick(1000, std::string(), nullptr));
     net::Message m;
     REQUIRE_MESSAGE(a.receive(m, 60000), a.close_reason());
