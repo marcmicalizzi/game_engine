@@ -533,6 +533,10 @@ void SceneRenderer::Pipelines::destroy(const gfx::Device& device) noexcept {
     if (resolve_class[f].valid()) gfx::destroy_pipeline(device, resolve_class[f]);
     if (resolve_class_plain[f].valid()) gfx::destroy_pipeline(device, resolve_class_plain[f]);
     resolve_class[f] = resolve_class_plain[f] = {};
+    for (gfx::PipelineHandle& folded : resolve_class_folded[f]) {  // R287
+      if (folded.valid()) gfx::destroy_pipeline(device, folded);
+      folded = {};
+    }
   }
   classify = {};
   gfx::destroy_compute_pipeline(device, software);

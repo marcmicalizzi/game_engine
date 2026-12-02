@@ -371,10 +371,17 @@ tunables::Float resolve_half_rate_sides{
 // the sun's shadow in a pass of its own; both key the resolve's pipeline
 // (gfx::k_spec_resolve_diagnose).
 tunables::Int resolve_diagnose{
-    "renderer.resolve.diagnose", 0, 0, 7,
-    "Measurement only, a wrong picture by design: the resolve's rays taken out at its compile, a "
-    "bit a consumer (the sun's shadow rays 1, the lights' 2, reflection, refraction and through "
-    "rays 4) (R283)"};
+    "renderer.resolve.diagnose", 0, 0, 255,
+    "Measurement only, a wrong picture by design: parts of the resolve taken out at its compile, "
+    "a bit each (the sun's shadow rays 1, the lights' 2, reflection, refraction and through rays "
+    "4, R283; the material's layers 32, the lights loop's shading 64, the water tier 128, R287; 8 "
+    "and 16 are not this tunable's)"};
+// R287 (docs/experiments/resolve-in-passes.md, "What holds the state"): under
+// `renderer.resolve.classes`, each class drawn by a pipeline of its own with the class a constant.
+tunables::Bool resolve_class_fold{
+    "renderer.resolve.class_fold", false,
+    "Under renderer.resolve.classes, each class's draw by a pipeline of its own compiled with the "
+    "class as a constant, so what the class cannot reach is not in it; the same picture (R287)"};
 tunables::Bool shadow_sun_pass{
     "renderer.shadow.sun_pass", false,
     "The sun's shadow ray in a pass of its own before the resolve, a bit a pixel, which the "
@@ -916,6 +923,7 @@ bool half_rate_centre_tunable() noexcept { return resolve_half_rate_centre.get()
 u32 resolve_diagnose_tunable() noexcept { return static_cast<u32>(resolve_diagnose.get()); }
 bool sun_pass_tunable() noexcept { return shadow_sun_pass.get(); }
 ResolveClassMode resolve_classes_tunable() noexcept { return resolve_classes.get(); }
+bool resolve_class_fold_tunable() noexcept { return resolve_class_fold.get(); }
 ResolveClassMode resolve_classes_tunable(u64 frame_index) noexcept {
   const ResolveClassMode mode = resolve_classes.get();
   if (mode != ResolveClassMode::Cycle) return mode;

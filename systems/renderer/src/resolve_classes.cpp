@@ -49,9 +49,16 @@ void record_resolve_class_draws(gfx::CommandList commands, const ResolveClassPla
   const gfx::PipelineHandle pipelines[2] = {plan.plain_module, plan.module};
   for (u32 pass = 0; pass < 2; ++pass) {
     if (masks[pass] == 0) continue;
-    commands.bind_pipeline(gfx::BindPoint::Graphics, pipelines[pass]);
+    if (plan.folded == nullptr || pass == 0) {
+      commands.bind_pipeline(gfx::BindPoint::Graphics, pipelines[pass]);
+    }
     for (u32 c = 0; c < gfx::k_resolve_classes; ++c) {
       if ((masks[pass] & (1u << c)) == 0) continue;
+      // R287: the class's own pipeline, where it was made.
+      if (plan.folded != nullptr && pass == 1) {
+        commands.bind_pipeline(gfx::BindPoint::Graphics,
+                               plan.folded[c].valid() ? plan.folded[c] : pipelines[pass]);
+      }
       // The triangle's z is 0 and the range is one value, so every fragment's depth is the
       // class's own, exactly: what the classify pass wrote for the class's pixels.
       viewport.min_depth = viewport.max_depth = gfx::resolve_class_depth(c);
@@ -77,8 +84,17 @@ ResolveClassPlan SceneRenderer::plan_frame_classes(u64 frame_index, bool frame_p
   frame.measuring = resolve_stop_tunable(frame_index) != 0;
   frame.mask = resolve_class_measure_tunables().mask;
   const u32 format = frame_passes_on ? 1u : 0u;
-  return plan_resolve_classes(frame, pipelines_.classify, pipelines_.resolve_class[format],
-                              pipelines_.resolve_class_plain[format]);
+  // R287: folded, the sky's own pipeline stands for the module (every scene has the sky class) and
+  // each class binds its own.
+  const gfx::PipelineHandle* folded = pipelines_.resolve_class_folded[format];
+  constexpr u32 k_sky_class = static_cast<u32>(gfx::ResolveClass::Sky);
+  const bool fold = folded[k_sky_class].valid();
+  ResolveClassPlan plan =
+      plan_resolve_classes(frame, pipelines_.classify,
+                           fold ? folded[k_sky_class] : pipelines_.resolve_class[format],
+                           pipelines_.resolve_class_plain[format]);
+  if (fold) plan.folded = folded;
+  return plan;
 }
 
 // The classify pass, and the resolve's depth-equal pipelines for each colour format the resolve
@@ -133,14 +149,28 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
     desc.depth_test = true;
     desc.depth_write = false;
     desc.depth_compare = gfx::CompareOp::Equal;
-    desc.specialization = resolve_diagnosed(
-        resolve_specialization(scene_->has_foliage_materials(), light_cap_,
-                               scene_->has_specular_materials(), scene_->has_reflective_materials(),
-                               scene_->has_transmitting_materials(),
-                               scene_->has_projected_materials()),  // R177, R234, R71, R235, R236
-        resolve_diagnose_);                                         // R283
-    if (!pipelines_.resolve_class[f].valid() &&
-        !gfx::create_graphics_pipeline(device, desc, pipelines_.resolve_class[f], error)) {
+    const gfx::Specialization spec = resolve_specialization(
+        scene_->has_foliage_materials(), light_cap_, scene_->has_specular_materials(),
+        scene_->has_reflective_materials(), scene_->has_transmitting_materials(),
+        scene_->has_projected_materials());  // R177, R234, R71, R235, R236
+    desc.specialization = resolve_diagnosed(spec, resolve_diagnose_);  // R283
+    if (resolve_class_fold_tunable()) {
+      // R287: a pipeline a class, the class a constant (`gfx::k_resolve_diagnose_class_shift`),
+      // in place of the one class pipeline of the scene's module; the water classes only where
+      // the scene has water, as the plan draws them.
+      for (u32 c = 0; c < gfx::k_resolve_classes; ++c) {
+        if (!water && (gfx::k_resolve_class_water_mask & (1u << c)) != 0) continue;
+        if (pipelines_.resolve_class_folded[f][c].valid()) continue;
+        gfx::GraphicsPipelineDesc folded = desc;
+        folded.specialization = resolve_diagnosed(
+            spec, resolve_diagnose_ | ((c + 1u) << gfx::k_resolve_diagnose_class_shift));
+        if (!gfx::create_graphics_pipeline(device, folded, pipelines_.resolve_class_folded[f][c],
+                                           error)) {
+          return false;
+        }
+      }
+    } else if (!pipelines_.resolve_class[f].valid() &&
+               !gfx::create_graphics_pipeline(device, desc, pipelines_.resolve_class[f], error)) {
       return false;
     }
     if (plain != nullptr && !pipelines_.resolve_class_plain[f].valid()) {
@@ -155,8 +185,16 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
                                      : mode == ResolveClassMode::Modules ? "modules"
                                                                          : "cycle"),
                   log::field("water", water), log::field("plain_module", plain != nullptr),
-                  log::field("linear", linear));
+                  log::field("linear", linear),
+                  log::field("class_fold", resolve_class_fold_tunable()));  // R287
   return batch.end(error);
+}
+
+u32 SceneRenderer::resolve_classes_folded() const noexcept {
+  u32 out = 0;
+  for (u32 c = 0; c < gfx::k_resolve_classes; ++c)
+    out |= pipelines_.resolve_class_folded[0][c].valid() ? 1u << c : 0u;
+  return out;
 }
 
 bool SceneRenderer::resolve_class_census(ResolveClassCensus& out, std::string* error) {

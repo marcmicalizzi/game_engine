@@ -5329,7 +5329,11 @@ has no resolve and no split. The measurement switches (`renderer.resolve.class_m
 `class_wet_plain` sets `gfx::k_shadow_wet_class_off` in the view's `shadow_flags`, which
 `classify_pixel` alone reads: no pixel is classed wet, so under `modules` the pixels that differ
 from the picture are the ones the water module wets, which is how the wet class's over-claim is
-counted (the class's pixels less those).
+counted (the class's pixels less those). `renderer.resolve.class_fold` (R287, off) draws each
+class by a pipeline of its own, the class a constant of it (bits 8 to 11 of
+`gfx::k_spec_resolve_diagnose`'s word), so the facts the class exit proved decide every branch
+that asks them at the driver's compile; the same picture, and seven pipelines of the scene's module
+where there was one ([the resolve in passes](../experiments/resolve-in-passes.md#what-holds-the-state-r287-2026-12-01)).
 
 ## Frame passes
 

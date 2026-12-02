@@ -692,6 +692,9 @@ ResolveClassMode resolve_classes_tunable() noexcept;
 // What the frame of that index draws: the tunable, or under `cycle` its turn; never `Cycle`, and
 // `Auto` until the caller asks the scene (`resolve_class_mode_for`).
 ResolveClassMode resolve_classes_tunable(u64 frame_index) noexcept;
+// R287: `renderer.resolve.class_fold` (false): each class's draw by a pipeline of its own, the
+// class a constant of it (`gfx::k_resolve_diagnose_class_shift`); the same picture.
+bool resolve_class_fold_tunable() noexcept;
 // The split's measurement switches, never defaults (R151;
 // docs/experiments/resolve-by-class-2026-11-12.md): `renderer.resolve.class_mask` (127, every
 // class), the classes a frame draws — a class left out keeps the clear, so a flight under one bit

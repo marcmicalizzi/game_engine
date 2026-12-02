@@ -1061,6 +1061,9 @@ class SceneRenderer {
   // fullscreen draw), and those of them it drew with the module that has no water in it.
   u32 resolve_classes_drawn() const noexcept { return resolve_classes_drawn_; }
   u32 resolve_classes_plain() const noexcept { return resolve_classes_plain_; }
+  // R287: the classes with a pipeline of their own for the frame's target
+  // (`renderer.resolve.class_fold`, made with the renderer), a gfx::ResolveClass bit each.
+  u32 resolve_classes_folded() const noexcept;
   // How many pixels of the target the last frame's classify pass gave each class, read back from
   // its depth image (a blocking copy: a test's and a measurement's, never a frame's). False when
   // the last frame drew no classes. `unclassed` counts pixels holding no class's depth: none, in a
@@ -1297,6 +1300,9 @@ class SceneRenderer {
     gfx::PipelineHandle classify;
     gfx::PipelineHandle resolve_class[2];
     gfx::PipelineHandle resolve_class_plain[2];
+    // R287 (`renderer.resolve.class_fold`): a class's own pipeline of the scene's module, the
+    // class a constant of it.
+    gfx::PipelineHandle resolve_class_folded[2][gfx::k_resolve_classes];
     void destroy(const gfx::Device& device) noexcept;
   };
   // One view's slice of the screen-sized buffers. Every view rasterizes into its own region of

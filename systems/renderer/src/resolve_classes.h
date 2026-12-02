@@ -65,6 +65,9 @@ struct ResolveClassPlan {
   gfx::PipelineHandle classify;
   gfx::PipelineHandle module;        // the scene's own resolve module, depth-equal
   gfx::PipelineHandle plain_module;  // the same combination without water, depth-equal
+  // R287 (`renderer.resolve.class_fold`): where valid, the class drawn by `module` is drawn by its
+  // own pipeline instead, the class a constant of it; null handles leave `module`.
+  const gfx::PipelineHandle* folded = nullptr;
 };
 
 // What a frame knows that decides its plan.

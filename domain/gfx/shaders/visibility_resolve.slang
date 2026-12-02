@@ -258,6 +258,23 @@ static const uint k_diagnose_lights = 2u;
 static const uint k_diagnose_hits = 4u;
 static const uint k_diagnose_sun_pass = 8u;
 static const uint k_diagnose_pass_water = 16u;
+// R287's rungs (docs/experiments/resolve-in-passes.md, "What holds the state"), measurement bits
+// like the first three: the material's layers out (no map, no layered ground, no ground detail, no
+// projection: the material's constant albedo and roughness), the lights loop's shading out (the walk
+// sees no light), the water tier out (no water pixel, open sea or wet ground: a water material draws
+// as the plain modules draw it).
+static const uint k_diagnose_layers = 32u;
+static const uint k_diagnose_lights_loop = 64u;
+static const uint k_diagnose_water = 128u;
+// **A class's draw folded at the compile** (R287; gfx::k_resolve_diagnose_class_shift): bits 8 to 11
+// hold a resolve class plus one on a class's own pipeline (`renderer.resolve.class_fold`), 0 on every
+// other. Not a wrong picture: a lane of a class's draw that is not of the class has ended at the class
+// exit or is a helper whose colour is never written, and the resolve takes no derivative of its
+// neighbours (every gradient is the triangle's, material.slang), so the facts the exit proved may be
+// taken as constants and what the class cannot reach is dead before the driver allocates.
+static const uint k_diagnose_class_shift = 8u;
+uint resolve_class_folded() { return (k_resolve_diagnose >> k_diagnose_class_shift) & 15u; }
+bool resolve_water_tier() { return (k_resolve_diagnose & k_diagnose_water) == 0u; }
 // A light's weight in the cap's ranking: its unshadowed irradiance at the point, its luminance there
 // times its cosine to the normal, which no eye moves. `precise`, because the walks that rank, trace
 // and add the rest each compute it and must agree on it to the bit.
@@ -1704,7 +1721,7 @@ WaterWetGround water_ground_wetness(ResolveParams* params, ResolveMaterial mater
 // An empty pixel: the open sea where its ray looks down at it, the sky otherwise.
 float4 empty_pixel(ResolveParams* params, float2 source, uint2 noise_pixel) {
   float4 sea;
-  if (!stop_skips(k_stop_water) &&
+  if (resolve_water_tier() && !stop_skips(k_stop_water) &&  // R287's rung
       open_water_pixel(params, source, noise_pixel, false, 0.0, float3(0.0), sea))
     return sea;
   return sky_pixel(params, source, noise_pixel);
@@ -1780,6 +1797,17 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     return sky_pixel(params, source, noise_pixel);
   }
   g_fade_pixel = pixel;
+  // R287: the sky class's own pipeline. Every pixel the exit kept holds no surface (an empty tile
+  // or a word of 0), which is what the two returns below draw; nothing past them is compiled in.
+  const uint folded = resolve_class_folded();
+  if (folded == k_resolve_class_sky + 1u) {
+#ifdef RESOLVE_WATER
+    if (g_count) return float4(0, 0, 0, 1);
+    return empty_pixel(params, source, noise_pixel);
+#else
+    return sky_pixel(params, source, noise_pixel);
+#endif
+  }
   // A whole 32x32 tile with nothing in it: the visibility word is not read at all, which is the
   // fixed cost the discard above could not touch. The mask is the Hi-Z build's by-product and is
   // exact — the pass that wrote it read every word of the tile — so a tile it calls empty holds
@@ -1787,6 +1815,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   if (params->coverage != 0) {
     uint* tiles = (uint*)params->coverage;
     if (tiles[(pixel.y >> 5) * params->coverage_pitch + (pixel.x >> 5)] == 0) {
+      if (folded != 0u) return float4(0, 0, 0, 0);  // R287: a surface class's helper lane
 #ifdef RESOLVE_WATER
       if (g_count) return float4(0, 0, 0, 1);
       return empty_pixel(params, source, noise_pixel);
@@ -1797,6 +1826,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   }
   uint64_t* visibility = (uint64_t*)params->visibility;
   const uint64_t value = visibility[pixel.y * params->width + pixel.x];
+  if (value == 0 && folded != 0u) return float4(0, 0, 0, 0);  // R287: as above
 #ifdef RESOLVE_WATER
   if (value == 0 && g_count) return float4(0, 0, 0, 1);
   if (value == 0) return empty_pixel(params, source, noise_pixel);
@@ -1826,7 +1856,9 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   if (g_stop == k_stop_decode) return float4(id_color(entry), depth);
   const SceneGeometry geo = geometry_of(params);
   InstanceDesc* instances = (InstanceDesc*)params->instances;
-  const InstanceDesc instance = instances[entry.x];
+  InstanceDesc instance = instances[entry.x];
+  // R287: the rigid class is drawn from the rest pose, as the exit proved (no deform pool block).
+  if (folded == k_resolve_class_rigid + 1u) instance.deform = k_invalid_deform;
   const uint visible_index =
       instance.deform == k_invalid_deform ? 0u : entry_of_pair(params->pair_entries, pair);
   // The point less the eye, from corners less the eye: what the view vector and the air's distance
@@ -1854,10 +1886,41 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   if (params->mode == 5) return float4(frac(surface_uv), 0.0, 1.0);
 
   ResolveMaterial material = material_of(geo, instance, entry.y);
+  // R287: a class's own pipeline takes the flags its exit proved (`classify_pixel_facts`'s order:
+  // water first, then the layered ground, the alpha-tested, the deformed and the rest; the wet class
+  // is any of the four that is not water), so every branch that asks them is decided at the compile.
+  if (folded != 0u) {
+#ifdef RESOLVE_WATER
+    if (folded == k_resolve_class_water + 1u) {
+      material.flags |= k_material_water;
+    } else {
+      material.flags &= ~k_material_water;
+    }
+#endif
+    if (folded == k_resolve_class_ground + 1u) material.flags |= 512u;  // k_material_terrain_layers
+    if (folded == k_resolve_class_rigid + 1u || folded == k_resolve_class_masked + 1u ||
+        folded == k_resolve_class_deformed + 1u) {
+      material.flags &= ~512u;
+    }
+    if (folded == k_resolve_class_masked + 1u) material.flags |= k_material_masked;
+    if (folded == k_resolve_class_rigid + 1u || folded == k_resolve_class_deformed + 1u) {
+      material.flags &= ~k_material_masked;
+    }
+  }
+  // R287's rung: the material's layers out, a measurement's wrong picture.
+  if ((k_resolve_diagnose & k_diagnose_layers) != 0u) {
+    material.flags &= ~(512u | k_material_ground_detail | k_material_mipped | k_material_projected);
+    material.albedo_texture = k_no_texture;
+    material.metallic_roughness_texture = k_no_texture;
+    material.normal_texture = k_no_texture;
+    material.occlusion_texture = k_no_texture;
+    material.emissive_texture = k_no_texture;
+  }
 #ifdef RESOLVE_WATER
   // The open sea in front of a surface that is not water (water.md, "To the horizon"): the ground
   // below the level, seen through the plane, is under the sea.
-  if ((material.flags & k_material_water) == 0 && !stop_skips(k_stop_water) && !g_count) {
+  if ((material.flags & k_material_water) == 0 && resolve_water_tier() &&
+      !stop_skips(k_stop_water) && !g_count) {
     float4 sea;
     if (open_water_pixel(params, source, noise_pixel, true, length(from_eye), s.position, sea))
       return sea;
@@ -1906,7 +1969,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   float wet_sheet_dropped = 0.0;
   float wet_planed = 0.0;  // the bed the swash planes (W152-2): the wind's ripples drawn by 1 - it
 #ifdef RESOLVE_WATER
-  if ((material.flags & k_material_water) == 0 && !g_count) {
+  if ((material.flags & k_material_water) == 0 && resolve_water_tier() && !g_count) {
     const WaterWetGround wet = water_ground_wetness(params, material, instance, s.position, tri, at);
     wet_s = wet.s;
     // `renderer.water.wet_film` false (a measurement switch): the darkening and the damp roughness
@@ -2111,7 +2174,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   // every reader but this one does, as an untextured dielectric of its shallow colour.
 #ifdef RESOLVE_WATER
   if (g_count && (material.flags & k_material_water) != 0) return float4(0.0, 0.0, 64.0 / 255.0, 1.0);
-  if ((material.flags & k_material_water) != 0 && !stop_skips(k_stop_water)) {
+  if ((material.flags & k_material_water) != 0 && resolve_water_tier() &&
+      !stop_skips(k_stop_water)) {
     color = water_pixel(params, geo, instance, visible_index, entry.y, id & 0xff, source, s,
                         from_eye, material, ray_bias);
   } else
@@ -2305,9 +2369,13 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     // lights with no reach, then the point's cell of the frame's grid in the array's order, which
     // is every term the whole array adds here and in the same order (material.slang).
     ResolveLight* lights = (ResolveLight*)params->lights;
+    // R287's rung: the lights loop's shading out, a measurement's wrong picture (the walk sees none).
+    const bool lights_out = (k_resolve_diagnose & k_diagnose_lights_loop) != 0u;
+    const uint light_count = lights_out ? 0u : params->light_count;
     LightWalk walk = light_walk_begin(
-        params->light_grid != 0 ? params->lights + uint64_t(params->light_grid) : uint64_t(0),
-        params->light_count, s.position);
+        params->light_grid != 0 && !lights_out ? params->lights + uint64_t(params->light_grid)
+                                               : uint64_t(0),
+        light_count, s.position);
     uint i;
     // **A cap on the shadow rays a pixel traces** (renderer.md; R213, after Ward's adaptive shadow
     // testing, 1991, with the pixel's own tests for his history): where more finite lights reach
@@ -2327,7 +2395,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     bool met = true;      // the share was met within the cap
     uint directional = 0u;
     const uint cap = min(params->light_cap_rays & 0xffu, k_max_light_cap_rays);
-    while (directional < params->light_count && lights[directional].direction_type.w >= 1.5)
+    while (directional < light_count && lights[directional].direction_type.w >= 1.5)
       directional += 1u;
     // The ranking is entered only where the walk lists more lights than the cap could take (a cheap
     // count, which decides nothing drawn: a ranking that finds no more candidates than `cap` cuts

@@ -327,6 +327,49 @@ TEST_CASE(
   }
 }
 
+// R287 (`renderer.resolve.class_fold`): each class drawn by a pipeline of its own, the class a
+// constant of it, so the facts its exit proved decide every branch that asks them at the compile.
+// The same bytes as the one draw, under the sky with and without traced shadows, and one pipeline
+// for each class a scene without water can hold.
+TEST_CASE("resolve classes: each class by a pipeline of its own draws the one draw's bytes") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  constexpr u32 k_five = gfx::k_resolve_class_all & ~gfx::k_resolve_class_water_mask;
+  const ShadowMode modes[2] = {ShadowMode::Off, ShadowMode::RayTraced};
+  for (const ShadowMode shadows : modes) {
+    if (shadows == ShadowMode::RayTraced && !gpu.device.features().ray_query) {
+      MESSAGE("traced shadows skipped: no ray queries on " << gpu.device.adapter().name);
+      continue;
+    }
+    ScopedTunable mode("renderer.resolve.classes", "cycle");
+    ScopedTunable fold("renderer.resolve.class_fold", "true");
+    Rig rig;
+    REQUIRE_MESSAGE(rig.build(gpu.device, true, shadows), rig.error);
+    CHECK(rig.renderer.resolve_classes_folded() == k_five);
+    mode.set("off");
+    CapturedFrame one;
+    REQUIRE_MESSAGE(shoot(rig, one), rig.error);
+    CHECK(rig.renderer.resolve_classes_drawn() == 0);
+    mode.set("draws");
+    CapturedFrame folded;
+    REQUIRE_MESSAGE(shoot(rig, folded), rig.error);
+    CHECK(rig.renderer.resolve_classes_drawn() == k_five);
+    REQUIRE(folded.color.size() == one.color.size());
+    CHECK(pixels_apart(folded, one) == 0);
+    CHECK(folded.color == one.color);
+    CHECK(folded.ids == one.ids);
+    CHECK(folded.depth == one.depth);
+  }
+  // Off by default: a renderer made without it makes no class a pipeline of its own.
+  ScopedTunable mode("renderer.resolve.classes", "draws");
+  Rig rig;
+  REQUIRE_MESSAGE(rig.build(gpu.device, true, ShadowMode::Off), rig.error);
+  CHECK(rig.renderer.resolve_classes_folded() == 0);
+}
+
 TEST_CASE("resolve classes: every class has its own exact depth, and none is 0 or 1") {
   for (u32 c = 0; c < gfx::k_resolve_classes; ++c) {
     const f32 depth = gfx::resolve_class_depth(c);

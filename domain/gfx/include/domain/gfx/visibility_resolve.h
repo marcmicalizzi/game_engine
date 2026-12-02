@@ -1625,9 +1625,20 @@ inline constexpr u32 k_spec_resolve_diagnose = 283u;
 inline constexpr u32 k_resolve_diagnose_sun = 1u;
 inline constexpr u32 k_resolve_diagnose_lights = 2u;
 inline constexpr u32 k_resolve_diagnose_hits = 4u;
-inline constexpr u32 k_resolve_diagnose_measure = 7u;  // the measurement's bits
 inline constexpr u32 k_resolve_diagnose_sun_pass = 8u;
 inline constexpr u32 k_resolve_diagnose_pass_water = 16u;
+// R287's rungs (docs/experiments/resolve-in-passes.md, "What holds the state"), measurement bits as
+// the first three are: the material's layers out (no map, no layered ground, no ground detail, no
+// projection), the lights loop's shading out, the water tier out (no water pixel, open sea or wet
+// ground).
+inline constexpr u32 k_resolve_diagnose_layers = 32u;
+inline constexpr u32 k_resolve_diagnose_lights_loop = 64u;
+inline constexpr u32 k_resolve_diagnose_water = 128u;
+inline constexpr u32 k_resolve_diagnose_measure = 7u | 32u | 64u | 128u;  // the measurement's bits
+// R287: bits 8 to 11 of the word hold a resolve class plus one on that class's own pipeline
+// (`renderer.resolve.class_fold`): the facts the class exit proved are constants in it, and what
+// the class cannot reach is dead at the compile. The same picture; never set by `resolve.diagnose`.
+inline constexpr u32 k_resolve_diagnose_class_shift = 8u;
 // The sun pass's workgroup: rows of 32 threads, a pixel a thread and a mask word a row.
 inline constexpr u32 k_sun_pass_rows = 4;
 constexpr u32 sun_pass_words_per_row(u32 width) noexcept { return (width + 31u) / 32u; }

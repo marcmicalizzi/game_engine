@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R287",
+  "reason": "R287: renderer.md names renderer.resolve.class_fold, a pipeline a resolve class with the class a constant, beside the split's other switches",
+  "date": "2026-12-02",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 445
+  }
+}
