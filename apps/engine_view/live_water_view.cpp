@@ -69,8 +69,9 @@ struct BakedFootprints {
   f64 ask_x1 = 0.0;
   f64 ask_z1 = 0.0;
   water::ChannelIndex index;
-  // W246: what reading each water took the first time it was asked about (a body's read, flood
-  // and mesh; the channels' read, round ends and index), inside the rule's own time for it.
+  // W246: what reading each water took the first time it was asked about (a body's read, flood,
+  // mesh and outline index; the channels' read, round ends and index), inside the rule's own time
+  // for it.
   Vector<f64> body_read_ms;
   f64 channels_read_ms = 0.0;
   // W246: each body's outline bounded over the same places, and the outline questions it asked.

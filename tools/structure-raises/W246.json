@@ -2,9 +2,9 @@
   "format": "engine.structure-raise.v1",
   "name": "W246",
   "reason": "W246: water_live.md says what the rule beside baked water cost by water (baked_by_water: each water's questions, its first reading, the split read on the forest's mix at a small size) and how a body's outline is walked only where it can reach (the index, why it cannot change an answer, the cases and the pair)",
-  "date": "2026-12-01",
+  "date": "2026-12-02",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/water_live.md": 6165
+    "page:docs/subsystems/water_live.md": 6962
   }
 }
