@@ -422,13 +422,20 @@ struct Placer::Impl {
     i64 clear2 = 0;
   };
   Vector<Excluded> excluded;
+  // An excluded layer's placements over the farthest any kind of one call reaches, and their grid
+  // at its clearance: placed once a call and held for its kinds (W236), freed when it returns.
+  struct Held {
+    Vector<Point> points;
+    PointGrid grid;
+  };
 
   bool in_region(i64 x, i64 z) const noexcept;
   f64 density(i64 x, i64 z) const noexcept;
   void lattice(u32 k, const RectMm& rect, Vector<Cand>& out) const;
   void place_kind(u32 k, const RectMm& rect, const Site& site, std::span<const Point> earlier,
+                  std::span<const Held> held, Vector<Point>& out) const;
+  void place_upto(u32 k, const RectMm& rect, const Site& site, std::span<const Held> held,
                   Vector<Point>& out) const;
-  void place_upto(u32 k, const RectMm& rect, const Site& site, Vector<Point>& out) const;
 };
 
 bool Placer::Impl::in_region(i64 x, i64 z) const noexcept {
@@ -560,21 +567,14 @@ void Placer::Impl::lattice(u32 k, const RectMm& rect, Vector<Cand>& out) const {
 }
 
 void Placer::Impl::place_kind(u32 k, const RectMm& rect, const Site& site,
-                              std::span<const Point> earlier, Vector<Point>& out) const {
+                              std::span<const Point> earlier, std::span<const Held> held,
+                              Vector<Point>& out) const {
   const KindRt& rt = kinds[k];
   const Kind& kind = layer.kinds[k];
   const scene_gen::Ground& ground = site.ground;
   Vector<Cand> kept;
   lattice(k, rect, kept);
   if (kept.empty()) return;
-  // The excluded layers' placements near the rectangle, each from its own file and rules.
-  // They read the same site (G144) and none of this call's exclusions, as before the site.
-  Vector<Vector<Point>> others(excluded.size());
-  Site other_site;
-  other_site.ground = ground;
-  other_site.site = site.site;
-  for (u32 e = 0; e < excluded.size(); ++e)
-    excluded[e].placer->place_rect(rect.grown(excluded[e].clear_mm), other_site, others[e]);
   // **The earlier entries' footprints that reach the rectangle** (ADR-0046 decision 4, as built):
   // each one's radius plus this kind's `clear`, as integer millimetres; a candidate within it is
   // not placed. Gathered once per call, so a whole read handing every earlier placement of the
@@ -607,10 +607,10 @@ void Placer::Impl::place_kind(u32 k, const RectMm& rect, const Site& site,
     return restand ? site.stand.surface_mm(x, z) : height(x, z);
   };
   // **The points near a candidate, by a grid** (scatter.md, "Finding the points near a
-  // candidate"; W236): each excluded layer's points at its clearance, and the earlier kinds' at
-  // this kind's, binned once a call, so a candidate looks at the cells round it rather than at
-  // every point. The grid answers what the line below answers; a counted call runs both and
-  // counts where they differ.
+  // candidate"; W236): each excluded layer's points at its clearance, binned once a call of
+  // `place_rect`, and the earlier kinds' at this kind's, binned here, so a candidate looks at the
+  // cells round it rather than at every point. The grid answers what the line below answers; a
+  // counted call runs both and counts where they differ.
   const auto near_line = [](std::span<const Point> points, i64 x, i64 z, i64 r, i64 r2,
                             u32 kind_filter, u64& looked) {
     for (const Point& p : points) {
@@ -633,21 +633,8 @@ void Placer::Impl::place_kind(u32 k, const RectMm& rect, const Site& site,
     if (by_grid != by_line) ++counts->disagreed;
     return by_grid;
   };
-  Vector<PointGrid> other_grids(excluded.size());
-  for (u32 e = 0; e < excluded.size(); ++e)
-    other_grids[e].build(std::span<const Point>(others[e].data(), others[e].size()),
-                         excluded[e].clear_mm);
   PointGrid earlier_grid;
   if (rt.clear_mm > 0) earlier_grid.build(earlier, rt.clear_mm, k);
-  if (counts != nullptr) {
-    u64 held = 0;
-    for (u32 e = 0; e < excluded.size(); ++e) {
-      ++counts->layers_placed;
-      counts->layer_points += others[e].size();
-      held += static_cast<u64>(others[e].capacity()) * sizeof(Point) + other_grids[e].bytes();
-    }
-    counts->held_bytes = std::max(counts->held_bytes, held);
-  }
   for (const Cand& c : kept) {
     // The density, by a keep test whose odds are the density over the lattice's packing.
     const f64 odds = density(c.x, c.z) * rt.share / rt.rho;
@@ -670,9 +657,9 @@ void Placer::Impl::place_kind(u32 k, const RectMm& rect, const Site& site,
             exclude_threshold)
       continue;
     for (u32 e = 0; e < excluded.size() && !excluded_here; ++e) {
-      excluded_here =
-          near_any(other_grids[e], std::span<const Point>(others[e].data(), others[e].size()), c.x,
-                   c.z, excluded[e].clear_mm, excluded[e].clear2, ~0u);
+      excluded_here = near_any(held[e].grid,
+                               std::span<const Point>(held[e].points.data(), held[e].points.size()),
+                               c.x, c.z, excluded[e].clear_mm, excluded[e].clear2, ~0u);
     }
     if (excluded_here) continue;
     if (rt.clear_mm > 0 && near_any(earlier_grid, earlier, c.x, c.z, rt.clear_mm, rt.clear2, k))
@@ -782,15 +769,15 @@ void Placer::Impl::place_kind(u32 k, const RectMm& rect, const Site& site,
 // are placed over the rectangle grown by that clearance, so a point's clearance sees every earlier
 // point near it whichever rectangle asked.
 void Placer::Impl::place_upto(u32 k, const RectMm& rect, const Site& site,
-                              Vector<Point>& out) const {
+                              std::span<const Held> held, Vector<Point>& out) const {
   if (k == 0) return;
   const i64 grow = kinds[k - 1].clear_mm;
   Vector<Point> earlier;
-  place_upto(k - 1, grow > 0 ? rect.grown(grow) : rect, site, earlier);
+  place_upto(k - 1, grow > 0 ? rect.grown(grow) : rect, site, held, earlier);
   for (const Point& p : earlier) {
     if (rect.contains(p.x_mm, p.z_mm)) out.push_back(p);
   }
-  place_kind(k - 1, rect, site, std::span<const Point>(earlier.data(), earlier.size()), out);
+  place_kind(k - 1, rect, site, std::span<const Point>(earlier.data(), earlier.size()), held, out);
 }
 
 i64 Placer::earlier_reach_mm() const noexcept {
@@ -1105,7 +1092,38 @@ void Placer::place_rect(const RectMm& rect, const scene_gen::Ground& ground,
 void Placer::place_rect(const RectMm& rect, const Site& site, Vector<Point>& out) const {
   const Impl& im = *impl_;
   const u32 first = out.size();
-  im.place_upto(im.kinds.size(), rect, site, out);
+  // **The excluded layers, placed once a call** (scatter.md, "Finding the points near a
+  // candidate"; W236): kind k's call stands on the rectangle grown by the clearances of the kinds
+  // after it, so the first kind's reaches farthest, by every later kind's clearance; each layer is
+  // placed over that grown by its own clearance and held, binned, for every kind's call. A layer's
+  // points in a smaller rectangle are the same points whichever rectangle placed them (the tile
+  // rule), and the ones beyond a kind's reach are never within its clearance of a candidate, so
+  // every answer is the one a placement per kind gave. They read the same site (G144) and none of
+  // this call's exclusions, as before.
+  Vector<Impl::Held> held(im.excluded.size());
+  if (!im.excluded.empty()) {
+    i64 reach = 0;
+    for (u32 k = 1; k < im.kinds.size(); ++k)
+      reach += im.kinds[k].clear_mm;
+    Site other_site;
+    other_site.ground = site.ground;
+    other_site.site = site.site;
+    u64 bytes = 0;
+    for (u32 e = 0; e < im.excluded.size(); ++e) {
+      const Impl::Excluded& by = im.excluded[e];
+      by.placer->place_rect(rect.grown(reach + by.clear_mm), other_site, held[e].points);
+      held[e].grid.build(std::span<const Point>(held[e].points.data(), held[e].points.size()),
+                         by.clear_mm);
+      bytes += static_cast<u64>(held[e].points.capacity()) * sizeof(Point) + held[e].grid.bytes();
+      if (site.counts != nullptr) {
+        ++site.counts->layers_placed;
+        site.counts->layer_points += held[e].points.size();
+      }
+    }
+    if (site.counts != nullptr) site.counts->held_bytes = std::max(site.counts->held_bytes, bytes);
+  }
+  im.place_upto(im.kinds.size(), rect, site, std::span<const Impl::Held>(held.data(), held.size()),
+                out);
   std::sort(out.begin() + first, out.end(), [](const Point& a, const Point& b) {
     if (a.kind != b.kind) return a.kind < b.kind;
     if (a.z_mm != b.z_mm) return a.z_mm < b.z_mm;

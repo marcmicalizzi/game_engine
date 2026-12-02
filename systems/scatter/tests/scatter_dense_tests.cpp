@@ -246,4 +246,6 @@ TEST_CASE("scatter dense: a counted dense tile's every test agrees with the line
   CHECK(counts.tests > 10000u);
   CHECK(counts.disagreed == 0u);
   CHECK(counts.compared * 10u < counts.scanned);
+  // The excluded layer placed once a tile (W236), where each kind placed it again.
+  CHECK(counts.layers_placed == 4u);
 }

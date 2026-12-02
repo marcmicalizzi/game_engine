@@ -83,8 +83,11 @@ A whole read has no camera, so it places every kind and only `per_tile` applies;
 |---|---|---|---|
 | before W236 (the line) | 12,578 | 1,429,044 | 12 (1,836) |
 | the grid | 12,578 | 7,995 | 12 (1,836) |
+| and the excluded layers placed once a tile | 12,578 | 8,007 | 4 (756) |
 
-The grids look at 179 times fewer points and agree with the line on every test; the excluded layer's points and their grid held at once are at most 40,540 bytes in a call.
+The grids look at 179 times fewer points and agree with the line on every test (the line's own count is 1,803,002 once it runs over the held set, which is wider than each kind's). The grids' count moves by twelve when the set they bin is the held one, since their cells start at its least point.
+
+**The excluded layers are placed once a call and held** (W236). Kind k's call stands on the rectangle grown by the clearances of the kinds after it, so each kind used to place every excluded layer again over its own rectangle — the dense tile's three kinds placed the stones three times a tile. `place_rect` now places each excluded layer once over the farthest any kind reaches (the rectangle grown by every later kind's clearance and the exclusion's own) and hands it, binned, to every kind's call. That changes no answer: a layer's points in a smaller rectangle are the same points whichever rectangle placed them (the tile rule), and those beyond a kind's reach are never within its clearance of a candidate. **What it holds**: the layer's placements over that rectangle (56 bytes each) and their grid (16 bytes a point and at most 128² cells of 4 bytes), for the call's length and no longer — on the dense tile at most 40,540 bytes, bounded by the layer's spacings over the tile grown by the clearances (at most one point a lattice cell, 2 / r² a square metre a kind).
 
 ## Kinds by site
 
