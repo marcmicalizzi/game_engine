@@ -217,6 +217,7 @@ renderer atlas_lod_tests.cpp 1  # b81-msvc-debug
 renderer authored_scene_tests.cpp 1  # b81-msvc-debug
 renderer caster_volume_tests.cpp 1  # b81-msvc-debug
 renderer crown_prior_measure_tests.cpp 1  # b81-msvc-debug
+renderer deform_dense_tests.cpp 1  # b82-msvc-debug
 renderer exposure_model_tests.cpp 1  # b81-msvc-debug
 renderer far_tile_tests.cpp 1  # b81-msvc-debug
 renderer field_rest_tests.cpp 1  # b81-msvc-debug
