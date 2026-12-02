@@ -416,22 +416,53 @@ function Invoke-Occupancy {
     'OCCUPANCY not run: the tree has no tools/gpu-pass-metrics.ps1'; return
   }
   "OCCUPANCY $(Stamp)"
-  $clock = [Diagnostics.Stopwatch]::StartNew()
-  $code = Start-GateProcess -Script $tool -Arguments @('gate', '-Out', $out, '-Preset', 'msvc-release') -Log (Join-Path $Logs "$Batch-occupancy.log") -WorkingDirectory $Root
-  $seconds = [math]::Round($clock.Elapsed.TotalSeconds, 1)
-  $file = Join-Path $out 'occupancy.json'
-  $occ = $null
-  if (Test-Path -LiteralPath $file) { try { $occ = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json } catch { $occ = $null } }
-  $left = @(Remove-CaptureRaw -Dir $out)
-  $record = [ordered]@{ recorded = $(if ($occ) { 'yes' } else { 'not run' }); exit = $code; seconds = $seconds; out = $out
-                        why = $(if ($occ) { '' } else { "the step exited $code and wrote no occupancy.json (its log: $(Join-Path $Logs "$Batch-occupancy.log"))" })
-                        entries = $(if ($occ) { @($occ.entries) } else { @() })
-                        raw_left_by_the_step = @($left | ForEach-Object { [ordered]@{ name = $_.Name; bytes = $_.Bytes; deleted = -not $_.Left; error = $_.Left } }) }
-  $script:result.occupancy = $record
-  if ($occ) { Format-OccupancyLines $occ } else { "OCCUPANCY not run: $($record.why)" }
-  foreach ($l in $left) { "OCCUPANCY raw file left by the step: $($l.Name) ($($l.Bytes) bytes), $(if ($l.Left) { "NOT deleted: $($l.Left)" } else { 'deleted by the gate' })" }
-  "OCCUPANCY done in $seconds s (recorded, decides nothing) $(Stamp)"
+  # A throw anywhere below (the step's table in a shape the lines do not expect, a file the sweep
+  # cannot read) is the column's `failed`, never the gate's end: this script stops on any error, and
+  # a gate that died here would leave no verdict for a step that decides nothing (T260's read).
+  try {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $code = Start-GateProcess -Script $tool -Arguments @('gate', '-Out', $out, '-Preset', 'msvc-release') -Log (Join-Path $Logs "$Batch-occupancy.log") -WorkingDirectory $Root
+    $seconds = [math]::Round($clock.Elapsed.TotalSeconds, 1)
+    $file = Join-Path $out 'occupancy.json'
+    $occ = $null
+    if (Test-Path -LiteralPath $file) { try { $occ = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json } catch { $occ = $null } }
+    $left = @(Remove-CaptureRaw -Dir $out)
+    $record = [ordered]@{ recorded = $(if ($occ) { 'yes' } else { 'not run' }); exit = $code; seconds = $seconds; out = $out
+                          why = $(if ($occ) { '' } else { "the step exited $code and wrote no occupancy.json (its log: $(Join-Path $Logs "$Batch-occupancy.log"))" })
+                          entries = $(if ($occ) { @($occ.entries) } else { @() })
+                          raw_left_by_the_step = @($left | ForEach-Object { [ordered]@{ name = $_.Name; bytes = $_.Bytes; deleted = -not $_.Left; error = $_.Left } }) }
+    $script:result.occupancy = $record
+    if ($occ) { Format-OccupancyLines $occ } else { "OCCUPANCY not run: $($record.why)" }
+    foreach ($l in $left) { "OCCUPANCY raw file left by the step: $($l.Name) ($($l.Bytes) bytes), $(if ($l.Left) { "NOT deleted: $($l.Left)" } else { 'deleted by the gate' })" }
+    "OCCUPANCY done in $seconds s (recorded, decides nothing) $(Stamp)"
+  } catch {
+    $why = "the step threw: $($_.Exception.Message)"
+    if ($script:result.Contains('occupancy') -and $script:result.occupancy -is [Collections.IDictionary]) { $script:result.occupancy.recorded = 'failed'; $script:result.occupancy.why = $why }
+    else { $script:result.occupancy = [ordered]@{ recorded = 'failed'; why = $why; out = $out } }
+    try { $null = @(Remove-CaptureRaw -Dir $out) } catch { }
+    "OCCUPANCY failed (recorded, decides nothing): $why $(Stamp)"
+  }
 }
+
+function Clear-OccupancyRaw {
+  # **Raw capture files a stopped run left** (T260's read): the step's `finally` and the sweep after
+  # it cover a step that returns, not a gate stopped or killed while nsys writes its report. So
+  # before anything else, every gate sweeps every `*-occupancy` folder of its -Logs (this batch's from
+  # an earlier run, an earlier batch's when the coordinator keeps one -Logs), whether or not it flies
+  # the step, and names what it deleted in the verdict.
+  $found = @()
+  try {
+    foreach ($d in @(Get-ChildItem -LiteralPath $Logs -Directory -Filter '*-occupancy' -ErrorAction SilentlyContinue)) {
+      $found += @(Remove-CaptureRaw -Dir $d.FullName | ForEach-Object { [ordered]@{ name = (Join-Path $d.Name $_.Name); bytes = $_.Bytes; deleted = -not $_.Left; error = $_.Left } })
+    }
+  } catch { $found += [ordered]@{ name = ''; bytes = 0; deleted = $false; error = "the sweep threw: $($_.Exception.Message)" } }
+  if ($found.Count) {
+    $script:result.occupancy_raw_swept_at_start = $found
+    foreach ($f in $found) { "OCCUPANCY raw file an earlier run left: $($f.name) ($($f.bytes) bytes), $(if ($f.error) { "NOT deleted: $($f.error)" } else { 'deleted' })" }
+  }
+}
+
+Clear-OccupancyRaw
 
 # 1. The legs beside everything: the server (another machine, started first, never waited for), and
 # Linux (waited for at the end), which starts after the budgets' front flight (T252).

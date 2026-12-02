@@ -221,6 +221,9 @@ switch ($me) {
     $out = ''; for ($i = 0; $i -lt $args.Count; $i++) { if ($args[$i] -eq '-Out') { $out = $args[$i + 1] } }
     New-Item -ItemType Directory -Force -Path (Join-Path $out 'o1') | Out-Null
     if ($sc.ContainsKey('occupancy-raw')) { foreach ($f in @($sc['occupancy-raw'])) { Set-Content -LiteralPath (Join-Path $out $f) 'raw capture bytes' } }
+    # 'occupancy-malformed': a table in a shape the console lines do not expect (a recorded entry with
+    # no zones), which the gate must record as failed and go on from.
+    if ($sc.ContainsKey('occupancy-malformed')) { Set-Content -LiteralPath (Join-Path $out 'occupancy.json') '{"entries":[{"id":"o1","state":"recorded","occupancy":{}}]}'; exit 0 }
     $zone = [ordered]@{ zone = 'resolve'; ms = 5.0; share_pct = 50.0; instants = 30; issue = @{ p50 = 15; p10 = 15; p90 = 15 }; warps = @{ p50 = 20; p10 = 20; p90 = 20 } }
     $entry = [ordered]@{ id = 'o1'; run = 'r1'; state = 'recorded'; why = ''; occupancy = [ordered]@{ state = 'dealt'; tie_checked = $true; frames = 3; frame_ms = 10.0; zones = @($zone) } }
     Set-Content -LiteralPath (Join-Path $out 'occupancy.json') (ConvertTo-Json -InputObject ([ordered]@{ entries = @($entry) }) -Depth 8)
@@ -802,10 +805,26 @@ try {
     $j.Code -eq 1 -and ($j.Verdict.red -contains 'budgets') -and $j.Verdict.states.budgets -eq 'red' -and ($j.Calls -match 'frame-budget').Count -eq 1 -and
       $again.Code -eq 2 -and $again.Out -match 'budgets red: a red step is a verdict'
   }
-  $k = Invoke-Gate 'batchK' ($busyGreen + @{ budgets = @(@{ exit = 4; busy = @('r1') }, @{ exit = 0 }) }) @('-Skip', 'linux')
+  # The same run carries two of the occupancy step's ways out (T260's read): a table the console lines
+  # cannot print, and raw capture files an earlier, stopped run left in another *-occupancy folder of
+  # the same -Logs, which the gate sweeps before anything else.
+  $kLeft = Join-Path $base 'logs-batchK/batchStopped-occupancy/o1'
+  New-Item -ItemType Directory -Force -Path $kLeft | Out-Null
+  Set-Content -LiteralPath (Join-Path $kLeft 'profile.nsys-rep') 'raw report' -NoNewline; Set-Content -LiteralPath (Join-Path $kLeft 'read.txt') 'kept' -NoNewline
+  $k = Invoke-Gate 'batchK' ($busyGreen + @{ budgets = @(@{ exit = 4; busy = @('r1') }, @{ exit = 0 }); 'occupancy-malformed' = $true }) @('-Skip', 'linux')
   Test-That 'a busy over that is within budget when flown again by itself is green, both flights in the verdict' {
     $k.Code -eq 0 -and $k.Verdict.green -and $k.Verdict.states.budgets -eq 'green' -and ($k.Calls -match 'frame-budget -Preset msvc-release -Run r1 ').Count -eq 1 -and
       (@($k.Verdict.budgets.flights | ForEach-Object { $_.exit }) -join ',') -eq '4,0'
+  }
+  Test-That 'an occupancy step that throws in the gate is its column''s failed, and the gate goes on green (T260''s read)' {
+    $k.Code -eq 0 -and $k.Verdict.occupancy.recorded -eq 'failed' -and $k.Verdict.occupancy.why -match '^the step threw: .*zones' -and
+      $k.Out -match 'OCCUPANCY failed \(recorded, decides nothing\)' -and -not $k.Verdict.states.PSObject.Properties['occupancy']
+  }
+  Test-That 'raw capture files a stopped run left in the -Logs are deleted at the gate''s start and named; the kept files stay (T260''s read)' {
+    $sw = @($k.Verdict.occupancy_raw_swept_at_start)
+    $sw.Count -eq 1 -and ($sw[0].name -replace '\\', '/') -eq 'batchStopped-occupancy/o1/profile.nsys-rep' -and $sw[0].bytes -eq 10 -and $sw[0].deleted -and
+      -not (Test-Path -LiteralPath (Join-Path $kLeft 'profile.nsys-rep')) -and (Test-Path -LiteralPath (Join-Path $kLeft 'read.txt')) -and
+      $k.Out -match 'OCCUPANCY raw file an earlier run left: batchStopped-occupancy.o1.profile\.nsys-rep \(10 bytes\), deleted'
   }
   $kl = Invoke-Gate 'batchKL' ($busyGreen + @{ budgets = @(@{ exit = 4; busy = @('r1') }, @{ exit = 0 }); 'linux-hold' = @{ 'linux-clang-minimal' = 4000 } })
   Test-That 'the end flight waits for the Linux leg: no container of the gate''s runs beside it (T252, S1)' {

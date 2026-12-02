@@ -297,6 +297,9 @@ Linux leg and the other builds start, so in the same quiet minutes, the gate run
   how many bytes; the gate sweeps the folder again after the step and names, in
   `raw_left_by_the_step`, anything it had to delete itself (`Remove-CaptureRaw`,
   `tools/lib/Gate.psm1`). The frame records, the read, the table, the power file and the wrapper stay.
+  A gate stopped or killed while nsys writes leaves its report, so **every gate first sweeps each
+  `*-occupancy` folder of its `-Logs`**, whether or not it flies the step, and names what it deleted
+  in `occupancy_raw_swept_at_start`; a `-Logs` no later gate uses keeps what a stopped one left.
 - **A limit is not set yet.** A limit per pass comes once three flights of one binary give the floor
   between flights; until then the column is read by eye against the last gates' (below).
 - **What it costs a gate** (2026-12-01, T260's flights of its slot's `msvc-release` engine-view, the
