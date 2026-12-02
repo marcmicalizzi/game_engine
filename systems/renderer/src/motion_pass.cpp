@@ -124,8 +124,9 @@ bool MotionPass::create(const gfx::Device& device, const GpuScene& scene, const 
     }
   }
   // The second pool: this frame's blocks, written from last frame's inputs. Only where a pool is.
+  // Copyable both ways, as the pool is: R295's case fills it with a sentinel and reads it back.
   if (scene.deform_pool.buffer.valid() &&
-      !gfx::create_buffer(device, scene.deform_pool.size, k_address, false, prev_pool_, error)) {
+      !gfx::create_buffer(device, scene.deform_pool.size, k_screen, false, prev_pool_, error)) {
     return false;
   }
   return resize(device, views, error);

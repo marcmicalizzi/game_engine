@@ -1,7 +1,9 @@
-// The deform and motion pools dispatched over the dense list of the entries the allocator gave a
+// The deform and motion pools dispatched over the dense lists of the entries the allocator gave a
 // block (`renderer.deform.dense`, R295; docs/experiments/deform-dispatch.md) write the bytes the
-// runs' dispatch writes, block for block: a scene of rigid, swaying, skinned and terrain entries
-// drawn with the list on and off, every block of every camera run read back by the pair it holds.
+// runs' dispatches write, block for block: a scene of rigid, swaying, skinned and terrain entries
+// drawn with the lists on and off, every block of every camera run and every cascade read back by
+// the pair it holds, after the pools were filled with a sentinel, and the lists held to the
+// entries their dispatches placed.
 //
 // Compiled where the terrain and flora capabilities both are (CMakeLists.txt): the dunes are the
 // terrain level and the palm the swaying tree.
@@ -156,9 +158,13 @@ std::vector<u8> read_back(const gfx::Device& device, const gfx::BufferResource& 
   return out;
 }
 
-// One placed entry of a camera run: its (view, run, instance, cluster), its kind (the census's:
-// 0 rigid, 1 terrain, 2 a swaying tree, 4 a skin, 7 anything else) and its block's bytes in the
-// pool, the normal pool and the motion pool, one after another.
+// The value the three pools are filled with before the compared frame: a block the frame does not
+// write keeps it, and no position the pass writes is this float (about -6.3e18).
+constexpr u32 k_sentinel = 0xDEADBEEFu;
+
+// One placed entry of a run: its (view and run, or cascade; instance) key and cluster, its kind
+// (the census's: 0 rigid, 1 terrain, 2 a swaying tree, 4 a skin, 7 anything else) and its block's
+// bytes in the pool, the normal pool and (a camera run's) the motion pool, one after another.
 struct Block {
   u64 key = 0;
   u32 cluster = 0;
@@ -167,11 +173,249 @@ struct Block {
   bool operator<(const Block& o) const { return key != o.key ? key < o.key : cluster < o.cluster; }
 };
 
-struct Frame {
+struct Side {
   std::vector<Block> blocks;
-  u32 entries = 0;  // camera runs' entries, placed or not
+  std::vector<u32> ids;  // the compared frame's id picture
+  u32 entries = 0;       // camera runs' entries, placed or not
   u32 kinds[8] = {};
+  u32 cascade_entries = 0;
+  u32 cascade_blocks = 0;
+  u32 unwritten = 0;  // placed blocks with a position word still the sentinel
+  u32 lists = 0;      // dense lists read back and held to the placed entries (the list's side)
+  bool maps = false;  // the frame drew the cascaded maps
 };
+
+// Fills a whole device buffer with `value`, the device idle before and after.
+void fill(gfx::Device& device, const gfx::BufferResource& buffer, u32 value) {
+  if (!buffer.buffer.valid() || buffer.size < 4) return;
+  std::string error;
+  const gfx::BufferHandle handle = buffer.buffer;
+  const u64 size = buffer.size & ~u64{3};
+  REQUIRE_MESSAGE(
+      gfx::submit_immediate(
+          device, [&](gfx::CommandList commands) { commands.fill_buffer(handle, 0, size, value); },
+          &error),
+      error);
+}
+
+// The word at byte `offset`, which the caller has bounded.
+u32 raw_word(const std::vector<u8>& bytes, u64 offset) {
+  u32 w = 0;
+  std::memcpy(&w, bytes.data() + offset, 4);
+  return w;
+}
+u32 word_at(const std::vector<u8>& bytes, u64 offset) {
+  REQUIRE(offset + 4 <= bytes.size());
+  return raw_word(bytes, offset);
+}
+
+// One side of the comparison: `desc` drawn under `shadows` with the list on or off, three frames,
+// three more counted for allocations, then the pools filled with the sentinel and the compared
+// frame drawn and read back.
+void draw_side(gfx::Device& device, const SceneDesc& desc, ShadowMode shadows, bool dense,
+               Side& out) {
+  ScopedTunable dense_switch("renderer.deform.dense", dense ? "true" : "false");
+  std::string error;
+  SceneData data;
+  REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+  REQUIRE(data.instances.size() >= 4);
+  RenderSettings settings;
+  settings.time_rate_live = true;  // the dunes are a terrain level, which the pool deforms
+  settings.shadows = shadows;
+  ResolvedSettings resolved;
+  resolve_settings(settings, device.features(), &data, resolved);
+  REQUIRE(resolved.deform_pass);
+  REQUIRE(resolved.terrain_levels);
+  out.maps = resolved.csm;
+  GpuScene scene;
+  REQUIRE_MESSAGE(scene.create(device, data, resolved, &error), error);
+  SceneRenderer renderer;
+  SceneRenderer::Desc rd;
+  rd.width = 192;
+  rd.height = 128;
+  REQUIRE_MESSAGE(renderer.create(device, scene, resolved, rd, &error), error);
+  REQUIRE(renderer.motion_pool() != nullptr);
+
+  // The skinned bar's tip bent a quarter turn about z through its root, every frame alike.
+  std::vector<anim::JointMatrix> matrices(2);
+  std::vector<InstanceJoints> runs(data.instances.size(), InstanceJoints{0, 0});
+  for (u32 i = 0; i < data.instances.size(); ++i) {
+    if (i < data.instance_joints.size() && data.instance_joints[i] == 2) runs[i] = {0, 2};
+  }
+  // The root's is the identity (the default); the tip's turns about (3, 1, 0): x' = 3 - (y - 1),
+  // y' = 1 + (x - 3).
+  matrices[1].rows[0] = Vec4{0.0f, -1.0f, 0.0f, 4.0f};
+  matrices[1].rows[1] = Vec4{1.0f, 0.0f, 0.0f, -2.0f};
+  matrices[1].rows[2] = Vec4{0.0f, 0.0f, 1.0f, 0.0f};
+  const auto frame_at = [&](u32 index) {
+    FrameDesc frame;
+    frame.camera.position = absolute(WorldPos::origin(), Vec3{0.0f, 4.0f, 14.0f});
+    frame.camera.target = absolute(WorldPos::origin(), Vec3{0.0f, 1.5f, 0.0f});
+    frame.frame_index = index;
+    frame.joints = std::span<const anim::JointMatrix>(matrices.data(), matrices.size());
+    frame.instance_joints = std::span<const InstanceJoints>(runs.data(), runs.size());
+    return frame;
+  };
+
+  CaptureChannels channels;
+  channels.ids = true;
+  CapturedFrame shot;
+  for (u32 f = 0; f < 3; ++f)
+    REQUIRE_MESSAGE(renderer.capture(frame_at(f), channels, shot, &error), error);
+  // The frame loop allocates nothing in a steady state (renderer.md, "The frame loop allocates
+  // nothing"): two frames more to settle, then three counted, engine allocations and buffers.
+  u64 allocations = 0;
+  u64 buffers = 0;
+  for (u32 f = 3; f < 8; ++f) {
+    const FrameDesc frame = frame_at(2);  // the captured frame's pose and time again
+    const u64 a0 = mem::allocations_on_thread();
+    const u64 b0 = gfx::buffers_created_on_thread();
+    REQUIRE_MESSAGE(renderer.render_offscreen(frame, &error), error);
+    if (f >= 5) {
+      allocations += mem::allocations_on_thread() - a0;
+      buffers += gfx::buffers_created_on_thread() - b0;
+    }
+  }
+  MESSAGE((dense ? "dense" : "runs") << ": " << allocations << " allocations and " << buffers
+                                     << " buffers over three settled frames");
+  CHECK(allocations == 0);
+  CHECK(buffers == 0);
+  // **Every block the compared frame names is one it wrote**: the three pools are filled with the
+  // sentinel first, so a block the dispatch skipped cannot keep the other side's bytes, which a
+  // second scene on the same device may be handed back at the same offsets.
+  device.wait_idle();
+  fill(device, scene.deform_pool, k_sentinel);
+  fill(device, scene.deform_normals, k_sentinel);
+  fill(device, *renderer.motion_pool(), k_sentinel);
+  REQUIRE_MESSAGE(renderer.capture(frame_at(2), channels, shot, &error), error);
+  device.wait_idle();
+  out.ids.assign(shot.ids.begin(), shot.ids.end());
+
+  const std::vector<u8> visible = read_back(device, scene.visible);
+  const std::vector<u8> slots = read_back(device, scene.deform_slots);
+  const std::vector<u8> pool = read_back(device, scene.deform_pool);
+  const std::vector<u8> normals = read_back(device, scene.deform_normals);
+  const std::vector<u8> motion = read_back(device, *renderer.motion_pool());
+  const std::vector<u8> args[k_visible_runs] = {read_back(device, scene.draw_args[0]),
+                                                read_back(device, scene.draw_args[1]),
+                                                read_back(device, scene.sw_args)};
+  const std::vector<u8> shadow_args = read_back(device, scene.shadow_args);
+  REQUIRE(!visible.empty());
+  REQUIRE(!slots.empty());
+  REQUIRE(!pool.empty());
+  REQUIRE(!motion.empty());
+  const bool with_normals = !normals.empty() && scene.frame_normal_pool_address() != 0;
+  const std::span<const gfx::DeformDesc> descs = scene.deform_descs();
+  const u32 count_index = resolved.vertex_path ? 1u : 0u;
+  const u32 capacity = scene.run_capacity();
+
+  // Entry `entry` of the whole list, under `key`: its kind counted, its block kept when placed.
+  // Returns whether it was placed.
+  const auto take = [&](u32 entry, u64 key, bool camera) {
+    const u32 instance = word_at(visible, u64{entry} * 8);
+    const u32 cluster = word_at(visible, u64{entry} * 8 + 4);
+    const u32 slot = word_at(slots, u64{entry} * 4);
+    const gfx::InstanceDesc* record = scene.instance_record(instance);
+    REQUIRE(record != nullptr);
+    u32 kind = 0;
+    if (record->deform != gfx::k_invalid_deform) {
+      REQUIRE(record->deform < descs.size());
+      const u32 stages = descs[record->deform].stages;
+      kind = (stages & gfx::k_deform_stage_terrain) != 0 ? 1u
+             : (stages & gfx::k_deform_stage_flora) != 0 ? 2u
+             : (stages & gfx::k_deform_stage_skin) != 0  ? 4u
+                                                         : 7u;
+    }
+    if (camera) {
+      ++out.kinds[kind];
+      ++out.entries;
+    } else {
+      ++out.cascade_entries;
+    }
+    if (slot == gfx::k_no_pool_slot) return false;
+    REQUIRE(kind != 0);  // a rigid entry never takes a block
+    REQUIRE(cluster < data.lod.mesh.clusters.size());
+    const u32 vertices = data.lod.mesh.clusters[cluster].vertex_count;
+    REQUIRE(u64{slot + vertices} * 12 <= pool.size());
+    Block block;
+    block.key = key | instance;
+    block.cluster = cluster;
+    block.kind = kind;
+    const u8* p = pool.data() + u64{slot} * 12;
+    block.bytes.insert(block.bytes.end(), p, p + u64{vertices} * 12);
+    bool unwritten = false;
+    for (u32 w = 0; w < vertices * 3; ++w)
+      unwritten = unwritten || raw_word(pool, u64{slot} * 12 + u64{w} * 4) == k_sentinel;
+    if (with_normals) {
+      REQUIRE(u64{slot + vertices} * 4 <= normals.size());
+      const u8* nrm = normals.data() + u64{slot} * 4;
+      block.bytes.insert(block.bytes.end(), nrm, nrm + u64{vertices} * 4);
+    }
+    if (camera) {  // the motion pool runs over the camera's runs, not the cascades'
+      REQUIRE(u64{slot + vertices} * 12 <= motion.size());
+      const u8* m = motion.data() + u64{slot} * 12;
+      block.bytes.insert(block.bytes.end(), m, m + u64{vertices} * 12);
+      for (u32 w = 0; w < vertices * 3; ++w)
+        unwritten = unwritten || raw_word(motion, u64{slot} * 12 + u64{w} * 4) == k_sentinel;
+    } else {
+      ++out.cascade_blocks;
+    }
+    out.unwritten += unwritten ? 1u : 0u;
+    out.blocks.push_back(std::move(block));
+    return true;
+  };
+  // A dense list read back from behind the slots, held to the entries its dispatch placed.
+  const auto check_list = [&](u32 dispatch, u32 first, std::vector<u32>& placed) {
+    const u64 region = scene.deform_dense_offset(dispatch, first);
+    const u32 listed = word_at(slots, region);
+    std::vector<u32> list(listed);
+    for (u32 i = 0; i < listed; ++i)
+      list[i] = word_at(slots, region + gfx::k_deform_dense_header + u64{i} * 4);
+    std::sort(list.begin(), list.end());
+    std::sort(placed.begin(), placed.end());
+    CAPTURE(dispatch);
+    CHECK(listed == placed.size());
+    CHECK(list == placed);
+    ++out.lists;
+  };
+
+  for (u32 run = 0; run < k_visible_runs; ++run) {
+    std::vector<u32> placed;
+    for (u32 v = 0; v < scene.view_count(); ++v) {
+      // The count the pool pass reads: the run's count word, as the renderer points at it.
+      const u64 at = scene.args_offset(v) + (run == 2 ? 0u : u64{count_index} * 4);
+      const u32 count = std::min(word_at(args[run], at), capacity);
+      for (u32 e = 0; e < count; ++e) {
+        const u32 entry = scene.visible_base(v, run) + e;
+        if (take(entry, u64{v * k_visible_runs + run} << 32, true)) placed.push_back(entry);
+      }
+    }
+    if (dense) check_list(run, scene.visible_base(0, run), placed);
+  }
+  if (out.maps) {
+    REQUIRE(!shadow_args.empty());
+    std::vector<u32> placed;
+    const u32 cascades = renderer.shadow_cascades().count;
+    for (u32 c = 0; c < cascades; ++c) {
+      const u64 at = scene.shadow_args_offset(c) + u64{count_index} * 4;
+      const u32 count = std::min(word_at(shadow_args, at), capacity);
+      for (u32 e = 0; e < count; ++e) {
+        const u32 entry = scene.cascade_base(c) + e;
+        if (take(entry, u64{scene.view_count() * k_visible_runs + c} << 32, false))
+          placed.push_back(entry);
+      }
+    }
+    if (dense) check_list(k_visible_runs, scene.cascade_base(0), placed);
+  }
+  std::sort(out.blocks.begin(), out.blocks.end());
+  MESSAGE((dense ? "dense" : "runs")
+          << (out.maps ? ", the maps" : ", no maps") << ": " << out.entries << " camera entries, "
+          << out.cascade_entries << " cascade entries, " << out.blocks.size() << " blocks ("
+          << out.cascade_blocks << " the cascades'); rigid " << out.kinds[0] << ", terrain "
+          << out.kinds[1] << ", sway " << out.kinds[2] << ", skin " << out.kinds[4] << ", other "
+          << out.kinds[7] << "; " << out.unwritten << " blocks unwritten, " << out.lists
+          << " lists held to their placed entries");
+}
 
 }  // namespace
 
@@ -218,167 +462,54 @@ TEST_CASE("renderer: the pools over the dense list are the runs' bytes, block fo
   ScopedTunable wind("renderer.flora.wind_strength", "0.7");
   ScopedTunable inputs("renderer.reconstruction.inputs", "true");
 
-  Frame frames[2];
-  for (u32 side = 0; side < 2; ++side) {
-    ScopedTunable dense("renderer.deform.dense", side == 0 ? "false" : "true");
-    SceneData data;
-    REQUIRE_MESSAGE(load_scene(desc, data, error), error);
-    REQUIRE(data.instances.size() >= 4);
-    RenderSettings settings;
-    settings.time_rate_live = true;  // the dunes are a terrain level, which the pool deforms
-    ResolvedSettings resolved;
-    resolve_settings(settings, device.features(), &data, resolved);
-    REQUIRE(resolved.deform_pass);
-    REQUIRE(resolved.terrain_levels);
-    GpuScene scene;
-    REQUIRE_MESSAGE(scene.create(device, data, resolved, &error), error);
-    SceneRenderer renderer;
-    SceneRenderer::Desc rd;
-    rd.width = 192;
-    rd.height = 128;
-    REQUIRE_MESSAGE(renderer.create(device, scene, resolved, rd, &error), error);
-    REQUIRE(renderer.motion_pool() != nullptr);
-
-    // The skinned bar's tip bent a quarter turn about z through its root, every frame alike.
-    std::vector<anim::JointMatrix> matrices(2);
-    std::vector<InstanceJoints> runs(data.instances.size(), InstanceJoints{0, 0});
-    for (u32 i = 0; i < data.instances.size(); ++i) {
-      if (i < data.instance_joints.size() && data.instance_joints[i] == 2) runs[i] = {0, 2};
+  // The frame's own shadows first (traced where the device traces, the maps where it does not),
+  // then the maps where the first did not draw them, so the cascades' list is compared on every
+  // tier.
+  bool maps_compared = false;
+  for (const ShadowMode shadows : {ShadowMode::Auto, ShadowMode::Cascaded}) {
+    if (shadows == ShadowMode::Cascaded && maps_compared) break;
+    CAPTURE(static_cast<u32>(shadows));
+    Side sides[2];
+    draw_side(device, desc, shadows, false, sides[0]);
+    draw_side(device, desc, shadows, true, sides[1]);
+    REQUIRE(sides[0].maps == sides[1].maps);
+    maps_compared = maps_compared || sides[0].maps;
+    // The scene holds every kind the case is about, on both sides, and every block it reads was
+    // written by the compared frame.
+    for (const Side& s : sides) {
+      CHECK(s.kinds[0] > 0);
+      CHECK(s.kinds[1] > 0);
+      CHECK(s.kinds[2] > 0);
+      CHECK(s.kinds[4] > 0);
+      CHECK(s.unwritten == 0);
+      if (s.maps) CHECK(s.cascade_blocks > 0);
     }
-    // The root's is the identity (the default); the tip's turns about (3, 1, 0): x' = 3 - (y - 1),
-    // y' = 1 + (x - 3).
-    matrices[1].rows[0] = Vec4{0.0f, -1.0f, 0.0f, 4.0f};
-    matrices[1].rows[1] = Vec4{1.0f, 0.0f, 0.0f, -2.0f};
-    matrices[1].rows[2] = Vec4{0.0f, 0.0f, 1.0f, 0.0f};
-
-    CaptureChannels channels;
-    CapturedFrame shot;
-    for (u32 f = 0; f < 3; ++f) {
-      FrameDesc frame;
-      frame.camera.position = absolute(WorldPos::origin(), Vec3{0.0f, 4.0f, 14.0f});
-      frame.camera.target = absolute(WorldPos::origin(), Vec3{0.0f, 1.5f, 0.0f});
-      frame.frame_index = f;
-      frame.joints = std::span<const anim::JointMatrix>(matrices.data(), matrices.size());
-      frame.instance_joints = std::span<const InstanceJoints>(runs.data(), runs.size());
-      REQUIRE_MESSAGE(renderer.capture(frame, channels, shot, &error), error);
+    CHECK(sides[1].lists == (sides[1].maps ? k_visible_runs + 1 : k_visible_runs));
+    REQUIRE(sides[0].blocks.size() == sides[1].blocks.size());
+    REQUIRE(!sides[0].blocks.empty());
+    u32 differing = 0;
+    u64 bytes = 0;
+    for (u32 b = 0; b < sides[0].blocks.size(); ++b) {
+      const Block& a = sides[0].blocks[b];
+      const Block& c = sides[1].blocks[b];
+      REQUIRE(a.key == c.key);
+      REQUIRE(a.cluster == c.cluster);
+      bytes += a.bytes.size();
+      if (a.bytes != c.bytes) ++differing;
     }
-    // The frame loop allocates nothing in a steady state (renderer.md, "The frame loop allocates
-    // nothing"): two frames more to settle, then three counted, engine allocations and buffers.
-    u64 allocations = 0;
-    u64 buffers = 0;
-    for (u32 f = 3; f < 8; ++f) {
-      FrameDesc frame;
-      frame.camera.position = absolute(WorldPos::origin(), Vec3{0.0f, 4.0f, 14.0f});
-      frame.camera.target = absolute(WorldPos::origin(), Vec3{0.0f, 1.5f, 0.0f});
-      frame.frame_index = 2;  // the captured frame's pose and time again
-      frame.joints = std::span<const anim::JointMatrix>(matrices.data(), matrices.size());
-      frame.instance_joints = std::span<const InstanceJoints>(runs.data(), runs.size());
-      const u64 a0 = mem::allocations_on_thread();
-      const u64 b0 = gfx::buffers_created_on_thread();
-      REQUIRE_MESSAGE(renderer.render_offscreen(frame, &error), error);
-      if (f >= 5) {
-        allocations += mem::allocations_on_thread() - a0;
-        buffers += gfx::buffers_created_on_thread() - b0;
-      }
-    }
-    MESSAGE((side == 0 ? "runs" : "dense") << ": " << allocations << " allocations and " << buffers
-                                           << " buffers over three settled frames");
-    CHECK(allocations == 0);
-    CHECK(buffers == 0);
-    // And the frame the blocks are read back from is the captured one's again.
-    {
-      FrameDesc frame;
-      frame.camera.position = absolute(WorldPos::origin(), Vec3{0.0f, 4.0f, 14.0f});
-      frame.camera.target = absolute(WorldPos::origin(), Vec3{0.0f, 1.5f, 0.0f});
-      frame.frame_index = 2;
-      frame.joints = std::span<const anim::JointMatrix>(matrices.data(), matrices.size());
-      frame.instance_joints = std::span<const InstanceJoints>(runs.data(), runs.size());
-      REQUIRE_MESSAGE(renderer.capture(frame, channels, shot, &error), error);
-    }
-    const Stats& stats = renderer.stats();
-    const std::vector<u8> visible = read_back(device, scene.visible);
-    const std::vector<u8> slots = read_back(device, scene.deform_slots);
-    const std::vector<u8> pool = read_back(device, scene.deform_pool);
-    const std::vector<u8> normals = read_back(device, scene.deform_normals);
-    const std::vector<u8> motion = read_back(device, *renderer.motion_pool());
-    REQUIRE(!visible.empty());
-    REQUIRE(!slots.empty());
-    REQUIRE(!pool.empty());
-    REQUIRE(!motion.empty());
-    const std::span<const gfx::DeformDesc> descs = scene.deform_descs();
-    Frame& out = frames[side];
-    for (u32 v = 0; v < scene.view_count(); ++v) {
-      const ViewStats& view = stats.views[v];
-      const u32 counts[k_visible_runs] = {view.visible_hw, view.visible_pass2,
-                                          view.visible_sw + view.shadow_casters};
-      for (u32 run = 0; run < k_visible_runs; ++run) {
-        for (u32 e = 0; e < counts[run]; ++e) {
-          const u32 entry = scene.visible_base(v, run) + e;
-          u32 pair[2];
-          std::memcpy(pair, visible.data() + u64{entry} * 8, 8);
-          u32 slot = 0;
-          std::memcpy(&slot, slots.data() + u64{entry} * 4, 4);
-          const gfx::InstanceDesc* record = scene.instance_record(pair[0]);
-          REQUIRE(record != nullptr);
-          u32 kind = 0;
-          if (record->deform != gfx::k_invalid_deform) {
-            REQUIRE(record->deform < descs.size());
-            const u32 stages = descs[record->deform].stages;
-            kind = (stages & gfx::k_deform_stage_terrain) != 0 ? 1u
-                   : (stages & gfx::k_deform_stage_flora) != 0 ? 2u
-                   : (stages & gfx::k_deform_stage_skin) != 0  ? 4u
-                                                               : 7u;
-          }
-          ++out.kinds[kind];
-          ++out.entries;
-          if (slot == gfx::k_no_pool_slot) continue;
-          REQUIRE(kind != 0);  // a rigid entry never takes a block
-          REQUIRE(pair[1] < data.lod.mesh.clusters.size());
-          const u32 vertices = data.lod.mesh.clusters[pair[1]].vertex_count;
-          REQUIRE(u64{slot + vertices} * 12 <= pool.size());
-          Block block;
-          block.key = (u64{v * k_visible_runs + run} << 32) | pair[0];
-          block.cluster = pair[1];
-          block.kind = kind;
-          const u8* p = pool.data() + u64{slot} * 12;
-          block.bytes.insert(block.bytes.end(), p, p + u64{vertices} * 12);
-          if (!normals.empty() && scene.frame_normal_pool_address() != 0) {
-            const u8* nrm = normals.data() + u64{slot} * 4;
-            block.bytes.insert(block.bytes.end(), nrm, nrm + u64{vertices} * 4);
-          }
-          const u8* m = motion.data() + u64{slot} * 12;
-          block.bytes.insert(block.bytes.end(), m, m + u64{vertices} * 12);
-          out.blocks.push_back(std::move(block));
-        }
-      }
-    }
-    std::sort(out.blocks.begin(), out.blocks.end());
-    MESSAGE((side == 0 ? "runs" : "dense")
-            << ": " << out.entries << " entries, " << out.blocks.size() << " blocks; rigid "
-            << out.kinds[0] << ", terrain " << out.kinds[1] << ", sway " << out.kinds[2]
-            << ", skin " << out.kinds[4] << ", other " << out.kinds[7] << "; deform_entries "
-            << stats.deform_entries);
+    MESSAGE(sides[0].blocks.size()
+            << " blocks compared, " << bytes << " bytes, " << differing << " differ");
+    CHECK(differing == 0);
+    // The picture the pools draw: the same ids, pixel for pixel (the fault W147 mended drew a
+    // tree torn when a run's pool went unfilled; renderer.md, "The pool's arguments").
+    REQUIRE(sides[0].ids.size() == sides[1].ids.size());
+    REQUIRE(!sides[0].ids.empty());
+    u32 pixels_differing = 0;
+    for (usize i = 0; i + 2 < sides[0].ids.size(); i += 3)
+      pixels_differing +=
+          std::memcmp(sides[0].ids.data() + i, sides[1].ids.data() + i, 3 * sizeof(u32)) != 0 ? 1u
+                                                                                              : 0u;
+    MESSAGE(pixels_differing << " pixels named differently");
+    CHECK(pixels_differing == 0);
   }
-  // The scene holds every kind the case is about, on both sides.
-  for (const Frame& f : frames) {
-    CHECK(f.kinds[0] > 0);
-    CHECK(f.kinds[1] > 0);
-    CHECK(f.kinds[2] > 0);
-    CHECK(f.kinds[4] > 0);
-  }
-  REQUIRE(frames[0].blocks.size() == frames[1].blocks.size());
-  REQUIRE(!frames[0].blocks.empty());
-  u32 differing = 0;
-  u64 bytes = 0;
-  for (u32 b = 0; b < frames[0].blocks.size(); ++b) {
-    const Block& a = frames[0].blocks[b];
-    const Block& c = frames[1].blocks[b];
-    REQUIRE(a.key == c.key);
-    REQUIRE(a.cluster == c.cluster);
-    bytes += a.bytes.size();
-    if (a.bytes != c.bytes) ++differing;
-  }
-  MESSAGE(frames[0].blocks.size() << " blocks compared, " << bytes << " bytes, " << differing
-                                  << " differ");
-  CHECK(differing == 0);
 }

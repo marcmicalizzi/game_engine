@@ -59,6 +59,9 @@ std::span<const SceneInstance> block_instances(std::span<const SceneInstance> ta
 
 constexpr gfx::BufferUsage k_storage = gfx::BufferUsage::Storage;
 constexpr gfx::BufferUsage k_address = k_storage | gfx::BufferUsage::ShaderDeviceAddress;
+// The deformed normal pool, copyable both ways as the pool is (R295's case fills and reads it).
+constexpr gfx::BufferUsage k_normal_pool =
+    k_address | gfx::BufferUsage::TransferDst | gfx::BufferUsage::TransferSrc;
 constexpr gfx::BufferUsage k_args = k_address | gfx::BufferUsage::Indirect |
                                     gfx::BufferUsage::TransferDst | gfx::BufferUsage::TransferSrc;
 // The streaming feedback arrays: cleared by the frame's reset pass and copied back to the host
@@ -3157,7 +3160,7 @@ bool GpuScene::create_morph(const ResolvedSettings& resolved, std::string* error
   // The deformed normal pool, parallel to the position pool: one octahedral word a vertex
   // against the position's twelve bytes, which is why carrying deformed normals costs a third of
   // what carrying deformed positions does.
-  if (!gfx::create_buffer(device, u64{deform_pool_vertices_} * sizeof(u32), k_address, false,
+  if (!gfx::create_buffer(device, u64{deform_pool_vertices_} * sizeof(u32), k_normal_pool, false,
                           deform_normals, error)) {
     return false;
   }
@@ -3483,7 +3486,7 @@ bool GpuScene::create_flora(std::string* error) {
   flora_state_.reserve(flora_part_capacity_);
   flora_state_.resize(flora_parts_, FloraPartState{});
   if (!deform_normals.buffer.valid() &&
-      !gfx::create_buffer(device, u64{deform_pool_vertices_} * sizeof(u32), k_address, false,
+      !gfx::create_buffer(device, u64{deform_pool_vertices_} * sizeof(u32), k_normal_pool, false,
                           deform_normals, error)) {
     return false;
   }
@@ -3911,7 +3914,7 @@ bool GpuScene::create_terrain(const ResolvedSettings& resolved, std::string* err
   // The moved field's normals go into the normal pool, which a scene with morph channels already
   // has; one without makes it here, parallel to the position pool.
   if (!deform_normals.buffer.valid() &&
-      !gfx::create_buffer(device, u64{deform_pool_vertices_} * sizeof(u32), k_address, false,
+      !gfx::create_buffer(device, u64{deform_pool_vertices_} * sizeof(u32), k_normal_pool, false,
                           deform_normals, error)) {
     return false;
   }

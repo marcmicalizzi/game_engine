@@ -82,23 +82,53 @@ pool's second dispatch takes the same arguments, as it always has.
 whichever group takes it, which is the same argument that makes the allocator's order invisible while
 the cut fits.
 
+**Why the fold now stands behind the allocator, and why that is safe.** W147 put every fold of a
+run's count first after the cull, before the allocator, because a fold behind the allocator once
+read the frame's reset zero instead of the cull's count (renderer.md, "The pool's arguments"; the
+cause was never settled). The list's fold reads no cull count at all: it reads the list's own
+count word, which the allocator's second pass zeroes and its third pass adds to, so the fold has to
+come after both, and the render graph orders it there by the `deform_slots` write the two passes
+declare and the read the fold declares. The runs' folds are where W147 put them, list on or off.
+The case below draws a swaying palm with the list on and off and compares the two id pictures
+pixel for pixel, which is the symptom W147's fault showed (a tree torn where its pool went
+unfilled); the palm case W147 named (`flora motion: a calm palm under traced shadows draws the
+rigid palm's ids`) was not run with the list on, since nothing outside it sets the switch.
+
 **`renderer.deform.dense`** (off) is the switch: off, the pool and the motion pool are dispatched
-over the runs as before; on, over the list. It lands **off**, although the pools hold the same bytes
-either way, because an existing case holds the pool's indirect arguments to the runs' count:
-"dynamic instances: indirect dispatches fold past 65,535 workgroups, the same picture" reads the
-pool's folded arguments and requires the count of every entry (291,600 workgroups there), where the
-list folds the entries that got a block (11,377 of them, the rest overflowing that case's budget).
-That is the change doing what it is for, and the case is not this row's to rewrite; whether the
-case should read the list's count and the default go on is the reviewer's call, with the pairs below.
-A scene with nothing deforming has no pool passes at all, either way.
+over the runs as before; on, over the list. It lands **off**, for three reasons. Until the case
+below passed, that the pools hold the same bytes either way was a claim and not a measurement. The
+one pair flown with it was never quiet, and its frame's median went up 0.34 ms and its board power
+12 W with the list on, inside the flights' own spread but not a saving shown. And the case that
+holds the folded dispatch past 65,535 workgroups ("dynamic instances: indirect dispatches fold past
+65,535 workgroups, the same picture") holds the pool's arguments to the runs' count (291,600
+workgroups there) and has not been taught the list: with the list on, that scene's pool folds only
+the entries that got a block (11,377, the rest overflowing its budget), so it no longer folds past
+65,535 groups at all, and the list's own fold past the limit is exercised by no case. Turning it on
+is proposed as its own row, **R302**: a fold case that holds both states, the list's on a scene
+whose placed entries pass 65,535, and three quiet interleaved pairs. A scene with nothing deforming
+has no pool passes at all, either way.
 
 **The case** (`systems/renderer/tests/deform_dense_tests.cpp`): a scene of the dunes as a terrain
-level, a swaying palm, a skinned bar posed by a frame's joints and a rigid bar, drawn three frames
-with the list off and on, on two renderers; every block of every camera run read back with the
-pair it holds — its pool positions, its normal-pool words and its motion-pool positions — and the
-two sides compared by (view, run, instance, cluster), since the visible list's order is the cull's
-atomics' and differs between any two frames. The cascades' runs are not compared (the frame's
-statistics do not say how long each is).
+level, a swaying palm, a skinned bar posed by a frame's joints and a rigid bar, drawn with the list
+off and on, on two renderers, under the frame's own shadows and then, where those were not the
+maps, under the cascaded maps, so the cascades' list is compared on every tier. Each side draws
+three frames, three more counted for allocations and device buffers (none allowed), then **fills
+the pool, the normal pool and the motion pool with a sentinel** and draws the compared frame: a
+second scene on the same device can be handed the first one's freed memory at the same offsets, so
+without the fill a block the list's dispatch skipped could still hold the other side's right bytes.
+Every block of every camera run and every cascade is read back with the pair it holds — its pool
+positions, its normal-pool words and, for a camera run, its motion-pool positions — and must hold
+no sentinel; the two sides are compared by (view, run or cascade, instance, cluster), since the
+visible list's order is the cull's atomics' and differs between any two frames. On the list's side
+each dispatch's list is read back from behind the slots and must be exactly the whole-list indices
+of the entries that dispatch placed. The scene must hold rigid, terrain, swaying and skinned
+entries on both sides, and the two id pictures must be the same.
+
+**Memory, list on or off.** `deform_slots` carries the four lists whether the switch is on or not,
+so it doubles for every scene with a pool: four bytes more for every entry of the whole visible
+list (every view's three runs and every cascade's, at the runs' capacity) and 64 for the headers,
+bounded by the runs' capacity as the slots are. On the forest staging's walk the load logs
+`slot_bytes` 17,062,792 where it was 8,531,364 before: 8.1 MiB more resident.
 
 ## The counts on the forest's walk
 
@@ -125,15 +155,26 @@ entries, 18.34 million (95.8 %) fall in that bin, 0.25 million in 17 to 32, and 
 0.48 million are clusters of tile and ring meshes the CPU's scene does not hold (counted unknown);
 none has more than 64. A group of 128 threads therefore leaves at least half its threads with no
 vertex for nearly every entry it runs, which says a group of 64 would do the same work with half the
-threads. That is the brief's step 3 and its own row (R300 proposed): a group's size is one
-`numthreads` and one stride in `deform_main`, but it wants its own pair, and this row did not fly it.
+threads. A group's size is one `numthreads` and one stride in `deform_main`, but it changes what
+every deforming entry costs and wants its own pair, so it is proposed as its own row (R300) and not
+flown here.
+
+**The counts are the census pass's own frames.** The census flies the path a second time and
+counts what that pass's frames drew; on this walk all 240 of them drew a list other than the timed
+pass's frame at the same index (`census_mismatched_frames` 240 of 240: the wind and the streaming
+move on between the two passes), so the shares are of the walk, not of the timed frames.
 
 ## The pair on the forest's walk
 
 **One pair, not three** (the forest staging was shared by five rows; each side is its own load):
 the same copied-out binary, `renderer.deform.dense=false` then `=true`, the walk resampled to 240
 frames flown three times after 60 warm-up frames, the census pass after it. **Never quiet**: other
-rows' builds and flights on the machine, and every figure an upper bound. Board power is
+rows' builds and flights on the machine, and every figure an upper bound. The list-off side began
+with 11.7 to 12.3 GB of physical memory free after eight looks for 24 (other rows building, two
+other rows' flights ahead of it for the card); the list-on side began with 4.7 GB free after eight
+looks, two other rows' runs holding the card just before it. With the list on, a run's whole
+deform time lands in zone `deform` (view 0's), and `deform.1` to `deform.7` read zero; these
+flights draw one view, so the zones compare as they stand. Board power is
 `nvidia-smi`'s, the median of the samples at 80 % utilisation or more over the flight (30 and 31
 samples), which is another instrument than the owner's meter on the cable.
 

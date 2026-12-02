@@ -771,7 +771,7 @@ class GpuScene {
   }
   // Dispatch `dispatch`'s list (0 to 2 a camera run's, 3 the cascades'), from entry `first`.
   u64 deform_dense_offset(u32 dispatch, u32 first) const noexcept {
-    return u64{visible_entries() + first} * sizeof(u32) + dispatch * gfx::k_deform_dense_header;
+    return (u64{visible_entries()} + first) * sizeof(u32) + dispatch * gfx::k_deform_dense_header;
   }
   // Bytes of `deform_blocks`: two words per tile of 256 entries of the largest allocator dispatch,
   // a camera run over every view or the cascades' run over every cascade (R104).
