@@ -401,6 +401,57 @@ The raw captures and their exports are deleted (they hold the capturing process'
 
 R283's first leg, the sun's ray in a pass of its own and which consumers hold the resolve's registers, is on [its own page](resolve-in-passes.md).
 
+## 10. The classes, the second look and the dense list on the forest (batch 82, 2026-12-02)
+
+**In four lines.** Three switches the night's rows added were flown on the forest staging at the owner's settings, each as a pair with only its tunable moved. `renderer.resolve.classes=draws` shortens the resolve without making it busier (issue 16 % either way standing, 22 against 23 % walking, a fifth of the slots either way) and loses a quarter of a millisecond walking where it wins that standing. The primary rays' second look (`renderer.trace.tie_scan`) is 0.54 to 0.70 ms of `trace` on the walk and changes 0.03 to 0.07 % of the covered pixels. The pools dispatched over what deforms (`renderer.deform.dense`) are on [their own page](deform-dispatch.md).
+
+**What flew** (01:39 to 03:33; the RTX 5090; every figure an upper bound: others' CPU at 3 to 64 %, other rows' tests on the card between flights). The classes: batch 81's gated binary, the tunable named on both sides, the grounded walk four times (off, draws, draws, off; 2,401 frames each), then one labelled capture a side walking and standing (`record` and `read`, the default `gb20x` set, 30 s). The second look: R293's tip binary, three interleaved pairs along its count path (the walk at `--world-rate 0`, the ids captured at six poses), and two flights of batch 81's binary as controls. The raw captures were deleted once read.
+
+### Occupancy first: the resolve by classes
+
+One capture a side; each cell is milliseconds a frame, SM issue % (10th to 90th percentile), warps in flight %.
+
+| zone | walking, one draw | walking, `draws` | standing, one draw | standing, `draws` |
+|---|---:|---:|---:|---:|
+| `resolve` | 7.67, 22 (14–24), 22 | 7.95, 23 (20–26), 23 | 8.99, 16 (14–17), 21 | 8.51, 16 (14–20), 22 |
+| `resolve classify` | — | 0.54, 40 (34–47), 73 | — | 0.26, 26 (24–27), 39 |
+| the frame, weighted by instants | issue 21.1, warps 38.0 | 21.0, 43.0 | 19.7, 31.2 | 20.0, 32.3 |
+
+- **The classes shorten the resolve; they do not fill it.** Standing, 0.48 ms comes off the resolve for a 0.26 ms classify pass, and the resolve issues on 16 % of cycles with a fifth of the slots as before. No class draws with a small module: the two the forest's classes use hold 168 and 255 registers a thread by the driver's count ([resolve in passes](resolve-in-passes.md)), twelve and eight warps an SM, so §8's cap stands for each. What `draws` saves is work a pixel does not do, not waiting.
+- **The small pass does fill.** `fs_classify`, 39 registers, holds 73 % of the slots walking and issues on 40 %: §8's register arithmetic read the other way, on this frame's own path.
+- **The two walking windows are not one stretch of the walk** (the second flight loaded 7 s sooner, and its window ran past the walk's end: 909 frames against 1,415), so walking only the resolve's row is a comparison.
+- **No memory columns by zone yet**: the set that reads the L1 and L2 hits and the local-and-global traffic (`gb20x-top`) names its issue and warp metrics otherwise, and the tool's `read` refuses it (roadmap T267). No set reads stall reasons.
+
+### Milliseconds and watts
+
+Medians a frame, each flight of a side in the order flown; watts are the board's by `nvidia-smi`.
+
+| pair | off | on | on less off |
+|---|---:|---:|---:|
+| classes, walking: resolve + classify, ms | 7.38, 7.34 | 7.61, 7.61 | +0.23, +0.27 |
+| classes, walking: the frame's span, ms | 20.08, 19.97 | 20.51, 20.30 | +0.43, +0.32 |
+| classes, walking: `gi sample`, ms | 1.27, 1.25 | 1.53, 1.54 | +0.26, +0.29 |
+| classes, walking: watts | 395, 401 | 405, 405 | +10, +4 |
+| second look, walking: `trace`, ms | 2.56, 2.72, 2.56 | 3.16, 3.25, 3.26 | +0.60, +0.54, +0.70 |
+| second look, walking: the frame's span, ms | 19.75, 19.45, 19.74 | 19.96, 20.53, 20.18 | +0.20, +1.08, +0.44 |
+| second look, walking: watts | 389, 394, 388 | 395, 395, 397 | +6, +1, +9 |
+
+- **`draws` wins standing and loses walking.** Standing it read 0.21 to 0.26 ms of frame shorter ([resolve in passes](resolve-in-passes.md)). Walking, the resolve saves 0.23 to 0.27 ms, the classify pass costs 0.49 (0.26 standing), and `gi sample` rises by 0.26 to 0.29 ms in both pairs **for no reason found** (overlap or ordering on the card, or the bounce's own work: not told apart). Each difference is several times the spread between one side's two flights. The default cannot be read from one pose, and it stays where it was.
+- **The second look is a fifth of the walk's primary rays**: `trace` 2.56 to 2.72 ms without it and 3.16 to 3.26 with (batch 81's binary: 3.15 and 3.32). Standing is not a figure: the count path holds the pose 17 s, and two flights of one binary read 1.54 and 2.06 ms.
+
+### What the second look changes
+
+Counted between a flight with the scan off and a control with it on, the ids mapped by (instance, cluster): a process numbers the ground's clusters in the order its tiles arrive, so mapped by instance alone two flights of one binary differ by 0.7 to 3.4 million ground pixels, and mapped by pair by none.
+
+| pose | covered pixels | changed | share | another triangle of the cluster | another cluster of the instance | another instance |
+|---|---:|---:|---:|---:|---:|---:|
+| walk, frame 300 | 4,261,098 | 1,321 | 0.031 % | 1,311 | 10 | 0 |
+| walk, frame 1200 | 5,840,178 | 2,971 | 0.051 % | 2,899 | 71 | 1 |
+| walk, frame 2100 | 6,274,316 | 3,829 | 0.061 % | 3,690 | 139 | 0 |
+| standing | 4,610,104 | 3,176 | 0.069 % | 3,096 | 80 | 0 |
+
+With the scan on, a flight equals the control at all five walk poses (0, 0, 0, 3 and 0 pixels). **The scan costs 0.54 to 0.70 ms a walking frame to settle one covered pixel in 1,500 to 3,300**, 96 to 99 % of them between two triangles of one cluster and none to three a frame between instances. So the ties that exist on the forest are inside a mesh, and of R298's two marks the cluster's carries the rule and the instance's almost none of it; how many pixels land on a marked cluster, which is what would still scan, is not counted yet. One flight's standing capture differed from both controls by about 41,000 pixels, 17,000 of them another instance: a process whose standing state differed, not a tie, and not explained.
+
 ## What this does not cover, and stage 2
 
 - **Why a pass waits is inferred, not measured.** Power and `sm` say that time grew without work; only the device's counters say on what (issue stalls, warps in flight, L1 and L2 hit rates) and only per pass with the labels. §7 splits the counters by shader kind, which separates the resolve from the compute passes; §8's labelled capture names the resolve, the cull and the structure builds and loses the rest. The resolve holds few warps, at the cap its register count sets; the compute passes hold many that do not issue, and which of them waits longest is not split yet.
