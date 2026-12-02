@@ -57,9 +57,9 @@ Two that were tried and not reached, for the next pass: a series of 27 spectra o
 | Quartz beach sand (Nolet and others) | — | — | darkening complete by about 5 % moisture of 29 % at saturation, so by a saturation of about 0.17 (derived) | visible | read |
 | A grain's absorptivity, wet over dry (Lekner and Dorf, theory) | — | — | 1.07 (n_r 1.5), 1.08 (2), 1.10 (2.5) at small absorption | — | transcription |
 
-**Not grounded, said plainly.** No visible ratio for a **pale quartz sand** (dry 0.4 to 0.6) was read: Ångström's sand, the "measured near 0.50" R291 and R301 cite, was **0.182 dry**, a dark sand, and the same factor gives a pale sand a much milder ratio. None for a **dark volcanic sand**, a **loam or a clay** on its own, **granite, limestone or basalt**, or **asphalt** was found as a measurement (Lagarde's asphalt is Lekner and Dorf's model worked, not a measurement). **Red against blue** is grounded only by the model's own albedo dependence (a channel that reflects more darkens less, so a reddish soil wetted turns redder) and the one wood; Bedidi and others' abstract says hue shifts and purity falls on lateritic soils, which is the opposite sign for purity and is not used.
+**Not grounded, said plainly.** No visible ratio for a **pale quartz sand** (dry 0.4 to 0.6) was read: Ångström's sand, the "measured near 0.50" R291 and R301 cite, was **0.182 dry**, darker than a pale sand (an inference from that figure alone: Lekner and Dorf's text does not describe the sand), and the same factor gives a pale sand a much milder ratio. None for a **dark volcanic sand**, a **loam or a clay** on its own, **granite, limestone or basalt**, or **asphalt** was found as a measurement (Lagarde's asphalt is Lekner and Dorf's model worked, not a measurement). **Red against blue** is grounded only by the model's own albedo dependence (a channel that reflects more darkens less, so a reddish soil wetted turns redder) and the one wood; Bedidi and others' abstract says hue shifts and purity falls on lateritic soils, which is the opposite sign for purity and is not used.
 
-**How Ångström's 0.091 treats the film's own reflection is not known** without his paper. Lekner and Dorf's Eq. 1 counts the top's specular R₁ (0.02 at normal incidence) in the albedo, and so gives that sand **0.64** of dry; its diffuse part alone gives 0.56, and the engine's diffuse form (r_e for the light in, no specular) 0.54. The ratio a rule must meet for that one sand is therefore somewhere between about 0.50 and the 0.64 a total-albedo reading allows, and the engine's form is the one closest to 0.50. The rule below is checked against 0.50, the reading R291 used.
+**How Ångström's 0.091 treats the film's own reflection is not known** without his paper (Lekner and Dorf call albedo the light diffusely reflected, and do not say what his instrument did with the specular). If the 0.091 is the diffuse light alone, the diffuse ratio to meet is 0.50. If it is a total albedo that includes the film's specular R₁ (0.0204 at normal incidence), less is left for the diffuse part: **(0.091 − 0.0204) / 0.182 = 0.39** (derived). So the sand's diffuse target is **a range, about 0.39 to 0.50**, and a rule that meets 0.50 errs **bright** under the second reading, never dark: the rule's diffuse 0.504 plus the specular the engine draws wherever a film stands is 0.616 of dry, 23 % above a measured total of 0.50 (derived). Lekner and Dorf's own Eq. 1 at normal incidence, read the same two ways, gives that sand 0.528 diffuse and 0.640 total with the grain (0.563 and 0.675 without it). **Neither reading fits both of Ångström's surfaces**: read as diffuse, the sand fits (+0.8 %) and the mould is 17.7 % too dark; read as total, the mould fits (+6.5 %) and the sand is 23 % too bright. The rule below is checked against both readings and fitted to neither.
 
 ## The physics the rule follows
 
@@ -88,14 +88,14 @@ Per colour channel, for a ground of dry albedo a, saturation s in [0, 1], porosi
 
 `calc.py` in the row's scratch (python -I, outside the repository), every figure below from it.
 
-**Against the measurements** (the rule at c = 1, w_t = 1, drawn in air, the form an albedo meter sees):
+**Against the measurements** (the rule at c = 1, w_t = 1, drawn in air, its diffuse part; an albedo meter that sees the film's specular as well would read the rule's figure plus R₁ over the dry albedo, 0.112 more for the sand and 0.145 for the mould, the last column's second figure):
 
 | Surface | Measured | Today's factor | The rule (ρ 1.07) | Rule against measurement |
 |---|---|---|---|---|
-| Ångström's sand, 0.182 | 0.50 | 0.537 | **0.504** | +0.8 % (ρ 1.08: −0.2 %) |
-| Ångström's black mould, 0.141 | 0.60 | 0.526 | **0.492** | −17 % (the grain makes it worse; today −12 %) |
+| Ångström's sand, 0.182 | 0.50 (diffuse target 0.39 to 0.50, above) | 0.537 | **0.504** | read as diffuse +0.8 % (ρ 1.08: −0.2 %); read as total, 0.616 against 0.50, +23 % |
+| Ångström's black mould, 0.141 | 0.60 (0.598) | 0.526 | **0.492** | read as diffuse −17.7 % (the grain makes it worse; today −12.0 %); read as total, 0.637, +6.5 % |
 | Concrete, 0.59 | about 0.61, solar | 0.682 | **0.655** | +7 %; the solar band includes the infrared, where water absorbs, so the visible ratio is likely nearer the rule |
-| Lekner and Dorf's Eq. 1 with the top's specular, the same sand | — | 0.675 | 0.640 | (for comparison: the reading of Ångström's number that would make all three forms too dark) |
+| Lekner and Dorf's Eq. 1, the same sand, at normal incidence (all with ρ 1.07; without the grain in brackets) | — | — | 0.528 diffuse, 0.640 with the top's specular (0.563, 0.675) | for comparison: their own form errs bright under either reading |
 | Gu and others' wood, blue 0.38; their 0.2 floor; Lagarde's 0.2 | 0.38 / 0.2 | — | the rule's floor is **0.457** at a → 0 | out of reach: the film and the grain cannot darken anything below about 0.46. A ratio under that is another mechanism (an absorbing wood or brick, swelling) and is not ground |
 
 Per channel (drawn in air): a = 0.05, 0.18, 0.30, 0.45, 0.62, 0.80 keep 0.469, 0.503, 0.540, 0.594, 0.670, 0.773 of themselves (today 0.503, 0.537, 0.572, 0.624, 0.695, 0.791); under standing water before the tier's transmissions 0.537, 0.577, 0.619, 0.681, 0.768, 0.887.
@@ -135,7 +135,7 @@ Per channel (drawn in air): a = 0.05, 0.18, 0.30, 0.45, 0.62, 0.80 keep 0.469, 0
 ## What is not settled
 
 - **A pale quartz sand's ratio in the visible** (the rule's weakest point): read none. Settled by one measurement: a pale quartz sand, a dark volcanic sand, a loam, a clay, a granite and a limestone slab and a concrete, in red, green and blue, dry, at s 0.1, 0.25 and 0.5, saturated with no free water, under a 1 to 2 mm film and under 5 cm of water, the film's specular excluded (off the specular direction or under crossed polarisers); or the white sand series and Nolet's spectra, once their terms are read.
-- **What Ångström's 0.091 includes** (the film's specular or not): read his paper. It moves the sand's target between 0.50 and 0.64.
+- **What Ångström's 0.091 includes** (the film's specular or not): read his paper. It moves the sand's diffuse target between 0.50 and about 0.39; the rule meets the first and is 23 % bright against the second, and no reading fits the sand and the mould together.
 - **The black mould** is 17 % darker in the rule than measured; an organic soil's grains may be nearer index 1.33 than quartz, which would shrink both the film's and the grain's effect. Not grounded.
 - **Rock**: no measured ratio; the rule draws a rough rock under water as a sand of its albedo by Lekner and Dorf's model alone, and a damp rock with no film by its porosity, Jensen and others' split, stated, not measured.
 - **Past a critical moisture some soils brighten again** (Liu and others, an excerpt): the rule does not model it, and the film's specular stands in.
