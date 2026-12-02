@@ -96,9 +96,11 @@ rigid palm's ids`) was not run with the list on, since nothing outside it sets t
 
 **`renderer.deform.dense`** (off) is the switch: off, the pool and the motion pool are dispatched
 over the runs as before; on, over the list. It lands **off**, for three reasons. Until the case
-below passed, that the pools hold the same bytes either way was a claim and not a measurement. The
-one pair flown with it was never quiet, and its frame's median went up 0.34 ms and its board power
-12 W with the list on, inside the flights' own spread but not a saving shown. And the case that
+below was made able to fail and passed (2026-12-02), that the pools hold the same bytes either way
+was a claim and not a measurement. The pairs flown with it were never quiet: the pools' zones fell
+in every one and the frame's mean span by 0.5 to 0.8 ms walking, but the walk's median span moved
+both ways inside the flights' spread and the board drew 3 to 11 W more with the list on (below).
+And the case that
 holds the folded dispatch past 65,535 workgroups ("dynamic instances: indirect dispatches fold past
 65,535 workgroups, the same picture") holds the pool's arguments to the runs' count (291,600
 workgroups there) and has not been taught the list: with the list on, that scene's pool folds only
@@ -123,6 +125,15 @@ visible list's order is the cull's atomics' and differs between any two frames. 
 each dispatch's list is read back from behind the slots and must be exactly the whole-list indices
 of the entries that dispatch placed. The scene must hold rigid, terrain, swaying and skinned
 entries on both sides, and the two id pictures must be the same.
+
+**What it read** (2026-12-02, `msvc-debug`): on the RTX 5090, under traced shadows 27 blocks for
+28 camera entries and under the maps 78 blocks (53 of them the cascades'), none differing, none
+unwritten, every list exactly its dispatch's placed entries, the id pictures the same, and no
+allocation or device buffer over the settled frames on either side; with the Titan Xp's profile
+(the maps) the same 78 blocks, none differing. With the one line of `deform_main` that reads an
+entry through the list taken out, it fails as it should: 3 of the 27 blocks and 53 of the 78 hold
+the sentinel and differ from the runs' side. The id pictures stayed the same even then, which is
+why the blocks are compared and not only the picture.
 
 **Memory, list on or off.** `deform_slots` carries the four lists whether the switch is on or not,
 so it doubles for every scene with a pool: four bytes more for every entry of the whole visible
@@ -164,30 +175,53 @@ counts what that pass's frames drew; on this walk all 240 of them drew a list ot
 pass's frame at the same index (`census_mismatched_frames` 240 of 240: the wind and the streaming
 move on between the two passes), so the shares are of the walk, not of the timed frames.
 
-## The pair on the forest's walk
+## The pairs on the forest
 
-**One pair, not three** (the forest staging was shared by five rows; each side is its own load):
-the same copied-out binary, `renderer.deform.dense=false` then `=true`, the walk resampled to 240
-frames flown three times after 60 warm-up frames, the census pass after it. **Never quiet**: other
-rows' builds and flights on the machine, and every figure an upper bound. The list-off side began
-with 11.7 to 12.3 GB of physical memory free after eight looks for 24 (other rows building, two
-other rows' flights ahead of it for the card); the list-on side began with 4.7 GB free after eight
-looks, two other rows' runs holding the card just before it. With the list on, a run's whole
-deform time lands in zone `deform` (view 0's), and `deform.1` to `deform.7` read zero; these
-flights draw one view, so the zones compare as they stand. Board power is
-`nvidia-smi`'s, the median of the samples at 80 % utilisation or more over the flight (30 and 31
-samples), which is another instrument than the owner's meter on the cable.
+**Three walk pairs and one standing pair**, flown interleaved (off, on, off, on, ...) on
+2026-12-01 and 12-02 between 23:00 and 02:30, each side its own load of the forest staging at the
+owner's settings (3840 × 2160, `--raster rt --shadows rt`, the bounce with its guide and memory,
+accumulation, micromaps), the same copied-out `msvc-release` engine-view on every side. That binary
+was built from the dense list's commit while the switch's default was still on, so every flight
+names `renderer.deform.dense` explicitly, `false` or `true`; the code it ran is the list's as
+committed. The walk is the grounded walk resampled to 240 frames, the standing pose the lake held
+for 150 s resampled the same way, each flown three times after 60 warm-up frames: 720 frames a
+side. **Never quiet, and every figure an upper bound**: other rows built and flew all night, other
+processes took 15 to 67 % of the CPU at a flight's start or end, and free physical memory stood
+under the 24 GB a staging load waits for at every start but one (4.7 to 22 GB, and 30 GB for the standing list-on side; the first pair's list-off
+side began at 11.7 to 12.3 GB with two other rows' flights ahead of it for the card, its list-on
+side at 4.7 GB). The first pair also ran the census pass after its timed frames.
 
-| Figure (ms, over 720 frames) | list off | list on |
-|---|---|---|
-| deform, median / mean / p95 | 0.564 / 1.033 / 2.080 | 0.357 / 0.594 / 1.083 |
-| motion (its pass and the motion pool), median / mean / p95 | 0.786 / 1.240 / 2.260 | 0.640 / 0.827 / 1.322 |
-| the frame's GPU total, median / mean / p95 | 19.95 / 20.70 / 26.14 | 20.29 / 20.12 / 24.69 |
-| board power, median W | 377 | 389 |
+How the figures are read from each frame's record: `deform` is the sum of the zones named `deform`
+(and `deform.1` to `deform.7`, which these one-view flights never have); `motion` the zones
+`motion` (the motion pass) and `motion pool`; the frame is the GPU span (`gpu_frame.span_ms`); each
+a median, mean and p95 over the 720 frames. With the list on, a run's whole deform time lands in
+zone `deform` (view 0's) whatever the views. Board power is `nvidia-smi`'s, the median of the
+samples at 80 % utilisation or more over the flight (25 to 31 of them), another instrument than
+the owner's meter on the cable.
 
-The two pools' zones fall by about a third at the median and by half at the p95, which is the
-size of what the list takes out (four groups in five do nothing). The frame's total moved by less
-than the flights' own spread (a single forest pose read 17.35 to 18.63 ms of span in four single
-flights on 2026-11-30), so this pair does not show the frame faster or slower, and the watts are
-inside that noise too. Three interleaved pairs, the standing pose, the meadow's pairs and one
-labelled capture a side are owed.
+| Walk (ms; median / mean / p95) | deform | motion | frame (GPU span) | board W |
+|---|---|---|---|---|
+| pair 1, list off | 0.582 / 1.036 / 2.098 | 0.811 / 1.248 / 2.291 | 20.33 / 21.00 / 26.46 | 375 |
+| pair 1, list on | 0.360 / 0.596 / 1.095 | 0.665 / 0.834 / 1.327 | 20.64 / 20.47 / 25.02 | 386 |
+| pair 2, list off | 0.832 / 1.154 / 2.192 | 1.115 / 1.398 / 2.457 | 21.36 / 21.42 / 26.87 | 383 |
+| pair 2, list on | 0.414 / 0.654 / 1.207 | 0.700 / 0.888 / 1.420 | 20.71 / 20.63 / 25.48 | 386 |
+| pair 3, list off | 0.757 / 1.117 / 2.183 | 0.997 / 1.355 / 2.439 | 20.75 / 21.14 / 26.70 | 379 |
+| pair 3, list on | 0.425 / 0.635 / 1.166 | 0.711 / 0.866 / 1.375 | 20.65 / 20.57 / 25.13 | 386 |
+
+| Standing, one pair (ms; median / mean / p95) | deform | motion | frame (GPU span) | board W |
+|---|---|---|---|---|
+| list off | 0.544 / 0.555 / 0.617 | 0.707 / 0.734 / 0.912 | 17.00 / 17.20 / 18.46 | 413 |
+| list on | 0.017 / 0.017 / 0.019 | 0.187 / 0.203 / 0.301 | 15.98 / 16.13 / 17.34 | 424 |
+
+**Walking**, the deform zone's median fell by 38 to 50 % and its p95 by about half in every pair,
+and the motion zones' median by 18 to 37 %; the frame's mean span fell 0.5 to 0.8 ms in every
+pair and its p95 1.4 to 1.6 ms, while its median moved +0.31, −0.65 and −0.10 ms, inside the flights'
+own spread (a single forest pose read 17.35 to 18.63 ms of span in four single flights on
+2026-11-30). **Standing**, nearly nothing at the lake deforms: the list's dispatch costs 0.017 ms
+where the runs' cost 0.544, the motion zones fall from 0.707 to 0.187 ms, and the span's median
+falls 1.03 ms, which is the two zones' 1.05 ms of saving to within the noise; that is one pair,
+not three, and the standing pose's counts were not taken. **The board drew 3 to 11 W more with the
+list on** in every pair, the same work done in less time; on the walk that is about 1 to 3 %.
+These are pairs on a machine that was never quiet; the frame's saving is shown in the means and
+the standing pair, not yet in a quiet median, which is what R302 asks for before the default
+moves. The meadow's pairs and a labelled capture a side were not flown.
