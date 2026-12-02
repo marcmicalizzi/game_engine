@@ -317,7 +317,7 @@ if(ENGINE_PWSH)
 
   # The merge gate and the step after it (T217): tools.gate is the module's functions and the
   # refusals that start one process (seconds), in every configuration; tools.gate_scenarios runs the
-  # real scripts over a throwaway repository whose tools/ are stand-ins (two minutes: no build, test,
+  # real scripts over a throwaway repository whose tools/ are stand-ins (eight minutes alone: no build, test,
   # container or device, and no push but to a bare repository beside it). The scripts are the same
   # in every configuration, so the scenarios are registered once, in msvc-debug (docs/ci/gate.md),
   # after every module has declared its switch (ENGINE_WITH_ECS is not defined yet here).
@@ -333,7 +333,10 @@ if(ENGINE_PWSH)
         COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
                 -File "${CMAKE_SOURCE_DIR}/tools/gate.Tests.ps1" -Part scenarios
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-      set_tests_properties(tools.gate_scenarios PROPERTIES LABELS "tools")
+      # Its own TIMEOUT (T263): the scenarios ran 447 to 494 s alone and 942 s beside a loaded
+      # machine once the occupancy step's gates joined them (T260), and CTest's default is 1500 s. A
+      # gate runs it beside a suite, so the number is said here and is twice the worst seen.
+      set_tests_properties(tools.gate_scenarios PROPERTIES LABELS "tools" TIMEOUT 3000)
     endif()
   endfunction()
   cmake_language(DEFER CALL _engine_register_gate_scenarios)
