@@ -158,6 +158,12 @@ times `lod_px`: at 10 px the step comes back at half the distance. Above about 2
 form never draws the coarse rung
 ([the steps, measured](../experiments/grass-sward.md#the-steps-between-the-swards-levels-g236)).
 
+**`sliver` (G255, off by default)** draws every near leaf as one triangle (two where cut), its base the
+leaf's width and its apex the tip, and every coarse blade as one sliver a shoot at the shoot's summed
+leaf width, so `blades_m2` may reach 32,768 and a fine-leaved grass can hide its ground; a patch names
+at most 65,535 motion parts (a vertex's 16 bits), and a recipe that leaves it off cooks the same bytes
+under the same key, since `canonical_flora_json` writes the field only when it is on
+([the design and its cost](../experiments/grass-kinds.md#the-design-costed)).
 The 2400/m² default budget still counts every emitted level and refuses an insufficient cap.
 Uncut default patches cost 1280 near + 768 coarse + at most 96 card triangles. Dense candidate
 recipes explicitly request a larger cap; no default quality tier silently spends that budget.

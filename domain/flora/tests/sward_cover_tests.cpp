@@ -1,3 +1,4 @@
+#include <domain/flora/flora.h>
 #include <domain/flora/sward.h>
 
 #include <doctest/doctest.h>
@@ -6,17 +7,17 @@
 #include <cmath>
 #include <string>
 
-// G255: what a sward hides of its ground from straight above, against what the real canopy it stands
-// for hides (grass-kinds.md, section 6, "The measure"). The cook writes both figures into a patch's
-// provenance (`blade_cover_from_above`, `target_cover_from_above`) and the leaves a square metre the
-// recipe's leaf would need (`blades_m2_for_target_cover`); this case holds them, profile by profile,
-// at the range's ceiling of 1,024 leaves a square metre.
+// G255: what a sward hides of its ground from straight above, against what the real canopy it
+// stands for hides (grass-kinds.md, section 6, "The measure"). The cook writes both figures into a
+// patch's provenance (`blade_cover_from_above`, `target_cover_from_above`) and the leaves a square
+// metre the recipe's leaf would need (`blades_m2_for_target_cover`); this case holds them, profile
+// by profile, at the range's ceiling of 1,024 leaves a square metre.
 using namespace engine;
 
 namespace {
 flora::Sward ceiling_recipe(const char* species) {
-  // The meadow's dense recipe (content/test-scenes/meadow/dense.flora.json) with the species swapped:
-  // a full-grown stand at the ceiling, as the forest proof of concept cooks its swards.
+  // The meadow's dense recipe (content/test-scenes/meadow/dense.flora.json) with the species
+  // swapped: a full-grown stand at the ceiling, as the forest proof of concept cooks its swards.
   flora::Sward p;
   p.species = species;
   p.seed = 8801;
@@ -42,10 +43,10 @@ Cover cover_of(const flora::Sward& p) {
   REQUIRE_MESSAGE(flora::solve_sward(p, mesh, &report, &error, nullptr, &levels), error);
   const flora::SwardFloor bed = flora::sward_default_floor(flora::sward_recipe_form(p));
   flora::SwardGround ground;
-  REQUIRE_MESSAGE(flora::bake_sward_ground_over(p, mesh, levels,
-                                                static_cast<f64>(report.leaf_area_index), bed, 256,
-                                                ground, &error),
-                  error);
+  REQUIRE_MESSAGE(
+      flora::bake_sward_ground_over(p, mesh, levels, static_cast<f64>(report.leaf_area_index), bed,
+                                    256, ground, &error),
+      error);
   // The target is the gap law for the canopy the bake stands for (the form's, or the drawn one's
   // where that is more).
   const f64 canopy = std::max(bed.canopy_lai, static_cast<f64>(report.leaf_area_index));
@@ -84,5 +85,73 @@ TEST_CASE("sward cover: the ceiling's cover from above, and the leaves the targe
     const Cover c = cover_of(ceiling_recipe(broad));
     CHECK(c.blade > .4);
     CHECK(c.needed < 3 * 1024);
+  }
+}
+
+TEST_CASE("sward cover: sliver leaves, one triangle each, and a coarse blade a shoot (G255)") {
+  // Off, the field enters no key: a recipe that does not name it keeps its source text.
+  flora::FloraFile file;
+  file.species = "sward";
+  file.sward = ceiling_recipe("red_fescue");
+  CHECK(flora::canonical_flora_json(file).find("sliver") == std::string::npos);
+  file.sward.sliver = true;
+  CHECK(flora::canonical_flora_json(file).find("\"sliver\":true") != std::string::npos);
+  // The ceiling is 1,024 a square metre for ribbons and 32,768 for slivers.
+  std::string why;
+  flora::Sward p = ceiling_recipe("red_fescue");
+  p.blades_m2 = 2048;
+  CHECK_FALSE(flora::sward_in_range(p, why));
+  p.sliver = true;
+  CHECK(flora::sward_in_range(p, why));
+  p.blades_m2 = 32768;
+  CHECK(flora::sward_in_range(p, why));
+  p.blades_m2 = 32769;
+  CHECK_FALSE(flora::sward_in_range(p, why));
+  // A 2 m cell at the sliver ceiling names more motion parts than a vertex's 16 bits hold.
+  p.blades_m2 = 32768;
+  p.cell_m = 2;
+  p.triangle_budget = 100000;
+  {
+    assets::MeshData mesh;
+    flora::TreeReport report;
+    std::string error;
+    CHECK_FALSE(flora::solve_sward(p, mesh, &report, &error, nullptr));
+    CHECK(error.find("motion parts") != std::string::npos);
+  }
+  // Red fescue at 16,384 sliver leaves a square metre: one triangle a leaf near, one a shoot of
+  // four leaves coarse, so the near rung is the leaves and the coarse a quarter of them; and the
+  // cover from above several times the ribbons' at the ceiling.
+  p = ceiling_recipe("red_fescue");
+  p.sliver = true;
+  p.blades_m2 = 16384;
+  p.triangle_budget = 21000;
+  assets::MeshData mesh;
+  flora::TreeLevels levels;
+  flora::TreeReport report;
+  std::string error;
+  REQUIRE_MESSAGE(flora::solve_sward(p, mesh, &report, &error, nullptr, &levels), error);
+  CHECK(report.sprays == 16384);
+  CHECK(levels.leaf_index_end / 3 == 16384);
+  REQUIRE(levels.levels.size() == 2);
+  CHECK(levels.levels[0].indices.size() / 3 == 16384 / 4);
+  const Cover ribbons = cover_of(ceiling_recipe("red_fescue"));
+  const Cover slivers = cover_of(p);
+  CHECK(slivers.blade > 3 * ribbons.blade);
+  // A sliver hides less than a ribbon leaf (a chord, no shoulder), so more of them are needed, but
+  // the sliver ceiling holds them: at 32,768 a square metre red fescue's tall sod comes within 0.02
+  // of its form's cover by the gap law.
+  CHECK(slivers.needed > ribbons.needed);
+  CHECK(1 - (1 - slivers.blade) * (1 - slivers.blade) > slivers.target - .02);
+  // The coarse slivers cover from a 30 degree view what the near leaves do, within the fit's
+  // quarter.
+  p.fit_lods = true;
+  REQUIRE_MESSAGE(flora::solve_sward(p, mesh, &report, &error, nullptr, &levels), error);
+  const auto measured = flora::measure_sward_coverage(mesh, levels);
+  for (u32 view = 0; view < 4; ++view) {
+    const f64 near = static_cast<f64>(measured.fraction[0][view]);
+    const f64 coarse = static_cast<f64>(measured.fraction[1][view]);
+    MESSAGE("view " << view << " near " << near << " coarse " << coarse);
+    CHECK(coarse > .7 * near);
+    CHECK(coarse < 1.3 * near);
   }
 }

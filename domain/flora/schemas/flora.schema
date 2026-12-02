@@ -784,7 +784,7 @@ struct Tree @version(3) {
 
 /// Grass ground cover (G90, docs/experiments/grass-sward.md). Dimensions come from the named
 /// species profile; budget controls sampled blades, never silently enlarges their near width.
-struct Sward @version(3) {
+struct Sward @version(4) {
   /// tall_fescue, perennial_ryegrass, timothy, cocksfoot, wood_melick, wavy_hairgrass, bent, red_fescue,
   /// tufted_hairgrass, mat_grass (G137).
   species: string = "perennial_ryegrass"
@@ -793,7 +793,8 @@ struct Sward @version(3) {
   variant: u32 = 0
   /// Square patch edge, metres: exactly 1 or 2; placement tiles must divide evenly by it.
   cell_m: f32 = 1.0 @unit(m)
-  /// Rendered blade samples per square metre, 16..1024; not biological tiller density.
+  /// Rendered blade samples per square metre, 16..1024 (16..32768 with `sliver`); not biological
+  /// tiller density.
   blades_m2: u32 = 256
   /// Density multiplier, 0.0625..1; family recipes use 0.25, 0.5, 0.75, 1.
   density: f32 = 1.0
@@ -837,6 +838,11 @@ struct Sward @version(3) {
   /// tussock_spacing_m; their length fraction is drawn from 0..between_growth.
   between_share: f32 = 0.0 @since(3)
   between_growth: f32 = 0.25 @since(3)
+  /// G255, a sward that covers its ground (grass-kinds.md, section 6): every near leaf one triangle
+  /// (two where cut), its base the leaf's width and its apex the tip, so blades_m2 may reach 32,768;
+  /// and every coarse blade one triangle standing for its shoot's leaves at their summed width. Off
+  /// by default, which draws today's ribbons and enters no key.
+  sliver: bool = false @since(4)
 }
 
 

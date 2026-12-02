@@ -23,6 +23,11 @@ No 0/3/8 m/s or gust acceptance is claimed from main's dimensionless CPU wind-st
 The measured frame-budget row belongs to the separately briefed engine integration; no invented
 baseline is entered here. The owner's captures and pair/shadow budgets remain the exit gate.
 
+`tall-sod-sliver` (G255) is the tall sod at 16,384 red fescue leaves a m² as one-triangle slivers,
+one coarse sliver a shoot (`sliver`, [the design](../../../docs/experiments/grass-kinds.md#the-design-costed)):
+the candidate for a fine-leaved sward that covers its ground; cook it with `-Recipe` beside `tall-sod`
+to compare.
+
 ## Dense cover and managed grass candidates
 
 The v5 continuation adds `dense`, `dense-low`, `mown`, `grazed`, `trodden`, `clumps` and `tall`

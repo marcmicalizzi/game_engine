@@ -34,12 +34,20 @@ struct Blade {
   f64 tip = 1;
   u32 group;
   u8 hue, age;
+  u32 shoot =
+      0;  // G255: the leaves of one shoot share it (a sliver's coarse blade stands for them)
+};
+// What fit_lods scales in one coarse blade: its rows of edge pairs, and whether a pointed tip
+// follows.
+struct CoarseShape {
+  u32 pairs;
+  bool apex;
 };
 SwardCoverage measure_sward_impl(const assets::MeshData& mesh, const TreeLevels& levels,
                                  const image::Image& card_image, u32 pixels, u32 first, u32 end,
                                  f64 across = .8660254037844386, f64 up = .5);
 void fit_lods(assets::MeshData& mesh, TreeLevels& levels, u32 coarse_first,
-              const Vector<Blade>& blades);
+              const Vector<CoarseShape>& shapes);
 
 // A quadratic centre line, normalized to the requested polyline arc length. Both rungs use
 // these same fine samples, so lowering tessellation does not redraw the plant's random choices.
@@ -121,6 +129,36 @@ void ribbon(const Blade& b, const Axis& fine, u32 segments, f64 width_scale, Emi
   }
 }
 
+// G255 (grass-kinds.md, section 6): a leaf as one triangle, the base `width` across the leaf's
+// first direction and the apex its tip, a straight chord of the curved axis; a cut leaf ends in a
+// flat edge at the width the ribbon keeps there, two triangles. Same winding and normal sense as
+// `ribbon`.
+void sliver(const Blade& b, const Axis& fine, f64 width, Emitter& emit) {
+  const u32 first = emit.mesh.positions.size();
+  const D3 base = fine.point.front();
+  const D3 top = fine.point.back();
+  const D3 side = normalized(cross(b.heading, k_up));
+  const D3 chord = top - base;
+  const D3 along = length_of(chord) > 1e-9 ? normalized(chord) : k_up;
+  const D3 normal = normalized(cross(side, along));
+  const D3 half = side * (width * .5);
+  emit.weight = 0;
+  emit.vertex(base - half, normal, 0, 0);
+  emit.vertex(base + half, normal, 1, 0);
+  emit.weight = 1;
+  if (b.tip < 1) {
+    const f64 taper = b.tip <= .65 ? 1 : (1 - b.tip) / .35;
+    const D3 flat = normalized(D3{side.x, 0, side.z}) * (width * taper * .5);
+    emit.vertex(top - flat, normal, 0, 1);
+    emit.vertex(top + flat, normal, 1, 1);
+    emit.triangle(first, first + 1, first + 2);
+    emit.triangle(first + 1, first + 3, first + 2);
+  } else {
+    emit.vertex(top, normal, .5, 1);
+    emit.triangle(first, first + 1, first + 2);
+  }
+}
+
 void card(const BakeView& view, u32 tile, u32 columns, u32 rows, u32 px, Emitter& emit) {
   const u32 first = emit.mesh.positions.size();
   const f64 u0 = (static_cast<f64>((tile % columns) * px) + 1) / (columns * px);
@@ -154,8 +192,8 @@ bool sward_in_range(const Sward& p, std::string& error) {
     field = "variant (0..15)";
   else if (p.cell_m != 1 && p.cell_m != 2)
     field = "cell_m (1 or 2)";
-  else if (p.blades_m2 < 16 || p.blades_m2 > 1024)
-    field = "blades_m2 (16..1024)";
+  else if (p.blades_m2 < 16 || p.blades_m2 > (p.sliver ? 32768u : 1024u))
+    field = "blades_m2 (16..1024, or 16..32768 with sliver)";
   else if (!(p.density >= .0625f && p.density <= 1))
     field = "density (0.0625..1)";
   else if (!(p.growth >= 0 && p.growth <= 1))
@@ -224,10 +262,18 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
   const u32 triangles =
       count * (blade_triangles(p.segments) + blade_triangles(2) + 2 * cut_extra) + groups * 6;
   const u32 budget = p.triangle_budget != 0 ? p.triangle_budget : 2400u * area;
-  if (triangles > budget) {
+  if (!p.sliver && triangles > budget) {
     if (error)
       *error = "engine.flora.Sward triangle_budget needs " + std::to_string(triangles) +
                " for all levels; lower blades_m2 explicitly";
+    return false;
+  }
+  // A vertex names its motion part in 16 bits (section 36): every leaf is one, and so is every
+  // bake group's cards.
+  if (count + groups > 65535u) {
+    if (error)
+      *error = "engine.flora.Sward needs " + std::to_string(count + groups) +
+               " motion parts, over 65,535; lower blades_m2 or cell_m";
     return false;
   }
   // Leaf material stays index 0: no bark, no collider, and no dependency on a material pack.
@@ -262,6 +308,22 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
   const u32 per_crown = (crown_blades + t_side * t_side - 1) / (t_side * t_side);
   const u32 t_crowns = tussock ? (crown_blades + per_crown - 1) / per_crown : 0;
   const f64 crown_r = static_cast<f64>(p.clump_radius_m);
+  // G255: a sliver sward's shoots (its coarse blades): a sod's tillers, a tussock's tillers by
+  // crown, and each leaf of the turf between its own. Exact for a sod; for a tussock at most a few
+  // over where the last crown holds fewer leaves.
+  const u32 lpt = p.leaves_per_tiller;
+  const u32 crown_shoots = (per_crown + lpt - 1) / lpt;
+  if (p.sliver) {
+    const u32 shoots = tussock ? t_crowns * crown_shoots + between : (count + lpt - 1) / lpt;
+    const u32 sliver_triangles = (count + shoots) * (1 + cut_extra) + groups * 6;
+    if (sliver_triangles > budget) {
+      out = {};
+      if (error)
+        *error = "engine.flora.Sward triangle_budget needs " + std::to_string(sliver_triangles) +
+                 " for all levels; lower blades_m2 explicitly";
+      return false;
+    }
+  }
   for (u32 i = 0; i < count; ++i) {
     Rng rng = stream_of(seed, i + 1);
     Blade b{};
@@ -272,6 +334,7 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
       const u32 tiller = i / p.leaves_per_tiller;
       Rng crng = stream_of(seed ^ 0x63726f776eull, crown + 1);
       Rng trng = stream_of(seed ^ 0x74696c6c6572ull, tiller + 1);
+      b.shoot = tiller;
       const u32 row_count = std::min(side, crowns - (crown / side) * side);
       const u32 rows = (crowns + side - 1) / side;
       const D3 centre{((crown % side + crng.unit()) / row_count - .5) * cell, 0,
@@ -290,6 +353,7 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
       const u32 tiller = local / p.leaves_per_tiller;
       Rng crng = stream_of(seed ^ 0x7475737365ull, crown + 1);
       Rng trng = stream_of(seed ^ 0x74696c6c6572ull, (static_cast<u64>(crown) << 20) + tiller + 1);
+      b.shoot = crown * crown_shoots + tiller;
       const f64 s = cell / t_side;
       const f64 slack = std::max(0.0, s - 2 * crown_r) * .4;
       const D3 centre{(crown % t_side + .5) * s - half + crng.symmetric() * slack, 0,
@@ -304,6 +368,7 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
     } else {
       // Short turf between the crowns, single leaves anywhere in the cell.
       Rng trng = stream_of(seed ^ 0x6265747765656eull, i + 1);
+      b.shoot = t_crowns * crown_shoots + (i - crown_blades);
       shoot_angle = trng.unit() * 2 * k_pi;
       b.root = D3{(trng.unit() - .5) * cell, 0, (trng.unit() - .5) * cell};
       leaf = 0;
@@ -370,7 +435,10 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
     begin_structural_part(emit, b.root, axis.tangent[0], axis.length, geometry::k_motion_no_parent,
                           0, 0, 0);
     const u32 first = out.indices.size();
-    ribbon(b, axis, p.segments, 1, emit);
+    if (p.sliver)
+      sliver(b, axis, b.width, emit);
+    else
+      ribbon(b, axis, p.segments, 1, emit);
     ranges.push_back({first, out.indices.size() - first});
   }
   const u32 near_end = out.indices.size();
@@ -412,10 +480,23 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
   // Empty jobs distinguish a geometric rung from baked impostors in the sward build.
   // Keep every shoot and its width. Removing leaves from unrelated crowns made sparse
   // patches shift across the LOD boundary; reduce curve sampling instead.
+  // G255: a sliver sward's coarse rung is one sliver a shoot, on its first leaf's axis at the
+  // shoot's summed leaf width: a drawn blade standing for the leaves it no longer draws one by one.
+  Vector<CoarseShape> shapes;
   for (u32 i = 0; i < count; ++i) {
-    emit.part = i;
     const u32 before = out.indices.size();
-    ribbon(blades[i], axes[i], 2, 1, emit);
+    emit.part = i;
+    if (p.sliver) {
+      if (i > 0 && blades[i].shoot == blades[i - 1].shoot) continue;
+      f64 width = 0;
+      for (u32 j = i; j < count && blades[j].shoot == blades[i].shoot; ++j)
+        width += blades[j].width;
+      sliver(blades[i], axes[i], width, emit);
+      shapes.push_back({blades[i].tip < 1 ? 2u : 1u, blades[i].tip == 1});
+    } else {
+      ribbon(blades[i], axes[i], 2, 1, emit);
+      shapes.push_back({blades[i].tip < 1 ? 3u : 2u, blades[i].tip == 1});
+    }
     for (u32 t = before; t < out.indices.size(); t += 3)
       coarse.element_of_triangle.push_back(element_of_group[blades[i].group]);
   }
@@ -504,7 +585,7 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
   cards.texel_m = profile.length_max_m / (2 * p.card_px);
   cards.parallax_m = cards.error;
   chain.levels.push_back(std::move(cards));
-  if (p.fit_lods) fit_lods(out, chain, coarse_first_vertex, blades);
+  if (p.fit_lods) fit_lods(out, chain, coarse_first_vertex, shapes);
   if (attributes != nullptr) {
     for (u32 v = 0; v < parts.vertex_part.size(); ++v) {
       const u32 part = parts.vertex_part[v];
@@ -1021,7 +1102,7 @@ SwardCoverage measure_sward_impl(const assets::MeshData& mesh, const TreeLevels&
 }
 
 void fit_lods(assets::MeshData& mesh, TreeLevels& levels, u32 coarse_first,
-              const Vector<Blade>& blades) {
+              const Vector<CoarseShape>& shapes) {
   // Cold cook only. Four directions prevent fitting one flattering side; the public 256 px
   // probe independently measures the result. This fits area, not pixelwise shape or parallax.
   constexpr u32 pixels = 128;
@@ -1042,17 +1123,16 @@ void fit_lods(assets::MeshData& mesh, TreeLevels& levels, u32 coarse_first,
     const f64 next = std::clamp(width * near_sum / coarse_sum, .75, 1.25);
     if (std::abs(next - width) < .001) break;
     const f32 factor = static_cast<f32>(next / width);
-    // Each ribbon is pairs of edge vertices, optionally followed by one pointed tip.
+    // Each coarse blade is pairs of edge vertices, optionally followed by one pointed tip.
     u32 at = coarse_first;
-    for (const auto& blade : blades) {
-      const u32 pairs = blade.tip < 1 ? 3u : 2u;
-      for (u32 row = 0; row < pairs; ++row) {
+    for (const CoarseShape& shape : shapes) {
+      for (u32 row = 0; row < shape.pairs; ++row) {
         const Vec3 centre = (mesh.positions[at] + mesh.positions[at + 1]) * .5f;
         mesh.positions[at] = centre + (mesh.positions[at] - centre) * factor;
         mesh.positions[at + 1] = centre + (mesh.positions[at + 1] - centre) * factor;
         at += 2;
       }
-      if (blade.tip == 1) ++at;
+      if (shape.apex) ++at;
     }
     width = next;
     measured = measure_sward_impl(mesh, levels, empty, pixels, 1, 2);

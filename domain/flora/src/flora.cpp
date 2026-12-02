@@ -417,6 +417,15 @@ std::string canonical_flora_json(const FloraFile& file) {
     const JsonValue* value = whole.find(key);
     if (value != nullptr && !value->is_null()) canonical.set(key, *value);
   }
+  // G255: a sward field added since version 3 enters the key only away from its default, so a
+  // recipe that does not use it keeps the key, and the derived data, it had (flora.md, "Grass
+  // sward").
+  if (JsonValue* sward = canonical.find("sward"); sward != nullptr && !file.sward.sliver) {
+    JsonValue kept = JsonValue::object();
+    for (const auto& [name, field] : sward->as_object())
+      if (name != "sliver") kept.set(name, field);
+    *sward = std::move(kept);
+  }
   if (!file.regeneration && !detail::is_tree_species(file.species) && file.tree.age_years > 0)
     canonical.set("tree", schema::to_json(file.tree));
   JsonWriteOptions compact;
