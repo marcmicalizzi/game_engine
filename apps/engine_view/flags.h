@@ -258,12 +258,24 @@ using FlagLand = FlagResult (*)(Options& options, const FlagArgs& in);
 
 // One row. `help` is the flag's block of the usage's descriptions, starting "  <name>" and ending
 // in a newline, or empty where another row's block or the synopsis alone says it (`--normal-seams`
-// in
-// `--uv-seams`'s, `--width` in the synopsis); the descriptions are the non-empty blocks in table
+// in `--uv-seams`'s, `--width` in the synopsis); the descriptions are the non-empty blocks in table
 // order. `example` is a value list a test passes, space-separated, one per value taken. `alias` is
 // a second spelling (`-h`). `land_when_missing`: the land function is called with the values it got
 // when the last is missing, after the "needs a value" line (one row prints a line of its own too).
 struct Flag {
+  // A constructor rather than an aggregate's defaults: Clang's -Wmissing-field-initializers refuses
+  // a braced row that leaves the last two out, and most rows have neither.
+  constexpr Flag(std::string_view flag_name, FlagTakes flag_takes, FlagLand flag_land,
+                 std::string_view flag_example, std::string_view flag_help,
+                 std::string_view flag_alias = {}, bool lands_missing = false) noexcept
+      : name(flag_name),
+        takes(flag_takes),
+        land(flag_land),
+        example(flag_example),
+        help(flag_help),
+        alias(flag_alias),
+        land_when_missing(lands_missing) {}
+
   std::string_view name;
   FlagTakes takes = FlagTakes::nothing;
   FlagLand land = nullptr;
