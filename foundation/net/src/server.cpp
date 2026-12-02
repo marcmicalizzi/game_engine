@@ -217,6 +217,14 @@ void Server::serve(Connection& connection, Socket socket) {
     if (!room) {
       ws.close(close_code::k_try_again_later, "too many connections");
     } else if (!handler_->accept(connection.id, request, code, reason)) {
+      // **The place goes back before the close** (net.md, "A refused connection gives its place
+      // back"): a connection the handler refused has proved nothing, so while its close lingers it
+      // is pending again — one the next newcomer past `k_max_pending` may shut — and never one of
+      // the accepted ones a client needs a place among.
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        connection.established = false;
+      }
       ws.close(code, reason);
     } else {
       {

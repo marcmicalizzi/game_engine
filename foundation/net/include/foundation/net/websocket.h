@@ -144,8 +144,9 @@ class WebSocket {
   // `ping_between`: what the tests use to prove reassembly, and nothing else needs. Each frame
   // takes the send lock on its own, so it is not for a connection another thread also sends on.
   bool send_fragmented(Opcode opcode, std::string_view data, usize fragment, bool ping_between);
-  // Sends a close frame with `code` and `reason` (at most 123 bytes of it), once, and waits up to
-  // `linger_ms` for the peer's close before the socket is shut. `close_code()` is then `code`.
+  // Sends a close frame with `code` and `reason` (at most 123 bytes of it), once, and waits for the
+  // peer's close before the socket is shut: `linger_ms` in all, one deadline however many frames
+  // the peer sends meanwhile. `close_code()` is then `code`.
   void close(u16 code, std::string_view reason, i32 linger_ms = 1000);
 
   bool open() const noexcept { return socket_.valid() && !closed_; }

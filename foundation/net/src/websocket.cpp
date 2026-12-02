@@ -3,6 +3,8 @@
 #include <core/platform/random.h>
 #include <foundation/net/websocket.h>
 
+#include <chrono>
+
 namespace engine::net {
 
 namespace {
@@ -391,8 +393,12 @@ void WebSocket::close(u16 code, std::string_view reason, i32 linger_ms) {
     payload.append(reason.substr(0, 123));
     (void)send_frame(Opcode::Close, payload, true);
   }
-  // Wait for the peer's close, dropping anything before it; a peer that never answers gets the
-  // linger and no more.
+  // Wait for the peer's close, dropping anything before it. **The linger is one deadline for the
+  // whole wait** (net.md, "A refused connection gives its place back"): a wait for each piece let a
+  // peer that sends a ping a second and never answers the close hold the connection, and its
+  // thread, for as long as it liked.
+  using steady = std::chrono::steady_clock;
+  const steady::time_point deadline = steady::now() + std::chrono::milliseconds(linger_ms);
   Frame frame;
   u8 chunk[4096];
   for (;;) {
@@ -406,7 +412,9 @@ void WebSocket::close(u16 code, std::string_view reason, i32 linger_ms) {
       if (frame.opcode == Opcode::Close) break;
       continue;
     }
-    if (socket_.wait_readable(linger_ms) <= 0) break;
+    const i64 left =
+        std::chrono::duration_cast<std::chrono::milliseconds>(deadline - steady::now()).count();
+    if (left <= 0 || socket_.wait_readable(static_cast<i32>(left)) <= 0) break;
     const i64 n = socket_.receive(std::span<u8>(chunk, sizeof(chunk)));
     if (n <= 0) break;
     buffer_.append(reinterpret_cast<const char*>(chunk), static_cast<usize>(n));

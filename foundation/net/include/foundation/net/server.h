@@ -69,7 +69,8 @@ class Server {
   // with 1013. Connections the handler has not accepted yet (sending their request head, a plain
   // GET being answered) are at most `k_max_pending`; a new one past that shuts down the oldest of
   // them, so a local process holding silent sockets open delays a client by one eviction rather
-  // than refusing it for the head timeout. Together they bound the threads.
+  // than refusing it for the head timeout. A connection the handler refused is pending again for
+  // its close, which lingers one deadline (WebSocket::close). Together they bound the threads.
   static constexpr u32 k_max_connections = 32;
   static constexpr u32 k_max_pending = 16;
   // How long a connection may take to send its request head.
@@ -113,7 +114,8 @@ class Server {
     std::intptr_t handle = Socket::k_invalid;  // for stop(), valid while `done` is false
     std::atomic<bool> done{false};
     // Guarded by the server's `mutex_`: the handler accepted it (or is accepting it), so it counts
-    // against `k_max_connections`; or it was shut down to make room for a newer pending one.
+    // against `k_max_connections`. A refused one gives it back before its close, and lingers as a
+    // pending one (net.md, "A refused connection gives its place back").
     bool established = false;
     // Written under `mutex_`; read by the connection's own thread without it, between the slices
     // of its head read (http.h, `read_http_request`'s `stop`), so its thread ends when it is shut.

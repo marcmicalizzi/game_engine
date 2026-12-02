@@ -317,6 +317,113 @@ TEST_CASE("net: silent sockets do not keep a client off the server") {
 
 namespace {
 
+// A peer that speaks the upgrade and its frames on a raw socket, so it can do what `WebSocket`
+// never does: leave the server's close unanswered and go on sending.
+struct RawPeer {
+  Socket socket;
+  bool ended = false;  // the server shut the connection: a read saw its end, or a send failed
+};
+
+// The upgrade on a raw socket, read until the server's close frame has begun after its 101: the
+// server's thread for this connection has then passed its handler and is lingering in its close.
+bool refused_raw_upgrade(u16 port, RawPeer& peer, std::string& error) {
+  if (!connect_loopback(port, peer.socket, error)) return false;
+  const std::string request =
+      "GET /?refuse=trickle HTTP/1.1\r\nHost: 127.0.0.1:" + std::to_string(port) +
+      "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+      "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+      "Sec-WebSocket-Version: 13\r\n\r\n";
+  if (!peer.socket.send_all(request)) {
+    error = "could not send the upgrade";
+    return false;
+  }
+  std::string got;
+  u8 chunk[1024];
+  for (u32 reads = 0; reads < 64; ++reads) {
+    const usize head = got.find("\r\n\r\n");
+    if (head != std::string::npos && got.size() > head + 4) {
+      if (static_cast<u8>(got[head + 4]) == 0x88u) return true;  // FIN | close
+      error = "the server's first frame was not a close";
+      return false;
+    }
+    if (peer.socket.wait_readable(10000) <= 0) break;
+    const i64 n = peer.socket.receive(std::span<u8>(chunk, sizeof(chunk)));
+    if (n <= 0) break;
+    got.append(reinterpret_cast<const char*>(chunk), static_cast<usize>(n));
+  }
+  error = "no close after the upgrade: '" + got.substr(0, 64) + "'";
+  return false;
+}
+
+// One masked ping on each peer the server has not shut yet, and a look (no wait) for the end of
+// each; the number of peers ended so far.
+u32 ping_round(Vector<RawPeer>& peers) {
+  static constexpr u8 k_mask[4] = {0x11, 0x22, 0x33, 0x44};
+  std::string ping;
+  encode_frame(Opcode::Ping, "still here", true, k_mask, ping);
+  u32 ended = 0;
+  for (RawPeer& p : peers) {
+    if (!p.ended && !p.socket.send_all(ping)) p.ended = true;
+    u8 chunk[256];
+    while (!p.ended && p.socket.wait_readable(0) > 0) {
+      if (p.socket.receive(std::span<u8>(chunk, sizeof(chunk))) <= 0) p.ended = true;
+    }
+    ended += p.ended ? 1u : 0u;
+  }
+  return ended;
+}
+
+}  // namespace
+
+// net.md, "A refused connection gives its place back" (roadmap A70 (1), from the outside review of
+// 2026-11-29). A connection's place among the accepted ones was taken before the handler was asked
+// and kept through the close of a refusal, and that close lingered a second *for each frame* the
+// peer sent: 32 peers with a bad token and a ping now and then held every place, and every later
+// client was closed with 1013. Now the place goes back before the close and the close lingers one
+// deadline. The peers ping every 50 ms, well inside the linger, until the server shuts them; the
+// bound on that is a count of rounds (200, ten seconds) that only a failure reaches.
+TEST_CASE("net: refused peers that keep pinging hold no place and are cut at one deadline") {
+  EchoHandler handler;
+  Server server;
+  std::string error;
+  REQUIRE_MESSAGE(server.start(0, handler, error), error);
+  Vector<RawPeer> peers;
+  peers.reserve(Server::k_max_connections);
+  for (u32 i = 0; i < Server::k_max_connections; ++i) {
+    RawPeer& p = peers.emplace_back();
+    REQUIRE_MESSAGE(refused_raw_upgrade(server.port(), p, error), error);
+  }
+  // The trickle runs beside the newcomer, so its pings keep every lingering close alive as long as
+  // a per-frame linger would let them.
+  constexpr u32 k_rounds = 200;
+  u32 ended = 0;
+  u32 rounds = 0;
+  std::thread trickle([&] {
+    for (; rounds < k_rounds; ++rounds) {
+      ended = ping_round(peers);
+      if (ended == peers.size()) break;
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+  });
+  // The 33rd connection, with its handshake good: accepted and echoed, never 1013.
+  WebSocket ws;
+  const bool connected = websocket_connect(server.port(), "/", {}, ws, error);
+  CHECK_MESSAGE(connected, error);
+  Message m;
+  const bool echoed = connected && ws.send_text("through") && ws.receive(m, 10000);
+  CHECK_MESSAGE(echoed, "closed " << ws.close_code() << ": " << ws.close_reason());
+  if (echoed) CHECK(m.data == "echo:7:through");
+  if (connected && echoed) ws.close(close_code::k_normal, "done");
+  // Every trickling peer is shut by the server while it is still pinging.
+  trickle.join();
+  CHECK(ended == Server::k_max_connections);
+  MESSAGE("the peers were all shut within " << rounds << " rounds of 50 ms");
+  server.stop();
+  CHECK(server.connections() == 0);
+}
+
+namespace {
+
 // Answers "ok" and remembers which connection asked, so a test can push to it.
 class PushHandler final : public ServerHandler {
  public:
