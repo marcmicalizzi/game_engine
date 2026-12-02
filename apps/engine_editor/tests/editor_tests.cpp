@@ -35,14 +35,18 @@
 #include <test_paths.h>
 #include <test_temp_dir.h>
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <span>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 using namespace engine;
@@ -2002,6 +2006,140 @@ TEST_CASE("engine-editor: a rotate drag previews, then commits one turn; keys sw
     CHECK_FALSE(rebuilt);
   }
   device.destroy();
+}
+
+// protocol.md, "The editor's methods" (roadmap A70 (2), from the outside review of 2026-11-29):
+// `editor.pick_file` waits for the editor's frame with the dispatch lock let go, and another
+// connection's request runs meanwhile, setting the context's connection for itself and putting 0
+// back. The method kept neither its connection nor its lock, so the rest of its caller's batch ran
+// as connection 0 (stdio: past the identity gate and a credential's role gate); and it adopted the
+// editor's lock whether or not its caller held it. The dialog here is the test's own: this thread
+// plays the frame, answering the request it sees pending; no window, no platform dialog.
+TEST_CASE("engine-editor: pick_file's wait keeps its caller's connection and lock") {
+  const test::TempDir tmp("engine_editor_pick_wait");
+  editor::EditorDocument document;
+  make_fixture(document, tmp.path());
+  editor::EditorState state;
+  state.document = &document;
+  std::mutex lock;
+  state.lock = &lock;
+  state.dialogs = true;  // the test answers; nothing opens a window
+  protocol::Dispatcher dispatcher(
+      protocol::Context{&document.sessions(), nullptr, nullptr, &state, nullptr});
+  protocol::add_builtin_methods(dispatcher);
+  editor::add_editor_methods(dispatcher);
+  // The frame's half of the dialog: up to `attempts` looks, ten milliseconds apart, for a request
+  // that is pending and not answered; answers it with `chosen` (empty: cancelled). True when it
+  // did.
+  const auto answer_pick = [&](u32 attempts, const std::string& chosen, std::atomic<bool>* done) {
+    for (u32 look = 0; look < attempts; ++look) {
+      {
+        std::lock_guard<std::mutex> held(lock);
+        if (state.pick_pending && !state.pick_answered) {
+          state.pick_path = chosen;
+          state.pick_answered = true;
+          state.pick_done.notify_all();
+          return true;
+        }
+      }
+      if (done != nullptr && done->load()) return false;
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return false;
+  };
+
+  SUBCASE(
+      "a second connection's request during the dialog leaves the first caller's batch its own") {
+    protocol::Listener listener(dispatcher, lock);
+    // Destroyed before the listener, on every way out of the subcase: a request still waiting on
+    // its dialog is answered, so the listener's stop never waits on it.
+    struct Unblock {
+      editor::EditorState& s;
+      std::mutex& m;
+      ~Unblock() {
+        {
+          std::lock_guard<std::mutex> held(m);
+          s.closing = true;
+        }
+        s.pick_done.notify_all();
+      }
+    } unblock{state, lock};
+    std::string error;
+    REQUIRE_MESSAGE(listener.start(0, "", document.session().id(), error), error);
+    const std::pair<std::string, std::string> token[] = {{"X-Engine-Token", listener.token()}};
+    net::WebSocket a;
+    net::WebSocket b;
+    REQUIRE_MESSAGE(net::websocket_connect(listener.port(), "/", token, a, error), error);
+    REQUIRE_MESSAGE(net::websocket_connect(listener.port(), "/", token, b, error), error);
+    const auto you = [](net::WebSocket& ws, std::string_view text) -> i64 {
+      net::Message m;
+      if (!ws.send_text(text) || !ws.receive(m, 60000)) return -1;
+      JsonValue reply;
+      if (!parse_json(m.data, reply).ok || reply.find("result") == nullptr) return -1;
+      return reply.find("result")->find("you")->as_int();
+    };
+    const std::string list = R"({"jsonrpc":"2.0","id":9,"method":"client.list"})";
+    const i64 a_id = you(a, list);
+    const i64 b_id = you(b, list);
+    REQUIRE(a_id > 0);
+    REQUIRE(b_id > 0);
+    REQUIRE(a_id != b_id);
+    // A's batch: the dialog, then a call that says which connection it ran as.
+    REQUIRE(a.send_text(R"([{"jsonrpc":"2.0","id":1,"method":"editor.pick_file","params":{}},)"
+                        R"({"jsonrpc":"2.0","id":2,"method":"client.list"}])"));
+    // While A waits on its dialog (seen pending, not yet answered), B is served.
+    bool pending = false;
+    for (u32 a_look = 0; a_look < 1000 && !pending; ++a_look) {
+      {
+        std::lock_guard<std::mutex> held(lock);
+        pending = state.pick_pending;
+      }
+      if (!pending) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    CHECK(pending);
+    CHECK(you(b, list) == b_id);
+    // The dialog is cancelled; A's batch finishes as A.
+    CHECK(answer_pick(1000, std::string(), nullptr));
+    net::Message m;
+    REQUIRE_MESSAGE(a.receive(m, 60000), a.close_reason());
+    JsonValue batch;
+    REQUIRE_MESSAGE(parse_json(m.data, batch).ok, m.data);
+    REQUIRE(batch.is_array());
+    i64 second_ran_as = -1;
+    for (u32 i = 0; i < batch.size(); ++i) {
+      const JsonValue& r = batch[i];
+      if (r.find("id") == nullptr || r.find("id")->as_int() != 2) continue;
+      REQUIRE_MESSAGE(r.find("result") != nullptr, write_json(r));
+      second_ran_as = r.find("result")->find("you")->as_int();
+    }
+    CHECK(second_ran_as == a_id);
+    a.close(net::close_code::k_normal, "done");
+    b.close(net::close_code::k_normal, "done");
+    listener.stop();
+  }
+
+  SUBCASE("a caller that names no dispatch lock gets no dialog") {
+    // This thread holds the editor's lock, as a frame would, but the call names none (an
+    // in-process dispatch): the method must not wait on a lock it was not given. The frame's half
+    // runs beside it, to show a wait if one starts; it gives up once the call has returned.
+    std::atomic<bool> returned{false};
+    bool asked = false;
+    std::thread frame([&] { asked = answer_pick(1000, tmp.file("chosen.gltf"), &returned); });
+    std::string out;
+    {
+      std::lock_guard<std::mutex> held(lock);
+      CHECK(dispatcher.context().dispatch_lock == nullptr);
+      out = dispatcher.dispatch_text(
+          R"({"jsonrpc":"2.0","id":3,"method":"editor.pick_file","params":{}})");
+    }
+    returned.store(true);
+    frame.join();
+    CHECK_FALSE(asked);
+    JsonValue reply;
+    REQUIRE_MESSAGE(parse_json(out, reply).ok, out);
+    REQUIRE_MESSAGE(reply.find("result") != nullptr, out);
+    CHECK(reply.find("result")->find("path")->is_null());
+  }
 }
 
 TEST_CASE("engine-editor: editor.tool, editor.pick_file and editor.import_mesh") {

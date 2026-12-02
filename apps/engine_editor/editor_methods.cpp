@@ -152,7 +152,11 @@ bool editor_pick_file(protocol::Context& ctx, const protocol::EditorPickFilePara
                       protocol::EditorPickFileResult& r, protocol::RpcError& error) {
   EditorState& state = state_of(ctx);
   r.path.reset();
+  // A dialog only for a caller that holds the lock the frame takes: the listener names it for each
+  // request (`Context::dispatch_lock`). Waiting lets that lock go, so a caller holding none (an
+  // in-process dispatcher, a test) would release a lock it does not own; it is answered null.
   if (!state.dialogs || state.lock == nullptr || state.closing) return true;
+  if (ctx.dispatch_lock != state.lock) return true;
   if (state.pick_pending) {
     error = protocol::make_error(protocol::codes::k_unavailable,
                                  "editor.pick_file: a dialog is already open");
@@ -164,10 +168,22 @@ bool editor_pick_file(protocol::Context& ctx, const protocol::EditorPickFilePara
   state.pick_pending = true;
   state.pick_answered = false;
   // The dispatch lock is this thread's (the listener took it); waiting releases it, so the frame
-  // goes on drawing and shows the dialog, and takes it back before the answer is read.
-  std::unique_lock<std::mutex> held(*state.lock, std::adopt_lock);
-  state.pick_done.wait(held, [&] { return state.pick_answered || state.closing; });
-  (void)held.release();
+  // goes on drawing and shows the dialog, and takes it back before the answer is read. **The
+  // request's own fields go with the lock and come back with it** (protocol.md, "Work outside the
+  // dispatch lock"; roadmap A70 (2)): another connection's request runs while the dialog is open,
+  // and the listener sets `connection` for it and puts 0 back after, so without this the rest of
+  // this caller's batch ran as connection 0 — stdio, past the identity gate and a credential's
+  // role gate.
+  const u64 connection = ctx.connection;
+  ctx.connection = 0;
+  ctx.dispatch_lock = nullptr;
+  {
+    std::unique_lock<std::mutex> held(*state.lock, std::adopt_lock);
+    state.pick_done.wait(held, [&] { return state.pick_answered || state.closing; });
+    (void)held.release();
+  }
+  ctx.connection = connection;
+  ctx.dispatch_lock = state.lock;
   state.pick_pending = false;
   // The file's name to show, and a grant to import it by: the chosen file's own path never
   // crosses the protocol (the shell's page, a browser tab and an agent read the same answer).

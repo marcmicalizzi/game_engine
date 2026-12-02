@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "A70",
+  "reason": "A70 (2): protocol.md says, under editor.pick_file, that its wait keeps its caller's connection and lock, and why: the review of 2026-11-29 found the rest of a batch running as stdio",
+  "date": "2026-12-01",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/protocol.md": 726
+  }
+}
