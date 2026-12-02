@@ -5,7 +5,8 @@
 // draw's bytes; `modules` is the one draw's picture to what two modules' arithmetic can differ by
 // (a code on a handful of pixels, and none measured); the wet class holds every pixel the water
 // module wets (drawn by the plain module it is not the picture, and only the wet class's pixels
-// move); and every pixel has a class that is drawn.
+// move); every pixel has a class that is drawn; and each class by a pipeline of its own (R287,
+// `renderer.resolve.class_fold`) is the one draw's bytes.
 
 #include <core/math/math.h>
 #include <core/math/world.h>
@@ -123,6 +124,15 @@ TEST_CASE("resolve classes: a basin's ground by the module without water is the 
   rd.width = k_width;
   rd.height = k_height;
   REQUIRE_MESSAGE(renderer.create(device, scene, resolved, rd, &error), error);
+  // R287 (`renderer.resolve.class_fold`): a second renderer on the same scene, each class drawn by
+  // a pipeline of its own with the class a constant. The renderer's own case holds it under hills
+  // and sky, which hold only the sky and rigid classes; here it is held on the water and wet
+  // classes as well (the basin's ground is the rigid class: no layered, alpha-tested or deformed
+  // pixel), and every class has its pipeline, the water classes included.
+  ScopedTunable fold("renderer.resolve.class_fold", "true");
+  SceneRenderer folded;
+  REQUIRE_MESSAGE(folded.create(device, scene, resolved, rd, &error), error);
+  CHECK(folded.resolve_classes_folded() == gfx::k_resolve_class_all);
 
   constexpr u32 k_base = gfx::k_resolve_class_all & ~gfx::k_resolve_class_water_mask;
   const u32 water = static_cast<u32>(gfx::ResolveClass::Water);
@@ -172,6 +182,16 @@ TEST_CASE("resolve classes: a basin's ground by the module without water is the 
     CHECK(renderer.resolve_classes_drawn() == gfx::k_resolve_class_all);
     CHECK(renderer.resolve_classes_plain() == 0);
     CHECK(draws.color == one.color);
+
+    // Every class by its own folded pipeline: the one draw's bytes, water and wet ground included.
+    CapturedFrame by_fold;
+    REQUIRE_MESSAGE(folded.capture(frame, CaptureChannels{}, by_fold, &error), error);
+    CHECK(folded.resolve_classes_drawn() == gfx::k_resolve_class_all);
+    const Apart fold_apart = apart(by_fold, one);
+    MESSAGE(name << ": folded against the one draw, " << fold_apart.pixels
+                 << " pixels differ, worst " << fold_apart.worst);
+    REQUIRE(by_fold.color.size() == one.color.size());
+    CHECK(by_fold.color == one.color);
 
     // The classes that cannot touch water by the module without it.
     mode.set("modules");
