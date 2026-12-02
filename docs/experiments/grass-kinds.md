@@ -508,10 +508,83 @@ largest step a person sees, mown turf by the third and fourth rows; G239 is what
 street; G240–G242 are variety, which is data once the light and
 the levels are right; G243 and G244 are the world's arrangement.
 
+## 6. A sward that covers its ground (G255)
+
+**Row** G255, 2026-12-01. **The owner's words**, as the forest proof of concept reports them (its need
+190, the same day): "i can see significantly more terrain than grass in all cases". At the range's
+ceiling, 1,024 leaves a square metre (`sward_in_range`), the cook's own `blade_cover_from_above` reads
+0.07–0.10 for red fescue, 0.02–0.05 for mat-grass, 0.01 for wavy hair-grass and 0.06–0.08 for bent,
+against 0.67 for cocksfoot and 0.78 for tall fescue (the forest's cooks). This section is the
+grounding (read before the design was written), the measure, and the design; the sources are read as
+section 2's are, and every number carries its status word.
+
+### What a closed sward holds, by species
+
+| Quantity | Value | Conditions | Source | Status |
+|---|---|---|---|---|
+| Red fescue, tillers a m² | **32,900–63,300** (ssp. *rubra* mixtures lowest, ssp. *trichophylla* highest) | amenity lawn, mown at 3 cm, sown at 40,000 seeds a m², three years | Svobodová, Martinek, Králíková, Našinec and Šantrůček 2013, *Czech J. Genet. Plant Breed.* 49(2):70–76, [AGRIS record](https://agris.fao.org/search/en/records/65dfaf300f3e94b9e5db5a3f) | abstract |
+| Tufted hair-grass, tillers a m² | 45,000 falling to 30,000 | the same trial, in monoculture | same | abstract |
+| Perennial ryegrass, tillers a m² | about 5,000 (50 million a hectare) | an established dairy pasture grazed at 2.5–3 leaves | [DairyNZ, "Ryegrass"](https://dairynz.co.nz/feed/pasture-species/ryegrass) | read |
+| Perennial ryegrass, tillers a m² | 5,815–7,414; tall fescue about 3,080 | field swards | Praat 1995 (grass-sward.md, "Sources and chosen bounds") | read |
+| Live leaves a tiller | ryegrass "can only maintain 3 live leaves", a new one about every 8 days in mid-spring | NZ pasture | DairyNZ, same page | read |
+| Live leaves a tiller | cocksfoot: defoliate "at or before 4–5 fully expanded live leaves" | dryland, Tasmania | Turner, Donaghy and Lane 2005, IGC, [UKnowledge](https://uknowledge.uky.edu/igc/20/themeA/164) | abstract |
+| Live leaves a tiller | common bent held more leaves a tiller than ryegrass from June on (no count) | sheep-grazed swards held at 4 and 8 cm, Scotland | Marriott and Barthram, [FAO v9968e](https://www.fao.org/4/v9968e/v9968e0g.htm) | read |
+| Leaf area index, grassland | 1.71 (0.29–5.0) | the grassland biome's records | Scurlock, Asner and Gower 2001 (grass-sward.md) | read |
+| Leaf area index, biomes | grassland the second-lowest biome after desert (1.3 ± 0.9) | about 1,000 records | Asner, Scurlock and Hicke 2003, via [BioNumbers 113517](https://bionumbers.hms.harvard.edu/bionumber.aspx?id=113517) | read (the ranking and the desert's value only) |
+| Mat-grass cover | 10–15 % *Nardus* in the acid grassland studied; the grasses between tussocks held at 4–7 cm | Scotland, 4.5 years, goats against sheep | Grant and others 1996, *J. Appl. Ecol.* 33, summarised by [Conservation Evidence 585](https://conservationevidencejournal.com/individual-study/585) | read (a secondary summary) |
+| Bare ground and moss under grazing | bare ground fell and moss cover fell with the sward's depth and shade after sheep were taken off | an English upland exclosure | the Moor House sward-structure report, [ERA Edinburgh](https://era.ed.ac.uk/bitstreams/b0e1a6e3-63ce-46bc-8688-7f38381d1749/download) | excerpt |
+| Bare ground, short tussock grassland | about 5 % inside an exclosure, about 15 % grazed, 17 % in 1948 | New Zealand | grass-sward.md, "The floor under a sward" | abstract |
+
+**What could not be pinned.** No tiller count for mat-grass, wavy hair-grass, common bent, cocksfoot,
+tall fescue at hay height or Kentucky bluegrass was read (the counts found for bent are a putting
+green's, 76,000–216,000 shoots a m², section 2, an excerpt); no leaf area index measured for a stand of
+any one of these species was read; no cover from straight above (a nadir gap fraction or a percentage
+of green cover) for a named sward was read; and no plot survey giving litter, moss and bare soil as
+shares of a fine-leaved sward's floor was read. The cocksfoot and tall fescue leaf counts of an
+Australian fact sheet, the 2.5 leaves a tiller a season of *Nardus*, the ryegrass leaf area index of
+7.1 at 95 % interception (Brougham 1958) and the wheat canopy's extinction coefficient of 0.46 were
+seen only as search excerpts and none of them is used; "Not read", below, lists them.
+
+**What follows, derived.** A red fescue lawn at its read 32,900–63,300 tillers, at ryegrass's three
+live leaves a tiller (**chosen**: no fescue count was read), with leaves 0.5–1 mm wide (Kew) and 3 to
+4.5 cm long (a lawn stands at 1 to 1.5 times its 3 cm cut, section 2) tapering to about 0.8 of a
+rectangle (**chosen**), carries a **leaf area index of about 2.2 to 4.3** (0.75 mm × 37.5 mm × 0.8 =
+22.5 mm² a leaf, × 99,000–190,000 leaves a m²): inside
+the grassland range read above, which is the check. A grazed ryegrass sward at 5,000–7,414 tillers and
+three leaves is 15,000–22,000 leaves a m². So a closed sward of any of these kinds holds **10,000 to
+200,000 leaves a square metre**, the fine-leaved ones the most, against the sward's ceiling of 1,024:
+1 to 10 % of the leaves, and for a fine grass at most a twentieth.
+
+**Its cover from above.** A canopy's gap from straight above is `exp(−k L)` for a leaf area index `L`
+(Monsi and Saeki 1953), `k` = 0.5 for a spherical spread of leaf angles (Campbell and Norman 1998, the
+convention the ground under a sward already uses, grass-sward.md; a book, not read again here); an
+erect canopy's `k` straight down is lower, so the figures below are an upper bound of the cover where
+the leaves stand up. At the read grassland range, L 0.29–5.0, the ground hidden from above is
+**0.13 to 0.92**, 0.57 at the mean 1.71; at the forms' design leaf area indices (1.5 to 4,
+`sward_default_floor`) **0.53 to 0.86**; at the lawn's derived 2.2 to 4.3, 0.67 to 0.88. A closed sward of
+any kind hides half its ground or more from above; a drawn sward that hides a tenth of it reads as
+terrain. **The gap is the model's, not the kinds'**: a fine-leaved grass covers its ground in the
+field by its number of leaves, which the engine caps at 1,024, and not by its width, which the profiles
+already take from the floras.
+
+**What lies between the leaves in the field.** Below the live leaves of a closed sward are its lower
+leaves (dead and dying, the "thatch" of a lawn, section 2: 13 mm or less is a healthy lawn's), litter,
+moss where it is wet or shaded and the sward short, and bare soil where it is grazed or worn (5 to
+17 % in the short tussock grassland read; falling when grazing stops). No survey read gives these as
+shares of a fine-leaved sward's floor, so the floor's shares stay G141's design values
+(grass-sward.md, "The floor under a sward"), whose direction the readings above agree with.
+
 ## Not read
 
 | Source | What it would have given |
 |---|---|
+| Svobodová and others 2013, full text (the PDF would not parse) | red fescue tillers by subspecies and year, the tiller weights |
+| Pavlů and others 2006, *Grass Forage Sci.* 61:42–51 (the PDF would not parse) | tillers a m² in an *Agrostis capillaris* and red fescue grassland under intensive and extensive grazing |
+| Brougham 1958, *Aust. J. Agric. Res.* (refused) | the leaf area index for 95 % interception, 7.1 for ryegrass (an excerpt, not used) |
+| Kiniry and others 2011 (the PDF would not parse); wheat's 0.46 ± 0.007 (an excerpt) | grass canopies' extinction coefficients |
+| Grant and others 1996, *J. Appl. Ecol.* 33 (the BES pages refused) | *Nardus* tiller numbers and its 2.5 leaves a tiller a season (an excerpt, not used) |
+| an Australian perennial-grass fact sheet (MLA; would not parse) | live leaves a tiller: ryegrass 3, tall fescue 4, cocksfoot 4–5 (an excerpt, not used) |
+| Hulme and others 1999; the Moor House report in full; Kopec and others 1987; Lee and others 2011 | cover, litter, moss and bare shares of grazed *Agrostis*–*Festuca* swards; a mown lawn's measured leaf area index |
 | Wohllaib, "Procedural grass in Ghost of Tsushima", GDC 2021, slides (over the fetch's size limit) | blades a tile, tile size, LOD distances, the shading model, shadow cost, milliseconds |
 | Jahrmann and Wimmer 2017, I3D, full text (over the limit) | culling constants, counts, timings |
 | Boulanger, Pattanaik and Bouatouch 2009, IEEE CG&A 29(1):32–41, and Boulanger's 2008 thesis (refused) | the transition distances and blend between geometry, slices and texture |
