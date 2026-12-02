@@ -29,9 +29,10 @@ engine_module(NAME scatter LAYER systems OPTIONAL WHOLE_ARCHIVE GENERATOR placem
 # placed rocks in the capture's ids channel standing on the drawn ground.
 # scatter_seam_tests.cpp: the exclusion by earlier placements and the moving ground, on the placer
 # and through the world's placements consumer (world: a non-capability module).
+# scatter_dense_tests.cpp: a dense tile's bytes pinned, and how the placer reaches them (W236).
 engine_module_tests(NAME scatter
   SOURCES tests/scatter_tests.cpp tests/scatter_scene_tests.cpp tests/scatter_seam_tests.cpp tests/scatter_exclusion_tests.cpp
-          tests/scatter_site_tests.cpp tests/size_table.cpp
+          tests/scatter_site_tests.cpp tests/scatter_dense_tests.cpp tests/size_table.cpp
   DEPS renderer gfx world)
 
 # The scattered variant of desert-endless is held field for field to the scene beside it.
