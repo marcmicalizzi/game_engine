@@ -123,6 +123,9 @@ $Skip = @($Skip | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() 
 $unknown = @($Skip | Where-Object { $_ -notin 'linux', 'listeners', 'budgets', 'weaker-card', 'occupancy' })
 if ($unknown) { Write-Host "gate: -Skip takes linux, listeners, budgets, weaker-card, occupancy; not $($unknown -join ', ')"; exit 2 }
 if ($Completes -and $Reach) { Write-Host 'gate: -Completes runs no suite, so it takes no -Reach'; exit 2 }
+# A reach CTest reads as something else selects nothing and would be green over no test (T270).
+$reachFault = Get-ReachFault $Reach
+if ($reachFault) { Write-Host $reachFault; exit 2 }
 if (-not (Test-Path -LiteralPath (Join-Path $Root '.git'))) { Write-Host "gate: $Root is not a git worktree"; exit 2 }
 $Root = (Resolve-Path -LiteralPath $Root).Path
 # -Logs is checked before it is made, so a refused run has made nothing inside the gate worktree (T217-L1).

@@ -22,7 +22,7 @@ pwsh tools/after-gate.ps1 -Gate <gate worktree> -Main <primary checkout> -Verdic
 | `-Root <dir>` | the gate worktree; required. It must be **clean at its HEAD**: no tracked change, no untracked file git does not ignore, no unfinished merge, cherry-pick or revert. The verdict names that commit, so a tree that is anything else is refused |
 | `-Batch <name>` | names every log and the verdict, `<Logs>/<Batch>-gate.verdict.json`; required |
 | `-Logs <dir>` | where everything is kept; required, and outside `-Root` (checked before the directory is made) |
-| `-Reach <regex>` | a follow-up: wave one runs `^(<regex>)$`; release keeps the apps' set |
+| `-Reach <regex>` | a follow-up: wave one runs `^(<regex>)$`; release keeps the apps' set. CTest's regex: `[0-9]`, never `\d` (refused, exit 2) |
 | `-Skip <names>` | any of `linux`, `listeners`, `budgets`, `weaker-card`, `occupancy`, comma-separated or as a list; any other name is refused. `budgets` leaves the occupancy step out too, since it flies only beside them |
 | `-Server <ssh alias>` | starts the GPU server leg, detached |
 | `-Jobs <n>` | each suite's `tools/dev.ps1 test -Jobs` (default 3) |
@@ -106,13 +106,21 @@ through `cmd` or a Unix shell. In order:
    `msvc-debug`, `msvc-minimal` and `msvc-no-ecs` together, then `msvc-release`'s end-to-end set
    alone. On batch 72 four suites at once put `engine_view`'s long parts past the GPU lock's
    30-minute deadline, twice. `-Reach <regex>` is a follow-up's: wave one runs `^(<regex>)$`, and
-   release keeps the apps' set, which is what it is in the gate for.
+   release keeps the apps' set, which is what it is in the gate for. **The reach is CTest's regex,
+   which is CMake's and has no `\d`, `\w`, `\s` or `\b`**: a backslash before a letter is that
+   letter, so `water\.\d` names a test called `water.d` and selects nothing. Gate b82b was a
+   follow-up for the water suite's three parts written that way, ran the tools' tests and no
+   water, and was green over a mend none of its Windows suites had run (T270, 2026-12-02; read in
+   the verdict's logs before the push). A reach holding one of the four is refused with exit 2
+   before anything is made; one that is well formed and selects nothing is not caught yet (T271),
+   so **a follow-up's verdict is read for the tests it ran**, in each suite's log, before it is
+   merged on.
 4. **Second looks, once and alone, after the whole wave has ended**: a test that gave up waiting for
    the card (exit 75) runs again by name, and `engine_editor` does when it is a suite's only failure
    (its end-to-end cases depend on which window the desktop has in front, A40). Nothing else is run
    again: a failure is a verdict. Each second look is named in the suite's line and the verdict file.
 5. **Only when every suite is green**: the listener check and the weaker card's
-   leg (the renderer's parts, `water` and `engine_cli.gpu` as a Titan Xp, T162); between the two,
+   leg (the renderer's parts, `water`'s and `engine_cli.gpu` as a Titan Xp, T162); between the two,
    **whatever the suites did**, the budgets' runs that the front flight found over only on a busy
    machine, flown once more. `-Skip` leaves the listener check, the budgets, the weaker card or the
    Linux leg out by name, and the summary says what was skipped. Each that fails

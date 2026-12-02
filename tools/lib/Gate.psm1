@@ -9,8 +9,9 @@ Set-StrictMode -Version 3.0
 # The release suite's set: the apps' end-to-end tests, a test's parts (engine_view.1 to .4, T77) and
 # its device half (engine_cli.gpu, T170). CTest's regex has no \d.
 $script:ReleaseFilter = '^engine_(view|editor|host|cli|content)(\.([0-9]+|gpu))?$'
-# The weaker card's set (T162): the renderer's parts, the water and the CLI's device half.
-$script:WeakerCardFilter = '^(renderer\.[0-9]+|water|engine_cli\.gpu)$'
+# The weaker card's set (T162): the renderer's parts, the water's (three since T268; the bare name
+# alone was the set until gate b82b ran no water as that card, T270) and the CLI's device half.
+$script:WeakerCardFilter = '^(renderer\.[0-9]+|water(\.[0-9]+)?|engine_cli\.gpu)$'
 
 function Get-GateFilters {
   <#
@@ -30,6 +31,21 @@ function Get-GateFilters {
 }
 
 function Get-WeakerCardFilter { $script:WeakerCardFilter }
+
+function Get-ReachFault {
+  <#
+  .SYNOPSIS
+    Why a follow-up's reach cannot be run, or '' when it can. CTest's regex is CMake's, which has
+    no \d, \w, \s or \b: a backslash before a letter is that letter, so `water\.\d` asks for a test
+    named "water.d", selects nothing, and the follow-up is green over no test (gate b82b, T270).
+  #>
+  param([string]$Reach = '')
+  $m = [regex]::Match($Reach, '\\[dDwWsSbB]')
+  if ($m.Success) {
+    return "gate: -Reach holds $($m.Value), which CTest's regex does not have (it reads the letter, so the alternative selects no test); write [0-9], [A-Za-z0-9_] or the characters meant"
+  }
+  ''
+}
 
 function ConvertTo-CommandLine {
   <#
@@ -655,7 +671,7 @@ function Start-GateProcess {
   $proc.ExitCode
 }
 
-Export-ModuleMember -Function Get-GateFilters, Get-WeakerCardFilter, ConvertTo-CommandLine, Read-CTestLog,
+Export-ModuleMember -Function Get-GateFilters, Get-WeakerCardFilter, Get-ReachFault, ConvertTo-CommandLine, Read-CTestLog,
   Test-NoCaseByDesign, Get-SuiteState, Get-RerunPlan, Test-RunExplained, Get-IntegrityFindings, Read-ContainerVerdict,
   Read-LegVerdict, Get-WorktreeDirt, Get-TreeLitter, Get-TreeEntries, Start-GateProcess, Get-GateSteps, Get-BudgetStepState,
   Read-BudgetBusyRuns, Get-BudgetRedWhy, Get-BudgetInputs, Find-BudgetCarry, Get-FoldPlan, Get-OpenStepsText,
