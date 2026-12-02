@@ -609,6 +609,45 @@ sward"), which from a walker's eye has no height and no parallax; that is what t
 terrain. The broad-leaved kinds come within twice their target at the same count, which is why the
 forest's v67 let cocksfoot and tall fescue carry its hay meadow.
 
+### The design, costed
+
+*A recommendation; the costs are arithmetic here and measured below, on the meadow.* Three parts close
+the gap, nearest the eye first. A swaying sward is rebuilt into the cluster structures every frame under
+`--raster rt` (section 5, "Cautions"), so every triangle below is a chain cost as well as a raster one.
+
+1. **More leaves near the eye, one triangle each, for every kind.** A leaf drawn as a sliver (its base
+   the leaf's width, its apex the tip: G141 stage 4's sliver, G246's blade) carries 0.6 of a ribbon
+   leaf's area at a fifth of its triangles, so a recipe can draw the field's count. **The band** where a
+   1–2 mm leaf is still about a pixel at 3840 × 2160 is 2.1–4.1 m (section 4's table; 0.5–1 mm,
+   1.0–2.1 m). The near rung already hands over where its coarse rung's error, twice the profile's widest
+   leaf, is about a pixel (G236: 25 m for 12 mm), so the band is each kind's own without a new switch:
+   about **4.2 m** for red fescue and mat-grass, 3.3 m for wavy hair-grass, 17 m for bent, 54 m (past the
+   21–29 m card band) for tall fescue. **Triangles**: one a leaf, 16,384–32,768 a m² for a fine grass's
+   target (the measure's 21,000–27,000 ribbon leaves are 33,000-odd slivers for red fescue). A walker's
+   level view first meets the ground at 3.3 m, so a few m² of the band are in view standing and some 10 to
+   15 m² looking down: **0.05 to 0.5 million** near triangles.
+2. **A drawn blade that stands for several leaves past the band.** From the band's end to the cards, one
+   sliver a shoot on its first leaf's axis at the shoot's summed width (AMD's fewer, wider blades, section
+   3; G236 refused dropping leaves because the cover stepped, which the summed width keeps). Its cover is
+   held to the near leaves' at the cook (`fit_lods`, ± a quarter). **Triangles**: leaves a m² over leaves a
+   shoot, 5,461 at 16,384 and three a shoot, against the ribbon tall sod's 2,304 coarse: over the 300 to
+   450 m² of ground in a walker's view between 4 m and the cards that is **1.6 to 2.5 million** triangles
+   where the ribbons draw 0.7 to 1.0 million. This, not the near band, is the candidate's cost; a crown's
+   leaves as one blade (twelve) would draw 1,365 a m², 0.4 to 0.6 million, at a coarser look.
+3. **The ground under a sward drawn as what lies under a real one.** The bake already lays the leaves
+   the engine does not draw over the floor by the gap law (G141); with more drawn leaves it lays fewer
+   (95 % of a red fescue tall sod's leaf area at the ribbons' ceiling, 57 % at 16,384 slivers). What it
+   lacks is height and the lower leaves' own colour and parallax, which G239's surface (for a lawn) and
+   a relief of the baked height would give; neither is built here, and neither costs a triangle.
+
+**Memory.** A sward mesh is resident for every variant and density class a scene names (the meadow's 32,
+the forest's 48), drawn or not. One 1 m patch of 16,384 slivers and 5,461 coarse slivers holds about
+66,000 vertices before clustering, against about 9,400 for the ribbon tall sod: about seven times the
+bytes a patch, measured below from the cooked files.
+
+**What is built** (below): parts 1 and 2 as one recipe parameter, `sliver`, off by default. It needs no
+renderer, shader or key change: a recipe that does not name it cooks the same bytes under the same key,
+so a scene that does not use it costs nothing, and the pair on the meadow is two cooks of one binary.
 
 ## Not read
 
