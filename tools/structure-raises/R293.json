@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R293",
+  "reason": "R293: renderer.trace.tie_scan, the ray path's second look as a measurement switch: record_frame sets the pass's flags word (one line), gfx.md's tie rule points at the switch and its page, and the experiments index gains the page primary-rays-second-look.md",
+  "date": "2026-12-01",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.record_frame.lines": 1,
+    "page:docs/subsystems/gfx.md": 263,
+    "page:docs/experiments/README.md": 385
+  }
+}
