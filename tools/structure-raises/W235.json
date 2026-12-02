@@ -1,11 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W235",
-  "reason": "W235/F38: tileset.md gains whose reads are on the frame's thread, a game's actors held a tile each, and F38's reading; apps.md one pointer clause to it",
+  "reason": "W235/F38: tileset.md gains whose reads are on the frame's thread, a game's actors held a tile each, F38's reading and its engine rows W247, W248, and what the larger pin takes from the set's other readers; apps.md one pointer clause to it",
   "date": "2026-12-01",
   "by": "Marc Micalizzi",
   "deltas": {
     "page:docs/subsystems/apps.md": 99,
-    "page:docs/subsystems/tileset.md": 7674
+    "page:docs/subsystems/tileset.md": 8548
   }
 }
