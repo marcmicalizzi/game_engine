@@ -130,3 +130,35 @@ All *derived* (the inputs: the account's stream, the pages' relations, and the t
 | Costabile and Maranzoni 2026; Maranzoni and Tomirotti 2022 | where the conventional equations depart | as water_state's W194 section records (two abstracts) | as recorded there |
 | Cunge 1969; Hayami 1951; Seddon 1900; Lighthill and Whitham 1955 | — | **not read**: named through Ponce only | — |
 | a steep-slope routing study on step-pool reaches; a measured unsteady brink | — | **not found or not read** on 2026-12-02: the routing's accuracy on a stepped bed is Ponce's criterion applied, not a measurement | — |
+
+## The owner's choices, and the scene they ask the water to be held to (2026-12-02)
+
+The owner's answer to the three choices on [water_state](../subsystems/water_state.md#falls-live-in-the-mixed-tier-w256), whole and as typed:
+
+> "1) so i like a steep slope solver, possibly a constexpr branch from the normal solver, we need to see if we can accurately represent them, but that gives us the most flexibilty and possible realism to represent in potential dynamic environments.
+>
+> (on that i actually have an idea for a test scene once we're ready on that. a river waterfall, and a few streams, feeding into a dam basin, with a stream following after the dam to another waterfall, then a flood gates opened, first causing jets of water to erupt from the bottom of the dam, creating new waterflows, followed by a scripted dam break, which turns the feeding river into a waterfall, or at least over steep rocks, and makes the feeding waterfall height increase, and temporarily significantly increases the flow rate of the output river and waterfall, before it all settles down to calm. there should be obstacles in the output river, some already with flow around them, others that are out of the water at normal flow, but end up in the water with the massively increased flow. i think that ends up strongly exercising a lot of water mechanics all at once. future test anyways, i know we aren't there yet.)
+>
+> 2) b sounds fine
+>
+> 3) recommendation is good to start with but let's implement it in a way that it's not set in stone and we can change it if we find it's insufficient"
+
+**What follows is the design's reading until the owed record is accepted**, not the owner's words:
+
+- **Choice 1 is (c)**: a steep-slope form of the step, wanted as a compile-time variant of the normal solver, by the tree's rule for a data-selected configuration (AGENTS.md: "Data-selected dimensions (formats, modes) are compile-time variants, never tunables"; plan 11: no data-dependent branch in an inner loop): a template or `constexpr` parameter in the reference, a shader variant on the card, a tile's form chosen at load from its bed's slope, never a branch per cell. It is **to be shown accurate first** ("we need to see if we can accurately represent them"): a study row is owed before any of it is built, against the steep-slope sources read so far only as abstracts. A free nappe is in the air whatever the equations, so the links (W255, W257) are built under every reading.
+- **Choice 2, "b sounds fine"**: taken as the record for (b) as the choice was put, so routing on steep reaches is acceptable to the owner. With (c) preferred, routing is **held as the fallback the study's result decides on**: where the steep form proves inaccurate or too dear, or for stretches too far to wake. That second half is our reading of three words, and the record puts it back to the owner.
+- **Choice 3**: (a) to start, **built so it can be changed**. The rule at a sleeping end is one policy of the link, a `tunables::Enum` (AGENTS.md: run-time parameters a system reads are tunables, read once outside hot loops) whose values are the choice's three options, read when a tile wakes or sleeps and never in the step; (a) is built first, the others when (a) proves insufficient. Nothing in a link's ring, the ledger or a save depends on which is selected, so changing it re-cooks nothing.
+
+**The scene**, in the owner's order. "Today" names what is built or a row that is to provide it; a row for the scene itself is owed.
+
+| beat | what it exercises | today, or the row that is to | what no row covers yet |
+|---|---|---|---|
+| a river fall and a few streams into the basin | links into a live body; inflow edges | W255 (links), W251 (flux edges), W252 (areas) | — |
+| the stream below the dam to its fall | a weir's spill, a critical edge at a lip, a link | W176's crest check, W251, W255, W257 | — |
+| the gates open: jets from the dam's foot | water leaving an opening under a head of water | — | **an outlet under a head**: neither a critical edge nor a fall. The closed form to start from is the orifice's, Q = C_d A √(2 g h) with C_d about 0.6 for a sharp edge (Torricelli; **not read**: from memory); a gate's form is a later reading |
+| the scripted break | a dam removed as an event; a dam-break wave | ADR-0080's seventh decision (an event on the world clock), its fifth (the bed a state); Stoker's and Ritter's dam breaks held by the reference and the card (W184, W175) | the break as an authored, timed change of the bed in a scene |
+| the feeding river's mouth becomes a fall or steep rock as the basin drops; the feeding fall grows taller | a fall appearing where there was none; a fall's drop changing | the steep form (the study), routing as fallback | **a fall that appears or changes its drop at run time**: the solve's lip-to-foot pairs are found once, and a link's delay √(2H/g) is fixed at load; both must follow the foot's live level |
+| the surge down the outlet river and its fall | a tenfold discharge through edges, a link and a reach | W251, W255, W257 (the tenfold limit), routing or the steep form | — |
+| the settle to calm | tiles retiring against the baked answer | W253 | — |
+| obstacles in the flow, and ones the surge reaches | a stone in the stream as a raised bed; wetting and drying | the step's wetting and drying (W184); S103's [obstacles](water-obstacles.md) as baked closed forms; W181 (bodies in the water) | **obstacles drawn by the live flow**: S103's look keys on the solved Froude number and depth, not the state's |
+| the white water and the wet banks throughout | foam from energy lost; wet ground | W193, R273, W197 | — |
