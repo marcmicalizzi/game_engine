@@ -522,7 +522,7 @@ section 2's are, and every number carries its status word.
 
 | Quantity | Value | Conditions | Source | Status |
 |---|---|---|---|---|
-| Red fescue, tillers a m² | **32,900–63,300** (ssp. *rubra* mixtures lowest, ssp. *trichophylla* highest) | amenity lawn, mown at 3 cm, sown at 40,000 seeds a m², three years | Svobodová, Martinek, Králíková, Našinec and Šantrůček 2013, *Czech J. Genet. Plant Breed.* 49(2):70–76, [AGRIS record](https://agris.fao.org/search/en/records/65dfaf300f3e94b9e5db5a3f) | abstract |
+| Red fescue, tillers a m² | **32,900–63,300** (ssp. *rubra* mixtures lowest, ssp. *trichophylla* highest) | amenity lawn, mown at 3 cm, sown at 40,000 seeds a m², three years | Svobodová, Martinek, Králíčková, Našinec and Šantrůček 2013, *Czech J. Genet. Plant Breed.* 49(2):70–76, [AGRIS record](https://agris.fao.org/search/en/records/65dfaf300f3e94b9e5db5a3f) | abstract |
 | Tufted hair-grass, tillers a m² | 45,000 falling to 30,000 | the same trial, in monoculture | same | abstract |
 | Perennial ryegrass, tillers a m² | about 5,000 (50 million a hectare) | an established dairy pasture grazed at 2.5–3 leaves | [DairyNZ, "Ryegrass"](https://dairynz.co.nz/feed/pasture-species/ryegrass) | read |
 | Perennial ryegrass, tillers a m² | 5,815–7,414; tall fescue about 3,080 | field swards | Praat 1995 (grass-sward.md, "Sources and chosen bounds") | read |
@@ -582,7 +582,7 @@ law's `1 − exp(−0.5 L)` for the canopy leaf area `L` the ground bake stands 
 `canopy_lai`, or the drawn leaf area where that is more), and **`blades_m2_for_target_cover`**: the
 drawn leaves a square metre that would hide the target at this recipe's leaf shape, the gap law's
 count `N ln(1 − target) / ln(1 − cover)` (`SwardGround::target_cover`,
-`sward_blades_for_cover`). `domain/flora/tests/sward_cover_tests.cpp` holds the figures, profile by
+`sward_blades_for_cover`). `domain/flora/tests/sward_cover_tests.cpp` holds the figures the two helpers give (no case yet reads the keys from a cook's `provenance.json`; G256's author or a second leg adds one), profile by
 profile, at the ceiling, the meadow's dense recipe with the species swapped (1,024 leaves, 4 a shoot,
 grown 0.45–1, the form the recipe's own; identical in `msvc-release` and `msvc-debug`, no driver):
 
@@ -594,6 +594,15 @@ grown 0.45–1, the form the recipe's own; identical in `msvc-release` and `msvc
 | bent | short sod (2.0) | 0.24 | 0.109 | 0.632 | 8,900 | ×8.7 |
 | cocksfoot | tall sod (4.0) | 2.40 | 0.659 | 0.865 | 1,900 | ×1.9 |
 | tall fescue | tall sod (4.0) | 3.53 | 0.781 | 0.865 | 1,350 | ×1.3 |
+
+**The target is the lever.** The forms' canopy leaf area indices (1.5 to 4.0, `sward_default_floor`)
+are G141's design values, not readings; tall sod's 4.0 sits near the top of the read grassland range.
+At the read grassland mean, L 1.71 (Scurlock, Asner and Gower 2001), the target falls to
+1 − exp(−0.5 × 1.71) = 0.575, and red fescue needs 1,024 × ln(1 − 0.575) / ln(1 − 0.092) = **about
+9,100 ribbons** (×9, against 21,300 at L 4.0, **2.3 times fewer**), or about 13,400 to 14,200 slivers
+(from the meadow's 0.648 and the case's 0.628 at 16,384), which the candidate below already passes.
+Which leaf area a meadow should stand for is a choice the owner sees in the picture; it is not settled
+here.
 
 (The forest's cooks read 0.07–0.10, 0.02–0.05, 0.01 and 0.06–0.08 for the first four at their own
 recipes; these are the meadow's.) **Where the model is short**, by the arithmetic: a drawn leaf of red
@@ -638,7 +647,8 @@ the gap, nearest the eye first. A swaying sward is rebuilt into the cluster stru
    the engine does not draw over the floor by the gap law (G141); with more drawn leaves it lays fewer
    (95 % of a red fescue tall sod's leaf area at the ribbons' ceiling, 57 % at 16,384 slivers). What it
    lacks is height and the lower leaves' own colour and parallax, which G239's surface (for a lawn) and
-   a relief of the baked height would give; neither is built here, and neither costs a triangle.
+   a relief of the baked height would give; neither is built here, and neither costs a triangle; their
+   cost in the resolve and in memory is not stated here.
 
 **Memory.** A sward mesh is resident for every variant and density class a scene names (the meadow's 32,
 the forest's 48), drawn or not. One 1 m patch of 16,384 slivers and 5,461 coarse slivers holds about
@@ -686,12 +696,20 @@ owner's meter:
 | ribbons, 2 | 13.37 (13.83) | 41,900 | 753 MB | 3,743 MiB | 396 W |
 | slivers, 2 | **28.96 (29.59)** | 152,500 | 2,106 MB | 5,091 MiB | 422 W |
 
+**Clusters, not triangles.** A sliver shares no vertex with its neighbours and the cluster builder
+caps a cluster at 64 vertices (`max_vertices`, `domain/geometry/cluster.h`), so a sliver cluster holds
+about 21 triangles: a full patch's 21,942 triangles are 1,056 clusters, 20.8 a cluster, against the
+ribbons' 6,240 in 159, 39.2. Triangles grew 3.5 times, clusters 6.6 times, and the scene's pair table
+5.9 times (436,583 to 2,561,383, the flights' `pair_breakdown`). A shoot's leaves sharing their base
+vertices would roughly double the triangles a cluster (G256).
+
 Two interleaved pairs, not three: the difference is fifteen times the millisecond under which a pair is
 flown three times, and the second pair repeats the first within 0.15 ms. **The candidate more than
 doubles the frame**: +15.5 ms and about +30 W where the stand fills the view,
 +1.35 GB of cluster structures rebuilt every frame and +1.3 GiB of device memory, at 3.6 times the
-visible pairs. The design's arithmetic said the coarse rung (one sliver a shoot past the 4.2 m band)
-is the cost, and the pairs agree; it is not shippable as it stands at the owner's settings, and a
+visible pairs. By the design's arithmetic the coarse rung (one sliver a shoot past the 4.2 m band) is
+most of that cost; the flights give totals only (no split by rung, and the summaries carry no per-pass
+GPU times), so that is arithmetic and not a measurement. It is not shippable as it stands at the owner's settings, and a
 crown's leaves as one coarse blade (a quarter of today's pairs past the band) is the next candidate
 (G256). A scene that does not name `sliver` draws the same bytes: no renderer code changed.
 
