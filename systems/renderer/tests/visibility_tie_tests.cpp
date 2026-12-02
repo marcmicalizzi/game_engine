@@ -30,6 +30,7 @@
 #include <domain/geometry/cluster.h>
 #include <domain/geometry/cluster_lod.h>
 #include <domain/gfx/device.h>
+#include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
@@ -401,6 +402,50 @@ TEST_CASE(
   // interpolation, so those two are compared by winner only, above. The ray path gets there by
   // looking again at the tied distance (ray_visibility.slang): its traversal alone commits
   // whichever copy the acceleration structure meets first.
+}
+
+// R293's measurement switch: `renderer.trace.tie_scan=false` traces no second look, so the ray
+// path's tie goes to whichever copy the traversal met first, and the picture is otherwise the
+// rule's: the same coverage and the same depth bits, since the second look only ever picks among
+// candidates at the committed distance. The `lost > 0` side says the switch reaches the pass: with
+// 24 copies a traversal that met the last copy first at every pixel would also be the rule's
+// answer, and this fixture has never been drawn that way (the tie case's history, gfx.md "The tie
+// rule"; visible-order.md).
+TEST_CASE("visibility ties: renderer.trace.tie_scan=false leaves the ray path's tie to traversal") {
+  const MeshSource box = box_mesh();
+  const Vector<f32> copies(k_copies, 0.0f);
+  const std::span<const f32> paddings(copies.data(), copies.size());
+  const u32 winner = k_copies - 1;
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  if (!gpu.device.features().ray_query) {
+    MESSAGE("no ray queries on " << gpu.device.adapter().name << ": the ray path is not drawn");
+    return;
+  }
+  RenderSettings s;
+  s.shadows = ShadowMode::Off;
+  s.occlusion = false;
+  s.raster = RasterMode::RayTrace;
+  // The default again however the case leaves, so no later case inherits the wrong tie.
+  struct Restore {
+    ~Restore() { (void)tunables::apply_overrides("renderer.trace.tie_scan=true"); }
+  } restore;
+  Drawn scan, first;
+  REQUIRE(tunables::apply_overrides("renderer.trace.tie_scan=true"));
+  draw_repeatedly(gpu.device, "ray, second look", box, paddings, s, winner, scan);
+  REQUIRE(tunables::apply_overrides("renderer.trace.tie_scan=false"));
+  draw_repeatedly(gpu.device, "ray, first query alone", box, paddings, s, winner, first);
+  REQUIRE(scan.ran);
+  REQUIRE(first.ran);
+  CHECK(scan.lost == 0);
+  CHECK(first.lost > 0);
+  const Difference d = compare(scan.first, first.first);
+  CHECK(d.depth == 0);
+  CHECK(scan.first.covered == first.first.covered);
+  CHECK(d.ids == first.lost);  // every pixel the switch changed is one the rule's winner lost
 }
 
 TEST_CASE("visibility ties: a tie between the two occlusion passes resolves as one pass does") {

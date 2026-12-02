@@ -35,7 +35,7 @@
 
 [[vk::binding(3, 0)]] RaytracingAccelerationStructure g_scenes[];
 
-// Read through a device address; mirrors gfx::RayVisibilityParams (256 bytes).
+// Read through a device address; mirrors gfx::RayVisibilityParams (272 bytes).
 struct RayVisibilityParams {
   column_major float4x4 view_proj;
   column_major float4x4 clip_to_ray;  // clip to the world direction of the eye's ray (view_ray.slang)
@@ -54,7 +54,11 @@ struct RayVisibilityParams {
   uint64_t clusters;   // ClusterDesc[]
   uint64_t hit_entries;
   MaskTables masks;    // 0: no alpha-tested material (renderer.md, "Alpha-tested geometry")
+  uint flags;          // k_no_tie_scan, below; 0 is the tie rule
 };
+
+// gfx::k_ray_visibility_no_tie_scan: trace no second look (R293, a wrong tie for measurement).
+static const uint k_no_tie_scan = 1u;
 
 struct RayPush {
   uint64_t params;
@@ -186,6 +190,13 @@ void trace_main(uint3 id : SV_DispatchThreadID) {
     const float3 p = origin + direction * t;
     const float4 clip = mul(params->view_proj, float4(p, 1.0));
     const float depth = clip.z / clip.w;  // what the rasterizer's SV_Position.z holds
+    // `renderer.trace.tie_scan=false` (R293): the first query's own answer, a wrong tie by
+    // design, to measure what the second look costs and how many pixels it changes.
+    if ((params->flags & k_no_tie_scan) != 0) {
+      uint64_t* direct = (uint64_t*)params->output;
+      direct[id.y * params->width + id.x] = (uint64_t(asuint(depth)) << 32) | uint64_t(key);
+      return;
+    }
     // The second look, at exactly the committed distance (the interval is widened by an ulp's
     // worth each way so that an implementation whose bounds are exclusive still reports it, and
     // the candidates are then held to the distance exactly). Forcing every candidate non-opaque is

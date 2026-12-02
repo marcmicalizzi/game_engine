@@ -469,6 +469,13 @@ tunables::Bool rt_caster_instances{
     "by default: at 3840x2160 it gains nothing and costs the top-level build 0.4 ms, the "
     "bounce's rays up to 2.9 ms and 0.65 GB of chain memory; a session at 11520x2160 opts in "
     "(R140; renderer.md, The casters in instances of their own; read when a scene is made)"};
+// R293: the primary rays' second look (gfx.md, "The tie rule"; primary-rays-second-look.md).
+tunables::Bool trace_tie_scan{
+    "renderer.trace.tie_scan", true,
+    "With --raster rt, look again over each hit's distance so a tie at equal depth goes to the "
+    "larger (pair, triangle), as every rasterizer gives it. Measurement only when false: no "
+    "second query, so a tie goes to whichever surface the traversal met first, a wrong tie by "
+    "design (R293; docs/experiments/primary-rays-second-look.md; read when a renderer is made)"};
 tunables::Bool shadow_micromap_2state{
     "renderer.shadow.micromap_2state", true,
     "With opacity micromaps on, the shadow rays read them two-state "
@@ -1045,6 +1052,7 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   out.direct = s.raster == RasterMode::Direct;
   out.vertex_path = s.raster == RasterMode::Vertex;
   out.ray_path = s.raster == RasterMode::RayTrace;
+  out.trace_tie_scan = trace_tie_scan.get();  // R293: false is a wrong tie, for measurement
 
   // Ray-traced shadows want the same per-frame structures --raster rt builds, so they need the
   // same device and the same cull output. The resolve is where they are shaded, which rules out

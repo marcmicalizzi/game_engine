@@ -35,7 +35,13 @@ namespace engine::gfx {
 // out, an alpha-tested pair is kept where its mask keeps the hit (`clusters` and `triangles` give
 // the hit's UV), and anything else non-opaque is kept. All zero: the pass is the one it always was.
 //
-// Mirrors RayVisibilityParams in ray_visibility.slang. 256 bytes.
+// **The second look's switch** (R293; gfx.md, "The tie rule"): with this bit in `flags` the pass
+// traces no second query, so a tie at equal depth goes to whichever surface the traversal met
+// first, as a ray query alone gives it. A wrong tie by design, for measurement only
+// (`renderer.trace.tie_scan=false`); zero, the default, is the rule.
+inline constexpr u32 k_ray_visibility_no_tie_scan = 1u;
+
+// Mirrors RayVisibilityParams in ray_visibility.slang. 272 bytes.
 struct RayVisibilityParams {
   Mat4 view_proj;
   // Clip space to the world direction of the eye's ray, `clip_to_ray(projection, view)`: the
@@ -57,8 +63,10 @@ struct RayVisibilityParams {
   u64 clusters = 0;     // geometry::ClusterDesc[]
   u64 hit_entries = 0;  // u32[]: compact geometry index to original visible entry; 0: direct
   MaskTables masks;     // 0: no alpha-tested material in the frame
+  u32 flags = 0;        // k_ray_visibility_no_tie_scan; 0 is the tie rule
+  u32 pad_[3] = {};
 };
-static_assert(sizeof(RayVisibilityParams) == 256);
+static_assert(sizeof(RayVisibilityParams) == 272);
 
 inline constexpr u32 k_ray_visibility_workgroup = 8;  // numthreads(8, 8, 1)
 
