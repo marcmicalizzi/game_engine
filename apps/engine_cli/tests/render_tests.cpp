@@ -623,6 +623,31 @@ TEST_CASE("render: unload and scenes answer on a machine with or without a GPU")
   CHECK(error_code(host.call("render.unload", R"({"scene":5})")) == -32602);
 }
 
+// protocol.md, "Two bounds a render call's parameters keep" (roadmap A70 (4), from the outside
+// review of 2026-11-29): a capture's `frame` drew that many frames of a time-lapse first with the
+// host's lock held, and a benchmark's `warmup_seconds` was turned into nanoseconds unchecked. Both
+// are refused before the host looks for the scene, so on every machine, with no device and no
+// scene: the scene named here was never loaded, and the bound answers before that is found out.
+TEST_CASE("render: a capture's frame and a benchmark's warm-up are bounded before any scene") {
+  Host host;
+  REQUIRE(host.ok);
+  const JsonValue late = host.call("render.capture", R"({"scene":"scene1","frame":1099511627776})");
+  CHECK(error_code(late) == k_invalid_argument);
+  CHECK(error_message(late).find("frame") != std::string::npos);
+  // The bound itself is a frame a capture may name: past the check, the missing scene answers.
+  CHECK(error_code(host.call("render.capture", R"({"scene":"scene1","frame":100000})")) ==
+        k_not_found);
+  // Finite but past what nanoseconds hold, past the bound, and below zero.
+  for (const char* seconds : {"1e12", "1e300", "600.5", "-1"}) {
+    const JsonValue refused = host.call(
+        "render.benchmark", std::string(R"({"scene":"scene1","warmup_seconds":)") + seconds + "}");
+    CHECK_MESSAGE(error_code(refused) == k_invalid_argument, seconds);
+    CHECK(error_message(refused).find("warmup_seconds") != std::string::npos);
+  }
+  CHECK(error_code(host.call("render.benchmark", R"({"scene":"scene1","warmup_seconds":600})")) ==
+        k_not_found);
+}
+
 // Loading, drawing and unloading, where there is a GPU (docs/subsystems/apps.md, "Scenes"). What
 // is checked is what unload is for: the id is dead afterwards — a capture of it, a benchmark of it
 // and a second unload are all 1003, with a message that says it was unloaded — and the memory goes.

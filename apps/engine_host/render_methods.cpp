@@ -1009,8 +1009,20 @@ bool render_load_followed(protocol::Context& ctx, const protocol::RenderLoadPara
 
 // ---- render.capture ----------------------------------------------------------------------------
 
+// The last frame a capture may name (protocol.md, "Two bounds a render call's parameters keep";
+// roadmap A70 (4)): with a time-lapse the frames before it are drawn first, every one with the
+// host's lock held, so an unbounded `u64` was a call that held the host for as long as it asked.
+// The same 100,000 frames a benchmark's `frames` may draw.
+constexpr u64 k_max_capture_frame = 100000;
+
 bool render_capture(protocol::Context& ctx, const protocol::RenderCaptureParams& params,
                     protocol::RenderCaptureResult& out, protocol::RpcError& error) {
+  // Before the scene is looked up or the renderer asked for anything.
+  if (params.frame > k_max_capture_frame) {
+    error = invalid("frame must be within 0.." + std::to_string(k_max_capture_frame) +
+                    ": a time-lapse draws every frame before it with the host's lock held");
+    return false;
+  }
   RenderHost* host = host_of(ctx);
   RenderHost::Scene* scene = host != nullptr ? host->find(params.scene) : nullptr;
   if (scene == nullptr) {
@@ -1191,8 +1203,21 @@ bool render_capture(protocol::Context& ctx, const protocol::RenderCaptureParams&
 
 // ---- render.benchmark --------------------------------------------------------------------------
 
+// The longest warm-up a benchmark takes (protocol.md, "Two bounds a render call's parameters
+// keep"; roadmap A70 (4)): ten minutes, where a card's clocks come up in seconds (engine-view's
+// default is 2 s), because the warm-up holds the host's lock; and the flight turns the seconds
+// into a count of nanoseconds, which a value that is not finite, or past some 292 years, does not
+// fit.
+constexpr f64 k_max_warmup_seconds = 600.0;
+
 bool render_benchmark(protocol::Context& ctx, const protocol::RenderBenchmarkParams& params,
                       protocol::RenderBenchmarkResult& out, protocol::RpcError& error) {
+  // Before the scene is looked up or the renderer asked for anything.
+  if (!std::isfinite(params.warmup_seconds) || params.warmup_seconds < 0.0 ||
+      params.warmup_seconds > k_max_warmup_seconds) {
+    error = invalid("warmup_seconds must be a number of seconds within 0..600");
+    return false;
+  }
   io::Admitted camera_path_at;
   if (!params.camera_path.empty() &&
       !protocol::admit_existing_path(ctx, "camera_path", params.camera_path,
