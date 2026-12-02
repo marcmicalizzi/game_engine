@@ -321,4 +321,39 @@ JsonValue generator_params(std::span<const scene::WaterBody> bodies);
 // points are the same bits on every toolchain; within 1e-15 of the true values.
 void sin_cos(f64 radians, f64& s, f64& c) noexcept;
 
+// **Where a body's outline cannot reach** (W246; water_live.md, "Beside baked water"): a grid over
+// a rectangle of the world, `k_outline_index_cell_m` cells doubled until it is at most 512 a side,
+// each cell marked near unless every place in it lies outside the body's outline and further than
+// `reach_m` and a slack from every edge of it and from its centre. At a place in a cell not marked,
+// the two outline questions `body_drawn_at` asks (inside the outline; inside it once pulled
+// `reach_m` towards the centre) answer no for certain, so they are not asked: the answer is the
+// same and the walk over the polygon's edges is not made. Built for a polygon, whose question walks
+// every edge; a circle, a fill or a grid gets an empty index, which marks every place near.
+inline constexpr f64 k_outline_index_cell_m = 4.0;
+struct OutlineIndex {
+  f64 x0 = 0.0;  // the grid's low corner in the world, metres
+  f64 z0 = 0.0;
+  f64 cell_m = 0.0;
+  u32 nx = 0;
+  u32 nz = 0;
+  Vector<u8> near;  // nz rows of nx: 1 where the outline must be asked
+};
+OutlineIndex outline_index(const Body& body, f32 reach_m, f64 x0, f64 z0, f64 x1, f64 z1);
+// Whether the outline must be asked at world (x, z): always outside the grid.
+bool outline_near(const OutlineIndex& index, f64 x, f64 z) noexcept;
+
+// How far past its outline a body's mesh draws its swash's rim (S100; "The mesh"): the rim's
+// outermost ring, first in the vertex order, against the outline's ring, sample by sample along
+// the rays the mesh scales them on; the widest of them. 0 for a mesh with no rim.
+f32 rim_reach(const Mesh& mesh) noexcept;
+
+// **Whether a body is drawn at world (x, z)** (W223's question beside a live domain; water_live.md,
+// "Beside baked water"; here since W246, so that the bound and the answer it keeps are one
+// module's): inside its outline (`in_outline`), within `rim_m` (`rim_reach`) of it along the ray
+// from its centre, as the rim's rings are laid, or, for an open body, over ground below its level
+// (`depth_at`). With `index`, a place it does not mark near asks neither outline question.
+// `outline_tests`, when given, counts the `in_outline` calls made.
+bool body_drawn_at(const Body& body, f32 rim_m, const scene_gen::Ground& ground,
+                   const OutlineIndex* index, f64 x, f64 z, u64* outline_tests = nullptr) noexcept;
+
 }  // namespace engine::water

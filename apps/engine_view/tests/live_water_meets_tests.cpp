@@ -509,7 +509,8 @@ TEST_CASE("engine-view: a rill that runs in through an edge is a source of its d
 TEST_CASE("engine-view: the rule beside baked water says what each water cost, by name") {
   // W246 (water_live.md, "What it costs a load"): on the forest's mix at a small size, the open
   // sea is asked at every cell, the windy lake at the rows its bounds and 61 m reach, the channels
-  // together at every cell (the stream's rough footprint), and the entries sum to the whole.
+  // together at every cell (the stream's rough footprint), and the entries sum to the whole; and
+  // since the bound (W246's second part), neither outline is walked at a place none reaches.
   const test::TempDir tmp("live_water_meets_split");
   const std::string scene = tmp.file("scene.json");
   f64 lake_zmax = 0.0;
@@ -542,6 +543,11 @@ TEST_CASE("engine-view: the rule beside baked water says what each water cost, b
     CHECK(number(*block, "baked_cells_asked") == number(sea, "cells_asked") +
                                                      number(lake, "cells_asked") +
                                                      number(channels, "cells_asked"));
+    // W246's bound: no place the rule asks comes within reach of either outline, so neither is
+    // walked (without the bound, twice a cell: the outline, and the rim's pull towards the centre).
+    CHECK(number(sea, "outline_tests") == 0.0);
+    CHECK(number(lake, "outline_tests") == 0.0);
+    CHECK(channels.find("outline_tests") == nullptr);
     const f64 parts = number(sea, "ms") + number(lake, "ms") + number(channels, "ms");
     CHECK(parts <= number(*block, "baked_check_ms"));
     MESSAGE("the rule took " << number(*block, "baked_check_ms") << " ms for "

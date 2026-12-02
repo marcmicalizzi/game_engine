@@ -73,6 +73,9 @@ struct BakedFootprints {
   // and mesh; the channels' read, round ends and index), inside the rule's own time for it.
   Vector<f64> body_read_ms;
   f64 channels_read_ms = 0.0;
+  // W246: each body's outline bounded over the same places, and the outline questions it asked.
+  Vector<water::OutlineIndex> outline;
+  Vector<u64> outline_tests;
   std::unique_ptr<renderer::TerrainSampler> terrain;
   scene_gen::Ground ground{};
   bool ground_made = false;
@@ -116,21 +119,6 @@ void read_channels(BakedFootprints& f) {
   f.index = water::channel_index(all_channels, all_lines, f.ask_x0, f.ask_z0, f.ask_x1, f.ask_z1);
 }
 
-// How far past its outline a body's mesh draws its swash's rim (S100; water.md, "The mesh"): the
-// rim's outermost ring, first in the vertex order, against the outline's ring, sample by sample
-// along the rays the mesh scales them on; the widest of them. 0 for a mesh with no rim.
-f32 rim_reach(const water::Mesh& mesh) {
-  if (mesh.rim == 0 || mesh.positions.size() < u64{mesh.rim + 1} * mesh.edge) return 0.0f;
-  f32 reach = 0.0f;
-  for (u32 j = 0; j < mesh.edge; ++j) {
-    const Vec3& out = mesh.positions[j];
-    const Vec3& edge = mesh.positions[u64{mesh.rim} * mesh.edge + j];
-    reach = std::max(reach, std::sqrt(out.x * out.x + out.z * out.z) -
-                                std::sqrt(edge.x * edge.x + edge.z * edge.z));
-  }
-  return reach;
-}
-
 bool baked_drawn_at(const void* context, bool channel, u32 index, f64 x, f64 z) {
   // The context is this file's own (`make_footprints`), which the load holds non-const.
   auto& f = *const_cast<BakedFootprints*>(static_cast<const BakedFootprints*>(context));
@@ -170,28 +158,21 @@ bool baked_drawn_at(const void* context, bool channel, u32 index, f64 x, f64 z) 
     if (ok && b.fill) ok = water::fill_body(b, f.ground, nullptr);
     if (ok && rim) {
       water::Mesh mesh;
-      if (water::build_mesh(b, f.ground, mesh, nullptr)) f.rim_m[index] = rim_reach(mesh);
+      if (water::build_mesh(b, f.ground, mesh, nullptr)) f.rim_m[index] = water::rim_reach(mesh);
     }
+    // W246: where the outline cannot reach over the places the rule asks, with the rim it draws.
+    if (ok)
+      f.outline[index] =
+          water::outline_index(b, f.rim_m[index], f.ask_x0, f.ask_z0, f.ask_x1, f.ask_z1);
     f.body_state[index] = ok ? 1 : 2;
     f.body_read_ms[index] =
         std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - start).count();
   }
   if (f.body_state[index] != 1) return true;
-  const water::Body& b = f.body[index];
-  const f32 px = static_cast<f32>(x - b.center.x);
-  const f32 pz = static_cast<f32>(z - b.center.z);
-  if (water::in_outline(b, px, pz)) return true;
-  // Within the rim's reach of the outline along the ray from the centre, as the rim's rings are
-  // laid (the widest sample's reach on every ray, so the rim is never left out).
-  const f32 rim = f.rim_m[index];
-  if (rim > 0.0f) {
-    const f32 d = std::sqrt(px * px + pz * pz);
-    if (d <= rim) return true;
-    const f32 s = (d - rim) / d;
-    if (water::in_outline(b, px * s, pz * s)) return true;
-  }
-  return b.open && water::depth_at(std::span<const water::Body>(&b, 1), f.ground,
-                                   WorldPos{x, b.level_m, z}) > 0.0f;
+  // The outline, its rim and an open body's sea (water.h, `body_drawn_at`); W246: a place the
+  // outline cannot reach asks only the sea, the answer the same.
+  return water::body_drawn_at(f.body[index], f.rim_m[index], f.ground, &f.outline[index], x, z,
+                              &f.outline_tests[index]);
 }
 
 // The host's answer for a live domain's rule beside baked water, or none for a scene with none.
@@ -214,16 +195,26 @@ void make_footprints(BakedFootprints& f, const renderer::SceneData& data,
   f.body_state.resize(bodies, 0);
   f.rim_m.resize(bodies, 0.0f);
   f.body_read_ms.resize(bodies, 0.0);
+  f.outline.resize(bodies, water::OutlineIndex{});
+  f.outline_tests.resize(bodies, 0);
   f.channel.resize(channels, water::Channel{});
   f.line.resize(channels, water::ChannelLine{});
   f.channel_state.resize(channels, 0);
   waters.drawn = water_live::BakedDrawn{&baked_drawn_at, &f};
 }
 
-// W246: what the first reading of a water took (`BakedWaterCost` names it).
-f64 footprint_read_ms(const BakedFootprints& f, const water_live::BakedWaterCost& cost) {
-  if (cost.channels) return f.channels_read_ms;
-  return cost.index < f.body_read_ms.size() ? f.body_read_ms[cost.index] : 0.0;
+// W246: what the first reading of a water took, and a body's outline questions (`BakedWaterCost`
+// names the water).
+void footprint_cost(const BakedFootprints& f, const water_live::BakedWaterCost& cost, f64& read_ms,
+                    u64& outline_tests) {
+  read_ms = 0.0;
+  outline_tests = 0;
+  if (cost.channels) {
+    read_ms = f.channels_read_ms;
+  } else if (cost.index < f.body_read_ms.size()) {
+    read_ms = f.body_read_ms[cost.index];
+    outline_tests = f.outline_tests[cost.index];
+  }
 }
 
 }  // namespace
@@ -234,7 +225,11 @@ namespace {
 struct BakedFootprints {};
 void make_footprints(BakedFootprints&, const renderer::SceneData&, const scene::LiveWater&,
                      water_live::DomainWaters&) {}
-f64 footprint_read_ms(const BakedFootprints&, const water_live::BakedWaterCost&) { return 0.0; }
+void footprint_cost(const BakedFootprints&, const water_live::BakedWaterCost&, f64& read_ms,
+                    u64& outline_tests) {
+  read_ms = 0.0;
+  outline_tests = 0;
+}
 }  // namespace
 }  // namespace engine::view
 #endif
@@ -412,6 +407,7 @@ struct State {
   // W246: the same by water, and of each water's time what its first reading took.
   Vector<water_live::BakedWaterCost> baked_by_water;
   Vector<f64> baked_read_ms;
+  Vector<u64> baked_outline_tests;
   water_live::EdgeMeets meets[4];          // W223: what each open edge hands its outflow to
   Vector<water_live::EdgeInflow> inflows;  // W223: the streams that run in
   const f64* world_rate = nullptr;
@@ -588,8 +584,13 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
   state->baked_cells_asked = domain.baked_cells_asked;
   state->baked_check_ms = domain.baked_check_ms;
   state->baked_by_water = domain.baked_by_water;
-  for (const water_live::BakedWaterCost& cost : domain.baked_by_water)
-    state->baked_read_ms.push_back(footprint_read_ms(footprints, cost));
+  for (const water_live::BakedWaterCost& cost : domain.baked_by_water) {
+    f64 read_ms = 0.0;
+    u64 outline_tests = 0;
+    footprint_cost(footprints, cost, read_ms, outline_tests);
+    state->baked_read_ms.push_back(read_ms);
+    state->baked_outline_tests.push_back(outline_tests);
+  }
   // W223 (water_live.md, "A stream that runs in" and "An open edge meets the water beside it"):
   // said once at the load, each stream that runs in and each open edge that gives its water to
   // baked water.
@@ -796,6 +797,7 @@ JsonValue live_water_summary() {
     item.set("cells_asked", cost.cells_asked);
     item.set("ms", cost.ms);
     item.set("read_ms", s.baked_read_ms[k]);
+    if (!cost.channels) item.set("outline_tests", s.baked_outline_tests[k]);  // W246's bound
     by_water.push_back(std::move(item));
   }
   out.set("baked_by_water", std::move(by_water));
