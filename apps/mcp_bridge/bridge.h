@@ -137,6 +137,14 @@ class HostClient {
   void stop();
   // Incremented by every start: a scene id from an earlier generation names nothing.
   u32 generation() const noexcept { return generation_; }
+  // Attached: how the last connection ended, read from its WebSocket after its reader was joined
+  // (`stop`, or a call that found it closed): after `stop`, the host's echo of the bridge's close
+  // (1000, and an echo carries no reason), or 1006 when the host did not answer within
+  // `k_close_linger_ms`. 1006 and empty before any connection has ended.
+  u16 last_close_code() const noexcept { return last_close_code_; }
+  const std::string& last_close_reason() const noexcept { return last_close_reason_; }
+  // How long `stop` waits for the host's echo before it shuts the socket.
+  static constexpr i64 k_close_linger_ms = 2000;
 
  private:
   struct Reader;
@@ -165,6 +173,8 @@ class HostClient {
   u64 long_call_timeout_ms_ = k_default_long_call_timeout_ms;
   u64 next_id_ = 1;
   u32 generation_ = 0;
+  u16 last_close_code_ = 1006;
+  std::string last_close_reason_;
 };
 
 // ---- JSON Schema from the host's schema descriptions ------------------------------------------

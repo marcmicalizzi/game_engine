@@ -330,10 +330,23 @@ void HostClient::join_reader() noexcept {
 void HostClient::stop() {
   if (socket_ != nullptr) {
     // The host is somebody else's: the bridge closes its connection and leaves the host running.
-    socket_->ws.close(net::close_code::k_normal, "engine-mcp is done");
+    // **The close only sends** (net.md, "Closing from another thread"; roadmap A70 (3)): the reader
+    // is inside `receive` on its own thread, and `WebSocket::close` reads the socket and writes the
+    // reader's buffer and close code, so this thread sends the frame, the reader takes the host's
+    // echo and ends, and the join comes before the code is read. A host that does not answer
+    // within the linger is shut (the one thing another thread may do to the socket) and joined.
+    (void)socket_->ws.send_close(net::close_code::k_normal, "engine-mcp is done");
+    {
+      std::unique_lock<std::mutex> lock(reader_->mutex);
+      (void)reader_->ready.wait_for(lock, std::chrono::milliseconds(k_close_linger_ms),
+                                    [this] { return reader_->end; });
+    }
     join_reader();
+    last_close_code_ = socket_->ws.close_code();
+    last_close_reason_ = socket_->ws.close_reason();
     socket_.reset();
-    ENGINE_LOG_INFO(log_host_client, "detached from the running host");
+    ENGINE_LOG_INFO(log_host_client, "detached from the running host",
+                    log::field("code", u64{last_close_code_}));
     return;
   }
   if (process_ == nullptr) return;
@@ -362,9 +375,12 @@ void HostClient::stop() {
 
 void HostClient::reap(Error& error, std::string_view what) {
   if (socket_ != nullptr) {
+    // Joined first: a failed send finds the reader still inside `receive`, which writes the code.
+    join_reader();
     const u16 code = socket_->ws.close_code();
     const std::string reason = socket_->ws.close_reason();
-    join_reader();
+    last_close_code_ = code;
+    last_close_reason_ = reason;
     socket_.reset();
     error.code = -1;
     error.deadline_ms = 0;

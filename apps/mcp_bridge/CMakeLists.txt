@@ -6,10 +6,13 @@
 # own `schema.describe`, so the host is the one source of truth and the bridge cannot drift from it.
 # It links `io` for one thing: the host roots it started a host with, to open a path the host
 # answers as `<root>://<relative>` through the same checks (read_blob).
+# The tests compile the bridge's sources but main.cpp in, as engine-editor's do, so a case can
+# drive `HostClient` against a test's own loopback server (tests/host_client_tests.cpp).
+set(_mcp_sources bridge.cpp host_client.cpp schema_gen.cpp tools.cpp)
 engine_app(NAME mcp_bridge OUTPUT engine-mcp
-  SOURCES main.cpp bridge.cpp host_client.cpp schema_gen.cpp tools.cpp
+  SOURCES main.cpp ${_mcp_sources}
   DEPS base containers json ids log platform hash io net
-  E2E_TESTS tests/mcp_tests.cpp)
+  E2E_TESTS tests/mcp_tests.cpp tests/host_client_tests.cpp ${_mcp_sources})
 target_compile_definitions(engine_mcp_bridge PRIVATE ENGINE_VERSION="${PROJECT_VERSION}")
 # The bridge finds engine-host beside itself, so building one builds the other.
 add_dependencies(engine_mcp_bridge engine_engine_host)

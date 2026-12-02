@@ -384,6 +384,16 @@ bool WebSocket::receive(Message& out, i32 timeout_ms) {
   }
 }
 
+bool WebSocket::send_close(u16 code, std::string_view reason) {
+  // Only the frame, under the send lock (send_frame): nothing of the reader's state is read or
+  // written here, so it is safe beside a `receive` on another thread, which takes the peer's echo.
+  std::string payload;
+  payload.push_back(static_cast<char>(code >> 8));
+  payload.push_back(static_cast<char>(code & 0xffu));
+  payload.append(reason.substr(0, 123));
+  return send_frame(Opcode::Close, payload, true);
+}
+
 void WebSocket::close(u16 code, std::string_view reason, i32 linger_ms) {
   if (closed_ || !socket_.valid()) return;
   if (!close_sent_) {

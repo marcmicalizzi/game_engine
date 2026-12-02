@@ -95,8 +95,9 @@ struct Message {
   std::string data;
 };
 
-// **One reader, any number of senders.** `receive` belongs to one thread; every send — a message,
-// the pong `receive` answers a ping with, a close — goes out under a lock of the connection's own,
+// **One reader, any number of senders.** `receive` and `close` belong to one thread; every send — a
+// message, the pong `receive` answers a ping with, a close frame (`send_close`, which reads
+// nothing) — goes out under a lock of the connection's own,
 // so a second thread may push messages while the first is blocked reading (`Server::post`, the
 // protocol's events; docs/subsystems/net.md, "Pushing to a connection"). A frame is never
 // interleaved with another, and nothing is sent after the close frame.
@@ -146,8 +147,15 @@ class WebSocket {
   bool send_fragmented(Opcode opcode, std::string_view data, usize fragment, bool ping_between);
   // Sends a close frame with `code` and `reason` (at most 123 bytes of it), once, and waits for the
   // peer's close before the socket is shut: `linger_ms` in all, one deadline however many frames
-  // the peer sends meanwhile. `close_code()` is then `code`.
+  // the peer sends meanwhile. `close_code()` is then `code`. **It reads the socket, so it is the
+  // reader's**: call it on the thread that calls `receive`, or when no thread does.
   void close(u16 code, std::string_view reason, i32 linger_ms = 1000);
+  // **The close another thread may send** (net.md, "Closing from another thread"; roadmap A70 (3)):
+  // the close frame alone, once, under the send lock, and nothing read. The reader's `receive`
+  // then takes the peer's echo and returns false with the peer's code; the closing thread waits
+  // for the reader to end (bounded: shut the socket if it has not) and joins it before it reads
+  // `close_code()`. False when the frame could not be sent or a close was sent already.
+  bool send_close(u16 code, std::string_view reason);
 
   bool open() const noexcept { return socket_.valid() && !closed_; }
   u16 close_code() const noexcept { return close_code_; }
