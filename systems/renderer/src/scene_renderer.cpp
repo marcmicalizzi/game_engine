@@ -149,6 +149,14 @@ tunables::Bool timer_view_zones{
 // before; on, `FrameGpu::zones` names the timer's zones and `frame_record` copies them (a vector
 // and a string each). Read once, when the renderer is made. `gpu-pass-metrics.ps1 record` turns it
 // on.
+// **The pools over the deforming entries alone** (R295; docs/experiments/deform-dispatch.md): on,
+// the allocator lists the entries it gives a block and the deform and motion pools dispatch a group
+// per entry of that list; off, a group per entry of every run, a rigid one's leaving at once. The
+// pools' bytes are the same either way (deform_dense_tests.cpp). Off by default while the fold
+// case in dynamic_instances_tests.cpp holds the pool's arguments to the runs' count.
+tunables::Bool deform_dense{"renderer.deform.dense", false,
+                            "Dispatch the deform and motion pools over the entries the allocator "
+                            "gave a block (R295); off, over every visible entry, the same bytes"};
 tunables::Bool frame_zones{"renderer.frame.zones", false,
                            "Put every GPU timer zone of a frame, with its start from the frame's "
                            "first mark, in the frame record (FrameGpu.zones), for "
@@ -1466,6 +1474,10 @@ void SceneRenderer::reset_history() noexcept {
 
 u64 SceneRenderer::motion_bytes() const noexcept {
   return motion_ != nullptr ? motion_->device_bytes() : 0;
+}
+
+const gfx::BufferResource* SceneRenderer::motion_pool() const noexcept {
+  return motion_ != nullptr && motion_->has_pool() ? &motion_->prev_pool() : nullptr;
 }
 
 u64 SceneRenderer::accumulation_bytes() const noexcept {
@@ -3571,6 +3583,21 @@ void record_fold_args(gfx::CommandList cb, const gfx::ComputePipeline& fold, u64
   cb.dispatch((n + gfx::k_fold_args_workgroup - 1) / gfx::k_fold_args_workgroup, 1, 1);
 }
 
+// The pool pass over allocator dispatch `dispatch`'s dense list (R295;
+// gfx::k_deform_dense_entries): `run`'s block with the list's region for its count and entries, the
+// whole visible list for its pairs and the dispatch's capacity. Returns the region, which the
+// allocator writes.
+u64 dense_list(const GpuScene& scene, const gfx::DeformParams& run, u32 dispatch, u32 first,
+               u32 capacity, gfx::DeformParams& out) {
+  const u64 region = scene.deform_slots.address + scene.deform_dense_offset(dispatch, first);
+  out = run;
+  out.visible = scene.visible.address;
+  out.visible_count = region;
+  out.visible_offset = 0;
+  out.max_entries = capacity | gfx::k_deform_dense_entries;
+  return region;
+}
+
 }  // namespace
 
 // One frame, from the cull pass to the resolve, for every view of the set. Every parameter block
@@ -3837,6 +3864,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   // the run in a fixed order, because the pool's budget is the frame's and the order the blocks
   // are handed out in has to be a function of the cut and not of the GPU's scheduling.
   gfx::DeformAllocParams alloc_params[k_visible_runs];
+  // The pool pass over the deforming entries alone (R295), a block per allocator dispatch.
+  const bool dense = deform_dense.get();
+  gfx::DeformParams dense_params[k_visible_runs + 1];
   auto* cull_blocks = static_cast<gfx::CullParams*>(params_[slot].mapped);
   auto* resolve_bytes = static_cast<u8*>(resolves_[slot].mapped);
   const u64 lights_address = resolves_[slot].address + sizeof(gfx::ResolveParams) * views;
@@ -5042,6 +5072,10 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     shadow_alloc.blocks = scene.deform_blocks.address;
     shadow_alloc.groups = gfx::deform_alloc_group_count(cascades_drawn, run_length);
     shadow_alloc.field = field_block;
+    if (dense)
+      shadow_alloc.dense =
+          dense_list(scene, shadow_deform[0], k_visible_runs, shadow_alloc.first_entry,
+                     cascades_drawn * run_length, dense_params[k_visible_runs]);
   }
 
   // ---- the pool's allocator, one block per run ------------------------------------------------
@@ -5073,6 +5107,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
       a.blocks = scene.deform_blocks.address;
       a.groups = gfx::deform_alloc_group_count(views, run_length);
       a.field = field_block;
+      if (dense)
+        a.dense = dense_list(scene, deform_params[0][run], run, a.first_entry, views * run_length,
+                             dense_params[run]);
     }
   }
 
@@ -6098,7 +6135,11 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
         "deform alloc scan", gfx::PassKind::Compute,
         [&, rg_source](gfx::PassBuilder& b) {
           b.read(rg_source, gfx::Access::ComputeRead);
-          b.read(rg_slots, gfx::Access::ComputeRead);
+          if (dense) {  // it zeroes the dense list's count (R295)
+            b.write(rg_slots, gfx::Access::ComputeReadWrite);
+          } else {
+            b.read(rg_slots, gfx::Access::ComputeRead);
+          }
           b.write(rg_blocks, gfx::Access::ComputeReadWrite);
           b.write(rg_alloc, gfx::Access::ComputeReadWrite);
         },
@@ -6123,23 +6164,33 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     const gfx::RgBuffer rg_source = run == 2 ? rg_sw_args : rg_args[run];
     // Each view's count folded into the pool pass's arguments (T165), first after the cull (W147;
     // gfx.md, "A dispatch that grows with the scene": behind the allocator it read the reset's 0).
-    graph.add_pass(
-        "deform args", gfx::PassKind::Compute,
-        [&, rg_source](gfx::PassBuilder& b) {
-          b.read(rg_source, gfx::Access::ComputeRead);
-          b.write(rg_deform_args, gfx::Access::ComputeWrite);
-        },
-        [&, run, source_offset](gfx::CommandList cb, gfx::RenderGraph&) {
-          const u64 source = run == 2 ? scene.sw_args.address : scene.draw_args[run].address;
-          record_fold_args(cb, pipelines.fold, source + view_frames[0].args_offset + source_offset,
-                           gfx::k_draw_args_bytes,
-                           scene.deform_args.address + scene.deform_args_offset(0, run),
-                           k_visible_runs * gfx::k_draw_args_bytes, views);
-        });
+    // Over the dense list (R295) it is the list's one count, behind the allocator that wrote it.
+    const auto add_args = [&, rg_source, run, source_offset]() {
+      graph.add_pass(
+          "deform args", gfx::PassKind::Compute,
+          [&, rg_source](gfx::PassBuilder& b) {
+            b.read(dense ? rg_slots : rg_source, gfx::Access::ComputeRead);
+            b.write(rg_deform_args, gfx::Access::ComputeWrite);
+          },
+          [&, run, source_offset](gfx::CommandList cb, gfx::RenderGraph&) {
+            const u64 source = run == 2 ? scene.sw_args.address : scene.draw_args[run].address;
+            const u64 args = scene.deform_args.address + scene.deform_args_offset(0, run);
+            if (dense) {
+              record_fold_args(cb, pipelines.fold, dense_params[run].visible_count,
+                               gfx::k_draw_args_bytes, args, gfx::k_draw_args_bytes, 1);
+              return;
+            }
+            record_fold_args(
+                cb, pipelines.fold, source + view_frames[0].args_offset + source_offset,
+                gfx::k_draw_args_bytes, args, k_visible_runs * gfx::k_draw_args_bytes, views);
+          });
+    };
+    if (!dense) add_args();
     // Suballocate the pool for this run of every view before the pool pass: a prefix sum over the
     // entries' vertex counts in three passes, one `deform_slots` word per entry saying where its
     // block is (or that it did not fit), in its own zone, since the passes cover every view.
     add_alloc("deform alloc", rg_source, &alloc_params[run]);
+    if (dense) add_args();
     graph.add_pass(
         "deform", gfx::PassKind::Compute,
         [&, rg_source](gfx::PassBuilder& b) {
@@ -6159,19 +6210,23 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
         },
         [&, run](gfx::CommandList cb, gfx::RenderGraph&) {
           cb.bind_pipeline(gfx::BindPoint::Compute, pipelines.deform.pipeline);
-          for (u32 v = 0; v < views; ++v) {
+          // Over the dense list, one dispatch for every view of the run, in view 0's zone (R295).
+          const u32 dispatches = dense ? 1u : views;
+          for (u32 v = 0; v < dispatches; ++v) {
             zones.begin(cb, k_zone_deform, v);
             cb.push_constants(pipelines.deform.layout, gfx::ShaderStage::Compute, 0,
-                              sizeof(gfx::DeformParams), &deform_params[v][run]);
+                              sizeof(gfx::DeformParams),
+                              dense ? &dense_params[run] : &deform_params[v][run]);
             cb.dispatch_indirect(scene.deform_args.buffer, scene.deform_args_offset(v, run));
-            zones.end(cb, v);
+            zones.end(cb, dense ? views - 1 : v);
           }
           // **Each vertex twice** (motion_pass.h; renderer.md, "Sampling over time: the inputs"):
           // the same blocks of the second pool, from last frame's inputs, for the motion pass.
           if (!motion_pool) return;
           timer.begin(cb, "motion pool");
-          for (u32 v = 0; v < views; ++v) {
-            const gfx::DeformParams before = motion_->previous(deform_params[v][run]);
+          for (u32 v = 0; v < dispatches; ++v) {
+            const gfx::DeformParams before =
+                motion_->previous(dense ? dense_params[run] : deform_params[v][run]);
             cb.push_constants(pipelines.deform.layout, gfx::ShaderStage::Compute, 0,
                               sizeof(gfx::DeformParams), &before);
             cb.dispatch_indirect(scene.deform_args.buffer, scene.deform_args_offset(v, run));
@@ -6385,24 +6440,29 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
           timer.end(cb);
         });
     if (deform_on) {
-      graph.add_pass(
-          "shadow deform args",
-          gfx::PassKind::Compute,  // folded (T165), first after the cull (W147)
-          [&](gfx::PassBuilder& b) {
-            b.read(rg_shadow_args, gfx::Access::ComputeRead);
-            b.write(rg_deform_args, gfx::Access::ComputeWrite);
-          },
-          [&, count](gfx::CommandList cb, gfx::RenderGraph&) {
-            record_fold_args(cb, pipelines.fold,
-                             scene.shadow_args.address + scene.shadow_args_offset(0) +
-                                 u64{count_index} * sizeof(u32),
-                             gfx::k_draw_args_bytes,
-                             scene.deform_args.address + scene.shadow_deform_args_offset(0),
-                             gfx::k_draw_args_bytes, count);
-          });
+      // Over the dense list (R295) the one count, behind the allocator that wrote it.
+      const auto add_args = [&, count]() {
+        graph.add_pass(
+            "shadow deform args",
+            gfx::PassKind::Compute,  // folded (T165), first after the cull (W147)
+            [&](gfx::PassBuilder& b) {
+              b.read(dense ? rg_slots : rg_shadow_args, gfx::Access::ComputeRead);
+              b.write(rg_deform_args, gfx::Access::ComputeWrite);
+            },
+            [&, count](gfx::CommandList cb, gfx::RenderGraph&) {
+              const u64 args = scene.deform_args.address + scene.shadow_deform_args_offset(0);
+              const u64 counts = dense ? dense_params[k_visible_runs].visible_count
+                                       : scene.shadow_args.address + scene.shadow_args_offset(0) +
+                                             u64{count_index} * sizeof(u32);
+              record_fold_args(cb, pipelines.fold, counts, gfx::k_draw_args_bytes, args,
+                               gfx::k_draw_args_bytes, dense ? 1u : count);
+            });
+      };
+      if (!dense) add_args();
       // The cascades' entries of a deformed instance get pool blocks of their own, allocated after
       // the camera's and deformed by the same pass, so a moving character casts its pose.
       add_alloc("shadow", rg_shadow_args, &shadow_alloc);
+      if (dense) add_args();
       graph.add_pass(
           "shadow deform", gfx::PassKind::Compute,
           [&](gfx::PassBuilder& b) {
@@ -6421,9 +6481,10 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
           [&, count](gfx::CommandList cb, gfx::RenderGraph&) {
             cb.bind_pipeline(gfx::BindPoint::Compute, pipelines.deform.pipeline);
             timer.begin(cb, "shadow");
-            for (u32 c = 0; c < count; ++c) {
+            for (u32 c = 0; c < (dense ? 1u : count); ++c) {  // one over the dense list (R295)
               cb.push_constants(pipelines.deform.layout, gfx::ShaderStage::Compute, 0,
-                                sizeof(gfx::DeformParams), &shadow_deform[c]);
+                                sizeof(gfx::DeformParams),
+                                dense ? &dense_params[k_visible_runs] : &shadow_deform[c]);
               cb.dispatch_indirect(scene.deform_args.buffer, scene.shadow_deform_args_offset(c));
             }
             timer.end(cb);

@@ -106,6 +106,9 @@ struct DeformParams {
 
 [[vk::push_constant]] ConstantBuffer<DeformParams> g_params;
 
+// gfx::k_deform_dense_entries (R295): `max_entries`'s top bit, the pass over a dense list.
+static const uint k_deform_dense_entries = 0x80000000u;
+
 static const float k_tau = 6.2831853071795864769;
 
 float3 decode_oct(uint packed) { return decode_oct_normal(packed); }
@@ -922,11 +925,20 @@ void live_water_vertex(WaterLiveGrid grid, float3 rest, out float3 moved, out fl
 [numthreads(128, 1, 1)]
 void deform_main(uint3 group : SV_GroupID, uint3 group_thread : SV_GroupThreadID) {
   uint* count_word = (uint*)g_params.visible_count;
-  const uint count = min(*count_word, g_params.max_entries);
   // Dispatched folded from the run's count (T165; the renderer's "deform args" pass): the bound
   // rejects the last row's overhang as it rejected the entries past the pool's.
-  const uint entry = folded_group(group);
-  if (entry >= count) return;
+  uint entry = folded_group(group);
+  if ((g_params.max_entries & k_deform_dense_entries) != 0) {
+    // **Over the dense list** (R295; gfx::k_deform_dense_entries): the group's entry is the list's,
+    // an index into the whole visible list, which `visible` then is (`visible_offset` 0). From
+    // here on the pass is the run's, read for read and write for write.
+    const uint count = min(count_word[0], g_params.max_entries & ~k_deform_dense_entries);
+    if (entry >= count) return;
+    entry = count_word[4 + entry];
+  } else {
+    const uint count = min(*count_word, g_params.max_entries);
+    if (entry >= count) return;
+  }
 
   uint2* visible = (uint2*)g_params.visible;
   const uint2 pair = visible[entry];

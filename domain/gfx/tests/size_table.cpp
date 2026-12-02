@@ -112,8 +112,9 @@ ENGINE_EXPECT_SIZE(96, 8, gfx::TerrainLevelDesc);
 // 112, not 96 (R103): `rest_padding_m`, one length per cascade of the cascades' dispatch, under
 // which a deformed instance's reach lets that cascade draw it at rest. Still inside 128 bytes.
 // 120, not 112 (R152): `field`, the frame's field block, by which a field instance wholly past its
-// rest distance takes no block on any dispatch. Still inside 128 bytes.
-ENGINE_EXPECT_SIZE(120, 8, gfx::DeformAllocParams);
+// rest distance takes no block on any dispatch. Still inside 128 bytes. 128, not 120 (R295):
+// `dense`, the dispatch's region of the deforming entries the pool pass is dispatched over.
+ENGINE_EXPECT_SIZE(128, 8, gfx::DeformAllocParams);
 
 // Unchanged at 96: `deform` took one of the three pad words and `bounds_padding` a second, so a
 // deformed instance can say how far its vertices leave their rest positions without the record

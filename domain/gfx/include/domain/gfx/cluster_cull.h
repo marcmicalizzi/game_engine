@@ -1308,8 +1308,23 @@ struct DeformAllocParams {
   // grid and the pool pass does not run for it. It took the block from 112 to 120 bytes, within
   // the 128 every device pushes.
   u64 field = 0;
+  // **The dense list** (R295; docs/experiments/deform-dispatch.md): this dispatch's region of the
+  // deforming entries, or 0 for none. Word 0 is the count, which pass 2 zeroes; from byte 16 on,
+  // pass 3 writes the whole list's index of every entry it places, in no fixed order. The pool pass
+  // is then dispatched over the count rather than over the runs (`k_deform_dense_entries`). It
+  // took the block from 120 to the 128 every device pushes.
+  u64 dense = 0;
 };
-static_assert(sizeof(DeformAllocParams) == 120);
+static_assert(sizeof(DeformAllocParams) == 128);
+
+// `DeformParams::max_entries`'s top bit: the pool pass reads its entries from a dense list
+// (`DeformAllocParams::dense`) rather than from a run. `visible_count` is then the list's region
+// (count, then entries from byte 16), `visible` the whole visible list, `visible_offset` 0, and the
+// rest of `max_entries` the list's capacity. Every entry it names has a block; the pass writes the
+// bytes the run's dispatch writes, block for block (R295).
+inline constexpr u32 k_deform_dense_entries = 1u << 31;
+// The bytes a dense list's region starts with: the count word, padded to 16.
+inline constexpr u64 k_deform_dense_header = 16;
 
 inline constexpr u32 k_deform_workgroup_size = 128;   // numthreads in deform.slang
 inline constexpr u32 k_deform_alloc_workgroup = 256;  // numthreads in deform_alloc.slang

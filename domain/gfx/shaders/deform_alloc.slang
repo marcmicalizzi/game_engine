@@ -96,6 +96,9 @@ struct AllocParams {
   // gfx::DeformAllocParams::field: the frame's FloraFieldFrame, or 0. A field instance wholly past
   // its rest distance takes no block on any dispatch (field_rest.slang; R152).
   uint64_t field;
+  // gfx::DeformAllocParams::dense (R295): this dispatch's dense list, or 0. Word 0 the count, which
+  // pass 2 zeroes; from word 4 on, pass 3's placed entries, as indices into the whole list.
+  uint64_t dense;
 };
 
 [[vk::push_constant]] ConstantBuffer<AllocParams> g_params;
@@ -110,6 +113,7 @@ groupshared uint s_cursor;          // pass 2: the cursor
 groupshared uint s_at;              // pass 2: the next tile of the chunk to walk
 groupshared uint s_min;             // pass 1: the tile's first non-zero inclusive prefix
 groupshared uint s_counts[3];       // pass 3: placed entries, refused entries, refused vertices
+groupshared uint s_dense[2];        // pass 3, with a dense list: the tile's placed count, its base
 
 // One view's run of this dispatch: bounded by the dispatch the cull pass appended it with.
 uint view_count(uint view) {
@@ -236,6 +240,7 @@ void deform_alloc_scan_main(uint3 group_thread : SV_GroupThreadID) {
       record[3] = 0;
     }
     s_cursor = g_params.reset != 0 ? 0u : record[0];
+    if (g_params.dense != 0) ((uint*)g_params.dense)[0] = 0;  // pass 3 appends behind the barrier
   }
   GroupMemoryBarrierWithGroupSync();
 
@@ -342,6 +347,23 @@ void deform_alloc_place_main(uint3 group : SV_GroupID, uint3 group_thread : SV_G
       }
     }
     GroupMemoryBarrierWithGroupSync();
+    // **The dense list** (R295): every placed entry's whole-list index, a tile's run reserved with
+    // one atomic on the count. The order is the atomics', which nothing reads: an entry writes its
+    // own block whichever thread of the pool pass takes it. Uniform, so its barriers are.
+    if (g_params.dense != 0) {
+      if (lane == 0) s_dense[0] = 0;
+      GroupMemoryBarrierWithGroupSync();
+      uint at = 0;
+      if (lane < entries && fits) InterlockedAdd(s_dense[0], 1u, at);
+      GroupMemoryBarrierWithGroupSync();
+      if (lane == 0 && s_dense[0] != 0) {
+        Atomic<uint>* count = (Atomic<uint>*)g_params.dense;
+        s_dense[1] = count[0].add(s_dense[0]);  // the value before: this tile's first place
+      }
+      GroupMemoryBarrierWithGroupSync();
+      if (lane < entries && fits) ((uint*)g_params.dense)[4 + s_dense[1] + at] = first_entry + lane;
+      GroupMemoryBarrierWithGroupSync();
+    }
   }
   if (lane < 3 && s_counts[lane] != 0) {
     Atomic<uint>* counters = (Atomic<uint>*)g_params.alloc;

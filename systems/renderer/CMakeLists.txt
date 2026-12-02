@@ -213,6 +213,11 @@ if(TARGET engine::terrain)
        # terrain level is a deformed instance, and the caster run gives it pool blocks.
        tests/terrain_shadow_tests.cpp)
 endif()
+if(TARGET engine::terrain AND TARGET engine::flora)
+  # R295: the pools over the dense list of deforming entries are the runs' bytes, over the dunes, a
+  # palm, a skinned bar and a rigid one.
+  list(APPEND _renderer_tests tests/deform_dense_tests.cpp)
+endif()
 if(TARGET engine::sky)
   # A scene naming a sky: the entry read and checked through the registry, the lights, the sky the
   # resolve and the reference draw against the CPU mirror, the stand-in kept without one, and — where

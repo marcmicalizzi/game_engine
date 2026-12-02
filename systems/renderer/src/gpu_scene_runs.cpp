@@ -79,8 +79,7 @@ bool GpuScene::fit_runs(u32 capacity, Vector<gfx::BufferResource>* retired, std:
   gfx::BufferResource new_slots;
   if (ok && deform_) {
     ok = gfx::create_buffer(*device_, deform_block_bytes(), k_address, false, new_blocks, error) &&
-         gfx::create_buffer(*device_, u64{visible_entries()} * sizeof(u32), k_address, false,
-                            new_slots, error);
+         gfx::create_buffer(*device_, deform_slot_bytes(), k_address, false, new_slots, error);
   }
   // A caller that waited for the device rewrites the mesh records whole, into a buffer of their
   // own beside the old; a swapped one has the next frame write them in place through its copies.

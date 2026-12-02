@@ -82,10 +82,9 @@ bool GpuScene::relayout(std::string* error, RelayoutRetired* retired) {
       return failed(false);
     }
   }
-  if (deform_ && deform_slots.size != u64{visible_entries()} * sizeof(u32)) {
+  if (deform_ && deform_slots.size != deform_slot_bytes()) {
     retire(deform_slots, old);
-    if (!gfx::create_buffer(*device_, u64{visible_entries()} * sizeof(u32), k_address, false,
-                            deform_slots, error)) {
+    if (!gfx::create_buffer(*device_, deform_slot_bytes(), k_address, false, deform_slots, error)) {
       return failed(false);
     }
     for (gfx::MeshDesc& desc : mesh_descs_)

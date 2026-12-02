@@ -2975,8 +2975,7 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
     // a cluster two views both draw gets a block in each, written twice with the same value.
     bool ok =
         gfx::create_buffer(device, deform_pool_bytes_, k_pool_usage, false, deform_pool, error) &&
-        gfx::create_buffer(device, u64{visible_entries()} * sizeof(u32), k_address, false,
-                           deform_slots, error) &&
+        gfx::create_buffer(device, deform_slot_bytes(), k_address, false, deform_slots, error) &&
         gfx::create_buffer(
             device, sizeof(gfx::DeformAlloc),
             k_address | gfx::BufferUsage::TransferSrc | gfx::BufferUsage::TransferDst, false,
@@ -3009,7 +3008,7 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
         log::field("pool_vertices", deform_pool_vertices_),
         log::field("pool_bytes", deform_pool_bytes_),
         log::field("whole_mesh_bytes", deform_whole_mesh_bytes_),
-        log::field("slot_bytes", u64{visible_entries()} * sizeof(u32)),
+        log::field("slot_bytes", deform_slot_bytes()),
         log::field("joint_bytes", skinned_ ? joint_bytes() * k_joint_slots : u64{0}));
   }
   // The float positions stay only for the frames that build acceleration structures: the

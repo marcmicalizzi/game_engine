@@ -1141,6 +1141,8 @@ class SceneRenderer {
   // The device bytes sampling over time's inputs keep (the motion buffer, last frame's visibility
   // buffer, the second pool, the blocks): zero without them.
   u64 motion_bytes() const noexcept;
+  // The second pool, last frame's shapes, or null without the inputs (R295's case reads it back).
+  const gfx::BufferResource* motion_pool() const noexcept;
   // The device bytes the engine's own accumulation keeps beside them (its two images and its
   // blocks; renderer.md, "Sampling over time: the accumulation"): zero without it. The linear
   // image and the encode it draws through are the frame passes'.
