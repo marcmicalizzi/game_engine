@@ -981,8 +981,8 @@ TEST_CASE("water: the bottom seen through the pool shows no ring or fan of the m
     CHECK(without.ratio() - with.ratio() > margin);
     // And the planes' picture shows facets of its own: its ratio above 1, the null's mean, by
     // k_apart of its own dither's deviations. The separation alone passes a planes' picture with
-    // no facet at all when the map's ratio sits below 1 (view 1's 0.887 at 15617adb1 is 0.11
-    // under it, where the separation's margin is about 0.1); this refuses that picture.
+    // no facet at all when the map's ratio sits below 1 (view 1's 0.887 on 2026-12-02 is 0.113
+    // under it, where the separation's margin is 0.098); this refuses that picture.
     CHECK(without.ratio() > 1.0 + k_apart * without.null_spread);
     keep = keep || !(with.ratio() < 1.15) || !(without.ratio() - with.ratio() > margin) ||
            !(without.ratio() > 1.0 + k_apart * without.null_spread);
