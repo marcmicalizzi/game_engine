@@ -16,6 +16,7 @@
 #include <domain/gfx/motion.h>
 #include <domain/gfx/path_trace.h>
 #include <domain/gfx/pipeline.h>
+#include <domain/gfx/ray_visibility.h>
 #include <domain/gfx/resources.h>
 #include <domain/gfx/rhi.h>
 #include <domain/gfx/rt_keep.h>
@@ -385,6 +386,13 @@ ENGINE_EXPECT_SIZE(560, 4, gfx::GroundDetailParams);
 // a device-address block beside the resolve's own rather than more words in it.
 ENGINE_EXPECT_SIZE(80, 4, gfx::ShadowCascade);
 ENGINE_EXPECT_SIZE(400, 4, gfx::ShadowMapParams);
+
+// The ray path's primary block (ray_visibility.slang, mirrored field by field). 256 until R293,
+// which added `flags` (the second look's switch) at the end, at offset 256, and three pad words to
+// keep it a whole number of float4 rows. The two offsets pin where the shader reads the tail.
+ENGINE_EXPECT_SIZE(272, 8, gfx::RayVisibilityParams);
+static_assert(offsetof(gfx::RayVisibilityParams, masks) == 224);
+static_assert(offsetof(gfx::RayVisibilityParams, flags) == 256);
 
 // 256: the reference path tracer's block (docs/plan/04-renderer.md §4.8). It is not in a frame
 // path — one dispatch per batch of samples, minutes per picture allowed — so it carries all
