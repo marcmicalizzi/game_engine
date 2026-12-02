@@ -148,6 +148,7 @@ struct PlaceCounts {
   u64 layers_placed = 0;  // excluded layers placed: a `place_rect` of another layer's file
   u64 layer_points = 0;   // the points those placements made
   u64 held_bytes = 0;     // the most one call held at once of them and their grids, bytes
+  u64 turned = 0;         // placements turned, one sin_cos each, the excluded layers' included
 };
 
 // A mask read from a `.tex` file: its level 0's red channel over a world rectangle.

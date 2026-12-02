@@ -12,7 +12,9 @@
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
+#include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <string>
 
@@ -240,7 +242,7 @@ TEST_CASE("scatter dense: a counted dense tile's every test agrees with the line
   MESSAGE("tests " << counts.tests << ", compared " << counts.compared << " by the grids, "
                    << counts.scanned << " by the line; layers placed " << counts.layers_placed
                    << " (" << counts.layer_points << " points, at most " << counts.held_bytes
-                   << " bytes held)");
+                   << " bytes held), " << counts.turned << " turned");
   // Counting runs the line beside the grids and places the same bytes.
   CHECK(hash_points({points.data(), points.size()}) == 0xbe82ff8717c726faull);
   CHECK(counts.tests > 10000u);
@@ -248,4 +250,54 @@ TEST_CASE("scatter dense: a counted dense tile's every test agrees with the line
   CHECK(counts.compared * 10u < counts.scanned);
   // The excluded layer placed once a tile (W236), where each kind placed it again.
   CHECK(counts.layers_placed == 4u);
+  CHECK(counts.turned >= points.size());
+}
+
+namespace {
+
+// sin_cos as it was before W236, each call building its factorials by the products, kept here as
+// the reference the table is held to.
+void sin_cos_by_products(f64 radians, f64& s, f64& c) {
+  constexpr f64 pi = 3.14159265358979323846;
+  const f64 two_pi = 2.0 * pi;
+  f64 x = radians - two_pi * std::floor(radians / two_pi + 0.5);
+  const f64 quarter = std::floor(x / (0.5 * pi) + 0.5);
+  x -= quarter * (0.5 * pi);
+  const f64 x2 = x * x;
+  f64 sn = 0.0;
+  f64 cs = 0.0;
+  for (i32 n = 10; n >= 0; --n) {
+    f64 fs = 1.0;
+    f64 fc = 1.0;
+    for (i32 k = 2; k <= 2 * n + 1; ++k) {
+      fs *= static_cast<f64>(k);
+      if (k <= 2 * n) fc *= static_cast<f64>(k);
+    }
+    const f64 sign = (n & 1) != 0 ? -1.0 : 1.0;
+    sn = sn * x2 + sign / fs;
+    cs = cs * x2 + sign / fc;
+  }
+  sn *= x;
+  switch (static_cast<i64>(quarter) & 3) {
+    case 0: s = sn, c = cs; break;
+    case 1: s = cs, c = -sn; break;
+    case 2: s = -sn, c = -cs; break;
+    default: s = -cs, c = sn; break;
+  }
+}
+
+}  // namespace
+
+TEST_CASE("scatter dense: sin_cos's table gives the bits the per-call products gave") {
+  u32 differ = 0;
+  for (i32 i = -40000; i <= 40000; ++i) {
+    const f64 a = static_cast<f64>(i) * 0.000731;  // ±29 rad, past every quarter turn
+    f64 s = 0.0, c = 0.0, ref_s = 0.0, ref_c = 0.0;
+    sin_cos(a, s, c);
+    sin_cos_by_products(a, ref_s, ref_c);
+    differ += std::memcmp(&s, &ref_s, sizeof(f64)) != 0 || std::memcmp(&c, &ref_c, sizeof(f64)) != 0
+                  ? 1u
+                  : 0u;
+  }
+  CHECK(differ == 0u);
 }

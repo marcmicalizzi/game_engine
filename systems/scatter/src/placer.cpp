@@ -262,6 +262,24 @@ f64 Mask::sample(f64 x_m, f64 z_m) const noexcept {
   return a + (b - a) * tv;
 }
 
+namespace {
+
+// **k! for k to 21, by the products the series made on every call before W236** (scatter.md,
+// "Integers and a hash where it decides"): 1 · 2 · 3 · … in that order, so each entry is the bits
+// the loop made. Every one of them is exact in a double — 21! is 2^18 times an odd part under 2^53
+// — so the products round nothing, and the divisions below are the ones the loop made. Twenty
+// products, once, at compile time, where each call made 210.
+constexpr std::array<f64, 22> k_factorials = [] {
+  std::array<f64, 22> f{};
+  f[0] = 1.0;
+  f[1] = 1.0;
+  for (u32 k = 2; k < f.size(); ++k)
+    f[k] = f[k - 1] * static_cast<f64>(k);
+  return f;
+}();
+
+}  // namespace
+
 void sin_cos(f64 radians, f64& s, f64& c) noexcept {
   // To [-π, π], then to an octant by the quarter turns, then the two series to x^21 / x^20, which
   // at |x| <= π/4 are past double precision.
@@ -272,17 +290,12 @@ void sin_cos(f64 radians, f64& s, f64& c) noexcept {
   const f64 x2 = x * x;
   f64 sn = 0.0;
   f64 cs = 0.0;
-  // sin x = x (1 - x²/3! + x⁴/5! - ...), cos x = 1 - x²/2! + x⁴/4! - ..., by Horner from the end.
+  // sin x = x (1 - x²/3! + x⁴/5! - ...), cos x = 1 - x²/2! + x⁴/4! - ..., by Horner from the end,
+  // each term the sign divided by the factorial, as before the table.
   for (i32 n = 10; n >= 0; --n) {
-    f64 fs = 1.0;  // (2n + 1)!
-    f64 fc = 1.0;  // (2n)!
-    for (i32 k = 2; k <= 2 * n + 1; ++k) {
-      fs *= static_cast<f64>(k);
-      if (k <= 2 * n) fc *= static_cast<f64>(k);
-    }
     const f64 sign = (n & 1) != 0 ? -1.0 : 1.0;
-    sn = sn * x2 + sign / fs;
-    cs = cs * x2 + sign / fc;
+    sn = sn * x2 + sign / k_factorials[static_cast<u32>(2 * n + 1)];
+    cs = cs * x2 + sign / k_factorials[static_cast<u32>(2 * n)];
   }
   sn *= x;
   const i64 q = static_cast<i64>(quarter) & 3;
@@ -728,6 +741,7 @@ void Placer::Impl::place_kind(u32 k, const RectMm& rect, const Site& site,
       case YawRule::Fixed: yaw = offset; break;
     }
     QuatD q = about_y(yaw);
+    if (site.counts != nullptr) ++site.counts->turned;
     // Standing on the surface as it is now: its height, and its normal for the alignment.
     f64 stand_y = y;
     if (restand) {
@@ -1108,6 +1122,7 @@ void Placer::place_rect(const RectMm& rect, const Site& site, Vector<Point>& out
     Site other_site;
     other_site.ground = site.ground;
     other_site.site = site.site;
+    other_site.counts = site.counts;  // its own placements' turns; it excludes by no layer
     u64 bytes = 0;
     for (u32 e = 0; e < im.excluded.size(); ++e) {
       const Impl::Excluded& by = im.excluded[e];
