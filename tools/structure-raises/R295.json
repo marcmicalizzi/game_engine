@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R295",
+  "reason": "R295: the experiments index names the deform dispatch page",
+  "date": "2026-12-01",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/README.md": 377
+  }
+}

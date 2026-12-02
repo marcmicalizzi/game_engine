@@ -266,14 +266,38 @@ class VisibleCensus {
   // pair rather than by their counts. Blocking, as `count`.
   bool pairs(const GpuScene& scene, const Stats& stats, Vector<u64>& out,
              std::string* error = nullptr);
+  // **What the pool passes are dispatched over** (R295; docs/experiments/deform-dispatch.md): the
+  // drawn runs' entries and the casters', summed over the counted frames, by what their instance's
+  // deform record runs (`k_deform_kinds`: rigid, terrain, a swaying tree, a field's blades, a skin,
+  // a live water grid, a water body's waves, anything else) and whether the entry has a pool block
+  // (read back from `deform_slots`): `deform()[(caster * k_deform_kinds + kind) * 2 + placed]`. And
+  // the placed deforming entries' cluster vertex counts, in sixteens (bin b holds 16 b + 1 to
+  // 16 b + 16; the last bin a cluster the CPU does not hold): `deform_vertices()[caster *
+  // k_deform_bins + bin]`. Logged every 60th counted frame, and the run's whole when the census is
+  // destroyed. A scene with no pool counts every entry rigid and reads no slots.
+  static constexpr u32 k_deform_kinds = 8;
+  static constexpr u32 k_deform_bins = 17;
+  std::span<const u64> deform() const noexcept {
+    return std::span<const u64>(deform_, 2 * k_deform_kinds * 2);
+  }
+  std::span<const u64> deform_vertices() const noexcept {
+    return std::span<const u64>(deform_vertices_, 2 * k_deform_bins);
+  }
 
  private:
   bool copy_runs(const GpuScene& scene, const Stats& stats, bool casters, u64& entries,
                  std::string* error);
+  bool count_deform(const SceneData& data, const GpuScene& scene, const Stats& stats,
+                    const u32* entries, u64 count, u32 caster, std::string* error);
   void count_motion(const GpuScene& scene, const u32* entries, u64 count, u32 caster);
   void log_motion() const;
+  void log_deform() const;
   const gfx::Device* device_ = nullptr;
   gfx::BufferResource staging_;
+  gfx::BufferResource slots_;  // the runs' `deform_slots` words, for `deform()` (R295)
+  u64 deform_[2 * k_deform_kinds * 2] = {};
+  u64 deform_vertices_[2 * k_deform_bins] = {};
+  u32 deform_logged_ = 0;  // counted frames the last deform line covered
   u32 chain_[2 * k_chain_ranks * k_chain_kinds] = {};
   u64 motion_[(2 * k_motion_bins + 1) * k_motion_bins] = {};
   Vector<u32> trees_seen_;  // per instance slot, the frame it was last counted in, for the trees

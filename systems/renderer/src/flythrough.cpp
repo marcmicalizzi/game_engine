@@ -948,8 +948,12 @@ bool VisibleCensus::create(const gfx::Device& device, const GpuScene& scene, std
 }
 
 void VisibleCensus::destroy() noexcept {
+  if (counted_ != deform_logged_) log_deform();  // the run's whole (R295)
+  deform_logged_ = counted_;
   if (device_ != nullptr && staging_.buffer.valid()) gfx::destroy_buffer(*device_, staging_);
+  if (device_ != nullptr && slots_.buffer.valid()) gfx::destroy_buffer(*device_, slots_);
   staging_ = gfx::BufferResource{};
+  slots_ = gfx::BufferResource{};
   device_ = nullptr;
 }
 
@@ -996,12 +1000,14 @@ bool VisibleCensus::count(const SceneData& data, const GpuScene& scene, const St
     if (mesh < meshes.size()) ++meshes[mesh];
     tally(instance, 0);
   }
+  if (!count_deform(data, scene, stats, entries, entry_count, 0, error)) return false;
   // The shadow casters' run, which nothing draws: what the cone test kept out of the picture and
   // the volumes round the eye, the water's mirror and its floor added (gpu_scene.h).
   u64 caster_count = 0;
   if (!copy_runs(scene, stats, true, caster_count, error)) return false;
   for (u64 e = 0; e < caster_count; ++e)
     tally(entries[e * 2 + 0], 1);
+  if (!count_deform(data, scene, stats, entries, caster_count, 1, error)) return false;
   // The trees' motion (R206): the casters now, the drawn run below (the staging holds one at once).
   if (!scene.flora_motion().empty()) {
     count_motion(scene, entries, caster_count, 1);
@@ -1056,6 +1062,10 @@ bool VisibleCensus::count(const SceneData& data, const GpuScene& scene, const St
     }
   }
   ++counted_;
+  if (counted_ % 60 == 0) {
+    log_deform();
+    deform_logged_ = counted_;
+  }
   if (census_log.get()) {
     // Summed over the ranks by kind, and the frame's own builds by rank: kinds 0 and 1 are built
     // every frame under any picture, 4 and 5 (untraced) under a traced one alone.
@@ -1122,6 +1132,112 @@ void VisibleCensus::count_motion(const GpuScene& scene, const u32* entries, u64 
       trees_seen_[instance] = counted_ + 1;
       ++motion_[2 * k_motion_bins * k_motion_bins + d];
     }
+  }
+}
+
+// The pool passes' entries by kind, block and cluster size (flythrough.h; R295). The slots are read
+// back for the same runs `copy_runs` copied, so an entry and its word are at one index.
+bool VisibleCensus::count_deform(const SceneData& data, const GpuScene& scene, const Stats& stats,
+                                 const u32* entries, u64 count, u32 caster, std::string* error) {
+  const bool pool = scene.deform_slots.buffer.valid();
+  if (pool && slots_.size < scene.deform_slots.size) {
+    if (slots_.buffer.valid()) gfx::destroy_buffer(*device_, slots_);
+    if (!gfx::create_buffer(*device_, scene.deform_slots.size, gfx::BufferUsage::TransferDst, true,
+                            slots_, error)) {
+      return false;
+    }
+  }
+  if (pool) {
+    gfx::BufferCopy regions[k_max_views * k_visible_runs];
+    u32 region_count = 0;
+    u64 cursor = 0;
+    for (u32 v = 0; v < scene.view_count() && v < k_max_views; ++v) {
+      const ViewStats& view = stats.views[v];
+      for (u32 run = 0; run < k_visible_runs; ++run) {
+        const u32 n = caster != 0 ? (run == gfx::k_caster_run ? view.shadow_casters : 0u)
+                                  : (run == 0 ? view.visible_hw
+                                              : (run == 1 ? view.visible_pass2 : view.visible_sw));
+        const u64 bytes = u64{n} * sizeof(u32);
+        if (bytes == 0) continue;
+        const u64 source = u64{scene.visible_base(v, run)} * sizeof(u32);
+        if (source + bytes > scene.deform_slots.size || cursor + bytes > slots_.size) {
+          if (error != nullptr) *error = "a visible run is longer than the pool's slots";
+          return false;
+        }
+        regions[region_count++] = gfx::BufferCopy{source, cursor, bytes};
+        cursor += bytes;
+      }
+    }
+    if (cursor / sizeof(u32) != count) {
+      if (error != nullptr) *error = "the census's slots and entries disagree";
+      return false;
+    }
+    if (region_count > 0) {
+      const gfx::BufferHandle from = scene.deform_slots.buffer;
+      const gfx::BufferHandle to = slots_.buffer;
+      if (!gfx::submit_immediate(
+              *device_,
+              [&](gfx::CommandList commands) {
+                commands.copy_buffer(from, to,
+                                     std::span<const gfx::BufferCopy>(regions, region_count));
+              },
+              error)) {
+        return false;
+      }
+    }
+  }
+  const auto* slots = pool ? static_cast<const u32*>(slots_.mapped) : nullptr;
+  const std::span<const gfx::DeformDesc> descs = scene.deform_descs();
+  const u32 cluster_count = data.lod.mesh.clusters.size();
+  for (u64 e = 0; e < count; ++e) {
+    const gfx::InstanceDesc* record = scene.instance_record(entries[e * 2 + 0]);
+    u32 kind = 0;  // rigid
+    if (record != nullptr && record->deform != gfx::k_invalid_deform) {
+      kind = 7;
+      if (record->deform < descs.size()) {
+        const gfx::DeformDesc& d = descs[record->deform];
+        if ((d.stages & gfx::k_deform_stage_terrain) != 0) {
+          kind = 1;
+        } else if ((d.stages & gfx::k_deform_stage_water) != 0) {
+          kind = d.cache != 0 ? 5u : 6u;
+        } else if ((d.stages & gfx::k_deform_stage_flora) != 0) {
+          kind = (d.stages & gfx::k_deform_flora_field) != 0 ? 3u : 2u;
+        } else if ((d.stages & gfx::k_deform_stage_skin) != 0) {
+          kind = 4;
+        }
+      }
+    }
+    const bool placed = kind != 0 && slots != nullptr && slots[e] != gfx::k_no_pool_slot;
+    ++deform_[(caster * k_deform_kinds + kind) * 2 + (placed ? 1u : 0u)];
+    if (!placed) continue;
+    const u32 cluster = entries[e * 2 + 1];
+    u32 bin = k_deform_bins - 1;
+    if (cluster < cluster_count) {
+      const u32 vertices = data.lod.mesh.clusters[cluster].vertex_count;
+      bin = vertices == 0 ? 0u : std::min((vertices - 1) / 16, k_deform_bins - 2);
+    }
+    ++deform_vertices_[caster * k_deform_bins + bin];
+  }
+  return true;
+}
+
+void VisibleCensus::log_deform() const {
+  for (u32 c = 0; c < 2; ++c) {
+    const u64* k = deform_ + c * k_deform_kinds * 2;
+    const u64* v = deform_vertices_ + c * k_deform_bins;
+    ENGINE_LOG_INFO(
+        log_renderer, "census deform", log::field("frames", counted_), log::field("caster", c),
+        log::field("rigid", k[0]), log::field("terrain", k[3]), log::field("terrain_rest", k[2]),
+        log::field("sway", k[5]), log::field("sway_rest", k[4]), log::field("field", k[7]),
+        log::field("field_rest", k[6]), log::field("skin", k[9]), log::field("skin_rest", k[8]),
+        log::field("live_water", k[11]), log::field("live_water_rest", k[10]),
+        log::field("water", k[13]), log::field("water_rest", k[12]), log::field("other", k[15]),
+        log::field("other_rest", k[14]), log::field("v16", v[0]), log::field("v32", v[1]),
+        log::field("v48", v[2]), log::field("v64", v[3]), log::field("v80", v[4]),
+        log::field("v96", v[5]), log::field("v112", v[6]), log::field("v128", v[7]),
+        log::field("v144", v[8]), log::field("v160", v[9]), log::field("v176", v[10]),
+        log::field("v192", v[11]), log::field("v208", v[12]), log::field("v224", v[13]),
+        log::field("v240", v[14]), log::field("v256", v[15]), log::field("v_unknown", v[16]));
   }
 }
 
