@@ -9,10 +9,10 @@
 //
 // Two states over the same flat ground at the grid's datum. **Clear**: every cell wet, the surface
 // 0.2 m to 0.4 m over the ground everywhere, so nothing but the water's own triangles decides a
-// pixel. **Front**: a dam break's front, a film 2 mm deep over four columns ahead of it and the dry
-// cells' vertices parked under the bed beyond, so the water's last triangles lie within millimetres
-// of the ground and then go under it, where which surface a pixel shows is a matter of depth
-// precision (reported, held to the same bounds).
+// pixel. **Front**: a dam break's front, a film 2 mm deep over four columns ahead of it, the first
+// dry column's vertices 2 mm under the bed (W242) and the rest parked, so the water's last
+// triangles lie within millimetres of the ground and then go under it, where which surface a pixel
+// shows is a matter of depth precision (reported, held to the same bounds).
 
 #include <core/math/world.h>
 #include <domain/gfx/device.h>

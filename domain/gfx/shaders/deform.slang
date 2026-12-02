@@ -846,9 +846,9 @@ bool live_cell_level(WaterLiveGrid grid, uint x, uint z, out float level) {
 // to the park as its rise crosses the bed. Where no wet neighbour is a bank it is a dry floor below
 // the water a front has not reached, and it sinks under its bed by the least excess of a wet
 // neighbour (the lower of its level and its carried level, over the bed) and by the park at most
-// (W242): the excess is zero where a neighbour turns bank, so the drawn front never steps, an even
-// film's edge lies at the cells' face, and a front deeper than the park parks, so no sheet runs
-// ahead of a front; a dry vertex with no wet neighbour parks under the bed. So no dry vertex stands
+// (W242): the excess is zero where a neighbour turns bank, so the front does not step as one does;
+// on a level floor an even film ends at the cells' face; a front deeper than the park parks, so no
+// sheet runs ahead of it; a dry vertex with no wet neighbour parks under the bed. So none stands
 // over its own bed, nor more than the park over a wet neighbour's level. The normal is the central
 // difference of the wet 4-neighbours' levels (one-sided where a neighbour is dry or off the grid,
 // flat where neither side is wet).
