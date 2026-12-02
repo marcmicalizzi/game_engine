@@ -407,10 +407,15 @@ TEST_CASE(
 // R293's measurement switch: `renderer.trace.tie_scan=false` traces no second look, so the ray
 // path's tie goes to whichever copy the traversal met first, and the picture is otherwise the
 // rule's: the same coverage and the same depth bits, since the second look only ever picks among
-// candidates at the committed distance. The `lost > 0` side says the switch reaches the pass: with
-// 24 copies a traversal that met the last copy first at every pixel would also be the rule's
-// answer, and this fixture has never been drawn that way (the tie case's history, gfx.md "The tie
-// rule"; visible-order.md).
+// candidates at the committed distance. Those checks, and every changed pixel being one the
+// winner lost, hold whatever order a driver reports equal-depth hits in.
+//
+// The `lost > 0` side is what says the switch reaches the pass, and it alone depends on the
+// driver: it fails on one whose first query already commits the last copy at every pixel (an
+// inclusive commit with the instances met in their order would). No fixture can rule that out,
+// since the rule's winner is the largest in every order a fixture controls (instance, then
+// cluster through `first_pair`, then triangle); on such a driver the switch has nothing to show.
+// The RTX 5090 loses every pixel (visible-order.md: its commit excludes its own distance).
 TEST_CASE("visibility ties: renderer.trace.tie_scan=false leaves the ray path's tie to traversal") {
   const MeshSource box = box_mesh();
   const Vector<f32> copies(k_copies, 0.0f);
@@ -436,12 +441,17 @@ TEST_CASE("visibility ties: renderer.trace.tie_scan=false leaves the ray path's 
   Drawn scan, first;
   REQUIRE(tunables::apply_overrides("renderer.trace.tie_scan=true"));
   draw_repeatedly(gpu.device, "ray, second look", box, paddings, s, winner, scan);
+  // A device with ray queries the renderer still cannot trace on (no cluster structures):
+  // draw_repeatedly said why, and the ray path is not drawn here, as the coincident case skips it.
+  if (!scan.ran) return;
   REQUIRE(tunables::apply_overrides("renderer.trace.tie_scan=false"));
   draw_repeatedly(gpu.device, "ray, first query alone", box, paddings, s, winner, first);
-  REQUIRE(scan.ran);
   REQUIRE(first.ran);
   CHECK(scan.lost == 0);
-  CHECK(first.lost > 0);
+  CHECK_MESSAGE(first.lost > 0,
+                "the first query alone gave the rule's winner every pixel: the "
+                "switch did not reach the pass, or this driver's traversal "
+                "already commits the last copy (read the comment above)");
   const Difference d = compare(scan.first, first.first);
   CHECK(d.depth == 0);
   CHECK(scan.first.covered == first.first.covered);
