@@ -89,7 +89,7 @@ engine_view crash_view_tests.cpp 7  # b81-msvc-debug
 engine_view device_lost_view_tests.cpp 6  # b81-msvc-debug
 engine_view player_look_tests.cpp 6  # b81-msvc-debug
 engine_view game_placements_tests.cpp 5  # b81-msvc-debug
-engine_view walk_ground_tests.cpp 5  # b81-msvc-debug
+engine_view walk_ground_tests.cpp 15  # b82-msvc-debug
 engine_view anim_lod_tests.cpp 1  # b81-msvc-debug
 engine_view far_tests.cpp 1  # b81-msvc-debug
 engine_view flags_tests.cpp 1  # b82-msvc-debug
