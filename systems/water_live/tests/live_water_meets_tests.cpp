@@ -76,6 +76,12 @@ TEST_CASE("water_live: a domain may stand right up to a channel's drawn water, n
   CHECK(d.baked_cells_asked == 16);
   CHECK(drawn.asked == 16);
   CHECK(d.baked_check_ms >= 0.0);
+  // W246: the same by water, the channels together.
+  REQUIRE(d.baked_by_water.size() == 1);
+  CHECK(d.baked_by_water[0].channels);
+  CHECK(d.baked_by_water[0].name.empty());
+  CHECK(d.baked_by_water[0].cells_asked == 16);
+  CHECK(d.baked_by_water[0].ms >= 0.0);
   // One cell north, the domain's last row of centres (z = -47.75) is in the sheet: refused, naming
   // the channel and the first place it is drawn.
   block.origin.z = -49.5;
@@ -116,6 +122,12 @@ TEST_CASE("water_live: a fill seeded outside the domain is judged by what it flo
   drawn.body_east = 100.2;
   REQUIRE_MESSAGE(water_live::domain_from_block(block, d, &error, nullptr, &waters), error);
   CHECK(d.baked_cells_asked == 32);
+  // W246: by name; no channel, so no channels' entry.
+  REQUIRE(d.baked_by_water.size() == 1);
+  CHECK_FALSE(d.baked_by_water[0].channels);
+  CHECK(d.baked_by_water[0].name == "pond");
+  CHECK(d.baked_by_water[0].index == 0);
+  CHECK(d.baked_by_water[0].cells_asked == 32);
 }
 
 TEST_CASE("water_live: a domain with no baked water near it asks nothing") {

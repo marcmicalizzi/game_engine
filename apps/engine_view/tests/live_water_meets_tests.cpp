@@ -12,6 +12,7 @@
 #include <test_paths.h>
 #include <test_temp_dir.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -113,6 +114,105 @@ std::string pond(f64 wind) {
   return text;
 }
 
+// W246's outline: `n` points about (cx, cz) at r(t) = r + a sin 7t + a/2 sin 23t, so the polygon is
+// star-shaped about its centre (its mesh rings to a fan, with a rim where it has a wind). The
+// points are written to the last bit (%.17g), so the reader's doubles are these; `zmax` is their
+// largest z.
+void append_outline(std::string& out, f64 cx, f64 cz, f64 r, f64 a, u32 n, f64& zmax) {
+  char text[96];
+  for (u32 i = 0; i < n; ++i) {
+    const f64 t = 6.283185307179586 * static_cast<f64>(i) / static_cast<f64>(n);
+    const f64 radius = r + a * std::sin(7.0 * t) + 0.5 * a * std::sin(23.0 * t);
+    const f64 x = cx + radius * std::cos(t);
+    const f64 z = cz + radius * std::sin(t);
+    zmax = std::max(zmax, z);
+    std::snprintf(text, sizeof text, "%s[%.17g, 0, %.17g]", i == 0 ? "" : ", ", x, z);
+    out += text;
+  }
+}
+
+// One channel's stations along `points` (x, level, z), each with the same section.
+struct Station {
+  f64 x = 0.0;
+  f64 y = 0.0;
+  f64 z = 0.0;
+};
+void append_channel(std::string& out, const char* name, const std::vector<Station>& points, f64 wet,
+                    f64 width) {
+  char text[160];
+  out += "{\"name\": \"";
+  out += name;
+  out += "\", \"points\": [";
+  for (usize i = 0; i < points.size(); ++i) {
+    std::snprintf(text, sizeof text, "%s[%.4f, %.5f, %.4f]", i == 0 ? "" : ", ", points[i].x,
+                  points[i].y, points[i].z);
+    out += text;
+  }
+  out += "]";
+  const char* keys[9] = {"width_m", "depth_m",    "slope",       "discharge_m3s", "speed_mps",
+                         "froude",  "wet_left_m", "wet_right_m", "flags"};
+  const f64 values[9] = {width, 0.3, 0.001, 0.4, 0.6, 0.35, wet, wet, 0.0};
+  for (u32 k = 0; k < 9; ++k) {
+    out += ", \"";
+    out += keys[k];
+    out += "\": [";
+    for (usize i = 0; i < points.size(); ++i) {
+      std::snprintf(text, sizeof text, "%s%g", i == 0 ? "" : ", ", values[k]);
+      out += text;
+    }
+    out += "]";
+  }
+  out += "}";
+}
+
+// **W246's scene** (water_live.md, "What it costs a load"): the forest's mix at a small size. A
+// live domain 32 x 25 m of 0.25 m cells at the origin (12,800 cells), walls all round, on a flat
+// plain at 0; an open sea (level -1, a wind of 7 m/s, an outline of 1,500 points about (170, 12),
+// 45 m out, in a basin 4 m deep) whose rough footprint is everywhere; a closed lake with the same
+// wind (level -0.5, 400 points about (16, -60), 12 m out, in a basin 2 m deep), whose rough
+// footprint (its bounds and 61 m) reaches the domain's southern rows; and 360 channels: a stream
+// bending round the domain's south-west corner 2.5 m outside it (W234's, so its rough footprint is
+// the whole domain and its sheet never enters) and 359 short ones on a ring 150 to 190 m west.
+// Nothing is drawn in the domain, so every water is asked at every cell its rough footprint holds.
+std::string split_scene(f64& lake_zmax) {
+  std::string t = R"({"format": "engine.scene.v1", "name": "W246 split by water",
+  "terrain": {"size": 501, "extent": 500, "seed": 1, "dune_height": 0, "dune_wavelength": 40,
+    "basins": [{"center": [170, 12], "radius": 70, "depth": 4},
+               {"center": [16, -60], "radius": 18, "depth": 2}]},
+  "water": [{"name": "sea", "level_m": -1, "open": true, "wind_m_s": 7, "wind_follow": false,
+    "shape": {"polygon": [)";
+  f64 sea_zmax = -1e300;
+  append_outline(t, 170.0, 12.0, 45.0, 3.0, 1500, sea_zmax);
+  t += R"(]}}, {"name": "lake", "level_m": -0.5, "wind_m_s": 7, "wind_follow": false,
+    "shape": {"polygon": [)";
+  lake_zmax = -1e300;
+  append_outline(t, 16.0, -60.0, 12.0, 1.5, 400, lake_zmax);
+  t += "]}}],\n  \"water_channels\": [";
+  std::vector<Station> stream;
+  f64 level = 0.3;
+  for (f64 z = 150.0; z > -2.5; z -= 1.0, level -= 0.0001)
+    stream.push_back(Station{-2.5, level, z});
+  for (f64 x = -2.5; x <= 60.0; x += 1.0, level -= 0.0001)
+    stream.push_back(Station{x, level, -2.5});
+  append_channel(t, "stream", stream, 1.0, 6.0);
+  char name[16];
+  for (u32 k = 0; k < 359; ++k) {
+    const f64 angle = (100.0 + 160.0 * static_cast<f64>(k) / 359.0) * 3.141592653589793 / 180.0;
+    const f64 r = 150.0 + 10.0 * static_cast<f64>(k % 5);
+    std::vector<Station> short_one;
+    for (u32 i = 0; i < 6; ++i)
+      short_one.push_back(Station{r * std::cos(angle) + 1.5 * static_cast<f64>(i),
+                                  0.25 - 0.01 * static_cast<f64>(i), r * std::sin(angle)});
+    std::snprintf(name, sizeof name, "c%u", k);
+    t += ",\n";
+    append_channel(t, name, short_one, 0.4, 1.5);
+  }
+  t += R"(],
+  "live_water": {"name": "pool", "tier": "Live", "origin": [0, -1, 0], "size": [32, 25],
+    "cell_m": 0.25, "manning": 0.04}})";
+  return t;
+}
+
 }  // namespace
 
 #if ENGINE_VIEW_WATER_LIVE && ENGINE_VIEW_WATER
@@ -148,6 +248,11 @@ TEST_CASE("engine-view: a live domain stands right up to a brook's drawn water, 
     // The rough footprint (the bankfull half-width, 3 m) reaches the domain's rows from z = 0, so
     // they were asked: 48 cells a row, 6 rows. W211's rule refused this domain on that footprint.
     CHECK(number(*block, "baked_cells_asked") == 288.0);
+    // W246: the same by water: the channels together, the brook's 288.
+    const JsonValue* by_water = block->find("baked_by_water");
+    REQUIRE((by_water != nullptr && by_water->is_array() && by_water->size() == 1));
+    CHECK(std::string((*by_water)[0].find("kind")->as_string()) == "channels");
+    CHECK(number((*by_water)[0], "cells_asked") == 288.0);
     MESSAGE("against the brook: the rule asked " << number(*block, "baked_cells_asked")
                                                  << " cells in " << number(*block, "baked_check_ms")
                                                  << " ms");
@@ -398,5 +503,55 @@ TEST_CASE("engine-view: a rill that runs in through an edge is a source of its d
     MESSAGE("the rill: source " << number(*block, "source_m3") << " held "
                                 << number(*block, "volume_m3") << " drift "
                                 << number(*block, "account_drift_m3"));
+  }
+}
+
+TEST_CASE("engine-view: the rule beside baked water says what each water cost, by name") {
+  // W246 (water_live.md, "What it costs a load"): on the forest's mix at a small size, the open
+  // sea is asked at every cell, the windy lake at the rows its bounds and 61 m reach, the channels
+  // together at every cell (the stream's rough footprint), and the entries sum to the whole.
+  const test::TempDir tmp("live_water_meets_split");
+  const std::string scene = tmp.file("scene.json");
+  f64 lake_zmax = 0.0;
+  REQUIRE(io::write_file(scene, split_scene(lake_zmax)) == io::Status::Ok);
+  const Run run = run_view({"--scene", scene, "--offscreen", "--frames", "4", "--width", "64",
+                            "--height", "36", "--audio", "off"});
+  if constexpr (!k_live_and_baked) {
+    if (run.exit_code != 3) CHECK(run.exit_code == 1);
+  } else if (run.exit_code == 3) {
+    MESSAGE("engine-view unavailable here: " << run.output);
+  } else {
+    REQUIRE_MESSAGE(run.exit_code == 0, run.output);
+    JsonValue summary;
+    REQUIRE_MESSAGE(summary_of(run, summary), run.output);
+    const JsonValue* block = summary.find("live_water");
+    REQUIRE_MESSAGE((block != nullptr && block->is_object()), run.output);
+    const JsonValue* by_water = block->find("baked_by_water");
+    REQUIRE((by_water != nullptr && by_water->is_array() && by_water->size() == 3));
+    const JsonValue& sea = (*by_water)[0];
+    const JsonValue& lake = (*by_water)[1];
+    const JsonValue& channels = (*by_water)[2];
+    CHECK(std::string(sea.find("water")->as_string()) == "sea");
+    CHECK(std::string(lake.find("water")->as_string()) == "lake");
+    CHECK(std::string(channels.find("kind")->as_string()) == "channels");
+    // The rows whose centres lie under the lake's bounds and 61 m, as the rule finds them.
+    const f64 rows = std::min(100.0, std::ceil((lake_zmax + 61.0) / 0.25 - 0.5));
+    CHECK(number(sea, "cells_asked") == 12800.0);
+    CHECK(number(lake, "cells_asked") == 128.0 * rows);
+    CHECK(number(channels, "cells_asked") == 12800.0);
+    CHECK(number(*block, "baked_cells_asked") == number(sea, "cells_asked") +
+                                                     number(lake, "cells_asked") +
+                                                     number(channels, "cells_asked"));
+    const f64 parts = number(sea, "ms") + number(lake, "ms") + number(channels, "ms");
+    CHECK(parts <= number(*block, "baked_check_ms"));
+    MESSAGE("the rule took " << number(*block, "baked_check_ms") << " ms for "
+                             << number(*block, "baked_cells_asked") << " cells: the sea "
+                             << number(sea, "ms") << " ms (read " << number(sea, "read_ms")
+                             << ") at " << number(sea, "cells_asked") << ", the lake "
+                             << number(lake, "ms") << " ms (read " << number(lake, "read_ms")
+                             << ") at " << number(lake, "cells_asked") << ", the channels "
+                             << number(channels, "ms") << " ms (read "
+                             << number(channels, "read_ms") << ") at "
+                             << number(channels, "cells_asked"));
   }
 }

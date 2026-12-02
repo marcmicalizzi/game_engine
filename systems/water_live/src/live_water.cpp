@@ -243,10 +243,32 @@ std::string metres(f64 v) {
   return text;
 }
 
+// W246: adds `cells` questions and the time since `start` to the water's entry, made the first
+// time the water is met (the channels share one).
+void charge(Vector<BakedWaterCost>* by_water, bool channel, u32 index, const std::string& name,
+            u64 cells, std::chrono::steady_clock::time_point start) {
+  if (by_water == nullptr) return;
+  const f64 ms =
+      std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - start).count();
+  for (BakedWaterCost& c : *by_water) {
+    if (c.channels != channel || (!channel && c.index != index)) continue;
+    c.cells_asked += cells;
+    c.ms += ms;
+    return;
+  }
+  BakedWaterCost c;
+  if (!channel) c.name = name;
+  c.channels = channel;
+  c.index = channel ? 0u : index;
+  c.cells_asked = cells;
+  c.ms = ms;
+  by_water->push_back(std::move(c));
+}
+
 }  // namespace
 
 bool check_baked_water(const scene::LiveWater& block, const DomainWaters& waters,
-                       std::string* error, u64* cells_asked) {
+                       std::string* error, u64* cells_asked, Vector<BakedWaterCost>* by_water) {
   const Rect domain = domain_rect(block);
   const std::string who = "live_water \"" + block.name + "\"";
   u32 nx = 0, ny = 0;
@@ -277,13 +299,24 @@ bool check_baked_water(const scene::LiveWater& block, const DomainWaters& waters
       continue;
     }
     const Rect rough = body_rough(body);
+    if (!overlaps(rough, domain)) continue;
     u32 cx = 0, cy = 0;
-    if (overlaps(rough, domain) &&
-        first_drawn_cell(block, nx, ny, waters, false, k, rough, cx, cy, asked)) {
+    const auto start = std::chrono::steady_clock::now();
+    const u64 before = asked;
+    const bool hit = first_drawn_cell(block, nx, ny, waters, false, k, rough, cx, cy, asked);
+    charge(by_water, false, k, body.name, asked - before, start);  // W246
+    if (hit) {
       if (cells_asked != nullptr) *cells_asked = asked;
       return fail(error, sentence + at(cx, cy));
     }
   }
+  // W246: the channels together, their footprints' walk included.
+  const auto channels_start = std::chrono::steady_clock::now();
+  const u64 channels_before = asked;
+  const auto charge_channels = [&] {
+    if (drawn && !waters.channels.empty())
+      charge(by_water, true, 0, std::string(), asked - channels_before, channels_start);
+  };
   for (u32 k = 0; k < static_cast<u32>(waters.channels.size()); ++k) {
     const scene::WaterChannel& channel = waters.channels[k];
     const std::string sentence = who + " and the baked water channel \"" + channel.name +
@@ -297,16 +330,18 @@ bool check_baked_water(const scene::LiveWater& block, const DomainWaters& waters
     u32 cx = 0, cy = 0;
     if (channel_overlaps(channel, domain, &rough) &&
         first_drawn_cell(block, nx, ny, waters, true, k, rough, cx, cy, asked)) {
+      charge_channels();
       if (cells_asked != nullptr) *cells_asked = asked;
       return fail(error, sentence + at(cx, cy));
     }
   }
+  charge_channels();
   if (cells_asked != nullptr) *cells_asked = asked;
   return true;
 }
 
 void edge_meets(const scene::LiveWater& block, const DomainWaters& waters, EdgeMeets out[4],
-                u64* cells_asked) {
+                u64* cells_asked, Vector<BakedWaterCost>* by_water) {
   for (u32 e = 0; e < 4; ++e)
     out[e] = EdgeMeets{};
   u32 nx = 0, ny = 0;
@@ -371,13 +406,21 @@ void edge_meets(const scene::LiveWater& block, const DomainWaters& waters, EdgeM
     for (u32 k = 0; k < static_cast<u32>(waters.bodies.size()); ++k) {
       const scene::WaterBody& body = waters.bodies[k];
       if (!block.start_body.empty() && body.name == block.start_body) continue;
-      if (overlaps(body_rough(body), strip)) take(false, k, body.name);
+      if (!overlaps(body_rough(body), strip)) continue;
+      const auto start = std::chrono::steady_clock::now();
+      const u64 before = asked;
+      take(false, k, body.name);
+      charge(by_water, false, k, body.name, asked - before, start);  // W246
     }
+    const auto channels_start = std::chrono::steady_clock::now();
+    const u64 channels_before = asked;
     for (u32 k = 0; k < static_cast<u32>(waters.channels.size()); ++k) {
       Rect rough;
       if (channel_overlaps(waters.channels[k], strip, &rough))
         take(true, k, waters.channels[k].name);
     }
+    if (!waters.channels.empty())
+      charge(by_water, true, 0, std::string(), asked - channels_before, channels_start);
   }
   if (cells_asked != nullptr) *cells_asked += asked;
 }
@@ -507,8 +550,10 @@ bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::stri
   }
   if (out.live && waters != nullptr) {
     const auto start_check = std::chrono::steady_clock::now();
-    const bool ok = check_baked_water(block, *waters, error, &out.baked_cells_asked);
-    if (ok) edge_meets(block, *waters, out.meets, &out.baked_cells_asked);  // W223's edges
+    const bool ok =
+        check_baked_water(block, *waters, error, &out.baked_cells_asked, &out.baked_by_water);
+    if (ok)  // W223's edges
+      edge_meets(block, *waters, out.meets, &out.baked_cells_asked, &out.baked_by_water);
     out.baked_check_ms =
         std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - start_check)
             .count();

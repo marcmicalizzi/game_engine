@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W246",
+  "reason": "W246: water_live.md says what the rule beside baked water cost by water (baked_by_water: each water's questions, its first reading, the split read on the forest's mix at a small size)",
+  "date": "2026-12-01",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/water_live.md": 2432
+  }
+}

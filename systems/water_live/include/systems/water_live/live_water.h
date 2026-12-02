@@ -100,6 +100,20 @@ struct EdgeInflow {
   bool taken = true;  // a source of the domain's; false through an open edge
 };
 
+/// **What the rule beside baked water cost, by water** (W246; water_live.md, "What it costs a
+/// load"): one entry for the channels together, where the scene has any, and one for each body
+/// whose rough footprint reached the domain or an open edge's strip, in the order first met. Its
+/// questions to the host (the rule's and the edges' meetings') and the time they took, the host's
+/// first reading of the water inside that time; the channels' time also holds their footprints'
+/// segment walk.
+struct BakedWaterCost {
+  std::string name;  // the body's; empty for the channels
+  bool channels = false;
+  u32 index = 0;  // in `DomainWaters::bodies`, for a body
+  u64 cells_asked = 0;
+  f64 ms = 0.0;
+};
+
 /// A domain as the host made it from the scene's block: the grid, the bed above the datum and the
 /// depth at tick 0, cell (x, y) at index y * nx + x; the edges, and the sources as the per-area
 /// rate the step takes (W211, 2026-11-28).
@@ -118,6 +132,8 @@ struct DomainDesc {
   // W223: the questions the rule beside baked water asked the host, and what the rule took.
   u64 baked_cells_asked = 0;
   f64 baked_check_ms = 0.0;
+  // W246: the same split by water; its cells sum to `baked_cells_asked`.
+  Vector<BakedWaterCost> baked_by_water;
   // W223: what each open edge meets, in `EdgeSide` order (a wall meets nothing).
   EdgeMeets meets[4];
   // W223: the streams that run in, each a source in `source_m_per_s` and `discharge_m3s`.
@@ -168,15 +184,18 @@ bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::stri
 /// The rule beside baked water alone (`domain_from_block` calls it for a live domain): false with a
 /// sentence naming the domain and the body or channel. With `waters.drawn`, a water is refused only
 /// where it is drawn at a cell's centre inside the domain (W223), and `cells_asked`, when given,
-/// counts the questions that took.
+/// counts the questions that took; `by_water`, when given, gains them by water with their time
+/// (W246, `BakedWaterCost`).
 bool check_baked_water(const scene::LiveWater& block, const DomainWaters& waters,
-                       std::string* error, u64* cells_asked = nullptr);
+                       std::string* error, u64* cells_asked = nullptr,
+                       Vector<BakedWaterCost>* by_water = nullptr);
 
 /// What each of the block's open edges meets (W223; `domain_from_block` calls it for a live
 /// domain): `out` in `EdgeSide` order, nothing for a wall or without `waters.drawn`. A claimed body
-/// (`start_body`) meets no edge. `cells_asked`, when given, grows by the questions it asked.
+/// (`start_body`) meets no edge. `cells_asked`, when given, grows by the questions it asked, and
+/// `by_water` by the same by water (W246).
 void edge_meets(const scene::LiveWater& block, const DomainWaters& waters, EdgeMeets out[4],
-                u64* cells_asked = nullptr);
+                u64* cells_asked = nullptr, Vector<BakedWaterCost>* by_water = nullptr);
 
 /// The baked channels that run into the block's domain through an edge (W223; `domain_from_block`
 /// calls it for a live domain and adds each as a source), in the channels' order. From the

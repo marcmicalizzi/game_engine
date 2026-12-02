@@ -69,6 +69,10 @@ struct BakedFootprints {
   f64 ask_x1 = 0.0;
   f64 ask_z1 = 0.0;
   water::ChannelIndex index;
+  // W246: what reading each water took the first time it was asked about (a body's read, flood
+  // and mesh; the channels' read, round ends and index), inside the rule's own time for it.
+  Vector<f64> body_read_ms;
+  f64 channels_read_ms = 0.0;
   std::unique_ptr<renderer::TerrainSampler> terrain;
   scene_gen::Ground ground{};
   bool ground_made = false;
@@ -131,7 +135,12 @@ bool baked_drawn_at(const void* context, bool channel, u32 index, f64 x, f64 z) 
   // The context is this file's own (`make_footprints`), which the load holds non-const.
   auto& f = *const_cast<BakedFootprints*>(static_cast<const BakedFootprints*>(context));
   if (channel) {
-    if (!f.channels_read) read_channels(f);
+    if (!f.channels_read) {
+      const auto start = std::chrono::steady_clock::now();
+      read_channels(f);
+      f.channels_read_ms =
+          std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - start).count();
+    }
     if (f.channel_state[index] != 1) return true;
     // W234: only the stretches near the place, which answer as the whole line does (channel.h,
     // `ChannelIndex`); none near it, dry with no call.
@@ -144,6 +153,7 @@ bool baked_drawn_at(const void* context, bool channel, u32 index, f64 x, f64 z) 
                .inside > 0.0f;
   }
   if (f.body_state[index] == 0) {
+    const auto start = std::chrono::steady_clock::now();
     water::Body& b = f.body[index];
     bool ok = water::read_body(f.bodies[index], b, nullptr);
     // A rim is the mesh builder's to decide (water.cpp, `rim_height`: a wind, or an open body's
@@ -163,6 +173,8 @@ bool baked_drawn_at(const void* context, bool channel, u32 index, f64 x, f64 z) 
       if (water::build_mesh(b, f.ground, mesh, nullptr)) f.rim_m[index] = rim_reach(mesh);
     }
     f.body_state[index] = ok ? 1 : 2;
+    f.body_read_ms[index] =
+        std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - start).count();
   }
   if (f.body_state[index] != 1) return true;
   const water::Body& b = f.body[index];
@@ -201,10 +213,17 @@ void make_footprints(BakedFootprints& f, const renderer::SceneData& data,
   f.body.resize(bodies, water::Body{});
   f.body_state.resize(bodies, 0);
   f.rim_m.resize(bodies, 0.0f);
+  f.body_read_ms.resize(bodies, 0.0);
   f.channel.resize(channels, water::Channel{});
   f.line.resize(channels, water::ChannelLine{});
   f.channel_state.resize(channels, 0);
   waters.drawn = water_live::BakedDrawn{&baked_drawn_at, &f};
+}
+
+// W246: what the first reading of a water took (`BakedWaterCost` names it).
+f64 footprint_read_ms(const BakedFootprints& f, const water_live::BakedWaterCost& cost) {
+  if (cost.channels) return f.channels_read_ms;
+  return cost.index < f.body_read_ms.size() ? f.body_read_ms[cost.index] : 0.0;
 }
 
 }  // namespace
@@ -215,6 +234,7 @@ namespace {
 struct BakedFootprints {};
 void make_footprints(BakedFootprints&, const renderer::SceneData&, const scene::LiveWater&,
                      water_live::DomainWaters&) {}
+f64 footprint_read_ms(const BakedFootprints&, const water_live::BakedWaterCost&) { return 0.0; }
 }  // namespace
 }  // namespace engine::view
 #endif
@@ -389,6 +409,9 @@ struct State {
   // W223: what the rule beside baked water asked of the water's footprints, and took.
   u64 baked_cells_asked = 0;
   f64 baked_check_ms = 0.0;
+  // W246: the same by water, and of each water's time what its first reading took.
+  Vector<water_live::BakedWaterCost> baked_by_water;
+  Vector<f64> baked_read_ms;
   water_live::EdgeMeets meets[4];          // W223: what each open edge hands its outflow to
   Vector<water_live::EdgeInflow> inflows;  // W223: the streams that run in
   const f64* world_rate = nullptr;
@@ -564,6 +587,9 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
   state->grid = domain.grid;
   state->baked_cells_asked = domain.baked_cells_asked;
   state->baked_check_ms = domain.baked_check_ms;
+  state->baked_by_water = domain.baked_by_water;
+  for (const water_live::BakedWaterCost& cost : domain.baked_by_water)
+    state->baked_read_ms.push_back(footprint_read_ms(footprints, cost));
   // W223 (water_live.md, "A stream that runs in" and "An open edge meets the water beside it"):
   // said once at the load, each stream that runs in and each open edge that gives its water to
   // baked water.
@@ -760,6 +786,19 @@ JsonValue live_water_summary() {
   // W223: the rule beside baked water's questions and what they took (0 for a scene with none).
   out.set("baked_cells_asked", s.baked_cells_asked);
   out.set("baked_check_ms", s.baked_check_ms);
+  // W246: the same by water, the channels together and each body by name, in the order met.
+  JsonValue by_water = JsonValue::array();
+  for (u32 k = 0; k < static_cast<u32>(s.baked_by_water.size()); ++k) {
+    const water_live::BakedWaterCost& cost = s.baked_by_water[k];
+    JsonValue item = JsonValue::object();
+    item.set("kind", cost.channels ? "channels" : "body");
+    if (!cost.channels) item.set("water", cost.name);
+    item.set("cells_asked", cost.cells_asked);
+    item.set("ms", cost.ms);
+    item.set("read_ms", s.baked_read_ms[k]);
+    by_water.push_back(std::move(item));
+  }
+  out.set("baked_by_water", std::move(by_water));
   // W223: each open edge, what it meets and what crossed it. The card's ledger keeps one sum for
   // every open edge, so an edge's own volume is that sum where it is the only open edge.
   const water_state::Edge sides[4] = {edges.west, edges.east, edges.south, edges.north};
