@@ -1,9 +1,13 @@
 // engine-content flora end to end (docs/subsystems/flora.md, "The build"; apps.md): a flora file
 // written into the test's scratch directory, built into a named container and into a derived-data
 // root, built again as a cache hit, read back by `info` with what generated it; the key's
-// canonicalization; and, without the capability, the refusal.
+// canonicalization; a sward cook's cover figures (G255); and, without the capability, the refusal.
 #include <core/json/json.h>
 #include <core/platform/process.h>
+#if ENGINE_CONTENT_FLORA
+#include <domain/flora/flora.h>
+#include <domain/flora/sward.h>
+#endif
 
 #include <doctest/doctest.h>
 #include <test_paths.h>
@@ -11,6 +15,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -247,6 +252,61 @@ TEST_CASE("engine-content flora: a material pack's roles fill the parts and move
   const JsonValue* textures = b.find("textures");
   REQUIRE(textures != nullptr);
   CHECK(flag(*textures, "enabled"));
+}
+
+// G255 (grass-kinds.md, section 6, "The measure"): a sward cook writes into its provenance the
+// canopy's cover from straight above that its ground stands for, and the drawn leaves a square
+// metre this recipe's leaf would need to reach it. A small patch is cooked, and both keys (and the
+// drawn cover they rest on) are held to what flora's own helpers give for the same recipe: the
+// solve, the bake over the form's floor, and the gap law's count.
+TEST_CASE("engine-content flora: a sward cook's provenance holds its cover target (G255)") {
+  const test::TempDir tmp("engine_content_sward_cover");
+  REQUIRE(tmp.ok());
+  // Cocksfoot is broad-leaved, so even a few drawn leaves hide some ground and a count follows.
+  const std::string recipe =
+      R"({"species":"sward","sward":{"species":"cocksfoot","seed":8801,"blades_m2":64,)"
+      R"("growth":1}})";
+  const std::string params = tmp.file("patch.flora.json");
+  write_text(params, recipe);
+  const std::string out_dir = tmp.file("sward");
+  const Output built = run(
+      {"flora", params, tmp.file("patch.clusters"), "--no-materials", "--sward-assets", out_dir});
+  REQUIRE_MESSAGE(built.exit_code == 0, built.text);
+  std::ifstream in(out_dir + "/provenance.json", std::ios::binary);
+  REQUIRE(in.good());
+  const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  JsonValue provenance;
+  REQUIRE_MESSAGE(parse_json(text, provenance).ok, text);
+
+  // The same recipe through the helpers the cook calls, with the cook's floor and no pack.
+  flora::FloraFile file;
+  std::string error;
+  REQUIRE_MESSAGE(flora::read_flora_file(recipe, file, error), error);
+  assets::MeshData mesh;
+  flora::Motion motion;
+  flora::TreeLevels levels;
+  flora::TreeReport report;
+  REQUIRE_MESSAGE(flora::solve_sward(file.sward, mesh, &report, &error, &motion, &levels), error);
+  flora::SwardFloor bed = flora::sward_default_floor(flora::sward_recipe_form(file.sward));
+  bed.seed = file.sward.seed ^ (static_cast<u64>(file.sward.variant) << 48);
+  flora::SwardGround ground;
+  REQUIRE_MESSAGE(flora::bake_sward_ground_over(file.sward, mesh, levels,
+                                                static_cast<f64>(report.leaf_area_index), bed, 256,
+                                                ground, &error),
+                  error);
+  REQUIRE(ground.blade_cover > 0);  // a count follows only where the drawn leaves hide something
+  const f64 drawn =
+      static_cast<f64>(report.sprays) / static_cast<f64>(file.sward.cell_m * file.sward.cell_m);
+  const f64 needed = flora::sward_blades_for_cover(drawn, ground.blade_cover, ground.target_cover);
+  // A key the cook did not write reads as -1, which no cover and no count is.
+  const auto written = [&provenance](const char* name) {
+    f64 v = -1;
+    const JsonValue* found = provenance.find(name);
+    return found != nullptr && found->get_f64(v) ? v : -1.0;
+  };
+  CHECK(written("blade_cover_from_above") == doctest::Approx(ground.blade_cover).epsilon(1e-12));
+  CHECK(written("target_cover_from_above") == doctest::Approx(ground.target_cover).epsilon(1e-12));
+  CHECK(written("blades_m2_for_target_cover") == doctest::Approx(needed).epsilon(1e-12));
 }
 
 #else

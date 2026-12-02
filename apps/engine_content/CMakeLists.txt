@@ -222,6 +222,8 @@ if(TARGET engine::flora)
   target_compile_definitions(engine_engine_content PRIVATE ENGINE_CONTENT_FLORA=1)
   if(TARGET engine_engine_content_tests)
     target_compile_definitions(engine_engine_content_tests PRIVATE ENGINE_CONTENT_FLORA=1)
+    # The sward cook's case (G255) holds its provenance's cover figures to flora's own helpers.
+    target_link_libraries(engine_engine_content_tests PRIVATE engine::flora)
   endif()
 endif()
 if(TARGET engine::rocks)
