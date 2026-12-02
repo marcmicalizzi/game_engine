@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G255",
+  "reason": "G255: flora.md names the two cover figures a sward cook's provenance now carries (the measure lives on grass-kinds.md)",
+  "date": "2026-12-01",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/flora.md": 261
+  }
+}

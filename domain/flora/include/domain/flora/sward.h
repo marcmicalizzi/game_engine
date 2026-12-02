@@ -141,7 +141,14 @@ struct SwardGround {
   f64 transmission = 1;  // the canopy's diffuse transmission to the floor
   f64 view_cover = 0;    // the real canopy's cover at k_sward_far_elevation_deg
   f64 floor_share[3]{};  // the parts' achieved shares of the floor texels
+  // G255: the real canopy's cover from straight above, 1 - exp(-0.5 L) for the canopy leaf area
+  // the bake stands for, which `blade_cover` falls short of (grass-kinds.md, section 6).
+  f64 target_cover = 0;
 };
+// G255: the drawn leaves a square metre that would hide `target` of the ground from straight above,
+// at the leaf shape that hides `blade_cover` with `blades_m2` of them: the gap law's count,
+// blades_m2 ln(1 - target) / ln(1 - blade_cover). Zero where the drawn leaves hide nothing.
+f64 sward_blades_for_cover(f64 blades_m2, f64 blade_cover, f64 target) noexcept;
 // The canopy's transmission to the floor: exp(-k LAI), k = 0.5, floored at 0.25. The bake takes the
 // larger of the drawn sward's leaf area index and the floor's `canopy_lai`.
 inline constexpr f64 k_sward_extinction = 0.5;

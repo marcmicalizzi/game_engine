@@ -547,7 +547,9 @@ which `tools/sward-cook.ps1` sets to the sward's reach (`-DetailNearM 27`, where
 hand-off band ends, `-DetailFarM 64`, where the meadow's cards end), and it writes the bake's far
 colour into the scene's sward layer. `provenance.json` records the form, the shares, the canopy leaf
 area and standing dead, the transmission, the covers (drawn from above, live target and achieved,
-canopy along the view) and the near mean and far colour. The far colour is the real canopy's and not
+canopy along the view) and the near mean and far colour, and (G255) the canopy's cover from straight
+above that the drawn cover falls short of, `target_cover_from_above`, with the drawn leaves a square
+metre that would reach it, `blades_m2_for_target_cover` ([the measure](../experiments/grass-kinds.md#the-measure)). The far colour is the real canopy's and not
 the drawn one's, so where the near sward is drawn sparse the hand-off from the drawn near to the far
 colour shows: that mismatch is measured and reported (grass-sward.md), not bent away.
 **Not yet.** A per-cell ground that follows the stature rule's form across a mixed field (a mask

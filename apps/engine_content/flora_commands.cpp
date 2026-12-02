@@ -238,6 +238,14 @@ bool sward_assets(const flora::FloraFile& file, const geometry::ClusterFileData&
   // The scene layer's `far_color` (renderer.md, "A layer's far colour"); sward-cook.ps1 copies it.
   provenance.set("far_color_linear", vec(ground.far_colour));
   provenance.set("blade_cover_from_above", JsonValue(ground.blade_cover));
+  // G255 (grass-kinds.md, section 6): the canopy's cover the ground stands for, and the drawn leaves a
+  // square metre this recipe's leaf would need to reach it, so a profile's shortfall is a number.
+  provenance.set("target_cover_from_above", JsonValue(ground.target_cover));
+  provenance.set("blades_m2_for_target_cover",
+                 JsonValue(flora::sward_blades_for_cover(
+                     static_cast<f64>(report.sprays) /
+                         static_cast<f64>(file.sward.cell_m * file.sward.cell_m),
+                     ground.blade_cover, ground.target_cover)));
   provenance.set("canopy_transmission", JsonValue(ground.transmission));
   provenance.set("live_leaf_cover_target", JsonValue(ground.live_target));
   provenance.set("live_leaf_cover", JsonValue(ground.live_cover));

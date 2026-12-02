@@ -606,6 +606,10 @@ SwardFloor sward_default_floor(SwardForm form) {
                                                        : .03;
   return f;
 }
+f64 sward_blades_for_cover(f64 blades_m2, f64 blade_cover, f64 target) noexcept {
+  if (!(blade_cover > 0) || !(blade_cover < 1) || !(target > 0)) return 0;
+  return blades_m2 * det::log(1 - std::min(target, .999)) / det::log(1 - blade_cover);
+}
 f64 sward_canopy_transmission(f64 leaf_area_index) noexcept {
   return std::max(k_sward_transmission_floor,
                   det::exp(-k_sward_extinction * std::max(0.0, leaf_area_index)));
@@ -926,6 +930,8 @@ bool bake_sward_ground_over(const Sward& params, const assets::MeshData& mesh,
   out.live_cover = live_sum * inv;
   for (u32 k = 0; k < 3; ++k)
     out.floor_share[k] = static_cast<f64>(floor_count[k]) * inv;
+  // G255: the canopy's cover from straight above, which the drawn blades' falls short of.
+  out.target_cover = 1 - det::exp(-k_sward_extinction * canopy_lai);
   // Far: the real canopy along a low view, 1 - exp(-0.5 LAI / sin(elevation)) of it (about one for
   // every form), its colour the green canopy's with the form's standing dead, over the near ground.
   const f64 elevation = k_sward_far_elevation_deg * (k_pi / 180);

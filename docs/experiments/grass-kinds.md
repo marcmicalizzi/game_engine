@@ -574,6 +574,42 @@ moss where it is wet or shaded and the sward short, and bare soil where it is gr
 shares of a fine-leaved sward's floor, so the floor's shares stay G141's design values
 (grass-sward.md, "The floor under a sward"), whose direction the readings above agree with.
 
+### The measure
+
+A cook's `provenance.json` now carries, beside `blade_cover_from_above` (the drawn near leaves' mean
+cover of the cell from straight above, the ground bake's own), **`target_cover_from_above`**: the gap
+law's `1 − exp(−0.5 L)` for the canopy leaf area `L` the ground bake stands for (the form's
+`canopy_lai`, or the drawn leaf area where that is more), and **`blades_m2_for_target_cover`**: the
+drawn leaves a square metre that would hide the target at this recipe's leaf shape, the gap law's
+count `N ln(1 − target) / ln(1 − cover)` (`SwardGround::target_cover`,
+`sward_blades_for_cover`). `domain/flora/tests/sward_cover_tests.cpp` holds the figures, profile by
+profile, at the ceiling, the meadow's dense recipe with the species swapped (1,024 leaves, 4 a shoot,
+grown 0.45–1, the form the recipe's own; identical in `msvc-release` and `msvc-debug`, no driver):
+
+| Profile | Form (canopy L) | Drawn L | Cover from above | Target | Leaves a m² for it | Short by |
+|---|---|---|---|---|---|---|
+| red fescue | tall sod (4.0) | 0.19 | 0.092 | 0.865 | 21,300 | ×21 |
+| mat-grass | tall sod (4.0) | 0.14 | 0.072 | 0.865 | 27,400 | ×27 |
+| wavy hair-grass | short sod (2.0) | 0.07 | 0.038 | 0.632 | 26,200 | ×26 |
+| bent | short sod (2.0) | 0.24 | 0.109 | 0.632 | 8,900 | ×8.7 |
+| cocksfoot | tall sod (4.0) | 2.40 | 0.659 | 0.865 | 1,900 | ×1.9 |
+| tall fescue | tall sod (4.0) | 3.53 | 0.781 | 0.865 | 1,350 | ×1.3 |
+
+(The forest's cooks read 0.07–0.10, 0.02–0.05, 0.01 and 0.06–0.08 for the first four at their own
+recipes; these are the meadow's.) **Where the model is short**, by the arithmetic: a drawn leaf of red
+fescue is about 0.75 mm × 30 cm × 0.83 (the ribbon's taper) = 1.9 cm² of one side, so 1,024 of them are
+a leaf area index of 0.19, and they hide 0.092 where the gap law at that leaf area would hide
+1 − exp(−0.5 × 0.188) = 0.090: the drawn leaves hide what their area should, so **nothing is lost to
+their shape or width** (the widths are Kew's). **By counts**: a red fescue sward needs some 21,000 of
+these grown leaves, and a mat-grass or wavy hair-grass one 26,000–27,000, where the ceiling is 1,024
+(and fewer still in a field, where a lawn's 100,000-odd leaves are 3–4.5 cm and a meadow's are long).
+**By what it does not draw at all**: 95 % of a red fescue tall sod's leaf area (3.8 of 4.0), and with
+it the lower leaves and the litter, is the ground bake's flat image (flora.md, "The ground under the
+sward"), which from a walker's eye has no height and no parallax; that is what the owner reads as
+terrain. The broad-leaved kinds come within twice their target at the same count, which is why the
+forest's v67 let cocksfoot and tall fescue carry its hay meadow.
+
+
 ## Not read
 
 | Source | What it would have given |
