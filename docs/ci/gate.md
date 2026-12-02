@@ -267,7 +267,13 @@ Linux leg and the other builds start, so in the same quiet minutes, the gate run
   measure passes the owner's settings do not run.
 - **How**: each entry is `record`ed (engine-view offscreen under `nsys profile`, the frame records
   with the zones' starts, `renderer.frame.zones`), the GPU lock taken by the tool for that one
-  flight as the budgets take it, never by the gate; then `read -ZonesJson`, the read by starts
+  flight as the budgets take it, never by the gate. **Inside that one lease and before the capture,
+  a warm-up** flies the same settings for `warm_frames` frames (10) with no capture (`record
+  -WarmFrames`), because nsys opens its window at a fixed `delay_s` after the launch and a binary
+  whose resolve changed compiles its largest pipeline cold for minutes (five and a half on the
+  forest's, 2026-11-30): without it the window would hold the compile and no frame. The lease is
+  therefore one declared 20 minutes, which the cold compile needs and a warm driver cache returns
+  in seconds. Then `read -ZonesJson`, the read by starts
   ([bench](../subsystems/bench.md#the-frames-gpu-metrics-by-pass)), keeps the by-zone table as
   `<id>/read.txt` and as data, `<id>/occupancy.json`: per zone its milliseconds a frame, share of the
   frame, instants, SM issue and warps in flight (median and 10th to 90th), pixel, compute and vtg
@@ -291,8 +297,42 @@ Linux leg and the other builds start, so in the same quiet minutes, the gate run
   `raw_left_by_the_step`, anything it had to delete itself (`Remove-CaptureRaw`,
   `tools/lib/Gate.psm1`). The frame records, the read, the table, the power file and the wrapper stay.
 - **A limit is not set yet.** A limit per pass comes once three flights of one binary give the floor
-  between flights; until then the column is read by eye against the last gates'.
-- **What it costs a gate**: TBD-COST.
+  between flights; until then the column is read by eye against the last gates' (below).
+- **What it costs a gate** (2026-12-01, T260's flights of its slot's `msvc-release` engine-view, the
+  machine shared with other rows' forest flights and builds, so every figure an upper bound):
+  inside its one lease, a warm-up of 3.4 s on a warm driver cache, then the flight and nsys writing
+  its report, 33 to 37 s (the load about 1.3 s, three repeats of the 24 s path at about 4.05 ms a
+  frame on the card, the window 8 s at 2 kHz: 191 to 196 MB of report and export, deleted); then the
+  read, 118 to 164 s, off the card. **The whole step took 171 s** on the flight that waited 7 s for
+  the lock, under the six minutes aimed at, plus the wait for the lock when someone else holds the
+  card (17 minutes for the second flight tonight; none at a gate's front on a free card) and, when the batch changed the resolve, its cold compile
+  in the warm-up (minutes on the forest's pipelines; not measured on this scene). The read is most
+  of it and scales with the window: `duration_s` is the lever.
+
+**The first flights, and the floor between three of them** (`static-4k-rt-bounce`, one binary
+flown three times, 2026-12-01 22:23, 22:51 and 22:55, beside 69 to 82 % of others' CPU; each tied
+by the labels' resolve ranges, 1,366 to 1,466 recorded frames matched, spread 0.009 to 0.010 ms;
+the frame 4.045, 4.073 and 4.087 ms on the card; the board 439, 447 and 439 W at the median, 99 %
+busy; issue and warps in flight are the median share of the peak, %):
+
+zone | ms a frame | SM issue | warps in flight | DRAM read
+---|---:|---:|---:|---:
+resolve | 1.639 / 1.633 / 1.641 | 26 / 26 / 26 | 20 / 20 / 20 | 3 / 2 / 3
+accumulate | 0.701 / 0.700 / 0.751 | 54 / 53 / 48 | 53 / 52 / 48 | 21 / 20 / 19
+trace | 0.653 / 0.686 / 0.655 | 11 / 11 / 11 | 58 / 58 / 55 | 1 / 1 / 1
+gi sample | 0.369 / 0.368 / 0.373 | 25 / 25 / 25 | 38 / 38 / 37 | 11 / 11 / 11
+gi fold | 0.102 / 0.101 / 0.107 | 19 / 19 / 19 | 32 / 32 / 28 | 7 / 7 / 7
+tlas | 0.071 / 0.071 / 0.071 | 7 / 6 / 6 | 34 / 34 / 33 | 1 / 1 / 1
+motion | 0.069 / 0.069 / 0.069 | 21 / 20 / 20 | 51 / 51 / 51 | 10 / 10 / 9
+blas | 0.063 / 0.063 / 0.063 | 12 / 12 / 11 | 33 / 32 / 30 | 4 / 4 / 4
+
+The floor: the resolve, the bounce's sample, the builds and `motion` within 1 % in milliseconds and
+one point in issue; `trace` 5 % and `accumulate` 7 % in milliseconds, `accumulate` six points in
+issue and five in warps (the third flight, beside the busiest CPU), and `gi fold` four points in
+warps. A limit per pass would sit outside that (roadmap T262). What it says is what the forest says at a quarter of the cost:
+the resolve holds 40 % of the frame at a fifth of the warp slots, `trace` fills 58 % of them and
+issues on 11 % of cycles (waiting on traversal), `accumulate` is the one pass that issues on half
+its cycles. A quarter of the instants fall between frames (the frame thread's gaps at 4 ms).
 
 The budgets' watts are a recorded column too (T259): `budgets.board_power` carries each run's
 `BoardPower` block from the flight's `report.json` (the end flight's for the runs flown again),
@@ -300,8 +340,8 @@ absent with its reason while `tools/frame-budget.ps1` samples only with `ENGINE_
 
 **The forest is not a gate scene: the coordinator reads it after each merge** with the same tool and
 keeps its table beside the gate's. From a PowerShell 7 prompt (an array argument survives `&`, not
-`pwsh -File`), with the merged `engine-view` copied out, the staging's three roots named and the
-forest's own arguments (`--no-lights` as its launchers run it), the standing pose held 150 s:
+`pwsh -File`), with the merged `engine-view` copied out, `$st` the staging's folder
+(`$env:ENGINE_LOCAL_ROOT/staging/v41` today) and its three roots named, and the forest's own arguments (`--no-lights` as its launchers run it), the standing pose held 150 s:
 
 ```powershell
 & tools/gpu-pass-metrics.ps1 record -Exe <bin-gated>/engine-view.exe -Out <dir>/S1 -CameraPath <standing-150s.json> -Delay 200 -Duration 30 -EngineArgs @('--scene', "$st/scene-staging.json", '--ddc', "$st/ddc", '--materials', "$st/materials-b69", '--width', '3840', '--height', '2160', '--raster', 'rt', '--shadows', 'rt', '--tunable', 'renderer.shadow.micromaps=true', '--tunable', 'renderer.gi.mode=bounce', '--tunable', 'renderer.gi.guide=true', '--tunable', 'renderer.gi.memory=true', '--tunable', 'renderer.reconstruction.accumulation=on', '--tunable', 'renderer.flora.motion=true', '--tunable', 'renderer.flora.wind_strength=0.7', '--tunable', 'renderer.wind.speed_m_s=3', '--no-lights', '--time-of-day', '15', '--world-rate', '1', '--lod', '1', '--deform-pool-mib', '64', '--rt-budget-mib', '0', '--time-rate', '0', '--terrain-tiles', '--terrain-far', '6', '--terrain-async', '--memory-report', '--repeat', '1')

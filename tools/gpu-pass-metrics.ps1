@@ -169,7 +169,8 @@ param(
   [switch]$JsonlOnly,   # read: the export (profile.jsonl) is already made; no nsys command runs
   [string]$ZonesJson = '', # read: the by-zone table of the read by starts also written as JSON to this file (the gate's column, T260)
   [string]$Budget = '', [string]$Preset = 'msvc-release',   # gate: the budget file whose `occupancy` flights are flown, and the build whose engine-view flies them
-  [switch]$DropRaw   # read: delete the capture's raw files (report, export, database) once read, on every way out (T260)
+  [switch]$DropRaw,   # read: delete the capture's raw files (report, export, database) once read, on every way out (T260)
+  [int]$WarmFrames = 0   # record: fly this many frames with no capture first, inside the same lock, so the driver has compiled every pipeline before the window opens (T260); the lease is then 20 minutes
 )
 $ErrorActionPreference = 'Stop'
 # One text on every machine: `-f` formats by the thread's culture, and a table this tool prints is
@@ -264,6 +265,12 @@ if ($Action -eq 'record') {
     '  $g = if ($smi) { (& $smi --query-gpu=utilization.gpu,memory.used,memory.total,power.draw --format=csv,noheader) -join '' '' } else { ''no nvidia-smi'' }'
     '  ''{0:o} free_physical_gb={1:F1} cpu_pct={2} gpu={3}'' -f (Get-Date), ($os.FreePhysicalMemory / 1MB), $cpu, $g }'
     '$state = Join-Path $out ''state.txt''; ''start '' + (Get-State) | Set-Content $state'
+    # -WarmFrames: the same flight for a few frames with no capture, inside this lock and before the
+    # quiet check, so the driver has compiled every pipeline before nsys's fixed window opens (a binary
+    # whose resolve changed compiles its largest pipeline cold for minutes: five and a half on the
+    # forest's, 2026-11-30; a window placed by -Delay would hold the compile and no frame).
+    ('$warm = @(' + ((@($EngineArgs) + @('--offscreen', '--audio', 'off', '--frames', "$WarmFrames") | ForEach-Object { & $lit $_ }) -join ', ') + ')')
+    $(if ($WarmFrames -gt 0) { 'if ($warm -notcontains ''--offscreen'') { Write-Error ''refused: the warm-up is not --offscreen''; exit 2 }; $w0 = Get-Date; & $exe @warm *> (Join-Path $out ''warm.log''); $wc = $LASTEXITCODE; (''warm-up exit {0} in {1:F1} s'' -f $wc, ((Get-Date) - $w0).TotalSeconds) | Add-Content $state; if ($wc) { exit 7 }' } else { '' })
     # The machine is looked at here, inside the lock and just before the launch, because the queue
     # can be minutes long and another session's flight can end just before ours (2026-11-30).
     ('$minFree = ' + $MinFreeGb + '; $minCard = ' + $MinCardFreeGb + '; $maxBusy = ' + $MaxBusyPct)
@@ -298,8 +305,10 @@ if ($Action -eq 'record') {
     if ($NoLock) { pwsh -NoProfile -File $wrapper }
     else {
       $lock = Join-Path $PSScriptRoot 'gpu-lock.ps1'
-      pwsh -NoProfile -File $lock run -Minutes ([math]::Ceiling(($Delay + $Duration) / 60) + 8) `
-        -Purpose 'R219: the per-pass GPU metrics under Nsight' -Exec $exec
+      # A warm-up may compile the resolve cold: one declared 20-minute lease (AGENTS.md's lock rule).
+      $minutes = if ($WarmFrames -gt 0) { 20 } else { [math]::Ceiling(($Delay + $Duration) / 60) + 8 }
+      pwsh -NoProfile -File $lock run -Minutes $minutes `
+        -Purpose "the per-pass GPU metrics under Nsight (R219, T260)$(if ($WarmFrames -gt 0) { ', after a warm-up: 20 minutes declared for a cold compile' })" -Exec $exec
     }
     $code = $LASTEXITCODE
   } finally { Stop-BoardPowerSampler $sampler }
@@ -321,6 +330,7 @@ if ($Action -eq 'record') {
   # Either refusal ends the record with exit 4 and nsys's own words; no agent elevates, writes a
   # registry key or changes a driver setting to get past it.
   if ($code -eq 6) { "record: refused before the launch, the machine not quiet: $(Get-Content "$Out\state.txt" -Raw)"; exit 6 }
+  if ($code -eq 7) { "record: the warm-up flight failed, so nothing was captured; its last lines:"; Get-Content "$Out\warm.log" -Tail 4 -ErrorAction SilentlyContinue; exit 7 }
   $log = (Get-Content "$Out\stdout.log", "$Out\stderr.log" -Raw -ErrorAction SilentlyContinue) -join "`n"
   $denied = $log -match 'ERR_NVGPUCTRPERM|GPU performance counters|insufficient privilege|permission to access|requires administrator|registry writing permissions'
   if ($denied) {
@@ -363,7 +373,7 @@ if ($Action -eq 'gate') {
   # function of the tree.
   $env:ENGINE_DEFAULT_MATERIALS = '0'
   $entries = foreach ($f in $flights) {
-    $e = [ordered]@{ id = "$($f.id)"; run = "$($f.run)"; state = 'failed'; why = ''; lines = @(); seconds_warm = 0; seconds_record = 0; seconds_read = 0
+    $e = [ordered]@{ id = "$($f.id)"; run = "$($f.run)"; state = 'failed'; why = ''; lines = @(); seconds_lock_wait = $null; seconds_warm = $null; seconds_record = 0; seconds_read = 0
                      occupancy = $null; board_power = $null; raw_deleted = @(); raw_bytes = 0 }
     $dir = Join-Path $Out $e.id
     try {
@@ -393,40 +403,31 @@ if ($Action -eq 'gate') {
       $rec = @{ Exe = $Exe; Out = $dir; CameraPath = [IO.Path]::Combine($repo, $r.path); Delay = [int]$f.delay_s; Duration = [int]$f.duration_s
                 EngineArgs = $view; MetricsOnly = [bool]($f.PSObject.Properties['metrics_only'] -and $f.metrics_only) }
       if ($f.PSObject.Properties['quiet']) { $rec.MinFreeGb = [double]$f.quiet.min_free_gb; $rec.MinCardFreeGb = [double]$f.quiet.min_card_free_gb; $rec.MaxBusyPct = [double]$f.quiet.max_busy_pct }
-      # The warm-up: the same settings for a few frames with no capture, under a lock of its own,
-      # so the driver has compiled every pipeline before the capture's fixed window opens. A binary
-      # whose resolve changed compiles its largest pipeline cold for minutes (five and a half on the
-      # forest's, 2026-11-30), and a window placed by -Delay would hold the compile and no frame.
-      $warmFrames = if ($f.PSObject.Properties['warm_frames']) { [int]$f.warm_frames } else { 10 }
-      if ($warmFrames -gt 0) {
-        $wargv = @($view) + @('--offscreen', '--audio', 'off', '--frames', "$warmFrames")
-        $lit = { param($s) "'" + ($s -replace "'", "''") + "'" }
-        $warm = Join-Path $dir 'warm.ps1'
-        @('# Written by tools/gpu-pass-metrics.ps1 gate: the warm-up flight before the capture.'
-          ('$argv = @(' + (($wargv | ForEach-Object { & $lit $_ }) -join ', ') + ')')
-          'if ($argv -notcontains ''--offscreen'') { Write-Error ''refused: the flight is not --offscreen''; exit 2 }'
-          ('& ' + (& $lit $Exe) + ' @argv *> ' + (& $lit (Join-Path $dir 'warm.log')))
-          'exit $LASTEXITCODE') | Set-Content -LiteralPath $warm
-        $t = [Diagnostics.Stopwatch]::StartNew()
-        $wexec = 'pwsh -NoProfile -File ' + $(if ($warm -match '\s') { & $lit $warm } else { $warm })
-        $null = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'gpu-lock.ps1') run -Minutes 20 -Purpose 'T260: the occupancy flight''s warm-up (the driver compiles its pipelines)' -Exec $wexec 2>&1
-        $wcode = $LASTEXITCODE
-        $e.seconds_warm = [math]::Round($t.Elapsed.TotalSeconds, 1)
-        if ($wcode -ne 0) { $e.why = "the warm-up flight exited $wcode"; $e.lines = @(Get-Content -LiteralPath (Join-Path $dir 'warm.log') -Tail 4 -ErrorAction SilentlyContinue); continue }
-      }
-      $t = [Diagnostics.Stopwatch]::StartNew()
+      # The warm-up flies inside the capture's own lock, before it (record -WarmFrames): one lease a flight.
+      $rec.WarmFrames = if ($f.PSObject.Properties['warm_frames']) { [int]$f.warm_frames } else { 10 }
+      $t = [Diagnostics.Stopwatch]::StartNew(); $t0 = [datetimeoffset]::Now
       # `&`, not `pwsh -File`: an array argument survives only a call in this process.
       $said = @(& $PSCommandPath record @rec *>&1 | ForEach-Object { "$_" })
       $code = $LASTEXITCODE
       $e.seconds_record = [math]::Round($t.Elapsed.TotalSeconds, 1)
-      $said | Set-Content -LiteralPath (Join-Path $dir 'record.txt')
+      $said | Where-Object { $_ -notmatch '^\s*(\[\d+/\d+\]\s*)?\[=*\s*\d+%' } | Set-Content -LiteralPath (Join-Path $dir 'record.txt')
+      # What of that was the wait for the card: the wrapper's first line is stamped inside the lock.
+      $st = Join-Path $dir 'state.txt'
+      if (Test-Path -LiteralPath $st) {
+        $m = [regex]::Match((Get-Content -LiteralPath $st -TotalCount 1), '^start (\S+)')
+        if ($m.Success) { $e.seconds_lock_wait = [math]::Round(([datetimeoffset]::Parse($m.Groups[1].Value, [cultureinfo]::InvariantCulture) - $t0).TotalSeconds, 1) }
+        $wl = Select-String -LiteralPath $st -Pattern '^warm-up exit (\d+) in ([0-9.]+) s' | Select-Object -First 1
+        if ($wl) { $e.seconds_warm = [double]$wl.Matches[0].Groups[2].Value }
+      }
+      if ($code -eq 7) { $e.why = 'the warm-up flight failed, so nothing was captured'; $e.lines = @($said | Select-Object -Last 4); continue }
       if (Test-Path -LiteralPath (Join-Path $dir 'power.json')) { $e.board_power = Get-Content -LiteralPath (Join-Path $dir 'power.json') -Raw | ConvertFrom-Json }
       if ($code -eq 4) { $e.state = 'not run'; $e.why = 'nsys refused for want of a permission (never retried, never elevated)'; $e.lines = @($said | Where-Object { $_ -match 'ERR_|counter|privilege|permission|administrator|registry' } | Select-Object -First 6); continue }
       if ($code -eq 6) { $e.state = 'not run'; $e.why = 'the machine was not quiet enough at the launch'; $e.lines = @($said | Select-Object -Last 2); continue }
       if ($code -ne 0) { $e.why = "record exited $code"; $e.lines = @($said | Select-Object -Last 6); continue }
       $t = [Diagnostics.Stopwatch]::StartNew()
       $zj = Join-Path $dir 'occupancy.json'
-      $read = @(& $PSCommandPath read -Out $dir -ZonesJson $zj *>&1 | ForEach-Object { "$_" })
+      # Nsight's progress bars (`[===35%  ]`, one line a step) are left out of the kept text.
+      $read = @(& $PSCommandPath read -Out $dir -ZonesJson $zj *>&1 | ForEach-Object { "$_" } | Where-Object { $_ -notmatch '^\s*(\[\d+/\d+\]\s*)?\[=*\s*\d+%' })
       $code = $LASTEXITCODE
       $e.seconds_read = [math]::Round($t.Elapsed.TotalSeconds, 1)
       $read | Set-Content -LiteralPath (Join-Path $dir 'read.txt')

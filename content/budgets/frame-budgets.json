@@ -35,7 +35,7 @@
       "why": "The gate's occupancy step (T260; docs/ci/gate.md, \"The card's occupancy by pass\"): the one budget scene with traced primaries, flown at the owner's settings (4K, traced primaries and shadows, the bounce with its guide and memory, accumulation, micromaps), so the passes the forest spends its frame in (trace, the bounce's two, the resolve, accumulate, the structure builds) are each on the card in a scene small enough to fly in seconds. Metrics only; decides nothing.",
       "width": 3840,
       "height": 2160,
-      "repeat": 1,
+      "repeat": 3,
       "warmup": 60,
       "args": [
         "--tunable",
@@ -49,8 +49,8 @@
         "--tunable",
         "renderer.reconstruction.accumulation=on"
       ],
-      "delay_s": 8,
-      "duration_s": 10,
+      "delay_s": 3,
+      "duration_s": 8,
       "quiet": {
         "min_free_gb": 8,
         "min_card_free_gb": 8,

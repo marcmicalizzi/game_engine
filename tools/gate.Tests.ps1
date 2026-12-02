@@ -556,6 +556,35 @@ try {
   Write-Host ("unit part: {0:N1} s" -f $clock.Elapsed.TotalSeconds)
   }
 
+  if ($Part -in 'all', 'unit') {
+    # T260: the occupancy column's lines are one text on every machine, whatever the culture (batch
+    # 81's red gate: `{0:P1}` printed `55.6 %` under a Linux container's culture and `55.6%` here).
+    $occ = '{"entries":[{"id":"o1","state":"recorded","occupancy":{"tie_checked":true,"frames":3,"frame_ms":10.25,"zones":[' +
+           '{"zone":"resolve","ms":5.5,"issue":{"p50":15.4},"warps":{"p50":20.6}},{"zone":"tiny","ms":0.05,"issue":{"p50":1},"warps":{"p50":1}}]}},' +
+           '{"id":"o2","state":"not run","why":"the capture tool is absent: x"}]}' | ConvertFrom-Json
+    $saved = [cultureinfo]::CurrentCulture
+    # A comma culture made from the invariant one, since a container's pwsh may run with no named
+    # cultures at all (globalization-invariant mode).
+    $comma = [cultureinfo]::InvariantCulture.Clone(); $comma.NumberFormat.NumberDecimalSeparator = ','; $comma.NumberFormat.PercentDecimalSeparator = ','
+    try { [cultureinfo]::CurrentCulture = $comma; $lines = @(Format-OccupancyLines $occ) } finally { [cultureinfo]::CurrentCulture = $saved }
+    Test-That 'the occupancy lines: a recorded flight''s zones over 0.1 ms, a point for the decimal under a comma culture, and a flight not run with its why (T260)' {
+      $lines[0] -eq 'OCCUPANCY o1: recorded: 3 frames of 10.25 ms, tie checked; resolve 5.50 ms (15% issue / 21% warps)' -and
+        $lines[1] -eq 'OCCUPANCY o2: not run: the capture tool is absent: x'
+    }
+    $rawDir = Join-Path $base 'raw-unit'; New-Item -ItemType Directory -Force -Path (Join-Path $rawDir 'a') | Out-Null
+    foreach ($n in 'a/profile.nsys-rep', 'a/profile.jsonl', 'a/profile.sqlite', 'a/x.qdstrm', 'a/frames.jsonl', 'a/read.txt', 'a/occupancy.json', 'a/power.csv') { Set-Content -LiteralPath (Join-Path $rawDir $n) 'x' -NoNewline }
+    $gone = @(Remove-CaptureRaw -Dir $rawDir)
+    Test-That 'the raw capture files are the report, the export, the database and a stream; the records, the read and the table stay (T260)' {
+      (@($gone | ForEach-Object { $_.Name -replace '\\', '/' } | Sort-Object) -join ',') -eq 'a/profile.jsonl,a/profile.nsys-rep,a/profile.sqlite,a/x.qdstrm' -and
+        @($gone | Where-Object { $_.Bytes -ne 1 -or $_.Left }).Count -eq 0 -and @(Get-ChildItem -LiteralPath $rawDir -Recurse -File).Count -eq 4 -and
+        @(Remove-CaptureRaw -Dir (Join-Path $base 'no-such-dir')).Count -eq 0
+    }
+    Write-Text (Join-Path $rawDir 'report.json') '[{"Id":"r1","Verdict":"pass","BoardPower":{"count":3,"watts":{"median":412.5},"absent":""}},{"Id":"r2","Verdict":"pass","BoardPower":{"count":0,"watts":null,"absent":"not sampled"}}]'
+    $bp = Read-BudgetBoardPower -Path (Join-Path $rawDir 'report.json')
+    Test-That 'the budgets'' watts by run from a report, and nothing from a missing one (T259)' {
+      $bp['r1'].watts.median -eq 412.5 -and $bp['r2'].absent -eq 'not sampled' -and (Read-BudgetBoardPower -Path (Join-Path $rawDir 'none.json')).Count -eq 0
+    }
+  }
   if ($Part -in 'all', 'scenarios') {
   $scenarioClock = [Diagnostics.Stopwatch]::StartNew()
   # ---- a batch's gate, green, with each second look ----------------------------------------------
