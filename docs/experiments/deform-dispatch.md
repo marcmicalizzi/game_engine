@@ -167,7 +167,7 @@ entries, 18.34 million (95.8 %) fall in that bin, 0.25 million in 17 to 32, and 
 none has more than 64. A group of 128 threads therefore leaves at least half its threads with no
 vertex for nearly every entry it runs, which says a group of 64 would do the same work with half the
 threads. A group's size is one `numthreads` and one stride in `deform_main`, but it changes what
-every deforming entry costs and wants its own pair, so it is proposed as its own row (R300) and not
+every deforming entry costs and wants its own pair, so it is proposed as its own row (R303) and not
 flown here.
 
 **The counts are the census pass's own frames.** The census flies the path a second time and
