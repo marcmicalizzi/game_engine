@@ -35,16 +35,29 @@ namespace {
 // `wait_ns`; `SeenAsk` makes the drawn ground's ask answer from resident tiles alone while the
 // read-ahead is on, and says whether it was refused; `HeldSet` is the set a provider or a source
 // reads, whose regions `hold` posts and whose held tiles `add_held` counts.
+using HeldSet = tileset::TileSet;
+using AskPoint = tileset::TileSet::Point;
+// `attribute`, for the frame's own scopes (a step, a game's query; never a drop): the reads by who
+// asked, on the walker's own set `own`, and of a level other than the finest (W235; tileset.md,
+// "Whose reads are on the frame's thread").
 struct ReadCount {
   u64& reads;
   u64& waits;
   u64& wait_ns;
+  WalkTiming* attribute = nullptr;
+  const HeldSet* own = nullptr;
   tileset::TileSet::ReaderStats start = tileset::TileSet::thread_reader_stats();
+  u64 own_start = attribute != nullptr && own != nullptr ? own->asked_misses() : 0;
   ~ReadCount() {
     const tileset::TileSet::ReaderStats now = tileset::TileSet::thread_reader_stats();
     reads += now.misses - start.misses;
     waits += now.waited_hits - start.waited_hits;
     wait_ns += now.load_wait_ns - start.load_wait_ns;
+    if (attribute == nullptr) return;
+    for (u32 k = 0; k < scene_gen::k_ground_asks; ++k)
+      attribute->frame_asks[k] += now.asked[k] - start.asked[k];
+    attribute->frame_far_reads += now.far_misses - start.far_misses;
+    if (own != nullptr) attribute->frame_own_reads += own->asked_misses() - own_start;
   }
 };
 struct SeenAsk {
@@ -55,7 +68,6 @@ struct SeenAsk {
   std::optional<tileset::TileSet::ResidentOnly> only;
   u64 before = tileset::TileSet::thread_reader_stats().unread;
 };
-using HeldSet = tileset::TileSet;
 const HeldSet* held_set(const scene_gen::GroundProvider& ground) noexcept {
   return tileset::tile_set_of(ground);
 }
@@ -65,11 +77,16 @@ const HeldSet* held_set(const scene_gen::TileSource& source) noexcept {
 void hold(const HeldSet* set, u32 slot, f64 x, f64 z, i64 radius_mm) noexcept {
   set->hold(slot, scene_gen::nearest_mm(x), scene_gen::nearest_mm(z), radius_mm);
 }
+void hold_asked(const HeldSet* set, std::span<const AskPoint> points, f64 x, f64 z,
+                u64 max_bytes) noexcept {
+  set->hold_asked(points, scene_gen::nearest_mm(x), scene_gen::nearest_mm(z), max_bytes);
+}
 void add_held(const HeldSet* set, WalkTiming& out) noexcept {
   const tileset::TileSet::HoldStats h = set->hold_stats();
   out.ahead_reads += h.reads;
   out.ahead_tiles += h.tiles + h.standin_tiles;
   out.ahead_bytes += h.bytes;
+  out.ahead_asked += h.asked_tiles;
 }
 
 }  // namespace
@@ -78,20 +95,27 @@ void add_held(const HeldSet* set, WalkTiming& out) noexcept {
 namespace engine::view {
 namespace {
 
+struct HeldSet {};
+struct AskPoint {
+  i64 x_mm = 0;
+  i64 z_mm = 0;
+};
 struct ReadCount {
   u64& reads;
   u64& waits;
   u64& wait_ns;
+  WalkTiming* attribute = nullptr;
+  const HeldSet* own = nullptr;
   ~ReadCount() {}
 };
 struct SeenAsk {
   explicit SeenAsk(bool) noexcept {}
   bool refused() const noexcept { return false; }
 };
-struct HeldSet {};
 const HeldSet* held_set(const scene_gen::GroundProvider&) noexcept { return nullptr; }
 const HeldSet* held_set(const scene_gen::TileSource&) noexcept { return nullptr; }
 void hold(const HeldSet*, u32, f64, f64, i64) noexcept {}
+void hold_asked(const HeldSet*, std::span<const AskPoint>, f64, f64, u64) noexcept {}
 void add_held(const HeldSet*, WalkTiming&) noexcept {}
 
 }  // namespace
@@ -121,6 +145,16 @@ tunables::Float ground_ahead_m{"walk.ground.ahead_m", 96.0, 0.0, 4000.0,
                                "0 reads nothing ahead"};
 tunables::Float ground_ahead_s{"walk.ground.ahead_s", 1.0, 0.0, 30.0,
                                "Seconds of the walker's velocity a second region is held ahead"};
+// **A game's asks held by tile** (W235; tileset.md, "A game's actors far apart"): the payload of
+// the tiles under the points a game asked since the last frame, held nearest the walker first on
+// the walker's own set; at most a quarter of the set's cache whatever this says. 0 holds one box
+// round every ask instead, the walker as batch 81 left it.
+tunables::Int ground_asked_mib{"walk.ground.asked_mib", 16, 0, 4096,
+                               "Tiles a game's asks stand on kept read and resident, MiB; 0 holds "
+                               "one box round them"};
+// The points of a game's asks a frame posts (`TileSet::k_hold_asked`); more are still answered
+// exactly, only not held.
+constexpr u32 k_ask_points = 4096;
 
 // Read once, when a live session starts, into its header (apps.md, "Walking").
 tunables::Float walk_height{"view.walk.height", 1.8, 0.5, 5.0,
@@ -340,6 +374,8 @@ struct Walker::Impl {
   u64 ahead_ticks = 0;  // a tick walked or flown: the velocity's clock
   bool game_asked = false;
   f64 ask_x0 = 0.0, ask_x1 = 0.0, ask_z0 = 0.0, ask_z1 = 0.0;
+  u64 asked_bytes = 0;    // `walk.ground.asked_mib` at the start: 0 the box
+  Vector<AskPoint> asks;  // a game's asks since the last post, reserved at the start
   const HeldSet* own_set = nullptr;
   const HeldSet* drawn_set = nullptr;
   WorldPos posted_at{};
@@ -372,11 +408,19 @@ struct Walker::Impl {
       hold(set, 2, at.x + lx, at.z + lz, leads ? radius : -1);
     }
     if (own_set != nullptr && game_asked) {
-      // The box of a game's asks, a margin round it: its actors are near where they were.
-      const f64 half = 0.5 * std::sqrt((ask_x1 - ask_x0) * (ask_x1 - ask_x0) +
-                                       (ask_z1 - ask_z0) * (ask_z1 - ask_z0));
-      hold(own_set, 1, 0.5 * (ask_x0 + ask_x1), 0.5 * (ask_z0 + ask_z1),
-           scene_gen::nearest_mm(half + 16.0));
+      if (asked_bytes > 0) {
+        // The tiles under each ask, nearest the walker first (W235): actors kilometres apart stand
+        // on tiles one box round them all cannot hold.
+        hold_asked(own_set, std::span<const AskPoint>(asks.data(), asks.size()), at.x, at.z,
+                   asked_bytes);
+        asks.clear();
+      } else {
+        // The box of a game's asks, a margin round it: its actors are near where they were.
+        const f64 half = 0.5 * std::sqrt((ask_x1 - ask_x0) * (ask_x1 - ask_x0) +
+                                         (ask_z1 - ask_z0) * (ask_z1 - ask_z0));
+        hold(own_set, 1, 0.5 * (ask_x0 + ask_x1), 0.5 * (ask_z0 + ask_z1),
+             scene_gen::nearest_mm(half + 16.0));
+      }
       game_asked = false;
     }
   }
@@ -387,13 +431,17 @@ struct Walker::Impl {
       if (set == nullptr) continue;
       for (u32 slot = 0; slot < 3; ++slot)
         hold(set, slot, 0.0, 0.0, -1);
+      hold_asked(set, {}, 0.0, 0.0, 0);
     }
+    asks.clear();
     own_set = nullptr;
     drawn_set = nullptr;
     posted = false;
   }
   ~Impl() { release_ahead(); }
   void note_ask(f64 x, f64 z) noexcept {
+    if (asked_bytes > 0 && asks.size() < k_ask_points)
+      asks.push_back(AskPoint{scene_gen::nearest_mm(x), scene_gen::nearest_mm(z)});
     if (!game_asked) {
       ask_x0 = ask_x1 = x;
       ask_z0 = ask_z1 = z;
@@ -734,6 +782,7 @@ struct Walker::Impl {
         // the drawn ground here feeds the error statistic alone, so with the read-ahead on, a cell
         // whose tiles are not resident is skipped this tick rather than read on the frame's thread.
         const SeenAsk seen(ahead_m > 0.0);
+        const scene_gen::AskingGround asking(scene_gen::GroundAsk::drawn);
         if (!drawn.tiles->heights(moving ? drawn.time_a : still, l.spacing_mm, ci, cj, 2, 2, a) ||
             !drawn.tiles->heights(moving ? drawn.time_b : still, l.spacing_mm, ci, cj, 2, 2, b)) {
           if (seen.refused()) ++timing.unread;
@@ -805,6 +854,8 @@ bool Walker::start(const WalkParams& params, u32 tick_hz, const renderer::SceneD
   }
   w.ground = &w.terrain->provider();
   w.ahead_m = ground_ahead_m.get();
+  w.asked_bytes = static_cast<u64>(ground_asked_mib.get()) * 1024 * 1024;
+  w.asks.reserve(k_ask_points);
   w.ahead_s = ground_ahead_s.get();
   w.own_set = held_set(*w.ground);
   w.drawn_set = tiles != nullptr ? held_set(*tiles) : nullptr;
@@ -1188,7 +1239,9 @@ bool Walker::ground_height(f64 x, f64 z, f64& out) {
   // reads it, so it is never a stand-in; its place joins the region read ahead for the next frame,
   // and a read it still makes here is counted as the fault it is.
   w.note_ask(x, z);
-  const ReadCount counted{w.timing.frame_reads, w.timing.frame_waits, w.timing.frame_wait_ns};
+  const scene_gen::AskingGround asking(scene_gen::GroundAsk::game);
+  const ReadCount counted{w.timing.frame_reads, w.timing.frame_waits, w.timing.frame_wait_ns,
+                          &w.timing, w.own_set};
   out = static_cast<f64>(w.ground_at(x, z));
   return true;
 }
@@ -1280,6 +1333,7 @@ WorldPos Walker::drop(WorldPos camera) {
   ++w.stats.drops;
   // A drop or a teleport stands on ground it may never have read: its reads are the jump's
   // (W239), counted apart from a step's; the region round it is posted for the frames after.
+  const scene_gen::AskingGround asking(scene_gen::GroundAsk::drop);
   const ReadCount counted{w.timing.drop_reads, w.timing.drop_waits, w.timing.drop_wait_ns};
   w.post_ahead(camera);
 #if ENGINE_VIEW_WALK_PHYSICS
@@ -1348,7 +1402,9 @@ WorldPos Walker::step(const WalkInput& input) {
     }
   } const timed{w.timing};
   // A step's reads from disk on this thread are the fault W235 holds at zero.
-  const ReadCount counted{w.timing.frame_reads, w.timing.frame_waits, w.timing.frame_wait_ns};
+  const scene_gen::AskingGround asking(scene_gen::GroundAsk::step);
+  const ReadCount counted{w.timing.frame_reads, w.timing.frame_waits, w.timing.frame_wait_ns,
+                          &w.timing, w.own_set};
   ++w.ahead_ticks;
   const Vec3 direction = heading_direction(input);
   const WorldPos before = w.feet;
@@ -1360,10 +1416,13 @@ WorldPos Walker::step(const WalkInput& input) {
     // The ground round the feet as this frame draws it, and the walker with it: carried by what a
     // refresh changed under it, never left under it (scene_collision.h, `follow`).
     const i64 ring_start = time::monotonic_ns();
-    w.move_ring(before, false);
-    w.props_now = false;  // the walk's first tick took them (`drop`)
-    (void)w.consumer.follow(w.body);
-    w.step_doors(input.interact, input.yaw);  // S91: after the ring, before the character moves
+    {
+      const scene_gen::AskingGround ring(scene_gen::GroundAsk::ring);
+      w.move_ring(before, false);
+      w.props_now = false;  // the walk's first tick took them (`drop`)
+      (void)w.consumer.follow(w.body);
+      w.step_doors(input.interact, input.yaw);  // S91: after the ring, before the character moves
+    }
     w.timing.ring_ns += time::monotonic_ns() - ring_start;
     // What the step did, from where the sand left it: being carried up a rising dune is not
     // climbing it.
@@ -1547,11 +1606,27 @@ JsonValue Walker::summary_json() const {
   reads.set("drop", t.drop_reads);
   reads.set("drop_waits", t.drop_waits);
   reads.set("unread", t.unread);
+  // Whose the frame's were (W235; tileset.md, "Whose reads are on the frame's thread"), on which
+  // set and level; `untagged` is zero by construction and says so.
+  JsonValue by = JsonValue::object();
+  const auto ask = [&](scene_gen::GroundAsk kind) { return t.frame_asks[static_cast<u32>(kind)]; };
+  by.set("step", ask(scene_gen::GroundAsk::step));
+  by.set("drawn", ask(scene_gen::GroundAsk::drawn));
+  by.set("ring", ask(scene_gen::GroundAsk::ring));
+  by.set("activation_ground", ask(scene_gen::GroundAsk::activation_ground));
+  by.set("activation_placements", ask(scene_gen::GroundAsk::activation_placements));
+  by.set("game", ask(scene_gen::GroundAsk::game));
+  by.set("untagged", ask(scene_gen::GroundAsk::none));
+  reads.set("by", std::move(by));
+  reads.set("own_set", t.frame_own_reads);
+  reads.set("far", t.frame_far_reads);
   JsonValue ahead = JsonValue::object();
   ahead.set("radius_m", JsonValue(w.ahead_m));
   ahead.set("lead_s", JsonValue(w.ahead_s));
+  ahead.set("asked_mib", JsonValue(static_cast<f64>(w.asked_bytes) / (1024.0 * 1024.0)));
   ahead.set("reads", t.ahead_reads);
   ahead.set("tiles", static_cast<u64>(t.ahead_tiles));
+  ahead.set("asked_tiles", static_cast<u64>(t.ahead_asked));
   ahead.set("bytes", t.ahead_bytes);
   reads.set("ahead", std::move(ahead));
   out.set("ground_reads", std::move(reads));
@@ -1697,6 +1772,23 @@ scene::FrameWalk WalkProbe::end() noexcept {
   out.ahead_tiles = t.ahead_tiles;
   out.frame_waits = count_of(t.frame_waits - timing_.frame_waits);
   out.frame_wait_ms = ms_of(t.frame_wait_ns - timing_.frame_wait_ns);
+  // Version 4 (W235): whose they were, which set and level, and the thread's reads outside a step,
+  // a query and a drop.
+  const auto asks = [&](scene_gen::GroundAsk kind) {
+    const u32 k = static_cast<u32>(kind);
+    return count_of(t.frame_asks[k] - timing_.frame_asks[k]);
+  };
+  out.step_reads = asks(scene_gen::GroundAsk::step);
+  out.drawn_reads = asks(scene_gen::GroundAsk::drawn);
+  out.ring_reads = asks(scene_gen::GroundAsk::ring);
+  out.activation_ground_reads = asks(scene_gen::GroundAsk::activation_ground);
+  out.activation_placement_reads = asks(scene_gen::GroundAsk::activation_placements);
+  out.game_reads = asks(scene_gen::GroundAsk::game);
+  out.own_set_reads = count_of(t.frame_own_reads - timing_.frame_own_reads);
+  out.far_reads = count_of(t.frame_far_reads - timing_.frame_far_reads);
+  const u64 counted = u64{out.frame_reads} + out.drop_reads;
+  out.other_reads = out.reader_misses > counted ? count_of(out.reader_misses - counted) : 0;
+  out.ahead_asked = t.ahead_asked;
   timing_ = t;
   thread_ = thread;
   all_ = all;

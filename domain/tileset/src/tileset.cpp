@@ -960,6 +960,8 @@ struct TileSet::Counters {
   std::atomic<u64> most_in_flight{0};
   std::atomic<u64> unread{0};
   std::atomic<u64> waited_hits{0};
+  std::atomic<u64> asked[scene_gen::k_ground_asks] = {};  // `none`'s never raised: see `count_read`
+  std::atomic<u64> far_misses{0};
   std::atomic<u32> resident{0};
   std::atomic<u32> evictions{0};
 };
@@ -983,6 +985,19 @@ u32 thread_shard() noexcept {
 void count_hit(TileSet::Counters& counters) noexcept {
   counters.hits[thread_shard()].hits.fetch_add(1, std::memory_order_relaxed);
   ++t_reader.hits;
+}
+
+// **Whose read** (W235; tileset.md, "Whose reads are on the frame's thread"): `n` tiles of level
+// `level_index` read by the calling thread, under its `scene_gen::GroundAsk` tag. The set's count
+// by tag is raised for a tagged thread only, so a worker's reads (untagged) cost no atomic here.
+void count_read(TileSet::Counters& counters, i64 level_index, u64 n) noexcept {
+  const u32 ask = static_cast<u32>(scene_gen::ground_ask());
+  t_reader.asked[ask] += n;
+  if (ask != 0) counters.asked[ask].fetch_add(n, std::memory_order_relaxed);
+  if (level_index != 0) {
+    t_reader.far_misses += n;
+    counters.far_misses.fetch_add(n, std::memory_order_relaxed);
+  }
 }
 
 void raise(std::atomic<u64>& most, u64 value) noexcept {
@@ -1078,6 +1093,17 @@ struct TileSet::Ahead {
   std::atomic<u64> reads{0};
   std::atomic<u32> standin_tiles{0};
   std::atomic<i64> standin_spacing{0};
+  // **A game's asked tiles** (`hold_asked`): the keys posted, ascending, under `mutex`, and the
+  // poster's scratch (under it too), reserved at the first post; the thread's copy of the keys.
+  struct Asked {
+    u32 ring = 0;  // tiles from the nearest point's tile, the larger axis
+    u64 key = 0;
+  };
+  Vector<u64> asked;
+  Vector<u64> asked_next;
+  Vector<Asked> asked_order;
+  Vector<u64> asked_want;
+  std::atomic<u32> asked_tiles{0};
   ~Ahead() {
     {
       const std::lock_guard<std::mutex> lock(mutex);
@@ -1122,6 +1148,16 @@ TileSet::ReaderStats TileSet::reader_stats() const noexcept {
   out.most_in_flight = c.most_in_flight.load(std::memory_order_relaxed);
   out.unread = c.unread.load(std::memory_order_relaxed);
   out.waited_hits = c.waited_hits.load(std::memory_order_relaxed);
+  for (u32 k = 0; k < scene_gen::k_ground_asks; ++k)
+    out.asked[k] = c.asked[k].load(std::memory_order_relaxed);
+  out.far_misses = c.far_misses.load(std::memory_order_relaxed);
+  return out;
+}
+
+u64 TileSet::asked_misses() const noexcept {
+  u64 out = 0;
+  for (u32 k = 1; k < scene_gen::k_ground_asks; ++k)
+    out += counters_->asked[k].load(std::memory_order_relaxed);
   return out;
 }
 
@@ -1386,6 +1422,7 @@ const i32* TileSet::tile(const Level& level, i32 tx, i32 tz, Pins& pins) const n
   counters_->io_bytes.fetch_add(fetched.bytes, std::memory_order_relaxed);
   counters_->io_ns.fetch_add(read_ns, std::memory_order_relaxed);
   ++t_reader.misses;
+  count_read(*counters_, level.index, 1);
   t_reader.io_bytes += fetched.bytes;
   t_reader.io_ns += read_ns;
   if (!one.ok || !valid_record(record.get(), level, tx, tz)) record.reset();
@@ -1594,6 +1631,7 @@ u32 TileSet::fetch(const Level& level, std::span<const u64> keys, u32 limit) con
   counters_->runs.fetch_add(fetched.runs, std::memory_order_relaxed);
   raise(counters_->most_in_flight, fetched.most_in_flight);
   t_reader.misses += claimed;
+  count_read(*counters_, level.index, claimed);
   t_reader.io_bytes += fetched.bytes;
   t_reader.io_ns += read_ns;
   ++t_reader.batches;
@@ -1881,6 +1919,69 @@ void TileSet::hold(u32 slot, i64 x_mm, i64 z_mm, i64 radius_mm) const noexcept {
   a.wake.notify_one();
 }
 
+void TileSet::hold_asked(std::span<const Point> points, i64 near_x_mm, i64 near_z_mm,
+                         u64 max_bytes) const noexcept {
+  if (!is_open()) return;
+  // The finest tiles each point's bilinear surface reads (its own and, at a tile's last point, the
+  // next one's), clamped as `value` clamps, as `hold` finds them.
+  const Level& f = *levels_[0];
+  const i64 c = manifest_.cells;
+  const i64 s = f.spacing;
+  const auto tile_of = [&](i64 mm, i64 lo, i64 hi) {
+    return static_cast<i32>(floor_div(clamp_i64(floor_div(mm, s), lo, hi), c));
+  };
+  const auto held_mm = [](i64 mm) { return clamp_i64(mm, -(i64{1} << 61), i64{1} << 61); };
+  const u64 payload = std::max<u64>(1, cache_->payload_bytes);
+  const u32 most = static_cast<u32>(
+      std::min<u64>(std::min<u64>(k_hold_asked, max_bytes / payload), u64{cache_->capacity / 4}));
+  const i32 nx = tile_of(held_mm(near_x_mm), f.imin, f.imax);
+  const i32 nz = tile_of(held_mm(near_z_mm), f.jmin, f.jmax);
+  Ahead& a = *ahead_;
+  bool changed = false;
+  {
+    const std::lock_guard<std::mutex> lock(a.mutex);
+    if (a.asked_order.capacity() == 0) {  // the first post: never again
+      a.asked_order.reserve(4 * k_hold_asked);
+      a.asked_next.reserve(k_hold_asked);
+      a.asked.reserve(k_hold_asked);
+    }
+    a.asked_order.clear();
+    const u64 count = std::min<u64>(points.size(), k_hold_asked);
+    for (u64 k = 0; k < count; ++k) {
+      const i64 x = held_mm(points[k].x_mm);
+      const i64 z = held_mm(points[k].z_mm);
+      const i32 tx[2] = {tile_of(x, f.imin, f.imax), tile_of(x + s, f.imin, f.imax)};
+      const i32 tz[2] = {tile_of(z, f.jmin, f.jmax), tile_of(z + s, f.jmin, f.jmax)};
+      for (u32 iz = 0; iz < (tz[1] != tz[0] ? 2u : 1u); ++iz) {
+        for (u32 ix = 0; ix < (tx[1] != tx[0] ? 2u : 1u); ++ix) {
+          const i64 dx = static_cast<i64>(tx[ix]) - nx;
+          const i64 dz = static_cast<i64>(tz[iz]) - nz;
+          const i64 ring = std::max(dx < 0 ? -dx : dx, dz < 0 ? -dz : dz);
+          a.asked_order.push_back(Ahead::Asked{static_cast<u32>(std::min<i64>(ring, 0xFFFF'FFFF)),
+                                               archive::tile_key(tx[ix], tz[iz])});
+        }
+      }
+    }
+    // Nearest first, so a bound that cuts keeps the tiles nearest the walker; duplicates adjacent.
+    std::sort(a.asked_order.begin(), a.asked_order.end(),
+              [](const Ahead::Asked& l, const Ahead::Asked& r) {
+                return l.ring != r.ring ? l.ring < r.ring : l.key < r.key;
+              });
+    a.asked_next.clear();
+    for (u32 k = 0; k < a.asked_order.size() && a.asked_next.size() < most; ++k)
+      if (k == 0 || a.asked_order[k].key != a.asked_order[k - 1].key)
+        a.asked_next.push_back(a.asked_order[k].key);
+    std::sort(a.asked_next.begin(), a.asked_next.end());
+    if (!std::equal(a.asked_next.begin(), a.asked_next.end(), a.asked.begin(), a.asked.end())) {
+      std::swap(a.asked, a.asked_next);
+      ++a.posted;
+      changed = true;
+      if (!a.thread.joinable()) a.thread = std::thread([this] { ahead_run(); });
+    }
+  }
+  if (changed) a.wake.notify_one();
+}
+
 void TileSet::settle() const noexcept {
   Ahead& a = *ahead_;
   std::unique_lock<std::mutex> lock(a.mutex);
@@ -1893,6 +1994,7 @@ TileSet::HoldStats TileSet::hold_stats() const noexcept {
   out.tiles = a.tiles.load(std::memory_order_relaxed);
   out.standin_tiles = a.standin_tiles.load(std::memory_order_relaxed);
   out.standin_spacing_mm = a.standin_spacing.load(std::memory_order_relaxed);
+  out.asked_tiles = a.asked_tiles.load(std::memory_order_relaxed);
   out.reads = a.reads.load(std::memory_order_relaxed);
   out.bytes = (u64{out.tiles} + out.standin_tiles) * cache_->payload_bytes;
   return out;
@@ -1972,12 +2074,15 @@ void TileSet::ahead_run() const noexcept {
   const Level& f = *levels_[0];
   const u32 cap = std::max<u32>(
       1, std::min<u32>(k_hold_slots * k_hold_side * k_hold_side, cache_->capacity / 4));
-  a.want.reserve(cap);
-  a.missing.reserve(cap);
-  a.next.reserve(cap);
-  a.next_keys.reserve(cap);
-  a.held.reserve(cap);
-  a.held_keys.reserve(cap);
+  // The slots' quarter of the cache and a game's asked tiles' (`hold_asked`) beside it.
+  const u32 total = cap + std::min<u32>(k_hold_asked, cache_->capacity / 4);
+  a.want.reserve(total);
+  a.missing.reserve(total);
+  a.next.reserve(total);
+  a.next_keys.reserve(total);
+  a.held.reserve(total);
+  a.held_keys.reserve(total);
+  a.asked_want.reserve(k_hold_asked);
   for (;;) {
     Ahead::Region regions[k_hold_slots];
     u64 generation = 0;
@@ -1987,6 +2092,9 @@ void TileSet::ahead_run() const noexcept {
       if (a.stop) return;
       for (u32 k = 0; k < k_hold_slots; ++k)
         regions[k] = a.slots[k];
+      a.asked_want.clear();
+      for (const u64 key : a.asked)
+        a.asked_want.push_back(key);
       generation = a.posted;
     }
     if (!a.standin_tried && a.standin_wanted.load(std::memory_order_acquire)) pin_standin();
@@ -2006,6 +2114,9 @@ void TileSet::ahead_run() const noexcept {
         }
       }
     }
+    // Then a game's asked tiles, nearest the walker first already and within their own bound.
+    for (const u64 key : a.asked_want)
+      a.want.push_back(key);
     std::sort(a.want.begin(), a.want.end());
     a.want.erase(std::unique(a.want.begin(), a.want.end()), a.want.end());
     a.missing.clear();
@@ -2015,7 +2126,7 @@ void TileSet::ahead_run() const noexcept {
       if (!hinted(f, tx, tz)) a.missing.push_back(key);
     }
     if (!a.missing.empty())
-      a.reads.fetch_add(fetch(f, std::span<const u64>(a.missing.data(), a.missing.size()), cap),
+      a.reads.fetch_add(fetch(f, std::span<const u64>(a.missing.data(), a.missing.size()), total),
                         std::memory_order_relaxed);
     // Keep what is held and still wanted, pin what is new, let go of the rest.
     a.next.clear();
@@ -2040,6 +2151,10 @@ void TileSet::ahead_run() const noexcept {
     std::swap(a.held, a.next);
     std::swap(a.held_keys, a.next_keys);
     a.tiles.store(static_cast<u32>(a.held.size()), std::memory_order_relaxed);
+    u32 asked_held = 0;
+    for (const u64 key : a.asked_want)
+      asked_held += std::binary_search(a.held_keys.begin(), a.held_keys.end(), key) ? 1u : 0u;
+    a.asked_tiles.store(asked_held, std::memory_order_relaxed);
     {
       const std::lock_guard<std::mutex> lock(a.mutex);
       a.served = generation;
@@ -2071,8 +2186,11 @@ void TileSet::stop_ahead() const noexcept {
   a.tiles.store(0, std::memory_order_relaxed);
   a.standin_tiles.store(0, std::memory_order_relaxed);
   a.standin_spacing.store(0, std::memory_order_relaxed);
+  a.asked_tiles.store(0, std::memory_order_relaxed);
+  a.asked_want.clear();
   const std::lock_guard<std::mutex> lock(a.mutex);
   a.stop = false;
+  a.asked.clear();
   for (Ahead::Region& r : a.slots)
     r = Ahead::Region{};
   a.posted = 0;

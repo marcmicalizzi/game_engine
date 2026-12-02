@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -1519,4 +1520,178 @@ TEST_CASE("tileset: an ask that races the read-ahead is resident, read here, or 
   CHECK(asks == 32 * 32);
   CHECK(neither == 0);
   CHECK(resident + read_here + waited == asks);
+}
+
+// **A read says who asked it** (W235; tileset.md, "Whose reads are on the frame's thread"): with a
+// cold reader, each tile read is counted once under the asking thread's tag
+// (`scene_gen::GroundAsk`), on the set (`asked_misses`, raised for a tagged thread only) and by
+// level; a refinement on an untagged thread (a collision build on a worker) stays untagged.
+TEST_CASE("tileset: a read says who asked it, on which set and at which level") {
+  using scene_gen::AskingGround;
+  using scene_gen::GroundAsk;
+  WalkSet s;
+  TileSet set(k_walk_cache);
+  REQUIRE_MESSAGE(set.open(s.built.manifest, s.error), s.error);
+  const auto ask = [](const TileSet::ReaderStats& st, GroundAsk kind) {
+    return st.asked[static_cast<u32>(kind)];
+  };
+  const TileSet::ReaderStats before = TileSet::thread_reader_stats();
+  u64 window_reads = 0;
+  u64 far_reads = 0;
+  {
+    const AskingGround game(GroundAsk::game);
+    // Tile (0, 0)'s middle, twice: one read.
+    CHECK(std::isfinite(set.point_mm(8000, 8000)));
+    CHECK(std::isfinite(set.point_mm(8300, 8300)));
+    {
+      const AskingGround drawn(GroundAsk::drawn);
+      std::vector<f32> h(32 * 32);
+      const u64 from = TileSet::thread_reader_stats().misses;
+      CHECK(set.heights(1000, 0, 32, 32, 32, 32, 0, scene_gen::window_blocks(32, 32),
+                        std::span<f32>(h.data(), h.size())));
+      window_reads = TileSet::thread_reader_stats().misses - from;
+    }
+    {
+      // Refined on a tagged thread: tile (-3, 0).
+      const AskingGround stage(GroundAsk::activation_ground, true);
+      CHECK(std::isfinite(set.point_mm(-40000, 8000)));
+    }
+    {
+      // A far level's tiles, under the ring's tag.
+      const AskingGround ring(GroundAsk::ring);
+      REQUIRE(set.has_filter(8000));
+      std::vector<f32> far(4 * 4);
+      const u64 from = TileSet::thread_reader_stats().misses;
+      CHECK(set.heights(8000, 8000, 10, 10, 4, 4, 0, scene_gen::window_blocks(4, 4),
+                        std::span<f32>(far.data(), far.size())));
+      far_reads = TileSet::thread_reader_stats().misses - from;
+    }
+  }
+  // Untagged here (tile (-5, 0)), and refined on a worker that carries no tag (tile (-7, 0)).
+  CHECK(std::isfinite(set.point_mm(-72000, 8000)));
+  std::thread worker([&set] {
+    const AskingGround stage(GroundAsk::activation_ground, true);
+    CHECK(std::isfinite(set.point_mm(-104000, 8000)));
+  });
+  worker.join();
+  const TileSet::ReaderStats after = TileSet::thread_reader_stats();
+  MESSAGE("a drawn window read " << window_reads << " tiles, a far window " << far_reads);
+  CHECK(window_reads == 4);
+  CHECK(far_reads > 0);
+  CHECK(ask(after, GroundAsk::game) - ask(before, GroundAsk::game) == 1);
+  CHECK(ask(after, GroundAsk::drawn) - ask(before, GroundAsk::drawn) == window_reads);
+  CHECK(ask(after, GroundAsk::activation_ground) - ask(before, GroundAsk::activation_ground) == 1);
+  CHECK(ask(after, GroundAsk::ring) - ask(before, GroundAsk::ring) == far_reads);
+  CHECK(ask(after, GroundAsk::none) - ask(before, GroundAsk::none) == 1);
+  CHECK(after.far_misses - before.far_misses == far_reads);
+  u64 tagged = 0;
+  for (u32 k = 0; k < scene_gen::k_ground_asks; ++k)
+    tagged += after.asked[k] - before.asked[k];
+  CHECK(tagged == after.misses - before.misses);
+  // The set's: every thread's tagged reads, the worker's and the untagged one not among them.
+  CHECK(set.asked_misses() == 1 + window_reads + 1 + far_reads);
+  CHECK(set.reader_stats().misses == set.asked_misses() + 2);
+  CHECK(set.reader_stats().far_misses == far_reads);
+}
+
+namespace {
+
+struct Actors {
+  u64 reads = 0;       // tiles the asking thread read
+  u64 touched = 0;     // distinct tiles the asks reached: each must be read once, at its first ask
+  u32 asked_held = 0;  // tiles `hold_asked` held at the end
+  u32 most_held = 0;
+  u64 answers = 0;  // every answer's bits, hashed: the same whatever was held
+};
+
+// **A game's actors far apart** (W235): 64 actors, one in each of a grid of tiles every fourth
+// across the set, each asked every frame, while another thread (the terrain's workers' stand-in)
+// reads windows of 32 far tiles a frame through a cache of 256: an actor's tile not pinned is
+// evicted within a few frames and read again at its next ask. `asked`: the frame's asks posted a
+// tile each (`hold_asked`, within `max_bytes`) at the next frame's start; otherwise one region
+// round the box of every ask, as the walker held them before, which `k_hold_side` cuts to its
+// middle.
+Actors ask_actors(const WalkSet& s, bool asked, u64 max_bytes) {
+  TileSet set(256ull * 19 * 19 * sizeof(i32));
+  std::string error;
+  REQUIRE_MESSAGE(set.open(s.built.manifest, error), error);
+  Vector<TileSet::Point> points;
+  for (i32 tz = -16; tz < 16; tz += 4)
+    for (i32 tx = -16; tx < 16; tx += 4)
+      points.push_back(TileSet::Point{(i64{tx} * 16 + 8) * 1000, (i64{tz} * 16 + 8) * 1000});
+  Actors out;
+  out.touched = points.size();
+  const u64 before = TileSet::thread_reader_stats().misses;
+  for (u32 frame = 0; frame < 60; ++frame) {
+    if (frame > 0) {
+      if (asked) {
+        set.hold_asked(std::span<const TileSet::Point>(points.data(), points.size()), 0, 0,
+                       max_bytes);
+      } else {
+        // The box round every ask: centre (-8 m, -8 m), half its diagonal and 16 m.
+        set.hold(1, -8000, -8000, 356000);
+      }
+      set.settle();
+    }
+    // The actors move a millimetre a frame: never out of their tiles.
+    for (TileSet::Point& p : points) {
+      const f64 h = set.point_mm(p.x_mm, p.z_mm);
+      CHECK(std::isfinite(h));
+      out.answers = hash_combine(out.answers, std::bit_cast<u64>(h));
+      p.x_mm += 1;
+    }
+    // Then the far windows, 8 by 4 tiles a frame round the whole set.
+    const i32 i0 = -256 + static_cast<i32>((frame * 128) % 512);
+    const i32 j0 = -256 + static_cast<i32>(((frame / 4) * 64) % 512);
+    std::thread far([&set, i0, j0] {
+      std::vector<f32> heights(128 * 64);
+      CHECK(set.heights(1000, 0, i0, j0, 128, 64, 0, scene_gen::window_blocks(128, 64),
+                        std::span<f32>(heights.data(), heights.size())));
+    });
+    far.join();
+    out.most_held = std::max(out.most_held, set.hold_stats().tiles);
+  }
+  out.reads = TileSet::thread_reader_stats().misses - before;
+  set.settle();
+  out.asked_held = set.hold_stats().asked_tiles;
+  return out;
+}
+
+}  // namespace
+
+// **Actors far apart are held a tile each** (W235; tileset.md, "A game's actors far apart"): one
+// box round actors spread over the whole set holds its middle only, so the far windows evict the
+// rest and every ask after reads its tile again; the tiles under the asks held a tile each, nearest
+// first, are read once, at their first ask, and never again; a bound smaller than the actors' tiles
+// holds that many, the nearest; an empty post lets them go; and no answer changes.
+TEST_CASE("tileset: a game's actors far apart are held a tile each, within a bound") {
+  WalkSet s;
+  const Actors box = ask_actors(s, false, 0);
+  const Actors each = ask_actors(s, true, ~u64{0});
+  const u64 payload = 19 * 19 * sizeof(i32);
+  const Actors bounded = ask_actors(s, true, 10 * payload);
+  MESSAGE("64 actors' asks over 60 frames read "
+          << box.reads << " tiles held by one box, " << each.reads << " held a tile each ("
+          << each.asked_held << " held), " << bounded.reads << " with ten held");
+  CHECK(box.reads > box.touched);
+  CHECK(each.reads == each.touched);
+  CHECK(each.asked_held == each.touched);
+  CHECK(bounded.asked_held == 10);
+  CHECK(bounded.reads > each.reads);
+  CHECK(box.answers == each.answers);
+  CHECK(bounded.answers == each.answers);
+  // The bound is a quarter of the cache whatever is asked: 64 of 256 here.
+  CHECK(each.asked_held <= 256 / 4);
+
+  // An empty post lets them go.
+  TileSet set(256ull * 19 * 19 * sizeof(i32));
+  REQUIRE_MESSAGE(set.open(s.built.manifest, s.error), s.error);
+  const TileSet::Point one[] = {{8000, 8000}, {72000, 8000}};
+  set.hold_asked(std::span<const TileSet::Point>(one, 2), 0, 0, ~u64{0});
+  set.settle();
+  CHECK(set.hold_stats().asked_tiles == 2);
+  set.hold_asked({}, 0, 0, ~u64{0});
+  set.settle();
+  CHECK(set.hold_stats().asked_tiles == 0);
+  CHECK(set.hold_stats().tiles == 0);
 }

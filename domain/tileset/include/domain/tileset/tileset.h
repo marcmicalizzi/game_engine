@@ -16,6 +16,7 @@
 
 #include <core/base/types.h>
 #include <core/containers/vector.h>
+#include <domain/scene_gen/ground_ask.h>
 #include <domain/scene_gen/tile_source.h>
 #include <domain/tileset/cuts.h>
 
@@ -244,6 +245,20 @@ class TileSet {
   static constexpr u32 k_hold_slots = 4;
   static constexpr u32 k_hold_side = 9;
   void hold(u32 slot, i64 x_mm, i64 z_mm, i64 radius_mm) const noexcept;
+  // **The tiles a game asked for, held by tile** (W235; tileset.md, "A game's actors far apart"):
+  // the finest tiles the points' bilinear surfaces read, nearest (`near_x_mm`, `near_z_mm`) first,
+  // at most `max_bytes` of payload, `k_hold_asked` tiles and a quarter of the cache, read and
+  // pinned on the set's own thread beside the slots' regions until the next post replaces them (an
+  // empty span lets them go). One box round actors kilometres apart held the middle of nowhere; a
+  // tile each holds where they stand. Posting reads nothing and allocates nothing; with the slots'
+  // quarter and the stand-in's, the set pins at most three quarters of its cache.
+  struct Point {
+    i64 x_mm = 0;
+    i64 z_mm = 0;
+  };
+  static constexpr u32 k_hold_asked = 4096;
+  void hold_asked(std::span<const Point> points, i64 near_x_mm, i64 near_z_mm,
+                  u64 max_bytes) const noexcept;
   // Returns once every region posted so far is read and pinned: a test's stand-in for the time a
   // frame gives the thread. At once when nothing was ever posted.
   void settle() const noexcept;
@@ -252,6 +267,7 @@ class TileSet {
     u64 bytes = 0;          // their payload and the stand-in's
     u64 reads = 0;          // tiles the thread has read, over the set's life
     u32 standin_tiles = 0;  // the stand-in level's tiles, pinned whole (0: no stand-in)
+    u32 asked_tiles = 0;    // of `tiles`, those a game's asks hold (`hold_asked`)
     i64 standin_spacing_mm = 0;
   };
   HoldStats hold_stats() const noexcept;
@@ -318,10 +334,18 @@ class TileSet {
     // tile a request reaches is exactly one of resident (`hits - waited_hits`), read here
     // (`misses`), or waited for (`waited_hits`). `load_waits` counts the waits themselves.
     u64 waited_hits = 0;
+    // **Whose reads** (W235; tileset.md, "Whose reads are on the frame's thread"): of `misses`,
+    // those read under each `scene_gen::GroundAsk` tag (index `none` the untagged), and those of a
+    // level other than the finest.
+    u64 asked[scene_gen::k_ground_asks] = {};
+    u64 far_misses = 0;
   };
   ReaderStats reader_stats() const noexcept;
   // `take_max`: the thread's maxima start again after this read, so a caller reads them per frame.
   static ReaderStats thread_reader_stats(bool take_max = false) noexcept;
+  // This set's misses read under any tag but `none`, over every thread: cheap enough to read round
+  // each of a walker's asks, so it can say which set its thread read.
+  u64 asked_misses() const noexcept;
 
   struct Level;
   struct Counters;

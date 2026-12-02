@@ -34,6 +34,7 @@
 #include <core/json/json_value.h>
 #include <core/math/math.h>
 #include <core/math/world.h>
+#include <domain/scene_gen/ground_ask.h>
 #include <domain/scene_gen/scene_gen.h>
 #include <systems/renderer/scene.h>
 
@@ -262,6 +263,16 @@ struct WalkTiming {
   u64 ahead_reads = 0;
   u32 ahead_tiles = 0;
   u64 ahead_bytes = 0;
+  // **Whose reads** (W235; tileset.md, "Whose reads are on the frame's thread"): `frame_reads` by
+  // who asked (`scene_gen::GroundAsk`: the step, the drawn ground, the ring, an activation's ground
+  // and its placements, a game; `none` a read inside them nobody tagged, zero by construction), the
+  // ones on the walker's own set (its provider's; the rest are the drawn set's, which the collision
+  // reads too) and the ones of a level other than the finest; and of `ahead_tiles`, those held for
+  // a game's asks (`walk.ground.asked_mib`).
+  u64 frame_asks[scene_gen::k_ground_asks] = {};
+  u64 frame_own_reads = 0;
+  u64 frame_far_reads = 0;
+  u32 ahead_asked = 0;
 };
 
 // **What a cast met** (`Walker::cast`): `what` 0 nothing, 1 the ground, 2 a piece of the

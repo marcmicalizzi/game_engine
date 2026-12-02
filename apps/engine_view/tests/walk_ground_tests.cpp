@@ -5,6 +5,7 @@
 
 #include "../walk.h"
 
+#include <core/hash/hash.h>
 #include <core/json/json_value.h>
 #include <domain/scene_gen/tile_source.h>
 #include <domain/tileset/tileset.h>
@@ -14,9 +15,11 @@
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
+#include <bit>
 #include <cmath>
 #include <schemas/scene.h>
 #include <string>
+#include <vector>
 
 using namespace engine;
 
@@ -241,4 +244,213 @@ TEST_CASE("walk: a refused drawn-ground ask never answers the cell before it") {
                                        << walker.stats().max_ground_error_m
                                        << " m after the refusals");
   CHECK(walker.stats().max_ground_error_m < 0.25f);
+}
+
+// **Whose reads they are, each kind exactly** (W235; tileset.md, "Whose reads are on the frame's
+// thread"): the walker on three cold sets with the read-ahead off — its own provider's (its steps
+// and a game's queries), the collision's (the ring and its activations, where the build has one)
+// and the drawn ground's — walking east while a game asks one point a frame in a tile of its own
+// 400 m from the walk. A game's reads are exactly its tiles, the drawn ground's exactly the drawn
+// set's, the walker's own set's exactly that set's, the kinds sum to the fault with nothing
+// untagged, and the sets' tagged reads sum to it too.
+TEST_CASE("walk: every read on the walker's thread says who asked it") {
+  const Ridge ridge;
+  tunables::Tunable* ahead_m = tunables::find("walk.ground.ahead_m");
+  tunables::Tunable* prefetch = tunables::find("walk.collision.prefetch_tiles");
+  REQUIRE(ahead_m != nullptr);
+  REQUIRE(prefetch != nullptr);
+  const ResetTunable reset{ahead_m};
+  const ResetTunable reset_prefetch{prefetch};
+  REQUIRE(ahead_m->set_from_text("0", nullptr));
+  // The collision's tiles built on the tick, not on its workers: an activation's reads are the
+  // frame's (where the build has a collision at all).
+  REQUIRE(prefetch->set_from_text("0", nullptr));
+  std::string why;
+  tileset::TileSet collision_set;
+  REQUIRE_MESSAGE(collision_set.open(ridge.built.manifest, why), why);
+  tileset::TileSet drawn_set;
+  REQUIRE_MESSAGE(drawn_set.open(ridge.built.manifest, why), why);
+  const scene_gen::TileSource collision = collision_set.source();
+  const scene_gen::TileSource drawn_source = drawn_set.source();
+  view::DrawnGround drawn;
+  drawn.tiles = &drawn_source;
+  drawn.lattice.spacing_mm = 1000;
+  drawn.lattice.spacing = 1.0;
+  view::Walker walker;
+  REQUIRE_MESSAGE(walker.start(view::WalkParams{}, 240, ridge.scene, &why, &collision), why);
+  REQUIRE(walker.available());
+  const tileset::TileSet* own = tileset::tile_set_of(*walker.ground());
+  REQUIRE(own != nullptr);
+  REQUIRE(own != &collision_set);
+  walker.set_drawn(drawn);
+  (void)walker.drop(WorldPos{-300.0, 60.0, 0.0});
+  walker.set_speed_scale(1.0f, 4.0f);  // 20 m/s: 40 m over the case's 2 s
+  const view::WalkTiming t0 = walker.timing();
+  const u64 own0 = own->reader_stats().misses;
+  const u64 drawn0 = drawn_set.reader_stats().misses;
+  const u64 drawn_tagged0 = drawn_set.asked_misses();
+  const u64 collision_tagged0 = collision_set.asked_misses();
+  view::WalkInput in;
+  in.move = Vec2{0.0f, 1.0f};
+  in.yaw = -1.5707963f;  // +x
+  in.sprint = true;
+  u32 game_tiles = 0;
+  for (u32 frame = 0; frame < 120; ++frame) {
+    walker.set_drawn(drawn);
+    if (frame < 24) {
+      // A tile of its own each (tiles of 32 m: the middle of tile (frame - 12, 12)), asked twice.
+      const f64 x = (static_cast<f64>(frame) - 12.0) * 32.0 + 16.0;
+      f64 h = 0.0;
+      CHECK(walker.ground_height(x, 400.0, h));
+      CHECK(walker.ground_height(x + 0.5, 400.5, h));
+      ++game_tiles;
+    }
+    for (u32 tick = 0; tick < 4; ++tick)
+      (void)walker.step(in);
+  }
+  const view::WalkTiming t = walker.timing();
+  const auto kind = [&](scene_gen::GroundAsk k) {
+    const u32 i = static_cast<u32>(k);
+    return t.frame_asks[i] - t0.frame_asks[i];
+  };
+  const u64 reads = t.frame_reads - t0.frame_reads;
+  u64 kinds = 0;
+  for (u32 k = 0; k < scene_gen::k_ground_asks; ++k)
+    kinds += t.frame_asks[k] - t0.frame_asks[k];
+  const u64 own_reads = t.frame_own_reads - t0.frame_own_reads;
+  MESSAGE("the walker's thread read "
+          << reads << " tiles: " << kind(scene_gen::GroundAsk::step) << " its steps, "
+          << kind(scene_gen::GroundAsk::drawn) << " the drawn ground, "
+          << kind(scene_gen::GroundAsk::ring) << " the ring, "
+          << kind(scene_gen::GroundAsk::activation_ground) << " activations' ground, "
+          << kind(scene_gen::GroundAsk::activation_placements) << " their placements, "
+          << kind(scene_gen::GroundAsk::game) << " a game's; " << own_reads << " on its own set, "
+          << (t.frame_far_reads - t0.frame_far_reads) << " far");
+  CHECK(reads > 0);
+  CHECK(kind(scene_gen::GroundAsk::game) == game_tiles);
+  CHECK(kind(scene_gen::GroundAsk::drawn) == drawn_set.reader_stats().misses - drawn0);
+  CHECK(kind(scene_gen::GroundAsk::drawn) > 0);
+  CHECK(own_reads == own->reader_stats().misses - own0);
+  CHECK(own_reads == kind(scene_gen::GroundAsk::game) + kind(scene_gen::GroundAsk::step));
+  CHECK(kind(scene_gen::GroundAsk::none) == 0);
+  CHECK(kind(scene_gen::GroundAsk::drop) == 0);
+  CHECK(kinds == reads);
+  CHECK(kind(scene_gen::GroundAsk::ring) + kind(scene_gen::GroundAsk::activation_ground) +
+            kind(scene_gen::GroundAsk::activation_placements) ==
+        collision_set.asked_misses() - collision_tagged0);
+  CHECK(own_reads + (drawn_set.asked_misses() - drawn_tagged0) +
+            (collision_set.asked_misses() - collision_tagged0) ==
+        reads);
+  CHECK(t.frame_far_reads == t0.frame_far_reads);
+  // With a collision, its activations read the collision's set on the tick; without, nothing does.
+  const u64 activations = kind(scene_gen::GroundAsk::activation_ground) +
+                          kind(scene_gen::GroundAsk::activation_placements);
+  const JsonValue summary = walker.summary_json();
+  const JsonValue* mode = summary.find("collision");
+  REQUIRE(mode != nullptr);
+  if (mode->as_string() == "physics") {
+    CHECK(activations > 0);
+  } else {
+    CHECK(activations == 0);
+  }
+}
+
+// **A game with many actors far apart** (W235; tileset.md, "A game's actors far apart"): a test's
+// own game of 100 actors, a tile of 32 m each over 600 m of the ridge, moving half a metre a second
+// and each asking the exact ground every frame, while the walker walks the ridge's far corner and
+// another reader (the terrain's workers' stand-in) reads windows of 64 tiles a frame through the
+// walker's own set, whose cache (2 MiB, about 430 tiles) holds less than the actors and that
+// traffic together. With the asks held as one box round them all (`walk.ground.asked_mib` 0, the
+// walker as batch 81 left it) the box's middle alone is held and the rest are read again whenever
+// the traffic evicted them; held a tile each, nearest the walker first, each tile is read once, at
+// its first ask. The walk and every answer are the same either way.
+TEST_CASE("walk: a game's actors far apart are read once a tile, at their first ask") {
+  const Ridge ridge;
+  tunables::Tunable* ahead_m = tunables::find("walk.ground.ahead_m");
+  tunables::Tunable* asked_mib = tunables::find("walk.ground.asked_mib");
+  tunables::Tunable* cache_mib = tunables::find("tileset.cache_mib");
+  REQUIRE(ahead_m != nullptr);
+  REQUIRE(asked_mib != nullptr);
+  REQUIRE(cache_mib != nullptr);
+  const ResetTunable reset_ahead{ahead_m};
+  const ResetTunable reset_asked{asked_mib};
+  const ResetTunable reset_cache{cache_mib};
+  REQUIRE(ahead_m->set_from_text("96", nullptr));
+  REQUIRE(cache_mib->set_from_text("2", nullptr));
+  struct Run {
+    u64 game_reads = 0;
+    u64 frame_reads = 0;
+    u64 hash = 0;
+    u64 answers = 0;
+    u32 asked_tiles = 0;
+  };
+  const auto play = [&](const char* mib) {
+    REQUIRE(asked_mib->set_from_text(mib, nullptr));
+    std::string why;
+    tileset::TileSet drawn_set;
+    REQUIRE_MESSAGE(drawn_set.open(ridge.built.manifest, why), why);
+    const scene_gen::TileSource source = drawn_set.source();
+    view::DrawnGround drawn;
+    drawn.tiles = &source;
+    drawn.lattice.spacing_mm = 1000;
+    drawn.lattice.spacing = 1.0;
+    Run out;
+    view::Walker walker;
+    REQUIRE_MESSAGE(walker.start(view::WalkParams{}, 240, ridge.scene, &why, &source), why);
+    REQUIRE(walker.available());
+    const tileset::TileSet* own = tileset::tile_set_of(*walker.ground());
+    REQUIRE(own != nullptr);
+    walker.set_drawn(drawn);
+    (void)walker.drop(WorldPos{400.0, 60.0, 400.0});
+    own->settle();
+    drawn_set.settle();
+    const view::WalkTiming t0 = walker.timing();
+    view::WalkInput in;
+    in.move = Vec2{0.0f, 1.0f};
+    in.yaw = -1.5707963f;  // +x
+    std::vector<f32> traffic(256 * 256);
+    for (u32 frame = 0; frame < 240; ++frame) {
+      walker.set_drawn(drawn);  // posts last frame's asks
+      own->settle();
+      drawn_set.settle();
+      // The traffic: 8 by 8 tiles a frame over x 128 to 512 m, z -512 to 192 m, away from the
+      // actors and the walker.
+      const u32 cell = frame % 33;
+      const i32 i0 = 128 + static_cast<i32>(cell % 3) * 128;
+      const i32 j0 = -512 + static_cast<i32>(cell / 3) * 64;
+      CHECK(own->heights(1000, 0, i0, j0, 256, 256, 0, scene_gen::window_blocks(256, 256),
+                         std::span<f32>(traffic.data(), traffic.size())));
+      // The actors: tile (-15 + 2a, -15 + 2b)'s middle, half a metre a second north-east.
+      const f64 drift = 0.5 * static_cast<f64>(frame) / 60.0;
+      for (u32 k = 0; k < 100; ++k) {
+        const f64 x = (-15.0 + 2.0 * static_cast<f64>(k % 10)) * 32.0 + 16.0 + drift;
+        const f64 z = (-15.0 + 2.0 * static_cast<f64>(k / 10)) * 32.0 + 16.0 + drift;
+        f64 h = 0.0;
+        CHECK(walker.ground_height(x, z, h));
+        out.answers = hash_combine(out.answers, std::bit_cast<u64>(h));
+      }
+      for (u32 tick = 0; tick < 4; ++tick)
+        (void)walker.step(in);
+    }
+    const view::WalkTiming t = walker.timing();
+    out.game_reads = t.frame_asks[static_cast<u32>(scene_gen::GroundAsk::game)] -
+                     t0.frame_asks[static_cast<u32>(scene_gen::GroundAsk::game)];
+    out.frame_reads = t.frame_reads - t0.frame_reads;
+    out.hash = walker.stats().hash;
+    out.asked_tiles = t.ahead_asked;
+    return out;
+  };
+  const Run box = play("0");
+  const Run each = play("16");
+  MESSAGE("100 actors over 4 s read "
+          << box.game_reads << " tiles on the walker's thread held as one "
+          << "box (" << static_cast<f64>(box.game_reads) / 4.0 << " a second), " << each.game_reads
+          << " held a tile each (" << each.asked_tiles << " tiles held); every read "
+          << box.frame_reads << " and " << each.frame_reads);
+  CHECK(box.game_reads > 100);
+  CHECK(each.game_reads == 100);
+  CHECK(each.frame_reads == each.game_reads);
+  CHECK(each.asked_tiles == 100);
+  CHECK(each.hash == box.hash);
+  CHECK(each.answers == box.answers);
 }

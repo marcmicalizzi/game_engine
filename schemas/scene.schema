@@ -2670,7 +2670,7 @@ struct FrameTerrain @version(4) {
 /// record's walk"): where the frame's ticks spent wall time, against the simulated time beside it.
 /// Every number is this frame's, the difference of the walk's counters across its ticks, so a
 /// multi-second frame says which of these it went to. Wall milliseconds unless named otherwise.
-struct FrameWalk @version(3) @additive(3) {
+struct FrameWalk @version(4) @additive(4) {
   /// Wall seconds since the run's first frame, beside the record's simulated `time`: a stall is a
   /// jump in this that `time` does not make.
   wall_s: f64 = 0
@@ -2734,6 +2734,24 @@ struct FrameWalk @version(3) @additive(3) {
   /// and waited for, and the wall milliseconds of every wait for another thread's read they made.
   frame_waits: u32 = 0 @since(3)
   frame_wait_ms: f64 = 0 @since(3)
+  /// Version 4 (W235; docs/subsystems/tileset.md, "Whose reads are on the frame's thread"):
+  /// `frame_reads` by who asked — the walker's own step, the drawn ground, the collision ring
+  /// outside an activation, an activation's ground and its placements gathered on the tick, a
+  /// game's exact query — and of them those on the walker's own set (its provider's; the rest are
+  /// the renderer's, which the collision reads too) and those of a level other than the finest. The
+  /// frame thread's reads outside a step, a query and a drop (`reader_misses` less `frame_reads`
+  /// and `drop_reads`: the cast, the supports, the sound's surface). Of `ahead_tiles`, those held
+  /// for a game's asks, a tile each (`walk.ground.asked_mib`).
+  step_reads: u32 = 0 @since(4)
+  drawn_reads: u32 = 0 @since(4)
+  ring_reads: u32 = 0 @since(4)
+  activation_ground_reads: u32 = 0 @since(4)
+  activation_placement_reads: u32 = 0 @since(4)
+  game_reads: u32 = 0 @since(4)
+  own_set_reads: u32 = 0 @since(4)
+  far_reads: u32 = 0 @since(4)
+  other_reads: u32 = 0 @since(4)
+  ahead_asked: u32 = 0 @since(4)
 }
 
 /// **The host's time between frames, by what it did** (W82; docs/subsystems/apps.md, "The frame

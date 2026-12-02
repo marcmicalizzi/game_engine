@@ -7,6 +7,7 @@
 #include <core/profiling/startup_trace.h>
 #include <core/time/time.h>
 #include <domain/physics/character.h>
+#include <domain/scene_gen/ground_ask.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/scene.h>
@@ -269,12 +270,18 @@ struct SceneCollision::Build {
     // own are inside its "collision tile", a worker's stand alone.
     profiling::TraceStage stage("collision build");
     const i64 start = time::monotonic_ns();
+    // Whose reads (W235; scene_gen/ground_ask.h): an activation's stages on the walker's thread,
+    // and nothing on a worker's, which carries no tag to refine.
     if (ground) {
+      const scene_gen::AskingGround asking(scene_gen::GroundAsk::activation_ground, true);
       heights_ok = source.heights(time_s, spacing_mm, static_cast<i32>(i0), static_cast<i32>(j0), n,
                                   n, std::span<f32>(heights.data(), heights.size()));
     }
     const i64 sampled = time::monotonic_ns();
-    if (placements) owner->gather_placements(coord, scratch, placed);
+    if (placements) {
+      const scene_gen::AskingGround asking(scene_gen::GroundAsk::activation_placements, true);
+      owner->gather_placements(coord, scratch, placed);
+    }
     ground_ns = sampled - start;
     placement_ns = time::monotonic_ns() - sampled;
     state.store(k_done, std::memory_order_release);
@@ -839,6 +846,7 @@ bool SceneCollision::ground_window(world::TileCoord coord, i64& i0, i64& j0,
 }
 
 bool SceneCollision::build_ground(Tile& tile, Build* build) {
+  const scene_gen::AskingGround asking(scene_gen::GroundAsk::activation_ground, true);
   u32 n = 0;
   if (!ground_window(tile.coord, tile.i0, tile.j0, n)) {
     tile.n = n;
@@ -2270,6 +2278,7 @@ bool SceneCollision::build_placements(Tile& tile, Build* build) {
     placed = &build->placed;
     ++stats_.placements_ahead;
   } else {
+    const scene_gen::AskingGround asking(scene_gen::GroundAsk::activation_placements, true);
     const i64 start = time::monotonic_ns();
     gather_placements(tile.coord, tick_scratch_, here);
     stats_.placement_ns += time::monotonic_ns() - start;
