@@ -89,7 +89,16 @@ The grids look at 179 times fewer points and agree with the line on every test (
 
 **The excluded layers are placed once a call and held** (W236). Kind k's call stands on the rectangle grown by the clearances of the kinds after it, so each kind used to place every excluded layer again over its own rectangle — the dense tile's three kinds placed the stones three times a tile. `place_rect` now places each excluded layer once over the farthest any kind reaches (the rectangle grown by every later kind's clearance and the exclusion's own) and hands it, binned, to every kind's call. That changes no answer: a layer's points in a smaller rectangle are the same points whichever rectangle placed them (the tile rule), and those beyond a kind's reach are never within its clearance of a candidate. **What it holds**: the layer's placements over that rectangle (56 bytes each) and their grid (16 bytes a point and at most 128² cells of 4 bytes), for the call's length and no longer — on the dense tile at most 40,540 bytes, bounded by the layer's spacings over the tile grown by the clearances (at most one point a lattice cell, 2 / r² a square metre a kind).
 
-**sin_cos's factorials, once** (W236). Every placement is turned through `sin_cos` (once, for its yaw), and each call rebuilt the factorials its series divides by, 210 products a call. They are a table now, `k_factorials` to 21!, built at compile time by the same products in the same order, and the series divides by its entries as it divided by the products. The row feared that 19! and past are not exact in a double, so that a literal would move the bits; they are exact — every k! to 22! is a power of two times an odd part under 2^53 — so no product rounds and the table's entries are the loop's whichever way they are built. `scatter_dense_tests.cpp` holds `sin_cos` to the per-call loop, kept there as the reference, bit for bit over ±29 rad. `PlaceCounts::turned` counts the turns, the excluded layers' included.
+**sin_cos's factorials, once** (W236). Every placement is turned through `sin_cos` (once, for its yaw), and each call rebuilt the factorials its series divides by, 210 products a call. They are a table now, `k_factorials` to 21!, built at compile time by the same products in the same order, and the series divides by its entries as it divided by the products. The row feared that 19! and past are not exact in a double, so that a literal would move the bits; they are exact — every k! to 22! is a power of two times an odd part under 2^53 — so no product rounds and the table's entries are the loop's whichever way they are built. `scatter_dense_tests.cpp` holds `sin_cos` to the per-call loop, kept there as the reference, bit for bit over ±29 rad. `PlaceCounts::turned` counts the turns, the excluded layers' included: 4,430 on the dense tile's four tiles, 930,300 products before the table and none after.
+
+**What each change bought, in time.** The bench's `scatter.tile.dense` places one of the dense layer's tiles an iteration, in `msvc-release`; four binaries — the placer before W236 and after each change — run interleaved, five rounds of ten repeats, on 2026-12-01 at 23:30 with other agents' builds taking up to half the CPU and another row's flight on the card, so every figure is an upper bound. The lowest of the five rounds' medians, milliseconds a tile:
+
+| placer | ms a tile |
+|---|---|
+| before W236 | 3.782 |
+| the grid | 2.638 |
+| and the excluded layers once a tile | 1.804 |
+| and the factorials' table | 1.738 |
 
 ## Kinds by site
 
