@@ -206,6 +206,8 @@ Three new measurement bits of the same constant (`gfx::k_spec_resolve_diagnose`;
 
 **For the owner.** The one line that draws the forest by class, on the command the forest's launchers run: `--tunable renderer.resolve.classes=draws` (or `auto`, which chooses `draws` on the forest). Flown offscreen on the staging with every root named, standing (no capture was taken, so no picture of it was opened tonight; R151's cases hold its picture to the byte). What to watch: the frame time, about 0.2 ms shorter at 3840 × 2160 standing (a few hundredths of 16.5 ms), and the meter, about 10 W more by `nvidia-smi`'s board power; a walk is where it is not yet known.
 
+**The walk, flown at the join (2026-12-02).** On the grounded walk `draws` is dearer than the one draw: 0.32 to 0.43 ms of frame in two interleaved pairs on batch 81's gated binary, the resolve 0.23 to 0.27 ms shorter, the classify pass 0.49 ms (0.26 standing) and `gi sample` 0.26 to 0.29 ms longer for no reason found, at 4 to 10 W more; the resolve's issue rate and its warp slots are the same either way in both poses ([frame waits](frame-waits-on-the-card.md#milliseconds-and-watts), with [the occupancy by zone](frame-waits-on-the-card.md#occupancy-first-the-resolve-by-classes)). R151's rule is that no pose is dearer, so the recommendation above does not stand as written: the default stays `off`, and `auto` waits on the walk's loss being explained or removed (R297).
+
 ## What this does not cover, and the next legs
 
 - **The forest's pairs** (above): owed, and the measurement that decides both the constant at word 0 and the switch.
