@@ -19,7 +19,9 @@
     2. the documentation check and the lint;
     3. the release build, then the frame budgets alone (T252): carried by their bytes from an
        earlier verdict when the release engine-view and everything they read are the same bytes,
-       else flown; then the Linux leg (the three containers, one after another) started beside
+       else flown; then the card's occupancy by pass (T260: the budget file's occupancy flights
+       under Nsight, read by starts, a recorded column of the verdict that decides nothing, its raw
+       capture files deleted; -Skip occupancy leaves it out); then the Linux leg (the three containers, one after another) started beside
        everything below, and the other three Windows builds (configured if the preset has no build
        tree, three attempts each, each after a short wait for memory to spare);
     4. the suites in two waves through the tree's own `tools/dev.ps1 test`, `-Jobs` each:
@@ -118,8 +120,8 @@ if ($PSCmdlet.ParameterSetName -eq 'leg') {
 # ---- the gate ---------------------------------------------------------------------------------------
 # -Skip a,b from `pwsh -File` arrives as one string; either form is split and every name checked.
 $Skip = @($Skip | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-$unknown = @($Skip | Where-Object { $_ -notin 'linux', 'listeners', 'budgets', 'weaker-card' })
-if ($unknown) { Write-Host "gate: -Skip takes linux, listeners, budgets, weaker-card; not $($unknown -join ', ')"; exit 2 }
+$unknown = @($Skip | Where-Object { $_ -notin 'linux', 'listeners', 'budgets', 'weaker-card', 'occupancy' })
+if ($unknown) { Write-Host "gate: -Skip takes linux, listeners, budgets, weaker-card, occupancy; not $($unknown -join ', ')"; exit 2 }
 if ($Completes -and $Reach) { Write-Host 'gate: -Completes runs no suite, so it takes no -Reach'; exit 2 }
 if (-not (Test-Path -LiteralPath (Join-Path $Root '.git'))) { Write-Host "gate: $Root is not a git worktree"; exit 2 }
 $Root = (Resolve-Path -LiteralPath $Root).Path
@@ -187,7 +189,7 @@ if ($fold) {
     if ($earlier.PSObject.Properties[$k] -and $earlier.$k) { foreach ($p in $earlier.$k.PSObject.Properties) { $result[$k][$p.Name] = $p.Value } }
   }
   # A step this run flies again overwrites its record below.
-  foreach ($k in 'linux', 'weaker_card', 'budgets') { if ($earlier.PSObject.Properties[$k]) { $result[$k] = $earlier.$k } }
+  foreach ($k in 'linux', 'weaker_card', 'budgets', 'occupancy') { if ($earlier.PSObject.Properties[$k]) { $result[$k] = $earlier.$k } }
   # The suites it keeps ran under the earlier verdict's reach, so the folded verdict says that reach
   # (T220-M1): a fold of a -Reach verdict holds the reach set's suites, never the whole ones.
   $result.reach = if ($earlier.PSObject.Properties['reach']) { "$($earlier.reach)" } else { '' }
@@ -361,7 +363,9 @@ function Invoke-BudgetsFront {
   # Only a quiet over is a verdict of these bytes; a red from a run that did not measure flies again (M1).
   if ($state -eq 'red') { $w = Get-BudgetRedWhy -Path (Join-Path $out1 'report.json'); if ($w) { $inputs.carryable = $false; $inputs.why = @($inputs.why) + $w } }
   $script:result.steps['budgets'] = $first
-  $script:result.budgets = [ordered]@{ state = $state; rests_on = @('front'); wait_quiet_s = $BudgetWaitQuiet; flights = $flights; inputs = $inputs }
+  # Each run's watts from the flight's report, a recorded column held to no limit (T259).
+  $script:result.budgets = [ordered]@{ state = $state; rests_on = @('front'); wait_quiet_s = $BudgetWaitQuiet; flights = $flights; inputs = $inputs
+                                       board_power = (Read-BudgetBoardPower -Path (Join-Path $out1 'report.json')) }
   if ($script:budgetOwed) { "BUDGETS busy at the front: $($busy -join ', ') fly once more, by themselves, after the suites" }
   elseif ($state -eq 'red') { 'BUDGETS RED at the front: the gate goes on, so that one gate reports everything' }
   else { "BUDGETS $($state.ToUpper())" }
@@ -384,12 +388,49 @@ function Complete-Budgets {
   $b.flights = @($b.flights) + [ordered]@{ at = 'end'; runs = ($o.Busy -join ','); exit = $again; out = $out2; started = $t0; ended = (Get-Date).ToString('s') }
   $b.state = Get-BudgetStepState -First $o.First -Busy $o.Busy -Again $again
   $b.rests_on = @('front', 'end')
+  # The busy runs' watts are the end flight's (T259).
+  $endPower = Read-BudgetBoardPower -Path (Join-Path $out2 'report.json')
+  if (-not $b.Contains('board_power') -or $null -eq $b.board_power) { $b.board_power = [ordered]@{} }
+  foreach ($k in $endPower.Keys) { $b.board_power[$k] = $endPower[$k] }
   $after = Get-BudgetInputs -Root $Root -Preset 'msvc-release'
   if ($after.digest -ne $b.inputs.digest) { $b.inputs.carryable = $false; $b.inputs.why = @($b.inputs.why) + 'the inputs changed between the two flights' }
   if ($b.state -eq 'red') { $w = Get-BudgetRedWhy -Path (Join-Path $out2 'report.json'); if ($w) { $b.inputs.carryable = $false; $b.inputs.why = @($b.inputs.why) + $w } }
   $script:result.steps['budgets'] = $again
   $script:budgetOwed = $null
   "BUDGETS $($b.state.ToUpper()) (the busy runs on the end flight, the rest on the front one)"
+}
+
+function Invoke-Occupancy {
+  # The card's occupancy by pass (T260; docs/ci/gate.md, "The card's occupancy by pass"): right after
+  # the budgets' front step, flown or carried, and before the Linux leg and the other builds start, so
+  # it has the same quiet minutes; the budget file's occupancy flights flown once more under Nsight by
+  # `tools/gpu-pass-metrics.ps1 gate`, which takes the GPU lock a flight itself as the budgets do, and
+  # read by the zones' starts. **A recorded column, deciding nothing**: no state, never red, never
+  # inconclusive; a flight that did not record says why in its entry. The gate then sweeps the step's
+  # folder for raw capture files the step did not delete and deletes them, naming each.
+  if ('occupancy' -in $Skip) { $script:result.occupancy = [ordered]@{ recorded = 'skipped'; why = 'skipped by the caller' }; return }
+  $tool = Join-Path $Root 'tools/gpu-pass-metrics.ps1'
+  $out = Join-Path $Logs "$Batch-occupancy"
+  if (-not (Test-Path -LiteralPath $tool)) {
+    $script:result.occupancy = [ordered]@{ recorded = 'not run'; why = 'the tree has no tools/gpu-pass-metrics.ps1' }
+    'OCCUPANCY not run: the tree has no tools/gpu-pass-metrics.ps1'; return
+  }
+  "OCCUPANCY $(Stamp)"
+  $clock = [Diagnostics.Stopwatch]::StartNew()
+  $code = Start-GateProcess -Script $tool -Arguments @('gate', '-Out', $out, '-Preset', 'msvc-release') -Log (Join-Path $Logs "$Batch-occupancy.log") -WorkingDirectory $Root
+  $seconds = [math]::Round($clock.Elapsed.TotalSeconds, 1)
+  $file = Join-Path $out 'occupancy.json'
+  $occ = $null
+  if (Test-Path -LiteralPath $file) { try { $occ = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json } catch { $occ = $null } }
+  $left = @(Remove-CaptureRaw -Dir $out)
+  $record = [ordered]@{ recorded = $(if ($occ) { 'yes' } else { 'not run' }); exit = $code; seconds = $seconds; out = $out
+                        why = $(if ($occ) { '' } else { "the step exited $code and wrote no occupancy.json (its log: $(Join-Path $Logs "$Batch-occupancy.log"))" })
+                        entries = $(if ($occ) { @($occ.entries) } else { @() })
+                        raw_left_by_the_step = @($left | ForEach-Object { [ordered]@{ name = $_.Name; bytes = $_.Bytes; deleted = -not $_.Left; error = $_.Left } }) }
+  $script:result.occupancy = $record
+  if ($occ) { Format-OccupancyLines $occ } else { "OCCUPANCY not run: $($record.why)" }
+  foreach ($l in $left) { "OCCUPANCY raw file left by the step: $($l.Name) ($($l.Bytes) bytes), $(if ($l.Left) { "NOT deleted: $($l.Left)" } else { 'deleted by the gate' })" }
+  "OCCUPANCY done in $seconds s (recorded, decides nothing) $(Stamp)"
 }
 
 # 1. The legs beside everything: the server (another machine, started first, never waited for), and
@@ -471,7 +512,7 @@ $checksOk = ($result.steps.docs -eq 0) -and ($result.steps.lint -eq 0)
 # they need only the release binary, and one gate reports everything.
 Invoke-Build 'msvc-release'
 if (Test-Runs 'budgets') {
-  if ($builds['msvc-release'].ok) { Invoke-BudgetsFront } else { 'BUDGETS not flown: the release build failed' }
+  if ($builds['msvc-release'].ok) { Invoke-BudgetsFront; Invoke-Occupancy } else { 'BUDGETS not flown: the release build failed' }
 }
 Start-LinuxLeg
 foreach ($preset in 'msvc-debug', 'msvc-minimal', 'msvc-no-ecs') { Invoke-Build $preset }
@@ -500,7 +541,7 @@ $suitesGreen = $checksOk -and $buildsOk -and $result.suites.Count -eq 4 -and -no
   $suitesGreen = $buildsOk
   if (-not $buildsOk) { 'LISTENERS, BUDGETS, WEAKER CARD not run: the follow-up''s release build failed' }
   # The budgets first here too, before the Linux leg (T252).
-  elseif (Test-Runs 'budgets') { Invoke-BudgetsFront }
+  elseif (Test-Runs 'budgets') { Invoke-BudgetsFront; Invoke-Occupancy }
   Start-LinuxLeg
 }
 

@@ -23,7 +23,7 @@ pwsh tools/after-gate.ps1 -Gate <gate worktree> -Main <primary checkout> -Verdic
 | `-Batch <name>` | names every log and the verdict, `<Logs>/<Batch>-gate.verdict.json`; required |
 | `-Logs <dir>` | where everything is kept; required, and outside `-Root` (checked before the directory is made) |
 | `-Reach <regex>` | a follow-up: wave one runs `^(<regex>)$`; release keeps the apps' set |
-| `-Skip <names>` | any of `linux`, `listeners`, `budgets`, `weaker-card`, comma-separated or as a list; any other name is refused |
+| `-Skip <names>` | any of `linux`, `listeners`, `budgets`, `weaker-card`, `occupancy`, comma-separated or as a list; any other name is refused. `budgets` leaves the occupancy step out too, since it flies only beside them |
 | `-Server <ssh alias>` | starts the GPU server leg, detached |
 | `-Jobs <n>` | each suite's `tools/dev.ps1 test -Jobs` (default 3) |
 | `-WeakerCard <profile>` | the weaker card's `ENGINE_GFX_TEST_DEVICE` (default `titanxp`) |
@@ -94,7 +94,9 @@ through `cmd` or a Unix shell. In order:
    attempts each, each after the short wait for memory described in
    [how long things take](what-to-run.md#how-long-things-take)). The budgets fly between the
    release build and everything else the gate starts here: the Linux leg, the three builds and the
-   suites ([the budgets first](#the-budgets-first-and-carried-by-their-bytes)). A failed check or
+   suites ([the budgets first](#the-budgets-first-and-carried-by-their-bytes)), and right after them,
+   in the same quiet minutes, **the card's occupancy by pass**, a recorded column that decides
+   nothing ([below](#the-cards-occupancy-by-pass)). A failed check or
    build runs no suite; the budgets need only the release build.
    **Every attempt is in the verdict** with its exit code and its log (`steps.builds.<preset>`), and
    a build that passed on a retry is named (`passed_on_retry`, `retried_builds`, and its console
@@ -241,6 +243,79 @@ them, and its follow-up flew them at 09:58 beside another project's build, twice
   them). A follow-up after a mend that touches no engine code still flies, because its stamp moved;
   carrying those as well needs a link that does not stamp time and a digest that reads past the
   build stamp, which is roadmap T258.
+
+## The card's occupancy by pass
+
+**The gate records how much of each pass the card works and how much it waits** (roadmap T260; the
+owner, 2026-11-30 and 12-01: the Nsight counters by pass, issue rate and warp slots in flight, are
+the measure to track for drift on each gate or every few; watts are the glance and a one-sided
+tripwire, since a low draw says something holds the card back and a full draw does not say the card
+is as busy as it can be). Right after the budgets' front step, flown or carried, and before the
+Linux leg and the other builds start, so in the same quiet minutes, the gate runs
+`tools/gpu-pass-metrics.ps1 gate -Out <Logs>/<batch>-occupancy -Preset msvc-release`:
+
+- **What flies**: the budget file's `occupancy` list (`content/budgets/frame-budgets.json`; the
+  format is [bench](../subsystems/bench.md#frame-budgets)'s), each entry a budget run's scene and
+  path (`run`) at a size, repeats, warm-up and settings of its own, the run's flags first and the
+  entry's after them, a capture window (`delay_s`, `duration_s`) and the wrapper's quiet check
+  (`quiet`). Today one: `static-4k-rt-bounce`, the static world's walk at 3840×2160 with the owner's
+  settings (traced primaries and shadows, the bounce with its guide and memory, accumulation,
+  micromaps), because it is the one budget scene with traced primaries, so the passes the forest
+  spends its standing frame in (`trace`, the bounce's two, the resolve, `accumulate`, the structure
+  builds; [the forest by pass](../experiments/frame-waits-on-the-card.md#the-forest-by-pass)) are each
+  on the card, in a scene that loads in seconds. A raster scene (the overlook, the desert) would
+  measure passes the owner's settings do not run.
+- **How**: each entry is `record`ed (engine-view offscreen under `nsys profile`, the frame records
+  with the zones' starts, `renderer.frame.zones`), the GPU lock taken by the tool for that one
+  flight as the budgets take it, never by the gate; then `read -ZonesJson`, the read by starts
+  ([bench](../subsystems/bench.md#the-frames-gpu-metrics-by-pass)), keeps the by-zone table as
+  `<id>/read.txt` and as data, `<id>/occupancy.json`: per zone its milliseconds a frame, share of the
+  frame, instants, SM issue and warps in flight (median and 10th to 90th), pixel, compute and vtg
+  warps, SMs active, DRAM read and write, beside the tie's words (checked or not). The board's watts
+  over the measured frames are beside it (`power.json`, T259's sampler in `record`).
+- **A recorded column that decides nothing.** The verdict's `occupancy` holds `recorded`, the step's
+  exit and seconds, its folder, and per entry its `state` and table; it has no state among
+  `states`, is never red and never inconclusive, and the console prints one line a flight
+  (`OCCUPANCY <id>: recorded: <n> frames of <ms> ms, tie checked; <zone> <ms> (<issue>% issue / <warps>% warps), ...`).
+  An entry that did not record says why in one line: `not run` (the capture tool absent; nsys
+  refusing for a permission, its own line kept, never retried, never elevated, no registry write;
+  the machine not quiet at the launch; no flight named), `no frames` (the capture held no frame the
+  read by starts could deal, with the read's sentence), or `failed`. `-Skip occupancy` leaves the
+  step out, and `-Skip budgets` does too. A `-Completes` flies it when it flies the budgets and
+  otherwise keeps the earlier verdict's record.
+- **The raw files do not outlive the step.** A capture (`.nsys-rep`) and its export (`profile.jsonl`,
+  the `.sqlite` that `nsys stats` makes, a refused run's `.qdstrm`) hold the capturing process's whole
+  environment (`record` scrubs names that read as secrets; the rest is in them), so the step deletes
+  them in a `finally` on every way out, a failure included, and each entry names what it deleted and
+  how many bytes; the gate sweeps the folder again after the step and names, in
+  `raw_left_by_the_step`, anything it had to delete itself (`Remove-CaptureRaw`,
+  `tools/lib/Gate.psm1`). The frame records, the read, the table, the power file and the wrapper stay.
+- **A limit is not set yet.** A limit per pass comes once three flights of one binary give the floor
+  between flights; until then the column is read by eye against the last gates'.
+- **What it costs a gate**: TBD-COST.
+
+The budgets' watts are a recorded column too (T259): `budgets.board_power` carries each run's
+`BoardPower` block from the flight's `report.json` (the end flight's for the runs flown again),
+absent with its reason while `tools/frame-budget.ps1` samples only with `ENGINE_BOARD_POWER=1`.
+
+**The forest is not a gate scene: the coordinator reads it after each merge** with the same tool and
+keeps its table beside the gate's. From a PowerShell 7 prompt (an array argument survives `&`, not
+`pwsh -File`), with the merged `engine-view` copied out, the staging's three roots named and the
+forest's own arguments (`--no-lights` as its launchers run it), the standing pose held 150 s:
+
+```powershell
+& tools/gpu-pass-metrics.ps1 record -Exe <bin-gated>/engine-view.exe -Out <dir>/S1 -CameraPath <standing-150s.json> -Delay 200 -Duration 30 -EngineArgs @('--scene', "$st/scene-staging.json", '--ddc', "$st/ddc", '--materials', "$st/materials-b69", '--width', '3840', '--height', '2160', '--raster', 'rt', '--shadows', 'rt', '--tunable', 'renderer.shadow.micromaps=true', '--tunable', 'renderer.gi.mode=bounce', '--tunable', 'renderer.gi.guide=true', '--tunable', 'renderer.gi.memory=true', '--tunable', 'renderer.reconstruction.accumulation=on', '--tunable', 'renderer.flora.motion=true', '--tunable', 'renderer.flora.wind_strength=0.7', '--tunable', 'renderer.wind.speed_m_s=3', '--no-lights', '--time-of-day', '15', '--world-rate', '1', '--lod', '1', '--deform-pool-mib', '64', '--rt-budget-mib', '0', '--time-rate', '0', '--terrain-tiles', '--terrain-far', '6', '--terrain-async', '--memory-report', '--repeat', '1')
+& tools/gpu-pass-metrics.ps1 read -Out <dir>/S1 -DropRaw -ZonesJson <dir>/S1/occupancy.json *> <dir>/S1/read.txt
+```
+
+The walk is the same two with the grounded walk's path and `-Delay 125 -Duration 30`: the load is
+about 105 s and the walk 80, so a later start captures nothing and exits 5. What the last one cost
+(batch 81's read, 2026-12-01): a capture's flight about four minutes under the lock (the load, the
+delay and the window), about 470 MB of report and export for 30 s at 2 kHz, and about eight minutes
+to read; read the free physical memory first (24 GB, which the tool's own quiet check refuses
+under) and the card's (22 GB). `-DropRaw` deletes the report, the export and the database once the
+read has its table, whatever the read did; keep `read.txt`, `occupancy.json`, `frames.jsonl` and
+`power.json`.
 
 ## Verdicts that cannot lie
 

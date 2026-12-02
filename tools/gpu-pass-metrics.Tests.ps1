@@ -274,6 +274,38 @@ try {
   $r = Invoke-Read $nz
   Test-That 'records without zones say they were recorded without renderer.frame.zones' { $r.code -eq 0 -and $r.text -match '1 records with a GPU block and no zones: recorded without renderer\.frame\.zones' }
 
+  # -ZonesJson (T260): the read by starts as data, the gate's recorded column. The tied capture's
+  # zones, numbers as the table prints them; the records without zones and the refusal say why.
+  $zj = Join-Path $root 'starts\occupancy.json'
+  $r = Invoke-Read (Join-Path $root 'starts') @('-SampleAt', 'mid', '-ZonesJson', $zj)
+  $o = Get-Content -LiteralPath $zj -Raw | ConvertFrom-Json
+  $res = @($o.zones | Where-Object { $_.zone -eq 'resolve' })[0]; $tr = @($o.zones | Where-Object { $_.zone -eq 'trace' })[0]
+  Test-That '-ZonesJson: dealt, on a checked tie, three frames of 10 ms' { $r.code -eq 0 -and $o.state -eq 'dealt' -and $o.tie_checked -and $o.frames -eq 3 -and $o.frame_ms -eq 10 -and $o.tie -match '^tied:' }
+  Test-That '-ZonesJson: the resolve 5 ms, 50 %, thirty instants, issue 15, warps 20, pixel 20' { $res.ms -eq 5 -and $res.share_pct -eq 50 -and $res.instants -eq 30 -and $res.issue.p50 -eq 15 -and $res.warps.p50 -eq 20 -and $res.pixel -eq 20 -and $res.dram_read -eq 4 -and $res.dram_write -eq 2 }
+  Test-That '-ZonesJson: trace 2 ms, twelve instants, compute 50, and the two unnamed rows' { $tr.ms -eq 2 -and $tr.instants -eq 12 -and $tr.compute -eq 50 -and @($o.zones | Where-Object { $_.zone -like '(between*' }).Count -eq 2 }
+  Test-That '-ZonesJson: the JSON is the invariant culture''s (a point, never a comma)' { (Get-Content -LiteralPath $zj -Raw) -match '"frame_ms": 10' -and (Get-Content -LiteralPath $zj -Raw) -notmatch '\d,\d' }
+  $zj = Join-Path $nz 'occupancy.json'
+  $r = Invoke-Read $nz @('-ZonesJson', $zj)
+  $o = Get-Content -LiteralPath $zj -Raw | ConvertFrom-Json
+  Test-That '-ZonesJson of records with no zones: none, and why' { $o.state -eq 'none' -and $o.why -match 'renderer\.frame\.zones' -and @($o.zones).Count -eq 0 }
+  $zj = Join-Path $root 'starts-refuse\occupancy.json'
+  $r = Invoke-Read (Join-Path $root 'starts-refuse') @('-ZonesJson', $zj)
+  $o = Get-Content -LiteralPath $zj -Raw | ConvertFrom-Json
+  Test-That '-ZonesJson of a refused tie: refused, exit 3, and why' { $r.code -eq 3 -and $o.state -eq 'refused' -and $o.why -match 'refuses' }
+
+  # -DropRaw (T260): the raw files (report, export, database) gone once read, on a refusal too; the
+  # frame records and the reduced table kept.
+  foreach ($c in @(@{ n = 'starts'; code = 0 }, @{ n = 'starts-refuse'; code = 3 })) {
+    $d = Join-Path $root "drop-$($c.n)"; New-Item -ItemType Directory -Force $d | Out-Null
+    Copy-Item (Join-Path $root "$($c.n)\profile.jsonl"), (Join-Path $root "$($c.n)\frames.jsonl") $d
+    Set-Content (Join-Path $d 'profile.nsys-rep') 'raw' -NoNewline; Set-Content (Join-Path $d 'profile.sqlite') 'raw' -NoNewline
+    $r = Invoke-Read $d @('-DropRaw', '-ZonesJson', (Join-Path $d 'occupancy.json'))
+    Test-That "-DropRaw on $($c.n): exit $($c.code), the report, export and database gone and named, the records and the table kept" {
+      $r.code -eq $c.code -and -not (Test-Path (Join-Path $d 'profile.jsonl')) -and -not (Test-Path (Join-Path $d 'profile.nsys-rep')) -and -not (Test-Path (Join-Path $d 'profile.sqlite')) -and
+        (Test-Path (Join-Path $d 'frames.jsonl')) -and (Test-Path (Join-Path $d 'occupancy.json')) -and $r.text -match 'raw files deleted: .*profile\.nsys-rep \(3 bytes\)'
+    }
+  }
+
   # The capture's environment: the names `record` removes before nsys starts (names only; no test
   # reads or prints a value). The function is the tool's own, taken from its text.
   $ast = [System.Management.Automation.Language.Parser]::ParseFile($tool, [ref]$null, [ref]$null)

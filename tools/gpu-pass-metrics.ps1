@@ -91,6 +91,19 @@
           The records carry zones only when engine-view ran with `--tunable renderer.frame.zones=true`,
           which `record` passes; a file without them says so and is read as before.
 
+  gate    (T260; docs/ci/gate.md, "The card's occupancy by pass"). The gate's occupancy step: the
+          budget file's `occupancy` flights (a budget run's scene and path at a size and settings of
+          the flight's own), each `record`ed with the zones on and read by starts into
+          `<Out>/<id>/read.txt` and `<id>/occupancy.json` (`read -ZonesJson`: the by-zone table as
+          data), gathered in `<Out>/occupancy.json`. Metrics only: it exits 0 whatever a flight did
+          and says in each entry's `state` what that was (recorded; not run, with its one line: nsys
+          absent, nsys refusing for a permission, the machine not quiet, no flight named; no frames;
+          failed). Each flight's raw files are deleted in a `finally` on every way out, and named.
+  read -DropRaw deletes the raw files once read, whatever the read did (the coordinator's forest read).
+  record samples the card's watts beside the flight (T259; BoardPower.psm1) into power.csv, reduced
+          over the frame records' measured windows into power.json and printed.
+  ENGINE_NSYS names an nsys outside Program Files; ENGINE_BOARD_POWER_SMI an nvidia-smi (BoardPower.psm1's).
+
   The capture and the environment. A `.nsys-rep` and its export hold the environment nsys and
           engine-view were started with. `record` starts nsys from its wrapper with every variable
           whose name reads as a secret (KEY, TOKEN, SECRET, PASSWORD, PASSWD, CREDENTIAL, AUTH,
@@ -133,7 +146,7 @@
   pwsh tools/gpu-pass-metrics.ps1 read -Out <dir>
 #>
 param(
-  [Parameter(Position = 0, Mandatory)][ValidateSet('record', 'read')][string]$Action,
+  [Parameter(Position = 0, Mandatory)][ValidateSet('record', 'read', 'gate')][string]$Action,
   [Parameter(Mandatory)][string]$Out,
   [string]$Exe = '',
   [string]$CameraPath = '',
@@ -153,7 +166,10 @@ param(
   [double]$TieToleranceMs = 1.0, # read by starts: the clocks are taken as tied when the check finds them within this; past it the zones are shifted by what it found
   [double]$MaxSkewMs = 4.0, # read by starts: a check that finds the clocks further apart than this, or spread wider than -TieToleranceMs, refuses (exit 3): one counter is the premise
   [switch]$NoLock,
-  [switch]$JsonlOnly   # read: the export (profile.jsonl) is already made; no nsys command runs
+  [switch]$JsonlOnly,   # read: the export (profile.jsonl) is already made; no nsys command runs
+  [string]$ZonesJson = '', # read: the by-zone table of the read by starts also written as JSON to this file (the gate's column, T260)
+  [string]$Budget = '', [string]$Preset = 'msvc-release',   # gate: the budget file whose `occupancy` flights are flown, and the build whose engine-view flies them
+  [switch]$DropRaw   # read: delete the capture's raw files (report, export, database) once read, on every way out (T260)
 )
 $ErrorActionPreference = 'Stop'
 # One text on every machine: `-f` formats by the thread's culture, and a table this tool prints is
@@ -165,6 +181,12 @@ $ErrorActionPreference = 'Stop'
 
 function Find-Nsys {
   if ($Nsys) { return $Nsys }
+  # ENGINE_NSYS names an nsys outside Program Files (another install, or the gate's tests' stand-in);
+  # one it names that is not there is the tool absent, never a search elsewhere.
+  if ($env:ENGINE_NSYS) {
+    if (-not (Test-Path -LiteralPath $env:ENGINE_NSYS)) { throw "nsys not found at ENGINE_NSYS ($env:ENGINE_NSYS)" }
+    return $env:ENGINE_NSYS
+  }
   $roots = @("$env:ProgramFiles\NVIDIA Corporation")
   $found = Get-ChildItem $roots -Directory -Filter 'Nsight Systems *' -ErrorAction SilentlyContinue |
     Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName 'target-windows-x64\nsys.exe' } |
@@ -213,7 +235,13 @@ if ($Action -eq 'record') {
   $all = $prof + @($Exe) + $view
   $all | Set-Content "$Out\arguments.txt"
   & $nsys --version | Set-Content "$Out\nsys-version.txt"
-  & nvidia-smi --query-gpu=name,driver_version,clocks.max.sm,power.limit --format=csv | Set-Content "$Out\gpu.txt"
+  # The nvidia-smi every look reads: ENGINE_BOARD_POWER_SMI where it is set (BoardPower.psm1's
+  # stand-in, the tests'), else the one on PATH, else none, when the card is not looked at and the
+  # state says so (a machine with no NVIDIA tool has no nsys metrics either).
+  $smiCmd = if ($env:ENGINE_BOARD_POWER_SMI) { if (Test-Path -LiteralPath $env:ENGINE_BOARD_POWER_SMI) { $env:ENGINE_BOARD_POWER_SMI } else { '' } }
+            elseif (Get-Command nvidia-smi -ErrorAction SilentlyContinue) { 'nvidia-smi' } else { '' }
+  if ($smiCmd) { & $smiCmd --query-gpu=name,driver_version,clocks.max.sm,power.limit --format=csv | Set-Content "$Out\gpu.txt" }
+  else { 'no nvidia-smi' | Set-Content "$Out\gpu.txt" }
   # The command goes to a wrapper script in the output folder rather than onto gpu-lock.ps1's -Exec
   # line: quoted arguments inside -Exec break on this machine (2026-11-30), and a file runs as written.
   # The wrapper refuses to start a flight that would open a window, and after nsys returns waits for
@@ -231,18 +259,20 @@ if ($Action -eq 'record') {
     # The machine's state at each end (the counters are device-wide: a capture beside another
     # program's work is not this flight's), and the card's own once-a-second figures across the
     # flight for the watts (dmon ends by itself after its count; nothing is stopped by force).
+    ('$smi = ' + (& $lit $smiCmd))
     'function Get-State { $os = Get-CimInstance Win32_OperatingSystem; $cpu = (Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average'
-    '  $g = (& nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,power.draw --format=csv,noheader) -join '' '''
+    '  $g = if ($smi) { (& $smi --query-gpu=utilization.gpu,memory.used,memory.total,power.draw --format=csv,noheader) -join '' '' } else { ''no nvidia-smi'' }'
     '  ''{0:o} free_physical_gb={1:F1} cpu_pct={2} gpu={3}'' -f (Get-Date), ($os.FreePhysicalMemory / 1MB), $cpu, $g }'
     '$state = Join-Path $out ''state.txt''; ''start '' + (Get-State) | Set-Content $state'
     # The machine is looked at here, inside the lock and just before the launch, because the queue
     # can be minutes long and another session's flight can end just before ours (2026-11-30).
     ('$minFree = ' + $MinFreeGb + '; $minCard = ' + $MinCardFreeGb + '; $maxBusy = ' + $MaxBusyPct)
     '$ok = ((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB) -ge $minFree'
-    'for ($i = 0; $i -lt 3; $i++) { $l = (& nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits) -split '',\s*'''
+    'for ($i = 0; $smi -and $i -lt 3; $i++) { $l = (& $smi --query-gpu=utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits) -split '',\s*'''
     '  if ([double]$l[0] -ge $maxBusy -or ([double]$l[2] - [double]$l[1]) / 1024 -lt $minCard) { $ok = $false }; Start-Sleep -Seconds 1 }'
     'if (-not $ok) { "refused: the machine is not quiet enough (physical memory free under $minFree GB, the card $maxBusy % busy or more, or under $minCard GB of it free)" | Add-Content $state; exit 6 }'
-    $(if ($MetricsOnly) { ('$dmon = Start-Process nvidia-smi -ArgumentList ''dmon -s pucvmt -o DT -d 1 -c ' + ($Delay + $Duration + 90) + ''' -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path $out ''dmon.txt'')') } else { '$dmon = $null' })
+    # dmon from the real nvidia-smi only: Start-Process on a stand-in's .ps1 would open it, not run it.
+    $(if ($MetricsOnly -and $smiCmd -eq 'nvidia-smi') { ('$dmon = Start-Process nvidia-smi -ArgumentList ''dmon -s pucvmt -o DT -d 1 -c ' + ($Delay + $Duration + 90) + ''' -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path $out ''dmon.txt'')') } else { '$dmon = $null' })
     # The wrapper is its own process: what it removes is gone from nsys's and engine-view's
     # environment only, never from the caller's. Names only, counted; no value is read.
     ('function Select-ScrubbedNames {' + ${function:Select-ScrubbedNames}.ToString() + '}')
@@ -258,13 +288,26 @@ if ($Action -eq 'record') {
     'exit $code'
   ) | Set-Content $wrapper
   $exec = 'pwsh -NoProfile -File ' + $(if ($wrapper -match '\s') { & $lit $wrapper } else { $wrapper })
-  if ($NoLock) { pwsh -NoProfile -File $wrapper }
-  else {
-    $lock = Join-Path $PSScriptRoot 'gpu-lock.ps1'
-    pwsh -NoProfile -File $lock run -Minutes ([math]::Ceiling(($Delay + $Duration) / 60) + 8) `
-      -Purpose 'R219: the per-pass GPU metrics under Nsight' -Exec $exec
-  }
-  $code = $LASTEXITCODE
+  # The card's watts beside the flight (T259; bench.md, "The card's watts beside a flight"): the
+  # sampler BoardPower.psm1 gives flythrough.ps1 and frame-budget.ps1, started before the lock and
+  # stopped in a `finally` on every way out, kept as power.csv and reduced over the frame records'
+  # `measured` windows only, so the lock's wait and the load are not in it.
+  Import-Module (Join-Path $PSScriptRoot 'lib/BoardPower.psm1') -Force
+  $sampler = Start-BoardPowerSampler -Path (Join-Path $Out 'power.csv')
+  try {
+    if ($NoLock) { pwsh -NoProfile -File $wrapper }
+    else {
+      $lock = Join-Path $PSScriptRoot 'gpu-lock.ps1'
+      pwsh -NoProfile -File $lock run -Minutes ([math]::Ceiling(($Delay + $Duration) / 60) + 8) `
+        -Purpose 'R219: the per-pass GPU metrics under Nsight' -Exec $exec
+    }
+    $code = $LASTEXITCODE
+  } finally { Stop-BoardPowerSampler $sampler }
+  $summaryLine = if (Test-Path "$Out\frames.jsonl") { Get-Content "$Out\frames.jsonl" -Tail 1 } else { '' }
+  $summary = if ($summaryLine) { try { $summaryLine | ConvertFrom-Json -Depth 8 } catch { $null } } else { $null }
+  $power = Get-BoardPower -Sampler $sampler -Summary $summary
+  $power | ConvertTo-Json -Depth 4 | Set-Content "$Out\power.json"
+  "record: board power over the measured frames (recorded, no limit): $(Format-BoardPower $power)"
   # Two things the capture needs are the machine's to give, and this tool never asks for either.
   # - The GPU's performance counters: the owner opened them to all users on this machine on his own
   #   decision (2026-11-30), and a metrics-only capture reads them without elevation since.
@@ -291,7 +334,139 @@ if ($Action -eq 'record') {
   exit $code
 }
 
+# ---- gate (T260; docs/ci/gate.md, "The card's occupancy by pass") ----
+# The budget file's `occupancy` flights, each a budget run's scene and path flown once more with its
+# own size and settings under `record` (zones on), read by starts into `<id>/occupancy.json` and
+# `<id>/read.txt`, and gathered into `<Out>/occupancy.json`: metrics only, deciding nothing, so this
+# action exits 0 whatever a flight did and says what it did in each entry's `state` (`recorded`;
+# `not run` with its one line: no flight named, nsys absent, nsys refused for a permission, the
+# machine not quiet; `no frames`: a capture the read by starts dealt nothing from; `failed`).
+# **The raw files do not outlive the step**: a capture and its export hold the capturing process's
+# whole environment, so each entry's `.nsys-rep`, export and `.sqlite` are deleted in a `finally`,
+# on every way out, and the entry names what was deleted and its bytes.
+if ($Action -eq 'gate') {
+  $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+  Import-Module (Join-Path $PSScriptRoot 'lib/FrameBudget.psm1') -Force
+  Import-Module (Join-Path $PSScriptRoot 'lib/Gate.psm1') -Force
+  if (-not $Budget) { $Budget = Join-Path $repo 'content/budgets/frame-budgets.json' }
+  New-Item -ItemType Directory -Force $Out | Out-Null
+  $Out = (Resolve-Path $Out).Path
+  $clock = [Diagnostics.Stopwatch]::StartNew()
+  $all = [ordered]@{ format = 'engine.gate-occupancy.v1'; started = (Get-Date).ToString('s'); budget = $Budget; entries = @(); seconds = 0 }
+  $plan = Read-FrameBudget -Path $Budget
+  $flights = if ($plan.PSObject.Properties['occupancy']) { @($plan.occupancy) } else { @() }
+  $isWin = $IsWindows -or ($env:OS -eq 'Windows_NT')
+  if (-not $Exe) { $Exe = Join-Path $repo ("build/$Preset/bin/engine-view" + $(if ($isWin) { '.exe' } else { '' })) }
+  $nsysWhy = ''; try { $null = Find-Nsys } catch { $nsysWhy = "the capture tool is absent: $($_.Exception.Message)" }
+  if ($flights.Count -eq 0) { $all.entries = @([ordered]@{ id = ''; state = 'not run'; why = "the budget file names no occupancy flight ($Budget)" }) }
+  # The material pack is off as it is for the budgets' flights (frame-budget.ps1): a flight is a
+  # function of the tree.
+  $env:ENGINE_DEFAULT_MATERIALS = '0'
+  $entries = foreach ($f in $flights) {
+    $e = [ordered]@{ id = "$($f.id)"; run = "$($f.run)"; state = 'failed'; why = ''; lines = @(); seconds_warm = 0; seconds_record = 0; seconds_read = 0
+                     occupancy = $null; board_power = $null; raw_deleted = @(); raw_bytes = 0 }
+    $dir = Join-Path $Out $e.id
+    try {
+      if ($nsysWhy) { $e.state = 'not run'; $e.why = $nsysWhy; continue }
+      $r = @($plan.runs | Where-Object { $_.id -eq $f.run }) | Select-Object -First 1
+      if (-not $r) { $e.why = "no run '$($f.run)' in the budget file"; continue }
+      if (-not (Test-Path -LiteralPath $Exe)) { $e.why = "no engine-view at $Exe"; continue }
+      New-Item -ItemType Directory -Force $dir | Out-Null
+      # The run's prepare, as frame-budget.ps1 runs it (the static world's kit), when the budgets'
+      # flight was carried and wrote nothing.
+      if ($r.PSObject.Properties['prepare'] -and $r.prepare) {
+        $tool = Join-Path (Split-Path $Exe) ("$(@($r.prepare)[0])" + $(if ($isWin) { '.exe' } else { '' }))
+        Push-Location $repo
+        try { $null = & $tool @(@($r.prepare) | Select-Object -Skip 1 | ForEach-Object { "$_" }) 2>&1; $pcode = $LASTEXITCODE } finally { Pop-Location }
+        if ($pcode) { $e.why = "the run's prepare exited $pcode"; continue }
+      }
+      # The run's scene and path; the flight's own size, repeats and settings after the run's.
+      $width = if ($f.PSObject.Properties['width']) { $f.width } else { $r.width }
+      $height = if ($f.PSObject.Properties['height']) { $f.height } else { $r.height }
+      $repeat = if ($f.PSObject.Properties['repeat']) { [int]$f.repeat } else { 1 }
+      $warmup = if ($f.PSObject.Properties['warmup']) { [int]$f.warmup } else { 60 }
+      $view = @('--scene', [IO.Path]::Combine($repo, $r.scene), '--width', "$width", '--height', "$height", '--repeat', "$repeat", '--warmup', "$warmup")
+      if ($r.PSObject.Properties['views'] -and $r.views -and $r.views -ne 'single') { $view += @('--views', "$($r.views)") }
+      if ($r.PSObject.Properties['args']) { $view += @($r.args | ForEach-Object { "$_" }) }
+      if ($f.PSObject.Properties['args']) { $view += @($f.args | ForEach-Object { "$_" }) }
+      # Named by a hashtable: an array splatted into a script passes '-Exe' as a value, not a name.
+      $rec = @{ Exe = $Exe; Out = $dir; CameraPath = [IO.Path]::Combine($repo, $r.path); Delay = [int]$f.delay_s; Duration = [int]$f.duration_s
+                EngineArgs = $view; MetricsOnly = [bool]($f.PSObject.Properties['metrics_only'] -and $f.metrics_only) }
+      if ($f.PSObject.Properties['quiet']) { $rec.MinFreeGb = [double]$f.quiet.min_free_gb; $rec.MinCardFreeGb = [double]$f.quiet.min_card_free_gb; $rec.MaxBusyPct = [double]$f.quiet.max_busy_pct }
+      # The warm-up: the same settings for a few frames with no capture, under a lock of its own,
+      # so the driver has compiled every pipeline before the capture's fixed window opens. A binary
+      # whose resolve changed compiles its largest pipeline cold for minutes (five and a half on the
+      # forest's, 2026-11-30), and a window placed by -Delay would hold the compile and no frame.
+      $warmFrames = if ($f.PSObject.Properties['warm_frames']) { [int]$f.warm_frames } else { 10 }
+      if ($warmFrames -gt 0) {
+        $wargv = @($view) + @('--offscreen', '--audio', 'off', '--frames', "$warmFrames")
+        $lit = { param($s) "'" + ($s -replace "'", "''") + "'" }
+        $warm = Join-Path $dir 'warm.ps1'
+        @('# Written by tools/gpu-pass-metrics.ps1 gate: the warm-up flight before the capture.'
+          ('$argv = @(' + (($wargv | ForEach-Object { & $lit $_ }) -join ', ') + ')')
+          'if ($argv -notcontains ''--offscreen'') { Write-Error ''refused: the flight is not --offscreen''; exit 2 }'
+          ('& ' + (& $lit $Exe) + ' @argv *> ' + (& $lit (Join-Path $dir 'warm.log')))
+          'exit $LASTEXITCODE') | Set-Content -LiteralPath $warm
+        $t = [Diagnostics.Stopwatch]::StartNew()
+        $wexec = 'pwsh -NoProfile -File ' + $(if ($warm -match '\s') { & $lit $warm } else { $warm })
+        $null = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'gpu-lock.ps1') run -Minutes 20 -Purpose 'T260: the occupancy flight''s warm-up (the driver compiles its pipelines)' -Exec $wexec 2>&1
+        $wcode = $LASTEXITCODE
+        $e.seconds_warm = [math]::Round($t.Elapsed.TotalSeconds, 1)
+        if ($wcode -ne 0) { $e.why = "the warm-up flight exited $wcode"; $e.lines = @(Get-Content -LiteralPath (Join-Path $dir 'warm.log') -Tail 4 -ErrorAction SilentlyContinue); continue }
+      }
+      $t = [Diagnostics.Stopwatch]::StartNew()
+      # `&`, not `pwsh -File`: an array argument survives only a call in this process.
+      $said = @(& $PSCommandPath record @rec *>&1 | ForEach-Object { "$_" })
+      $code = $LASTEXITCODE
+      $e.seconds_record = [math]::Round($t.Elapsed.TotalSeconds, 1)
+      $said | Set-Content -LiteralPath (Join-Path $dir 'record.txt')
+      if (Test-Path -LiteralPath (Join-Path $dir 'power.json')) { $e.board_power = Get-Content -LiteralPath (Join-Path $dir 'power.json') -Raw | ConvertFrom-Json }
+      if ($code -eq 4) { $e.state = 'not run'; $e.why = 'nsys refused for want of a permission (never retried, never elevated)'; $e.lines = @($said | Where-Object { $_ -match 'ERR_|counter|privilege|permission|administrator|registry' } | Select-Object -First 6); continue }
+      if ($code -eq 6) { $e.state = 'not run'; $e.why = 'the machine was not quiet enough at the launch'; $e.lines = @($said | Select-Object -Last 2); continue }
+      if ($code -ne 0) { $e.why = "record exited $code"; $e.lines = @($said | Select-Object -Last 6); continue }
+      $t = [Diagnostics.Stopwatch]::StartNew()
+      $zj = Join-Path $dir 'occupancy.json'
+      $read = @(& $PSCommandPath read -Out $dir -ZonesJson $zj *>&1 | ForEach-Object { "$_" })
+      $code = $LASTEXITCODE
+      $e.seconds_read = [math]::Round($t.Elapsed.TotalSeconds, 1)
+      $read | Set-Content -LiteralPath (Join-Path $dir 'read.txt')
+      if (-not (Test-Path -LiteralPath $zj)) { $e.why = "read exited $code and wrote no table"; $e.lines = @($read | Select-Object -Last 6); continue }
+      $e.occupancy = Get-Content -LiteralPath $zj -Raw | ConvertFrom-Json
+      if ($e.occupancy.state -eq 'dealt') { $e.state = 'recorded' }
+      elseif ($e.occupancy.state -eq 'refused') { $e.why = "the read by starts refused: $($e.occupancy.why)" }
+      else { $e.state = 'no frames'; $e.why = $e.occupancy.why }
+    } catch {
+      $e.state = 'failed'; $e.why = "$($_.Exception.Message)"
+    } finally {
+      $gone = @(Remove-CaptureRaw -Dir $dir)
+      $e.raw_deleted = @($gone | ForEach-Object { $_.Name }); $e.raw_bytes = [long](($gone | Measure-Object Bytes -Sum).Sum)
+      $e
+    }
+  }
+  if ($flights.Count) { $all.entries = @($entries) }
+  $all.seconds = [math]::Round($clock.Elapsed.TotalSeconds, 1)
+  [IO.File]::WriteAllText((Join-Path $Out 'occupancy.json'), ($all | ConvertTo-Json -Depth 10), [Text.UTF8Encoding]::new($false))
+  foreach ($e in $all.entries) {
+    "occupancy $($e.id): $($e.state)$(if ($e.why) { ": $($e.why)" })"
+    if ($e.Contains('raw_deleted') -and $e.raw_deleted.Count) { "  raw files deleted: $($e.raw_deleted -join ', ') ($($e.raw_bytes) bytes)" }
+  }
+  "occupancy: $($all.seconds) s; $Out\occupancy.json"
+  exit 0
+}
+
 # ---- read ----
+# -DropRaw: the read, then the raw files deleted whatever it did (a refusal, a throw), and named.
+if ($DropRaw) {
+  Import-Module (Join-Path $PSScriptRoot 'lib/Gate.psm1') -Force
+  $pass = @{} + $PSBoundParameters; $pass.Remove('DropRaw')
+  $code = 1
+  try { & $PSCommandPath @pass; $code = $LASTEXITCODE }
+  finally {
+    $gone = @(Remove-CaptureRaw -Dir $Out)
+    "raw files deleted: $(if ($gone) { ($gone | ForEach-Object { '{0} ({1} bytes){2}' -f $_.Name, $_.Bytes, $(if ($_.Left) { " NOT deleted: $($_.Left)" }) }) -join ', ' } else { 'none' })"
+  }
+  exit $code
+}
 $nsys = if ($JsonlOnly) { '' } else { Find-Nsys }
 $rep = Join-Path $Out 'profile.nsys-rep'
 if (-not $JsonlOnly -and -not (Test-Path $rep)) { throw "no profile.nsys-rep in $Out" }
@@ -432,9 +607,15 @@ $col = [ordered]@{
 # check finding the clocks past -MaxSkewMs apart, or spread wider than -TieToleranceMs, refuses
 # (exit 3). An offset of whole frames plus a small one reads as the small one; that is not found.
 function Get-Q([Collections.Generic.List[double]]$l, [double]$p) { if ($l.Count -eq 0) { return [double]::NaN }; return $l[[int][math]::Floor($p * ($l.Count - 1))] }
+# The read by starts as data (-ZonesJson; the gate's recorded column, T260): `dealt` with the tie's
+# words and the by-zone rows, or `none` with the one line that says why nothing was dealt, or
+# `refused` with the refusal. Numbers rounded as the table prints them; JSON is culture-free.
+$script:occ = [ordered]@{ state = 'none'; why = ''; tie = ''; tie_checked = $false; frames = 0; instants = 0; frame_ms = $null; sample_at = $SampleAt; zones = @() }
+function Save-Occupancy { if ($ZonesJson) { [IO.File]::WriteAllText($ZonesJson, ($script:occ | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false)) } }
+function Set-OccWhy([string]$text) { $script:occ.why = $text; return $text }
 function Invoke-ByStarts {
   $framesFile = Join-Path $Out 'frames.jsonl'
-  if (-not (Test-Path $framesFile)) { return }
+  if (-not (Test-Path $framesFile)) { $null = Set-OccWhy 'no frames.jsonl beside the capture: no frame records to deal by'; return }
   $order = [int[]](0..($ts.Count - 1)); $keys = $ts.ToArray(); [Array]::Sort($keys, $order)
   $nCols = $metricIndex.Count + 1; $warpCol = $metricIndex.Count
   $warpIdx = @($col.vtg, $col.pixel, $col.compute | Where-Object { $_ -ge 0 })
@@ -446,7 +627,7 @@ function Invoke-ByStarts {
     $w = 0.0; foreach ($c in $warpIdx) { if (-not [double]::IsNaN($row[$c])) { $w += $row[$c] } }; $row[$warpCol] = $w
     $rows.Add($row); $times.Add($t)
   }
-  if ($rows.Count -lt 2) { return }
+  if ($rows.Count -lt 2) { $null = Set-OccWhy "the capture holds $($rows.Count) sampling instants, under the two a period needs"; return }
   $dts = [Collections.Generic.List[double]]::new(); for ($k = 1; $k -lt $times.Count; $k++) { $dts.Add($times[$k] - $times[$k - 1]) }
   $dts.Sort(); $period = Get-Q $dts 0.5
   # An instant is dealt at its timestamp less this. 'start' is the default because the resolve's runs
@@ -470,7 +651,7 @@ function Invoke-ByStarts {
     $frames.Add([pscustomobject]@{ first = $f; span = [double]$j.gpu_frame.span_ms; zones = @($j.gpu_frame.zones) })
   }
   ''
-  if ($withZones -eq 0) { "The read by starts: the frame records carry no zone starts ($emptyZones records with a GPU block and no zones: recorded without renderer.frame.zones, which ``record`` turns on, or before FrameGpu version 3); nothing to deal by start."; return }
+  if ($withZones -eq 0) { Set-OccWhy "The read by starts: the frame records carry no zone starts ($emptyZones records with a GPU block and no zones: recorded without renderer.frame.zones, which ``record`` turns on, or before FrameGpu version 3); nothing to deal by start."; return }
   # The resolve's runs of pixel warps (no vtg warps), as the label-free fold finds them.
   $runs = [Collections.Generic.List[long]]::new(); $start = -1L; $last = -1L
   for ($k = 0; $k -lt $rows.Count; $k++) {
@@ -483,7 +664,7 @@ function Invoke-ByStarts {
   if ($start -ge 0 -and ($last + $period - $start) / 1e6 -ge $MinRunMs) { $runs.Add($start) }
   $isResolve = { param($n) $n -match '^resolve(\.\d+)?$' }   # a surround's resolve zones are resolve.1, resolve.2
   if ($sessionClockNs -gt 0 -and $uncal -eq 0 -and $frames.Count -eq 0) {
-    "The read by starts: the tie is not checked: none of the $withZones records' first marks falls in the capture's window on the session clock (systemClockNs $sessionClockNs): the capture holds no recorded frame, or the two clocks are further apart than it is long. Nothing dealt."
+    Set-OccWhy "The read by starts: the tie is not checked: none of the $withZones records' first marks falls in the capture's window on the session clock (systemClockNs $sessionClockNs): the capture holds no recorded frame, or the two clocks are further apart than it is long. Nothing dealt."
     return
   }
   $tied = $sessionClockNs -gt 0 -and $uncal -eq 0 -and $frames.Count -gt 0
@@ -522,7 +703,8 @@ function Invoke-ByStarts {
     if (-not $checked) {
       $mode = "the tie is not checked: $($res.Count) resolve labels or runs of pixel warps fell within $('{0:F2}' -f $reach) ms of a recorded resolve, under the $floor (half the $($frames.Count) recorded frames) a check needs; the zones are dealt on the session clock alone, and every table below rests on that unchecked tie"
     } elseif ([math]::Abs($med) -gt $MaxSkewMs -or ([math]::Abs($med) -gt $TieToleranceMs -and $spread -gt $TieToleranceMs)) {
-      "The read by starts refuses: the check finds the clocks $('{0:F3}' -f $med) ms apart by $by, spread $('{0:F3}' -f $spread) ms (10th to 90th), past -MaxSkewMs $MaxSkewMs or -TieToleranceMs $TieToleranceMs. The records' first marks and the capture are on one counter, so a skew this size means that premise failed, not that a shift is due."
+      Set-OccWhy "The read by starts refuses: the check finds the clocks $('{0:F3}' -f $med) ms apart by $by, spread $('{0:F3}' -f $spread) ms (10th to 90th), past -MaxSkewMs $MaxSkewMs or -TieToleranceMs $TieToleranceMs. The records' first marks and the capture are on one counter, so a skew this size means that premise failed, not that a shift is due."
+      $script:occ.state = 'refused'; Save-Occupancy
       exit 3
     } elseif ([math]::Abs($med) -gt $TieToleranceMs) {
       $offset = $offset - [long]($med * 1e6); $mode = "anchored: the clocks disagree by $('{0:F3}' -f $med) ms by $by, past -TieToleranceMs $TieToleranceMs; the zones are shifted by it"
@@ -537,7 +719,7 @@ function Invoke-ByStarts {
     $counts = @{}; foreach ($f in $frames) { $counts[$f.zones.Count] = 1 + $counts[$f.zones.Count] }
     $modal = ($counts.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 1).Key
     $same = @($frames | Where-Object { $_.zones.Count -eq $modal -and @($_.zones | Where-Object { & $isResolve $_.name }).Count -gt 0 })
-    if ($same.Count -eq 0 -or $runs.Count -eq 0) { "The read by starts: no clock tie (session clock $sessionClockNs, $uncal of $withZones records with no first mark) and no layout to anchor ($($same.Count) frames with a resolve zone, $($runs.Count) runs): nothing dealt."; return }
+    if ($same.Count -eq 0 -or $runs.Count -eq 0) { Set-OccWhy "The read by starts: no clock tie (session clock $sessionClockNs, $uncal of $withZones records with no first mark) and no layout to anchor ($($same.Count) frames with a resolve zone, $($runs.Count) runs): nothing dealt."; return }
     $tmpl = for ($k = 0; $k -lt $modal; $k++) {
       $off = [Collections.Generic.List[double]]::new(); $len = [Collections.Generic.List[double]]::new()
       foreach ($f in $same) { $r0 = [double](@($f.zones | Where-Object { & $isResolve $_.name })[0].start_ms); $off.Add([double]$f.zones[$k].start_ms - $r0); $len.Add([double]$f.zones[$k].ms) }
@@ -593,13 +775,23 @@ function Invoke-ByStarts {
   'zone | ms a frame | share of the frame | instants | SM issue | warps in flight | pixel | compute | vtg | SMs active | DRAM read | DRAM write'
   '---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:'
   $names = @($zoneMs.Keys | Where-Object { $zoneMs[$_] / $nWin -ge 0.05 } | Sort-Object { - $zoneMs[$_] }) + @('(between zones)', '(between frames)')
+  $script:occ.state = 'dealt'; $script:occ.tie = $mode; $script:occ.tie_checked = [bool]($tied -and $checked)
+  $script:occ.frames = $nWin; $script:occ.instants = $total; $script:occ.frame_ms = [math]::Round($spanMean, 3)
+  $num = { param($v, [int]$d) if ([double]::IsNaN($v)) { $null } else { [math]::Round($v, $d) } }
+  $pct = { param($rs, $c) [ordered]@{ p50 = (& $num (& $pick $rs $c 0.5) 1); p10 = (& $num (& $pick $rs $c 0.1) 1); p90 = (& $num (& $pick $rs $c 0.9) 1) } }
+  $zoneRows = [Collections.Generic.List[object]]::new()
   foreach ($n in $names) {
     $rs = if ($acc.ContainsKey($n)) { , $acc[$n] } else { , [Collections.Generic.List[double[]]]::new() }
     $perFrame = if ($zoneMs.ContainsKey($n)) { '{0:F2}' -f ($zoneMs[$n] / $nWin) } else { '' }
     $share = if ($zoneMs.ContainsKey($n)) { '{0:F1}%' -f (100 * $zoneMs[$n] / $nWin / [math]::Max(1e-9, $spanMean)) } else { '{0:F1}%' -f (100 * $rs.Count / [math]::Max(1, $total)) }
+    $zoneRows.Add([ordered]@{ zone = $n; ms = $(if ($zoneMs.ContainsKey($n)) { [math]::Round($zoneMs[$n] / $nWin, 3) } else { $null })
+      share_pct = [double]$share.TrimEnd('%'); instants = $rs.Count; issue = (& $pct $rs $col.issue); warps = (& $pct $rs $warpCol)
+      pixel = (& $num (& $pick $rs $col.pixel 0.5) 1); compute = (& $num (& $pick $rs $col.compute 0.5) 1); vtg = (& $num (& $pick $rs $col.vtg 0.5) 1)
+      sms_active = (& $num (& $pick $rs $col.active 0.5) 1); dram_read = (& $num (& $pick $rs $col.dread 0.5) 1); dram_write = (& $num (& $pick $rs $col.dwrite 0.5) 1) })
     '{0} | {1} | {2} | {3} | {4} | {5} | {6} | {7} | {8} | {9} | {10} | {11}' -f $n, $perFrame, $share, $rs.Count, (& $fq $rs $col.issue), (& $fq $rs $warpCol),
       (& $fm $rs $col.pixel), (& $fm $rs $col.compute), (& $fm $rs $col.vtg), (& $fm $rs $col.active), (& $fm $rs $col.dread), (& $fm $rs $col.dwrite)
   }
+  $script:occ.zones = $zoneRows.ToArray()
   # What else the counters part, for the zones of at least 0.2 ms: every other rate the set samples.
   $main = @($col.Values)
   $others = @($metricName.GetEnumerator() | Where-Object { $_.Key -notin $main -and $_.Value -match '\[(Throughput %|GB/s|MHz)\]$' } | Sort-Object Key)
@@ -665,6 +857,7 @@ function Invoke-ByStarts {
   }
 }
 Invoke-ByStarts
+Save-Occupancy
 
 # The engine's frame records of the same flight, the summary line (percentiles, no `frame`) skipped.
 # With accumulation on a record's times are under `reconstructed` (ADR-0064), and read from there.

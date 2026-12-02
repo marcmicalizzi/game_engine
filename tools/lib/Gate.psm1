@@ -541,6 +541,61 @@ function Get-OpenStepsText {
   @($by.Keys | ForEach-Object { "${_}: $($by[$_] -join ', ')" }) -join '; '
 }
 
+# **The raw files of a capture do not outlive the step that made it** (T260; docs/ci/gate.md, "The
+# card's occupancy by pass"). An Nsight Systems report and its export hold the whole environment of
+# the process that captured, so `gpu-pass-metrics.ps1 gate` deletes them in a `finally` on every way
+# out, and the gate sweeps its occupancy folder once more after the step and names anything the step
+# left. The reduced tables (read.txt, occupancy.json), the frame records and the power file stay.
+# `profile.jsonl` is the export (the frame records are `frames.jsonl`, kept).
+$script:CaptureRawPatterns = @('*.nsys-rep', '*.qdrep', '*.qdstrm', '*.sqlite', '*.arrows', 'profile.jsonl')
+function Get-CaptureRaw {
+  param([Parameter(Mandatory)][string]$Dir)
+  if (-not (Test-Path -LiteralPath $Dir)) { return @() }
+  return @(Get-ChildItem -LiteralPath $Dir -Recurse -File -Force | Where-Object { $n = $_.Name; @($script:CaptureRawPatterns | Where-Object { $n -like $_ }).Count -gt 0 })
+}
+function Remove-CaptureRaw {
+  # Deletes them and returns one { Name, Bytes, Left } a file: Left is the error when it could not be
+  # deleted (a file still open), which the caller names.
+  param([Parameter(Mandatory)][string]$Dir)
+  foreach ($f in (Get-CaptureRaw -Dir $Dir)) {
+    $left = ''
+    try { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop } catch { $left = $_.Exception.Message }
+    [pscustomobject]@{ Name = $f.FullName.Substring($Dir.TrimEnd('\', '/').Length + 1); Bytes = [long]$f.Length; Left = $left }
+  }
+}
+
+# The budgets' watts as a recorded column of the verdict (T259): each run's `BoardPower` block from a
+# flight's report.json, by run id; absent runs and a missing report read as nothing. Decides nothing.
+function Read-BudgetBoardPower {
+  param([Parameter(Mandatory)][string]$Path)
+  $map = [ordered]@{}
+  if (-not (Test-Path -LiteralPath $Path)) { return $map }
+  try { $report = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json } catch { return $map }
+  foreach ($r in @($report)) {
+    if ($null -eq $r -or -not $r.PSObject.Properties['Id']) { continue }
+    $map[[string]$r.Id] = if ($r.PSObject.Properties['BoardPower']) { $r.BoardPower } else { $null }
+  }
+  return $map
+}
+
+# The occupancy step's console lines: one a flight, its state, and for a recorded one the zones of at
+# least -MinMs a frame, largest first, as `zone ms (issue % / warps %)`. Culture-free (`F` formats
+# under the invariant culture, no `P`): a line a test matches is one text on every machine.
+function Format-OccupancyLines {
+  param($Occupancy, [double]$MinMs = 0.1)
+  $inv = [Globalization.CultureInfo]::InvariantCulture
+  foreach ($e in @($Occupancy.entries)) {
+    if ($null -eq $e) { continue }
+    $head = "OCCUPANCY $($e.id): $($e.state)"
+    if ($e.state -ne 'recorded') { "$head$(if ($e.why) { ": $($e.why)" })"; continue }
+    $o = $e.occupancy
+    $zones = @($o.zones | Where-Object { $null -ne $_.ms -and [double]$_.ms -ge $MinMs } | ForEach-Object {
+        [string]::Format($inv, '{0} {1:F2} ms ({2:F0}% issue / {3:F0}% warps)', $_.zone, [double]$_.ms, [double]$_.issue.p50, [double]$_.warps.p50) })
+    $tie = if ($o.tie_checked) { 'tie checked' } else { 'tie NOT checked' }
+    [string]::Format($inv, '{0}: {1} frames of {2:F2} ms, {3}; {4}', $head, $o.frames, [double]$o.frame_ms, $tie, ($zones -join ', '))
+  }
+}
+
 function Start-GateProcess {
   <#
   .SYNOPSIS
@@ -595,4 +650,5 @@ function Start-GateProcess {
 Export-ModuleMember -Function Get-GateFilters, Get-WeakerCardFilter, ConvertTo-CommandLine, Read-CTestLog,
   Test-NoCaseByDesign, Get-SuiteState, Get-RerunPlan, Test-RunExplained, Get-IntegrityFindings, Read-ContainerVerdict,
   Read-LegVerdict, Get-WorktreeDirt, Get-TreeLitter, Get-TreeEntries, Start-GateProcess, Get-GateSteps, Get-BudgetStepState,
-  Read-BudgetBusyRuns, Get-BudgetRedWhy, Get-BudgetInputs, Find-BudgetCarry, Get-FoldPlan, Get-OpenStepsText
+  Read-BudgetBusyRuns, Get-BudgetRedWhy, Get-BudgetInputs, Find-BudgetCarry, Get-FoldPlan, Get-OpenStepsText,
+  Get-CaptureRaw, Remove-CaptureRaw, Read-BudgetBoardPower, Format-OccupancyLines

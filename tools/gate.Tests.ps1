@@ -215,6 +215,17 @@ switch ($me) {
     }
     exit $flight.exit
   }
+  'gpu-pass-metrics' {
+    # The occupancy step (T260): 'occupancy-raw', files the step "forgot" to delete, left under its
+    # -Out for the gate's own sweep; otherwise one flight recorded, its resolve's row.
+    $out = ''; for ($i = 0; $i -lt $args.Count; $i++) { if ($args[$i] -eq '-Out') { $out = $args[$i + 1] } }
+    New-Item -ItemType Directory -Force -Path (Join-Path $out 'o1') | Out-Null
+    if ($sc.ContainsKey('occupancy-raw')) { foreach ($f in @($sc['occupancy-raw'])) { Set-Content -LiteralPath (Join-Path $out $f) 'raw capture bytes' } }
+    $zone = [ordered]@{ zone = 'resolve'; ms = 5.0; share_pct = 50.0; instants = 30; issue = @{ p50 = 15; p10 = 15; p90 = 15 }; warps = @{ p50 = 20; p10 = 20; p90 = 20 } }
+    $entry = [ordered]@{ id = 'o1'; run = 'r1'; state = 'recorded'; why = ''; occupancy = [ordered]@{ state = 'dealt'; tie_checked = $true; frames = 3; frame_ms = 10.0; zones = @($zone) } }
+    Set-Content -LiteralPath (Join-Path $out 'occupancy.json') (ConvertTo-Json -InputObject ([ordered]@{ entries = @($entry) }) -Depth 8)
+    exit 0
+  }
   'export-game-sdk' {
     $out = ''; for ($i = 0; $i -lt $args.Count; $i++) { if ($args[$i] -eq '-Out') { $out = $args[$i + 1] } }
     New-Item -ItemType Directory -Force -Path $out | Out-Null; Set-Content -LiteralPath (Join-Path $out 'sdk.json') '{}'
@@ -236,7 +247,7 @@ function New-GateRepo([string]$dir) {
   Write-Text (Join-Path $dir '.gitignore') "/build/`n"
   Write-Text (Join-Path $dir 'README.md') 'stand-in tree'
   foreach ($n in 'tools/dev.ps1', 'tools/linux-build.ps1', 'tools/remote-build.ps1', 'tools/ci/check-no-listeners.ps1',
-                 'tools/frame-budget.ps1', 'tools/export-game-sdk.ps1', 'tools/structure-check.ps1') {
+                 'tools/frame-budget.ps1', 'tools/export-game-sdk.ps1', 'tools/structure-check.ps1', 'tools/gpu-pass-metrics.ps1') {
     Write-Text (Join-Path $dir $n) $standIn
   }
   Write-Text (Join-Path $dir 'tools/structure-ceilings.json') '{}'
@@ -559,6 +570,7 @@ try {
       'msvc-no-ecs'  = @(@{ barrier = $wave; records = @('engine_cli.npc_replay:nocase', 'engine_editor:failed', 'c:passed') }, @{ records = @('engine_editor:passed') })
       'msvc-release' = @(@{ records = @('engine_view.1:passed', 'engine_cli.gpu:passed') })
     }
+    'occupancy-raw' = @('o1/profile.nsys-rep')
   }
   $g = Invoke-Gate 'batchA' $green @('-Server', 'stand-in-host')
   Test-That 'a green batch exits 0 and its verdict file says green at the tip' {
@@ -603,6 +615,18 @@ try {
     $budget -gt (Get-CallTime $g.Calls 'dev build -Preset msvc-release') -and $budget -lt (Get-CallTime $g.Calls 'linux-build') -and
       $budget -lt (Get-CallTime $g.Calls 'dev build -Preset msvc-debug') -and $budget -lt (Get-CallTime $g.Calls 'dev test') -and
       (@($g.Verdict.budgets.rests_on) -join ',') -eq 'front' -and $g.Verdict.budgets.flights[0].at -eq 'front'
+  }
+  Test-That 'the occupancy step flies after the budgets and before the Linux leg and the other builds, and its table is a recorded column (T260)' {
+    $occ = Get-CallTime $g.Calls 'gpu-pass-metrics gate -Out'
+    $occ -gt (Get-CallTime $g.Calls 'frame-budget') -and $occ -lt (Get-CallTime $g.Calls 'linux-build') -and $occ -lt (Get-CallTime $g.Calls 'dev build -Preset msvc-debug') -and
+      $g.Verdict.occupancy.recorded -eq 'yes' -and $g.Verdict.occupancy.entries[0].state -eq 'recorded' -and $g.Verdict.occupancy.entries[0].occupancy.zones[0].ms -eq 5 -and
+      $g.Out -match 'OCCUPANCY o1: recorded: 3 frames of 10\.00 ms, tie checked; resolve 5\.00 ms \(15% issue / 20% warps\)' -and
+      -not $g.Verdict.states.PSObject.Properties['occupancy']
+  }
+  Test-That 'a raw capture file the step left is deleted by the gate and named in the verdict (T260)' {
+    $left = @($g.Verdict.occupancy.raw_left_by_the_step)
+    $left.Count -eq 1 -and $left[0].name -match 'o1.profile\.nsys-rep$' -and $left[0].deleted -and
+      -not (Test-Path -LiteralPath (Join-Path $g.Logs 'batchA-occupancy/o1/profile.nsys-rep')) -and $g.Out -match 'OCCUPANCY raw file left by the step: .*deleted by the gate'
   }
   Test-That 'the three containers ran, each judged from its transcript' {
     @('linux-gcc-release', 'linux-clang-debug', 'linux-clang-minimal' | Where-Object { $g.Out -match "LINUX $_ exit 0: 100% tests passed" }).Count -eq 3
@@ -915,6 +939,122 @@ try {
       (@($t7.Verdict.budgets.inputs.why) -join ' ') -match 'did not measure: r2 failed' -and
       $t8.Code -eq 0 -and ($t8.Calls -match 'frame-budget').Count -eq 1 -and $t8.Verdict.states.budgets -eq 'green' -and
       $t8.Verdict.budgets.inputs.digest -eq $t7.Verdict.budgets.inputs.digest
+  }
+
+  # ---- T260: the occupancy step over the real tool ------------------------------------------------
+  # A stand-in tree holding the real tools/gpu-pass-metrics.ps1 and tools/lib, a stand-in GPU lock
+  # that runs the wrapper it is given, a budget file with three occupancy flights, and a stand-in
+  # nsys (ENGINE_NSYS) and nvidia-smi (ENGINE_BOARD_POWER_SMI) outside it: no device, no capture.
+  # The stand-in nsys keys on the flight's folder: `present` captures and exports three frames' worth
+  # of the read by starts' fixture (tools/gpu-pass-metrics.Tests.ps1, New-Starts); `refuse` leaves a
+  # raw file and refuses for want of a permission; `noframes` captures records with no zones. Every
+  # raw file (the report, the export, the stats' database, the refusal's stream) must be gone.
+  $repo = Join-Path $base 'repo-occupancy'
+  New-GateRepo $repo
+  Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'gpu-pass-metrics.ps1') -Destination (Join-Path $repo 'tools/gpu-pass-metrics.ps1') -Force
+  New-Item -ItemType Directory -Force -Path (Join-Path $repo 'tools/lib') | Out-Null
+  Copy-Item -Path (Join-Path $PSScriptRoot 'lib/*') -Destination (Join-Path $repo 'tools/lib') -Recurse -Force
+  Write-Text (Join-Path $repo 'tools/gpu-lock.ps1') @'
+param([string]$Action, [int]$Minutes, [string]$Purpose, [string]$Exec)
+& pwsh -NoProfile -File (($Exec -replace '^pwsh -NoProfile -File ', '').Trim("'"))
+exit $LASTEXITCODE
+'@
+  $quiet = '"quiet":{"min_free_gb":0,"min_card_free_gb":0,"max_busy_pct":101}'
+  $flight = { param($id) '{"id":"' + $id + '","run":"r1","width":64,"height":64,"args":["--tunable","x=1"],"delay_s":1,"duration_s":1,"warm_frames":0,' + $quiet + '}' }
+  Write-Text (Join-Path $repo 'content/budgets/frame-budgets.json') ('{"format":"engine.frame-budgets.v2","machine":{"device":"stand-in"},' +
+    '"tolerance":{"gpu":{"median":{"pct":10,"ms":0.05},"p99":{"pct":20,"ms":0.4}},"cpu":{"median":{"pct":25,"ms":0.1},"p99":{"pct":50,"ms":0.5}}},' +
+    '"occupancy":[' + ((& $flight 'present'), (& $flight 'refuse'), (& $flight 'noframes') -join ',') + '],' +
+    '"runs":[{"id":"r1","scene":"content/test-scenes/s/scene.json","path":"content/test-scenes/s/path.json","width":16,"height":16,' +
+    '"budgets":{"unlocked":{"gpu_ms":{"total":{"median":1,"p99":2}},"baseline":{"by":"t","reason":"t","date":"2026-12-01"}}}}]}')
+  Write-Text (Join-Path $repo 'content/test-scenes/s/scene.json') '{}'
+  Write-Text (Join-Path $repo 'content/test-scenes/s/path.json') '{"keys":[]}'
+  Invoke-TGit $repo @('add', '.') | Out-Null
+  Invoke-TGit $repo @('commit', '-q', '-m', 'the real occupancy tool and its budget file') | Out-Null
+  Write-Text (Join-Path $repo ('build/msvc-release/bin/engine-view' + $(if ($IsWindows) { '.exe' } else { '' }))) 'the release engine-view'
+  $standins = Join-Path $base 'occupancy-standins'
+  Write-Text (Join-Path $standins 'smi.ps1') @'
+# A script is handed `a,b,c` as an array, where nvidia-smi gets the text: read the words flattened.
+$all = @($args | ForEach-Object { $_ }) -join ' '
+if ($all -match 'memory\.total' -and $all -match 'nounits' -and $all -notmatch 'timestamp') { '0, 1000, 32000'; exit 0 }
+if ($all -match '-lms') { exit 0 }
+'stand-in GPU, 0, 0, 0'
+'@
+  Write-Text (Join-Path $standins 'nsys.ps1') @'
+$state = $env:GATE_STANDIN_STATE
+function Log([string]$what) { Set-Content -LiteralPath (Join-Path $state "call-$([guid]::NewGuid().ToString('N')).log") ("{0} {1}" -f (Get-Date).ToString('HH:mm:ss.fff'), $what) }
+if ($args[0] -eq '--version') { 'NVIDIA Nsight Systems version stand-in'; exit 0 }
+$o = ''; $bench = ''
+for ($i = 0; $i -lt $args.Count; $i++) { if ($args[$i] -eq '-o') { $o = $args[$i + 1] }; if ($args[$i] -eq '--benchmark') { $bench = $args[$i + 1] } }
+$dir = Split-Path -Parent $o; $id = Split-Path -Leaf $dir
+Log "nsys $($args[0]) $id"
+$S = 5000000000000
+if ($args[0] -eq 'profile') {
+  if ($id -eq 'refuse') { Set-Content -LiteralPath "$o.qdstrm" 'raw stream'; 'ERR_NVGPUCTRPERM - The user does not have permission to access NVIDIA GPU Performance Counters on the target device.'; exit 1 }
+  Set-Content -LiteralPath "$o.nsys-rep" 'a raw report, which holds the environment'
+  $zones = if ($id -eq 'noframes') { '[]' } else { '[{"name":"cull","start_ms":0.0,"ms":1.0},{"name":"trace","start_ms":1.0,"ms":2.0},{"name":"resolve","start_ms":3.0,"ms":5.0},{"name":"accumulate","start_ms":8.0,"ms":1.5}]' }
+  $recs = foreach ($f in 0..2) { '{"frame":' + $f + ',"gpu_ms":{"cull":1.0,"trace":2.0,"resolve":5.0,"total":9.5},"gpu_frame":{"span_ms":10.0,"idle_ms":0.0,"first_ns":' + ($S + 1000000 + 10000000 * $f) + ',"zones":' + $zones + '}}' }
+  [IO.File]::WriteAllLines($bench, [string[]]$recs)
+  exit 0
+}
+if ($args[0] -eq 'export') {
+  $type = 281479271677952
+  $names = [ordered]@{ 6 = 'GR Active [Throughput %]'; 7 = 'SMs Active [Throughput %]'; 8 = 'SM Issue [Throughput %]'; 10 = 'Vertex/Tess/Geometry Warps in Flight [Throughput %]'
+                       13 = 'Pixel Warps in Flight [Throughput %]'; 16 = 'Compute Warps in Flight [Throughput %]'; 19 = 'DRAM Read Bandwidth [Throughput %]'; 20 = 'DRAM Write Bandwidth [Throughput %]' }
+  $rows = [System.Collections.Generic.List[string]]::new()
+  $rows.Add(('{{"localTime":"2026-12-01T22:00:00","systemClockNs":{0},"table":"TARGET_INFO_SESSION_START_TIME"}}' -f $S))
+  foreach ($kv in $names.GetEnumerator()) { $rows.Add(('{{"metricId":{0},"metricName":"{1}","table":"TARGET_INFO_GPU_METRICS","typeId":{2}}}' -f $kv.Key, $kv.Value, $type)) }
+  for ($k = 0; $k -le 60; $k++) {
+    $t = 1100000 + 500000 * ($k + 1); $l = $k % 20
+    $v = if ($k -eq 60) { @(1, 0, 0, 5) } elseif ($l -lt 2) { @(11, 0, 20, 81) } elseif ($l -lt 6) { @(12, 0, 50, 82) } elseif ($l -lt 16) { @(15, 20, 0, 83) } elseif ($l -lt 19) { @(44, 0, 30, 84) } else { @(1, 0, 0, 5) }
+    foreach ($m in @(@(6, $v[3]), @(7, 90), @(8, $v[0]), @(10, 0), @(13, $v[1]), @(16, $v[2]), @(19, 4), @(20, 2))) {
+      $rows.Add(('{{"metricId":{0},"table":"GPU_METRICS","timestamp":{1},"typeId":{2},"value":{3}.0}}' -f $m[0], $t, $type, $m[1]))
+    }
+  }
+  [IO.File]::WriteAllLines($o, $rows)
+  exit 0
+}
+if ($args[0] -eq 'stats') { Set-Content -LiteralPath (Join-Path $dir 'profile.sqlite') 'a raw database'; exit 0 }
+exit 0
+'@
+  $env:ENGINE_NSYS = Join-Path $standins 'nsys.ps1'
+  $env:ENGINE_BOARD_POWER_SMI = Join-Path $standins 'smi.ps1'
+  try {
+    $q1 = Invoke-Gate 'batchQ1' ($busyGreen + @{ budgets = 0 }) @('-Skip', 'linux') 'occupancy'
+    $byId = @{}; foreach ($e in @($q1.Verdict.occupancy.entries)) { $byId[$e.id] = $e }
+    $qOut = Join-Path $q1.Logs 'batchQ1-occupancy'
+    Test-That 'the occupancy step flies the budget file''s flights through the real tool and records each, deciding nothing: the gate is green (T260)' {
+      $q1.Code -eq 0 -and $q1.Verdict.green -and $q1.Verdict.occupancy.recorded -eq 'yes' -and @($q1.Verdict.occupancy.entries).Count -eq 3 -and
+        ($q1.Calls -match 'nsys profile (present|refuse|noframes)').Count -eq 3
+    }
+    Test-That 'present: recorded and reduced, by starts on a checked tie, the resolve''s row as the read prints it (T260)' {
+      $res = @($byId['present'].occupancy.zones | Where-Object { $_.zone -eq 'resolve' })[0]
+      $byId['present'].state -eq 'recorded' -and $byId['present'].occupancy.tie_checked -and $res.ms -eq 5 -and $res.instants -eq 30 -and $res.issue.p50 -eq 15 -and
+        (Test-Path -LiteralPath (Join-Path $qOut 'present/read.txt')) -and (Test-Path -LiteralPath (Join-Path $qOut 'present/frames.jsonl')) -and
+        $q1.Out -match 'OCCUPANCY present: recorded: 3 frames of 10\.00 ms, tie checked; resolve 5\.00 ms'
+    }
+    Test-That 'the tool refusing for a permission: not run, its one line, never retried (T260)' {
+      $byId['refuse'].state -eq 'not run' -and $byId['refuse'].why -match 'permission' -and (@($byId['refuse'].lines) -join ' ') -match 'ERR_NVGPUCTRPERM' -and
+        ($q1.Calls -match 'nsys profile refuse').Count -eq 1
+    }
+    Test-That 'a capture that reads no frames: no frames, and why (T260)' {
+      $byId['noframes'].state -eq 'no frames' -and $byId['noframes'].why -match 'renderer\.frame\.zones'
+    }
+    Test-That 'the raw files are gone in each, deleted by the step itself and named: the report, the export, the database, the refusal''s stream (T260)' {
+      @(Get-ChildItem -LiteralPath $qOut -Recurse -File | Where-Object { $_.Name -match '\.(nsys-rep|qdstrm|sqlite)$|^profile\.jsonl$' }).Count -eq 0 -and
+        (@($byId['present'].raw_deleted) -join ',') -match 'profile\.jsonl' -and (@($byId['present'].raw_deleted) -join ',') -match 'profile\.nsys-rep' -and
+        (@($byId['present'].raw_deleted) -join ',') -match 'profile\.sqlite' -and (@($byId['refuse'].raw_deleted) -join ',') -match 'profile\.qdstrm' -and
+        (@($byId['noframes'].raw_deleted) -join ',') -match 'profile\.nsys-rep' -and @($q1.Verdict.occupancy.raw_left_by_the_step).Count -eq 0
+    }
+    $env:ENGINE_NSYS = Join-Path $standins 'no-such-nsys.exe'
+    $q2 = Invoke-Gate 'batchQ2' ($busyGreen + @{ budgets = 0 }) @('-Skip', 'linux') 'occupancy-absent'
+    Test-That 'the capture tool absent: every flight not run with its one line, nothing captured, nothing left, the gate green (T260)' {
+      $q2.Code -eq 0 -and @($q2.Verdict.occupancy.entries | Where-Object { $_.state -eq 'not run' -and $_.why -match 'the capture tool is absent' }).Count -eq 3 -and
+        ($q2.Calls -match 'nsys ').Count -eq 0 -and @(Get-ChildItem -LiteralPath (Join-Path $q2.Logs 'batchQ2-occupancy') -Recurse -File | Where-Object { $_.Name -ne 'occupancy.json' }).Count -eq 0
+    }
+    $q3 = Invoke-Gate 'batchQ3' ($busyGreen + @{ budgets = 0 }) @('-Skip', 'linux,occupancy') 'occupancy-absent'
+    Test-That '-Skip occupancy leaves the step out and says so (T260)' { $q3.Code -eq 0 -and $q3.Verdict.occupancy.recorded -eq 'skipped' -and -not (Test-Path -LiteralPath (Join-Path $q3.Logs 'batchQ3-occupancy')) }
+  } finally {
+    Remove-Item Env:ENGINE_NSYS, Env:ENGINE_BOARD_POWER_SMI -ErrorAction SilentlyContinue
   }
   $repo = $mainRepo
 
