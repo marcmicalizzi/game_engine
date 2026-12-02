@@ -95,6 +95,61 @@ struct RectMm {
   RectMm grown(i64 by) const noexcept { return RectMm{x0 - by, z0 - by, x1 + by, z1 + by}; }
 };
 
+// **The points near a candidate** (scatter.md, "Finding the points near a candidate"; W236): a
+// set of points binned on a square grid whose cell is at least the radius tested, so every point
+// strictly within the radius of a candidate is in the candidate's cell or one of the eight round
+// it. `any_within` answers what a line over every point answers — some point with |dx| < r, |dz| <
+// r and dx² + dz² < r², in i64 — and looks only at the points of those nine cells. A side holds at
+// most `k_side` cells (the cell grows past the radius over a wider set), so the cells are bounded
+// by that and the entries by the points, whatever the radius.
+class PointGrid {
+ public:
+  static constexpr i64 k_side = 128;
+  // The cells either side of the candidate's that `any_within` looks in: one, since a cell is at
+  // least the radius.
+  static constexpr i64 k_reach = 1;
+
+  // The points whose kind is below `kind_below` (every point by default), tested at `radius_mm`;
+  // a radius of 0 or less is a set nothing is near.
+  void build(std::span<const Point> points, i64 radius_mm, u32 kind_below = ~0u);
+  // Whether a point is strictly within the radius of (x, z); `compared` counts the points looked
+  // at when it is not null.
+  bool any_within(i64 x_mm, i64 z_mm, u64* compared = nullptr) const noexcept;
+  u32 size() const noexcept { return xz_.size() / 2u; }
+  // What the grid holds, bytes of its two arrays' capacities.
+  u64 bytes() const noexcept {
+    return static_cast<u64>(starts_.capacity()) * sizeof(u32) +
+           static_cast<u64>(xz_.capacity()) * sizeof(i64);
+  }
+
+ private:
+  i64 r_ = 0;
+  i64 r2_ = 0;
+  i64 cell_ = 1;
+  i64 x0_ = 0;
+  i64 z0_ = 0;
+  i64 nx_ = 0;
+  i64 nz_ = 0;
+  Vector<u32> starts_;  // nx * nz + 1: cell c's points are xz_[2 starts_[c] .. 2 starts_[c + 1])
+  Vector<i64> xz_;      // x, z of each point, by cell
+};
+
+// What placing did, counted where a caller asks for it (`Site::counts`; scatter.md, "What a dense
+// tile costs"). Adds to what it holds, so one object may count many calls. Counting runs the line
+// each grid replaced beside it, so a counted call is slower than an uncounted one and places the
+// same bytes.
+struct PlaceCounts {
+  u64 tests = 0;          // a candidate tested against a set of points: an excluded layer's, the
+                          // earlier kinds'
+  u64 compared = 0;       // the points those tests looked at through the grids
+  u64 scanned = 0;        // the points a line over each set would have looked at, stopping at the
+                          // first near one, as the placer did before W236
+  u64 disagreed = 0;      // tests where the grid and the line answered differently
+  u64 layers_placed = 0;  // excluded layers placed: a `place_rect` of another layer's file
+  u64 layer_points = 0;   // the points those placements made
+  u64 held_bytes = 0;     // the most one call held at once of them and their grids, bytes
+};
+
 // A mask read from a `.tex` file: its level 0's red channel over a world rectangle.
 struct Mask {
   u32 width = 0;
@@ -122,6 +177,8 @@ struct Site {
   // What the ground is like at a candidate (G144; `scene_gen::Context::site`), read by a kind that
   // names a response (scatter.md, "Kinds by site"). Null: `scene_gen::Site::fallback()`.
   const scene_gen::Site* site = nullptr;
+  // Where the placer counts its work (W236), or null: nothing is counted and no line is run.
+  PlaceCounts* counts = nullptr;
 };
 
 // The layer read, checked and turned into the integers it decides in: what every query runs

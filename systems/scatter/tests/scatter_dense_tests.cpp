@@ -102,3 +102,148 @@ TEST_CASE("scatter dense: a dense tile's placements are pinned") {
   CHECK(points.size() == 3572u);
   CHECK(std::string(text) == "be82ff8717c726fa");
 }
+
+namespace {
+
+// What the old line answered: some point with |dx| < r, |dz| < r and dx² + dz² < r².
+bool near_by_line(const Vector<Point>& points, i64 x, i64 z, i64 r, u32 kind_below = ~0u) {
+  for (const Point& p : points) {
+    if (p.kind >= kind_below) continue;
+    const i64 dx = p.x_mm - x;
+    const i64 dz = p.z_mm - z;
+    if (dx >= r || dx <= -r || dz >= r || dz <= -r) continue;
+    if (dx * dx + dz * dz < r * r) return true;
+  }
+  return false;
+}
+
+Point point_at(i64 x, i64 z, u32 kind = 0) {
+  Point p;
+  p.x_mm = x;
+  p.z_mm = z;
+  p.kind = kind;
+  return p;
+}
+
+// splitmix64, for places the test scatters itself.
+u64 next_hash(u64& state) {
+  u64 h = (state += 0x9E3779B97F4A7C15ull);
+  h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9ull;
+  h = (h ^ (h >> 27)) * 0x94D049BB133111EBull;
+  return h ^ (h >> 31);
+}
+
+}  // namespace
+
+TEST_CASE("scatter dense: the grid answers what the line answers, at the radius and in a corner") {
+  // 1. At the radius exactly, on an axis and on a 3-4-5 diagonal: the comparison is strict, so a
+  // point at r is not near and one a millimetre inside is.
+  {
+    Vector<Point> one;
+    one.push_back(point_at(5000, 7000));
+    PointGrid grid;
+    grid.build({one.data(), one.size()}, 1000);
+    const i64 at_radius[][2] = {{6000, 7000}, {4000, 7000}, {5000, 8000}, {5000, 6000},
+                                {5600, 7800}, {4400, 6200}, {5800, 6400}, {4200, 7600}};
+    for (const auto& c : at_radius) {
+      CHECK_FALSE(grid.any_within(c[0], c[1]));
+      CHECK_FALSE(near_by_line(one, c[0], c[1], 1000));
+    }
+    const i64 inside[][2] = {{5999, 7000}, {4001, 7000}, {5000, 7999}, {5599, 7799}};
+    for (const auto& c : inside) {
+      CHECK(grid.any_within(c[0], c[1]));
+      CHECK(near_by_line(one, c[0], c[1], 1000));
+    }
+  }
+  // 2. In a cell's corner: points at the corners of a 1 m lattice (the grid's cells, which start
+  // at the least point), and candidates a millimetre either side of every corner, so each near
+  // point is in a diagonal cell of the candidate's.
+  {
+    Vector<Point> corners;
+    corners.push_back(point_at(0, 0));
+    for (i64 j = 1; j < 8; ++j) {
+      for (i64 i = 1; i < 8; ++i)
+        corners.push_back(point_at(i * 1000 - 1, j * 1000 - 1));
+    }
+    PointGrid grid;
+    grid.build({corners.data(), corners.size()}, 1000);
+    u32 hits = 0;
+    u32 asked = 0;
+    for (i64 j = 0; j <= 8; ++j) {
+      for (i64 i = 0; i <= 8; ++i) {
+        for (const i64 dz : {-1, 0, 1}) {
+          for (const i64 dx : {-1, 0, 1}) {
+            const i64 x = i * 1000 + dx;
+            const i64 z = j * 1000 + dz;
+            const bool by_grid = grid.any_within(x, z);
+            CHECK(by_grid == near_by_line(corners, x, z, 1000));
+            hits += by_grid ? 1u : 0u;
+            ++asked;
+          }
+        }
+      }
+    }
+    CHECK(hits > asked / 2u);  // the case has something to hold
+  }
+  // 3. A dense hashed set, asked at every point of a 97 mm lattice over it and a metre beyond, at
+  // a radius whose cells the grid's side holds (cell = r) and at one it does not (cell > r); and
+  // a kind filter.
+  for (const i64 radius : {700, 40}) {
+    Vector<Point> points;
+    u64 state = 20261201;
+    for (u32 n = 0; n < 600; ++n) {
+      const i64 x = static_cast<i64>(next_hash(state) % 20000u);
+      const i64 z = static_cast<i64>(next_hash(state) % 20000u);
+      points.push_back(point_at(x, z, n % 3u));
+    }
+    for (const u32 below : {~0u, 2u}) {
+      PointGrid grid;
+      grid.build({points.data(), points.size()}, radius, below);
+      u32 differ = 0;
+      u32 hits = 0;
+      u64 compared = 0;
+      u64 asked = 0;
+      for (i64 z = -1000; z <= 21000; z += 97) {
+        for (i64 x = -1000; x <= 21000; x += 97) {
+          const bool by_grid = grid.any_within(x, z, &compared);
+          differ += by_grid != near_by_line(points, x, z, radius, below) ? 1u : 0u;
+          hits += by_grid ? 1u : 0u;
+          ++asked;
+        }
+      }
+      CHECK(differ == 0u);
+      CHECK(hits > 0u);
+      CHECK(compared < asked * 20u);  // nine cells, not six hundred points
+    }
+  }
+}
+
+TEST_CASE("scatter dense: a counted dense tile's every test agrees with the line") {
+  const test::TempDir tmp("scatter_dense_counted");
+  {
+    std::ofstream f(tmp.file("stones.json"), std::ios::binary);
+    f << write_json(schema::to_json(stones()), JsonWriteOptions{});
+    REQUIRE(f.good());
+  }
+  Placer placer;
+  std::string error;
+  REQUIRE_MESSAGE(placer.open(dense(), tmp.path(), 7, &error), error);
+  PlaceCounts counts;
+  Site site;
+  site.ground.surface_fn = &slope;
+  site.counts = &counts;
+  Vector<Point> points;
+  for (i32 z = 0; z <= 1; ++z) {
+    for (i32 x = 0; x <= 1; ++x)
+      placer.place_tile(scene_gen::TileCoord{x, z}, site, ~0u, points);
+  }
+  MESSAGE("tests " << counts.tests << ", compared " << counts.compared << " by the grids, "
+                   << counts.scanned << " by the line; layers placed " << counts.layers_placed
+                   << " (" << counts.layer_points << " points, at most " << counts.held_bytes
+                   << " bytes held)");
+  // Counting runs the line beside the grids and places the same bytes.
+  CHECK(hash_points({points.data(), points.size()}) == 0xbe82ff8717c726faull);
+  CHECK(counts.tests > 10000u);
+  CHECK(counts.disagreed == 0u);
+  CHECK(counts.compared * 10u < counts.scanned);
+}

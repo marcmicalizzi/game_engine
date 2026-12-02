@@ -321,6 +321,88 @@ u64 hash_points(std::span<const Point> points) noexcept {
   return h;
 }
 
+// The grid's cell is the radius, or more where the points spread wider than `k_side` radii, so one
+// cell either side of the candidate's holds every point within the radius: |dx| < r <= cell puts a
+// point's cell within one of the candidate's.
+void PointGrid::build(std::span<const Point> points, i64 radius_mm, u32 kind_below) {
+  r_ = radius_mm;
+  r2_ = radius_mm * radius_mm;
+  nx_ = 0;
+  nz_ = 0;
+  starts_.clear();
+  xz_.clear();
+  if (radius_mm <= 0) return;
+  i64 lo_x = 0, hi_x = 0, lo_z = 0, hi_z = 0;
+  u32 count = 0;
+  for (const Point& p : points) {
+    if (p.kind >= kind_below) continue;
+    if (count == 0) {
+      lo_x = hi_x = p.x_mm;
+      lo_z = hi_z = p.z_mm;
+    } else {
+      lo_x = std::min(lo_x, p.x_mm);
+      hi_x = std::max(hi_x, p.x_mm);
+      lo_z = std::min(lo_z, p.z_mm);
+      hi_z = std::max(hi_z, p.z_mm);
+    }
+    ++count;
+  }
+  if (count == 0) return;
+  x0_ = lo_x;
+  z0_ = lo_z;
+  cell_ = std::max({radius_mm, (hi_x - lo_x) / k_side + 1, (hi_z - lo_z) / k_side + 1});
+  nx_ = (hi_x - lo_x) / cell_ + 1;
+  nz_ = (hi_z - lo_z) / cell_ + 1;
+  // A counting sort by cell: counts, their prefix sums, then each point at its cell's next slot.
+  starts_.assign(static_cast<u32>(nx_ * nz_ + 1), 0u);
+  const auto cell_of = [&](const Point& p) {
+    return static_cast<u32>(((p.z_mm - z0_) / cell_) * nx_ + (p.x_mm - x0_) / cell_);
+  };
+  for (const Point& p : points) {
+    if (p.kind < kind_below) ++starts_[cell_of(p) + 1u];
+  }
+  for (u32 c = 1; c < starts_.size(); ++c)
+    starts_[c] += starts_[c - 1];
+  Vector<u32> next(starts_.begin(), starts_.end() - 1);
+  xz_.resize(2u * count);
+  for (const Point& p : points) {
+    if (p.kind >= kind_below) continue;
+    const u32 at = next[cell_of(p)]++;
+    xz_[2u * at] = p.x_mm;
+    xz_[2u * at + 1u] = p.z_mm;
+  }
+}
+
+bool PointGrid::any_within(i64 x_mm, i64 z_mm, u64* compared) const noexcept {
+  if (nx_ == 0) return false;
+  const i64 ix = floor_div(x_mm - x0_, cell_);
+  const i64 iz = floor_div(z_mm - z0_, cell_);
+  const i64 i0 = std::max<i64>(ix - k_reach, 0);
+  const i64 i1 = std::min<i64>(ix + k_reach, nx_ - 1);
+  const i64 j0 = std::max<i64>(iz - k_reach, 0);
+  const i64 j1 = std::min<i64>(iz + k_reach, nz_ - 1);
+  if (i0 > i1 || j0 > j1) return false;
+  u64 looked = 0;
+  bool hit = false;
+  for (i64 j = j0; j <= j1 && !hit; ++j) {
+    // The row's cells i0..i1 are one run of the entries.
+    const u32 begin = starts_[static_cast<u32>(j * nx_ + i0)];
+    const u32 end = starts_[static_cast<u32>(j * nx_ + i1 + 1)];
+    for (u32 e = begin; e < end; ++e) {
+      ++looked;
+      const i64 dx = xz_[2u * e] - x_mm;
+      const i64 dz = xz_[2u * e + 1u] - z_mm;
+      if (dx >= r_ || dx <= -r_ || dz >= r_ || dz <= -r_) continue;
+      if (dx * dx + dz * dz < r2_) {
+        hit = true;
+        break;
+      }
+    }
+  }
+  if (compared != nullptr) *compared += looked;
+  return hit;
+}
+
 struct Placer::Impl {
   Layer layer;
   u64 seed = 0;
@@ -524,10 +606,16 @@ void Placer::Impl::place_kind(u32 k, const RectMm& rect, const Site& site,
   const auto stand_height = [&](i64 x, i64 z) {
     return restand ? site.stand.surface_mm(x, z) : height(x, z);
   };
-  const auto near_any = [](std::span<const Point> points, i64 x, i64 z, i64 r, i64 r2,
-                           u32 kind_filter) {
+  // **The points near a candidate, by a grid** (scatter.md, "Finding the points near a
+  // candidate"; W236): each excluded layer's points at its clearance, and the earlier kinds' at
+  // this kind's, binned once a call, so a candidate looks at the cells round it rather than at
+  // every point. The grid answers what the line below answers; a counted call runs both and
+  // counts where they differ.
+  const auto near_line = [](std::span<const Point> points, i64 x, i64 z, i64 r, i64 r2,
+                            u32 kind_filter, u64& looked) {
     for (const Point& p : points) {
       if (kind_filter != ~0u && p.kind >= kind_filter) continue;
+      ++looked;
       const i64 dx = p.x_mm - x;
       const i64 dz = p.z_mm - z;
       if (dx >= r || dx <= -r || dz >= r || dz <= -r) continue;
@@ -535,6 +623,31 @@ void Placer::Impl::place_kind(u32 k, const RectMm& rect, const Site& site,
     }
     return false;
   };
+  PlaceCounts* const counts = site.counts;
+  const auto near_any = [&](const PointGrid& grid, std::span<const Point> points, i64 x, i64 z,
+                            i64 r, i64 r2, u32 kind_filter) {
+    if (counts == nullptr) return grid.any_within(x, z);
+    const bool by_grid = grid.any_within(x, z, &counts->compared);
+    const bool by_line = near_line(points, x, z, r, r2, kind_filter, counts->scanned);
+    ++counts->tests;
+    if (by_grid != by_line) ++counts->disagreed;
+    return by_grid;
+  };
+  Vector<PointGrid> other_grids(excluded.size());
+  for (u32 e = 0; e < excluded.size(); ++e)
+    other_grids[e].build(std::span<const Point>(others[e].data(), others[e].size()),
+                         excluded[e].clear_mm);
+  PointGrid earlier_grid;
+  if (rt.clear_mm > 0) earlier_grid.build(earlier, rt.clear_mm, k);
+  if (counts != nullptr) {
+    u64 held = 0;
+    for (u32 e = 0; e < excluded.size(); ++e) {
+      ++counts->layers_placed;
+      counts->layer_points += others[e].size();
+      held += static_cast<u64>(others[e].capacity()) * sizeof(Point) + other_grids[e].bytes();
+    }
+    counts->held_bytes = std::max(counts->held_bytes, held);
+  }
   for (const Cand& c : kept) {
     // The density, by a keep test whose odds are the density over the lattice's packing.
     const f64 odds = density(c.x, c.z) * rt.share / rt.rho;
@@ -557,11 +670,13 @@ void Placer::Impl::place_kind(u32 k, const RectMm& rect, const Site& site,
             exclude_threshold)
       continue;
     for (u32 e = 0; e < excluded.size() && !excluded_here; ++e) {
-      excluded_here = near_any(std::span<const Point>(others[e].data(), others[e].size()), c.x, c.z,
-                               excluded[e].clear_mm, excluded[e].clear2, ~0u);
+      excluded_here =
+          near_any(other_grids[e], std::span<const Point>(others[e].data(), others[e].size()), c.x,
+                   c.z, excluded[e].clear_mm, excluded[e].clear2, ~0u);
     }
     if (excluded_here) continue;
-    if (rt.clear_mm > 0 && near_any(earlier, c.x, c.z, rt.clear_mm, rt.clear2, k)) continue;
+    if (rt.clear_mm > 0 && near_any(earlier_grid, earlier, c.x, c.z, rt.clear_mm, rt.clear2, k))
+      continue;
     for (const Reach& f : reaches) {
       const i64 dx = c.x - f.x;
       const i64 dz = c.z - f.z;
