@@ -1,0 +1,130 @@
+# Falls live in the mixed tier: the grounding (W256)
+
+(2026-12-02, roadmap W256: read and derived, nothing built, run or flown.) The owner, accepting [ADR-0083](../adr/0083-the-mixed-tier-wakes-tiles-against-the-baked-answer.md) on 2026-12-02: "it would be nice to have waterfalls be live as well which would exceed the 10% slope ceiling". This page grounds what "live" can mean for a fall: what a baked fall is made of today, which of its numbers can follow a tick, by what each kind of steep water could be carried without the two-dimensional step, and two cases with the arithmetic shown. The design and the choices for the owner are on [water_state](../subsystems/water_state.md).
+
+Every figure says what it is: **read** (with how far: the paper, an abstract, a secondary summary), **derived** (this page's arithmetic; the script and its output are kept outside the repository and every number below is reproduced in the text), or **not read**. A number already on the engine's pages is cited by page and carries that page's marking. Symbols: q the discharge a metre of lip (m²/s), d_c = (q²/g)^(1/3) the critical depth, H the drop, v_b the brink's speed, g 9.81 m/s², a tick 1/60 s of state time at a world rate of 1 ([ADR-0081](../adr/0081-a-frame-records-the-ticks-a-simulation-owes.md) decision 1; at a world rate r a tick carries r/60 s).
+
+## What a baked fall is today, and which number of the steady solve each part takes
+
+A fall is a **lip-to-foot pair of stations** of the steady solve wherever the bed drops three critical depths or more with a critical depth of at least 1 cm ([stream-profile](stream-profile.md#what-follows), [waterfalls](waterfalls.md#where-a-fall-is)); the profile ends at the lip in critical depth and resumes at the foot by Rand's drop. Drawn, it is S106's nappe and S108's veil ([water](../subsystems/water.md#channels)); the cooked march of S104's stages 0 and 1 is written beside the plan and not yet drawn ([waterfalls](waterfalls.md#built-stages-0-and-1)).
+
+| part | what sets it | the steady numbers it reads |
+|---|---|---|
+| the brink | Rouse's 0.715 d_c at the lip, v_b = 1.40 √(g d_c), drawn down over 3 to 4 d_c ([flowing-water](flowing-water.md#the-lip-rouses-brink); read as a secondary account) | the discharge, through d_c |
+| the nappe's path | a projectile from the brink, x = v_b τ, y = g τ²/2; it lands where the parabola meets the foot's level ([water](../subsystems/water.md#channels): fall time √(2H/g)) | the discharge (v_b), the drop |
+| its width and thickness | the lip's width all the way down (S108); thickness q / v with v² = v_b² + 2 g s ([waterfalls](waterfalls.md#the-path)) | the discharge, the drop |
+| break-up | white from Horeni's 5.89 q^0.319 m (the drawn rule, S106), or the scaled form 4.7 to 10.5 d_c by the lip's turbulence class (S104's cook; K = 0.77 its own fit) | the discharge, the reach above the lip |
+| whether it is a fall at all | H ≥ 3 d_c and d_c ≥ 1 cm; under the first a drowned step (S103's hole), under the second wet rock | the discharge, the drop |
+| the foot in a body | a `gfx::WaterPlunge` disc, radius H/4 within 1 to 8 m, speed √(2gH) ([water](../subsystems/water.md#the-plunge)); S104's design replaces the radius by R_f from the pool's depth | the drop (the disc); the discharge and the pool's depth (R_f) |
+| the foot in a channel | Rand's toe: L_d = 4.30 H (d_c/H)^0.81 out, depth y_1 = 0.54 H (d_c/H)^1.275, its speed q / y_1 ([stream-profile](stream-profile.md#numbers-pinned-each-against-its-source)) | the discharge, the drop |
+| the spray band, the wet face | half the drop, at most 3 m (S99's record) | the drop |
+| the mist | a request to R47, density by the impact speed's square ([flowing-water](flowing-water.md#mist-a-request-to-r47)); not built | the drop, the discharge |
+
+So **one number of the steady solve feeds every discharge-dependent part: q at the lip**. The drop, the face and the pool's depth are the ground's and stay fixed while the water lives. "Live" for a fall therefore means q at the lip becomes a function of the tick; everything else in the table follows from it by the closed forms already on the pages.
+
+## Which steep water a live fall needs, by a property any water can be measured for
+
+The three kinds are told apart by the flow's own numbers against the ground's, never by what made the scene:
+
+- **A free nappe.** Where d_c / H is under about 0.5 a drop's water leaves as a free nappe (Wüthrich and Chanson 2014 as [steep-streams](steep-streams.md#the-numbers-chosen) records a search's summary), and the fall test adds H ≥ 3 d_c. The water is in the air between lip and foot: no bed lies under it, so **no two-dimensional step is ever run on the face**, whatever its slope. A free fall can be a *link* between two places where the step does run.
+- **A face the water stays on.** A plane face of angle θ is struck below the lip at y_r = 3.91 d_c tan²θ ([waterfalls](waterfalls.md#the-path), derived there): higher than that, the water lands on the face and runs down it as a film whose depth and speed are Manning's on the face, d = (q n / √sin θ)^(3/5). The film is on ground of slope tan θ, 1.7 at 60°, seventeen times the ceiling, and past the 20° at which the steep-slope sources say the conventional equations depart substantially (water_state's W194 section, read as far as two abstracts). The step is not run there either: the film is a closed form of q, so a face is a link too, with a slower travel time.
+- **A step-pool or cascade reach.** Montgomery and Buffington's classes by slope (step-pool 3 to 8 %, cascade above, [steep-streams](steep-streams.md#what-was-read-and-how-far), read in full for W86): ADR-0083 keeps these baked and lets them enter a live pool as a source of their solved discharge. Here the water is on the bed over tens to hundreds of metres, and a link's fixed delay is not enough: a change of discharge travels down the reach as a flood wave, slower than the water's own fall, and spreads. That is what hydrology's routing carries, below.
+
+## Routing a discharge down baked stations
+
+**Read.** Ponce's online notes (San Diego State University; no licence or terms statement on either page, so facts and formulas only, in this page's words): "The kinematic wave controversy" (online 2015, after 1991), read whole as text; "Muskingum-Cunge method explained" (2020), read whole as text. With the applicability criteria already read and recorded in [water-state-grounding §1](water-state-grounding.md#what-hydrology-uses-instead-three-cheaper-waves) (Ponce, Li and Simons 1978):
+
+- **Celerity.** A flood wave travels at c = dQ/dA = β V, V the mean speed; in a hydraulically wide channel β is about 5/3 under Manning's friction and 3/2 under Chézy's (read).
+- **Attenuation.** The kinematic wave does not attenuate; it may steepen or flatten. The diffusion wave attenuates with the hydraulic diffusivity **ν = q / (2 S₀)** (Hayami 1951, as Ponce gives it: read). The dynamic wave's diffusivity is ν (1 − 𝒱²), zero at the Vedernikov number 𝒱 = (β − 1) F of 1 (read), the roll waves' neutral point already on the grounding page.
+- **Muskingum-Cunge.** The routing Q_{j+1}^{n+1} = C₀ Q_j^{n+1} + C₁ Q_j^n + C₂ Q_{j+1}^n with K = Δx / c and **X = ½ (1 − q / (S₀ c Δx))**, which makes the scheme's own numerical diffusion equal the physical ν (Cunge 1969, as Ponce gives it: read); it is strongly stable and converges well with a Courant number c Δt / Δx near 1 (read; no further numeric limit is stated).
+- **Where each holds.** Ponce, Li and Simons' dimensionless period: kinematic for T S₀ V / d ≥ 171 (95 % after one period), diffusion for T S₀ √(g/d) ≥ 30 (read, recorded on the grounding page). Muskingum-Cunge is a diffusion-wave method, so the second is its criterion (*derived* from the two readings). Neither holds a step's plunge, a jump or a pool's backwater: the steady solve keeps those.
+
+**β on a steep stream** (*derived*). The engine's default resistance is Ferguson's variable-power law ([stream-speed](stream-speed.md); its form, with constants from memory, on [water-obstacles](water-obstacles.md#the-approach-flows-regime)). Deep, its speed goes as R^(2/3) and β = 5/3; in water a few grains deep its speed goes as R^(3/2), so q ∝ h^(5/2) and **β = 5/2**; neither limit needs the constants. So on a step-pool reach at low flow the wave runs at 1.7 to 2.5 times the mean speed. The routing reads its rating from the baked stations themselves (their discharge against their area), so the β it uses is the solve's own, not a constant chosen here.
+
+**A steep reach of the forest's kind** (W130's line on [steep-streams](steep-streams.md#what-a-small-flow-on-a-steep-bed-looks-like): 21 l/s a metre at a slope of 0.37, a reach-mean speed of 0.4 to 0.7 m/s at 4 to 10 cm; *derived* below from those):
+
+| | value |
+|---|---|
+| celerity, β 5/3 to 5/2 | 0.67 to 1.75 m/s; 100 m in 57 to 150 s |
+| diffusivity ν = q / 2S₀ | 0.028 m²/s |
+| kinematic holds (95 %) for changes slower than | 26 to 116 s |
+| diffusion, so Muskingum-Cunge, holds for changes slower than | 5.2 to 8.2 s |
+| a sine of period 10 s after 100 m (c 0.92 to 1.17 m/s) | 24 to 50 % of its amplitude left |
+| the same at 30 s, 60 s, 300 s | 85 to 93 %, 96 to 98 %, over 99.8 % |
+| Muskingum-Cunge at Δx 0.5 m (the stations' own spacing on a steep reach), c 0.92 to 1.17 | X 0.44 to 0.45; a Courant number of 1 at 0.43 to 0.54 s, 26 to 33 ticks |
+
+So a routed reach holds what a live pool or a dam's breach upstream sends down it as long as the change takes more than five to eight seconds; a surge's front, which rises in a second, is carried as a diffused wave and lands smoother than the dynamic equations would bring it. For contrast, the forest's live stream itself (slope 5 × 10⁻⁴, 0.2 m deep at 0.143 m/s) would need periods over 2.4 hours for the diffusion criterion: the gentle reaches are the step's, and the steep ones are routing's best case (*derived*; the grounding page says the same in general).
+
+## The lip as ADR-0083's critical edge
+
+ADR-0083's fourth decision gives a live reach that drops onto a steep baked one a critical edge: the ghost at critical depth over the brink, what crosses counted. **What it imposes** (*derived*, the broad-crested relation of every open-channel text, not read for this page): the edge cell's specific energy E = h + u²/2g passes the edge at critical, d_c = 2E/3, q = √g (2E/3)^(3/2); a subcritical approach then needs no condition from outside, which is the edge table's point.
+
+**Against the cell.** The drawdown to the brink is 3 to 4 d_c long (Rouse, by the secondary account on [flowing-water](flowing-water.md#the-lip-rouses-brink)), and over it the pressure leaves hydrostatic ([waterfalls](waterfalls.md#built-stages-0-and-1), Chanson's account read whole there). At the 0.25 m stream cell: the forest stream's 0.13 to 0.17 m is under one cell, so the edge cell stands at the critical section and the relation is what the cell sees; the tall fall's 0.67 to 0.90 m is three to four cells, which the step draws hydrostatically down to d_c at the edge, where the water stands at 0.715 d_c. So the level over the last cells is over-stated by up to 0.285 d_c: **12 mm** on the forest stream, **64 mm** on the tall fall (*derived*), while the discharge through the edge is the critical relation's. The forest stream's 12 mm is the size of ADR-0083's retirement bound there (10 to 25 mm), so the settle check must compare those cells with the baked drawdown, or leave out 4 d_c behind a critical edge.
+
+**While the discharge changes.** The brink re-forms in about its own length over its speed, 4 d_c / v_b: 0.19 s (11 ticks) on the forest stream and 0.43 s (26 ticks) on the tall fall (*derived*). The pool behind a lip changes over a gravity wave's crossing of a tile, 7 to 13 s on the forest stream (water_state's W194 section), forty times longer: the steady relation holds there to the rounding of its own assumptions. A dam-break front rises in under a second, so for that second the relation is not the brink's; mass is still exact, because the edge counts what it passes whatever passes. **What crosses the lip in a tick is the fall's input**: the edge's sum over that tick's sub-steps, the same sum ADR-0083's ledger already keeps an edge.
+
+## The fall as a link
+
+**Travel time.** A free nappe leaves a level lip with no vertical speed, so its time to fall H is **√(2H/g) whatever the discharge** (*derived*): q moves where it lands, not when. Past the break-up length its drops slow towards 7 to 9 m/s ([waterfalls](waterfalls.md#break-up): Gunn and Kinzer's table there from memory), which lengthens a tall fall's time a little and depends on q only through where it breaks. A face's film runs its length at Manning's film speed, which goes as q^(2/5): **the link's delay is fixed at the solved discharge's time** (a choice; the error is the difference in travel time, a fraction of a second for the forest's faces), so the delay is a whole number of ticks known at load.
+
+**The water in flight** is the delay's ticks of lip flux: Q √(2H/g). It sits in no cell, so the ledger counts it as the link's own store; the link's sum is lip-in less foot-out less in flight, zero to the rounding.
+
+**Sleeping and waking.** The baked answer of a link is its solved discharge in flight, Q_s √(2H/g). A link wakes with the tile above it already filled with that (ADR-0080's fourth decision: everything starts from the baked answer); a lower tile that wakes takes what the link delivers from that tick on. When the upper tile sleeps the link carries Q_s (today's source, ADR-0083's second decision); when the lower one sleeps the link delivers into the seam's count of that tile, as an edge's crossing does (ADR-0083's third decision). When both sleep the fall is today's baked one. At a retirement of the upper tile the lip's input returns to Q_s and the ring drains its live water within one delay, counted.
+
+**A save** carries what ADR-0083's seventh decision does: the link's contents are `derived`, bounded by the bound in discharge times the delay, and dropped, counted, at a save; a load refills them with the solved discharge. A link of a reach whose far field is stale is saved with that reach's depth and momentum (ADR-0080's third and eighth owner's decisions).
+
+**Determinism.** Its input is the card's edge sum, which is `derived` (ADR-0080's eleventh decision), so the link is `derived`; on one device its bytes are a function of the ticks because the delay is a whole number of ticks fixed at load and the sum is the edge's fixed-order sum. A link between two sleeping tiles reads only the solve and is as `hashed` as the baked fall is.
+
+## The foot
+
+**Mass.** What leaves the ring at a tick enters the pool's cells under the landing segment as a source, shared over its sub-steps by their lengths, so the volume is exact. Where it lands: the projectile's x = v_b √(2H/g) from the lip (the cook's path), and Rand's L_d where the foot is a floor rather than a pool. The two part company for tall drops: 0.58 m against Rand's 0.39 m for the forest stream over 2 m, 2.96 m against 1.99 m for the tall fall (*derived*); the drop numbers there, (d_c/H)³ about 10⁻⁵, are probably below Rand's flume's (his range **not read**), so the projectile is taken.
+
+**Momentum.** A height field carries horizontal momentum and none vertical. The jet arrives with v_b along the flow and √(2gH) down. Into a pool deeper than Rand's sequent depth y_2 = 1.66 H (d_c/H)^0.81 the horizontal part, ρ q v_b a metre, enters the cells with the mass; the vertical part becomes the plunge's roller, bubbles and spray, which no height field holds, and its energy, ρ g q H a metre less what the horizontal part keeps, is the foam's source in ADR-0080's sixth decision's terms (a jump's head loss times its flux; the plunge's is the drop). Onto a floor or a pool shallower than y_2 the floor turns the jet, and Rand's toe gives what leaves: depth y_1, speed q / y_1 along the floor, which is the momentum the cells take (*derived* from Rand's relations as [stream-profile](stream-profile.md#sources) records them, a secondary reading of Chow's quotation).
+
+**Waves.** A change Δq of a fall's discharge over a time longer than a cell's crossing puts a long wave into the pool of height about Δq / c one way, Δq / 2c each way when the foot stands free of the wall, c = √(g h_pool) (*derived*, linear long-wave mass balance). The forest stream's fall going dry lowers a 1 m pool's near field by 5 to 9 mm; a surge of ten times its discharge raises it by 41 to 82 mm; the tall fall's surge into 1.5 m, 0.39 to 0.78 m, which is no longer small against the depth and is a bore, the step's business.
+
+**Live body against baked body.** In a live pool the foot is a source with the momentum above, and its white water comes from the energy lost, carried (W193). In a baked body it stays today's plunge disc, drawn by the solved drop; a live fall landing in a sleeping body hands its water to that body's seam count and its look to the baked disc.
+
+## The picture at the live discharge
+
+Every drawn quantity in the first table is a closed form of q at the lip, so each follows the live q by the same formula the baked fall uses: the brink's thickness 0.715 d_c and the lip's sheet go as q^(2/3); v_b and so the landing distance as q^(1/3); the scaled break-up length as q^(2/3) (Horeni's drawn rule as q^0.319); the thickness down the fall as q / v; the mist's source by the impact speed, which hardly moves with q. At q equal to the solved discharge each is the baked fall's own number, so **a live fall draws what the baked one did when its discharge is the baked one** (ADR-0083's sixth decision met by construction, and testable as the same bytes).
+
+**Towards nothing** (*derived*): under d_c = 1 cm (q = 3.1 × 10⁻³ m²/s: 11 % of the forest stream's solved discharge, 0.9 % of the tall fall's) the lip fails the fall test and the face is wet rock with no sheet; under the curtain's limit ρ q v > 2σ, about 1.4 × 10⁻⁴ m²/s at 1 m/s (0.5 % of the forest stream's; [waterfalls](waterfalls.md#the-path), from memory there), there is no sheet at all, only rivulets; at zero the face dries as the ground's store lets it (W197).
+
+**A surge of ten times** (*derived*): d_c grows 4.6 times. The forest stream over 2 m: d_c 0.20 m, the landing 1.26 m out instead of 0.58, H/d_c from 45.8 to 9.9, still a fall; over a 1 m drop, 4.9 d_c, still one, with a third of its back standing water; a 0.5 m step would drown into a hole. The tall fall: d_c 1.04 m, landing 6.4 m out instead of 3.0, whole for 7.2 m of its 10 at the middle turbulence class. So a surge can change a fall's kind, and the draw must take the step's hole where H falls under 3 d_c.
+
+**Rebuilt or moved.** The baked sheet is a rigid instance on purpose (S104: a deformed instance loses its cones and its cached cluster structures). A vertex's place on the path is (column, τ) and the path is a closed form of v_b and g, so the vertex stage can move it through the deformed-vertex pool the renderer already has (AGENTS.md's deformed-instance rule). **Estimate, nothing measured**: 4,096 vertices a fall at most, a few multiplies each, far under 0.01 ms a fall; the per-frame structures of a deformed instance are the larger cost and no figure for one was read, so it is **not estimated**. The alternative is a CPU re-cook of the fall's sheet when its path has moved by more than a tolerance, with its clusters and structures rebuilt: no per-frame cost while q holds, and a load-sized cost at each change.
+
+## The two cases
+
+| | the forest stream over a 2 m drop (chosen) | a tall fall (chosen) |
+|---|---|---|
+| discharge, lip width, q | 0.10 m³/s, 3.5 m, 0.0286 m²/s (the account) | 1.0 m³/s, 3 m, 0.333 m²/s |
+| critical depth, brink depth, v_b | 0.044 m, 0.031 m, 0.92 m/s | 0.225 m, 0.161 m, 2.08 m/s |
+| drawdown against a 0.25 m cell | 0.13 to 0.17 m, under one cell | 0.67 to 0.90 m, three to four cells |
+| the brink's own time | 0.19 s, 11 ticks | 0.43 s, 26 ticks |
+| speed at the foot, sheet thickness there | 6.3 m/s, 4.5 mm | 14.2 m/s, 2.3 cm |
+| fall time (whole sheet) | 0.64 s, **38 ticks** (10 at four times the world rate) | 1.43 s, **86 ticks** (21); broken, about 1.7 s, 102 ticks (S104's scene A) |
+| landing: projectile, Rand | 0.58 m, 0.39 m | 2.96 m, 1.99 m |
+| break-up: scaled 10.5 / 6.9 / 4.7 d_c; Horeni | 0.46 / 0.30 / 0.21 m; 1.9 m | 2.4 / 1.6 / 1.1 m; 4.2 m |
+| water in flight | 0.064 m³ | 1.4 m³ |
+| power at the foot, ρ g Q H | 2.0 kW | 98 kW |
+| horizontal momentum a metre: deep pool q v_b; floor q v_1 (m³/s²) | 0.026; 0.099 | 0.69; 2.60 |
+| if the lip were a face of 60° (n 0.02): strike depth, film, 8 m in | strikes 0.51 m down; 12 mm at 2.4 m/s; 3.3 s, 199 ticks | strikes 2.6 m down; 52 mm at 6.5 m/s; 1.2 s, 74 ticks |
+
+All *derived* (the inputs: the account's stream, the pages' relations, and the tall fall's numbers chosen here). The 2 m drop is chosen inside the forest's own count of falls of one to two metres ([water](../subsystems/water.md#channels): 167 of 872 at W120's solve); the routed case is the table under "Routing".
+
+## The sources, and how far each was read
+
+| source | what is taken | read | licence |
+|---|---|---|---|
+| Ponce, "The kinematic wave controversy", online 2015 (1991) | c = β V, β 5/3 (Manning) and 3/2 (Chézy); no attenuation in the kinematic wave; ν = q / 2S₀; the dynamic diffusivity's (1 − 𝒱²) | the page, as text | no statement on the page: facts and formulas only |
+| Ponce, "Muskingum-Cunge method explained", 2020 | the routing's coefficients, K = Δx / c, X = ½ (1 − q / (S₀ c Δx)); stable near a Courant number of 1 | the page, as text | no statement on the page |
+| Ponce, Li and Simons 1978; Ponce's diffusion-wave note | the kinematic and diffusion criteria | as [water-state-grounding](water-state-grounding.md#what-hydrology-uses-instead-three-cheaper-waves) records (read there) | as recorded there |
+| Rouse 1936; Chanson's free-overfall account | 0.715 d_c, the drawdown of 3 to 4 d_c, the pressure leaving hydrostatic | as [waterfalls](waterfalls.md#built-stages-0-and-1) records (the account read whole, Rouse not opened) | as recorded there |
+| Rand 1955 by Chow | L_d, y_1, y_p, y_2 | as [stream-profile](stream-profile.md#sources) records (secondary); his data's range **not read** | as recorded there |
+| Horeni 1956; Castillo's group; Ervine, Falvey and Withers 1997 | the break-up lengths | as [waterfalls](waterfalls.md#break-up) records (search summaries) | as recorded there |
+| Wüthrich and Chanson 2014; Montgomery and Buffington 1997 | the nappe regime; the reach classes | as [steep-streams](steep-streams.md#what-was-read-and-how-far) records | as recorded there |
+| Costabile and Maranzoni 2026; Maranzoni and Tomirotti 2022 | where the conventional equations depart | as water_state's W194 section records (two abstracts) | as recorded there |
+| Cunge 1969; Hayami 1951; Seddon 1900; Lighthill and Whitham 1955 | — | **not read**: named through Ponce only | — |
+| a steep-slope routing study on step-pool reaches; a measured unsteady brink | — | **not found or not read** on 2026-12-02: the routing's accuracy on a stepped bed is Ponce's criterion applied, not a measurement | — |
