@@ -649,6 +649,83 @@ bytes a patch, measured below from the cooked files.
 renderer, shader or key change: a recipe that does not name it cooks the same bytes under the same key,
 so a scene that does not use it costs nothing, and the pair on the meadow is two cooks of one binary.
 
+### What was built, and measured
+
+**The switch.** `engine.flora.Sward`'s `sliver` (flora.md, "Grass sward"): near leaves one triangle
+each, coarse blades one sliver a shoot at the summed width, `blades_m2` to 32,768. The candidate recipe
+is `content/test-scenes/meadow/tall-sod-sliver.flora.json`: the tall sod (red fescue, three leaves a
+shoot) at 16,384 leaves a m² beside its ribbon original, `tall-sod.flora.json` (768). The flora case
+`sward cover: sliver leaves, one triangle each, and a coarse blade a shoot` holds the counts, the
+ceiling, the parts limit, the key, the cover and the coarse fit; the two cover cases take 93 s together
+in `msvc-debug`.
+
+**The cook** (`tools/sward-cook.ps1 -Variants 4`, `msvc-release`, the same binary for both, 2026-12-01):
+
+| | ribbons, 768 | slivers, 16,384 |
+|---|---|---|
+| cover from above (full density class) | 0.073 | **0.648** |
+| target (tall sod, L 4.0) / leaves for it | 0.865 / 20,300 | 0.865 / 31,300 |
+| drawn leaf area index | 0.149 | 1.81 |
+| triangles a 1 m patch, all rungs | 6,240 | 21,942 |
+| clusters a full patch / its distance form | 159 / 3 | 1,056 / 3 |
+| one full patch's container / every patch and distance file (16 + 16) | 0.81 MB / 18.9 MB | 4.39 MB / 75.0 MB |
+| cook time, sixteen patches with their bakes | 301 s | 503 s |
+
+**The frame**, the meadow (`--terrain-far 0`), 3840 × 2160, `--raster rt --shadows rt`, the bounce
+with its guide and memory, accumulation, micromaps, motion on, 15:00, a walker's eye 1.7 m over the
+field at (6, 8) looking across it to (0, −12), held 20 s (601 frames); the copied-out `msvc-release`
+engine-view of this row's code, one shared derived-data root, under the GPU lock, an RTX 5090; the
+machine shared (others' CPU 36–48 %, other rows' builds and the card's queue between flights), so every
+figure is an upper bound. Board power is `nvidia-smi`'s over the last 20 s of each run, not the
+owner's meter:
+
+| Flight | Frame ms, median (p95) | Visible pairs | Ray tracing chain | GPU memory used | Board power |
+|---|---|---|---|---|---|
+| ribbons, 1 | 13.52 (13.85) | 41,900 | 753 MB | 3,743 MiB | 391 W |
+| slivers, 1 | **28.95 (29.40)** | 152,500 | 2,106 MB | 5,091 MiB | 424 W |
+| ribbons, 2 | 13.37 (13.83) | 41,900 | 753 MB | 3,743 MiB | 396 W |
+| slivers, 2 | **28.96 (29.59)** | 152,500 | 2,106 MB | 5,091 MiB | 422 W |
+
+Two interleaved pairs, not three: the difference is fifteen times the millisecond under which a pair is
+flown three times, and the second pair repeats the first within 0.15 ms. **The candidate more than
+doubles the frame**: +15.5 ms and about +30 W where the stand fills the view,
++1.35 GB of cluster structures rebuilt every frame and +1.3 GiB of device memory, at 3.6 times the
+visible pairs. The design's arithmetic said the coarse rung (one sliver a shoot past the 4.2 m band)
+is the cost, and the pairs agree; it is not shippable as it stands at the owner's settings, and a
+crown's leaves as one coarse blade (a quarter of today's pairs past the band) is the next candidate
+(G256). A scene that does not name `sliver` draws the same bytes: no renderer code changed.
+
+**The pictures** (opened; a screen for defects, not the judge): from 3.5 m straight down the ribbon
+meadow is its ground image with a few blades, and the sliver meadow a dense green whose texture moves
+with the drawn leaves; at the walker's eye the ribbon meadow is a flat green floor with sparse blades,
+and the sliver meadow a stand with height and depth to the trail's edge and up the far slope. **Seen
+wrong**: from above, a straight grid of seams one metre apart, the ground image's tile edges, where the
+drawn leaves' top view baked into the image is cut at the cell (at 0.07 cover it never showed); at the
+walker's eye, lighter blotches a metre or two across in the near field, where a cell of a lower density
+class (a quarter or a half of the leaves) stands beside full ones, the forest's need 190 (b) in small
+(G257).
+
+**For the owner's eye.** Cook both meadows (about five and eight minutes), then stand where the flights
+stood, at a walker's eye on the field east of the trail looking across it to the birches, once with
+each cook:
+
+    <repo>\tools\sward-cook.ps1 -Preset msvc-release -Variants 4 -Out $env:ENGINE_LOCAL_ROOT\sward\g255-ribbons `
+      -Recipe <repo>\content\test-scenes\meadow\tall-sod.flora.json
+    <repo>\tools\sward-cook.ps1 -Preset msvc-release -Variants 4 -Out $env:ENGINE_LOCAL_ROOT\sward\g255-slivers `
+      -Recipe <repo>\content\test-scenes\meadow\tall-sod-sliver.flora.json
+    engine-view --scene $env:ENGINE_LOCAL_ROOT\sward\g255-slivers\scene.json --ddc $env:ENGINE_LOCAL_ROOT\sward\g255-ddc `
+      --materials <a material pack with its generated sets> --terrain-far 0 --time-of-day 15 --time-rate 0 `
+      --width 3840 --height 2160 --raster rt --shadows rt --tunable renderer.gi.mode=bounce `
+      --tunable renderer.gi.guide=true --tunable renderer.gi.memory=true `
+      --tunable renderer.reconstruction.accumulation=on --tunable renderer.shadow.micromaps=true `
+      --tunable renderer.flora.motion=true
+
+(and the same with `g255-ribbons`). The flights ran exactly this, offscreen with `--audio off`, a held
+camera path at (6, 1.7, 8) looking to (0, 0.3, −12), `--benchmark` and `--capture`, from a copy of the
+executables with no repository above them and every root named: exit 0, the captures opened. Walk from
+there into the stand and back to the trail's edge, and look down at your feet: the near leaves end
+about 4 m out, where one sliver a shoot takes over.
+
 ## Not read
 
 | Source | What it would have given |
