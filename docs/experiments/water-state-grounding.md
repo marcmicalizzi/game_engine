@@ -83,6 +83,9 @@ small-slope assumption is the weak point: the search summaries of Denlinger and 
 nonhydrostatic model for steep terrain) and of Maranzoni and Tomirotti (2022, steep-slope shallow-water
 equations) say the classical form is derived for slopes under about a tenth and departs from them
 substantially past about 20° — **search summaries only, not read**, so neither number is used here.
+(2026-12-01, W194: both numbers read as far as an abstract, Costabile and Maranzoni's of 2026, beside
+Maranzoni and Tomirotti's of 2022, which gives none; Denlinger and O'Connell still not read. What the
+design takes from them is on [water_state](../subsystems/water_state.md#the-mixed-tier-held-to-one-forest-stream-w194).)
 
 **Roll waves.** A uniform flow down a steep bed is itself unstable when the Vedernikov number V passes 1;
 V / F = β − 1, β the exponent of the discharge's growth with the area, so in a hydraulically wide
@@ -834,7 +837,7 @@ take, switched off by name here and W184's to tie separately.
 | HEC-RAS 2D User's Manual and Hydraulic Reference Manual (USACE Hydrologic Engineering Center, online, latest) | the three equation sets and the cases for the full equations; implicit finite volume, θ 1.0 (0.5–1.0), tolerances 0.01 ft, 20 iterations; Courant targets and maxima 1/3, 1/1, 2/5; sub-grid cell and face tables, 5–7 cells across a channel; wetting and drying as stated | read (the five User's Manual pages named in §1, and the reference manual's 2D page for its text; its equations did not reach as text and are not taken); a federal agency's pages with the centre's copyright line, terms of use not read |
 | Cozzolino et al. (2019), *Adv. Water Res.*, arXiv 1904.12564 | local inertia: shock at moving fronts, no drying, no solution for some problems, energy not conserved | abstract |
 | de Almeida, Bates (2013), *WRR* 49 | local inertia good for Fr < 0.5 | search summary only |
-| Denlinger, O'Connell (2008); Maranzoni, Tomirotti (2022) | the slope limit of the hydrostatic equations | search summaries only |
+| Denlinger, O'Connell (2008); Maranzoni, Tomirotti (2022) | the slope limit of the hydrostatic equations | search summaries only; on 2026-12-01 (W194) Maranzoni and Tomirotti's abstract and Costabile and Maranzoni's (2026) read, Denlinger and O'Connell not reached ([water_state](../subsystems/water_state.md#the-mixed-tier-held-to-one-forest-stream-w194)) |
 | FUNWAVE-TVD documentation, "Wave breaking, roller and undertow" | Tonelli–Petti's 0.8 switch; Kennedy et al.'s eddy viscosity (δ_b 1.2, C 0.65/0.15, 0.45/0.35); Schäffer et al.'s roller (20°, 0.1638, 1.3 √(g h)) | read |
 | Game Developer, Planet Coaster 2's water (2024) | pipe model on 1 m cells, CPU SIMD; GPU shallow water with a carried foam layer | read |
 | Hydraulic jump, the encyclopaedia's article | Bélanger, head loss, the classes by Fr₁, lengths | read |
