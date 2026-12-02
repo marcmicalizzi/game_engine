@@ -1799,23 +1799,21 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   g_fade_pixel = pixel;
   // R287: the sky class's own pipeline. Every pixel the exit kept holds no surface (an empty tile
   // or a word of 0), which is what the two returns below draw; nothing past them is compiled in.
+  // The sky class enters the empty-tile return below rather than a return of its own: a second
+  // copy of those returns inlined `empty_pixel`'s open sea a third time and grew every water
+  // module by a ninth (R287's reading). `||` short-circuits in slangc unless told otherwise, so
+  // the sky's draw reads no tile word, which a mask of zero would not have.
   const uint folded = resolve_class_folded();
-  if (folded == k_resolve_class_sky + 1u) {
-#ifdef RESOLVE_WATER
-    if (g_count) return float4(0, 0, 0, 1);
-    return empty_pixel(params, source, noise_pixel);
-#else
-    return sky_pixel(params, source, noise_pixel);
-#endif
-  }
+  const bool sky_folded = folded == k_resolve_class_sky + 1u;
   // A whole 32x32 tile with nothing in it: the visibility word is not read at all, which is the
   // fixed cost the discard above could not touch. The mask is the Hi-Z build's by-product and is
   // exact — the pass that wrote it read every word of the tile — so a tile it calls empty holds
   // no surface and a tile it calls covered is resolved exactly as before. Zero means no mask.
-  if (params->coverage != 0) {
+  if (sky_folded || params->coverage != 0) {
     uint* tiles = (uint*)params->coverage;
-    if (tiles[(pixel.y >> 5) * params->coverage_pitch + (pixel.x >> 5)] == 0) {
-      if (folded != 0u) return float4(0, 0, 0, 0);  // R287: a surface class's helper lane
+    if (sky_folded || tiles[(pixel.y >> 5) * params->coverage_pitch + (pixel.x >> 5)] == 0) {
+      // R287: a surface class's helper lane
+      if (folded != 0u && !sky_folded) return float4(0, 0, 0, 0);
 #ifdef RESOLVE_WATER
       if (g_count) return float4(0, 0, 0, 1);
       return empty_pixel(params, source, noise_pixel);
