@@ -286,10 +286,15 @@ Linux leg and the other builds start, so in the same quiet minutes, the gate run
   (`OCCUPANCY <id>: recorded: <n> frames of <ms> ms, tie checked; <zone> <ms> (<issue>% issue / <warps>% warps), ...`).
   An entry that did not record says why in one line: `not run` (the capture tool absent; nsys
   refusing for a permission, its own line kept, never retried, never elevated, no registry write;
-  the machine not quiet at the launch; no flight named), `no frames` (the capture held no frame the
+  the machine not quiet at the launch, checked once inside the lock and never waited for; the card's
+  lock not had within 30 minutes, `lock_timeout_minutes`, where the budgets wait the lock's four
+  hours; no flight named), `no frames` (the capture held no frame the
   read by starts could deal, with the read's sentence), or `failed`. `-Skip occupancy` leaves the
   step out, and `-Skip budgets` does too. A `-Completes` flies it when it flies the budgets and
-  otherwise keeps the earlier verdict's record.
+  otherwise keeps the earlier verdict's record. A throw in the gate's own half of the step is
+  `recorded: failed` with its message, and the gate goes on. Nothing bounds an engine-view flight
+  that never ends but the flight itself, as for the budgets: the wrapper never kills it, so the
+  lock is not released under it.
 - **The raw files do not outlive the step.** A capture (`.nsys-rep`) and its export (`profile.jsonl`,
   the `.sqlite` that `nsys stats` makes, a refused run's `.qdstrm`) hold the capturing process's whole
   environment (`record` scrubs names that read as secrets; the rest is in them), so the step deletes

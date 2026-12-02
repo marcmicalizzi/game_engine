@@ -1018,7 +1018,9 @@ try {
   New-Item -ItemType Directory -Force -Path (Join-Path $repo 'tools/lib') | Out-Null
   Copy-Item -Path (Join-Path $PSScriptRoot 'lib/*') -Destination (Join-Path $repo 'tools/lib') -Recurse -Force
   Write-Text (Join-Path $repo 'tools/gpu-lock.ps1') @'
-param([string]$Action, [int]$Minutes, [string]$Purpose, [string]$Exec)
+param([string]$Action, [int]$Minutes, [int]$TimeoutMinutes = 240, [string]$Purpose, [string]$Exec)
+# `lockbusy`: a card someone else keeps past the wait the step asked for, so the wrapper never runs.
+if ($Exec -match 'lockbusy') { "gpu-lock: gave up after $TimeoutMinutes minutes; the card is held"; exit 1 }
 & pwsh -NoProfile -File (($Exec -replace '^pwsh -NoProfile -File ', '').Trim("'"))
 exit $LASTEXITCODE
 '@
@@ -1026,7 +1028,7 @@ exit $LASTEXITCODE
   $flight = { param($id) '{"id":"' + $id + '","run":"r1","width":64,"height":64,"args":["--tunable","x=1"],"delay_s":1,"duration_s":1,"warm_frames":0,' + $quiet + '}' }
   Write-Text (Join-Path $repo 'content/budgets/frame-budgets.json') ('{"format":"engine.frame-budgets.v2","machine":{"device":"stand-in"},' +
     '"tolerance":{"gpu":{"median":{"pct":10,"ms":0.05},"p99":{"pct":20,"ms":0.4}},"cpu":{"median":{"pct":25,"ms":0.1},"p99":{"pct":50,"ms":0.5}}},' +
-    '"occupancy":[' + ((& $flight 'present'), (& $flight 'refuse'), (& $flight 'noframes') -join ',') + '],' +
+    '"occupancy":[' + ((& $flight 'present'), (& $flight 'refuse'), (& $flight 'noframes'), (& $flight 'lockbusy') -join ',') + '],' +
     '"runs":[{"id":"r1","scene":"content/test-scenes/s/scene.json","path":"content/test-scenes/s/path.json","width":16,"height":16,' +
     '"budgets":{"unlocked":{"gpu_ms":{"total":{"median":1,"p99":2}},"baseline":{"by":"t","reason":"t","date":"2026-12-01"}}}}]}')
   Write-Text (Join-Path $repo 'content/test-scenes/s/scene.json') '{}'
@@ -1086,8 +1088,13 @@ exit 0
     $byId = @{}; foreach ($e in @($q1.Verdict.occupancy.entries)) { $byId[$e.id] = $e }
     $qOut = Join-Path $q1.Logs 'batchQ1-occupancy'
     Test-That 'the occupancy step flies the budget file''s flights through the real tool and records each, deciding nothing: the gate is green (T260)' {
-      $q1.Code -eq 0 -and $q1.Verdict.green -and $q1.Verdict.occupancy.recorded -eq 'yes' -and @($q1.Verdict.occupancy.entries).Count -eq 3 -and
+      $q1.Code -eq 0 -and $q1.Verdict.green -and $q1.Verdict.occupancy.recorded -eq 'yes' -and @($q1.Verdict.occupancy.entries).Count -eq 4 -and
         ($q1.Calls -match 'nsys profile (present|refuse|noframes)').Count -eq 3
+    }
+    Test-That 'a card''s lock not had within the step''s 30 minutes: not run, nothing flown, the lock asked for no more (T260''s read)' {
+      $byId['lockbusy'].state -eq 'not run' -and $byId['lockbusy'].why -match 'lock was not had within 30 minutes' -and
+        (@($byId['lockbusy'].lines) -join ' ') -match 'gave up after 30 minutes' -and
+        ($q1.Calls -match 'nsys profile lockbusy').Count -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $qOut 'lockbusy/state.txt'))
     }
     Test-That 'present: recorded and reduced, by starts on a checked tie, the resolve''s row as the read prints it (T260)' {
       $res = @($byId['present'].occupancy.zones | Where-Object { $_.zone -eq 'resolve' })[0]
@@ -1111,7 +1118,7 @@ exit 0
     $env:ENGINE_NSYS = Join-Path $standins 'no-such-nsys.exe'
     $q2 = Invoke-Gate 'batchQ2' ($busyGreen + @{ budgets = 0 }) @('-Skip', 'linux') 'occupancy-absent'
     Test-That 'the capture tool absent: every flight not run with its one line, nothing captured, nothing left, the gate green (T260)' {
-      $q2.Code -eq 0 -and @($q2.Verdict.occupancy.entries | Where-Object { $_.state -eq 'not run' -and $_.why -match 'the capture tool is absent' }).Count -eq 3 -and
+      $q2.Code -eq 0 -and @($q2.Verdict.occupancy.entries | Where-Object { $_.state -eq 'not run' -and $_.why -match 'the capture tool is absent' }).Count -eq 4 -and
         ($q2.Calls -match 'nsys ').Count -eq 0 -and @(Get-ChildItem -LiteralPath (Join-Path $q2.Logs 'batchQ2-occupancy') -Recurse -File | Where-Object { $_.Name -ne 'occupancy.json' }).Count -eq 0
     }
     $q3 = Invoke-Gate 'batchQ3' ($busyGreen + @{ budgets = 0 }) @('-Skip', 'linux,occupancy') 'occupancy-absent'

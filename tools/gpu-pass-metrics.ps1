@@ -97,7 +97,8 @@
           `<Out>/<id>/read.txt` and `<id>/occupancy.json` (`read -ZonesJson`: the by-zone table as
           data), gathered in `<Out>/occupancy.json`. Metrics only: it exits 0 whatever a flight did
           and says in each entry's `state` what that was (recorded; not run, with its one line: nsys
-          absent, nsys refusing for a permission, the machine not quiet, no flight named; no frames;
+          absent, nsys refusing for a permission, the machine not quiet, the card's lock not had
+          within the flight's `lock_timeout_minutes` (30), no flight named; no frames;
           failed). Each flight's raw files are deleted in a `finally` on every way out, and named.
   read -DropRaw deletes the raw files once read, whatever the read did (the coordinator's forest read).
   record samples the card's watts beside the flight (T259; BoardPower.psm1) into power.csv, reduced
@@ -170,7 +171,8 @@ param(
   [string]$ZonesJson = '', # read: the by-zone table of the read by starts also written as JSON to this file (the gate's column, T260)
   [string]$Budget = '', [string]$Preset = 'msvc-release',   # gate: the budget file whose `occupancy` flights are flown, and the build whose engine-view flies them
   [switch]$DropRaw,   # read: delete the capture's raw files (report, export, database) once read, on every way out (T260)
-  [int]$WarmFrames = 0   # record: fly this many frames with no capture first, inside the same lock, so the driver has compiled every pipeline before the window opens (T260); the lease is then 20 minutes
+  [int]$WarmFrames = 0,   # record: fly this many frames with no capture first, inside the same lock, so the driver has compiled every pipeline before the window opens (T260); the lease is then 20 minutes
+  [int]$LockTimeoutMinutes = 240   # record: how long the card's lock is waited for (gpu-lock.ps1 -TimeoutMinutes); a flight that never started under it exits 8. The gate's step waits 30 (T260's read)
 )
 $ErrorActionPreference = 'Stop'
 # One text on every machine: `-f` formats by the thread's culture, and a table this tool prints is
@@ -307,7 +309,7 @@ if ($Action -eq 'record') {
       $lock = Join-Path $PSScriptRoot 'gpu-lock.ps1'
       # A warm-up may compile the resolve cold: one declared 20-minute lease (AGENTS.md's lock rule).
       $minutes = if ($WarmFrames -gt 0) { 20 } else { [math]::Ceiling(($Delay + $Duration) / 60) + 8 }
-      pwsh -NoProfile -File $lock run -Minutes $minutes `
+      pwsh -NoProfile -File $lock run -Minutes $minutes -TimeoutMinutes $LockTimeoutMinutes `
         -Purpose "the per-pass GPU metrics under Nsight (R219, T260)$(if ($WarmFrames -gt 0) { ', after a warm-up: 20 minutes declared for a cold compile' })" -Exec $exec
     }
     $code = $LASTEXITCODE
@@ -329,6 +331,9 @@ if ($Action -eq 'record') {
   #   the refusal is still read here for a machine, or an Nsight, where it is not.
   # Either refusal ends the record with exit 4 and nsys's own words; no agent elevates, writes a
   # registry key or changes a driver setting to get past it.
+  # The wrapper writes state.txt first thing inside the lock: none means nothing flew, most likely the
+  # lock not had within -LockTimeoutMinutes (gpu-lock.ps1 gives up and exits non-zero).
+  if (-not (Test-Path "$Out\state.txt")) { "record: the flight never started (exit $code): the card's lock was not had within $LockTimeoutMinutes minutes, or the wrapper refused before it began"; exit 8 }
   if ($code -eq 6) { "record: refused before the launch, the machine not quiet: $(Get-Content "$Out\state.txt" -Raw)"; exit 6 }
   if ($code -eq 7) { "record: the warm-up flight failed, so nothing was captured; its last lines:"; Get-Content "$Out\warm.log" -Tail 4 -ErrorAction SilentlyContinue; exit 7 }
   $log = (Get-Content "$Out\stdout.log", "$Out\stderr.log" -Raw -ErrorAction SilentlyContinue) -join "`n"
@@ -405,6 +410,9 @@ if ($Action -eq 'gate') {
       if ($f.PSObject.Properties['quiet']) { $rec.MinFreeGb = [double]$f.quiet.min_free_gb; $rec.MinCardFreeGb = [double]$f.quiet.min_card_free_gb; $rec.MaxBusyPct = [double]$f.quiet.max_busy_pct }
       # The warm-up flies inside the capture's own lock, before it (record -WarmFrames): one lease a flight.
       $rec.WarmFrames = if ($f.PSObject.Properties['warm_frames']) { [int]$f.warm_frames } else { 10 }
+      # The card's lock is waited for 30 minutes, not the lock's own four hours: a column that decides
+      # nothing does not hold a gate for a card someone else keeps (T260's read).
+      $rec.LockTimeoutMinutes = if ($f.PSObject.Properties['lock_timeout_minutes']) { [int]$f.lock_timeout_minutes } else { 30 }
       $t = [Diagnostics.Stopwatch]::StartNew(); $t0 = [datetimeoffset]::Now
       # `&`, not `pwsh -File`: an array argument survives only a call in this process.
       $said = @(& $PSCommandPath record @rec *>&1 | ForEach-Object { "$_" })
@@ -423,6 +431,7 @@ if ($Action -eq 'gate') {
       if (Test-Path -LiteralPath (Join-Path $dir 'power.json')) { $e.board_power = Get-Content -LiteralPath (Join-Path $dir 'power.json') -Raw | ConvertFrom-Json }
       if ($code -eq 4) { $e.state = 'not run'; $e.why = 'nsys refused for want of a permission (never retried, never elevated)'; $e.lines = @($said | Where-Object { $_ -match 'ERR_|counter|privilege|permission|administrator|registry' } | Select-Object -First 6); continue }
       if ($code -eq 6) { $e.state = 'not run'; $e.why = 'the machine was not quiet enough at the launch'; $e.lines = @($said | Select-Object -Last 2); continue }
+      if ($code -eq 8) { $e.state = 'not run'; $e.why = "the flight never started: the card's lock was not had within $($rec.LockTimeoutMinutes) minutes, or the wrapper refused"; $e.lines = @($said | Select-Object -Last 4); continue }
       if ($code -ne 0) { $e.why = "record exited $code"; $e.lines = @($said | Select-Object -Last 6); continue }
       $t = [Diagnostics.Stopwatch]::StartNew()
       $zj = Join-Path $dir 'occupancy.json'
