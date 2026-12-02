@@ -151,3 +151,107 @@ The forms read assume the water parallel to its bed and the bed's curvature negl
 - **A face below a lip.** Under the strike depth 3.91 d_c tan²θ the water lands on the face and runs on it as a film ([waterfalls](waterfalls.md#the-path), derived there), past the trusted angle a link, under it the steep form's.
 
 **The rule**, then: a tile's bed is stepped by the steep form where its gradient is between the live ceiling of 0.10 and the trusted angle and no lip lies inside it; a lip, a free nappe and a face past the angle are links; a step-pool or cascade reach, classed by the steady solve, is the baked answer routed. All three tests read the bed's slope and breaks (known at load, and again after an event that changes the bed) and the flow's d_c (live).
+
+**Under the ceiling a form buys nothing.** ADR-0083 asked that Costabile and Maranzoni's Manning adjustment be weighed for the reaches between 0.03 and 0.10 before any steep-slope solver. By §1 the steep form moves a uniform sheet's depth by 0.1 % at 0.03 and 0.6 % at 0.10, and the adjustment that would mimic it is a factor of 1.001 to 1.011 on n (*derived*), all well under the mixed tier's bound of 5 % of the depth. What binds there is the reconstruction (12 % at 0.10 under a 4 cm sheet at 0.25 m, §3) and the grid (steps and clasts, §4), so between 0.03 and 0.10 the answer is **neither the adjustment nor the form**; the mend of §3 and the resistance law are what such a reach would need.
+
+## 6. The variant in this code
+
+**Where a form enters.** Three places of the reference's step, and their mirrors in the card's `water_step.slang`, which is written operand for operand after it:
+
+1. **The face** (`face()` and `face_flux()`): the flux's pressure term and its wave speeds, and the reconstruction's corrected pressures, which carry the bed's push. In the steep form the pressure carries cos²θ, the speeds cos θ (§1), and the reconstruction's balance has to be re-derived for that pressure (§3).
+2. **The cell's update**: unchanged in shape (the difference of the faces' stored fluxes), so conservation stays the faces' property.
+3. **The friction**: the speed along the bed, V = U / cos θ, on the bed's own area; and separately the law (Manning or Ferguson, §3), which is a variant of its own.
+
+Everything else is shared: the state's layout, the edges and their sums, the sources, the ground's take, the carried quantities, the ledger, the dissipation's bookkeeping, the step's length rule (fed the form's speeds), and the determinism rules.
+
+**The shape** (a design, not built). In the reference, the row loops become templates on a form and a friction law, `Conventional` and `SteepSlope`, `Manning` and `Ferguson`, instantiated once each, and `Config` names the pair; the step chooses the instantiation once a step, never a cell, as AGENTS.md asks of a data-selected configuration. On the card the shader already chooses a whole arithmetic by a specialization constant (`k_fixed_ops`); a form is a second one, so a pipeline a form and a law, and a sub-step dispatches each tile's group to its pipeline. A scene with no steep tile never creates the second pipeline or calls the second instantiation.
+
+**The bed's angle, without trigonometry.** cos θ = 1 / √(1 + s²) and sin θ = s cos θ, s the bed's gradient across the face: a square root and a division, which IEEE rounds correctly on the CPU, so the reference stays `hashed` with nothing but what it already uses. Two ways to have it: computed in the step from the bed at each face, which keeps the reference's rule that nothing derived from the bed is kept and costs a root and a division a face on top of the flux's two roots and five divisions (*estimate*: about a third more of the face's dearest operations); or a plane per direction written when the bed changes, 4 to 8 bytes a cell on the card against today's 44.1. The two-dimensional form's own use of the cross-slope (Maranzoni and Tomirotti's two bed-parallel directions) was **not read**, so which gradient enters where is the build's to take from the paper.
+
+**A tile's form, chosen from its bed.** At load, a tile whose bed has any wettable cell steeper than the ceiling of 0.10 is a steep tile; the rest are conventional. By bed and not by water: a bank under the basin's water at load is steep and is stepped steep from the start, so that when the level drops the run down it needs no change (the scene below). An event that changes the bed (a dam removed, a bank scoured) re-chooses the tiles it touches at its own tick, so the choice stays a function of the ticks.
+
+**A seam between forms.** A face's flux must be one number for both its cells or water is made or lost, and on the card each cell computes its own four faces "from the same arguments in the same order" (the shader's header). So a face between a steep and a conventional tile is computed by one form on both sides: the steep one, on the conventional tile's seam row, the same way ADR-0083's edges are rows of their own; or the faces are computed once each (`k_flag_stored_faces` already does that) with the form chosen per face row. The forms differ by at most 1 % of the bed's pressure and 0.5 % of the driving force on a face under 0.10 (*derived*, §1), so a seam between forms on such ground moves momentum by about a percent while the mass stays exact; by Maranzoni and Tomirotti the steep form reduces to the conventional one on small slopes (abstract), and on a flat face it reduces to it bit for bit (cos θ is then exactly 1).
+
+**Sub-steps.** One count a domain (§3), so either the steep reach is a domain of its own joined by an edge, or its fast water sets the gentle tiles' count.
+
+**Determinism.** The reference: `hashed` in both forms (correctly rounded operations only; Ferguson's power through `det::exp` and `det::log`, as the cube root is today); the conventional instantiation keeps today's bytes, held by the two pinned hashes (a dam break's, 11759616244214831310, and the slope's, 17390608002821259899, [water_state](../subsystems/water_state.md), "The cases"). The card: `derived`, as it is (ADR-0080 decision 11); under `k_fixed_ops` the new root and division are built from addition, subtraction and multiplication like the others.
+
+**What a tile of each form costs** (*estimates*, nothing measured): a conventional tile, ADR-0083's 0.00023 ms a frame at one sub-step; a steep tile at 0.25 m about 1.2 to 1.4 times the arithmetic a sub-step, times one or two sub-steps a tick (§3), so about 0.0003 to 0.0006 ms a frame, before the reconstruction's mend, whose cost was not read. A steep tile at 0.125 m covers a quarter of the area at twice the sub-steps. A scene with no steep tile: nothing, no pipeline, no branch, today's bytes.
+
+## 7. The cases that would say "accurate" here
+
+The reference's first cases if the owner goes ahead, in order; each runs on today's scheme first as a reported case (as W199's did), so the failure this page derives is measured before anything changes.
+
+1. **Still water on a steep bed.** A lake against a 45° bank (a step of one cell's width each cell, 0.25 m), dry cells above the shore, and a dry steep slope with no water on it. Bound: **zero** bits moved where every height is a binary fraction, 10⁻¹³ m and 10⁻¹¹ m/s otherwise, and the dry slope dry: the reference's lake cases' bounds, because well-balancing is exact by construction and a steep form whose balance is re-derived must keep it exactly.
+2. **A uniform sheet down a plane at 0.03, 0.10, 0.37, 20°, 30° and 45°**, against the form's own normal depth: the steep form's (q n / √sin θ)^(3/5) normal to the bed, the conventional form's (q n / √tan θ)^(3/5) vertically. Bound: within **5 % of the depth** at 0.25 m, the error falling with the cell (order at least 0.5 from 0.25 to 0.125 m). The 5 % is the mixed tier's retirement bound (ADR-0083 decision 5, max(0.05 E, 1 mm) with E the depth): a live steep tile is held to the baked answer by it, so a scheme that cannot hold its own uniform state within it can never retire. Today's reference is expected to fail from 0.10 (12 %, 64 %, 141 % by §3's transcription). A rough-bed row beside it, Ferguson's law at 40 % against Ferguson's own uniform depth (9 cm at 0.32 m/s on [stream-speed](stream-speed.md)'s table), to the same bound.
+3. **A dam break on a frictionless slope**, at 10°, 30° and 45°, against the exact solution: in a frame moving down the bed with acceleration g sin θ, the problem is Ritter's with gravity g cos θ, so (*derived*) h = (2 c₀ − ξ/t + ½ g sin θ t)² / (9 g cos θ) between ξ_A = ½ g sin θ t² − c₀ t and the front ξ_B = ½ g sin θ t² + 2 c₀ t, c₀ = √(g h₀ cos θ), h normal to the bed and ξ along it; it is Mangeney and others' solution with a friction angle of zero as a package's documentation gives it (secondary). Bound: the flat dry dam break's (an L1 order of at least 0.5 over three grids, the finest grid's relative L1 within the flat case's bound of 0.0058, its measured 0.00502 and 15 %), because a right form and scheme see the flat problem in a moving frame. The conventional form should fail it visibly: its front accelerates 1/cos²θ too fast in the horizontal, twice at 45°, where the exact front from 0.4 m is 20.5 m down the bed after 2 s (*derived*). Ancey and others' finite-volume solution joins it once read.
+4. **A thin sheet down a 45° face from a level reach**: the forest stream's 0.0286 m²/s (11.3 mm normal at 2.5 m/s, Manning 0.02) and the tall fall's 0.333 over 8 m. Bounds: mass to 10⁻¹² of the water involved (every reference case's), the depth past the acceleration length within case 2's 5 %, and the brink's test handing the same face to a link when a drop of 3 d_c is put in its way.
+5. **Roll waves**: a uniform sheet at a Froude number of 1.2 and at 3, perturbed at the inlet by 1 % at a fixed period. Bound: the perturbation decays under the neutral 1.5 and grows over it. Only the sign, because the growth rate's formula was not read; a measured train (Brock's) replaces it once its numbers are.
+6. **A published experiment**: Lauber and Hager's dam breaks to 50 % or Denlinger and O'Connell's 31° flume, its numbers read first; the bound then the measurements' own scatter. Not buildable from what was read.
+7. **The conventional bytes**: the two pinned hashes unchanged by every step above.
+
+## 8. The owner's scene
+
+The scene is on [live-falls-grounding](live-falls-grounding.md#the-owners-choices-and-the-scene-they-ask-the-water-to-be-held-to-2026-12-02). Beat by beat, what each needs of the steep form, of the link, or of neither:
+
+| beat | the steep form | the link | neither, owed elsewhere |
+|---|---|---|---|
+| a river fall and a few streams into the basin | a stream that reaches the basin down a smooth steep bank | the fall (a free nappe) | boulder feeders: the baked answer routed |
+| the stream below the dam to its fall | the dam's spillway face, a smooth chute, within the trusted angle (its film past it is a link); the weir's crest is an edge (W176's check) | the outlet's fall | — |
+| the gates open: jets from the dam's foot | the jets' water on a steep apron below, if steep | — | **the outlet under a head** (the orifice's Q = C_d A √(2 g h), not grounded here) and the jet in the air |
+| the scripted break | the wave down the steep valley below the dam: case 3 exactly, with §3's front problem the first thing it meets | where the wave goes over a lip | the dam's removal as an authored change of the bed at a tick (an event on the world clock) |
+| the feeding river's mouth becomes a fall or steep rocks as the basin drops; the feeding fall grows taller | the run down a newly exposed bank under the trusted angle | a newly exposed cliff or lip; the taller fall | see below |
+| the surge down the outlet river and its fall | steep smooth reaches at ten times the discharge (Froude numbers rise: roll waves there are the flow's) | the fall at ten times (W257's limit) | boulder reaches: routing |
+| obstacles in the flow, and ones the surge reaches | wetting a steep obstacle's face: §3's front problem | — | the obstacles' look by the live flow (S103 keys on the solved numbers) |
+| the settle to calm | a steep tile retires only if its settled sheet is within the bound of the baked answer: impossible on today's reconstruction (64 % at 0.37), so the mend is owed before a steep tile can retire | — | — |
+
+**A fall that appears, or whose drop changes, at run time** (found while the falls were designed: today the lip-to-foot pairs are found once and a link's delay √(2H/g) is fixed at load). What a steep-slope form changes about it:
+
+- **Where the newly exposed ground is a slope the form is trusted on, no fall appears at all.** The river runs on down the bank the basin uncovers, and the step carries it: no pair to find, no delay to fix, and a run that lengthens as the level drops needs nothing re-found, because the bank's cells are in the domain from load and (by bed, not by water) already a steep tile. Without the form, that run is either a live reach past ADR-0083's ceiling, which is forbidden, or a routed baked reach whose stations were solved at the old level, which is wrong.
+
+What it does not change:
+
+- **Where the exposed ground is a cliff or a lip, the water leaves the bed**, and no form holds it: a link is still needed, and the link must do three things today's does not. Its **lips are found at load from the bed** (every convex break inside a live area where some level could leave a drop of 3 d_c: a property of the bed alone) and **become falls at run time** when water crosses them with the foot's live level at least 3 d_c below. Its **drop is the lip less the foot's live level**, so √(2H/g) changes while water is in flight: each tick's lip sum is tagged at launch with its landing time from that tick's H, and the ring releases by landing time rather than by a fixed delay; launches land in order while the delay changes slower than time itself, which for a basin falling 0.5 m/s under a 5 m drop is a rate of 0.05 (*derived*, d√(2H/g)/dt = (dH/dt) / √(2 g H)). Its **foot moves** with the level, the projectile's landing recomputed from the live H. The feeding fall growing taller is the same: a live H on a fixed lip.
+
+## 9. The verdict
+
+**What a steep-slope form would represent accurately on this grid**, once the reconstruction is mended: a sheet of water on a smooth bed between 0.10 and the trusted angle (a dam's face, a spillway, a bare slab, a bank the water newly runs down), its depth and speed by the physics the sources read assume, and a dam break's front down such a slope, which no other method on these pages carries. On a rough steep bed it adds little to what the resistance law gives (§3: the depth there is set by Ferguson's law, not by cos θ).
+
+**What it would not**: anything a 0.25 m cell or a depth-averaged form cannot hold: a step-pool or cascade reach's steps, pools and nappes (§4), a brink's curvature, a free nappe or a face past the trusted angle (§5), the air in a steep chute's white water (§1). Those stay the baked answer routed, and links.
+
+**What it cannot do on today's reconstruction**: anything above about 0.10 under a sheet a few centimetres thick. The scheme's error (64 % at 0.37, 141 % at 45°, at 0.25 m) is larger than the form's correction (8 % and 57 %), so the first work is the reconstruction, not the form.
+
+**What only a prototype in the reference settles**: whether a mended reconstruction holds case 2 within 5 % at 0.25 m, up to which angle; whether the reference grows roll waves over a Froude number of 1.5 and not under it; and the steep tile's cost. The sources read give no error in numbers for any steep form against a measurement.
+
+**The owner's choices**, each with what it costs and a recommendation:
+
+1. **The steepest slope the form is trusted to.** *(a)* **30°**, inside the experiments read (31° and 26.6°, abstracts): a chute or a dam face steeper than that is a link. *(b)* 20°, where the form starts to differ (8 % in depth): it would buy little over the conventional form and leave most dam faces to links. *(c)* 45°, which takes most dam faces and spillways but is past every experiment read. *Recommended*: (a), reopened when an experiment past it is read and case 2 holds there.
+2. **The cell class of a steep tile.** *(a)* **0.25 m**, with the reconstruction mended and the friction law chosen per tile: about 1.2 to 2.8 times a gentle tile's cost a frame (*estimate*, §6), no steps held. *(b)* 0.125 m: eight times the cost an area, still no step every two cells and no nappe. *(c)* 0.0625 m: sixty-four times. *Recommended*: (a); a finer class only if case 2 fails at 0.25 m with the mend and passes finer.
+3. **Routing as the fallback where the form is not trusted.** *(a)* **Routing (W256's (b)) for step-pool and cascade reaches, the steep form for smooth steep beds**, links for lips, nappes and faces past the angle. *(b)* The steep form on every reach past 0.10 with Ferguson's law as its resistance, no routing: one method, but a boulder reach drawn as a smooth sheet with nothing gained over the baked look. *(c)* Routing only, no steep form: cheapest, and the scene's dam-break wave down the valley and its exposed banks then have no live water. *Recommended*: (a).
+4. **The order of the work.** *(a)* **The reconstruction's mend first, as a row of its own beside W199**, held by cases 1 and 2 in the conventional form, then the form. *(b)* The form first, on today's reconstruction, judged later: it would fail case 2 for the scheme's reason and say nothing about the form. *Recommended*: (a). W199's candidate keeps frictionless moving states and was not read to hold a friction-balanced sheet, so it is not assumed to be the mend.
+
+**The work that follows**, in order:
+
+1. Read whole one reconstruction mend (Chen and Noelle's, or Xia and others'), Maranzoni and Tomirotti's two parts through a readable copy, and Lauber and Hager's or Denlinger and O'Connell's numbers.
+2. In the reference, cases 1, 2 and 3 on today's scheme as reported cases, measuring what this page derived.
+3. The mend in the reference, held by cases 1 and 2 in the conventional form and the pinned hashes.
+4. The friction law as a compile-time variant (Ferguson's), held by case 2's rough-bed row.
+5. The steep form as a compile-time variant of the reference with its own balance, held by cases 1 to 5; then the trusted angle chosen on the measured numbers, and the record W256 owes says where the form runs.
+6. The card's variant by a specialization constant, held to the reference; a tile's form at load and at a bed's event; seams between forms; steep reaches as domains of their own or their sub-steps counted.
+7. The link's lips found at load and opened at run time, with a live drop and a landing time a launch.
+8. The owner's scene, once the outlet under a head and the dam's removal as an event are grounded and built.
+
+## Sources, and their terms
+
+Read on 2026-12-02 through the fetch and search tools; numbers, equations and facts only, in this page's words. How far each was read is in the tables of §1, §2 and §3.
+
+| source | terms, as found |
+|---|---|
+| Delestre and others (2012), arXiv 1206.4986 | arXiv's licence link on the rendering, no statement in the text |
+| Morales de Luna and others (2013), arXiv 1210.6265 | arXiv's non-exclusive distribution licence |
+| Maranzoni and Tomirotti (2022, 2023); Costabile and Maranzoni (2026) | the repository: all rights reserved unless stated; Part I's post-print listed as "Creative Commons" with no variant (not read) |
+| Hergarten and Robl (2015) | CC BY 3.0 |
+| Denlinger and O'Connell (2008); Ancey and others (2008); Lauber and Hager (1998) | the abstracts as their pages show them; no licence stated |
+| Mangeney and others (2000), through a package's documentation | no licence stated on the page |
+| Ponce and Maisner (2015, after 1993) | no statement on the page |
+| Chen and Noelle (2017); Xia and others (2017); Bouchut and Westdickenberg (2004); Juez and others (2013); Dressler (1949); Brock (1969) | search summaries only: nothing pinned from them alone |
