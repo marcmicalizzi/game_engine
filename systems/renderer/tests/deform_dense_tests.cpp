@@ -276,8 +276,8 @@ void draw_side(gfx::Device& device, const SceneDesc& desc, ShadowMode shadows, b
       buffers += gfx::buffers_created_on_thread() - b0;
     }
   }
-  MESSAGE((dense ? "dense" : "runs") << ": " << allocations << " allocations and " << buffers
-                                     << " buffers over three settled frames");
+  MESSAGE(std::string(dense ? "dense" : "runs") << ": " << allocations << " allocations and "
+                                                << buffers << " buffers over three settled frames");
   CHECK(allocations == 0);
   CHECK(buffers == 0);
   // **Every block the compared frame names is one it wrote**: the three pools are filled with the
@@ -408,13 +408,13 @@ void draw_side(gfx::Device& device, const SceneDesc& desc, ShadowMode shadows, b
     if (dense) check_list(k_visible_runs, scene.cascade_base(0), placed);
   }
   std::sort(out.blocks.begin(), out.blocks.end());
-  MESSAGE((dense ? "dense" : "runs")
-          << (out.maps ? ", the maps" : ", no maps") << ": " << out.entries << " camera entries, "
-          << out.cascade_entries << " cascade entries, " << out.blocks.size() << " blocks ("
-          << out.cascade_blocks << " the cascades'); rigid " << out.kinds[0] << ", terrain "
-          << out.kinds[1] << ", sway " << out.kinds[2] << ", skin " << out.kinds[4] << ", other "
-          << out.kinds[7] << "; " << out.unwritten << " blocks unwritten, " << out.lists
-          << " lists held to their placed entries");
+  MESSAGE(std::string(dense ? "dense" : "runs")
+          << std::string(out.maps ? ", the maps" : ", no maps") << ": " << out.entries
+          << " camera entries, " << out.cascade_entries << " cascade entries, " << out.blocks.size()
+          << " blocks (" << out.cascade_blocks << " the cascades'); rigid " << out.kinds[0]
+          << ", terrain " << out.kinds[1] << ", sway " << out.kinds[2] << ", skin " << out.kinds[4]
+          << ", other " << out.kinds[7] << "; " << out.unwritten << " blocks unwritten, "
+          << out.lists << " lists held to their placed entries");
 }
 
 }  // namespace
