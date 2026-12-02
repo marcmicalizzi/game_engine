@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W258",
+  "reason": "W258: the experiments index names the steep-slope form study's page, one line",
+  "date": "2026-12-02",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/README.md": 586
+  }
+}
