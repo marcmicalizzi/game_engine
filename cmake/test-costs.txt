@@ -47,7 +47,6 @@ scatter * 10  # b66-msvc-debug
 scene_collision.gpu * 2  # b66-msvc-debug, collision_draw_tests.cpp's cases (T170)
 tools.game_sdk * 68  # b66-msvc-debug
 volumetrics * 11  # b66-msvc-debug
-water * 119  # b66-msvc-debug
 engine_view authored_view_tests.cpp 840  # b81-msvc-debug
 engine_view mesh_view_tests.cpp 795  # b81-msvc-debug
 engine_view game_view_tests.cpp 563  # b81-msvc-debug
@@ -252,3 +251,27 @@ renderer tile_layout_tests.cpp 1  # b81-msvc-debug
 renderer vertex_id_tests.cpp 1  # b81-msvc-debug
 renderer visibility_tie_tests.cpp 1  # b81-msvc-debug
 renderer wind_places_tests.cpp 1  # b81-msvc-debug
+water reflect_scene_tests.cpp 407  # b82-msvc-debug
+water swash_scene_tests.cpp 119  # b82-msvc-debug
+water channel_light_scene_tests.cpp 97  # b82-msvc-debug
+water wind_scene_tests.cpp 60  # b82-msvc-debug
+water water_scene_tests.cpp 52  # b82-msvc-debug
+water resolve_class_water_tests.cpp 43  # b82-msvc-debug
+water dry_bank_scene_tests.cpp 36  # b82-msvc-debug
+water shore_scene_tests.cpp 30  # b82-msvc-debug
+water wet_ground_scene_tests.cpp 9  # b82-msvc-debug
+water water_tests.cpp 8  # b82-msvc-debug
+water wind_street_tests.cpp 8  # b82-msvc-debug
+water outline_index_tests.cpp 6  # b82-msvc-debug
+water query_tests.cpp 6  # b82-msvc-debug
+water refract_scene_tests.cpp 5  # b82-msvc-debug
+water live_body_scene_tests.cpp 4  # b82-msvc-debug
+water channel_scene_tests.cpp 3  # b82-msvc-debug
+water live_body_shore_tests.cpp 3  # b82-msvc-debug
+water channel_index_tests.cpp 2  # b82-msvc-debug
+water swash_tests.cpp 2  # b82-msvc-debug
+water channel_tests.cpp 1  # b82-msvc-debug
+water fill_tests.cpp 1  # b82-msvc-debug
+water lifted_tail_tests.cpp 1  # b82-msvc-debug
+water outline_tests.cpp 1  # b82-msvc-debug
+water tileset_ground_tests.cpp 1  # b82-msvc-debug

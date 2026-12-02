@@ -22,7 +22,12 @@ engine_module(NAME water LAYER systems OPTIONAL WHOLE_ARCHIVE
 # GLB, the generator through the registry, and the renderer's material packing; no device.
 # water_scene_tests.cpp: the renderer's reader over a scene with a `water` block (meshes, instances,
 # materials, the collision mark), and on a GPU the oasis pool's captures with and without it.
-engine_module_tests(NAME water
+#
+# PARTS 3 (T268): the suite's own work reached 911 s in msvc-debug at gate b82, about 560 s of it
+# the driver's first compiles of the water resolve's pipelines (R205; the traced one with terrain
+# 286 s), past a GPU test's 600 s of work, and it timed out in msvc-no-ecs behind the other suites'
+# holds. Dealt by cmake/test-costs.txt, the parts are 407, 249 and 249 s by that gate's seconds.
+engine_module_tests(NAME water PARTS 3
   SOURCES tests/water_tests.cpp tests/query_tests.cpp tests/water_scene_tests.cpp tests/fill_tests.cpp tests/shore_scene_tests.cpp tests/size_table.cpp tests/swash_tests.cpp tests/swash_scene_tests.cpp
           tests/channel_tests.cpp tests/channel_scene_tests.cpp tests/reflect_scene_tests.cpp
           tests/wet_ground_scene_tests.cpp

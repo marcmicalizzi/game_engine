@@ -908,7 +908,14 @@ wrongly left out queues in the lock.
 
 `engine_module_tests(... PARTS <n>)` and now `engine_app(... E2E_PARTS <n>)` register one executable
 as `<name>.1` to `<name>.<n>`, each running its own source files' cases through doctest's
-`--source-file=` filter. `engine_view` has four parts and `gfx` two (with `renderer`'s four). The
+`--source-file=` filter. `engine_view` has four parts and `gfx` two (with `renderer`'s four), and
+`water` three since gate b82 (T268, 2026-12-02): its own work was 911 s in `msvc-debug` with no
+wait, about 560 s of it the driver's first compiles of the water resolve's pipelines (the traced
+one with terrain 286 s, the traced one 88 and 94 s, the plain one 25 s twice; roadmap R205), and it
+timed out at 2,400 s in `msvc-no-ecs` behind 1,491 s of the other suites' holds. The compiles were
+no slower than gate b81's (288 s, 90 s, 25 s); that gate's `msvc-debug` was answered from the
+driver's cache for two of them and this one's for none, 87 minutes after `msvc-no-ecs` compiled
+the same module. The
 deal (`_engine_test_parts`, `cmake/EngineModule.cmake`, calling `engine_deal_test_files` in
 `cmake/EngineTestDeal.cmake`, which needs no project, so `tools/test-costs.ps1 -Predict` and
 `tools.test_costs` run the configure's own deal in script mode rather than a copy of it):
