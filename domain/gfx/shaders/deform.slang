@@ -844,11 +844,14 @@ bool live_cell_level(WaterLiveGrid grid, uint x, uint z, out float level) {
 // wet-to-dry triangle lies on the surface and meets the ground where the surface does, and a film
 // thinning towards the bank more slowly than a plane stands the vertex at its bed, never diving
 // to the park as its rise crosses the bed. Where no wet neighbour is a bank it is a dry floor below
-// the water a front has not reached, and it parks, so no sheet runs ahead of a front; a dry vertex
-// with no wet neighbour parks under the bed. So no dry vertex stands over its own bed, nor more
-// than the park over a wet neighbour's level. The normal is the central difference of the wet
-// 4-neighbours' levels (one-sided where a neighbour is dry or off the grid, flat where neither
-// side is wet).
+// the water a front has not reached, and it sinks under its bed by the least excess of a wet
+// neighbour (the lower of its level and its carried level, over the bed) and by the park at most
+// (W242): the excess is zero where a neighbour turns bank, so the drawn front never steps, an even
+// film's edge lies at the cells' face, and a front deeper than the park parks, so no sheet runs
+// ahead of a front; a dry vertex with no wet neighbour parks under the bed. So no dry vertex stands
+// over its own bed, nor more than the park over a wet neighbour's level. The normal is the central
+// difference of the wet 4-neighbours' levels (one-sided where a neighbour is dry or off the grid,
+// flat where neither side is wet).
 void live_water_vertex(WaterLiveGrid grid, float3 rest, out float3 moved, out float3 normal) {
   const float fx = floor((rest.x - grid.origin_x) / grid.cell_m);
   const float fz = floor((rest.z - grid.origin_z) / grid.cell_m);
@@ -873,9 +876,9 @@ void live_water_vertex(WaterLiveGrid grid, float3 rest, out float3 moved, out fl
   float y = self;
   if (!wet) {
     const float ground = grid.level_offset + live_cell_bed(grid, x, z);
-    y = ground - grid.park_m;
     bool bank = false;
     float lowest = 0.0;
+    float sink = grid.park_m;
     for (uint k = 0; k < 6; ++k) {
       if (!n_wet[k]) continue;
       float carried = n_level[k];
@@ -891,9 +894,11 @@ void live_water_vertex(WaterLiveGrid grid, float3 rest, out float3 moved, out fl
         const float at = min(carried, ground);
         lowest = bank ? min(lowest, at) : at;
         bank = true;
+      } else {
+        sink = min(sink, min(n_level[k], carried) - ground);
       }
     }
-    if (bank) y = lowest;
+    y = bank ? lowest : ground - sink;
   }
   moved = float3(rest.x, y, rest.z);
   float2 grad = float2(0.0, 0.0);

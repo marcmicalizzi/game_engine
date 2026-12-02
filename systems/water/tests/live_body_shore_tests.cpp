@@ -152,9 +152,20 @@ struct Edge {
   u32 water_dry_side = 0;  // ... whose point lies on the dry side by more than the tolerance
 };
 
-// Draws `bank` once on the device the case's profile gives and measures the drawn waterline.
-// False with `why` where the renderer cannot run here.
-bool measure(const Bank& bank, Edge& out, std::string& why) {
+// The camera every case draws from: straight down from over the grid's centre, the image's up
+// towards -z.
+Camera overhead() {
+  Camera camera;
+  camera.position = WorldPos{0.0, k_eye_height, 0.0};
+  camera.target = WorldPos{0.0, 0.0, -0.01};
+  return camera;
+}
+
+// Draws the ramp of `bank` under the grid body standing on the state `bed` and `depth` (cell
+// (i, j) at j * k_cells + i, the bed over the datum) once, on the device the case's profile
+// gives, from `overhead()`: ids and depth. False with `why` where the renderer cannot run here.
+bool draw(const Bank& bank, const std::vector<f32>& bed, const std::vector<f32>& depth,
+          CapturedFrame& frame, u32& water_instance, std::string& why) {
   const test::TempDir tmp("water_live_body_shore");
   {
     std::ofstream scene(tmp.file("scene.json"), std::ios::binary);
@@ -185,25 +196,12 @@ bool measure(const Bank& bank, Edge& out, std::string& why) {
     device.destroy();
     return false;
   }
-  u32 water_instance = ~0u;
+  water_instance = ~0u;
   for (u32 i = 0; i < data.instances.size(); ++i) {
     const u32 mesh = data.instances[i].mesh;
     if (mesh < data.mesh_info.size() && data.mesh_info[mesh].water.has_value()) water_instance = i;
   }
   REQUIRE(water_instance != ~0u);
-  // The state: the bed is the ramp's plane at each cell's centre, over the datum; the depth the
-  // surface less the bed where that is positive.
-  std::vector<f32> bed(u64{k_cells} * k_cells);
-  std::vector<f32> depth(bed.size(), 0.0f);
-  for (u32 j = 0; j < k_cells; ++j) {
-    for (u32 i = 0; i < k_cells; ++i) {
-      const f64 x = k_corner + (static_cast<f64>(i) + 0.5) * k_cell_m;
-      const f64 z = k_corner + (static_cast<f64>(j) + 0.5) * k_cell_m;
-      const f64 g = ground_at(bank, x, z);
-      bed[u64{j} * k_cells + i] = static_cast<f32>(g);
-      depth[u64{j} * k_cells + i] = static_cast<f32>(std::max(surface_at(bank, x, z) - g, 0.0));
-    }
-  }
   constexpr gfx::BufferUsage k_usage =
       gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
   gfx::BufferResource state_buffer;
@@ -214,11 +212,8 @@ bool measure(const Bank& bank, Edge& out, std::string& why) {
   REQUIRE_MESSAGE(
       gfx::upload_buffer(device, bed.data(), bed.size() * sizeof(f32), k_usage, bed_buffer, &error),
       error);
-  CapturedFrame frame;
   bool ok = false;
-  Camera camera;
-  camera.position = WorldPos{0.0, k_eye_height, 0.0};
-  camera.target = WorldPos{0.0, 0.0, -0.01};  // straight down, the image's up towards -z
+  const Camera camera = overhead();
   {
     GpuScene scene;
     REQUIRE_MESSAGE(scene.create(device, data, resolved, &error), error);
@@ -243,9 +238,14 @@ bool measure(const Bank& bank, Edge& out, std::string& why) {
   gfx::destroy_buffer(device, state_buffer);
   device.destroy();
   REQUIRE_MESSAGE(ok, error);
+  return true;
+}
 
-  // The eye's ray through a pixel position, as core/math's look_at and the reversed-Z perspective
-  // make it (the viewport flipped: row 0 is the top), met with the water's surface.
+// The eye's ray through a pixel position of `overhead()`, as core/math's look_at and the
+// reversed-Z perspective make it (the viewport flipped: row 0 is the top), met with the water's
+// surface of `bank`.
+void pixel_point(const Bank& bank, f64 px, f64 py, f64& x, f64& z) {
+  const Camera camera = overhead();
   const f64 ex = camera.position.x;
   const f64 ey = camera.position.y;
   const f64 ez = camera.position.z;
@@ -260,19 +260,39 @@ bool measure(const Bank& bank, Edge& out, std::string& why) {
   const f64 u[3] = {s[1] * f[2] - s[2] * f[1], s[2] * f[0] - s[0] * f[2],
                     s[0] * f[1] - s[1] * f[0]};
   const f64 t = std::tan(static_cast<f64>(camera.fov_y) * 0.5);
-  const auto point = [&](f64 px, f64 py, f64& x, f64& z) {
-    const f64 nx = 2.0 * px / k_side - 1.0;
-    const f64 ny = 1.0 - 2.0 * py / k_side;
-    const f64 d[3] = {f[0] + nx * t * s[0] + ny * t * u[0], f[1] + nx * t * s[1] + ny * t * u[1],
-                      f[2] + nx * t * s[2] + ny * t * u[2]};
-    x = ex;
-    z = ez;
-    for (u32 k = 0; k < 4; ++k) {  // the surface's height where the ray meets it
-      const f64 reach = (surface_at(bank, x, z) - ey) / d[1];
-      x = ex + d[0] * reach;
-      z = ez + d[2] * reach;
+  const f64 nx = 2.0 * px / k_side - 1.0;
+  const f64 ny = 1.0 - 2.0 * py / k_side;
+  const f64 d[3] = {f[0] + nx * t * s[0] + ny * t * u[0], f[1] + nx * t * s[1] + ny * t * u[1],
+                    f[2] + nx * t * s[2] + ny * t * u[2]};
+  x = ex;
+  z = ez;
+  for (u32 k = 0; k < 4; ++k) {  // the surface's height where the ray meets it
+    const f64 reach = (surface_at(bank, x, z) - ey) / d[1];
+    x = ex + d[0] * reach;
+    z = ez + d[2] * reach;
+  }
+}
+
+// Draws `bank` under still or gently flowing water once and measures the drawn waterline. False
+// with `why` where the renderer cannot run here.
+bool measure(const Bank& bank, Edge& out, std::string& why) {
+  // The state: the bed is the ramp's plane at each cell's centre, over the datum; the depth the
+  // surface less the bed where that is positive.
+  std::vector<f32> bed(u64{k_cells} * k_cells);
+  std::vector<f32> depth(bed.size(), 0.0f);
+  for (u32 j = 0; j < k_cells; ++j) {
+    for (u32 i = 0; i < k_cells; ++i) {
+      const f64 x = k_corner + (static_cast<f64>(i) + 0.5) * k_cell_m;
+      const f64 z = k_corner + (static_cast<f64>(j) + 0.5) * k_cell_m;
+      const f64 g = ground_at(bank, x, z);
+      bed[u64{j} * k_cells + i] = static_cast<f32>(g);
+      depth[u64{j} * k_cells + i] = static_cast<f32>(std::max(surface_at(bank, x, z) - g, 0.0));
     }
-  };
+  }
+  CapturedFrame frame;
+  u32 water_instance = ~0u;
+  if (!draw(bank, bed, depth, frame, water_instance, why)) return false;
+  const auto point = [&](f64 px, f64 py, f64& x, f64& z) { pixel_point(bank, px, py, x, z); };
   const f64 inner = 2.5;  // a cell and more inside the grid's outermost centres
   const auto is_water = [&](u32 p) { return frame.ids[u64{p} * k_id_words] == water_instance; };
   const auto covered = [&](u32 p) { return frame.depth[p] > 0.0f; };
@@ -328,6 +348,69 @@ void hold(const Bank& bank, const char* name) {
   CHECK(edge.worst <= k_tolerance);
 }
 
+// W242: a front over the flat floor (the ramp level at the block's level, the bed the same), a
+// band of three rows to each ratio of the depth beyond the tip to the tip's own 2 mm, the tip in
+// column 12 and dry from 13. Where the state's cells say the water ends: an even film at the face
+// between the tip's cell and the dry one, half a cell on; a film falling to its tip, where its
+// surface carried on meets the floor, 1 / (r - 1) of a cell on from r = 2; between them the dry
+// vertex sinks by the least excess, so the edge lies 1 / (3 - r) of a cell on and meets the bank
+// rule's at r = 2. Until W242 a floor vertex parked, and the edge lay 0.04 of a cell on up to
+// r = 2 and the whole cell at 2: a step of 0.96 of a cell.
+constexpr f64 k_front_ratios[7] = {1.0, 1.5, 1.9, 1.98, 2.02, 2.5, 3.0};
+
+f64 front_edge_expected(f64 r) {
+  if (r <= 1.0) return 0.5;
+  return r < 2.0 ? 1.0 / (3.0 - r) : 1.0 / (r - 1.0);
+}
+
+// The drawn edge of each band, cells from the tip's centre along +x (-1 where none was found).
+bool measure_fronts(f64 (&edges)[7], std::string& why) {
+  constexpr Bank k_flat{0.0, 0.0, 0.0};
+  constexpr u32 k_tip = 12;
+  constexpr f32 k_film = 0.002f;
+  std::vector<f32> bed(u64{k_cells} * k_cells, static_cast<f32>(k_level));
+  std::vector<f32> depth(bed.size(), 0.0f);
+  for (u32 j = 0; j < k_cells; ++j) {
+    const u32 band = std::min((std::max(j, 2u) - 2u) / 3u, 6u);
+    for (u32 i = 0; i <= k_tip; ++i) {
+      depth[u64{j} * k_cells + i] =
+          i == k_tip ? k_film
+                     : (i + 1 == k_tip ? static_cast<f32>(k_front_ratios[band]) * k_film : 0.05f);
+    }
+  }
+  CapturedFrame frame;
+  u32 water_instance = ~0u;
+  if (!draw(k_flat, bed, depth, frame, water_instance, why)) return false;
+  const auto is_water = [&](u32 p) { return frame.ids[u64{p} * k_id_words] == water_instance; };
+  const auto covered = [&](u32 p) { return frame.depth[p] > 0.0f; };
+  const f64 tip_x = k_corner + (static_cast<f64>(k_tip) + 0.5) * k_cell_m;
+  for (u32 band = 0; band < 7; ++band) {
+    edges[band] = -1.0;
+    // The band's first row, whose dry vertex reads its band alone (the diagonal reaches the next
+    // row and the cell beyond it the one after): a pixel row a sixteenth of a cell towards +z of
+    // its centres, on the triangles between it and the band's second row.
+    const f64 row_z = k_corner + (static_cast<f64>(2 + 3 * band) + 0.5) * k_cell_m;
+    u32 py = 0;
+    for (; py < k_side; ++py) {
+      f64 x = 0.0;
+      f64 z = 0.0;
+      pixel_point(k_flat, 0.5 * k_side, py + 0.5, x, z);
+      if (z > row_z + k_cell_m / 16.0) break;
+    }
+    REQUIRE(py < k_side);
+    for (u32 px = 0; px + 1 < k_side; ++px) {
+      const u32 p = py * k_side + px;
+      if (!covered(p) || !covered(p + 1) || !is_water(p) || is_water(p + 1)) continue;
+      f64 x = 0.0;
+      f64 z = 0.0;
+      pixel_point(k_flat, px + 1.0, py + 0.5, x, z);
+      const f64 cells = (x - tip_x) / k_cell_m;
+      if (cells > -0.5 && cells < 1.5) edges[band] = cells;
+    }
+  }
+  return true;
+}
+
 }  // namespace
 
 TEST_CASE("water live body: a 3 degree bank's waterline lies on the depth's zero along the grid") {
@@ -344,6 +427,24 @@ TEST_CASE(
     "water live body: a 3 degree bank's waterline lies on the depth's zero under a surface "
     "falling to the shore") {
   hold(Bank{3.0, 20.0, 1.0 / 300.0}, "3 degrees turned 20 under a 1:300 fall");
+}
+
+TEST_CASE("water live body: a front over a dry floor arrives without a step") {
+  f64 edges[7] = {};
+  std::string why;
+  if (!measure_fronts(edges, why)) {
+    MESSAGE("renderer unavailable here: " << why);
+    return;
+  }
+  for (u32 band = 0; band < 7; ++band) {
+    const f64 want = front_edge_expected(k_front_ratios[band]);
+    MESSAGE("ratio " << k_front_ratios[band] << ": the drawn edge " << edges[band]
+                     << " cells on from the tip's centre, the state's " << want);
+    CHECK(edges[band] >= 0.0);
+    CHECK(std::fabs(edges[band] - want) <= k_tolerance);
+  }
+  // Either side of r = 2, where the tip's carried level crosses the floor: no step.
+  CHECK(std::fabs(edges[3] - edges[4]) <= k_tolerance);
 }
 
 #endif  // ENGINE_WATER_TESTS_DUNES

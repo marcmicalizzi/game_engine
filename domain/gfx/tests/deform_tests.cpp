@@ -1484,8 +1484,9 @@ TEST_CASE("deform: a live water body stands at the bed plus the depth its state 
   // and carries each wet one's level a cell on by its rise from the cell beyond it, kept within the
   // park depth of the level either way; a wet neighbour is a bank where its level or its carried
   // level is not over the vertex's ground, the vertex stands at the lowest of the banks' carried
-  // levels, none over its ground, and it parks where no wet neighbour is a bank (a floor below the
-  // water).
+  // levels, none over its ground; where no wet neighbour is a bank (a floor below the water) it
+  // sinks under its ground by the least excess of a wet neighbour, the lower of its level and its
+  // carried level over the ground, and by the park at most (W242).
   struct Expected {
     f32 y = 0.0f;
     bool wet = false;
@@ -1494,6 +1495,8 @@ TEST_CASE("deform: a live water body stands at the bed plus the depth its state 
     bool level_bank = false;  // ... and one of them has its own level not over the ground
     f32 low_level = 0.0f;     // ... the lowest of their own levels
     f32 ground = 0.0f;        // a dry vertex's own bed, in mesh space
+    bool on_floor = false;    // ... beside water, and no wet neighbour a bank
+    f32 excess = 0.0f;        // ... the least excess of its wet neighbours over the ground
     Vec3 normal{};
     bool interior = false;  // wet with all four neighbours wet: the central difference
   };
@@ -1524,9 +1527,9 @@ TEST_CASE("deform: a live water body stands at the bed plus the depth its state 
     if (!e.wet) {
       e.ground = grid.level_offset + b[z * k_grid + x];
       const f32 parked = e.ground - grid.park_m;
-      e.y = parked;
       bool bank = false;
       f32 lowest = 0.0f;
+      f32 sink = grid.park_m;
       for (u32 k = 0; k < 6; ++k) {
         if (!w[k]) continue;
         e.low_level = e.beside ? std::min(e.low_level, n[k]) : n[k];
@@ -1544,9 +1547,15 @@ TEST_CASE("deform: a live water body stands at the bed plus the depth its state 
           const f32 at = std::min(carried, e.ground);
           lowest = bank ? std::min(lowest, at) : at;
           bank = true;
+        } else {
+          const f32 over = std::min(n[k], carried) - e.ground;
+          e.excess = e.on_floor ? std::min(e.excess, over) : over;
+          e.on_floor = true;
+          sink = std::min(sink, over);
         }
       }
-      if (bank) e.y = lowest;
+      e.on_floor = e.on_floor && !bank;
+      e.y = bank ? lowest : e.ground - sink;
       e.at_level = e.y != parked;
     }
     e.interior = e.wet && w[0] && w[1] && w[2] && w[3];
@@ -1564,7 +1573,7 @@ TEST_CASE("deform: a live water body stands at the bed plus the depth its state 
                          const Vector<u32>& words, const char* what, bool bank) {
     u32 wet = 0, beside_level = 0, beside_parked = 0, parked = 0, wrong = 0, moved_xz = 0;
     u32 interior = 0, normal_wrong = 0, over_bed = 0, wet_wrong = 0, over_level = 0;
-    u32 bank_parked = 0;
+    u32 bank_parked = 0, floor_sunk = 0, shallow_floor = 0;
     f32 worst_normal = 0.0f;
     for (u32 e = 0; e < cut_count; ++e) {
       const geometry::ClusterDesc& c = scene.lod.mesh.clusters[scene.cut[e]];
@@ -1587,6 +1596,12 @@ TEST_CASE("deform: a live water body stands at the bed plus the depth its state 
         // the ground).
         if (want.beside && got[slot * 3 + 1] > want.low_level + grid.park_m) ++over_level;
         if (want.level_bank && !want.at_level) ++bank_parked;
+        // And (W242) a floor beside water sinks no further under its ground than the least
+        // excess of a wet neighbour, so the drawn front does not step as one turns bank.
+        if (want.on_floor && want.excess < grid.park_m) {
+          ++shallow_floor;
+          if (got[slot * 3 + 1] < want.ground - want.excess) ++floor_sunk;
+        }
         if (std::fabs(got[slot * 3] - rx) > 1e-5f * (1.0f + std::fabs(rx)) ||
             std::fabs(got[slot * 3 + 2] - rz) > 1e-5f * (1.0f + std::fabs(rz)))
           ++moved_xz;
@@ -1614,6 +1629,7 @@ TEST_CASE("deform: a live water body stands at the bed plus the depth its state 
     CHECK(wet_wrong == 0u);
     CHECK(over_level == 0u);
     CHECK(bank_parked == 0u);
+    CHECK(floor_sunk == 0u);
     // The cut's vertices (about 1,600 of the grid's 9,409 at the scene's LOD) in each regime.
     CHECK(wet > 300u);
     CHECK(beside_level > 3u);  // the rim, or the plane bank: a bank above the water
@@ -1627,8 +1643,10 @@ TEST_CASE("deform: a live water body stands at the bed plus the depth its state 
     CHECK(normal_wrong == 0u);
     MESSAGE("live water, " << std::string(what) << ": " << wet << " wet, " << beside_level
                            << " dry at a carried level, " << beside_parked
-                           << " dry beside water and parked, " << parked << " parked, worst normal "
-                           << worst_normal);
+                           << " dry beside water and parked, " << parked << " parked, "
+                           << shallow_floor << " floors under a front shallower than the park, "
+                           << "worst normal " << worst_normal);
+    return shallow_floor;
   };
 
   gfx::DeformDesc live{};
@@ -1697,6 +1715,54 @@ TEST_CASE("deform: a live water body stands at the bed plus the depth its state 
   check(plane_depth, plane_bed, lifted, words, "a 1 degree bank under a 1:100 fall, and a pit",
         true);
   for (gfx::BufferResource* b : {&plane_bed_buffer, &plane_state_buffer, &plane_grid_buffer})
+    gfx::destroy_buffer(device, *b);
+
+  // (8) W242: fronts over a dry floor, one every thirteen columns (so the cut's coarser vertices
+  // meet every column in some period): five deep columns, the cell beyond the tip, the tip, six
+  // dry. In rows 0 to 47 the floor is flat and the tip a 2 mm film with the cell beyond it r times
+  // as deep, r from 0.25 to 4, so the tip's carried level crosses the floor at r = 2 in the middle
+  // of them; in rows 48 to 96 the remaining state the 2026-12-01 mend left, a surface rising 4 mm a
+  // cell towards the dry vertex up a 3 degree bank, the tip's own level from 5 mm under the dry
+  // vertex's bed to 5 mm over it. Every dry vertex beside a front whose excess is under the park
+  // stands no further under its bed than that excess; without W242 it parks.
+  Vector<f32> front_bed(k_grid * k_grid);
+  Vector<f32> front_depth(k_grid * k_grid);
+  {
+    const f32 rise = cell * static_cast<f32>(std::tan(3.0 * 3.14159265358979323846 / 180.0));
+    for (u32 z = 0; z < k_grid; ++z) {
+      const bool flat = z < 48;
+      const f32 r = 0.25f + 3.75f * static_cast<f32>(z) / 47.0f;
+      const f32 over = -0.005f + 0.01f * static_cast<f32>(z - std::min(z, 48u)) / 48.0f;
+      for (u32 x = 0; x < k_grid; ++x) {
+        const u32 c = x % 13;  // 0 to 4 deep; 5 beyond the tip; 6 the tip; 7 to 12 dry
+        const u32 at = z * k_grid + x;
+        const f32 below = static_cast<f32>(c < 7 ? 7 - c : 0);  // cells under the dry vertex
+        front_bed[at] = flat ? 0.5f : 0.5f - rise * below;
+        const f32 level = 0.5f + over - 0.004f * static_cast<f32>(c < 7 ? 6 - c : 0);
+        if (flat) {
+          front_depth[at] = c < 5 ? 0.3f : (c == 5 ? r * 0.002f : (c == 6 ? 0.002f : 0.0f));
+        } else {
+          front_depth[at] = c < 7 ? level - front_bed[at] : 0.0f;
+        }
+      }
+    }
+  }
+  gfx::BufferResource front_bed_buffer;
+  gfx::BufferResource front_state_buffer;
+  gfx::BufferResource front_grid_buffer;
+  REQUIRE(gfx::upload_buffer(device, front_bed.data(), u64{front_bed.size()} * sizeof(f32),
+                             k_address, front_bed_buffer, &error));
+  REQUIRE(gfx::upload_buffer(device, front_depth.data(), u64{front_depth.size()} * sizeof(f32),
+                             k_address, front_state_buffer, &error));
+  gfx::WaterLiveGrid front_grid = grid;
+  front_grid.bed = front_bed_buffer.address;
+  front_grid.state = front_state_buffer.address;
+  REQUIRE(gfx::upload_buffer(device, &front_grid, sizeof(front_grid), k_address, front_grid_buffer,
+                             &error));
+  live.cache = front_grid_buffer.address;
+  run(live, lifted, words);
+  CHECK(check(front_depth, front_bed, lifted, words, "fronts over a dry floor", false) > 20u);
+  for (gfx::BufferResource* b : {&front_bed_buffer, &front_state_buffer, &front_grid_buffer})
     gfx::destroy_buffer(device, *b);
 
   // (6) No grid: a still body's record is the rest pose, word for word, as it was.
