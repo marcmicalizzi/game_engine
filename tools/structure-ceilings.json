@@ -46,7 +46,7 @@
       "measure": "file-lines",
       "file": "apps/engine_view/main.cpp",
       "why": "every play feature and every flag",
-      "ceiling": 6446
+      "ceiling": 6458
     },
     {
       "id": "engine_view.run_view.lines",
@@ -54,7 +54,7 @@
       "file": "apps/engine_view/main.cpp",
       "function": "run_view",
       "why": "the windowed loop",
-      "ceiling": 2655
+      "ceiling": 2657
     },
     {
       "id": "engine_view.run_offscreen.lines",
@@ -62,7 +62,7 @@
       "file": "apps/engine_view/main.cpp",
       "function": "run_offscreen",
       "why": "the offscreen loop",
-      "ceiling": 1239
+      "ceiling": 1247
     },
     {
       "id": "gfx.resolve_modules",
@@ -107,19 +107,19 @@
       "id": "page:docs/subsystems/renderer.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/renderer.md",
-      "ceiling": 1688807
+      "ceiling": 1688947
     },
     {
       "id": "page:docs/subsystems/apps.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/apps.md",
-      "ceiling": 804142
+      "ceiling": 806325
     },
     {
       "id": "page:docs/subsystems/gfx.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/gfx.md",
-      "ceiling": 428493
+      "ceiling": 429091
     },
     {
       "id": "page:docs/subsystems/geometry.md",
@@ -209,7 +209,7 @@
       "id": "page:docs/subsystems/scene_collision.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/scene_collision.md",
-      "ceiling": 174277
+      "ceiling": 179177
     },
     {
       "id": "page:docs/subsystems/scene_gen.md",
@@ -227,7 +227,7 @@
       "id": "page:docs/ci/what-to-run.md",
       "measure": "page-bytes",
       "file": "docs/ci/what-to-run.md",
-      "ceiling": 134025
+      "ceiling": 135554
     },
     {
       "id": "page:docs/subsystems/animation.md",
@@ -239,7 +239,7 @@
       "id": "page:docs/subsystems/tileset.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/tileset.md",
-      "ceiling": 125195
+      "ceiling": 136225
     },
     {
       "id": "page:docs/subsystems/audio.md",
@@ -257,13 +257,13 @@
       "id": "page:docs/experiments/README.md",
       "measure": "page-bytes",
       "file": "docs/experiments/README.md",
-      "ceiling": 109745
+      "ceiling": 112231
     },
     {
       "id": "page:docs/subsystems/water_live.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/water_live.md",
-      "ceiling": 110803
+      "ceiling": 112490
     }
   ],
   "rebaselines": [
@@ -6126,6 +6126,207 @@
           "id": "page:docs/subsystems/water_live.md",
           "old": 103841,
           "new": 110803
+        }
+      ]
+    },
+    {
+      "date": "2026-12-03",
+      "by": "Marc Micalizzi",
+      "reason": "",
+      "commit": "9d592027a",
+      "folded": [
+        {
+          "name": "F39",
+          "reason": "F39: embedded SPIR-V's form and numbers, a section on what-to-run, gfx.md's shader paragraph and the experiments index row",
+          "date": "2026-12-03",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/gfx.md": 209,
+            "page:docs/ci/what-to-run.md": 992,
+            "page:docs/experiments/README.md": 322
+          }
+        },
+        {
+          "name": "R301",
+          "reason": "R301's wet-ground grounding page gets its line in the experiments index",
+          "date": "2026-12-02",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/README.md": 630
+          }
+        },
+        {
+          "name": "R302",
+          "reason": "R302: the fold case's list leg named on the gfx page",
+          "date": "2026-12-03",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/gfx.md": 87
+          }
+        },
+        {
+          "name": "R303",
+          "reason": "",
+          "date": "2026-12-02",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/gfx.md": -1
+          }
+        },
+        {
+          "name": "T250",
+          "reason": "what-to-run.md's Parts dealt by cost: one paragraph saying that tools/after-gate.ps1 now writes the table after every green gate and that a configure refuses a part past the work a part has, pointing at parts-and-the-line.md, where the rest lives (T250)",
+          "date": "2026-12-02",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/ci/what-to-run.md": 278
+          }
+        },
+        {
+          "name": "T253",
+          "reason": "T253: the experiments index names the pair's floor page (one line), where the measurement of one gated binary against itself on a busy night lives",
+          "date": "2026-12-02",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/README.md": 299
+          }
+        },
+        {
+          "name": "T265",
+          "reason": "T265: the flags' section says what each mended row now takes and what holds it",
+          "date": "2026-12-02",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/apps.md": 995
+          }
+        },
+        {
+          "name": "T269",
+          "reason": "T269: gfx.md's pipeline cache says what an absolute ENGINE_PIPELINE_CACHE does and that a write merges the file first; what-to-run.md points the parts' paragraph at the run's one pipeline cache and says a case's seconds hold its wait for the lock; apps.md's pipeline cache says the run's directory and the merge at a device's end",
+          "date": "2026-12-03",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/apps.md": 330,
+            "page:docs/subsystems/gfx.md": 303,
+            "page:docs/ci/what-to-run.md": 259
+          }
+        },
+        {
+          "name": "W220",
+          "reason": "W220: scene_collision.md's How an instance collides says what a turned box and a body of several boxes are, what an author writes, the four cases that hold them, and what is owed to W270; renderer.md's declared-body paragraph says a body is a run counted against 65,535",
+          "date": "2026-12-03",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 140,
+            "page:docs/subsystems/scene_collision.md": 4900
+          }
+        },
+        {
+          "name": "W228",
+          "reason": "W228: water_live.md says how each open edge keeps its own sum on the card (the records, the ledger's pairs, the summary's out_m3 per edge), why an edge's bits do not depend on the others, and how the case holds it to the reference that keeps one sum",
+          "date": "2026-12-02",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/water_live.md": 1687
+          }
+        },
+        {
+          "name": "W239",
+          "reason": "W239: tileset.md gains 'A jump waits for its ground' (the landing posted and waited for, the ticks recorded in the session header and replayed, a forgotten jump recorded as never landing, what it does not do, the case and its counts) and the approximate-answers bullet points there; apps.md names the walk block's landing_s and landings and the summary's walk.ground_reads.landing; and, at the gate's mend, the case's control said as it now is (the count taken with no read-ahead, the read-ahead's own a race and why); and the read-ahead thread's pause, a test's (TileSet::pause_ahead), by which the case counts its waits in ticks",
+          "date": "2026-12-03",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/apps.md": 295,
+            "page:docs/subsystems/tileset.md": 7017
+          }
+        },
+        {
+          "name": "W247",
+          "reason": "W247/W248: a replay steps its ground as its log says and the summary counts the frames that waited; main.cpp carries three calls into replay_ground.h and the moving-ground predicate, the pages the decision and the pointers",
+          "date": "2026-12-03",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "engine_view.main_cpp.lines": 12,
+            "engine_view.run_view.lines": 2,
+            "engine_view.run_offscreen.lines": 8,
+            "page:docs/subsystems/apps.md": 563,
+            "page:docs/subsystems/tileset.md": 4013
+          }
+        },
+        {
+          "name": "W256",
+          "reason": "W256: the index line for live-falls-grounding.md, the grounding of falls live in the mixed tier and the owner's choices on it",
+          "date": "2026-12-02",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/README.md": 649
+          }
+        },
+        {
+          "name": "W258",
+          "reason": "W258: the experiments index names the steep-slope form study's page, one line",
+          "date": "2026-12-02",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/README.md": 586
+          }
+        }
+      ],
+      "changes": [
+        {
+          "id": "engine_view.main_cpp.lines",
+          "old": 6446,
+          "new": 6458
+        },
+        {
+          "id": "engine_view.run_view.lines",
+          "old": 2655,
+          "new": 2657
+        },
+        {
+          "id": "engine_view.run_offscreen.lines",
+          "old": 1239,
+          "new": 1247
+        },
+        {
+          "id": "page:docs/subsystems/renderer.md",
+          "old": 1688807,
+          "new": 1688947
+        },
+        {
+          "id": "page:docs/subsystems/apps.md",
+          "old": 804142,
+          "new": 806325
+        },
+        {
+          "id": "page:docs/subsystems/gfx.md",
+          "old": 428493,
+          "new": 429091
+        },
+        {
+          "id": "page:docs/subsystems/scene_collision.md",
+          "old": 174277,
+          "new": 179177
+        },
+        {
+          "id": "page:docs/ci/what-to-run.md",
+          "old": 134025,
+          "new": 135554
+        },
+        {
+          "id": "page:docs/subsystems/tileset.md",
+          "old": 125195,
+          "new": 136225
+        },
+        {
+          "id": "page:docs/experiments/README.md",
+          "old": 109745,
+          "new": 112231
+        },
+        {
+          "id": "page:docs/subsystems/water_live.md",
+          "old": 110803,
+          "new": 112490
         }
       ]
     }
