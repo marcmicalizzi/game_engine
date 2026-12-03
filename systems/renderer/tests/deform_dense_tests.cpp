@@ -419,6 +419,17 @@ void draw_side(gfx::Device& device, const SceneDesc& desc, ShadowMode shadows, b
 
 }  // namespace
 
+// **The list is the default** (R302, 2026-12-03): a renderer whose caller names no setting
+// dispatches both pools over the placed entries. The case below names both states, so this is the
+// one that says which a frame gets.
+TEST_CASE("renderer: the pools are dispatched over the dense list by default") {
+  tunables::Tunable* dense = tunables::find("renderer.deform.dense");
+  REQUIRE(dense != nullptr);
+  std::string by_default;
+  dense->append_default(by_default);
+  CHECK(by_default == "true");
+}
+
 TEST_CASE("renderer: the pools over the dense list are the runs' bytes, block for block") {
   test::TempDir tmp{"engine_renderer_deform_dense"};
   REQUIRE(write_bar_glb(tmp.file("skinned.glb"), true, 3.0f));

@@ -94,8 +94,10 @@ pixel for pixel, which is the symptom W147's fault showed (a tree torn where its
 unfilled); the palm case W147 named (`flora motion: a calm palm under traced shadows draws the
 rigid palm's ids`) was not run with the list on, since nothing outside it sets the switch.
 
-**`renderer.deform.dense`** (off) is the switch: off, the pool and the motion pool are dispatched
-over the runs as before; on, over the list. It lands **off**, for three reasons. Until the case
+**`renderer.deform.dense`** is the switch: off, the pool and the motion pool are dispatched over
+the runs as before; on, over the list. **It is on by default since R302** (2026-12-03: the fold
+held in both states, the quiet pairs owed; "The list by default" below); it landed **off** with
+R295, for three reasons. Until the case
 below was made able to fail and passed (2026-12-02), that the pools hold the same bytes either way
 was a claim and not a measurement. The pairs flown with it were never quiet: the pools' zones fell
 in every one and the frame's mean span by 0.5 to 0.8 ms walking, but the walk's median span moved
