@@ -171,9 +171,8 @@ struct Session {
       stage.tick();
       if (clock) {
         frame.sky_time_s += 1.0 / 60.0;
-        frame.world_time_s += 1.0 / 60.0;
+        frame.world_time_s += 1.0 / 60.0;  // the gust and the water (S123)
       }
-      frame.water_time_s += 1.0 / 60.0;
       if (walk) ears.x += 1.4 / 60.0;  // a walker's pace along x
     }
   }

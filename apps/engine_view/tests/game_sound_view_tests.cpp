@@ -852,6 +852,88 @@ TEST_CASE("engine-view: a flying session hands the ears no walker, a walking one
   CHECK_MESSAGE(host.stage().close(&close_error), close_error);
 }
 
+TEST_CASE("engine-view: a module-less session hears the window's clocks, its keys and its pauses") {
+  // S123: the host stepped the sky and the world from the rates its session started with, so a
+  // world-rate key or a pause in a window parted the heard gust and water from the drawn ones, and
+  // it read the weather at the frame's sky seconds without the scene's epoch the renderer adds.
+  const test::TempDir tmp("engine_view_sound_clocks");
+  view::GameSoundHost host;
+  std::string error;
+  REQUIRE_MESSAGE(
+      host.open(world_sound::AudioMode::Null, "", tmp.file("clocks.wav"), "", 240, &error), error);
+  renderer::SceneData scene;
+  scene.terrain.enabled = true;
+  scene.terrain.time_s = 5000.0;  // the scene's epoch
+  host.attach_scene(scene);
+  // A flight's frame: the sky's seconds from the epoch, the world's as given.
+  host.tick_at(WorldPos{0.0, 10.0, 0.0}, Vec3{0.0f, 0.0f, -1.0f}, gfx::WindLive{}, 100.0, 7.0);
+  CHECK(host.wind().sky_time_s == 5100.0);
+  CHECK(host.wind().world_time_s == 7.0);
+
+  view::SessionHeader header;
+  header.start.position = WorldPos{0.0, 10.0, 0.0};
+  header.params.tick_hz = 240;
+  view::FlySession session;
+  REQUIRE_MESSAGE(session.start(view::default_fly_map(), header, &error), error);
+  session.set_tick_observer(&view::GameSoundHost::observe, &host);
+  // The window's two clocks as its frame loop keeps them (main.cpp): a frame's ticks run, its keys
+  // step the rates, then both clocks move by the frame's ticks at the rates now.
+  constexpr f64 k_offset = 3600.0;  // `--time-of-day`'s offset from the epoch
+  view::SunDay day;
+  view::WorldDay world_day;
+  host.set_clock(k_offset, 24.0, 1.0, 0);
+  host.follow_clocks(&day, &world_day);
+  day.start(24.0);
+  world_day.start(1.0);
+  u32 cursor = 0;
+  u64 tick = 0;
+  u32 frames = 0;
+  u32 checked = 0;
+  u32 held_ticks = 0;
+  const auto frame = [&](u32 ticks, f64 world_rate) {
+    const f64 held = world_day.time_s;
+    for (u32 i = 0; i < ticks; ++i) {
+      cursor = session.run(std::span<const input::RawEvent>{}, cursor, SimTick{++tick});
+      if (world_day.rate == 0.0) {  // a pause holds the heard world where the drawn one stands
+        CHECK(host.wind().world_time_s == held);
+        ++held_ticks;
+      }
+    }
+    const bool keyed = world_day.set_rate(world_rate);  // the keys, after the frame's ticks
+    day.advance(static_cast<f64>(ticks) / 240.0);
+    world_day.advance(static_cast<f64>(ticks) / 240.0);
+    // Where the frame is drawn (`FrameDesc::world_time_s`; the epoch plus `sky_time_s`): at a
+    // frame's last tick the host stood there, to the bit — except in a frame whose key moved a
+    // rate, which the window applies to the whole frame and the host from the next.
+    if (!keyed) {
+      CHECK_MESSAGE(host.wind().world_time_s == world_day.time_s, "frame " << frames);
+      CHECK_MESSAGE(host.wind().sky_time_s == 5000.0 + (k_offset + day.time_s), "frame " << frames);
+      ++checked;
+    }
+    ++frames;
+  };
+  frame(4, 1.0);
+  frame(3, 1.0);
+  frame(5, 8.0);  // `.` three times: from here eight world seconds a second
+  frame(4, 8.0);
+  frame(4, 8.0);
+  frame(2, 0.0);  // `,` to the pause
+  frame(4, 0.0);
+  frame(4, 0.0);
+  frame(3, 2.0);
+  frame(4, 2.0);
+  frame(4, 2.0);
+  CHECK(checked == 8u);
+  CHECK(held_ticks == 11u);
+  // At the start's rates the host stood at 41 ticks of one world second a second, 0.171 s, where
+  // the window drew 133 ticks' worth, 0.554 s; and it ran on through the pause.
+  CHECK(world_day.time_s == doctest::Approx(133.0 / 240.0));
+  CHECK(host.wind().world_time_s == world_day.time_s);
+  session.set_tick_observer(nullptr, nullptr);
+  std::string close_error;
+  CHECK_MESSAGE(host.stage().close(&close_error), close_error);
+}
+
 #include <domain/scene_gen/water_channel.h>
 
 TEST_CASE(

@@ -39,14 +39,7 @@ hotload::Result result_of(world_sound::Answer a) noexcept {
 world_sound::SoundStage& stage_of(void* user) { return static_cast<GameSoundHost*>(user)->stage(); }
 
 void on_wind(void* user, const gfx::WindLive& live, f64 sky_time_s, f64 world_time_s) {
-  GameSoundHost& host = *static_cast<GameSoundHost*>(user);
-  world_sound::WorldWind wind;
-  wind.scene = host.scene_wind();
-  wind.live = live;
-  wind.sky_time_s = sky_time_s;
-  wind.world_time_s = world_time_s;
-  wind.water_time_s = host.world_time();  // the water's clock (S113): the host's ticks
-  host.stage().set_wind(wind);
+  static_cast<GameSoundHost*>(user)->set_wind(live, sky_time_s, world_time_s);
 }
 void on_scene(void* user, const renderer::SceneData& scene) {
   static_cast<GameSoundHost*>(user)->attach_scene(scene);
@@ -81,7 +74,6 @@ void on_tick(void* user, const WorldPos& eye, f32 heading, f32 pitch) {
   listener_axes(heading, pitch, forward, up);
   stage.set_listener(eye, forward, up);
   stage.tick();
-  static_cast<GameSoundHost*>(user)->advance_world_time();  // a module's ticks (S113)
 }
 JsonValue on_summary(const void* user) {
   return static_cast<const GameSoundHost*>(user)->stage().summary_json();
@@ -265,6 +257,24 @@ void GameSoundHost::set_clock(f64 sky_start_s, f64 sun_rate, f64 world_rate, u32
   sun_rate_ = sun_rate;
   world_rate_ = world_rate;
   if (tick_hz != 0) tick_hz_ = tick_hz;
+  follow_clocks(nullptr, nullptr);
+}
+
+void GameSoundHost::follow_clocks(const SunDay* sun, const WorldDay* world) noexcept {
+  follow_sun_ = sun != nullptr && world != nullptr ? sun : nullptr;
+  follow_world_ = follow_sun_ != nullptr ? world : nullptr;
+  seen_ = false;
+}
+
+void GameSoundHost::set_wind(const gfx::WindLive& live, f64 sky_time_s, f64 world_time_s) noexcept {
+  wind_ = world_sound::WorldWind{};
+  wind_.scene = scene_wind();
+  wind_.live = live;
+  // The weather at the sky's hour as the renderer reads it: the scene's epoch plus the frame's sky
+  // seconds (scene_renderer.cpp, `water_wind_frame`, `flora_padding_frame`).
+  wind_.sky_time_s = (scene_ != nullptr ? renderer::scene_epoch_s(*scene_) : 0.0) + sky_time_s;
+  wind_.world_time_s = world_time_s;
+  stage_.set_wind(wind_);
 }
 
 void GameSoundHost::tick_listener(const WorldPos& eye, const Vec3& forward,
@@ -276,14 +286,38 @@ void GameSoundHost::tick_listener(const WorldPos& eye, const Vec3& forward,
 void GameSoundHost::observe(void* user, const FlySession& session, const input::InputState&) {
   GameSoundHost& h = *static_cast<GameSoundHost*>(user);
   const i64 started = time::monotonic_ns();
-  // The session's sky as the frame's: the start plus the sun's rate times the ticks' seconds.
-  const f64 t = static_cast<f64>(session.tick().value) / static_cast<f64>(h.tick_hz_);
-  h.world_time_s_ = t;  // the session's world clock at a rate of one: the water's (S113)
+  const u64 n = session.tick().value;
+  const f64 hz = static_cast<f64>(h.tick_hz_);
+  f64 sky = 0.0;
+  f64 world = 0.0;
+  if (h.follow_sun_ != nullptr) {
+    // **The window's clocks** (S123): its frame loop advances them after a frame's ticks, by those
+    // ticks at the rates its keys left, so a time that moved stands at the last tick heard; from
+    // there each is carried on at its rate now. At a frame's last tick this is the frame's own sum,
+    // operation for operation (`RateClock::advance`), whatever the keys did before it.
+    const SunDay& sun = *h.follow_sun_;
+    const WorldDay& w = *h.follow_world_;
+    if (!h.seen_ || sun.time_s != h.seen_sun_s_ || w.time_s != h.seen_world_s_) {
+      h.seen_tick_ = h.seen_ ? h.last_tick_ : (n > 0 ? n - 1 : 0);
+      h.seen_sun_s_ = sun.time_s;
+      h.seen_world_s_ = w.time_s;
+      h.seen_ = true;
+    }
+    const f64 since = static_cast<f64>(n - h.seen_tick_) / hz;
+    sky = h.sky_start_s_ + (sun.time_s + sun.rate * since);
+    world = w.time_s + w.rate * since;
+  } else {
+    // The session's sky as the frame's: the start plus the sun's rate times the ticks' seconds.
+    const f64 t = static_cast<f64>(n) / hz;
+    sky = h.sky_start_s_ + h.sun_rate_ * t;
+    world = h.world_rate_ * t;
+  }
+  h.last_tick_ = n;
   if (h.world_) {
     // The walker only while the session walks: a session that flies keeps its walker attached
     // (`FlySession::walker`), and its eye is no walker's (S114-M2).
     h.set_walker(session.walking() ? session.walker() : nullptr);
-    on_wind(&h, session.wind().live(), h.sky_start_s_ + h.sun_rate_ * t, h.world_rate_ * t);
+    on_wind(&h, session.wind().live(), sky, world);
   }
   on_tick(&h, session.state().position, session.state().yaw, session.state().pitch);
   h.sound_ns_ += time::monotonic_ns() - started;
@@ -979,6 +1013,9 @@ void attach_solo_session(FlySession& session, f64 sky_start_s, f64 sun_rate,
   session.set_tick_observer(&GameSoundHost::observe, g_host);
   g_host->set_clock(sky_start_s, sun_rate, world_rate, 0);
 }
+void follow_solo_clocks(const SunDay* sun, const WorldDay* world) noexcept {
+  if (g_solo && g_host != nullptr) g_host->follow_clocks(sun, world);
+}
 void attach_solo_tiles(void* placements) noexcept {
   if (GameSoundHost* h = solo_world()) h->attach_tiles(placements);
 }
@@ -993,9 +1030,8 @@ void solo_flight_frame(const renderer::FlightStep& step) noexcept {
   const i64 before = h->sound_ns();
   const f64 sky = g_flight_sky_start_s + g_flight_sun_rate * static_cast<f64>(step.frame) /
                                              static_cast<f64>(renderer::k_frame_hz);
-  // The flight's world clock, its frames over their rate (at a world rate of one): the water's.
-  h->set_world_time(static_cast<f64>(step.frame) / static_cast<f64>(renderer::k_frame_hz));
-  // The world's as the flight's frame has it (flythrough.cpp): the gust's clock (S118).
+  // The world's as the flight's frame has it (flythrough.cpp): the gust's clock (S118) and the
+  // water's (S123).
   const f64 world =
       g_flight_world_rate * static_cast<f64>(step.frame) / static_cast<f64>(renderer::k_frame_hz);
   h->tick_at(step.camera.position, renderer::camera_forward(step.camera), gfx::WindLive{}, sky,

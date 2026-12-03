@@ -10,6 +10,7 @@
 // without it the runner has no hooks and the calls answer `Unsupported`.
 
 #include "game_runner.h"
+#include "time_controls.h"
 #include "walk.h"
 
 #include <core/base/types.h>
@@ -122,11 +123,25 @@ class GameSoundHost {
   // **Without a game module** (S112-2): a session's tick observer (`FlySession::
   // set_tick_observer`, user this host), whose sky stands `sky_start_s + sun_rate * t` at the
   // session's tick t seconds in, as the frame's does, and its world `world_rate * t` (the gust's,
-  // S118); and a flight's frame, its camera, its sky and its world.
+  // S118); and a flight's frame, its camera, its sky and its world. `set_clock` lets go of any
+  // clocks followed.
   void set_clock(f64 sky_start_s, f64 sun_rate, f64 world_rate, u32 tick_hz) noexcept;
+  // **The session's live clocks** (S123; apps.md, "Sound a module plays"): a window's day and world
+  // (`SunDay`, `WorldDay`), which its keys step and pause, read at each tick in place of the start
+  // rates: the sky `sky_start_s + sun.time_s` and the world `world.time_s` as the host's frame loop
+  // last advanced them, each carried on at its rate now over the ticks since — so at every frame's
+  // last tick the host stands where the frame is drawn. Null lets go. The clocks outlive the
+  // session's ticks.
+  void follow_clocks(const SunDay* sun, const WorldDay* world) noexcept;
   static void observe(void* user, const FlySession& session, const input::InputState& input);
   void tick_at(const WorldPos& eye, const Vec3& forward, const gfx::WindLive& live, f64 sky_time_s,
                f64 world_time_s) noexcept;
+  // **The frame's wind and its two clocks** to the stage, the clocks as a frame takes them
+  // (`FrameDesc::sky_time_s`, seconds from the scene's epoch; `world_time_s`): the scene's epoch
+  // added to the sky's, as the renderer reads the weather (S123), and the world clock the gust's
+  // and the water's alike. `wind` is what was last handed.
+  void set_wind(const gfx::WindLive& live, f64 sky_time_s, f64 world_time_s) noexcept;
+  const world_sound::WorldWind& wind() const noexcept { return wind_; }
   // The wall time this host's own ticks took (`observe`, `tick_at`), nanoseconds: a frame's
   // `sound_ms` without a module (with one, the runner's `sound_ns`).
   i64 sound_ns() const noexcept { return sound_ns_; }
@@ -177,13 +192,6 @@ class GameSoundHost {
     u32 first = 0;
     u32 count = 0;
   };
-  // The water's clock (S113): the world clock a tick of the stage stands at — a session's ticks
-  // over its rate, a flight's frames over 60 — so a wave heard breaking is the wave drawn
-  // breaking (at a world rate of one).
-  void set_world_time(f64 world_time_s) noexcept { world_time_s_ = world_time_s; }
-  f64 world_time() const noexcept { return world_time_s_; }
-  void advance_world_time() noexcept { world_time_s_ += 1.0 / static_cast<f64>(tick_hz_); }
-
   // A group's crowns merged, one a class, at their leaves' centroid: a 128 m cell of the loaded
   // instances, or a placement tile (made again when its version changes).
   struct Group {
@@ -277,6 +285,15 @@ class GameSoundHost {
   f64 world_rate_ = 1.0;
   u32 tick_hz_ = 240;
   i64 sound_ns_ = 0;
+  // The followed clocks (S123): their times as last seen, and the tick they stood at.
+  const SunDay* follow_sun_ = nullptr;
+  const WorldDay* follow_world_ = nullptr;
+  f64 seen_sun_s_ = 0.0;
+  f64 seen_world_s_ = 0.0;
+  u64 seen_tick_ = 0;
+  u64 last_tick_ = 0;
+  bool seen_ = false;
+  world_sound::WorldWind wind_{};  // the last handed to the stage
   // The shelter's walker (S114).
   const Walker* walker_ = nullptr;
   // Running water and the surf (S113): the loaded scene's, made at attach.
@@ -288,7 +305,6 @@ class GameSoundHost {
   f64 surf_half_max_ = 0.0;
   mutable u32 water_cells_walked_ = 0;
   i64 surf_ns_ = 0;
-  f64 world_time_s_ = 0.0;
   static f32 shelter(void* user, f64 x, f64 z, f32 across_x, f32 across_z) noexcept;
 };
 
@@ -319,9 +335,14 @@ struct SessionSoundJobs {
 };
 void attach_solo_session(FlySession& session, f64 sky_start_s, f64 sun_rate,
                          f64 world_rate) noexcept;
+// A window's live clocks, followed by the module-less host after `attach_solo_session` (S123,
+// `GameSoundHost::follow_clocks`); nothing with a module's host, which hears the runner's clocks.
+void follow_solo_clocks(const SunDay* sun, const WorldDay* world) noexcept;
 void attach_solo_tiles(void* placements) noexcept;  // a world::PlacementTiles*
-// A flight's frames, a tick each (a sixtieth of a second, the flight's clock), heard from each
-// frame's camera, the time added to its record's `world.sound_ms` and `ticks_ms`.
+// A flight's path frames, a tick each (a sixtieth of a second, the flight's clock), heard from each
+// frame's camera, the time added to its record's `world.sound_ms` and `ticks_ms`. **The warm-up and
+// the drain are not heard** (S131): a flight's render holds its recorded frames, every repeat's in
+// turn, `frames * repeats` ticks.
 void set_solo_flight_clock(const renderer::FlightOptions& flight) noexcept;  // its sky and world
 void solo_flight_frame(const renderer::FlightStep& step) noexcept;
 // A module-less run's summary, which has no game block to sit in: two lines on stderr, once a
