@@ -22,7 +22,7 @@ pwsh tools/after-gate.ps1 -Gate <gate worktree> -Main <primary checkout> -Verdic
 | `-Root <dir>` | the gate worktree; required. It must be **clean at its HEAD**: no tracked change, no untracked file git does not ignore, no unfinished merge, cherry-pick or revert. The verdict names that commit, so a tree that is anything else is refused |
 | `-Batch <name>` | names every log and the verdict, `<Logs>/<Batch>-gate.verdict.json`; required |
 | `-Logs <dir>` | where everything is kept; required, and outside `-Root` (checked before the directory is made) |
-| `-Reach <regex>` | a follow-up: wave one runs `^(<regex>)$`; release keeps the apps' set. CTest's regex: `[0-9]`, never `\d` (refused, exit 2). After the builds, each top-level alternative is counted with `ctest -N -R` in the three wave-one builds, and one that selects no test in any of them is red by its name before a suite runs (T271) |
+| `-Reach <regex>` | a follow-up: wave one runs `^(<regex>)$`; release keeps the apps' set. CTest's regex: `[0-9]`, never `\d` (refused, exit 2). After the builds, each top-level alternative is counted with `ctest -N -R` in the three wave-one builds, and one that selects no test in any of them is red by its name before a suite runs (T271). Wave one also runs, beside it, the checks every change can fail, and in `msvc-debug` the tools' tests (T235) |
 | `-Skip <names>` | any of `linux`, `listeners`, `budgets`, `weaker-card`, `occupancy`, comma-separated or as a list; any other name is refused. `budgets` leaves the occupancy step out too, since it flies only beside them |
 | `-Server <ssh alias>` | starts the GPU server leg, detached |
 | `-Jobs <n>` | each suite's `tools/dev.ps1 test -Jobs` (default 3) |
@@ -131,6 +131,20 @@ through `cmd` or a Unix shell. In order:
    and `tools/after-gate.ps1` prints both as it starts, before it reads anything else, so a
    follow-up that ran less than it meant to is seen before the fast-forward. An alternative that
    exists only where a capability is on still counts where it exists (below, "Known limits").
+   **Beside the reach, wave one runs the checks every change can fail** (T235): in each of the
+   three presets the set every `tools/dev.ps1 test -Affected` selects whatever changed (the lint,
+   the licences, `docs_check`, `structure_check`, `build.shader_pool`; read from
+   `tools/lib/Affected.psm1`, so the two lists are one), and in `msvc-debug` the tools' own tests
+   that open no device (`ctest -N -R ^tools\. -LE gpu`), less `tools.gate_scenarios`. Batch 76's
+   second gate was a follow-up whose reach was `engine_view`'s parts over a mend that also added two
+   sentences to a page: no Windows suite ran `structure_check`, the three Linux containers (which
+   run everything) failed on it alone, and a third gate was run for a 480-byte raise file. The
+   tools' tests run in one preset because a script is the same in every configuration; on gate
+   b82 they were 2 to 270 s each, about 1,000 s of CPU a preset beside the suites' device tests,
+   which is why `tools.gate_scenarios` (7 to 15 minutes of the gate's own scripts) is left out: a
+   follow-up that touches the gate names it in its reach. `REACH adds in <preset>: <n> tests` says
+   what was added and the verdict keeps the names (`reach_added`); a list ctest could not give is
+   `reach not counted`, red, as above.
 4. **Second looks, once and alone, after the whole wave has ended**: a test that gave up waiting for
    the card (exit 75) runs again by name, and `engine_editor` does when it is a suite's only failure
    (its end-to-end cases depend on which window the desktop has in front, A40). Nothing else is run

@@ -542,7 +542,7 @@ $re = ''; for ($i = 0; $i -lt $args.Count; $i++) { if ($args[$i] -eq '-R') { $re
 'Test project x'
 if ($re -match 'broken') { 'RegularExpression::compile(): Unmatched [].'; ''; 'Total Tests: 0'; exit 0 }
 if ($re -match 'fails') { exit 1 }
-$n = 0; foreach ($t in 'water.1', 'water.2', 'tools.gate') { if ($t -match $re) { $n++; "  Test #${n}: $t" } }
+$n = 0; foreach ($t in 'water.1', 'water.2', 'tools.gate', 'tools.gate_scenarios') { if ($t -match $re) { $n++; "  Test #${n}: $t" } }
 ''; "Total Tests: $n"
 '@
   Write-Text (Join-Path $ctb 'CMakeCache.txt') "CMAKE_COMMAND:INTERNAL=cmake`nCMAKE_CTEST_COMMAND:INTERNAL=$(Join-Path $fx 'ctest-standin.ps1')`n"
@@ -559,6 +559,16 @@ $n = 0; foreach ($t in 'water.1', 'water.2', 'tools.gate') { if ($t -match $re) 
     $s = Get-ReachSelection -Reach 'water\.[0-9]+|nosuch|fails' -Builds ([ordered]@{ 'msvc-debug' = $ctb; 'msvc-minimal' = $ctb })
     (@($s.Empty) -join ',') -eq 'nosuch' -and @($s.Faults).Count -eq 2 -and $s.Record['water\.[0-9]+']['msvc-minimal'] -eq 2 -and
       $s.Lines[0] -eq "REACH 'water\.[0-9]+' selects 2 in msvc-debug, 2 in msvc-minimal" -and $s.Lines[2] -match 'NOT COUNTED in msvc-debug'
+  }
+  Test-That 'a follow-up''s wave one adds, beside its reach, the checks every change can fail, and in msvc-debug the tools'' tests but the scenarios (T235)' {
+    $more = Get-ReachAdded -Builds ([ordered]@{ 'msvc-debug' = $ctb; 'msvc-minimal' = $ctb })
+    $f = Get-GateFilters -Reach 'world' -Added $more.Added
+    $dbg = @($more.Names['msvc-debug']); $min = @($more.Names['msvc-minimal'])
+    @($more.Faults).Count -eq 0 -and $dbg -contains 'structure_check' -and $dbg -contains 'docs_check' -and $dbg -contains 'lint.banned_patterns' -and
+      $dbg -contains 'tools.gate' -and $dbg -notcontains 'tools.gate_scenarios' -and $min -contains 'structure_check' -and $min -notcontains 'tools.gate' -and
+      $f['msvc-debug'] -match '^\^\(world\|.*\|structure_check\|.*\|tools\\\.gate\)\$$' -and $f['msvc-minimal'] -match '^\^\(world\|lint\\\.banned_patterns\|' -and
+      $f['msvc-minimal'] -notmatch 'tools' -and (Get-GateFilters -Reach 'world')['msvc-no-ecs'] -eq '^(world)$' -and
+      ('tools.gate' -match $f['msvc-debug']) -and ('tools.gate_scenarios' -notmatch $f['msvc-debug']) -and ('structure_check' -match $f['msvc-minimal'])
   }
   Test-That 'the weaker card''s set takes water whole or in its parts, and nothing beside it (T270)' {
     $w = Get-WeakerCardFilter
@@ -993,12 +1003,20 @@ $n = 0; foreach ($t in 'water.1', 'water.2', 'tools.gate') { if ($t -match $re) 
       'msvc-no-ecs'  = @(@{ records = @('world:passed') })
       'msvc-release' = @(@{ records = @('engine_view.1:passed') })
     }
-    ctest = @{ 'msvc-debug' = @('world', 'docs_check'); 'msvc-minimal' = @('world', 'docs_check'); 'msvc-no-ecs' = @('world', 'docs_check') }
+    ctest = @{ 'msvc-debug' = @('world', 'docs_check', 'tools.lint', 'tools.gate_scenarios', 'tools.game_sdk@gpu'); 'msvc-minimal' = @('world', 'docs_check'); 'msvc-no-ecs' = @('world', 'docs_check') }
   }
   $f = Invoke-Gate 'batchC' $follow @('-Reach', 'world|docs_check', '-Skip', 'linux,listeners,budgets,weaker-card')
   Test-That 'a follow-up runs wave one with its reach anchored, and nothing it skipped' {
-    ($f.Calls -match [regex]::Escape('dev test -Preset msvc-no-ecs -Filter ^(world|docs_check)$ -Jobs 3 -SkipInvariantGpu')).Count -eq 1 -and
+    ($f.Calls -match [regex]::Escape('dev test -Preset msvc-no-ecs -Filter ^(world|docs_check|lint\.banned_patterns|')).Count -eq 1 -and
+      ($f.Calls -match 'dev test -Preset msvc-no-ecs -Filter \S*structure_check\S* -Jobs 3 -SkipInvariantGpu').Count -eq 1 -and
       ($f.Calls -match 'linux-build|check-no-listeners|frame-budget|remote-build').Count -eq 0
+  }
+  Test-That 'beside the reach, every wave-one suite runs the checks every change can fail, and msvc-debug the tools'' tests that need no driver but the scenarios (T235)' {
+    $d = @($f.Calls -match 'dev test -Preset msvc-debug -Filter ')
+    $d.Count -eq 1 -and $d[0] -match 'tools\\\.lint' -and $d[0] -notmatch 'gate_scenarios|game_sdk' -and $d[0] -match 'build\\\.shader_pool' -and
+      ($f.Calls -match 'dev test -Preset msvc-minimal -Filter \S*tools').Count -eq 0 -and
+      (@($f.Verdict.reach_added.'msvc-debug') -contains 'tools.lint') -and (@($f.Verdict.reach_added.'msvc-minimal') -contains 'structure_check') -and
+      $f.Out -match 'REACH adds in msvc-debug: \d+ tests that need no driver'
   }
   Test-That 'a suite that kept no CTest log has no verdict, and the summary fails for it whatever its console said' {
     $f.Code -eq 1 -and ($f.Verdict.no_verdict -contains 'suite msvc-debug') -and ($f.Verdict.red -contains 'no verdict: suite msvc-debug')

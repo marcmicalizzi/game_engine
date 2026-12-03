@@ -203,7 +203,7 @@ if ($fold) {
 $red = New-Object System.Collections.Generic.List[string]
 $keptLogs = New-Object System.Collections.Generic.List[object]   # @{ Preset; Path } in the order written
 "gate $Batch over $(& git -C $Root log --oneline -1); the tree is clean at its HEAD; $(Stamp)"
-if ($Reach) { "follow-up: wave one runs ^($Reach)`$" }
+if ($Reach) { "follow-up: wave one runs ^($Reach)`$, each alternative counted first (T271), and beside it the checks every change can fail (T235)" }
 if ($fold) { "follow-up completing $completesPath ($($earlier.batch), the same tip, its suites $(if ($result.reach) { "under -Reach '$($result.reach)'" } else { 'whole' })): runs $($fold.Run -join ', '), the release build first when one of them flies its binaries, and no check or suite" }
 # Whether this run does a step: a batch's gate does every step it does not skip; a follow-up that
 # completes a verdict does only the earned steps its plan names.
@@ -567,9 +567,8 @@ foreach ($preset in 'msvc-debug', 'msvc-minimal', 'msvc-no-ecs') { Invoke-Build 
 $result.steps.builds = $builds
 
 # 4. and 5. The suites in two waves, each with its second looks.
-$filters = @{}
-(Get-GateFilters -Reach $Reach).GetEnumerator() | ForEach-Object { $filters[$_.Key] = $_.Value }
 $buildsOk = -not @($builds.Values | Where-Object { -not $_.ok })
+$reachAdded = @{}
 # A follow-up's reach, counted before a suite runs (T271): each top-level alternative listed by
 # `ctest -N -R` in the three wave-one builds; one that lists no test in any of them is red by its
 # name, and one that could not be counted is red too, so a reach over nothing never reads green.
@@ -582,8 +581,18 @@ if ($Reach -and $checksOk -and $buildsOk) {
   $selection.Lines
   foreach ($a in $selection.Empty) { $red.Add("reach selects nothing: '$a'") }
   foreach ($f in $selection.Faults) { $red.Add("reach not counted: $f") }
-  $reachSelects = -not $selection.Empty -and -not $selection.Faults
+  # Beside the reach, the checks every change can fail and the tools' tests (T235): a follow-up's
+  # Windows half runs what its Linux half's containers run of them, so a page or a script cannot
+  # turn the one red and leave the other green.
+  $more = Get-ReachAdded -Builds $wave1Builds
+  $reachAdded = $more.Added
+  $result.reach_added = $more.Names
+  foreach ($p in $more.Names.Keys) { "REACH adds in ${p}: $(@($more.Names[$p]).Count) tests that need no driver ($(@($more.Names[$p]) -join ', '))" }
+  foreach ($f in $more.Faults) { $red.Add("reach not counted: $f") }
+  $reachSelects = -not $selection.Empty -and -not $selection.Faults -and -not $more.Faults
 }
+$filters = @{}
+(Get-GateFilters -Reach $Reach -Added $reachAdded).GetEnumerator() | ForEach-Object { $filters[$_.Key] = $_.Value }
 if ($checksOk -and $buildsOk -and $reachSelects) {
   Invoke-Wave @('msvc-debug', 'msvc-minimal', 'msvc-no-ecs') $filters 'WAVE 1'
   Invoke-Wave @('msvc-release') $filters 'WAVE 2'

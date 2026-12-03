@@ -17,17 +17,60 @@ function Get-GateFilters {
   <#
   .SYNOPSIS
     The CTest filter each Windows suite runs with: everything (empty) for a batch's gate, or the
-    follow-up's reach anchored whole in the three wave-one suites. The release suite always runs the
-    apps' end-to-end set, which is what it is in the gate for.
+    follow-up's reach anchored whole in the three wave-one suites, with what -Added gives a preset
+    (regex fragments, Get-ReachAdded's) as further alternatives (T235). The release suite always
+    runs the apps' end-to-end set, which is what it is in the gate for.
   #>
-  param([string]$Reach = '')
-  $wave1 = if ($Reach) { "^($Reach)$" } else { '' }
+  param([string]$Reach = '', [System.Collections.IDictionary]$Added = @{})
+  $wave1 = { param($p) if (-not $Reach) { return '' }
+    $more = @(if ($Added.Contains($p)) { @($Added[$p]) | Where-Object { $_ } })
+    "^($(@(@($Reach) + $more) -join '|'))$" }
   [ordered]@{
-    'msvc-debug'   = $wave1
-    'msvc-minimal' = $wave1
-    'msvc-no-ecs'  = $wave1
+    'msvc-debug'   = (& $wave1 'msvc-debug')
+    'msvc-minimal' = (& $wave1 'msvc-minimal')
+    'msvc-no-ecs'  = (& $wave1 'msvc-no-ecs')
     'msvc-release' = $script:ReleaseFilter
   }
+}
+
+function Get-ReachAdded {
+  <#
+  .SYNOPSIS
+    What a follow-up's wave one runs beside its reach (T235): the tests that need no driver and that
+    a change of any kind can fail, so that a follow-up's Windows half and its Linux half (whose
+    containers run everything) disagree about nothing a page or a script can cause. Batch 76's
+    second gate had a reach of engine_view's parts over a mend that also added two sentences to a
+    page; no Windows suite ran structure_check, the three containers failed on it alone, and a third
+    gate was run for a 480-byte raise file.
+      - In every wave-one preset, the checks every `tools/dev.ps1 test -Affected` selects (its
+        always-run set, read from tools/lib/Affected.psm1 so the two lists are one): the lint, the
+        licences, the documentation check, the structure check, the shader pool's check.
+      - In msvc-debug alone, the tools' own tests (`^tools\.`) that open no device (`-LE gpu`),
+        listed there by ctest, less tools.gate_scenarios: the scripts are the same in every
+        configuration, so one preset runs them, and the scenarios are minutes of the gate's own
+        scripts that a follow-up which touches them names in its reach.
+  .OUTPUTS
+    Added (preset -> regex fragments, each a test name escaped for CTest), Names (preset -> test
+    names), Faults (why a list could not be had).
+  #>
+  param([Parameter(Mandatory)][System.Collections.IDictionary]$Builds)
+  $affected = Import-Module (Join-Path $PSScriptRoot 'Affected.psm1') -PassThru -DisableNameChecking
+  $always = @(& $affected { $script:AlwaysTests })
+  # CTest's regex: a dot escaped is a dot, and no other character a test name holds is special.
+  $escape = { param($n) $n -replace '([.+*?^$()\[\]{}|\\])', '\$1' }
+  $added = [ordered]@{}; $names = [ordered]@{}
+  $faults = New-Object System.Collections.Generic.List[string]
+  foreach ($p in $Builds.Keys) {
+    $list = @($always)
+    if ($p -eq 'msvc-debug') {
+      $tools = Get-CTestList -BuildDir $Builds[$p] -Regex '^tools\.' -Extra @('-LE', 'gpu')
+      if ($null -eq $tools.Count) { $faults.Add("the tools' tests in ${p}: $($tools.Why)") }
+      else { $list += @($tools.Names | Where-Object { $_ -ne 'tools.gate_scenarios' }) }
+    }
+    $names[$p] = $list
+    $added[$p] = @($list | ForEach-Object { & $escape $_ })
+  }
+  [pscustomobject]@{ Added = $added; Names = $names; Faults = $faults.ToArray() }
 }
 
 function Get-WeakerCardFilter { $script:WeakerCardFilter }
@@ -786,7 +829,7 @@ function Start-GateProcess {
 }
 
 Export-ModuleMember -Function Get-GateFilters, Get-WeakerCardFilter, Get-ReachFault, Split-ReachAlternatives, Get-CTestCommand,
-  Get-CTestList, Get-ReachSelection, ConvertTo-CommandLine, Read-CTestLog,
+  Get-CTestList, Get-ReachSelection, Get-ReachAdded, ConvertTo-CommandLine, Read-CTestLog,
   Test-NoCaseByDesign, Get-SuiteState, Get-RerunPlan, Test-RunExplained, Get-IntegrityFindings, Read-ContainerVerdict,
   Read-LegVerdict, Get-WorktreeDirt, Get-TreeLitter, Get-TreeEntries, Start-GateProcess, Get-GateSteps, Get-BudgetStepState,
   Read-BudgetBusyRuns, Get-BudgetRedWhy, Get-BudgetInputs, Find-BudgetCarry, Get-FoldPlan, Get-OpenStepsText,
