@@ -236,8 +236,8 @@ struct Options {
 };
 
 // What a row takes after its name. `optional_value` takes the next argument unless it starts with
-// `--` (`--animate [clip]`, `--morph-animate [clip]`); the others take exactly that many, whatever
-// the arguments look like.
+// `--` or is a row's alias (`--animate [clip]`, `--morph-animate [clip]`; `--animate -h` is help);
+// the others take exactly that many, whatever the arguments look like.
 enum class FlagTakes : u8 { nothing, value, optional_value, two_values, three_values };
 
 // How a flag ended: `run` reads on; `help` and `version` stop the parse for main to print and exit

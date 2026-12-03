@@ -2,12 +2,16 @@
 // table"; roadmap T243), walked with no GPU and no window in every configuration: each row parses
 // its example and takes exactly its values, each value-taking row refuses a missing value, an
 // unknown argument is refused, the usage is the synopsis, the rows' blocks in order and the exit
-// codes, every flag but `--help` is named in it, and the hard rows land where they always did.
+// codes, every flag and alias is named in the synopsis, and the hard rows land where they always
+// did. Since T265 (2026-12-02) a case each holds a row to what its usage line says: a count within
+// u32, a whole number, 0 where the line allows it, a line with every refusal, ASCII throughout.
 #include "../flags.h"
 
 #include <doctest/doctest.h>
+#include <test_temp_dir.h>
 
 #include <cstdio>
+#include <initializer_list>
 #include <span>
 #include <string>
 #include <string_view>
@@ -161,10 +165,10 @@ TEST_CASE(
       CHECK(table[other].name != flag.name);
       if (!flag.alias.empty()) CHECK(table[other].name != flag.alias);
     }
-    // Every flag is named in the usage, in its own block, another row's, or the synopsis. `--help`
-    // is the one the usage has never named (seen in T243, 2026-12-01; the usage's text is
-    // unchanged).
-    if (flag.name != "--help") CHECK(names_flag(text, flag.name));
+    // Every flag and alias is named in the synopsis, `--help` and `-h` included (T265: until
+    // 2026-12-02 the usage never named them and the synopsis left out 37 rows).
+    CHECK(names_flag(synopsis, flag.name));
+    if (!flag.alias.empty()) CHECK(names_flag(synopsis, flag.alias));
     if (flag.help.empty()) continue;
     // A block is the row's own: it opens with the row's name, ends a line, and names no other flag
     // at the start of a line; the descriptions are the blocks in table order.
@@ -176,6 +180,137 @@ TEST_CASE(
     descriptions.remove_prefix(flag.help.size());
   }
   CHECK(descriptions.empty());
+}
+
+TEST_CASE("flags: the usage is ASCII, so every console's code page prints it as written") {
+  // T265: the section signs and dashes were UTF-8, and a cp437 console printed each as two
+  // other characters.
+  std::string usage;
+  view::write_usage([](std::string_view text,
+                       void* context) { static_cast<std::string*>(context)->append(text); },
+                    &usage);
+  usize outside = 0;
+  for (const char c : usage)
+    outside += static_cast<unsigned char>(c) >= 0x80 ? 1 : 0;
+  CHECK(outside == 0);
+}
+
+TEST_CASE("flags: a count is decimal digits within u32 on every platform") {
+  const Quiet quiet;
+  REQUIRE(quiet.file != nullptr);
+  view::Options o;
+  REQUIRE(parse({"--frames", "4294967295"}, o, quiet.file) == view::FlagResult::run);
+  CHECK(o.frames == 4294967295u);
+  // T265: strtoul saturated 4294967296 to 4294967295 where unsigned long is 32 bits, and read
+  // "-1" as that same number; a sign or a space before the digits was taken too.
+  const char* const counts[] = {
+      "--width",         "--height",  "--frames",         "--capture-every",    "--temporal-from",
+      "--adapter",       "--grid",    "--grid-instances", "--deform-pool-mib",  "--rt-budget-mib",
+      "--reference",     "--bounces", "--spp-batch",      "--static-shape-kib", "--page-budget",
+      "--upload-budget", "--warmup",  "--wait-quiet"};
+  for (const char* const flag : counts) {
+    CAPTURE(flag);
+    for (const char* const bad :
+         {"4294967296", "18446744073709551616", "-1", "+5", " 5", "5 ", "0x10", "5.0"}) {
+      CAPTURE(bad);
+      view::Options refused;
+      CHECK(parse({flag, bad}, refused, quiet.file) == view::FlagResult::usage);
+    }
+  }
+  // Two counts land multiplied by 1024 in a u32: past 4194303 they wrapped to a small budget.
+  view::Options budgets;
+  REQUIRE(parse({"--deform-pool-mib", "4194303", "--upload-budget", "4194303"}, budgets,
+                quiet.file) == view::FlagResult::run);
+  CHECK(budgets.settings.deform_pool_kib == 4194303u * 1024u);
+  CHECK(budgets.settings.upload_budget_bytes == 4194303u * 1024u);
+  view::Options wrapped;
+  CHECK(parse({"--deform-pool-mib", "4194304"}, wrapped, quiet.file) == view::FlagResult::usage);
+  CHECK(parse({"--upload-budget", "4194304"}, wrapped, quiet.file) == view::FlagResult::usage);
+}
+
+TEST_CASE("flags: --collision-draw-radius takes metres above 0, the whole value a number") {
+  const Quiet quiet;
+  REQUIRE(quiet.file != nullptr);
+  view::Options o;
+  REQUIRE(parse({"--collision-draw-radius", "12.5"}, o, quiet.file) == view::FlagResult::run);
+  CHECK(o.collision_draw);
+  CHECK(o.collision_draw_radius == 12.5f);
+  // T265: strtof alone took "5abc" as 5.
+  for (const char* const bad : {"5abc", "0", "-1", "abc", "", "inf", "nan"}) {
+    CAPTURE(bad);
+    view::Options refused;
+    CHECK(parse({"--collision-draw-radius", bad}, refused, quiet.file) == view::FlagResult::usage);
+  }
+}
+
+TEST_CASE("flags: --memory-report-floor-mib refuses 0 or a non-number with a line") {
+  const test::TempDir tmp("engine_view_flags_floor");
+  REQUIRE(tmp.ok());
+  for (const char* const bad : {"0", "x", "-1"}) {
+    CAPTURE(bad);
+    const std::string path = tmp.file(std::string("err-") + (bad[0] == '-' ? "neg" : bad));
+    std::FILE* err = std::fopen(path.c_str(), "w+b");
+    REQUIRE(err != nullptr);
+    view::Options o;
+    const view::FlagResult result = parse({"--memory-report-floor-mib", bad}, o, err);
+    // T265: the refusal printed nothing, so the run ended with exit 2 and no word of why.
+    std::fflush(err);
+    std::rewind(err);
+    std::string said;
+    for (int c = std::fgetc(err); c != EOF; c = std::fgetc(err))
+      said.push_back(static_cast<char>(c));
+    std::fclose(err);
+    CHECK(result == view::FlagResult::usage);
+    CHECK(said == "engine-view: --memory-report-floor-mib expects MiB, 1 or more\n");
+    CHECK(o.memory_report_floor_mib == 0);
+  }
+  const Quiet quiet;
+  REQUIRE(quiet.file != nullptr);
+  view::Options o;
+  REQUIRE(parse({"--memory-report-floor-mib", "1"}, o, quiet.file) == view::FlagResult::run);
+  CHECK(o.memory_report_floor_mib == 1);
+}
+
+TEST_CASE("flags: --shadow-ray-distance and --shadow-ray-band take 0 or more, as they say") {
+  const Quiet quiet;
+  REQUIRE(quiet.file != nullptr);
+  // T265: both said "0 or more" and refused 0. A distance of 0 is the maps alone and a band of 0
+  // a hard switch, which the protocol's shadow_ray_distance_m and shadow_ray_band_m take too.
+  view::Options o;
+  REQUIRE(parse({"--shadow-ray-distance", "0", "--shadow-ray-band", "0"}, o, quiet.file) ==
+          view::FlagResult::run);
+  CHECK(o.settings.shadow_ray_distance_m == 0.0f);
+  CHECK(o.settings.shadow_ray_band_m == 0.0f);
+  REQUIRE(parse({"--shadow-ray-distance", "40", "--shadow-ray-band", "5"}, o, quiet.file) ==
+          view::FlagResult::run);
+  CHECK(o.settings.shadow_ray_distance_m == 40.0f);
+  CHECK(o.settings.shadow_ray_band_m == 5.0f);
+  for (const char* const flag : {"--shadow-ray-distance", "--shadow-ray-band"}) {
+    for (const char* const bad : {"-1", "abc", "nan", "2e6"}) {
+      CAPTURE(flag);
+      CAPTURE(bad);
+      view::Options refused;
+      CHECK(parse({flag, bad}, refused, quiet.file) == view::FlagResult::usage);
+    }
+  }
+}
+
+TEST_CASE("flags: an optional value is not a flag, an alias included") {
+  const Quiet quiet;
+  REQUIRE(quiet.file != nullptr);
+  // T265: `--animate -h` played a clip named "-h" where it reads as asking for the help.
+  for (const char* const flag : {"--animate", "--morph-animate"}) {
+    CAPTURE(flag);
+    view::Options o;
+    CHECK(parse({flag, "-h"}, o, quiet.file) == view::FlagResult::help);
+    CHECK(o.clip.empty());
+    CHECK(o.morph_clip.empty());
+  }
+  view::Options o;  // anything else is the clip, a name or an index
+  REQUIRE(parse({"--animate", "Run", "--morph-animate", "2"}, o, quiet.file) ==
+          view::FlagResult::run);
+  CHECK(o.clip == "Run");
+  CHECK(o.morph_clip == "2");
 }
 
 TEST_CASE(

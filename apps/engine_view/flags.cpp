@@ -12,6 +12,7 @@
 #include <systems/renderer/clocks.h>
 #include <systems/renderer/terrain_tiles.h>
 
+#include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -21,11 +22,15 @@ namespace {
 
 int width_of(std::string_view text) { return static_cast<int>(text.size()); }
 
+// A count is decimal digits and nothing else, within u32 (T265). `strtoul` was not that: where
+// `unsigned long` is 32 bits (Windows) it saturates 4294967296 to 4294967295, so the range check
+// never fired, and it reads "-1" as that same number on every platform and " 5" or "+5" as 5.
 bool parse_u32(const char* text, u32& out) {
-  char* end = nullptr;
-  const unsigned long v = std::strtoul(text, &end, 10);
-  if (end == text || *end != '\0' || v > 0xFFFFFFFFul) return false;
-  out = static_cast<u32>(v);
+  const char* const last = text + std::strlen(text);
+  u32 v = 0;
+  const std::from_chars_result r = std::from_chars(text, last, v, 10);
+  if (r.ec != std::errc{} || r.ptr != last || r.ptr == text) return false;
+  out = v;
   return true;
 }
 
@@ -104,6 +109,9 @@ bool parse_capture_channels(std::string_view text, renderer::CaptureChannels& ou
   return true;
 }
 
+// The most a count may be when it lands multiplied by 1024 in a u32.
+constexpr u32 k_max_kib_count = 0xFFFFFFFFu / 1024u;  // 4194303
+
 FlagResult refuse(const FlagArgs& in, const char* line) {
   std::fputs(line, in.err);
   return FlagResult::usage;
@@ -121,6 +129,10 @@ FlagResult land_count(Options& o, const FlagArgs& in) {
     std::fprintf(in.err, "engine-view: %.*s expects a number\n", width_of(a), a.data());
     return FlagResult::usage;
   }
+  // The pool's budget is kept in KiB in a u32: a MiB count past this wrapped to a small pool
+  // (T265).
+  if (a == "--deform-pool-mib" && n > k_max_kib_count)
+    return refuse(in, "engine-view: --deform-pool-mib expects at most 4194303 MiB\n");
   if (a == "--width") o.width = n;
   if (a == "--height") o.height = n;
   if (a == "--frames") o.frames = n;
@@ -311,6 +323,9 @@ FlagResult land_page_budget(Options& o, const FlagArgs& in) {
     std::fprintf(in.err, "engine-view: %.*s expects a number\n", width_of(a), a.data());
     return FlagResult::usage;
   }
+  // The upload budget is kept in bytes in a u32: a KiB count past this wrapped (T265).
+  if (a == "--upload-budget" && n > k_max_kib_count)
+    return refuse(in, "engine-view: --upload-budget expects at most 4194303 KiB\n");
   // Mebibytes for the residency budget and kibibytes for the per-frame upload, because that is the
   // scale each one is thought about at: a budget is a fraction of a scene and an upload is a
   // fraction of a frame.
@@ -374,7 +389,9 @@ FlagResult land_shadows(Options& o, const FlagArgs& in) {
 FlagResult land_shadow_ray(Options& o, const FlagArgs& in) {
   const std::string_view a = in.flag;
   f32 metres = 0.0f;
-  if (!parse_f32(in.values[0], metres) || !(metres >= 0.0f)) {
+  // 0 is a setting as the line says (T265): no rays, or a hard switch with no band, which the
+  // protocol's shadow_ray_distance_m and shadow_ray_band_m take too (request.cpp).
+  if (!parse_f32_zero_ok(in.values[0], metres)) {
     std::fprintf(in.err, "engine-view: %.*s expects metres, 0 or more\n", width_of(a), a.data());
     return FlagResult::usage;
   }
@@ -508,9 +525,9 @@ FlagResult land_switch(Options& o, const FlagArgs& in) {
 
 FlagResult land_collision_draw_radius(Options& o, const FlagArgs& in) {  // P62
   o.collision_draw = true;
-  o.collision_draw_radius = std::strtof(in.values[0], nullptr);
-  if (!(o.collision_draw_radius > 0.0f))
-    return refuse(in, "--collision-draw-radius expects metres above 0\n");
+  // The whole value is the number (T265: `strtof` alone took "5abc" as 5).
+  if (!parse_f32(in.values[0], o.collision_draw_radius))
+    return refuse(in, "engine-view: --collision-draw-radius expects metres above 0\n");
   return FlagResult::run;
 }
 
@@ -660,11 +677,12 @@ FlagResult land_report(Options& o, const FlagArgs& in) {
   return FlagResult::run;
 }
 
-// The report, its block logs down to n MiB (apps.md): a bad value is refused with no line of its
-// own, as it always was.
+// The report, its block logs down to n MiB (apps.md). Until T265 a bad value was refused with no
+// line, so the run ended with exit 2 and nothing saying why.
 FlagResult land_memory_report_floor(Options& o, const FlagArgs& in) {
   u32 n = 0;
-  if (!parse_u32(in.values[0], n) || n == 0) return FlagResult::usage;
+  if (!parse_u32(in.values[0], n) || n == 0)
+    return refuse(in, "engine-view: --memory-report-floor-mib expects MiB, 1 or more\n");
   o.memory_report_floor_mib = n;
   return FlagResult::run;
 }
@@ -849,17 +867,28 @@ constexpr std::string_view k_usage_synopsis =
     "usage: engine-view [--width <px>] [--height <px>] [--frames <n>] [--capture <file.png>]\n"
     "                   [--capture-every <n>] [--temporal <file.json> [--temporal-from <n>]]\n"
     "                   [--no-vsync] [--adapter <index>] [--validation] [--grid <n>] [--log <spec>]\n"
+    "                   [--procedural <n>] [--uv-seams <r>] [--normal-seams <r>] [--uv-weight <n>]\n"
+    "                   [--normal-weight <n>]\n"
     "                   [--shaders <manifest.json>] [--lod <px>] [--no-cull] [--no-occlusion] [--no-cone]\n"
+    "                   [--foliage-lod <px>] [--lod-fade <f>]\n"
     "                   [--raster direct|hw|vertex|sw|auto|rt] [--sw-px <px>] [--view <mode>] [--orbit <d>]\n"
     "                   [--mesh <file.gltf|file.glb|file.clusters>] [--scene <file.json>]\n"
     "                   [--grid-instances <n>] [--no-cache] [--ddc <dir>] [--materials <dir>] [--no-lights]\n"
+    "                   [--no-stand-in-lights] [--no-scene-lights]\n"
     "                   [--sun <azimuth,elevation>] [--sun-rate <game s per real s>] [--orbit-lights]\n"
+    "                   [--day-length <s>] [--world-rate <r>] [--sky-disc-scale <k>]\n"
     "                   [--time-of-day <hours>] [--exposure <stops>] [--exposure-ev100 <ev>]\n"
     "                   [--ground-time <game s>] [--no-texture-sharing] [--dither on|off]\n"
     "                   [--water-quality low|high]\n"
+    "                   [--no-medium] [--medium-debug froxels|plumes|clouds]\n"
+    "                   [--collision-draw] [--collision-draw-radius <m>]\n"
     "                   [--deform none|identity|wave|lattice] [--deform-amplitude <a>] [--rt-templates]\n"
-    "                   [--rt-budget-mib <n>] [--time-rate <game s per real s>]\n"
+    "                   [--deform-pool-mib <n>] [--rt-budget-mib <n>] [--time-rate <game s per real s>]\n"
     "                   [--stream] [--page-budget <MiB>] [--upload-budget <KiB>]\n"
+    "                   [--page-budget-pct <n>] [--page-source auto|file|host] [--fly <a> <b> <n>]\n"
+    "                   [--terrain-rings] [--terrain-tiles] [--terrain-far <n>]\n"
+    "                   [--terrain-far-error-px <px>] [--terrain-far-error-per-m <m/m>]\n"
+    "                   [--terrain-far-ratio <n>]\n"
     "                   [--shadows off|rt|csm|hybrid] [--no-shadow-casters]\n"
     "                   [--shadow-ray-distance <m>] [--shadow-ray-band <m>]\n"
     "                   [--shadow-cascades <n>] [--shadow-map <texels>] [--shadow-distance <d>]\n"
@@ -876,13 +905,17 @@ constexpr std::string_view k_usage_synopsis =
     "                   [--verify-occlusion] [--marker-captures <dir>] [--capture-channels <list>]\n"
     "                   [--require-quiet] [--wait-quiet <seconds>] [--terrain-async]\n"
     "                   [--world] [--world-log <out.jsonl>] [--world-handover <out.jsonl>]\n"
+    "                   [--world-instances tiles|whole] [--far-forest on|off]\n"
     "                   [--interactive] [--start <x,y,z> <yaw,pitch>] [--walk]\n"
     "                   [--record-input <log.jsonl>]\n"
     "                   [--replay-input <log.jsonl>] [--windowed]\n"
     "                   [--inject-input <log.jsonl>] [--input-map <map.json>]\n"
     "                   [--game <module.dll> [--game-state <state.json>]] [--report <report.json>]\n"
+    "                   [--player <rig.glb>] [--audio auto|off|null|<device>] [--audio-out <f.wav>]\n"
+    "                   [--on-end panel|quit] [--dump-action-map <f>]\n"
     "                   [--startup-trace <trace.json>] [--memory-report]\n"
     "                   [--memory-report-floor-mib <n>]\n"
+    "                   [--no-loading-overlay] [--load-on-main] [--test-slow-load <ms>]\n"
     "                   [--present <mode>] [--swapchain-images <n>] [--frames-in-flight <n>]\n"
     "                   [--pace auto|display|off] [--present-max-hz <n>] [--borderless] [--fullscreen]\n"
     "                   [--no-present-timing]\n"
@@ -890,6 +923,7 @@ constexpr std::string_view k_usage_synopsis =
     "                   [--peak-nits <n>] [--paper-white-nits <n>]\n"
     "                   [--tunables <file.json>] [--tunable <name=value,...>]\n"
     "       engine-view --version    the commit this binary was built from, as one JSON line\n"
+    "       engine-view --help, -h   this text\n"
     "\n";
 constexpr std::string_view k_usage_footer =
     "exit codes: 0 ok, 1 error, 2 usage, 3 unavailable (no display, no device, no 64-bit\n"
@@ -1119,7 +1153,7 @@ constexpr Flag k_flags[] = {
      "                   counted in deform_overflow_entries. Clamped down to what a block per\n"
      "                   instance's whole mesh would have taken\n"},
     {"--stream", FlagTakes::nothing, land_stream, "",
-     "  --stream         geometry pages stream on demand (04 §4.3 step 3, §4.9): the GPU holds a\n"
+     "  --stream         geometry pages stream on demand (plan 04, 4.3 step 3 and 4.9): the GPU holds a\n"
      "                   budgeted subset of the scene's cluster pages, the cull pass draws what is\n"
      "                   resident and asks for what it is missing, and the picture converges. The\n"
      "                   summary's \"streaming\" block says what it cost. Refuses --deform, a\n"
@@ -1226,7 +1260,7 @@ constexpr Flag k_flags[] = {
      "  --views <how>    single (default: one rectilinear view over the whole target); surround3:\n"
      "                   three views with per-monitor off-axis frusta, the target divided in three;\n"
      "                   panini: one view rendered rectilinear into an oversampled source and\n"
-     "                   resampled with a Panini projection (experiment E9, plan 04 §4.6)\n"},
+     "                   resampled with a Panini projection (experiment E9, plan 04, section 4.6)\n"},
     {"--side-yaw", FlagTakes::value, land_not_negative, "10",
      "  --side-yaw <d>   surround3: degrees the side monitors are turned inward (default 0, flat)\n"},
     {"--panini-d", FlagTakes::value, land_not_negative, "1",
@@ -1306,7 +1340,7 @@ constexpr Flag k_flags[] = {
     {"--world", FlagTakes::nothing, land_switch, "",
      "  --world          stream the scene tile by tile round the camera (the world capability,\n"
      "                   docs/subsystems/world.md): its ruins entries are assembled a tile at a time\n"
-     "                   as the ring activates them — blocks in the inner ring, sections beyond —\n"
+     "                   as the ring activates them (blocks in the inner ring, sections beyond)\n"
      "                   and dropped when it lets them go. A scene file's \"world\" block does the\n"
      "                   same with its own rings; without either the scene is read whole. Rigid and\n"
      "                   rasterized: refuses --raster rt, --shadows rt and --deform\n"},
@@ -1528,8 +1562,10 @@ FlagResult parse_flags(int argc, const char* const* argv, Options& options, std:
     const char* values[3] = {};
     FlagArgs in{a, values, 0, err};
     if (flag->takes == FlagTakes::optional_value) {
-      if (i + 1 < argc && std::string_view(argv[i + 1]).substr(0, 2) != "--")
-        values[in.count++] = argv[++i];
+      // The next argument is the clip unless it is a flag: one that starts with `--`, or a row's
+      // alias (T265: `--animate -h` took `-h` as the clip's name).
+      const std::string_view next = i + 1 < argc ? std::string_view(argv[i + 1]) : "--";
+      if (next.substr(0, 2) != "--" && find_flag(next) == nullptr) values[in.count++] = argv[++i];
     } else {
       for (const u32 wanted = values_taken(flag->takes); in.count < wanted; ++in.count) {
         if (i + 1 >= argc) {
