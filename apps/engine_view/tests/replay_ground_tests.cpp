@@ -240,7 +240,7 @@ TEST_CASE("replay ground: a walk stepped behind its frames waits for nothing and
   };
   struct Replayed {
     Run run;
-    JsonValue summary;
+    JsonValue summary{};  // a default of its own: `Replayed{run}` stops short of it (Clang, GCC)
     const JsonValue* waits = nullptr;
     const JsonValue* walk = nullptr;
     const JsonValue* trajectory = nullptr;
