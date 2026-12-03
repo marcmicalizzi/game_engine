@@ -1272,7 +1272,7 @@ constexpr Flag k_flags[] = {
      "                   surround3's side monitors, which a surround player reads peripherally\n"},
     {"--reference", FlagTakes::value, land_count, "16",
      "  --reference <n>  render the reference path tracer at n samples per pixel instead of the\n"
-     "                   real-time frame (plan 04 §4.8): no window, no swapchain, one converged\n"
+     "                   real-time frame (plan 04, section 4.8): no window, no swapchain, one converged\n"
      "                   picture written by --capture and one JSON summary line. Needs a device\n"
      "                   with cluster acceleration structures and ray queries, and settings that\n"
      "                   build them (the default --shadows auto does)\n"},
