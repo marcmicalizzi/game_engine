@@ -1,11 +1,12 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "T269",
-  "reason": "T269: gfx.md's pipeline cache says what an absolute ENGINE_PIPELINE_CACHE does and that a write merges the file first; what-to-run.md points the parts' paragraph at the run's one pipeline cache",
+  "reason": "T269: gfx.md's pipeline cache says what an absolute ENGINE_PIPELINE_CACHE does and that a write merges the file first; what-to-run.md points the parts' paragraph at the run's one pipeline cache and says a case's seconds hold its wait for the lock; apps.md's pipeline cache says the run's directory and the merge at a device's end",
   "date": "2026-12-03",
   "by": "Marc Micalizzi",
   "deltas": {
+    "page:docs/subsystems/apps.md": 330,
     "page:docs/subsystems/gfx.md": 303,
-    "page:docs/ci/what-to-run.md": 130
+    "page:docs/ci/what-to-run.md": 259
   }
 }

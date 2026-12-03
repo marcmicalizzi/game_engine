@@ -911,7 +911,9 @@ as `<name>.1` to `<name>.<n>`, each running its own source files' cases through 
 `--source-file=` filter. `engine_view` has four parts and `gfx` two (with `renderer`'s four), and
 `water` three since gate b82 (T268, 2026-12-02): its own work was 911 s in `msvc-debug` with no
 wait, about 560 s of it the driver's first compiles of the water resolve's pipelines (the traced
-one with terrain 286 s, the traced one 88 and 94 s, the plain one 25 s twice; roadmap R205), and it
+one with terrain 286 s, the traced one 88 and 94 s, the plain one 25 s twice; roadmap R205; a case's
+duration also holds its wait for the GPU lock, and a compile's own time is the `ms=` of its
+`gfx.pipelines` line, T269), and it
 timed out at 2,400 s in `msvc-no-ecs` behind 1,491 s of the other suites' holds. The compiles were
 no slower than gate b81's (288 s, 90 s, 25 s); that gate's `msvc-debug` was answered from the
 driver's cache for two of them and this one's for none, 87 minutes after `msvc-no-ecs` compiled
