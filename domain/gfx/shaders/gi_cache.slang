@@ -376,50 +376,16 @@ void gi_level_add(inout GiLevelRead out, float w, float3 mean, uint samples, uin
 // probes two corners and the four exchange them, so every lane adds the same eight terms in the
 // same order its own probes would have (`gi_level_add`), for a quarter of the probes. A lane whose
 // group is not whole, or does not agree, reads as ever. The four are a subgroup's lanes 4n to
-// 4n + 3, which are a 2 x 2 quad of pixels where the hardware packs quads that way (the count
-// checks it); exactness rests on the ballots and the agreement, never on that.
+// 4n + 3, which are a 2 x 2 quad of pixels where the hardware packs quads that way (a count
+// would show it); exactness rests on the ballots and the agreement, never on that.
 static const uint k_gi_quad_share = 1u << 26;
-// Measurement build only (R299's count; never the frame's path): with bit 27 the resolve writes a
-// pixel's counts in place of its colour (`gi_quad_codes`), and with bit 28 a whole group shares
-// without the agreement test (how the case that holds the share was seen to fail).
-static const uint k_gi_quad_count = 1u << 27;
-static const uint k_gi_quad_unchecked = 1u << 28;
 // The resolve sets the bits for its own read of the cache (visibility_resolve.slang, `fs_resolve`)
 // and clears them after it; every other reader leaves them 0 and reads as ever.
 static uint g_gi_quad = 0u;
-static uint g_gi_q_probes = 0u;  // corners looked up (a key block read each)
-static uint g_gi_q_hits = 0u;    // ... whose key was there (the cell's words read after it)
-static uint g_gi_q_reads = 0u;   // levels read
-static uint g_gi_q_full = 0u;    // ... with the lane's group of four all at the read
-static uint g_gi_q_agreed = 0u;  // ... and all four on the same base cell, level and face
-static bool g_gi_q_quad = false;    // the first whole group's four lanes are one 2 x 2 of pixels
-static bool g_gi_q_helper = false;  // a whole group held a helper lane
-static bool g_gi_q_is_helper = false;
-static bool g_gi_q_differ = false;  // a shared read differed from the lane's own by a bit
-static uint2 g_gi_q_pixel = uint2(0u);
-
 // Lanes `first` to `first + 3` of a ballot.
 bool gi_lanes_set(uint4 ballot, uint first) {
   return ((ballot[first >> 5] >> (first & 31u)) & 0xfu) == 0xfu;
 }
-bool gi_lanes_any(uint4 ballot, uint first) {
-  return ((ballot[first >> 5] >> (first & 31u)) & 0xfu) != 0u;
-}
-
-// A lane's counts as the target's codes: red the corners it looked up, green the keys found (each
-// clamped at 255), blue the levels read (low half) and those its group shared (high half), alpha
-// the levels its group was whole at (low half), 16 a helper lane in a whole group, 32 the group a
-// 2 x 2 of pixels, 64 a shared read that differed from its own by a bit, 128 the pixel read the
-// cache. 0 everywhere for a pixel that did not read it.
-float4 gi_quad_codes() {
-  if (g_gi_q_reads == 0u) return float4(0.0);
-  const float a = float(min(g_gi_q_full, 15u) | (g_gi_q_helper ? 16u : 0u) |
-                        (g_gi_q_quad ? 32u : 0u) | (g_gi_q_differ ? 64u : 0u) | 128u);
-  return float4(float(min(g_gi_q_probes, 255u)), float(min(g_gi_q_hits, 255u)),
-                float(min(g_gi_q_reads, 15u) | (min(g_gi_q_agreed, 15u) << 4)), a) /
-         255.0;
-}
-
 // One corner's cell for the exchange: its last two words (0 and 0 for no cell) and, `measured`, its
 // first.
 void gi_probe(uint64_t cache, uint count, int64_t3 cell, uint l, uint face, bool measured,
@@ -483,15 +449,6 @@ GiLevelRead gi_read_level_shared(uint64_t cache, uint count, int64_t3 base, floa
   return out;
 }
 
-// Measurement build only: two reads the same to the bit.
-bool gi_level_same(GiLevelRead a, GiLevelRead b) {
-  return all(asuint(a.sum) == asuint(b.sum)) && asuint(a.confidence) == asuint(b.confidence) &&
-         asuint(a.square) == asuint(b.square) && asuint(a.spread) == asuint(b.spread) &&
-         asuint(a.weight) == asuint(b.weight) && asuint(a.noise) == asuint(b.noise) &&
-         asuint(a.cells) == asuint(b.cells) && asuint(a.lum) == asuint(b.lum) &&
-         asuint(a.lum2) == asuint(b.lum2) && asuint(a.cell_noise) == asuint(b.cell_noise);
-}
-
 GiLevelRead gi_read_level(uint64_t cache, uint count, int64_t3 mm, uint l, uint face,
                           uint confident, bool measured = false, uint quad = 0u) {
   GiLevelRead out = gi_level_empty();
@@ -501,15 +458,11 @@ GiLevelRead gi_read_level(uint64_t cache, uint count, int64_t3 mm, uint l, uint 
                                  terrain_floor_div(shifted.y, size),
                                  terrain_floor_div(shifted.z, size));
   const float3 f = float3(shifted - base * size) / float(size);
-  const bool counting = (quad & k_gi_quad_count) != 0u;
-  GiLevelRead shared = out;
-  bool compare = false;
   if (quad != 0u) {
     // R299: is the lane's group of four all here, and on the same cells? Each answer is a ballot
     // the four share, so all four take the same branch below.
     const uint lane = WaveGetLaneIndex();
     const uint first = lane & ~3u;
-    if (counting) ++g_gi_q_reads;
     if (gi_lanes_set(WaveActiveBallot(true), first)) {
       const uint64_t3 b = uint64_t3(base);
       const uint4 key = uint4(uint(b.x), uint(b.x >> 32), uint(b.y), uint(b.y >> 32));
@@ -517,22 +470,7 @@ GiLevelRead gi_read_level(uint64_t cache, uint count, int64_t3 mm, uint l, uint 
       const bool same = all(key == WaveReadLaneAt(key, first)) &&
                         all(rest == WaveReadLaneAt(rest, first));
       const bool agree = gi_lanes_set(WaveActiveBallot(same), first);
-      if (counting) {
-        // Every lane of the four runs each exchange: a lane's own history decides only what it
-        // keeps of the answers.
-        const bool helper = gi_lanes_any(WaveActiveBallot(g_gi_q_is_helper), first);
-        const bool block = all((g_gi_q_pixel >> 1) == (WaveReadLaneAt(g_gi_q_pixel, first) >> 1));
-        const bool quad_block = gi_lanes_set(WaveActiveBallot(block), first);
-        ++g_gi_q_full;
-        if (agree) ++g_gi_q_agreed;
-        if (helper) g_gi_q_helper = true;
-        if (g_gi_q_full == 1u) g_gi_q_quad = quad_block;
-        if (agree) {
-          shared = gi_read_level_shared(cache, count, base, f, l, face, confident, measured, first,
-                                        lane & 3u);
-          compare = true;
-        }
-      } else if (agree || (quad & k_gi_quad_unchecked) != 0u) {
+      if (agree) {
         return gi_read_level_shared(cache, count, base, f, l, face, confident, measured, first,
                                     lane & 3u);
       }
@@ -543,10 +481,8 @@ GiLevelRead gi_read_level(uint64_t cache, uint count, int64_t3 mm, uint l, uint 
     const float3 w3 = lerp(1.0 - f, f, float3(o));
     const float w = w3.x * w3.y * w3.z;
     if (w <= 0.0) continue;
-    if (counting) ++g_gi_q_probes;
     const uint slot = gi_find(cache, count, gi_hash(base + o, l, face));
     if (slot == k_gi_no_slot) continue;
-    if (counting) ++g_gi_q_hits;
     uint samples;
     const float3 mean = gi_mean(cache, count, slot, samples);
     if (samples == 0u) continue;
@@ -554,7 +490,6 @@ GiLevelRead gi_read_level(uint64_t cache, uint count, int64_t3 mm, uint l, uint 
     if (measured) spread_word = ((uint*)(gi_cell_words(cache, count) + uint64_t(slot) * 32u))[0];
     gi_level_add(out, w, mean, samples, spread_word, confident, measured);
   }
-  if (compare && !gi_level_same(out, shared)) g_gi_q_differ = true;
   return out;
 }
 

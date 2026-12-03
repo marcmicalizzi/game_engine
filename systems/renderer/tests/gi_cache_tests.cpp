@@ -1385,7 +1385,7 @@ TEST_CASE("gi cache: the read shared across a quad draws the same ids and bytes"
       const ScopedTunable measured("renderer.gi.spread", spread);
       CapturedFrame shots[2];
       for (u32 share = 0; share < 2; ++share) {
-        const ScopedTunable quad("renderer.gi.quad_share", share == 0 ? "0" : "1");
+        const ScopedTunable quad("renderer.gi.quad_share", share == 0 ? "false" : "true");
         Rig rig;
         REQUIRE_MESSAGE(rig.build(gpu.device, fixture.desc, false), rig.error);
         CHECK((rig.resolved.gi_quad & gfx::k_gi_quad_share) ==

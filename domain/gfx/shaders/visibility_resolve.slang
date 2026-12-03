@@ -1766,18 +1766,9 @@ float4 empty_pixel(ResolveParams* params, float2 source, uint2 noise_pixel) {
 // so the resolve by class (R151, depth-equal) would shade every class's pixels in every class's draw
 // and count them. Nothing drawn moves: the shader writes no depth and no pipeline of the resolve
 // writes depth or uses stencil, so a discard below leaves the depth image as a late test would.
-// R299's count (measurement build only): the pixel's counts in place of its colour.
 [earlydepthstencil]
 [shader("fragment")]
 float4 fs_resolve(FullscreenOut in) : SV_Target {
-  g_gi_q_pixel = uint2(in.position.xy);
-  g_gi_q_is_helper = IsHelperLane();
-  const float4 shaded = fs_resolve_shade(in);
-  if ((((ResolveParams*)g_push.params)->gi_shell_pad & k_gi_quad_count) != 0u) return gi_quad_codes();
-  return shaded;
-}
-
-float4 fs_resolve_shade(FullscreenOut in) {
   ResolveParams* params = (ResolveParams*)g_push.params;
   // **A draw of one pixel class** (R151; resolve_class.slang; renderer.md, "The resolve by pixel
   // class"). Under `renderer.resolve.classes` the pass draws this triangle once per class, at the
@@ -2312,7 +2303,7 @@ float4 fs_resolve_shade(FullscreenOut in) {
         crown = gi_crown_prior(params->gi_crowns, params->gi_crown_count, instance, params->eye,
                                s.position, s.normal);
       }
-      g_gi_quad = params->gi_shell_pad & (k_gi_quad_share | k_gi_quad_count | k_gi_quad_unchecked);
+      g_gi_quad = params->gi_shell_pad & k_gi_quad_share;  // R299: a level's probes across a quad
       ambient = scene_ambient(params->gi_cells, params->gi_flags, params->gi_count,
                               params->gi_cell_scale, params->eye, s.position,
                               length(s.position - params->camera.xyz), s.normal, ambient, crown);

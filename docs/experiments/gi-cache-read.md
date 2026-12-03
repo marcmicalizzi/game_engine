@@ -352,7 +352,7 @@ exchange that follows (eight shuffles of a cell's two last words, and eight of i
 read is measured, `renderer.gi.spread`) runs on all four before any lane's own weight decides
 whether it keeps a corner. **Exactness rests on the ballots and the agreement, never on lanes 4n
 to 4n + 3 being a 2 x 2 quad of pixels**: if the hardware packed its quads otherwise, the share
-would only agree less often. The count below checks how they are packed on this card.
+would only agree less often. How this card packs them is for the count (not taken yet, below).
 
 **What it needs of the device.** The fragment stage's subgroup ballot and shuffle
 (`VkPhysicalDeviceSubgroupProperties`, whose `supportedStages` Vulkan promises only for compute),
@@ -377,3 +377,34 @@ off by default).
 the four lanes being together again after them. Vulkan promises that only under maximal
 reconvergence, which the resolve does not ask for; the case below and the count's bit-for-bit
 check are what show it holds on this card's driver.
+
+### What the night of 2026-12-02 measured, and what it did not
+
+The machine's free physical memory stood under the 20 GB a resolve build asks for from 23:00 to
+02:30 (another project's container held about 13 GB), so the one build of the night started at
+03:24, after the forest window. What it showed:
+
+- **The forest count was not taken.** Its two flights (the standing pose and three frames of the
+  grounded walk) were planned for the forest window, before any build could start. The counting
+  form (a measurement build, the commit before this page's; never the frame's path) wrote a pixel's
+  counts as the resolve's colour, and a capture of it on the `grove` test scene showed that **a
+  capture does not carry the resolve's raw codes**: every pixel's alpha read 255 and the sky's
+  colour stood over the codes. A count needs a counter buffer the pass declares, or the resolve's
+  own target read back before the passes after it; that is the next leg's first step.
+- **On `grove`, the read shared and not shared drew the same picture**: 1280 x 720, `--raster rt
+  --shadows rt`, the bounce with the guide and the memory, accumulation off, 60 frames, two
+  flights of the counting build's release binary with `renderer.gi.quad_share` 0 and 1: the
+  colour capture and the ids capture the same bytes (one hash each). That the share ran on those
+  pixels is not shown (the count did not read), so this is a check that the switch breaks nothing,
+  not yet that it is exact where it acts; the case below is that check.
+- **The case** `gi cache: the read shared across a quad draws the same ids and bytes`
+  (`systems/renderer/tests/gi_cache_tests.cpp`): a box, a rounded rock and a stand of crowns, the
+  measured spreads off and on, share off against on, colour and ids equal. Its verdict and its
+  cost are in the row's hand-back; the `titanxp` tier, the line-out check (the share without the
+  agreement test must fail it) and Linux are owed.
+- **Not measured**: the resolve's milliseconds, issue, warp slots and watts with the share on.
+  Nothing here says it is faster.
+
+**What the next leg does**: the count through a buffer (the cache's own header has no free word:
+a measurement build's buffer beside it, declared by the resolve's pass), on the forest standing
+and walking; then, if a useful share of quads agree, the pair.
