@@ -322,8 +322,10 @@ function(engine_shaders)
   set_property(GLOBAL APPEND PROPERTY ENGINE_SHADER_BUILD_TARGETS ${_target}_build)
   target_include_directories(${_target} PUBLIC "${_gen}/include")
   engine_apply_warnings(${_target})
-  if(NOT MSVC)
-    # One literal a module, longer than the 65,536 characters C++ promises (EmbedFile.cmake).
+  if(NOT MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    # One literal a module, longer than the 65,536 characters C++ promises (EmbedFile.cmake). Clang
+    # alone reports it under -Wpedantic; GCC does not diagnose an overlength string in C++, so it
+    # keeps every warning it has.
     target_compile_options(${_target} PRIVATE -Wno-overlength-strings)
   endif()
   set_target_properties(${_target} PROPERTIES
@@ -434,6 +436,15 @@ function(_engine_shader_pool_finalize)
               "-DMETER=$<TARGET_FILE:engine_shader_meter>"
               -P "${CMAKE_SOURCE_DIR}/cmake/CheckShaderCosts.cmake")
     set_tests_properties(tools.shader_costs PROPERTIES LABELS "tools")
+    # The embedded SPIR-V's writer (cmake/EmbedFile.cmake, roadmap F39) read back to bytes over every
+    # byte value and the piece boundaries: a byte written wrong or a piece dropped compiles silently.
+    if(ENGINE_PWSH)
+      add_test(NAME tools.embed_file
+        COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
+                -File "${CMAKE_SOURCE_DIR}/tools/embed-file.Tests.ps1" -Cmake "${CMAKE_COMMAND}"
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+      set_tests_properties(tools.embed_file PROPERTIES LABELS "tools")
+    endif()
     # The shader cache's key, ingredient by ingredient, over two copies of a small shader tree
     # compiled by this build's slangc (cmake/CheckShaderCache.cmake). It never touches the
     # machine's store: it makes one of its own under WORK.

@@ -1,8 +1,9 @@
 # Embedded SPIR-V: what a module's bytes cost a compiler (F39)
 
 Roadmap F39, measured on the night of 2026-12-02 into 12-03 on the development machine (64 GB, the
-`cl` 19.51 of Visual Studio 18), with other rows' builds on the machine and between 10 and 15 GB of
-physical memory free: every seconds figure is an upper bound. Every peak is the compiler process's
+`cl` 19.51 of Visual Studio 18), with other rows' builds on the machine: free physical memory read
+15 GB as the measured compiles' chain started and 10.1 GB while they ran (it was not read at each
+compile), so every seconds figure is an upper bound. Every peak is the compiler process's
 own, `tools/shader_meter`'s peak private commit (`PeakPagefileUsage`), which load does not move. How
 the bytes reach a binary now, and what holds it, is on
 [what to run](../ci/what-to-run.md#embedded-spir-v-a-module-a-translation-unit); this page has the
@@ -57,7 +58,7 @@ Studio 18 joined the 1,769 pieces of the largest module into one 7 MB literal (o
 documented to stop at 65,535 bytes after joining; that page was not read tonight, so no release is
 named here). Clang reports a literal over the 65,536
 characters C++ asks a compiler to take (`-Woverlength-strings`, in `-Wpedantic`), which the data
-library switches off; GCC does not diagnose it in C++. A `char[size]` initialized from a literal
+library switches off for Clang alone; GCC does not diagnose it in C++ and keeps its flags. A `char[size]` initialized from a literal
 needs room for the literal's zero, so the literal holds the first `size - 1` bytes and the zero is
 the module's last byte: every SPIR-V module ends with OpFunctionEnd (`0x00010038`, its last byte
 zero), and a file whose last byte is not zero is written as a list of values instead.
@@ -69,7 +70,11 @@ measured over `ENGINE_SHADER_EMBED_CEILING_MB` (1,024 MiB). The measurement is t
 library's compiler launcher is `shader-meter --beside-source .cost`, which writes
 `<stem>.spv.cpp.cost` beside the source, and the library has no ccache in front (the meter would
 measure ccache's process, and a module's compile is under two seconds). `tools.shader_costs` drives the check
-over fixtures and the launcher over `cmake -E echo`, and the gfx case "embedded SPIR-V: each module
+over fixtures and the launcher over `cmake -E echo`; `tools.embed_file`
+(`tools/embed-file.Tests.ps1`) reads `EmbedFile.cmake`'s output back to bytes over every byte value
+0 to 255, the piece boundaries (1, 2, 3,999, 4,000, 4,001, 4,002 and 8,001 bytes), the list for a
+last byte that is not zero and the refusal of an empty file, since a short literal compiles without
+a word and leaves the array's tail zero; and the gfx case "embedded SPIR-V: each module
 is its build's file, byte for byte" compares the sixteen resolve modules and two small ones with
 the SPIR-V files the manifest names. `gfx::ShaderLibrary`'s reload from the manifest reads the
 `.spv` files and is unchanged.

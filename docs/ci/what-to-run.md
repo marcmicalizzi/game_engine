@@ -781,6 +781,7 @@ header, `systems/renderer/src/early_pipelines.cpp` (the sixteen resolve variants
 (`shader-meter --beside-source .cost`, so no ccache in front of it). The compilers' limits, the
 forms measured and what a tree pays once are on
 [embedded SPIR-V](../experiments/embedded-spirv-compile.md).
+
 ### The release preset's code generation (T193)
 
 `msvc-release` is CMake's `RelWithDebInfo`, kept for its PDBs (the sampler and Tracy need them),

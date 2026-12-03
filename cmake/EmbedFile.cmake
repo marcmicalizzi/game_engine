@@ -13,10 +13,13 @@
 # a byte of SPIR-V (the largest resolve module alone, 7 MB, 8.3 GB; the sixteen, 39 MB, in one source
 # 18.5 GB), and a literal is one token a piece (46 MiB for that module; docs/experiments/
 # embedded-spirv-compile.md). MSVC refuses a piece over 16,380 characters (C2026), so a piece
-# holds 4,000 bytes as `\xNN` escapes; it concatenates pieces past the old 65,535-byte limit since
-# Visual Studio 2022 17.0. Clang reports a literal longer than the 65,536 characters C++ requires a
-# compiler to take under -Wpedantic (-Woverlength-strings), which the target switches off; GCC does
-# not diagnose it in C++. The literal's own terminating zero is the array's last element, so a file
+# holds 4,000 bytes as `\xNN` escapes; the `cl` of Visual Studio 18 joined the 1,769 pieces of a 7 MB
+# module into one literal (the limit it had after joining in older releases is not named here: the
+# page that documents it was not read). Every byte is an escape, so no `"`, `\`, `?` or hex digit
+# ever follows one as itself. tools/embed-file.Tests.ps1 (`tools.embed_file`) reads the output back
+# to bytes over every byte value and the piece boundaries. Clang reports a literal longer than the
+# 65,536 characters C++ requires a compiler to take under -Wpedantic (-Woverlength-strings), which
+# the target switches off for Clang alone; GCC does not diagnose it in C++. The literal's own terminating zero is the array's last element, so a file
 # whose last byte is zero (every SPIR-V module: it ends with OpFunctionEnd, 0x00010038 little-endian)
 # is written as its first size - 1 bytes; any other file is written as a list of values, which only a
 # small file would ever be.
