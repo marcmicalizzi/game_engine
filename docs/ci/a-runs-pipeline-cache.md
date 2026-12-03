@@ -100,8 +100,9 @@ back when it grew.
   refused rename is a write lost, never a file torn. On Windows a reader holds the file open without
   delete sharing, so a rename over it is refused while another process reads it; `write_file_atomic`
   tries again for about 200 ms and then gives up, the device's end ignores the result and a host's
-  writer warns once: a lost update, which is all a neighbour's read can cost a test. A file shorter
-  than a header, another card's or driver's, or one the driver refuses is not handed on (at the open
+  writer warns once: a lost update, which is all a neighbour's read can cost a test. A file it cannot
+  read, one shorter than a header, another card's or driver's, or one the driver refuses is not
+  handed on (at the open
   the device starts empty, at the merge it writes its own); a torn file cannot be published, since
   only a rename publishes one. A device's end that writes holds about three times the file in
   memory for a moment: the file read for the merge, the driver's copy of it and the data read back.
