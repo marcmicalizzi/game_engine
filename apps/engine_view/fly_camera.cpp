@@ -628,6 +628,11 @@ JsonValue session_to_json(const SessionHeader& header) {
     wind.set("to_deg", JsonValue(header.wind_to_deg));
     out.set("wind", std::move(wind));
   }
+  if (header.has_ground) {
+    JsonValue ground = JsonValue::object();
+    ground.set("steps", std::string(header.ground_behind ? "behind" : "waited"));
+    out.set("ground", std::move(ground));
+  }
   return out;
 }
 
@@ -766,6 +771,17 @@ bool session_from_json(const JsonValue& value, SessionHeader& out, std::string* 
       return fail("the wind block does not give its roughness, its mean and its direction");
     }
     h.has_wind = true;
+  }
+  // The ground block, from 2026-12-03 (W247): how the session stepped its ground's rebuilds.
+  // Absent: as every replay before it, waiting offscreen.
+  if (const JsonValue* ground = value.find("ground"); ground != nullptr) {
+    std::string steps;
+    if (!ground->is_object() || !read_string(*ground, "steps", steps) ||
+        (steps != "behind" && steps != "waited")) {
+      return fail("the ground block does not say \"behind\" or \"waited\" for its steps");
+    }
+    h.has_ground = true;
+    h.ground_behind = steps == "behind";
   }
   out = std::move(h);
   return true;

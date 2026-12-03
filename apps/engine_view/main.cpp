@@ -29,6 +29,7 @@
 #include "loading.h"
 #include "memory_report.h"
 #include "pacing.h"
+#include "replay_ground.h"
 #include "report.h"
 #include "session_records.h"
 #include "startup.h"
@@ -1465,6 +1466,7 @@ view::SessionHeader live_header(const Options& options, const renderer::SceneDat
   h.wind_mean_m_s = wind.mean_m_s;
   h.wind_to_deg = wind.to_deg;
   h.wind_roughness_m = wind.roughness_m;
+  h.has_ground = h.ground_behind = true;  // a live session is a window's (W247, replay_ground.h)
 #if ENGINE_VIEW_GAME
   // The game module whose calls this walk may depend on (fly_camera.h, the `game` block): a
   // replay of the recording needs the same module, and is refused without it.
@@ -2352,6 +2354,9 @@ int run_offscreen(Options& options, Interactive& interactive) {
   // the page reads for a worker.
   renderer::MovingGround ground;
   renderer::TerrainMotion& time_lapse = ground.motion();
+  // Waited for, or stepped behind the frames as the replayed session did (W247, replay_ground.h).
+  const view::GroundSteps ground_steps = view::offscreen_ground_steps(
+      options.terrain_async, interactive.replay ? &interactive.header : nullptr);
   std::string summary_line;  // printed after the teardown, so it is the last thing out
   bench::MachineState machine_start;
   bench::MachineState machine_end;
@@ -2664,7 +2669,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
     // same pictures on the same frames however fast the machine evaluates.
     {
       ENGINE_STARTUP_STAGE("ground start");
-      if (!ground.start(scene, resolved, !options.terrain_async, &error)) {
+      if (!ground.start(scene, resolved, !ground_steps.behind, &error)) {
         exit_code = fail(ground.stage(), error);
         break;
       }
@@ -3484,6 +3489,9 @@ int run_offscreen(Options& options, Interactive& interactive) {
       summary.startup = startup.finish(&why);
       if (!why.empty()) std::fprintf(stderr, "engine-view: --startup-trace: %s\n", why.c_str());
     }
+    // W248: the frames that waited for the ground, and a replay that waited says so on stderr.
+    view::finish_ground_waits(ground_steps, {records.data(), records.size()}, summary,
+                              interactive.replay ? stderr : nullptr);
     view::memory_report().take("exit", &device, &scene);
     summary.memory = view::memory_report().block();
     summary_line = write_json(schema::to_json(summary), JsonWriteOptions{.pretty = false});
@@ -6226,6 +6234,8 @@ int run_view(int argc, char** argv) {
       renderer::summarize_frames(
           std::span<const scene::FrameRecord>(records.data(), records.size()), frames, 1,
           renderer::CameraPath{}, summary);
+      view::finish_ground_waits(view::k_window_ground_steps, {records.data(), records.size()},
+                                summary);  // W248: a window never waits
       summary.frames = frames;
       summary.repeats = 1;
       summary.seconds = static_cast<f64>(finished_ns - started_ns) / 1.0e9;

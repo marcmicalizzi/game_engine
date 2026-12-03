@@ -399,6 +399,16 @@ struct SessionHeader {
   f64 wind_mean_m_s = 0.0;
   f64 wind_to_deg = 0.0;
   f64 wind_roughness_m = 0.03;
+  // **How the session stepped its ground's rebuilds** (W247, 2026-12-03; tileset.md, "An
+  // offscreen replay's long frames (F38)"), written as the header's `ground` block
+  // `{"steps":"behind"|"waited"}` when `has_ground` (every live session since, all of them a
+  // window's, which steps them behind its frames). A replay steps them the same way unless told
+  // otherwise (replay_ground.h), so a replay read for time meets the walker's frames and not the
+  // offscreen waits. A header without the block replays as it always did: offscreen, waiting for
+  // every rebuild. It moves nothing the trajectory or the walk hashes (the walk reads no drawn
+  // layout), so `k_fly_version` does not change with it.
+  bool has_ground = false;
+  bool ground_behind = false;
 };
 
 JsonValue session_to_json(const SessionHeader& header);

@@ -217,6 +217,18 @@ scene::SlowFrame slowest_span(const scene::FrameRecord& record);
 void summarize_slow(std::span<const scene::FrameRecord> records, f64 limit_ms,
                     scene::FlythroughSummary& out);
 
+// **The frames that waited for the ground** (W248; tileset.md, "An offscreen replay's long frames
+// (F38)"): every record whose `terrain.wait_ms` passed `threshold_ms`, each repeat's first frame
+// included, counted and summed into `out.ground_waits` (`steps` and `source` left for the host to
+// say); null when no record carries a `terrain` block. `summarize_frames` calls it with
+// `k_ground_wait_frame_ms`: a frame that stood still a millisecond for the ground's workers waited
+// where a window's would not have. The forest's replay of 2026-12-01 was read for its frame times
+// for a day before anyone read its 1,384 such frames, 217 s of them; this is the count that says so
+// first.
+inline constexpr f64 k_ground_wait_frame_ms = 1.0;
+void summarize_ground_waits(std::span<const scene::FrameRecord> records, f64 threshold_ms,
+                            scene::FlythroughSummary& out);
+
 // The run frame a marker at the path's own rate lands on when the path is flown in `frames`.
 u32 marker_frame(const CameraPath& path, u32 marker, u32 frames) noexcept;
 

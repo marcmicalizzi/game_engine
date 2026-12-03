@@ -800,6 +800,26 @@ void summarize_frames(std::span<const scene::FrameRecord> records, u32 frames, u
     out.markers.push_back(std::move(m));
   }
   summarize_slow(records, k_slow_frame_ms, out);
+  summarize_ground_waits(records, k_ground_wait_frame_ms, out);
+}
+
+void summarize_ground_waits(std::span<const scene::FrameRecord> records, f64 threshold_ms,
+                            scene::FlythroughSummary& out) {
+  out.ground_waits.reset();
+  scene::FlythroughGroundWaits waits;
+  waits.threshold_ms = threshold_ms;
+  bool any = false;
+  for (const scene::FrameRecord& r : records) {
+    if (!r.terrain.has_value()) continue;
+    any = true;
+    const f64 ms = r.terrain->wait_ms;
+    if (r.frame == 0 && r.repeat == 0) waits.first_ms = ms;
+    if (!(ms > threshold_ms)) continue;
+    ++waits.frames;
+    waits.sum_ms += ms;
+    waits.max_ms = std::max(waits.max_ms, ms);
+  }
+  if (any) out.ground_waits = std::move(waits);
 }
 
 namespace {

@@ -2040,3 +2040,49 @@ TEST_CASE("flythrough: a slow frame is named by the span that took it") {
                  k_slow_frame_ms, summary);
   CHECK_FALSE(summary.slow.has_value());
 }
+
+// W248: the frames that waited for the ground, counted and summed whatever their length, the
+// first frame (the load's) included, so a replay that waited says so beside its frame times. The
+// numbers are the forest replay's shape: a load that waited, short waits and a half-second one.
+TEST_CASE("flythrough: the frames that waited for the ground are counted and summed") {
+  const auto record = [](u32 frame, f64 wait_ms) {
+    scene::FrameRecord r;
+    r.frame = frame;
+    scene::FrameTerrain terrain;
+    terrain.wait_ms = wait_ms;
+    r.terrain = terrain;
+    return r;
+  };
+  Vector<scene::FrameRecord> records;
+  records.push_back(record(0, 9500.0));  // the load's frame
+  records.push_back(record(1, 0.0));
+  records.push_back(record(2, 0.4));  // under the threshold: a frame did not stand still for it
+  records.push_back(record(3, 19.0));
+  records.push_back(record(4, 562.0));
+  records.push_back(record(5, 0.0));
+  scene::FlythroughSummary summary;
+  summarize_ground_waits(std::span<const scene::FrameRecord>(records.data(), records.size()),
+                         k_ground_wait_frame_ms, summary);
+  REQUIRE(summary.ground_waits.has_value());
+  const scene::FlythroughGroundWaits& w = *summary.ground_waits;
+  CHECK(w.threshold_ms == k_ground_wait_frame_ms);
+  CHECK(w.frames == 3);
+  CHECK(w.sum_ms == doctest::Approx(9500.0 + 19.0 + 562.0));
+  CHECK(w.max_ms == doctest::Approx(9500.0));
+  CHECK(w.first_ms == doctest::Approx(9500.0));
+  CHECK(w.steps.empty());  // the host says how it stepped its ground, not the records
+  // A run that waited for nothing has the block, at zero: it carried a ground and never stood.
+  for (scene::FrameRecord& r : records)
+    r.terrain->wait_ms = 0.0;
+  summarize_ground_waits(std::span<const scene::FrameRecord>(records.data(), records.size()),
+                         k_ground_wait_frame_ms, summary);
+  REQUIRE(summary.ground_waits.has_value());
+  CHECK(summary.ground_waits->frames == 0);
+  CHECK(summary.ground_waits->sum_ms == 0.0);
+  // A run with no ground in its records has no block.
+  for (scene::FrameRecord& r : records)
+    r.terrain.reset();
+  summarize_ground_waits(std::span<const scene::FrameRecord>(records.data(), records.size()),
+                         k_ground_wait_frame_ms, summary);
+  CHECK_FALSE(summary.ground_waits.has_value());
+}

@@ -69,6 +69,9 @@ list(APPEND _view_tests tests/crash_view_tests.cpp)
 # the window loop's calls driven with no device and no window.
 list(APPEND _view_tests tests/frame_records_tests.cpp frame_records.cpp long_frames.cpp
             crash_records.cpp)
+# How a run steps its ground's rebuilds (replay_ground.h, W247 and W248): the rule with no GPU, and
+# a replay over a small ground that rebuilds, waiting and stepped behind, with a device.
+list(APPEND _view_tests tests/replay_ground_tests.cpp replay_ground.cpp)
 if(TARGET engine::tileset)
   # A scene naming a built tile set drawn offscreen, the set written by engine-content beside it;
   # and a provider no build has refused with a sentence that lists `tiles` (tileset.md).
@@ -229,7 +232,7 @@ if(TARGET engine::animation)
 endif()
 
 engine_app(NAME engine_view OUTPUT engine-view
-  SOURCES main.cpp flags.cpp report.cpp session_records.cpp crash_records.cpp frame_records.cpp long_frames.cpp startup.cpp loading.cpp memory_report.cpp
+  SOURCES main.cpp flags.cpp report.cpp session_records.cpp crash_records.cpp frame_records.cpp long_frames.cpp startup.cpp loading.cpp memory_report.cpp replay_ground.cpp
           ${_view_interactive} ${_view_world}
           ${_view_game}
           ${_view_animation} ${_view_live_water}

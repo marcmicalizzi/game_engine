@@ -3662,6 +3662,26 @@ struct MeasuredWindow @version(1) {
   end_unix_ms: i64 = 0
 }
 
+/// **The frames that waited for the ground** (W248; docs/subsystems/tileset.md, "An offscreen
+/// replay's long frames (F38)"): every recorded frame whose `FrameTerrain.wait_ms` passed
+/// `threshold_ms`, the first frame (the load's) included, their count and their milliseconds. An
+/// offscreen run waits for each of its ground's rebuilds unless it steps them behind its frames as
+/// a window does, so a run whose `frames` is not zero measured those waits and not a walker's
+/// frames. `steps` is how the run stepped them, `waited` or `behind`, and `source` why: `offscreen`
+/// (an offscreen run's own way), `flag` (`--terrain-async`), `log` (a replay's session header said
+/// how its session stepped them), `tunable` (`view.replay.ground_wait`), `window`. Both empty where
+/// the host does not say (the protocol's `render.benchmark`).
+struct FlythroughGroundWaits @version(1) {
+  steps: string
+  source: string
+  threshold_ms: f64 = 0
+  frames: u32 = 0
+  sum_ms: f64 = 0
+  max_ms: f64 = 0
+  /// The first recorded frame's own wait, which `frames` and `sum_ms` include.
+  first_ms: f64 = 0
+}
+
 /// The last line of a flythrough benchmark's `.jsonl`, and engine-view's summary line. An
 /// interactive session measured with `--benchmark` ends its `.jsonl` with one too.
 ///
@@ -3696,7 +3716,9 @@ struct MeasuredWindow @version(1) {
 /// clock (`MeasuredWindow`), so a sampler beside the run reads the measured frames only.
 ///
 /// Version 24 (R283): `resolve_diagnose`, the resolve's diagnostic word.
-struct FlythroughSummary @version(24) @additive(24) {
+///
+/// Version 25 (W248): `ground_waits`, the frames that waited for the ground's rebuilds.
+struct FlythroughSummary @version(25) @additive(24, 25) {
   /// "engine.flythrough.v1".
   format: string
   scene: string
@@ -3843,4 +3865,8 @@ struct FlythroughSummary @version(24) @additive(24) {
   /// run's pipelines were made with. Not 0 with a measurement bit (1, 2, 4): a wrong picture by
   /// design, every number in this summary a diagnostic's and none a real frame's.
   resolve_diagnose: u32 = 0 @since(24)
+  /// Version 25 (W248): the frames whose wait for the ground passed a threshold, their count and
+  /// their sum, and how the run stepped its ground (see `FlythroughGroundWaits`). Null when no
+  /// record carries a `terrain` block.
+  ground_waits: FlythroughGroundWaits? @since(25)
 }
