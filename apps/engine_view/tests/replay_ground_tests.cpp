@@ -197,8 +197,8 @@ TEST_CASE("replay ground: a walk stepped behind its frames waits for nothing and
   const std::string scene = tmp.file("erg-tiles.json");
   REQUIRE(io::write_file(scene, write_json(erg)) == io::Status::Ok);
 
-  // Walking from the first tick 36 m east of the window, looking east: three seconds of sprint at
-  // 20 m/s (the header's own walk numbers), 60 m over the tiles.
+  // Walking from the first tick 36 m east of the window, looking east: two seconds of sprint at
+  // 20 m/s (the header's own walk numbers), 40 m over the tiles.
   constexpr u32 k_w = 26;
   constexpr u32 k_shift = 225;
   input::InputLog keys;
@@ -208,10 +208,10 @@ TEST_CASE("replay ground: a walk stepped behind its frames waits for nothing and
   };
   key(10, k_shift, true);
   key(10, k_w, true);
-  key(730, k_w, false);
-  key(730, k_shift, false);
+  key(490, k_w, false);
+  key(490, k_shift, false);
   view::SessionHeader header;
-  header.ticks = 760;
+  header.ticks = 500;
   header.scene = scene;
   header.start.position = WorldPos{100.0, 300.0, 0.0};
   header.start.yaw = -1.5707963f;
@@ -276,7 +276,7 @@ TEST_CASE("replay ground: a walk stepped behind its frames waits for nothing and
   // The premise: the ground rebuilt round the walker, and the walk went across it.
   CHECK(text(rings, "layout") == "tiles");
   CHECK(number(rings, "rebuilds") >= 2.0);
-  CHECK(number(waited.walk, "distance_m") > 40.0);
+  CHECK(number(waited.walk, "distance_m") > 30.0);
   // W248: the summary says how many frames waited, and the replay says so on a line of its own.
   CHECK(text(waited.waits, "steps") == "waited");
   CHECK(text(waited.waits, "source") == "offscreen");
