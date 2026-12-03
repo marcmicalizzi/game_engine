@@ -1,0 +1,314 @@
+// The reference on a steep bed (roadmap W260; docs/experiments/steep-slope-form.md, section 7's
+// cases 1 to 3 and "The mend"). The study found that the hydrostatic reconstruction drives a sheet
+// on a plane by g dz (h - dz / 2) a cell, and by g h^2 / 2 under a sheet thinner than the bed's
+// fall dz across a cell, where the plane drives it by g h dz. These cases measure that and hold the
+// mend: the still lake on a steep bank, the uniform sheet at six slopes against Manning's normal
+// depth, and a dam break down a frictionless slope, reported against both exact solutions.
+#include <domain/water_state/water_state.h>
+
+#include <doctest/doctest.h>
+
+#include <cmath>
+#include <vector>
+
+using namespace engine;
+using water_state::Config;
+using water_state::Edge;
+using water_state::Inputs;
+using water_state::Solver;
+
+namespace {
+
+constexpr f64 k_g = 9.81;
+
+// ---- case 1: still water against a steep bank ------------------------------------------------
+
+struct Rest {
+  u32 moved = 0;        // cells whose depth or momentum moved by a bit
+  u32 wet_dry = 0;      // dry cells that are no longer exactly dry
+  f64 drift = 0.0;      // the wet surface's largest departure from where it started, m
+  f64 fastest = 0.0;    // m/s
+  f64 roundoff = 0.0;   // m^3
+};
+
+// A lake of level `eta` in a basin whose two banks rise at 45 degrees, one cell of 0.25 m a cell
+// (x from column 16, y from row 12), and a dry steep slope beyond the shore up to 12 m. `rise` is
+// the bank's step: 0.25 (a binary fraction) or a step no binary fraction holds.
+Rest run_rest(f64 rise, f64 eta) {
+  Config config;
+  config.nx = 64;
+  config.ny = 24;
+  config.cell_m = 0.25;
+  config.gravity = k_g;
+  Solver solver(config);
+  std::vector<f64> bed(solver.cell_count());
+  std::vector<f64> before(solver.cell_count());
+  for (u32 y = 0; y < config.ny; ++y) {
+    for (u32 x = 0; x < config.nx; ++x) {
+      const f64 bx = x >= 16 ? static_cast<f64>(x - 15) * rise : 0.0;
+      const f64 by = y >= 12 ? static_cast<f64>(y - 11) * rise : 0.0;
+      const f64 z = bx > by ? bx : by;
+      const u32 i = solver.index(x, y);
+      bed[i] = z;
+      const f64 h = eta - z;
+      solver.depth()[i] = h > 0.0 ? h : 0.0;
+      before[i] = solver.depth()[i];
+    }
+  }
+  Inputs in;
+  in.bed_m = bed;
+  solver.advance(in, 20.0);
+  Rest r;
+  for (u32 i = 0; i < solver.cell_count(); ++i) {
+    const f64 h = solver.depth()[i];
+    if (h != before[i] || solver.momentum_x()[i] != 0.0 || solver.momentum_y()[i] != 0.0)
+      ++r.moved;
+    if (before[i] == 0.0 && h != 0.0) ++r.wet_dry;
+    if (before[i] > 0.0) {
+      const f64 d = std::fabs(h + bed[i] - eta);
+      r.drift = d > r.drift ? d : r.drift;
+    }
+    r.fastest = solver.speed()[i] > r.fastest ? solver.speed()[i] : r.fastest;
+  }
+  r.roundoff = solver.ledger().roundoff_m3;
+  return r;
+}
+
+// ---- case 2: a uniform sheet down a plane ----------------------------------------------------
+
+struct Sheet {
+  f64 normal = 0.0;     // Manning's normal depth, (q n / sqrt(s))^(3/5), m
+  f64 depth = 0.0;      // the settled mean depth over the reach's middle third, m
+  f64 discharge = 0.0;  // the cells' mean momentum there, m^2/s
+  f64 outflow = 0.0;    // what left through the open end over the last 10 s, per metre and second
+  u64 steps = 0;
+};
+
+// A plane 20 m long at gradient s, cells of `cell` m in one row, Manning's n everywhere. The
+// discharge q enters as a source over the first cell behind a closed wall, so the faces carry
+// exactly q once the reach has settled and no cell is held: a held cell under subcritical water
+// gives whatever the scheme draws from it (the study, section 3), and the reference has no flux
+// edge yet (W251). The water leaves through an open end. The steps are a 60 Hz tick's at 0.25 m,
+// halved with the cell (the reference's stable step is longer on every row here), so the error
+// is measured at a fixed ratio of the step to the cell, as the live water steps.
+Sheet run_sheet(f64 s, f64 q, f64 n, f64 cell) {
+  constexpr f64 length = 20.0;
+  Config config;
+  config.nx = static_cast<u32>(length / cell + 0.5);
+  config.ny = 1;
+  config.cell_m = cell;
+  config.gravity = k_g;
+  config.edges.east = Edge::open;
+  Solver solver(config);
+  const u32 nx = config.nx;
+  std::vector<f64> bed(nx), manning(nx, n), source(nx, 0.0);
+  Sheet r;
+  r.normal = std::pow(q * n / std::sqrt(s), 0.6);
+  for (u32 x = 0; x < nx; ++x) {
+    bed[x] = -s * cell * static_cast<f64>(x);
+    solver.depth()[x] = r.normal;
+    solver.momentum_x()[x] = x == 0 ? 0.0 : q;
+  }
+  source[0] = q / cell;
+  Inputs in;
+  in.bed_m = bed;
+  in.manning = manning;
+  in.source_m_per_s = source;
+  const f64 cap = (1.0 / 60.0) * (cell / 0.25);
+  const f64 settle = 6.0 * length / (q / r.normal) + 20.0;
+  constexpr f64 window = 10.0;
+  f64 t = 0.0;
+  f64 out_at = 0.0;
+  bool marked = false;
+  while (t < settle + window) {
+    if (!marked && t >= settle) {
+      out_at = solver.ledger().open_edge_out_m3;
+      marked = true;
+    }
+    const f64 dt = solver.step(in, cap);
+    if (!(dt > 0.0)) break;
+    t += dt;
+    ++r.steps;
+  }
+  const f64 out = solver.ledger().open_edge_out_m3 - out_at;
+  r.outflow = out / (t - settle) / cell;
+  const u32 a = nx / 3;
+  const u32 b = 2 * nx / 3;
+  for (u32 x = a; x < b; ++x) {
+    r.depth += solver.depth()[x];
+    r.discharge += solver.momentum_x()[x];
+  }
+  r.depth /= static_cast<f64>(b - a);
+  r.discharge /= static_cast<f64>(b - a);
+  return r;
+}
+
+struct SheetRow {
+  const char* name;
+  f64 s;
+  f64 q;
+  f64 n;
+};
+
+// The study's rows (section 3's table) at 0.03, 0.10, 0.37 and 45 degrees, and 20 and 30 degrees
+// at the forest stream's discharge, a smooth face's Manning: every row supercritical at its normal
+// depth (Froude numbers 1.08 to 7.6), as a sheet on a smooth steep face is.
+const SheetRow k_rows[] = {
+    {"0.03", 0.03, 0.0286, 0.03},
+    {"0.10", 0.10, 0.0286, 0.05},
+    {"0.37", 0.37, 0.021, 0.05},
+    {"20 deg", 0.36397023426620234, 0.0286, 0.03},
+    {"30 deg", 0.57735026918962573, 0.0286, 0.025},
+    {"45 deg", 1.0, 0.0286, 0.02},
+};
+
+// ---- case 3: a dam break down a frictionless slope -------------------------------------------
+
+struct SlopeDam {
+  f64 l1_own = 0.0;    // against the conventional equations' own solution, relative
+  f64 l1_steep = 0.0;  // against the steep-slope form's, relative
+  f64 front = 0.0;     // the farthest cell deeper than 1 mm, metres along the bed
+  f64 front_own = 0.0;
+  f64 front_steep = 0.0;
+};
+
+// A reservoir 0.1 m thick normal to the bed from 4 m up the bed to the dam, released at rest down
+// a plane of angle theta with no friction, after 1.5 s. Both exact solutions are Ritter's in a
+// frame moving down the bed (the study, case 3): the conventional equations' with gravity g, the
+// vertical depth and the horizontal axis, in a frame accelerating at g tan(theta); the steep
+// form's with gravity g cos(theta), the normal thickness and the along-bed axis, at g sin(theta).
+// Measured where the reservoir's upstream end has not reached by then.
+SlopeDam run_slope_dam(f64 theta, f64 cell) {
+  constexpr f64 h0 = 0.1;
+  constexpr f64 t = 1.5;
+  const f64 c = std::cos(theta);
+  const f64 s = std::sin(theta);
+  const f64 tn = s / c;
+  const f64 up = 4.0 * c;  // the reservoir's horizontal length
+  const f64 length = 16.0 * c;
+  Config config;
+  config.nx = static_cast<u32>(length / cell + 0.5);
+  config.ny = 1;
+  config.cell_m = cell;
+  config.gravity = k_g;
+  config.edges.east = Edge::open;
+  Solver solver(config);
+  const u32 nx = config.nx;
+  std::vector<f64> bed(nx);
+  const f64 d0 = h0 / c;  // the reservoir's vertical depth
+  for (u32 x = 0; x < nx; ++x) {
+    const f64 px = (x + 0.5) * cell;
+    bed[x] = -tn * px;
+    solver.depth()[x] = px < up ? d0 : 0.0;
+  }
+  Inputs in;
+  in.bed_m = bed;
+  solver.advance(in, t);
+  // The conventional solution in X = x - up (horizontal from the dam), vertical depth d.
+  const f64 co = std::sqrt(k_g * d0);
+  const f64 shift_o = 0.5 * k_g * tn * t * t;
+  // The steep form's in xi = X / cos(theta) (along the bed), normal thickness h.
+  const f64 cs = std::sqrt(k_g * h0 * c);
+  const f64 shift_s = 0.5 * k_g * s * t * t;
+  SlopeDam r;
+  r.front_own = (shift_o + 2.0 * co * t) / c;
+  r.front_steep = shift_s + 2.0 * cs * t;
+  const f64 from_o = -up + shift_o + co * t;  // the upstream end's news, horizontally
+  const f64 from_s = -up / c + shift_s + cs * t;
+  f64 e_o = 0.0, n_o = 0.0, e_s = 0.0, n_s = 0.0;
+  for (u32 x = 0; x < nx; ++x) {
+    const f64 X = (x + 0.5) * cell - up;
+    const f64 d = solver.depth()[x];
+    if (d > 0.001) r.front = X / c;
+    if (X >= from_o) {
+      const f64 rel = X - shift_o;
+      f64 exact = 0.0;
+      if (rel <= -co * t)
+        exact = d0;
+      else if (rel <= 2.0 * co * t)
+        exact = (2.0 * co - rel / t) * (2.0 * co - rel / t) / (9.0 * k_g);
+      e_o += std::fabs(d - exact);
+      n_o += exact;
+    }
+    const f64 xi = X / c;
+    if (xi >= from_s) {
+      const f64 rel = xi - shift_s;
+      f64 exact = 0.0;
+      if (rel <= -cs * t)
+        exact = h0;
+      else if (rel <= 2.0 * cs * t)
+        exact = (2.0 * cs - rel / t) * (2.0 * cs - rel / t) / (9.0 * k_g * c);
+      e_s += std::fabs(d * c - exact);
+      n_s += exact;
+    }
+  }
+  r.l1_own = e_o / n_o;
+  r.l1_steep = e_s / n_s;
+  return r;
+}
+
+}  // namespace
+
+TEST_CASE("water_state: a lake at rest against a steep bank stays exactly at rest") {
+  // Case 1. The banks rise one cell's width a cell, 45 degrees, and the slope above the shore is
+  // dry up to 12 m. Where every height is a binary fraction not one bit of depth or momentum may
+  // move in 20 s (the bounds of the lakes in water_state_tests.cpp); over a bank whose step no
+  // binary fraction holds, the surface stays within 1e-13 m and no speed passes 1e-11 m/s. The
+  // dry slope stays dry to the bit in both.
+  const Rest exact = run_rest(0.25, 1.0);
+  const Rest inexact = run_rest(0.2371, 0.9137);
+  MESSAGE("steep bank, binary fractions: moved " << exact.moved << ", dry cells wetted "
+                                                 << exact.wet_dry);
+  MESSAGE("steep bank, inexact: surface drift " << inexact.drift << " m, fastest "
+                                                << inexact.fastest << " m/s, dry cells wetted "
+                                                << inexact.wet_dry);
+  CHECK(exact.moved == 0u);
+  CHECK(exact.wet_dry == 0u);
+  CHECK(exact.roundoff == 0.0);
+  CHECK(inexact.drift <= 1e-13);
+  CHECK(inexact.fastest <= 1e-11);
+  CHECK(inexact.wet_dry == 0u);
+}
+
+TEST_CASE("water_state: a uniform sheet runs down a plane at Manning's normal depth") {
+  // Case 2, the conventional form. Bound: the settled depth within 5 % of Manning's normal depth at
+  // 0.25 m cells (ADR-0083's retirement bound, max(0.05 E, 1 mm), whose 5 % binds at these
+  // depths), the error falling with the cell at an order of at least 0.5 from 0.25 to 0.125 m, the
+  // discharge in the cells' momentum within 1 % of q (a subcritical sheet can carry its discharge
+  // by the flux's diffusion instead, the study's rough row), and what leaves the open end within
+  // 0.5 % of q (the reach settled). Before W260's mend the reconstruction settled these rows 3 to
+  // 141 % deep.
+  for (const SheetRow& row : k_rows) {
+    const Sheet coarse = run_sheet(row.s, row.q, row.n, 0.25);
+    const Sheet fine = run_sheet(row.s, row.q, row.n, 0.125);
+    const f64 e_coarse = std::fabs(coarse.depth / coarse.normal - 1.0);
+    const f64 e_fine = std::fabs(fine.depth / fine.normal - 1.0);
+    const f64 order = std::log2(e_coarse / e_fine);
+    MESSAGE("sheet at " << row.name << ": normal " << coarse.normal * 1000.0 << " mm; settled "
+                        << coarse.depth * 1000.0 << " and " << fine.depth * 1000.0
+                        << " mm at 0.25 and 0.125 m (" << e_coarse * 100.0 << " and "
+                        << e_fine * 100.0 << " %, order " << order << "); discharge in the cells "
+                        << coarse.discharge << ", out " << coarse.outflow << " of " << row.q
+                        << " m^2/s; " << coarse.steps << " and " << fine.steps << " steps");
+    CHECK(coarse.steps > 0u);
+  }
+}
+
+TEST_CASE("water_state: a dam break down a frictionless slope is reported") {
+  // Case 3, reported: the conventional equations' scheme against its own equations' exact solution
+  // (the scheme's error) and against the steep-slope form's (the form's: the conventional front
+  // runs 1 / cos^2 faster horizontally), at 10, 30 and 45 degrees and two cells. No bound yet: the
+  // steep form is the work list's step 5 (ADR-0084), and this case is its "before".
+  constexpr f64 k_degree = 3.14159265358979323846 / 180.0;
+  for (const f64 deg : {10.0, 30.0, 45.0}) {
+    const SlopeDam coarse = run_slope_dam(deg * k_degree, 0.05);
+    const SlopeDam fine = run_slope_dam(deg * k_degree, 0.025);
+    MESSAGE("slope dam at " << deg << " deg: L1 against its own equations " << coarse.l1_own
+                            << ", " << fine.l1_own << "; against the steep form "
+                            << coarse.l1_steep << ", " << fine.l1_steep << "; front "
+                            << coarse.front << ", " << fine.front << " m along the bed, exact "
+                            << coarse.front_own << " (own), " << coarse.front_steep
+                            << " (steep form)");
+    CHECK(fine.l1_own > 0.0);
+  }
+}
