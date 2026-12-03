@@ -62,7 +62,11 @@
   The budgets (-BudgetWaitQuiet, default 120 s, is frame-budget.ps1's -WaitQuiet) keep their own
   states: exit 0 green; 4 (over only on a busy machine) flies the busy runs once more by themselves
   (-Run) at the end, green if they pass then, inconclusive if they come back busy; 6 inconclusive;
-  anything else red, and nothing flown again turns a quiet over green. A red at the front stops
+  anything else red, and nothing flown again turns a quiet over green. With -BudgetPrevious <dir>
+  (the binary tools/after-gate.ps1 -CopyTo kept at the last merge, its kept.json read) the end flight
+  is a pair (T253): previous, tip, tip, previous a run, a run over only on a busy machine and within
+  the budget file's pair floor is green, one a steady pair finds dearer is red, the rest
+  inconclusive; a quiet over is red whatever the pair. A red at the front stops
   nothing, and only a red that is a quiet over is carried by a later gate of the same bytes. Exit 4 of the gate: nothing red, a step inconclusive.
 
   What it never does: push, merge, install, copy binaries out (tools/after-gate.ps1 does those, after
@@ -83,6 +87,7 @@ param(
   [Parameter(ParameterSetName = 'gate')][int]$MemoryWaitMinutes = 15,
   [Parameter(ParameterSetName = 'gate')][string]$SamplesFrom = '',
   [Parameter(ParameterSetName = 'gate')][int]$BudgetWaitQuiet = 120,
+  [Parameter(ParameterSetName = 'gate')][string]$BudgetPrevious = '',
   [Parameter(ParameterSetName = 'gate')][string]$Completes = '',
   [Parameter(ParameterSetName = 'leg', Mandatory)][ValidateSet('linux', 'server')][string]$Leg,
   [Parameter(ParameterSetName = 'leg', Mandatory)][string]$Spec
@@ -346,7 +351,8 @@ function Invoke-BudgetsFront {
     $script:budgetCarry = $carry
     $script:result.steps['budgets'] = $carry.Step
     $script:result.budgets = [ordered]@{ state = $carry.State; carried_from = $carry.Path; carried_batch = $carry.Batch; rests_on = @('carried')
-                                         wait_quiet_s = $BudgetWaitQuiet; flights = @($carry.Budgets.flights); inputs = $inputs }
+                                         wait_quiet_s = $BudgetWaitQuiet; flights = @($carry.Budgets.flights); inputs = $inputs
+                                         pair_chain = $(if ($carry.Budgets.PSObject.Properties['pair_chain']) { [int]$carry.Budgets.pair_chain } else { 0 }) }
     "BUDGETS CARRIED from $($carry.Path) ($($carry.Batch)): $($carry.State), the release engine-view and every input the same bytes (digest $($inputs.digest.Substring(0, 16))); nothing flown $(Stamp)"
     return
   }
@@ -387,14 +393,33 @@ function Complete-Budgets {
   $o = $script:budgetOwed
   $script_ = Join-Path $Root 'tools/frame-budget.ps1'
   $out2 = Join-Path $Logs "$Batch-budgets-2"
-  "BUDGETS again, by themselves: $($o.Busy -join ', ') $(Stamp)"
+  # With -BudgetPrevious, the end flight is a pair (T253): each busy run flown previous, tip, tip,
+  # previous beside the binary the last merge kept, and judged side with side against the budget
+  # file's floor. A folder that is not a kept binary flies the end flight alone, as before, and says why.
+  $endArgs = @('-Preset', 'msvc-release', '-Run', ($o.Busy -join ','), '-WaitQuiet', "$BudgetWaitQuiet", '-Out', $out2)
+  $kept = $null
+  if ($BudgetPrevious) {
+    Import-Module (Join-Path $PSScriptRoot 'lib/FrameBudget.psm1') -Force
+    $kept = Read-KeptBinary -Dir $BudgetPrevious
+    if ($kept.Ok) { $endArgs += @('-Previous', $BudgetPrevious); "BUDGETS paired against $($kept.Said)" }
+    else { "BUDGETS not paired: $($kept.Why)"; $kept = $null }
+  }
+  "BUDGETS again, by themselves: $($o.Busy -join ', ')$(if ($kept) { ', each a pair' }) $(Stamp)"
   $t0 = (Get-Date).ToString('s')
-  $again = Start-GateProcess -Script $script_ -Arguments @('-Preset', 'msvc-release', '-Run', ($o.Busy -join ','), '-WaitQuiet', "$BudgetWaitQuiet", '-Out', $out2) -Log (Join-Path $Logs "$Batch-budgets-2.log") -WorkingDirectory $Root
+  $again = Start-GateProcess -Script $script_ -Arguments $endArgs -Log (Join-Path $Logs "$Batch-budgets-2.log") -WorkingDirectory $Root
   "BUDGETS again exit $again $(Stamp)"
   $b = $script:result.budgets
-  $b.flights = @($b.flights) + [ordered]@{ at = 'end'; runs = ($o.Busy -join ','); exit = $again; out = $out2; started = $t0; ended = (Get-Date).ToString('s') }
+  $b.flights = @($b.flights) + [ordered]@{ at = 'end'; runs = ($o.Busy -join ','); exit = $again; out = $out2; started = $t0; ended = (Get-Date).ToString('s'); paired = [bool]$kept }
   $b.state = Get-BudgetStepState -First $o.First -Busy $o.Busy -Again $again
   $b.rests_on = @('front', 'end')
+  if ($kept) {
+    # The runs a pair completed, and how many merges in a row now rest on one (tools/after-gate.ps1
+    # records it with the binary it keeps; the absolute budgets end a chain at the next quiet flight).
+    $paired = @(Read-BudgetPairedRuns -Path (Join-Path $out2 'report.json'))
+    $b.paired_against = [ordered]@{ dir = $BudgetPrevious; commit = $kept.Commit; batch = $kept.Batch; engine_view_sha256 = $kept.Sha256; pair_chain = $kept.PairChain }
+    $b.paired_runs = $paired
+    if ($paired.Count -and $b.state -eq 'green') { $b.rests_on = @('front', 'end', 'pair'); $b.pair_chain = $kept.PairChain + 1 }
+  }
   # The busy runs' watts are the end flight's (T259).
   $endPower = Read-BudgetBoardPower -Path (Join-Path $out2 'report.json')
   if (-not $b.Contains('board_power') -or $null -eq $b.board_power) { $b.board_power = [ordered]@{} }

@@ -9,6 +9,16 @@
                          [-Run <id>,...] [-WaitQuiet 600] [-Out <dir>] [-Exe <engine-view>]
                          [-FromSummaries <dir>] [-AnyDevice] [-FrameCpu auto|free|<n>] [-GpuShare]
                          [-Rebaseline -Reason "<why>" [-By <who>] [-AllowBusy]]
+                         [-Previous <kept binaries> [-Ddc <root>]]
+
+  -Previous <dir> flies every run as a pair (T253; docs/subsystems/bench.md, "A busy flight judged
+  by a pair"): the engine-view tools/after-gate.ps1 -CopyTo kept in <dir> (checked against the hash
+  its kept.json records) and the tip, previous, tip, tip, previous, one GPU lock a flight, both with
+  --ddc <-Ddc, default <repo>/ddc>; a line over only on a busy machine in both tip flights is judged
+  side by side against the budget file's tolerance.pair floor: within completes the run (paired,
+  exit 0), dearer on steady sides is red (pair-over, exit 1), anything else stays inconclusive (4).
+  A tip flight over on a quiet machine is red whatever the pair. -FromSummaries re-reads a kept
+  pair by its `<id>.tip-1.jsonl`; a pair never re-baselines.
 
   For every run of the budget file (or those -Run names) it takes the machine-wide GPU lock, runs
   `engine-view --offscreen --benchmark` with the run's scene, path, resolution and flags and

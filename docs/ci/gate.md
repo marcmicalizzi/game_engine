@@ -29,6 +29,7 @@ pwsh tools/after-gate.ps1 -Gate <gate worktree> -Main <primary checkout> -Verdic
 | `-WeakerCard <profile>` | the weaker card's `ENGINE_GFX_TEST_DEVICE` (default `titanxp`) |
 | `-MemoryWaitMinutes <n>` | the longest wait for memory before a configure or a build attempt (default 15); a timeout proceeds and is kept in the verdict (`memory_wait_timeouts`) |
 | `-BudgetWaitQuiet <s>` | the frame budgets' `-WaitQuiet`, the longest wait for a quiet machine before each run is flown (default 120) |
+| `-BudgetPrevious <dir>` | the binaries `tools/after-gate.ps1 -CopyTo` kept at the last merge: the busy runs' end flight is then a pair against that engine-view ([below](#a-busy-end-flight-judged-by-a-pair)); a folder with no `kept.json`, or whose engine-view is not the bytes it names, flies the end flight alone, as without it, and the console says why |
 | `-Completes <verdict>` | a follow-up that completes an earlier verdict of the same tip: it runs no check or suite, only the earned steps that verdict lacks or holds inconclusive, after the release build when one of them flies its binaries (below); no `-Reach` with it, and never the verdict this run would write |
 | `-SamplesFrom <dir>` | when `content/samples/Lantern/Lantern.glb` is missing, the entries of `<dir>` are copied into `<Root>/content/samples` (git-ignored) before the budgets: **the one write the gate itself makes inside `-Root`** |
 
@@ -45,7 +46,7 @@ green outlives it where `tools/after-gate.ps1` would read it.
 | `-Gate <dir>` | the gate worktree; required. Clean at its HEAD (as above), and its HEAD the verdict's commit |
 | `-Main <dir>` | the primary checkout; required, on `main`, and an ancestor of the gated tip (or already holding it, a second run) |
 | `-Verdict <file>` | the gate's `<batch>-gate.verdict.json`; required, and green |
-| `-CopyTo <dir>` | where `build/<Preset>/bin` is copied whole; required. A directory this script wrote before (it holds `.after-gate-copy`) is cleared first; one that holds anything else, or overlaps the gate worktree or main, is refused as a failed step, and nothing in it is touched |
+| `-CopyTo <dir>` | where `build/<Preset>/bin` is copied whole; required. A directory this script wrote before (it holds `.after-gate-copy`) is cleared first; one that holds anything else, or overlaps the gate worktree or main, is refused as a failed step, and nothing in it is touched. Beside the copy, `kept.json`: what the next gate's `-BudgetPrevious` reads |
 | `-Install <dir>` | default `<local folder>/bin-interactive` |
 | `-Sdk <dir>` | default `<local folder>/sdk/<short sha>` |
 | `-Preset <name>` | default `msvc-release` |
@@ -282,6 +283,30 @@ them, and its follow-up flew them at 09:58 beside another project's build, twice
   them). A follow-up after a mend that touches no engine code still flies, because its stamp moved;
   carrying those as well needs a link that does not stamp time and a digest that reads past the
   build stamp, which is roadmap T258.
+
+### A busy end flight judged by a pair
+
+A run over its budget only on a busy machine was inconclusive twice over (exit 4 at the front, 4
+again at the end) and waited for a quiet machine nobody can promise (T253, the owner, 2026-11-30).
+With `-BudgetPrevious <dir>` the end flight is a **pair**: `tools/frame-budget.ps1 -Run <the busy
+runs> -Previous <dir>` flies each run four times, the previous gated binary and the tip in the
+order previous, tip, tip, previous, one GPU lock a flight, both with the tree's `ddc` named, and
+judges each line the tip is over its limit on side by side against the budget file's
+`tolerance.pair` floor ([bench](../subsystems/bench.md#a-busy-flight-judged-by-a-pair) has the
+rule and the floor's measurement). The step's states follow from the end flight's exit as before:
+a run the pair completes (`paired`) is green, one a steady pair finds dearer than the floor
+(`pair-over`) is red, an unsteady pair or a line with no floor (a p99, which the floor does not
+hold) inconclusive, and **a tip flight over on a quiet machine is red whatever the pair says**: the
+absolute budgets stay what a quiet flight is held to, so a drift several merges long, each step
+within the floor, is caught by the next quiet flight. The verdict's `budgets` gains
+`paired_against` (the folder, commit, batch, engine-view SHA-256 and that binary's own chain),
+`paired_runs`, and, when a pair completed a run and the step is green, `rests_on` `front, end, pair`
+and `pair_chain`: one more than the previous binary's, so a run of merges whose budgets each rested
+on a pair is counted where `tools/after-gate.ps1` keeps it (`kept.json`, below) and said beside the
+next pair. A red by a pair is not carried by a later gate of the same bytes
+(`Get-BudgetRedWhy`): it is a verdict of the tip against one previous binary, which the digest does
+not hold. The front flight stays a flight of the tip alone: a pair costs four flights a run, and
+only the busy runs pay it.
 
 ## The card's occupancy by pass
 
@@ -544,7 +569,10 @@ repository whose `tools/` are stand-ins:
 
 `tools/after-gate.ps1` refuses (exit 2) as the table says. Then main is fast-forwarded (never a
 merge commit), the release binaries are copied out whole (the next batch's "main" side of a pair,
-into a `-CopyTo` that holds this copy and nothing older), installed into the local folder's
+into a `-CopyTo` that holds this copy and nothing older, with `kept.json` beside it: the commit,
+the batch, the verdict's path, the engine-view's SHA-256 and the verdict's budgets, their state,
+`rests_on` and `pair_chain`, which the next gate's `-BudgetPrevious` checks the bytes against and
+reads the chain from, `KEPT` on the console), installed into the local folder's
 `bin-interactive` (a file in use by a running session is reported as NOT INSTALLED and left;
 nothing is forced and no process is stopped; each installed file is compared with its source by
 hash), the SDK is exported from the gate worktree **with `<verdict's folder>/<batch>-sdk-export.cwd`

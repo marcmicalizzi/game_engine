@@ -241,10 +241,12 @@ switch ($me) {
               elseif ($b -is [System.Collections.IDictionary]) { if ($k -eq 0) { $b } else { @{ exit = 0 } } } else { @{ exit = [int]$b } }
     $busy = if ($flight.ContainsKey('busy')) { @($flight.busy) } else { @() }
     $failed = if ($flight.ContainsKey('failed')) { @($flight.failed) } else { @() }
+    # 'paired' (T253): runs a pair completed, as the real flight's report holds them with -Previous.
+    $paired = if ($flight.ContainsKey('paired')) { @($flight.paired) } else { @() }
     $over = if ([int]$flight.exit -eq 1 -and -not $failed) { @('r1') } else { @() }
     if ($out) {
       New-Item -ItemType Directory -Force -Path $out | Out-Null
-      $report = @('r1', 'r2' | ForEach-Object { [ordered]@{ Id = $_; Verdict = $(if ($_ -in $busy) { 'busy' } elseif ($_ -in $failed) { 'failed' } elseif ($_ -in $over) { 'over' } else { 'pass' }) } })
+      $report = @('r1', 'r2' | ForEach-Object { [ordered]@{ Id = $_; Verdict = $(if ($_ -in $busy) { 'busy' } elseif ($_ -in $failed) { 'failed' } elseif ($_ -in $paired) { 'paired' } elseif ($_ -in $over) { 'over' } else { 'pass' }) } })
       Set-Content -LiteralPath (Join-Path $out 'report.json') (ConvertTo-Json -InputObject $report -Depth 4)
     }
     exit $flight.exit
@@ -689,6 +691,15 @@ $n = 0; foreach ($t in 'water.1', 'water.2', 'tools.gate', 'tools.gate_scenarios
       (Get-BudgetRedWhy -Path (& $rep 'torn' '[{"Id":')) -match 'could not be read' -and
       (Get-BudgetRedWhy -Path (Join-Path $cv 'no-report.json')) -match 'no report'
   }
+  Test-That 'a red by a pair is not carried, and a run a pair completed is no reason to refuse a quiet over its carry (T253)' {
+    (Get-BudgetRedWhy -Path (& $rep 'pair-over' '[{"Id":"r1","Verdict":"pair-over"},{"Id":"r2","Verdict":"pass"}]')) -match 'red by a pair against the previous binary.*: r1' -and
+      (Get-BudgetRedWhy -Path (& $rep 'over-paired' '[{"Id":"r1","Verdict":"over"},{"Id":"r2","Verdict":"paired"}]')) -eq ''
+  }
+  Test-That 'the runs a pair completed are read from the end flight''s report, none from a missing or torn one (T253)' {
+    $pr = & $rep 'paired-runs' '[{"Id":"r1","Verdict":"paired"},{"Id":"r2","Verdict":"pass"},{"Id":"r3","Verdict":"paired"}]'
+    ((Read-BudgetPairedRuns -Path $pr) -join ',') -eq 'r1,r3' -and @(Read-BudgetPairedRuns -Path (& $rep 'paired-torn' '[{"Id":')).Count -eq 0 -and
+      @(Read-BudgetPairedRuns -Path (Join-Path $cv 'no-report.json')).Count -eq 0
+  }
   Write-Host ("unit part: {0:N1} s" -f $clock.Elapsed.TotalSeconds)
   }
 
@@ -977,6 +988,26 @@ $n = 0; foreach ($t in 'water.1', 'water.2', 'tools.gate', 'tools.gate_scenarios
   Test-That 'the same beside a busy machine: the column inconclusive, the gate green, no state among states (T262)' {
     $ki.Code -eq 0 -and $ki.Verdict.green -and $ki.Verdict.occupancy.state -eq 'inconclusive' -and -not $ki.Verdict.states.PSObject.Properties['occupancy'] -and
       $ki.Out -match 'limits inconclusive: resolve 5\.000 ms over its 4\.000' -and $ki.Out -match 'inconclusive, holds nothing'
+  }
+  # T253: the end flight as a pair, against a kept binary whose own budgets rested on one pair.
+  $keptPrev = Join-Path $base 'kept-previous'
+  Write-Text (Join-Path $keptPrev 'engine-view.exe') 'the previous gate''s bytes'
+  Import-Module (Join-Path $PSScriptRoot 'lib/FrameBudget.psm1') -Force
+  Write-Text (Join-Path $keptPrev 'kept.json') ((New-KeptRecord -Exe (Join-Path $keptPrev 'engine-view.exe') -Commit 'prev0123456789' -Batch 'bPrev' `
+    -Budgets ([pscustomobject]@{ state = 'green'; rests_on = @('front', 'end', 'pair'); pair_chain = 1 })) | ConvertTo-Json -Depth 5)
+  $kp = Invoke-Gate 'batchKP' ($busyGreen + @{ budgets = @(@{ exit = 4; busy = @('r1') }, @{ exit = 0; paired = @('r1') }) }) @('-Skip', 'linux', '-BudgetPrevious', $keptPrev)
+  Test-That 'with -BudgetPrevious the busy run''s end flight is a pair against the kept binary, and a run it completes is green, the chain one longer (T253)' {
+    $kp.Code -eq 0 -and $kp.Verdict.states.budgets -eq 'green' -and ($kp.Calls -match 'frame-budget -Preset msvc-release -Run r1 .*-Previous ').Count -eq 1 -and
+      ($kp.Calls -match 'frame-budget -Preset msvc-release -WaitQuiet .*-Previous').Count -eq 0 -and
+      ($kp.Verdict.budgets.rests_on -join ',') -eq 'front,end,pair' -and $kp.Verdict.budgets.pair_chain -eq 2 -and ($kp.Verdict.budgets.paired_runs -join ',') -eq 'r1' -and
+      $kp.Verdict.budgets.paired_against.batch -eq 'bPrev' -and $kp.Out -match 'BUDGETS paired against the gated binary of prev01234567 \(bPrev\)'
+  }
+  $keptBare = Join-Path $base 'kept-bare'
+  Write-Text (Join-Path $keptBare 'engine-view.exe') 'bytes nobody recorded'
+  $kq = Invoke-Gate 'batchKQ' ($busyGreen + @{ budgets = @(@{ exit = 4; busy = @('r1') }, @{ exit = 0 }) }) @('-Skip', 'linux', '-BudgetPrevious', $keptBare)
+  Test-That 'a -BudgetPrevious that is no kept binary flies the end flight alone, as before, and says why (T253)' {
+    $kq.Code -eq 0 -and $kq.Verdict.states.budgets -eq 'green' -and ($kq.Calls -match '-Previous').Count -eq 0 -and $kq.Out -match 'BUDGETS not paired: no kept\.json' -and
+      ($kq.Verdict.budgets.rests_on -join ',') -eq 'front,end' -and -not $kq.Verdict.budgets.PSObject.Properties['pair_chain']
   }
   $kl = Invoke-Gate 'batchKL' ($busyGreen + @{ budgets = @(@{ exit = 4; busy = @('r1') }, @{ exit = 0 }); 'linux-hold' = @{ 'linux-clang-minimal' = 4000 } })
   Test-That 'the end flight waits for the Linux leg: no container of the gate''s runs beside it (T252, S1)' {
@@ -1391,6 +1422,12 @@ exit 0
       -not (Test-Path -LiteralPath (Join-Path $install 'schemac.exe')) -and
       $(if ($IsWindows) { $a -match 'NOT INSTALLED engine-cli\.exe' -and (Get-Content -LiteralPath (Join-Path $install 'engine-cli.exe') -Raw) -match 'the old one' -and $acode -eq 1 }
         else { $acode -eq 0 })
+  }
+  Test-That 'after-gate keeps beside the copy a record of the engine-view''s bytes and the gated commit, which a pair reads (T253)' {
+    Import-Module (Join-Path $PSScriptRoot 'lib/FrameBudget.psm1') -Force
+    $kr = Read-KeptBinary -Dir $copy
+    $kj = Get-Content -LiteralPath (Join-Path $copy 'kept.json') -Raw | ConvertFrom-Json
+    $kr.Ok -and $kr.Commit -eq $gtip -and $kr.Batch -eq 'bA' -and $kr.PairChain -eq 0 -and $kj.budgets.state -eq '' -and $a -match 'KEPT engine-view [0-9a-f]{16}, budgets not in the verdict, pair chain 0'
   }
   Test-That 'after-gate exports the SDK in a directory of its own, never the gate worktree, and does not push without -Push' {
     (Test-Path -LiteralPath (Join-Path $sdk 'sdk.json')) -and $a -match 'PUSH not taken' -and (& git -C $origin rev-parse main) -ne $gtip -and

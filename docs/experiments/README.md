@@ -284,4 +284,6 @@ Tree expansion: [species profiles](tree-species-expansion.md) and [season design
 [R182: the sun against the sky on level ground](sun-and-sky-on-level-ground.md) holds the sky model's direct and diffuse light on a level surface to published clear-sky models, says what lights a shadow in the open, in a crown and in a room, and designs the mend.
 [T193: the release preset's inlining and link](release-codegen.md) measures what `msvc-release` (CMake's `RelWithDebInfo`, `/Ob1` and an incremental link) costs the engine's own code against `/Ob2` and against `/Ob2` with a non-incremental `/OPT:REF,ICF` link: the benches, the build's time and size, and the determinism pins in each.
 
+[T253: the pair's floor](budget-pair-floor-2026-12-03.md) flies one gated binary against itself, A B B A, for every budget run on a busy night, twice hours apart, and says how far apart its medians and p99s land: the floor a pair of two binaries is judged by, and whether a p99 can be held by one.
+
 [T197: MSVC 19.44 and 19.51 leave a by-value aggregate's second copy unwritten at `/O2`](msvc-ob2-avx2-miscompile.md): a compiler fault found by `rocks`' escarpment pin when T193 turned `/Ob2` on, which main's `/Ob1` release flags reach too; the reduction in full, which toolsets and flags, the shape to look for, what `/fp:strict` and `/d2SSAOptimizer-` cost, and the canary in `core/base`.

@@ -571,13 +571,22 @@ function Get-PairJsonl([string]$Dir, [string]$Id, [string]$Side, [int]$N) { retu
   the record names, is no previous binary: Ok is false and Why says so.
 #>
 $script:KeptFormat = 'engine.kept-binary.v1'
+# The engine-view of a folder of binaries, by its name on either system (`engine-view.exe` first),
+# or '' when it has none.
+function Find-KeptEngineView([string]$Dir) {
+  foreach ($n in 'engine-view.exe', 'engine-view') {
+    $p = Join-Path $Dir $n
+    if (Test-Path -LiteralPath $p -PathType Leaf) { return $p }
+  }
+  return ''
+}
+
 function Read-KeptBinary {
   [CmdletBinding()]
   param([Parameter(Mandatory)] [string]$Dir)
   $no = { param([string]$why) [pscustomobject]@{ Ok = $false; Why = $why; Exe = ''; Sha256 = ''; Commit = ''; Batch = ''; PairChain = 0; Said = '' } }
-  $exeName = 'engine-view' + $(if ($IsWindows -or $env:OS -eq 'Windows_NT') { '.exe' } else { '' })
-  $exe = Join-Path $Dir $exeName
-  if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { return (& $no "no $exeName in $Dir") }
+  $exe = Find-KeptEngineView -Dir $Dir
+  if (-not $exe) { return (& $no "no engine-view in $Dir") }
   $file = Join-Path $Dir 'kept.json'
   if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return (& $no "no kept.json in $($Dir): tools/after-gate.ps1 -CopyTo records the binary it keeps, and a folder it did not record is not a previous gated binary") }
   try { $k = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json } catch { return (& $no "kept.json in $Dir does not read: $($_.Exception.Message)") }
@@ -885,4 +894,4 @@ Export-ModuleMember -Function Read-FrameBudget, Assert-FrameBudget, Get-FrameBud
   Read-FrameCpu, Get-CpuModes, Format-CpuModes, Get-FrameCpuChoice, Resolve-FrameCpu, Get-CpuCounts,
   Set-FrameThreadPin, Test-FrameThreadPin, Close-FrameThreadPin, Format-FramePin,
   ConvertFrom-GpuEngineSamples, Read-GpuOthersShare, Get-GpuShareSummary, Format-GpuShare,
-  Get-PairOrder, Get-PairJsonl, Read-KeptBinary, New-KeptRecord, Get-PairFloor, Get-PairLineState, Test-FrameBudgetPair, Get-MeasuredValue, Get-BudgetLines
+  Get-PairOrder, Get-PairJsonl, Find-KeptEngineView, Read-KeptBinary, New-KeptRecord, Get-PairFloor, Get-PairLineState, Test-FrameBudgetPair, Get-MeasuredValue, Get-BudgetLines

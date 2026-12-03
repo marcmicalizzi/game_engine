@@ -489,6 +489,18 @@ function Read-BudgetBusyRuns {
   @(@($r) | Where-Object { $_ -and $_.PSObject.Properties['Verdict'] -and $_.Verdict -eq 'busy' } | ForEach-Object { "$($_.Id)" })
 }
 
+function Read-BudgetPairedRuns {
+  <#
+  .SYNOPSIS
+    The ids of the runs a frame-budget report.json holds as completed by a pair (Verdict 'paired',
+    T253): over only on a busy machine and within the floor of the previous binary flown beside them.
+  #>
+  param([Parameter(Mandatory)][string]$Path)
+  if (-not (Test-Path -LiteralPath $Path)) { return @() }
+  try { $r = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop } catch { return @() }
+  @(@($r) | Where-Object { $_ -and $_.PSObject.Properties['Verdict'] -and $_.Verdict -eq 'paired' } | ForEach-Object { "$($_.Id)" })
+}
+
 function Get-BudgetRedWhy {
   <#
   .SYNOPSIS
@@ -501,9 +513,13 @@ function Get-BudgetRedWhy {
   if (-not (Test-Path -LiteralPath $Path)) { return "red with no report ($Path)" }
   try { $r = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop } catch { return "red with a report that could not be read ($Path)" }
   $notPass = @(@($r) | Where-Object { $_ } | ForEach-Object { [pscustomobject]@{ Id = "$($_.Id)"; Verdict = $(if ($_.PSObject.Properties['Verdict']) { "$($_.Verdict)" } else { '' }) } } |
-      Where-Object { $_.Verdict -ne 'pass' })
-  $unmeasured = @($notPass | Where-Object { $_.Verdict -ne 'over' })
+      Where-Object { $_.Verdict -notin 'pass', 'paired' })
+  $unmeasured = @($notPass | Where-Object { $_.Verdict -notin 'over', 'pair-over' })
   if ($unmeasured.Count) { return "red by a run that did not measure: $(@($unmeasured | ForEach-Object { "$($_.Id) $($_.Verdict)" }) -join ', ')" }
+  # A pair's red (T253) is a verdict of the tip against one previous binary, which the digest does not
+  # hold: a gate of the same tip flies it again, beside whatever binary is the previous one then.
+  $pairOver = @($notPass | Where-Object { $_.Verdict -eq 'pair-over' })
+  if ($pairOver.Count) { return "red by a pair against the previous binary, which the inputs do not hold: $(@($pairOver | ForEach-Object { $_.Id }) -join ', ')" }
   if (-not $notPass.Count) { return 'red with no run over in its report' }
   ''
 }
@@ -832,5 +848,5 @@ Export-ModuleMember -Function Get-GateFilters, Get-WeakerCardFilter, Get-ReachFa
   Get-CTestList, Get-ReachSelection, Get-ReachAdded, ConvertTo-CommandLine, Read-CTestLog,
   Test-NoCaseByDesign, Get-SuiteState, Get-RerunPlan, Test-RunExplained, Get-IntegrityFindings, Read-ContainerVerdict,
   Read-LegVerdict, Get-WorktreeDirt, Get-TreeLitter, Get-TreeEntries, Start-GateProcess, Get-GateSteps, Get-BudgetStepState,
-  Read-BudgetBusyRuns, Get-BudgetRedWhy, Get-BudgetInputs, Find-BudgetCarry, Get-FoldPlan, Get-OpenStepsText,
+  Read-BudgetBusyRuns, Read-BudgetPairedRuns, Get-BudgetRedWhy, Get-BudgetInputs, Find-BudgetCarry, Get-FoldPlan, Get-OpenStepsText,
   Get-CaptureRaw, Remove-CaptureRaw, Read-BudgetBoardPower, Format-OccupancyLines
