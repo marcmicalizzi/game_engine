@@ -297,7 +297,7 @@ Across a face whose bed falls by Δz from the higher cell (its own depth h_H) to
 | 30° | 0.0286, 0.025 | 15.28 mm | 30.18 / 25.70 mm (97 / 68 %) | 15.51 / 15.40 mm (1.5 / 0.76 %) | 1.00 |
 | 45° | 0.0286, 0.02 | 11.34 mm | 27.21 / 23.18 mm (140 / 104 %) | 11.56 / 11.45 mm (1.9 / 0.97 %) | 1.00 |
 
-Held with the push: within 5 % at 0.25 m, the order at least 0.5 (it is 1.00 on every row), the discharge in the cells' momentum within 1 % of q (it is q to the digits printed) and what leaves the open end within 0.5 % (0.11 % at most). Before, the orders were 1.02, 1.07, 0.67, 0.66, 0.52 and 0.42, the thin rows' the 3/13 regime's (§3), and the 0.37 row carried 98.6 % of its discharge in the cells. The reference reproduces the study's transcription (63 % against 64 % at 0.37, 140 % against 141 % at 45°). What remains is the friction's lag at this step (below, "What is left").
+Taken out by hand, the push's four lines leave the case failing on the five rows from 0.10 (each over 5 %) and on the 0.37 row's discharge in the cells (98.6 % of q); restored with git and rebuilt, it passes (2026-12-03). Held with the push: within 5 % at 0.25 m, the order at least 0.5 (it is 1.00 on every row), the discharge in the cells' momentum within 1 % of q (it is q to the digits printed) and what leaves the open end within 0.5 % (0.11 % at most). Before, the orders were 1.02, 1.07, 0.67, 0.66, 0.52 and 0.42, the thin rows' the 3/13 regime's (§3), and the 0.37 row carried 98.6 % of its discharge in the cells. The reference reproduces the study's transcription (63 % against 64 % at 0.37, 140 % against 141 % at 45°). What remains is the friction's lag at this step (below, "What is left").
 
 **The rough row, reported** (Ferguson's 40 %, as Manning's 0.40, subcritical): before 62.6 / 67.1 mm against 90 mm, 28 % of the discharge in the cells' momentum at 0.25 m; after 58.9 / 63.0 mm, 43 %. The push drives it harder and the cut face's diffusion still carries the rest: the face's states' failure, not the force's (the first finding).
 
@@ -309,7 +309,7 @@ Held with the push: within 5 % at 0.25 m, the order at least 0.5 (it is 1.00 on 
 |---|---|---|---|
 | 10° | 0.049 / 0.028, 3.64 m | 0.040 / 0.022, 4.55 m | 5.02 m; 4.87 m |
 | 30° | 0.40 / 0.21, 7.52 m | 0.12 / 0.067, 10.58 m | 11.04 m; 8.28 m |
-| 45° | 1.00 / 0.63, 13.9 m (*derived*: the transcription; the case's first domain was too short for this row) | 0.19 / 0.10, 20.1 m (the same) | 20.6 m; 10.3 m |
+| 45° | 1.00 / 0.63, 13.9 m (*derived*: the transcription; the case's first domain was too short for this row) | 0.19 / 0.10, 20.1 m (the reference, its domain lengthened to 24 m down the bed) | 20.6 m; 10.3 m |
 
 So §3's front problem was the same mechanism: a wetting front on a steep dry bed is thinner than Δz and was driven by g h²/2; with the push it runs within a cell or two of its own equations' front. Against the steep form's solution the conventional equations are still wrong in the way §1 says, their front 1.33 and 2.0 times as far at 30° and 45°: that is the form's to mend (step 5), and this case is its "before".
 
