@@ -6,5 +6,8 @@
 using namespace engine;
 
 ENGINE_EXPECT_SIZE(120, 8, water_live::StepParams);
+// W228: a record keeps each open edge's sum apart; its three pad floats became three of the four,
+// so it stays 32 bytes a workgroup.
 ENGINE_EXPECT_SIZE(32, 4, water_live::WaterPartial);
-ENGINE_EXPECT_SIZE(48, 4, water_live::WaterLedger);
+// W228: one TwoSum pair an edge in place of one for all four, 48 to 72 bytes: three pairs more.
+ENGINE_EXPECT_SIZE(72, 4, water_live::WaterLedger);

@@ -109,27 +109,31 @@ struct StepOptions {
   bool stored_faces = false;
 };
 
+/// The open edges' sums are kept one an edge (W228), in this order: west (least x), east, south
+/// (least y), north; the order of the k_flag_*_open bits and of live_water.h's `EdgeSide`.
+inline constexpr u32 k_edge_count = 4;
+
 /// A workgroup's record (`WaterPartial`): the largest |u| + c and |v| + c of the state it wrote
-/// and the volumes its cells added to the ledger in that step.
+/// and the volumes its cells added to the ledger in that step, what crossed each open edge apart.
 struct WaterPartial {
   f32 speed_x = 0.0f;
   f32 speed_y = 0.0f;
   f32 source_m3 = 0.0f;
-  f32 open_m3 = 0.0f;
   f32 roundoff_m3 = 0.0f;
-  f32 pad[3] = {};
+  f32 open_m3[k_edge_count] = {};  // net out through each edge, k_edge_count's order
 };
 
-/// The ledger on the card (`WaterLedger`): each sum a pair, hi + lo, kept by TwoSum.
+/// The ledger on the card (`WaterLedger`): each sum a pair, hi + lo, kept by TwoSum; one pair an
+/// edge for what crossed it (W228), so two open edges never share a sum.
 struct WaterLedger {
   f32 time_hi = 0.0f;
   f32 time_lo = 0.0f;
   f32 source_hi = 0.0f;
   f32 source_lo = 0.0f;
-  f32 open_hi = 0.0f;
-  f32 open_lo = 0.0f;
   f32 roundoff_hi = 0.0f;
   f32 roundoff_lo = 0.0f;
+  f32 open_hi[k_edge_count] = {};
+  f32 open_lo[k_edge_count] = {};
   f32 remaining_s = 0.0f;  // an advance's time left; +inf between advances
   f32 dt = 0.0f;           // the last step's length
   u32 steps = 0;           // steps of non-zero length
@@ -142,7 +146,8 @@ inline constexpr u32 k_group_side = 16;
 /// The water's account as the card kept it, in the reference's terms (water_state::Ledger).
 struct Ledger {
   f64 source_m3 = 0.0;
-  f64 open_edge_out_m3 = 0.0;
+  f64 open_edge_out_m3 = 0.0;           // the four edges' sums added in double, west to north
+  f64 open_edge_m3[k_edge_count] = {};  // net out through each edge (in counts negative)
   f64 roundoff_m3 = 0.0;
   f64 time_s = 0.0;
   f64 remaining_s = 0.0;
@@ -287,5 +292,9 @@ class DeviceStep {
 
 /// FNV-1a over float bytes, in order: the hash the device cases compare.
 u64 hash_floats(std::span<const f32> values) noexcept;
+
+/// Each edge's pair of `ledger` summed in double into `each` (k_edge_count's order); returns the
+/// four added west to north, which is the one open sum the ledger kept before W228.
+f64 open_edges_m3(const WaterLedger& ledger, f64 (&each)[k_edge_count]) noexcept;
 
 }  // namespace engine::water_live

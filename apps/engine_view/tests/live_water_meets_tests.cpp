@@ -442,19 +442,36 @@ TEST_CASE("engine-view: an open edge against the brook hands its outflow to it, 
                                       << number(*block, "volume_m3") << " drift "
                                       << number(*block, "account_drift_m3") << " bound "
                                       << number(*block, "account_bound_m3"));
-    // The same domain with its south edge open instead lets its water into nothing.
-    REQUIRE(io::write_file(scene, meets_scene(3.5, R"(, "open_south": true,
-    "sources": [{"min": [0, 0], "max": [12, 0.5], "discharge_m3s": 0.5}])")) == io::Status::Ok);
-    const Run south = run_view({"--scene", scene, "--offscreen", "--frames", "4", "--width", "64",
+    // The same domain with its south edge open as well (W228): the south edge lets its water into
+    // nothing, and each edge reports its own share, the brook only what crossed the north edge.
+    REQUIRE(io::write_file(scene, meets_scene(3.5, R"(, "open_north": true, "open_south": true,
+    "sources": [{"min": [0, 1.5], "max": [12, 2], "discharge_m3s": 0.5}])")) == io::Status::Ok);
+    const Run south = run_view({"--scene", scene, "--offscreen", "--frames", "300", "--width", "64",
                                 "--height", "36", "--audio", "off"});
     REQUIRE_MESSAGE(south.exit_code == 0, south.output);
     JsonValue second;
     REQUIRE(summary_of(south, second));
-    const JsonValue* edges2 = second.find("live_water")->find("edges");
-    REQUIRE((edges2 != nullptr && edges2->is_array() && edges2->size() == 1));
-    CHECK(std::string((*edges2)[0].find("edge")->as_string()) == "south");
-    CHECK(std::string((*edges2)[0].find("meets")->as_string()) == "nothing");
-    CHECK(std::string((*edges2)[0].find("meets_kind")->as_string()) == "nothing");
+    const JsonValue* block2 = second.find("live_water");
+    REQUIRE_MESSAGE((block2 != nullptr && block2->is_object()), south.output);
+    const JsonValue* edges2 = block2->find("edges");
+    REQUIRE((edges2 != nullptr && edges2->is_array() && edges2->size() == 2));
+    const JsonValue& s_edge = (*edges2)[0];
+    const JsonValue& n_edge = (*edges2)[1];
+    CHECK(std::string(s_edge.find("edge")->as_string()) == "south");
+    CHECK(std::string(s_edge.find("meets")->as_string()) == "nothing");
+    CHECK(std::string(s_edge.find("meets_kind")->as_string()) == "nothing");
+    CHECK(std::string(n_edge.find("edge")->as_string()) == "north");
+    CHECK(std::string(n_edge.find("meets")->as_string()) == "brook");
+    const f64 out_s = number(s_edge, "out_m3");
+    const f64 out_n = number(n_edge, "out_m3");
+    // Both edges carried water, each far more than the account's bound could hide, and the block's
+    // open sum is the two shares added.
+    CHECK(out_s >= 100.0 * number(*block2, "account_bound_m3"));
+    CHECK(out_n >= 100.0 * number(*block2, "account_bound_m3"));
+    CHECK(out_s + out_n == number(*block2, "open_out_m3"));
+    CHECK(std::fabs(number(*block2, "account_drift_m3")) <= number(*block2, "account_bound_m3"));
+    MESSAGE("two open edges: south " << out_s << " north " << out_n << " of source "
+                                     << number(*block2, "source_m3"));
   }
 }
 

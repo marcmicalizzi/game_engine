@@ -29,10 +29,14 @@ TEST_CASE("water_live: the mirrored structs keep the shader's offsets") {
   CHECK(offsetof(water_live::StepParams, source_scale) == 96u);
   CHECK(offsetof(water_live::StepParams, faces_x) == 104u);
   CHECK(offsetof(water_live::StepParams, faces_y) == 112u);
-  CHECK(offsetof(water_live::WaterPartial, roundoff_m3) == 16u);
-  CHECK(offsetof(water_live::WaterLedger, remaining_s) == 32u);
-  CHECK(offsetof(water_live::WaterLedger, dt) == 36u);
-  CHECK(offsetof(water_live::WaterLedger, steps) == 40u);
+  CHECK(offsetof(water_live::WaterPartial, roundoff_m3) == 12u);
+  CHECK(offsetof(water_live::WaterPartial, open_m3) == 16u);  // four edges' sums (W228)
+  CHECK(offsetof(water_live::WaterLedger, roundoff_hi) == 16u);
+  CHECK(offsetof(water_live::WaterLedger, open_hi) == 24u);
+  CHECK(offsetof(water_live::WaterLedger, open_lo) == 40u);
+  CHECK(offsetof(water_live::WaterLedger, remaining_s) == 56u);
+  CHECK(offsetof(water_live::WaterLedger, dt) == 60u);
+  CHECK(offsetof(water_live::WaterLedger, steps) == 64u);
 }
 
 TEST_CASE("water_live: a step that was never created refuses every call") {

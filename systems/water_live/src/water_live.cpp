@@ -100,6 +100,15 @@ u64 hash_floats(std::span<const f32> values) noexcept {
   return hash;
 }
 
+f64 open_edges_m3(const WaterLedger& ledger, f64 (&each)[k_edge_count]) noexcept {
+  f64 sum = 0.0;
+  for (u32 e = 0; e < k_edge_count; ++e) {
+    each[e] = static_cast<f64>(ledger.open_hi[e]) + static_cast<f64>(ledger.open_lo[e]);
+    sum += each[e];
+  }
+  return sum;
+}
+
 DeviceStep::~DeviceStep() { destroy(); }
 
 bool DeviceStep::create(const gfx::Device& device, const water_state::Config& config,
@@ -372,7 +381,7 @@ bool DeviceStep::read_ledger(Ledger& out, std::string* error) {
   WaterLedger l;
   std::memcpy(&l, staging_.mapped, sizeof l);
   out.source_m3 = static_cast<f64>(l.source_hi) + static_cast<f64>(l.source_lo);
-  out.open_edge_out_m3 = static_cast<f64>(l.open_hi) + static_cast<f64>(l.open_lo);
+  out.open_edge_out_m3 = open_edges_m3(l, out.open_edge_m3);
   out.roundoff_m3 = static_cast<f64>(l.roundoff_hi) + static_cast<f64>(l.roundoff_lo);
   out.time_s = static_cast<f64>(l.time_hi) + static_cast<f64>(l.time_lo);
   out.remaining_s = static_cast<f64>(l.remaining_s);

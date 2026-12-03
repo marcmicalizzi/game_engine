@@ -802,12 +802,9 @@ JsonValue live_water_summary() {
     by_water.push_back(std::move(item));
   }
   out.set("baked_by_water", std::move(by_water));
-  // W223: each open edge, what it meets and what crossed it. The card's ledger keeps one sum for
-  // every open edge, so an edge's own volume is that sum where it is the only open edge.
+  // W223: each open edge, what it meets and what crossed it; the card's ledger keeps a sum an edge
+  // (W228), so each edge's own volume is reported whatever the count of open edges.
   const water_state::Edge sides[4] = {edges.west, edges.east, edges.south, edges.north};
-  u32 open_count = 0;
-  for (const water_state::Edge e : sides)
-    if (e == water_state::Edge::open) ++open_count;
   JsonValue crossings = JsonValue::array();
   for (u32 e = 0; e < 4; ++e) {
     if (sides[e] != water_state::Edge::open) continue;
@@ -818,7 +815,7 @@ JsonValue live_water_summary() {
     item.set("meets_kind", m.name.empty() ? "nothing" : (m.channel ? "channel" : "body"));
     item.set("cells_met", u64{m.cells});
     item.set("cells", u64{m.edge_cells});
-    if (open_count == 1) item.set("out_m3", st.open_out_m3);
+    item.set("out_m3", st.open_edge_m3[e]);
     crossings.push_back(std::move(item));
   }
   out.set("edges", std::move(crossings));
@@ -874,7 +871,7 @@ JsonValue live_water_summary() {
     planes.resize(water_live::k_state_planes * nx * ny, 0.0f);
     if (s.water.step().read_state_bits({planes.data(), planes.size()}, &error)) {
       // The deepest water in each edge's row of cells: on a wall, water standing against it; on an
-      // open edge, water crossing it as the run ends (`open_out_m3` is what crossed in all).
+      // open edge, water crossing it as the run ends (`edges`' `out_m3` is what crossed in all).
       f64 edge_m[4] = {0.0, 0.0, 0.0, 0.0};  // west, east, south, north
       for (u32 y = 0; y < ny; ++y) {
         edge_m[0] = std::max(edge_m[0], static_cast<f64>(planes[y * nx]));

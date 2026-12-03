@@ -67,17 +67,18 @@ static const uint k_flag_compensate = 64u;
 // in place of each cell computing its own four (the two forms must give the same bytes).
 static const uint k_flag_stored_faces = 128u;
 
+// What crosses the open edges is kept one sum an edge (W228), in this order: west, east, south,
+// north (the k_flag_*_open bits' order), so no edge's share is lost in another's.
+static const uint k_edge_count = 4u;
+
 // A workgroup's record: the largest |u| + c and |v| + c of the state it wrote, and the volumes its
 // cells added to the ledger in that step (m^3). Mirrored by water_live::WaterPartial.
 struct WaterPartial {
   float speed_x;
   float speed_y;
   float source_m3;
-  float open_m3;
   float roundoff_m3;
-  float pad0;
-  float pad1;
-  float pad2;
+  float open_m3[k_edge_count];  // net out through each edge
 };
 
 // The ledger, each sum a pair (hi + lo) kept by Knuth's TwoSum, so a run of 10^5 steps adds in
@@ -87,10 +88,10 @@ struct WaterLedger {
   float time_lo;
   float source_hi;
   float source_lo;
-  float open_hi;
-  float open_lo;
   float roundoff_hi;
   float roundoff_lo;
+  float open_hi[k_edge_count];
+  float open_lo[k_edge_count];
   float remaining_s;  // an advance's time left; +inf for plain steps
   float dt;           // the length dt_main chose, which update_main reads
   uint steps;         // steps of non-zero length
@@ -330,12 +331,13 @@ float2 cell_speeds(float h, float hu, float hv) {
 groupshared float s_speed_x[k_group_cells];
 groupshared float s_speed_y[k_group_cells];
 groupshared float s_source[k_group_cells];
-groupshared float s_open[k_group_cells];
+groupshared float4 s_open[k_group_cells];  // each edge's own sum, a component each (W228)
 groupshared float s_roundoff[k_group_cells];
 
 // A fixed tree over the workgroup's 256 slots: the same pairs added in the same order every time.
-// A maximum is exact in any order; a sum is the same bytes because the order is fixed.
-void write_partial(uint local, uint group, float2 speeds, float source, float open, float roundoff) {
+// A maximum is exact in any order; a sum is the same bytes because the order is fixed. Each edge's
+// sum is a tree of its own, so what one edge carries never rounds into another's.
+void write_partial(uint local, uint group, float2 speeds, float source, float4 open, float roundoff) {
   s_speed_x[local] = speeds.x;
   s_speed_y[local] = speeds.y;
   s_source[local] = source;
@@ -348,7 +350,7 @@ void write_partial(uint local, uint group, float2 speeds, float source, float op
       s_speed_x[local] = max(s_speed_x[local], s_speed_x[local + stride]);
       s_speed_y[local] = max(s_speed_y[local], s_speed_y[local + stride]);
       precise float a = s_source[local] + s_source[local + stride];
-      precise float b = s_open[local] + s_open[local + stride];
+      precise float4 b = s_open[local] + s_open[local + stride];
       precise float c = s_roundoff[local] + s_roundoff[local + stride];
       s_source[local] = a;
       s_open[local] = b;
@@ -361,11 +363,11 @@ void write_partial(uint local, uint group, float2 speeds, float source, float op
     p.speed_x = s_speed_x[0];
     p.speed_y = s_speed_y[0];
     p.source_m3 = s_source[0];
-    p.open_m3 = s_open[0];
     p.roundoff_m3 = s_roundoff[0];
-    p.pad0 = 0.0;
-    p.pad1 = 0.0;
-    p.pad2 = 0.0;
+    p.open_m3[0] = s_open[0].x;
+    p.open_m3[1] = s_open[0].y;
+    p.open_m3[2] = s_open[0].z;
+    p.open_m3[3] = s_open[0].w;
     ((WaterPartial*)g_step.partials)[group] = p;
   }
 }
@@ -382,7 +384,7 @@ void prime_main(uint3 id : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint3 li
     float* state = (float*)g_step.state_in;
     speeds = cell_speeds(state[i], state[cells + i], state[2u * cells + i]);
   }
-  write_partial(local, group, speeds, 0.0, 0.0, 0.0);
+  write_partial(local, group, speeds, 0.0, float4(0.0, 0.0, 0.0, 0.0), 0.0);
 }
 
 // ---- the step's length and the ledger ---------------------------------------------------------
@@ -406,7 +408,7 @@ void pair_add(inout float hi, inout float lo, float x) {
 groupshared float s_a[k_group_cells];
 groupshared float s_b[k_group_cells];
 groupshared float s_src[k_group_cells];
-groupshared float s_opn[k_group_cells];
+groupshared float4 s_opn[k_group_cells];  // each edge's own sum (W228)
 groupshared float s_rnd[k_group_cells];
 
 [shader("compute")]
@@ -417,21 +419,23 @@ void dt_main(uint3 lid : SV_GroupThreadID) {
   float a = 0.0;
   float b = 0.0;
   float src = 0.0;
-  float opn = 0.0;
+  float4 opn = float4(0.0, 0.0, 0.0, 0.0);
   float rnd = 0.0;
   for (uint g = t; g < g_step.group_count; g += k_group_cells) {
     const WaterPartial p = partials[g];
     a = max(a, p.speed_x);
     b = max(b, p.speed_y);
     precise float s1 = src + p.source_m3;
-    precise float s2 = opn + p.open_m3;
+    precise float4 s2 = opn + float4(p.open_m3[0], p.open_m3[1], p.open_m3[2], p.open_m3[3]);
     precise float s3 = rnd + p.roundoff_m3;
     src = s1;
     opn = s2;
     rnd = s3;
     // Counted once: a flush followed by a step must not add the same volumes twice.
     partials[g].source_m3 = 0.0;
-    partials[g].open_m3 = 0.0;
+    [ForceUnroll]
+    for (uint e = 0u; e < k_edge_count; ++e)
+      partials[g].open_m3[e] = 0.0;
     partials[g].roundoff_m3 = 0.0;
   }
   s_a[t] = a;
@@ -446,7 +450,7 @@ void dt_main(uint3 lid : SV_GroupThreadID) {
       s_a[t] = max(s_a[t], s_a[t + stride]);
       s_b[t] = max(s_b[t], s_b[t + stride]);
       precise float x = s_src[t] + s_src[t + stride];
-      precise float y = s_opn[t] + s_opn[t + stride];
+      precise float4 y = s_opn[t] + s_opn[t + stride];
       precise float z = s_rnd[t] + s_rnd[t + stride];
       s_src[t] = x;
       s_opn[t] = y;
@@ -458,7 +462,10 @@ void dt_main(uint3 lid : SV_GroupThreadID) {
   WaterLedger* ledger = (WaterLedger*)g_step.ledger;
   WaterLedger l = ledger[0];
   pair_add(l.source_hi, l.source_lo, s_src[0]);
-  pair_add(l.open_hi, l.open_lo, s_opn[0]);
+  pair_add(l.open_hi[0], l.open_lo[0], s_opn[0].x);
+  pair_add(l.open_hi[1], l.open_lo[1], s_opn[0].y);
+  pair_add(l.open_hi[2], l.open_lo[2], s_opn[0].z);
+  pair_add(l.open_hi[3], l.open_lo[3], s_opn[0].w);
   pair_add(l.roundoff_hi, l.roundoff_lo, s_rnd[0]);
   // max_dt == 0 is a flush: the sums are folded in and no step is chosen.
   if (g_step.max_dt > 0.0) {
@@ -561,7 +568,7 @@ void update_main(uint3 id : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint3 l
   const uint ny = g_step.ny;
   float2 speeds = float2(0.0, 0.0);
   float cell_source = 0.0;
-  float cell_open = 0.0;
+  float4 cell_open = float4(0.0, 0.0, 0.0, 0.0);  // net out through each edge (W228)
   float cell_roundoff = 0.0;
   if (id.x < nx && id.y < ny) {
     const uint x = id.x;
@@ -630,25 +637,26 @@ void update_main(uint3 id : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint3 l
     const float area = g_step.cell_m * g_step.cell_m;
     precise float lam = div_op(dt, g_step.cell_m);
     precise float edge_volume = dt * g_step.cell_m;
+    // Each open edge's own sum: a corner cell on two open edges gives each its own face's volume.
     if (x == 0u && (flags & k_flag_west_open) != 0u) {
       precise float o = fw.h * edge_volume;
-      precise float r = cell_open - o;
-      cell_open = r;
+      precise float r = cell_open.x - o;
+      cell_open.x = r;
     }
     if (x + 1u == nx && (flags & k_flag_east_open) != 0u) {
       precise float o = fe.h * edge_volume;
-      precise float r = cell_open + o;
-      cell_open = r;
+      precise float r = cell_open.y + o;
+      cell_open.y = r;
     }
     if (y == 0u && (flags & k_flag_south_open) != 0u) {
       precise float o = fs.h * edge_volume;
-      precise float r = cell_open - o;
-      cell_open = r;
+      precise float r = cell_open.z - o;
+      cell_open.z = r;
     }
     if (y + 1u == ny && (flags & k_flag_north_open) != 0u) {
       precise float o = fn.h * edge_volume;
-      precise float r = cell_open + o;
-      cell_open = r;
+      precise float r = cell_open.w + o;
+      cell_open.w = r;
     }
     // U' = U - dt/dx ((F_e - F_w) + (F_n - F_s)), the reference's update_rows.
     precise float dh1 = fe.h - fw.h;

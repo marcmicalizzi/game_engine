@@ -513,6 +513,144 @@ TEST_CASE("water_live: water is counted to the last cell as the reference counts
   }
 }
 
+namespace {
+
+// W228's four basins: dry ridges along the rectangle's diagonals, three cells wide, part a
+// 48 x 40 grid into four regions, each nearest one edge and falling towards it, so each region's
+// water leaves by its own edge alone. Two regions' cells never share a face, and a ridge's face
+// with water below its crest carries no flux at all (both sides reconstruct dry), so each region's
+// state depends on its own edge alone at a fixed step's length.
+struct Basins {
+  Config config;
+  std::vector<f64> bed, h;
+  f64 initial_m3[water_live::k_edge_count] = {};  // each region's water at the start
+};
+
+constexpr f64 k_basin_depth[water_live::k_edge_count] = {0.3, 0.2, 0.25, 0.15};
+
+Basins basins_case(u32 open_mask) {
+  Basins b;
+  b.config.nx = 48;
+  b.config.ny = 40;
+  b.config.cell_m = 0.5;
+  const auto edge = [&](u32 e) { return (open_mask >> e) & 1u ? Edge::open : Edge::closed; };
+  b.config.edges.west = edge(0);
+  b.config.edges.east = edge(1);
+  b.config.edges.south = edge(2);
+  b.config.edges.north = edge(3);
+  const u32 nx = b.config.nx;
+  const u32 ny = b.config.ny;
+  b.bed.assign(usize{nx} * ny, 0.0);
+  b.h.assign(usize{nx} * ny, 0.0);
+  for (u32 y = 0; y < ny; ++y) {
+    for (u32 x = 0; x < nx; ++x) {
+      const u32 d[4] = {x, nx - 1 - x, y, ny - 1 - y};  // to each edge, in cells
+      u32 nearest = 0;
+      for (u32 e = 1; e < 4; ++e)
+        if (d[e] < d[nearest]) nearest = e;
+      u32 second = ~0u;
+      for (u32 e = 0; e < 4; ++e)
+        if (e != nearest) second = std::min(second, d[e]);
+      const u32 i = y * nx + x;
+      if (second - d[nearest] <= 1u) {
+        b.bed[i] = 2.0;  // the ridge
+        continue;
+      }
+      b.bed[i] = 0.2 + 0.04 * static_cast<f64>(d[nearest]) * b.config.cell_m;
+      if (d[nearest] >= 3u && d[nearest] < 10u) {
+        b.h[i] = k_basin_depth[nearest];
+        b.initial_m3[nearest] += b.h[i] * b.config.cell_m * b.config.cell_m;
+      }
+    }
+  }
+  return b;
+}
+
+}  // namespace
+
+TEST_CASE("water_live: each open edge keeps its own sum, as the reference counts each") {
+  // W228 (water_live.md, "An open edge meets the water beside it"): with all four edges open, the
+  // card's ledger keeps what crossed each edge apart. The reference keeps one open sum, so its
+  // count for an edge is a run with that edge alone open: the basins make each edge's water its
+  // own region's, and a step's length held at max_dt (under the stable step throughout, checked)
+  // makes the region's steps the same whichever other edges are open. Each edge's sum is held to
+  // the reference's count of it at S x 2^-23 of its region's water (W175's bound); and to the
+  // card's own run with that edge alone open, to the bit, with every other edge's sum zero.
+  gfx::Device opened;
+  if (!open_device(opened)) return;
+  gfx::Device* device = &opened;
+  constexpr u32 k_steps = 600;
+  constexpr f32 k_dt = 0.01f;
+  constexpr u32 k_all = 15u;
+  // The reference: all four open, then each edge alone.
+  f64 ref_all = 0.0;
+  f64 ref_edge[water_live::k_edge_count] = {};
+  for (u32 mask : {k_all, 1u, 2u, 4u, 8u}) {
+    const Basins b = basins_case(mask);
+    Solver reference(b.config);
+    std::copy(b.h.begin(), b.h.end(), reference.depth().begin());
+    Inputs in;
+    in.bed_m = b.bed;
+    u32 short_steps = 0;
+    for (u32 s = 0; s < k_steps; ++s)
+      short_steps += reference.step(in, static_cast<f64>(k_dt)) == static_cast<f64>(k_dt) ? 0u : 1u;
+    CHECK(short_steps == 0u);
+    if (mask == k_all) {
+      ref_all = reference.ledger().open_edge_out_m3;
+    } else {
+      for (u32 e = 0; e < water_live::k_edge_count; ++e)
+        if (mask == 1u << e) ref_edge[e] = reference.ledger().open_edge_out_m3;
+    }
+  }
+  // The isolation holds for the reference: the four edges alone add to the four open together, to
+  // double's rounding of the rows' order.
+  const f64 ref_sum = ((ref_edge[0] + ref_edge[1]) + ref_edge[2]) + ref_edge[3];
+  MESSAGE("reference: all open " << ref_all << " m3; each alone " << ref_edge[0] << ", "
+                                 << ref_edge[1] << ", " << ref_edge[2] << ", " << ref_edge[3]);
+  CHECK(std::fabs(ref_all - ref_sum) <= 1e-12 * ref_sum);
+  const Basins all = basins_case(k_all);
+  for (const Ops ops : {Ops::native, Ops::fixed}) {
+    CAPTURE(ops_name(ops));
+    StepOptions options;
+    options.ops = ops;
+    water_live::Ledger ledgers[5];
+    u32 run = 0;
+    for (u32 mask : {k_all, 1u, 2u, 4u, 8u}) {
+      const Basins b = basins_case(mask);
+      DeviceStep step;
+      std::string error;
+      REQUIRE_MESSAGE(step.create(*device, b.config, options, &error), error);
+      const std::vector<f64> zero(b.h.size(), 0.0);
+      REQUIRE_MESSAGE(step.set_bed(b.bed, 0.0, &error), error);
+      REQUIRE_MESSAGE(step.write_state(b.h, zero, zero, &error), error);
+      REQUIRE_MESSAGE(step.run_steps(k_steps, k_dt, &error), error);
+      REQUIRE_MESSAGE(step.read_ledger(ledgers[run], &error), error);
+      // Every step took max_dt: the card's time is k_steps of them.
+      CHECK(ledgers[run].steps == k_steps);
+      CHECK(std::fabs(ledgers[run].time_s - k_steps * static_cast<f64>(k_dt)) <= 1e-9);
+      ++run;
+    }
+    const water_live::Ledger& l = ledgers[0];
+    MESSAGE("card (" << ops_name(ops) << "): all open " << l.open_edge_out_m3 << " m3; west "
+                     << l.open_edge_m3[0] << ", east " << l.open_edge_m3[1] << ", south "
+                     << l.open_edge_m3[2] << ", north " << l.open_edge_m3[3]);
+    CHECK(l.open_edge_out_m3 ==
+          ((l.open_edge_m3[0] + l.open_edge_m3[1]) + l.open_edge_m3[2]) + l.open_edge_m3[3]);
+    for (u32 e = 0; e < water_live::k_edge_count; ++e) {
+      CAPTURE(e);
+      // Water left by every edge, most of each region's.
+      CHECK(l.open_edge_m3[e] > 0.25 * all.initial_m3[e]);
+      CHECK(std::fabs(l.open_edge_m3[e] - ref_edge[e]) <=
+            static_cast<f64>(k_steps) * 2.0 * k_ulp_f32 * all.initial_m3[e]);
+      // The same edge alone open: the same bits, and nothing counted at the walls.
+      const water_live::Ledger& alone = ledgers[1 + e];
+      CHECK(alone.open_edge_m3[e] == l.open_edge_m3[e]);
+      for (u32 o = 0; o < water_live::k_edge_count; ++o)
+        if (o != e) CHECK(alone.open_edge_m3[o] == 0.0);
+    }
+  }
+}
+
 TEST_CASE("water_live: the step is the same bytes twice, and a face's flux is one value on both sides") {
   // Twice on one device from the same upload: the same hash. And the two forms of the faces — each
   // cell computing its own four, every face computed once and stored — the same bytes: so the flux
@@ -599,7 +737,8 @@ Rung ladder_rung(DeviceStep& step, const std::string& form, u32 steps, bool full
   std::string records = "ladder " + form + " step " + std::to_string(steps) + " records";
   for (const water_live::WaterPartial& w : partials)
     records += " " + hex32(w.speed_x) + "/" + hex32(w.speed_y) + "/" + hex32(w.source_m3) + "/" +
-               hex32(w.open_m3) + "/" + hex32(w.roundoff_m3);
+               hex32(w.open_m3[0]) + "," + hex32(w.open_m3[1]) + "," + hex32(w.open_m3[2]) + "," +
+               hex32(w.open_m3[3]) + "/" + hex32(w.roundoff_m3);
   r.lines.push_back(records);
   for (u32 p = 0; p < water_live::k_state_planes; ++p) {
     std::string rows = "ladder " + form + " step " + std::to_string(steps) + " rows " +

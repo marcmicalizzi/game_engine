@@ -270,7 +270,8 @@ struct LiveStats {
   u64 ticks_unread = 0;     // committed ticks whose read-back a restart discarded unfolded
   // The card's ledger at the last read-back (W211): each a TwoSum pair summed in double.
   f64 source_m3 = 0.0;    // what the sources gave
-  f64 open_out_m3 = 0.0;  // net out through open edges
+  f64 open_out_m3 = 0.0;  // net out through open edges, the four below added
+  f64 open_edge_m3[k_edge_count] = {};  // net out through each edge (W228), EdgeSide's order
   f64 roundoff_m3 = 0.0;  // depth added by clamping a negative round-off
 };
 

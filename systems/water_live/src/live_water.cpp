@@ -820,6 +820,8 @@ bool LiveWater::restart(std::string* error) {
   // The ledger was emptied with the water: what the last read-back said is the water that went.
   stats_.source_m3 = 0.0;
   stats_.open_out_m3 = 0.0;
+  for (f64& e : stats_.open_edge_m3)
+    e = 0.0;
   stats_.roundoff_m3 = 0.0;
   return true;
 }
@@ -947,7 +949,7 @@ void LiveWater::fold(u32 slot) noexcept {
     if (l.remaining_s > 0.0f) ++stats_.overruns;
     stats_.time_s = static_cast<f64>(l.time_hi) + static_cast<f64>(l.time_lo);
     stats_.source_m3 = static_cast<f64>(l.source_hi) + static_cast<f64>(l.source_lo);
-    stats_.open_out_m3 = static_cast<f64>(l.open_hi) + static_cast<f64>(l.open_lo);
+    stats_.open_out_m3 = open_edges_m3(l, stats_.open_edge_m3);
     stats_.roundoff_m3 = static_cast<f64>(l.roundoff_hi) + static_cast<f64>(l.roundoff_lo);
     stats_.last_tick_read = r.ticks[k];
     ++stats_.ticks_read;
