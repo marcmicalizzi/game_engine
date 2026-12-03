@@ -51,6 +51,17 @@ std::string pipeline_cache_file(std::string_view dir, const PipelineCacheIdentit
 // root share one file (gfx.md, "The pipeline cache"; T239). Empty for an empty root: no cache.
 std::string pipeline_cache_dir(std::string_view ddc_root);
 
+// **The switch and a run's directory** (gfx.md, "The pipeline cache"; T269): the directory a device
+// keeps its cache in, from the one its options name and `ENGINE_PIPELINE_CACHE`'s value. `0` is
+// none (the cache off for the process); **an absolute path is that directory, in place of the
+// options' and also where they name none** — how a test run that names one directory for every
+// suite it starts shares one compile of a heavy pipeline between them, since the test main sets it
+// for every test process and every process a test starts (tests/support/test_environment.h,
+// `pipeline_cache_switch`); anything else, unset included, is the options' directory.
+inline constexpr const char* k_pipeline_cache_env = "ENGINE_PIPELINE_CACHE";
+std::string effective_pipeline_cache_dir(std::string_view options_dir,
+                                         std::string_view switch_value);
+
 // Writes a cache's bytes to `path`, its directory made first, atomically (`io::write_file_atomic`):
 // a second process reading the file meanwhile sees the old file or the new one.
 bool write_pipeline_cache_file(std::string_view path, std::string_view bytes) noexcept;
@@ -105,7 +116,7 @@ class PipelineCacheWriter {
 
 // What the device did with its cache, for the log and a summary.
 struct PipelineCacheReport {
-  bool enabled = false;  // a directory was given and ENGINE_PIPELINE_CACHE is not 0
+  bool enabled = false;  // a directory was given (or the switch named one) and it is not 0
   std::string path;      // the file, when enabled
   bool loaded = false;   // the file was there, matched and was handed to the driver
   u64 loaded_bytes = 0;  // its size

@@ -44,6 +44,13 @@ std::string pipeline_cache_dir(std::string_view ddc_root) {
   return ddc_root.empty() ? std::string() : io::join_path(ddc_root, "pipeline-cache");
 }
 
+std::string effective_pipeline_cache_dir(std::string_view options_dir,
+                                         std::string_view switch_value) {
+  if (switch_value == "0") return {};
+  if (io::is_absolute_path(switch_value)) return std::string(switch_value);
+  return std::string(options_dir);
+}
+
 bool write_pipeline_cache_file(std::string_view path, std::string_view bytes) noexcept {
   return io::make_directories(io::parent_path(path)) == io::Status::Ok &&
          io::write_file_atomic(path, bytes) == io::Status::Ok;

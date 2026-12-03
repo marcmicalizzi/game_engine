@@ -11,7 +11,9 @@
 #include <test_paths.h>
 
 #include <cstdlib>
+#include <filesystem>
 #include <string>
+#include <string_view>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -46,6 +48,25 @@ inline constexpr const char* k_audio_auto_env = "ENGINE_AUDIO_AUTO";
 // every suite at once (AGENTS.md, "Test hygiene"). A case that tests the cache names a directory
 // in its own scratch and holds `ScopedEnv(k_pipeline_cache_env, "1")` for the case.
 inline constexpr const char* k_pipeline_cache_env = "ENGINE_PIPELINE_CACHE";
+
+// **A run's one pipeline cache** (T269; gfx.md, "The pipeline cache"): a test run that starts
+// several suites — the merge's gate — names one directory of its own here, outside every checkout
+// and removed with the run's other scratch, so a heavy pipeline the first suite compiled is the
+// next suite's from the cache rather than minutes of the card again (the traced water resolve with
+// terrain cost gate b82 275 and 286 s, once a suite). Read by the test main alone.
+inline constexpr const char* k_test_pipeline_cache_env = "ENGINE_TEST_PIPELINE_CACHE";
+
+// The value the test main gives `k_pipeline_cache_env` for every device this process and its
+// children open: `0` (no cache, as every test had before T269) unless `run_dir` names an absolute
+// directory, and then `<run_dir>/<program's name>`, one file per test executable however many
+// presets, parts and suites run it — a device loads its executable's pipelines and not the run's
+// whole set, and the hosts a test starts share their test's. `program` is the main's `argv[0]`.
+inline std::string pipeline_cache_switch(std::string_view run_dir, std::string_view program) {
+  if (run_dir.empty() || !std::filesystem::path(run_dir).is_absolute()) return "0";
+  std::string name = std::filesystem::path(program).stem().string();
+  if (name.empty()) name = "test";
+  return (std::filesystem::path(run_dir) / name).generic_string();
+}
 
 // Sets `name` to `value` (empty removes it) and restores what it was.
 class ScopedEnv {

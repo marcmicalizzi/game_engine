@@ -7,6 +7,7 @@
 #include <foundation/io/vfs.h>
 
 #include <doctest/doctest.h>
+#include <test_environment.h>
 #include <test_paths.h>
 #include <test_temp_dir.h>
 
@@ -117,10 +118,14 @@ TEST_CASE("engine-view: the summary says which material pack the load used") {
 // cache under the root found above it, the checkout's `ddc/`, shared by every test process at once.
 // The test main's switch (test_environment.h, `k_pipeline_cache_env`) keeps it off in every child;
 // this holds it, with no root named and with one: the summary's `load.pipeline_cache` says none.
+// **Unless the run names one directory for its suites** (T269, `k_test_pipeline_cache_env`): then
+// the switch the main gives is that directory and this executable's name, and the child keeps its
+// cache there and not under the root it was given, so its pipelines are the next suite's. Both
+// values are held here as the test main makes them, so the case says the same in every run.
 TEST_CASE("engine-view: a test's engine-view keeps no pipeline cache, with a root named or none") {
   const test::TempDir tmp("engine_view_no_pipeline_cache");
   REQUIRE(tmp.ok());
-  const auto cache_enabled = [](const Run& run, bool& out) {
+  const auto cache_of = [](const Run& run, bool& enabled, std::string& path) {
     usize end = run.output.size();
     while (end > 0) {
       usize begin = run.output.find_last_of('\n', end - 1);
@@ -130,8 +135,10 @@ TEST_CASE("engine-view: a test's engine-view keeps no pipeline cache, with a roo
           parse_json(std::string_view(run.output).substr(begin, end - begin), summary).ok) {
         const JsonValue* load = summary.find("load");
         const JsonValue* cache = load != nullptr ? load->find("pipeline_cache") : nullptr;
-        const JsonValue* enabled = cache != nullptr ? cache->find("enabled") : nullptr;
-        return enabled != nullptr && enabled->get_bool(out);
+        const JsonValue* on = cache != nullptr ? cache->find("enabled") : nullptr;
+        const JsonValue* file = cache != nullptr ? cache->find("path") : nullptr;
+        if (file != nullptr && file->is_string()) path = file->as_string();
+        return on != nullptr && on->get_bool(enabled);
       }
       if (begin == 0) break;
       end = begin - 1;
@@ -144,18 +151,38 @@ TEST_CASE("engine-view: a test's engine-view keeps no pipeline cache, with a roo
   std::vector<std::string> rooted = base;
   rooted.push_back("--ddc");
   rooted.push_back(tmp.file("ddc"));
-  const std::vector<std::string>* const runs[] = {&base, &rooted};
-  for (const std::vector<std::string>* args : runs) {
-    const Run run = view(*args);
-    if (run.exit_code == 3) {
-      MESSAGE("engine-view unavailable here: " << run.output);
-      return;
+  {
+    const test::ScopedEnv no_run(test::k_pipeline_cache_env,
+                                 test::pipeline_cache_switch("", "engine_view_tests"));
+    const std::vector<std::string>* const runs[] = {&base, &rooted};
+    for (const std::vector<std::string>* args : runs) {
+      const Run run = view(*args);
+      if (run.exit_code == 3) {
+        MESSAGE("engine-view unavailable here: " << run.output);
+        return;
+      }
+      REQUIRE_MESSAGE(run.exit_code == 0, run.output);
+      bool enabled = true;
+      std::string path;
+      REQUIRE_MESSAGE(cache_of(run, enabled, path), run.output);
+      CHECK_MESSAGE(!enabled, "a test's engine-view kept a pipeline cache");
     }
-    REQUIRE_MESSAGE(run.exit_code == 0, run.output);
-    bool enabled = true;
-    REQUIRE_MESSAGE(cache_enabled(run, enabled), run.output);
-    CHECK_MESSAGE(!enabled, "a test's engine-view kept a pipeline cache");
   }
+  const std::string runs_dir = test::pipeline_cache_switch(tmp.file("run"), "engine_view_tests");
+  REQUIRE(runs_dir != "0");
+  const test::ScopedEnv in_the_run(test::k_pipeline_cache_env, runs_dir);
+  const Run run = view(rooted);
+  REQUIRE_MESSAGE(run.exit_code == 0, run.output);
+  bool enabled = false;
+  std::string path;
+  REQUIRE_MESSAGE(cache_of(run, enabled, path), run.output);
+  CHECK_MESSAGE(enabled, "a run's engine-view kept no pipeline cache");
+  const std::string kept = std::filesystem::path(path).parent_path().generic_string();
+  CHECK_MESSAGE(kept == runs_dir, "the cache " << path << " is not in the run's " << runs_dir);
+  std::error_code ec;
+  CHECK(std::filesystem::exists(std::filesystem::path(path), ec));  // written as it ended
+  CHECK_FALSE(
+      std::filesystem::exists(std::filesystem::path(tmp.file("ddc")) / "pipeline-cache", ec));
 }
 
 // R158 (apps.md, renderer.md "Sampling over time: the accumulation"): `--capture-channels motion`

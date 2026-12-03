@@ -52,7 +52,9 @@ struct DeviceOptions {
   // Where the pipeline cache lives (pipeline_cache.h): a directory, `<ddc>/pipeline-cache` for the
   // hosts, whose `<vendor>-<device>-<driver>.bin` is read at creation and written back at
   // `destroy` when the driver's cache grew. Empty, or ENGINE_PIPELINE_CACHE=0 in the environment,
-  // makes every pipeline without one, as before. Never a reason for creation to fail.
+  // makes every pipeline without one, as before; an absolute path there is used in place of this
+  // (a test run's one directory, `effective_pipeline_cache_dir`). Never a reason for creation to
+  // fail.
   std::string pipeline_cache_dir;
 };
 

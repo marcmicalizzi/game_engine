@@ -1777,10 +1777,14 @@ TEST_CASE("render: a second host on one derived-data root makes its resolve from
 // checkout's `ddc/`, which every test process of every suite would then read and rewrite at once.
 // The test main's switch (test_environment.h, `k_pipeline_cache_env`) is what keeps it off, for
 // every host every case starts however it is started; this holds it: a host started the way the
-// cases start one, loading with no root and with one, reports no cache.
+// cases start one, loading with no root and with one, reports no cache. The switch is held at the
+// value the test main gives a run that names no directory of its own (T269; a run that names one
+// puts every host's cache there, which engine-view's twin of this case holds).
 TEST_CASE("render: a test's host keeps no pipeline cache, with a root named or none") {
   const test::TempDir tmp("engine_render_no_pipeline_cache");
   REQUIRE(tmp.ok());
+  const test::ScopedEnv no_run(test::k_pipeline_cache_env,
+                               test::pipeline_cache_switch("", "engine_cli_tests"));
   for (const std::string& load : {std::string(R"({"grid":17})"),
                                   "{\"grid\":17,\"ddc\":" + json_path(tmp.file("ddc")) + "}"}) {
     Host host;

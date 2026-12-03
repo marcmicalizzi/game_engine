@@ -167,9 +167,11 @@ TEST_CASE("pipeline cache: written when a pipeline grew it, read back, and the s
   REQUIRE(tmp.ok());
   gfx::DeviceOptions options;
   options.pipeline_cache_dir = tmp.file("pipeline-cache");
-  // The test main keeps every device's cache off (test_environment.h, `k_pipeline_cache_env`):
+  // The test main keeps every device's cache off (test_environment.h, `k_pipeline_cache_env`)
+  // unless a run names its own directory (T269), so the off switch is held here, not inherited:
   // with it off, a directory changes nothing; this case turns it on over its own scratch.
   {
+    const test::ScopedEnv cache_off(test::k_pipeline_cache_env, "0");
     gfx::Device device;
     if (!gfx_test::open_device(device, options)) return;
     CHECK_FALSE(device.pipeline_cache().enabled);
@@ -233,6 +235,126 @@ TEST_CASE("pipeline cache: written when a pipeline grew it, read back, and the s
     REQUIRE(fill(device, plain));
     CHECK(plain == first);
   }
+}
+
+// **A run's one directory** (T269; pipeline_cache.h, `effective_pipeline_cache_dir`;
+// test_environment.h, `pipeline_cache_switch`): the switch's `0` is no cache, an absolute path is
+// the directory in place of the options' and also where they name none, anything else leaves the
+// options'. The test main gives every test process `0` unless the run names an absolute directory,
+// and then one directory per test executable, the same for its copy in another preset's tree.
+TEST_CASE("pipeline cache: a run's directory replaces the options', one per test executable") {
+  CHECK(gfx::effective_pipeline_cache_dir("d/pipeline-cache", "") == "d/pipeline-cache");
+  CHECK(gfx::effective_pipeline_cache_dir("d/pipeline-cache", "1") == "d/pipeline-cache");
+  CHECK(gfx::effective_pipeline_cache_dir("d/pipeline-cache", "0").empty());
+  CHECK(gfx::effective_pipeline_cache_dir("", "1").empty());
+  CHECK(gfx::effective_pipeline_cache_dir("d/pipeline-cache", "relative/dir") ==
+        "d/pipeline-cache");
+
+  const test::TempDir tmp("gfx_pipeline_cache_run");
+  REQUIRE(tmp.ok());
+  const std::string run = tmp.file("gate-pipelines");
+  CHECK(test::pipeline_cache_switch("", "engine_gfx_tests") == "0");
+  CHECK(test::pipeline_cache_switch("relative/dir", "engine_gfx_tests") == "0");
+  const std::string value =
+      test::pipeline_cache_switch(run, tmp.file("msvc-debug/domain/gfx/engine_gfx_tests.exe"));
+  CHECK(value != "0");
+  CHECK(value.ends_with("/engine_gfx_tests"));
+  CHECK(value == test::pipeline_cache_switch(run, tmp.file("msvc-no-ecs/engine_gfx_tests")));
+  CHECK(value != test::pipeline_cache_switch(run, tmp.file("msvc-debug/engine_water_tests.exe")));
+  CHECK(gfx::effective_pipeline_cache_dir("", value) == value);
+  CHECK(gfx::effective_pipeline_cache_dir("d/pipeline-cache", value) == value);
+}
+
+// **Two devices publishing to one directory** (T269; gfx.md, "The pipeline cache"): a run's
+// directory is one file for every test process, so a device that loaded it before another device's
+// write and writes after it must keep the other's pipelines, not drop them with the file it read.
+// Two devices open on an empty directory, each makes a pipeline of its own (the fill with two
+// values of its specialization constant), the first writes, then the second, which merges what the
+// first published before its write. A third device finds both: held by the driver's creation
+// feedback, never a clock. Nothing but the file is left in the directory.
+namespace {
+
+// The fill with its specialization constant (fill.slang's id 7) at `bias`: a pipeline of its own
+// for each value, made and destroyed. Whether the driver found it in the device's cache, and
+// whether it said at all.
+struct Made {
+  bool feedback = false;
+  bool from_cache = false;
+};
+Made fill_pipeline(const gfx::Device& device, u32 bias) {
+  const gfx::Handles& h = device.handles();
+  std::string error;
+  gfx::ShaderModuleHandle module =
+      gfx::create_shader_module(device, shaders::k_fill_spirv, shaders::k_fill_spirv_size, &error);
+  REQUIRE_MESSAGE(module.valid(), error);
+  VkDescriptorSetLayoutBinding binding{};
+  binding.binding = 0;
+  binding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+  binding.descriptorCount = 1;
+  binding.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+  VkDescriptorSetLayoutCreateInfo layout_info{};
+  layout_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+  layout_info.bindingCount = 1;
+  layout_info.pBindings = &binding;
+  VkDescriptorSetLayout set_layout = VK_NULL_HANDLE;
+  REQUIRE(vkCreateDescriptorSetLayout(h.device, &layout_info, nullptr, &set_layout) == VK_SUCCESS);
+  const gfx::DescriptorSetLayoutHandle layouts[] = {gfx::vk::wrap(set_layout)};
+  gfx::Specialization specialization;
+  specialization.set(7, bias);
+  gfx::ComputePipeline pipeline;
+  REQUIRE_MESSAGE(gfx::create_compute_pipeline(device, module, "fill", layouts, sizeof(FillParams),
+                                               specialization, pipeline, &error),
+                  error);
+  gfx::destroy_compute_pipeline(device, pipeline);
+  vkDestroyDescriptorSetLayout(h.device, set_layout, nullptr);
+  gfx::destroy_shader_module(device, module);
+  Vector<gfx::PipelineCreation> creations;
+  gfx::pipeline_creations(device, creations);
+  REQUIRE_FALSE(creations.empty());
+  Made made;
+  made.feedback = creations[creations.size() - 1].feedback;
+  made.from_cache = creations[creations.size() - 1].from_cache;
+  return made;
+}
+
+}  // namespace
+
+TEST_CASE("pipeline cache: two devices publishing to one directory both keep what they made") {
+  const test::TempDir tmp("gfx_pipeline_cache_publish");
+  REQUIRE(tmp.ok());
+  gfx::DeviceOptions options;
+  options.pipeline_cache_dir = tmp.file("pipeline-cache");
+  const test::ScopedEnv cache_on(test::k_pipeline_cache_env, "1");
+  {
+    gfx::Device first;
+    if (!gfx_test::open_device(first, options)) return;
+    gfx::Device second;
+    REQUIRE(gfx_test::open_device(second, options));
+    CHECK_FALSE(first.pipeline_cache().loaded);  // an empty directory: both start with nothing
+    CHECK_FALSE(second.pipeline_cache().loaded);
+    const Made one = fill_pipeline(first, 1);
+    const Made two = fill_pipeline(second, 2);
+    if (!one.feedback || !two.feedback) {
+      MESSAGE(
+          "the driver gives no creation feedback: whether a pipeline came from the cache is "
+          "not said here");
+      return;
+    }
+    CHECK_FALSE(one.from_cache);
+    CHECK_FALSE(two.from_cache);
+    REQUIRE(first.save_pipeline_cache());   // publishes the first value
+    REQUIRE(second.save_pipeline_cache());  // read nothing at its open; publishes both
+  }
+  gfx::Device third;
+  REQUIRE(gfx_test::open_device(third, options));
+  CHECK(third.pipeline_cache().loaded);
+  const Made one = fill_pipeline(third, 1);
+  const Made two = fill_pipeline(third, 2);
+  CHECK_MESSAGE(one.from_cache, "the first device's pipeline was dropped by the second's write");
+  CHECK_MESSAGE(two.from_cache, "the second device's pipeline is not in the file it wrote");
+  Vector<io::DirEntry> entries;
+  REQUIRE(io::list_directory(options.pipeline_cache_dir, entries) == io::Status::Ok);
+  CHECK(entries.size() == 1);  // the file, and no temporary copy beside it
 }
 
 // **The write off a call's path** (T239; pipeline_cache.h, `PipelineCacheWriter`): held by counts,

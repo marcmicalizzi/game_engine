@@ -112,19 +112,56 @@ void set_error(std::string* error, const char* what, VkResult result) {
   error->append(result_name(result));
 }
 
-// ENGINE_PIPELINE_CACHE=0 turns the cache off for one process (gfx.md, "The pipeline cache").
-bool pipeline_cache_switched_off() {
+// ENGINE_PIPELINE_CACHE's value (pipeline_cache.h, `effective_pipeline_cache_dir`): `0` turns the
+// cache off for one process, an absolute path is a run's one directory (T269); empty when unset.
+std::string pipeline_cache_switch() {
 #if ENGINE_COMPILER_MSVC
   char* value = nullptr;
   size_t size = 0;
-  if (_dupenv_s(&value, &size, "ENGINE_PIPELINE_CACHE") != 0 || value == nullptr) return false;
-  const bool off = value[0] == '0' && value[1] == '\0';
+  if (_dupenv_s(&value, &size, k_pipeline_cache_env) != 0 || value == nullptr) return {};
+  std::string out(value);
   std::free(value);
-  return off;
+  return out;
 #else
-  const char* value = std::getenv("ENGINE_PIPELINE_CACHE");
-  return value != nullptr && value[0] == '0' && value[1] == '\0';
+  const char* value = std::getenv(k_pipeline_cache_env);
+  return value != nullptr ? std::string(value) : std::string();
 #endif
+}
+
+PipelineCacheIdentity pipeline_cache_identity(VkPhysicalDevice physical) {
+  VkPhysicalDeviceProperties props{};
+  vkGetPhysicalDeviceProperties(physical, &props);
+  PipelineCacheIdentity identity;
+  identity.vendor_id = props.vendorID;
+  identity.device_id = props.deviceID;
+  identity.driver_version = props.driverVersion;
+  std::memcpy(identity.uuid, props.pipelineCacheUUID, sizeof(identity.uuid));
+  return identity;
+}
+
+// **What another device published since this one loaded** (T269; gfx.md, "The pipeline cache"):
+// merged into this device's cache before its write, so a device that loaded the file before
+// another's write and writes after it keeps the other's pipelines rather than dropping them. A
+// run's directory is one file for every test process of every suite; the GPU lock orders their
+// devices, but a case's own two devices, or a test and the host it started, overlap. A file that is
+// not this device's, or one the driver refuses, is left out, as at the open. Returns the bytes
+// merged, zero when there was nothing to merge.
+u64 merge_published_pipeline_cache(const Handles& h, const std::string& path) {
+  std::string bytes;
+  if (!io::exists(path) || io::read_file(path, bytes) != io::Status::Ok) return 0;
+  if (!pipeline_cache_header_matches(
+          std::span<const u8>(reinterpret_cast<const u8*>(bytes.data()), bytes.size()),
+          pipeline_cache_identity(h.physical)))
+    return 0;
+  VkPipelineCacheCreateInfo info{};
+  info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+  info.initialDataSize = bytes.size();
+  info.pInitialData = bytes.data();
+  VkPipelineCache published = VK_NULL_HANDLE;
+  if (vkCreatePipelineCache(h.device, &info, nullptr, &published) != VK_SUCCESS) return 0;
+  const VkResult merged = vkMergePipelineCaches(h.device, h.pipeline_cache, 1, &published);
+  vkDestroyPipelineCache(h.device, published, nullptr);
+  return merged == VK_SUCCESS ? bytes.size() : 0;
 }
 
 // ENGINE_PIPELINE_STATISTICS=1 asks the driver for every pipeline's statistics (R205; gfx.md,
@@ -147,21 +184,17 @@ bool pipeline_statistics_switched_on() {
 // Nothing here can fail creation: a cache that cannot be made leaves every pipeline uncached.
 void open_pipeline_cache(const DeviceOptions& options, Handles& h, PipelineCacheReport& report,
                          u64& cache_bytes) {
-  if (options.pipeline_cache_dir.empty() || pipeline_cache_switched_off()) return;
-  VkPhysicalDeviceProperties props{};
-  vkGetPhysicalDeviceProperties(h.physical, &props);
-  PipelineCacheIdentity identity;
-  identity.vendor_id = props.vendorID;
-  identity.device_id = props.deviceID;
-  identity.driver_version = props.driverVersion;
-  std::memcpy(identity.uuid, props.pipelineCacheUUID, sizeof(identity.uuid));
+  const std::string dir =
+      effective_pipeline_cache_dir(options.pipeline_cache_dir, pipeline_cache_switch());
+  if (dir.empty()) return;
+  const PipelineCacheIdentity identity = pipeline_cache_identity(h.physical);
   report.enabled = true;
-  report.path = pipeline_cache_file(options.pipeline_cache_dir, identity);
+  report.path = pipeline_cache_file(dir, identity);
   // A temporary copy a crash left between the write and its rename (pipeline_cache.h).
   const i64 now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                          std::chrono::system_clock::now().time_since_epoch())
                          .count();
-  if (const u32 swept = sweep_pipeline_cache_temps(options.pipeline_cache_dir, now_ms); swept != 0)
+  if (const u32 swept = sweep_pipeline_cache_temps(dir, now_ms); swept != 0)
     ENGINE_LOG_INFO(log_device, "pipeline cache: stale temporary files removed",
                     log::field("count", static_cast<u64>(swept)));
   std::string bytes;
@@ -346,6 +379,10 @@ bool Device::save_pipeline_cache() noexcept {
   if (vkGetPipelineCacheData(h.device, h.pipeline_cache, &size, nullptr) != VK_SUCCESS)
     return false;
   if (size <= impl_->cache_bytes) return true;
+  // What other devices published since this one loaded joins it before it writes (T269).
+  if (const u64 merged = merge_published_pipeline_cache(h, impl_->pipeline_cache.path); merged != 0)
+    ENGINE_LOG_INFO(log_device, "pipeline cache: the published file merged before the write",
+                    log::field("path", impl_->pipeline_cache.path), log::field("bytes", merged));
   std::string bytes;
   if (!pipeline_cache_data(bytes)) return false;
   if (!write_pipeline_cache_file(impl_->pipeline_cache.path, bytes)) {

@@ -915,7 +915,8 @@ one with terrain 286 s, the traced one 88 and 94 s, the plain one 25 s twice; ro
 timed out at 2,400 s in `msvc-no-ecs` behind 1,491 s of the other suites' holds. The compiles were
 no slower than gate b81's (288 s, 90 s, 25 s); that gate's `msvc-debug` was answered from the
 driver's cache for two of them and this one's for none, 87 minutes after `msvc-no-ecs` compiled
-the same module. The
+the same module; a run that names one pipeline cache for its suites compiles each once
+([a run's pipeline cache](a-runs-pipeline-cache.md), T269). The
 deal (`_engine_test_parts`, `cmake/EngineModule.cmake`, calling `engine_deal_test_files` in
 `cmake/EngineTestDeal.cmake`, which needs no project, so `tools/test-costs.ps1 -Predict` and
 `tools.test_costs` run the configure's own deal in script mode rather than a copy of it):
