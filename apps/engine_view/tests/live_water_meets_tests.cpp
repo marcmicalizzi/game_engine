@@ -253,9 +253,17 @@ TEST_CASE("engine-view: a live domain stands right up to a brook's drawn water, 
     REQUIRE((by_water != nullptr && by_water->is_array() && by_water->size() == 1));
     CHECK(std::string((*by_water)[0].find("kind")->as_string()) == "channels");
     CHECK(number((*by_water)[0], "cells_asked") == 288.0);
-    MESSAGE("against the brook: the rule asked " << number(*block, "baked_cells_asked")
-                                                 << " cells in " << number(*block, "baked_check_ms")
-                                                 << " ms");
+    // W240: the bed's own span (the sampler, the window, the centres) and the rule's lie apart
+    // inside the domain's whole making, so together they are no more than it; until W240
+    // `bed_load_ms` was that whole and held the rule's time.
+    CHECK(number(*block, "baked_check_ms") > 0.0);
+    CHECK(number(*block, "bed_load_ms") >= 0.0);
+    CHECK(number(*block, "bed_load_ms") + number(*block, "baked_check_ms") <=
+          number(*block, "domain_load_ms"));
+    MESSAGE("against the brook: the rule asked "
+            << number(*block, "baked_cells_asked") << " cells in "
+            << number(*block, "baked_check_ms") << " ms; the bed " << number(*block, "bed_load_ms")
+            << " ms of the domain's " << number(*block, "domain_load_ms") << " ms");
     const Run refused = run_view({"--scene", over, "--offscreen", "--frames", "4", "--width", "64",
                                   "--height", "36", "--audio", "off"});
     CHECK(refused.exit_code == 1);

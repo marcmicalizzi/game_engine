@@ -618,21 +618,33 @@ bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::stri
     }
   }
   const f64 datum = block.origin.y;
+  // W240: the bed's own span, the host's ground asked at every cell's centre, timed alone so the
+  // host's `bed_load_ms` holds the bed and nothing else (water_live.md, "When.").
+  if (block.bed_from_ground) {
+    const auto start_bed = std::chrono::steady_clock::now();
+    for (u32 y = 0; y < out.grid.ny; ++y) {
+      for (u32 x = 0; x < out.grid.nx; ++x) {
+        const f64 wx = block.origin.x + (x + 0.5) * cell;
+        const f64 wz = block.origin.z + (y + 0.5) * cell;
+        f64 h = 0.0;
+        if (!ground->height(ground->context, wx, wz, h) || !(h == h))
+          return fail(error, "live_water.bed_from_ground: no ground under cell (" +
+                                 std::to_string(x) + ", " + std::to_string(y) + ") at world (" +
+                                 metres(wx) + ", " + metres(wz) + ")");
+        out.bed_m[y * out.grid.nx + x] = h - datum;
+      }
+    }
+    out.bed_ms =
+        std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - start_bed)
+            .count();
+  }
   for (u32 y = 0; y < out.grid.ny; ++y) {
     for (u32 x = 0; x < out.grid.nx; ++x) {
       const f64 cx = (x + 0.5) * cell;
       const f64 cz = (y + 0.5) * cell;
       const f64 wx = block.origin.x + cx;
       const f64 wz = block.origin.z + cz;
-      f64 bed = 0.0;
-      if (block.bed_from_ground) {
-        f64 h = 0.0;
-        if (!ground->height(ground->context, wx, wz, h) || !(h == h))
-          return fail(error, "live_water.bed_from_ground: no ground under cell (" +
-                                 std::to_string(x) + ", " + std::to_string(y) + ") at world (" +
-                                 metres(wx) + ", " + metres(wz) + ")");
-        bed = h - datum;
-      }
+      f64 bed = out.bed_m[y * out.grid.nx + x];  // the ground's, or 0 (the floor)
       for (const scene::LiveWaterBox& box : block.boxes) {
         if (inside(cx, cz, box.min, box.max)) bed = std::max(bed, static_cast<f64>(box.height_m));
       }

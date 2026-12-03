@@ -397,6 +397,7 @@ struct State {
   f64 bed_spacing_m = 0.0;
   u64 bed_points = 0;
   f64 bed_load_ms = 0.0;
+  f64 domain_load_ms = 0.0;  // W240: the domain's whole making, the bed and the rule within it
   f64 bed_point_diff_max_m = 0.0;
   std::string start_body;
   bool start_claimed = false;  // R266: the reader made no mesh of it (`live_water_start`)
@@ -527,6 +528,9 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
     }
     ground = water_live::DomainGround{&drawn_height, window.get()};
   }
+  // W240: the sampler's making and the window's read, the bed's part before the domain is made.
+  const f64 window_ms =
+      std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - bed_start).count();
   Vector<scene::WaterBody> bodies;
   Vector<scene::WaterChannel> channels;
   std::string grid_body;
@@ -554,15 +558,17 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
     if (error != nullptr) *error = scene_path + ": " + *error;
     return false;
   }
+  // W240 (water_live.md, "When."): the domain's whole making, of which the bed is the sampler, the
+  // window and the centres alone, and the rule beside baked water `baked_check_ms`.
+  state->domain_load_ms =
+      std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - bed_start).count();
   if (window) {
     state->bed_from_ground = true;
     state->bed_tiled = window->tiled;
     state->bed_spacing_m = window->tiled ? static_cast<f64>(window->lattice.spacing_mm) / 1000.0
                                          : window->lattice.spacing;
     state->bed_points = u64{window->nx} * window->nz;
-    state->bed_load_ms =
-        std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - bed_start)
-            .count();
+    state->bed_load_ms = window_ms + domain.bed_ms;
     // How far the provider's own surface at the cells' centres (what the ground-follow stands on)
     // lies from the drawn ground the bed is: at most 65,536 cells, evenly strided.
     const u32 cells = domain.grid.nx * domain.grid.ny;
@@ -788,6 +794,7 @@ JsonValue live_water_summary() {
   // W223: the rule beside baked water's questions and what they took (0 for a scene with none).
   out.set("baked_cells_asked", s.baked_cells_asked);
   out.set("baked_check_ms", s.baked_check_ms);
+  out.set("domain_load_ms", s.domain_load_ms);  // W240: holds the bed's and the rule's
   // W246: the same by water, the channels together and each body by name, in the order met.
   JsonValue by_water = JsonValue::array();
   for (u32 k = 0; k < static_cast<u32>(s.baked_by_water.size()); ++k) {

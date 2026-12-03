@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W249",
+  "reason": "W240: water_live.md says what bed_load_ms holds since it times the bed alone, and names domain_load_ms, the domain's whole making",
+  "date": "2026-12-03",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/water_live.md": 565
+  }
+}

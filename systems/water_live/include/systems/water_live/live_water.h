@@ -128,6 +128,8 @@ struct DomainDesc {
   Vector<f64> source_m_per_s;  // empty: no source
   f64 discharge_m3s = 0.0;     // the sources' sum, as the block gives it
   bool bed_from_ground = false;
+  // W240: what asking the host's ground at every cell's centre took, alone (0 for a floor).
+  f64 bed_ms = 0.0;
   std::string start_body;  // the baked body the water at tick 0 came from, or empty
   // W223: the questions the rule beside baked water asked the host, and what the rule took.
   u64 baked_cells_asked = 0;
