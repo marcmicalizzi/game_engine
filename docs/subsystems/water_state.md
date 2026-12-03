@@ -109,7 +109,8 @@ u64 n  = solver.advance(in, duration_s, jobs); // to exactly duration_s, the las
    U' = U − Δt/Δx (F_{i+1/2−} − F_{i−1/2+}) in each direction, where the normal momentum's flux on each
    side is H plus g/2 (h_i² − h*²) for that side's h*. The g/2 h_i² of the two faces of one cell cancel
    exactly, so each face stores H − g/2 h*_L² and H − g/2 h*_R² and the cell takes the difference; the
-   bed enters only here, there is no other bed-slope term at first order.
+   bed enters here and, where it falls under the higher cell's water, in the film's push on that water
+   (W260, [the push](../experiments/steep-slope-form.md#the-push)).
 4. **The dissipation** of the transport, below.
 5. **Clamp and sources.** A depth a rounding error below zero is set to zero and the water that
    added is counted (`Ledger::roundoff_m3`). Then the source: h += Δt s for s ≥ 0, and for s < 0 the
@@ -261,6 +262,7 @@ why. Measured on MSVC 14.51, `msvc-debug` unless named, 2026-11-25:
 | `a dam break's bytes over a flat bed are the same on every toolchain` | Stoker's 800-cell run's hash | the hash MSVC gave, 11759616244214831310 | pinned |
 | `the same bytes twice and at any thread count` | the rough slope with everything on, 20 s: twice on one thread, once on four workers three rows a job | the same state hash all three times | equal |
 | `the slope's bytes are the same on every toolchain` | the same run's hash | the hash MSVC gave, 17390608002821259899 | pinned |
+| the steep bed (W260) | `steep_bed_tests.cpp`: a lake on a 45° bank, a uniform sheet at six slopes, a dam break down a slope | [the cases](../experiments/steep-slope-form.md#the-cases-before-and-after) | |
 | `a step refuses inputs that do not fit the grid` | a bed of the wrong size | nothing changes, the step returns 0 | |
 
 The dry bed's error is larger and converges more slowly than the wet one's: at the front the depth

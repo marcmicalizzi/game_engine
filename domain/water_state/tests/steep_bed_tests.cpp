@@ -9,6 +9,7 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <string>
 #include <vector>
 
 using namespace engine;
@@ -183,8 +184,8 @@ SlopeDam run_slope_dam(f64 theta, f64 cell) {
   const f64 c = std::cos(theta);
   const f64 s = std::sin(theta);
   const f64 tn = s / c;
-  const f64 up = 4.0 * c;  // the reservoir's horizontal length
-  const f64 length = 16.0 * c;
+  const f64 up = 4.0 * c;       // the reservoir's horizontal length
+  const f64 length = 28.0 * c;  // to 24 m down the bed: the conventional front at 45 degrees
   Config config;
   config.nx = static_cast<u32>(length / cell + 0.5);
   config.ny = 1;
@@ -275,21 +276,27 @@ TEST_CASE("water_state: a uniform sheet runs down a plane at Manning's normal de
   // depths), the error falling with the cell at an order of at least 0.5 from 0.25 to 0.125 m, the
   // discharge in the cells' momentum within 1 % of q (a subcritical sheet can carry its discharge
   // by the flux's diffusion instead, the study's rough row), and what leaves the open end within
-  // 0.5 % of q (the reach settled). Before W260's mend the reconstruction settled these rows 3 to
-  // 141 % deep.
+  // 0.5 % of q (the reach settled). Before W260's mend the reconstruction settled these rows 3.0,
+  // 11, 63, 68, 97 and 140 % deep at 0.25 m (msvc-debug, 2026-12-03); with it 0.21 to 1.9 %, which
+  // is the implicit friction's lag at this step and halves with it (docs/experiments/
+  // steep-slope-form.md, "The cases, before and after").
   for (const SheetRow& row : k_rows) {
     const Sheet coarse = run_sheet(row.s, row.q, row.n, 0.25);
     const Sheet fine = run_sheet(row.s, row.q, row.n, 0.125);
     const f64 e_coarse = std::fabs(coarse.depth / coarse.normal - 1.0);
     const f64 e_fine = std::fabs(fine.depth / fine.normal - 1.0);
     const f64 order = std::log2(e_coarse / e_fine);
-    MESSAGE("sheet at " << row.name << ": normal " << coarse.normal * 1000.0 << " mm; settled "
-                        << coarse.depth * 1000.0 << " and " << fine.depth * 1000.0
-                        << " mm at 0.25 and 0.125 m (" << e_coarse * 100.0 << " and "
-                        << e_fine * 100.0 << " %, order " << order << "); discharge in the cells "
-                        << coarse.discharge << ", out " << coarse.outflow << " of " << row.q
-                        << " m^2/s; " << coarse.steps << " and " << fine.steps << " steps");
-    CHECK(coarse.steps > 0u);
+    MESSAGE("sheet at " << std::string(row.name) << ": normal " << coarse.normal * 1000.0
+                        << " mm; settled " << coarse.depth * 1000.0 << " and "
+                        << fine.depth * 1000.0 << " mm at 0.25 and 0.125 m (" << e_coarse * 100.0
+                        << " and " << e_fine * 100.0 << " %, order " << order
+                        << "); discharge in the cells " << coarse.discharge << ", out "
+                        << coarse.outflow << " of " << row.q << " m^2/s; " << coarse.steps
+                        << " and " << fine.steps << " steps");
+    CHECK(e_coarse <= 0.05);
+    CHECK(order >= 0.5);
+    CHECK(std::fabs(coarse.discharge / row.q - 1.0) <= 0.01);
+    CHECK(std::fabs(coarse.outflow / row.q - 1.0) <= 0.005);
   }
   // The rough row beside them, reported: a steep stream as the engine's resistance law has it
   // (Ferguson's, 20 l/s in 0.7 m at 40 % over a 0.3 m D84, 9 cm deep), given as the Manning

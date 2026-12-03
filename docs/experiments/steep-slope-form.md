@@ -244,6 +244,103 @@ What it does not change:
 7. The link's lips found at load and opened at run time, with a live drop and a landing time a launch.
 8. The owner's scene, once the outlet under a head and the dam's removal as an event are grounded and built.
 
+## The mend
+
+(2026-12-02 and 03, roadmap W260: ADR-0084's work list, steps 1 to 3 for the mend, built in the reference and on the card. The rest of this page is the study as W258 left it.)
+
+### What was read for it
+
+| source | how far | what it gave |
+|---|---|---|
+| Chen and Noelle (2017), the two forms the row names first | **not read**: the authors' preprint (RWTH IGPM report 440, 2015, an earlier title) came back from the fetch tool as the PDF's compressed bytes, which no tool allowed here turns into text; the publisher's page is paywalled; the authors' own upload (Tsinghua's archive) did not resolve | nothing; by a search's summary of a later paper, their reconstruction computes Audusse's source term where both sides are wet and changes it where a side is partly dry |
+| Xia, Liang, Ming and Hou (2017) | **not read**: the publisher's full text and CORE's copy refused the fetch (403); the repositories hold PDFs only | nothing |
+| Morales de Luna, Castro Díaz and Parés (2013), arXiv 1210.6265 | **not read**: the HTML rendering is empty again (its figures only) | nothing |
+| Guermond, Maier and Tovar (2024), "A high-order explicit Runge-Kutta approximation technique for the Shallow Water Equations", arXiv 2403.17123 | **read whole**, arXiv's HTML rendering in two parts; arXiv's non-exclusive licence (formulas and facts only, nothing copied) | its low-order bed term is the hydrostatic reconstruction (its Definition 3.1, the face's bed the higher cell's); its high-order one is centred, g (H_i H_j + H_i (Z_j − Z_i)) c_ij, and with it the inclined plane under Manning's friction (25 m at b = 0.01, q₀ 0.1 m²/s, n 0.02, h₀ = (n² q₀² / b)^(3/10) = 0.0956352 m) holds its normal depth to 6.6 × 10⁻¹⁴ at 513 cells. A sheet held by a centred bed term, but in the thick regime only (0.5 mm of bed a cell under 96 mm of water): it says nothing of a sheet under Δz, and nothing of the hydrostatic reconstruction's accuracy on slopes |
+| Delestre and others (2012) | read by W258 (above) | the failure and its condition |
+
+So the row's first wish, a published mend read whole before one is chosen, **is not met**: the two it names could not be read with the tools a row may use, and the one read whole holds the thick sheet by a term that is not a reconstruction's. The mend below is this page's derivation, chosen against the alternatives in the last paragraph of "The push", and its showing is the cases. Chen and Noelle's text is the first thing to read when a reader can turn a PDF into text; if their partly-wet source term differs from the push, the cases below are where the two are compared.
+
+### The first finding: two failures, two parts of a face
+
+The study's two steep failures are different terms of the face, and so are this row's and W199's.
+
+- **A thin fast sheet settles deep** because the bed's force on it is short: the reconstruction pushes a cell by g Δz (h − Δz/2), or g h²/2 under a sheet thinner than Δz, where the plane pushes it by g h Δz (§3). That is a **momentum source**.
+- **A rough subcritical sheet settles shallow** because the face's cut leaves the lower side h − Δz deep, a jump the central-upwind flux's diffusion a⁺a⁻(h_R − h_L)/(a⁺ − a⁻) turns into discharge (§3): the **mass flux across the face's states**, the same mechanism as the hollow's wall ([water_state](../subsystems/water_state.md#the-hollow), "Why").
+
+W199's candidate (Berthon and Michel-Dansac's hydrodynamic reconstruction; its branch of 2026-11-28, unmerged) changes the lower side's depth and discharge where the bed steps under moving water: the second kind. By its own measurement a uniform sheet steep against the cell is not one of the steady pairs it keeps (its guard G8 changes from step to step there, and the face stays hydrostatic). The push below changes the first and leaves the face's states, its mass flux and both cut depths as they were. **So no one reconstruction read serves both rows, and the two compose**: the push is added to the higher side's momentum term after the face's states are formed, where W199 changes the lower side's state. The rough row needs the second. With the push alone it settles a little shallower, 0.655 of its depth at 0.25 m against 0.695 without (*derived*, the reference transcribed as §3 did, the discharge entering through a source behind a wall): more drive through the same diffusion.
+
+### The push
+
+Across a face whose bed falls by Δz from the higher cell (its own depth h_H) to the lower (h_L), the hydrostatic reconstruction pushes the lower cell's water by g ∫₀^Δz max(0, h_L − t) dt: the lower cell's level water standing against a riser, a wedge. On a plane that is the force of a lake, not of a sheet: a sheet keeps its depth down the fall. The mend takes the depth over the fall as the larger of the wedge and the higher cell's own depth, and adds the difference to the higher cell's water, down the fall:
+
+ΔF = g ∫₀^Δz max(0, h_H − max(0, h_L − t)) dt = g ( ((t₂ − d)² − (t₁ − d)²) / 2 + h_H (Δz − t₂) ), with d = h_L − h_H, t₁ = clamp(d, 0, Δz), t₂ = min(h_L, Δz).
+
+- **Zero where h_H ≤ max(0, h_L − Δz)**: every lake at rest (h_L − h_H = Δz, so t₁ = t₂ = Δz) and every shoreline (a dry higher cell, h_H = 0, so t₁ = t₂), to the bit where the depths are exact, since the two squares are then the same number and Δz − t₂ is zero. So the reference's lake cases and the steep bank's do not move.
+- **A uniform sheet is pushed by g h Δz**, the plane's own drive, whatever its depth against Δz: under Δz the reconstruction's g h²/2 plus g (h Δz − h²/2); over it g Δz (h − Δz/2) plus g Δz²/2.
+- **Continuous** in h_H, h_L and Δz, **zero on a flat face** (Δz = 0, so a flat bed's bytes do not move) and at an edge's ghost, and never a negative push: it only adds where the reconstruction's wedge is under the higher cell's water.
+- **Where the surface falls toward the higher cell** (water climbing a bed under a surface that falls downstream, the hollow's approach and every subcritical crest's) h_H ≤ h_L − Δz, and the push is zero: it acts where the higher cell's surface stands above the lower's, which is water running down its bed.
+- It **acts on the higher cell**: the film is the higher cell's water. Given to the lower cell (where the reconstruction puts the riser's push), a front running onto a dry slope would hand it to a dry cell, whose momentum the step zeroes, and the front would be driven by its upstream face alone.
+- Only + − × and comparisons: correctly rounded, `hashed` in the reference, the same arithmetic with or without `k_fixed_ops` on the card.
+
+**Alternatives weighed.** (a) A depth linear between the two cells, g Δz (h_L + h_H)/2, the continuous bed's force (Kurganov and Petrova's form, not read here): exact on a sheet and on a wet lake, but at a shoreline it pushes with g Δz h_L / 2 where the lake needs the wedge's g h_L²/2, so every shore moves unless a switch chooses between a lake and a sheet; the push needs no switch, because a film of the higher cell's depth is zero at a dry cell. Between a lake and a sheet it sits between the two forms (g ΔW²/2 against g Δz ΔW/2 over the reconstruction, ΔW the surface's fall from the higher cell to the lower, under Δz), so both are consistent and only the push keeps every rest state. (b) The lowered face bed of Morales de Luna and others and of Chen and Noelle (not read; by the summary above the same source as Audusse's where both sides are wet), which would leave the thick regime's g Δz²/2 short a cell, the 0.10 row's 12 %. (c) A finer cell: the 3/13 power (§3).
+
+### The cases, before and after
+
+`domain/water_state/tests/steep_bed_tests.cpp`, measured by the reference itself (`msvc-debug`, MSVC 14.51, 2026-12-03), on today's scheme first (the commit before the mend reports them) and then with the push. The sheet: 20 m of plane in one row of cells, Manning's n everywhere, the discharge entering as a source over the first cell behind a wall (the reference has no flux edge yet, W251, and a held cell is refused for the case, ADR-0084), an open end, the steps a 60 Hz tick's at 0.25 m and half that at 0.125 m (the reference's stable step is longer on every row), the depth the mean over the middle third after six crossings of the reach and 20 s.
+
+| row | q (m²/s), n | normal depth | before: 0.25 m / 0.125 m | after: 0.25 m / 0.125 m | after, order |
+|---|---|---|---|---|---|
+| 0.03 | 0.0286, 0.03 | 41.40 mm | 42.64 / 42.01 mm (3.0 / 1.5 %) | 41.48 / 41.44 mm (0.21 / 0.11 %) | 1.00 |
+| 0.10 | 0.0286, 0.05 | 39.19 mm | 43.60 / 41.29 mm (11.3 / 5.4 %) | 39.46 / 39.32 mm (0.67 / 0.34 %) | 1.00 |
+| 0.37 | 0.021, 0.05 | 21.99 mm | 35.89 / 30.74 mm (63 / 40 %) | 22.41 / 22.20 mm (1.9 / 0.95 %) | 1.00 |
+| 20° | 0.0286, 0.03 | 19.58 mm | 32.84 / 27.97 mm (68 / 43 %) | 19.82 / 19.70 mm (1.2 / 0.61 %) | 1.00 |
+| 30° | 0.0286, 0.025 | 15.28 mm | 30.18 / 25.70 mm (97 / 68 %) | 15.51 / 15.40 mm (1.5 / 0.76 %) | 1.00 |
+| 45° | 0.0286, 0.02 | 11.34 mm | 27.21 / 23.18 mm (140 / 104 %) | 11.56 / 11.45 mm (1.9 / 0.97 %) | 1.00 |
+
+Held with the push: within 5 % at 0.25 m, the order at least 0.5 (it is 1.00 on every row), the discharge in the cells' momentum within 1 % of q (it is q to the digits printed) and what leaves the open end within 0.5 % (0.11 % at most). Before, the orders were 1.02, 1.07, 0.67, 0.66, 0.52 and 0.42, the thin rows' the 3/13 regime's (§3), and the 0.37 row carried 98.6 % of its discharge in the cells. The reference reproduces the study's transcription (63 % against 64 % at 0.37, 140 % against 141 % at 45°). What remains is the friction's lag at this step (below, "What is left").
+
+**The rough row, reported** (Ferguson's 40 %, as Manning's 0.40, subcritical): before 62.6 / 67.1 mm against 90 mm, 28 % of the discharge in the cells' momentum at 0.25 m; after 58.9 / 63.0 mm, 43 %. The push drives it harder and the cut face's diffusion still carries the rest: the face's states' failure, not the force's (the first finding).
+
+**The still lake on a steep bank** (case 1: two banks rising one cell a cell, 45°, 0.25 m cells, the dry slope above the shore to 12 m, 20 s): not one bit moved where every height is a binary fraction, and over a bank of an inexact step (0.2371 m) the surface did not move and the fastest speed was 0 before and 5 × 10⁻³¹ m/s after; the dry slope stayed dry to the bit, before and after. Held at the reference's lake bounds.
+
+**A dam break down a frictionless slope** (case 3, reported: 0.1 m normal to the bed released from 4 m up the bed, 1.5 s, cells of 0.05 and 0.025 m), the scheme against its own equations' exact solution (Ritter's in a frame accelerating at g tan θ), its front the farthest cell over 1 mm:
+
+| angle | before: L1 at 0.05 / 0.025 m, front | after | exact front (conventional; steep form) |
+|---|---|---|---|
+| 10° | 0.049 / 0.028, 3.64 m | 0.040 / 0.022, 4.55 m | 5.02 m; 4.87 m |
+| 30° | 0.40 / 0.21, 7.52 m | 0.12 / 0.067, 10.58 m | 11.04 m; 8.28 m |
+| 45° | 1.00 / 0.63, 13.9 m (*derived*: the transcription; the case's first domain was too short for this row) | 0.19 / 0.10, 20.1 m (the same) | 20.6 m; 10.3 m |
+
+So §3's front problem was the same mechanism: a wetting front on a steep dry bed is thinner than Δz and was driven by g h²/2; with the push it runs within a cell or two of its own equations' front. Against the steep form's solution the conventional equations are still wrong in the way §1 says, their front 1.33 and 2.0 times as far at 30° and 45°: that is the form's to mend (step 5), and this case is its "before".
+
+### What else moved
+
+On the reference's other cases (`msvc-debug`; the hollow at 0.125 m and the finer bumps run in optimised builds only):
+
+- **A flat bed moves nothing**: Stoker's and Ritter's dam breaks are the same to the digits, and the flat bed's pinned hash stands (11759616244214831310).
+- **The slope's pin moves**, 17390608002821259899 to 8090025143624673352: the rough slope's water runs down a 2 % bed, where every face under a film now carries the push. MSVC's value; GCC and Clang owe it (below).
+- **Thacker's bowl improves**: L1 0.417 / 0.233 at 0.08 / 0.04 m to 0.324 / 0.173, the mean velocity's error 0.50 / 0.28 to 0.41 / 0.21 of the speed (the sloshing water runs down the bowl's sides under a thin film at the shoreline). Its two regression pins are tightened to the new figures and 15 %: L1 0.20 and 0.24.
+- **The lakes, the ledge, the perturbed and emerged lakes** hold as before; the ledge keeps at most its 0.005 m³.
+- **The hollow** (W199's ground), reported: at 0.25 m the lake stands 35.9 % over E_c (37.6 % before), the crest's last column 0.0657 m against y_c 0.0634 (0.0692 before); in one dimension the lake 0.1276 m (0.1279), the lip's cell 0.0608 m and its specific energy 0.0953 m against E_c 0.0951 (0.0644 and 0.0947). The wall's expected failure still fails. The climbing face does not carry the push (the surface falls toward the crest); the falling face from the crest into the channel does.
+- **The bumps and the sill**, reported (75 cells): the subcritical bump unchanged; the transcritical bump's largest depth error 0.0278 to 0.0247 m; the bump with a shock e_q 0.091 to 0.114 and e_B 1.18 to 1.62, and the sill's e_B 0.0152 to 0.0216, where the water runs down the bump's and the sill's lee. On W199's branch the sill's e_B is held "no worse than the hydrostatic face's 0.0152": that figure is today's scheme's, and with the push the hydrostatic face's own is 0.0216, so the join of the two rows re-measures it.
+
+**Where this meets W199's branch** (b78-W199, 886e73ec0, unmerged): both change `Solver::face` in `water_state.cpp` and the slope's pin in `water_state_tests.cpp` (W199's 3118168125832440882, this row's 8090025143624673352, both from 17390608002821259899), and both edit `water_state.md`. W199 stores one normal flux and the two reconstructed depths a face and forms the corrections in the update; the push would then be a fourth stored term or formed in the update from the two cells' depths and beds. The push is zero wherever W199's guards keep the hydrostatic face on a climbing face, and W199 does not touch a uniform steep sheet's faces (G8), so neither undoes the other; the join re-measures W199's held sill, lip and graded hollow with the push, and this row's sheet with W199's face.
+
+### On the card
+
+The card's step carries the same reconstruction, written operand for operand after the reference, and its cases hold it to the reference cell by cell on a sloped bed (`water is counted to the last cell as the reference counts it`: the rough slope at 2 %, within a few ulps a step), so the push moves to `systems/water_live/shaders/water_step.slang` in the same commit: `film_push` beside `face`, called from `face` on the higher side, the reference's expression in the reference's order. It uses only + − × and comparisons, so it is the same with and without `k_fixed_ops`, and every line is `precise`. The face is still computed by each of its cells from the same arguments in the same order, so a face's flux stays one value on both sides. `engine_water_live_tests` on the RTX 5090 with the push: 40 cases, 1,822 assertions, all passed (2026-12-03, 883 s, most of it waiting for the card's lock); on the Titan Xp tier: below, "What is left" says where its verdict stands.
+
+### What it costs
+
+A face whose bed steps pays two comparisons, a min, a clamp and nine floating-point operations on top of the face's two square roots, five divisions and about forty other operations; a flat face pays one comparison of the two beds. *Estimated*: a few per cent of a sloped face, nothing on a flat one, nothing kept. Not measured: the reference's bench (`water_state.step`, a lumpy bed where most faces step) wants an optimised build of both sides, which the night's queue did not allow; it is owed.
+
+### What is left
+
+- **The friction's lag** is what remains of the sheet's error. The step takes Manning's friction implicitly in the speed after transport, so a settled sheet's speed satisfies u (u + Δt g s) = u_M² and runs short by about Δt g s / 2u (§3, "The lag"); the depth then stands about 3/10 of that deep. At a 60 Hz tick's step the six rows hold within 5 % (above); at the reference's own stable step, up to 60 ms at 0.25 m, the 0.37 row's lag alone is about 6 % (*derived*, the transcription: 0.65, 2.1, 6.4, 3.2, 3.7 and 4.0 % at 0.25 m on the six rows, each halving with the cell). The live water steps at most a tick's fraction, but a reference held to its own bound at any step it takes would want the friction integrated exactly over the step for a fixed depth (Manning's ODE in the speed has a closed form). That is the friction law's step (ADR-0084's work list, step 4), proposed as W264.
+- **The rough subcritical sheet** stays the face's states' (W199's kind, above), and the friction law's: its bound waits on both.
+- **The steep form** (step 5) now has a scheme whose own uniform case is held, which is what choice 4 asked before it; case 3's dam break is its "before".
+- **Chen and Noelle's text**, read as text, against the push.
+
 ## Sources, and their terms
 
 Read on 2026-12-02 through the fetch and search tools; numbers, equations and facts only, in this page's words. How far each was read is in the tables of §1, §2 and §3.
