@@ -364,6 +364,7 @@ vertices on the forest's walk and none wider, so a group of 128 threads left at 
 threads with no vertex for nearly every entry it ran. **The pass's group is now 64 threads**:
 `k_deform_group` in `deform.slang`, the `numthreads` of both entry points (`deform_main`, which the
 motion pool runs too, and `deform_cache_main`) and the stride of every per-vertex loop.
+`deform_trail.slang` includes `deform.slang`, so the trail's pass went to 64 with it.
 
 **What a cluster wider than the group does.** The builders cap a cluster at 64 vertices by
 default (`geometry::ClusterLodOptions::max_vertices`), and every builder of the engine's own
@@ -384,8 +385,12 @@ of up to 255 vertices — so its widest cluster is wider than either group — t
 per-vertex loop of `deform_main` but the live water's (the procedural chain with the wave, a
 terrain level with no table, a water body with no surface, a tree and a field with no motion),
 each after a sentinel fill: every block of the cut must be written, nothing past it, and the two
-modules' pool and normal-pool words must be the same. The live water's loop strides by the same
-constant and is held at the shipped width by its own case. The renderer's case
+modules' pool and normal-pool words must be the same. The live water's loop and
+`deform_cache_main`'s stride by the same constant, but **no case holds either stride**: the live
+water's case runs the shipped width over clusters of at most 64 vertices, and nothing dispatches
+`deform_cache_main` over a cluster wider than 64, so a 128 left in either would pass every case.
+Owed: a live-water stage and a `deform_cache_main` dispatch over the wide mesh, their bytes
+compared at 64 and 128. The renderer's case
 (`deform_dense_tests.cpp`) holds the pools' bytes with the dense list on and off at the new width.
 
 **Three standing pairs on the forest** (2026-12-03, 01:28 to 01:55, the forest staging's lake
@@ -409,7 +414,9 @@ GB before every load. Board power as above.
 
 **The zones held still and moved together**: the deform zone's median fell from 0.017–0.018 to
 0.014–0.015 ms (16 to 21 %) and the motion pool's from 0.019–0.021 to 0.009–0.010 ms (about half)
-in every pair, each side's three medians within a thousandth of a millisecond of each other. At
+in every pair; on each side the deform zone's three medians lie within a thousandth of a
+millisecond of each other and the motion pool's within two (0.019 to 0.021 at 128, 0.009 to 0.010
+at 64). At
 the lake nearly nothing deforms (the standing pair above), so that is about 0.013 ms a frame, far
 under the frame's own spread: the span's median moved +0.51, −0.62 and −0.29 ms and the board
 −8, +11 and +12 W, both inside what single flights of one binary differ by. The standing pose
@@ -418,8 +425,18 @@ drawn entries deform, is where it could show in the frame.
 
 **What the driver made of it** (`ENGINE_PIPELINE_STATISTICS=1`, one short flight of each binary on
 the grove, 2026-12-03): `deform_main` holds 56 registers a thread at either width and the same
-116,096-byte binary; its shared memory, which the source never declares (36 bytes a thread the
-driver keeps for itself), is 2,304 bytes a group at 64 against 4,608 at 128, the same a thread. So
+116,096-byte binary; its shared memory, which the source never declares (the driver's own; 36
+bytes a thread, worked out as 2,304 / 64, not read), is 2,304 bytes a group at 64 against 4,608 at
+128, the same a thread. So
 the group's width changes how many threads a group occupies and nothing the driver compiled a
-thread. The module's compile is 333 MB and 2.8 s at 64 against 356 MB and 2.5 s before
-(`deform.cost`), the same within slangc's own spread.
+thread. The module's compile (`deform.cost`, one compile of this change's, stored by the shader
+cache and read again by a later build's hit, 2026-12-03) is 333 MB and 2.8 s at 64, and
+`deform_group128`'s, the same source at 128 in the same build, 333 MB and 3.0 s; main's `deform`
+read 333 MB and 2.0 s after the live waterline's change of 2026-12-01
+([live-waterline-grounding](live-waterline-grounding.md)): the same peak, the seconds within
+slangc's own spread on a busy machine.
+
+**Owed** (2026-12-03): the walk pair; a labelled capture a side (issue and warp slots by zone); the
+meadow's vertex census (flown, but without `--log info`, so its counts were not read) and a skinned
+scene's; and the two strides no case holds, a live-water stage and a `deform_cache_main` dispatch
+over the wide mesh with their bytes compared at 64 and 128.

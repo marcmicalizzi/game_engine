@@ -653,7 +653,7 @@ TEST_CASE("deform: the pool pass writes the same bytes at a group of 64 and of 1
 
   const auto* bytes = static_cast<const u8*>(host.mapped);
   for (u32 s = 0; s < k_stage_count; ++s) {
-    CAPTURE(stage_names[s]);
+    INFO("stage: ", std::string(stage_names[s]));
     u32 differing = 0;
     u32 unwritten[2] = {0, 0};
     u32 stray[2] = {0, 0};
