@@ -410,8 +410,13 @@ as a fall in watts is ([bench](../subsystems/bench.md#the-cards-watts-beside-a-f
 nothing; a zone the limits name that the table lacks is named under `missing`. **Over is red only on
 a quiet machine**: the wrapper stamps the CPU's load at the flight's two ends in `state.txt`, and
 either at `max_cpu_pct` (50) or more, or a load not read at both ends, is busy, and over beside it is
-`inconclusive`. 50 % is a choice between T260's busy flights (69 to 82 %) and nothing: the quiet
-flights' CPU was not read here. The console line carries it (`...; limits RED: resolve 2.100 ms over
+`inconclusive`. 50 % is a choice between T260's busy flights (69 to 82 %) and the three quiet ones,
+whose stamps read 7 to 23 % (their `state.txt`, read by the row's reader). It is looser than the
+budgets' rule and blind to the card during the flight: engine-view's own summary of those three
+called none of them quiet (others' CPU 19 to 33 % at a flight's start, against its 10 %), and a
+process that takes the card mid-flight moves no CPU stamp. A red occupancy is a red like any other:
+`tools/after-gate.ps1` refuses the verdict and a `-Completes` refuses to fold it, so it takes a new
+gate. The console line carries it (`...; limits RED: resolve 2.100 ms over
 its 1.999`, or `limits green; named: trace warps in flight 40% under its 45% at the same
 milliseconds`). Held by `tools.gpu_pass_metrics` (synthetic entries over each outcome, the budget
 file's own limits judging all seven flights green, the CPU stamps read) and `tools.gate_scenarios`
