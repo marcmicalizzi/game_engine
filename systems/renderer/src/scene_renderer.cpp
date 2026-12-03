@@ -152,9 +152,9 @@ tunables::Bool timer_view_zones{
 // **The pools over the deforming entries alone** (R295; docs/experiments/deform-dispatch.md): on,
 // the allocator lists the entries it gives a block and the deform and motion pools dispatch a group
 // per entry of that list; off, a group per entry of every run, a rigid one's leaving at once. The
-// pools' bytes are the same either way (deform_dense_tests.cpp). On by default since R302 (the
-// fold past 65,535 groups held in both states; the page has the pairs and what they owe).
-tunables::Bool deform_dense{"renderer.deform.dense", true,
+// pools' bytes are the same either way (deform_dense_tests.cpp). Off by default until quiet pairs
+// show what it saves and a fold case holds both states (R302; the page says why).
+tunables::Bool deform_dense{"renderer.deform.dense", false,
                             "Dispatch the deform and motion pools over the entries the allocator "
                             "gave a block (R295); off, over every visible entry, the same bytes"};
 tunables::Bool frame_zones{"renderer.frame.zones", false,
