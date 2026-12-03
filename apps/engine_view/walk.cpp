@@ -1380,6 +1380,12 @@ void Walker::note_landing(u32 ticks, bool resident_now) noexcept {
   if (!resident_now) ++t.landing_unread;
 }
 
+void Walker::forget_landing() noexcept {
+  Impl& w = *impl_;
+  for (const HeldSet* set : {w.own_set, w.drawn_set != w.own_set ? w.drawn_set : nullptr})
+    if (set != nullptr) hold(set, k_landing_slot, 0.0, 0.0, -1);
+}
+
 WorldPos Walker::drop(WorldPos camera) {
   Impl& w = *impl_;
   if (w.ground == nullptr) return camera;

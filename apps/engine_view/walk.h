@@ -436,6 +436,9 @@ class Walker {
   // The session's word that a jump was taken after `ticks` of waiting, its ground resident or not:
   // the summary's counters (`WalkTiming::landing_*`).
   void note_landing(u32 ticks, bool resident) noexcept;
+  // A jump that will not land (a drop forgotten, a teleport taken as a flight's): its landing's
+  // post let go, as a drop lets it go when it lands.
+  void forget_landing() noexcept;
   // A tick of flying: the collision tiles round the camera built ahead on the walker's workers
   // (scene_collision.md, "The placements built ahead"), so a switch to walking here finds them
   // ready instead of building them on its tick, and along the camera's velocity since a tick ago

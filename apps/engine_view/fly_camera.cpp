@@ -889,14 +889,29 @@ bool FlySession::landing_due(u64 waited, bool& resident) {
   }
   resident = walker_->landing_ready(landing_.at);
   if (landing_recorded_) {
-    return next_landing_ >= header_.landings.size() || waited >= header_.landings[next_landing_];
+    // The recorded wait; or, for a jump the recording forgot (`k_landing_never`) or ended with
+    // still waiting (no entry left), the bound, which that forget or that end came before.
+    if (next_landing_ < header_.landings.size() &&
+        header_.landings[next_landing_] != k_landing_never)
+      return waited >= header_.landings[next_landing_];
+    return waited >= landing_most_;
   }
   return resident || waited >= landing_most_;
 }
 
+// A jump that will not land: a drop forgotten by a second press of `walk`, or a teleport taken as
+// a flight's because the walk was left. A live session records it (`k_landing_never`), so that a
+// replay's later jumps each read their own entry, and the landing's tiles are let go.
+void FlySession::forget_landing() {
+  landing_.pending = false;
+  if (!landing_recorded_ && landing_most_ > 0) header_.landings.push_back(k_landing_never);
+  ++next_landing_;
+  walker_->forget_landing();
+}
+
 void FlySession::land(u64 waited, bool resident) {
   landing_.pending = false;
-  const u32 ticks = waited > 0xFFFFFFFFull ? 0xFFFFFFFFu : static_cast<u32>(waited);
+  const u32 ticks = waited >= k_landing_never ? k_landing_never - 1u : static_cast<u32>(waited);
   if (!landing_recorded_ && landing_most_ > 0) header_.landings.push_back(ticks);
   ++next_landing_;
   walker_->note_landing(ticks, resident);
@@ -945,7 +960,7 @@ void FlySession::on_tick(void* user, SimTick tick, const input::InputState& stat
   if (walk != input::k_invalid_action && state.pressed(walk) && self.can_walk()) {
     ++self.mode_changes_;
     if (self.landing_.pending && !self.landing_.teleport) {
-      self.landing_.pending = false;
+      self.forget_landing();
     } else if (!self.walking_) {
       Landing drop;
       drop.at = self.state_.position;
@@ -955,7 +970,7 @@ void FlySession::on_tick(void* user, SimTick tick, const input::InputState& stat
       self.state_.yaw = self.state_.look_yaw;  // an orbit's flight goes on along the camera's look
       // A game's teleport still waiting lands as a flight's does, at once: no ground to wait for.
       if (self.landing_.pending) {
-        self.landing_.pending = false;
+        self.forget_landing();
         ++self.teleports_;
         self.teleport_view(self.landing_.heading, self.landing_.pitch);
         self.state_.position = self.landing_.at;

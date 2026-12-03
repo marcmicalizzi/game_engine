@@ -735,4 +735,54 @@ TEST_CASE("walk: a jump to ground nobody read lands once a worker has read it") 
   CHECK(replay.walk_hash == waited.walk_hash);
   CHECK(replay.trajectory_hash == waited.trajectory_hash);
   CHECK(replay.teleport_reads + replay.drop_reads > 0);
+
+  // A recording from before the bound (its header read back with no `landing_s`) lands every jump
+  // at once on replay, with the read-ahead on and not given time: the walk it recorded.
+  view::SessionHeader old;
+  std::string read_error;
+  REQUIRE_MESSAGE(view::session_from_json(view::session_to_json(at_once.header), old, &read_error),
+                  read_error);
+  CHECK(old.walk.landing_s == 0.0f);
+  const Run old_replay = session_run(old, "96", false);
+  CHECK(!old_replay.header.has_landings);
+  CHECK(old_replay.walk_hash == at_once.walk_hash);
+  CHECK(old_replay.trajectory_hash == at_once.trajectory_hash);
+
+  // A recording that ends with the drop still waiting has no entry for it, and its replay holds
+  // the drop to the end as the recording did rather than landing it at once.
+  view::SessionHeader cut = header;
+  cut.ticks = 424;
+  const Run cut_live = session_run(cut, "96", true);
+  CHECK(!cut_live.walking);
+  CHECK(cut_live.header.landings.size() == 1);
+  const Run cut_replay = session_run(cut_live.header, "0", false);
+  CHECK(!cut_replay.walking);
+  CHECK(cut_replay.drops == cut_live.drops);
+  CHECK(cut_replay.walk_hash == cut_live.walk_hash);
+  CHECK(cut_replay.trajectory_hash == cut_live.trajectory_hash);
+
+  // A drop forgotten by a second `walk` (421, 423) and one on ground now resident (441): the
+  // forgotten one is recorded as never landing, so the replay's drop at 421 does not take the
+  // entry of the drop at 441 (0 ticks) and land at once where the recording flew on.
+  events.clear();
+  for (const u64 t : {400u, 421u, 423u, 441u}) {
+    events.push_back(input::RawEvent{SimTick{t}, input::Source::Key, k_key_f, 1.0f, 0});
+    events.push_back(input::RawEvent{SimTick{t + 1}, input::Source::Key, k_key_f, 0.0f, 0});
+  }
+  const Run forgot = session_run(header, "96", true);
+  const Run forgot_replay = session_run(forgot.header, "0", false);
+  MESSAGE("forgotten drop: landings "
+          << forgot.header.landings.size() << ", the last "
+          << (forgot.header.landings.empty() ? 0u : forgot.header.landings.back()));
+  for (const Run* run : {&forgot, &forgot_replay}) {
+    CHECK(run->drops == 3);
+    CHECK(run->walking);
+    CHECK(std::abs(run->feet.x - -250.0) < 1.0);
+    CHECK(std::abs(run->feet.z - -400.0) < 1.0);
+  }
+  REQUIRE(forgot.header.landings.size() == 3);
+  CHECK(forgot.header.landings[1] == view::k_landing_never);
+  CHECK(forgot.header.landings[2] == 0);
+  CHECK(forgot_replay.walk_hash == forgot.walk_hash);
+  CHECK(forgot_replay.trajectory_hash == forgot.trajectory_hash);
 }

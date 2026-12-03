@@ -1,10 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W239",
-  "reason": "W239: tileset.md gains 'A jump waits for its ground' (the landing posted and waited for, the ticks recorded in the session header and replayed, what it does not do, the case and its counts) and the approximate-answers bullet points there",
+  "reason": "W239: tileset.md gains 'A jump waits for its ground' (the landing posted and waited for, the ticks recorded in the session header and replayed, a forgotten jump recorded as never landing, what it does not do, the case and its counts) and the approximate-answers bullet points there; apps.md names the walk block's landing_s and landings and the summary's walk.ground_reads.landing",
   "date": "2026-12-03",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/tileset.md": 5002
+    "page:docs/subsystems/apps.md": 295,
+    "page:docs/subsystems/tileset.md": 6187
   }
 }

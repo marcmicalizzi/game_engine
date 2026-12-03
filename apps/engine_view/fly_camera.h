@@ -302,6 +302,9 @@ FlyState fly_state_from_camera(const renderer::Camera& camera) noexcept;
 
 // ---- the session header ----------------------------------------------------------------------
 
+// A recorded jump that never landed (W239, `SessionHeader::landings`).
+inline constexpr u32 k_landing_never = 0xFFFF'FFFFu;
+
 // The `session` block of a recorded `input::InputLog` (foundation/input/input_log.h): everything
 // a replay needs besides the events and the map, whose hash the log's own header carries.
 struct SessionHeader {
@@ -337,8 +340,11 @@ struct SessionHeader {
   // ground"): a session whose walk block has a `landing_s` lands a drop or a game's teleport once
   // its ground is resident, which is a matter of timing, so a live session records how many ticks
   // each jump waited, in order, as the walk block's `landings`, and a replay of it lands each jump
-  // after exactly those ticks whatever its own reads do. `has_landings` false (a header written by
-  // hand, or before the field): a replay decides as a live session does.
+  // after exactly those ticks whatever its own reads do. A jump the session forgot (a drop
+  // cancelled by a second `walk`, a teleport taken as a flight's) is `k_landing_never`; one still
+  // waiting at the recording's end has no entry, and a replay holds either to the bound, which the
+  // recording's forget or end came before. `has_landings` false (a header written by hand, or
+  // before the field): a replay decides as a live session does.
   bool has_landings = false;
   Vector<u32> landings;
   // **The game module** a `--game` session ran (game_runner.h; apps.md, "The game contract"),
@@ -445,8 +451,8 @@ bool fly_orbit_from_tunables();
 // One camera flown by one event stream. The live window loop and a replay drive the same object
 // the same way — `run` a tick range over a span of events stamped with the ticks they are fed at
 // — through `input::feed_ticks`, the loop `InputLog::replay` itself runs. Nothing here allocates
-// once the input state has seen each bound code, except a marker and a live jump's landing (W239),
-// each a push onto a list.
+// once the input state has seen each bound code, except a marker and a live jump's landing or
+// forget (W239), each a push onto a list.
 class FlySession {
  public:
   // **The walker**, when the session may walk (walk.h): set before `start`, and it must outlive
@@ -594,6 +600,7 @@ class FlySession {
   void begin_landing(const Landing& landing, u64 since, u64 now);
   bool landing_due(u64 waited, bool& resident);
   void land(u64 waited, bool resident);
+  void forget_landing();
   void teleport_view(f32 heading, f32 pitch) noexcept;
 
   input::InputState input_;
