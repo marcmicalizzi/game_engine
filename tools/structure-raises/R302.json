@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R302",
+  "reason": "R302: the fold case's list leg named on the gfx page",
+  "date": "2026-12-03",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/gfx.md": 87
+  }
+}

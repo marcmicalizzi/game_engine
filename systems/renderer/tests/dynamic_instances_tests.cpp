@@ -2694,6 +2694,43 @@ Vector<u32> read_words(const gfx::Device& device, const gfx::BufferResource& fro
   return out;
 }
 
+// What the pool is filled with before the compared frame (R302): a block the frame does not write
+// keeps it, and no position the pool pass writes is this float (about -6.3e18).
+constexpr u32 k_pool_sentinel = 0xDEADBEEFu;
+
+// The pool's placed blocks of the software run, view 0, that still hold the sentinel after the
+// compared frame: every one the pass was dispatched for and did not write. `blocks` counts the
+// entries the allocator gave a block.
+u32 unwritten_blocks(const gfx::Device& device, const Rig& rig, u32 entries, u32& blocks,
+                     std::string& error) {
+  blocks = 0;
+  const u32 base = rig.scene.visible_base(0, 2);
+  const Vector<u32> visible =
+      read_words(device, rig.scene.visible, u64{base} * 8, entries * 2, error);
+  const Vector<u32> slots =
+      read_words(device, rig.scene.deform_slots, u64{base} * 4, entries, error);
+  const u32 pool_words = static_cast<u32>(rig.scene.deform_pool.size / 4);
+  const Vector<u32> pool = read_words(device, rig.scene.deform_pool, 0, pool_words, error);
+  REQUIRE_MESSAGE(visible.size() == u64{entries} * 2, error);
+  REQUIRE_MESSAGE(slots.size() == entries, error);
+  REQUIRE_MESSAGE(pool.size() == pool_words, error);
+  u32 unwritten = 0;
+  for (u32 e = 0; e < entries; ++e) {
+    const u32 slot = slots[e];
+    if (slot == gfx::k_no_pool_slot) continue;
+    ++blocks;
+    const u32 cluster = visible[u64{e} * 2 + 1];
+    REQUIRE(cluster < rig.data.lod.mesh.clusters.size());
+    const u32 words = rig.data.lod.mesh.clusters[cluster].vertex_count * 3;
+    REQUIRE(u64{slot} * 3 + words <= pool_words);
+    bool sentinel = false;
+    for (u32 w = 0; w < words; ++w)
+      sentinel = sentinel || pool[u64{slot} * 3 + w] == k_pool_sentinel;
+    unwritten += sentinel ? 1u : 0u;
+  }
+  return unwritten;
+}
+
 // Arguments `{x, y, 1}` at `args[first]` of `count` workgroups, folded and inside `limit` on x.
 void check_folded(const Vector<u32>& args, u32 first, u32 count, u32 limit, const char* what) {
   CAPTURE(what);
@@ -2740,14 +2777,31 @@ TEST_CASE("dynamic instances: indirect dispatches fold past 65,535 workgroups, t
     boxes.push_back(placed(0, Vec3{x, 0.1f, z}, 0.02f));
   }
   const std::span<const SceneInstance> all(boxes.data(), boxes.size());
-  for (const RasterMode raster : {RasterMode::Software, RasterMode::Vertex}) {
-    const bool software = raster == RasterMode::Software;
+  // **The pool in both of its dispatches** (R302; docs/experiments/deform-dispatch.md): over the
+  // run, folded from the run's count, and over the dense list of the entries the allocator placed,
+  // folded from the list's own count behind the allocator. The list's side is given a pool that
+  // places more than 65,535 of the run's entries, so that it folds too: at the default budget it
+  // places about 11,000 and would hold nothing past the limit. Both sides fill the pool with a
+  // sentinel before the compared frame and count the placed blocks it left, so a row of the fold
+  // the pass never ran shows as blocks, not only as a picture.
+  const KeptTunable restore("renderer.deform.dense");
+  struct Leg {
+    RasterMode raster;
+    bool dense;
+  };
+  for (const Leg leg : {Leg{RasterMode::Software, false}, Leg{RasterMode::Software, true},
+                        Leg{RasterMode::Vertex, false}}) {
+    const bool software = leg.raster == RasterMode::Software;
     CAPTURE(software);
+    CAPTURE(leg.dense);
+    REQUIRE(tunables::apply_overrides(leg.dense ? "renderer.deform.dense=true"
+                                                : "renderer.deform.dense=false"));
     RenderSettings settings;
-    settings.raster = raster;
+    settings.raster = leg.raster;
     settings.shadows = ShadowMode::Off;
     settings.occlusion = false;
-    settings.deform = software;  // the pool's passes over the same run
+    settings.deform = software;                           // the pool's passes over the same run
+    if (leg.dense) settings.deform_pool_kib = 96 * 1024;  // about 136,000 of the boxes' blocks
     Rig rig;
     REQUIRE_MESSAGE(rig.build(device, all, false, settings), rig.error);
     if (!software && !rig.resolved.vertex_indexed) {
@@ -2757,10 +2811,21 @@ TEST_CASE("dynamic instances: indirect dispatches fold past 65,535 workgroups, t
     // The counts are read back a frame or two behind: the same view three times first.
     for (u32 f = 0; f < 3; ++f)
       REQUIRE_MESSAGE(rig.renderer.render_offscreen(frame_at(k_eye), &error), error);
+    if (software && rig.resolved.deform_pass) {
+      device.wait_idle();
+      const gfx::BufferHandle pool = rig.scene.deform_pool.buffer;
+      const u64 bytes = rig.scene.deform_pool.size & ~u64{3};
+      REQUIRE_MESSAGE(
+          gfx::submit_immediate(
+              device, [&](gfx::CommandList cb) { cb.fill_buffer(pool, 0, bytes, k_pool_sentinel); },
+              &error),
+          error);
+    }
     CapturedFrame shot;
     REQUIRE_MESSAGE(rig.renderer.capture(frame_at(k_eye), channels(), shot, &error), error);
+    device.wait_idle();
     const FrameStats& last = rig.renderer.stats().last;
-    const std::string name = software ? "software" : "vertex";
+    const std::string name = !software ? "vertex" : leg.dense ? "software, list" : "software, runs";
     MESSAGE(name << ": " << rig.scene.pair_count() << " pairs, " << last.visible_sw
                  << " drawn by software and " << last.visible_hw << " by hardware");
     if (software) {
@@ -2770,10 +2835,27 @@ TEST_CASE("dynamic instances: indirect dispatches fold past 65,535 workgroups, t
       REQUIRE_MESSAGE(sw.size() == 4, error);
       CHECK(sw[0] == last.visible_sw);  // the count, where its readers read it
       check_folded(sw, 1, last.visible_sw, limit, "software rasterizer");
+      if (leg.dense) REQUIRE(rig.resolved.deform_pass);
       if (rig.resolved.deform_pass) {
         const Vector<u32> pool =
             read_words(device, rig.scene.deform_args, rig.scene.deform_args_offset(0, 2), 3, error);
-        check_folded(pool, 0, last.visible_sw, limit, "deformed-vertex pool");
+        u32 blocks = 0;
+        const u32 unwritten = unwritten_blocks(device, rig, last.visible_sw, blocks, error);
+        MESSAGE(name << ": " << blocks << " of " << last.visible_sw << " entries placed, "
+                     << unwritten << " placed blocks unwritten");
+        CHECK(unwritten == 0);
+        if (!leg.dense) {
+          check_folded(pool, 0, last.visible_sw, limit, "deformed-vertex pool over the run");
+        } else {
+          // The list's count, behind the slots, where the allocator's third pass wrote it.
+          const Vector<u32> header =
+              read_words(device, rig.scene.deform_slots,
+                         rig.scene.deform_dense_offset(2, rig.scene.visible_base(0, 2)), 1, error);
+          REQUIRE_MESSAGE(header.size() == 1, error);
+          CHECK(header[0] == blocks);
+          REQUIRE(header[0] > limit);
+          check_folded(pool, 0, header[0], limit, "deformed-vertex pool over the dense list");
+        }
       }
     } else {
       REQUIRE(last.visible_hw > limit);

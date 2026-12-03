@@ -225,3 +225,129 @@ list on** in every pair, the same work done in less time; on the walk that is ab
 These are pairs on a machine that was never quiet; the frame's saving is shown in the means and
 the standing pair, not yet in a quiet median, which is what R302 asks for before the default
 moves. The meadow's pairs and a labelled capture a side were not flown.
+
+## The pairs again, behind the harness's quiet gate (R295's second leg)
+
+**Three walk pairs and two standing pairs** (2026-12-02, 03:10 to 04:46), flown as the pairs above —
+the same copied-out `msvc-release` engine-view built from the dense list's commit, `renderer.deform.dense`
+named `false` or `true` on every flight, the same staging, settings, paths and 720 frames a side, the same
+reduction — but each flight behind the harness's quiet gate (`--wait-quiet 90 --require-quiet`, checked after
+the load and before the timed pass, the GPU lock held), retried when it refused. A flight is called quiet
+when its own `machine_state` says so at both ends (others' CPU at most 10 %, the card at most 20 %, the lock
+the flight's own), and **a pair is quiet only when both its flights are**. Four of the five pairs began quiet;
+two ended busy (a walk's list-off side ended at 12 % others, and a standing list-on side at 100 %, a large
+build having started inside its timed frames), so **two walk pairs and one standing pair are quiet**. Other
+work held the card between the flights (never during one: the GPU lock), and three tries were refused by
+the gate and measured nothing.
+
+| Walk (ms; median / mean / p95) | deform | motion | frame (GPU span) | board W | quiet |
+|---|---|---|---|---|---|
+| pair 1, list off | 1.000 / 1.343 / 2.979 | 1.272 / 1.585 / 3.205 | 21.54 / 21.92 / 28.13 | 373 | yes |
+| pair 1, list on | 0.387 / 0.611 / 1.111 | 0.640 / 0.837 / 1.347 | 20.46 / 20.50 / 25.26 | 388 | yes |
+| pair 2, list off | 0.708 / 1.118 / 2.217 | 1.020 / 1.359 / 2.453 | 21.15 / 21.25 / 26.71 | 378 | yes |
+| pair 2, list on | 0.510 / 0.672 / 1.163 | 0.800 / 0.910 / 1.395 | 20.77 / 20.52 / 25.16 | 383 | yes |
+| pair 3, list off | 0.698 / 1.121 / 2.240 | 0.992 / 1.361 / 2.498 | 20.97 / 21.34 / 26.96 | 383 | no (end: 12 % others) |
+| pair 3, list on | 0.415 / 0.633 / 1.161 | 0.717 / 0.865 / 1.379 | 20.55 / 20.39 / 24.83 | 385 | yes |
+
+| Standing (ms; median / mean / p95) | deform | motion | frame (GPU span) | board W | quiet |
+|---|---|---|---|---|---|
+| pair 1, list off | 0.546 / 0.576 / 0.622 | 0.741 / 0.750 / 0.896 | 16.96 / 17.22 / 18.54 | 409 | yes |
+| pair 1, list on | 0.017 / 0.017 / 0.019 | 0.187 / 0.197 / 0.244 | 15.88 / 16.19 / 17.74 | 421 | yes |
+| pair 2, list off | 0.534 / 0.551 / 0.622 | 0.714 / 0.730 / 0.896 | 17.04 / 17.19 / 18.05 | 403 | yes |
+| pair 2, list on | 0.017 / 0.017 / 0.019 | 0.185 / 0.186 / 0.192 | 15.91 / 15.97 / 16.34 | 388 | no (end: 100 % others) |
+
+**What they say against the busy pairs.** Walking, the deform zone's median fell 61 and 28 % in the two
+quiet pairs (41 % in the third), against 38 to 50 % busy; the motion zones' 50 and 22 % (28 %); the frame's
+mean span 1.42 and 0.73 ms (0.95 ms), against 0.5 to 0.8 ms busy; and the board drew 15 and 5 W more
+(1 W), against 3 to 11 W. **The walk's median span fell in every pair this time**, by 1.08 and 0.38 ms in the
+quiet pairs (0.42 ms in the third), where busy it moved +0.31, −0.65 and −0.10 ms. The list-off sides' own
+median span still spread 0.56 ms (20.97 to 21.54), so two of the three falls are inside that spread, and the
+largest saving in every column is the first pair's, whose list-off side read high in every zone (a deform
+median of 1.000 ms against 0.708 and 0.698 in the other two). Standing, the quiet pair reads as the busy one
+did: the list's dispatch 0.017 ms where the runs' cost 0.546, the motion zones 0.741 to 0.187 ms, the median
+span down 1.09 ms (1.03 busy), the board 13 W up; the second, not quiet, pair agrees on every zone and on the
+span (−1.13 ms).
+
+So **the quiet pairs confirm the busy ones in sign and in order of size**: the zones' saving, a mean span
+saving of the same size or larger, and a board drawing a few watts more for the same work in less time. They
+add that the walk's median moves down too, though by an amount the flights' own spread still covers in two
+pairs of three. They are **fewer than R302 asks**: two quiet walk pairs and one quiet standing pair, not three
+of each. For turning the list on by default (R302) the measurement is therefore nearer but not complete, and
+the other half of that row — a fold case that holds both states, the list's past 65,535 workgroups — is
+unchanged by these flights. The meadow's counts and pairs and a labelled capture a side were not flown.
+The group of 64 threads stays its own row, R303.
+
+## The list by default (R302)
+
+R302 asked for three things before the switch's default moved: a case that holds the list's own
+fold past 65,535 workgroups, three quiet interleaved pairs of each pose on the forest, and the
+meadow's counts with a labelled capture a side.
+
+**The fold, in both states.** "dynamic instances: indirect dispatches fold past 65,535 workgroups,
+the same picture" (`dynamic_instances_tests.cpp`) now draws its 32,400 boxes with the software
+rasterizer twice, the list off and on, both named, before the vertex path. Off, the pool's
+arguments are held to the run's count as before. On, the scene is given a pool of 96 MiB, so that
+the allocator places more than 65,535 of the run's entries and the list's count folds: the
+arguments are read back and held to that count, which is read from behind the slots and must be
+the number of entries whose slot word names a block. On both sides the pool is filled with a
+sentinel before the compared frame and every placed block is read back: a block still holding the
+sentinel is one the dispatch was meant to write and did not, which is how a row of the fold the
+pass never ran would show (the picture alone could hide it, since the boxes are deformed by the
+identity). On the RTX 5090 (2026-12-03, `msvc-debug`) the run's side placed 11,377 of 291,600 entries and folded the run's 291,600 groups as `{32768, 9, 1}`; the list's side placed 136,523 and folded them as `{32768, 5, 1}`; no placed block was left unwritten on either side, and both pictures held the software rasterizer's contract against the hardware path. The same with the Titan Xp's profile. With `deform_main`'s `folded_group` taken out (the group's x alone, so every row past the first ran the first row's entries again), the list's side left 103,755 of its 136,523 blocks unwritten — exactly the entries past 32,768 — and its picture failed the contract; the run's side passed even so, since all 11,377 of its placed entries stand in the first row, which is why the list's side had to be given a pool that places past the limit.
+
+**W147's palm** ("flora motion: a calm palm under traced shadows draws the rigid palm's ids")
+names no switch and runs whatever the default is; it was run with the default on, on both tiers (2026-12-03: 3,793 pixels of the rigid palm, none named differently; the Titan Xp's profile traces no rays and skips it).
+
+**The quiet pairs were not flown.** Six more flights of R295's binary and argument list, behind
+the harness's quiet gate (`--wait-quiet 90 --require-quiet`), were tried at the head of the night
+of 2026-12-02 on the forest, and every one of their twelve tries was refused as busy by the gate:
+others' CPU stood at 23 to 59 % with agents at work. So the quiet figures are the two walk pairs
+and one standing pair of R295's second leg above, and the further pairs are owed. What they have
+to show for the default to stand, against the same pair's list-off side, flown interleaved with
+the same binary and both sides quiet by the record's own `quiet`: the `deform` zone's median down
+by at least 25 % in every walk pair and 90 % in every standing pair; the `motion` zones' median
+down in every pair; the frame's median span not up in any pair, and down by at least 0.3 ms
+walking and 0.8 ms standing on the mean of the pairs; the board's median power up by no more than
+5 % in any pair. A pair whose list-on side reads a zone's median or the span's median higher, or
+a pose whose mean span saving is not there, takes the default back off.
+
+**The meadow's counts** (2026-12-03, 01:13; the cooked ribbon sward of G255, `--terrain-far 0`, at
+the owner's settings, the meadow's 6 s path resampled to 240 frames, the census's second pass;
+R295's `msvc-release` engine-view, the list on). Summed over the 240 counted frames, the drawn
+runs held 9,982,702 entries, 41,595 a frame: **28 rigid, and every other entry placed** — the
+field's blades 9,769,868 (97.9 %), swaying trees 177,968, terrain 34,838, none at rest (the far
+field's rest rule has no far field here). The casters' run held 348,236 (1,451 a frame), every
+one placed: terrain 32,684 and trees 315,552. So on the meadow **the list dispatches the same
+groups the runs do**, to within 28 in ten million: what it saves on the forest it cannot save
+here, and what it adds (the allocator's list writes and one more dependent read before a group's
+pair) is all it does. The placed entries' clusters: 84.1 % of 49 to 64 vertices, 7.6 % of 33 to
+48, 4.1 % of 17 to 32, 4.3 % of 16 or fewer, none over 64 (the terrain's 34,838 unknown to the CPU's
+scene, as on the forest). The same flight and one with the list off read the `deform` zone's
+median at 0.085 and 0.083 ms and the `motion` zones' at 0.291 and 0.293 ms — 720 frames a side,
+others at 43 to 100 % of the CPU at the flights' ends, so a sighting and not a pair: on this
+scene the pools cost a tenth of the forest's either way. The list-off flight was flown without
+`--log info` and its census lines were not printed; its counts are owed (they are the runs' own
+and do not depend on the switch).
+**A labelled capture of the list's off side** (2026-12-03, 02:00; the forest staging standing at
+the lake, the owner's settings, R295's `msvc-release` engine-view naming
+`renderer.deform.dense=false`, under Nsight Systems through `tools/gpu-pass-metrics.ps1 record`,
+30 s from 200 s in; the machine at 13 to 26 % CPU at the flight's ends, 29 GB free, beside agents'
+work, and not behind the quiet gate). Read by starts, 1,683 frames of 17.84 ms on the card:
+
+| zone | ms a frame | SM issue % (p10-p90) | warps in flight % (p10-p90) | SMs active % | DRAM read / write % |
+|---|---|---|---|---|---|
+| `deform` | 0.56 | 9 (8-15) | 36 (30-40), all compute | 96 | 2 / 1 |
+| `motion pool` | 0.56 | 9 (7-9) | 35 (26-36), all compute | 96 | 1 / 1 |
+| `motion` | 0.13 | 16 (14-17) | 40 (32-45) | 88 | 16 / 12 |
+
+The board drew 400 W at the median over the measured frames (394 to 460, 605 samples). So with
+the list off the two pool dispatches hold every SM with a third of the warp slots filled and
+issue one cycle in eleven, while the memory is idle: the groups spend their time waiting on the
+dependent reads before a vertex, which is what the table at the head of the page says a rigid
+entry's group does and leaves. The list's side was not captured: its record would have ended
+after the time this row had (the tool's reduction of the board's power over a standing flight's
+frame windows took 46 minutes on the CPU after the flight), and it is owed with the pairs.
+**What the list costs resident**, on or off: `deform_slots` carries the four lists in either
+state (above), 4 bytes for every entry of the whole visible list and 64 for the headers: 8.1 MiB
+on the forest staging's walk. Moving the default keeps nothing more. Taking the list out would
+give it back.
