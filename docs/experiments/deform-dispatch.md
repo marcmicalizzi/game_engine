@@ -94,8 +94,10 @@ pixel for pixel, which is the symptom W147's fault showed (a tree torn where its
 unfilled); the palm case W147 named (`flora motion: a calm palm under traced shadows draws the
 rigid palm's ids`) was not run with the list on until R302 (below), since nothing outside it set the switch.
 
-**`renderer.deform.dense`** (off) is the switch: off, the pool and the motion pool are dispatched
-over the runs as before; on, over the list. It lands **off**, for three reasons. Until the case
+**`renderer.deform.dense`** is the switch: off, the pool and the motion pool are dispatched over
+the runs as before; on, over the list. **It is on by default since R302** (batch 84's join, 2026-12-04:
+the fold held in both states and the quiet pairs hold the criterion; "The list by default" below); it landed **off** with
+R295, for three reasons. Until the case
 below was made able to fail and passed (2026-12-02), that the pools hold the same bytes either way
 was a claim and not a measurement. The pairs flown with it were never quiet: the pools' zones fell
 in every one and the frame's mean span by 0.5 to 0.8 ms walking, but the walk's median span moved
@@ -339,6 +341,39 @@ median span down 0.62, 1.37 and 1.66 ms, the board −0.3, +4.7 and +3.8 %. Thei
 is the session's own shift and not the list's (roadmap T275). Still owed: one quiet walk pair and two
 quiet standing pairs, flown when the idle machine reads under the gate's 10 % with room to spare.
 
+**Twelve more on the merged binary, and the default moved** (2026-12-03, 21:23 to 21:55; batch 83's
+gated `msvc-release` engine-view, the binary that batch merged, the same argument list and gate; no
+agent and no build alive, batch 84's agents not yet started). Four standing pairs and two walk
+pairs, interleaved. By the record's own `quiet` **three standing pairs and one walk pair count**:
+the first standing pair's list-on side ended at 15.8 % of others' CPU and the second walk pair's at
+13.9 %, and those two pairs are left out.
+
+| Flight (ms; median / mean / p95) | deform | motion | frame (GPU span) | board W | others' CPU, start / end |
+|---|---|---|---|---|---|
+| standing 1, list off | 0.536 / 0.547 / 0.734 | 0.701 / 0.700 / 0.916 | 17.15 / 17.45 / 19.02 | 403 | 4.9 / 4.3 % |
+| standing 1, list on | 0.014 / 0.015 / 0.018 | 0.177 / 0.191 / 0.335 | 16.21 / 16.49 / 18.16 | 418 | 2.3 / 15.8 % |
+| walk 1, list off | 0.732 / 1.094 / 2.075 | 1.027 / 1.341 / 2.339 | 21.31 / 21.52 / 26.93 | 375 | 3.7 / 2.1 % |
+| walk 1, list on | 0.406 / 0.619 / 1.148 | 0.675 / 0.842 / 1.371 | 21.00 / 20.74 / 25.50 | 388 | 6.9 / 2.5 % |
+| standing 2, list off | 0.536 / 0.551 / 0.735 | 0.701 / 0.666 / 0.870 | 17.29 / 17.52 / 19.17 | 406 | 4.7 / 5.9 % |
+| standing 2, list on | 0.013 / 0.015 / 0.017 | 0.175 / 0.184 / 0.201 | 16.07 / 16.30 / 17.86 | 417 | 1.7 / 1.9 % |
+| walk 2, list off | 0.747 / 1.100 / 2.076 | 1.068 / 1.334 / 2.309 | 21.67 / 21.63 / 27.31 | 369 | 9.5 / 7.9 % |
+| walk 2, list on | 0.411 / 0.625 / 1.167 | 0.723 / 0.854 / 1.390 | 20.87 / 20.78 / 25.50 | 382 | 8.9 / 13.9 % |
+| standing 3, list off | 0.531 / 0.547 / 0.733 | 0.692 / 0.520 / 0.812 | 17.12 / 17.36 / 18.84 | 404 | 4.2 / 7.6 % |
+| standing 3, list on | 0.013 / 0.015 / 0.019 | 0.177 / 0.185 / 0.213 | 16.11 / 16.38 / 17.77 | 418 | 6.1 / 3.2 % |
+| standing 4, list off | 0.539 / 0.550 / 0.734 | 0.703 / 0.694 / 0.861 | 17.27 / 17.55 / 19.12 | 401 | 3.6 / 6.5 % |
+| standing 4, list on | 0.013 / 0.014 / 0.017 | 0.178 / 0.194 / 0.329 | 16.36 / 16.54 / 18.10 | 416 | 7.5 / 3.0 % |
+
+**Against the criterion above, clause by clause.** Standing, the three quiet pairs of this binary
+(2, 3 and 4): the `deform` zone's median down 97, 97 and 98 %; the `motion` zones' down 75, 74 and
+75 %; the median span down 1.22, 1.01 and 0.91 ms, 1.05 ms at the mean; the board up 2.6, 3.6 and
+3.9 %. R295's quiet standing pair (1.09 ms, 2.9 %) is a fourth. Walking, the three quiet pairs are
+R295's two and this binary's first, so **the walk's pairs span two binaries** (each pair is flown
+within one, so a pair's difference is still the list's alone): the `deform` zone's median down 61,
+28 and 45 %; the `motion` zones' down 50, 22 and 34 %; the median span down 1.08, 0.38 and 0.31 ms,
+0.59 ms at the mean; the board up 4.0, 1.3 and 3.3 %. The two pairs left out agree with the rest (a
+standing pair 0.94 ms and a walk pair 0.80 ms of median span). Every clause holds with three quiet
+pairs a pose, so **the default's commit went onto batch 84's stack**, and every pool case of the
+suites meets the list from that gate on. Still owed: the list's side's labelled capture (below).
 **The meadow's counts** (2026-12-03, 01:13; the cooked ribbon sward of G255, `--terrain-far 0`, at
 the owner's settings, the meadow's 6 s path resampled to 240 frames, the census's second pass;
 R295's `msvc-release` engine-view, the list on). Summed over the 240 counted frames, the drawn
@@ -377,7 +412,8 @@ issue one cycle in eleven, while the memory is idle: the groups spend their time
 dependent reads before a vertex, which is what the table at the head of the page says a rigid
 entry's group does and leaves. The list's side was not captured: its record would have ended
 after the time this row had (the tool's reduction of the board's power over a standing flight's
-frame windows took 46 minutes on the CPU after the flight), and it is owed with the pairs.
+frame windows took 46 minutes on the CPU after the flight), and it is still owed (the pairs
+are flown, below).
 **What the list costs resident**, on or off: `deform_slots` carries the four lists in either
 state (above), 4 bytes for every entry of the whole visible list and 64 for the headers: 8.1 MiB
 on the forest staging's walk. Moving the default keeps nothing more. Taking the list out would

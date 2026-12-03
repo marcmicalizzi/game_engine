@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R302",
+  "reason": "R302: the switch's default on the renderer page",
+  "date": "2026-12-04",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 2
+  }
+}
