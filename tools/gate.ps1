@@ -408,8 +408,9 @@ function Invoke-Occupancy {
   # the budgets' front step, flown or carried, and before the Linux leg and the other builds start, so
   # it has the same quiet minutes; the budget file's occupancy flights flown once more under Nsight by
   # `tools/gpu-pass-metrics.ps1 gate`, which takes the GPU lock a flight itself as the budgets do, and
-  # read by the zones' starts. **A recorded column, deciding nothing**: no state, never red, never
-  # inconclusive; a flight that did not record says why in its entry. The gate then sweeps the step's
+  # read by the zones' starts. **A recorded column that decides only through its limits** (T262): no
+  # state among `states`, red (the gate's red) only for a pass past its limit on a quiet machine, never
+  # the gate's inconclusive; a flight that did not record says why in its entry. The gate then sweeps the step's
   # folder for raw capture files the step did not delete and deletes them, naming each.
   # -NotFlown: the budgets were not flown (skipped, or the release build failed), so neither is this
   # step, and the column says so rather than being absent (T266).
