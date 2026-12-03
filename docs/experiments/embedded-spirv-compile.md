@@ -44,7 +44,10 @@ is one token a piece and costs the compiler its file's size, about 46 MiB. GCC a
 measured before the change: the Linux containers' script has no way to put a launcher in front of
 one target, and a base-tree container build for the one number was more than the night's machine
 could give. After the change both containers compile every module's translation unit through the
-meter, and `build.shader_pool` passing there holds each under the 1,024 MiB ceiling.
+meter (its peak there is the resident set, `wait4`'s `ru_maxrss`, the compiler driver's children
+included), and `build.shader_pool` passed in `linux-clang-debug` and `linux-gcc-release` on
+2026-12-03, so each was under the 1,024 MiB ceiling; the figures themselves stay in the containers'
+volumes.
 
 ## The form, its limits and its check
 
