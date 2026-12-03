@@ -1,7 +1,7 @@
 # ADR-0084: Steep water: falls are links, a steep-slope form of the step is shown accurate before it runs, the reconstruction is mended first, and steep reaches are routed where no form holds them
 
-- **Status:** Proposed
-- **Date:** 2026-12-02
+- **Status:** Accepted
+- **Date:** 2026-12-02 (accepted by the owner 2026-12-02, each of the five choices as recommended)
 - **Plan references:** docs/plan/05-simulation.md §5.15 (the capability inventory's "Fluids and water surfaces"), docs/plan/11-performance-principles.md §11.4 (branch-free hot paths and `constexpr` dispatch) and §11.10 (absent capabilities are free). Builds on [ADR-0083](0083-the-mixed-tier-wakes-tiles-against-the-baked-answer.md) (decision 2 and its consequences, the question its acceptance left to a later record), [ADR-0080](0080-water-carries-a-state.md) (decisions 4, 5, 10 and 11) and [ADR-0081](0081-a-frame-records-the-ticks-a-simulation-owes.md) (decision 1, a tick's length in state time).
 - **Docs touched:** `docs/experiments/steep-slope-form.md` (W258), `docs/experiments/live-falls-grounding.md` and `docs/subsystems/water_state.md` ("Falls live in the mixed tier (W256)"), `docs/adr/README.md`, `docs/roadmap.md` (W255, W257, W258, W259, W260, W261)
 
@@ -17,7 +17,7 @@ Nothing in this record is built.
 
 ## Decision
 
-Proposed. Three parts, kept apart: what the owner has already chosen; what follows without a choice; and the choices still the owner's, each with what it costs and one recommendation. Then what it would supersede if accepted.
+**Accepted by the owner on 2026-12-02, each of the five choices as recommended**, so each choice's *Recommended* text is the decision. The question put to them, whole: "Accept ADR-0084, steep water, with its five recommended choices?". Their answer, whole: "Accept as recommended". What that takes, in this record's terms: choice 1, the trusted angle of 30°; choice 2, 0.25 m cells with the reconstruction mended; choice 3 (a); choice 4, the mend first; choice 5 (b). The record's reading of the owner's earlier answer "2) b sounds fine", which the section "What the owner has chosen" marked as the record's reading for the owner to confirm or correct, and its adoption of the owner's reading of the ceiling, went to the owner inside this record and were accepted with it; the owner corrected neither. The supersessions listed under "What this record supersedes" are in force as that list conditions them: for a link and a routed step-pool or cascade reach from this acceptance; for steep-form tiles only once the form has passed W258's cases 1 to 5 in the reference; the clause that held under choice 3(b) only is not taken, since 3(a) was. Nothing is built. Three parts follow, kept apart: what the owner had already chosen; what follows without a choice; and the choices as they were put, each with what it costs and its recommendation, so the alternatives not taken stay on the record. Then what it supersedes.
 
 ### What the owner has chosen (2026-12-02)
 
@@ -34,8 +34,8 @@ Their answer to W256's three choices, whole and as typed:
 What each answer settles, no further than its words:
 
 - **1.** W256's choice 1 was what "live" covers: (a) falls and faces as links; (b) (a) with the steep baked reaches between live places routed; (c) a steep-slope form of the equations run on steep reaches and faces, the ceiling moved. The owner chose a steep-slope solver, (c), suggesting "possibly a constexpr branch from the normal solver", and asked that it be shown accurate first ("we need to see if we can accurately represent them"). So the form is wanted, and **nothing of it runs on the card or in a scene until it has passed its cases in the reference** (choice 4). W258 is the showing's first leg. The test scene is roadmap W259.
-- **2.** W256's choice 2 was **"Whether live falls pass the ceiling"**. It was keyed to choice 1's options. Under (a), a link runs no step past 0.10 and so, by the design's reading, passes nothing, while the owner's words read the ceiling as covering falls, so the record was to say which. Under (b), the record would also read ADR-0083's forbidden live reach as the two-dimensional step only, so that routing is allowed on such reaches, a supersession it would state. Under (c), the ceiling is superseded where the steep form runs. Its recommendation was "the record under (b), stating both readings". The owner answered "b sounds fine". This record reads that as the record under (b): routing allowed on step-pool and cascade reaches, and both readings of the ceiling stated (below). That reading of three words is this record's, and accepting the record is the owner's confirmation or correction of it.
-- **The two answers together.** The first answer prefers a steep-slope form, W256's choice 1 (c). The second took choice 2's record for (b), the routed option. This record reconciles them as follows. The form passes the ceiling only where and once it has been shown accurate (choice 2's (c) clause, made conditional). Routing carries the steep reaches meanwhile, and wherever no form holds them (the steps of a step-pool or cascade reach, W258 §4). Accepting the record is where the owner says whether that is what they meant.
+- **2.** W256's choice 2 was **"Whether live falls pass the ceiling"**. It was keyed to choice 1's options. Under (a), a link runs no step past 0.10 and so, by the design's reading, passes nothing, while the owner's words read the ceiling as covering falls, so the record was to say which. Under (b), the record would also read ADR-0083's forbidden live reach as the two-dimensional step only, so that routing is allowed on such reaches, a supersession it would state. Under (c), the ceiling is superseded where the steep form runs. Its recommendation was "the record under (b), stating both readings". The owner answered "b sounds fine". This record reads that as the record under (b): routing allowed on step-pool and cascade reaches, and both readings of the ceiling stated (below). That reading of three words is this record's; it and the record's adoption of the owner's reading of the ceiling (below) went to the owner inside this record and were accepted with it on 2026-12-02; the owner corrected neither.
+- **The two answers together.** The first answer prefers a steep-slope form, W256's choice 1 (c). The second took choice 2's record for (b), the routed option. This record reconciles them as follows. The form passes the ceiling only where and once it has been shown accurate (choice 2's (c) clause, made conditional). Routing carries the steep reaches meanwhile, and wherever no form holds them (the steps of a step-pool or cascade reach, W258 §4). This reconciliation went to the owner inside this record and was accepted with it on 2026-12-02.
 - **3.** W256's (a), to start: a link whose lower end sleeps carries the live water into that tile's seam count, and the foot's tile wakes by need, "not set in stone". **This record's way of meeting that** is one policy of the link, a `tunables::Enum` of W256's three options, read when a tile wakes or sleeps and never in the step. Nothing in a link's ring, the ledger or a save depends on which is selected. The enum is the record's means, not the owner's words.
 
 ### The two readings of the ceiling, for a link and for a routed reach
@@ -45,7 +45,7 @@ ADR-0083 says nothing of links or routing; its ceiling is decision 2's "0.10 as 
 - **The owner's reading**: a live fall "would exceed the 10% slope ceiling". Live water past 0.10, whatever carries it, passes the ceiling. Under it, this record supersedes the ceiling for a link (a free nappe, a face's film) and for a routed step-pool or cascade reach.
 - **The design's reading** (W256): the ceiling bounds the two-dimensional step. A link runs no step and a routed reach runs none, so neither passes anything and nothing is superseded for them.
 
-Under either reading both are allowed once this record is accepted. **This record adopts the owner's reading**, so the supersession is explicit (the list below), and accepting the record settles the question ADR-0083 left open. Choosing the design's reading instead removes the first bullet of that list and changes nothing built.
+Under either reading both are allowed now that this record is accepted. **This record adopts the owner's reading**, so the supersession is explicit (the list below), and the record's acceptance settled the question ADR-0083 left open. Choosing the design's reading instead removes the first bullet of that list and changes nothing built.
 
 ### What follows, not a choice
 
@@ -67,7 +67,7 @@ From the accepted records, the tree's rules and W258's finding:
 
   Keeping the choice between steps instead would supersede decision 5's "nothing derived from the bed is kept between steps"; this record does not offer that.
 
-### The choices still the owner's
+### The choices put to the owner
 
 **1. The steepest slope the steep form is trusted to.**
 - *(a)* **30°**, under the steepest experiments named; ground steeper is a link. No source shows the form accurate there either: the angle is where experiments exist, and W258's second case decides it.
@@ -121,7 +121,7 @@ The options:
 
 *Recommended*: (b). It is **a decision inside ADR-0083's bound**: it lowers nothing ADR-0083 grants and supersedes nothing.
 
-### What this record would supersede, if accepted
+### What this record supersedes
 
 ADR-0083 is accepted and is not edited; an accepted ADR-0084 is where these clauses are read as superseded:
 
@@ -167,6 +167,7 @@ If taken as recommended:
 - **Memory:** nothing kept for the bed's angle.
 - **A link and routing:** W256's costs. A routing pass over a reach's stations runs every 0.29 to 0.75 s of state time on the forest's steep line; its time was not estimated.
 - **A scene with none of it:** nothing.
+- **Which tiles are steep tiles** (added at the acceptance, 2026-12-02; it changes no choice): by choice 3(a)'s rule a tile holding any cell steeper than 0.10 is a steep tile, and inside an awake tile the step runs on every cell, banks included; so along a channel whose banks are steeper than 0.10, an awake tile that holds a bank is a steep tile even where the reach itself is gentle, at the steep tile's estimated cost above and with the steep tile's sub-steps set for its whole domain. The engine's own channel cut stands a bank at a rise over run of 1 by default and a bend's cut bank at 3 ([channels](../subsystems/channels.md)), both past 0.10; but no page gives the forest stream's bank slope ([water_state](../subsystems/water_state.md#the-mixed-tier-held-to-one-forest-stream-w194) gives its banks' median height, 0.21 m over the level, not their slope), so no page counts the forest stream's steep tiles, and the count is measured before the cost is quoted, at the work list's step 6, where the form pass and its tile lists are built. None of it applies until the form has passed its cases, since until then the ceiling stands for every tile the step runs on.
 
 ## The work that follows
 

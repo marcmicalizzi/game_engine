@@ -239,7 +239,7 @@ What it does not change:
 2. In the reference, cases 1, 2 and 3 on today's scheme as reported cases, measuring what this page derived.
 3. The mend in the reference, held by cases 1 and 2 in the conventional form and the pinned hashes.
 4. The friction law as a compile-time variant (Ferguson's), held by case 2's rough-bed row.
-5. The steep form as a compile-time variant of the reference with its own balance, held by cases 1 to 5; then the trusted angle chosen on the measured numbers, and the record W256 owes says where the form runs.
+5. The steep form as a compile-time variant of the reference with its own balance, held by cases 1 to 5; then the trusted angle chosen on the measured numbers, and the record W256 owed, [ADR-0084](../adr/0084-steep-water-falls-and-the-steep-slope-form.md) (accepted 2026-12-02), says where the form runs.
 6. The card's variant by a specialization constant, held to the reference; a tile's form at load and at a bed's event; seams between forms; steep reaches as domains of their own or their sub-steps counted.
 7. The link's lips found at load and opened at run time, with a live drop and a landing time a launch.
 8. The owner's scene, once the outlet under a head and the dam's removal as an event are grounded and built.
