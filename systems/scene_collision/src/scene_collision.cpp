@@ -17,6 +17,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <span>
 #include <utility>
 
 namespace engine::scene_collision {
@@ -120,6 +121,33 @@ const renderer::PropCollider* instance_collider(const renderer::SceneData& scene
   if (instance >= scene.instance_colliders.size()) return nullptr;
   const u16 n = scene.instance_colliders[instance];
   return n != 0 && n <= scene.colliders.size() ? &scene.colliders[n - 1u] : nullptr;
+}
+
+// Corner `k` of a declared box (bit 0 x, bit 1 y, bit 2 z: set is plus) in its frame at scale 1:
+// its centre plus its own turn of the half extents (W220). A box with no turn is turned by the
+// identity, which gives back the half extents to the bit, so a box written before W220 has the
+// corners it had.
+Vec3 box_corner(const renderer::PropCollider& box, u32 k) noexcept {
+  const Vec3 h{(k & 1u) != 0 ? box.half_extents.x : -box.half_extents.x,
+               (k & 2u) != 0 ? box.half_extents.y : -box.half_extents.y,
+               (k & 4u) != 0 ? box.half_extents.z : -box.half_extents.z};
+  return box.center + rotate(box.turn, h);
+}
+
+// The boxes of the body that collider `n` names (W220): `parts` entries of the table from it.
+std::span<const renderer::PropCollider> body_boxes(const Vector<renderer::PropCollider>& colliders,
+                                                   u16 n) noexcept {
+  if (n == 0 || n > colliders.size()) return {};
+  const u32 first = n - 1u;
+  const u32 parts = std::min<u32>(colliders[first].parts, colliders.size() - first);
+  return std::span<const renderer::PropCollider>(colliders.data() + first, parts);
+}
+
+// A body's bounds in its frame at scale 1: every corner of every box.
+void expand_by_boxes(const Vector<renderer::PropCollider>& colliders, u16 n, Aabb3& out) noexcept {
+  for (const renderer::PropCollider& box : body_boxes(colliders, n))
+    for (u32 k = 0; k < 8; ++k)
+      out.expand(box_corner(box, k));
 }
 
 u32 bits(f32 v) noexcept {
@@ -565,10 +593,7 @@ bool SceneCollision::create(physics::World& physics, const renderer::SceneData& 
       const bool box = declared_body != nullptr && declared_body->shape == renderer::PropShape::box;
       const geometry::ClusterMeshPart& part = scene.parts[instance.mesh];
       Aabb3 local = Aabb3::empty();
-      if (box) {
-        local.expand(declared_body->center - declared_body->half_extents);
-        local.expand(declared_body->center + declared_body->half_extents);
-      }
+      if (box) expand_by_boxes(scene.colliders, scene.instance_colliders[i], local);
       for (u32 c = 0; !box && c < part.cluster_count; ++c) {
         const geometry::ClusterDesc& cluster = scene.lod.mesh.clusters[part.first_cluster + c];
         local.expand(cluster.center - Vec3(cluster.radius));
@@ -1993,13 +2018,14 @@ bool SceneCollision::add_piece(u32 mesh, const Mat4& linear, WorldPos at, WorldP
 }
 
 // **A declared box's shape** (W206; docs: "How an instance collides"): the box's eight corners in
-// the instance's frame at its scale — `center` plus and minus `half_extents`, each times the scale
-// — and its twelve triangles, counter-clockwise from outside (put back round by a mirror's scale),
-// as a mesh shape: the backend's mesh, so a box piece sits in the tile's compound beside the
-// proxies and is met as they are. One a collider, since the scene's table holds one box an
+// the instance's frame at its scale — `center` plus its own turn (W220) of plus and minus
+// `half_extents`, each times the scale — and its twelve triangles, counter-clockwise from outside
+// (put back round by a mirror's scale), as a mesh shape: the backend's mesh, so a box piece sits in
+// the tile's compound beside the proxies and is met as they are. A body of several boxes (W220) is
+// one shape of twelve triangles a box. One a collider, since the scene's table holds one body an
 // instance; built on first ask under no lock, as a proxy is, and the second of two threads drops
 // its own. Its supports are its top (no source mesh), and it has no doors: a building declared a
-// box is a box.
+// box is a box. A turned box under a scale that is not uniform is sheared, as its mesh is.
 const SceneCollision::Proxy* SceneCollision::box_proxy_for(u16 collider, Vec3 scale,
                                                            PlacementScratch& scratch) {
   {
@@ -2008,28 +2034,33 @@ const SceneCollision::Proxy* SceneCollision::box_proxy_for(u16 collider, Vec3 sc
       return (*found)->shape ? found->get() : nullptr;
   }
   const renderer::PropCollider* body = declared(collider);
-  if (body == nullptr || body->shape != renderer::PropShape::box) return nullptr;
+  // A body's further box (`parts` 0) is named by no instance: nothing is built from it alone.
+  if (body == nullptr || body->shape != renderer::PropShape::box || body->parts == 0)
+    return nullptr;
   Vector<Vec3>& vertices = scratch.vertices;
   Vector<u32>& indices = scratch.indices;
   vertices.clear();
   indices.clear();
   scratch.parts.clear();
-  for (u32 k = 0; k < 8; ++k) {
-    const Vec3 corner{
-        body->center.x + ((k & 1u) != 0 ? body->half_extents.x : -body->half_extents.x),
-        body->center.y + ((k & 2u) != 0 ? body->half_extents.y : -body->half_extents.y),
-        body->center.z + ((k & 4u) != 0 ? body->half_extents.z : -body->half_extents.z)};
-    vertices.push_back(Vec3{corner.x * scale.x, corner.y * scale.y, corner.z * scale.z});
-  }
-  // Two triangles a face, wound counter-clockwise seen from outside: -x, +x, -y, +y, -z, +z.
+  // Two triangles a face, wound counter-clockwise seen from outside: -x, +x, -y, +y, -z, +z (a
+  // turn keeps the winding; a mirror's scale is put back round below).
   constexpr u32 k_faces[12][3] = {{0, 4, 6}, {0, 6, 2}, {1, 3, 7}, {1, 7, 5}, {0, 1, 5}, {0, 5, 4},
                                   {2, 6, 7}, {2, 7, 3}, {0, 2, 3}, {0, 3, 1}, {4, 5, 7}, {4, 7, 6}};
   const bool mirrored = ((scale.x < 0.0f) != (scale.y < 0.0f)) != (scale.z < 0.0f);
-  for (const auto& face : k_faces) {
-    indices.push_back(face[0]);
-    indices.push_back(mirrored ? face[2] : face[1]);
-    indices.push_back(mirrored ? face[1] : face[2]);
-    if (config_.keep_shapes) scratch.parts.push_back(0u);
+  // Every box of the body (W220), its eight corners turned by its own turn, one mesh shape: the
+  // boxes of an L-shaped building are one piece, as the one box was.
+  for (const renderer::PropCollider& box : body_boxes(scene_->colliders, collider)) {
+    const u32 base = vertices.size();
+    for (u32 k = 0; k < 8; ++k) {
+      const Vec3 corner = box_corner(box, k);
+      vertices.push_back(Vec3{corner.x * scale.x, corner.y * scale.y, corner.z * scale.z});
+    }
+    for (const auto& face : k_faces) {
+      indices.push_back(base + face[0]);
+      indices.push_back(base + (mirrored ? face[2] : face[1]));
+      indices.push_back(base + (mirrored ? face[1] : face[2]));
+      if (config_.keep_shapes) scratch.parts.push_back(0u);
+    }
   }
   auto proxy = std::make_unique<Proxy>();
   if (config_.keep_shapes) {
@@ -2779,7 +2810,7 @@ bool same_shape(const PropBody& a, u64 a_proxy, const PropBody& b, u64 b_proxy) 
   if (a.mesh != b.mesh || a.collider.shape != b.collider.shape) return false;
   if (a.collider.shape == renderer::PropShape::mesh) return a_proxy == b_proxy;
   return a.scale == b.scale && a.collider.half_extents == b.collider.half_extents &&
-         a.collider.center == b.collider.center;
+         a.collider.center == b.collider.center && a.collider.turn == b.collider.turn;
 }
 bool same_pose(const PropBody& a, const PropBody& b) noexcept {
   return a.origin.x == b.origin.x && a.origin.y == b.origin.y && a.origin.z == b.origin.z &&
@@ -2890,9 +2921,12 @@ void SceneCollision::set_props(std::span<const PropBody> props) {
 bool SceneCollision::prop_pose(const HeldProp& held, physics::BodyTransform& out) const {
   const PropBody& p = held.prop;
   if (p.collider.shape == renderer::PropShape::box) {
-    // The box's centre through the prop's turn and scale, added to its place in f64.
+    // The box's centre through the prop's turn and scale, added to its place in f64; the body
+    // turned by the prop's turn and then the box's own about its centre (W220; none for a box
+    // written before, whose body is the prop's turn to the bit).
     out.position = p.origin + DVec3{rotate(p.rotation, p.collider.center * p.scale)};
-    out.rotation = p.rotation;
+    out.rotation =
+        p.collider.turn == Quat::identity() ? p.rotation : normalize(p.rotation * p.collider.turn);
     return true;
   }
   if (held.proxy == 0 || p.mesh >= prop_meshes_.size() || !prop_meshes_[p.mesh].ok) return false;

@@ -115,16 +115,33 @@ bool check_scene_wind_field(const scene::WindField& field, const SceneDesc& desc
 
 namespace {
 
-// One declared box in the world: `m` is the instance's 3x4 from its mesh space to `origin` (rows),
-// so its columns are the instance's axes with the scale in them.
-bool wind_box(const PropCollider& box, const WorldPos& origin, const f64 (&m)[3][4],
+// One declared box in the world: `m_in` is the instance's 3x4 from its mesh space to `origin`
+// (rows), so its columns are the instance's axes with the scale in them. A turned box (W220) has
+// its own axes: the box's turn is applied to the columns first, so the field sees the box as it
+// stands (an upright box, as it sees every one: a turn that tilts the box is read by its first
+// axis's bearing).
+bool wind_box(const PropCollider& box, const WorldPos& origin, const f64 (&m_in)[3][4],
               gfx::WindFieldBox& w) noexcept {
   if (box.shape != PropShape::box) return false;
   const f64 c[3] = {static_cast<f64>(box.center.x), static_cast<f64>(box.center.y),
                     static_cast<f64>(box.center.z)};
   f64 centre[3];
   for (u32 r = 0; r < 3; ++r)
-    centre[r] = m[r][0] * c[0] + m[r][1] * c[1] + m[r][2] * c[2] + m[r][3];
+    centre[r] = m_in[r][0] * c[0] + m_in[r][1] * c[1] + m_in[r][2] * c[2] + m_in[r][3];
+  f64 m[3][4];
+  for (u32 r = 0; r < 3; ++r)
+    for (u32 k = 0; k < 4; ++k)
+      m[r][k] = m_in[r][k];
+  if (!(box.turn == Quat::identity())) {
+    const Vec3 axes[3] = {rotate(box.turn, Vec3{1.0f, 0.0f, 0.0f}),
+                          rotate(box.turn, Vec3{0.0f, 1.0f, 0.0f}),
+                          rotate(box.turn, Vec3{0.0f, 0.0f, 1.0f})};
+    for (u32 r = 0; r < 3; ++r)
+      for (u32 k = 0; k < 3; ++k)
+        m[r][k] = m_in[r][0] * static_cast<f64>(axes[k].x) +
+                  m_in[r][1] * static_cast<f64>(axes[k].y) +
+                  m_in[r][2] * static_cast<f64>(axes[k].z);
+  }
   const f64 la = std::sqrt(m[0][0] * m[0][0] + m[2][0] * m[2][0]);
   const f64 lc = std::sqrt(m[0][2] * m[0][2] + m[2][2] * m[2][2]);
   const f64 lb = std::sqrt(m[0][1] * m[0][1] + m[1][1] * m[1][1] + m[2][1] * m[2][1]);
@@ -158,8 +175,12 @@ void scene_wind_boxes(const SceneData& data, Vector<gfx::WindFieldBox>& out) {
     const WorldPos origin{static_cast<f64>(d.cell.x) * k_world_cell_m,
                           static_cast<f64>(d.cell.y) * k_world_cell_m,
                           static_cast<f64>(d.cell.z) * k_world_cell_m};
-    gfx::WindFieldBox w;
-    if (wind_box(data.colliders[c - 1u], origin, m, w)) out.push_back(w);
+    // Every box of the body (W220: `parts` entries from the one the instance names).
+    const u32 parts = data.colliders[c - 1u].parts;
+    for (u32 b = 0; b < parts && c - 1u + b < data.colliders.size(); ++b) {
+      gfx::WindFieldBox w;
+      if (wind_box(data.colliders[c - 1u + b], origin, m, w)) out.push_back(w);
+    }
   }
 }
 
@@ -172,8 +193,11 @@ void scene_wind_boxes(const SceneDesc& desc, Vector<gfx::WindFieldBox>& out) {
     for (u32 r = 0; r < 3; ++r)
       for (u32 k = 0; k < 4; ++k)
         m[r][k] = static_cast<f64>(r == 0 ? t.c[k].x : r == 1 ? t.c[k].y : t.c[k].z);
-    gfx::WindFieldBox w;
-    if (wind_box(desc.colliders[inst.collider - 1u], inst.origin, m, w)) out.push_back(w);
+    const u32 first = inst.collider - 1u;
+    for (u32 b = 0; b < desc.colliders[first].parts && first + b < desc.colliders.size(); ++b) {
+      gfx::WindFieldBox w;
+      if (wind_box(desc.colliders[first + b], inst.origin, m, w)) out.push_back(w);
+    }
   }
 }
 bool scene_wind_tile(std::span<const gfx::WindFieldBox> boxes, const WindFieldOptIn& opt_in,

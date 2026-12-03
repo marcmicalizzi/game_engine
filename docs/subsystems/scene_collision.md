@@ -425,6 +425,49 @@ then; `Box`, a box the scene declares; `None`, no body — read whole and stream
   keeps no per-instance number (it pushes one only for a scene that declares a body), and every
   piece is the proxy it was.
 
+**A box turns, and a body is several boxes** (2026-12-02, roadmap W220; the Toronto proof of
+concept's G-T68, where a building on a grid 16 degrees off east sat in a mesh whose x is east, so
+its box was up to a fifth wider than its outline, and every massing part rode a hidden anchor
+instance of its own: 439 for 408 buildings). `PropCollision` version 2 adds, all optional:
+
+```json
+{"mesh": 7, "translation": [412.5, 0, -88.0],
+ "collision": {"shape": "Box", "half_extents": [12, 21, 5], "center": [0, 21, 0], "yaw_deg": 16,
+               "more_boxes": [{"half_extents": [6, 40, 6], "center": [4, 61, 0], "yaw_deg": 16}]}}
+```
+
+- **`rotation` and `yaw_deg` turn the box about its own `center`** in the instance's frame —
+  `rotation` (a quaternion, x y z w) and then `yaw_deg` degrees about +y, the instance's own
+  spelling — and the instance's translation, turn and scale then place it as before. `half_extents`
+  are along the box's own axes: a block 24 by 10 m turned 16 degrees is `half_extents` [12, h, 5]
+  and `yaw_deg` 16, not the 25.8 by 16.2 m box round it. The yaw's half angle is taken by
+  `portable_sin_cos`, so a turned box is the same bits on every compiler. A turned box under a scale
+  that is not uniform is sheared, as its mesh is.
+- **`more_boxes` are the body's further boxes**, each written as the first is (`half_extents`,
+  `center`, `rotation`, `yaw_deg`): an L-shaped building's second wing, a podium's tower. The body is
+  **one shape** of twelve triangles a box, one piece on its tile, built once as the one box was
+  (`box_proxy_for`), binned by the bounds of every box's turned corners; `box_shapes` counts bodies
+  and `box_triangles` their triangles. In the scene's table a body is a run: the entry the instance
+  names carries `PropCollider::parts` (the number of boxes) and the rest follow it, so a streamed
+  placement still carries one number in its two bytes and a tile's gather finds the whole body from
+  it. Every box counts against the table's 65,535. `more_boxes` belongs to a `Box` (on a `Mesh` or a
+  `None` the read is refused), and a **prop's body stays one box**: a prop's box turns (its body is
+  the prop's turn and then the box's), and a prop that lists more is refused, since a prop's box is
+  the backend's box body that a game may move.
+- **A body written before is read as it was**: no turn is the identity, which gives back a box's
+  half extents to the bit, and no further box is a run of one. A case pins it (`a present-day
+  declared box walks the states it walked`: the walker's 1,200 states against the declared box
+  folded to one word, taken on the tree before W220).
+- **The wind field reads them alike**: every box of a body is an obstacle of its own, turned by its
+  own turn ([wind_field](wind_field.md#the-wind-at-a-place-as-it-is-read)).
+
+**What an author writes.** A building whose massing is one rectangle: one box, its `half_extents`
+its outline's half width, depth and height, `yaw_deg` the angle between the outline's long side and
+the mesh's x (positive turns +x toward -z, as an instance's yaw does). A building of several masses:
+the largest as the box and each other as one of `more_boxes`, each with its own centre and turn,
+on the one instance that draws the building; no anchor instance is needed. The fixture is
+`content/test-scenes/turned-boxes/` ([its README](../../content/test-scenes/turned-boxes/README.md)).
+
 **How an author chooses.** The proxy is right where the walker should feel the surface's shape: a
 ruin's broken top, a doorway it walks through, a stair, a curb, a bench. A box is right where the
 mesh's detail is only drawn: an imported building's facade, whose reveals, sills, cornices and
@@ -470,6 +513,16 @@ generator handing its set's number on every placement in every ring, and the ren
 numbered instance and the one placement of its tile carrying it, the whole read's instance and its
 loaded table name it, and a scene file's `None`s share an entry, a `Mesh` is none declared, and a
 box with a zero half extent refuses the read naming the instance.
+
+Since W220, four more: **a present-day box** walks the 1,200 states it walked, pinned on the tree
+before; **a box turned a quarter** about +y stops the walker at its turned front (1.5 m from the
+facade, not 1 m), one shape of twelve triangles; **a body of two boxes** stops the walker at each
+box's front and is one shape of 24 triangles and one piece; and **the fixture read as a file**
+(`turned-boxes`): the turned block's face 5 m from its origin along its normal and its end 12 m
+along its long axis, by `yaw_deg` and by `rotation` alike to a millimetre, and the L's inner corner
+at its first wing's face. The renderer's `authored_scene_tests.cpp` holds the read (today's box no
+turn and one box, a yaw and the same rotation one turn, `more_boxes` a run that the next body
+follows, and the four refusals) and `wind_places_tests.cpp` a body's two boxes as the field's two.
 
 ## Doors
 

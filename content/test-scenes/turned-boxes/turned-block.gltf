@@ -1,0 +1,21 @@
+{
+  "asset": {"version": "2.0", "generator": "W220 turned-boxes: written by a scratch script, boxes counter-clockwise from outside"},
+  "scene": 0,
+  "scenes": [{"nodes": [0]}],
+  "nodes": [{"mesh": 0, "name": "turned-block"}],
+  "meshes": [{"name": "turned-block", "primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}, "indices": 3, "material": 0}]}],
+  "materials": [{"name": "turned-block", "pbrMetallicRoughness": {"baseColorFactor": [0.45, 0.43, 0.4, 1], "metallicFactor": 0, "roughnessFactor": 0.9}}],
+  "buffers": [{"byteLength": 912, "uri": "data:application/octet-stream;base64,4oIiQQAAAADE0gHB4oIiQQAAQEHE0gHB/ZxOQQAAQEEZ1L8//ZxOQQAAAAAZ1L8//ZxOwQAAAAAZ1L+/4oIiwQAAAADE0gFB4oIiwQAAQEHE0gFB/ZxOwQAAQEEZ1L+//ZxOwQAAQEEZ1L+/4oIiwQAAQEHE0gFB/ZxOQQAAQEEZ1L8/4oIiQQAAQEHE0gHB/ZxOwQAAAAAZ1L+/4oIiQQAAAADE0gHB/ZxOQQAAAAAZ1L8/4oIiwQAAAADE0gFB4oIiwQAAAADE0gFB/ZxOQQAAAAAZ1L8//ZxOQQAAQEEZ1L8/4oIiwQAAQEHE0gFB/ZxOwQAAAAAZ1L+//ZxOwQAAQEEZ1L+/4oIiQQAAQEHE0gHB4oIiQQAAAADE0gHBPxV2PwAAAABXII2+PxV2PwAAAABXII2+PxV2PwAAAABXII2+PxV2PwAAAABXII2+PxV2vwAAAABXII0+PxV2vwAAAABXII0+PxV2vwAAAABXII0+PxV2vwAAAABXII0+AAAAAAAAgD8AAAAAAAAAAAAAgD8AAAAAAAAAAAAAgD8AAAAAAAAAAAAAgD8AAAAAAAAAAAAAgL8AAAAAAAAAAAAAgL8AAAAAAAAAAAAAgL8AAAAAAAAAAAAAgL8AAAAAVyCNPgAAAAA/FXY/VyCNPgAAAAA/FXY/VyCNPgAAAAA/FXY/VyCNPgAAAAA/FXY/VyCNvgAAAAA/FXa/VyCNvgAAAAA/FXa/VyCNvgAAAAA/FXa/VyCNvgAAAAA/FXa/AAAAAAAAAAAAAIA/AAAAAAAAgD8AAIA/AAAAAAAAgD8AAAAAAAAAAAAAgD8AAAAAAACAPwAAgD8AAAAAAACAPwAAAAAAAAAAAACAPwAAAAAAAIA/AACAPwAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAgD8AAIA/AAAAAAAAgD8AAAAAAAAAAAAAgD8AAAAAAACAPwAAgD8AAAAAAACAPwAAAAAAAAAAAACAPwAAAAAAAIA/AACAPwAAAAAAAIA/AAAAAAEAAAACAAAAAAAAAAIAAAADAAAABAAAAAUAAAAGAAAABAAAAAYAAAAHAAAACAAAAAkAAAAKAAAACAAAAAoAAAALAAAADAAAAA0AAAAOAAAADAAAAA4AAAAPAAAAEAAAABEAAAASAAAAEAAAABIAAAATAAAAFAAAABUAAAAWAAAAFAAAABYAAAAXAAAA"}],
+  "bufferViews": [
+    {"buffer": 0, "byteOffset": 0, "byteLength": 288},
+    {"buffer": 0, "byteOffset": 288, "byteLength": 288},
+    {"buffer": 0, "byteOffset": 576, "byteLength": 192},
+    {"buffer": 0, "byteOffset": 768, "byteLength": 144}
+  ],
+  "accessors": [
+    {"bufferView": 0, "componentType": 5126, "count": 24, "type": "VEC3", "min": [-12.913327, 0, -8.113956], "max": [12.913327, 12, 8.113956]},
+    {"bufferView": 1, "componentType": 5126, "count": 24, "type": "VEC3"},
+    {"bufferView": 2, "componentType": 5126, "count": 24, "type": "VEC2"},
+    {"bufferView": 3, "componentType": 5125, "count": 36, "type": "SCALAR"}
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W220",
+  "reason": "W220: scene_collision.md's How an instance collides gains what a turned box and a body of several boxes are, what an author writes, and the four cases that hold them",
+  "date": "2026-12-03",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/scene_collision.md": 4283
+  }
+}

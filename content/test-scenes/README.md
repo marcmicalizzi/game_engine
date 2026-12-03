@@ -76,3 +76,7 @@ and `cliffs` generators dress it (roadmap G200).
 [`torrent/`](torrent/README.md) is a valley falling 42 % with steps and scour pits in its floor
 and one spring of 21 l/s: a small flow on a steep bed, where `engine-content flow solve` counts
 how whole each line is drawn (roadmap W129, W130).
+
+[`turned-boxes/`](turned-boxes/README.md) is an L-shaped building collided as its two wings and a
+block turned 16 degrees off its mesh's axes whose declared box turns with it, by a yaw and by a
+rotation: the collision boxes a city's buildings declare (roadmap W220).

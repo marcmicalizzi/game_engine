@@ -107,6 +107,47 @@ TEST_CASE("wind places: the load refuses a field its first frame could not build
   }
 }
 
+// **A body's every box is an obstacle, turned by its own turn** (W220; `PropCollision` version 2):
+// an instance at (100, 50) whose body is two boxes, the second turned a quarter about +y, gives the
+// field two boxes, the first on the instance's axes and the second's long side along z, its first
+// axis +x turned to -z. A box with no turn stands on the instance's axes as before.
+TEST_CASE("wind places: a body's boxes are the field's, each turned by its own turn") {
+  SceneDesc desc;
+  PropCollider first;
+  first.shape = PropShape::box;
+  first.half_extents = Vec3{10.0f, 6.0f, 4.0f};
+  first.center = Vec3{10.0f, 6.0f, 4.0f};
+  first.parts = 2;
+  PropCollider second = first;
+  second.half_extents = Vec3{4.0f, 6.0f, 6.0f};
+  second.center = Vec3{4.0f, 6.0f, 14.0f};
+  second.turn = quat_from_axis_angle(Vec3{0.0f, 1.0f, 0.0f}, 0.5f * k_pi);
+  second.parts = 0;
+  desc.colliders.push_back(first);
+  desc.colliders.push_back(second);
+  SceneInstance a;
+  a.transform = Transform3::identity();
+  a.origin = WorldPos{100.0, 0.0, 50.0};
+  a.collider = 1;
+  desc.instances.push_back(a);
+  Vector<gfx::WindFieldBox> boxes;
+  scene_wind_boxes(desc, boxes);
+  REQUIRE(boxes.size() == 2);
+  CHECK(boxes[0].x == 110.0);
+  CHECK(boxes[0].z == 54.0);
+  CHECK(boxes[0].axis_x == 1.0);
+  CHECK(boxes[0].axis_z == 0.0);
+  CHECK(boxes[0].half_x == 10.0);
+  CHECK(boxes[0].half_z == 4.0);
+  CHECK(boxes[1].x == 104.0);
+  CHECK(boxes[1].z == 64.0);
+  CHECK(std::fabs(boxes[1].axis_x) < 1e-6);
+  CHECK(boxes[1].axis_z == doctest::Approx(-1.0).epsilon(1e-6));
+  CHECK(boxes[1].half_x == doctest::Approx(4.0).epsilon(1e-6));
+  CHECK(boxes[1].half_z == doctest::Approx(6.0).epsilon(1e-6));
+  CHECK(boxes[1].top_y == doctest::Approx(12.0).epsilon(1e-6));
+}
+
 // The renderer's own reading of the field (wind_places.cpp, `sample_tree_places`, which the GPU
 // scene's trees call): a tree is read at its mesh bound's centre, placed by its own instance's
 // cell and rows. The tile stands in cell 3 (x 192 to 208 m), calm at 6 m (0.75) and calmer at

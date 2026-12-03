@@ -502,3 +502,102 @@ TEST_CASE("scene file: an instance's collision is read, and a box that is not on
   CHECK(error.find("instance 2: collision: a box's half_extents must each be above zero") !=
         std::string::npos);
 }
+
+// **A box turns, and an instance's body is several boxes** (W220; `PropCollision` version 2). A
+// box written as a scene writes one today reads with no turn and as one box (`parts` 1, the
+// identity to the bit, so it collides as it did); a yaw and the same turn written as a rotation
+// read to the same turn; `more_boxes` puts the body's further boxes in the table after its first,
+// which counts them, and the next instance's body follows them. Refused, naming the instance and
+// the box: a further box that is not one, `more_boxes` on a `Mesh`, a rotation of zero, and a
+// prop that lists more than one box. Read only; no mesh is loaded.
+TEST_CASE("scene file: a declared box turns, and an instance's body is several boxes") {
+  const test::TempDir tmp("renderer_turned_boxes");
+  REQUIRE(tmp.ok());
+  const auto write = [&](const char* name, const std::string& instances, const char* props = "") {
+    const std::string path = tmp.file(name);
+    std::ofstream f(path, std::ios::binary);
+    f << R"({"format":"engine.scene.v1","name":"turned-read","meshes":[{"name":"a","path":"a.glb"}],)"
+      << props << R"("instances":[)" << instances << "]}";
+    return path;
+  };
+  const std::string good = write(
+      "good.json",
+      R"({"mesh":0,"translation":[0,0,0],)"
+      R"("collision":{"shape":"Box","half_extents":[2,3,4],"center":[0,3,1]}},)"
+      R"({"mesh":0,"translation":[40,0,0],)"
+      R"("collision":{"shape":"Box","half_extents":[12,6,5],"center":[0,6,0],"yaw_deg":16}},)"
+      R"({"mesh":0,"translation":[40,0,40],"collision":{"shape":"Box","half_extents":[12,6,5],)"
+      R"("center":[0,6,0],"rotation":[0,0.13917311,0,0.99026807]}},)"
+      R"({"mesh":0,"translation":[-40,0,-10],"collision":{"shape":"Box","half_extents":[10,6,4],)"
+      R"("center":[10,6,4],"more_boxes":[{"half_extents":[4,6,6],"center":[4,6,14]},)"
+      R"({"half_extents":[1,1,1],"center":[0,0,0],"yaw_deg":45}]}},)"
+      R"({"mesh":0,"translation":[80,0,0],)"
+      R"("collision":{"shape":"Box","half_extents":[1,1,1],"center":[0,1,0]}})");
+  SceneDesc desc;
+  std::string error;
+  REQUIRE_MESSAGE(read_scene_file(good, desc, error), error);
+  REQUIRE(desc.instances.size() == 5);
+  REQUIRE(desc.colliders.size() == 7);
+  // Today's box: no turn, one box.
+  CHECK(desc.colliders[0].turn == Quat::identity());
+  CHECK(desc.colliders[0].parts == 1);
+  CHECK(desc.colliders[0].half_extents == Vec3{2.0f, 3.0f, 4.0f});
+  // A yaw and the same turn as a rotation.
+  const Quat by_yaw = desc.colliders[1].turn;
+  const Quat by_rotation = desc.colliders[2].turn;
+  MESSAGE("16 degrees by yaw: (" << by_yaw.x << ", " << by_yaw.y << ", " << by_yaw.z << ", "
+                                 << by_yaw.w << ")");
+  CHECK(by_yaw.x == 0.0f);
+  CHECK(by_yaw.z == 0.0f);
+  CHECK(by_yaw.y == doctest::Approx(0.13917311f).epsilon(1e-6));
+  CHECK(by_yaw.w == doctest::Approx(0.99026807f).epsilon(1e-6));
+  CHECK(std::fabs(by_rotation.y - by_yaw.y) < 1e-6f);
+  CHECK(std::fabs(by_rotation.w - by_yaw.w) < 1e-6f);
+  CHECK(desc.colliders[1].parts == 1);
+  CHECK(desc.colliders[2].parts == 1);
+  // The L: three boxes in a run, the first counting them; the next body after them.
+  CHECK(desc.instances[0].collider == 1);
+  CHECK(desc.instances[1].collider == 2);
+  CHECK(desc.instances[2].collider == 3);
+  CHECK(desc.instances[3].collider == 4);
+  CHECK(desc.instances[4].collider == 7);
+  CHECK(desc.colliders[3].parts == 3);
+  CHECK(desc.colliders[3].turn == Quat::identity());
+  CHECK(desc.colliders[4].parts == 0);
+  CHECK(desc.colliders[4].shape == PropShape::box);
+  CHECK(desc.colliders[4].center == Vec3{4.0f, 6.0f, 14.0f});
+  CHECK(desc.colliders[5].parts == 0);
+  CHECK(desc.colliders[5].turn.y == doctest::Approx(0.38268343f).epsilon(1e-6));
+  CHECK(desc.colliders[6].parts == 1);
+
+  const struct {
+    const char* name;
+    std::string instances;
+    const char* props;
+    const char* says;
+  } refused[] = {
+      {"bad-more.json",
+       R"({"mesh":0,"translation":[0,0,0],"collision":{"shape":"Box","half_extents":[1,1,1],)"
+       R"("center":[0,0,0],"more_boxes":[{"half_extents":[1,1,1]},{"half_extents":[1,-1,1]}]}})",
+       "", "instance 0: collision: more_boxes 1: a box's half_extents must each be above zero"},
+      {"mesh-more.json",
+       R"({"mesh":0,"translation":[0,0,0],)"
+       R"("collision":{"shape":"Mesh","more_boxes":[{"half_extents":[1,1,1]}]}})",
+       "", "instance 0: collision: more_boxes belongs to a Box"},
+      {"zero-rotation.json",
+       R"({"mesh":0,"translation":[0,0,0],"collision":{"shape":"Box","half_extents":[1,1,1],)"
+       R"("rotation":[0,0,0,0]}})",
+       "", "instance 0: collision: a box's half_extents must each be above zero, its rotation"},
+      {"prop-more.json", R"({"mesh":0,"translation":[0,0,0]})",
+       R"("props":[{"name":"crate","mesh":"crate.glb","collision":{"shape":"Box",)"
+       R"("half_extents":[1,1,1],"more_boxes":[{"half_extents":[1,1,1]}]}}],)",
+       "a prop's body is one box"},
+  };
+  for (const auto& r : refused) {
+    CAPTURE(r.name);
+    SceneDesc out;
+    CHECK_FALSE(read_scene_file(write(r.name, r.instances, r.props), out, error));
+    MESSAGE(error);
+    CHECK(error.find(r.says) != std::string::npos);
+  }
+}

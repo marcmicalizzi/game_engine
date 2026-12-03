@@ -127,7 +127,8 @@ struct SceneInstance {
   scene_gen::GroundSlope slope{};
   // **How it collides** (W206; scene_collision.md, "How an instance collides"): 0 for its mesh's
   // proxy, else `n` for `SceneDesc::colliders[n - 1]`, a scene file's `Instance.collision`
-  // (version 5). Two bytes in what was the struct's tail padding.
+  // (version 5), the first of its body's `parts` boxes (W220). Two bytes in what was the struct's
+  // tail padding.
   u16 collider = 0;
 };
 
@@ -483,11 +484,21 @@ struct StreamedPlacements {
 // at the walk's error, as every placement's proxy is (scene_collision.md, "Why this shape") — by
 // a box the scene declares, or not at all. `half_extents` and `center` are metres in the prop's
 // frame at scale 1, its origin where the module places it; the module's scale scales them.
+//
+// **A box turns, and a body is several** (`PropCollision` version 2, roadmap W220;
+// scene_collision.md, "How an instance collides"): `turn` is the box's own rotation about its
+// `center` in that frame (identity for a box written before), so a box's corners are `center` plus
+// `turn` applied to plus and minus `half_extents`, then scaled. An instance's body of several boxes
+// is a run of the scene's table (`SceneDesc::colliders`): the entry the instance names carries
+// `parts`, the number of boxes, and the `parts - 1` entries after it are the rest, each `parts` 0
+// and named by nothing. A prop's body, a `None` and a lone box are `parts` 1.
 enum class PropShape : u8 { mesh = 0, box = 1, none = 2 };
 struct PropCollider {
   PropShape shape = PropShape::mesh;
   Vec3 half_extents{};
   Vec3 center{};
+  Quat turn{};
+  u16 parts = 1;
 };
 struct SceneProp {
   std::string name;

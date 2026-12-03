@@ -10,6 +10,7 @@
 #include <core/hash/hash.h>
 #include <core/jobs/job_system.h>
 #include <core/json/json.h>
+#include <core/math/portable_trig.h>
 #include <core/platform/process.h>
 #include <core/profiling/startup_trace.h>  // stages only: timing, never logic
 #include <core/schema/json_reflect.h>
@@ -2677,18 +2678,47 @@ bool prepare_water_channels(JsonValue& value, schema::ReadContext& ctx, void* wi
 // an instance's (W206). False for a box that is not one: a half extent at or under zero, or a
 // number that is not finite.
 constexpr const char* k_box_refused =
-    "a box's half_extents must each be above zero, and the box finite";
-bool read_collider(const scene::PropCollision& c, PropCollider& out) noexcept {
+    "a box's half_extents must each be above zero, its rotation a turn (not zero), and the box "
+    "finite";
+// One box (W220: since `PropCollision` version 2 it turns): `rotation`, then `yaw_deg` about +y,
+// about its centre. A box with neither is turned by the identity, so a box written before reads to
+// the same corners. The yaw's half angle through `portable_sin_cos`, so a turned box is the same
+// bits on every compiler.
+bool read_box(Vec3 half_extents, Vec3 center, Quat rotation, f32 yaw_deg,
+              PropCollider& out) noexcept {
+  out.half_extents = half_extents;
+  out.center = center;
+  const Vec3 h = half_extents;
+  const f32 length2 = rotation.x * rotation.x + rotation.y * rotation.y + rotation.z * rotation.z +
+                      rotation.w * rotation.w;
+  if (!(h.x > 0.0f && h.y > 0.0f && h.z > 0.0f && std::isfinite(h.x) && std::isfinite(h.y) &&
+        std::isfinite(h.z) && std::isfinite(center.x) && std::isfinite(center.y) &&
+        std::isfinite(center.z) && std::isfinite(yaw_deg) && length2 > 0.0f &&
+        std::isfinite(length2)))
+    return false;
+  if (yaw_deg == 0.0f && rotation == Quat::identity()) {
+    out.turn = Quat::identity();
+    return true;
+  }
+  f32 s = 0.0f;
+  f32 c = 1.0f;
+  portable_sin_cos(radians(yaw_deg) * 0.5f, s, c);
+  out.turn = normalize(Quat{0.0f, s, 0.0f, c} * normalize(rotation));
+  return true;
+}
+// A declared body's first box, or its shape alone for a `Mesh` or a `None` (the further boxes are
+// the instance reader's, and only a box has them). Null when read, else why it was refused.
+constexpr const char* k_more_boxes_refused = "more_boxes belongs to a Box";
+const char* read_collider(const scene::PropCollision& c, PropCollider& out) noexcept {
   out.shape = c.shape == scene::PropCollisionShape::Box    ? PropShape::box
               : c.shape == scene::PropCollisionShape::None ? PropShape::none
                                                            : PropShape::mesh;
-  out.half_extents = c.half_extents;
-  out.center = c.center;
-  const Vec3 h = c.half_extents;
-  return out.shape != PropShape::box ||
-         (h.x > 0.0f && h.y > 0.0f && h.z > 0.0f && std::isfinite(h.x) && std::isfinite(h.y) &&
-          std::isfinite(h.z) && std::isfinite(c.center.x) && std::isfinite(c.center.y) &&
-          std::isfinite(c.center.z));
+  if (out.shape != PropShape::box) {
+    out.half_extents = c.half_extents;
+    out.center = c.center;
+    return c.more_boxes.empty() ? nullptr : k_more_boxes_refused;
+  }
+  return read_box(c.half_extents, c.center, c.rotation, c.yaw_deg, out) ? nullptr : k_box_refused;
 }
 
 }  // namespace
@@ -3013,10 +3043,14 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
       }
       out.props.back().lamp = std::move(lamp);
     }
-    if (prop.collision.has_value() &&  // its body (P45; absent: its mesh)
-        !read_collider(*prop.collision, out.props.back().collider)) {
-      error = where + " (\"" + prop.name + "\"): collision: " + k_box_refused;
-      return false;
+    if (prop.collision.has_value()) {  // its body (P45; absent: its mesh), one box (W220)
+      const char* why = read_collider(*prop.collision, out.props.back().collider);
+      if (why == nullptr && !prop.collision->more_boxes.empty())
+        why = "a prop's body is one box (more_boxes is an instance's)";
+      if (why != nullptr) {
+        error = where + " (\"" + prop.name + "\"): collision: " + why;
+        return false;
+      }
     }
     out.meshes.push_back(
         io::is_absolute_path(prop.mesh) || dir.empty() ? prop.mesh : io::join_path(dir, prop.mesh));
@@ -3358,23 +3392,41 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
     }
     // A declared body (Instance version 5; W206): a box an instance, one `None` for all, and a
     // `Mesh` the same as none declared. Numbered from 1 in two bytes, which a streamed placement
-    // carries too (`scene_gen::Placement::collider`), so the table is refused past them.
+    // carries too (`scene_gen::Placement::collider`), so the table is refused past them. A body of
+    // several boxes (W220) is a run of the table, its first entry the one the instance names and
+    // counting them (`PropCollider::parts`), every box counted against the two bytes.
     if (entry.collision.has_value()) {
+      const scene::PropCollision& declared = *entry.collision;
       PropCollider collider;
-      if (!read_collider(*entry.collision, collider)) {
-        error = path + ": instance " + std::to_string(i) + ": collision: " + k_box_refused;
+      if (const char* why = read_collider(declared, collider)) {
+        error = path + ": instance " + std::to_string(i) + ": collision: " + why;
         return false;
       }
       if (collider.shape == PropShape::none && none_collider != 0) {
         instance.collider = none_collider;
       } else if (collider.shape != PropShape::mesh) {
-        if (out.colliders.size() >= 0xFFFFu) {
-          error = path + ": more than 65535 instances declare a box";
+        const u64 boxes = 1u + static_cast<u64>(declared.more_boxes.size());
+        if (out.colliders.size() + boxes > 0xFFFFu) {
+          error = path + ": instances declare more than 65535 boxes (instance " +
+                  std::to_string(i) + ")";
           return false;
         }
+        collider.parts = static_cast<u16>(boxes);
         out.colliders.push_back(collider);
         instance.collider = static_cast<u16>(out.colliders.size());
         if (collider.shape == PropShape::none) none_collider = instance.collider;
+        for (u32 k = 0; k < declared.more_boxes.size(); ++k) {
+          const scene::CollisionBox& more = declared.more_boxes[k];
+          PropCollider box;
+          box.shape = PropShape::box;
+          box.parts = 0;
+          if (!read_box(more.half_extents, more.center, more.rotation, more.yaw_deg, box)) {
+            error = path + ": instance " + std::to_string(i) + ": collision: more_boxes " +
+                    std::to_string(k) + ": " + k_box_refused;
+            return false;
+          }
+          out.colliders.push_back(box);
+        }
       }
     }
     out.instances.push_back(instance);

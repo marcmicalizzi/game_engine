@@ -19,6 +19,7 @@
 #include <systems/world/world.h>
 
 #include <doctest/doctest.h>
+#include <test_paths.h>
 
 #include <chrono>
 #include <cmath>
@@ -99,9 +100,9 @@ struct Walk {
   Vector<u64> hashes;
 };
 
-// A walker set down at (x, 12) on a floor and walked toward -z for five seconds at 3 m/s, with the
-// builds ahead on two workers or none; the counts read once the jobs ahead have returned.
-Walk walk(const renderer::SceneData& scene, f64 x, bool ahead) {
+// A walker set down at `start` on a floor and walked along `toward` for five seconds at 3 m/s,
+// with the builds ahead on two workers or none; the counts read once the jobs ahead have returned.
+Walk walk_from(const renderer::SceneData& scene, WorldPos start, Vec3 toward, bool ahead) {
   physics::World physics;
   physics::WorldOptions o;
   o.max_bodies = 1024;
@@ -125,7 +126,6 @@ Walk walk(const renderer::SceneData& scene, f64 x, bool ahead) {
                   error);
   world::World world(ring_params());
   world.add_consumer(collision.consumer());
-  const WorldPos start{x, 0.02, 12.0};
   if (ahead) hover(collision, start);
   sim::ObserverSet observers;
   observers.add(start, 1.0f);
@@ -136,7 +136,7 @@ Walk walk(const renderer::SceneData& scene, f64 x, bool ahead) {
   c.walk_speed = 3.0f;
   REQUIRE(body.create(physics, c, start) == physics::Status::Ok);
   physics::CharacterInput input;
-  input.move = Vec3{0.0f, 0.0f, -1.0f};
+  input.move = toward;
   Walk out;
   for (u64 tick = 1; tick <= 1200; ++tick) {
     if (ahead) collision.prefetch(body.feet());
@@ -151,6 +151,11 @@ Walk walk(const renderer::SceneData& scene, f64 x, bool ahead) {
   out.stats = collision.stats();
   out.feet = body.feet();
   return out;
+}
+
+// The walker set down at (x, 12) and walked toward -z.
+Walk walk(const renderer::SceneData& scene, f64 x, bool ahead) {
+  return walk_from(scene, WorldPos{x, 0.02, 12.0}, Vec3{0.0f, 0.0f, -1.0f}, ahead);
 }
 
 // **A streamed scene's instances** (the `authored` generator's placements carry the declared body
@@ -232,6 +237,29 @@ TEST_CASE("scene_collision: an instance declared a box is one shape of twelve tr
   CHECK(by_box.feet.z > k_box_face_z + 0.25);
   CHECK(by_box.feet.z < k_box_face_z + 0.4);
   CHECK(std::fabs(by_box.feet.x - 6.0) < 0.05);
+}
+
+// **A box a scene writes today walks the states it walked** (W220; docs: "How an instance
+// collides"). The box of the case above, declared as a scene written before a box could turn or an
+// instance carry several (no turn, one box): the walker's 1,200 states folded to one word, pinned
+// on the tree before W220 (msvc-debug, 2026-12-02), so a box turned by nothing is the twelve
+// triangles it was, to the bit. The backend is built cross-platform deterministic, so the pin holds
+// on every compiler.
+TEST_CASE("scene_collision: a present-day declared box walks the states it walked") {
+  constexpr u64 k_present_day_box_walk = 0x8fafb75eaf79718dull;
+  renderer::SceneData boxed;
+  facades(1, boxed);
+  boxed.colliders.push_back(box_collider());
+  boxed.instance_colliders.push_back(1);
+  const Walk w = walk(boxed, 6.0, false);
+  u64 folded = 0xcbf29ce484222325ull;
+  for (const u64 state : w.hashes)
+    folded = (folded ^ state) * 0x100000001b3ull;
+  MESSAGE("a present-day box's walk: " << folded << " (decimal), the walker at z " << w.feet.z);
+  CHECK(w.hashes.size() == 1200);
+  CHECK(w.stats.box_shapes == 1);
+  CHECK(w.stats.box_triangles == 12);
+  CHECK(folded == k_present_day_box_walk);
 }
 
 // **`None` has no body and builds none ahead** (W206). The facade declared none: no piece, no
@@ -351,4 +379,115 @@ TEST_CASE("scene_collision: a streamed instance's declared body reaches the ring
     CHECK(w->stats.proxies == 1);
     CHECK(w->stats.placements == 2);
   }
+}
+
+// **A declared box turns about its centre** (W220; docs: "How an instance collides"). The case's
+// box turned a quarter about +y in the instance's frame (`PropCollider::turn`): its 2 m by 1 m
+// footprint stands 1 m by 2 m, so its front is 1.5 m from the facade's origin where the unturned
+// box's was 1 m, and at the facade's 0.9 the walker going -z stops at 7.35 less nothing but its
+// radius, not at the unturned box's 6.9. Still one shape of twelve triangles.
+TEST_CASE("scene_collision: a declared box turns about its centre") {
+  renderer::SceneData scene;
+  facades(1, scene);
+  renderer::PropCollider turned = box_collider();
+  turned.turn = quat_from_axis_angle(Vec3{0.0f, 1.0f, 0.0f}, 0.5f * k_pi);
+  scene.colliders.push_back(turned);
+  scene.instance_colliders.push_back(1);
+  const Walk w = walk(scene, 6.0, false);
+  const f64 front = k_face_z + 0.9 * (0.5 + 1.0);
+  MESSAGE("a box turned a quarter: the walker at z " << w.feet.z << ", its front at " << front);
+  CHECK(w.stats.box_shapes == 1);
+  CHECK(w.stats.box_triangles == 12);
+  CHECK(w.feet.z > front + 0.25);
+  CHECK(w.feet.z < front + 0.4);
+}
+
+// **An instance's body is several boxes, one shape** (W220). The facade declared two boxes, the
+// case's and a second 2.7 m east of it and 0.9 m further out at the facade's scale: the walker at
+// x = 6 stops at the first's front as before, the walker at x = 8.7 at the second's, and the body
+// is one shape of 24 triangles, one piece on its tile, no proxy cut.
+TEST_CASE("scene_collision: an instance's body of two boxes is one shape") {
+  renderer::SceneData scene;
+  facades(1, scene);
+  renderer::PropCollider first = box_collider();
+  first.parts = 2;
+  renderer::PropCollider second = box_collider();
+  second.center = Vec3{3.0f, 1.5f, 1.5f};
+  second.parts = 0;
+  scene.colliders.push_back(first);
+  scene.colliders.push_back(second);
+  scene.instance_colliders.push_back(1);
+  const Walk at_first = walk(scene, 6.0, false);
+  const Walk at_second = walk(scene, 6.0 + 0.9 * 3.0, false);
+  const f64 second_front = k_face_z + 0.9 * 2.0;
+  MESSAGE("two boxes: the walker at z " << at_first.feet.z << " and " << at_second.feet.z);
+  CHECK(at_first.feet.z > k_box_face_z + 0.25);
+  CHECK(at_first.feet.z < k_box_face_z + 0.4);
+  CHECK(at_second.feet.z > second_front + 0.25);
+  CHECK(at_second.feet.z < second_front + 0.4);
+  for (const Walk* w : {&at_first, &at_second}) {
+    CHECK(w->stats.box_shapes == 1);
+    CHECK(w->stats.box_triangles == 24);
+    CHECK(w->stats.box_pieces == 1);
+    CHECK(w->stats.proxies == 0);
+  }
+}
+
+// **The fixture, read as a file** (W220; content/test-scenes/turned-boxes): an L-shaped building
+// declared as its two wings, and a block whose mesh is turned 16 degrees off its axes, declared a
+// box turned 16 degrees by `yaw_deg` and, a second time, by `rotation`. The walker meets each where
+// its outline is: the block's face 5 m from its origin along the face's normal and its end 12 m
+// along its long axis (an unturned box round the mesh would hold it at 8.4 m and 13.4 m), the
+// two spellings of the turn alike, and the L's inner corner at its first wing's face, where one
+// box round the L would hold it 12 m out.
+TEST_CASE("scene_collision: the turned-boxes fixture collides at its outlines") {
+  const std::string path =
+      test::data_path(ENGINE_SOURCE_DIR "/content/test-scenes/turned-boxes/scene.json",
+                      "content/test-scenes/turned-boxes/scene.json");
+  renderer::SceneDesc desc;
+  std::string error;
+  REQUIRE_MESSAGE(renderer::read_scene_file(path, desc, error), error);
+  renderer::SceneData scene;
+  REQUIRE_MESSAGE(renderer::load_scene(desc, scene, error), error);
+  REQUIRE(scene.colliders.size() == 4);  // the L's two, and one each for the turned block
+  CHECK(scene.colliders[0].parts == 2);
+  CHECK(scene.colliders[1].parts == 0);
+  REQUIRE(scene.instance_colliders.size() == 3);
+  CHECK(scene.instance_colliders[0] == 1);
+  CHECK(scene.instance_colliders[1] == 3);
+  CHECK(scene.instance_colliders[2] == 4);
+
+  const f64 angle = 16.0 * 3.14159265358979323846 / 180.0;
+  const f64 nx = std::sin(angle);  // the block's face normal: +z turned 16 degrees about +y
+  const f64 nz = std::cos(angle);
+  const f64 ax = std::cos(angle);  // its long axis: +x turned the same
+  const f64 az = -std::sin(angle);
+  // The walker `out` metres from `origin` along (dx, dz), walked back toward it; the distance it
+  // stops at, along that line.
+  const auto stop = [&](f64 origin_x, f64 origin_z, f64 dx, f64 dz, f64 out) {
+    const Walk w = walk_from(scene, WorldPos{origin_x + out * dx, 0.02, origin_z + out * dz},
+                             Vec3{static_cast<f32>(-dx), 0.0f, static_cast<f32>(-dz)}, false);
+    return (w.feet.x - origin_x) * dx + (w.feet.z - origin_z) * dz;
+  };
+  const f64 face_by_yaw = stop(40.0, 0.0, nx, nz, 15.0);
+  const f64 end_by_yaw = stop(40.0, 0.0, ax, az, 20.0);
+  const f64 face_by_rotation = stop(40.0, 40.0, nx, nz, 15.0);
+  MESSAGE("the turned block: its face at " << face_by_yaw << " (yaw) and " << face_by_rotation
+                                           << " (rotation), its end at " << end_by_yaw);
+  CHECK(face_by_yaw > 5.25);
+  CHECK(face_by_yaw < 5.4);
+  CHECK(end_by_yaw > 12.25);
+  CHECK(end_by_yaw < 12.4);
+  CHECK(std::fabs(face_by_rotation - face_by_yaw) < 1e-3);
+
+  // The L at (-40, -10): its first wing x 0 to 20 and z 0 to 8, its second x 0 to 8 and z 8 to 20.
+  const Walk inner = walk_from(scene, WorldPos{-26.0, 0.02, 10.0}, Vec3{0.0f, 0.0f, -1.0f}, false);
+  const Walk outer = walk_from(scene, WorldPos{-36.0, 0.02, 22.0}, Vec3{0.0f, 0.0f, -1.0f}, false);
+  MESSAGE("the L: the walker in its inner corner at z " << inner.feet.z << ", at its second wing "
+                                                        << outer.feet.z);
+  CHECK(inner.feet.z > -2.0 + 0.25);
+  CHECK(inner.feet.z < -2.0 + 0.4);
+  CHECK(outer.feet.z > 10.0 + 0.25);
+  CHECK(outer.feet.z < 10.0 + 0.4);
+  CHECK(inner.stats.proxies == 0);  // no mesh is cut: every body here is declared
 }

@@ -321,9 +321,10 @@ struct Stats {
   // **How an instance collides** (W206; docs: "How an instance collides"): the scene's instances
   // the builds ahead skip because they declare a box or no body (`proxy_ahead_declared`, at
   // `create`); the scene's instances given no body by a declared `None` (`none_instances`, at
-  // `create`); the declared boxes' shapes built, one a box and twelve triangles each, never a cut
-  // (`box_shapes`, `box_triangles`); and, over the activations, the pieces placed as a declared box
-  // and the streamed placements left out as a declared `None` (`box_pieces`, `none_placements`).
+  // `create`); the declared bodies' shapes built, one a body and twelve triangles a box of it
+  // (W220: a body may be several), never a cut (`box_shapes`, `box_triangles`); and, over the
+  // activations, the pieces placed as a declared box and the streamed placements left out as a
+  // declared `None` (`box_pieces`, `none_placements`).
   u32 proxy_ahead_declared = 0;
   u32 none_instances = 0;
   u32 box_shapes = 0;

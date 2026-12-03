@@ -514,15 +514,43 @@ enum PropCollisionShape : u8 {
   None = 2
 }
 
+/// One more box of a declared body (W220; `PropCollision.more_boxes`): the same fields as the
+/// body's first box, in the same frame.
+struct CollisionBox @version(1) {
+  /// The half sizes in metres at scale 1 (x, y, z) along the box's own axes, each above zero.
+  half_extents: vec3 @unit(m)
+  /// The box's centre from the origin, metres, at scale 1.
+  center: vec3 @unit(m)
+  /// The box's own turn about its centre (absent: none), before `yaw_deg`.
+  rotation: quat
+  /// Degrees about +y, applied after `rotation`: the spelling a building on a map wants.
+  yaw_deg: f32 = 0
+}
+
 /// A prop's body: absent, its mesh. A scene's instance says the same since `Instance` version 5
 /// (W206), in the instance's frame where a prop's is in the prop's.
-struct PropCollision @version(1) {
+///
+/// Version 2 (W220; docs/subsystems/scene_collision.md, "How an instance collides"): a box turns
+/// about its centre (`rotation`, then `yaw_deg` about +y), so a building 16 degrees off its mesh's
+/// axes is its outline and not the box round it; and an instance's body is more than one box
+/// (`more_boxes`, after the first): an L-shaped building's two wings, a podium and its tower. A
+/// body written before version 2 has no turn and one box, and collides as it did. A prop's body
+/// turns too and stays one box.
+struct PropCollision @version(2) @additive(2) {
   shape: PropCollisionShape = Mesh
   /// For `Box`: the half sizes in metres in the prop's frame at scale 1 (x, y, z), each above
-  /// zero; the module's scale scales them.
+  /// zero, along the box's own axes; the module's scale scales them.
   half_extents: vec3 @unit(m)
   /// For `Box`: the box's centre from the prop's origin, metres, in the prop's frame at scale 1.
   center: vec3 @unit(m)
+  /// For `Box`: the box's own turn about its centre (absent: none), before `yaw_deg`.
+  rotation: quat @since(2)
+  /// For `Box`: degrees about +y, applied after `rotation`.
+  yaw_deg: f32 = 0 @since(2)
+  /// For `Box`, an instance's: the body's further boxes, each as the first is written (a prop's
+  /// body is one box, and a prop that lists more is refused). A scene's instances declare 65,535
+  /// boxes at most, every box of a body counted.
+  more_boxes: CollisionBox[] @since(2)
 }
 
 /// One placement of one mesh.
@@ -560,7 +588,8 @@ struct Instance @version(5) {
   content_classes: engine.content.ContentClasses? @since(4)
   /// How this instance stops a walker (W206): absent, by its mesh's proxy, the LOD DAG cut at the
   /// walk's error; `Box`, the declared box (metres in the instance's frame at scale 1, about its
-  /// translation, turned and scaled as the instance is) and never its mesh; `None`, no body. A
+  /// translation, turned and scaled as the instance is; since `PropCollision` version 2 turned in
+  /// that frame by its own turn, and more than one) and never its mesh; `None`, no body. A
   /// building's outline as a box, its windows' reveals never met.
   collision: PropCollision? @since(5)
 }

@@ -1,0 +1,19 @@
+{
+  "format": "engine.scene.v1",
+  "name": "turned-boxes",
+  "description": "Declared collision boxes that turn and an instance that carries two (roadmap W220; the Toronto proof of concept's G-T68; README.md): an L-shaped building collided as its two wings, and a rectangle turned 16 degrees off its mesh's axes, as a city's block on a grid off east sits in a mesh whose x is east, whose box turns with it and is its outline's width, written once by a yaw and once by a rotation. No terrain, no sky, no generator: the instances and their bodies.",
+  "meshes": [
+    {"name": "l-building", "path": "l-building.gltf"},
+    {"name": "turned-block", "path": "turned-block.gltf"}
+  ],
+  "instances": [
+    {"mesh": 0, "name": "l building", "translation": [-40, 0, -10],
+     "collision": {"shape": "Box", "half_extents": [10, 6, 4], "center": [10, 6, 4],
+                   "more_boxes": [{"half_extents": [4, 6, 6], "center": [4, 6, 14]}]}},
+    {"mesh": 1, "name": "turned block by yaw", "translation": [40, 0, 0],
+     "collision": {"shape": "Box", "half_extents": [12, 6, 5], "center": [0, 6, 0], "yaw_deg": 16}},
+    {"mesh": 1, "name": "turned block by rotation", "translation": [40, 0, 40],
+     "collision": {"shape": "Box", "half_extents": [12, 6, 5], "center": [0, 6, 0],
+                   "rotation": [0, 0.13917311, 0, 0.99026807]}}
+  ]
+}
