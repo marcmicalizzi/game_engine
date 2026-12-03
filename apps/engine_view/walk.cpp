@@ -896,7 +896,8 @@ bool Walker::start(const WalkParams& params, u32 tick_hz, const renderer::SceneD
   // The ring activates tiles whose centre is within `radius_tiles` of the feet, so it reads ground
   // up to a tile's half-diagonal past that: a tile more covers it (W239).
   if (w.ahead_m > 0.0)
-    w.landing_m = std::max(w.landing_m, static_cast<f64>(params.radius_tiles + 1.0f) * tile);
+    w.landing_m = std::max(w.landing_m,
+                           static_cast<f64>(params.radius_tiles + 1.0f) * static_cast<f64>(tile));
   scene_collision::Config config;
   config.tile_size = tile;
   config.spacing_m = params.spacing_m;
