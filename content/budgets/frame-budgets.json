@@ -32,7 +32,7 @@
     {
       "id": "static-4k-rt-bounce",
       "run": "static-1080p-rt",
-      "why": "The gate's occupancy step (T260; docs/ci/gate.md, \"The card's occupancy by pass\"): the one budget scene with traced primaries, flown at the owner's settings (4K, traced primaries and shadows, the bounce with its guide and memory, accumulation, micromaps), so the passes the forest spends its frame in (trace, the bounce's two, the resolve, accumulate, the structure builds) are each on the card in a scene small enough to fly in seconds. Its limits (T262; docs/ci/gate.md, \"The limit per pass\") sit outside seven flights of one binary over three sessions: each pass's milliseconds a tenth past the slowest seen, its SM issue and warps in flight three points under the lowest; a pass over is red on a quiet machine and inconclusive beside a busy one, a share under at the same milliseconds is named and holds nothing.",
+      "why": "The gate's occupancy step (T260; docs/ci/gate.md, \"The card's occupancy by pass\"): the one budget scene with traced primaries, flown at the owner's settings (4K, traced primaries and shadows, the bounce with its guide and memory, accumulation, micromaps), so the passes the forest spends its frame in (trace, the bounce's two, the resolve, accumulate, the structure builds) are each on the card in a scene small enough to fly in seconds. Its limits (T262; docs/ci/gate.md, \"The limit per pass\") sit outside seven flights of one binary over three sessions: each pass's milliseconds a tenth past the slowest seen, its SM issue and warps in flight three points under the lowest; a pass over is red only when the flight's own summary calls the machine quiet (the harness's `quiet`, as the budgets read it; T276) and inconclusive otherwise, a share under at the same milliseconds is named and holds nothing. The three flights of 2026-12-02 21:42 to 21:51 were not quiet by that field and T260's three flew beside 69 to 82 % of others' CPU, so the limits are upper bounds.",
       "width": 3840,
       "height": 2160,
       "repeat": 3,
@@ -57,8 +57,7 @@
         "max_busy_pct": 15
       },
       "limits": {
-        "why": "T262: from T260's three flights (2026-12-01), gate b82's (2026-12-02 06:00) and three quiet flights that night (21:42 to 21:51); ms the slowest x 1.10, issue and warps the lowest less 3 points; the zones of 0.1 ms or more",
-        "max_cpu_pct": 50,
+        "why": "T262: from T260's three flights (2026-12-01), gate b82's (2026-12-02 06:00) and three quiet flights that night (21:42 to 21:51); ms the slowest x 1.10, issue and warps the lowest less 3 points; the zones of 0.1 ms or more; red only on a flight whose summary says quiet (T276)",
         "frame_ms": 5.159,
         "zones": {
           "resolve": { "ms": 1.999, "issue": 21, "warps": 17 },

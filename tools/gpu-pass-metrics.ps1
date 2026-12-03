@@ -103,7 +103,8 @@
           Before the lock, a bounded wait for a quiet machine (T266): a look every `quiet.look_s` (30)
           for at most `quiet.wait_s` (300), kept in the entry as `quiet_wait`; never quiet is not run.
           A flight whose entry carries `limits` is judged by Test-OccupancyLimits (T262): the entry's
-          `limits.state` and the step's `state`, red (over on a quiet machine), inconclusive, green, none.
+          `limits.state` and the step's `state`, red (over, the flight's own summary quiet: T276),
+          inconclusive (over, the summary not quiet, without the field, or unread), green, none.
   read -DropRaw deletes the raw files once read, whatever the read did (the coordinator's forest read).
   read takes GB20x's general set or its top-level set (`record -MetricSet gb20x-top`) from one table of
           their names (T267), names the set in its first line and in -ZonesJson, and prints the
@@ -221,24 +222,30 @@ function Select-ScrubbedNames {
 # walk's 18.9 MB of records of long lines (batch 82's second leg, 2026-12-02; the same call alone, some
 # 43 minutes on another night's). This reads -Block bytes at a time backwards from the end until it has
 # the line break before the last line (line breaks at the very end are not a line), so what it reads is
-# the last line and at most one block more, whatever the file holds before it; a last line longer than
-# -MaxBytes is not read at all (Line $null, and why). Returns { Line; BytesRead; Why }. UTF-8.
+# the last line, the breaks after it and that one break, whatever the file holds before it. -MaxBytes
+# bounds the line and the breaks after it together, exactly: the read never takes more than -MaxBytes
+# and the one byte before them, and a file whose end holds more than that (a longer line, or a longer
+# run of breaks) gives Line $null and says why. A leading U+FEFF (a byte-order mark) is dropped.
+# Returns { Line; BytesRead; Why }. UTF-8.
 function Read-LastLine {
   param([Parameter(Mandatory)][string]$Path, [int]$Block = 65536, [long]$MaxBytes = 16MB)
   $fs = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
   try {
-    $pos = $fs.Length; $read = 0L; $cut = 0L; $text = $false; $start = -1
+    $pos = $fs.Length; $read = 0L; $cut = 0L; $text = $false; $start = -1; $limit = $MaxBytes + 1
     $chunks = [Collections.Generic.List[byte[]]]::new()
+    $over = { if ($text) { "the last line and the breaks after it are longer than $MaxBytes bytes" } else { "the file ends in more than $MaxBytes bytes of line breaks" } }
     while ($pos -gt 0) {
-      $n = [int][math]::Min([long]$Block, $pos); $pos -= $n
+      if ($read -ge $limit) { return [pscustomobject]@{ Line = $null; BytesRead = $read; Why = (& $over) } }
+      $n = [int][math]::Min([math]::Min([long]$Block, $pos), $limit - $read); $pos -= $n
       $buf = [byte[]]::new($n); $fs.Position = $pos; $got = 0
       while ($got -lt $n) { $r = $fs.Read($buf, $got, $n - $got); if ($r -le 0) { throw "Read-LastLine: $Path ended early" }; $got += $r }
       $read += $n; $chunks.Insert(0, $buf)
       $i = $n - 1
       if (-not $text) { while ($i -ge 0 -and ($buf[$i] -eq 10 -or $buf[$i] -eq 13)) { $i--; $cut++ }; $text = $i -ge 0 }
       if ($text) { $nl = [Array]::LastIndexOf($buf, [byte]10, $i); if ($nl -ge 0) { $start = $nl + 1; break } }
-      if ($read - $cut -gt $MaxBytes) { return [pscustomobject]@{ Line = $null; BytesRead = $read; Why = "the last line is longer than $MaxBytes bytes" } }
     }
+    # The whole file read with no break before the line: the line is the file's, and still bounded.
+    if ($start -lt 0 -and $read -gt $MaxBytes) { return [pscustomobject]@{ Line = $null; BytesRead = $read; Why = (& $over) } }
     if (-not $text) { return [pscustomobject]@{ Line = ''; BytesRead = $read; Why = 'no line' } }
     if ($start -lt 0) { $start = 0 }   # the whole file is one line
     $total = 0L; foreach ($c in $chunks) { $total += $c.Length }
@@ -248,7 +255,9 @@ function Read-LastLine {
       $from = [math]::Min($skip, $c.Length); $skip -= $from
       $take = [math]::Min($c.Length - $from, $len - $at); if ($take -gt 0) { [Array]::Copy($c, $from, $bytes, $at, $take); $at += $take }
     }
-    return [pscustomobject]@{ Line = [Text.Encoding]::UTF8.GetString($bytes).TrimEnd("`r"); BytesRead = $read; Why = '' }
+    $s = [Text.Encoding]::UTF8.GetString($bytes).TrimEnd("`r")
+    if ($s.Length -and $s[0] -eq [char]0xFEFF) { $s = $s.Substring(1) }
+    return [pscustomobject]@{ Line = $s; BytesRead = $read; Why = '' }
   } finally { $fs.Dispose() }
 }
 
@@ -306,20 +315,22 @@ function Wait-QuietCard {
               needs = "physical memory free at least $MinFreeGb GB, the card under $MaxBusyPct % busy and at least $MinCardFreeGb GB of it free"; seen = $seen.ToArray() }
 }
 
-# Whether a flight flew beside a busy machine (T262): the wrapper's `state.txt` stamps the machine's
-# CPU load at the launch's two ends (`start ... cpu_pct=<n>`, `end ... cpu_pct=<n>`); either at
-# -MaxCpuPct or more is busy, and a load not read is not known quiet, so it reads as busy too.
-function Get-FlightBusy {
-  param([string]$StateFile, [double]$MaxCpuPct = 50)
-  $cpu = @()
-  if ($StateFile -and (Test-Path -LiteralPath $StateFile)) {
-    foreach ($l in Get-Content -LiteralPath $StateFile) { $m = [regex]::Match($l, '^(start|end) .*\bcpu_pct=([0-9.]+)'); if ($m.Success) { $cpu += , @($m.Groups[1].Value, [double]$m.Groups[2].Value) } }
-  }
-  if ($cpu.Count -lt 2) { return [pscustomobject]@{ busy = $true; why = "the machine's CPU load was not read at both ends of the flight ($($cpu.Count) of 2)" } }
-  $hot = @($cpu | Where-Object { $_[1] -ge $MaxCpuPct })
-  $said = (@($cpu | ForEach-Object { '{0} {1:F0} %' -f $_[0], $_[1] }) -join ', ')
-  if ($hot.Count) { return [pscustomobject]@{ busy = $true; why = "the CPU at $said, at $MaxCpuPct % or more" } }
-  [pscustomobject]@{ busy = $false; why = "the CPU at $said, under $MaxCpuPct %" }
+# Whether a flight flew on a quiet machine (T276): the flight's own summary, the last line of its frame
+# records, read as the budgets read theirs (tools/lib/FrameBudget.psm1's Test-FrameBudgetRun: the
+# harness's `quiet`, which weighs others' CPU and the card's use at both ends of the flight and
+# another's lock; bench.md, "Measuring on a shared machine"), and said as they say it
+# (Format-MachineState). Only `quiet` true is quiet: false, the field absent, or a summary that cannot
+# be read is not known quiet, so a pass over its limit beside it is inconclusive, never red on a
+# guess. The wrapper's CPU stamps in `state.txt` stay recorded figures and decide nothing.
+function Get-FlightQuiet {
+  param([string]$FramesFile)
+  $line = $null
+  if ($FramesFile -and (Test-Path -LiteralPath $FramesFile)) { try { $line = (Read-LastLine -Path $FramesFile).Line } catch { $line = $null } }
+  if (-not $line) { return [pscustomobject]@{ quiet = $false; why = "the flight's summary could not be read (no last line of its frame records)" } }
+  $s = try { $line | ConvertFrom-Json } catch { $null }
+  if ($null -eq $s) { return [pscustomobject]@{ quiet = $false; why = "the flight's summary could not be read (its last line is not JSON)" } }
+  if (-not $s.PSObject.Properties['quiet'] -or $null -eq $s.quiet) { return [pscustomobject]@{ quiet = $false; why = "the flight's summary records no quiet field" } }
+  [pscustomobject]@{ quiet = [bool]($s.PSObject.Properties['quiet'] -and $s.quiet); why = "the flight's summary: $(Format-MachineState $s)" }
 }
 
 # **A limit per pass and statistic** (T262; docs/ci/gate.md, "The limit per pass"). The budget file's
@@ -328,12 +339,13 @@ function Get-FlightBusy {
 # median's share, %), each outside the floor seven flights of one scene gave. A zone or the frame past
 # its milliseconds, or a share under its limit in a zone past its milliseconds, is `over`; a share under
 # its limit at milliseconds within theirs is a fall at the same milliseconds, named as a fall in watts is
-# and holding nothing. Over is `red` on a quiet machine and `inconclusive` beside a busy one; nothing
-# over is `green`; a zone the limits name and the table lacks is named under `missing`; no table dealt,
-# or no limits, is `none`. Culture-free: the invariant culture is the tool's.
+# and holding nothing. Over is `red` only when -Quiet says the flight's own summary called the machine
+# quiet (Get-FlightQuiet, T276), and `inconclusive` otherwise, the default; nothing over is `green`; a
+# zone the limits name and the table lacks is named under `missing`; no table dealt, or no limits, is
+# `none`. Culture-free: the invariant culture is the tool's.
 function Test-OccupancyLimits {
-  param($Occupancy, $Limits, [bool]$Busy = $false, [string]$BusyWhy = '')
-  $r = [ordered]@{ state = 'none'; why = ''; over = @(); falls = @(); missing = @(); busy = $Busy; busy_why = $BusyWhy }
+  param($Occupancy, $Limits, [bool]$Quiet = $false, [string]$QuietWhy = '')
+  $r = [ordered]@{ state = 'none'; why = ''; over = @(); falls = @(); missing = @(); quiet = $Quiet; quiet_why = $QuietWhy }
   $has = { param($o, $n) $null -ne $o -and $o.PSObject.Properties[$n] -and $null -ne $o.$n }
   if (-not $Limits) { $r.why = 'the flight names no limits'; return $r }
   if (-not $Occupancy -or "$($Occupancy.state)" -ne 'dealt') { $r.why = 'nothing was dealt to judge'; return $r }
@@ -358,8 +370,8 @@ function Test-OccupancyLimits {
   }
   $r.over = $over.ToArray(); $r.falls = $falls.ToArray(); $r.missing = $missing.ToArray()
   if ($over.Count) {
-    $r.state = if ($Busy) { 'inconclusive' } else { 'red' }
-    $r.why = if ($Busy) { "over beside a busy machine ($BusyWhy): $($over -join '; ')" } else { "over on a quiet machine ($BusyWhy): $($over -join '; ')" }
+    $r.state = if ($Quiet) { 'red' } else { 'inconclusive' }
+    $r.why = if ($Quiet) { "over on a quiet machine ($QuietWhy): $($over -join '; ')" } else { "over on a machine not known quiet ($QuietWhy): $($over -join '; ')" }
   } else { $r.state = 'green'; $r.why = 'every pass within its limits' + $(if ($falls.Count) { "; named: $($falls -join '; ')" } else { '' }) }
   if ($missing.Count) { $r.why += "; the table has no zone $($missing -join ', ') the limits name" }
   return $r
@@ -608,11 +620,10 @@ if ($Action -eq 'gate') {
       $read | Set-Content -LiteralPath (Join-Path $dir 'read.txt')
       if (-not (Test-Path -LiteralPath $zj)) { $e.why = "read exited $code and wrote no table"; $e.lines = @($read | Select-Object -Last 6); continue }
       $e.occupancy = Get-Content -LiteralPath $zj -Raw | ConvertFrom-Json
-      # The limit per pass (T262): judged where the flight names limits, the machine's CPU from the wrapper's stamps.
+      # The limit per pass (T262): judged where the flight names limits, quiet by the flight's own summary (T276).
       if ($f.PSObject.Properties['limits'] -and $f.limits) {
-        $maxCpu = if ($f.limits.PSObject.Properties['max_cpu_pct']) { [double]$f.limits.max_cpu_pct } else { 50 }
-        $b = Get-FlightBusy -StateFile (Join-Path $dir 'state.txt') -MaxCpuPct $maxCpu
-        $e.limits = Test-OccupancyLimits -Occupancy $e.occupancy -Limits $f.limits -Busy $b.busy -BusyWhy $b.why
+        $qf = Get-FlightQuiet -FramesFile (Join-Path $dir 'frames.jsonl')
+        $e.limits = Test-OccupancyLimits -Occupancy $e.occupancy -Limits $f.limits -Quiet $qf.quiet -QuietWhy $qf.why
       }
       if ($e.occupancy.state -eq 'dealt') { $e.state = 'recorded' }
       elseif ($e.occupancy.state -eq 'refused') { $e.why = "the read by starts refused: $($e.occupancy.why)" }

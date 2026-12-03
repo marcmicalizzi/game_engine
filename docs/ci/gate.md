@@ -329,8 +329,8 @@ Linux leg and the other builds start, so in the same quiet minutes, the gate run
   `*-occupancy` folder of its `-Logs`**, whether or not it flies the step, and names what it deleted
   in `occupancy_raw_swept_at_start`; a `-Logs` no later gate uses keeps what a stopped one left.
 - **A limit per pass** (T262; below, "The limit per pass"): a flight whose budget entry carries
-  `limits` is judged, and the column's `state` is `red` (a pass past its limit on a quiet machine,
-  the gate's red, named `occupancy`), `inconclusive` (the same beside a busy machine: it holds
+  `limits` is judged, and the column's `state` is `red` (a pass past its limit on a flight whose
+  own summary says quiet, the gate's red, named `occupancy`), `inconclusive` (the same on any other: it holds
   nothing, has no state among `states` and never makes the gate's exit 4), `green`, or `none` (no
   limits, nothing dealt).
 - **What it costs a gate** (2026-12-01, T260's flights of its slot's `msvc-release` engine-view, the
@@ -374,7 +374,7 @@ its cycles. A quarter of the instants fall between frames (the frame thread's ga
 **Seven flights of one scene, and what moves between them** (roadmap T262). T260's three above
 (its slot's binary, 2026-12-01 at 22:23 to 22:55, beside 69 to 82 % of others' CPU); the first gate's
 step (b82, 2026-12-02 at six, main's code, its own quiet check); and three the coordinator flew
-through the gate's own command on a quiet machine that night (21:42, 21:45 and 21:49, the gate
+through the gate's own command that night on a machine the step's own check called quiet (21:42, 21:45 and 21:49, the gate
 worktree at main's code, read from their `occupancy.json` alone). Every figure the median over a
 flight's 1,317 to 1,466 frames, the tie checked by the labels in each:
 
@@ -407,21 +407,26 @@ and warps in flight at least three points under the lowest seen (the resolve 21 
 past its milliseconds is over, and a share under its limit in a zone that is over is counted with it;
 **a share under its limit at milliseconds within theirs is named as a fall at the same milliseconds**,
 as a fall in watts is ([bench](../subsystems/bench.md#the-cards-watts-beside-a-flight)), and holds
-nothing; a zone the limits name that the table lacks is named under `missing`. **Over is red only on
-a quiet machine**: the wrapper stamps the CPU's load at the flight's two ends in `state.txt`, and
-either at `max_cpu_pct` (50) or more, or a load not read at both ends, is busy, and over beside it is
-`inconclusive`. 50 % is a choice between T260's busy flights (69 to 82 %) and the three quiet ones,
-whose stamps read 7 to 23 % (their `state.txt`, read by the row's reader). It is looser than the
-budgets' rule and blind to the card during the flight: engine-view's own summary of those three
-called none of them quiet (others' CPU 19 to 33 % at a flight's start, against its 10 %), and a
-process that takes the card mid-flight moves no CPU stamp. A red occupancy is a red like any other:
+nothing; a zone the limits name that the table lacks is named under `missing`. **Over is red only
+when the flight's own summary calls the machine quiet** (roadmap T276): the last line of the
+flight's frame records, read as `tools/frame-budget.ps1` reads a budget run's (the harness's `quiet`:
+others' CPU and the card's use at both ends of the flight and another's lock; [bench](../subsystems/bench.md),
+"Measuring on a shared machine"). `quiet` false, the field absent, or a summary that cannot be read
+is over beside a machine not known quiet, `inconclusive`, never red on a guess; the entry's
+`limits.quiet_why` quotes the summary's state as the budgets say it (`busy, session ... (start 32.8%
+others, GPU 5%; end ...)`). The wrapper's CPU stamps in `state.txt` stay recorded figures and decide
+nothing. The three flights of 21:42 to 21:51 were not quiet by this field (others' CPU 19 to 33 % at
+a flight's start, against its 10 %), nor were T260's beside 69 to 82 %, so the seven flights' figures,
+and the limits set from them, are upper bounds. A red occupancy is a red like any other:
 `tools/after-gate.ps1` refuses the verdict and a `-Completes` refuses to fold it, so it takes a new
-gate. The console line carries it (`...; limits RED: resolve 2.100 ms over
-its 1.999`, or `limits green; named: trace warps in flight 40% under its 45% at the same
-milliseconds`). Held by `tools.gpu_pass_metrics` (synthetic entries over each outcome, the budget
-file's own limits judging all seven flights green, the CPU stamps read) and `tools.gate_scenarios`
-(a red step making the gate red by name, an inconclusive one leaving it green, a flight judged green
-with a fall named through the real tool).
+gate. The console line carries it (`...; limits RED: resolve 2.100 ms over its 1.999; the machine:
+the flight's summary: quiet, ...`, `limits inconclusive: ...; the machine: ...`, or `limits green;
+named: trace warps in flight 40% under its 45% at the same milliseconds`), and a figure the table
+does not hold reads `n/a` there, never `0%`. Held by `tools.gpu_pass_metrics` (synthetic entries over
+each outcome: quiet and over red, not quiet or no field and over inconclusive, quiet and within
+green; the summary read for each; the budget file's own limits judging all seven flights green) and
+`tools.gate_scenarios` (a red step making the gate red by name, an inconclusive one leaving it green,
+a flight judged through the real tool, whose stand-in summary has no `quiet`).
 
 **What the limits do not settle.** A slowing under a tenth past the slowest session is read by eye
 against the table above, and so is `accumulate`'s: its milliseconds and issue moved further between
