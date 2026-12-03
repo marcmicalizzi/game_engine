@@ -443,9 +443,11 @@ TEST_CASE("engine-view: an open edge against the brook hands its outflow to it, 
                                       << number(*block, "account_drift_m3") << " bound "
                                       << number(*block, "account_bound_m3"));
     // The same domain with its south edge open as well (W228): the south edge lets its water into
-    // nothing, and each edge reports its own share, the brook only what crossed the north edge.
+    // nothing, and each edge reports its own share, the brook only what crossed the north edge. The
+    // source sits a quarter metre south of the middle, so the south edge takes more and a swap of
+    // the two edges' sums anywhere on the way to the summary is seen.
     REQUIRE(io::write_file(scene, meets_scene(3.5, R"(, "open_north": true, "open_south": true,
-    "sources": [{"min": [0, 1.5], "max": [12, 2], "discharge_m3s": 0.5}])")) == io::Status::Ok);
+    "sources": [{"min": [0, 1.25], "max": [12, 1.75], "discharge_m3s": 0.5}])")) == io::Status::Ok);
     const Run south = run_view({"--scene", scene, "--offscreen", "--frames", "300", "--width", "64",
                                 "--height", "36", "--audio", "off"});
     REQUIRE_MESSAGE(south.exit_code == 0, south.output);
@@ -468,6 +470,7 @@ TEST_CASE("engine-view: an open edge against the brook hands its outflow to it, 
     // open sum is the two shares added.
     CHECK(out_s >= 100.0 * number(*block2, "account_bound_m3"));
     CHECK(out_n >= 100.0 * number(*block2, "account_bound_m3"));
+    CHECK(out_s > out_n);
     CHECK(out_s + out_n == number(*block2, "open_out_m3"));
     CHECK(std::fabs(number(*block2, "account_drift_m3")) <= number(*block2, "account_bound_m3"));
     MESSAGE("two open edges: south " << out_s << " north " << out_n << " of source "
