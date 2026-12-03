@@ -8,9 +8,11 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <schemas/scene.h>
 #include <string>
+#include <vector>
 
 using namespace engine;
 
@@ -152,6 +154,112 @@ TEST_CASE("outline index: the sea and the windy lake answer beside the domain as
                          << " with it");
   }
 }
+// The same ground, counting the reads made of it (`Ground::context` is the count).
+f64 counted_plain(const void* context, i64 x_mm, i64 z_mm) noexcept {
+  ++*static_cast<u64*>(const_cast<void*>(context));
+  return plain_with_bowls(nullptr, x_mm, z_mm);
+}
+
+TEST_CASE("rim reach: from the body and its ground, the built mesh's to the bit, fewer reads") {
+  // W249 (water_live.md, "Beside baked water"): the host takes a body's rim's reach from the rings'
+  // plan without building the mesh. For a body of every kind the rule meets, the reach is the
+  // built mesh's to the bit, and it reads the ground less: none for a body meshed with no rim, and
+  // for a body whose rings pass the budget, only at the spacing that keeps under it.
+  u64 reads = 0;
+  scene_gen::Ground ground;
+  ground.surface_fn = &counted_plain;
+  ground.context = &reads;
+  std::vector<scene::WaterBody> blocks;
+  blocks.push_back(jagged("sea", -1.0, true, 170.0, 12.0, 45.0, 3.0, 1500));
+  blocks.push_back(jagged("lake", -0.5, false, 16.0, -60.0, 12.0, 1.5, 400));
+  {  // a circle with a wind, its outline on the lake's bowl's bank (the ground within the rim's
+     // height of its level there, so the rim is laid)
+    scene::WaterBody b;
+    b.name = "round";
+    b.level_m = -0.5;
+    b.wind_m_s = 7.0f;
+    b.wind_follow = false;
+    scene::WaterCircle c;
+    c.center = WorldPos{16.0, 0.0, -60.0};
+    c.radius_m = 15.5f;
+    b.shape.circle = c;
+    blocks.push_back(b);
+  }
+  {  // an open circle with a tide and no wind, its outline on the sea's bowl's bank
+    scene::WaterBody b;
+    b.name = "tidal";
+    b.level_m = -1.0;
+    b.open = true;
+    b.wind_m_s = 0.0f;
+    b.tide_m = 0.8f;
+    scene::WaterCircle c;
+    c.center = WorldPos{170.0, 0.0, 12.0};
+    c.radius_m = 55.0f;
+    b.shape.circle = c;
+    blocks.push_back(b);
+  }
+  {  // the forest's kind of sea: an open rectangle 900 x 3,600 m with a wind, whose rings pass the
+     // budget at its own spacing many times over
+    scene::WaterBody b;
+    b.name = "wide";
+    b.level_m = -1.0;
+    b.open = true;
+    b.wind_m_s = 7.0f;
+    b.wind_follow = false;
+    b.shape.polygon = {WorldPos{120.0, 0.0, -1800.0}, WorldPos{1020.0, 0.0, -1800.0},
+                       WorldPos{1020.0, 0.0, 1800.0}, WorldPos{120.0, 0.0, 1800.0}};
+    blocks.push_back(b);
+  }
+  {  // calm: no wind, no tide, no rim
+    scene::WaterBody b = jagged("calm", -0.5, false, 16.0, -60.0, 12.0, 1.5, 400);
+    b.wind_m_s = 0.0f;
+    blocks.push_back(b);
+  }
+  {  // a C, not star-shaped from its centroid, with a wind: meshed by the polygon mesher, no rim
+    scene::WaterBody b;
+    b.name = "c";
+    b.level_m = -0.5;
+    b.wind_m_s = 7.0f;
+    b.wind_follow = false;
+    b.shape.polygon = {WorldPos{6, 0, -70}, WorldPos{26, 0, -70}, WorldPos{26, 0, -66},
+                       WorldPos{10, 0, -66}, WorldPos{10, 0, -54}, WorldPos{26, 0, -54},
+                       WorldPos{26, 0, -50}, WorldPos{6, 0, -50}};
+    blocks.push_back(b);
+  }
+  u32 with_rim = 0;
+  for (const scene::WaterBody& block : blocks) {
+    CAPTURE(block.name);
+    water::Body body;
+    std::string error;
+    REQUIRE_MESSAGE(water::read_body(block, body, &error), error);
+    reads = 0;
+    water::Mesh mesh;
+    REQUIRE_MESSAGE(water::build_mesh(body, ground, mesh, &error), error);
+    const u64 mesh_reads = reads;
+    reads = 0;
+    const f32 reach = water::rim_reach(body, ground);
+    const u64 reach_reads = reads;
+    const f32 built = water::rim_reach(mesh);
+    CHECK(std::bit_cast<u32>(reach) == std::bit_cast<u32>(built));
+    if (built > 0.0f) ++with_rim;
+    // Fewer reads than the mesh's; none where the mesh has no rim to plan.
+    CHECK(reach_reads < mesh_reads);
+    if (mesh.rim == 0 && (body.fill || !(body.circle() || body.star))) CHECK(reach_reads == 0);
+    // A ring body's mesh reads the ground for its plan and once a vertex; the reach reads for the
+    // plan alone, the same reads, and none for a vertex.
+    if (body.circle() || body.star) CHECK(reach_reads == mesh_reads - mesh.positions.size());
+    // The plan reads a rim only at spacings whose rings alone keep under the budget: for the wide
+    // sea, whose samples shrink as the spacing grows, that is the kept spacing and one or two
+    // before it, each with at most 1.25 times the samples of the next, a sample read at most 26
+    // times. Reading the rim at every spacing the budget refused read it some ten times as often.
+    if (block.name == "wide") CHECK(reach_reads <= u64{mesh.edge} * 4 * 26);    MESSAGE(block.name << ": reach " << reach << " m, " << mesh.edge << " samples a ring, "
+                       << mesh.rings << " rings (" << mesh.rim << " rim), the ground read "
+                       << mesh_reads << " times for the mesh and " << reach_reads
+                       << " for the reach");
+  }
+  CHECK(with_rim == 5);  // the sea, the lake, the round, the tidal and the wide
+}
+
 TEST_CASE("outline index: over the outline, its rim and the sea past it, place for place") {
   // The same bodies, each indexed over a rectangle round its own shore and asked on a lattice
   // across it: inside the outline, on it, in the rim and past it, the sea where the bowl is below

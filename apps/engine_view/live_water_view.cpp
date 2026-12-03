@@ -146,8 +146,9 @@ bool baked_drawn_at(const void* context, bool channel, u32 index, f64 x, f64 z) 
     water::Body& b = f.body[index];
     bool ok = water::read_body(f.bodies[index], b, nullptr);
     // A rim is the mesh builder's to decide (water.cpp, `rim_height`: a wind, or an open body's
-    // tide or swell), so every body but a fill, which has none, has its mesh built and the rim
-    // read from it: the answer cannot drift from the builder's rule.
+    // tide or swell), so every body but a fill, which has none, has its rim's reach taken from the
+    // rings' plan the builder lays its mesh from (W249: the same bits as the built mesh's, without
+    // building it): the answer cannot drift from the builder's rule.
     const bool rim = !b.fill;
     if (ok && !f.ground_made) {
       f.ground_made = true;
@@ -157,10 +158,7 @@ bool baked_drawn_at(const void* context, bool channel, u32 index, f64 x, f64 z) 
       }
     }
     if (ok && b.fill) ok = water::fill_body(b, f.ground, nullptr);
-    if (ok && rim) {
-      water::Mesh mesh;
-      if (water::build_mesh(b, f.ground, mesh, nullptr)) f.rim_m[index] = water::rim_reach(mesh);
-    }
+    if (ok && rim) f.rim_m[index] = water::rim_reach(b, f.ground);
     // W246: where the outline cannot reach over the places the rule asks, with the rim it draws.
     if (ok)
       f.outline[index] =

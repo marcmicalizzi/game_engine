@@ -462,7 +462,80 @@ u32 rim_rings(const Body& body, const scene_gen::Ground& ground, const Vector<Ve
   return rings;
 }
 
+// **The rings' plan** of a circle or a star-shaped polygon (S100; water.md, "The mesh"): the edge's
+// samples, the spacing grown by a quarter until the rings and the rim keep under
+// `k_max_vertices`, the graded rings' offsets and the rim's. `build_mesh` lays its vertices from
+// it, and `rim_reach` (W249) takes the rim's reach from it without laying them.
+struct RingPlan {
+  f32 spacing = 0.0f;
+  f32 near = 0.0f;
+  f32 reach = 0.0f;  // the outline's furthest sample from the centre
+  u32 rings = 0;     // inside the outline, the edge's ring included
+  u32 rim = 0;
+  Vector<Vec2> edge;
+  Vector<f32> inner_offsets;  // a graded body's rings' distances from the outline (the longest ray)
+  Vector<f32> rim_offsets;
+};
+
+void plan_rings(const Body& body, const scene_gen::Ground& ground, RingPlan& p) {
+  p.spacing = spacing_for(body);
+  p.near = p.spacing;
+  for (;;) {
+    edge_samples(body, p.spacing, p.edge);
+    p.near = near_spacing_for(body, p.edge, p.spacing);
+    p.reach = 0.0f;
+    for (const Vec2& b : p.edge)
+      p.reach = std::max(p.reach, length2(b));
+    p.inner_offsets.clear();
+    if (p.near < p.spacing) {
+      // Graded (S100 stage B): rings from the outline until a quarter of a gap short of the centre.
+      for (f32 at = 0.0f; at + 0.25f * p.spacing < p.reach || p.inner_offsets.empty();
+           at += ring_step(at, p.near, p.spacing))
+        p.inner_offsets.push_back(at);
+      p.rings = p.inner_offsets.size();
+    } else {
+      p.rings = ring_count(p.edge, p.spacing);
+    }
+    // W249: rings that alone pass the budget pass it with any rim, so the spacing grows without the
+    // rim's ground reads; the spacing kept, and so the mesh, is the one it always was.
+    if (u64{p.edge.size()} * p.rings + 1 > k_max_vertices) {
+      p.spacing *= 1.25f;
+      continue;
+    }
+    // The swash's rim (S100): rings past the outline, over the bank the swash can run up, which
+    // the pool's water stage lifts to the sheet or takes under the ground. None without a wind or
+    // a tide, so such a body's mesh is the bytes it was.
+    p.rim = rim_rings(body, ground, p.edge, p.near, p.spacing, rim_height(body, p.edge),
+                      p.rim_offsets);
+    if (u64{p.edge.size()} * (p.rings + p.rim) + 1 <= k_max_vertices) break;
+    p.spacing *= 1.25f;
+  }
+}
+
+// The rim's outermost ring's point for edge sample `b`, as the mesh lays it.
+Vec2 rim_point(Vec2 b, f32 out_m) noexcept {
+  const f32 len = length2(b);
+  const f32 s = len > 0.0f ? (len + out_m) / len : 1.0f;
+  return Vec2{b.x * s, b.y * s};
+}
+
 }  // namespace
+
+f32 rim_reach(const Body& body, const scene_gen::Ground& ground) {
+  // A fill, a grid and a polygon that is not star-shaped are meshed with no rim (`build_mesh`).
+  if (body.fill || body.grid || (!body.circle() && !body.star)) return 0.0f;
+  RingPlan p;
+  plan_rings(body, ground, p);
+  if (p.rim == 0) return 0.0f;
+  // `rim_reach(const Mesh&)`'s arithmetic on the vertices the mesh would hold: the outermost rim
+  // ring's (first in the vertex order) against the edge's ring, which is the samples themselves.
+  f32 reach = 0.0f;
+  for (const Vec2& b : p.edge) {
+    const Vec2 o = rim_point(b, p.rim_offsets[p.rim - 1]);
+    reach = std::max(reach, std::sqrt(o.x * o.x + o.y * o.y) - std::sqrt(b.x * b.x + b.y * b.y));
+  }
+  return reach;
+}
 
 bool build_mesh(const Body& body, const scene_gen::Ground& ground, Mesh& out, std::string* error) {
   if (body.fill) {
@@ -475,37 +548,16 @@ bool build_mesh(const Body& body, const scene_gen::Ground& ground, Mesh& out, st
   }
   if (!body.circle() && !body.star) return build_polygon_mesh(body, ground, out, error);
   out = Mesh{};
-  f32 spacing = spacing_for(body);
-  Vector<Vec2> edge;
-  u32 rings = 0;
-  u32 rim = 0;
-  f32 near = spacing;
-  f32 reach = 0.0f;
-  Vector<f32> inner_offsets;  // a graded body's rings' distances from the outline (the longest ray)
-  Vector<f32> rim_offsets;
-  for (;;) {
-    edge_samples(body, spacing, edge);
-    near = near_spacing_for(body, edge, spacing);
-    reach = 0.0f;
-    for (const Vec2& b : edge)
-      reach = std::max(reach, length2(b));
-    inner_offsets.clear();
-    if (near < spacing) {
-      // Graded (S100 stage B): rings from the outline until a quarter of a gap short of the centre.
-      for (f32 at = 0.0f; at + 0.25f * spacing < reach || inner_offsets.empty();
-           at += ring_step(at, near, spacing))
-        inner_offsets.push_back(at);
-      rings = inner_offsets.size();
-    } else {
-      rings = ring_count(edge, spacing);
-    }
-    // The swash's rim (S100): rings past the outline, over the bank the swash can run up, which
-    // the pool's water stage lifts to the sheet or takes under the ground. None without a wind or
-    // a tide, so such a body's mesh is the bytes it was.
-    rim = rim_rings(body, ground, edge, near, spacing, rim_height(body, edge), rim_offsets);
-    if (u64{edge.size()} * (rings + rim) + 1 <= k_max_vertices) break;
-    spacing *= 1.25f;
-  }
+  RingPlan plan;
+  plan_rings(body, ground, plan);
+  const f32 spacing = plan.spacing;
+  const Vector<Vec2>& edge = plan.edge;
+  u32 rings = plan.rings;
+  const u32 rim = plan.rim;
+  const f32 near = plan.near;
+  const f32 reach = plan.reach;
+  const Vector<f32>& inner_offsets = plan.inner_offsets;
+  const Vector<f32>& rim_offsets = plan.rim_offsets;
   const u32 m = edge.size();
   out.spacing = spacing;
   out.near_spacing = near;
@@ -531,12 +583,8 @@ bool build_mesh(const Body& body, const scene_gen::Ground& ground, Mesh& out, st
   // next (so the first `edge` vertices bound the mesh, as the depth map's square takes them), at
   // an edge distance of 0; then the rings to the fan as they always were.
   for (u32 r = rim; r > 0; --r) {
-    for (u32 j = 0; j < m; ++j) {
-      const Vec2 b = edge[j];
-      const f32 len = length2(b);
-      const f32 s = len > 0.0f ? (len + rim_offsets[r - 1]) / len : 1.0f;
-      add(Vec2{b.x * s, b.y * s}, 0.0f);
-    }
+    for (u32 j = 0; j < m; ++j)
+      add(rim_point(edge[j], rim_offsets[r - 1]), 0.0f);
   }
   const u32 inner = rings - rim;
   for (u32 k = 0; k < inner; ++k) {

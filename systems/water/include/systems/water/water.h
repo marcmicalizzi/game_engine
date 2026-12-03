@@ -346,6 +346,13 @@ bool outline_near(const OutlineIndex& index, f64 x, f64 z) noexcept;
 // outermost ring, first in the vertex order, against the outline's ring, sample by sample along
 // the rays the mesh scales them on; the widest of them. 0 for a mesh with no rim.
 f32 rim_reach(const Mesh& mesh) noexcept;
+// **The same reach without the mesh** (W249; water_live.md, "Beside baked water"): the rings' plan
+// `build_mesh` lays its vertices from (the edge's samples, the spacing grown to the budget, the
+// rim's rings over the ground), and the reach `rim_reach(const Mesh&)` reads off the vertices,
+// taken by the same arithmetic from the samples, so the two are the same bits for every body; none
+// of the mesh's vertices, depths or triangles is made. 0 for a fill, a grid and a polygon that is
+// not star-shaped, which are meshed with no rim.
+f32 rim_reach(const Body& body, const scene_gen::Ground& ground);
 
 // **Whether a body is drawn at world (x, z)** (W223's question beside a live domain; water_live.md,
 // "Beside baked water"; here since W246, so that the bound and the answer it keeps are one
