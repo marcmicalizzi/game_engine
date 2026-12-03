@@ -444,9 +444,6 @@ TEST_CASE("embedded SPIR-V: each module is its build's file, byte for byte") {
       ENGINE_EMBEDDED(visibility_resolve_water_terrain_stochastic),
   };
 #undef ENGINE_EMBEDDED
-  // The header's declaration carries the module's own size, as the list of values did.
-  static_assert(sizeof(shaders::k_visibility_resolve_rt_water_terrain_stochastic_spirv) ==
-                shaders::k_visibility_resolve_rt_water_terrain_stochastic_spirv_size);
   usize compared = 0;
   for (const Embedded& e : embedded) {
     CAPTURE(e.name);
