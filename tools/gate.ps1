@@ -346,13 +346,21 @@ function Invoke-BudgetsFront {
   $inputs = Get-BudgetInputs -Root $Root -Preset 'msvc-release'
   $candidates = @(Get-ChildItem -LiteralPath $Logs -File -Filter '*-gate.verdict*.json' | ForEach-Object { $_.FullName })
   if ($completesPath) { $candidates += $completesPath }
-  $carry = if ($inputs.carryable) { Find-BudgetCarry -Digest $inputs.digest -Paths $candidates } else { $null }
+  # A pair's red is keyed also by the binary it was flown against (T253): this gate's, when it pairs.
+  $keptSha = ''
+  if ($BudgetPrevious) {
+    Import-Module (Join-Path $PSScriptRoot 'lib/FrameBudget.psm1') -Force
+    $k0 = Read-KeptBinary -Dir $BudgetPrevious
+    if ($k0.Ok) { $keptSha = $k0.Sha256 }
+  }
+  $carry = if ($inputs.carryable) { Find-BudgetCarry -Digest $inputs.digest -Paths $candidates -KeptSha $keptSha } else { $null }
   if ($carry) {
     $script:budgetCarry = $carry
     $script:result.steps['budgets'] = $carry.Step
     $script:result.budgets = [ordered]@{ state = $carry.State; carried_from = $carry.Path; carried_batch = $carry.Batch; rests_on = @('carried')
                                          wait_quiet_s = $BudgetWaitQuiet; flights = @($carry.Budgets.flights); inputs = $inputs
-                                         pair_chain = $(if ($carry.Budgets.PSObject.Properties['pair_chain']) { [int]$carry.Budgets.pair_chain } else { 0 }) }
+                                         pair_chains = $(if ($carry.Budgets.PSObject.Properties['pair_chains']) { $carry.Budgets.pair_chains } else { [ordered]@{} }) }
+    if ($carry.Budgets.PSObject.Properties['red_by_pair'] -and $carry.Budgets.red_by_pair) { $script:result.budgets.red_by_pair = $carry.Budgets.red_by_pair }
     "BUDGETS CARRIED from $($carry.Path) ($($carry.Batch)): $($carry.State), the release engine-view and every input the same bytes (digest $($inputs.digest.Substring(0, 16))); nothing flown $(Stamp)"
     return
   }
@@ -413,12 +421,28 @@ function Complete-Budgets {
   $b.state = Get-BudgetStepState -First $o.First -Busy $o.Busy -Again $again
   $b.rests_on = @('front', 'end')
   if ($kept) {
-    # The runs a pair completed, and how many merges in a row now rest on one (tools/after-gate.ps1
-    # records it with the binary it keeps; the absolute budgets end a chain at the next quiet flight).
-    $paired = @(Read-BudgetPairedRuns -Path (Join-Path $out2 'report.json'))
-    $b.paired_against = [ordered]@{ dir = $BudgetPrevious; commit = $kept.Commit; batch = $kept.Batch; engine_view_sha256 = $kept.Sha256; pair_chain = $kept.PairChain }
+    # The runs a pair completed, and for each how many merges in a row now rest on a pair
+    # (tools/after-gate.ps1 records the chains with the binary it keeps; a run at the budget file's
+    # tolerance.pair.chain_most is not paired again, and a run that passes by a flight of its own is
+    # back at zero, so is not named). Every side-by-side row, a CPU line's and a p99's included, is
+    # written as information for whoever decides an inconclusive run.
+    $report2 = Join-Path $out2 'report.json'
+    $paired = @(Read-BudgetPairedRuns -Path $report2)
+    $b.paired_against = [ordered]@{ dir = $BudgetPrevious; commit = $kept.Commit; batch = $kept.Batch; engine_view_sha256 = $kept.Sha256; pair_chains = $kept.PairChains }
     $b.paired_runs = $paired
-    if ($paired.Count -and $b.state -eq 'green') { $b.rests_on = @('front', 'end', 'pair'); $b.pair_chain = $kept.PairChain + 1 }
+    $b.pair_lines = @(Read-BudgetPairLines -Path $report2)
+    if ($paired.Count -and $b.state -eq 'green') {
+      $b.rests_on = @('front', 'end', 'pair')
+      $chains = [ordered]@{}
+      foreach ($id in @($paired | Sort-Object)) { $chains[$id] = $(if ($kept.PairChains.ContainsKey($id)) { [int]$kept.PairChains[$id] } else { 0 }) + 1 }
+      $b.pair_chains = $chains
+    }
+    # A pair's red is carried as a quiet over is, keyed also by the binary it was flown against
+    # (Find-BudgetCarry -KeptSha): recorded when the end flight's red rests on a pair and no quiet over.
+    $pairOver = @(Read-BudgetPairedRuns -Path $report2 -Verdict 'pair-over')
+    if ($b.state -eq 'red' -and $pairOver.Count -and -not @(Read-BudgetPairedRuns -Path $report2 -Verdict 'over').Count) {
+      $b.red_by_pair = [ordered]@{ runs = $pairOver; engine_view_sha256 = $kept.Sha256 }
+    }
   }
   # The busy runs' watts are the end flight's (T259).
   $endPower = Read-BudgetBoardPower -Path (Join-Path $out2 'report.json')

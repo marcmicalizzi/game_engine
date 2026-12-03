@@ -445,7 +445,7 @@ Write-Host 'a busy flight judged by a pair (T253)'
 function New-PairBudget {
   $pb = New-Budget
   $pb.tolerance | Add-Member -NotePropertyName pair -NotePropertyValue ([pscustomobject]@{
-    gpu = [pscustomobject]@{ median = [pscustomobject]@{ pct = 3; ms = 0.02 } } })
+    gpu = [pscustomobject]@{ median = [pscustomobject]@{ pct = 3; ms = 0.02 } }; chain_most = 3 })
   $pb
 }
 # Four flights, previous, tip, tip, previous, each judged as one would be, then as a pair.
@@ -458,6 +458,10 @@ function Test-Pair($pb, $p1, $t1, $t2, $p2, $pins = $null) {
 function Busy([double]$total, [double]$p99 = 4.0, [string]$session = 'locked') { New-Summary -total $total -totalP99 $p99 -quiet $false -session $session }
 $pb = New-PairBudget
 Test-That 'the flights fly previous, tip, tip, previous' { ((Get-PairOrder | ForEach-Object { "$($_.Side)-$($_.N)" }) -join ',') -eq 'previous-1,tip-1,tip-2,previous-2' }
+Test-That 'after one unjudged warm-up flight of the previous binary, which is never a side' {
+  $all = @(Get-PairFlights)
+  (($all | ForEach-Object { "$($_.Side)-$($_.N):$($_.Exe):$($_.Judged)" }) -join ',') -eq 'warmup-0:previous:False,previous-1:previous:True,tip-1:tip:True,tip-2:tip:True,previous-2:previous:True'
+}
 Test-That 'and keep their records as <id>.<side>-<n>.jsonl' { (Split-Path -Leaf (Get-PairJsonl 'X' 'run' 'tip' 2)) -eq 'run.tip-2.jsonl' }
 $floor = Get-PairFloor $pb 'gpu' 'median'
 Test-That 'a line within the floor of a steady previous is within' { (Get-PairLineState -Previous @(2.40, 2.42) -Tip @(2.41, 2.44) -Floor $floor).State -eq 'within' }
@@ -488,6 +492,38 @@ $held = [pscustomobject]@{ Asked = $true; Applied = $true; Held = $true; Cpu = 4
 $slipped = [pscustomobject]@{ Asked = $true; Applied = $true; Held = $false; Cpu = 4; Thread = 1; Looks = 3; Why = 'moved' }
 $r = Test-Pair $pb (Busy 2.40) (Busy 2.41) (Busy 2.44) (Busy 2.42) @($slipped, $held, $held, $held)
 Test-That 'a previous flight whose frame thread pin did not hold leaves the pair unread' { $r.Verdict -eq 'busy' -and $r.Pair.Why -match 'pin' }
+# The frame thread's median moved with others' CPU by up to 21 % on the floor's nights, so a CPU line
+# is never paired into a pass: it stays inconclusive, its difference said for whoever decides.
+$cpuBudget = New-PairBudget
+$cpuBudget.tolerance.pair | Add-Member -NotePropertyName cpu -NotePropertyValue ([pscustomobject]@{}) -Force
+$r = Test-Pair $cpuBudget (Busy 2.0 | ForEach-Object { $_.cpu_ms.median = 0.90; $_ }) (Busy 2.0 | ForEach-Object { $_.cpu_ms.median = 0.91; $_ }) `
+  (Busy 2.0 | ForEach-Object { $_.cpu_ms.median = 0.92; $_ }) (Busy 2.0 | ForEach-Object { $_.cpu_ms.median = 0.90; $_ })
+Test-That 'a CPU median over in both tip flights stays inconclusive, unpaired, with the difference said' {
+  $p = @($r.Pair.Rows | Where-Object { $_.Line -eq 'cpu_ms' })[0]
+  $r.Verdict -eq 'busy' -and $p.State -eq 'unpaired' -and $null -eq $p.Floor -and [math]::Abs($p.Difference - 0.015) -lt 1e-9
+}
+# A chain of pairs has an end (tolerance.pair.chain_most, 3 in the test's budget): a previous binary
+# whose run rests on fewer pairs is a reference, one whose run rests on that many is not.
+$r = Test-Pair $pb (Busy 2.40) (Busy 2.41) (Busy 2.44) (Busy 2.42)
+$under = Test-FrameBudgetPair -Budget $pb -Run $pb.runs[0] -TipResults @((Test-FrameBudgetRun -Budget $pb -Run $pb.runs[0] -Summary (Busy 2.41)), (Test-FrameBudgetRun -Budget $pb -Run $pb.runs[0] -Summary (Busy 2.44))) `
+  -TipSummaries @((Busy 2.41), (Busy 2.44)) -PreviousResults @((Test-FrameBudgetRun -Budget $pb -Run $pb.runs[0] -Summary (Busy 2.40)), (Test-FrameBudgetRun -Budget $pb -Run $pb.runs[0] -Summary (Busy 2.42))) `
+  -PreviousSummaries @((Busy 2.40), (Busy 2.42)) -Chain 2
+$at = Test-FrameBudgetPair -Budget $pb -Run $pb.runs[0] -TipResults @((Test-FrameBudgetRun -Budget $pb -Run $pb.runs[0] -Summary (Busy 2.41)), (Test-FrameBudgetRun -Budget $pb -Run $pb.runs[0] -Summary (Busy 2.44))) `
+  -TipSummaries @((Busy 2.41), (Busy 2.44)) -PreviousResults @((Test-FrameBudgetRun -Budget $pb -Run $pb.runs[0] -Summary (Busy 2.40)), (Test-FrameBudgetRun -Budget $pb -Run $pb.runs[0] -Summary (Busy 2.42))) `
+  -PreviousSummaries @((Busy 2.40), (Busy 2.42)) -Chain 3
+Test-That 'a pair against a run two pairs deep, under the chain''s end, completes it' { $r.Verdict -eq 'paired' -and $under.Verdict -eq 'paired' -and $under.Pair.Chain -eq 2 }
+Test-That 'one against a run at the chain''s end stays inconclusive, saying the chain and that it needs a flight of its own' {
+  $at.Verdict -eq 'busy' -and $at.Pair.Why -match 'rests on 3 pairs in a row' -and $at.Pair.Why -match 'chain_most 3' -and $at.Pair.Why -match 'passes by itself' -and
+    @($at.Pair.Rows)[0].State -eq 'within'
+}
+Test-That 'a budget file with no pair floor pairs nothing: a busy over stays inconclusive' {
+  (Test-Pair (New-Budget) (Busy 2.40) (Busy 2.41) (Busy 2.44) (Busy 2.42)).Verdict -eq 'busy'
+}
+Test-That 'a budget file whose pair floor has no chain''s end is refused' {
+  $nc = New-PairBudget
+  $nc.tolerance.pair = [pscustomobject]@{ gpu = $nc.tolerance.pair.gpu }
+  try { Assert-FrameBudget $nc; $false } catch { $_.Exception.Message -match 'chain_most' }
+}
 # A drift several merges long, each binary 3 % dearer than the last: every busy pair is within the
 # floor and completes its gate, and the next quiet flight of the last binary is over its budget,
 # because the absolute budget never moved with the chain.
@@ -509,12 +545,28 @@ try {
   $fakeExe = Join-Path $keptDir ('engine-view' + $(if ($IsWindows -or $env:OS -eq 'Windows_NT') { '.exe' } else { '' }))
   Set-Content -LiteralPath $fakeExe -Value 'not an engine'
   Test-That 'a folder with no record is no previous binary' { $k = Read-KeptBinary -Dir $keptDir; -not $k.Ok -and $k.Why -match 'no kept\.json' }
-  $rec = New-KeptRecord -Exe $fakeExe -Commit '0123456789abcdef0123' -Batch 'b99' -Budgets ([pscustomobject]@{ state = 'green'; rests_on = @('front', 'pair'); pair_chain = 2 })
-  $rec | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $keptDir 'kept.json')
-  Test-That 'one whose record names its bytes is, and says its commit, batch and chain' {
+  $keptFile = Join-Path $keptDir 'kept.json'
+  $rec = New-KeptRecord -Exe $fakeExe -Commit '0123456789abcdef0123' -Batch 'b99' -Budgets ([pscustomobject]@{ state = 'green'; rests_on = @('front', 'pair'); pair_chains = [pscustomobject]@{ 'scene-1080p' = 2 } })
+  $rec | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $keptFile
+  Test-That 'one whose record names its bytes is, and says its commit, batch and each run''s chain' {
     $k = Read-KeptBinary -Dir $keptDir
-    $k.Ok -and $k.Commit -eq '0123456789abcdef0123' -and $k.PairChain -eq 2 -and $k.Said -match '0123456789ab \(b99\)' -and $k.Said -match '2 in a row'
+    $k.Ok -and $k.Commit -eq '0123456789abcdef0123' -and $k.PairChains['scene-1080p'] -eq 2 -and $k.Said -match '0123456789ab \(b99\)' -and $k.Said -match 'scene-1080p \(2 in a row\)'
   }
+  Test-That 'a gate that recorded no chains keeps an empty map, which reads as every run at zero' {
+    $e = New-KeptRecord -Exe $fakeExe -Commit 'c' -Budgets ([pscustomobject]@{ state = 'green'; rests_on = @('front') })
+    $e.budgets.pair_chains.Count -eq 0
+  }
+  # A record missing a field, or of a binary whose budgets were not green, is no reference.
+  $good = Get-Content -LiteralPath $keptFile -Raw
+  $noChains = $good | ConvertFrom-Json
+  $noChains.budgets.PSObject.Properties.Remove('pair_chains')
+  $noChains | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $keptFile
+  Test-That 'one whose record lacks its pair chains is refused, never read as a chain of zero' { $k = Read-KeptBinary -Dir $keptDir; -not $k.Ok -and $k.Why -match 'pair_chains' }
+  $notGreen = $good | ConvertFrom-Json
+  $notGreen.budgets.state = 'inconclusive'
+  $notGreen | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $keptFile
+  Test-That 'one whose budgets were not decided green is refused' { $k = Read-KeptBinary -Dir $keptDir; -not $k.Ok -and $k.Why -match "'inconclusive', not green" }
+  Set-Content -LiteralPath $keptFile -Value $good
   Add-Content -LiteralPath $fakeExe -Value 'rebuilt'
   Test-That 'one whose engine-view is not the bytes its record names is refused' { $k = Read-KeptBinary -Dir $keptDir; -not $k.Ok -and $k.Why -match 'not the' }
 } finally { Remove-Item -Recurse -Force -LiteralPath $keptDir -ErrorAction SilentlyContinue }
@@ -556,10 +608,10 @@ Test-That 'and every baseline in it says which session state it was flown in' {
   -not (@($plan.runs) | ForEach-Object { $run = $_; $run.budgets.PSObject.Properties | Where-Object { $_.Value.baseline.session -ne $_.Name } })
 }
 
-Test-That 'and holds the pair''s floor T253 measured: the GPU and CPU medians, and no p99, which a pair cannot hold' {
+Test-That 'and holds the pair''s floor T253 measured: the GPU median only (no CPU line, no p99, which a pair cannot hold), and the chain''s end' {
   $plan = Read-FrameBudget -Path $committed
-  $null -ne (Get-PairFloor $plan 'gpu' 'median') -and $null -ne (Get-PairFloor $plan 'cpu' 'median') -and
-    $null -eq (Get-PairFloor $plan 'gpu' 'p99') -and $null -eq (Get-PairFloor $plan 'cpu' 'p99')
+  $null -ne (Get-PairFloor $plan 'gpu' 'median') -and $null -eq (Get-PairFloor $plan 'cpu' 'median') -and
+    $null -eq (Get-PairFloor $plan 'gpu' 'p99') -and $null -eq (Get-PairFloor $plan 'cpu' 'p99') -and $plan.tolerance.pair.chain_most -eq 3
 }
 
 Write-Host 'the script over summaries it did not fly'
@@ -649,7 +701,7 @@ try {
   # budget file with the test's floor (the locked total re-baselined above is 2.0, limit 2.25).
   $pairBudget = Join-Path $scratch 'pair-budgets.json'
   $pp = Read-FrameBudget -Path $budgetFile
-  $pp.tolerance | Add-Member -NotePropertyName pair -NotePropertyValue ([pscustomobject]@{ gpu = [pscustomobject]@{ median = [pscustomobject]@{ pct = 3; ms = 0.02 } } })
+  $pp.tolerance | Add-Member -NotePropertyName pair -NotePropertyValue ([pscustomobject]@{ gpu = [pscustomobject]@{ median = [pscustomobject]@{ pct = 3; ms = 0.02 } }; chain_most = 3 })
   $pp | ConvertTo-Json -Depth 12 | Set-Content $pairBudget
   function Write-Pair([string]$dir, [double[]]$totals) {
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
@@ -659,6 +711,10 @@ try {
       @('{"repeat":0,"frame":0}', ($s | ConvertTo-Json -Depth 12 -Compress)) | Set-Content (Get-PairJsonl $dir 'scene-1080p' $f.Side $f.N)
       $i++
     }
+    # The previous binary's warm-up flight, kept beside the four and never read as a side: a cold
+    # one, far slower, which would make any pair it entered unsteady.
+    $w = Get-PairFlights | Where-Object { -not $_.Judged }
+    @('{"repeat":0,"frame":0}', ((New-Summary -total 9.99 -cull 0.9 -quiet $false) | ConvertTo-Json -Depth 12 -Compress)) | Set-Content (Get-PairJsonl $dir 'scene-1080p' $w.Side $w.N)
   }
   $pairWithin = Join-Path $scratch 'pair-within'
   Write-Pair $pairWithin @(2.40, 2.41, 2.44, 2.42)

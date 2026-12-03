@@ -54,9 +54,15 @@ function Assert-FrameBudget($budget) {
     }
   }
   # The pair's floor (T253) is optional, and so is each statistic in it: one with no floor is never
-  # held by a pair. One that is there needs both parts.
+  # held by a pair. One that is there needs both parts. A floor comes with its chain's end,
+  # `chain_most` (a whole number, 1 or more): a run whose previous binary rests on that many pairs in
+  # a row is not paired again (Test-FrameBudgetPair), so a floor never governs a run without one.
   if ($null -ne $budget.tolerance.pair) {
+    $most = $budget.tolerance.pair.PSObject.Properties['chain_most']
+    $whole = ($null -ne $most) -and (($most.Value -is [long]) -or ($most.Value -is [int]))
+    if (-not $whole -or [long]$most.Value -lt 1) { throw 'frame-budget: tolerance.pair needs chain_most, a whole number of 1 or more' }
     foreach ($kp in $budget.tolerance.pair.PSObject.Properties) {
+      if ($kp.Name -eq 'chain_most') { continue }
       if ($kp.Name -notin @('gpu', 'cpu')) { throw "frame-budget: tolerance.pair.$($kp.Name) is not gpu or cpu" }
       foreach ($sp in $kp.Value.PSObject.Properties) {
         if ($sp.Name -notin $script:Stats) { throw "frame-budget: tolerance.pair.$($kp.Name).$($sp.Name) is not median or p99" }
@@ -558,17 +564,31 @@ $script:PairOrder = @(
 # The four flights of a pair, in the order they fly: previous, tip, tip, previous.
 function Get-PairOrder { return $script:PairOrder }
 
+# Every flight a pair makes, in order: first one unjudged warm-up flight of the previous binary
+# (`<id>.warmup-0.jsonl`, kept and never a side), then the four of Get-PairOrder. The kept binary has
+# never run from its kept folder and the driver's own pipeline cache is per executable path, while
+# the tip has flown in the same gate already; a cold first previous flight compiling in its judged
+# frames (a specialization first met past the run's warm-up frames) would be slower and bias the pair
+# toward a pass.
+function Get-PairFlights {
+  return @([pscustomobject]@{ Side = 'warmup'; N = 0; Exe = 'previous'; Judged = $false }) +
+    @($script:PairOrder | ForEach-Object { [pscustomobject]@{ Side = $_.Side; N = $_.N; Exe = $_.Side; Judged = $true } })
+}
+
 # A pair flight's records: `<id>.<side>-<n>.jsonl` in the flight's directory.
 function Get-PairJsonl([string]$Dir, [string]$Id, [string]$Side, [int]$N) { return (Join-Path $Dir "$Id.$Side-$N.jsonl") }
 
 <#
   The previous gated binary a pair flies beside the tip: the folder tools/after-gate.ps1 -CopyTo
   wrote, with the record it keeps there, `kept.json` (New-KeptRecord): the commit and batch, the
-  engine-view's SHA-256, and the budgets' state of the gate that kept it, with `pair_chain`, how many
-  gated binaries in a row, this one included, had their budgets completed by a pair rather than by
-  their own flight (said beside every pair, so a run of them is seen; the absolute budgets are what
-  ends one, at the next quiet flight). A folder with no record, or whose engine-view is not the bytes
-  the record names, is no previous binary: Ok is false and Why says so.
+  engine-view's SHA-256, and the budgets' state of the gate that kept it, with `pair_chains`, for
+  each run that rests on a pair, how many gated binaries in a row, this one included, had that run
+  completed by a pair rather than by a flight of its own (a run not named is at zero). A pair against
+  a run whose chain has reached the budget file's `tolerance.pair.chain_most` is not read
+  (Test-FrameBudgetPair -Chain): the run needs a flight that passes by itself, which resets its chain.
+  A folder with no record, a record missing a field, one whose budgets were not green (a binary
+  merged past an inconclusive or red step by hand is no reference), or whose engine-view is not the
+  bytes the record names, is no previous binary: Ok is false and Why says so.
 #>
 $script:KeptFormat = 'engine.kept-binary.v1'
 # The engine-view of a folder of binaries, by its name on either system (`engine-view.exe` first),
@@ -584,7 +604,7 @@ function Find-KeptEngineView([string]$Dir) {
 function Read-KeptBinary {
   [CmdletBinding()]
   param([Parameter(Mandatory)] [string]$Dir)
-  $no = { param([string]$why) [pscustomobject]@{ Ok = $false; Why = $why; Exe = ''; Sha256 = ''; Commit = ''; Batch = ''; PairChain = 0; Said = '' } }
+  $no = { param([string]$why) [pscustomobject]@{ Ok = $false; Why = $why; Exe = ''; Sha256 = ''; Commit = ''; Batch = ''; PairChains = @{}; Said = '' } }
   $exe = Find-KeptEngineView -Dir $Dir
   if (-not $exe) { return (& $no "no engine-view in $Dir") }
   $file = Join-Path $Dir 'kept.json'
@@ -592,33 +612,44 @@ function Read-KeptBinary {
   try { $k = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json } catch { return (& $no "kept.json in $Dir does not read: $($_.Exception.Message)") }
   Set-StrictMode -Off
   if ($k.format -ne $script:KeptFormat -or -not $k.engine_view_sha256) { return (& $no "kept.json in $Dir is not $script:KeptFormat with an engine_view_sha256") }
+  # Every field a pair rests on is there, or the record is no reference: a missing chain read as
+  # zero would let a run that rests on pairs be paired again without end.
+  if (-not $k.commit -or $null -eq $k.budgets -or $null -eq $k.budgets.PSObject.Properties['pair_chains'] -or $null -eq $k.budgets.PSObject.Properties['state']) {
+    return (& $no "kept.json in $Dir lacks its commit or its budgets' state and pair_chains")
+  }
+  if ("$($k.budgets.state)" -ne 'green') { return (& $no "the binary kept in $Dir had budgets '$($k.budgets.state)', not green: only a binary whose budgets were decided green is a reference") }
   $sha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
   if ($sha -ne "$($k.engine_view_sha256)".ToLowerInvariant()) { return (& $no "the engine-view in $Dir is $($sha.Substring(0, 16)), not the $("$($k.engine_view_sha256)".Substring(0, 16)) its kept.json names") }
-  $chain = if ($k.budgets -and $null -ne $k.budgets.pair_chain) { [int]$k.budgets.pair_chain } else { 0 }
+  $chains = @{}
+  if ($null -ne $k.budgets.pair_chains) { foreach ($p in $k.budgets.pair_chains.PSObject.Properties) { $chains["$($p.Name)"] = [int]$p.Value } }
   $commit = "$($k.commit)"
   $said = 'the gated binary of {0} ({1}), engine-view {2}' -f $commit.Substring(0, [math]::Min(12, $commit.Length)), $k.batch, $sha.Substring(0, 16)
-  if ($chain -gt 0) { $said += ", itself completed by a pair ($chain in a row)" }
-  return [pscustomobject]@{ Ok = $true; Why = ''; Exe = $exe; Sha256 = $sha; Commit = $commit; Batch = "$($k.batch)"; PairChain = $chain; Said = $said }
+  $resting = @($chains.Keys | Where-Object { $chains[$_] -gt 0 } | Sort-Object)
+  if ($resting.Count) { $said += ", itself resting on pairs: $(@($resting | ForEach-Object { "$_ ($($chains[$_]) in a row)" }) -join ', ')" }
+  return [pscustomobject]@{ Ok = $true; Why = ''; Exe = $exe; Sha256 = $sha; Commit = $commit; Batch = "$($k.batch)"; PairChains = $chains; Said = $said }
 }
 
 # The record tools/after-gate.ps1 writes beside the binary it keeps (Read-KeptBinary reads it): the
-# budgets' pair chain is the kept gate's: one more than its previous binary's when its budgets rested
-# on a pair, zero when they were flown (or carried) without one.
+# budgets' pair chains are the kept gate's (tools/gate.ps1, Complete-Budgets): a run completed by a
+# pair is one more than its previous binary's, a run that passed by a flight of its own is not named
+# (zero). A verdict that records none (a gate that paired nothing) keeps an empty map.
 function New-KeptRecord {
   [CmdletBinding()]
   param([Parameter(Mandatory)] [string]$Exe, [string]$Commit = '', [string]$Batch = '', [string]$Verdict = '', $Budgets = $null)
   Set-StrictMode -Off
-  $rests = @(); $chain = 0; $state = ''
+  $rests = @(); $chains = [ordered]@{}; $state = ''
   if ($Budgets) {
     $state = "$($Budgets.state)"
     $rests = @($Budgets.rests_on | ForEach-Object { "$_" })
-    if ($null -ne $Budgets.pair_chain) { $chain = [int]$Budgets.pair_chain }
+    $pc = if ($Budgets -is [Collections.IDictionary]) { $Budgets['pair_chains'] } else { $Budgets.pair_chains }
+    if ($pc -is [Collections.IDictionary]) { foreach ($n in @($pc.Keys | Sort-Object)) { $chains["$n"] = [int]$pc[$n] } }
+    elseif ($null -ne $pc) { foreach ($p in @($pc.PSObject.Properties | Sort-Object Name)) { $chains["$($p.Name)"] = [int]$p.Value } }
   }
   return [ordered]@{
     format = $script:KeptFormat; commit = $Commit; batch = $Batch; verdict = $Verdict
     engine_view = (Split-Path -Leaf $Exe); engine_view_sha256 = (Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash.ToLowerInvariant()
     kept = (Get-Date).ToString('s', [Globalization.CultureInfo]::InvariantCulture)
-    budgets = [ordered]@{ state = $state; rests_on = $rests; pair_chain = $chain }
+    budgets = [ordered]@{ state = $state; rests_on = $rests; pair_chains = $chains }
   }
 }
 
@@ -636,11 +667,14 @@ function Get-PairFloor($Budget, [string]$Kind, [string]$Stat) {
 function Get-PairLineState {
   [CmdletBinding()]
   param([double[]]$Previous, [double[]]$Tip, $Floor)
-  if ($null -eq $Floor -or $Previous.Count -ne 2 -or $Tip.Count -ne 2) {
+  if ($Previous.Count -ne 2 -or $Tip.Count -ne 2) {
     return [pscustomobject]@{ State = 'unpaired'; Difference = $null; Floor = $null }
   }
   $pm = ($Previous[0] + $Previous[1]) / 2.0
   $tm = ($Tip[0] + $Tip[1]) / 2.0
+  # A statistic with no floor (a CPU median, any p99) is never held by a pair; its difference is
+  # still said, as information for whoever decides the inconclusive run.
+  if ($null -eq $Floor) { return [pscustomobject]@{ State = 'unpaired'; Difference = $tm - $pm; Floor = $null } }
   $f = $pm * [double]$Floor.pct / 100.0 + [double]$Floor.ms
   $d = $tm - $pm
   $steady = [math]::Abs($Previous[0] - $Previous[1]) -le $f -and [math]::Abs($Tip[0] - $Tip[1]) -le $f
@@ -660,7 +694,7 @@ function Test-FrameBudgetPair {
         [Parameter(Mandatory)] [object[]]$TipResults, [Parameter(Mandatory)] [object[]]$TipSummaries,
         [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]]$PreviousResults,
         [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]]$PreviousSummaries,
-        [string]$Against = '')
+        [string]$Against = '', [int]$Chain = 0)
   $add = { param($res, $pair, [string]$note)
     $res | Add-Member -NotePropertyName Pair -NotePropertyValue $pair -Force
     $res | Add-Member -NotePropertyName PairedAgainst -NotePropertyValue $Against -Force
@@ -691,6 +725,7 @@ function Test-FrameBudgetPair {
   if ($overRows.Count -eq 0 -and $unpinned.Count -eq 0) { $res.Verdict = 'pass'; return (& $add $res $null 'each line under its limit in a tip flight') }
   $why = ''
   if ($unpinned.Count -gt 0) { $why = 'a flight''s frame thread pin did not hold' }
+  elseif ($t2.Device -ne $t1.Device -or $t2.Session -ne $t1.Session) { $why = 'the two tip flights differ in device or session state' }
   foreach ($p in $PreviousResults) {
     if ($why) { break }
     if ($p.Verdict -in @('reconstructed', 'malformed', 'failed')) { $why = "a previous flight is $($p.Verdict)" }
@@ -716,7 +751,19 @@ function Test-FrameBudgetPair {
     'busy' { 'the pair is unsteady or holds a line it cannot pair: inconclusive' }
     default { 'over only on a busy machine, and within the floor of the previous binary flown beside it' }
   }
-  return (& $add $res ([pscustomobject]@{ Rows = $pairRows; Why = '' }) "$note$(if ($Against) { " ($Against)" })")
+  # A chain of pairs has an end: a previous binary whose run already rests on chain_most pairs in a
+  # row is no reference for one more, or a line could creep a floor a merge with no flight of its own
+  # ever judging it. The rows are still read (a dearer one is still red); a pass by the pair is not.
+  # (A budget file with no pair floor pairs nothing, so its missing chain_most never decides.)
+  $pairTol = $Budget.tolerance.PSObject.Properties['pair']
+  $most = if ($null -ne $pairTol -and $null -ne $pairTol.Value -and $null -ne $pairTol.Value.PSObject.Properties['chain_most']) { [int]$pairTol.Value.chain_most } else { 0 }
+  $why = ''
+  if ($res.Verdict -eq 'paired' -and $Chain -ge [int]$most) {
+    $res.Verdict = 'busy'
+    $why = "the previous binary's run rests on $Chain pairs in a row, the chain's end (tolerance.pair.chain_most $most): the run needs a flight that passes by itself"
+    $note = "not paired: $why; inconclusive"
+  }
+  return (& $add $res ([pscustomobject]@{ Rows = $pairRows; Why = $why; Chain = $Chain }) "$note$(if ($Against) { " ($Against)" })")
 }
 
 # The gate's exit code over every run's result: 5 when any run was not a native measurement
@@ -799,7 +846,7 @@ function Format-FrameBudgetReport {
     if ($r.PSObject.Properties['Pair'] -and $null -ne $r.Pair) {
       $out += ''
       if ($r.PSObject.Properties['PairedAgainst'] -and $r.PairedAgainst) { $out += "Paired against $($r.PairedAgainst)." }
-      if ($r.Pair.Why) { $out += "The pair was not read: $($r.Pair.Why)." }
+      if ($r.Pair.Why) { $out += "The pair does not complete the run: $($r.Pair.Why)." }
       if (@($r.Pair.Rows).Count -gt 0) {
         $out += '| line | stat | previous 1 | previous 2 | tip 1 | tip 2 | tip - previous | floor | |'
         $out += '|---|---|---|---|---|---|---|---|---|'
@@ -894,4 +941,4 @@ Export-ModuleMember -Function Read-FrameBudget, Assert-FrameBudget, Get-FrameBud
   Read-FrameCpu, Get-CpuModes, Format-CpuModes, Get-FrameCpuChoice, Resolve-FrameCpu, Get-CpuCounts,
   Set-FrameThreadPin, Test-FrameThreadPin, Close-FrameThreadPin, Format-FramePin,
   ConvertFrom-GpuEngineSamples, Read-GpuOthersShare, Get-GpuShareSummary, Format-GpuShare,
-  Get-PairOrder, Get-PairJsonl, Find-KeptEngineView, Read-KeptBinary, New-KeptRecord, Get-PairFloor, Get-PairLineState, Test-FrameBudgetPair, Get-MeasuredValue, Get-BudgetLines
+  Get-PairOrder, Get-PairFlights, Get-PairJsonl, Find-KeptEngineView, Read-KeptBinary, New-KeptRecord, Get-PairFloor, Get-PairLineState, Test-FrameBudgetPair, Get-MeasuredValue, Get-BudgetLines

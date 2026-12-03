@@ -79,9 +79,10 @@ What it says:
 - **The frame thread's median is the line that is over.** Every busy verdict of the night was
   `cpu_ms`'s median over its limit (the unlocked limits are 0.351 to 0.784 ms); the GPU lines were
   over in no median. It moved with others' CPU: false differences up to 0.058 ms (21 % of 0.276)
-  and sides that disagree by up to 0.22 ms. Its floor is the absolute CPU tolerance's own (25 % +
-  0.1 ms), so a pair never passes what a quiet flight's limit would not, and a side that moves more
-  than that makes the pair unsteady.
+  and sides that disagree by up to 0.22 ms. The branch first gave it a floor equal to the absolute
+  CPU tolerance (25 % + 0.1 ms); the second read took it out, since a floor that wide cannot tell a
+  20 % regression from others' CPU (below), so the re-reads that follow, made against that first
+  floor, are what it would have done, not what the committed file does.
 
 Re-read as pairs through `tools/frame-budget.ps1 -FromSummaries` (A as previous, B as tip) against
 that floor: `endless-surround3-rt` is **paired** (`cpu_ms` over in all four flights, 0.93 to 0.98
@@ -112,13 +113,59 @@ of 0.274) and `endless-surround3-rt` **passes**, its third flight under every li
 
 ## The floor, and what a pair completes
 
-Over the six runs flown as pairs on the two rounds, the pair completed or passed five and left one
-inconclusive (unsteady on the frame thread), where 17 of the 24 flights, each judged alone as a
-gate's flight is, were busy and so inconclusive; none read `pair-over`, which on one binary would have been a
-false red. The budget file's `tolerance.pair` holds a GPU median floor of **3 % + 0.02 ms** (more
-than twice the largest false difference either round measured on every line), a CPU median floor
-of **25 % + 0.1 ms** (the absolute CPU tolerance; the false differences reached 21 % and 13 %), and
-**no p99**. What would move it: the overlook's and the static world's floors (owed), a pair flown
-by a gate with its four flights back to back (narrower, if anything, than these spread over up to
-half an hour each), and a quiet night's floor, which nobody needs, since a quiet flight is held to
-the absolute budget.
+Every judged GPU median of every run-pair, read again from the rounds' per-line tables (92 lines of
+six run-pairs; the second reader's scratch analysis, the records read as data). On the 16 lines of
+0.5 ms or more:
+
+| round | run | line | mean (ms) | false difference d | sides' spreads |
+|---|---|---|---|---|---|
+| r1 | endless-surround3-rt | terrain_upload | 0.770 | -0.017 ms, 2.18 % | 0.52 %, 0.08 % |
+| r2 | endless-surround3-rt | terrain_upload | 0.771 | -0.012 ms, 1.56 % | 1.88 %, 0.07 % |
+| r1 | endless-1080p-csm | total | 0.987 | +0.010 ms, 1.04 % | 0.25 %, 0.91 % |
+| r1 | endless-surround3-rt | resolve | 2.309 | +0.011 ms, 0.46 % | 0.37 %, 0.27 % |
+| r2 | endless-surround3-rt | resolve | 2.289 | +0.010 ms, 0.45 % | 0.99 %, 1.09 % |
+| r1 | erg-walk-1080p-rt | total | 0.707 | +0.003 ms, 0.45 % | 1.15 %, 0.67 % |
+| | the other ten (`rt`, `total` and `resolve` of the three-screen runs) | | 0.65 to 4.47 | 0.34 % or less | 0.76 % or less |
+
+On the 76 lines under 0.5 ms the largest false difference was 0.011 ms (`terrain_upload` of
+`endless-1080p-csm`, 0.487 ms) and the largest side spread the same 0.011 ms. Twice the largest
+relative difference on the lines of 0.5 ms or more is 4.4 %, rounded up 4.5 %, and twice the largest
+absolute one below is 0.021 ms, so neither term of the committed floor can be tightened from this
+data alone; together they hold every measured line with a margin of more than two (on the 0.770 ms
+`terrain_upload`, 0.043 ms against 0.017). **The budget file's `tolerance.pair` holds that GPU
+median floor, 3 % + 0.02 ms, and nothing else**: no p99 (above), and no CPU line, since a floor
+that passes the frame thread's own false differences (21 % and 13 %) would pass a regression of
+20 % on a busy machine, which a budget exists to catch; a CPU line over in both tip flights stays
+inconclusive, its pair's difference said ([ADR-0085](../adr/0085-a-busy-budget-run-is-judged-by-a-pair.md)).
+`tolerance.pair.chain_most` (3) bounds how many merges in a row one run may rest on pairs.
+
+Over the six runs flown as pairs on the two rounds, the pair as the branch first committed it
+(with a CPU median floor) completed or passed five and left one inconclusive; both runs it
+*completed* were completed by `cpu_ms` alone, so under the committed floor those two stay
+inconclusive, and the GPU lines, over in no busy flight of either night, completed nothing: what a
+pair completes on the gate is still to be seen on real binaries. None read `pair-over`, which on one
+binary would have been a false red. What would move the floor: the overlook's and the static
+world's floors (owed), a pair flown by a gate with its flights back to back (narrower, if anything,
+than these spread over up to half an hour each), and a quiet night's floor, which nobody needs,
+since a quiet flight is held to the absolute budget.
+
+## The frame thread: which statistic might hold (for T277)
+
+The frame thread's per-frame `cpu_ms` from every flight's records (1,201 or 7,201 frames each), at
+the 10th and 25th percentiles and the median; the false difference d = mean(tip) / mean(previous) - 1
+of each run-pair, and each side's own spread, relative:
+
+| round | run | p10 d (sides) | p25 d (sides) | median d (sides) |
+|---|---|---|---|---|
+| r1 | endless-1080p-csm | +0.5 % (6.7, 5.1) | +0.7 % (10.7, 8.4) | +2.9 % (31.0, 29.7) |
+| r1 | endless-surround3-rt | -12.9 % (5.3, 18.4) | -6.4 % (4.4, 11.1) | -1.5 % (4.7, 5.3) |
+| r1 | erg-walk-1080p-rt | +6.8 % (35.7, 22.7) | +17.6 % (42.2, 30.2) | +20.9 % (58.1, 29.5) |
+| r1 | erg-walk-surround3-rt | +11.8 % (42.9, 18.9) | +12.5 % (42.1, 16.1) | +9.0 % (48.9, 21.1) |
+| r2 | endless-surround3-rt | -4.9 % (0.3, 9.9) | -9.9 % (3.3, 16.5) | -12.8 % (1.7, 26.8) |
+| r2 | erg-walk-surround3-rt | -14.4 % (24.1, 23.4) | -12.1 % (24.8, 23.2) | -12.7 % (19.3, 23.1) |
+
+The 10th percentile is the best of the three (largest false difference 14.4 % against the median's
+20.9 % and the 25th percentile's 17.6 %), and none holds: the sides of one binary moved by up to
+43 % at every statistic, so the wall time of a pinned thread beside others' CPU is not a quantity a
+pair can hold. Row T277 starts from the 10th percentile and from what does not move with others'
+work: the thread's own CPU time or cycles rather than its wall time.

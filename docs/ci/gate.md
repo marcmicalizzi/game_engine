@@ -286,28 +286,46 @@ them, and its follow-up flew them at 09:58 beside another project's build, twice
 
 ### A busy end flight judged by a pair
 
+**Proposed, not in use: the coordinator does not pass `-BudgetPrevious` until
+[ADR-0085](../adr/0085-a-busy-budget-run-is-judged-by-a-pair.md) is accepted by the owner**, and a
+gate without it behaves exactly as before (the scenarios hold every earlier case unchanged).
+
 A run over its budget only on a busy machine was inconclusive twice over (exit 4 at the front, 4
 again at the end) and waited for a quiet machine nobody can promise (T253, the owner, 2026-11-30).
 With `-BudgetPrevious <dir>` the end flight is a **pair**: `tools/frame-budget.ps1 -Run <the busy
-runs> -Previous <dir>` flies each run four times, the previous gated binary and the tip in the
-order previous, tip, tip, previous, one GPU lock a flight, both with the tree's `ddc` named, and
-judges each line the tip is over its limit on side by side against the budget file's
-`tolerance.pair` floor ([bench](../subsystems/bench.md#a-busy-flight-judged-by-a-pair) has the
-rule and the floor's measurement). The step's states follow from the end flight's exit as before:
-a run the pair completes (`paired`) is green, one a steady pair finds dearer than the floor
-(`pair-over`) is red, an unsteady pair or a line with no floor (a p99, which the floor does not
-hold) inconclusive, and **a tip flight over on a quiet machine is red whatever the pair says**: the
-absolute budgets stay what a quiet flight is held to, so a drift several merges long, each step
-within the floor, is caught by the next quiet flight. The verdict's `budgets` gains
-`paired_against` (the folder, commit, batch, engine-view SHA-256 and that binary's own chain),
-`paired_runs`, and, when a pair completed a run and the step is green, `rests_on` `front, end, pair`
-and `pair_chain`: one more than the previous binary's, so a run of merges whose budgets each rested
-on a pair is counted where `tools/after-gate.ps1` keeps it (`kept.json`, below) and said beside the
-next pair. A red by a pair is not carried by a later gate of the same bytes
-(`Get-BudgetRedWhy`): it is a verdict of the tip against one previous binary, which the digest does
-not hold. The front flight stays a flight of the tip alone: a pair costs four flights a run, and
-only the busy runs pay it.
+runs> -Previous <dir>` flies each run five times, one unjudged warm-up flight of the previous gated
+binary (its first flight from the kept folder, whose driver cache is cold) and then the previous
+binary and the tip in the order previous, tip, tip, previous, one GPU lock a flight, all with the
+tree's `ddc` named, and judges each line the tip is over its limit on side by side against the
+budget file's `tolerance.pair` floor ([bench](../subsystems/bench.md#a-busy-flight-judged-by-a-pair)
+has the rule and the floor's measurement). The step's states follow from the end flight's exit as
+before: a run the pair completes (`paired`) is green, one a steady pair finds dearer than the floor
+(`pair-over`) is red, and everything else is inconclusive: an unsteady pair, **a CPU line or a p99,
+which the floor does not hold** (the frame thread's median moved by up to 21 % between two sides of
+one binary on the floor's night, so a pair cannot tell a regression from others' CPU), and a run
+whose chain has ended (below). **A tip flight over on a quiet machine is red whatever the pair
+says**: the absolute budgets stay what a quiet flight is held to.
 
+The verdict's `budgets` gains `paired_against` (the folder, commit, batch, engine-view SHA-256 and
+that binary's own chains), `paired_runs`, `pair_lines` (every side-by-side row of the end flight,
+a CPU line's and a p99's included, with its difference and its floor or none: information for
+whoever decides an inconclusive run, deciding nothing), and, when a pair completed a run and the
+step is green, `rests_on` `front, end, pair` and `pair_chains`: for each run a pair completed, one
+more than the previous binary's chain for it. `tools/after-gate.ps1` keeps the chains in
+`kept.json`, and **a chain has an end**: a run whose previous binary's chain has reached the budget
+file's `tolerance.pair.chain_most` (3) is not paired again, so its busy over stays inconclusive,
+saying the chain's length and that it needs a flight that passes by itself; a run that passes by a
+flight of its own is not named, which is its chain back at zero. A previous binary whose kept
+budgets were not green (a merge past an inconclusive or red step by hand), or whose `kept.json`
+lacks a field, is no reference: the end flight flies alone and the console says why.
+
+**A pair's red is carried as a quiet over is.** `Get-BudgetRedWhy` keeps a `pair-over` carryable,
+and the verdict records `red_by_pair` (the runs and the SHA-256 of the binary they were flown
+against) when the end flight's red rests on a pair and no quiet over; `Find-BudgetCarry -KeptSha`
+passes such a red over only for a gate that pairs against a binary of another SHA-256, so a gate of
+the same bytes against the same kept binary, or against none, carries the red and flies nothing.
+The front flight stays a flight of the tip alone: a pair costs five flights a run, and only the
+busy runs pay it.
 ## The card's occupancy by pass
 
 **The gate records how much of each pass the card works and how much it waits** (roadmap T260; the
@@ -570,9 +588,9 @@ repository whose `tools/` are stand-ins:
 `tools/after-gate.ps1` refuses (exit 2) as the table says. Then main is fast-forwarded (never a
 merge commit), the release binaries are copied out whole (the next batch's "main" side of a pair,
 into a `-CopyTo` that holds this copy and nothing older, with `kept.json` beside it: the commit,
-the batch, the verdict's path, the engine-view's SHA-256 and the verdict's budgets, their state,
-`rests_on` and `pair_chain`, which the next gate's `-BudgetPrevious` checks the bytes against and
-reads the chain from, `KEPT` on the console), installed into the local folder's
+the batch, the verdict's file name (no path of the machine), the engine-view's SHA-256 and the verdict's budgets, their state,
+`rests_on` and `pair_chains`, which the next gate's `-BudgetPrevious` checks the bytes against and
+reads the chains from, `KEPT` on the console), installed into the local folder's
 `bin-interactive` (a file in use by a running session is reported as NOT INSTALLED and left;
 nothing is forced and no process is stopped; each installed file is compared with its source by
 hash), the SDK is exported from the gate worktree **with `<verdict's folder>/<batch>-sdk-export.cwd`

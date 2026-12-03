@@ -35,13 +35,7 @@
           "why": "T253's floor (docs/experiments/budget-pair-floor-2026-12-03.md): one gated binary flown against itself A B B A on a busy night; the largest false difference of a GPU median was 2.2 % of a 0.77 ms pass (0.017 ms) and 0.013 ms of a 4.47 ms total, so this floor holds every measured line with a margin of more than two. No p99 is held by a pair: two flights of one binary in the same mode set a chain pass's p99 0.2 ms apart on steady sides."
         }
       },
-      "cpu": {
-        "median": {
-          "pct": 25,
-          "ms": 0.1,
-          "why": "T253's floor: the frame thread's median moved with others' CPU (20 to 100 % on the night), a false difference of up to 21 % (0.058 ms of 0.276), with sides that disagreed by up to 0.22 ms; the floor is the absolute tolerance's own, so a pair is never looser than a quiet flight's limit."
-        }
-      }
+      "chain_most": 3
     }
   },
   "occupancy": [

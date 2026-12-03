@@ -13,12 +13,15 @@
 
   -Previous <dir> flies every run as a pair (T253; docs/subsystems/bench.md, "A busy flight judged
   by a pair"): the engine-view tools/after-gate.ps1 -CopyTo kept in <dir> (checked against the hash
-  its kept.json records) and the tip, previous, tip, tip, previous, one GPU lock a flight, both with
-  --ddc <-Ddc, default <repo>/ddc>; a line over only on a busy machine in both tip flights is judged
-  side by side against the budget file's tolerance.pair floor: within completes the run (paired,
-  exit 0), dearer on steady sides is red (pair-over, exit 1), anything else stays inconclusive (4).
-  A tip flight over on a quiet machine is red whatever the pair. -FromSummaries re-reads a kept
-  pair by its `<id>.tip-1.jsonl`; a pair never re-baselines.
+  its kept.json records) and the tip: one unjudged warm-up flight of the previous binary, then
+  previous, tip, tip, previous, one GPU lock a flight, all with --ddc <-Ddc, default <repo>/ddc>; a
+  line over only on a busy machine in both tip flights is judged side by side against the budget
+  file's tolerance.pair floor (a GPU median only: a CPU line and a p99 have none): within completes
+  the run (paired, exit 0) unless the previous binary's run already rests on tolerance.pair.chain_most
+  pairs in a row; dearer on steady sides is red (pair-over, exit 1); anything else stays
+  inconclusive (4). A tip flight over on a quiet machine is red whatever the pair. -FromSummaries
+  re-reads a kept pair by its `<id>.tip-1.jsonl` (with -Previous for the chains); a pair never
+  re-baselines.
 
   For every run of the budget file (or those -Run names) it takes the machine-wide GPU lock, runs
   `engine-view --offscreen --benchmark` with the run's scene, path, resolution and flags and
@@ -125,14 +128,16 @@ if (-not $FromSummaries) {
   # tools/after-gate.ps1 recorded when it kept it, and one derived-data root for both sides.
   $previousExe = ''
   $against = ''
+  $pairChains = @{}
   if ($Previous) {
     if ($Rebaseline) { throw 'frame-budget: -Previous flies a pair, which judges a difference and never sets a budget' }
     $kept = Read-KeptBinary -Dir $Previous
     if (-not $kept.Ok) { throw "frame-budget: -Previous $($Previous): $($kept.Why)" }
     $previousExe = $kept.Exe
     $against = $kept.Said
+    $pairChains = $kept.PairChains
     if (-not $Ddc) { $Ddc = Join-Path $Root 'ddc' }
-    Write-Host "frame-budget: each run a pair, previous, tip, tip, previous, against $against; --ddc $Ddc for both"
+    Write-Host "frame-budget: each run a pair, a warm-up flight of the previous binary, then previous, tip, tip, previous, against $against; --ddc $Ddc for both"
   }
   # The adapter, before anything is flown: a machine the budgets are not for measures nothing.
   $smi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
@@ -151,6 +156,16 @@ if (-not $FromSummaries) {
 }
 
 function Get-Measured($summary, [string]$stat) { if ($summary.gpu_ms.total) { [double]$summary.gpu_ms.total.$stat } else { 0.0 } }
+
+# (A re-reading of a pair takes -Previous only for the chains its kept.json records, so a run at the
+# chain's end is not read as paired here either.)
+if ($FromSummaries -and $Previous) {
+  $kept = Read-KeptBinary -Dir $Previous
+  if (-not $kept.Ok) { throw "frame-budget: -Previous $($Previous): $($kept.Why)" }
+  $against = $kept.Said
+  $pairChains = $kept.PairChains
+}
+if ($null -eq $pairChains) { $pairChains = @{} }
 
 # No material pack: a budget is a function of the tree, never of whether this checkout has fetched
 # or generated one (T103; docs/subsystems/materials.md, "Where the hosts find it"). The variable is
@@ -350,12 +365,17 @@ foreach ($r in $runs) {
   # fails fails the run; a previous one that fails leaves the pair unread (Test-FrameBudgetPair).
   $flown = @{}
   $tipFailed = $null
-  foreach ($f in (Get-PairOrder)) {
+  foreach ($f in (Get-PairFlights)) {
     $tag = "$($f.Side)-$($f.N)"
     $jsonl = Get-PairJsonl $dir $r.id $f.Side $f.N
+    if (-not $f.Judged) {
+      # The previous binary's warm-up flight: flown and kept, never read as a side.
+      if (-not $FromSummaries) { $null = Invoke-BudgetFlight $previousExe $r $jsonl $tag }
+      continue
+    }
     $flight = $null
     if (-not $FromSummaries) {
-      $flight = Invoke-BudgetFlight $(if ($f.Side -eq 'tip') { $Exe } else { $previousExe }) $r $jsonl $tag
+      $flight = Invoke-BudgetFlight $(if ($f.Exe -eq 'tip') { $Exe } else { $previousExe }) $r $jsonl $tag
       $fail = Get-FlightFailure $r $flight
       if ($fail) {
         if ($f.Side -eq 'tip') { $tipFailed = $fail; break }
@@ -371,7 +391,8 @@ foreach ($r in $runs) {
   if ($bad) { $results += $bad.Result; Write-RunLine $r $bad.Result $null; continue }
   $prevs = @($flown['previous-1'], $flown['previous-2'])
   $result = Test-FrameBudgetPair -Budget $plan -Run $r -TipResults @($tips | ForEach-Object { $_.Result }) -TipSummaries @($tips | ForEach-Object { $_.Summary }) `
-    -PreviousResults @($prevs | ForEach-Object { $_.Result }) -PreviousSummaries @($prevs | Where-Object { $null -ne $_.Summary } | ForEach-Object { $_.Summary }) -Against $against
+    -PreviousResults @($prevs | ForEach-Object { $_.Result }) -PreviousSummaries @($prevs | Where-Object { $null -ne $_.Summary } | ForEach-Object { $_.Summary }) -Against $against `
+    -Chain $(if ($pairChains.ContainsKey("$($r.id)")) { [int]$pairChains["$($r.id)"] } else { 0 })
   $results += $result
   Write-RunLine $r $result $tips[0].Summary
 }

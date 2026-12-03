@@ -492,13 +492,34 @@ function Read-BudgetBusyRuns {
 function Read-BudgetPairedRuns {
   <#
   .SYNOPSIS
-    The ids of the runs a frame-budget report.json holds as completed by a pair (Verdict 'paired',
-    T253): over only on a busy machine and within the floor of the previous binary flown beside them.
+    The ids of the runs a frame-budget report.json holds with -Verdict (default 'paired', T253: over
+    only on a busy machine and within the floor of the previous binary flown beside them; 'pair-over'
+    for the runs a steady pair found dearer).
+  #>
+  param([Parameter(Mandatory)][string]$Path, [string]$Verdict = 'paired')
+  if (-not (Test-Path -LiteralPath $Path)) { return @() }
+  try { $r = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop } catch { return @() }
+  @(@($r) | Where-Object { $_ -and $_.PSObject.Properties['Verdict'] -and $_.Verdict -eq $Verdict } | ForEach-Object { "$($_.Id)" })
+}
+
+function Read-BudgetPairLines {
+  <#
+  .SYNOPSIS
+    Every side-by-side row a frame-budget report.json holds (T253), one object a row: run, line,
+    statistic, the difference tip - previous, the floor (null for a statistic a pair never holds: a
+    CPU median, any p99) and its state. The gate writes them to its verdict as information for whoever
+    decides an inconclusive run; they decide nothing there.
   #>
   param([Parameter(Mandatory)][string]$Path)
   if (-not (Test-Path -LiteralPath $Path)) { return @() }
   try { $r = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop } catch { return @() }
-  @(@($r) | Where-Object { $_ -and $_.PSObject.Properties['Verdict'] -and $_.Verdict -eq 'paired' } | ForEach-Object { "$($_.Id)" })
+  @(foreach ($run in @($r)) {
+      if (-not $run -or -not $run.PSObject.Properties['Pair'] -or $null -eq $run.Pair) { continue }
+      foreach ($p in @($run.Pair.Rows)) {
+        if ($null -eq $p) { continue }
+        [ordered]@{ run = "$($run.Id)"; line = "$($p.Line)"; stat = "$($p.Stat)"; difference_ms = $p.Difference; floor_ms = $p.Floor; state = "$($p.State)" }
+      }
+    })
 }
 
 function Get-BudgetRedWhy {
@@ -516,10 +537,9 @@ function Get-BudgetRedWhy {
       Where-Object { $_.Verdict -notin 'pass', 'paired' })
   $unmeasured = @($notPass | Where-Object { $_.Verdict -notin 'over', 'pair-over' })
   if ($unmeasured.Count) { return "red by a run that did not measure: $(@($unmeasured | ForEach-Object { "$($_.Id) $($_.Verdict)" }) -join ', ')" }
-  # A pair's red (T253) is a verdict of the tip against one previous binary, which the digest does not
-  # hold: a gate of the same tip flies it again, beside whatever binary is the previous one then.
-  $pairOver = @($notPass | Where-Object { $_.Verdict -eq 'pair-over' })
-  if ($pairOver.Count) { return "red by a pair against the previous binary, which the inputs do not hold: $(@($pairOver | ForEach-Object { $_.Id }) -join ', ')" }
+  # A pair's red (T253, 'pair-over') is a verdict of the tip against one kept binary, and is carried as
+  # a quiet over is: the gate records that binary's SHA-256 beside it (budgets.red_by_pair), and
+  # Find-BudgetCarry passes it over only for a gate that pairs against another binary.
   if (-not $notPass.Count) { return 'red with no run over in its report' }
   ''
 }
@@ -622,9 +642,12 @@ function Find-BudgetCarry {
     while it flew, or of another digest is passed over. A red is carried as surely as a green: a
     quiet over is a verdict of those bytes, and flying them again would retry a check into passing.
     So when decided verdicts of the digest disagree, the newest red stands over any green, older or
-    newer (S3); the gate marks a red that is not a quiet over not carryable (Get-BudgetRedWhy).
+    newer (S3); the gate marks a red that is not a quiet over or a pair's not carryable (Get-BudgetRedWhy).
+    A red that rests only on a pair (budgets.red_by_pair, T253) is keyed by the kept binary as well:
+    it is passed over by a gate that pairs against a binary of another SHA-256 (-KeptSha), and carried
+    by every other gate of the digest, one that pairs against nothing included.
   #>
-  param([Parameter(Mandatory)][string]$Digest, [string[]]$Paths = @())
+  param([Parameter(Mandatory)][string]$Digest, [string[]]$Paths = @(), [string]$KeptSha = '')
   $best = $null
   foreach ($p in @($Paths | Where-Object { $_ } | Select-Object -Unique)) {
     if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { continue }
@@ -634,6 +657,8 @@ function Find-BudgetCarry {
     try { if ("$($b.inputs.digest)" -ne $Digest -or -not $b.inputs.carryable -or "$($b.state)" -notin 'green', 'red') { continue } } catch { continue }
     $ended = if ($v.PSObject.Properties['ended']) { "$($v.ended)" } else { '' }
     $isRed = "$($b.state)" -eq 'red'
+    if ($isRed -and $KeptSha -and $b.PSObject.Properties['red_by_pair'] -and $b.red_by_pair -and
+        "$($b.red_by_pair.engine_view_sha256)".ToLowerInvariant() -ne $KeptSha.ToLowerInvariant()) { continue }
     if ($best -and ($best.Red -and -not $isRed)) { continue }
     if ($best -and ($best.Red -eq $isRed) -and $ended -le $best.Ended) { continue }
     $best = [pscustomobject]@{ Path = $p; Verdict = $v; Ended = $ended; Red = $isRed }
@@ -848,5 +873,5 @@ Export-ModuleMember -Function Get-GateFilters, Get-WeakerCardFilter, Get-ReachFa
   Get-CTestList, Get-ReachSelection, Get-ReachAdded, ConvertTo-CommandLine, Read-CTestLog,
   Test-NoCaseByDesign, Get-SuiteState, Get-RerunPlan, Test-RunExplained, Get-IntegrityFindings, Read-ContainerVerdict,
   Read-LegVerdict, Get-WorktreeDirt, Get-TreeLitter, Get-TreeEntries, Start-GateProcess, Get-GateSteps, Get-BudgetStepState,
-  Read-BudgetBusyRuns, Read-BudgetPairedRuns, Get-BudgetRedWhy, Get-BudgetInputs, Find-BudgetCarry, Get-FoldPlan, Get-OpenStepsText,
+  Read-BudgetBusyRuns, Read-BudgetPairedRuns, Read-BudgetPairLines, Get-BudgetRedWhy, Get-BudgetInputs, Find-BudgetCarry, Get-FoldPlan, Get-OpenStepsText,
   Get-CaptureRaw, Remove-CaptureRaw, Read-BudgetBoardPower, Format-OccupancyLines
