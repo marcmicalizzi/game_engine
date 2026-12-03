@@ -3,7 +3,7 @@
 - **Status:** Proposed
 - **Date:** 2026-12-02
 - **Plan references:** docs/plan/05-simulation.md §5.15 (the capability inventory's "Fluids and water surfaces"), docs/plan/11-performance-principles.md §11.4 (branch-free hot paths and `constexpr` dispatch) and §11.10 (absent capabilities are free). Builds on [ADR-0083](0083-the-mixed-tier-wakes-tiles-against-the-baked-answer.md) (decision 2 and its consequences, the question its acceptance left to a later record), [ADR-0080](0080-water-carries-a-state.md) (decisions 4, 5, 10 and 11) and [ADR-0081](0081-a-frame-records-the-ticks-a-simulation-owes.md) (decision 1, a tick's length in state time).
-- **Docs touched:** `docs/experiments/steep-slope-form.md` (W258), `docs/experiments/live-falls-grounding.md` and `docs/subsystems/water_state.md` ("Falls live in the mixed tier (W256)"), `docs/adr/README.md`, `docs/roadmap.md` (W255, W257, W258, W259)
+- **Docs touched:** `docs/experiments/steep-slope-form.md` (W258), `docs/experiments/live-falls-grounding.md` and `docs/subsystems/water_state.md` ("Falls live in the mixed tier (W256)"), `docs/adr/README.md`, `docs/roadmap.md` (W255, W257, W258, W259, W260, W261)
 
 ## Context
 
@@ -170,14 +170,14 @@ If taken as recommended:
 
 ## The work that follows
 
-1. Read whole one reconstruction mend, Maranzoni and Tomirotti's two parts through a readable copy, Costabile and Maranzoni's Manning adjustment, and one steep-slope experiment's numbers.
-2. In the reference, W258's first three cases on today's scheme as reported cases.
-3. The mend in the reference, held by the still lake and the uniform sheet in the conventional form.
+1. Read whole one reconstruction mend (W260), Maranzoni and Tomirotti's two parts through a readable copy, Costabile and Maranzoni's Manning adjustment, and one steep-slope experiment's numbers.
+2. In the reference, W258's first three cases on today's scheme as reported cases (W260).
+3. The mend in the reference (W260), held by the still lake and the uniform sheet in the conventional form.
 4. The friction law as a compile-time variant, held by the rough uniform case.
 5. The steep-slope form as a compile-time variant in the reference, with the per-step form pass, held by W258's cases 1 to 5; the trusted angle confirmed on the measured numbers.
 6. The card's variants, held to the reference; the form pass and its tile lists; seams between forms; a steep reach's domain or its shared sub-steps.
 7. The links (W255, W257), with lips opened at run time and a landing time a launch.
-8. Routing on step-pool and cascade reaches between live places.
+8. Routing (W261) on step-pool and cascade reaches between live places.
 9. The owner's scene (W259), once the outlet under a head and the dam's removal as an event are grounded and built.
 
 ## Revisit when
