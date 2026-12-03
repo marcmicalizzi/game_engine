@@ -1,8 +1,8 @@
 // The deformed-vertex pool (docs/plan/04-renderer.md §4.3, ADR-0026 decision 7, experiment E25):
 // one compute pass per frame that writes deformed positions for **the clusters of the current LOD
-// cut only**, so deformation costs the cut and not the source mesh. One 128-thread workgroup per
-// entry of one run of the cull pass's visible list, dispatched indirectly from that run's own
-// count word, so no CPU ever sees how big the cut is.
+// cut only**, so deformation costs the cut and not the source mesh. One workgroup of
+// `k_deform_group` threads (64, below) per entry of one run of the cull pass's visible list,
+// dispatched indirectly from that run's own count word, so no CPU ever sees how big the cut is.
 //
 // A thread reads the cluster's rest-pose vertex off the mesh's 16-bit grid, applies the
 // instance's deformer, and writes `pool[base + local]` — the block `deform_alloc.slang` gave
@@ -67,6 +67,21 @@
 #include "scene.slang"
 #include "field_rest.slang"
 #include "water_waves.slang"
+
+// **The pass's group is as wide as a cluster** (R303; docs/experiments/deform-dispatch.md, "The
+// group's width"). A builder's cluster holds at most 64 vertices unless its build asks for more
+// (`ClusterLodOptions::max_vertices`, 1 to 255), and on the forest 95.8 % of the placed entries
+// hold 49 to 64, so a group of 128 left at least half of its threads with no vertex for nearly
+// every entry it ran. A group of 64 covers a default cluster in one step; a wider one is walked in
+// steps of the group, every loop of both entry points striding by this one constant, and it writes
+// the same bytes at any width because no thread reads another's vertex. It is a **measurement
+// constant**: a module compiled with `DEFORM_GROUP_THREADS` defined is the other side of a pair
+// (`deform_group128.slang`, the test module at the width this pass had before R303, which
+// `deform_tests.cpp` holds to the same pool bytes).
+#ifndef DEFORM_GROUP_THREADS
+#define DEFORM_GROUP_THREADS 64
+#endif
+static const uint k_deform_group = DEFORM_GROUP_THREADS;
 
 // Mirrors gfx::MorphParams (48 bytes): the scene's morph stream, one block behind one address
 // because `DeformParams` is a 128-byte push block and six more addresses do not fit in it.
@@ -922,7 +937,7 @@ void live_water_vertex(WaterLiveGrid grid, float3 rest, out float3 moved, out fl
 }
 
 [shader("compute")]
-[numthreads(128, 1, 1)]
+[numthreads(k_deform_group, 1, 1)]
 void deform_main(uint3 group : SV_GroupID, uint3 group_thread : SV_GroupThreadID) {
   uint* count_word = (uint*)g_params.visible_count;
   // Dispatched folded from the run's count (T165; the renderer's "deform args" pass): the bound
@@ -969,7 +984,7 @@ void deform_main(uint3 group : SV_GroupID, uint3 group_thread : SV_GroupThreadID
       level = ((TerrainLevelDesc*)g_params.terrain)[instance.terrain - 1];
       have_level = level.a.heights != 0;
     }
-    for (uint i = group_thread.x; i < cluster.vertex_count; i += 128) {
+    for (uint i = group_thread.x; i < cluster.vertex_count; i += k_deform_group) {
       float3 moved;
       float3 normal;
       const uint vertex = cluster.vertex_offset + i;
@@ -1001,7 +1016,7 @@ void deform_main(uint3 group : SV_GroupID, uint3 group_thread : SV_GroupThreadID
     // every vertex at the bed plus the depth the state holds this frame, and nothing else moves it.
     if (deform.cache != 0) {
       const WaterLiveGrid grid = ((WaterLiveGrid*)deform.cache)[0];
-      for (uint i = group_thread.x; i < cluster.vertex_count; i += 128) {
+      for (uint i = group_thread.x; i < cluster.vertex_count; i += k_deform_group) {
         const uint vertex = cluster.vertex_offset + i;
         float3 moved;
         float3 normal;
@@ -1017,7 +1032,7 @@ void deform_main(uint3 group : SV_GroupID, uint3 group_thread : SV_GroupThreadID
     WaterSurface* surface = (WaterSurface*)deform.joints;
     const float clock = asfloat(deform.first_part);
     const float tide_phase = asfloat(deform.first_channel);
-    for (uint i = group_thread.x; i < cluster.vertex_count; i += 128) {
+    for (uint i = group_thread.x; i < cluster.vertex_count; i += k_deform_group) {
       const uint vertex = cluster.vertex_offset + i;
       float3 moved = load_quantized_position(mesh, vertex);
       uint normal_word = 0u;
@@ -1047,7 +1062,7 @@ void deform_main(uint3 group : SV_GroupID, uint3 group_thread : SV_GroupThreadID
   }
   if ((deform.stages & k_deform_stage_flora) != 0) {
     const bool field = (deform.stages & k_deform_flora_field) != 0;
-    for (uint i = group_thread.x; i < cluster.vertex_count; i += 128) {
+    for (uint i = group_thread.x; i < cluster.vertex_count; i += k_deform_group) {
       float3 moved;
       uint normal_word;
       if (field) {
@@ -1063,7 +1078,7 @@ void deform_main(uint3 group : SV_GroupID, uint3 group_thread : SV_GroupThreadID
     }
     return;
   }
-  for (uint i = group_thread.x; i < cluster.vertex_count; i += 128) {
+  for (uint i = group_thread.x; i < cluster.vertex_count; i += k_deform_group) {
     float3 moved;
     float3 normal;
     deform_vertex(mesh, deform, cluster, pair.y, i, moved, normal);
@@ -1084,7 +1099,7 @@ void deform_main(uint3 group : SV_GroupID, uint3 group_thread : SV_GroupThreadID
 // is how many clusters its mesh has. The block is at the 128-byte limit the renderer allows, and
 // those two are the fields the cut dispatch uses for exactly the same two purposes.
 [shader("compute")]
-[numthreads(128, 1, 1)]
+[numthreads(k_deform_group, 1, 1)]
 void deform_cache_main(uint3 group : SV_GroupID, uint3 group_thread : SV_GroupThreadID) {
   const uint local_cluster = group.x;
   if (local_cluster >= g_params.max_entries) return;
@@ -1101,7 +1116,7 @@ void deform_cache_main(uint3 group : SV_GroupID, uint3 group_thread : SV_GroupTh
   const ClusterDesc cluster = clusters[cluster_index];
 
   DeformCacheVertex* cache = (DeformCacheVertex*)deform.cache;
-  for (uint i = group_thread.x; i < cluster.vertex_count; i += 128) {
+  for (uint i = group_thread.x; i < cluster.vertex_count; i += k_deform_group) {
     const uint vertex = cluster.vertex_offset + i;
     float3 position = load_quantized_position(mesh, vertex);
     float3 normal = rest_normal(mesh, vertex, position);

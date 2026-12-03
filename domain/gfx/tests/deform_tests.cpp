@@ -47,6 +47,7 @@
 #include <shaders/cluster_sw_raster.spv.h>
 #include <shaders/cluster_vertex.spv.h>
 #include <shaders/deform.spv.h>
+#include <shaders/deform_group128.spv.h>
 #include <shaders/ray_visibility.spv.h>
 #include <string>
 
@@ -150,12 +151,12 @@ struct DeformScene {
   Vector<u32> slot_table;          // the CPU's copy of what the allocator would have written
   u32 cut_vertices = 0;            // what the cut's blocks take: the pool's occupancy
 
-  bool create(const gfx::Device& device, u32 grid, u32 deform_kind, std::string* error) {
+  bool create(const gfx::Device& device, u32 grid, u32 deform_kind, std::string* error,
+              const geometry::ClusterLodOptions& options = {}) {
     Vector<Vec3> positions;
     Vector<u32> indices;
     make_terrain(grid, 10.0f, positions, indices);
-    if (!geometry::build_cluster_lod(positions, indices, geometry::ClusterLodOptions{}, lod, error))
-      return false;
+    if (!geometry::build_cluster_lod(positions, indices, options, lod, error)) return false;
 
     const f32 fov_y = radians(60.0f);
     const Mat4 projection = perspective_reversed_z(fov_y, static_cast<f32>(k_w) / k_h, znear);
@@ -524,6 +525,184 @@ TEST_CASE("deform: the identity deformer draws exactly what the rigid instance d
   gfx::destroy_buffer(device, host);
   for (gfx::BufferResource& v : vis)
     gfx::destroy_buffer(device, v);
+  device.destroy();
+}
+
+// R303 (docs/experiments/deform-dispatch.md, "The group's width"): the pool pass's group is 64
+// threads wide, and a cluster wider than the group is walked in steps of it. Held here against the
+// same source compiled at the 128 it had before (`deform_group128.slang`): both modules run every
+// per-vertex loop of `deform_main` — the procedural chain (the wave), a terrain level with no
+// table, a water body with no surface, a tree and a field with no motion — over a cut built with
+// clusters of up to 255 vertices, so one is wider than either group, and each loop's pool and
+// normal-pool bytes must be the same word for word, every block of the cut written, and nothing
+// past it. A stride that disagrees with the group leaves a wide cluster's tail unwritten. (The
+// live water loop needs a grid and is held by its own case below at the shipped width.)
+TEST_CASE("deform: the pool pass writes the same bytes at a group of 64 and of 128") {
+  gfx::Device device;
+  std::string error;
+  if (!gfx_test::open_device(device)) return;
+
+  geometry::ClusterLodOptions wide;
+  wide.max_vertices = 255;
+  wide.max_triangles = 256;
+  DeformScene scene;
+  REQUIRE_MESSAGE(scene.create(device, 97, gfx::k_deform_wave, &error, wide), error);
+  u32 widest = 0;
+  for (const u32 c : scene.cut)
+    widest = std::max(widest, scene.lod.mesh.clusters[c].vertex_count);
+  // Wider than the old group too, so both modules take more than one step over it.
+  REQUIRE_MESSAGE(widest > 128, "the widest cluster of the cut holds " << widest << " vertices");
+
+  constexpr u32 k_stages[] = {
+      gfx::k_deform_stage_procedural | gfx::k_deform_wave,
+      gfx::k_deform_stage_terrain,
+      gfx::k_deform_stage_water,
+      gfx::k_deform_stage_flora,
+      gfx::k_deform_stage_flora | gfx::k_deform_flora_field,
+  };
+  constexpr u32 k_stage_count = sizeof(k_stages) / sizeof(k_stages[0]);
+  const char* stage_names[k_stage_count] = {"chain (wave)", "terrain", "water", "tree", "field"};
+  gfx::DeformDesc descs[k_stage_count] = {};
+  for (u32 s = 0; s < k_stage_count; ++s)
+    descs[s].stages = k_stages[s];
+
+  constexpr gfx::BufferUsage k_storage = gfx::BufferUsage::Storage;
+  const gfx::BufferUsage k_normal_usage = k_storage | gfx::BufferUsage::ShaderDeviceAddress |
+                                          gfx::BufferUsage::TransferDst |
+                                          gfx::BufferUsage::TransferSrc;
+  const u64 pool_bytes = u64{scene.pool_vertices} * 3 * sizeof(f32);
+  const u64 normal_bytes = u64{scene.pool_vertices} * sizeof(u32);
+  const u64 side_bytes = pool_bytes + normal_bytes;
+  gfx::BufferResource table;
+  gfx::BufferResource normals;
+  gfx::BufferResource host;
+  REQUIRE(gfx::upload_buffer(device, descs, sizeof(descs), k_storage, table, &error));
+  REQUIRE(gfx::create_buffer(device, normal_bytes, k_normal_usage, false, normals, &error));
+  REQUIRE(gfx::create_buffer(device, side_bytes * k_stage_count * 2, gfx::BufferUsage::TransferDst,
+                             true, host, &error));
+
+  gfx::FrameContext frames;
+  REQUIRE(frames.create(device, 1, &error));
+  gfx::ShaderModuleHandle modules[2] = {
+      gfx::create_shader_module(device, shaders::k_deform_spirv, shaders::k_deform_spirv_size,
+                                &error),
+      gfx::create_shader_module(device, shaders::k_deform_group128_spirv,
+                                shaders::k_deform_group128_spirv_size, &error)};
+  gfx::ComputePipeline pipelines[2];
+  for (u32 m = 0; m < 2; ++m) {
+    REQUIRE(modules[m].valid());
+    REQUIRE_MESSAGE(gfx::create_compute_pipeline(device, modules[m], "deform_main", {},
+                                                 sizeof(gfx::DeformParams), pipelines[m], &error),
+                    error);
+  }
+  gfx::DeformParams params[k_stage_count];
+  for (u32 s = 0; s < k_stage_count; ++s) {
+    params[s] = scene.params(0.37f);
+    params[s].deform = table.address + u64{s} * sizeof(gfx::DeformDesc);
+    params[s].normal_pool = normals.address;
+  }
+
+  gfx::RenderGraph graph(device);
+  const gfx::RgBuffer rg_pool = graph.import_buffer("pool", scene.pool);
+  const gfx::RgBuffer rg_normals = graph.import_buffer("normals", normals);
+  const gfx::RgBuffer rg_host = graph.import_buffer("host", host);
+  const u32 cut_count = scene.cut_count();
+  for (u32 s = 0; s < k_stage_count; ++s) {
+    for (u32 m = 0; m < 2; ++m) {
+      const u64 at = side_bytes * (s * 2 + m);
+      graph.add_pass(
+          "sentinel", gfx::PassKind::Transfer,
+          [&](gfx::PassBuilder& b) {
+            b.write(rg_pool, gfx::Access::TransferWrite);
+            b.write(rg_normals, gfx::Access::TransferWrite);
+          },
+          [&](gfx::CommandList cb, gfx::RenderGraph&) {
+            cb.fill_buffer(scene.pool.buffer, 0, gfx::k_whole_size, k_sentinel);
+            cb.fill_buffer(normals.buffer, 0, gfx::k_whole_size, k_sentinel);
+          });
+      graph.add_pass(
+          "deform", gfx::PassKind::Compute,
+          [&](gfx::PassBuilder& b) {
+            b.write(rg_pool, gfx::Access::ComputeWrite);
+            b.write(rg_normals, gfx::Access::ComputeWrite);
+          },
+          [&, s, m](gfx::CommandList cb, gfx::RenderGraph&) {
+            cb.bind_pipeline(gfx::BindPoint::Compute, pipelines[m].pipeline);
+            cb.push_constants(pipelines[m].layout, gfx::ShaderStage::Compute, 0,
+                              sizeof(gfx::DeformParams), &params[s]);
+            cb.dispatch(cut_count, 1, 1);
+          });
+      graph.add_pass(
+          "readback", gfx::PassKind::Transfer,
+          [&](gfx::PassBuilder& b) {
+            b.read(rg_pool, gfx::Access::TransferRead);
+            b.read(rg_normals, gfx::Access::TransferRead);
+            b.write(rg_host, gfx::Access::TransferWrite);
+          },
+          [&, at](gfx::CommandList cb, gfx::RenderGraph&) {
+            cb.copy_buffer(scene.pool.buffer, host.buffer, gfx::BufferCopy{0, at, pool_bytes});
+            cb.copy_buffer(normals.buffer, host.buffer,
+                           gfx::BufferCopy{0, at + pool_bytes, normal_bytes});
+          });
+    }
+  }
+  REQUIRE_MESSAGE(graph.compile(&error), error);
+  gfx::CommandList commands = frames.begin_frame();
+  graph.execute(commands);
+  REQUIRE(frames.wait(frames.end_frame()));
+
+  const auto* bytes = static_cast<const u8*>(host.mapped);
+  for (u32 s = 0; s < k_stage_count; ++s) {
+    CAPTURE(stage_names[s]);
+    u32 differing = 0;
+    u32 unwritten[2] = {0, 0};
+    u32 stray[2] = {0, 0};
+    for (u32 m = 0; m < 2; ++m) {
+      const auto* pool = reinterpret_cast<const u32*>(bytes + side_bytes * (s * 2 + m));
+      const auto* normal =
+          reinterpret_cast<const u32*>(bytes + side_bytes * (s * 2 + m) + pool_bytes);
+      for (u32 v = 0; v < scene.pool_vertices; ++v) {
+        const bool sentinel = pool[v * 3] == k_sentinel && pool[v * 3 + 1] == k_sentinel &&
+                              pool[v * 3 + 2] == k_sentinel && normal[v] == k_sentinel;
+        const bool any_sentinel = pool[v * 3] == k_sentinel || pool[v * 3 + 1] == k_sentinel ||
+                                  pool[v * 3 + 2] == k_sentinel || normal[v] == k_sentinel;
+        if (v < scene.cut_vertices) {
+          unwritten[m] += any_sentinel ? 1 : 0;
+        } else {
+          stray[m] += sentinel ? 0 : 1;
+        }
+      }
+    }
+    const u8* side64 = bytes + side_bytes * (s * 2);
+    const u8* side128 = side64 + side_bytes;
+    for (u64 w = 0; w < side_bytes / 4; ++w) {
+      u32 a = 0;
+      u32 b = 0;
+      std::memcpy(&a, side64 + w * 4, 4);
+      std::memcpy(&b, side128 + w * 4, 4);
+      differing += a != b ? 1 : 0;
+    }
+    CHECK(unwritten[0] == 0);
+    CHECK(unwritten[1] == 0);
+    CHECK(stray[0] == 0);
+    CHECK(stray[1] == 0);
+    CHECK(differing == 0);
+    MESSAGE(stage_names[s] << ": " << scene.cut_vertices << " vertices in " << cut_count
+                           << " blocks (the widest " << widest << "), unwritten " << unwritten[0]
+                           << " at 64 and " << unwritten[1] << " at 128, words differing "
+                           << differing);
+  }
+
+  graph.reset();
+  for (u32 m = 0; m < 2; ++m) {
+    gfx::destroy_compute_pipeline(device, pipelines[m]);
+    gfx::destroy_shader_module(device, modules[m]);
+  }
+  frames.destroy();
+  scene.destroy(device);
+  gfx::destroy_buffer(device, table);
+  gfx::destroy_buffer(device, normals);
+  gfx::destroy_buffer(device, host);
   device.destroy();
 }
 

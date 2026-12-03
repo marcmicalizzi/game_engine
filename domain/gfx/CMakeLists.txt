@@ -132,7 +132,9 @@ engine_shaders(NAME gfx_tests
           shaders/triangle.slang shaders/sky_probe.slang shaders/reconstruct_probe.slang
           shaders/world_eye_probe.slang shaders/terrain_material_probe.slang shaders/micromap_probe.slang
           shaders/terrain_mask_probe.slang shaders/deform_alloc_reference.slang
-          shaders/formation_probe.slang)
+          shaders/formation_probe.slang
+          # R303: the pool pass at its old group width, held to the shipped module's bytes.
+          shaders/deform_group128.slang)
 if(TARGET engine_gfx_tests)
   target_sources(engine_gfx_tests PRIVATE tests/compute_tests.cpp tests/frame_tests.cpp
                                           tests/device_memory_tests.cpp tests/image_chunks_tests.cpp

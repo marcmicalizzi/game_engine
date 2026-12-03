@@ -356,3 +356,62 @@ frame windows took 46 minutes on the CPU after the flight), and it is owed with 
 state (above), 4 bytes for every entry of the whole visible list and 64 for the headers: 8.1 MiB
 on the forest staging's walk. Moving the default keeps nothing more. Taking the list out would
 give it back.
+
+## The group's width
+
+Roadmap R303, 2026-12-02. The census above found the placed entries' clusters at 49 to 64
+vertices on the forest's walk and none wider, so a group of 128 threads left at least half of its
+threads with no vertex for nearly every entry it ran. **The pass's group is now 64 threads**:
+`k_deform_group` in `deform.slang`, the `numthreads` of both entry points (`deform_main`, which the
+motion pool runs too, and `deform_cache_main`) and the stride of every per-vertex loop.
+
+**What a cluster wider than the group does.** The builders cap a cluster at 64 vertices by
+default (`geometry::ClusterLodOptions::max_vertices`), and every builder of the engine's own
+meshes takes that default: the scene's meshes, the terrain's tiles and rings, the far forest's
+cards. But the cap is an option, 1 to 255 (the local indices are bytes), and a content build may
+ask for more (`engine-content build --max-vertices`, a manifest's `max_vertices`, the scene's
+`ClusterLodOptions`), so a wider cluster can reach the pool. It is walked in steps of the group,
+as a cluster wider than 128 always was: the loop is `for (i = lane; i < vertex_count; i +=
+k_deform_group)`, and since no thread reads another's vertex and no stage uses a subgroup or
+shared memory, the bytes are the same at any width. A cluster of 65 to 128 vertices takes two
+steps where it took one, which is what such a build pays.
+
+**It is a measurement constant**: `DEFORM_GROUP_THREADS`, defined before the source is included,
+compiles the pass at another width. The test module `deform_group128.slang` is the pass at the
+128 it had before, and the case `deform: the pool pass writes the same bytes at a group of 64 and
+of 128` (`domain/gfx/tests/deform_tests.cpp`) runs both modules over one cut built with clusters
+of up to 255 vertices — so its widest cluster is wider than either group — through every
+per-vertex loop of `deform_main` but the live water's (the procedural chain with the wave, a
+terrain level with no table, a water body with no surface, a tree and a field with no motion),
+each after a sentinel fill: every block of the cut must be written, nothing past it, and the two
+modules' pool and normal-pool words must be the same. The live water's loop strides by the same
+constant and is held at the shipped width by its own case. The renderer's case
+(`deform_dense_tests.cpp`) holds the pools' bytes with the dense list on and off at the new width.
+
+**Three standing pairs on the forest** (2026-12-03, 01:28 to 01:55, the forest staging's lake
+pose held 150 s and resampled to 240 frames, three times after 60 warm-up frames: 720 frames a
+side; the owner's settings as in the pairs above; `renderer.deform.dense=true` on both sides,
+since the group matters only for the entries the pass runs; interleaved, 128 first). The 128 side
+is main's `msvc-release` engine-view of 2026-12-02, the 64 side this change's, both copied out
+beside each other with one derived-data root. **Not quiet**: other agents' processes took 22 to
+47 % of the CPU at a flight's start or end and the harness's own field read busy on every side
+(`--wait-quiet 20`); free physical memory stood at 30.0 to 30.9 GB and the card's at 25.1 to 25.3
+GB before every load. Board power as above.
+
+| Standing (ms; median / mean / p95) | deform | motion pool | motion (both zones) | frame (GPU span) | board W |
+|---|---|---|---|---|---|
+| pair 1, group 128 | 0.017 / 0.020 / 0.019 | 0.020 / 0.026 / 0.025 | 0.189 / 0.214 / 0.400 | 17.46 / 17.62 / 19.87 | 408 |
+| pair 1, group 64 | 0.015 / 0.018 / 0.022 | 0.010 / 0.014 / 0.013 | 0.182 / 0.205 / 0.390 | 17.97 / 18.05 / 20.03 | 401 |
+| pair 2, group 128 | 0.018 / 0.023 / 0.025 | 0.021 / 0.045 / 0.233 | 0.191 / 0.227 / 0.437 | 17.99 / 18.22 / 20.52 | 395 |
+| pair 2, group 64 | 0.014 / 0.015 / 0.016 | 0.009 / 0.012 / 0.012 | 0.178 / 0.198 / 0.344 | 17.37 / 17.73 / 21.02 | 406 |
+| pair 3, group 128 | 0.017 / 0.019 / 0.020 | 0.019 / 0.023 / 0.025 | 0.192 / 0.213 / 0.391 | 17.77 / 17.91 / 19.84 | 395 |
+| pair 3, group 64 | 0.014 / 0.016 / 0.017 | 0.010 / 0.012 / 0.013 | 0.178 / 0.197 / 0.344 | 17.48 / 17.63 / 19.61 | 407 |
+
+**The zones held still and moved together**: the deform zone's median fell from 0.017–0.018 to
+0.014–0.015 ms (16 to 21 %) and the motion pool's from 0.019–0.021 to 0.009–0.010 ms (about half)
+in every pair, each side's three medians within a thousandth of a millisecond of each other. At
+the lake nearly nothing deforms (the standing pair above), so that is about 0.013 ms a frame, far
+under the frame's own spread: the span's median moved +0.51, −0.62 and −0.29 ms and the board
+−8, +11 and +12 W, both inside what single flights of one binary differ by. The standing pose
+says the group of 64 costs less for the same work and nothing else; the walk, where a fifth of the
+drawn entries deform, is where it could show in the frame.
