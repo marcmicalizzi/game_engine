@@ -53,6 +53,17 @@ function Assert-FrameBudget($budget) {
       if ($null -eq $t.$s -or $null -eq $t.$s.pct -or $null -eq $t.$s.ms) { throw "frame-budget: tolerance.$kind.$s needs pct and ms" }
     }
   }
+  # The pair's floor (T253) is optional, and so is each statistic in it: one with no floor is never
+  # held by a pair. One that is there needs both parts.
+  if ($null -ne $budget.tolerance.pair) {
+    foreach ($kp in $budget.tolerance.pair.PSObject.Properties) {
+      if ($kp.Name -notin @('gpu', 'cpu')) { throw "frame-budget: tolerance.pair.$($kp.Name) is not gpu or cpu" }
+      foreach ($sp in $kp.Value.PSObject.Properties) {
+        if ($sp.Name -notin $script:Stats) { throw "frame-budget: tolerance.pair.$($kp.Name).$($sp.Name) is not median or p99" }
+        if ($null -eq $sp.Value.pct -or $null -eq $sp.Value.ms) { throw "frame-budget: tolerance.pair.$($kp.Name).$($sp.Name) needs pct and ms" }
+      }
+    }
+  }
   $seen = @{}
   foreach ($run in @($budget.runs)) {
     if (-not $run.id) { throw 'frame-budget: a run without an id' }
@@ -144,7 +155,7 @@ function Format-RunSessions($Run) {
 function Get-FrameBudgetArgs {
   [CmdletBinding()]
   param([Parameter(Mandatory)] $Run, [Parameter(Mandatory)] [string]$Root,
-        [Parameter(Mandatory)] [string]$Jsonl, [int]$WaitQuiet = 0)
+        [Parameter(Mandatory)] [string]$Jsonl, [int]$WaitQuiet = 0, [string]$Ddc = '')
   $argv = @('--scene', [IO.Path]::Combine($Root, $Run.scene), '--camera-path', [IO.Path]::Combine($Root, $Run.path),
             '--offscreen', '--benchmark', $Jsonl,
             '--width', "$($Run.width)", '--height', "$($Run.height)")
@@ -154,6 +165,10 @@ function Get-FrameBudgetArgs {
   $argv += @('--repeat', "$repeat", '--warmup', "$warmup")
   if ($Run.PSObject.Properties['args']) { $argv += @($Run.args | ForEach-Object { "$_" }) }
   if ($WaitQuiet -gt 0) { $argv += @('--wait-quiet', "$WaitQuiet") }
+  # One derived-data root named for both sides of a pair (T253): a binary copied out of its checkout
+  # finds none by itself and decodes its textures at load, which moved the erg's resolve by 0.09 ms
+  # (bench.md, "The erg's walk at the edge, and a pairing that lied").
+  if ($Ddc) { $argv += @('--ddc', $Ddc) }
   return $argv
 }
 
@@ -512,9 +527,192 @@ function Test-FrameBudgetRun {
   }
 }
 
+<#
+  **A busy flight judged by a pair** (roadmap T253; docs/subsystems/bench.md, "A busy flight judged
+  by a pair"). A run over its budget on a busy machine is refused a verdict (busy, exit 4), and the
+  remedy, a quiet machine, is one nobody can promise. A difference needs only a steady machine: the
+  previous gated binary (tools/after-gate.ps1 -CopyTo keeps it and its hash) flown beside the tip in
+  the order previous, tip, tip, previous (Get-PairOrder), the same run in the same minutes, and each
+  line the tip is over its limit on compared side with side against the pair's floor, the budget
+  file's `tolerance.pair.<gpu|cpu>.<median|p99>` ({ pct, ms }, measured as one binary against
+  itself on a busy machine; a statistic with no floor is never held by a pair).
+
+  The absolute budgets stay what a quiet flight is held to: a tip flight over on a quiet machine is
+  `over` and red whatever the pair says, so a drift several merges long, each within the floor of
+  the last, is caught by the next quiet flight and never hidden by a chain of pairs. Each flight's
+  number is an upper bound, so a line under its limit in either tip flight is under it, and a run
+  with no line over in both tip flights passes outright. For each line over in both:
+    unpaired   the previous binary does not time it, or the floor holds no such statistic
+    unsteady   the two previous flights, or the two tip flights, differ by more than the floor
+    dearer     steady, and the tip's mean is over the previous one's by more than the floor
+    within     steady, and not dearer
+  Any line dearer makes the run `pair-over` (red, exit 1: a steady pair says the tip costs more);
+  else any unsteady or unpaired leaves it `busy` (inconclusive, exit 4); else it is `paired`, which
+  completes the run (exit 0). A pair that cannot be read at all (a previous flight refused, on
+  another device or session, or a pin that did not hold on any of the four) is `busy`, saying why.
+#>
+$script:PairOrder = @(
+  [pscustomobject]@{ Side = 'previous'; N = 1 }, [pscustomobject]@{ Side = 'tip'; N = 1 },
+  [pscustomobject]@{ Side = 'tip'; N = 2 }, [pscustomobject]@{ Side = 'previous'; N = 2 })
+
+# The four flights of a pair, in the order they fly: previous, tip, tip, previous.
+function Get-PairOrder { return $script:PairOrder }
+
+# A pair flight's records: `<id>.<side>-<n>.jsonl` in the flight's directory.
+function Get-PairJsonl([string]$Dir, [string]$Id, [string]$Side, [int]$N) { return (Join-Path $Dir "$Id.$Side-$N.jsonl") }
+
+<#
+  The previous gated binary a pair flies beside the tip: the folder tools/after-gate.ps1 -CopyTo
+  wrote, with the record it keeps there, `kept.json` (New-KeptRecord): the commit and batch, the
+  engine-view's SHA-256, and the budgets' state of the gate that kept it, with `pair_chain`, how many
+  gated binaries in a row, this one included, had their budgets completed by a pair rather than by
+  their own flight (said beside every pair, so a run of them is seen; the absolute budgets are what
+  ends one, at the next quiet flight). A folder with no record, or whose engine-view is not the bytes
+  the record names, is no previous binary: Ok is false and Why says so.
+#>
+$script:KeptFormat = 'engine.kept-binary.v1'
+function Read-KeptBinary {
+  [CmdletBinding()]
+  param([Parameter(Mandatory)] [string]$Dir)
+  $no = { param([string]$why) [pscustomobject]@{ Ok = $false; Why = $why; Exe = ''; Sha256 = ''; Commit = ''; Batch = ''; PairChain = 0; Said = '' } }
+  $exeName = 'engine-view' + $(if ($IsWindows -or $env:OS -eq 'Windows_NT') { '.exe' } else { '' })
+  $exe = Join-Path $Dir $exeName
+  if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { return (& $no "no $exeName in $Dir") }
+  $file = Join-Path $Dir 'kept.json'
+  if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return (& $no "no kept.json in $($Dir): tools/after-gate.ps1 -CopyTo records the binary it keeps, and a folder it did not record is not a previous gated binary") }
+  try { $k = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json } catch { return (& $no "kept.json in $Dir does not read: $($_.Exception.Message)") }
+  Set-StrictMode -Off
+  if ($k.format -ne $script:KeptFormat -or -not $k.engine_view_sha256) { return (& $no "kept.json in $Dir is not $script:KeptFormat with an engine_view_sha256") }
+  $sha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+  if ($sha -ne "$($k.engine_view_sha256)".ToLowerInvariant()) { return (& $no "the engine-view in $Dir is $($sha.Substring(0, 16)), not the $("$($k.engine_view_sha256)".Substring(0, 16)) its kept.json names") }
+  $chain = if ($k.budgets -and $null -ne $k.budgets.pair_chain) { [int]$k.budgets.pair_chain } else { 0 }
+  $commit = "$($k.commit)"
+  $said = 'the gated binary of {0} ({1}), engine-view {2}' -f $commit.Substring(0, [math]::Min(12, $commit.Length)), $k.batch, $sha.Substring(0, 16)
+  if ($chain -gt 0) { $said += ", itself completed by a pair ($chain in a row)" }
+  return [pscustomobject]@{ Ok = $true; Why = ''; Exe = $exe; Sha256 = $sha; Commit = $commit; Batch = "$($k.batch)"; PairChain = $chain; Said = $said }
+}
+
+# The record tools/after-gate.ps1 writes beside the binary it keeps (Read-KeptBinary reads it): the
+# budgets' pair chain is the kept gate's: one more than its previous binary's when its budgets rested
+# on a pair, zero when they were flown (or carried) without one.
+function New-KeptRecord {
+  [CmdletBinding()]
+  param([Parameter(Mandatory)] [string]$Exe, [string]$Commit = '', [string]$Batch = '', [string]$Verdict = '', $Budgets = $null)
+  Set-StrictMode -Off
+  $rests = @(); $chain = 0; $state = ''
+  if ($Budgets) {
+    $state = "$($Budgets.state)"
+    $rests = @($Budgets.rests_on | ForEach-Object { "$_" })
+    if ($null -ne $Budgets.pair_chain) { $chain = [int]$Budgets.pair_chain }
+  }
+  return [ordered]@{
+    format = $script:KeptFormat; commit = $Commit; batch = $Batch; verdict = $Verdict
+    engine_view = (Split-Path -Leaf $Exe); engine_view_sha256 = (Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash.ToLowerInvariant()
+    kept = (Get-Date).ToString('s', [Globalization.CultureInfo]::InvariantCulture)
+    budgets = [ordered]@{ state = $state; rests_on = $rests; pair_chain = $chain }
+  }
+}
+
+# The pair's floor for one kind (gpu, cpu) and statistic, or $null when the budget file holds none.
+function Get-PairFloor($Budget, [string]$Kind, [string]$Stat) {
+  if ($null -eq $Budget.tolerance.PSObject.Properties['pair'] -or $null -eq $Budget.tolerance.pair) { return $null }
+  $k = $Budget.tolerance.pair.PSObject.Properties[$Kind]
+  if ($null -eq $k -or $null -eq $k.Value) { return $null }
+  $s = $k.Value.PSObject.Properties[$Stat]
+  if ($null -eq $s -or $null -eq $s.Value) { return $null }
+  return $s.Value
+}
+
+# One line of a pair: the two previous numbers and the two tip numbers against the floor.
+function Get-PairLineState {
+  [CmdletBinding()]
+  param([double[]]$Previous, [double[]]$Tip, $Floor)
+  if ($null -eq $Floor -or $Previous.Count -ne 2 -or $Tip.Count -ne 2) {
+    return [pscustomobject]@{ State = 'unpaired'; Difference = $null; Floor = $null }
+  }
+  $pm = ($Previous[0] + $Previous[1]) / 2.0
+  $tm = ($Tip[0] + $Tip[1]) / 2.0
+  $f = $pm * [double]$Floor.pct / 100.0 + [double]$Floor.ms
+  $d = $tm - $pm
+  $steady = [math]::Abs($Previous[0] - $Previous[1]) -le $f -and [math]::Abs($Tip[0] - $Tip[1]) -le $f
+  $state = if (-not $steady) { 'unsteady' } elseif ($d -gt $f) { 'dearer' } else { 'within' }
+  return [pscustomobject]@{ State = $state; Difference = $d; Floor = $f }
+}
+
+<#
+  A run flown as a pair: the two tip flights' results and summaries (Test-FrameBudgetRun over each)
+  and the two previous flights' results and summaries, in flight order (previous-1, previous-2;
+  tip-1, tip-2). Returns a result in Test-FrameBudgetRun's shape with `Pair` (the side-by-side rows
+  and why the pair could not be read, when it could not) and `PairedAgainst` (-Against, said).
+#>
+function Test-FrameBudgetPair {
+  [CmdletBinding()]
+  param([Parameter(Mandatory)] $Budget, [Parameter(Mandatory)] $Run,
+        [Parameter(Mandatory)] [object[]]$TipResults, [Parameter(Mandatory)] [object[]]$TipSummaries,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]]$PreviousResults,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]]$PreviousSummaries,
+        [string]$Against = '')
+  $add = { param($res, $pair, [string]$note)
+    $res | Add-Member -NotePropertyName Pair -NotePropertyValue $pair -Force
+    $res | Add-Member -NotePropertyName PairedAgainst -NotePropertyValue $Against -Force
+    if ($note) { $res.MachineState = "$($res.MachineState); $note" }
+    $res }
+  # A tip flight that measured nothing here, or not this state, is the run's verdict, as one would be.
+  foreach ($v in @('reconstructed', 'malformed', 'device', 'session', 'nobaseline')) {
+    $hit = @($TipResults | Where-Object { $_.Verdict -eq $v }) | Select-Object -First 1
+    if ($hit) { return (& $add $hit $null '') }
+  }
+  # The absolute budgets are what a quiet flight is held to: a quiet over is red, whatever the pair.
+  $quietOver = @($TipResults | Where-Object { $_.Verdict -eq 'over' }) | Select-Object -First 1
+  if ($quietOver) { return (& $add $quietOver $null 'over on a quiet machine: the absolute budget holds, no pair is read') }
+  $t1 = $TipResults[0]; $t2 = $TipResults[1]
+  # Each flight's number is an upper bound: a line under its limit in either tip flight is under it.
+  $rows = @()
+  foreach ($row in $t1.Rows) {
+    $other = @($t2.Rows | Where-Object { $_.Line -eq $row.Line -and $_.Stat -eq $row.Stat }) | Select-Object -First 1
+    $m2 = if ($other) { [double]$other.Measured } else { [double]::PositiveInfinity }
+    $both = $row.Over -and ($null -eq $other -or $other.Over)
+    $rows += [pscustomobject]@{ Line = $row.Line; Stat = $row.Stat; Budget = $row.Budget; Measured = [math]::Min([double]$row.Measured, $m2); Limit = $row.Limit; Over = $both }
+  }
+  $res = $t1.PSObject.Copy()
+  $res.Rows = $rows
+  $overRows = @($rows | Where-Object { $_.Over })
+  # A pin asked for and not held on any flight is no measurement (Set-FrameThreadPin).
+  $unpinned = @(@($TipResults) + @($PreviousResults) | Where-Object { $null -ne $_.PSObject.Properties['Pin'] -and $null -ne $_.Pin -and -not ($_.Pin.Applied -and $_.Pin.Held) })
+  if ($overRows.Count -eq 0 -and $unpinned.Count -eq 0) { $res.Verdict = 'pass'; return (& $add $res $null 'each line under its limit in a tip flight') }
+  $why = ''
+  if ($unpinned.Count -gt 0) { $why = 'a flight''s frame thread pin did not hold' }
+  foreach ($p in $PreviousResults) {
+    if ($why) { break }
+    if ($p.Verdict -in @('reconstructed', 'malformed', 'failed')) { $why = "a previous flight is $($p.Verdict)" }
+    elseif ($p.Device -ne $t1.Device) { $why = "a previous flight drew on $($p.Device)" }
+    elseif ($p.Session -ne $t1.Session) { $why = "a previous flight's session was $($p.Session), the tip's $($t1.Session)" }
+  }
+  if ($why) { $res.Verdict = 'busy'; return (& $add $res ([pscustomobject]@{ Rows = @(); Why = $why }) "the pair is not read: $($why): inconclusive") }
+  $set = Get-SessionBudget $Run $t1.Session
+  $kinds = @{}
+  foreach ($l in (Get-BudgetLines $set)) { $kinds[$l.Name] = $l }
+  $pairRows = @()
+  foreach ($row in $overRows) {
+    $line = $kinds[$row.Line]
+    $prev = @($PreviousSummaries | ForEach-Object { Get-MeasuredValue $_ $line $row.Stat } | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_ })
+    $tip = @($TipSummaries | ForEach-Object { Get-MeasuredValue $_ $line $row.Stat } | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_ })
+    $st = Get-PairLineState -Previous $prev -Tip $tip -Floor (Get-PairFloor $Budget $line.Kind $row.Stat)
+    $pairRows += [pscustomobject]@{ Line = $row.Line; Stat = $row.Stat; Previous = $prev; Tip = $tip; Difference = $st.Difference; Floor = $st.Floor; State = $st.State }
+  }
+  $states = @($pairRows | ForEach-Object { $_.State })
+  $res.Verdict = if ($states -contains 'dearer') { 'pair-over' } elseif ($states | Where-Object { $_ -ne 'within' }) { 'busy' } else { 'paired' }
+  $note = switch ($res.Verdict) {
+    'pair-over' { 'a steady pair says the tip costs more than the floor' }
+    'busy' { 'the pair is unsteady or holds a line it cannot pair: inconclusive' }
+    default { 'over only on a busy machine, and within the floor of the previous binary flown beside it' }
+  }
+  return (& $add $res ([pscustomobject]@{ Rows = $pairRows; Why = '' }) "$note$(if ($Against) { " ($Against)" })")
+}
+
 # The gate's exit code over every run's result: 5 when any run was not a native measurement
 # (ADR-0064: nothing of such a gate is a verdict, so it wins over every other code); 1 when any run
-# is over on a quiet machine, failed or is malformed; 6 when a run was compared with nothing because
+# is over on a quiet machine, over by a steady pair, failed or is malformed; 6 when a run was compared with nothing because
 # the run holds no budget for the session state it was flown in, or its state is unknown or changed
 # during the flight (T161: fly it in a state the run holds, or take that state's baseline); 4 when
 # the only overs were on a busy machine (measure again later); 3 when no run was drawn on the
@@ -524,7 +722,7 @@ function Get-FrameBudgetExitCode {
   param([Parameter(Mandatory)] [AllowEmptyCollection()] [object[]]$Results)
   $verdicts = @($Results | ForEach-Object { $_.Verdict })
   if ($verdicts | Where-Object { $_ -eq 'reconstructed' }) { return 5 }
-  if ($verdicts | Where-Object { $_ -in @('over', 'malformed', 'failed') }) { return 1 }
+  if ($verdicts | Where-Object { $_ -in @('over', 'pair-over', 'malformed', 'failed') }) { return 1 }
   if ($verdicts | Where-Object { $_ -in @('nobaseline', 'session') }) { return 6 }
   if ($verdicts | Where-Object { $_ -eq 'busy' }) { return 4 }
   if ($verdicts.Count -gt 0 -and -not ($verdicts | Where-Object { $_ -ne 'device' })) { return 3 }
@@ -586,6 +784,21 @@ function Format-FrameBudgetReport {
       foreach ($row in $r.Rows) {
         $mark = if ($row.Over) { '**over**' } else { '' }
         $out += '| {0} | {1} | {2:N3} | {3:N3} | {4:N3} | {5} |' -f $row.Line, $row.Stat, $row.Budget, $row.Limit, $row.Measured, $mark
+      }
+    }
+    # A run flown as a pair (T253): each line the tip was over on, side by side with the previous binary.
+    if ($r.PSObject.Properties['Pair'] -and $null -ne $r.Pair) {
+      $out += ''
+      if ($r.PSObject.Properties['PairedAgainst'] -and $r.PairedAgainst) { $out += "Paired against $($r.PairedAgainst)." }
+      if ($r.Pair.Why) { $out += "The pair was not read: $($r.Pair.Why)." }
+      if (@($r.Pair.Rows).Count -gt 0) {
+        $out += '| line | stat | previous 1 | previous 2 | tip 1 | tip 2 | tip - previous | floor | |'
+        $out += '|---|---|---|---|---|---|---|---|---|'
+        $num = { param($v) if ($null -eq $v) { '-' } else { ([double]$v).ToString('N3', [Globalization.CultureInfo]::InvariantCulture) } }
+        foreach ($p in $r.Pair.Rows) {
+          $out += '| {0} | {1} | {2} | {3} | {4} | {5} | {6} | {7} | {8} |' -f $p.Line, $p.Stat, (& $num @($p.Previous)[0]), (& $num @($p.Previous)[1]),
+            (& $num @($p.Tip)[0]), (& $num @($p.Tip)[1]), (& $num $p.Difference), (& $num $p.Floor), $p.State
+        }
       }
     }
     $out += ''
@@ -671,4 +884,5 @@ Export-ModuleMember -Function Read-FrameBudget, Assert-FrameBudget, Get-FrameBud
   Get-ReconstructionRefusal, Get-SessionState, Get-SessionBudget, Format-RunSessions,
   Read-FrameCpu, Get-CpuModes, Format-CpuModes, Get-FrameCpuChoice, Resolve-FrameCpu, Get-CpuCounts,
   Set-FrameThreadPin, Test-FrameThreadPin, Close-FrameThreadPin, Format-FramePin,
-  ConvertFrom-GpuEngineSamples, Read-GpuOthersShare, Get-GpuShareSummary, Format-GpuShare
+  ConvertFrom-GpuEngineSamples, Read-GpuOthersShare, Get-GpuShareSummary, Format-GpuShare,
+  Get-PairOrder, Get-PairJsonl, Read-KeptBinary, New-KeptRecord, Get-PairFloor, Get-PairLineState, Test-FrameBudgetPair, Get-MeasuredValue, Get-BudgetLines

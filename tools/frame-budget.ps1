@@ -85,7 +85,9 @@ param(
   [string]$By = '',
   [switch]$AllowBusy,
   [switch]$GpuShare,
-  [string]$FrameCpu = 'auto'
+  [string]$FrameCpu = 'auto',
+  [string]$Previous = '',
+  [string]$Ddc = ''
 )
 $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -109,6 +111,19 @@ New-Item -ItemType Directory -Force -Path $Out | Out-Null
 if (-not $FromSummaries) {
   if (-not $Exe) { $Exe = Join-Path $Root ("build/$Preset/bin/engine-view" + $(if ($IsWin) { '.exe' } else { '' })) }
   if (-not (Test-Path $Exe)) { throw "frame-budget: no engine-view at $Exe; build the preset first (tools/dev.ps1 build -Preset $Preset)" }
+  # A pair (T253): the previous gated binary's folder, its engine-view checked against the hash
+  # tools/after-gate.ps1 recorded when it kept it, and one derived-data root for both sides.
+  $previousExe = ''
+  $against = ''
+  if ($Previous) {
+    if ($Rebaseline) { throw 'frame-budget: -Previous flies a pair, which judges a difference and never sets a budget' }
+    $kept = Read-KeptBinary -Dir $Previous
+    if (-not $kept.Ok) { throw "frame-budget: -Previous $($Previous): $($kept.Why)" }
+    $previousExe = $kept.Exe
+    $against = $kept.Said
+    if (-not $Ddc) { $Ddc = Join-Path $Root 'ddc' }
+    Write-Host "frame-budget: each run a pair, previous, tip, tip, previous, against $against; --ddc $Ddc for both"
+  }
   # The adapter, before anything is flown: a machine the budgets are not for measures nothing.
   $smi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
   if ($smi -and -not $AnyDevice) {
@@ -140,14 +155,158 @@ $env:ENGINE_DEFAULT_MATERIALS = '0'
 $sampleWatts = $env:ENGINE_BOARD_POWER -eq '1'
 $wattsOff = "not sampled: the budgets fly without the sampler until T259's pairs (ENGINE_BOARD_POWER=1 samples)"
 
+# One flight of a run under its own hold of the GPU lock (one lock per flight, as `tools/dev.ps1
+# bench -GpuLock` takes one per executable: another agent waiting for the card gets it between two
+# flights rather than after all of them). Its records go to -Jsonl, its output beside them as
+# `.log`, its watts as `.power.csv`, its share as `.gpu-share.json`.
+function Invoke-BudgetFlight([string]$FlightExe, $r, [string]$Jsonl, [string]$Tag) {
+  $stem = $Jsonl -replace '\.jsonl$', ''
+  $argv = Get-FrameBudgetArgs -Run $r -Root $Root -Jsonl $Jsonl -WaitQuiet $WaitQuiet -Ddc $Ddc
+  $session = Open-MachineLockSession -Kind gpu -Purpose "frame budget $($r.id)$(if ($Tag) { " $Tag" })"
+  $started = Get-Date
+  $pin = $null
+  $sampler = $null
+  try {
+    # The card's watts beside the flight (T257), only with ENGINE_BOARD_POWER=1: the budgets
+    # judge p99 frame times, and nothing yet shows a 4 Hz driver query leaves a traced flight's
+    # p99 alone (T259 owes the pairs). Started inside the `try`, so the `finally` below stops it
+    # and releases the lock on every way out; kept as `<id>.power.csv`.
+    if ($sampleWatts) { $sampler = Start-BoardPowerSampler -Path "$stem.power.csv" }
+    if ($pinCpu -lt 0) {
+      $output = @(& $FlightExe @argv 2>&1 | ForEach-Object { "$_" })
+      $code = $LASTEXITCODE
+    } else {
+      # Started as a process the tool holds, so its first thread is pinned before its first frame
+      # and looked at every two seconds while it flies (Set-FrameThreadPin, Test-FrameThreadPin).
+      $so = "$stem.stdout"
+      $se = "$stem.stderr"
+      $quoted = @($argv | ForEach-Object { '"' + ("$_" -replace '"', '\"') + '"' })
+      $proc = Start-Process -FilePath $FlightExe -ArgumentList $quoted -PassThru -NoNewWindow -RedirectStandardOutput $so -RedirectStandardError $se
+      $null = $proc.Handle  # kept, so the exit code is there after the exit
+      $pin = Set-FrameThreadPin -Process $proc -Cpu $pinCpu
+      # With -GpuShare, other programs' share of the GPU, a sample every look of the flight and not
+      # only at its two ends (T230), kept beside the summary as `<id>.gpu-share.json`; it decides nothing.
+      $shareSamples = New-Object System.Collections.Generic.List[double]
+      $shareAt = New-Object System.Collections.Generic.List[double]
+      $flightClock = [Diagnostics.Stopwatch]::StartNew()
+      try {
+        while (-not $proc.WaitForExit(2000)) {
+          Test-FrameThreadPin -Pin $pin -Process $proc
+          if ($GpuShare) {
+            $look = Read-GpuOthersShare -ExcludePid $proc.Id
+            if ($null -ne $look) { $shareSamples.Add([double]$look); $shareAt.Add([math]::Round($flightClock.Elapsed.TotalSeconds, 2)) }
+          }
+        }
+        $proc.WaitForExit()
+      } finally { Close-FrameThreadPin $pin }
+      if ($GpuShare) {
+        @{ samples_pct = @($shareSamples); at_s = @($shareAt); excluded_pid = $proc.Id } | ConvertTo-Json -Depth 3 |
+          Set-Content -LiteralPath "$stem.gpu-share.json"
+      }
+      $code = $proc.ExitCode
+      $output = @(@(Get-Content $so -ErrorAction SilentlyContinue) + @(Get-Content $se -ErrorAction SilentlyContinue) | ForEach-Object { "$_" })
+      Remove-Item $so, $se -ErrorAction SilentlyContinue
+      Write-Host "   $(Format-FramePin $pin)"
+    }
+  } finally {
+    Stop-BoardPowerSampler $sampler
+    Close-MachineLockSession -Session $session
+  }
+  $output | Set-Content "$stem.log"
+  Write-Host ('   {0}{1:N0} s, exit {2}' -f $(if ($Tag) { "$Tag`: " } else { '' }), ((Get-Date) - $started).TotalSeconds, $code)
+  return [pscustomobject]@{ Code = $code; Output = $output; Pin = $pin; Sampler = $sampler }
+}
+
+# A flight that drew nothing to judge: another adapter (engine-view's exit 3) or a failure.
+function Get-FlightFailure($r, $flight) {
+  if ($flight.Code -eq 3) {
+    return [pscustomobject]@{ Id = $r.id; Verdict = 'device'; Device = ''; Quiet = $false; Rows = @(); Missing = @(); MachineState = 'engine-view cannot draw here' }
+  }
+  if ($flight.Code -ne 0) {
+    $flight.Output | Select-Object -Last 5 | ForEach-Object { Write-Warning $_ }
+    return [pscustomobject]@{ Id = $r.id; Verdict = 'failed'; Device = ''; Quiet = $false; Rows = @(); Missing = @(); MachineState = "engine-view exited $($flight.Code)" }
+  }
+  return $null
+}
+
+# One flight's records judged against the run's budget: { Result, Summary } (Summary $null when the
+# flight left nothing to judge). $flight is $null for a re-reading (-FromSummaries).
+function Get-FlightResult($r, [string]$Jsonl, $flight) {
+  $failed = { param([string]$why) [pscustomobject]@{ Result = [pscustomobject]@{ Id = $r.id; Verdict = 'failed'; Device = ''; Quiet = $false; Rows = @(); Missing = @(); MachineState = $why }; Summary = $null } }
+  if (-not (Test-Path $Jsonl)) { return (& $failed "no $Jsonl") }
+  $summary = Get-Content $Jsonl | Select-Object -Last 1 | ConvertFrom-Json
+  $pack = if ($summary.PSObject.Properties['load'] -and $summary.load -and $summary.load.PSObject.Properties['materials']) { "$($summary.load.materials)" } else { '' }
+  if ($pack) { return (& $failed "drew with the material pack $pack; a budget draws with none") }
+  # The frame records beside the summary, for the frame thread's modes, which the verdict says and
+  # never judges (T221; tools/lib/FrameBudget.psm1, Get-CpuModes).
+  $frames = Read-FrameCpu -Path $Jsonl
+  $pin = if ($flight) { $flight.Pin } else { $null }
+  # The share sampled through the flight, from the flight's own record (a re-reading reads the file
+  # the flight left); a flight with no record of it is judged as before (T230).
+  $share = $null
+  $shareFile = $Jsonl -replace '\.jsonl$', '.gpu-share.json'
+  if (Test-Path -LiteralPath $shareFile) {
+    $kept = Get-Content -LiteralPath $shareFile -Raw | ConvertFrom-Json
+    $share = Get-GpuShareSummary -Samples @($kept.samples_pct | ForEach-Object { [double]$_ })
+  }
+  $result = Test-FrameBudgetRun -Budget $plan -Run $r -Summary $summary -Frames $frames -Pin $pin -GpuShare $share
+  if ($AnyDevice -and $result.Verdict -eq 'device') {
+    $saved = $plan.machine.device
+    $plan.machine.device = $result.Device
+    $result = Test-FrameBudgetRun -Budget $plan -Run $r -Summary $summary -Frames $frames -Pin $pin -GpuShare $share
+    $plan.machine.device = $saved
+  }
+  # The board's watts over the measured frames (T257), from the flight's own sampler file (a
+  # re-reading reads the one the flight left): recorded beside the verdict, held to no limit.
+  $power = if (-not $flight) {
+    Get-BoardPower -Path ($Jsonl -replace '\.jsonl$', '.power.csv') -Summary $summary
+  } elseif (-not $sampleWatts) {
+    Get-BoardPowerWindow -Samples @() -Absent $wattsOff
+  } else { Get-BoardPower -Sampler $flight.Sampler -Summary $summary }
+  $result | Add-Member -NotePropertyName BoardPower -NotePropertyValue $power -Force
+  return [pscustomobject]@{ Result = $result; Summary = $summary }
+}
+
+# A run's verdict on the console, with the rows over their limits and, for a pair, its side-by-side rows.
+function Write-RunLine($r, $result, $summary) {
+  if ($result.Verdict -eq 'reconstructed') { Write-Host "   $($r.id): refused: $($result.MachineState)" -ForegroundColor Red; return }
+  if ($result.Verdict -in @('failed', 'device') -and $null -eq $summary) { Write-Host "   $($r.id): $($result.Verdict); $($result.MachineState)" -ForegroundColor Red; return }
+  if ($result.Verdict -in @('nobaseline', 'session', 'device')) {
+    # Compared with nothing (T161): the measured total is said, and no limit beside it.
+    Write-Host ('   {0}: {1}; total {2:N3} / {3:N3} ms (median / p99); {4}' -f $r.id, $result.Verdict,
+      (Get-Measured $summary 'median'), (Get-Measured $summary 'p99'), $result.MachineState) -ForegroundColor Yellow
+    return
+  }
+  $set = Get-SessionBudget $r $result.Session
+  $overRows = @($result.Rows | Where-Object { $_.Over })
+  $line = '   {0}: {1}; total {2:N3} / {3:N3} ms (median / p99) against {4:N3} / {5:N3}, {6}; {7}' -f $r.id, $result.Verdict,
+    (Get-Measured $summary 'median'), (Get-Measured $summary 'p99'), [double]$set.gpu_ms.total.median, [double]$set.gpu_ms.total.p99, $result.Compared, $result.MachineState
+  Write-Host $line -ForegroundColor $(if ($result.Verdict -in @('pass', 'paired')) { 'Green' } elseif ($result.Verdict -eq 'busy') { 'Yellow' } else { 'Red' })
+  # The frame thread's modes, said beside the verdict and deciding nothing (T221).
+  if ($result.PSObject.Properties['Modes'] -and $null -ne $result.Modes) { Write-Host "     $(Format-CpuModes $result.Modes)" }
+  Write-Host "     board power (recorded, no limit): $(Format-BoardPower $result.BoardPower)"
+  foreach ($row in $overRows) {
+    Write-Host ('     over: {0} {1} {2:N3} ms, budget {3:N3}, limit {4:N3}' -f $row.Line, $row.Stat, $row.Measured, $row.Budget, $row.Limit) -ForegroundColor Red
+  }
+  if ($result.PSObject.Properties['Pair'] -and $null -ne $result.Pair) {
+    foreach ($p in @($result.Pair.Rows)) {
+      $n = { param($v) if ($null -eq $v) { '-' } else { '{0:N3}' -f [double]$v } }
+      Write-Host ('     pair: {0} {1} previous {2}, {3}; tip {4}, {5}; tip - previous {6}, floor {7}: {8}' -f $p.Line, $p.Stat,
+        (& $n @($p.Previous)[0]), (& $n @($p.Previous)[1]), (& $n @($p.Tip)[0]), (& $n @($p.Tip)[1]), (& $n $p.Difference), (& $n $p.Floor), $p.State)
+    }
+  }
+}
+
 $results = @()
 $summaries = @{}
 foreach ($r in $runs) {
   # A re-reading reads the records where they are and writes its report to -Out (T221: a kept
   # flight is judged again without writing into the directory that keeps it).
-  $jsonl = Join-Path $(if ($FromSummaries) { $FromSummaries } else { $Out }) "$($r.id).jsonl"
+  $dir = if ($FromSummaries) { $FromSummaries } else { $Out }
+  # A pair (T253) flies with -Previous; a re-reading finds one by its tip's records.
+  $paired = if ($FromSummaries) { Test-Path -LiteralPath (Get-PairJsonl $dir $r.id 'tip' 1) } else { [bool]$Previous }
   if (-not $FromSummaries) {
-    Write-Host "== $($r.id)" -ForegroundColor Cyan
+    Write-Host "== $($r.id)$(if ($paired) { ' (a pair: previous, tip, tip, previous)' })" -ForegroundColor Cyan
     # A run whose scene names files the tree does not commit says how to write them: `prepare` is
     # a program of the preset's bin/ and its arguments, run from the repository root before the
     # lock is taken (the static world's kit: `engine-content static-kit`, roadmap T130).
@@ -162,131 +321,49 @@ foreach ($r in $runs) {
         continue
       }
     }
-    $argv = Get-FrameBudgetArgs -Run $r -Root $Root -Jsonl $jsonl -WaitQuiet $WaitQuiet
-    # One lock per run, as `tools/dev.ps1 bench -GpuLock` takes one per executable: another agent
-    # waiting for the card gets it between two runs rather than after all of them.
-    $session = Open-MachineLockSession -Kind gpu -Purpose "frame budget $($r.id)"
-    $started = Get-Date
-    $pin = $null
-    $sampler = $null
-    try {
-      # The card's watts beside the flight (T257), only with ENGINE_BOARD_POWER=1: the budgets
-      # judge p99 frame times, and nothing yet shows a 4 Hz driver query leaves a traced flight's
-      # p99 alone (T259 owes the pairs). Started inside the `try`, so the `finally` below stops it
-      # and releases the lock on every way out; kept as `<id>.power.csv`.
-      if ($sampleWatts) { $sampler = Start-BoardPowerSampler -Path (Join-Path $Out "$($r.id).power.csv") }
-      if ($pinCpu -lt 0) {
-        $output = @(& $Exe @argv 2>&1 | ForEach-Object { "$_" })
-        $code = $LASTEXITCODE
-      } else {
-        # Started as a process the tool holds, so its first thread is pinned before its first frame
-        # and looked at every two seconds while it flies (Set-FrameThreadPin, Test-FrameThreadPin).
-        $so = Join-Path $Out "$($r.id).stdout"
-        $se = Join-Path $Out "$($r.id).stderr"
-        $quoted = @($argv | ForEach-Object { '"' + ("$_" -replace '"', '\"') + '"' })
-        $proc = Start-Process -FilePath $Exe -ArgumentList $quoted -PassThru -NoNewWindow -RedirectStandardOutput $so -RedirectStandardError $se
-        $null = $proc.Handle  # kept, so the exit code is there after the exit
-        $pin = Set-FrameThreadPin -Process $proc -Cpu $pinCpu
-        # With -GpuShare, other programs' share of the GPU, a sample every look of the flight and not
-        # only at its two ends (T230), kept beside the summary as `<id>.gpu-share.json`; it decides nothing.
-        $shareSamples = New-Object System.Collections.Generic.List[double]
-        $shareAt = New-Object System.Collections.Generic.List[double]
-        $flightClock = [Diagnostics.Stopwatch]::StartNew()
-        try {
-          while (-not $proc.WaitForExit(2000)) {
-            Test-FrameThreadPin -Pin $pin -Process $proc
-            if ($GpuShare) {
-              $look = Read-GpuOthersShare -ExcludePid $proc.Id
-              if ($null -ne $look) { $shareSamples.Add([double]$look); $shareAt.Add([math]::Round($flightClock.Elapsed.TotalSeconds, 2)) }
-            }
-          }
-          $proc.WaitForExit()
-        } finally { Close-FrameThreadPin $pin }
-        if ($GpuShare) {
-          @{ samples_pct = @($shareSamples); at_s = @($shareAt); excluded_pid = $proc.Id } | ConvertTo-Json -Depth 3 |
-            Set-Content -LiteralPath (Join-Path $Out "$($r.id).gpu-share.json")
-        }
-        $code = $proc.ExitCode
-        $output = @(@(Get-Content $so -ErrorAction SilentlyContinue) + @(Get-Content $se -ErrorAction SilentlyContinue) | ForEach-Object { "$_" })
-        Remove-Item $so, $se -ErrorAction SilentlyContinue
-        Write-Host "   $(Format-FramePin $pin)"
+  }
+  if (-not $paired) {
+    $jsonl = Join-Path $dir "$($r.id).jsonl"
+    $flight = $null
+    if (-not $FromSummaries) {
+      $flight = Invoke-BudgetFlight $Exe $r $jsonl ''
+      $fail = Get-FlightFailure $r $flight
+      if ($fail) { $results += $fail; continue }
+    }
+    $judged = Get-FlightResult $r $jsonl $flight
+    $results += $judged.Result
+    if ($null -ne $judged.Summary -and $judged.Result.Verdict -ne 'failed') { $summaries[$r.id] = $judged.Summary }
+    Write-RunLine $r $judged.Result $judged.Summary
+    continue
+  }
+  # The pair: previous, tip, tip, previous, each its own flight under its own lock. A tip flight that
+  # fails fails the run; a previous one that fails leaves the pair unread (Test-FrameBudgetPair).
+  $flown = @{}
+  $tipFailed = $null
+  foreach ($f in (Get-PairOrder)) {
+    $tag = "$($f.Side)-$($f.N)"
+    $jsonl = Get-PairJsonl $dir $r.id $f.Side $f.N
+    $flight = $null
+    if (-not $FromSummaries) {
+      $flight = Invoke-BudgetFlight $(if ($f.Side -eq 'tip') { $Exe } else { $previousExe }) $r $jsonl $tag
+      $fail = Get-FlightFailure $r $flight
+      if ($fail) {
+        if ($f.Side -eq 'tip') { $tipFailed = $fail; break }
+        $flown[$tag] = [pscustomobject]@{ Result = $fail; Summary = $null }
+        continue
       }
-    } finally {
-      Stop-BoardPowerSampler $sampler
-      Close-MachineLockSession -Session $session
     }
-    $output | Set-Content (Join-Path $Out "$($r.id).log")
-    Write-Host ('   {0:N0} s, exit {1}' -f ((Get-Date) - $started).TotalSeconds, $code)
-    if ($code -eq 3) {
-      $results += [pscustomobject]@{ Id = $r.id; Verdict = 'device'; Device = ''; Quiet = $false; Rows = @(); Missing = @(); MachineState = 'engine-view cannot draw here' }
-      continue
-    }
-    if ($code -ne 0) {
-      $output | Select-Object -Last 5 | ForEach-Object { Write-Warning $_ }
-      $results += [pscustomobject]@{ Id = $r.id; Verdict = 'failed'; Device = ''; Quiet = $false; Rows = @(); Missing = @(); MachineState = "engine-view exited $code" }
-      continue
-    }
+    $flown[$tag] = Get-FlightResult $r $jsonl $flight
   }
-  if (-not (Test-Path $jsonl)) {
-    $results += [pscustomobject]@{ Id = $r.id; Verdict = 'failed'; Device = ''; Quiet = $false; Rows = @(); Missing = @(); MachineState = "no $jsonl" }
-    continue
-  }
-  $summary = Get-Content $jsonl | Select-Object -Last 1 | ConvertFrom-Json
-  $pack = if ($summary.PSObject.Properties['load'] -and $summary.load -and $summary.load.PSObject.Properties['materials']) { "$($summary.load.materials)" } else { '' }
-  if ($pack) {
-    $results += [pscustomobject]@{ Id = $r.id; Verdict = 'failed'; Device = ''; Quiet = $false; Rows = @(); Missing = @(); MachineState = "drew with the material pack $pack; a budget draws with none" }
-    continue
-  }
-  $summaries[$r.id] = $summary
-  # The frame records beside the summary, for the frame thread's modes, which the verdict says and
-  # never judges (T221; tools/lib/FrameBudget.psm1, Get-CpuModes).
-  $frames = Read-FrameCpu -Path $jsonl
-  if ($FromSummaries) { $pin = $null }
-  # The share sampled through the flight, from the flight's own record (a re-reading reads the file
-  # the flight left); a flight with no record of it is judged as before (T230).
-  $share = $null
-  $shareFile = Join-Path $(if ($FromSummaries) { $FromSummaries } else { $Out }) "$($r.id).gpu-share.json"
-  if (Test-Path -LiteralPath $shareFile) {
-    $kept = Get-Content -LiteralPath $shareFile -Raw | ConvertFrom-Json
-    $share = Get-GpuShareSummary -Samples @($kept.samples_pct | ForEach-Object { [double]$_ })
-  }
-  $result = Test-FrameBudgetRun -Budget $plan -Run $r -Summary $summary -Frames $frames -Pin $pin -GpuShare $share
-  if ($AnyDevice -and $result.Verdict -eq 'device') {
-    $saved = $plan.machine.device
-    $plan.machine.device = $result.Device
-    $result = Test-FrameBudgetRun -Budget $plan -Run $r -Summary $summary -Frames $frames -Pin $pin -GpuShare $share
-    $plan.machine.device = $saved
-  }
-  # The board's watts over the measured frames (T257), from the flight's own sampler file (a
-  # re-reading reads the one the flight left): recorded beside the verdict, held to no limit.
-  $power = if ($FromSummaries) {
-    Get-BoardPower -Path (Join-Path $FromSummaries "$($r.id).power.csv") -Summary $summary
-  } elseif (-not $sampleWatts) {
-    Get-BoardPowerWindow -Samples @() -Absent $wattsOff
-  } else { Get-BoardPower -Sampler $sampler -Summary $summary }
-  $result | Add-Member -NotePropertyName BoardPower -NotePropertyValue $power -Force
+  if ($tipFailed) { $results += $tipFailed; Write-RunLine $r $tipFailed $null; continue }
+  $tips = @($flown['tip-1'], $flown['tip-2'])
+  $bad = @($tips | Where-Object { $null -eq $_.Summary }) | Select-Object -First 1
+  if ($bad) { $results += $bad.Result; Write-RunLine $r $bad.Result $null; continue }
+  $prevs = @($flown['previous-1'], $flown['previous-2'])
+  $result = Test-FrameBudgetPair -Budget $plan -Run $r -TipResults @($tips | ForEach-Object { $_.Result }) -TipSummaries @($tips | ForEach-Object { $_.Summary }) `
+    -PreviousResults @($prevs | ForEach-Object { $_.Result }) -PreviousSummaries @($prevs | Where-Object { $null -ne $_.Summary } | ForEach-Object { $_.Summary }) -Against $against
   $results += $result
-  if ($result.Verdict -eq 'reconstructed') {
-    Write-Host "   $($r.id): refused: $($result.MachineState)" -ForegroundColor Red
-    continue
-  }
-  if ($result.Verdict -in @('nobaseline', 'session', 'device')) {
-    # Compared with nothing (T161): the measured total is said, and no limit beside it.
-    Write-Host ('   {0}: {1}; total {2:N3} / {3:N3} ms (median / p99); {4}' -f $r.id, $result.Verdict,
-      (Get-Measured $summary 'median'), (Get-Measured $summary 'p99'), $result.MachineState) -ForegroundColor Yellow
-    continue
-  }
-  $set = Get-SessionBudget $r $result.Session
-  $overRows = @($result.Rows | Where-Object { $_.Over })
-  $line = '   {0}: {1}; total {2:N3} / {3:N3} ms (median / p99) against {4:N3} / {5:N3}, {6}; {7}' -f $r.id, $result.Verdict,
-    (Get-Measured $summary 'median'), (Get-Measured $summary 'p99'), [double]$set.gpu_ms.total.median, [double]$set.gpu_ms.total.p99, $result.Compared, $result.MachineState
-  Write-Host $line -ForegroundColor $(if ($result.Verdict -eq 'pass') { 'Green' } elseif ($result.Verdict -eq 'busy') { 'Yellow' } else { 'Red' })
-  # The frame thread's modes, said beside the verdict and deciding nothing (T221).
-  if ($null -ne $result.Modes) { Write-Host "     $(Format-CpuModes $result.Modes)" }
-  Write-Host "     board power (recorded, no limit): $(Format-BoardPower $result.BoardPower)"
-  foreach ($row in $overRows) {
-    Write-Host ('     over: {0} {1} {2:N3} ms, budget {3:N3}, limit {4:N3}' -f $row.Line, $row.Stat, $row.Measured, $row.Budget, $row.Limit) -ForegroundColor Red
-  }
+  Write-RunLine $r $result $tips[0].Summary
 }
 
 $report =@("# Frame budgets: $(Split-Path -Leaf $Budget) on $($plan.machine.device)", '',
