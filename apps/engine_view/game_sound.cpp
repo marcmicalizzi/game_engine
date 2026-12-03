@@ -1026,7 +1026,9 @@ void set_solo_flight_clock(const renderer::FlightOptions& flight) noexcept {
 }
 void solo_flight_frame(const renderer::FlightStep& step) noexcept {
   GameSoundHost* h = solo_world();
-  if (h == nullptr) return;
+  // The path's frames alone (S131): the warm-up stands at the path's first camera and the drain at
+  // its last, and a render of the flight is its paths, not the standing between them.
+  if (h == nullptr || !step.recorded) return;
   const i64 before = h->sound_ns();
   const f64 sky = g_flight_sky_start_s + g_flight_sun_rate * static_cast<f64>(step.frame) /
                                              static_cast<f64>(renderer::k_frame_hz);

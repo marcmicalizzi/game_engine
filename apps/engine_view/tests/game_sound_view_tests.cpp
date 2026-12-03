@@ -493,6 +493,7 @@ TEST_CASE("engine-view: --audio-out needs the null backend") {
 #include <core/memory/memory.h>
 #include <domain/geometry/flora_species.h>
 #include <foundation/tunables/tunables.h>
+#include <systems/renderer/flythrough.h>
 #include <systems/renderer/scene.h>
 
 namespace {
@@ -930,6 +931,55 @@ TEST_CASE("engine-view: a module-less session hears the window's clocks, its key
   CHECK(world_day.time_s == doctest::Approx(133.0 / 240.0));
   CHECK(host.wind().world_time_s == world_day.time_s);
   session.set_tick_observer(nullptr, nullptr);
+  std::string close_error;
+  CHECK_MESSAGE(host.stage().close(&close_error), close_error);
+}
+
+TEST_CASE("engine-view: a flight is heard from its first path frame, not its warm-up or drain") {
+  // S131: a `--benchmark` flight ticked the sound through its warm-up at the path's first camera
+  // before each repeat, and through the drain at its last, so a render of a run held a stretch of
+  // standing before each path. A flight is heard on its recorded frames alone, handed as
+  // `fly_camera_path` hands them: each repeat's warm-up (frame 0), its path, then the drain.
+  const test::TempDir tmp("engine_view_flight_sound");
+  view::GameSoundHost host;
+  std::string error;
+  REQUIRE_MESSAGE(
+      host.open(world_sound::AudioMode::Null, "", tmp.file("flight.wav"), "", 60, &error), error);
+  host.attach_scene(renderer::SceneData{});
+  view::set_session_sound(&host, true);
+  renderer::FlightOptions options;
+  options.world_rate = 2.0;
+  view::set_solo_flight_clock(options);
+  constexpr u32 k_frames = 30;
+  constexpr u32 k_repeats = 2;
+  renderer::FlightStep step;
+  step.camera.position = WorldPos{0.0, 10.0, 0.0};
+  u64 heard = 0;
+  for (u32 r = 0; r < k_repeats; ++r) {
+    step.repeat = r;
+    step.recorded = false;
+    step.frame = 0;
+    for (u32 w = 0; w < 20; ++w) {
+      step.warmup = w;
+      view::solo_flight_frame(step);
+    }
+    CHECK(host.stage().stats().ticks == heard);  // nothing of the warm-up
+    step.recorded = true;
+    step.warmup = ~0u;
+    for (u32 f = 0; f < k_frames; ++f) {
+      step.frame = f;
+      view::solo_flight_frame(step);
+      CHECK(host.wind().world_time_s == 2.0 * static_cast<f64>(f) / 60.0);
+    }
+    heard = host.stage().stats().ticks;
+  }
+  step.recorded = false;
+  for (u32 d = 0; d < 2; ++d)
+    view::solo_flight_frame(step);  // the drain
+  // The render: every repeat's path in turn, a sixtieth of a second a frame.
+  CHECK(host.stage().stats().ticks == u64{k_frames} * k_repeats);
+  CHECK(host.stage().stats().frames == u64{k_frames} * k_repeats * 800u);
+  view::set_session_sound(nullptr, false);
   std::string close_error;
   CHECK_MESSAGE(host.stage().close(&close_error), close_error);
 }
