@@ -312,7 +312,7 @@ try {
   # the top-level set's memory columns by zone. The general set's fixture names its set.
   $r = Invoke-Read (Join-Path $root 'starts') @('-SampleAt', 'mid')
   Test-That 'the general set is named in the output (T267)' { $r.text -match 'metric set: gb20x \(GB20x''s general set\): 7 of the reader''s 8 columns' -and $r.text -notmatch 'Memory by zone' }
-  $zj = Join-Path $root 'starts-top\occupancy.json'
+  $zj = Join-Path (Join-Path $root 'starts-top') 'occupancy.json'
   $r = Invoke-Read (New-Starts 'starts-top' -Top) @('-SampleAt', 'mid', '-ZonesJson', $zj)
   $o = Get-Content -LiteralPath $zj -Raw | ConvertFrom-Json
   Test-That 'the top-level set is read by its own names and named, its memory columns found (T267)' { $r.code -eq 0 -and $r.text -match 'metric set: gb20x-top \(GB20x''s top-level overview\): 6 of the reader''s 8 columns, 7 of its 7 memory columns' -and $o.metric_set -eq 'gb20x-top' -and $o.state -eq 'dealt' }
@@ -333,7 +333,7 @@ try {
   $ren = @{ 'SMs Active [Throughput %]' = 'SM Throughput [Throughput %]'; 'SM Issue [Throughput %]' = 'SM Issue Stage Throughput [Throughput %]'
             'Vertex/Tess/Geometry Warps in Flight [Throughput %]' = 'Vertex/Tess/Geometry Warps [Occupancy %]'; 'Pixel Warps in Flight [Throughput %]' = 'Pixel Warps [Occupancy %]'
             'Compute Warps in Flight [Throughput %]' = 'Sync CS SM Warps [Occupancy %]'; 'DRAM Read Bandwidth [Throughput %]' = 'VRAM Read Bandwidth [Throughput %]'; 'DRAM Write Bandwidth [Throughput %]' = 'VRAM Write Bandwidth [Throughput %]' }
-  $ktRows = foreach ($line in [System.IO.File]::ReadLines((Join-Path $root 'kinds\profile.jsonl'))) { foreach ($kv in $ren.GetEnumerator()) { $line = $line.Replace($kv.Key, $kv.Value) }; $line }
+  $ktRows = foreach ($line in [System.IO.File]::ReadLines((Join-Path (Join-Path $root 'kinds') 'profile.jsonl'))) { foreach ($kv in $ren.GetEnumerator()) { $line = $line.Replace($kv.Key, $kv.Value) }; $line }
   [System.IO.File]::WriteAllLines((Join-Path $kt 'profile.jsonl'), [string[]]$ktRows)
   $r = Invoke-Read $kt
   Test-That 'the label-free read takes the top-level set''s names, SMs active n/a (T267)' { $r.code -eq 0 -and $r.text -match 'metric set: gb20x-top' -and ($r.lines | Where-Object { $_ -like 'pixel | 40 | 40.0% | 20 (20-20) | 30 (30-30) | 30 (30-30) | 0 (0-0) | 0 | n/a | 4 (4-4) | 2 (2-2)' }).Count -eq 1 -and ($r.lines | Where-Object { $_ -like 'compute | 50 | 50.0% | 10 (10-10) | 40 (40-40) | 0 (0-0) | 40 (40-40) |*' }).Count -eq 1 }
