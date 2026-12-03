@@ -615,6 +615,15 @@ try {
       $lines[0] -eq 'OCCUPANCY o3: recorded (after 61 s and 3 looks for a quiet machine): 3 frames of 10.25 ms, tie checked; resolve 5.50 ms (15% issue / 21% warps)' -and
         $lines[1] -eq 'OCCUPANCY o4: recorded: 3 frames of 10.25 ms, tie checked; '
     }
+    # T267's reader: a figure the table does not hold (null) prints n/a, never 0%; an inconclusive
+    # judgement says the machine's state that decided it (T276).
+    $occ = '{"entries":[{"id":"o5","state":"recorded","occupancy":{"tie_checked":true,"frames":3,"frame_ms":null,"zones":[' +
+           '{"zone":"resolve","ms":5.5,"issue":{"p50":15.4},"warps":{"p50":null}},{"zone":"trace","ms":2.0,"issue":{"p50":null},"warps":{"p50":40}}]},' +
+           '"limits":{"state":"inconclusive","over":["resolve 5.500 ms over its 4.000"],"falls":[],"missing":[],"quiet":false,"quiet_why":"the flight''s summary records no quiet field"}}]}' | ConvertFrom-Json
+    $lines = @(Format-OccupancyLines $occ)
+    Test-That 'the occupancy lines: a null figure reads n/a, never 0%, and an inconclusive says the machine''s state (T267''s reader, T276)' {
+      $lines[0] -eq 'OCCUPANCY o5: recorded: 3 frames of n/a ms, tie checked; resolve 5.50 ms (15% issue / n/a warps), trace 2.00 ms (n/a issue / 40% warps); limits inconclusive: resolve 5.500 ms over its 4.000; the machine: the flight''s summary records no quiet field'
+    }
     $rawDir = Join-Path $base 'raw-unit'; New-Item -ItemType Directory -Force -Path (Join-Path $rawDir 'a') | Out-Null
     foreach ($n in 'a/profile.nsys-rep', 'a/profile.jsonl', 'a/profile.sqlite', 'a/x.qdstrm', 'a/frames.jsonl', 'a/read.txt', 'a/occupancy.json', 'a/power.csv') { Set-Content -LiteralPath (Join-Path $rawDir $n) 'x' -NoNewline }
     $gone = @(Remove-CaptureRaw -Dir $rawDir)
@@ -1067,8 +1076,9 @@ exit $LASTEXITCODE
   # `noisy` (T266): a card never quiet by its own check (busy at 0 % or more), looked at every second
   # for at most two: not run, the lock never asked for.
   # `present` carries limits (T262) its zones keep, but trace's warps (50) under its 60 at the same
-  # milliseconds, and a CPU never busy (101 %): judged green, the fall named.
-  $present = (& $flight 'present'); $present = $present.Substring(0, $present.Length - 1) + ',"limits":{"max_cpu_pct":101,"frame_ms":11,"zones":{"resolve":{"ms":6,"issue":10,"warps":10},"trace":{"ms":3,"issue":10,"warps":60}}}}'
+  # milliseconds: judged green, the fall named; the stand-in's records carry no summary with `quiet`,
+  # so the flight is not known quiet (T276), which a green does not need.
+  $present = (& $flight 'present'); $present = $present.Substring(0, $present.Length - 1) + ',"limits":{"frame_ms":11,"zones":{"resolve":{"ms":6,"issue":10,"warps":10},"trace":{"ms":3,"issue":10,"warps":60}}}}'
   $noisy = '{"id":"noisy","run":"r1","width":64,"height":64,"delay_s":1,"duration_s":1,"warm_frames":0,"quiet":{"min_free_gb":0,"min_card_free_gb":0,"max_busy_pct":0,"wait_s":2,"look_s":1}}'
   Write-Text (Join-Path $repo 'content/budgets/frame-budgets.json') ('{"format":"engine.frame-budgets.v2","machine":{"device":"stand-in"},' +
     '"tolerance":{"gpu":{"median":{"pct":10,"ms":0.05},"p99":{"pct":20,"ms":0.4}},"cpu":{"median":{"pct":25,"ms":0.1},"p99":{"pct":50,"ms":0.5}}},' +
@@ -1173,9 +1183,9 @@ exit 0
         -not $n.quiet_wait.quiet -and $n.quiet_wait.looks -ge 2 -and @($n.quiet_wait.seen).Count -eq $n.quiet_wait.looks -and -not (@($n.quiet_wait.seen) | Where-Object { $_.quiet }) -and
         ($q1.Calls -match 'nsys profile noisy').Count -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $qOut 'noisy/state.txt'))
     }
-    Test-That 'limits judged through the real tool: green, the fall at the same milliseconds named, the CPU read at both ends (T262)' {
+    Test-That 'limits judged through the real tool: green, the fall at the same milliseconds named, the flight''s own summary read for quiet (T262, T276)' {
       $l = $byId['present'].limits
-      $l.state -eq 'green' -and -not $l.busy -and $l.busy_why -match '^the CPU at start \d+ %, end \d+ %, under 101 %' -and @($l.over).Count -eq 0 -and
+      $l.state -eq 'green' -and -not $l.quiet -and $l.quiet_why -eq 'the flight''s summary records no quiet field' -and @($l.over).Count -eq 0 -and
         (@($l.falls) -join ';') -eq 'trace warps in flight 50% under its 60% at the same milliseconds' -and $q1.Verdict.occupancy.state -eq 'green' -and
         $q1.Out -match 'OCCUPANCY present: recorded: .*; limits green; named: trace warps in flight 50% under its 60% at the same milliseconds' -and
         $null -eq $byId['refuse'].limits

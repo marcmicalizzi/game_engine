@@ -608,13 +608,16 @@ function Read-BudgetBoardPower {
 function Format-OccupancyLines {
   param($Occupancy, [double]$MinMs = 0.1)
   $inv = [Globalization.CultureInfo]::InvariantCulture
+  # A figure the table does not hold (null: the export had no such metric) prints n/a, never a 0
+  # that would pass for a measurement.
+  $fig = { param($v, [string]$f) if ($null -eq $v) { 'n/a' } else { [string]::Format($inv, $f, [double]$v) } }
   foreach ($e in @($Occupancy.entries)) {
     if ($null -eq $e) { continue }
     $head = "OCCUPANCY $($e.id): $($e.state)"
     if ($e.state -ne 'recorded') { "$head$(if ($e.why) { ": $($e.why)" })"; continue }
     $o = $e.occupancy
     $zones = @($o.zones | Where-Object { $null -ne $_.ms -and [double]$_.ms -ge $MinMs } | ForEach-Object {
-        [string]::Format($inv, '{0} {1:F2} ms ({2:F0}% issue / {3:F0}% warps)', $_.zone, [double]$_.ms, [double]$_.issue.p50, [double]$_.warps.p50) })
+        '{0} {1} ms ({2} issue / {3} warps)' -f $_.zone, (& $fig $_.ms '{0:F2}'), (& $fig $_.issue.p50 '{0:F0}%'), (& $fig $_.warps.p50 '{0:F0}%') })
     $tie = if ($o.tie_checked) { 'tie checked' } else { 'tie NOT checked' }
     # A flight that waited for a quiet machine says how long (T266); one quiet at its first look, nothing.
     $qw = if ($e.PSObject.Properties['quiet_wait'] -and $e.quiet_wait -and [int]$e.quiet_wait.looks -gt 1) { [string]::Format($inv, ' (after {0:F0} s and {1} looks for a quiet machine)', [double]$e.quiet_wait.seconds, [int]$e.quiet_wait.looks) } else { '' }
@@ -626,8 +629,10 @@ function Format-OccupancyLines {
       if (@($l.over).Count) { $lim += ": $(@($l.over) -join '; ')" }
       if (@($l.falls).Count) { $lim += "; named: $(@($l.falls) -join '; ')" }
       if (@($l.missing).Count) { $lim += "; no zone $(@($l.missing) -join ', ')" }
+      # Red or inconclusive says the machine's state the flight's summary gave, which decided it (T276).
+      if ($l.state -in 'red', 'inconclusive' -and $l.PSObject.Properties['quiet_why'] -and $l.quiet_why) { $lim += "; the machine: $($l.quiet_why)" }
     }
-    [string]::Format($inv, '{0}{5}: {1} frames of {2:F2} ms, {3}; {4}{6}', $head, $o.frames, [double]$o.frame_ms, $tie, ($zones -join ', '), $qw, $lim)
+    '{0}{5}: {1} frames of {2} ms, {3}; {4}{6}' -f $head, $o.frames, (& $fig $o.frame_ms '{0:F2}'), $tie, ($zones -join ', '), $qw, $lim
   }
 }
 
