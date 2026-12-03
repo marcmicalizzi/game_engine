@@ -169,6 +169,9 @@ sliver a crown, drawn by its first leaf in each bake group the crown reaches so 
 by group; and a shoot's near leaves stand on one base edge at the mean of their widths (a grass
 shoot's leaves are distichous), n + 2 vertices a shoot instead of 3n, so a cluster's 64 vertices hold
 about twice the triangles, though its primary rays measured slower on the meadow, so it stays off.
+A known fault of that form: the two base vertices are the shoot's first leaf's, so every leaf of the
+shoot takes that leaf's hue and age at its base (a straw leaf on a green base, and the reverse) and
+its base normal, whose vertical part is reversed for a leaf of the opposite rank.
 Both are left out of the canonical text when off
 ([built and measured](../experiments/grass-kinds.md#a-coarse-blade-a-crown-g256)).
 The 2400/m² default budget still counts every emitted level and refuses an insufficient cap.

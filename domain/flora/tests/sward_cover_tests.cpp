@@ -176,9 +176,11 @@ TEST_CASE("sward cover: a coarse blade a crown, and a shoot's leaves on one base
   flora::Sward p = ceiling_recipe("red_fescue");
   p.coarse_crown = true;
   CHECK_FALSE(flora::sward_in_range(p, why));
+  CHECK(why.find("coarse_crown") != std::string::npos);
   p.coarse_crown = false;
   p.shared_base = true;
   CHECK_FALSE(flora::sward_in_range(p, why));
+  CHECK(why.find("shared_base") != std::string::npos);
   p.sliver = true;
   CHECK(flora::sward_in_range(p, why));
   // Red fescue at 16,384 sliver leaves a square metre, four leaves a shoot and four shoots a crown:
@@ -199,7 +201,17 @@ TEST_CASE("sward cover: a coarse blade a crown, and a shoot's leaves on one base
   assets::MeshData before_mesh;
   flora::TreeLevels before_levels;
   solve(p, before_mesh, before_levels);
+  // The candidate recipe, the crown alone: G255's near leaves, the coarse rung held as below.
   p.coarse_crown = true;
+  assets::MeshData crown_mesh;
+  flora::TreeLevels crown_levels;
+  solve(p, crown_mesh, crown_levels);
+  CHECK(crown_levels.leaf_index_end / 3 == 16384);
+  REQUIRE(crown_levels.levels.size() == 2);
+  const u32 crown_coarse = static_cast<u32>(crown_levels.levels[0].indices.size() / 3);
+  MESSAGE("crown alone: coarse blades " << crown_coarse << " for 1024 crowns");
+  CHECK(crown_coarse >= 1024);
+  CHECK(crown_coarse < 1024 * 3 / 2);
   p.shared_base = true;
   assets::MeshData mesh;
   flora::TreeLevels levels;
@@ -221,11 +233,20 @@ TEST_CASE("sward cover: a coarse blade a crown, and a shoot's leaves on one base
   CHECK(coarse >= 1024);
   CHECK(coarse < 1024 * 3 / 2);
   // The near leaves on one base edge hide what G255's did within a tenth, and the crowns' coarse
-  // blades what the near leaves do, within the fit's quarter, from every view.
+  // blades what the near leaves do, within the fit's quarter, from every view; so do the crown
+  // alone's.
   const auto before = flora::measure_sward_coverage(before_mesh, before_levels);
+  const auto alone = flora::measure_sward_coverage(crown_mesh, crown_levels);
   const auto measured = flora::measure_sward_coverage(mesh, levels);
   for (u32 view = 0; view < 4; ++view) {
     const f64 g255_near = static_cast<f64>(before.fraction[0][view]);
+    const f64 alone_near = static_cast<f64>(alone.fraction[0][view]);
+    const f64 alone_crown = static_cast<f64>(alone.fraction[1][view]);
+    MESSAGE("view " << view << " crown alone: near " << alone_near << " crowns " << alone_crown);
+    CHECK(alone_near > .9 * g255_near);
+    CHECK(alone_near < 1.1 * g255_near);
+    CHECK(alone_crown > .7 * alone_near);
+    CHECK(alone_crown < 1.3 * alone_near);
     const f64 near = static_cast<f64>(measured.fraction[0][view]);
     const f64 crown = static_cast<f64>(measured.fraction[1][view]);
     MESSAGE("view " << view << " G255 near " << g255_near << " near " << near << " crowns "

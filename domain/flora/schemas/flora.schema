@@ -784,7 +784,7 @@ struct Tree @version(3) {
 
 /// Grass ground cover (G90, docs/experiments/grass-sward.md). Dimensions come from the named
 /// species profile; budget controls sampled blades, never silently enlarges their near width.
-struct Sward @version(5) {
+struct Sward @version(5) @additive(5) {
   /// tall_fescue, perennial_ryegrass, timothy, cocksfoot, wood_melick, wavy_hairgrass, bent, red_fescue,
   /// tufted_hairgrass, mat_grass (G137).
   species: string = "perennial_ryegrass"

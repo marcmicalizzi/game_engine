@@ -1,10 +1,10 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "G256",
-  "reason": "G256: flora.md names the sward's two new recipe fields, coarse_crown and shared_base, and their rule (the cost and the measure live on grass-kinds.md)",
+  "reason": "G256: flora.md names the sward's two new recipe fields, coarse_crown and shared_base, their rule and the shared base's known fault (the cost and the measure live on grass-kinds.md)",
   "date": "2026-12-03",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/flora.md": 628
+    "page:docs/subsystems/flora.md": 911
   }
 }

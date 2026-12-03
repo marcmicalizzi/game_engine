@@ -769,7 +769,8 @@ ground, some 10 to 15 m² of near band) the coarse rung is G255's 80,000 to 121,
 the near band 8,000 to 12,000: a blade a crown takes the coarse rung to 21,000 to 36,000, the
 ribbons' 20,000 to 31,000, and a shared base takes the near band to 4,000 to 7,000. **The frame's
 lever is the crown**; the shared base is the pair table's (every pair is a cull thread every frame)
-and the near band's. Both were built.
+and the near band's. Both were built. The walker's-view estimate of the near band was about two
+times low: the flights below count 20,383 visible near pairs (and 40,014 coarse ones for the crown).
 
 **Built** (`engine.flora.Sward` version 5): `coarse_crown` and `shared_base`, each off, each needing
 `sliver`, each left out of the canonical text when off, so neither the ribbons' nor G255's sliver
@@ -777,22 +778,28 @@ recipe moves a key or a byte (flora.md, "Grass sward"). A grass shoot's leaves a
 always initially distichous" (Watson and Dallwitz, *The Families of Flowering Plants*, Gramineae,
 version of 14 December 2000, read): two ranks in one plane from one sheath, which is what one base
 edge a shoot draws; the edge lies across the shoot's first leaf's heading at the mean of its leaves'
-widths, so the shoot's leaf area stays. The crown's blade stands on its first leaf's axis at the
+widths, so the shoot's leaf area stays. **A known fault of that form**, which is off and measured
+slower (below): the two base vertices are the shoot's first leaf's, so every leaf of the shoot takes
+that leaf's hue and age at its base (a straw leaf on a green base, and the reverse) and its base
+normal, whose vertical part is reversed for a leaf of the opposite rank (row G259). The crown's blade stands on its first leaf's axis at the
 summed width of its leaves in that group, and `fit_lods` holds its cover to the near leaves' within a
 quarter, as G255's. The coarse rung keeps its error (twice the profile's widest leaf), so the band
 where the near leaves hand over stays at about 4.2 m: a blade a crown is coarser there (a red fescue
-crown's twelve leaves are about 9 mm wide at the base, some seven pixels at 4.2 m at 3840 × 2160),
+crown's twelve leaves are about 9 mm wide at the base, some four and a half pixels at 4.2 m at
+3840 × 2160 and the flights' 55° vertical field of view),
 which is the owner's to judge. The candidate recipe is
-`content/test-scenes/meadow/tall-sod-crown.flora.json`, G255's tall sod with both on. The flora case
+`content/test-scenes/meadow/tall-sod-crown.flora.json`, G255's tall sod with `coarse_crown` on (and
+`shared_base` off). The flora case
 `sward cover: a coarse blade a crown, and a shoot's leaves on one base edge` holds the fields' key
-rule, the vertices a shoot, the coarse count between the crowns and half over (1,131 blades for 1,024
+rule and the range's refusal naming each, the vertices a shoot, the same count and covers for the
+crown alone (the candidate) as for both, the coarse count between the crowns and half over (1,131 blades for 1,024
 crowns at four leaves a shoot), and the covers (from four 30° views the shared base's near leaves
 hide 0.2500–0.2504 where G255's hide 0.2502–0.2508, and the crowns' blades 0.2508–0.2564).
 
 **The cook** (`tools/sward-cook.ps1 -Variants 4`, `msvc-release`, 2026-12-03; a full 1 m patch).
 Re-cooked with this binary, one full patch of each of G255's two recipes has G255's build key and
-source hash and the same bytes in 39 of 40 sections (the fortieth is the path the cook was written
-to):
+source hash and the same bytes in 39 of 40 sections (the fortieth is the recipe's path the cook was
+given):
 
 | | a sliver a crown (`coarse_crown`) | and a shared base (`shared_base`) |
 |---|---|---|
@@ -841,6 +848,9 @@ alone.
 slope as G255's, and **a step where the near band ends**, about 4 m out: past it the crowns' blades
 read darker and taller than the near leaves at a walker's grazing view (the fit holds the cover from
 30°, not from a few degrees), and the lighter blotches of G257. From above, the 1 m seams of G257.
+The crown's blade (as G255's shoot's) stands on its first leaf's axis, the most upright of the crown's
+leaves (no droop), which may be part of why it reads taller. The near band's cost and this step are
+row G258; why the shared base slows the trace, and its attributes at the shared edge, row G259.
 
 ## Not read
 
