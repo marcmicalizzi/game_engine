@@ -24,11 +24,11 @@ constexpr f64 k_g = 9.81;
 // ---- case 1: still water against a steep bank ------------------------------------------------
 
 struct Rest {
-  u32 moved = 0;        // cells whose depth or momentum moved by a bit
-  u32 wet_dry = 0;      // dry cells that are no longer exactly dry
-  f64 drift = 0.0;      // the wet surface's largest departure from where it started, m
-  f64 fastest = 0.0;    // m/s
-  f64 roundoff = 0.0;   // m^3
+  u32 moved = 0;       // cells whose depth or momentum moved by a bit
+  u32 wet_dry = 0;     // dry cells that are no longer exactly dry
+  f64 drift = 0.0;     // the wet surface's largest departure from where it started, m
+  f64 fastest = 0.0;   // m/s
+  f64 roundoff = 0.0;  // m^3
 };
 
 // A lake of level `eta` in a basin whose two banks rise at 45 degrees, one cell of 0.25 m a cell
@@ -61,8 +61,7 @@ Rest run_rest(f64 rise, f64 eta) {
   Rest r;
   for (u32 i = 0; i < solver.cell_count(); ++i) {
     const f64 h = solver.depth()[i];
-    if (h != before[i] || solver.momentum_x()[i] != 0.0 || solver.momentum_y()[i] != 0.0)
-      ++r.moved;
+    if (h != before[i] || solver.momentum_x()[i] != 0.0 || solver.momentum_y()[i] != 0.0) ++r.moved;
     if (before[i] == 0.0 && h != 0.0) ++r.wet_dry;
     if (before[i] > 0.0) {
       const f64 d = std::fabs(h + bed[i] - eta);
@@ -292,6 +291,19 @@ TEST_CASE("water_state: a uniform sheet runs down a plane at Manning's normal de
                         << " m^2/s; " << coarse.steps << " and " << fine.steps << " steps");
     CHECK(coarse.steps > 0u);
   }
+  // The rough row beside them, reported: a steep stream as the engine's resistance law has it
+  // (Ferguson's, 20 l/s in 0.7 m at 40 % over a 0.3 m D84, 9 cm deep), given as the Manning
+  // coefficient that gives the same uniform depth (the study, section 3), subcritical at Froude
+  // 0.34. Its bound is the friction law's step (ADR-0084's work list, step 4).
+  const f64 q = 0.02 / 0.7;
+  const f64 n = std::pow(0.09, 2.0 / 3.0) * std::sqrt(0.40) / (q / 0.09);
+  const Sheet rough = run_sheet(0.40, q, n, 0.25);
+  const Sheet rough_fine = run_sheet(0.40, q, n, 0.125);
+  MESSAGE("rough sheet at 0.40, n " << n << ": normal " << rough.normal * 1000.0 << " mm; settled "
+                                    << rough.depth * 1000.0 << " and " << rough_fine.depth * 1000.0
+                                    << " mm at 0.25 and 0.125 m; discharge in the cells "
+                                    << rough.discharge << ", out " << rough.outflow << " of " << q
+                                    << " m^2/s");
 }
 
 TEST_CASE("water_state: a dam break down a frictionless slope is reported") {
@@ -303,12 +315,11 @@ TEST_CASE("water_state: a dam break down a frictionless slope is reported") {
   for (const f64 deg : {10.0, 30.0, 45.0}) {
     const SlopeDam coarse = run_slope_dam(deg * k_degree, 0.05);
     const SlopeDam fine = run_slope_dam(deg * k_degree, 0.025);
-    MESSAGE("slope dam at " << deg << " deg: L1 against its own equations " << coarse.l1_own
-                            << ", " << fine.l1_own << "; against the steep form "
-                            << coarse.l1_steep << ", " << fine.l1_steep << "; front "
-                            << coarse.front << ", " << fine.front << " m along the bed, exact "
-                            << coarse.front_own << " (own), " << coarse.front_steep
-                            << " (steep form)");
+    MESSAGE("slope dam at " << deg << " deg: L1 against its own equations " << coarse.l1_own << ", "
+                            << fine.l1_own << "; against the steep form " << coarse.l1_steep << ", "
+                            << fine.l1_steep << "; front " << coarse.front << ", " << fine.front
+                            << " m along the bed, exact " << coarse.front_own << " (own), "
+                            << coarse.front_steep << " (steep form)");
     CHECK(fine.l1_own > 0.0);
   }
 }
