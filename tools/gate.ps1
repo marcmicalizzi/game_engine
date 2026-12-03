@@ -27,7 +27,9 @@
     4. the suites in two waves through the tree's own `tools/dev.ps1 test`, `-Jobs` each:
        msvc-debug, msvc-minimal and msvc-no-ecs together (the two off-configurations with
        -SkipInvariantGpu), then msvc-release's end-to-end set alone: four suites at once put long
-       parts past the GPU lock's 30-minute deadline (b72). -Reach anchors wave one's filter;
+       parts past the GPU lock's 30-minute deadline (b72). -Reach anchors wave one's filter, and
+       each of its top-level alternatives is first counted with `ctest -N -R` in the three wave-one
+       builds: one that selects no test in any of them is red by its name and no suite runs (T271);
     5. each suite's second look, once and alone: a test that gave up waiting for the card (exit 75)
        and engine_editor when it is the suite's only failure;
     6. only when every suite is green: the listener check and the weaker card's leg (the
@@ -192,7 +194,7 @@ if ($fold) {
     if ($earlier.PSObject.Properties[$k] -and $earlier.$k) { foreach ($p in $earlier.$k.PSObject.Properties) { $result[$k][$p.Name] = $p.Value } }
   }
   # A step this run flies again overwrites its record below.
-  foreach ($k in 'linux', 'weaker_card', 'budgets', 'occupancy') { if ($earlier.PSObject.Properties[$k]) { $result[$k] = $earlier.$k } }
+  foreach ($k in 'linux', 'weaker_card', 'budgets', 'occupancy', 'reach_counts') { if ($earlier.PSObject.Properties[$k]) { $result[$k] = $earlier.$k } }
   # The suites it keeps ran under the earlier verdict's reach, so the folded verdict says that reach
   # (T220-M1): a fold of a -Reach verdict holds the reach set's suites, never the whole ones.
   $result.reach = if ($earlier.PSObject.Properties['reach']) { "$($earlier.reach)" } else { '' }
@@ -274,7 +276,8 @@ function Invoke-Wave([string[]]$presets, [hashtable]$filters, [string]$label, [h
   for ($i = 0; $i -lt $runs.Count; $i++) {
     $done = $dones[$i]
     $preset = $runs[$i].Preset
-    $suite = [ordered]@{ ok = $false; filter = $filters[$preset]; exits = @($done.Exit); logs = @($done.Logs); reruns = @(); failed = @(); gave_up = @(); incomplete = @() }
+    # `tests` beside the filter: how many tests the suite's kept logs hold, its reruns' included (T271).
+    $suite = [ordered]@{ ok = $false; filter = $filters[$preset]; tests = 0; exits = @($done.Exit); logs = @($done.Logs); reruns = @(); failed = @(); gave_up = @(); incomplete = @() }
     $unexplained = @(if (-not (Test-RunExplained -Exit $done.Exit -Logs $done.Logs)) { $done.Exit })
     $state = Get-SuiteState -Logs $suite.logs
     foreach ($name in (Get-RerunPlan -State $state)) {
@@ -289,6 +292,7 @@ function Invoke-Wave([string[]]$presets, [hashtable]$filters, [string]$label, [h
       $suite.reruns += "$name`: $now"
     }
     $state = Get-SuiteState -Logs $suite.logs
+    $suite.tests = $state.Tests.Count
     $suite.failed = @($state.Failed); $suite.gave_up = @($state.GaveUp); $suite.incomplete = @($state.Incomplete)
     $why = @()
     if ($state.Records -eq 0) { $why += 'no CTest log: no verdict'; $script:result.no_verdict += "suite $preset" }
@@ -566,11 +570,26 @@ $result.steps.builds = $builds
 $filters = @{}
 (Get-GateFilters -Reach $Reach).GetEnumerator() | ForEach-Object { $filters[$_.Key] = $_.Value }
 $buildsOk = -not @($builds.Values | Where-Object { -not $_.ok })
-if ($checksOk -and $buildsOk) {
+# A follow-up's reach, counted before a suite runs (T271): each top-level alternative listed by
+# `ctest -N -R` in the three wave-one builds; one that lists no test in any of them is red by its
+# name, and one that could not be counted is red too, so a reach over nothing never reads green.
+$reachSelects = $true
+if ($Reach -and $checksOk -and $buildsOk) {
+  $wave1Builds = [ordered]@{}
+  foreach ($p in 'msvc-debug', 'msvc-minimal', 'msvc-no-ecs') { $wave1Builds[$p] = Join-Path $Root "build/$p" }
+  $selection = Get-ReachSelection -Reach $Reach -Builds $wave1Builds
+  $result.reach_counts = $selection.Record
+  $selection.Lines
+  foreach ($a in $selection.Empty) { $red.Add("reach selects nothing: '$a'") }
+  foreach ($f in $selection.Faults) { $red.Add("reach not counted: $f") }
+  $reachSelects = -not $selection.Empty -and -not $selection.Faults
+}
+if ($checksOk -and $buildsOk -and $reachSelects) {
   Invoke-Wave @('msvc-debug', 'msvc-minimal', 'msvc-no-ecs') $filters 'WAVE 1'
   Invoke-Wave @('msvc-release') $filters 'WAVE 2'
-} else { 'SUITES not run: a check or a build failed' }
-$suitesGreen = $checksOk -and $buildsOk -and $result.suites.Count -eq 4 -and -not @($result.suites.Values | Where-Object { -not $_.ok })
+} elseif (-not $reachSelects) { 'SUITES not run: an alternative of the reach selects no test, or could not be counted' }
+else { 'SUITES not run: a check or a build failed' }
+$suitesGreen = $checksOk -and $buildsOk -and $reachSelects -and $result.suites.Count -eq 4 -and -not @($result.suites.Values | Where-Object { -not $_.ok })
 } else {
   # A follow-up flies the binaries of the tip it names (T220-L4): before a step that runs a release
   # binary (the listener check, the budgets), the release build the plain gate runs, a no-op when
@@ -665,7 +684,7 @@ if ($fold) {
 } else {
   Set-State 'checks' $(if ($checksOk) { 'green' } else { 'red' })
   Set-State 'builds' $(if ($buildsOk) { 'green' } else { 'red' })
-  Set-State 'suites' $(if (-not ($checksOk -and $buildsOk)) { 'not run' } elseif ($suitesGreen) { 'green' } else { 'red' })
+  Set-State 'suites' $(if (-not ($checksOk -and $buildsOk -and $reachSelects)) { 'not run' } elseif ($suitesGreen) { 'green' } else { 'red' })
 }
 & $earned 'listeners' ($red -contains 'listeners')
 & $earned 'weaker-card' ($red -contains 'weaker card msvc-debug')

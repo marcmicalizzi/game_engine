@@ -56,6 +56,20 @@ $Main = (Resolve-Path -LiteralPath $Main).Path
 if (-not (Test-Path -LiteralPath $Verdict)) { "after-gate: no verdict file at $Verdict"; exit 2 }
 $v = Get-Content -LiteralPath $Verdict -Raw | ConvertFrom-Json
 $tip = (Invoke-Git $Gate rev-parse HEAD).Out
+# A follow-up's counts, first, whatever comes after (T271): the tests each suite ran under its
+# reach, and what each alternative selected before the suites ran. Gate b82b ran no water under a
+# reach that named it, and that was read in its logs by hand after the fast-forward.
+if ($v.PSObject.Properties['reach'] -and $v.reach) {
+  $ran = @('msvc-debug', 'msvc-minimal', 'msvc-no-ecs', 'msvc-release' | ForEach-Object {
+    $s = if ($v.PSObject.Properties['suites'] -and $v.suites -and $v.suites.PSObject.Properties[$_]) { $v.suites.$_ } else { $null }
+    "$_ $(if (-not $s) { 'no suite' } elseif ($s.PSObject.Properties['tests']) { "$($s.tests)" } else { 'not recorded' })" })
+  "after-gate: $($v.batch) is a follow-up under -Reach '$($v.reach)'; tests its suites ran: $($ran -join ', ')"
+  if ($v.PSObject.Properties['reach_counts'] -and $v.reach_counts) {
+    foreach ($a in $v.reach_counts.PSObject.Properties) {
+      "after-gate:   '$($a.Name)' selected $(@($a.Value.PSObject.Properties | ForEach-Object { "$(if ($null -eq $_.Value) { 'not counted' } else { $_.Value }) in $($_.Name)" }) -join ', ')"
+    }
+  } else { 'after-gate:   its alternatives were not counted (a verdict from before T271)' }
+}
 if (-not $v.green) {
   # Every step that is neither green nor skipped, by state (T220-L1), so the refusal never names nothing.
   $steps = if ($v.PSObject.Properties['states']) { Get-OpenStepsText $v.states } else { '' }

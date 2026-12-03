@@ -47,6 +47,104 @@ function Get-ReachFault {
   ''
 }
 
+function Split-ReachAlternatives {
+  <#
+  .SYNOPSIS
+    A reach's top-level alternatives: split at every `|` outside parentheses and brackets and not
+    after a backslash, each as written (`water\.[0-9]+|(a|b)` is `water\.[0-9]+` and `(a|b)`). An
+    empty alternative stays, since it selects nothing and is a typing error to name (T271).
+  #>
+  param([string]$Reach = '')
+  $alts = New-Object System.Collections.Generic.List[string]
+  $sb = New-Object System.Text.StringBuilder
+  $depth = 0; $inClass = $false; $escaped = $false
+  foreach ($ch in $Reach.ToCharArray()) {
+    if ($escaped) { $escaped = $false }
+    elseif ($ch -eq [char]'\') { $escaped = $true }
+    elseif ($inClass) { if ($ch -eq [char]']') { $inClass = $false } }
+    elseif ($ch -eq [char]'[') { $inClass = $true }
+    elseif ($ch -eq [char]'(') { $depth++ }
+    elseif ($ch -eq [char]')') { if ($depth -gt 0) { $depth-- } }
+    elseif ($ch -eq [char]'|' -and $depth -eq 0) { $alts.Add($sb.ToString()); [void]$sb.Clear(); continue }
+    [void]$sb.Append($ch)
+  }
+  $alts.Add($sb.ToString())
+  # Unrolled, one alternative an object: callers collect it with @().
+  $alts.ToArray()
+}
+
+function Get-CTestCommand {
+  <#
+  .SYNOPSIS
+    The ctest a configured build tree was configured with (its CMakeCache.txt's CMAKE_CTEST_COMMAND),
+    else a ctest on PATH, else ''. The gate's own process has no developer environment (tools/dev.ps1
+    imports it in each of its own processes), so PATH alone would find none on this machine.
+  #>
+  param([Parameter(Mandatory)][string]$BuildDir)
+  $cache = Join-Path $BuildDir 'CMakeCache.txt'
+  if (Test-Path -LiteralPath $cache) {
+    foreach ($line in [IO.File]::ReadLines($cache)) { if ($line -match '^CMAKE_CTEST_COMMAND:[A-Z]+=(.+)$') { return $Matches[1].Trim() } }
+  }
+  $c = Get-Command ctest -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($c) { $c.Source } else { '' }
+}
+
+function Get-CTestList {
+  <#
+  .SYNOPSIS
+    The tests `ctest -N -R <regex>` lists in a build tree (with -Extra, more of ctest's arguments:
+    `-LE gpu`), read by CTest itself, whose regex is the one a suite's filter is read by (T270, T271).
+    Count is $null and Why says why when the list could not be had: no ctest, an exit other than 0,
+    no "Total Tests:" line, or a regex CTest could not compile (it says so and lists none, exit 0).
+  #>
+  param([Parameter(Mandatory)][string]$BuildDir, [Parameter(Mandatory)][string]$Regex, [string[]]$Extra = @())
+  $none = { param($why) [pscustomobject]@{ Count = $null; Names = @(); Why = $why } }
+  $ctest = Get-CTestCommand -BuildDir $BuildDir
+  if (-not $ctest) { return (& $none "no ctest for $BuildDir (no CMakeCache.txt naming one, none on PATH)") }
+  $a = @('--test-dir', $BuildDir, '-N', '-R', $Regex) + $Extra
+  # A stand-in ctest (the gate's tests) is a script, started as a process of its own as a real one is.
+  $text = @(if ($ctest -like '*.ps1') { & (Get-Process -Id $PID).Path -NoProfile -File $ctest @a 2>&1 } else { & $ctest @a 2>&1 }) | ForEach-Object { "$_" }
+  $code = $LASTEXITCODE
+  $bad = @($text | Where-Object { $_ -match 'RegularExpression::compile' })
+  if ($bad) { return (& $none "CTest cannot compile ^...$ of it: $($bad[0].Trim())") }
+  $total = @($text | Where-Object { $_ -match '^Total Tests: (\d+)' } | ForEach-Object { [int]($_ -replace '^Total Tests: (\d+).*$', '$1') })
+  # A count, not a truth: `@(0)` is false in PowerShell, and "Total Tests: 0" is the answer T271 is for.
+  if ($code -ne 0 -or $total.Count -eq 0) { return (& $none "ctest -N exited $code$(if ($total.Count -eq 0) { ' with no Total Tests line' }) in $BuildDir") }
+  $names = @($text | Where-Object { $_ -match '^\s*Test\s+#\d+: \S' } | ForEach-Object { ($_ -replace '^\s*Test\s+#\d+: (\S+).*$', '$1') })
+  [pscustomobject]@{ Count = $total[0]; Names = $names; Why = '' }
+}
+
+function Get-ReachSelection {
+  <#
+  .SYNOPSIS
+    What a follow-up's reach selects, counted before a suite runs (T271): each top-level alternative,
+    anchored as the suites anchor the reach (`^(<alternative>)$`), listed by `ctest -N -R` in every
+    build given (the wave-one presets). One that lists no test in any of them is Empty: a test
+    renamed, a part count that moved or a typing error, which would otherwise run its suites over
+    nothing and read green. One that could not be counted is a Fault, never a pass.
+  .OUTPUTS
+    Record (alternative -> preset -> count, $null where not counted), Lines, Empty, Faults.
+  #>
+  param([Parameter(Mandatory)][string]$Reach, [Parameter(Mandatory)][System.Collections.IDictionary]$Builds)
+  $record = [ordered]@{}
+  $lines = New-Object System.Collections.Generic.List[string]
+  $empty = New-Object System.Collections.Generic.List[string]
+  $faults = New-Object System.Collections.Generic.List[string]
+  foreach ($alt in (Split-ReachAlternatives $Reach)) {
+    $counts = [ordered]@{}
+    $any = $false; $fault = $false
+    foreach ($p in $Builds.Keys) {
+      $c = Get-CTestList -BuildDir $Builds[$p] -Regex "^($alt)$"
+      $counts[$p] = $c.Count
+      if ($null -eq $c.Count) { $fault = $true; $faults.Add("'$alt' in ${p}: $($c.Why)") } elseif ($c.Count -gt 0) { $any = $true }
+    }
+    $record[$alt] = $counts
+    $lines.Add("REACH '$alt' selects " + ((@($counts.Keys) | ForEach-Object { "$(if ($null -eq $counts[$_]) { 'NOT COUNTED' } else { $counts[$_] }) in $_" }) -join ', '))
+    if (-not $any -and -not $fault) { $empty.Add($alt) }
+  }
+  [pscustomobject]@{ Record = $record; Lines = $lines.ToArray(); Empty = $empty.ToArray(); Faults = $faults.ToArray() }
+}
+
 function ConvertTo-CommandLine {
   <#
   .SYNOPSIS
@@ -687,7 +785,8 @@ function Start-GateProcess {
   $proc.ExitCode
 }
 
-Export-ModuleMember -Function Get-GateFilters, Get-WeakerCardFilter, Get-ReachFault, ConvertTo-CommandLine, Read-CTestLog,
+Export-ModuleMember -Function Get-GateFilters, Get-WeakerCardFilter, Get-ReachFault, Split-ReachAlternatives, Get-CTestCommand,
+  Get-CTestList, Get-ReachSelection, ConvertTo-CommandLine, Read-CTestLog,
   Test-NoCaseByDesign, Get-SuiteState, Get-RerunPlan, Test-RunExplained, Get-IntegrityFindings, Read-ContainerVerdict,
   Read-LegVerdict, Get-WorktreeDirt, Get-TreeLitter, Get-TreeEntries, Start-GateProcess, Get-GateSteps, Get-BudgetStepState,
   Read-BudgetBusyRuns, Get-BudgetRedWhy, Get-BudgetInputs, Find-BudgetCarry, Get-FoldPlan, Get-OpenStepsText,

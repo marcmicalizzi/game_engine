@@ -147,7 +147,12 @@ switch ($me) {
       if ($sc.ContainsKey("$cmd-writes")) { foreach ($w in @($sc["$cmd-writes"])) { Set-Content -LiteralPath (Join-Path $root $w) 'stray' } }
       exit $(if ($sc.ContainsKey($cmd)) { $sc[$cmd] } else { 0 })
     }
-    if ($cmd -eq 'configure') { New-Item -ItemType Directory -Force -Path (Join-Path $root "build/$preset") | Out-Null; Set-Content -LiteralPath (Join-Path $root "build/$preset/build.ninja") ''; exit 0 }
+    if ($cmd -eq 'configure') {
+      New-Item -ItemType Directory -Force -Path (Join-Path $root "build/$preset") | Out-Null; Set-Content -LiteralPath (Join-Path $root "build/$preset/build.ninja") ''
+      # The ctest the tree was configured with, as a real CMakeCache.txt names it: the stand-in's (T271).
+      Set-Content -LiteralPath (Join-Path $root "build/$preset/CMakeCache.txt") "CMAKE_CTEST_COMMAND:INTERNAL=$(Join-Path $root 'tools/ctest.ps1')"
+      exit 0
+    }
     if ($cmd -eq 'build') {
       # 'build-fails': { preset: n } fails the first n attempts of that preset's build.
       $k = Next "build-$preset"
@@ -191,6 +196,28 @@ switch ($me) {
     if ($sc.ContainsKey('linux-silent') -and $sc['linux-silent'] -eq $preset) { exit 0 }
     if ($code -eq 0) { '100% tests passed, 0 tests failed out of 3' } else { '67% tests passed, 1 tests failed out of 3' }
     exit $code
+  }
+  'ctest' {
+    # `ctest --test-dir build/<preset> -N -R <regex> [-LE <label>]` (T271, T235): the tests 'ctest'
+    # names for that preset (`name@label` carries a label), else every name the preset's suite runs
+    # record; listed as CTest lists them, with its "Total Tests" line.
+    $dir = ''; $re = ''; $le = ''
+    for ($i = 0; $i -lt $args.Count; $i++) {
+      if ($args[$i] -eq '--test-dir') { $dir = $args[$i + 1] }; if ($args[$i] -eq '-R') { $re = $args[$i + 1] }; if ($args[$i] -eq '-LE') { $le = $args[$i + 1] }
+    }
+    $p = Split-Path -Leaf $dir
+    $names = if ($sc.ContainsKey('ctest') -and $sc.ctest.ContainsKey($p)) { @($sc.ctest[$p]) }
+             elseif ($sc.ContainsKey('test') -and $sc.test.ContainsKey($p)) { @($sc.test[$p] | ForEach-Object { if ($_.ContainsKey('records')) { @($_.records) } } | ForEach-Object { ($_ -split ':')[0] } | Select-Object -Unique) }
+             else { @() }
+    "Test project $dir"
+    $n = 0
+    foreach ($entry in $names) {
+      $name, $label = "$entry" -split '@', 2
+      if ($re -and $name -cnotmatch $re) { continue }
+      if ($le -and "$label" -match "^($le)$") { continue }
+      $n++; "  Test #${n}: $name"
+    }
+    ''; "Total Tests: $n"; exit 0
   }
   'check-no-listeners' { exit $(if ($sc.ContainsKey('listeners')) { $sc.listeners } else { 0 }) }
   'frame-budget' {
@@ -256,7 +283,7 @@ function New-GateRepo([string]$dir) {
   Write-Text (Join-Path $dir '.gitignore') "/build/`n"
   Write-Text (Join-Path $dir 'README.md') 'stand-in tree'
   foreach ($n in 'tools/dev.ps1', 'tools/linux-build.ps1', 'tools/remote-build.ps1', 'tools/ci/check-no-listeners.ps1',
-                 'tools/frame-budget.ps1', 'tools/export-game-sdk.ps1', 'tools/structure-check.ps1', 'tools/gpu-pass-metrics.ps1') {
+                 'tools/frame-budget.ps1', 'tools/export-game-sdk.ps1', 'tools/structure-check.ps1', 'tools/gpu-pass-metrics.ps1', 'tools/ctest.ps1') {
     Write-Text (Join-Path $dir $n) $standIn
   }
   Write-Text (Join-Path $dir 'tools/structure-ceilings.json') '{}'
@@ -501,6 +528,37 @@ try {
     $o = (& pwsh -NoProfile -File $gateScript -Root $fx -Batch x -Logs (Join-Path $base 'reach-logs') -Reach 'water\.\d|tools\..*' *>&1 | Out-String)
     $LASTEXITCODE -eq 2 -and $o -match 'CTest''s regex does not have' -and -not (Test-Path -LiteralPath (Join-Path $base 'reach-logs')) -and
       (Get-ReachFault 'water\.[0-9]+|tools\..*|docs_check') -eq '' -and (Get-ReachFault '') -eq '' -and (Get-ReachFault 'a\w+') -match 'holds \\w'
+  }
+  Test-That 'a reach''s top-level alternatives: split at a | outside parentheses and brackets and not escaped, an empty one kept (T271)' {
+    ((Split-ReachAlternatives 'water\.[0-9]+|tools\..*|docs_check') -join ' ; ') -eq 'water\.[0-9]+ ; tools\..* ; docs_check' -and
+      ((Split-ReachAlternatives '(a|b)|c') -join ' ; ') -eq '(a|b) ; c' -and ((Split-ReachAlternatives '[|]x|y') -join ' ; ') -eq '[|]x ; y' -and
+      ((Split-ReachAlternatives 'a\|b|c') -join ' ; ') -eq 'a\|b ; c' -and @(Split-ReachAlternatives 'a||b').Count -eq 3 -and
+      @(Split-ReachAlternatives 'one').Count -eq 1
+  }
+  # A build tree whose CMakeCache.txt names a stand-in ctest that prints what the fixture says.
+  $ctb = Join-Path $fx 'ctest-build'
+  Write-Text (Join-Path $fx 'ctest-standin.ps1') @'
+$re = ''; for ($i = 0; $i -lt $args.Count; $i++) { if ($args[$i] -eq '-R') { $re = $args[$i + 1] } }
+'Test project x'
+if ($re -match 'broken') { 'RegularExpression::compile(): Unmatched [].'; ''; 'Total Tests: 0'; exit 0 }
+if ($re -match 'fails') { exit 1 }
+$n = 0; foreach ($t in 'water.1', 'water.2', 'tools.gate') { if ($t -match $re) { $n++; "  Test #${n}: $t" } }
+''; "Total Tests: $n"
+'@
+  Write-Text (Join-Path $ctb 'CMakeCache.txt') "CMAKE_COMMAND:INTERNAL=cmake`nCMAKE_CTEST_COMMAND:INTERNAL=$(Join-Path $fx 'ctest-standin.ps1')`n"
+  Test-That 'ctest -N is read for its count and names, and a regex CTest cannot compile, a failed ctest or no ctest is no count (T271)' {
+    $two = Get-CTestList -BuildDir $ctb -Regex '^(water\.[0-9]+)$'
+    $none = Get-CTestList -BuildDir $ctb -Regex '^(nosuch)$'
+    $broken = Get-CTestList -BuildDir $ctb -Regex '^(broken[)$'
+    $fails = Get-CTestList -BuildDir $ctb -Regex '^(fails)$'
+    $two.Count -eq 2 -and ($two.Names -join ',') -eq 'water.1,water.2' -and $none.Count -eq 0 -and -not $none.Why -and
+      $null -eq $broken.Count -and $broken.Why -match 'cannot compile' -and $null -eq $fails.Count -and $fails.Why -match 'exited 1' -and
+      (Get-CTestCommand -BuildDir $ctb) -eq (Join-Path $fx 'ctest-standin.ps1')
+  }
+  Test-That 'a reach''s selection: each alternative counted in every build, one that selects nothing anywhere named, one not counted a fault (T271)' {
+    $s = Get-ReachSelection -Reach 'water\.[0-9]+|nosuch|fails' -Builds ([ordered]@{ 'msvc-debug' = $ctb; 'msvc-minimal' = $ctb })
+    (@($s.Empty) -join ',') -eq 'nosuch' -and @($s.Faults).Count -eq 2 -and $s.Record['water\.[0-9]+']['msvc-minimal'] -eq 2 -and
+      $s.Lines[0] -eq "REACH 'water\.[0-9]+' selects 2 in msvc-debug, 2 in msvc-minimal" -and $s.Lines[2] -match 'NOT COUNTED in msvc-debug'
   }
   Test-That 'the weaker card''s set takes water whole or in its parts, and nothing beside it (T270)' {
     $w = Get-WeakerCardFilter
@@ -935,6 +993,7 @@ try {
       'msvc-no-ecs'  = @(@{ records = @('world:passed') })
       'msvc-release' = @(@{ records = @('engine_view.1:passed') })
     }
+    ctest = @{ 'msvc-debug' = @('world', 'docs_check'); 'msvc-minimal' = @('world', 'docs_check'); 'msvc-no-ecs' = @('world', 'docs_check') }
   }
   $f = Invoke-Gate 'batchC' $follow @('-Reach', 'world|docs_check', '-Skip', 'linux,listeners,budgets,weaker-card')
   Test-That 'a follow-up runs wave one with its reach anchored, and nothing it skipped' {
@@ -943,6 +1002,22 @@ try {
   }
   Test-That 'a suite that kept no CTest log has no verdict, and the summary fails for it whatever its console said' {
     $f.Code -eq 1 -and ($f.Verdict.no_verdict -contains 'suite msvc-debug') -and ($f.Verdict.red -contains 'no verdict: suite msvc-debug')
+  }
+  # T271: a reach with an alternative that selects no test in any wave-one build (gate b82b's water\.\d
+  # was one; a renamed test or a typing error is another) is red by its name, and no suite runs.
+  $s = Invoke-Gate 'batchS' $busyGreen @('-Reach', 'a|nosuch', '-Skip', 'linux,listeners,budgets,weaker-card')
+  Test-That 'a reach alternative that selects no test in any wave-one build is red by its name before a suite runs (T271)' {
+    $s.Code -eq 1 -and ($s.Verdict.red -contains "reach selects nothing: 'nosuch'") -and ($s.Calls -match 'dev test').Count -eq 0 -and
+      $s.Verdict.states.suites -eq 'not run' -and $s.Verdict.reach_counts.nosuch.'msvc-no-ecs' -eq 0 -and $s.Verdict.reach_counts.a.'msvc-debug' -eq 1 -and
+      $s.Out -match "REACH 'nosuch' selects 0 in msvc-debug, 0 in msvc-minimal, 0 in msvc-no-ecs" -and $s.Out -match 'SUITES not run: an alternative of the reach' -and
+      ($s.Calls -match 'ctest --test-dir .*msvc-minimal -N -R \^\(nosuch\)\$').Count -eq 1
+  }
+  Test-That 'a follow-up''s verdict records the tests each suite ran beside its filter, and after-gate says them and the reach''s counts as it starts (T271)' {
+    $o = (& pwsh -NoProfile -File $afterScript -Gate $repo -Main $repo -Verdict (Join-Path $s.Logs 'batchS-gate.verdict.json') -CopyTo (Join-Path $base 's-copy') *>&1 | Out-String)
+    $rS = Get-Content -LiteralPath (Join-Path $base 'logs-batchR/batchR-gate.verdict.json') -Raw | ConvertFrom-Json
+    $LASTEXITCODE -eq 2 -and $o -match "batchS is a follow-up under -Reach 'a\|nosuch'; tests its suites ran: msvc-debug no suite" -and
+      $o -match "'nosuch' selected 0 in msvc-debug, 0 in msvc-minimal, 0 in msvc-no-ecs" -and
+      $rS.suites.'msvc-debug'.tests -eq 1 -and $rS.suites.'msvc-release'.tests -eq 1 -and $rS.suites.'msvc-debug'.filter -match '^\^\(a'
   }
 
   # ---- a failed check, a stray file at the root (Sunday's `$null`), a tracked file changed --------

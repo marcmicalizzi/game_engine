@@ -22,7 +22,7 @@ pwsh tools/after-gate.ps1 -Gate <gate worktree> -Main <primary checkout> -Verdic
 | `-Root <dir>` | the gate worktree; required. It must be **clean at its HEAD**: no tracked change, no untracked file git does not ignore, no unfinished merge, cherry-pick or revert. The verdict names that commit, so a tree that is anything else is refused |
 | `-Batch <name>` | names every log and the verdict, `<Logs>/<Batch>-gate.verdict.json`; required |
 | `-Logs <dir>` | where everything is kept; required, and outside `-Root` (checked before the directory is made) |
-| `-Reach <regex>` | a follow-up: wave one runs `^(<regex>)$`; release keeps the apps' set. CTest's regex: `[0-9]`, never `\d` (refused, exit 2) |
+| `-Reach <regex>` | a follow-up: wave one runs `^(<regex>)$`; release keeps the apps' set. CTest's regex: `[0-9]`, never `\d` (refused, exit 2). After the builds, each top-level alternative is counted with `ctest -N -R` in the three wave-one builds, and one that selects no test in any of them is red by its name before a suite runs (T271) |
 | `-Skip <names>` | any of `linux`, `listeners`, `budgets`, `weaker-card`, `occupancy`, comma-separated or as a list; any other name is refused. `budgets` leaves the occupancy step out too, since it flies only beside them |
 | `-Server <ssh alias>` | starts the GPU server leg, detached |
 | `-Jobs <n>` | each suite's `tools/dev.ps1 test -Jobs` (default 3) |
@@ -51,6 +51,9 @@ green outlives it where `tools/after-gate.ps1` would read it.
 | `-Preset <name>` | default `msvc-release` |
 | `-Trailer <line>` | appended to the fold's commit message |
 | `-Push` | pushes main, and only when every step before it did what it says |
+
+A follow-up's verdict (one with a `reach`) is said first, whatever comes after: the tests each suite
+ran and what each alternative of the reach selected in each wave-one build (T271).
 
 Exit **0** every step did what it says; **1** one did not (each named, and `-Push` not taken);
 **2** refused, nothing done: no verdict file, a verdict that is not green (the refusal names the red list and every step that is neither green nor skipped, by state), a gate worktree that is not clean or
@@ -112,9 +115,22 @@ through `cmd` or a Unix shell. In order:
    follow-up for the water suite's three parts written that way, ran the tools' tests and no
    water, and was green over a mend none of its Windows suites had run (T270, 2026-12-02; read in
    the verdict's logs before the push). A reach holding one of the four is refused with exit 2
-   before anything is made; one that is well formed and selects nothing is not caught yet (T271),
-   so **a follow-up's verdict is read for the tests it ran**, in each suite's log, before it is
-   merged on.
+   before anything is made. **One that is well formed and selects nothing is red by its name**
+   (T271): after the builds, and before any suite starts, each top-level alternative of the reach
+   (split at a `|` outside parentheses and brackets) is listed with `ctest -N -R ^(<alternative>)$`
+   in `msvc-debug`, `msvc-minimal` and `msvc-no-ecs` — CTest's own reading, so the regex the count
+   is taken by is the one the suites are filtered by — and an alternative that lists no test in any
+   of the three (a test renamed, a part count that moved, a typing error) is `reach selects
+   nothing: '<alternative>'`, no suite runs, and `suites` is `not run`. A regex CTest cannot
+   compile, a ctest that fails or a build tree that names no ctest is `reach not counted`, red the
+   same way: a reach the gate could not count is never read as one that ran. The ctest is the one
+   the build tree was configured with (its `CMakeCache.txt`'s `CMAKE_CTEST_COMMAND`), since the
+   gate's own process has no developer environment. Each `REACH '<alternative>' selects <n> in
+   <preset>, ...` line is in the output and the counts in the verdict (`reach_counts`), each
+   suite's record says how many tests its kept logs hold beside its filter (`suites.<preset>.tests`),
+   and `tools/after-gate.ps1` prints both as it starts, before it reads anything else, so a
+   follow-up that ran less than it meant to is seen before the fast-forward. An alternative that
+   exists only where a capability is on still counts where it exists (below, "Known limits").
 4. **Second looks, once and alone, after the whole wave has ended**: a test that gave up waiting for
    the card (exit 75) runs again by name, and `engine_editor` does when it is a suite's only failure
    (its end-to-end cases depend on which window the desktop has in front, A40). Nothing else is run
