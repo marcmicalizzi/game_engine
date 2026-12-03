@@ -70,6 +70,13 @@ found, by statistic:
 - A regression inside the floor (up to 3 % + 0.02 ms of a pass) can pass a busy gate, and at most
   three merges in a row of one run can rest on pairs before a flight of its own must pass; the next
   quiet flight still holds every run to the absolute budget, so a drift is caught there.
+- **A busy run gets one more draw at its absolute limits.** A line under its limit in either of the
+  pair's two tip flights passes, as a busy flight under its limit passes today; with the front flight
+  that is three flights of the tip where today's busy run has two (the front and the end). It rests
+  on the premise the gate already rests on, that other work only adds cost, so the cheapest flight is
+  the nearest to the truth. Judging the absolute pass on the first tip flight alone would keep the
+  draws at two, at the cost of ignoring a flight already flown: that choice is the owner's to make
+  with this ADR, and it is one line in `Test-FrameBudgetPair`.
 - A pair costs five flights a busy run (the warm-up and the four), only at the end flight.
 - `tools/after-gate.ps1` keeps a record of the binary it copies out; the gate verdict gains
   `paired_against`, `paired_runs`, `pair_lines`, `pair_chains` and `red_by_pair`.

@@ -420,7 +420,7 @@ One capture a side; each cell is milliseconds a frame, SM issue % (10th to 90th 
 - **The classes shorten the resolve; they do not fill it.** Standing, 0.48 ms comes off the resolve for a 0.26 ms classify pass, and the resolve issues on 16 % of cycles with a fifth of the slots as before. No class draws with a small module: the two the forest's classes use hold 168 and 255 registers a thread by the driver's count ([resolve in passes](resolve-in-passes.md)), twelve and eight warps an SM, so §8's cap stands for each. What `draws` saves is work a pixel does not do, not waiting.
 - **The small pass does fill.** `fs_classify`, 39 registers, holds 73 % of the slots walking and issues on 40 %: §8's register arithmetic read the other way, on this frame's own path.
 - **The two walking windows are not one stretch of the walk** (the second flight loaded 7 s sooner, and its window ran past the walk's end: 909 frames against 1,415), so walking only the resolve's row is a comparison.
-- **No memory columns by zone yet**: the set that reads the L1 and L2 hits and the local-and-global traffic (`gb20x-top`) names its issue and warp metrics otherwise, and the tool's `read` refuses it (roadmap T267). No set reads stall reasons.
+- **No memory columns by zone yet**: the set that reads the L1 and L2 hits and the local-and-global traffic (`gb20x-top`) names its issue and warp metrics otherwise. The tool's `read` takes that set since roadmap T267 (a warp kind a set does not carry reads n/a), and no flight has been taken with it yet. No set reads stall reasons.
 
 ### Milliseconds and watts
 
