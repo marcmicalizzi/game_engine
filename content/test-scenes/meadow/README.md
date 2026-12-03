@@ -26,7 +26,8 @@ baseline is entered here. The owner's captures and pair/shadow budgets remain th
 `tall-sod-sliver` (G255) is the tall sod at 16,384 red fescue leaves a m² as one-triangle slivers,
 one coarse sliver a shoot (`sliver`, [the design](../../../docs/experiments/grass-kinds.md#the-design-costed)):
 the candidate for a fine-leaved sward that covers its ground; cook it with `-Recipe` beside `tall-sod`
-to compare.
+to compare. `tall-sod-crown` (G256) is the same stand with one coarse sliver a crown (`coarse_crown`,
+[built and measured](../../../docs/experiments/grass-kinds.md#a-coarse-blade-a-crown-g256)).
 
 ## Dense cover and managed grass candidates
 

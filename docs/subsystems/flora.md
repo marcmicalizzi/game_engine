@@ -164,6 +164,13 @@ leaf width, so `blades_m2` may reach 32,768 and a fine-leaved grass can hide its
 at most 65,535 motion parts (a vertex's 16 bits), and a recipe that leaves it off cooks the same bytes
 under the same key, since `canonical_flora_json` writes the field only when it is on
 ([the design and its cost](../experiments/grass-kinds.md#the-design-costed)).
+**`coarse_crown` and `shared_base` (G256, off, each needs `sliver`)**: the coarse rung draws one
+sliver a crown, drawn by its first leaf in each bake group the crown reaches so the levels still nest
+by group; and a shoot's near leaves stand on one base edge at the mean of their widths (a grass
+shoot's leaves are distichous), n + 2 vertices a shoot instead of 3n, so a cluster's 64 vertices hold
+about twice the triangles, though its primary rays measured slower on the meadow, so it stays off.
+Both are left out of the canonical text when off
+([built and measured](../experiments/grass-kinds.md#a-coarse-blade-a-crown-g256)).
 The 2400/m² default budget still counts every emitted level and refuses an insufficient cap.
 Uncut default patches cost 1280 near + 768 coarse + at most 96 card triangles. Dense candidate
 recipes explicitly request a larger cap; no default quality tier silently spends that budget.

@@ -744,6 +744,104 @@ executables with no repository above them and every root named: exit 0, the capt
 there into the stand and back to the trail's edge, and look down at your feet: the near leaves end
 about 4 m out, where one sliver a shoot takes over.
 
+### A coarse blade a crown (G256)
+
+**Costed first, from the cook's own numbers** (2026-12-02). `engine-content info` on G255's full
+patches gives each rung's clusters (`leaf_clusters` is the near rung's; the cards are three): the
+ribbons' near rung 3,840 triangles in 88 clusters (43.6 a cluster) and coarse 2,304 in 68 (33.9);
+the slivers' near 16,384 in 785 (20.9) and coarse 5,462 in 268 (20.4). A one-triangle leaf that
+shares no vertex costs three of a cluster's 64, so both sliver rungs sit at about 21 a cluster. The
+two candidates the G255 measure named, at the meadow's tall sod (three leaves a shoot, four shoots a
+crown, 1,366 crowns a m²):
+
+| Form, a full 1 m patch | Near triangles / clusters | Coarse triangles / clusters | Patch triangles / clusters (its pairs) |
+|---|---|---|---|
+| ribbons, 768 (cooked) | 3,840 / 88 | 2,304 / 68 | 6,240 / 159 |
+| G255 slivers, 16,384 (cooked) | 16,384 / 785 | 5,462 / 268 | 21,942 / 1,056 |
+| a sliver a crown (arithmetic) | 16,384 / 785 | 1,366 to about 1,640 / about 70 to 80 | about 17,900 / about 860 |
+| a shoot's leaves on one base (arithmetic) | 16,384 / about 430 | 5,462 / 268 | 21,942 / about 700 |
+| both (arithmetic) | 16,384 / about 430 | 1,366 to about 1,640 / about 70 to 80 | about 17,900 / about 510 |
+
+A crown's coarse blade is drawn once for every bake group (25 cm) its shoots reach, so a crown on a
+group's edge is two; hence the range. Shared base vertices make a three-leaf shoot five vertices for
+three triangles, about 38 triangles in 64 vertices. **In a walker's view** (300 to 450 m² of coarse
+ground, some 10 to 15 m² of near band) the coarse rung is G255's 80,000 to 121,000 visible pairs and
+the near band 8,000 to 12,000: a blade a crown takes the coarse rung to 21,000 to 36,000, the
+ribbons' 20,000 to 31,000, and a shared base takes the near band to 4,000 to 7,000. **The frame's
+lever is the crown**; the shared base is the pair table's (every pair is a cull thread every frame)
+and the near band's. Both were built.
+
+**Built** (`engine.flora.Sward` version 5): `coarse_crown` and `shared_base`, each off, each needing
+`sliver`, each left out of the canonical text when off, so neither the ribbons' nor G255's sliver
+recipe moves a key or a byte (flora.md, "Grass sward"). A grass shoot's leaves are "alternate; nearly
+always initially distichous" (Watson and Dallwitz, *The Families of Flowering Plants*, Gramineae,
+version of 14 December 2000, read): two ranks in one plane from one sheath, which is what one base
+edge a shoot draws; the edge lies across the shoot's first leaf's heading at the mean of its leaves'
+widths, so the shoot's leaf area stays. The crown's blade stands on its first leaf's axis at the
+summed width of its leaves in that group, and `fit_lods` holds its cover to the near leaves' within a
+quarter, as G255's. The coarse rung keeps its error (twice the profile's widest leaf), so the band
+where the near leaves hand over stays at about 4.2 m: a blade a crown is coarser there (a red fescue
+crown's twelve leaves are about 9 mm wide at the base, some seven pixels at 4.2 m at 3840 × 2160),
+which is the owner's to judge. The candidate recipe is
+`content/test-scenes/meadow/tall-sod-crown.flora.json`, G255's tall sod with both on. The flora case
+`sward cover: a coarse blade a crown, and a shoot's leaves on one base edge` holds the fields' key
+rule, the vertices a shoot, the coarse count between the crowns and half over (1,131 blades for 1,024
+crowns at four leaves a shoot), and the covers (from four 30° views the shared base's near leaves
+hide 0.2500–0.2504 where G255's hide 0.2502–0.2508, and the crowns' blades 0.2508–0.2564).
+
+**The cook** (`tools/sward-cook.ps1 -Variants 4`, `msvc-release`, 2026-12-03; a full 1 m patch).
+Re-cooked with this binary, one full patch of each of G255's two recipes has G255's build key and
+source hash and the same bytes in 39 of 40 sections (the fortieth is the path the cook was written
+to):
+
+| | a sliver a crown (`coarse_crown`) | and a shared base (`shared_base`) |
+|---|---|---|
+| triangles: near / coarse / cards | 16,384 / 1,497 / 96 | 16,384 / 1,497 / 96 |
+| clusters: near / coarse / cards (the patch's pairs) | 785 / 80 / 3 (868) | 444 / 80 / 3 (527) |
+| vertices; one full patch's container | 53,835; 4.12 MB | 32,429; 3.27 MB |
+| every patch and distance file (16 + 16) | 65.4 MB | 57.3 MB |
+| cook time, sixteen patches with their bakes | 680 s | 687 s |
+
+**The frame**, as G255's: the meadow, 3840 × 2160, the owner's settings, the walker's held view at
+(6, 1.7, 8) to (0, 0.3, −12), 601 frames three times, `renderer.frame.zones` on and `--census` (the
+visible pairs by DAG level: the near rung, the coarse, the cards), the copied-out `msvc-release`
+engine-view of this row, one derived-data root, one GPU lock a flight, `--wait-quiet 20`. **The
+machine was busy** (others' CPU 34 to 95 %, other rows' builds and the card's line between flights,
+this row's own cook beside the first round), so every figure is an upper bound; board power is
+`nvidia-smi`'s median over the samples at 50 % utilisation or more, not the owner's meter. Medians:
+
+| Flight | Frame ms (p95) | Visible pairs: near / coarse / cards | `trace` | `clas` | RT chain | Device memory | Board power |
+|---|---|---|---|---|---|---|---|
+| ribbons, 1 | 14.65 (15.51) | 6,815 / 34,886 / 79 | 4.83 | 0.97 | 753 MB | 3,771 MiB | 380 W |
+| G255 slivers, 1 | 33.54 (35.26) | 20,383 / 131,912 / 79 | 18.86 | 3.33 | 2,106 MB | 5,119 MiB | 391 W |
+| a sliver a crown, 1 | **25.49 (27.00)** | 20,383 / **40,014** / 79 | 14.39 | 1.26 | 1,004 MB | 4,075 MiB | 384 W |
+| and a shared base, 1 | 31.57 (33.91) | 14,413 / 40,014 / 79 | 19.82 | 1.15 | 828 MB | 3,836 MiB | 387 W |
+| and a shared base, 2 | 31.76 (36.44) | 14,413 / 40,014 / 79 | 20.30 | 1.17 | 828 MB | 3,836 MiB | 384 W |
+| G255 slivers, 2 | 33.22 (35.12) | 20,383 / 131,912 / 79 | 18.91 | 3.30 | 2,106 MB | 5,119 MiB | 387 W |
+| ribbons, 2 | 14.91 (16.60) | 6,815 / 34,886 / 79 | 4.83 | 0.96 | 753 MB | 3,771 MiB | 372 W |
+
+The crown alone flew once (the second round was cut to three flights by the clock), so its 25.49 ms
+is one flight's; the other three sides repeat within 0.3 ms, and the census is the same in both
+rounds, frame for frame.
+
+**What it says.** *The coarse rung now costs what the ribbons' did*: 40,014 visible coarse pairs
+against the ribbons' 34,886 (G255's 131,912), `clas` 1.26 ms against 0.97 (3.33), and the frame falls
+8.0 ms from G255's, which is the coarse rung's share measured by difference (the two cooks differ in
+that rung alone). **What is left is the near band**: 20,383 near pairs against the ribbons' 6,815,
+and the primary rays (`trace`) 14.4 ms against 4.8, so the crown candidate still costs about 11 ms
+over the ribbons where the stand fills the view. **The shared base is slower, not faster**: it takes
+the near pairs from 20,383 to 14,413 and the patch's clusters from 868 to 527, but the primary rays
+cost 5.4 to 5.9 ms more in both of its flights. A cluster of a shared base holds twice the
+triangles in about twice the volume, so each box a ray enters is larger and holds more of the fans;
+that is the likely reading, not isolated. Fewer clusters is not a cheaper trace here, so
+`shared_base` stays off and the candidate recipe (`tall-sod-crown.flora.json`) names `coarse_crown`
+alone.
+
+**Seen** (the walker's captures, opened; a screen, not the judge): the stand with height to the far
+slope as G255's, and **a step where the near band ends**, about 4 m out: past it the crowns' blades
+read darker and taller than the near leaves at a walker's grazing view (the fit holds the cover from
+30°, not from a few degrees), and the lighter blotches of G257. From above, the 1 m seams of G257.
+
 ## Not read
 
 | Source | What it would have given |

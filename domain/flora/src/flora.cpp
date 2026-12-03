@@ -419,11 +419,16 @@ std::string canonical_flora_json(const FloraFile& file) {
   }
   // G255: a sward field added since version 3 enters the key only away from its default, so a
   // recipe that does not use it keeps the key, and the derived data, it had (flora.md, "Grass
-  // sward").
-  if (JsonValue* sward = canonical.find("sward"); sward != nullptr && !file.sward.sliver) {
+  // sward"). G256's two fields are written the same way.
+  const auto at_default = [&file](const auto& name) {
+    return (name == "sliver" && !file.sward.sliver) ||
+           (name == "coarse_crown" && !file.sward.coarse_crown) ||
+           (name == "shared_base" && !file.sward.shared_base);
+  };
+  if (JsonValue* sward = canonical.find("sward"); sward != nullptr) {
     JsonValue kept = JsonValue::object();
     for (const auto& [name, field] : sward->as_object())
-      if (name != "sliver") kept.set(name, field);
+      if (!at_default(name)) kept.set(name, field);
     *sward = std::move(kept);
   }
   if (!file.regeneration && !detail::is_tree_species(file.species) && file.tree.age_years > 0)

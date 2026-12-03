@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <vector>
 
 // G255: what a sward hides of its ground from straight above, against what the real canopy it
 // stands for hides (grass-kinds.md, section 6, "The measure"). The cook writes both figures into a
@@ -153,5 +154,85 @@ TEST_CASE("sward cover: sliver leaves, one triangle each, and a coarse blade a s
     MESSAGE("view " << view << " near " << near << " coarse " << coarse);
     CHECK(coarse > .7 * near);
     CHECK(coarse < 1.3 * near);
+  }
+}
+
+TEST_CASE("sward cover: a coarse blade a crown, and a shoot's leaves on one base edge (G256)") {
+  // Off, neither field enters the key: a sliver recipe that names neither keeps G255's text.
+  flora::FloraFile file;
+  file.species = "sward";
+  file.sward = ceiling_recipe("red_fescue");
+  file.sward.sliver = true;
+  const std::string g255 = flora::canonical_flora_json(file);
+  CHECK(g255.find("coarse_crown") == std::string::npos);
+  CHECK(g255.find("shared_base") == std::string::npos);
+  file.sward.coarse_crown = true;
+  file.sward.shared_base = true;
+  const std::string g256 = flora::canonical_flora_json(file);
+  CHECK(g256.find("\"coarse_crown\":true") != std::string::npos);
+  CHECK(g256.find("\"shared_base\":true") != std::string::npos);
+  // Each needs sliver.
+  std::string why;
+  flora::Sward p = ceiling_recipe("red_fescue");
+  p.coarse_crown = true;
+  CHECK_FALSE(flora::sward_in_range(p, why));
+  p.coarse_crown = false;
+  p.shared_base = true;
+  CHECK_FALSE(flora::sward_in_range(p, why));
+  p.sliver = true;
+  CHECK(flora::sward_in_range(p, why));
+  // Red fescue at 16,384 sliver leaves a square metre, four leaves a shoot and four shoots a crown:
+  // 4,096 shoots in 1,024 crowns.
+  p = ceiling_recipe("red_fescue");
+  p.sliver = true;
+  p.blades_m2 = 16384;
+  p.triangle_budget = 21000;
+  p.fit_lods = true;
+  const auto solve = [](const flora::Sward& recipe, assets::MeshData& out_mesh,
+                        flora::TreeLevels& out_levels) {
+    flora::TreeReport report;
+    std::string error;
+    REQUIRE_MESSAGE(flora::solve_sward(recipe, out_mesh, &report, &error, nullptr, &out_levels),
+                    error);
+    CHECK(report.sprays == 16384);
+  };
+  assets::MeshData before_mesh;
+  flora::TreeLevels before_levels;
+  solve(p, before_mesh, before_levels);
+  p.coarse_crown = true;
+  p.shared_base = true;
+  assets::MeshData mesh;
+  flora::TreeLevels levels;
+  solve(p, mesh, levels);
+  // Still one triangle a near leaf; a shoot of four leaves is six vertices, its base edge and four
+  // tips, where G255's is twelve.
+  CHECK(levels.leaf_index_end / 3 == 16384);
+  std::vector<bool> used(mesh.positions.size(), false);
+  for (u32 i = 0; i < levels.leaf_index_end; ++i)
+    used[mesh.indices[i]] = true;
+  CHECK(std::count(used.begin(), used.end(), true) == 4096 * 2 + 16384);
+  // The coarse rung is one blade a crown, and one more for each bake group a crown reaches past
+  // its first: between the 1,024 crowns and G255's 4,096, near the crowns (a crown spreads about
+  // 3 cm, so a fifth to a quarter of them stand on a 25 cm group's edge).
+  REQUIRE(levels.levels.size() == 2);
+  const u32 coarse = static_cast<u32>(levels.levels[0].indices.size() / 3);
+  MESSAGE("coarse blades " << coarse << " for 1024 crowns");
+  CHECK(before_levels.levels[0].indices.size() / 3 == 4096);
+  CHECK(coarse >= 1024);
+  CHECK(coarse < 1024 * 3 / 2);
+  // The near leaves on one base edge hide what G255's did within a tenth, and the crowns' coarse
+  // blades what the near leaves do, within the fit's quarter, from every view.
+  const auto before = flora::measure_sward_coverage(before_mesh, before_levels);
+  const auto measured = flora::measure_sward_coverage(mesh, levels);
+  for (u32 view = 0; view < 4; ++view) {
+    const f64 g255_near = static_cast<f64>(before.fraction[0][view]);
+    const f64 near = static_cast<f64>(measured.fraction[0][view]);
+    const f64 crown = static_cast<f64>(measured.fraction[1][view]);
+    MESSAGE("view " << view << " G255 near " << g255_near << " near " << near << " crowns "
+                    << crown);
+    CHECK(near > .9 * g255_near);
+    CHECK(near < 1.1 * g255_near);
+    CHECK(crown > .7 * near);
+    CHECK(crown < 1.3 * near);
   }
 }

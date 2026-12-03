@@ -36,6 +36,7 @@ struct Blade {
   u8 hue, age;
   u32 shoot =
       0;  // G255: the leaves of one shoot share it (a sliver's coarse blade stands for them)
+  u32 crown = 0;  // G256: the leaves of one crown share it (`coarse_crown`'s blade stands for them)
 };
 // What fit_lods scales in one coarse blade: its rows of edge pairs, and whether a pointed tip
 // follows.
@@ -159,6 +160,30 @@ void sliver(const Blade& b, const Axis& fine, f64 width, Emitter& emit) {
   }
 }
 
+// G256 (`shared_base`): a leaf as one triangle from its shoot's base edge, the two vertices at
+// `base` that the shoot's first leaf emitted across `side`, to the leaf's own tip; a cut leaf ends
+// in a flat edge at its own width, two triangles. A grass shoot's leaves stand in two ranks in one
+// plane, so one base edge serves them all. Same winding and normal sense as `sliver`.
+void sliver_from(const Blade& b, const Axis& fine, u32 base, D3 side, Emitter& emit) {
+  const u32 first = emit.mesh.positions.size();
+  const D3 top = fine.point.back();
+  const D3 chord = top - fine.point.front();
+  const D3 along = length_of(chord) > 1e-9 ? normalized(chord) : k_up;
+  const D3 normal = normalized(cross(side, along));
+  emit.weight = 1;
+  if (b.tip < 1) {
+    const f64 taper = b.tip <= .65 ? 1 : (1 - b.tip) / .35;
+    const D3 flat = normalized(D3{side.x, 0, side.z}) * (b.width * taper * .5);
+    emit.vertex(top - flat, normal, 0, 1);
+    emit.vertex(top + flat, normal, 1, 1);
+    emit.triangle(base, base + 1, first);
+    emit.triangle(base + 1, first + 1, first);
+  } else {
+    emit.vertex(top, normal, .5, 1);
+    emit.triangle(base, base + 1, first);
+  }
+}
+
 void card(const BakeView& view, u32 tile, u32 columns, u32 rows, u32 px, Emitter& emit) {
   const u32 first = emit.mesh.positions.size();
   const f64 u0 = (static_cast<f64>((tile % columns) * px) + 1) / (columns * px);
@@ -194,6 +219,8 @@ bool sward_in_range(const Sward& p, std::string& error) {
     field = "cell_m (1 or 2)";
   else if (p.blades_m2 < 16 || p.blades_m2 > (p.sliver ? 32768u : 1024u))
     field = "blades_m2 (16..1024, or 16..32768 with sliver)";
+  else if ((p.coarse_crown || p.shared_base) && !p.sliver)
+    field = "coarse_crown and shared_base (each needs sliver)";
   else if (!(p.density >= .0625f && p.density <= 1))
     field = "density (0.0625..1)";
   else if (!(p.growth >= 0 && p.growth <= 1))
@@ -335,6 +362,7 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
       Rng crng = stream_of(seed ^ 0x63726f776eull, crown + 1);
       Rng trng = stream_of(seed ^ 0x74696c6c6572ull, tiller + 1);
       b.shoot = tiller;
+      b.crown = crown;
       const u32 row_count = std::min(side, crowns - (crown / side) * side);
       const u32 rows = (crowns + side - 1) / side;
       const D3 centre{((crown % side + crng.unit()) / row_count - .5) * cell, 0,
@@ -354,6 +382,7 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
       Rng crng = stream_of(seed ^ 0x7475737365ull, crown + 1);
       Rng trng = stream_of(seed ^ 0x74696c6c6572ull, (static_cast<u64>(crown) << 20) + tiller + 1);
       b.shoot = crown * crown_shoots + tiller;
+      b.crown = crown;
       const f64 s = cell / t_side;
       const f64 slack = std::max(0.0, s - 2 * crown_r) * .4;
       const D3 centre{(crown % t_side + .5) * s - half + crng.symmetric() * slack, 0,
@@ -369,6 +398,7 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
       // Short turf between the crowns, single leaves anywhere in the cell.
       Rng trng = stream_of(seed ^ 0x6265747765656eull, i + 1);
       b.shoot = t_crowns * crown_shoots + (i - crown_blades);
+      b.crown = t_crowns + (i - crown_blades);  // a leaf of the turf between is its own crown
       shoot_angle = trng.unit() * 2 * k_pi;
       b.root = D3{(trng.unit() - .5) * cell, 0, (trng.unit() - .5) * cell};
       leaf = 0;
@@ -424,6 +454,8 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
         v = v + shift;
     }
   }
+  u32 shoot_base = 0;
+  D3 shoot_side{};
   for (u32 i = 0; i < count; ++i) {
     Blade& b = blades[i];
     const Axis& axis = axes[i];
@@ -435,7 +467,24 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
     begin_structural_part(emit, b.root, axis.tangent[0], axis.length, geometry::k_motion_no_parent,
                           0, 0, 0);
     const u32 first = out.indices.size();
-    if (p.sliver)
+    if (p.sliver && p.shared_base) {
+      // G256: the shoot's first leaf lays its base edge, across its own heading at the mean of the
+      // shoot's leaf widths (the shoot's leaf area kept), and every leaf of the shoot stands on it.
+      if (i == 0 || b.shoot != blades[i - 1].shoot) {
+        shoot_side = normalized(cross(b.heading, k_up));
+        f64 width = 0;
+        u32 leaves = 0;
+        for (u32 j = i; j < count && blades[j].shoot == b.shoot; ++j, ++leaves)
+          width += blades[j].width;
+        const D3 chord = axis.point.back() - axis.point.front();
+        const D3 along = length_of(chord) > 1e-9 ? normalized(chord) : k_up;
+        const D3 base_half = shoot_side * (width / leaves * .5);
+        emit.weight = 0;
+        shoot_base = emit.vertex(axis.point.front() - base_half, cross(shoot_side, along), 0, 0);
+        emit.vertex(axis.point.front() + base_half, cross(shoot_side, along), 1, 0);
+      }
+      sliver_from(b, axis, shoot_base, shoot_side, emit);
+    } else if (p.sliver)
       sliver(b, axis, b.width, emit);
     else
       ribbon(b, axis, p.segments, 1, emit);
@@ -486,7 +535,20 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
   for (u32 i = 0; i < count; ++i) {
     const u32 before = out.indices.size();
     emit.part = i;
-    if (p.sliver) {
+    if (p.sliver && p.coarse_crown) {
+      // G256: one sliver a crown, drawn by the crown's first leaf in each bake group the crown
+      // reaches at the summed width of its leaves there, so a group's coarse blades stand for its
+      // own near leaves and the levels still nest by group. A crown's leaves are contiguous.
+      bool drawn = false;
+      for (u32 j = i; j-- > 0 && blades[j].crown == blades[i].crown && !drawn;)
+        drawn = blades[j].group == blades[i].group;
+      if (drawn) continue;
+      f64 width = 0;
+      for (u32 j = i; j < count && blades[j].crown == blades[i].crown; ++j)
+        if (blades[j].group == blades[i].group) width += blades[j].width;
+      sliver(blades[i], axes[i], width, emit);
+      shapes.push_back({blades[i].tip < 1 ? 2u : 1u, blades[i].tip == 1});
+    } else if (p.sliver) {
       if (i > 0 && blades[i].shoot == blades[i - 1].shoot) continue;
       f64 width = 0;
       for (u32 j = i; j < count && blades[j].shoot == blades[i].shoot; ++j)
