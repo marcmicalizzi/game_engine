@@ -945,7 +945,8 @@ TEST_CASE("engine-view: a flight is heard from its first path frame, not its war
   std::string error;
   REQUIRE_MESSAGE(
       host.open(world_sound::AudioMode::Null, "", tmp.file("flight.wav"), "", 60, &error), error);
-  host.attach_scene(renderer::SceneData{});
+  const renderer::SceneData scene;  // the host keeps its address: it outlives every frame here
+  host.attach_scene(scene);
   view::set_session_sound(&host, true);
   renderer::FlightOptions options;
   options.world_rate = 2.0;
