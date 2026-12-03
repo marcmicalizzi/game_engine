@@ -313,6 +313,32 @@ median-span saving at least 0.3 ms walking and 0.8 ms standing; the board's medi
 beside the data. If any pair or any pose fails a clause, the default's commit is dropped, which
 keeps the default off (the switch's default is moved by its own commit, and taken back by dropping it).
 
+**Six more flown, none of them a quiet pair** (2026-12-03, 05:42 to 06:01; no agent and no build
+alive on the machine, the same binary, argument list and gate, none refused). Every flight began
+quiet (others' CPU 7.6 to 9.3 %) and five of the six ended past the gate's 10 % (11.3 to 18.4 %; the
+sixth, a standing list-off side, ended at 9.4 %), so by the record's own `quiet` none of the three
+pairs counts, and the quiet pairs stay at two walking and one standing: **not decided, pairs owed,
+and the default's commit was left off at the batch's join.** The idle machine itself stood at about
+9 % that hour: a test process a reader of the batch had left spinning held 2.8 % (one core of 36)
+and the desktop's own programs the rest. The card was not idle either (3 to 4 % and an SM clock of
+712 to 832 MHz at a flight's start, where R295's flights started at 0 % and 225 to 270 MHz).
+
+| Flight (ms; median / mean / p95) | deform | motion | frame (GPU span) | board W | others' CPU, start / end |
+|---|---|---|---|---|---|
+| walk, list off | 0.796 / 1.222 / 2.522 | 1.121 / 1.481 / 2.709 | 22.86 / 23.06 / 29.03 | 373 | 9.3 / 12.3 % |
+| walk, list on | 0.435 / 0.663 / 1.263 | 0.739 / 0.907 / 1.495 | 22.24 / 22.27 / 27.69 | 372 | 7.6 / 11.3 % |
+| standing 1, list off | 0.616 / 0.732 / 1.080 | 0.734 / 0.894 / 1.357 | 18.70 / 18.81 / 20.48 | 387 | 8.9 / 12.0 % |
+| standing 1, list on | 0.017 / 0.026 / 0.021 | 0.188 / 0.209 / 0.401 | 17.33 / 17.62 / 19.63 | 405 | 9.0 / 18.4 % |
+| standing 2, list off | 0.757 / 0.790 / 1.055 | 0.916 / 0.956 / 1.358 | 19.07 / 19.17 / 20.89 | 388 | 7.9 / 9.4 % |
+| standing 2, list on | 0.017 / 0.021 / 0.019 | 0.188 / 0.210 / 0.401 | 17.41 / 17.71 / 20.71 | 403 | 8.9 / 12.7 % |
+
+Left out of the criterion as they are, the three pairs read as every pair before them: the `deform`
+zone's median down 45 % walking and 97 and 98 % standing, the `motion` zones' 34, 74 and 79 %, the
+median span down 0.62, 1.37 and 1.66 ms, the board −0.3, +4.7 and +3.8 %. Their spans stand 1.3 to
+2.1 ms above R295's on both sides (22.86 ms walking with the list off against 21.15 to 21.54), which
+is the session's own shift and not the list's (roadmap T275). Still owed: one quiet walk pair and two
+quiet standing pairs, flown when the idle machine reads under the gate's 10 % with room to spare.
+
 **The meadow's counts** (2026-12-03, 01:13; the cooked ribbon sward of G255, `--terrain-far 0`, at
 the owner's settings, the meadow's 6 s path resampled to 240 frames, the census's second pass;
 R295's `msvc-release` engine-view, the list on). Summed over the 240 counted frames, the drawn
