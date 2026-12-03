@@ -130,8 +130,24 @@ try {
   Write-Host 'a sampler started and stopped'
   $csv = Join-Path $scratch 'run.power.csv'
   $sampler = Start-BoardPowerSampler -Path $csv
+  # The window is closed by the lines it needs, not by a clock: a loaded machine (a Linux container
+  # beside a night's builds, T253's run) took the stand-in's pwsh past a 2.5 s window before its first
+  # line. The window opens once the stand-in has written a line, and closes once eight lines are on
+  # disk stamped past the window's first second (the reduction leaves that second out: the warm-up's
+  # average); a line's stamp is taken before it is written, so every one counted is inside the
+  # window. The wait is capped at a minute only so a stand-in that never writes cannot hold the suite.
+  $stampsAfter = { param([long]$ms)
+    try {
+      $fs = [IO.File]::Open($csv, 'Open', 'Read', 'ReadWrite')
+      try { $text = ([IO.StreamReader]::new($fs)).ReadToEnd() } finally { $fs.Dispose() }
+    } catch { return 0 }
+    @($text -split "`n" | Where-Object { $_ -match '^(\d{4}/\d\d/\d\d \d\d:\d\d:\d\d\.\d{3}),' -and
+        ([DateTimeOffset][datetime]::ParseExact($Matches[1], 'yyyy/MM/dd HH:mm:ss.fff', [Globalization.CultureInfo]::InvariantCulture)).ToUnixTimeMilliseconds() -gt $ms }).Count
+  }
+  $waitStamps = { param([long]$ms, [int]$n) $sw = [Diagnostics.Stopwatch]::StartNew(); while ((& $stampsAfter $ms) -lt $n -and $sw.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 50 } }
+  & $waitStamps 0 1
   $from = [DateTimeOffset]::Now.ToUnixTimeMilliseconds()
-  Start-Sleep -Milliseconds 2500
+  & $waitStamps ($from + 1000) 8
   $to = [DateTimeOffset]::Now.ToUnixTimeMilliseconds()
   Stop-BoardPowerSampler $sampler
   Test-That 'it started, and is gone once stopped' { $null -ne $sampler.Process -and $sampler.Process.HasExited -and -not $sampler.Absent }
