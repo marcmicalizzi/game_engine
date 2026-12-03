@@ -217,15 +217,18 @@ TEST_CASE("flags: a count is decimal digits within u32 on every platform") {
       CHECK(parse({flag, bad}, refused, quiet.file) == view::FlagResult::usage);
     }
   }
-  // Two counts land multiplied by 1024 in a u32: past 4194303 they wrapped to a small budget.
+  // Two counts land multiplied by 1024 in a u32: past 4194303 they wrapped to a small budget. They
+  // take the protocol's bounds, which their lines state: 65536 MiB and 1048576 KiB.
   view::Options budgets;
-  REQUIRE(parse({"--deform-pool-mib", "4194303", "--upload-budget", "4194303"}, budgets,
+  REQUIRE(parse({"--deform-pool-mib", "65536", "--upload-budget", "1048576"}, budgets,
                 quiet.file) == view::FlagResult::run);
-  CHECK(budgets.settings.deform_pool_kib == 4194303u * 1024u);
-  CHECK(budgets.settings.upload_budget_bytes == 4194303u * 1024u);
-  view::Options wrapped;
-  CHECK(parse({"--deform-pool-mib", "4194304"}, wrapped, quiet.file) == view::FlagResult::usage);
-  CHECK(parse({"--upload-budget", "4194304"}, wrapped, quiet.file) == view::FlagResult::usage);
+  CHECK(budgets.settings.deform_pool_kib == 65536u * 1024u);
+  CHECK(budgets.settings.upload_budget_bytes == 1048576u * 1024u);
+  view::Options over;
+  CHECK(parse({"--deform-pool-mib", "65537"}, over, quiet.file) == view::FlagResult::usage);
+  CHECK(parse({"--upload-budget", "1048577"}, over, quiet.file) == view::FlagResult::usage);
+  CHECK(parse({"--deform-pool-mib", "4194304"}, over, quiet.file) == view::FlagResult::usage);
+  CHECK(parse({"--upload-budget", "4194304"}, over, quiet.file) == view::FlagResult::usage);
 }
 
 TEST_CASE("flags: --collision-draw-radius takes metres above 0, the whole value a number") {
@@ -235,8 +238,10 @@ TEST_CASE("flags: --collision-draw-radius takes metres above 0, the whole value 
   REQUIRE(parse({"--collision-draw-radius", "12.5"}, o, quiet.file) == view::FlagResult::run);
   CHECK(o.collision_draw);
   CHECK(o.collision_draw_radius == 12.5f);
-  // T265: strtof alone took "5abc" as 5.
-  for (const char* const bad : {"5abc", "0", "-1", "abc", "", "inf", "nan"}) {
+  REQUIRE(parse({"--collision-draw-radius", "1000000"}, o, quiet.file) == view::FlagResult::run);
+  CHECK(o.collision_draw_radius == 1000000.0f);
+  // T265: strtof alone took "5abc" as 5. The line says above 0 and at most 1000000.
+  for (const char* const bad : {"5abc", "0", "-1", "abc", "", "inf", "nan", "1000001"}) {
     CAPTURE(bad);
     view::Options refused;
     CHECK(parse({"--collision-draw-radius", bad}, refused, quiet.file) == view::FlagResult::usage);

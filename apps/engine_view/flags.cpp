@@ -109,8 +109,10 @@ bool parse_capture_channels(std::string_view text, renderer::CaptureChannels& ou
   return true;
 }
 
-// The most a count may be when it lands multiplied by 1024 in a u32.
-constexpr u32 k_max_kib_count = 0xFFFFFFFFu / 1024u;  // 4194303
+// The protocol's own bounds for the two counts that land multiplied by 1024 in a u32 (request.cpp),
+// so the flag and render.load take the same values and the product cannot wrap (T265).
+constexpr u32 k_max_deform_pool_mib = 65536u;      // 64 GiB
+constexpr u32 k_max_upload_budget_kib = 1048576u;  // 1 GiB
 
 FlagResult refuse(const FlagArgs& in, const char* line) {
   std::fputs(line, in.err);
@@ -131,8 +133,8 @@ FlagResult land_count(Options& o, const FlagArgs& in) {
   }
   // The pool's budget is kept in KiB in a u32: a MiB count past this wrapped to a small pool
   // (T265).
-  if (a == "--deform-pool-mib" && n > k_max_kib_count)
-    return refuse(in, "engine-view: --deform-pool-mib expects at most 4194303 MiB\n");
+  if (a == "--deform-pool-mib" && n > k_max_deform_pool_mib)
+    return refuse(in, "engine-view: --deform-pool-mib expects at most 65536 MiB\n");
   if (a == "--width") o.width = n;
   if (a == "--height") o.height = n;
   if (a == "--frames") o.frames = n;
@@ -324,8 +326,8 @@ FlagResult land_page_budget(Options& o, const FlagArgs& in) {
     return FlagResult::usage;
   }
   // The upload budget is kept in bytes in a u32: a KiB count past this wrapped (T265).
-  if (a == "--upload-budget" && n > k_max_kib_count)
-    return refuse(in, "engine-view: --upload-budget expects at most 4194303 KiB\n");
+  if (a == "--upload-budget" && n > k_max_upload_budget_kib)
+    return refuse(in, "engine-view: --upload-budget expects at most 1048576 KiB\n");
   // Mebibytes for the residency budget and kibibytes for the per-frame upload, because that is the
   // scale each one is thought about at: a budget is a fraction of a scene and an upload is a
   // fraction of a frame.
@@ -392,7 +394,7 @@ FlagResult land_shadow_ray(Options& o, const FlagArgs& in) {
   // 0 is a setting as the line says (T265): no rays, or a hard switch with no band, which the
   // protocol's shadow_ray_distance_m and shadow_ray_band_m take too (request.cpp).
   if (!parse_f32_zero_ok(in.values[0], metres)) {
-    std::fprintf(in.err, "engine-view: %.*s expects metres, 0 or more\n", width_of(a), a.data());
+    std::fprintf(in.err, "engine-view: %.*s expects metres, 0 to 1000000\n", width_of(a), a.data());
     return FlagResult::usage;
   }
   (a == "--shadow-ray-distance" ? o.settings.shadow_ray_distance_m : o.settings.shadow_ray_band_m) =
@@ -527,7 +529,8 @@ FlagResult land_collision_draw_radius(Options& o, const FlagArgs& in) {  // P62
   o.collision_draw = true;
   // The whole value is the number (T265: `strtof` alone took "5abc" as 5).
   if (!parse_f32(in.values[0], o.collision_draw_radius))
-    return refuse(in, "engine-view: --collision-draw-radius expects metres above 0\n");
+    return refuse(in,
+                  "engine-view: --collision-draw-radius expects metres above 0, at most 1000000\n");
   return FlagResult::run;
 }
 
@@ -1086,9 +1089,11 @@ constexpr Flag k_flags[] = {
      "                   has not; an explicit rt on a device without them exits 3 with the\n"
      "                   sentence `engine-cli gpu.adapters` reports for it\n"},
     {"--shadow-ray-distance", FlagTakes::value, land_shadow_ray, "50",
-     "  --shadow-ray-distance <m>  hybrid: metres from the eye the rays answer within (default 100)\n"},
+     "  --shadow-ray-distance <m>  hybrid: metres from the eye the rays answer within, 0 to\n"
+     "                   1000000 (default 100; 0 is the maps alone)\n"},
     {"--shadow-ray-band", FlagTakes::value, land_shadow_ray, "10",
-     "  --shadow-ray-band <m>  hybrid: metres past that over which the maps take over (default 20)\n"},
+     "  --shadow-ray-band <m>  hybrid: metres past that over which the maps take over, 0 to\n"
+     "                   1000000 (default 20; 0 is a hard switch)\n"},
     {"--shadow-cascades", FlagTakes::value, land_shadow_map, "2",
      "  --shadow-cascades <n>  csm: cascades, 1 to 4 (default 4); a frame whose first cascades\n"
      "                   already hold the whole scene draws fewer\n"},
@@ -1109,8 +1114,8 @@ constexpr Flag k_flags[] = {
      "                   tiles round the walker, or round the eye in flight\n"
      "                   (docs/subsystems/scene_collision.md, \"Seeing the collision\")\n"},
     {"--collision-draw-radius", FlagTakes::value, land_collision_draw_radius, "5",
-     "  --collision-draw-radius <m>  draw the tiles within this of the walker (default: the\n"
-     "                   collision ring's, walk.collision.radius_tiles)\n"},
+     "  --collision-draw-radius <m>  draw the tiles within this of the walker, above 0 and at\n"
+     "                   most 1000000 (default: the collision ring's, walk.collision.radius_tiles)\n"},
     {"--no-shadow-casters", FlagTakes::nothing, land_switch, "",
      "  --no-shadow-casters  with rt shadows, drop what the normal-cone test culls from the\n"
      "                   shadows too. By default a cluster that faces away from the camera is\n"
@@ -1147,11 +1152,11 @@ constexpr Flag k_flags[] = {
     {"--deform-amplitude", FlagTakes::value, land_positive, "0.05",
      "  --deform-amplitude <a>  displacement as a fraction of the mesh's bounds (default 0.02)\n"},
     {"--deform-pool-mib", FlagTakes::value, land_count, "4",
-     "  --deform-pool-mib <n>  the deformed-vertex pool's budget in MiB (default 8). The pool is\n"
-     "                   suballocated per frame from the visible list, so this bounds what the\n"
-     "                   frame's cut may deform; pairs that do not fit draw their rest pose and are\n"
-     "                   counted in deform_overflow_entries. Clamped down to what a block per\n"
-     "                   instance's whole mesh would have taken\n"},
+     "  --deform-pool-mib <n>  the deformed-vertex pool's budget in MiB (default 8, at most\n"
+     "                   65536). The pool is suballocated per frame from the visible list, so\n"
+     "                   this bounds what the frame's cut may deform; pairs that do not fit draw\n"
+     "                   their rest pose and are counted in deform_overflow_entries. Clamped\n"
+     "                   down to what a block per instance's whole mesh would have taken\n"},
     {"--stream", FlagTakes::nothing, land_stream, "",
      "  --stream         geometry pages stream on demand (plan 04, 4.3 step 3 and 4.9): the GPU holds a\n"
      "                   budgeted subset of the scene's cluster pages, the cull pass draws what is\n"
@@ -1162,8 +1167,9 @@ constexpr Flag k_flags[] = {
      "  --page-budget <MiB>    the residency budget over the scene's page bytes; 0 (the default) is\n"
      "                   every page, which is streaming with nothing to evict. Implies --stream\n"},
     {"--upload-budget", FlagTakes::value, land_page_budget, "128",
-     "  --upload-budget <KiB>  page payload one frame may copy into the pool (default 256 KiB); a\n"
-     "                   value under the largest page is raised to it. Implies --stream\n"},
+     "  --upload-budget <KiB>  page payload one frame may copy into the pool (default 256 KiB, at\n"
+     "                   most 1048576); a value under the largest page is raised to it. Implies\n"
+     "                   --stream\n"},
     {"--page-budget-pct", FlagTakes::value, land_page_budget_pct, "25",
      "  --page-budget-pct <n>  the same budget as a percentage of this scene's page bytes, which\n"
      "                   is how a budget is thought about and cannot be said before the load.\n"
