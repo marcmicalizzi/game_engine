@@ -333,6 +333,14 @@ struct SessionHeader {
   bool has_walk = false;
   bool walking = false;
   WalkParams walk;
+  // **The ticks each jump waited for its ground** (W239; tileset.md, "A jump waits for its
+  // ground"): a session whose walk block has a `landing_s` lands a drop or a game's teleport once
+  // its ground is resident, which is a matter of timing, so a live session records how many ticks
+  // each jump waited, in order, as the walk block's `landings`, and a replay of it lands each jump
+  // after exactly those ticks whatever its own reads do. `has_landings` false (a header written by
+  // hand, or before the field): a replay decides as a live session does.
+  bool has_landings = false;
+  Vector<u32> landings;
   // **The game module** a `--game` session ran (game_runner.h; apps.md, "The game contract"),
   // written as the header's `game` block when `has_game`: the module's name and the build it
   // started with. A module's calls can move the walker (`walker_set`, `walker_teleport`), so a
@@ -437,7 +445,8 @@ bool fly_orbit_from_tunables();
 // One camera flown by one event stream. The live window loop and a replay drive the same object
 // the same way — `run` a tick range over a span of events stamped with the ticks they are fed at
 // — through `input::feed_ticks`, the loop `InputLog::replay` itself runs. Nothing here allocates
-// once the input state has seen each bound code, except a marker, which is a push onto a list.
+// once the input state has seen each bound code, except a marker and a live jump's landing (W239),
+// each a push onto a list.
 class FlySession {
  public:
   // **The walker**, when the session may walk (walk.h): set before `start`, and it must outlive
@@ -569,6 +578,23 @@ class FlySession {
  private:
   static void on_tick(void* user, SimTick tick, const input::InputState& state);
   bool can_walk() const noexcept;
+  // **A jump waiting for its ground** (W239; tileset.md, "A jump waits for its ground"): a drop
+  // (a press of `walk`) or a game's teleport while walking, posted to the walker's read-ahead and
+  // taken at the head of the first tick its ground is resident, the header's bound reached, or —
+  // replaying a recording — the recorded tick come. While a drop waits the camera holds where it
+  // was pressed and only looks about; while a teleport waits the walker walks on where it is.
+  struct Landing {
+    bool pending = false;
+    bool teleport = false;
+    WorldPos at{};
+    f32 heading = 0.0f;
+    f32 pitch = 0.0f;
+    u64 since = 0;  // the tick it was asked for
+  };
+  void begin_landing(const Landing& landing, u64 since, u64 now);
+  bool landing_due(u64 waited, bool& resident);
+  void land(u64 waited, bool resident);
+  void teleport_view(f32 heading, f32 pitch) noexcept;
 
   input::InputState input_;
   FlyActions actions_;
@@ -593,6 +619,10 @@ class FlySession {
   f32 teleport_heading_ = 0.0f;
   f32 teleport_pitch_ = 0.0f;
   u32 teleports_ = 0;
+  Landing landing_;
+  u32 landing_most_ = 0;           // ticks; 0 lands every jump at once
+  bool landing_recorded_ = false;  // a replay of a recording: the header's `landings` rule
+  u32 next_landing_ = 0;
   WindControls wind_;
 };
 

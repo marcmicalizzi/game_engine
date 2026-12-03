@@ -243,6 +243,24 @@ TEST_CASE("walk: a session header's walk block reads back, and another walk vers
   CHECK(back.walk.max_slope_deg == 33.0f);
   CHECK(back.walk.spacing_m == 0.5f);
   CHECK(back.walk.eye_height == h.walk.eye_height);
+  // No landing's bound and no recorded landings (W239): neither written, and read as none.
+  CHECK(json.find("walk")->find("landing_s") == nullptr);
+  CHECK(json.find("walk")->find("landings") == nullptr);
+  CHECK(back.walk.landing_s == 0.0f);
+  CHECK_FALSE(back.has_landings);
+  // With them, both read back: the bound and the ticks each jump waited, in order.
+  view::SessionHeader landed = h;
+  landed.walk.landing_s = 0.5f;
+  landed.has_landings = true;
+  for (const u32 ticks : {3u, 0u, 17u})
+    landed.landings.push_back(ticks);
+  REQUIRE_MESSAGE(view::session_from_json(view::session_to_json(landed), back, &error), error);
+  CHECK(back.walk.landing_s == 0.5f);
+  REQUIRE(back.has_landings);
+  REQUIRE(back.landings.size() == 3);
+  CHECK(back.landings[0] == 3);
+  CHECK(back.landings[1] == 0);
+  CHECK(back.landings[2] == 17);
 
   // A header from before the walk mode has no block, and reads as a session that starts flying.
   view::SessionHeader old = walk_header();

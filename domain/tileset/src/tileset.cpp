@@ -1881,32 +1881,48 @@ void key_tile(u64 key, i32& tx, i32& tz) noexcept {
 }
 }  // namespace
 
+// The finest tiles the points within `radius_mm` of a point read, both corners of the bilinear
+// surface included, clamped as `value` clamps (a point past the data reads its edge's tiles), and
+// at most `k_hold_side` a side round the centre's tile: what `hold` keeps and `resident` asks of.
+namespace {
+struct HoldRegion {
+  i32 tx0 = 0, tz0 = 0, tx1 = -1, tz1 = -1;
+  i32 cx = 0, cz = 0;
+};
+HoldRegion hold_region(const TileSet::Level& f, i64 cells, i64 x_mm, i64 z_mm,
+                       i64 radius_mm) noexcept {
+  const i64 c = cells;
+  const i64 s = f.spacing;
+  const i64 reach = std::min<i64>(radius_mm, i64{1} << 40);
+  const i64 x = clamp_i64(x_mm, -(i64{1} << 61), i64{1} << 61);
+  const i64 z = clamp_i64(z_mm, -(i64{1} << 61), i64{1} << 61);
+  const auto tile_of = [&](i64 mm, i64 lo, i64 hi) {
+    return static_cast<i32>(floor_div(clamp_i64(floor_div(mm, s), lo, hi), c));
+  };
+  const i32 half = static_cast<i32>(TileSet::k_hold_side / 2);
+  HoldRegion r;
+  r.cx = tile_of(x, f.imin, f.imax);
+  r.cz = tile_of(z, f.jmin, f.jmax);
+  r.tx0 = std::max(tile_of(x - reach, f.imin, f.imax), r.cx - half);
+  r.tx1 = std::min(tile_of(x + reach + s, f.imin, f.imax), r.cx + half);
+  r.tz0 = std::max(tile_of(z - reach, f.jmin, f.jmax), r.cz - half);
+  r.tz1 = std::min(tile_of(z + reach + s, f.jmin, f.jmax), r.cz + half);
+  return r;
+}
+}  // namespace
+
 void TileSet::hold(u32 slot, i64 x_mm, i64 z_mm, i64 radius_mm) const noexcept {
   if (slot >= k_hold_slots || !is_open()) return;
   Ahead::Region region;
   if (radius_mm >= 0) {
-    // The finest tiles the points within the radius read, both corners of the bilinear surface
-    // included, clamped as `value` clamps (a point past the data reads its edge's tiles), and at
-    // most `k_hold_side` a side round the centre's tile.
-    const Level& f = *levels_[0];
-    const i64 c = manifest_.cells;
-    const i64 s = f.spacing;
-    const i64 reach = std::min<i64>(radius_mm, i64{1} << 40);
-    const i64 x = clamp_i64(x_mm, -(i64{1} << 61), i64{1} << 61);
-    const i64 z = clamp_i64(z_mm, -(i64{1} << 61), i64{1} << 61);
-    const auto tile_of = [&](i64 mm, i64 lo, i64 hi) {
-      return static_cast<i32>(floor_div(clamp_i64(floor_div(mm, s), lo, hi), c));
-    };
-    const i32 half = static_cast<i32>(k_hold_side / 2);
-    const i32 cx = tile_of(x, f.imin, f.imax);
-    const i32 cz = tile_of(z, f.jmin, f.jmax);
+    const HoldRegion r = hold_region(*levels_[0], manifest_.cells, x_mm, z_mm, radius_mm);
     region.on = true;
-    region.cx = cx;
-    region.cz = cz;
-    region.tx0 = std::max(tile_of(x - reach, f.imin, f.imax), cx - half);
-    region.tx1 = std::min(tile_of(x + reach + s, f.imin, f.imax), cx + half);
-    region.tz0 = std::max(tile_of(z - reach, f.jmin, f.jmax), cz - half);
-    region.tz1 = std::min(tile_of(z + reach + s, f.jmin, f.jmax), cz + half);
+    region.cx = r.cx;
+    region.cz = r.cz;
+    region.tx0 = r.tx0;
+    region.tx1 = r.tx1;
+    region.tz0 = r.tz0;
+    region.tz1 = r.tz1;
   }
   Ahead& a = *ahead_;
   {
@@ -1980,6 +1996,20 @@ void TileSet::hold_asked(std::span<const Point> points, i64 near_x_mm, i64 near_
     }
   }
   if (changed) a.wake.notify_one();
+}
+
+// **Whether a landing's ground is here** (W239; tileset.md, "A jump waits for its ground"): every
+// tile `hold` would name for the region resident now, by the cache's hints alone — no lock, no
+// read, no wait, nothing pinned. A hint can be stale either way, so this is a guess about timing
+// and nothing an answer depends on: a tile it wrongly calls resident is read when it is asked.
+bool TileSet::resident(i64 x_mm, i64 z_mm, i64 radius_mm) const noexcept {
+  if (!is_open() || radius_mm < 0) return true;
+  const Level& f = *levels_[0];
+  const HoldRegion r = hold_region(f, manifest_.cells, x_mm, z_mm, radius_mm);
+  for (i32 tz = r.tz0; tz <= r.tz1; ++tz)
+    for (i32 tx = r.tx0; tx <= r.tx1; ++tx)
+      if (f.archive.find(tx, tz) != archive::Reader::k_absent && !hinted(f, tx, tz)) return false;
+  return true;
 }
 
 void TileSet::settle() const noexcept {

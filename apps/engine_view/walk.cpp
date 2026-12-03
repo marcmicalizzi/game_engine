@@ -81,6 +81,9 @@ void hold_asked(const HeldSet* set, std::span<const AskPoint> points, f64 x, f64
                 u64 max_bytes) noexcept {
   set->hold_asked(points, scene_gen::nearest_mm(x), scene_gen::nearest_mm(z), max_bytes);
 }
+bool resident(const HeldSet* set, f64 x, f64 z, i64 radius_mm) noexcept {
+  return set->resident(scene_gen::nearest_mm(x), scene_gen::nearest_mm(z), radius_mm);
+}
 void add_held(const HeldSet* set, WalkTiming& out) noexcept {
   const tileset::TileSet::HoldStats h = set->hold_stats();
   out.ahead_reads += h.reads;
@@ -116,6 +119,7 @@ const HeldSet* held_set(const scene_gen::GroundProvider&) noexcept { return null
 const HeldSet* held_set(const scene_gen::TileSource&) noexcept { return nullptr; }
 void hold(const HeldSet*, u32, f64, f64, i64) noexcept {}
 void hold_asked(const HeldSet*, std::span<const AskPoint>, f64, f64, u64) noexcept {}
+bool resident(const HeldSet*, f64, f64, i64) noexcept { return true; }
 void add_held(const HeldSet*, WalkTiming&) noexcept {}
 
 }  // namespace
@@ -155,6 +159,15 @@ tunables::Int ground_asked_mib{"walk.ground.asked_mib", 16, 0, 4096,
 // The points of a game's asks a frame posts (`TileSet::k_hold_asked`); more are still answered
 // exactly, only not held.
 constexpr u32 k_ask_points = 4096;
+// **A jump waits for its ground** (W239; tileset.md, "A jump waits for its ground"): the most a
+// drop or a game's teleport waits for its landing's tiles to be read ahead, read once when a live
+// session starts into its header's walk block (`landing_s`), so a replay lands where it did.
+tunables::Float ground_landing_s{"walk.ground.landing_s", 0.5, 0.0, 10.0,
+                                 "Seconds a drop or a teleport waits at most for its ground to be "
+                                 "read ahead before it lands; 0 lands at once"};
+// The read-ahead's slot a landing is posted in (slots 0 and 2 the feet and the lead, 1 a game's
+// box: `TileSet::k_hold_slots`).
+constexpr u32 k_landing_slot = 3;
 
 // Read once, when a live session starts, into its header (apps.md, "Walking").
 tunables::Float walk_height{"view.walk.height", 1.8, 0.5, 5.0,
@@ -268,6 +281,7 @@ WalkParams walk_params_from_tunables() {
   p.crouch_eye_height = static_cast<f32>(walk_crouch_eye.get());
   p.crouch_speed = static_cast<f32>(walk_crouch_speed.get());
   p.crouch_time_s = static_cast<f32>(walk_crouch_time.get());
+  p.landing_s = static_cast<f32>(ground_landing_s.get());
 #if ENGINE_VIEW_WALK_PHYSICS
   p.spacing_m = scene_collision::spacing_tunable();
   p.radius_tiles = scene_collision::radius_tunable();
@@ -305,6 +319,8 @@ JsonValue walk_params_to_json(const WalkParams& p) {
   c.set("ground_error_m", JsonValue(p.ground_error_m));
   c.set("max_refreshes", static_cast<u64>(p.max_refreshes));
   out.set("collision", std::move(c));
+  // Only above 0 (W239): a header without it lands every jump at once, as before the field.
+  if (p.landing_s > 0.0f) out.set("landing_s", JsonValue(p.landing_s));
   return out;
 }
 
@@ -348,6 +364,11 @@ bool walk_params_from_json(const JsonValue& value, WalkParams& out, std::string*
              !read_f32(*crouch, "time_s", p.crouch_time_s)) {
     return fail("the crouch's field is missing or not a number");
   }
+  // **The landing's bound** (W239): absent, 0, every jump landed at once, as recorded before it.
+  if (value.find("landing_s") != nullptr && (!read_f32(value, "landing_s", p.landing_s) ||
+                                             !(p.landing_s >= 0.0f) || !(p.landing_s <= 3600.0f))) {
+    return fail("the landing_s field is not a number of seconds");
+  }
   out = p;
   return true;
 }
@@ -371,6 +392,9 @@ struct Walker::Impl {
   // the last frame. Posting reads nothing; the sets' threads read and pin.
   f64 ahead_m = 0.0;
   f64 ahead_s = 0.0;
+  // A landing's radius (W239, `landing_ready`): `ahead_m`, or the collision ring's reach where it
+  // is larger, so the drop's activations stand on tiles the landing read.
+  f64 landing_m = 0.0;
   u64 ahead_ticks = 0;  // a tick walked or flown: the velocity's clock
   bool game_asked = false;
   f64 ask_x0 = 0.0, ask_x1 = 0.0, ask_z0 = 0.0, ask_z1 = 0.0;
@@ -429,7 +453,7 @@ struct Walker::Impl {
   void release_ahead() noexcept {
     for (const HeldSet* set : {own_set, drawn_set != own_set ? drawn_set : nullptr}) {
       if (set == nullptr) continue;
-      for (u32 slot = 0; slot < 3; ++slot)
+      for (u32 slot = 0; slot <= k_landing_slot; ++slot)
         hold(set, slot, 0.0, 0.0, -1);
       hold_asked(set, {}, 0.0, 0.0, 0);
     }
@@ -857,6 +881,7 @@ bool Walker::start(const WalkParams& params, u32 tick_hz, const renderer::SceneD
   w.asked_bytes = static_cast<u64>(ground_asked_mib.get()) * 1024 * 1024;
   w.asks.reserve(k_ask_points);
   w.ahead_s = ground_ahead_s.get();
+  w.landing_m = w.ahead_m;
   w.own_set = held_set(*w.ground);
   w.drawn_set = tiles != nullptr ? held_set(*tiles) : nullptr;
   w.drawn.lattice = renderer::terrain_scene_lattice(scene.terrain);
@@ -868,6 +893,10 @@ bool Walker::start(const WalkParams& params, u32 tick_hz, const renderer::SceneD
   options.max_body_pairs = 16384;
   options.max_contact_constraints = 8192;
   const f32 tile = scene.world.enabled ? scene.world.tile_size : 32.0f;
+  // The ring activates tiles whose centre is within `radius_tiles` of the feet, so it reads ground
+  // up to a tile's half-diagonal past that: a tile more covers it (W239).
+  if (w.ahead_m > 0.0)
+    w.landing_m = std::max(w.landing_m, static_cast<f64>(params.radius_tiles + 1.0f) * tile);
   scene_collision::Config config;
   config.tile_size = tile;
   config.spacing_m = params.spacing_m;
@@ -1327,15 +1356,42 @@ void Walker::look_ahead(WorldPos camera) {
 #endif
 }
 
+bool Walker::landing_ready(WorldPos at) noexcept {
+  Impl& w = *impl_;
+  if (w.ground == nullptr || !(w.ahead_m > 0.0)) return true;
+  // Posted every tick the jump waits (a post of the same tiles wakes nothing), on both sets: the
+  // walker's own (the ground-follow's feet, a game's queries) and the drawn one (the collision).
+  const i64 radius = scene_gen::nearest_mm(w.landing_m);
+  bool here = true;
+  for (const HeldSet* set : {w.own_set, w.drawn_set != w.own_set ? w.drawn_set : nullptr}) {
+    if (set == nullptr) continue;
+    hold(set, k_landing_slot, at.x, at.z, radius);
+    here = resident(set, at.x, at.z, radius) && here;
+  }
+  return here;
+}
+
+void Walker::note_landing(u32 ticks, bool resident_now) noexcept {
+  WalkTiming& t = impl_->timing;
+  if (ticks > 0) {
+    ++t.landing_waits;
+    t.landing_ticks += ticks;
+  }
+  if (!resident_now) ++t.landing_unread;
+}
+
 WorldPos Walker::drop(WorldPos camera) {
   Impl& w = *impl_;
   if (w.ground == nullptr) return camera;
   ++w.stats.drops;
   // A drop or a teleport stands on ground it may never have read: its reads are the jump's
-  // (W239), counted apart from a step's; the region round it is posted for the frames after.
+  // (W239), counted apart from a step's; the region round it is posted for the frames after, and
+  // a landing's own post is let go (the tiles stay resident; slot 0 holds them from here).
   const scene_gen::AskingGround asking(scene_gen::GroundAsk::drop);
   const ReadCount counted{w.timing.drop_reads, w.timing.drop_waits, w.timing.drop_wait_ns};
   w.post_ahead(camera);
+  for (const HeldSet* set : {w.own_set, w.drawn_set != w.own_set ? w.drawn_set : nullptr})
+    if (set != nullptr) hold(set, k_landing_slot, 0.0, 0.0, -1);
 #if ENGINE_VIEW_WALK_PHYSICS
   if (w.physical) {
     // Every tile round the camera, and its ground as drawn, before anything is looked for; and
@@ -1629,6 +1685,15 @@ JsonValue Walker::summary_json() const {
   ahead.set("asked_tiles", static_cast<u64>(t.ahead_asked));
   ahead.set("bytes", t.ahead_bytes);
   reads.set("ahead", std::move(ahead));
+  // The jumps that waited for their ground (W239; tileset.md, "A jump waits for its ground"): the
+  // bound, the jumps that waited, their ticks together, and those taken with it not resident.
+  JsonValue landing = JsonValue::object();
+  landing.set("bound_s", JsonValue(w.params.landing_s));
+  landing.set("radius_m", JsonValue(w.landing_m));
+  landing.set("waited", t.landing_waits);
+  landing.set("ticks", t.landing_ticks);
+  landing.set("unread", t.landing_unread);
+  reads.set("landing", std::move(landing));
   out.set("ground_reads", std::move(reads));
   return out;
 }

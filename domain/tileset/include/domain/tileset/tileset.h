@@ -259,6 +259,12 @@ class TileSet {
   static constexpr u32 k_hold_asked = 4096;
   void hold_asked(std::span<const Point> points, i64 near_x_mm, i64 near_z_mm,
                   u64 max_bytes) const noexcept;
+  // **Whether a region's ground is here** (W239; tileset.md, "A jump waits for its ground"): every
+  // finest tile `hold` would name for the region (the same `k_hold_side` cap) resident now, by the
+  // cache's hints alone — no lock, no read, no wait, nothing pinned; true for a radius under 0. A
+  // hint can be stale either way, so it is a question about timing that no answer may depend on:
+  // a jump asks it to choose the tick it lands at, and records the tick.
+  bool resident(i64 x_mm, i64 z_mm, i64 radius_mm) const noexcept;
   // Returns once every region posted so far is read and pinned: a test's stand-in for the time a
   // frame gives the thread. At once when nothing was ever posted.
   void settle() const noexcept;

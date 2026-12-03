@@ -1522,6 +1522,30 @@ TEST_CASE("tileset: an ask that races the read-ahead is resident, read here, or 
   CHECK(resident + read_here + waited == asks);
 }
 
+// **Whether a region's ground is here** (W239; tileset.md, "A jump waits for its ground"): a cold
+// region is not, and asking reads nothing and takes no lock; once the read-ahead holds it, it is,
+// and a region a tile wider is not; a radius under 0 always is.
+TEST_CASE("tileset: a region is resident once read ahead, and asking reads nothing") {
+  WalkSet s;
+  TileSet set(k_walk_cache);
+  REQUIRE_MESSAGE(set.open(s.built.manifest, s.error), s.error);
+  const i64 x = 100'000;
+  const i64 z = -60'000;
+  const i64 radius = 20'000;  // nine 16 m tiles, inside the slots' quarter of a 128-tile cache
+  const TileSet::ReaderStats before = TileSet::thread_reader_stats();
+  CHECK(!set.resident(x, z, radius));
+  CHECK(set.resident(x, z, -1));
+  const TileSet::ReaderStats asked = TileSet::thread_reader_stats();
+  CHECK(asked.misses == before.misses);
+  CHECK(asked.locks == before.locks);
+  set.hold(3, x, z, radius);
+  set.settle();
+  CHECK(set.resident(x, z, radius));
+  CHECK(!set.resident(x, z, radius + 16'000));
+  set.hold(3, 0, 0, -1);
+  set.settle();
+}
+
 // **A read says who asked it** (W235; tileset.md, "Whose reads are on the frame's thread"): with a
 // cold reader, each tile read is counted once under the asking thread's tag
 // (`scene_gen::GroundAsk`), on the set (`asked_misses`, raised for a tagged thread only) and by

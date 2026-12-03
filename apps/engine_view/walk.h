@@ -95,6 +95,11 @@ struct WalkParams {
   f32 mesh_error_m = 0.05f;
   f32 ground_error_m = 0.05f;
   u32 max_refreshes = 2;
+  // **A jump waits for its ground** (W239; tileset.md, "A jump waits for its ground"): the most a
+  // drop or a game's teleport waits, seconds, for the landing's tiles to be read ahead before it
+  // is taken (`FlySession`); 0 takes it at once, as every walk recorded before did. The block's
+  // `landing_s`, written only when above 0, so a header without it is the bytes it always was.
+  f32 landing_s = 0.0f;
 };
 WalkParams walk_params_from_tunables();
 JsonValue walk_params_to_json(const WalkParams& params);
@@ -273,6 +278,12 @@ struct WalkTiming {
   u64 frame_own_reads = 0;
   u64 frame_far_reads = 0;
   u32 ahead_asked = 0;
+  // **The jumps that waited for their ground** (W239; `Walker::note_landing`): the drops and
+  // teleports taken after a wait, the ticks they waited together, and those taken with their
+  // ground not resident (at the bound, or where a replay's recorded tick said so).
+  u64 landing_waits = 0;
+  u64 landing_ticks = 0;
+  u64 landing_unread = 0;
 };
 
 // **What a cast met** (`Walker::cast`): `what` 0 nothing, 1 the ground, 2 a piece of the
@@ -415,6 +426,16 @@ class Walker {
   // A switch to walking: the feet on the ground under `camera` — the highest surface below it, or
   // the ground's own height where there is none — and the eye returned.
   WorldPos drop(WorldPos camera);
+  // **Whether a jump's ground is here** (W239; tileset.md, "A jump waits for its ground"): posts
+  // the landing round `at` to both sets' read-ahead (slot 3, the larger of `walk.ground.ahead_m`
+  // and the collision ring's reach) and answers whether every tile of it is resident now. True at
+  // once with the read-ahead off or no authored ground. A question about timing: the session asks
+  // it to choose the tick a drop or a teleport lands at and records that tick, so a replay lands
+  // where the recording did whatever its own reads do. Reads nothing and changes no answer.
+  bool landing_ready(WorldPos at) noexcept;
+  // The session's word that a jump was taken after `ticks` of waiting, its ground resident or not:
+  // the summary's counters (`WalkTiming::landing_*`).
+  void note_landing(u32 ticks, bool resident) noexcept;
   // A tick of flying: the collision tiles round the camera built ahead on the walker's workers
   // (scene_collision.md, "The placements built ahead"), so a switch to walking here finds them
   // ready instead of building them on its tick, and along the camera's velocity since a tick ago

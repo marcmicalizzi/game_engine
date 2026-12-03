@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W239",
+  "reason": "W239: tileset.md gains 'A jump waits for its ground' (the landing posted and waited for, the ticks recorded in the session header and replayed, what it does not do, the case and its counts) and the approximate-answers bullet points there",
+  "date": "2026-12-03",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/tileset.md": 5002
+  }
+}

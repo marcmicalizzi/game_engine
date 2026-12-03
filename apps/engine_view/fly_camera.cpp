@@ -590,6 +590,13 @@ JsonValue session_to_json(const SessionHeader& header) {
   if (header.has_walk) {
     JsonValue walk = walk_params_to_json(header.walk);
     walk.set("start_walking", header.walking);
+    // The ticks each jump waited for its ground (W239), in order: what a replay lands them after.
+    if (header.has_landings) {
+      JsonValue landings = JsonValue::array();
+      for (const u32 ticks : header.landings)
+        landings.push_back(JsonValue(static_cast<u64>(ticks)));
+      walk.set("landings", std::move(landings));
+    }
     out.set("walk", std::move(walk));
   }
   if (header.has_game) {
@@ -693,6 +700,17 @@ bool session_from_json(const JsonValue& value, SessionHeader& out, std::string* 
     const JsonValue* start_walking = walk->find("start_walking");
     if (start_walking == nullptr || !start_walking->get_bool(h.walking)) {
       return fail("the walk block does not say whether the session starts walking");
+    }
+    // The recorded landings (W239): absent, a replay decides each jump's tick as a live session.
+    if (const JsonValue* landings = walk->find("landings"); landings != nullptr) {
+      if (!landings->is_array()) return fail("the walk block's landings are not a list of ticks");
+      for (usize k = 0; k < landings->size(); ++k) {
+        u64 waited = 0;
+        if (!(*landings)[k].get_u64(waited) || waited > 0xFFFFFFFFull)
+          return fail("the walk block's landings are not a list of ticks");
+        h.landings.push_back(static_cast<u32>(waited));
+      }
+      h.has_landings = true;
     }
     h.has_walk = true;
   }
@@ -819,6 +837,21 @@ bool FlySession::start(const input::ActionMap& map, const SessionHeader& header,
   turn_limited_ticks_ = 0;
   teleport_pending_ = false;
   teleports_ = 0;
+  // **A jump waits for its ground** (W239): the header's bound in ticks (0 lands at once), and
+  // either the recording's ticks to land after or, live, a list this session records into.
+  landing_ = Landing{};
+  next_landing_ = 0;
+  landing_most_ = 0;
+  if (header.has_walk && header.walk.landing_s > 0.0f) {
+    const f64 ticks = std::ceil(static_cast<f64>(header.walk.landing_s) *
+                                static_cast<f64>(header.params.tick_hz));
+    landing_most_ = ticks < 1.0 ? 1u : ticks > 1.0e9 ? 1'000'000'000u : static_cast<u32>(ticks);
+  }
+  landing_recorded_ = header.has_landings;
+  if (!landing_recorded_ && landing_most_ > 0) {
+    header_.has_landings = true;
+    header_.landings.clear();
+  }
   wind_.start(header.wind_roughness_m, header.wind_mean_m_s, header.wind_to_deg);
   // A session that starts walking (`--walk`) stands on the ground under its start camera before
   // its first tick: the camera it starts from is the eye, and the trajectory's seed stays the
@@ -834,6 +867,57 @@ bool FlySession::start(const input::ActionMap& map, const SessionHeader& header,
 
 bool FlySession::can_walk() const noexcept { return walker_ != nullptr && walker_->available(); }
 
+// ---- a jump waiting for its ground (W239; tileset.md, "A jump waits for its ground") ----------
+
+void FlySession::begin_landing(const Landing& landing, u64 since, u64 now) {
+  landing_ = landing;
+  landing_.pending = true;
+  landing_.since = since;
+  bool resident = true;
+  const u64 waited = now - since;
+  if (landing_due(waited, resident)) land(waited, resident);
+}
+
+// Whether the jump lands now, `waited` ticks after it was asked for: at once with no bound; the
+// recording's tick in a replay of one; else when its ground is resident or the bound has come.
+// `resident` says which, for the counters. The walker is asked every tick the jump waits, which
+// keeps the landing posted to its read-ahead, recorded or not.
+bool FlySession::landing_due(u64 waited, bool& resident) {
+  if (landing_most_ == 0 && !landing_recorded_) {
+    resident = true;
+    return true;
+  }
+  resident = walker_->landing_ready(landing_.at);
+  if (landing_recorded_) {
+    return next_landing_ >= header_.landings.size() || waited >= header_.landings[next_landing_];
+  }
+  return resident || waited >= landing_most_;
+}
+
+void FlySession::land(u64 waited, bool resident) {
+  landing_.pending = false;
+  const u32 ticks = waited > 0xFFFFFFFFull ? 0xFFFFFFFFu : static_cast<u32>(waited);
+  if (!landing_recorded_ && landing_most_ > 0) header_.landings.push_back(ticks);
+  ++next_landing_;
+  walker_->note_landing(ticks, resident);
+  if (landing_.teleport) {
+    ++teleports_;
+    teleport_view(landing_.heading, landing_.pitch);
+    state_.position = walker_->teleport(landing_.at);
+    previous_ = state_;  // the frame cuts to the new place rather than smearing across
+  } else {
+    walking_ = true;
+    state_.position = walker_->drop(landing_.at);
+  }
+}
+
+void FlySession::teleport_view(f32 heading, f32 pitch) noexcept {
+  const f32 limit = header_.params.pitch_limit;
+  state_.yaw = heading;
+  state_.look_yaw = heading;  // an orbit's camera cuts behind the heading
+  state_.pitch = pitch > limit ? limit : pitch < -limit ? -limit : pitch;
+}
+
 f32 FlySession::eye_height() const noexcept {
   return walker_ != nullptr ? walker_->eye_height() : header_.walk.eye_height;
 }
@@ -845,17 +929,38 @@ void FlySession::set_walk_scale(f32 speed, f32 sprint) noexcept {
 void FlySession::on_tick(void* user, SimTick tick, const input::InputState& state) {
   FlySession& self = *static_cast<FlySession*>(user);
   self.previous_ = self.state_;
+  // **A jump waiting for its ground** (W239): taken at the head of the tick it is due on, so the
+  // tick goes on as the one a press or a request landed on at once would.
+  if (self.landing_.pending) {
+    bool resident = true;
+    const u64 waited = tick.value - self.landing_.since;
+    if (self.landing_due(waited, resident)) self.land(waited, resident);
+  }
   // **Flying or walking** (walk.h). `walk` switches at the tick it was pressed on: onto the ground
   // under the camera, or off it with the camera where it is. Walking, the look is the flight's and
   // the walker moves the camera, the eye at its eye height; flying, the tick is the flight's alone.
+  // The drop lands when its ground is here (W239: at once, or a few ticks later); a press before
+  // it has forgets it, and the session flies on.
   const input::ActionId walk = self.actions_.walk;
   if (walk != input::k_invalid_action && state.pressed(walk) && self.can_walk()) {
-    self.walking_ = !self.walking_;
     ++self.mode_changes_;
-    if (self.walking_) {
-      self.state_.position = self.walker_->drop(self.state_.position);
+    if (self.landing_.pending && !self.landing_.teleport) {
+      self.landing_.pending = false;
+    } else if (!self.walking_) {
+      Landing drop;
+      drop.at = self.state_.position;
+      self.begin_landing(drop, tick.value, tick.value);
     } else {
+      self.walking_ = false;
       self.state_.yaw = self.state_.look_yaw;  // an orbit's flight goes on along the camera's look
+      // A game's teleport still waiting lands as a flight's does, at once: no ground to wait for.
+      if (self.landing_.pending) {
+        self.landing_.pending = false;
+        ++self.teleports_;
+        self.teleport_view(self.landing_.heading, self.landing_.pitch);
+        self.state_.position = self.landing_.at;
+        self.previous_ = self.state_;
+      }
     }
   }
   const bool orbit = self.header_.orbit;
@@ -901,6 +1006,12 @@ void FlySession::on_tick(void* user, SimTick tick, const input::InputState& stat
         self.actions_.interact != input::k_invalid_action && state.pressed(self.actions_.interact);
     self.state_.position = self.walker_->step(in);
     self.state_.look_yaw = self.state_.yaw;
+  } else if (self.landing_.pending) {
+    // **A drop waiting for its ground** (W239): the camera holds where `walk` was pressed and only
+    // looks about, and the ground and placements under it are read and built ahead there.
+    fly_look(self.state_, state, self.actions_, self.header_.params);
+    self.state_.look_yaw = self.state_.yaw;
+    self.walker_->look_ahead(self.landing_.at);
   } else {
     fly_tick(self.state_, state, self.actions_, self.header_.params);
     self.state_.look_yaw = self.state_.yaw;
@@ -946,17 +1057,24 @@ void FlySession::on_tick(void* user, SimTick tick, const input::InputState& stat
   if (self.observer_ != nullptr) self.observer_(self.observer_user_, self, state);
   if (self.teleport_pending_) {
     self.teleport_pending_ = false;
-    ++self.teleports_;
-    const f32 limit = self.header_.params.pitch_limit;
-    self.state_.yaw = self.teleport_heading_;
-    self.state_.look_yaw = self.teleport_heading_;  // an orbit's camera cuts behind the heading
-    self.state_.pitch = self.teleport_pitch_ > limit    ? limit
-                        : self.teleport_pitch_ < -limit ? -limit
-                                                        : self.teleport_pitch_;
-    self.state_.position = self.walking_ && self.can_walk()
-                               ? self.walker_->teleport(self.teleport_position_)
-                               : self.teleport_position_;
-    self.previous_ = self.state_;  // the frame cuts to the new place rather than smearing across
+    if (self.walking_ && self.can_walk()) {
+      // A walker's teleport lands when its ground is here (W239); a second request while one
+      // waits moves where it lands and keeps when it was first asked.
+      Landing teleport;
+      teleport.teleport = true;
+      teleport.at = self.teleport_position_;
+      teleport.heading = self.teleport_heading_;
+      teleport.pitch = self.teleport_pitch_;
+      self.begin_landing(teleport, self.landing_.pending ? self.landing_.since : tick.value,
+                         tick.value);
+    } else {
+      ++self.teleports_;
+      self.teleport_view(self.teleport_heading_, self.teleport_pitch_);
+      self.state_.position = self.teleport_position_;
+      self.previous_ = self.state_;  // the frame cuts to the new place rather than smearing across
+      // A drop still waiting lands under the camera's new place.
+      if (self.landing_.pending) self.landing_.at = self.state_.position;
+    }
   }
   self.trajectory_.ticks = tick.value;
   self.trajectory_.hash = hash_fly_state(self.trajectory_.hash, self.state_);
