@@ -687,10 +687,10 @@ TEST_CASE("deform: the pool pass writes the same bytes at a group of 64 and of 1
     CHECK(stray[0] == 0);
     CHECK(stray[1] == 0);
     CHECK(differing == 0);
-    MESSAGE(stage_names[s] << ": " << scene.cut_vertices << " vertices in " << cut_count
-                           << " blocks (the widest " << widest << "), unwritten " << unwritten[0]
-                           << " at 64 and " << unwritten[1] << " at 128, words differing "
-                           << differing);
+    MESSAGE(std::string(stage_names[s])
+            << ": " << scene.cut_vertices << " vertices in " << cut_count << " blocks (the widest "
+            << widest << "), unwritten " << unwritten[0] << " at 64 and " << unwritten[1]
+            << " at 128, words differing " << differing);
   }
 
   graph.reset();
