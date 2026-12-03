@@ -266,8 +266,15 @@ class TileSet {
   // a jump asks it to choose the tick it lands at, and records the tick.
   bool resident(i64 x_mm, i64 z_mm, i64 radius_mm) const noexcept;
   // Returns once every region posted so far is read and pinned: a test's stand-in for the time a
-  // frame gives the thread. At once when nothing was ever posted.
+  // frame gives the thread. At once when nothing was ever posted, and at once while paused.
   void settle() const noexcept;
+  // **The thread parked, for a test** (tileset.md, "A jump waits for its ground"): while paused the
+  // set's own thread starts on no post, and `pause_ahead(true)` returns only once it is parked (a
+  // pass it had begun is finished first). A case that parks it while a frame's ticks run and lets
+  // it `settle` between frames gives the read-ahead exactly the time it means to, so how many
+  // ticks a wait lasts is the case's and not which thread the machine ran first. Nothing but a
+  // test calls it; a set is made unpaused.
+  void pause_ahead(bool paused) const noexcept;
   struct HoldStats {
     u32 tiles = 0;          // finest tiles the slots pin now
     u64 bytes = 0;          // their payload and the stand-in's

@@ -1546,6 +1546,43 @@ TEST_CASE("tileset: a region is resident once read ahead, and asking reads nothi
   set.settle();
 }
 
+// **The thread parked, for a test** (`pause_ahead`): a region posted while the thread is paused is
+// read by nobody, however long the poster goes on, and `settle` returns at once; unpaused, the
+// thread reads it. Parking is what lets a case count a wait in ticks (the jump's case in
+// engine-view's `walk_ground_tests.cpp`), so it is held here by what a paused thread never does:
+// the first two checks cannot fail by timing, only by a thread that read while paused.
+TEST_CASE("tileset: a paused read-ahead reads nothing until it is let go") {
+  WalkSet s;
+  TileSet set(k_walk_cache);
+  REQUIRE_MESSAGE(set.open(s.built.manifest, s.error), s.error);
+  const i64 x = 100'000;
+  const i64 z = -60'000;
+  const i64 radius = 20'000;
+  // Paused before anything is posted: the post below starts the thread, which parks at once.
+  set.pause_ahead(true);
+  set.hold(3, x, z, radius);
+  set.settle();  // at once: nothing can be served
+  u32 seen = 0;
+  for (u32 i = 0; i < 2000; ++i)
+    seen += set.resident(x, z, radius) ? 1u : 0u;
+  CHECK(seen == 0);
+  CHECK(set.hold_stats().reads == 0);
+  CHECK(set.hold_stats().tiles == 0);
+  set.pause_ahead(false);
+  set.settle();
+  CHECK(set.resident(x, z, radius));
+  CHECK(set.hold_stats().reads > 0);
+  // Paused with nothing outstanding, a region let go while paused, and unpaused: nothing waits, and
+  // the letting go is served once the thread runs.
+  set.pause_ahead(true);
+  set.hold(3, 0, 0, -1);
+  set.settle();
+  CHECK(set.hold_stats().tiles > 0);
+  set.pause_ahead(false);
+  set.settle();
+  CHECK(set.hold_stats().tiles == 0);
+}
+
 // **A read says who asked it** (W235; tileset.md, "Whose reads are on the frame's thread"): with a
 // cold reader, each tile read is counted once under the asking thread's tag
 // (`scene_gen::GroundAsk`), on the set (`asked_misses`, raised for a tagged thread only) and by

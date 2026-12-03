@@ -1075,6 +1075,10 @@ struct TileSet::Ahead {
   u64 posted = 0;
   u64 served = 0;
   bool stop = false;
+  // `pause_ahead`, both under `mutex`: the thread takes no post while `paused`, and is `busy` from
+  // taking one to having served it.
+  bool paused = false;
+  bool busy = false;
   std::thread thread;
   // The thread's own.
   Vector<u64> want;
@@ -2015,7 +2019,18 @@ bool TileSet::resident(i64 x_mm, i64 z_mm, i64 radius_mm) const noexcept {
 void TileSet::settle() const noexcept {
   Ahead& a = *ahead_;
   std::unique_lock<std::mutex> lock(a.mutex);
-  a.done.wait(lock, [&] { return a.stop || a.served == a.posted; });
+  a.done.wait(lock, [&] { return a.stop || a.paused || a.served == a.posted; });
+}
+
+void TileSet::pause_ahead(bool paused) const noexcept {
+  Ahead& a = *ahead_;
+  {
+    std::unique_lock<std::mutex> lock(a.mutex);
+    a.paused = paused;
+    // Parked before this returns: a pass begun before the pause is let finish.
+    if (paused) a.done.wait(lock, [&] { return a.stop || !a.busy; });
+  }
+  if (!paused) a.wake.notify_one();
 }
 
 TileSet::HoldStats TileSet::hold_stats() const noexcept {
@@ -2118,8 +2133,9 @@ void TileSet::ahead_run() const noexcept {
     u64 generation = 0;
     {
       std::unique_lock<std::mutex> lock(a.mutex);
-      a.wake.wait(lock, [&] { return a.stop || a.posted != a.served; });
+      a.wake.wait(lock, [&] { return a.stop || (!a.paused && a.posted != a.served); });
       if (a.stop) return;
+      a.busy = true;
       for (u32 k = 0; k < k_hold_slots; ++k)
         regions[k] = a.slots[k];
       a.asked_want.clear();
@@ -2188,6 +2204,7 @@ void TileSet::ahead_run() const noexcept {
     {
       const std::lock_guard<std::mutex> lock(a.mutex);
       a.served = generation;
+      a.busy = false;
     }
     a.done.notify_all();
   }

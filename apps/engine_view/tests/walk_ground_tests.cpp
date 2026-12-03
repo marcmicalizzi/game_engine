@@ -668,16 +668,32 @@ TEST_CASE("walk: a jump to ground nobody read lands once a worker has read it") 
     const u64 started = fault();  // the start's own drop, not a jump
     u64 before_drop = started;
     u32 cursor = 0;
+    // With `settle` the read-ahead is given each frame's rest and nothing else: both sets' threads
+    // are parked while a frame's four ticks run (`TileSet::pause_ahead`) and let go to settle
+    // between frames. So a jump asked in a frame waits to the next frame's first tick, and how
+    // long each one waits is this case's, in ticks. Left to the machine it was not: a read-ahead
+    // thread that won its race read a drop's tiles before the walker asked them, and one that ran
+    // fast landed a drop within a tick that the case meant to find still waiting two ticks on
+    // (the merge gate's Linux leg was red once each way, 2026-12-03).
+    const auto park = [&](bool parked) {
+      if (!settle) return;
+      own_set->pause_ahead(parked);
+      drawn_set.pause_ahead(parked);
+    };
+    park(true);
     for (u64 t = 4; t <= header.ticks; t += 4) {
       walker.set_drawn(drawn);
       cursor = session.run(std::span<const input::RawEvent>(events.data(), events.size()), cursor,
                            SimTick{t});
       if (t == 400) before_drop = fault();
       if (settle) {
+        park(false);
         own_set->settle();
         drawn_set.settle();
+        park(true);
       }
     }
+    park(false);
     out.timing = walker.timing();
     out.teleport_reads = before_drop - started;
     out.drop_reads = fault() - before_drop;
@@ -699,21 +715,19 @@ TEST_CASE("walk: a jump to ground nobody read lands once a worker has read it") 
   header.walk = view::WalkParams{};
   header.ticks = 800;
   const Run at_once = session_run(header, "96", true);
-  // The same jumps landing at once with no read-ahead at all: no worker exists to read their
-  // ground, so the walker's thread reads every tile of it, and that is the count the wait is held
-  // against. With the read-ahead on (`at_once`) a jump posts its region and asks it in the same
-  // breath, and whether its thread reads a tile, waits for a worker's read of it or finds it read
-  // already is which thread ran first: reported, never asserted (a loaded container's worker read
-  // the drop's tiles before the walker asked, and the count was 0).
+  // The same jumps landing at once with no read-ahead at all: no thread but the walker's exists to
+  // read their ground. With the read-ahead on (`at_once`) a jump posts its region and asks it in
+  // the same breath; in a session, whether its thread then reads a tile, waits for the
+  // read-ahead's read of it or finds it read already is which thread ran first, and here, the
+  // read-ahead parked while the ticks run, the walker's thread reads them all.
   const Run unread = session_run(header, "0", true);
   header.walk.landing_s = 0.5f;
   const Run waited = session_run(header, "96", true);
   const Run replay = session_run(waited.header, "0", false);
-  MESSAGE("landing at once with no read-ahead, the teleport read "
-          << unread.teleport_reads << " tiles on the walker's thread and the drop "
-          << unread.drop_reads << "; with the read-ahead, read or waited for "
-          << at_once.teleport_reads << " and " << at_once.drop_reads
-          << " (a race with its workers); landing once read, " << waited.teleport_reads << " and "
+  MESSAGE("landing at once, the teleport read "
+          << at_once.teleport_reads << " tiles on the walker's thread and the drop "
+          << at_once.drop_reads << " (with no read-ahead " << unread.teleport_reads << " and "
+          << unread.drop_reads << "); landing once read, " << waited.teleport_reads << " and "
           << waited.drop_reads << " (" << waited.timing.landing_waits << " jumps waited "
           << waited.timing.landing_ticks << " ticks, " << waited.timing.landing_unread
           << " landed unread); the replay read " << replay.teleport_reads << " and "
@@ -727,6 +741,8 @@ TEST_CASE("walk: a jump to ground nobody read lands once a worker has read it") 
     CHECK(std::abs(run->feet.z - -400.0) < 1.0);
   }
   CHECK(!at_once.header.has_landings);
+  CHECK(at_once.teleport_reads > 0);
+  CHECK(at_once.drop_reads > 0);
   CHECK(!unread.header.has_landings);
   CHECK(unread.teleport_reads > 0);
   CHECK(unread.drop_reads > 0);
