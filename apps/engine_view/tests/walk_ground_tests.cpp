@@ -699,18 +699,27 @@ TEST_CASE("walk: a jump to ground nobody read lands once a worker has read it") 
   header.walk = view::WalkParams{};
   header.ticks = 800;
   const Run at_once = session_run(header, "96", true);
+  // The same jumps landing at once with no read-ahead at all: no worker exists to read their
+  // ground, so the walker's thread reads every tile of it, and that is the count the wait is held
+  // against. With the read-ahead on (`at_once`) a jump posts its region and asks it in the same
+  // breath, and whether its thread reads a tile, waits for a worker's read of it or finds it read
+  // already is which thread ran first: reported, never asserted (a loaded container's worker read
+  // the drop's tiles before the walker asked, and the count was 0).
+  const Run unread = session_run(header, "0", true);
   header.walk.landing_s = 0.5f;
   const Run waited = session_run(header, "96", true);
   const Run replay = session_run(waited.header, "0", false);
-  MESSAGE("landing at once, the teleport read or waited for "
-          << at_once.teleport_reads << " tiles on the walker's thread and the drop "
-          << at_once.drop_reads << "; landing once read, " << waited.teleport_reads << " and "
+  MESSAGE("landing at once with no read-ahead, the teleport read "
+          << unread.teleport_reads << " tiles on the walker's thread and the drop "
+          << unread.drop_reads << "; with the read-ahead, read or waited for "
+          << at_once.teleport_reads << " and " << at_once.drop_reads
+          << " (a race with its workers); landing once read, " << waited.teleport_reads << " and "
           << waited.drop_reads << " (" << waited.timing.landing_waits << " jumps waited "
           << waited.timing.landing_ticks << " ticks, " << waited.timing.landing_unread
           << " landed unread); the replay read " << replay.teleport_reads << " and "
           << replay.drop_reads);
   // Both jumps were made, and ended walking where they were sent.
-  for (const Run* run : {&at_once, &waited, &replay}) {
+  for (const Run* run : {&at_once, &unread, &waited, &replay}) {
     CHECK(run->drops == 3);
     CHECK(run->teleports == 2);
     CHECK(run->walking);
@@ -718,8 +727,12 @@ TEST_CASE("walk: a jump to ground nobody read lands once a worker has read it") 
     CHECK(std::abs(run->feet.z - -400.0) < 1.0);
   }
   CHECK(!at_once.header.has_landings);
-  CHECK(at_once.teleport_reads > 0);
-  CHECK(at_once.drop_reads > 0);
+  CHECK(!unread.header.has_landings);
+  CHECK(unread.teleport_reads > 0);
+  CHECK(unread.drop_reads > 0);
+  // Who read a jump's ground is not the walk's: the same walk with the read-ahead and without.
+  CHECK(unread.walk_hash == at_once.walk_hash);
+  CHECK(unread.trajectory_hash == at_once.trajectory_hash);
   CHECK(waited.teleport_reads == 0);
   CHECK(waited.drop_reads == 0);
   CHECK(waited.timing.landing_unread == 0);
