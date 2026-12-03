@@ -768,6 +768,19 @@ memory: a hit holds no `slangc` (its pool slot for a moment), so the 12 GiB of t
 paid once a machine per change to what the resolve includes, not once a worktree. The miss path
 costs a depfile and the store's writes, inside the noise of the compiles beside it.
 
+### Embedded SPIR-V: a module a translation unit
+
+**A shader's bytes are compiled once, in a translation unit of their own, and the header that names
+them holds none** (roadmap F39, 2026-12-02): `<shaders/<stem>.spv.h>` declares `k_<stem>_spirv_size`
+and `k_<stem>_spirv`, and `<stem>.spv.cpp` defines the array as one string literal
+(`cmake/EmbedFile.cmake`) in the static library `engine_shaders_<name>`. With the bytes in the
+header, `systems/renderer/src/early_pipelines.cpp` (the sixteen resolve variants, 39 MB) took MSVC
+18,527 MiB of commit; it takes 210 MiB now, and a module's own unit at most 46 MiB.
+`build.shader_pool` fails on a `.spv.h` over 1,024 bytes and on a module's unit measured over
+1,024 MiB or built without the meter, which is that library's compiler launcher
+(`shader-meter --beside-source .cost`, so no ccache in front of it). The compilers' limits, the
+forms measured and what a tree pays once are on
+[embedded SPIR-V](../experiments/embedded-spirv-compile.md).
 ### The release preset's code generation (T193)
 
 `msvc-release` is CMake's `RelWithDebInfo`, kept for its PDBs (the sampler and Tracy need them),

@@ -19,7 +19,9 @@
 #     meter, so the check cannot see it).
 # A shader not built yet has neither and is counted, not failed. The half-line hysteresis keeps a
 # shader near the line from flipping class between a Windows build (peak commit) and a Linux one
-# (peak resident set).
+# (peak resident set). It then reads build/<preset>/shaders/embed.txt and holds the embedded SPIR-V's
+# headers to declarations and each module's own translation unit to a measured peak under a ceiling
+# (roadmap F39; `_engine_shader_embed_problems` below says what fails).
 #
 # The self-test runs the reader, the depth and the classification over fixtures with known answers
 # in a directory of its own under WORK, so a check that stopped matching anything fails here rather
@@ -167,6 +169,86 @@ function(_engine_shader_pool_problems pool_file ninja out_var summary_var)
   set(${out_var} "${_problems}" PARENT_SCOPE)
 endfunction()
 
+# The embedded SPIR-V's half (roadmap F39; docs/ci/what-to-run.md, "Embedded SPIR-V: a module a
+# translation unit"): <embed file> is build/<preset>/shaders/embed.txt, the configure's list of every
+# module's header, its data source and the library that holds it. A problem is
+#   - a header over `header_bytes`: it holds the module's bytes, and every source that includes it
+#     compiles them (one such source took a compiler over 13 GB);
+#   - a data source in a built library with no `<source>.cost` beside it: compiled by something
+#     other than the meter, so its peak is unseen;
+#   - a data source's compile measured over `ceiling_mb`.
+# A module whose data source is not built yet is counted, not failed.
+function(_engine_shader_embed_problems embed_file out_var summary_var)
+  set(_problems "")
+  file(STRINGS "${embed_file}" _embed_lines)
+  set(_ceiling_mb "")
+  set(_header_bytes "")
+  set(_entries "")
+  foreach(_l IN LISTS _embed_lines)
+    if(_l MATCHES "^ceiling_mb ([0-9]+)$")
+      set(_ceiling_mb "${CMAKE_MATCH_1}")
+    elseif(_l MATCHES "^header_bytes ([0-9]+)$")
+      set(_header_bytes "${CMAKE_MATCH_1}")
+    elseif(_l MATCHES "^embed (.+)$")
+      list(APPEND _entries "${CMAKE_MATCH_1}")
+    endif()
+  endforeach()
+  if(_ceiling_mb STREQUAL "" OR _header_bytes STREQUAL "")
+    set(${out_var} "${embed_file} has no ceiling or header size; configure again" PARENT_SCOPE)
+    set(${summary_var} "" PARENT_SCOPE)
+    return()
+  endif()
+  set(_measured 0)
+  set(_unbuilt 0)
+  set(_largest_mb 0)
+  set(_largest "none")
+  foreach(_entry IN LISTS _entries)
+    string(REPLACE "|" ";" _fields "${_entry}")
+    list(GET _fields 0 _stem)
+    list(GET _fields 1 _header)
+    list(GET _fields 2 _data)
+    list(GET _fields 3 _library)
+    if(EXISTS "${_header}")
+      file(SIZE "${_header}" _size)
+      if(_size GREATER _header_bytes)
+        list(APPEND _problems "${_stem}.spv.h is ${_size} bytes, over ${_header_bytes}: it holds the module's bytes, so every source that includes it compiles them, where the header declares and ${_stem}.spv.cpp defines (cmake/EmbedFile.cmake)")
+      endif()
+    endif()
+    set(_cost "${_data}.cost")
+    if(NOT EXISTS "${_cost}")
+      if(EXISTS "${_data}" AND EXISTS "${_library}")
+        get_filename_component(_library_name "${_library}" NAME)
+        list(APPEND _problems "${_stem}.spv.cpp is built into ${_library_name} with no ${_stem}.spv.cpp.cost beside it: it was not compiled through tools/shader_meter, so its peak is unseen")
+      else()
+        math(EXPR _unbuilt "${_unbuilt} + 1")
+      endif()
+      continue()
+    endif()
+    file(STRINGS "${_cost}" _cost_lines)
+    set(_peak "")
+    foreach(_c IN LISTS _cost_lines)
+      if(_c MATCHES "^peak_mb ([0-9]+)$")
+        set(_peak "${CMAKE_MATCH_1}")
+      endif()
+    endforeach()
+    if(_peak STREQUAL "")
+      list(APPEND _problems "${_cost} holds no peak_mb line")
+      continue()
+    endif()
+    math(EXPR _measured "${_measured} + 1")
+    if(_peak GREATER _largest_mb)
+      set(_largest_mb "${_peak}")
+      set(_largest "${_stem}")
+    endif()
+    if(_peak GREATER _ceiling_mb)
+      list(APPEND _problems "${_stem}.spv.cpp's compile measured ${_peak} MiB, over the ceiling of ${_ceiling_mb} MiB for a translation unit of embedded SPIR-V (ENGINE_SHADER_EMBED_CEILING_MB, cmake/EngineShaders.cmake): the module is written as a list of values, or grew several times over")
+    endif()
+  endforeach()
+  list(LENGTH _entries _count)
+  set(${summary_var} "${_count} embedded modules, ${_measured} measured, ${_unbuilt} not built, the largest translation unit ${_largest} at ${_largest_mb} MiB, ceiling ${_ceiling_mb} MiB, headers at most ${_header_bytes} bytes" PARENT_SCOPE)
+  set(${out_var} "${_problems}" PARENT_SCOPE)
+endfunction()
+
 if(CASE STREQUAL "read")
   # A child of the self-test: read TABLE and check its names against KNOWN; any refusal is this
   # process's FATAL_ERROR and its exit code.
@@ -296,6 +378,52 @@ if(SELF_TEST)
     _expect("${_label}: ${_want} problem(s) (found ${_n}: ${_found})" "_n EQUAL _want AND _matches")
   endforeach()
 
+  # The embedded SPIR-V's half over one fixture (roadmap F39): a module as it should be, one not
+  # built yet, and each way the build can disagree.
+  set(_e "${_dir}/embed")
+  file(MAKE_DIRECTORY "${_e}")
+  function(_embed_fixture header_size cost library)
+    file(WRITE "${_e}/embed.txt" "ceiling_mb 1024\nheader_bytes 1024\nembed big|${_e}/big.spv.h|${_e}/big.spv.cpp|${_e}/libbig.a\nembed later|${_e}/later.spv.h|${_e}/later.spv.cpp|${_e}/liblater.a\n")
+    string(REPEAT "x" ${header_size} _text)
+    file(WRITE "${_e}/big.spv.h" "${_text}")
+    file(WRITE "${_e}/big.spv.cpp" "x")
+    file(REMOVE "${_e}/big.spv.cpp.cost" "${_e}/libbig.a")
+    if(NOT cost STREQUAL "")
+      file(WRITE "${_e}/big.spv.cpp.cost" "peak_mb ${cost}\nseconds 1.0\n")
+    endif()
+    if(library)
+      file(WRITE "${_e}/libbig.a" "x")
+    endif()
+  endfunction()
+  set(_embed_cases
+    "a declaring header and a measured compile|400|180|TRUE|0|-"
+    "a header at the size|1024|180|TRUE|0|-"
+    "a header a byte over, which holds the bytes|1025|180|TRUE|1|holds the module's bytes"
+    "a built module the meter did not compile|400||TRUE|1|not compiled through tools/shader_meter"
+    "a module not compiled yet|400||FALSE|0|-"
+    "a compile at the ceiling|400|1024|TRUE|0|-"
+    "a compile over the ceiling|400|1025|TRUE|1|over the ceiling of 1024")
+  foreach(_case IN LISTS _embed_cases)
+    string(REPLACE "|" ";" _parts "${_case}")
+    list(GET _parts 0 _label)
+    list(GET _parts 1 _hs)
+    list(GET _parts 2 _cost)
+    list(GET _parts 3 _lib)
+    list(GET _parts 4 _want)
+    list(GET _parts 5 _says)
+    _embed_fixture("${_hs}" "${_cost}" "${_lib}")
+    _engine_shader_embed_problems("${_e}/embed.txt" _found _summary)
+    list(LENGTH _found _n)
+    set(_matches TRUE)
+    if(NOT _says STREQUAL "-")
+      string(FIND "${_found}" "${_says}" _at)
+      if(_at LESS 0)
+        set(_matches FALSE)
+      endif()
+    endif()
+    _expect("embedded SPIR-V, ${_label}: ${_want} problem(s) (found ${_n}: ${_found})" "_n EQUAL _want AND _matches")
+  endforeach()
+
   # The meter itself, when the build names it (-DMETER): a command that succeeds leaves a cost
   # file of two lines and the command's exit code; one that fails passes its code on and leaves no
   # measurement; a program that does not exist is 127, as a shell says it.
@@ -327,6 +455,17 @@ if(SELF_TEST)
     execute_process(COMMAND "${METER}" "${_cost_file}" "${_dir}/no-such-program"
                     RESULT_VARIABLE _code OUTPUT_QUIET ERROR_VARIABLE _err)
     _expect("a program that does not exist is exit 127 (got ${_code})" "_code EQUAL 127")
+    # As a compiler launcher (roadmap F39): the cost goes beside the source the command names last.
+    execute_process(COMMAND "${METER}" --beside-source .cost "${CMAKE_COMMAND}" -E echo -c "${_dir}/probe.spv.cpp"
+                    RESULT_VARIABLE _code OUTPUT_QUIET ERROR_QUIET)
+    set(_written FALSE)
+    if(EXISTS "${_dir}/probe.spv.cpp.cost")
+      set(_written TRUE)
+    endif()
+    _expect("a launcher's compile writes <source>.cost (got ${_code})" "_code EQUAL 0 AND _written")
+    execute_process(COMMAND "${METER}" --beside-source .cost "${CMAKE_COMMAND}" -E echo no-source
+                    RESULT_VARIABLE _code OUTPUT_QUIET ERROR_QUIET)
+    _expect("a launcher's command with no source is a usage error (got ${_code})" "_code EQUAL 2")
   endif()
 
   file(REMOVE_RECURSE "${_dir}")
@@ -354,10 +493,17 @@ if(EXISTS "${BINARY_DIR}/CMakeFiles/rules.ninja")
 endif()
 _engine_shader_pool_problems("${BINARY_DIR}/shaders/pool.txt" "${_ninja_files}" _problems _summary)
 message(STATUS "build.shader_pool: ${_summary}")
+if(NOT EXISTS "${BINARY_DIR}/shaders/embed.txt")
+  list(APPEND _problems "${BINARY_DIR}/shaders/embed.txt does not exist; configure again")
+else()
+  _engine_shader_embed_problems("${BINARY_DIR}/shaders/embed.txt" _embed_problems _embed_summary)
+  message(STATUS "build.shader_pool: ${_embed_summary}")
+  list(APPEND _problems ${_embed_problems})
+endif()
 if(_problems)
   list(LENGTH _problems _n)
   foreach(_p IN LISTS _problems)
     message(STATUS "  ${_p}")
   endforeach()
-  message(FATAL_ERROR "build.shader_pool: ${_n} problem(s); docs/ci/what-to-run.md, \"Heavy shaders share a pool\", says what each means")
+  message(FATAL_ERROR "build.shader_pool: ${_n} problem(s); docs/ci/what-to-run.md, \"Heavy shaders share a pool\" and \"Embedded SPIR-V: a module a translation unit\", say what each means")
 endif()

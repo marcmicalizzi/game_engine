@@ -16,10 +16,13 @@
 # reconfigure to be seen; DEPENDS is the escape hatch for a file the scan cannot resolve (a
 # generated header, or one reached through a macro) and stays supported.
 #
-# Produces the INTERFACE target engine_shaders_<name> whose include directory holds
-# <stem>.spv.h for every source, each declaring
-#   namespace engine::shaders { inline constexpr unsigned char k_<stem>_spirv[] = {...}; }
-# aligned for VkShaderModuleCreateInfo. Every entry point in a file is compiled; entry point
+# Produces the static library engine_shaders_<name> whose include directory holds <stem>.spv.h for
+# every source, each declaring
+#   namespace engine::shaders { inline constexpr std::size_t k_<stem>_spirv_size = <n>;
+#                               alignas(4) extern const unsigned char k_<stem>_spirv[<n>]; }
+# aligned for VkShaderModuleCreateInfo, and whose sources are one <stem>.spv.cpp a module defining
+# the bytes (cmake/EmbedFile.cmake; roadmap F39: the bytes in the header cost the source that included
+# the resolve's sixteen 18.5 GB of a compiler's commit). Every entry point in a file is compiled; entry point
 # names are preserved in the SPIR-V.
 
 include(FetchContent)
@@ -138,6 +141,12 @@ endif()
 # the line fails a test instead of joining the next build's peak unannounced. A generator with no
 # pools (anything but Ninja) ignores JOB_POOL and configures as before.
 include("${CMAKE_CURRENT_LIST_DIR}/EngineShaderCosts.cmake")
+# The embedded SPIR-V's two lines (roadmap F39; docs/ci/what-to-run.md, "Embedded SPIR-V: a module a
+# translation unit"): a module's header declares and holds no byte, so it stays under the header
+# size whatever the module, and a module's own translation unit, the only one that holds its bytes,
+# compiles under the ceiling, as the meter measures it.
+set(ENGINE_SHADER_EMBED_HEADER_BYTES 1024)
+set(ENGINE_SHADER_EMBED_CEILING_MB 1024)
 set(ENGINE_SHADER_HEAVY_JOBS "auto" CACHE STRING
   "How many heavy shader compiles run at once: `auto` (as many of the largest as fit in a third of this machine's physical memory, at least one) or a whole number")
 set(_engine_shader_cost_file "${CMAKE_SOURCE_DIR}/cmake/shader-costs.txt")
@@ -219,14 +228,15 @@ function(engine_shaders)
   endforeach()
   list(APPEND SH_SOURCES ${SH_LARGE_FUNCTION_SOURCES})
   set(_target engine_shaders_${SH_NAME})
-  add_library(${_target} INTERFACE)
   if(NOT ENGINE_SHADERS)
+    add_library(${_target} INTERFACE)
     message(STATUS "engine shaders: ${SH_NAME} skipped (ENGINE_SHADERS is OFF)")
     return()
   endif()
 
   set(_gen "${CMAKE_CURRENT_BINARY_DIR}/shaders/${SH_NAME}")
   set(_headers "")
+  set(_data_sources "")
   set(_included "")
   foreach(_inc IN LISTS SH_DEPENDS)
     get_filename_component(_inc_abs "${_inc}" ABSOLUTE)
@@ -272,15 +282,22 @@ function(engine_shaders)
       ${_pool}
       COMMENT "slangc: ${_src}"
       VERBATIM)
+    # The header declares, the source defines (roadmap F39): no translation unit but the module's own
+    # holds its bytes.
+    set(_data "${_gen}/src/${_stem}.spv.cpp")
     add_custom_command(
-      OUTPUT "${_header}"
+      OUTPUT "${_header}" "${_data}"
       COMMAND "${CMAKE_COMMAND}"
-              "-DINPUT=${_spv}" "-DOUTPUT=${_header}" "-DSYMBOL=k_${_stem}_spirv"
+              "-DINPUT=${_spv}" "-DOUTPUT=${_header}" "-DSOURCE=${_data}"
+              "-DINCLUDE=shaders/${_stem}.spv.h" "-DSYMBOL=k_${_stem}_spirv"
               -P "${CMAKE_SOURCE_DIR}/cmake/EmbedFile.cmake"
       DEPENDS "${_spv}" "${CMAKE_SOURCE_DIR}/cmake/EmbedFile.cmake"
       COMMENT "embed: ${_stem}.spv"
       VERBATIM)
     list(APPEND _headers "${_header}")
+    list(APPEND _data_sources "${_data}")
+    set_property(GLOBAL APPEND PROPERTY ENGINE_SHADER_EMBED_ENTRIES
+      "${_stem}|${_header}|${_data}|${_target}")
     # Manifest entry for the runtime shader library (gfx::ShaderLibrary): where the source and
     # the SPIR-V live and how slangc was invoked, so a running app can recompile on edit.
     set(_args "\"-target\", \"spirv\", \"-profile\", \"${SH_PROFILE}\", \"-emit-spirv-directly\", \"-fvk-use-entrypoint-name\"")
@@ -294,10 +311,24 @@ function(engine_shaders)
     set_property(GLOBAL APPEND PROPERTY ENGINE_SHADER_MANIFEST_ENTRIES
       "{\"name\": \"${_stem}\", \"source\": \"${_abs}\", \"spirv\": \"${_spv}\", \"args\": [${_args}]}")
   endforeach()
-  add_custom_target(${_target}_build DEPENDS ${_headers})
-  add_dependencies(${_target} ${_target}_build)
+  add_custom_target(${_target}_build DEPENDS ${_headers} ${_data_sources})
+  # The modules' bytes: a static library of one translation unit a module, so a binary links only the
+  # modules it names, and every one is compiled through the meter as its launcher, which writes the
+  # compile's peak beside the source for build.shader_pool (`<stem>.spv.cpp.cost`; roadmap F39). No
+  # compiler cache in front: the meter would measure the cache's process, and a module's compile is
+  # a second or two.
+  add_library(${_target} STATIC ${_data_sources} ${_headers})
+  add_dependencies(${_target} ${_target}_build engine_shader_meter)
   set_property(GLOBAL APPEND PROPERTY ENGINE_SHADER_BUILD_TARGETS ${_target}_build)
-  target_include_directories(${_target} INTERFACE "${_gen}/include")
+  target_include_directories(${_target} PUBLIC "${_gen}/include")
+  engine_apply_warnings(${_target})
+  if(NOT MSVC)
+    # One literal a module, longer than the 65,536 characters C++ promises (EmbedFile.cmake).
+    target_compile_options(${_target} PRIVATE -Wno-overlength-strings)
+  endif()
+  set_target_properties(${_target} PROPERTIES
+    UNITY_BUILD OFF
+    CXX_COMPILER_LAUNCHER "$<TARGET_FILE:engine_shader_meter>;--beside-source;.cost")
   message(STATUS "engine shaders: ${SH_NAME} (${SH_PROFILE})")
 endfunction()
 
@@ -380,6 +411,19 @@ function(_engine_shader_pool_finalize)
     string(APPEND _text "shader ${_entry}\n")
   endforeach()
   file(WRITE "${CMAKE_BINARY_DIR}/shaders/pool.txt" "${_text}")
+  # The embedded modules for build.shader_pool's second half (roadmap F39): each header, its data
+  # source and the library that holds it, by generator expression, so the check knows a built one.
+  get_property(_embed_entries GLOBAL PROPERTY ENGINE_SHADER_EMBED_ENTRIES)
+  set(_embed "ceiling_mb ${ENGINE_SHADER_EMBED_CEILING_MB}\nheader_bytes ${ENGINE_SHADER_EMBED_HEADER_BYTES}\n")
+  foreach(_entry IN LISTS _embed_entries)
+    string(REPLACE "|" ";" _fields "${_entry}")
+    list(GET _fields 0 _stem)
+    list(GET _fields 1 _header)
+    list(GET _fields 2 _data)
+    list(GET _fields 3 _embed_target)
+    string(APPEND _embed "embed ${_stem}|${_header}|${_data}|$<TARGET_FILE:${_embed_target}>\n")
+  endforeach()
+  file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/shaders/embed.txt" CONTENT "${_embed}")
   list(LENGTH _heavy_names _heavy_count)
   string(JOIN " " _heavy_shown ${_heavy_names})
   message(STATUS "engine shaders: ${_heavy_count} heavy (at or above ${ENGINE_SHADER_HEAVY_MB} MiB), at most ${_depth} at once (${_how}): ${_heavy_shown}")

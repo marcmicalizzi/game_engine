@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "F39",
+  "reason": "F39: embedded SPIR-V's form and numbers, a section on what-to-run, gfx.md's shader paragraph and the experiments index row",
+  "date": "2026-12-03",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/gfx.md": 209,
+    "page:docs/ci/what-to-run.md": 991,
+    "page:docs/experiments/README.md": 322
+  }
+}

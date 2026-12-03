@@ -6,6 +6,10 @@
 //
 //   shader-meter [--cache <store> --compiler <identity> --source <file.slang> --output <file.spv>]
 //                <cost file> <program> [arguments...]
+//   shader-meter --beside-source <suffix> <compiler> [arguments...]
+//                                          a C++ compile as a compiler launcher, its cost written
+//                                          to
+//                                          `<the source it compiles><suffix>` (roadmap F39)
 //   shader-meter --sha256 <file>           prints the file's SHA-256 (the self-test's)
 //   shader-meter --parse-depfile <file>    prints each file a depfile lists, one a line (the same)
 //
@@ -312,9 +316,28 @@ int run_metered(const std::vector<native_string>& child, const fs::path& cost,
   return 0;
 }
 
+// The source a compiler's command line compiles: its last argument named like a C or C++ source
+// (`-c <file>` ends both MSVC's and GCC's and Clang's), or nothing.
+fs::path compiled_source(const std::vector<native_string>& child) {
+  for (std::size_t a = child.size(); a > 1; --a) {
+    std::string extension = to_utf8(fs::path(child[a - 1]).extension().native());
+    std::transform(extension.begin(), extension.end(), extension.begin(),
+                   [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; });
+    if (extension == ".cpp" || extension == ".cc" || extension == ".cxx" || extension == ".c") {
+      return fs::path(child[a - 1]);
+    }
+  }
+  return {};
+}
+
 int meter(const std::vector<native_string>& all) {
   std::size_t i = 0;
   shader_meter::CacheRequest request;
+  // --beside-source <suffix> (roadmap F39): a compiler launcher's form, where no cost file can be
+  // named per compile. The cost goes beside the source the command compiles, `<source><suffix>`;
+  // cmake/EngineShaders.cmake gives it the embedded SPIR-V's translation units, and
+  // build.shader_pool holds each one's peak.
+  native_string beside;
   while (i < all.size() && all[i].size() > 2 && all[i][0] == '-' && all[i][1] == '-') {
     const std::string option = to_utf8(all[i]);
     if (i + 1 >= all.size()) {
@@ -348,11 +371,29 @@ int meter(const std::vector<native_string>& all) {
       request.source = fs::absolute(fs::path(value)).lexically_normal();
     } else if (option == "--output") {
       request.output = fs::absolute(fs::path(value)).lexically_normal();
+    } else if (option == "--beside-source") {
+      beside = value;
     } else {
       std::fprintf(stderr, "shader-meter: unknown option %s\n", option.c_str());
       return k_usage;
     }
     i += 2;
+  }
+  if (!beside.empty()) {
+    const std::vector<native_string> compile(all.begin() + static_cast<std::ptrdiff_t>(i),
+                                             all.end());
+    const fs::path source = compiled_source(compile);
+    if (compile.empty() || source.empty()) {
+      std::fprintf(stderr,
+                   "usage: shader-meter --beside-source <suffix> <compiler> [arguments...] "
+                   "<source.cpp>: no source on the command line\n");
+      return k_usage;
+    }
+    fs::path cost = source;
+    cost += beside;
+    double seconds = 0.0;
+    unsigned long long peak_bytes = 0;
+    return run_metered(compile, cost, nullptr, seconds, peak_bytes, true);
   }
   if (all.size() - i < 2) {
     std::fprintf(

@@ -3,6 +3,7 @@
 // Everything but module creation runs without a GPU, so CI covers the compiler round trip.
 #include "raster_path.h"
 
+#include <core/json/json.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/shader_library.h>
 #include <foundation/io/vfs.h>
@@ -12,12 +13,29 @@
 #include <test_temp_dir.h>
 
 #include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <shaders/bindless_copy.spv.h>
 #include <shaders/cluster_mesh.spv.h>
 #include <shaders/fill.spv.h>
 #include <shaders/scale.spv.h>
 #include <shaders/triangle.spv.h>
+#include <shaders/visibility_resolve.spv.h>
+#include <shaders/visibility_resolve_rt.spv.h>
+#include <shaders/visibility_resolve_rt_stochastic.spv.h>
+#include <shaders/visibility_resolve_rt_terrain.spv.h>
+#include <shaders/visibility_resolve_rt_terrain_stochastic.spv.h>
+#include <shaders/visibility_resolve_rt_water.spv.h>
+#include <shaders/visibility_resolve_rt_water_stochastic.spv.h>
+#include <shaders/visibility_resolve_rt_water_terrain.spv.h>
+#include <shaders/visibility_resolve_rt_water_terrain_stochastic.spv.h>
+#include <shaders/visibility_resolve_stochastic.spv.h>
+#include <shaders/visibility_resolve_terrain.spv.h>
+#include <shaders/visibility_resolve_terrain_stochastic.spv.h>
+#include <shaders/visibility_resolve_water.spv.h>
+#include <shaders/visibility_resolve_water_stochastic.spv.h>
+#include <shaders/visibility_resolve_water_terrain.spv.h>
+#include <shaders/visibility_resolve_water_terrain_stochastic.spv.h>
 #include <string>
 
 using namespace engine;
@@ -380,4 +398,73 @@ TEST_CASE("shader library: hot reload follows #include, transitively") {
   CHECK(error.empty());
 
   included.destroy();
+}
+
+// Roadmap F39: a module's bytes are a string literal in a translation unit of its own
+// (cmake/EmbedFile.cmake), whose own terminating zero is the module's last byte. Every byte of the
+// largest modules and of two small ones has to come out as the build's SPIR-V file holds it, read
+// straight from the manifest's paths (never through the library, which would compile a stale file).
+TEST_CASE("embedded SPIR-V: each module is its build's file, byte for byte") {
+  const std::string manifest = build_manifest();
+  if (manifest.empty()) {
+    MESSAGE("no shaders/manifest.json here: a test bundle carries no SPIR-V files to compare");
+    return;
+  }
+  std::string text;
+  REQUIRE(io::read_file(manifest, text) == io::Status::Ok);
+  JsonValue root;
+  REQUIRE(parse_json(text, root).ok);
+  const JsonValue* listed = root.find("shaders");
+  REQUIRE((listed != nullptr && listed->is_array()));
+  struct Embedded {
+    const char* name;
+    const unsigned char* bytes;
+    usize size;
+  };
+#define ENGINE_EMBEDDED(stem) \
+  Embedded { #stem, shaders::k_##stem##_spirv, shaders::k_##stem##_spirv_size }
+  const Embedded embedded[] = {
+      ENGINE_EMBEDDED(cluster_mesh),
+      ENGINE_EMBEDDED(fill),
+      ENGINE_EMBEDDED(visibility_resolve),
+      ENGINE_EMBEDDED(visibility_resolve_rt),
+      ENGINE_EMBEDDED(visibility_resolve_rt_stochastic),
+      ENGINE_EMBEDDED(visibility_resolve_rt_terrain),
+      ENGINE_EMBEDDED(visibility_resolve_rt_terrain_stochastic),
+      ENGINE_EMBEDDED(visibility_resolve_rt_water),
+      ENGINE_EMBEDDED(visibility_resolve_rt_water_stochastic),
+      ENGINE_EMBEDDED(visibility_resolve_rt_water_terrain),
+      ENGINE_EMBEDDED(visibility_resolve_rt_water_terrain_stochastic),
+      ENGINE_EMBEDDED(visibility_resolve_stochastic),
+      ENGINE_EMBEDDED(visibility_resolve_terrain),
+      ENGINE_EMBEDDED(visibility_resolve_terrain_stochastic),
+      ENGINE_EMBEDDED(visibility_resolve_water),
+      ENGINE_EMBEDDED(visibility_resolve_water_stochastic),
+      ENGINE_EMBEDDED(visibility_resolve_water_terrain),
+      ENGINE_EMBEDDED(visibility_resolve_water_terrain_stochastic),
+  };
+#undef ENGINE_EMBEDDED
+  // The header's declaration carries the module's own size, as the list of values did.
+  static_assert(sizeof(shaders::k_visibility_resolve_rt_water_terrain_stochastic_spirv) ==
+                shaders::k_visibility_resolve_rt_water_terrain_stochastic_spirv_size);
+  usize compared = 0;
+  for (const Embedded& e : embedded) {
+    CAPTURE(e.name);
+    std::string spirv_path;
+    for (usize i = 0; i < listed->size(); ++i) {
+      const JsonValue* name = (*listed)[i].find("name");
+      const JsonValue* spirv = (*listed)[i].find("spirv");
+      if (name != nullptr && name->is_string() && name->as_string() == e.name && spirv != nullptr &&
+          spirv->is_string())
+        spirv_path = std::string(spirv->as_string());
+    }
+    REQUIRE_FALSE(spirv_path.empty());
+    std::string bytes;
+    REQUIRE(io::read_file(spirv_path, bytes) == io::Status::Ok);
+    REQUIRE(bytes.size() == e.size);
+    CHECK(std::memcmp(bytes.data(), e.bytes, e.size) == 0);
+    CHECK(e.bytes[e.size - 1] == 0);  // what lets the literal's terminator be the last byte
+    ++compared;
+  }
+  CHECK(compared == std::size(embedded));
 }
