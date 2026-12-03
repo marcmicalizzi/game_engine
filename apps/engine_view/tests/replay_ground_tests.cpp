@@ -91,18 +91,28 @@ TEST_CASE("replay ground: a replay steps its ground as its log says, unless told
   const auto is = [](const view::GroundSteps& s, bool behind, std::string_view source) {
     return s.behind == behind && std::string_view(s.source) == source;
   };
+  // Arguments: the flag, the replay's header, whether its ground moves, the tunable.
   // Not a replay: an offscreen flight waits unless the flag says otherwise.
-  CHECK(is(view::offscreen_ground_steps(false, nullptr, false), false, "offscreen"));
-  CHECK(is(view::offscreen_ground_steps(true, nullptr, false), true, "flag"));
-  // A replay: the log's word, the tunable over it, the flag over both.
-  CHECK(is(view::offscreen_ground_steps(false, &old_log, false), false, "offscreen"));
-  CHECK(is(view::offscreen_ground_steps(false, &window, false), true, "log"));
-  CHECK(is(view::offscreen_ground_steps(false, &waited, false), false, "log"));
-  CHECK(is(view::offscreen_ground_steps(false, &window, true), false, "tunable"));
-  CHECK(is(view::offscreen_ground_steps(true, &window, true), true, "flag"));
-  CHECK(is(view::offscreen_ground_steps(true, &old_log, false), true, "flag"));
+  CHECK(is(view::offscreen_ground_steps(false, nullptr, false, false), false, "offscreen"));
+  CHECK(is(view::offscreen_ground_steps(true, nullptr, false, false), true, "flag"));
+  // A replay on still ground: the log's word, the tunable over it, the flag over both.
+  CHECK(is(view::offscreen_ground_steps(false, &old_log, false, false), false, "offscreen"));
+  CHECK(is(view::offscreen_ground_steps(false, &window, false, false), true, "log"));
+  CHECK(is(view::offscreen_ground_steps(false, &waited, false, false), false, "log"));
+  CHECK(is(view::offscreen_ground_steps(false, &window, false, true), false, "tunable"));
+  CHECK(is(view::offscreen_ground_steps(true, &window, false, true), true, "flag"));
+  CHECK(is(view::offscreen_ground_steps(true, &old_log, false, false), true, "flag"));
   // The tunable is a replay's: a flight that is not one is not told by it.
-  CHECK(is(view::offscreen_ground_steps(false, nullptr, true), false, "offscreen"));
+  CHECK(is(view::offscreen_ground_steps(false, nullptr, false, true), false, "offscreen"));
+  // A replay whose ground moves in time waits whatever its log says, since the walker stands on
+  // the fields the frames drew (W262); the flag still steps it behind, the tunable still names
+  // itself, and a flight that is not a replay is not told by it.
+  CHECK(is(view::offscreen_ground_steps(false, &window, true, false), false, "moving"));
+  CHECK(is(view::offscreen_ground_steps(false, &old_log, true, false), false, "moving"));
+  CHECK(is(view::offscreen_ground_steps(true, &window, true, false), true, "flag"));
+  CHECK(is(view::offscreen_ground_steps(false, &window, true, true), false, "tunable"));
+  CHECK(is(view::offscreen_ground_steps(false, nullptr, true, false), false, "offscreen"));
+  CHECK(is(view::offscreen_ground_steps(true, nullptr, true, false), true, "flag"));
 }
 
 TEST_CASE(
@@ -167,6 +177,18 @@ TEST_CASE("replay ground: the line a replay that waited prints, and none when it
   CHECK(summary.ground_waits->steps == "behind");
   CHECK(summary.ground_waits->source == "log");
   CHECK(view::replay_ground_line(view::GroundSteps{true, "log"}, summary).empty());
+  // A replay that waited because its ground moves says so (W262).
+  for (scene::FrameRecord& r : records)
+    r.terrain->wait_ms = 19.0;
+  summary.ground_waits.reset();
+  const view::GroundSteps moving{false, "moving"};
+  view::finish_ground_waits(moving, {records.data(), records.size()}, summary);
+  REQUIRE(summary.ground_waits.has_value());
+  CHECK(summary.ground_waits->source == "moving");
+  const std::string moved = view::replay_ground_line(moving, summary);
+  CHECK(moved.find(k_waited_line) != std::string::npos);
+  CHECK(moved.find("its ground moves in time") != std::string::npos);
+  CHECK(moved.find('\n') == moved.size() - 1);
 }
 
 TEST_CASE("replay ground: a walk stepped behind its frames waits for nothing and walks the same") {

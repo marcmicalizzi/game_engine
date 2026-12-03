@@ -11,8 +11,11 @@
 //
 //   1. `--terrain-async` on the command line: behind (`flag`). It wins over everything below.
 //   2. A replay with `view.replay.ground_wait` set: waited (`tunable`), the log notwithstanding.
-//   3. A replay whose session header has a `ground` block: as it says (`log`).
-//   4. Otherwise waited (`offscreen`): every offscreen flight, and every replay of a log recorded
+//   3. A replay whose ground moves in time (a moving terrain at a rate not zero): waited
+//      (`moving`), the log notwithstanding, because there the walker stands on the fields the
+//      frames drew, and a replay's walk and module state are a promise to a game's author.
+//   4. A replay whose session header has a `ground` block: as it says (`log`).
+//   5. Otherwise waited (`offscreen`): every offscreen flight, and every replay of a log recorded
 //      before the block existed, as they always did.
 //
 // **What a replay that steps behind still promises**: the camera's trajectory and the walk's state
@@ -20,11 +23,11 @@
 // ground's own source, and the drawn ground feeds only its error statistic
 // (`max_ground_error_m`, asked resident-only and skipped when unread: walk.cpp, `drawn_at`). What
 // it gives up is the pictures, which then depend on when each rebuild landed and so on the
-// machine, as a window's do — and anything that reads the drawn layout or the time-lapse's fields:
-// on moving sand (`--time-rate` not 0) the walker's collision follows the pair the frames swapped
-// in, so there a walk replayed behind is the machine's too, as the window's was. A replay meant to
-// draw the recording's pictures again (marker captures compared byte for byte) sets
-// `view.replay.ground_wait`.
+// machine, as a window's do. On moving sand (`--time-rate` not 0) the walker's collision follows
+// the pair the frames swapped in, so a walk replayed behind there would be the machine's: rule 3
+// waits instead, unless the flag says otherwise (roadmap W262 makes that walk the clock's). A
+// replay meant to draw the recording's pictures again (marker captures compared byte for byte)
+// sets `view.replay.ground_wait`.
 //
 // W248's half: whatever stepped it, the summary carries the frames whose wait passed
 // `renderer::k_ground_wait_frame_ms` (`FlythroughSummary.ground_waits`), and an offscreen replay
@@ -41,14 +44,18 @@ namespace engine::view {
 
 struct GroundSteps {
   bool behind = false;
-  const char* source = "offscreen";  // "flag", "tunable", "log", "offscreen" or "window"
+  // "flag", "tunable", "moving", "log", "offscreen" or "window"
+  const char* source = "offscreen";
 };
 
 // The rule above. `replay` is the replay's session header, null for any other offscreen run;
-// `replay_wait` is `view.replay.ground_wait` (the overload without it reads the tunable).
+// `ground_moves` whether the run's terrain moves in time (its provider moves and its rate is not
+// zero: what the walker's `drawn` pair follows); `replay_wait` is `view.replay.ground_wait` (the
+// overload without it reads the tunable).
 GroundSteps offscreen_ground_steps(bool terrain_async, const SessionHeader* replay,
-                                   bool replay_wait) noexcept;
-GroundSteps offscreen_ground_steps(bool terrain_async, const SessionHeader* replay) noexcept;
+                                   bool ground_moves, bool replay_wait) noexcept;
+GroundSteps offscreen_ground_steps(bool terrain_async, const SessionHeader* replay,
+                                   bool ground_moves) noexcept;
 inline constexpr GroundSteps k_window_ground_steps{true, "window"};
 
 // Fills `summary.ground_waits` from `records` when nothing filled it yet (a run that kept records

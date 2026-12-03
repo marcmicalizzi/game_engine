@@ -18,15 +18,17 @@ tunables::Bool replay_ground_wait{
 }  // namespace
 
 GroundSteps offscreen_ground_steps(bool terrain_async, const SessionHeader* replay,
-                                   bool replay_wait) noexcept {
+                                   bool ground_moves, bool replay_wait) noexcept {
   if (terrain_async) return GroundSteps{true, "flag"};
   if (replay != nullptr && replay_wait) return GroundSteps{false, "tunable"};
+  if (replay != nullptr && ground_moves) return GroundSteps{false, "moving"};
   if (replay != nullptr && replay->has_ground) return GroundSteps{replay->ground_behind, "log"};
   return GroundSteps{false, "offscreen"};
 }
 
-GroundSteps offscreen_ground_steps(bool terrain_async, const SessionHeader* replay) noexcept {
-  return offscreen_ground_steps(terrain_async, replay, replay_ground_wait.get());
+GroundSteps offscreen_ground_steps(bool terrain_async, const SessionHeader* replay,
+                                   bool ground_moves) noexcept {
+  return offscreen_ground_steps(terrain_async, replay, ground_moves, replay_ground_wait.get());
 }
 
 void finish_ground_waits(const GroundSteps& steps, std::span<const scene::FrameRecord> records,
@@ -45,6 +47,9 @@ std::string replay_ground_line(const GroundSteps& steps, const scene::Flythrough
   const char* why =
       std::string_view(steps.source) == "tunable"
           ? "view.replay.ground_wait asked it to, so its pictures are the recording's"
+      : std::string_view(steps.source) == "moving"
+          ? "its ground moves in time and the walker stands on the fields the frames drew, so a "
+            "replay waits for them to walk the recording's walk whatever its log says (W262)"
       : std::string_view(steps.source) == "log"
           ? "its log says its session waited for them"
           : "its log does not say how its session stepped them (recorded before 2026-12-03); a "

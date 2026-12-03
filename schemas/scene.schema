@@ -3669,7 +3669,8 @@ struct MeasuredWindow @version(1) {
 /// a window does, so a run whose `frames` is not zero measured those waits and not a walker's
 /// frames. `steps` is how the run stepped them, `waited` or `behind`, and `source` why: `offscreen`
 /// (an offscreen run's own way), `flag` (`--terrain-async`), `log` (a replay's session header said
-/// how its session stepped them), `tunable` (`view.replay.ground_wait`), `window`. Both empty where
+/// how its session stepped them), `tunable` (`view.replay.ground_wait`), `moving` (a replay whose
+/// ground moves in time, which waits whatever its log says), `window`. Both empty where
 /// the host does not say (the protocol's `render.benchmark`).
 struct FlythroughGroundWaits @version(1) {
   steps: string

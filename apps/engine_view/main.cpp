@@ -2354,9 +2354,8 @@ int run_offscreen(Options& options, Interactive& interactive) {
   // the page reads for a worker.
   renderer::MovingGround ground;
   renderer::TerrainMotion& time_lapse = ground.motion();
-  // Waited for, or stepped behind the frames as the replayed session did (W247, replay_ground.h).
-  const view::GroundSteps ground_steps = view::offscreen_ground_steps(
-      options.terrain_async, interactive.replay ? &interactive.header : nullptr);
+  // Waited for, or stepped behind the frames: set at the ground's start (W247, replay_ground.h).
+  view::GroundSteps ground_steps;
   std::string summary_line;  // printed after the teardown, so it is the last thing out
   bench::MachineState machine_start;
   bench::MachineState machine_end;
@@ -2669,6 +2668,9 @@ int run_offscreen(Options& options, Interactive& interactive) {
     // same pictures on the same frames however fast the machine evaluates.
     {
       ENGINE_STARTUP_STAGE("ground start");
+      ground_steps = view::offscreen_ground_steps(  // a moving ground waits in a replay (W262)
+          options.terrain_async, interactive.replay ? &interactive.header : nullptr,
+          renderer::terrain_moves(scene_data.terrain) && resolved.settings.time_rate != 0.0);
       if (!ground.start(scene, resolved, !ground_steps.behind, &error)) {
         exit_code = fail(ground.stage(), error);
         break;
