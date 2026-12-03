@@ -253,7 +253,7 @@ why. Measured on MSVC 14.51, `msvc-debug` unless named, 2026-11-25:
 | `two carried quantities are counted and the step does not know which is which` | the rough slope with a foam made by the dissipation (decay 4 s) and a sediment settling and lifted, 30 s; again with the two swapped | each account closes to 1e-12; swapped, every byte of each quantity and of the water is the same | foam 0, sediment 1.9e-14 |
 | `a carried concentration makes no new extremum` | a concentration in [0.2, 0.8] over a dam's break on a bumpy bed, 20 s | inside [0.2, 0.8] to 1e-12 in every cell over 1 µm deep | 0.20023 to 0.79940 |
 | `a bore's dissipation is the jump's head loss times the flux through it` | Stoker's case at 800 cells, 4 s to 6 s | the step's loss rate within 25 % of Bélanger's; the given-out dissipation within 50 %, four fifths of it within 0.5 m of the bore | +9 %; +27 %; 93 % |
-| `a bowl's water sloshes as Thacker's planar surface` | SWASHES §4.2.2, one period at 0.08 and 0.04 m cells | L1 order ≥ 0.5, the check with teeth; the finest L1 ≤ 0.27 and its mean velocity's error ≤ 0.32 of the speed are regression pins (measured and 15 %), not bounds of correctness | L1 0.417, 0.233 (order 0.84); velocity off 0.50, 0.28 |
+| `a bowl's water sloshes as Thacker's planar surface` | SWASHES §4.2.2, one period at 0.08 and 0.04 m cells | L1 order ≥ 0.5, the check with teeth; the finest L1 ≤ 0.20 and its mean velocity's error ≤ 0.24 of the speed are regression pins (measured and 15 %), not bounds of correctness | L1 0.324, 0.173 (order 0.90); velocity off 0.41, 0.21 |
 | `a hollow fills to its lip and spills at critical depth over it` | W176's geometry (below), 0.125 m cells, Q 0.1 and 0.02 m³/s, both starts, 900 s; optimised builds only | critical flow on the lip, settled, outflow, count, both starts, the crest energies' ratio (below); the lake's level is not held | below |
 | `a hollow at twice the cell is recorded beside it` | the same at 0.25 m, Q 0.1 | the same less the lip | below |
 | `a hollow's crest in one dimension` | the section alone, one cell wide, q 0.05 m²/s | critical flow on the lip; the depth lost across the wall within 25 % of q Δz / (h_L abs(a⁻)) | below |
@@ -261,13 +261,13 @@ why. Measured on MSVC 14.51, `msvc-debug` unless named, 2026-11-25:
 | the bumps, the sill, the ledge, the perturbed and emerged lakes, section 8's graded and wall hollows | W199's cases (below) | the lakes, the ledge and the graded hollow held; the bumps and the sill reported | "Moving water over a bed that steps" |
 | `a dam break's bytes over a flat bed are the same on every toolchain` | Stoker's 800-cell run's hash | the hash MSVC gave, 11759616244214831310 | pinned |
 | `the same bytes twice and at any thread count` | the rough slope with everything on, 20 s: twice on one thread, once on four workers three rows a job | the same state hash all three times | equal |
-| `the slope's bytes are the same on every toolchain` | the same run's hash | the hash MSVC gave, 17390608002821259899 | pinned |
+| `the slope's bytes are the same on every toolchain` | the same run's hash | the hash MSVC gave, 8090025143624673352 | pinned |
 | the steep bed (W260) | `steep_bed_tests.cpp`: a lake on a 45° bank, a uniform sheet at six slopes, a dam break down a slope | [the cases](../experiments/steep-slope-form.md#the-cases-before-and-after) | |
 | `a step refuses inputs that do not fit the grid` | a bed of the wrong size | nothing changes, the step returns 0 | |
 
 The dry bed's error is larger and converges more slowly than the wet one's: at the front the depth
 falls to zero as the fan's square and the first-order scheme smears it. The bowl's slosh is damped
-by the scheme's numerical dissipation (its mean velocity is 28 % short of the closed form's after one
+by the scheme's numerical dissipation (its mean velocity is 21 % short of the closed form's after one
 period at 4 cm cells). A second-order form has all these numbers to beat.
 
 **The baked edges' cases** (W229, W251), `edge_tests.cpp`, measured on MSVC 14.51 `msvc-debug`,

@@ -313,11 +313,14 @@ TEST_CASE("water_state: a uniform sheet runs down a plane at Manning's normal de
                                     << " m^2/s");
 }
 
-TEST_CASE("water_state: a dam break down a frictionless slope is reported") {
-  // Case 3, reported: the conventional equations' scheme against its own equations' exact solution
-  // (the scheme's error) and against the steep-slope form's (the form's: the conventional front
-  // runs 1 / cos^2 faster horizontally), at 10, 30 and 45 degrees and two cells. No bound yet: the
-  // steep form is the work list's step 5 (ADR-0084), and this case is its "before".
+TEST_CASE("water_state: a dam break down a frictionless slope keeps to its own equations") {
+  // Case 3: the conventional equations' scheme against its own equations' exact solution (the
+  // scheme's error, held) and against the steep-slope form's (the form's: the conventional front
+  // runs 1 / cos^2 faster horizontally; reported, the work list's step 5, ADR-0084, and this case
+  // is its "before"), at 10, 30 and 45 degrees and two cells. The bounds, set from the measured
+  // L1 (2026-12-03): at 0.025 m at most 0.12, where the push gives 0.022, 0.067 and 0.102 and the
+  // reconstruction alone 0.21 at 30 degrees and 0.63 at 45; and an order of at least 0.7 from
+  // 0.05 to 0.025 m, where the push gives 0.89 to 0.91 and the reconstruction alone 0.67 at 45.
   constexpr f64 k_degree = 3.14159265358979323846 / 180.0;
   for (const f64 deg : {10.0, 30.0, 45.0}) {
     const SlopeDam coarse = run_slope_dam(deg * k_degree, 0.05);
@@ -327,6 +330,7 @@ TEST_CASE("water_state: a dam break down a frictionless slope is reported") {
                             << fine.l1_steep << "; front " << coarse.front << ", " << fine.front
                             << " m along the bed, exact " << coarse.front_own << " (own), "
                             << coarse.front_steep << " (steep form)");
-    CHECK(fine.l1_own > 0.0);
+    CHECK(fine.l1_own <= 0.12);
+    CHECK(std::log2(coarse.l1_own / fine.l1_own) >= 0.7);
   }
 }
