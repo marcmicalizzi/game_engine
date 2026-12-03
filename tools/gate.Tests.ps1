@@ -1380,16 +1380,6 @@ exit 0
       @(Get-ChildItem -LiteralPath $afterState -Filter 'call-*.log' | Where-Object { (Get-Content -LiteralPath $_.FullName -Raw) -match 'test-costs -Predict .*-Budget 600' }).Count -eq 1 -and
       @(Get-ChildItem -LiteralPath $afterState -Filter 'call-*.log' | Where-Object { (Get-Content -LiteralPath $_.FullName -Raw) -match "test-costs -Log \S*LastTest-1\.log,\S*LastTest-2\.log -Label bA-msvc-debug,bA-msvc-debug -Tests x " }).Count -eq 1
   }
-  Set-Scenario 'after-costs' @{ 'costs-predict' = 3 } | Out-Null
-  Write-Text $lookLog (Format-CTestLog @('x.2:passed', 'y.2:passed'))
-  $beforeOver = Invoke-TGit $main @('rev-parse', 'HEAD')
-  $ao = (& pwsh -NoProfile -File $afterScript -Gate $gateTree -Main $main -Verdict $verdictA -CopyTo $copy -Install $install -Sdk $sdk *>&1 | Out-String); $aoCode = $LASTEXITCODE
-  Test-That 'a new table with a part past the work a part has is not committed: main keeps its table, the step fails and says the count that fits (T250)' {
-    $aoCode -eq 1 -and $ao -match 'COSTS OVER x\.1 is 700 s .*PARTS 2 fits it' -and $ao -match 'COSTS not committed' -and
-      (Invoke-TGit $main @('rev-parse', 'HEAD')) -eq $beforeOver -and -not (@(Get-Content -LiteralPath (Join-Path $main 'cmake/test-costs.txt')) -match '^y ') -and
-      (@(Get-Content -LiteralPath (Join-Path $av 'bA-test-costs.txt')) -contains 'y stand_in.cpp 1  # bA-msvc-debug') -and $ao -match 'AFTER exit 1: .*costs: a part past the work budget'
-  }
-  Write-Text $lookLog (Format-CTestLog @('x.2:passed'))
   Test-That 'after-gate copies the release binaries out, installs what is not in use, and reports and leaves what is' {
     (Test-Path -LiteralPath (Join-Path $copy 'schemac.exe')) -and (Test-Path -LiteralPath (Join-Path $install 'engine-view.exe')) -and
       (Test-Path -LiteralPath (Join-Path $install 'game/sandbox.dll')) -and (Test-Path -LiteralPath (Join-Path $install 'shell/index.html')) -and
@@ -1402,6 +1392,17 @@ exit 0
       -not (Test-Path -LiteralPath (Join-Path $gateTree 'sdk-stray.txt')) -and (Test-Path -LiteralPath (Join-Path $av 'bA-sdk-export.cwd/sdk-stray.txt')) -and
       $a -match 'SDK export left sdk-stray\.txt' -and @(Get-WorktreeDirt -Root $gateTree).Count -eq 0
   }
+  # After the first run's cases, since running after-gate again installs what the first left.
+  Set-Scenario 'after-costs' @{ 'costs-predict' = 3 } | Out-Null
+  Write-Text $lookLog (Format-CTestLog @('x.2:passed', 'y.2:passed'))
+  $beforeOver = Invoke-TGit $main @('rev-parse', 'HEAD')
+  $ao = (& pwsh -NoProfile -File $afterScript -Gate $gateTree -Main $main -Verdict $verdictA -CopyTo $copy -Install $install -Sdk $sdk *>&1 | Out-String); $aoCode = $LASTEXITCODE
+  Test-That 'a new table with a part past the work a part has is not committed: main keeps its table, the step fails and says the count that fits (T250)' {
+    $aoCode -eq 1 -and $ao -match 'COSTS OVER x\.1 is 700 s .*PARTS 2 fits it' -and $ao -match 'COSTS not committed' -and
+      (Invoke-TGit $main @('rev-parse', 'HEAD')) -eq $beforeOver -and -not (@(Get-Content -LiteralPath (Join-Path $main 'cmake/test-costs.txt')) -match '^y ') -and
+      (@(Get-Content -LiteralPath (Join-Path $av 'bA-test-costs.txt')) -contains 'y stand_in.cpp 1  # bA-msvc-debug') -and $ao -match 'AFTER exit 1: .*costs: a part past the work budget'
+  }
+  Write-Text $lookLog (Format-CTestLog @('x.2:passed'))
   Set-Scenario 'after2' @{} | Out-Null
   Test-That 'after-gate refuses a red verdict and a verdict for another commit, and does nothing' {
     Write-Text (Join-Path $av 'red-gate.verdict.json') (@{ batch = 'red'; tip = $gtip; green = $false; red = @('suite msvc-debug') } | ConvertTo-Json)
