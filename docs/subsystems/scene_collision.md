@@ -438,7 +438,10 @@ instance of its own: 439 for 408 buildings). `PropCollision` version 2 adds, all
 
 - **`rotation` and `yaw_deg` turn the box about its own `center`** in the instance's frame —
   `rotation` (a quaternion, x y z w) and then `yaw_deg` degrees about +y, the instance's own
-  spelling — and the instance's translation, turn and scale then place it as before. `half_extents`
+  spelling — and the instance's translation, turn and scale then place it as before. A `rotation`
+  that is not unit length is normalised without a message; one of length zero or not finite is
+  refused, but one shorter than about 1e-6 (`k_epsilon`) reads as no turn, also without a message,
+  and refusing it with the instance named is owed (roadmap W270). `half_extents`
   are along the box's own axes: a block 24 by 10 m turned 16 degrees is `half_extents` [12, h, 5]
   and `yaw_deg` 16, not the 25.8 by 16.2 m box round it. The yaw's half angle is taken by
   `portable_sin_cos`, so a turned box is the same bits on every compiler. A turned box under a scale
@@ -452,14 +455,18 @@ instance of its own: 439 for 408 buildings). `PropCollision` version 2 adds, all
   placement still carries one number in its two bytes and a tile's gather finds the whole body from
   it. Every box counts against the table's 65,535. `more_boxes` belongs to a `Box` (on a `Mesh` or a
   `None` the read is refused), and a **prop's body stays one box**: a prop's box turns (its body is
-  the prop's turn and then the box's), and a prop that lists more is refused, since a prop's box is
+  the box's own turn in the prop's frame, then the prop's), and a prop that lists more is refused, since a prop's box is
   the backend's box body that a game may move.
 - **A body written before is read as it was**: no turn is the identity, which gives back a box's
   half extents to the bit, and no further box is a run of one. A case pins it (`a present-day
   declared box walks the states it walked`: the walker's 1,200 states against the declared box
   folded to one word, taken on the tree before W220).
 - **The wind field reads them alike**: every box of a body is an obstacle of its own, turned by its
-  own turn ([wind_field](wind_field.md#the-wind-at-a-place-as-it-is-read)).
+  own turn ([wind_field](wind_field.md#the-wind-at-a-place-as-it-is-read)), but the field's boxes
+  stand upright: a tilted box is its footprint's projection with its height kept whole, and a box
+  turned a quarter about x or z (an x or z axis standing upright) has no footprint and is left out
+  of the field without a message. The footprint from the eight turned corners is owed (roadmap
+  W270).
 
 **What an author writes.** A building whose massing is one rectangle: one box, its `half_extents`
 its outline's half width, depth and height, `yaw_deg` the angle between the outline's long side and

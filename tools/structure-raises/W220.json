@@ -1,10 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W220",
-  "reason": "W220: scene_collision.md's How an instance collides gains what a turned box and a body of several boxes are, what an author writes, and the four cases that hold them",
+  "reason": "W220: scene_collision.md's How an instance collides says what a turned box and a body of several boxes are, what an author writes, the four cases that hold them, and what is owed to W270; renderer.md's declared-body paragraph says a body is a run counted against 65,535",
   "date": "2026-12-03",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/scene_collision.md": 4283
+    "page:docs/subsystems/renderer.md": 140,
+    "page:docs/subsystems/scene_collision.md": 4900
   }
 }

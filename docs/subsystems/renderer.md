@@ -6815,7 +6815,9 @@ and the sentence it got blamed the terrain rings.
 **An instance's declared body goes with it** (2026-11-28, roadmap W206; `Instance.collision`,
 version 5, [scene_collision](scene_collision.md#how-an-instance-collides)): the reader numbers each
 declared box (and one shared `None`) in `SceneDesc::colliders` (`SceneInstance::collider`, from 1;
-refused past 65,535 or for a box with a half extent at or under zero), the load carries the table to
+refused past 65,535 or for a box with a half extent at or under zero; since W220 a body of several
+boxes is a run, its first entry counts them in `PropCollider::parts`, and every box counts against
+the 65,535), the load carries the table to
 `SceneData::colliders` and, only for a scene that declares one, a number per loaded instance in
 `SceneData::instance_colliders`; an instance the authored entry takes carries its number in the set
 (`AuthoredInstance::collision`) and so on every placement of it (`scene_gen::Placement::collider`).
