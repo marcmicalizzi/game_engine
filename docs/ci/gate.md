@@ -50,12 +50,12 @@ green outlives it where `tools/after-gate.ps1` would read it.
 | `-Sdk <dir>` | default `<local folder>/sdk/<short sha>` |
 | `-Preset <name>` | default `msvc-release` |
 | `-Trailer <line>` | appended to the fold's commit message |
-| `-Push` | pushes main, and only when every step before it did what it says |
+| `-Push` | pushes main, and only when every step of the merge before it did what it says; the cost table's step never holds it |
 
 A follow-up's verdict (one with a `reach`) is said first, whatever comes after: the tests each suite
 ran and what each alternative of the reach selected in each wave-one build (T271).
 
-Exit **0** every step did what it says; **1** one did not (each named, and `-Push` not taken);
+Exit **0** every step did what it says; **1** one did not (each named, and `-Push` not taken unless the cost table's step is the only one);
 **2** refused, nothing done: no verdict file, a verdict that is not green (the refusal names the red list and every step that is neither green nor skipped, by state), a gate worktree that is not clean or
 not at the verdict's commit, a main not on `main`, a main the gated tip does not descend from.
 
@@ -140,7 +140,7 @@ through `cmd` or a Unix shell. In order:
    sentences to a page: no Windows suite ran `structure_check`, the three Linux containers (which
    run everything) failed on it alone, and a third gate was run for a 480-byte raise file. The
    tools' tests run in one preset because a script is the same in every configuration; on gate
-   b82 they were 2 to 270 s each, about 1,000 s of CPU a preset beside the suites' device tests,
+   b82 they were 1 to 267 s each, 740 to 990 s of CPU a preset beside the suites' device tests,
    which is why `tools.gate_scenarios` (7 to 15 minutes of the gate's own scripts) is left out: a
    follow-up that touches the gate names it in its reach. `REACH adds in <preset>: <n> tests` says
    what was added and the verdict keeps the names (`reach_added`); a list ctest could not give is
@@ -562,8 +562,14 @@ first held to the configure's own refusal (`test-costs.ps1 -Predict -Budget <ENG
 (`Gate <batch>'s test costs: ...`); past it, main keeps its table, the new one stays beside the
 verdict as `<batch>-test-costs.txt`, the `OVER` line names the count of parts that fits, and the
 step fails, because a committed table a configure refuses would stop every configure of main until
-someone raised the PARTS ([a part's work budget, and wave one's line](parts-and-the-line.md)). **It pushes only with `-Push`, and only when every step before it did
-what it says.**
+someone raised the PARTS ([a part's work budget, and wave one's line](parts-and-the-line.md)). A
+table main holds a change of its own to is refused and left as it is, and a cost commit the
+repository refuses puts main's table back as HEAD has it. **It pushes only with `-Push`, and only
+when every step of the merge before it did what it says.** The cost table's step is not one of
+them: whatever fails there leaves main's table as the gate tested it, so main is the merge either
+way, and the step's failure is named and exits 1 without holding the push (the first refreshed
+table was expected to be refused, with the renderer's parts a second under the budget at batch 83's
+base).
 
 ## The two CTest tests
 
@@ -589,7 +595,11 @@ other way out is the test run that owns it being gone (`GATE_STANDIN_OWNER`, tha
 every 50 ms; `barrier-abandoned` in the calls), so a run that is stopped leaves no stand-in
 waiting. The detached server leg is waited for to its end the same way, where a 120 s timeout was
 the scenarios' other clock. Nothing else in the part waits on time: every order it checks is read
-from the stand-ins' calls, which the gate sequences.
+from the stand-ins' calls, which the gate sequences. The unit part's detached-leg case is read the
+same way since batch 83's review: its stub leg runs until the case releases it after reading the
+launcher's output, where a 15 s bound on that read beside a 20 s sleep could fail a loaded machine
+with nothing wrong; a leg that held the pipe keeps the read waiting to its own cap and fails the
+case by its mark.
 
 ## Known limits
 

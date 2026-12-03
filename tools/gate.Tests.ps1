@@ -460,28 +460,33 @@ try {
   # T231: a detached leg inherits no handle of the process that starts it. The launching shell's
   # output is a pipe here (what a harness or a `> file` wait reads to its end); the stub leg sleeps
   # past the launch, and the pipe must reach its end when the launcher exits, not when the leg does.
+  # The leg runs until the case releases it after reading, an event and not a clock (T245): a leg that
+  # held the pipe would keep the read waiting until its own cap, end, and fail the case by the mark;
+  # a 15 s bound on the read beside a 20 s sleep could fail on a loaded machine with nothing wrong.
   if ($IsWindows) {
     $stub = Join-Path $fx 'sleeper.ps1'
     $mark = Join-Path $fx 'sleeper.done'
-    Write-Text $stub "'stub leg started'`nStart-Sleep -Seconds 20`nSet-Content -LiteralPath '$mark' -Value done`n"
+    $release = Join-Path $fx 'sleeper.release'
+    Write-Text $stub ("'stub leg started'`n`$cap = (Get-Date).AddSeconds(600)`n" +
+      "while (-not (Test-Path -LiteralPath '$release') -and (Get-Date) -lt `$cap) { Start-Sleep -Milliseconds 100 }`n" +
+      "Set-Content -LiteralPath '$mark' -Value done`n")
     $launch = Join-Path $fx 'launch.ps1'
     Write-Text $launch ("Import-Module '$(Join-Path $PSScriptRoot 'lib/Gate.psm1')' -Force`n" +
       "`$p = Start-GateProcess -Script '$stub' -Log '$(Join-Path $fx 'sleeper.log')' -WorkingDirectory '$fx' -Detached`n" +
       "`"leg `$(`$p.Id)`"`n")
     $psi = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path, "-NoProfile -File `"$launch`"")
     $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.UseShellExecute = $false
-    $watch = [Diagnostics.Stopwatch]::StartNew()
     $launcher = [Diagnostics.Process]::Start($psi)
     $errTask = $launcher.StandardError.ReadToEndAsync()
     $launchOut = $launcher.StandardOutput.ReadToEnd()   # returns only once no process holds the pipe
     $launcher.WaitForExit(); [void]$errTask.Wait(5000)
-    $readSeconds = $watch.Elapsed.TotalSeconds
     $legPid = if ($launchOut -match 'leg (\d+)') { [int]$Matches[1] } else { 0 }
     $legRunning = $legPid -gt 0 -and $null -ne (Get-Process -Id $legPid -ErrorAction SilentlyContinue) -and -not (Test-Path -LiteralPath $mark)
+    Set-Content -LiteralPath $release -Value go
     Test-That 'a detached leg holds no handle of its launcher: the launcher''s redirected output ends while the leg still runs' {
-      $legPid -gt 0 -and $readSeconds -lt 15 -and $legRunning
+      $legPid -gt 0 -and $legRunning
     }
-    if ($legPid) { Wait-Process -Id $legPid -Timeout 60 -ErrorAction SilentlyContinue }
+    if ($legPid) { Wait-Process -Id $legPid -ErrorAction SilentlyContinue }
     Test-That 'and the leg runs to its end, its output in its own log and its id alive as long as it is' {
       (Test-Path -LiteralPath $mark) -and ((Get-Content -LiteralPath (Join-Path $fx 'sleeper.log') -Raw) -match 'stub leg started')
     }
@@ -1396,11 +1401,39 @@ exit 0
   Set-Scenario 'after-costs' @{ 'costs-predict' = 3 } | Out-Null
   Write-Text $lookLog (Format-CTestLog @('x.2:passed', 'y.2:passed'))
   $beforeOver = Invoke-TGit $main @('rev-parse', 'HEAD')
-  $ao = (& pwsh -NoProfile -File $afterScript -Gate $gateTree -Main $main -Verdict $verdictA -CopyTo $copy -Install $install -Sdk $sdk *>&1 | Out-String); $aoCode = $LASTEXITCODE
+  $originBefore = & git -C $origin rev-parse main
+  $ao = (& pwsh -NoProfile -File $afterScript -Gate $gateTree -Main $main -Verdict $verdictA -CopyTo $copy -Install $install -Sdk $sdk -Push *>&1 | Out-String); $aoCode = $LASTEXITCODE
+  $originAfter = & git -C $origin rev-parse main
+  # The later -Push cases need origin behind main again.
+  & git -C $origin update-ref refs/heads/main $originBefore
   Test-That 'a new table with a part past the work a part has is not committed: main keeps its table, the step fails and says the count that fits (T250)' {
     $aoCode -eq 1 -and $ao -match 'COSTS OVER x\.1 is 700 s .*PARTS 2 fits it' -and $ao -match 'COSTS not committed' -and
       (Invoke-TGit $main @('rev-parse', 'HEAD')) -eq $beforeOver -and -not (@(Get-Content -LiteralPath (Join-Path $main 'cmake/test-costs.txt')) -match '^y ') -and
       (@(Get-Content -LiteralPath (Join-Path $av 'bA-test-costs.txt')) -contains 'y stand_in.cpp 1  # bA-msvc-debug') -and $ao -match 'AFTER exit 1: .*costs: a part past the work budget'
+  }
+  Test-That 'and that refusal does not hold -Push: main, the merge as gated, reaches origin, and the exit is still 1 (T250)' {
+    $aoCode -eq 1 -and $ao -match 'PUSH main to origin \(the cost table''s step failed' -and $originAfter -eq $beforeOver -and $originBefore -ne $beforeOver
+  }
+  # A change of main's own to the table: refused and left as it is, nothing committed.
+  Set-Scenario 'after-costs-dirty' @{} | Out-Null
+  $tablePath = Join-Path $main 'cmake/test-costs.txt'
+  Write-Text $tablePath ([IO.File]::ReadAllText($tablePath) + "local mine.cpp 9`n")
+  $ad = (& pwsh -NoProfile -File $afterScript -Gate $gateTree -Main $main -Verdict $verdictA -CopyTo $copy -Install $install -Sdk $sdk *>&1 | Out-String); $adCode = $LASTEXITCODE
+  Test-That 'a table main holds a change of its own to is refused and left as it is, nothing committed (T250)' {
+    $rows = @(Get-Content -LiteralPath $tablePath)
+    $adCode -eq 1 -and $ad -match "COSTS refused: main's cmake/test-costs\.txt has a change of its own" -and (Invoke-TGit $main @('rev-parse', 'HEAD')) -eq $beforeOver -and
+      $rows -contains 'local mine.cpp 9' -and -not ($rows -match '^y ')
+  }
+  Invoke-TGit $main @('checkout', '--', 'cmake/test-costs.txt') | Out-Null
+  # A commit the repository refuses (a pre-commit hook here): main's table is put back as HEAD has it.
+  $hooks = Join-Path $base 'refusing-hooks'
+  Write-Text (Join-Path $hooks 'pre-commit') "#!/bin/sh`nexit 1`n"
+  Invoke-TGit $main @('config', 'core.hooksPath', $hooks) | Out-Null
+  $ah = (& pwsh -NoProfile -File $afterScript -Gate $gateTree -Main $main -Verdict $verdictA -CopyTo $copy -Install $install -Sdk $sdk *>&1 | Out-String); $ahCode = $LASTEXITCODE
+  Invoke-TGit $main @('config', '--unset', 'core.hooksPath') | Out-Null
+  Test-That 'a cost commit the repository refuses leaves main''s table as HEAD has it, not the new one uncommitted (T250)' {
+    $ahCode -eq 1 -and $ah -match "COSTS not committed: .*main's table put back as HEAD has it" -and (Invoke-TGit $main @('rev-parse', 'HEAD')) -eq $beforeOver -and
+      (Invoke-TGit $main @('status', '--porcelain', '--', 'cmake/test-costs.txt')) -eq '' -and -not (@(Get-Content -LiteralPath $tablePath) -match '^y ')
   }
   Write-Text $lookLog (Format-CTestLog @('x.2:passed'))
   Set-Scenario 'after2' @{} | Out-Null

@@ -33,8 +33,11 @@
     6. every parted test's rows of cmake/test-costs.txt written from the gate's msvc-debug logs, its
        second looks included (tools/test-costs.ps1; T250), for each test every part of which has
        its cases there, checked by the configure's own refusal (-Predict -Budget) and committed on
-       main; a part past the work a part has leaves main's table alone and fails the step;
-    7. pushed only with -Push, and only when every step before it did what it says.
+       main; a part past the work a part has leaves main's table alone and fails the step, and so
+       does a table main holds a change of its own to, which is left as it is;
+    7. pushed only with -Push, and only when every step of the merge before it (1 to 5) did what it
+       says. The cost table's step never holds the push: whatever fails there leaves main's table as
+       the gate tested it, so main is the merge either way, and the failure is named and exits 1.
   Exit 0 when every step did what it says, 1 when one did not (each named), 2 when it refused.
 #>
 [CmdletBinding()]
@@ -208,6 +211,11 @@ else {
 # configure's own refusal (`test-costs.ps1 -Predict -Budget`, engine_check_part_budget): a part past
 # the work a part has leaves main's table as it was, keeps the new one beside the verdict and fails
 # the step, since committing it would stop every configure of main until someone raised the PARTS.
+# Its failures are kept apart from the merge's (`$costProblems`): main's table is the gated one
+# whenever this step fails, so a failure here is named and exits 1 but never holds the push.
+$costProblems = New-Object System.Collections.Generic.List[string]
+$tableRel = 'cmake/test-costs.txt'
+$tableDirt = (Invoke-Git $Main status --porcelain -- $tableRel).Out
 $costLogs = @()
 if ($v.PSObject.Properties['suites'] -and $v.suites -and $v.suites.PSObject.Properties['msvc-debug'] -and $v.suites.'msvc-debug'.PSObject.Properties['logs']) {
   $costLogs = @($v.suites.'msvc-debug'.logs | Where-Object { $_ -and (Test-Path -LiteralPath $_) })
@@ -216,6 +224,11 @@ $dbgBuild = Join-Path $Gate 'build/msvc-debug'
 $readCache = { param($name) $c = Join-Path $dbgBuild 'CMakeCache.txt'
   if (Test-Path -LiteralPath $c) { foreach ($line in [IO.File]::ReadLines($c)) { if ($line -match "^${name}:[A-Z]+=(.+)$") { return $Matches[1].Trim() } } }; '' }
 if (-not $costLogs) { 'COSTS nothing: the verdict keeps no msvc-debug log' }
+elseif ($tableDirt) {
+  # A change of main's own to the table would be read as the gate's base and committed with it.
+  "COSTS refused: main's $tableRel has a change of its own ($tableDirt); the table is left as it is"
+  $costProblems.Add("costs: main's table has a change of its own")
+}
 else {
   $partsOf = @{}
   foreach ($tf in @(Get-ChildItem -LiteralPath $dbgBuild -Recurse -File -Filter 'CTestTestfile.cmake' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '[\\/]_deps[\\/]' })) {
@@ -239,32 +252,41 @@ else {
     $cmakeExe = & $readCache 'CMAKE_COMMAND'; if ($cmakeExe) { $predictArgs += @('-Cmake', $cmakeExe) }
     $pcode = if ($code -eq 0) { Start-GateProcess -Script $tc -Arguments $predictArgs -Log (Join-Path $logs "$($v.batch)-test-costs-predict.log") -WorkingDirectory $logs } else { -1 }
     $predicted = if (Test-Path -LiteralPath (Join-Path $logs "$($v.batch)-test-costs-predict.log")) { @(Get-Content -LiteralPath (Join-Path $logs "$($v.batch)-test-costs-predict.log")) } else { @() }
-    if ($code -ne 0) { "COSTS failed: test-costs.ps1 exited $code ($logs)"; $problems.Add("costs: the table's writer exited $code") }
+    if ($code -ne 0) { "COSTS failed: test-costs.ps1 exited $code ($logs)"; $costProblems.Add("costs: the table's writer exited $code") }
     elseif ($pcode -eq 3) {
       $predicted | Where-Object { $_ -like 'OVER *' } | ForEach-Object { "COSTS $_" }
       "COSTS not committed: by the new table a part is past the $budget s of work a part has, so main keeps its table; the new one is $newTable"
-      $problems.Add('costs: a part past the work budget by the new table')
+      $costProblems.Add('costs: a part past the work budget by the new table')
     }
-    elseif ($pcode -ne 0) { "COSTS failed: the prediction exited $pcode ($logs)"; $problems.Add("costs: the prediction exited $pcode") }
+    elseif ($pcode -ne 0) { "COSTS failed: the prediction exited $pcode ($logs)"; $costProblems.Add("costs: the prediction exited $pcode") }
     elseif ([IO.File]::ReadAllText($newTable) -ceq [IO.File]::ReadAllText((Join-Path $Main 'cmake/test-costs.txt'))) { "COSTS unchanged: $($whole -join ', ') from $($costLogs.Count) log(s)" }
     else {
       Copy-Item -LiteralPath $newTable -Destination (Join-Path $Main 'cmake/test-costs.txt') -Force
       $msg = "Gate $($v.batch)'s test costs: $($whole -join ', ') from its msvc-debug logs`n`nEvery part's file seconds from the suite's log and its second looks (tools/after-gate.ps1, T250); within the $budget s of work a part has by the configure's own deal."
       if ($Trailer) { $msg += "`n`n$Trailer" }
-      $c = Invoke-Git $Main commit -q -m $msg -- cmake/test-costs.txt
-      if ($c.Code -ne 0) { "COSTS not committed: $($c.Out)"; $problems.Add('costs not committed') }
+      $c = Invoke-Git $Main commit -q -m $msg -- $tableRel
+      if ($c.Code -ne 0) {
+        # The table was clean before the copy (above), so HEAD's is the one to put back.
+        $back = Invoke-Git $Main checkout HEAD -- $tableRel
+        "COSTS not committed: $($c.Out); main's table $(if ($back.Code -eq 0) { 'put back as HEAD has it' } else { "NOT put back: $($back.Out)" })"
+        $costProblems.Add('costs not committed')
+      }
       else { $predicted | Where-Object { $_ -match '^\S+: \d+ files' } | ForEach-Object { "COSTS $_" }; "COSTS $((Invoke-Git $Main log --oneline -1).Out)" }
     }
   }
 }
 
-# 7. The push, only when asked and only when every step before it did what it says (T217-M1).
+# 7. The push, only when asked and only when every step of the merge before it did what it says
+# (T217-M1). The cost table's step is not one of them: a failure there leaves main's table as the
+# gate tested it (above), so it is named below and does not hold the merge's push.
 if ($Push -and $problems.Count -eq 0) {
   $p = Invoke-Git $Main push origin main
-  if ($p.Code -ne 0) { "PUSH failed: $($p.Out)"; $problems.Add('push') } else { 'PUSH main to origin' }
+  if ($p.Code -ne 0) { "PUSH failed: $($p.Out)"; $problems.Add('push') }
+  else { "PUSH main to origin$(if ($costProblems.Count) { " (the cost table's step failed and changed nothing on main, so it held nothing)" })" }
 } elseif ($Push) { "PUSH not taken: an earlier step did not do what it says ($($problems -join '; ')); main is ahead of origin until someone pushes it" }
 else { 'PUSH not taken (-Push not given): main is ahead of origin until someone pushes it' }
 
+$problems.AddRange($costProblems)
 if ($problems.Count) { "AFTER exit 1: $($problems -join '; ')"; exit 1 }
 'AFTER exit 0'
 exit 0
