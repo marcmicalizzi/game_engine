@@ -411,7 +411,11 @@ function Invoke-Occupancy {
   # read by the zones' starts. **A recorded column, deciding nothing**: no state, never red, never
   # inconclusive; a flight that did not record says why in its entry. The gate then sweeps the step's
   # folder for raw capture files the step did not delete and deletes them, naming each.
+  # -NotFlown: the budgets were not flown (skipped, or the release build failed), so neither is this
+  # step, and the column says so rather than being absent (T266).
+  param([string]$NotFlown = '')
   if ('occupancy' -in $Skip) { $script:result.occupancy = [ordered]@{ recorded = 'skipped'; why = 'skipped by the caller' }; return }
+  if ($NotFlown) { $script:result.occupancy = [ordered]@{ recorded = 'skipped'; why = $NotFlown }; "OCCUPANCY skipped: $NotFlown"; return }
   $tool = Join-Path $Root 'tools/gpu-pass-metrics.ps1'
   $out = Join-Path $Logs "$Batch-occupancy"
   if (-not (Test-Path -LiteralPath $tool)) {
@@ -546,8 +550,8 @@ $checksOk = ($result.steps.docs -eq 0) -and ($result.steps.lint -eq 0)
 # they need only the release binary, and one gate reports everything.
 Invoke-Build 'msvc-release'
 if (Test-Runs 'budgets') {
-  if ($builds['msvc-release'].ok) { Invoke-BudgetsFront; Invoke-Occupancy } else { 'BUDGETS not flown: the release build failed' }
-}
+  if ($builds['msvc-release'].ok) { Invoke-BudgetsFront; Invoke-Occupancy } else { 'BUDGETS not flown: the release build failed'; Invoke-Occupancy -NotFlown 'the release build failed, so the budgets were not flown' }
+} else { Invoke-Occupancy -NotFlown 'the budgets are skipped (-Skip budgets)' }
 Start-LinuxLeg
 foreach ($preset in 'msvc-debug', 'msvc-minimal', 'msvc-no-ecs') { Invoke-Build $preset }
 $result.steps.builds = $builds
@@ -573,7 +577,7 @@ $suitesGreen = $checksOk -and $buildsOk -and $result.suites.Count -eq 4 -and -no
     $buildsOk = [bool]$builds['msvc-release'].ok
   }
   $suitesGreen = $buildsOk
-  if (-not $buildsOk) { 'LISTENERS, BUDGETS, WEAKER CARD not run: the follow-up''s release build failed' }
+  if (-not $buildsOk) { 'LISTENERS, BUDGETS, WEAKER CARD not run: the follow-up''s release build failed'; if (Test-Runs 'budgets') { Invoke-Occupancy -NotFlown 'the follow-up''s release build failed, so the budgets were not flown' } }
   # The budgets first here too, before the Linux leg (T252).
   elseif (Test-Runs 'budgets') { Invoke-BudgetsFront; Invoke-Occupancy }
   Start-LinuxLeg

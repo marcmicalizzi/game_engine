@@ -599,6 +599,16 @@ try {
       $lines[0] -eq 'OCCUPANCY o1: recorded: 3 frames of 10.25 ms, tie checked; resolve 5.50 ms (15% issue / 21% warps)' -and
         $lines[1] -eq 'OCCUPANCY o2: not run: the capture tool is absent: x'
     }
+    # T266: a flight that waited for a quiet machine says how long and how many looks; one quiet at
+    # its first look says nothing of it.
+    $occ = '{"entries":[{"id":"o3","state":"recorded","quiet_wait":{"quiet":true,"seconds":61.2,"looks":3},"occupancy":{"tie_checked":true,"frames":3,"frame_ms":10.25,"zones":[' +
+           '{"zone":"resolve","ms":5.5,"issue":{"p50":15.4},"warps":{"p50":20.6}}]}},' +
+           '{"id":"o4","state":"recorded","quiet_wait":{"quiet":true,"seconds":0.1,"looks":1},"occupancy":{"tie_checked":true,"frames":3,"frame_ms":10.25,"zones":[]}}]}' | ConvertFrom-Json
+    $lines = @(Format-OccupancyLines $occ)
+    Test-That 'the occupancy lines: a flight that waited for a quiet machine says how long, one that did not says nothing of it (T266)' {
+      $lines[0] -eq 'OCCUPANCY o3: recorded (after 61 s and 3 looks for a quiet machine): 3 frames of 10.25 ms, tie checked; resolve 5.50 ms (15% issue / 21% warps)' -and
+        $lines[1] -eq 'OCCUPANCY o4: recorded: 3 frames of 10.25 ms, tie checked; '
+    }
     $rawDir = Join-Path $base 'raw-unit'; New-Item -ItemType Directory -Force -Path (Join-Path $rawDir 'a') | Out-Null
     foreach ($n in 'a/profile.nsys-rep', 'a/profile.jsonl', 'a/profile.sqlite', 'a/x.qdstrm', 'a/frames.jsonl', 'a/read.txt', 'a/occupancy.json', 'a/power.csv') { Set-Content -LiteralPath (Join-Path $rawDir $n) 'x' -NoNewline }
     $gone = @(Remove-CaptureRaw -Dir $rawDir)
@@ -1036,9 +1046,12 @@ exit $LASTEXITCODE
 '@
   $quiet = '"quiet":{"min_free_gb":0,"min_card_free_gb":0,"max_busy_pct":101}'
   $flight = { param($id) '{"id":"' + $id + '","run":"r1","width":64,"height":64,"args":["--tunable","x=1"],"delay_s":1,"duration_s":1,"warm_frames":0,' + $quiet + '}' }
+  # `noisy` (T266): a card never quiet by its own check (busy at 0 % or more), looked at every second
+  # for at most two: not run, the lock never asked for.
+  $noisy = '{"id":"noisy","run":"r1","width":64,"height":64,"delay_s":1,"duration_s":1,"warm_frames":0,"quiet":{"min_free_gb":0,"min_card_free_gb":0,"max_busy_pct":0,"wait_s":2,"look_s":1}}'
   Write-Text (Join-Path $repo 'content/budgets/frame-budgets.json') ('{"format":"engine.frame-budgets.v2","machine":{"device":"stand-in"},' +
     '"tolerance":{"gpu":{"median":{"pct":10,"ms":0.05},"p99":{"pct":20,"ms":0.4}},"cpu":{"median":{"pct":25,"ms":0.1},"p99":{"pct":50,"ms":0.5}}},' +
-    '"occupancy":[' + ((& $flight 'present'), (& $flight 'refuse'), (& $flight 'noframes'), (& $flight 'lockbusy') -join ',') + '],' +
+    '"occupancy":[' + ((& $flight 'present'), (& $flight 'refuse'), (& $flight 'noframes'), (& $flight 'lockbusy'), $noisy -join ',') + '],' +
     '"runs":[{"id":"r1","scene":"content/test-scenes/s/scene.json","path":"content/test-scenes/s/path.json","width":16,"height":16,' +
     '"budgets":{"unlocked":{"gpu_ms":{"total":{"median":1,"p99":2}},"baseline":{"by":"t","reason":"t","date":"2026-12-01"}}}}]}')
   Write-Text (Join-Path $repo 'content/test-scenes/s/scene.json') '{}'
@@ -1098,7 +1111,7 @@ exit 0
     $byId = @{}; foreach ($e in @($q1.Verdict.occupancy.entries)) { $byId[$e.id] = $e }
     $qOut = Join-Path $q1.Logs 'batchQ1-occupancy'
     Test-That 'the occupancy step flies the budget file''s flights through the real tool and records each, deciding nothing: the gate is green (T260)' {
-      $q1.Code -eq 0 -and $q1.Verdict.green -and $q1.Verdict.occupancy.recorded -eq 'yes' -and @($q1.Verdict.occupancy.entries).Count -eq 4 -and
+      $q1.Code -eq 0 -and $q1.Verdict.green -and $q1.Verdict.occupancy.recorded -eq 'yes' -and @($q1.Verdict.occupancy.entries).Count -eq 5 -and
         ($q1.Calls -match 'nsys profile (present|refuse|noframes)').Count -eq 3
     }
     Test-That 'a card''s lock not had within the step''s 30 minutes: not run, nothing flown, the lock asked for no more (T260''s read)' {
@@ -1128,11 +1141,28 @@ exit 0
     $env:ENGINE_NSYS = Join-Path $standins 'no-such-nsys.exe'
     $q2 = Invoke-Gate 'batchQ2' ($busyGreen + @{ budgets = 0 }) @('-Skip', 'linux') 'occupancy-absent'
     Test-That 'the capture tool absent: every flight not run with its one line, nothing captured, nothing left, the gate green (T260)' {
-      $q2.Code -eq 0 -and @($q2.Verdict.occupancy.entries | Where-Object { $_.state -eq 'not run' -and $_.why -match 'the capture tool is absent' }).Count -eq 4 -and
+      $q2.Code -eq 0 -and @($q2.Verdict.occupancy.entries | Where-Object { $_.state -eq 'not run' -and $_.why -match 'the capture tool is absent' }).Count -eq 5 -and
         ($q2.Calls -match 'nsys ').Count -eq 0 -and @(Get-ChildItem -LiteralPath (Join-Path $q2.Logs 'batchQ2-occupancy') -Recurse -File | Where-Object { $_.Name -ne 'occupancy.json' }).Count -eq 0
     }
     $q3 = Invoke-Gate 'batchQ3' ($busyGreen + @{ budgets = 0 }) @('-Skip', 'linux,occupancy') 'occupancy-absent'
     Test-That '-Skip occupancy leaves the step out and says so (T260)' { $q3.Code -eq 0 -and $q3.Verdict.occupancy.recorded -eq 'skipped' -and -not (Test-Path -LiteralPath (Join-Path $q3.Logs 'batchQ3-occupancy')) }
+    Test-That 'a machine never quiet within the wait: not run, how long it waited and what it saw, the lock never asked for (T266)' {
+      $n = $byId['noisy']
+      $n.state -eq 'not run' -and $n.why -match 'not quiet within 2 s \(\d+ looks 1 s apart; the last: the card 0 % busy, 30\.3 GB of it free' -and $n.why -match 'the lock was not asked for' -and
+        -not $n.quiet_wait.quiet -and $n.quiet_wait.looks -ge 2 -and @($n.quiet_wait.seen).Count -eq $n.quiet_wait.looks -and -not (@($n.quiet_wait.seen) | Where-Object { $_.quiet }) -and
+        ($q1.Calls -match 'nsys profile noisy').Count -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $qOut 'noisy/state.txt'))
+    }
+    Test-That 'a machine quiet at the first look: one look, no wait, then the flight (T266)' {
+      $byId['present'].quiet_wait.quiet -and $byId['present'].quiet_wait.looks -eq 1 -and $byId['present'].quiet_wait.seen[0].busy_pct -eq 0 -and $byId['present'].quiet_wait.seen[0].card_free_gb -ge 30
+    }
+    # T266: the column is `skipped` with why, never absent, when the budgets are not flown: skipped, the
+    # release build failed (the gate's own, and a follow-up's: batchR and batchI2 above).
+    $q4 = Invoke-Gate 'batchQ4' ($busyGreen + @{ budgets = 0; 'build-fails' = @{ 'msvc-release' = 3 } }) @('-Skip', 'linux') 'occupancy-absent'
+    Test-That 'the budgets not flown: the occupancy column reads skipped with why, never absent (T266)' {
+      $q4.Code -eq 1 -and $q4.Verdict.occupancy.recorded -eq 'skipped' -and $q4.Verdict.occupancy.why -match 'the release build failed' -and $q4.Out -match 'OCCUPANCY skipped: the release build failed' -and
+        $rv.Verdict.occupancy.recorded -eq 'skipped' -and $rv.Verdict.occupancy.why -match 'the budgets are skipped' -and
+        $i2.Verdict.occupancy.recorded -eq 'skipped' -and $i2.Verdict.occupancy.why -match 'follow-up''s release build failed'
+    }
   } finally {
     Remove-Item Env:ENGINE_NSYS, Env:ENGINE_BOARD_POWER_SMI -ErrorAction SilentlyContinue
   }

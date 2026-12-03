@@ -294,12 +294,26 @@ Linux leg and the other builds start, so in the same quiet minutes, the gate run
   (`OCCUPANCY <id>: recorded: <n> frames of <ms> ms, tie checked; <zone> <ms> (<issue>% issue / <warps>% warps), ...`).
   An entry that did not record says why in one line: `not run` (the capture tool absent; nsys
   refusing for a permission, its own line kept, never retried, never elevated, no registry write;
-  the machine not quiet at the launch, checked once inside the lock and never waited for; the card's
+  the machine not quiet within the wait below, or not quiet at the launch, checked once more inside
+  the lock after the warm-up; the card's
   lock not had within 30 minutes, `lock_timeout_minutes`, where the budgets wait the lock's four
   hours; no flight named), `no frames` (the capture held no frame the
   read by starts could deal, with the read's sentence), or `failed`. `-Skip occupancy` leaves the
-  step out, and `-Skip budgets` does too. A `-Completes` flies it when it flies the budgets and
-  otherwise keeps the earlier verdict's record. A throw in the gate's own half of the step is
+  step out (`skipped`, "skipped by the caller"); when the budgets are not flown, skipped by `-Skip
+  budgets` or after a failed release build (the gate's own or a follow-up's), the column reads
+  `skipped` with that reason rather than being absent (T266). A `-Completes` flies it when it flies
+  the budgets and otherwise keeps the earlier verdict's record.
+- **A bounded wait for a quiet machine, outside the lease** (T266). The flight's own check looked
+  once, inside the lock and straight after the warm-up, and read `not run` at every gate by day
+  beside the owner's own session. So before the lock is asked for, the step looks at the machine by
+  the same three figures (physical memory free, the card's busy share, the card's memory free; the
+  entry's `quiet`, else `record`'s defaults) every `quiet.look_s` (30) for at most `quiet.wait_s`
+  (300) and flies at the first quiet look. The entry's `quiet_wait` says how long it waited, how many
+  looks, what each saw (`seen`: seconds, the three figures, quiet or not) and what it needed; a wait
+  never quiet is `not run` with the last look in its reason, and the lock is never asked for; a flight
+  that waited says so on its console line (`recorded (after <s> s and <n> looks for a quiet
+  machine)`). The check inside the lease stays. Held by `tools.gpu_pass_metrics` (busy twice then
+  quiet, never quiet, no nvidia-smi) and a scenario gate's flight on a card never quiet. A throw in the gate's own half of the step is
   `recorded: failed` with its message, and the gate goes on. Nothing bounds an engine-view flight
   that never ends but the flight itself, as for the budgets: the wrapper never kills it, so the
   lock is not released under it.

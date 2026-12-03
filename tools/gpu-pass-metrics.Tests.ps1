@@ -382,6 +382,25 @@ try {
   Test-That 'a last line past -MaxBytes is not read, says why, and the read stops there (T267)' { $null -eq $got.Line -and $got.Why -match 'longer than 100000' -and $got.BytesRead -le 100000 + 65536 }
   $f3 = Join-Path $ll 'one.jsonl'; [System.IO.File]::WriteAllText($f3, "only`n`n`r`n")
   Test-That 'trailing line breaks are not a line; a file of one line is that line (T267)' { (Read-LastLine -Path $f3).Line -eq 'only' -and (Read-LastLine -Path $f3 -Block 2).Line -eq 'only' }
+  # T266: the bounded wait for a quiet machine, its looks a fixed time apart, over a stand-in machine:
+  # busy twice then quiet; and never quiet, giving up at the wait without a look past it.
+  $fn = $ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Wait-QuietCard' }, $true) | Select-Object -First 1
+  Invoke-Expression $fn.Extent.Text
+  $script:lookN = 0
+  $busyThenQuiet = { $script:lookN++; [pscustomobject]@{ free_gb = 40.0; busy_pct = $(if ($script:lookN -le 2) { 37.0 } else { 3.0 }); card_free_gb = 25.0 } }
+  $wq = Wait-QuietCard -MinFreeGb 24 -MinCardFreeGb 22 -MaxBusyPct 15 -WaitSeconds 5 -LookSeconds 0.2 -Look $busyThenQuiet
+  Test-That 'busy twice then quiet: quiet at the third look, every look kept with what it saw (T266)' {
+    $wq.quiet -and $wq.looks -eq 3 -and $wq.seconds -ge 0.35 -and $wq.seconds -lt 4 -and $wq.seen[0].busy_pct -eq 37 -and -not $wq.seen[0].quiet -and $wq.seen[2].quiet -and $wq.seen[2].card_free_gb -eq 25 -and
+      $wq.seen[1].at_s -ge 0.15 -and $wq.needs -match 'at least 24 GB'
+  }
+  $lowCard = { [pscustomobject]@{ free_gb = 40.0; busy_pct = 0.0; card_free_gb = 12.5 } }
+  $wq = Wait-QuietCard -MinFreeGb 24 -MinCardFreeGb 22 -MaxBusyPct 15 -WaitSeconds 1 -LookSeconds 0.3 -Look $lowCard
+  Test-That 'never quiet (the card''s memory short): gives up within the wait, four looks 0.3 s apart in one second (T266)' { -not $wq.quiet -and $wq.looks -eq 4 -and $wq.seconds -le 1.5 -and $wq.seen[-1].card_free_gb -eq 12.5 }
+  $noCard = { [pscustomobject]@{ free_gb = 40.0; busy_pct = [double]::NaN; card_free_gb = [double]::NaN } }
+  $wq = Wait-QuietCard -MinFreeGb 24 -MinCardFreeGb 22 -MaxBusyPct 15 -WaitSeconds 1 -LookSeconds 0.3 -Look $noCard
+  Test-That 'no nvidia-smi: the card is not looked at, as the flight''s own check reads it (T266)' { $wq.quiet -and $wq.looks -eq 1 -and $null -eq $wq.seen[0].busy_pct }
+  Test-That 'the gate action waits before the record, and a wait never quiet asks for no lock (T266)' { $src = Get-Content $tool -Raw; $src.IndexOf('$e.quiet_wait = Wait-QuietCard') -gt 0 -and $src.IndexOf('$e.quiet_wait = Wait-QuietCard') -lt $src.IndexOf('$said = @(& $PSCommandPath record @rec') }
+
   Test-That 'record reads the summary with it, never Get-Content -Tail (T267)' { $src = Get-Content $tool -Raw; $src -match '\(Read-LastLine -Path "\$Out\\frames\.jsonl"\)\.Line' -and $src -notmatch 'frames\.jsonl"\s+-Tail' }
 }
 finally {

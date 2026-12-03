@@ -100,6 +100,8 @@
           absent, nsys refusing for a permission, the machine not quiet, the card's lock not had
           within the flight's `lock_timeout_minutes` (30), no flight named; no frames;
           failed). Each flight's raw files are deleted in a `finally` on every way out, and named.
+          Before the lock, a bounded wait for a quiet machine (T266): a look every `quiet.look_s` (30)
+          for at most `quiet.wait_s` (300), kept in the entry as `quiet_wait`; never quiet is not run.
   read -DropRaw deletes the raw files once read, whatever the read did (the coordinator's forest read).
   read takes GB20x's general set or its top-level set (`record -MetricSet gb20x-top`) from one table of
           their names (T267), names the set in its first line and in -ZonesJson, and prints the
@@ -248,6 +250,60 @@ function Read-LastLine {
   } finally { $fs.Dispose() }
 }
 
+# The nvidia-smi every look reads: ENGINE_BOARD_POWER_SMI where it is set (BoardPower.psm1's
+# stand-in, the tests'), else the one on PATH, else none, when the card is not looked at and the
+# state says so (a machine with no NVIDIA tool has no nsys metrics either).
+function Get-SmiCommand {
+  if ($env:ENGINE_BOARD_POWER_SMI) { if (Test-Path -LiteralPath $env:ENGINE_BOARD_POWER_SMI) { return $env:ENGINE_BOARD_POWER_SMI } else { return '' } }
+  if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) { return 'nvidia-smi' }
+  return ''
+}
+
+# One look at the machine, the three figures the flight's quiet check reads (T266): physical memory
+# free (GB; NaN where it cannot be read: no CIM and no /proc/meminfo), the card's busy share (%) and its
+# memory free (GB; NaN with no nvidia-smi). NaN is never busy, as the wrapper's check reads no card
+# where there is no nvidia-smi.
+function Get-QuietLook {
+  param([string]$Smi)
+  $free = [double]::NaN
+  try {
+    if ($IsWindows -or $env:OS -eq 'Windows_NT') { $free = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB }
+    elseif (Test-Path -LiteralPath '/proc/meminfo') { $m = Select-String -LiteralPath '/proc/meminfo' -Pattern '^MemAvailable:\s+(\d+)'; if ($m) { $free = [double]$m.Matches[0].Groups[1].Value / 1MB } }
+  } catch { $free = [double]::NaN }
+  $busy = [double]::NaN; $card = [double]::NaN
+  if ($Smi) {
+    $l = @(& $Smi --query-gpu=utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits) | Select-Object -First 1
+    $p = "$l" -split ',\s*'
+    if ($p.Count -ge 3) { $busy = [double]$p[0]; $card = ([double]$p[2] - [double]$p[1]) / 1024 }
+  }
+  [pscustomobject]@{ free_gb = $free; busy_pct = $busy; card_free_gb = $card }
+}
+
+# **A bounded wait for a quiet machine, outside the card's lease** (T266). The flight's own check looks
+# once, inside the lock and after the warm-up, and refuses when the machine is not quiet: at six in the
+# morning that held, and by day beside the owner's session it read `not run` at every gate, when a
+# figure at each gate or every few was what was asked for. So before the lock is asked for, the step
+# looks every -LookSeconds for at most -WaitSeconds until a look is quiet by the flight's own three
+# figures, and says how long it waited and what each look saw; one never quiet is the flight's `not
+# run`, and the lock is never asked for. -Look stands in for the machine (the tests).
+function Wait-QuietCard {
+  param([double]$MinFreeGb, [double]$MinCardFreeGb, [double]$MaxBusyPct, [double]$WaitSeconds = 300, [double]$LookSeconds = 30, [string]$Smi = '', [scriptblock]$Look = $null)
+  $clock = [Diagnostics.Stopwatch]::StartNew()
+  $seen = [Collections.Generic.List[object]]::new(); $quiet = $false
+  $round = { param($v) if ([double]::IsNaN([double]$v)) { $null } else { [math]::Round([double]$v, 1) } }
+  while ($true) {
+    $at = $clock.Elapsed.TotalSeconds
+    $l = if ($Look) { & $Look } else { Get-QuietLook -Smi $Smi }
+    $ok = -not ([double]$l.free_gb -lt $MinFreeGb) -and -not ([double]$l.busy_pct -ge $MaxBusyPct) -and -not ([double]$l.card_free_gb -lt $MinCardFreeGb)
+    $seen.Add([ordered]@{ at_s = [math]::Round($at, 1); free_gb = (& $round $l.free_gb); busy_pct = (& $round $l.busy_pct); card_free_gb = (& $round $l.card_free_gb); quiet = $ok })
+    if ($ok) { $quiet = $true; break }
+    if ($clock.Elapsed.TotalSeconds + $LookSeconds -gt $WaitSeconds) { break }
+    Start-Sleep -Milliseconds ([int]($LookSeconds * 1000))
+  }
+  [ordered]@{ quiet = $quiet; seconds = [math]::Round($clock.Elapsed.TotalSeconds, 1); looks = $seen.Count; wait_s = $WaitSeconds; look_s = $LookSeconds
+              needs = "physical memory free at least $MinFreeGb GB, the card under $MaxBusyPct % busy and at least $MinCardFreeGb GB of it free"; seen = $seen.ToArray() }
+}
+
 if ($Action -eq 'record') {
   if (-not $Exe -or -not (Test-Path $Exe)) { throw "-Exe: engine-view.exe not found ($Exe)" }
   if (-not $CameraPath -or -not (Test-Path $CameraPath)) { throw "-CameraPath not found ($CameraPath)" }
@@ -278,11 +334,7 @@ if ($Action -eq 'record') {
   $all = $prof + @($Exe) + $view
   $all | Set-Content "$Out\arguments.txt"
   & $nsys --version | Set-Content "$Out\nsys-version.txt"
-  # The nvidia-smi every look reads: ENGINE_BOARD_POWER_SMI where it is set (BoardPower.psm1's
-  # stand-in, the tests'), else the one on PATH, else none, when the card is not looked at and the
-  # state says so (a machine with no NVIDIA tool has no nsys metrics either).
-  $smiCmd = if ($env:ENGINE_BOARD_POWER_SMI) { if (Test-Path -LiteralPath $env:ENGINE_BOARD_POWER_SMI) { $env:ENGINE_BOARD_POWER_SMI } else { '' } }
-            elseif (Get-Command nvidia-smi -ErrorAction SilentlyContinue) { 'nvidia-smi' } else { '' }
+  $smiCmd = Get-SmiCommand
   if ($smiCmd) { & $smiCmd --query-gpu=name,driver_version,clocks.max.sm,power.limit --format=csv | Set-Content "$Out\gpu.txt" }
   else { 'no nvidia-smi' | Set-Content "$Out\gpu.txt" }
   # The command goes to a wrapper script in the output folder rather than onto gpu-lock.ps1's -Exec
@@ -419,7 +471,7 @@ if ($Action -eq 'gate') {
   # function of the tree.
   $env:ENGINE_DEFAULT_MATERIALS = '0'
   $entries = foreach ($f in $flights) {
-    $e = [ordered]@{ id = "$($f.id)"; run = "$($f.run)"; state = 'failed'; why = ''; lines = @(); seconds_lock_wait = $null; seconds_warm = $null; seconds_record = 0; seconds_read = 0
+    $e = [ordered]@{ id = "$($f.id)"; run = "$($f.run)"; state = 'failed'; why = ''; lines = @(); quiet_wait = $null; seconds_lock_wait = $null; seconds_warm = $null; seconds_record = 0; seconds_read = 0
                      occupancy = $null; board_power = $null; raw_deleted = @(); raw_bytes = 0 }
     $dir = Join-Path $Out $e.id
     try {
@@ -454,6 +506,18 @@ if ($Action -eq 'gate') {
       # The card's lock is waited for 30 minutes, not the lock's own four hours: a column that decides
       # nothing does not hold a gate for a card someone else keeps (T260's read).
       $rec.LockTimeoutMinutes = if ($f.PSObject.Properties['lock_timeout_minutes']) { [int]$f.lock_timeout_minutes } else { 30 }
+      # The bounded wait for a quiet machine, before the lock is asked for (T266): the flight's own
+      # three figures, a look every `quiet.look_s` (30) for at most `quiet.wait_s` (300).
+      $q = if ($f.PSObject.Properties['quiet']) { $f.quiet } else { $null }
+      $qv = { param($n, $d) if ($q -and $q.PSObject.Properties[$n]) { [double]$q.$n } else { $d } }
+      $e.quiet_wait = Wait-QuietCard -MinFreeGb (& $qv 'min_free_gb' $MinFreeGb) -MinCardFreeGb (& $qv 'min_card_free_gb' $MinCardFreeGb) -MaxBusyPct (& $qv 'max_busy_pct' $MaxBusyPct) `
+        -WaitSeconds (& $qv 'wait_s' 300) -LookSeconds (& $qv 'look_s' 30) -Smi (Get-SmiCommand)
+      if (-not $e.quiet_wait.quiet) {
+        $last = $e.quiet_wait.seen[-1]
+        $e.state = 'not run'
+        $e.why = "the machine was not quiet within $($e.quiet_wait.wait_s) s ($($e.quiet_wait.looks) looks $($e.quiet_wait.look_s) s apart; the last: the card $($last.busy_pct) % busy, $($last.card_free_gb) GB of it free, $($last.free_gb) GB of memory free; it needs $($e.quiet_wait.needs)); the lock was not asked for"
+        continue
+      }
       $t = [Diagnostics.Stopwatch]::StartNew(); $t0 = [datetimeoffset]::Now
       # `&`, not `pwsh -File`: an array argument survives only a call in this process.
       $said = @(& $PSCommandPath record @rec *>&1 | ForEach-Object { "$_" })
