@@ -550,8 +550,20 @@ nothing is forced and no process is stopped; each installed file is compared wit
 hash), the SDK is exported from the gate worktree **with `<verdict's folder>/<batch>-sdk-export.cwd`
 as its working directory**, never the gate worktree (whatever a relative write of it leaves is
 named there and joins no gate's baseline), and the structure raises are folded on main with
-`tools/structure-check.ps1 -Rebaseline` and committed. **It pushes only with `-Push`, and only when
-every step before it did what it says.**
+`tools/structure-check.ps1 -Rebaseline` and committed. **Then the cost table** (T250): every parted
+test's rows of `cmake/test-costs.txt` are written from the verdict's `msvc-debug` logs, **its second
+looks included** (`tools/test-costs.ps1 -Log <the suite's and each look's log> -Tests <the parted
+tests> -BuildDir <gate>/build/msvc-debug`): a part that gave up waiting for the card left no case in
+the suite's own log, and batch 82's ledger, done by hand from that log alone, lost 29 files. A test
+is written only when every one of its parts has a record with a doctest summary in those logs, so
+a follow-up rewrites the parted tests it ran whole and keeps every other row. The new table is
+first held to the configure's own refusal (`test-costs.ps1 -Predict -Budget <ENGINE_TEST_WORK_TIMEOUT_S>`,
+[parts dealt by cost](what-to-run.md#parts-dealt-by-cost)): within it, it is committed on main
+(`Gate <batch>'s test costs: ...`); past it, main keeps its table, the new one stays beside the
+verdict as `<batch>-test-costs.txt`, the `OVER` line names the count of parts that fits, and the
+step fails, because a committed table a configure refuses would stop every configure of main until
+someone raised the PARTS ([a part's work budget, and wave one's line](parts-and-the-line.md)). **It pushes only with `-Push`, and only when every step before it did
+what it says.**
 
 ## The two CTest tests
 

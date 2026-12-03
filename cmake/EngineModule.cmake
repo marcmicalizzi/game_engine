@@ -434,6 +434,18 @@ function(_engine_test_parts name target parts labels opens_devices timeout)
     endif()
   endforeach()
   engine_deal_test_files(${name} ${parts} "${_names}" _deal)   # cmake/EngineTestDeal.cmake
+  # **A part the table says is past the work a part has is refused** (roadmap T250), naming the
+  # count of parts that fits: renderer.1 held the card 610 s on gate b80 by a table 34 files short,
+  # over its 600 s, and timed out behind the line for it (T249). A module test's seconds are work,
+  # since tools/test-costs.ps1 takes off the waits for the card its own process prints; an
+  # end-to-end test's children wait out of sight, so its seconds can be mostly the line and are not
+  # held to the budget (docs/ci/what-to-run.md, "Parts dealt by cost").
+  if(NOT "e2e" IN_LIST labels)
+    engine_check_part_budget(${name} ${parts} "${_names}" ${ENGINE_TEST_WORK_TIMEOUT_S} _over)
+    if(_over)
+      message(FATAL_ERROR "${_over}: raise its PARTS, or refresh cmake/test-costs.txt if the table is stale (ENGINE_TEST_WORK_TIMEOUT_S; docs/ci/what-to-run.md, \"Parts dealt by cost\")")
+    endif()
+  endif()
 
   math(EXPR _last "${parts} - 1")
   foreach(_k RANGE 0 ${_last})

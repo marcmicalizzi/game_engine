@@ -954,6 +954,10 @@ as the row's comment (`renderer shadow_map_tests.cpp 666  # b58-linux-server`). 
    the configure about 70 ms (390 rows and three deals of 130 files, `cmake -P`, 2026-11-11, host
    CPU at 48% beside other agents' builds: an upper bound).
 
+Since T250 `tools/after-gate.ps1` runs those steps after every green gate from its `msvc-debug`
+logs, second looks included, and a configure refuses a part past the work a part has by the table,
+naming the parts count that fits ([a part's work budget](parts-and-the-line.md)).
+
 A file the table does not name — one added since the gate — is dealt round the parts after the
 costed ones and counts nothing, so a table a few days old still deals well; refresh it when a
 part's measured seconds drift from the prediction by more than a quarter. A log line from another

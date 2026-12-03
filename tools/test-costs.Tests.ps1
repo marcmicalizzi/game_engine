@@ -299,6 +299,27 @@ try {
     $r = Invoke-Tool @('-Predict', '-BuildDir', (Join-Path $scratch 'nowhere'), '-Table', $fixture, '-Cmake', $Cmake)
     Test-That '-Predict with no build directory is refused with 1' { $r.Code -eq 1 }
 
+    # ---- T250: the configure's refusal of a part past the work a part has, run by -Predict -Budget
+    $r = Invoke-Tool @('-Predict', '-BuildDir', $build, '-Table', $fixture, '-Cmake', $Cmake, '-Budget', '100')
+    Test-That '-Predict -Budget: every part within it is exit 0 and says nothing over' { $r.Code -eq 0 -and -not $r.Out.Contains('OVER') }
+    $r = Invoke-Tool @('-Predict', '-BuildDir', $build, '-Table', $fixture, '-Cmake', $Cmake, '-Budget', '99')
+    Test-That '-Predict -Budget: a part past it is exit 3, and when one file alone is past it no count fits' {
+      $r.Code -eq 3 -and ($r.Out -replace '\s+', ' ').Contains('OVER r.1 is 100 s by the cost table, past the 99 s of work a part has; no count of parts fits it, since big.cpp alone is 100 s')
+    }
+    $spread = Join-Path $scratch 'spread-costs.txt'
+    Write-Text $spread "r big.cpp 50`nr mid.cpp 45`nr mid2.cpp 45`nr small.cpp 40`nr tiny.cpp 30`n"
+    $r = Invoke-Tool @('-Predict', '-BuildDir', $build, '-Table', $spread, '-Cmake', $Cmake, '-Budget', '60')
+    Test-That '-Predict -Budget: a part past it names the smallest count of parts whose deal fits (50, 85, 75 by three; five fit)' {
+      $r.Code -eq 3 -and ($r.Out -replace '\s+', ' ').Contains('OVER r.2 is 85 s by the cost table, past the 60 s of work a part has; PARTS 5 fits it (its largest part 50 s)')
+    }
+    $e2eBuild = Join-Path $scratch 'build-e2e'
+    New-Item -ItemType Directory -Force -Path $e2eBuild | Out-Null
+    Write-Text (Join-Path $e2eBuild 'CTestTestfile.cmake') (([IO.File]::ReadAllText((Join-Path $build 'CTestTestfile.cmake'))) + "`nset_tests_properties([=[r.1]=] PROPERTIES  LABELS `"unit;e2e;r`" TIMEOUT `"600`")`n")
+    $r = Invoke-Tool @('-Predict', '-BuildDir', $e2eBuild, '-Table', $spread, '-Cmake', $Cmake, '-Budget', '60')
+    Test-That '-Predict -Budget: an end-to-end test is said and not held to it, as the configure holds it' {
+      $r.Code -eq 0 -and $r.Out.Contains("r: an end-to-end test, its children's waits in its seconds, not held to the budget")
+    }
+
     # ---- the GPU chains' deal (engine_deal_gpu_chains, roadmap T89): items with seconds and one
     # without, a group named for its lock among them
     $chains = {

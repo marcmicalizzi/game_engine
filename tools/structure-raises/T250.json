@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T250",
+  "reason": "what-to-run.md's Parts dealt by cost: one paragraph saying that tools/after-gate.ps1 now writes the table after every green gate and that a configure refuses a part past the work a part has, pointing at parts-and-the-line.md, where the rest lives (T250)",
+  "date": "2026-12-02",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/ci/what-to-run.md": 278
+  }
+}

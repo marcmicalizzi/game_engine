@@ -30,7 +30,11 @@
        in the gate worktree;
     5. the structure raises folded on main (`tools/structure-check.ps1 -Rebaseline`, AGENTS.md
        "Ceilings for structure") and committed, when there are any;
-    6. pushed only with -Push, and only when every step before it did what it says.
+    6. every parted test's rows of cmake/test-costs.txt written from the gate's msvc-debug logs, its
+       second looks included (tools/test-costs.ps1; T250), for each test every part of which has
+       its cases there, checked by the configure's own refusal (-Predict -Budget) and committed on
+       main; a part past the work a part has leaves main's table alone and fails the step;
+    7. pushed only with -Push, and only when every step before it did what it says.
   Exit 0 when every step did what it says, 1 when one did not (each named), 2 when it refused.
 #>
 [CmdletBinding()]
@@ -196,7 +200,65 @@ else {
   }
 }
 
-# 6. The push, only when asked and only when every step before it did what it says (T217-M1).
+# 6. The parted tests' rows of the cost table from this gate's msvc-debug logs, its second looks
+# included (T250): a part that gave up waiting for the card left no case in the suite's own log, and
+# batch 82's ledger, done by hand, lost 29 files reading that log alone. A test is written only when
+# every one of its parts has a record with a doctest summary in these logs, so a follow-up's narrower
+# run rewrites the tests it ran whole and keeps the rest. The new table is checked with the
+# configure's own refusal (`test-costs.ps1 -Predict -Budget`, engine_check_part_budget): a part past
+# the work a part has leaves main's table as it was, keeps the new one beside the verdict and fails
+# the step, since committing it would stop every configure of main until someone raised the PARTS.
+$costLogs = @()
+if ($v.PSObject.Properties['suites'] -and $v.suites -and $v.suites.PSObject.Properties['msvc-debug'] -and $v.suites.'msvc-debug'.PSObject.Properties['logs']) {
+  $costLogs = @($v.suites.'msvc-debug'.logs | Where-Object { $_ -and (Test-Path -LiteralPath $_) })
+}
+$dbgBuild = Join-Path $Gate 'build/msvc-debug'
+$readCache = { param($name) $c = Join-Path $dbgBuild 'CMakeCache.txt'
+  if (Test-Path -LiteralPath $c) { foreach ($line in [IO.File]::ReadLines($c)) { if ($line -match "^${name}:[A-Z]+=(.+)$") { return $Matches[1].Trim() } } }; '' }
+if (-not $costLogs) { 'COSTS nothing: the verdict keeps no msvc-debug log' }
+else {
+  $partsOf = @{}
+  foreach ($tf in @(Get-ChildItem -LiteralPath $dbgBuild -Recurse -File -Filter 'CTestTestfile.cmake' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '[\\/]_deps[\\/]' })) {
+    foreach ($line in [IO.File]::ReadLines($tf.FullName)) {
+      if ($line -match '^\s*add_test\(\s*\[=\[(([A-Za-z0-9_.]+)\.\d+)\]=\].*--source-file=') { $partsOf[$Matches[2]] = @($partsOf[$Matches[2]]) + $Matches[1] | Where-Object { $_ } }
+    }
+  }
+  $ran = @{}
+  foreach ($l in $costLogs) { foreach ($r in (Read-CTestLog -Path $l)) { if ($r.Summary -and $r.Status -in 'passed', 'failed') { $ran[$r.Name] = $true } } }
+  $whole = @($partsOf.Keys | Sort-Object | Where-Object { -not @($partsOf[$_] | Where-Object { -not $ran.ContainsKey($_) }).Count })
+  if (-not $whole) { "COSTS nothing: no parted test of $dbgBuild has every part's cases in the gate's msvc-debug logs" }
+  else {
+    $newTable = Join-Path $logs "$($v.batch)-test-costs.txt"
+    Copy-Item -LiteralPath (Join-Path $Main 'cmake/test-costs.txt') -Destination $newTable -Force
+    $tc = Join-Path $Gate 'tools/test-costs.ps1'
+    $label = "$($v.batch)-msvc-debug"
+    $code = Start-GateProcess -Script $tc -Arguments @('-Log', ($costLogs -join ','), '-Label', (@($costLogs | ForEach-Object { $label }) -join ','), '-Tests', ($whole -join ','),
+                                                       '-BuildDir', $dbgBuild, '-Out', $newTable) -Log (Join-Path $logs "$($v.batch)-test-costs.log") -WorkingDirectory $logs
+    $budget = & $readCache 'ENGINE_TEST_WORK_TIMEOUT_S'; if (-not $budget) { $budget = '600' }
+    $predictArgs = @('-Predict', '-BuildDir', $dbgBuild, '-Table', $newTable, '-Budget', $budget)
+    $cmakeExe = & $readCache 'CMAKE_COMMAND'; if ($cmakeExe) { $predictArgs += @('-Cmake', $cmakeExe) }
+    $pcode = if ($code -eq 0) { Start-GateProcess -Script $tc -Arguments $predictArgs -Log (Join-Path $logs "$($v.batch)-test-costs-predict.log") -WorkingDirectory $logs } else { -1 }
+    $predicted = if (Test-Path -LiteralPath (Join-Path $logs "$($v.batch)-test-costs-predict.log")) { @(Get-Content -LiteralPath (Join-Path $logs "$($v.batch)-test-costs-predict.log")) } else { @() }
+    if ($code -ne 0) { "COSTS failed: test-costs.ps1 exited $code ($logs)"; $problems.Add("costs: the table's writer exited $code") }
+    elseif ($pcode -eq 3) {
+      $predicted | Where-Object { $_ -like 'OVER *' } | ForEach-Object { "COSTS $_" }
+      "COSTS not committed: by the new table a part is past the $budget s of work a part has, so main keeps its table; the new one is $newTable"
+      $problems.Add('costs: a part past the work budget by the new table')
+    }
+    elseif ($pcode -ne 0) { "COSTS failed: the prediction exited $pcode ($logs)"; $problems.Add("costs: the prediction exited $pcode") }
+    elseif ([IO.File]::ReadAllText($newTable) -ceq [IO.File]::ReadAllText((Join-Path $Main 'cmake/test-costs.txt'))) { "COSTS unchanged: $($whole -join ', ') from $($costLogs.Count) log(s)" }
+    else {
+      Copy-Item -LiteralPath $newTable -Destination (Join-Path $Main 'cmake/test-costs.txt') -Force
+      $msg = "Gate $($v.batch)'s test costs: $($whole -join ', ') from its msvc-debug logs`n`nEvery part's file seconds from the suite's log and its second looks (tools/after-gate.ps1, T250); within the $budget s of work a part has by the configure's own deal."
+      if ($Trailer) { $msg += "`n`n$Trailer" }
+      $c = Invoke-Git $Main commit -q -m $msg -- cmake/test-costs.txt
+      if ($c.Code -ne 0) { "COSTS not committed: $($c.Out)"; $problems.Add('costs not committed') }
+      else { $predicted | Where-Object { $_ -match '^\S+: \d+ files' } | ForEach-Object { "COSTS $_" }; "COSTS $((Invoke-Git $Main log --oneline -1).Out)" }
+    }
+  }
+}
+
+# 7. The push, only when asked and only when every step before it did what it says (T217-M1).
 if ($Push -and $problems.Count -eq 0) {
   $p = Invoke-Git $Main push origin main
   if ($p.Code -ne 0) { "PUSH failed: $($p.Out)"; $problems.Add('push') } else { 'PUSH main to origin' }

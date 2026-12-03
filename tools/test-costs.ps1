@@ -45,7 +45,11 @@
   then as the configure would deal them by -Table — the configure's own deal
   (engine_deal_test_files, cmake/EngineTestDeal.cmake) run in script mode, never a copy of it. A
   file the table does not name counts 0, and the line says how many there are. It is a prediction
-  from one run's seconds, not a measurement.
+  from one run's seconds, not a measurement. With -Budget <seconds> (the build's
+  ENGINE_TEST_WORK_TIMEOUT_S) it also runs the configure's refusal over -Table
+  (engine_check_part_budget, roadmap T250): a part past the budget prints `OVER <the sentence the
+  configure would stop with>`, naming the count of parts that fits, and the tool exits 3; an
+  end-to-end test's parts (the `e2e` label) are said and not held to it, as the configure holds them.
 
   -Whole writes a whole CTest test's seconds, `<test> * <whole seconds>  # <label>`, which the
   configure deals the GPU chains by (roadmap T89; engine_deal_gpu_chains, cmake/EngineTestDeal.cmake;
@@ -68,7 +72,7 @@
   test the logs never ran is not in the answer, and a run that failed says nothing. -Tests limits
   it to those tests. Exit 0 whatever it found, 1 a log missing, 2 usage.
 
-  Exit 0 written or predicted, 1 refused, 2 usage.
+  Exit 0 written or predicted, 1 refused, 2 usage, 3 a -Predict -Budget with a part past the budget.
 #>
 [CmdletBinding()]
 param(
@@ -82,7 +86,8 @@ param(
   [switch]$Whole,
   [switch]$NoDevice,
   [string]$Table,
-  [string]$Cmake
+  [string]$Cmake,
+  [int]$Budget = 0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -122,9 +127,11 @@ if ($Predict) {
   # --show-only`, which leaves out the command of a test whose executable is not built yet: a
   # prediction is wanted right after a configure.
   $parted = [ordered]@{}
+  $e2e = @{}   # parted tests whose parts carry the e2e label: not held to -Budget (T250)
   $testfiles = @(Get-ChildItem -LiteralPath $BuildDir -Recurse -File -Filter 'CTestTestfile.cmake' | Where-Object { $_.FullName -notmatch '[\\/]_deps[\\/]' })
   foreach ($tf in $testfiles) {
     foreach ($line in [IO.File]::ReadLines($tf.FullName)) {
+      if ($line -match '^\s*set_tests_properties\(\s*\[=\[([A-Za-z0-9_.]+)\.\d+\]=\].*\bLABELS\s+"([^"]*)"' -and (($Matches[2] -split ';') -contains 'e2e')) { $e2e[$Matches[1]] = $true }
       if ($line -notmatch '^\s*add_test\(\s*\[=\[([A-Za-z0-9_.]+)\.(\d+)\]=\]') { continue }
       $base = $Matches[1]; $n = [int]$Matches[2]
       if ($Tests.Count -gt 0 -and $base -notin $Tests) { continue }
@@ -138,6 +145,7 @@ if ($Predict) {
 
   $scratch = Join-Path ([IO.Path]::GetTempPath()) "engine-test-costs-predict-$([guid]::NewGuid().ToString('N'))"
   New-Item -ItemType Directory -Force -Path $scratch | Out-Null
+  $overs = @()
   try {
     foreach ($base in (Sort-Ordinal @($parted.Keys))) {
       $parts = $parted[$base]
@@ -158,6 +166,10 @@ if ($Predict) {
         '  message(STATUS "part|${k}|${d_load_${k}}")',
         'endforeach()'
       ) -join "`n"
+      # -Budget: the configure's own refusal (engine_check_part_budget), over the new table.
+      if ($Budget -gt 0 -and -not $e2e.ContainsKey($base)) {
+        $script += "`nengine_check_part_budget($base $count `"$($all -join ';')`" $Budget o)`nmessage(STATUS `"over|`${o}`")"
+      }
       [IO.File]::WriteAllText($probe, $script, (New-Object System.Text.UTF8Encoding $false))
       $lines = @(& $Cmake -P $probe 2>&1 | ForEach-Object { "$_" })
       if ($LASTEXITCODE -ne 0) { Write-Host "test-costs: the deal failed for ${base}:"; $lines | ForEach-Object { Write-Host "  $_" }; exit 1 }
@@ -165,10 +177,15 @@ if ($Predict) {
       $fmt = { param($v) ($v | ForEach-Object { '{0,6}' -f $_ }) -join ' ' }
       Write-Host ("{0}: {1} files, {2} not in the table (0 s); parts' seconds now: {3} (largest {4}); by the table: {5} (largest {6})" -f `
           $base, $all.Count, $uncosted, (& $fmt $now), (($now | Measure-Object -Maximum).Maximum), (& $fmt $by), (($by | Measure-Object -Maximum).Maximum))
+      $over = @($lines | Where-Object { $_ -match '^-- over\|.' } | ForEach-Object { $_.Substring('-- over|'.Length) })
+      if ($over) { $overs += $over[0]; Write-Host "OVER $($over[0])" }
+      elseif ($Budget -gt 0 -and $e2e.ContainsKey($base)) { Write-Host "  ${base}: an end-to-end test, its children's waits in its seconds, not held to the budget" }
     }
   } finally {
     Remove-Item -Recurse -Force -LiteralPath $scratch -ErrorAction SilentlyContinue
   }
+  # 3: a part past -Budget, which the configure would refuse (T250).
+  if ($overs.Count) { exit 3 }
   exit 0
 }
 
