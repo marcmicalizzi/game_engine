@@ -249,7 +249,12 @@ TEST_CASE("flags: --memory-report-floor-mib refuses 0 or a non-number with a lin
   for (const char* const bad : {"0", "x", "-1"}) {
     CAPTURE(bad);
     const std::string path = tmp.file(std::string("err-") + (bad[0] == '-' ? "neg" : bad));
-    std::FILE* err = std::fopen(path.c_str(), "w+b");
+    std::FILE* err = nullptr;
+#if defined(_MSC_VER)
+    if (fopen_s(&err, path.c_str(), "w+b") != 0) err = nullptr;
+#else
+    err = std::fopen(path.c_str(), "w+b");
+#endif
     REQUIRE(err != nullptr);
     view::Options o;
     const view::FlagResult result = parse({"--memory-report-floor-mib", bad}, o, err);
