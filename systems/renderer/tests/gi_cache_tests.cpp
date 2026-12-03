@@ -1355,6 +1355,55 @@ TEST_CASE("gi cache: a scene moved by whole cells draws the same bytes with the 
   }
 }
 
+// R299 (docs/experiments/gi-cache-read.md, "R299: a level's probes shared across a quad"): the
+// resolve's read shared across a quad sums the eight terms its own probes would, in the same order,
+// so the picture is the same bytes and the same ids on a floor and a box (one face), a rounded rock
+// (two faces near an edge) and a stand of crowns (foliage, no face), with the read's measured
+// spreads off and on (the cells' first word exchanged too). The bounce with the guide and the
+// memory, as the owner runs it.
+TEST_CASE("gi cache: the read shared across a quad draws the same ids and bytes") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("gi cache unavailable here: " << gpu.why);
+    return;
+  }
+  if (!gpu.device.features().fragment_subgroup_shuffle) {
+    MESSAGE(gpu.device.adapter().name << ": no subgroup shuffle in the fragment stage, the read is "
+                                         "its own everywhere");
+    return;
+  }
+  const test::TempDir box_dir("engine_gi_quad_box");
+  const test::TempDir rock_dir("engine_gi_quad_rock");
+  const test::TempDir stand_dir("engine_gi_quad_stand");
+  const ScopedTunable mode("renderer.gi.mode", "bounce");
+  const ScopedTunable guide("renderer.gi.guide", "true");
+  const ScopedTunable memory("renderer.gi.memory", "true");
+  const Fixture fixtures[] = {box_fixture(box_dir.native()), rock_fixture(rock_dir.native()),
+                              stand_fixture(stand_dir.native())};
+  for (const Fixture& fixture : fixtures) {
+    for (const char* spread : {"false", "true"}) {
+      const ScopedTunable measured("renderer.gi.spread", spread);
+      CapturedFrame shots[2];
+      for (u32 share = 0; share < 2; ++share) {
+        const ScopedTunable quad("renderer.gi.quad_share", share == 0 ? "0" : "1");
+        Rig rig;
+        REQUIRE_MESSAGE(rig.build(gpu.device, fixture.desc, false), rig.error);
+        CHECK((rig.resolved.gi_quad & gfx::k_gi_quad_share) ==
+              (share == 0 ? 0u : gfx::k_gi_quad_share));
+        REQUIRE_MESSAGE(capture_after(rig, fixture.camera, 12, shots[share]), rig.error);
+      }
+      const u64 apart = bytes_apart(shots[0], shots[1]);
+      const bool ids_equal = shots[0].ids.size() == shots[1].ids.size() &&
+                             std::memcmp(shots[0].ids.data(), shots[1].ids.data(),
+                                         shots[0].ids.size() * sizeof(shots[0].ids[0])) == 0;
+      MESSAGE(fixture.name << ", spreads " << spread << ": " << apart
+                           << " colour steps apart with the read shared");
+      CHECK(apart == 0);
+      CHECK(ids_equal);
+    }
+  }
+}
+
 TEST_CASE("gi cache: the frames with the cache on make no buffer and allocate as the mode off") {
   Gpu gpu;
   if (!gpu.ok) {

@@ -928,6 +928,18 @@ constexpr u32 gi_shell_word(f32 reach_m, u32 refresh, bool first = true) noexcep
 // Bit 25 of `gi_shell_word` (`k_gi_guide`) turns it on; without it no sample reads or writes a
 // guide and a frame draws the bytes it drew.
 inline constexpr u32 k_gi_guide = 1u << 25;
+// **R299: the resolve's read shares a level's probes across a quad** (gi_cache.slang,
+// `gi_read_level`; docs/experiments/gi-cache-read.md, "R299: a level's probes shared across a
+// quad"). Bit 26 of `gi_shell_word`, set by `renderer.gi.quad_share` only on a device with
+// `DeviceFeatures::fragment_subgroup_shuffle`: four lanes that are all at a level's read and
+// agree on its base cell, level and face probe two corners each and exchange them, and each adds
+// the same eight terms in the same order, so the picture is the same bytes. The sample pass and a
+// bounce's hit read as ever.
+inline constexpr u32 k_gi_quad_share = 1u << 26;
+// Measurement build only (R299's count): the resolve writes a pixel's counts in place of its colour
+// (27), and a whole group shares without the agreement test (28).
+inline constexpr u32 k_gi_quad_count = 1u << 27;
+inline constexpr u32 k_gi_quad_unchecked = 1u << 28;
 inline constexpr u32 k_gi_guide_rows = 8;
 inline constexpr u32 k_gi_guide_cols = 16;
 inline constexpr u32 k_gi_guide_bins = k_gi_guide_rows * k_gi_guide_cols;

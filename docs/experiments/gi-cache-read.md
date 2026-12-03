@@ -319,3 +319,61 @@ out low on the forest.
 reads two to four levels in series whatever the probes cost; on crowns that is R69's stage 5
 finding (they never reach 255), and its lever is the walk's (a cap of three levels, the stop at an
 eighth), which changes the picture and is the cache's own row.
+
+## R299: a level's probes shared across a quad
+
+Roadmap [R299](../roadmap.md), the second design [above](#what-removes-probes-costed), built
+behind `renderer.gi.quad_share` (off). The code is `gi_read_level` and `gi_read_level_shared` in
+`domain/gfx/shaders/gi_cache.slang`; the switch is bit 26 of `ResolveParams::gi_shell_word`
+(`gfx::k_gi_quad_share`), the cache's own word, so `ResolveParams` did not grow.
+
+### The design
+
+**What is shared.** At each level of the walk, a lane finds the level's base cell from its own
+point (`terrain_floor_div` of the point shifted half a cell back, three axes), and its eight
+corners are that base plus the unit cube. Two lanes with the same base, level and face look up
+the same eight keys and read the same cells' words; only their trilinear weights differ. So four
+lanes that agree can each look up two corners and hand the four answers round, and every lane
+adds the same eight terms, in the same corner order, through the same function (`gi_level_add`)
+its own lookups would have: the same bits, by construction, wherever the four agree.
+
+**Which four.** A subgroup's lanes 4n to 4n + 3. The read is in deeply divergent code (a pixel
+reaches it only if it is not sky, not water and not a diagnostic's early answer, and the walk
+decides level by level whether to go on), so a quad operation, which is undefined when its
+partner lane is not active, cannot be used blind. Each level's read asks two ballots:
+
+1. `WaveActiveBallot(true)`: are all four lanes of my group at this read? If not, the lane reads
+   alone, as before.
+2. Each lane compares its base cell (six 32-bit words), level and face with lane 4n's
+   (`WaveReadLaneAt`, a shuffle) and `WaveActiveBallot(same)`: do all four agree? If not, alone.
+
+Both answers are ballots the four lanes share, so the four always take the same branch, and the
+exchange that follows (eight shuffles of a cell's two last words, and eight of its first where the
+read is measured, `renderer.gi.spread`) runs on all four before any lane's own weight decides
+whether it keeps a corner. **Exactness rests on the ballots and the agreement, never on lanes 4n
+to 4n + 3 being a 2 x 2 quad of pixels**: if the hardware packed its quads otherwise, the share
+would only agree less often. The count below checks how they are packed on this card.
+
+**What it needs of the device.** The fragment stage's subgroup ballot and shuffle
+(`VkPhysicalDeviceSubgroupProperties`, whose `supportedStages` Vulkan promises only for compute),
+read at device creation into `gfx::DeviceFeatures::fragment_subgroup_shuffle`; the renderer sets
+the bit only where it is true, so a device without them reads as before, by the capability, not by
+its name. On the `titanxp` test tier the bounce does not run (no ray queries), so the read is not
+reached there. The SPIR-V is `OpGroupNonUniformBallot` and `OpGroupNonUniformShuffle`
+(capabilities `GroupNonUniformBallot`, `GroupNonUniformShuffle`) in the resolve's modules whether
+or not the bit is set; a device whose fragment stage lacks them would be handed modules it does not
+claim to run, which is the open question of this design (no device the project tests on is such a
+device; a specialization constant would remove it, and none was free tonight).
+
+**Helper lanes.** Whether a helper invocation counts as active for a ballot was left open by
+Vulkan until `VK_KHR_shader_maximal_reconvergence` (see the
+[quad-control proposal](https://docs.vulkan.org/spec/latest/proposals/proposals/VK_KHR_shader_quad_control.html)).
+Either answer is safe here: a helper that is active reads real cells for its corners (its loads
+run; only its writes are dropped), and one that is not makes its group not whole. The resolve is a
+full-screen triangle, so it has helper lanes only where a lane was discarded (the resolve by class,
+off by default).
+
+**Reconvergence.** The shuffles follow the lookups' own branches (a key found or not), and rely on
+the four lanes being together again after them. Vulkan promises that only under maximal
+reconvergence, which the resolve does not ask for; the case below and the count's bit-for-bit
+check are what show it holds on this card's driver.

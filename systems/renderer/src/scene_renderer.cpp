@@ -4833,7 +4833,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
       resolve.gi_shell_word =
           gfx::gi_shell_word(resolved_.gi_shell_clip ? resolved_.gi_shell_m : 0.0f,
                              resolved_.gi_shell_refresh, resolved_.gi_shell_first) |
-          (resolved_.gi_guide ? gfx::k_gi_guide : 0u);
+          (resolved_.gi_guide ? gfx::k_gi_guide : 0u) | resolved_.gi_quad;
       resolve.gi_crowns = gi_crowns_.address;
       resolve.gi_crown_count = gi_crown_count_;
       if ((gi_flags & gfx::k_gi_read) != 0u && foliage_backlit_tier_tunable() == 0u)

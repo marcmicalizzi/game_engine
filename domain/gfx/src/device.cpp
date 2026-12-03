@@ -1158,6 +1158,21 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
   impl->features.geometry_shader = caps_.geometry_shader != 0;
   impl->features.full_draw_index_uint32 = caps_.full_draw_index_uint32 != 0;
   impl->features.shader_int64 = true;
+  {
+    // R299: the fragment stage's subgroup ballot and shuffle (the bounce's read shared across a
+    // quad, gi_cache.slang). Vulkan 1.1 promises them for compute alone.
+    VkPhysicalDeviceSubgroupProperties subgroup{};
+    subgroup.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
+    VkPhysicalDeviceProperties2 properties{};
+    properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    properties.pNext = &subgroup;
+    vkGetPhysicalDeviceProperties2(h.physical, &properties);
+    const VkSubgroupFeatureFlags wanted =
+        VK_SUBGROUP_FEATURE_BALLOT_BIT | VK_SUBGROUP_FEATURE_SHUFFLE_BIT;
+    impl->features.fragment_subgroup_shuffle =
+        (subgroup.supportedStages & VK_SHADER_STAGE_FRAGMENT_BIT) != 0 &&
+        (subgroup.supportedOperations & wanted) == wanted && subgroup.subgroupSize >= 4;
+  }
 
   VkPhysicalDeviceVulkan11Features e11{};
   e11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
