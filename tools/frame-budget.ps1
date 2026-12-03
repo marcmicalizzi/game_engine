@@ -415,6 +415,7 @@ $code = Get-FrameBudgetExitCode -Results $results
 $word = @{ 0 = 'within budget'; 1 = 'OVER BUDGET or failed'; 3 = 'not the budget''s machine: skipped'; 4 = 'over budget on a busy machine: inconclusive, run again when it is quiet'
            5 = 'REFUSED: a summary is not a native measurement (ADR-0064); a budget is measured with reconstruction off at the output''s size'
            6 = 'INCONCLUSIVE: a run was compared with nothing, because it holds no budget for the session state it was flown in, or its state was unknown or changed during the flight (T161); fly it in a state it holds, or take that state''s baseline' }[$code]
-Write-Host "frame-budget: $word ($(@($results | Where-Object { $_.Verdict -eq 'pass' }).Count) of $($results.Count) runs pass)"
+$paired = @($results | Where-Object { $_.Verdict -eq 'paired' }).Count
+Write-Host "frame-budget: $word ($(@($results | Where-Object { $_.Verdict -eq 'pass' }).Count) of $($results.Count) runs pass$(if ($paired) { ", $paired completed by a pair" }))"
 Write-Host "results: $Out"
 exit $code

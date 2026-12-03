@@ -556,6 +556,12 @@ Test-That 'and every baseline in it says which session state it was flown in' {
   -not (@($plan.runs) | ForEach-Object { $run = $_; $run.budgets.PSObject.Properties | Where-Object { $_.Value.baseline.session -ne $_.Name } })
 }
 
+Test-That 'and holds the pair''s floor T253 measured: the GPU and CPU medians, and no p99, which a pair cannot hold' {
+  $plan = Read-FrameBudget -Path $committed
+  $null -ne (Get-PairFloor $plan 'gpu' 'median') -and $null -ne (Get-PairFloor $plan 'cpu' 'median') -and
+    $null -eq (Get-PairFloor $plan 'gpu' 'p99') -and $null -eq (Get-PairFloor $plan 'cpu' 'p99')
+}
+
 Write-Host 'the script over summaries it did not fly'
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ("engine-frame-budget-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $scratch | Out-Null
