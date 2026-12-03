@@ -166,12 +166,19 @@ switch ($me) {
       $run = if ($k -lt $runs.Count) { $runs[$k] } else { @{ records = @('extra:passed') } }
       Log "test-start $preset $k"
       if ($run.ContainsKey('barrier')) {
-        # The wave's barrier: this run ends only once every suite named has started, so a wave run
-        # one after another, not side by side, shows as a barrier-timeout and not as a slow clock.
+        # The wave's barrier: this run ends only once every suite named has started. It waits on that
+        # condition and on no clock (T245): its 60 s deadline was the wave case's one clock, and the
+        # case failed once in 55 runs beside a Linux container build and never alone. A gate that ran wave
+        # one a suite at a time would leave the first waiting here for good, so that gate hangs the
+        # scenarios and CTest's TIMEOUT ends them red: slower, and still never a pass. The one other
+        # way out is the test run that owns the barrier being gone (GATE_STANDIN_OWNER, its pid), so a
+        # run that is stopped leaves nothing of the stand-in's waiting.
         Set-Content -LiteralPath (Join-Path $state "started-$preset") ''
-        $deadline = (Get-Date).AddSeconds(60)
+        $owner = [int]"0$env:GATE_STANDIN_OWNER"
+        $waited = $false
         while (@($run.barrier | Where-Object { -not (Test-Path -LiteralPath (Join-Path $state "started-$_")) }).Count) {
-          if ((Get-Date) -gt $deadline) { Log "barrier-timeout $preset"; break }
+          if (-not $waited) { Log "barrier-waiting $preset"; $waited = $true }
+          if ($owner -and -not (Get-Process -Id $owner -ErrorAction SilentlyContinue)) { Log "barrier-abandoned $preset"; break }
           Start-Sleep -Milliseconds 50
         }
       }
@@ -298,6 +305,7 @@ function Set-Scenario([string]$name, [hashtable]$scenario) {
   Write-Text $scenarioFile ($scenario | ConvertTo-Json -Depth 8)
   $env:GATE_STANDIN_SCENARIO = $scenarioFile
   $env:GATE_STANDIN_STATE = $state
+  $env:GATE_STANDIN_OWNER = "$PID"   # the barrier's one way out but its condition (T245)
   $state
 }
 
@@ -744,11 +752,12 @@ $n = 0; foreach ($t in 'water.1', 'water.2', 'tools.gate', 'tools.gate_scenarios
   }
   Test-That 'the waves: debug, minimal and no-ecs side by side (each waited at a barrier for the other two), then release once they have all ended' {
     # The barrier is the proof of side by side: a wave run one suite at a time would leave its first
-    # suite at the barrier until the deadline and log barrier-timeout. The order after it is the
-    # gate's own sequencing (release starts only after every wave-one process has exited).
+    # suite at the barrier for good (T245: a condition, no deadline), so the gate would never end
+    # here. The order after it is the gate's own sequencing (release starts only after every
+    # wave-one process has exited), read from the order of the calls, which no load can reorder.
     $lastEnd = Get-CallTime $g.Calls 'test-end msvc-(debug|minimal|no-ecs) [01]$' -Last   # the suites and their second looks; the weaker card comes later
     $release = Get-CallTime $g.Calls 'test-start msvc-release 0$'
-    ($g.Calls -match 'barrier-timeout').Count -eq 0 -and $release -gt $lastEnd -and
+    ($g.Calls -match 'barrier-(timeout|abandoned)').Count -eq 0 -and $release -gt $lastEnd -and
       @(Get-ChildItem -LiteralPath (Join-Path $base 'state-batchA') -Filter 'started-*').Count -eq 3
   }
   Test-That 'the off-configurations run with -SkipInvariantGpu, every suite with -Jobs 3, release with the apps'' set' {
@@ -782,7 +791,9 @@ $n = 0; foreach ($t in 'water.1', 'water.2', 'tools.gate', 'tools.gate_scenarios
     @('linux-gcc-release', 'linux-clang-debug', 'linux-clang-minimal' | Where-Object { $g.Out -match "LINUX $_ exit 0: 100% tests passed" }).Count -eq 3
   }
   $serverPid = if ($g.Out -match 'server leg started detached \((\d+)\)') { [int]$Matches[1] } else { 0 }
-  if ($serverPid) { Wait-Process -Id $serverPid -Timeout 120 -ErrorAction SilentlyContinue }
+  # Until the detached leg has ended, however long a loaded machine takes (T245: a 120 s timeout here
+  # was the scenarios' other clock); the stand-in leg ends by itself.
+  if ($serverPid) { Wait-Process -Id $serverPid -ErrorAction SilentlyContinue }
   Test-That 'the server leg ran detached, wrote a verdict of its own and is not part of the gate''s' {
     $sv = Get-Content -LiteralPath (Join-Path $g.Logs 'batchA-server.verdict.json') -Raw | ConvertFrom-Json
     $serverPid -gt 0 -and $sv.done -and $sv.presets.'linux-server'.ok -and ($g.Calls -match 'remote-build -Host stand-in-host -Preset linux-server -Test -Fetch').Count -eq 1 -and
@@ -1402,7 +1413,7 @@ exit 0
   }
 }
 finally {
-  Remove-Item Env:GATE_STANDIN_SCENARIO, Env:GATE_STANDIN_STATE -ErrorAction SilentlyContinue
+  Remove-Item Env:GATE_STANDIN_SCENARIO, Env:GATE_STANDIN_STATE, Env:GATE_STANDIN_OWNER -ErrorAction SilentlyContinue
   if ($failures.Count -gt 0 -or $KeepTemp) { Write-Host "kept: $base" }
   else { Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue }
 }

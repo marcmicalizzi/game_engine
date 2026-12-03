@@ -568,8 +568,16 @@ after-gate run, and the whole part took 653 s on 2026-11-30 with eight rows buil
 its mend added three (a busy end flight that waits for a held Linux leg, a red from a failed run
 and the gate of the same bytes that flies it again). With neither, the file runs both. The wave case proves
 side by side with a barrier, not a clock: each wave-one stand-in ends only once all three have
-started (a deadline of 60 s, logged as `barrier-timeout` if it passes), so a loaded machine slows it
-and cannot fail it.
+started. **The barrier waits on that condition and on no deadline** (T245): until batch 83 it gave
+up after 60 s and logged `barrier-timeout`, which failed the wave case once in 55 runs beside a
+Linux container build and never alone, so the case had a clock in it after all. Now a gate that
+ran wave one a suite at a time would leave its first suite at the barrier for good, the gate
+would never end, and CTest's TIMEOUT (3,000 s) ends the part red: slower, never a pass. Its one
+other way out is the test run that owns it being gone (`GATE_STANDIN_OWNER`, that run's pid, read
+every 50 ms; `barrier-abandoned` in the calls), so a run that is stopped leaves no stand-in
+waiting. The detached server leg is waited for to its end the same way, where a 120 s timeout was
+the scenarios' other clock. Nothing else in the part waits on time: every order it checks is read
+from the stand-ins' calls, which the gate sequences.
 
 ## Known limits
 
