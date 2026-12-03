@@ -618,7 +618,16 @@ function Format-OccupancyLines {
     $tie = if ($o.tie_checked) { 'tie checked' } else { 'tie NOT checked' }
     # A flight that waited for a quiet machine says how long (T266); one quiet at its first look, nothing.
     $qw = if ($e.PSObject.Properties['quiet_wait'] -and $e.quiet_wait -and [int]$e.quiet_wait.looks -gt 1) { [string]::Format($inv, ' (after {0:F0} s and {1} looks for a quiet machine)', [double]$e.quiet_wait.seconds, [int]$e.quiet_wait.looks) } else { '' }
-    [string]::Format($inv, '{0}{5}: {1} frames of {2:F2} ms, {3}; {4}', $head, $o.frames, [double]$o.frame_ms, $tie, ($zones -join ', '), $qw)
+    # The limit per pass where the flight was judged (T262): its state, what was over, the falls named.
+    $lim = ''
+    if ($e.PSObject.Properties['limits'] -and $e.limits -and $e.limits.state -and $e.limits.state -ne 'none') {
+      $l = $e.limits
+      $lim = "; limits $(if ($l.state -eq 'red') { 'RED' } else { $l.state })"
+      if (@($l.over).Count) { $lim += ": $(@($l.over) -join '; ')" }
+      if (@($l.falls).Count) { $lim += "; named: $(@($l.falls) -join '; ')" }
+      if (@($l.missing).Count) { $lim += "; no zone $(@($l.missing) -join ', ')" }
+    }
+    [string]::Format($inv, '{0}{5}: {1} frames of {2:F2} ms, {3}; {4}{6}', $head, $o.frames, [double]$o.frame_ms, $tie, ($zones -join ', '), $qw, $lim)
   }
 }
 

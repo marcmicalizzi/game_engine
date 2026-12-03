@@ -226,7 +226,13 @@ switch ($me) {
     if ($sc.ContainsKey('occupancy-malformed')) { Set-Content -LiteralPath (Join-Path $out 'occupancy.json') '{"entries":[{"id":"o1","state":"recorded","occupancy":{}}]}'; exit 0 }
     $zone = [ordered]@{ zone = 'resolve'; ms = 5.0; share_pct = 50.0; instants = 30; issue = @{ p50 = 15; p10 = 15; p90 = 15 }; warps = @{ p50 = 20; p10 = 20; p90 = 20 } }
     $entry = [ordered]@{ id = 'o1'; run = 'r1'; state = 'recorded'; why = ''; occupancy = [ordered]@{ state = 'dealt'; tie_checked = $true; frames = 3; frame_ms = 10.0; zones = @($zone) } }
-    Set-Content -LiteralPath (Join-Path $out 'occupancy.json') (ConvertTo-Json -InputObject ([ordered]@{ entries = @($entry) }) -Depth 8)
+    # 'occupancy-state' (T262): the step judged its flight's limits so (red, inconclusive), the resolve over.
+    $top = [ordered]@{ entries = @($entry) }
+    if ($sc.ContainsKey('occupancy-state')) {
+      $entry.limits = [ordered]@{ state = $sc['occupancy-state']; why = 'stand-in'; over = @('resolve 5.000 ms over its 4.000'); falls = @(); missing = @() }
+      $top = [ordered]@{ state = $sc['occupancy-state']; entries = @($entry) }
+    }
+    Set-Content -LiteralPath (Join-Path $out 'occupancy.json') (ConvertTo-Json -InputObject $top -Depth 8)
     exit 0
   }
   'export-game-sdk' {
@@ -846,6 +852,18 @@ try {
       -not (Test-Path -LiteralPath (Join-Path $kLeft 'profile.nsys-rep')) -and (Test-Path -LiteralPath (Join-Path $kLeft 'read.txt')) -and
       $k.Out -match 'OCCUPANCY raw file an earlier run left: batchStopped-occupancy.o1.profile\.nsys-rep \(10 bytes\), deleted'
   }
+  # T262: the limit per pass. A pass past its limit on a quiet machine is the gate's red, named; beside
+  # a busy machine it is the column's inconclusive and holds nothing.
+  $kr = Invoke-Gate 'batchKR' ($busyGreen + @{ budgets = 0; 'occupancy-state' = 'red' }) @('-Skip', 'linux')
+  Test-That 'a pass past its limit on a quiet machine: the gate is red by occupancy, the line says what was over (T262)' {
+    $kr.Code -eq 1 -and ($kr.Verdict.red -contains 'occupancy') -and $kr.Verdict.occupancy.state -eq 'red' -and
+      $kr.Out -match 'OCCUPANCY o1: recorded: 3 frames of 10\.00 ms, tie checked; resolve 5\.00 ms \(15% issue / 20% warps\); limits RED: resolve 5\.000 ms over its 4\.000' -and $kr.Out -match 'OCCUPANCY RED'
+  }
+  $ki = Invoke-Gate 'batchKI' ($busyGreen + @{ budgets = 0; 'occupancy-state' = 'inconclusive' }) @('-Skip', 'linux')
+  Test-That 'the same beside a busy machine: the column inconclusive, the gate green, no state among states (T262)' {
+    $ki.Code -eq 0 -and $ki.Verdict.green -and $ki.Verdict.occupancy.state -eq 'inconclusive' -and -not $ki.Verdict.states.PSObject.Properties['occupancy'] -and
+      $ki.Out -match 'limits inconclusive: resolve 5\.000 ms over its 4\.000' -and $ki.Out -match 'inconclusive, holds nothing'
+  }
   $kl = Invoke-Gate 'batchKL' ($busyGreen + @{ budgets = @(@{ exit = 4; busy = @('r1') }, @{ exit = 0 }); 'linux-hold' = @{ 'linux-clang-minimal' = 4000 } })
   Test-That 'the end flight waits for the Linux leg: no container of the gate''s runs beside it (T252, S1)' {
     $end = Get-CallTime $kl.Calls 'frame-budget -Preset msvc-release -Run r1 '
@@ -1048,10 +1066,13 @@ exit $LASTEXITCODE
   $flight = { param($id) '{"id":"' + $id + '","run":"r1","width":64,"height":64,"args":["--tunable","x=1"],"delay_s":1,"duration_s":1,"warm_frames":0,' + $quiet + '}' }
   # `noisy` (T266): a card never quiet by its own check (busy at 0 % or more), looked at every second
   # for at most two: not run, the lock never asked for.
+  # `present` carries limits (T262) its zones keep, but trace's warps (50) under its 60 at the same
+  # milliseconds, and a CPU never busy (101 %): judged green, the fall named.
+  $present = (& $flight 'present'); $present = $present.Substring(0, $present.Length - 1) + ',"limits":{"max_cpu_pct":101,"frame_ms":11,"zones":{"resolve":{"ms":6,"issue":10,"warps":10},"trace":{"ms":3,"issue":10,"warps":60}}}}'
   $noisy = '{"id":"noisy","run":"r1","width":64,"height":64,"delay_s":1,"duration_s":1,"warm_frames":0,"quiet":{"min_free_gb":0,"min_card_free_gb":0,"max_busy_pct":0,"wait_s":2,"look_s":1}}'
   Write-Text (Join-Path $repo 'content/budgets/frame-budgets.json') ('{"format":"engine.frame-budgets.v2","machine":{"device":"stand-in"},' +
     '"tolerance":{"gpu":{"median":{"pct":10,"ms":0.05},"p99":{"pct":20,"ms":0.4}},"cpu":{"median":{"pct":25,"ms":0.1},"p99":{"pct":50,"ms":0.5}}},' +
-    '"occupancy":[' + ((& $flight 'present'), (& $flight 'refuse'), (& $flight 'noframes'), (& $flight 'lockbusy'), $noisy -join ',') + '],' +
+    '"occupancy":[' + ($present, (& $flight 'refuse'), (& $flight 'noframes'), (& $flight 'lockbusy'), $noisy -join ',') + '],' +
     '"runs":[{"id":"r1","scene":"content/test-scenes/s/scene.json","path":"content/test-scenes/s/path.json","width":16,"height":16,' +
     '"budgets":{"unlocked":{"gpu_ms":{"total":{"median":1,"p99":2}},"baseline":{"by":"t","reason":"t","date":"2026-12-01"}}}}]}')
   Write-Text (Join-Path $repo 'content/test-scenes/s/scene.json') '{}'
@@ -1151,6 +1172,13 @@ exit 0
       $n.state -eq 'not run' -and $n.why -match 'not quiet within 2 s \(\d+ looks 1 s apart; the last: the card 0 % busy, 30\.3 GB of it free' -and $n.why -match 'the lock was not asked for' -and
         -not $n.quiet_wait.quiet -and $n.quiet_wait.looks -ge 2 -and @($n.quiet_wait.seen).Count -eq $n.quiet_wait.looks -and -not (@($n.quiet_wait.seen) | Where-Object { $_.quiet }) -and
         ($q1.Calls -match 'nsys profile noisy').Count -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $qOut 'noisy/state.txt'))
+    }
+    Test-That 'limits judged through the real tool: green, the fall at the same milliseconds named, the CPU read at both ends (T262)' {
+      $l = $byId['present'].limits
+      $l.state -eq 'green' -and -not $l.busy -and $l.busy_why -match '^the CPU at start \d+ %, end \d+ %, under 101 %' -and @($l.over).Count -eq 0 -and
+        (@($l.falls) -join ';') -eq 'trace warps in flight 50% under its 60% at the same milliseconds' -and $q1.Verdict.occupancy.state -eq 'green' -and
+        $q1.Out -match 'OCCUPANCY present: recorded: .*; limits green; named: trace warps in flight 50% under its 60% at the same milliseconds' -and
+        $null -eq $byId['refuse'].limits
     }
     Test-That 'a machine quiet at the first look: one look, no wait, then the flight (T266)' {
       $byId['present'].quiet_wait.quiet -and $byId['present'].quiet_wait.looks -eq 1 -and $byId['present'].quiet_wait.seen[0].busy_pct -eq 0 -and $byId['present'].quiet_wait.seen[0].card_free_gb -ge 30

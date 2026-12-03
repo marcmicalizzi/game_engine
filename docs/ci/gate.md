@@ -288,9 +288,10 @@ Linux leg and the other builds start, so in the same quiet minutes, the gate run
   frame, instants, SM issue and warps in flight (median and 10th to 90th), pixel, compute and vtg
   warps, SMs active, DRAM read and write, beside the tie's words (checked or not). The board's watts
   over the measured frames are beside it (`power.json`, T259's sampler in `record`).
-- **A recorded column that decides nothing.** The verdict's `occupancy` holds `recorded`, the step's
-  exit and seconds, its folder, and per entry its `state` and table; it has no state among
-  `states`, is never red and never inconclusive, and the console prints one line a flight
+- **A recorded column that decides only through its limits.** The verdict's `occupancy` holds
+  `recorded`, its `state` over the flights' limits (T262, below), the step's exit and seconds, its
+  folder, and per entry its `state`, table and `limits`; it has no state among `states`, is red only
+  when a pass is past its limit on a quiet machine, and the console prints one line a flight
   (`OCCUPANCY <id>: recorded: <n> frames of <ms> ms, tie checked; <zone> <ms> (<issue>% issue / <warps>% warps), ...`).
   An entry that did not record says why in one line: `not run` (the capture tool absent; nsys
   refusing for a permission, its own line kept, never retried, never elevated, no registry write;
@@ -327,8 +328,11 @@ Linux leg and the other builds start, so in the same quiet minutes, the gate run
   A gate stopped or killed while nsys writes leaves its report, so **every gate first sweeps each
   `*-occupancy` folder of its `-Logs`**, whether or not it flies the step, and names what it deleted
   in `occupancy_raw_swept_at_start`; a `-Logs` no later gate uses keeps what a stopped one left.
-- **A limit is not set yet.** A limit per pass comes once three flights of one binary give the floor
-  between flights; until then the column is read by eye against the last gates' (below).
+- **A limit per pass** (T262; below, "The limit per pass"): a flight whose budget entry carries
+  `limits` is judged, and the column's `state` is `red` (a pass past its limit on a quiet machine,
+  the gate's red, named `occupancy`), `inconclusive` (the same beside a busy machine: it holds
+  nothing, has no state among `states` and never makes the gate's exit 4), `green`, or `none` (no
+  limits, nothing dealt).
 - **What it costs a gate** (2026-12-01, T260's flights of its slot's `msvc-release` engine-view, the
   machine shared with other rows' forest flights and builds, so every figure an upper bound):
   inside its one lease, a warm-up of 3.4 s on a warm driver cache, then the flight and nsys writing
@@ -360,10 +364,67 @@ blas | 0.063 / 0.063 / 0.063 | 12 / 12 / 11 | 33 / 32 / 30 | 4 / 4 / 4
 The floor: the resolve, the bounce's sample, the builds and `motion` within 1 % in milliseconds and
 one point in issue; `trace` 5 % and `accumulate` 7 % in milliseconds, `accumulate` six points in
 issue and five in warps (the third flight, beside the busiest CPU), and `gi fold` four points in
-warps. A limit per pass would sit outside that (roadmap T262). What it says is what the forest says at a quarter of the cost:
+warps. The limit per pass sits outside that and more (below). What it says is what the forest says at a quarter of the cost:
 the resolve holds 40 % of the frame at a fifth of the warp slots, `trace` fills 58 % of them and
 issues on 11 % of cycles (waiting on traversal), `accumulate` is the one pass that issues on half
 its cycles. A quarter of the instants fall between frames (the frame thread's gaps at 4 ms).
+
+### The limit per pass
+
+**Seven flights of one scene, and what moves between them** (roadmap T262). T260's three above
+(its slot's binary, 2026-12-01 at 22:23 to 22:55, beside 69 to 82 % of others' CPU); the first gate's
+step (b82, 2026-12-02 at six, main's code, its own quiet check); and three the coordinator flew
+through the gate's own command on a quiet machine that night (21:42, 21:45 and 21:49, the gate
+worktree at main's code, read from their `occupancy.json` alone). Every figure the median over a
+flight's 1,317 to 1,466 frames, the tie checked by the labels in each:
+
+zone | ms: T260 ×3 / b82 / quiet ×3 | SM issue % | warps in flight %
+---|---|---|---
+the frame | 4.045 4.073 4.087 / 4.107 / 4.532 4.690 4.578 | |
+resolve | 1.639 1.633 1.641 / 1.628 / 1.763 1.817 1.787 | 26 26 26 / 26 / 25 24 25 | 20 in all seven
+accumulate | 0.701 0.700 0.751 / 0.795 / 0.893 0.940 0.909 | 54 53 48 / 48 / 46 44 45 | 53 52 48 / 50 / 47 45 46
+trace | 0.653 0.686 0.655 / 0.653 / 0.717 0.732 0.718 | 11 11 11 / 11 / 11 10 10 | 58 58 55 / 52 / 48 51 49
+gi sample | 0.369 0.368 0.373 / 0.369 / 0.427 0.440 0.433 | 25 25 25 / 25 / 24 24 24 | 38 38 37 / 37 / 35 35 34
+gi fold | 0.102 0.101 0.107 / 0.106 / 0.118 0.120 0.116 | 19 19 19 / 20 / 19 18 18 | 32 32 28 / 31 / 30 31 28
+
+The board drew 439, 447 and 439 W, then 447, then 426, 418 and 418, at 98 to 99 % busy;
+the card's memory in use was 6.4 GB at the gate and 8.0 to 8.5 GB that night (others' allocations
+included). **Within one session the floor is narrow**: the three quiet flights hold every pass
+within 2 to 5 % in milliseconds and three points in issue and warps, and `accumulate`'s spread there
+is 5 % and two points of issue against T260's 7 % and six beside a busy CPU, so most of that spread
+was the machine's. **Between sessions it is not**: the same code read every pass 8 to 19 % slower
+that night than at six in the morning (the frame 10 to 14 %), at 5 to 7 % fewer watts, on a machine its own check called quiet,
+and `accumulate` 34 % from its fastest flight to its slowest (0.700 to 0.940 ms) while its issue fell
+ten points. A limit set on one session's floor would turn a later gate red by the hour. The shares
+move less: the resolve's warps are 20 % in all seven and its issue 24 to 26, `trace`'s issue 10 to 11.
+
+**The limits** (`limits` in the budget file's occupancy entry, set from those seven): the frame and each
+zone of 0.1 ms or more at most a tenth past the slowest milliseconds seen (the frame 5.159, the
+resolve 1.999, `accumulate` 1.034, `trace` 0.805, `gi sample` 0.484, `gi fold` 0.132), its SM issue
+and warps in flight at least three points under the lowest seen (the resolve 21 and 17,
+`accumulate` 41 and 42, `trace` 7 and 45, `gi sample` 21 and 31, `gi fold` 15 and 25).
+`tools/gpu-pass-metrics.ps1`'s `Test-OccupancyLimits` judges a recorded flight: a zone or the frame
+past its milliseconds is over, and a share under its limit in a zone that is over is counted with it;
+**a share under its limit at milliseconds within theirs is named as a fall at the same milliseconds**,
+as a fall in watts is ([bench](../subsystems/bench.md#the-cards-watts-beside-a-flight)), and holds
+nothing; a zone the limits name that the table lacks is named under `missing`. **Over is red only on
+a quiet machine**: the wrapper stamps the CPU's load at the flight's two ends in `state.txt`, and
+either at `max_cpu_pct` (50) or more, or a load not read at both ends, is busy, and over beside it is
+`inconclusive`. 50 % is a choice between T260's busy flights (69 to 82 %) and nothing: the quiet
+flights' CPU was not read here. The console line carries it (`...; limits RED: resolve 2.100 ms over
+its 1.999`, or `limits green; named: trace warps in flight 40% under its 45% at the same
+milliseconds`). Held by `tools.gpu_pass_metrics` (synthetic entries over each outcome, the budget
+file's own limits judging all seven flights green, the CPU stamps read) and `tools.gate_scenarios`
+(a red step making the gate red by name, an inconclusive one leaving it green, a flight judged green
+with a fall named through the real tool).
+
+**What the limits do not settle.** A slowing under a tenth past the slowest session is read by eye
+against the table above, and so is `accumulate`'s: its milliseconds and issue moved further between
+sessions than any other pass, more than its spread within one, so three flights in one session do
+not settle it. What would: the card's clocks beside each flight (`clocks.sm`, `clocks.mem`, which the
+board-power sampler does not read), and three flights at each of two hours with nothing else resident
+on the card, so a session's shift is told from a binary's. Refit the limits when a binary moves a pass
+on purpose, with the flights that show it, in the commit that moves it.
 
 The budgets' watts are a recorded column too (T259): `budgets.board_power` carries each run's
 `BoardPower` block from the flight's `report.json` (the end flight's for the runs flown again),

@@ -401,6 +401,58 @@ try {
   Test-That 'no nvidia-smi: the card is not looked at, as the flight''s own check reads it (T266)' { $wq.quiet -and $wq.looks -eq 1 -and $null -eq $wq.seen[0].busy_pct }
   Test-That 'the gate action waits before the record, and a wait never quiet asks for no lock (T266)' { $src = Get-Content $tool -Raw; $src.IndexOf('$e.quiet_wait = Wait-QuietCard') -gt 0 -and $src.IndexOf('$e.quiet_wait = Wait-QuietCard') -lt $src.IndexOf('$said = @(& $PSCommandPath record @rec') }
 
+  # T262: the limit per pass and statistic over synthetic entries, and whether a flight flew beside a
+  # busy machine from the wrapper's stamps. The functions are the tool's own, taken from its text.
+  foreach ($n in 'Test-OccupancyLimits', 'Get-FlightBusy') {
+    $fn = $ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq $n }, $true) | Select-Object -First 1
+    Invoke-Expression $fn.Extent.Text
+  }
+  $lim = '{"frame_ms":5.159,"zones":{"resolve":{"ms":1.999,"issue":21,"warps":17},"trace":{"ms":0.805,"issue":7,"warps":45}}}' | ConvertFrom-Json
+  $occOf = { param([double]$frame, $rows) [pscustomobject]@{ state = 'dealt'; frame_ms = $frame; zones = @($rows | ForEach-Object { [pscustomobject]@{ zone = $_[0]; ms = $_[1]; issue = [pscustomobject]@{ p50 = $_[2] }; warps = [pscustomobject]@{ p50 = $_[3] } } }) } }
+  $within = & $occOf 4.6 @(@('resolve', 1.8, 25, 20), @('trace', 0.72, 10, 49))
+  $j = Test-OccupancyLimits -Occupancy $within -Limits $lim -BusyWhy 'q'
+  Test-That 'every pass within its limits: green, nothing over, nothing named (T262)' { $j.state -eq 'green' -and @($j.over).Count -eq 0 -and @($j.falls).Count -eq 0 }
+  $slow = & $occOf 4.9 @(@('resolve', 2.1, 18, 20), @('trace', 0.72, 10, 49))
+  $j = Test-OccupancyLimits -Occupancy $slow -Limits $lim -BusyWhy 'the CPU at start 5 %, end 6 %, under 50 %'
+  Test-That 'a pass past its milliseconds on a quiet machine: red, its share under its limit counted with it, not named as a fall (T262)' {
+    $j.state -eq 'red' -and (@($j.over) -join '; ') -eq 'resolve 2.100 ms over its 1.999; resolve SM issue 18% under its 21%' -and @($j.falls).Count -eq 0 -and $j.why -match '^over on a quiet machine \(the CPU at start 5'
+  }
+  $j = Test-OccupancyLimits -Occupancy $slow -Limits $lim -Busy $true -BusyWhy 'the CPU at start 70 %, end 82 %, at 50 % or more'
+  Test-That 'the same beside a busy machine: inconclusive, never red (T262)' { $j.state -eq 'inconclusive' -and $j.why -match '^over beside a busy machine' -and @($j.over).Count -eq 2 }
+  $fall = & $occOf 4.6 @(@('resolve', 1.8, 25, 20), @('trace', 0.72, 10, 40))
+  $j = Test-OccupancyLimits -Occupancy $fall -Limits $lim
+  Test-That 'a fall in warps at the same milliseconds is named and holds nothing (T262)' { $j.state -eq 'green' -and (@($j.falls) -join ';') -eq 'trace warps in flight 40% under its 45% at the same milliseconds' -and $j.why -match 'named: trace warps' }
+  $j = Test-OccupancyLimits -Occupancy (& $occOf 5.3 @(, @('resolve', 1.8, 25, 20))) -Limits $lim
+  Test-That 'the frame past its milliseconds is over; a zone the table lacks is named, not over (T262)' { $j.state -eq 'red' -and (@($j.over) -join ';') -eq 'the frame 5.300 ms over its 5.159' -and (@($j.missing) -join ',') -eq 'trace' -and $j.why -match 'no zone trace' }
+  $j = Test-OccupancyLimits -Occupancy ([pscustomobject]@{ state = 'none'; zones = @() }) -Limits $lim
+  Test-That 'nothing dealt, or no limits: none (T262)' { $j.state -eq 'none' -and (Test-OccupancyLimits -Occupancy $within -Limits $null).state -eq 'none' }
+  # The budget file's own limits hold the seven flights they were set from (T260's three of
+  # 2026-12-01, gate b82's of 2026-12-02 at six, the three quiet flights of that night): each green.
+  $budgetFile = Join-Path (Split-Path $PSScriptRoot) 'content/budgets/frame-budgets.json'
+  $real = @((Get-Content -LiteralPath $budgetFile -Raw | ConvertFrom-Json).occupancy | Where-Object { $_.id -eq 'static-4k-rt-bounce' })[0].limits
+  $seven = @(
+    @(4.045, @('resolve', 1.639, 26, 20), @('accumulate', 0.701, 54, 53), @('trace', 0.653, 11, 58), @('gi sample', 0.369, 25, 38), @('gi fold', 0.102, 19, 32)),
+    @(4.073, @('resolve', 1.633, 26, 20), @('accumulate', 0.700, 53, 52), @('trace', 0.686, 11, 58), @('gi sample', 0.368, 25, 38), @('gi fold', 0.101, 19, 32)),
+    @(4.087, @('resolve', 1.641, 26, 20), @('accumulate', 0.751, 48, 48), @('trace', 0.655, 11, 55), @('gi sample', 0.373, 25, 37), @('gi fold', 0.107, 19, 28)),
+    @(4.107, @('resolve', 1.628, 26, 20), @('accumulate', 0.795, 48, 50), @('trace', 0.653, 11, 52), @('gi sample', 0.369, 25, 37), @('gi fold', 0.106, 20, 31)),
+    @(4.532, @('resolve', 1.763, 25, 20), @('accumulate', 0.893, 46, 47), @('trace', 0.717, 11, 48), @('gi sample', 0.427, 24, 35), @('gi fold', 0.118, 19, 30)),
+    @(4.690, @('resolve', 1.817, 24, 20), @('accumulate', 0.940, 44, 45), @('trace', 0.732, 10, 51), @('gi sample', 0.440, 24, 35), @('gi fold', 0.120, 18, 31)),
+    @(4.578, @('resolve', 1.787, 25, 20), @('accumulate', 0.909, 45, 46), @('trace', 0.718, 10, 49), @('gi sample', 0.433, 24, 34), @('gi fold', 0.116, 18, 28)))
+  $states = @($seven | ForEach-Object { $x = $_; (Test-OccupancyLimits -Occupancy (& $occOf $x[0] @($x | Select-Object -Skip 1)) -Limits $real).state })
+  Test-That 'the budget file''s limits judge each of the seven flights they were set from green, every one of five passes named (T262)' {
+    ($states -join ',') -eq 'green,green,green,green,green,green,green' -and @($real.zones.PSObject.Properties).Count -eq 5 -and $real.frame_ms -gt 4.69
+  }
+  $sf = Join-Path $ll 'state.txt'
+  Set-Content -LiteralPath $sf @('start 2026-12-02T21:42:22 free_physical_gb=40.1 cpu_pct=12 gpu=3, 6582, 32607, 30', 'scrubbed 0 variables', 'end 2026-12-02T21:43:07 free_physical_gb=39.0 cpu_pct=20 gpu=99, 8000, 32607, 400')
+  $b1 = Get-FlightBusy -StateFile $sf -MaxCpuPct 50
+  Set-Content -LiteralPath $sf @('start x cpu_pct=12 gpu=3', 'end x cpu_pct=70 gpu=99')
+  $b2 = Get-FlightBusy -StateFile $sf -MaxCpuPct 50
+  Set-Content -LiteralPath $sf @('start x cpu_pct=12 gpu=3')
+  $b3 = Get-FlightBusy -StateFile $sf -MaxCpuPct 50
+  Test-That 'the CPU read at both ends: quiet under the limit, busy at it at either end, busy when not read at both (T262)' {
+    -not $b1.busy -and $b1.why -eq 'the CPU at start 12 %, end 20 %, under 50 %' -and $b2.busy -and $b2.why -match 'end 70 %, at 50 % or more' -and $b3.busy -and $b3.why -match 'not read at both ends'
+  }
+
   Test-That 'record reads the summary with it, never Get-Content -Tail (T267)' { $src = Get-Content $tool -Raw; $src -match '\(Read-LastLine -Path "\$Out\\frames\.jsonl"\)\.Line' -and $src -notmatch 'frames\.jsonl"\s+-Tail' }
 }
 finally {

@@ -102,6 +102,8 @@
           failed). Each flight's raw files are deleted in a `finally` on every way out, and named.
           Before the lock, a bounded wait for a quiet machine (T266): a look every `quiet.look_s` (30)
           for at most `quiet.wait_s` (300), kept in the entry as `quiet_wait`; never quiet is not run.
+          A flight whose entry carries `limits` is judged by Test-OccupancyLimits (T262): the entry's
+          `limits.state` and the step's `state`, red (over on a quiet machine), inconclusive, green, none.
   read -DropRaw deletes the raw files once read, whatever the read did (the coordinator's forest read).
   read takes GB20x's general set or its top-level set (`record -MetricSet gb20x-top`) from one table of
           their names (T267), names the set in its first line and in -ZonesJson, and prints the
@@ -304,6 +306,65 @@ function Wait-QuietCard {
               needs = "physical memory free at least $MinFreeGb GB, the card under $MaxBusyPct % busy and at least $MinCardFreeGb GB of it free"; seen = $seen.ToArray() }
 }
 
+# Whether a flight flew beside a busy machine (T262): the wrapper's `state.txt` stamps the machine's
+# CPU load at the launch's two ends (`start ... cpu_pct=<n>`, `end ... cpu_pct=<n>`); either at
+# -MaxCpuPct or more is busy, and a load not read is not known quiet, so it reads as busy too.
+function Get-FlightBusy {
+  param([string]$StateFile, [double]$MaxCpuPct = 50)
+  $cpu = @()
+  if ($StateFile -and (Test-Path -LiteralPath $StateFile)) {
+    foreach ($l in Get-Content -LiteralPath $StateFile) { $m = [regex]::Match($l, '^(start|end) .*\bcpu_pct=([0-9.]+)'); if ($m.Success) { $cpu += , @($m.Groups[1].Value, [double]$m.Groups[2].Value) } }
+  }
+  if ($cpu.Count -lt 2) { return [pscustomobject]@{ busy = $true; why = "the machine's CPU load was not read at both ends of the flight ($($cpu.Count) of 2)" } }
+  $hot = @($cpu | Where-Object { $_[1] -ge $MaxCpuPct })
+  $said = (@($cpu | ForEach-Object { '{0} {1:F0} %' -f $_[0], $_[1] }) -join ', ')
+  if ($hot.Count) { return [pscustomobject]@{ busy = $true; why = "the CPU at $said, at $MaxCpuPct % or more" } }
+  [pscustomobject]@{ busy = $false; why = "the CPU at $said, under $MaxCpuPct %" }
+}
+
+# **A limit per pass and statistic** (T262; docs/ci/gate.md, "The limit per pass"). The budget file's
+# occupancy flight carries `limits`: the frame's milliseconds at most (`frame_ms`), and per zone its
+# milliseconds at most (`ms`) and its SM issue and warps in flight at least (`issue`, `warps`, the
+# median's share, %), each outside the floor seven flights of one scene gave. A zone or the frame past
+# its milliseconds, or a share under its limit in a zone past its milliseconds, is `over`; a share under
+# its limit at milliseconds within theirs is a fall at the same milliseconds, named as a fall in watts is
+# and holding nothing. Over is `red` on a quiet machine and `inconclusive` beside a busy one; nothing
+# over is `green`; a zone the limits name and the table lacks is named under `missing`; no table dealt,
+# or no limits, is `none`. Culture-free: the invariant culture is the tool's.
+function Test-OccupancyLimits {
+  param($Occupancy, $Limits, [bool]$Busy = $false, [string]$BusyWhy = '')
+  $r = [ordered]@{ state = 'none'; why = ''; over = @(); falls = @(); missing = @(); busy = $Busy; busy_why = $BusyWhy }
+  $has = { param($o, $n) $null -ne $o -and $o.PSObject.Properties[$n] -and $null -ne $o.$n }
+  if (-not $Limits) { $r.why = 'the flight names no limits'; return $r }
+  if (-not $Occupancy -or "$($Occupancy.state)" -ne 'dealt') { $r.why = 'nothing was dealt to judge'; return $r }
+  $over = [Collections.Generic.List[string]]::new(); $falls = [Collections.Generic.List[string]]::new(); $missing = [Collections.Generic.List[string]]::new()
+  if ((& $has $Limits 'frame_ms') -and (& $has $Occupancy 'frame_ms') -and [double]$Occupancy.frame_ms -gt [double]$Limits.frame_ms) {
+    $over.Add(('the frame {0:F3} ms over its {1:F3}' -f [double]$Occupancy.frame_ms, [double]$Limits.frame_ms))
+  }
+  if (& $has $Limits 'zones') {
+    foreach ($p in $Limits.zones.PSObject.Properties) {
+      $lim = $p.Value; $z = @($Occupancy.zones | Where-Object { $_.zone -eq $p.Name }) | Select-Object -First 1
+      if (-not $z -or $null -eq $z.ms) { $missing.Add($p.Name); continue }
+      $msOver = (& $has $lim 'ms') -and [double]$z.ms -gt [double]$lim.ms
+      if ($msOver) { $over.Add(('{0} {1:F3} ms over its {2:F3}' -f $p.Name, [double]$z.ms, [double]$lim.ms)) }
+      foreach ($s in 'issue', 'warps') {
+        if (-not (& $has $lim $s) -or -not (& $has $z $s) -or -not (& $has $z.$s 'p50')) { continue }
+        if ([double]$z.$s.p50 -lt [double]$lim.$s) {
+          $t = '{0} {1} {2:F0}% under its {3:F0}%' -f $p.Name, $(if ($s -eq 'issue') { 'SM issue' } else { 'warps in flight' }), [double]$z.$s.p50, [double]$lim.$s
+          if ($msOver) { $over.Add($t) } else { $falls.Add($t + ' at the same milliseconds') }
+        }
+      }
+    }
+  }
+  $r.over = $over.ToArray(); $r.falls = $falls.ToArray(); $r.missing = $missing.ToArray()
+  if ($over.Count) {
+    $r.state = if ($Busy) { 'inconclusive' } else { 'red' }
+    $r.why = if ($Busy) { "over beside a busy machine ($BusyWhy): $($over -join '; ')" } else { "over on a quiet machine ($BusyWhy): $($over -join '; ')" }
+  } else { $r.state = 'green'; $r.why = 'every pass within its limits' + $(if ($falls.Count) { "; named: $($falls -join '; ')" } else { '' }) }
+  if ($missing.Count) { $r.why += "; the table has no zone $($missing -join ', ') the limits name" }
+  return $r
+}
+
 if ($Action -eq 'record') {
   if (-not $Exe -or -not (Test-Path $Exe)) { throw "-Exe: engine-view.exe not found ($Exe)" }
   if (-not $CameraPath -or -not (Test-Path $CameraPath)) { throw "-CameraPath not found ($CameraPath)" }
@@ -460,7 +521,7 @@ if ($Action -eq 'gate') {
   New-Item -ItemType Directory -Force $Out | Out-Null
   $Out = (Resolve-Path $Out).Path
   $clock = [Diagnostics.Stopwatch]::StartNew()
-  $all = [ordered]@{ format = 'engine.gate-occupancy.v1'; started = (Get-Date).ToString('s'); budget = $Budget; entries = @(); seconds = 0 }
+  $all = [ordered]@{ format = 'engine.gate-occupancy.v1'; started = (Get-Date).ToString('s'); budget = $Budget; state = 'none'; entries = @(); seconds = 0 }
   $plan = Read-FrameBudget -Path $Budget
   $flights = if ($plan.PSObject.Properties['occupancy']) { @($plan.occupancy) } else { @() }
   $isWin = $IsWindows -or ($env:OS -eq 'Windows_NT')
@@ -472,7 +533,7 @@ if ($Action -eq 'gate') {
   $env:ENGINE_DEFAULT_MATERIALS = '0'
   $entries = foreach ($f in $flights) {
     $e = [ordered]@{ id = "$($f.id)"; run = "$($f.run)"; state = 'failed'; why = ''; lines = @(); quiet_wait = $null; seconds_lock_wait = $null; seconds_warm = $null; seconds_record = 0; seconds_read = 0
-                     occupancy = $null; board_power = $null; raw_deleted = @(); raw_bytes = 0 }
+                     occupancy = $null; limits = $null; board_power = $null; raw_deleted = @(); raw_bytes = 0 }
     $dir = Join-Path $Out $e.id
     try {
       if ($nsysWhy) { $e.state = 'not run'; $e.why = $nsysWhy; continue }
@@ -547,6 +608,12 @@ if ($Action -eq 'gate') {
       $read | Set-Content -LiteralPath (Join-Path $dir 'read.txt')
       if (-not (Test-Path -LiteralPath $zj)) { $e.why = "read exited $code and wrote no table"; $e.lines = @($read | Select-Object -Last 6); continue }
       $e.occupancy = Get-Content -LiteralPath $zj -Raw | ConvertFrom-Json
+      # The limit per pass (T262): judged where the flight names limits, the machine's CPU from the wrapper's stamps.
+      if ($f.PSObject.Properties['limits'] -and $f.limits) {
+        $maxCpu = if ($f.limits.PSObject.Properties['max_cpu_pct']) { [double]$f.limits.max_cpu_pct } else { 50 }
+        $b = Get-FlightBusy -StateFile (Join-Path $dir 'state.txt') -MaxCpuPct $maxCpu
+        $e.limits = Test-OccupancyLimits -Occupancy $e.occupancy -Limits $f.limits -Busy $b.busy -BusyWhy $b.why
+      }
       if ($e.occupancy.state -eq 'dealt') { $e.state = 'recorded' }
       elseif ($e.occupancy.state -eq 'refused') { $e.why = "the read by starts refused: $($e.occupancy.why)" }
       else { $e.state = 'no frames'; $e.why = $e.occupancy.why }
@@ -559,6 +626,10 @@ if ($Action -eq 'gate') {
     }
   }
   if ($flights.Count) { $all.entries = @($entries) }
+  # The step's state over its flights' limits (T262): red if any is red, else inconclusive, else green;
+  # none when no flight was judged.
+  $judged = @($all.entries | ForEach-Object { if ($_.Contains('limits') -and $_.limits) { $_.limits.state } })
+  $all.state = if ($judged -contains 'red') { 'red' } elseif ($judged -contains 'inconclusive') { 'inconclusive' } elseif ($judged -contains 'green') { 'green' } else { 'none' }
   $all.seconds = [math]::Round($clock.Elapsed.TotalSeconds, 1)
   [IO.File]::WriteAllText((Join-Path $Out 'occupancy.json'), ($all | ConvertTo-Json -Depth 10), [Text.UTF8Encoding]::new($false))
   foreach ($e in $all.entries) {

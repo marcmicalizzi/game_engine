@@ -20,7 +20,7 @@
     3. the release build, then the frame budgets alone (T252): carried by their bytes from an
        earlier verdict when the release engine-view and everything they read are the same bytes,
        else flown; then the card's occupancy by pass (T260: the budget file's occupancy flights
-       under Nsight, read by starts, a recorded column of the verdict that decides nothing, its raw
+       under Nsight, read by starts, a column of the verdict red only for a pass past its limit on a quiet machine (T262), its raw
        capture files deleted; -Skip occupancy leaves it out); then the Linux leg (the three containers, one after another) started beside
        everything below, and the other three Windows builds (configured if the preset has no build
        tree, three attempts each, each after a short wait for memory to spare);
@@ -434,14 +434,19 @@ function Invoke-Occupancy {
     $occ = $null
     if (Test-Path -LiteralPath $file) { try { $occ = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json } catch { $occ = $null } }
     $left = @(Remove-CaptureRaw -Dir $out)
-    $record = [ordered]@{ recorded = $(if ($occ) { 'yes' } else { 'not run' }); exit = $code; seconds = $seconds; out = $out
+    # The limit per pass (T262): the step's `state` over its flights' limits. Red, a pass past its limit
+    # on a quiet machine, is the gate's red; inconclusive (beside a busy machine), green and none (no
+    # limits, nothing judged) hold nothing.
+    $state = if ($occ -and $occ.PSObject.Properties['state'] -and $occ.state) { "$($occ.state)" } else { 'none' }
+    $record = [ordered]@{ recorded = $(if ($occ) { 'yes' } else { 'not run' }); state = $state; exit = $code; seconds = $seconds; out = $out
                           why = $(if ($occ) { '' } else { "the step exited $code and wrote no occupancy.json (its log: $(Join-Path $Logs "$Batch-occupancy.log"))" })
                           entries = $(if ($occ) { @($occ.entries) } else { @() })
                           raw_left_by_the_step = @($left | ForEach-Object { [ordered]@{ name = $_.Name; bytes = $_.Bytes; deleted = -not $_.Left; error = $_.Left } }) }
     $script:result.occupancy = $record
     if ($occ) { Format-OccupancyLines $occ } else { "OCCUPANCY not run: $($record.why)" }
     foreach ($l in $left) { "OCCUPANCY raw file left by the step: $($l.Name) ($($l.Bytes) bytes), $(if ($l.Left) { "NOT deleted: $($l.Left)" } else { 'deleted by the gate' })" }
-    "OCCUPANCY done in $seconds s (recorded, decides nothing) $(Stamp)"
+    if ($state -eq 'red') { $red.Add('occupancy'); "OCCUPANCY RED: a pass past its limit on a quiet machine $(Stamp)" }
+    "OCCUPANCY done in $seconds s ($(switch ($state) { 'red' { 'red' } 'inconclusive' { 'over beside a busy machine: inconclusive, holds nothing' } 'green' { 'within its limits' } default { 'recorded, no limit judged' } })) $(Stamp)"
   } catch {
     $why = "the step threw: $($_.Exception.Message)"
     if ($script:result.Contains('occupancy') -and $script:result.occupancy -is [Collections.IDictionary]) { $script:result.occupancy.recorded = 'failed'; $script:result.occupancy.why = $why }
