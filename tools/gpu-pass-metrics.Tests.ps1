@@ -185,18 +185,33 @@ try {
   # milliseconds, so each instant's middle falls inside one zone: 2, 4, 10 and 3 instants a frame,
   # 1 between zones, and one more instant after the last frame. The session starts at 5000 s on the
   # host's counter; the records' first marks are on it, or off it by -Skew ms, or zero.
-  function New-Starts([string]$name, [double]$Skew = 0, [switch]$Uncalibrated, [switch]$Labels) {
+  # -Top (T267): the same frames under the top-level set's names (gb20x-top, as its install's config
+  # names them): no SMs active, compute warps in two queues (sync as the general set's compute, async 3
+  # everywhere), DRAM as VRAM, and its memory columns, by zone: the L1's local-and-global stage 5, 7,
+  # 40, 20 and 1 (cull, trace, resolve, accumulate, between), its tag hits twice that and misses 1, the
+  # L2's hit rates 90 and 85, the RT core 60 in trace and 0 elsewhere, the pixel registers 50 in the
+  # resolve and 0 elsewhere.
+  function New-Starts([string]$name, [double]$Skew = 0, [switch]$Uncalibrated, [switch]$Labels, [switch]$Top) {
     $d = Join-Path $root $name; New-Item -ItemType Directory -Force $d | Out-Null
     $S = 5000000000000
     $rows = [System.Collections.Generic.List[string]]::new()
     $rows.Add(('{{"localTime":"2026-11-30T14:40:00","systemClockNs":{0},"table":"TARGET_INFO_SESSION_START_TIME","utcEpochNs":1,"utcTime":"2026-11-30T19:40:00"}}' -f $S))
-    foreach ($kv in $metricNames.GetEnumerator()) { $rows.Add(('{{"metricId":{0},"metricName":"{1}","sourceId":{2},"table":"TARGET_INFO_GPU_METRICS","typeId":{2},"typeName":""}}' -f $kv.Key, $kv.Value, $type)) }
+    $setNames = if ($Top) { [ordered]@{ 8 = 'SM Issue Stage Throughput [Throughput %]'; 10 = 'Vertex/Tess/Geometry Warps [Occupancy %]'; 13 = 'Pixel Warps [Occupancy %]'
+        16 = 'Sync CS SM Warps [Occupancy %]'; 17 = 'Async CS SM Warps [Occupancy %]'; 19 = 'VRAM Read Bandwidth [Throughput %]'; 20 = 'VRAM Write Bandwidth [Throughput %]'
+        30 = 'L1TEX Local+Global Data-Stage Throughput [Throughput %]'; 31 = 'L1TEX Tag-Stage Bandwidth (hit) [Throughput %]'; 32 = 'L1TEX Tag-Stage Bandwidth (miss) [Throughput %]'
+        33 = 'VidL2 Sector Hit-Rate from L1TEX Reads [Ratio %]'; 34 = 'VidL2 Sector Hit-Rate [Ratio %]'; 35 = 'RTCORE Throughput [Throughput %]'; 36 = 'Pixel Register Allocation [Occupancy %]' } } else { $metricNames }
+    foreach ($kv in $setNames.GetEnumerator()) { $rows.Add(('{{"metricId":{0},"metricName":"{1}","sourceId":{2},"table":"TARGET_INFO_GPU_METRICS","typeId":{2},"typeName":""}}' -f $kv.Key, $kv.Value, $type)) }
     $rows.Add('{"metricId":6,"metricName":"GR Active [Throughput %]","sourceId":281479271677952,"table":"TARGET_INFO_GPU_METRICS","typeId":281479271677952,"typeName":""}')
     for ($k = 0; $k -le 60; $k++) {
       $t = 1100000 + 500000 * ($k + 1); $l = $k % 20
-      # issue, pixel, compute, GR active by zone: cull, trace, resolve, accumulate, between.
-      $v = if ($k -eq 60) { @(1, 0, 0, 5) } elseif ($l -lt 2) { @(11, 0, 20, 81) } elseif ($l -lt 6) { @(12, 0, 50, 82) } elseif ($l -lt 16) { @(15, 20, 0, 83) } elseif ($l -lt 19) { @(44, 0, 30, 84) } else { @(1, 0, 0, 5) }
-      foreach ($m in @(@(6, $v[3]), @(7, 90), @(8, $v[0]), @(10, 0), @(13, $v[1]), @(16, $v[2]), @(19, 4), @(20, 2))) {
+      # issue, pixel, compute, GR active, the L1's local-and-global stage by zone: cull, trace, resolve, accumulate, between.
+      $v = if ($k -eq 60) { @(1, 0, 0, 5, 1) } elseif ($l -lt 2) { @(11, 0, 20, 81, 5) } elseif ($l -lt 6) { @(12, 0, 50, 82, 7) } elseif ($l -lt 16) { @(15, 20, 0, 83, 40) } elseif ($l -lt 19) { @(44, 0, 30, 84, 20) } else { @(1, 0, 0, 5, 1) }
+      $values = @(@(6, $v[3]), @(7, 90), @(8, $v[0]), @(10, 0), @(13, $v[1]), @(16, $v[2]), @(19, 4), @(20, 2))
+      if ($Top) {
+        $values = @($values | Where-Object { $_[0] -ne 7 }) + @(@(17, 3), @(30, $v[4]), @(31, (2 * $v[4])), @(32, 1), @(33, 90), @(34, 85),
+          @(35, $(if ($l -ge 2 -and $l -lt 6 -and $k -lt 60) { 60 } else { 0 })), @(36, $(if ($l -ge 6 -and $l -lt 16 -and $k -lt 60) { 50 } else { 0 })))
+      }
+      foreach ($m in $values) {
         $rows.Add(('{{"metricId":{0},"rawTimestamp":{1},"table":"GPU_METRICS","timestamp":{1},"typeId":{2},"value":{3}.0}}' -f $m[0], $t, $type, $m[1]))
       }
     }
@@ -293,6 +308,36 @@ try {
   $o = Get-Content -LiteralPath $zj -Raw | ConvertFrom-Json
   Test-That '-ZonesJson of a refused tie: refused, exit 3, and why' { $r.code -eq 3 -and $o.state -eq 'refused' -and $o.why -match 'refuses' }
 
+  # T267: either counter set's names from one table, the set named in the output and the table, and
+  # the top-level set's memory columns by zone. The general set's fixture names its set.
+  $r = Invoke-Read (Join-Path $root 'starts') @('-SampleAt', 'mid')
+  Test-That 'the general set is named in the output (T267)' { $r.text -match 'metric set: gb20x \(GB20x''s general set\): 7 of the reader''s 8 columns' -and $r.text -notmatch 'Memory by zone' }
+  $zj = Join-Path $root 'starts-top\occupancy.json'
+  $r = Invoke-Read (New-Starts 'starts-top' -Top) @('-SampleAt', 'mid', '-ZonesJson', $zj)
+  $o = Get-Content -LiteralPath $zj -Raw | ConvertFrom-Json
+  Test-That 'the top-level set is read by its own names and named, its memory columns found (T267)' { $r.code -eq 0 -and $r.text -match 'metric set: gb20x-top \(GB20x''s top-level overview\): 6 of the reader''s 8 columns, 7 of its 7 memory columns' -and $o.metric_set -eq 'gb20x-top' -and $o.state -eq 'dealt' }
+  # zone | ms | share | instants | issue | warps | pixel | compute | vtg | SMs active | DRAM r | DRAM w
+  Test-That 'top set: the resolve by its issue stage and pixel warps, compute the two queues summed, no SMs active (T267)' { ($r.lines | Where-Object { $_ -like 'resolve | 5.00 | 50.0% | 30 | 15 (15-15) | 23 (23-23) | 20 | 3 | 0 | n/a | 4 | 2' }).Count -eq 1 }
+  Test-That 'top set: trace''s compute warps are the sync and async queues summed (53) (T267)' { ($r.lines | Where-Object { $_ -like 'trace | 2.00 | 20.0% | 12 | 12 (12-12) | 53 (53-53) | 0 | 53 | 0 | n/a |*' }).Count -eq 1 }
+  Test-That 'top set: the memory columns printed by zone (T267)' {
+    $r.text -match 'zone \| L1 local\+global \| L1 tag hit \| L1 tag miss \| L2 hit from L1 reads \| L2 hit \| RT core \| pixel registers' -and
+      ($r.lines | Where-Object { $_ -eq 'resolve | 40 | 80 | 1 | 90 | 85 | 0 | 50' }).Count -eq 1 -and ($r.lines | Where-Object { $_ -eq 'trace | 7 | 14 | 1 | 90 | 85 | 60 | 0' }).Count -eq 1
+  }
+  Test-That 'top set: the memory columns in the table as data, and not again among the other rates (T267)' {
+    $res = @($o.zones | Where-Object { $_.zone -eq 'resolve' })[0]
+    $res.memory.'L1 local+global' -eq 40 -and $res.memory.'pixel registers' -eq 50 -and $res.warps.p50 -eq 23 -and $res.compute -eq 3 -and $null -eq $res.sms_active -and
+      ($r.lines | Where-Object { $_ -eq 'zone | GR Active [Throughput %]' }).Count -eq 1
+  }
+  # The label-free read under the top-level set's names: the kinds fixture renamed, its SMs active gone.
+  $kt = Join-Path $root 'kinds-top'; New-Item -ItemType Directory -Force $kt | Out-Null
+  $ren = @{ 'SMs Active [Throughput %]' = 'SM Throughput [Throughput %]'; 'SM Issue [Throughput %]' = 'SM Issue Stage Throughput [Throughput %]'
+            'Vertex/Tess/Geometry Warps in Flight [Throughput %]' = 'Vertex/Tess/Geometry Warps [Occupancy %]'; 'Pixel Warps in Flight [Throughput %]' = 'Pixel Warps [Occupancy %]'
+            'Compute Warps in Flight [Throughput %]' = 'Sync CS SM Warps [Occupancy %]'; 'DRAM Read Bandwidth [Throughput %]' = 'VRAM Read Bandwidth [Throughput %]'; 'DRAM Write Bandwidth [Throughput %]' = 'VRAM Write Bandwidth [Throughput %]' }
+  $ktRows = foreach ($line in [System.IO.File]::ReadLines((Join-Path $root 'kinds\profile.jsonl'))) { foreach ($kv in $ren.GetEnumerator()) { $line = $line.Replace($kv.Key, $kv.Value) }; $line }
+  [System.IO.File]::WriteAllLines((Join-Path $kt 'profile.jsonl'), [string[]]$ktRows)
+  $r = Invoke-Read $kt
+  Test-That 'the label-free read takes the top-level set''s names, SMs active n/a (T267)' { $r.code -eq 0 -and $r.text -match 'metric set: gb20x-top' -and ($r.lines | Where-Object { $_ -like 'pixel | 40 | 40.0% | 20 (20-20) | 30 (30-30) | 30 (30-30) | 0 (0-0) | 0 | n/a | 4 (4-4) | 2 (2-2)' }).Count -eq 1 -and ($r.lines | Where-Object { $_ -like 'compute | 50 | 50.0% | 10 (10-10) | 40 (40-40) | 0 (0-0) | 40 (40-40) |*' }).Count -eq 1 }
+
   # -DropRaw (T260): the raw files (report, export, database) gone once read, on a refusal too; the
   # frame records and the reduced table kept.
   foreach ($c in @(@{ n = 'starts'; code = 0 }, @{ n = 'starts-refuse'; code = 3 })) {
@@ -316,6 +361,28 @@ try {
   Test-That 'the scrub removes every name that reads as a secret, any case' { ($gone -join ',') -eq 'OPENAI_API_KEY,gh_token,My_Secret,DB_PASSWORD,PASSWD,AWS_CREDENTIALS,HTTP_AUTH,COOKIE_JAR' }
   Test-That 'and keeps the rest' { @($names | Where-Object { $_ -notin $gone }) -join ',' -eq 'PATH,HOME,TEMP,ENGINE_GPU_LOCK_OWNER,NUMBER_OF_PROCESSORS' }
   Test-That 'the wrapper record writes runs it before nsys starts' { $src = Get-Content $tool -Raw; $src.IndexOf('foreach ($n in $scrubbed) { Remove-Item -LiteralPath "Env:$n" }') -gt 0 -and $src.IndexOf('foreach ($n in $scrubbed)') -lt $src.IndexOf('''& $nsys @argv') }
+
+  # T267: the flight's summary, the records' last line, read from the file's end in bounded time. The
+  # function is the tool's own, taken from its text; a record of 400 lines of 24 KB (9.6 MB) before it.
+  $fn = $ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Read-LastLine' }, $true) | Select-Object -First 1
+  Invoke-Expression $fn.Extent.Text
+  $ll = Join-Path $root 'last-line'; New-Item -ItemType Directory -Force $ll | Out-Null
+  $long = '{"frame":0,"pad":"' + ('x' * 24000) + '"}'
+  $summary = '{"format":"engine.flythrough.v1","measured":[{"from":1,"to":2}],"note":"é"}'
+  $f1 = Join-Path $ll 'frames.jsonl'
+  $w = [System.IO.StreamWriter]::new($f1, $false, [System.Text.UTF8Encoding]::new($false)); for ($i = 0; $i -lt 400; $i++) { $w.Write($long + "`n") }; $w.Write($summary + "`n"); $w.Close()
+  $got = Read-LastLine -Path $f1
+  Test-That 'the last line of 9.6 MB of long lines, reading one block (64 KB) and no more (T267)' { $got.Line -eq $summary -and $got.BytesRead -le 65536 -and (Get-Item $f1).Length -gt 9000000 }
+  # A last line longer than a block is read whole, and only it and one block; CRLF and no final break.
+  $big = '{"format":"engine.flythrough.v1","pad":"' + ('y' * 200000) + '"}'
+  $f2 = Join-Path $ll 'big.jsonl'; [System.IO.File]::WriteAllText($f2, ($long + "`r`n") * 50 + $big)
+  $got = Read-LastLine -Path $f2
+  Test-That 'a last line past a block: whole, no CR, and at most one block more than itself read (T267)' { $got.Line -eq $big -and $got.BytesRead -le ($big.Length + 2 + 65536) }
+  $got = Read-LastLine -Path $f2 -MaxBytes 100000
+  Test-That 'a last line past -MaxBytes is not read, says why, and the read stops there (T267)' { $null -eq $got.Line -and $got.Why -match 'longer than 100000' -and $got.BytesRead -le 100000 + 65536 }
+  $f3 = Join-Path $ll 'one.jsonl'; [System.IO.File]::WriteAllText($f3, "only`n`n`r`n")
+  Test-That 'trailing line breaks are not a line; a file of one line is that line (T267)' { (Read-LastLine -Path $f3).Line -eq 'only' -and (Read-LastLine -Path $f3 -Block 2).Line -eq 'only' }
+  Test-That 'record reads the summary with it, never Get-Content -Tail (T267)' { $src = Get-Content $tool -Raw; $src -match '\(Read-LastLine -Path "\$Out\\frames\.jsonl"\)\.Line' -and $src -notmatch 'frames\.jsonl"\s+-Tail' }
 }
 finally {
   if ($KeepTemp) { Write-Host "kept $root" } else { Remove-Item -Recurse -Force -LiteralPath $root -ErrorAction SilentlyContinue }

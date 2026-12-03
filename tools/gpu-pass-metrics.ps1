@@ -101,6 +101,10 @@
           within the flight's `lock_timeout_minutes` (30), no flight named; no frames;
           failed). Each flight's raw files are deleted in a `finally` on every way out, and named.
   read -DropRaw deletes the raw files once read, whatever the read did (the coordinator's forest read).
+  read takes GB20x's general set or its top-level set (`record -MetricSet gb20x-top`) from one table of
+          their names (T267), names the set in its first line and in -ZonesJson, and prints the
+          top-level set's memory columns by zone (the L1's and the L2's hits, the local-and-global
+          traffic, the RT core, the pixel registers).
   record samples the card's watts beside the flight (T259; BoardPower.psm1) into power.csv, reduced
           over the frame records' measured windows into power.json and printed.
   ENGINE_NSYS names an nsys outside Program Files; ENGINE_BOARD_POWER_SMI an nvidia-smi (BoardPower.psm1's).
@@ -206,6 +210,42 @@ function Find-Nsys {
 function Select-ScrubbedNames {
   param([string[]]$Names)   # a param block, not inline: the wrapper is written from this body
   return @($Names | Where-Object { $_ -match '(?i)KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|COOKIE' })
+}
+
+# **The last line of a file, read from its end in bounded time** (T267). `record` reads the flight's
+# summary, the last line of `frames.jsonl`, and `Get-Content -Tail 1` took about 26 minutes over a
+# walk's 18.9 MB of records of long lines (batch 82's second leg, 2026-12-02; the same call alone, some
+# 43 minutes on another night's). This reads -Block bytes at a time backwards from the end until it has
+# the line break before the last line (line breaks at the very end are not a line), so what it reads is
+# the last line and at most one block more, whatever the file holds before it; a last line longer than
+# -MaxBytes is not read at all (Line $null, and why). Returns { Line; BytesRead; Why }. UTF-8.
+function Read-LastLine {
+  param([Parameter(Mandatory)][string]$Path, [int]$Block = 65536, [long]$MaxBytes = 16MB)
+  $fs = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+  try {
+    $pos = $fs.Length; $read = 0L; $cut = 0L; $text = $false; $start = -1
+    $chunks = [Collections.Generic.List[byte[]]]::new()
+    while ($pos -gt 0) {
+      $n = [int][math]::Min([long]$Block, $pos); $pos -= $n
+      $buf = [byte[]]::new($n); $fs.Position = $pos; $got = 0
+      while ($got -lt $n) { $r = $fs.Read($buf, $got, $n - $got); if ($r -le 0) { throw "Read-LastLine: $Path ended early" }; $got += $r }
+      $read += $n; $chunks.Insert(0, $buf)
+      $i = $n - 1
+      if (-not $text) { while ($i -ge 0 -and ($buf[$i] -eq 10 -or $buf[$i] -eq 13)) { $i--; $cut++ }; $text = $i -ge 0 }
+      if ($text) { $nl = [Array]::LastIndexOf($buf, [byte]10, $i); if ($nl -ge 0) { $start = $nl + 1; break } }
+      if ($read - $cut -gt $MaxBytes) { return [pscustomobject]@{ Line = $null; BytesRead = $read; Why = "the last line is longer than $MaxBytes bytes" } }
+    }
+    if (-not $text) { return [pscustomobject]@{ Line = ''; BytesRead = $read; Why = 'no line' } }
+    if ($start -lt 0) { $start = 0 }   # the whole file is one line
+    $total = 0L; foreach ($c in $chunks) { $total += $c.Length }
+    $len = [int]($total - $start - $cut)
+    $bytes = [byte[]]::new($len); $at = 0; $skip = $start
+    foreach ($c in $chunks) {
+      $from = [math]::Min($skip, $c.Length); $skip -= $from
+      $take = [math]::Min($c.Length - $from, $len - $at); if ($take -gt 0) { [Array]::Copy($c, $from, $bytes, $at, $take); $at += $take }
+    }
+    return [pscustomobject]@{ Line = [Text.Encoding]::UTF8.GetString($bytes).TrimEnd("`r"); BytesRead = $read; Why = '' }
+  } finally { $fs.Dispose() }
 }
 
 if ($Action -eq 'record') {
@@ -314,7 +354,8 @@ if ($Action -eq 'record') {
     }
     $code = $LASTEXITCODE
   } finally { Stop-BoardPowerSampler $sampler }
-  $summaryLine = if (Test-Path "$Out\frames.jsonl") { Get-Content "$Out\frames.jsonl" -Tail 1 } else { '' }
+  # From the file's end, never `Get-Content -Tail` (T267: 26 minutes over a walk's records).
+  $summaryLine = if (Test-Path "$Out\frames.jsonl") { (Read-LastLine -Path "$Out\frames.jsonl").Line } else { '' }
   $summary = if ($summaryLine) { try { $summaryLine | ConvertFrom-Json -Depth 8 } catch { $null } } else { $null }
   $power = Get-BoardPower -Sampler $sampler -Summary $summary
   $power | ConvertTo-Json -Depth 4 | Set-Content "$Out\power.json"
@@ -583,20 +624,49 @@ if ($missing.Count -gt 0) {
 }
 $metricName = @{}; foreach ($kv in $metricIndex.GetEnumerator()) { $metricName[$kv.Value] = $(if ($names.ContainsKey($kv.Key)) { $names[$kv.Key] } else { "metric $($kv.Key)" }) }
 
-# The columns a pass is read by. Warps in flight is the sum of the three kinds the set samples
-# (vertex/tess/geometry, pixel, compute), each a share of the SMs' warp slots; GB20x's general set
-# carries no unallocated-warps metric, and its column reads n/a where the set has none.
-function Find-Metric($pattern) { foreach ($kv in $metricName.GetEnumerator()) { if ($kv.Value -match $pattern) { return $kv.Key } }; return -1 }
-$col = [ordered]@{
-  issue   = Find-Metric '^SM Issue \[Throughput %\]'
-  vtg     = Find-Metric '^Vertex/Tess/Geometry Warps in Flight \[Throughput %\]'
-  pixel   = Find-Metric '^Pixel Warps in Flight \[Throughput %\]'
-  compute = Find-Metric '^Compute Warps in Flight \[Throughput %\]'
-  unal    = Find-Metric 'Unallocated Warps.*\[Throughput %\]'
-  active  = Find-Metric '^SMs Active \[Throughput %\]'
-  dread   = Find-Metric '^DRAM Read Bandwidth \[Throughput %\]'
-  dwrite  = Find-Metric '^DRAM Write Bandwidth \[Throughput %\]'
+# **The counter sets, one table** (T267): the columns a pass is read by, by the names each set gives
+# them. An exported name is the set's metric and one of its sub-metrics in brackets, read for the
+# general set from its export on 2026-11-30 and for the top-level set from the install's
+# `GpuMetrics\gb20x-top.config` (read as text, 2026-12-02; no export of it was read: a capture holds its
+# environment). The general set samples warps in flight as a share of the slots, `[Throughput %]`; the
+# top-level set as `[Occupancy %]` of the peak sustained warps, compute split by queue (sync and async,
+# summed here), and has no SMs-active metric. Warps in flight is the kinds summed, each a share of the
+# SMs' warp slots. `memory`: the columns printed by zone where the set has them (only the top-level set
+# reads the L1's and the L2's hits and the local-and-global traffic). A set is the first whose SM issue
+# metric the export holds; none matching leaves every column n/a and says so.
+$metricSets = [ordered]@{
+  'gb20x' = [ordered]@{ about = "GB20x's general set"
+    issue = '^SM Issue \[Throughput %\]'; vtg = '^Vertex/Tess/Geometry Warps in Flight \[Throughput %\]'; pixel = '^Pixel Warps in Flight \[Throughput %\]'
+    compute = @('^Compute Warps in Flight \[Throughput %\]'); unal = 'Unallocated Warps.*\[Throughput %\]'; active = '^SMs Active \[Throughput %\]'
+    dread = '^DRAM Read Bandwidth \[Throughput %\]'; dwrite = '^DRAM Write Bandwidth \[Throughput %\]'; memory = [ordered]@{} }
+  'gb20x-top' = [ordered]@{ about = "GB20x's top-level overview"
+    issue = '^SM Issue Stage Throughput \[Throughput %\]'; vtg = '^Vertex/Tess/Geometry Warps \[Occupancy %\]'; pixel = '^Pixel Warps \[Occupancy %\]'
+    compute = @('^Sync CS SM Warps \[Occupancy %\]', '^Async CS SM Warps \[Occupancy %\]'); unal = '^Unallocated Warps in Active SMs \[Occupancy %\]'; active = ''
+    dread = '^VRAM Read Bandwidth \[Throughput %\]'; dwrite = '^VRAM Write Bandwidth \[Throughput %\]'
+    memory = [ordered]@{
+      'L1 local+global' = '^L1TEX Local\+Global Data-Stage Throughput \[Throughput %\]'; 'L1 tag hit' = '^L1TEX Tag-Stage Bandwidth \(hit\) \[Throughput %\]'
+      'L1 tag miss' = '^L1TEX Tag-Stage Bandwidth \(miss\) \[Throughput %\]'; 'L2 hit from L1 reads' = '^VidL2 Sector Hit-Rate from L1TEX Reads \[Ratio %\]'
+      'L2 hit' = '^VidL2 Sector Hit-Rate \[Ratio %\]'; 'RT core' = '^RTCORE Throughput \[Throughput %\]'; 'pixel registers' = '^Pixel Register Allocation \[Occupancy %\]' } }
 }
+function Find-Metric($pattern) { if (-not $pattern) { return -1 }; foreach ($kv in $metricName.GetEnumerator()) { if ($kv.Value -match $pattern) { return $kv.Key } }; return -1 }
+$setName = ''; foreach ($k in $metricSets.Keys) { if ((Find-Metric $metricSets[$k].issue) -ge 0) { $setName = $k; break } }
+$set = if ($setName) { $metricSets[$setName] } else { $metricSets['gb20x'] }
+$col = [ordered]@{}
+foreach ($k in 'issue', 'vtg', 'pixel', 'unal', 'active', 'dread', 'dwrite') { $col[$k] = Find-Metric $set[$k] }
+# Two derived columns after the metrics in every row: compute warps (the set's kinds summed) and all
+# warps in flight (vtg, pixel and compute summed).
+$computeSrc = @($set.compute | ForEach-Object { Find-Metric $_ } | Where-Object { $_ -ge 0 })
+$warpSrc = @(@($col.vtg, $col.pixel) + $computeSrc | Where-Object { $_ -ge 0 })
+$nCols = $metricIndex.Count + 2; $computeCol = $metricIndex.Count; $warpCol = $metricIndex.Count + 1
+$col['compute'] = if ($computeSrc.Count) { $computeCol } else { -1 }
+$mem = [ordered]@{}; foreach ($k in $set.memory.Keys) { $mem[$k] = Find-Metric $set.memory[$k] }
+$memFound = @($mem.Values | Where-Object { $_ -ge 0 }).Count
+function Set-Derived([double[]]$row) {
+  $s = [double]::NaN; foreach ($c in $computeSrc) { if (-not [double]::IsNaN($row[$c])) { $s = $(if ([double]::IsNaN($s)) { $row[$c] } else { $s + $row[$c] }) } }
+  $row[$computeCol] = $s
+  $w = 0.0; foreach ($c in $warpSrc) { if (-not [double]::IsNaN($row[$c])) { $w += $row[$c] } }; $row[$warpCol] = $w
+}
+"metric set: $(if ($setName) { "$setName ($($set.about)): $(@($col.Values | Where-Object { $_ -ge 0 }).Count) of the reader's 8 columns$(if ($set.memory.Count) { ", $memFound of its $($set.memory.Count) memory columns" })" } else { "none the reader knows (no SM issue metric of $(@($metricSets.Keys) -join ' or ')): every column reads n/a" })"
 
 # ---- the read by starts (R285; docs/subsystems/bench.md, "The read by starts") ----
 # A frame record of FrameGpu version 3 carries the frame's first mark on the host's clock
@@ -620,21 +690,19 @@ function Get-Q([Collections.Generic.List[double]]$l, [double]$p) { if ($l.Count 
 # The read by starts as data (-ZonesJson; the gate's recorded column, T260): `dealt` with the tie's
 # words and the by-zone rows, or `none` with the one line that says why nothing was dealt, or
 # `refused` with the refusal. Numbers rounded as the table prints them; JSON is culture-free.
-$script:occ = [ordered]@{ state = 'none'; why = ''; tie = ''; tie_checked = $false; frames = 0; instants = 0; frame_ms = $null; sample_at = $SampleAt; zones = @() }
+$script:occ = [ordered]@{ state = 'none'; why = ''; tie = ''; tie_checked = $false; frames = 0; instants = 0; frame_ms = $null; sample_at = $SampleAt; metric_set = $setName; zones = @() }
 function Save-Occupancy { if ($ZonesJson) { [IO.File]::WriteAllText($ZonesJson, ($script:occ | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false)) } }
 function Set-OccWhy([string]$text) { $script:occ.why = $text; return $text }
 function Invoke-ByStarts {
   $framesFile = Join-Path $Out 'frames.jsonl'
   if (-not (Test-Path $framesFile)) { $null = Set-OccWhy 'no frames.jsonl beside the capture: no frame records to deal by'; return }
   $order = [int[]](0..($ts.Count - 1)); $keys = $ts.ToArray(); [Array]::Sort($keys, $order)
-  $nCols = $metricIndex.Count + 1; $warpCol = $metricIndex.Count
-  $warpIdx = @($col.vtg, $col.pixel, $col.compute | Where-Object { $_ -ge 0 })
   $rows = [Collections.Generic.List[double[]]]::new(); $times = [Collections.Generic.List[long]]::new()
   $i = 0
   while ($i -lt $order.Length) {
     $t = $keys[$i]; $row = [double[]]::new($nCols); for ($c = 0; $c -lt $nCols; $c++) { $row[$c] = [double]::NaN }
     while ($i -lt $order.Length -and $keys[$i] -eq $t) { $row[$ms[$order[$i]]] = $vs[$order[$i]]; $i++ }
-    $w = 0.0; foreach ($c in $warpIdx) { if (-not [double]::IsNaN($row[$c])) { $w += $row[$c] } }; $row[$warpCol] = $w
+    Set-Derived $row
     $rows.Add($row); $times.Add($t)
   }
   if ($rows.Count -lt 2) { $null = Set-OccWhy "the capture holds $($rows.Count) sampling instants, under the two a period needs"; return }
@@ -798,12 +866,25 @@ function Invoke-ByStarts {
       share_pct = [double]$share.TrimEnd('%'); instants = $rs.Count; issue = (& $pct $rs $col.issue); warps = (& $pct $rs $warpCol)
       pixel = (& $num (& $pick $rs $col.pixel 0.5) 1); compute = (& $num (& $pick $rs $col.compute 0.5) 1); vtg = (& $num (& $pick $rs $col.vtg 0.5) 1)
       sms_active = (& $num (& $pick $rs $col.active 0.5) 1); dram_read = (& $num (& $pick $rs $col.dread 0.5) 1); dram_write = (& $num (& $pick $rs $col.dwrite 0.5) 1) })
+    # The memory columns where the set has them (T267): the median, by the set's own names.
+    if ($memFound) { $mm = [ordered]@{}; foreach ($k in $mem.Keys) { $mm[$k] = & $num (& $pick $rs $mem[$k] 0.5) 1 }; $zoneRows[$zoneRows.Count - 1].memory = $mm }
     '{0} | {1} | {2} | {3} | {4} | {5} | {6} | {7} | {8} | {9} | {10} | {11}' -f $n, $perFrame, $share, $rs.Count, (& $fq $rs $col.issue), (& $fq $rs $warpCol),
       (& $fm $rs $col.pixel), (& $fm $rs $col.compute), (& $fm $rs $col.vtg), (& $fm $rs $col.active), (& $fm $rs $col.dread), (& $fm $rs $col.dwrite)
   }
   $script:occ.zones = $zoneRows.ToArray()
+  if ($memFound) {
+    ''
+    $unchecked + "Memory by zone ($setName; the same zones; the median, as the set gives it: the L1's stages and the RT core a share of their peak, the L2's hit rates a ratio, the pixel registers a share of the register file, %):"
+    ''
+    'zone | ' + (@($mem.Keys) -join ' | ')
+    '---|' + ((@($mem.Keys) | ForEach-Object { '---:' }) -join '|')
+    foreach ($n in $names) {
+      $rs = if ($acc.ContainsKey($n)) { , $acc[$n] } else { , [Collections.Generic.List[double[]]]::new() }
+      $n + ' | ' + ((@($mem.Keys) | ForEach-Object { & $fm $rs $mem[$_] }) -join ' | ')
+    }
+  }
   # What else the counters part, for the zones of at least 0.2 ms: every other rate the set samples.
-  $main = @($col.Values)
+  $main = @($col.Values) + $computeSrc + @($mem.Values)
   $others = @($metricName.GetEnumerator() | Where-Object { $_.Key -notin $main -and $_.Value -match '\[(Throughput %|GB/s|MHz)\]$' } | Sort-Object Key)
   if ($others.Count) {
     ''
@@ -892,16 +973,20 @@ if ($labelFree) {
   # raster) run pixel warps and everything else compute warps, so the split by kind is a split
   # between those two groups of passes, with no join and no clock.
   $period = 0.0
-  $q = @{ issue = $col.issue; vtg = $col.vtg; pixel = $col.pixel; compute = $col.compute; active = $col.active; dread = $col.dread; dwrite = $col.dwrite }
-  foreach ($k in @($q.Keys)) { if ($q[$k] -lt 0) { "the export has no metric for '$k'; the read needs SM issue, the three warp kinds, SMs active and DRAM read and write"; exit 3 } }
-  $slot = @{}; $slot[$q.issue] = 1; $slot[$q.vtg] = 2; $slot[$q.pixel] = 3; $slot[$q.compute] = 4; $slot[$q.active] = 5; $slot[$q.dread] = 6; $slot[$q.dwrite] = 7
+  # SM issue and the pixel and compute warps class an instant; the rest reads n/a where the set has
+  # none (the top-level set has no SMs active, T267).
+  foreach ($k in 'issue', 'pixel') { if ($col[$k] -lt 0) { "the export has no metric for '$k' in the set's names; the read needs SM issue and the pixel and compute warps"; exit 3 } }
+  if (-not $computeSrc.Count) { "the export has no metric for 'compute' in the set's names; the read needs SM issue and the pixel and compute warps"; exit 3 }
+  $slot = @{}; $slot[$col.issue] = 1; if ($col.vtg -ge 0) { $slot[$col.vtg] = 2 }; $slot[$col.pixel] = 3; foreach ($c in $computeSrc) { $slot[$c] = 4 }
+  foreach ($p in @(@('active', 5), @('dread', 6), @('dwrite', 7))) { if ($col[$p[0]] -ge 0) { $slot[$col[$p[0]]] = $p[1] } }
   # One row an instant: [time ns, issue, vtg, pixel, compute, active, dram read, dram write, warps summed]
   $order = [int[]](0..($ts.Count - 1)); $keys = $ts.ToArray(); [Array]::Sort($keys, $order)
   $inst = [Collections.Generic.List[double[]]]::new()
   $i = 0
   while ($i -lt $order.Length) {
     $t = $keys[$i]; $row = [double[]]::new(9); for ($c = 1; $c -lt 9; $c++) { $row[$c] = [double]::NaN }; $row[0] = $t
-    while ($i -lt $order.Length -and $keys[$i] -eq $t) { $m = $ms[$order[$i]]; if ($slot.ContainsKey($m)) { $row[$slot[$m]] = $vs[$order[$i]] }; $i++ }
+    # A slot several metrics feed (the top-level set's two compute queues) holds their sum.
+    while ($i -lt $order.Length -and $keys[$i] -eq $t) { $m = $ms[$order[$i]]; if ($slot.ContainsKey($m)) { $sl = $slot[$m]; $row[$sl] = $(if ([double]::IsNaN($row[$sl])) { $vs[$order[$i]] } else { $row[$sl] + $vs[$order[$i]] }) }; $i++ }
     $row[8] = 0.0; foreach ($c in 2, 3, 4) { if (-not [double]::IsNaN($row[$c])) { $row[8] += $row[$c] } }
     $inst.Add($row)
   }
@@ -1055,8 +1140,6 @@ if ($labelFree) {
 
 $ranges = @($labels | ForEach-Object { [pscustomobject]@{ start = $_[0]; end = $_[1]; text = $(if ($strings.ContainsKey($_[2])) { $strings[$_[2]] } else { "string $($_[2])" }) } } | Sort-Object start)
 "labels: $($ranges.Count) GPU ranges of $(@($ranges.text | Select-Object -Unique).Count) passes, $workloads unlabelled workloads; $($ts.Count) metric rows of $($metricIndex.Count) metrics"
-$warpIdx = @($col.vtg, $col.pixel, $col.compute | Where-Object { $_ -ge 0 })
-$nCols = $metricIndex.Count + 1; $warpCol = $metricIndex.Count   # one derived column: all warps in flight
 
 # The join: the samples grouped by time (one group a sampling instant), every group to every label
 # range holding it ([start, end)), sweeping both in time order.
@@ -1070,7 +1153,7 @@ while ($i -lt $order.Length) {
   $t = $keys[$i]
   $row = [double[]]::new($nCols); for ($c = 0; $c -lt $nCols; $c++) { $row[$c] = [double]::NaN }
   while ($i -lt $order.Length -and $keys[$i] -eq $t) { $row[$ms[$order[$i]]] = $vs[$order[$i]]; $i++ }
-  $w = 0.0; foreach ($c in $warpIdx) { if (-not [double]::IsNaN($row[$c])) { $w += $row[$c] } }; $row[$warpCol] = $w
+  Set-Derived $row
   while ($ri -lt $ranges.Count -and $ranges[$ri].start -le $t) { $open.Add($ranges[$ri]); $ri++ }
   for ($k = $open.Count - 1; $k -ge 0; $k--) { if ($open[$k].end -le $t) { $open.RemoveAt($k) } }
   $passes = if ($open.Count) { @($open | ForEach-Object text | Select-Object -Unique) } else { @('(none)') }
