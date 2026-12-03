@@ -768,7 +768,8 @@ $metricName = @{}; foreach ($kv in $metricIndex.GetEnumerator()) { $metricName[$
 # summed here), and has no SMs-active metric. Warps in flight is the kinds summed, each a share of the
 # SMs' warp slots. `memory`: the columns printed by zone where the set has them (only the top-level set
 # reads the L1's and the L2's hits and the local-and-global traffic). A set is the first whose SM issue
-# metric the export holds; none matching leaves every column n/a and says so.
+# metric the export holds; none matching leaves every column n/a (no name of either set is read) and
+# says so.
 $metricSets = [ordered]@{
   'gb20x' = [ordered]@{ about = "GB20x's general set"
     issue = '^SM Issue \[Throughput %\]'; vtg = '^Vertex/Tess/Geometry Warps in Flight \[Throughput %\]'; pixel = '^Pixel Warps in Flight \[Throughput %\]'
@@ -785,13 +786,17 @@ $metricSets = [ordered]@{
 }
 function Find-Metric($pattern) { if (-not $pattern) { return -1 }; foreach ($kv in $metricName.GetEnumerator()) { if ($kv.Value -match $pattern) { return $kv.Key } }; return -1 }
 $setName = ''; foreach ($k in $metricSets.Keys) { if ((Find-Metric $metricSets[$k].issue) -ge 0) { $setName = $k; break } }
-$set = if ($setName) { $metricSets[$setName] } else { $metricSets['gb20x'] }
+# No set known reads no name at all, so every column is n/a as the set line says.
+$set = if ($setName) { $metricSets[$setName] } else { [ordered]@{ about = ''; issue = ''; vtg = ''; pixel = ''; compute = @(); unal = ''; active = ''; dread = ''; dwrite = ''; memory = [ordered]@{} } }
 $col = [ordered]@{}
 foreach ($k in 'issue', 'vtg', 'pixel', 'unal', 'active', 'dread', 'dwrite') { $col[$k] = Find-Metric $set[$k] }
 # Two derived columns after the metrics in every row: compute warps (the set's kinds summed) and all
-# warps in flight (vtg, pixel and compute summed).
-$computeSrc = @($set.compute | ForEach-Object { Find-Metric $_ } | Where-Object { $_ -ge 0 })
-$warpSrc = @(@($col.vtg, $col.pixel) + $computeSrc | Where-Object { $_ -ge 0 })
+# warps in flight (vtg, pixel and compute summed). A sum is read only when the export holds every kind
+# the set names: one missing makes it n/a, never the rest's sum, which would pass for a measurement
+# (the top-level set's names come from its config, not from an export).
+$computeAll = @($set.compute | ForEach-Object { Find-Metric $_ })
+$computeSrc = @(if ($computeAll.Count -and $computeAll -notcontains -1) { $computeAll })
+$warpSrc = @(if ($col.vtg -ge 0 -and $col.pixel -ge 0 -and $computeSrc.Count) { @($col.vtg, $col.pixel) + $computeSrc })
 $nCols = $metricIndex.Count + 2; $computeCol = $metricIndex.Count; $warpCol = $metricIndex.Count + 1
 $col['compute'] = if ($computeSrc.Count) { $computeCol } else { -1 }
 $mem = [ordered]@{}; foreach ($k in $set.memory.Keys) { $mem[$k] = Find-Metric $set.memory[$k] }
@@ -799,7 +804,7 @@ $memFound = @($mem.Values | Where-Object { $_ -ge 0 }).Count
 function Set-Derived([double[]]$row) {
   $s = [double]::NaN; foreach ($c in $computeSrc) { if (-not [double]::IsNaN($row[$c])) { $s = $(if ([double]::IsNaN($s)) { $row[$c] } else { $s + $row[$c] }) } }
   $row[$computeCol] = $s
-  $w = 0.0; foreach ($c in $warpSrc) { if (-not [double]::IsNaN($row[$c])) { $w += $row[$c] } }; $row[$warpCol] = $w
+  $w = $(if ($warpSrc.Count) { 0.0 } else { [double]::NaN }); foreach ($c in $warpSrc) { if (-not [double]::IsNaN($row[$c])) { $w += $row[$c] } }; $row[$warpCol] = $w
 }
 "metric set: $(if ($setName) { "$setName ($($set.about)): $(@($col.Values | Where-Object { $_ -ge 0 }).Count) of the reader's 8 columns$(if ($set.memory.Count) { ", $memFound of its $($set.memory.Count) memory columns" })" } else { "none the reader knows (no SM issue metric of $(@($metricSets.Keys) -join ' or ')): every column reads n/a" })"
 
@@ -1108,10 +1113,11 @@ if ($labelFree) {
   # raster) run pixel warps and everything else compute warps, so the split by kind is a split
   # between those two groups of passes, with no join and no clock.
   $period = 0.0
-  # SM issue and the pixel and compute warps class an instant; the rest reads n/a where the set has
-  # none (the top-level set has no SMs active, T267).
-  foreach ($k in 'issue', 'pixel') { if ($col[$k] -lt 0) { "the export has no metric for '$k' in the set's names; the read needs SM issue and the pixel and compute warps"; exit 3 } }
-  if (-not $computeSrc.Count) { "the export has no metric for 'compute' in the set's names; the read needs SM issue and the pixel and compute warps"; exit 3 }
+  # SM issue and the three warp kinds (the pixel and compute warps class an instant, and all three
+  # are its warps in flight); the rest reads n/a where the set has none (the top-level set has no SMs
+  # active, T267).
+  foreach ($k in 'issue', 'vtg', 'pixel') { if ($col[$k] -lt 0) { "the export has no metric for '$k' in the set's names; the read needs SM issue and the three warp kinds"; exit 3 } }
+  if (-not $computeSrc.Count) { "the export has no metric for 'compute' in the set's names (every queue the set names); the read needs SM issue and the three warp kinds"; exit 3 }
   $slot = @{}; $slot[$col.issue] = 1; if ($col.vtg -ge 0) { $slot[$col.vtg] = 2 }; $slot[$col.pixel] = 3; foreach ($c in $computeSrc) { $slot[$c] = 4 }
   foreach ($p in @(@('active', 5), @('dread', 6), @('dwrite', 7))) { if ($col[$p[0]] -ge 0) { $slot[$col[$p[0]]] = $p[1] } }
   # One row an instant: [time ns, issue, vtg, pixel, compute, active, dram read, dram write, warps summed]

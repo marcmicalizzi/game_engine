@@ -333,8 +333,37 @@ try {
   $ren = @{ 'SMs Active [Throughput %]' = 'SM Throughput [Throughput %]'; 'SM Issue [Throughput %]' = 'SM Issue Stage Throughput [Throughput %]'
             'Vertex/Tess/Geometry Warps in Flight [Throughput %]' = 'Vertex/Tess/Geometry Warps [Occupancy %]'; 'Pixel Warps in Flight [Throughput %]' = 'Pixel Warps [Occupancy %]'
             'Compute Warps in Flight [Throughput %]' = 'Sync CS SM Warps [Occupancy %]'; 'DRAM Read Bandwidth [Throughput %]' = 'VRAM Read Bandwidth [Throughput %]'; 'DRAM Write Bandwidth [Throughput %]' = 'VRAM Write Bandwidth [Throughput %]' }
-  $ktRows = foreach ($line in [System.IO.File]::ReadLines((Join-Path (Join-Path $root 'kinds') 'profile.jsonl'))) { foreach ($kv in $ren.GetEnumerator()) { $line = $line.Replace($kv.Key, $kv.Value) }; $line }
+  # The set's second compute queue, async, 0 at every instant beside sync (a set's kinds are read only
+  # when the export holds every one it names).
+  $ktRows = foreach ($line in [System.IO.File]::ReadLines((Join-Path (Join-Path $root 'kinds') 'profile.jsonl'))) {
+    foreach ($kv in $ren.GetEnumerator()) { $line = $line.Replace($kv.Key, $kv.Value) }; $line
+    if ($line.Contains('"metricId":16,')) { ($line.Replace('"metricId":16,', '"metricId":17,').Replace('Sync CS SM Warps', 'Async CS SM Warps')) -replace '"value":[0-9.]+', '"value":0.0' }
+  }
   [System.IO.File]::WriteAllLines((Join-Path $kt 'profile.jsonl'), [string[]]$ktRows)
+  # A name the export spells otherwise reads n/a, never a zero (T267's reader): the general set with
+  # its pixel warps renamed reads warps in flight n/a, not vtg and compute summed; an export of no set
+  # the reader knows reads every column n/a, SMs active and DRAM included, as its first line says.
+  foreach ($c in @(@{ n = 'starts-nopixel'; ren = @{ 'Pixel Warps in Flight [Throughput %]' = 'Pixel Warps Elsewhere [Throughput %]' } },
+                   @{ n = 'starts-noset'; ren = @{ 'SM Issue [Throughput %]' = 'SM Issue Elsewhere [Throughput %]' } })) {
+    $d = Join-Path $root $c.n; New-Item -ItemType Directory -Force $d | Out-Null
+    Copy-Item -LiteralPath (Join-Path (Join-Path $root 'starts') 'frames.jsonl') -Destination $d
+    $rows = foreach ($line in [System.IO.File]::ReadLines((Join-Path (Join-Path $root 'starts') 'profile.jsonl'))) { foreach ($kv in $c.ren.GetEnumerator()) { $line = $line.Replace($kv.Key, $kv.Value) }; $line }
+    [System.IO.File]::WriteAllLines((Join-Path $d 'profile.jsonl'), [string[]]$rows)
+  }
+  $zj = Join-Path (Join-Path $root 'starts-nopixel') 'occupancy.json'
+  $r = Invoke-Read (Join-Path $root 'starts-nopixel') @('-SampleAt', 'mid', '-ZonesJson', $zj)
+  $res = @((Get-Content -LiteralPath $zj -Raw | ConvertFrom-Json).zones | Where-Object { $_.zone -eq 'resolve' })[0]
+  Test-That 'a warp kind the export lacks: warps in flight n/a, never the other kinds summed (T267''s reader)' {
+    $r.text -match 'metric set: gb20x \(GB20x''s general set\): 6 of the reader''s 8 columns' -and ($r.lines | Where-Object { $_ -like 'resolve | 5.00 | 50.0% | 30 | 15 (15-15) | n/a | n/a | 0 | 0 | 90 | 4 | 2' }).Count -eq 1 -and
+      $null -eq $res.warps.p50 -and $res.issue.p50 -eq 15
+  }
+  $zj = Join-Path (Join-Path $root 'starts-noset') 'occupancy.json'
+  $r = Invoke-Read (Join-Path $root 'starts-noset') @('-SampleAt', 'mid', '-ZonesJson', $zj)
+  $res = @((Get-Content -LiteralPath $zj -Raw | ConvertFrom-Json).zones | Where-Object { $_.zone -eq 'resolve' })[0]
+  Test-That 'no set the reader knows: every column n/a, as the first line says, and none in the table as data (T267''s reader)' {
+    $r.lines[0] -match '^metric set: none the reader knows' -and ($r.lines | Where-Object { $_ -like 'resolve | 5.00 | 50.0% | 30 | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a' }).Count -eq 1 -and
+      $null -eq $res.warps.p50 -and $null -eq $res.issue.p50 -and $null -eq $res.sms_active -and $null -eq $res.dram_read
+  }
   $r = Invoke-Read $kt
   Test-That 'the label-free read takes the top-level set''s names, SMs active n/a (T267)' { $r.code -eq 0 -and $r.text -match 'metric set: gb20x-top' -and ($r.lines | Where-Object { $_ -like 'pixel | 40 | 40.0% | 20 (20-20) | 30 (30-30) | 30 (30-30) | 0 (0-0) | 0 | n/a | 4 (4-4) | 2 (2-2)' }).Count -eq 1 -and ($r.lines | Where-Object { $_ -like 'compute | 50 | 50.0% | 10 (10-10) | 40 (40-40) | 0 (0-0) | 40 (40-40) |*' }).Count -eq 1 }
 
