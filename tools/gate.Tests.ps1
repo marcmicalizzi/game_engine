@@ -1030,11 +1030,11 @@ $n = 0; foreach ($t in 'water.1', 'water.2', 'tools.gate', 'tools.gate_scenarios
     $kq.Code -eq 0 -and $kq.Verdict.states.budgets -eq 'green' -and ($kq.Calls -match '-Previous').Count -eq 0 -and $kq.Out -match 'BUDGETS not paired: no kept\.json' -and
       ($kq.Verdict.budgets.rests_on -join ',') -eq 'front,end' -and -not $kq.Verdict.budgets.PSObject.Properties['pair_chains'] -and -not $kq.Verdict.budgets.PSObject.Properties['red_by_pair']
   }
-  $kr = Invoke-Gate 'batchKR' ($busyGreen + @{ budgets = @(@{ exit = 4; busy = @('r1') }, @{ exit = 1; pairover = @('r1') }) }) @('-Skip', 'linux', '-BudgetPrevious', $keptPrev)
+  $ks = Invoke-Gate 'batchKS' ($busyGreen + @{ budgets = @(@{ exit = 4; busy = @('r1') }, @{ exit = 1; pairover = @('r1') }) }) @('-Skip', 'linux', '-BudgetPrevious', $keptPrev)
   Test-That 'a pair''s red is red, and its verdict keeps it carryable, keyed by the kept binary it was flown against (T253)' {
-    $kr.Code -eq 1 -and $kr.Verdict.states.budgets -eq 'red' -and -not (@($kr.Verdict.budgets.inputs.why) -match 'pair|did not measure') -and
-      (@($kr.Verdict.budgets.red_by_pair.runs) -join ',') -eq 'r1' -and $kr.Verdict.budgets.red_by_pair.engine_view_sha256 -eq (Read-KeptBinary -Dir $keptPrev).Sha256 -and
-      -not $kr.Verdict.budgets.PSObject.Properties['pair_chains']
+    $ks.Code -eq 1 -and $ks.Verdict.states.budgets -eq 'red' -and -not (@($ks.Verdict.budgets.inputs.why) -match 'pair|did not measure') -and
+      (@($ks.Verdict.budgets.red_by_pair.runs) -join ',') -eq 'r1' -and $ks.Verdict.budgets.red_by_pair.engine_view_sha256 -eq (Read-KeptBinary -Dir $keptPrev).Sha256 -and
+      -not $ks.Verdict.budgets.PSObject.Properties['pair_chains']
   }
   $kl = Invoke-Gate 'batchKL' ($busyGreen + @{ budgets = @(@{ exit = 4; busy = @('r1') }, @{ exit = 0 }); 'linux-hold' = @{ 'linux-clang-minimal' = 4000 } })
   Test-That 'the end flight waits for the Linux leg: no container of the gate''s runs beside it (T252, S1)' {
