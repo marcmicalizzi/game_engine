@@ -415,3 +415,11 @@ under the frame's own spread: the span's median moved +0.51, −0.62 and −0.29
 −8, +11 and +12 W, both inside what single flights of one binary differ by. The standing pose
 says the group of 64 costs less for the same work and nothing else; the walk, where a fifth of the
 drawn entries deform, is where it could show in the frame.
+
+**What the driver made of it** (`ENGINE_PIPELINE_STATISTICS=1`, one short flight of each binary on
+the grove, 2026-12-03): `deform_main` holds 56 registers a thread at either width and the same
+116,096-byte binary; its shared memory, which the source never declares (36 bytes a thread the
+driver keeps for itself), is 2,304 bytes a group at 64 against 4,608 at 128, the same a thread. So
+the group's width changes how many threads a group occupies and nothing the driver compiled a
+thread. The module's compile is 333 MB and 2.8 s at 64 against 356 MB and 2.5 s before
+(`deform.cost`), the same within slangc's own spread.
