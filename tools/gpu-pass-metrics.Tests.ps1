@@ -444,6 +444,10 @@ try {
   $lowCard = { [pscustomobject]@{ free_gb = 40.0; busy_pct = 0.0; card_free_gb = 12.5 } }
   $wq = Wait-QuietCard -MinFreeGb 24 -MinCardFreeGb 22 -MaxBusyPct 15 -WaitSeconds 1 -LookSeconds 0.3 -Look $lowCard
   Test-That 'never quiet (the card''s memory short): gives up within the wait, four looks 0.3 s apart in one second (T266)' { -not $wq.quiet -and $wq.looks -eq 4 -and $wq.seconds -le 1.5 -and $wq.seen[-1].card_free_gb -eq 12.5 }
+  # A look that takes half a second (a loaded machine) keeps the schedule: still four looks in one second.
+  $slowLook = { Start-Sleep -Milliseconds 500; [pscustomobject]@{ free_gb = 40.0; busy_pct = 50.0; card_free_gb = 25.0 } }
+  $wq = Wait-QuietCard -MinFreeGb 24 -MinCardFreeGb 22 -MaxBusyPct 15 -WaitSeconds 1 -LookSeconds 0.3 -Look $slowLook
+  Test-That 'a slow look keeps the looks'' schedule: the count is the wait''s, never the look''s time (T267''s reader)' { -not $wq.quiet -and $wq.looks -eq 4 }
   $noCard = { [pscustomobject]@{ free_gb = 40.0; busy_pct = [double]::NaN; card_free_gb = [double]::NaN } }
   $wq = Wait-QuietCard -MinFreeGb 24 -MinCardFreeGb 22 -MaxBusyPct 15 -WaitSeconds 1 -LookSeconds 0.3 -Look $noCard
   Test-That 'no nvidia-smi: the card is not looked at, as the flight''s own check reads it (T266)' { $wq.quiet -and $wq.looks -eq 1 -and $null -eq $wq.seen[0].busy_pct }

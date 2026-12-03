@@ -300,7 +300,7 @@ function Get-QuietLook {
 function Wait-QuietCard {
   param([double]$MinFreeGb, [double]$MinCardFreeGb, [double]$MaxBusyPct, [double]$WaitSeconds = 300, [double]$LookSeconds = 30, [string]$Smi = '', [scriptblock]$Look = $null)
   $clock = [Diagnostics.Stopwatch]::StartNew()
-  $seen = [Collections.Generic.List[object]]::new(); $quiet = $false
+  $seen = [Collections.Generic.List[object]]::new(); $quiet = $false; $k = 0
   $round = { param($v) if ([double]::IsNaN([double]$v)) { $null } else { [math]::Round([double]$v, 1) } }
   while ($true) {
     $at = $clock.Elapsed.TotalSeconds
@@ -308,8 +308,13 @@ function Wait-QuietCard {
     $ok = -not ([double]$l.free_gb -lt $MinFreeGb) -and -not ([double]$l.busy_pct -ge $MaxBusyPct) -and -not ([double]$l.card_free_gb -lt $MinCardFreeGb)
     $seen.Add([ordered]@{ at_s = [math]::Round($at, 1); free_gb = (& $round $l.free_gb); busy_pct = (& $round $l.busy_pct); card_free_gb = (& $round $l.card_free_gb); quiet = $ok })
     if ($ok) { $quiet = $true; break }
-    if ($clock.Elapsed.TotalSeconds + $LookSeconds -gt $WaitSeconds) { break }
-    Start-Sleep -Milliseconds ([int]($LookSeconds * 1000))
+    # The looks keep their schedule, the k-th at k x -LookSeconds, so how many a wait takes is a
+    # function of -WaitSeconds and -LookSeconds and never of how long a look took on a loaded machine
+    # (a 1.3 s look once ended a 2 s wait after one look); a look that ran late is not slept after.
+    $k++
+    if ($k * $LookSeconds -gt $WaitSeconds) { break }
+    $sleep = $k * $LookSeconds - $clock.Elapsed.TotalSeconds
+    if ($sleep -gt 0) { Start-Sleep -Milliseconds ([int]($sleep * 1000)) }
   }
   [ordered]@{ quiet = $quiet; seconds = [math]::Round($clock.Elapsed.TotalSeconds, 1); looks = $seen.Count; wait_s = $WaitSeconds; look_s = $LookSeconds
               needs = "physical memory free at least $MinFreeGb GB, the card under $MaxBusyPct % busy and at least $MinCardFreeGb GB of it free"; seen = $seen.ToArray() }
