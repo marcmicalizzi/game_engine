@@ -780,9 +780,9 @@ TEST_CASE("walk: a jump to ground nobody read lands once a worker has read it") 
     CHECK(std::abs(run->feet.x - -250.0) < 1.0);
     CHECK(std::abs(run->feet.z - -400.0) < 1.0);
   }
+  CHECK(forgot_replay.walk_hash == forgot.walk_hash);
+  CHECK(forgot_replay.trajectory_hash == forgot.trajectory_hash);
   REQUIRE(forgot.header.landings.size() == 3);
   CHECK(forgot.header.landings[1] == view::k_landing_never);
   CHECK(forgot.header.landings[2] == 0);
-  CHECK(forgot_replay.walk_hash == forgot.walk_hash);
-  CHECK(forgot_replay.trajectory_hash == forgot.trajectory_hash);
 }
