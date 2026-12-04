@@ -259,8 +259,10 @@ that went stale.
 
 **The layout table.** A row of it is a table row whose first cell is a layer directory in code
 (`` `core/` `` to `` `game/` ``). In a row, every code span that is a bare name (letters, digits,
-underscores) is a module; the prose around one (`` `gfx` (RHI and render graph) ``) and a code span
-that is a path or a command (`` `game/sandbox_npc` ``, `` `engine-host --listen` ``) are not. Every
+underscores) is a module, whatever it was meant as: a macro or a game module's name written bare
+in a row fails as a name nothing declares, so a row says such a thing in prose or as a path. The
+prose around a name (`` `gfx` (RHI and render graph) ``) and a code span that is a path or a
+command (`` `game/sandbox_npc` ``, `` `engine-host --listen` ``) are not read. Every
 module the tree declares is named in its directory's row, and every name in a row is a module
 declared in that directory; the `apps/` row may name an app as well. Each failure names the module
 and the row to change:
@@ -287,7 +289,15 @@ a name of it; its types are documented on its capability's page.
 **The dated line.** The status paragraph's one-line summary, "as of YYYY-MM-DD" (the first such
 date on the page), is no older than the newest date written in the phase ledger,
 `docs/plan/10-roadmap-risks.md` §10.8, read from its `## 10.8` heading to the next `##` heading:
-dates in ISO form, a date inside a link's target (a file's name) not counted. The rule cannot tell
+dates in ISO form, a date inside an inline link's target (`](...)`, a file's name) not counted; a
+reference-style link's target and a bare URL are read as text. **Every ISO date under the heading
+counts**, not only a note's own: the section has no one form a note leads with (the Actuals table
+carries a clause's date mid-sentence in a cell, the rescale note ends its bold lead-in with
+"(roadmap T10, 2026-11-19)"), so a rule that read only a lead form would miss the dates the table
+records. The ledger records what happened, so a date in it is past when written; a planned date
+belongs on the roadmap, and written here in ISO form it would ask the README for a line dated in
+the future. The rule never compares a date with the day it runs, because a check that turns red
+by the calendar alone fails a tree nobody changed. The rule cannot tell
 whether the line says what the ledger says, which stays with whoever writes it (AGENTS.md: whoever
 closes a phase or an exit clause updates it); it makes a ledger note newer than the line a failure
 that names both dates and the ledger's line:
@@ -297,7 +307,9 @@ README.md:5: [readme] the root README's dated line is as of 2026-09-25, older th
 ```
 
 A README with no dated line fails once the ledger holds a dated note, and a ledger with no
-`## 10.8` heading fails, since otherwise the rule would pass by finding nothing to compare; a tree
+`## 10.8` heading (gone, renamed or renumbered; a bare `## 10.8` with nothing after the number is
+read) fails and names the heading it looked for, since otherwise the rule would pass by finding
+nothing to compare; a tree
 with no ledger (a test's fixture) owes no dated line. It reads the same on Linux as on Windows:
 line endings are dropped before a line is read, the paths it builds use forward slashes, and dates
 are compared as integers, never as text in a culture's order. Its cases are in

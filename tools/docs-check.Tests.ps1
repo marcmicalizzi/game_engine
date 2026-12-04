@@ -515,6 +515,16 @@ Layers: `core/` and `apps/`; `engine-cli` is the client. See [docs/plan/README.m
   Test-Reports 'a ledger whose 10.8 has gone' $root `
     "docs/plan/10-roadmap-risks.md:1: [readme] the phase ledger has no '## 10.8' section"
   $root = New-Fixture
+  Set-FixtureFile $root 'docs/plan/10-roadmap-risks.md' ($fixtureLedger.Replace('## 10.8 Calibrating the estimates', '## 10.10 Calibrating the estimates'))
+  Test-Reports 'a ledger whose 10.8 was renumbered fails too, never passes by finding nothing' $root `
+    "docs/plan/10-roadmap-risks.md:1: [readme] the phase ledger has no '## 10.8' section"
+  # A bare "## 10.8", nothing after the number, is still the ledger: an older line still fails.
+  $root = New-Fixture
+  Set-FixtureFile $root 'docs/plan/10-roadmap-risks.md' ($fixtureLedger.Replace('## 10.8 Calibrating the estimates', '## 10.8'))
+  Set-FixtureReadme $root 'as of 2026-01-05' 'as of 2026-01-04'
+  Test-Reports 'a bare 10.8 heading is read' $root `
+    "the root README's dated line is as of 2026-01-04, older than the phase ledger's newest dated note, 2026-01-05 (docs/plan/10-roadmap-risks.md:13)"
+  $root = New-Fixture
   Remove-Item -LiteralPath (Join-Path $root 'docs/plan/10-roadmap-risks.md')
   Set-FixtureFile $root 'docs/plan/README.md' ((Get-Content -LiteralPath (Join-Path $root 'docs/plan/README.md') -Raw).Replace("| [10-roadmap-risks](10-roadmap-risks.md) | the phase ledger |`n", ''))
   Set-FixtureReadme $root 'in one line as of 2026-01-05, the fixture builds' 'the fixture builds'
