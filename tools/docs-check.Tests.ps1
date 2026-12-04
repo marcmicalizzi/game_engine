@@ -5,9 +5,11 @@
 
 .DESCRIPTION
   Builds a small documented tree in a temporary directory — two modules, an app, two ADRs, a
-  plan page, an experiment write-up — checks that it passes, and then breaks it one way at a
-  time: a module with no page, a page with no module, a link to nothing, an anchor that is not a
-  heading, a status the template does not allow, an ADR nobody indexed. Each case asserts the
+  plan page, an experiment write-up, a phase ledger, a root README with a layout table and a dated
+  line — checks that it passes, and then breaks it one way at a time: a module with no page, a
+  page with no module, a link to nothing, an anchor that is not a heading, a status the template
+  does not allow, an ADR nobody indexed, a module the README's table leaves out, a dated line
+  older than the ledger's newest note. Each case asserts the
   message *and* that the run failed, because a check that reports a problem and exits 0 is worse
   than no check at all.
 
