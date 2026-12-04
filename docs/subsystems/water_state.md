@@ -183,7 +183,12 @@ so a still pool spills over it as over a broad crest, and at a steady state the 
 ends at critical depth there (the real brink's 0.715 d_c is non-hydrostatic and the picture's to
 draw, "Falls live in the mixed tier"). The ghosts' speeds join the step's limit, so the positivity
 argument above covers their faces; `stable_step()` reads the cells alone. Water that comes in carries
-the edge cell's concentration, as the open edge's copied ghost does.
+the edge cell's concentration, as the open edge's copied ghost does. **The outflow-only edge mirrors
+an inward flow** where W229's row asked for the ghost's inward velocity clamped to zero, because
+the central-upwind flux passes part of a cell's own flow through a ghost at rest: with equal depths,
+the cell flowing in at w and the ghost still, a⁺ = c, a⁻ = −(w + c) and the mass flux is
+−c h w / (2c + w), about half the cell's inward flux while the flow is subcritical (*derived*);
+against the mirrored ghost the two terms cancel to the bit.
 
 **The bed and its roughness.** `Inputs::bed_m` and `Inputs::manning` are read at every step and
 nothing derived from either is kept, so a step may find them changed: a bed raised or scoured, a bed
