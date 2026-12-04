@@ -64,7 +64,7 @@ class ProxySource {
   };
   // A cluster a proxy keeps none of, but a tree's wood left triangles out of: all the cut needs of
   // it is that count when it selects it. Most of a tree's clusters are leaves and twigs, so they
-  // are kept apart, at half a `Cluster`'s bytes.
+  // are kept apart, at 12 bytes against a `Cluster`'s 40.
   struct Emptied {
     f32 own_error = 0.0f;
     f32 parent_error = 0.0f;
