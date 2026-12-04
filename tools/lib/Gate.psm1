@@ -201,9 +201,10 @@ function ConvertTo-NameFilter {
   "^($($list -join '|'))$"
 }
 
-# The longest filter the split line hands one suite (T286): CMake's regex compiles a program of at
-# most 32,767 bytes and a Windows command line holds 32,767 characters, so a list past this runs the
-# suite whole, as today's line does, rather than meet either limit.
+# The longest filter the split line hands one suite (T286): a Windows command line holds 32,767
+# characters, so a list past this runs the suite whole, as today's line does, rather than meet it.
+# (CTest's regex is not the nearer limit: VS 18's ctest compiled and matched a list of 1,401 names,
+# 30,001 characters, on 2026-12-04.)
 $script:SplitFilterMost = 24000
 
 function Get-SplitPlan {
@@ -226,6 +227,8 @@ function Get-SplitPlan {
     $gpu = Get-CTestList -BuildDir $Builds[$p] -Regex $re -Extra @('-L', '^gpu$')
     $inv = Get-CTestList -BuildDir $Builds[$p] -Regex $re -Extra @('-L', '^config_invariant$')
     $why = @(@($all, $gpu, $inv) | Where-Object { $null -eq $_.Count } | ForEach-Object { $_.Why })
+    # A list whose names are fewer than its count would leave a test out of both halves: never split.
+    if (-not $why.Count) { $why = @(@($all, $gpu, $inv) | Where-Object { @($_.Names).Count -ne $_.Count } | ForEach-Object { "ctest counted $($_.Count) tests and named $(@($_.Names).Count)" }) }
     $entry = [ordered]@{ Cpu = ''; Device = ''; CpuNames = @(); DeviceNames = @(); Fallback = '' }
     if ($why.Count) { $entry.Fallback = "its tests could not be listed: $($why[0])" }
     else {

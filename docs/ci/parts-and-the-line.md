@@ -67,7 +67,10 @@ test's printed waits are taken off:
   smallest case at least as long, the rule the printed waits follow.
 
 The kept logs' names give the holds log: `<batch>-<preset>-<tag>-LastTest-<time>.log` beside
-`<batch>-<preset>-<tag>-holds.jsonl`. `-Whole` takes `-Holds` the same way. Batch 84 wrote the
+`<batch>-<preset>-<tag>-holds.jsonl`. `-Whole` takes `-Holds` the same way. A holds line that does
+not read (a process killed mid-write leaves one torn) or carries no end or wait is skipped and
+counted in the summary: its wait stays in, which errs long, and the refresh after a gate still runs.
+Batch 84 wrote the
 `engine_view` rows again from gate b83c's two `msvc-debug` logs this way, by the tool and not by
 hand (`-CaseFiles` from the sources, since the tree had no build): 410 children's waits off,
 3,507 s of union, 56 that nothing settled left in; the rows went from 4,828 s to 1,924 s, which the
@@ -201,9 +204,12 @@ beside the two first halves; wave two is release's apps beside the two device ha
 filter of names (`^(a|b\.1)$`, every metacharacter escaped), never a label: `dev.ps1 test` takes
 one filter, and a name list is what CTest can be held to. The device half completes its suite's
 record (one `suites.<preset>`: both halves' filters, logs and second looks; red when either half
-is), its logs carry the tag `device`, and a give-up in it is looked at alone after wave two. **A
-preset falls back to whole on its own**: its tests cannot be listed (no ctest, a ctest that fails),
-a half's filter would be past 24,000 characters, or its filter lists no test there; the console
+is, and red with no verdict when the device half kept no CTest log of its own, since its first
+half's records cannot stand for tests that never ran), its logs carry the tag `device`, and a
+give-up in it is looked at alone after wave two. **A preset falls back to whole on its own**: its
+tests cannot be listed (no ctest, a ctest that fails, a list that counts more tests than it names,
+which would leave one in neither half), a half's filter would be past 24,000 characters (a command
+line holds 32,767; CTest's regex took 30,001 characters of names), or its filter lists no test there; the console
 says why (`LINE <preset> runs whole in wave one: <why>`) and the verdict keeps it (`split`). Every
 path is a scenario of `tools.gate_scenarios` over stand-ins (the halves at their barriers beside
 release, a give-up in the device half, the merged record, a preset that cannot be listed), and the

@@ -154,7 +154,8 @@ through `cmd` or a Unix shell. In order:
    suite, the device tests in wave two beside release's apps (`LINE <preset> split: ...`). The
    device half's console, holds and kept logs carry the tag `device`, and its record completes the
    one its first half began: one `suites.<preset>` whose filter is the two halves' joined by ` ; `,
-   whose logs and second looks are both halves', and which is red when either half is. A preset
+   whose logs and second looks are both halves', and which is red when either half is or when the
+   device half kept no CTest log of its own (no verdict, as for a whole suite). A preset
    whose tests cannot be listed, whose halves' filter would be past 24,000 characters, or whose
    filter lists no test there runs whole in wave one (`LINE <preset> runs whole in wave one: <why>`),
    and the verdict keeps each preset's counts and fall-back (`line`, `split`). Why this line and not

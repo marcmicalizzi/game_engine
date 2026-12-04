@@ -651,6 +651,14 @@ foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine
     $a.Device -eq '^(water\.2)$' -and $a.Cpu -eq '^(flora)$' -and $b.Device -eq '' -and $b.Cpu -eq '^(flora)$' -and -not $b.Fallback -and
       $z.Fallback -eq 'its filter lists no test here'
   }
+  # A ctest that counts a test it does not name: the unnamed one would be in neither half.
+  $splshort = Join-Path $fx 'split-short-build'
+  Write-Text (Join-Path $fx 'ctest-short.ps1') "'Test project x'; '  Test #1: flora'; ''; 'Total Tests: 2'`n"
+  Write-Text (Join-Path $splshort 'CMakeCache.txt') "CMAKE_CTEST_COMMAND:INTERNAL=$(Join-Path $fx 'ctest-short.ps1')`n"
+  Test-That 'a list that counts more tests than it names runs the suite whole, never split (T286)' {
+    $q = (Get-SplitPlan -Builds ([ordered]@{ 'msvc-minimal' = $splshort }) -Filters @{})['msvc-minimal']
+    $q.Fallback -match 'could not be listed: ctest counted 2 tests and named 1' -and -not $q.Cpu -and -not $q.Device
+  }
   Test-That 'a half''s filter past the length one suite is given runs the suite whole (T286)' {
     $gm = Get-Module Gate
     $was = & $gm { $script:SplitFilterMost }
@@ -960,6 +968,25 @@ foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine
       $m.ok -and $m.tests -eq 5 -and $m.filter -eq '^(b|tools\.lint|renderer\.1)$ ; ^(engine_view\.1|water\.2)$' -and @($m.exits).Count -eq 3 -and
       $m.reruns -contains 'engine_view.1: passed' -and $s.Verdict.suites.'msvc-no-ecs'.tests -eq 2 -and @($s.Verdict.suites.PSObject.Properties).Count -eq 4 -and
       (Test-Path -LiteralPath (Join-Path $s.Logs 'lineSplit-msvc-minimal-device.log')) -and (Test-Path -LiteralPath (Join-Path $s.Logs 'lineSplit-msvc-minimal-suite.log'))
+  }
+  # The same split, but the device half's run exits 0 and keeps no CTest log: its tests never ran,
+  # and its first half's records must not stand for them.
+  $splitNoLog = @{
+    test = @{
+      'msvc-debug'   = @(@{ barrier = $wave; records = @('a:passed') })
+      'msvc-minimal' = @(@{ barrier = $wave; records = @('b:passed', 'tools.lint:passed', 'renderer.1:passed') },
+                         @{ barrier = @('msvc-release@0'); nolog = $true })
+      'msvc-no-ecs'  = @(@{ barrier = $wave; records = @('c:passed', 'water.2:passed') })
+      'msvc-release' = @(@{ barrier = @('msvc-minimal@1'); records = @('engine_view.1:passed') })
+    }
+    ctest = $split.ctest
+    'ctest-fails' = @('msvc-no-ecs')
+  }
+  $sn = Invoke-Gate 'lineSplitNoLog' $splitNoLog @('-Line', 'split', '-Skip', 'linux,budgets')
+  Test-That 'a device half that kept no CTest log is red as a suite with none is, its first half''s records beside it (T286)' {
+    $sn.Code -ne 0 -and -not $sn.Verdict.green -and -not $sn.Verdict.suites.'msvc-minimal'.ok -and
+      $sn.Out -match 'SUITE msvc-minimal FAILED \(its device half kept no CTest log: no verdict\)' -and
+      @($sn.Verdict.no_verdict) -contains 'suite msvc-minimal (device)' -and $sn.Verdict.suites.'msvc-no-ecs'.ok
   }
 
   # ---- verdicts that cannot lie ------------------------------------------------------------------

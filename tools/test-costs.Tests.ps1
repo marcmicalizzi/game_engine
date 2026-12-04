@@ -311,6 +311,19 @@ Test Passed.
   }
   $r = Invoke-Tool @('-Log', $e2eLog, '-Tests', 'engine_view', '-CaseFiles', $e2eMap, '-Holds', (Join-Path $scratch 'no-holds.jsonl'), '-Out', $e2eTable)
   Test-That '-Holds naming no file is refused with 1' { $r.Code -eq 1 -and $r.Out.Contains('no holds log at') }
+  # A holds log a killed process left torn (a line cut short, the next one written onto it) and a line
+  # with no end: each is skipped and counted, the rest read as before, and the writer still writes.
+  $holdsTorn = Join-Path $scratch 'e2e-holds-torn.jsonl'
+  Write-Text $holdsTorn ((@([IO.File]::ReadAllLines($holdsPath)) + @(
+    ('{"end_unix_ms":17963224' + (& $hold 'engine-view.exe' $bin 8 5 20)),
+    ((& $hold 'engine-view.exe' $bin 9 5 20) -replace '"end_unix_ms":\d+,', '')
+  )) -join "`n")
+  $tornTable = Join-Path $scratch 'e2e-costs-torn.txt'
+  $r = Invoke-Tool @('-Log', $e2eLog, '-Tests', 'engine_view', '-CaseFiles', $e2eMap, '-Holds', $holdsTorn, '-Out', $tornTable)
+  Test-That '-Holds: a torn or endless holds line is skipped and counted, and the rows are the readable lines'' (T273)' {
+    $r.Code -eq 0 -and ((@([IO.File]::ReadAllLines($tornTable)) -join '|') -eq 'engine_view v_tests.cpp 100  # e2e|engine_view w_tests.cpp 10  # e2e') -and
+      $r.Out.Contains("2 taken off (240 s), 1 that no window or name settles left in; 2 unreadable holds line(s) skipped, their waits left in")
+  }
 
   # ---- each ctest pass's log under its own name (tools/lib/CTestLogs.psm1, tools/dev.ps1 test)
   Import-Module (Join-Path $PSScriptRoot 'lib/CTestLogs.psm1') -Force

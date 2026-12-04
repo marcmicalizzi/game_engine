@@ -220,7 +220,7 @@ function Get-LogLabel([string]$path) {
 # Returns "<log index>:<record ordinal>" -> a list of seconds, the ordinal counting every
 # `N/M Test:` record of the log, as the readers below do; and Taken, Ambiguous, Seconds.
 function Get-ChildWaits([string[]]$logs, [string[]]$holdFiles) {
-  $out = [pscustomobject]@{ Waits = @{}; Taken = 0; Ambiguous = 0; Seconds = 0.0; Read = 0 }
+  $out = [pscustomobject]@{ Waits = @{}; Taken = 0; Ambiguous = 0; Seconds = 0.0; Read = 0; Unreadable = 0 }
   if (-not $holdFiles.Count) { return $out }
   $local = [TimeZoneInfo]::Local
   $events = New-Object System.Collections.Generic.List[object]
@@ -228,13 +228,21 @@ function Get-ChildWaits([string[]]$logs, [string[]]$holdFiles) {
     if (-not (Test-Path -LiteralPath $h)) { Write-Host "test-costs: no holds log at $h"; exit 1 }
     foreach ($line in [IO.File]::ReadLines($h)) {
       if ($line -notmatch '\S') { continue }
-      $e = $line | ConvertFrom-Json
+      # A line a process left torn (killed mid-write), or one without its end and wait, is skipped and
+      # counted: its wait stays in the rows, which errs long, and the table's refresh still runs.
+      $e = try { $line | ConvertFrom-Json -ErrorAction Stop } catch { $null }
+      if ($null -eq $e -or $e -isnot [pscustomobject]) { $out.Unreadable++; continue }
       if ("$($e.event)" -notin 'hold', 'gave_up' -or "$($e.purpose)" -notmatch '^gpu device: \S+ in (.+)$') { continue }
       $dir = ($Matches[1] -replace '\\', '/').TrimEnd('/').ToLowerInvariant()
-      $endUtc = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$e.end_unix_ms).UtcDateTime
-      $from = [TimeZoneInfo]::ConvertTimeFromUtc($endUtc.AddMilliseconds(-([double]$e.held_ms + [double]$e.waited_ms)), $local)
-      $to = [TimeZoneInfo]::ConvertTimeFromUtc($endUtc, $local)
-      $events.Add([pscustomobject]@{ Dir = $dir; Exe = "$($e.exe)".ToLowerInvariant(); From = $from; To = $to; Wait = [double]$e.waited_ms / 1000.0 })
+      $ev = try {
+        if (-not ($e.PSObject.Properties['end_unix_ms'] -and $e.PSObject.Properties['waited_ms'] -and [long]$e.end_unix_ms -gt 0)) { throw 'no end or wait' }
+        $endUtc = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$e.end_unix_ms).UtcDateTime
+        $from = [TimeZoneInfo]::ConvertTimeFromUtc($endUtc.AddMilliseconds(-([double]$e.held_ms + [double]$e.waited_ms)), $local)
+        $to = [TimeZoneInfo]::ConvertTimeFromUtc($endUtc, $local)
+        [pscustomobject]@{ Dir = $dir; Exe = "$($e.exe)".ToLowerInvariant(); From = $from; To = $to; Wait = [double]$e.waited_ms / 1000.0 }
+      } catch { $null }
+      if ($null -eq $ev) { $out.Unreadable++; continue }
+      $events.Add($ev)
     }
   }
   $out.Read = $events.Count
@@ -316,7 +324,8 @@ function Get-ChildWaits([string[]]$logs, [string[]]$holdFiles) {
 }
 function Format-ChildWaits($cw) {
   if (-not $Holds.Count) { return '' }
-  "; children's waits from $($Holds.Count) holds log(s): {0} taken off ({1} s), {2} that no window or name settles left in" -f $cw.Taken, ([math]::Round($cw.Seconds, 0).ToString($inv0)), $cw.Ambiguous
+  ("; children's waits from $($Holds.Count) holds log(s): {0} taken off ({1} s), {2} that no window or name settles left in" -f $cw.Taken, ([math]::Round($cw.Seconds, 0).ToString($inv0)), $cw.Ambiguous) +
+    $(if ($cw.Unreadable) { "; $($cw.Unreadable) unreadable holds line(s) skipped, their waits left in" } else { '' })
 }
 $inv0 = [cultureinfo]::InvariantCulture
 

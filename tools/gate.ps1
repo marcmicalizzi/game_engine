@@ -303,6 +303,9 @@ function Invoke-Wave([object[]]$items, [string]$label, [hashtable]$environment =
     $earlier = if ($items[$i].Merge -and $script:result.suites.Contains($preset)) { $script:result.suites[$preset] } else { $null }
     $unexplained = @(if (-not (Test-RunExplained -Exit $done.Exit -Logs $done.Logs)) { $done.Exit })
     $state = Get-SuiteState -Logs $suite.logs
+    # This run's own records, before a second look or a merge: a device half that kept none is no
+    # verdict on its tests, even beside its first half's records (as a whole suite that kept none is).
+    $ownRecords = $state.Records
     foreach ($name in (Get-RerunPlan -State $state)) {
       "RERUN $preset $name alone $(Stamp)"
       $again = Complete-DevTest (Start-DevTest $preset "^$([regex]::Escape($name))$" "rerun-$name" $environment.Clone())
@@ -323,6 +326,7 @@ function Invoke-Wave([object[]]$items, [string]$label, [hashtable]$environment =
     $suite.failed = @($state.Failed); $suite.gave_up = @($state.GaveUp); $suite.incomplete = @($state.Incomplete)
     $why = @()
     if ($earlier -and -not $earlier.ok) { $why += 'its first half was red' }
+    if ($earlier -and $ownRecords -eq 0) { $why += 'its device half kept no CTest log: no verdict'; $script:result.no_verdict += "suite $preset ($($items[$i].Tag))" }
     if ($state.Records -eq 0) { $why += 'no CTest log: no verdict'; $script:result.no_verdict += "suite $preset" }
     if ($state.Failed) { $why += "failed: $($state.Failed -join ', ')" }
     if ($state.GaveUp) { $why += "gave up on the card twice: $($state.GaveUp -join ', ')" }
