@@ -8,6 +8,7 @@
 #include <domain/gfx/device.h>
 #include <domain/gfx/pipeline_batch.h>
 #include <domain/gfx/pipeline_cache.h>
+#include <domain/gfx/pipeline_keep.h>
 #include <foundation/io/vfs.h>
 
 #include <doctest/doctest.h>
@@ -15,8 +16,10 @@
 #include <test_temp_dir.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <shaders/fill.spv.h>
 #include <string>
 #include <thread>
@@ -355,6 +358,90 @@ TEST_CASE("pipeline cache: two devices publishing to one directory both keep wha
   Vector<io::DirEntry> entries;
   REQUIRE(io::list_directory(options.pipeline_cache_dir, entries) == io::Status::Ok);
   CHECK(entries.size() == 1);  // the file, and no temporary copy beside it
+}
+
+// **A run's directory is written once a process** (T272; pipeline_keep.h): a first suite rewrote an
+// executable's file whole at every case's device end. Held by counts and the file's presence, never
+// a clock: three devices in turn each make a pipeline of their own and find the one before (opened
+// from what the process kept), and no file exists until the flush, which writes one. A device after
+// the flush reads the file and finds all three. A file another process published since the last
+// merge (its time moved here by hand) is not overwritten: the flush writes a part beside it, the
+// next device merges the part, and the next flush writes the file and removes the part.
+TEST_CASE("pipeline cache: a run's directory is written once a process, a newer file never over") {
+  const test::TempDir tmp("gfx_pipeline_cache_keep");
+  REQUIRE(tmp.ok());
+  const std::string run = tmp.file("run");
+  REQUIRE(io::is_absolute_path(run));
+  // What this process kept for the run it is itself part of is written first, so the counts below
+  // are this case's.
+  (void)gfx::flush_pipeline_cache_keep();
+  const test::ScopedEnv in_run(test::k_pipeline_cache_env, run);
+  const gfx::PipelineCacheKeepStats before = gfx::pipeline_cache_keep_stats();
+  std::string path;
+  for (u32 bias = 1; bias <= 3; ++bias) {
+    gfx::Device device;
+    if (!gfx_test::open_device(device)) return;
+    REQUIRE(device.pipeline_cache().enabled);
+    path = device.pipeline_cache().path;
+    const Made made = fill_pipeline(device, bias);
+    if (!made.feedback) {
+      MESSAGE(
+          "the driver gives no creation feedback: whether a pipeline came from the cache is "
+          "not said here");
+      (void)gfx::flush_pipeline_cache_keep();
+      return;
+    }
+    CHECK_FALSE(made.from_cache);
+    if (bias > 1) {
+      CHECK(device.pipeline_cache().loaded);
+      CHECK_MESSAGE(fill_pipeline(device, bias - 1).from_cache,
+                    "the device did not open from what the last device kept");
+    }
+  }
+  gfx::PipelineCacheKeepStats now = gfx::pipeline_cache_keep_stats();
+  CHECK(now.kept - before.kept == 3);
+  CHECK(now.written == before.written);
+  CHECK_MESSAGE(!io::exists(path), "a device's end wrote the run's file");
+  CHECK(gfx::flush_pipeline_cache_keep() == 1);
+  now = gfx::pipeline_cache_keep_stats();
+  CHECK(now.written - before.written == 1);
+  REQUIRE(io::exists(path));
+  {
+    gfx::Device device;
+    REQUIRE(gfx_test::open_device(device));
+    CHECK(device.pipeline_cache().loaded);
+    for (u32 bias = 1; bias <= 3; ++bias)
+      CHECK_MESSAGE(fill_pipeline(device, bias).from_cache, "the flush's file lacks a pipeline");
+    CHECK_FALSE(fill_pipeline(device, 4).from_cache);
+  }
+  // Another process publishes before this one's flush: its file stays, this process's goes beside.
+  std::string published;
+  REQUIRE(io::read_file(path, published) == io::Status::Ok);
+  std::error_code ec;
+  const std::filesystem::path native(path);
+  std::filesystem::last_write_time(
+      native, std::filesystem::last_write_time(native, ec) + std::chrono::hours(1), ec);
+  REQUIRE_FALSE(ec);
+  CHECK(gfx::flush_pipeline_cache_keep() == 1);
+  now = gfx::pipeline_cache_keep_stats();
+  CHECK(now.written - before.written == 1);
+  CHECK(now.parts_written - before.parts_written == 1);
+  std::string after;
+  REQUIRE(io::read_file(path, after) == io::Status::Ok);
+  CHECK(after == published);
+  {
+    gfx::Device device;
+    REQUIRE(gfx_test::open_device(device));
+    CHECK_MESSAGE(fill_pipeline(device, 4).from_cache, "the part was not merged at the open");
+  }
+  CHECK(gfx::flush_pipeline_cache_keep() == 1);
+  now = gfx::pipeline_cache_keep_stats();
+  CHECK(now.written - before.written == 2);
+  CHECK(now.parts_folded - before.parts_folded == 1);
+  Vector<io::DirEntry> entries;
+  REQUIRE(io::list_directory(std::string(io::parent_path(path)), entries) == io::Status::Ok);
+  CHECK(entries.size() == 1);  // the file; the part folded into it is gone
+  CHECK(now.lost == before.lost);
 }
 
 // **The write off a call's path** (T239; pipeline_cache.h, `PipelineCacheWriter`): held by counts,

@@ -13,6 +13,7 @@
 #include <domain/gfx/device_memory.h>
 #include <domain/gfx/image_chunks.h>
 #include <domain/gfx/pipeline.h>
+#include <domain/gfx/pipeline_keep.h>
 #include <domain/gfx/resources.h>
 #include <foundation/gpu_lock/device_hold.h>
 #include <foundation/io/vfs.h>
@@ -25,6 +26,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <thread>
 
 namespace engine::gfx {
@@ -146,9 +148,7 @@ PipelineCacheIdentity pipeline_cache_identity(VkPhysicalDevice physical) {
 // devices, but a case's own two devices, or a test and the host it started, overlap. A file that is
 // not this device's, or one the driver refuses, is left out, as at the open. Returns the bytes
 // merged, zero when there was nothing to merge.
-u64 merge_published_pipeline_cache(const Handles& h, const std::string& path) {
-  std::string bytes;
-  if (!io::exists(path) || io::read_file(path, bytes) != io::Status::Ok) return 0;
+u64 merge_pipeline_cache_bytes(const Handles& h, const std::string& bytes) {
   if (!pipeline_cache_header_matches(
           std::span<const u8>(reinterpret_cast<const u8*>(bytes.data()), bytes.size()),
           pipeline_cache_identity(h.physical)))
@@ -163,6 +163,154 @@ u64 merge_published_pipeline_cache(const Handles& h, const std::string& path) {
   vkDestroyPipelineCache(h.device, published, nullptr);
   return merged == VK_SUCCESS ? bytes.size() : 0;
 }
+
+u64 merge_published_pipeline_cache(const Handles& h, const std::string& path) {
+  std::string bytes;
+  if (!io::exists(path) || io::read_file(path, bytes) != io::Status::Ok) return 0;
+  return merge_pipeline_cache_bytes(h, bytes);
+}
+
+// ---- a run's cache, written once a process (T272; gfx.md, "The pipeline cache") ----------------
+//
+// Under a run's directory (`ENGINE_PIPELINE_CACHE` an absolute path, T269) every test case opens a
+// device of its own, and a device that wrote its file whole at its end made a first suite write an
+// executable's file once for every case that added a pipeline: 1.29 GB for the renderer's and the
+// water's parts to leave 128 MB (docs/ci/a-runs-pipeline-cache.md, "Measured under a whole suite").
+// So in a run's directory a device's end keeps its cache in this process instead, the next device
+// of the process opens from what was kept, and the file is written once, when the process ends
+// (`flush_pipeline_cache_keep`, from the keep's destructor). A merge needs a device, so the end
+// merges the file as published, and what another device of this process kept, before it keeps; and
+// at the process's end a file that changed since that merge (another process published meanwhile)
+// is not overwritten: what this process kept goes to a part file beside it, which the next device
+// to open the file merges, and the process that next writes the file removes. Nothing is lost
+// either way and nothing is overwritten that was not merged first.
+struct FileStamp {
+  bool exists = false;
+  u64 size = 0;
+  i64 modified_ms = 0;
+  bool operator==(const FileStamp&) const = default;
+};
+
+FileStamp file_stamp(const std::string& path) {
+  FileStamp stamp;
+  io::FileInfo info;
+  if (io::stat_file(path, info) == io::Status::Ok && !info.is_directory) {
+    stamp.exists = true;
+    stamp.size = info.size;
+    stamp.modified_ms = info.modified_unix_ms;
+  }
+  return stamp;
+}
+
+struct KeptFile {
+  std::string path;
+  std::string bytes;          // the process's cache for the file, or empty before a device kept one
+  u64 generation = 0;         // which device end kept `bytes`; a device opened from an older one
+                              // merges them before it keeps its own
+  FileStamp published;        // the file as it stood when it was last read or merged
+  bool unwritten = false;     // `bytes` hold what the file does not
+  Vector<std::string> parts;  // part files merged into `bytes`, removed once the file is written
+};
+
+struct Keep;
+u32 flush_keep(Keep& keep) noexcept;
+
+struct Keep {
+  std::mutex mutex;
+  Vector<KeptFile> files;
+  PipelineCacheKeepStats stats;
+  ~Keep() { (void)flush_keep(*this); }
+};
+
+Keep& process_keep() {
+  static Keep keep;
+  return keep;
+}
+
+KeptFile* kept_file(Keep& keep, const std::string& path) {
+  for (KeptFile& f : keep.files)
+    if (f.path == path) return &f;
+  return nullptr;
+}
+
+constexpr std::string_view k_part_infix = ".part-";
+
+// The part files of `path` in its directory: `<file name>.part-<hex>`.
+Vector<std::string> part_files(const std::string& path) {
+  Vector<std::string> out;
+  const std::string dir(io::parent_path(path));
+  std::string prefix(io::file_name(path));
+  prefix.append(k_part_infix);
+  Vector<io::DirEntry> entries;
+  if (dir.empty() || io::list_directory(dir, entries) != io::Status::Ok) return out;
+  for (const io::DirEntry& e : entries)
+    if (!e.is_directory && e.name.starts_with(prefix)) out.push_back(io::join_path(dir, e.name));
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
+// A name no other process's part takes: the keep's own address (another in every process) and the
+// time, as hexadecimal.
+std::string part_file_name(const std::string& path, const Keep& keep) {
+  const u64 now = static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                       std::chrono::system_clock::now().time_since_epoch())
+                                       .count());
+  const u64 token =
+      static_cast<u64>(reinterpret_cast<std::uintptr_t>(&keep)) * 0x9e3779b97f4a7c15ull;
+  char hex[40];
+  std::snprintf(hex, sizeof(hex), "%016llx%011llx", static_cast<unsigned long long>(token),
+                static_cast<unsigned long long>(now & 0xfffffffffffull));
+  std::string out = path;
+  out.append(k_part_infix);
+  out.append(hex);
+  return out;
+}
+
+u32 flush_keep(Keep& keep) noexcept {
+  std::lock_guard<std::mutex> lock(keep.mutex);
+  u32 written = 0;
+  for (KeptFile& f : keep.files) {
+    if (!f.unwritten || f.bytes.empty()) continue;
+    if (file_stamp(f.path) == f.published && write_pipeline_cache_file(f.path, f.bytes)) {
+      ++keep.stats.written;
+      keep.stats.written_bytes += f.bytes.size();
+      ++written;
+      for (const std::string& part : f.parts) {
+        if (io::remove_file(part) == io::Status::Ok) ++keep.stats.parts_folded;
+      }
+    } else {
+      // Another process published since this one last merged, or a reader held the file through
+      // the rename's retries (pipeline_cache.h): the file stays, and this process's cache goes
+      // beside it for the next device to merge, since it is the whole process's and not one case's.
+      if (!write_pipeline_cache_file(part_file_name(f.path, keep), f.bytes)) {
+        ++keep.stats.lost;
+        continue;
+      }
+      ++keep.stats.parts_written;
+      keep.stats.written_bytes += f.bytes.size();
+      ++written;
+    }
+  }
+  keep.files.clear();
+  return written;
+}
+
+// Whether `dir` is a run's directory: the switch's absolute path (effective_pipeline_cache_dir).
+bool run_directory(const std::string& dir, const std::string& switch_value) {
+  return !dir.empty() && dir == switch_value;
+}
+
+}  // namespace
+
+PipelineCacheKeepStats pipeline_cache_keep_stats() noexcept {
+  Keep& keep = process_keep();
+  std::lock_guard<std::mutex> lock(keep.mutex);
+  return keep.stats;
+}
+
+u32 flush_pipeline_cache_keep() noexcept { return flush_keep(process_keep()); }
+
+namespace {
 
 // ENGINE_PIPELINE_STATISTICS=1 asks the driver for every pipeline's statistics (R205; gfx.md,
 // "What the driver says a pipeline costs"): a debug switch for one process, off otherwise.
@@ -182,14 +330,80 @@ bool pipeline_statistics_switched_on() {
 
 // The device's cache, filled from its file when the file is this device's (pipeline_cache.h).
 // Nothing here can fail creation: a cache that cannot be made leaves every pipeline uncached.
+// A device's part in its process's keep (T272): whether its directory is a run's, which kept
+// cache it opened from, and the part files it merged, which its end hands to the keep.
+struct DeviceKeep {
+  bool on = false;
+  bool must_keep = false;  // parts were merged: kept at the end even with nothing new
+  u64 generation = 0;
+  Vector<std::string> parts;
+};
+
+// The keep's half of a device's open: true when the process kept this file's cache and the device
+// was made from it (no file read); otherwise the caller reads the file as before.
+bool open_from_keep(Handles& h, PipelineCacheReport& report, DeviceKeep& keep_state) {
+  Keep& keep = process_keep();
+  std::lock_guard<std::mutex> lock(keep.mutex);
+  const KeptFile* f = kept_file(keep, report.path);
+  if (f == nullptr || f->bytes.empty()) return false;
+  VkPipelineCacheCreateInfo info{};
+  info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+  info.initialDataSize = f->bytes.size();
+  info.pInitialData = f->bytes.data();
+  if (vkCreatePipelineCache(h.device, &info, nullptr, &h.pipeline_cache) != VK_SUCCESS) {
+    h.pipeline_cache = VK_NULL_HANDLE;
+    return false;
+  }
+  keep_state.generation = f->generation;
+  report.loaded = true;
+  report.loaded_bytes = f->bytes.size();
+  return true;
+}
+
+// The keep's half after a device read the file: the part files other processes left are merged
+// in, and the file's entry made with the stamp read before the file was. The bytes read are kept
+// as the entry's when it has none yet, so the process's later devices open from memory and read
+// the file once (the renderer's fourth part opened 183 devices, 34 of them from the file before
+// one device kept anything); they are what the file holds, so nothing is unwritten.
+void note_opened(Handles& h, const PipelineCacheReport& report, const FileStamp& stamp,
+                 DeviceKeep& keep_state, std::string&& bytes) {
+  for (const std::string& part : part_files(report.path)) {
+    if (merge_published_pipeline_cache(h, part) != 0) keep_state.parts.push_back(part);
+  }
+  keep_state.must_keep = !keep_state.parts.empty();
+  Keep& keep = process_keep();
+  std::lock_guard<std::mutex> lock(keep.mutex);
+  KeptFile* f = kept_file(keep, report.path);
+  if (f == nullptr) {
+    keep.files.push_back(KeptFile{});
+    f = &keep.files[keep.files.size() - 1];
+    f->path = report.path;
+    f->published = stamp;
+  }
+  if (f->bytes.empty() && keep_state.parts.empty() && stamp == f->published)
+    f->bytes = std::move(bytes);
+  keep_state.generation = f->generation;
+}
+
 void open_pipeline_cache(const DeviceOptions& options, Handles& h, PipelineCacheReport& report,
-                         u64& cache_bytes) {
-  const std::string dir =
-      effective_pipeline_cache_dir(options.pipeline_cache_dir, pipeline_cache_switch());
+                         u64& cache_bytes, DeviceKeep& keep_state) {
+  const std::string switch_value = pipeline_cache_switch();
+  const std::string dir = effective_pipeline_cache_dir(options.pipeline_cache_dir, switch_value);
   if (dir.empty()) return;
   const PipelineCacheIdentity identity = pipeline_cache_identity(h.physical);
   report.enabled = true;
   report.path = pipeline_cache_file(dir, identity);
+  keep_state.on = run_directory(dir, switch_value);
+  if (keep_state.on && open_from_keep(h, report, keep_state)) {
+    size_t size = 0;
+    if (vkGetPipelineCacheData(h.device, h.pipeline_cache, &size, nullptr) == VK_SUCCESS)
+      cache_bytes = size;
+    ENGINE_LOG_INFO(log_device, "pipeline cache", log::field("path", report.path),
+                    log::field("loaded", report.loaded), log::field("bytes", report.loaded_bytes),
+                    log::field("from_process", true));
+    return;
+  }
+  const FileStamp stamp = keep_state.on ? file_stamp(report.path) : FileStamp{};
   // A temporary copy a crash left between the write and its rename (pipeline_cache.h).
   const i64 now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                          std::chrono::system_clock::now().time_since_epoch())
@@ -232,12 +446,60 @@ void open_pipeline_cache(const DeviceOptions& options, Handles& h, PipelineCache
   }
   report.loaded = !bytes.empty();
   report.loaded_bytes = bytes.size();
+  if (keep_state.on) note_opened(h, report, stamp, keep_state, std::move(bytes));
   size_t size = 0;
   if (vkGetPipelineCacheData(h.device, h.pipeline_cache, &size, nullptr) == VK_SUCCESS)
     cache_bytes = size;
   ENGINE_LOG_INFO(log_device, "pipeline cache", log::field("path", report.path),
                   log::field("loaded", report.loaded), log::field("bytes", report.loaded_bytes),
-                  log::field("ignored", report.ignored));
+                  log::field("ignored", report.ignored),
+                  log::field("parts", static_cast<u64>(keep_state.parts.size())));
+}
+
+// The keep's half of a device's end (T272): what other devices of this process kept and what the
+// file gained since it was read are merged into this device's cache, which is then kept for the
+// process's end in place of a write. False when the driver gave no data.
+bool keep_at_end(const Handles& h, PipelineCacheReport& report, DeviceKeep& keep_state,
+                 u64& cache_bytes) {
+  Keep& keep = process_keep();
+  std::lock_guard<std::mutex> lock(keep.mutex);
+  KeptFile* f = kept_file(keep, report.path);
+  if (f == nullptr) {
+    // The keep was flushed while this device lived: start the file's entry again from the file.
+    keep.files.push_back(KeptFile{});
+    f = &keep.files[keep.files.size() - 1];
+    f->path = report.path;
+  }
+  if (f->generation != keep_state.generation && !f->bytes.empty())
+    (void)merge_pipeline_cache_bytes(h, f->bytes);
+  const FileStamp now = file_stamp(report.path);
+  if (now != f->published) {
+    (void)merge_published_pipeline_cache(h, report.path);
+    f->published = now;
+  }
+  size_t size = 0;
+  if (vkGetPipelineCacheData(h.device, h.pipeline_cache, &size, nullptr) != VK_SUCCESS)
+    return false;
+  f->bytes.resize(size);
+  if (vkGetPipelineCacheData(h.device, h.pipeline_cache, &size, f->bytes.data()) != VK_SUCCESS) {
+    f->bytes.clear();
+    f->unwritten = false;
+    return false;
+  }
+  f->bytes.resize(size);
+  f->generation += 1;
+  f->unwritten = true;
+  for (const std::string& part : keep_state.parts) {
+    if (std::find(f->parts.begin(), f->parts.end(), part) == f->parts.end())
+      f->parts.push_back(part);
+  }
+  keep_state.generation = f->generation;
+  keep_state.must_keep = false;
+  keep.stats.kept += 1;
+  cache_bytes = size;
+  ENGINE_LOG_INFO(log_device, "pipeline cache kept for the process's end",
+                  log::field("path", report.path), log::field("bytes", static_cast<u64>(size)));
+  return true;
 }
 
 }  // namespace
@@ -278,6 +540,8 @@ struct Device::Impl {
   // driver's size of the cache as it was loaded or last saved, which a save compares against.
   PipelineCacheReport pipeline_cache;
   u64 cache_bytes = 0;
+  // Under a run's directory, the device's part in its process's keep (T272).
+  DeviceKeep keep;
   // Every pipeline creation's time and the open batch (pipeline_batch.h); `handles.pipelines`.
   std::unique_ptr<detail::PipelineRecorder> pipelines;
   // The host's turn on a lost device (device_lost.h, T212), and whether a loss was reported.
@@ -378,6 +642,11 @@ bool Device::save_pipeline_cache() noexcept {
   size_t size = 0;
   if (vkGetPipelineCacheData(h.device, h.pipeline_cache, &size, nullptr) != VK_SUCCESS)
     return false;
+  if (impl_->keep.on) {
+    // A run's directory: kept for the process's end, written once (T272).
+    if (size <= impl_->cache_bytes && !impl_->keep.must_keep) return true;
+    return keep_at_end(h, impl_->pipeline_cache, impl_->keep, impl_->cache_bytes);
+  }
   if (size <= impl_->cache_bytes) return true;
   // What other devices published since this one loaded joins it before it writes (T269).
   if (const u64 merged = merge_published_pipeline_cache(h, impl_->pipeline_cache.path); merged != 0)
@@ -1073,7 +1342,7 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
   }
 
   // ---- pipeline cache (pipeline_cache.h): never a reason to fail ----
-  open_pipeline_cache(options, h, impl->pipeline_cache, impl->cache_bytes);
+  open_pipeline_cache(options, h, impl->pipeline_cache, impl->cache_bytes, impl->keep);
   impl->pipelines = std::make_unique<detail::PipelineRecorder>();
   h.pipelines = impl->pipelines.get();
 

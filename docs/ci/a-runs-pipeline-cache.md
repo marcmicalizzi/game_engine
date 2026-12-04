@@ -134,7 +134,8 @@ scratch directory, the tree's executable wrote `<dir>/engine_water_tests/10de-2b
 78.5 ms), where without the variable every creation says `from_cache=false`. That is one case;
 no whole suite has run under a run's cache.
 
-**How much a run would write, an estimate from the code, not a measurement.** No test executable
+**How much a run would write, the estimate before T272 measured it** (kept for the reasoning; the
+measurement is the next section's). No test executable
 shares a device between its cases: every case that draws opens its own (`gfx_test::open_device`, a
 case's `Gpu`), loads the whole file at its creation, and at its end, if it made a pipeline the file
 did not hold, reads the file again for the merge and writes it whole. So a first suite rewrites an
@@ -149,16 +150,116 @@ measured); a gate's first suite would write of the order of gigabytes, and the l
 devices share, would make it linear, but it is not a small change (a cache that outlives its
 devices, and a merge at the test main's end, which links no `gfx`); T272 measures first.
 
+## Measured under a whole suite
+
+Roadmap T272 (batch 84, the night of 2026-12-03): `tools/dev.ps1 test -Preset msvc-debug -Filter
+'^(water|renderer)\.'` with `ENGINE_TEST_PIPELINE_CACHE` naming a new directory, at the tree's base
+(`51cec2fdd`), on a machine shared with thirteen other rows' builds and flights, so every second
+below is an upper bound and a part's seconds are mostly its wait for the card. What was written and
+read is the devices' own log lines (`pipeline cache saved`, `the published file merged`, `pipeline
+cache ... bytes=`) summed per part, which count exactly what the mechanism did; the drive's own
+counters over the same hour (`tools/disk-writes.ps1`, the physical disks' raw counters) measured the
+machine, 161 GB on the system drive in the first run's 80 minutes, nearly all of it other rows'.
+
+**The first run, one part at a time as `dev.ps1` runs without `-Jobs`** (the renderer's fourth part
+waited 31 minutes for the card behind other rows' flights and exited 75; it ran once more at once):
+
+| part | devices opened | device ends that wrote | written | merged before a write | read at the opens |
+|---|---:|---:|---:|---:|---:|
+| renderer.1 | 71 | 22 | 142 MB | 107 MB | 517 MB |
+| renderer.2 | 137 | 11 | 194 MB | 178 MB | 2,406 MB |
+| renderer.3 | 224 | 15 | 485 MB | 467 MB | 7,833 MB |
+| water.1 | 11 | 4 | 85 MB | 56 MB | 166 MB |
+| water.2 | 30 | 4 | 149 MB | 138 MB | 1,114 MB |
+| water.3 | 32 | 4 | 236 MB | 199 MB | 1,816 MB |
+
+**1.29 GB written in 60 writes to leave 128 MB on disk** (the renderer's file 47 MB, the water's 81 MB
+after the first run), ten times the result, and every write a whole file at the size it had reached,
+so the sum grows with the square of the cases that add a pipeline, as the estimate said. The reads
+were 13.9 GB at the opens and 1.1 GB at the merges, from the system's file cache. A test process's
+peak commit was 0.9 to 3.0 GB for the renderer's parts and 1.0 to 1.2 GB for the water's (sampled
+every 3 s, so a device's end in a process's last seconds may be missed).
+
+**What the cache was asked, and answered** (the `gfx.pipelines` lines): the first run's creations were
+already almost all hits, because a case's device makes the same pipelines its neighbours did and
+every device after the first loads them (renderer.3: 15,540 creations, 15,491 from the cache); the
+misses took 1.3 to 4.4 s a part, the driver's own cache answering most of them on a machine where
+other rows had just compiled the same executables (the traced water resolve with terrain among
+them). The heavy resolve modules (`visibility_resolve*`): 295, 766 and 480 creations in the
+renderer's first three parts, 278, 750 and 471 from the cache.
+
+**The second run, on the first run's files, the two GPU chains (`-Jobs 2`) as a gate runs them**
+(and, as it happened, on the mend below, which `dev.ps1 test` built first; it changes only where a
+device's end writes, and with nothing new to write the two are the same): **every heavy resolve
+creation of the water's parts from the cache (109 of 109) and 1,937 of 1,947 of the renderer's**,
+the ten misses all in `early_pipelines_tests.cpp`, whose five devices hold a cache directory of their
+own and start it empty; every other creation from the cache too, 54,378 of 54,585. **Nothing was written to the run's directory**: both
+files kept the size and time the first run left (the renderer's 48.6 MB, the water's 81.0 MB; the
+directory 129.5 MB). The misses' own time fell from 13.9 s to 2.2 s over the seven parts, the heavy
+ones' from 8.8 s to 0.7 s: small, because the driver's cache answered the first run's misses as
+well; what the file insures against is the second suite of a gate in which the driver's folder lost
+the family, which compiled the traced water resolve for 275 to 523 s (above).
+
+| part | first run, s | second run, s | gate b83 `msvc-debug`, s |
+|---|---:|---:|---:|
+| renderer.1 | 1,024.7 | 523.8 | 272.1 |
+| renderer.2 | 588.5 | 565.4 | 432.6 |
+| renderer.3 | 333.1 | 322.6 | 193.3 |
+| renderer.4 | 594.6 (rerun; 1,871.1 waiting, exit 75) | 728.7 | 450.0 |
+| water.1 | 89.2 | 10.6 | 12.4 |
+| water.2 | 633.6 | 257.4 | 222.2 |
+| water.3 | 227.3 | 99.7 | 90.7 |
+
+A part's seconds here are its wait for the card more than its work, beside other rows' flights all
+night, and say nothing about the cache: what the devices held the card for is the GPU lock's own
+log (`ENGINE_GPU_LOCK_LOG`), 1,535 s over 604 devices for the renderer's parts and 253 s over 73 for
+the water's in the second run (2.5 and 3.5 s a device), where gate b83's `msvc-debug` suite logged
+2,382 s over 982 and 1,158 s over 145 (2.4 and 8.0 s).
+
+## Written once a process
+
+**The bound a gate is held to: what a suite writes to a run's directory is of the order of the
+directory's final size, not ten times it and growing with the square of the cases.** The drive's
+wear is a cost the owner watches ([what a build writes](what-to-run.md#what-a-build-writes): a warm
+slot's build writes about 0.4 GB for a one-line change), and a gate starts four suites and the
+weaker card's wave over the same files; at the first run's rate the renderer's and the water's
+parts alone would write about as much as a cold build's objects every gate, for a cache that ends
+at 128 MB. So T272 changed the mechanism rather than the gate (`pipeline_keep.h`;
+[gfx](../subsystems/gfx.md#the-pipeline-cache)):
+
+- **In a run's directory a device's end keeps its cache in the process** instead of writing it: it
+  merges what another device of the process kept since it opened (a generation number says whether
+  there is any) and the file, if the file's size or time moved since the process last read or merged
+  it, and keeps the result. **The next device of the process opens from what was kept**, so after
+  the first device a part reads the file no more (the first device's read is kept as well).
+- **The file is written once, as the process ends**: the keep is a function-local static, and its
+  destructor writes every file the process changed (`flush_pipeline_cache_keep`, which a case calls
+  too). A process that ends without its static destructors (a crash, `std::_Exit` on a lost device,
+  a kill at a timeout) loses its update, which costs the next run a compile and nothing else.
+- **A file another process published after this one's last merge is never overwritten.** A merge
+  needs a device and the process's devices are gone, so the process's cache goes to a part file
+  beside the file (`<file>.part-<hex>`, the keep's address and the time); the next device to read the
+  file merges every part, and the next process to write the file removes the parts it merged. Two
+  parts of one executable at once (the gate's two GPU chains) take that path, and so does a write
+  refused because another process held the file open through the rename's retries (above), since
+  the one write is now the whole process's and not one case's; nothing is lost and nothing is
+  written over unmerged.
+- **What it holds**: a test process keeps one copy of each file it touched for its life (the
+  renderer's 48 MB, the water's 81 MB at the measured size), where a device's end held about three
+  times the file for a moment before; outside a run's directory nothing changed, and engine-view,
+  engine-host and engine-editor on a derived-data root write at a device's end as they did.
+- `pipeline cache: a run's directory is written once a process, a newer file never over` (gfx) holds
+  it by counts and the file's presence: three devices in turn find each other's pipelines and no
+  file exists until the flush writes one; a device after the flush finds all three in the file; a
+  file whose time moved before the flush is left as it was and a part written beside it, which the
+  next device merges and the next flush folds and removes. Without the keep's branch at a device's
+  end the case fails at its first check of the file (`a device's end wrote the run's file`).
+
 ## The gate's lines
 
-**The mechanism lands in batch 83; the gate's lines do not.** No whole device suite has run under a
-shared cache, and the first one is not to be a merge gate. Roadmap T272 is the step that turns it
-on: one device suite of `msvc-debug` flown by hand under `ENGINE_TEST_PIPELINE_CACHE` (the water's
-and the renderer's modules at least) at the head of a night, run twice, reading the `from_cache`
-count of the heavy resolve pipelines on the second run, the run directory's size, the bytes written
-(`tools/disk-writes.ps1`), the device end's merge time on a file of engine-view's real size, and
-every case that fails only under a shared cache; then the gate's lines. The cases judged by reading
-alone, to watch in that run:
+**The mechanism landed in batch 83 and the gate's lines in T272's hand-back**: the two runs above
+were T272's at the head of batch 84's night, and the cases judged by reading alone were watched in
+them:
 
 - `pipeline statistics: the driver's own numbers kept with a creation, behind a switch` (gfx) does
   not hold the switch itself: whether the driver gives a pipeline's executable statistics when it
@@ -172,16 +273,16 @@ alone, to watch in that run:
   the two "keeps no pipeline cache" cases of engine-view and engine-cli, which hold the value the
   main gives a run with no directory.
 
-The lines T272 would add to `tools/gate.ps1`, set before the first wave and removed with the gate's
-other scratch:
+The lines T272 hands the gate's owner (`tools/gate.ps1` is not T272's to edit): one in
+`Start-DevTest`, beside the GPU lock's log, so every suite, rerun and the weaker card's wave a gate
+starts names the same directory, and one where the gate removes its other scratch after the last
+wave:
 
 ```powershell
-# before wave 1 (after the builds):
-$pipelines = Join-Path $Logs "$Batch-pipeline-cache"
-[Environment]::SetEnvironmentVariable('ENGINE_TEST_PIPELINE_CACHE', $pipelines)
-# after the weaker card's wave:
-[Environment]::SetEnvironmentVariable('ENGINE_TEST_PIPELINE_CACHE', $null)
-Remove-Item -LiteralPath $pipelines -Recurse -Force -ErrorAction SilentlyContinue
+# Start-DevTest, beside $environment['ENGINE_GPU_LOCK_LOG']:
+$environment['ENGINE_TEST_PIPELINE_CACHE'] = Join-Path $Logs "$Batch-pipeline-cache"
+# after the last wave's suites and reruns have ended:
+Remove-Item -LiteralPath (Join-Path $Logs "$Batch-pipeline-cache") -Recurse -Force -ErrorAction SilentlyContinue
 ```
 
 `$Logs` is outside the gate's worktree and absolute; a relative directory is refused by the main
