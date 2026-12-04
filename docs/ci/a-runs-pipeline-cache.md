@@ -248,6 +248,19 @@ at 128 MB. So T272 changed the mechanism rather than the gate (`pipeline_keep.h`
   renderer's 48 MB, the water's 81 MB at the measured size), where a device's end held about three
   times the file for a moment before; outside a run's directory nothing changed, and engine-view,
   engine-host and engine-editor on a derived-data root write at a device's end as they did.
+- **Measured** (the same night, `msvc-debug`, after the forest window): `renderer.3` and `water.3`
+  on a new directory wrote **one file each, 29.2 MB and 58.5 MB**, where the first run's same parts
+  wrote 15 files (485 MB) and 4 (236 MB); 253 of their 256 devices opened from what the process
+  kept, 35 device ends kept, and no part file was left. `renderer.3` as the weaker card
+  (`ENGINE_GFX_TEST_DEVICE=titanxp`) on the stronger card's file: 168 of 169 devices from the process,
+  one write at its end (48.6 to 53.0 MB), 2,952 of 2,981 creations from the cache (162 of 167 heavy).
+  `engine_view.frame_loop` twice on the run's directory passed both times, and the `pipeline cache:`
+  and `pipeline statistics:` cases of gfx and the two "keeps no pipeline cache" cases passed on both
+  tiers, with and without a run's directory. One case failed once, in `renderer.3` on the new
+  directory and in no other run of the night: `reflect city: a street of unique facades along a
+  walk, frame by frame`, whose control expected holes in flight and saw none (it counts what a
+  streamed build has finished by a frame, so its count can move with how fast pipelines are made);
+  not mended here, and left to the row for cases that race (T285's ground).
 - `pipeline cache: a run's directory is written once a process, a newer file never over` (gfx) holds
   it by counts and the file's presence: three devices in turn find each other's pipelines and no
   file exists until the flush writes one; a device after the flush finds all three in the file; a
