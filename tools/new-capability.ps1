@@ -756,6 +756,42 @@ if (Test-Path -LiteralPath $docsReadme) {
   }
 }
 
+# The root README's layout table names every module, in code, in its directory's row
+# (tools/docs-check.ps1's readme rule, roadmap T251): the name goes at the end of this layer's row,
+# or, when the layer has none yet, in a row of its own after the last row of a lower layer.
+$rootReadme = Join-Path $Root 'README.md'
+if (Test-Path -LiteralPath $rootReadme) {
+  $lines = @((Get-Content -LiteralPath $rootReadme -Raw) -replace "`r`n", "`n" -split "`n")
+  $rowAt = -1
+  $firstRow = -1
+  $insertAt = -1
+  for ($i = 0; $i -lt $lines.Count; $i++) {
+    if ($lines[$i] -notmatch '^\|\s*`(\w+)/`\s*\|') { continue }
+    $rowLayer = $Matches[1]
+    if (-not $LayerOrder.ContainsKey($rowLayer)) { continue }
+    if ($firstRow -lt 0) { $firstRow = $i }
+    if ($rowLayer -ceq $Layer) { $rowAt = $i }
+    elseif ($LayerOrder[$rowLayer] -lt $LayerOrder[$Layer]) { $insertAt = $i + 1 }
+  }
+  if ($firstRow -lt 0) { throw "cannot find the layout table in $rootReadme; add ``$Name`` to its row for $Layer/ by hand." }
+  $changed = $false
+  if ($rowAt -ge 0) {
+    if ($lines[$rowAt] -notmatch ('`' + [regex]::Escape($Name) + '`')) {
+      $lines[$rowAt] = ($lines[$rowAt] -replace '\s*\|\s*$', '') + ", ``$Name`` |"
+      $changed = $true
+    }
+  } else {
+    if ($insertAt -lt 0) { $insertAt = $firstRow }
+    $row = "| ``$Layer/`` | L$($LayerOrder[$Layer]) | ``$Name`` |"
+    $lines = @($lines[0..($insertAt - 1)]) + @($row) + @($lines[$insertAt..($lines.Count - 1)])
+    $changed = $true
+  }
+  if ($changed) {
+    [System.IO.File]::WriteAllText($rootReadme, ($lines -join "`n"), (New-Object System.Text.UTF8Encoding $false))
+    $touched.Add("README.md: $Name in the layout table's $Layer/ row")
+  }
+}
+
 # ---- report ------------------------------------------------------------------------------------
 
 Write-Host ''
@@ -769,4 +805,6 @@ Write-Host '  cmake --preset msvc-minimal; cmake --build --preset msvc-minimal  
 Write-Host "  then work through the checklist in $Layer/$Name/include/$HeaderPath and docs/subsystems/$Name.md"
 Write-Host ''
 Write-Host 'The contract is ADR-0027 and docs/plan/02-architecture.md §2.8: nothing outside'
-Write-Host "$Layer/$Name/ and those two documentation files should change to finish this capability."
+Write-Host "$Layer/$Name/ and those two documentation files should change to finish this capability;"
+Write-Host "the two index rows written above (docs/subsystems/README.md, and the README's $Layer/ row of"
+Write-Host 'the layout table, which the documentation check holds to the declared modules) stay as written.'

@@ -145,6 +145,21 @@ function New-FakeTree {
 | store | domain | [store.md](store.md) |
 | engine_cli | apps | [apps.md](apps.md) |
 "@
+    # A root README whose layout table has no systems/ row yet, so the first systems capability
+    # gives it one and the next ones join it (docs-check's readme rule, roadmap T251).
+    'README.md'                     = @"
+# Fake
+
+Layers: ``core/``, ``domain/`` and ``apps/``; ``engine-cli`` is the client. [AGENTS.md](AGENTS.md),
+[plan](docs/plan/README.md), [ADRs](docs/adr/README.md), [modules](docs/subsystems/README.md),
+[experiments](docs/experiments/README.md).
+
+| Directory | Layer | Holds |
+|---|---|---|
+| ``core/`` | L0 | ``base``, ``containers`` |
+| ``domain/`` | L2 | ``protocol``, ``store`` |
+| ``apps/`` | L4 | the executables |
+"@
   }
   foreach ($rel in $files.Keys) {
     $path = Join-Path $root $rel
@@ -219,6 +234,13 @@ try {
     $apps = [array]::FindIndex($lines, [Predicate[string]] { param($l) $l -match '^\| engine_cli \|' })
     ($domain -lt $cloth) -and ($cloth -lt $apps)
   }
+  Test-That 'the root README gains a systems/ row naming it, after domain/ and before apps/' {
+    $lines = (Get-Text $root 'README.md') -split "`n"
+    $domain = [array]::IndexOf($lines, '| `domain/` | L2 | `protocol`, `store` |')
+    $systems = [array]::IndexOf($lines, '| `systems/` | L3 | `cloth` |')
+    $apps = [array]::IndexOf($lines, '| `apps/` | L4 | the executables |')
+    ($domain -ge 0) -and ($systems -eq $domain + 1) -and ($apps -eq $systems + 1)
+  }
   Test-That 'the docs page carries the capability contract' {
     (Get-Text $root 'docs/subsystems/cloth.md') -match 'Capability contract \(ADR-0027\)'
   }
@@ -271,6 +293,19 @@ try {
   }
   Test-That 'the docs page records the requirement' {
     (Get-Text $root 'docs/subsystems/crowd.md') -match 'engine_capability_requires\(crowd store\)'
+  }
+
+  # ---- the scaffolded tree passes the root README's rule ------------------------------------------
+  # docs-check's readme rule holds the README's layout table to the declared modules (roadmap T251),
+  # so a scaffold that left the README alone left a red tree. The fake tree fails docs-check's other
+  # rules (it has no ADRs and few pages); the readme rule is the one asked about here.
+  Write-Host 'case: the scaffolded tree passes the root README rule'
+  Test-That 'later capabilities of the layer join its row' {
+    (Get-Text $root 'README.md') -match '(?m)^\| `systems/` \| L3 \| `cloth`, `scent_field`, `crowd` \|$'
+  }
+  $docsCheckOut = (& (Join-Path $PSScriptRoot 'docs-check.ps1') -Root $root *>&1 | Out-String)
+  Test-That 'docs-check reports no [readme] problem on the scaffolded tree' {
+    ($docsCheckOut -match 'docs-check: \d+ problem') -and ($docsCheckOut -notmatch '\[readme\]')
   }
 
   # ---- the scaffold is clang-format clean ---------------------------------------------------------
