@@ -46,7 +46,7 @@
       "measure": "file-lines",
       "file": "apps/engine_view/main.cpp",
       "why": "every play feature and every flag",
-      "ceiling": 6458
+      "ceiling": 6460
     },
     {
       "id": "engine_view.run_view.lines",
@@ -54,7 +54,7 @@
       "file": "apps/engine_view/main.cpp",
       "function": "run_view",
       "why": "the windowed loop",
-      "ceiling": 2657
+      "ceiling": 2658
     },
     {
       "id": "engine_view.run_offscreen.lines",
@@ -107,19 +107,19 @@
       "id": "page:docs/subsystems/renderer.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/renderer.md",
-      "ceiling": 1688947
+      "ceiling": 1690285
     },
     {
       "id": "page:docs/subsystems/apps.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/apps.md",
-      "ceiling": 806325
+      "ceiling": 806806
     },
     {
       "id": "page:docs/subsystems/gfx.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/gfx.md",
-      "ceiling": 429091
+      "ceiling": 429073
     },
     {
       "id": "page:docs/subsystems/geometry.md",
@@ -131,7 +131,7 @@
       "id": "page:docs/subsystems/flora.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/flora.md",
-      "ceiling": 273623
+      "ceiling": 275400
     },
     {
       "id": "page:docs/plan/05-simulation.md",
@@ -179,7 +179,7 @@
       "id": "page:AGENTS.md",
       "measure": "page-bytes",
       "file": "AGENTS.md",
-      "ceiling": 76960
+      "ceiling": 77119
     },
     {
       "id": "page:docs/subsystems/rocks.md",
@@ -209,7 +209,7 @@
       "id": "page:docs/subsystems/scene_collision.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/scene_collision.md",
-      "ceiling": 179177
+      "ceiling": 190027
     },
     {
       "id": "page:docs/subsystems/scene_gen.md",
@@ -227,7 +227,7 @@
       "id": "page:docs/ci/what-to-run.md",
       "measure": "page-bytes",
       "file": "docs/ci/what-to-run.md",
-      "ceiling": 135554
+      "ceiling": 135553
     },
     {
       "id": "page:docs/subsystems/animation.md",
@@ -239,7 +239,7 @@
       "id": "page:docs/subsystems/tileset.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/tileset.md",
-      "ceiling": 136225
+      "ceiling": 137803
     },
     {
       "id": "page:docs/subsystems/audio.md",
@@ -251,19 +251,31 @@
       "id": "page:docs/subsystems/world_sound.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/world_sound.md",
-      "ceiling": 115120
+      "ceiling": 116661
     },
     {
       "id": "page:docs/experiments/README.md",
       "measure": "page-bytes",
       "file": "docs/experiments/README.md",
-      "ceiling": 112231
+      "ceiling": 112659
     },
     {
       "id": "page:docs/subsystems/water_live.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/water_live.md",
-      "ceiling": 112490
+      "ceiling": 122511
+    },
+    {
+      "id": "page:docs/experiments/grass-kinds.md",
+      "measure": "page-bytes",
+      "file": "docs/experiments/grass-kinds.md",
+      "ceiling": 100759
+    },
+    {
+      "id": "page:docs/subsystems/water_state.md",
+      "measure": "page-bytes",
+      "file": "docs/subsystems/water_state.md",
+      "ceiling": 111400
     }
   ],
   "rebaselines": [
@@ -6327,6 +6339,216 @@
           "id": "page:docs/subsystems/water_live.md",
           "old": 110803,
           "new": 112490
+        }
+      ]
+    },
+    {
+      "date": "2026-12-04",
+      "by": "Marc Micalizzi",
+      "reason": "",
+      "commit": "e84004120",
+      "folded": [
+        {
+          "name": "b84-join",
+          "reason": "grass-kinds.md holds G256's coarse blade and G237's light through a blade, each under the page ceiling alone",
+          "date": "2026-12-04",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/gfx.md": -18,
+            "page:docs/ci/what-to-run.md": -1,
+            "page:docs/experiments/grass-kinds.md": 759
+          }
+        },
+        {
+          "name": "G237",
+          "reason": "G237: the light-through-a-blade switch and R267's narrowed stochastic guess are documented where the foliage optics and the early compile are; the switch's kind test named a trial's stand-in",
+          "date": "2026-12-04",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 1374
+          }
+        },
+        {
+          "name": "G256",
+          "reason": "flora.md: the sward's coarse blade a crown and shared base (G256), its long case and when to run it, and species_habit (G261)",
+          "date": "2026-12-04",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/flora.md": 1777
+          }
+        },
+        {
+          "name": "R302",
+          "reason": "R302: the switch's default on the renderer page",
+          "date": "2026-12-04",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 2
+          }
+        },
+        {
+          "name": "S123",
+          "reason": "S123: the sound host on the session's live clocks and the scene's epoch, the water on the world clock, and the window's call that hands the host its day and world (main.cpp's two lines), said where the sound's clocks are described (world_sound.md) and where engine-view's host and its summary are (apps.md)",
+          "date": "2026-12-03",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "engine_view.main_cpp.lines": 2,
+            "engine_view.run_view.lines": 1,
+            "page:docs/subsystems/apps.md": 332,
+            "page:docs/subsystems/world_sound.md": 1541
+          }
+        },
+        {
+          "name": "S131",
+          "reason": "S131: apps.md says a flight's sound hears its path frames alone, not the warm-up or the drain",
+          "date": "2026-12-03",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/apps.md": 149
+          }
+        },
+        {
+          "name": "T251",
+          "reason": "T251: AGENTS.md's documentation-check rule names the root README's two new holds, its layout table against the declared modules and its dated line against the phase ledger's newest note",
+          "date": "2026-12-04",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:AGENTS.md": 159
+          }
+        },
+        {
+          "name": "T285",
+          "reason": "T285: scene_collision.md gains 'The workers parked, for a test' (the test's seam that parks the collision's workers, what each count then depends on, the new case and the cases that settle instead of sleeping); tileset.md's 'A jump waits for its ground' gains the jump under the default collision prefetch, its counts and the teleport's ring built on its landing tick",
+          "date": "2026-12-04",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/scene_collision.md": 2495,
+            "page:docs/subsystems/tileset.md": 1265
+          }
+        },
+        {
+          "name": "T289",
+          "reason": "T289: the experiments index's line for the replay-against-window page, and tileset.md's one sentence beside W247's rule saying a replay is read against a window second by second, which the row asks to be said there",
+          "date": "2026-12-03",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/tileset.md": 313,
+            "page:docs/experiments/README.md": 428
+          }
+        },
+        {
+          "name": "W249",
+          "reason": "W240, W249 and W273: water_live.md says what bed_load_ms holds and names domain_load_ms; how a body's rim is read without its mesh, counted before and after; how a rim is planned only where a place can need it, with its cases, the summary's counts and the forest staging's loads; and why the meshes' pin holds on every toolchain",
+          "date": "2026-12-04",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/water_live.md": 6546
+          }
+        },
+        {
+          "name": "W250",
+          "reason": "W250: water_live's tests row names the drawn front's measurement cases, live_front_tests.cpp and live_front_device_tests.cpp, and the page they measure for",
+          "date": "2026-12-03",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/water_live.md": 240
+          }
+        },
+        {
+          "name": "W251",
+          "reason": "W229 and W251: the six edge kinds, their derivation and their closed-form cases (water_state.md), the outflow-only edge's mirror explained, the three channel cases started off the answer with their knock-outs, and the baked edges on the card (water_live.md)",
+          "date": "2026-12-04",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/water_live.md": 3235,
+            "page:docs/subsystems/water_state.md": 11400
+          }
+        },
+        {
+          "name": "W272",
+          "reason": "W272: the page's new section, A mesh a kilometre across (the cut to a tile, its fixture, the measurements before and after, what the walker meets), and the draw's two rules in Seeing the collision; its read: the copy's cluster record at 40 bytes and the bins' reach",
+          "date": "2026-12-04",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/scene_collision.md": 8355
+          }
+        }
+      ],
+      "changes": [
+        {
+          "id": "engine_view.main_cpp.lines",
+          "old": 6458,
+          "new": 6460
+        },
+        {
+          "id": "engine_view.run_view.lines",
+          "old": 2657,
+          "new": 2658
+        },
+        {
+          "id": "page:docs/subsystems/renderer.md",
+          "old": 1688947,
+          "new": 1690285
+        },
+        {
+          "id": "page:docs/subsystems/apps.md",
+          "old": 806325,
+          "new": 806806
+        },
+        {
+          "id": "page:docs/subsystems/gfx.md",
+          "old": 429091,
+          "new": 429073
+        },
+        {
+          "id": "page:docs/subsystems/flora.md",
+          "old": 273623,
+          "new": 275400
+        },
+        {
+          "id": "page:AGENTS.md",
+          "old": 76960,
+          "new": 77119
+        },
+        {
+          "id": "page:docs/subsystems/scene_collision.md",
+          "old": 179177,
+          "new": 190027
+        },
+        {
+          "id": "page:docs/ci/what-to-run.md",
+          "old": 135554,
+          "new": 135553
+        },
+        {
+          "id": "page:docs/subsystems/tileset.md",
+          "old": 136225,
+          "new": 137803
+        },
+        {
+          "id": "page:docs/subsystems/world_sound.md",
+          "old": 115120,
+          "new": 116661
+        },
+        {
+          "id": "page:docs/experiments/README.md",
+          "old": 112231,
+          "new": 112659
+        },
+        {
+          "id": "page:docs/subsystems/water_live.md",
+          "old": 112490,
+          "new": 122511
+        },
+        {
+          "id": "page:docs/experiments/grass-kinds.md",
+          "old": 100000,
+          "new": 100759
+        },
+        {
+          "id": "page:docs/subsystems/water_state.md",
+          "old": 100000,
+          "new": 111400
         }
       ]
     }
