@@ -18,10 +18,6 @@ using namespace engine;
 
 namespace {
 
-// W249's plan: the seven bodies' meshes, hashed (ody mesh below), taken on MSVC at 51cec2fdd,
-// before the plan was shared with the rim's reach.
-constexpr u64 k_mesh_pin = 0x19d23854cee7235bull;
-
 // The plain at 0 and two bowls in it, as W246's end-to-end scene's terrain lays them: under the sea
 // round (170, 12), 4 m deep and 70 m across the rim's radius, and under the lake round (16, -60),
 // 2 m deep and 18 m out.

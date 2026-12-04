@@ -19,8 +19,9 @@ using namespace engine;
 
 namespace {
 
-// The seven bodies' meshes hashed; taken on MSVC at 51cec2fdd, before the plan was shared.
-constexpr u64 k_mesh_pin = 0x19d23854cee7235bull;
+// The seven bodies' meshes hashed: the same at 51cec2fdd, before the plan was shared, as after it,
+// and the same on MSVC, GCC 13 and Clang 18.
+constexpr u64 k_mesh_pin = 0xaf6593ee38077f67ull;
 
 // outline_index_tests.cpp's ground: a plain at 0 with a bowl under the sea and one under the lake.
 f64 bowl_depth(f64 x, f64 z, f64 cx, f64 cz, f64 radius, f64 depth) {
@@ -35,7 +36,9 @@ f64 bowls(const void*, i64 x_mm, i64 z_mm) noexcept {
                   bowl_depth(x, z, 16.0, -60.0, 18.0, 2.0));
 }
 
-// outline_index_tests.cpp's star-shaped outline: `n` points about (cx, cz).
+// outline_index_tests.cpp's star-shaped outline: `n` points about (cx, cz). Its sines are the
+// module's `sin_cos`, not the C library's, whose last bit differs between toolchains, so the pin
+// holds on every compiler, library and baseline as the circle's points do.
 scene::WaterBody jagged(const char* name, f64 level, bool open, f64 cx, f64 cz, f64 r, f64 a,
                         u32 n) {
   scene::WaterBody b;
@@ -46,8 +49,12 @@ scene::WaterBody jagged(const char* name, f64 level, bool open, f64 cx, f64 cz, 
   b.wind_follow = false;
   for (u32 i = 0; i < n; ++i) {
     const f64 t = 6.283185307179586 * static_cast<f64>(i) / static_cast<f64>(n);
-    const f64 radius = r + a * std::sin(7.0 * t) + 0.5 * a * std::sin(23.0 * t);
-    b.shape.polygon.push_back(WorldPos{cx + radius * std::cos(t), 0.0, cz + radius * std::sin(t)});
+    f64 s1 = 0.0, c1 = 0.0, s7 = 0.0, c7 = 0.0, s23 = 0.0, c23 = 0.0;
+    water::sin_cos(t, s1, c1);
+    water::sin_cos(7.0 * t, s7, c7);
+    water::sin_cos(23.0 * t, s23, c23);
+    const f64 radius = r + a * s7 + 0.5 * a * s23;
+    b.shape.polygon.push_back(WorldPos{cx + radius * c1, 0.0, cz + radius * s1});
   }
   return b;
 }
