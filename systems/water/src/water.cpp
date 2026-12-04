@@ -505,8 +505,8 @@ void plan_rings(const Body& body, const scene_gen::Ground& ground, RingPlan& p) 
     // The swash's rim (S100): rings past the outline, over the bank the swash can run up, which
     // the pool's water stage lifts to the sheet or takes under the ground. None without a wind or
     // a tide, so such a body's mesh is the bytes it was.
-    p.rim = rim_rings(body, ground, p.edge, p.near, p.spacing, rim_height(body, p.edge),
-                      p.rim_offsets);
+    p.rim =
+        rim_rings(body, ground, p.edge, p.near, p.spacing, rim_height(body, p.edge), p.rim_offsets);
     if (u64{p.edge.size()} * (p.rings + p.rim) + 1 <= k_max_vertices) break;
     p.spacing *= 1.25f;
   }
@@ -535,6 +535,61 @@ f32 rim_reach(const Body& body, const scene_gen::Ground& ground) {
     reach = std::max(reach, std::sqrt(o.x * o.x + o.y * o.y) - std::sqrt(b.x * b.x + b.y * b.y));
   }
   return reach;
+}
+
+f32 rim_reach_bound(const Body& body) {
+  if (body.fill || body.grid || (!body.circle() && !body.star)) return 0.0f;
+  // Whether there is a wave or a tide does not depend on the spacing the plan keeps (a closed
+  // body's fetch is its outline's square, which every spacing's samples span), so the samples at
+  // the body's own spacing say it, and how far out they lie.
+  Vector<Vec2> edge;
+  edge_samples(body, spacing_for(body), edge);
+  if (!(rim_height(body, edge) > 0.0)) return 0.0f;
+  constexpr f32 none = std::numeric_limits<f32>::infinity();
+  if (!(shore_wave(body, edge).height > 0.0)) return none;  // a tide alone: the plan's spacing
+  // A sample further out than this is refused, so the reach's rounding (a few f32 steps of the
+  // furthest sample, under a centimetre here) stays inside the bound's metre over 60.
+  for (const Vec2& b : edge)
+    if (!(length2(b) <= k_rim_bound_far_m)) return none;
+  return k_rim_reach_most_m;
+}
+
+void body_footprint(const Body& body, const scene_gen::Ground& ground, f64 x0, f64 z0, f64 x1,
+                    f64 z1, BodyFootprint& out) {
+  out = BodyFootprint{};
+  const f32 bound = rim_reach_bound(body);
+  if (bound == 0.0f) {
+    out.rim_known = true;
+  } else if (!(bound <= k_rim_reach_most_m)) {
+    out.rim_m = rim_reach(body, ground);
+    out.rim_known = true;
+    out.rim_plans = 1;
+  }
+  out.x0 = x0;
+  out.z0 = z0;
+  out.x1 = x1;
+  out.z1 = z1;
+  out.index = outline_index(body, out.rim_known ? out.rim_m : bound, x0, z0, x1, z1);
+}
+
+bool body_footprint_rim(const Body& body, BodyFootprint& footprint, const scene_gen::Ground& ground,
+                        f64 x, f64 z) {
+  if (footprint.rim_known || !outline_near(footprint.index, x, z)) return false;
+  footprint.rim_m = rim_reach(body, ground);
+  footprint.rim_known = true;
+  footprint.rim_plans = 1;
+  // The index again with the reach itself, so a place the bound marked and the reach does not
+  // walks no edge (W246's bound, as tight as it was).
+  footprint.index =
+      outline_index(body, footprint.rim_m, footprint.x0, footprint.z0, footprint.x1, footprint.z1);
+  return true;
+}
+
+bool body_footprint_drawn_at(const Body& body, BodyFootprint& footprint,
+                             const scene_gen::Ground& ground, f64 x, f64 z) {
+  (void)body_footprint_rim(body, footprint, ground, x, z);
+  return body_drawn_at(body, footprint.rim_m, ground, &footprint.index, x, z,
+                       &footprint.outline_tests);
 }
 
 bool build_mesh(const Body& body, const scene_gen::Ground& ground, Mesh& out, std::string* error) {

@@ -34,12 +34,59 @@
 #include <limits>
 #include <span>
 
+namespace engine::view {
+namespace {
+// W246 and W273: what the first reading of a water took (the channels' read, round ends and index;
+// a body's read, flood, footprint and rim's plan), the outline questions a body asked, and the
+// ground that reading read: its reads and the world's tiles they fell in, counted, not timed.
+struct FootprintCost {
+  f64 read_ms = 0.0;
+  u64 outline_tests = 0;
+  u64 ground_reads = 0;
+  u64 ground_tiles = 0;
+  u32 rim_plans = 0;
+};
+}  // namespace
+}  // namespace engine::view
+
 #if ENGINE_VIEW_WATER
+#include <core/containers/hash_set.h>
 #include <systems/water/channel.h>
 #include <systems/water/water.h>
 
 namespace engine::view {
 namespace {
+
+// W273: the rule's ground, counted. Every read the footprints make of the ground goes through
+// here; while `counting`, each read's tile of the world's tile grid (`tile_mm`, 0 for a ground
+// not drawn from tiles) is kept, so a body's reading says how many tiles it touched.
+struct CountedGround {
+  scene_gen::Ground inner;
+  u64 reads = 0;
+  i64 tile_mm = 0;
+  bool counting = false;
+  HashSet<u64> tiles;
+};
+
+void count_read(CountedGround& g, i64 x_mm, i64 z_mm) {
+  ++g.reads;
+  if (!g.counting || g.tile_mm <= 0) return;
+  const i64 tx = x_mm >= 0 ? x_mm / g.tile_mm : -((-x_mm + g.tile_mm - 1) / g.tile_mm);
+  const i64 tz = z_mm >= 0 ? z_mm / g.tile_mm : -((-z_mm + g.tile_mm - 1) / g.tile_mm);
+  (void)g.tiles.insert((static_cast<u64>(static_cast<u32>(tz)) << 32) | static_cast<u32>(tx));
+}
+
+f64 counted_surface(const void* context, i64 x_mm, i64 z_mm) noexcept {
+  auto& g = *const_cast<CountedGround*>(static_cast<const CountedGround*>(context));
+  count_read(g, x_mm, z_mm);
+  return g.inner.surface_mm(x_mm, z_mm);
+}
+
+f64 counted_floor(const void* context, i64 x_mm, i64 z_mm) noexcept {
+  auto& g = *const_cast<CountedGround*>(static_cast<const CountedGround*>(context));
+  count_read(g, x_mm, z_mm);
+  return g.inner.floor_mm(x_mm, z_mm);
+}
 
 // **Whether a baked water is drawn at a point** (W223; water_live.md, "Beside baked water"): the
 // water capability's own footprint of what it draws there. A channel's sheet is `channel_at`'s
@@ -57,7 +104,6 @@ struct BakedFootprints {
   std::span<const scene::WaterChannel> channels;
   Vector<water::Body> body;
   Vector<u8> body_state;  // 0 not read, 1 read, 2 refused
-  Vector<f32> rim_m;      // how far past its outline a body's rim is drawn, metres (0: none)
   Vector<water::Channel> channel;
   Vector<water::ChannelLine> line;
   Vector<u8> channel_state;
@@ -69,15 +115,19 @@ struct BakedFootprints {
   f64 ask_x1 = 0.0;
   f64 ask_z1 = 0.0;
   water::ChannelIndex index;
-  // W246: what reading each water took the first time it was asked about (a body's read, flood,
-  // mesh and outline index; the channels' read, round ends and index), inside the rule's own time
-  // for it.
-  Vector<f64> body_read_ms;
-  f64 channels_read_ms = 0.0;
-  // W246: each body's outline bounded over the same places, and the outline questions it asked.
-  Vector<water::OutlineIndex> outline;
-  Vector<u64> outline_tests;
+  // W246, W273: what reading each water took the first time it was asked about, inside the rule's
+  // own time for it (`FootprintCost`); a body's rim's plan, when a place first needs it, counts as
+  // its reading.
+  Vector<FootprintCost> body_cost;
+  FootprintCost channels_cost;
+  // W246, W273: each body's question prepared over the same places (`water::BodyFootprint`).
+  Vector<water::BodyFootprint> footprint;
+  // W273: the ground, the bed's own sampler where the domain takes its bed from the ground (one
+  // open of the set a load), else one made on the first body's reading, timed apart.
+  const renderer::TerrainSampler* shared = nullptr;
   std::unique_ptr<renderer::TerrainSampler> terrain;
+  f64 sampler_ms = 0.0;
+  CountedGround counted;
   scene_gen::Ground ground{};
   bool ground_made = false;
 };
@@ -127,7 +177,7 @@ bool baked_drawn_at(const void* context, bool channel, u32 index, f64 x, f64 z) 
     if (!f.channels_read) {
       const auto start = std::chrono::steady_clock::now();
       read_channels(f);
-      f.channels_read_ms =
+      f.channels_cost.read_ms =
           std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - start).count();
     }
     if (f.channel_state[index] != 1) return true;
@@ -141,44 +191,80 @@ bool baked_drawn_at(const void* context, bool channel, u32 index, f64 x, f64 z) 
                              static_cast<f32>(z - c.origin.z), first, last)
                .inside > 0.0f;
   }
+  FootprintCost& cost = f.body_cost[index];
+  water::BodyFootprint& footprint = f.footprint[index];
   if (f.body_state[index] == 0) {
-    const auto start = std::chrono::steady_clock::now();
     water::Body& b = f.body[index];
     bool ok = water::read_body(f.bodies[index], b, nullptr);
-    // A rim is the mesh builder's to decide (water.cpp, `rim_height`: a wind, or an open body's
-    // tide or swell), so every body but a fill, which has none, has its rim's reach taken from the
-    // rings' plan the builder lays its mesh from (W249: the same bits as the built mesh's, without
-    // building it): the answer cannot drift from the builder's rule.
-    const bool rim = !b.fill;
     if (ok && !f.ground_made) {
+      // W273: the bed's sampler where there is one; else one of the rule's own, its making timed
+      // apart (`baked_sampler_ms`), not as the first body's reading.
+      const auto made = std::chrono::steady_clock::now();
       f.ground_made = true;
-      if (f.data->terrain.enabled) {
+      const renderer::TerrainSampler* sampler = f.shared;
+      if (sampler == nullptr && f.data->terrain.enabled) {
         f.terrain = std::make_unique<renderer::TerrainSampler>(f.data->terrain);
-        if (f.terrain->ok()) f.ground = f.terrain->provider().view();
+        sampler = f.terrain.get();
       }
+      if (sampler != nullptr && sampler->ok()) {
+        f.counted.inner = sampler->provider().view();
+        f.ground = scene_gen::Ground{};
+        f.ground.surface_fn = &counted_surface;
+        f.ground.floor_fn = &counted_floor;
+        f.ground.context = &f.counted;
+      }
+      f.sampler_ms =
+          std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - made).count();
     }
+    const auto start = std::chrono::steady_clock::now();
+    const u64 reads = f.counted.reads;
+    f.counted.tiles.clear();
+    f.counted.counting = true;
     if (ok && b.fill) ok = water::fill_body(b, f.ground, nullptr);
-    if (ok && rim) f.rim_m[index] = water::rim_reach(b, f.ground);
-    // W246: where the outline cannot reach over the places the rule asks, with the rim it draws.
-    if (ok)
-      f.outline[index] =
-          water::outline_index(b, f.rim_m[index], f.ask_x0, f.ask_z0, f.ask_x1, f.ask_z1);
+    // A rim is the mesh builder's to decide (water.cpp, `rim_height`: a wind, or an open body's
+    // tide or swell), and its reach is taken from the rings' plan the builder lays its mesh from
+    // (W249: the same bits as the built mesh's): the answer cannot drift from the builder's rule.
+    // W273: the plan reads the ground along the whole outline, so it is made only when a place
+    // within the most the rim can reach is first asked (`water::BodyFootprint`).
+    if (ok) water::body_footprint(b, f.ground, f.ask_x0, f.ask_z0, f.ask_x1, f.ask_z1, footprint);
+    f.counted.counting = false;
     f.body_state[index] = ok ? 1 : 2;
-    f.body_read_ms[index] =
+    cost.ground_reads += f.counted.reads - reads;
+    cost.ground_tiles += f.counted.tiles.size();
+    cost.read_ms +=
         std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - start).count();
   }
   if (f.body_state[index] != 1) return true;
+  // The rim's plan, the first time a place within the most it can reach is asked: timed and
+  // counted as the body's reading, and nothing at a place that does not need it.
+  if (!footprint.rim_known && water::outline_near(footprint.index, x, z)) {
+    const auto start = std::chrono::steady_clock::now();
+    const u64 reads = f.counted.reads;
+    f.counted.tiles.clear();
+    f.counted.counting = true;
+    (void)water::body_footprint_rim(f.body[index], footprint, f.ground, x, z);
+    f.counted.counting = false;
+    cost.ground_reads += f.counted.reads - reads;
+    cost.ground_tiles += f.counted.tiles.size();
+    cost.read_ms +=
+        std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - start).count();
+  }
   // The outline, its rim and an open body's sea (water.h, `body_drawn_at`); W246: a place the
   // outline cannot reach asks only the sea, the answer the same.
-  return water::body_drawn_at(f.body[index], f.rim_m[index], f.ground, &f.outline[index], x, z,
-                              &f.outline_tests[index]);
+  return water::body_footprint_drawn_at(f.body[index], footprint, f.ground, x, z);
 }
 
 // The host's answer for a live domain's rule beside baked water, or none for a scene with none.
 void make_footprints(BakedFootprints& f, const renderer::SceneData& data,
-                     const scene::LiveWater& block, water_live::DomainWaters& waters) {
+                     const scene::LiveWater& block, water_live::DomainWaters& waters,
+                     const renderer::TerrainSampler* shared) {
   if (waters.bodies.empty() && waters.channels.empty()) return;
   f.data = &data;
+  f.shared = shared;
+  // W273: a read's tile, on the world's tile grid where the ground is drawn from tiles.
+  if (renderer::terrain_provider(data.terrain) == "tiles" || data.world.ground)
+    f.counted.tile_mm = static_cast<i64>(std::llround(
+        static_cast<f64>(renderer::terrain_tiles_desc(data.world).tile_size) * 1000.0));
   // The rule asks at the domain's cell centres and its open edges' at most `k_meet_rows` cells past
   // them; a place outside this is asked of the whole line, as before.
   const f64 past = static_cast<f64>(water_live::k_meet_rows) * static_cast<f64>(block.cell_m);
@@ -192,29 +278,26 @@ void make_footprints(BakedFootprints& f, const renderer::SceneData& data,
   const u32 channels = static_cast<u32>(waters.channels.size());
   f.body.resize(bodies, water::Body{});
   f.body_state.resize(bodies, 0);
-  f.rim_m.resize(bodies, 0.0f);
-  f.body_read_ms.resize(bodies, 0.0);
-  f.outline.resize(bodies, water::OutlineIndex{});
-  f.outline_tests.resize(bodies, 0);
+  f.body_cost.resize(bodies, FootprintCost{});
+  f.footprint.resize(bodies, water::BodyFootprint{});
   f.channel.resize(channels, water::Channel{});
   f.line.resize(channels, water::ChannelLine{});
   f.channel_state.resize(channels, 0);
   waters.drawn = water_live::BakedDrawn{&baked_drawn_at, &f};
 }
 
-// W246: what the first reading of a water took, and a body's outline questions (`BakedWaterCost`
-// names the water).
-void footprint_cost(const BakedFootprints& f, const water_live::BakedWaterCost& cost, f64& read_ms,
-                    u64& outline_tests) {
-  read_ms = 0.0;
-  outline_tests = 0;
-  if (cost.channels) {
-    read_ms = f.channels_read_ms;
-  } else if (cost.index < f.body_read_ms.size()) {
-    read_ms = f.body_read_ms[cost.index];
-    outline_tests = f.outline_tests[cost.index];
-  }
+// W246, W273: what the first reading of a water took (`BakedWaterCost` names the water).
+FootprintCost footprint_cost(const BakedFootprints& f, const water_live::BakedWaterCost& cost) {
+  if (cost.channels) return f.channels_cost;
+  if (cost.index >= f.body_cost.size()) return FootprintCost{};
+  FootprintCost out = f.body_cost[cost.index];
+  out.outline_tests = f.footprint[cost.index].outline_tests;
+  out.rim_plans = f.footprint[cost.index].rim_plans;
+  return out;
 }
+
+// W273: what making the rule's own sampler took (0 where it is the bed's).
+f64 footprint_sampler_ms(const BakedFootprints& f) { return f.sampler_ms; }
 
 }  // namespace
 }  // namespace engine::view
@@ -223,12 +306,11 @@ namespace engine::view {
 namespace {
 struct BakedFootprints {};
 void make_footprints(BakedFootprints&, const renderer::SceneData&, const scene::LiveWater&,
-                     water_live::DomainWaters&) {}
-void footprint_cost(const BakedFootprints&, const water_live::BakedWaterCost&, f64& read_ms,
-                    u64& outline_tests) {
-  read_ms = 0.0;
-  outline_tests = 0;
+                     water_live::DomainWaters&, const renderer::TerrainSampler*) {}
+FootprintCost footprint_cost(const BakedFootprints&, const water_live::BakedWaterCost&) {
+  return FootprintCost{};
 }
+f64 footprint_sampler_ms(const BakedFootprints&) { return 0.0; }
 }  // namespace
 }  // namespace engine::view
 #endif
@@ -406,9 +488,9 @@ struct State {
   f64 baked_check_ms = 0.0;
   // W246: the same by water, and of each water's time what its first reading took.
   Vector<water_live::BakedWaterCost> baked_by_water;
-  Vector<f64> baked_read_ms;
-  Vector<u64> baked_outline_tests;
-  water_live::EdgeMeets meets[4];          // W223: what each open edge hands its outflow to
+  Vector<FootprintCost> baked_cost;
+  f64 baked_sampler_ms = 0.0;      // W273: the rule's own sampler's making, 0 where it is the bed's
+  water_live::EdgeMeets meets[4];  // W223: what each open edge hands its outflow to
   Vector<water_live::EdgeInflow> inflows;  // W223: the streams that run in
   const f64* world_rate = nullptr;
   bool said_freeze = false;
@@ -549,7 +631,7 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
   // W223: the rule beside baked water judged by where each is drawn (water_live.md, "Beside baked
   // water"); a scene with no baked water makes nothing here.
   BakedFootprints footprints;
-  make_footprints(footprints, data, *block, waters);
+  make_footprints(footprints, data, *block, waters, sampler.get());
   water_live::DomainDesc domain;
   if (!water_live::domain_from_block(*block, domain, error, ground.height ? &ground : nullptr,
                                      &waters)) {
@@ -589,13 +671,9 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
   state->baked_cells_asked = domain.baked_cells_asked;
   state->baked_check_ms = domain.baked_check_ms;
   state->baked_by_water = domain.baked_by_water;
-  for (const water_live::BakedWaterCost& cost : domain.baked_by_water) {
-    f64 read_ms = 0.0;
-    u64 outline_tests = 0;
-    footprint_cost(footprints, cost, read_ms, outline_tests);
-    state->baked_read_ms.push_back(read_ms);
-    state->baked_outline_tests.push_back(outline_tests);
-  }
+  for (const water_live::BakedWaterCost& cost : domain.baked_by_water)
+    state->baked_cost.push_back(footprint_cost(footprints, cost));
+  state->baked_sampler_ms = footprint_sampler_ms(footprints);
   // W223 (water_live.md, "A stream that runs in" and "An open edge meets the water beside it"):
   // said once at the load, each stream that runs in and each open edge that gives its water to
   // baked water.
@@ -793,6 +871,9 @@ JsonValue live_water_summary() {
   out.set("baked_cells_asked", s.baked_cells_asked);
   out.set("baked_check_ms", s.baked_check_ms);
   out.set("domain_load_ms", s.domain_load_ms);  // W240: holds the bed's and the rule's
+  // W273: the rule's own sampler's making, inside the first body's `ms` and outside its `read_ms`
+  // (0 where the rule reads the bed's sampler).
+  out.set("baked_sampler_ms", s.baked_sampler_ms);
   // W246: the same by water, the channels together and each body by name, in the order met.
   JsonValue by_water = JsonValue::array();
   for (u32 k = 0; k < static_cast<u32>(s.baked_by_water.size()); ++k) {
@@ -802,8 +883,16 @@ JsonValue live_water_summary() {
     if (!cost.channels) item.set("water", cost.name);
     item.set("cells_asked", cost.cells_asked);
     item.set("ms", cost.ms);
-    item.set("read_ms", s.baked_read_ms[k]);
-    if (!cost.channels) item.set("outline_tests", s.baked_outline_tests[k]);  // W246's bound
+    const FootprintCost& read = s.baked_cost[k];
+    item.set("read_ms", read.read_ms);
+    if (!cost.channels) {
+      item.set("outline_tests", read.outline_tests);  // W246's bound
+      // W273: the ground the body's reading read (its flood, its rim's plan), counted, and the
+      // world's tiles those reads fell in; whether its rim's reach was planned at all.
+      item.set("ground_reads", read.ground_reads);
+      item.set("ground_tiles", read.ground_tiles);
+      item.set("rim_planned", read.rim_plans != 0);
+    }
     by_water.push_back(std::move(item));
   }
   out.set("baked_by_water", std::move(by_water));

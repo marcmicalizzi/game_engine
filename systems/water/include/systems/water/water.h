@@ -353,6 +353,46 @@ f32 rim_reach(const Mesh& mesh) noexcept;
 // of the mesh's vertices, depths or triangles is made. 0 for a fill, a grid and a polygon that is
 // not star-shaped, which are meshed with no rim.
 f32 rim_reach(const Body& body, const scene_gen::Ground& ground);
+// **The most a body's rim can reach, read from no ground** (W273; water_live.md, "Beside baked
+// water"): 0 where `rim_reach` is 0 whatever the ground (a fill, a grid, a polygon that is not
+// star-shaped, a body with neither a wave nor a tide); `k_rim_reach_most_m` for a body with a wave
+// (a wind or a swell), whose rim's rings `rim_rings` lays within 60 m of its outline after a first
+// gap of at most a metre, the reach's f32 rounding a few steps of the outline's furthest sample,
+// held under the 1 m margin by refusing a sample past `k_rim_bound_far_m`; and infinity (no bound)
+// for a body with a tide and no wave, whose rings are the plan's spacing apart, which the budget
+// grows, or with a sample further out than that.
+inline constexpr f32 k_rim_reach_most_m = 61.0f;
+inline constexpr f32 k_rim_bound_far_m = 100000.0f;
+f32 rim_reach_bound(const Body& body);
+
+// **A body's question beside a live domain, prepared once** (W273; water_live.md, "Beside baked
+// water"): the outline's index over the places the rule asks, built with the most the rim can
+// reach (`rim_reach_bound`), and the rim's own reach (`rim_reach(body, ground)`, which reads the
+// ground along the whole outline) planned only when a place the index marks near is first asked —
+// or at once where there is no bound. A body whose outline cannot come within the rim's most of
+// any place asked never plans its rings, and its answer is the sea's alone (an open body) or no.
+// The answer at every place is `body_drawn_at`'s with the rim's true reach and no index: a cell the
+// bound leaves unmarked is unmarked by the true reach too, which is no wider. Once planned, the
+// index is built again over the same places with the reach itself.
+struct BodyFootprint {
+  f64 x0 = 0.0;  // the places asked, world metres
+  f64 z0 = 0.0;
+  f64 x1 = 0.0;
+  f64 z1 = 0.0;
+  OutlineIndex index;
+  f32 rim_m = 0.0f;
+  bool rim_known = false;
+  u32 rim_plans = 0;      // 0 or 1: whether the rim's reach was planned
+  u64 outline_tests = 0;  // `in_outline` calls made, as `body_drawn_at` counts them
+};
+void body_footprint(const Body& body, const scene_gen::Ground& ground, f64 x0, f64 z0, f64 x1,
+                    f64 z1, BodyFootprint& out);
+// The rim's reach planned if world (x, z) needs it and it is not known yet; true when it planned.
+bool body_footprint_rim(const Body& body, BodyFootprint& footprint, const scene_gen::Ground& ground,
+                        f64 x, f64 z);
+// `body_footprint_rim`, then `body_drawn_at` with the rim's reach and the index.
+bool body_footprint_drawn_at(const Body& body, BodyFootprint& footprint,
+                             const scene_gen::Ground& ground, f64 x, f64 z);
 
 // **Whether a body is drawn at world (x, z)** (W223's question beside a live domain; water_live.md,
 // "Beside baked water"; here since W246, so that the bound and the answer it keeps are one

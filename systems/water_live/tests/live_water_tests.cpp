@@ -275,6 +275,35 @@ TEST_CASE("water_live: the bed from the ground is its height at each centre less
   CHECK(error.find("no ground") != std::string::npos);
 }
 
+TEST_CASE("water_live: the bed's own span is timed from the ground, and is zero for a floor") {
+  // W240 (water_live.md, "When."): `DomainDesc::bed_ms` is the centres' reads of the host's ground
+  // alone, which the host adds to its window's read as `bed_load_ms`: above zero where the bed is
+  // the ground's (12,800 centres, each a read), exactly zero for a block whose bed is its floor.
+  scene::LiveWater block = basin_block();
+  block.size = Vec2{32.0f, 25.0f};
+  block.cell_m = 0.25f;
+  block.boxes.clear();
+  block.ramps.clear();
+  block.water.clear();
+  block.bed_from_ground = true;
+  u64 reads = 0;
+  const auto counted = [](const void* context, f64 x, f64, f64& out) {
+    ++*static_cast<u64*>(const_cast<void*>(context));
+    out = 1.0 + 0.01 * (x - 100.0);
+    return true;
+  };
+  water_live::DomainGround ground{counted, &reads};
+  DomainDesc d;
+  std::string error;
+  REQUIRE_MESSAGE(water_live::domain_from_block(block, d, &error, &ground), error);
+  CHECK(reads == 12800);
+  CHECK(d.bed_ms > 0.0);
+  block.bed_from_ground = false;
+  DomainDesc floor;
+  REQUIRE_MESSAGE(water_live::domain_from_block(block, floor, &error), error);
+  CHECK(floor.bed_ms == 0.0);
+}
+
 TEST_CASE("water_live: the first water from a baked body over its own outline") {
   scene::LiveWater block = basin_block();
   block.water.clear();

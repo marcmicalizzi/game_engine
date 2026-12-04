@@ -257,7 +257,7 @@ TEST_CASE("engine-view: a live domain stands right up to a brook's drawn water, 
     // inside the domain's whole making, so together they are no more than it; until W240
     // `bed_load_ms` was that whole and held the rule's time.
     CHECK(number(*block, "baked_check_ms") > 0.0);
-    CHECK(number(*block, "bed_load_ms") >= 0.0);
+    CHECK(number(*block, "bed_load_ms") > 0.0);
     CHECK(number(*block, "bed_load_ms") + number(*block, "baked_check_ms") <=
           number(*block, "domain_load_ms"));
     MESSAGE("against the brook: the rule asked "
@@ -576,6 +576,18 @@ TEST_CASE("engine-view: the rule beside baked water says what each water cost, b
     CHECK(number(sea, "outline_tests") == 0.0);
     CHECK(number(lake, "outline_tests") == 0.0);
     CHECK(channels.find("outline_tests") == nullptr);
+    // W273: the sea's outline lies over 88 m east, past the most its rim could reach, so its rim's
+    // reach is never planned and its reading reads no ground; the lake's rows come within it, so
+    // its rim is planned, over the ground along its outline. Counts, not times.
+    REQUIRE((sea.find("rim_planned") != nullptr && lake.find("rim_planned") != nullptr));
+    CHECK(sea.find("rim_planned")->as_bool() == false);
+    CHECK(number(sea, "ground_reads") == 0.0);
+    CHECK(lake.find("rim_planned")->as_bool() == true);
+    CHECK(number(lake, "ground_reads") > 0.0);
+    CHECK(number(*block, "baked_sampler_ms") >= 0.0);
+    MESSAGE("the lake's reading read the ground " << number(lake, "ground_reads")
+                                                  << " times; the rule's sampler took "
+                                                  << number(*block, "baked_sampler_ms") << " ms");
     const f64 parts = number(sea, "ms") + number(lake, "ms") + number(channels, "ms");
     CHECK(parts <= number(*block, "baked_check_ms"));
     MESSAGE("the rule took " << number(*block, "baked_check_ms") << " ms for "

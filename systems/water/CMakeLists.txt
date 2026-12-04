@@ -52,6 +52,8 @@ engine_module_tests(NAME water PARTS 3
           tests/channel_index_tests.cpp
           # W246: a body's outline bounded by place answers as without it; no device.
           tests/outline_index_tests.cpp
+          # W249: the meshes the rings' plan lays, pinned by a hash; no device.
+          tests/mesh_pin_tests.cpp
   DEPS renderer gfx tunables)
 if(TARGET engine_water_tests)
   target_compile_definitions(engine_water_tests PRIVATE ENGINE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
