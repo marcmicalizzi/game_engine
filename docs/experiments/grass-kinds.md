@@ -791,10 +791,13 @@ which is the owner's to judge. The candidate recipe is
 `content/test-scenes/meadow/tall-sod-crown.flora.json`, G255's tall sod with `coarse_crown` on (and
 `shared_base` off). The flora case
 `sward cover: a coarse blade a crown, and a shoot's leaves on one base edge` holds the fields' key
-rule and the range's refusal naming each, the vertices a shoot, the same count and covers for the
-crown alone (the candidate) as for both, the coarse count between the crowns and half over (1,131 blades for 1,024
-crowns at four leaves a shoot), and the covers (from four 30° views the shared base's near leaves
-hide 0.2500–0.2504 where G255's hide 0.2502–0.2508, and the crowns' blades 0.2508–0.2564).
+rule and the range's refusal naming each, the vertices a shoot, and the coarse count between the
+crowns and half over (1,131 blades for 1,024 crowns at four leaves a shoot) for the crown alone (the
+candidate) and for both. **The covers are held only by the long form**, `sward cover: the crowns'
+and the shared base's covers from four views`, which every suite skips (about five minutes in
+`msvc-debug`) and which runs with `ENGINE_SWARD_LONG_CASES=1` set: run it on a change to the coarse
+rung, the crown's blade or `fit_lods` (from four 30° views the shared base's near leaves hide
+0.2500–0.2504 where G255's hide 0.2502–0.2508, and the crowns' blades 0.2508–0.2564).
 
 **The cook** (`tools/sward-cook.ps1 -Variants 4`, `msvc-release`, 2026-12-03; a full 1 m patch).
 Re-cooked with this binary, one full patch of each of G255's two recipes has G255's build key and
@@ -815,7 +818,10 @@ visible pairs by DAG level: the near rung, the coarse, the cards), the copied-ou
 engine-view of this row, one derived-data root, one GPU lock a flight, `--wait-quiet 20`. **The
 machine was busy** (others' CPU 34 to 95 %, other rows' builds and the card's line between flights,
 this row's own cook beside the first round), so every figure is an upper bound; board power is
-`nvidia-smi`'s median over the samples at 50 % utilisation or more, not the owner's meter. Medians:
+`nvidia-smi`'s median over the samples at 50 % utilisation or more, not the owner's meter. These are
+**the first single flights, superseded** by the three interleaved rounds below ("Three interleaved
+rounds"), which hold the frame and `trace` figures; this table keeps the shared base's and the memory
+columns, which the rounds did not fly. Medians:
 
 | Flight | Frame ms (p95) | Visible pairs: near / coarse / cards | `trace` | `clas` | RT chain | Device memory | Board power |
 |---|---|---|---|---|---|---|---|
@@ -833,10 +839,11 @@ rounds, frame for frame.
 
 **What it says.** *The coarse rung now costs what the ribbons' did*: 40,014 visible coarse pairs
 against the ribbons' 34,886 (G255's 131,912), `clas` 1.26 ms against 0.97 (3.33), and the frame falls
-8.0 ms from G255's, which is the coarse rung's share measured by difference (the two cooks differ in
+6.5 to 6.7 ms from G255's in the rounds (8.0 in these flights), which is the coarse rung's share measured by difference (the two cooks differ in
 that rung alone). **What is left is the near band**: 20,383 near pairs against the ribbons' 6,815,
-and the primary rays (`trace`) 14.4 ms against 4.8, so the crown candidate still costs about 11 ms
-over the ribbons where the stand fills the view. **The shared base is slower, not faster**: it takes
+and the primary rays (`trace`) 11.9 to 12.5 ms against 4.4 to 4.5 in the three rounds below (14.4
+against 4.8 in these single flights), so the crown candidate still costs 9.2 to 9.4 ms over the
+ribbons where the stand fills the view. **The shared base is slower, not faster**: it takes
 the near pairs from 20,383 to 14,413 and the patch's clusters from 868 to 527, but the primary rays
 cost 5.4 to 5.9 ms more in both of its flights. A cluster of a shared base holds twice the
 triangles in about twice the volume, so each box a ray enters is larger and holds more of the fans;
@@ -857,11 +864,11 @@ the 2026-12-03 main, its own derived-data root warmed by one load first; the fli
 in the order ribbons, slivers, crown; crown, slivers, ribbons; ribbons, slivers, crown; others' CPU
 22 to 75 % at the flights' ends, other rows' builds beside, so upper bounds; board power as above):
 
-| Side | Frame ms, median, rounds 1 / 2 / 3 | `trace` | `clas` | `resolve` | Board power, W |
-|---|---|---|---|---|---|
-| ribbons | 13.74 / 13.28 / 13.54 | 4.46 / 4.44 / 4.46 | 0.93 | 5.06 / 4.96 / 4.97 | 385 / 396 / 389 |
-| G255 slivers | 29.49 / 29.27 / 29.49 | 16.15 / 15.43 / 16.14 | 3.08–3.10 | 5.30 / 5.31 / 5.38 | 414 / 426 / 413 |
-| a sliver a crown | **22.94 / 22.72 / 22.79** | 12.47 / 11.88 / 12.48 | 1.24 | 5.22 / 5.13 / 5.13 | 403 / 414 / 404 |
+| Side | Frame ms, median, rounds 1 / 2 / 3 | Frame ms, p95 | `trace` | `clas` | `resolve` | Board power, W |
+|---|---|---|---|---|---|---|
+| ribbons | 13.74 / 13.28 / 13.54 | 14.52 / 14.41 / 14.30 | 4.46 / 4.44 / 4.46 | 0.93 | 5.06 / 4.96 / 4.97 | 385 / 396 / 389 |
+| G255 slivers | 29.49 / 29.27 / 29.49 | 31.54 / 30.91 / 30.80 | 16.15 / 15.43 / 16.14 | 3.08–3.10 | 5.30 / 5.31 / 5.38 | 414 / 426 / 413 |
+| a sliver a crown | **22.94 / 22.72 / 22.79** | 24.21 / 24.16 / 24.46 | 12.47 / 11.88 / 12.48 | 1.24 | 5.22 / 5.13 / 5.13 | 403 / 414 / 404 |
 
 The census is the rounds above's, frame for frame. The crown takes 6.5 to 6.7 ms and 9 to 12 W
 off G255's slivers in every round and costs 9.2 to 9.4 ms and 15 to 18 W over the ribbons, most of
@@ -892,8 +899,9 @@ species mechanics). A sliver is the chord of that axis, so a three-leaf shoot's 
 No measured leaf angle in degrees was found for any of these species (see "Not read"). **What the
 reading gives** is the shape, not a distribution: a grass leaf is a sheath that stands with the
 shoot and a blade that leaves it at the collar; the young leaf stands, and the mature one spreads,
-to under 45° in red fescue and to a right angle in mat-grass, whose blade is hard and does not bend.
-Nothing read has a leaf leaving the ground flat.
+to a right angle in mat-grass, whose blade is hard and does not bend. Red fescue's 45° is **the
+flag leaf's**, the flowering culm's topmost, measured out from the stem: it bounds no vegetative
+leaf, and nothing read gives one. Nothing read has a leaf leaving the ground flat.
 
 **Built** (`engine.flora.Sward` version 6, `species_habit`, off, left out of the canonical text when
 off, so no recipe that does not name it moves a key or a byte): each leaf rises straight up its
@@ -905,15 +913,17 @@ the cover stay; the sheath is drawn as the leaf's own width.
 
 | Species | Sheath, share of the leaf | Youngest / oldest blade from upright | Oldest's droop | From |
 |---|---|---|---|---|
-| red fescue | 0.25 (chosen) | 5° / 40° | 0.15 (chosen) | the 45° read; 40 so the spread stays under it |
+| red fescue | 0.25 (chosen) | 5° / 40° (chosen) | 0.15 (chosen) | chosen: the 45° read is the flag leaf's to its stem; with ±8° and the droop the oldest blade leaves its collar at 37° to 55° (46° at the mean) |
 | bent | 0.25 (chosen) | 5° / 40° | 0.15 (chosen) | no stance read: red fescue's, the fine-leaved sod grass of the same communities (chosen) |
 | mat-grass | 0.30 (chosen) | 10° / 80° | 0 | the right angle read, held off the ground; hard, so no droop |
 
 Any other species is refused by name, since nothing was read for it. The flora case `sward habit: a
 shoot's leaves stand on its sheath at their species' angles` holds the key rule and the refusal,
 and, on the meadow's short sod as slivers, that today's oldest leaves all lie over 60° from upright
-and with the habit every leaf under 45° (the youngest under 15°), and that mat-grass's oldest lie
-past 45° and its youngest under 20°. The candidate recipe is
+and with the habit every leaf's chord from its root under 45° (the youngest's under 15°, the
+oldest's median between 20° and 40°, so a shoot standing straight up fails), and that mat-grass's
+oldest lie past 45° and its youngest under 20°. Nothing holds the droop; the chord from the root
+includes the sheath, so the case holds the habit's shape and not the collar's angle itself. The candidate recipe is
 `content/test-scenes/meadow/short-sod-habit.flora.json`: the short sod (bent) at 16,384 slivers a
 m² with a coarse sliver a crown and its habit. Whether it reads as grass at walking height is the
 owner's eye (below); its cost is G256's (the same triangles: only the axes move).

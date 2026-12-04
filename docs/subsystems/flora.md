@@ -175,11 +175,13 @@ its base normal, whose vertical part is reversed for a leaf of the opposite rank
 Both are left out of the canonical text when off
 ([built and measured](../experiments/grass-kinds.md#a-coarse-blade-a-crown-g256)).
 The suite's case holds their counts; their covers, which need the fit and four views of every rung
-(minutes in `msvc-debug`), are a case skipped unless `ENGINE_SWARD_LONG_CASES=1`.
+(minutes in `msvc-debug`), are a case skipped unless `ENGINE_SWARD_LONG_CASES=1`, which no suite,
+gate or CI sets: run it on a change to the coarse rung, the crown's blade or `fit_lods`.
 **`species_habit` (G261, off)**: each leaf rises up its shoot's erect sheath and its blade leaves at
 its species' angle from upright, the youngest near upright and the oldest at the species' widest,
 in place of the lean and droop from the root that splay a short shoot flat; only for the species
-whose stance was read (red fescue, mat-grass) and bent, which takes red fescue's, and left out of
+whose stance was read (mat-grass; red fescue, whose angles are chosen, since its 45° read is the
+flag leaf's) and bent, which takes red fescue's, and left out of
 the canonical text when off ([the reading](../experiments/grass-kinds.md#a-shoot-that-stands-as-its-species-does-g261)).
 The 2400/m² default budget still counts every emitted level and refuses an insufficient cap.
 Uncut default patches cost 1280 near + 768 coarse + at most 96 card triangles. Dense candidate
