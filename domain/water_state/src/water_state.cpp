@@ -93,6 +93,29 @@ inline Flux face_flux(f64 g, f64 z, f64 hl, f64 ul, f64 vl, f64 hr, f64 ur, f64 
 // last bit by library, and the friction decides the momenta.
 inline f64 cube_root(f64 h) noexcept { return det::exp(det::log(h) / 3.0); }
 
+// A flux edge's ghost (docs/subsystems/water_state.md, "Edges"; derived there): the ghost carries
+// q in, so its outward velocity is -q / h_g, and it keeps the cell's outgoing characteristic,
+// -q / h_g + 2 sqrt(g h_g) = r. In s = sqrt(h_g) that is F(s) = 2 sqrt(g) s^3 - r s^2 - q = 0,
+// which has one positive root for q > 0 (F(0) = -q, and F rises without bound once it is past its
+// one minimum). F is convex right of the root, so Newton's steps from any point right of it fall
+// to it monotonically; F(s) >= s^2 (2 sqrt(g) s - max(r, 0) - q) >= 0 for s >= max(1,
+// (max(r, 0) + q) / (2 sqrt(g))), which is where they start. Only + - * / decide it, and it stops
+// at the first step that does not fall, so it is the same bytes everywhere.
+f64 flux_ghost_root(f64 sqrt_g, f64 r, f64 q) noexcept {
+  if (!(q > 0.0)) return r > 0.0 ? r / (2.0 * sqrt_g) : 0.0;
+  const f64 rp = r > 0.0 ? r : 0.0;
+  const f64 start = (rp + q) / (2.0 * sqrt_g);
+  f64 s = start > 1.0 ? start : 1.0;
+  for (u32 i = 0; i < 128; ++i) {
+    const f64 f = (2.0 * sqrt_g * s - r) * s * s - q;
+    const f64 d = (6.0 * sqrt_g * s - 2.0 * r) * s;
+    const f64 next = s - f / d;
+    if (!(next < s)) break;
+    s = next;
+  }
+  return s;
+}
+
 constexpr u64 k_fnv_offset = 0xcbf29ce484222325ull;
 constexpr u64 k_fnv_prime = 0x100000001b3ull;
 
@@ -146,6 +169,10 @@ Solver::Solver(const Config& config) : config_(config) {
   fy_t_.resize(y_faces, 0.0);
   fy_g_.resize(y_faces, 0.0);
   fy_c_.resize(carried * y_faces, 0.0);
+  const u32 edge_cells = 2 * (nx + ny);
+  ghost_h_.resize(edge_cells, 0.0);
+  ghost_n_.resize(edge_cells, 0.0);
+  ghost_t_.resize(edge_cells, 0.0);
 }
 
 bool Solver::inputs_fit(const Inputs& in) const noexcept {
@@ -164,6 +191,15 @@ bool Solver::inputs_fit(const Inputs& in) const noexcept {
     if (!fits(in.carried_source[q]) || !fits(in.carried_exchange[q])) return false;
     if (q >= config_.carried && (!in.carried_source[q].empty() || !in.carried_exchange[q].empty()))
       return false;
+  }
+  const std::array<Edge, k_edge_count> kinds{config_.edges.west, config_.edges.east,
+                                             config_.edges.south, config_.edges.north};
+  for (u32 e = 0; e < k_edge_count; ++e) {
+    if (kinds[e] == Edge::flux) {
+      const f64 q = in.edge_discharge_m3_per_s[e];
+      if (!(q >= 0.0) || !std::isfinite(q)) return false;
+    }
+    if (kinds[e] == Edge::stage && !std::isfinite(in.edge_level_m[e])) return false;
   }
   return true;
 }
@@ -208,19 +244,195 @@ void Solver::velocity_rows(u32 begin, u32 end) noexcept {
   }
 }
 
-f64 Solver::stable_step(jobs::JobSystem* jobs) {
-  if (cells_ == 0) return std::numeric_limits<f64>::infinity();
+void Solver::max_speeds(jobs::JobSystem* jobs, f64& a, f64& b) {
   for_rows(jobs, config_.ny, [this](u32 begin, u32 end) { velocity_rows(begin, end); });
   // A maximum is the same whatever order it is taken in.
-  f64 a = 0.0;
-  f64 b = 0.0;
+  a = 0.0;
+  b = 0.0;
   for (u32 y = 0; y < config_.ny; ++y) {
     a = row_a_[y] > a ? row_a_[y] : a;
     b = row_b_[y] > b ? row_b_[y] : b;
   }
+}
+
+f64 Solver::stable_step(jobs::JobSystem* jobs) {
+  if (cells_ == 0) return std::numeric_limits<f64>::infinity();
+  f64 a = 0.0;
+  f64 b = 0.0;
+  max_speeds(jobs, a, b);
   const f64 speed = a + b;
   if (!(speed > 0.0)) return std::numeric_limits<f64>::infinity();
   return config_.cfl * config_.cell_m / speed;
+}
+
+// ---- the baked edges (W251; docs/subsystems/water_state.md, "Edges") --------------------------
+//
+// Kept apart from the interior's faces so that a change to the interior's reconstruction and a
+// change to an edge meet in small hunks. A flux, stage or critical edge has a ghost cell an edge
+// cell, computed here once a step from the state the faces read (before them, so the step's limit
+// covers the ghosts' speeds); a wall, an open edge and an outflow-only edge need none, because
+// their ghost is the edge cell itself with its normal velocity kept or negated.
+
+void Solver::ghost_edges(const Inputs& in, f64& a, f64& b) noexcept {
+  const u32 nx = config_.nx;
+  const u32 ny = config_.ny;
+  const f64 g = config_.gravity;
+  const f64 dry = config_.dry_depth_m;
+  const f64 sqrt_g = std::sqrt(g);
+  const f64* bed = in.bed_m.data();
+  const f64* manning = in.manning.empty() ? nullptr : in.manning.data();
+  const std::array<Edge, k_edge_count> kinds{config_.edges.west, config_.edges.east,
+                                             config_.edges.south, config_.edges.north};
+  for (u32 e = 0; e < k_edge_count; ++e) {
+    const Edge kind = kinds[e];
+    if (kind != Edge::flux && kind != Edge::stage && kind != Edge::critical) continue;
+    const bool x_edge = e < 2;
+    const u32 count = x_edge ? ny : nx;
+    const u32 base = e == 0 ? 0 : e == 1 ? ny : e == 2 ? 2 * ny : 2 * ny + nx;
+    // The outward normal along the face's axis: west and south face -x and -y.
+    const f64 out_sign = (e == 0 || e == 2) ? -1.0 : 1.0;
+    const auto cell_of = [&](u32 k) -> u32 {
+      if (e == 0) return k * nx;
+      if (e == 1) return k * nx + nx - 1;
+      if (e == 2) return k;
+      return (ny - 1) * nx + k;
+    };
+    // A flux edge shares its discharge by each wet cell's conveyance h^(5/3) / n (Manning's law per
+    // strip of the section), summed along the edge in its order; with no wet cell, evenly.
+    f64 conveyance_sum = 0.0;
+    if (kind == Edge::flux) {
+      for (u32 k = 0; k < count; ++k) {
+        const u32 i = cell_of(k);
+        const f64 h = h_[i];
+        f64 conveyance = 0.0;
+        if (h >= dry) {
+          const f64 cb = cube_root(h);
+          const f64 n = manning != nullptr && manning[i] > 0.0 ? manning[i] : 1.0;
+          conveyance = h * cb * cb / n;
+        }
+        ghost_h_[base + k] = conveyance;  // kept here until the shares are known
+        conveyance_sum += conveyance;
+      }
+    }
+    for (u32 k = 0; k < count; ++k) {
+      const u32 i = cell_of(k);
+      const f64 h = h_[i];
+      const f64 un = x_edge ? u_[i] : v_[i];
+      const f64 ut = x_edge ? v_[i] : u_[i];
+      const f64 out = out_sign * un;  // the cell's velocity out of the rectangle
+      const f64 c = std::sqrt(g * h);
+      f64 hg = 0.0;
+      f64 out_g = 0.0;
+      f64 tg = ut;
+      if (kind == Edge::flux) {
+        const f64 discharge = in.edge_discharge_m3_per_s[e];
+        const f64 share = conveyance_sum > 0.0 ? discharge * ghost_h_[base + k] / conveyance_sum
+                                               : discharge / static_cast<f64>(count);
+        const f64 q = share / config_.cell_m;  // into the rectangle, m^2/s
+        const f64 s = flux_ghost_root(sqrt_g, out + 2.0 * c, q);
+        hg = s * s;
+        out_g = hg > 0.0 ? -q / hg : 0.0;
+        tg = 0.0;  // the discharge's momentum is normal to the edge
+      } else if (kind == Edge::stage) {
+        const f64 depth = in.edge_level_m[e] - bed[i];
+        hg = depth > 0.0 ? depth : 0.0;
+        // The outgoing characteristic u_out + 2 sqrt(g h) kept from the cell; a dry cell has none,
+        // and the body beyond it stands at rest.
+        out_g = h >= dry && hg >= dry ? out + 2.0 * (c - std::sqrt(g * hg)) : 0.0;
+      } else {
+        // Critical depth for the cell's specific energy, leaving at its celerity.
+        const f64 energy_head = h + out * out / (2.0 * g);
+        hg = 2.0 * energy_head / 3.0;
+        out_g = std::sqrt(g * hg);
+      }
+      ghost_h_[base + k] = hg;
+      ghost_n_[base + k] = out_sign * out_g;
+      ghost_t_[base + k] = tg;
+      const f64 speed = std::fabs(out_g) + std::sqrt(g * hg);
+      if (x_edge)
+        a = speed > a ? speed : a;
+      else
+        b = speed > b ? speed : b;
+    }
+  }
+}
+
+// The face between an edge cell and its ghost, reconstructed as face() reconstructs any face (the
+// ghost stands on the cell's bed); ghost_first when the ghost is the face's left or south side.
+void Solver::ghost_face(const f64* bed, u32 cell, u32 ghost, bool ghost_first, f64 cn, f64 ct,
+                        const Faces& out, u32 index) noexcept {
+  const f64 g = config_.gravity;
+  const f64 z = bed[cell];
+  const f64 ec = h_[cell] + z - z;
+  const f64 eg = ghost_h_[ghost] + z - z;
+  const f64 hc = ec > 0.0 ? ec : 0.0;
+  const f64 hg = eg > 0.0 ? eg : 0.0;
+  const f64 gn = ghost_n_[ghost];
+  const f64 gt = ghost_t_[ghost];
+  const f64 hl = ghost_first ? hg : hc;
+  const f64 hr = ghost_first ? hc : hg;
+  const Flux f = ghost_first ? face_flux(g, z, hg, gn, gt, hc, cn, ct)
+                             : face_flux(g, z, hc, cn, ct, hg, gn, gt);
+  out.h[index] = f.h;
+  out.nl[index] = f.n - pressure(g, hl);
+  out.nr[index] = f.n - pressure(g, hr);
+  out.t[index] = f.t;
+  out.g[index] = f.g;
+  const u32 carried = config_.carried;
+  if (carried != 0) {
+    // Water that comes in carries the edge cell's concentration, as the open edge's copied ghost
+    // does; water that leaves carries it out.
+    const f64 h_up = h_[cell];
+    const bool wet = h_up >= config_.dry_depth_m;
+    for (u32 k = 0; k < carried; ++k) {
+      const f64 conc = wet ? carried_[k * cells_ + cell] / h_up : 0.0;
+      out.c[k * out.count + index] = f.h * conc;
+    }
+  }
+}
+
+// A west (edge 0) or east (edge 1) face in row y. A wall, an open edge and an outflow-only edge
+// are face() against the cell itself, its normal velocity negated for a wall, kept for an open
+// edge, and for an outflow-only edge kept where it points out or is still and negated where it
+// points in, so the mass flux there is the cell's own outflow or zero to the bit.
+void Solver::edge_face_x(const f64* bed, u32 edge, u32 y, const Faces& out, u32 index) noexcept {
+  const u32 nx = config_.nx;
+  const Edge kind = edge == 0 ? config_.edges.west : config_.edges.east;
+  const u32 cell = y * nx + (edge == 0 ? 0 : nx - 1);
+  const f64 u = u_[cell];
+  const f64 v = v_[cell];
+  if (kind == Edge::closed || kind == Edge::open || kind == Edge::outflow) {
+    f64 sign = kind == Edge::open ? 1.0 : -1.0;
+    if (kind == Edge::outflow) sign = (edge == 0 ? u <= 0.0 : u >= 0.0) ? 1.0 : -1.0;
+    if (edge == 0)
+      face(bed, cell, cell, sign * u, v, u, v, out, index);
+    else
+      face(bed, cell, cell, u, v, sign * u, v, out, index);
+    return;
+  }
+  const u32 ghost = (edge == 0 ? 0 : config_.ny) + y;
+  ghost_face(bed, cell, ghost, edge == 0, u, v, out, index);
+}
+
+// A south (edge 2) or north (edge 3) face in column x; as edge_face_x with v normal.
+void Solver::edge_face_y(const f64* bed, u32 edge, u32 x, const Faces& out, u32 index) noexcept {
+  const u32 nx = config_.nx;
+  const u32 ny = config_.ny;
+  const Edge kind = edge == 2 ? config_.edges.south : config_.edges.north;
+  const u32 cell = edge == 2 ? x : (ny - 1) * nx + x;
+  const f64 u = u_[cell];
+  const f64 v = v_[cell];
+  if (kind == Edge::closed || kind == Edge::open || kind == Edge::outflow) {
+    f64 sign = kind == Edge::open ? 1.0 : -1.0;
+    if (kind == Edge::outflow) sign = (edge == 2 ? v <= 0.0 : v >= 0.0) ? 1.0 : -1.0;
+    if (edge == 2)
+      face(bed, cell, cell, sign * v, u, v, u, out, index);
+    else
+      face(bed, cell, cell, v, u, sign * v, u, out, index);
+    return;
+  }
+  const u32 ghost = 2 * ny + (edge == 2 ? 0 : nx) + x;
+  ghost_face(bed, cell, ghost, edge == 2, v, u, out, index);
 }
 
 // One face between a left (or south) cell l and a right (or north) cell r; l == r for an edge's
@@ -261,20 +473,16 @@ void Solver::x_face_rows(const Inputs& in, u32 begin, u32 end) noexcept {
   const Faces out{fx_h_.data(), fx_nl_.data(), fx_nr_.data(),        fx_t_.data(),
                   fx_g_.data(), fx_c_.data(),  (nx + 1) * config_.ny};
   const f64* bed = in.bed_m.data();
-  const f64 west = config_.edges.west == Edge::closed ? -1.0 : 1.0;
-  const f64 east = config_.edges.east == Edge::closed ? -1.0 : 1.0;
   for (u32 y = begin; y < end; ++y) {
     const u32 row = y * nx;
     const u32 frow = y * (nx + 1);
-    const u32 first = row;  // the west edge: a ghost of cell 0
-    face(bed, first, first, west * u_[first], v_[first], u_[first], v_[first], out, frow);
+    edge_face_x(bed, 0, y, out, frow);  // the west edge: cell 0 against its ghost
     for (u32 f = 1; f < nx; ++f) {
       const u32 l = row + f - 1;
       const u32 r = row + f;
       face(bed, l, r, u_[l], v_[l], u_[r], v_[r], out, frow + f);
     }
-    const u32 last = row + nx - 1;  // the east edge: a ghost of the last cell
-    face(bed, last, last, u_[last], v_[last], east * u_[last], v_[last], out, frow + nx);
+    edge_face_x(bed, 1, y, out, frow + nx);  // the east edge: the last cell against its ghost
   }
 }
 
@@ -285,18 +493,14 @@ void Solver::y_face_rows(const Inputs& in, u32 begin, u32 end) noexcept {
   const Faces out{fy_h_.data(), fy_nl_.data(), fy_nr_.data(), fy_t_.data(),
                   fy_g_.data(), fy_c_.data(),  nx * (ny + 1)};
   const f64* bed = in.bed_m.data();
-  const f64 south = config_.edges.south == Edge::closed ? -1.0 : 1.0;
-  const f64 north = config_.edges.north == Edge::closed ? -1.0 : 1.0;
   for (u32 r = begin; r < end; ++r) {
     const u32 frow = r * nx;
     if (r == 0) {
       for (u32 x = 0; x < nx; ++x)
-        face(bed, x, x, south * v_[x], u_[x], v_[x], u_[x], out, frow + x);
+        edge_face_y(bed, 2, x, out, frow + x);
     } else if (r == ny) {
-      for (u32 x = 0; x < nx; ++x) {
-        const u32 c = (ny - 1) * nx + x;
-        face(bed, c, c, v_[c], u_[c], north * v_[c], u_[c], out, frow + x);
-      }
+      for (u32 x = 0; x < nx; ++x)
+        edge_face_y(bed, 3, x, out, frow + x);
     } else {
       for (u32 x = 0; x < nx; ++x) {
         const u32 s = (r - 1) * nx + x;
@@ -335,26 +539,35 @@ void Solver::update_rows(const Inputs& in, f64 dt, u32 begin, u32 end) noexcept 
   for (u32 y = begin; y < end; ++y) {
     RowSums sums{};
     const u32 frow = y * (nx + 1);
-    if (config_.edges.west == Edge::open) {
-      sums.open -= fx_h_[frow] * edge_volume;
+    // Every edge that is not a wall counts what crosses it, into its own sum and the total.
+    if (config_.edges.west != Edge::closed) {
+      const f64 o = fx_h_[frow] * edge_volume;
+      sums.open -= o;
+      sums.edge[0] -= o;
       for (u32 k = 0; k < carried; ++k)
         sums.carried[k].open_edge_out -= fx_c_[k * x_faces + frow] * edge_volume;
     }
-    if (config_.edges.east == Edge::open) {
-      sums.open += fx_h_[frow + nx] * edge_volume;
+    if (config_.edges.east != Edge::closed) {
+      const f64 o = fx_h_[frow + nx] * edge_volume;
+      sums.open += o;
+      sums.edge[1] += o;
       for (u32 k = 0; k < carried; ++k)
         sums.carried[k].open_edge_out += fx_c_[k * x_faces + frow + nx] * edge_volume;
     }
-    if (y == 0 && config_.edges.south == Edge::open) {
+    if (y == 0 && config_.edges.south != Edge::closed) {
       for (u32 x = 0; x < nx; ++x) {
-        sums.open -= fy_h_[x] * edge_volume;
+        const f64 o = fy_h_[x] * edge_volume;
+        sums.open -= o;
+        sums.edge[2] -= o;
         for (u32 k = 0; k < carried; ++k)
           sums.carried[k].open_edge_out -= fy_c_[k * y_faces + x] * edge_volume;
       }
     }
-    if (y + 1 == ny && config_.edges.north == Edge::open) {
+    if (y + 1 == ny && config_.edges.north != Edge::closed) {
       for (u32 x = 0; x < nx; ++x) {
-        sums.open += fy_h_[ny * nx + x] * edge_volume;
+        const f64 o = fy_h_[ny * nx + x] * edge_volume;
+        sums.open += o;
+        sums.edge[3] += o;
         for (u32 k = 0; k < carried; ++k)
           sums.carried[k].open_edge_out += fy_c_[k * y_faces + ny * nx + x] * edge_volume;
       }
@@ -502,7 +715,15 @@ void Solver::update_rows(const Inputs& in, f64 dt, u32 begin, u32 end) noexcept 
 
 f64 Solver::step(const Inputs& in, f64 max_dt, jobs::JobSystem* jobs) {
   if (!inputs_fit(in) || !(max_dt > 0.0)) return 0.0;
-  const f64 stable = stable_step(jobs);  // also fills the velocities the faces read
+  // The cells' fastest speeds (which also fills the velocities the faces read), then the baked
+  // edges' ghosts, whose speeds join them.
+  f64 a = 0.0;
+  f64 b = 0.0;
+  max_speeds(jobs, a, b);
+  ghost_edges(in, a, b);
+  const f64 speed = a + b;
+  const f64 stable =
+      speed > 0.0 ? config_.cfl * config_.cell_m / speed : std::numeric_limits<f64>::infinity();
   const f64 dt = stable < max_dt ? stable : max_dt;
   for_rows(jobs, config_.ny, [this, &in](u32 begin, u32 end) { x_face_rows(in, begin, end); });
   for_rows(jobs, config_.ny + 1, [this, &in](u32 begin, u32 end) { y_face_rows(in, begin, end); });
@@ -513,6 +734,8 @@ f64 Solver::step(const Inputs& in, f64 max_dt, jobs::JobSystem* jobs) {
     const RowSums& r = rows_[y];
     ledger_.source_m3 += r.source;
     ledger_.open_edge_out_m3 += r.open;
+    for (u32 e = 0; e < k_edge_count; ++e)
+      ledger_.edge_out_m3[e] += r.edge[e];
     ledger_.roundoff_m3 += r.roundoff;
     ledger_.ground_m3 += r.ground;
     ledger_.scheme_loss_j += r.scheme_loss;

@@ -54,10 +54,35 @@ inline constexpr const char* k_determinism = "hashed";
 /// the same mass fluxes and does not know which is which.
 inline constexpr u32 k_max_carried = 4;
 
-/// What an edge of the rectangle does. `closed` is a wall (a mirrored ghost cell: no water passes);
-/// `open` is a transmissive edge (a ghost that copies the edge cell), and whatever crosses it is
-/// counted in Ledger::open_edge_out_m3.
-enum class Edge : u8 { closed = 0, open = 1 };
+/// What an edge of the rectangle does (docs/subsystems/water_state.md, "Edges"). Every edge but a
+/// wall counts what crosses it, one sum an edge (Ledger::edge_out_m3) and all of them together
+/// (Ledger::open_edge_out_m3). The last four are the baked edges a live reach meets the baked
+/// answer through (ADR-0083, decision 4; roadmap W229 and W251), each its ghost cell's own rule:
+enum class Edge : u8 {
+  /// A wall: a ghost mirroring the edge cell with its normal velocity negated; no water passes.
+  closed = 0,
+  /// Transmissive: a ghost that copies the edge cell, so what the cell carries out leaves. Kept for
+  /// a supercritical outflow, which takes no condition from outside; it brings water in from
+  /// nothing wherever the edge cell's flow points inward.
+  open = 1,
+  /// Outflow only (W229): the copying ghost where the edge cell's flow points out of the rectangle
+  /// or is still, the wall where it points in, so no water ever comes in through it.
+  outflow = 2,
+  /// A discharge in (Inputs::edge_discharge_m3_per_s, m^3/s), shared over the edge's wet cells by
+  /// each cell's conveyance h^(5/3) / n, its momentum normal to the edge; each ghost's depth keeps
+  /// the characteristic that leaves the cell, u_out + 2 sqrt(g h). A subcritical inflow.
+  flux = 3,
+  /// A level held in the ghost (Inputs::edge_level_m, the bed's datum), read against the edge
+  /// cell's bed; the ghost's normal velocity keeps the characteristic that leaves the cell. A
+  /// subcritical outflow, or a still body's level.
+  stage = 4,
+  /// A brink: the ghost at critical depth for the edge cell's specific energy, 2/3 of
+  /// h + u_out^2 / (2 g), leaving at its celerity. A live reach dropping onto a steep baked one.
+  critical = 5,
+};
+
+/// The edges in the order every per-edge array uses: west, east, south, north.
+inline constexpr u32 k_edge_count = 4;
 
 struct Edges {
   Edge west = Edge::closed;   // x = 0
@@ -117,6 +142,12 @@ struct Inputs {
   /// fills this field from the state before each step.
   std::array<std::span<const f64>, k_max_carried> carried_source{};
   std::array<std::span<const f64>, k_max_carried> carried_exchange{};
+  /// Per edge (west, east, south, north), what its baked kind imposes; read only for that kind. A
+  /// flux edge's discharge into the rectangle over the whole edge, m^3/s, finite and not negative;
+  /// a stage edge's level in the bed's datum, m, finite. A station's answer may change between
+  /// steps (a date, a re-solve), so these are inputs and not the configuration.
+  std::array<f64, k_edge_count> edge_discharge_m3_per_s{};
+  std::array<f64, k_edge_count> edge_level_m{};
 };
 
 /// The water's account since construction or reset_ledger(), in cubic metres, summed in a fixed
@@ -134,11 +165,14 @@ struct CarriedLedger {
 
 struct Ledger {
   f64 source_m3 = 0.0;         // what the sources gave (a sink's take counts negative)
-  f64 open_edge_out_m3 = 0.0;  // net out through open edges (in counts negative)
-  f64 ground_m3 = 0.0;         // what the ground's store took
-  f64 roundoff_m3 = 0.0;       // depth added by clamping a negative round-off to zero
-  f64 scheme_loss_j = 0.0;     // energy the scheme dissipated, signed (docs: "The dissipation")
-  f64 friction_work_j = 0.0;   // energy the bed friction took
+  f64 open_edge_out_m3 = 0.0;  // net out through every edge that is not a wall (in counts negative)
+  /// Net out through each edge (in counts negative), k_edge_count's order: one sum an edge (W251,
+  /// as the card keeps them since W228), so a reach's inflow and outflow are never one number.
+  std::array<f64, k_edge_count> edge_out_m3{};
+  f64 ground_m3 = 0.0;        // what the ground's store took
+  f64 roundoff_m3 = 0.0;      // depth added by clamping a negative round-off to zero
+  f64 scheme_loss_j = 0.0;    // energy the scheme dissipated, signed (docs: "The dissipation")
+  f64 friction_work_j = 0.0;  // energy the bed friction took
   f64 time_s = 0.0;
   u64 steps = 0;
   std::array<CarriedLedger, k_max_carried> carried{};
@@ -192,7 +226,8 @@ class Solver {
   void reset_ledger() noexcept { ledger_ = {}; }
 
   /// The step the stability limit allows for the current state, seconds (infinite when no cell
-  /// holds water). Reads the state only.
+  /// holds water). Reads the state only, so a step through a flux, stage or critical edge may be
+  /// shorter: its ghosts' speeds join the limit (docs: "Edges").
   f64 stable_step(jobs::JobSystem* jobs = nullptr);
 
   /// One explicit step of min(stable_step(), max_dt) seconds; returns the length taken, or 0 when
@@ -217,6 +252,7 @@ class Solver {
   struct RowSums {
     f64 source = 0.0;
     f64 open = 0.0;
+    std::array<f64, k_edge_count> edge{};
     f64 roundoff = 0.0;
     f64 ground = 0.0;
     f64 scheme_loss = 0.0;
@@ -235,8 +271,17 @@ class Solver {
   };
 
   bool inputs_fit(const Inputs& inputs) const noexcept;
+  void max_speeds(jobs::JobSystem* jobs, f64& a, f64& b);
   void face(const f64* bed, u32 l, u32 r, f64 ln, f64 lt, f64 rn, f64 rt, const Faces& out,
             u32 index) noexcept;
+  // The baked edges (W251), kept apart from the interior's faces: each flux, stage or critical
+  // edge's ghosts, and the face between an edge cell and its ghost. ghost_edges() raises a and b
+  // to the ghosts' fastest speeds, so the step's limit covers every face.
+  void ghost_edges(const Inputs& in, f64& a, f64& b) noexcept;
+  void ghost_face(const f64* bed, u32 cell, u32 ghost, bool ghost_first, f64 cn, f64 ct,
+                  const Faces& out, u32 index) noexcept;
+  void edge_face_x(const f64* bed, u32 edge, u32 y, const Faces& out, u32 index) noexcept;
+  void edge_face_y(const f64* bed, u32 edge, u32 x, const Faces& out, u32 index) noexcept;
   template <class F>
   void for_rows(jobs::JobSystem* jobs, u32 rows, F&& body);
   void velocity_rows(u32 begin, u32 end) noexcept;
@@ -263,6 +308,9 @@ class Solver {
   Vector<RowSums> rows_;
   Vector<f64> fx_h_, fx_nl_, fx_nr_, fx_t_, fx_g_, fx_c_;
   Vector<f64> fy_h_, fy_nl_, fy_nr_, fy_t_, fy_g_, fy_c_;
+  // The baked edges' ghosts, one an edge cell: west's ny, east's ny, south's nx, north's nx, in
+  // that order. Depth, the velocity along the face's axis (x for an x face) and the one across it.
+  Vector<f64> ghost_h_, ghost_n_, ghost_t_;
 };
 
 }  // namespace engine::water_state
