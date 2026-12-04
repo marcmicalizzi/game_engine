@@ -1,11 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W251",
-  "reason": "W229 and W251: the six edge kinds, their derivation and their closed-form cases (water_state.md), the outflow-only edge's mirror explained, and the baked edges on the card (water_live.md)",
+  "reason": "W229 and W251: the six edge kinds, their derivation and their closed-form cases (water_state.md), the outflow-only edge's mirror explained, the three channel cases started off the answer with their knock-outs, and the baked edges on the card (water_live.md)",
   "date": "2026-12-04",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/water_live.md": 3031,
-    "page:docs/subsystems/water_state.md": 8969
+    "page:docs/subsystems/water_live.md": 3235,
+    "page:docs/subsystems/water_state.md": 11400
   }
 }

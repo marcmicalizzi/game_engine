@@ -91,6 +91,48 @@ Drawdown drawdown(f64 slope) {
   return d;
 }
 
+// The backwater behind a level held over the normal depth: the same equation's M1 profile (Chow
+// 1959, ch. 9), dh/dd = -(S0 - Sf(h)) / (1 - q^2 / (g h^3)) with d the distance upstream, from the
+// depth the stage edge holds at the last cell's centre (its ghost stands on that cell's bed),
+// integrated upstream by the classical fourth-order Runge-Kutta in steps of 1 cm. The depth falls
+// upstream towards h_n, which it reaches only asymptotically, far beyond the 100 m.
+f64 backwater_slope(f64 slope, f64 h) {
+  const f64 fr2 = k_q * k_q / (k_g * h * h * h);
+  const f64 sf = k_manning * k_manning * k_q * k_q / std::pow(h, 10.0 / 3.0);
+  return -(slope - sf) / (1.0 - fr2);
+}
+
+struct Backwater {
+  f64 start_m = 0.5 * k_cell_m;  // the first entry's distance upstream of the east end
+  f64 step_m = 0.01;
+  std::vector<f64> depth;
+  f64 at(f64 d) const {
+    const f64 s = (d - start_m) / step_m;
+    if (s <= 0.0) return depth.front();
+    const usize i = static_cast<usize>(s);
+    if (i + 1 >= depth.size()) return depth.back();
+    const f64 t = s - static_cast<f64>(i);
+    return depth[i] + t * (depth[i + 1] - depth[i]);
+  }
+};
+
+Backwater backwater(f64 slope, f64 end_depth) {
+  Backwater b;
+  const u32 steps = static_cast<u32>(k_along * k_cell_m / b.step_m) + 1;
+  const f64 s = b.step_m;
+  f64 h = end_depth;
+  b.depth.push_back(h);
+  for (u32 i = 0; i < steps; ++i) {
+    const f64 k1 = backwater_slope(slope, h);
+    const f64 k2 = backwater_slope(slope, h + 0.5 * s * k1);
+    const f64 k3 = backwater_slope(slope, h + 0.5 * s * k2);
+    const f64 k4 = backwater_slope(slope, h + s * k3);
+    h += s / 6.0 * (k1 + 2.0 * k2 + 2.0 * k3 + k4);
+    b.depth.push_back(h);
+  }
+  return b;
+}
+
 struct Channel {
   Config config;
   std::vector<f64> bed;
@@ -415,17 +457,17 @@ TEST_CASE(
   // closed form is the M2 drawdown from the normal depth to critical depth at the brink, (q^2 /
   // g)^(1/3) = 0.0437 m (Drawdown, above); the channel starts on it, 300 s, then 60 s read. Held:
   // the depth the edge passes at (2/3 of the last cell's specific energy, the ghost's) within
-  // max(0.05 h_c, 1 mm) of critical depth; every cell further than 4 h_c from the brink within
-  // max(0.05 h, 1 mm) of the drawdown (the settle check leaves out 4 d_c behind a critical edge,
-  // water_state.md, "Falls live in the mixed tier"); the discharge over the brink within 0.5 %. The
-  // last cell's departure is reported.
+  // max(0.05 h_c, 1 mm) of critical depth; every cell, the last one included, within max(0.05 h,
+  // 1 mm) of the drawdown (the scheme and the closed form are both hydrostatic, so the 4 d_c the
+  // mixed tier's settle check leaves out behind a real brink, whose depth is not hydrostatic, is
+  // not left out here); the discharge over the brink within 0.5 %. The last cell's departure is
+  // printed.
   const f64 slope = 2e-4;
   const f64 hc = critical_depth();
   const Drawdown profile = drawdown(slope);
   Channel c;
   build_channel(c, slope, Edge::critical, [&](f64 d) { return profile.at(d); });
-  const ChannelResult r =
-      run_channel(c, 300.0, 60.0, 4.0 * hc, [&](f64 d) { return profile.at(d); });
+  const ChannelResult r = run_channel(c, 300.0, 60.0, 0.0, [&](f64 d) { return profile.at(d); });
   // The brink's depth: the ghost's, 2/3 of the last cells' specific energy, over the section.
   const auto h = c.solver->depth();
   const auto hu = c.solver->momentum_x();
@@ -444,11 +486,113 @@ TEST_CASE(
   MESSAGE("the last cell " << last << " m against the drawdown's " << profile.at(last_d) << " m at "
                            << last_d << " m upstream, off " << (last - profile.at(last_d)) * 1000.0
                            << " mm");
-  MESSAGE("worst departure past 4 h_c " << r.worst_departure * 1000.0 << " mm at " << r.worst_at_m
-                                        << " m (bound " << r.worst_bound * 1000.0 << " mm)");
+  MESSAGE("worst departure " << r.worst_departure * 1000.0 << " mm at " << r.worst_at_m
+                             << " m (bound " << r.worst_bound * 1000.0 << " mm)");
   MESSAGE("discharge out " << r.out_m3_s << ", in " << r.in_m3_s << ", mid-section " << r.mid_m3_s
                            << " m^3/s; drift over the window " << r.drift_m * 1000.0 << " mm");
   report_profile(c, [&](f64 d) { return profile.at(d); });
+  CHECK(std::fabs(brink - hc) <= stream_bound(hc));
+  CHECK(r.within);
+  CHECK(std::fabs(r.out_m3_s - k_discharge) <= 0.005 * k_discharge);
+  CHECK(std::fabs(r.mid_m3_s - k_discharge) <= 0.005 * k_discharge);
+}
+
+// The three cases above start on the answer they are held to, so they hold that an edge leaves a
+// settled reach alone; on a short mild reach a copying edge does that too. The next three start off
+// it and must reach it within the same bounds, so each edge has to do its work. Each settles for
+// the time its own slowest mode needs to fall to a tenth of the discharge's bound (derived in the
+// case; q = Q / b, and the 60 s read follows as above): 300 s, the first cases' time, is too short
+// for a start 5 cm off (measured, 2026-12-04: out 1.5 %, 13 % and 21 % off Q at 300 s, as the modes
+// say).
+
+TEST_CASE("water_state: a channel started 5 cm over normal depth settles on it") {
+  // The first case's channel (S 2e-4, a flux edge west, a stage edge east at h_n's level) started
+  // 5 cm deeper than h_n in every cell, the discharge in each. The stage edge has to let the
+  // surplus out and the flux edge keep Q coming in. An open edge in the stage edge's place lets the
+  // level float at the outflow, so the surplus leaves only as fast as the reach's own flow carries
+  // it. The time: the surplus rings as the reach's gravest gravity mode (a quarter wave, period 4 L
+  // / sqrt(g h_n) = 272 s), damped by the friction's linearised rate on q, d(g h S_f)/dq = 2 g h
+  // S_0 / q, so its amplitude falls as exp(-t / tau) with tau = q / (g h_n S_0) = 66 s; the start's
+  // q' is about sqrt(g h_n) 5 cm = 2.6 q, so a tenth of the 0.5 % bound needs tau ln(3 / 5e-4) =
+  // 573 s: 600 s.
+  const f64 slope = 2e-4;
+  const f64 hn = normal_depth(slope);
+  Channel c;
+  build_channel(c, slope, Edge::stage, [&](f64) { return hn + 0.05; });
+  c.in.edge_level_m[1] = c.bed[k_along - 1] + hn;
+  const ChannelResult r = run_channel(c, 600.0, 60.0, 0.0, [&](f64) { return hn; });
+  MESSAGE("normal depth " << hn << " m from 5 cm over it; worst departure "
+                          << r.worst_departure * 1000.0 << " mm at " << r.worst_at_m << " m (bound "
+                          << r.worst_bound * 1000.0 << " mm)");
+  MESSAGE("discharge out " << r.out_m3_s << ", in " << r.in_m3_s << ", mid-section " << r.mid_m3_s
+                           << " m^3/s; drift over the window " << r.drift_m * 1000.0 << " mm");
+  CHECK(r.within);
+  CHECK(std::fabs(r.out_m3_s - k_discharge) <= 0.005 * k_discharge);
+  CHECK(std::fabs(r.mid_m3_s - k_discharge) <= 0.005 * k_discharge);
+  CHECK(std::fabs(r.in_m3_s - k_discharge) <= 0.005 * k_discharge);
+}
+
+TEST_CASE("water_state: a backwater behind a stage edge passes the flux edge's discharge") {
+  // The same channel started at h_n, its stage edge holding a level 5 cm over h_n's: the reach
+  // fills to the M1 backwater (Backwater, above) while the flux edge keeps Q coming in. Held: every
+  // cell within max(0.05 h, 1 mm) of the M1 profile, and the discharge in, out and at mid-reach
+  // within 0.5 % of Q. An open edge in the flux edge's place takes in whatever its cell carries, so
+  // the reach's discharge follows the level held downstream rather than the station's Q.
+  // The time: as the case above, the gravity mode damped at tau = q / (g h S_f), slowest where the
+  // water is deepest and its friction least, at the stage edge: h 0.271 m, S_f 1.01e-4, tau 106 s;
+  // tau ln(3 / 5e-4) = 922 s: 960 s.
+  const f64 slope = 2e-4;
+  const f64 hn = normal_depth(slope);
+  const Backwater profile = backwater(slope, hn + 0.05);
+  Channel c;
+  build_channel(c, slope, Edge::stage, [&](f64) { return hn; });
+  c.in.edge_level_m[1] = c.bed[k_along - 1] + hn + 0.05;
+  const ChannelResult r = run_channel(c, 960.0, 60.0, 0.0, [&](f64 d) { return profile.at(d); });
+  MESSAGE("M1 from " << profile.at(0.5 * k_cell_m) << " m at the stage edge to "
+                     << profile.at(k_along * k_cell_m) << " m 100 m upstream; worst departure "
+                     << r.worst_departure * 1000.0 << " mm at " << r.worst_at_m << " m (bound "
+                     << r.worst_bound * 1000.0 << " mm)");
+  MESSAGE("discharge out " << r.out_m3_s << ", in " << r.in_m3_s << ", mid-section " << r.mid_m3_s
+                           << " m^3/s; drift over the window " << r.drift_m * 1000.0 << " mm");
+  CHECK(r.within);
+  CHECK(std::fabs(r.out_m3_s - k_discharge) <= 0.005 * k_discharge);
+  CHECK(std::fabs(r.mid_m3_s - k_discharge) <= 0.005 * k_discharge);
+  CHECK(std::fabs(r.in_m3_s - k_discharge) <= 0.005 * k_discharge);
+}
+
+TEST_CASE("water_state: a channel started at normal depth draws down to a critical edge") {
+  // The third case's channel started at h_n everywhere instead of on the drawdown: the critical
+  // edge has to draw the reach down to h_c at the brink. Held as the third case: the brink's depth
+  // within max(0.05 h_c, 1 mm) of h_c, every cell within max(0.05 h, 1 mm) of the drawdown, the
+  // discharge 0.5 %. An open edge in its place leaves the uniform flow it started on as it is.
+  // The time: the drawdown is 27.7 m^3 below h_n over the 100 m (the M2 curve is still 0.169 m deep
+  // at the flux edge), drained through a reach whose friction overdamps its gravity modes, so it
+  // relaxes as the diffusive wave, D = q / (2 S_f); at the drawdown's mid-reach depth (0.148 m, S_f
+  // 7.6e-4) D = 18.9 m^2/s and the gravest mode (flux one end, a fixed depth the other) decays at
+  // tau = 4 L^2 / (pi^2 D) = 215 s (the kinematic advection only shortens it). The drain's residual
+  // V0 / tau exp(-t / tau) at a tenth of the 0.5 % bound needs tau ln(V0 / (tau 5e-5)) = 1686 s:
+  // 1800 s.
+  const f64 slope = 2e-4;
+  const f64 hn = normal_depth(slope);
+  const f64 hc = critical_depth();
+  const Drawdown profile = drawdown(slope);
+  Channel c;
+  build_channel(c, slope, Edge::critical, [&](f64) { return hn; });
+  const ChannelResult r = run_channel(c, 1800.0, 60.0, 0.0, [&](f64 d) { return profile.at(d); });
+  const auto h = c.solver->depth();
+  const auto hu = c.solver->momentum_x();
+  f64 brink = 0.0;
+  for (u32 y = 0; y < k_across; ++y) {
+    const u32 i = y * k_along + k_along - 1;
+    const f64 u = hu[i] / h[i];
+    brink += 2.0 * (h[i] + u * u / (2.0 * k_g)) / 3.0 / k_across;
+  }
+  MESSAGE("from h_n " << hn << " m: the brink's depth " << brink << " m against h_c " << hc
+                      << " (bound " << stream_bound(hc) * 1000.0 << " mm); worst departure "
+                      << r.worst_departure * 1000.0 << " mm at " << r.worst_at_m << " m (bound "
+                      << r.worst_bound * 1000.0 << " mm)");
+  MESSAGE("discharge out " << r.out_m3_s << ", in " << r.in_m3_s << ", mid-section " << r.mid_m3_s
+                           << " m^3/s; drift over the window " << r.drift_m * 1000.0 << " mm");
   CHECK(std::fabs(brink - hc) <= stream_bound(hc));
   CHECK(r.within);
   CHECK(std::fabs(r.out_m3_s - k_discharge) <= 0.005 * k_discharge);

@@ -390,8 +390,9 @@ TEST_CASE(
   // The reference's first and third closed-form cases on the card: the forest stream's channel at
   // 2e-4 between a flux edge and a stage edge at the normal depth's level, every cell within
   // max(0.05 h, 1 mm) of the normal depth and the discharge within 0.5 %; and ending at a critical
-  // edge, the brink's depth within max(0.05 h_c, 1 mm) of critical depth, every cell past 4 h_c
-  // within the bound of the drawdown, the discharge within 0.5 %.
+  // edge, the brink's depth within max(0.05 h_c, 1 mm) of critical depth, every cell, the last one
+  // included, within the bound of the drawdown (both hydrostatic, so nothing is left out at the
+  // brink, as on the CPU), the discharge within 0.5 %.
   gfx::Device device;
   if (!open_device(device)) return;
   const f64 slope = 2e-4;
@@ -406,7 +407,7 @@ TEST_CASE(
   const f64 hc = critical_depth();
   const Drawdown profile = drawdown(slope);
   const CardChannel brink = run_card_channel(
-      device, slope, Edge::critical, 4.0 * hc, [&](f64 d) { return profile.at(d); },
+      device, slope, Edge::critical, 0.0, [&](f64 d) { return profile.at(d); },
       [&](f64 d) { return profile.at(d); });
   MESSAGE("critical depth " << hc << " m: the brink's " << brink.brink << " m; worst departure "
                             << brink.worst * 1000.0 << " mm; out " << brink.out_m3_s << ", mid "
