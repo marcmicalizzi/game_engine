@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T289",
+  "reason": "T289: the experiments index's line for the replay-against-window page, and tileset.md's one sentence beside W247's rule saying a replay is read against a window second by second, which the row asks to be said there",
+  "date": "2026-12-03",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/tileset.md": 313,
+    "page:docs/experiments/README.md": 428
+  }
+}
