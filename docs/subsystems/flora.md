@@ -174,6 +174,8 @@ shoot takes that leaf's hue and age at its base (a straw leaf on a green base, a
 its base normal, whose vertical part is reversed for a leaf of the opposite rank.
 Both are left out of the canonical text when off
 ([built and measured](../experiments/grass-kinds.md#a-coarse-blade-a-crown-g256)).
+The suite's case holds their counts; their covers, which need the fit and four views of every rung
+(minutes in `msvc-debug`), are a case skipped unless `ENGINE_SWARD_LONG_CASES=1`.
 The 2400/m² default budget still counts every emitted level and refuses an insufficient cap.
 Uncut default patches cost 1280 near + 768 coarse + at most 96 card triangles. Dense candidate
 recipes explicitly request a larger cap; no default quality tier silently spends that budget.

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -64,6 +65,30 @@ Cover cover_of(const flora::Sward& p) {
   MESSAGE(p.species << ": drawn LAI " << c.lai << ", cover " << c.blade << " of " << c.target
                     << ", " << c.needed << " leaves a m2 for it");
   return c;
+}
+// G256: red fescue at 16,384 sliver leaves a square metre, four a shoot, solved.
+void solve_crowns(const flora::Sward& recipe, assets::MeshData& out_mesh,
+                  flora::TreeLevels& out_levels) {
+  flora::TreeReport report;
+  std::string error;
+  REQUIRE_MESSAGE(flora::solve_sward(recipe, out_mesh, &report, &error, nullptr, &out_levels),
+                  error);
+  CHECK(report.sprays == 16384);
+}
+// A case of minutes runs only when ENGINE_SWARD_LONG_CASES is 1 (flora.md, "Grass sward").
+bool sward_long_cases() {
+  bool on = false;
+#if defined(_WIN32)
+  char* v = nullptr;
+  std::size_t size = 0;
+  if (_dupenv_s(&v, &size, "ENGINE_SWARD_LONG_CASES") == 0 && v != nullptr)
+    on = std::string(v) == "1";
+  std::free(v);
+#else
+  const char* v = std::getenv("ENGINE_SWARD_LONG_CASES");
+  on = v != nullptr && std::string(v) == "1";
+#endif
+  return on;
 }
 }  // namespace
 
@@ -184,28 +209,17 @@ TEST_CASE("sward cover: a coarse blade a crown, and a shoot's leaves on one base
   p.sliver = true;
   CHECK(flora::sward_in_range(p, why));
   // Red fescue at 16,384 sliver leaves a square metre, four leaves a shoot and four shoots a crown:
-  // 4,096 shoots in 1,024 crowns.
+  // 4,096 shoots in 1,024 crowns. The counts are the mesh's and need no fit (the covers, which do,
+  // are the long form below).
   p = ceiling_recipe("red_fescue");
   p.sliver = true;
   p.blades_m2 = 16384;
   p.triangle_budget = 21000;
-  p.fit_lods = true;
-  const auto solve = [](const flora::Sward& recipe, assets::MeshData& out_mesh,
-                        flora::TreeLevels& out_levels) {
-    flora::TreeReport report;
-    std::string error;
-    REQUIRE_MESSAGE(flora::solve_sward(recipe, out_mesh, &report, &error, nullptr, &out_levels),
-                    error);
-    CHECK(report.sprays == 16384);
-  };
-  assets::MeshData before_mesh;
-  flora::TreeLevels before_levels;
-  solve(p, before_mesh, before_levels);
   // The candidate recipe, the crown alone: G255's near leaves, the coarse rung held as below.
   p.coarse_crown = true;
   assets::MeshData crown_mesh;
   flora::TreeLevels crown_levels;
-  solve(p, crown_mesh, crown_levels);
+  solve_crowns(p, crown_mesh, crown_levels);
   CHECK(crown_levels.leaf_index_end / 3 == 16384);
   REQUIRE(crown_levels.levels.size() == 2);
   const u32 crown_coarse = static_cast<u32>(crown_levels.levels[0].indices.size() / 3);
@@ -215,7 +229,7 @@ TEST_CASE("sward cover: a coarse blade a crown, and a shoot's leaves on one base
   p.shared_base = true;
   assets::MeshData mesh;
   flora::TreeLevels levels;
-  solve(p, mesh, levels);
+  solve_crowns(p, mesh, levels);
   // Still one triangle a near leaf; a shoot of four leaves is six vertices, its base edge and four
   // tips, where G255's is twelve.
   CHECK(levels.leaf_index_end / 3 == 16384);
@@ -224,17 +238,39 @@ TEST_CASE("sward cover: a coarse blade a crown, and a shoot's leaves on one base
     used[mesh.indices[i]] = true;
   CHECK(std::count(used.begin(), used.end(), true) == 4096 * 2 + 16384);
   // The coarse rung is one blade a crown, and one more for each bake group a crown reaches past
-  // its first: between the 1,024 crowns and G255's 4,096, near the crowns (a crown spreads about
-  // 3 cm, so a fifth to a quarter of them stand on a 25 cm group's edge).
+  // its first: between the 1,024 crowns and G255's 4,096 (G255's case holds its 4,096), near the
+  // crowns (a crown spreads about 3 cm, so a fifth to a quarter of them stand on a 25 cm group's
+  // edge).
   REQUIRE(levels.levels.size() == 2);
   const u32 coarse = static_cast<u32>(levels.levels[0].indices.size() / 3);
   MESSAGE("coarse blades " << coarse << " for 1024 crowns");
-  CHECK(before_levels.levels[0].indices.size() / 3 == 4096);
   CHECK(coarse >= 1024);
   CHECK(coarse < 1024 * 3 / 2);
+}
+
+// The long form (about three minutes in msvc-debug, so not a suite's case): the covers, which need
+// the cook's fit and four views of every rung. ENGINE_SWARD_LONG_CASES=1 runs it.
+TEST_CASE("sward cover: the crowns' and the shared base's covers from four views (G256, long)" *
+          doctest::skip(!sward_long_cases())) {
+  flora::Sward p = ceiling_recipe("red_fescue");
+  p.sliver = true;
+  p.blades_m2 = 16384;
+  p.triangle_budget = 21000;
+  p.fit_lods = true;
+  assets::MeshData before_mesh;
+  flora::TreeLevels before_levels;
+  solve_crowns(p, before_mesh, before_levels);
+  p.coarse_crown = true;
+  assets::MeshData crown_mesh;
+  flora::TreeLevels crown_levels;
+  solve_crowns(p, crown_mesh, crown_levels);
+  p.shared_base = true;
+  assets::MeshData mesh;
+  flora::TreeLevels levels;
+  solve_crowns(p, mesh, levels);
   // The near leaves on one base edge hide what G255's did within a tenth, and the crowns' coarse
-  // blades what the near leaves do, within the fit's quarter, from every view; so do the crown
-  // alone's.
+  // blades what the near leaves do within G255's bounds (the fit moves a width by a quarter at
+  // most), from every view; so do the crown alone's.
   const auto before = flora::measure_sward_coverage(before_mesh, before_levels);
   const auto alone = flora::measure_sward_coverage(crown_mesh, crown_levels);
   const auto measured = flora::measure_sward_coverage(mesh, levels);
