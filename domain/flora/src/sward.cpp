@@ -31,9 +31,11 @@ constexpr SwardProfile k_profiles[] = {
 // G261, `species_habit` (grass-kinds.md, "A shoot that stands as its species does (G261)"): the
 // share of a leaf's length its erect sheath holds, the angle from upright at which the blade
 // leaves it for a shoot's youngest leaf and for its oldest, and the oldest's droop. Mat-grass's
-// blades are hard and spread at right angles to the sheath at maturity (Flora of New Zealand V);
-// red fescue's top leaf stands upright or under 45 degrees from the stem (Go Botany); bent's
-// stance was not read and takes red fescue's. The sheath's share and the droop are chosen.
+// blades are hard and spread at right angles to the sheath at maturity (Flora of New Zealand V).
+// Red fescue's 5 and 40 are chosen: what was read (Go Botany) is the flag leaf's, the culm's
+// topmost, upright or under 45 degrees out from the stem, which bounds no vegetative leaf; with
+// the jitter and the droop the oldest blade can leave its collar past 45. Bent's stance was not
+// read and takes red fescue's. The sheath's share and the droop are chosen.
 struct SwardHabit {
   std::string_view species;
   f64 sheath, young_deg, old_deg, droop;

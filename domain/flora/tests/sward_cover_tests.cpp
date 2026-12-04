@@ -76,7 +76,8 @@ void solve_crowns(const flora::Sward& recipe, assets::MeshData& out_mesh,
   CHECK(report.sprays == 16384);
 }
 // G261: each near sliver leaf's chord, base midpoint to tip, as degrees from upright, by the
-// leaf's rank in its shoot (0 the youngest). One uncut leaf is one triangle, base first.
+// leaf's rank in its shoot (0 the youngest), each rank sorted so its middle is its median. One
+// uncut leaf is one triangle, base first.
 std::vector<std::vector<f64>> chord_degrees_by_rank(const flora::Sward& recipe) {
   assets::MeshData mesh;
   flora::TreeLevels levels;
@@ -95,6 +96,8 @@ std::vector<std::vector<f64>> chord_degrees_by_rank(const flora::Sward& recipe) 
     by_rank[leaf % recipe.leaves_per_tiller].push_back(std::atan2(std::sqrt(x * x + z * z), y) *
                                                        57.29577951308232);
   }
+  for (auto& rank : by_rank)
+    std::sort(rank.begin(), rank.end());
   return by_rank;
 }
 // A case of minutes runs only when ENGINE_SWARD_LONG_CASES is 1 (flora.md, "Grass sward").
@@ -270,7 +273,7 @@ TEST_CASE("sward cover: a coarse blade a crown, and a shoot's leaves on one base
   CHECK(coarse < 1024 * 3 / 2);
 }
 
-// The long form (about three minutes in msvc-debug, so not a suite's case): the covers, which need
+// The long form (about five minutes in msvc-debug, so not a suite's case): the covers, which need
 // the cook's fit and four views of every rung. ENGINE_SWARD_LONG_CASES=1 runs it.
 TEST_CASE("sward cover: the crowns' and the shared base's covers from four views (G256, long)" *
           doctest::skip(!sward_long_cases())) {
@@ -341,22 +344,26 @@ TEST_CASE("sward habit: a shoot's leaves stand on its sheath at their species' a
   p.growth = .5f;
   p.species_habit = false;
   const auto today = chord_degrees_by_rank(p);
-  CHECK(*std::min_element(today[2].begin(), today[2].end()) > 60);
-  // With its habit every leaf stands within red fescue's 45 degrees of upright (its oldest at
-  // 40, spread 8, on a sheath a quarter of its length), the youngest within 15.
+  CHECK(today[2].front() > 60);
+  // With its habit (red fescue's chosen 5 and 40 degrees at the collar, spread 8, on a sheath a
+  // quarter of the leaf) every leaf's chord from its root stands within 45 degrees of upright and
+  // the youngest's within 15; the oldest still leaves its sheath, its median chord between 20
+  // and 40 (about 30 for a straight blade at 40 off a quarter's sheath), so an upright leaf fails.
   p.species_habit = true;
   const auto bent = chord_degrees_by_rank(p);
   for (const auto& rank : bent)
-    CHECK(*std::max_element(rank.begin(), rank.end()) < 45);
-  CHECK(*std::max_element(bent[0].begin(), bent[0].end()) < 15);
+    CHECK(rank.back() < 45);
+  CHECK(bent[0].back() < 15);
+  CHECK(bent[2][bent[2].size() / 2] > 20);
+  CHECK(bent[2][bent[2].size() / 2] < 40);
   // Mat-grass's oldest blades spread from the sheath near a right angle and its youngest stand,
   // so its oldest leaves' chords lie past 45 degrees and its youngest under 20.
   p = ceiling_recipe("mat_grass");
   p.sliver = true;
   p.species_habit = true;
   const auto mat = chord_degrees_by_rank(p);
-  CHECK(*std::min_element(mat[3].begin(), mat[3].end()) > 45);
-  CHECK(*std::max_element(mat[0].begin(), mat[0].end()) < 20);
+  CHECK(mat[3].front() > 45);
+  CHECK(mat[0].back() < 20);
   MESSAGE("oldest leaf's chord, median: bent today "
           << today[2][today[2].size() / 2] << ", bent " << bent[2][bent[2].size() / 2]
           << ", mat-grass " << mat[3][mat[3].size() / 2]);
