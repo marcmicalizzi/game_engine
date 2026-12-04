@@ -874,8 +874,12 @@ TEST_CASE("engine-view: a module-less session hears the window's clocks, its key
   view::SessionHeader header;
   header.start.position = WorldPos{0.0, 10.0, 0.0};
   header.params.tick_hz = 240;
+  // The map outlives the session, which keeps its address (`InputState::set_map`): a temporary here
+  // dies with the statement, and under GCC's optimiser the clocks below took its stack slot, so
+  // the first tick read the bindings through two doubles and faulted.
+  const input::ActionMap map = view::default_fly_map();
   view::FlySession session;
-  REQUIRE_MESSAGE(session.start(view::default_fly_map(), header, &error), error);
+  REQUIRE_MESSAGE(session.start(map, header, &error), error);
   session.set_tick_observer(&view::GameSoundHost::observe, &host);
   // The window's two clocks as its frame loop keeps them (main.cpp): a frame's ticks run, its keys
   // step the rates, then both clocks move by the frame's ticks at the rates now.
