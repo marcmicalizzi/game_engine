@@ -412,3 +412,91 @@ against the lane's own form (`apart`); for each level, its reads, those in a who
 in an agreeing group; and a pixel's probes, dependent reads (probes and hits) and level reads as
 histograms. With the count on the read computes the lane's own form too, to count it, so the count
 is never a side of a pair.
+
+### What the count found on the grove (batch 84)
+
+`content/test-scenes/grove`, 1280 x 720, `--raster rt --shadows rt`, the bounce with guides and
+memory, accumulation off, 15:00 and the clock stopped, 60 frames, msvc-release on the RTX 5090
+(others' builds beside it; the count is a count, not a time). The colour PNG and the visibility
+ids are the same bytes with the share off and on.
+
+| word | value |
+|---|---|
+| lanes at the read / readers | 47 950 / 47 950 |
+| whole groups of four / with a helper lane | 11 839 / 0 |
+| probes alone / hits / probes made with the share | 396 480 / 218 910 / 346 336 (−12.6 %) |
+| level reads at levels 6 and 7 (no other level read) | 29 069 and 20 515 |
+| of those in a whole group | 28 694 and 18 218 |
+| of those in an agreeing group | 3 268 and 5 092 (11 % and 25 %) |
+| pixels by probes made alone, in eights (0, 1–8, 9–16, ...) | 0, 46 333, 1 608, 1, 8 |
+
+Nearly every group of four is whole (helper lanes none, as the full-screen triangle says), but
+only 17 % of the level reads agree: four neighbouring pixels share a base cell only where the cell
+is large against the pixels' footprint and no edge of a cell falls between them, and level 7
+agrees twice as often as level 6. The share removes an eighth of the probes, and a
+pixel's dependent chain is one level read for 97 % of the pixels; it cannot be shorter than that,
+so the latency the share can take away is that eighth of the probes, not a level of the walk.
+
+**The first build counted 1 716 reads apart, and the picture was still the same bytes.** Its
+shared sum computed the eight trilinear weights in an unrolled form, written apart from
+`gi_read_level`'s loop, and the two forms differed in the last bit of some weights; on the grove
+no such difference survived to an 8-bit pixel. The sum now runs in the loop's own shape (`for`
+over the corners, `lerp(1 - f, f, corner)`) and the count reads `apart = 0` and
+`cells_apart = 0` (the second says the cells' words the shuffles handed round were the lane's own
+in every agreeing read, so the reconvergence the shuffles rely on held on this driver). The
+lesson for the next shared read: exact means the same expression, not an equal one.
+
+### What the count found on the forest (batch 84)
+
+The staging (`game_engine_local\staging\v41`) at the owner's settings, 3840 x 2160, traced
+primaries and shadows, the bounce with guides and memory, accumulation on, the share and the count
+on (`binA`, msvc-release of `b84-R299`), in the forest window on 2026-12-04 with other rows'
+flights queued for the GPU and no builds; free physical memory 25.9 and 26.4 GB and the card 24.3 GB
+at the two starts, a power file beside each. One standing flight (120 frames behind 60 of warm-up,
+the frame below is the last) and one grounded walk (240 frames; three frames, early, middle and
+late):
+
+| | standing | walk 103 | walk 213 | walk 323 |
+|---|---|---|---|---|
+| pixels at the read | 2.70 M | 4.07 M | 4.78 M | 5.25 M |
+| whole groups of four (share of the lanes) | 93 % | 99 % | 96 % | 96 % |
+| level reads a pixel | 1.34 | 3.59 | 3.63 | 3.23 |
+| level reads in an agreeing group | 22.7 % | 39.3 % | 26.9 % | 39.9 % |
+| probes alone / made with the share | 28.9 M / 24.0 M | 114.4 M / 80.4 M | 136.2 M / 108.6 M | 133.0 M / 92.9 M |
+| probes the share removes | 17.1 % | 29.7 % | 20.3 % | 30.1 % |
+| reads apart / cells apart | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+
+No group had a helper lane, and in all 301 frames of the walk and 181 of the standing flight no
+shared read differed in a bit from the lane's own (`apart` and `cells_apart` summed to zero). The
+standing pose reads one level for 79 % of its pixels (2.14 M of 2.70 M), so its chain of dependent
+reads is already the shortest the walk allows and the share takes a sixth of the probes. The walk
+reads three levels for most of its pixels at frame 103 (2.53 M of 4.07 M) and three or four at the
+other two, and 17 to 32 probes for most of them, the finer levels agree half the time (level 2: 46 % at frame 103), and the share
+takes 20 to 30 % of the probes. That is the size of the prize R294 could not count: about a fifth
+to a third of the read's probes where the walk is, nothing off its levels' chain.
+
+The early compile (`early_pipelines.cpp`, G237's) builds the base module, so with the share on
+the load reports `mismatched` and compiles the `_quad` pipeline after the scene is read: a load
+cost of the switch, not of a frame, and a question for the merge if the switch is ever on by
+default.
+
+Whether the fifth to a third of the probes is a fifth of the read's milliseconds is the pair's to
+say (three interleaved standing pairs, share off and on in one binary, a capture a side, watts):
+**owed**, for the clock (the window was R304's first and the rows behind it).
+
+### The case
+
+`gi cache: the read shared across a quad draws the same ids and bytes` (`gi_cache_tests.cpp`)
+draws a closed box with a sphere, a rounded rock on a slab and a stand of nine crowns, with the
+read's spreads off and on, three times each: the share off, on, and on with the count. It holds
+the second and third to the first's colour bytes and visibility ids, and the count to having
+shared (pixels read, level reads agreed, fewer probes made than alone) with nothing apart. On the
+RTX 5090 (msvc-debug, batch 84) every picture was 0 steps apart, and the probes made of those
+alone were 341 292 of 384 416 and 394 422 of 478 910 on the box, 311 696 of 334 872 and
+343 180 of 390 956 on the rock, 232 564 of 244 956 and 239 316 of 254 364 on the stand (spreads
+off, then on): the share takes 5 to 18 % of the probes on fixtures built to agree. The case costs
+37 s on that card. With `ENGINE_GFX_TEST_DEVICE=titanxp` the device's tier is raster (no ray
+query), the bounce is unavailable and the case says so and returns; its partner, `gi cache: the
+read is shared across a quad only where the fragment stage can`, holds the switch to the
+capability (`fragment_subgroup_shuffle` false, the share off whatever the tunable says) on every
+machine, with no device.
