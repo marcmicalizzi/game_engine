@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W250",
+  "reason": "W250: water_live's tests row names the drawn front's measurement cases, live_front_tests.cpp and live_front_device_tests.cpp, and the page they measure for",
+  "date": "2026-12-03",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/water_live.md": 240
+  }
+}
