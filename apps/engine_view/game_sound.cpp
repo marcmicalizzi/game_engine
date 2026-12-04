@@ -1049,9 +1049,15 @@ void print_solo_summary() {
   g_solo_summarised = true;
   std::string error;
   (void)g_host->stage().close(&error);
-  std::fprintf(
-      stderr, "engine-view: sound summary %s\n",
-      write_json(g_host->stage().summary_json(), JsonWriteOptions{.pretty = false}).c_str());
+  JsonValue summary = g_host->stage().summary_json();
+  // The clocks the last tick heard (S123): the weather's hour (the scene's epoch with the sky's
+  // seconds) and the world's, which a window's own summary sets beside its `sun`.
+  JsonValue clock = JsonValue::object();
+  clock.set("sky_time_s", g_host->wind().sky_time_s);
+  clock.set("world_time_s", g_host->wind().world_time_s);
+  summary.set("clock", std::move(clock));
+  std::fprintf(stderr, "engine-view: sound summary %s\n",
+               write_json(summary, JsonWriteOptions{.pretty = false}).c_str());
   const GameSoundHost::Counters& c = g_host->counters();
   std::fprintf(
       stderr,

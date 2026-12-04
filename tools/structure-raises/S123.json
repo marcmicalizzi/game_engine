@@ -1,11 +1,13 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "S123",
-  "reason": "S123: the sound host on the session's live clocks and the scene's epoch, and the water on the world clock, said where the sound's clocks are described (world_sound.md) and where engine-view's host is (apps.md), with what a window holds until its call lands",
+  "reason": "S123: the sound host on the session's live clocks and the scene's epoch, the water on the world clock, and the window's call that hands the host its day and world (main.cpp's two lines), said where the sound's clocks are described (world_sound.md) and where engine-view's host and its summary are (apps.md)",
   "date": "2026-12-03",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/apps.md": 330,
-    "page:docs/subsystems/world_sound.md": 1421
+    "engine_view.main_cpp.lines": 2,
+    "engine_view.run_view.lines": 1,
+    "page:docs/subsystems/apps.md": 332,
+    "page:docs/subsystems/world_sound.md": 1541
   }
 }

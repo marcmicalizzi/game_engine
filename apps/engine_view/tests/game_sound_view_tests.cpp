@@ -479,6 +479,48 @@ TEST_CASE("engine-view: a live window under a test hears its world on the null b
   CHECK(number_at(sound, {"world", "ear_voices"}) == 2.0);  // the world modelled all the same
 }
 
+// S123 end to end: a module-less window whose world key `.` doubles the world's rate at tick 83 is
+// heard at the window's own world clock (main.cpp hands the host its `SunDay` and `WorldDay`,
+// `view::follow_solo_clocks`). At the session's last tick the heard world stands within a frame of
+// the drawn one — a frame runs a quarter of a second of ticks at most (the fixed-step clock's cap),
+// half a world second at a rate of two — where the start's rate alone would leave it (483 - 83) /
+// 240 = 1.67 s behind. Needs a display and a device; skips without.
+TEST_CASE("engine-view: a module-less window hears the world at the rate its keys set") {
+  const test::TempDir tmp("engine_view_window_clocks");
+  const std::string scene = grove_scene(tmp, "grove.json", 3.0);
+  input::InputLog keys;
+  keys.set_map(view::default_fly_map());
+  const auto press = [&](u64 tick, u32 code) {
+    keys.record(input::RawEvent{SimTick{tick}, input::Source::Key, code, 1.0f, 0});
+    keys.record(input::RawEvent{SimTick{tick + 1}, input::Source::Key, code, 0.0f, 0});
+  };
+  press(3, 41);    // Escape: gives the pointer back
+  press(83, 55);   // .  the world 1 -> 2
+  press(483, 41);  // Escape with the pointer free: the session ends
+  view::SessionHeader header;
+  header.ticks = 800;
+  keys.set_session(view::session_to_json(header));
+  const std::string inject = tmp.file("keys.jsonl");
+  REQUIRE(keys.save(inject) == io::Status::Ok);
+  const Run run =
+      run_view({"--interactive", "--start", "0,3,10", "0,-8.6", "--inject-input", inject, "--scene",
+                scene, "--width", "160", "--height", "96", "--no-vsync", "--ddc", tmp.file("ddc")});
+  if (run.exit_code == 3) {
+    MESSAGE("engine-view unavailable here: " << run.output);
+    return;
+  }
+  REQUIRE_MESSAGE(run.exit_code == 0, run.output);
+  JsonValue sound;
+  REQUIRE_MESSAGE(sound_summary_of(run, sound), run.output);
+  JsonValue summary;
+  REQUIRE_MESSAGE(summary_of(run, summary), run.output);
+  CHECK(number_at(summary, {"sun", "world_rate"}) == 2.0);
+  const f64 drawn = number_at(summary, {"sun", "world_time_s"});
+  const f64 heard = number_at(sound, {"clock", "world_time_s"});
+  CHECK_MESSAGE(drawn > 2.0, run.output);  // 83 ticks at one, 400 more at two: 3.68 s
+  CHECK_MESSAGE(std::abs(heard - drawn) <= 0.5, "heard " << heard << " s, drawn " << drawn << " s");
+}
+
 TEST_CASE("engine-view: --audio-out needs the null backend") {
   const Run run = run_view({"--audio", "off", "--audio-out", "x.wav", "--offscreen"});
   CHECK(run.exit_code == 2);

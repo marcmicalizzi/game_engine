@@ -52,6 +52,7 @@ inline i64 solo_sound_ns() noexcept { return 0; }
 inline void attach_solo_scene(const renderer::SceneData&) {}
 inline void attach_session_surf(const renderer::SurfTable&, const renderer::SceneData&) {}
 inline void attach_solo_session(FlySession&, f64, f64, f64) noexcept {}
+inline void follow_solo_clocks(const auto*, const auto*) noexcept {}
 inline void attach_solo_tiles(void*) noexcept {}
 inline void set_solo_flight_clock(const auto&) noexcept {}
 inline void solo_flight_frame(const renderer::FlightStep&) noexcept {}
@@ -5177,6 +5178,7 @@ int run_view(int argc, char** argv) {
       {
         const renderer::FrameClock start = frames_clock(options, scene_data);
         attach_game(session, sky_offset, start.sun_rate, start.world_rate, scene_data, walker);
+        view::follow_solo_clocks(&sun, &world);  // heard as its keys step them (S123)
       }
 #endif
       chain_player(session);  // the body stands before the module's tick (player.h)
