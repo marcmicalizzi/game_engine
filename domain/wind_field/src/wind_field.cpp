@@ -116,6 +116,40 @@ WindBox wind_box(const Box& b, const Frame& f) noexcept {
   return out;
 }
 
+}  // namespace
+
+f64 Reach::reach_down() const noexcept { return lee + k_wake_length * cavity; }
+
+Reach box_reach(const Box& b, u32 sector) noexcept {
+  const SectorTo to = sector_to(sector);
+  const Frame frame{to.x, to.z, -to.z, to.x, 0.0, 0.0};
+  const WindBox w = wind_box(b, frame);
+  Reach r;
+  r.up = w.x_up;
+  r.lee = w.x_lee;
+  r.across_min = w.z_centre - 0.5 * w.width;
+  r.across_max = w.z_centre + 0.5 * w.width;
+  // The footprint's own band: the corners' extent across the wind (the zones' width is the
+  // footprint's area over its bounding box's times the box's band, so never wider than this).
+  f64 lo = 1e300, hi = -1e300;
+  for (u32 n = 0; n < 4; ++n) {
+    const f64 lx = (n & 1u) ? b.half_x : -b.half_x;
+    const f64 lz = (n & 2u) ? b.half_z : -b.half_z;
+    const f64 wx = b.x + lx * b.axis_x - lz * b.axis_z;
+    const f64 wz = b.z + lx * b.axis_z + lz * b.axis_x;
+    const f64 q = wx * frame.ez_x + wz * frame.ez_z;
+    lo = q < lo ? q : lo;
+    hi = q > hi ? q : hi;
+  }
+  r.foot_min = lo;
+  r.foot_max = hi;
+  r.displacement = w.displacement;
+  r.cavity = w.cavity;
+  return r;
+}
+
+namespace {
+
 bool inside_box(const Box& b, f64 wx, f64 wz) noexcept {
   const f64 dx = wx - b.x;
   const f64 dz = wz - b.z;

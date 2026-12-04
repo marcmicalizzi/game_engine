@@ -6,7 +6,10 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <span>
 #include <string>
 #include <thread>
 
@@ -83,21 +86,39 @@ TEST_CASE("wind places: the load refuses a field its first frame could not build
   SceneInstance b = a;
   b.origin = WorldPos{4000.0, 0.0, 0.0};
   desc.instances.push_back(b);
-  CHECK_FALSE(check_scene_wind_field(field, desc, "s.json", error));
-  CHECK(error.find("more than 512 cells a side") != std::string::npos);
-  // One tower 200 m high at 2 m cells and the largest margin: its largest sector grid is about
-  // 2.4e8 cells, 12 GB at the build's 50 bytes a cell, where the tile kept would be 4.4 MB.
+  // Two boxes 4 km apart no longer fit one tile of 512 cells: since W271 they are tiles of the
+  // world (16 by 1 of 256 m), each built round the zones that reach it.
+  const bool has_builder = gfx::find_wind_field_builder("field") != nullptr;
+  {
+    Vector<gfx::WindFieldBox> boxes;
+    scene_wind_boxes(desc, boxes);
+    WindFieldOptIn opt_in;
+    Vector<gfx::WindFieldBuildDesc> tiles;
+    REQUIRE(scene_wind_tiles(std::span<const gfx::WindFieldBox>(boxes.data(), boxes.size()), opt_in,
+                             nullptr, tiles, &error));
+    CHECK(tiles.size() == 17u * 2u);
+    CHECK(tiles[0].reach);
+  }
+  if (has_builder) {
+    CHECK(check_scene_wind_field(field, desc, "s.json", error));
+  } else {
+    CHECK_FALSE(check_scene_wind_field(field, desc, "s.json", error));
+    CHECK(error.find("which this build does not have") != std::string::npos);
+  }
+  // A slab 600 m across the x wind, 30 m deep and 300 m high, at 2 m cells: even the tile that
+  // reads it alone wants a grid of hundreds of millions of cells (its cavity alone is about 1.4 km
+  // long), tens of GB at the build's 52 bytes a cell, where the tile kept would be 2 MB.
   desc.instances.pop_back();
-  desc.colliders[0].half_extents = Vec3{5.0f, 100.0f, 5.0f};
-  desc.colliders[0].center = Vec3{0.0f, 100.0f, 0.0f};
+  desc.colliders[0].half_extents = Vec3{15.0f, 150.0f, 300.0f};
+  desc.colliders[0].center = Vec3{0.0f, 150.0f, 0.0f};
   field.cell_m = 2.0f;
   field.margin_m = 256.0f;
-  const bool has_builder = gfx::find_wind_field_builder("field") != nullptr;
   CHECK_FALSE(check_scene_wind_field(field, desc, "s.json", error));
   if (has_builder) {
     CHECK(error.find("cells, over the build's ceiling of " +
                      std::to_string(gfx::k_wind_field_max_sector_cells)) != std::string::npos);
-    // A box a tenth as tall is accepted.
+    CHECK(error.find("in its tile from (") != std::string::npos);
+    // A box a fiftieth as tall is accepted.
     desc.colliders[0].half_extents = Vec3{5.0f, 6.0f, 5.0f};
     desc.colliders[0].center = Vec3{0.0f, 6.0f, 0.0f};
     field.margin_m = 32.0f;
@@ -105,6 +126,181 @@ TEST_CASE("wind places: the load refuses a field its first frame could not build
   } else {
     CHECK(error.find("which this build does not have") != std::string::npos);
   }
+  // An area that is not a rectangle is refused with a sentence; a request past 512 tiles too.
+  field.area_m = {0.0f, 0.0f, -10.0f, 10.0f};
+  CHECK_FALSE(check_scene_wind_field(field, desc, "s.json", error));
+  CHECK(error.find("area_m") != std::string::npos);
+  field.area_m = {0.0f, 0.0f, 8000.0f, 8000.0f};
+  CHECK_FALSE(check_scene_wind_field(field, desc, "s.json", error));
+  CHECK(error.find("tiles of 128 m, over the 512 a request may keep") != std::string::npos);
+}
+
+// **A scene that fits one tile builds the tile it built** (W271): no area, a tile under 512 cells
+// a side and its sector grids under the ceiling plan exactly W215's one desc, not the tiled form,
+// so its bytes are the bytes since W215. An area asked for plans the world's tiles instead.
+TEST_CASE("wind places: a field that fits one tile plans that one tile, as before") {
+  const gfx::WindFieldBox boxes[2] = {{40.0, 30.0, 8.0, 6.0, 1.0, 0.0, 0.0, 12.0},
+                                      {70.0, 30.0, 6.0, 6.0, 1.0, 0.0, 0.0, 9.0}};
+  WindFieldOptIn opt_in;
+  const gfx::WindFieldBuilder* builder = gfx::find_wind_field_builder("field");
+  gfx::WindFieldBuildDesc one;
+  std::string error;
+  REQUIRE(scene_wind_tile(boxes, opt_in, one, &error));
+  Vector<gfx::WindFieldBuildDesc> plan;
+  REQUIRE(scene_wind_tiles(boxes, opt_in, builder, plan, &error));
+  REQUIRE(plan.size() == 1u);
+  CHECK_FALSE(plan[0].reach);
+  CHECK(plan[0].corner_x_mm == one.corner_x_mm);
+  CHECK(plan[0].corner_z_mm == one.corner_z_mm);
+  CHECK(plan[0].nx == one.nx);
+  CHECK(plan[0].nz == one.nz);
+  CHECK(plan[0].ground_y == one.ground_y);
+  CHECK(plan[0].boxes.size() == 2u);
+  opt_in.area_m = {0.0, 0.0, 300.0, 100.0};
+  REQUIRE(scene_wind_tiles(boxes, opt_in, builder, plan, &error));
+  CHECK(plan.size() == 2u);
+  CHECK(plan[1].corner_x_mm == 256000);
+  CHECK(plan[1].reach);
+}
+
+// **W270: a box turned a quarter about x or z is an obstacle**, its footprint its eight corners'
+// extent: a 10 by 6 by 4 m box (half extents) turned a quarter about +x lays its y axis along z
+// (12 m across, 8 m high) and one turned a quarter about +z stands its x axis up (20 m high) and
+// lays its y axis along x. Before W270 both were left out without a message.
+TEST_CASE("wind places: a box turned a quarter about x or z stands on its turned footprint") {
+  SceneDesc desc;
+  PropCollider box;
+  box.shape = PropShape::box;
+  box.half_extents = Vec3{10.0f, 6.0f, 4.0f};
+  box.center = Vec3{0.0f, 10.0f, 0.0f};
+  box.turn = quat_from_axis_angle(Vec3{1.0f, 0.0f, 0.0f}, 0.5f * k_pi);
+  desc.colliders.push_back(box);
+  box.turn = quat_from_axis_angle(Vec3{0.0f, 0.0f, 1.0f}, 0.5f * k_pi);
+  desc.colliders.push_back(box);
+  SceneInstance a;
+  a.transform = Transform3::identity();
+  a.collider = 1;
+  desc.instances.push_back(a);
+  a.collider = 2;
+  a.origin = WorldPos{100.0, 0.0, 0.0};
+  desc.instances.push_back(a);
+  Vector<gfx::WindFieldBox> boxes;
+  scene_wind_boxes(desc, boxes);
+  REQUIRE(boxes.size() == 2u);
+  // About x: x stays the bearing; across it the y axis' 6, up the z axis' 4.
+  CHECK(boxes[0].axis_x == doctest::Approx(1.0).epsilon(1e-6));
+  CHECK(boxes[0].half_x == doctest::Approx(10.0).epsilon(1e-5));
+  CHECK(boxes[0].half_z == doctest::Approx(6.0).epsilon(1e-5));
+  CHECK(boxes[0].top_y - boxes[0].base_y == doctest::Approx(8.0).epsilon(1e-5));
+  // About z: x stands up, so the bearing is z's and the y axis lies along x: a footprint of 8 m
+  // along the bearing by 12 m across it, and 20 m high.
+  CHECK(std::fabs(boxes[1].axis_x) < 1e-6);
+  CHECK(std::fabs(boxes[1].axis_z) == doctest::Approx(1.0).epsilon(1e-6));
+  CHECK(boxes[1].half_x == doctest::Approx(4.0).epsilon(1e-5));
+  CHECK(boxes[1].half_z == doctest::Approx(6.0).epsilon(1e-5));
+  CHECK(boxes[1].top_y - boxes[1].base_y == doctest::Approx(20.0).epsilon(1e-5));
+  CHECK(boxes[1].x == 100.0);
+}
+
+namespace {
+
+// **A city fixture** (W271; the Toronto proof of concept's G-T75, its scene never read): 5,257
+// boxes over 3 km (x) by 5 km (z) on a jittered lattice, turned 16.7 degrees as a city's grid is,
+// on ground falling 30 m to z = 0 (the lake's side), footprints of 16 to 44 m, four in five low
+// (8 to 20 m), one in six mid-rise (20 to 120 m), one in thirty a tower (120 to 270 m) within
+// 900 m of a core at (1500, 1200). A fixed linear congruential sequence, the same boxes everywhere.
+struct CityRandom {
+  u64 state = 0x2545f4914f6cdd1dull;
+  f64 next() {
+    state = state * 6364136223846793005ull + 1442695040888963407ull;
+    return static_cast<f64>(state >> 11) * (1.0 / 9007199254740992.0);
+  }
+};
+
+Vector<gfx::WindFieldBox> city_fixture() {
+  Vector<gfx::WindFieldBox> out;
+  CityRandom rng;
+  const f64 c = 0.95782628522115132, s = 0.28736252973540483;  // cos, sin of 16.7 degrees
+  const u32 cols = 57, rows = 95;                              // 5,415 sites, the first 5,257 kept
+  const f64 step_x = 3000.0 / cols, step_z = 5000.0 / rows;
+  for (u32 r = 0; r < rows && out.size() < 5257u; ++r)
+    for (u32 q = 0; q < cols && out.size() < 5257u; ++q) {
+      gfx::WindFieldBox b;
+      b.x = (static_cast<f64>(q) + 0.2 + 0.6 * rng.next()) * step_x;
+      b.z = (static_cast<f64>(r) + 0.2 + 0.6 * rng.next()) * step_z;
+      b.half_x = 8.0 + 14.0 * rng.next();
+      b.half_z = 8.0 + 14.0 * rng.next();
+      b.axis_x = c, b.axis_z = s;
+      const f64 kind = rng.next(), dx = b.x - 1500.0, dz = b.z - 1200.0;
+      f64 h = 8.0 + 12.0 * rng.next();
+      if (kind > 0.8) h = 20.0 + 100.0 * rng.next();
+      if (kind > 0.967 && dx * dx + dz * dz < 900.0 * 900.0) h = 120.0 + 150.0 * rng.next();
+      b.base_y = 67.8 + 30.0 * (b.z / 5000.0);
+      b.top_y = b.base_y + h;
+      out.push_back(b);
+    }
+  return out;
+}
+
+}  // namespace
+
+// The city's field, planned and sized without building it: as it was before W271 (one tile, every
+// box's height from the scene's lowest base, an apron of the tallest box's heights) and as tiles of
+// the world. The cells are the build's own memory (52 bytes a cell while its sector is built) and
+// time; the tiles kept are what the field holds after. Every tile's grids are under the build's
+// ceiling, so the city's count loads; the before is refused.
+TEST_CASE("wind places: a city of 5,257 boxes on a slope loads as tiles under the ceiling") {
+  const gfx::WindFieldBuilder* builder = gfx::find_wind_field_builder("field");
+  if (builder == nullptr || builder->sector_cells == nullptr) return;
+  const Vector<gfx::WindFieldBox> city = city_fixture();
+  REQUIRE(city.size() == 5257u);
+  f64 lowest = 1e300, top = -1e300, tallest = 0.0;
+  for (const gfx::WindFieldBox& b : city) {
+    lowest = std::min(lowest, b.base_y);
+    top = std::max(top, b.top_y);
+    tallest = std::max(tallest, b.top_y - b.base_y);
+  }
+  // Before: one tile at the coarsest cell that fits 512 a side (16 m), heights from the lowest
+  // base.
+  Vector<gfx::WindFieldBox> before = city;
+  for (gfx::WindFieldBox& b : before)
+    b.base_y = lowest;
+  WindFieldOptIn coarse;
+  coarse.cell_m = 16.0;
+  gfx::WindFieldBuildDesc one;
+  std::string error;
+  REQUIRE(scene_wind_tile(std::span<const gfx::WindFieldBox>(before.data(), before.size()), coarse,
+                          one, &error));
+  const u64 before_cells = builder->sector_cells(one);
+  MESSAGE("before W271, one tile of ", one.nx, " x ", one.nz, " cells of 16 m, the tallest ",
+          top - lowest, " m from the lowest base (", tallest, " m from its own): ", before_cells,
+          " cells in its largest sector grid, ", static_cast<f64>(before_cells) * 52.0 / 1.0e9,
+          " GB to build it");
+  CHECK(before_cells > gfx::k_wind_field_max_sector_cells);
+  // And at 4 m it does not fit one tile at all.
+  WindFieldOptIn opt_in;
+  opt_in.layers_m = {2.0, 6.0};
+  CHECK_FALSE(scene_wind_tile(std::span<const gfx::WindFieldBox>(city.data(), city.size()), opt_in,
+                              one, &error));
+  // As tiles of the world at 4 m: every tile under the ceiling.
+  Vector<gfx::WindFieldBuildDesc> tiles;
+  REQUIRE(scene_wind_tiles(std::span<const gfx::WindFieldBox>(city.data(), city.size()), opt_in,
+                           builder, tiles, &error));
+  u64 most = 0, sum = 0;
+  u32 over = 0;
+  for (const gfx::WindFieldBuildDesc& t : tiles) {
+    const u64 cells = builder->sector_cells(t);
+    most = std::max(most, cells);
+    sum += cells;
+    over += cells > gfx::k_wind_field_max_sector_cells ? 1u : 0u;
+  }
+  const u64 kept = u64{tiles.size()} * k_wind_tile_cells * k_wind_tile_cells * 2u * 16u * 4u;
+  MESSAGE("as tiles: ", tiles.size(), " tiles of 256 m, the largest sector grid ", most, " cells (",
+          static_cast<f64>(most) * 52.0 / 1.0e6, " MB to build), the mean ", sum / tiles.size(),
+          "; kept at two slices ", static_cast<f64>(kept) / 1048576.0, " MiB");
+  CHECK(tiles.size() <= k_wind_place_max_tiles);
+  CHECK(over == 0u);
+  CHECK(most <= gfx::k_wind_field_max_sector_cells);
 }
 
 // **A body's every box is an obstacle, turned by its own turn** (W220; `PropCollision` version 2):
@@ -232,4 +428,57 @@ TEST_CASE("wind places: the first frame waits, or the trees ease in; a failure i
   CHECK(eased.weight(now + 0.5 * k_wind_place_ease_s) == doctest::Approx(0.5));
   CHECK(eased.weight(now + k_wind_place_ease_s) == 1.0f);
   CHECK(eased.warnings() == 0u);
+}
+
+namespace {
+
+// The long form's switch (ENGINE_WIND_CITY_BUILD=1): the city's tiles' builds take minutes each in
+// msvc-debug, past a suite's case.
+bool city_build_asked() {
+#if defined(_WIN32)
+  char* v = nullptr;
+  std::size_t size = 0;
+  const bool asked =
+      _dupenv_s(&v, &size, "ENGINE_WIND_CITY_BUILD") == 0 && v != nullptr && v[0] == '1';
+  std::free(v);
+  return asked;
+#else
+  const char* v = std::getenv("ENGINE_WIND_CITY_BUILD");
+  return v != nullptr && v[0] == '1';
+#endif
+}
+
+}  // namespace
+
+// **What a city tile's build costs** (W271; wind_field.md, "A field over a city"), behind
+// ENGINE_WIND_CITY_BUILD=1 because it takes minutes: an outskirts tile of low and mid-rise blocks
+// and the core's tile with the towers, each built through the builder as the worker builds it, its
+// cells solved, sweeps, seconds and bytes kept printed. Its counts are checked, never its seconds.
+TEST_CASE("wind places: a city tile's build, outskirts and core (long form)") {
+  const gfx::WindFieldBuilder* builder = gfx::find_wind_field_builder("field");
+  if (builder == nullptr || !city_build_asked()) return;
+  const Vector<gfx::WindFieldBox> city = city_fixture();
+  WindFieldOptIn opt_in;
+  opt_in.layers_m = {2.0, 6.0};
+  Vector<gfx::WindFieldBuildDesc> tiles;
+  std::string error;
+  REQUIRE(scene_wind_tiles(std::span<const gfx::WindFieldBox>(city.data(), city.size()), opt_in,
+                           builder, tiles, &error));
+  const i64 wanted[2][2] = {{256000, 4352000}, {1536000, 1280000}};
+  for (const auto& at : wanted) {
+    for (gfx::WindFieldBuildDesc& d : tiles) {
+      if (d.corner_x_mm != at[0] || d.corner_z_mm != at[1]) continue;
+      d.layers_m = std::span<const f64>(opt_in.layers_m.data(), opt_in.layers_m.size());
+      d.z0_m = 1.0;
+      gfx::WindFieldTile tile;
+      gfx::WindFieldBuildReport report;
+      REQUIRE(builder->build(d, tile, &report, &error));
+      MESSAGE("the city's tile from (", at[0] / 1000, ", ", at[1] / 1000,
+              ") m: ", builder->sector_cells(d), " cells in its largest sector grid, ",
+              report.cells_solved, " solved over sixteen, ", report.sweeps_max, " sweeps at most, ",
+              report.clamped, " clamped, ", report.seconds, " s, ", tile.bytes(), " bytes kept");
+      CHECK(report.cells_solved > 0u);
+      CHECK(tile.cells.size() == 2u * k_wind_tile_cells * k_wind_tile_cells * 16u);
+    }
+  }
 }

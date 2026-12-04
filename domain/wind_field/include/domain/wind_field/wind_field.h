@@ -141,6 +141,27 @@ struct BlockDesc {
   bool solve = true;  // false keeps the zones' field, for the cases that compare the two
 };
 
+/// **Where a box's zones reach for one sector** (W271; wind_field.md, "A field over a city"): in
+/// the wind's frame about the world's origin (`along` downwind, `across` to its left: the world
+/// point's dot with `sector_to(sector)` and with its quarter turn), the box's upwind and lee faces,
+/// and the band across the wind its zones stand in, computed exactly as the build's zones are
+/// (URock's displacement ahead of the upwind face, the cavity and the wake of `k_wake_length`
+/// cavities behind the lee face, all within the zones' width). Outside [`up - displacement`,
+/// `lee + k_wake_length * cavity`] by [`across_min`, `across_max`] the box's zones are nothing.
+struct Reach {
+  f64 up = 0.0;
+  f64 lee = 0.0;
+  f64 across_min = 0.0;  // the zones' band: the footprint's band across the wind, by its share
+  f64 across_max = 0.0;
+  f64 foot_min = 0.0;  // the footprint's own band across the wind (its bounding box)
+  f64 foot_max = 0.0;
+  f64 displacement = 0.0;
+  f64 cavity = 0.0;
+  f64 reach_up() const noexcept { return up - displacement; }
+  f64 reach_down() const noexcept;
+};
+Reach box_reach(const Box& b, u32 sector) noexcept;
+
 /// The field: face velocities on a staggered grid (`u` on the x faces, `v` on the y faces, `w` on
 /// the z faces, each over the reference wind), the solid cells, and what the solve did.
 struct BlockField {

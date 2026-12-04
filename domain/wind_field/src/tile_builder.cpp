@@ -29,18 +29,33 @@ constexpr f64 k_blend_reach = 3.0;
 // The slice a desc with none names: the pedestrian layer alone.
 constexpr f64 k_pedestrian_m = 2.0;
 
+// The field over many tiles (W271; wind_field.md, "A field over a city"): a sector's grid reaches
+// past the zones of the boxes that reach the tile by URock's defaults, 60 m along the wind and 40 m
+// across it (Bernard, Lindberg and Oswald 2023, the grid past the built zones); its top is the
+// reference's 2.5 heights of the tallest box in it, not URock's 20 m, because the vertical modulus
+// was calibrated under that lid (wind_field.md, "The moduli").
+constexpr f64 k_reach_along_m = 60.0;
+constexpr f64 k_reach_across_m = 40.0;
+
 std::span<const f64> layers_of(const gfx::WindFieldBuildDesc& d) noexcept {
   return d.layers_m.empty() ? std::span<const f64>(&k_pedestrian_m, 1) : d.layers_m;
 }
 
-// The tallest box over the tile's ground, of those the build keeps.
+// A box in the reference's terms, its height from its own base (W271: the ground under it, not the
+// scene's lowest base); false for a box with no height or no footprint, which the build leaves out.
+bool reference_box(const gfx::WindFieldBox& b, Box& out) noexcept {
+  const f64 h = b.top_y - b.base_y;
+  if (!(h > 0.0) || !(b.half_x > 0.0) || !(b.half_z > 0.0)) return false;
+  out = Box{b.x, b.z, b.half_x, b.half_z, h, b.axis_x, b.axis_z};
+  return true;
+}
+
+// The tallest box the build keeps.
 f64 tallest_of(const gfx::WindFieldBuildDesc& d) noexcept {
   f64 tallest = 0.0;
-  for (const gfx::WindFieldBox& b : d.boxes) {
-    const f64 h = b.top_y - d.ground_y;
-    if (!(h > 0.0) || !(b.half_x > 0.0) || !(b.half_z > 0.0)) continue;
-    tallest = std::max(tallest, h);
-  }
+  Box r;
+  for (const gfx::WindFieldBox& b : d.boxes)
+    if (reference_box(b, r)) tallest = std::max(tallest, r.height);
   return tallest;
 }
 
@@ -51,6 +66,94 @@ struct SectorGrid {
   f64 ex_x = 1.0, ex_z = 0.0, ez_x = 0.0, ez_z = 1.0;
   f64 px_min = 0.0, pz_min = 0.0;
 };
+
+// **A tile of a field over many tiles** (`reach`): for sector `s`, the boxes whose zones reach the
+// tile (`box_reach`), and the grid round the tile and those zones, URock's margins past them, on
+// the sector's lattice from the world's origin (whole cells along and across the wind), so that two
+// neighbouring tiles' grids are windows of one lattice and their zones fall on the same cells.
+// `picked` is every box whose footprint stands in that grid (a box whose zones miss the tile is
+// still solid where it stands). False when no box reaches the tile: the sector is the open
+// response, nothing solved.
+// A bound on how far from its centre any of a box's zones reach in any sector, from arithmetic
+// alone, so a tile passes over a city's far boxes without `box_reach` (whose cavity takes a power).
+// The footprint's half-diagonal r; the zones' width w at most 2 r and their length l along the wind
+// at least 2 hx hz / r (the footprint's area over its widest band); the displacement under 1.875 h;
+// the cavity 1.8 w / ((l / h)^0.3 (1 + 0.24 w / h)) under min(1.8 w, 7.5 h) / min(1, l / h), since
+// x^0.3 >= x below 1. Never less than the reach, which is all a rejection needs.
+f64 reach_bound(const Box& b) noexcept {
+  const f64 r = std::sqrt(b.half_x * b.half_x + b.half_z * b.half_z);
+  const f64 w = 2.0 * r, l = 2.0 * b.half_x * b.half_z / r;
+  const f64 cavity = std::min(1.8 * w, 7.5 * b.height) * std::max(1.0, b.height / l);
+  return r + std::max(1.875 * b.height, k_wake_length * cavity) + 1.0;
+}
+
+// The distance from (x, z) to the rectangle [x0, x1] by [z0, z1], squared.
+f64 rect_distance2(f64 x, f64 z, f64 x0, f64 z0, f64 x1, f64 z1) noexcept {
+  const f64 dx = x < x0 ? x0 - x : x > x1 ? x - x1 : 0.0;
+  const f64 dz = z < z0 ? z0 - z : z > z1 ? z - z1 : 0.0;
+  return dx * dx + dz * dz;
+}
+
+bool reach_grid(const gfx::WindFieldBuildDesc& d, std::span<const Box> all, f64 top_slice, u32 s,
+                SectorGrid& g, Vector<Box>* picked) noexcept {
+  const SectorTo to = sector_to(s);
+  g = SectorGrid{};
+  g.ex_x = to.x, g.ex_z = to.z, g.ez_x = -to.z, g.ez_z = to.x;
+  const f64 cx0 = static_cast<f64>(d.corner_x_mm) * 0.001;
+  const f64 cz0 = static_cast<f64>(d.corner_z_mm) * 0.001;
+  const f64 size_x = d.cell_m * d.nx, size_z = d.cell_m * d.nz;
+  f64 p0 = 1e300, p1 = -1e300, q0 = 1e300, q1 = -1e300;
+  for (u32 n = 0; n < 4; ++n) {
+    const f64 wx = cx0 + ((n & 1u) ? size_x : 0.0), wz = cz0 + ((n & 2u) ? size_z : 0.0);
+    const f64 p = wx * g.ex_x + wz * g.ex_z, q = wx * g.ez_x + wz * g.ez_z;
+    p0 = std::min(p0, p), p1 = std::max(p1, p), q0 = std::min(q0, q), q1 = std::max(q1, q);
+  }
+  f64 lo_p = p0, hi_p = p1, lo_q = q0, hi_q = q1;
+  bool any = false;
+  for (const Box& b : all) {
+    const f64 bound = reach_bound(b);
+    if (rect_distance2(b.x, b.z, cx0, cz0, cx0 + size_x, cz0 + size_z) > bound * bound) continue;
+    const Reach r = box_reach(b, s);
+    if (r.reach_down() < p0 || r.reach_up() > p1 || r.across_max < q0 || r.across_min > q1)
+      continue;
+    any = true;
+    lo_p = std::min(lo_p, r.reach_up()), hi_p = std::max(hi_p, r.lee);
+    lo_q = std::min(lo_q, r.foot_min), hi_q = std::max(hi_q, r.foot_max);
+  }
+  if (!any) return false;
+  const f64 cell = d.cell_m;
+  const f64 gp = std::floor((lo_p - k_reach_along_m) / cell) * cell;
+  const f64 gq = std::floor((lo_q - k_reach_across_m) / cell) * cell;
+  g.desc.cell_m = cell;
+  g.desc.cell_y_m = k_cell_y_m;
+  g.desc.nx = static_cast<u32>(std::ceil((hi_p + k_reach_along_m - gp) / cell));
+  g.desc.nz = static_cast<u32>(std::ceil((hi_q + k_reach_across_m - gq) / cell));
+  const f64 gp1 = gp + cell * g.desc.nx, gq1 = gq + cell * g.desc.nz;
+  f64 tallest = 0.0;
+  // The grid's centre and half-diagonal in the world, for the same cheap rejection.
+  const f64 mp = 0.5 * (gp + gp1), mq = 0.5 * (gq + gq1);
+  const f64 mx = mp * g.ex_x + mq * g.ez_x, mz = mp * g.ex_z + mq * g.ez_z;
+  const f64 half_diag = 0.5 * std::sqrt((gp1 - gp) * (gp1 - gp) + (gq1 - gq) * (gq1 - gq));
+  for (const Box& b : all) {
+    const f64 near = half_diag + std::sqrt(b.half_x * b.half_x + b.half_z * b.half_z) + 1.0;
+    if ((b.x - mx) * (b.x - mx) + (b.z - mz) * (b.z - mz) > near * near) continue;
+    const Reach r = box_reach(b, s);
+    if (r.lee < gp || r.up > gp1 || r.foot_max < gq || r.foot_min > gq1) continue;
+    tallest = std::max(tallest, b.height);
+    if (picked != nullptr) picked->push_back(b);
+  }
+  g.desc.ny = std::max(
+      4u, static_cast<u32>(std::ceil(std::max(k_top * tallest, 2.0 * top_slice) / k_cell_y_m)));
+  g.desc.origin_x = gp * g.ex_x + gq * g.ez_x;
+  g.desc.origin_z = gp * g.ex_z + gq * g.ez_z;
+  g.desc.sector = s;
+  g.desc.z0_m = d.z0_m;
+  g.desc.ref_m = std::max(10.0, 2.0 * d.z0_m);
+  // The resample's offsets are about the tile's corner, as the one-tile form's are.
+  g.px_min = gp - (cx0 * g.ex_x + cz0 * g.ex_z);
+  g.pz_min = gq - (cx0 * g.ez_x + cz0 * g.ez_z);
+  return true;
+}
 
 SectorGrid sector_grid(const gfx::WindFieldBuildDesc& d, f64 tallest, f64 top_slice,
                        u32 s) noexcept {
@@ -87,12 +190,31 @@ SectorGrid sector_grid(const gfx::WindFieldBuildDesc& d, f64 tallest, f64 top_sl
 }
 
 // The largest sector grid's cells; 0 for a desc with no cells or no box (nothing is solved).
+// The boxes the build keeps, in the reference's terms.
+void reference_boxes(const gfx::WindFieldBuildDesc& d, Vector<Box>& out) {
+  out.clear();
+  Box r;
+  for (const gfx::WindFieldBox& b : d.boxes)
+    if (reference_box(b, r)) out.push_back(r);
+}
+
 u64 largest_sector_cells(const gfx::WindFieldBuildDesc& d) noexcept {
   if (d.nx == 0 || d.nz == 0 || !(d.cell_m > 0.0)) return 0;
-  const f64 tallest = tallest_of(d);
-  if (!(tallest > 0.0)) return 0;
   const f64 top_slice = layers_of(d).back();
   u64 most = 0;
+  if (d.reach) {
+    Vector<Box> all;
+    reference_boxes(d, all);
+    for (u32 s = 0; s < k_sectors; ++s) {
+      SectorGrid g;
+      if (!reach_grid(d, std::span<const Box>(all.data(), all.size()), top_slice, s, g, nullptr))
+        continue;
+      most = std::max(most, u64{g.desc.nx} * g.desc.ny * g.desc.nz);
+    }
+    return most;
+  }
+  const f64 tallest = tallest_of(d);
+  if (!(tallest > 0.0)) return 0;
   for (u32 s = 0; s < k_sectors; ++s) {
     const BlockDesc g = sector_grid(d, tallest, top_slice, s).desc;
     most = std::max(most, u64{g.nx} * g.ny * g.nz);
@@ -125,15 +247,12 @@ bool build_tile(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
   }
   const f64 cx0 = static_cast<f64>(d.corner_x_mm) * 0.001;
   const f64 cz0 = static_cast<f64>(d.corner_z_mm) * 0.001;
-  // The boxes in the reference's terms: heights over the tile's ground.
+  // The boxes in the reference's terms: each one's height from its own base (W271).
   Vector<Box> boxes;
+  reference_boxes(d, boxes);
   f64 tallest = 0.0;
-  for (const gfx::WindFieldBox& b : d.boxes) {
-    const f64 h = b.top_y - d.ground_y;
-    if (!(h > 0.0) || !(b.half_x > 0.0) || !(b.half_z > 0.0)) continue;
-    boxes.push_back(Box{b.x, b.z, b.half_x, b.half_z, h, b.axis_x, b.axis_z});
-    tallest = std::max(tallest, h);
-  }
+  for (const Box& b : boxes)
+    tallest = std::max(tallest, b.height);
   out.corner_x_mm = d.corner_x_mm;
   out.corner_z_mm = d.corner_z_mm;
   out.nx = d.nx;
@@ -165,13 +284,24 @@ bool build_tile(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
     if (report != nullptr) *report = rep;
     return true;
   }
+  Vector<Box> picked;
   for (u32 s = 0; s < k_sectors; ++s) {
-    const SectorGrid g = sector_grid(d, tallest, layers.back(), s);
+    SectorGrid g;
+    if (d.reach) {
+      picked.clear();
+      // No box reaches the tile for this sector: its cells keep the open response.
+      if (!reach_grid(d, std::span<const Box>(boxes.data(), boxes.size()), layers.back(), s, g,
+                      &picked))
+        continue;
+    } else {
+      g = sector_grid(d, tallest, layers.back(), s);
+    }
     const f64 ex_x = g.ex_x, ex_z = g.ex_z, ez_x = g.ez_x, ez_z = g.ez_z;
     const f64 px_min = g.px_min, pz_min = g.pz_min;
     BlockDesc desc = g.desc;
-    desc.boxes = boxes.data();
-    desc.box_count = boxes.size();
+    const Vector<Box>& used = d.reach ? picked : boxes;
+    desc.boxes = used.data();
+    desc.box_count = used.size();
     BlockField field;
     if (!build_block_field(desc, field, error)) return false;
     rep.cells_solved += u64{field.nx} * field.ny * field.nz;

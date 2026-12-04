@@ -52,6 +52,20 @@ bool wind_field_numbers(const scene::WindField& field, const std::string& path, 
   }
   out.cell_m = static_cast<f64>(field.cell_m);
   out.margin_m = static_cast<f64>(field.margin_m);
+  // The area a field is asked for (W271): none, or a rectangle of the ground with some extent.
+  if (!field.area_m.empty()) {
+    const auto& a = field.area_m;
+    if (a.size() != 4 || !(a[2] > a[0]) || !(a[3] > a[1]) ||
+        !(std::fabs(a[0]) <= 1.0e7f && std::fabs(a[1]) <= 1.0e7f && std::fabs(a[2]) <= 1.0e7f &&
+          std::fabs(a[3]) <= 1.0e7f)) {
+      error =
+          field_of(path, ".area_m") +
+          " is not four numbers x0, z0, x1, z1 with x1 over x0 and z1 over z0, within 10,000 km";
+      return false;
+    }
+    for (const f32 v : a)
+      out.area_m.push_back(static_cast<f64>(v));
+  }
   return true;
 }
 
@@ -93,22 +107,34 @@ bool check_scene_wind_field(const scene::WindField& field, const SceneDesc& desc
   if (!wind_field_numbers(field, path, opt_in, error)) return false;
   Vector<gfx::WindFieldBox> boxes;
   scene_wind_boxes(desc, boxes);
-  gfx::WindFieldBuildDesc tile;
-  if (!scene_wind_tile(std::span<const gfx::WindFieldBox>(boxes.data(), boxes.size()), opt_in, tile,
-                       &error)) {
+  // The tiles are planned without the builder first, so a build without the capability refuses a
+  // file for its boxes with the sentence a build with it reads.
+  Vector<gfx::WindFieldBuildDesc> tiles;
+  const std::span<const gfx::WindFieldBox> all(boxes.data(), boxes.size());
+  if (!scene_wind_tiles(all, opt_in, nullptr, tiles, &error)) {
     error = path + ": " + error;
     return false;
   }
   const gfx::WindFieldBuilder* builder = wind_field_builder(opt_in, path, error);
   if (builder == nullptr) return false;
-  const u64 cells = builder->sector_cells != nullptr ? builder->sector_cells(tile) : 0u;
-  if (cells > tile.max_sector_cells) {
-    error = field_of(path, "") + ": its tallest box makes a sector's grid of " +
-            std::to_string(cells) + " cells, over the build's ceiling of " +
-            std::to_string(tile.max_sector_cells) +
-            " (gfx::k_wind_field_max_sector_cells; a lower box, a smaller margin or coarser "
-            "cells)";
+  if (!scene_wind_tiles(all, opt_in, builder, tiles, &error)) {
+    error = path + ": " + error;
     return false;
+  }
+  for (u32 t = 0; t < tiles.size(); ++t) {
+    const u64 cells = builder->sector_cells != nullptr ? builder->sector_cells(tiles[t]) : 0u;
+    if (cells > tiles[t].max_sector_cells) {
+      error =
+          field_of(path, "") + ": its tallest box makes a sector's grid of " +
+          std::to_string(cells) + " cells, over the build's ceiling of " +
+          std::to_string(tiles[t].max_sector_cells) +
+          " (gfx::k_wind_field_max_sector_cells; a lower box, a smaller margin or coarser "
+          "cells)" +
+          (tiles.size() > 1 ? " in its tile from (" + std::to_string(tiles[t].corner_x_mm / 1000) +
+                                  ", " + std::to_string(tiles[t].corner_z_mm / 1000) + ") m"
+                            : std::string());
+      return false;
+    }
   }
   return true;
 }
@@ -142,17 +168,54 @@ bool wind_box(const PropCollider& box, const WorldPos& origin, const f64 (&m_in)
                   m_in[r][1] * static_cast<f64>(axes[k].y) +
                   m_in[r][2] * static_cast<f64>(axes[k].z);
   }
-  const f64 la = std::sqrt(m[0][0] * m[0][0] + m[2][0] * m[2][0]);
-  const f64 lc = std::sqrt(m[0][2] * m[0][2] + m[2][2] * m[2][2]);
-  const f64 lb = std::sqrt(m[0][1] * m[0][1] + m[1][1] * m[1][1] + m[2][1] * m[2][1]);
-  if (!(la > 0.0) || !(lc > 0.0)) return false;
   w.x = origin.x + centre[0];
   w.z = origin.z + centre[2];
-  w.axis_x = m[0][0] / la;
-  w.axis_z = m[2][0] / la;
-  w.half_x = la * static_cast<f64>(box.half_extents.x);
-  w.half_z = lc * static_cast<f64>(box.half_extents.z);
-  const f64 up = lb * static_cast<f64>(box.half_extents.y);
+  f64 up = 0.0;
+  if (m[0][1] == 0.0 && m[2][1] == 0.0) {
+    // Upright (its y axis plumb, the turns a scene's buildings have): the footprint is the box's
+    // own x and z axes and its eight corners' extent is exactly this, the arithmetic since W215.
+    const f64 la = std::sqrt(m[0][0] * m[0][0] + m[2][0] * m[2][0]);
+    const f64 lc = std::sqrt(m[0][2] * m[0][2] + m[2][2] * m[2][2]);
+    if (!(la > 0.0) || !(lc > 0.0)) return false;
+    w.axis_x = m[0][0] / la;
+    w.axis_z = m[2][0] / la;
+    w.half_x = la * static_cast<f64>(box.half_extents.x);
+    w.half_z = lc * static_cast<f64>(box.half_extents.z);
+    up = std::fabs(m[1][1]) * static_cast<f64>(box.half_extents.y);
+  } else {
+    // Tilted (W270): the field's boxes stand upright, so the box is its eight corners' extent: on
+    // the bearing of the axis that lies most nearly level (x, then z, then y: a quarter turn about
+    // x or z stands one of them up and lays another down), half extents the corners' reach along
+    // that bearing and across it, and its height their reach up and down. A box no turn leaves out.
+    const f64 half[3] = {static_cast<f64>(box.half_extents.x), static_cast<f64>(box.half_extents.y),
+                         static_cast<f64>(box.half_extents.z)};
+    const u32 order[3] = {0, 2, 1};
+    u32 pick = 3;
+    f64 best = 0.0;
+    for (const u32 k : order) {
+      const f64 level = m[0][k] * m[0][k] + m[2][k] * m[2][k];
+      const f64 whole = level + m[1][k] * m[1][k];
+      if (!(whole > 0.0)) continue;
+      // An earlier axis keeps the bearing unless a later one is plainly more level (a float's
+      // rounding of a quarter turn must not swap two level axes).
+      if (pick == 3 || level / whole > best + 1.0e-6) pick = k, best = level / whole;
+    }
+    if (pick == 3) return false;
+    const f64 l = std::sqrt(m[0][pick] * m[0][pick] + m[2][pick] * m[2][pick]);
+    if (!(l > 0.0)) return false;
+    const f64 ux = m[0][pick] / l, uz = m[2][pick] / l;
+    f64 hx = 0.0, hz = 0.0;
+    for (u32 k = 0; k < 3; ++k) {
+      hx += std::fabs(m[0][k] * ux + m[2][k] * uz) * half[k];
+      hz += std::fabs(-m[0][k] * uz + m[2][k] * ux) * half[k];
+      up += std::fabs(m[1][k]) * half[k];
+    }
+    if (!(hx > 0.0) || !(hz > 0.0)) return false;
+    w.axis_x = ux;
+    w.axis_z = uz;
+    w.half_x = hx;
+    w.half_z = hz;
+  }
   w.base_y = origin.y + centre[1] - up;
   w.top_y = origin.y + centre[1] + up;
   return true;
@@ -239,6 +302,83 @@ bool scene_wind_tile(std::span<const gfx::WindFieldBox> boxes, const WindFieldOp
   return true;
 }
 
+bool scene_wind_tiles(std::span<const gfx::WindFieldBox> boxes, const WindFieldOptIn& opt_in,
+                      const gfx::WindFieldBuilder* builder, Vector<gfx::WindFieldBuildDesc>& out,
+                      std::string* error) {
+  out.clear();
+  if (boxes.empty()) {
+    if (error != nullptr)
+      *error =
+          "sky.wind.field: no instance declares a collision box, so nothing stands in the wind";
+    return false;
+  }
+  // The one-tile form, as since W215, wherever it fits.
+  if (opt_in.area_m.empty()) {
+    gfx::WindFieldBuildDesc one;
+    if (scene_wind_tile(boxes, opt_in, one, nullptr) &&
+        (builder == nullptr || builder->sector_cells == nullptr ||
+         builder->sector_cells(one) <= one.max_sector_cells)) {
+      out.push_back(one);
+      return true;
+    }
+  }
+  // Tiles of the world's lattice over the area asked for, or the boxes' extent and the margin.
+  f64 x0, z0, x1, z1, lowest = 1e300;
+  if (opt_in.area_m.size() == 4) {
+    x0 = opt_in.area_m[0], z0 = opt_in.area_m[1], x1 = opt_in.area_m[2], z1 = opt_in.area_m[3];
+  } else {
+    x0 = z0 = 1e300, x1 = z1 = -1e300;
+    for (const gfx::WindFieldBox& b : boxes) {
+      const f64 rx = std::fabs(b.axis_x) * b.half_x + std::fabs(b.axis_z) * b.half_z;
+      const f64 rz = std::fabs(b.axis_z) * b.half_x + std::fabs(b.axis_x) * b.half_z;
+      x0 = std::min(x0, b.x - rx), x1 = std::max(x1, b.x + rx);
+      z0 = std::min(z0, b.z - rz), z1 = std::max(z1, b.z + rz);
+    }
+    x0 -= opt_in.margin_m, z0 -= opt_in.margin_m, x1 += opt_in.margin_m, z1 += opt_in.margin_m;
+  }
+  for (const gfx::WindFieldBox& b : boxes)
+    lowest = std::min(lowest, b.base_y);
+  // A tile's corner on whole millimetres of whole cells, so the tiles abut on one lattice.
+  const i64 cell_mm = std::llround(opt_in.cell_m * 1000.0);
+  const i64 side_mm = cell_mm * k_wind_tile_cells;
+  const f64 side = static_cast<f64>(side_mm) * 0.001;
+  const i64 i0 = static_cast<i64>(std::floor(x0 / side)),
+            i1 = static_cast<i64>(std::ceil(x1 / side));
+  const i64 k0 = static_cast<i64>(std::floor(z0 / side)),
+            k1 = static_cast<i64>(std::ceil(z1 / side));
+  const i64 count = (i1 - i0) * (k1 - k0);
+  if (count > i64{k_wind_place_max_tiles}) {
+    if (error != nullptr)
+      *error = "sky.wind.field: the field wants " + std::to_string(count) + " tiles of " +
+               std::to_string(side_mm / 1000) + " m, over the " +
+               std::to_string(k_wind_place_max_tiles) +
+               " a request may keep (sky.wind.field.area_m asks for a smaller area)";
+    return false;
+  }
+  for (i64 k = k0; k < k1; ++k)
+    for (i64 i = i0; i < i1; ++i) {
+      gfx::WindFieldBuildDesc d;
+      d.boxes = boxes;
+      d.corner_x_mm = i * side_mm;
+      d.corner_z_mm = k * side_mm;
+      d.nx = d.nz = k_wind_tile_cells;
+      d.cell_m = opt_in.cell_m;
+      d.layers_m = std::span<const f64>(opt_in.layers_m.data(), opt_in.layers_m.size());
+      d.reach = true;
+      // The tile's ground: the lowest base of the boxes standing in it (the slices' heights are
+      // above it), the scene's lowest where none does.
+      const f64 tx0 = static_cast<f64>(d.corner_x_mm) * 0.001,
+                tz0 = static_cast<f64>(d.corner_z_mm) * 0.001;
+      f64 ground = 1e300;
+      for (const gfx::WindFieldBox& b : boxes)
+        if (b.x >= tx0 && b.x < tx0 + side && b.z >= tz0 && b.z < tz0 + side)
+          ground = std::min(ground, b.base_y);
+      d.ground_y = ground < 1e299 ? ground : lowest;
+      out.push_back(d);
+    }
+  return true;
+}
+
 f32 sample_tree_places(const gfx::WindFieldView& view, Vec2 to,
                        std::span<const FloraInstance> trees,
                        std::span<const gfx::InstanceDesc> instances, std::span<const Vec4> bounds,
@@ -293,17 +433,29 @@ bool WindPlaces::start(const SceneData& data, const WindFieldOptIn& opt_in, std:
   kept.layers_m.clear();
   for (const f64 h : layers_)
     kept.layers_m.push_back(h);
-  if (!scene_wind_tile(std::span<const gfx::WindFieldBox>(boxes_.data(), boxes_.size()), kept,
-                       desc_, error))
+  if (!scene_wind_tiles(std::span<const gfx::WindFieldBox>(boxes_.data(), boxes_.size()), kept,
+                        builder_, descs_, error))
     return false;
-  desc_.layers_m = std::span<const f64>(layers_.data(), layers_.size());
-  if (data.wind.roughness_m > 0.0) desc_.z0_m = data.wind.roughness_m;
+  for (gfx::WindFieldBuildDesc& d : descs_) {
+    d.layers_m = std::span<const f64>(layers_.data(), layers_.size());
+    if (data.wind.roughness_m > 0.0) d.z0_m = data.wind.roughness_m;
+  }
+  tiles_.resize(descs_.size());
   ENGINE_LOG_INFO(log_renderer, "the wind field builds", log::field("boxes", boxes_.size()),
-                  log::field("cells_x", desc_.nx), log::field("cells_z", desc_.nz),
-                  log::field("cell_m", desc_.cell_m), log::field("slices", layers_.size()));
-  // One worker for the tile; the frame reads the free wind until it is done.
+                  log::field("tiles", descs_.size()), log::field("cells_x", descs_[0].nx),
+                  log::field("cells_z", descs_[0].nz), log::field("cell_m", descs_[0].cell_m),
+                  log::field("slices", layers_.size()));
+  // One worker for every tile, in the plan's order; the frame reads the free wind until it is done.
   worker_ = std::thread([this] {
-    built_ = builder_->build(desc_, tile_, &report_, &error_);
+    built_ = true;
+    for (u32 t = 0; t < descs_.size() && built_; ++t) {
+      gfx::WindFieldBuildReport one;
+      built_ = builder_->build(descs_[t], tiles_[t], &one, &error_);
+      report_.cells_solved += one.cells_solved;
+      report_.clamped += one.clamped;
+      report_.sweeps_max = std::max(report_.sweeps_max, one.sweeps_max);
+      report_.seconds += one.seconds;
+    }
     done_.store(true, std::memory_order_release);
   });
   return true;
@@ -332,9 +484,12 @@ bool WindPlaces::frame(f64 world_time_s, bool wait) {
   ready_ = true;
   arrived_s_ = wait ? world_time_s - k_wind_place_ease_s : world_time_s;
   trees_fresh = false;
-  ENGINE_LOG_INFO(log_renderer, "the wind field is there", log::field("cells", tile_.nx * tile_.nz),
-                  log::field("slices", tile_.layers_m.size()), log::field("bytes", tile_.bytes()),
-                  log::field("solved", report_.cells_solved),
+  u64 cells = 0, bytes = 0;
+  for (const gfx::WindFieldTile& t : tiles_)
+    cells += u64{t.nx} * t.nz, bytes += t.bytes();
+  ENGINE_LOG_INFO(log_renderer, "the wind field is there", log::field("tiles", tiles_.size()),
+                  log::field("cells", cells), log::field("slices", layers_.size()),
+                  log::field("bytes", bytes), log::field("solved", report_.cells_solved),
                   log::field("sweeps_max", report_.sweeps_max),
                   log::field("clamped", report_.clamped), log::field("seconds", report_.seconds));
   return true;
@@ -342,7 +497,7 @@ bool WindPlaces::frame(f64 world_time_s, bool wait) {
 
 gfx::WindFieldView WindPlaces::view() const noexcept {
   if (!ready_) return gfx::WindFieldView{};
-  return gfx::WindFieldView{std::span<const gfx::WindFieldTile>(&tile_, 1)};
+  return gfx::WindFieldView{std::span<const gfx::WindFieldTile>(tiles_.data(), tiles_.size())};
 }
 
 f32 WindPlaces::weight(f64 world_time_s) const noexcept {

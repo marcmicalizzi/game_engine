@@ -1432,9 +1432,13 @@ struct WindClimate @version(1) {
 /// its instances' declared collision boxes on a worker when its first frame is drawn, and its trees
 /// and water bodies read the wind at their places from it. Absent, the scene draws exactly what it
 /// drew. Refused with a sentence: a builder the executable does not carry, a cell out of [2, 16] m,
-/// more than four slices or one out of (0, 60] m or out of order, a margin out of [0, 256] m, a tile
-/// past 512 cells a side, or no instance declaring a box.
-struct WindField @version(1) {
+/// more than four slices or one out of (0, 60] m or out of order, a margin out of [0, 256] m, an
+/// area that is not a rectangle, more than 512 tiles, a sector grid past the build's ceiling, or no
+/// instance declaring a box.
+///
+/// Version 2 (W271): `area_m`, and a field that does not fit one tile built as tiles of the world
+/// (docs/subsystems/wind_field.md, "A field over a city").
+struct WindField @version(2) @additive(2) {
   /// The builder, by the name a capability registered it under: empty is "field", the wind field
   /// capability's (domain/wind_field).
   builder: string
@@ -1446,6 +1450,11 @@ struct WindField @version(1) {
   layers_m: f32[]
   /// How far the tile reaches past the boxes' extent, metres, [0, 256].
   margin_m: f32 = 32 @unit(m)
+  /// The area the field is asked for, world metres, x0, z0, x1, z1 (x1 over x0, z1 over z0): the
+  /// tiles of the world's lattice it touches are built, whatever stands outside it, so a city keeps
+  /// the field of its streets near a walk and not its whole extent. Empty: the boxes' extent and
+  /// the margin, one tile where that fits.
+  area_m: f32[] @since(2)
 }
 
 /// The scene's wind (`Sky.wind`; docs/subsystems/gfx.md, "The wind a scene names"): exactly one of a fixed wind (no `track`

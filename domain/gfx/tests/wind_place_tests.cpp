@@ -156,3 +156,40 @@ TEST_CASE("wind_place: the builders' registry refuses a nameless one and a secon
   CHECK(find_wind_field_builder("no such builder") == nullptr);
   CHECK(wind_turned(Vec2{1.0f, 0.0f}, 0.0, 2.0).y == doctest::Approx(1.0));
 }
+
+// **Across a seam between two tiles** (W271; wind_field.md, "A field over a city"): two tiles of
+// one lattice side by side, the first calm (0.25 along) and the second stirring (0.75). Between the
+// last cell centre of the first and the first of the second the sampler reads the two, so the seam
+// itself reads their middle and a quarter cell either side reads the blend there, as two cells of
+// one tile would; the second tile alone clamps at its edge, as one tile always has. Without the
+// neighbour's read the seam steps from 0.25 to 0.75.
+TEST_CASE("wind_place: the sampler reads across a seam between two tiles of one lattice") {
+  WindFieldTile calm = open_tile();
+  calm.corner_x_mm = 0;
+  calm.corner_z_mm = 0;
+  for (WindCell& c : calm.cells)
+    c.along = 8;
+  calm.blend_m.clear();
+  calm.blend_m.resize(16, u8{0});
+  WindFieldTile stirring = calm;
+  stirring.corner_x_mm = 16000;
+  for (WindCell& c : stirring.cells)
+    c.along = 24;
+  const WindFieldTile both[2] = {calm, stirring};
+  const WindFieldView view{std::span<const WindFieldTile>(both, 2)};
+  const Vec2 to{1.0f, 0.0f};
+  CHECK(wind_response(view, to, WorldPos{16.0, 2.0, 8.0}, 2.0).along == doctest::Approx(0.5));
+  CHECK(wind_response(view, to, WorldPos{15.0, 2.0, 8.0}, 2.0).along == doctest::Approx(0.375));
+  CHECK(wind_response(view, to, WorldPos{17.0, 2.0, 8.0}, 2.0).along == doctest::Approx(0.625));
+  CHECK(wind_response(view, to, WorldPos{12.0, 2.0, 8.0}, 2.0).along == doctest::Approx(0.25));
+  CHECK(wind_response(view, to, WorldPos{20.0, 2.0, 8.0}, 2.0).along == doctest::Approx(0.75));
+  // The second tile alone: its edge clamps.
+  const WindFieldView alone{std::span<const WindFieldTile>(&stirring, 1)};
+  CHECK(wind_response(alone, to, WorldPos{16.0, 2.0, 8.0}, 2.0).along == doctest::Approx(0.75));
+  // A tile off the lattice (its corner 1 m over) is not read across: each clamps at its own edge.
+  WindFieldTile off = stirring;
+  off.corner_x_mm = 17000;
+  const WindFieldTile apart[2] = {calm, off};
+  const WindFieldView skew{std::span<const WindFieldTile>(apart, 2)};
+  CHECK(wind_response(skew, to, WorldPos{15.5, 2.0, 8.0}, 2.0).along == doctest::Approx(0.25));
+}

@@ -7,7 +7,10 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <span>
 #include <string>
 
 using namespace engine;
@@ -129,4 +132,92 @@ TEST_CASE("wind_field: a sector grid past the ceiling is refused before anything
   CHECK(error.find(std::to_string(tall_cells) + " cells, over the ceiling of " +
                    std::to_string(gfx::k_wind_field_max_sector_cells)) != std::string::npos);
   CHECK(tile.cells.empty());
+}
+
+namespace {
+
+// A street across the seam x = 64 m between two tiles of 16 cells of 4 m (W271): four blocks, two
+// straddling the seam's neighbourhood, on one ground.
+const gfx::WindFieldBox k_street[4] = {{56.0, 20.0, 6.0, 6.0, 1.0, 0.0, 0.0, 12.0},
+                                       {74.0, 44.0, 8.0, 6.0, 1.0, 0.0, 0.0, 15.0},
+                                       {30.0, 34.0, 6.0, 10.0, 1.0, 0.0, 0.0, 10.0},
+                                       {100.0, 30.0, 6.0, 6.0, 0.8, 0.6, 0.0, 18.0}};
+
+gfx::WindFieldBuildDesc reach_tile(std::span<const gfx::WindFieldBox> boxes, i64 corner_x_mm,
+                                   u32 nx) {
+  gfx::WindFieldBuildDesc d;
+  d.layers_m = std::span<const f64>(k_layers, 2);
+  d.boxes = boxes;
+  d.corner_x_mm = corner_x_mm;
+  d.nx = nx;
+  d.nz = 16;
+  d.cell_m = 4.0;
+  d.z0_m = 0.3;
+  d.reach = true;
+  return d;
+}
+
+}  // namespace
+
+// **A field over many tiles: what a tile reads, and what a seam promises** (W271; wind_field.md, "A
+// field over a city"). Each tile's grids hold every box whose zones reach it, on the sector's
+// lattice from the world's origin, so the zones' field on a tile is the one a build of the whole
+// street makes there, cell for cell; what can differ is the mass-consistent step's correction,
+// which a smaller domain changes. The promise, held here against one build of both tiles together
+// (the whole street, the same lattice): every cell of either tile within `k_seam_bound` of the
+// whole's along and across, and the solid cells the same. A box 2 km away reaches neither tile and
+// changes no byte of it.
+TEST_CASE("wind_field: two tiles of a street agree with one build of both, within the bound") {
+  const gfx::WindFieldBuilder* builder = gfx::find_wind_field_builder("field");
+  REQUIRE(builder != nullptr);
+  const std::span<const gfx::WindFieldBox> street(k_street, 4);
+  gfx::WindFieldTile whole, west, east;
+  gfx::WindFieldBuildReport rw, ra, rb;
+  std::string error;
+  REQUIRE(builder->build(reach_tile(street, 0, 32), whole, &rw, &error));
+  REQUIRE(builder->build(reach_tile(street, 0, 16), west, &ra, &error));
+  REQUIRE(builder->build(reach_tile(street, 64000, 16), east, &rb, &error));
+  f64 most = 0.0, seam = 0.0, sum = 0.0;
+  u32 n = 0, solid_differ = 0;
+  for (u32 l = 0; l < 2; ++l)
+    for (u32 k = 0; k < 16; ++k)
+      for (u32 i = 0; i < 32; ++i)
+        for (u32 s = 0; s < gfx::k_wind_place_sectors; ++s) {
+          const gfx::WindFieldTile& part = i < 16 ? west : east;
+          const u32 pi = i < 16 ? i : i - 16;
+          const gfx::WindCell a = whole.cells[((l * 16 + k) * 32 + i) * 16 + s];
+          const gfx::WindCell b = part.cells[((l * 16 + k) * 16 + pi) * 16 + s];
+          solid_differ += (a.turbulence == 0) != (b.turbulence == 0) ? 1u : 0u;
+          const f64 d = std::max(std::fabs(a.along - b.along), std::fabs(a.across - b.across)) /
+                        gfx::k_wind_place_steps;
+          most = std::max(most, d);
+          if (i == 15 || i == 16) seam = std::max(seam, d);
+          sum += d;
+          ++n;
+        }
+  MESSAGE("two tiles against one build of both: the largest difference ", most,
+          " of the free wind (", seam, " at the seam's two columns), the mean ", sum / n,
+          "; cells solved ", ra.cells_solved + rb.cells_solved, " against ", rw.cells_solved, ", ",
+          ra.seconds + rb.seconds, " s against ", rw.seconds, " s");
+  CHECK(solid_differ == 0u);
+  // Two of the encoding's steps: the zones are the same cells and values on both sides, so what
+  // is left is the step's correction rounded twice (measured: one step at most, none at the seam).
+  constexpr f64 k_seam_bound = 2.0 / gfx::k_wind_place_steps;
+  CHECK(most <= k_seam_bound);
+  // A box 2 km away reaches neither tile: the west tile is the same bytes with it.
+  gfx::WindFieldBox more[5];
+  for (u32 b = 0; b < 4; ++b)
+    more[b] = k_street[b];
+  more[4] = gfx::WindFieldBox{2000.0, 30.0, 10.0, 10.0, 1.0, 0.0, 0.0, 30.0};
+  gfx::WindFieldTile west_again;
+  REQUIRE(builder->build(reach_tile(std::span<const gfx::WindFieldBox>(more, 5), 0, 16), west_again,
+                         nullptr, &error));
+  CHECK(std::memcmp(west.cells.data(), west_again.cells.data(),
+                    west.cells.size() * sizeof(gfx::WindCell)) == 0);
+  // A tile no box reaches is the open response, nothing solved.
+  gfx::WindFieldBuildReport far;
+  gfx::WindFieldTile open;
+  REQUIRE(builder->build(reach_tile(street, 1024000, 16), open, &far, &error));
+  CHECK(far.cells_solved == 0u);
+  CHECK(builder->sector_cells(reach_tile(street, 1024000, 16)) == 0u);
 }

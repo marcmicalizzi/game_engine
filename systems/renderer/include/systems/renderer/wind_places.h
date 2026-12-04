@@ -44,6 +44,14 @@ inline constexpr f32 k_wind_place_turn = 0.0087f;
 // (512 x 512 cells x 4 slices x 16 sectors x 4 bytes = 64 MiB at the most; the fixture's is 0.2).
 inline constexpr u32 k_wind_place_max_cells = 512;
 inline constexpr u32 k_wind_place_max_layers = 4;
+// **A field over many tiles** (W271; wind_field.md, "A field over a city"): a scene whose field
+// does not fit one tile (past 512 cells a side, or a sector grid past the build's ceiling), or that
+// names an area, is built as tiles of the world, each `k_wind_tile_cells` cells a side from the
+// world's origin (256 m at 4 m cells), each with its own grids round the zones that reach it. At
+// most `k_wind_place_max_tiles` of them: 1 MiB a tile at four slices, 0.5 MiB at two, so a request
+// keeps at most 512 MiB and the Toronto proof of concept's downtown at two slices about 140 MiB.
+inline constexpr u32 k_wind_tile_cells = 64;
+inline constexpr u32 k_wind_place_max_tiles = 512;
 
 // A scene's opt-in, checked: `Wind.field` read and refused with a sentence where it is out of
 // range.
@@ -52,6 +60,7 @@ struct WindFieldOptIn {
   f64 cell_m = 4.0;
   Vector<f64> layers_m;  // ascending; the pedestrian layer alone when the file gives none
   f64 margin_m = 32.0;
+  Vector<f64> area_m;  // W271: empty, the boxes' extent; else x0, z0, x1, z1, world metres
 };
 // The numbers first and the builder last, so a build without the capability refuses an
 // out-of-range number with the same sentence a build with it does.
@@ -81,6 +90,18 @@ void scene_wind_boxes(const SceneDesc& desc, Vector<gfx::WindFieldBox>& out);
 // past it, or with no box).
 bool scene_wind_tile(std::span<const gfx::WindFieldBox> boxes, const WindFieldOptIn& opt_in,
                      gfx::WindFieldBuildDesc& out, std::string* error);
+
+// **The tiles a scene's field is built as** (W271). The one tile above when the opt-in names no
+// area, the tile is at most `k_wind_place_max_cells` a side and (with `builder`) its largest sector
+// grid is under the build's ceiling: so a scene that fits one tile builds what it built. Otherwise
+// the tiles of the world's lattice (`k_wind_tile_cells` a side) over the area, or over the boxes'
+// extent and the margin, each with every box of the scene (`boxes`, which must outlive the descs)
+// and `reach` set, so its build picks the boxes whose zones reach it; a tile's ground is the lowest
+// base of the boxes standing in it (the scene's lowest where none does). False and a sentence with
+// no box or past `k_wind_place_max_tiles`. `builder` may be null (an executable without one).
+bool scene_wind_tiles(std::span<const gfx::WindFieldBox> boxes, const WindFieldOptIn& opt_in,
+                      const gfx::WindFieldBuilder* builder, Vector<gfx::WindFieldBuildDesc>& out,
+                      std::string* error);
 
 // A tree's wind at its place (the poser's rule; wind-field-proposal.md, "How each reader samples
 // it"): the free wind's direction turned by the response, and its strength the mean times the
@@ -128,6 +149,7 @@ class WindPlaces {
   f32 weight(f64 world_time_s) const noexcept;
   const gfx::WindFieldBuildReport& report() const noexcept { return report_; }
   u32 boxes() const noexcept { return boxes_.size(); }
+  u32 tiles() const noexcept { return tiles_.size(); }
   const std::string& error() const noexcept { return error_; }
 
   // What the trees read, parallel to the GPU scene's swaying instances; sampled again when the
@@ -148,9 +170,9 @@ class WindPlaces {
   f64 arrived_s_ = 0.0;
   Vector<gfx::WindFieldBox> boxes_;
   Vector<f64> layers_;
-  gfx::WindFieldBuildDesc desc_{};
+  Vector<gfx::WindFieldBuildDesc> descs_;
   const gfx::WindFieldBuilder* builder_ = nullptr;
-  gfx::WindFieldTile tile_;
+  Vector<gfx::WindFieldTile> tiles_;  // one per desc, written by the worker, read once it is done
   gfx::WindFieldBuildReport report_;
   std::string error_;
 };

@@ -49,25 +49,91 @@ const WindFieldTile* tile_at(const WindFieldView& view, f64 x, f64 z, f64& fx, f
   return nullptr;
 }
 
-// Slice l's sector s's response at (fx, fz) in cells, bilinear between the four centres round it
-// (clamped at the tile's edges), and the largest blending height of the four.
-Decoded bilinear(const WindFieldTile& t, u32 l, u32 s, f64 fx, f64 fz, f64& blend) noexcept {
-  const f64 cx = std::clamp(fx, 0.0, static_cast<f64>(t.nx - 1));
-  const f64 cz = std::clamp(fz, 0.0, static_cast<f64>(t.nz - 1));
-  const u32 i0 = static_cast<u32>(cx), k0 = static_cast<u32>(cz);
-  const u32 i1 = std::min(i0 + 1, t.nx - 1), k1 = std::min(k0 + 1, t.nz - 1);
-  const f64 tx = cx - static_cast<f64>(i0), tz = cz - static_cast<f64>(k0);
-  const u32 at[4] = {k0 * t.nx + i0, k0 * t.nx + i1, k1 * t.nx + i0, k1 * t.nx + i1};
+// The four cell centres round a place and their weights: each corner's tile and its cell there.
+struct Corners {
+  const WindFieldTile* tile[4] = {};
+  u32 at[4] = {};
+  f64 w[4] = {};
+};
+
+// Cell (i, k) of the lattice tile `t` stands on, possibly outside `t`: the tile of the view holding
+// it, on the same lattice (its corner whole cells from `t`'s, the same cell and slices), or null.
+// Whole millimetres throughout, so a neighbour's cell is found exactly (W271: a field over many
+// tiles is one lattice from the world's origin).
+const WindFieldTile* lattice_tile(const WindFieldView& view, const WindFieldTile& t, i64 i, i64 k,
+                                  u32& at) noexcept {
+  const i64 cell_mm = static_cast<i64>(std::llround(static_cast<f64>(t.cell_m) * 1000.0));
+  if (cell_mm <= 0) return nullptr;
+  for (const WindFieldTile& u : view.tiles) {
+    if (&u == &t || u.cell_m != t.cell_m || u.layers_m.size() != t.layers_m.size() || u.nx == 0 ||
+        u.nz == 0 || u.cells.size() != u64{u.nx} * u.nz * u.layers_m.size() * k_wind_place_sectors)
+      continue;
+    const i64 dx = t.corner_x_mm - u.corner_x_mm, dz = t.corner_z_mm - u.corner_z_mm;
+    if (dx % cell_mm != 0 || dz % cell_mm != 0) continue;
+    const i64 ui = i + dx / cell_mm, uk = k + dz / cell_mm;
+    if (ui < 0 || uk < 0 || ui >= i64{u.nx} || uk >= i64{u.nz}) continue;
+    at = static_cast<u32>(uk) * u.nx + static_cast<u32>(ui);
+    return &u;
+  }
+  return nullptr;
+}
+
+// The corners round (fx, fz), in cells of `t`. Inside the tile's centres, or with no other tile in
+// the view, they are `t`'s own, clamped at its edges (the one-tile form's arithmetic, so a scene of
+// one tile samples what it sampled). Past its outer centres, a corner whose cell another tile of
+// the view holds is read there, so the sampled field runs across a seam between two tiles as it
+// runs between two cells of one; a corner no tile holds is clamped into `t`.
+Corners corners_of(const WindFieldView& view, const WindFieldTile& t, f64 fx, f64 fz) noexcept {
+  Corners c;
+  const bool outside =
+      fx < 0.0 || fz < 0.0 || fx > static_cast<f64>(t.nx - 1) || fz > static_cast<f64>(t.nz - 1);
+  if (!outside || view.tiles.size() < 2) {
+    const f64 cx = std::clamp(fx, 0.0, static_cast<f64>(t.nx - 1));
+    const f64 cz = std::clamp(fz, 0.0, static_cast<f64>(t.nz - 1));
+    const u32 i0 = static_cast<u32>(cx), k0 = static_cast<u32>(cz);
+    const u32 i1 = std::min(i0 + 1, t.nx - 1), k1 = std::min(k0 + 1, t.nz - 1);
+    const f64 tx = cx - static_cast<f64>(i0), tz = cz - static_cast<f64>(k0);
+    const u32 at[4] = {k0 * t.nx + i0, k0 * t.nx + i1, k1 * t.nx + i0, k1 * t.nx + i1};
+    const f64 w[4] = {(1.0 - tx) * (1.0 - tz), tx * (1.0 - tz), (1.0 - tx) * tz, tx * tz};
+    for (u32 n = 0; n < 4; ++n)
+      c.tile[n] = &t, c.at[n] = at[n], c.w[n] = w[n];
+    return c;
+  }
+  const f64 i0f = std::floor(fx), k0f = std::floor(fz);
+  const i64 i0 = static_cast<i64>(i0f), k0 = static_cast<i64>(k0f);
+  const f64 tx = fx - i0f, tz = fz - k0f;
   const f64 w[4] = {(1.0 - tx) * (1.0 - tz), tx * (1.0 - tz), (1.0 - tx) * tz, tx * tz};
+  for (u32 n = 0; n < 4; ++n) {
+    const i64 i = i0 + ((n & 1u) ? 1 : 0), k = k0 + ((n & 2u) ? 1 : 0);
+    c.w[n] = w[n];
+    c.tile[n] = lattice_tile(view, t, i, k, c.at[n]);
+    if (c.tile[n] == nullptr && i >= 0 && k >= 0 && i < i64{t.nx} && k < i64{t.nz}) {
+      c.tile[n] = &t;
+      c.at[n] = static_cast<u32>(k) * t.nx + static_cast<u32>(i);
+    }
+    if (c.tile[n] == nullptr) {
+      const i64 ci = std::clamp<i64>(i, 0, i64{t.nx} - 1),
+                ck = std::clamp<i64>(k, 0, i64{t.nz} - 1);
+      c.tile[n] = &t;
+      c.at[n] = static_cast<u32>(ck) * t.nx + static_cast<u32>(ci);
+    }
+  }
+  return c;
+}
+
+// Slice l's sector s's response at the corners, bilinear, and the largest blending height of the
+// four.
+Decoded bilinear(const Corners& c, u32 l, u32 s, f64& blend) noexcept {
   Decoded out{0.0, 0.0, 0.0, 0.0};
   blend = 0.0;
   for (u32 n = 0; n < 4; ++n) {
-    const Decoded d = decode(t.cells[(l * t.nx * t.nz + at[n]) * k_wind_place_sectors + s]);
-    out.along += w[n] * d.along;
-    out.across += w[n] * d.across;
-    out.up += w[n] * d.up;
-    out.turbulence += w[n] * d.turbulence;
-    if (at[n] < t.blend_m.size()) blend = std::max(blend, static_cast<f64>(t.blend_m[at[n]]));
+    const WindFieldTile& t = *c.tile[n];
+    const Decoded d = decode(t.cells[(l * t.nx * t.nz + c.at[n]) * k_wind_place_sectors + s]);
+    out.along += c.w[n] * d.along;
+    out.across += c.w[n] * d.across;
+    out.up += c.w[n] * d.up;
+    out.turbulence += c.w[n] * d.turbulence;
+    if (c.at[n] < t.blend_m.size()) blend = std::max(blend, static_cast<f64>(t.blend_m[c.at[n]]));
   }
   return out;
 }
@@ -112,10 +178,11 @@ WindResponse wind_response(const WindFieldView& view, Vec2 to, const WorldPos& p
   if (s0 >= k_wind_place_sectors) s0 = 0;
   const u32 s1 = (s0 + 1) % k_wind_place_sectors;
   f64 blend0 = 0.0, blend1 = 0.0;
+  const Corners corners = corners_of(view, *tile, fx, fz);
   const auto slices = [&](u32 s, f64& blend) {
-    const Decoded lo = bilinear(*tile, l0, s, fx, fz, blend);
+    const Decoded lo = bilinear(corners, l0, s, blend);
     if (tl == 0.0) return lo;
-    const Decoded hi = bilinear(*tile, l1, s, fx, fz, blend);
+    const Decoded hi = bilinear(corners, l1, s, blend);
     return Decoded{lo.along + (hi.along - lo.along) * tl, lo.across + (hi.across - lo.across) * tl,
                    lo.up + (hi.up - lo.up) * tl,
                    lo.turbulence + (hi.turbulence - lo.turbulence) * tl};

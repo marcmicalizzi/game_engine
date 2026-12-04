@@ -159,6 +159,13 @@ struct WindFieldBuildDesc {
   f64 ground_y = 0.0;
   f64 z0_m = 0.5;
   u64 max_sector_cells = k_wind_field_max_sector_cells;
+  // **A tile of a field over many tiles** (W271; wind_field.md, "A field over a city"): false is
+  // the one-tile form (each sector's grid the tile plus an apron of the tallest box's heights, so a
+  // scene that fits one tile draws what it drew); true takes, for each sector, only the boxes whose
+  // zones reach the tile and the grid round those zones, on the sector's lattice from the world's
+  // origin, so two neighbouring tiles' grids share their cells. `boxes` may then be every box of
+  // the scene: the build picks.
+  bool reach = false;
 };
 
 // What a build did, for the load's summary.
