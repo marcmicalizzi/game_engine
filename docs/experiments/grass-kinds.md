@@ -969,11 +969,13 @@ as HTML) reduced the Lopex93 and Angers libraries to visible (400–700 nm) mean
 type: leaf reflectance 0.04 for arctic C3 grasses, 0.05 for C3 grasses, 0.07 for C4 grasses, 0.08 for
 crops (maize and wheat among the crops), only 3 of 42 grass or crop species reaching 0.11; crop leaf
 transmittance 0.05, 0.63 of the crops' reflectance; grass leaf transmittance **not measured** there,
-taken as the crops' (0.05), 1.0 of a C3 grass's reflectance. The same paper's broadleaf means give the
+taken as the crops' (0.05), 1.0 of a C3 grass's reflectance (0.71 of a C4 grass's, 1.25 of an arctic
+C3 grass's). The same paper's broadleaf means give the
 0.55–0.75 R164 read. Lee and Na 2025 (arXiv 2512.17132, a full-wave model, not a measurement) find a
 monocot leaf transmits more green than a dicot's, thinner and with fewer air gaps. **So a grass blade
-transmits 0.63 to 1.0 of what it reflects in the visible, and the engine takes 0.8**
-(`geometry::k_grass_blade_transmission`), the middle of that range and the broadleaf's own rule
+transmits 0.63 to 1.0 of what it reflects in the visible (1.25 for the arctic grasses, whose
+reflectance is the lowest), and the engine takes 0.8**
+(`geometry::k_grass_blade_transmission`), the middle of the temperate range and the broadleaf's own rule
 (`kit.h`'s `k_leaf_transmission`): no read source puts a grass blade below a broadleaf. The reflectances
 agree with the blade's own albedo, which G141 grounded separately (`k_sward_leaf_albedo`, a mean of
 0.07). **Not read as numbers**: a grass leaf's transmittance by band (the green peak's against the red
@@ -993,6 +995,18 @@ the flora capability). From there it is the trees' leaves' path: the foliage byt
 flags word, the resolve's foliage functions, the traced hit's shading and the bounce's. Off, the default,
 a load is the bytes it was. A tuft's blade, the wetland plants and the meadow's herbs are not the
 sward's species and keep what their containers say (a herb's leaves transmit already, `kit.h`).
+
+**The species test is a trial's stand-in, not the finished shape.** A renderer feature keys on what
+an asset declares, never on which generator made it; the load's test of the generator section's kind
+is how a trial behind a switch gives the blade its optics without moving a cooked byte. So under the
+switch a material that declares its own optics is never overridden, and a two-sided thin part that
+declares none and is not the sward's (a tuft's blade, a wetland plant's, a glTF leaf with no
+`KHR_materials_diffuse_transmission`) gets nothing. **The finished shape is the cooked material
+declaring its own transmission**: a `blade` row in `kit.h`'s table of parts that transmit, so a sward's
+containers carry 0.8 in their alpha word as a leaf's do and the load and the early compile read a
+declaration and no kind. That moves `k_sward_version` and rebuilds every cooked sward, the forest
+staging's included, which is why it was not done in the night the trial landed; when the owner takes
+the blade's light, that change replaces the kind test and the switch together (row G237's open item).
 
 **The early compile knows it.** A scene whose only foliage is a sward compiles the foliage variant with
 the switch on; the early compile's worker reads a container's generator section (at most 256 bytes)

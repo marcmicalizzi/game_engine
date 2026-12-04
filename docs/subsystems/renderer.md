@@ -2354,7 +2354,8 @@ on (off by default, read at the load), a container whose generator section names
 has its two-sided materials that declare no optics take a grass leaf's 0.8 of what it reflects
 (`geometry::flora_blade_transmission`), so its blades, ribbons and cards take the light behind them
 by everything above; no cooked byte moves, and the early compile's worker reads the same rule. Off,
-a load is the bytes it was.
+a load is the bytes it was. The kind test is a trial's stand-in: the finished shape is the cooked
+material declaring its own transmission, which moves `k_sward_version` (the page has it).
 
 ## Reflections on smooth surfaces
 
