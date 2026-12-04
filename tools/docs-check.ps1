@@ -416,7 +416,7 @@ if (-not (Test-Path -LiteralPath $rootReadme)) {
       if ($ledgerInfo.Fenced[$i]) { continue }
       $line = $ledgerInfo.Lines[$i]
       if ($line -match '^##\s') {
-        $inLedger = ($line -match '^##\s+10\.8\s')
+        $inLedger = ($line -match '^##\s+10\.8(\s|$)')
         if ($inLedger) { $hasLedger = $true }
         continue
       }
