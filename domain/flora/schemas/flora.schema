@@ -784,7 +784,7 @@ struct Tree @version(3) {
 
 /// Grass ground cover (G90, docs/experiments/grass-sward.md). Dimensions come from the named
 /// species profile; budget controls sampled blades, never silently enlarges their near width.
-struct Sward @version(5) @additive(5) {
+struct Sward @version(6) @additive(5, 6) {
   /// tall_fescue, perennial_ryegrass, timothy, cocksfoot, wood_melick, wavy_hairgrass, bent, red_fescue,
   /// tufted_hairgrass, mat_grass (G137).
   species: string = "perennial_ryegrass"
@@ -853,6 +853,13 @@ struct Sward @version(5) @additive(5) {
   /// than 3n and a cluster's 64 vertices hold about twice the triangles. Off by default, which
   /// enters no key.
   shared_base: bool = false @since(5)
+  /// G261: each leaf stands on its shoot's erect sheath and leaves it at its species' own angle,
+  /// the youngest near upright and the oldest at the species' widest, bent by its own droop, in
+  /// place of today's lean and droop from the root. For the species whose stance was read
+  /// (red_fescue, mat_grass) and bent, given red fescue's; refused for the others. Off by
+  /// default, which enters no key. The reading: grass-kinds.md,
+  /// "A shoot that stands as its species does (G261)".
+  species_habit: bool = false @since(6)
 }
 
 

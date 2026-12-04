@@ -28,6 +28,9 @@ one coarse sliver a shoot (`sliver`, [the design](../../../docs/experiments/gras
 the candidate for a fine-leaved sward that covers its ground; cook it with `-Recipe` beside `tall-sod`
 to compare. `tall-sod-crown` (G256) is the same stand with one coarse sliver a crown (`coarse_crown`,
 [built and measured](../../../docs/experiments/grass-kinds.md#a-coarse-blade-a-crown-g256)).
+`short-sod-habit` (G261) is the short sod (bent) as 16,384 slivers a m² with a coarse sliver a
+crown, each leaf standing on its sheath at its species' angle (`species_habit`,
+[the reading](../../../docs/experiments/grass-kinds.md#a-shoot-that-stands-as-its-species-does-g261)).
 
 ## Dense cover and managed grass candidates
 

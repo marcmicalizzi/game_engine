@@ -852,6 +852,55 @@ The crown's blade (as G255's shoot's) stands on its first leaf's axis, the most 
 leaves (no droop), which may be part of why it reads taller. The near band's cost and this step are
 row G258; why the shared base slows the trace, and its attributes at the shared edge, row G259.
 
+### A shoot that stands as its species does (G261)
+
+**What was seen** (the forest proof of concept's need 191 (a), 2026-12-03): the short sod and the
+short tussock drawn as slivers cover their ground, but at 3 to 15 m each shoot's leaves splay flat
+round its base and the meadow reads as star-shaped rosettes. **Why, from the code**: a leaf's axis
+is a quadratic from its root, `up (t − droop t²) + heading (lean t²)`, with the outer leaves of a
+shoot given lean 0.9–1.25 and droop 0.65 (grass-sward.md calls these appearance choices, not
+species mechanics). A sliver is the chord of that axis, so a three-leaf shoot's oldest leaf lies
+69–74° from upright and its middle one about 47°, from the ground up: the rosette.
+
+**What was read** (2026-12-03, the fetch tools; status words as above):
+
+| Species | Stance | Source | Status |
+|---|---|---|---|
+| mat-grass | tufts "stiff, dense"; sheath "coriaceous, strongly ribbed"; blade 6–18 cm, tightly involute, hard, "spreading at right angles to sheath at maturity" | *Flora of New Zealand* V (2000), Gramineae, *Nardus stricta*, Manaaki Whenua – Landcare Research | read |
+| red fescue | the flag (topmost) leaf "held upright, or at less than a 45 degree angle out from the stem" | Go Botany, *Festuca rubra*, Native Plant Trust | read |
+| red fescue | blades "erect, stiffish or more or less lax" | *Festuca of North America* (DELTA) | excerpt, not used |
+| common bent | culms erect or geniculately ascending; blades 1–15 cm × 1–5 mm; no stance given | Kew GrassBase, *Agrostis capillaris* | read |
+| forage grasses | a canopy's mean blade angle follows from its height over its blade length (an exponential fit, cocksfoot and tall fescue) | Deckmyn, Nijs and Ceulemans 2000, *J. Exp. Bot.* 51:1467–1470 | excerpt, not used |
+
+No measured leaf angle in degrees was found for any of these species (see "Not read"). **What the
+reading gives** is the shape, not a distribution: a grass leaf is a sheath that stands with the
+shoot and a blade that leaves it at the collar; the young leaf stands, and the mature one spreads,
+to under 45° in red fescue and to a right angle in mat-grass, whose blade is hard and does not bend.
+Nothing read has a leaf leaving the ground flat.
+
+**Built** (`engine.flora.Sward` version 6, `species_habit`, off, left out of the canonical text when
+off, so no recipe that does not name it moves a key or a byte): each leaf rises straight up its
+sheath for a share of its axis, then its blade leaves at an angle from upright that runs from the
+species' youngest leaf's to its oldest's over the leaf's rank in its shoot, spread by ±8° (the draw
+the lean took, so every other choice of the leaf stays the one it had), and droops by its own share
+(`SwardHabit` in `sward.cpp`). The axis is still scaled to the leaf's length, so the leaf area and
+the cover stay; the sheath is drawn as the leaf's own width.
+
+| Species | Sheath, share of the leaf | Youngest / oldest blade from upright | Oldest's droop | From |
+|---|---|---|---|---|
+| red fescue | 0.25 (chosen) | 5° / 40° | 0.15 (chosen) | the 45° read; 40 so the spread stays under it |
+| bent | 0.25 (chosen) | 5° / 40° | 0.15 (chosen) | no stance read: red fescue's, the fine-leaved sod grass of the same communities (chosen) |
+| mat-grass | 0.30 (chosen) | 10° / 80° | 0 | the right angle read, held off the ground; hard, so no droop |
+
+Any other species is refused by name, since nothing was read for it. The flora case `sward habit: a
+shoot's leaves stand on its sheath at their species' angles` holds the key rule and the refusal,
+and, on the meadow's short sod as slivers, that today's oldest leaves all lie over 60° from upright
+and with the habit every leaf under 45° (the youngest under 15°), and that mat-grass's oldest lie
+past 45° and its youngest under 20°. The candidate recipe is
+`content/test-scenes/meadow/short-sod-habit.flora.json`: the short sod (bent) at 16,384 slivers a
+m² with a coarse sliver a crown and its habit. Whether it reads as grass at walking height is the
+owner's eye (below); its cost is G256's (the same triangles: only the axes move).
+
 ## Not read
 
 | Source | What it would have given |
@@ -868,6 +917,9 @@ row G258; why the shared base slows the trace, and its attributes at the shared 
 | Boulanger, Pattanaik and Bouatouch 2009, IEEE CG&A 29(1):32–41, and Boulanger's 2008 thesis (refused) | the transition distances and blend between geometry, slices and texture |
 | Sanders, GDC 2018 (only a garbled transcript); Horizon Forbidden West's vegetation | Horizon's grass shading and LOD, read |
 | Bremer and others 2011 (two papers), Lee and others 2011, *Crop Science* | turf reflectance by band, NDVI by mowing height and drought |
+| Deckmyn, Nijs and Ceulemans 2000, *J. Exp. Bot.* 51:1467–1470 (the catalogue page asked for a check a fetch cannot pass) | the fit of a canopy's mean blade angle to its height over its blade length, and its constants |
+| a 1968 survey of seven temperate forage grasses' foliage angles (the BES record refused) | mean foliage angles by species (an excerpt says they differed little) |
+| a leaf angle distribution study of natural plant populations, PMC4359433 (refused) | measured leaf inclinations, perhaps of grassland species |
 | Sandmeier and others 1998, *RSE* 66, full text; Kimes 1983 | a lawn's hot spot and forward scatter, by band |
 | maize and wheat leaf transmittance papers; Slapikas and others 2024 data; LOPEX93, ANGERS (licences unread) | a grass leaf's visible transmittance (G237 reads one first) |
 | Moeller 2008; Razmjoo and others 1995; the 1978 *Agronomy Journal* study of 62 bluegrass cultivars | shoots a dm² and leaves a tiller of a lawn by mowing height |

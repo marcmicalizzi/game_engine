@@ -75,6 +75,28 @@ void solve_crowns(const flora::Sward& recipe, assets::MeshData& out_mesh,
                   error);
   CHECK(report.sprays == 16384);
 }
+// G261: each near sliver leaf's chord, base midpoint to tip, as degrees from upright, by the
+// leaf's rank in its shoot (0 the youngest). One uncut leaf is one triangle, base first.
+std::vector<std::vector<f64>> chord_degrees_by_rank(const flora::Sward& recipe) {
+  assets::MeshData mesh;
+  flora::TreeLevels levels;
+  flora::TreeReport report;
+  std::string error;
+  REQUIRE_MESSAGE(flora::solve_sward(recipe, mesh, &report, &error, nullptr, &levels), error);
+  REQUIRE(levels.leaf_index_end / 3 == recipe.blades_m2);
+  std::vector<std::vector<f64>> by_rank(recipe.leaves_per_tiller);
+  for (u32 leaf = 0; leaf < recipe.blades_m2; ++leaf) {
+    const Vec3 a = mesh.positions[mesh.indices[leaf * 3]];
+    const Vec3 b = mesh.positions[mesh.indices[leaf * 3 + 1]];
+    const Vec3 tip = mesh.positions[mesh.indices[leaf * 3 + 2]];
+    const f64 x = static_cast<f64>(tip.x - (a.x + b.x) * .5f);
+    const f64 y = static_cast<f64>(tip.y - (a.y + b.y) * .5f);
+    const f64 z = static_cast<f64>(tip.z - (a.z + b.z) * .5f);
+    by_rank[leaf % recipe.leaves_per_tiller].push_back(std::atan2(std::sqrt(x * x + z * z), y) *
+                                                       57.29577951308232);
+  }
+  return by_rank;
+}
 // A case of minutes runs only when ENGINE_SWARD_LONG_CASES is 1 (flora.md, "Grass sward").
 bool sward_long_cases() {
   bool on = false;
@@ -292,4 +314,50 @@ TEST_CASE("sward cover: the crowns' and the shared base's covers from four views
     CHECK(crown > .7 * near);
     CHECK(crown < 1.3 * near);
   }
+}
+
+TEST_CASE("sward habit: a shoot's leaves stand on its sheath at their species' angles (G261)") {
+  // Off, the field enters no key: a recipe that does not name it keeps its text.
+  flora::FloraFile file;
+  file.species = "sward";
+  file.sward = ceiling_recipe("bent");
+  CHECK(flora::canonical_flora_json(file).find("species_habit") == std::string::npos);
+  file.sward.species_habit = true;
+  CHECK(flora::canonical_flora_json(file).find("\"species_habit\":true") != std::string::npos);
+  // Only for a species whose stance was read, and bent, which takes red fescue's.
+  std::string why;
+  flora::Sward p = ceiling_recipe("tall_fescue");
+  p.species_habit = true;
+  CHECK_FALSE(flora::sward_in_range(p, why));
+  CHECK(why.find("species_habit") != std::string::npos);
+  p.species = "mat_grass";
+  CHECK(flora::sward_in_range(p, why));
+  // The meadow's short sod (bent, three leaves a shoot, grown 0.15-0.5) as slivers. Today a
+  // shoot's oldest leaf lies 60 degrees or more from upright, round its root: the rosette.
+  p = ceiling_recipe("bent");
+  p.sliver = true;
+  p.leaves_per_tiller = 3;
+  p.growth_min = .15f;
+  p.growth = .5f;
+  p.species_habit = false;
+  const auto today = chord_degrees_by_rank(p);
+  CHECK(*std::min_element(today[2].begin(), today[2].end()) > 60);
+  // With its habit every leaf stands within red fescue's 45 degrees of upright (its oldest at
+  // 40, spread 8, on a sheath a quarter of its length), the youngest within 15.
+  p.species_habit = true;
+  const auto bent = chord_degrees_by_rank(p);
+  for (const auto& rank : bent)
+    CHECK(*std::max_element(rank.begin(), rank.end()) < 45);
+  CHECK(*std::max_element(bent[0].begin(), bent[0].end()) < 15);
+  // Mat-grass's oldest blades spread from the sheath near a right angle and its youngest stand,
+  // so its oldest leaves' chords lie past 45 degrees and its youngest under 20.
+  p = ceiling_recipe("mat_grass");
+  p.sliver = true;
+  p.species_habit = true;
+  const auto mat = chord_degrees_by_rank(p);
+  CHECK(*std::min_element(mat[3].begin(), mat[3].end()) > 45);
+  CHECK(*std::max_element(mat[0].begin(), mat[0].end()) < 20);
+  MESSAGE("oldest leaf's chord, median: bent today "
+          << today[2][today[2].size() / 2] << ", bent " << bent[2][bent[2].size() / 2]
+          << ", mat-grass " << mat[3][mat[3].size() / 2]);
 }

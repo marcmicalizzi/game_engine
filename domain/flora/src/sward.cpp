@@ -28,9 +28,33 @@ constexpr SwardProfile k_profiles[] = {
     {"tufted_hairgrass", .10f, .60f, .002f, .005f, 0, 0, "open panicle"},
     {"mat_grass", .04f, .30f, .0005f, .001f, 0, 0, "one-sided spike"},
 };
+// G261, `species_habit` (grass-kinds.md, "A shoot that stands as its species does (G261)"): the
+// share of a leaf's length its erect sheath holds, the angle from upright at which the blade
+// leaves it for a shoot's youngest leaf and for its oldest, and the oldest's droop. Mat-grass's
+// blades are hard and spread at right angles to the sheath at maturity (Flora of New Zealand V);
+// red fescue's top leaf stands upright or under 45 degrees from the stem (Go Botany); bent's
+// stance was not read and takes red fescue's. The sheath's share and the droop are chosen.
+struct SwardHabit {
+  std::string_view species;
+  f64 sheath, young_deg, old_deg, droop;
+};
+constexpr SwardHabit k_habits[] = {
+    {"red_fescue", .25, 5, 40, .15},
+    {"bent", .25, 5, 40, .15},
+    {"mat_grass", .30, 10, 80, 0},
+};
+constexpr f64 k_habit_jitter_deg = 8;  // chosen: a leaf's own spread about its rank's angle
+const SwardHabit* sward_habit(std::string_view species) noexcept {
+  for (const SwardHabit& h : k_habits)
+    if (h.species == species) return &h;
+  return nullptr;
+}
 struct Blade {
   D3 root, heading;
   f64 length, width, lean, droop, twist;
+  // G261: with a sheath, the leaf rises straight for `sheath` of its axis and its blade leaves at
+  // the angle whose sine and cosine these are; with none, today's lean and droop from the root.
+  f64 sheath = 0, collar_sin = 0, collar_cos = 1;
   f64 tip = 1;
   u32 group;
   u8 hue, age;
@@ -58,10 +82,18 @@ Axis blade_axis(const Blade& b) {
   f64 arc = 0;
   for (u32 r = 0; r <= rows; ++r) {
     const f64 t = static_cast<f64>(r) / rows;
-    const D3 p = k_up * (t - b.droop * t * t) + b.heading * (b.lean * t * t);
+    D3 p = k_up * (t - b.droop * t * t) + b.heading * (b.lean * t * t);
+    D3 tangent = k_up * (1 - 2 * b.droop * t) + b.heading * (2 * b.lean * t);
+    if (b.sheath > 0) {
+      // G261: up the sheath, then the blade from its top at the collar's angle, drooping.
+      const f64 s = b.sheath, u = t <= s ? 0 : (t - s) / (1 - s);
+      p = k_up * std::min(t, s) +
+          (k_up * (u * b.collar_cos - b.droop * u * u) + b.heading * (u * b.collar_sin)) * (1 - s);
+      tangent = t <= s ? k_up : k_up * (b.collar_cos - 2 * b.droop * u) + b.heading * b.collar_sin;
+    }
     if (r != 0) arc += length_of(p - axis.point.back());
     axis.point.push_back(p);
-    axis.tangent.push_back(normalized(k_up * (1 - 2 * b.droop * t) + b.heading * (2 * b.lean * t)));
+    axis.tangent.push_back(normalized(tangent));
     axis.normal.push_back(normalized(cross(b.heading, k_up)));
     axis.arc.push_back(arc);
   }
@@ -221,6 +253,8 @@ bool sward_in_range(const Sward& p, std::string& error) {
     field = "blades_m2 (16..1024, or 16..32768 with sliver)";
   else if ((p.coarse_crown || p.shared_base) && !p.sliver)
     field = "coarse_crown and shared_base (each needs sliver)";
+  else if (p.species_habit && sward_habit(p.species) == nullptr)
+    field = "species_habit (red_fescue, bent or mat_grass)";
   else if (!(p.density >= .0625f && p.density <= 1))
     field = "density (0.0625..1)";
   else if (!(p.growth >= 0 && p.growth <= 1))
@@ -280,6 +314,7 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
     return false;
   }
   const auto& profile = *sward_profile(p.species);
+  const SwardHabit* habit = p.species_habit ? sward_habit(p.species) : nullptr;  // G261
   const u32 area = static_cast<u32>(p.cell_m * p.cell_m);
   const u32 count = std::max(2u, static_cast<u32>(p.blades_m2 * area * p.density));
   const u32 group_side = 4u * static_cast<u32>(p.cell_m);
@@ -416,8 +451,23 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
                    rng.unit());
     const f64 outer =
         !turf && p.leaves_per_tiller > 1 ? static_cast<f64>(leaf) / (p.leaves_per_tiller - 1) : 0;
-    b.lean = .2 + .7 * outer + .35 * rng.unit();
-    b.droop = .65 * outer;
+    const f64 lean_draw = rng.unit();
+    if (habit != nullptr) {
+      // G261: the shoot's youngest leaf (`outer` 0) near upright, its oldest at the species'
+      // widest, each spread about its rank's angle; the same draw as the lean, so the rest of
+      // the leaf's choices are the ones it had.
+      const f64 deg = std::clamp(
+          lerp(habit->young_deg, habit->old_deg, outer) + (2 * lean_draw - 1) * k_habit_jitter_deg,
+          0.0, 85.0);
+      b.collar_sin = det::sin(deg * (k_pi / 180));
+      b.collar_cos = det::cos(deg * (k_pi / 180));
+      b.sheath = habit->sheath;
+      b.lean = 0;
+      b.droop = habit->droop * outer;
+    } else {
+      b.lean = .2 + .7 * outer + .35 * lean_draw;
+      b.droop = .65 * outer;
+    }
     b.twist = .2 * rng.symmetric();
     b.hue = static_cast<u8>(102 + rng.next() % 52);
     b.age = rng.unit() < static_cast<f64>(p.straw_share) ? 255 : 0;
