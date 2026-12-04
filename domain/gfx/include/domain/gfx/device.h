@@ -81,9 +81,10 @@ struct DeviceFeatures {
   // VK_EXT_debug_utils is enabled on the instance (DeviceOptions::debug_messenger, where the loader
   // has it): command-buffer labels can be recorded (RenderGraph::set_labels, R219).
   bool debug_labels = false;
-  // The fragment stage has the subgroup's ballot and shuffle, in groups of at least four
-  // (VkPhysicalDeviceSubgroupProperties; Vulkan promises them for compute alone): the bounce's
-  // read shared across a quad (`renderer.gi.quad_share`, R299) is set only where it is true.
+  // The fragment stage has the subgroup's ballot and shuffle, in groups of at least four, and the
+  // basic and arithmetic operations the same modules declare (VkPhysicalDeviceSubgroupProperties;
+  // Vulkan promises them for compute alone): the bounce's read shared across a quad
+  // (`renderer.gi.quad_share`, R299) is set only where it is true.
   bool fragment_subgroup_shuffle = false;
   bool memory_budget = false;  // VK_EXT_memory_budget: Device::memory_budget() reports real
                                // numbers rather than heap sizes alone

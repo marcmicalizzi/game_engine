@@ -1160,7 +1160,9 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
   impl->features.shader_int64 = true;
   {
     // R299: the fragment stage's subgroup ballot and shuffle (the bounce's read shared across a
-    // quad, gi_cache.slang). Vulkan 1.1 promises them for compute alone.
+    // quad, gi_cache.slang). Vulkan 1.1 promises them for compute alone. The `_quad` modules
+    // also declare GroupNonUniformArithmetic (the count's `WaveActiveSum`, folded out of the
+    // pipeline when the count is off, but the capability is the module's), so it is asked too.
     VkPhysicalDeviceSubgroupProperties subgroup{};
     subgroup.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
     VkPhysicalDeviceProperties2 properties{};
@@ -1168,7 +1170,8 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
     properties.pNext = &subgroup;
     vkGetPhysicalDeviceProperties2(h.physical, &properties);
     const VkSubgroupFeatureFlags wanted =
-        VK_SUBGROUP_FEATURE_BALLOT_BIT | VK_SUBGROUP_FEATURE_SHUFFLE_BIT;
+        VK_SUBGROUP_FEATURE_BASIC_BIT | VK_SUBGROUP_FEATURE_BALLOT_BIT |
+        VK_SUBGROUP_FEATURE_SHUFFLE_BIT | VK_SUBGROUP_FEATURE_ARITHMETIC_BIT;
     impl->features.fragment_subgroup_shuffle =
         (subgroup.supportedStages & VK_SHADER_STAGE_FRAGMENT_BIT) != 0 &&
         (subgroup.supportedOperations & wanted) == wanted && subgroup.subgroupSize >= 4;

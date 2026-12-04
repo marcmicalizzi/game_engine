@@ -340,7 +340,11 @@ defines `RESOLVE_GI_QUAD`, includes its base module and then `gi_quad.slang`. Th
 with one (`resolve_quad_module`, `scene_renderer.cpp`) only where `renderer.gi.quad_share` is on
 **and** the device's fragment stage has the ballot and shuffle in groups of at least four
 (`gfx::DeviceFeatures::fragment_subgroup_shuffle`, read from `VkPhysicalDeviceSubgroupProperties`
-at device creation, because Vulkan promises them for compute alone). Any other combination, a
+at device creation, because Vulkan promises them for compute alone). The flag asks for the basic and
+arithmetic operations as well: the `_quad` modules' SPIR-V declares `GroupNonUniformShuffle` and
+`GroupNonUniformArithmetic` beside the `GroupNonUniform` and `GroupNonUniformBallot` every resolve
+module already declares, and the count's `WaveActiveSum` is what brings the arithmetic in, folded
+out of the pipeline with the count off but still a capability of the module. Any other combination, a
 device without the capability, the resolve by classes (R151) and the early compile keep their
 module and read as before, which is the same picture.
 
@@ -482,7 +486,11 @@ default.
 
 Whether the fifth to a third of the probes is a fifth of the read's milliseconds is the pair's to
 say (three interleaved standing pairs, share off and on in one binary, a capture a side, watts):
-**owed**, for the clock (the window was R304's first and the rows behind it).
+**owed**, for the clock (the window was R304's first and the rows behind it). Owed beside it: the
+`_quad` pipelines' register count and local memory against their base modules'
+(`ENGINE_PIPELINE_STATISTICS=1`; the shared read keeps sixteen words of exchanged cells and, with
+the count on, the lane's own eight corners live across the walk), since a share that costs the
+forest's resolve a warp an SM can lose more than its probes return.
 
 ### The case
 
@@ -499,7 +507,12 @@ off, then on): the share takes 5 to 18 % of the probes on fixtures built to agre
 query), the bounce is unavailable and the case says so and returns; its partner, `gi cache: the
 read is shared across a quad only where the fragment stage can`, holds the switch to the
 capability (`fragment_subgroup_shuffle` false, the share off whatever the tunable says) on every
-machine, with no device.
+machine, with no device. The case's fixtures select `visibility_resolve_rt_quad` alone (the count
+words it holds are written only by a `_quad` module, so a fixture that fell back to a base module
+would fail it); the forest's `_quad` module is held only by the forest flights' `apart` and
+`cells_apart`, which compare the shared terms with the lane's own in the count's specialization.
+And the fixtures draw at even sizes through a full-screen triangle, so no group of the case has a
+helper lane: the helper argument above is by reading, not by the case.
 
 **The case fails without the agreement.** With the agreement ballot taken out (every whole group
 shares, agreeing or not: `agree = ... || true` in `gi_quad_read_level`), the box drew 26 104 colour
