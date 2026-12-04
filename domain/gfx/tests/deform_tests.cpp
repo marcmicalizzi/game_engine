@@ -1679,6 +1679,8 @@ TEST_CASE("deform: a live water body stands at the bed plus the depth its state 
     Vec3 normal{};
     bool interior = false;  // wet with all four neighbours wet: the central difference
   };
+  // The rule's mirror; systems/water_live/tests/live_front.h's `vertex_height` mirrors it in double
+  // for W250's measurement, and changes with it.
   const auto expected = [&](const Vector<f32>& h, const Vector<f32>& b, f32 rx, f32 rz) {
     const f32 fx = std::floor((rx - grid.origin_x) / grid.cell_m);
     const f32 fz = std::floor((rz - grid.origin_z) / grid.cell_m);

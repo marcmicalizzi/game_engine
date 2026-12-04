@@ -5,8 +5,10 @@
 // tick of the world leaves a freshly wet cell beside the water it came from, and how far that
 // moves the edge the drawn body shows in the frame it wets. The body draws each vertex by
 // `live_water_vertex` (domain/gfx/shaders/deform.slang): `vertex_height` below is that rule in
-// double, the datum's level zero, so the edge it draws is the one the frame draws to the
-// arithmetic's last bits. The water is the dam break of content/test-scenes/live-water-drawn and
+// double, the datum's level zero, so the edge it draws is the frame's up to the float shader's
+// rounding. It is a third copy of the rule (after the shader and deform_tests.cpp's float mirror,
+// which names this file): a change to the rule changes it too, or these numbers go stale with no
+// case failing. The water is the dam break of content/test-scenes/live-water-drawn and
 // the hollow of content/test-scenes/live-water-hollow, stepped a tick a frame (the world's own rate
 // at 60 frames a second) on the reference (live_front_tests.cpp) and on the card
 // (live_front_device_tests.cpp); each frame the state is read back and measured, so every number
@@ -67,9 +69,10 @@ inline constexpr i32 k_step[6][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}, {1, -1}, 
 // candidate W250 measured and did not build: a wet cell much thinner than a deeper wet neighbour
 // whose level stands over its own by more than the bed rises to it, with no deeper water ahead of
 // it, is drawn part way from where it would stand dry to its level, by twice its depth over that
-// deficit, so the edge moves on as the cell fills instead of stepping when it wets. It halves the
-// dam break's steps and moves the hollow's edge back in frames where the rule as built never does
-// (the page has the numbers), so it is kept here only as the measured alternative.
+// deficit, so the edge moves on as the cell fills instead of stepping when it wets. It takes the
+// dam break's steps of half a cell or more from 42 frames to 2 and moves the hollow's edge back in
+// frames where the rule as built never does (the page has the numbers), so it is kept here only as
+// the measured alternative.
 enum class Rule : u8 { as_built = 0, fresh_front = 1 };
 
 // The vertex at cell (x, z)'s centre, by `rule`.

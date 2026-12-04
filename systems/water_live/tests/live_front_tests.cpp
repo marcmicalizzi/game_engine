@@ -64,8 +64,8 @@ TEST_CASE("water_live: a dam break's fresh cells and the drawn edge, on the refe
   CHECK(built.jumps > 0);
   CHECK(built.tracks[0].frames > 200);
   CHECK(built.tracks[0].last_at > built.tracks[0].first_at + 20.0);
-  // As built, no contour of the break's line ever moves back towards the dam (2026-12-03): what
-  // the candidate was dropped for doing on the hollow.
+  // As built, no contour of the break's line ever moves back towards the dam (2026-12-03); the
+  // candidate does not either here: the hollow's case below tells the two apart.
   for (const Track& t : built.tracks)
     CHECK(t.retreats == 0u);
 }
@@ -85,4 +85,9 @@ TEST_CASE("water_live: a hollow's fresh cells and the drawn edge, on the referen
   CHECK(built.wettings > 0);
   CHECK(built.jumps > 0);
   CHECK(built.source_cells > 0);
+  // What the candidate was dropped for (2026-12-03): as built no contour of the hollow's line moves
+  // back, and with the candidate its drawn edge does (6 frames on the reference).
+  for (const Track& t : built.tracks)
+    CHECK(t.retreats == 0u);
+  CHECK(fresh.tracks[0].retreats > 0u);
 }

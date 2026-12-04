@@ -102,4 +102,6 @@ TEST_CASE("water_live: a hollow's fresh cells and the drawn edge, on the card") 
   CHECK(m.wettings > 0);
   CHECK(m.jumps > 0);
   CHECK(m.source_cells > 0);
+  for (const Track& t : m.tracks)
+    CHECK(t.retreats == 0u);  // as on the reference
 }
