@@ -1012,7 +1012,35 @@ word over it with it, so it started the plain module. Since R267 a placement gen
 tiles hand meshes, a generator's file the scene names counts as a generated mesh as a handed recipe
 does, and a file the scene's entry samples or projects is never passed over. A wrong guess's line now
 names the module's facts that differed ("differs in module, stochastic"), not only that the module did.
+On the meadow, batch 83's gated `engine-view` started `..._stochastic` and drew the plain module on
+all three of its loads ("differs in module, hash"); this row's took the early pipeline on all eleven
+(mismatched 0). `ground-by-place` is held by the counts alone: its oak and boulder are not committed.
 
+**What it costs and how it looks** (2026-12-03 and 04, msvc-release on the RTX 5090, a busy machine:
+the quiet gate was never met, other processes 46–68 % of the CPU, so every number is an upper bound).
+The meadow cooked by `tools/sward-cook.ps1` (one variant), the owner's settings with `--terrain-far 0
+--time-of-day 15 --time-rate 0`, the meadow's camera path flown three times a flight and the last two
+read, `ENGINE_PIPELINE_STATISTICS=1` on both sides; three pairs, off then on:
+
+| Pair | Frame median, ms | Traced primaries, ms | Resolve, ms | Board, W |
+|---|---|---|---|---|
+| a | 21.72 → 21.93 | 9.41 → 9.04 | 5.87 → 5.85 | 351 → 353 |
+| b | 21.49 → 22.95 | 9.14 → 10.68 | 5.76 → 5.96 | 351 → 376 |
+| c | 21.72 → 22.98 | 9.21 → 10.70 | 5.87 → 5.91 | 349 → 377 |
+
+The resolve's fragment stage is 168 registers on both sides: the same pipeline, since the meadow's
+birches already make the scene foliage. The resolve moves by 0.0 to 0.2 ms; the growth is in the
+traced pass, in two pairs of three and there only from the path's second flight on (its first flight
+read 9.14 and 9.36 ms on), so it is not yet a cost to quote: a quiet pair and the reason are row R313.
+The picture moves a great deal: a still at 15:00 off against on, FLIP mean 0.15 (the blades' shaded
+sides take light); low behind the grass at 18:00, FLIP mean 0.48, the blades' backs from near black to
+a lit green. Off draws what main draws within main's own run-to-run spread at that still (PSNR 67.8
+against main's 68.3 between two of its own runs; neither binary is byte-stable there).
+
+## Not read
+
+| Source | What it would have given |
+|---|---|
 | Svobodová and others 2013, full text (the PDF would not parse) | red fescue tillers by subspecies and year, the tiller weights |
 | Pavlů and others 2006, *Grass Forage Sci.* 61:42–51 (the PDF would not parse) | tillers a m² in an *Agrostis capillaris* and red fescue grassland under intensive and extensive grazing |
 | Brougham 1958, *Aust. J. Agric. Res.* (refused) | the leaf area index for 95 % interception, 7.1 for ryegrass (an excerpt, not used) |

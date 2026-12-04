@@ -1350,7 +1350,12 @@ std::string stochastic_pack(const test::TempDir& tmp) {
   REQUIRE(io::write_file(dir + "/pack.json",
                          R"({"format":"engine.materials.pack/1","name":"t","version":"1",)"
                          R"("roles":{"rock/granite":{"tile_m":1,"sampling":"stochastic",)"
-                         R"("maps":{"base_color":{"file":"rock/granite/base_color.png"}}}}})") ==
+                         R"("normal_convention":"opengl","maps":{)"
+                         R"("base_color":{"file":"rock/granite/base_color.png"},)"
+                         R"("normal":{"file":"rock/granite/base_color.png"},)"
+                         R"("roughness":{"file":"rock/granite/base_color.png"},)"
+                         R"("metallic":{"file":"rock/granite/base_color.png"},)"
+                         R"("height":{"file":"rock/granite/base_color.png"}}}}})") ==
           io::Status::Ok);
   return dir;
 }
