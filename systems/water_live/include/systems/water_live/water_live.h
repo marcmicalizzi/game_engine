@@ -5,9 +5,9 @@
 // The water's shallow-water step on the card: domain/water_state's reference scheme as a compute
 // shader in single precision (shaders/water_step.slang), the smallest host code that runs it on a
 // device, its device cases against the reference and its bench. It is the capability that will
-// run the water's state in a scene: live_water.h holds a scene's domain (W191, 2026-11-27), which draws
-// nothing yet. docs/subsystems/water_live.md is the contract; the
-// measurements are docs/experiments/water-step-on-the-card.md.
+// run the water's state in a scene: live_water.h holds a scene's domain (W191, 2026-11-27), which
+// draws nothing yet. docs/subsystems/water_live.md is the contract; the measurements are
+// docs/experiments/water-step-on-the-card.md.
 //
 // Scaffolded by tools/new-capability.ps1. The module is additive by construction: nothing under
 // core/ or foundation/, the render graph, the scheduler, or another capability is edited to add
@@ -82,15 +82,12 @@ struct StepParams {
   f32 dry_depth_m = 1e-9f;
   f32 max_dt = 0.0f;        // 0: fold the ledger's sums in and choose no step (a flush)
   f32 source_scale = 1.0f;  // this step applies source * dt * source_scale (set_source's clock)
-  u32 pad = 0;
+  u32 edges = 0;    // each edge's water_state::Edge, four bits an edge, west in the lowest (W251)
   u64 faces_x = 0;  // with k_flag_stored_faces: (nx + 1) * ny faces of four floats
   u64 faces_y = 0;  // nx * (ny + 1) faces
+  u64 ghosts = 0;   // the baked edges' values, their ghosts' speeds and their ghosts (W251)
 };
 
-inline constexpr u32 k_flag_west_open = 1u;
-inline constexpr u32 k_flag_east_open = 2u;
-inline constexpr u32 k_flag_south_open = 4u;
-inline constexpr u32 k_flag_north_open = 8u;
 inline constexpr u32 k_flag_manning = 16u;
 inline constexpr u32 k_flag_source = 32u;
 inline constexpr u32 k_flag_compensate = 64u;
@@ -109,8 +106,9 @@ struct StepOptions {
   bool stored_faces = false;
 };
 
-/// The open edges' sums are kept one an edge (W228), in this order: west (least x), east, south
-/// (least y), north; the order of the k_flag_*_open bits and of live_water.h's `EdgeSide`.
+/// The edges' sums are kept one an edge (W228), in this order: west (least x), east, south (least
+/// y), north; the order of StepParams::edges' nibbles, of water_state's per-edge arrays and of
+/// live_water.h's `EdgeSide`.
 inline constexpr u32 k_edge_count = 4;
 
 /// A workgroup's record (`WaterPartial`): the largest |u| + c and |v| + c of the state it wrote
@@ -154,8 +152,8 @@ struct Ledger {
   u64 steps = 0;
 };
 
-/// The state's buffers as one graph imported them (`DeviceStep::record_ticks`): what a reader in the
-/// same graph declares its reads on, so the graph orders it after the step.
+/// The state's buffers as one graph imported them (`DeviceStep::record_ticks`): what a reader in
+/// the same graph declares its reads on, so the graph orders it after the step.
 struct StepImports {
   gfx::RgBuffer state[2];
   gfx::RgBuffer bed;
@@ -207,6 +205,13 @@ class DeviceStep {
   /// what rounding left out of each cell's depth (plane 3) and adds it to the next step's amount.
   bool set_source(std::span<const f64> source_m_per_s, u32 every = 1, bool compensate = false,
                   std::string* error = nullptr);
+  /// What each baked edge imposes (W251), water_state::Inputs' two arrays: a flux edge's discharge
+  /// in, m^3/s, and a stage edge's level, m, which the card holds less `datum_m` (set_bed's datum),
+  /// rounded once. Read only for an edge of that kind; refused as the reference refuses them (a
+  /// negative or unbounded discharge, an unbounded level). Both start at zero.
+  bool set_edges(const std::array<f64, water_state::k_edge_count>& discharge_m3_per_s,
+                 const std::array<f64, water_state::k_edge_count>& level_m, f64 datum_m,
+                 std::string* error = nullptr);
 
   /// Adds `count` steps of min(stable step, max_dt) seconds to `graph`: per step a pass choosing
   /// the step's length and the ledger's sums (one workgroup) and a pass stepping every cell. Once
@@ -272,13 +277,17 @@ class DeviceStep {
   u32 groups_x_ = 0;
   u32 groups_y_ = 0;
   u32 flags_ = 0;
-  u32 current_ = 0;  // the state copy that holds the state
+  u32 edges_ = 0;             // StepParams::edges
+  bool ghost_edges_ = false;  // a flux, stage or critical edge: edges_main runs each step
+  u32 current_ = 0;           // the state copy that holds the state
   gfx::ShaderModuleHandle module_;
   gfx::ComputePipeline prime_;
   gfx::ComputePipeline dt_;
   gfx::ComputePipeline update_;
   gfx::ComputePipeline faces_x_;
   gfx::ComputePipeline faces_y_;
+  gfx::ComputePipeline edges_pipeline_;
+  gfx::BufferResource ghosts_;  // the edges' values, their ghosts' speeds and their ghosts
   gfx::BufferResource state_[2];
   gfx::BufferResource bed_;
   gfx::BufferResource manning_;

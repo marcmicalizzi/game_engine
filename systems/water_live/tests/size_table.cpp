@@ -5,7 +5,9 @@
 
 using namespace engine;
 
-ENGINE_EXPECT_SIZE(120, 8, water_live::StepParams);
+// W251: the pad word became each edge's kind and the baked edges' ghost buffer's address was
+// added, 120 to 128 bytes, the push constants' guaranteed limit.
+ENGINE_EXPECT_SIZE(128, 8, water_live::StepParams);
 // W228: a record keeps each open edge's sum apart; its three pad floats became three of the four,
 // so it stays 32 bytes a workgroup.
 ENGINE_EXPECT_SIZE(32, 4, water_live::WaterPartial);

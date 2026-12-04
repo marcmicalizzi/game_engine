@@ -2,10 +2,10 @@
   "format": "engine.structure-raise.v1",
   "name": "W251",
   "reason": "W229 and W251: the six edge kinds, their derivation and their closed-form cases (water_state.md), and the baked edges on the card (water_live.md)",
-  "date": "2026-12-03",
+  "date": "2026-12-04",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/water_live.md": 1948,
+    "page:docs/subsystems/water_live.md": 3031,
     "page:docs/subsystems/water_state.md": 8486
   }
 }

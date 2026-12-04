@@ -7,9 +7,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
-#include <vector>
 #include <shaders/water_step.spv.h>
 #include <string_view>
+#include <vector>
 
 using namespace engine;
 
@@ -29,6 +29,8 @@ TEST_CASE("water_live: the mirrored structs keep the shader's offsets") {
   CHECK(offsetof(water_live::StepParams, source_scale) == 96u);
   CHECK(offsetof(water_live::StepParams, faces_x) == 104u);
   CHECK(offsetof(water_live::StepParams, faces_y) == 112u);
+  CHECK(offsetof(water_live::StepParams, edges) == 100u);   // the baked edges' kinds (W251)
+  CHECK(offsetof(water_live::StepParams, ghosts) == 120u);  // and their ghosts
   CHECK(offsetof(water_live::WaterPartial, roundoff_m3) == 12u);
   CHECK(offsetof(water_live::WaterPartial, open_m3) == 16u);  // four edges' sums (W228)
   CHECK(offsetof(water_live::WaterLedger, roundoff_hi) == 16u);

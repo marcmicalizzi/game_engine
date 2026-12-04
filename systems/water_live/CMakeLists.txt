@@ -12,7 +12,7 @@
 # so the edge is declared: with that capability switched off, this one is switched off too.
 engine_capability_requires(water_live water_state)
 
-# The step's shader (shaders/water_step.slang), five entries in one module. `-fp-mode precise` is
+# The step's shader (shaders/water_step.slang), six entries in one module. `-fp-mode precise` is
 # what puts SPIR-V's NoContraction on every float operation: Slang 2026.17's `precise` alone, with
 # -emit-spirv-directly, emits none (docs/experiments/water-step-on-the-card.md, "Contraction").
 engine_shaders(NAME water_live SOURCES shaders/water_step.slang FLAGS -fp-mode precise)
@@ -29,10 +29,12 @@ engine_module_tests(NAME water_live
   SOURCES tests/water_live_tests.cpp tests/water_live_device_tests.cpp tests/live_water_tests.cpp
     tests/live_water_device_tests.cpp tests/size_table.cpp tests/live_water_meets_tests.cpp
     tests/live_front_tests.cpp tests/live_front_device_tests.cpp
+    tests/water_live_edge_device_tests.cpp
   # scene_gen: the drawn front's measurement (W250, tests/live_front.h) makes the hollow's ground
   # from its ridges and basins, the waves' own arithmetic.
   DEPS scene_gen
-  DEVICE_FILES water_live_device_tests.cpp live_water_device_tests.cpp live_front_device_tests.cpp)
+  DEVICE_FILES water_live_device_tests.cpp live_water_device_tests.cpp live_front_device_tests.cpp
+    water_live_edge_device_tests.cpp)
 # The SPIR-V case reads the embedded module, and the device cases hold it to the reference.
 if(TARGET engine_water_live_tests AND TARGET engine_shaders_water_live)
   target_link_libraries(engine_water_live_tests PRIVATE engine_shaders_water_live)

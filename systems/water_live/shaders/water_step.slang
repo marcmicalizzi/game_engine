@@ -4,8 +4,8 @@
 // reconstruction of Audusse, Bouchut, Bristeau and Sainte-Marie (2016), (3.1)-(3.5), over the
 // central-upwind flux of Bollermann, Chen, Kurganov and Noelle (2014), (2.8) with (2.13)-(2.14);
 // the bed at cell centres and a face's bed the larger of its two; a velocity of zero below the dry
-// depth; Manning's friction taken implicitly; sources and sinks; closed and open edges; and the
-// water's ledger. Every expression is written in the reference's own order, operand for operand.
+// depth; Manning's friction taken implicitly; sources and sinks; the reference's six kinds of edge
+// (a wall, open, outflow-only, flux, stage, critical; W229, W251); and the water's ledger. Every expression is written in the reference's own order, operand for operand.
 //
 // **Each cell gathers.** `update_main` computes the fluxes through a cell's four faces from its
 // neighbours and writes its new state into the other copy: no scatter, no atomic, a fixed order. A
@@ -47,16 +47,13 @@ struct WaterStepParams {
   float dry_depth_m;
   float max_dt;
   float source_scale;  // this step applies source * dt * source_scale (a coarser clock: N, or 0)
-  uint pad;
+  uint edges;          // each edge's kind (k_edge_* below), four bits an edge, west in the lowest
   uint64_t faces_x;  // with k_flag_stored_faces: (nx + 1) * ny faces of four floats, face f west of cell f
   uint64_t faces_y;  // nx * (ny + 1) faces, row r south of cell row r
+  uint64_t ghosts;   // the baked edges' ghosts (edges_main, below), or unused
 };
 [[vk::push_constant]] ConstantBuffer<WaterStepParams> g_step;
 
-static const uint k_flag_west_open = 1u;
-static const uint k_flag_east_open = 2u;
-static const uint k_flag_south_open = 4u;
-static const uint k_flag_north_open = 8u;
 static const uint k_flag_manning = 16u;
 static const uint k_flag_source = 32u;
 // The source's remainder kept per cell (state plane 3): what rounding did not add to the depth is
@@ -67,9 +64,28 @@ static const uint k_flag_compensate = 64u;
 // in place of each cell computing its own four (the two forms must give the same bytes).
 static const uint k_flag_stored_faces = 128u;
 
-// What crosses the open edges is kept one sum an edge (W228), in this order: west, east, south,
-// north (the k_flag_*_open bits' order), so no edge's share is lost in another's.
+// What crosses the edges is kept one sum an edge (W228), in this order: west, east, south, north
+// (the order of the kinds' nibbles in `edges`), so no edge's share is lost in another's.
 static const uint k_edge_count = 4u;
+
+// An edge's kind, water_state::Edge's numbers (water_state.md, "Edges"; W229, W251).
+static const uint k_edge_closed = 0u;
+static const uint k_edge_open = 1u;
+static const uint k_edge_outflow = 2u;
+static const uint k_edge_flux = 3u;
+static const uint k_edge_stage = 4u;
+static const uint k_edge_critical = 5u;
+
+uint edge_kind(uint e) { return (g_step.edges >> (4u * e)) & 15u; }
+
+// Whether any edge has a ghost of its own (flux, stage, critical): then edges_main runs before
+// each step's length and the ghosts' speeds join it.
+bool any_ghost_edge() {
+  [ForceUnroll]
+  for (uint e = 0u; e < k_edge_count; ++e)
+    if (edge_kind(e) >= k_edge_flux) return true;
+  return false;
+}
 
 // A workgroup's record: the largest |u| + c and |v| + c of the state it wrote, and the volumes its
 // cells added to the ledger in that step (m^3). Mirrored by water_live::WaterPartial.
@@ -326,6 +342,222 @@ float2 cell_speeds(float h, float hu, float hv) {
   return float2(au, av);
 }
 
+// ---- the edges (W229, W251) -------------------------------------------------------------------
+//
+// The reference's edges (domain/water_state, "Edges"), kept apart from the interior's faces. A
+// wall, an open edge and an outflow-only edge are the cell against itself with its normal velocity
+// negated, kept, or kept where it points out and negated where it points in. A flux, stage or
+// critical edge has a ghost an edge cell, which edges_main writes once a step from the state the
+// faces read, before the step's length, as the reference's ghost_edges does.
+//
+// `ghosts` holds float4s: [0] each edge's value (a flux edge's discharge in, m^3/s; a stage edge's
+// level from the grid's datum, m), written by the host; [1] the ghosts' fastest |u| + c across x
+// faces and y faces; then a ghost an edge cell, west's ny, east's ny, south's nx, north's nx, each
+// (depth, velocity along the face's axis, velocity across it, 0).
+
+uint ghost_slot(uint e, uint k) {
+  const uint nx = g_step.nx;
+  const uint ny = g_step.ny;
+  const uint base = e == 0u ? 0u : e == 1u ? ny : e == 2u ? 2u * ny : 2u * ny + nx;
+  return 2u + base + k;
+}
+
+uint edge_cell(uint e, uint k) {
+  const uint nx = g_step.nx;
+  const uint ny = g_step.ny;
+  if (e == 0u) return k * nx;
+  if (e == 1u) return k * nx + nx - 1u;
+  if (e == 2u) return k;
+  return (ny - 1u) * nx + k;
+}
+
+// The face between edge e's cell c (its k-th) and its ghost; cn and ct the cell's velocities along
+// the face's axis and across it. The reference's edge_face_x and edge_face_y.
+Face edge_face(float g, uint e, uint k, Cell c, float cn, float ct) {
+  const uint kind = edge_kind(e);
+  const bool first = e == 0u || e == 2u;  // the ghost is the face's west or south side
+  if (kind <= k_edge_outflow) {
+    float sign = kind == k_edge_open ? 1.0 : -1.0;
+    if (kind == k_edge_outflow) sign = (first ? cn <= 0.0 : cn >= 0.0) ? 1.0 : -1.0;
+    precise float gn = sign * cn;
+    if (first) return face(g, c.h, c.z, gn, ct, c.h, c.z, cn, ct);
+    return face(g, c.h, c.z, cn, ct, c.h, c.z, gn, ct);
+  }
+  const float4 gh = ((float4*)g_step.ghosts)[ghost_slot(e, k)];
+  if (first) return face(g, gh.x, c.z, gh.y, gh.z, c.h, c.z, cn, ct);
+  return face(g, c.h, c.z, cn, ct, gh.x, c.z, gh.y, gh.z);
+}
+
+// A cell's conveyance h^(5/3) / n, the reference's form and order; zero when dry.
+float conveyance(uint i) {
+  const float h = ((float*)g_step.state_in)[i];
+  if (!(h >= g_step.dry_depth_m)) return 0.0;
+  float n = 1.0;
+  if ((g_step.flags & k_flag_manning) != 0u) {
+    const float m = ((float*)g_step.manning)[i];
+    n = m > 0.0 ? m : 1.0;
+  }
+  precise float cb = cbrt_op(h);
+  precise float a = h * cb;
+  precise float b = a * cb;
+  return div_op(b, n);
+}
+
+// The flux edge's ghost: the root s = sqrt(h_g) of 2 sqrt(g) s^3 - r s^2 - q = 0 by Newton's steps
+// falling from a point right of it, stopped at the first that does not fall (the reference's
+// flux_ghost_root, whose page derives it).
+float flux_ghost_root(float sqrt_g, float r, float q) {
+  precise float two_sg = 2.0 * sqrt_g;
+  if (!(q > 0.0)) return r > 0.0 ? div_op(r, two_sg) : 0.0;
+  const float rp = r > 0.0 ? r : 0.0;
+  precise float sum = rp + q;
+  const float start = div_op(sum, two_sg);
+  float s = start > 1.0 ? start : 1.0;
+  for (uint i = 0u; i < 128u; ++i) {
+    precise float a1 = two_sg * s;
+    precise float a2 = a1 - r;
+    precise float a3 = a2 * s;
+    precise float a4 = a3 * s;
+    precise float f = a4 - q;
+    precise float b1 = 6.0 * sqrt_g;
+    precise float b2 = b1 * s;
+    precise float b3 = 2.0 * r;
+    precise float b4 = b2 - b3;
+    precise float d = b4 * s;
+    precise float next = s - div_op(f, d);
+    if (!(next < s)) break;
+    s = next;
+  }
+  return s;
+}
+
+groupshared float s_conv[k_group_cells];
+groupshared float s_ga[k_group_cells];
+groupshared float s_gb[k_group_cells];
+
+// One workgroup: every flux, stage or critical edge's ghosts and their fastest speeds. A flux
+// edge's conveyance is summed in a fixed order (each thread a run of the edge's cells in order,
+// then the runs in order), so a device gives the same bytes every time; the reference sums the
+// edge in one run, which differs from this in rounding only.
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void edges_main(uint3 lid : SV_GroupThreadID) {
+  const uint t = lid.x;
+  const float g = g_step.gravity;
+  const float dry = g_step.dry_depth_m;
+  const float sqrt_g = sqrt_op(g);
+  const uint cells = g_step.nx * g_step.ny;
+  float* state = (float*)g_step.state_in;
+  float* bed = (float*)g_step.bed;
+  float4* ghosts = (float4*)g_step.ghosts;
+  const float4 values = ghosts[0];
+  float a = 0.0;
+  float b = 0.0;
+  for (uint e = 0u; e < k_edge_count; ++e) {
+    const uint kind = edge_kind(e);  // the same for every thread: the barriers below are uniform
+    if (kind < k_edge_flux) continue;
+    const bool x_edge = e < 2u;
+    const uint count = x_edge ? g_step.ny : g_step.nx;
+    const float out_sign = (e == 0u || e == 2u) ? -1.0 : 1.0;
+    const float value = e == 0u ? values.x : e == 1u ? values.y : e == 2u ? values.z : values.w;
+    float conveyance_sum = 0.0;
+    if (kind == k_edge_flux) {
+      const uint run = (count + k_group_cells - 1u) / k_group_cells;
+      const uint begin = t * run;
+      const uint end = min(begin + run, count);
+      float part = 0.0;
+      for (uint k = begin; k < end; ++k) {
+        precise float p = part + conveyance(edge_cell(e, k));
+        part = p;
+      }
+      s_conv[t] = part;
+      GroupMemoryBarrierWithGroupSync();
+      float total = 0.0;
+      for (uint j = 0u; j < k_group_cells; ++j) {
+        precise float p = total + s_conv[j];
+        total = p;
+      }
+      conveyance_sum = total;
+      GroupMemoryBarrierWithGroupSync();
+    }
+    for (uint k = t; k < count; k += k_group_cells) {
+      const uint i = edge_cell(e, k);
+      const float h = state[i];
+      const bool wet = h >= dry;
+      const float hn = state[(x_edge ? 1u : 2u) * cells + i];
+      const float ht = state[(x_edge ? 2u : 1u) * cells + i];
+      const float un = wet ? div_op(hn, h) : 0.0;
+      const float ut = wet ? div_op(ht, h) : 0.0;
+      precise float out = out_sign * un;
+      precise float gh = g * h;
+      const float c = sqrt_op(gh);
+      float hg = 0.0;
+      float out_g = 0.0;
+      float tg = ut;
+      if (kind == k_edge_flux) {
+        float share;
+        if (conveyance_sum > 0.0) {
+          precise float dk = value * conveyance(i);
+          share = div_op(dk, conveyance_sum);
+        } else {
+          share = div_op(value, float(count));
+        }
+        const float q = div_op(share, g_step.cell_m);
+        precise float twice_c = 2.0 * c;
+        precise float r = out + twice_c;
+        const float s = flux_ghost_root(sqrt_g, r, q);
+        precise float ss = s * s;
+        hg = ss;
+        if (hg > 0.0) {
+          precise float m = -q;
+          out_g = div_op(m, hg);
+        }
+        tg = 0.0;
+      } else if (kind == k_edge_stage) {
+        precise float depth = value - bed[i];
+        hg = depth > 0.0 ? depth : 0.0;
+        if (wet && hg >= dry) {
+          precise float ghg = g * hg;
+          const float cg = sqrt_op(ghg);
+          precise float dc = c - cg;
+          precise float twice = 2.0 * dc;
+          precise float o = out + twice;
+          out_g = o;
+        }
+      } else {
+        precise float oo = out * out;
+        precise float twice_g = 2.0 * g;
+        const float kinetic = div_op(oo, twice_g);
+        precise float energy_head = h + kinetic;
+        precise float two_e = 2.0 * energy_head;
+        hg = div_op(two_e, 3.0);
+        precise float ghg = g * hg;
+        out_g = sqrt_op(ghg);
+      }
+      precise float n = out_sign * out_g;
+      ghosts[ghost_slot(e, k)] = float4(hg, n, tg, 0.0);
+      precise float ghg2 = g * hg;
+      precise float speed = abs(out_g) + sqrt_op(ghg2);
+      if (x_edge)
+        a = max(a, speed);
+      else
+        b = max(b, speed);
+    }
+  }
+  s_ga[t] = a;
+  s_gb[t] = b;
+  GroupMemoryBarrierWithGroupSync();
+  [ForceUnroll]
+  for (uint stride = k_group_cells / 2u; stride > 0u; stride >>= 1u) {
+    if (t < stride) {
+      s_ga[t] = max(s_ga[t], s_ga[t + stride]);
+      s_gb[t] = max(s_gb[t], s_gb[t + stride]);
+    }
+    GroupMemoryBarrierWithGroupSync();
+  }
+  if (t == 0u) ghosts[1] = float4(s_ga[0], s_gb[0], 0.0, 0.0);
+}
+
 // ---- a workgroup's record ---------------------------------------------------------------------
 
 groupshared float s_speed_x[k_group_cells];
@@ -469,7 +701,15 @@ void dt_main(uint3 lid : SV_GroupThreadID) {
   pair_add(l.roundoff_hi, l.roundoff_lo, s_rnd[0]);
   // max_dt == 0 is a flush: the sums are folded in and no step is chosen.
   if (g_step.max_dt > 0.0) {
-    precise float speed = s_a[0] + s_b[0];
+    float sa = s_a[0];
+    float sb = s_b[0];
+    if (any_ghost_edge()) {
+      // The ghosts' speeds join the cells', as the reference's step takes them.
+      const float4 gs = ((float4*)g_step.ghosts)[1];
+      sa = max(sa, gs.x);
+      sb = max(sb, gs.y);
+    }
+    precise float speed = sa + sb;
     precise float reach = g_step.cfl * g_step.cell_m;
     const float stable = speed > 0.0 ? div_op(reach, speed) : positive_infinity();
     float dt = min(stable, g_step.max_dt);
@@ -513,14 +753,10 @@ void faces_x_main(uint3 id : SV_DispatchThreadID) {
   Face f;
   if (id.x == 0u) {
     const Cell c = load_cell(row);
-    const float sign = (g_step.flags & k_flag_west_open) != 0u ? 1.0 : -1.0;
-    precise float gn = sign * c.u;
-    f = face(g, c.h, c.z, gn, c.v, c.h, c.z, c.u, c.v);
+    f = edge_face(g, 0u, id.y, c, c.u, c.v);
   } else if (id.x == nx) {
     const Cell c = load_cell(row + nx - 1u);
-    const float sign = (g_step.flags & k_flag_east_open) != 0u ? 1.0 : -1.0;
-    precise float gn = sign * c.u;
-    f = face(g, c.h, c.z, c.u, c.v, c.h, c.z, gn, c.v);
+    f = edge_face(g, 1u, id.y, c, c.u, c.v);
   } else {
     const Cell l = load_cell(row + id.x - 1u);
     const Cell r = load_cell(row + id.x);
@@ -541,14 +777,10 @@ void faces_y_main(uint3 id : SV_DispatchThreadID) {
   Face f;
   if (id.y == 0u) {
     const Cell c = load_cell(id.x);
-    const float sign = (g_step.flags & k_flag_south_open) != 0u ? 1.0 : -1.0;
-    precise float gn = sign * c.v;
-    f = face(g, c.h, c.z, gn, c.u, c.h, c.z, c.v, c.u);
+    f = edge_face(g, 2u, id.x, c, c.v, c.u);
   } else if (id.y == ny) {
     const Cell c = load_cell((ny - 1u) * nx + id.x);
-    const float sign = (g_step.flags & k_flag_north_open) != 0u ? 1.0 : -1.0;
-    precise float gn = sign * c.v;
-    f = face(g, c.h, c.z, c.v, c.u, c.h, c.z, gn, c.u);
+    f = edge_face(g, 3u, id.x, c, c.v, c.u);
   } else {
     const Cell s = load_cell((id.y - 1u) * nx + id.x);
     const Cell n = load_cell(id.y * nx + id.x);
@@ -602,33 +834,25 @@ void update_main(uint3 id : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint3 l
       fn = load_face(g_step.faces_y, (y + 1u) * nx + x);
     } else {
     if (x == 0u) {
-      const float sign = (flags & k_flag_west_open) != 0u ? 1.0 : -1.0;
-      precise float gn = sign * c.u;
-      fw = face(g, c.h, c.z, gn, c.v, c.h, c.z, c.u, c.v);
+      fw = edge_face(g, 0u, y, c, c.u, c.v);
     } else {
       const Cell w = load_cell(i - 1u);
       fw = face(g, w.h, w.z, w.u, w.v, c.h, c.z, c.u, c.v);
     }
     if (x + 1u == nx) {
-      const float sign = (flags & k_flag_east_open) != 0u ? 1.0 : -1.0;
-      precise float gn = sign * c.u;
-      fe = face(g, c.h, c.z, c.u, c.v, c.h, c.z, gn, c.v);
+      fe = edge_face(g, 1u, y, c, c.u, c.v);
     } else {
       const Cell e = load_cell(i + 1u);
       fe = face(g, c.h, c.z, c.u, c.v, e.h, e.z, e.u, e.v);
     }
     if (y == 0u) {
-      const float sign = (flags & k_flag_south_open) != 0u ? 1.0 : -1.0;
-      precise float gn = sign * c.v;
-      fs = face(g, c.h, c.z, gn, c.u, c.h, c.z, c.v, c.u);
+      fs = edge_face(g, 2u, x, c, c.v, c.u);
     } else {
       const Cell s = load_cell(i - nx);
       fs = face(g, s.h, s.z, s.v, s.u, c.h, c.z, c.v, c.u);
     }
     if (y + 1u == ny) {
-      const float sign = (flags & k_flag_north_open) != 0u ? 1.0 : -1.0;
-      precise float gn = sign * c.v;
-      fn = face(g, c.h, c.z, c.v, c.u, c.h, c.z, gn, c.u);
+      fn = edge_face(g, 3u, x, c, c.v, c.u);
     } else {
       const Cell n = load_cell(i + nx);
       fn = face(g, c.h, c.z, c.v, c.u, n.h, n.z, n.v, n.u);
@@ -637,23 +861,24 @@ void update_main(uint3 id : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint3 l
     const float area = g_step.cell_m * g_step.cell_m;
     precise float lam = div_op(dt, g_step.cell_m);
     precise float edge_volume = dt * g_step.cell_m;
-    // Each open edge's own sum: a corner cell on two open edges gives each its own face's volume.
-    if (x == 0u && (flags & k_flag_west_open) != 0u) {
+    // Each edge's own sum, every edge but a wall: a corner cell on two such edges gives each its
+    // own face's volume.
+    if (x == 0u && edge_kind(0u) != k_edge_closed) {
       precise float o = fw.h * edge_volume;
       precise float r = cell_open.x - o;
       cell_open.x = r;
     }
-    if (x + 1u == nx && (flags & k_flag_east_open) != 0u) {
+    if (x + 1u == nx && edge_kind(1u) != k_edge_closed) {
       precise float o = fe.h * edge_volume;
       precise float r = cell_open.y + o;
       cell_open.y = r;
     }
-    if (y == 0u && (flags & k_flag_south_open) != 0u) {
+    if (y == 0u && edge_kind(2u) != k_edge_closed) {
       precise float o = fs.h * edge_volume;
       precise float r = cell_open.z - o;
       cell_open.z = r;
     }
-    if (y + 1u == ny && (flags & k_flag_north_open) != 0u) {
+    if (y + 1u == ny && edge_kind(3u) != k_edge_closed) {
       precise float o = fn.h * edge_volume;
       precise float r = cell_open.w + o;
       cell_open.w = r;

@@ -5,6 +5,8 @@
 #include <domain/gfx/gpu_timer.h>
 #include <domain/gfx/render_graph.h>
 
+#include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <limits>
@@ -22,24 +24,24 @@ namespace {
 constexpr u64 k_fnv_offset = 0xcbf29ce484222325ull;
 constexpr u64 k_fnv_prime = 0x100000001b3ull;
 
-constexpr gfx::BufferUsage k_state_usage = gfx::BufferUsage::Storage |
-                                           gfx::BufferUsage::ShaderDeviceAddress |
-                                           gfx::BufferUsage::TransferSrc |
-                                           gfx::BufferUsage::TransferDst;
+constexpr gfx::BufferUsage k_state_usage =
+    gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress |
+    gfx::BufferUsage::TransferSrc | gfx::BufferUsage::TransferDst;
 
 f32 infinity() noexcept { return std::numeric_limits<f32>::infinity(); }
 
 // The buffers as one graph sees them.
 struct Imports {
   gfx::RgBuffer state[2];
-  gfx::RgBuffer bed, manning, source, partials, ledger, staging, faces_x, faces_y;
+  gfx::RgBuffer bed, manning, source, partials, ledger, staging, faces_x, faces_y, ghosts;
 };
 
 Imports import_all(gfx::RenderGraph& graph, const gfx::BufferResource (&state)[2],
                    const gfx::BufferResource& bed, const gfx::BufferResource& manning,
                    const gfx::BufferResource& source, const gfx::BufferResource& partials,
                    const gfx::BufferResource& ledger, const gfx::BufferResource& staging,
-                   const gfx::BufferResource& faces_x, const gfx::BufferResource& faces_y) {
+                   const gfx::BufferResource& faces_x, const gfx::BufferResource& faces_y,
+                   const gfx::BufferResource& ghosts) {
   // Every buffer was last written by an earlier submission that has been waited for; the graph is
   // told so, and orders its first use behind it.
   constexpr gfx::PipelineStage stage = gfx::PipelineStage::ComputeShader;
@@ -55,6 +57,7 @@ Imports import_all(gfx::RenderGraph& graph, const gfx::BufferResource (&state)[2
   im.staging = graph.import_buffer("water.staging", staging, stage, access);
   im.faces_x = graph.import_buffer("water.faces.x", faces_x, stage, access);
   im.faces_y = graph.import_buffer("water.faces.y", faces_y, stage, access);
+  im.ghosts = graph.import_buffer("water.ghosts", ghosts, stage, access);
   return im;
 }
 
@@ -63,8 +66,8 @@ bool run_graph(const gfx::Device& device, Build&& build, std::string* error) {
   gfx::RenderGraph graph(device);
   build(graph);
   if (!graph.compile(error)) return false;
-  return gfx::submit_immediate(device, [&](gfx::CommandList commands) { graph.execute(commands); },
-                               error);
+  return gfx::submit_immediate(
+      device, [&](gfx::CommandList commands) { graph.execute(commands); }, error);
 }
 
 void add_copy(gfx::RenderGraph& graph, gfx::RgBuffer from, gfx::RgBuffer to, u64 bytes) {
@@ -123,11 +126,19 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
   groups_x_ = (config.nx + k_group_side - 1) / k_group_side;
   groups_y_ = (config.ny + k_group_side - 1) / k_group_side;
   flags_ = 0;
-  if (config.edges.west == water_state::Edge::open) flags_ |= k_flag_west_open;
-  if (config.edges.east == water_state::Edge::open) flags_ |= k_flag_east_open;
-  if (config.edges.south == water_state::Edge::open) flags_ |= k_flag_south_open;
-  if (config.edges.north == water_state::Edge::open) flags_ |= k_flag_north_open;
   if (options.stored_faces) flags_ |= k_flag_stored_faces;
+  // Each edge's kind, a nibble an edge in k_edge_count's order (the shader's edge_kind).
+  const water_state::Edge kinds[k_edge_count] = {config.edges.west, config.edges.east,
+                                                 config.edges.south, config.edges.north};
+  edges_ = 0;
+  ghost_edges_ = false;
+  for (u32 e = 0; e < k_edge_count; ++e) {
+    const u32 kind = static_cast<u32>(kinds[e]);
+    if (kind > static_cast<u32>(water_state::Edge::critical))
+      return fail(error, "water_live: an edge of no known kind");
+    edges_ |= kind << (4 * e);
+    ghost_edges_ = ghost_edges_ || kind >= static_cast<u32>(water_state::Edge::flux);
+  }
   current_ = 0;
   device_ = &device;
 
@@ -140,15 +151,16 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
   gfx::Specialization spec;
   spec.set(0, options.ops == Ops::fixed ? 1u : 0u);
   const u32 push = sizeof(StepParams);
-  if (!gfx::create_compute_pipeline(device, module_, "prime_main", {}, push, spec, prime_,
-                                    error) ||
+  if (!gfx::create_compute_pipeline(device, module_, "prime_main", {}, push, spec, prime_, error) ||
       !gfx::create_compute_pipeline(device, module_, "dt_main", {}, push, spec, dt_, error) ||
       !gfx::create_compute_pipeline(device, module_, "update_main", {}, push, spec, update_,
                                     error) ||
       !gfx::create_compute_pipeline(device, module_, "faces_x_main", {}, push, spec, faces_x_,
                                     error) ||
       !gfx::create_compute_pipeline(device, module_, "faces_y_main", {}, push, spec, faces_y_,
-                                    error)) {
+                                    error) ||
+      (ghost_edges_ && !gfx::create_compute_pipeline(device, module_, "edges_main", {}, push, spec,
+                                                     edges_pipeline_, error))) {
     destroy();
     return false;
   }
@@ -161,7 +173,11 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
   // A face is four floats; without stored faces the buffers are a token 16 bytes.
   const u64 x_faces = options.stored_faces ? u64{config.nx + 1} * config.ny * 16 : 16;
   const u64 y_faces = options.stored_faces ? u64{config.nx} * (config.ny + 1) * 16 : 16;
-  if (!gfx::create_buffer(device, planes, k_state_usage, false, state_[0], error) ||
+  // The edges' values, the ghosts' speeds and a ghost an edge cell, four floats each; a token 16
+  // bytes without a flux, stage or critical edge.
+  const u64 ghost_bytes = ghost_edges_ ? (2 + 2 * u64{config.nx + config.ny}) * 16 : 16;
+  if (!gfx::create_buffer(device, ghost_bytes, k_state_usage, false, ghosts_, error) ||
+      !gfx::create_buffer(device, planes, k_state_usage, false, state_[0], error) ||
       !gfx::create_buffer(device, planes, k_state_usage, false, state_[1], error) ||
       !gfx::create_buffer(device, x_faces, k_state_usage, false, faces_x_buffer_, error) ||
       !gfx::create_buffer(device, y_faces, k_state_usage, false, faces_y_buffer_, error) ||
@@ -183,7 +199,7 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
       device,
       [&](gfx::RenderGraph& graph) {
         const Imports im = import_all(graph, state_, bed_, manning_, source_, partials_, ledger_,
-                                      staging_, faces_x_buffer_, faces_y_buffer_);
+                                      staging_, faces_x_buffer_, faces_y_buffer_, ghosts_);
         graph.add_pass(
             "water.clear", gfx::PassKind::Transfer,
             [&](gfx::PassBuilder& b) {
@@ -193,8 +209,10 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
               b.write(im.manning, gfx::Access::TransferWrite);
               b.write(im.source, gfx::Access::TransferWrite);
               b.write(im.ledger, gfx::Access::TransferWrite);
+              b.write(im.ghosts, gfx::Access::TransferWrite);
             },
             [im, empty](gfx::CommandList commands, gfx::RenderGraph& g) {
+              commands.fill_buffer(g.buffer(im.ghosts).buffer, 0, gfx::k_whole_size, 0);
               commands.fill_buffer(g.buffer(im.state[0]).buffer, 0, gfx::k_whole_size, 0);
               commands.fill_buffer(g.buffer(im.state[1]).buffer, 0, gfx::k_whole_size, 0);
               commands.fill_buffer(g.buffer(im.bed).buffer, 0, gfx::k_whole_size, 0);
@@ -222,10 +240,12 @@ void DeviceStep::destroy() noexcept {
   if (device_ == nullptr) return;
   for (gfx::BufferResource* b :
        {&state_[0], &state_[1], &bed_, &manning_, &source_, &partials_, &ledger_, &staging_,
-        &faces_x_buffer_, &faces_y_buffer_}) {
+        &faces_x_buffer_, &faces_y_buffer_, &ghosts_}) {
     if (b->buffer.valid()) gfx::destroy_buffer(*device_, *b);
     *b = {};
   }
+  if (edges_pipeline_.pipeline.valid()) gfx::destroy_compute_pipeline(*device_, edges_pipeline_);
+  edges_pipeline_ = {};
   if (faces_y_.pipeline.valid()) gfx::destroy_compute_pipeline(*device_, faces_y_);
   if (faces_x_.pipeline.valid()) gfx::destroy_compute_pipeline(*device_, faces_x_);
   if (update_.pipeline.valid()) gfx::destroy_compute_pipeline(*device_, update_);
@@ -259,7 +279,32 @@ StepParams DeviceStep::params(u32 from) const noexcept {
   p.source_scale = 1.0f;
   p.faces_x = faces_x_buffer_.address;
   p.faces_y = faces_y_buffer_.address;
+  p.edges = edges_;
+  p.ghosts = ghosts_.address;
   return p;
+}
+
+bool DeviceStep::set_edges(const std::array<f64, water_state::k_edge_count>& discharge_m3_per_s,
+                           const std::array<f64, water_state::k_edge_count>& level_m, f64 datum_m,
+                           std::string* error) {
+  if (!valid()) return fail(error, "water_live: no device");
+  const water_state::Edge kinds[k_edge_count] = {config_.edges.west, config_.edges.east,
+                                                 config_.edges.south, config_.edges.north};
+  f32 values[k_edge_count] = {};
+  for (u32 e = 0; e < k_edge_count; ++e) {
+    if (kinds[e] == water_state::Edge::flux) {
+      const f64 q = discharge_m3_per_s[e];
+      if (!(q >= 0.0) || !std::isfinite(q))
+        return fail(error, "water_live: a flux edge's discharge is negative or unbounded");
+      values[e] = static_cast<f32>(q);
+    } else if (kinds[e] == water_state::Edge::stage) {
+      if (!std::isfinite(level_m[e]))
+        return fail(error, "water_live: a stage edge's unbounded level");
+      values[e] = static_cast<f32>(level_m[e] - datum_m);
+    }
+  }
+  if (!ghost_edges_) return true;  // no edge reads a value
+  return upload(ghosts_, values, sizeof values, error);
 }
 
 bool DeviceStep::upload(const gfx::BufferResource& target, const void* data, u64 bytes,
@@ -269,9 +314,9 @@ bool DeviceStep::upload(const gfx::BufferResource& target, const void* data, u64
       *device_,
       [&](gfx::RenderGraph& graph) {
         const gfx::RgBuffer from = graph.import_buffer("water.staging", staging_);
-        const gfx::RgBuffer to = graph.import_buffer("water.input", target,
-                                                     gfx::PipelineStage::ComputeShader,
-                                                     gfx::MemoryAccess::ShaderRead);
+        const gfx::RgBuffer to =
+            graph.import_buffer("water.input", target, gfx::PipelineStage::ComputeShader,
+                                gfx::MemoryAccess::ShaderRead);
         add_copy(graph, from, to, bytes);
       },
       error);
@@ -297,7 +342,7 @@ bool DeviceStep::write_state(std::span<const f64> depth, std::span<const f64> mo
       *device_,
       [&](gfx::RenderGraph& graph) {
         const Imports im = import_all(graph, state_, bed_, manning_, source_, partials_, ledger_,
-                                      staging_, faces_x_buffer_, faces_y_buffer_);
+                                      staging_, faces_x_buffer_, faces_y_buffer_, ghosts_);
         const u32 cur = current_;
         add_copy(graph, im.staging, im.state[cur], bytes);
         graph.add_pass(
@@ -331,7 +376,7 @@ bool DeviceStep::read_state_bits(std::span<f32> planes, std::string* error) {
       *device_,
       [&](gfx::RenderGraph& graph) {
         const Imports im = import_all(graph, state_, bed_, manning_, source_, partials_, ledger_,
-                                      staging_, faces_x_buffer_, faces_y_buffer_);
+                                      staging_, faces_x_buffer_, faces_y_buffer_, ghosts_);
         add_copy(graph, im.state[current_], im.staging, bytes);
       },
       error);
@@ -361,7 +406,7 @@ bool DeviceStep::read_ledger(Ledger& out, std::string* error) {
       *device_,
       [&](gfx::RenderGraph& graph) {
         const Imports im = import_all(graph, state_, bed_, manning_, source_, partials_, ledger_,
-                                      staging_, faces_x_buffer_, faces_y_buffer_);
+                                      staging_, faces_x_buffer_, faces_y_buffer_, ghosts_);
         const StepParams p = params(current_);  // max_dt 0: a flush
         graph.add_pass(
             "water.flush", gfx::PassKind::Compute,
@@ -397,7 +442,7 @@ bool DeviceStep::read_partials_bits(std::span<WaterPartial> out, std::string* er
       *device_,
       [&](gfx::RenderGraph& graph) {
         const Imports im = import_all(graph, state_, bed_, manning_, source_, partials_, ledger_,
-                                      staging_, faces_x_buffer_, faces_y_buffer_);
+                                      staging_, faces_x_buffer_, faces_y_buffer_, ghosts_);
         add_copy(graph, im.partials, im.staging, bytes);
       },
       error);
@@ -412,7 +457,7 @@ bool DeviceStep::read_ledger_bits(WaterLedger& out, std::string* error) {
       *device_,
       [&](gfx::RenderGraph& graph) {
         const Imports im = import_all(graph, state_, bed_, manning_, source_, partials_, ledger_,
-                                      staging_, faces_x_buffer_, faces_y_buffer_);
+                                      staging_, faces_x_buffer_, faces_y_buffer_, ghosts_);
         add_copy(graph, im.ledger, im.staging, sizeof(WaterLedger));
       },
       error);
@@ -427,7 +472,7 @@ bool DeviceStep::run_length_pass(f32 max_dt, std::string* error) {
       *device_,
       [&](gfx::RenderGraph& graph) {
         const Imports im = import_all(graph, state_, bed_, manning_, source_, partials_, ledger_,
-                                      staging_, faces_x_buffer_, faces_y_buffer_);
+                                      staging_, faces_x_buffer_, faces_y_buffer_, ghosts_);
         StepParams p = params(current_);
         p.max_dt = max_dt;
         graph.add_pass(
@@ -500,8 +545,9 @@ struct DeviceStep::GraphImports {
 
 void DeviceStep::record(gfx::RenderGraph& graph, u32 count, f32 max_dt, gfx::GpuTimer* timer) {
   const GraphImports imports{import_all(graph, state_, bed_, manning_, source_, partials_, ledger_,
-                                        staging_, faces_x_buffer_, faces_y_buffer_)};
-  for (u32 s = 0; s < count; ++s) add_step(graph, imports, max_dt, timer);
+                                        staging_, faces_x_buffer_, faces_y_buffer_, ghosts_)};
+  for (u32 s = 0; s < count; ++s)
+    add_step(graph, imports, max_dt, timer);
 }
 
 StepImports DeviceStep::import_for_reader(gfx::RenderGraph& graph) const {
@@ -516,10 +562,9 @@ StepImports DeviceStep::import_for_reader(gfx::RenderGraph& graph) const {
 
 StepImports DeviceStep::record_ticks(gfx::RenderGraph& graph, std::span<const f32> lengths,
                                      u32 slots, const gfx::BufferResource& readback,
-                                     u64 readback_offset, gfx::GpuTimer* timer,
-                                     const char* zone) {
+                                     u64 readback_offset, gfx::GpuTimer* timer, const char* zone) {
   const GraphImports imports{import_all(graph, state_, bed_, manning_, source_, partials_, ledger_,
-                                        staging_, faces_x_buffer_, faces_y_buffer_)};
+                                        staging_, faces_x_buffer_, faces_y_buffer_, ghosts_)};
   const Imports& im = imports.im;
   const gfx::RgBuffer rb = graph.import_buffer("water.readback", readback);
   u32 last = 0;
@@ -541,12 +586,13 @@ StepImports DeviceStep::record_ticks(gfx::RenderGraph& graph, std::span<const f3
         "water.tick", gfx::PassKind::Transfer,
         [&](gfx::PassBuilder& b) { b.write(im.ledger, gfx::Access::TransferWrite); },
         [ledger = im.ledger, length, open_zone, timer, zone](gfx::CommandList commands,
-                                                            gfx::RenderGraph& g) {
+                                                             gfx::RenderGraph& g) {
           if (open_zone) timer->begin(commands, zone);
           commands.update_buffer(g.buffer(ledger).buffer, offsetof(WaterLedger, remaining_s),
                                  sizeof length, &length);
         });
-    for (u32 s = 0; s < slots; ++s) add_step(graph, imports, infinity(), nullptr);
+    for (u32 s = 0; s < slots; ++s)
+      add_step(graph, imports, infinity(), nullptr);
     const u64 at = readback_offset + u64{written} * sizeof(WaterLedger);
     const bool close_zone = k == last && timer != nullptr;
     graph.add_pass(
@@ -556,7 +602,7 @@ StepImports DeviceStep::record_ticks(gfx::RenderGraph& graph, std::span<const f3
           b.write(rb, gfx::Access::TransferWrite);
         },
         [ledger = im.ledger, rb, at, close_zone, timer](gfx::CommandList commands,
-                                                       gfx::RenderGraph& g) {
+                                                        gfx::RenderGraph& g) {
           commands.copy_buffer(g.buffer(ledger).buffer, g.buffer(rb).buffer,
                                gfx::BufferCopy{0, at, sizeof(WaterLedger)});
           if (close_zone) timer->end(commands);
@@ -588,9 +634,31 @@ void DeviceStep::add_step(gfx::RenderGraph& graph, const GraphImports& imports, 
         p.flags &= ~k_flag_source;
       }
     }
+    const bool ghosts = ghost_edges_;
+    if (ghosts) {
+      // The baked edges' ghosts from the state the faces will read, before the step's length so
+      // that their speeds join it (the reference's ghost_edges).
+      graph.add_pass(
+          "water.edges", gfx::PassKind::Compute,
+          [&](gfx::PassBuilder& b) {
+            b.read(im.state[from], gfx::Access::ComputeRead);
+            b.read(im.bed, gfx::Access::ComputeRead);
+            b.read(im.manning, gfx::Access::ComputeRead);
+            b.write(im.ghosts, gfx::Access::ComputeReadWrite);
+          },
+          [this, p, timer](gfx::CommandList commands, gfx::RenderGraph&) {
+            if (timer != nullptr) timer->begin(commands, "water.edges");
+            commands.bind_pipeline(gfx::BindPoint::Compute, edges_pipeline_.pipeline);
+            commands.push_constants(edges_pipeline_.layout, gfx::ShaderStage::Compute, 0, sizeof p,
+                                    &p);
+            commands.dispatch(1, 1, 1);
+            if (timer != nullptr) timer->end(commands);
+          });
+    }
     graph.add_pass(
         "water.dt", gfx::PassKind::Compute,
         [&](gfx::PassBuilder& b) {
+          if (ghosts) b.read(im.ghosts, gfx::Access::ComputeRead);
           b.write(im.partials, gfx::Access::ComputeReadWrite);
           b.write(im.ledger, gfx::Access::ComputeReadWrite);
         },
@@ -611,6 +679,7 @@ void DeviceStep::add_step(gfx::RenderGraph& graph, const GraphImports& imports, 
             b.read(im.state[from], gfx::Access::ComputeRead);
             b.read(im.bed, gfx::Access::ComputeRead);
             b.read(im.ledger, gfx::Access::ComputeRead);
+            if (ghosts) b.read(im.ghosts, gfx::Access::ComputeRead);
             b.write(im.faces_x, gfx::Access::ComputeWrite);
             b.write(im.faces_y, gfx::Access::ComputeWrite);
           },
@@ -637,6 +706,7 @@ void DeviceStep::add_step(gfx::RenderGraph& graph, const GraphImports& imports, 
           b.read(im.manning, gfx::Access::ComputeRead);
           b.read(im.source, gfx::Access::ComputeRead);
           b.read(im.ledger, gfx::Access::ComputeRead);
+          if (ghosts && !stored) b.read(im.ghosts, gfx::Access::ComputeRead);
           b.write(im.state[to], gfx::Access::ComputeWrite);
           b.write(im.partials, gfx::Access::ComputeWrite);
         },
@@ -653,17 +723,16 @@ void DeviceStep::add_step(gfx::RenderGraph& graph, const GraphImports& imports, 
 
 bool DeviceStep::run_steps(u32 count, f32 max_dt, std::string* error) {
   if (!valid()) return fail(error, "water_live: no device");
-  return run_graph(
-      *device_, [&](gfx::RenderGraph& graph) { record(graph, count, max_dt); }, error);
+  return run_graph(*device_, [&](gfx::RenderGraph& graph) { record(graph, count, max_dt); }, error);
 }
 
 bool DeviceStep::set_remaining(f32 remaining_s, std::string* error) {
   return run_graph(
       *device_,
       [&](gfx::RenderGraph& graph) {
-        const gfx::RgBuffer ledger = graph.import_buffer(
-            "water.ledger", ledger_, gfx::PipelineStage::ComputeShader,
-            gfx::MemoryAccess::ShaderWrite);
+        const gfx::RgBuffer ledger =
+            graph.import_buffer("water.ledger", ledger_, gfx::PipelineStage::ComputeShader,
+                                gfx::MemoryAccess::ShaderWrite);
         graph.add_pass(
             "water.remaining", gfx::PassKind::Transfer,
             [&](gfx::PassBuilder& b) { b.write(ledger, gfx::Access::TransferWrite); },
@@ -698,9 +767,7 @@ u64 DeviceStep::advance(f64 duration_s, std::string* error) {
   bool done = false;
   for (u32 batch = 0; batch < k_most_batches && !done; ++batch) {
     const bool ok = run_graph(
-        *device_,
-        [&](gfx::RenderGraph& graph) { record(graph, k_batch, infinity()); },
-        error);
+        *device_, [&](gfx::RenderGraph& graph) { record(graph, k_batch, infinity()); }, error);
     if (!ok) return 0;
     Ledger now;
     if (!read_ledger(now, error)) return 0;
