@@ -296,19 +296,10 @@ TEST_CASE(
                        WorldPos{1020.0, 0.0, 1800.0}, WorldPos{120.0, 0.0, 1800.0}};
     blocks.push_back(b);
   }
-  {  // a pond with a wind 7 m east of the domain on the plain, its level the plain's: its rim
-     // runs all its rings out (14 m) over the domain's east side
-    scene::WaterBody b;
-    b.name = "pond";
-    b.level_m = 0.0;
-    b.wind_m_s = 7.0f;
-    b.wind_follow = false;
-    scene::WaterCircle c;
-    c.center = WorldPos{45.0, 0.0, 12.0};
-    c.radius_m = 6.0f;
-    b.shape.circle = c;
-    blocks.push_back(b);
-  }
+  // a star-shaped pond with a wind about 7 m east of the domain on the plain, its level the
+  // plain's: an outline with an index, so its rim is planned when a place first comes within the
+  // bound, the index rebuilt with the true reach, and its rim runs out over the domain's east side
+  blocks.push_back(jagged("pond", 0.0, false, 45.0, 12.0, 6.0, 0.4, 200));
   blocks.push_back(jagged("lake", -0.5, false, 16.0, -60.0, 12.0, 1.5, 400));
   {  // an open circle with a tide and no wind: no bound, its rim planned at once
     scene::WaterBody b;
@@ -372,8 +363,9 @@ TEST_CASE(
       CHECK(footprint.rim_plans == 0);
       CHECK(prepared == 0);
     } else if (block.name == "pond") {
-      CHECK(drawn > 0);  // its rim over the domain's east half
+      CHECK(drawn > 0);  // its rim over the domain's east side
       CHECK(footprint.rim_plans == 1);
+      CHECK(prepared == 0);             // planned at a place's question, not when prepared
     } else if (block.name == "lake") {  // its rows within 61 m of its outline: planned, not drawn
       CHECK(drawn == 0);
       CHECK(footprint.rim_plans == 1);

@@ -205,6 +205,10 @@ bool baked_drawn_at(const void* context, bool channel, u32 index, f64 x, f64 z) 
       if (sampler == nullptr && f.data->terrain.enabled) {
         f.terrain = std::make_unique<renderer::TerrainSampler>(f.data->terrain);
         sampler = f.terrain.get();
+        // Only a sampler made here is timed: where the bed's is shared, nothing was made and the
+        // summary's `baked_sampler_ms` stays exactly 0.
+        f.sampler_ms =
+            std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - made).count();
       }
       if (sampler != nullptr && sampler->ok()) {
         f.counted.inner = sampler->provider().view();
@@ -213,8 +217,6 @@ bool baked_drawn_at(const void* context, bool channel, u32 index, f64 x, f64 z) 
         f.ground.floor_fn = &counted_floor;
         f.ground.context = &f.counted;
       }
-      f.sampler_ms =
-          std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - made).count();
     }
     const auto start = std::chrono::steady_clock::now();
     const u64 reads = f.counted.reads;

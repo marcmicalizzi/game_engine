@@ -174,7 +174,7 @@ void append_channel(std::string& out, const char* name, const std::vector<Statio
 // bending round the domain's south-west corner 2.5 m outside it (W234's, so its rough footprint is
 // the whole domain and its sheet never enters) and 359 short ones on a ring 150 to 190 m west.
 // Nothing is drawn in the domain, so every water is asked at every cell its rough footprint holds.
-std::string split_scene(f64& lake_zmax) {
+std::string split_scene(f64& lake_zmax, bool bed_from_ground = false) {
   std::string t = R"({"format": "engine.scene.v1", "name": "W246 split by water",
   "terrain": {"size": 501, "extent": 500, "seed": 1, "dune_height": 0, "dune_wavelength": 40,
     "basins": [{"center": [170, 12], "radius": 70, "depth": 4},
@@ -209,7 +209,8 @@ std::string split_scene(f64& lake_zmax) {
   }
   t += R"(],
   "live_water": {"name": "pool", "tier": "Live", "origin": [0, -1, 0], "size": [32, 25],
-    "cell_m": 0.25, "manning": 0.04}})";
+    "cell_m": 0.25, "manning": 0.04)";
+  t += bed_from_ground ? R"(, "bed_from_ground": true}})" : "}}";
   return t;
 }
 
@@ -257,6 +258,7 @@ TEST_CASE("engine-view: a live domain stands right up to a brook's drawn water, 
     // inside the domain's whole making, so together they are no more than it; until W240
     // `bed_load_ms` was that whole and held the rule's time.
     CHECK(number(*block, "baked_check_ms") > 0.0);
+    // The bed's span rests on the clock ticking over 12,800 reads of the ground, not on a count.
     CHECK(number(*block, "bed_load_ms") > 0.0);
     CHECK(number(*block, "bed_load_ms") + number(*block, "baked_check_ms") <=
           number(*block, "domain_load_ms"));
@@ -584,10 +586,39 @@ TEST_CASE("engine-view: the rule beside baked water says what each water cost, b
     CHECK(number(sea, "ground_reads") == 0.0);
     CHECK(lake.find("rim_planned")->as_bool() == true);
     CHECK(number(lake, "ground_reads") > 0.0);
-    CHECK(number(*block, "baked_sampler_ms") >= 0.0);
+    // The host plans the rim from the outline, not by building the mesh: building it reads the
+    // ground at least once a vertex, and this lake meshes to 12,801 (mesh_pin_tests.cpp's lake).
+    CHECK(number(lake, "ground_reads") < 12801.0);
+    // The bed here is the block's floor, so the rule makes a sampler of its own and times it; the
+    // check rests on the clock ticking over a sampler's making, not on a count.
+    CHECK(number(*block, "baked_sampler_ms") > 0.0);
     MESSAGE("the lake's reading read the ground " << number(lake, "ground_reads")
                                                   << " times; the rule's sampler took "
                                                   << number(*block, "baked_sampler_ms") << " ms");
+    // The same scene with the bed from the ground: the rule reads through the bed's sampler, makes
+    // none (exactly 0), and finds the same cells and plans the same rims.
+    const std::string shared = tmp.file("shared.json");
+    f64 unused = 0.0;
+    REQUIRE(io::write_file(shared, split_scene(unused, true)) == io::Status::Ok);
+    const Run with_bed = run_view({"--scene", shared, "--offscreen", "--frames", "4", "--width",
+                                   "64", "--height", "36", "--audio", "off"});
+    REQUIRE_MESSAGE(with_bed.exit_code == 0, with_bed.output);
+    JsonValue bed_summary;
+    REQUIRE_MESSAGE(summary_of(with_bed, bed_summary), with_bed.output);
+    const JsonValue* bed_block = bed_summary.find("live_water");
+    REQUIRE_MESSAGE((bed_block != nullptr && bed_block->is_object()), with_bed.output);
+    const JsonValue* bed_by_water = bed_block->find("baked_by_water");
+    REQUIRE((bed_by_water != nullptr && bed_by_water->is_array() && bed_by_water->size() == 3));
+    CHECK(number(*bed_block, "baked_sampler_ms") == 0.0);
+    CHECK(number(*bed_block, "bed_load_ms") > 0.0);
+    for (u32 i = 0; i < 2; ++i) {
+      const JsonValue& was = (*by_water)[i];
+      const JsonValue& now = (*bed_by_water)[i];
+      CHECK(number(now, "cells_asked") == number(was, "cells_asked"));
+      REQUIRE(now.find("rim_planned") != nullptr);
+      CHECK(now.find("rim_planned")->as_bool() == was.find("rim_planned")->as_bool());
+    }
+    CHECK(number((*bed_by_water)[2], "cells_asked") == number(channels, "cells_asked"));
     const f64 parts = number(sea, "ms") + number(lake, "ms") + number(channels, "ms");
     CHECK(parts <= number(*block, "baked_check_ms"));
     MESSAGE("the rule took " << number(*block, "baked_check_ms") << " ms for "

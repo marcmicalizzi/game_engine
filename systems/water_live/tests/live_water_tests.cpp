@@ -297,6 +297,7 @@ TEST_CASE("water_live: the bed's own span is timed from the ground, and is zero 
   std::string error;
   REQUIRE_MESSAGE(water_live::domain_from_block(block, d, &error, &ground), error);
   CHECK(reads == 12800);
+  // On the clock ticking over the reads, not on a count; the count is the line above.
   CHECK(d.bed_ms > 0.0);
   block.bed_from_ground = false;
   DomainDesc floor;
