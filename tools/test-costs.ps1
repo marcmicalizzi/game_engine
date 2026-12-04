@@ -7,11 +7,11 @@
 .DESCRIPTION
   tools/test-costs.ps1 -Log <LastTest.log>[,<LastTest.log>...] -Tests <name>[,<name>...]
                        [-Label <name>[,<name>...]] [-BuildDir <build/<preset>> | -CaseFiles <map.json>]
-                       [-Out <cmake/test-costs.txt>]
+                       [-Holds <holds.jsonl>[,...]] [-Out <cmake/test-costs.txt>]
   tools/test-costs.ps1 -Predict -BuildDir <build/<preset>> [-Table <file>] [-Tests <name>,...]
                        [-Cmake <cmake>]
   tools/test-costs.ps1 -Whole -Log <LastTest.log>[,...] [-Tests <name>,... | -BuildDir <dir>]
-                       [-Label <name>,...] [-Out <cmake/test-costs.txt>]
+                       [-Label <name>,...] [-Holds <holds.jsonl>[,...]] [-Out <cmake/test-costs.txt>]
 
   Every module and end-to-end test runs with doctest's `--duration=true` (roadmap T77), so a CTest
   log holds one line of seconds a test case, `0.123456 s: <case name>`, under the test that ran it.
@@ -37,7 +37,11 @@
   build. A case the map does not place is reported and left out, and a case two runs of one log
   both hold (a part rerun after a skip) counts each time. A wait for the GPU lock the test's own
   process printed (`gpu-lock: taken after N s`) is taken off the case it can have been in (below);
-  an end-to-end test's children wait out of sight, so its seconds can carry a wait.
+  an end-to-end test's children wait out of sight, so its seconds can carry a wait — unless -Holds
+  names the run's holds logs (ENGINE_GPU_LOCK_LOG, the gate's `<batch>-<preset>-<tag>-holds.jsonl`):
+  then each child's wait (a hold or give-up from `<build>/bin`) inside exactly one end-to-end run's
+  window of the same build comes off that run as its own waits do (roadmap T273), and one inside two
+  such runs' windows is left in and counted in the summary. -Whole takes -Holds the same way.
 
   -Predict reads a configured build's parted tests (its CTestTestfile.cmake files: each
   `<test>.<n>` and the files its `--source-file=` filter names; no build needed) and prints, a test a line, each part's seconds
@@ -87,7 +91,8 @@ param(
   [switch]$NoDevice,
   [string]$Table,
   [string]$Cmake,
-  [int]$Budget = 0
+  [int]$Budget = 0,
+  [string[]]$Holds
 )
 
 $ErrorActionPreference = 'Stop'
@@ -95,6 +100,7 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $Tests = @($Tests | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 $Log = @($Log | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 $Label = @($Label | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+$Holds = @($Holds | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 
 # Ordinal sort of strings, so an order never depends on the machine's culture.
 function Sort-Ordinal([string[]]$items) {
@@ -199,6 +205,121 @@ function Get-LogLabel([string]$path) {
   return $name
 }
 
+# ---- -Holds: the waits an end-to-end test's children made, out of its log's sight (T273) ---------
+# An end-to-end test (its executable under `/apps/`) starts engine-view, engine-host and the rest
+# from `<build>/bin`, and each child waits for the GPU lock on its own: none of it is printed in the
+# test's log, so its `Test time` and its cases carry the machine's line as if it were work (gate b83c:
+# engine_view.2 read 1,207 s, 633 s of it work). The gate's holds logs (ENGINE_GPU_LOCK_LOG, one JSON
+# line a hold or give-up) say each child's wait, its end and the directory it ran from. A child's
+# wait belongs to the end-to-end run of the same build whose window holds the whole wait — from its
+# `start time` minute to the end of its `end time` minute, the only resolution CTest writes, read as
+# this machine's local time. A wait inside two such runs' windows (two end-to-end tests side by side)
+# goes to the one whose app the child is, when that is one run alone (apps/engine_view's tests start
+# engine-view.exe), unless the waits it would give that run are more than the run's own seconds;
+# otherwise it belongs to neither and is left in, said in the summary rather than guessed.
+# Returns "<log index>:<record ordinal>" -> a list of seconds, the ordinal counting every
+# `N/M Test:` record of the log, as the readers below do; and Taken, Ambiguous, Seconds.
+function Get-ChildWaits([string[]]$logs, [string[]]$holdFiles) {
+  $out = [pscustomobject]@{ Waits = @{}; Taken = 0; Ambiguous = 0; Seconds = 0.0; Read = 0 }
+  if (-not $holdFiles.Count) { return $out }
+  $local = [TimeZoneInfo]::Local
+  $events = New-Object System.Collections.Generic.List[object]
+  foreach ($h in $holdFiles) {
+    if (-not (Test-Path -LiteralPath $h)) { Write-Host "test-costs: no holds log at $h"; exit 1 }
+    foreach ($line in [IO.File]::ReadLines($h)) {
+      if ($line -notmatch '\S') { continue }
+      $e = $line | ConvertFrom-Json
+      if ("$($e.event)" -notin 'hold', 'gave_up' -or "$($e.purpose)" -notmatch '^gpu device: \S+ in (.+)$') { continue }
+      $dir = ($Matches[1] -replace '\\', '/').TrimEnd('/').ToLowerInvariant()
+      $endUtc = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$e.end_unix_ms).UtcDateTime
+      $from = [TimeZoneInfo]::ConvertTimeFromUtc($endUtc.AddMilliseconds(-([double]$e.held_ms + [double]$e.waited_ms)), $local)
+      $to = [TimeZoneInfo]::ConvertTimeFromUtc($endUtc, $local)
+      $events.Add([pscustomobject]@{ Dir = $dir; Exe = "$($e.exe)".ToLowerInvariant(); From = $from; To = $to; Wait = [double]$e.waited_ms / 1000.0 })
+    }
+  }
+  $out.Read = $events.Count
+  if (-not $events.Count) { return $out }
+  $year = ($events | ForEach-Object { $_.From.Year } | Measure-Object -Minimum).Minimum
+  $inv = [cultureinfo]::InvariantCulture
+  $stamp = {
+    param($mon, $day, $hm)
+    $t = [datetime]::ParseExact("$year $mon $day $hm", 'yyyy MMM dd HH:mm', $inv)
+    # A run in December read beside holds in January (or the reverse) is the year next to it.
+    if (($t - $events[0].From).TotalDays -gt 180) { $t = $t.AddYears(-1) } elseif (($events[0].From - $t).TotalDays -gt 180) { $t = $t.AddYears(1) }
+    $t
+  }
+  # Every end-to-end run of every log: its build's bin directory and its window.
+  $windows = New-Object System.Collections.Generic.List[object]
+  for ($i = 0; $i -lt $logs.Count; $i++) {
+    $ord = -1; $cur = $null
+    foreach ($line in [IO.File]::ReadLines($logs[$i])) {
+      if ($line -match '^\d+/\d+ Test: (\S+)$') { $ord++; $cur = [pscustomobject]@{ Key = "${i}:$ord"; Bin = ''; Child = ''; From = $null; To = $null; Seconds = 0.0 }; continue }
+      if (-not $cur) { continue }
+      if ($line -match '^Test time =\s+(\d+(\.\d+)?) sec') { $cur.Seconds = [double]::Parse($Matches[1], $inv); continue }
+      if (-not $cur.Bin -and $line -match '^Command: "([^"]+)"') {
+        $exe = $Matches[1] -replace '\\', '/'
+        if ($exe -match '^(.*?/build/[^/]+)/apps/([^/]+)/') { $cur.Bin = "$($Matches[1])/bin".ToLowerInvariant(); $cur.Child = "$($Matches[2] -replace '_', '-').exe" }
+        continue
+      }
+      if ($line -match '^"[^"]+" (start|end) time: ([A-Z][a-z]{2}) (\d{2}) (\d{2}:\d{2})') {
+        $t = & $stamp $Matches[2] $Matches[3] $Matches[4]
+        if ($Matches[1] -eq 'start') { $cur.From = $t } else { $cur.To = $t.AddMinutes(1) }
+        if ($cur.Bin -and $cur.From -and $cur.To) { $windows.Add($cur); $cur = $null }
+      }
+    }
+  }
+  $byRun = @{}
+  foreach ($ev in $events) {
+    $in = @($windows | Where-Object { $_.Bin -eq $ev.Dir -and $ev.From -ge $_.From -and $ev.To -lt $_.To })
+    # Inside two windows, the child's own name settles it when it is one run's app alone
+    # (apps/engine_view's tests start engine-view.exe); otherwise it is left in.
+    $named = $false
+    if ($in.Count -gt 1) {
+      $in = @($in | Where-Object { $_.Child -eq $ev.Exe }); $named = $true
+      if ($in.Count -ne 1) { $out.Ambiguous++; continue }
+    }
+    if ($in.Count -eq 0 -or $ev.Wait -le 0) { continue }
+    if (-not $byRun.ContainsKey($in[0].Key)) { $byRun[$in[0].Key] = [pscustomobject]@{ Run = $in[0]; Events = (New-Object System.Collections.Generic.List[object]) } }
+    $byRun[$in[0].Key].Events.Add([pscustomobject]@{ Ev = $ev; Named = $named })
+  }
+  # Children wait side by side (a case starts engine-host and engine-view at once), so a run's waits
+  # are the union of their spans, taken off as the stretches it makes, never their sum.
+  $stretches = {
+    param($kept)
+    $spans = @($kept | ForEach-Object { [pscustomobject]@{ From = $_.Ev.From; To = $_.Ev.From.AddSeconds($_.Ev.Wait) } } | Sort-Object From)
+    $list = New-Object System.Collections.Generic.List[double]
+    $from = $null; $end = $null
+    foreach ($sp in $spans) {
+      if ($null -ne $end -and $sp.From -le $end) { if ($sp.To -gt $end) { $end = $sp.To }; continue }
+      if ($null -ne $end) { $list.Add(($end - $from).TotalSeconds) }
+      $from = $sp.From; $end = $sp.To
+    }
+    if ($null -ne $end) { $list.Add(($end - $from).TotalSeconds) }
+    , $list
+  }
+  # A run cannot have waited longer than it ran: when the union of the waits given to it is past
+  # its `Test time`, the name was wrong for some of them (engine_cli's cases start engine-view
+  # too), and the waits the name gave it are left in with the other unsettled ones.
+  foreach ($k in $byRun.Keys) {
+    $b = $byRun[$k]
+    $keep = $b.Events.ToArray()
+    $parts = & $stretches $keep
+    if ($b.Run.Seconds -gt 0 -and ($parts | Measure-Object -Sum).Sum -gt $b.Run.Seconds) {
+      $out.Ambiguous += @($keep | Where-Object Named).Count
+      $keep = @($keep | Where-Object { -not $_.Named })
+      $parts = & $stretches $keep
+    }
+    if (-not $keep.Count) { continue }
+    $out.Waits[$k] = $parts; $out.Taken += $keep.Count; $out.Seconds += ($parts | Measure-Object -Sum).Sum
+  }
+  $out
+}
+function Format-ChildWaits($cw) {
+  if (-not $Holds.Count) { return '' }
+  "; children's waits from $($Holds.Count) holds log(s): {0} taken off ({1} s), {2} that no window or name settles left in" -f $cw.Taken, ([math]::Round($cw.Seconds, 0).ToString($inv0)), $cw.Ambiguous
+}
+$inv0 = [cultureinfo]::InvariantCulture
+
 # ---- -Whole: a whole test's seconds, which the GPU chains are dealt by -----------------------------
 
 if ($Whole) {
@@ -235,12 +356,18 @@ if ($Whole) {
   # Per log: each named test's `Test time`, less the waits for the GPU lock its process printed
   # (an end-to-end test's children wait out of sight, so its seconds can carry a wait). A test
   # rerun in one log (after a skip) keeps its longest run.
+  # With -Holds, the waits its children made as well (T273).
+  $cw = Get-ChildWaits $Log $Holds
   $best = @{}
   for ($i = 0; $i -lt $Log.Count; $i++) {
     $lbl = if ($Label.Count) { $Label[$i] } else { Get-LogLabel $Log[$i] }
-    $cur = $null; $wait = 0.0
+    $cur = $null; $wait = 0.0; $ord = -1
     foreach ($line in [IO.File]::ReadLines($Log[$i])) {
-      if ($line -match '^\d+/\d+ Test: (\S+)$') { $cur = if ($Matches[1] -in $names) { $Matches[1] } else { $null }; $wait = 0.0; continue }
+      if ($line -match '^\d+/\d+ Test: (\S+)$') {
+        $ord++; $cur = if ($Matches[1] -in $names) { $Matches[1] } else { $null }
+        $wait = if ($cw.Waits.ContainsKey("${i}:$ord")) { ($cw.Waits["${i}:$ord"] | Measure-Object -Sum).Sum } else { 0.0 }
+        continue
+      }
       if (-not $cur) { continue }
       if ($line -match 'gpu-lock: taken after (\d+(\.\d+)?) s') { $wait += [double]$Matches[1]; continue }
       if ($line -match '^Test time =\s+(\d+(\.\d+)?) sec') {
@@ -267,7 +394,7 @@ if ($Whole) {
   $rows = @((Sort-Ordinal @($best.Keys)) | ForEach-Object { "$_ * $($best[$_].Seconds)  # $($best[$_].Label)" })
   [IO.File]::WriteAllText($Out, (((@($header) + @($keep) + $rows) -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding $false))
   $missing = @($names | Where-Object { -not $best.ContainsKey($_) })
-  Write-Host ("test-costs: {0} whole test(s) from {1}; {2} not in any log{3}; wrote {4}" -f $rows.Count, (($Log | ForEach-Object { Split-Path -Leaf $_ }) -join ', '), $missing.Count, $(if ($missing.Count) { " ($($missing -join ', '))" } else { '' }), $Out)
+  Write-Host ("test-costs: {0} whole test(s) from {1}; {2} not in any log{3}{4}; wrote {5}" -f $rows.Count, (($Log | ForEach-Object { Split-Path -Leaf $_ }) -join ', '), $missing.Count, $(if ($missing.Count) { " ($($missing -join ', '))" } else { '' }), (Format-ChildWaits $cw), $Out)
   exit 0
 }
 
@@ -330,15 +457,20 @@ if (-not $Out) { $Out = Join-Path $repo 'cmake/test-costs.txt' }
 foreach ($l in $Log) { if (-not (Test-Path -LiteralPath $l)) { Write-Host "test-costs: no log at $l"; exit 1 } }
 
 # One log: per CTest test, the executable it ran and the seconds of each case.
-function Read-Log([string]$path) {
+function Read-Log([string]$path, [int]$index) {
   $runs = New-Object System.Collections.Generic.List[object]
-  $cur = $null
+  $cur = $null; $ord = -1
   foreach ($line in [IO.File]::ReadLines($path)) {
     if ($line -match '^\d+/\d+ Test: (\S+)$') {
       $name = $Matches[1]
       $base = $name -replace '\.\d+$', ''
+      $ord++
       $cur = if ($base -in $Tests) { [pscustomobject]@{ Test = $base; Part = $name; Exe = ''; Cases = [ordered]@{}; Waits = (New-Object System.Collections.Generic.List[double]) } } else { $null }
-      if ($cur) { $runs.Add($cur) }
+      if ($cur) {
+        # Its children's waits (-Holds, T273) come off its cases as its own printed waits do.
+        if ($childWaits.Waits.ContainsKey("${index}:$ord")) { foreach ($w in $childWaits.Waits["${index}:$ord"]) { $cur.Waits.Add($w) } }
+        $runs.Add($cur)
+      }
       continue
     }
     if (-not $cur) { continue }
@@ -354,8 +486,8 @@ function Read-Log([string]$path) {
   # says how long it waited, but on stderr, which reaches the log ahead of the buffered case lines,
   # so the line order does not say which case waited. Each wait, longest first, comes off the case
   # of the smallest duration that is at least as long as the wait: the only cases it can have been
-  # in, and the least time it can misplace. An end-to-end test's children wait out of sight; that
-  # stays in.
+  # in, and the least time it can misplace. An end-to-end test's children wait out of sight of its
+  # log; with -Holds their waits are added to its own (T273), and without it they stay in.
   foreach ($r in $runs) {
     foreach ($w in ($r.Waits | Sort-Object -Descending)) {
       $best = $null
@@ -368,8 +500,9 @@ function Read-Log([string]$path) {
   return , $runs
 }
 
+$childWaits = Get-ChildWaits $Log $Holds
 $logs = for ($i = 0; $i -lt $Log.Count; $i++) {
-  [pscustomobject]@{ Path = $Log[$i]; Label = $(if ($Label.Count) { $Label[$i] } else { Get-LogLabel $Log[$i] }); Runs = (Read-Log $Log[$i]) }
+  [pscustomobject]@{ Path = $Log[$i]; Label = $(if ($Label.Count) { $Label[$i] } else { Get-LogLabel $Log[$i] }); Runs = (Read-Log $Log[$i] $i) }
 }
 $allRuns = @($logs | ForEach-Object { $_.Runs } | ForEach-Object { $_ })
 if ($allRuns.Count -eq 0) { Write-Host "test-costs: $($Log -join ', ') has none of the tests $($Tests -join ', ')"; exit 1 }
@@ -469,5 +602,5 @@ $rows.Sort([Comparison[object]] {
   })
 $text = @($header) + @($keep) + @($rows | ForEach-Object { "$($_.Test) $($_.File) $($_.Seconds)  # $($_.Label)" })
 [IO.File]::WriteAllText($Out, (($text -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding $false))
-Write-Host ("test-costs: {0} file(s) for {1} from {2} ({3}); {4} case name(s) cut by a log line and mended; {5} case(s) left out; wrote {6}" -f $rows.Count, ($Tests -join ', '), (($logs | ForEach-Object Label) -join ', '), ($runsBy -join ', '), $mended, $unplaced, $Out)
+Write-Host ("test-costs: {0} file(s) for {1} from {2} ({3}); {4} case name(s) cut by a log line and mended; {5} case(s) left out{6}; wrote {7}" -f $rows.Count, ($Tests -join ', '), (($logs | ForEach-Object Label) -join ', '), ($runsBy -join ', '), $mended, $unplaced, (Format-ChildWaits $childWaits), $Out)
 exit 0

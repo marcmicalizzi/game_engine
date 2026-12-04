@@ -13,6 +13,8 @@
 
       pwsh tools/gate.ps1 -Root <gate worktree> -Batch b73b -Logs <dir> -Reach '<regex>' [-Skip listeners,budgets,weaker-card]
 
+  Either with -Line whole|split: how the suites meet the card (T286; docs/ci/parts-and-the-line.md).
+
   In order, every step a process of its own with its whole output in -Logs:
     1. the GPU server leg (-Server) started detached: it writes its own verdict file and never holds
        this one;
@@ -27,7 +29,10 @@
     4. the suites in two waves through the tree's own `tools/dev.ps1 test`, `-Jobs` each:
        msvc-debug, msvc-minimal and msvc-no-ecs together (the two off-configurations with
        -SkipInvariantGpu), then msvc-release's end-to-end set alone: four suites at once put long
-       parts past the GPU lock's 30-minute deadline (b72). -Reach anchors wave one's filter, and
+       parts past the GPU lock's 30-minute deadline (b72). With -Line split (T286) the two
+       off-configurations' device tests (labelled gpu, less config_invariant) leave wave one and run
+       in wave two beside release's, each suite one record over both halves; -Line whole (the
+       default) is the line as it was. -Reach anchors wave one's filter, and
        each of its top-level alternatives is first counted with `ctest -N -R` in the three wave-one
        builds: one that selects no test in any of them is red by its name and no suite runs (T271);
     5. each suite's second look, once and alone: a test that gave up waiting for the card (exit 75)
@@ -89,6 +94,7 @@ param(
   [Parameter(ParameterSetName = 'gate')][int]$BudgetWaitQuiet = 120,
   [Parameter(ParameterSetName = 'gate')][string]$BudgetPrevious = '',
   [Parameter(ParameterSetName = 'gate')][string]$Completes = '',
+  [Parameter(ParameterSetName = 'gate')][string]$Line = 'whole',
   [Parameter(ParameterSetName = 'leg', Mandatory)][ValidateSet('linux', 'server')][string]$Leg,
   [Parameter(ParameterSetName = 'leg', Mandatory)][string]$Spec
 )
@@ -130,6 +136,9 @@ $Skip = @($Skip | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() 
 $unknown = @($Skip | Where-Object { $_ -notin 'linux', 'listeners', 'budgets', 'weaker-card', 'occupancy' })
 if ($unknown) { Write-Host "gate: -Skip takes linux, listeners, budgets, weaker-card, occupancy; not $($unknown -join ', ')"; exit 2 }
 if ($Completes -and $Reach) { Write-Host 'gate: -Completes runs no suite, so it takes no -Reach'; exit 2 }
+# The card's line (T286): `whole`, each suite whole in its wave (the line until batch 84), or `split`,
+# the off-configurations' device tests in wave two beside release's.
+if ($Line -notin 'whole', 'split') { Write-Host "gate: -Line takes whole or split; not $Line"; exit 2 }
 # A reach CTest reads as something else selects nothing and would be green over no test (T270).
 $reachFault = Get-ReachFault $Reach
 if ($reachFault) { Write-Host $reachFault; exit 2 }
@@ -273,16 +282,25 @@ function Complete-DevTest($run) {
   [pscustomobject]@{ Exit = $code; Logs = $copied }
 }
 
-function Invoke-Wave([string[]]$presets, [hashtable]$filters, [string]$label, [hashtable]$environment = @{}) {
-  "$label start $(Stamp): $($presets -join ', ')"
-  $runs = @($presets | ForEach-Object { Start-DevTest $_ $filters[$_] 'suite' $environment.Clone() })
+function New-WaveItem([string]$preset, [string]$filter, [string]$tag = 'suite', [switch]$Merge) {
+  # One suite's run in a wave: its preset, its filter, the tag its console, holds and kept logs are
+  # named by, and whether it completes a record an earlier wave began (the split line's device half).
+  [pscustomobject]@{ Preset = $preset; Filter = $filter; Tag = $tag; Merge = [bool]$Merge }
+}
+
+function Invoke-Wave([object[]]$items, [string]$label, [hashtable]$environment = @{}) {
+  "$label start $(Stamp): $(@($items | ForEach-Object { "$($_.Preset)$(if ($_.Tag -ne 'suite') { " ($($_.Tag))" })" }) -join ', ')"
+  $runs = @($items | ForEach-Object { Start-DevTest $_.Preset $_.Filter $_.Tag $environment.Clone() })
   # Every suite of the wave ends before any second look starts, so a rerun is alone on the card's line.
   $dones = @($runs | ForEach-Object { Complete-DevTest $_ })
   for ($i = 0; $i -lt $runs.Count; $i++) {
     $done = $dones[$i]
     $preset = $runs[$i].Preset
     # `tests` beside the filter: how many tests the suite's kept logs hold, its reruns' included (T271).
-    $suite = [ordered]@{ ok = $false; filter = $filters[$preset]; tests = 0; exits = @($done.Exit); logs = @($done.Logs); reruns = @(); failed = @(); gave_up = @(); incomplete = @() }
+    $suite = [ordered]@{ ok = $false; filter = $items[$i].Filter; tests = 0; exits = @($done.Exit); logs = @($done.Logs); reruns = @(); failed = @(); gave_up = @(); incomplete = @() }
+    # The split line's device half completes the record wave one began for the same suite (T286): one
+    # suite, one verdict, its state read over both halves' logs and their second looks.
+    $earlier = if ($items[$i].Merge -and $script:result.suites.Contains($preset)) { $script:result.suites[$preset] } else { $null }
     $unexplained = @(if (-not (Test-RunExplained -Exit $done.Exit -Logs $done.Logs)) { $done.Exit })
     $state = Get-SuiteState -Logs $suite.logs
     foreach ($name in (Get-RerunPlan -State $state)) {
@@ -296,10 +314,15 @@ function Invoke-Wave([string[]]$presets, [hashtable]$filters, [string]$label, [h
       "RERUN $preset ${name}: $now (exit $($again.Exit))"
       $suite.reruns += "$name`: $now"
     }
+    if ($earlier) {
+      $suite.filter = "$($earlier.filter) ; $($suite.filter)"
+      $suite.exits = @($earlier.exits) + @($suite.exits); $suite.logs = @($earlier.logs) + @($suite.logs); $suite.reruns = @($earlier.reruns) + @($suite.reruns)
+    }
     $state = Get-SuiteState -Logs $suite.logs
     $suite.tests = $state.Tests.Count
     $suite.failed = @($state.Failed); $suite.gave_up = @($state.GaveUp); $suite.incomplete = @($state.Incomplete)
     $why = @()
+    if ($earlier -and -not $earlier.ok) { $why += 'its first half was red' }
     if ($state.Records -eq 0) { $why += 'no CTest log: no verdict'; $script:result.no_verdict += "suite $preset" }
     if ($state.Failed) { $why += "failed: $($state.Failed -join ', ')" }
     if ($state.GaveUp) { $why += "gave up on the card twice: $($state.GaveUp -join ', ')" }
@@ -642,9 +665,33 @@ if ($Reach -and $checksOk -and $buildsOk) {
 }
 $filters = @{}
 (Get-GateFilters -Reach $Reach -Added $reachAdded).GetEnumerator() | ForEach-Object { $filters[$_.Key] = $_.Value }
+$result.line = $Line
 if ($checksOk -and $buildsOk -and $reachSelects) {
-  Invoke-Wave @('msvc-debug', 'msvc-minimal', 'msvc-no-ecs') $filters 'WAVE 1'
-  Invoke-Wave @('msvc-release') $filters 'WAVE 2'
+  $wave1 = @('msvc-debug', 'msvc-minimal', 'msvc-no-ecs' | ForEach-Object { New-WaveItem $_ $filters[$_] })
+  $wave2 = @(New-WaveItem 'msvc-release' $filters['msvc-release'])
+  if ($Line -eq 'split') {
+    # The split line (T286; docs/ci/parts-and-the-line.md, "The line the gate runs"): the two
+    # off-configurations' device tests leave wave one, where six chains asked one card for up to
+    # six devices and batch 83's gate had nine parts give up, and run in wave two beside release's
+    # apps; their other tests stay in wave one beside msvc-debug's whole suite. Each half is a list
+    # of names from the build tree's own ctest; a preset whose list cannot be had runs whole.
+    $offBuilds = [ordered]@{}
+    foreach ($p in 'msvc-minimal', 'msvc-no-ecs') { $offBuilds[$p] = Join-Path $Root "build/$p" }
+    $plan = Get-SplitPlan -Builds $offBuilds -Filters $filters
+    $result.split = [ordered]@{}
+    $wave1 = @(New-WaveItem 'msvc-debug' $filters['msvc-debug'])
+    foreach ($p in $plan.Keys) {
+      $e = $plan[$p]
+      $result.split[$p] = [ordered]@{ first = @($e.CpuNames).Count; second = @($e.DeviceNames).Count; fallback = $e.Fallback }
+      if ($e.Fallback) { "LINE $p runs whole in wave one: $($e.Fallback)"; $wave1 += New-WaveItem $p $filters[$p]; continue }
+      "LINE $p split: $(@($e.CpuNames).Count) tests in wave one, $(@($e.DeviceNames).Count) device tests in wave two beside release ($(@($e.DeviceNames) -join ', '))"
+      if ($e.Cpu) { $wave1 += New-WaveItem $p $e.Cpu }
+      # A half with no test is not started; a device half completes the record its first half began.
+      if ($e.Device) { $wave2 += New-WaveItem $p $e.Device 'device' -Merge:([bool]$e.Cpu) }
+    }
+  }
+  Invoke-Wave $wave1 'WAVE 1'
+  Invoke-Wave $wave2 'WAVE 2'
 } elseif (-not $reachSelects) { 'SUITES not run: an alternative of the reach selects no test, or could not be counted' }
 else { 'SUITES not run: a check or a build failed' }
 $suitesGreen = $checksOk -and $buildsOk -and $reachSelects -and $result.suites.Count -eq 4 -and -not @($result.suites.Values | Where-Object { -not $_.ok })
@@ -672,9 +719,10 @@ if ($suitesGreen -and (Test-Runs 'listeners')) { Invoke-Step 'listeners' (Join-P
 Complete-Budgets
 if ($suitesGreen) {
   if (Test-Runs 'weaker-card') {
-    $w = @{ 'msvc-debug' = (Get-WeakerCardFilter) }
     $saved = $result.suites['msvc-debug']
-    Invoke-Wave @('msvc-debug') $w 'WEAKER CARD' @{ ENGINE_GFX_TEST_DEVICE = $WeakerCard }
+    # Its own tag (T286): under 'suite' its console log and its holds were written over wave one's
+    # msvc-debug ones (gate b83's suite console is the weaker card's; its holds log holds both).
+    Invoke-Wave @(New-WaveItem 'msvc-debug' (Get-WeakerCardFilter) 'weaker-card') 'WEAKER CARD' @{ ENGINE_GFX_TEST_DEVICE = $WeakerCard }
     $result.weaker_card = $result.suites['msvc-debug']; $result.suites['msvc-debug'] = $saved
   }
 } else { 'LISTENERS, WEAKER CARD not run: the suites are not all green' }

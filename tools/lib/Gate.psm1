@@ -188,6 +188,61 @@ function Get-ReachSelection {
   [pscustomobject]@{ Record = $record; Lines = $lines.ToArray(); Empty = $empty.ToArray(); Faults = $faults.ToArray() }
 }
 
+function ConvertTo-NameFilter {
+  <#
+  .SYNOPSIS
+    One CTest filter selecting exactly the tests named, `^(a|b\.1)$`, each name escaped for CTest's
+    regex (a dot escaped is a dot; T235's escape), or '' for no names.
+  #>
+  param([string[]]$Names = @())
+  $escape = { param($n) $n -replace '([.+*?^$()\[\]{}|\\])', '\$1' }
+  $list = @($Names | Where-Object { $_ } | ForEach-Object { & $escape $_ })
+  if (-not $list.Count) { return '' }
+  "^($($list -join '|'))$"
+}
+
+# The longest filter the split line hands one suite (T286): CMake's regex compiles a program of at
+# most 32,767 bytes and a Windows command line holds 32,767 characters, so a list past this runs the
+# suite whole, as today's line does, rather than meet either limit.
+$script:SplitFilterMost = 24000
+
+function Get-SplitPlan {
+  <#
+  .SYNOPSIS
+    The split line's two halves of each off-configuration's suite (T286; docs/ci/parts-and-the-line.md,
+    "The line the gate runs"): its device tests (labelled `gpu`, less the `config_invariant` ones,
+    which an off-configuration runs with no driver) for wave two beside release's, and everything else
+    for wave one beside msvc-debug's suite, each as a filter of names listed by the build tree's own
+    ctest under the suite's filter. A preset whose lists cannot be had, or whose filter would be past
+    the limit above, has a Fallback and runs whole in wave one, as on today's line.
+  .OUTPUTS
+    preset -> { Cpu, Device (filters, '' for none), CpuNames, DeviceNames, Fallback ('' or why) }.
+  #>
+  param([Parameter(Mandatory)][System.Collections.IDictionary]$Builds, [System.Collections.IDictionary]$Filters = @{})
+  $plan = [ordered]@{}
+  foreach ($p in $Builds.Keys) {
+    $re = if ($Filters.Contains($p) -and $Filters[$p]) { $Filters[$p] } else { '.' }
+    $all = Get-CTestList -BuildDir $Builds[$p] -Regex $re
+    $gpu = Get-CTestList -BuildDir $Builds[$p] -Regex $re -Extra @('-L', '^gpu$')
+    $inv = Get-CTestList -BuildDir $Builds[$p] -Regex $re -Extra @('-L', '^config_invariant$')
+    $why = @(@($all, $gpu, $inv) | Where-Object { $null -eq $_.Count } | ForEach-Object { $_.Why })
+    $entry = [ordered]@{ Cpu = ''; Device = ''; CpuNames = @(); DeviceNames = @(); Fallback = '' }
+    if ($why.Count) { $entry.Fallback = "its tests could not be listed: $($why[0])" }
+    else {
+      $device = @($gpu.Names | Where-Object { $_ -notin @($inv.Names) })
+      $cpu = @($all.Names | Where-Object { $_ -notin $device })
+      $entry.CpuNames = $cpu; $entry.DeviceNames = $device
+      $entry.Cpu = ConvertTo-NameFilter $cpu; $entry.Device = ConvertTo-NameFilter $device
+      $long = @($entry.Cpu, $entry.Device | Where-Object { $_.Length -gt $script:SplitFilterMost })
+      if ($long.Count) { $entry.Fallback = "a half's filter is $($long[0].Length) characters, past the $($script:SplitFilterMost) one suite is given" }
+      # No test in either half: the suite runs as on today's line, so its record says what its filter found.
+      elseif (-not $cpu.Count -and -not $device.Count) { $entry.Fallback = 'its filter lists no test here' }
+    }
+    $plan[$p] = $entry
+  }
+  $plan
+}
+
 function ConvertTo-CommandLine {
   <#
   .SYNOPSIS
@@ -870,7 +925,7 @@ function Start-GateProcess {
 }
 
 Export-ModuleMember -Function Get-GateFilters, Get-WeakerCardFilter, Get-ReachFault, Split-ReachAlternatives, Get-CTestCommand,
-  Get-CTestList, Get-ReachSelection, Get-ReachAdded, ConvertTo-CommandLine, Read-CTestLog,
+  Get-CTestList, Get-ReachSelection, Get-ReachAdded, ConvertTo-NameFilter, Get-SplitPlan, ConvertTo-CommandLine, Read-CTestLog,
   Test-NoCaseByDesign, Get-SuiteState, Get-RerunPlan, Test-RunExplained, Get-IntegrityFindings, Read-ContainerVerdict,
   Read-LegVerdict, Get-WorktreeDirt, Get-TreeLitter, Get-TreeEntries, Start-GateProcess, Get-GateSteps, Get-BudgetStepState,
   Read-BudgetBusyRuns, Read-BudgetPairedRuns, Read-BudgetPairLines, Get-BudgetRedWhy, Get-BudgetInputs, Find-BudgetCarry, Get-FoldPlan, Get-OpenStepsText,

@@ -1015,8 +1015,8 @@ of them: `gfx.1`, run by filter on 2026-11-10 behind three other agents' measure
 of which 1,725 were one case waiting (its own work: 50 holds, 35 s held, on the RTX 5090 in
 `msvc-debug`). The process prints the wait on stderr, which reaches the log ahead of the buffered
 case lines, so the tool takes each printed wait off the shortest case at least that long — the
-only cases it can have been in; an end-to-end test's children wait out of sight, which is one more
-reason to read the server's log, where nothing else holds the card. Gate b60's three largest
+only cases it can have been in; an end-to-end test's children wait out of sight unless `-Holds`
+reads their holds logs ([parts and the line](parts-and-the-line.md)). Gate b60's three largest
 `engine_view` rows — `mesh_view_tests.cpp` 308 s, `authored_view_tests.cpp` 288 s and
 `interactive_tests.cpp` 128 s — are `msvc-release`'s, run beside the other three suites, so some of
 each may be a child's wait.

@@ -33,7 +33,8 @@
     5. the structure raises folded on main (`tools/structure-check.ps1 -Rebaseline`, AGENTS.md
        "Ceilings for structure") and committed, when there are any;
     6. every parted test's rows of cmake/test-costs.txt written from the gate's msvc-debug logs, its
-       second looks included (tools/test-costs.ps1; T250), for each test every part of which has
+       second looks included, and the waits their end-to-end tests' children made taken off by the
+       holds logs beside them (tools/test-costs.ps1 -Holds; T250, T273), for each test every part of which has
        its cases there, checked by the configure's own refusal (-Predict -Budget) and committed on
        main; a part past the work a part has leaves main's table alone and fails the step, and so
        does a table main holds a change of its own to, which is left as it is;
@@ -258,8 +259,13 @@ else {
     Copy-Item -LiteralPath (Join-Path $Main 'cmake/test-costs.txt') -Destination $newTable -Force
     $tc = Join-Path $Gate 'tools/test-costs.ps1'
     $label = "$($v.batch)-msvc-debug"
-    $code = Start-GateProcess -Script $tc -Arguments @('-Log', ($costLogs -join ','), '-Label', (@($costLogs | ForEach-Object { $label }) -join ','), '-Tests', ($whole -join ','),
-                                                       '-BuildDir', $dbgBuild, '-Out', $newTable) -Log (Join-Path $logs "$($v.batch)-test-costs.log") -WorkingDirectory $logs
+    $costArgs = @('-Log', ($costLogs -join ','), '-Label', (@($costLogs | ForEach-Object { $label }) -join ','), '-Tests', ($whole -join ','), '-BuildDir', $dbgBuild, '-Out', $newTable)
+    # Each kept log's run wrote its holds beside it (`<batch>-<preset>-<tag>-LastTest-<time>.log` and
+    # `<batch>-<preset>-<tag>-holds.jsonl`): with them an end-to-end part's children's waits come off
+    # its rows, so its rows are its work (T273).
+    $costHolds = @($costLogs | ForEach-Object { $_ -replace '-LastTest-[^\\/]*\.log$', '-holds.jsonl' } | Where-Object { $_ -match '-holds\.jsonl$' -and (Test-Path -LiteralPath $_) } | Select-Object -Unique)
+    if ($costHolds) { $costArgs += @('-Holds', ($costHolds -join ',')) }
+    $code = Start-GateProcess -Script $tc -Arguments $costArgs -Log (Join-Path $logs "$($v.batch)-test-costs.log") -WorkingDirectory $logs
     $budget = & $readCache 'ENGINE_TEST_WORK_TIMEOUT_S'; if (-not $budget) { $budget = '600' }
     $predictArgs = @('-Predict', '-BuildDir', $dbgBuild, '-Table', $newTable, '-Budget', $budget)
     $cmakeExe = & $readCache 'CMAKE_COMMAND'; if ($cmakeExe) { $predictArgs += @('-Cmake', $cmakeExe) }

@@ -173,10 +173,13 @@ switch ($me) {
         # scenarios and CTest's TIMEOUT ends them red: slower, and still never a pass. The one other
         # way out is the test run that owns the barrier being gone (GATE_STANDIN_OWNER, its pid), so a
         # run that is stopped leaves nothing of the stand-in's waiting.
+        # A name `preset@k` waits for that preset's k-th run in particular (T286: the split line's device
+        # half and release's apps, whose preset's first run began a wave earlier).
         Set-Content -LiteralPath (Join-Path $state "started-$preset") ''
+        Set-Content -LiteralPath (Join-Path $state "begun-$preset@$k") ''
         $owner = [int]"0$env:GATE_STANDIN_OWNER"
         $waited = $false
-        while (@($run.barrier | Where-Object { -not (Test-Path -LiteralPath (Join-Path $state "started-$_")) }).Count) {
+        while (@($run.barrier | Where-Object { -not (Test-Path -LiteralPath (Join-Path $state $(if ($_ -match '@') { "begun-$_" } else { "started-$_" }))) }).Count) {
           if (-not $waited) { Log "barrier-waiting $preset"; $waited = $true }
           if ($owner -and -not (Get-Process -Id $owner -ErrorAction SilentlyContinue)) { Log "barrier-abandoned $preset"; break }
           Start-Sleep -Milliseconds 50
@@ -208,11 +211,15 @@ switch ($me) {
     # `ctest --test-dir build/<preset> -N -R <regex> [-LE <label>]` (T271, T235): the tests 'ctest'
     # names for that preset (`name@label` carries a label), else every name the preset's suite runs
     # record; listed as CTest lists them, with its "Total Tests" line.
-    $dir = ''; $re = ''; $le = ''
+    # `-L <regex>` keeps the names one of whose labels it matches (`name@a;b` carries two; T286), and
+    # 'ctest-fails' names the presets whose ctest exits 1.
+    $dir = ''; $re = ''; $le = ''; $l = ''
     for ($i = 0; $i -lt $args.Count; $i++) {
       if ($args[$i] -eq '--test-dir') { $dir = $args[$i + 1] }; if ($args[$i] -eq '-R') { $re = $args[$i + 1] }; if ($args[$i] -eq '-LE') { $le = $args[$i + 1] }
+      if ($args[$i] -eq '-L') { $l = $args[$i + 1] }
     }
     $p = Split-Path -Leaf $dir
+    if ($sc.ContainsKey('ctest-fails') -and $p -in @($sc['ctest-fails'])) { exit 1 }
     $names = if ($sc.ContainsKey('ctest') -and $sc.ctest.ContainsKey($p)) { @($sc.ctest[$p]) }
              elseif ($sc.ContainsKey('test') -and $sc.test.ContainsKey($p)) { @($sc.test[$p] | ForEach-Object { if ($_.ContainsKey('records')) { @($_.records) } } | ForEach-Object { ($_ -split ':')[0] } | Select-Object -Unique) }
              else { @() }
@@ -221,7 +228,8 @@ switch ($me) {
     foreach ($entry in $names) {
       $name, $label = "$entry" -split '@', 2
       if ($re -and $name -cnotmatch $re) { continue }
-      if ($le -and "$label" -match "^($le)$") { continue }
+      if ($le -and @("$label" -split ';' | Where-Object { $_ -match "^($le)$" }).Count) { continue }
+      if ($l -and -not @("$label" -split ';' | Where-Object { $_ -match $l }).Count) { continue }
       $n++; "  Test #${n}: $name"
     }
     ''; "Total Tests: $n"; exit 0
@@ -613,6 +621,47 @@ $n = 0; foreach ($t in 'water.1', 'water.2', 'tools.gate', 'tools.gate_scenarios
     'water' -match $w -and 'water.1' -match $w -and 'water.3' -match $w -and 'renderer.4' -match $w -and 'engine_cli.gpu' -match $w -and
       'water_x' -notmatch $w -and 'water.' -notmatch $w -and 'engine_cli' -notmatch $w
   }
+  # ---- T286: the split line's halves, from a build tree's own lists --------------------------------
+  $splb = Join-Path $fx 'split-build'
+  Write-Text (Join-Path $fx 'ctest-split.ps1') @'
+$re = ''; $l = ''; for ($i = 0; $i -lt $args.Count; $i++) { if ($args[$i] -eq '-R') { $re = $args[$i + 1] }; if ($args[$i] -eq '-L') { $l = $args[$i + 1] } }
+'Test project x'
+$n = 0
+foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine_view.1@gpu', 'engine_cli.gpu@gpu;e2e', 'water.2@gpu') {
+  $name, $labels = $e -split '@', 2
+  if ($name -cnotmatch $re) { continue }
+  if ($l -and -not @("$labels" -split ';' | Where-Object { $_ -match $l }).Count) { continue }
+  $n++; "  Test #${n}: $name"
+}
+''; "Total Tests: $n"
+'@
+  Write-Text (Join-Path $splb 'CMakeCache.txt') "CMAKE_CTEST_COMMAND:INTERNAL=$(Join-Path $fx 'ctest-split.ps1')`n"
+  Test-That 'the split line''s halves: the device tests less the configuration-invariant ones, and everything else; a tree that cannot list runs whole (T286)' {
+    $p = Get-SplitPlan -Builds ([ordered]@{ 'msvc-minimal' = $splb; 'msvc-no-ecs' = (Join-Path $fx 'no-such-build') }) -Filters @{ 'msvc-minimal' = '' }
+    $m = $p['msvc-minimal']; $n = $p['msvc-no-ecs']
+    -not $m.Fallback -and (@($m.DeviceNames) -join ',') -eq 'engine_view.1,engine_cli.gpu,water.2' -and (@($m.CpuNames) -join ',') -eq 'flora,tools.lint,renderer.1' -and
+      $m.Device -eq '^(engine_view\.1|engine_cli\.gpu|water\.2)$' -and 'engine_view.1' -match $m.Device -and 'engine_view.12' -notmatch $m.Device -and
+      'engine_viewx1' -notmatch $m.Device -and 'renderer.1' -match $m.Cpu -and 'water.2' -notmatch $m.Cpu -and
+      $n.Fallback -match 'could not be listed' -and -not $n.Cpu -and -not $n.Device -and (ConvertTo-NameFilter @()) -eq ''
+  }
+  Test-That 'under a reach each half is the reach''s tests alone, and a half with none is empty (T286)' {
+    $a = (Get-SplitPlan -Builds ([ordered]@{ 'msvc-minimal' = $splb }) -Filters @{ 'msvc-minimal' = '^(water\.2|flora)$' })['msvc-minimal']
+    $b = (Get-SplitPlan -Builds ([ordered]@{ 'msvc-minimal' = $splb }) -Filters @{ 'msvc-minimal' = '^(flora)$' })['msvc-minimal']
+    $z = (Get-SplitPlan -Builds ([ordered]@{ 'msvc-minimal' = $splb }) -Filters @{ 'msvc-minimal' = '^(nothing)$' })['msvc-minimal']
+    $a.Device -eq '^(water\.2)$' -and $a.Cpu -eq '^(flora)$' -and $b.Device -eq '' -and $b.Cpu -eq '^(flora)$' -and -not $b.Fallback -and
+      $z.Fallback -eq 'its filter lists no test here'
+  }
+  Test-That 'a half''s filter past the length one suite is given runs the suite whole (T286)' {
+    $gm = Get-Module Gate
+    $was = & $gm { $script:SplitFilterMost }
+    & $gm { $script:SplitFilterMost = 20 }
+    try { $c = (Get-SplitPlan -Builds ([ordered]@{ 'msvc-minimal' = $splb }) -Filters @{})['msvc-minimal'] } finally { & $gm { param($v) $script:SplitFilterMost = $v } $was }
+    $c.Fallback -match 'past the 20 one suite is given' -and $was -eq 24000
+  }
+  Test-That 'a -Line the gate does not know is refused before anything is made (T286)' {
+    $o = (& pwsh -NoProfile -File $gateScript -Root $fx -Batch x -Logs (Join-Path $base 'line-logs') -Line 'sideways' *>&1 | Out-String)
+    $LASTEXITCODE -eq 2 -and $o -match '-Line takes whole or split; not sideways' -and -not (Test-Path -LiteralPath (Join-Path $base 'line-logs'))
+  }
   # ---- T252: the budgets' bytes, and the verdict they are carried from ------------------------------
   $bi = Join-Path $base 'budget-inputs'
   $viewName = 'engine-view' + $(if ($IsWindows) { '.exe' } else { '' })
@@ -860,6 +909,57 @@ $n = 0; foreach ($t in 'water.1', 'water.2', 'tools.gate', 'tools.gate_scenarios
   Test-That 'every log the gate keeps is outside the gate worktree, and the worktree gained no stray file and changed nothing' {
     @($g.Verdict.litter).Count -eq 0 -and @($g.Verdict.tree_changed).Count -eq 0 -and (Test-Path -LiteralPath (Join-Path $g.Logs 'batchA-msvc-debug-suite.log')) -and
       @(Get-ChildItem -LiteralPath $g.Logs -Filter 'batchA-msvc-debug-*LastTest-*.log').Count -eq 3
+  }
+  Test-That 'today''s line is the default and says nothing of a split; the weaker card keeps a console and holds log of its own beside wave one''s (T286)' {
+    $g.Verdict.line -eq 'whole' -and -not $g.Verdict.PSObject.Properties['split'] -and $g.Out -notmatch '(?m)^LINE ' -and
+      (Test-Path -LiteralPath (Join-Path $g.Logs 'batchA-msvc-debug-weaker-card.log')) -and
+      @(Get-ChildItem -LiteralPath $g.Logs -Filter 'batchA-msvc-debug-weaker-card-LastTest-*.log').Count -eq 1 -and
+      @(Get-ChildItem -LiteralPath $g.Logs -Filter 'batchA-msvc-debug-suite-LastTest-*.log').Count -eq 1
+  }
+
+  # ---- T286: the split line, the off-configurations' device tests beside release's apps ------------
+  # msvc-minimal lists its tests and is split: wave one holds its CPU half (with the configuration-
+  # invariant renderer.1, which needs no driver there) beside msvc-debug and msvc-no-ecs, whose ctest
+  # fails, so it runs whole; wave two holds its device half beside release, each waiting at a barrier
+  # for the other's run (`preset@k`); the device half's give-up is looked at again alone after wave two,
+  # and the suite's one record is both halves'.
+  $split = @{
+    test = @{
+      'msvc-debug'   = @(@{ barrier = $wave; records = @('a:passed') })
+      'msvc-minimal' = @(@{ barrier = $wave; records = @('b:passed', 'tools.lint:passed', 'renderer.1:passed') },
+                         @{ barrier = @('msvc-release@0'); records = @('engine_view.1:gaveup', 'water.2:passed') }, @{ records = @('engine_view.1:passed') })
+      'msvc-no-ecs'  = @(@{ barrier = $wave; records = @('c:passed', 'water.2:passed') })
+      'msvc-release' = @(@{ barrier = @('msvc-minimal@1'); records = @('engine_view.1:passed') })
+    }
+    ctest = @{ 'msvc-minimal' = @('b', 'tools.lint@tools', 'renderer.1@gpu;config_invariant', 'engine_view.1@gpu;desktop', 'water.2@gpu') }
+    'ctest-fails' = @('msvc-no-ecs')
+  }
+  $s = Invoke-Gate 'lineSplit' $split @('-Line', 'split')
+  Test-That 'the split line is green, says so in its verdict, and runs a preset whose tests cannot be listed whole (T286)' {
+    $s.Code -eq 0 -and $s.Verdict.green -and $s.Verdict.line -eq 'split' -and
+      $s.Verdict.split.'msvc-minimal'.first -eq 3 -and $s.Verdict.split.'msvc-minimal'.second -eq 2 -and -not $s.Verdict.split.'msvc-minimal'.fallback -and
+      $s.Verdict.split.'msvc-no-ecs'.fallback -match 'could not be listed' -and
+      $s.Out -match 'LINE msvc-minimal split: 3 tests in wave one, 2 device tests in wave two beside release \(engine_view\.1, water\.2\)' -and
+      $s.Out -match 'LINE msvc-no-ecs runs whole in wave one: its tests could not be listed'
+  }
+  Test-That 'the halves are named lists: the CPU half with the invariant test in wave one, the device half in wave two, msvc-no-ecs whole (T286)' {
+    ($s.Calls -match [regex]::Escape('dev test -Preset msvc-minimal -Filter ^(b|tools\.lint|renderer\.1)$ -Jobs 3 -SkipInvariantGpu |')).Count -eq 1 -and
+      ($s.Calls -match [regex]::Escape('dev test -Preset msvc-minimal -Filter ^(engine_view\.1|water\.2)$ -Jobs 3 -SkipInvariantGpu |')).Count -eq 1 -and
+      ($s.Calls -match 'dev test -Preset msvc-no-ecs -Jobs 3 -SkipInvariantGpu \|').Count -eq 1 -and
+      @(Get-ChildItem -LiteralPath (Join-Path $base 'state-lineSplit') -Filter 'started-*').Count -eq 4
+  }
+  Test-That 'the device half runs beside release''s apps, each at a barrier for the other, and after every wave-one run has ended (T286)' {
+    $waveOneEnd = Get-CallTime $s.Calls 'test-end msvc-(debug|no-ecs) 0$|test-end msvc-minimal 0$' -Last
+    ($s.Calls -match 'barrier-(timeout|abandoned)').Count -eq 0 -and
+      (Get-CallTime $s.Calls 'test-start msvc-minimal 1$') -gt $waveOneEnd -and (Get-CallTime $s.Calls 'test-start msvc-release 0$') -gt $waveOneEnd
+  }
+  Test-That 'a give-up in the device half is looked at alone once wave two has ended, and the suite''s record is both halves'' (T286)' {
+    $m = $s.Verdict.suites.'msvc-minimal'
+    $s.Out -match 'RERUN msvc-minimal engine_view\.1: passed' -and
+      (Get-CallTime $s.Calls 'test-start msvc-minimal 2$') -gt (Get-CallTime $s.Calls 'test-end msvc-(release 0|minimal 1)$' -Last) -and
+      $m.ok -and $m.tests -eq 5 -and $m.filter -eq '^(b|tools\.lint|renderer\.1)$ ; ^(engine_view\.1|water\.2)$' -and @($m.exits).Count -eq 3 -and
+      $m.reruns -contains 'engine_view.1: passed' -and $s.Verdict.suites.'msvc-no-ecs'.tests -eq 2 -and @($s.Verdict.suites.PSObject.Properties).Count -eq 4 -and
+      (Test-Path -LiteralPath (Join-Path $s.Logs 'lineSplit-msvc-minimal-device.log')) -and (Test-Path -LiteralPath (Join-Path $s.Logs 'lineSplit-msvc-minimal-suite.log'))
   }
 
   # ---- verdicts that cannot lie ------------------------------------------------------------------
@@ -1419,6 +1519,8 @@ exit 0
   Write-Text (Join-Path $gateTree 'build/msvc-debug/CTestTestfile.cmake') (@('x.1', 'x.2', 'y.1', 'y.2' | ForEach-Object { "add_test([=[$_]=] `"t`" `"--duration=true`" [=[--source-file=*/a.cpp,*\a.cpp]=])" }) -join "`n")
   $suiteLog = Join-Path $av 'bA-msvc-debug-suite-LastTest-1.log'; Write-Text $suiteLog (Format-CTestLog @('x.1:passed', 'x.2:gaveup', 'y.1:passed'))
   $lookLog = Join-Path $av 'bA-msvc-debug-rerun-x.2-LastTest-2.log'; Write-Text $lookLog (Format-CTestLog @('x.2:passed'))
+  # The suite's run kept its holds beside its log; the second look's did not (T273).
+  $suiteHolds = Join-Path $av 'bA-msvc-debug-suite-holds.jsonl'; Write-Text $suiteHolds "{}`n"
   Write-Text $verdictA (@{ batch = 'bA'; tip = $gtip; green = $true; red = @(); suites = @{ 'msvc-debug' = @{ logs = @($suiteLog, $lookLog) } } } | ConvertTo-Json -Depth 5)
   $install = Join-Path $base 'install'
   $copy = Join-Path $base 'bin-main'
@@ -1442,6 +1544,10 @@ exit 0
       -not ($rows -match '^y ') -and $rows -contains 'old kept.cpp 5  # earlier' -and
       @(Get-ChildItem -LiteralPath $afterState -Filter 'call-*.log' | Where-Object { (Get-Content -LiteralPath $_.FullName -Raw) -match 'test-costs -Predict .*-Budget 600' }).Count -eq 1 -and
       @(Get-ChildItem -LiteralPath $afterState -Filter 'call-*.log' | Where-Object { (Get-Content -LiteralPath $_.FullName -Raw) -match "test-costs -Log \S*LastTest-1\.log,\S*LastTest-2\.log -Label bA-msvc-debug,bA-msvc-debug -Tests x " }).Count -eq 1
+  }
+  Test-That 'after-gate hands the writer the holds log kept beside each msvc-debug log that has one, so an end-to-end part''s children''s waits come off (T273)' {
+    @(Get-ChildItem -LiteralPath $afterState -Filter 'call-*.log' | Where-Object { (Get-Content -LiteralPath $_.FullName -Raw) -match "test-costs -Log .* -Holds \S*[\\/]bA-msvc-debug-suite-holds\.jsonl( |$)" }).Count -eq 1 -and
+      @(Get-ChildItem -LiteralPath $afterState -Filter 'call-*.log' | Where-Object { (Get-Content -LiteralPath $_.FullName -Raw) -match 'rerun-x\.2-holds' }).Count -eq 0
   }
   Test-That 'after-gate copies the release binaries out, installs what is not in use, and reports and leaves what is' {
     (Test-Path -LiteralPath (Join-Path $copy 'schemac.exe')) -and (Test-Path -LiteralPath (Join-Path $install 'engine-view.exe')) -and

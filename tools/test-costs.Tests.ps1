@@ -214,6 +214,104 @@ try {
   $r = Invoke-Tool @()
   Test-That 'no arguments is usage, 2' { $r.Code -eq 2 -and $r.Out.Contains('usage:') }
 
+  # ---- -Holds: an end-to-end test's children's waits (T273)
+  # Two end-to-end runs side by side, engine_view.1 (00:00 to 00:10) and engine_cli.gpu (00:05 to
+  # 00:20), their stamps written in this machine's local time as CTest writes them, from UTC
+  # instants, so the case reads the same in any zone. The holds: an engine-view child's 200 s wait
+  # in engine_view's window alone; one of 40 s in both windows, which its name settles; an
+  # engine-host child's 30 s in both, which nothing settles and stays in; a child of another build's
+  # bin; and the test's own process's hold, which it prints itself and is not a child's.
+  $t0 = [datetime]::SpecifyKind([datetime]'2026-11-10T06:00:00', 'Utc')
+  $at = { param($min) [TimeZoneInfo]::ConvertTimeFromUtc($t0.AddMinutes($min), [TimeZoneInfo]::Local).ToString('MMM dd HH:mm', [cultureinfo]::InvariantCulture) }
+  $e2e = @"
+Start testing: $(& $at 0) Eastern Standard Time
+----------------------------------------------------------
+1/2 Testing: engine_view.1
+1/2 Test: engine_view.1
+Command: "D:/w/build/msvc-debug/apps/engine_view/engine_engine_view_tests.exe" "--duration=true" "--source-file=*v_tests.cpp,*w_tests.cpp"
+Directory: D:/w/build/msvc-debug/apps/engine_view
+"engine_view.1" start time: $(& $at 0) Eastern Standard Time
+Output:
+----------------------------------------------------------
+300.000000 s: v: the long one
+50.000000 s: w: a short one
+<end of output>
+Test time = 360.00 sec
+----------------------------------------------------------
+Test Passed.
+"engine_view.1" end time: $(& $at 10) Eastern Standard Time
+----------------------------------------------------------
+2/2 Testing: engine_cli.gpu
+2/2 Test: engine_cli.gpu
+Command: "D:/w/build/msvc-debug/apps/engine_cli/engine_engine_cli_tests.exe" "--duration=true"
+Directory: D:/w/build/msvc-debug/apps/engine_cli
+"engine_cli.gpu" start time: $(& $at 5) Eastern Standard Time
+Output:
+----------------------------------------------------------
+900.000000 s: cli: the only case
+<end of output>
+Test time = 900.00 sec
+----------------------------------------------------------
+Test Passed.
+"engine_cli.gpu" end time: $(& $at 20) Eastern Standard Time
+----------------------------------------------------------
+"@
+  $hold = {
+    param($exe, $dir, $endMin, $held, $waited)
+    $end = ([DateTimeOffset]$t0.AddMinutes($endMin)).ToUnixTimeMilliseconds()
+    '{"end_unix_ms":' + $end + ',"event":"hold","exe":"' + $exe + '","held_ms":' + ($held * 1000) + ',"pid":1,"purpose":"gpu device: ' + $exe + ' in ' + $dir + '","started":"x","waited_ms":' + ($waited * 1000) + '}'
+  }
+  $bin = 'D:/w/build/msvc-debug/bin'
+  $holdsPath = Join-Path $scratch 'e2e-holds.jsonl'
+  Write-Text $holdsPath ((@(
+    (& $hold 'engine-view.exe' $bin 4 10 200),
+    (& $hold 'engine-view.exe' $bin 7 5 40),
+    (& $hold 'engine-host.exe' $bin 7.5 5 30),
+    (& $hold 'engine-view.exe' 'D:/other/build/msvc-debug/bin' 3 5 45),
+    (& $hold 'engine_engine_view_tests.exe' 'D:/w/build/msvc-debug/apps/engine_view' 0.5 5 5)
+  ) -join "`n") + "`n")
+  $e2eLog = Join-Path $scratch 'LastTest-e2e.log'
+  Write-Text $e2eLog $e2e
+  $e2eMap = Join-Path $scratch 'e2e-map.json'
+  Write-Text $e2eMap '{ "engine_view": { "v: the long one": "v_tests.cpp", "w: a short one": "w_tests.cpp" } }'
+  $e2eTable = Join-Path $scratch 'e2e-costs.txt'
+  $r = Invoke-Tool @('-Log', $e2eLog, '-Tests', 'engine_view', '-CaseFiles', $e2eMap, '-Out', $e2eTable)
+  $without = @([IO.File]::ReadAllLines($e2eTable))
+  $r = Invoke-Tool @('-Log', $e2eLog, '-Tests', 'engine_view', '-CaseFiles', $e2eMap, '-Holds', $holdsPath, '-Out', $e2eTable)
+  $with = @([IO.File]::ReadAllLines($e2eTable))
+  Test-That '-Holds: a child''s wait in one end-to-end run''s window comes off that run''s cases, as its own printed waits do (T273)' {
+    $r.Code -eq 0 -and ($without -join '|') -eq 'engine_view v_tests.cpp 300  # e2e|engine_view w_tests.cpp 50  # e2e' -and
+      ($with -join '|') -eq 'engine_view v_tests.cpp 100  # e2e|engine_view w_tests.cpp 10  # e2e'
+  }
+  Test-That '-Holds: a wait in two runs'' windows goes by the child''s name or is left in, and another build''s children and the test''s own hold are not read (T273)' {
+    $r.Out.Contains("children's waits from 1 holds log(s): 2 taken off (240 s), 1 that no window or name settles left in")
+  }
+  # An engine-host child of 100 s inside engine_view.1's window alone, waiting beside the 200 s
+  # one: the run's waits are their union, 200 s, not 300.
+  $holdsInside = Join-Path $scratch 'e2e-holds-inside.jsonl'
+  Write-Text $holdsInside ((& $hold 'engine-host.exe' $bin 3 5 100) + "`n")
+  $r = Invoke-Tool @('-Log', $e2eLog, '-Tests', 'engine_view', '-CaseFiles', $e2eMap, '-Holds', "$holdsPath,$holdsInside", '-Out', $e2eTable)
+  Test-That '-Holds: children waiting side by side are one wait, their union, never their sum (T273)' {
+    $r.Code -eq 0 -and ((@([IO.File]::ReadAllLines($e2eTable)) -join '|') -eq 'engine_view v_tests.cpp 100  # e2e|engine_view w_tests.cpp 10  # e2e') -and
+      $r.Out.Contains("children's waits from 2 holds log(s): 3 taken off (240 s), 1 that no window or name settles left in")
+  }
+  # A second engine-view child of 300 s in both windows: the name would give engine_view.1 waits
+  # whose union (200 + 300, the 40 inside the 300) is past its 360 s, which no run can have, so the
+  # waits the name gave it are left in and the one its window alone gave it is taken.
+  $holdsOver = Join-Path $scratch 'e2e-holds-over.jsonl'
+  Write-Text $holdsOver ((& $hold 'engine-view.exe' $bin 10.5 5 300) + "`n")
+  $r = Invoke-Tool @('-Log', $e2eLog, '-Tests', 'engine_view', '-CaseFiles', $e2eMap, '-Holds', "$holdsPath,$holdsOver", '-Out', $e2eTable)
+  Test-That '-Holds: waits a name gives a run past its own seconds are left in, and its window''s own are taken (T273)' {
+    $r.Code -eq 0 -and ((@([IO.File]::ReadAllLines($e2eTable)) -join '|') -eq 'engine_view v_tests.cpp 100  # e2e|engine_view w_tests.cpp 50  # e2e') -and
+      $r.Out.Contains("children's waits from 2 holds log(s): 1 taken off (200 s), 3 that no window or name settles left in")
+  }
+  $r = Invoke-Tool @('-Whole', '-Log', $e2eLog, '-Tests', 'engine_view.1,engine_cli.gpu', '-Holds', $holdsPath, '-Out', $e2eTable)
+  Test-That '-Whole -Holds: a whole end-to-end test''s seconds less its children''s waits (T273)' {
+    $r.Code -eq 0 -and (@([IO.File]::ReadAllLines($e2eTable)) -contains 'engine_view.1 * 120  # e2e') -and (@([IO.File]::ReadAllLines($e2eTable)) -contains 'engine_cli.gpu * 900  # e2e')
+  }
+  $r = Invoke-Tool @('-Log', $e2eLog, '-Tests', 'engine_view', '-CaseFiles', $e2eMap, '-Holds', (Join-Path $scratch 'no-holds.jsonl'), '-Out', $e2eTable)
+  Test-That '-Holds naming no file is refused with 1' { $r.Code -eq 1 -and $r.Out.Contains('no holds log at') }
+
   # ---- each ctest pass's log under its own name (tools/lib/CTestLogs.psm1, tools/dev.ps1 test)
   Import-Module (Join-Path $PSScriptRoot 'lib/CTestLogs.psm1') -Force
   $bd = Join-Path $scratch 'logs-build'
@@ -319,6 +417,38 @@ try {
     Test-That '-Predict -Budget: an end-to-end test is said and not held to it, as the configure holds it' {
       $r.Code -eq 0 -and $r.Out.Contains("r: an end-to-end test, its children's waits in its seconds, not held to the budget")
     }
+
+    # ---- T283: the configure itself calls the refusal. A scratch tree with no language and no
+    # driver, its parted test registered as engine_module_tests registers one (the deferred
+    # _engine_test_parts of cmake/EngineModule.cmake), over a table that puts a part past 600 s.
+    $cfg = {
+      param([int]$parts, [string]$labels)
+      $src = Join-Path $scratch "configure-$([guid]::NewGuid().ToString('N'))"
+      New-Item -ItemType Directory -Force -Path $src | Out-Null
+      foreach ($f in 'a_tests.cpp', 'b_tests.cpp', 'c_tests.cpp') { Write-Text (Join-Path $src $f) '' }
+      Write-Text (Join-Path $src 'costs.txt') "r a_tests.cpp 400`nr b_tests.cpp 350`nr c_tests.cpp 300`n"
+      $r = $repo -replace '\\', '/'
+      Write-Text (Join-Path $src 'CMakeLists.txt') (@(
+          'cmake_minimum_required(VERSION 3.25)', 'project(t283 NONE)', 'enable_testing()',
+          "include(`"$r/cmake/EngineTestDeal.cmake`")", "include(`"$r/cmake/EngineModule.cmake`")",
+          'set(ENGINE_TEST_WORK_TIMEOUT_S 600)', "engine_read_test_costs(`"$(($src -replace '\\', '/'))/costs.txt`")",
+          'add_custom_target(engine_r_tests SOURCES a_tests.cpp b_tests.cpp c_tests.cpp)',
+          "_engine_defer_test_parts(r engine_r_tests $parts `"$labels`" OFF `"`")"
+        ) -join "`n")
+      $out = @(& $Cmake -S $src -B (Join-Path $src 'build') 2>&1 | ForEach-Object { "$_" })
+      $tf = Join-Path $src 'build/CTestTestfile.cmake'
+      [pscustomobject]@{ Code = $LASTEXITCODE; Out = (($out -join ' ') -replace '\s+', ' '); Tests = $(if (Test-Path -LiteralPath $tf) { [IO.File]::ReadAllText($tf) } else { '' }) }
+    }
+    $over = & $cfg 2 'unit;r'
+    Test-That 'a configure whose table puts a part past the work a part has stops, naming the part, the count that fits and the remedy (T283)' {
+      $over.Code -ne 0 -and $over.Out.Contains('r.2 is 650 s by the cost table, past the 600 s of work a part has; PARTS 3 fits it (its largest part 400 s): raise its PARTS, or refresh cmake/test-costs.txt if the table is stale')
+    }
+    $fits = & $cfg 3 'unit;r'
+    Test-That 'the same tree at the count it names configures, a part a file (T283)' {
+      $fits.Code -eq 0 -and $fits.Tests.Contains('[=[r.1]=]') -and $fits.Tests.Contains('[=[r.3]=]') -and -not $fits.Tests.Contains('[=[r.4]=]')
+    }
+    $e2eOver = & $cfg 2 'e2e;r'
+    Test-That 'an end-to-end test''s parts over it configure, as the refusal leaves them (T283)' { $e2eOver.Code -eq 0 -and $e2eOver.Tests.Contains('[=[r.2]=]') }
 
     # ---- the GPU chains' deal (engine_deal_gpu_chains, roadmap T89): items with seconds and one
     # without, a group named for its lock among them

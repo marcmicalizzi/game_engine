@@ -26,6 +26,7 @@ pwsh tools/after-gate.ps1 -Gate <gate worktree> -Main <primary checkout> -Verdic
 | `-Skip <names>` | any of `linux`, `listeners`, `budgets`, `weaker-card`, `occupancy`, comma-separated or as a list; any other name is refused. `budgets` leaves the occupancy step out too, since it flies only beside them |
 | `-Server <ssh alias>` | starts the GPU server leg, detached |
 | `-Jobs <n>` | each suite's `tools/dev.ps1 test -Jobs` (default 3) |
+| `-Line whole\|split` | the suites' line at the card (T286; [parts and the line](parts-and-the-line.md#the-line-the-gate-runs)). `whole`, the default, is the line every gate before batch 84 ran: the three wave-one suites whole, side by side. `split` moves the off-configurations' device tests to wave two beside release's apps and keeps their other tests in wave one; a preset whose lists cannot be had runs whole. Any other value is refused, exit 2 |
 | `-WeakerCard <profile>` | the weaker card's `ENGINE_GFX_TEST_DEVICE` (default `titanxp`) |
 | `-MemoryWaitMinutes <n>` | the longest wait for memory before a configure or a build attempt (default 15); a timeout proceeds and is kept in the verdict (`memory_wait_timeouts`) |
 | `-BudgetWaitQuiet <s>` | the frame budgets' `-WaitQuiet`, the longest wait for a quiet machine before each run is flown (default 120) |
@@ -146,12 +147,26 @@ through `cmd` or a Unix shell. In order:
    follow-up that touches the gate names it in its reach. `REACH adds in <preset>: <n> tests` says
    what was added and the verdict keeps the names (`reach_added`); a list ctest could not give is
    `reach not counted`, red, as above.
+   **`-Line split` moves the off-configurations' device tests to wave two** (T286): before wave one,
+   `msvc-minimal`'s and `msvc-no-ecs`'s tests under the suite's filter are listed with their build
+   trees' ctest (`-L ^gpu$` less `-L ^config_invariant$`, which run with no driver there), and each
+   suite runs as two halves of names: everything else in wave one beside `msvc-debug`'s whole
+   suite, the device tests in wave two beside release's apps (`LINE <preset> split: ...`). The
+   device half's console, holds and kept logs carry the tag `device`, and its record completes the
+   one its first half began: one `suites.<preset>` whose filter is the two halves' joined by ` ; `,
+   whose logs and second looks are both halves', and which is red when either half is. A preset
+   whose tests cannot be listed, whose halves' filter would be past 24,000 characters, or whose
+   filter lists no test there runs whole in wave one (`LINE <preset> runs whole in wave one: <why>`),
+   and the verdict keeps each preset's counts and fall-back (`line`, `split`). Why this line and not
+   another is [parts and the line](parts-and-the-line.md#the-line-the-gate-runs).
 4. **Second looks, once and alone, after the whole wave has ended**: a test that gave up waiting for
    the card (exit 75) runs again by name, and `engine_editor` does when it is a suite's only failure
    (its end-to-end cases depend on which window the desktop has in front, A40). Nothing else is run
    again: a failure is a verdict. Each second look is named in the suite's line and the verdict file.
 5. **Only when every suite is green**: the listener check and the weaker card's
-   leg (the renderer's parts, `water`'s and `engine_cli.gpu` as a Titan Xp, T162); between the two,
+   leg (the renderer's parts, `water`'s and `engine_cli.gpu` as a Titan Xp, T162; its console, holds
+   and kept logs are tagged `weaker-card`: until batch 84 they had the suite's own names, so gate
+   b83's leg overwrote wave one's `msvc-debug` console and appended its holds to wave one's); between the two,
    **whatever the suites did**, the budgets' runs that the front flight found over only on a busy
    machine, flown once more. `-Skip` leaves the listener check, the budgets, the weaker card or the
    Linux leg out by name, and the summary says what was skipped. Each that fails

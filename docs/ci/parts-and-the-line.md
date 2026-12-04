@@ -1,9 +1,9 @@
-# A part's work budget, and wave one's line at the card
+# A part's work budget, and the line at the card
 
-What a parted test's part may cost by the cost table, how the table is kept from going stale, and
-what gates b80 to b82c say about the line at the card in the gate's first wave (roadmap T250). How
-the parts are dealt is [what to run](what-to-run.md#parts-dealt-by-cost); the gate is
-[the gate script](gate.md).
+What a parted test's part may cost by the cost table, how the table is kept from going stale and
+made of work rather than waits, and which line the gate's suites stand in for the card (roadmap
+T250, T273, T283, T286). How the parts are dealt is
+[what to run](what-to-run.md#parts-dealt-by-cost); the gate is [the gate script](gate.md).
 
 ## The work budget, refused at the configure
 
@@ -14,17 +14,22 @@ preset but the GPU server's) on top of `ENGINE_TEST_GPU_LOCK_WAIT_S` of queue
 message names the part, its seconds by the table, and the smallest count of parts whose deal fits,
 found by dealing again one part more at a time, or says that no count fits because one file alone
 is past it. Gate b80's first red was this, found late: `renderer.1` held the card 610 s by a table
-34 files short (T249) and timed out behind the line for it.
+34 files short (T249) and timed out behind the line for it. `tools.test_costs` holds the call
+itself (T283): it configures a scratch tree with no language and no driver whose one parted test is
+registered the way `engine_module_tests` registers one, over a table that puts a part at 650 s, and
+the configure stops with `r.2 is 650 s by the cost table, past the 600 s of work a part has; PARTS 3
+fits it ...: raise its PARTS, or refresh cmake/test-costs.txt if the table is stale`; at `PARTS 3`
+the same tree configures.
 
-**An end-to-end test's parts are not held to it.** Its children (engine-view, engine-host) take the
-GPU lock in processes of their own and print their waits there, out of the test's log, so
-`tools/test-costs.ps1` cannot take them off and an end-to-end row is work and line together. Gate
-b82's `msvc-debug` rows give `engine_view` 6,815 s over four parts, 1,092 s of it one file
-(`live_water_claim_tests.cpp`), where the same parts took 285 to 516 s each alone in
-`msvc-release`'s wave: held to 600 s, no count of parts would fit and every configure would stop.
-A module test's own process prints its waits (`gpu-lock: taken after N s`) and the tool takes them
-off, so its rows are work. The same refusal runs in `tools/test-costs.ps1 -Predict -Budget <s>`
-(exit 3 and an `OVER` line), which is how a new table is checked before it is committed.
+**An end-to-end test's parts are not held to it, yet.** Their children (engine-view, engine-host)
+take the GPU lock in processes of their own and print their waits there, out of the test's log, so
+until batch 84 an end-to-end row was work and line together: gate b82's `msvc-debug` rows gave
+`engine_view` 6,815 s over four parts where the same parts took 285 to 516 s each alone in
+`msvc-release`'s wave. The rows are now written net of those waits (below), but the exemption stays
+until a few gates' rows show it holds (roadmap T290). A module test's own process prints its waits
+(`gpu-lock: taken after N s`) and the tool takes them off, so its rows are work. The same refusal
+runs in `tools/test-costs.ps1 -Predict -Budget <s>` (exit 3 and an `OVER` line), which is how a new
+table is checked before it is committed.
 
 At the base of batch 83 the table deals `renderer` 599, 599, 599 and 598 s (one second inside),
 `water` 407, 249 and 249, `gfx` 145 and 145.
@@ -35,7 +40,43 @@ At the base of batch 83 the table deals `renderer` 599, 599, 599 and 598 s (one 
 looks' logs included, and commits them on main when the configure's refusal passes them; otherwise
 it keeps main's table and fails the step ([the gate](gate.md#after-the-gate)). Batch 82's ledger was
 the same step by hand, and from the suite's own log alone it lost 29 files: a part that gave up
-waiting for the card leaves no case in that log, only in its second look's.
+waiting for the card leaves no case in that log, only in its second look's. Since batch 84 it hands
+the writer, beside each kept log, the holds log its run wrote (`-Holds`, next section).
+
+## An end-to-end part's waits, from the holds logs (T273)
+
+Every suite the gate runs writes one JSON line a device hold or give-up to
+`<batch>-<preset>-<tag>-holds.jsonl` (`ENGINE_GPU_LOCK_LOG`): the process's exe, the directory it
+ran from, `waited_ms`, `held_ms` and the moment it let go. `tools/test-costs.ps1 -Holds` reads them
+beside the CTest logs and takes a child's wait off the end-to-end run it belongs to, as a module
+test's printed waits are taken off:
+
+- **A child** is a hold from `<build>/bin` (engine-view, engine-host, engine-editor); an end-to-end
+  run is a record whose executable is under `<build>/apps/`, and the two must name the same build.
+  The test's own process's holds are not children: it prints those itself.
+- **Its run** is the one whose window holds the whole wait, from the `start time` minute to the end
+  of the `end time` minute, the only resolution CTest writes, read as this machine's local time.
+- **Inside two windows** (an `engine_view` part and `engine_cli.gpu` side by side, which happens on
+  every gate), the child's name settles it when it is one run's app alone (`apps/engine_view`'s tests
+  start `engine-view.exe`), **unless** the waits that gives the run add up to more than the run's own
+  seconds, which no run can have: `engine_cli`'s cases start engine-view too, so the name is a
+  guess that this check can refute. Then the named waits are left in, with every other wait no
+  window or name settles; the summary line counts them.
+- **Children wait side by side** (a case starts engine-host and engine-view at once), so a run's
+  waits are the union of their spans, never their sum, and each stretch of the union comes off the
+  smallest case at least as long, the rule the printed waits follow.
+
+The kept logs' names give the holds log: `<batch>-<preset>-<tag>-LastTest-<time>.log` beside
+`<batch>-<preset>-<tag>-holds.jsonl`. `-Whole` takes `-Holds` the same way. Batch 84 wrote the
+`engine_view` rows again from gate b83c's two `msvc-debug` logs this way, by the tool and not by
+hand (`-CaseFiles` from the sources, since the tree had no build): 410 children's waits off,
+3,507 s of union, 56 that nothing settled left in; the rows went from 4,828 s to 1,924 s, which the
+table deals as 373 s a part (it was 1,207), and `-Predict -Budget 600` passes. Alone, the part that
+gave up took 633 s with 237 s of its own children's waits in it.
+
+What the logs cannot say: a child's wait inside two runs' windows that its name does not settle, or
+that the check refutes, stays in a row as work (56 of 466 on b83c), and so a row is an upper bound
+on its work. A child that names the test that started it would settle all of them (T290).
 
 ## Wave one's line, gates b80 to b82c
 
@@ -54,31 +95,130 @@ own printed waits beside it for the renderer), read from the gates' kept logs, 2
 
 Bold: gave up waiting for the card (1,800 s) and ran again alone. Gave-ups a gate: b80 three and a
 timeout, b81 two, b82 six; gate b82's six second looks took 3,544 s one after another, an hour of
-the gate in which nothing else ran.
+the gate in which nothing else ran. Two remedies were named then: the off-configurations'
+device parts in wave two beside release's, or the parts counts raised by work rows. Both wanted an
+end-to-end part's waits read from the holds logs first, which is the section above.
 
-**What the logs settle.** `engine_view.3` in `msvc-debug` is past the 600 s of work a part has even
-alone (715 and 772 s, its second looks on b80 and b82), so its files need another part whatever the
-line does; and an `engine_view` part in wave one spends most of its time in the line (1,215 to
-1,805 s in `msvc-debug` against 295 to 772 s alone). **What they do not settle** is which remedy
-shortens the line: neither has run, and an end-to-end part's wait is not in its log, so the table
-cannot say how much of a part is work.
+## Where wave one's device seconds went, gates b82 to b83c (T286)
 
-**The two remedies, as the row names them**, each to be measured over one gate against these:
+Batch 83's gate ran wave one from 06:56:53 to 09:24:57 (8,884 s), then nine second looks one after
+another until 10:47:26 (4,949 s), then release's apps until 11:16: nine parts gave up in one gate.
+Each device part of the three suites, as **work + wait** in seconds: the wait is the part's own
+printed waits and, for an end-to-end part, its children's by the rules above; work is the rest of
+its `Test time`. Bold: it gave up, and its second look took the seconds after it. Read from the kept
+logs and holds of gates b82, b82c, b83, b83b and b83c (b82b ran no device part; b82c, b83b and b83c
+were follow-ups that ran their reach alone), 2026-12-03:
 
-1. **The off-configurations' end-to-end parts in wave two, beside release's.** Wave one then asks
-   the card for `msvc-debug`'s whole suite and the off-configurations' module tests. `msvc-no-ecs`'s
-   `engine_view` parts gave up three times in three gates there; in wave two they would share the
-   card with release's four parts (285 to 622 s each, nothing else beside them today), and wave
-   two's wall clock grows by about what the two off-configurations' parts take alone, which is not
-   measured (their second looks: 231 to 694 s).
-2. **The parts counts raised by their holds**: `engine_view` to five or six, by a table whose
-   end-to-end rows are work. Raised by today's rows it would re-deal by the line, not by the work.
+| part | b82 | b82c | b83 | b83b | b83c |
+|---|---|---|---|---|---|
+| `engine_view.1` debug | 502 + 713 |  | **320 + 1,481**, alone 702 | 521 + 519 | 365 + 402 |
+| `engine_view.2` debug | **953 + 851**, alone 737 |  | **160 + 1,644**, alone 756 |  | **464 + 1,438**, alone 633 |
+| `engine_view.3` debug | **199 + 1,602**, alone 772 |  | **372 + 1,429**, alone 491 |  | 366 + 714 |
+| `engine_view.4` debug | 407 + 1,186 |  | **521 + 1,280**, alone 510 |  | 563 + 420 |
+| `gfx.1` debug | 149 + 0 |  | 145 + 0 |  |  |
+| `gfx.2` debug | 137 + 0 |  | 148 + 0 |  |  |
+| `renderer.1` debug | **337 + 1,709**, alone 357 |  | **570 + 1,729**, alone 582 |  |  |
+| `renderer.2` debug | 736 + 1,467 |  | 695 + 839 |  |  |
+| `renderer.3` debug | **646 + 1,690**, alone 782 |  | **126 + 1,718**, alone 521 |  |  |
+| `renderer.4` debug | 263 + 224 |  | 598 + 670 |  |  |
+| `water.1` debug |  | 519 + 463 | 602 + 253 |  |  |
+| `water.2` debug |  | 254 + 178 | 274 + 0 |  |  |
+| `water.3` debug |  | 153 + 121 | 140 + 0 |  |  |
+| `engine_view.1` no-ecs | **302 + 1,504**, alone 665 |  | **546 + 1,259**, alone 368 | 717 + 246 | **769 + 1,036**, alone 331 |
+| `engine_view.2` no-ecs | 196 + 172 |  | 520 + 578 |  | 449 + 283 |
+| `engine_view.3` no-ecs | 412 + 458 |  | 293 + 355 |  | 202 + 68 |
+| `engine_view.4` no-ecs | **418 + 1,468**, alone 231 |  | **619 + 1,182**, alone 653 |  | 567 + 743 |
+| `gfx.1` no-ecs | 46 + 0 |  | 84 + 0 |  |  |
+| `gfx.2` no-ecs | 85 + 0 |  | 55 + 0 |  |  |
+| `renderer.1` no-ecs | 69 + 0 |  | 48 + 0 |  |  |
+| `renderer.2` no-ecs | 218 + 0 |  | 220 + 0 |  |  |
+| `renderer.3` no-ecs | 91 + 0 |  | 87 + 0 |  |  |
+| `renderer.4` no-ecs | 6 + 0 |  | 64 + 0 |  |  |
+| `water.1` no-ecs |  | 576 + 98 | 564 + 82 |  |  |
+| `water.2` no-ecs |  | 315 + 567 | 423 + 1,136 |  |  |
+| `water.3` no-ecs |  | 154 + 69 | 285 + 721 |  |  |
+| `engine_view.1` minimal | 108 + 317 |  | 45 + 0 | 25 + 18 | 10 + 163 |
+| `engine_view.2` minimal | 104 + 1,020 |  | 19 + 194 |  | 18 + 122 |
+| `engine_view.3` minimal | 109 + 1,025 |  | 181 + 968 |  | 242 + 428 |
+| `engine_view.4` minimal | -193 + 1,527 |  | **-195 + 1,995**, alone 258 |  | 172 + 1,124 |
+| `gfx.1` minimal | 45 + 0 |  | 89 + 0 |  |  |
+| `gfx.2` minimal | 86 + 0 |  | 54 + 0 |  |  |
+| `renderer.1` minimal | 58 + 0 |  | 59 + 0 |  |  |
+| `renderer.2` minimal | 9 + 0 |  | 11 + 0 |  |  |
+| `renderer.3` minimal | 43 + 0 |  | 60 + 0 |  |  |
+| `renderer.4` minimal | 4 + 0 |  | 11 + 0 |  |  |
 
-Both want the same measurement first: **an end-to-end part's children's waits read from the
-gate's holds logs** (`<batch>-<preset>-<tag>-holds.jsonl`, one line a device hold with the exe, its
-start and `waited_ms`), attributed to the part whose window they fall in, so that its rows are work
-as a module test's are and the refusal can hold it too. Within one suite the `desktop` lock runs
-`engine_view`'s parts one at a time, but `engine_cli`'s cases start `engine-view` beside them, so a
-hold is the part's only when its path and window say so. That is the next row of the line's half,
-and nothing of the line is built until it has run (batch 83, T250: the table's half built; the
-line's half this design).
+A negative work is the method's error showing: in `msvc-minimal` `engine_view.4`'s own printed waits
+and its children's overlap, and the two are added. The rest is plain: **the card was busy most of
+wave one** (the gate's own holds covered 6,974 s of b82's 8,645 s and 7,223 s of b83's 8,884, 81%
+each, and 3,700 s of b83c's, 72%), **the off-configurations' module parts are cheap** (`renderer`,
+`gfx` 4 to 220 s with no wait), and **their device time is in their end-to-end parts and
+`water`**: `msvc-no-ecs`'s `engine_view.1` and `.4` gave up on b82 and b83 and its `engine_view.1`
+on b83c, and `msvc-minimal`'s `engine_view.4` on b83, each after taking the card from
+`msvc-debug`'s parts, which gave up beside them. A part that gave up held a job slot for its 30
+minutes and then ran again alone, so the gate paid for it twice.
+
+## The model, and what it reproduces
+
+A scratch model replayed each gate's device tests on one first-come lock: each test's real
+sequence of holds (the gaps between them, then their lengths, from the holds logs), each suite's two
+chains taking tests in the order the gate started them, `engine_view`'s parts one at a time, a
+module test giving up when its time off the card reaches 1,800 s and an end-to-end test when its
+wall clock does (its children inherit the deadline of the test main that started them), and a part
+that gave up run again alone after its wave. It is checked against b83 first: it gives up 3 of the
+nine (`msvc-debug`'s `engine_view.1` and `.2`, `msvc-no-ecs`'s `engine_view.1`, all three among the
+real nine) and runs wave one in 8,004 s against the real 8,884, so it reads the line as shorter
+than it was, and its second looks (1,590 s against 4,949) much shorter. Its numbers are for
+ranking candidates, not for promising a wall clock. Seconds from wave one's start to release's end,
+with the tests' gaps as measured and stretched by 1.3 (a slower machine's), and the give-ups it
+predicts:
+
+| candidate | b82 | b83 | b83c | give-ups |
+|---|---|---|---|---|
+| today's line | 9,674 / 10,296 | 11,205 / 11,622 | 4,817 / 5,226 | 2, 3, 0 |
+| no deadline at all | 8,800 / 9,229 | 9,902 / 10,334 | 4,817 / 5,226 | none |
+| the off-configurations after `msvc-debug` | 9,276 / 9,908 | 10,482 / 11,156 | 5,890 / 6,597 | none |
+| **the off-configurations' device tests beside release** | **8,360 / 8,687** | **9,379 / 9,628** | **4,826 / 5,223** | none |
+| one queue of two for all three suites, longest first | 10,142 / 10,977 | 10,848 / 11,555 | 6,192 / 6,948 | 1, 3, 0 |
+
+The third row is what the row asked for as "the off-configurations' device parts after
+`msvc-debug`'s"; the fourth puts them in wave two, which runs release's apps alone today and leaves
+the card mostly idle (release's parts held it 636 s of b83's 1,619). Under it the closest any test
+came to its deadline was `msvc-debug`'s `engine_view.1` at 1,597 s. A gate's own deadline sized by
+its queue is close to the second row and needs `tests/support/test_main.cpp` and the build to
+carry a deadline set at run time; one queue across three build trees would have the suites' CTest
+runs write one `LastTest.log` each in a tree another run is writing, and loses on every gate here.
+
+## The line the gate runs
+
+**`tools/gate.ps1 -Line split` runs the fourth row; `-Line whole`, the default, is today's line**,
+kept selectable so that a gate the split misjudges can be run again the old way with nothing else
+changed. Under `split`, before wave one, each off-configuration's tests under the suite's filter are
+listed with its own build tree's ctest: its device half is the tests labelled `gpu` less those
+labelled `config_invariant` (which an off-configuration runs with no driver,
+`-SkipInvariantGpu`), and its first half is everything else. Wave one is `msvc-debug`'s whole suite
+beside the two first halves; wave two is release's apps beside the two device halves. A half is a
+filter of names (`^(a|b\.1)$`, every metacharacter escaped), never a label: `dev.ps1 test` takes
+one filter, and a name list is what CTest can be held to. The device half completes its suite's
+record (one `suites.<preset>`: both halves' filters, logs and second looks; red when either half
+is), its logs carry the tag `device`, and a give-up in it is looked at alone after wave two. **A
+preset falls back to whole on its own**: its tests cannot be listed (no ctest, a ctest that fails),
+a half's filter would be past 24,000 characters, or its filter lists no test there; the console
+says why (`LINE <preset> runs whole in wave one: <why>`) and the verdict keeps it (`split`). Every
+path is a scenario of `tools.gate_scenarios` over stand-ins (the halves at their barriers beside
+release, a give-up in the device half, the merged record, a preset that cannot be listed), and the
+split's halves and fall-backs are `tools.gate`'s unit cases.
+
+What a gate under `split` should show, to be read against the table above when it has run
+(roadmap T274): no off-configuration part giving up in wave one, `msvc-debug`'s `engine_view` and
+`renderer` parts' waits down by what the off-configurations held beside them, and wave two longer
+by about what the off-configurations' device parts take with release's beside them.
+
+## What is owed
+
+- One gate flown with `-Line split` and read against the table (T274).
+- End-to-end parts held to the work budget, once a few gates' `-Holds` rows show they fit (T290),
+  and a child that names the test that started it, so that no wait is left unsettled (T290).
+- The renderer's parts: their rows are work, and `renderer.1` and `.3` gave up in `msvc-debug` on
+  b82 and b83 beside the off-configurations' `engine_view` parts; whether the split is enough for
+  them is the first thing T274 reads.
