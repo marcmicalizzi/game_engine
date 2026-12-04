@@ -106,6 +106,10 @@ back when it grew.
   the device starts empty, at the merge it writes its own); a torn file cannot be published, since
   only a rename publishes one. A device's end that writes holds about three times the file in
   memory for a moment: the file read for the merge, the driver's copy of it and the data read back.
+  **Since T272 this bullet is the options' directory's alone**: in a run's directory a device's end
+  keeps its cache in the process and the file is written as the process ends, after its devices and
+  their holds are gone, so nothing orders two processes' writes there; the file's stamp and the part
+  files below stand in for the order ("Written once a process").
 - **Only the device's end merges.** engine-host's writer during a session
   (`RenderHost::save_pipeline_cache`, a thread of its own) writes the driver's bytes as they are, as
   before: `vkMergePipelineCaches` needs the destination cache held by one thread, and the host's
@@ -115,7 +119,8 @@ back when it grew.
   merges as every device's does. engine-view writes only at its device's end, after its frame loop
   has returned, so the merge (reading and merging its file, about 119 MB on the forest) is outside
   every frame and outside `engine_view.frame_loop`'s count. What that merge costs on a file that
-  size is an estimate (tens of milliseconds and more) until T272 measures it.
+  size is still an estimate (tens of milliseconds and more): T272 changed the mechanism instead of
+  timing it, and T292 owns the number.
 - **What a cache holds is a hint, never an answer**: the driver looks a pipeline up by its own key
   over everything the create call says and compiles on a miss, so a file can make a creation faster
   and never different. The cases draw with the pipelines the tree builds; nothing is skipped.
@@ -193,7 +198,7 @@ renderer's first three parts, 278, 750 and 471 from the cache.
 device's end writes, and with nothing new to write the two are the same): **every heavy resolve
 creation of the water's parts from the cache (109 of 109) and 1,937 of 1,947 of the renderer's**,
 the ten misses all in `early_pipelines_tests.cpp`, whose five devices hold a cache directory of their
-own and start it empty; every other creation from the cache too, 54,378 of 54,585. **Nothing was written to the run's directory**: both
+own and start it empty; of every creation, 54,378 of 54,585 from the cache. **Nothing was written to the run's directory**: both
 files kept the size and time the first run left (the renderer's 48.6 MB, the water's 81.0 MB; the
 directory 129.5 MB). The misses' own time fell from 13.9 s to 2.2 s over the seven parts, the heavy
 ones' from 8.8 s to 0.7 s: small, because the driver's cache answered the first run's misses as
@@ -236,14 +241,22 @@ at 128 MB. So T272 changed the mechanism rather than the gate (`pipeline_keep.h`
   destructor writes every file the process changed (`flush_pipeline_cache_keep`, which a case calls
   too). A process that ends without its static destructors (a crash, `std::_Exit` on a lost device,
   a kill at a timeout) loses its update, which costs the next run a compile and nothing else.
-- **A file another process published after this one's last merge is never overwritten.** A merge
+- **A file another process published after this one's last merge is not overwritten.** A merge
   needs a device and the process's devices are gone, so the process's cache goes to a part file
-  beside the file (`<file>.part-<hex>`, the keep's address and the time); the next device to read the
-  file merges every part, and the next process to write the file removes the parts it merged. Two
-  parts of one executable at once (the gate's two GPU chains) take that path, and so does a write
-  refused because another process held the file open through the rename's retries (above), since
-  the one write is now the whole process's and not one case's; nothing is lost and nothing is
-  written over unmerged.
+  beside the file (`<file>.part-<hex>`, the keep's address and the time in microseconds: the address
+  tells executables apart, and the time two processes of one executable, which Windows loads at one
+  address); the next device to read the file merges every part, and the next process to write the
+  file removes the parts it merged. Two parts of one executable at once (the gate's two GPU chains)
+  take that path, and so does a write refused because another process held the file open through
+  the rename's retries (above), since the one write is now the whole process's and not one case's.
+  **What it does not promise** (the independent read of T272): the stamp is compared before the
+  write, not held through it, so a publish that lands during this process's own write (a file of
+  tens of megabytes, a fraction of a second) is replaced unmerged — a lost update, a later compile;
+  each part is a whole process's cache, of the file's size, and nothing bounds how many stand at
+  once but a process that merged them winning its write; and the listing of parts also takes a
+  part's own temporary copy (`<part>.<pid>.<n>.tmp`), another process's write in flight or a killed
+  one's remains, which the sweep of temporary copies does not remove either. The last is a defect
+  of the code and T292 holds its mend, before a gate names a run's directory.
 - **What it holds**: a test process keeps one copy of each file it touched for its life (the
   renderer's 48 MB, the water's 81 MB at the measured size), where a device's end held about three
   times the file for a moment before; outside a run's directory nothing changed, and engine-view,
@@ -258,9 +271,13 @@ at 128 MB. So T272 changed the mechanism rather than the gate (`pipeline_keep.h`
   and `pipeline statistics:` cases of gfx and the two "keeps no pipeline cache" cases passed on both
   tiers, with and without a run's directory. One case failed once, in `renderer.3` on the new
   directory and in no other run of the night: `reflect city: a street of unique facades along a
-  walk, frame by frame`, whose control expected holes in flight and saw none (it counts what a
-  streamed build has finished by a frame, so its count can move with how fast pipelines are made);
-  not mended here, and left to the row for cases that race (T285's ground).
+  walk, frame by frame`, whose control expected holes in the stops' pictures and saw none. That is
+  the case's own race, not the cache's: its control walk is the fifth renderer on one device, whose
+  pipelines come from that device's live cache whatever the file held, and the same control read
+  1,236 holes in the first run (also a new directory) and 21,191 in the second, with 55, 65 and 46
+  evictions over the three runs and the same unbuilt counts in each; what moves is which of the
+  drawn clusters the 15 slots hold when a stop's frame is drawn. Not mended here (another module's
+  case, needing a device), and left to the row for cases that race (T285's ground).
 - `pipeline cache: a run's directory is written once a process, a newer file never over` (gfx) holds
   it by counts and the file's presence: three devices in turn find each other's pipelines and no
   file exists until the flush writes one; a device after the flush finds all three in the file; a
@@ -301,3 +318,11 @@ Remove-Item -LiteralPath (Join-Path $Logs "$Batch-pipeline-cache") -Recurse -For
 `$Logs` is outside the gate's worktree and absolute; a relative directory is refused by the main
 (the run then keeps no cache, as before). The Linux containers have no driver and need nothing; the
 GPU server's leg can set the same variable in its own run.
+
+**They wait for T292** (the independent read of T272): the part listing's hole above is mended and
+built first, and no night has run what a gate's wave one is, three presets' suites at once with
+`msvc-debug` and `msvc-no-ecs` sharing every executable's file, which is where processes race for
+the file and part files would stand. On T272's own numbers the lines save a gate seconds while the
+driver's folder still holds the family (the misses' time 13.9 s against 2.2 s over seven parts) and
+are insurance against the 275 to 523 s compile when it does not; without the variable every changed
+line is unreached.

@@ -6,10 +6,13 @@
 // file: it merges what the file and this process's other devices gained since it opened, and keeps
 // the result in the process; the next device of the process opens from that without reading the
 // file; and the file is written once, by `flush_pipeline_cache_keep`, which the keep's destructor
-// calls as the process ends. A file another process published after the last merge is never
+// calls as the process ends. A file another process published after the last merge is not
 // overwritten: the process's cache goes to a part file beside it (`<file>.part-<hex>`), which the
-// next device to read the file merges and the next process to write the file removes. Outside a
-// run's directory nothing changes: a device's end writes its file as before.
+// next device to read the file merges and the next process to write the file removes. That is a
+// check before the write, not a lock: a publish that lands while this process's own write is under
+// way (the fraction of a second a file of tens of megabytes takes) is still replaced, which costs a
+// later compile and never a wrong pipeline. Outside a run's directory nothing changes: a device's
+// end writes its file as before.
 //
 // Why: every test case opens a device of its own, and a device that wrote its executable's file
 // whole at its end made a first suite rewrite the file once for every case that added a pipeline,

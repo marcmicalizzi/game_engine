@@ -182,8 +182,9 @@ u64 merge_published_pipeline_cache(const Handles& h, const std::string& path) {
 // merges the file as published, and what another device of this process kept, before it keeps; and
 // at the process's end a file that changed since that merge (another process published meanwhile)
 // is not overwritten: what this process kept goes to a part file beside it, which the next device
-// to open the file merges, and the process that next writes the file removes. Nothing is lost
-// either way and nothing is overwritten that was not merged first.
+// to open the file merges, and the process that next writes the file removes. The file's stamp is
+// compared before the write, so a publish that lands during the write itself is still replaced: a
+// lost update (a later compile), never a wrong pipeline.
 struct FileStamp {
   bool exists = false;
   u64 size = 0;
@@ -235,7 +236,11 @@ KeptFile* kept_file(Keep& keep, const std::string& path) {
 
 constexpr std::string_view k_part_infix = ".part-";
 
-// The part files of `path` in its directory: `<file name>.part-<hex>`.
+// The part files of `path` in its directory: `<file name>.part-<hex>`. The prefix alone also takes a
+// part's own temporary copy (`<part>.<pid>.<n>.tmp`, `io::write_file_atomic`), another process's
+// write in flight or a killed one's remains, which `sweep_pipeline_cache_temps` does not remove
+// either; roadmap T292 holds the mend (the 27 hexadecimal digits `part_file_name` gives and nothing
+// after them).
 Vector<std::string> part_files(const std::string& path) {
   Vector<std::string> out;
   const std::string dir(io::parent_path(path));
@@ -249,8 +254,9 @@ Vector<std::string> part_files(const std::string& path) {
   return out;
 }
 
-// A name no other process's part takes: the keep's own address (another in every process) and the
-// time, as hexadecimal.
+// A part's name: the keep's own address and the time in microseconds, as hexadecimal. The address
+// tells two executables apart, not two processes of one (Windows places an image at one address for
+// every process of a boot), so between parts of one executable the time is what differs.
 std::string part_file_name(const std::string& path, const Keep& keep) {
   const u64 now = static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
                                        std::chrono::system_clock::now().time_since_epoch())
