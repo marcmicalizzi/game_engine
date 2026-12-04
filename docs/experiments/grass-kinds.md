@@ -918,6 +918,33 @@ past 45° and its youngest under 20°. The candidate recipe is
 m² with a coarse sliver a crown and its habit. Whether it reads as grass at walking height is the
 owner's eye (below); its cost is G256's (the same triangles: only the axes move).
 
+**One flight each, not a measurement** (2026-12-04, the build of the same sward code, the owner's
+settings as above, one flight a side, not interleaved; others' CPU 26 to 60 %): the short sod with
+its habit 14.78 ms median frame over 218,095 visible pairs, the same recipe without the habit 15.42 ms
+over 219,671. **Seen** (the walker's captures, opened; a screen, not the judge): with the habit, a
+short, fine, upright sward and no rosettes; without it, a sward that from a walker's height also
+reads fine and covers its ground, its splay showing as a flatter, lower texture rather than stars at
+that distance. G257's lighter blotches, sharp-edged, read the more for the sward being short.
+
+**For the owner's eye.** Cook the short sod with its habit (about five minutes), then stand where
+the flights stood, at a walker's eye at (6, 1.7, 8) on the field east of the trail looking to
+(0, 0.3, −12), and walk into the stand 3 to 15 m:
+
+    <repo>\tools\sward-cook.ps1 -Preset msvc-release -Variants 4 -Out $env:ENGINE_LOCAL_ROOT\sward\g261-habit `
+      -Recipe <repo>\content\test-scenes\meadow\short-sod-habit.flora.json
+    engine-view --scene $env:ENGINE_LOCAL_ROOT\sward\g261-habit\scene.json --ddc $env:ENGINE_LOCAL_ROOT\sward\g261-ddc `
+      --materials <a material pack with its generated sets> --terrain-far 0 --time-of-day 15 --time-rate 0 `
+      --width 3840 --height 2160 --raster rt --shadows rt --tunable renderer.gi.mode=bounce `
+      --tunable renderer.gi.guide=true --tunable renderer.gi.memory=true `
+      --tunable renderer.reconstruction.accumulation=on --tunable renderer.shadow.micromaps=true `
+      --tunable renderer.flora.motion=true
+
+To see what it replaces, cook a copy of the recipe with `"species_habit": true` taken out under
+another `-Out`. The flights ran exactly this, offscreen with `--audio off`, a held camera path,
+`--benchmark` and `--capture`, from a copy of the executables with no repository above them and
+every root named: exit 0, the captures opened. G255's and G256's commands above still stand for
+the tall sod.
+
 ## Not read
 
 | Source | What it would have given |
