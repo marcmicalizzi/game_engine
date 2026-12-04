@@ -235,7 +235,7 @@ endif()
 # "Testing"). CONFIG_INVARIANT: the library is the same code in every configuration (every
 # capability conditional below is about the tests), so the off-configurations may leave its GPU
 # cases to the all-on suite (docs/ci/what-to-run.md, "The off-configurations' GPU cases").
-engine_module_tests(NAME renderer SOURCES ${_renderer_tests} PARTS 4 CONFIG_INVARIANT)
+engine_module_tests(NAME renderer SOURCES ${_renderer_tests} PARTS 5 CONFIG_INVARIANT)
 # The terrain resolve with every read R136 cuts made again (tests/shaders/terrain_full_reads.slang)
 # and with only its four footprint rules (terrain_footprint_reads.slang), which
 # terrain_footprint_tests.cpp loads through a manifest to draw beside the engine's own module.

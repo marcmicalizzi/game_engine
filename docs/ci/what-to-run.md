@@ -291,7 +291,7 @@ a size or an `offsetof` that moved stops the module's test executable from build
 affected build sees without a driver. A file's cases run alone with doctest's filter,
 `build/<preset>/domain/gfx/engine_gfx_tests --source-file=*cull_tests.cpp` (the executable is
 `engine_<module>_tests` under the module's directory; `gfx` runs as `gfx.1` and `gfx.2`,
-`renderer` as `renderer.1` to `.4`).
+`renderer` as `renderer.1` to `.5`).
 
 - **The visible list and its tail** (`GpuScene::make_run_buffer`: the runs' `uint2` entries, then
   the two drop counts, the resolve's capped pixels and its smooth surfaces' reflection rays, R71). `engine_renderer_tests`:

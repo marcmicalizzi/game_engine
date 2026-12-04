@@ -287,6 +287,64 @@ Everything a rung needs, with nothing but the tree (the row's scratch is not kep
 - **The edits**, in `terrain_material.slang`: rx1, every `sample_material_grad(` to `sample_material_plain_grad(` and every ` sample_material(` to ` sample_material_plain(` (eleven calls: one line of two in `terrain_hex_sample`, two each in `terrain_layer_sample`'s mapped and triplanar reads and in `sample_terrain_material`'s root read, one in `terrain_hit_layer`, two in `terrain_hit_material`); rx1a, `terrain_hex_sample`'s line alone; rx2, rx1 and `if (any_height && rec.height_blend > 0.0) {` to `if (false) {`; rx3, rx1 and, in the mask's loop after `const uint index = (mask.table >> (8 * c)) & 0xFFu;`, `weight[c] = index == 0xFFu` to `weight[c] = c >= 2u || index == 0xFFu`.
 - **The finer bits**, in `visibility_resolve.slang`: `[vk::constant_id(283)] const uint k_resolve_diagnose = 0u;` to `static const uint k_resolve_diagnose = <word>u;`, and seven tests of that word: in `fs_resolve`, just before the open sea's `#ifdef RESOLVE_WATER`, 4096 `material.flags &= ~512u;`, 8192 (under `#ifdef MATERIAL_STOCHASTIC`) `material.flags &= ~k_material_stochastic;`, 65536 `material.flags &= ~k_material_ground_detail;`; 16384 `foliage` false where it is set from `material_is_foliage`; 32768 neither `gi_crown_prior` nor `scene_ambient` called (the ambient stays the stand-in's); 131072 `has_sky` false; 262144 `sward_contact` returning 1.0 first. The word 0 of this text compiled (1,361,068 bytes of SPIR-V) and was not flown, so the finer bits have no control of their own; they are read against mts, the build's module.
 
+## The layered ground's reads by the plain reads (R304, 2026-12-04)
+
+**In five lines.** Every read `terrain_material.slang` makes of a layer or of the root now goes through `sample_material_plain` or `sample_material_plain_grad` (the eleven calls of rx1 above), so no resolve module inlines the mesh materials' stochastic branch into the ground's reads. **What it changes at the driver, on the forest's specialization**: the module without water 255 → **168** registers (48 → 272 B), the class fold's one class at 255 → 168 (every class now 168), and **the one draw the forest is drawn with today, 168 registers either way**: its local memory 720 → **624 B** a thread and its binary 5,713,152 → 5,944,192 B. So on the forest as it is drawn (`renderer.resolve.classes` off, an open sea) **no pipeline goes from eight warps to twelve**; the change the frame sees is 96 bytes less spilled a thread. **On the forest at the owner's settings it is 0.19 to 0.28 ms off the resolve in each of three standing pairs (about 2.6 %) and 0.22 ms walking, with the board 7 to 12 W lower**; the capture says how: the same warps in flight (21 % of the slots either way, the register count unchanged), the issue rate 15 → 16 %, and the resolve's DRAM writes 6 → 3 % of peak, the spill's traffic.
+
+### What moved, and what did not
+
+**The SPIR-V** (`msvc-release`, the slot's tree built at the base and again at the change, every `.spv` hashed): **5 of 73 modules moved**, the four with both defines and the path tracer's terrain module; **the other 68 are the same bytes**, the four `*_terrain` resolve modules without the stochastic define, `gi_update_terrain` and the terrain probes among them (in those the plain names are `#define`d to the same functions, so the preprocessed text is the same).
+
+| module | SPIR-V, bytes, before → after | slangc peak, MB, before → after | slangc, s, before → after |
+|---|---:|---:|---:|
+| `visibility_resolve_rt_water_terrain_stochastic` (the forest's) | 7,074,944 → 6,409,472 | **2,436 → 2,043** | 222.4 → 146.2 |
+| `visibility_resolve_water_terrain_stochastic` | 3,141,468 → 2,887,836 | 836 → 708 | 34.8 → 24.5 |
+| `visibility_resolve_rt_terrain_stochastic` | 1,365,980 → 1,236,908 | 703 → 607 | 14.8 → 11.3 |
+| `visibility_resolve_terrain_stochastic` | 798,088 → 737,720 | 452 → 420 | 6.1 → 5.4 |
+| `path_trace_terrain` | 432,416 → 398,304 | 644 → 612 | 5.7 → 4.9 |
+
+**Before** is the base's text compiled in scratch by the build's own slangc, arguments and meter (`tools/shader_meter`), one module at a time, 23:21 to 23:26 with other rows' builds beside it (its SPIR-V is the base build's to the byte); **after** is the build's own compile, 22:41 to 22:44, several modules at once beside other builds. The peaks are each compile's own and steady (the shader cache's record of the base's compile on a quiet machine, 2026-12-02, reads 2,448 MB and 154.9 s for the forest's module); the seconds are a loaded machine's and are not compared. The forest's module falls 16 % in slangc's memory and 9.4 % in SPIR-V; no module crosses the heavy line (1,536 MB, `cmake/shader-costs.txt`), the forest's staying above it.
+
+**The driver** (`ENGINE_PIPELINE_STATISTICS=1`, the fragment stage; R297's small scene of the forest's specialization, "To read a rung again" above, at 1280 × 720 under the owner's tunables; the before binary is batch 83's gated copy, whose forest module the driver compiled to C1's 5,713,152 bytes again, so the scene is still the forest's specialization):
+
+| pipeline | before: registers, local memory, binary | after |
+|---|---|---|
+| the one draw (`rt_water_terrain_stochastic`), what the forest is drawn with | 168, 720 B, 5,713,152 B | **168, 624 B**, 5,944,192 B |
+| the module without water (`rt_terrain_stochastic`, swapped in by name) | 255, 48 B, 748,032 B (C1, mts) | **168, 272 B**, 891,136 B |
+| the class fold's seven class pipelines (`classes=draws`, `class_fold=true`) | six at 168 (336 to 464 B), **one at 255** (208 B) | **all seven at 168**, 336 to 576 B |
+| the early compile's `rt_water_terrain` (unchanged) | 168, 624 B, 5,806,336 B | the same |
+
+The forest module's cold compile at the driver read **410.8 s** after the change (the first load of the after binary, a busy machine; before, its pipeline came from the driver's cache, so no same-hour cold figure for the base). The one draw at 624 B is the module without the stochastic define's figure to the byte (the early compile's `rt_water_terrain` beside it), which is what rx4 predicted.
+
+### The picture, held
+
+**By a case, both tiers**: `renderer: a layered ground draws the same bytes beside a stochastic mesh as without` (`systems/renderer/tests/imported_stochastic_tests.cpp`) draws a layered ground of three layers — a stochastic one turned 30° with a normal map (the terrain's own hex tiles), a tiled one under a mask, one in the map's projection under another — with a plane behind the camera that asks for stochastic sampling, and the same scene with the plane asking for nothing: the `_terrain_stochastic` module against the `_terrain` module, colour and ids compared whole, to the byte. It passes on the RTX 5090 as it is and as the Titan Xp (`ENGINE_GFX_TEST_DEVICE=titanxp`, the vertex pipeline without ray queries, shadows off), with the files' other cases and gfx's stochastic and terrain material cases beside it; 39.4 s and 32.0 s in `msvc-debug`, most of it the two resolve modules' cold compiles at the driver, which is why the renderer's tests are now five parts (`cmake/test-costs.txt` put the four at 609 s against the 600 s a part has). **What it does not see**: the hex-tile read put back to `sample_material_grad` and `sample_material` in the working tree, it passed again on both tiers (27.7 s and 24.4 s), as it must: the branch it brings back is one no terrain material takes, so it moves no pixel, and what it costs is registers and spill, which the driver's statistics read (the table above) and no picture case can. The case holds the change's claim, the same bytes; the statistics hold its point.
+
+**By the small scene's captures** (supporting, not exact): two runs of the before binary differ already (PSNR 84.1 dB, FLIP mean 5.6e-5; the five frames are not bit-for-bit repeatable), and before against after reads the same (PSNR 83.3 dB, FLIP mean 7.1e-5).
+
+### On the forest
+
+The staging at the owner's settings (4K, `--raster rt --shadows rt`, micromaps, the bounce with its guide and memory, accumulation on, flora motion and wind, `--no-lights`, 15:00), batch 83's gated binary copied out against the change's `msvc-release` build copied out, each warmed by one staging load first; every flight under the GPU lock with the floors (24 GB free, 22 GB free on the card) read under it, 720 frames a flight (240 three times after 60 of warm-up), the GPU frame's span and the resolve zone at the median, the board's watts the median of the samples taken while the card was at least 80 % busy (the measured frames; about 25 a flight). The second walk pair's after side found its floors gone under the lock when the night's builds started (21.7 GB free), so one walk pair stands.
+
+| pair | resolve, ms, before → after | GPU frame, ms, before → after | watts, before → after |
+|---|---:|---:|---:|
+| standing 1 | 9.353 → **9.159** | 17.092 → 17.063 | 402.5 → 395.4 |
+| standing 2 | 9.373 → **9.123** | 17.294 → 17.049 | 403.4 → 394.4 |
+| standing 3 | 9.418 → **9.135** | 17.296 → 17.044 | 407.0 → 394.8 |
+| walk 1 (the grounded walk) | 7.564 → **7.347** | 21.563 → 21.188 | 379.2 → 368.2 |
+
+**The captures**, one a side standing on the `gb20x` set (`tools/gpu-pass-metrics.ps1`, 30 s after 200 s, about 1,800 frames a side, the clocks tied within 0.010 ms): the resolve 9.21 → **8.94 ms** a frame, its SM issue 15 → 16 % (13–17 → 14–17 at the 10th and 90th percentiles), warps in flight **21 → 21 %** of the slots (16–22 either way), the resolve's DRAM writes 6 → 3 % of peak; the frame 16.67 → 16.41 ms on the card; the board 416.0 → 407.1 W at the median (564 and 557 samples). So the gain is the spill's traffic and the instructions that went with the untaken branch, not occupancy: the register count is the same, and the same warps are resident.
+
+**What R305 starts from** (the forest's specialization after this change; at 168 registers an SM holds 12 warps of the RTX 5090's 48, and the capture finds about 10 resident in the resolve):
+
+| | registers | local memory | resolve on the forest | SM issue / warps in flight |
+|---|---:|---:|---|---|
+| the one draw (`rt_water_terrain_stochastic`, the default) | 168 | 624 B | 9.14 ms standing, 7.35 ms walking (medians of the pairs above); 8.94 ms in the capture | 16 % / 21 % |
+| the module without water (`rt_terrain_stochastic`) | 168 | 272 B | not drawn on the forest (it has an open sea) | — |
+| the class fold's seven pipelines | 168 each | 336 to 576 B | not drawn by default (`renderer.resolve.classes` off) | — |
+
+The line a thirteenth warp needs is 152 registers (allocated in eights) and a fourteenth 144; nothing on the forest is under 168 after this change, so R305's ground pass is measured against the first row, and a fold or a class split is now held back by the layered ground's own evaluation (R297's rungs) and no longer by a branch the ground never takes.
+
 ## What this does not cover, and the next legs
 
 - **The forest's pairs** (above): owed, and the measurement that decides both the constant at word 0 and the switch.
