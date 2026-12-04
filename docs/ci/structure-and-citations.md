@@ -8,7 +8,9 @@ source comments that cite a page section to headings the page still has. Both co
 because the feature had no registration point to go through) and its finding A10 S3-1 (comments
 citing headings that had gone). Neither judges content. The first makes "do not make it worse" a
 failing test while the real refactors are planned; the second has to exist before any large page
-is restructured, or the restructuring breaks the citations silently.
+is restructured, or the restructuring breaks the citations silently. A third rule of the same
+documentation check shares the page because it guards the same way: the root README, the one page
+no module owns, held to what the tree declares ([below](#the-root-readme-held-to-the-tree)).
 
 ## Ceilings for structure
 
@@ -245,3 +247,59 @@ the text now; T81's report lists them.
 after, on a shared machine), most of it reading the cited pages' headings; the scan looks for
 `.md,` with a string search first, because one regex for the whole citation tried every position
 of every word in every file and took four times as long.
+
+## The root README held to the tree
+
+`tools/docs-check.ps1`'s `readme` rule. The root `README.md` is the first page a stranger reads
+and the one page no module owns, and it went stale without a sound twice: it said "nothing renders
+yet" for nine days of Phase 1, and on 2026-11-30 its dated line read 2026-09-25 and its layout
+table named three systems of fifteen. The rule held its shape (the layer directories, the
+executables, the index links); since roadmap [T251](../roadmap.md) it also holds the two parts
+that went stale.
+
+**The layout table.** A row of it is a table row whose first cell is a layer directory in code
+(`` `core/` `` to `` `game/` ``). In a row, every code span that is a bare name (letters, digits,
+underscores) is a module; the prose around one (`` `gfx` (RHI and render graph) ``) and a code span
+that is a path or a command (`` `game/sandbox_npc` ``, `` `engine-host --listen` ``) are not. Every
+module the tree declares is named in its directory's row, and every name in a row is a module
+declared in that directory; the `apps/` row may name an app as well. Each failure names the module
+and the row to change:
+
+```text
+README.md:33: [readme] module 'wind_field' (declared in domain/wind_field/CMakeLists.txt) is not named in the root README's layout row for domain/
+README.md:34: [readme] the root README's layout row for systems/ names 'ghost', which no engine_module() declares
+README.md:34: [readme] module 'sky' lives in domain/ but the root README's layout table names it in the row for systems/
+```
+
+**What it reads: the declarations, not `modules.json`.** The modules are the ones the subsystem
+index's rule reads, the same table in the same run: each `engine_module(NAME <name> LAYER <layer>`
+written in a `CMakeLists.txt` under a layer directory, at the directory it lives in, and a static
+app under `apps/` (a directory with an `index.html` and no `CMakeLists.txt`: the browser shell). A
+build's `build/<preset>/modules.json` is the graph of one configuration, and the check runs in
+every one: `msvc-minimal` and the no-ECS presets configure fewer modules, so a rule that read it
+would call a switched-off capability gone there, and a checkout with no build would give it nothing
+to read. The row is the directory, not the `LAYER` argument, as in the subsystem index, because the
+directory is what a reader sees: `deadwood_schemas` is declared `LAYER core` in `domain/deadwood/`
+and is named in the `domain/` row. A schema library made by `engine_schema_library()` is declared
+inside that helper, not in a `CMakeLists.txt` line the reader reads, so neither rule asks a page or
+a name of it; its types are documented on its capability's page.
+
+**The dated line.** The status paragraph's one-line summary, "as of YYYY-MM-DD" (the first such
+date on the page), is no older than the newest date written in the phase ledger,
+`docs/plan/10-roadmap-risks.md` §10.8, read from its `## 10.8` heading to the next `##` heading:
+dates in ISO form, a date inside a link's target (a file's name) not counted. The rule cannot tell
+whether the line says what the ledger says, which stays with whoever writes it (AGENTS.md: whoever
+closes a phase or an exit clause updates it); it makes a ledger note newer than the line a failure
+that names both dates and the ledger's line:
+
+```text
+README.md:5: [readme] the root README's dated line is as of 2026-09-25, older than the phase ledger's newest dated note, 2026-11-19 (docs/plan/10-roadmap-risks.md:178): read the ledger again and say what it says
+```
+
+A README with no dated line fails once the ledger holds a dated note, and a ledger with no
+`## 10.8` heading fails, since otherwise the rule would pass by finding nothing to compare; a tree
+with no ledger (a test's fixture) owes no dated line. It reads the same on Linux as on Windows:
+line endings are dropped before a line is read, the paths it builds use forward slashes, and dates
+are compared as integers, never as text in a culture's order. Its cases are in
+`tools/docs-check.Tests.ps1`, under "the root README's layout table" and "the root README's dated
+line".

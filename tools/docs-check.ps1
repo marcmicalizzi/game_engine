@@ -28,7 +28,9 @@
                 id stands outside an item table, where none of this would read it.
     readme      the root README.md exists, names every layer directory and every engine_app(),
                 and links AGENTS.md, the plan, ADR, subsystems and experiments indexes, and the
-                roadmap when there is one.
+                roadmap when there is one; its layout table names every engine_module() in its
+                directory's row and nothing that is gone; and its dated line is no older than the
+                newest dated note of the phase ledger (docs/plan/10-roadmap-risks.md §10.8).
     citation    a source file that cites a page section by its heading names a page that exists
                 and a heading or bold lead-in on it. The forms, the matching rule and how to list
                 the failures are on its page (docs/ci/structure-and-citations.md,
@@ -320,7 +322,8 @@ if (-not (Test-Path -LiteralPath $rootReadme)) {
   Add-Problem $rootReadme 1 'readme' 'the repository has no README.md at its root'
 } else {
   $rootReadmeText = [IO.File]::ReadAllText($rootReadme)
-  foreach ($layerDir in @('core', 'foundation', 'domain', 'systems', 'apps', 'game')) {
+  $layerDirs = @('core', 'foundation', 'domain', 'systems', 'apps', 'game')
+  foreach ($layerDir in $layerDirs) {
     if (-not (Test-Path -LiteralPath (Join-Path $Root $layerDir))) { continue }
     if ($rootReadmeText -notmatch ('`' + [regex]::Escape($layerDir) + '/`')) {
       Add-Problem $rootReadme 1 'readme' "the root README does not name the layer directory '$layerDir/'"
@@ -342,6 +345,111 @@ if (-not (Test-Path -LiteralPath $rootReadme)) {
   foreach ($index in $indexes) {
     if ($rootReadmeText -notmatch ('\(' + [regex]::Escape($index) + '(#[^)]*)?\)')) {
       Add-Problem $rootReadme 1 'readme' "the root README does not link $index"
+    }
+  }
+
+  # Its layout table (roadmap T251: on 2026-11-30 it named three systems of fifteen). A row of it is
+  # one whose first cell is a layer directory in code, `core/`, and every code span in the row that
+  # is a bare name is a module; a path (`game/sandbox_npc`) or a command is not. The table is held
+  # to the declarations the subsystem index's rule reads above, not to a build's modules.json: this
+  # check runs in every configuration, and one with capabilities switched off configures fewer
+  # modules, so a rule that read a build's graph would call a switched-off module gone.
+  $readmeInfo = Get-MarkdownInfo $rootReadme
+  $layoutRows = @{}        # layer directory -> its row's line and the names it gives
+  $layoutLine = 1
+  for ($i = 0; $i -lt $readmeInfo.Lines.Count; $i++) {
+    if ($readmeInfo.Fenced[$i] -or $readmeInfo.Lines[$i] -notmatch '^\s*\|') { continue }
+    $cells = @(($readmeInfo.Lines[$i].Trim() -replace '^\|', '' -replace '\|$', '') -split '\|')
+    if ($cells.Count -lt 2 -or $cells[0].Trim() -notmatch '^`(\w+)/`$') { continue }
+    $dir = $Matches[1]
+    if ($layerDirs -cnotcontains $dir) { continue }
+    if ($layoutRows.Count -eq 0) { $layoutLine = $i + 1 }
+    $names = New-Object System.Collections.Generic.List[string]
+    foreach ($m in [regex]::Matches(($cells[1..($cells.Count - 1)] -join '|'), '`(\w+)`')) { $names.Add($m.Groups[1].Value) }
+    $layoutRows[$dir] = [pscustomobject]@{ Line = $i + 1; Names = $names }
+  }
+  $namedAnywhere = New-Object System.Collections.Generic.HashSet[string]
+  foreach ($row in $layoutRows.Values) { foreach ($n in $row.Names) { [void]$namedAnywhere.Add($n) } }
+
+  # Every module in its own directory's row. One named only in another row is reported once, below.
+  foreach ($name in ($modules.Keys | Sort-Object)) {
+    $module = $modules[$name]
+    $dir = $module.LayerDir
+    if ($layoutRows.ContainsKey($dir) -and $layoutRows[$dir].Names.Contains($name)) { continue }
+    if ($namedAnywhere.Contains($name)) { continue }
+    if ($layoutRows.ContainsKey($dir)) {
+      Add-Problem $rootReadme $layoutRows[$dir].Line 'readme' `
+        "module '$name' (declared in $(Get-Rel $module.File)) is not named in the root README's layout row for $dir/"
+    } else {
+      Add-Problem $rootReadme $layoutLine 'readme' `
+        "module '$name' (declared in $(Get-Rel $module.File)) is not named in the root README's layout table, which has no row for $dir/"
+    }
+  }
+  # And no name that is gone, or that lives in another directory. The apps row may name an app.
+  foreach ($dir in ($layoutRows.Keys | Sort-Object)) {
+    $row = $layoutRows[$dir]
+    foreach ($n in $row.Names) {
+      if ($modules.ContainsKey($n)) {
+        if ($modules[$n].LayerDir -ne $dir) {
+          Add-Problem $rootReadme $row.Line 'readme' `
+            "module '$n' lives in $($modules[$n].LayerDir)/ but the root README's layout table names it in the row for $dir/"
+        }
+      } elseif (-not ($dir -eq 'apps' -and $apps.ContainsKey($n))) {
+        Add-Problem $rootReadme $row.Line 'readme' `
+          "the root README's layout row for $dir/ names '$n', which no engine_module() declares"
+      }
+    }
+  }
+
+  # Its dated line ("as of YYYY-MM-DD") is no older than the newest dated note of the phase ledger,
+  # docs/plan/10-roadmap-risks.md §10.8, whose status it summarises in one line (roadmap T251: it
+  # read 2026-09-25 two months on). A date in a link's target is a file's name, not a note's.
+  $ledger = Join-Path $Root 'docs/plan/10-roadmap-risks.md'
+  if (Test-Path -LiteralPath $ledger) {
+    $ledgerInfo = Get-MarkdownInfo $ledger
+    $newest = 0
+    $newestText = ''
+    $newestLine = 0
+    $inLedger = $false
+    $hasLedger = $false
+    for ($i = 0; $i -lt $ledgerInfo.Lines.Count; $i++) {
+      if ($ledgerInfo.Fenced[$i]) { continue }
+      $line = $ledgerInfo.Lines[$i]
+      if ($line -match '^##\s') {
+        $inLedger = ($line -match '^##\s+10\.8\s')
+        if ($inLedger) { $hasLedger = $true }
+        continue
+      }
+      if (-not $inLedger) { continue }
+      foreach ($m in [regex]::Matches(($line -replace '\]\([^)]*\)', ']'), '\b(\d{4})-(\d{2})-(\d{2})\b')) {
+        # An integer, so the comparison is the calendar's on every culture.
+        $value = [int]$m.Groups[1].Value * 10000 + [int]$m.Groups[2].Value * 100 + [int]$m.Groups[3].Value
+        if ($value -gt $newest) { $newest = $value; $newestText = $m.Value; $newestLine = $i + 1 }
+      }
+    }
+    if (-not $hasLedger) {
+      Add-Problem $ledger 1 'readme' "the phase ledger has no '## 10.8' section to read the newest dated note from; the root README's dated line is held to it"
+    } elseif ($newest -gt 0) {
+      $datedLine = 0
+      $dated = 0
+      $datedText = ''
+      for ($i = 0; $i -lt $readmeInfo.Lines.Count; $i++) {
+        if ($readmeInfo.Fenced[$i]) { continue }
+        if ($readmeInfo.Lines[$i] -match '\bas of (\d{4})-(\d{2})-(\d{2})\b') {
+          $datedLine = $i + 1
+          $dated = [int]$Matches[1] * 10000 + [int]$Matches[2] * 100 + [int]$Matches[3]
+          $datedText = "$($Matches[1])-$($Matches[2])-$($Matches[3])"
+          break
+        }
+      }
+      $where = "$(Get-Rel $ledger):$newestLine"
+      if ($datedLine -eq 0) {
+        Add-Problem $rootReadme 1 'readme' `
+          "the root README has no dated line ('as of YYYY-MM-DD'); the phase ledger's newest dated note is $newestText ($where)"
+      } elseif ($dated -lt $newest) {
+        Add-Problem $rootReadme $datedLine 'readme' `
+          "the root README's dated line is as of $datedText, older than the phase ledger's newest dated note, $newestText ($where): read the ledger again and say what it says"
+      }
     }
   }
 }

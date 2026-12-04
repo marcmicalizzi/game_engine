@@ -159,9 +159,12 @@ Numbered and immutable once accepted. Use [0000-template.md](0000-template.md).
 | Document | Covers |
 |---|---|
 | [01-shape](01-shape.md) | the shape of the thing |
+| [10-roadmap-risks](10-roadmap-risks.md) | the phase ledger |
 
 Experiment write-ups live in [docs/experiments](../experiments/).
 '@
+  Set-FixtureFile $root 'docs/plan/10-roadmap-risks.md' $fixtureLedger
+  Set-FixtureFile $root 'docs/experiments/notes-2026-02-02.md' "# Notes`n`nA write-up whose name carries a date.`n"
   Set-FixtureFile $root 'docs/plan/01-shape.md' @'
 # 01 — The shape
 
@@ -179,11 +182,24 @@ The first decision is [ADR-0001](../adr/0001-first-decision.md#context), the sha
   Set-FixtureFile $root 'AGENTS.md' "# Working in this repository`n`nRead the plan first.`n"
   Set-FixtureFile $root 'docs/experiments/README.md' "# Experiments`n`nOne write-up per experiment.`n"
   Set-FixtureFile $root 'docs/roadmap.md' $fixtureRoadmap
-  Set-FixtureFile $root 'README.md' @'
+  Set-FixtureFile $root 'README.md' $fixtureReadme
+  return $root
+}
+
+# The fixture's root README: a dated line on line 3, then a layout table whose core/ row is line 9
+# (a module list with prose beside a name) and whose apps/ row names an app and a path, neither of
+# them a module.
+$fixtureReadme = @'
 # Fixture engine
 
-Status lives in the plan's ledger. Layers: `core/` holds the bottom of the tree and `apps/` the
-executables; `engine-cli` is the scriptable client.
+Status lives in the plan's ledger; in one line as of 2026-01-05, the fixture builds.
+Layers: `core/` holds the bottom of the tree and `apps/` the executables; `engine-cli` is the
+scriptable client.
+
+| Directory | Layer | Holds |
+|---|---|---|
+| `core/` | L0 | `base` (the bottom of the tree), `containers` |
+| `apps/` | L4 | `engine_cli`, built as `engine-cli`, from `apps/engine_cli` |
 
 - [docs/plan/README.md](docs/plan/README.md)
 - [docs/adr/README.md](docs/adr/README.md)
@@ -192,7 +208,32 @@ executables; `engine-cli` is the scriptable client.
 - [docs/roadmap.md](docs/roadmap.md)
 - [AGENTS.md](AGENTS.md)
 '@
-  return $root
+
+# The fixture's phase ledger: its newest dated note, 2026-01-05, is on line 13. A later date before
+# §10.8 and after it, and one in a link's target inside it, are not the ledger's notes.
+$fixtureLedger = @'
+# 10 — Roadmap and risks
+
+## 10.2 Phases
+
+Phase 2 is planned for 2026-02-01, which is a plan and not a note of the ledger.
+
+## 10.8 Calibrating the estimates
+
+| Phase | Actual |
+|---|---|
+| 0 Foundations | closed 2026-01-03 |
+
+**Not rescaled yet** (2026-01-05; the [notes](../experiments/notes-2026-02-02.md) carry a date in a name).
+
+## 10.9 After the ledger
+
+Revisit on 2026-03-01.
+'@
+
+function Set-FixtureReadme([string]$root, [string]$old, [string]$new) {
+  if (-not $fixtureReadme.Contains($old)) { throw "the fixture README has no '$old' to replace" }
+  Set-FixtureFile $root 'README.md' ($fixtureReadme.Replace($old, $new))
 }
 
 # The fixture's roadmap: a legend table the check must leave alone, then two item tables whose
@@ -417,6 +458,65 @@ Layers: `core/` and `apps/`; `engine-cli` is the client. See [docs/plan/README.m
   Test-Reports 'a repository with no root README is reported' $root `
     'README.md:1: [readme] the repository has no README.md at its root'
 
+  # Roadmap T251: the layout table names every declared module in its directory's row and nothing
+  # that is gone. Each break below leaves the subsystem index whole, so the README is all it fails.
+  Write-Host "case: the root README's layout table"
+  $root = New-Fixture
+  Set-FixtureFile $root 'core/math/CMakeLists.txt' "engine_module(NAME math LAYER core DEPS base)`n"
+  Set-FixtureFile $root 'docs/subsystems/math.md' "# math (core)`n`n**Purpose.** Vectors.`n"
+  Add-FixtureLine $root 'docs/subsystems/README.md' "| math | core | [math.md](math.md) |`n"
+  Test-Reports 'a declared module the table leaves out is named, with its row' $root `
+    "README.md:9: [readme] module 'math' (declared in core/math/CMakeLists.txt) is not named in the root README's layout row for core/"
+  Set-FixtureReadme $root '`containers` |' '`containers`, `math` |'
+  Test-Passes 'and named in its row, it passes' $root
+
+  $root = New-Fixture
+  Set-FixtureReadme $root '`containers` |' '`containers`, `ghost` |'
+  Test-Reports 'a name in the table that no declaration has is named' $root `
+    "README.md:9: [readme] the root README's layout row for core/ names 'ghost', which no engine_module() declares"
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'foundation/io/CMakeLists.txt' "engine_module(NAME io LAYER foundation DEPS base)`n"
+  Set-FixtureFile $root 'docs/subsystems/io.md' "# io (foundation)`n`n**Purpose.** Files.`n"
+  Add-FixtureLine $root 'docs/subsystems/README.md' "| io | foundation | [io.md](io.md) |`n"
+  Set-FixtureReadme $root "| ``apps/`` |" "| ``foundation/`` | L1 | the files |`n| ``apps/`` |"
+  Test-Reports 'a module of another layer left out of its own row' $root `
+    "README.md:10: [readme] module 'io' (declared in foundation/io/CMakeLists.txt) is not named in the root README's layout row for foundation/"
+  Set-FixtureReadme $root '`containers` |' '`containers`, `io` |'
+  Test-Reports 'a module in the wrong layer''s row is named, with both rows' $root `
+    "README.md:9: [readme] module 'io' lives in foundation/ but the root README's layout table names it in the row for core/"
+  $result = Invoke-Check $root
+  Test-That 'and it is reported once, not also as missing' { -not $result.Out.Contains("module 'io' (declared in") }
+
+  $root = New-Fixture
+  Set-FixtureReadme $root "| ``core/`` | L0 | ``base`` (the bottom of the tree), ``containers`` |`n" ''
+  Test-Reports 'a module whose directory has no row at all' $root `
+    "README.md:9: [readme] module 'base' (declared in core/base/CMakeLists.txt) is not named in the root README's layout table, which has no row for core/"
+
+  $root = New-Fixture
+  # Written directly: Set-FixtureFile makes every file LF.
+  [IO.File]::WriteAllText((Join-Path $root 'README.md'), ($fixtureReadme -replace "`r`n", "`n" -replace "`n", "`r`n"))
+  Test-Passes 'a README with CRLF line endings reads the same' $root
+
+  Write-Host "case: the root README's dated line"
+  $root = New-Fixture
+  Set-FixtureReadme $root 'as of 2026-01-05' 'as of 2026-01-04'
+  Test-Reports 'a dated line older than the ledger names both dates' $root `
+    "README.md:3: [readme] the root README's dated line is as of 2026-01-04, older than the phase ledger's newest dated note, 2026-01-05 (docs/plan/10-roadmap-risks.md:13)"
+  $root = New-Fixture
+  Set-FixtureReadme $root 'in one line as of 2026-01-05, the fixture builds' 'the fixture builds'
+  Test-Reports 'a README with no dated line' $root `
+    "README.md:1: [readme] the root README has no dated line ('as of YYYY-MM-DD'); the phase ledger's newest dated note is 2026-01-05"
+  $root = New-Fixture
+  Set-FixtureFile $root 'docs/plan/10-roadmap-risks.md' ($fixtureLedger.Replace('## 10.8 Calibrating', '## Calibrating'))
+  Test-Reports 'a ledger whose 10.8 has gone' $root `
+    "docs/plan/10-roadmap-risks.md:1: [readme] the phase ledger has no '## 10.8' section"
+  $root = New-Fixture
+  Remove-Item -LiteralPath (Join-Path $root 'docs/plan/10-roadmap-risks.md')
+  Set-FixtureFile $root 'docs/plan/README.md' ((Get-Content -LiteralPath (Join-Path $root 'docs/plan/README.md') -Raw).Replace("| [10-roadmap-risks](10-roadmap-risks.md) | the phase ledger |`n", ''))
+  Set-FixtureReadme $root 'in one line as of 2026-01-05, the fixture builds' 'the fixture builds'
+  Test-Passes 'a tree with no ledger owes no dated line' $root
+
   Write-Host 'case: the roadmap'
   $root = New-Fixture
   Add-FixtureLine $root 'docs/roadmap.md' "| R2 | The shape again | open | | S | routine | [01](plan/01-shape.md) |`n"
@@ -568,6 +668,7 @@ const char* k_text = "two literals (base@MD@, " "Not a citation)";
   Write-Host 'case: one run, every problem'
   $root = New-Fixture
   Set-FixtureFile $root 'core/math/CMakeLists.txt' "engine_module(NAME math LAYER core DEPS base)`n"
+  Set-FixtureReadme $root '`containers` |' '`containers`, `math` |'
   Set-FixtureFile $root 'docs/subsystems/ghost.md' "# ghost (core)`n`n**Purpose.** Gone.`n"
   Add-FixtureLine $root 'docs/plan/01-shape.md' "`nSee [nothing](../adr/0009-missing.md).`n"
   $result = Invoke-Check $root
