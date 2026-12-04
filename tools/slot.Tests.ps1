@@ -29,12 +29,24 @@ function Test-That([string]$what, [scriptblock]$condition) {
   $script:checks++
   $ok = $false
   try { $ok = [bool](& $condition) } catch { $ok = $false }
-  if ($ok) { Write-Host "  ok   $what" } else { Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what) }
+  if ($ok) { Write-Host "  ok   $what" } else {
+    Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what)
+    # A check that fails once in many runs has to name itself: what the last call of slot.ps1
+    # returned. (2026-12-04: "claim without -Owner is a usage error (2)" failed once in the minimal
+    # Linux container and passed in the debug one on the same tree; its path can only exit 2, so the
+    # child pwsh itself is the suspect, and the log held neither its code nor its output.)
+    if ($script:last_call) {
+      $text = "$($script:last_call.Out)".Trim()
+      if ($text.Length -gt 600) { $text = $text.Substring(0, 600) + ' ...' }
+      Write-Host "       last slot.ps1 call: exit $($script:last_call.Code): $text"
+    }
+  }
 }
 
 function Invoke-Slot([string[]]$slotArgs) {
   $out = (& pwsh -NoProfile -File $slotScript @slotArgs -SlotsDir $slots *>&1 | Out-String)
-  [pscustomobject]@{ Code = $LASTEXITCODE; Out = $out }
+  $script:last_call = [pscustomobject]@{ Code = $LASTEXITCODE; Out = $out }
+  $script:last_call
 }
 
 function Invoke-TGit([string]$dir, [string[]]$gitArgs) {
