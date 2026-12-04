@@ -500,3 +500,10 @@ query), the bounce is unavailable and the case says so and returns; its partner,
 read is shared across a quad only where the fragment stage can`, holds the switch to the
 capability (`fragment_subgroup_shuffle` false, the share off whatever the tunable says) on every
 machine, with no device.
+
+**The case fails without the agreement.** With the agreement ballot taken out (every whole group
+shares, agreeing or not: `agree = ... || true` in `gi_quad_read_level`), the box drew 26 104 colour
+steps apart with the spreads off and 21 385 with them on, the rock 15 699 and 13 517, and the
+count read 34 003 and 37 145 reads apart on the box and 32 915 on the rock: `apart == 0` and
+`counted[7] == 0` both failed. Put back, the case passed and the two `_quad` modules' SPIR-V was
+the hash it was before.
