@@ -458,7 +458,7 @@ TEST_CASE(
 
 // N1 end to end (S112-3): a live window under the test main, `--interactive` and no `--audio` —
 // the run that would have played through the machine's speakers — is the null backend, because
-// the test main set `ENGINE_AUDIO_AUTO` and engine-view inherited it. The one windowed case here.
+// the test main set `ENGINE_AUDIO_AUTO` and engine-view inherited it.
 TEST_CASE("engine-view: a live window under a test hears its world on the null backend") {
   const test::TempDir tmp("engine_view_window_no_device");
   const std::string scene = grove_scene(tmp, "grove.json", 9.0);
@@ -481,10 +481,12 @@ TEST_CASE("engine-view: a live window under a test hears its world on the null b
 
 // S123 end to end: a module-less window whose world key `.` doubles the world's rate at tick 83 is
 // heard at the window's own world clock (main.cpp hands the host its `SunDay` and `WorldDay`,
-// `view::follow_solo_clocks`). At the session's last tick the heard world stands within a frame of
-// the drawn one — a frame runs a quarter of a second of ticks at most (the fixed-step clock's cap),
-// half a world second at a rate of two — where the start's rate alone would leave it (483 - 83) /
-// 240 = 1.67 s behind. Needs a display and a device; skips without.
+// `view::follow_solo_clocks`). The bound is there to catch the call missing: heard at the start's
+// rate alone, the world would stand (483 - 83) / 240 = 1.67 s behind the drawn one at the session's
+// end, by calculation. It does not hold the follow's arithmetic: a follow that never re-synced
+// would read about 4.03 s against 3.68 drawn and pass here; the case driving the host frame by
+// frame (below) holds that to the bit. The half second is a margin no device run has measured yet.
+// Needs a display and a device; skips without.
 TEST_CASE("engine-view: a module-less window hears the world at the rate its keys set") {
   const test::TempDir tmp("engine_view_window_clocks");
   const std::string scene = grove_scene(tmp, "grove.json", 3.0);
@@ -872,7 +874,9 @@ TEST_CASE("engine-view: a flying session hands the ears no walker, a walking one
   REQUIRE_MESSAGE(walker.start(view::WalkParams{}, 240, scene, &error), error);
   REQUIRE(walker.available());
   // Two sessions with the walker attached, ten ticks each: one that flies, one started walking
-  // (`--walk`'s header).
+  // (`--walk`'s header). The map outlives both sessions, which keep its address
+  // (`InputState::set_map`): a temporary handed to `start` dies with the statement.
+  const input::ActionMap map = view::default_fly_map();
   for (const bool walking : {false, true}) {
     view::SessionHeader header;
     header.start.position = WorldPos{2.0, 20.0, 3.0};
@@ -882,7 +886,7 @@ TEST_CASE("engine-view: a flying session hands the ears no walker, a walking one
     header.walking = walking;
     view::FlySession session;
     session.set_walker(&walker);
-    REQUIRE_MESSAGE(session.start(view::default_fly_map(), header, &error), error);
+    REQUIRE_MESSAGE(session.start(map, header, &error), error);
     session.set_tick_observer(&view::GameSoundHost::observe, &host);
     u32 cursor = 0;
     for (u64 t = 1; t <= 10; ++t)
