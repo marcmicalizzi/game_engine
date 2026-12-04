@@ -482,11 +482,12 @@ Layers: `core/` and `apps/`; `engine-cli` is the client. See [docs/plan/README.m
   Set-FixtureReadme $root "| ``apps/`` |" "| ``foundation/`` | L1 | the files |`n| ``apps/`` |"
   Test-Reports 'a module of another layer left out of its own row' $root `
     "README.md:10: [readme] module 'io' (declared in foundation/io/CMakeLists.txt) is not named in the root README's layout row for foundation/"
-  Set-FixtureReadme $root '`containers` |' '`containers`, `io` |'
+  # The same tree, its foundation/ row kept, with io moved to the core/ row.
+  Set-FixtureFile $root 'README.md' ($fixtureReadme.Replace("| ``apps/`` |", "| ``foundation/`` | L1 | the files |`n| ``apps/`` |").Replace('`containers` |', '`containers`, `io` |'))
   Test-Reports 'a module in the wrong layer''s row is named, with both rows' $root `
     "README.md:9: [readme] module 'io' lives in foundation/ but the root README's layout table names it in the row for core/"
   $result = Invoke-Check $root
-  Test-That 'and it is reported once, not also as missing' { -not $result.Out.Contains("module 'io' (declared in") }
+  Test-That 'and it is that tree''s one problem, not also reported as missing' { $result.Out -match 'docs-check: 1 problem\(s\)' }
 
   $root = New-Fixture
   Set-FixtureReadme $root "| ``core/`` | L0 | ``base`` (the bottom of the tree), ``containers`` |`n" ''
