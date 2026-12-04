@@ -584,6 +584,7 @@ bool SceneCollision::create(physics::World& physics, const renderer::SceneData& 
   // sources place their own. The terrain is the ground's, and a skinned instance moves, so neither
   // has a static body.
   bins_.clear();
+  clipped_.clear();
   ahead_rows_.clear();
   ahead_candidates_.clear();
   ahead_next_ = 0;
@@ -669,12 +670,23 @@ bool SceneCollision::create(physics::World& physics, const renderer::SceneData& 
       if (!fits_i32(x0) || !fits_i32(x1) || !fits_i32(z0) || !fits_i32(z1)) continue;
       if ((x1 - x0 + 1) * (z1 - z0 + 1) > 4096)
         continue;  // a scene-sized mesh is ground, not a piece
+      // **A mesh a kilometre across** (W272; docs: "A mesh a kilometre across"): an instance
+      // reaching more tiles than `clip_tiles` is cut to each tile by the tile's build
+      // (`add_clip_piece`), so its whole proxy is never built, ahead or for a tile.
+      const bool clip = !box && config_.clip_tiles > 0 &&
+                        (x1 - x0 + 1) * (z1 - z0 + 1) > static_cast<i64>(config_.clip_tiles);
+      if (clip) {
+        if (clipped_.size() < scene.instances.size())
+          clipped_.resize(scene.instances.size(), u8{0});
+        clipped_[i] = 1;
+        ++stats_.clipped_instances;
+      }
       // Its proxy, which a tile's build will ask for by this mesh and scale (`add_piece`), built
       // ahead from the first `prefetch` on (W200), nearest first by where it stands: the centre of
       // its bounds, not its instance's origin, which an import that keeps its vertices in its
       // tile's coordinates under identity instances puts at one point for every building.
       if (ahead && box) ++stats_.proxy_ahead_declared;
-      if (ahead && !box) {
+      if (ahead && !box && !clip) {
         Placement placed;
         if (decompose(cell_frame_matrix(instance), placed)) {
           AheadRow row;
@@ -806,6 +818,9 @@ void SceneCollision::note_proxies() const noexcept {
   stats_.proxy_ahead_claimed = proxy_stats_.ahead_claimed;
   stats_.box_shapes = proxy_stats_.box_shapes;
   stats_.box_triangles = proxy_stats_.box_triangles;
+  stats_.clip_proxies = proxy_stats_.clip_resident;
+  stats_.clip_triangles = proxy_stats_.clip_triangles;
+  stats_.clip_builds = proxy_stats_.clip_builds;
 }
 
 // ---- the ground
@@ -1182,6 +1197,8 @@ bool SceneCollision::held_piece(u32 tile_index, u32 piece, HeldPiece& out) const
         std::span<const Vec3>(record.proxy->vertices.data(), record.proxy->vertices.size());
     out.indices = std::span<const u32>(record.proxy->indices.data(), record.proxy->indices.size());
     out.parts = std::span<const u32>(record.proxy->parts.data(), record.proxy->parts.size());
+    out.lo = record.proxy->lo;
+    out.hi = record.proxy->hi;
   }
   return true;
 }
@@ -1585,7 +1602,7 @@ u32 SceneCollision::follow(physics::CharacterBody& walker) {
 
 // The cut a proxy is made of (`proxy_for`, `tile_proxy_for`): see the header.
 u32 SceneCollision::cut_proxy(const ProxySource& source, u32 mesh, Vec3 scale,
-                              PlacementScratch& scratch, bool& coarsened) const {
+                              PlacementScratch& scratch, bool& coarsened, const Clip* clip) const {
   Vector<Vec3>& vertices = scratch.vertices;
   Vector<u32>& indices = scratch.indices;
   HashMap<u32, u32>& remap = scratch.remap;
@@ -1608,10 +1625,24 @@ u32 SceneCollision::cut_proxy(const ProxySource& source, u32 mesh, Vec3 scale,
   // table. The cut's corners bound its vertices; a table with more than four buckets a corner is
   // let go and grown again from empty. A run of cuts of one size keeps its table and allocates
   // nothing.
+  // **Cut to a tile** (W272; `Clip`): a cluster is read only when its sphere, put where the piece
+  // stands, reaches the tile's square, and a triangle kept only when its own corners' box does.
+  const f32 reach = std::max({std::fabs(scale.x), std::fabs(scale.y), std::fabs(scale.z)});
+  const auto in_tile = [&](const Vec3& p) {
+    const Vec3 scaled{p.x * scale.x, p.y * scale.y, p.z * scale.z};
+    const Vec3 turned = rotate(clip->rotation, scaled);
+    return clip->offset + turned;
+  };
+  const auto selected = [&](const ProxySource::Cluster& cluster) {
+    if (!(cluster.own_error <= threshold && threshold < cluster.parent_error)) return false;
+    if (clip == nullptr) return true;
+    const Vec3 c = in_tile(cluster.center);
+    const f32 r = cluster.radius * reach;
+    return c.x + r >= clip->lo && c.x - r <= clip->hi && c.z + r >= clip->lo && c.z - r <= clip->hi;
+  };
   u64 corners = 0;
   for (const ProxySource::Cluster& cluster : source.clusters(*copied))
-    if (cluster.own_error <= threshold && threshold < cluster.parent_error)
-      corners += 3u * static_cast<u64>(cluster.triangle_count);
+    if (selected(cluster)) corners += 3u * static_cast<u64>(cluster.triangle_count);
   if (static_cast<u64>(remap.bucket_count()) > 4u * corners + 64u)
     remap = HashMap<u32, u32>{};
   else
@@ -1629,15 +1660,28 @@ u32 SceneCollision::cut_proxy(const ProxySource& source, u32 mesh, Vec3 scale,
   // A mirror's scale — an odd number of negative axes — reverses the winding; put it back, so the
   // faces face out.
   const bool mirrored = ((scale.x < 0.0f) != (scale.y < 0.0f)) != (scale.z < 0.0f);
+  // A cut to a tile counts what the clusters it reads left out, and an emptied cluster has no
+  // place to read.
   for (const ProxySource::Emptied& cluster : source.emptied(*copied))
-    if (cluster.own_error <= threshold && threshold < cluster.parent_error)
+    if (clip == nullptr && cluster.own_error <= threshold && threshold < cluster.parent_error)
       left_out += cluster.left_out;
   for (const ProxySource::Cluster& cluster : source.clusters(*copied)) {
-    if (!(cluster.own_error <= threshold && threshold < cluster.parent_error)) continue;
+    if (!selected(cluster)) continue;
     left_out += cluster.left_out;
     for (u32 t = 0; t < cluster.triangle_count; ++t) {
       const u32 packed = triangles[cluster.first_triangle + t];
       const u32 local[3] = {packed & 0xFFu, (packed >> 8) & 0xFFu, (packed >> 16) & 0xFFu};
+      if (clip != nullptr) {
+        f32 x0 = std::numeric_limits<f32>::max(), x1 = -x0, z0 = x0, z1 = -x0;
+        for (u32 k = 0; k < 3; ++k) {
+          const Vec3 q = in_tile(points[cluster.first_point + local[k]]);
+          x0 = std::min(x0, q.x);
+          x1 = std::max(x1, q.x);
+          z0 = std::min(z0, q.z);
+          z1 = std::max(z1, q.z);
+        }
+        if (x1 < clip->lo || x0 > clip->hi || z1 < clip->lo || z0 > clip->hi) continue;
+      }
       u32 corner[3];
       for (u32 k = 0; k < 3; ++k) {
         const u32 v = cluster.first_point + local[k];
@@ -1676,12 +1720,13 @@ u32 SceneCollision::cut_proxy(const ProxySource& source, u32 mesh, Vec3 scale,
 // and a prop's (`PropProxy`) alike. Touches nothing shared: the scene's DAG and the copy are read
 // only, and the backend's `build_mesh` is thread-safe.
 void SceneCollision::build_proxy(u32 mesh, Vec3 scale, PlacementScratch& scratch, Proxy& out,
-                                 u32& left_out, bool& coarsened, u64& bytes) const {
+                                 u32& left_out, bool& coarsened, u64& bytes,
+                                 const Clip* clip) const {
   profiling::TraceStage proxy_stage("collision proxy");  // a scene mesh's, cut and built (T172)
   coarsened = false;
   bytes = 0;
   const i64 cut_start = time::monotonic_ns();
-  left_out = cut_proxy(*proxy_source_, mesh, scale, scratch, coarsened);
+  left_out = cut_proxy(*proxy_source_, mesh, scale, scratch, coarsened, clip);
   scratch.cut_ns = time::monotonic_ns() - cut_start;
   const Vector<Vec3>& vertices = scratch.vertices;
   const Vector<u32>& indices = scratch.indices;
@@ -1913,6 +1958,10 @@ void SceneCollision::release_tile_proxies(Vector<u64>& held) noexcept {
     if (--(*found)->refs != 0) continue;
     proxy_stats_.triangles -= (*found)->proxy.triangles;
     proxy_stats_.bytes -= (*found)->bytes;
+    if ((*found)->clipped) {
+      --proxy_stats_.clip_resident;
+      proxy_stats_.clip_triangles -= (*found)->proxy.triangles;
+    }
     tile_proxies_.erase(key);
   }
   held.clear();
@@ -2069,6 +2118,88 @@ bool SceneCollision::add_piece(u32 mesh, const Mat4& linear, WorldPos at, WorldP
   record.proxy = proxy;  // the cache's: its address is stable for the consumer's life
   scratch.records.push_back(record);
   return true;
+}
+
+// **A mesh a kilometre across, cut to a tile** (W272; docs: "A mesh a kilometre across"). The
+// piece stands where `add_piece` stands the whole proxy — the instance's cell in f64, less the
+// tile's corner, turned by its rotation — and holds the triangles of that proxy which reach the
+// tile or its skirt, as the same floats: a point of the cut is a point of the whole proxy.
+bool SceneCollision::add_clip_piece(u32 i, world::TileCoord coord, WorldPos corner,
+                                    PlacementScratch& scratch, Vector<u64>& held) {
+  const gfx::InstanceDesc& instance = scene_->instances[i];
+  const u32 mesh = instance.mesh;
+  if (mesh >= scene_->parts.size() || mesh == scene_->terrain_mesh) return false;
+  if (water_mesh(*scene_, mesh) || far_mesh(mesh)) return false;
+  Placement placed;
+  if (!decompose(cell_frame_matrix(instance), placed)) return false;
+  Clip clip;
+  clip.rotation = placed.rotation;
+  clip.offset = relative(to_world(gfx::instance_cell(instance)), corner);
+  clip.lo = -k_clip_skirt_m;
+  clip.hi = static_cast<f32>(static_cast<f64>(tile_mm_) / 1000.0) + k_clip_skirt_m;
+  const Proxy* proxy = clip_proxy_for(i, coord, mesh, placed.scale, clip, scratch, held);
+  if (proxy == nullptr) return false;
+  physics::BuiltChild child;
+  child.shape = &proxy->shape;
+  child.transform.position = clip.offset;
+  child.transform.rotation = placed.rotation;
+  scratch.children.push_back(child);
+  PieceRecord record;  // in child order, as every piece's (A43)
+  record.mesh = mesh;
+  record.instance = i;
+  record.entry = k_no_index;
+  record.offset = child.transform.position;
+  record.rotation = placed.rotation;
+  record.proxy = proxy;  // resident while the tile holds its reference
+  scratch.records.push_back(record);
+  return true;
+}
+
+const SceneCollision::Proxy* SceneCollision::clip_proxy_for(u32 instance, world::TileCoord coord,
+                                                            u32 mesh, Vec3 scale, const Clip& clip,
+                                                            PlacementScratch& scratch,
+                                                            Vector<u64>& held) {
+  // Its own key: the instance and the tile, under a tag no mesh identity and scale shares.
+  constexpr u64 k_clip_tag = 0x57272C11FFull;
+  const u64 key = hash_combine(hash_combine(k_clip_tag, u64{instance}), world::tile_key(coord));
+  const auto take = [&](TileProxy& found) -> const Proxy* {
+    bool counted = false;
+    for (const u64 k : held)
+      counted = counted || k == key;
+    if (!counted) {
+      ++found.refs;
+      held.push_back(key);
+    }
+    return found.proxy.shape ? &found.proxy : nullptr;
+  };
+  {
+    std::lock_guard<std::mutex> lock(proxies_mutex_);
+    if (const std::unique_ptr<TileProxy>* found = tile_proxies_.find_value(key))
+      return take(**found);
+  }
+  // Built outside the lock, as every proxy is; the second of two threads drops its own.
+  const i64 start = time::monotonic_ns();
+  auto made = std::make_unique<TileProxy>();
+  made->clipped = true;
+  u32 left_out = 0;
+  bool coarsened = false;
+  build_proxy(mesh, scale, scratch, made->proxy, left_out, coarsened, made->bytes, &clip);
+  std::lock_guard<std::mutex> lock(proxies_mutex_);
+  proxy_stats_.ns += time::monotonic_ns() - start;
+  proxy_stats_.cut_ns += scratch.cut_ns;
+  proxy_stats_.shape_ns += scratch.shape_ns;
+  if (const std::unique_ptr<TileProxy>* found = tile_proxies_.find_value(key))
+    return take(**found);  // another thread's, made meanwhile: this one goes with `made`
+  proxy_stats_.triangles += made->proxy.triangles;
+  proxy_stats_.bytes += made->bytes;
+  proxy_stats_.flora_left_out += left_out;
+  proxy_stats_.coarsened += coarsened ? 1u : 0u;
+  ++proxy_stats_.clip_builds;
+  ++proxy_stats_.clip_resident;
+  proxy_stats_.clip_triangles += made->proxy.triangles;
+  TileProxy& kept = *made;
+  tile_proxies_.try_emplace(key, std::move(made));
+  return take(kept);
 }
 
 // **A declared box's shape** (W206; docs: "How an instance collides"): the box's eight corners in
@@ -2331,6 +2462,13 @@ void SceneCollision::gather_placements(world::TileCoord coord, PlacementScratch&
                                          cell_corner(instance) + DVec3{frame.c[3].xyz()}, corner,
                                          scratch, i, k_no_index);
         out.box_pieces += added ? 1u : 0u;
+        continue;
+      }
+      // An instance reaching more tiles than a ring holds (W272): its cut to this tile.
+      if (i < clipped_.size() && clipped_[i] != 0) {
+        if (add_clip_piece(i, coord, corner, scratch, out.tile_proxies) &&
+            i < hung_houses_.size() && hung_houses_[i] != 0)
+          scratch.records.back().leaves = k_leaves_turn;
         continue;
       }
       if (add_piece(instance.mesh, cell_frame_matrix(instance),

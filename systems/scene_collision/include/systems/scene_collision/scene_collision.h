@@ -137,6 +137,17 @@ inline constexpr f32 k_lead_max_tiles = 4.0f;
 // Not a tunable: a smaller one buys nothing the eye can see and rebuilds the tile every frame.
 inline constexpr f32 k_underfoot_error_m = 0.001f;
 
+// **A mesh a kilometre across** (W272; docs: "A mesh a kilometre across"). A city's ground, street
+// or rail is one imported mesh binned on every 32 m tile it reaches, a thousand of them, and each
+// held tile's compound held its whole proxy: millions of triangles a tile for the debug draw to
+// walk and the backend to search nine times over, and its whole proxy built at the first tile a
+// walker landed on. An instance reaching more tiles than a ring of the walker's holds (3 x 3) can
+// never be held whole, so past that each tile holds its own cut of it: the triangles that reach
+// the tile or a metre round it — margin for the walker's capsule and the backend's padding at a
+// held tile's edge and for the float rounding of the tile's frame, no more.
+inline constexpr u32 k_clip_tiles = 9;
+inline constexpr f32 k_clip_skirt_m = 1.0f;
+
 struct Config {
   f32 tile_size = 32.0f;
   f32 spacing_m = 1.0f;
@@ -189,6 +200,12 @@ struct Config {
   // job system) builds none ahead. Changes no body: a proxy is a function of its mesh, scale and
   // error, whoever builds it, and the bodies are still made on the tick in the ring's order.
   f32 proxy_ahead_m = 0.0f;
+  // **A mesh reaching more tiles than this is cut to each tile** (W272; docs: "A mesh a kilometre
+  // across"): a scene instance whose bounds reach more of the collision's tiles than this holds,
+  // in each tile's compound, the triangles of its proxy that reach the tile or its skirt
+  // (`k_clip_skirt_m`), built with the tile and let go with it, where it held the whole proxy in
+  // every tile it reaches. 0 cuts none, the rule before W272.
+  u32 clip_tiles = k_clip_tiles;
 };
 // engine-view's walk (apps/engine_view/walk.cpp): twelve of its 240 Hz ticks, 50 ms. A constant of
 // the walk, like its tick rate, so a recorded walk and its replay make every prop's body at the
@@ -332,6 +349,13 @@ struct Stats {
   u32 box_triangles = 0;
   u64 box_pieces = 0;
   u64 none_placements = 0;
+  // **A mesh a kilometre across** (W272; `Config::clip_tiles`): the scene's instances cut to each
+  // tile they reach (at `create`); the cuts resident now, one a held tile (or a pending build) and
+  // such an instance, and their triangles; and the cuts built over the consumer's life.
+  u32 clipped_instances = 0;
+  u32 clip_proxies = 0;
+  u32 clip_triangles = 0;
+  u64 clip_builds = 0;
   // A game's props (`set_props`; docs: "Props"): handed now, with a body now (their tile held, a
   // shape that collides), and the bodies made and let go over the consumer's life.
   // `prop_moves`: bodies put at a prop's new place, which is what a moved prop costs once its body
@@ -525,6 +549,10 @@ struct HeldPiece {
   std::span<const Vec3> vertices;
   std::span<const u32> indices;
   std::span<const u32> parts;
+  // The bounds of those triangles, in the same frame (W272: the debug draw asks whether a piece
+  // stands wholly in its tile before it looks at a triangle).
+  Vec3 lo{};
+  Vec3 hi{};
 };
 
 class SceneCollision {
@@ -793,10 +821,13 @@ class SceneCollision {
   bool leaf_hung(u32 house, u32 leaf) const noexcept;
   // The proxy of a mesh a tile handed, at a scale: resident by reference (`refs`: the held tiles
   // and the builds ahead that name it), gone with the last.
+  // A scene instance's cut to one tile (W272, `clip_proxy_for`) is kept the same way, by its
+  // tile's references, and marked `clipped`.
   struct TileProxy {
     Proxy proxy;
     u32 refs = 0;
     u64 bytes = 0;
+    bool clipped = false;
   };
   // The proxies' counters, kept under the proxies' lock and copied into `Stats` on the tick.
   struct ProxyStats {
@@ -815,6 +846,9 @@ class SceneCollision {
     u64 ahead_claimed = 0;
     u32 box_shapes = 0;  // W206, the declared boxes' shapes (`box_proxy_for`)
     u32 box_triangles = 0;
+    u32 clip_resident = 0;  // W272, the cuts to a tile (`clip_proxy_for`)
+    u32 clip_triangles = 0;
+    u64 clip_builds = 0;
   };
   // What one thread's placements build uses, reused: the tick has one, a build ahead its own.
   struct PlacementScratch {
@@ -989,8 +1023,29 @@ class SceneCollision {
   // vertex and scaled, into `scratch.vertices`, `.indices` and `.parts` — the copy holds a tree's
   // wood alone. Returns the triangles left out for a tree; `coarsened` says the threshold was under
   // the mesh's floor and the floor was cut instead (proxy_source.h, "The floor").
+  // **A cut to one tile** (W272): with a `Clip`, only the triangles that reach the square
+  // [`lo`, `hi`] in x and z of the tile's frame, the proxy's points put there by `rotation` and
+  // then `offset` (the piece's place in the compound); a cluster whose sphere does not reach it is
+  // passed over whole. The kept triangles are the whole cut's, in its order, welded the same way.
+  struct Clip {
+    Quat rotation{};
+    Vec3 offset{};
+    f32 lo = 0.0f;
+    f32 hi = 0.0f;
+  };
   u32 cut_proxy(const ProxySource& source, u32 mesh, Vec3 scale, PlacementScratch& scratch,
-                bool& coarsened) const;
+                bool& coarsened, const Clip* clip = nullptr) const;
+  // **A scene instance cut to a tile** (W272; `Config::clip_tiles`): instance `instance`'s proxy
+  // cut to tile `coord` (`Clip`), keyed by the two, kept in `tile_proxies_` by the references of
+  // the tiles and builds that name it and referenced once per gather in `held`, as a tile-handed
+  // mesh's proxy is. Null where no triangle of it reaches the tile. Thread-safe.
+  const Proxy* clip_proxy_for(u32 instance, world::TileCoord coord, u32 mesh, Vec3 scale,
+                              const Clip& clip, PlacementScratch& scratch, Vector<u64>& held);
+  // Its piece, as `add_piece` for a whole proxy.
+  bool add_clip_piece(u32 instance, world::TileCoord coord, WorldPos corner,
+                      PlacementScratch& scratch, Vector<u64>& held);
+  // Instances cut to each tile they reach (W272), by instance: 1 for one, set at `create`.
+  Vector<u8> clipped_;
   // **A tile-handed mesh's proxy** (docs: "A tile's meshes"): keyed by the mesh's identity
   // (`renderer::placement_mesh_identity`) and the scale, built from the recipe through
   // `renderer::load_placement_mesh` — no device, the cache entry the renderer reads — outside the
@@ -1100,7 +1155,7 @@ class SceneCollision {
   bool finish_prop_proxy(PropProxy& entry);
   void count_prop_proxies() noexcept;
   void build_proxy(u32 mesh, Vec3 scale, PlacementScratch& scratch, Proxy& out, u32& left_out,
-                   bool& coarsened, u64& bytes) const;
+                   bool& coarsened, u64& bytes, const Clip* clip = nullptr) const;
   FlatMap<u64, std::unique_ptr<PropProxy>> prop_proxies_;
   Vector<std::unique_ptr<PropProxy>> prop_retired_;  // let go while a job may still touch them
   Vector<u64> prop_unused_;                          // scratch: the keys no prop names

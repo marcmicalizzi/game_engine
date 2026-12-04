@@ -48,7 +48,10 @@ class ProxySource {
  public:
   // One copied cluster: its DAG errors (a mesh with no DAG copies its leaves as `0` and the
   // terminal error, so every threshold selects them), its run of `points` and of `triangles`, and
-  // how many of its triangles a tree's wood left out (the cut counts them as it selects it).
+  // how many of its triangles a tree's wood left out (the cut counts them as it selects it). And
+  // the sphere round its copied points, in its mesh's frame (W272): a cut to one tile of a mesh a
+  // kilometre across passes over every cluster whose sphere does not reach the tile without
+  // reading a point of it.
   struct Cluster {
     f32 own_error = 0.0f;
     f32 parent_error = 0.0f;
@@ -56,6 +59,8 @@ class ProxySource {
     u32 first_triangle = 0;
     u32 triangle_count = 0;
     u32 left_out = 0;
+    Vec3 center{};
+    f32 radius = 0.0f;
   };
   // A cluster a proxy keeps none of, but a tree's wood left triangles out of: all the cut needs of
   // it is that count when it selects it. Most of a tree's clusters are leaves and twigs, so they

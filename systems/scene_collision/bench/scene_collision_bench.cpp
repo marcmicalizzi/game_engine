@@ -345,6 +345,59 @@ ENGINE_BENCH(scene_collision_landing, "scene_collision.landing") {
   state.set_items(triangles);
 }
 
+// **A landing on a mesh a kilometre across** (W272; docs/subsystems/scene_collision.md, "A mesh a
+// kilometre across"): the block of small facades (eight at eight scales) and under it a sheet a
+// kilometre across at a city mesh's density (facade_fixture.h's `Sheet`, 2 m squares, 500,000
+// triangles), the drop at the middle with no job system. Only the ring's fill is timed: the
+// consumer's making, which copies the sheet's clusters, is not. Items are the triangles of the
+// proxies the drop left resident. `.whole` is the same drop with the sheet's whole proxy in every
+// tile (`Config::clip_tiles` 0), as every landing was before W272.
+static void landing_kilometre(bench::State& state, u32 clip_tiles) {
+  const bool small = bench::smoke_mode();
+  facade_fixture::Sheet sheet;
+  sheet.cell = small ? 50.0f : 2.0f;
+  renderer::SceneData scene;
+  std::string error;
+  facade_fixture::facade_scene(small ? 2 : 8, small ? 2 : 8, true, scene, error, false, 12.0f, 8,
+                               &sheet);
+  physics::WorldOptions options;
+  options.max_bodies = 1024;
+  world::RingParams params = scene_collision::ring_params_from_tunables(32.0f);
+  params.max_activations = 0;
+  params.max_deactivations = 0;
+  sim::ObserverSet at;
+  at.add(WorldPos{48.0, 0.0, 48.0}, 1.0f);
+  scene_collision::Config config;
+  config.clip_tiles = clip_tiles;
+  u32 triangles = 0;
+  while (state.keep_running()) {
+    state.pause_timing();
+    {
+      physics::World physics;
+      physics.init(options);
+      scene_collision::SceneCollision collision;
+      collision.create(physics, scene, nullptr, config, &error);
+      world::World ring(params);
+      ring.add_consumer(collision.consumer());
+      state.resume_timing();
+      ring.update(at, 0, true);
+      state.pause_timing();
+      triangles = collision.stats().proxy_triangles;
+      bench::keep(triangles);
+    }
+    state.resume_timing();
+  }
+  state.set_items(triangles);
+}
+
+ENGINE_BENCH(scene_collision_landing_kilometre, "scene_collision.landing_kilometre") {
+  landing_kilometre(state, scene_collision::k_clip_tiles);
+}
+
+ENGINE_BENCH(scene_collision_landing_kilometre_whole, "scene_collision.landing_kilometre.whole") {
+  landing_kilometre(state, 0);
+}
+
 // **The block's landing with the builds ahead** (W200): the same block and drop, engine-view's
 // walker's settings — four workers, the tiles a tile past the ring and 4 s along the velocity, the
 // slots, the proxies within `walk.collision.proxy_ahead_m` — after a hover of the argument's

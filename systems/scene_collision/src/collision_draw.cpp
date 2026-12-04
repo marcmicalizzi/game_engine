@@ -96,32 +96,58 @@ u32 ground_lines(const SceneCollision& collision, const HeldTile& tile, WorldPos
   return count;
 }
 
-u32 piece_lines(const SceneCollision& collision, u32 tile_index, const HeldTile& tile) {
-  u32 count = 0;
-  for (u32 p = 0; p < tile.pieces; ++p) {
-    HeldPiece piece;
-    if (collision.held_piece(tile_index, p, piece))
-      count += 3 * static_cast<u32>(piece.indices.size() / 3);
-  }
-  return count;
+// **A piece's lines are its tile's** (W272; docs: "Seeing the collision"): a tile draws the
+// triangles of its pieces whose centre stands in it, so a piece reaching past its tile — a
+// building across an edge, a mesh a kilometre across — is drawn once, a part by each tile it is in,
+// and not whole by every tile it reaches. Points here are in the tile's frame, metres from its
+// corner.
+bool in_tile(Vec3 p, f32 tile) noexcept {
+  return p.x >= 0.0f && p.x < tile && p.z >= 0.0f && p.z < tile;
 }
 
-void emit_pieces(const SceneCollision& collision, u32 tile_index, const HeldTile& tile,
-                 WorldPos eye, u32 color, Vector<DrawLine>& out) {
-  const Vec3 corner = from_eye(tile.corner, eye);
-  for (u32 p = 0; p < tile.pieces; ++p) {
-    HeldPiece piece;
-    if (!collision.held_piece(tile_index, p, piece)) continue;
-    const Vec3 base = corner + piece.offset;
-    for (u32 t = 0; t + 2 < piece.indices.size(); t += 3) {
-      Vec3 c[3];
-      for (u32 k = 0; k < 3; ++k)
-        c[k] = base + rotate(piece.rotation, piece.vertices[piece.indices[t + k]]);
-      push_line(out, c[0], c[1], color);
-      push_line(out, c[1], c[2], color);
-      push_line(out, c[2], c[0], color);
-    }
+Vec3 placed(const HeldPiece& piece, const Vec3& v) noexcept {
+  const Vec3 turned = rotate(piece.rotation, v);
+  return piece.offset + turned;
+}
+
+// A piece whose bounds stand in its tile is drawn whole without a look at a triangle's centre.
+bool piece_inside(const HeldPiece& piece, f32 tile) noexcept {
+  for (u32 k = 0; k < 8; ++k) {
+    const Vec3 corner{(k & 1) ? piece.hi.x : piece.lo.x, (k & 2) ? piece.hi.y : piece.lo.y,
+                      (k & 4) ? piece.hi.z : piece.lo.z};
+    if (!in_tile(placed(piece, corner), tile)) return false;
   }
+  return true;
+}
+
+// The lines a piece's tile draws of it, three a triangle whose centre stands in the tile; emitted
+// into `out` from `base` (the piece's place from the eye) when it is given. `outside`: the lines of
+// its triangles that stand in another tile.
+u32 piece_lines(const HeldPiece& piece, f32 tile, Vec3 base, u32 color, Vector<DrawLine>* out,
+                u64* outside) {
+  const bool whole = piece_inside(piece, tile);
+  u32 count = 0;
+  for (u32 t = 0; t + 2 < piece.indices.size(); t += 3) {
+    const Vec3 v0 = piece.vertices[piece.indices[t]];
+    const Vec3 v1 = piece.vertices[piece.indices[t + 1]];
+    const Vec3 v2 = piece.vertices[piece.indices[t + 2]];
+    if (!whole) {
+      const Vec3 centre = (v0 + v1 + v2) * (1.0f / 3.0f);
+      if (!in_tile(placed(piece, centre), tile)) {
+        if (outside != nullptr) *outside += 3;
+        continue;
+      }
+    }
+    count += 3;
+    if (out == nullptr) continue;
+    const Vec3 c0 = base + rotate(piece.rotation, v0);
+    const Vec3 c1 = base + rotate(piece.rotation, v1);
+    const Vec3 c2 = base + rotate(piece.rotation, v2);
+    push_line(*out, c0, c1, color);
+    push_line(*out, c1, c2, color);
+    push_line(*out, c2, c0, color);
+  }
+  return count;
 }
 
 void emit_capsule(const DrawCapsule& capsule, WorldPos eye, Vector<DrawLine>& out) {
@@ -231,25 +257,73 @@ void collision_lines(const SceneCollision& collision, WorldPos eye, WorldPos cen
   std::sort(nearest, nearest + count, [](const Near& a, const Near& b) {
     return a.distance != b.distance ? a.distance < b.distance : a.index < b.index;
   });
+  const f32 tile_m = static_cast<f32>(tile);
   bool dropping = false;
   for (u32 k = 0; k < count; ++k) {
+    const u32 index = nearest[k].index;
     HeldTile ht;
-    (void)collision.held_tile(nearest[k].index, ht);
+    (void)collision.held_tile(index, ht);
     const bool walker = centre.x >= ht.corner.x && centre.x < ht.corner.x + tile &&
                         centre.z >= ht.corner.z && centre.z < ht.corner.z + tile;
     const u32 ground = ground_lines(collision, ht, eye, 0, nullptr);
-    const u32 pieces = piece_lines(collision, nearest[k].index, ht);
-    if (dropping || static_cast<u64>(out.size()) + ground + pieces > options.max_lines) {
-      dropping = true;
-      ++stats.tiles_dropped;
-      stats.dropped_lines += u64{ground} + pieces;
+    u64 pieces = 0;
+    u64 outside = 0;
+    for (u32 p = 0; p < ht.pieces; ++p) {
+      HeldPiece piece;
+      if (collision.held_piece(index, p, piece))
+        pieces += piece_lines(piece, tile_m, Vec3{}, 0, nullptr, &outside);
+    }
+    const u64 used = out.size();
+    const u64 room = options.max_lines > used ? options.max_lines - used : 0;
+    const u32 color = body_color(ht.coord, walker);
+    const Vec3 corner = from_eye(ht.corner, eye);
+    if (!dropping && u64{ground} + pieces <= room) {
+      (void)ground_lines(collision, ht, eye, walker ? k_ground_color_walker : k_ground_color, &out);
+      for (u32 p = 0; p < ht.pieces; ++p) {
+        HeldPiece piece;
+        if (collision.held_piece(index, p, piece))
+          (void)piece_lines(piece, tile_m, corner + piece.offset, color, &out, nullptr);
+      }
+      stats.ground_lines += ground;
+      stats.proxy_lines += static_cast<u32>(pieces);
+      stats.outside_lines += outside;
+      ++stats.tiles_drawn;
       continue;
     }
-    (void)ground_lines(collision, ht, eye, walker ? k_ground_color_walker : k_ground_color, &out);
-    emit_pieces(collision, nearest[k].index, ht, eye, body_color(ht.coord, walker), out);
-    stats.ground_lines += ground;
-    stats.proxy_lines += pieces;
-    ++stats.tiles_drawn;
+    if (!dropping && k == 0) {
+      // **The nearest tile always draws** (W272): past the budget alone, its lattice if it fits,
+      // then its pieces in order while each fits whole; the first that would pass the budget is
+      // left with every one after it, and every farther tile is dropped.
+      if (ground <= room) {
+        (void)ground_lines(collision, ht, eye, walker ? k_ground_color_walker : k_ground_color,
+                           &out);
+        stats.ground_lines += ground;
+      } else {
+        stats.dropped_lines += ground;
+      }
+      bool full = false;
+      for (u32 p = 0; p < ht.pieces; ++p) {
+        HeldPiece piece;
+        if (!collision.held_piece(index, p, piece)) continue;
+        const u64 lines = piece_lines(piece, tile_m, Vec3{}, 0, nullptr, nullptr);
+        if (full || out.size() + lines > options.max_lines) {
+          full = true;
+          ++stats.pieces_dropped;
+          stats.dropped_lines += lines;
+          continue;
+        }
+        (void)piece_lines(piece, tile_m, corner + piece.offset, color, &out, nullptr);
+        stats.proxy_lines += static_cast<u32>(lines);
+      }
+      stats.outside_lines += outside;
+      ++stats.tiles_drawn;
+      ++stats.tiles_partial;
+      dropping = true;
+      continue;
+    }
+    dropping = true;
+    ++stats.tiles_dropped;
+    stats.dropped_lines += u64{ground} + pieces;
   }
   stats.lines = out.size();
   stats.build_ns = time::monotonic_ns() - start;

@@ -129,6 +129,16 @@ u32 ProxySource::add(const geometry::ClusterLodMesh& lod, const geometry::Cluste
       }
       continue;
     }
+    // The sphere round the points it kept (W272), from their box: the cut to a tile tests it
+    // before it reads a triangle.
+    Vec3 lo = points_[copy.first_point];
+    Vec3 hi = lo;
+    for (u32 p = copy.first_point + 1; p < points_.size(); ++p) {
+      lo = min(lo, points_[p]);
+      hi = max(hi, points_[p]);
+    }
+    copy.center = (lo + hi) * 0.5f;
+    copy.radius = length(hi - lo) * 0.5f;
     counts_.triangles += copy.triangle_count;
     ++counts_.clusters;
     clusters_.push_back(copy);

@@ -147,6 +147,48 @@ inline MeshSource facade_mesh(const Facade& f) {
   return m;
 }
 
+// **A mesh a kilometre across** (W272; docs/subsystems/scene_collision.md, "A mesh a kilometre
+// across"): a city's ground, street or rail as one import — the Toronto proof of concept's
+// `ground.glb`, `streets.glb` and `rail.glb` are each one mesh about a kilometre across — centred
+// on the mesh's origin, in squares of `cell` metres, each square its own four vertices and at one
+// of three heights a kerb apart (0, 0.1 and 0.2 m), no two squares sharing an edge at the same
+// height, as a city's pavings, kerbs and road beds are: so no level of its DAG can merge two
+// squares, and the cut keeps every triangle. (Laid flat, the squares' corners weld and the DAG's
+// coarsest levels are a few dozen triangles at no error, which no city's mesh is.) At the default
+// 10 m it is 20,000 triangles, which a debug build makes in seconds; at 2 m, 500,000, about one of
+// the city's meshes at the walk's 0.25 m cut (its 4 to 6 million lines a 32 m tile were three or
+// four such meshes).
+struct Sheet {
+  f32 size = 1000.0f;
+  f32 cell = 10.0f;
+};
+
+inline MeshSource sheet_mesh(const Sheet& s) {
+  MeshSource m;
+  const u32 n = static_cast<u32>(s.size / s.cell + 0.5f);
+  const f32 half = 0.5f * static_cast<f32>(n) * s.cell;
+  for (u32 j = 0; j < n; ++j) {
+    for (u32 i = 0; i < n; ++i) {
+      const f32 x0 = static_cast<f32>(i) * s.cell - half, x1 = x0 + s.cell;
+      const f32 z0 = static_cast<f32>(j) * s.cell - half, z1 = z0 + s.cell;
+      const f32 y = 0.1f * static_cast<f32>((i + j) % 3);
+      // Counter-clockwise seen from above, so each triangle's own normal, (b - a) x (c - a), is up
+      // and a walker meets its front: `detail::quad` winds a face against the normal it is handed.
+      const u32 a = detail::vertex(m, Vec3{x0, y, z0});
+      const u32 b = detail::vertex(m, Vec3{x0, y, z1});
+      const u32 c = detail::vertex(m, Vec3{x1, y, z1});
+      const u32 d = detail::vertex(m, Vec3{x1, y, z0});
+      for (const u32 v : {a, b, c, a, c, d})
+        m.indices.push_back(v);
+    }
+  }
+  return m;
+}
+
+// The block's middle, where `facade_scene` centres a sheet: the street between the fourth row and
+// the fifth.
+inline constexpr Vec3 k_block_middle{48.0f, 0.0f, 48.0f};
+
 // `meshes` facades, each placed `scales` times at a scale of its own (so every placement is its own
 // proxy: `meshes * scales` of them), in a grid of 8 a row at 12 m in x and rows 12 m apart in z
 // from (6, 6), facing +z: the block's 64 at the default fill the 3 x 3 tiles of 32 m round
@@ -155,9 +197,11 @@ inline MeshSource facade_mesh(const Facade& f) {
 // how many a row holds. `baked`: every placement its own mesh, its vertices scaled and moved to
 // where the placed form puts them and its instance at the origin with no scale — an import that
 // keeps its vertices in its tile's coordinates, as the Toronto session's buildings arrive.
+// `sheet`: a mesh a kilometre across (W272) under the block, its own mesh and the last instance,
+// centred on the block's middle.
 inline bool facade_scene(u32 meshes, u32 scales, bool small, renderer::SceneData& scene,
                          std::string& error, bool baked = false, f32 spacing_x = 12.0f,
-                         u32 per_row = 8) {
+                         u32 per_row = 8, const Sheet* sheet = nullptr) {
   const auto place = [&](u32 n) {
     return Vec3{6.0f + spacing_x * static_cast<f32>(n % per_row), 0.0f,
                 6.0f + 12.0f * static_cast<f32>(n / per_row)};
@@ -181,6 +225,15 @@ inline bool facade_scene(u32 meshes, u32 scales, bool small, renderer::SceneData
       return false;
     lods.push_back(std::move(lod));
   }
+  if (sheet != nullptr) {
+    const MeshSource m = sheet_mesh(*sheet);
+    geometry::ClusterLodMesh lod;
+    if (!geometry::build_cluster_lod(std::span<const Vec3>(m.positions.data(), m.positions.size()),
+                                     std::span<const u32>(m.indices.data(), m.indices.size()),
+                                     geometry::ClusterLodOptions{}, lod, &error))
+      return false;
+    lods.push_back(std::move(lod));
+  }
   if (!geometry::merge_cluster_meshes(
           std::span<const geometry::ClusterLodMesh>(lods.data(), lods.size()), scene.lod,
           scene.parts, &error))
@@ -196,6 +249,15 @@ inline bool facade_scene(u32 meshes, u32 scales, bool small, renderer::SceneData
       i.transform.scale = Vec3{s, s, s};
       i.transform.position = place(n);
     }
+    gfx::InstanceDesc desc;
+    if (!renderer::make_instance(scene, i, first, desc, &error)) return false;
+    first += scene.parts[i.mesh].cluster_count;
+    scene.instances.push_back(desc);
+  }
+  if (sheet != nullptr) {
+    renderer::SceneInstance i;
+    i.mesh = scene.parts.size() - 1;
+    i.transform.position = k_block_middle;
     gfx::InstanceDesc desc;
     if (!renderer::make_instance(scene, i, first, desc, &error)) return false;
     first += scene.parts[i.mesh].cluster_count;

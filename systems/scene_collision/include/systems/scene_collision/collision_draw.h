@@ -11,9 +11,10 @@
 //
 // The lines are made on the CPU every frame the draw is on, from the consumer's own held tiles, in
 // the frame's space — metres from the frame's eye, the difference taken in f64 (ADR-0053) — and
-// uploaded to a host-visible buffer a frame slot, as the overlay uploads its lists. A budget of
-// lines a frame keeps the nearest tiles whole and drops the farthest first, and says what it
-// dropped. Off, nothing of this exists: the pass is not registered and the frame is the bytes it
+// uploaded to a host-visible buffer a frame slot, as the overlay uploads its lists. A tile draws
+// the triangles that stand in it (W272). A budget of lines a frame keeps the nearest tiles whole
+// and drops the farthest first, the nearest always drawn, and says what it dropped. Off, nothing of
+// this exists: the pass is not registered and the frame is the bytes it
 // was (frame_pass.h's contract).
 
 #include <core/base/macros.h>
@@ -67,7 +68,8 @@ inline constexpr u32 k_capsule_color = 0xFF00FFFFu;        // yellow
 struct DrawOptions {
   // Tiles whose nearest point is within this of the centre are drawn; 0 draws every held tile.
   f32 radius_m = 0.0f;
-  // Lines a frame, the budget: past it the farthest tiles are dropped whole, first.
+  // Lines a frame, the budget: past it the farthest tiles are dropped whole, first; the nearest
+  // tile alone is drawn in part.
   u32 max_lines = 1u << 20;
   // A line's pixel is drawn where its depth is at least the frame's depth less this fraction of it
   // (reversed-Z): a line lying on the surface it outlines shows through the surface's own depth.
@@ -79,11 +81,17 @@ struct DrawStats {
   u32 tiles_drawn = 0;    // within the radius and the budget
   u32 tiles_dropped = 0;  // within the radius, dropped by the budget (the farthest first)
   u32 lines = 0;          // this frame's, every kind
-  u32 proxy_lines = 0;    // three a proxy triangle
+  u32 proxy_lines = 0;    // three a proxy triangle whose centre stands in its tile
   u32 ground_lines = 0;   // the lattice's: 2 n (n - 1) a tile, less those touching a hole
   u32 capsule_lines = 0;  // `k_capsule_lines` with a capsule
-  u64 dropped_lines = 0;  // what the dropped tiles would have drawn
+  u64 dropped_lines = 0;  // what the dropped tiles and pieces would have drawn
   i64 build_ns = 0;       // the CPU's time making this frame's lines
+  // W272: the nearest tile drawn in part, because it alone passed the budget (0 or 1), and the
+  // pieces it left; and the lines of drawn tiles' pieces whose triangles stand in another tile,
+  // which that tile draws, if it is drawn.
+  u32 tiles_partial = 0;
+  u32 pieces_dropped = 0;
+  u64 outside_lines = 0;
 };
 
 // A body's colour: the tile's coordinates hashed to a hue, the walker's own tile brighter.
@@ -91,9 +99,11 @@ u32 body_color(world::TileCoord coord, bool walker) noexcept;
 
 // **The lines of what `collision` holds**, in the frame of `eye`: the capsule first when given,
 // then the tiles within `options.radius_m` of `centre` nearest first — each tile's ground lattice
-// and its pieces' proxy triangles (three edges a triangle, `Config::keep_shapes`) — until the next
-// tile would pass `options.max_lines`, which is dropped with every farther one. `out` is cleared
-// first. Allocates nothing once `out` has grown to the frame's count.
+// and those of its pieces' proxy triangles whose centre stands in the tile (three edges a
+// triangle, `Config::keep_shapes`; W272) — until the next tile would pass `options.max_lines`,
+// which is dropped with every farther one; the nearest tile alone is then drawn piece by piece
+// while they fit, so it always draws. `out` is cleared first. Allocates nothing once `out` has
+// grown to the frame's count.
 void collision_lines(const SceneCollision& collision, WorldPos eye, WorldPos centre,
                      const DrawCapsule* capsule, const DrawOptions& options, Vector<DrawLine>& out,
                      DrawStats& stats);
