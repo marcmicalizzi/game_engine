@@ -65,7 +65,8 @@ void city(renderer::SceneData& scene) {
 constexpr u32 k_sheet_triangles = 20000;
 
 WorldPos middle() {
-  return WorldPos{facade_fixture::k_block_middle.x, 0.0, facade_fixture::k_block_middle.z};
+  return WorldPos{static_cast<f64>(facade_fixture::k_block_middle.x), 0.0,
+                  static_cast<f64>(facade_fixture::k_block_middle.z)};
 }
 
 Config with_clip(u32 tiles) {
