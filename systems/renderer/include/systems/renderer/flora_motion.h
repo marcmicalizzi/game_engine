@@ -138,6 +138,11 @@ struct SwardContact {
   f32 reach_m = 30.0f;
 };
 SwardContact sward_contact_tunables() noexcept;
+// `renderer.sward.transmission` (G237; renderer.md, "Light through a blade"), **off by default**:
+// read at the load, on, a sward container's two-sided materials that declare no optics take a grass
+// leaf's (`geometry::flora_blade_transmission`), so a blade lit from behind glows as a leaf does;
+// off, a load is the bytes it was. The early compile reads it on the calling thread, as the load.
+bool sward_transmission_tunable() noexcept;
 // `renderer.flora.rest_pose_cascades_m` (renderer.md, "The caster policy"; R95): metres from the
 // eye past which a swaying instance casts its rest pose into the cascades; 0, the default, is off.
 f32 flora_rest_pose_cascades_m_tunable() noexcept;

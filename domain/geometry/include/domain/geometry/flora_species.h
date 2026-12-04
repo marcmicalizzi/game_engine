@@ -478,4 +478,23 @@ constexpr const FloraSpeciesInfo* flora_species_info(std::string_view name) {
 constexpr const FloraSpeciesInfo& flora_species_info(FloraSpecies id) {
   return k_flora_species[static_cast<u32>(id)];
 }
+// **Light through a grass blade** (G237;
+// docs/experiments/grass-kinds.md, "7. Light through a blade"): the share of what it reflects a
+// live grass leaf passes through its sheet, in the foliage optics' terms (`Material::transmission`,
+// R164). Measured visible means read: crop leaves (maize and wheat among them) reflect 0.08 and
+// transmit 0.05 (0.63 of it), C3 grasses reflect 0.05 with transmittance taken as the crops' (1.0
+// of it; Majasalmi and Bright 2019); 0.8 is the middle of that range and the broadleaf's own rule
+// (kit.h).
+inline constexpr f32 k_grass_blade_transmission = 0.8f;
+// The transmission a species' **two-sided material that declares no optics of its own** takes at
+// the load when the renderer's `renderer.sward.transmission` is on (G237): the sward's blades and
+// the cards and ribbons that stand for them, which its cooked containers carry with none, so the
+// switch moves no cooked byte. Zero for every other species and for any material that declares its
+// own optics: a tree's leaves carry theirs in the container (domain/flora's `kit.h`). The load and
+// the early compile's worker both ask this one function.
+constexpr f32 flora_blade_transmission(std::string_view species, bool double_sided,
+                                       f32 transmission, f32 spread) noexcept {
+  if (!double_sided || transmission > 0.0f || spread > 0.0f) return transmission;
+  return species == "sward" ? k_grass_blade_transmission : transmission;
+}
 }  // namespace engine::geometry

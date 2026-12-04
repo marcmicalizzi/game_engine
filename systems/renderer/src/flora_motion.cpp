@@ -86,6 +86,13 @@ tunables::Float sward_contact_thickness_m{
 tunables::Float sward_contact_reach_m{
     "renderer.sward.contact_reach_m", 30.0, 0.0, 600.0,
     "Metres from the eye inside which the contact shadow is marched (G249)"};
+// **Light through a blade** (G237; docs/experiments/grass-kinds.md, "7. Light through a blade"):
+// off until the owner has walked it.
+tunables::Bool sward_transmission{
+    "renderer.sward.transmission", false,
+    "A sward's blades transmit a grass leaf's share of what they reflect, so a blade lit from "
+    "behind glows (G237); read at the load. false, the default, draws them as sheets lit from the "
+    "front alone"};
 
 // **The trees' shadows stop swaying past a distance** (renderer.md, "The caster policy"; R95):
 // a cascade's texel past a few tens of metres is larger than a twig's travel, so a tree there can
@@ -210,6 +217,7 @@ SwardContact sward_contact_tunables() noexcept {
   out.reach_m = static_cast<f32>(sward_contact_reach_m.get());
   return out;
 }
+bool sward_transmission_tunable() noexcept { return sward_transmission.get(); }
 f32 flora_rest_pose_cascades_m_tunable() noexcept {
   return static_cast<f32>(flora_rest_pose_cascades_m.get());
 }

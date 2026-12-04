@@ -695,6 +695,14 @@ void adopt_container(geometry::ClusterFileData& container_data, const std::strin
     out.part_material.push_back(static_cast<i32>(out.part_material.size()));
     out.material_sampling_flags.push_back(sampling_flags);
   }
+  // Light through a blade (G237; renderer.md, "Light through a blade"): with the switch on, a
+  // sward's two-sided materials that declare no optics take a grass leaf's, by the one rule the
+  // early compile's worker reads too; off, the container's own.
+  if (sward_transmission_tunable()) {
+    for (assets::Material& m : out.data.materials)
+      m.transmission = geometry::flora_blade_transmission(
+          container_data.generator_kind, m.double_sided, m.transmission, m.normal_spread);
+  }
   // Every material is the container's own; a glTF's cache hit narrows it to the file's (T150).
   out.file_materials = container_data.materials.size();
   // The images: a path names a file beside the source mesh, and an image the source embedded

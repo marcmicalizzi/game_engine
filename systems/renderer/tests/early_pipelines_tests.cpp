@@ -4,7 +4,9 @@
 // and the renderer's creation compiles none of it; a variant the file did not name costs one more
 // compile and never a wrong pipeline; and the renderer that took the early pipeline draws the bytes
 // one that made its own draws. Each device has a pipeline cache of the case's own, so the counts
-// are the device's creations and not another run's cache.
+// are the device's creations and not another run's cache. Since G237 and R267: a sward's blades are
+// foliage exactly when the load makes them so, and the stochastic module is guessed both ways
+// round.
 
 #include "test_device.h"
 
@@ -13,8 +15,10 @@
 #include <domain/assets/gltf.h>
 #include <domain/assets/mesh_generator.h>
 #include <domain/geometry/cluster_file.h>
+#include <domain/geometry/flora_species.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/pipeline_batch.h>
+#include <domain/materials/materials.h>
 #include <foundation/image/png.h>
 #include <foundation/io/vfs.h>
 #include <foundation/tunables/tunables.h>
@@ -1287,3 +1291,231 @@ TEST_CASE("renderer: a reflect record a repainted map made wrong misleads one lo
     CHECK_FALSE(io::exists(record));
   }
 }
+
+// ---- G237 and R267: the blades' switch, and the stochastic module both ways round ---------------
+
+namespace {
+
+// G237: a container of two sections, what generated it (generator "flora", kind `kind`, no
+// parameters) and one material record: what the worker reads of a cooked sward, and nothing else.
+std::string generated_container(const char* kind, const geometry::ClusterFileMaterial& record) {
+  const std::string text = std::string("flora") + '\0' + kind + '\0' + '\0';
+  geometry::ClusterFileHeader header;
+  header.section_count = 2;
+  geometry::ClusterFileSection sections[2];
+  const u64 table = sizeof(header) + sizeof(sections);
+  sections[0].kind = static_cast<u32>(geometry::ClusterSection::Generator);
+  sections[0].element_size = 1;
+  sections[0].element_count = text.size();
+  sections[0].offset = (table + 15) / 16 * 16;
+  sections[1].kind = static_cast<u32>(geometry::ClusterSection::Materials);
+  sections[1].element_size = sizeof(record);
+  sections[1].element_count = 1;
+  sections[1].offset = (sections[0].offset + text.size() + 15) / 16 * 16;
+  std::string out(static_cast<usize>(sections[1].offset + sizeof(record)), '\0');
+  header.total_bytes = out.size();
+  std::memcpy(out.data(), &header, sizeof(header));
+  std::memcpy(out.data() + sizeof(header), sections, sizeof(sections));
+  std::memcpy(out.data() + sections[0].offset, text.data(), text.size());
+  std::memcpy(out.data() + sections[1].offset, &record, sizeof(record));
+  return out;
+}
+
+// A tunable set for a scope, and given back after it.
+struct ScopedTunable {
+  tunables::Tunable* tunable = nullptr;
+  std::string previous;
+  ScopedTunable(const char* name, const char* value) {
+    tunable = tunables::find(name);
+    REQUIRE_MESSAGE(tunable != nullptr, name);
+    tunable->append_value(previous);
+    REQUIRE(tunable->set_from_text(value));
+  }
+  ~ScopedTunable() {
+    if (tunable != nullptr) (void)tunable->set_from_text(previous);
+  }
+};
+
+// R267: a pack of one role, sampled stochastically (the generated pack's `rock/granite`), its one
+// map a 2 x 2 image.
+std::string stochastic_pack(const test::TempDir& tmp) {
+  const std::string dir = tmp.file("pack");
+  REQUIRE(io::make_directories(dir + "/rock/granite") == io::Status::Ok);
+  Vector<u8> png;
+  const Vector<u8> pixels(16, u8{128});
+  REQUIRE(image::encode_png(2, 2, 4, pixels, png));
+  REQUIRE(io::write_file(dir + "/rock/granite/base_color.png",
+                         std::string(reinterpret_cast<const char*>(png.data()), png.size())) ==
+          io::Status::Ok);
+  REQUIRE(io::write_file(dir + "/pack.json",
+                         R"({"format":"engine.materials.pack/1","name":"t","version":"1",)"
+                         R"("roles":{"rock/granite":{"tile_m":1,"sampling":"stochastic",)"
+                         R"("maps":{"base_color":{"file":"rock/granite/base_color.png"}}}}})") ==
+          io::Status::Ok);
+  return dir;
+}
+
+}  // namespace
+
+// G237: a sward's blades are foliage to the early compile exactly when the load makes them so — the
+// switch on, a two-sided material that declares no optics, in a container its generator section
+// names a sward — and the kind is read only with the switch on.
+TEST_CASE("renderer: a sward's blades are the early compile's foliage when they transmit") {
+  const test::TempDir tmp{"renderer_early_blades"};
+  geometry::ClusterFileMaterial blade;
+  blade.alpha = geometry::encode_alpha_word(assets::k_alpha_opaque, true, 0.5f);
+  geometry::ClusterFileMaterial sheet = blade;
+  sheet.alpha = geometry::encode_alpha_word(assets::k_alpha_opaque, false, 0.5f);
+  const std::string sward = tmp.file("patch.clusters");
+  const std::string tuft = tmp.file("tuft.clusters");
+  const std::string one_sided = tmp.file("one-sided.clusters");
+  REQUIRE(io::write_file(sward, generated_container("sward", blade)) == io::Status::Ok);
+  REQUIRE(io::write_file(tuft, generated_container("tuft", blade)) == io::Status::Ok);
+  REQUIRE(io::write_file(one_sided, generated_container("sward", sheet)) == io::Status::Ok);
+  const auto blades_foliage = [](const std::string& path, bool on, u64& reads) {
+    MeshDeclarations d;
+    const u64 before = mesh_declaration_byte_reads();
+    CHECK(read_mesh_declarations(path, d, {}, {}, on));
+    reads = mesh_declaration_byte_reads() - before;
+    return d.foliage;
+  };
+  u64 off_reads = 0;
+  u64 on_reads = 0;
+  CHECK_FALSE(blades_foliage(sward, false, off_reads));
+  CHECK(blades_foliage(sward, true, on_reads));
+  CHECK(on_reads == off_reads + 1);  // the generator section, with the switch on alone
+  CHECK_FALSE(blades_foliage(tuft, true, on_reads));
+  CHECK_FALSE(blades_foliage(one_sided, true, on_reads));
+  // The load's rule and the worker's are the one function.
+  CHECK(geometry::flora_blade_transmission("sward", true, 0.0f, 0.0f) ==
+        geometry::k_grass_blade_transmission);
+  CHECK(geometry::flora_blade_transmission("sward", true, 0.3f, 0.0f) == 0.3f);
+  CHECK(geometry::flora_blade_transmission("sward", false, 0.0f, 0.0f) == 0.0f);
+  CHECK(geometry::flora_blade_transmission("broadleaf", true, 0.0f, 0.0f) == 0.0f);
+  // Through the worker's one pass, with the switch as the worker is handed it.
+  Vector<MeshFileToRead> files(1);
+  files[0].path = sward;
+  CHECK_FALSE(read_declarations(files, ReflectRecords{}, {}, false, false).declared.foliage);
+  CHECK(read_declarations(files, ReflectRecords{}, {}, false, true).declared.foliage);
+}
+
+// R267, the meadow's way round: a world's placement of built containers (the meadow's sward
+// families) generates nothing, so the pack's stochastic role is not guessed to reach it; a
+// placement whose tiles hand meshes, or a generator's file the scene names, still is.
+TEST_CASE("renderer: the stochastic guess reaches generated meshes and not placed containers") {
+  const test::TempDir tmp{"renderer_early_r267"};
+  const std::string pack = stochastic_pack(tmp);
+  REQUIRE(materials::pack_at(pack) != nullptr);
+  ResolvedSettings resolved;
+  SceneDesc placed = hills();
+  placed.materials = pack;
+  placed.meshes.push_back(tmp.file("d100-v0/patch.clusters"));
+  StreamedPlacements entry;
+  entry.generator = "sward";
+  entry.meshes.push_back(1);
+  placed.streamed.push_back(entry);
+  CHECK_FALSE(predict_resolve_variant(placed, resolved, gfx::Format::R8G8B8A8Unorm).stochastic);
+  SceneDesc tiled = placed;
+  tiled.streamed[0].tile_meshes = true;
+  CHECK(predict_resolve_variant(tiled, resolved, gfx::Format::R8G8B8A8Unorm).stochastic);
+  SceneDesc handed = placed;
+  handed.recipes.push_back(MeshRecipe{"rocks/0.flora.json", "{}"});
+  CHECK(predict_resolve_variant(handed, resolved, gfx::Format::R8G8B8A8Unorm).stochastic);
+#if ENGINE_RENDERER_TESTS_FLORA
+  SceneDesc named = hills();
+  named.materials = pack;
+  named.meshes.push_back(tmp.file("boulder.flora.json"));
+  CHECK(predict_resolve_variant(named, resolved, gfx::Format::R8G8B8A8Unorm).stochastic);
+#endif
+}
+
+#if ENGINE_RENDERER_TESTS_FLORA
+// R267, ground-by-place's way round: an oak said foliage, so the worker passed the boulder's
+// generator file over, and with it the scene's `sampling: Stochastic` over the boulder's material:
+// a file the scene's entry samples or projects is never passed over.
+TEST_CASE("renderer: a generator's file the scene samples is read after foliage is known") {
+  const std::string spruce =
+      test::data_path(ENGINE_SOURCE_DIR "/content/flora/spruce-tall.flora.json",
+                      "content/flora/spruce-tall.flora.json");
+  const std::string fescue = test::data_path(ENGINE_SOURCE_DIR "/content/flora/fescue.flora.json",
+                                             "content/flora/fescue.flora.json");
+  Vector<MeshFileToRead> files(2);
+  files[0].path = spruce;
+  files[1].path = fescue;
+  files[1].sampling.push_back(SceneMeshInfo::MaterialSampling{-1, true});
+  const DeclarationReads reads = read_declarations(files, ReflectRecords{}, {}, false);
+  CHECK(reads.declared.foliage);
+  CHECK(reads.declared.stochastic);
+  CHECK(reads.opened == 2);
+  // The same file with no word of the scene's over it is passed over once foliage is known.
+  files[1].sampling.clear();
+  const DeclarationReads passed = read_declarations(files, ReflectRecords{}, {}, false);
+  CHECK_FALSE(passed.declared.stochastic);
+  CHECK(passed.opened == 1);
+}
+#endif
+
+// R267: a wrong guess's line names the fact the module differed in, not only the module.
+TEST_CASE("renderer: an early compile of the wrong module names the fact that differed") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  ResolveVariant variant = named_variant(gpu.device);
+  REQUIRE_FALSE(variant.stochastic);
+  variant.stochastic = true;  // the guess the meadow's worker made: the stochastic module
+  EarlyPipelines early;
+  std::string error;
+  REQUIRE_MESSAGE(early.start(gpu.device, variant, std::string(), &error), error);
+  Rig rig;
+  REQUIRE_MESSAGE(rig.load(gpu.device), rig.error);
+  CapturedFrame made;
+  REQUIRE_MESSAGE(rig.render(gpu.device, &early, made), rig.error);
+  const EarlyPipelines::Stats stats = early.stats();
+  CHECK(stats.mismatched == 1);
+  CHECK_FALSE(stats.taken);
+  CHECK_MESSAGE(stats.reason.find("differs in module, stochastic") != std::string::npos,
+                stats.reason);
+  CHECK(stats.reason.find("water") == std::string::npos);
+}
+
+#if ENGINE_RENDERER_TESTS_FLORA
+// G237 through the hosts' path: the container a sward's load wrote, loaded with the switch off and
+// on — the early compile taken with no mismatch and the resolve compiled once both times, the
+// switch on making the scene's foliage.
+TEST_CASE("renderer: a sward's scene compiles the variant its blades draw, once") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const std::string recipe = gpu.tmp.file("patch.flora.json");
+  REQUIRE(io::write_file(
+              recipe,
+              R"({"species":"sward","sward":{"species":"perennial_ryegrass","blades_m2":192,)"
+              R"("density":0.5,"tillers_per_clump":4,"leaves_per_tiller":3,"clumpiness":0.6,)"
+              R"("seed":8801,"triangle_budget":2400,"card_px":32}})") == io::Status::Ok);
+  SceneDesc desc;
+  desc.meshes.push_back(recipe);
+  desc.ddc = gpu.tmp.file("ddc");
+  desc.cache = true;
+  desc.materials = gpu.tmp.file("no-pack");
+  SceneData built;
+  std::string error;
+  REQUIRE_MESSAGE(load_scene(desc, built, error), error);
+  REQUIRE(built.sources.size() == 1);
+  REQUIRE_FALSE(built.sources[0].container.empty());
+  SceneDesc cooked = desc;
+  cooked.meshes[0] = built.sources[0].container;
+  {
+    INFO("the switch off: the blades as sheets, the plain variant");
+    loads_with_one_compile(gpu.device, cooked, false);
+  }
+  {
+    INFO("the switch on: the blades transmit, the foliage variant");
+    const ScopedTunable on{"renderer.sward.transmission", "true"};
+    loads_with_one_compile(gpu.device, cooked, true);
+  }
+}
+#endif

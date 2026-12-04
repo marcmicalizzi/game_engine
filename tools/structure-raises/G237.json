@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G237",
+  "reason": "G237: the light-through-a-blade switch and R267's narrowed stochastic guess are documented where the foliage optics and the early compile are",
+  "date": "2026-12-03",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 1214
+  }
+}

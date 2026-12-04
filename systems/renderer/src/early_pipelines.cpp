@@ -12,6 +12,7 @@
 #include <domain/assets/gltf.h>
 #include <domain/assets/mesh_generator.h>
 #include <domain/geometry/cluster_file.h>
+#include <domain/geometry/flora_species.h>
 #include <domain/geometry/material_sampling.h>
 #include <domain/gfx/display.h>
 #include <domain/gfx/pipeline.h>
@@ -19,6 +20,7 @@
 #include <domain/materials/materials.h>
 #include <foundation/io/vfs.h>
 #include <systems/renderer/early_pipelines.h>
+#include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/settings.h>
@@ -325,8 +327,26 @@ void read_glb(const std::string& path, u64 size, FileFacts& out) {
 // section 55's reflectance (R234), and the material count with section 33's flags (T150), as
 // `geometry::ClusterFileReader` would range them; a container without section 33 is all plain.
 // A fact `known` holds true already is not read for again (R240): one test a fact.
-void read_clusters(const std::string& path, u64 size, const MeshDeclarations& known,
-                   FileFacts& out) {
+// G237: with `renderer.sward.transmission` on (`blades`), what generated the container (the
+// generator section's second string, its kind), read with the material records: a sward's two-sided
+// materials take a grass leaf's optics at the load by `geometry::flora_blade_transmission`, which
+// the records are read by too. At most the section's first 256 bytes: a kind is a species' name.
+std::string generator_kind_of(const std::string& path, u64 size,
+                              const geometry::ClusterFileSection& section) {
+  const u64 bytes = section.element_count < 256 ? section.element_count : 256;
+  if (section.element_size != 1 || section.offset > size || bytes > size - section.offset)
+    return {};
+  std::string text(static_cast<usize>(bytes), '\0');
+  if (!read_range(path, section.offset, text.data(), bytes)) return {};
+  const usize first = text.find('\0');
+  if (first == std::string::npos) return {};
+  const usize second = text.find('\0', first + 1);
+  if (second == std::string::npos) return {};
+  return text.substr(first + 1, second - first - 1);
+}
+
+void read_clusters(const std::string& path, u64 size, const MeshDeclarations& known, FileFacts& out,
+                   bool blades) {
   geometry::ClusterFileHeader header;
   if (size < sizeof(header) || !read_range(path, 0, &header, sizeof(header)) ||
       std::memcmp(header.magic, "CLST", 4) != 0 ||
@@ -339,8 +359,13 @@ void read_clusters(const std::string& path, u64 size, const MeshDeclarations& kn
     return;
   const geometry::ClusterFileSection* sampling = nullptr;
   const geometry::ClusterFileSection* records_of = nullptr;  // R240: the materials themselves
+  const geometry::ClusterFileSection* generator = nullptr;   // G237: what made it
   u64 materials = 0;
   for (const geometry::ClusterFileSection& section : sections) {
+    if (section.kind == static_cast<u32>(geometry::ClusterSection::Generator)) {
+      generator = &section;
+      continue;
+    }
     if (section.kind == static_cast<u32>(geometry::ClusterSection::Materials)) {
       materials = section.element_count;
       records_of = &section;
@@ -383,11 +408,17 @@ void read_clusters(const std::string& path, u64 size, const MeshDeclarations& kn
       records_of->offset <= size &&
       materials * sizeof(geometry::ClusterFileMaterial) <= size - records_of->offset) {
     Vector<geometry::ClusterFileMaterial> records(static_cast<u32>(materials));
+    // The kind only where the switch is on: the records' foliage and reflection are both the
+    // load's.
+    const std::string kind =
+        blades && generator != nullptr ? generator_kind_of(path, size, *generator) : std::string();
     if (read_range(path, records_of->offset, records.data(),
                    materials * sizeof(geometry::ClusterFileMaterial))) {
       for (const geometry::ClusterFileMaterial& m : records) {
         const bool sided = geometry::alpha_word_double_sided(m.alpha);
-        const f32 transmit = geometry::alpha_word_transmit(m.alpha);
+        const f32 transmit =
+            geometry::flora_blade_transmission(kind, sided, geometry::alpha_word_transmit(m.alpha),
+                                               geometry::alpha_word_spread(m.alpha));
         const f32 spread = geometry::alpha_word_spread(m.alpha);
         out.foliage = out.foliage || declares_foliage(sided, transmit, spread);
         out.reflect =
@@ -487,7 +518,8 @@ bool read_whole(const std::string& path, u64 size, std::string& text) {
 
 bool read_mesh_declarations(const std::string& path, MeshDeclarations& out,
                             const Vector<SceneMeshInfo::MaterialSampling>& sampling,
-                            const Vector<SceneMeshInfo::MaterialProjection>& projection) {
+                            const Vector<SceneMeshInfo::MaterialProjection>& projection,
+                            bool blades) {
   const MeshFileKind kind = mesh_file_kind(path);
   if (kind == MeshFileKind::none) return false;
   io::FileInfo info;
@@ -501,7 +533,7 @@ bool read_mesh_declarations(const std::string& path, MeshDeclarations& out,
       break;
     }
     case MeshFileKind::glb: read_glb(path, info.size, facts); break;
-    case MeshFileKind::clusters: read_clusters(path, info.size, out, facts); break;
+    case MeshFileKind::clusters: read_clusters(path, info.size, out, facts, blades); break;
     case MeshFileKind::generated: {  // R240: the generator's word on its file, never a build
       std::string text;
       JsonValue root;
@@ -709,7 +741,7 @@ u64 reflect_record_writes() noexcept {
 
 DeclarationReads read_declarations(const Vector<MeshFileToRead>& files,
                                    const ReflectRecords& records, MeshDeclarations declared,
-                                   bool through) {
+                                   bool through, bool blades) {
   // **The mesh files' declarations, on the worker and not on the load's thread** (renderer.md,
   // "The resolve compiles from the scene file"): one read a file, in the scene's order, until every
   // fact the key takes from them is known. A fact added to `MeshDeclarations` adds its term to
@@ -740,12 +772,18 @@ DeclarationReads read_declarations(const Vector<MeshFileToRead>& files,
                        std::binary_search(names.begin(), names.end(), record_name_hash(file.path));
     // R240's left-over: a generator's file says only its foliage, and through a record its
     // reflection, so once both are known or unrecorded it is not opened at all.
+    // R267: never a file the scene's own entry samples or projects, whose word over the generated
+    // mesh is the load's whichever generator made it (ground-by-place's boulder, `Stochastic` by
+    // its entry, was passed over once an oak had said foliage, so the worker started the plain
+    // module).
     if (!named && mesh_file_kind(file.path) == MeshFileKind::generated &&
-        (declared.foliage || !says_foliage(file.path)))
+        (declared.foliage || !says_foliage(file.path)) && file.sampling.empty() &&
+        file.projection.empty())
       continue;
     const bool reflect_before = declared.reflect;
     out.opened +=
-        read_mesh_declarations(file.path, declared, file.sampling, file.projection) ? 1u : 0u;
+        read_mesh_declarations(file.path, declared, file.sampling, file.projection, blades) ? 1u
+                                                                                            : 0u;
     if (file.water) declared.reflect = reflect_before;  // the water class: never a surface's
     if (named && !declared.reflect && record_confirms(root, file.path)) {
       declared.reflect = true;
@@ -832,8 +870,16 @@ ResolveVariant predict_resolve_variant(const SceneDesc& desc, const ResolvedSett
   // ones (the rocks', the banks'), so a pack with a stochastic role is read as reaching a scene
   // that generates meshes. A guess, said on renderer.md with the cases it gets wrong.
   v.light_cap = scene_light_cap(desc.fires, desc.lamps, desc.props);  // R213
-  const bool generates = !desc.recipes.empty() || !desc.streamed.empty() ||
-                         desc.placed_instances > 0 || desc.placed_buildings > 0;
+  // R267, both ways round: a world's placement entry generates only where its tiles hand meshes or
+  // one of its resident meshes is made at the load (a recipe, a generator's file); one that places
+  // built containers (the meadow's sward families) generates nothing, and the worker reads those
+  // containers' own words. A generator's file the scene names directly (ground-by-place's boulder)
+  // is a generated mesh like a handed recipe.
+  bool generates = !desc.recipes.empty() || desc.placed_instances > 0 || desc.placed_buildings > 0;
+  for (const StreamedPlacements& entry : desc.streamed)
+    generates = generates || entry.tile_meshes;
+  for (const std::string& mesh : desc.meshes)
+    generates = generates || mesh_file_kind(mesh) == MeshFileKind::generated;
   if (generates && pack != nullptr) {
     for (const materials::PackRole& role : pack->roles) {
       if (role.set.stochastic) v.stochastic = true;
@@ -900,7 +946,9 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
   // R235: the switch as the load will read it, here on the calling thread. Off, no material is
   // marked seen through, so the fact is known (false) before any file is read.
   const bool through = surface_transmit_enabled();
-  worker_ = std::thread([this, files = std::move(mesh_files), predicted = variant, through,
+  // G237: the blades' switch the same way, as the load will read it.
+  const bool blades = sward_transmission_tunable();
+  worker_ = std::thread([this, files = std::move(mesh_files), predicted = variant, through, blades,
                          records = std::move(records)] {
     // The mesh files' declarations (`read_declarations`), from what the scene file said.
     MeshDeclarations predicted_facts;
@@ -913,7 +961,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     DeclarationReads reads;
     {
       ENGINE_STARTUP_STAGE("early resolve mesh reads");
-      reads = read_declarations(files, records, predicted_facts, through);
+      reads = read_declarations(files, records, predicted_facts, through, blades);
       profiling::trace_items(reads.opened);
     }
     const MeshDeclarations& declared = reads.declared;
@@ -1004,6 +1052,19 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
         differs += what;
       };
       if (key.module != stats_.key.module) add("module");
+      // R267: a module is four facts (`resolve_module_name`); the line names each that differs,
+      // so a wrong guess says which fact it was ("module, stochastic"), not only that it was one.
+      const auto part_of = [](const std::string& m, std::string_view part) {
+        return m.find(part) != std::string::npos;
+      };
+      constexpr std::pair<std::string_view, const char*> k_module_facts[] = {
+          {"_rt", "shadows"},
+          {"_water", "water"},
+          {"_terrain", "terrain"},
+          {"_stochastic", "stochastic"}};
+      for (const auto& [part, fact] : k_module_facts) {
+        if (part_of(key.module, part) != part_of(stats_.key.module, part)) add(fact);
+      }
       if (key.hash != stats_.key.hash) add("hash");
       if (key.color_format != stats_.key.color_format) add("format");
       if (key.foliage != stats_.key.foliage) add("foliage");

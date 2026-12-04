@@ -191,10 +191,13 @@ struct MeshFileToRead {
 // glTF's `extras.projection` of "mesh" or "world" in any case, a container's section 33 bit).
 // `reflect` (R263) is a material's factor alone by `gfx::set_may_reflect`'s rule, from a
 // container's material records (read while `foliage` or `reflect` is unknown) or a glTF's
-// materials.
+// materials. `blades` is `sward_transmission_tunable()` (G237): on, a container's records are read
+// through `geometry::flora_blade_transmission` with the kind its generator section names, as the
+// load reads them, so a sward's blades are foliage exactly when the load makes them so.
 bool read_mesh_declarations(const std::string& path, MeshDeclarations& out,
                             const Vector<SceneMeshInfo::MaterialSampling>& sampling = {},
-                            const Vector<SceneMeshInfo::MaterialProjection>& projection = {});
+                            const Vector<SceneMeshInfo::MaterialProjection>& projection = {},
+                            bool blades = false);
 
 // The files of `desc.meshes` the worker reads, each with its mesh's `sampling`: a `.gltf`, `.glb`
 // or `.clusters` suffix in any case, or a generator's file (R263: any generator's, which a record
@@ -206,7 +209,8 @@ Vector<MeshFileToRead> mesh_files_to_read(const SceneDesc& desc);
 // **The worker's reads, as a function of their own** (so a case off any device counts them): the
 // records listed once, a handed recipe's record, then `files` in order until every fact is known,
 // from `declared` (what the scene file said). A water body's file (`MeshFileToRead::water`) says
-// nothing of reflection, its own or through a record. `through` is `surface_transmit_enabled()`.
+// nothing of reflection, its own or through a record. `through` is `surface_transmit_enabled()`,
+// `blades` `sward_transmission_tunable()` (G237).
 struct DeclarationReads {
   MeshDeclarations declared;
   u32 opened = 0;              // files opened (`read_mesh_declarations` true)
@@ -216,7 +220,7 @@ struct DeclarationReads {
 };
 DeclarationReads read_declarations(const Vector<MeshFileToRead>& files,
                                    const ReflectRecords& records, MeshDeclarations declared,
-                                   bool through);
+                                   bool through, bool blades = false);
 
 // How many files `read_mesh_declarations` has opened in this process: for the cases' counts.
 u64 mesh_declaration_reads() noexcept;

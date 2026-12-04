@@ -67,7 +67,7 @@ of a prairie, a dune, a steppe or a tundra**.
 | **Colour** | **one material a kind**: the blade is `k_sward_leaf_albedo` (0.055, 0.12, 0.035) linear at roughness 0.7, for every profile, every season, wet or dry. Section 41 stores per-vertex ao, thickness, hue and age, and **no shader reads it** (no `systems/` or `gfx` source names it; R95's open item): grass-sward.md's "AO (base 0.35 to tip 1), thickness (0.5), hue (0.4–0.6) ... and dry share (0.1) are uncalibrated appearance inputs", and none reaches the picture | sward.cpp, grass-sward.md |
 | Colour by site or season | none for grass ("wetness-dependent colour is not implemented", flora.md; G168 open); the meadow's forbs flower by `day_of_year` (G167) | flora.md |
 | Ground | one bake per scene from one form: the floor (thatch, moss, soil) under the undrawn canopy's leaves near, the canopy's far colour past `detail_far_m`, at one stated 10° of elevation | flora.md, G141 |
-| **Light through a blade** | **none**. A blade's material is `"blade"`, which `kit.h`'s table of parts that transmit (`leaf`, `frond`, `needles`) does not name, so a back-lit blade does not glow; the meadow's herbs' leaves do (0.8 of what they reflect) | kit.h, flora.md "Foliage optics" |
+| **Light through a blade** | **none**. A blade's material is `"blade"`, which `kit.h`'s table of parts that transmit (`leaf`, `frond`, `needles`) does not name, so a back-lit blade does not glow; the meadow's herbs' leaves do (0.8 of what they reflect). Since G237 the blades transmit 0.8 at the load behind `renderer.sward.transmission`, off by default (section 7) | kit.h, flora.md "Foliage optics" |
 | Shadow | never traced as a caster, the nearest cascade only, at rest (R95, R110): under `--shadows rt` "the sward is lit and shadowless by design ... a uniformly lit mat" (grass-shadows-2026-10-31.md); it receives other casters' shadows | renderer.md, "The caster policy" |
 | Motion | the field kind: lean and flutter about the root from four plane gust waves (a 1.4 m honami at 1.8 m/s, a 57 m sweep at 4.5 m/s, flutter 1.26 Hz), a walker's push with no history; the card sways in its patch's phases; the far ground is still ("far-ground wind sheen remain future work") | renderer.md, "The field kind" |
 | Levels | near blades, coarse ribbons, cards (16 bake groups a m², three orthogonal cards each, 128 px), handed over by distance from the eye over `[21, 29)` m (`renderer.flora.sward_near_m` 25, `sward_fade_m` 8) for **every** sward entry alike; the card ring to about 64 m; then the ground | renderer.md, "The hand-off by distance" |
@@ -310,7 +310,7 @@ Wimmer's draft too; Boulanger's paper and thesis refused); the entries say so.
 
 **A blade's optics.** Chlorophyll absorbs across 400–750 nm with its minimum near 550 nm; little absorption
 from 750 to 1,250 nm, where reflectance and transmittance are both high (Jacquemoud and Baret 1990,
-PROSPECT, excerpt). A grass leaf's transmittance in the visible: **not read** (the maize and wheat
+PROSPECT, excerpt). A grass leaf's transmittance in the visible: **not read** here (G237 read visible means, section 7) (the maize and wheat
 measurements found were refused or would not parse; 43 North American grasses were measured from 350 to
 2,500 nm by Slapikas and others 2024, *JGR Biogeosciences*, abstract, no figures taken). The engine's
 broadleaf rule is 0.8 of reflectance (R164), and its needle 0.47 (Hovi and others 2022, read for R164);
@@ -955,10 +955,64 @@ another `-Out`. The flights ran exactly this, offscreen with `--audio off`, a he
 every root named: exit 0, the captures opened. G255's and G256's commands above still stand for
 the tall sod.
 
-## Not read
+## 7. Light through a blade
 
-| Source | What it would have given |
-|---|---|
+Roadmap G237 (batch 84, 2026-12-03), the first row of section 5's plan; with it R267, the early
+compile's facts. A grass leaf lit from behind glows; until this row a sward's blade declared no
+foliage optics (its material `"blade"` is no row of `kit.h`'s table of parts that transmit) and drew
+as a sheet lit from its front alone.
+
+**What was read, and the number chosen.** The engine's foliage optics state transmission as a share of
+what the sheet reflects (R164, [foliage lit from both sides](foliage-two-sided-light.md)), one share
+for all three channels. Majasalmi and Bright 2019 (*Geosci. Model Dev.* 12:3923–3938, CC BY 4.0, read
+as HTML) reduced the Lopex93 and Angers libraries to visible (400–700 nm) means by plant functional
+type: leaf reflectance 0.04 for arctic C3 grasses, 0.05 for C3 grasses, 0.07 for C4 grasses, 0.08 for
+crops (maize and wheat among the crops), only 3 of 42 grass or crop species reaching 0.11; crop leaf
+transmittance 0.05, 0.63 of the crops' reflectance; grass leaf transmittance **not measured** there,
+taken as the crops' (0.05), 1.0 of a C3 grass's reflectance. The same paper's broadleaf means give the
+0.55–0.75 R164 read. Lee and Na 2025 (arXiv 2512.17132, a full-wave model, not a measurement) find a
+monocot leaf transmits more green than a dicot's, thinner and with fewer air gaps. **So a grass blade
+transmits 0.63 to 1.0 of what it reflects in the visible, and the engine takes 0.8**
+(`geometry::k_grass_blade_transmission`), the middle of that range and the broadleaf's own rule
+(`kit.h`'s `k_leaf_transmission`): no read source puts a grass blade below a broadleaf. The reflectances
+agree with the blade's own albedo, which G141 grounded separately (`k_sward_leaf_albedo`, a mean of
+0.07). **Not read as numbers**: a grass leaf's transmittance by band (the green peak's against the red
+and blue), by species, and by a leaf's age (a soybean's young leaves reflect more in the visible than
+its old, Woolley 1971, an abstract; a yellowing leaf reflects and transmits more as its chlorophyll
+goes, a review's sentence). Those wait for the Lopex93 or Angers spectra themselves, whose licences
+were not read, or a grass library: row G262.
+
+**The form: the declaration, read at the load, behind one switch.** A cooked sward container's
+materials carry no optics, the forest staging's and the meadow's alike, so the blade's transmission is
+given at the load and no cooked byte moves (`k_sward_version` stays 9): with
+`renderer.sward.transmission` on, a container whose generator section names the sward species has
+each two-sided material that declares no optics of its own (the near blades, the coarse ribbons, the
+clump cards, which keep the blades' look across the hand-off) take 0.8
+(`geometry::flora_blade_transmission`, beside the species catalogue, which the renderer reads without
+the flora capability). From there it is the trees' leaves' path: the foliage byte of the material's
+flags word, the resolve's foliage functions, the traced hit's shading and the bounce's. Off, the default,
+a load is the bytes it was. A tuft's blade, the wetland plants and the meadow's herbs are not the
+sward's species and keep what their containers say (a herb's leaves transmit already, `kit.h`).
+
+**The early compile knows it.** A scene whose only foliage is a sward compiles the foliage variant with
+the switch on; the early compile's worker reads a container's generator section (at most 256 bytes)
+with its material records while the switch is on, and asks the one function the load asks, so the two
+cannot disagree (`early_pipelines_tests.cpp`, "a sward's blades are the early compile's foliage when
+they transmit", by counts off the device; "a sward's scene compiles the variant its blades draw, once"
+on it, switch off and on). A sward handed as a recipe or named as a generator's file is still guessed
+from the flora generator's word, which says no foliage: one compile more under the switch, never a wrong
+picture.
+
+**R267, the stochastic module both ways round.** On the meadow the worker started
+`..._stochastic` because a world placement counted as a scene that generates meshes, which is read as
+reaching the pack's stochastic roles, though the sward placement places built containers whose own
+words the worker reads. On `ground-by-place` with an oak and a boulder its entry samples `Stochastic`,
+the worker passed the boulder's generator file over once the oak had said foliage, and the scene's
+word over it with it, so it started the plain module. Since R267 a placement generates only where its
+tiles hand meshes, a generator's file the scene names counts as a generated mesh as a handed recipe
+does, and a file the scene's entry samples or projects is never passed over. A wrong guess's line now
+names the module's facts that differed ("differs in module, stochastic"), not only that the module did.
+
 | Svobodová and others 2013, full text (the PDF would not parse) | red fescue tillers by subspecies and year, the tiller weights |
 | Pavlů and others 2006, *Grass Forage Sci.* 61:42–51 (the PDF would not parse) | tillers a m² in an *Agrostis capillaris* and red fescue grassland under intensive and extensive grazing |
 | Brougham 1958, *Aust. J. Agric. Res.* (refused) | the leaf area index for 95 % interception, 7.1 for ryegrass (an excerpt, not used) |
@@ -975,7 +1029,7 @@ the tall sod.
 | a 1968 survey of seven temperate forage grasses' foliage angles (the BES record refused) | mean foliage angles by species (an excerpt says they differed little) |
 | a leaf angle distribution study of natural plant populations, PMC4359433 (refused) | measured leaf inclinations, perhaps of grassland species |
 | Sandmeier and others 1998, *RSE* 66, full text; Kimes 1983 | a lawn's hot spot and forward scatter, by band |
-| maize and wheat leaf transmittance papers; Slapikas and others 2024 data; LOPEX93, ANGERS (licences unread) | a grass leaf's visible transmittance (G237 reads one first) |
+| maize and wheat leaf transmittance papers (Al-Abbas and others 1973 and Gausman and Allen 1973 scanned, Woolley 1971 refused, two NASA and Purdue reports' PDFs would not parse); Slapikas and others 2024 (reflectance only); LOPEX93, ANGERS (licences unread) | a grass leaf's visible transmittance by band, species and age (G237 took Majasalmi and Bright's means, section 7) |
 | Moeller 2008; Razmjoo and others 1995; the 1978 *Agronomy Journal* study of 62 bluegrass cultivars | shoots a dm² and leaves a tiller of a lawn by mowing height |
 | OMAFRA, USGA, GMA and Edinburgh standards (refused or unreadable) | read values of Ontario's mix and the sports heights given above as excerpts |
 | Wheeler and others 2017 and its data | clover and weed cover in residential lawns |
