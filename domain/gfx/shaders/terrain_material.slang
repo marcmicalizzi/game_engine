@@ -7,6 +7,17 @@
 #include "formation.slang"    // W85: the world formation's bands (gfx::FormationParams)
 #include "wet_ground.slang"   // S99: wet ground as a material (the swash, the channels' banks)
 
+// Every read of a layer or of the root below is a plain read (`sample_material_plain`,
+// `sample_material_plain_grad`; R304), never `sample_material`, whose stochastic branch (R131) a
+// terrain material never takes: the root carries the terrain bit, which `material_stochastic`
+// refuses, and nothing writes the mesh stochastic bit on a terrain layer
+// (`GpuScene::fill_stochastic` skips the terrain mesh). Slangc inlines that untaken branch at each
+// of these reads all the same, and in a module with MATERIAL_STOCHASTIC it took the forest's
+// resolve without water from 168 registers to 255 (docs/experiments/resolve-in-passes.md,
+// "The layered ground's reads"). A terrain layer's own hex tiling is the terrain's
+// (`k_material_terrain_stochastic`). Without MATERIAL_STOCHASTIC the plain names are the same
+// functions (material.slang), so those modules do not move.
+
 static const uint k_material_terrain_layers = 512u;
 static const uint k_material_terrain_map = 1024u;
 static const uint k_material_terrain_height = 2048u;
@@ -456,8 +467,8 @@ void terrain_hex_sample(ResolveMaterial layer, TerrainHex lattice, float2 uv, fl
     }
     if (k == nearest) l_near = tile_loss;
     if (!maps) continue;
-    const MaterialSample s =
-        filtered ? sample_material_grad(plain, p, du_k, dv_k) : sample_material(plain, p);
+    const MaterialSample s = filtered ? sample_material_plain_grad(plain, p, du_k, dv_k)
+                                      : sample_material_plain(plain, p);
     c[k] = s.albedo;
     r[k] = s.roughness;
     h[k] = s.metallic;
@@ -525,8 +536,9 @@ TerrainLayerSample terrain_layer_sample(SceneGeometry geo, ResolveMaterial layer
   const bool heights = (layer.flags & k_material_terrain_height) != 0;
   const bool mapped = (layer.flags & k_material_terrain_map) != 0;
   if (mapped) {
-    const MaterialSample sample = filtered ? sample_material_grad(layer, map_uv, map_dx, map_dy)
-                                           : sample_material(layer, map_uv);
+    const MaterialSample sample =
+        filtered ? sample_material_plain_grad(layer, map_uv, map_dx, map_dy)
+                 : sample_material_plain(layer, map_uv);
     r.colour = sample.albedo;
     r.roughness = sample.roughness;
     r.height = sample.metallic;
@@ -588,8 +600,8 @@ TerrainLayerSample terrain_layer_sample(SceneGeometry geo, ResolveMaterial layer
       const float2 dv = axis == 0 ? dy.zy : (axis == 1 ? dy.xz : dy.xy);
       const float3 t = axis == 0 ? float3(0, 0, 1) : float3(1, 0, 0);
       const float3 b = axis == 1 ? float3(0, 0, -1) : float3(0, -1, 0);  // -dP/dv (R202)
-      const MaterialSample sample = filtered ? sample_material_grad(layer, uv, du, dv)
-                                             : sample_material(layer, uv);
+      const MaterialSample sample = filtered ? sample_material_plain_grad(layer, uv, du, dv)
+                                             : sample_material_plain(layer, uv);
       r.colour += axes[axis] * sample.albedo;
       r.roughness += axes[axis] * sample.roughness;
       r.height += axes[axis] * sample.metallic;
@@ -906,8 +918,8 @@ MaterialSample sample_terrain_material(SceneGeometry geo, ResolveMaterial root, 
   }
   map_dx = dp_dx.xz * (1000.0 * per_mm);
   map_dy = dp_dy.xz * (1000.0 * per_mm);
-  MaterialSample result = filtered ? sample_material_grad(root, map_uv, map_dx, map_dy)
-                                   : sample_material(root, map_uv);
+  MaterialSample result = filtered ? sample_material_plain_grad(root, map_uv, map_dx, map_dy)
+                                   : sample_material_plain(root, map_uv);
   float3 slope = float3(0.0);
   float3 axes = terrain_projection_normal(n, geometric);
   axes *= axes;
@@ -1174,7 +1186,7 @@ float3 terrain_hit_layer(ResolveMaterial layer, float2 map_uv, float map_w, floa
   float3 colour;
   if ((layer.flags & k_material_terrain_map) != 0) {
     const MaterialSample s =
-        sample_material_grad(layer, map_uv, float2(map_w, 0.0), float2(0.0, map_w));
+        sample_material_plain_grad(layer, map_uv, float2(map_w, 0.0), float2(0.0, map_w));
     colour = s.albedo;
     roughness = s.roughness;
     height = s.metallic;
@@ -1288,7 +1300,7 @@ bool terrain_hit_material(SceneGeometry geo, ResolveMaterial root, float3 point,
     float3 albedo = colour;
     if (cover < 1.0) {
       const MaterialSample base =
-          sample_material_grad(root, map_uv, float2(map_w, 0.0), float2(0.0, map_w));
+          sample_material_plain_grad(root, map_uv, float2(map_w, 0.0), float2(0.0, map_w));
       albedo = lerp(base.albedo, colour, cover);
       roughness = lerp(base.roughness, roughness, cover);
     }
@@ -1312,7 +1324,7 @@ bool terrain_hit_material(SceneGeometry geo, ResolveMaterial root, float3 point,
     // W68's layers over the root, each its coverage: its weight times its coverage map at the
     // footprint, as the resolve reads it.
     const MaterialSample base =
-        sample_material_grad(root, map_uv, float2(map_w, 0.0), float2(0.0, map_w));
+        sample_material_plain_grad(root, map_uv, float2(map_w, 0.0), float2(0.0, map_w));
     result.albedo = base.albedo;
     result.roughness = base.roughness;
     bool any_snow = false;

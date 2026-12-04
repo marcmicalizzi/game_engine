@@ -500,3 +500,131 @@ TEST_CASE("renderer: a scene's Mesh.sampling sets its materials' sampling over t
     CHECK_FALSE(predicts(plain_container, {{1, true}}));  // refused by the load: past its one
   }
 }
+
+// **The layered ground draws the same bytes beside a stochastic mesh as without one** (R304;
+// docs/experiments/resolve-in-passes.md, "The layered ground's reads by the plain reads"). Every
+// read `terrain_material.slang` makes of a layer or of the root is a plain read, so the module with
+// MATERIAL_STOCHASTIC (`*_terrain_stochastic`, chosen because the plane asks for stochastic
+// sampling) and the module without it (`*_terrain`, the plane asking for nothing) run the same
+// terrain text. The plane stands behind the camera, so every pixel drawn is the ground's and the
+// two frames are compared whole: colour and ids to the byte. The ground holds a stochastic layer
+// (the terrain's own hex tiles, turned, with a normal map), a tiled layer under a mask and a layer
+// in the map's projection under another, so each kind of the terrain's reads is in the picture.
+// Shadows are traced where the device traces them (the `_rt_` modules) and off where it does not.
+TEST_CASE("renderer: a layered ground draws the same bytes beside a stochastic mesh as without") {
+  const test::TempDir tmp("engine_renderer_terrain_plain_reads");
+  const std::filesystem::path root = tmp.native();
+  REQUIRE(write_plane(root / "plane", ""));
+  constexpr u32 k_n = 32;
+  for (u32 picture = 0; picture < 5; ++picture) {
+    std::vector<u8> rgba(k_n * k_n * 4);
+    for (u32 y = 0; y < k_n; ++y) {
+      for (u32 x = 0; x < k_n; ++x) {
+        u8* t = &rgba[(y * k_n + x) * 4];
+        if (picture == 2) {  // a normal map's gentle slopes, in x and in y
+          t[0] = static_cast<u8>(128 + ((x * 7 + y * 3) % 17) - 8);
+          t[1] = static_cast<u8>(128 + ((x * 5 + y * 11) % 13) - 6);
+          t[2] = 250;
+        } else if (picture >= 3) {  // two masks: the left half, the top half
+          const bool on = picture == 3 ? x < k_n / 2 : y < k_n / 2;
+          t[0] = t[1] = t[2] = on ? 255 : 0;
+        } else {
+          for (u32 c = 0; c < 3; ++c)
+            t[c] = noise(x + 97 * picture, y, c);
+        }
+        t[3] = 255;
+      }
+    }
+    Vector<u8> png;
+    REQUIRE(image::encode_png(k_n, k_n, 4, std::span<const u8>(rgba.data(), rgba.size()), png));
+    const char* names[5] = {"a.png", "b.png", "n.png", "left.png", "top.png"};
+    REQUIRE(write_file((root / names[picture]).string(), png.data(), png.size()));
+  }
+
+  gfx::Device device;
+  std::string error;
+  if (!device.create(renderer_test::device_options(), &error)) {
+    MESSAGE("device unavailable: " << error);
+    return;
+  }
+  CapturedFrame shots[2];
+  bool stochastic_module[2] = {true, false};
+  const char* shadows[2] = {"", ""};
+  for (u32 asked = 0; asked < 2; ++asked) {
+    const std::string scene_path = (root / "scene.json").string();
+    const std::string json =
+        std::string(
+            "{\"format\":\"engine.scene.v1\",\"terrain\":{\"size\":17,\"extent\":8,"
+            "\"materials\":{\"layer_budget\":4,\"layers\":["
+            "{\"name\":\"a\",\"base_color\":\"a.png\",\"normal\":\"n.png\",\"tile_m\":2,"
+            "\"sampling\":\"Stochastic\",\"rotation_deg\":30},"
+            "{\"name\":\"b\",\"base_color\":\"b.png\",\"mask\":\"left.png\",\"tile_m\":1.5},"
+            "{\"name\":\"c\",\"base_color\":\"a.png\",\"mask\":\"top.png\","
+            "\"projection\":\"Map\"}]}},"
+            "\"meshes\":[{\"name\":\"plane\",\"path\":\"plane/plane.gltf\","
+            "\"sampling\":[{\"material\":-1,\"sampling\":\"") +
+        (asked == 1 ? "Stochastic" : "Tiled") +
+        "\"}]}],\"instances\":[{\"mesh\":0,\"name\":\"behind\",\"translation\":[0,1,30]}]}";
+    REQUIRE(write_file(scene_path, json.data(), json.size()));
+    SceneDesc desc;
+    REQUIRE_MESSAGE(read_scene_file(scene_path, desc, error), error);
+    desc.cache = true;  // built textures: a stochastic material takes its means from their mips
+    desc.ddc = (root / "ddc").string();
+    SceneData data;
+    REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+    RenderSettings settings;
+    settings.shadows = ShadowMode::RayTraced;
+    ResolvedSettings resolved;
+    resolve_settings(settings, device.features(), &data, resolved);
+    shadows[asked] = "traced";
+    if (check_availability(resolved, device.features()) != RenderAvailability::Ok) {
+      settings.shadows = ShadowMode::Off;
+      resolve_settings(settings, device.features(), &data, resolved);
+      shadows[asked] = "off";
+    }
+    REQUIRE(check_availability(resolved, device.features()) == RenderAvailability::Ok);
+    GpuScene scene;
+    REQUIRE_MESSAGE(scene.create(device, data, resolved, &error), error);
+    stochastic_module[asked] = scene.has_stochastic_materials();
+    SceneRenderer renderer;
+    SceneRenderer::Desc rd;
+    rd.width = 160;
+    rd.height = 120;
+    REQUIRE_MESSAGE(renderer.create(device, scene, resolved, rd, &error), error);
+    FrameDesc frame;
+    frame.camera.position = WorldPos{0, 4, 7};
+    frame.camera.target = WorldPos{0, 0, -1};
+    CaptureChannels channels;
+    channels.color = true;
+    channels.ids = true;
+    REQUIRE_MESSAGE(renderer.capture(frame, channels, shots[asked], &error), error);
+    renderer.destroy();
+    scene.destroy();
+  }
+  CHECK_FALSE(stochastic_module[0]);  // nothing asked: the `_terrain` module
+  CHECK(stochastic_module[1]);        // the plane asks: the `_terrain_stochastic` module
+  CHECK(std::string(shadows[0]) == shadows[1]);
+  const CapturedFrame& plain = shots[0];
+  const CapturedFrame& beside = shots[1];
+  REQUIRE(plain.color.size() == beside.color.size());
+  REQUIRE(plain.ids.size() == beside.ids.size());
+  // The ground is drawn and is not one colour: the comparison is of something.
+  u32 distinct = 0;
+  for (u32 p = 4; p < plain.color.size(); p += 4)
+    if (std::memcmp(&plain.color[p], &plain.color[p - 4], 3) != 0) ++distinct;
+  u32 colour_differs = 0;
+  for (u32 p = 0; p < plain.color.size(); p += 4)
+    if (std::memcmp(&plain.color[p], &beside.color[p], 4) != 0) ++colour_differs;
+  u32 ids_differ = 0;
+  for (u32 i = 0; i < plain.ids.size(); ++i)
+    if (plain.ids[i] != beside.ids[i]) ++ids_differ;
+  MESSAGE("shadows " << shadows[0] << "; " << plain.covered << " of " << plain.width * plain.height
+                     << " pixels covered, " << distinct << " differ from their left neighbour; "
+                     << colour_differs << " pixels' colour and " << ids_differ
+                     << " id words differ between the two modules");
+  CHECK(plain.covered > plain.width * plain.height / 2);
+  CHECK(distinct > plain.width * plain.height / 4);
+  CHECK(colour_differs == 0);
+  CHECK(ids_differ == 0);
+  device.destroy();
+}
