@@ -852,6 +852,23 @@ The crown's blade (as G255's shoot's) stands on its first leaf's axis, the most 
 leaves (no droop), which may be part of why it reads taller. The near band's cost and this step are
 row G258; why the shared base slows the trace, and its attributes at the shared edge, row G259.
 
+**Three interleaved rounds** (2026-12-03, the same cooks, a later build of the same sward code on
+the 2026-12-03 main, its own derived-data root warmed by one load first; the flights above, rounds
+in the order ribbons, slivers, crown; crown, slivers, ribbons; ribbons, slivers, crown; others' CPU
+22 to 75 % at the flights' ends, other rows' builds beside, so upper bounds; board power as above):
+
+| Side | Frame ms, median, rounds 1 / 2 / 3 | `trace` | `clas` | `resolve` | Board power, W |
+|---|---|---|---|---|---|
+| ribbons | 13.74 / 13.28 / 13.54 | 4.46 / 4.44 / 4.46 | 0.93 | 5.06 / 4.96 / 4.97 | 385 / 396 / 389 |
+| G255 slivers | 29.49 / 29.27 / 29.49 | 16.15 / 15.43 / 16.14 | 3.08–3.10 | 5.30 / 5.31 / 5.38 | 414 / 426 / 413 |
+| a sliver a crown | **22.94 / 22.72 / 22.79** | 12.47 / 11.88 / 12.48 | 1.24 | 5.22 / 5.13 / 5.13 | 403 / 414 / 404 |
+
+The census is the rounds above's, frame for frame. The crown takes 6.5 to 6.7 ms and 9 to 12 W
+off G255's slivers in every round and costs 9.2 to 9.4 ms and 15 to 18 W over the ribbons, most of
+it in the primary rays (`trace` +7.4 to 8.0 ms over the ribbons'), which the near band's 20,383
+pairs against 6,815 hold (G258). **The title is not met**: the coarse rung costs what the
+ribbons' did, the frame does not.
+
 ### A shoot that stands as its species does (G261)
 
 **What was seen** (the forest proof of concept's need 191 (a), 2026-12-03): the short sod and the
