@@ -618,9 +618,10 @@ TEST_CASE("renderer: a layered ground draws the same bytes beside a stochastic m
   u32 ids_differ = 0;
   for (u32 i = 0; i < plain.ids.size(); ++i)
     if (plain.ids[i] != beside.ids[i]) ++ids_differ;
-  MESSAGE("shadows " << shadows[0] << "; " << plain.covered << " of " << plain.width * plain.height
-                     << " pixels covered, " << distinct << " differ from their left neighbour; "
-                     << colour_differs << " pixels' colour and " << ids_differ
+  MESSAGE("shadows " << std::string(shadows[0]) << "; " << plain.covered << " of "
+                     << plain.width * plain.height << " pixels covered, " << distinct
+                     << " differ from their left neighbour; " << colour_differs
+                     << " pixels' colour and " << ids_differ
                      << " id words differ between the two modules");
   CHECK(plain.covered > plain.width * plain.height / 2);
   CHECK(distinct > plain.width * plain.height / 4);

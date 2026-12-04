@@ -229,10 +229,11 @@ if(TARGET engine::sky)
        # R168: the eye's adaptation walked from noon into a room with one door and out again.
        tests/exposure_tests.cpp)
 endif()
-# Four CTest tests over the one executable (renderer.1 to renderer.4, the files dealt by
+# Five CTest tests over the one executable (renderer.1 to renderer.5, the files dealt by
 # cmake/test-costs.txt's seconds and the rest by name): the whole suite outgrew one test's GPU work
 # budget on the Titan Xp on 2026-11-09 (docs/ci/remote-linux.md; docs/subsystems/renderer.md,
-# "Testing"). CONFIG_INVARIANT: the library is the same code in every configuration (every
+# "Testing"), and four parts outgrew the 600 s a part has when R304's case came in (609 s each,
+# 2026-12-04). CONFIG_INVARIANT: the library is the same code in every configuration (every
 # capability conditional below is about the tests), so the off-configurations may leave its GPU
 # cases to the all-on suite (docs/ci/what-to-run.md, "The off-configurations' GPU cases").
 engine_module_tests(NAME renderer SOURCES ${_renderer_tests} PARTS 5 CONFIG_INVARIANT)
