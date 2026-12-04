@@ -323,9 +323,35 @@ eighth), which changes the picture and is the cache's own row.
 ## R299: a level's probes shared across a quad
 
 Roadmap [R299](../roadmap.md), the second design [above](#what-removes-probes-costed), built
-behind `renderer.gi.quad_share` (off). The code is `gi_read_level` and `gi_read_level_shared` in
-`domain/gfx/shaders/gi_cache.slang`; the switch is bit 26 of `ResolveParams::gi_shell_word`
-(`gfx::k_gi_quad_share`), the cache's own word, so `ResolveParams` did not grow.
+behind `renderer.gi.quad_share` (off). The code is `domain/gfx/shaders/gi_quad.slang`, reached from
+one hook in `gi_cache.slang`'s `gi_read_level` and two at the resolve's call site
+(`visibility_resolve.slang`, `fs_resolve`, round `scene_ambient`), all three under
+`#ifdef RESOLVE_GI_QUAD`.
+
+### Where the code lives: two modules of its own
+
+**The sixteen resolve modules are the bytes they were.** The share needs the fragment stage's
+subgroup ballot and shuffle; compiled into every module, as the first leg (batch 83) wrote it,
+every resolve would declare those capabilities and carry the operations whether the switch was on
+or not, on a device whose fragment stage may not have them. So the read lives in two modules of
+its own, `visibility_resolve_rt_quad` (the test scenes' combination) and
+`visibility_resolve_rt_water_terrain_stochastic_quad` (the forest's), each a two-line file that
+defines `RESOLVE_GI_QUAD`, includes its base module and then `gi_quad.slang`. The renderer draws
+with one (`resolve_quad_module`, `scene_renderer.cpp`) only where `renderer.gi.quad_share` is on
+**and** the device's fragment stage has the ballot and shuffle in groups of at least four
+(`gfx::DeviceFeatures::fragment_subgroup_shuffle`, read from `VkPhysicalDeviceSubgroupProperties`
+at device creation, because Vulkan promises them for compute alone). Any other combination, a
+device without the capability, the resolve by classes (R151) and the early compile keep their
+module and read as before, which is the same picture.
+
+A specialization constant was the other way, and was not taken: the operations would still be in
+every module's SPIR-V (the driver folds them out of a pipeline, the module still declares them),
+and every module would compile again for it. The cost of the modules is the build's: the forest's
+`_quad` module is one more heavy compile (its row in `cmake/shader-costs.txt`), and
+`gfx.resolve_modules` is raised from 16 to 18 (`tools/structure-raises/R299.json`). If the pair
+pays, the merge question is whether the other six ray-traced combinations get a `_quad` module of
+their own or the share moves behind a specialization constant in the eight; if it does not, the two
+modules and the file go (row R312).
 
 ### The design
 
@@ -334,8 +360,8 @@ point (`terrain_floor_div` of the point shifted half a cell back, three axes), a
 corners are that base plus the unit cube. Two lanes with the same base, level and face look up
 the same eight keys and read the same cells' words; only their trilinear weights differ. So four
 lanes that agree can each look up two corners and hand the four answers round, and every lane
-adds the same eight terms, in the same corner order, through the same function (`gi_level_add`)
-its own lookups would have: the same bits, by construction, wherever the four agree.
+adds the same eight terms, in the same corner order, by the same expressions as `gi_read_level`'s
+own loop (`gi_quad_level_add`): the same bits, by construction, wherever the four agree.
 
 **Which four.** A subgroup's lanes 4n to 4n + 3. The read is in deeply divergent code (a pixel
 reaches it only if it is not sky, not water and not a diagnostic's early answer, and the walk
@@ -347,23 +373,12 @@ partner lane is not active, cannot be used blind. Each level's read asks two bal
 2. Each lane compares its base cell (six 32-bit words), level and face with lane 4n's
    (`WaveReadLaneAt`, a shuffle) and `WaveActiveBallot(same)`: do all four agree? If not, alone.
 
-Both answers are ballots the four lanes share, so the four always take the same branch, and the
-exchange that follows (eight shuffles of a cell's two last words, and eight of its first where the
-read is measured, `renderer.gi.spread`) runs on all four before any lane's own weight decides
+Both answers are ballots the four lanes share, so the four always take the same branch. Each lane
+then looks up its two corners, and all sixteen shuffles (the eight cells' last two words, and their
+first where the read is measured, `renderer.gi.spread`) run before any lane's own weight decides
 whether it keeps a corner. **Exactness rests on the ballots and the agreement, never on lanes 4n
 to 4n + 3 being a 2 x 2 quad of pixels**: if the hardware packed its quads otherwise, the share
-would only agree less often. How this card packs them is for the count (not taken yet, below).
-
-**What it needs of the device.** The fragment stage's subgroup ballot and shuffle
-(`VkPhysicalDeviceSubgroupProperties`, whose `supportedStages` Vulkan promises only for compute),
-read at device creation into `gfx::DeviceFeatures::fragment_subgroup_shuffle`; the renderer sets
-the bit only where it is true, so a device without them reads as before, by the capability, not by
-its name. On the `titanxp` test tier the bounce does not run (no ray queries), so the read is not
-reached there. The SPIR-V is `OpGroupNonUniformBallot` and `OpGroupNonUniformShuffle`
-(capabilities `GroupNonUniformBallot`, `GroupNonUniformShuffle`) in the resolve's modules whether
-or not the bit is set; a device whose fragment stage lacks them would be handed modules it does not
-claim to run, which is the open question of this design (no device the project tests on is such a
-device; a specialization constant would remove it, and none was free tonight).
+would only agree less often (the count below says how often it does).
 
 **Helper lanes.** Whether a helper invocation counts as active for a ballot was left open by
 Vulkan until `VK_KHR_shader_maximal_reconvergence` (see the
@@ -371,40 +386,29 @@ Vulkan until `VK_KHR_shader_maximal_reconvergence` (see the
 Either answer is safe here: a helper that is active reads real cells for its corners (its loads
 run; only its writes are dropped), and one that is not makes its group not whole. The resolve is a
 full-screen triangle, so it has helper lanes only where a lane was discarded (the resolve by class,
-off by default).
+off by default); the count says how many groups had one.
 
 **Reconvergence.** The shuffles follow the lookups' own branches (a key found or not), and rely on
 the four lanes being together again after them. Vulkan promises that only under maximal
 reconvergence, which the resolve does not ask for; the case below and the count's bit-for-bit
-check are what show it holds on this card's driver.
+check (`apart`) are what show it holds on this card's driver.
 
-### What the night of 2026-12-02 measured, and what it did not
+### The count
 
-The machine's free physical memory stood under the 20 GB a resolve build asks for from 23:00 to
-02:30 (another project's container held about 13 GB), so the one build of the night started at
-03:24, after the forest window. What it showed:
-
-- **The forest count was not taken.** Its two flights (the standing pose and three frames of the
-  grounded walk) were planned for the forest window, before any build could start. The counting
-  form (a measurement build, the commit before this page's; never the frame's path) wrote a pixel's
-  counts as the resolve's colour, and a capture of it on the `grove` test scene showed that **a
-  capture does not carry the resolve's raw codes**: every pixel's alpha read 255 and the sky's
-  colour stood over the codes. A count needs a counter buffer the pass declares, or the resolve's
-  own target read back before the passes after it; that is the next leg's first step.
-- **On `grove`, the read shared and not shared drew the same picture**: 1280 x 720, `--raster rt
-  --shadows rt`, the bounce with the guide and the memory, accumulation off, 60 frames, two
-  flights of the counting build's release binary with `renderer.gi.quad_share` 0 and 1: the
-  colour capture and the ids capture the same bytes (one hash each). That the share ran on those
-  pixels is not shown (the count did not read), so this is a check that the switch breaks nothing,
-  not yet that it is exact where it acts; the case below is that check.
-- **The case** `gi cache: the read shared across a quad draws the same ids and bytes`
-  (`systems/renderer/tests/gi_cache_tests.cpp`): a box, a rounded rock and a stand of crowns, the
-  measured spreads off and on, share off against on, colour and ids equal. Its verdict and its
-  cost are in the row's hand-back; the `titanxp` tier, the line-out check (the share without the
-  agreement test must fail it) and Linux are owed.
-- **Not measured**: the resolve's milliseconds, issue, warp slots and watts with the share on.
-  Nothing here says it is faster.
-
-**What the next leg does**: the count through a buffer (the cache's own header has no free word:
-a measurement build's buffer beside it, declared by the resolve's pass), on the forest standing
-and walking; then, if a useful share of quads agree, the pair.
+`renderer.gi.quad_count` (a measurement, off; it works only with the share on, in a `_quad`
+module) sets the specialization constant `gfx::k_spec_gi_quad_count` (299) on the `_quad`
+module's resolve pipeline. The resolve then counts, a wave at a time (one atomic add a wave and a
+counter), into 64 words **behind the cache's guides** in the cache's own buffer
+(`gfx::gi_quad_count_offset`, allocated only with the count on), so `ResolveParams` did not grow:
+the address is the cache's, the count and the guide bit are already the resolve's. The resolve's
+pass declares the cache as written while the count is on (`declare_gi_read`); two transfer passes
+behind it copy the words into the slot's statistics block and clear them
+(`add_gi_quad_count_passes`), and the frame that next uses the slot folds them into
+`Stats::gi.quad_count` and, with `renderer.gi.log`, a log line `gi quad count` a frame. The words
+(`gi_cache.h`, "R299's count"): the lanes at the read's call and the pixels that read a level; the
+whole groups of four at the call and those with a helper lane; the probes the lanes would make
+alone, their hits and the probes made with the share; a bit-for-bit check of every agreeing read
+against the lane's own form (`apart`); for each level, its reads, those in a whole group and those
+in an agreeing group; and a pixel's probes, dependent reads (probes and hits) and level reads as
+histograms. With the count on the read computes the lane's own form too, to count it, so the count
+is never a side of a pair.

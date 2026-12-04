@@ -53,7 +53,11 @@ engine_shaders(NAME gfx SOURCES shaders/cluster_mesh.slang shaders/cluster_cull.
                              shaders/visibility_resolve_terrain_stochastic.slang
                              shaders/visibility_resolve_rt_terrain_stochastic.slang
                              shaders/visibility_resolve_water_terrain_stochastic.slang
-                             shaders/visibility_resolve_rt_water_terrain_stochastic.slang)
+                             shaders/visibility_resolve_rt_water_terrain_stochastic.slang
+                             # R299: the read of the cache shared across a quad, in two modules of its own
+                             # (the test scenes' and the forest's), so the sixteen stay the bytes they were.
+                             shaders/visibility_resolve_rt_quad.slang
+                             shaders/visibility_resolve_rt_water_terrain_stochastic_quad.slang)
 engine_module(NAME gfx LAYER domain
   DEPS base containers memory hash json log math platform schemas io gpu_lock time jobs tunables
   SOURCES src/adapter.cpp src/device.cpp src/device_memory.cpp src/device_caps.cpp

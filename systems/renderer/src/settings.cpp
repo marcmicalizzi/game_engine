@@ -1,7 +1,6 @@
 #include <core/log/log.h>
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/display.h>
-#include <domain/gfx/gi_cache.h>
 #include <domain/gfx/opacity_micromap.h>
 #include <domain/gfx/requirements.h>
 #include <foundation/tunables/tunables.h>
@@ -606,9 +605,19 @@ tunables::Int gi_show_level{
 tunables::Bool gi_quad_share{
     "renderer.gi.quad_share", false,
     "The resolve's read of the cache shares a level's probes across a 2 x 2 quad of pixels where "
-    "all four are at the read and on the same cells, for the same picture (false: each pixel probes "
-    "its own; only on a device whose fragment stage has the subgroup's ballot and shuffle) "
+    "all four are at the read and on the same cells, for the same picture (false: each pixel "
+    "probes "
+    "its own; only on a device whose fragment stage has the subgroup's ballot and shuffle, and "
+    "only the test scenes' and the forest's resolve modules have it) "
     "(docs/experiments/gi-cache-read.md; read at load)"};
+// R299's count: a measurement build's switch, never the frame's path (gfx::k_spec_gi_quad_count).
+tunables::Bool gi_quad_count{
+    "renderer.gi.quad_count", false,
+    "A measurement: with renderer.gi.quad_share on, the resolve counts its read of the cache (the "
+    "groups of four that agree level by level, a pixel's probes, hits and level reads) into words "
+    "behind the cache, read back into the frame's statistics and, with renderer.gi.log, logged a "
+    "frame at a time as \"gi quad count\" (docs/experiments/"
+    "gi-cache-read.md; read at load)"};
 // **R171** (renderer.md, "Indirect light", "R171: the grain on a plain wall"): the read's
 // shrinkage by the cells' measured spreads. Off: it costs 0.5 ms indoors and 0.9 ms on an open lane
 // at 3840 x 2160 for six-tenths of the grain indoors. The fold measures the spread either way.
@@ -1231,8 +1240,8 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   out.gi_guide = gi_guide.get();
   out.gi_crown_prior = gi_crown_prior.get();
   out.gi_show_level = static_cast<i32>(gi_show_level.get());
-  out.gi_quad =
-      features.fragment_subgroup_shuffle && gi_quad_share.get() ? gfx::k_gi_quad_share : 0u;
+  out.gi_quad = features.fragment_subgroup_shuffle && gi_quad_share.get();
+  out.gi_quad_count = out.gi_quad && gi_quad_count.get();
   out.gi_shell_m = static_cast<f32>(gi_shell_m.get());
   out.gi_shell_rays = static_cast<u32>(gi_shell_rays.get());
   out.gi_shell_refresh = static_cast<u32>(gi_shell_refresh.get());

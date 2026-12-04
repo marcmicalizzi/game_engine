@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R299",
+  "reason": "R299: the bounce's read shared across a quad in two resolve modules of its own (the test scenes' and the forest's), so the sixteen stay the bytes they were; record_frame's one call adding the count's copy and clear behind the resolve (renderer.gi.quad_count, a measurement)",
+  "date": "2026-12-03",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.record_frame.lines": 1,
+    "gfx.resolve_modules": 2
+  }
+}

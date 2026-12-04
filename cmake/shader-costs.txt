@@ -28,6 +28,7 @@
 # every resolve variant. Before the optimizer change the same build measured the largest at
 # 29,982 MiB and 464.3 s (docs/experiments/resolve-cold-compile.md, "Where slangc's memory goes").
 visibility_resolve_rt_water_terrain_stochastic 2384 277.6  # b80-F31, large-function optimizer
+visibility_resolve_rt_water_terrain_stochastic_quad 3378 438.8  # b84-R299, msvc-release, cache stored, others' builds beside it
 visibility_resolve_rt_water_terrain 1798 137.5  # b80-F31, large-function optimizer
 visibility_resolve_rt_water_stochastic 1285 100.0  # b80-F31, large-function optimizer
 visibility_resolve_rt_water 1157 72.2  # b80-F31, large-function optimizer
@@ -39,6 +40,7 @@ visibility_resolve_rt_stochastic 516 9.3  # b80-F31, large-function optimizer
 visibility_resolve_water_stochastic 515 18.1  # b80-F31, large-function optimizer
 visibility_resolve_water 511 15.5  # b80-F31, large-function optimizer
 visibility_resolve_rt 484 7.7  # b80-F31, large-function optimizer
+visibility_resolve_rt_quad 612 10.0  # b84-R299, msvc-release, cache stored, others' builds beside it
 visibility_resolve_terrain_stochastic 420 8.1  # b80-F31, large-function optimizer
 visibility_resolve_terrain 420 6.2  # b80-F31, large-function optimizer
 visibility_resolve 419 4.0  # b80-F31, large-function optimizer

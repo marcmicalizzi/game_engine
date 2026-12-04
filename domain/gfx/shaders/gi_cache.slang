@@ -233,18 +233,12 @@ uint gi_insert(uint64_t cache, uint count, uint frame, uint64_t h) {
   return k_gi_no_slot;
 }
 
-// A cell's mean ratio from its last two words (the three halves; the count is the high half of
-// the second).
-float3 gi_mean_of(uint2 m) {
-  return float3(f16tof32(m.x & 0xffffu), f16tof32(m.x >> 16), f16tof32(m.y & 0xffffu));
-}
-
 // A cell's mean ratio, and how many samples it averages (0: nothing yet).
 float3 gi_mean(uint64_t cache, uint count, uint slot, out uint samples) {
   uint2* words = (uint2*)(gi_cell_words(cache, count) + uint64_t(slot) * 32u + 24u);
   const uint2 m = words[0];
   samples = m.y >> 16;
-  return gi_mean_of(m);
+  return float3(f16tof32(m.x & 0xffffu), f16tof32(m.x >> 16), f16tof32(m.y & 0xffffu));
 }
 
 // A cell's measured spread (gfx::gi_spread_fold, R171): a sample's variance in luminance as the
@@ -345,62 +339,8 @@ float gi_spread_detail(GiLevelRead own, float u, float var_u) {
   return max(about - own.cell_noise / own.cells - var_u, 0.0);
 }
 
-// One cell's terms of a level's read (`gi_read_level`): its mean and count, and — `measured` — its
-// spread's word. The one place both forms of the read add a cell, so the shared form sums what the
-// lane's own probes would have, in the same order.
-void gi_level_add(inout GiLevelRead out, float w, float3 mean, uint samples, uint spread_word,
-                  uint confident, bool measured) {
-  const float c = w * min(float(samples) / float(confident), 1.0);
-  out.sum += mean * c;
-  out.confidence += c;
-  out.square += c * c;
-  out.spread += c * c / float(samples);
-  out.weight += w;
-  // The spread is the cell's first word, in the 32-byte block its mean was read from.
-  if (measured) {
-    const float variance = f16tof32(spread_word & 0xffffu) / float(samples);
-    const float y = gi_luminance(mean);
-    out.noise += c * c * variance;
-    out.cells += c;
-    out.lum += c * y;
-    out.lum2 += c * y * y;
-    out.cell_noise += c * variance;
-  }
-}
-
-// **R299: a quad's lanes share a level's probes** (gfx::k_gi_quad_share, `renderer.gi.quad_share`;
-// docs/experiments/gi-cache-read.md, "R299: a level's probes shared across a quad"). Bit 26 of
-// `ResolveParams::gi_shell_word`, set only on a device whose fragment stage has the subgroup's
-// ballot and shuffle (gfx::DeviceFeatures::fragment_subgroup_shuffle). Four lanes that are all
-// active and agree on a level's base cell, its level and its face read the same eight cells: each
-// probes two corners and the four exchange them, so every lane adds the same eight terms in the
-// same order its own probes would have (`gi_level_add`), for a quarter of the probes. A lane whose
-// group is not whole, or does not agree, reads as ever. The four are a subgroup's lanes 4n to
-// 4n + 3, which are a 2 x 2 quad of pixels where the hardware packs quads that way (a count
-// would show it); exactness rests on the ballots and the agreement, never on that.
-static const uint k_gi_quad_share = 1u << 26;
-// The resolve sets the bits for its own read of the cache (visibility_resolve.slang, `fs_resolve`)
-// and clears them after it; every other reader leaves them 0 and reads as ever.
-static uint g_gi_quad = 0u;
-// Lanes `first` to `first + 3` of a ballot.
-bool gi_lanes_set(uint4 ballot, uint first) {
-  return ((ballot[first >> 5] >> (first & 31u)) & 0xfu) == 0xfu;
-}
-// One corner's cell for the exchange: its last two words (0 and 0 for no cell) and, `measured`, its
-// first.
-void gi_probe(uint64_t cache, uint count, int64_t3 cell, uint l, uint face, bool measured,
-              out uint2 m, out uint spread_word) {
-  m = uint2(0u);
-  spread_word = 0u;
-  const uint slot = gi_find(cache, count, gi_hash(cell, l, face));
-  if (slot != k_gi_no_slot) {
-    const uint64_t cell_words = gi_cell_words(cache, count) + uint64_t(slot) * 32u;
-    m = ((uint2*)(cell_words + 24u))[0];
-    if (measured) spread_word = ((uint*)cell_words)[0];
-  }
-}
-
-GiLevelRead gi_level_empty() {
+GiLevelRead gi_read_level(uint64_t cache, uint count, int64_t3 mm, uint l, uint face,
+                          uint confident, bool measured = false) {
   GiLevelRead out;
   out.sum = float3(0.0);
   out.confidence = 0.0;
@@ -412,70 +352,17 @@ GiLevelRead gi_level_empty() {
   out.lum = 0.0;
   out.lum2 = 0.0;
   out.cell_noise = 0.0;
-  return out;
-}
-
-// The shared form of a level's read, for four lanes `first` to `first + 3` that are all here and
-// agree on `base`, `l` and `face`: lane k probes corners 2k and 2k + 1, all eight answers are
-// exchanged before any lane's own weight decides, and each lane adds them in the corner order its
-// own probes would have (`gi_read_level`'s loop).
-GiLevelRead gi_read_level_shared(uint64_t cache, uint count, int64_t3 base, float3 f, uint l,
-                                 uint face, uint confident, bool measured, uint first, uint k) {
-  GiLevelRead out = gi_level_empty();
-  const int64_t3 o = int64_t3(0, int64_t(k & 1u), int64_t(k >> 1));
-  uint2 m0, m1;
-  uint s0, s1;
-  gi_probe(cache, count, base + o, l, face, measured, m0, s0);
-  gi_probe(cache, count, base + o + int64_t3(1, 0, 0), l, face, measured, m1, s1);
-  uint2 m[8];
-  uint s[8];
-  [unroll]
-  for (uint corner = 0u; corner < 8u; ++corner) {
-    const bool odd = (corner & 1u) != 0u;
-    m[corner] = WaveReadLaneAt(odd ? m1 : m0, first + (corner >> 1));
-    s[corner] = 0u;
-    if (measured) s[corner] = WaveReadLaneAt(odd ? s1 : s0, first + (corner >> 1));
-  }
-  [unroll]
-  for (uint corner = 0u; corner < 8u; ++corner) {
-    const int64_t3 c = int64_t3(corner & 1u, (corner >> 1) & 1u, (corner >> 2) & 1u);
-    const float3 w3 = lerp(1.0 - f, f, float3(c));
-    const float w = w3.x * w3.y * w3.z;
-    if (w <= 0.0) continue;
-    const uint samples = m[corner].y >> 16;
-    if (samples == 0u) continue;
-    gi_level_add(out, w, gi_mean_of(m[corner]), samples, s[corner], confident, measured);
-  }
-  return out;
-}
-
-GiLevelRead gi_read_level(uint64_t cache, uint count, int64_t3 mm, uint l, uint face,
-                          uint confident, bool measured = false, uint quad = 0u) {
-  GiLevelRead out = gi_level_empty();
   const int64_t size = gi_cell_mm(l);
   const int64_t3 shifted = mm - int64_t3(size / 2);
   const int64_t3 base = int64_t3(terrain_floor_div(shifted.x, size),
                                  terrain_floor_div(shifted.y, size),
                                  terrain_floor_div(shifted.z, size));
   const float3 f = float3(shifted - base * size) / float(size);
-  if (quad != 0u) {
-    // R299: is the lane's group of four all here, and on the same cells? Each answer is a ballot
-    // the four share, so all four take the same branch below.
-    const uint lane = WaveGetLaneIndex();
-    const uint first = lane & ~3u;
-    if (gi_lanes_set(WaveActiveBallot(true), first)) {
-      const uint64_t3 b = uint64_t3(base);
-      const uint4 key = uint4(uint(b.x), uint(b.x >> 32), uint(b.y), uint(b.y >> 32));
-      const uint3 rest = uint3(uint(b.z), uint(b.z >> 32), l | (face << 8));
-      const bool same = all(key == WaveReadLaneAt(key, first)) &&
-                        all(rest == WaveReadLaneAt(rest, first));
-      const bool agree = gi_lanes_set(WaveActiveBallot(same), first);
-      if (agree) {
-        return gi_read_level_shared(cache, count, base, f, l, face, confident, measured, first,
-                                    lane & 3u);
-      }
-    }
-  }
+#ifdef RESOLVE_GI_QUAD
+  // R299: a quad's lanes share this level's probes where all four are here and agree
+  // (gi_quad.slang, which only the `_quad` modules include; every other module is the bytes it was).
+  if (gi_quad_read_level(cache, count, base, f, l, face, confident, measured, out)) return out;
+#endif
   for (uint corner = 0u; corner < 8u; ++corner) {
     const int64_t3 o = int64_t3(corner & 1u, (corner >> 1) & 1u, (corner >> 2) & 1u);
     const float3 w3 = lerp(1.0 - f, f, float3(o));
@@ -486,9 +373,22 @@ GiLevelRead gi_read_level(uint64_t cache, uint count, int64_t3 mm, uint l, uint 
     uint samples;
     const float3 mean = gi_mean(cache, count, slot, samples);
     if (samples == 0u) continue;
-    uint spread_word = 0u;
-    if (measured) spread_word = ((uint*)(gi_cell_words(cache, count) + uint64_t(slot) * 32u))[0];
-    gi_level_add(out, w, mean, samples, spread_word, confident, measured);
+    const float c = w * min(float(samples) / float(confident), 1.0);
+    out.sum += mean * c;
+    out.confidence += c;
+    out.square += c * c;
+    out.spread += c * c / float(samples);
+    out.weight += w;
+    // The spread is the cell's first word, in the 32-byte block its mean was read from.
+    if (measured) {
+      const float variance = gi_cell_spread(cache, count, slot) / float(samples);
+      const float y = gi_luminance(mean);
+      out.noise += c * c * variance;
+      out.cells += c;
+      out.lum += c * y;
+      out.lum2 += c * y * y;
+      out.cell_noise += c * variance;
+    }
   }
   return out;
 }
@@ -516,8 +416,7 @@ GiLevelRead gi_read_level(uint64_t cache, uint count, int64_t3 mm, uint l, uint 
 // last level is read here only if the walk stopped before it: a converged neighbourhood pays one
 // level's eight lookups more.
 float gi_read_face(uint64_t cache, uint count, int64_t3 mm, uint level, uint levels, uint face,
-                   uint confident, bool reveal, out float3 acc, bool measured = false,
-                   uint quad = 0u) {
+                   uint confident, bool reveal, out float3 acc, bool measured = false) {
   acc = float3(0.0);
   float remaining = 1.0;
   float variance = 0.0;  // R171: the answer's variance times its share squared
@@ -538,7 +437,7 @@ float gi_read_face(uint64_t cache, uint count, int64_t3 mm, uint level, uint lev
   GiLevelRead own = held;
   bool top_read = false;
   for (uint l = level; l < last; ++l) {
-    const GiLevelRead r = gi_read_level(cache, count, mm, l, face, confident, measured, quad);
+    const GiLevelRead r = gi_read_level(cache, count, mm, l, face, confident, measured);
     if (l == level) own = r;
     if (l + 1u == last) {
       top = r;
@@ -592,7 +491,7 @@ float gi_read_face(uint64_t cache, uint count, int64_t3 mm, uint level, uint lev
   }
   const float taken = 1.0 - remaining;
   if (measured && last > level + 1u && taken > 0.0) {
-    if (!top_read) top = gi_read_level(cache, count, mm, last - 1u, face, confident, true, quad);
+    if (!top_read) top = gi_read_level(cache, count, mm, last - 1u, face, confident, true);
     if (top.confidence > 1e-6) {
       const float u = gi_luminance(top.sum) / top.confidence;
       const float var_u = top.noise / (top.confidence * top.confidence);
@@ -643,7 +542,6 @@ uint gi_second_face(float3 n, out float second, out float largest) {
 float gi_read(uint64_t cache, uint count, uint flags, FrameEye eye, float3 from_eye, uint level,
               uint levels, float3 normal, out float3 ratio, bool crown = false) {
   ratio = float3(0.0);
-  const uint quad = g_gi_quad;  // R299: the resolve's own read alone sets it
   const int64_t3 mm = gi_point_mm(eye, from_eye);
   float3 first;
   const uint confident = gi_confident(flags);
@@ -653,14 +551,14 @@ float gi_read(uint64_t cache, uint count, uint flags, FrameEye eye, float3 from_
     // detail between a crown's levels is its prior's, not its cells'.
     const float taken_crown =
         gi_read_face(cache, count, mm, level, levels, k_gi_face_crown,
-                     min(confident * k_gi_crown_weight, 0xffffu), false, first, false, quad);
+                     min(confident * k_gi_crown_weight, 0xffffu), false, first);
     if (!(taken_crown > 0.0)) return 0.0;
     ratio = first / taken_crown;
     return taken_crown;
   }
   const bool measured = (flags & k_gi_spread) != 0u;
   const float taken_first = gi_read_face(cache, count, mm, level, levels, gi_face(normal),
-                                         confident, reveal, first, measured, quad);
+                                         confident, reveal, first, measured);
   float second_size;
   float largest;
   const uint second_face = gi_second_face(normal, second_size, largest);
@@ -669,7 +567,7 @@ float gi_read(uint64_t cache, uint count, uint flags, FrameEye eye, float3 from_
   float taken_second = 0.0;
   if (w > 0.0) {
     taken_second = gi_read_face(cache, count, mm, level, levels, second_face, confident, reveal,
-                                second, measured, quad);
+                                second, measured);
   }
   // Each face's share by the blend's weight and by what its levels took, so a face with nothing
   // leaves the other whole and one that is young comes in as it fills.

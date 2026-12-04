@@ -208,6 +208,9 @@ struct GiStats {
   u32 let_go = 0;
   u32 followed = 0;
   u32 guided = 0;
+  // R299's count, as `gfx::k_gi_quad_count_words` lays it out: all zero unless
+  // `renderer.gi.quad_count` is on (docs/experiments/gi-cache-read.md).
+  u32 quad_count[64] = {};
 };
 
 // **The pass list** (T85; renderer.md, "The pass list"): every GPU bucket a frame's record carries,
@@ -1380,6 +1383,12 @@ class SceneRenderer {
   void fold_sky(u32 slot);
   // The world-space cache's counts of the frame that last used this slot (Stats::gi).
   void fold_gi(u32 slot);
+  // R299's count (`renderer.gi.quad_count`, a measurement): its copy and clear behind the resolve,
+  // and its log line.
+  void add_gi_quad_count_passes(gfx::RenderGraph& graph, gfx::RgBuffer rg_gi,
+                                gfx::RgBuffer rg_stats, u32 slot);
+  void log_gi_quad_count(u32 slot);
+  void declare_gi_read(gfx::PassBuilder& b, gfx::RgBuffer rg_gi) const;
   void fill_view_layout() noexcept;
   bool read_visibility(CapturedFrame& out, const CaptureChannels& channels, std::string* error);
   bool read_motion(CapturedFrame& out, std::string* error);

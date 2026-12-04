@@ -1360,7 +1360,10 @@ TEST_CASE("gi cache: a scene moved by whole cells draws the same bytes with the 
 // so the picture is the same bytes and the same ids on a floor and a box (one face), a rounded rock
 // (two faces near an edge) and a stand of crowns (foliage, no face), with the read's measured
 // spreads off and on (the cells' first word exchanged too). The bounce with the guide and the
-// memory, as the owner runs it.
+// memory, as the owner runs it. The third picture is the share with its count on
+// (`renderer.gi.quad_count`), which draws the same bytes again and must have shared: groups of
+// four agreed and fewer probes were made than the lanes alone would have, and no agreeing read's
+// shared terms differed in a bit from the lane's own.
 TEST_CASE("gi cache: the read shared across a quad draws the same ids and bytes") {
   Gpu gpu;
   if (!gpu.ok) {
@@ -1383,27 +1386,57 @@ TEST_CASE("gi cache: the read shared across a quad draws the same ids and bytes"
   for (const Fixture& fixture : fixtures) {
     for (const char* spread : {"false", "true"}) {
       const ScopedTunable measured("renderer.gi.spread", spread);
-      CapturedFrame shots[2];
-      for (u32 share = 0; share < 2; ++share) {
-        const ScopedTunable quad("renderer.gi.quad_share", share == 0 ? "false" : "true");
+      CapturedFrame shots[3];
+      u32 counted[gfx::k_gi_quad_count_words] = {};
+      for (u32 shot = 0; shot < 3; ++shot) {
+        const ScopedTunable quad("renderer.gi.quad_share", shot == 0 ? "false" : "true");
+        const ScopedTunable count("renderer.gi.quad_count", shot == 2 ? "true" : "false");
         Rig rig;
         REQUIRE_MESSAGE(rig.build(gpu.device, fixture.desc, false), rig.error);
-        CHECK((rig.resolved.gi_quad & gfx::k_gi_quad_share) ==
-              (share == 0 ? 0u : gfx::k_gi_quad_share));
-        REQUIRE_MESSAGE(capture_after(rig, fixture.camera, 12, shots[share]), rig.error);
+        CHECK(rig.resolved.gi_quad == (shot != 0));
+        CHECK(rig.resolved.gi_quad_count == (shot == 2));
+        REQUIRE_MESSAGE(capture_after(rig, fixture.camera, 12, shots[shot]), rig.error);
+        if (shot == 2) std::memcpy(counted, rig.renderer.stats().gi.quad_count, sizeof(counted));
       }
-      const u64 apart = bytes_apart(shots[0], shots[1]);
-      const bool ids_equal = shots[0].ids.size() == shots[1].ids.size() &&
-                             std::memcmp(shots[0].ids.data(), shots[1].ids.data(),
-                                         shots[0].ids.size() * sizeof(shots[0].ids[0])) == 0;
-      MESSAGE(fixture.name << ", spreads " << spread << ": " << apart
-                           << " colour steps apart with the read shared");
-      CHECK(apart == 0);
-      CHECK(ids_equal);
+      for (u32 shot = 1; shot < 3; ++shot) {
+        const u64 apart = bytes_apart(shots[0], shots[shot]);
+        const bool ids_equal = shots[0].ids.size() == shots[shot].ids.size() &&
+                               std::memcmp(shots[0].ids.data(), shots[shot].ids.data(),
+                                           shots[0].ids.size() * sizeof(shots[0].ids[0])) == 0;
+        MESSAGE(fixture.name << ", spreads " << spread << ", " << (shot == 1 ? "shared" : "counted")
+                             << ": " << apart << " colour steps apart from the read alone");
+        CHECK(apart == 0);
+        CHECK(ids_equal);
+      }
+      u64 agreed = 0;
+      for (u32 l = 0; l < gfx::k_gi_quad_levels; ++l)
+        agreed += counted[24 + l];
+      MESSAGE(fixture.name << ", spreads " << spread << ": " << counted[1] << " pixels read, "
+                           << agreed << " level reads agreed, probes " << counted[6] << " made of "
+                           << counted[gfx::k_gi_quad_probes] << " alone, " << counted[7]
+                           << " apart");
+      CHECK(counted[1] > 0u);
+      CHECK(agreed > 0u);
+      CHECK(counted[gfx::k_gi_quad_made] < counted[gfx::k_gi_quad_probes]);
+      CHECK(counted[7] == 0u);
     }
   }
 }
 
+// R299: the read is shared only where the device's fragment stage has the subgroup's ballot and
+// shuffle, by that capability and never by a device's name; without it the switch draws as before.
+TEST_CASE("gi cache: the read is shared across a quad only where the fragment stage can") {
+  const ScopedTunable quad("renderer.gi.quad_share", "true");
+  const ScopedTunable count("renderer.gi.quad_count", "true");
+  for (const bool can : {false, true}) {
+    gfx::DeviceFeatures features;
+    features.fragment_subgroup_shuffle = can;
+    ResolvedSettings resolved;
+    resolve_settings(RenderSettings{}, features, nullptr, resolved);
+    CHECK(resolved.gi_quad == can);
+    CHECK(resolved.gi_quad_count == can);
+  }
+}
 TEST_CASE("gi cache: the frames with the cache on make no buffer and allocate as the mode off") {
   Gpu gpu;
   if (!gpu.ok) {
