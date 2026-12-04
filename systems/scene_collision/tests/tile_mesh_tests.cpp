@@ -307,10 +307,8 @@ TEST_CASE("scene_collision: a tile's mesh built ahead and never activated leaks 
     collision.prefetch(origin);
     const u64 submitted = collision.stats().prefetch_submitted;
     CHECK(submitted > 9);
-    // Every build ahead makes its tile's compound and two proxies: wait for all of them.
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-    while (physics.built_shape_count() < submitted * 3 && std::chrono::steady_clock::now() < until)
-      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    // Every build ahead makes its tile's compound and two proxies: every job returned (T285).
+    collision.settle_ahead();
     REQUIRE(physics.built_shape_count() == submitted * 3);
     world.update(at(16.0, 16.0), 0, true);
     CHECK(collision.stats().tiles == 9);
@@ -320,7 +318,9 @@ TEST_CASE("scene_collision: a tile's mesh built ahead and never activated leaks 
     // Away: the builds left behind are let go and their proxies with them; then the tiles.
     const WorldPos away{3216.0, 0.0, 16.0};
     collision.prefetch(away);
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    // The builds handed over out here run out (T285: where this case slept 50 ms, which is the
+    // scheduler's), and the next call, a tick's, frees what was let go.
+    collision.settle_ahead();
     collision.prefetch(away);
     world.update(at(3216.0, 16.0), 1, true);
     CHECK(collision.stats().tile_proxies == 0);

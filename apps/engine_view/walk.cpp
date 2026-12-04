@@ -1217,7 +1217,16 @@ bool Walker::request_door_toggle(u64 key) noexcept {
   w.door_toggles[w.door_toggle_count++] = key;
   return true;
 }
+// The collision's workers parked and settled for a test (T285; walk.h).
+void Walker::pause_collision_ahead(bool paused) {
+  if (impl_->physical) impl_->consumer.pause_ahead(paused);
+}
+void Walker::settle_collision_ahead() {
+  if (impl_->physical) impl_->consumer.settle_ahead();
+}
 #else
+void Walker::pause_collision_ahead(bool) {}
+void Walker::settle_collision_ahead() {}
 u32 Walker::door_count() const noexcept { return 0; }
 bool Walker::door(u32, WalkDoor&) const noexcept { return false; }
 bool Walker::door_by_key(u64, WalkDoor&) const noexcept { return false; }

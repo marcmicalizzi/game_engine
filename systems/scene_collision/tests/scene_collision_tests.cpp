@@ -1803,6 +1803,10 @@ WalkChain walk_east(bool ahead, bool pieces = false, bool runner = false) {
   sim::ObserverSet observers;
   const WorldPos start{5.0, 0.0, 7.0};
   collision.prefetch(start);
+  // The start's builds given their time once (T285: `settle_ahead`), so the first fill takes
+  // builds a worker finished whatever the machine's load, and the counts below that need one are
+  // the case's; after it the workers race the walk, and only the bodies are held to.
+  if (ahead) collision.settle_ahead();
   observers.add(start, 1.0f);
   world.update(observers, 0, true);
   physics::CharacterBody body;
@@ -1963,28 +1967,21 @@ TEST_CASE("scene_collision: a tile left before activation leaks no shape") {
                     error);
     world::World world(ring());
     world.add_consumer(collision.consumer());
-    // Every build has run once the built shapes alive reach its compounds and the proxies: each
-    // build near the origin makes its tile's compound before it returns.
-    const auto all_built = [&](u64 shapes) {
-      const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-      while (std::chrono::steady_clock::now() < until) {
-        if (physics.built_shape_count() >= shapes) return true;
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-      }
-      return false;
-    };
     const WorldPos origin{16.0, 0.0, 16.0};
     collision.prefetch(origin);
     const u64 submitted = collision.stats().prefetch_submitted;
     CHECK(submitted > 9);
-    // Each build makes its tile's compound; the proxies are four, one per scale.
-    REQUIRE(all_built(submitted + 4));
+    // Every build's job returned (T285: `settle_ahead`, where this case polled the shapes alive
+    // and then took a job not quite returned as waited for): each made its tile's compound, and
+    // the proxies are four, one per scale.
+    collision.settle_ahead();
+    REQUIRE(physics.built_shape_count() == submitted + 4);
     CHECK(physics.shape_count() == 0);  // nothing is in the world's table before an activation
     world.update(observer_at(origin), 0, true);
     const Stats& s = collision.stats();
     CHECK(s.tiles == 9);
-    // Ready, or a last job about to return.
-    CHECK(s.prefetched + s.prefetch_waits == 9);
+    CHECK(s.prefetched == 9);
+    CHECK(s.prefetch_waits == 0);
     CHECK(s.placements_ahead == 9);
     proxies = s.proxies;
     CHECK(proxies == 4);
@@ -1992,12 +1989,14 @@ TEST_CASE("scene_collision: a tile left before activation leaks no shape") {
     CHECK(physics.shape_count() == 9);
     CHECK(physics.built_shape_count() == proxies + (submitted - 9));
     // Away: the builds left behind are let go, and freed once their jobs have returned (they all
-    // have), with every compound they held.
+    // have: settled above), with every compound they held, by the first call.
     const WorldPos away{3024.0, 0.0, 16.0};
     collision.prefetch(away);
     CHECK(collision.stats().prefetch_dropped == submitted - 9);
-    // A build whose job had not quite returned is freed at the next call, which a tick makes.
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    CHECK(physics.built_shape_count() == proxies);
+    // The builds handed over out here run out, and nothing is left alive of them at the next call
+    // (a tick's); the case waited 50 ms for that until T285, which is the scheduler's.
+    collision.settle_ahead();
     collision.prefetch(away);
     CHECK(physics.built_shape_count() == proxies);
     world.update(observer_at(away), 1, true);
@@ -2014,6 +2013,82 @@ TEST_CASE("scene_collision: a tile left before activation leaks no shape") {
   // The consumer gone, nothing it built is alive.
   CHECK(physics.built_shape_count() == 0);
   CHECK(physics.shape_count() == 0);
+}
+
+// **The workers parked, for a test** (T285; scene_collision.md, "The workers parked, for a test"):
+// builds handed over while the consumer is paused are kept back, so no worker runs one however
+// long the tick takes (the source counts its calls, and only the tick's thread made any); the
+// fill finds every build not started and makes each on the tick, and `settle_ahead` returns at
+// once. Let go, the kept builds run (those the tick took run to nothing), and once settled the
+// next fill finds every build it wants finished. A consumer gone while paused lets its kept builds
+// go unrun. Every check is on a count a parked worker cannot change, never on a time.
+TEST_CASE("scene_collision: parked workers build nothing until they are let go") {
+  TestGround g;
+  scene_gen::GroundProvider ground(&k_still_ops, &g);
+  SlowSource slow;
+  const scene_gen::TileSource source{&k_slow_ops, &slow};
+  renderer::SceneData scene;
+  physics::World physics;
+  REQUIRE(physics.init(physics_options()) == physics::Status::Ok);
+  jobs::JobSystem workers(one_worker());
+  Config config;
+  config.prefetch_radius_tiles = 2.5f;
+  const WorldPos here{16.0, 0.0, 16.0};
+  u64 handed = 0;
+  {
+    SceneCollision collision;
+    std::string error;
+    REQUIRE_MESSAGE(collision.create(physics, scene, &ground, config, &error, &source, &workers),
+                    error);
+    world::World world(ring(2));
+    world.add_consumer(collision.consumer());
+    collision.pause_ahead(true);
+    collision.prefetch(here);
+    handed = collision.stats().prefetch_submitted;
+    collision.settle_ahead();  // at once: nothing it could wait for was handed over
+    CHECK(slow.calls.load() == 0);
+    slow.tick = std::this_thread::get_id();
+    world.update(observer_at(here), 0, true);
+    const Stats s = collision.stats();  // a copy: the counters go on below
+    MESSAGE(handed << " builds kept back; the fill's " << s.activated
+                   << " activations: " << s.prefetched << " ready, " << s.prefetch_waits
+                   << " waited for, " << s.prefetch_inline << " made on the tick");
+    CHECK(handed > s.activated);
+    CHECK(s.activated == 9);
+    CHECK(s.prefetch_inline == s.activated);
+    CHECK(s.prefetched == 0);
+    CHECK(s.prefetch_waits == 0);
+    CHECK(slow.calls.load() == s.activated);
+    CHECK(slow.tick_calls.load() == s.activated);
+    // Let go: each kept build runs once, those the fill took to nothing.
+    collision.pause_ahead(false);
+    collision.settle_ahead();
+    CHECK(slow.calls.load() == handed);
+    // A tile on, the ring's new tiles are the builds that ran.
+    const WorldPos next{48.0, 0.0, 16.0};
+    collision.prefetch(next);
+    collision.settle_ahead();
+    const u64 inline_before = collision.stats().prefetch_inline;
+    world.update(observer_at(next), 1, true);
+    const Stats t = collision.stats();
+    CHECK(t.prefetched > 0);
+    CHECK(t.prefetched == t.activated - s.activated);
+    CHECK(t.prefetch_waits == 0);
+    CHECK(t.prefetch_inline == inline_before);
+    CHECK(slow.tick_calls.load() == s.activated);
+  }
+  // Gone while paused: what it kept back is let go unrun, and nothing waits for it.
+  const u32 calls = slow.calls.load();
+  {
+    SceneCollision parked;
+    std::string error;
+    REQUIRE_MESSAGE(parked.create(physics, scene, &ground, config, &error, &source, &workers),
+                    error);
+    parked.pause_ahead(true);
+    parked.prefetch(here);
+    CHECK(parked.stats().prefetch_submitted == handed);
+  }
+  CHECK(slow.calls.load() == calls);
 }
 
 // **A tile whose build is pending blocks only for its own tile.** A teleport's first fill
@@ -2464,6 +2539,9 @@ RingBytes ring_bytes(u32 workers_n) {
   const WorldPos stops[] = {WorldPos{16.0, 0.0, 16.0}, WorldPos{80.0, 0.0, 16.0}};
   for (u32 k = 0; k < 2; ++k) {
     collision.prefetch(stops[k]);
+    // The first ring's builds given their time (T285), so some activation takes a worker's whatever
+    // the load; the second ring's are left to race the tick, which is what side by side means.
+    if (k == 0 && workers_n > 0) collision.settle_ahead();
     world.update(observer_at(stops[k]), k, true);
     held_bytes(collision, physics, stops[k], out);
   }

@@ -1202,11 +1202,9 @@ TEST_CASE("scene_collision: a proxy a worker finished early still gets its body 
     rock.mesh = 1;
     rock.scale = 1.2f;
     rig.hand({rock});
-    if (with != nullptr) {
-      // The worker done: a quarter of a second for a build of about two milliseconds. On a machine
-      // too busy to run it in that time the case asks less, never wrongly.
-      std::this_thread::sleep_for(std::chrono::milliseconds(250));
-    }
+    // The worker done, whatever the machine's load (T285: `settle_ahead`, where a quarter of a
+    // second's sleep let a busy machine's case ask less than it means to).
+    if (with != nullptr) rig.collision.settle_ahead();
     u32 updates = 1;
     while (rig.collision.stats().prop_bodies == 0 && updates < 40) {
       (void)rig.collision.update_props();

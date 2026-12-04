@@ -88,7 +88,8 @@ class CharacterBody;
 }
 namespace engine::jobs {
 class JobSystem;
-}
+struct Job;
+}  // namespace engine::jobs
 
 namespace engine::scene_collision {
 
@@ -604,6 +605,18 @@ class SceneCollision {
   // within the ring's radius of each — so the tile a runner reaches next is never queued behind one
   // beside it. Changes no body.
   void prefetch(WorldPos at, Vec3 velocity = Vec3{});
+  // **The workers parked, for a test** (T285; scene_collision.md, "The workers parked"): while
+  // paused, every job this consumer would hand the job system — a tile's build, a scene mesh's
+  // proxy ahead, a prop's proxy — is kept back instead, as if queued behind a busy pool, so the
+  // tick that wants one builds it itself; `pause_ahead(true)` returns once every job handed over
+  // before it has returned, and `pause_ahead(false)` hands the kept ones over in order.
+  // `settle_ahead` returns once every job handed over has returned (at once while paused): a test's
+  // stand-in for the time a frame gives the workers. A case that parks the workers while a frame's
+  // ticks run and lets them settle between frames counts in ticks what a running walker leaves to
+  // the scheduler: which build was ready, waited for, or made on the tick. Nothing but a test calls
+  // them; a consumer is made unpaused, and no body depends on either.
+  void pause_ahead(bool paused);
+  void settle_ahead();
 
   // The collision ground's height under `at` (its y is not read), from the heights the tile holding
   // it was built with, interpolated across the cell as the backend's heightfield triangulates it.
@@ -1117,6 +1130,14 @@ class SceneCollision {
   jobs::JobSystem* jobs_ = nullptr;
   Vector<std::unique_ptr<Build>> builds_;
   Vector<std::unique_ptr<Build>> retired_;
+  // `pause_ahead` (T285): every job to the job system goes through `hand_job`, which keeps it in
+  // `held_jobs_` (made at the first pause) while paused; `wait_ahead` waits for every job handed
+  // over to return.
+  struct HeldJobs;
+  bool ahead_paused_ = false;
+  std::unique_ptr<HeldJobs> held_jobs_;
+  void hand_job(const jobs::Job& job);
+  void wait_ahead() const noexcept;
   WorldPos prefetched_at_{};
   bool prefetched_once_ = false;
   // The builds not yet handed to the job system, handed over most urgent first up to the slots

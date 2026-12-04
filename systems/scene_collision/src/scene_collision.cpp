@@ -389,12 +389,21 @@ struct SceneCollision::ProxyAhead {
   }
 };
 
+// The jobs kept back while the workers are parked (`pause_ahead`, T285), in the order handed.
+struct SceneCollision::HeldJobs {
+  Vector<jobs::Job> jobs;
+};
+
 SceneCollision::SceneCollision() = default;
 
 SceneCollision::~SceneCollision() {
   // The proxies handed ahead that no job has started are taken back first (W200), so what is waited
   // for below is the jobs already running, never a queue of builds nobody will use.
   withdraw_proxies(WorldPos{}, -1.0);
+  // A job kept back while paused (`pause_ahead`, T285) was never handed over: let go unrun.
+  if (held_jobs_ != nullptr)
+    for (const jobs::Job& job : held_jobs_->jobs)
+      job.counter->signal();
   // Every job that may still touch a build has run before the builds go, and the builds' and the
   // proxies' shapes are released before the physics world they were built in goes.
   for (const std::unique_ptr<Build>& build : builds_)
@@ -429,6 +438,51 @@ SceneCollision::~SceneCollision() {
   tile_proxies_.clear();
   prop_proxies_.clear();
   entries_.clear();
+}
+
+// ---- the workers parked, for a test (T285; scene_collision.md, "The workers parked") ----------
+
+void SceneCollision::hand_job(const jobs::Job& job) {
+  if (ahead_paused_) {
+    held_jobs_->jobs.push_back(job);
+    return;
+  }
+  jobs_->schedule(jobs::Pool::Performance, job);
+}
+
+// Every job handed to the job system has returned: a build's, a proxy's ahead, a prop's proxy's. A
+// job kept back is never waited for (its counter stays up until it is handed over), which is why
+// only an unpaused consumer, or one pausing, calls this.
+void SceneCollision::wait_ahead() const noexcept {
+  for (const std::unique_ptr<Build>& build : builds_)
+    build->ran.wait_blocking();
+  for (const std::unique_ptr<Build>& build : retired_)
+    build->ran.wait_blocking();
+  for (const std::unique_ptr<ProxyAhead>& entry : ahead_)
+    entry->ran.wait_blocking();
+  for (u32 i = 0; i < prop_proxies_.size(); ++i)
+    if (prop_proxies_.value_at(i)->submitted) prop_proxies_.value_at(i)->ran.wait_blocking();
+  for (const std::unique_ptr<PropProxy>& entry : prop_retired_)
+    entry->ran.wait_blocking();
+}
+
+void SceneCollision::pause_ahead(bool paused) {
+  if (paused == ahead_paused_) return;
+  if (paused) {
+    // Parked before this returns: what was handed over runs out, and nothing more is.
+    wait_ahead();
+    if (held_jobs_ == nullptr) held_jobs_ = std::make_unique<HeldJobs>();
+    ahead_paused_ = true;
+    return;
+  }
+  ahead_paused_ = false;
+  for (const jobs::Job& job : held_jobs_->jobs)
+    jobs_->schedule(jobs::Pool::Performance, job);
+  held_jobs_->jobs.clear();
+}
+
+void SceneCollision::settle_ahead() {
+  if (!ahead_paused_) wait_ahead();
 }
 
 scene_gen::Context SceneCollision::context_for(const Entry& entry) const noexcept {
@@ -2623,7 +2677,7 @@ void SceneCollision::submit_proxies(WorldPos at) {
     }
   }
   for (ProxyAhead* job : ahead_submit_) {
-    jobs_->schedule(jobs::Pool::Performance, jobs::Job{&ProxyAhead::run, job, &job->ran});
+    hand_job(jobs::Job{&ProxyAhead::run, job, &job->ran});
     ++stats_.proxy_ahead_submitted;
   }
 }
@@ -2666,7 +2720,7 @@ void SceneCollision::submit_builds(WorldPos at, Vec3 velocity) {
   auto hand_over = [&](Build& build) {
     build.submitted = true;
     build.ran.add(1);
-    jobs_->schedule(jobs::Pool::Performance, jobs::Job{&Build::run, &build, &build.ran});
+    hand_job(jobs::Job{&Build::run, &build, &build.ran});
     ++stats_.prefetch_submitted;
   };
   if (config_.prefetch_slots == 0) {
@@ -2964,7 +3018,7 @@ SceneCollision::PropProxy* SceneCollision::want_prop_proxy(const HeldProp& held,
   if (out->due > prop_updates_ && jobs_ != nullptr) {
     out->submitted = true;
     out->ran.add(1);
-    jobs_->schedule(jobs::Pool::Performance, jobs::Job{&PropProxy::run, out, &out->ran});
+    hand_job(jobs::Job{&PropProxy::run, out, &out->ran});
   } else if (now) {
     out->state.store(PropProxy::k_running, std::memory_order_relaxed);
     out->compute();  // at the load (`create`), or an update that takes every proxy `now`

@@ -590,6 +590,154 @@ void ask_teleports(void* user, const view::FlySession& session, const input::Inp
   if (session.tick().value == t.flying_tick) t.session->request_teleport(t.flying_to, 1.0f, -0.2f);
 }
 
+constexpr u32 k_key_f = 9;  // `walk`
+
+// The walk switched off at 400 and on again at 421: a drop where the flight's teleport left it.
+Vector<input::RawEvent> jump_events() {
+  Vector<input::RawEvent> events;
+  for (const u64 t : {400u, 421u}) {
+    events.push_back(input::RawEvent{SimTick{t}, input::Source::Key, k_key_f, 1.0f, 0});
+    events.push_back(input::RawEvent{SimTick{t + 1}, input::Source::Key, k_key_f, 0.0f, 0});
+  }
+  return events;
+}
+
+// Walking from the ridge's west, 800 ticks at 240 Hz.
+view::SessionHeader jump_header() {
+  view::SessionHeader header;
+  header.start.position = WorldPos{-300.0, 60.0, 0.0};
+  header.start.pitch = -0.3f;
+  header.params.tick_hz = 240;
+  header.has_walk = true;
+  header.walking = true;
+  header.walk = view::WalkParams{};
+  header.ticks = 800;
+  return header;
+}
+
+struct JumpRun {
+  u64 teleport_reads = 0;
+  u64 drop_reads = 0;
+  view::WalkTiming timing;
+  view::WalkTiming started;      // after the session's start, whose own drop is not a jump
+  view::WalkTiming before_drop;  // after tick 400, the walk switched off: the teleport behind it
+  view::SessionHeader header;
+  u64 walk_hash = 0;
+  u64 trajectory_hash = 0;
+  u32 drops = 0;
+  u32 teleports = 0;
+  bool walking = false;
+  WorldPos feet{};
+  std::string collision;
+};
+
+// One session over `ridge`, four ticks a frame, `walk.ground.ahead_m` at `radius`, a game's
+// teleport 740 m off at tick 100 and one while flying at 420. **With `settle` the read-ahead and
+// the collision's builds ahead are given each frame's rest and nothing else**: both sets' threads
+// and the walker's collision workers are parked while a frame's four ticks run
+// (`TileSet::pause_ahead`, `Walker::pause_collision_ahead`) and let go between frames, the sets'
+// threads to settle first and then the workers. So a jump asked in a frame waits to the next
+// frame's first tick, a build handed over in a frame is made on the tick if a tick of that frame
+// wants it and is finished by the next frame if not, and how long each wait lasts is the case's,
+// in ticks. Left to the machine it was not: a read-ahead thread that won its race read a drop's
+// tiles before the walker asked them, and one that ran fast landed a drop within a tick that the
+// case meant to find still waiting two ticks on (the merge gate's Linux leg was red once each way,
+// 2026-12-03). Without `settle` nothing is parked or given time.
+JumpRun jump_session(const Ridge& ridge, tunables::Tunable& ahead_m, const input::ActionMap& map,
+                     const Vector<input::RawEvent>& events, const view::SessionHeader& header,
+                     const char* radius, bool settle) {
+  REQUIRE(ahead_m.set_from_text(radius, nullptr));
+  tileset::TileSet drawn_set;
+  std::string why;
+  REQUIRE_MESSAGE(drawn_set.open(ridge.built.manifest, why), why);
+  const scene_gen::TileSource source = drawn_set.source();
+  view::DrawnGround drawn;
+  drawn.tiles = &source;
+  drawn.lattice.spacing_mm = 1000;
+  drawn.lattice.spacing = 1.0;
+  JumpRun out;
+  view::Walker walker;
+  REQUIRE_MESSAGE(walker.start(header.walk, header.params.tick_hz, ridge.scene, &why, &source),
+                  why);
+  REQUIRE(walker.available());
+  out.collision = walker.collision();
+  const tileset::TileSet* own_set = tileset::tile_set_of(*walker.ground());
+  REQUIRE(own_set != nullptr);
+  walker.set_drawn(drawn);
+  view::FlySession session;
+  session.set_walker(&walker);
+  Teleports teleports{&session, 100, WorldPos{350.0, 60.0, 350.0}, 420,
+                      WorldPos{-250.0, 60.0, -400.0}};
+  session.set_tick_observer(&ask_teleports, &teleports);
+  REQUIRE_MESSAGE(session.start(map, header, &why), why);
+  REQUIRE(session.walking());
+  own_set->settle();
+  drawn_set.settle();
+  walker.settle_collision_ahead();
+  // A jump's fault: its tiles read on the walker's thread, or found in flight on a read-ahead's
+  // and waited for (a drop posts its region, then asks it at once).
+  const auto fault = [&walker] { return walker.timing().drop_reads + walker.timing().drop_waits; };
+  const u64 started = fault();  // the start's own drop, not a jump
+  out.started = walker.timing();
+  u64 before_drop = started;
+  out.before_drop = out.started;
+  u32 cursor = 0;
+  const auto park = [&](bool parked) {
+    if (!settle) return;
+    own_set->pause_ahead(parked);
+    drawn_set.pause_ahead(parked);
+    walker.pause_collision_ahead(parked);
+  };
+  park(true);
+  for (u64 t = 4; t <= header.ticks; t += 4) {
+    walker.set_drawn(drawn);
+    cursor = session.run(std::span<const input::RawEvent>(events.data(), events.size()), cursor,
+                         SimTick{t});
+    if (t == 400) {
+      before_drop = fault();
+      out.before_drop = walker.timing();
+    }
+    if (settle) {
+      own_set->pause_ahead(false);
+      drawn_set.pause_ahead(false);
+      own_set->settle();
+      drawn_set.settle();
+      walker.pause_collision_ahead(false);
+      walker.settle_collision_ahead();
+      park(true);
+    }
+  }
+  park(false);
+  out.timing = walker.timing();
+  out.teleport_reads = before_drop - started;
+  out.drop_reads = fault() - before_drop;
+  out.header = session.header();
+  out.walk_hash = walker.stats().hash;
+  out.trajectory_hash = session.trajectory().hash;
+  out.drops = walker.stats().drops;
+  out.teleports = session.teleports();
+  out.walking = session.walking();
+  out.feet = walker.feet();
+  return out;
+}
+
+// The collision's activations between two readings of a walk's timing, by what each found of its
+// tile's build ahead: finished, running (waited for), or not started (made on the tick).
+struct Activations {
+  u64 all = 0;
+  u64 ready = 0;
+  u64 waited = 0;
+  u64 on_tick = 0;
+};
+Activations activations_between(const view::WalkTiming& from, const view::WalkTiming& to) {
+  Activations out;
+  out.all = to.activations - from.activations;
+  out.ready = to.prefetched - from.prefetched;
+  out.waited = to.prefetch_waits - from.prefetch_waits;
+  out.on_tick = to.prefetch_inline - from.prefetch_inline;
+  return out;
+}
+
 }  // namespace
 
 // **A jump lands once a worker has read its ground** (W239; tileset.md, "A jump waits for its
@@ -612,108 +760,16 @@ TEST_CASE("walk: a jump to ground nobody read lands once a worker has read it") 
   const ResetTunable reset{ahead_m};
   const ResetTunable reset_prefetch{prefetch};
   // The collision's tiles built on the tick, not on its workers, so a jump's activations read on
-  // the walker's thread where it has a collision (with workers, the tick waits for their reads).
+  // the walker's thread where it has a collision (with workers, the tick waits for their builds:
+  // the next case's).
   REQUIRE(prefetch->set_from_text("0", nullptr));
   const input::ActionMap map = view::default_fly_map();
-  constexpr u32 k_key_f = 9;  // `walk`
-  Vector<input::RawEvent> events;
-  events.push_back(input::RawEvent{SimTick{400}, input::Source::Key, k_key_f, 1.0f, 0});
-  events.push_back(input::RawEvent{SimTick{401}, input::Source::Key, k_key_f, 0.0f, 0});
-  events.push_back(input::RawEvent{SimTick{421}, input::Source::Key, k_key_f, 1.0f, 0});
-  events.push_back(input::RawEvent{SimTick{422}, input::Source::Key, k_key_f, 0.0f, 0});
-  struct Run {
-    u64 teleport_reads = 0;
-    u64 drop_reads = 0;
-    view::WalkTiming timing;
-    view::SessionHeader header;
-    u64 walk_hash = 0;
-    u64 trajectory_hash = 0;
-    u32 drops = 0;
-    u32 teleports = 0;
-    bool walking = false;
-    WorldPos feet{};
-  };
+  Vector<input::RawEvent> events = jump_events();
+  using Run = JumpRun;
   const auto session_run = [&](const view::SessionHeader& header, const char* radius, bool settle) {
-    REQUIRE(ahead_m->set_from_text(radius, nullptr));
-    tileset::TileSet drawn_set;
-    std::string why;
-    REQUIRE_MESSAGE(drawn_set.open(ridge.built.manifest, why), why);
-    const scene_gen::TileSource source = drawn_set.source();
-    view::DrawnGround drawn;
-    drawn.tiles = &source;
-    drawn.lattice.spacing_mm = 1000;
-    drawn.lattice.spacing = 1.0;
-    Run out;
-    view::Walker walker;
-    REQUIRE_MESSAGE(walker.start(header.walk, header.params.tick_hz, ridge.scene, &why, &source),
-                    why);
-    REQUIRE(walker.available());
-    const tileset::TileSet* own_set = tileset::tile_set_of(*walker.ground());
-    REQUIRE(own_set != nullptr);
-    walker.set_drawn(drawn);
-    view::FlySession session;
-    session.set_walker(&walker);
-    Teleports teleports{&session, 100, WorldPos{350.0, 60.0, 350.0}, 420,
-                        WorldPos{-250.0, 60.0, -400.0}};
-    session.set_tick_observer(&ask_teleports, &teleports);
-    REQUIRE_MESSAGE(session.start(map, header, &why), why);
-    REQUIRE(session.walking());
-    own_set->settle();
-    drawn_set.settle();
-    // A jump's fault: its tiles read on the walker's thread, or found in flight on a read-ahead's
-    // and waited for (a drop posts its region, then asks it at once).
-    const auto fault = [&walker] {
-      return walker.timing().drop_reads + walker.timing().drop_waits;
-    };
-    const u64 started = fault();  // the start's own drop, not a jump
-    u64 before_drop = started;
-    u32 cursor = 0;
-    // With `settle` the read-ahead is given each frame's rest and nothing else: both sets' threads
-    // are parked while a frame's four ticks run (`TileSet::pause_ahead`) and let go to settle
-    // between frames. So a jump asked in a frame waits to the next frame's first tick, and how
-    // long each one waits is this case's, in ticks. Left to the machine it was not: a read-ahead
-    // thread that won its race read a drop's tiles before the walker asked them, and one that ran
-    // fast landed a drop within a tick that the case meant to find still waiting two ticks on
-    // (the merge gate's Linux leg was red once each way, 2026-12-03).
-    const auto park = [&](bool parked) {
-      if (!settle) return;
-      own_set->pause_ahead(parked);
-      drawn_set.pause_ahead(parked);
-    };
-    park(true);
-    for (u64 t = 4; t <= header.ticks; t += 4) {
-      walker.set_drawn(drawn);
-      cursor = session.run(std::span<const input::RawEvent>(events.data(), events.size()), cursor,
-                           SimTick{t});
-      if (t == 400) before_drop = fault();
-      if (settle) {
-        park(false);
-        own_set->settle();
-        drawn_set.settle();
-        park(true);
-      }
-    }
-    park(false);
-    out.timing = walker.timing();
-    out.teleport_reads = before_drop - started;
-    out.drop_reads = fault() - before_drop;
-    out.header = session.header();
-    out.walk_hash = walker.stats().hash;
-    out.trajectory_hash = session.trajectory().hash;
-    out.drops = walker.stats().drops;
-    out.teleports = session.teleports();
-    out.walking = session.walking();
-    out.feet = walker.feet();
-    return out;
+    return jump_session(ridge, *ahead_m, map, events, header, radius, settle);
   };
-  view::SessionHeader header;
-  header.start.position = WorldPos{-300.0, 60.0, 0.0};
-  header.start.pitch = -0.3f;
-  header.params.tick_hz = 240;
-  header.has_walk = true;
-  header.walking = true;
-  header.walk = view::WalkParams{};
-  header.ticks = 800;
+  view::SessionHeader header = jump_header();
   const Run at_once = session_run(header, "96", true);
   // The same jumps landing at once with no read-ahead at all: no thread but the walker's exists to
   // read their ground. With the read-ahead on (`at_once`) a jump posts its region and asks it in
@@ -814,4 +870,75 @@ TEST_CASE("walk: a jump to ground nobody read lands once a worker has read it") 
   REQUIRE(forgot.header.landings.size() == 3);
   CHECK(forgot.header.landings[1] == view::k_landing_never);
   CHECK(forgot.header.landings[2] == 0);
+}
+
+// **A jump under the collision's own workers** (W239, T285; tileset.md, "A jump waits for its
+// ground"): the jump case's session landing once read with `walk.collision.prefetch_tiles` at its
+// default, the walker's collision built ahead on its workers as a person's is, beside the same
+// session with the collision built on the tick (`prefetch_tiles` 0). The workers are parked with
+// the sets' threads while a frame's ticks run and given the frames' rest after them
+// (`Walker::pause_collision_ahead`), so which build each activation found is the case's, counted
+// in ticks, never the scheduler's. The drop, whose wait builds the collision round its landing
+// every tick it waits (`Walker::look_ahead`), takes every tile of its ring from a build a worker
+// finished: none waited for, none made on the tick. The teleport waits walking where it was, so
+// its ring's builds are handed over at its landing and the tick takes each as it finds it (here,
+// parked, makes them itself). Neither reads a tile on the walker's thread, and the walk, its
+// trajectory and the ticks each jump waited are the ones with the collision built on the tick.
+TEST_CASE("walk: a jump under the collision's workers lands on the builds they finished") {
+  const Ridge ridge;
+  tunables::Tunable* ahead_m = tunables::find("walk.ground.ahead_m");
+  tunables::Tunable* prefetch = tunables::find("walk.collision.prefetch_tiles");
+  REQUIRE(ahead_m != nullptr);
+  REQUIRE(prefetch != nullptr);
+  const ResetTunable reset{ahead_m};
+  const ResetTunable reset_prefetch{prefetch};
+  const input::ActionMap map = view::default_fly_map();
+  const Vector<input::RawEvent> events = jump_events();
+  view::SessionHeader header = jump_header();
+  header.walk.landing_s = 0.5f;
+  prefetch->reset();  // the default a person runs
+  const JumpRun workers = jump_session(ridge, *ahead_m, map, events, header, "96", true);
+  REQUIRE(prefetch->set_from_text("0", nullptr));
+  const JumpRun on_tick = jump_session(ridge, *ahead_m, map, events, header, "96", true);
+  const Activations teleport = activations_between(workers.started, workers.before_drop);
+  const Activations drop = activations_between(workers.before_drop, workers.timing);
+  MESSAGE("under the collision's workers, the teleport's ring: "
+          << teleport.all << " activations, " << teleport.ready << " ready, " << teleport.waited
+          << " waited for, " << teleport.on_tick << " made on the tick; the drop's: " << drop.all
+          << ", " << drop.ready << ", " << drop.waited << ", " << drop.on_tick
+          << "; read on the walker's thread " << workers.teleport_reads << " and "
+          << workers.drop_reads << "; the jumps waited " << workers.timing.landing_ticks
+          << " ticks (" << on_tick.timing.landing_ticks << " with the collision on the tick)");
+  for (const JumpRun* run : {&workers, &on_tick}) {
+    CHECK(run->drops == 3);
+    CHECK(run->teleports == 2);
+    CHECK(run->walking);
+    CHECK(std::abs(run->feet.x - -250.0) < 1.0);
+    CHECK(std::abs(run->feet.z - -400.0) < 1.0);
+  }
+  CHECK(workers.teleport_reads == 0);
+  CHECK(workers.drop_reads == 0);
+  CHECK(workers.timing.landing_unread == 0);
+  CHECK(workers.timing.landing_waits == 2);
+  // The workers change neither a wait nor the walk.
+  REQUIRE(workers.header.landings.size() == 2);
+  REQUIRE(on_tick.header.landings.size() == 2);
+  CHECK(workers.header.landings[0] == on_tick.header.landings[0]);
+  CHECK(workers.header.landings[1] == on_tick.header.landings[1]);
+  CHECK(workers.walk_hash == on_tick.walk_hash);
+  CHECK(workers.trajectory_hash == on_tick.trajectory_hash);
+  if (workers.collision == "physics") {
+    // The mend under the default: the drop's ring built ahead while it waited.
+    CHECK(drop.all > 0);
+    CHECK(drop.ready == drop.all);
+    CHECK(drop.waited == 0);
+    CHECK(drop.on_tick == 0);
+    // Parked, no build is running at a tick: each is ready or made there.
+    CHECK(teleport.all > 0);
+    CHECK(teleport.waited == 0);
+    CHECK(teleport.ready + teleport.on_tick == teleport.all);
+    CHECK(on_tick.timing.prefetched + on_tick.timing.prefetch_waits +
+              on_tick.timing.prefetch_inline ==
+          0);
+  }
 }

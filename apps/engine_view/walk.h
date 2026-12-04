@@ -445,6 +445,13 @@ class Walker {
   // (T166, "Ahead of a running walker"). It makes no body and changes no step, so a recorded
   // session replays the same with it.
   void look_ahead(WorldPos camera);
+  // **The collision's workers parked, for a test** (T285; tileset.md, "A jump waits for its
+  // ground"): `scene_collision::SceneCollision::pause_ahead` and `settle_ahead` on the walker's
+  // collision, so a case that parks the sets' read-ahead threads while a frame's ticks run parks
+  // the builds ahead with them. Nothing where the walker has no collision or no workers; nothing
+  // but a test calls them.
+  void pause_collision_ahead(bool paused);
+  void settle_collision_ahead();
   // One tick of walking; the eye.
   WorldPos step(const WalkInput& input);
   // The feet plus `eye_height()`.
