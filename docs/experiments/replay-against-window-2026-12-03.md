@@ -8,9 +8,9 @@
 
 | Run | Binary | Where (the proof of concept's `reports\`) | Frames | World s a frame |
 |---|---|---|---|---|
-| The owner's window walk | batch 81, 07fad734 | `lab\20261201-195431-055` (`run.json`, `frames.jsonl`, `report.json`) | 13,161 | 0.0375 median (9 ticks), 0.017 to 0.050 (p5, p95) |
-| Its replay, the control | batch 81, 07fad734 | `quality-v70\walk-b81` | 27,713 | 0.0167 (4 ticks), every frame |
-| Its replay | batch 83, 9d592027 | `quality-v70\walk-b83` | 27,713 | 0.0167 (4 ticks), every frame |
+| The owner's window walk | batch 81, 07fad734 | `lab\20261201-195431-055` (`run.json`, `frames.jsonl`, `report.json`) | 13,160 | 0.0375 median (9 ticks), 0.017 to 0.050 (p5, p95) |
+| Its replay, the control | batch 81, 07fad734 | `quality-v70\walk-b81` | 27,712 | 0.0167 (4 ticks), every frame |
+| Its replay | batch 83, 9d592027 | `quality-v70\walk-b83` | 27,712 | 0.0167 (4 ticks), every frame |
 
 Read with scratch scripts over the frame records (`frame`, `time`, `gpu_frame.span_ms`, `reconstructed.gpu_ms` by pass, `visible_pairs`, `shadow_casters`, `rt_built`, the walk's fields), each record placed by its own `time`, the world second it stands for. The window's records carry `time` too, so a window frame and a replay frame of the same world moment can be set side by side; the camera, the walker and the game are the recording's to the tick on both sides ([the replay guarantee](../subsystems/apps.md#the-replay-guarantee)), and where the camera stood still the counts agree exactly.
 
@@ -37,13 +37,15 @@ On the control (batch 81's replay, the window's own binary), 41.73 − 33.01 = 8
 | The replay over the window's stretch (world 159 to 462 s) | | **38.97** (−2.76: the walk's first 150 s are the costlier) | |
 | **What is left at the same moment of the walk** | 37.68 | 38.97 | **1.29** |
 
-On batch 83's replay the same steps are +4.67, −2.28 and **2.52** (40.20 against 37.68): the 0.8 ms more than the control is batch 83's own and one run each, which the proof of concept's handoff already read as within a run's noise.
+The steps telescope exactly (4.67 + 2.76 + 1.29 = 8.72) and each changes one side only, so their order does not change the split. What does is the stretch taken as common, the window's 159 to 462 s: matched second by second over the whole walk (below) the remainder is 1.64.
+
+On batch 83's replay the same steps are +4.67, −2.28 and **2.52** (40.20 against 37.68): batch 83's replay reads 0.75 ms above the control's median and 1.23 ms above it at the same moment, batch 83's own and one run each, which the proof of concept's handoff already read as within a run's noise.
 
 The weighting is not small because the walk is not even: the window drew 465 frames in the world's ten seconds from 370 s (22 ms each) and 203 in the ten from 80 s (49 ms each), so a median over its frames counts the cheap ten seconds twice. A replay at four ticks a frame counts every second alike. **Two runs that pace their frames differently are compared second by second, or by medians weighted by the world time each frame stands for, never by a median over their frames.**
 
 ## The remainder, by pass
 
-Matched world second by world second over the whole walk (the median over 440 s of each second's replay median less its window median), and over the 130 s from 160 to 290 s, where the owner stood still and both sides drew the same 2,426,874 visible pairs and 261,879 built clusters:
+Matched world second by world second over the whole walk (the median over 440 s of each second's replay median less its window median), and over the 130 s from 160 to 290 s, where the owner stood still and both sides drew the same 2,426,874 visible pairs and built 261,867 clusters (the window) and 261,879 (the replays):
 
 | Pass (`reconstructed.gpu_ms`) | Per world second, b81 | Per world second, b83 | Standing, window | Standing, b81 | Standing, b83 |
 |---|---|---|---|---|---|
@@ -64,18 +66,18 @@ Matched world second by world second over the whole walk (the median over 440 s 
 
 ## Flown on the staging
 
-The night of 2026-12-03 to 04, batch 83's gated `msvc-release` binary (9d592027) copied out, the engine's forest staging (`scene-staging.json` with its own derived data and material pack named), the hand-written staging walk of W235's pair (a 90 s sprint east, 21,700 ticks, 5,425 frames) replayed offscreen with `--terrain-async` at the owner's settings (3840×2160, `--raster rt --shadows rt`, the bounce with its memory and guide, accumulation, micromaps, flora motion, `--no-lights`), one GPU lock a flight, a warm-up load first, then A B A B; medians over frames 600 on, the board's power (`nvidia-smi`, every 0.4 s) over the same frames. The machine was not quiet: others' CPU 12.5 to 23 % at each start, the card otherwise idle (2 % busy) under our lock, so every figure is an upper bound.
+The night of 2026-12-03 to 04, batch 83's gated `msvc-release` binary (9d592027) copied out, the engine's forest staging (`scene-staging.json` with its own derived data and material pack named), the hand-written staging walk of W235's pair (a 90 s sprint east, 21,700 ticks, 5,425 frames) replayed offscreen with `--terrain-async` at the owner's settings (3840×2160, `--raster rt --shadows rt`, the bounce with its memory and guide, accumulation, micromaps, flora motion, `--no-lights`), one GPU lock a flight, a warm-up load first, then A B A B; medians over frames 600 on, the board's power (`nvidia-smi`, every 0.4 s) over the same frames. The machine was not quiet: others' CPU 11.7 to 23.2 % at the flights' starts and 12.5 to 14.9 % at their ends, the card otherwise idle (2 % busy) under our lock, so every figure is an upper bound.
 
 **What can be changed offscreen, and what cannot.** An offscreen replay steps four ticks a frame, fixed (`ticks_per_frame` in engine-view's `main.cpp`, from the log's tick rate over the frame index's sixty a second): no flag or tunable changes it, so the frame clock the bounce's cache and the accumulation count in cannot be set to the window's without a build. The renderer's world clock can: `--world-rate 2.5` makes each frame stand for 2.5/60 s of the water's, the wind's and the trees' sway (the window's standing frames were ten ticks), while the walk, its ticks and the camera stay the recording's. No offscreen flight is paced (`--pace`, `--present` and `--present-max-hz` are a window's), and the output format offscreen is `--present-format`, which tonight's flights do not name.
 
-| Flight | World rate | GPU span median, mean, p95 | `gi_trace` | `resolve` | `motion` | `deform` | Board W (median) | Peak private |
+| Flight | World rate | GPU span median, mean, p95 | `gi_trace` | `resolve` | `motion` | `deform` | Board W (median) | Peak private (MiB) |
 |---|---|---|---|---|---|---|---|---|
-| A1 | 1 | 19.65, 19.72, 22.14 | 1.572 | 7.89 | 0.901 | 0.718 | 395 | 20.2 GB |
-| B1 | 2.5 | 19.64, 19.72, 22.11 | 1.577 | 7.91 | 0.916 | 0.728 | 396 | 20.1 GB |
-| A2 | 1 | 19.83, 19.91, 22.33 | 1.573 | 8.07 | 0.906 | 0.715 | 398 | 19.9 GB |
-| B2 | 2.5 | 19.69, 19.76, 22.22 | 1.573 | 7.97 | 0.912 | 0.724 | 401 | 19.8 GB |
+| A1 | 1 | 19.65, 19.72, 22.14 | 1.572 | 7.89 | 0.901 | 0.718 | 395 | 20,244 |
+| B1 | 2.5 | 19.64, 19.72, 22.11 | 1.577 | 7.91 | 0.916 | 0.728 | 396 | 20,136 |
+| A2 | 1 | 19.83, 19.91, 22.33 | 1.573 | 8.07 | 0.906 | 0.715 | 398 | 19,910 |
+| B2 | 2.5 | 19.69, 19.76, 22.22 | 1.573 | 7.97 | 0.912 | 0.724 | 401 | 19,813 |
 
-**The world clock's step does not move the frame** (measured): B less A is −0.02 and −0.14 ms of span, inside the 0.18 ms between the two A flights, and the bounce's sample pass is the same to 5 µs in all four. Every pass agrees within 2 %; the counts (visible pairs, shadow casters) agree to the pair. So a frame that stands for more of the world's motion costs the same here: what the window's frames carry that the replay's do not is not the water's, wind's or trees' step. The staging is not the forest, though: it has no game and no animals, whose animation is stepped by the session's ticks and not the world rate, and its bounce costs 1.6 ms against the forest's 2.6 to 3.9, so it cannot show the forest's remainder by itself.
+**The world clock's step does not move the frame** (measured): B less A is −0.02 and −0.14 ms of span, inside the 0.18 ms between the two A flights, and the bounce's sample pass is the same to 5 µs in all four. Every pass agrees within 2.2 % (the widest the resolve, 7.89 against 8.07 between the two A flights); the shadow casters agree to the pair and the visible pairs within 76 (A1's 374,962 against the other three's 374,886). So a frame that stands for more of the world's motion costs the same here: what the window's frames carry that the replay's do not is not the water's, wind's or trees' step. The staging is not the forest, though: it has no game and no animals, whose animation is stepped by the session's ticks and not the world rate, and its bounce costs 1.6 ms against the forest's 2.6 to 3.9, so it cannot show the forest's remainder by itself.
 
 ## What a replay may be read for
 
@@ -93,10 +95,10 @@ From the same records (batch 83's replay, which attributes its reads, `FrameWalk
 | Reads | 7,511 | 6,366 (the game's 6,325) |
 | The ground queries' time on those frames above the other frames' median | 1,240 ms in all, 0.28 ms a reading frame | 1,533 ms in all, 0.35 ms a reading frame |
 | Reading frames whose queries outlasted the frame's own wait for the card | 33 | 65 |
-| Frames with one query over 10 ms (a cold read: 11 to 15 ms of io) | 26 | 40 |
+| Frames with one query over 10 ms (a cold read; the twelve earliest on each side 11 to 15 ms of io) | 26 | 40 |
 | Reads a world second | 13 median, 41 at the 95th percentile | 10 median, 35 |
 
-**So they cost the frame almost nothing today, because the frame waits for the card anyway**: the frame's thread spends a third of a millisecond more on a reading frame, inside a wait for its frame slot of about 31 ms (window) and 39 ms (replay); a read lengthened at most the 33 window frames (65 replay frames) whose queries outlasted that wait, and the cold reads of 11 to 15 ms fall in frames that were waiting 30 ms or more for the card (their frames are longer than the median because they come where the GPU's frames are, not because of the read: the slot wait on them is the walk's own). **That is a GPU-bound frame's answer and not a rule**: on a card that draws the forest in 16 ms, a 12 ms read is most of a frame. Whether a module should say where it will ask (W274's design) is therefore a question for the lower-end hardware and for a cold file cache, not for this machine's frame; the records answer only that, on this machine at these settings, the reads hide under the card's time.
+**So they cost the frame almost nothing today, because the frame waits for the card anyway**: the frame's thread spends a third of a millisecond more on a reading frame, inside a wait for its frame slot of about 31 ms (window) and 39 ms (replay) (the medians on the frames with a query over 1 ms); a read lengthened at most the 33 window frames (65 replay frames) whose queries outlasted that wait, and the frames with a query over 10 ms waited a median of 31.5 ms (window) and 43.3 ms (replay) for their slot, the shortest of the twelve earliest listed on each side 18.6 and 25.8 ms, each longer than its query (their frames are longer than the median because they come where the GPU's frames are, not because of the read: the slot wait on them is the walk's own). **That is a GPU-bound frame's answer and not a rule**: on a card that draws the forest in 16 ms, a 12 ms read is most of a frame. Whether a module should say where it will ask (W274's design) is therefore a question for the lower-end hardware and for a cold file cache, not for this machine's frame; the records answer only that, on this machine at these settings, the reads hide under the card's time.
 
 ## What is open
 
