@@ -67,13 +67,6 @@ struct SectorGrid {
   f64 px_min = 0.0, pz_min = 0.0;
 };
 
-// **A tile of a field over many tiles** (`reach`): for sector `s`, the boxes whose zones reach the
-// tile (`box_reach`), and the grid round the tile and those zones, URock's margins past them, on
-// the sector's lattice from the world's origin (whole cells along and across the wind), so that two
-// neighbouring tiles' grids are windows of one lattice and their zones fall on the same cells.
-// `picked` is every box whose footprint stands in that grid (a box whose zones miss the tile is
-// still solid where it stands). False when no box reaches the tile: the sector is the open
-// response, nothing solved.
 // A bound on how far from its centre any of a box's zones reach in any sector, from arithmetic
 // alone, so a tile passes over a city's far boxes without `box_reach` (whose cavity takes a power).
 // The footprint's half-diagonal r; the zones' width w at most 2 r and their length l along the wind
@@ -94,6 +87,13 @@ f64 rect_distance2(f64 x, f64 z, f64 x0, f64 z0, f64 x1, f64 z1) noexcept {
   return dx * dx + dz * dz;
 }
 
+// **A tile of a field over many tiles** (`reach`): for sector `s`, the boxes whose zones reach the
+// tile (`box_reach`), and the grid round the tile and those zones, URock's margins past them, on
+// the sector's lattice from the world's origin (whole cells along and across the wind), so that two
+// neighbouring tiles' grids are windows of one lattice and their zones fall on the same cells.
+// `picked` is every box whose footprint stands in that grid (a box whose zones miss the tile is
+// still solid where it stands). False when no box reaches the tile: the sector is the open
+// response, nothing solved.
 bool reach_grid(const gfx::WindFieldBuildDesc& d, std::span<const Box> all, f64 top_slice, u32 s,
                 SectorGrid& g, Vector<Box>* picked) noexcept {
   const SectorTo to = sector_to(s);
@@ -189,7 +189,6 @@ SectorGrid sector_grid(const gfx::WindFieldBuildDesc& d, f64 tallest, f64 top_sl
   return g;
 }
 
-// The largest sector grid's cells; 0 for a desc with no cells or no box (nothing is solved).
 // The boxes the build keeps, in the reference's terms.
 void reference_boxes(const gfx::WindFieldBuildDesc& d, Vector<Box>& out) {
   out.clear();
@@ -198,6 +197,7 @@ void reference_boxes(const gfx::WindFieldBuildDesc& d, Vector<Box>& out) {
     if (reference_box(b, r)) out.push_back(r);
 }
 
+// The largest sector grid's cells; 0 for a desc with no cells or no box (nothing is solved).
 u64 largest_sector_cells(const gfx::WindFieldBuildDesc& d) noexcept {
   if (d.nx == 0 || d.nz == 0 || !(d.cell_m > 0.0)) return 0;
   const f64 top_slice = layers_of(d).back();

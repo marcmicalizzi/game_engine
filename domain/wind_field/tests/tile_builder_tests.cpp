@@ -200,8 +200,9 @@ TEST_CASE("wind_field: two tiles of a street agree with one build of both, withi
           "; cells solved ", ra.cells_solved + rb.cells_solved, " against ", rw.cells_solved, ", ",
           ra.seconds + rb.seconds, " s against ", rw.seconds, " s");
   CHECK(solid_differ == 0u);
-  // Two of the encoding's steps: the zones are the same cells and values on both sides, so what
-  // is left is the step's correction rounded twice (measured: one step at most, none at the seam).
+  // Two of the encoding's steps, a bound this row chose and not one the model gives: the zones are
+  // the same cells and values on both sides, and what is left is the mass-consistent step's
+  // correction on two smaller domains, measured at one step at most and none at the seam.
   constexpr f64 k_seam_bound = 2.0 / gfx::k_wind_place_steps;
   CHECK(most <= k_seam_bound);
   // A box 2 km away reaches neither tile: the west tile is the same bytes with it.
@@ -220,4 +221,10 @@ TEST_CASE("wind_field: two tiles of a street agree with one build of both, withi
   REQUIRE(builder->build(reach_tile(street, 1024000, 16), open, &far, &error));
   CHECK(far.cells_solved == 0u);
   CHECK(builder->sector_cells(reach_tile(street, 1024000, 16)) == 0u);
+  // A tile with no box of its own in the wake of a slab whose footprint stands 95 m upwind of it,
+  // past URock's 60 m: only the first pick, the boxes whose zones reach the tile, brings the slab
+  // into the tile's grids (its cavity is about 190 m, its wake three of them), so the tile has a
+  // grid to solve where a rule of footprints alone would leave it open.
+  const gfx::WindFieldBox slab[1] = {{-100.0, 32.0, 5.0, 60.0, 1.0, 0.0, 0.0, 40.0}};
+  CHECK(builder->sector_cells(reach_tile(std::span<const gfx::WindFieldBox>(slab, 1), 0, 16)) > 0u);
 }

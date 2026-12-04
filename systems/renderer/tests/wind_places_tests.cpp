@@ -65,9 +65,11 @@ TEST_CASE("wind places: the opt-in is refused with a sentence where it is out of
 }
 
 // The load refuses what the schema says is refused, so a file it accepts is one the first frame
-// can build: no box, a tile past 512 cells a side, and (with the capability) a box so tall its
-// sector grid passes the build's ceiling. In a build without the capability the first two read
-// the same sentence and the third is refused for the builder it lacks.
+// can build: no box, (with the capability) a box so large that even the tile that reads it alone
+// has a sector grid past the build's ceiling, an area that is not a rectangle, and more than 512
+// tiles. Since W271 a field past 512 cells a side is tiles of the world and is not refused. In a
+// build without the capability the numbers read the same sentence and the rest is refused for the
+// builder it lacks.
 TEST_CASE("wind places: the load refuses a field its first frame could not build") {
   scene::WindField field;
   SceneDesc desc;
@@ -87,7 +89,8 @@ TEST_CASE("wind places: the load refuses a field its first frame could not build
   b.origin = WorldPos{4000.0, 0.0, 0.0};
   desc.instances.push_back(b);
   // Two boxes 4 km apart no longer fit one tile of 512 cells: since W271 they are tiles of the
-  // world (16 by 1 of 256 m), each built round the zones that reach it.
+  // world (17 by 2 of 256 m over the boxes and the margin), each built round the zones that reach
+  // it.
   const bool has_builder = gfx::find_wind_field_builder("field") != nullptr;
   {
     Vector<gfx::WindFieldBox> boxes;
@@ -118,7 +121,7 @@ TEST_CASE("wind places: the load refuses a field its first frame could not build
     CHECK(error.find("cells, over the build's ceiling of " +
                      std::to_string(gfx::k_wind_field_max_sector_cells)) != std::string::npos);
     CHECK(error.find("in its tile from (") != std::string::npos);
-    // A box a fiftieth as tall is accepted.
+    // A 10 by 10 m box 12 m high is accepted.
     desc.colliders[0].half_extents = Vec3{5.0f, 6.0f, 5.0f};
     desc.colliders[0].center = Vec3{0.0f, 6.0f, 0.0f};
     field.margin_m = 32.0f;
@@ -128,6 +131,13 @@ TEST_CASE("wind places: the load refuses a field its first frame could not build
   }
   // An area that is not a rectangle is refused with a sentence; a request past 512 tiles too.
   field.area_m = {0.0f, 0.0f, -10.0f, 10.0f};
+  CHECK_FALSE(check_scene_wind_field(field, desc, "s.json", error));
+  CHECK(error.find("area_m") != std::string::npos);
+  // Three numbers, and a corner past 10,000 km, are refused the same way.
+  field.area_m = {0.0f, 0.0f, 10.0f};
+  CHECK_FALSE(check_scene_wind_field(field, desc, "s.json", error));
+  CHECK(error.find("area_m") != std::string::npos);
+  field.area_m = {0.0f, 0.0f, 2.0e7f, 10.0f};
   CHECK_FALSE(check_scene_wind_field(field, desc, "s.json", error));
   CHECK(error.find("area_m") != std::string::npos);
   field.area_m = {0.0f, 0.0f, 8000.0f, 8000.0f};

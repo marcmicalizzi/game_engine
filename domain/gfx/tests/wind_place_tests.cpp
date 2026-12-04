@@ -192,4 +192,19 @@ TEST_CASE("wind_place: the sampler reads across a seam between two tiles of one 
   const WindFieldTile apart[2] = {calm, off};
   const WindFieldView skew{std::span<const WindFieldTile>(apart, 2)};
   CHECK(wind_response(skew, to, WorldPos{15.5, 2.0, 8.0}, 2.0).along == doctest::Approx(0.25));
+  // Where four tiles meet, each corner of the bilinear read is its own tile's cell, the diagonal
+  // neighbour's included: the meeting point reads the four's mean, (0.25 + 0.75 + 0.5 + 0) / 4.
+  WindFieldTile north_calm = calm;
+  north_calm.corner_z_mm = 16000;
+  for (WindCell& c : north_calm.cells)
+    c.along = 16;
+  WindFieldTile north_still = north_calm;
+  north_still.corner_x_mm = 16000;
+  for (WindCell& c : north_still.cells)
+    c.along = 0;
+  const WindFieldTile four[4] = {calm, stirring, north_calm, north_still};
+  const WindFieldView corner{std::span<const WindFieldTile>(four, 4)};
+  CHECK(wind_response(corner, to, WorldPos{16.0, 2.0, 16.0}, 2.0).along == doctest::Approx(0.375));
+  // The outer edge of a field of several tiles, where no tile stands: it clamps, as one tile does.
+  CHECK(wind_response(corner, to, WorldPos{0.5, 2.0, 8.0}, 2.0).along == doctest::Approx(0.25));
 }
