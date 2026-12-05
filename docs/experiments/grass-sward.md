@@ -1083,6 +1083,16 @@ bare ground under the birches. Where the density changes the contrast barely mov
 field past the hand-off is unchanged within its noise; no banding was seen there (its cards keep
 the free turn).
 
+**From the owner's stand** (the walker, 20 s held, the sway on, the first interleaved pair's
+last frames): the painted-full field's neighbouring 1 m squares differ by 0.093 → 0.049 (p90
+0.232 → 0.102) and the 0.25 m squares by 0.114 → 0.038 (p90 0.317 → 0.079); where the density
+changes, 0.222 → 0.226; the cards 20 to 60 m away 0.170 → 0.175. The capture shows the full field
+even and the trail's edge still a staircase of whole cells, with the ground showing through the
+cells between classes beside it. The pair's frame: 14.74 → 14.52 ms median, 15.16 → 14.76 p95, the
+board at 429 → 433 W busy (median over samples at half load or more), one pair, beside other rows'
+builds (45 to 62 % of the CPU theirs): an upper bound, and no cost a frame can be told from
+noise. The other two pairs were held by the card's queue and fly after it.
+
 **The seam, after**, on the walked meadow: from 5 m straight down the cells' edges stand +0.009 (x)
 and -0.013 (z) of the middle's luminance (-0.034 and +0.003 before); the cooked full class's ground
 colour (`d100-v0`) is +0.1 % and -0.7 % in its four edge texels (-3.6 % and -4.4 % before) and steps
