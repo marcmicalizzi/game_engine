@@ -628,14 +628,20 @@ struct TlasReferenceParams {
   // policy"): metres. An instance the caster policy leaves untraced and casting its rest pose (the
   // fourteen `{false, 1, true}` species of flora_species.h: the sward and the meadow, the forest's
   // litter, the wetland's and the water's plants, the alpine mats) whose origin is nearer the eye
-  // than this takes every mask bit, caster included, so the lights' rays (the bounce's too) meet the
-  // clusters the ray path built this frame from their pool blocks, and the shadow moves with them.
-  // Only drawn clusters: none outside the view. 0 (the default): the mask is `instance_ray_mask`'s,
-  // as before. 128 bytes with the pad, the push constants' guaranteed room: a further field moves
-  // the block behind an address.
+  // than this takes every mask bit, caster included, so the lights' rays (the bounce's too) meet
+  // the clusters the ray path built this frame from their pool blocks, and the shadow moves with
+  // them. Only drawn clusters: none outside the view. 0 (the default): the mask is
+  // `instance_ray_mask`'s, as before. 128 bytes with the flags, the push constants' guaranteed
+  // room: a further field moves the block behind an address.
   f32 field_caster_m = 0.0f;
-  u32 field_caster_pad = 0;
+  u32 field_caster_flags = 0;  // k_field_caster_*; 0 writes the masks it always wrote
 };
+// TlasReferenceParams::field_caster_flags (G268; docs/experiments/grass-shadows-g249.md, "8. What
+// the sward's shadows cost"): **the near blades cast for the sun only**. Every record that carries
+// the caster bit carries `k_ray_mask_bounce` too, every other record loses it, and a field-kind
+// caster inside `field_caster_m` takes every bit but it, so the frame's bounce rays (which trace
+// that bit alone with `k_gi_step_bounce_mask`) meet exactly what they met with the radius 0.
+inline constexpr u32 k_field_caster_sun_only = 1u;
 static_assert(sizeof(TlasReferenceParams) == 128);
 inline constexpr u32 k_cluster_blas_none = 0xffffffffu;
 inline constexpr u32 k_tlas_references_workgroup = 64;

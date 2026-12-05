@@ -47,6 +47,8 @@ static const uint k_gi_step_reset = 1u;  // the fold clears every cell and the h
 static const uint k_gi_step_count = 2u;  // the fold counts what it keeps (the frame's last step)
 // gfx::k_gi_step_hold (R171's fifth leg): the memory holds at today's history in this fold.
 static const uint k_gi_step_hold = 4u;
+static const uint k_gi_step_bounce_mask = 8u;  // gfx::k_gi_step_bounce_mask (G268)
+static const uint k_gi_ray_mask_bounce = 4u;   // gfx::k_ray_mask_bounce
 // gfx::k_gi_stat_let_go, k_gi_stat_followed, k_gi_stat_guided: the header's last three words.
 static const uint k_gi_stat_let_go = 13u;
 static const uint k_gi_stat_followed = 14u;
@@ -105,8 +107,12 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir) {
       masked ? ((params->shadow_flags & k_shadow_micromap_2state) != 0 ? k_ray_flag_force_omm_2_state
                                                                         : 0u)
              : RAY_FLAG_FORCE_OPAQUE;
-  query.TraceRayInline(g_scenes[NonUniformResourceIndex(params->scene)], flags, k_ray_mask_caster,
-                       ray);
+  // G268 (gfx::k_gi_step_bounce_mask): with renderer.sward.caster_sun_only the frame's records carry
+  // the bounce's bit where they carry the caster bit, but for the near blades, so this ray passes
+  // them; every other frame it traces the caster bit as the shadow rays do.
+  const uint ray_mask =
+      (g_push.gi_step_flags & k_gi_step_bounce_mask) != 0u ? k_gi_ray_mask_bounce : k_ray_mask_caster;
+  query.TraceRayInline(g_scenes[NonUniformResourceIndex(params->scene)], flags, ray_mask, ray);
   MaskTables masks = no_mask_tables();
   masks.materials = params->materials;
   masks.cluster_materials = params->cluster_materials;

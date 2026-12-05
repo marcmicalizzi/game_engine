@@ -1,6 +1,7 @@
 // The flora stage's CPU half (flora_motion.h; renderer.md, "The flora stage").
 #include <domain/geometry/flora_species.h>
 #include <domain/gfx/cluster_cull.h>
+#include <domain/gfx/gi_cache.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/flora_motion.h>
 
@@ -73,6 +74,14 @@ tunables::Float sward_caster_m{
     "the wetland and water plants, the alpine mats) whose origin is nearer the eye "
     "than this is met by the lights' rays where the ray path builds it (--raster rt); 0, the "
     "default, keeps the caster policy's never (G249 candidate d)"};
+// **The first cut of what they cost** (G268; grass-shadows-g249.md, "8. What the sward's shadows
+// cost"), a shortcut off until the owner has walked it: the near blades shadow the sun's light and
+// not the bounce's.
+tunables::Bool sward_caster_sun_only{
+    "renderer.sward.caster_sun_only", false,
+    "With renderer.sward.caster_m, the near blades are met by the sun's rays only: the bounce's "
+    "rays pass them, as with the radius 0 (G268, a shortcut); false, the default, meets them with "
+    "every light's"};
 tunables::Float sward_contact_m{
     "renderer.sward.contact_m", 0.0, 0.0, 4.0,
     "Metres: the length of the sun's contact shadow marched through the visibility buffer from a "
@@ -209,6 +218,18 @@ u32 sward_handoff_band_tunable() noexcept {
   return gfx::pack_handoff_band(near - half > 0.0f ? near - half : 0.0f, near + half);
 }
 f32 sward_caster_m_tunable() noexcept { return static_cast<f32>(sward_caster_m.get()); }
+void sward_casters(gfx::TlasReferenceParams& references) noexcept {
+  references.field_caster_m = sward_caster_m_tunable();
+  references.field_caster_flags = references.field_caster_m > 0.0f && sward_caster_sun_only.get()
+                                      ? gfx::k_field_caster_sun_only
+                                      : 0u;
+}
+u32 sward_gi_step_flags(const gfx::TlasReferenceParams& references) noexcept {
+  return references.field_caster_m > 0.0f &&
+                 (references.field_caster_flags & gfx::k_field_caster_sun_only) != 0u
+             ? gfx::k_gi_step_bounce_mask
+             : 0u;
+}
 SwardContact sward_contact_tunables() noexcept {
   SwardContact out;
   out.length_m = static_cast<f32>(sward_contact_m.get());

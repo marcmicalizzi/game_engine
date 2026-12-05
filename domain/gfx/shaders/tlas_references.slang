@@ -43,8 +43,10 @@ struct TlasReferenceParams {
   uint64_t blas_count;    // uint: the records in `blas_dense`; the ranges clear it every frame
   // Metres: a field-kind instance nearer the eye is met by the lights' rays (G249 candidate d).
   float field_caster_m;
-  uint field_caster_pad;
+  uint field_caster_flags;  // k_field_caster_sun_only
 };
+static const uint k_field_caster_sun_only = 1u;  // gfx::k_field_caster_sun_only
+static const uint k_ray_mask_bounce = 4u;        // gfx::k_ray_mask_bounce
 
 
 // Mirrors VkClusterAccelerationStructureBuildClustersBottomLevelInfoNV (16 bytes).
@@ -64,13 +66,21 @@ static const uint k_blas_none = 0xffffffffu;  // gfx::k_cluster_blas_none
 // clusters the ray path built this frame from their pool blocks (only the drawn ones: nothing
 // outside the view); outside it, and with the radius 0, the mask is `instance_ray_mask`'s. A water
 // body is untraced with no rest pose, so it never takes the bit.
+// **The sun's rays only** (G268, `k_field_caster_sun_only`): the bounce's bit where the caster bit
+// is and nowhere else, but for the near blades, which keep the sun's caster bit and lose the
+// bounce's, so the bounce passes through them and meets what it met with the radius 0.
+uint bounce_bit(uint mask) {
+  return (mask & k_ray_mask_caster) != 0u ? (mask | k_ray_mask_bounce) : (mask & ~k_ray_mask_bounce);
+}
 uint record_mask(InstanceDesc instance, float3 from_eye) {
   const uint field = k_instance_untraced | k_instance_shadow_rest;
+  const bool sun_only = (g_params.field_caster_flags & k_field_caster_sun_only) != 0u;
   if (g_params.field_caster_m > 0.0 && (instance.flags & field) == field &&
       dot(from_eye, from_eye) < g_params.field_caster_m * g_params.field_caster_m) {
-    return k_ray_mask_all;
+    return sun_only ? (k_ray_mask_all & ~k_ray_mask_bounce) : k_ray_mask_all;
   }
-  return instance_ray_mask(instance.flags);
+  const uint mask = instance_ray_mask(instance.flags);
+  return sun_only ? bounce_bit(mask) : mask;
 }
 
 // **Only the instances that drew something are built** (R143). The ranges leave one bottom-level
@@ -153,9 +163,10 @@ void tlas_references_main(uint3 thread_id : SV_DispatchThreadID) {
     uint* drawn_words = (uint*)(g_params.records + uint64_t(j) * k_record_floats * 4);
     uint* caster_words = (uint*)(g_params.records + uint64_t(i) * k_record_floats * 4);
     const uint drawn_index_mask = drawn_words[k_record_mask_word];
-    const uint caster_mask = (drawn_index_mask >> 24) != 0u
-                                 ? (instance_ray_mask(owner.flags) & k_ray_mask_caster)
-                                 : 0u;
+    uint caster_mask = (drawn_index_mask >> 24) != 0u
+                           ? (instance_ray_mask(owner.flags) & k_ray_mask_caster)
+                           : 0u;
+    if ((g_params.field_caster_flags & k_field_caster_sun_only) != 0u) caster_mask = bounce_bit(caster_mask);
     caster_words[k_record_mask_word] = (drawn_index_mask & 0xffffffu) | (caster_mask << 24);
     caster_words[k_record_mask_word + 1] = drawn_words[k_record_mask_word + 1];
     const float3 owner_from_eye = instance_from_eye(owner, g_params.eye);

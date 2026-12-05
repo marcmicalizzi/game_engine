@@ -694,6 +694,10 @@ inline constexpr u32 k_gi_step_count = 2u;  // the fold counts what it keeps: th
 // cell's mean at today's pace and never enter a long one; a cell that remembered longer before the
 // cut keeps its count (renderer.md, "Off again: the pre-roll's promise", and what answered it).
 inline constexpr u32 k_gi_step_hold = 4u;
+// G268: the sample pass's bounce rays trace `k_ray_mask_bounce` alone instead of the caster bit, so
+// they pass the field-kind casters near the eye; set only with `k_field_caster_sun_only` in the
+// same frame's top-level records (renderer.sward.caster_sun_only).
+inline constexpr u32 k_gi_step_bounce_mask = 8u;
 inline constexpr u32 k_gi_memory_hold_frames = 48;
 
 // `ResolveParams::gi_flags`.

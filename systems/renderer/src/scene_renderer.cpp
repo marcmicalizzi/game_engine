@@ -5147,7 +5147,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     // And each record's transform, from the instance's cell and this frame's eye (ADR-0053).
     tlas_references.instances = scene.instances.address;
     tlas_references.eye = gpu_eye;
-    tlas_references.field_caster_m = sward_caster_m_tunable();  // G249 candidate d, 0 off
+    sward_casters(tlas_references);  // G249 candidate d and G268's cut, each off by default
     // A rigid form's instance takes its mesh's structure, built once (renderer.md, "Static
     // structures for rigid forms"): one u64 per mesh, 0 for a mesh with none.
     tlas_references.static_addresses = scene.static_addresses();
@@ -7243,7 +7243,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
               bindless.bind(cb, gfx::BindPoint::Compute);
               if (last_step) timer.begin(cb, "gi sample");
               for (u32 v = 0; v < views; ++v) {
-                const gfx::GiStepPush push{view_frames[v].resolve_address, step, 0u};
+                const gfx::GiStepPush push{view_frames[v].resolve_address, step,
+                                           sward_gi_step_flags(tlas_references)};  // G268
                 cb.push_constants(pipelines.gi_sample.layout, gfx::ShaderStage::Compute, 0,
                                   sizeof(push), &push);
                 const u64 pixels = u64{view_frames[v].width} * view_frames[v].height;

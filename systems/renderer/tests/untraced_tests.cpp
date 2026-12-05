@@ -88,6 +88,9 @@ struct Options {
   bool lights = false;
   gfx::ResolveMode view = gfx::ResolveMode::Shadow;
   bool leaf = false;
+  // G268's cut and the bounce it is about: renderer.sward.caster_sun_only, renderer.gi.mode=bounce.
+  bool sun_only = false;
+  bool bounce = false;
 };
 
 // A tunable set from text for a scope, put back after it.
@@ -112,6 +115,9 @@ Picture draw(const gfx::Device& device, const Options& options) {
   const ScopedTunable contact("renderer.sward.contact_m", std::to_string(options.contact_m));
   const ScopedTunable thickness("renderer.sward.contact_thickness_m",
                                 std::to_string(options.contact_thickness_m));
+  const ScopedTunable sun_only("renderer.sward.caster_sun_only",
+                               options.sun_only ? "true" : "false");
+  const ScopedTunable gi("renderer.gi.mode", options.bounce ? "bounce" : "off");
   SceneData data;
   std::string error;
   REQUIRE_MESSAGE(make_scene(options.caster, data, error), error);
@@ -208,6 +214,17 @@ u32 id_differences_of(const Picture& a, const Picture& b) {
   for (u32 w = 0; w < a.frame.ids.size() && w < b.frame.ids.size(); ++w)
     out += a.frame.ids[w] != b.frame.ids[w] ? 1u : 0u;
   return out + (a.frame.ids.size() != b.frame.ids.size() ? 1u : 0u);
+}
+
+u32 color_differences(const Picture& a, const Picture& b) {
+  u32 out = 0;
+  for (u32 px = 0; px < k_width * k_height; ++px) {
+    bool differ = false;
+    for (u32 c = 0; c < 3; ++c)
+      differ = differ || a.frame.color[u64{px} * 4 + c] != b.frame.color[u64{px} * 4 + c];
+    out += differ ? 1u : 0u;
+  }
+  return out;
 }
 
 u32 shadowed_ground(const Picture& p) {
@@ -464,6 +481,55 @@ TEST_CASE("renderer: a field-kind instance inside renderer.sward.caster_m casts 
   CHECK(shadow_differences(a, b) > 0);
 }
 
+TEST_CASE(
+    "renderer: renderer.sward.caster_sun_only keeps the sun's blade shadow, not the bounce's") {
+  // G268's cut (docs/experiments/grass-shadows-g249.md, "8. What the sward's shadows cost"): inside
+  // renderer.sward.caster_m the field-kind instance keeps the caster bit the sun's rays trace with
+  // and loses the bounce's own bit, which the bounce's rays then trace alone. So the sun's shadow
+  // is the radius's, pixel for pixel, and the indirect light is no longer occluded by the instance.
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  Options near{RasterMode::RayTrace, true, false, false};
+  near.caster_m = 100.0f;
+  const Picture cast = draw(gpu.device, near);
+  if (!cast.available) {
+    MESSAGE("rt path unavailable here: " << cast.why);
+    return;
+  }
+  Options cut = near;
+  cut.sun_only = true;
+  const Picture sun = draw(gpu.device, cut);
+  MESSAGE("shadowed ground: the radius " << shadowed_ground(cast) << ", with the cut "
+                                         << shadowed_ground(sun) << ", "
+                                         << color_differences(cast, sun) << " pixels differ");
+  CHECK(shadowed_ground(cast) > 200);
+  CHECK(color_differences(cast, sun) == 0);
+  CHECK(id_differences_of(cast, sun) == 0);
+
+  // The bounce: the shaded view at the radius, twice, against the cut and against no radius.
+  Options lit = near;
+  lit.view = gfx::ResolveMode::Shaded;
+  lit.bounce = true;
+  const Picture a = draw(gpu.device, lit);
+  const Picture again = draw(gpu.device, lit);
+  Options lit_cut = lit;
+  lit_cut.sun_only = true;
+  const Picture b = draw(gpu.device, lit_cut);
+  Options lit_none = lit;
+  lit_none.caster_m = 0.0f;
+  const Picture none = draw(gpu.device, lit_none);
+  MESSAGE("shaded with the bounce, pixels that differ: the radius twice "
+          << color_differences(a, again) << ", the radius and the cut " << color_differences(a, b)
+          << ", the radius and none " << color_differences(a, none) << ", the cut and none "
+          << color_differences(b, none));
+  CHECK(color_differences(a, again) == 0);  // the bounce is the frame's function
+  CHECK(color_differences(a, b) > 0);       // and the cut takes the instance out of it
+  CHECK(id_differences_of(a, b) == 0);
+}
+
 TEST_CASE("renderer: renderer.sward.contact_m shadows the ground under a field-kind instance") {
   // G249 candidate c (docs/experiments/grass-shadows-g249.md): the sun's contact shadow marched
   // through the visibility buffer. With shadows off, the only shadow is the march's: a ground that
@@ -532,9 +598,9 @@ TEST_CASE("renderer: renderer.sward.contact_m leaves a leaf's own sheet lit from
   // G249's mend (docs/experiments/grass-shadows-g249.md, section 4): a blade lit through itself,
   // seen from its dark side, marches towards the sun behind its own sheet, and every sample whose
   // pixel shows that sheet a little nearer was taken as an occluder, so a backlit blade lost its
-  // translucent sun to itself. One two-sided leaf alone (nothing else is field kind), shadows off so
-  // the march is the only answer, the walk's length and the defaults' 16 steps and 3 cm: from its
-  // sun side and from its dark side the term is 1 on every pixel of it that asks.
+  // translucent sun to itself. One two-sided leaf alone (nothing else is field kind), shadows off
+  // so the march is the only answer, the walk's length and the defaults' 16 steps and 3 cm: from
+  // its sun side and from its dark side the term is 1 on every pixel of it that asks.
   Gpu gpu;
   if (!gpu.ok) {
     MESSAGE("renderer unavailable here: " << gpu.why);

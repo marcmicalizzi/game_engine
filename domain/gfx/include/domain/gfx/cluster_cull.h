@@ -900,6 +900,13 @@ inline constexpr u32 k_ray_mask_drawn_only = k_ray_mask_all & ~k_ray_mask_caster
 // bit but the caster bit. It meets every record the camera met with 0xff — 0xff and an untraced
 // 0xfe — and never a caster's own record, whose mask is the caster bit alone.
 inline constexpr u32 k_ray_mask_camera = k_ray_mask_drawn_only;
+// **The bounce's own bit** (G268; docs/experiments/grass-shadows-g249.md, "8. What the sward's
+// shadows cost"): only in a frame with `k_field_caster_sun_only` (cluster_acceleration.h), whose
+// top-level records then carry bit 2 exactly where they carry the caster bit, except a field-kind
+// caster near the eye, and whose bounce rays trace with it alone (`k_gi_step_bounce_mask`): the
+// sun's rays meet the near blades and the bounce's do not. Every other frame writes and traces
+// the masks above.
+inline constexpr u32 k_ray_mask_bounce = 1u << 2;
 constexpr u32 instance_ray_mask(u32 flags) noexcept {
   return (flags & k_instance_untraced) != 0 ? k_ray_mask_drawn_only : k_ray_mask_all;
 }

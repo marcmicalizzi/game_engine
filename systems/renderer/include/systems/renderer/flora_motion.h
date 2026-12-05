@@ -45,6 +45,7 @@
 #include <core/math/world.h>
 #include <domain/geometry/cluster_file.h>
 #include <domain/geometry/flora_species.h>
+#include <domain/gfx/cluster_acceleration.h>
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/flora_motion.h>
 
@@ -131,6 +132,14 @@ u32 sward_handoff_band_tunable() noexcept;
 // rays (`gfx::TlasReferenceParams::field_caster_m`), and the sun's contact shadow
 // (`renderer.sward.contact_*`, `gfx::ResolveParams::sward_contact_*`).
 f32 sward_caster_m_tunable() noexcept;
+// **What the near blades' shadows cost, and the cut** (G268; grass-shadows-g249.md, "8. What the
+// sward's shadows cost"): a frame's part of the top-level references for the sward's casters — the
+// radius above and, with `renderer.sward.caster_sun_only` (off by default) and a radius,
+// `gfx::k_field_caster_sun_only` — and the flags the frame's bounce sample pass then takes
+// (`gfx::k_gi_step_bounce_mask`, or 0), so the bounce's rays pass the near blades the sun's rays
+// still meet. With the switch off, or the radius 0, both are what they were.
+void sward_casters(gfx::TlasReferenceParams& references) noexcept;
+u32 sward_gi_step_flags(const gfx::TlasReferenceParams& references) noexcept;
 struct SwardContact {
   f32 length_m = 0.0f;  // 0: off
   u32 steps = 16;

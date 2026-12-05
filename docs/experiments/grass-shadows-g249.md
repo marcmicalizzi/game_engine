@@ -362,3 +362,129 @@ thickness at every distance.
 **Both switches on at once** shadow a pixel once: each answer is 0 or 1 and the two are multiplied
 into the sun, so a pixel either shadows is black, a pixel both shadow is black too and no darker, and
 the shadow is the union of the two (held by a case, section 6).
+## 8. What the sward's shadows cost
+
+**Row** G268, batch 85 (2026-12-05). **The owner** (2026-12-04, after walking G237's meadow with
+both switches on): "the 237 with shadows looks good, there's a bit of trailing with the
+accumulation, but the shadows help a lot. performance is obviously going to be the hard one on that
+with so many shadows." The look is accepted; this section is the cost, by pass, and the first cut.
+
+**Setup.** Batch 84's gated `engine-view` (e8400412) copied out, RTX 5090, 3840 x 2160 `--offscreen`
+at the owner's settings (`--raster rt --shadows rt`, the bounce with `gi.guide` and `gi.memory`,
+`reconstruction.accumulation=on`, `shadow.micromaps=true`), flora motion on,
+`renderer.sward.transmission=true`, `renderer.frame.zones=true`, G237's meadow (its cook, the tall
+fescue at 1,024 blades a square metre, 6,081 field instances of eight meshes; a near patch is 1 m
+square, 214 clusters and about 8,300 triangles at its finest) with `--terrain-far 0`, 18 h on its day,
+the coordinator's west view of 2026-12-04 (eye 1.7 m over the trail looking west, towards a low sun)
+held still: `--frames 240 --repeat 3 --warmup 60 --wait-quiet 20`, 720 recorded frames a flight, a
+power file a flight (`nvidia-smi`, the board's power at 500 ms, the samples of the measured frames
+at 90 % utilisation or more; another instrument than the owner's meter on the cable). One GPU lock a
+flight, two minutes between flights. **The machine was not quiet**: other rows' builds and device
+tests on it, others' CPU 40 to 100 % at the flights' ends, so every figure is an upper bound.
+
+**Three interleaved rounds** (off, `caster_m=12`, `contact_m=0.5` with its 16 steps; each cell the
+three flights' medians over their 720 frames, ms):
+
+| Variant | GPU span | resolve | bounce trace (`gi sample`) | bounce fold | primary trace | chain (records, CLAS, BLAS, TLAS) | board W |
+|---|---|---|---|---|---|---|---|
+| off | 14.52, 14.45, 14.95 | 4.05, 4.01, 4.06 | 0.69, 0.69, 0.89 | 0.35, 0.35, 0.30 | 5.70, 5.70, 5.70 | 2.22, 2.22, 2.23 | 404, 406, 397 |
+| (d) 12 m | 17.37, 17.74, 17.82 | 5.95, 5.81, 5.81 | 1.60, 1.82, 1.83 | 0.43, 0.37, 0.37 | 5.69, 5.88, 5.88 | 2.22, 2.22, 2.23 | 417, 406, 405 |
+| (c) 0.5 m | 15.46, 15.56, 14.99 | 4.41, 4.42, 4.50 | 0.96, 0.96, 0.69 | 0.29, 0.29, 0.35 | 5.88, 5.88, 5.69 | 2.22, 2.25, 2.22 | 349, 391, 410 |
+
+The primary trace and the bounce's trace each have two modes in every variant (5.70 or 5.88 ms;
+0.69 or 0.89–0.96 ms), whichever switch is set: the machine's, not the switches'. Every flight built
+75,260 cluster structures a frame, the chain held 978 MB and the device 3,870 MiB in all of them.
+
+- **(d) at 12 m costs 3.0 ms of 14.6** (17.64 against 14.64, the means of three): **the resolve's sun
+  rays 1.8 ms** (4.04 → 5.86) and **the bounce 1.0 ms** (0.76 → 1.75, its fold 0.05 more), and nothing
+  else: it builds nothing (the structures and bytes the same to the cluster), and the pool's posing,
+  the records, the cluster structures and the top-level build do not move (the near blades are built
+  every frame for the picture under `--raster rt`, R110, whether they cast or not). So **the cost is
+  traversal**: rays leaving a sward pixel towards the sun, or in the bounce's cosine directions,
+  through 5–8 mm ribbons at about a thousand a square metre. Section 5's walk read 2.9 ms at a low
+  sun with the same split (resolve 1.25, bounce 1.39); this view puts more of it in the resolve.
+- **(c) costs 0.4 ms**, all in the resolve (4.04 → 4.44 in each round: 0.36, 0.41, 0.44); the span's
+  0.7 includes the two modes above.
+- **The board's watts hardly move with (d)** (402 → 409 W, the means of three), so the near blades'
+  rays are more time at about the same power, not a fuller card: what a traversal that waits on its
+  memory rather than issues would look like, which these figures do not show by themselves.
+
+**Against the radius** (one flight each; the 12 m cell is the rounds' mean; pixels: the share of the
+capture's pixels whose largest channel moves by more than 24 of 255 against the off flight's, whose
+own repeat moves 0.05 %):
+
+| `caster_m` | GPU span | resolve | bounce trace | pixels changed against off | against 20 m |
+|---:|---:|---:|---:|---:|---:|
+| 0 | 14.64 | 4.04 | 0.76 | — | 27.8 % |
+| 4 | 15.04 | 4.37 | 0.89 | 8.8 % | |
+| 8 | 16.77 | 5.55 | 1.41 | 26.0 % | 1.72 % |
+| 12 | 17.64 | 5.86 | 1.75 | 27.3 % | 0.45 % |
+| 20 | 17.70 | 6.07 | 1.78 | 27.8 % | — |
+
+**The cost and the picture both saturate near 12 m** from a standing eye: past it a blade is under a
+pixel at 4K and its shadow lands on blades the eye no longer resolves. 8 m keeps 94 % of 20 m's
+changed pixels at 71 % of its cost; 4 m a third of them at an eighth. The radius is already the
+owner's to set: **8 m is the table's suggestion** for the walk, one figure each and so not a
+measurement of the difference between 8 and 12 m (0.9 ms, one pair). The patches inside the radius
+(derived, the sward's 1 m cells): about 50 at 4 m, 200 at 8, 450 at 12 and 1,250 at 20, minus the
+trail and the pond.
+
+**Against the march's steps** (`contact_m=0.5`, one flight each but 16):
+
+| `contact_steps` | resolve | its cost | pixels changed against off |
+|---:|---:|---:|---:|
+| 8 | 4.31 | 0.27 | 3.4 % |
+| 16 (the default) | 4.44 | 0.40 | 7.1 % |
+| 32 | 4.79 | 0.75 | 12.5 % |
+
+**The march is not converged at 16 steps**: twice the steps finds nearly twice the shadowed pixels
+(32 against 16 moves 4.7 % of the picture, 32 against 8 8.0 %), because a step of 3 cm along the sun
+with a 3 cm thickness skips the thin blades between samples. Fewer steps is no cut while the march's
+answer depends on them that much: the steps and the thickness are a pair to settle on the walk (G270).
+
+**The forest staging** (the first forest window, after R318; the same binary, the staging's models:
+R219's standing pose by the lake, the eye 14 m over the ground, the forest's own launch arguments,
+`--no-lights`, 240 frames three times after 60 of warm-up, the zones, a power file a flight; the
+machine quiet but for the window's own rows). Three interleaved pairs, off against `caster_m=12` with
+`contact_m=0.5`, then each alone once:
+
+| Flight | GPU span | resolve | `gi sample` | board W |
+|---|---|---|---|---|
+| off | 15.60, 15.70, 15.66 | 9.08, 9.10, 9.07 | 0.98, 1.00, 1.00 | 422, 418, 419 |
+| both | 15.76, 15.68, 15.73 | 9.12, 9.08, 9.08 | 1.00, 1.00, 1.00 | 418, 415, 418 |
+| (d) alone | 15.74 | 9.11 | 1.00 | 416 |
+| (c) alone | 15.72 | 9.11 | 1.00 | 420 |
+
+`gi sample` was in one mode in every flight (R318 found two on the walk). **At this pose the switches
+cost nothing measurable** (0.08 ms of span across three pairs, under the resolve's own spread, and
+the resolve 0.01 ms), and **they change nothing in the picture**: the captures of off and of both
+differ by one pixel by more than 8 of 255, as two off flights do. The staging's sward is pre-cooked
+and counted by the flight (2,853 field instances, `flora.field_instances`, and the 4,926 structures a frame are the same in
+every flight); none of its field-kind instances (the sward, the litter) is within 12 m of an eye 14 m
+up, so none became a caster, and the march changed no pixel either. **What the forest
+pays on foot is owed**: the grounded walk with either switch, which the window had no room for
+after R318's 55 minutes and these six flights.
+
+### The first cut: the near blades cast for the sun only
+
+**Chosen by the table**: of (d)'s 3.0 ms, a third is the bounce's rays meeting the near blades, and
+the bounce is the term whose picture least needs them (an indirect ray's occlusion by a blade a few
+metres from the eye is a fraction of a fraction of the light, where the sun's sharp shadow is what
+the owner asked for). The resolve's sun rays, two thirds, are the shadow itself, and the resolve's
+files are not this row's tonight; nothing the records or the pool do costs anything here, so a
+caster posed less often or a radius that follows the sun buys nothing that the radius above does
+not already buy.
+
+`renderer.sward.caster_sun_only` (off; a shortcut, only with `caster_m`): `tlas_references.slang`
+gives every top-level record **bit 2, the bounce's own** (`gfx::k_ray_mask_bounce`), exactly where
+it carries the caster bit (a caster's own record, R140, included), takes it from every other record
+(an untraced one's 0xfe becomes 0xfa), and gives a field-kind caster inside the radius every bit but
+it (0xfb); the bounce's sample pass, told by `gfx::k_gi_step_bounce_mask` in its push flags
+(`GiStepPush::flags`, which the sample passes left zero), traces bit 2 alone instead of the caster
+bit. So the sun's rays (the resolve's, bit 0) meet the near blades as before, the camera's (0xfe)
+see every record they saw, and the bounce's first ray meets exactly what it met with the radius 0.
+What it does not change: where a bounce ray lands, the sun ray it takes there (`shadow_ray_blocked`,
+the caster bit) still meets the near blades, and under `renderer.gi.mode=sky` the sample's ray is
+the shadow rays' query (`shadow_ray_blocked`) and keeps meeting them: the cut is the bounce mode's,
+the owner's. The flag travels in `TlasReferenceParams`' last word, which was its pad (the block stays 128 bytes), and both are set only when the radius is above 0, so
+with the switch off or the radius 0 every record and every ray is the bytes it was.
