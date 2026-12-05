@@ -29,6 +29,10 @@ struct PipelineCacheKeepStats {
   u64 parts_folded = 0;   // part files removed after the file they were merged into was written
   u64 written_bytes = 0;  // bytes the flushes wrote, files and parts
   u64 lost = 0;           // writes that failed: a cache's update lost, never a failure
+  // Time, for the log and a measurement (T292), never a case's check: what the flushes spent
+  // writing, and what the device ends spent merging the file and the process's other kept bytes.
+  u64 write_ns = 0;
+  u64 end_merge_ns = 0;
 };
 
 // This process's counts since it began.

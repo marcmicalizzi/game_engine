@@ -234,29 +234,11 @@ KeptFile* kept_file(Keep& keep, const std::string& path) {
   return nullptr;
 }
 
-constexpr std::string_view k_part_infix = ".part-";
-
-// The part files of `path` in its directory: `<file name>.part-<hex>`. The prefix alone also takes a
-// part's own temporary copy (`<part>.<pid>.<n>.tmp`, `io::write_file_atomic`), another process's
-// write in flight or a killed one's remains, which `sweep_pipeline_cache_temps` does not remove
-// either; roadmap T292 holds the mend (the 27 hexadecimal digits `part_file_name` gives and nothing
-// after them).
-Vector<std::string> part_files(const std::string& path) {
-  Vector<std::string> out;
-  const std::string dir(io::parent_path(path));
-  std::string prefix(io::file_name(path));
-  prefix.append(k_part_infix);
-  Vector<io::DirEntry> entries;
-  if (dir.empty() || io::list_directory(dir, entries) != io::Status::Ok) return out;
-  for (const io::DirEntry& e : entries)
-    if (!e.is_directory && e.name.starts_with(prefix)) out.push_back(io::join_path(dir, e.name));
-  std::sort(out.begin(), out.end());
-  return out;
-}
-
 // A part's name: the keep's own address and the time in microseconds, as hexadecimal. The address
 // tells two executables apart, not two processes of one (Windows places an image at one address for
-// every process of a boot), so between parts of one executable the time is what differs.
+// every process of a boot), so between parts of one executable the time is what differs. Exactly
+// `k_pipeline_cache_part_digits` digits, which is what `pipeline_cache_parts` lists as a part and
+// nothing else (T292: a part's own temporary copy is never one).
 std::string part_file_name(const std::string& path, const Keep& keep) {
   const u64 now = static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
                                        std::chrono::system_clock::now().time_since_epoch())
@@ -267,7 +249,7 @@ std::string part_file_name(const std::string& path, const Keep& keep) {
   std::snprintf(hex, sizeof(hex), "%016llx%011llx", static_cast<unsigned long long>(token),
                 static_cast<unsigned long long>(now & 0xfffffffffffull));
   std::string out = path;
-  out.append(k_part_infix);
+  out.append(k_pipeline_cache_part_infix);
   out.append(hex);
   return out;
 }
@@ -277,7 +259,12 @@ u32 flush_keep(Keep& keep) noexcept {
   u32 written = 0;
   for (KeptFile& f : keep.files) {
     if (!f.unwritten || f.bytes.empty()) continue;
+    const i64 start = time::monotonic_ns();
+    const auto timed = [&keep, start] {
+      keep.stats.write_ns += static_cast<u64>(time::monotonic_ns() - start);
+    };
     if (file_stamp(f.path) == f.published && write_pipeline_cache_file(f.path, f.bytes)) {
+      timed();
       ++keep.stats.written;
       keep.stats.written_bytes += f.bytes.size();
       ++written;
@@ -288,7 +275,9 @@ u32 flush_keep(Keep& keep) noexcept {
       // Another process published since this one last merged, or a reader held the file through
       // the rename's retries (pipeline_cache.h): the file stays, and this process's cache goes
       // beside it for the next device to merge, since it is the whole process's and not one case's.
-      if (!write_pipeline_cache_file(part_file_name(f.path, keep), f.bytes)) {
+      const bool part_written = write_pipeline_cache_file(part_file_name(f.path, keep), f.bytes);
+      timed();
+      if (!part_written) {
         ++keep.stats.lost;
         continue;
       }
@@ -373,7 +362,7 @@ bool open_from_keep(Handles& h, PipelineCacheReport& report, DeviceKeep& keep_st
 // one device kept anything); they are what the file holds, so nothing is unwritten.
 void note_opened(Handles& h, const PipelineCacheReport& report, const FileStamp& stamp,
                  DeviceKeep& keep_state, std::string&& bytes) {
-  for (const std::string& part : part_files(report.path)) {
+  for (const std::string& part : pipeline_cache_parts(report.path)) {
     if (merge_published_pipeline_cache(h, part) != 0) keep_state.parts.push_back(part);
   }
   keep_state.must_keep = !keep_state.parts.empty();
@@ -476,6 +465,7 @@ bool keep_at_end(const Handles& h, PipelineCacheReport& report, DeviceKeep& keep
     f = &keep.files[keep.files.size() - 1];
     f->path = report.path;
   }
+  const i64 merge_start = time::monotonic_ns();
   if (f->generation != keep_state.generation && !f->bytes.empty())
     (void)merge_pipeline_cache_bytes(h, f->bytes);
   const FileStamp now = file_stamp(report.path);
@@ -483,6 +473,8 @@ bool keep_at_end(const Handles& h, PipelineCacheReport& report, DeviceKeep& keep
     (void)merge_published_pipeline_cache(h, report.path);
     f->published = now;
   }
+  const u64 merge_ns = static_cast<u64>(time::monotonic_ns() - merge_start);
+  keep.stats.end_merge_ns += merge_ns;
   size_t size = 0;
   if (vkGetPipelineCacheData(h.device, h.pipeline_cache, &size, nullptr) != VK_SUCCESS)
     return false;
@@ -504,7 +496,8 @@ bool keep_at_end(const Handles& h, PipelineCacheReport& report, DeviceKeep& keep
   keep.stats.kept += 1;
   cache_bytes = size;
   ENGINE_LOG_INFO(log_device, "pipeline cache kept for the process's end",
-                  log::field("path", report.path), log::field("bytes", static_cast<u64>(size)));
+                  log::field("path", report.path), log::field("bytes", static_cast<u64>(size)),
+                  log::field("merge_ms", static_cast<f64>(merge_ns) / 1e6));
   return true;
 }
 
@@ -654,17 +647,24 @@ bool Device::save_pipeline_cache() noexcept {
     return keep_at_end(h, impl_->pipeline_cache, impl_->keep, impl_->cache_bytes);
   }
   if (size <= impl_->cache_bytes) return true;
-  // What other devices published since this one loaded joins it before it writes (T269).
+  // What other devices published since this one loaded joins it before it writes (T269). Timed
+  // for the log (T292: engine-view's end merges its file, 119 to 460 MB on the forest).
+  const i64 merge_start = time::monotonic_ns();
   if (const u64 merged = merge_published_pipeline_cache(h, impl_->pipeline_cache.path); merged != 0)
     ENGINE_LOG_INFO(log_device, "pipeline cache: the published file merged before the write",
-                    log::field("path", impl_->pipeline_cache.path), log::field("bytes", merged));
+                    log::field("path", impl_->pipeline_cache.path), log::field("bytes", merged),
+                    log::field("ms", static_cast<f64>(time::monotonic_ns() - merge_start) / 1e6));
   std::string bytes;
   if (!pipeline_cache_data(bytes)) return false;
+  const i64 write_start = time::monotonic_ns();
   if (!write_pipeline_cache_file(impl_->pipeline_cache.path, bytes)) {
     ENGINE_LOG_WARN(log_device, "pipeline cache not saved",
                     log::field("path", impl_->pipeline_cache.path));
     return false;
   }
+  ENGINE_LOG_INFO(log_device, "pipeline cache written",
+                  log::field("bytes", static_cast<u64>(bytes.size())),
+                  log::field("ms", static_cast<f64>(time::monotonic_ns() - write_start) / 1e6));
   pipeline_cache_saved(bytes.size());
   return true;
 }

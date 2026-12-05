@@ -118,9 +118,9 @@ back when it grew.
   published since the host loaded, until that process writes again; the host's own device end
   merges as every device's does. engine-view writes only at its device's end, after its frame loop
   has returned, so the merge (reading and merging its file, about 119 MB on the forest) is outside
-  every frame and outside `engine_view.frame_loop`'s count. What that merge costs on a file that
-  size is still an estimate (tens of milliseconds and more): T272 changed the mechanism instead of
-  timing it, and T292 owns the number.
+  every frame and outside `engine_view.frame_loop`'s count. What that merge costs is measured below
+  ("What the ends cost", T292), and the device's log says it for every end (`ms` on the merge's
+  line and on `pipeline cache written`).
 - **What a cache holds is a hint, never an answer**: the driver looks a pipeline up by its own key
   over everything the create call says and compiles on a miss, so a file can make a creation faster
   and never different. The cases draw with the pipelines the tree builds; nothing is skipped.
@@ -253,10 +253,17 @@ at 128 MB. So T272 changed the mechanism rather than the gate (`pipeline_keep.h`
   write, not held through it, so a publish that lands during this process's own write (a file of
   tens of megabytes, a fraction of a second) is replaced unmerged — a lost update, a later compile;
   each part is a whole process's cache, of the file's size, and nothing bounds how many stand at
-  once but a process that merged them winning its write; and the listing of parts also takes a
-  part's own temporary copy (`<part>.<pid>.<n>.tmp`), another process's write in flight or a killed
-  one's remains, which the sweep of temporary copies does not remove either. The last is a defect
-  of the code and T292 holds its mend, before a gate names a run's directory.
+  once but a process that merged them winning its write. **A part is its own name and nothing
+  after** (T292): the listing used to take every name that began `<file>.part-`, so a part's own
+  temporary copy (`<part>.<pid>.<n>.tmp`), another process's write in flight or a killed one's
+  remains, was merged past a header check and removed by the next write before its writer renamed
+  it, and the sweep of temporary copies left a killed part's copy for ever. Now
+  `gfx::pipeline_cache_parts` takes `<file>.part-` and exactly the 27 lower-case hexadecimal digits a
+  part is named with (`is_pipeline_cache_part`), so a process removes only parts it merged, which
+  were whole when it listed them; and the sweep takes a part's copy by its age as it takes a file's.
+  `pipeline cache: a part is its own name, its temporary copy swept by age and never merged` holds
+  both without a device, and the keep's case below puts a whole copy in flight beside a part and
+  holds that the next device does not merge it and the next write does not remove it.
 - **What it holds**: a test process keeps one copy of each file it touched for its life (the
   renderer's 48 MB, the water's 81 MB at the measured size), where a device's end held about three
   times the file for a moment before; outside a run's directory nothing changed, and engine-view,
@@ -284,6 +291,39 @@ at 128 MB. So T272 changed the mechanism rather than the gate (`pipeline_keep.h`
   file whose time moved before the flush is left as it was and a part written beside it, which the
   next device merges and the next flush folds and removes. Without the keep's branch at a device's
   end the case fails at its first check of the file (`a device's end wrote the run's file`).
+
+## What the ends cost
+
+Roadmap T292 (batch 85, the night of 2026-12-04, `msvc-debug`, about 01:10 on a machine shared with
+other rows' builds: every figure an upper bound). Measured by the case `pipeline cache: measured, a
+device end's merge and a process end's write on a file`, which runs only when
+`ENGINE_PIPELINE_CACHE_MEASURE` names a cache file of the device's (otherwise it says so and
+passes), on engine-view's own file for the forest, read and never written: **459 MB** by then
+(T272 quoted about 119 MB; the file is keyed by the driver and grows with every pipeline the
+forest's loads have made on it, and this driver's was last written on 2026-12-04). The device's log lines say the same for every end in any run
+(`ms` on `the published file merged before the write` and on `pipeline cache written`,
+`merge_ms` on `kept for the process's end`).
+
+| what | bytes | ms (each run) |
+|---|---:|---|
+| a process end's write (the file's bytes cut to T272's sizes) | 29 MiB | 46.6, 57.4, 42.5 |
+| | 58 MiB | 112.2, 103.4, 142.8 |
+| | 81 MiB | 191.8, 120.5, 131.4 |
+| a device end in an options directory (engine-view's): the published file merged | 459 MB | 617.6, 601.9 |
+| the same end: the file written | 459 MB | 645.4, 642.5 |
+| the same end, whole (merge, the driver's data read back, write) | 459 MB | 1,523.7, 1,483.7 |
+| a device end in a run's directory, a file published meanwhile merged | 459 MB | 556.8 |
+| that process's end writing it once | 459 MB | 611.8 |
+
+So a write runs at about 0.5 to 0.7 GB/s here and a merge at about 0.8 GB/s, both linear in the
+file: **a test process's end spends 0.05 to 0.2 s on the files T272's parts wrote**, which is
+nothing beside a part's minutes, and a device end that merges (the first device of a process to see
+a file another process published) about as long again. **engine-view's end on the forest spends
+about 1.5 s on its 459 MB file**, after its frame loop and outside every frame; a run of
+engine-views under a test (the end-to-end set) pays it once a process. The drive's own counters over
+the case (`tools/disk-writes.ps1`, 150 s at 5 s) read 27 GB written to the system drive by the
+machine, other rows' builds, and could not see the test process (a process shorter than its
+samples); the case's own count is 1.9 GB (the nine cut writes and three whole files).
 
 ## The gate's lines
 
@@ -319,8 +359,8 @@ Remove-Item -LiteralPath (Join-Path $Logs "$Batch-pipeline-cache") -Recurse -For
 (the run then keeps no cache, as before). The Linux containers have no driver and need nothing; the
 GPU server's leg can set the same variable in its own run.
 
-**They wait for T292** (the independent read of T272): the part listing's hole above is mended and
-built first, and no night has run what a gate's wave one is, three presets' suites at once with
+**They wait for T292** (the independent read of T272): the part listing's hole above is mended
+(batch 85), and no night has run what a gate's wave one is, three presets' suites at once with
 `msvc-debug` and `msvc-no-ecs` sharing every executable's file, which is where processes race for
 the file and part files would stand. On T272's own numbers the lines save a gate seconds while the
 driver's folder still holds the family (the misses' time 13.9 s against 2.2 s over seven parts) and

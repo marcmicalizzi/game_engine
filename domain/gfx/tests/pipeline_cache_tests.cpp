@@ -4,6 +4,7 @@
 // shader that writes the same bytes through a cached pipeline as through a fresh one.
 #include "raster_path.h"
 
+#include <core/time/time.h>
 #include <domain/gfx/backend/vulkan/vulkan.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/pipeline_batch.h>
@@ -15,6 +16,7 @@
 #include <test_environment.h>
 #include <test_temp_dir.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -429,6 +431,13 @@ TEST_CASE("pipeline cache: a run's directory is written once a process, a newer 
   std::string after;
   REQUIRE(io::read_file(path, after) == io::Status::Ok);
   CHECK(after == published);
+  // Another process's part in flight beside it (T292): its temporary copy, whole and with this
+  // device's header, as `io::write_file_atomic` leaves it just before the rename. It is not a part:
+  // the next device does not merge it and the next write does not remove it under its writer.
+  const Vector<std::string> parts = gfx::pipeline_cache_parts(path);
+  REQUIRE(parts.size() == 1);
+  const std::string in_flight = parts[0] + ".4242.0.tmp";
+  REQUIRE(io::write_file(in_flight, published) == io::Status::Ok);
   {
     gfx::Device device;
     REQUIRE(gfx_test::open_device(device));
@@ -438,10 +447,118 @@ TEST_CASE("pipeline cache: a run's directory is written once a process, a newer 
   now = gfx::pipeline_cache_keep_stats();
   CHECK(now.written - before.written == 2);
   CHECK(now.parts_folded - before.parts_folded == 1);
+  CHECK_MESSAGE(io::exists(in_flight), "a write removed another process's part before its rename");
+  REQUIRE(io::remove_file(in_flight) == io::Status::Ok);
   Vector<io::DirEntry> entries;
   REQUIRE(io::list_directory(std::string(io::parent_path(path)), entries) == io::Status::Ok);
   CHECK(entries.size() == 1);  // the file; the part folded into it is gone
   CHECK(now.lost == before.lost);
+}
+
+// **What the ends cost on a file of a run's and of engine-view's size** (T292; a measurement, never
+// a check, so it runs only when ENGINE_PIPELINE_CACHE_MEASURE names a cache file of this device's,
+// read and never written, and otherwise says so and passes): the process end's write at the sizes
+// T272's parts wrote (29, 58 and 81 MB, the file's own bytes cut, three times each); a device end
+// in an options directory (engine-view's) merging the whole published file and writing it, twice;
+// and in a run's directory a device end merging a file another process published and the process's
+// end writing it once. Every time is printed and also in the device's log lines; nothing is
+// asserted on a clock. docs/ci/a-runs-pipeline-cache.md, "What the ends cost", has the numbers.
+namespace {
+std::string measure_file() {
+#if defined(_WIN32)
+  char* v = nullptr;
+  std::size_t size = 0;
+  std::string out;
+  if (_dupenv_s(&v, &size, "ENGINE_PIPELINE_CACHE_MEASURE") == 0 && v != nullptr) out = v;
+  std::free(v);
+  return out;
+#else
+  const char* v = std::getenv("ENGINE_PIPELINE_CACHE_MEASURE");
+  return v != nullptr ? std::string(v) : std::string();
+#endif
+}
+f64 ms_since(i64 start) { return static_cast<f64>(time::monotonic_ns() - start) / 1e6; }
+}  // namespace
+
+TEST_CASE("pipeline cache: measured, a device end's merge and a process end's write on a file") {
+  const std::string source = measure_file();
+  if (source.empty()) {
+    MESSAGE("ENGINE_PIPELINE_CACHE_MEASURE names no file: nothing measured");
+    return;
+  }
+  std::string bytes;
+  REQUIRE(io::read_file(source, bytes) == io::Status::Ok);
+  const test::TempDir tmp("gfx_pipeline_cache_measure");
+  REQUIRE(tmp.ok());
+  for (const u64 mb : {u64{29}, u64{58}, u64{81}}) {
+    const std::string_view cut = std::string_view(bytes).substr(
+        0, static_cast<usize>(std::min<u64>(mb << 20, bytes.size())));
+    for (u32 rep = 0; rep < 3; ++rep) {
+      const i64 start = time::monotonic_ns();
+      REQUIRE(gfx::write_pipeline_cache_file(tmp.file("writes/w.bin"), cut));
+      MESSAGE("process end's write: " << cut.size() << " bytes in " << ms_since(start) << " ms");
+    }
+  }
+  REQUIRE(io::remove_file(tmp.file("writes/w.bin")) == io::Status::Ok);
+
+  // An options directory, as engine-view's: the end merges the whole file, then writes it.
+  gfx::DeviceOptions options;
+  options.pipeline_cache_dir = tmp.file("options");
+  std::string path;
+  {
+    const test::ScopedEnv cache_on(test::k_pipeline_cache_env, "1");
+    {
+      gfx::Device device;
+      if (!gfx_test::open_device(device, options)) return;
+      path = device.pipeline_cache().path;
+    }
+    if (io::file_name(path) != io::file_name(source)) {
+      MESSAGE("the file is not this device's (" << io::file_name(path)
+                                                << "): nothing more measured");
+      return;
+    }
+    REQUIRE(gfx::write_pipeline_cache_file(path, bytes));
+    for (u32 rep = 0; rep < 2; ++rep) {
+      gfx::Device device;
+      REQUIRE(gfx_test::open_device(device, options));
+      CHECK(device.pipeline_cache().loaded);
+      (void)fill_pipeline(device, 7100 + rep);
+      const i64 start = time::monotonic_ns();
+      REQUIRE(device.save_pipeline_cache());
+      MESSAGE("device end, options directory: merged "
+              << device.pipeline_cache().loaded_bytes << " bytes and wrote "
+              << device.pipeline_cache().saved_bytes << " in " << ms_since(start) << " ms");
+    }
+  }
+  REQUIRE(io::remove_file(path) == io::Status::Ok);
+
+  // A run's directory: another process publishes while the device lives, so its end merges the
+  // whole file; the process's end then writes it once.
+  (void)gfx::flush_pipeline_cache_keep();
+  const std::string run = tmp.file("run");
+  const test::ScopedEnv in_run(test::k_pipeline_cache_env, run);
+  const std::string run_path = io::join_path(run, io::file_name(source));
+  REQUIRE(gfx::write_pipeline_cache_file(run_path, bytes));
+  const gfx::PipelineCacheKeepStats before = gfx::pipeline_cache_keep_stats();
+  {
+    gfx::Device device;
+    REQUIRE(gfx_test::open_device(device));
+    REQUIRE(device.pipeline_cache().path == run_path);
+    (void)fill_pipeline(device, 7200);
+    std::error_code ec;
+    const std::filesystem::path native(run_path);
+    std::filesystem::last_write_time(
+        native, std::filesystem::last_write_time(native, ec) + std::chrono::hours(1), ec);
+    REQUIRE_FALSE(ec);
+  }
+  const gfx::PipelineCacheKeepStats ended = gfx::pipeline_cache_keep_stats();
+  CHECK(gfx::flush_pipeline_cache_keep() == 1);
+  const gfx::PipelineCacheKeepStats flushed = gfx::pipeline_cache_keep_stats();
+  CHECK(flushed.written - before.written == 1);
+  MESSAGE("run's directory: the device end merged in "
+          << static_cast<f64>(ended.end_merge_ns - before.end_merge_ns) / 1e6
+          << " ms; the process end wrote " << (flushed.written_bytes - ended.written_bytes)
+          << " bytes in " << static_cast<f64>(flushed.write_ns - ended.write_ns) / 1e6 << " ms");
 }
 
 // **The write off a call's path** (T239; pipeline_cache.h, `PipelineCacheWriter`): held by counts,
@@ -523,6 +640,69 @@ TEST_CASE("pipeline cache: a crash's temporary file is swept by its age, and not
   for (u32 i = 1; i < 4; ++i)
     CHECK(io::exists(io::join_path(dir, names[i])));
   CHECK(gfx::sweep_pipeline_cache_temps(tmp.file("missing"), 0) == 0);
+}
+
+// **A part is its own name and nothing after** (T292; pipeline_cache.h, `pipeline_cache_parts`):
+// the listing a device merges at its open, and whose entries the next write removes, takes
+// `<file>.part-` and the 27 lower-case hexadecimal digits, and never a part's own temporary copy
+// (another process's write in flight: merged half-written, and removed under its writer before the
+// rename), a name one digit short or long, another file's part, or a directory. The sweep takes a
+// part's copy by its age as it takes a file's, and never the part itself. CPU only.
+TEST_CASE(
+    "pipeline cache: a part is its own name, its temporary copy swept by age and never merged") {
+  const test::TempDir tmp("gfx_pipeline_cache_parts");
+  REQUIRE(tmp.ok());
+  const std::string dir = tmp.file("pipeline-cache");
+  REQUIRE(io::make_directories(dir) == io::Status::Ok);
+  const std::string file = "10de-2b85-9b460000.bin";
+  const std::string digits = "9e3779b97f4a7c150001a2b3c4d5e";  // 16 + 11, as part_file_name gives
+  REQUIRE(digits.size() == 29);
+  const std::string part_a = file + ".part-" + digits.substr(0, 27);
+  const std::string part_b = file + ".part-" + digits.substr(2, 27);
+  const std::string copy = part_a + ".4242.0.tmp";  // a part's write in flight, or a kill's remains
+  const char* not_parts[] = {
+      "10de-2b85-9b460000.bin.part-9e3779b97f4a7c150001a2b3c4",    // 26 digits
+      "10de-2b85-9b460000.bin.part-9e3779b97f4a7c150001a2b3c4d5",  // 28
+      "10de-2b85-9b460000.bin.part-9E3779B97F4A7C150001A2B3C4F",   // upper case (27)
+      "10de-2b85-9b460000.bin.part-9e3779b97f4a7c150001a2b3c4g",   // not hexadecimal (27)
+      "10de-2b85-9a4a8000.bin.part-9e3779b97f4a7c150001a2b3c4d",   // another file's part
+      "10de-2b85-9b460000.bin.4242.0.tmp",                         // the file's own copy
+  };
+  for (const std::string& name : {file, part_a, part_b, copy})
+    REQUIRE(io::write_file(io::join_path(dir, name), "x") == io::Status::Ok);
+  for (const char* name : not_parts)
+    REQUIRE(io::write_file(io::join_path(dir, name), "x") == io::Status::Ok);
+  REQUIRE(io::make_directories(io::join_path(dir, file + ".part-" + digits.substr(1, 27))) ==
+          io::Status::Ok);
+
+  CHECK(gfx::is_pipeline_cache_part(file, part_a));
+  CHECK_FALSE(gfx::is_pipeline_cache_part(file, copy));
+  CHECK_FALSE(gfx::is_pipeline_cache_part(file, file));
+  CHECK_FALSE(gfx::is_pipeline_cache_part("", ".part-" + digits.substr(0, 27)));
+  for (const char* name : not_parts)
+    CHECK_FALSE_MESSAGE(gfx::is_pipeline_cache_part(file, name), name);
+
+  const Vector<std::string> parts = gfx::pipeline_cache_parts(io::join_path(dir, file));
+  REQUIRE(parts.size() == 2);
+  CHECK(io::file_name(parts[0]) == std::min(part_a, part_b));
+  CHECK(io::file_name(parts[1]) == std::max(part_a, part_b));
+  CHECK(gfx::pipeline_cache_parts(tmp.file("missing/10de-2b85-9b460000.bin")).empty());
+
+  // The sweep: a part's copy younger than the age stays (it may be a write in flight), an older one
+  // goes with the file's own copy, and the parts and everything else stay.
+  io::FileInfo info;
+  REQUIRE(io::stat_file(io::join_path(dir, copy), info) == io::Status::Ok);
+  CHECK(gfx::sweep_pipeline_cache_temps(dir, info.modified_unix_ms + 60 * 1000) == 0);
+  CHECK(io::exists(io::join_path(dir, copy)));
+  CHECK(gfx::sweep_pipeline_cache_temps(
+            dir, info.modified_unix_ms + gfx::k_pipeline_cache_temp_age_ms + 60 * 1000) == 2);
+  CHECK_FALSE(io::exists(io::join_path(dir, copy)));
+  CHECK_FALSE(io::exists(io::join_path(dir, "10de-2b85-9b460000.bin.4242.0.tmp")));
+  for (const std::string& name : {file, part_a, part_b})
+    CHECK(io::exists(io::join_path(dir, name)));
+  for (u32 i = 0; i < 5; ++i)
+    CHECK(io::exists(io::join_path(dir, not_parts[i])));
+  CHECK(gfx::pipeline_cache_parts(io::join_path(dir, file)).size() == 2);
 }
 
 // The batch (pipeline_batch.h; gfx.md, "Pipelines created in parallel"; R149): inside it a create

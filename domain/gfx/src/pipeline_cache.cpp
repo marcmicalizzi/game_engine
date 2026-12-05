@@ -2,6 +2,7 @@
 #include <domain/gfx/pipeline_cache.h>
 #include <foundation/io/vfs.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -58,8 +59,19 @@ bool write_pipeline_cache_file(std::string_view path, std::string_view bytes) no
 
 namespace {
 
+// The 27 lower-case hexadecimal digits a part's name ends with (device.cpp, `part_file_name`:
+// "%016llx%011llx"), and nothing else.
+bool is_part_digits(std::string_view digits) noexcept {
+  if (digits.size() != k_pipeline_cache_part_digits) return false;
+  for (const char c : digits) {
+    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+  }
+  return true;
+}
+
 // `<anything>.bin.<digits>.<digits>.tmp`: the name `io::write_file_atomic` gives a cache file's
-// temporary copy (its pid and a counter).
+// temporary copy (its pid and a counter); and `<anything>.bin.part-<27 hex>.<digits>.<digits>.tmp`,
+// a part file's (T292), which a killed process leaves as readily.
 bool is_cache_temp(std::string_view name) noexcept {
   constexpr std::string_view k_tail = ".tmp";
   if (!name.ends_with(k_tail)) return false;
@@ -72,10 +84,33 @@ bool is_cache_temp(std::string_view name) noexcept {
     }
     name = name.substr(0, dot);
   }
-  return name.ends_with(".bin");
+  if (name.ends_with(".bin")) return true;
+  const usize infix = name.rfind(k_pipeline_cache_part_infix);
+  return infix != std::string_view::npos && name.substr(0, infix).ends_with(".bin") &&
+         is_part_digits(name.substr(infix + k_pipeline_cache_part_infix.size()));
 }
 
 }  // namespace
+
+bool is_pipeline_cache_part(std::string_view file_name, std::string_view name) noexcept {
+  return !file_name.empty() && name.size() > file_name.size() && name.starts_with(file_name) &&
+         name.substr(file_name.size()).starts_with(k_pipeline_cache_part_infix) &&
+         is_part_digits(name.substr(file_name.size() + k_pipeline_cache_part_infix.size()));
+}
+
+Vector<std::string> pipeline_cache_parts(std::string_view path) {
+  Vector<std::string> out;
+  const std::string_view dir = io::parent_path(path);
+  const std::string_view file = io::file_name(path);
+  Vector<io::DirEntry> entries;
+  if (dir.empty() || io::list_directory(dir, entries) != io::Status::Ok) return out;
+  for (const io::DirEntry& e : entries) {
+    if (!e.is_directory && is_pipeline_cache_part(file, e.name))
+      out.push_back(io::join_path(dir, e.name));
+  }
+  std::sort(out.begin(), out.end());
+  return out;
+}
 
 u32 sweep_pipeline_cache_temps(std::string_view dir, i64 now_unix_ms) noexcept {
   Vector<io::DirEntry> entries;

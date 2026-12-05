@@ -18,6 +18,7 @@
 // without a device.
 
 #include <core/base/types.h>
+#include <core/containers/vector.h>
 
 #include <memory>
 #include <span>
@@ -68,12 +69,25 @@ bool write_pipeline_cache_file(std::string_view path, std::string_view bytes) no
 
 // **A write a crash left behind** (T239): `io::write_file_atomic` writes `<file>.<pid>.<n>.tmp`
 // beside the file and renames it, so a process that ended between the two leaves the temporary
-// file. Removes every `*.bin.<digits>.<digits>.tmp` in `dir` last written more than
+// file. Removes every `*.bin.<digits>.<digits>.tmp` in `dir`, and every part file's copy
+// (`*.bin.part-<27 hex>.<digits>.<digits>.tmp`, T292), last written more than
 // `k_pipeline_cache_temp_age_ms` before `now_unix_ms` — by age rather than by its pid, since a pid
 // is reused and a write in flight lasts well under a second — and returns how many it removed.
 // The device calls it when it opens its cache; nothing else in `dir` is touched.
 inline constexpr i64 k_pipeline_cache_temp_age_ms = 10 * 60 * 1000;
 u32 sweep_pipeline_cache_temps(std::string_view dir, i64 now_unix_ms) noexcept;
+
+// **A part file** (T272, T292; pipeline_keep.h): `<file name>.part-` and then exactly the 27
+// lower-case hexadecimal digits a part's name is given, and nothing after them. A name that only
+// begins so is not a part: `<part>.<pid>.<n>.tmp` is a part's own temporary copy, another process's
+// write in flight or a killed one's remains, and a part listed with it would be merged half-written
+// past a header check and removed under its writer before the rename. `name` is a bare file name.
+inline constexpr std::string_view k_pipeline_cache_part_infix = ".part-";
+inline constexpr usize k_pipeline_cache_part_digits = 27;
+bool is_pipeline_cache_part(std::string_view file_name, std::string_view name) noexcept;
+// The part files of the cache file `path` in its directory, sorted; empty when there are none or
+// the directory cannot be listed.
+Vector<std::string> pipeline_cache_parts(std::string_view path);
 
 // **The cache written off a call's path** (T239; gfx.md, "The pipeline cache"). A host whose
 // calls make pipelines takes the driver's bytes on its own thread (`Device::pipeline_cache_data`),
