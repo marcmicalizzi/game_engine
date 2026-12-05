@@ -284,6 +284,52 @@ Test-That 'a start this tree has no target for (a Windows probe on Linux) is not
   ((Get-AffectedTargets -Modules @('gfx') -Available $startNinja) -join ',') -eq 'engine_gfx,engine_gfx_tests'
 }
 
+# What the tree check reads of a listing: each module test (`<m>`, `<m>.<part>`, `bench.<m>`), how
+# many of them carry a command and how many name a target, and the targets that are not the
+# module's own (-Own: module name to its own targets and starts). Counting the commands is what
+# makes a green mean something: a listing whose `add_test` lines read with no words (a CMake format
+# the reader does not know, a regex slip, a `NOT_AVAILABLE` branch) reads every test and checks
+# none, which is how CTest's own listing passed the probe before T264 read the CTest files.
+function Read-TreeTests([string]$Listing, $Own, [string[]]$Targets, [string]$BuildDir) {
+  $candidates = New-Object System.Collections.Generic.List[object]
+  $count = 0; $withCommand = 0; $withHelper = 0
+  if ($Listing -and $Listing.Trim()) {
+    foreach ($test in @(($Listing | ConvertFrom-Json).tests)) {
+      if (-not $test) { continue }
+      $name = [string]$test.name
+      $module = if ($name -match '^bench\.(.+)$') { $Matches[1] } else { ($name -split '\.')[0] }
+      if (-not $Own.ContainsKey($module)) { continue }
+      $count++
+      if (@($test.command | Where-Object { $_ }).Count -gt 0) { $withCommand++ }
+      $one = @{ kind = 'ctestInfo'; tests = @($test) } | ConvertTo-Json -Depth 32
+      $helpers = @(Get-TestHelperTargets -Json $one -Filter $null -Available $Targets -BuildDir $BuildDir)
+      if ($helpers.Count -gt 0) { $withHelper++ }
+      foreach ($helper in $helpers) {
+        if (-not $Own[$module].Contains($helper)) { $candidates.Add([pscustomobject]@{ Test = $name; Module = $module; Helper = $helper }) }
+      }
+    }
+  }
+  return [pscustomobject]@{ Read = $count; WithCommand = $withCommand; WithHelper = $withHelper; Candidates = $candidates }
+}
+# The check passes only when it read module tests, every one with a command, and some naming a target.
+function Test-TreeRead($Counted) { $Counted.Read -gt 0 -and $Counted.WithCommand -eq $Counted.Read -and $Counted.WithHelper -gt 0 }
+
+$cannedOwn = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+$cannedSet = New-Object System.Collections.Generic.HashSet[string] ([StringComparer]::Ordinal)
+foreach ($n in @('engine_gfx', 'engine_gfx_tests')) { [void]$cannedSet.Add($n) }
+$cannedOwn['gfx'] = $cannedSet
+$cannedTargets = @('engine_gfx', 'engine_gfx_tests')
+$cannedRead = '{"kind":"ctestInfo","tests":[{"name":"gfx","command":["X:/b/bin/engine_gfx_tests.exe"]},{"name":"lint.banned_patterns","command":["pwsh"]}]}'
+$cannedBlind = '{"kind":"ctestInfo","tests":[{"name":"gfx","command":[]},{"name":"bench.gfx"}]}'
+$counted = Read-TreeTests -Listing $cannedRead -Own $cannedOwn -Targets $cannedTargets -BuildDir 'X:/b'
+Test-That 'the tree check counts a module test with a command naming its own target, and not a test that is no module''s' {
+  $counted.Read -eq 1 -and $counted.WithCommand -eq 1 -and $counted.WithHelper -eq 1 -and $counted.Candidates.Count -eq 0 -and (Test-TreeRead $counted)
+}
+$counted = Read-TreeTests -Listing $cannedBlind -Own $cannedOwn -Targets $cannedTargets -BuildDir 'X:/b'
+Test-That 'the tree check fails a listing whose module tests carry no command, though it finds no stray' {
+  $counted.Read -eq 2 -and $counted.WithCommand -eq 0 -and $counted.WithHelper -eq 0 -and $counted.Candidates.Count -eq 0 -and -not (Test-TreeRead $counted)
+}
+
 # The configured tree (T264): the fixture above holds the rule, and this holds the declarations.
 # Every target a test named `<m>`, `<m>.<part>` or `bench.<m>` runs, read from the tree's CTest
 # files (Get-CTestCommands: CTest's own listing leaves out an executable not built yet), is `<m>`'s library, archive, tests or bench, or is in `<m>`'s
@@ -311,21 +357,9 @@ if (-not $treeReady) {
     $own[[string]$treeRow.name] = $treeSet
   }
   $strays = New-Object System.Collections.Generic.List[string]
-  $treeCandidates = New-Object System.Collections.Generic.List[object]
-  $read = 0
-  if ($listingCode -eq 0 -and $treeListing.Trim()) {
-    foreach ($treeTest in @(($treeListing | ConvertFrom-Json).tests)) {
-      if (-not $treeTest) { continue }
-      $treeTestName = [string]$treeTest.name
-      $treeModule = if ($treeTestName -match '^bench\.(.+)$') { $Matches[1] } else { ($treeTestName -split '\.')[0] }
-      if (-not $own.ContainsKey($treeModule)) { continue }
-      $read++
-      $treeOne = @{ kind = 'ctestInfo'; tests = @($treeTest) } | ConvertTo-Json -Depth 32
-      foreach ($treeHelper in @(Get-TestHelperTargets -Json $treeOne -Filter $null -Available $treeTargets -BuildDir $BuildDir)) {
-        if (-not $own[$treeModule].Contains($treeHelper)) { $treeCandidates.Add([pscustomobject]@{ Test = $treeTestName; Module = $treeModule; Helper = $treeHelper }) }
-      }
-    }
-  }
+  $treeRead = Read-TreeTests -Listing $(if ($listingCode -eq 0) { $treeListing } else { '' }) -Own $own -Targets $treeTargets -BuildDir $BuildDir
+  $treeCandidates = $treeRead.Candidates
+  $read = $treeRead.Read
   # A name that is not a target's own may be a phony alias Ninja writes for a target's file (on
   # Linux an app's OUTPUT name, `engine-host`, for engine_engine_host's bin/engine-host): it is the
   # same target when ninja's query gives it the same file as one of the module's own or its starts.
@@ -368,7 +402,9 @@ if (-not $treeReady) {
     }
   }
   foreach ($stray in $strays) { Write-Host "       $stray" }
-  Test-That "every target the tree's $read module tests run is the module's own or a start it declares" { $read -gt 0 -and $strays.Count -eq 0 }
+  Test-That "every target the tree's $read module tests ($($treeRead.WithCommand) with a command, $($treeRead.WithHelper) naming a target) run is the module's own or a start it declares" {
+    (Test-TreeRead $treeRead) -and $strays.Count -eq 0
+  }
 }
 
 # Never too little: whatever a module's tests reach, a change there selects them.
