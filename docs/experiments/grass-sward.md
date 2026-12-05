@@ -1045,7 +1045,11 @@ its edges and stepped 1.28 and 1.33 inner steps across the wrap.
   turn keeps on the world's: every card of a settled field would face world X or Z on the cell grid,
   the banding the free turn was added against (flora.md, "Grass sward (G90)"). Ring 1's card and the
   inner ring's twin of it take the free turn wherever the near form takes a quarter; the card stands
-  for the patch as a whole, and the gaps were the near band's.
+  for the patch as a whole, and the gaps were the near band's. **The trade**: in a settled field a
+  near form and its own card no longer share a turn (the card stands 0 to 90 degrees from it, from
+  the same hash draw), so through the hand-off band (G136) the near form's leaves fade under a card
+  whose picture of them is turned. Before G257 the two shared one turn. Not measured; the owner's
+  eye on the hand-off band over the painted-full field, from the owner's stand, decides it.
 - **The top view wraps** (`sward.cpp`, `bake_sward_ground`): the patch's eight copies a cell away are
   drawn under the bake's own depth test, the cell's own first, so a tie keeps the triangle it always
   did and a bake of one copy is the old bake to the byte (seen: the pin returns). The dense sod's
@@ -1054,44 +1058,60 @@ its edges and stepped 1.28 and 1.33 inner steps across the wrap.
 
 **The cases.** `sward: cells of a certain class tile the ground a quarter turn at a time (G257)`:
 every near form at its centre, quarter turns four ways alike, the bare share under 0.001, and the
-cards' turns uniform over eight eighths of the circle. `sward ground: the drawn leaves' top view
-wraps at the cell, edges as the middle (G257)`: the mean of the four texels along each edge within
-0.10 of the middle's and the step across the wrap under 1.15 inner steps, for the top view's cover
-and for the luma of the colour the cook writes. The bounds were set after the result, between the
-two states they tell apart (cut: 0.80 and 0.74, 1.28 and 1.33; wrapped: 0.997 and 0.936, 0.98 and
-1.00); the cooked colour's luma steps 1.27 and 1.40 inner steps across the cut wrap and 1.02 and
-0.97 across the wrapped one. Each case fails without its line. The 6 % the wrapped rows still lack
-is the patch's own and no wrap mends it: 0.96 of the middle at the first edge and 0.91 at the last,
-where the crown lattice's last row holds 34 crowns of 37 (1,366 crowns on a side of 37); exact
-tiling lines that row up on the cell grid, one edge in four a cell. It is the patch solve's, left
-with G272.
+cards' turns uniform over eight eighths of the circle. `sward: a code half a mask step from a class
+settles on it, for certain (G257)`: at 128 and at 127 of 255, half a step above and below the half
+class, every one of the 4,096 cells at its centre, on a quarter turn, drawing the half class's near
+form (at a tolerance of 1/512 neither code settled; handed the code's density instead of the
+class's, the pick drew the full class in about 16 cells at 128 and nothing in about 16 at 127).
+`sward ground: the drawn leaves' top view wraps at the cell, edges as the middle (G257)`: the mean of
+the four texels along each edge within 0.10 of the middle's for the top view's cover and within
+0.02 for the luma of the colour the cook writes, and the step across the wrap under 1.15 inner
+steps for both. The bounds were set after the result, between the two states they tell apart (cut:
+cover 0.80 and 0.74 of the middle, luma 0.969 and 0.961, wraps 1.28 and 1.33 for the cover and 1.27
+and 1.40 for the luma; wrapped: cover 0.997 and 0.936, luma 0.9997 and 0.994, wraps 0.98 and 1.00,
+1.02 and 0.97). Without the wrap the cover's band and both wrap steps fail; the luma's band, whose
+floor under the leaves keeps it near its middle, fails only at its own tighter bound. The 6 % the
+wrapped rows still lack is the patch's own and no wrap mends it: 0.96 of the middle at the first
+edge and 0.91 at the last, where the crown lattice's last row holds 34 crowns of 37 (1,366 crowns on
+a side of 37); exact tiling lines that row up on the cell grid, one edge in four a cell. It belongs
+to the patch solve, not the placement: G263. **Fault (a) is stated, not held**: `sward: a step in
+the painted density steps by whole cells (G257, stated for G272)` paints a field full on one half
+and 42 of 255 on the other and prints how the two columns of cells beside the step draw (the full
+class, the half or nothing), so that G272's mend is seen to move them; it bounds nothing.
 
 **The capture, after** (the standing eye over the blob, the tip's cook in a root of its own, the
-same settings; contrast as above, 1 m and 0.25 m squares, before and after):
+same settings; 1 m and 0.25 m squares, before → after). Both measures are given: the coefficient of
+variation of the squares' means over the view, and the mean and 90th percentile of the contrast
+between neighbouring squares.
 
-| Where the painted density is | 1 m pair contrast | 1 m p90 | 0.25 m pair contrast | 0.25 m p90 |
-|---|---|---|---|---|
-| full | 0.114 → 0.092 | 0.267 → 0.218 | 0.097 → 0.060 | 0.259 → 0.110 |
-| the blob's constant 0.165 | 0.185 → 0.185 | 0.704 → 0.704 | 0.137 → 0.137 | 0.375 → 0.375 |
-| changing within a metre | 0.136 → 0.130 | 0.283 → 0.313 | 0.100 → 0.089 | 0.289 → 0.241 |
-| full, 20 to 60 m (the cards) | 0.197 → 0.200 | 0.549 → 0.552 | 2 m: 0.209 → 0.215 | 2 m: 0.626 → 0.634 |
+| Where the painted density is | 1 m cv | 1 m pair contrast | 1 m p90 | 0.25 m cv | 0.25 m pair contrast | 0.25 m p90 |
+|---|---|---|---|---|---|---|
+| full | 0.323 → 0.356 | 0.114 → 0.092 | 0.267 → 0.218 | 0.402 → 0.420 | 0.097 → 0.060 | 0.259 → 0.110 |
+| the blob's constant 0.165 | 0.417 → 0.417 | 0.185 → 0.185 | 0.704 → 0.704 | 0.875 → 0.875 | 0.137 → 0.137 | 0.375 → 0.375 |
+| changing within a metre | 0.360 → 0.365 | 0.136 → 0.130 | 0.283 → 0.313 | 0.447 → 0.450 | 0.100 → 0.089 | 0.289 → 0.241 |
+| full, 20 to 60 m (the cards) | 0.508 → 0.520 | 0.197 → 0.200 | 0.549 → 0.552 | 2 m: 0.387 → 0.394 | 2 m: 0.209 → 0.215 | 2 m: 0.626 → 0.634 |
 
-The full field's fine contrast falls by two fifths and its tail by more than half: the gaps were
-what the 0.25 m squares saw. The blob reads the same to three places, because its cells are still
-bare beside a quarter's leaves: fault (a) is open, and the capture shows it as before, square-edged
-bare ground under the birches. Where the density changes the contrast barely moves. The card
-field past the hand-off is unchanged within its noise; no banding was seen there (its cards keep
-the free turn).
+The full field's contrast between neighbours falls by two fifths at 0.25 m and its tail by more than
+half: the gaps were what the fine squares saw. **Its coefficient of variation rose**, 0.323 → 0.356
+at 1 m and 0.402 → 0.420 at 0.25 m: the squares' means spread more over the view while neighbours
+agree more, which is a slower variation across the field than the gaps were. Its cause is not
+found; one candidate is that a settled patch now faces one of four ways and the sun lights the
+four alike within a cell but differently across larger runs. The blob reads the same to three
+places, because its cells are still bare beside a quarter's leaves: fault (a) is open, and the
+capture shows it as before, square-edged bare ground under the birches. Where the density changes
+both measures barely move. The card field past the hand-off is unchanged within its noise; no
+banding was seen there (its cards keep the free turn).
 
 **From the owner's stand** (the walker, 20 s held, the sway on, the first interleaved pair's
-last frames): the painted-full field's neighbouring 1 m squares differ by 0.093 → 0.049 (p90
-0.232 → 0.102) and the 0.25 m squares by 0.114 → 0.038 (p90 0.317 → 0.079); where the density
-changes, 0.222 → 0.226; the cards 20 to 60 m away 0.170 → 0.175. The capture shows the full field
-even and the trail's edge still a staircase of whole cells, with the ground showing through the
-cells between classes beside it. The pair's frame: 14.74 → 14.52 ms median, 15.16 → 14.76 p95, the
-board at 429 → 433 W busy (median over samples at half load or more), one pair, beside other rows'
-builds (45 to 62 % of the CPU theirs): an upper bound, and no cost a frame can be told from
-noise. The other two pairs were held by the card's queue and fly after it.
+last frames): over the painted-full field the 1 m squares' cv 0.264 → 0.286 and their neighbours'
+contrast 0.093 → 0.049 (p90 0.232 → 0.102); the 0.25 m squares' cv 0.296 → 0.254 and contrast
+0.114 → 0.038 (p90 0.317 → 0.079); where the density changes, cv 0.359 → 0.372 and contrast
+0.222 → 0.226; the cards 20 to 60 m away, cv 0.411 → 0.420 and contrast 0.170 → 0.175. The capture
+shows the full field even and the trail's edge still a staircase of whole cells, with the ground
+showing through the cells between classes beside it. The pair's frame: 14.74 → 14.52 ms median,
+15.16 → 14.76 p95, the board at 429 → 433 W busy (median over samples at half load or more), one
+pair, beside other builds (45 to 62 % of the CPU theirs): an upper bound, and no cost a frame can
+be told from noise.
 
 **The seam, after**, on the walked meadow: from 5 m straight down the cells' edges stand +0.009 (x)
 and -0.013 (z) of the middle's luminance (-0.034 and +0.003 before); the cooked full class's ground
@@ -1099,8 +1119,9 @@ colour (`d100-v0`) is +0.1 % and -0.7 % in its four edge texels (-3.6 % and -4.4
 1.06 and 0.92 inner steps across its wrap (1.23 and 1.11). The capture's and the cases' numbers move
 the same way: the band's deficit and the wrap's excess go to within the image's own variation.
 
-**What it costs**: no cooked triangle moves (the patch meshes are the same bytes; only the ground
-images and the placement's places and turns change), so a patch draws what it drew.
+**What it costs**: the triangles a patch are unchanged: the full class's patch draws 16,384
+triangles (a budget of 17,975) in 868 clusters over 53,829 vertices before and after, in its
+three levels; only the ground images and the placement's places and turns change.
 
 ### Not mended: classes that meet within a field
 

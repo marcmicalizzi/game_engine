@@ -742,9 +742,11 @@ bool pick_family(const SwardPlacements& p, const Vector<u32>& list, f32 density,
 constexpr f32 k_settle = 0.5f / 255.0f + 1e-6f;
 // The class a cell settles on at `density`, or a negative value where it lies between classes: the
 // top class (every form's last family covers weight 1) or, where the entry names no forms, any
-// family's own density. A settled cell draws its class for certain (the pick is given the class's
-// own density, not the mask's code beside it, which at 64 of 255 drew the upper class in 0.4 % of
-// cells), so its neighbours of the same code draw the same class and its patch can tile them.
+// family's own density. Where no bank thins it a settled cell draws its class for certain (the pick
+// is given the class's own density, not the mask's code beside it, which at 64 of 255 drew the
+// upper class in 0.4 % of cells), so its neighbours of the same code draw the same class and its
+// patch can tile them. A bank's thinning multiplies the density after the settle, so there a
+// settled cell may draw a lower class or nothing, still at its centre on a quarter turn.
 f32 settled_class(const Entry& entry, f32 density) {
   if (density >= 1.0f - k_settle) return 1.0f;
   if (entry.forms) return -1.0f;

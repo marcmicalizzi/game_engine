@@ -26,6 +26,10 @@ constexpr double k_card_share = 0.10;
 // row holds 34 crowns of 37 (grass-sward.md, "Cells that tile and a ground image that wraps").
 constexpr double k_seam_band = 0.10;
 constexpr double k_seam_step = 1.15;
+// The cooked colour's luma, whose floor under the leaves keeps its edge band near the middle's even
+// when the leaves are cut: 0.969 and 0.961 cut, 0.9997 and 0.994 wrapped (2026-12-05), so its band
+// is held at this share, set after the result between the two.
+constexpr double k_seam_luma_band = 0.02;
 }  // namespace
 
 using namespace engine;
@@ -678,6 +682,60 @@ TEST_CASE("sward: cells of a certain class tile the ground a quarter turn at a t
   }
 }
 
+// G257: a mask code within half a step of a class's density is that class's, on either side, and
+// the cell draws it for certain. 128 and 127 of 255 lie 1/510 above and below the half class: at a
+// tolerance of 1/512 neither settled and every patch moved off its centre; handed the code's own
+// density rather than the class's, the pick at 128 drew the full class in about 16 of the 4096
+// cells (t = 0.0039) and at 127 drew nothing in about 16 (t = 0.996).
+TEST_CASE("sward: a code half a mask step from a class settles on it, for certain (G257)") {
+  for (const u32 weight : {128u, 127u}) {
+    CAPTURE(weight);
+    Meadow meadow(&level, 15.0f, weight);
+    const auto out = meadow.tile();
+    REQUIRE(out.instances.size() == 64 * 64);
+    u32 off_centre = 0, off_quarter = 0, other_mesh = 0;
+    for (const auto& placed : out.instances) {
+      const u32 cell = placed.id - 1;
+      if (placed.position.x != static_cast<f64>(cell % 64) + .5 ||
+          placed.position.z != static_cast<f64>(cell / 64) + .5)
+        ++off_centre;
+      const f64 q = yaw_of(placed) / 1.5707963267948966;
+      if (std::fabs(q - std::floor(q + .5)) >= 1e-5) ++off_quarter;
+      // The half family's near form is mesh 0 (its card 1; the full family's near 2, card 3).
+      if (placed.mesh != 0) ++other_mesh;
+    }
+    CHECK(off_centre == 0);
+    CHECK(off_quarter == 0);
+    CHECK(other_mesh == 0);
+  }
+}
+
+// Fault (a) stated, not held (G257 leaves it to G272): a field painted full on its western half and
+// 42 of 255 (the walked meadow's blob) on its eastern, between no class and the half one, so the
+// eastern cells draw the half class or nothing, by whole cells, right up to the step. The counts
+// are today's; G272's mend is seen to move them.
+TEST_CASE("sward: a step in the painted density steps by whole cells (G257, stated for G272)") {
+  Meadow meadow(&level, 15.0f, 42);
+  // Every level of the mask's chain, row by row (x fastest), full west of its middle.
+  for (u32 m = 0; m < scene_gen::mask_mips(64); ++m) {
+    const u32 side = scene_gen::mask_mip_side(64, m), base = scene_gen::mask_mip_offset(64, m);
+    for (u32 i = 0; i < side * side; ++i)
+      meadow.ground.words[base + i + 1] = i % side < side / 2 ? 255u : 42u;
+  }
+  const auto out = meadow.tile();
+  u32 full = 0, half = 0, none = 64 * 2;
+  for (const auto& placed : out.instances) {
+    const u32 x = (placed.id - 1) % 64;
+    if (x != 32 && x != 33) continue;  // the two columns of cells east of the step
+    --none;
+    if (placed.mesh == 2) ++full;
+    if (placed.mesh == 0) ++half;
+  }
+  MESSAGE("the two columns of cells east of the step: ", full, " full, ", half, " half, ", none,
+          " bare, of 128");
+  CHECK(full + half + none == 128);
+}
+
 // Between two classes (here 0.75 of the grass, between the half and the full class) a cell's patch
 // keeps the free turn and the move, which break up the edge where the classes mix (G257).
 TEST_CASE("sward: patches between classes turn uniformly about their axes inside a quarter cell") {
@@ -1000,7 +1058,7 @@ TEST_CASE(
     const u8* c = &g.ground.colour[(static_cast<usize>(y) * n + x) * 4];
     return (.2126 * c[0] + .7152 * c[1] + .0722 * c[2]) / 255.0;
   };
-  const auto seam = [&](const auto& value, const char* what, f64 floor) {
+  const auto seam = [&](const auto& value, const char* what, f64 floor, f64 band_share) {
     for (u32 axis = 0; axis < 2; ++axis) {
       // axis 0 reads columns (x across), axis 1 rows.
       const auto at = [&](u32 across, u32 along) {
@@ -1024,14 +1082,15 @@ TEST_CASE(
       middle /= static_cast<f64>(n - 64) * n;
       wrap /= n;
       inner /= static_cast<f64>(n - 1) * n;
-      MESSAGE(what, " axis ", axis, ": edge band ", band, " (first four ", low, ", last four ",
-              high, ") middle ", middle, " wrap step ", wrap, " inner step ", inner);
+      MESSAGE(std::string(what), " axis ", axis, ": edge band ", band, " (first four ", low,
+              ", last four ", high, ") middle ", middle, " wrap step ", wrap, " inner step ",
+              inner);
       REQUIRE(middle > floor);
-      CHECK(band / middle > 1 - k_seam_band);
-      CHECK(band / middle < 1 + k_seam_band);
+      CHECK(band / middle > 1 - band_share);
+      CHECK(band / middle < 1 + band_share);
       CHECK(wrap / inner < k_seam_step);
     }
   };
-  seam(cover, "drawn leaves' cover", .3);
-  seam(luma, "cooked ground colour's luma", .05);
+  seam(cover, "drawn leaves' cover", .3, k_seam_band);
+  seam(luma, "cooked ground colour's luma", .05, k_seam_luma_band);
 }
