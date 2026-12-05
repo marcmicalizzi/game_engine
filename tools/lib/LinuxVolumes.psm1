@@ -454,7 +454,7 @@ function Get-PresetScript {
   #>
   param(
     [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9][A-Za-z0-9._-]*$')][string]$Name,
-    [ValidateRange(1, 4096)][int]$Jobs = 8,
+    [ValidateRange(1, 9999)][int]$Jobs = 8,
     [switch]$Test,
     [string]$Filter,
     [ValidateRange(0, [int]::MaxValue)][int]$Repeat = 0,

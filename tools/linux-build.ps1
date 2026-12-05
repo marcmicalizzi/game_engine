@@ -141,8 +141,8 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 # Every argument reaches docker as the string it is: quotes and backslashes escaped for the
 # Windows command line, which docker's own parser reads back. A caller's session set to 'Legacy'
-# would hand docker a filter holding a double quote garbled or split in two; this script's scope does not
-# inherit that (docs/ci/local-linux.md, "How the filter reaches CTest").
+# would hand docker a filter holding a double quote garbled or split in two; this script's scope
+# does not inherit that (docs/ci/local-linux.md, "How the filter reaches CTest").
 $PSNativeCommandArgumentPassing = 'Standard'
 Import-Module (Join-Path $PSScriptRoot 'lib/MachineLock.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'lib/LinuxVolumes.psm1') -Force
