@@ -732,8 +732,8 @@ TEST_CASE("water_state: a bowl's water sloshes as Thacker's planar surface") {
                       << coarse.velocity_error << ", " << fine.velocity_error);
   CHECK(fine.l1 < coarse.l1);
   CHECK(std::log2(coarse.l1 / fine.l1) >= 0.5);
-  CHECK(fine.l1 <= 0.20);              // measured 0.1734 (W260; 0.2335 before)
-  CHECK(fine.velocity_error <= 0.24);  // measured 0.2094 (W260; 0.278 before)
+  CHECK(fine.l1 <= 0.27);              // measured 0.2335
+  CHECK(fine.velocity_error <= 0.32);  // measured 0.278
 }
 
 TEST_CASE("water_state: the same bytes twice and at any thread count") {
@@ -767,7 +767,7 @@ TEST_CASE("water_state: the slope's bytes are the same on every toolchain") {
   Slope s;
   build_slope(s, true);
   s.solver->advance(s.in, 20.0);
-  constexpr u64 k_pinned = 8090025143624673352ull;  // MSVC 14.51, 2026-12-03 (W260)
+  constexpr u64 k_pinned = 17390608002821259899ull;  // MSVC 14.51, 2026-11-25
   const u64 hash = s.solver->state_hash();
   if (hash != k_pinned) MESSAGE("replacement: constexpr u64 k_pinned = " << hash << "ull;");
   CHECK(hash == k_pinned);

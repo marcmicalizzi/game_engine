@@ -288,27 +288,6 @@ struct Face {
   float t;
 };
 
-// The film's push on the higher cell's water down a falling bed (W260), the reference's
-// `film_push` line for line: g times the integral over the fall dz of the higher cell's own depth
-// above the lower cell's level wedge. Only + - * and min / max, so it is the same bytes with or
-// without k_fixed_ops.
-float film_push(float g, float high, float low, float dz) {
-  precise float d = low - high;
-  precise float t1 = d < 0.0 ? 0.0 : (d < dz ? d : dz);
-  precise float t2 = low < dz ? low : dz;
-  precise float a = t2 - d;
-  precise float b = t1 - d;
-  precise float aa = a * a;
-  precise float bb = b * b;
-  precise float ab = aa - bb;
-  precise float wedge = 0.5 * ab;
-  precise float r = dz - t2;
-  precise float film = high * r;
-  precise float sum = wedge + film;
-  precise float push = g * sum;
-  return push;
-}
-
 Face face(float g, float hl0, float zl, float ln, float lt, float hr0, float zr, float rn,
           float rt) {
   precise float zf = max(zl, zr);
@@ -322,13 +301,6 @@ Face face(float g, float hl0, float zl, float ln, float lt, float hr0, float zr,
   Face out;
   precise float nl = f.n - pressure(g, hl);
   precise float nr = f.n - pressure(g, hr);
-  if (zl > zr) {
-    precise float dz = zl - zr;
-    nl = nl - film_push(g, hl0, hr0, dz);
-  } else if (zr > zl) {
-    precise float dz = zr - zl;
-    nr = nr - film_push(g, hr0, hl0, dz);
-  }
   out.h = f.h;
   out.nl = nl;
   out.nr = nr;
