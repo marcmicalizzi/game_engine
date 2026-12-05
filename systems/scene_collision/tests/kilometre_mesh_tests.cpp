@@ -633,6 +633,7 @@ TEST_CASE("scene_collision: a scene whose only instance is cut builds its tiles 
   SceneCollision collision;
   Config config;
   config.prefetch_radius_tiles = 1.5f;
+  config.keep_shapes = true;  // a held tile's pieces are counted only when kept (`held_tile`)
   REQUIRE_MESSAGE(collision.create(physics, scene, nullptr, config, &error, nullptr, &workers),
                   error);
   CHECK(collision.stats().clipped_instances == 1);
