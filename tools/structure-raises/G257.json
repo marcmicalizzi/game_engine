@@ -1,10 +1,10 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "G257",
-  "reason": "G257: the sward placement's quarter turn and the wrapped top view, each a pointer to grass-sward.md",
+  "reason": "G257: the yaw bullet says the near form turns by quarters where settled and the card keeps the free yaw against the banding; the bake wraps",
   "date": "2026-12-05",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/flora.md": 212
+    "page:docs/subsystems/flora.md": 292
   }
 }

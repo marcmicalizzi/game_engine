@@ -1066,6 +1066,29 @@ where the crown lattice's last row holds 34 crowns of 37 (1,366 crowns on a side
 tiling lines that row up on the cell grid, one edge in four a cell. It is the patch solve's, left
 with G272.
 
+**The capture, after** (the standing eye over the blob, the tip's cook in a root of its own, the
+same settings; contrast as above, 1 m and 0.25 m squares, before and after):
+
+| Where the painted density is | 1 m pair contrast | 1 m p90 | 0.25 m pair contrast | 0.25 m p90 |
+|---|---|---|---|---|
+| full | 0.114 → 0.092 | 0.267 → 0.218 | 0.097 → 0.060 | 0.259 → 0.110 |
+| the blob's constant 0.165 | 0.185 → 0.185 | 0.704 → 0.704 | 0.137 → 0.137 | 0.375 → 0.375 |
+| changing within a metre | 0.136 → 0.130 | 0.283 → 0.313 | 0.100 → 0.089 | 0.289 → 0.241 |
+| full, 20 to 60 m (the cards) | 0.197 → 0.200 | 0.549 → 0.552 | 2 m: 0.209 → 0.215 | 2 m: 0.626 → 0.634 |
+
+The full field's fine contrast falls by two fifths and its tail by more than half: the gaps were
+what the 0.25 m squares saw. The blob reads the same to three places, because its cells are still
+bare beside a quarter's leaves: fault (a) is open, and the capture shows it as before, square-edged
+bare ground under the birches. Where the density changes the contrast barely moves. The card
+field past the hand-off is unchanged within its noise; no banding was seen there (its cards keep
+the free turn).
+
+**The seam, after**, on the walked meadow: from 5 m straight down the cells' edges stand +0.009 (x)
+and -0.013 (z) of the middle's luminance (-0.034 and +0.003 before); the cooked full class's ground
+colour (`d100-v0`) is +0.1 % and -0.7 % in its four edge texels (-3.6 % and -4.4 % before) and steps
+1.06 and 0.92 inner steps across its wrap (1.23 and 1.11). The capture's and the cases' numbers move
+the same way: the band's deficit and the wrap's excess go to within the image's own variation.
+
 **What it costs**: no cooked triangle moves (the patch meshes are the same bytes; only the ground
 images and the placement's places and turns change), so a patch draws what it drew.
 
