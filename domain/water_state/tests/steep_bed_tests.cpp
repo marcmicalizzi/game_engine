@@ -3,7 +3,9 @@
 // on a plane by g dz (h - dz / 2) a cell, and by g h^2 / 2 under a sheet thinner than the bed's
 // fall dz across a cell, where the plane drives it by g h dz. These cases measure that and hold the
 // mend: the still lake on a steep bank, the uniform sheet at six slopes against Manning's normal
-// depth, and a dam break down a frictionless slope, reported against both exact solutions.
+// depth (its discharge through a source and through W251's flux edge), and a dam break down a
+// frictionless slope, held against its own equations' exact solution and reported against the
+// steep-slope form's.
 #include <domain/water_state/water_state.h>
 
 #include <doctest/doctest.h>
