@@ -488,3 +488,63 @@ the caster bit) still meets the near blades, and under `renderer.gi.mode=sky` th
 the shadow rays' query (`shadow_ray_blocked`) and keeps meeting them: the cut is the bounce mode's,
 the owner's. The flag travels in `TlasReferenceParams`' last word, which was its pad (the block stays 128 bytes), and both are set only when the radius is above 0, so
 with the switch off or the radius 0 every record and every ray is the bytes it was.
+
+**What it saves** (the slot's release build of this change copied out, the same meadow, view and
+flags as the table above, `caster_m=12` against `caster_m=12` with the cut, three interleaved
+pairs; the machine as above, the card's line six asks deep at times):
+
+| Pair | GPU span | resolve | bounce trace (`gi sample`) | board W | pixels changed, > 24 of 255 |
+|---|---|---|---|---|---:|
+| 1 | 17.74, 16.39 | 5.81, 5.82 | 1.82, 0.80 | 409, 412 | 5.89 % |
+| 2 | 17.81, 17.06 | 5.81, 5.81 | 1.83, 1.12 | 403, 397 | 5.83 % |
+| 3 | 17.27, 16.94 | 5.84, 5.85 | 1.61, 1.13 | 415, 405 | 5.81 % |
+
+- **The cut saves 0.8 ms of (d)'s 3.0** (17.61 → 16.80, the means of three), all of it in the
+  bounce's trace (1.75 → 1.02); the resolve, the chain and the structures do not move (75,260 built
+  a frame, 3,870 MiB, in every flight). With the switch off the change costs nothing: this build's
+  `caster_m=12` flight reads 17.74 / 5.81 / 1.82 against batch 84's 17.74 / 5.81 / 1.82, and its
+  picture moves 0.27 % of the pixels, the bounce's own noise.
+- **What the bounce keeps paying**: its trace with the cut (1.02) is above its trace with no
+  casters at all (0.76), because where a bounce ray lands, the sun ray it takes there still meets
+  the near blades. The two modes of section 8's table are here too (0.80 against 1.12).
+- **The error: 5.8 % of the picture's pixels** move by more than 24 of 255 against the full casters
+  (25 % by more than 8), the same in all three pairs; two flights of either variant differ by 0.00
+  and 0.37 %. Against no casters at all, the cut still moves 23.0 % of the pixels where the full
+  casters move 27.3 %. **Seen in the captures** (opened, pair 1): the sun's blade shadows across the
+  trail are the same; the near stand's lower half, the band above the trail's edge and the litter at
+  its foot, is brighter and paler with the cut. In this backlit view that band's darkening was the
+  bounce's rays meeting the near blades, not the sun's, so the cut gives back some of the "uniformly
+  lit mat" the owner disliked, in the stand's base. G250's attenuation is the cheap way back to that
+  darkening (no ray); whether the 0.8 ms is worth the band is the owner's eye's.
+- **The driver's statistics** (`ENGINE_PIPELINE_STATISTICS=1`, one load of each binary): the bounce's
+  sample pipeline (`gi_update_terrain`'s `gi_sample_main`) 96 registers and the top-level records
+  pass (`tlas_references_main`) 28, the same before and after. The two modules' compiles: 708 MB peak
+  and 8.5 s for `gi_update`, 726 MB and 10.7 s for `gi_update_terrain`, 281 MB and 0.6 s for
+  `tlas_references` (this build; batch 84's figures were not kept).
+
+**For the owner's walk.** The meadow's own start is a high overview with no sward drawn (no field
+instance near the eye: the switches change nothing there), so the command starts at the coordinator's
+west view of 2026-12-04, as batch 84's captures did. From the installed binaries of the batch that
+merges this, every root named:
+
+    <bin>\engine-view.exe --scene $env:ENGINE_LOCAL_ROOT\sward\g237-meadow\scene.json `
+      --ddc $env:ENGINE_LOCAL_ROOT\sward\g237-ddc --materials $env:ENGINE_LOCAL_ROOT\staging\v41\materials-b69 `
+      --camera-path $env:ENGINE_LOCAL_ROOT\coordinator\b84\after-merge\path-west.json `
+      --terrain-far 0 --time-of-day 18 --time-rate 0 --width 3840 --height 2160 --raster rt --shadows rt `
+      --tunable renderer.gi.mode=bounce --tunable renderer.gi.guide=true --tunable renderer.gi.memory=true `
+      --tunable renderer.reconstruction.accumulation=on --tunable renderer.shadow.micromaps=true `
+      --tunable renderer.flora.motion=true --tunable renderer.sward.transmission=true `
+      --tunable renderer.sward.caster_m=12 --tunable renderer.sward.caster_sun_only=true   # drop the last for the cut off
+
+Run offscreen before it was written down (`--offscreen --audio off`, a held 60 s copy of that path,
+the slot's release binaries, both lines; the captures opened: the pairs above). **Where to stand**:
+the path's eye, 1.7 m over the trail at (8, 0) looking west into the low sun; then turn to put the
+sun behind you. **What to look for**: with the cut, the blade shadows on the trail and on the blades
+below the near tips stay; the foot of the near stand is lighter, most of all looking into the sun.
+
+**What is left, proposed as rows.** **G269**: the resolve's sun rays through the near blades are
+1.8 ms of (d)'s 3.0 and untouched by the cut; the next cut is a coarser caster for them, the near
+field instances built a second time at a coarser level of their cluster DAG as caster-only records
+(bit 0 alone) while the drawn level stays untraced, measured against this table and walked, which
+is the resolve's files' and the records pass's work together. **G270**: the contact march's steps
+and thickness settled as a pair (32 steps finds nearly twice 16's shadowed pixels), on the walk.
