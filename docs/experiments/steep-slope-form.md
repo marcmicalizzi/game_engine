@@ -342,7 +342,7 @@ The card's step carries the same reconstruction, written operand for operand aft
 
 ### What it costs
 
-A face whose bed steps pays two comparisons, a min, a clamp and nine floating-point operations on top of the face's two square roots, five divisions and about forty other operations; a flat face pays one comparison of the two beds. *Estimated*: a few per cent of a sloped face, nothing on a flat one, nothing kept. The choice of side is a comparison of the two beds inside the face loop, a data-dependent branch where plan 11 §11.4 asks for none; a branch-free form (both sides' push with the fall clamped at zero, which returns +0 exactly, so the bytes stay) would pay the push's arithmetic on every face instead. Not measured: the reference's bench (`water_state.step`, a lumpy bed where most faces step) wants an optimised build of both sides: not run (2026-12-03); it is owed.
+A face whose bed steps pays two comparisons, a min, a clamp and nine floating-point operations on top of the face's two square roots, five divisions and about forty other operations; a flat face pays one comparison of the two beds. *Estimated*: a few per cent of a sloped face, nothing on a flat one, nothing kept. The choice of side is a comparison of the two beds inside the face loop, a data-dependent branch where plan 11 §11.4 asks for none; a branch-free form (both sides' push with the fall clamped at zero, which returns +0 exactly, so the bytes stay) would pay the push's arithmetic on every face instead. **Measured** (2026-12-05, `msvc-release`, the reference's bench `water_state.step`, a lumpy bed where most faces step, main's build against the push's, three runs each interleaved): the step's median at 64, 256 and 512 cells a side, the least of the three runs, 0.505, 7.21 and 32.2 ms without the push against 0.623, 9.04 and 37.9 ms with it, 18 to 25 % more, every run of the push's side slower than every run of main's at 256 and 512. An **upper bound**: two other rows were building and flying beside it, others' CPU 47 to 66 % at a run's start, which the harness recorded, so the share is the figure to read and not the milliseconds. That is several times the estimate above: on this bed the push pays its arithmetic on most faces, and the side is chosen by a branch the lumpy bed makes unpredictable. A flat bed pays one comparison a face; whether the branch-free form or a push formed only where a face steps by more than a film's depth costs less is W292.
 
 ### What is left
 
@@ -350,7 +350,7 @@ A face whose bed steps pays two comparisons, a min, a clamp and nine floating-po
 - **The rough subcritical sheet** stays the face's states' (W199's kind, above), and the friction law's: its bound waits on both.
 - **The steep form** (step 5) now has a scheme whose own uniform case is held, which is what choice 4 asked before it; case 3's dam break is its "before".
 - **The published mends' reading** (W269; the owner took the derived one on 2026-12-04, above): Chen and Noelle's and Xia and others' texts read whole and compared with the push on the sheet, a lake at rest, a shoreline, a riser and W199's moving steady states.
-- **The bench pair** (above, "What it costs").
+- **The push's cost** on a stepping bed, 18 to 25 % of the step (above, "What it costs"): W292.
 
 ## Sources, and their terms
 
