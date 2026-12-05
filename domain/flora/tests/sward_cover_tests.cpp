@@ -131,6 +131,13 @@ TEST_CASE("sward cover: the ceiling's cover from above, and the leaves the targe
     CHECK(c.blade < .12);
     CHECK(c.target > .5);
     CHECK(c.needed > 10 * 1024);
+    // G265: the default path draws these at the near leaf's floor, fewer and wider; their drawn
+    // leaf area and cover from above are the species' own within the floor case's margins.
+    flora::Sward at_floor = ceiling_recipe(fine);
+    at_floor.species_width = false;
+    const Cover drawn = cover_of(at_floor);
+    CHECK(drawn.lai == doctest::Approx(c.lai).epsilon(.03));
+    CHECK(std::abs(drawn.blade - c.blade) < .03);
   }
   const Cover bent = cover_of(ceiling_recipe("bent"));
   CHECK(bent.blade < .2);
@@ -205,6 +212,23 @@ TEST_CASE("sward cover: sliver leaves, one triangle each, and a coarse blade a s
     const f64 near = static_cast<f64>(measured.fraction[0][view]);
     const f64 coarse = static_cast<f64>(measured.fraction[1][view]);
     MESSAGE("view " << view << " near " << near << " coarse " << coarse);
+    CHECK(coarse > .7 * near);
+    CHECK(coarse < 1.3 * near);
+  }
+  // G265: on the default path the near leaves are one in 10/3 at 10/3 the width and a coarse
+  // blade is its shoot's summed drawn width; the near rung covers what the species' did within a
+  // tenth, and the coarse rung what the near rung does within the bounds above, from every view.
+  p.species_width = false;
+  REQUIRE_MESSAGE(flora::solve_sward(p, mesh, &report, &error, nullptr, &levels), error);
+  CHECK(report.sprays == 4915);
+  const auto at_floor = flora::measure_sward_coverage(mesh, levels);
+  for (u32 view = 0; view < 4; ++view) {
+    const f64 species = static_cast<f64>(measured.fraction[0][view]);
+    const f64 near = static_cast<f64>(at_floor.fraction[0][view]);
+    const f64 coarse = static_cast<f64>(at_floor.fraction[1][view]);
+    MESSAGE("view " << view << " at the floor: near " << near << " coarse " << coarse);
+    CHECK(near > .9 * species);
+    CHECK(near < 1.1 * species);
     CHECK(coarse > .7 * near);
     CHECK(coarse < 1.3 * near);
   }
@@ -447,6 +471,39 @@ TEST_CASE("sward floor: no profile's drawn near leaf is finer than the short sod
       MESSAGE(profile.name << (sliver ? " slivers" : " ribbons") << ": " << widths.size()
                            << " leaves drawn, mean width " << mean * 1000 << " mm");
       CHECK(mean > .95 * flora::k_sward_leaf_floor_m);
+      if (!sliver || scale <= 1) continue;
+      // Each drawn leaf is the species' leaf at its kept index, where it was: the same tip and
+      // base midpoint, its base `scale` times as wide (an uncut sliver is one triangle, base
+      // first, the near leaves first and in order).
+      flora::Sward species = p;
+      species.species_width = true;
+      assets::MeshData reference;
+      flora::TreeReport reference_report;
+      REQUIRE_MESSAGE(flora::solve_sward(species, reference, &reference_report, &error, nullptr),
+                      error);
+      REQUIRE(reference_report.sprays == 1024);
+      u32 k = 0;
+      for (u32 i = 0; i < 1024; ++i) {
+        if (i > 0 &&
+            std::floor(static_cast<f64>(i) / scale) == std::floor(static_cast<f64>(i - 1) / scale))
+          continue;
+        REQUIRE(k < report.sprays);
+        const Vec3 a = mesh.positions[mesh.indices[k * 3]];
+        const Vec3 b = mesh.positions[mesh.indices[k * 3 + 1]];
+        const Vec3 tip = mesh.positions[mesh.indices[k * 3 + 2]];
+        const Vec3 ra = reference.positions[reference.indices[i * 3]];
+        const Vec3 rb = reference.positions[reference.indices[i * 3 + 1]];
+        const Vec3 rtip = reference.positions[reference.indices[i * 3 + 2]];
+        CHECK(tip.x == rtip.x);
+        CHECK(tip.y == rtip.y);
+        CHECK(tip.z == rtip.z);
+        const Vec3 mid = (a + b) * .5f - (ra + rb) * .5f;
+        CHECK(length(mid) < 1e-6f);
+        CHECK(static_cast<f64>(length(a - b)) ==
+              doctest::Approx(scale * static_cast<f64>(length(ra - rb))).epsilon(1e-3));
+        ++k;
+      }
+      CHECK(k == report.sprays);
     }
   }
   CHECK(widened == 3);  // red fescue, wavy hair-grass and mat-grass
