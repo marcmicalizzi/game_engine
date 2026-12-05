@@ -1521,18 +1521,24 @@ TEST_CASE("flythrough: a frame's sections sum to its wall time, and a slow host 
   options.frames_in_flight = 2;
   options.measure_world = true;
   // Frame 5's host turn sleeps 30 ms: it must come back as that frame's `host_ms`. Frame 8's keeps
-  // the thread away for a quarter of a second (R228), a margin no slow or shared card closes on a
-  // 160 x 96 frame, so what follows it is known by construction (the checks below).
+  // the thread away for a quarter of a second (R228). Each sleep is judged as the clock saw it, and
+  // what follows frame 8's against the card's own record of frame 7, never against a bound on how
+  // fast the host or a shared card ran (T293).
   struct Sleeper {
-    static bool turn(void*, const FlightStep& step, std::string*) {
-      if (step.recorded && step.frame == 5)
-        std::this_thread::sleep_for(std::chrono::milliseconds(30));
-      if (step.recorded && step.frame == 8)
-        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    f64 slept_ms[12] = {};  // each recorded frame's sleep, as long as it really was
+    static bool turn(void* context, const FlightStep& step, std::string*) {
+      const u32 ms = !step.recorded ? 0u : step.frame == 5 ? 30u : step.frame == 8 ? 250u : 0u;
+      if (ms == 0 || step.frame >= 12) return true;
+      const auto from = std::chrono::steady_clock::now();
+      std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+      static_cast<Sleeper*>(context)->slept_ms[step.frame] =
+          std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - from).count();
       return true;
     }
   };
+  Sleeper sleeper;
   options.before_frame = &Sleeper::turn;
+  options.before_frame_context = &sleeper;
   Flight flight;
   std::string error;
   REQUIRE_MESSAGE(fly_camera_path(rig.renderer, path, options, flight, &error), error);
@@ -1556,9 +1562,16 @@ TEST_CASE("flythrough: a frame's sections sum to its wall time, and a slow host 
     CHECK(s.off_cpu_ms >= 0.0);
     CHECK(s.off_cpu_ms <= s.wall_ms + 1e-9);
   }
-  CHECK(flight.records[5].sections->host_ms >= 30.0);
-  CHECK(flight.records[4].sections->host_ms < 30.0);
-  CHECK(flight.records[5].frame_ms >= 30.0);  // the sleep is the frame's own, not the next one's
+  // Every frame's host section holds its own turn's sleep, and frame 5's interval holds frame 5's:
+  // the sleep is the frame's own, not the next one's. (A bound on frame 4's host turn held it under
+  // 30 ms, which a host descheduled for that long broke; frame 5 holding its own sleep is the
+  // attribution.)
+  for (u32 i = 0; i < flight.records.size(); ++i) {
+    CAPTURE(i);
+    CHECK(flight.records[i].sections->host_ms >= sleeper.slept_ms[i] - 0.01);
+  }
+  CHECK(sleeper.slept_ms[5] >= 30.0);
+  CHECK(flight.records[5].frame_ms >= sleeper.slept_ms[5] - 0.01);
   // **The frame on the GPU's own clock** (W155): every frame's two marks came back; the span holds
   // every zone, so it is never under their sum; and where the clock is calibrated the frame's slot
   // wait is split into three parts that sum to it. Counted, not timed.
@@ -1612,23 +1625,39 @@ TEST_CASE("flythrough: a frame's sections sum to its wall time, and a slow host 
                         << " waits split, of " << flight.records.size());
   CHECK(spans == flight.records.size());
   CHECK(split == calibrated);
-  // R228, the thread's own facts (record version 30), by construction and not by a clock: no frame
-  // of a steady flight stops for the whole device, and frame 8 began a quarter of a second after
-  // frame 7 was submitted, so the slot it waits for (frame 6's, two in flight) had completed and
-  // its wait did not stop; and the card, done with frame 7 long before, waited for the thread
-  // nearly all of that quarter second (half of it is the bound, the other half the card's for frame
-  // 7).
+  // R228, the thread's own facts (record version 30), judged by the records and not by a clock: no
+  // frame of a steady flight stops for the whole device. Frame 8 began its measured sleep after
+  // frame 7 was submitted, and the card was done with frame 7 by its queueing and its span after
+  // that submission (frame 7's own record), so by at least `lead` before frame 8 began: the card
+  // waited for the thread at least that long (`starved_ms`), and with any lead at all frame 6's
+  // slot, which frame 8 waits for, had completed, so the wait did not stop. A card its own record
+  // shows held past the sleep (another process's work) leaves no lead, and only then is the wait
+  // not judged (T293: the bounds were 125 ms of starving and a quarter second for frame 6, which
+  // such a card broke); a device that does not calibrate its clock is judged as before.
   for (const scene::FrameRecord& r : flight.records) {
     CAPTURE(r.frame);
     CHECK(r.device_waits == 0u);
   }
   const scene::FrameRecord& slept = flight.records[8];
-  CHECK(slept.sections->host_ms >= 250.0);
-  CHECK_FALSE(slept.wait_blocked);
-  if (slept.gpu_frame.has_value() && slept.gpu_frame->calibrated)
-    CHECK(slept.gpu_frame->starved_ms >= 125.0);
-  else
-    MESSAGE("frame 8 not calibrated on this device: its starved_ms is not checked");
+  const scene::FrameRecord& before = flight.records[7];
+  CHECK(sleeper.slept_ms[8] >= 250.0);
+  CHECK(slept.sections->host_ms >= sleeper.slept_ms[8] - 0.01);
+  if (slept.gpu_frame.has_value() && slept.gpu_frame->calibrated && before.gpu_frame.has_value() &&
+      before.gpu_frame->calibrated) {
+    const f64 lead = sleeper.slept_ms[8] - before.gpu_frame->queued_ms - before.gpu_frame->span_ms;
+    MESSAGE("frame 8: slept " << sleeper.slept_ms[8] << " ms, the card done with frame 7 at least "
+                              << lead << " ms before it began; starved "
+                              << slept.gpu_frame->starved_ms << " ms, wait "
+                              << (slept.wait_blocked ? "stopped" : "did not stop"));
+    CHECK(slept.gpu_frame->starved_ms >= lead - 0.5);
+    if (lead > 1.0)
+      CHECK_FALSE(slept.wait_blocked);
+    else
+      MESSAGE("the card was busy past frame 8's sleep: its wait is not judged");
+  } else {
+    MESSAGE("frames 7 and 8 not calibrated on this device: starved_ms is not checked");
+    CHECK_FALSE(slept.wait_blocked);
+  }
 }
 
 // **The zones are opt-in** (R285; bench.md, "The read by starts"): a renderer made with

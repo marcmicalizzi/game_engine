@@ -289,10 +289,15 @@ TEST_CASE("profiler: a capture that filled ends its report at the last whole fra
   CHECK(report.truncated_ms == doctest::Approx(static_cast<f64>(copy.info.full_ns) * 1e-6));
   CHECK(report.frames == 5);
   CHECK(report.last_frame == 5);
-  // Frames of a few microseconds each: nothing near the 600 ms after the buffer filled.
-  CHECK(report.frame.max_ms < 250.0);
-  CHECK(report.frame.p99_ms < 250.0);
-  CHECK(report.window_ms < 250.0);
+  // Nothing of the 600 ms after the buffer filled, judged against the capture's own clock rather
+  // than a bound on how fast the frames ran (T293): the report's window ends by the moment the
+  // buffer filled, every frame lies inside it, and the stop came at least the slept 600 ms after.
+  // Reported to the stop, as before the mend, the window and the last frame held that stretch.
+  const f64 full_ms = static_cast<f64>(copy.info.full_ns) * 1e-6;
+  CHECK(static_cast<f64>(copy.info.stopped_ns - copy.info.full_ns) * 1e-6 >= 600.0);
+  CHECK(report.window_ms <= full_ms);
+  CHECK(report.frame.max_ms <= report.window_ms);
+  CHECK(report.frame.p99_ms <= report.frame.max_ms);
   CHECK(report.cpu_frames == 5);
   REQUIRE(find(report.cpu, "filled: a") != nullptr);
   CHECK(find(report.cpu, "filled: a")->frames == 5);
