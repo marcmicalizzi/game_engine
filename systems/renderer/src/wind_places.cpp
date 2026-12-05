@@ -515,7 +515,15 @@ bool WindPlaces::start(const SceneData& data, const WindFieldOptIn& opt_in, std:
       report_.seconds += one.seconds;
       report_.zone_places += one.zone_places;
       report_.zone_visits += one.zone_visits;
-      if (built_) tiles_built_.fetch_add(1u, std::memory_order_release);
+      if (!built_) break;
+      const u32 done = tiles_built_.fetch_add(1u, std::memory_order_release) + 1u;
+      // One line a finished tile, from the worker (a sink takes records from any thread), so a
+      // field of several tiles says how far it is; never a line a frame.
+      ENGINE_LOG_INFO(log_renderer, "a wind field tile is built", log::field("tile", t),
+                      log::field("built", done), log::field("tiles", descs_.size()),
+                      log::field("seconds", one.seconds),
+                      log::field("cells", u64{tiles_[t].nx} * tiles_[t].nz),
+                      log::field("solved", one.cells_solved));
     }
     {
       const std::lock_guard<std::mutex> lock(done_mutex_);
@@ -541,10 +549,14 @@ bool WindPlaces::frame(f64 world_time_s, f64 wait_s) {
   // built in that time is there from the first picture and a capture is the same however fast the
   // frames ran; the trees take their places at once. Not waited for, or past the bound: the frames
   // read the free wind until it is done, then ease (W271: a city's whole field is hours on one
-  // worker, and a load must not wait for it without a stop).
+  // worker, and a load must not wait for it without a stop). **Only a plan of one tile waits**: a
+  // plan of several (an area, a city's tiles of minutes each) takes the free wind from the first
+  // frame and the field when the worker is done. The first frame is the only one that may wait,
+  // waited or not, so the switch turned on later never stalls a running session.
   bool in_wait = false;
-  if (!waited_ && wait_s > 0.0) {
-    waited_ = true;
+  const bool first = !waited_;
+  waited_ = true;
+  if (first && wait_s > 0.0 && descs_.size() == 1u) {
     ++waits_;
     std::unique_lock<std::mutex> lock(done_mutex_);
     in_wait = done_cv_.wait_for(lock, std::chrono::duration<f64>(wait_s),

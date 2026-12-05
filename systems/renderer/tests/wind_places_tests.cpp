@@ -1,6 +1,7 @@
 // The wind at a place, read by the trees and the water (wind_places.h, W215; gfx.md, "The wind at
 // a place"): the opt-in's refusals, and the trees' rule at an ease of 0 drawing exactly the free
 // wind. The fixture's counts are systems/water's (wind_street_tests.cpp: it has water). No device.
+#include <core/log/log.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/wind_places.h>
 
@@ -665,6 +666,96 @@ TEST_CASE("wind places: the first frame's wait gives up at its bound, and a late
     CHECK(places.error().find("stopped after 1 of 4") != std::string::npos);
   }
   CHECK(parked().started.load() - before == 1u);
+}
+
+// **A plan of several tiles never waits on the frame's thread** (W271; wind_field.md, "What a load
+// waits for"): a city's tile is minutes to hours, so with the builder parked the first frame of a
+// four-tile plan returns at once, no wait counted and the free wind in force, whatever bound it is
+// handed; let go, the field is taken up whole and eased in, and the worker said each tile it
+// finished in one info line. **And a wait turned on in a session** (`renderer.wind.field_wait`
+// off at load, on after the first frame: a `wait_s` of 0, then one over 0) makes no frame wait, on
+// a plan of one tile. Every count is read while the builder is parked or after the frame took the
+// field, so which thread got where first decides nothing.
+TEST_CASE("wind places: a field of several tiles never waits, nor a wait turned on later") {
+  REQUIRE(k_parked_registered);
+  SceneData data;
+  PropCollider box;
+  box.shape = PropShape::box;
+  box.half_extents = Vec3{4.0f, 3.0f, 4.0f};
+  box.center = Vec3{0.0f, 3.0f, 0.0f};
+  data.colliders.push_back(box);
+  data.instances.push_back(gfx::InstanceDesc{});
+  data.instance_colliders.push_back(u16{1});
+  WindFieldOptIn opt_in;
+  opt_in.builder = "parked";
+  opt_in.area_m = {0.0, 0.0, 512.0, 512.0};
+  std::string error;
+  park(false);
+  {
+    struct CaptureLog {
+      log::RingSink sink{256};
+      CaptureLog() { log::add_sink(&sink); }
+      ~CaptureLog() { log::remove_sink(&sink); }
+    } capture;
+    WindPlaces places;
+    REQUIRE(places.start(data, opt_in, &error));
+    REQUIRE(places.tiles() == 4u);
+    CHECK_FALSE(places.frame(0.0, 0.05));  // parked, and a plan of four does not wait
+    CHECK(places.waits() == 0u);
+    CHECK(places.gave_up() == 0u);
+    CHECK(places.warnings() == 0u);
+    CHECK_FALSE(places.ready());
+    CHECK(places.view().empty());
+    CHECK(places.weight(0.0) == 0.0f);
+    CHECK_FALSE(places.frame(1.0, 0.05));
+    CHECK(places.waits() == 0u);
+    park(true);
+    f64 now = 2.0;
+    while (!places.frame(now, 0.05) && !places.failed()) {
+      now += 0.001;
+      std::this_thread::yield();
+    }
+    REQUIRE(places.ready());
+    CHECK(places.waits() == 0u);
+    CHECK(places.late_arrivals() == 1u);
+    CHECK(places.tiles_built() == 4u);
+    CHECK(places.view().tiles.size() == 4u);
+    CHECK(places.weight(now) == 0.0f);
+    CHECK(places.warnings() == 0u);
+    // The worker's lines are in the sink before the frame took the field (it joined the worker).
+    u32 lines = 0;
+    capture.sink.for_each(0, [&](const log::RingSink::Entry& entry) {
+      if (entry.message != "a wind field tile is built") return;
+      ++lines;
+      CHECK(entry.level == log::Level::Info);
+      REQUIRE(entry.fields.size() == 6u);
+      CHECK(entry.fields[0].value.u == lines - 1u);  // the tile's index, in the plan's order
+      CHECK(entry.fields[1].value.u == lines);       // tiles built
+      CHECK(entry.fields[2].value.u == 4u);          // tiles in the plan
+    });
+    CHECK(lines == 4u);
+  }
+  park(false);
+  opt_in.area_m.clear();
+  {
+    WindPlaces places;
+    REQUIRE(places.start(data, opt_in, &error));
+    REQUIRE(places.tiles() == 1u);
+    CHECK_FALSE(places.frame(0.0, 0.0));   // the switch off at load
+    CHECK_FALSE(places.frame(1.0, 0.05));  // turned on: the next frame does not wait
+    CHECK(places.waits() == 0u);
+    CHECK(places.gave_up() == 0u);
+    CHECK(places.warnings() == 0u);
+    park(true);
+    f64 now = 2.0;
+    while (!places.frame(now, 0.05) && !places.failed()) {
+      now += 0.001;
+      std::this_thread::yield();
+    }
+    REQUIRE(places.ready());
+    CHECK(places.waits() == 0u);
+    CHECK(places.late_arrivals() == 1u);
+  }
 }
 
 // **A box on a box** (W271; wind_field.md, "A box on a box"): a 40 m tower whose base stands on its

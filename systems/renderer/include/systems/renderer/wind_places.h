@@ -148,9 +148,14 @@ class WindPlaces {
   // `renderer.wind.field_wait` is on, else 0); if the field is there by then the trees take their
   // places at once, and if not the wait gives up, says so once ("the wind field is not there
   // after the first frame's wait": the tiles built of the tiles asked, the seconds waited) and no
-  // later frame waits. A field that arrives without that wait, or after it gave up, is taken up in
-  // the frame the worker finishes before (`late_arrivals`), and the trees ease in from it. The
-  // arrival is the log's "the wind field is there".
+  // later frame waits. **Only a plan of one tile waits**: a plan of several takes the free wind
+  // from its first frame (`waits` 0), and only the first call may wait at all, so a `wait_s` that
+  // turns positive later (the switch turned on in a session) never stalls a frame. A field that
+  // arrives without that wait, or after it gave up, is taken up in the frame the worker finishes
+  // before (`late_arrivals`), whole (every tile at once), and the trees ease in from it. The
+  // arrival is the log's "the wind field is there"; each tile the worker finishes is a line of its
+  // own, "a wind field tile is built" (its index, the tiles built and asked, its seconds and
+  // cells).
   bool frame(f64 world_time_s, f64 wait_s);
   // Asks the worker to stop: before its next tile, and a tile under way at its solve's next sweep
   // (`gfx::WindFieldBuildDesc::stop`; a city tile's solve is minutes to hours on one thread), so a
@@ -172,8 +177,9 @@ class WindPlaces {
   u32 tiles() const noexcept { return tiles_.size(); }
   // The tiles the worker has finished (read on any thread).
   u32 tiles_built() const noexcept { return tiles_built_.load(std::memory_order_acquire); }
-  // The first frame's waits (at most one) and those that gave up; the fields taken up in a later
-  // frame than the first's wait (with no wait, or after it gave up). Counts the cases read.
+  // The first frame's waits (at most one, none for a plan of several tiles) and those that gave
+  // up; the fields taken up in a later frame than the first's wait (with no wait, or after it gave
+  // up). Counts the cases read.
   u32 waits() const noexcept { return waits_; }
   u32 gave_up() const noexcept { return gave_up_; }
   u32 late_arrivals() const noexcept { return late_arrivals_; }
