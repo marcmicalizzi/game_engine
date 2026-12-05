@@ -39,7 +39,7 @@
 
 [[vk::binding(1, 0)]] RWTexture2D<float4> g_storage_images[];
 
-// Mirrors renderer::AccumulateParams (208 bytes).
+// Mirrors renderer::AccumulateParams (224 bytes).
 struct AccumulateParams {
   uint64_t visibility;       // u64[width * height]: this view's region of this frame's buffer
   uint64_t prev_visibility;  // the same region of last frame's
@@ -381,9 +381,10 @@ void accumulate_main(uint3 id : SV_DispatchThreadID) {
   if (p->light_now != 0) {
     ((float*)p->light_now)[at.y * p->light_stride + at.x] = to_ycocg(colour.rgb).x;
   }
-  // The second witness's state (R317): started again unless the pixel is still and kept one.
-  const float y_now = to_ycocg(colour.rgb).x;
-  uint2 moment_state = moments_reset(y_now);
+  // The second witness's state (R317): stepped where the pixel is still and kept one, else started
+  // again at the store below, so with the witness off nothing here is computed.
+  uint2 moment_state = uint2(0u, 0u);
+  bool moment_stepped = false;
   bool moment_cut = false;
   bool moment_run = false;
   float moment_share = 0.0;
@@ -516,8 +517,9 @@ void accumulate_main(uint3 id : SV_DispatchThreadID) {
       if (rigid && instance_of(p, last_word) == own &&
           dot(own_motion, own_motion) <= p->motion_match * p->motion_match &&
           (p->moved_count == 0 || !ever_moved(p, own))) {
-        moment_state = moments_step(p, ((uint2*)p->moments)[at.y * p->light_stride + at.x], y_now,
-                                    moment_cut, moment_run, moment_share);
+        moment_state = moments_step(p, ((uint2*)p->moments)[at.y * p->light_stride + at.x],
+                                    to_ycocg(colour.rgb).x, moment_cut, moment_run, moment_share);
+        moment_stepped = true;
       }
     }
     counted_witnessed = witnessed || moment_cut;
@@ -628,7 +630,10 @@ void accumulate_main(uint3 id : SV_DispatchThreadID) {
     }
   }
   g_storage_images[p->output][at] = exposed(p, max(result, 0.0));
-  if (p->moments != 0) ((uint2*)p->moments)[at.y * p->light_stride + at.x] = moment_state;
+  if (p->moments != 0) {
+    ((uint2*)p->moments)[at.y * p->light_stride + at.x] =
+        moment_stepped ? moment_state : moments_reset(to_ycocg(colour.rgb).x);
+  }
   // **The census** (R194 leg 2; the frame record's `history_*`; `renderer.reconstruction.census`,
   // off): one add a word a wave. The block is host-visible, so every add crosses the bus: 2.5 ms of
   // the pass at 4K into four words, 5.7 into 64 buckets by workgroup (the forest staging's walk), so

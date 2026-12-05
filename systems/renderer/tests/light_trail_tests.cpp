@@ -1123,13 +1123,19 @@ TEST_CASE("light trails: thin shadows that jump over a still ground") {
   // The second witness: the frame of the jump strays once, the next frame confirms it and the
   // history starts again. Not everywhere: a pixel a stripe's edge crossed under the offsets had
   // samples of both lights before the jump, a spread no sample after it leaves, and it keeps the
-  // blend's trail (a fifth of the flipped pixels here; the page). So the trail a frame after the jump
-  // is under a third of main's and every age's under half of it and under R272's.
+  // blend's trail (a fifth to three tenths of the flipped pixels here; the page). So the trail a
+  // frame after the jump is under a third of main's and every age's under half of it and under
+  // R272's. Those are ratios, which pass if main's rule and the witness grow worse together, so the
+  // witness's own trail is held too: under a quarter more than the largest measured after the jump
+  // (7.56 codes at age 2 on the RTX 5090, 6.79 at age 1 on the weaker tier, 2026-12-05).
+  constexpr f64 k_comb_moments_most = 1.25 * 7.56;
   CHECK(moments.witnessed > 0u);
   CHECK(moments.age[1] < off.age[1] / 3.0);
   for (u32 a = 1; a < k_comb_frames - k_comb_jump; ++a) {
+    CAPTURE(a);
     CHECK(moments.age[a] < 0.5 * off.age[a]);
     CHECK(moments.age[a] < clip.age[a]);
+    CHECK(moments.age[a] < k_comb_moments_most);
   }
   CHECK(moments.left[0] + moments.left[1] < (off.left[0] + off.left[1]) / 2u);
   // The comb itself is an instance the host moved, never asked: its own pixels as off.
