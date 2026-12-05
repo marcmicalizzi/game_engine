@@ -486,7 +486,7 @@ static const uint k_instance_untraced = 1u << 6;
 static const uint k_ray_mask_caster = 1u;
 static const uint k_ray_mask_all = 0xffu;
 static const uint k_ray_mask_drawn_only = 0xfeu;
-static const uint k_ray_mask_camera = 0xfeu;  // gfx::k_ray_mask_camera
+static const uint k_ray_mask_camera = 0xfau;  // gfx::k_ray_mask_camera: not bit 0, nor 2 (G268)
 uint instance_ray_mask(uint flags) {
   return (flags & k_instance_untraced) != 0 ? k_ray_mask_drawn_only : k_ray_mask_all;
 }

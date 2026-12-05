@@ -1,12 +1,12 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "G268",
-  "reason": "G268: the sward casters' cut (renderer.sward.caster_sun_only) hands its flag to the bounce's sample push, one line in record_frame, and a pointer to its page from renderer.md and gfx.md",
+  "reason": "G268: the sward casters' cut (renderer.sward.caster_sun_only) hands its flag to the bounce's sample push, one line in record_frame, and a pointer to its page from renderer.md and gfx.md; the mend of its camera mask (0xfa) adds gfx.md's table of every record against every ray, and renderer.md's mention of the mask",
   "date": "2026-12-05",
   "by": "Marc Micalizzi",
   "deltas": {
     "renderer.record_frame.lines": 1,
-    "page:docs/subsystems/renderer.md": 266,
-    "page:docs/subsystems/gfx.md": 302
+    "page:docs/subsystems/renderer.md": 353,
+    "page:docs/subsystems/gfx.md": 1465
   }
 }

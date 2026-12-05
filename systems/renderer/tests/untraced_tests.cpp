@@ -17,9 +17,12 @@
 // this camera, so its clusters are all casters and the picture has none of it to draw.
 #include "shadow_fixture.h"
 
+#include <domain/gfx/cluster_acceleration.h>
 #include <domain/gfx/device.h>
+#include <domain/gfx/gi_cache.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
+#include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/reference.h>
 #include <systems/renderer/scene.h>
@@ -528,6 +531,39 @@ TEST_CASE(
   CHECK(color_differences(a, again) == 0);  // the bounce is the frame's function
   CHECK(color_differences(a, b) > 0);       // and the cut takes the instance out of it
   CHECK(id_differences_of(a, b) == 0);
+}
+
+TEST_CASE("renderer: the sward's caster flags need the radius and the switch both") {
+  // G268 (docs/experiments/grass-shadows-g249.md, "The first cut"): `sward_casters` sets the top
+  // level's sun-only flag, and `sward_gi_step_flags` the bounce's mask flag, only with a radius and
+  // `renderer.sward.caster_sun_only` both; either alone writes and traces every mask the frame
+  // wrote before the cut. No device: the two functions the frame calls, against the tunables.
+  const f32 radii[] = {0.0f, 0.5f, 12.0f, 100.0f};
+  u32 wrong = 0;
+  u32 cut = 0;
+  for (const bool on : {false, true}) {
+    const ScopedTunable sun_only("renderer.sward.caster_sun_only", on ? "true" : "false");
+    for (const f32 radius : radii) {
+      const ScopedTunable caster("renderer.sward.caster_m", std::to_string(radius));
+      gfx::TlasReferenceParams references{};
+      references.field_caster_flags = 0xffffffffu;  // whatever was there is overwritten
+      sward_casters(references);
+      const bool both = on && radius > 0.0f;
+      cut += both ? 1u : 0u;
+      wrong += std::fabs(references.field_caster_m - radius) > 1.0e-6f ? 1u : 0u;
+      wrong +=
+          references.field_caster_flags != (both ? gfx::k_field_caster_sun_only : 0u) ? 1u : 0u;
+      wrong +=
+          sward_gi_step_flags(references) != (both ? gfx::k_gi_step_bounce_mask : 0u) ? 1u : 0u;
+    }
+  }
+  // The bounce's flag also asks the radius itself, whatever the top level's flags say.
+  gfx::TlasReferenceParams no_radius{};
+  no_radius.field_caster_flags = gfx::k_field_caster_sun_only;
+  MESSAGE(cut << " of 8 settings cut; " << wrong << " fields wrong");
+  CHECK(cut == 3);
+  CHECK(wrong == 0);
+  CHECK(sward_gi_step_flags(no_radius) == 0u);
 }
 
 TEST_CASE("renderer: renderer.sward.contact_m shadows the ground under a field-kind instance") {

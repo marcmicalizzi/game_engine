@@ -896,10 +896,6 @@ inline constexpr u32 k_instance_untraced = 1u << 6;
 inline constexpr u32 k_ray_mask_caster = 1u;
 inline constexpr u32 k_ray_mask_all = 0xffu;
 inline constexpr u32 k_ray_mask_drawn_only = k_ray_mask_all & ~k_ray_mask_caster;
-// **The camera's rays' mask** (R140; renderer.md, "The casters in instances of their own"): every
-// bit but the caster bit. It meets every record the camera met with 0xff — 0xff and an untraced
-// 0xfe — and never a caster's own record, whose mask is the caster bit alone.
-inline constexpr u32 k_ray_mask_camera = k_ray_mask_drawn_only;
 // **The bounce's own bit** (G268; docs/experiments/grass-shadows-g249.md, "8. What the sward's
 // shadows cost"): only in a frame with `k_field_caster_sun_only` (cluster_acceleration.h), whose
 // top-level records then carry bit 2 exactly where they carry the caster bit, except a field-kind
@@ -907,6 +903,13 @@ inline constexpr u32 k_ray_mask_camera = k_ray_mask_drawn_only;
 // sun's rays meet the near blades and the bounce's do not. Every other frame writes and traces
 // the masks above.
 inline constexpr u32 k_ray_mask_bounce = 1u << 2;
+// **The camera's rays' mask** (R140, G268; renderer.md, "The casters in instances of their own";
+// gfx.md, "The ray mask"): every bit but the caster bit and the bounce's. It meets every record
+// the camera met with 0xff — 0xff, an untraced 0xfe, and under `k_field_caster_sun_only` 0xfa and
+// a near blade's 0xfb — and never a caster's own record, whose mask is the caster bit alone, or
+// with the bounce's bit beside it (0x05) in a frame of the sun's cut.
+inline constexpr u32 k_ray_mask_camera = k_ray_mask_drawn_only & ~k_ray_mask_bounce;
+static_assert(k_ray_mask_camera == 0xfau);
 constexpr u32 instance_ray_mask(u32 flags) noexcept {
   return (flags & k_instance_untraced) != 0 ? k_ray_mask_drawn_only : k_ray_mask_all;
 }

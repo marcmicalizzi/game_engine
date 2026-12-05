@@ -1457,3 +1457,127 @@ TEST_CASE("tlas references: a caster's own record is its instance's with the cas
     gfx::destroy_buffer(device, *b);
   device.destroy();
 }
+
+TEST_CASE(
+    "tlas references: a caster's own record is its instance's with the caster bit alone, and under "
+    "the sun's cut") {
+  // G268's cut (`k_field_caster_sun_only`, renderer.sward.caster_sun_only; gfx.md, "The ray mask",
+  // "Every record against every ray"): every record carrying the caster bit takes the bounce's
+  // bit 2 too, every other loses it, and a field-kind instance inside the radius takes every bit
+  // but bit 2. A caster's own record is then 0x05: met by the lights and the bounce, and still
+  // never by the camera, whose mask leaves out bit 2 as well as the caster bit. Before the mend the
+  // camera traced 0xfe and met every one of them. Every flag word from 0 to 255 is an instance,
+  // all at the eye, so each of the 64 with the field kind's pair is inside the radius.
+  gfx::Device device;
+  std::string error;
+  if (!gfx_test::open_device(device)) return;
+  constexpr u32 k_count = 256;
+  constexpr u32 k_slots = 300;
+  constexpr u32 k_total = k_slots + k_count;
+  constexpr u32 k_words = static_cast<u32>(gfx::k_instance_record_bytes / 4);
+  constexpr u32 k_field = gfx::k_instance_untraced | gfx::k_instance_shadow_rest;
+  Vector<gfx::InstanceDesc> instances(k_count);
+  Vector<u32> records(u64{k_total} * k_words, u32{0xcdcdcdcdu});
+  Vector<u64> addresses(k_total, u64{0});
+  for (u32 i = 0; i < k_count; ++i) {
+    instances[i].flags = i;
+    instances[i].mesh = 0;
+    instances[i].rows[0] = Vec4{1.0f, 0.0f, 0.0f, 0.0f};
+    instances[i].rows[1] = Vec4{0.0f, 1.0f, 0.0f, 0.0f};
+    instances[i].rows[2] = Vec4{0.0f, 0.0f, 1.0f, 0.0f};
+    const bool is_hole = i % 7 == 3;
+    records[u64{i} * k_words + 12] = ((i * 977u) & 0xffffffu) | (is_hole ? 0u : 0xffu << 24);
+  }
+  for (u32 i = 0; i < k_total; ++i)
+    addresses[i] = 0x10000u + u64{i} * 0x100u;
+  constexpr gfx::BufferUsage k_address =
+      gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
+  gfx::BufferResource instance_buffer, record_buffer, address_buffer;
+  REQUIRE(gfx::upload_buffer(device, instances.data(), instances.size() * sizeof(gfx::InstanceDesc),
+                             k_address, instance_buffer, &error));
+  REQUIRE(gfx::create_buffer(device, records.size() * sizeof(u32), k_address, true, record_buffer,
+                             &error));
+  std::memcpy(record_buffer.mapped, records.data(), records.size() * sizeof(u32));
+  REQUIRE(gfx::upload_buffer(device, addresses.data(), addresses.size() * sizeof(u64), k_address,
+                             address_buffer, &error));
+  const gfx::ShaderModuleHandle module = gfx::create_shader_module(
+      device, shaders::k_tlas_references_spirv, shaders::k_tlas_references_spirv_size, &error);
+  REQUIRE(module.valid());
+  gfx::ComputePipeline pass;
+  REQUIRE_MESSAGE(gfx::create_compute_pipeline(device, module, "tlas_references_main", {},
+                                               sizeof(gfx::TlasReferenceParams), pass, &error),
+                  error);
+  gfx::TlasReferenceParams params{};
+  params.addresses = address_buffer.address;
+  params.records = record_buffer.address;
+  params.count = k_count;
+  params.caster_records = k_slots;
+  params.instances = instance_buffer.address;
+  params.field_caster_m = 100.0f;
+  params.field_caster_flags = gfx::k_field_caster_sun_only;
+  REQUIRE(gfx::submit_immediate(
+      device,
+      [&](gfx::CommandList cb) {
+        cb.bind_pipeline(gfx::BindPoint::Compute, pass.pipeline);
+        cb.push_constants(pass.layout, gfx::ShaderStage::Compute, 0, sizeof(params), &params);
+        cb.dispatch(
+            (k_total + gfx::k_tlas_references_workgroup - 1) / gfx::k_tlas_references_workgroup, 1,
+            1);
+      },
+      &error));
+  const auto* out = static_cast<const u32*>(record_buffer.mapped);
+  u32 wrong_drawn = 0;
+  u32 wrong_caster = 0;
+  u32 drawn_live = 0;
+  u32 drawn_met_by_camera = 0;
+  u32 field_met_by_lights = 0;
+  u32 field_met_by_bounce = 0;
+  u32 casters_met_by_lights = 0;
+  u32 casters_met_by_bounce = 0;
+  u32 casters_met_by_camera = 0;
+  for (u32 i = 0; i < k_count; ++i) {
+    const bool is_hole = i % 7 == 3;
+    const bool in_radius = (i & k_field) == k_field;
+    // tlas_references.slang's `bounce_bit`, on the CPU.
+    const u32 plain = gfx::instance_ray_mask(i);
+    const u32 with_bounce = (plain & gfx::k_ray_mask_caster) != 0
+                                ? (plain | gfx::k_ray_mask_bounce)
+                                : (plain & ~gfx::k_ray_mask_bounce);
+    const u32 drawn_expected =
+        is_hole ? 0u : (in_radius ? (gfx::k_ray_mask_all & ~gfx::k_ray_mask_bounce) : with_bounce);
+    const u32 caster_expected = is_hole || (plain & gfx::k_ray_mask_caster) == 0
+                                    ? 0u
+                                    : (gfx::k_ray_mask_caster | gfx::k_ray_mask_bounce);
+    const u32 drawn_mask = out[u64{i} * k_words + 12] >> 24;
+    const u32 caster_mask = out[u64{k_slots + i} * k_words + 12] >> 24;
+    wrong_drawn += drawn_mask != drawn_expected ? 1u : 0u;
+    wrong_caster += caster_mask != caster_expected ? 1u : 0u;
+    drawn_live += drawn_mask != 0 ? 1u : 0u;
+    drawn_met_by_camera += (drawn_mask & gfx::k_ray_mask_camera) != 0 ? 1u : 0u;
+    field_met_by_lights += in_radius && (drawn_mask & gfx::k_ray_mask_caster) != 0 ? 1u : 0u;
+    field_met_by_bounce += in_radius && (drawn_mask & gfx::k_ray_mask_bounce) != 0 ? 1u : 0u;
+    casters_met_by_lights += (caster_mask & gfx::k_ray_mask_caster) != 0 ? 1u : 0u;
+    casters_met_by_bounce += (caster_mask & gfx::k_ray_mask_bounce) != 0 ? 1u : 0u;
+    casters_met_by_camera += (caster_mask & gfx::k_ray_mask_camera) != 0 ? 1u : 0u;
+  }
+  MESSAGE(k_count << " instances under the sun's cut: " << drawn_met_by_camera << " of "
+                  << drawn_live << " live drawn records met by the camera; field casters met by "
+                  << field_met_by_lights << " lights, " << field_met_by_bounce
+                  << " bounce; caster records met by " << casters_met_by_lights << " lights, "
+                  << casters_met_by_bounce << " bounce, " << casters_met_by_camera
+                  << " camera; wrong masks " << wrong_drawn << " drawn, " << wrong_caster
+                  << " caster");
+  CHECK(wrong_drawn == 0);
+  CHECK(wrong_caster == 0);
+  CHECK(drawn_met_by_camera == drawn_live);
+  CHECK(field_met_by_lights > 0);
+  CHECK(field_met_by_bounce == 0);
+  CHECK(casters_met_by_lights > 0);
+  CHECK(casters_met_by_bounce == casters_met_by_lights);
+  CHECK(casters_met_by_camera == 0);
+  gfx::destroy_compute_pipeline(device, pass);
+  gfx::destroy_shader_module(device, module);
+  for (gfx::BufferResource* b : {&instance_buffer, &record_buffer, &address_buffer})
+    gfx::destroy_buffer(device, *b);
+  device.destroy();
+}

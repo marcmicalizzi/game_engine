@@ -438,7 +438,8 @@ trail and the pond.
 | 32 | 4.79 | 0.75 | 12.5 % |
 
 **The march is not converged at 16 steps**: twice the steps finds nearly twice the shadowed pixels
-(32 against 16 moves 4.7 % of the picture, 32 against 8 8.0 %), because a step of 3 cm along the sun
+(against off, 16 changes 7.1 % of the pixels and 32 12.5 %; the captures of 8 and 32 steps differ
+in 8.0 % of the pixels, and 16 against 32 was not compared), because a step of 3 cm along the sun
 with a 3 cm thickness skips the thin blades between samples. Fewer steps is no cut while the march's
 answer depends on them that much: the steps and the thickness are a pair to settle on the walk (G270).
 
@@ -490,22 +491,36 @@ are near casters and the shell's rays leave the frustum; and under `renderer.gi.
 sample's ray is the shadow rays' query (`shadow_ray_blocked`) and keeps meeting them: the cut is the
 bounce mode's, the owner's.
 
-**A defect of the cut, open (the second reader, 2026-12-05)**: the camera's rays trace
-`k_ray_mask_camera`, every bit but bit 0 (0xfe), so bit 2 on **a caster's own record (R140) puts it
+**A defect of the cut, found by the second read and mended (2026-12-05)**: the camera's rays traced
+`k_ray_mask_camera`, every bit but bit 0 (0xfe), so bit 2 on **a caster's own record (R140) put it
 in the camera's way** under the switch (0x05 & 0xfe = 0x04), which no frame without the switch
 allows (gfx.md, "The ray mask": the camera meets no caster's own record). Those structures are
 built opaque because no camera ray was to enter them (`clas_records.slang`), so on a frame with no
-alpha-tested material `ray_visibility.slang`'s culled query can commit a caster nearer than the
+alpha-tested material `ray_visibility.slang`'s culled query could commit a caster nearer than the
 drawn surface (a cone-rejected cluster of an open mesh) and write its id; on a masked frame the loop
-and the second look skip it by its entry, at the cost of the traversal. The meadow's primary trace
-did not move with the cut (5.69 to 5.88 ms on both sides, its two modes). The mend is one constant,
-`k_ray_mask_camera` = 0xfa (every bit but 0 and 2) in `cluster_cull.h` and `shaders/scene.slang`,
-which meets at the base exactly the records 0xfe meets (no record there carries bit 2 without bit 0
-or another bit), with a switch-on variant of `tlas references: a caster's own record ...` counting
-`casters_met_by_camera`; `scene.slang` is a file the resolve includes, so it waits for the join.
-The path tracer's camera ray (`path_trace.slang`, `k_ray_mask_camera` at its first bounce) is the
-same case. Until then the switch is walked on the meadow (a masked frame) only. The flag travels in `TlasReferenceParams`' last word, which was its pad (the block stays 128 bytes), and both are set only when the radius is above 0, so
-with the switch off or the radius 0 every record and every ray is the bytes it was.
+and the second look skipped it by its entry, at the cost of the traversal (the meadow's primary
+trace did not move with the cut: 5.69 to 5.88 ms on both sides, its two modes). The path tracer's
+first ray (`path_trace.slang`) was the same case. **The mend is one constant**: `k_ray_mask_camera`
+is 0xfa, every bit but 0 and 2, in `cluster_cull.h` and its one mirror in `shaders/scene.slang`
+(every camera ray names the constant; none spelled the mask as a literal). Each record kind against
+each ray, with 0xfe's answer in brackets where it differs:
+
+| Record | Default | Camera 0xfa | Lights 0x01 | With the cut | Camera 0xfa | Lights 0x01 | Bounce 0x04 |
+|---|---|---|---|---|---|---|---|
+| drawn, traced | 0xff | met | met | 0xff | met | met | met |
+| drawn, untraced | 0xfe | met | — | 0xfa | met | — | — |
+| drawn, a field caster in the radius | 0xff | met | met | 0xfb | met | met | — |
+| a caster's own, traced | 0x01 | — | met | 0x05 | — (0xfe: **met**) | met | met |
+| a caster's own, untraced; a hole | 0 | — | — | 0 | — | — | — |
+
+At the default no record carries bit 2 without bit 1 or 3 beside it, so 0xfa meets exactly the
+records 0xfe met and the default picture cannot move. Held by `tlas references: a caster's own
+record is its instance's with the caster bit alone, and under the sun's cut` (`clas_records_tests.cpp`:
+the camera meets no caster's own record, the bounce's bit meets every one a light meets) and by the
+flags' own case in the renderer (`renderer: the sward's caster flags need the radius and the
+switch both`). The flag travels in `TlasReferenceParams`' last word, which was its pad (the block stays 128 bytes), and both are set only when the radius is above 0, so
+with the switch off or the radius 0 every record is the bytes it was, and every ray but the camera's
+traces the mask it traced.
 
 **What it saves** (the slot's release build of this change copied out, the same meadow, view and
 flags as the table above, `caster_m=12` against `caster_m=12` with the cut, three interleaved
