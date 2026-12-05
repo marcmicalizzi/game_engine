@@ -81,17 +81,20 @@ struct Sheet {
   f64 depth = 0.0;      // the settled mean depth over the reach's middle third, m
   f64 discharge = 0.0;  // the cells' mean momentum there, m^2/s
   f64 outflow = 0.0;    // what left through the open end over the last 10 s, per metre and second
+  f64 inflow = 0.0;     // what came in through the west edge over the same 10 s, the same units
   u64 steps = 0;
 };
 
 // A plane 20 m long at gradient s, cells of `cell` m in one row, Manning's n everywhere. The
 // discharge q enters as a source over the first cell behind a closed wall, so the faces carry
 // exactly q once the reach has settled and no cell is held: a held cell under subcritical water
-// gives whatever the scheme draws from it (the study, section 3), and the reference has no flux
-// edge yet (W251). The water leaves through an open end. The steps are a 60 Hz tick's at 0.25 m,
-// halved with the cell (the reference's stable step is longer on every row here), so the error
-// is measured at a fixed ratio of the step to the cell, as the live water steps.
-Sheet run_sheet(f64 s, f64 q, f64 n, f64 cell) {
+// gives whatever the scheme draws from it (the study, section 3). With `through_edge` it enters
+// through a flux edge on the west instead (W251), whose ghost keeps the characteristic leaving
+// the edge cell: an edge built for a subcritical inflow, met here by a supercritical one. The
+// water leaves through an open end. The steps are a 60 Hz tick's at 0.25 m, halved with the cell
+// (the reference's stable step is longer on every row here), so the error is measured at a fixed
+// ratio of the step to the cell, as the live water steps.
+Sheet run_sheet(f64 s, f64 q, f64 n, f64 cell, bool through_edge = false) {
   constexpr f64 length = 20.0;
   Config config;
   config.nx = static_cast<u32>(length / cell + 0.5);
@@ -99,6 +102,7 @@ Sheet run_sheet(f64 s, f64 q, f64 n, f64 cell) {
   config.cell_m = cell;
   config.gravity = k_g;
   config.edges.east = Edge::open;
+  if (through_edge) config.edges.west = Edge::flux;
   Solver solver(config);
   const u32 nx = config.nx;
   std::vector<f64> bed(nx), manning(nx, n), source(nx, 0.0);
@@ -107,10 +111,13 @@ Sheet run_sheet(f64 s, f64 q, f64 n, f64 cell) {
   for (u32 x = 0; x < nx; ++x) {
     bed[x] = -s * cell * static_cast<f64>(x);
     solver.depth()[x] = r.normal;
-    solver.momentum_x()[x] = x == 0 ? 0.0 : q;
+    solver.momentum_x()[x] = x == 0 && !through_edge ? 0.0 : q;
   }
-  source[0] = q / cell;
   Inputs in;
+  if (through_edge)
+    in.edge_discharge_m3_per_s[0] = q * cell;  // the edge is one cell long
+  else
+    source[0] = q / cell;
   in.bed_m = bed;
   in.manning = manning;
   in.source_m_per_s = source;
@@ -119,19 +126,21 @@ Sheet run_sheet(f64 s, f64 q, f64 n, f64 cell) {
   constexpr f64 window = 10.0;
   f64 t = 0.0;
   f64 out_at = 0.0;
-  bool marked = false;
+  f64 in_at = 0.0;
+  f64 marked_at = -1.0;
   while (t < settle + window) {
-    if (!marked && t >= settle) {
-      out_at = solver.ledger().open_edge_out_m3;
-      marked = true;
+    if (marked_at < 0.0 && t >= settle) {
+      out_at = solver.ledger().edge_out_m3[1];
+      in_at = solver.ledger().edge_out_m3[0];
+      marked_at = t;
     }
     const f64 dt = solver.step(in, cap);
     if (!(dt > 0.0)) break;
     t += dt;
     ++r.steps;
   }
-  const f64 out = solver.ledger().open_edge_out_m3 - out_at;
-  r.outflow = out / (t - settle) / cell;
+  r.outflow = (solver.ledger().edge_out_m3[1] - out_at) / (t - marked_at) / cell;
+  r.inflow = (in_at - solver.ledger().edge_out_m3[0]) / (t - marked_at) / cell;
   const u32 a = nx / 3;
   const u32 b = 2 * nx / 3;
   for (u32 x = a; x < b; ++x) {
@@ -296,6 +305,27 @@ TEST_CASE("water_state: a uniform sheet runs down a plane at Manning's normal de
     CHECK(e_coarse <= 0.05);
     CHECK(order >= 0.5);
     CHECK(std::fabs(coarse.discharge / row.q - 1.0) <= 0.01);
+    CHECK(std::fabs(coarse.outflow / row.q - 1.0) <= 0.005);
+  }
+  // The same rows with the discharge entering through W251's flux edge (2026-12-05), as the row
+  // asks, held to the same bounds and what the edge took in to the outflow's: the edge is built
+  // for a subcritical inflow (its ghost keeps the edge cell's outgoing characteristic), and every
+  // row here comes in supercritical.
+  for (const SheetRow& row : k_rows) {
+    const Sheet coarse = run_sheet(row.s, row.q, row.n, 0.25, true);
+    const Sheet fine = run_sheet(row.s, row.q, row.n, 0.125, true);
+    const f64 e_coarse = std::fabs(coarse.depth / coarse.normal - 1.0);
+    const f64 e_fine = std::fabs(fine.depth / fine.normal - 1.0);
+    MESSAGE("sheet at " << std::string(row.name) << " through the flux edge: settled "
+                        << coarse.depth * 1000.0 << " and " << fine.depth * 1000.0 << " mm ("
+                        << e_coarse * 100.0 << " and " << e_fine * 100.0
+                        << " %); discharge in the cells " << coarse.discharge << ", in "
+                        << coarse.inflow << ", out " << coarse.outflow << " of " << row.q
+                        << " m^2/s");
+    CHECK(e_coarse <= 0.05);
+    CHECK(std::log2(e_coarse / e_fine) >= 0.5);
+    CHECK(std::fabs(coarse.discharge / row.q - 1.0) <= 0.01);
+    CHECK(std::fabs(coarse.inflow / row.q - 1.0) <= 0.005);
     CHECK(std::fabs(coarse.outflow / row.q - 1.0) <= 0.005);
   }
   // The rough row beside them, reported: a steep stream as the engine's resistance law has it
