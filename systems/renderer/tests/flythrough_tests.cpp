@@ -1650,7 +1650,7 @@ TEST_CASE("flythrough: a frame's sections sum to its wall time, and a slow host 
     MESSAGE("frame 8: slept " << sleeper.slept_ms[8] << " ms, the card done with frame 7 at least "
                               << lead << " ms before it began; starved "
                               << slept.gpu_frame->starved_ms << " ms, wait "
-                              << (slept.wait_blocked ? "stopped" : "did not stop"));
+                              << std::string(slept.wait_blocked ? "stopped" : "did not stop"));
     CHECK(slept.gpu_frame->starved_ms >= lead - 0.5);
     if (lead > 1.0)
       CHECK_FALSE(slept.wait_blocked);
