@@ -347,7 +347,7 @@ The line a thirteenth warp needs is 152 registers (allocated in eights) and a fo
 
 ## Each term timed out (R316, 2026-12-05)
 
-**In four lines.** RESULTS-PENDING
+**In four lines.** Standing, the forest's resolve (9.06 ms of a 15.46 ms frame) waits on the **water tier** (5.35 ms out of it) and on **its rays** (4.48 ms, 1.31 of them the sun's), and the two overlap: the water's pixels own most of the rays that are not the sun's. Walking (7.42 ms of 19.75), it waits on **the bounce's read** (3.19 ms, 43 %), then the water tier (1.39) and the textures (0.84). Folding a term out at the compile, where its registers and spill go too, buys at most 0.2 to 0.3 ms more than taking its work out at run time: the time is the work, not the registers. So R299 (the bounce's read by the quad) ranks first, the water tier's split (R319) before R296, then R305, then R311.
 
 Four batches read the resolve's state as registers and local memory and none timed a term; no set of Nsight Systems on this card gives a stall reason, and the bottle (R286) found that more warps alone buy little. So this row finds what the forest's resolve waits on **by subtraction**: each term taken out in turn, timed against the whole on the same load.
 
@@ -365,14 +365,57 @@ Four batches read the resolve's state as registers and local memory and none tim
 | 3 | 32768 | the bounce's read (`scene_ambient`, the crowns' prior) | the cache's occlusion of the hemisphere: shade under the canopy is lit as by the open sky |
 | 4 | 8192 | the layered ground (the terrain-layers bit cleared) | the ground's layers, masks and height blend: the ground draws its root material at the mesh's UV |
 | 5 | 32 | every material texture (R287's layers bit) | every map: constant albedo and roughness, no normal map, no layered ground, ground detail or projection |
-| 6 | 64 | the lights loop's shading | every light of the array (under `--no-lights` the forest's array holds what the stand-in or the sky puts in it) |
+| 6 | 64 | the lights loop's shading | every light of the array; the forest flies under `--no-lights`, so on it this term is the loop over whatever the array still holds |
 | 7 | 16384 | foliage's optics | a leaf takes no light through its sheet and no sphere share: an opaque one-sided sheet |
 | 8 | 65536 | the sky's terms in the main path | the sky's transmittance and illuminance on the sun, its harmonics for the hemisphere, its environment in reflections, and the air between the eye and the surface: the stand-in's values in their place |
 | 9 | 128 | the water tier (R287's) | the open sea, every water pixel's model and the wet ground: water draws as the plain modules draw it |
 
 Bits 8192 to 65536 are R297's scratch bits written into the tree (its "finer bits", which were never built), and like every measurement bit they fold at the compile under `renderer.resolve.diagnose` (now 0 to 131071): that is the **folded form** of a term, in which the registers move too. The terms do not add: taking the textures out takes the layered ground with them, and every ray contains the sun's.
 
-**Held by cases** (`systems/renderer/tests/shadow_caster_tests.cpp`): "the resolve's sweep steps its word by the frame" (the word of every frame of two cycles, the held form, every term a measurement bit above the stop word), and "the resolve's sweep at its word 0 draws the frame as set": on a water ground under the cube's shadow, the form holding the word 0 draws the bytes and ids the resolve draws without it, on the ray tier and on the vertex path with the maps; the water tier held turns the water's pixels with the same ids; on the ray tier the sun's ray held takes the cube's shadow away, where the word 0's casts it. RESULTS-CASES
+**Held by cases** (`systems/renderer/tests/shadow_caster_tests.cpp`): "the resolve's sweep steps its word by the frame" (the word of every frame of two cycles, the held form, every term a measurement bit above the stop word), and "the resolve's sweep at its word 0 draws the frame as set": on a water ground under the cube's shadow, the form holding the word 0 draws the bytes and ids the resolve draws without it, on the ray tier and on the vertex path with the maps; the water tier held turns the water's pixels with the same ids; on the ray tier the sun's ray held takes the cube's shadow away, where the word 0's casts it. All three pass on the RTX 5090 (hardware rays: the form at word 0 differs from the plain draw in 0 pixels, the water tier held turns 36,108 water pixels; the sun held takes the 1,249 shadowed ground pixels to 0) and as the Titan Xp (vertex path and maps: 0 pixels differ, 36,108 turned). Taking the word's bits out of `resolve_stop_word` fails the second.
+
+**What the word costs.** Nothing, in the default pipeline: on the forest's specialization (`visibility_resolve_rt_water_terrain_stochastic`, the owner's settings at 4K) it is 168 registers, 624 B of local memory and a 5,944,192-byte binary, main's to the byte and R304's figures; the SPIR-V grows from 6,409,472 to 6,438,228 bytes and slangc's peak from 2,043 to 2,087 MB for the run-time half the driver folds away. The form itself is 168 registers, **592 B** and 5,951,488 bytes: 32 B less spill than the default, so every word of the sweep is read under a program a little lighter than the frame's, which the folded pairs below bound.
+
+### What each term costs on the forest (2026-12-05, 04:30 to 06:10)
+
+The staging's standing pose and its grounded walk at the owner's settings (4K, traced primaries and shadows, the bounce with its guide and memory, micromaps, accumulation, flora motion and wind, `--no-lights`, 15:00, `--terrain-far 6 --terrain-async`), on one copied-out `msvc-release` binary of this branch, the RTX 5090, a warm load before the first flight, every flight `--wait-quiet 20` and quiet by the harness's test (others' CPU 1.7 to 5.6 %, the card's own utilisation 0 % before and after each); watts from `nvidia-smi` every 500 ms. Three standing sweeps of 3,600 frames (`renderer.resolve.sweep=120`, 360 frames a word) and three walk sweeps of 1,800 (`sweep=1`, the word changing every frame, so every word sees the same path); the medians of each word, the delta against the word 0 of the same flight, then the mean of the three flights' deltas (they agree to 0.1 ms, the walk's small terms to about 0.15):
+
+| term | standing: resolve | standing: frame | walking: resolve | walking: frame |
+|---|---:|---:|---:|---:|
+| the whole (word 0) | 9.06 | 15.46 | 7.42 | 19.75 |
+| every ray | −4.48 | −4.47 | −0.61 | −0.56 |
+| the sun's ray | −1.31 | −1.29 | −0.59 | −0.60 |
+| the bounce's read | −1.00 | −0.99 | **−3.19** | −3.18 |
+| the layered ground | −0.86 | −0.85 | −0.76 | −0.68 |
+| every material texture | −1.00 | −1.00 | −0.84 | −0.76 |
+| the lights loop | −0.17 | −0.18 | −0.02 (noise) | +0.06 (noise) |
+| foliage's optics | −0.22 | −0.22 | +0.04 (noise) | +0.20 (noise) |
+| the sky's terms | −0.23 | −0.24 | −0.05 (noise) | −0.01 (noise) |
+| the water tier | **−5.35** | −5.36 | −1.39 | −0.97 |
+
+The board drew 419 to 431 W standing in every word and about 386 W walking (the walk's words change every frame, so its watts are the flight's alone): a term out shortens the frame at the same power, so none of them is a term the card idles through. `gi sample` held one value a pose in every word of the sweeps (0.97 to 0.98 ms standing, 1.74 to 1.78 walking) and the trace pass did too, so no delta above is another pass's mode.
+
+**The terms do not add.** Standing, the disjoint set (every ray, the bounce, every texture, the lights, foliage, the sky, the water tier) sums to 12.45 ms against 9.06: the water tier and the rays overlap, and every ray but the sun's (3.17 ms) is most of what the water's pixels and the sea in front of the ground trace for their reflections and refractions (an inference from the overlap; the split below would settle it). Without the water tier the set is 7.10 ms, 78 % of the whole. Walking it sums to 6.06 ms, 82 %. What no term takes, about 3.7 ms standing with the water out and 4.2 walking with the bounce out, is the decode, the reconstruction, the material's constants, the BRDF and the store.
+
+**Folded against the word.** The largest terms folded out at the compile (`renderer.resolve.diagnose`), each flown as three interleaved standing pairs against the default pipeline (720 frames a side) and the first two as three interleaved walk pairs (1,800 frames a side):
+
+| folded | registers, local memory, binary | standing: resolve | Δ | frame | Δ | the word's Δ | walking: resolve | Δ | the word's Δ |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| none (the default) | 168, 624 B, 5,944,192 | 9.08 | | 15.61 | | | 7.34 | | |
+| the water tier (128) | 168, 272 B, 892,032 | 3.50 | −5.58 | 10.19 | −5.42 | −5.35 | 5.64 | −1.70 | −1.39 |
+| every ray (7) | 168, 608 B, 5,044,736 | 4.40 | −4.68 | 11.12 | −4.49 | −4.48 | 6.49 | −0.85 | −0.61 |
+| the sun's ray (1) | 168, 608 B, 5,397,120 | 7.80 | −1.28 | 14.34 | −1.27 | −1.31 | | | |
+
+(medians of the three pairs; each side's three agreed within 0.13 ms of resolve standing and 0.11 walking; watts 418 to 426 W on every standing side and 386 to 390 W walking; one default walk flight saw others' CPU at 10 % at its end, its resolve in line with the other two.) The water tier folded takes 352 B of spill with it and buys 0.23 ms standing and 0.31 walking more than its word; every ray folded takes 16 B and buys 0.20 and 0.24 more; the sun's ray none. So on this card the registers and spill a fold removes are worth a fifth to a third of a millisecond, and the rest of a term is the work it does. Walking, read the resolve and not the frame: under the folded forms `gi sample` read 1.52, 1.66 or 1.73 to 1.77 ms by flight where every default flight read 1.76, which moves the frame by up to 0.24 ms on its own. In one default flight (the third standing pair's) `gi sample` read 0.80 ms against 0.98 in every other standing flight, with the resolve and the frame unchanged: the two modes R318 saw walking appear standing too, and nothing in the records (the word, the machine's state, the flight's place in the chain) tells the two apart.
+
+**What this ranks.** By what each row could return on the forest:
+
+1. **R299**, the bounce's read shared by the quad: its term is the walk's largest, 3.19 ms of 7.42 (1.00 standing), and the row cuts that read's probes to a quarter; the ceiling is the whole term.
+2. **R296**, the water tier off the classes that cannot use it: the tier is 5.35 ms standing and 1.39 walking, but R296 takes out its registers (worth about 0.2 ms, the folded pair) and the wet ground and the open sea on the pixels that are dry; how much of the tier those are is not in this table. **R319** splits it first (the water's own pixels, their rays, the wet ground, the sea in front of the ground).
+3. **R305**, the layered ground in a pass of its own: the ground is 0.86 ms standing and 0.76 walking, every texture 1.00 and 0.84; a pass moves that work rather than removing it, and what it returns in registers the folds put at about 0.2 ms.
+4. **R311**, the classes as draws: no term here is what it removes; its return is each class's registers, which the folds bound at the same fifth of a millisecond, against the classify pass it adds (R297: ±0.3 ms).
+
+Not taken: a `gb20x` capture of a term (the window went to the pairs); the issue and warp numbers by term are owed to R319's flight.
 ## What this does not cover, and the next legs
 
 - **The forest's pairs** (above): owed, and the measurement that decides both the constant at word 0 and the switch.

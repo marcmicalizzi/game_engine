@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R316",
+  "reason": "R316: the forest resolve timed term by term (its instrument, tables and ranking) lands beside the rungs it times; the page crosses the 100 KB default and becomes a named page at the fold",
+  "date": "2026-12-05",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/resolve-in-passes.md": 743
+  }
+}
