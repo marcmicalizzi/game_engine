@@ -423,7 +423,7 @@ own repeat moves 0.05 %):
 
 **The cost and the picture both saturate near 12 m** from a standing eye: past it a blade is under a
 pixel at 4K and its shadow lands on blades the eye no longer resolves. 8 m keeps 94 % of 20 m's
-changed pixels at 71 % of its cost; 4 m a third of them at an eighth. The radius is already the
+changed pixels at 70 % of its cost; 4 m a third of them at an eighth. The radius is already the
 owner's to set: **8 m is the table's suggestion** for the walk, one figure each and so not a
 measurement of the difference between 8 and 12 m (0.9 ms, one pair). The patches inside the radius
 (derived, the sward's 1 m cells): about 50 at 4 m, 200 at 8, 450 at 12 and 1,250 at 20, minus the
