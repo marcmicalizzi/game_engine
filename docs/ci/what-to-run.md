@@ -205,14 +205,17 @@ per-build figures were taken with a job object instead. It is not run by the gat
   names to it, that every target a module's test runs (`Get-TestHelperTargets` over the tree's
   CTest files) is the module's own or among its starts, or the same file under a phony alias Ninja
   writes for it (on Linux an app's OUTPUT name), which fails on `platform.error_mode` with the
-  edge taken out. Behind them, **every target a selected test's command runs whose file is named after the
+  edge taken out, and fails a listing whose module tests carry no command rather than checking
+  none of them. It reads module tests only, not schemac, `tools.*`, `build.*`, the lint, the docs
+  and structure checks or Recast's `Tests`; T279 is where `tools.*` would come in. Behind them, **every target a selected test's command runs whose file is named after the
   target** (roadmap T225). Those come from the CTest files the configure wrote
   (`Get-CTestCommands`, then `Get-TestHelperTargets`), which name a target's file whether it is
   built or not: every argument that is an absolute path under the build directory and whose file name is a
   target counts, which is also how a script's test names one by `$<TARGET_FILE:...>`, and CMake's
-  own phony targets (`all`, `test`, `install`, ...) never do. An app's file is its OUTPUT name
-  (`engine-host.exe` names no target), so an app is found this way never; the starts name it
-  (`engine_cli`'s row starts engine-host, engine-view and engine-content). The probe, the
+  own phony targets (`all`, `test`, `install`, ...) never do. An app's file is its OUTPUT name: on
+  Windows an app is found this way never (`engine-host.exe` is the alias, and the match strips
+  `.exe`); on Linux the bare file name is an alias CMake writes, so a script test's app is found
+  and named twice in the list, harmlessly. The starts name it either way (`engine_cli`'s row starts engine-host, engine-view and engine-content). The probe, the
   helper T225 was written for, is a start now
   (`cmake --build --preset <p> --target <list>`; `tools/dev.ps1 build -Affected`
   does the same without the tests, and `tools/dev.ps1 affected` prints the list). A fresh worktree's

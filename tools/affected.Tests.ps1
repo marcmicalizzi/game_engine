@@ -313,6 +313,68 @@ function Read-TreeTests([string]$Listing, $Own, [string[]]$Targets, [string]$Bui
 }
 # The check passes only when it read module tests, every one with a command, and some naming a target.
 function Test-TreeRead($Counted) { $Counted.Read -gt 0 -and $Counted.WithCommand -eq $Counted.Read -and $Counted.WithHelper -gt 0 }
+# A helper name that is not a target's own is the same target when ninja's query (-Files,
+# ConvertFrom-NinjaQuery's) gives it a file of one of -Own's names: on Linux an app's OUTPUT name.
+function Test-SameTarget($Files, [string]$Helper, $Own) {
+  if (-not $Files.ContainsKey($Helper)) { return $false }
+  foreach ($o in $Own) {
+    if (-not $Files.ContainsKey($o)) { continue }
+    if ($Files[$o].Contains($Helper)) { return $true }
+    foreach ($f in $Files[$Helper]) { if ($f -cne $Helper -and $Files[$o].Contains($f)) { return $true } }
+  }
+  return $false
+}
+
+$cannedQuery = @(
+  'engine-host:', '  input: phony', '    bin/engine-host', '  outputs:', '    all',
+  'engine_engine_host:', '  input: phony', '    bin/engine-host', '  outputs:',
+  'engine-mcp:', '  input: phony', '    bin/engine-mcp', '  outputs:',
+  'engine_ordered:', '  input: phony', '    lib/libengine_ordered.a', '    || bin/engine-mcp', '  outputs:',
+  'engine_implicit:', '  input: phony', '    lib/libengine_implicit.a', '    | bin/engine-mcp', '  outputs:',
+  'bin/engine-host:', '  input: CXX_EXECUTABLE_LINKER__engine_engine_host_', '    apps/engine_host/main.cpp.o', '  outputs:')
+$cannedFiles = ConvertFrom-NinjaQuery -Lines $cannedQuery
+Test-That 'ninja''s query gives a phony alias its explicit input and leaves out implicit and order-only ones' {
+  ((@($cannedFiles['engine-host']) | Sort-Object) -join ',') -eq 'bin/engine-host,engine-host' -and
+  ((@($cannedFiles['engine_ordered']) | Sort-Object) -join ',') -eq 'engine_ordered,lib/libengine_ordered.a' -and
+  ((@($cannedFiles['engine_implicit']) | Sort-Object) -join ',') -eq 'engine_implicit,lib/libengine_implicit.a' -and
+  ((@($cannedFiles['bin/engine-host']) | Sort-Object) -join ',') -eq 'bin/engine-host'
+}
+Test-That 'an alias with the module''s file is its target; another module''s file, or an order-only or implicit input, is not' {
+  (Test-SameTarget $cannedFiles 'engine-host' @('engine_engine_host')) -and
+  -not (Test-SameTarget $cannedFiles 'engine-mcp' @('engine_engine_host')) -and
+  -not (Test-SameTarget $cannedFiles 'engine-mcp' @('engine_ordered')) -and
+  -not (Test-SameTarget $cannedFiles 'engine-mcp' @('engine_implicit')) -and
+  -not (Test-SameTarget $cannedFiles 'engine-nothing' @('engine_engine_host'))
+}
+
+# The CTest files' own form (Get-CTestCommands), written to this run's own scratch folder: a
+# bracket name holding `]=]`, the three escapes CMake writes (`\"`, `\$`, `\\`), a property line
+# that is not a test, a relative subdirectory, and an absolute one, read from a relative -BuildDir.
+$ctestScratch = Join-Path ([System.IO.Path]::GetTempPath()) ("engine-affected-ctest-" + [guid]::NewGuid().ToString('N'))
+$ctestOther = Join-Path $ctestScratch 'other'
+try {
+  [void](New-Item -ItemType Directory -Force -Path (Join-Path $ctestScratch 'b/sub'))
+  [void](New-Item -ItemType Directory -Force -Path $ctestOther)
+  $ctestOtherCMake = ($ctestOther -replace '\\', '/')
+  [System.IO.File]::WriteAllText((Join-Path $ctestScratch 'b/CTestTestfile.cmake'), (@(
+    '# CMake generated Testfile',
+    'add_test([==[a]=]b]==] "X:/b/bin/p.exe" "q\"x" "d\$y" "s\\z")',
+    'set_tests_properties([==[a]=]b]==] PROPERTIES  _BACKTRACE_TRIPLES "x;1;add_test")',
+    'subdirs("sub")',
+    "subdirs(`"$ctestOtherCMake`")") -join "`n"))
+  [System.IO.File]::WriteAllText((Join-Path $ctestScratch 'b/sub/CTestTestfile.cmake'), 'add_test([=[gfx]=] "X:/b/bin/engine_gfx_tests.exe")')
+  [System.IO.File]::WriteAllText((Join-Path $ctestOther 'CTestTestfile.cmake'), 'add_test([=[far]=] "X:/b/bin/far.exe" "--x")')
+  Push-Location $ctestScratch
+  try { $ctestRead = @((Get-CTestCommands -BuildDir 'b') | ConvertFrom-Json).tests } finally { Pop-Location }
+  Test-That 'the CTest files read: a bracket name, the three escapes, no property line, both kinds of subdirs' {
+    ((@($ctestRead) | ForEach-Object { $_.name }) -join '|') -eq 'a]=]b|gfx|far' -and
+    (@($ctestRead[0].command) -join '|') -eq 'X:/b/bin/p.exe|q"x|d$y|s\z' -and
+    (@($ctestRead[1].command) -join '|') -eq 'X:/b/bin/engine_gfx_tests.exe' -and
+    (@($ctestRead[2].command) -join '|') -eq 'X:/b/bin/far.exe|--x'
+  }
+} finally {
+  Remove-Item -LiteralPath $ctestScratch -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 $cannedOwn = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
 $cannedSet = New-Object System.Collections.Generic.HashSet[string] ([StringComparer]::Ordinal)
@@ -332,16 +394,24 @@ Test-That 'the tree check fails a listing whose module tests carry no command, t
 
 # The configured tree (T264): the fixture above holds the rule, and this holds the declarations.
 # Every target a test named `<m>`, `<m>.<part>` or `bench.<m>` runs, read from the tree's CTest
-# files (Get-CTestCommands: CTest's own listing leaves out an executable not built yet), is `<m>`'s library, archive, tests or bench, or is in `<m>`'s
-# `test_reach.starts`: so a module test that runs an executable of its own with no add_dependencies
-# on its test target (platform.error_mode before T264) fails here, by name. A test that is no
-# module's (tools.*, the lint, build.*) is not read. Skipped, and saying so, without a tree.
+# files (Get-CTestCommands: CTest's own listing leaves out an executable not built yet), is `<m>`'s
+# library, archive, tests or bench, or is in `<m>`'s `test_reach.starts`: so a module test that runs
+# an executable of its own with no add_dependencies on its test target (platform.error_mode before
+# T264) fails here, by name. A test that is no module's is not read: schemac, tools.*, build.*, the
+# lint, the docs and structure checks, Recast's `Tests`. Skipped, and saying so, only when no tree is
+# named; a tree named and not ready is a failure that says which part is missing.
 Write-Host 'the configured tree: what each module''s tests run is its own or a start it declares'
-$treeReady = $BuildDir -and $NinjaExe -and ((Split-Path -Leaf $NinjaExe) -match '(?i)^ninja(\.exe)?$') -and
-             (Test-Path -LiteralPath (Join-Path $BuildDir 'modules.json')) -and (Test-Path -LiteralPath (Join-Path $BuildDir 'CTestTestfile.cmake'))
-if (-not $treeReady) {
-  Write-Host '  skipped: no configured Ninja tree named (-BuildDir, -NinjaExe; CTest passes its own)'
+if (-not $BuildDir) {
+  Write-Host '  skipped: no configured tree named (-BuildDir, -NinjaExe; CTest passes its own)'
 } else {
+  $treeMissing = @(
+    if (-not ($NinjaExe -and ((Split-Path -Leaf $NinjaExe) -match '(?i)^ninja(\.exe)?$'))) { "-NinjaExe is not ninja ('$NinjaExe')" }
+    if (-not (Test-Path -LiteralPath (Join-Path $BuildDir 'modules.json'))) { 'the tree has no modules.json' }
+    if (-not (Test-Path -LiteralPath (Join-Path $BuildDir 'CTestTestfile.cmake'))) { 'the tree has no CTestTestfile.cmake' })
+  foreach ($treeWhy in $treeMissing) { Write-Host "       $treeWhy" }
+  Test-That 'the tree named is a configured Ninja tree' { $treeMissing.Count -eq 0 }
+}
+if ($BuildDir -and $treeMissing.Count -eq 0) {
   $tree = Get-Content -LiteralPath (Join-Path $BuildDir 'modules.json') -Raw | ConvertFrom-Json
   $treeListing = Get-CTestCommands -BuildDir $BuildDir
   $listingCode = if ($treeListing -match '"name"') { 0 } else { 1 }
@@ -362,8 +432,9 @@ if (-not $treeReady) {
   $read = $treeRead.Read
   # A name that is not a target's own may be a phony alias Ninja writes for a target's file (on
   # Linux an app's OUTPUT name, `engine-host`, for engine_engine_host's bin/engine-host): it is the
-  # same target when ninja's query gives it the same file as one of the module's own or its starts.
-  # Asked of ninja once, for the candidates and their modules' targets only.
+  # same target when ninja's query gives it the same file as one of the module's own or its starts
+  # (Test-SameTarget). Asked of ninja once, for the candidates and their modules' targets only; a
+  # query that fails is a failure of its own, not an empty answer.
   if ($treeCandidates.Count -gt 0) {
     $treeAsk = New-Object System.Collections.Generic.SortedSet[string] ([StringComparer]::Ordinal)
     $treeHave = New-Object System.Collections.Generic.HashSet[string] ([StringComparer]::Ordinal)
@@ -372,33 +443,13 @@ if (-not $treeReady) {
       [void]$treeAsk.Add($treeC.Helper)
       foreach ($treeO in $own[$treeC.Module]) { if ($treeHave.Contains($treeO)) { [void]$treeAsk.Add($treeO) } }
     }
-    $treeFiles = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
-    $treeAt = $null
-    $treeMode = ''
-    foreach ($treeLine in @(& $NinjaExe -C $BuildDir -t query @($treeAsk) 2>$null)) {
-      if ("$treeLine" -match '^(\S.*):$') {
-        $treeAt = $Matches[1]
-        $treeFiles[$treeAt] = New-Object System.Collections.Generic.HashSet[string] ([StringComparer]::Ordinal)
-        [void]$treeFiles[$treeAt].Add($treeAt)
-        $treeMode = ''
-      } elseif ("$treeLine" -match '^  input: (\S+)') {
-        $treeMode = if ($Matches[1] -eq 'phony') { 'in' } else { '' }
-      } elseif ("$treeLine" -match '^  outputs:') {
-        $treeMode = ''
-      } elseif ($treeMode -eq 'in' -and $treeAt -and "$treeLine" -match '^    (?:\|\|? )?(\S.*)$') {
-        [void]$treeFiles[$treeAt].Add($Matches[1].Trim())
-      }
-    }
+    $treeFiles = ConvertFrom-NinjaQuery -Lines @(& $NinjaExe -C $BuildDir -t query @($treeAsk) 2>$null)
+    $queryCode = $LASTEXITCODE
+    Test-That "ninja's query answers for the $($treeAsk.Count) names it was asked" { $queryCode -eq 0 }
     foreach ($treeC in $treeCandidates) {
-      $treeSame = $false
-      if ($treeFiles.ContainsKey($treeC.Helper)) {
-        foreach ($treeO in $own[$treeC.Module]) {
-          if (-not $treeFiles.ContainsKey($treeO)) { continue }
-          if ($treeFiles[$treeO].Contains($treeC.Helper)) { $treeSame = $true }
-          foreach ($treeF in $treeFiles[$treeC.Helper]) { if ($treeF -ne $treeC.Helper -and $treeFiles[$treeO].Contains($treeF)) { $treeSame = $true } }
-        }
+      if (-not (Test-SameTarget $treeFiles $treeC.Helper $own[$treeC.Module])) {
+        $strays.Add("$($treeC.Test) runs $($treeC.Helper), which is not $($treeC.Module)'s own target and not in its test_reach.starts")
       }
-      if (-not $treeSame) { $strays.Add("$($treeC.Test) runs $($treeC.Helper), which is not $($treeC.Module)'s own target and not in its test_reach.starts") }
     }
   }
   foreach ($stray in $strays) { Write-Host "       $stray" }

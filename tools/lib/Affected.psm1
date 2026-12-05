@@ -811,9 +811,11 @@ function Get-TestHelperTargets {
     built yet (T264, 2026-12-05), which is why this missed the probe on 2026-12-02. The CTest files
     name the file whether or not it is built, so the command names such a helper: the command itself, or a
     `$<TARGET_FILE:...>` argument to a script. An argument is matched by its file name, so the rule
-    finds a target whose file is named after the target; an app's file is its OUTPUT name
-    (`engine-host.exe` names no target), and an app's own targets (-Apps, add_dependencies) cover
-    those today. -BuildDir keeps only arguments that are absolute paths under the build directory,
+    finds a target whose file is named after the target. An app's file is its OUTPUT name: on
+    Windows it is found this way never (`engine-host.exe` is the alias CMake writes, and the match
+    strips `.exe`); on Linux the bare file name is an alias CMake writes, so a script test's app is
+    found and named twice in the list, beside its own target, harmlessly. An app's own targets
+    (-Apps, add_dependencies) cover it either way. -BuildDir keeps only arguments that are absolute paths under the build directory,
     and CMake's own phony targets (`all`, `test`, `install`, ...) are never helpers. -Filter $null
     (everything selected) takes every test's.
   #>
@@ -856,13 +858,17 @@ function Get-CTestCommands {
     on 2026-12-05 for `platform.error_mode` in a tree configured and not built, which is the tree an
     affected build starts from and the only one where a helper matters. The CTest files the
     configure writes name the executable from the start, so they are read instead, from the top
-    file down through its `subdirs()`. Arguments are CMake's quoted form, unescaped.
+    file down through its `subdirs()`. Arguments are CMake's quoted form, unescaped. A relative
+    -BuildDir is made absolute once, against PowerShell's location, so the file test and the read
+    (which .NET resolves against the process's directory) look at the same files.
   #>
+  [CmdletBinding()]
   param([Parameter(Mandatory)] [string]$BuildDir)
+  $root = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($BuildDir)
   $tests = New-Object System.Collections.Generic.List[object]
   $queue = New-Object System.Collections.Generic.Queue[string]
   $seen = New-Object System.Collections.Generic.HashSet[string] ([StringComparer]::Ordinal)
-  $queue.Enqueue(($BuildDir -replace '\\', '/').TrimEnd('/'))
+  $queue.Enqueue(($root -replace '\\', '/').TrimEnd('/'))
   while ($queue.Count -gt 0) {
     $dir = $queue.Dequeue()
     if (-not $seen.Add($dir)) { continue }
@@ -891,4 +897,32 @@ function ConvertFrom-NinjaTargets {
   return @($names)
 }
 
-Export-ModuleMember -Function Get-AffectedTests, Get-ToolTests, Get-AffectedMentions,Get-CMakeDefinitions, Get-ChangedPaths, Get-AffectedTargets, Get-TestHelperTargets, Get-CTestCommands, ConvertFrom-NinjaTargets
+function ConvertFrom-NinjaQuery {
+  # `ninja -t query <names...>` as each name's files: the name itself, and for a phony edge its
+  # explicit inputs (roadmap T264). CMake writes a target's alias as a phony with one explicit input,
+  # the target's file (`engine_x: phony bin/engine_x.exe`), and on Linux a second alias named after
+  # an app's OUTPUT file (`engine-host: phony bin/engine-host`), so two names with a file in common
+  # are one target. Implicit (`| `) and order-only (`|| `) inputs are not the name's file and are
+  # left out: an alias that only orders on another module's executable is not that executable.
+  param([AllowEmptyCollection()] [AllowEmptyString()] [string[]]$Lines = @())
+  $files = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+  $at = $null
+  $mode = ''
+  foreach ($line in $Lines) {
+    if ("$line" -match '^(\S.*):$') {
+      $at = $Matches[1]
+      $files[$at] = New-Object System.Collections.Generic.HashSet[string] ([StringComparer]::Ordinal)
+      [void]$files[$at].Add($at)
+      $mode = ''
+    } elseif ("$line" -match '^  input: (\S+)') {
+      $mode = if ($Matches[1] -eq 'phony') { 'in' } else { '' }
+    } elseif ("$line" -match '^  outputs:') {
+      $mode = ''
+    } elseif ($mode -eq 'in' -and $at -and "$line" -match '^    (?!\|)(\S.*)$') {
+      [void]$files[$at].Add($Matches[1].Trim())
+    }
+  }
+  return , $files   # the comma keeps PowerShell from unrolling the dictionary into its pairs
+}
+
+Export-ModuleMember -Function Get-AffectedTests, Get-ToolTests, Get-AffectedMentions,Get-CMakeDefinitions, Get-ChangedPaths, Get-AffectedTargets, Get-TestHelperTargets, Get-CTestCommands, ConvertFrom-NinjaTargets, ConvertFrom-NinjaQuery
