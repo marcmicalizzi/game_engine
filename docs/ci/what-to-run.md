@@ -191,8 +191,10 @@ per-build figures were taken with a job object instead. It is not run by the gat
   edge is what builds it: `platform.error_mode` is `add_test(... COMMAND
   engine_platform_error_mode_probe)`, and `core/platform/CMakeLists.txt` adds the probe to
   `engine_platform_tests`' dependencies beside it, so whatever builds that test target builds the
-  probe. On 2026-12-02 the probe had no such edge, its test was selected and read Not Run, in a
-  tree that had the listing below; why the listing missed it then is not known. The started
+  probe. On 2026-12-02 the probe had no such edge, its test was selected and read Not Run, and the
+  listing below missed it: **CTest's own listing (ctest --show-only=json-v1) leaves out the
+  command of a test whose executable is not built yet** (seen 2026-12-05 in a configured, unbuilt
+  tree), and an affected build starts from such a tree. The started
   targets also reach `modules.json` as the row's `test_reach.starts` (`cmake/EngineTestReach.cmake`:
   every executable or run-time library its test target, its bench or, for an app, the app builds
   first or is compiled with the path of, `$<TARGET_FILE:...>`, through the closure the test edges
@@ -200,17 +202,18 @@ per-build figures were taken with a job object instead. It is not run by the gat
   builds nothing the edges do not, except a start named only by `$<TARGET_FILE:...>` with no
   `add_dependencies`, which the tree does not have today. `tools.affected` holds both halves: a
   fixture in which one module's tests start another's executable, and, on the configured tree CTest
-  names to it, that every target a module's test runs (`Get-TestHelperTargets` over the listing) is
-  the module's own or among its starts, which fails on `platform.error_mode` with the edge taken
-  out. Behind them, **every target a selected test's command runs whose file is named after the
-  target** (roadmap T225). Those come from CTest's own listing
-  (`Get-TestHelperTargets`), which writes a target's file into the command whether it is built or
-  not: every argument that is an absolute path under the build directory and whose file name is a
+  names to it, that every target a module's test runs (`Get-TestHelperTargets` over the tree's
+  CTest files) is the module's own or among its starts, or the same file under a phony alias Ninja
+  writes for it (on Linux an app's OUTPUT name), which fails on `platform.error_mode` with the
+  edge taken out. Behind them, **every target a selected test's command runs whose file is named after the
+  target** (roadmap T225). Those come from the CTest files the configure wrote
+  (`Get-CTestCommands`, then `Get-TestHelperTargets`), which name a target's file whether it is
+  built or not: every argument that is an absolute path under the build directory and whose file name is a
   target counts, which is also how a script's test names one by `$<TARGET_FILE:...>`, and CMake's
   own phony targets (`all`, `test`, `install`, ...) never do. An app's file is its OUTPUT name
   (`engine-host.exe` names no target), so an app is found this way never; the starts name it
-  (`engine_cli`'s row starts engine-host, engine-view and engine-content). On the tree of
-  2026-11-25 the probe was the only helper the listing found, and it is a start now
+  (`engine_cli`'s row starts engine-host, engine-view and engine-content). The probe, the
+  helper T225 was written for, is a start now
   (`cmake --build --preset <p> --target <list>`; `tools/dev.ps1 build -Affected`
   does the same without the tests, and `tools/dev.ps1 affected` prints the list). A fresh worktree's
   first build is where that counts: measured on the 2026-10-20 tree in `msvc-debug`, a change in

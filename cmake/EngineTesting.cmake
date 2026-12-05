@@ -444,11 +444,11 @@ if(ENGINE_PWSH)
   # Which tests a change can reach (tools/lib/Affected.psm1, `tools/dev.ps1 test -Affected`): the
   # rule an agent's pre-handover run rests on, tested over a module graph written in the test, and
   # this tree's own declarations: every target a module's test runs is the module's own or one its
-  # tests declare they start (roadmap T264), read from this tree's CTest listing and ninja.
+  # tests declare they start (roadmap T264), read from this tree's CTest files and ninja.
   add_test(NAME tools.affected
     COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
             -File "${CMAKE_SOURCE_DIR}/tools/affected.Tests.ps1"
-            -BuildDir "${CMAKE_BINARY_DIR}" -CtestExe "${CMAKE_CTEST_COMMAND}" -NinjaExe "${CMAKE_MAKE_PROGRAM}"
+            -BuildDir "${CMAKE_BINARY_DIR}" -NinjaExe "${CMAKE_MAKE_PROGRAM}"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.affected PROPERTIES LABELS "tools")
 

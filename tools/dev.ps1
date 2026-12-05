@@ -316,11 +316,11 @@ function Get-AffectedBuildTargets($result) {
   # What the selected modules' tests start, declared where each start is (roadmap T264:
   # modules.json's `test_reach.starts`; `platform.error_mode`'s probe is one).
   $graph = (Get-Content -LiteralPath (Join-Path $BuildDir 'modules.json') -Raw | ConvertFrom-Json).modules
-  # And, behind it, a selected test's own executables that no start declares, read from the
-  # commands CTest holds (roadmap T225).
-  $helpers = @()
-  $listing = Get-CTestListing
-  if ($listing) { $helpers = @(Get-TestHelperTargets -Json $listing -Filter $result.Filter -Available $available -BuildDir (Resolve-Path -LiteralPath $BuildDir).Path) }
+  # And, behind it, a selected test's own executables that no start declares (roadmap T225), read
+  # from the CTest files the configure wrote: CTest's own listing leaves out the command of a test
+  # whose executable is not built yet, which is every helper this build has still to make (T264).
+  $buildRoot = (Resolve-Path -LiteralPath $BuildDir).Path
+  $helpers = @(Get-TestHelperTargets -Json (Get-CTestCommands -BuildDir $buildRoot) -Filter $result.Filter -Available $available -BuildDir $buildRoot)
   return Get-AffectedTargets -Modules $result.Modules -Apps $result.Apps -Helpers $helpers -Graph @($graph) -Available $available
 }
 

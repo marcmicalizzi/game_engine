@@ -800,14 +800,16 @@ function Get-TestHelperTargets {
   <#
   .SYNOPSIS
     The build targets a selected test's command runs that are not a module's: every argument of
-    the command, in `ctest --show-only=json-v1`'s text, whose file name (without `.exe`) is a target
-    of the tree, for each test whose name the affected set's filter matches (roadmap T225).
+    the command, in text of `ctest --show-only=json-v1`'s shape, whose file name (without `.exe`) is
+    a target of the tree, for each test whose name the affected set's filter matches (roadmap T225).
   .DESCRIPTION
     `platform.error_mode` is `add_test(NAME platform.error_mode COMMAND
     engine_platform_error_mode_probe)`: its command is an executable of its own that no module's
-    library, test executable or bench links or depends on, so the module's targets did not build it
-    and CTest reported the selected test Not Run. CTest writes a target's file into the command
-    whether or not it is built, so the command names such a helper: the command itself, or a
+    library, test executable or bench linked or depended on before T264, so the module's targets did
+    not build it and CTest reported the selected test Not Run. The text is Get-CTestCommands', from
+    the CTest files: CTest's own listing leaves out the command of a test whose executable is not
+    built yet (T264, 2026-12-05), which is why this missed the probe on 2026-12-02. The CTest files
+    name the file whether or not it is built, so the command names such a helper: the command itself, or a
     `$<TARGET_FILE:...>` argument to a script. An argument is matched by its file name, so the rule
     finds a target whose file is named after the target; an app's file is its OUTPUT name
     (`engine-host.exe` names no target), and an app's own targets (-Apps, add_dependencies) cover
@@ -843,6 +845,44 @@ function Get-TestHelperTargets {
   return @($out)
 }
 
+function Get-CTestCommands {
+  <#
+  .SYNOPSIS
+    Every test's name and command as the CTest files of a configured tree write them, in the shape
+    of `ctest --show-only=json-v1`'s text (`tests`, each `name` and `command`), whether or not the
+    test's executable has been built yet (roadmap T264).
+  .DESCRIPTION
+    CTest's own listing leaves `command` out of a test whose executable does not exist yet: seen
+    on 2026-12-05 for `platform.error_mode` in a tree configured and not built, which is the tree an
+    affected build starts from and the only one where a helper matters. The CTest files the
+    configure writes name the executable from the start, so they are read instead, from the top
+    file down through its `subdirs()`. Arguments are CMake's quoted form, unescaped.
+  #>
+  param([Parameter(Mandatory)] [string]$BuildDir)
+  $tests = New-Object System.Collections.Generic.List[object]
+  $queue = New-Object System.Collections.Generic.Queue[string]
+  $seen = New-Object System.Collections.Generic.HashSet[string] ([StringComparer]::Ordinal)
+  $queue.Enqueue(($BuildDir -replace '\\', '/').TrimEnd('/'))
+  while ($queue.Count -gt 0) {
+    $dir = $queue.Dequeue()
+    if (-not $seen.Add($dir)) { continue }
+    $file = "$dir/CTestTestfile.cmake"
+    if (-not (Test-Path -LiteralPath $file)) { continue }
+    foreach ($line in [System.IO.File]::ReadAllLines($file)) {
+      if ($line -match '^\s*add_test\(\[(=*)\[(.+?)\]\1\]\s*(.*)\)\s*$') {
+        $name = $Matches[2]
+        $words = @([regex]::Matches($Matches[3], '"((?:[^"\\]|\\.)*)"') | ForEach-Object { $_.Groups[1].Value -replace '\\(.)', '$1' })
+        $tests.Add([pscustomobject]@{ name = $name; command = $words })
+      } elseif ($line -match '^\s*subdirs\("((?:[^"\\]|\\.)*)"\)') {
+        $sub = $Matches[1] -replace '\\(.)', '$1'
+        if (-not [System.IO.Path]::IsPathRooted($sub)) { $sub = "$dir/$sub" }
+        $queue.Enqueue(($sub -replace '\\', '/').TrimEnd('/'))
+      }
+    }
+  }
+  return (@{ kind = 'ctestInfo'; tests = $tests.ToArray() } | ConvertTo-Json -Depth 6)
+}
+
 function ConvertFrom-NinjaTargets {
   # `ninja -t targets all` as target names: the phony aliases CMake writes for its targets
   # ("engine_flora: phony"), not the files.
@@ -851,4 +891,4 @@ function ConvertFrom-NinjaTargets {
   return @($names)
 }
 
-Export-ModuleMember -Function Get-AffectedTests, Get-ToolTests, Get-AffectedMentions,Get-CMakeDefinitions, Get-ChangedPaths, Get-AffectedTargets, Get-TestHelperTargets, ConvertFrom-NinjaTargets
+Export-ModuleMember -Function Get-AffectedTests, Get-ToolTests, Get-AffectedMentions,Get-CMakeDefinitions, Get-ChangedPaths, Get-AffectedTargets, Get-TestHelperTargets, Get-CTestCommands, ConvertFrom-NinjaTargets

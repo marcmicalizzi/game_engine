@@ -11,12 +11,11 @@
   names its own): every target a module's test runs is the module's own or one its tests declare
   they start (roadmap T264); without -BuildDir that section says it is skipped.
 
-      pwsh tools/affected.Tests.ps1 [-BuildDir build/<preset> -CtestExe <ctest> -NinjaExe <ninja>]
+      pwsh tools/affected.Tests.ps1 [-BuildDir build/<preset> -NinjaExe <ninja>]
 #>
 [CmdletBinding()]
 param(
   [string]$BuildDir = '',
-  [string]$CtestExe = '',
   [string]$NinjaExe = ''
 )
 
@@ -286,23 +285,23 @@ Test-That 'a start this tree has no target for (a Windows probe on Linux) is not
 }
 
 # The configured tree (T264): the fixture above holds the rule, and this holds the declarations.
-# Every target a test named `<m>`, `<m>.<part>` or `bench.<m>` runs, read from CTest's own listing
-# as T225 reads it, is `<m>`'s library, archive, tests or bench, or is in `<m>`'s
+# Every target a test named `<m>`, `<m>.<part>` or `bench.<m>` runs, read from the tree's CTest
+# files (Get-CTestCommands: CTest's own listing leaves out an executable not built yet), is `<m>`'s library, archive, tests or bench, or is in `<m>`'s
 # `test_reach.starts`: so a module test that runs an executable of its own with no add_dependencies
 # on its test target (platform.error_mode before T264) fails here, by name. A test that is no
 # module's (tools.*, the lint, build.*) is not read. Skipped, and saying so, without a tree.
 Write-Host 'the configured tree: what each module''s tests run is its own or a start it declares'
-$treeReady = $BuildDir -and $CtestExe -and $NinjaExe -and ((Split-Path -Leaf $NinjaExe) -match '(?i)^ninja(\.exe)?$') -and
+$treeReady = $BuildDir -and $NinjaExe -and ((Split-Path -Leaf $NinjaExe) -match '(?i)^ninja(\.exe)?$') -and
              (Test-Path -LiteralPath (Join-Path $BuildDir 'modules.json')) -and (Test-Path -LiteralPath (Join-Path $BuildDir 'CTestTestfile.cmake'))
 if (-not $treeReady) {
-  Write-Host '  skipped: no configured Ninja tree named (-BuildDir, -CtestExe, -NinjaExe; CTest passes its own)'
+  Write-Host '  skipped: no configured Ninja tree named (-BuildDir, -NinjaExe; CTest passes its own)'
 } else {
   $tree = Get-Content -LiteralPath (Join-Path $BuildDir 'modules.json') -Raw | ConvertFrom-Json
-  $treeListing = (& $CtestExe --test-dir $BuildDir --show-only=json-v1 2>$null) -join "`n"
-  $listingCode = $LASTEXITCODE
+  $treeListing = Get-CTestCommands -BuildDir $BuildDir
+  $listingCode = if ($treeListing -match '"name"') { 0 } else { 1 }
   $treeTargets = @(ConvertFrom-NinjaTargets -Lines @(& $NinjaExe -C $BuildDir -t targets all 2>$null))
   $ninjaCode = $LASTEXITCODE
-  Test-That 'CTest lists the tree''s tests and ninja its targets' { $listingCode -eq 0 -and $ninjaCode -eq 0 -and $treeTargets.Count -gt 0 }
+  Test-That 'the tree''s CTest files list its tests and ninja its targets' { $listingCode -eq 0 -and $ninjaCode -eq 0 -and $treeTargets.Count -gt 0 }
   $own = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
   foreach ($treeRow in @($tree.modules)) {
     $treeSet = New-Object System.Collections.Generic.HashSet[string] ([StringComparer]::Ordinal)
@@ -312,6 +311,7 @@ if (-not $treeReady) {
     $own[[string]$treeRow.name] = $treeSet
   }
   $strays = New-Object System.Collections.Generic.List[string]
+  $treeCandidates = New-Object System.Collections.Generic.List[object]
   $read = 0
   if ($listingCode -eq 0 -and $treeListing.Trim()) {
     foreach ($treeTest in @(($treeListing | ConvertFrom-Json).tests)) {
@@ -322,8 +322,49 @@ if (-not $treeReady) {
       $read++
       $treeOne = @{ kind = 'ctestInfo'; tests = @($treeTest) } | ConvertTo-Json -Depth 32
       foreach ($treeHelper in @(Get-TestHelperTargets -Json $treeOne -Filter $null -Available $treeTargets -BuildDir $BuildDir)) {
-        if (-not $own[$treeModule].Contains($treeHelper)) { $strays.Add("$treeTestName runs $treeHelper, which is not ${treeModule}'s own target and not in its test_reach.starts") }
+        if (-not $own[$treeModule].Contains($treeHelper)) { $treeCandidates.Add([pscustomobject]@{ Test = $treeTestName; Module = $treeModule; Helper = $treeHelper }) }
       }
+    }
+  }
+  # A name that is not a target's own may be a phony alias Ninja writes for a target's file (on
+  # Linux an app's OUTPUT name, `engine-host`, for engine_engine_host's bin/engine-host): it is the
+  # same target when ninja's query gives it the same file as one of the module's own or its starts.
+  # Asked of ninja once, for the candidates and their modules' targets only.
+  if ($treeCandidates.Count -gt 0) {
+    $treeAsk = New-Object System.Collections.Generic.SortedSet[string] ([StringComparer]::Ordinal)
+    $treeHave = New-Object System.Collections.Generic.HashSet[string] ([StringComparer]::Ordinal)
+    foreach ($treeName in $treeTargets) { [void]$treeHave.Add($treeName) }
+    foreach ($treeC in $treeCandidates) {
+      [void]$treeAsk.Add($treeC.Helper)
+      foreach ($treeO in $own[$treeC.Module]) { if ($treeHave.Contains($treeO)) { [void]$treeAsk.Add($treeO) } }
+    }
+    $treeFiles = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+    $treeAt = $null
+    $treeMode = ''
+    foreach ($treeLine in @(& $NinjaExe -C $BuildDir -t query @($treeAsk) 2>$null)) {
+      if ("$treeLine" -match '^(\S.*):$') {
+        $treeAt = $Matches[1]
+        $treeFiles[$treeAt] = New-Object System.Collections.Generic.HashSet[string] ([StringComparer]::Ordinal)
+        [void]$treeFiles[$treeAt].Add($treeAt)
+        $treeMode = ''
+      } elseif ("$treeLine" -match '^  input: (\S+)') {
+        $treeMode = if ($Matches[1] -eq 'phony') { 'in' } else { '' }
+      } elseif ("$treeLine" -match '^  outputs:') {
+        $treeMode = ''
+      } elseif ($treeMode -eq 'in' -and $treeAt -and "$treeLine" -match '^    (?:\|\|? )?(\S.*)$') {
+        [void]$treeFiles[$treeAt].Add($Matches[1].Trim())
+      }
+    }
+    foreach ($treeC in $treeCandidates) {
+      $treeSame = $false
+      if ($treeFiles.ContainsKey($treeC.Helper)) {
+        foreach ($treeO in $own[$treeC.Module]) {
+          if (-not $treeFiles.ContainsKey($treeO)) { continue }
+          if ($treeFiles[$treeO].Contains($treeC.Helper)) { $treeSame = $true }
+          foreach ($treeF in $treeFiles[$treeC.Helper]) { if ($treeF -ne $treeC.Helper -and $treeFiles[$treeO].Contains($treeF)) { $treeSame = $true } }
+        }
+      }
+      if (-not $treeSame) { $strays.Add("$($treeC.Test) runs $($treeC.Helper), which is not $($treeC.Module)'s own target and not in its test_reach.starts") }
     }
   }
   foreach ($stray in $strays) { Write-Host "       $stray" }
