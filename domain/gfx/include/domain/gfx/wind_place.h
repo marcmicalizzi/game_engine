@@ -174,6 +174,10 @@ struct WindFieldBuildReport {
   u64 clamped = 0;       // cell-sectors the encoding clamped
   u32 sweeps_max = 0;    // the most relaxation sweeps a sector took
   f64 seconds = 0.0;
+  // The zones' places evaluated and the boxes they visited (W271: their quotient is a place's
+  // comparisons, the handful of boxes binned near it rather than every box the grid holds).
+  u64 zone_places = 0;
+  u64 zone_visits = 0;
 };
 
 // A field builder: a capability registers one under a name (wind_field's is "field"); the renderer

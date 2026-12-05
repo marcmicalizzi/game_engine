@@ -265,12 +265,22 @@ bool build_tile(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
   const u32 slices = static_cast<u32>(layers.size());
   out.cells.resize(cells * slices * k_sectors, gfx::WindCell{});
   out.blend_m.resize(cells, u8{0});
+  // The blending heights look only at the boxes whose reach meets the tile (a field over many tiles
+  // hands every tile the scene's every box; W271).
+  Vector<Box> near;
+  for (const Box& b : boxes) {
+    const f64 reach =
+        std::sqrt(b.half_x * b.half_x + b.half_z * b.half_z) + k_blend_reach * b.height;
+    if (rect_distance2(b.x, b.z, cx0, cz0, cx0 + d.cell_m * d.nx, cz0 + d.cell_m * d.nz) <=
+        reach * reach)
+      near.push_back(b);
+  }
   for (u32 k = 0; k < d.nz; ++k)
     for (u32 i = 0; i < d.nx; ++i) {
       const f64 x = cx0 + (static_cast<f64>(i) + 0.5) * d.cell_m;
       const f64 z = cz0 + (static_cast<f64>(k) + 0.5) * d.cell_m;
       f64 h = 0.0;
-      for (const Box& b : boxes) {
+      for (const Box& b : near) {
         const f64 r = std::sqrt(b.half_x * b.half_x + b.half_z * b.half_z);
         const f64 dx = x - b.x, dz = z - b.z;
         const f64 reach = r + k_blend_reach * b.height;
@@ -306,6 +316,8 @@ bool build_tile(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
     if (!build_block_field(desc, field, error)) return false;
     rep.cells_solved += u64{field.nx} * field.ny * field.nz;
     rep.sweeps_max = std::max(rep.sweeps_max, field.iterations);
+    rep.zone_places += field.zone_places;
+    rep.zone_visits += field.zone_visits;
     for (u32 k = 0; k < d.nz; ++k)
       for (u32 i = 0; i < d.nx; ++i) {
         const f64 wx = (static_cast<f64>(i) + 0.5) * d.cell_m;

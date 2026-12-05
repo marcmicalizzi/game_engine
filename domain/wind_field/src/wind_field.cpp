@@ -170,8 +170,11 @@ f64 log_profile(f64 y, f64 z0, f64 ref) noexcept {
 
 // The zones' wind along x at (x, y, z) in the wind's frame, over the reference wind, and its gust
 // factor (wind-among-obstacles.md, "The fast models": URock's cavity, wake and displacement).
-void zone_wind(const Vector<WindBox>& boxes, f64 x, f64 y, f64 z, f64 z0, f64 ref, f64& u,
-               f64& turbulence) noexcept {
+// `list` names the boxes to visit, ascending (a bin's, or every box): a box outside its bin's list
+// has no zone at the place, and the wake's product keeps the boxes' order, so the bits are those of
+// a visit of every box.
+void zone_wind(const Vector<WindBox>& boxes, const u32* list, u32 count, f64 x, f64 y, f64 z,
+               f64 z0, f64 ref, f64& u, f64& turbulence) noexcept {
   const f64 free = log_profile(y, z0, ref);
   bool cavity = false;
   f64 cavity_u = 0.0;
@@ -179,8 +182,8 @@ void zone_wind(const Vector<WindBox>& boxes, f64 x, f64 y, f64 z, f64 z0, f64 re
   bool displaced = false;
   f64 displaced_u = 0.0;
   turbulence = 1.0;
-  for (u32 n = 0; n < boxes.size(); ++n) {
-    const WindBox& b = boxes[n];
+  for (u32 m = 0; m < count; ++m) {
+    const WindBox& b = boxes[list[m]];
     const f64 half = 0.5 * b.width;
     const f64 dz = std::fabs(z - b.z_centre);
     if (!(half > 0.0) || dz >= half) continue;
@@ -442,25 +445,90 @@ bool build_block_field(const BlockDesc& desc, BlockField& f, std::string* error)
       }
     }
 
+  // **The zones binned** (W271): bins of k_zone_bin_cells cells over the grid's plan in the wind's
+  // frame, each listing, in the boxes' order, the boxes whose zones' rectangle meets it: the
+  // displacement ahead of the upwind face to the wake's end behind the lee face, across the zones'
+  // band (zone_wind gives a box nothing outside it). A place's bin is floor(x / side), and floor is
+  // monotonic, so a place inside a rectangle is in a bin the rectangle met. Unbinned is one bin.
+  const u32 bin_cells = desc.bin ? k_zone_bin_cells : (f.nx > f.nz ? f.nx : f.nz) + 1u;
+  const f64 bin_m = static_cast<f64>(bin_cells) * h;
+  const u32 bins_x = f.nx / bin_cells + 1u, bins_z = f.nz / bin_cells + 1u;
+  auto bin_of = [&](f64 v, u32 bins) {
+    const f64 b = std::floor(v / bin_m);
+    return !(b >= 0.0) ? 0u : b >= static_cast<f64>(bins) ? bins - 1u : static_cast<u32>(b);
+  };
+  Vector<u32> bin_first;
+  bin_first.resize(bins_x * bins_z + 1u, 0u);
+  Vector<u32> bin_boxes;
+  for (u32 pass = 0; pass < 2; ++pass) {
+    // Pass 0 counts each bin's boxes, pass 1 writes them after the prefix sum.
+    Vector<u32> at;
+    if (pass == 1) {
+      for (u32 b = 0; b < bins_x * bins_z; ++b)
+        bin_first[b + 1] += bin_first[b];
+      bin_boxes.resize(bin_first[bins_x * bins_z], 0u);
+      at.resize(bins_x * bins_z, 0u);
+      for (u32 b = 0; b < bins_x * bins_z; ++b)
+        at[b] = bin_first[b];
+    }
+    for (u32 n = 0; n < box_count; ++n) {
+      const WindBox& b = boxes[n];
+      const f64 half = 0.5 * b.width;
+      if (!(half > 0.0)) continue;
+      // A cell's slack each side, so a place the zones' own arithmetic rounds in is never a bin
+      // the rectangle's rounding left out.
+      const f64 x_hi = b.x_lee + k_wake_length * b.cavity + h;
+      const f64 x_lo = b.x_up - b.displacement - h;
+      const f64 z_lo = b.z_centre - half - h, z_hi = b.z_centre + half + h;
+      // Zones wholly off the grid's plan meet no place of it.
+      if (desc.bin && (x_hi < 0.0 || x_lo > static_cast<f64>(f.nx) * h || z_hi < 0.0 ||
+                       z_lo > static_cast<f64>(f.nz) * h))
+        continue;
+      const u32 i0 = bin_of(x_lo, bins_x), i1 = bin_of(x_hi, bins_x);
+      const u32 k0 = bin_of(z_lo, bins_z), k1 = bin_of(z_hi, bins_z);
+      for (u32 bk = k0; bk <= k1; ++bk)
+        for (u32 bi = i0; bi <= i1; ++bi) {
+          const u32 bin = bk * bins_x + bi;
+          if (pass == 0)
+            ++bin_first[bin + 1];
+          else
+            bin_boxes[at[bin]++] = n;
+        }
+    }
+  }
+
   // The zones' field on the x faces, and the gusts' factor at the cell centres.
-  for (u32 k = 0; k < f.nz; ++k)
+  for (u32 k = 0; k < f.nz; ++k) {
+    const f64 z = (static_cast<f64>(k) + 0.5) * h;
+    const u32 row = bin_of(z, bins_z) * bins_x;
     for (u32 j = 0; j < f.ny; ++j) {
       const f64 y = (static_cast<f64>(j) + 0.5) * hy;
-      const f64 z = (static_cast<f64>(k) + 0.5) * h;
       for (u32 i = 0; i <= f.nx; ++i) {
         const bool west_solid = i > 0 && f.solid[cell_index(f, i - 1, j, k)];
         const bool east_solid = i < f.nx && f.solid[cell_index(f, i, j, k)];
         f64 u = 0.0, t = 1.0;
-        if (!west_solid && !east_solid)
-          zone_wind(boxes, static_cast<f64>(i) * h, y, z, f.z0_m, f.ref_m, u, t);
+        if (!west_solid && !east_solid) {
+          const f64 x = static_cast<f64>(i) * h;
+          const u32 bin = row + bin_of(x, bins_x);
+          const u32 first = bin_first[bin], count = bin_first[bin + 1] - first;
+          zone_wind(boxes, bin_boxes.data() + first, count, x, y, z, f.z0_m, f.ref_m, u, t);
+          ++f.zone_places;
+          f.zone_visits += count;
+        }
         f.u[u_index(f, i, j, k)] = u;
       }
       for (u32 i = 0; i < f.nx; ++i) {
         f64 u = 0.0, t = 1.0;
-        zone_wind(boxes, (static_cast<f64>(i) + 0.5) * h, y, z, f.z0_m, f.ref_m, u, t);
+        const f64 x = (static_cast<f64>(i) + 0.5) * h;
+        const u32 bin = row + bin_of(x, bins_x);
+        const u32 first = bin_first[bin], count = bin_first[bin + 1] - first;
+        zone_wind(boxes, bin_boxes.data() + first, count, x, y, z, f.z0_m, f.ref_m, u, t);
+        ++f.zone_places;
+        f.zone_visits += count;
         f.turbulence[cell_index(f, i, j, k)] = f.solid[cell_index(f, i, j, k)] ? 0.0 : t;
       }
     }
+  }
 
   f.divergence_before = max_divergence(f);
   if (!desc.solve) {

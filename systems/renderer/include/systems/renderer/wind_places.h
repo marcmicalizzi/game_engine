@@ -24,7 +24,9 @@
 #include <systems/renderer/flora_poser.h>
 
 #include <atomic>
+#include <condition_variable>
 #include <memory>
+#include <mutex>
 #include <schemas/scene.h>
 #include <span>
 #include <string>
@@ -85,6 +87,16 @@ void scene_wind_boxes(const SceneData& data, Vector<gfx::WindFieldBox>& out);
 // The same from a scene file as read (`read_scene_file`), before any mesh is built: the cases'.
 void scene_wind_boxes(const SceneDesc& desc, Vector<gfx::WindFieldBox>& out);
 
+// **A stacked box stands from the ground under its stack** (W271; wind_field.md, "A box on a
+// box"): a box whose centre stands over a lower box's footprint that reaches up to its base
+// (within `k_wind_stack_gap_m`) takes that box's ground as its own base, recursively, so a tower on
+// its podium is an obstacle of its top above the ground, as URock's stacked blocks' wakes are
+// (from the ground) and its upper block's facade base is (the bottom block's base). A box standing
+// on nothing keeps its own base. Both `scene_wind_boxes` call it. Every pair is looked at once:
+// quadratic in the boxes, at load (5,257 boxes about 14 million footprint tests).
+inline constexpr f64 k_wind_stack_gap_m = 0.5;
+void stand_stacked_boxes(std::span<gfx::WindFieldBox> boxes);
+
 // The tile a scene's field covers: its boxes' extent and the opt-in's margin, on whole cells from
 // a corner in whole millimetres, at most `k_wind_place_max_cells` a side (false and a sentence
 // past it, or with no box).
@@ -131,11 +143,18 @@ class WindPlaces {
   // Gathers the boxes and starts the build on a worker thread; false and a sentence where the
   // executable carries no builder by the opt-in's name or the tile is refused.
   bool start(const SceneData& data, const WindFieldOptIn& opt_in, std::string* error);
-  // Once a frame on the frame's thread: true while the tile is there. With `wait` (the tunable
-  // `renderer.wind.field_wait`, on by default) the first frame joins the worker and the trees take
-  // their places at once; without, the frame the worker finishes in is the tile's arrival and the
-  // trees ease in from it. The arrival is the log's "the wind field is there".
-  bool frame(f64 world_time_s, bool wait);
+  // Once a frame on the frame's thread: true while the tiles are there. **The first call waits at
+  // most `wait_s`** for the worker (the GPU scene hands it `renderer.wind.field_wait_s` while
+  // `renderer.wind.field_wait` is on, else 0); if the field is there by then the trees take their
+  // places at once, and if not the wait gives up, says so once ("the wind field is not there
+  // after the first frame's wait": the tiles built of the tiles asked, the seconds waited) and no
+  // later frame waits. A field that arrives without that wait, or after it gave up, is taken up in
+  // the frame the worker finishes before (`late_arrivals`), and the trees ease in from it. The
+  // arrival is the log's "the wind field is there".
+  bool frame(f64 world_time_s, f64 wait_s);
+  // Asks the worker to stop before its next tile (a tile under way is finished: one tile's build is
+  // bounded by the sector grids' ceiling); the destructor asks it, then joins.
+  void stop() noexcept;
   // A start or a build that failed: said once ("the wind field is not built"), and every frame
   // after reads the free wind without a word.
   void fail(const std::string& why);
@@ -150,6 +169,13 @@ class WindPlaces {
   const gfx::WindFieldBuildReport& report() const noexcept { return report_; }
   u32 boxes() const noexcept { return boxes_.size(); }
   u32 tiles() const noexcept { return tiles_.size(); }
+  // The tiles the worker has finished (read on any thread).
+  u32 tiles_built() const noexcept { return tiles_built_.load(std::memory_order_acquire); }
+  // The first frame's waits (at most one) and those that gave up; the fields taken up in a later
+  // frame than the first's wait (with no wait, or after it gave up). Counts the cases read.
+  u32 waits() const noexcept { return waits_; }
+  u32 gave_up() const noexcept { return gave_up_; }
+  u32 late_arrivals() const noexcept { return late_arrivals_; }
   const std::string& error() const noexcept { return error_; }
 
   // What the trees read, parallel to the GPU scene's swaying instances; sampled again when the
@@ -163,6 +189,14 @@ class WindPlaces {
  private:
   std::thread worker_;
   std::atomic<bool> done_{false};
+  std::atomic<bool> stop_{false};
+  std::atomic<u32> tiles_built_{0};
+  std::mutex done_mutex_;  // with done_cv_: the first frame's bounded wait for done_
+  std::condition_variable done_cv_;
+  bool waited_ = false;
+  u32 waits_ = 0;
+  u32 gave_up_ = 0;
+  u32 late_arrivals_ = 0;
   bool ready_ = false;
   bool built_ = false;
   bool failed_ = false;

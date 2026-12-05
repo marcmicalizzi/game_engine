@@ -7,8 +7,11 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <cstdlib>
+#include <mutex>
 #include <span>
 #include <string>
 #include <thread>
@@ -88,20 +91,29 @@ TEST_CASE("wind places: the load refuses a field its first frame could not build
   SceneInstance b = a;
   b.origin = WorldPos{4000.0, 0.0, 0.0};
   desc.instances.push_back(b);
-  // Two boxes 4 km apart no longer fit one tile of 512 cells: since W271 they are tiles of the
-  // world (17 by 2 of 256 m over the boxes and the margin), each built round the zones that reach
-  // it.
+  // Two boxes 4 km apart do not fit one tile of 512 cells. **A field that names no area and does
+  // not fit one tile is refused by name** (W271): it would be every tile over the boxes' extent,
+  // which on a city is hours of one worker. Asked for by area, they are tiles of the world (17 by 2
+  // of 256 m), each built round the zones that reach it.
   const bool has_builder = gfx::find_wind_field_builder("field") != nullptr;
   {
     Vector<gfx::WindFieldBox> boxes;
     scene_wind_boxes(desc, boxes);
     WindFieldOptIn opt_in;
     Vector<gfx::WindFieldBuildDesc> tiles;
-    REQUIRE(scene_wind_tiles(std::span<const gfx::WindFieldBox>(boxes.data(), boxes.size()), opt_in,
-                             nullptr, tiles, &error));
+    const std::span<const gfx::WindFieldBox> all(boxes.data(), boxes.size());
+    CHECK_FALSE(scene_wind_tiles(all, opt_in, nullptr, tiles, &error));
+    CHECK(error.find("more than 512 cells a side") != std::string::npos);
+    CHECK(error.find("sky.wind.field.area_m") != std::string::npos);
+    CHECK(tiles.empty());
+    CHECK_FALSE(check_scene_wind_field(field, desc, "s.json", error));
+    CHECK(error.find("sky.wind.field.area_m") != std::string::npos);
+    opt_in.area_m = {-64.0, -64.0, 4064.0, 64.0};
+    REQUIRE(scene_wind_tiles(all, opt_in, nullptr, tiles, &error));
     CHECK(tiles.size() == 17u * 2u);
     CHECK(tiles[0].reach);
   }
+  field.area_m = {-64.0f, -64.0f, 4064.0f, 64.0f};
   if (has_builder) {
     CHECK(check_scene_wind_field(field, desc, "s.json", error));
   } else {
@@ -110,17 +122,29 @@ TEST_CASE("wind places: the load refuses a field its first frame could not build
   }
   // A slab 600 m across the x wind, 30 m deep and 300 m high, at 2 m cells: even the tile that
   // reads it alone wants a grid of hundreds of millions of cells (its cavity alone is about 1.4 km
-  // long), tens of GB at the build's 52 bytes a cell, where the tile kept would be 2 MB.
+  // long), tens of GB at the build's 52 bytes a cell, where the tile kept would be 2 MB. With no
+  // area it does not fit one tile (556 cells along z) and is refused by name; asked for by area,
+  // its tiles are refused at the ceiling, the tile named.
   desc.instances.pop_back();
   desc.colliders[0].half_extents = Vec3{15.0f, 150.0f, 300.0f};
   desc.colliders[0].center = Vec3{0.0f, 150.0f, 0.0f};
   field.cell_m = 2.0f;
   field.margin_m = 256.0f;
+  field.area_m.clear();
+  CHECK_FALSE(check_scene_wind_field(field, desc, "s.json", error));
+  CHECK(error.find("sky.wind.field.area_m") != std::string::npos);
+  field.area_m = {-300.0f, -300.0f, 300.0f, 300.0f};
   CHECK_FALSE(check_scene_wind_field(field, desc, "s.json", error));
   if (has_builder) {
     CHECK(error.find("cells, over the build's ceiling of " +
                      std::to_string(gfx::k_wind_field_max_sector_cells)) != std::string::npos);
     CHECK(error.find("in its tile from (") != std::string::npos);
+    // One tile with no area past the ceiling is refused at the ceiling and pointed at the area.
+    desc.colliders[0].half_extents = Vec3{15.0f, 150.0f, 100.0f};
+    field.area_m.clear();
+    CHECK_FALSE(check_scene_wind_field(field, desc, "s.json", error));
+    CHECK(error.find("over the build's ceiling of") != std::string::npos);
+    CHECK(error.find("sky.wind.field.area_m") != std::string::npos);
     // A 10 by 10 m box 12 m high is accepted.
     desc.colliders[0].half_extents = Vec3{5.0f, 6.0f, 5.0f};
     desc.colliders[0].center = Vec3{0.0f, 6.0f, 0.0f};
@@ -292,8 +316,14 @@ TEST_CASE("wind places: a city of 5,257 boxes on a slope loads as tiles under th
   opt_in.layers_m = {2.0, 6.0};
   CHECK_FALSE(scene_wind_tile(std::span<const gfx::WindFieldBox>(city.data(), city.size()), opt_in,
                               one, &error));
-  // As tiles of the world at 4 m: every tile under the ceiling.
+  // Naming no area it is refused by name (W271), not planned as every tile of the city.
   Vector<gfx::WindFieldBuildDesc> tiles;
+  CHECK_FALSE(scene_wind_tiles(std::span<const gfx::WindFieldBox>(city.data(), city.size()), opt_in,
+                               builder, tiles, &error));
+  CHECK(error.find("sky.wind.field.area_m") != std::string::npos);
+  // Asked for over the whole city and a 64 m margin, as tiles of the world at 4 m: every tile under
+  // the ceiling.
+  opt_in.area_m = {-64.0, -64.0, 3064.0, 5064.0};
   REQUIRE(scene_wind_tiles(std::span<const gfx::WindFieldBox>(city.data(), city.size()), opt_in,
                            builder, tiles, &error));
   u64 most = 0, sum = 0;
@@ -409,7 +439,7 @@ TEST_CASE("wind places: the first frame waits, or the trees ease in; a failure i
                                                     // builder)
   failed.fail(error);
   for (u32 n = 0; n < 4; ++n)
-    CHECK_FALSE(failed.frame(static_cast<f64>(n), true));
+    CHECK_FALSE(failed.frame(static_cast<f64>(n), 600.0));
   CHECK(failed.warnings() == 1u);
   if (gfx::find_wind_field_builder("field") == nullptr) return;
   PropCollider box;
@@ -422,13 +452,13 @@ TEST_CASE("wind places: the first frame waits, or the trees ease in; a failure i
   opt_in.margin_m = 8.0;
   WindPlaces waited;
   REQUIRE(waited.start(data, opt_in, &error));
-  CHECK(waited.frame(5.0, true));
+  CHECK(waited.frame(5.0, 600.0));
   CHECK(waited.ready());
   CHECK(waited.weight(5.0) == 1.0f);
   WindPlaces eased;
   REQUIRE(eased.start(data, opt_in, &error));
   f64 now = 0.0;
-  while (!eased.frame(now, false) && !eased.failed()) {
+  while (!eased.frame(now, 0.0) && !eased.failed()) {
     now += 0.001;
     std::this_thread::yield();
   }
@@ -470,6 +500,7 @@ TEST_CASE("wind places: a city tile's build, outskirts and core (long form)") {
   const Vector<gfx::WindFieldBox> city = city_fixture();
   WindFieldOptIn opt_in;
   opt_in.layers_m = {2.0, 6.0};
+  opt_in.area_m = {-64.0, -64.0, 3064.0, 5064.0};
   Vector<gfx::WindFieldBuildDesc> tiles;
   std::string error;
   REQUIRE(scene_wind_tiles(std::span<const gfx::WindFieldBox>(city.data(), city.size()), opt_in,
@@ -486,9 +517,159 @@ TEST_CASE("wind places: a city tile's build, outskirts and core (long form)") {
       MESSAGE("the city's tile from (", at[0] / 1000, ", ", at[1] / 1000,
               ") m: ", builder->sector_cells(d), " cells in its largest sector grid, ",
               report.cells_solved, " solved over sixteen, ", report.sweeps_max, " sweeps at most, ",
-              report.clamped, " clamped, ", report.seconds, " s, ", tile.bytes(), " bytes kept");
+              report.clamped, " clamped, ", report.seconds, " s, ", tile.bytes(),
+              " bytes kept; a zone place's comparisons ",
+              static_cast<f64>(report.zone_visits) / static_cast<f64>(report.zone_places), " over ",
+              report.zone_places, " places, ", d.boxes.size(), " boxes in the scene");
       CHECK(report.cells_solved > 0u);
       CHECK(tile.cells.size() == 2u * k_wind_tile_cells * k_wind_tile_cells * 16u);
     }
   }
+}
+
+namespace {
+
+// A builder the case holds until it lets go (W271): its build cannot finish before `release`, so
+// the cases below assert what the frame does while the worker is parked, never which thread got
+// somewhere first. It counts the builds it started.
+struct Parked {
+  std::mutex mutex;
+  std::condition_variable cv;
+  bool released = false;
+  std::atomic<u32> started{0};
+};
+Parked& parked() {
+  static Parked p;
+  return p;
+}
+bool parked_build(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
+                  gfx::WindFieldBuildReport* report, std::string*) {
+  Parked& p = parked();
+  p.started.fetch_add(1u);
+  std::unique_lock<std::mutex> lock(p.mutex);
+  p.cv.wait(lock, [&] { return p.released; });
+  out = gfx::WindFieldTile{};
+  out.corner_x_mm = d.corner_x_mm, out.corner_z_mm = d.corner_z_mm;
+  out.nx = d.nx, out.nz = d.nz, out.cell_m = static_cast<f32>(d.cell_m);
+  out.layers_m.push_back(2.0f);
+  out.cells.resize(d.nx * d.nz * gfx::k_wind_place_sectors, gfx::WindCell{});
+  out.blend_m.resize(d.nx * d.nz, u8{0});
+  if (report != nullptr) *report = gfx::WindFieldBuildReport{};
+  return true;
+}
+void park(bool released) {
+  Parked& p = parked();
+  {
+    const std::lock_guard<std::mutex> lock(p.mutex);
+    p.released = released;
+  }
+  p.cv.notify_all();
+}
+const bool k_parked_registered =
+    gfx::add_wind_field_builder(gfx::WindFieldBuilder{"parked", &parked_build, nullptr});
+
+}  // namespace
+
+// **The first frame's wait has a stop** (W271; wind_field.md, "What a load waits for"): with the
+// build parked the first frame waits its bound, gives up with one warning naming the tiles built,
+// and the free wind holds; no later frame waits again. Let go, the field is taken up in the first
+// frame after the worker is done, counted as a late arrival, and the trees ease in from that frame.
+// A stop asked while a tile builds ends the worker before its next tile.
+TEST_CASE("wind places: the first frame's wait gives up at its bound, and a late field is taken") {
+  REQUIRE(k_parked_registered);
+  SceneData data;
+  PropCollider box;
+  box.shape = PropShape::box;
+  box.half_extents = Vec3{4.0f, 3.0f, 4.0f};
+  box.center = Vec3{0.0f, 3.0f, 0.0f};
+  data.colliders.push_back(box);
+  data.instances.push_back(gfx::InstanceDesc{});
+  data.instance_colliders.push_back(u16{1});
+  WindFieldOptIn opt_in;
+  opt_in.builder = "parked";
+  std::string error;
+  park(false);
+  {
+    WindPlaces places;
+    REQUIRE(places.start(data, opt_in, &error));
+    REQUIRE(places.tiles() == 1u);
+    CHECK_FALSE(places.frame(0.0, 0.05));  // parked: the wait cannot end with the field
+    CHECK(places.waits() == 1u);
+    CHECK(places.gave_up() == 1u);
+    CHECK(places.warnings() == 1u);
+    CHECK(places.tiles_built() == 0u);
+    CHECK_FALSE(places.frame(1.0, 600.0));  // a later frame does not wait again
+    CHECK(places.waits() == 1u);
+    park(true);
+    f64 now = 2.0;
+    while (!places.frame(now, 600.0) && !places.failed()) {
+      now += 0.001;
+      std::this_thread::yield();
+    }
+    REQUIRE(places.ready());
+    CHECK(places.late_arrivals() == 1u);
+    CHECK(places.waits() == 1u);
+    CHECK(places.tiles_built() == 1u);
+    CHECK(places.arrived_s() == now);
+    CHECK(places.weight(now) == 0.0f);
+    CHECK(places.warnings() == 1u);
+  }
+  // A stop asked while the first of four tiles is parked: the worker ends before the second.
+  park(false);
+  const u32 before = parked().started.load();
+  opt_in.area_m = {0.0, 0.0, 512.0, 512.0};
+  {
+    WindPlaces places;
+    REQUIRE(places.start(data, opt_in, &error));
+    REQUIRE(places.tiles() == 4u);
+    places.stop();
+    park(true);
+    while (!places.frame(0.0, 0.0) && !places.failed())
+      std::this_thread::yield();
+    CHECK(places.failed());
+    CHECK(places.tiles_built() <= 1u);
+    CHECK(places.error().find("stopped after") != std::string::npos);
+  }
+  CHECK(parked().started.load() - before <= 1u);
+}
+
+// **A box on a box** (W271; wind_field.md, "A box on a box"): a 40 m tower whose base stands on its
+// podium's roof at 12 m, and a 6 m plant room on the tower's roof, each stand from the podium's
+// ground (the tower's top above it, 52 m; the plant room's 58 m), as URock's stacked blocks' wakes
+// stand from the ground. A box beside the podium and one hung over nothing keep their own bases.
+TEST_CASE("wind places: a stacked box stands from the ground under its stack") {
+  gfx::WindFieldBox boxes[5] = {
+      {0.0, 0.0, 30.0, 20.0, 1.0, 0.0, 100.0, 112.0},   // the podium, on ground at 100 m
+      {5.0, 2.0, 8.0, 8.0, 1.0, 0.0, 112.0, 152.0},     // the tower on its roof
+      {6.0, 3.0, 3.0, 3.0, 1.0, 0.0, 152.2, 158.2},     // the plant room, 0.2 m over the tower
+      {60.0, 0.0, 8.0, 8.0, 1.0, 0.0, 101.0, 110.0},    // beside the podium, on its own ground
+      {200.0, 0.0, 5.0, 5.0, 1.0, 0.0, 130.0, 140.0}};  // hung over nothing
+  stand_stacked_boxes(std::span<gfx::WindFieldBox>(boxes, 5));
+  CHECK(boxes[0].base_y == 100.0);
+  CHECK(boxes[1].base_y == 100.0);
+  CHECK(boxes[2].base_y == 100.0);
+  CHECK(boxes[3].base_y == 101.0);
+  CHECK(boxes[4].base_y == 130.0);
+  CHECK(boxes[1].top_y == 152.0);
+  // Through a scene file: a body of two boxes, the second on the first's roof.
+  SceneDesc desc;
+  PropCollider podium;
+  podium.shape = PropShape::box;
+  podium.half_extents = Vec3{20.0f, 5.0f, 20.0f};
+  podium.center = Vec3{0.0f, 5.0f, 0.0f};
+  podium.parts = 2;
+  PropCollider tower = podium;
+  tower.half_extents = Vec3{6.0f, 20.0f, 6.0f};
+  tower.center = Vec3{0.0f, 30.0f, 0.0f};
+  desc.colliders.push_back(podium);
+  desc.colliders.push_back(tower);
+  SceneInstance a;
+  a.transform = Transform3::identity();
+  a.collider = 1;
+  desc.instances.push_back(a);
+  Vector<gfx::WindFieldBox> read;
+  scene_wind_boxes(desc, read);
+  REQUIRE(read.size() == 2u);
+  CHECK(read[1].base_y == 0.0);
+  CHECK(read[1].top_y == doctest::Approx(50.0));
 }

@@ -227,4 +227,19 @@ TEST_CASE("wind_field: two tiles of a street agree with one build of both, withi
   // grid to solve where a rule of footprints alone would leave it open.
   const gfx::WindFieldBox slab[1] = {{-100.0, 32.0, 5.0, 60.0, 1.0, 0.0, 0.0, 40.0}};
   CHECK(builder->sector_cells(reach_tile(std::span<const gfx::WindFieldBox>(slab, 1), 0, 16)) > 0u);
+  // And the sector that carries a slab's lee onto the tile (sector 0, the wind to +x) is the one
+  // that solved it: the same slab at half the height (a cavity of about 109 m, its grids about a
+  // quarter of the 40 m slab's, so the case stays seconds in msvc-debug), and at the tile's first
+  // column, 97 m behind its lee face, the floor reads under half the free wind where the open
+  // response is 1 along. A pick of footprints alone leaves sector 0 open there while other
+  // sectors' grids still take the slab (batch 84's read: `sector_cells` alone, the largest over
+  // sixteen, did not see it).
+  const gfx::WindFieldBox low[1] = {{-100.0, 32.0, 5.0, 60.0, 1.0, 0.0, 0.0, 20.0}};
+  gfx::WindFieldTile lee;
+  REQUIRE(builder->build(reach_tile(std::span<const gfx::WindFieldBox>(low, 1), 0, 16), lee,
+                         nullptr, &error));
+  const gfx::WindCell behind = lee.cells[((0u * 16u + 8u) * 16u + 0u) * 16u + 0u];
+  MESSAGE("97 m behind a 20 m slab, sector 0, at 2 m: along ", static_cast<int>(behind.along),
+          " of ", gfx::k_wind_place_steps, " a free wind");
+  CHECK(static_cast<int>(behind.along) < 16);
 }

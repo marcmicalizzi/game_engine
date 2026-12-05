@@ -139,7 +139,16 @@ struct BlockDesc {
   u32 max_iterations = 4000;
   f64 sor_omega = 1.8;
   bool solve = true;  // false keeps the zones' field, for the cases that compare the two
+  /// **The zones binned** (W271; wind_field.md, "What a place's zones look at"): each cell's zones
+  /// visit only the boxes whose zones' rectangle in the wind's frame (`k_zone_bin_cells` cells a
+  /// bin) holds it, in the boxes' own order, so the field is the same bits as a visit of every
+  /// box and a sector costs its cells times the handful of boxes near each. False visits every
+  /// box at every cell, for the case that holds the two to the bit.
+  bool bin = true;
 };
+
+/// The side of a zone bin, in the grid's cells (`BlockDesc::bin`).
+inline constexpr u32 k_zone_bin_cells = 8;
 
 /// **Where a box's zones reach for one sector** (W271; wind_field.md, "A field over a city"): in
 /// the wind's frame about the world's origin (`along` downwind, `across` to its left: the world
@@ -180,6 +189,10 @@ struct BlockField {
   u32 iterations = 0;
   f64 divergence_before = 0.0;  // the zones' field's largest |div| cell / U_ref
   f64 divergence_after = 0.0;
+  // What the zones looked at: the places evaluated (faces and centres) and the boxes they visited,
+  // so `zone_visits / zone_places` is a place's comparisons (W271).
+  u64 zone_places = 0;
+  u64 zone_visits = 0;
 };
 
 /// The free wind of the build's profile at height `y_m` over its value at `ref_m`.

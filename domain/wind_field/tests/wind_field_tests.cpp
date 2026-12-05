@@ -457,3 +457,53 @@ TEST_CASE("wind_field: the sector table and an encoded build are the same bytes 
   CHECK_FALSE(build_block_field(desc, f, &error));
   CHECK(error == "the sector is not one of the sixteen");
 }
+
+// **The zones binned are the zones** (W271; wind_field.md, "What a place's zones look at"): a
+// lattice of 100 blocks, some turned, in a grid of 4 m cells, the wind on a diagonal sector. The
+// binned build visits a place's handful of boxes, where the unbinned one visits all 100 at every
+// place, and its faces, gusts and solid cells are the same bits: a box outside a place's bin gives
+// it nothing, and the wake's product keeps the boxes' order. Without the bins a sector costs its
+// cells times its boxes, which on a city's core tile is hours (W276).
+TEST_CASE("wind_field: the zones binned are the zones every box gives, with a handful a place") {
+  Box boxes[100];
+  for (u32 n = 0; n < 100; ++n) {
+    const f64 turn = (n % 3 == 0) ? 0.6 : 0.0;
+    boxes[n] = Box{40.0 + 30.0 * static_cast<f64>(n % 10),
+                   40.0 + 30.0 * static_cast<f64>(n / 10),
+                   6.0 + static_cast<f64>(n % 4),
+                   5.0 + static_cast<f64>(n % 3),
+                   8.0 + static_cast<f64>((n * 7) % 13),
+                   turn == 0.0 ? 1.0 : 0.8,
+                   turn == 0.0 ? 0.0 : 0.6};
+  }
+  BlockDesc d;
+  d.boxes = boxes;
+  d.box_count = 100;
+  d.nx = 96;
+  d.ny = 12;
+  d.nz = 96;
+  d.cell_m = 4.0;
+  d.cell_y_m = 2.0;
+  d.origin_x = -20.0;
+  d.origin_z = 0.0;
+  d.sector = 2;
+  d.z0_m = 0.5;
+  d.solve = false;
+  BlockField binned, every;
+  REQUIRE(build_block_field(d, binned));
+  d.bin = false;
+  REQUIRE(build_block_field(d, every));
+  const f64 per_binned =
+      static_cast<f64>(binned.zone_visits) / static_cast<f64>(binned.zone_places);
+  const f64 per_every = static_cast<f64>(every.zone_visits) / static_cast<f64>(every.zone_places);
+  MESSAGE("a place's comparisons: binned ", per_binned, ", every box ", per_every, " (",
+          binned.zone_places, " places)");
+  CHECK(binned.zone_places == every.zone_places);
+  CHECK(per_every == 100.0);
+  CHECK(per_binned < 20.0);
+  REQUIRE(binned.u.size() == every.u.size());
+  CHECK(std::memcmp(binned.u.data(), every.u.data(), every.u.size() * sizeof(f64)) == 0);
+  CHECK(std::memcmp(binned.turbulence.data(), every.turbulence.data(),
+                    every.turbulence.size() * sizeof(f64)) == 0);
+  CHECK(std::memcmp(binned.solid.data(), every.solid.data(), every.solid.size()) == 0);
+}

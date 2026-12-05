@@ -1433,11 +1433,12 @@ struct WindClimate @version(1) {
 /// and water bodies read the wind at their places from it. Absent, the scene draws exactly what it
 /// drew. Refused with a sentence: a builder the executable does not carry, a cell out of [2, 16] m,
 /// more than four slices or one out of (0, 60] m or out of order, a margin out of [0, 256] m, an
-/// area that is not a rectangle, more than 512 tiles, a sector grid past the build's ceiling, or no
-/// instance declaring a box.
+/// area that is not a rectangle, more than 512 tiles, a sector grid past the build's ceiling, no
+/// instance declaring a box, or a field that does not fit one tile and names no area.
 ///
-/// Version 2 (W271): `area_m`, and a field that does not fit one tile built as tiles of the world
-/// (docs/subsystems/wind_field.md, "A field over a city").
+/// Version 2 (W271): `area_m`, and a field asked for by area built as tiles of the world there
+/// (docs/subsystems/wind_field.md, "A field over a city"); with no area, a field past one tile is
+/// refused by name.
 struct WindField @version(2) @additive(2) {
   /// The builder, by the name a capability registered it under: empty is "field", the wind field
   /// capability's (domain/wind_field).
@@ -1453,7 +1454,7 @@ struct WindField @version(2) @additive(2) {
   /// The area the field is asked for, world metres, x0, z0, x1, z1 (x1 over x0, z1 over z0): the
   /// tiles of the world's lattice it touches are built, whatever stands outside it, so a city keeps
   /// the field of its streets near a walk and not its whole extent. Empty: the boxes' extent and
-  /// the margin, one tile where that fits.
+  /// the margin as one tile, refused where that does not fit (W271).
   area_m: f32[] @since(2)
 }
 

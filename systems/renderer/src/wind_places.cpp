@@ -7,6 +7,7 @@
 #include <systems/renderer/wind_places.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <renderer_log.h>
 
@@ -16,9 +17,15 @@ namespace {
 
 tunables::Bool wind_field_wait{
     "renderer.wind.field_wait", true,
-    "A scene's wind field (W215): the first frame waits for its build, so every picture has it; "
-    "false draws the free wind until the worker is done and then eases the trees in over 2 s (the "
-    "form a streamed tile's arrival will take)"};
+    "A scene's wind field (W215): the first frame waits for its build, at most "
+    "renderer.wind.field_wait_s, so every picture has it; false draws the free wind until the "
+    "worker is done and then eases the trees in over 2 s (the form a streamed tile's arrival will "
+    "take)"};
+tunables::Float wind_field_wait_s{
+    "renderer.wind.field_wait_s", 120.0, 0.0, 86400.0,
+    "The longest the first frame waits for a scene's wind field (W271), seconds: past it the wait "
+    "gives up with a warning naming the tiles built, the free wind holds, and the field is taken "
+    "up and eased in when its worker is done"};
 
 std::string field_of(const std::string& path, const char* what) {
   return path + ": sky.wind.field" + what;
@@ -223,6 +230,34 @@ bool wind_box(const PropCollider& box, const WorldPos& origin, const f64 (&m_in)
 
 }  // namespace
 
+void stand_stacked_boxes(std::span<gfx::WindFieldBox> boxes) {
+  // Lowest base first, so a box's support has its own ground already when the box is reached.
+  Vector<u32> order;
+  for (u32 i = 0; i < boxes.size(); ++i)
+    order.push_back(i);
+  std::stable_sort(order.begin(), order.end(),
+                   [&](u32 a, u32 b) { return boxes[a].base_y < boxes[b].base_y; });
+  Vector<f64> ground;
+  ground.resize(static_cast<u32>(boxes.size()), 0.0);
+  for (u32 i = 0; i < boxes.size(); ++i)
+    ground[i] = boxes[i].base_y;
+  for (u32 a = 0; a < order.size(); ++a) {
+    const gfx::WindFieldBox& b = boxes[order[a]];
+    for (u32 c = 0; c < a; ++c) {
+      const gfx::WindFieldBox& s = boxes[order[c]];
+      // A support: lower, reaching up to this box's base, its footprint under this box's centre.
+      if (!(s.base_y < b.base_y) || !(s.top_y >= b.base_y - k_wind_stack_gap_m)) continue;
+      const f64 dx = b.x - s.x, dz = b.z - s.z;
+      if (dx * dx + dz * dz > s.half_x * s.half_x + s.half_z * s.half_z) continue;
+      const f64 along = dx * s.axis_x + dz * s.axis_z, across = -dx * s.axis_z + dz * s.axis_x;
+      if (std::fabs(along) > s.half_x || std::fabs(across) > s.half_z) continue;
+      ground[order[a]] = std::min(ground[order[a]], ground[order[c]]);
+    }
+  }
+  for (u32 i = 0; i < boxes.size(); ++i)
+    boxes[i].base_y = ground[i];
+}
+
 void scene_wind_boxes(const SceneData& data, Vector<gfx::WindFieldBox>& out) {
   out.clear();
   const u32 n = std::min(data.instances.size(), data.instance_colliders.size());
@@ -245,6 +280,7 @@ void scene_wind_boxes(const SceneData& data, Vector<gfx::WindFieldBox>& out) {
       if (wind_box(data.colliders[c - 1u + b], origin, m, w)) out.push_back(w);
     }
   }
+  stand_stacked_boxes(std::span<gfx::WindFieldBox>(out.data(), out.size()));
 }
 
 void scene_wind_boxes(const SceneDesc& desc, Vector<gfx::WindFieldBox>& out) {
@@ -262,6 +298,7 @@ void scene_wind_boxes(const SceneDesc& desc, Vector<gfx::WindFieldBox>& out) {
       if (wind_box(desc.colliders[first + b], inst.origin, m, w)) out.push_back(w);
     }
   }
+  stand_stacked_boxes(std::span<gfx::WindFieldBox>(out.data(), out.size()));
 }
 bool scene_wind_tile(std::span<const gfx::WindFieldBox> boxes, const WindFieldOptIn& opt_in,
                      gfx::WindFieldBuildDesc& out, std::string* error) {
@@ -312,30 +349,39 @@ bool scene_wind_tiles(std::span<const gfx::WindFieldBox> boxes, const WindFieldO
           "sky.wind.field: no instance declares a collision box, so nothing stands in the wind";
     return false;
   }
-  // The one-tile form, as since W215, wherever it fits.
+  // The one-tile form, as since W215, wherever it fits. **A field that names no area and does not
+  // fit one tile is refused by name** (W271): its tiles would be every tile over the boxes'
+  // extent, which on a city is hundreds of tiles and hours of one worker before the field is
+  // whole, so the scene says which ground it wants (`sky.wind.field.area_m`).
   if (opt_in.area_m.empty()) {
     gfx::WindFieldBuildDesc one;
-    if (scene_wind_tile(boxes, opt_in, one, nullptr) &&
-        (builder == nullptr || builder->sector_cells == nullptr ||
-         builder->sector_cells(one) <= one.max_sector_cells)) {
-      out.push_back(one);
-      return true;
+    std::string why;
+    if (scene_wind_tile(boxes, opt_in, one, &why)) {
+      const u64 cells =
+          builder != nullptr && builder->sector_cells != nullptr ? builder->sector_cells(one) : 0u;
+      if (cells <= one.max_sector_cells) {
+        out.push_back(one);
+        return true;
+      }
+      why = "sky.wind.field: one tile over every box makes a sector's grid of " +
+            std::to_string(cells) + " cells, over the build's ceiling of " +
+            std::to_string(one.max_sector_cells);
     }
+    if (error != nullptr)
+      *error = why +
+               "; a field past one tile names the ground it is built over, "
+               "sky.wind.field.area_m (x0, z0, x1, z1 in world metres), and is built as tiles of "
+               "the world there";
+    return false;
   }
-  // Tiles of the world's lattice over the area asked for, or the boxes' extent and the margin.
-  f64 x0, z0, x1, z1, lowest = 1e300;
-  if (opt_in.area_m.size() == 4) {
-    x0 = opt_in.area_m[0], z0 = opt_in.area_m[1], x1 = opt_in.area_m[2], z1 = opt_in.area_m[3];
-  } else {
-    x0 = z0 = 1e300, x1 = z1 = -1e300;
-    for (const gfx::WindFieldBox& b : boxes) {
-      const f64 rx = std::fabs(b.axis_x) * b.half_x + std::fabs(b.axis_z) * b.half_z;
-      const f64 rz = std::fabs(b.axis_z) * b.half_x + std::fabs(b.axis_x) * b.half_z;
-      x0 = std::min(x0, b.x - rx), x1 = std::max(x1, b.x + rx);
-      z0 = std::min(z0, b.z - rz), z1 = std::max(z1, b.z + rz);
-    }
-    x0 -= opt_in.margin_m, z0 -= opt_in.margin_m, x1 += opt_in.margin_m, z1 += opt_in.margin_m;
+  // Tiles of the world's lattice over the area asked for.
+  if (opt_in.area_m.size() != 4) {
+    if (error != nullptr) *error = "sky.wind.field.area_m is not four numbers x0, z0, x1, z1";
+    return false;
   }
+  f64 lowest = 1e300;
+  const f64 x0 = opt_in.area_m[0], z0 = opt_in.area_m[1], x1 = opt_in.area_m[2],
+            z1 = opt_in.area_m[3];
   for (const gfx::WindFieldBox& b : boxes)
     lowest = std::min(lowest, b.base_y);
   // A tile's corner on whole millimetres of whole cells, so the tiles abut on one lattice.
@@ -417,8 +463,11 @@ void flora_place_wind(const FloraPlace& place, f32 weight, Vec2 to, f32 strength
 }
 
 WindPlaces::~WindPlaces() {
+  stop();
   if (worker_.joinable()) worker_.join();
 }
+
+void WindPlaces::stop() noexcept { stop_.store(true, std::memory_order_release); }
 
 bool WindPlaces::start(const SceneData& data, const WindFieldOptIn& opt_in, std::string* error) {
   builder_ = gfx::find_wind_field_builder(opt_in.builder);
@@ -446,17 +495,31 @@ bool WindPlaces::start(const SceneData& data, const WindFieldOptIn& opt_in, std:
                   log::field("cells_z", descs_[0].nz), log::field("cell_m", descs_[0].cell_m),
                   log::field("slices", layers_.size()));
   // One worker for every tile, in the plan's order; the frame reads the free wind until it is done.
+  // A stop asked (the scene's release) ends it before the next tile.
   worker_ = std::thread([this] {
     built_ = true;
     for (u32 t = 0; t < descs_.size() && built_; ++t) {
+      if (stop_.load(std::memory_order_acquire)) {
+        built_ = false;
+        error_ = "the wind field's build was stopped after " + std::to_string(t) + " of " +
+                 std::to_string(descs_.size()) + " tiles";
+        break;
+      }
       gfx::WindFieldBuildReport one;
       built_ = builder_->build(descs_[t], tiles_[t], &one, &error_);
       report_.cells_solved += one.cells_solved;
       report_.clamped += one.clamped;
       report_.sweeps_max = std::max(report_.sweeps_max, one.sweeps_max);
       report_.seconds += one.seconds;
+      report_.zone_places += one.zone_places;
+      report_.zone_visits += one.zone_visits;
+      if (built_) tiles_built_.fetch_add(1u, std::memory_order_release);
     }
-    done_.store(true, std::memory_order_release);
+    {
+      const std::lock_guard<std::mutex> lock(done_mutex_);
+      done_.store(true, std::memory_order_release);
+    }
+    done_cv_.notify_all();
   });
   return true;
 }
@@ -469,20 +532,40 @@ void WindPlaces::fail(const std::string& why) {
                   log::field("why", error_));
 }
 
-bool WindPlaces::frame(f64 world_time_s, bool wait) {
+bool WindPlaces::frame(f64 world_time_s, f64 wait_s) {
   if (ready_) return true;
   if (failed_) return false;
-  // Waited for (the default): the first frame joins the worker, so the field is there from the
-  // first picture and a capture is the same however fast the frames ran; the trees take their
-  // places at once. Not waited for: the frames read the free wind until it is done, then ease.
-  if (!wait && !done_.load(std::memory_order_acquire)) return false;
+  // Waited for (the default): the first frame waits for the worker, at most `wait_s`, so a field
+  // built in that time is there from the first picture and a capture is the same however fast the
+  // frames ran; the trees take their places at once. Not waited for, or past the bound: the frames
+  // read the free wind until it is done, then ease (W271: a city's whole field is hours on one
+  // worker, and a load must not wait for it without a stop).
+  bool in_wait = false;
+  if (!waited_ && wait_s > 0.0) {
+    waited_ = true;
+    ++waits_;
+    std::unique_lock<std::mutex> lock(done_mutex_);
+    in_wait = done_cv_.wait_for(lock, std::chrono::duration<f64>(wait_s),
+                                [this] { return done_.load(std::memory_order_acquire); });
+    if (!in_wait) {
+      ++gave_up_;
+      ++warnings_;
+      ENGINE_LOG_WARN(log_renderer,
+                      "the wind field is not there after the first frame's wait, the free wind "
+                      "holds until it arrives",
+                      log::field("waited_s", wait_s), log::field("tiles_built", tiles_built()),
+                      log::field("tiles", descs_.size()));
+    }
+  }
+  if (!in_wait && !done_.load(std::memory_order_acquire)) return false;
   if (worker_.joinable()) worker_.join();
   if (!built_) {
     fail(error_);
     return false;
   }
   ready_ = true;
-  arrived_s_ = wait ? world_time_s - k_wind_place_ease_s : world_time_s;
+  if (!in_wait) ++late_arrivals_;
+  arrived_s_ = in_wait ? world_time_s - k_wind_place_ease_s : world_time_s;
   trees_fresh = false;
   u64 cells = 0, bytes = 0;
   for (const gfx::WindFieldTile& t : tiles_)
@@ -527,7 +610,8 @@ void GpuScene::wind_places_frame(f64 sky_time_s, f64 world_time_s, const gfx::Wi
         !wind_places_->start(*data_, opt_in, &error))
       wind_places_->fail(error);
   }
-  if (!wind_places_->frame(world_time_s, wind_field_wait.get())) return;
+  if (!wind_places_->frame(world_time_s, wind_field_wait.get() ? wind_field_wait_s.get() : 0.0))
+    return;
   const gfx::WindFieldView view = wind_places_->view();
   gfx::WindLive free = live;
   if (!free.set) {
