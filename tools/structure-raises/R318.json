@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R318",
+  "reason": "R318: section 11 of frame-waits-on-the-card.md, the grounded walk with one term out (the walk's tables, its pairs, and what a row that builds would take up), the row's own page tonight",
+  "date": "2026-12-05",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/frame-waits-on-the-card.md": 3118
+  }
+}
