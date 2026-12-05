@@ -23,8 +23,12 @@ physical, 26.5 GB free on the card, other rows' builds on the CPU (counts and co
 The trail at age `a` is the mean |accumulated − fresh| luma (display codes) over the pixels whose
 fresh light changed by over 24 codes between frames `last − a − 1` and `last − a` and held within
 12 codes since; the floor is the same over pixels whose fresh light never moved by 6. Classes from
-the last frame's ids: the ground (the two terrain tiles under the eye, rigid) and everything else
-(the sward's patches and the trees, deformed).
+the last frame's ids: the ground (the two terrain tiles under the eye) and everything else (the
+sward's patches and the trees). **The ground's tiles are not rigid to the accumulation**: this
+meadow's terrain is drawn as terrain levels (the report's `rings.layout` is `tiles`, and its
+`time_lapse.levels` are filled), and a terrain level's tile is an instance whose positions the
+deformed-vertex pool's terrain stage writes (`gpu_scene.cpp`, the terrain level's `DeformDesc`), so
+its `InstanceDesc::deform` is not `k_invalid_deform` (below, "On the meadow").
 
 | class, flight pair | pixels changed at age 1 | trail at age 1, 2, 4, 8 (codes, of a step of about 50) | floor |
 |---|---|---|---|
@@ -43,11 +47,16 @@ and it is a row of its own (R322).
 
 **Why R272's witness does not take it.** With `renderer.reconstruction.light_follow=clip` the
 last frame differs from `off` at 145,030 pixels, 109 of them by more than 2 codes (at most 9): it
-took almost nothing. Its test is that last frame's sample lies outside the least and greatest of
-this frame's 3 × 3; the blades' shadows on the soil are stripes two to five pixels wide, so every
-3 × 3 near them holds lit and shaded samples and a stripe moving over the ground is always
-bracketed. On a 900 × 250 crop of the bare soil, 2.72 % of the pixels a frame halve or double their
-light (0.59 % with the switches off), and the 3 × 3 test would take 9.7 % of those.
+took almost nothing. That is no more than two flights of one setting differ by here (this branch's
+`light_moments=3` against off below: 154,532 and 289), and the reason is not its test: it asks only
+rigid pixels, and on this meadow the soil is not rigid (above, and "On the meadow"). What its test
+would do with the soil is read offline, over the fresh flight's frames at the pixel's own place (no
+reprojection, no offsets between them): its test is that last frame's sample lies outside the least
+and greatest of this frame's 3 × 3; the blades' shadows on the soil are stripes two to five pixels
+wide, so every 3 × 3 near them holds lit and shaded samples. On a 900 × 250 crop of the bare soil,
+2.72 % of the pixels a frame halve or double their light (0.59 % with the switches off), and the
+3 × 3 test would take 9.7 % of those. That is the reason a second witness is wanted where the soil
+is asked, as the comb's case below shows on a rigid ground; it is not what the engine did here.
 
 ## The second witness: a pixel's own samples over time
 
@@ -81,7 +90,9 @@ slot is fresh) starts its state again and keeps today's rules. The frame's gate 
 a moved instance). The census counts its restarts with R272's (`history_witnessed`).
 
 **What it does not reach.** A sward's blades are deformed and are not asked: on G237's meadow what
-trails there is their sway (above). A pixel an edge straddled before the shadow moved has a spread
+trails there is their sway (above). **Nor is a terrain level's ground**, which the pool's terrain
+stage draws, so on a scene whose terrain is drawn as levels (G237's meadow, the forest) neither
+witness asks the soil at all ("On the meadow"). A pixel an edge straddled before the shadow moved has a spread
 that covers both lights and keeps the blend's trail. The first frame of a change is always the old
 light's (the stray is pending). **The witness from the sun's ray** (R278: the resolve's sun query
 knows whether what it hit moved) is still the exact form; it needs a word the resolve writes, and
@@ -103,9 +114,17 @@ msvc-debug, RTX 5090, 2026-12-05 01:28 to 01:36, other rows' builds beside (coun
 | `light_follow=clip` (R272) | 31.3, 24.0, 21.6, 18.3, 13.0, 8.1 | |
 | `light_moments=3` | 36.3, 7.5, 7.6, 6.7, 5.3, 4.4 | 283 px |
 
-Age 0 is the old light's by design (the stray is pending). **About a fifth of the flipped pixels
-are never taken**, and they carry what is left: they are pixels a stripe's edge crossed under the
-accumulated renderer's offsets, so before the jump their own samples were of both lights (a spread
+On the weaker tier (`ENGINE_GFX_TEST_DEVICE=titanxp`: the cascaded maps, no bounce; 954 px
+flipped) off leaves 35.7, 32.2, 29.0, 24.0, 16.4, 9.2, `clip` 30.5, 22.9, 20.6, 17.2, 12.0, 7.1 and
+`light_moments=3` 35.2, 6.8, 5.9, 5.3, 4.1, 3.3. The case holds the witness to under a third of
+main's trail at age 1, under half of it and under R272's at every age after the jump, and, since
+those are ratios that pass if both grow worse together, under 1.25 × 7.56 codes at every such age
+(the largest measured, at age 2 on the RTX 5090).
+
+Age 0 is the old light's by design (the stray is pending). **A fifth to three tenths of the
+flipped pixels are never taken** (283 of the 964 are still a quarter of the contrast off at age 4
+on the RTX 5090, 208 of 954 on the weaker tier), and they carry what is left: they are pixels a
+stripe's edge crossed under the accumulated renderer's offsets, so before the jump their own samples were of both lights (a spread
 of half the contrast), and after it every sample is one of those two values, inside the spread. A
 sample-by-sample test cannot see that; what changed is how often each light comes, which takes
 several samples to tell from the offsets' own pattern, and the blend's trail is about that long.
@@ -119,26 +138,52 @@ The pairs that must not move: a still shadow's edge over a still ground (R272's 
 pixel with the witness on and takes none; a still view whose frames vary (the bounce's own noise)
 has the same roughness with the witness on as off, 0.502 against 0.502 codes rms, with 0.52 pixels
 a frame taken (R272's clip 0.99 and cut 4.04 on the same view); and the comb's own pixels, an
-instance the host moved, are never asked and differ at none.
-</content>
-</invoke>
+instance the host moved, are never asked and differ at none. **What those pairs cannot show**: the
+still edge is the same picture in every frame on the rays (0 codes rms), and the still view's
+spread a pixel is far under the margin (0.5 codes rms), so on both it is `light_margin` (a quarter
+of the brighter) and not the deviations that keeps noise from restarting a pixel, and the witness
+judges only the 23 frames after the blend leaves its running mean. A view whose own samples spread
+by more than a twelfth of their brightness (a low sample count, a glinting texture) is where the
+deviations decide, and where a restart on noise alone would cost the still picture its
+convergence; no case flies one yet.
 
 ## On the meadow
 
 The same meadow, flight and measure as above, flown with this branch's `engine-view`
-(msvc-release, 2026-12-05 03:00 to 03:10, 26 to 32 GB free physical, other rows' builds on the CPU):
+(msvc-release, 2026-12-05 03:00 to 03:10, 23 to 32 GB free physical, other rows' builds on the CPU):
 the accumulation with `light_moments=3`, without it, and the frames drawn fresh. **The witness took
 almost nothing**: the last frame differs from the flight without it at 154,532 pixels, 289 of them
 by more than 2 codes (at most 22), about what R272's `clip` changed there (145,030 and 109), and the
 trail on the ground is the same to the hundredth, 21.5, 19.4, 14.4 and 10.0 codes at ages 1, 2, 4
 and 8 over 38,238 pixels. The picture with it on draws as without it (the capture was opened).
 
-**Nor did it with its test made as loose as it goes** (06:15 to 06:20): `light_moments=0.01`, and that with `light_margin=0.05`, left the ground's trail the same to the hundredth and differed from the flight without it at 177 and 112 pixels by over 2 codes. A threshold cannot be what stops it there, so the soil's pixels are not asked at all on this meadow: the frame's gate (a deformed-vertex pool or a moved instance), or one of the still-pixel tests (rigid, the same instance as last frame, within the motion match, never moved), fails for them. R272's witness, which shares the gate and the tests, changed as little (above), so the step-1 reading that its 3 × 3 is what stops it there is not shown either. Which test it is, is the next step (a frame's word per pixel saying which test refused it, flown on this meadow); it was not found tonight.
+**Nor did it with its test made as loose as it goes** (06:15 to 06:20): `light_moments=0.01`, and
+that with `light_margin=0.05`, left the ground's trail the same to the hundredth and differed from
+the flight without it at 177 and 112 pixels by over 2 codes. A threshold cannot be what stops it
+there, so **the switch is inert on this meadow: the soil's pixels are not asked at all**. Before
+the witness is consulted a pixel must pass, in order: the frame's gate (a deformed-vertex pool or a
+moved instance: open here, the sward is drawn through the pool), a history and the names this frame
+(the census counted every pixel trusted on every frame), a surface that is not the sky, a fresh slot
+or a pair past the table, a valid motion vector, **rigid** (its instance's `deform` word is
+`k_invalid_deform`), the same instance as last frame at the pixel, within the motion match, and
+never moved by the host. A swaying blade over the soil fails the same-instance test only where a
+blade covers it in one of the two frames; the soil itself fails **rigid** everywhere, because this
+meadow's ground is terrain levels, which the pool's terrain stage draws (above). That is read from
+the code and the flights' reports, not yet shown by a flight; it is the same for R272's witness,
+which shares the tests and changed as little (above), so the step-1 reading that its 3 × 3 is what
+stops it here does not hold either. **Next**: show it (a per-pixel word saying which test refused
+the pixel, or the census's deform kinds, flown on this meadow), then ask both witnesses of an
+instance whose only deformation is the terrain stage of a terrain that does not move that frame (the
+accumulation would read the instance's `DeformDesc` stages, a change in its own shader and not the
+resolve's), and fly the meadow again at the owner's settings. Until then the switch takes nothing
+on any ground drawn as terrain levels.
 
 **What it costs.** Three interleaved pairs of 300 frames (`off`, `on`, `on`, `off`, `off`, `on`;
-2026-12-05 03:10 to 03:43, other rows' builds and a test run on the CPU, so a bound and not a
-cost): the frame passes' GPU median 0.809, 0.813 and 0.810 ms without, 0.835, 0.836 and 0.836 ms
-with, about +0.025 ms at 3840 × 2160 on the RTX 5090; the frame's span did not resolve it (17.9 to
+2026-12-05 03:10 to 03:44, other rows' builds and a test run on the CPU, 12 to 25 GB free
+physical, so a bound and not a cost): the frame passes' GPU median 0.809, 0.813 and 0.810 ms
+without, 0.835, 0.836 and 0.836 ms with, about +0.025 ms at 3840 × 2160 on the RTX 5090, outside
+the pairs' own spread (the three medians a side lie within 0.004 ms; each flight's 10th to 90th
+percentile is 0.01 to 0.05 ms wide); the frame's span did not resolve it (17.9 to
 18.3 ms either way). The card drew 16 to 19 W through most of each flight, which was the scene's
 load, so no watts are given for the frames. The census (`renderer.reconstruction.census`, which
 alone costs 2.5 ms here) counted every pixel trusted on every frame, so the frame's names were not

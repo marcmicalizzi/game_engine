@@ -1,11 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R317",
-  "reason": "R317: the accumulation's second witness (light_moments): a pointer on renderer.md's light section with what it does not take, and the experiments index line for its page",
+  "reason": "R317: the accumulation's second witness (light_moments): a pointer on renderer.md's light section with what it does not take (a terrain level's ground included), and the experiments index line for its page",
   "date": "2026-12-05",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/renderer.md": 542,
-    "page:docs/experiments/README.md": 404
+    "page:docs/subsystems/renderer.md": 645,
+    "page:docs/experiments/README.md": 435
   }
 }

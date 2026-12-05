@@ -8896,8 +8896,9 @@ record, R279). **A second witness** (R317, `renderer.reconstruction.light_moment
 still rigid pixel's sample to its own samples' mean and spread over time instead of this frame's
 3 × 3, and restarts its history where two frames running stray the same way, because thin stripes
 (a sward's shadows on the soil) put both lights in every 3 × 3; 8 bytes a pixel while on. It
-cannot take a pixel whose own samples already held both lights, and on G237's meadow it took almost
-nothing ([light in the sward](../experiments/light-in-the-sward.md)).
+cannot take a pixel whose own samples already held both lights, and **neither witness asks a
+terrain level's ground**, whose tiles the pool's terrain stage draws (not rigid), so on G237's
+meadow it took nothing ([light in the sward](../experiments/light-in-the-sward.md)).
 
 **Held by** `tests/light_trail_tests.cpp`: a box the host moves 4 m above a still ground at four
 speeds and the young palm in a breeze, a strong wind and a gale, each against a frame drawn fresh,
