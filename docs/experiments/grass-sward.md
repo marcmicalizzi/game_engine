@@ -1108,10 +1108,12 @@ contrast 0.093 → 0.049 (p90 0.232 → 0.102); the 0.25 m squares' cv 0.296 →
 0.114 → 0.038 (p90 0.317 → 0.079); where the density changes, cv 0.359 → 0.372 and contrast
 0.222 → 0.226; the cards 20 to 60 m away, cv 0.411 → 0.420 and contrast 0.170 → 0.175. The capture
 shows the full field even and the trail's edge still a staircase of whole cells, with the ground
-showing through the cells between classes beside it. The pair's frame: 14.74 → 14.52 ms median,
-15.16 → 14.76 p95, the board at 429 → 433 W busy (median over samples at half load or more), one
-pair, beside other builds (45 to 62 % of the CPU theirs): an upper bound, and no cost a frame can
-be told from noise.
+showing through the cells between classes beside it. Three interleaved pairs at the owner's settings,
+each before then after, the frame's median (p95) and the board's busy watts (median over samples at
+half load or more): 14.74 (15.16) → 14.52 (14.76) ms, 429 → 433 W; 14.51 (14.80) → 14.82 (15.13)
+ms, 434 → 426 W; 14.80 (15.04) → 14.51 (14.87) ms, 426 → 433 W. Beside other builds (34 to 70 % of
+the CPU others'), so upper bounds; the sides cross over from pair to pair, and the change costs
+nothing a frame or the board can be told from noise, as the unchanged triangles say it should.
 
 **The seam, after**, on the walked meadow: from 5 m straight down the cells' edges stand +0.009 (x)
 and -0.013 (z) of the middle's luminance (-0.034 and +0.003 before); the cooked full class's ground

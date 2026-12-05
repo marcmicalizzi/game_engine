@@ -275,10 +275,10 @@ TEST_CASE("sward: the slope's arctangent and the forms it decides have a cross-c
   CHECK(bits == 17562082363965585281ull);
   // The forms of a tile whose slope crosses both thresholds. With a band of zero, G137's hard line:
   // the pin taken at G138's first commit (61d3ced2), before the band existed, to the bit, until
-  // G257 (2026-12-05, MSVC; the Linux containers to confirm): the tile is painted full, so every
-  // cell settles on the top class and its patch stands at the cell's centre instead of its hashed
-  // move, and the form is read at that place, so the places and the forms near a boundary move
-  // (was 8287572821809745209).
+  // G257 (2026-12-05, MSVC; GCC 13 and Clang 18 at v3 reproduce it): the tile is painted full, so
+  // every cell settles on the top class and its patch stands at the cell's centre instead of its
+  // hashed move, and the form is read at that place, so the places and the forms near a boundary
+  // move (was 8287572821809745209).
   auto line = sward_four_forms();
   line.stature.band_m = 0;
   CHECK(sward_pin(line) == 15281186819648374522ull);

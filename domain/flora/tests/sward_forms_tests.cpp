@@ -380,9 +380,9 @@ u64 pin_of(const scene_gen::Placements& out) {
 TEST_CASE("sward forms: an entry naming no forms and no forbs places by its classes, pinned") {
   // Four density classes over a graded mask on a 20 degree slope: the pick, the jitter and the tilt
   // all participate, read whole (the inner ring would add G136's card twin to every patch). The pin
-  // was eeb8077c's placement (before G137) on this fixture until G257 (MSVC, 2026-12-05; the Linux
-  // containers to confirm): this entry names no forms, so a cell whose mask code lies within half a
-  // step of any class's own density now stands at its cell's centre and draws that class for
+  // was eeb8077c's placement (before G137) on this fixture until G257 (MSVC, 2026-12-05; GCC 13 and
+  // Clang 18 at v3 reproduce it): this entry names no forms, so a cell whose mask code lies within
+  // half a step of any class's own density now stands at its cell's centre and draws that class for
   // certain; those cells' hashed moves are gone and the pin moved (was 10093430337790593354).
   flora::SwardPlacements p;
   p.layer = 1;
@@ -1033,9 +1033,9 @@ TEST_CASE("meadow: the covers and a tile's community are the same bits on every 
   CHECK(pin_of(sloped.tile(1)) ==
         18266861944754905536ull);  // the far ring: the cards and the far forms
   Meadow valley_floor(&valley, p);
-  // G257 (MSVC, 2026-12-05; the Linux containers to confirm): the floor's full-painted cells settle
-  // on the top class and stand at their centres, so their places, and the plants drawn at them,
-  // move (was 11264372552321339524).
+  // G257 (MSVC, 2026-12-05; GCC 13 and Clang 18 at v3 reproduce it): the floor's full-painted cells
+  // settle on the top class and stand at their centres, so their places, and the plants drawn at
+  // them, move (was 11264372552321339524).
   CHECK(pin_of(valley_floor.tile(0)) == 17468867781340828055ull);
 }
 
