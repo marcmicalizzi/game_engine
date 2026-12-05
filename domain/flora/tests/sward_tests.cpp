@@ -1025,9 +1025,12 @@ TEST_CASE("sward ground: the bake is the same bytes, pinned") {
   pin = hash_combine(pin, hash_bytes(gr.roughness.data(), gr.roughness.size()));
   pin = hash_combine(pin, hash_bytes(gr.height.data(), gr.height.size()));
   pin = hash_combine(pin, hash_bytes(&gr.far_colour, sizeof(gr.far_colour)));
-  // JOIN: retaken by the join of G265 and G257 (G265's 9849303406984237110, G257's
-  // 15315237599497476793, base 1602608573147903650).
-  CHECK(pin == 0ull);
+  // Taken on MSVC; GCC 13 and Clang 18 at v3 reproduce it. G265's floor and G257's wrap together:
+  // the fixture's mat-grass tussock draws one leaf in 10/3 at 10/3 the width (G265), and the bake's
+  // top view draws those wider leaves from the patch's nine copies a cell apart (G257), so both
+  // moves land in every ground image's bytes (was 1602608573147903650; G265 alone
+  // 9849303406984237110, G257 alone 15315237599497476793).
+  CHECK(pin == 10277562883828389569ull);
 }
 
 // G257 (grass-sward.md, "Cells that tile and a ground image that wraps"): the ground image repeats
