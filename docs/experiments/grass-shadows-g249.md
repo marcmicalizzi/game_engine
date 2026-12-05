@@ -481,12 +481,30 @@ it carries the caster bit (a caster's own record, R140, included), takes it from
 (an untraced one's 0xfe becomes 0xfa), and gives a field-kind caster inside the radius every bit but
 it (0xfb); the bounce's sample pass, told by `gfx::k_gi_step_bounce_mask` in its push flags
 (`GiStepPush::flags`, which the sample passes left zero), traces bit 2 alone instead of the caster
-bit. So the sun's rays (the resolve's, bit 0) meet the near blades as before, the camera's (0xfe)
-see every record they saw, and the bounce's first ray meets exactly what it met with the radius 0.
+bit. So the sun's rays (the resolve's, bit 0) meet the near blades as before, and the bounce's
+first ray meets exactly what it met with the radius 0.
 What it does not change: where a bounce ray lands, the sun ray it takes there (`shadow_ray_blocked`,
-the caster bit) still meets the near blades, and under `renderer.gi.mode=sky` the sample's ray is
-the shadow rays' query (`shadow_ray_blocked`) and keeps meeting them: the cut is the bounce mode's,
-the owner's. The flag travels in `TlasReferenceParams`' last word, which was its pad (the block stays 128 bytes), and both are set only when the radius is above 0, so
+the caster bit) still meets the near blades; the eye shell's rays of the same sample pass
+(`gi_shell_sample`, `trace_scene_hit`, the caster bit) still meet them, though only drawn clusters
+are near casters and the shell's rays leave the frustum; and under `renderer.gi.mode=sky` the
+sample's ray is the shadow rays' query (`shadow_ray_blocked`) and keeps meeting them: the cut is the
+bounce mode's, the owner's.
+
+**A defect of the cut, open (the second reader, 2026-12-05)**: the camera's rays trace
+`k_ray_mask_camera`, every bit but bit 0 (0xfe), so bit 2 on **a caster's own record (R140) puts it
+in the camera's way** under the switch (0x05 & 0xfe = 0x04), which no frame without the switch
+allows (gfx.md, "The ray mask": the camera meets no caster's own record). Those structures are
+built opaque because no camera ray was to enter them (`clas_records.slang`), so on a frame with no
+alpha-tested material `ray_visibility.slang`'s culled query can commit a caster nearer than the
+drawn surface (a cone-rejected cluster of an open mesh) and write its id; on a masked frame the loop
+and the second look skip it by its entry, at the cost of the traversal. The meadow's primary trace
+did not move with the cut (5.69 to 5.88 ms on both sides, its two modes). The mend is one constant,
+`k_ray_mask_camera` = 0xfa (every bit but 0 and 2) in `cluster_cull.h` and `shaders/scene.slang`,
+which meets at the base exactly the records 0xfe meets (no record there carries bit 2 without bit 0
+or another bit), with a switch-on variant of `tlas references: a caster's own record ...` counting
+`casters_met_by_camera`; `scene.slang` is a file the resolve includes, so it waits for the join.
+The path tracer's camera ray (`path_trace.slang`, `k_ray_mask_camera` at its first bounce) is the
+same case. Until then the switch is walked on the meadow (a masked frame) only. The flag travels in `TlasReferenceParams`' last word, which was its pad (the block stays 128 bytes), and both are set only when the radius is above 0, so
 with the switch off or the radius 0 every record and every ray is the bytes it was.
 
 **What it saves** (the slot's release build of this change copied out, the same meadow, view and
@@ -501,7 +519,13 @@ pairs; the machine as above, the card's line six asks deep at times):
 
 - **The cut saves 0.8 ms of (d)'s 3.0** (17.61 → 16.80, the means of three), all of it in the
   bounce's trace (1.75 → 1.02); the resolve, the chain and the structures do not move (75,260 built
-  a frame, 3,870 MiB, in every flight). With the switch off the change costs nothing: this build's
+  a frame in every flight; the device 3,870 MiB in five of the six and 4,014 in pair 2's full-casters
+  flight, a device-wide reading). **Compared within one mode of the bounce** (each flight's
+  bounce trace sits in one of the two modes above, set when the process loads): pair 2 is the one pair whose two flights share a mode (both high,
+  0.75 ms of span); over every flight, the high mode's full casters (1.82 to 1.83 in the bounce,
+  four flights, 17.74 to 17.82 ms) against the cut's (1.12 to 1.13, three, 16.94 to 17.09) is
+  0.75 ms, and the low mode's (1.60 to 1.61, two, 17.27 and 17.37) against the cut's (0.80, one,
+  16.39) 0.93, so the saving holds in either mode. With the switch off the change costs nothing: this build's
   `caster_m=12` flight reads 17.74 / 5.81 / 1.82 against batch 84's 17.74 / 5.81 / 1.82, and its
   picture moves 0.27 % of the pixels, the bounce's own noise.
 - **What the bounce keeps paying**: its trace with the cut (1.02) is above its trace with no
@@ -518,14 +542,19 @@ pairs; the machine as above, the card's line six asks deep at times):
   darkening (no ray); whether the 0.8 ms is worth the band is the owner's eye's.
 - **The driver's statistics** (`ENGINE_PIPELINE_STATISTICS=1`, one load of each binary): the bounce's
   sample pipeline (`gi_update_terrain`'s `gi_sample_main`) 96 registers and the top-level records
-  pass (`tlas_references_main`) 28, the same before and after. The two modules' compiles: 708 MB peak
-  and 8.5 s for `gi_update`, 726 MB and 10.7 s for `gi_update_terrain`, 281 MB and 0.6 s for
-  `tlas_references` (this build; batch 84's figures were not kept).
+  pass (`tlas_references_main`) 28, the same before and after. The modules' compiles (`<stem>.cost`
+  in the debug tree; the first two read "cache hit", the figures the cache stored with the SPIR-V,
+  the third "cache stored", a compile): 708 MB peak and 8.5 s for `gi_update`, 726 MB and 10.7 s for
+  `gi_update_terrain`, 281 MB and 0.6 s for `tlas_references`, against batch 84's gate tree (cache
+  hits too) 708 MB and 5.0 s, 693 MB and 8.1 s, 281 MB and 0.5 s: `gi_update_terrain`'s peak 33 MB
+  higher, inside the 687 to 708 MB older trees read for it, and far under `build.shader_pool`'s
+  4,096.
 
 **For the owner's walk.** The meadow's own start is a high overview with no sward drawn (no field
 instance near the eye: the switches change nothing there), so the command starts at the coordinator's
 west view of 2026-12-04, as batch 84's captures did. From the installed binaries of the batch that
-merges this, every root named:
+merges this (`<bin>`: the folder they were installed to; `<out>`: any folder of yours), every root
+named, as a capture:
 
     <bin>\engine-view.exe --scene $env:ENGINE_LOCAL_ROOT\sward\g237-meadow\scene.json `
       --ddc $env:ENGINE_LOCAL_ROOT\sward\g237-ddc --materials $env:ENGINE_LOCAL_ROOT\staging\v41\materials-b69 `
@@ -534,15 +563,18 @@ merges this, every root named:
       --tunable renderer.gi.mode=bounce --tunable renderer.gi.guide=true --tunable renderer.gi.memory=true `
       --tunable renderer.reconstruction.accumulation=on --tunable renderer.shadow.micromaps=true `
       --tunable renderer.flora.motion=true --tunable renderer.sward.transmission=true `
+      --offscreen --audio off --frames 150 --capture <out>\cut.png `
       --tunable renderer.sward.caster_m=12 --tunable renderer.sward.caster_sun_only=true   # drop the last for the cut off
 
-Run offscreen before it was written down (`--offscreen --audio off`, a held 60 s copy of that path,
-the slot's release binaries, both lines; the captures opened: the pairs above). **Where to stand**:
+For a window, leave out `--offscreen`, `--frames` and `--capture` (the path's two keys are one pose, held
+for 5 s). Run offscreen before it was written down (`--offscreen --audio off`, a
+60 s copy of that path holding the same pose, the slot's release binaries, both lines; the captures
+opened: the pairs above). **Where to stand**:
 the path's eye, 1.7 m over the trail at (8, 0) looking west into the low sun; then turn to put the
 sun behind you. **What to look for**: with the cut, the blade shadows on the trail and on the blades
 below the near tips stay; the foot of the near stand is lighter, most of all looking into the sun.
 
-**What is left, proposed as rows.** **G269**: the resolve's sun rays through the near blades are
+**What is left, as rows of the roadmap.** **G269**: the resolve's sun rays through the near blades are
 1.8 ms of (d)'s 3.0 and untouched by the cut; the next cut is a coarser caster for them, the near
 field instances built a second time at a coarser level of their cluster DAG as caster-only records
 (bit 0 alone) while the drawn level stays untraced, measured against this table and walked, which
