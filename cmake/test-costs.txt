@@ -190,7 +190,7 @@ gfx wind_tests.cpp 1  # b84-msvc-debug
 gfx world_eye_tests.cpp 1  # b84-msvc-debug
 renderer gi_cache_tests.cpp 334  # b84-msvc-debug
 renderer flora_motion_tests.cpp 161  # b84-msvc-debug
-renderer light_trail_tests.cpp 159  # b84-msvc-debug
+renderer light_trail_tests.cpp 172  # b85-msvc-debug
 renderer sward_steps_tests.cpp 130  # b84-msvc-debug
 renderer world_translation_tests.cpp 117  # b84-msvc-debug
 renderer terrain_tiles_gpu_tests.cpp 107  # b84-msvc-debug

@@ -89,6 +89,57 @@ every file the resolve includes is R316's tonight, so it is not built here.
 
 ## What the case measured
 
-<!-- filled from the runs below -->
+`light_trail_tests.cpp`, "thin shadows that jump over a still ground": a comb of sixteen bars
+6 cm square and 3 m long casts stripes of 2.6 pixels with gaps of 4.3 on the rigid ground at
+512 × 288; at frame 16 of 32 the host moves it by half its period and holds it, so every striped
+pixel's light flips. The trail at age `a` is the mean |accumulated − fresh| luma over the ground
+pixels that flipped by over half the contrast and were steady in the fresh frames for the eight
+before; the fresh frames are drawn at the cycle's first offset (a reset starts the phase again).
+msvc-debug, RTX 5090, 2026-12-05 01:28 to 01:36, other rows' builds beside (counts and codes only):
+
+| rule | trail at age 0, 1, 2, 4, 8, 15 (codes; 964 px flipped) | a quarter of the contrast off at age 4 |
+|---|---|---|
+| off (main) | 37.7, 34.2, 30.8, 25.7, 17.9, 10.4 | 953 px |
+| `light_follow=clip` (R272) | 31.3, 24.0, 21.6, 18.3, 13.0, 8.1 | |
+| `light_moments=3` | 36.3, 7.5, 7.6, 6.7, 5.3, 4.4 | 283 px |
+
+Age 0 is the old light's by design (the stray is pending). **About a fifth of the flipped pixels
+are never taken**, and they carry what is left: they are pixels a stripe's edge crossed under the
+accumulated renderer's offsets, so before the jump their own samples were of both lights (a spread
+of half the contrast), and after it every sample is one of those two values, inside the spread. A
+sample-by-sample test cannot see that; what changed is how often each light comes, which takes
+several samples to tell from the offsets' own pattern, and the blend's trail is about that long.
+Taking the confirmation out (one stray restarts) left the same residual (6.1, 7.5, 7.3, 6.8, 5.8,
+5.3), which is how it was told from a slow confirmation. The meadow's stripes are two to five
+pixels wide, so there a larger share of the soil is such pixels than in the comb; the simulation
+that predicted a trail of 1.3 codes on the meadow's soil (`23.9 → 1.3`) was run over fresh flights,
+drawn at one offset, and had no such spread.
+
+The pairs that must not move: a still shadow's edge over a still ground (R272's case) differs at no
+pixel with the witness on and takes none; a still view whose frames vary (the bounce's own noise)
+has the same roughness with the witness on as off, 0.502 against 0.502 codes rms, with 0.52 pixels
+a frame taken (R272's clip 0.99 and cut 4.04 on the same view); and the comb's own pixels, an
+instance the host moved, are never asked and differ at none.
 </content>
 </invoke>
+
+## On the meadow
+
+The same meadow, flight and measure as above, flown with this branch's `engine-view`
+(msvc-release, 2026-12-05 03:00 to 03:10, 26 to 32 GB free physical, other rows' builds on the CPU):
+the accumulation with `light_moments=3`, without it, and the frames drawn fresh. **The witness took
+almost nothing**: the last frame differs from the flight without it at 154,532 pixels, 289 of them
+by more than 2 codes (at most 22), about what R272's `clip` changed there (145,030 and 109), and the
+trail on the ground is the same to the hundredth, 21.5, 19.4, 14.4 and 10.0 codes at ages 1, 2, 4
+and 8 over 38,238 pixels. The picture with it on draws as without it (the capture was opened).
+
+PLACEHOLDER-PROBE
+
+**What it costs.** Three interleaved pairs of 300 frames (`off`, `on`, `on`, `off`, `off`, `on`;
+2026-12-05 03:10 to 03:43, other rows' builds and a test run on the CPU, so a bound and not a
+cost): the frame passes' GPU median 0.809, 0.813 and 0.810 ms without, 0.835, 0.836 and 0.836 ms
+with, about +0.025 ms at 3840 × 2160 on the RTX 5090; the frame's span did not resolve it (17.9 to
+18.3 ms either way). The card drew 16 to 19 W through most of each flight, which was the scene's
+load, so no watts are given for the frames. The census (`renderer.reconstruction.census`, which
+alone costs 2.5 ms here) counted every pixel trusted on every frame, so the frame's names were not
+what stopped it. Memory: the one buffer, 66 MB at 3840 × 2160, only while on.

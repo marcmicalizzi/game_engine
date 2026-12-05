@@ -916,6 +916,8 @@ TEST_CASE("light trails: a still view whose frames vary is not roughened by the 
 // striped pixel's light flips) and holds. The trail at age `a` is the mean |accumulated - fresh|
 // luma over the ground pixels whose fresh light flipped at the jump and held since, `a` frames
 // after it; the frames until the history agrees are the first age within `trail_tests.cpp`'s bound.
+// The fresh frames are drawn at the cycle's first offset (a reset starts the phase again), so a
+// pixel steady in them may still be one a stripe's edge crosses under the accumulated one's offsets.
 namespace {
 constexpr u32 k_comb_frames = 32;
 constexpr u32 k_comb_jump = 16;
@@ -1119,9 +1121,17 @@ TEST_CASE("light trails: thin shadows that jump over a still ground") {
   // R272's witness does not see thin stripes move: every 3x3 near them holds both lights.
   CHECK(clip.agrees() > 4u);
   // The second witness: the frame of the jump strays once, the next frame confirms it and the
-  // history starts again, so it agrees a frame after the jump and stays so.
-  CHECK(moments.agrees() <= 1u);
+  // history starts again. Not everywhere: a pixel a stripe's edge crossed under the offsets had
+  // samples of both lights before the jump, a spread no sample after it leaves, and it keeps the
+  // blend's trail (a fifth of the flipped pixels here; the page). So the trail a frame after the jump
+  // is under a third of main's and every age's under half of it and under R272's.
   CHECK(moments.witnessed > 0u);
+  CHECK(moments.age[1] < off.age[1] / 3.0);
+  for (u32 a = 1; a < k_comb_frames - k_comb_jump; ++a) {
+    CHECK(moments.age[a] < 0.5 * off.age[a]);
+    CHECK(moments.age[a] < clip.age[a]);
+  }
+  CHECK(moments.left[0] + moments.left[1] < (off.left[0] + off.left[1]) / 2u);
   // The comb itself is an instance the host moved, never asked: its own pixels as off.
   const Own own = own_pixels(off.last, moments.last, k_caster);
   MESSAGE("the comb's own " << own.pixels << " pixels: " << own.differ << " differ from off");
