@@ -33,7 +33,11 @@ TEST_CASE("sward: source dimensions, finite cell bounds, budget and parentless m
     std::string error;
     REQUIRE_MESSAGE(flora::solve_sward(p, mesh, &report, &error, &motion, &levels, &attrs), error);
     CHECK(report.triangles <= 2400);
-    CHECK(report.sprays == 256);
+    // G265: a profile finer than the near leaf's floor draws one leaf in its scale, the first and
+    // then the first past each multiple, at its range times the scale; the others all 256 as
+    // measured.
+    const f64 scale = flora::sward_drawn_width_scale(profile);
+    CHECK(report.sprays == (scale > 1 ? static_cast<u32>(std::floor(255 / scale)) + 1 : 256u));
     REQUIRE(levels.levels.size() == 2);
     REQUIRE(attrs.size() == mesh.positions.size());
     REQUIRE(motion.vertex_part.size() == mesh.positions.size());
@@ -43,10 +47,10 @@ TEST_CASE("sward: source dimensions, finite cell bounds, budget and parentless m
       CHECK(motion.parts[i].length <= profile.length_max_m);
       CHECK(std::abs(motion.parts[i].pivot.x) <= .500001f);
       CHECK(std::abs(motion.parts[i].pivot.z) <= .500001f);
-      // Each ribbon has seven vertices; its base span is the botanical width.
+      // Each ribbon has seven vertices; its base span is the botanical width (times the scale).
       const f32 width = length(mesh.positions[i * 7] - mesh.positions[i * 7 + 1]);
-      CHECK(width >= profile.width_min_m - 1e-7f);
-      CHECK(width <= profile.width_max_m + 1e-7f);
+      CHECK(width >= static_cast<f32>(scale) * profile.width_min_m - 1e-7f);
+      CHECK(width <= static_cast<f32>(scale) * profile.width_max_m + 1e-7f);
       CHECK(motion.vertex_weight[i * 7] == 0);
       CHECK(motion.vertex_weight[i * 7 + 6] == doctest::Approx(1));
     }
@@ -54,7 +58,8 @@ TEST_CASE("sward: source dimensions, finite cell bounds, budget and parentless m
       CHECK(std::isfinite(v.x));
       CHECK(std::isfinite(v.y));
       CHECK(std::isfinite(v.z));
-      const f32 bound = .500001f + profile.length_max_m + profile.width_max_m;
+      const f32 bound =
+          .500001f + profile.length_max_m + static_cast<f32>(scale) * profile.width_max_m;
       CHECK(std::abs(v.x) <= bound);
       CHECK(std::abs(v.z) <= bound);
     }
@@ -855,6 +860,7 @@ TEST_CASE("sward ground: the bake is the same bytes, pinned") {
   pin = hash_combine(pin, hash_bytes(gr.roughness.data(), gr.roughness.size()));
   pin = hash_combine(pin, hash_bytes(gr.height.data(), gr.height.size()));
   pin = hash_combine(pin, hash_bytes(&gr.far_colour, sizeof(gr.far_colour)));
-  // Taken on MSVC; the Linux containers reproduce it (GCC and Clang at v3, GCC at v2).
-  CHECK(pin == 1602608573147903650ull);
+  // Taken on MSVC; the Linux containers reproduce it (GCC and Clang at v3, GCC at v2). G265 moved
+  // it: the drawn mat-grass leaves the bake lays over the floor are one in 10/3 at 10/3 the width.
+  CHECK(pin == 9849303406984237110ull);
 }

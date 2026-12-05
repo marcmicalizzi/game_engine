@@ -31,6 +31,11 @@ to compare. `tall-sod-crown` (G256) is the same stand with one coarse sliver a c
 `short-sod-habit` (G261) is the short sod (bent) as 16,384 slivers a m² with a coarse sliver a
 crown, each leaf standing on its sheath at its species' angle (`species_habit`,
 [the reading](../../../docs/experiments/grass-kinds.md#a-shoot-that-stands-as-its-species-does-g261)).
+Since G265 the red fescue and mat-grass recipes (`tall-sod`, `tall-sod-sliver`, `tall-sod-crown`,
+`short-tussock`, `red_fescue`, `wavy_hairgrass`) draw their near leaves no finer than the short
+sod's, as fewer, wider leaves at the same leaf area; add `"species_width": true` to a recipe to
+cook its species' own widths beside it
+([the floor](../../../docs/experiments/grass-kinds.md#8-a-near-blade-no-finer-than-the-eye-can-hold-g265)).
 
 ## Dense cover and managed grass candidates
 

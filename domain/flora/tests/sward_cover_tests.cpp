@@ -32,6 +32,9 @@ flora::Sward ceiling_recipe(const char* species) {
   p.clump_radius_m = .06f;
   p.triangle_budget = 8500;
   p.fit_lods = false;  // the ground bakes the near form, which the fit does not move
+  // G255's, G256's and G261's figures are the species' own leaves (grass-kinds.md, section 6);
+  // G265's floor, which widens the fine ones, is held by its own case below.
+  p.species_width = true;
   return p;
 }
 struct Cover {
@@ -367,4 +370,137 @@ TEST_CASE("sward habit: a shoot's leaves stand on its sheath at their species' a
   MESSAGE("oldest leaf's chord, median: bent today "
           << today[2][today[2].size() / 2] << ", bent " << bent[2][bent[2].size() / 2]
           << ", mat-grass " << mat[3][mat[3].size() / 2]);
+}
+
+namespace {
+// G265: each near leaf's drawn width, the distance between the first two vertices its motion part
+// emits (a ribbon's base row and a sliver's base edge alike, both at the leaf's full width).
+std::vector<f64> near_leaf_widths(const assets::MeshData& mesh, const flora::Motion& motion,
+                                  u32 leaves) {
+  std::vector<f64> widths(leaves, 0.0);
+  std::vector<u32> first(leaves, ~0u);
+  for (u32 v = 0; v < motion.vertex_part.size(); ++v) {
+    const u32 part = motion.vertex_part[v];
+    if (part >= leaves || widths[part] > 0) continue;
+    if (first[part] == ~0u) {
+      first[part] = v;
+      continue;
+    }
+    const Vec3 d = mesh.positions[v] - mesh.positions[first[part]];
+    widths[part] = std::sqrt(static_cast<f64>(d.x * d.x + d.y * d.y + d.z * d.z));
+  }
+  return widths;
+}
+}  // namespace
+
+TEST_CASE("sward floor: no profile's drawn near leaf is finer than the short sod's (G265)") {
+  // The floor is the short sod's leaf as drawn (bent's mean, 2.5 mm), so bent is drawn as it was;
+  // the field that asks for the species' own width enters the key only when on.
+  const flora::SwardProfile* bent = flora::sward_profile("bent");
+  REQUIRE(bent != nullptr);
+  CHECK(flora::sward_drawn_width_scale(*bent) == 1.0);
+  flora::FloraFile file;
+  file.species = "sward";
+  file.sward.species = "red_fescue";
+  CHECK(flora::canonical_flora_json(file).find("species_width") == std::string::npos);
+  file.sward.species_width = true;
+  CHECK(flora::canonical_flora_json(file).find("\"species_width\":true") != std::string::npos);
+  // Every profile, ribbons and slivers: the drawn leaves' mean width is the floor or the species'
+  // own where that is wider, every leaf inside the species' range times the scale, and the leaves
+  // drawn one in that many by index (the first, then the first past each multiple of the scale).
+  u32 widened = 0;
+  for (const flora::SwardProfile& profile : flora::sward_profiles()) {
+    const f64 scale = flora::sward_drawn_width_scale(profile);
+    const f64 mean_m =
+        .5 * (static_cast<f64>(profile.width_min_m) + static_cast<f64>(profile.width_max_m));
+    INFO(profile.name << ": scale " << scale);
+    CHECK(scale * mean_m >= flora::k_sward_leaf_floor_m * (1 - 1e-12));
+    CHECK(scale >= 1.0);
+    if (scale > 1) {
+      ++widened;
+      CHECK(scale * mean_m == doctest::Approx(flora::k_sward_leaf_floor_m).epsilon(1e-12));
+    }
+    for (const bool sliver : {false, true}) {
+      flora::Sward p;
+      p.species = std::string(profile.name);
+      p.seed = 26501;
+      p.blades_m2 = 1024;
+      p.leaves_per_tiller = 3;
+      p.sliver = sliver;
+      p.triangle_budget = 9000;
+      p.fit_lods = false;
+      assets::MeshData mesh;
+      flora::Motion motion;
+      flora::TreeReport report;
+      std::string error;
+      REQUIRE_MESSAGE(flora::solve_sward(p, mesh, &report, &error, &motion), error);
+      const u32 expected = scale > 1 ? static_cast<u32>(std::floor(1023 / scale)) + 1 : 1024u;
+      CHECK(report.sprays == expected);
+      const auto widths = near_leaf_widths(mesh, motion, report.sprays);
+      f64 sum = 0;
+      for (const f64 w : widths) {
+        CHECK(w >= scale * static_cast<f64>(profile.width_min_m) * (1 - 1e-5));
+        CHECK(w <= scale * static_cast<f64>(profile.width_max_m) * (1 + 1e-5));
+        sum += w;
+      }
+      const f64 mean = sum / static_cast<f64>(widths.size());
+      MESSAGE(profile.name << (sliver ? " slivers" : " ribbons") << ": " << widths.size()
+                           << " leaves drawn, mean width " << mean * 1000 << " mm");
+      CHECK(mean > .95 * flora::k_sward_leaf_floor_m);
+    }
+  }
+  CHECK(widened == 3);  // red fescue, wavy hair-grass and mat-grass
+}
+
+TEST_CASE("sward floor: the tall sod's fewer, wider leaves keep its leaf area and cover (G265)") {
+  // The meadow's tall-sod-crown recipe (content/test-scenes/meadow/tall-sod-crown.flora.json): red
+  // fescue, 16,384 sliver leaves a square metre, three a shoot and four shoots a crown, a coarse
+  // blade a crown. Drawn at the floor against its species' own width.
+  flora::Sward p;
+  p.species = "red_fescue";
+  p.seed = 13701;
+  p.blades_m2 = 16384;
+  p.sliver = true;
+  p.coarse_crown = true;
+  p.growth_min = .55f;
+  p.growth = 1;
+  p.leaves_per_tiller = 3;
+  p.tillers_per_clump = 4;
+  p.clumpiness = .1f;
+  p.clump_radius_m = .04f;
+  p.triangle_budget = 22000;
+  p.card_px = 128;
+  p.fit_lods = false;  // the ground bakes the near form, which the fit does not move
+  flora::Sward species = p;
+  species.species_width = true;
+  const Cover before = cover_of(species);
+  const Cover after = cover_of(p);
+  assets::MeshData mesh_before, mesh_after;
+  flora::TreeLevels levels_before, levels_after;
+  flora::TreeReport report;
+  std::string error;
+  REQUIRE_MESSAGE(
+      flora::solve_sward(species, mesh_before, &report, &error, nullptr, &levels_before), error);
+  REQUIRE_MESSAGE(flora::solve_sward(p, mesh_after, &report, &error, nullptr, &levels_after),
+                  error);
+  const u32 near_before = levels_before.leaf_index_end / 3;
+  const u32 near_after = levels_after.leaf_index_end / 3;
+  REQUIRE(levels_before.levels.size() == 2);
+  REQUIRE(levels_after.levels.size() == 2);
+  const u32 coarse_before = static_cast<u32>(levels_before.levels[0].indices.size() / 3);
+  const u32 coarse_after = static_cast<u32>(levels_after.levels[0].indices.size() / 3);
+  MESSAGE("near leaves " << near_before << " -> " << near_after << ", coarse blades "
+                         << coarse_before << " -> " << coarse_after << ", drawn LAI " << before.lai
+                         << " -> " << after.lai << ", cover from above " << before.blade << " -> "
+                         << after.blade);
+  // One leaf in 10/3, a triangle each: 4,915 of 16,384.
+  CHECK(near_before == 16384);
+  CHECK(near_after == 4915);
+  // The leaf area is the species' within 3 %, and so the cover from above within 0.03.
+  CHECK(after.lai == doctest::Approx(before.lai).epsilon(.03));
+  CHECK(std::abs(after.blade - before.blade) < .03);
+  // The coarse rung draws a blade a crown in each bake group the crown's drawn leaves reach: no
+  // more blades than before, and nearly as many (a crown keeps three or four of its twelve).
+  CHECK(coarse_after <= coarse_before);
+  CHECK(coarse_after * 10 >= coarse_before * 9);
 }

@@ -1,5 +1,6 @@
 #include "kit.h"
 
+#include <core/base/assert.h>
 #include <core/hash/hash.h>
 #include <domain/flora/sward.h>
 #include <domain/texture/texture_build.h>
@@ -243,6 +244,26 @@ const SwardProfile* sward_profile(std::string_view name) noexcept {
     if (p.name == name) return &p;
   return nullptr;
 }
+f64 sward_drawn_width_scale(const SwardProfile& profile) noexcept {
+  const f64 mean =
+      .5 * (static_cast<f64>(profile.width_min_m) + static_cast<f64>(profile.width_max_m));
+  return mean > 0 && mean < k_sward_leaf_floor_m ? k_sward_leaf_floor_m / mean : 1.0;
+}
+f64 sward_drawn_width_scale(const Sward& params) noexcept {
+  const SwardProfile* profile = sward_profile(params.species);
+  return params.species_width || profile == nullptr ? 1.0 : sward_drawn_width_scale(*profile);
+}
+namespace {
+// G265: whether leaf `i` of a sward drawn `widen` times its species' width is one of those drawn:
+// the first, and from there the first index past each further multiple of `widen`, so
+// ceil(count / widen) leaves stand for `count` at the same leaf area. Whole by index, never by
+// position, so a crown's and a shoot's leaves stay contiguous and the drawn leaves keep their
+// own roots, axes and lengths; the ranks of a shoot are taken in turn.
+bool sward_leaf_kept(u32 i, f64 widen) noexcept {
+  return widen <= 1 || i == 0 ||
+         std::floor(static_cast<f64>(i) / widen) != std::floor(static_cast<f64>(i - 1) / widen);
+}
+}  // namespace
 bool sward_in_range(const Sward& p, std::string& error) {
   const char* field = nullptr;
   if (sward_profile(p.species) == nullptr)
@@ -319,12 +340,19 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
   const SwardHabit* habit = p.species_habit ? sward_habit(p.species) : nullptr;  // G261
   const u32 area = static_cast<u32>(p.cell_m * p.cell_m);
   const u32 count = std::max(2u, static_cast<u32>(p.blades_m2 * area * p.density));
+  // G265: a profile finer than the near leaf's floor draws one leaf in `widen` at `widen` times its
+  // width (grass-kinds.md, "A near blade no finer than the eye can hold (G265)"). Every leaf is
+  // still solved, so those drawn are the leaves they were, wider.
+  const f64 widen = sward_drawn_width_scale(p);
+  u32 drawn = 0;
+  for (u32 i = 0; i < count; ++i)
+    drawn += sward_leaf_kept(i, widen) ? 1u : 0u;
   const u32 group_side = 4u * static_cast<u32>(p.cell_m);
   const u32 groups = group_side * group_side;
   // A cut leaf can have one extra end triangle. Budget conservatively before allocating.
   const u32 cut_extra = p.cut_height_m > 0 ? 1u : 0u;
   const u32 triangles =
-      count * (blade_triangles(p.segments) + blade_triangles(2) + 2 * cut_extra) + groups * 6;
+      drawn * (blade_triangles(p.segments) + blade_triangles(2) + 2 * cut_extra) + groups * 6;
   const u32 budget = p.triangle_budget != 0 ? p.triangle_budget : 2400u * area;
   if (!p.sliver && triangles > budget) {
     if (error)
@@ -334,9 +362,9 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
   }
   // A vertex names its motion part in 16 bits (section 36): every leaf is one, and so is every
   // bake group's cards.
-  if (count + groups > 65535u) {
+  if (drawn + groups > 65535u) {
     if (error)
-      *error = "engine.flora.Sward needs " + std::to_string(count + groups) +
+      *error = "engine.flora.Sward needs " + std::to_string(drawn + groups) +
                " motion parts, over 65,535; lower blades_m2 or cell_m";
     return false;
   }
@@ -378,8 +406,10 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
   const u32 lpt = p.leaves_per_tiller;
   const u32 crown_shoots = (per_crown + lpt - 1) / lpt;
   if (p.sliver) {
-    const u32 shoots = tussock ? t_crowns * crown_shoots + between : (count + lpt - 1) / lpt;
-    const u32 sliver_triangles = (count + shoots) * (1 + cut_extra) + groups * 6;
+    const u32 all_shoots = tussock ? t_crowns * crown_shoots + between : (count + lpt - 1) / lpt;
+    // G265: a widened sward draws no more shoots than leaves.
+    const u32 shoots = widen > 1 ? std::min(drawn, all_shoots) : all_shoots;
+    const u32 sliver_triangles = (drawn + shoots) * (1 + cut_extra) + groups * 6;
     if (sliver_triangles > budget) {
       out = {};
       if (error)
@@ -506,9 +536,26 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
         v = v + shift;
     }
   }
+  // G265: the leaves drawn, each `widen` times as wide, in their order (a crown's and a shoot's
+  // leaves stay contiguous for the coarse rung). From here a leaf is one of these.
+  if (widen > 1) {
+    u32 kept = 0;
+    for (u32 i = 0; i < count; ++i) {
+      if (!sward_leaf_kept(i, widen)) continue;
+      if (kept != i) {
+        blades[kept] = blades[i];
+        axes[kept] = std::move(axes[i]);
+      }
+      blades[kept].width *= widen;
+      ++kept;
+    }
+    blades.resize(kept);
+    axes.resize(kept);
+  }
+  ENGINE_ASSERT(blades.size() == drawn, "the drawn leaves are the kept ones");
   u32 shoot_base = 0;
   D3 shoot_side{};
-  for (u32 i = 0; i < count; ++i) {
+  for (u32 i = 0; i < drawn; ++i) {
     Blade& b = blades[i];
     const Axis& axis = axes[i];
     const u32 gx =
@@ -526,7 +573,7 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
         shoot_side = normalized(cross(b.heading, k_up));
         f64 width = 0;
         u32 leaves = 0;
-        for (u32 j = i; j < count && blades[j].shoot == b.shoot; ++j, ++leaves)
+        for (u32 j = i; j < drawn && blades[j].shoot == b.shoot; ++j, ++leaves)
           width += blades[j].width;
         const D3 chord = axis.point.back() - axis.point.front();
         const D3 along = length_of(chord) > 1e-9 ? normalized(chord) : k_up;
@@ -571,11 +618,14 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
   for (u32 g = 0; g < groups; ++g)
     if (element_of_group[g] == 0) element_of_group[g] = elements++;
   chain.leaf_element.resize(near_end / 3, 0u);
-  for (u32 i = 0; i < count; ++i) {
+  for (u32 i = 0; i < drawn; ++i) {
     for (u32 t = ranges[i].first_index; t < ranges[i].first_index + ranges[i].index_count; t += 3)
       chain.leaf_element[t / 3] = element_of_group[blades[i].group];
   }
   TreeLevel coarse;
+  // G265: the species' widest leaf, not the drawn one, so a widened sward hands its near leaves to
+  // the coarse rung where its species' did, and that rung's blades (a shoot's or a crown's summed
+  // width) are the ones the owner walked; only the near side of the step moves, toward them.
   coarse.error = profile.width_max_m * 2;
   coarse.feature_m = profile.length_max_m;
   // Empty jobs distinguish a geometric rung from baked impostors in the sward build.
@@ -584,26 +634,26 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
   // G255: a sliver sward's coarse rung is one sliver a shoot, on its first leaf's axis at the
   // shoot's summed leaf width: a drawn blade standing for the leaves it no longer draws one by one.
   Vector<CoarseShape> shapes;
-  for (u32 i = 0; i < count; ++i) {
+  for (u32 i = 0; i < drawn; ++i) {
     const u32 before = out.indices.size();
     emit.part = i;
     if (p.sliver && p.coarse_crown) {
       // G256: one sliver a crown, drawn by the crown's first leaf in each bake group the crown
       // reaches at the summed width of its leaves there, so a group's coarse blades stand for its
       // own near leaves and the levels still nest by group. A crown's leaves are contiguous.
-      bool drawn = false;
-      for (u32 j = i; j-- > 0 && blades[j].crown == blades[i].crown && !drawn;)
-        drawn = blades[j].group == blades[i].group;
-      if (drawn) continue;
+      bool seen = false;
+      for (u32 j = i; j-- > 0 && blades[j].crown == blades[i].crown && !seen;)
+        seen = blades[j].group == blades[i].group;
+      if (seen) continue;
       f64 width = 0;
-      for (u32 j = i; j < count && blades[j].crown == blades[i].crown; ++j)
+      for (u32 j = i; j < drawn && blades[j].crown == blades[i].crown; ++j)
         if (blades[j].group == blades[i].group) width += blades[j].width;
       sliver(blades[i], axes[i], width, emit);
       shapes.push_back({blades[i].tip < 1 ? 2u : 1u, blades[i].tip == 1});
     } else if (p.sliver) {
       if (i > 0 && blades[i].shoot == blades[i - 1].shoot) continue;
       f64 width = 0;
-      for (u32 j = i; j < count && blades[j].shoot == blades[i].shoot; ++j)
+      for (u32 j = i; j < drawn && blades[j].shoot == blades[i].shoot; ++j)
         width += blades[j].width;
       sliver(blades[i], axes[i], width, emit);
       shapes.push_back({blades[i].tip < 1 ? 2u : 1u, blades[i].tip == 1});
@@ -630,7 +680,7 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
   for (u32 group = 0; group < groups; ++group) {
     Vector<BakeRange> selected;
     D3 lo{1e30, 1e30, 1e30}, hi{-1e30, -1e30, -1e30};
-    for (u32 i = 0; i < count; ++i) {
+    for (u32 i = 0; i < drawn; ++i) {
       if (blades[i].group != group) continue;
       selected.push_back(ranges[i]);
       for (u32 j = ranges[i].first_index; j < ranges[i].first_index + ranges[i].index_count; ++j) {
@@ -716,7 +766,7 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
     report->leaf_triangles = report->triangles;
     report->vertices = out.positions.size();
     report->parts = parts.parts.size();
-    report->sprays = count;
+    report->sprays = drawn;
     report->leaf_area_m2 = near_area;
     report->leaf_area_index = near_area / static_cast<f32>(area);
   }

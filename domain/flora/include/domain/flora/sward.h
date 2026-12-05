@@ -15,7 +15,8 @@ namespace engine::flora {
 // 7 (G138): the stature rule's transition band, and the slope's arctangent the sward's own.
 // 8 (G141): the blade's albedo a live grass leaf's measured visible one.
 // 9 (G236): the coarse rung's coverage error its geometric error at the geometric threshold.
-inline constexpr u32 k_sward_version = 9;
+// 10 (G265): a profile finer than the near leaf's floor drawn as fewer, wider leaves.
+inline constexpr u32 k_sward_version = 10;
 struct SwardProfile {
   std::string_view name;
   f32 length_min_m, length_max_m, width_min_m, width_max_m;
@@ -25,6 +26,21 @@ struct SwardProfile {
 };
 std::span<const SwardProfile> sward_profiles() noexcept;
 const SwardProfile* sward_profile(std::string_view name) noexcept;
+// G265, the near leaf's floor (grass-kinds.md, "A near blade no finer than the eye can hold
+// (G265)"): the owner's eye on the meadows of 2026-12-04 took the short sod's leaf as drawn (bent,
+// 1-4 mm, 2.5 mm at its mean) as the finest that reads as grass and red fescue's (0.75 mm at its
+// mean) as "random static" near. The floor is a drawn leaf's mean width in projected size at the
+// near band: 1.59 px at 3840 x 2160 and the renderer's 55 degrees vertical, where a standing eye
+// (1.7 m) on a level view first sees the ground (3.27 m), which is 2.5 mm there.
+inline constexpr f64 k_sward_leaf_floor_m = .0025;
+// What a profile's leaves are drawn wider by: the floor over the profile's mean width, or 1 where
+// that mean is at the floor or over it. Its leaves are then drawn at that many times their measured
+// width, one in that many by index, so the leaf area and the cover from above hold. A pure
+// function, IEEE arithmetic.
+f64 sward_drawn_width_scale(const SwardProfile& profile) noexcept;
+// The same for a recipe: 1 when it asks for its species' own width (`species_width`) or names no
+// profile.
+f64 sward_drawn_width_scale(const Sward& params) noexcept;
 bool sward_in_range(const Sward& params, std::string& error);
 bool solve_sward(const Sward& params, assets::MeshData& out, TreeReport* report, std::string* error,
                  Motion* motion, TreeLevels* levels = nullptr,

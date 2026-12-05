@@ -1051,6 +1051,155 @@ sides take light); low behind the grass at 18:00, FLIP mean 0.48, the blades' ba
 a lit green. Off draws what main draws within main's own run-to-run spread at that still (PSNR 67.8
 against main's 68.3 between two of its own runs; neither binary is byte-stable there).
 
+## 8. A near blade no finer than the eye can hold (G265)
+
+Roadmap G265 (batch 85, 2026-12-05). **The owner's words** (2026-12-04, walking G256's
+`tall-sod-crown` at 3840 × 2160 and the owner's settings): "the grass is far too fine, close up it
+looks like random static, at a distance it looks ok, but the close LOD while it might be physically
+correct, in a game would be unusable. i guess that falls into the same category as real world
+distances for a large open world game"; and of G261's `short-sod-habit` at standing height, "the
+absolute smallest blade of grass that will look correct". So the short sod's leaf as drawn is the
+floor, and this section measures it, derives every profile's drawn width from it, and builds that.
+
+**The floor, measured.** At 3840 × 2160 and the renderer's 55° vertical field of view the
+projection is f = cot 27.5° × 1080 = 2,074.7 px, and a leaf of width w at depth z along the view's
+axis is w f / z pixels across (exact for a width parallel to the image plane, anywhere in the
+frame). A standing eye (1.7 m) on a level view first sees the ground at 1.7 / tan 27.5° = 3.27 m
+(1.92 m for a crouched eye at 1.0 m). A profile's near band ends where its coarse rung's error,
+twice its widest leaf (G236), is a pixel: about 2 w_max f.
+
+| Profile | Width, mm (mean) | px at 3.27 m | px at 10 m | Near band ends | Drawn wider by | Drawn mean, mm |
+|---|---|---|---|---|---|---|
+| bent (the short sod) | 1–4 (2.5) | **1.59** | 0.52 | 16.6 m | 1 | 2.5 |
+| red fescue (the tall sod) | 0.5–1 (0.75) | 0.48 | 0.16 | 4.15 m | 10/3 | 2.5 |
+| mat-grass (the short tussock) | 0.5–1 (0.75) | 0.48 | 0.16 | 4.15 m | 10/3 | 2.5 |
+| wavy hair-grass | 0.3–0.8 (0.55) | 0.35 | 0.11 | 3.32 m | 50/11 | 2.5 |
+| tufted hair-grass | 2–5 (3.5) | 2.22 | 0.73 | 20.7 m | 1 | 3.5 |
+| perennial ryegrass | 2–6 (4) | 2.54 | 0.83 | 24.9 m | 1 | 4 |
+| wood melick | 3–7 (5) | 3.17 | 1.04 | 29.0 m | 1 | 5 |
+| timothy | 3–9 (6) | 3.81 | 1.24 | 37.3 m | 1 | 6 |
+| tall fescue, cocksfoot | 3–13, 2–14 (8) | 5.08 | 1.66 | 54–58 m | 1 | 8 |
+
+So the floor is **1.59 px**, the short sod's mean leaf where a standing eye first sees the ground at
+3840 × 2160, which is **2.5 mm** (`flora::k_sward_leaf_floor_m`). Red fescue's leaf is 0.48 px
+there and under half a pixel across its whole near band (to 4.15 m): every near leaf the owner saw
+on `tall-sod-crown` was a sub-pixel line some 20 to 40 cm long, which is the static. Bent's is 1.6 px
+there and 0.3 px at its band's end, but its leaves are 4 to 9.5 cm long as the meadow grows them:
+the floor is stated by width, as the row asks, and the length is the open question below.
+
+**Checked on one capture** (2026-12-05, batch 84's gated `engine-view`, the walked
+`short-sod-habit` meadow, the owner's settings, the eye at (6, 1.7, 8) looking to (6, 0, 4), the
+`ids` channel): over the 460 bottom rows, 20,546 near leaves seen whole at 1.95 to 2.54 m (depth
+from the row, the ground taken flat 1.7 m under the eye), each leaf's base width estimated as twice
+its pixels over its rows (a sliver is a triangle), the median is **1.31 px**, where the geometry
+gives 1.34 (bent's 1–4 mm at a random heading, median w |sin φ| 1.46 mm, at the median depth 2.26 m);
+in metres 1.42 mm against 1.46. The drawn leaf is the width its profile says, to 3 %, with
+occlusion and the flat ground taken as the estimate's error.
+
+**The design.** A species' measured width stays in its profile, so the grounding does not move. A
+profile's leaves are drawn at `sward_drawn_width_scale` times their width, the floor over the
+profile's mean or 1 where the mean is at the floor or over it, and one leaf in that many is drawn,
+by index (the first, then the first past each multiple of the scale), so **its leaf area holds, and
+with it its cover from above** (G255's measure: by the gap law the cover follows the leaf area,
+section 6). Thinning by index, not by place, keeps a crown's and a shoot's leaves contiguous and
+each drawn leaf the leaf it was (its root, axis, length, hue and age), wider; a shoot's ranks are
+taken in turn, so G261's young and old angles are all still drawn. The floor is a mean, so a
+widened profile's narrowest leaf is its species' narrowest times the scale (1.67 mm for red
+fescue) and its widest 3.33 mm, inside the short sod's 1 to 4. `species_width` (off; left out of
+the key when off) draws the species' own width, as a reference.
+
+**The trade, a game's.** The tall sod now draws a third of its leaves at three and a third times a
+red fescue leaf's width: a near leaf as wide as a bent leaf, standing for the three to four fine
+leaves a real tiller of the same area holds. It is the same kind of trade as a large open world's
+shortened distances (the owner's own comparison): the plant's scale gives way to what the eye can
+hold at the frame's resolution, the leaf area and cover are the plant's, and the profile keeps the
+plant's number for whatever comes to resolve it (a closer camera, a higher resolution).
+
+**Across the hand-off (G236: no new step).** The coarse rung keeps its error, twice the
+*species'* widest leaf, so the near leaves hand over where they did (4.15 m for red fescue at
+3840 × 2160), and its blades are a shoot's or a crown's summed width over the leaves drawn, which
+in expectation is the species' summed width: the coarse rung is the one the owner walked and
+called "really good". Only the near side of the step moves, and toward the coarse side: G256's
+crown blade is about 9 mm (4.5 px at 4.15 m), and its near leaves went from 0.37 px there to 1.2.
+
+**Built** (`k_sward_version` 10, `engine.flora.Sward` version 7). `solve_sward` solves every
+leaf as it did and draws the kept ones wider (`sward_leaf_kept`, `sward.cpp`); bent's, tufted
+hair-grass's and the broad grasses' geometry is the same (the forms case's short-sod and
+tall-tussock pins hold), and the version moves every sward's key, since red fescue's, mat-grass's
+and wavy hair-grass's cooked bytes move. Two flora cases hold it, both failing without the change:
+`sward floor: no profile's drawn near leaf is finer than the short sod's` (every profile, ribbons
+and slivers: the drawn count, every leaf inside the species' range times the scale, the mean at the
+floor; exactly three profiles widened) and `sward floor: the tall sod's fewer, wider leaves keep
+its leaf area and cover` (the meadow's `tall-sod-crown`: 16,384 near leaves to 4,915, the drawn leaf
+area within 3 % and the cover from above within 0.03, the coarse blades no more and nearly as
+many). G255's, G256's and G261's cases keep their species' widths (`species_width`), since their
+figures in sections 6 and after are the species' own.
+
+**The meadows' cooks** (`tools/sward-cook.ps1 -Variants 4`, `msvc-release`; the walked
+`g256-crown` cook against this row's, a full 1 m patch, the four variants):
+
+| | G256's `tall-sod-crown` | at the floor |
+|---|---|---|
+| near leaves a full patch | 16,384 | 4,915 |
+| triangles, all rungs | 17,950–17,977 | 6,476–6,501 |
+| clusters, the full patch (its pairs) | 868–870 | 324–326 |
+| drawn leaf area index | 1.8088–1.8110 | 1.8069–1.8144 |
+| cover from above | 0.647–0.650 | 0.658–0.662 |
+| one full patch's container | 4.12 MB | 2.08–2.09 MB |
+| cook, sixteen patches with bakes | 680 s (G256's) | 440 s |
+
+The short sod (`short-sod-habit`, bent) is not re-cooked: its geometry does not move (the forms
+pin), only its key.
+
+**What it costs** (2026-12-05 03:28 to 04:23, `msvc-release` on the RTX 5090 under the GPU lock,
+others' CPU 56 to 66 %, not quiet; G256's walked cook with the gated binaries against this row's cook
+with its own, interleaved old, new, new, old, old, new; the owner's settings above, the walker's held
+path at (6, 1.7, 8), three runs of 20 s a flight, medians over the last two; watts the board's mean
+with the card over half busy):
+
+| | G256's `tall-sod-crown` | at the floor |
+|---|---|---|
+| frame, median of the flights | 22.224 ms (22.140, 22.224, 22.358) | 16.262 ms (16.255, 16.262, 16.453) |
+| primary rays (`trace`) | 12.35 ms | 7.27 ms |
+| resolve | 5.08 ms | 4.90 ms |
+| ray structures (`rt`, `clas`) | 1.69, 1.23 ms | 1.38, 1.00 ms |
+| visible pairs | 60,594 | 50,192 |
+| board | 397 W | 377 W |
+
+A quarter of the frame, nearly all of it in the primary rays: a third as many near leaves is a third
+as many thin triangles for a ray to pass through before it meets one, and the ground between them is
+the same. The third new flight was held by the forest's window and flown at 06:36 (16.255 ms, others' CPU 67 %), so the pairs are not all back to back.
+
+**Seen** (the stand captures, opened; a screen, not the judge): G256's near band, under about
+4 m, reads as a smeared, blurred texture, the leaves not resolved; at the floor the same band shows
+separate leaves, and from there out the two read alike, the coarse rung being the same. Crouched at (6, 1.0, 8) looking
+down to (5, 0.1, 5.5), the floor's leaves stand separate and long with the ground seen between them, where G256's
+are a haze, a static of leaves too fine to hold.
+
+**For the owner's eye.** Cook the tall sod at the floor (about seven minutes), then stand where
+G256's flights stood, at a walker's eye at (6, 1.7, 8) on the field east of the trail looking to
+(0, 0.3, −12), crouch to (6, 1.0, 8) looking at the ground at (5, 0.1, 5.5), and walk into the
+stand 3 to 15 m:
+
+    <repo>\tools\sward-cook.ps1 -Preset msvc-release -Variants 4 -Out $env:ENGINE_LOCAL_ROOT\sward\g265-crown `
+      -Recipe <repo>\content\test-scenes\meadow\tall-sod-crown.flora.json
+    engine-view --scene $env:ENGINE_LOCAL_ROOT\sward\g265-crown\scene.json --ddc $env:ENGINE_LOCAL_ROOT\sward\g265-ddc `
+      --materials <a material pack with its generated sets> --terrain-far 0 --time-of-day 15 --time-rate 0 `
+      --width 3840 --height 2160 --raster rt --shadows rt --tunable renderer.gi.mode=bounce `
+      --tunable renderer.gi.guide=true --tunable renderer.gi.memory=true `
+      --tunable renderer.reconstruction.accumulation=on --tunable renderer.shadow.micromaps=true `
+      --tunable renderer.flora.motion=true
+
+What it replaces is G256's `g256-crown` cook and command above, unchanged. G256's walked cook
+draws as it did with the binaries it was walked with; cooked again with this row's code it takes
+the floor too, so to see the species' own widths with this code, cook a copy of the recipe with
+`"species_width": true` added under another `-Out`. The flights ran exactly these, offscreen with
+`--audio off`, held camera paths and `--capture`, from copies of the executables with no repository
+above them and every root named: exit 0, the standing and crouched captures opened.
+
+**Open.** The floor is by width; bent's leaves are short, and a long fine leaf may read as static
+for its length too (row G271 proposes it, after the owner's walk).
+
 ## Not read
 
 | Source | What it would have given |

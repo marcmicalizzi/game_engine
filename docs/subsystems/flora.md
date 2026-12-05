@@ -183,6 +183,17 @@ in place of the lean and droop from the root that splay a short shoot flat; only
 whose stance was read (mat-grass; red fescue, whose angles are chosen, since its 45° read is the
 flag leaf's) and bent, which takes red fescue's, and left out of
 the canonical text when off ([the reading](../experiments/grass-kinds.md#a-shoot-that-stands-as-its-species-does-g261)).
+**The near leaf's floor (G265, `k_sward_version` 10)**: a drawn leaf's mean width is never under
+`k_sward_leaf_floor_m`, the short sod's (bent's) 2.5 mm, which the owner took as the finest leaf
+that reads as grass (1.6 px where a standing eye first sees the ground at 3840 x 2160). A profile
+whose mean width is under it (red fescue and mat-grass, 10/3; wavy hair-grass, 50/11) draws one leaf
+in that many by index at that many times its width (`sward_drawn_width_scale`), so its leaf area and
+its cover from above hold and its near rung carries that many times fewer triangles; the species'
+measured width stays in its profile, the coarse rung keeps its error (twice the species' widest
+leaf, so the hand-off stays where it was) and its blades (a shoot's or a crown's summed width), and
+every other profile solves the geometry it did (its key moves with the version). `species_width` (off, left out of the key when off)
+draws the species' own width as a reference
+([the floor and the trade](../experiments/grass-kinds.md#8-a-near-blade-no-finer-than-the-eye-can-hold-g265)).
 The 2400/m² default budget still counts every emitted level and refuses an insufficient cap.
 Uncut default patches cost 1280 near + 768 coarse + at most 96 card triangles. Dense candidate
 recipes explicitly request a larger cap; no default quality tier silently spends that budget.

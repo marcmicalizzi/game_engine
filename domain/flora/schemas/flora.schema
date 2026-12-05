@@ -784,7 +784,7 @@ struct Tree @version(3) {
 
 /// Grass ground cover (G90, docs/experiments/grass-sward.md). Dimensions come from the named
 /// species profile; budget controls sampled blades, never silently enlarges their near width.
-struct Sward @version(6) @additive(5, 6) {
+struct Sward @version(7) @additive(5, 6, 7) {
   /// tall_fescue, perennial_ryegrass, timothy, cocksfoot, wood_melick, wavy_hairgrass, bent, red_fescue,
   /// tufted_hairgrass, mat_grass (G137).
   species: string = "perennial_ryegrass"
@@ -860,6 +860,12 @@ struct Sward @version(6) @additive(5, 6) {
   /// default, which enters no key. The reading: grass-kinds.md,
   /// "A shoot that stands as its species does (G261)".
   species_habit: bool = false @since(6)
+  /// G265: draw every leaf at its species' measured width even where that is finer than the near
+  /// leaf's floor (the short sod's leaf, `k_sward_leaf_floor_m`), as a reference or for a view that
+  /// resolves it. Off by default: a profile whose mean width is under the floor is drawn as fewer,
+  /// wider leaves at the same leaf area (grass-kinds.md, "A near blade no finer than the eye can
+  /// hold (G265)"). Left out of the key when off.
+  species_width: bool = false @since(7)
 }
 
 

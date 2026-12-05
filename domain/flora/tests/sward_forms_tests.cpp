@@ -78,12 +78,15 @@ TEST_CASE("sward forms: each recipe's blades stay inside its profile's source ra
     const auto s = solve(p);
     CHECK(s.report.triangles <= p.triangle_budget);
     const u32 stride = 2 * p.segments + 1;  // uncut ribbons: two vertices a row and a tip
+    // G265: a profile finer than the near leaf's floor draws its leaves at its range times the
+    // scale (red fescue's and mat-grass's 10/3); the others at their range as measured.
+    const f32 scale = static_cast<f32>(flora::sward_drawn_width_scale(p));
     for (u32 i = 0; i < s.report.sprays; ++i) {
       CHECK(s.motion.parts[i].length >= profile->length_min_m - 1e-6f);
       CHECK(s.motion.parts[i].length <= profile->length_max_m + 1e-6f);
       const f32 width = length(s.mesh.positions[i * stride] - s.mesh.positions[i * stride + 1]);
-      CHECK(width >= profile->width_min_m - 1e-7f);
-      CHECK(width <= profile->width_max_m + 1e-7f);
+      CHECK(width >= scale * profile->width_min_m - 1e-7f);
+      CHECK(width <= scale * profile->width_max_m + 1e-7f);
     }
   }
 }
@@ -163,8 +166,11 @@ TEST_CASE("sward forms: the same form from the same seed twice, another from ano
   // density (the families' lightest class: the same species, layout and crowns) keeps the fitted
   // solve to a third of the cost again. Pins taken on MSVC (x64, v3); the Linux containers
   // reproduce them, as they do sward_tests.cpp's eight-variant family pin at full density.
-  constexpr u64 k_pins[] = {7626587603361884875ull, 8745277581405426160ull, 2444956417515254200ull,
-                            6988461357104796185ull};
+  // G265: the tall sod's (red fescue) and the short tussock's (mat-grass) pins moved when their
+  // leaves were drawn at the near leaf's floor, one in 10/3 at 10/3 times the width; the tall
+  // tussock's and the short sod's did not.
+  constexpr u64 k_pins[] = {7660456025237579292ull, 8745277581405426160ull, 2444956417515254200ull,
+                            4366970459328953326ull};
   for (u32 i = 0; i < 4; ++i) {
     const auto& form = k_forms[i];
     INFO(form.file);

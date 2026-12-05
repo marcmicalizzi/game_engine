@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G265",
+  "reason": "G265: the near leaf's floor, its design, cost and the owner's commands on grass-kinds.md section 8, and its contract paragraph on flora.md",
+  "date": "2026-12-05",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/flora.md": 1076,
+    "page:docs/experiments/grass-kinds.md": 10839
+  }
+}
