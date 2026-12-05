@@ -1,10 +1,10 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W260",
-  "reason": "W260: the step's description says where the film's push enters the bed term, and the cases table gains the steep bed's row, both pointers to steep-slope-form.md",
+  "reason": "W260: the step's description says where the film's push enters the bed term, the cases table gains the steep bed's row (pointers to steep-slope-form.md), and the baked edges' measured column is re-read with the push",
   "date": "2026-12-05",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/water_state.md": 303
+    "page:docs/subsystems/water_state.md": 336
   }
 }
