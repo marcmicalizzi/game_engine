@@ -221,7 +221,7 @@ renderer terrain_tiles_tests.cpp 16  # b84-msvc-debug
 renderer content_class_load_tests.cpp 15  # b84-msvc-debug
 renderer field_rest_tests.cpp 13  # b84-msvc-debug
 renderer ground_detail_tests.cpp 13  # b84-msvc-debug
-renderer shadow_caster_tests.cpp 13  # b84-msvc-debug
+renderer shadow_caster_tests.cpp 315  # b85-R316-msvc-debug
 renderer surface_transmit_tests.cpp 13  # b84-msvc-debug
 renderer frame_step_tests.cpp 12  # b84-msvc-debug
 renderer mesh_texture_tests.cpp 12  # b84-msvc-debug
