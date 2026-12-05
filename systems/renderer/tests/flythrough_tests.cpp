@@ -1564,7 +1564,7 @@ TEST_CASE("flythrough: a frame's sections sum to its wall time, and a slow host 
   }
   // Every frame's host section holds its own turn's sleep, and frame 5's interval holds frame 5's:
   // the sleep is the frame's own, not the next one's. (A bound on frame 4's host turn held it under
-  // 30 ms, which a host descheduled for that long broke; frame 5 holding its own sleep is the
+  // 30 ms, which a host descheduled for that long can break; frame 5 holding its own sleep is the
   // attribution.)
   for (u32 i = 0; i < flight.records.size(); ++i) {
     CAPTURE(i);
@@ -1629,11 +1629,13 @@ TEST_CASE("flythrough: a frame's sections sum to its wall time, and a slow host 
   // frame of a steady flight stops for the whole device. Frame 8 began its measured sleep after
   // frame 7 was submitted, and the card was done with frame 7 by its queueing and its span after
   // that submission (frame 7's own record), so by at least `lead` before frame 8 began: the card
-  // waited for the thread at least that long (`starved_ms`), and with any lead at all frame 6's
-  // slot, which frame 8 waits for, had completed, so the wait did not stop. A card its own record
-  // shows held past the sleep (another process's work) leaves no lead, and only then is the wait
-  // not judged (T293: the bounds were 125 ms of starving and a quarter second for frame 6, which
-  // such a card broke); a device that does not calibrate its clock is judged as before.
+  // waited for the thread at least that long (`starved_ms`), and with a lead of more than a
+  // millisecond frame 6's slot, which frame 8 waits for, had completed, so the wait did not stop.
+  // A card its own record shows held past the sleep (another process's work) leaves no such lead,
+  // and only then is the wait not judged (T293: the bounds were 125 ms of starving and a quarter second for frame 6, which
+  // such a card can break). A device that does not calibrate its clock is judged as before, and
+  // there the check is a bound on the card's speed that nothing parks: it assumes the card is done
+  // with frame 6 inside frame 8's 250 ms sleep (T293 lists it among the cases left).
   for (const scene::FrameRecord& r : flight.records) {
     CAPTURE(r.frame);
     CHECK(r.device_waits == 0u);
@@ -1655,6 +1657,7 @@ TEST_CASE("flythrough: a frame's sections sum to its wall time, and a slow host 
     else
       MESSAGE("the card was busy past frame 8's sleep: its wait is not judged");
   } else {
+    // A bound on the card's speed, with no clock to judge it by (above).
     MESSAGE("frames 7 and 8 not calibrated on this device: starved_ms is not checked");
     CHECK_FALSE(slept.wait_blocked);
   }
