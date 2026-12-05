@@ -133,7 +133,7 @@ by more than 2 codes (at most 22), about what R272's `clip` changed there (145,0
 trail on the ground is the same to the hundredth, 21.5, 19.4, 14.4 and 10.0 codes at ages 1, 2, 4
 and 8 over 38,238 pixels. The picture with it on draws as without it (the capture was opened).
 
-PLACEHOLDER-PROBE
+**Nor did it with its test made as loose as it goes** (06:15 to 06:20): `light_moments=0.01`, and that with `light_margin=0.05`, left the ground's trail the same to the hundredth and differed from the flight without it at 177 and 112 pixels by over 2 codes. A threshold cannot be what stops it there, so the soil's pixels are not asked at all on this meadow: the frame's gate (a deformed-vertex pool or a moved instance), or one of the still-pixel tests (rigid, the same instance as last frame, within the motion match, never moved), fails for them. R272's witness, which shares the gate and the tests, changed as little (above), so the step-1 reading that its 3 × 3 is what stops it there is not shown either. Which test it is, is the next step (a frame's word per pixel saying which test refused it, flown on this meadow); it was not found tonight.
 
 **What it costs.** Three interleaved pairs of 300 frames (`off`, `on`, `on`, `off`, `off`, `on`;
 2026-12-05 03:10 to 03:43, other rows' builds and a test run on the CPU, so a bound and not a
