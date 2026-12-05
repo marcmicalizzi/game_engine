@@ -986,7 +986,9 @@ ground 3 to 8 m ahead.
 G257, 2026-12-05. The owner on `short-sod-habit` from a standing eye (2026-12-04): "the square
 tiling ... the gaps and geometry would look strange in a real game". The row named two faults: a
 grid of seams a metre apart from above, and lighter blotches at a walker's eye taken for cells of a
-lower density class.
+lower density class. **What G257 mends is the gaps over a field painted full and the seam; the
+row's fault (a), whole cells of another class where the painted density changes, is open** (below,
+"Not mended", and G272).
 
 ### The measure
 
@@ -999,8 +1001,9 @@ accumulation, micromaps), the sway off, the camera held 4 s at 15:00, main's bin
 (20, -15). Every pixel is carried to the ground along its ray (fov 55 degrees, the ground's own
 height field) and binned by the square it lands in, 1 m and 0.25 m, in linear luminance (Rec. 709
 of the decoded sRGB). **The blotch contrast** is the bins' coefficient of variation and the mean of
-`|La - Lb| / ((La + Lb) / 2)` over neighbouring bins, over the bins 2 to 15 m from the eye whose
-painted density is constant within a metre. **The seam contrast** from above is the luminance
+`|La - Lb| / ((La + Lb) / 2)` over neighbouring bins, over the bins 2 to 15 m from the eye, three
+ways: where the painted density is full within a metre, where it is the blob's constant 0.165, and
+where it changes within a metre — the place the fault was named. **The seam contrast** from above is the luminance
 profile against `x mod 1` and `z mod 1`; on the cooked data it is the drawn leaves' cover in the four
 texels along each edge of the ground image's top view against its middle's, and the step in cover
 across the image's wrap against the mean step between neighbouring texels.
@@ -1016,18 +1019,33 @@ lies between classes: the blob under the birches (0.165: bare cells beside a qua
 trail's feather and the pond's thinning.
 
 **The seam is the overhang cut at the cell.** The bake drew the patch alone, so the leaves past each
-edge were lost and none came in from the neighbour: the dense short sod's top view covered 0.80 and
-0.74 of its middle's cover along its edges, and stepped 1.28 and 1.33 times an inner step across the
-wrap.
+edge were lost and none came in from the neighbour. On the walked meadow it is faint: from 5 m
+straight down the luminance along the cells' edges stood -0.034 (x) and +0.003 (z) of the middle's,
+and the cooked full class's ground colour (`d100-v0`) was 3.6 % and 4.4 % darker in its four edge
+texels and stepped 1.23 and 1.11 inner steps across its wrap. On the test recipe's denser short sod
+(16,384 sliver leaves a square metre) the top view's cover read 0.80 and 0.74 of its middle's along
+its edges and stepped 1.28 and 1.33 inner steps across the wrap.
 
 ### The mend
 
-- **A certain cell tiles** (`sward_placement.cpp`, `settled_density`): where a cell's density (the
-  bank's thinning included) is within 1/512 of the top class, or of a family's own where the entry
-  names no forms, its patch stands at the cell's centre turned a whole number of quarter turns, from
-  the same hash stream as before. A run of such cells leaves no ground outside a patch's square
-  (0.159 before, 0 after, the case below). A cell between two classes keeps the free turn and the
-  quarter-cell move.
+- **A settled cell tiles** (`sward_placement.cpp`, `settled_class`): where a cell's density from the
+  mask lies within half a step of its 8 bits of the top class, or of a family's own where the entry
+  names no forms (so 127 and 128 of 255 are both the half class's), the cell draws that class for
+  certain — the pick is given the class's density, not the code's, which at 64 of 255 had drawn the
+  upper class in 0.4 % of cells — and its near form stands at the cell's centre turned a whole number
+  of quarter turns, from the same hash stream as before. A run of such cells leaves no ground outside
+  a patch's square (0.159 before, 0 after, the case below). A cell between two classes keeps the free
+  turn and the quarter-cell move, and so do its gaps: a field painted at a constant density between
+  classes is as bare between its patches as before (the moved case says how much). The decision
+  reads the mask alone, not a bank's thinning: the stream's margin keeps or drops a patch and never
+  moves the ones it keeps (`sward exclusion: a stream's bed and banks are bare and its margin is
+  sparser` holds that), so a full field's margin thins by whole cells on the grid — the same fault
+  as classes meeting, below.
+- **The card keeps the free turn.** Its two planes stand on the patch's own x and z, which a quarter
+  turn keeps on the world's: every card of a settled field would face world X or Z on the cell grid,
+  the banding the free turn was added against (flora.md, "Grass sward (G90)"). Ring 1's card and the
+  inner ring's twin of it take the free turn wherever the near form takes a quarter; the card stands
+  for the patch as a whole, and the gaps were the near band's.
 - **The top view wraps** (`sward.cpp`, `bake_sward_ground`): the patch's eight copies a cell away are
   drawn under the bake's own depth test, the cell's own first, so a tie keeps the triangle it always
   did and a bake of one copy is the old bake to the byte (seen: the pin returns). The dense sod's
@@ -1035,19 +1053,36 @@ wrap.
   `k_sward_version` 10.
 
 **The cases.** `sward: cells of a certain class tile the ground a quarter turn at a time (G257)`:
-every patch at its centre, quarter turns four ways alike, the bare share under 0.001.
-`sward ground: the drawn leaves' top view wraps at the cell, edges as the middle (G257)`: the edge
-band within 0.10 of the middle and the wrap step under 1.15 inner steps. Each fails without its line
-(0.159; 0.80 and 0.74, 1.28 and 1.33). The capture's contrast and the cases' agree in kind: the
-capture sees the gaps and the seam through the renderer and the light, the cases count the ground a
-patch leaves bare and the cover the image loses, which are what the capture's contrast is made of.
+every near form at its centre, quarter turns four ways alike, the bare share under 0.001, and the
+cards' turns uniform over eight eighths of the circle. `sward ground: the drawn leaves' top view
+wraps at the cell, edges as the middle (G257)`: the mean of the four texels along each edge within
+0.10 of the middle's and the step across the wrap under 1.15 inner steps, for the top view's cover
+and for the luma of the colour the cook writes. The bounds were set after the result, between the
+two states they tell apart (cut: 0.80 and 0.74, 1.28 and 1.33; wrapped: 0.997 and 0.936, 0.98 and
+1.00); the cooked colour's luma steps 1.27 and 1.40 inner steps across the cut wrap and 1.02 and
+0.97 across the wrapped one. Each case fails without its line. The 6 % the wrapped rows still lack
+is the patch's own and no wrap mends it: 0.96 of the middle at the first edge and 0.91 at the last,
+where the crown lattice's last row holds 34 crowns of 37 (1,366 crowns on a side of 37); exact
+tiling lines that row up on the cell grid, one edge in four a cell. It is the patch solve's, left
+with G272.
 
 **What it costs**: no cooked triangle moves (the patch meshes are the same bytes; only the ground
 images and the placement's places and turns change), so a patch draws what it drew.
 
 ### Not mended: classes that meet within a field
 
-Where the painted density lies between classes a cell still draws one whole class, picked by its
-hash, so a blob of 0.165 is bare cells beside quarter-dense ones and an edge steps by cells. Thinning
-a cell's leaves a shoot at a time towards a sparser neighbour needs either a cell's own mesh or a
-per-instance thinning the renderer does not have; proposed as G272.
+**Fault (a) is open.** Where the painted density lies between classes a cell still draws one whole
+class, picked by its hash, so a blob of 0.165 is bare cells beside quarter-dense ones and an edge
+steps by cells. The renderer already has the rule a shoot that would mend it: the hand-off by
+distance (G136) keeps a per-instance share of a patch's parts in a stable order from each blade's
+hash (`deform.slang`, `order < keep`, the keep from `handoff_keep` in `scene.slang`). What stands in
+the way is that the keep is a function of distance alone, lives in a file the resolve includes, and
+runs only where the pool poses a patch. G272 takes that route: a per-instance density share beside
+the hand-off's (one more factor in `handoff_keep`'s product, set by the placement from the painted
+density against the class it drew, so a cell drawn from the upper class thins towards the painted
+value), and a far form that follows it. A cheaper step on the way, not
+taken: the pick's threshold drawn stratified (each 2 x 2 block of cells a permutation of four strata)
+rather than from the cell's hash alone, which keeps the mix unbiased and breaks the white noise's
+clumps of one class into single cells, but leaves the metre step itself. The walked meadow also
+paints no gradient: its blob and edges hold three values, 0, 42 and 255 of 255, so every class
+boundary there is a hard line before any pick.

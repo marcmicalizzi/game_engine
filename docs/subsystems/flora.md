@@ -105,8 +105,9 @@ identity rotation, so the cards faced world X and Z everywhere and on a slope st
 independent streams of the placement's existing hash `random` (world seed, entry seed, cell ID: so
 the field is identical in every ring and no request order participates):
 
-- **A yaw**, uniform in [0, 2π), about the patch's own axis; **where the cell's class is certain,
-  quarter turns and no jitter, so the patches tile** ([G257](../experiments/grass-sward.md#cells-that-tile-and-a-ground-image-that-wraps)).
+- **A yaw**, uniform in [0, 2π), about the patch's own axis; **where the cell's mask code is a
+  class's, the near form turns by quarters with no jitter, so the patches tile, and its card keeps
+  the free yaw against the banding** ([G257](../experiments/grass-sward.md#cells-that-tile-and-a-ground-image-that-wraps)).
 - **A jitter** of the patch's centre up to a quarter cell a side. The bound is chosen so that
   neighbours' edges stay within half a cell of touching (their leaves overhang the rest) and so the
   exclusion stays exact: a square patch's half-diagonal is the same at any yaw, so the exclusion

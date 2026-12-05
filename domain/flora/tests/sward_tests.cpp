@@ -16,10 +16,14 @@
 namespace {
 // The card's coverage against the near form's, at any elevation in the coverage test (G136).
 constexpr double k_card_share = 0.10;
-// G257: the ground image's drawn-leaf cover along its edges within this share of its middle's, and
-// the step across its wrap under this many times the mean step between neighbouring texels.
-// Cut at the cell the short sod's image read 0.80 and 0.74 along its edges and 1.28 and 1.33 across
-// its wrap; wrapped, 0.997 and 0.936, and 0.98 and 1.00 (2026-12-05).
+// G257: the mean of the ground image's four texels along each edge within this share of its
+// middle's, and the step across its wrap under this many times the mean step between neighbouring
+// texels — for the drawn leaves' cover from above and for the colour the cook writes. Set after the
+// result, between the two states it tells apart: cut at the cell the test recipe's cover read 0.80
+// and 0.74 of its middle along its edges and 1.28 and 1.33 inner steps across its wrap; wrapped,
+// 0.997 and 0.936, and 0.98 and 1.00 (2026-12-05). The 6 % left on the rows is the patch's own, a
+// wrap cannot mend it: 0.96 at the first edge and 0.91 at the last, where the crown lattice's last
+// row holds 34 crowns of 37 (grass-sward.md, "Cells that tile and a ground image that wraps").
 constexpr double k_seam_band = 0.10;
 constexpr double k_seam_step = 1.15;
 }  // namespace
@@ -396,14 +400,21 @@ TEST_CASE("sward: palette density, stable IDs across tile order and empty outer 
     CHECK(card.handoff == scene_gen::k_handoff_far);
     CHECK(card.id == first.instances[i].id);
     CHECK(std::memcmp(&card.position, &first.instances[i].position, sizeof(card.position)) == 0);
-    CHECK(card.rotation == first.instances[i].rotation);
   }
+  // The inner ring's card is ring 1's card, turn and all (G257: a card keeps the free turn where
+  // its near form is settled on a quarter turn).
+  const scene_gen::Placements inner = again;
   ctx.ring = 1;
   REQUIRE(gen->tile(state, {-1, 0}, ctx, again, &error));
   REQUIRE(again.instances.size() == 16);
   CHECK(again.instances[0].mesh == 1);
   CHECK(again.instances[0].id == first.instances[0].id);
   CHECK(again.instances[0].handoff == 0);  // the card alone draws at every distance
+  for (u32 i = 0; i < 16; ++i) {
+    CHECK(again.instances[i].rotation == inner.instances[16 + i].rotation);
+    CHECK(std::memcmp(&again.instances[i].position, &inner.instances[16 + i].position,
+                      sizeof(again.instances[i].position)) == 0);
+  }
   ctx.ring = 2;
   REQUIRE(gen->tile(state, {-1, 0}, ctx, again, &error));
   CHECK(again.instances.empty());
@@ -616,10 +627,15 @@ TEST_CASE("sward: a patch's place and turn are its hash's, in every ring and req
       return l.id == r.id && std::memcmp(&l.position, &r.position, sizeof(l.position)) == 0 &&
              l.rotation == r.rotation && l.scale == r.scale;
     };
+    // The card (ring 0's second half, ring 1's whole) is ring 1's in every order; the near form
+    // shares its id and place, and on this settled field turns by quarters where the card is free.
+    const scene_gen::Placement& card = a0.instances[64 * 64 + i];
     CHECK(same(a0.instances[i], a0_again.instances[i]));
-    CHECK(same(a0.instances[i], a1.instances[i]));
+    CHECK(same(card, a1.instances[i]));
     CHECK(same(a0.instances[i], b0.instances[i]));
-    CHECK(same(a0.instances[i], b1.instances[i]));
+    CHECK(same(card, b1.instances[i]));
+    CHECK(card.id == a0.instances[i].id);
+    CHECK(std::memcmp(&card.position, &a0.instances[i].position, sizeof(card.position)) == 0);
   }
 }
 
@@ -648,6 +664,18 @@ TEST_CASE("sward: cells of a certain class tile the ground a quarter turn at a t
     CHECK(count < 1024 + 120);
   }
   CHECK(bare_share(out) < 1e-3);
+  // The card keeps the free turn: its planes on the world's X and Z in every cell were the banding
+  // the free turn was added against. 4096 cards: each eighth of the circle holds 512 (sigma 21);
+  // on quarter turns four eighths would hold none.
+  const auto cards = meadow.tile(1);
+  REQUIRE(cards.instances.size() == 64 * 64);
+  u32 eighths[8] = {};
+  for (const auto& card : cards.instances)
+    ++eighths[std::min(7u, static_cast<u32>(yaw_of(card) / 6.283185307179586 * 8))];
+  for (u32 count : eighths) {
+    CHECK(count > 512 - 90);
+    CHECK(count < 512 + 90);
+  }
 }
 
 // Between two classes (here 0.75 of the grass, between the half and the full class) a cell's patch
@@ -687,6 +715,9 @@ TEST_CASE("sward: patches between classes turn uniformly about their axes inside
   // Moved, and never more than a quarter cell a side.
   CHECK(worst <= 0.25 + 1e-9);
   CHECK(worst > 0.24);
+  // A field painted constantly between classes keeps its gaps (G257 leaves them; G272): the share
+  // of the ground outside every patch's square, said rather than held.
+  MESSAGE("between classes (191 of 255): bare share ", bare_share(out));
 }
 
 TEST_CASE("sward: a patch tips onto the slope, capped, and a cap of zero keeps it upright") {
@@ -960,33 +991,47 @@ TEST_CASE(
   const u32 n = g.top.width;
   REQUIRE(n == 256);
   REQUIRE(g.top.height == 256);
+  REQUIRE(g.ground.colour.size() == static_cast<usize>(n) * n * 4);
   const auto cover = [&](u32 x, u32 y) {
     return static_cast<f64>(g.top.colour[(static_cast<usize>(y) * n + x) * 4 + 3]) / 255.0;
   };
-  for (u32 axis = 0; axis < 2; ++axis) {
-    // axis 0 reads columns (x across), axis 1 rows.
-    const auto at = [&](u32 across, u32 along) {
-      return axis == 0 ? cover(across, along) : cover(along, across);
-    };
-    f64 band = 0, middle = 0, wrap = 0, inner = 0;
-    for (u32 along = 0; along < n; ++along) {
-      for (u32 k = 0; k < 4; ++k)
-        band += at(k, along) + at(n - 1 - k, along);
-      for (u32 k = 32; k < n - 32; ++k)
-        middle += at(k, along);
-      wrap += std::fabs(at(0, along) - at(n - 1, along));
-      for (u32 k = 0; k + 1 < n; ++k)
-        inner += std::fabs(at(k + 1, along) - at(k, along));
+  // What the cook writes: the ground colour composed over the floor, read as its luma.
+  const auto luma = [&](u32 x, u32 y) {
+    const u8* c = &g.ground.colour[(static_cast<usize>(y) * n + x) * 4];
+    return (.2126 * c[0] + .7152 * c[1] + .0722 * c[2]) / 255.0;
+  };
+  const auto seam = [&](const auto& value, const char* what, f64 floor) {
+    for (u32 axis = 0; axis < 2; ++axis) {
+      // axis 0 reads columns (x across), axis 1 rows.
+      const auto at = [&](u32 across, u32 along) {
+        return axis == 0 ? value(across, along) : value(along, across);
+      };
+      f64 low = 0, high = 0, middle = 0, wrap = 0, inner = 0;
+      for (u32 along = 0; along < n; ++along) {
+        for (u32 k = 0; k < 4; ++k) {
+          low += at(k, along);
+          high += at(n - 1 - k, along);
+        }
+        for (u32 k = 32; k < n - 32; ++k)
+          middle += at(k, along);
+        wrap += std::fabs(at(0, along) - at(n - 1, along));
+        for (u32 k = 0; k + 1 < n; ++k)
+          inner += std::fabs(at(k + 1, along) - at(k, along));
+      }
+      low /= 4.0 * n;
+      high /= 4.0 * n;
+      const f64 band = (low + high) / 2;
+      middle /= static_cast<f64>(n - 64) * n;
+      wrap /= n;
+      inner /= static_cast<f64>(n - 1) * n;
+      MESSAGE(what, " axis ", axis, ": edge band ", band, " (first four ", low, ", last four ",
+              high, ") middle ", middle, " wrap step ", wrap, " inner step ", inner);
+      REQUIRE(middle > floor);
+      CHECK(band / middle > 1 - k_seam_band);
+      CHECK(band / middle < 1 + k_seam_band);
+      CHECK(wrap / inner < k_seam_step);
     }
-    band /= 8.0 * n;
-    middle /= static_cast<f64>(n - 64) * n;
-    wrap /= n;
-    inner /= static_cast<f64>(n - 1) * n;
-    MESSAGE("axis ", axis, ": edge band ", band, " middle ", middle, " wrap step ", wrap,
-            " inner step ", inner);
-    REQUIRE(middle > .3);
-    CHECK(band / middle > 1 - k_seam_band);
-    CHECK(band / middle < 1 + k_seam_band);
-    CHECK(wrap / inner < k_seam_step);
-  }
+  };
+  seam(cover, "drawn leaves' cover", .3);
+  seam(luma, "cooked ground colour's luma", .05);
 }

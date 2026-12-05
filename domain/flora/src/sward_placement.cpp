@@ -1,3 +1,4 @@
+#include <core/base/assert.h>
 #include <core/hash/hash.h>
 #include <core/math/deterministic.h>
 #include <core/profiling/startup_trace.h>
@@ -506,23 +507,26 @@ Quat patch_rotation(const scene_gen::Ground& ground, i64 x_mm, i64 z_mm, f64 cel
 // across a band of distance from the eye — the near form's blades thinning out as the card's
 // thicken in — instead of at the edge of the ring's tiles, where the switch was a straight line
 // that jumped as the walker crossed a tile. The card is appended after every near form, so the
-// near forms keep the places, ids and order they had; it is the same patch, so it keeps its id.
-// Ring 1 places the card alone, with no role: it draws at every distance. A read outside a
-// streamed world (`k_no_ring`: `expand`, the whole read) places the near form alone, as before.
+// near forms keep the places, ids and order they had; it is the same patch, so it keeps its id and
+// its place, and takes the turn ring 1's card has (`card_turns`, G257: free where the near form's
+// is a quarter turn). Ring 1 places the card alone, with no role: it draws at every distance. A
+// read outside a streamed world (`k_no_ring`: `expand`, the whole read) places the near form alone.
 u32 card_of(const Entry& entry, u32 near_mesh) {
   u32 family = 0;
   while (family + 1 < entry.family_base.size() && entry.family_base[family + 1] <= near_mesh)
     ++family;
   return near_mesh + static_cast<u32>(entry.params.families[family].near.size());
 }
-void hand_off(const Entry& entry, scene_gen::Placements& out) {
+void hand_off(const Entry& entry, const Vector<Quat>& card_turns, scene_gen::Placements& out) {
   const u32 nears = out.instances.size();
+  ENGINE_ASSERT(card_turns.size() == nears, "one card turn per near form");
   out.instances.reserve(2 * nears);
   for (u32 i = 0; i < nears; ++i) {
     scene_gen::Placement card = out.instances[i];
     out.instances[i].handoff = scene_gen::k_handoff_near;
     card.handoff = scene_gen::k_handoff_far;
     card.mesh = card_of(entry, card.mesh);
+    card.rotation = card_turns[i];
     out.instances.push_back(card);
   }
 }
@@ -731,18 +735,22 @@ bool pick_family(const SwardPlacements& p, const Vector<u32>& list, f32 density,
   family = list[upper];
   return true;
 }
-// G257 (grass-sward.md, "Cells that tile and a ground image that wraps"): how near a cell's density
-// must be to a class's for the pick to be certain — under half a step of the mask's 8 bits.
-constexpr f32 k_settle = 1.0f / 512.0f;
-// Whether a cell's pick is certain at `density`: the top class (every form's last family covers
-// weight 1) or, where the entry names no forms, any family's own density. A certain cell's
-// neighbours of the same density draw the same class, so its patch can tile them.
-bool settled_density(const Entry& entry, f32 density) {
-  if (density >= 1.0f - k_settle) return true;
-  if (entry.forms) return false;
+// G257 (grass-sward.md, "Cells that tile and a ground image that wraps"): a cell whose density lies
+// within half a step of the mask's 8 bits of a class's is that class's — the nearest code to the
+// class, on either side (128 of 255 is 0.50196, 127 is 0.49804, both half a step from 0.5) — and a
+// sliver over half a step, so that a code exactly half a step away is not lost to the f32 sum.
+constexpr f32 k_settle = 0.5f / 255.0f + 1e-6f;
+// The class a cell settles on at `density`, or a negative value where it lies between classes: the
+// top class (every form's last family covers weight 1) or, where the entry names no forms, any
+// family's own density. A settled cell draws its class for certain (the pick is given the class's
+// own density, not the mask's code beside it, which at 64 of 255 drew the upper class in 0.4 % of
+// cells), so its neighbours of the same code draw the same class and its patch can tile them.
+f32 settled_class(const Entry& entry, f32 density) {
+  if (density >= 1.0f - k_settle) return 1.0f;
+  if (entry.forms) return -1.0f;
   for (const auto& family : entry.params.families)
-    if (std::fabs(density - family.density) <= k_settle) return true;
-  return false;
+    if (std::fabs(density - family.density) <= k_settle) return family.density;
+  return -1.0f;
 }
 bool open(const JsonValue& params, const scene_gen::Context& context, void** state,
           std::string* error) {
@@ -959,6 +967,7 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
   i32 row_tz = 0;
   bool row_set = false;
   Vector<Forb> forbs;
+  Vector<Quat> card_turns;  // ring 0: each near form's card's turn, in the near forms' order
   const u64 width = static_cast<u64>(static_cast<i64>(p.max_x) - p.min_x + 1);
   const u64 tile_id = static_cast<u64>(static_cast<i64>(at.z) - p.min_z) * width +
                       static_cast<u64>(static_cast<i64>(at.x) - p.min_x);
@@ -1012,12 +1021,11 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
       // such cells tiles the ground with no gap between patches — turned freely and moved, square
       // patches left 0.16 of a full field bare, and the flat ground image read through the gaps
       // as lighter polygons at a walker's eye. A cell between two classes keeps the free turn and
-      // the move, which break up the edge where the classes mix. The density is the one the pick
-      // below sees, the bank's thinning included, at the cell's centre.
-      bool settled = settled_density(entry, density);
-      if (settled && context.exclusion != nullptr && !context.excluded_mm(x_mm, z_mm))
-        settled = settled_density(
-            entry, density * static_cast<f32>(context.riparian_factor_mm(x_mm, z_mm)));
+      // the move, which break up the edge where the classes mix. The density is the mask's alone:
+      // a bank's thinning keeps or drops a patch and never moves the ones it keeps.
+      const f32 settled_at = settled_class(entry, density);
+      const bool settled = settled_at >= 0;
+      if (settled) density = settled_at;
       const f64 px = settled ? wx : wx + (unit_of(random, 1) * 2 - 1) * k_jitter * cell;
       const f64 pz = settled ? wz : wz + (unit_of(random, 2) * 2 - 1) * k_jitter * cell;
       bool excluded = false;
@@ -1068,9 +1076,20 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
       {
         const TileSplit::Timed timed(split, TileSplit::k_ground);
         placed.position = {px, context.ground.surface_mm(px_mm, pz_mm), pz};
-        const f64 yaw = settled ? std::floor(unit_of(random, 3) * 4) * 1.5707963267948966
-                                : unit_of(random, 3) * 6.283185307179586;
-        placed.rotation = patch_rotation(context.ground, px_mm, pz_mm, cell, p.max_tilt_deg, yaw);
+        // The card keeps the free turn wherever the near form is settled (G257): its two planes
+        // stand on the patch's own x and z, which a quarter turn keeps on the world's, so every
+        // card of a settled field faced world X or Z on the cell grid, the banding the free turn
+        // was added against (flora.md, "Grass sward (G90)"). The card stands for the patch as a
+        // whole, and the gaps a free turn leaves are the near band's fault, not the card's.
+        const f64 free_yaw = unit_of(random, 3) * 6.283185307179586;
+        const f64 yaw =
+            settled ? std::floor(unit_of(random, 3) * 4) * 1.5707963267948966 : free_yaw;
+        const Quat free_turn =
+            patch_rotation(context.ground, px_mm, pz_mm, cell, p.max_tilt_deg, free_yaw);
+        placed.rotation = !settled || out.kind == 1 ? free_turn
+                                                    : patch_rotation(context.ground, px_mm, pz_mm,
+                                                                     cell, p.max_tilt_deg, yaw);
+        if (context.ring == 0) card_turns.push_back(free_turn);
       }
       // A height field is sampled per patch, which is turned about its axis, moved in its cell and
       // tipped onto the ground. Wetness-specific morphology requires separately cooked families,
@@ -1082,7 +1101,7 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
       }
     }
   }
-  if (context.ring == 0) hand_off(entry, out);
+  if (context.ring == 0) hand_off(entry, card_turns, out);
   // G137's forbs follow the hand-off's pair, with no role: a herb draws at every distance of the
   // near ring, and hand_off must never see one (its card twin would be a mesh that is no card).
   keep_forbs(entry, forbs, out);

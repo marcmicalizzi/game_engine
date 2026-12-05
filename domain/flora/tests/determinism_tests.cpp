@@ -274,14 +274,19 @@ TEST_CASE("sward: the slope's arctangent and the forms it decides have a cross-c
   }
   CHECK(bits == 17562082363965585281ull);
   // The forms of a tile whose slope crosses both thresholds. With a band of zero, G137's hard line:
-  // the pin taken at G138's first commit (61d3ced2), before the band existed, to the bit.
+  // the pin taken at G138's first commit (61d3ced2), before the band existed, to the bit, until
+  // G257 (2026-12-05, MSVC; the Linux containers to confirm): the tile is painted full, so every
+  // cell settles on the top class and its patch stands at the cell's centre instead of its hashed
+  // move, and the form is read at that place, so the places and the forms near a boundary move
+  // (was 8287572821809745209).
   auto line = sward_four_forms();
   line.stature.band_m = 0;
-  CHECK(sward_pin(line) == 8287572821809745209ull);
+  CHECK(sward_pin(line) == 15281186819648374522ull);
   // With the default band (3 m) the forms near each boundary are drawn by the cells' hashes; the
   // slope's thresholds and the band's draws both decide here. Re-pinned by G139: the slope draws
   // these boundaries, and the band now reads its gradient as well as the noise's, so it widens.
-  CHECK(sward_pin(sward_four_forms()) == 16211441857905139045ull);
+  // Re-pinned by G257 as above: settled patches at their centres (was 16211441857905139045).
+  CHECK(sward_pin(sward_four_forms()) == 698548820271446994ull);
 }
 
 TEST_CASE("ground plants: the far fern retains every pinna and motion part") {
