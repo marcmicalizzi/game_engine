@@ -293,7 +293,7 @@ max(0.05 h, 1 mm), and every discharge within 0.5 %.
 | `a channel started at normal depth draws down to a critical edge` | the third channel started at h_n in every cell, 1800 s | as the third channel | brink 0.04385 m, off 0.19 mm; worst 2.41 mm at 0.375 m (bound 3.10); out +0.004 %, mid −0.38 %; critical edge knocked to open: brink 0.230 m, worst 290 mm, out −16 %; to a wall: brink 0.508 m, worst 707 mm, out 0 |
 | `a pool at rest behind stage edges stays at rest to the bit` | 32 × 24 cells of dyadic bed and an island, level 0.5 m, stage edges west, east and north at it, 20 s | **zero**: the state hash unchanged, every edge's sum exactly 0 | 0 in 788 steps |
 | `each edge's sum closes the account` | 40 × 24 cells of 1 % slope, a flux edge (0.05 m³/s), a critical one, an outflow-only one and a stage one, a spring and a drain, 60 s | the four sums add to the total to 1e-13 of the water involved; surface + each edge − initial − source within 1e-12 | 1.3e-13 of 13.3 m³; the flux edge took 3.0004 m³ of the 3 asked |
-| `the baked edges' bytes are the same twice, at any thread count and on every toolchain` | that run's hash, twice on one thread, once on four workers | equal, and the hash MSVC gave, 17320177098260409120 | pinned |
+| `the baked edges' bytes are the same twice, at any thread count and on every toolchain` | that run's hash, twice on one thread, once on four workers | equal, and the hash MSVC gave, 9606666158137184278 | pinned |
 | `a step refuses a flux edge's negative discharge and a stage edge's unbounded level` | | the step returns 0 and nothing moves | |
 
 The first three channels start on the answer they are held to, so they hold that an edge leaves a

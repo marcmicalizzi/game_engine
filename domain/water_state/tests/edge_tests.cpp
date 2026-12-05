@@ -703,7 +703,7 @@ TEST_CASE(
   CHECK(one.solver->state_hash() == many.solver->state_hash());
   for (u32 e = 0; e < water_state::k_edge_count; ++e)
     CHECK(one.solver->ledger().edge_out_m3[e] == many.solver->ledger().edge_out_m3[e]);
-  constexpr u64 k_pinned = 17320177098260409120ull;  // MSVC 14.51, 2026-12-03
+  constexpr u64 k_pinned = 9606666158137184278ull;  // MSVC 14.51, 2026-12-05 (W260's push)
   const u64 hash = one.solver->state_hash();
   if (hash != k_pinned) MESSAGE("replacement: constexpr u64 k_pinned = " << hash << "ull;");
   CHECK(hash == k_pinned);
