@@ -2319,10 +2319,6 @@ bool SceneCollision::add_box_piece(u32 mesh, u16 collider, const Mat4& linear, W
   return true;
 }
 
-// Every piece on the tile as one static compound of shared proxies: one body a tile whatever the
-// tile holds (a ruin laid in blocks is hundreds of pieces), with the compound's own tree doing the
-// culling the broadphase would otherwise do per piece. Its shape is built here, on whichever thread
-// asks, and the body made of it on the tick (`build_placements`).
 // A binned instance's piece in a tile's compound: a declared box (W206), binned by its box
 // (`create`), is the box at the instance's origin in the instance's frame (a declared `None` was
 // never binned); any other is its whole proxy.
@@ -2343,6 +2339,10 @@ void SceneCollision::add_scene_piece(u32 i, WorldPos corner, PlacementScratch& s
     scratch.records.back().leaves = k_leaves_turn;
 }
 
+// Every piece on the tile as one static compound of shared proxies: one body a tile whatever the
+// tile holds (a ruin laid in blocks is hundreds of pieces), with the compound's own tree doing the
+// culling the broadphase would otherwise do per piece. Its shape is built here, on whichever thread
+// asks, and the body made of it on the tick (`build_placements`).
 void SceneCollision::gather_placements(world::TileCoord coord, PlacementScratch& scratch,
                                        TilePlacements& out) {
   out.compound.reset();
@@ -2504,14 +2504,15 @@ void SceneCollision::gather_placements(world::TileCoord coord, PlacementScratch&
   {
     const Vector<u32>* bin = bins_.find_value(key);
     const u32 binned = bin != nullptr ? bin->size() : 0u;
-    const auto reaches = [&](const ClipRow& row) {
-      return coord.x >= row.x0 && coord.x <= row.x1 && coord.z >= row.z0 && coord.z <= row.z1;
-    };
     u32 b = 0;
     u32 c = 0;
     for (;;) {
-      while (c < clip_rows_.size() && !reaches(clip_rows_[c]))
-        ++c;
+      for (; c < clip_rows_.size(); ++c) {
+        const ClipRow& cut_row = clip_rows_[c];
+        if (coord.x >= cut_row.x0 && coord.x <= cut_row.x1 && coord.z >= cut_row.z0 &&
+            coord.z <= cut_row.z1)
+          break;
+      }
       const bool more_binned = b < binned;
       const bool more_cut = c < clip_rows_.size();
       if (!more_binned && !more_cut) break;
