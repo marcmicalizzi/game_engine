@@ -681,6 +681,7 @@ struct Pane {
   u32 casters = 0;
   u32 shell_views = 0;
   u32 holes = 0;  // picture pixels whose eye ray meets a box and whose id is another instance's
+  u32 drawn = 0;  // the stop's own frame's drawn cut (its visible pairs, every view)
 };
 // The box the eye's ray meets first at a pixel, where its centre and four points 0.45 px from it
 // agree (k_edge where they do not, k_sky where it meets none).
@@ -708,6 +709,7 @@ bool count_pane(Rig& rig, const Vector<Box>& boxes, const Pose& pose, bool holes
   out.lost_by.assign(static_cast<u32>(boxes.size()), 0u);
   out.casters = rig.renderer.stats().shadow_casters;
   out.shell_views = rig.renderer.stats().surface_reflect_views;
+  out.drawn = rig.renderer.stats().visible_pairs();
   const Basis b = basis_at(pose);
   for (u32 y = 0; y < k_height; ++y) {
     for (u32 x = 0; x < k_width; ++x) {
@@ -752,6 +754,10 @@ struct Property {
   // zero of `holes` is taken on frames that were starved.
   u64 stop_unbuilt = 0;
   u32 stops_unbuilt = 0;  // the stops that had any
+  // The stops' own frames' drawn cuts, the least and the most (T300: the control is held to the
+  // least, which the largest cut of the frames in flight between the stops says nothing of).
+  u32 stop_drawn_min = ~0u;
+  u32 stop_drawn_max = 0;
 };
 struct Tracker {
   Vector<u8> seen, gone;
@@ -764,6 +770,8 @@ struct Tracker {
     prop.should_meet += pane.should_meet;
     prop.holes += pane.holes;
     prop.lost += pane.lost;
+    prop.stop_drawn_min = std::min(prop.stop_drawn_min, pane.drawn);
+    prop.stop_drawn_max = std::max(prop.stop_drawn_max, pane.drawn);
     for (u32 i = k_first_building; i < static_cast<u32>(pane.shown.size()); ++i) {
       constexpr u32 k_min_pixels = 12;  // a building the pane shows by a handful is not counted
       if (pane.shown[i] < k_min_pixels) continue;
@@ -900,8 +908,9 @@ void report(const char* what, const WalkResult& w) {
           << " clusters, first frame's misses " << w.first_misses << ", no slot "
           << c.cache_overflow << ", unbuilt " << c.cache_unbuilt << " in " << c.cache_unbuilt_frames
           << " frames, evicted " << c.evictions << "; drawn cut <= " << c.drawn_max
-          << " | the stops' frames: unbuilt " << p.stop_unbuilt << " at " << p.stops_unbuilt
-          << " stops, picture holes " << p.holes);
+          << " | the stops' frames: drawn cut " << p.stop_drawn_min << " to " << p.stop_drawn_max
+          << ", unbuilt " << p.stop_unbuilt << " at " << p.stops_unbuilt << " stops, picture holes "
+          << p.holes);
 }
 
 struct CityMeasurement {
@@ -1055,10 +1064,18 @@ const CityMeasurement& measure_city() {
     m.skipped = error;
     return m;
   }
-  // 5. The control: the slots a sixteenth of the drawn cut and the same 1 MiB, so the drawn cut
-  // does not fit the slots and the room together and the picture must show holes — the counter
-  // that reads 0 in the starved walk is shown to see them.
-  m.control_slots = std::max(1u, drawn / 16u);
+  // 5. The control: the same 1 MiB and a drawn cut past it, so the picture must show holes — the
+  // counter that reads 0 in the starved walk is shown to see them. **No cache** (T300): with a
+  // sixteenth of the cut's slots, which misses the slots went to followed the card's atomics
+  // (`cache_assign_main`), and a caster form that got one kept it while it stayed a caster, so a
+  // stop's drawn misses with no slot and no room were its cut less the room and the slots plus
+  // however many slots caster forms held; the stops' cuts sat inside that width of the room (164
+  // structures at 1 MiB), and the holes were 0 or thousands by the order alone, whether or not
+  // anything waited for the frames. A ceiling of one slot leaves no cache (slot 0 is the inactive
+  // structure, and a cache needs one more), so the chain keeps whole instances inside its budget,
+  // drawn clusters before any caster: what it drops is a function of the counts, and with the
+  // largest stop cut past the room a drawn instance is dropped, whatever the order.
+  m.control_slots = 1;
   if (!walk_city(gpu.device, city, shape, ddc, starved, m.control_slots, 256, false, true,
                  m.control, error)) {
     m.skipped = error;
@@ -1124,8 +1141,13 @@ TEST_CASE("reflect city: a street of unique facades along a walk, frame by frame
   CHECK(m.starved.approach_chain.cache_unbuilt > 0);
   CHECK(m.starved.approach.stop_unbuilt > 0);
   CHECK(m.starved.approach.holes == 0);
-  // The control: with the drawn cut past the slots and the room, the same counter sees holes.
-  CHECK(m.control.approach.stop_unbuilt > 0);
+  // The control: with the drawn cut past the slots and the room, the same counter sees holes. It is
+  // a control by counts (T300): it has no cache, and the largest of the stops' cuts passes the
+  // chain's room, so the chain drops a drawn instance at that stop by the counts alone, never by
+  // which miss the atomics placed first.
+  CHECK(m.control.cache_slots == 0u);
+  CHECK(m.control.approach.stop_drawn_max > m.control.limit);
+  CHECK(m.control.approach_chain.dropped > 0);
   CHECK(m.control.approach.holes > 0);
 }
 
