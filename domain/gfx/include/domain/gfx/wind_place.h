@@ -26,6 +26,7 @@
 #include <core/math/math.h>
 #include <core/math/world.h>
 
+#include <atomic>
 #include <span>
 #include <string>
 
@@ -166,6 +167,11 @@ struct WindFieldBuildDesc {
   // origin, so two neighbouring tiles' grids share their cells. `boxes` may then be every box of
   // the scene: the build picks.
   bool reach = false;
+  // **A stop asked while the tile builds** (W271; wind_field.md, "What a load waits for"): null, or
+  // a flag the builder reads before each relaxation sweep, giving the tile up (false, the error
+  // saying it was stopped) once it is set. A city tile's solve is minutes to hours on one thread,
+  // so a scene's release waits for one sweep and not for the tile.
+  const std::atomic<bool>* stop = nullptr;
 };
 
 // What a build did, for the load's summary.

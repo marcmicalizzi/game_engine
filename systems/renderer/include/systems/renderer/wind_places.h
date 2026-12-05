@@ -152,8 +152,9 @@ class WindPlaces {
   // the frame the worker finishes before (`late_arrivals`), and the trees ease in from it. The
   // arrival is the log's "the wind field is there".
   bool frame(f64 world_time_s, f64 wait_s);
-  // Asks the worker to stop before its next tile (a tile under way is finished: one tile's build is
-  // bounded by the sector grids' ceiling); the destructor asks it, then joins.
+  // Asks the worker to stop: before its next tile, and a tile under way at its solve's next sweep
+  // (`gfx::WindFieldBuildDesc::stop`; a city tile's solve is minutes to hours on one thread), so a
+  // release waits for at most one sector's zones and one sweep. The destructor asks it, then joins.
   void stop() noexcept;
   // A start or a build that failed: said once ("the wind field is not built"), and every frame
   // after reads the free wind without a word.

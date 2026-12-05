@@ -587,6 +587,12 @@ bool build_block_field(const BlockDesc& desc, BlockField& f, std::string* error)
   };
   u32 iteration = 0;
   for (; iteration < desc.max_iterations; ++iteration) {
+    // A stop asked (W271): a city tile's sector is up to max_iterations sweeps of millions of
+    // cells, so the owner's release is answered here, before each sweep, and not after the tile.
+    if (desc.stop != nullptr && desc.stop(desc.stop_context)) {
+      f.iterations = iteration;
+      return refuse("the build was stopped");
+    }
     for (u32 k = 0; k < f.nz; ++k)
       for (u32 j = 0; j < f.ny; ++j)
         for (u32 i = 0; i < f.nx; ++i) {

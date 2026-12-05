@@ -507,3 +507,49 @@ TEST_CASE("wind_field: the zones binned are the zones every box gives, with a ha
                     every.turbulence.size() * sizeof(f64)) == 0);
   CHECK(std::memcmp(binned.solid.data(), every.solid.data(), every.solid.size()) == 0);
 }
+
+namespace {
+
+// A stop that answers false `after` times and then true, counting the times it is asked.
+struct StopAfter {
+  mutable u32 calls = 0;
+  u32 after = 0;
+};
+bool stop_after(const void* context) noexcept {
+  const StopAfter* s = static_cast<const StopAfter*>(context);
+  return ++s->calls > s->after;
+}
+
+}  // namespace
+
+// **A stop is answered at the next sweep** (W271; wind_field.md, "What a load waits for"): a city
+// tile's sector is up to `max_iterations` sweeps of millions of cells, so the renderer's release
+// asks the solve itself. Asked before each sweep and answering true at its sixth asking, the build
+// gives up with five sweeps done, counted in sweeps and never in time; unasked, the same desc
+// solves to its tolerance.
+TEST_CASE("wind_field: a stop asked during the solve gives the build up at the next sweep") {
+  const Box block[1] = {Box{48.0, 48.0, 6.0, 6.0, 12.0, 1.0, 0.0}};
+  BlockDesc d;
+  d.boxes = block;
+  d.box_count = 1;
+  d.nx = 24;
+  d.ny = 12;
+  d.nz = 24;
+  d.cell_m = 4.0;
+  d.cell_y_m = 2.0;
+  d.sector = 0;
+  d.z0_m = 0.5;
+  BlockField whole;
+  REQUIRE(build_block_field(d, whole));
+  CHECK(whole.iterations > 5u);
+  StopAfter stop;
+  stop.after = 5;
+  d.stop = &stop_after;
+  d.stop_context = &stop;
+  BlockField stopped;
+  std::string error;
+  CHECK_FALSE(build_block_field(d, stopped, &error));
+  CHECK(error == "the build was stopped");
+  CHECK(stopped.iterations == 5u);
+  CHECK(stop.calls == 6u);
+}

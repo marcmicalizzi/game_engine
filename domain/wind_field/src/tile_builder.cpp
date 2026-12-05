@@ -189,6 +189,11 @@ SectorGrid sector_grid(const gfx::WindFieldBuildDesc& d, f64 tallest, f64 top_sl
   return g;
 }
 
+// The desc's stop flag, read by the solve before each sweep (`BlockDesc::stop`).
+bool stop_asked(const void* flag) noexcept {
+  return static_cast<const std::atomic<bool>*>(flag)->load(std::memory_order_acquire);
+}
+
 // The boxes the build keeps, in the reference's terms.
 void reference_boxes(const gfx::WindFieldBuildDesc& d, Vector<Box>& out) {
   out.clear();
@@ -312,6 +317,10 @@ bool build_tile(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
     const Vector<Box>& used = d.reach ? picked : boxes;
     desc.boxes = used.data();
     desc.box_count = used.size();
+    if (d.stop != nullptr) {
+      desc.stop = &stop_asked;
+      desc.stop_context = d.stop;
+    }
     BlockField field;
     if (!build_block_field(desc, field, error)) return false;
     rep.cells_solved += u64{field.nx} * field.ny * field.nz;

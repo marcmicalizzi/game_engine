@@ -490,6 +490,10 @@ char city_build_asked() {
   return v != nullptr ? v[0] : '\0';
 #endif
 }
+bool city_build_on() {
+  const char asked = city_build_asked();
+  return asked == '1' || asked == 'o' || asked == 'c';
+}
 
 }  // namespace
 
@@ -498,8 +502,10 @@ char city_build_asked() {
 // and the core's tile with the towers (`outskirts` or `core` builds the one), each built through
 // the builder as the worker builds it, its cells solved, sweeps, seconds and bytes kept printed.
 // Each tile's start and end are printed and flushed as they happen, so a run its bound ends says
-// which tile it was in. Its counts are checked, never its seconds.
-TEST_CASE("wind places: a city tile's build, outskirts and core (long form)") {
+// which tile it was in. Its counts are checked, never its seconds. Without the switch it is
+// skipped (`doctest::skip`, as the tree's other long forms are), not passed empty.
+TEST_CASE("wind places: a city tile's build, outskirts and core (long form)" *
+          doctest::skip(!city_build_on())) {
   const gfx::WindFieldBuilder* builder = gfx::find_wind_field_builder("field");
   const char asked = city_build_asked();
   if (builder == nullptr || (asked != '1' && asked != 'o' && asked != 'c')) return;
@@ -555,6 +561,7 @@ struct Parked {
   std::condition_variable cv;
   bool released = false;
   std::atomic<u32> started{0};
+  std::atomic<bool> saw_stop{false};  // the desc's stop flag was set when the build was let go
 };
 Parked& parked() {
   static Parked p;
@@ -566,6 +573,7 @@ bool parked_build(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
   p.started.fetch_add(1u);
   std::unique_lock<std::mutex> lock(p.mutex);
   p.cv.wait(lock, [&] { return p.released; });
+  p.saw_stop.store(d.stop != nullptr && d.stop->load());
   out = gfx::WindFieldTile{};
   out.corner_x_mm = d.corner_x_mm, out.corner_z_mm = d.corner_z_mm;
   out.nx = d.nx, out.nz = d.nz, out.cell_m = static_cast<f32>(d.cell_m);
@@ -632,23 +640,31 @@ TEST_CASE("wind places: the first frame's wait gives up at its bound, and a late
     CHECK(places.weight(now) == 0.0f);
     CHECK(places.warnings() == 1u);
   }
-  // A stop asked while the first of four tiles is parked: the worker ends before the second.
+  // A stop asked while the first of four tiles is parked inside its build: the build under way
+  // sees the flag its desc carries (the real builder's solve gives up at its next sweep on it,
+  // wind_field's `a tile whose stop is set gives up at its first sweep`), and the worker ends
+  // before the second tile. The case waits for the worker to reach the park, so which thread got
+  // where first decides nothing.
   park(false);
+  parked().saw_stop.store(false);
   const u32 before = parked().started.load();
   opt_in.area_m = {0.0, 0.0, 512.0, 512.0};
   {
     WindPlaces places;
     REQUIRE(places.start(data, opt_in, &error));
     REQUIRE(places.tiles() == 4u);
+    while (parked().started.load() == before)
+      std::this_thread::yield();
     places.stop();
     park(true);
     while (!places.frame(0.0, 0.0) && !places.failed())
       std::this_thread::yield();
     CHECK(places.failed());
-    CHECK(places.tiles_built() <= 1u);
-    CHECK(places.error().find("stopped after") != std::string::npos);
+    CHECK(parked().saw_stop.load());
+    CHECK(places.tiles_built() == 1u);
+    CHECK(places.error().find("stopped after 1 of 4") != std::string::npos);
   }
-  CHECK(parked().started.load() - before <= 1u);
+  CHECK(parked().started.load() - before == 1u);
 }
 
 // **A box on a box** (W271; wind_field.md, "A box on a box"): a 40 m tower whose base stands on its

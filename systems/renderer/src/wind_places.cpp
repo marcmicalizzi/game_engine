@@ -488,6 +488,7 @@ bool WindPlaces::start(const SceneData& data, const WindFieldOptIn& opt_in, std:
   for (gfx::WindFieldBuildDesc& d : descs_) {
     d.layers_m = std::span<const f64>(layers_.data(), layers_.size());
     if (data.wind.roughness_m > 0.0) d.z0_m = data.wind.roughness_m;
+    d.stop = &stop_;  // a release stops the tile under way at its solve's next sweep
   }
   tiles_.resize(descs_.size());
   ENGINE_LOG_INFO(log_renderer, "the wind field builds", log::field("boxes", boxes_.size()),
@@ -495,7 +496,8 @@ bool WindPlaces::start(const SceneData& data, const WindFieldOptIn& opt_in, std:
                   log::field("cells_z", descs_[0].nz), log::field("cell_m", descs_[0].cell_m),
                   log::field("slices", layers_.size()));
   // One worker for every tile, in the plan's order; the frame reads the free wind until it is done.
-  // A stop asked (the scene's release) ends it before the next tile.
+  // A stop asked (the scene's release) ends it before the next tile, and the tile under way at its
+  // solve's next sweep (each desc's `stop`).
   worker_ = std::thread([this] {
     built_ = true;
     for (u32 t = 0; t < descs_.size() && built_; ++t) {

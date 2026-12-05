@@ -145,6 +145,12 @@ struct BlockDesc {
   /// box and a sector costs its cells times the handful of boxes near each. False visits every
   /// box at every cell, for the case that holds the two to the bit.
   bool bin = true;
+  /// **A stop** (W271; wind_field.md, "What a load waits for"): null, or a function called with
+  /// `stop_context` before each relaxation sweep; when it answers true the build gives up, false
+  /// and "the build was stopped", `iterations` the sweeps done. The tile builder passes the
+  /// renderer's flag, so a scene's release waits for one sweep and not for a solve of hours.
+  bool (*stop)(const void* context) = nullptr;
+  const void* stop_context = nullptr;
 };
 
 /// The side of a zone bin, in the grid's cells (`BlockDesc::bin`).

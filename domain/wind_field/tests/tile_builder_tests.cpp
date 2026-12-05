@@ -8,6 +8,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <span>
@@ -242,4 +243,20 @@ TEST_CASE("wind_field: two tiles of a street agree with one build of both, withi
   MESSAGE("97 m behind a 20 m slab, sector 0, at 2 m: along ", static_cast<int>(behind.along),
           " of ", gfx::k_wind_place_steps, " a free wind");
   CHECK(static_cast<int>(behind.along) < 16);
+}
+
+// **A tile's stop reaches its solve** (W271; wind_field.md, "What a load waits for"): the tile
+// builder hands the desc's flag to each sector's solve, which reads it before each sweep, so a flag
+// already set gives the tile up before its first sweep, with the error saying so; the renderer's
+// release sets it while a tile of a city builds.
+TEST_CASE("wind_field: a tile whose stop is set gives up at its first sweep") {
+  const gfx::WindFieldBuilder* builder = gfx::find_wind_field_builder("field");
+  REQUIRE(builder != nullptr);
+  std::atomic<bool> stop{true};
+  gfx::WindFieldBuildDesc d = reach_tile(std::span<const gfx::WindFieldBox>(k_street, 4), 0, 16);
+  d.stop = &stop;
+  gfx::WindFieldTile tile;
+  std::string error;
+  CHECK_FALSE(builder->build(d, tile, nullptr, &error));
+  CHECK(error == "the build was stopped");
 }
