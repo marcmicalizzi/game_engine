@@ -93,7 +93,70 @@ struct AccumulateParams {
   uint light_follow;   // k_light_*: what a witnessed pixel does to its history
   float light_margin;  // the witness's slack, a share of the brighter of the two
   uint light_pad;
+  // **The light's second witness** (R317, `moments_step`): uint2 a pixel of the whole image
+  // (`light_stride` wide), read and written by the pixel's own thread. 0: off this frame.
+  uint64_t moments;
+  float moments_sigma;  // standard deviations a sample must stray
+  uint moments_flags;   // k_moments_*
 };
+
+static const uint k_moments_read = 1u;      // last frame wrote every pixel's state
+static const uint k_moments_settled = 2u;  // the frame's blend is past its running mean
+
+// A pixel's state started again from one sample: its mean and mean square, a count of one.
+uint2 moments_reset(float y) {
+  return uint2(f32tof16(y) | (f32tof16(y * y) << 16), 1u);
+}
+
+// **The second witness: a pixel's own samples over time** (R317; docs/experiments/
+// light-in-the-sward.md). R272's witness holds last frame's sample to the least and greatest of this
+// frame's 3x3, and a sward's blades' shadows on the soil are stripes a few pixels wide: every 3x3
+// holds lit and shaded samples, so a stripe moving over the ground is bracketed and never taken (a
+// tenth of the soil whose light halved or doubled in a frame, on G237's meadow). Here each still
+// pixel keeps the mean and the mean square of its own samples over time (the offsets' and the
+// texture's spread lands in the variance, as in SVGF's temporal moments), and a sample that strays
+// from that mean by more than `moments_sigma` deviations and by more than `light_margin` of the
+// brighter, **in two frames running and the same way**, is light that changed: the pixel's history
+// starts again from this frame's sample and is a running mean until its count reaches the blend's
+// length. A thin leaf the offsets hit once a cycle strays once, not twice running, and a pending
+// sample is kept out of the moments so the second frame is judged against the light before it.
+// State: x the mean and mean square as two halves; y the count (bits 0-7), the pending way (8-9:
+// 1 brighter, 2 darker) and the restart's run (bit 10). `share`: this frame's least share of the
+// colour while the run lasts; `cut`: the history is not taken.
+uint2 moments_step(AccumulateParams* p, uint2 state, float y, out bool cut, out bool run,
+                   out float share) {
+  cut = false;
+  run = false;
+  share = 0.0;
+  const uint n = state.y & 0xffu;
+  if (n == 0u) return moments_reset(y);
+  const uint pending = (state.y >> 8) & 3u;
+  const bool restarted = ((state.y >> 10) & 1u) != 0u;
+  float mean = f16tof32(state.x & 0xffffu);
+  float square = f16tof32(state.x >> 16);
+  const float spread = sqrt(max(square - mean * mean, 0.0));
+  const float apart = y - mean;
+  const bool strays = n >= 2u && (p->moments_flags & k_moments_settled) != 0u && abs(apart) > max(p->moments_sigma * spread,
+                                                  p->light_margin * max(max(y, mean), 1e-4));
+  const uint way = apart > 0.0 ? 1u : 2u;
+  if (strays && pending == way) {
+    cut = true;
+    const uint2 fresh = moments_reset(y);
+    return uint2(fresh.x, fresh.y | (1u << 10));
+  }
+  if (restarted) {
+    run = true;
+    share = 1.0 / float(n + 1u);
+  }
+  const uint keep = restarted ? 1u << 10 : 0u;
+  if (strays) return uint2(state.x, n | (way << 8) | keep);
+  const float a = max(1.0 / float(n + 1u), p->weight);
+  mean += (y - mean) * a;
+  square += (y * y - square) * a;
+  const uint next = min(n + 1u, 255u);
+  const bool running = restarted && float(next) * p->weight < 1.0;
+  return uint2(f32tof16(mean) | (f32tof16(square) << 16), next | (running ? 1u << 10 : 0u));
+}
 
 static const uint k_light_off = 0u;
 static const uint k_light_clip = 1u;  // clipped as a moving pixel is (`clip_moving`)
@@ -318,6 +381,12 @@ void accumulate_main(uint3 id : SV_DispatchThreadID) {
   if (p->light_now != 0) {
     ((float*)p->light_now)[at.y * p->light_stride + at.x] = to_ycocg(colour.rgb).x;
   }
+  // The second witness's state (R317): started again unless the pixel is still and kept one.
+  const float y_now = to_ycocg(colour.rgb).x;
+  uint2 moment_state = moments_reset(y_now);
+  bool moment_cut = false;
+  bool moment_run = false;
+  float moment_share = 0.0;
   if ((p->flags & k_accumulate_history) != 0) {
     // The 3x3 round the pixel: its colours' mean and spread, the nearest surface (reversed-Z, so
     // the largest depth; an empty pixel is the farthest) and the instances it holds.
@@ -436,7 +505,22 @@ void accumulate_main(uint3 id : SV_DispatchThreadID) {
     if (light_mark) {
       ((float*)p->light_now)[at.y * p->light_stride + at.x] = -to_ycocg(colour.rgb).x - 1.0;
     }
-    counted_witnessed = witnessed;
+    // **The second witness** (R317): the same pixel's surface as last frame, still on the screen
+    // and never moved by the host, rigid (a sward's blades are not asked: what trails on them is
+    // their own sway, shadows or not; the page); its state stepped.
+    if (p->moments != 0 && (p->moments_flags & k_moments_read) != 0 && names && !own_fresh &&
+        own != k_sky && own < 0xfffffffdu && own_packed != k_motion_invalid) {
+      const float2 own_motion = float2(f16tof32(own_packed & 0xffffu), f16tof32(own_packed >> 16));
+      const uint64_t last_word = ((uint64_t*)p->prev_visibility)[local.y * size.x + local.x];
+      const bool rigid = *(uint*)(p->instances + uint64_t(own) * 96u + 80u) == 0xffffffffu;
+      if (rigid && instance_of(p, last_word) == own &&
+          dot(own_motion, own_motion) <= p->motion_match * p->motion_match &&
+          (p->moved_count == 0 || !ever_moved(p, own))) {
+        moment_state = moments_step(p, ((uint2*)p->moments)[at.y * p->light_stride + at.x], y_now,
+                                    moment_cut, moment_run, moment_share);
+      }
+    }
+    counted_witnessed = witnessed || moment_cut;
     if (packed != k_motion_invalid) {
       const float2 motion = float2(f16tof32(packed & 0xffffu), f16tof32(packed >> 16));
       // Where the pixel's centre was, in last frame's picture; its four neighbours there.
@@ -522,6 +606,13 @@ void accumulate_main(uint3 id : SV_DispatchThreadID) {
                                 : p->clip_still;
         float weight = shifting ? max(p->weight, p->reactive_weight) : p->weight;
         if (witnessed && p->light_follow == k_light_cut) weight = 1.0;
+        // The second witness (R317): a restart takes this frame's sample alone, and the frames
+        // after it are a running mean until it reaches the blend's weight.
+        if (moment_cut) {
+          weight = 1.0;
+        } else if (moment_run) {
+          weight = max(weight, moment_share);
+        }
         if (gamma > 0.0) {
           const float3 mean = sum / 9.0;
           const float3 extent = gamma * sqrt(max(sum2 / 9.0 - mean * mean, 0.0)) + 1e-6;
@@ -537,6 +628,7 @@ void accumulate_main(uint3 id : SV_DispatchThreadID) {
     }
   }
   g_storage_images[p->output][at] = exposed(p, max(result, 0.0));
+  if (p->moments != 0) ((uint2*)p->moments)[at.y * p->light_stride + at.x] = moment_state;
   // **The census** (R194 leg 2; the frame record's `history_*`; `renderer.reconstruction.census`,
   // off): one add a word a wave. The block is host-visible, so every add crosses the bus: 2.5 ms of
   // the pass at 4K into four words, 5.7 into 64 buckets by workgroup (the forest staging's walk), so

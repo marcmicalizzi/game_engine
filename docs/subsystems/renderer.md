@@ -8892,7 +8892,11 @@ frame is a change the offsets could have made and is only partly caught (0.54 px
 codes at age 1 against 34.1); a pan slower than the match (0.25 px) compares at the same pixel and
 can take a hard edge, which under `cut` shows one raw sample. The census counts the pixels taken
 (its header's word 6, `Census::witnessed`, and `FrameStats::history_witnessed`; not in the frame
-record, R279).
+record, R279). **A second witness** (R317, `renderer.reconstruction.light_moments`, off) holds a
+still rigid pixel's sample to its own samples' mean and spread over time instead of this frame's
+3 × 3, and restarts its history where two frames running stray the same way, because thin stripes
+(a sward's shadows on the soil) put both lights in every 3 × 3; 8 bytes a pixel while on
+([light in the sward](../experiments/light-in-the-sward.md)).
 
 **Held by** `tests/light_trail_tests.cpp`: a box the host moves 4 m above a still ground at four
 speeds and the young palm in a breeze, a strong wind and a gale, each against a frame drawn fresh,

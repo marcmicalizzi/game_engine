@@ -87,6 +87,15 @@ bool AccumulationPass::create_images(std::string* error) {
       }
     }
   }
+  // R317: the second witness keeps each pixel's samples' moments, a uint2 a pixel, only when asked.
+  moments_written_ = false;
+  if (options_.light_moments > 0.0f && !options_.mean) {
+    if (!gfx::create_buffer(*device_, u64{width_} * height_ * 2 * sizeof(u32),
+                            gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress,
+                            false, moments_, error)) {
+      return false;
+    }
+  }
   return true;
 }
 
@@ -109,6 +118,9 @@ void AccumulationPass::destroy_images() noexcept {
     if (light_[i].buffer.valid()) gfx::destroy_buffer(*device_, light_[i]);
     light_[i] = gfx::BufferResource{};
   }
+  if (moments_.buffer.valid()) gfx::destroy_buffer(*device_, moments_);
+  moments_ = gfx::BufferResource{};
+  moments_written_ = false;
   if (slots) scene_->bindless().recycle(0);
   written_ = false;
 }
@@ -139,6 +151,7 @@ u64 AccumulationPass::device_bytes() const noexcept {
     bytes += block.size;
   for (const gfx::BufferResource& block : light_)
     bytes += block.size;
+  bytes += moments_.size;
   return bytes;
 }
 
@@ -209,6 +222,15 @@ bool AccumulationPass::record(const FramePassContext& context, std::string* erro
   const u32 light_out = current_;
   light_written_ = light_gate;
   light_serial_ = serial;
+  // **The second witness** (R317) on the same gate; its states are read only when the frame before
+  // wrote them all, and every frame it runs writes them all (a frame with no history starts each
+  // pixel's again).
+  const bool moments_gate =
+      moments_.buffer.valid() && (motion_->has_pool() || motion_->moved_count() != 0);
+  const bool moments_read =
+      moments_gate && history && names && moments_written_ && moments_serial_ + 1 == serial;
+  moments_written_ = moments_gate;
+  moments_serial_ = serial;
   for (u32 v = 0; v < view_count_; ++v) {
     const FramePassView& view = context.views[v];
     AccumulateParams p{};
@@ -251,6 +273,15 @@ bool AccumulationPass::record(const FramePassContext& context, std::string* erro
       p.light_follow = options_.light_follow;
       p.light_margin = options_.light_margin;
       p.instances = scene_->instances.address;  // the pixel's instance's deform word
+    }
+    if (moments_gate) {
+      p.moments = moments_.address;
+      p.moments_sigma = options_.light_moments;
+      p.moments_flags = (moments_read ? k_accumulate_moments_read : 0u) |
+                        (weight <= options_.weight ? k_accumulate_moments_settled : 0u);
+      p.light_stride = width_;
+      p.light_margin = options_.light_margin;
+      p.instances = scene_->instances.address;
     }
     // A view that resamples a wider source (Panini) has no pixel-for-pixel motion or names: its
     // mean is still its mean, and otherwise it is drawn as it was.
@@ -297,6 +328,8 @@ bool AccumulationPass::record(const FramePassContext& context, std::string* erro
   if (light_read) {
     light_before = graph.import_buffer("accumulate light before", light_[1 - light_out]);
   }
+  const gfx::RgBuffer moments =
+      moments_gate ? graph.import_buffer("accumulate moments", moments_) : gfx::RgBuffer{};
   graph.add_pass(
       "accumulate", gfx::PassKind::Compute,
       [&](gfx::PassBuilder& b) {
@@ -315,6 +348,8 @@ bool AccumulationPass::record(const FramePassContext& context, std::string* erro
         b.write(census_buffer, gfx::Access::ComputeWrite);  // counted by atomics: read and written
         if (light_before.valid()) b.read(light_before, gfx::Access::ComputeRead);
         if (light_now.valid()) b.write(light_now, gfx::Access::ComputeWrite);
+        // Each pixel's own state: read, then written in place.
+        if (moments.valid()) b.write(moments, gfx::Access::ComputeReadWrite);
       },
       [this, slot, timer = context.timer, bindless = context.bindless](gfx::CommandList cb,
                                                                        gfx::RenderGraph&) {

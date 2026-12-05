@@ -83,8 +83,21 @@ struct AccumulateParams {
   u32 light_follow = 0;     // k_accumulate_light_*
   f32 light_margin = 0.0f;  // `renderer.reconstruction.light_margin`
   u32 light_pad = 0;
+  // **The light's second witness** (R317; docs/experiments/light-in-the-sward.md): uint2 a pixel of
+  // the whole image (`light_stride` wide), the moments of its own samples over time and its count
+  // (`accumulate.slang`'s `moments_step` packs them), read and written by the pixel's own thread.
+  // 0: off this frame, nothing read or written.
+  u64 moments = 0;
+  f32 moments_sigma = 0.0f;  // `renderer.reconstruction.light_moments`
+  u32 moments_flags = 0;     // k_accumulate_moments_*
 };
-static_assert(sizeof(AccumulateParams) == 208, "accumulate.slang's AccumulateParams");
+static_assert(sizeof(AccumulateParams) == 224, "accumulate.slang's AccumulateParams");
+
+// What the second witness may read this frame (R317).
+inline constexpr u32 k_accumulate_moments_read = 1u;  // last frame wrote every pixel's state
+// The frame's blend is past its running mean (weight is the option's): before it a few samples'
+// spread is no measure of the offsets', and nothing is judged.
+inline constexpr u32 k_accumulate_moments_settled = 2u;
 
 // What a pixel the light's witness took does with its history (`renderer.reconstruction.
 // light_follow`, R272): nothing (off), clipped as a moving pixel, or not taken.
@@ -119,6 +132,7 @@ class AccumulationPass {
         false;  // `renderer.reconstruction.census`: count what each frame took (R194 leg 2)
     u32 light_follow = k_accumulate_light_off;  // `renderer.reconstruction.light_follow` (R272)
     f32 light_margin = 0.25f;                   // `renderer.reconstruction.light_margin`
+    f32 light_moments = 0.0f;  // `renderer.reconstruction.light_moments` (R317): 0 off
   };
 
   bool create(const gfx::Device& device, GpuScene& scene, const MotionPass& motion,
@@ -176,6 +190,11 @@ class AccumulationPass {
   gfx::BufferResource light_[2];
   bool light_written_ = false;  // the last recorded frame kept its samples in light_[current_]
   u64 light_serial_ = 0;        // and the motion pass's frame count then
+  // R317: each pixel's samples' moments over time (uint2 a pixel), one buffer read and written in
+  // place; only under `light_moments`.
+  gfx::BufferResource moments_;
+  bool moments_written_ = false;  // the last recorded frame wrote every pixel's state
+  u64 moments_serial_ = 0;        // and the motion pass's frame count then
   u32 width_ = 0;
   u32 height_ = 0;
   u32 current_ = 0;         // the image the last recorded frame wrote

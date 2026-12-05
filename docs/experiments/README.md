@@ -271,6 +271,8 @@ Tree expansion: [species profiles](tree-species-expansion.md) and [season design
 
 [R272: light that moves under a temporal filter](light-under-accumulation.md) grounds the accumulation's witness of light that changes over a still surface (SVGF and A-SVGF, history rectification, NRD, FidelityFX's shadow denoiser, FSR 2's shading change detection), designs a witness from the sun's ray and builds one from the accumulation's own samples, and measures what each leaves of a moving shadow.
 
+[R317: the trail where a sward's shadows move](light-in-the-sward.md) finds G237's meadow's trail on the bare soil, where the blades' shadows are stripes every 3 x 3 brackets (so R272's witness takes almost nothing), builds a second witness from each pixel's own samples over time behind `renderer.reconstruction.light_moments`, and measures it on a comb's shadow, a still textured view and the meadow.
+
 [G69: the plan of a village](village-plan-grounding.md) grounds the village filler's row plan: plan forms, the perch plots are laid out in, frontages and depths, the street's width, how many houses make a hamlet and a village, each with how far its source was read and which numbers are inferences or choices.
 
 [G206: a village that grew](village-growth-grounding.md) grounds the grown plan beside it: regular and grown forms in one village, ways found over the ground, the green, tofts and cottages of uneven size, a house's turn to the slope and the sun, back lanes, where the church and the well stand, with how far each source was read (the procedural papers' constants were not).

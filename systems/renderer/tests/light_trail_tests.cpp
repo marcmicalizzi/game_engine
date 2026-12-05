@@ -192,6 +192,11 @@ SceneInstance box_at(f32 step, u32 k) {
   return placed(1, Vec3{step * (static_cast<f32>(k) - 15.0f), 4.0f, 0.0f}, Vec3{1.0f, 1.0f, 1.0f});
 }
 
+// The comb 1.5 m above the ground in the held eye's view, `shift` metres along x.
+SceneInstance comb_at(f32 shift) {
+  return placed(1, Vec3{-1.5f + shift, 1.5f, -1.7f}, Vec3{1.0f, 1.0f, 1.0f});
+}
+
 // A grey of white noise, 512 texels square, one value a texel from 0.15 to 0.85: on the 12 m ground
 // a texel is 2.3 cm, about a pixel at 512 x 288 from the held eye, so the offsets move every
 // pixel's sample across texels of other values (the mip's limit, where a still picture varies
@@ -216,11 +221,38 @@ bool noise_texture(assets::ImageRef& out) {
                            out.bytes);
 }
 
+// **A comb of thin bars** (R317): sixteen bars 6 cm square and 3 m long along z, 16 cm apart, so
+// their shadows on the ground are stripes of 2.6 pixels with gaps of 4.3 at 512 x 288 from the held
+// eye: every 3x3 near them holds both lights, as a sward's blades' shadows on the soil do.
+constexpr u32 k_comb_bars = 16;
+constexpr f32 k_comb_period = 0.16f;
+
+MeshSource comb_mesh() {
+  MeshSource m;
+  const f32 w = 0.06f;
+  const Vec3 x{w, 0.0f, 0.0f};
+  const Vec3 y{0.0f, w, 0.0f};
+  const Vec3 z{0.0f, 0.0f, 3.0f};
+  for (u32 b = 0; b < k_comb_bars; ++b) {
+    const f32 left = (static_cast<f32>(b) - 0.5f * static_cast<f32>(k_comb_bars)) * k_comb_period;
+    const Vec3 o{left, 0.0f, -1.5f};
+    add_face(m, o + x, y, z, 1);
+    add_face(m, o, z, y, 1);
+    add_face(m, o + y, z, x, 1);
+    add_face(m, o, x, z, 1);
+    add_face(m, o + z, x, y, 1);
+    add_face(m, o, y, x, 1);
+  }
+  return m;
+}
+
 // `textured`: both meshes sample the noise above (the box's albedo raised to show it).
-bool make_rigid_scene(f32 step, SceneData& out, std::string& error, bool textured = false) {
+// `comb`: the caster is the comb above, not the box.
+bool make_rigid_scene(f32 step, SceneData& out, std::string& error, bool textured = false,
+                      bool comb = false) {
   geometry::ClusterLodMesh parts[2];
   if (!leaves_as_roots(sheet_mesh(), parts[0], error, textured) ||
-      !leaves_as_roots(box_mesh(), parts[1], error, textured) ||
+      !leaves_as_roots(comb ? comb_mesh() : box_mesh(), parts[1], error, textured) ||
       !geometry::merge_cluster_meshes(std::span<const geometry::ClusterLodMesh>(parts, 2), out.lod,
                                       out.parts, &error)) {
     return false;
@@ -247,7 +279,8 @@ bool make_rigid_scene(f32 step, SceneData& out, std::string& error, bool texture
     out.sources.push_back(std::move(source));
     out.mesh_fit.push_back(Mat4::identity());
   }
-  const SceneInstance instances[2] = {placed(0, Vec3{}, Vec3{12.0f, 1.0f, 12.0f}), box_at(step, 0)};
+  const SceneInstance instances[2] = {placed(0, Vec3{}, Vec3{12.0f, 1.0f, 12.0f}),
+                                      comb ? comb_at(0.0f) : box_at(step, 0)};
   for (const SceneInstance& source : instances) {
     gfx::InstanceDesc instance;
     std::string why;
@@ -622,9 +655,11 @@ TEST_CASE("light trails: a still shadow's edge converges as before") {
   g_height = 288;
   ScopedTunable census("renderer.reconstruction.census", "true");
   u64 witnessed = 0;  // the census's pixels the witness took, over every flight
-  const auto converge = [&](const char* accumulation, const char* follow, CapturedFrame& out) {
+  const auto converge = [&](const char* accumulation, const char* follow, CapturedFrame& out,
+                            const char* sigma = "0") {
     ScopedTunable mode("renderer.reconstruction.accumulation", accumulation);
     ScopedTunable rule("renderer.reconstruction.light_follow", follow);
+    ScopedTunable moments("renderer.reconstruction.light_moments", sigma);
     Rig rig;
     std::string error;
     REQUIRE_MESSAGE(make_rigid_scene(0.0f, rig.data, error), error);
@@ -651,6 +686,9 @@ TEST_CASE("light trails: a still shadow's edge converges as before") {
   converge("on", "off", off);
   converge("on", "clip", clip);
   converge("on", "cut", cut);
+  // R317's second witness, on the same still edge: the same bytes as main's rule too.
+  CapturedFrame moments;
+  converge("on", "off", moments, "3");
   f64 hi = 0.0;
   f64 lo = 255.0;
   for (u32 p = 0; p < (g_width * g_height); ++p) {
@@ -666,6 +704,7 @@ TEST_CASE("light trails: a still shadow's edge converges as before") {
   for (u32 p = 0; p < (g_width * g_height); ++p) {
     apart += std::memcmp(&off.color[p * 4], &clip.color[p * 4], 4) != 0 ? 1u : 0u;
     apart += std::memcmp(&off.color[p * 4], &cut.color[p * 4], 4) != 0 ? 1u : 0u;
+    apart += std::memcmp(&off.color[p * 4], &moments.color[p * 4], 4) != 0 ? 1u : 0u;
     if (mean.ids[p * k_id_words] != k_ground) continue;
     const u32 x = p % g_width;
     const u32 y = p / g_width;
@@ -720,11 +759,13 @@ namespace {
 struct StillNoise {
   bool ran = false;
   bool traces = false;
-  f64 rms[3] = {};
-  u64 witnessed[3] = {};
-  u32 varied[3] = {};
+  // off, clip, cut, and R317's second witness (light_moments 3, light_follow off)
+  f64 rms[4] = {};
+  u64 witnessed[4] = {};
+  u32 varied[4] = {};
   Own own_clip;
   Own own_cut;
+  Own own_moments;
 };
 
 const StillNoise& still_noise(Gpu& gpu) {
@@ -739,9 +780,10 @@ const StillNoise& still_noise(Gpu& gpu) {
   ScopedTunable memory("renderer.gi.memory", "true");
   constexpr u32 k_held = 32;
   const auto converge = [&](const char* accumulation, const char* follow, CapturedFrame& captured,
-                            u64& witnessed, u32& varied) {
+                            u64& witnessed, u32& varied, const char* sigma) {
     ScopedTunable mode("renderer.reconstruction.accumulation", accumulation);
     ScopedTunable rule("renderer.reconstruction.light_follow", follow);
+    ScopedTunable moments("renderer.reconstruction.light_moments", sigma);
     Rig rig;
     std::string error;
     REQUIRE_MESSAGE(make_rigid_scene(0.0f, rig.data, error, true), error);
@@ -770,17 +812,19 @@ const StillNoise& still_noise(Gpu& gpu) {
     }
   };
   CapturedFrame mean;
-  CapturedFrame runs[3];
-  u64 witnessed[3] = {};
-  u32 varied[3] = {};
+  CapturedFrame runs[4];
+  u64 witnessed[4] = {};
+  u32 varied[4] = {};
   u64 unused = 0;
   u32 unused_varied = 0;
-  const char* rules[3] = {"off", "clip", "cut"};
-  converge("mean", "off", mean, unused, unused_varied);
-  for (u32 r = 0; r < 3; ++r)
-    converge("on", rules[r], runs[r], witnessed[r], varied[r]);
+  const char* rules[4] = {"off", "clip", "cut", "off"};
+  const char* sigmas[4] = {"0", "0", "0", "3"};
+  const char* names[4] = {"off", "clip", "cut", "moments 3"};
+  converge("mean", "off", mean, unused, unused_varied, "0");
+  for (u32 r = 0; r < 4; ++r)
+    converge("on", rules[r], runs[r], witnessed[r], varied[r], sigmas[r]);
   // The ground away from the box: its 3 x 3 all ground in the converged frame.
-  f64 sum[3] = {};
+  f64 sum[4] = {};
   u32 ground = 0;
   for (u32 p = 0; p < (g_width * g_height); ++p) {
     const u32 x = p % g_width;
@@ -792,30 +836,30 @@ const StillNoise& still_noise(Gpu& gpu) {
                mean.ids[((y + n / 3 - 1) * g_width + (x + n % 3 - 1)) * k_id_words] == k_ground;
     if (!inside) continue;
     ++ground;
-    for (u32 r = 0; r < 3; ++r) {
+    for (u32 r = 0; r < 4; ++r) {
       const f64 d = luma(runs[r].color, p) - luma(mean.color, p);
       sum[r] += d * d;
     }
   }
   REQUIRE(ground > 1000u);
   out.traces = traces;
-  for (u32 r = 0; r < 3; ++r) {
+  for (u32 r = 0; r < 4; ++r) {
     out.rms[r] = std::sqrt(sum[r] / ground);
     out.witnessed[r] = witnessed[r];
     out.varied[r] = varied[r];
     MESSAGE(
-        (std::string(rules[r]) + (traces ? " (rays, the bounce)" : " (cascaded maps, no bounce)"))
-                              << ": " << out.rms[r] << " codes rms from the converged mean over "
-                              << ground << " ground pixels; the witness took "
-                              << static_cast<f64>(witnessed[r]) / (k_held - 1)
-                              << " pixels a frame; " << varied[r]
-                              << " pixels changed between the last two frames");
+        (std::string(names[r]) + (traces ? " (rays, the bounce)" : " (cascaded maps, no bounce)"))
+        << ": " << out.rms[r] << " codes rms from the converged mean over " << ground
+        << " ground pixels; the witness took " << static_cast<f64>(witnessed[r]) / (k_held - 1)
+        << " pixels a frame; " << varied[r] << " pixels changed between the last two frames");
   }
   // The box held still but moved by the host: its own pixels are never asked.
   out.own_clip = own_pixels(runs[0], runs[1], k_caster);
   out.own_cut = own_pixels(runs[0], runs[2], k_caster);
+  out.own_moments = own_pixels(runs[0], runs[3], k_caster);
   MESSAGE("the box's own " << out.own_clip.pixels << " pixels: " << out.own_clip.differ
-                           << " (clip) and " << out.own_cut.differ << " (cut) differ from off");
+                           << " (clip), " << out.own_cut.differ << " (cut) and "
+                           << out.own_moments.differ << " (moments) differ from off");
   out.ran = true;
   return out;
 }
@@ -834,6 +878,7 @@ TEST_CASE("light trails: a still view whose frames vary leaves a moved instance 
   CHECK(still.own_clip.pixels > 100u);
   CHECK(still.own_clip.differ == 0u);
   CHECK(still.own_cut.differ == 0u);
+  CHECK(still.own_moments.differ == 0u);
 }
 
 TEST_CASE("light trails: a still view whose frames vary is not roughened" * doctest::may_fail()) {
@@ -846,6 +891,242 @@ TEST_CASE("light trails: a still view whose frames vary is not roughened" * doct
   REQUIRE(still.ran);
   CHECK(still.rms[1] <= 1.25 * still.rms[0]);
   CHECK(still.rms[2] <= 1.25 * still.rms[0]);
+}
+
+// **R317's promise on the same still view**: the second witness holds a sample to the pixel's own
+// spread over time, which the offsets and the texel at the mip's limit put there, and asks for two
+// frames running, so with nothing moving it stands no further from the converged picture than a
+// quarter more than main's rule.
+TEST_CASE("light trails: a still view whose frames vary is not roughened by the second witness") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const StillNoise& still = still_noise(gpu);
+  REQUIRE(still.ran);
+  CHECK(still.rms[3] <= 1.25 * still.rms[0]);
+}
+
+// **Thin shadows that move over a still ground** (R317; docs/experiments/light-in-the-sward.md).
+// On G237's meadow the trail the owner saw is the blades' shadows on the bare soil: stripes a few
+// pixels wide, so every 3x3 holds both lights and R272's witness, which holds last frame's sample
+// to this frame's 3x3, takes a tenth of the soil whose light changed. Here the comb's shadow,
+// stripes of 2.6 pixels with gaps of 4.3, jumps by half its period at frame `k_comb_jump` (every
+// striped pixel's light flips) and holds. The trail at age `a` is the mean |accumulated - fresh|
+// luma over the ground pixels whose fresh light flipped at the jump and held since, `a` frames
+// after it; the frames until the history agrees are the first age within `trail_tests.cpp`'s bound.
+namespace {
+constexpr u32 k_comb_frames = 32;
+constexpr u32 k_comb_jump = 16;
+
+struct CombTrail {
+  f64 age[k_comb_frames - k_comb_jump] = {};  // codes, a = 0 the frame of the jump
+  u32 pixels = 0;                             // ground pixels that flipped and held
+  f64 floor = 0.0;                            // the same over ground no stripe touched
+  f64 contrast = 0.0;                         // lit ground against shadowed, before the jump
+  u64 witnessed = 0;                          // the census's pixels taken, over the flight
+  u32 left[2] =
+      {};  // flipped pixels a quarter of the contrast off at 4 frames: darkened, brightened
+  CapturedFrame last;  // the accumulated renderer's last frame
+  bool ok = false;
+  std::string error;
+
+  f64 bound() const { return floor + contrast / 20.0; }
+  // The first age at which the history agrees, and stays so; the flight's length when it never
+  // does.
+  u32 agrees() const {
+    u32 at = k_comb_frames - k_comb_jump;
+    for (u32 a = k_comb_frames - k_comb_jump; a-- > 0;) {
+      if (age[a] > bound()) break;
+      at = a;
+    }
+    return at;
+  }
+};
+
+CombTrail comb_flight(const gfx::Device& device) {
+  CombTrail out;
+  Rig accumulated;
+  Rig fresh;
+  if (!make_rigid_scene(0.0f, accumulated.data, out.error, false, true) ||
+      !make_rigid_scene(0.0f, fresh.data, out.error, false, true) || !accumulated.finish(device) ||
+      !fresh.finish(device)) {
+    out.error += accumulated.error + fresh.error;
+    return out;
+  }
+  CaptureChannels channels;
+  channels.ids = true;
+  CapturedFrame shot;
+  CapturedFrame drawn;
+  const u32 n = g_width * g_height;
+  Vector<f64> before(n, 0.0);  // the fresh frame before the jump
+  Vector<f64> after(n, 0.0);   // the fresh frame of the jump
+  Vector<u8> held(n, 1);       // the fresh light has stayed as it was at the jump since
+  Vector<u8> steady(n, 1);     // and as it was before the jump for the eight frames before it
+  Vector<u8> still(n, 1);      // the fresh light never moved from the first frame's
+  Vector<u8> ground(n, 1);     // ground, with its 3x3, in every fresh frame
+  Vector<f64> first(n, 0.0);
+  Vector<Vector<f64>> recent(7, Vector<f64>(n, 0.0));  // the fresh frames J - 8 to J - 2
+  Vector<Vector<f64>> apart(k_comb_frames - k_comb_jump);
+  for (u32 k = 0; k < k_comb_frames; ++k) {
+    // Moved once in place at the start, so the frame's gate is open (an instance the host moved).
+    if (k == 0 || k == k_comb_jump) {
+      const SceneInstance at = comb_at(k == 0 ? 0.0f : 0.5f * k_comb_period);
+      for (Rig* rig : {&accumulated, &fresh}) {
+        if (!rig->renderer.move_instances(std::span<const u32>(&k_caster, 1),
+                                          std::span<const SceneInstance>(&at, 1), &rig->error)) {
+          out.error = rig->error;
+          return out;
+        }
+      }
+    }
+    FrameDesc a = held_frame();
+    FrameDesc b = held_frame();
+    a.frame_index = k;
+    b.frame_index = k;
+    a.history_reset = k == 0;
+    b.history_reset = true;
+    if (!accumulated.renderer.capture(a, channels, shot, &accumulated.error) ||
+        !fresh.renderer.capture(b, channels, drawn, &fresh.error)) {
+      out.error = accumulated.error + fresh.error;
+      return out;
+    }
+    out.witnessed += accumulated.renderer.stats().last.history_witnessed;
+    for (u32 p = 0; p < n; ++p) {
+      const f64 y = luma(drawn.color, p);
+      if (k == 0) first[p] = y;
+      if (k + 1 == k_comb_jump) before[p] = y;
+      if (k == k_comb_jump) after[p] = y;
+      if (k >= k_comb_jump) held[p] = held[p] != 0 && std::abs(y - after[p]) < 8.0 ? 1 : 0;
+      if (k + 1 == k_comb_jump) {
+        for (u32 j = 0; j + 1 < 8; ++j)
+          steady[p] = steady[p] != 0 && std::abs(recent[j][p] - y) < 8.0 ? 1 : 0;
+      }
+      if (k + 8 >= k_comb_jump && k + 1 < k_comb_jump) recent[k + 8 - k_comb_jump][p] = y;
+      still[p] = still[p] != 0 && std::abs(y - first[p]) < 8.0 ? 1 : 0;
+      if (drawn.ids[p * k_id_words] == k_ground) continue;
+      const i32 x = static_cast<i32>(p % g_width);
+      const i32 yy = static_cast<i32>(p / g_width);
+      for (i32 dy = -1; dy <= 1; ++dy) {
+        for (i32 dx = -1; dx <= 1; ++dx) {
+          const i32 nx = x + dx;
+          const i32 ny = yy + dy;
+          if (nx < 0 || ny < 0 || nx >= static_cast<i32>(g_width) ||
+              ny >= static_cast<i32>(g_height))
+            continue;
+          ground[static_cast<u32>(ny) * g_width + static_cast<u32>(nx)] = 0;
+        }
+      }
+    }
+    if (k >= k_comb_jump) {
+      Vector<f64>& row = apart[k - k_comb_jump];
+      row.resize(n);
+      for (u32 p = 0; p < n; ++p)
+        row[p] = std::abs(luma(shot.color, p) - luma(drawn.color, p));
+    }
+  }
+  // The ground's two levels before the jump, from its brightest and darkest pixels.
+  f64 hi = 0.0;
+  f64 lo = 255.0;
+  for (u32 p = 0; p < n; ++p) {
+    if (ground[p] == 0) continue;
+    hi = std::max(hi, before[p]);
+    lo = std::min(lo, before[p]);
+  }
+  out.contrast = hi - lo;
+  f64 floor_sum = 0.0;
+  u32 floor_n = 0;
+  for (u32 p = 0; p < n; ++p) {
+    if (ground[p] == 0) continue;
+    if (still[p] != 0) {
+      floor_sum += apart.back()[p];
+      ++floor_n;
+      continue;
+    }
+    // Flipped: lit to shaded or back by over half the contrast at the jump, steady for the eight
+    // frames before it and held since (a pixel an edge straddled before the jump held a mix the
+    // offsets made; the page says what is left there).
+    if (std::abs(after[p] - before[p]) < 0.5 * out.contrast || held[p] == 0 || steady[p] == 0)
+      continue;
+    ++out.pixels;
+    for (u32 a = 0; a < k_comb_frames - k_comb_jump; ++a)
+      out.age[a] += apart[a][p];
+    if (apart[4][p] > out.contrast / 4.0) {
+      ++out.left[after[p] > before[p] ? 1 : 0];
+      if (out.left[0] + out.left[1] <= 4) {
+        MESSAGE("left at (" << p % g_width << ", " << p / g_width << "): before " << before[p]
+                            << ", after " << after[p] << ", accumulated off by " << apart[4][p]
+                            << " at 4 frames");
+      }
+    }
+  }
+  for (u32 a = 0; a < k_comb_frames - k_comb_jump; ++a)
+    out.age[a] = out.pixels > 0 ? out.age[a] / out.pixels : 0.0;
+  out.floor = floor_n > 0 ? floor_sum / floor_n : 0.0;
+  out.last = std::move(shot);
+  out.ok = true;
+  return out;
+}
+
+void report(const std::string& what, const CombTrail& t) {
+  MESSAGE(what << ": " << t.pixels << " px flipped, contrast " << t.contrast << " codes, floor "
+               << t.floor << ", bound " << t.bound()
+               << "; left at 0, 1, 2, 4, 8, 15 frames: " << t.age[0] << ", " << t.age[1] << ", "
+               << t.age[2] << ", " << t.age[4] << ", " << t.age[8] << ", " << t.age[15]
+               << "; agrees after " << t.agrees() << " frames; the witnesses took " << t.witnessed
+               << "; left darkened " << t.left[0] << ", brightened " << t.left[1]);
+}
+}  // namespace
+
+TEST_CASE("light trails: thin shadows that jump over a still ground") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  ScopedTunable mode("renderer.reconstruction.accumulation", "on");
+  ScopedTunable census("renderer.reconstruction.census", "true");
+  g_width = 512;
+  g_height = 288;
+  CombTrail off;
+  CombTrail clip;
+  CombTrail moments;
+  {
+    ScopedTunable follow("renderer.reconstruction.light_follow", "off");
+    off = comb_flight(gpu.device);
+  }
+  {
+    ScopedTunable follow("renderer.reconstruction.light_follow", "clip");
+    clip = comb_flight(gpu.device);
+  }
+  {
+    ScopedTunable follow("renderer.reconstruction.light_follow", "off");
+    ScopedTunable sigma("renderer.reconstruction.light_moments", "3");
+    moments = comb_flight(gpu.device);
+  }
+  REQUIRE_MESSAGE(off.ok, off.error);
+  REQUIRE_MESSAGE(clip.ok, clip.error);
+  REQUIRE_MESSAGE(moments.ok, moments.error);
+  report("off", off);
+  report("clip (R272)", clip);
+  report("moments 3", moments);
+  // The fixture's premises: stripes that flip, with a contrast, and a trail main's rule leaves.
+  REQUIRE(off.pixels > 300u);
+  CHECK(off.contrast > 40.0);
+  CHECK(off.agrees() > 8u);
+  CHECK(off.witnessed == 0u);
+  // R272's witness does not see thin stripes move: every 3x3 near them holds both lights.
+  CHECK(clip.agrees() > 4u);
+  // The second witness: the frame of the jump strays once, the next frame confirms it and the
+  // history starts again, so it agrees a frame after the jump and stays so.
+  CHECK(moments.agrees() <= 1u);
+  CHECK(moments.witnessed > 0u);
+  // The comb itself is an instance the host moved, never asked: its own pixels as off.
+  const Own own = own_pixels(off.last, moments.last, k_caster);
+  MESSAGE("the comb's own " << own.pixels << " pixels: " << own.differ << " differ from off");
+  CHECK(own.pixels > 100u);
+  CHECK(own.differ == 0u);
 }
 
 #if ENGINE_RENDERER_TESTS_FLORA

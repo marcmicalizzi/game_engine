@@ -1432,6 +1432,7 @@ bool SceneRenderer::create_motion(std::string* error) {
   options.census = resolved_.accumulation_census;
   options.light_follow = resolved_.accumulation_light_follow;
   options.light_margin = resolved_.accumulation_light_margin;
+  options.light_moments = resolved_.accumulation_light_moments;
   motion_->set_fade_turn(resolved_.accumulation_fade_turn);
   accumulation_ = new AccumulationPass;
   if (!motion_->keep_motion(*device_, views_, error) ||

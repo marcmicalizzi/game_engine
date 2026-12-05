@@ -511,6 +511,9 @@ struct ResolvedSettings {
   // witness's slack (`.light_margin`).
   u32 accumulation_light_follow = 0;
   f32 accumulation_light_margin = 0.25f;
+  // R317: the light's second witness, from each pixel's own samples over time (`renderer.
+  // reconstruction.light_moments`: the standard deviations a sample must stray; 0, off).
+  f32 accumulation_light_moments = 0.0f;
   bool gi_shell_clip = false;   // `renderer.gi.shell_clip`: the eye's rays stop at `gi_shell_m`
   bool gi_shell_first = false;  // `renderer.gi.shell_first`: the directions are the first threads
   u32 gi_preroll = 0;           // `renderer.gi.preroll`: steps before a cold frame's own (stage 5)
