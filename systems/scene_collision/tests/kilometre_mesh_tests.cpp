@@ -610,3 +610,49 @@ TEST_CASE("scene_collision: a mesh tens of kilometres across costs the bins a ro
                                     << wide.collision().stats().compound_bytes << " bytes");
   CHECK(wide.collision().stats().clip_triangles > 0);
 }
+
+// **A scene whose only instance is cut builds its tiles ahead** (W275's read). A cut instance is in
+// no tile's bin, so a scene of nothing else (an imported ground alone, here the sheet with no
+// block) has empty bins, and with no ground provider whether a build ahead may run at all is
+// whether a tile can hold placements: such a scene still can. Every job handed over has returned
+// (`settle_ahead`) before the ring takes its nine tiles, so each finds its build ready, its cut in
+// it: a count, not a worker's timing.
+TEST_CASE("scene_collision: a scene whose only instance is cut builds its tiles ahead") {
+  renderer::SceneData scene;
+  std::string error;
+  const facade_fixture::Sheet alone;
+  REQUIRE_MESSAGE(facade_fixture::facade_scene(0, 0, true, scene, error, false, 12.0f, 8, &alone),
+                  error);
+  REQUIRE(scene.instances.size() == 1);
+  physics::World physics;
+  REQUIRE(physics.init(block_physics()) == physics::Status::Ok);
+  jobs::JobSystemConfig pool;
+  pool.performance_workers = 1;
+  pool.pin_threads = false;
+  jobs::JobSystem workers(pool);
+  SceneCollision collision;
+  Config config;
+  config.prefetch_radius_tiles = 1.5f;
+  REQUIRE_MESSAGE(collision.create(physics, scene, nullptr, config, &error, nullptr, &workers),
+                  error);
+  CHECK(collision.stats().clipped_instances == 1);
+  world::World world(block_ring(0));
+  world.add_consumer(collision.consumer());
+  collision.prefetch(middle());
+  const u64 submitted = collision.stats().prefetch_submitted;
+  collision.settle_ahead();
+  sim::ObserverSet at;
+  at.add(middle(), 1.0f);
+  world.update(at, 0, true);
+  const Stats& s = collision.stats();
+  MESSAGE("the sheet alone: " << submitted << " builds ahead, " << s.tiles << " tiles, "
+                              << s.placements_ahead << " of them with their placements ahead");
+  CHECK(submitted >= 9);
+  CHECK(s.tiles == 9);
+  CHECK(s.placements_ahead == 9);
+  REQUIRE(collision.held_tiles() == 9);
+  for (u32 t = 0; t < 9; ++t) {
+    HeldPiece piece;
+    CHECK(piece_of(collision, t, 0, piece));
+  }
+}

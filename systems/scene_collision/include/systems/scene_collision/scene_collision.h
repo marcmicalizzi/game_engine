@@ -981,8 +981,11 @@ class SceneCollision {
   // The tile's lattice window (`build_ground`); false for one past the source's i32 index.
   bool ground_window(world::TileCoord coord, i64& i0, i64& j0, u32& n) const noexcept;
   bool can_prefetch() const noexcept;
-  // Whether a tile can hold placements at all: a streamed scene's entries or a whole read's bins.
-  bool has_placements() const noexcept { return !entries_.empty() || bins_.size() != 0; }
+  // Whether a tile can hold placements at all: a streamed scene's entries, a whole read's bins, or
+  // its cut instances, which since W275 are in no bin (`clip_rows_`).
+  bool has_placements() const noexcept {
+    return !entries_.empty() || bins_.size() != 0 || !clip_rows_.empty();
+  }
   // The tile's build ahead, when there is one, finished: taken ready, waited for while a worker
   // runs it, or run here when it had not started. Null when the tile has none.
   std::unique_ptr<Build> take_build(world::TileCoord coord);
