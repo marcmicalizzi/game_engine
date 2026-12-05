@@ -345,6 +345,34 @@ The staging at the owner's settings (4K, `--raster rt --shadows rt`, micromaps, 
 
 The line a thirteenth warp needs is 152 registers (allocated in eights) and a fourteenth 144; nothing on the forest is under 168 after this change, so R305's ground pass is measured against the first row, and a fold or a class split is now held back by the layered ground's own evaluation (R297's rungs) and no longer by a branch the ground never takes.
 
+## Each term timed out (R316, 2026-12-05)
+
+**In four lines.** RESULTS-PENDING
+
+Four batches read the resolve's state as registers and local memory and none timed a term; no set of Nsight Systems on this card gives a stall reason, and the bottle (R286) found that more warps alone buy little. So this row finds what the forest's resolve waits on **by subtraction**: each term taken out in turn, timed against the whole on the same load.
+
+### The instrument: the measurement form and its run-time word
+
+**The design.** R283's word (`gfx::k_spec_resolve_diagnose`) takes a term out at the driver's compile, which moves the registers with it and costs a cold compile of the forest's largest pipeline (about five and a half minutes) for every rung. This row adds a second way, for time: **the measurement form**, the same specialization constant with bit 4096 (`gfx::k_resolve_diagnose_sweep`), in which every test of a measurement bit also reads a run-time word, `diagnosed(bit)` in `visibility_resolve.slang`. The word travels in `ResolveParams::resolve_stop` above bit 12 (`gfx::k_resolve_sweep_shift`; the stop stage and the counting bit below it are read masked, so the block keeps its 656 bytes and no layout moves), and `renderer.resolve.sweep` (0, a measurement switch) sets both: n > 0 makes the pipeline the form and steps the word every n frames through 0 and each term in turn, a cycle of ten words; -t holds term t on every frame. The frame record (version 31) names the word a frame drew under (`resolve_sweep`), so one load reads every term against the word 0 many times, interleaved, under the registers the frame's program really has. Without the switch no pipeline carries bit 4096, every `diagnosed` is the constant's alone, and the driver folds the run-time half away with the rest (the default pipeline's statistics below say whether it did).
+
+**The terms** (`gfx::k_resolve_sweep_terms`, in the sweep's order), each a wrong picture by design:
+
+| step | bit(s) | the term | what the picture loses |
+|---:|---|---|---|
+| 0 | 0 | nothing: the whole resolve | nothing |
+| 1 | 7 | every ray (R283's 1, 2 and 4) | every shadow ray answers lit (the sun's, the far field's, the lights'); every reflection, refraction and through ray meets nothing |
+| 2 | 1 | the sun's ray | the sun's shadow everywhere, the far field's and the water's included |
+| 3 | 32768 | the bounce's read (`scene_ambient`, the crowns' prior) | the cache's occlusion of the hemisphere: shade under the canopy is lit as by the open sky |
+| 4 | 8192 | the layered ground (the terrain-layers bit cleared) | the ground's layers, masks and height blend: the ground draws its root material at the mesh's UV |
+| 5 | 32 | every material texture (R287's layers bit) | every map: constant albedo and roughness, no normal map, no layered ground, ground detail or projection |
+| 6 | 64 | the lights loop's shading | every light of the array (under `--no-lights` the forest's array holds what the stand-in or the sky puts in it) |
+| 7 | 16384 | foliage's optics | a leaf takes no light through its sheet and no sphere share: an opaque one-sided sheet |
+| 8 | 65536 | the sky's terms in the main path | the sky's transmittance and illuminance on the sun, its harmonics for the hemisphere, its environment in reflections, and the air between the eye and the surface: the stand-in's values in their place |
+| 9 | 128 | the water tier (R287's) | the open sea, every water pixel's model and the wet ground: water draws as the plain modules draw it |
+
+Bits 8192 to 65536 are R297's scratch bits written into the tree (its "finer bits", which were never built), and like every measurement bit they fold at the compile under `renderer.resolve.diagnose` (now 0 to 131071): that is the **folded form** of a term, in which the registers move too. The terms do not add: taking the textures out takes the layered ground with them, and every ray contains the sun's.
+
+**Held by cases** (`systems/renderer/tests/shadow_caster_tests.cpp`): "the resolve's sweep steps its word by the frame" (the word of every frame of two cycles, the held form, every term a measurement bit above the stop word), and "the resolve's sweep at its word 0 draws the frame as set": on a water ground under the cube's shadow, the form holding the word 0 draws the bytes and ids the resolve draws without it, on the ray tier and on the vertex path with the maps; the water tier held turns the water's pixels with the same ids; on the ray tier the sun's ray held takes the cube's shadow away, where the word 0's casts it. RESULTS-CASES
 ## What this does not cover, and the next legs
 
 - **The forest's pairs** (above): owed, and the measurement that decides both the constant at word 0 and the switch.

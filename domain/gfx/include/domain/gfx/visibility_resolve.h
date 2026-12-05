@@ -1421,7 +1421,9 @@ struct ResolveParams {
   u32 water_open_material = 0;
   // **The resolve's split** (`ResolveStop`, above; R115): 0 draws the picture, and anything else is
   // a measurement. Every module declares it (the plain ones pad the open sea's two words in front
-  // of it). It took the row's first pad word, so the block is still 480 bytes.
+  // of it). It took the row's first pad word, so the block is still 480 bytes. Above
+  // `k_resolve_sweep_shift` it carries R316's run-time word, which only a pipeline made with
+  // `k_resolve_diagnose_sweep` reads (the stop and the counting bit are read masked).
   u32 resolve_stop = 0;
   // **A light too faint to test** (renderer.md, "A light too faint to test"; R115, after Ward's
   // adaptive shadow testing, 1991): with the lights' shadows traced, a light whose unshadowed
@@ -1634,7 +1636,41 @@ inline constexpr u32 k_resolve_diagnose_pass_water = 16u;
 inline constexpr u32 k_resolve_diagnose_layers = 32u;
 inline constexpr u32 k_resolve_diagnose_lights_loop = 64u;
 inline constexpr u32 k_resolve_diagnose_water = 128u;
-inline constexpr u32 k_resolve_diagnose_measure = 7u | 32u | 64u | 128u;  // the measurement's bits
+// R316's terms (docs/experiments/resolve-in-passes.md, "Each term timed out"), measurement bits
+// as R287's: the layered ground alone (the root's own maps kept), foliage's optics, the bounce's
+// read (the stand-in's hemisphere), the sky's terms in the main path.
+inline constexpr u32 k_resolve_diagnose_ground = 8192u;
+inline constexpr u32 k_resolve_diagnose_foliage = 16384u;
+inline constexpr u32 k_resolve_diagnose_bounce = 32768u;
+inline constexpr u32 k_resolve_diagnose_sky = 65536u;
+inline constexpr u32 k_resolve_diagnose_measure =  // the measurement's bits
+    7u | 32u | 64u | 128u | k_resolve_diagnose_ground | k_resolve_diagnose_foliage |
+    k_resolve_diagnose_bounce | k_resolve_diagnose_sky;
+// R316: **the measurement form**. A resolve pipeline made with this bit takes out, at run time,
+// the measurement bits the frame's `ResolveParams::resolve_stop` carries above
+// `k_resolve_sweep_shift` (`renderer.resolve.sweep`), so one load times every term against the
+// word 0 under one program's registers. Without it the resolve reads none of those bits.
+inline constexpr u32 k_resolve_diagnose_sweep = 4096u;
+inline constexpr u32 k_resolve_sweep_shift = 12u;
+static_assert((k_resolve_diagnose_measure << k_resolve_sweep_shift) >> k_resolve_sweep_shift ==
+                  k_resolve_diagnose_measure,
+              "the sweep's word fits above the stop word");
+static_assert((k_resolve_diagnose_measure & k_resolve_diagnose_sweep) == 0u);
+// The terms the sweep steps through after the word 0, in order (R316's row): every ray, the sun's
+// ray, the bounce's read, the layered ground, every material texture, the lights loop, foliage's
+// optics, the sky's terms, the water tier.
+inline constexpr u32 k_resolve_sweep_terms[] = {
+    k_resolve_diagnose_sun | k_resolve_diagnose_lights | k_resolve_diagnose_hits,
+    k_resolve_diagnose_sun,
+    k_resolve_diagnose_bounce,
+    k_resolve_diagnose_ground,
+    k_resolve_diagnose_layers,
+    k_resolve_diagnose_lights_loop,
+    k_resolve_diagnose_foliage,
+    k_resolve_diagnose_sky,
+    k_resolve_diagnose_water};
+inline constexpr u32 k_resolve_sweep_term_count =
+    static_cast<u32>(sizeof(k_resolve_sweep_terms) / sizeof(k_resolve_sweep_terms[0]));
 // R287: bits 8 to 11 of the word hold a resolve class plus one on that class's own pipeline
 // (`renderer.resolve.class_fold`): the facts the class exit proved are constants in it, and what
 // the class cannot reach is dead at the compile. The same picture; never set by `resolve.diagnose`.

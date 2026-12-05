@@ -371,11 +371,21 @@ tunables::Float resolve_half_rate_sides{
 // the sun's shadow in a pass of its own; both key the resolve's pipeline
 // (gfx::k_spec_resolve_diagnose).
 tunables::Int resolve_diagnose{
-    "renderer.resolve.diagnose", 0, 0, 255,
+    "renderer.resolve.diagnose", 0, 0, 131071,
     "Measurement only, a wrong picture by design: parts of the resolve taken out at its compile, "
     "a bit each (the sun's shadow rays 1, the lights' 2, reflection, refraction and through rays "
-    "4, R283; the material's layers 32, the lights loop's shading 64, the water tier 128, R287; 8 "
-    "and 16 are not this tunable's)"};
+    "4, R283; the material's layers 32, the lights loop's shading 64, the water tier 128, R287; "
+    "the layered ground 8192, foliage's optics 16384, the bounce's read 32768, the sky's terms "
+    "65536, R316; 8, 16 and 256 to 4095 are not this tunable's)"};
+// R316 (docs/experiments/resolve-in-passes.md, "Each term timed out"): the measurement form of the
+// resolve's pipeline, and the word it takes out at run time frame by frame.
+tunables::Int resolve_sweep{
+    "renderer.resolve.sweep", 0, -9, 1000000,
+    "Measurement only, a wrong picture by design on every frame but the word 0's: n > 0 steps the "
+    "resolve's run-time word every n frames through 0 and each of nine terms (every ray, the sun's "
+    "ray, the bounce's read, the layered ground, every material texture, the lights loop, "
+    "foliage's optics, the sky's terms, the water tier); -t holds term t; the record's "
+    "resolve_sweep names the word (R316)"};
 // R287 (docs/experiments/resolve-in-passes.md, "What holds the state"): under
 // `renderer.resolve.classes`, each class drawn by a pipeline of its own with the class a constant.
 tunables::Bool resolve_class_fold{
@@ -933,6 +943,19 @@ f32 half_rate_sides_tunable(u64 frame_index) noexcept {
 bool half_rate_centre_tunable() noexcept { return resolve_half_rate_centre.get(); }
 
 u32 resolve_diagnose_tunable() noexcept { return static_cast<u32>(resolve_diagnose.get()); }
+bool resolve_sweep_tunable() noexcept { return resolve_sweep.get() != 0; }
+u32 resolve_sweep_word(u64 frame_index) noexcept {
+  const i64 choice = resolve_sweep.get();
+  if (choice == 0) return 0u;
+  if (choice < 0) return gfx::k_resolve_sweep_terms[static_cast<u64>(-choice) - 1u];
+  const u64 step =
+      (frame_index / static_cast<u64>(choice)) % (gfx::k_resolve_sweep_term_count + 1u);
+  return step == 0u ? 0u : gfx::k_resolve_sweep_terms[step - 1u];
+}
+u32 resolve_stop_word(u64 frame_index) noexcept {
+  return resolve_stop_tunable(frame_index) |
+         (resolve_sweep_word(frame_index) << gfx::k_resolve_sweep_shift);
+}
 bool sun_pass_tunable() noexcept { return shadow_sun_pass.get(); }
 ResolveClassMode resolve_classes_tunable() noexcept { return resolve_classes.get(); }
 bool resolve_class_fold_tunable() noexcept { return resolve_class_fold.get(); }

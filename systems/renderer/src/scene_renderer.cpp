@@ -416,9 +416,11 @@ gfx::Specialization resolve_specialization(bool foliage, bool light_cap, bool sp
   return spec;
 }
 u32 resolve_diagnose_word(bool shadows) noexcept {
-  if (!shadows) return 0u;
+  // R316: the measurement form wherever the switch is on; its rays' terms do nothing untraced.
+  const u32 sweep = resolve_sweep_tunable() ? gfx::k_resolve_diagnose_sweep : 0u;
+  if (!shadows) return sweep;
   return (resolve_diagnose_tunable() & gfx::k_resolve_diagnose_measure) |
-         (sun_pass_tunable() ? gfx::k_resolve_diagnose_sun_pass : 0u);
+         (sun_pass_tunable() ? gfx::k_resolve_diagnose_sun_pass : 0u) | sweep;
 }
 u32 resolve_diagnose_of(const ResolvedSettings& resolved) noexcept {
   return resolved.direct ? 0u : resolve_diagnose_word(resolved.shadows);
@@ -744,7 +746,8 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
     ENGINE_LOG_INFO(log_renderer, "sun pass refused: this resolve traces no sun ray",
                     log::field("shadows", resolved.shadows), log::field("direct", resolved.direct));
   }
-  if ((resolve_diagnose_ & gfx::k_resolve_diagnose_measure) != 0u) {  // R283 M5: said once
+  const u32 measured = gfx::k_resolve_diagnose_measure | gfx::k_resolve_diagnose_sweep;  // R316
+  if ((resolve_diagnose_ & measured) != 0u) {  // R283 M5: said once
     ENGINE_LOG_WARN(log_renderer, "resolve diagnostic word: a wrong picture by design",
                     log::field("word", resolve_diagnose_));
   }
@@ -2718,6 +2721,7 @@ void SceneRenderer::collect_slot(u32 slot) {
     last.history_witnessed = census.witnessed;
   }
   last.resolve_stop = resolve_stop_tunable(last.frame);
+  last.resolve_sweep = resolve_sweep_word(last.frame);  // R316
   last.light_cap_pixels = stats_.light_cap_pixels;  // R213
   last.surface_reflect = stats_.surface_reflect;  // R71
   last.surface_reflect_views = stats_.surface_reflect_views;
@@ -4638,7 +4642,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     }
     // The resolve's split (R115; renderer.md, "Where the resolve's time goes"): 0, the picture,
     // unless `renderer.resolve.stop_after` measures a stage.
-    resolve.resolve_stop = resolve_stop_tunable(frame.frame_index);
+    resolve.resolve_stop = resolve_stop_word(frame.frame_index);  // and R316's sweep above it
     // The ground below the hemisphere's horizon: the scene's, shared with the reference like the
     // sun and the sky, so its escaped rays see the ground this term stands for.
     resolve.ground = lighting.ground;

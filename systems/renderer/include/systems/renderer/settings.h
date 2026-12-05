@@ -728,6 +728,16 @@ bool half_rate_centre_tunable() noexcept;
 // design; and `renderer.shadow.sun_pass` (false), the sun's shadow ray in a pass of its own.
 u32 resolve_diagnose_tunable() noexcept;
 bool sun_pass_tunable() noexcept;
+// R316 (docs/experiments/resolve-in-passes.md, "Each term timed out"): `renderer.resolve.sweep`
+// (0), a measurement switch. Non-zero makes the resolve's pipeline the measurement form
+// (`gfx::k_resolve_diagnose_sweep`); the word frame `frame_index` takes out at run time is 0 for
+// the first n frames of every cycle and then each of `gfx::k_resolve_sweep_terms` for n frames
+// (n > 0), or term -n on every frame (n < 0); 0 without the switch. The record's `resolve_sweep`.
+bool resolve_sweep_tunable() noexcept;
+u32 resolve_sweep_word(u64 frame_index) noexcept;
+// `gfx::ResolveParams::resolve_stop` for frame `frame_index`: the stop stage
+// (`resolve_stop_tunable`) with the sweep's word above `gfx::k_resolve_sweep_shift`.
+u32 resolve_stop_word(u64 frame_index) noexcept;
 // The word a renderer made with `resolved` now gives its resolve (`SceneRenderer::resolve_diagnose`):
 // the two tunables' bits where the resolve traces shadows and does not draw direct, else 0. A host
 // names it in its report before the renderer exists (engine-view's `machine.resolve_diagnose`).

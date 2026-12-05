@@ -274,7 +274,26 @@ static const uint k_diagnose_water = 128u;
 // taken as constants and what the class cannot reach is dead before the driver allocates.
 static const uint k_diagnose_class_shift = 8u;
 uint resolve_class_folded() { return (k_resolve_diagnose >> k_diagnose_class_shift) & 15u; }
-bool resolve_water_tier() { return (k_resolve_diagnose & k_diagnose_water) == 0u; }
+// R316's terms (docs/experiments/resolve-in-passes.md, "Each term timed out"), measurement bits like
+// R287's, a wrong picture each: the layered ground alone (the root's own maps kept), foliage's
+// optics, the bounce's read (the hemisphere stays the stand-in's), the sky's terms in the main path.
+static const uint k_diagnose_ground = 8192u;
+static const uint k_diagnose_foliage = 16384u;
+static const uint k_diagnose_bounce = 32768u;
+static const uint k_diagnose_sky = 65536u;
+// **The measurement form** (R316; gfx::k_resolve_diagnose_sweep): a pipeline made with this bit
+// also takes out, at run time, the terms of the word `ResolveParams::resolve_stop` carries above
+// `gfx::k_resolve_sweep_shift` (`renderer.resolve.sweep`), so one load times every term against the
+// word 0 under the registers the form holds. Without the bit every test below is the constant's
+// alone and the driver folds the run-time half away with the rest.
+static const uint k_diagnose_sweep = 4096u;
+static const uint k_diagnose_sweep_shift = 12u;
+static uint g_sweep = 0u;
+bool diagnosed(uint bit) {
+  if ((k_resolve_diagnose & bit) != 0u) return true;
+  return (k_resolve_diagnose & k_diagnose_sweep) != 0u && (g_sweep & bit) != 0u;
+}
+bool resolve_water_tier() { return !diagnosed(k_diagnose_water); }
 // A light's weight in the cap's ranking: its unshadowed irradiance at the point, its luminance there
 // times its cosine to the normal, which no eye moves. `precise`, because the walks that rank, trace
 // and add the rest each compute it and must agree on it to the bit.
@@ -564,8 +583,8 @@ bool shadow_ray_blocked(ResolveParams* params, uint bit, float3 origin, float3 d
     return false;
   }
   // R283's diagnostic mask (above): a consumer's rays taken away, lit, at the driver's compile.
-  if (bit == k_shadow_sun && (k_resolve_diagnose & k_diagnose_sun) != 0u) return false;
-  if (bit == k_shadow_lights && (k_resolve_diagnose & k_diagnose_lights) != 0u) return false;
+  if (bit == k_shadow_sun && diagnosed(k_diagnose_sun)) return false;
+  if (bit == k_shadow_lights && diagnosed(k_diagnose_lights)) return false;
   // The half pass's answer for this pixel's block (above): the same question, asked once a block.
   if (bit == k_shadow_sun && g_sun_block != k_half_none) return g_sun_block != 0u;
   const uint flags = RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH;
@@ -1757,6 +1776,9 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   }
   g_stop = params->resolve_stop & 0xffu;
   g_count = (params->resolve_stop & k_stop_count) != 0u;
+  // R316: the run-time word, read only by the measurement form (above, `diagnosed`).
+  if ((k_resolve_diagnose & k_diagnose_sweep) != 0u)
+    g_sweep = params->resolve_stop >> k_diagnose_sweep_shift;
   // SV_Position is in the target's pixels; this view's rectangle starts at (view_x, view_y).
   // Without a resample the picture's extent *is* the source's, so `out_width` and `out_height` are
   // read only where they can differ — which is why a caller that draws one rectilinear view fills
@@ -1906,7 +1928,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     }
   }
   // R287's rung: the material's layers out, a measurement's wrong picture.
-  if ((k_resolve_diagnose & k_diagnose_layers) != 0u) {
+  if (diagnosed(k_diagnose_layers)) {
     material.flags &= ~(512u | k_material_ground_detail | k_material_mipped | k_material_projected);
     material.albedo_texture = k_no_texture;
     material.metallic_roughness_texture = k_no_texture;
@@ -1914,6 +1936,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     material.occlusion_texture = k_no_texture;
     material.emissive_texture = k_no_texture;
   }
+  if (diagnosed(k_diagnose_ground)) material.flags &= ~512u;  // R316: the layered ground alone
 #ifdef RESOLVE_WATER
   // The open sea in front of a surface that is not water (water.md, "To the horizon"): the ground
   // below the level, seen through the plane, is under the sea.
@@ -2098,7 +2121,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   // the plane the light is on (`ray_side`). Every other material reads the lines it always read.
   // The two shares are read from the flags word where they are used, never held in registers
   // across the stages between (R164-2: what a pixel that declares nothing would pay for).
-  const bool foliage = material_is_foliage(material);
+  const bool foliage = material_is_foliage(material) && !diagnosed(k_diagnose_foliage);  // R316
 
   // Shadows are `shadow_visibility`'s: a ray leaves the surface offset along the geometric normal
   // by `ray_offset` (so that the quantized position the resolve reconstructs cannot start it
@@ -2141,7 +2164,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   // transmittance towards them, nothing below the planet's horizon — and the sun with its own
   // illuminance rather than the stand-in's intensity (sky.slang, `sky_light_at`).
   SkyParams* sky = (SkyParams*)params->sky_params;
-  const bool has_sky = params->sky_params != 0;
+  const bool has_sky = params->sky_params != 0 && !diagnosed(k_diagnose_sky);  // R316
 
   // R97's measurement channel: sunlight specular alone before aerial scattering or display
   // encoding. Green identifies native ground, including shadowed ground with zero red.
@@ -2264,14 +2287,17 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     // cache"): where the frame reads the cache, the cells round this point scale that hemisphere
     // by what the frame's structures let through; anywhere else it is the hemisphere, to the bit.
     // Foliage reads its tree's own shade as a prior (stage 7): negative for anything else.
-    float crown = -1.0;
-    if ((material.flags & k_material_masked) != 0u) {
-      crown = gi_crown_prior(params->gi_crowns, params->gi_crown_count, instance, params->eye,
-                             s.position, s.normal);
+    // R316's term: with the bounce's read out, the hemisphere stays the stand-in's.
+    if (!diagnosed(k_diagnose_bounce)) {
+      float crown = -1.0;
+      if ((material.flags & k_material_masked) != 0u) {
+        crown = gi_crown_prior(params->gi_crowns, params->gi_crown_count, instance, params->eye,
+                               s.position, s.normal);
+      }
+      ambient = scene_ambient(params->gi_cells, params->gi_flags, params->gi_count,
+                              params->gi_cell_scale, params->eye, s.position,
+                              length(s.position - params->camera.xyz), s.normal, ambient, crown);
     }
-    ambient = scene_ambient(params->gi_cells, params->gi_flags, params->gi_count,
-                            params->gi_cell_scale, params->eye, s.position,
-                            length(s.position - params->camera.xyz), s.normal, ambient, crown);
     const float n_dot_v = max(dot(surface.normal, surface.view), 0.0);
     float3 indirect;
 #ifdef RESOLVE_RAY_SHADOWS
@@ -2368,7 +2394,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     // is every term the whole array adds here and in the same order (material.slang).
     ResolveLight* lights = (ResolveLight*)params->lights;
     // R287's rung: the lights loop's shading out, a measurement's wrong picture (the walk sees none).
-    const bool lights_out = (k_resolve_diagnose & k_diagnose_lights_loop) != 0u;
+    const bool lights_out = diagnosed(k_diagnose_lights_loop);
     const uint light_count = lights_out ? 0u : params->light_count;
     LightWalk walk = light_walk_begin(
         params->light_grid != 0 && !lights_out ? params->lights + uint64_t(params->light_grid)

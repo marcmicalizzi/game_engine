@@ -987,7 +987,8 @@ TEST_CASE("flythrough: every pass bucket of the record comes from the one pass l
   }
 }
 
-// T70: the record names the resolve's stop stage and the sun ray's rule its frame drew under, so an
+// T70: the record names the resolve's stop stage and the sun ray's rule its frame drew under (and
+// R316's run-time word, the terms the resolve took out), so an
 // analysis of a sweep never derives them from a frame number; both survive the JSON line.
 TEST_CASE("flythrough: the record carries the resolve's stop stage and the sun ray's rule") {
   FrameStats stats;
@@ -995,15 +996,19 @@ TEST_CASE("flythrough: the record carries the resolve's stop stage and the sun r
   stats.reconstruction.internal_height = stats.reconstruction.output_height = 360;
   stats.resolve_stop = 5;
   stats.sun_ray_rule = 3;
+  stats.resolve_sweep = 32768;  // R316's word: the bounce's read out
   const scene::FrameRecord record = frame_record(stats, 0, 0, 0.0);
   CHECK(record.resolve_stop == 5);
   CHECK(record.sun_ray_rule == 3);
+  CHECK(record.resolve_sweep == 32768);
   const std::string text = write_json(schema::to_json(record), JsonWriteOptions{.pretty = false});
   CHECK(text.find("\"resolve_stop\":5") != std::string::npos);
   CHECK(text.find("\"sun_ray_rule\":3") != std::string::npos);
+  CHECK(text.find("\"resolve_sweep\":32768") != std::string::npos);
   const scene::FrameRecord plain = frame_record(FrameStats{}, 0, 1, 0.0);
   CHECK(plain.resolve_stop == 0);
   CHECK(plain.sun_ray_rule == 0);
+  CHECK(plain.resolve_sweep == 0);
 }
 
 // **The measurement rule** (ADR-0064; renderer.md, "Sampling over time: the measurement rule"): a

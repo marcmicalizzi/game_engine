@@ -719,3 +719,104 @@ TEST_CASE("renderer: the sun pass draws the same shadow over water") {
     CHECK(id_differences(off, on) == 0);
   }
 }
+
+// **The resolve's sweep** (R316; docs/experiments/resolve-in-passes.md, "Each term timed out"): the
+// word a frame takes out at run time, from its index. Off, 0 on every frame; a step of n frames,
+// the word 0 for the first n of every cycle and then each term for n; -t, term t on every frame.
+TEST_CASE("renderer: the resolve's sweep steps its word by the frame") {
+  struct Restore {
+    ~Restore() { (void)tunables::apply_overrides("renderer.resolve.sweep=0"); }
+  } restore;
+  CHECK(!resolve_sweep_tunable());
+  CHECK(resolve_sweep_word(7) == 0u);
+  REQUIRE(tunables::apply_overrides("renderer.resolve.sweep=2"));
+  CHECK(resolve_sweep_tunable());
+  const u32 cycle = 2u * (gfx::k_resolve_sweep_term_count + 1u);
+  for (u32 f = 0; f < 2u * cycle; ++f) {
+    const u32 step = (f / 2u) % (gfx::k_resolve_sweep_term_count + 1u);
+    const u32 want = step == 0u ? 0u : gfx::k_resolve_sweep_terms[step - 1u];
+    CHECK(resolve_sweep_word(f) == want);
+  }
+  CHECK(resolve_sweep_word(2) == 7u);  // every ray first
+  CHECK(resolve_sweep_word(cycle - 1u) == gfx::k_resolve_diagnose_water);
+  REQUIRE(tunables::apply_overrides("renderer.resolve.sweep=-2"));
+  CHECK(resolve_sweep_word(0) == gfx::k_resolve_diagnose_sun);
+  CHECK(resolve_sweep_word(12345) == gfx::k_resolve_diagnose_sun);
+  // Every term is a measurement bit and fits above the stop word.
+  for (const u32 term : gfx::k_resolve_sweep_terms) {
+    CHECK((term & ~gfx::k_resolve_diagnose_measure) == 0u);
+    CHECK(((term << gfx::k_resolve_sweep_shift) & 0x1ffu) == 0u);
+  }
+}
+
+// **The measurement form draws the frame as set at its word 0** (R316): a resolve pipeline made
+// with `gfx::k_resolve_diagnose_sweep` holding the word 0 draws the bytes the resolve draws without
+// it, on both tiers (the rays and the vertex path with the maps); a held term reaches the pixels at
+// run time — the water tier out turns the water ground's pixels, and on the ray tier the sun's ray
+// out takes the cube's shadow away — with the same ids. Fails if the frame's word does not reach
+// the resolve (`resolve_stop`'s bits above `gfx::k_resolve_sweep_shift`).
+TEST_CASE("renderer: the resolve's sweep at its word 0 draws the frame as set") {
+  struct Restore {
+    ~Restore() { (void)tunables::apply_overrides("renderer.resolve.sweep=0"); }
+  } restore;
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const bool rays = gpu.device.features().ray_query;
+  ShotOptions options;
+  options.raster = gpu.device.features().mesh_shader ? RasterMode::Hardware : RasterMode::Vertex;
+  options.shadows = rays ? ShadowMode::RayTraced : ShadowMode::Cascaded;
+  options.view_mode = static_cast<u32>(gfx::ResolveMode::Shaded);
+  options.water_ground = true;
+  REQUIRE(tunables::apply_overrides("renderer.resolve.sweep=0"));
+  const Shot plain = render(gpu.device, Caster::cube, options);
+  if (!plain.available) {
+    MESSAGE("this tier's shadows are unavailable here: " << plain.why);
+    return;
+  }
+  CHECK(plain.water);
+  CHECK((plain.resolve_diagnose & gfx::k_resolve_diagnose_sweep) == 0u);
+  REQUIRE(tunables::apply_overrides("renderer.resolve.sweep=1000000"));  // the word 0 throughout
+  const Shot form = render(gpu.device, Caster::cube, options);
+  REQUIRE(tunables::apply_overrides("renderer.resolve.sweep=-9"));  // the water tier, held
+  const Shot dry = render(gpu.device, Caster::cube, options);
+  REQUIRE(tunables::apply_overrides("renderer.resolve.sweep=0"));
+  CHECK((form.resolve_diagnose & gfx::k_resolve_diagnose_sweep) != 0u);
+  const u32 pixels = plain.frame.width * plain.frame.height;
+  u32 differ = 0;
+  u32 turned = 0;
+  for (u32 p = 0; p < pixels; ++p) {
+    if (std::memcmp(&plain.frame.color[u64{p} * 4], &form.frame.color[u64{p} * 4], 4) != 0)
+      ++differ;
+    if (is_ground(plain, p) &&
+        std::memcmp(&plain.frame.color[u64{p} * 4], &dry.frame.color[u64{p} * 4], 4) != 0)
+      ++turned;
+  }
+  MESSAGE(std::string(raster_name(options.raster))
+          << (rays ? " rays" : " maps") << ": the form at word 0 differs in " << differ
+          << " px; the water tier out turns " << turned << " water px");
+  CHECK(differ == 0);
+  CHECK(id_differences(plain, form) == 0);
+  CHECK(turned > 1000);
+  CHECK(id_differences(plain, dry) == 0);
+  if (!rays) return;
+  // The sun's ray, held: the shadow view's cube casts nothing, where the word 0's casts.
+  options.view_mode = static_cast<u32>(gfx::ResolveMode::Shadow);
+  REQUIRE(tunables::apply_overrides("renderer.resolve.sweep=1000000"));
+  const Shot shade = render(gpu.device, Caster::cube, options);
+  REQUIRE(tunables::apply_overrides("renderer.resolve.sweep=-2"));
+  const Shot lit = render(gpu.device, Caster::cube, options);
+  REQUIRE(tunables::apply_overrides("renderer.resolve.sweep=0"));
+  u32 shadow = 0;
+  u32 shadow_lit = 0;
+  for (u32 p = 0; p < pixels; ++p) {
+    if (is_ground(shade, p) && shadowed(shade, p)) ++shadow;
+    if (is_ground(lit, p) && shadowed(lit, p)) ++shadow_lit;
+  }
+  MESSAGE("the sun's ray: " << shadow << " shadowed ground px at word 0, " << shadow_lit
+                            << " with the term held");
+  CHECK(shadow > 200);
+  CHECK(shadow_lit == 0);
+}

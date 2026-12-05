@@ -2983,7 +2983,7 @@ struct FrameWind @version(1) {
 ///
 /// Version 28 (R71): `surface_reflect_rays`, the rays the resolve traced off smooth surfaces.
 /// Version 29 (R252): `gpu_ms` carries `frame_steps`.
-struct FrameRecord @version(30) @additive(30) {
+struct FrameRecord @version(31) @additive(30, 31) {
   /// Which pass over the path, from 0.
   repeat: u32 = 0
   /// The path frame, from 0; an interactive session's frame, from 0.
@@ -3191,6 +3191,11 @@ struct FrameRecord @version(30) @additive(30) {
   /// record before version 30 carries neither, which reads as false and 0: read the version first.
   wait_blocked: bool = false @since(30)
   device_waits: u32 = 0 @since(30)
+  /// Version 31 (R316; docs/experiments/resolve-in-passes.md, "Each term timed out"): the terms
+  /// the frame's resolve took out at run time under `renderer.resolve.sweep` (bits of
+  /// `gfx::k_resolve_diagnose_measure`; 0 the whole resolve, and 0 always without the switch), a
+  /// measurement's wrong picture on every frame where it is not 0.
+  resolve_sweep: u32 = 0 @since(31)
 }
 
 /// What a flight's frame loop allocated on the frame's thread, over its recorded frames (every

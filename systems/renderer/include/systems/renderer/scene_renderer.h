@@ -311,6 +311,7 @@ struct FrameStats {
   // frame as set), from the frame's own index, so an analysis reads them instead of deriving them.
   u32 resolve_stop = 0;
   u32 sun_ray_rule = 0;
+  u32 resolve_sweep = 0;  // R316: the terms `resolve_sweep_word` took out of the frame's resolve
   // The pixels whose lights' shadow rays stopped at the cap with its bound unmet (R213;
   // `Stats::light_cap_pixels`, the record's `light_cap_pixels`).
   u32 light_cap_pixels = 0;

@@ -64,7 +64,7 @@ bool trace_hit_in(ResolveParams* params, uint scene, uint mask, RayDesc ray, out
   hit.far = false;
   hit.far_shadow = false;
   // R283's diagnostic mask (visibility_resolve.slang): every such ray meets nothing.
-  if ((k_resolve_diagnose & k_diagnose_hits) != 0u) return false;
+  if (diagnosed(k_diagnose_hits)) return false;
   RayQuery<RAY_FLAG_NONE> query;
   const bool masked = (params->shadow_flags & k_shadow_alpha_masks) != 0;
   const uint flags =
@@ -127,7 +127,7 @@ bool trace_scene_hit(ResolveParams* params, RayDesc ray, out SceneHit hit) {
 // hit; the cut's band (`far_self_m`) from a hit the frame holds, which its own coarse copy may
 // stand over by up to the cut's error.
 bool far_sun_blocked(ResolveParams* params, float3 origin, float3 direction, float t_min) {
-  if ((k_resolve_diagnose & k_diagnose_sun) != 0u) return false;  // R283's mask: the sun's rays lit
+  if (diagnosed(k_diagnose_sun)) return false;  // R283's mask (R316's word): the sun's rays lit
   RayDesc ray;
   ray.Origin = origin;
   ray.Direction = direction;
