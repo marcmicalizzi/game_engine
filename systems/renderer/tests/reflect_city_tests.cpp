@@ -754,8 +754,9 @@ struct Property {
   // zero of `holes` is taken on frames that were starved.
   u64 stop_unbuilt = 0;
   u32 stops_unbuilt = 0;  // the stops that had any
-  // The stops' own frames' drawn cuts, the least and the most (T300: the control is held to the
-  // least, which the largest cut of the frames in flight between the stops says nothing of).
+  // The stops' own frames' drawn cuts (their visible pairs, every view), the least and the most
+  // (T300: the control is held to the most, which the frames in flight between the stops do not
+  // move).
   u32 stop_drawn_min = ~0u;
   u32 stop_drawn_max = 0;
 };
@@ -900,8 +901,9 @@ void report(const char* what, const WalkResult& w) {
           << " of a building already met; departures " << p.departures << ", returns " << p.returns
           << " | approach in flight " << c.frames << " frames: wanted <= " << c.wanted_max
           << " (peak " << w.peak_wanted << "), capacity <= " << c.capacity_max << " of " << w.limit
-          << " (" << w.budget_mib << " MiB), dropped instances " << c.dropped << " in "
-          << c.overflow_frames << " frames (bounds "
+          << " (" << w.budget_mib << " MiB at " << w.bytes_per_cluster
+          << " bytes a cluster), dropped instances " << c.dropped << " in " << c.overflow_frames
+          << " frames (bounds "
           << std::string(w.first_bound != 0 ? rt_bound_name(w.first_bound) : "none") << ", "
           << std::string(w.last_bound != 0 ? rt_bound_name(w.last_bound) : "none") << "); cache "
           << w.cache_slots << " slots for " << w.cache_clusters
@@ -925,7 +927,7 @@ struct CityMeasurement {
   WalkResult bound;         // the cache's slots short of the frame, shell 32 m
   WalkResult shell;         // the same, with the shell at 256 m
   WalkResult starved;       // and with the frame's own set far too small for the cache's overflow
-  WalkResult control;       // and with the slots and the room below the drawn cut: holes must show
+  WalkResult control;       // no cache and the room below the drawn cut: holes must show
   u32 bound_slots = 0;
   u32 bound_budget_mib = 0;  // 0: the device's own
   u32 control_slots = 0;
@@ -1064,17 +1066,18 @@ const CityMeasurement& measure_city() {
     m.skipped = error;
     return m;
   }
-  // 5. The control: the same 1 MiB and a drawn cut past it, so the picture must show holes — the
-  // counter that reads 0 in the starved walk is shown to see them. **No cache** (T300): with a
-  // sixteenth of the cut's slots, which misses the slots went to followed the card's atomics
-  // (`cache_assign_main`), and a caster form that got one kept it while it stayed a caster, so a
-  // stop's drawn misses with no slot and no room were its cut less the room and the slots plus
-  // however many slots caster forms held; the stops' cuts sat inside that width of the room (164
-  // structures at 1 MiB), and the holes were 0 or thousands by the order alone, whether or not
-  // anything waited for the frames. A ceiling of one slot leaves no cache (slot 0 is the inactive
-  // structure, and a cache needs one more), so the chain keeps whole instances inside its budget,
-  // drawn clusters before any caster: what it drops is a function of the counts, and with the
-  // largest stop cut past the room a drawn instance is dropped, whatever the order.
+  // 5. The control: the same 1 MiB and a drawn cut past it, so the picture must show holes. **No
+  // cache** (T300): a ceiling of one slot leaves none (slot 0 is the inactive structure, and a
+  // cache needs one more), so the chain keeps whole instances inside its budget, drawn clusters
+  // before any caster, by keys of the instance and the eye; what it drops is a function of the
+  // counts, and with the largest stop cut past the room a drawn instance is dropped. What this
+  // holds: the hole counter sees a drawn instance the chain drops whole. What it no longer holds:
+  // that the counter sees a drawn cluster the *cache* left unbuilt, which is how the starved walk
+  // would fail; with a sixteenth of the cut's slots (14 usable) the control ran that path, and it
+  // read 0 holes once in three runs and thousands in the rest. `cache_assign_main` serves drawn
+  // misses before casters', from the free slots and then from the room, so the stop whose cut is
+  // 246 leaves at least 246 - 14 - 164 = 68 drawn misses unbuilt in any order; why a run counted 0
+  // holes there is open (roadmap T304, a control on the cache's path by counts).
   m.control_slots = 1;
   if (!walk_city(gpu.device, city, shape, ddc, starved, m.control_slots, 256, false, true,
                  m.control, error)) {
@@ -1105,10 +1108,10 @@ TEST_CASE("reflect city: a street of unique facades along a walk, frame by frame
          m.bound);
   report("bound, shell 256 m", m.shell);
   report("starved (budget 1 MiB), shell 256 m", m.starved);
-  report(
-      ("control (cache " + std::to_string(m.control_slots) + " slots, budget 1 MiB), shell 256 m")
-          .c_str(),
-      m.control);
+  report(("control (no cache, slot ceiling " + std::to_string(m.control_slots) +
+          ", budget 1 MiB), shell 256 m")
+             .c_str(),
+         m.control);
   // What is true of the fixture: unique buildings with relief, met in the pane.
   CHECK(m.buildings >= (m.full ? 50u : 8u));
   CHECK(m.triangles >= (m.full ? 50u * 8000u : 8u * 2500u));
@@ -1141,12 +1144,16 @@ TEST_CASE("reflect city: a street of unique facades along a walk, frame by frame
   CHECK(m.starved.approach_chain.cache_unbuilt > 0);
   CHECK(m.starved.approach.stop_unbuilt > 0);
   CHECK(m.starved.approach.holes == 0);
-  // The control: with the drawn cut past the slots and the room, the same counter sees holes. It is
-  // a control by counts (T300): it has no cache, and the largest of the stops' cuts passes the
-  // chain's room, so the chain drops a drawn instance at that stop by the counts alone, never by
-  // which miss the atomics placed first.
+  // The control: with no cache and the drawn cut past the chain's room, the same counter sees the
+  // holes a drawn instance dropped whole leaves. It is a control by counts (T300): the chain drops
+  // by the counts alone, never by which miss the atomics placed first. It does not show the counter
+  // sees a cluster the cache left unbuilt (T304). Its premise is the driver's bytes a cluster: the
+  // 1 MiB limit falls under the largest stop cut (246) only above 4,262 bytes a cluster.
   CHECK(m.control.cache_slots == 0u);
-  CHECK(m.control.approach.stop_drawn_max > m.control.limit);
+  CHECK_MESSAGE(m.control.approach.stop_drawn_max > m.control.limit,
+                "the control's premise failed: 1 MiB holds " << m.control.limit << " structures at "
+                                                             << m.control.bytes_per_cluster
+                                                             << " bytes a cluster");
   CHECK(m.control.approach_chain.dropped > 0);
   CHECK(m.control.approach.holes > 0);
 }
