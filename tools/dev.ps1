@@ -22,7 +22,9 @@
                 docs/ci/what-to-run.md, "The shader cache"), on any system, ccache or none.
     build       Build the preset (configures first if needed). -Affected builds only what
                 `test -Affected` would run: the affected modules' libraries, tests and benches,
-                the apps that link them, and every app when the tools' own tests run, since
+                the apps that link them, what their tests start (modules.json's
+                test_reach.starts: a probe, an app, a game module), and every app when the
+                tools' own tests run, since
                 they start the apps (tools/lib/Affected.psm1, Get-AffectedTargets). A link that
                 fails with LNK1236 or LNK1107 (a corrupt object or library) is repaired once: the
                 files are moved to build/<preset>/lnk1236/, that target is rebuilt with
@@ -311,12 +313,15 @@ function Get-AffectedBuildTargets($result) {
   $lines = & $ninja -C $BuildDir -t targets all 2>$null
   if ($LASTEXITCODE -ne 0) { throw "ninja -t targets failed in $BuildDir ($LASTEXITCODE)" }
   $available = @(ConvertFrom-NinjaTargets -Lines @($lines))
-  # A selected test's own executables that no module target brings (roadmap T225:
-  # `platform.error_mode` runs a probe of its own), read from the commands CTest holds.
+  # What the selected modules' tests start, declared where each start is (roadmap T264:
+  # modules.json's `test_reach.starts`; `platform.error_mode`'s probe is one).
+  $graph = (Get-Content -LiteralPath (Join-Path $BuildDir 'modules.json') -Raw | ConvertFrom-Json).modules
+  # And, behind it, a selected test's own executables that no start declares, read from the
+  # commands CTest holds (roadmap T225).
   $helpers = @()
   $listing = Get-CTestListing
   if ($listing) { $helpers = @(Get-TestHelperTargets -Json $listing -Filter $result.Filter -Available $available -BuildDir (Resolve-Path -LiteralPath $BuildDir).Path) }
-  return Get-AffectedTargets -Modules $result.Modules -Apps $result.Apps -Helpers $helpers -Available $available
+  return Get-AffectedTargets -Modules $result.Modules -Apps $result.Apps -Helpers $helpers -Graph @($graph) -Available $available
 }
 
 # `ctest --show-only=json-v1` over the preset's tree, once per invocation; empty without a CTest file.

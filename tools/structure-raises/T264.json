@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T264",
+  "reason": "T264: what build -Affected builds now, the starts a module's tests declare (modules.json's test_reach.starts), in what-to-run.md and the build line of AGENTS.md",
+  "date": "2026-12-05",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:AGENTS.md": 64,
+    "page:docs/ci/what-to-run.md": 1129
+  }
+}

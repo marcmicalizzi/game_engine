@@ -30,7 +30,13 @@
 #            outside every module's (tests/support/test_main.cpp, apps/tests/...): a change to one
 #            reaches these tests and no module owns it;
 #   dirs     the source directory of every target of the closure that is no module's, under the
-#            source tree and outside the build tree (a game module: game/walk_poc).
+#            source tree and outside the build tree (a game module: game/walk_poc);
+#   starts   every executable or run-time library of the closure that a target of it builds first
+#            or is compiled with the path of: what its tests start (engine_cli's engine-host,
+#            platform's probes). A link builds what it links and a start builds nothing, so
+#            `tools/dev.ps1 build -Affected` names these beside the tests (roadmap T264). A test
+#            that starts an executable of its own says so on its module's test target with
+#            add_dependencies, where the executable is declared.
 # What a test reads at run time from the source tree (content/, tools/ scripts) is not a build
 # edge; tools/lib/Affected.psm1 finds those from the sources' text when it runs, so an edit that
 # adds a reference is seen without a configure.
@@ -99,6 +105,7 @@ function(_engine_test_reach_target t)
   set(_files "")
   set(_dir "")
   set(_edges "")
+  set(_starts "")
   get_property(_imported TARGET ${t} PROPERTY IMPORTED)
   if(NOT _imported)
     # Which module the target is: a module's own target, or the archive behind a whole-archive one.
@@ -209,11 +216,42 @@ function(_engine_test_reach_target t)
     if(_edges)
       list(REMOVE_DUPLICATES _edges)
     endif()
+
+    # What it starts (roadmap T264): of those edges, the two that mean "runs it" — a target it
+    # builds first (add_dependencies) and one whose path it is compiled with ($<TARGET_FILE:...>) —
+    # when that target is an executable or a library loaded at run time. A link builds what it
+    # links; a start does not, so `tools/dev.ps1 build -Affected` names these beside the tests. A
+    # host tool (engine_host_tool: the shader meter every shader target builds first) is the
+    # build's, not a test's, and is left out.
+    get_property(_added TARGET ${t} PROPERTY MANUALLY_ADDED_DEPENDENCIES)
+    get_property(_defs TARGET ${t} PROPERTY COMPILE_DEFINITIONS)
+    string(REGEX MATCHALL "\\$<TARGET_FILE:[A-Za-z0-9_.+-]+>" _named "${_defs}")
+    list(TRANSFORM _named REPLACE "^\\$<TARGET_FILE:(.*)>$" "\\1")
+    foreach(_s IN LISTS _added _named)
+      if(NOT TARGET "${_s}")
+        continue()
+      endif()
+      get_property(_aliased TARGET "${_s}" PROPERTY ALIASED_TARGET)
+      if(_aliased)
+        set(_s "${_aliased}")
+      endif()
+      get_property(_s_imported TARGET "${_s}" PROPERTY IMPORTED)
+      get_property(_s_type TARGET "${_s}" PROPERTY TYPE)
+      get_property(_s_role TARGET "${_s}" PROPERTY ENGINE_CPU_ROLE)
+      if(NOT _s_imported AND NOT _s_role STREQUAL "host_tool" AND
+         _s_type MATCHES "^(EXECUTABLE|SHARED_LIBRARY|MODULE_LIBRARY)$")
+        list(APPEND _starts "${_s}")
+      endif()
+    endforeach()
+    if(_starts)
+      list(REMOVE_DUPLICATES _starts)
+    endif()
   endif()
   set_property(GLOBAL PROPERTY "_ENGINE_TR_MODULE:${t}" "${_module}")
   set_property(GLOBAL PROPERTY "_ENGINE_TR_FILES:${t}" "${_files}")
   set_property(GLOBAL PROPERTY "_ENGINE_TR_DIR:${t}" "${_dir}")
   set_property(GLOBAL PROPERTY "_ENGINE_TR_EDGES:${t}" "${_edges}")
+  set_property(GLOBAL PROPERTY "_ENGINE_TR_STARTS:${t}" "${_starts}")
 endfunction()
 
 function(_engine_test_reach module out_json)
@@ -232,6 +270,7 @@ function(_engine_test_reach module out_json)
   set(_reach_modules "")
   set(_reach_files "")
   set(_reach_dirs "")
+  set(_reach_starts "")
   while(_pending)
     list(POP_FRONT _pending _t)
     if(_t IN_LIST _seen)
@@ -243,13 +282,15 @@ function(_engine_test_reach module out_json)
     get_property(_f GLOBAL PROPERTY "_ENGINE_TR_FILES:${_t}")
     get_property(_d GLOBAL PROPERTY "_ENGINE_TR_DIR:${_t}")
     get_property(_e GLOBAL PROPERTY "_ENGINE_TR_EDGES:${_t}")
+    get_property(_s GLOBAL PROPERTY "_ENGINE_TR_STARTS:${_t}")
     list(APPEND _reach_modules ${_m})
     list(APPEND _reach_files ${_f})
     list(APPEND _reach_dirs ${_d})
+    list(APPEND _reach_starts ${_s})
     list(APPEND _pending ${_e})
   endwhile()
 
-  foreach(_list IN ITEMS _reach_modules _reach_files _reach_dirs)
+  foreach(_list IN ITEMS _reach_modules _reach_files _reach_dirs _reach_starts)
     if(${_list})
       list(REMOVE_DUPLICATES ${_list})
       list(SORT ${_list})
@@ -262,6 +303,6 @@ function(_engine_test_reach module out_json)
     list(JOIN _quoted ", " ${_list}_json)
   endforeach()
   set(${out_json}
-    "{\"modules\": [${_reach_modules_json}], \"files\": [${_reach_files_json}], \"dirs\": [${_reach_dirs_json}]}"
+    "{\"modules\": [${_reach_modules_json}], \"files\": [${_reach_files_json}], \"dirs\": [${_reach_dirs_json}], \"starts\": [${_reach_starts_json}]}"
     PARENT_SCOPE)
 endfunction()

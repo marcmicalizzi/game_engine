@@ -754,22 +754,40 @@ function Get-AffectedTargets {
     the tools' tests start the apps but run none of their tests. An app's own add_dependencies
     bring what it starts (engine-view its game modules, engine-mcp engine-host).
 
+    -Graph (modules.json's "modules") adds what each affected module's tests start, its row's
+    `test_reach.starts` (roadmap T264): the executables and run-time libraries its test target,
+    its bench or an app builds first or is compiled with the path of, which
+    cmake/EngineTestReach.cmake reads where the start is declared. `platform.error_mode` runs a
+    probe of its own; platform's test target names it with add_dependencies, so a selection that
+    holds platform builds the probe by name. A row with no `starts` (a tree configured before
+    T264) adds nothing.
+
     -Helpers (Get-TestHelperTargets) adds the executables a selected test's command runs that no
-    module target brings (T225: `platform.error_mode`'s probe), each that the tree has.
+    module target brings (T225), each that the tree has: the listing's backstop for a command that
+    names a target no start declares.
   #>
   param(
     [AllowEmptyCollection()] [string[]]$Modules = @(),
     [AllowEmptyCollection()] [string[]]$Available = @(),
     [AllowEmptyCollection()] [string[]]$Apps = @(),
-    [AllowEmptyCollection()] [string[]]$Helpers = @()
+    [AllowEmptyCollection()] [string[]]$Helpers = @(),
+    [AllowEmptyCollection()] [object[]]$Graph = @()
   )
   $have = New-Object System.Collections.Generic.HashSet[string]
   foreach ($t in $Available) { if ($t) { [void]$have.Add($t) } }
   $out = New-Object System.Collections.Generic.SortedSet[string] ([StringComparer]::Ordinal)
+  $rows = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+  foreach ($row in $Graph) { if ($row -and $row.name) { $rows[[string]$row.name] = $row } }
   foreach ($m in $Modules) {
     foreach ($t in @("engine_$m", "engine_${m}_impl", "engine_${m}_tests", "engine_${m}_bench")) {
       if ($have.Contains($t)) { [void]$out.Add($t) }
     }
+    if (-not $rows.ContainsKey($m)) { continue }
+    $reach = $rows[$m].PSObject.Properties['test_reach']
+    if (-not $reach -or -not $reach.Value) { continue }
+    $starts = $reach.Value.PSObject.Properties['starts']
+    if (-not $starts) { continue }
+    foreach ($s in @($starts.Value)) { if ($s -and $have.Contains([string]$s)) { [void]$out.Add([string]$s) } }
   }
   foreach ($a in $Apps) { if ($have.Contains("engine_$a")) { [void]$out.Add("engine_$a") } }
   foreach ($h in $Helpers) { if ($h -and $have.Contains($h)) { [void]$out.Add($h) } }

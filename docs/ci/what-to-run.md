@@ -115,7 +115,8 @@ per-build figures were taken with a job object instead. It is not run by the gat
   module's test executable, its bench and, for an app, the app itself, over what they link, what
   they build first (`add_dependencies`, which is how a test says it starts an executable) and the
   executables they are compiled with the path of (`$<TARGET_FILE:...>`), walked at configure time
-  by `cmake/EngineTestReach.cmake`. It holds every module the module depends on, and what the
+  by `cmake/EngineTestReach.cmake`; the started targets themselves are its `starts`, which the
+  build takes by name (below). It holds every module the module depends on, and what the
   module graph alone could not say: `renderer`'s tests link `sky` and `terrain`, `water`'s and
   `scatter`'s link the renderer, `engine_cli`'s start engine-view, engine-host and
   engine-content, `gpu_lock`'s start a probe that links `gfx`. A module is in it too when its
@@ -184,17 +185,28 @@ per-build figures were taken with a job object instead. It is not run by the gat
   whose three flights would double `engine_view`'s run.
 - **It builds only what those tests need** (since 2026-10-20, roadmap T68): each affected module's
   library, test executable and bench, the apps among them, every app when the tools' own tests run
-  (they start them; [local Linux](local-linux.md#build--affected)), whatever those tests name with
-  `add_dependencies`, and **every target a selected test's command runs whose file is named
-  after the target** (roadmap T225: `platform.error_mode` is `add_test(... COMMAND
-  engine_platform_error_mode_probe)`, an executable no module target links or depends on, so it
-  was selected, not built, and reported Not Run). Those come from CTest's own listing
+  (they start them; [local Linux](local-linux.md#build--affected)), and **by name, what each
+  selected module's tests start** (roadmap T264): the row's `test_reach.starts` in `modules.json`,
+  every executable or run-time library its test target, its bench or (for an app) the app builds
+  first (`add_dependencies`) or is compiled with the path of (`$<TARGET_FILE:...>`), through the
+  same closure the test edges walk, host tools left out (`cmake/EngineTestReach.cmake`). A link
+  builds what it links; a start builds nothing, so a probe a selected test runs was left to
+  whatever happened to depend on it. **A test that starts an executable of its own says so where
+  the executable is declared**, with `add_dependencies` on its module's test target:
+  `platform.error_mode` is `add_test(... COMMAND engine_platform_error_mode_probe)`, and
+  `core/platform/CMakeLists.txt` adds the probe to `engine_platform_tests`' dependencies beside
+  it, so a selection that holds `platform` names the probe in its build list (on 2026-12-02 it
+  was selected and read Not Run, in a tree that had the listing below; `tools.affected` holds the
+  edge with a fixture in which one module's tests start another's executable). Behind that,
+  **every target a selected test's command runs whose file is named after the target** (roadmap
+  T225), for a command that names a target no start declares. Those come from CTest's own listing
   (`Get-TestHelperTargets`), which writes a target's file into the command whether it is built or
   not: every argument that is an absolute path under the build directory and whose file name is a
   target counts, which is also how a script's test names one by `$<TARGET_FILE:...>`, and CMake's
   own phony targets (`all`, `test`, `install`, ...) never do. An app's file is its OUTPUT name
-  (`engine-host.exe` names no target), so an app is found this way never; its own targets and
-  `add_dependencies` cover it today. On the tree of 2026-11-25 the probe is the only helper found
+  (`engine-host.exe` names no target), so an app is found this way never; the starts name it
+  (`engine_cli`'s row starts engine-host, engine-view and engine-content). On the tree of
+  2026-11-25 the probe was the only helper the listing found, and it is a start now
   (`cmake --build --preset <p> --target <list>`; `tools/dev.ps1 build -Affected`
   does the same without the tests, and `tools/dev.ps1 affected` prints the list). A fresh worktree's
   first build is where that counts: measured on the 2026-10-20 tree in `msvc-debug`, a change in

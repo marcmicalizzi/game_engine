@@ -21,7 +21,7 @@ One script drives everything, identically for humans, agents, and CI:
 
 ```powershell
 tools/dev.ps1 configure [-Preset msvc-debug]   # locates Visual Studio, runs CMake with the preset
-tools/dev.ps1 build     [-Preset msvc-debug] [-Affected [-Base main]]   # -Affected: only the targets those tests need
+tools/dev.ps1 build     [-Preset msvc-debug] [-Affected [-Base main]]   # -Affected: only the targets those tests need, and by name what they start (modules.json's test_reach.starts)
 tools/dev.ps1 test      [-Preset msvc-debug] [-Filter <regex>] [-Affected [-Base main]] [-Jobs <n>] [-SkipInvariantGpu] [-NoDriver]   # -Affected: only the tests the change can reach; -NoDriver: no GPU, no lock (docs/ci/what-to-run.md, "The no-driver form"); -Jobs and -SkipInvariantGpu are the gate's (docs/ci/what-to-run.md, "The gate's wall clock")
 tools/dev.ps1 bench     [-Preset msvc-release] [-Filter <glob>] [-GpuLock]  # runs engine_*_bench; JSON lines in build/<preset>/bench/
 tools/dev.ps1 lint                             # banned-pattern lint (also runs as a CTest test)

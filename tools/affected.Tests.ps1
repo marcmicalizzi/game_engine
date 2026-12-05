@@ -242,6 +242,43 @@ Test-That 'a dependency the closure left out still counts through the graph (gfx
 $r = Edges @('domain/physics/src/solver.cpp')
 Test-That 'a leaf reaches what links it' { ($r.Modules -join ',') -eq 'cloth,physics' }
 
+# T264: a test that starts an executable is built with it. platform.error_mode runs a probe no
+# module target links; platform's test target names it with add_dependencies where the probe is
+# declared, cmake/EngineTestReach.cmake writes it into the row's `test_reach.starts`, and the build
+# list takes it by name. Here gfx's tests start a probe declared in physics' directory (so gfx's
+# reach holds physics); `-Start` is the edge's line, and without it the probe is not asked for.
+function StartGraph([switch]$Start) {
+  $g = @(
+    (E 'base' 'core' 'core/base' @() @('base') $main),
+    (E 'physics' 'domain' 'domain/physics' @('base') @('base', 'physics') $main),
+    (E 'gfx' 'domain' 'domain/gfx' @('base') @('base', 'gfx', 'physics') $main)
+  )
+  if ($Start) { $g[2].test_reach | Add-Member -NotePropertyName starts -NotePropertyValue @('engine_physics_probe') }
+  return , $g
+}
+$startNinja = @('engine_base', 'engine_base_tests', 'engine_physics', 'engine_physics_tests', 'engine_physics_probe',
+                'engine_gfx', 'engine_gfx_tests')
+$graph = StartGraph -Start
+$r = Get-AffectedTests -Modules $graph -Layers $layers -Changed @('domain/gfx/src/device.cpp')
+$t = Get-AffectedTargets -Modules $r.Modules -Graph $graph -Available $startNinja
+Test-That 'what a selected module''s tests start is in the build list, though nothing of its own module changed' {
+  ($r.Modules -join ',') -eq 'gfx' -and ($t -join ',') -eq 'engine_gfx,engine_gfx_tests,engine_physics_probe'
+}
+$r = Get-AffectedTests -Modules $graph -Layers $layers -Changed @('domain/physics/src/probe_main.cpp')
+$t = Get-AffectedTargets -Modules $r.Modules -Graph $graph -Available $startNinja
+Test-That 'a change where the probe is selects the tests that start it, and builds it' {
+  ($r.Modules -join ',') -eq 'gfx,physics' -and ($t -contains 'engine_physics_probe') -and ($t -contains 'engine_gfx_tests')
+}
+$bare = StartGraph
+$r = Get-AffectedTests -Modules $bare -Layers $layers -Changed @('domain/gfx/src/device.cpp')
+Test-That 'with the edge''s line taken out the probe is not built (what T264 found)' {
+  -not ((Get-AffectedTargets -Modules $r.Modules -Graph $bare -Available $startNinja) -contains 'engine_physics_probe')
+}
+Test-That 'a start this tree has no target for (a Windows probe on Linux) is not asked for, and no graph adds nothing' {
+  -not ((Get-AffectedTargets -Modules @('gfx') -Graph $graph -Available @('engine_gfx', 'engine_gfx_tests')) -contains 'engine_physics_probe') -and
+  ((Get-AffectedTargets -Modules @('gfx') -Available $startNinja) -join ',') -eq 'engine_gfx,engine_gfx_tests'
+}
+
 # Never too little: whatever a module's tests reach, a change there selects them.
 foreach ($m in $edgeModules) {
   $r = Edges @("$($m.path)/src/x.cpp")
