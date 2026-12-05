@@ -33,10 +33,11 @@
 #            source tree and outside the build tree (a game module: game/walk_poc);
 #   starts   every executable or run-time library of the closure that a target of it builds first
 #            or is compiled with the path of: what its tests start (engine_cli's engine-host,
-#            platform's probes). A link builds what it links and a start builds nothing, so
-#            `tools/dev.ps1 build -Affected` names these beside the tests (roadmap T264). A test
-#            that starts an executable of its own says so on its module's test target with
-#            add_dependencies, where the executable is declared.
+#            platform's probes; roadmap T264). A test that starts an executable says so on its
+#            module's test target with add_dependencies, where the executable is declared, and
+#            that edge is what builds it; `tools/dev.ps1 build -Affected` and `affected` name
+#            these targets beside the tests, which adds to the build only a start named by
+#            $<TARGET_FILE:...> alone (the tree has none today).
 # What a test reads at run time from the source tree (content/, tools/ scripts) is not a build
 # edge; tools/lib/Affected.psm1 finds those from the sources' text when it runs, so an edit that
 # adds a reference is seen without a configure.
@@ -219,8 +220,8 @@ function(_engine_test_reach_target t)
 
     # What it starts (roadmap T264): of those edges, the two that mean "runs it" — a target it
     # builds first (add_dependencies) and one whose path it is compiled with ($<TARGET_FILE:...>) —
-    # when that target is an executable or a library loaded at run time. A link builds what it
-    # links; a start does not, so `tools/dev.ps1 build -Affected` names these beside the tests. A
+    # when that target is an executable or a library loaded at run time. add_dependencies builds
+    # it with this target already; the list is what `tools/dev.ps1 build -Affected` names. A
     # host tool (engine_host_tool: the shader meter every shader target builds first) is the
     # build's, not a test's, and is left out.
     get_property(_added TARGET ${t} PROPERTY MANUALLY_ADDED_DEPENDENCIES)

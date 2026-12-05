@@ -185,21 +185,25 @@ per-build figures were taken with a job object instead. It is not run by the gat
   whose three flights would double `engine_view`'s run.
 - **It builds only what those tests need** (since 2026-10-20, roadmap T68): each affected module's
   library, test executable and bench, the apps among them, every app when the tools' own tests run
-  (they start them; [local Linux](local-linux.md#build--affected)), and **by name, what each
-  selected module's tests start** (roadmap T264): the row's `test_reach.starts` in `modules.json`,
-  every executable or run-time library its test target, its bench or (for an app) the app builds
-  first (`add_dependencies`) or is compiled with the path of (`$<TARGET_FILE:...>`), through the
-  same closure the test edges walk, host tools left out (`cmake/EngineTestReach.cmake`). A link
-  builds what it links; a start builds nothing, so a probe a selected test runs was left to
-  whatever happened to depend on it. **A test that starts an executable of its own says so where
-  the executable is declared**, with `add_dependencies` on its module's test target:
-  `platform.error_mode` is `add_test(... COMMAND engine_platform_error_mode_probe)`, and
-  `core/platform/CMakeLists.txt` adds the probe to `engine_platform_tests`' dependencies beside
-  it, so a selection that holds `platform` names the probe in its build list (on 2026-12-02 it
-  was selected and read Not Run, in a tree that had the listing below; `tools.affected` holds the
-  edge with a fixture in which one module's tests start another's executable). Behind that,
-  **every target a selected test's command runs whose file is named after the target** (roadmap
-  T225), for a command that names a target no start declares. Those come from CTest's own listing
+  (they start them; [local Linux](local-linux.md#build--affected)), and **what each selected
+  module's tests start** (roadmap T264). **A test that starts an executable says so where the
+  executable is declared**, with `add_dependencies` on its module's test target, and that build
+  edge is what builds it: `platform.error_mode` is `add_test(... COMMAND
+  engine_platform_error_mode_probe)`, and `core/platform/CMakeLists.txt` adds the probe to
+  `engine_platform_tests`' dependencies beside it, so whatever builds that test target builds the
+  probe. On 2026-12-02 the probe had no such edge, its test was selected and read Not Run, in a
+  tree that had the listing below; why the listing missed it then is not known. The started
+  targets also reach `modules.json` as the row's `test_reach.starts` (`cmake/EngineTestReach.cmake`:
+  every executable or run-time library its test target, its bench or, for an app, the app builds
+  first or is compiled with the path of, `$<TARGET_FILE:...>`, through the closure the test edges
+  walk, host tools left out), and the build list and `affected`'s output name them. That list
+  builds nothing the edges do not, except a start named only by `$<TARGET_FILE:...>` with no
+  `add_dependencies`, which the tree does not have today. `tools.affected` holds both halves: a
+  fixture in which one module's tests start another's executable, and, on the configured tree CTest
+  names to it, that every target a module's test runs (`Get-TestHelperTargets` over the listing) is
+  the module's own or among its starts, which fails on `platform.error_mode` with the edge taken
+  out. Behind them, **every target a selected test's command runs whose file is named after the
+  target** (roadmap T225). Those come from CTest's own listing
   (`Get-TestHelperTargets`), which writes a target's file into the command whether it is built or
   not: every argument that is an absolute path under the build directory and whose file name is a
   target counts, which is also how a script's test names one by `$<TARGET_FILE:...>`, and CMake's

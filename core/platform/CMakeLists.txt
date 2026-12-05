@@ -43,8 +43,9 @@ endif()
 # The error mode a test is created with (roadmap T218): a test of its own, whose process is the one
 # CTest creates, reading the mode it inherited before anything of the engine's runs. It links no
 # engine module (the platform module sets the mode before main), so it has no test main of its own.
-# The module's tests start it, so its test target says so (roadmap T264): modules.json's
-# `test_reach.starts` then names it and `tools/dev.ps1 build -Affected` builds it with them.
+# The module's tests start it, so its test target builds it first (roadmap T264): whatever builds
+# engine_platform_tests, `tools/dev.ps1 build -Affected` among them, builds the probe, and
+# modules.json's `test_reach.starts` names it.
 if(TARGET engine_platform_tests AND WIN32)
   add_executable(engine_platform_error_mode_probe tests/error_mode_probe_main.cpp)
   engine_apply_warnings(engine_platform_error_mode_probe)

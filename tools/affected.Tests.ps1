@@ -7,12 +7,18 @@
 .DESCRIPTION
   The rule decides which tests an agent runs before handing a branch back, so a hole in it is a
   defect that reaches the merge gate unseen. It is tested as a rule over a small module graph
-  written here — nothing reads the tree or git.
+  written here — nothing reads git. One section reads a configured tree, when it is named (CTest
+  names its own): every target a module's test runs is the module's own or one its tests declare
+  they start (roadmap T264); without -BuildDir that section says it is skipped.
 
-      pwsh tools/affected.Tests.ps1
+      pwsh tools/affected.Tests.ps1 [-BuildDir build/<preset> -CtestExe <ctest> -NinjaExe <ninja>]
 #>
 [CmdletBinding()]
-param()
+param(
+  [string]$BuildDir = '',
+  [string]$CtestExe = '',
+  [string]$NinjaExe = ''
+)
 
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib/Affected.psm1') -Force
@@ -277,6 +283,51 @@ Test-That 'with the edge''s line taken out the probe is not built (what T264 fou
 Test-That 'a start this tree has no target for (a Windows probe on Linux) is not asked for, and no graph adds nothing' {
   -not ((Get-AffectedTargets -Modules @('gfx') -Graph $graph -Available @('engine_gfx', 'engine_gfx_tests')) -contains 'engine_physics_probe') -and
   ((Get-AffectedTargets -Modules @('gfx') -Available $startNinja) -join ',') -eq 'engine_gfx,engine_gfx_tests'
+}
+
+# The configured tree (T264): the fixture above holds the rule, and this holds the declarations.
+# Every target a test named `<m>`, `<m>.<part>` or `bench.<m>` runs, read from CTest's own listing
+# as T225 reads it, is `<m>`'s library, archive, tests or bench, or is in `<m>`'s
+# `test_reach.starts`: so a module test that runs an executable of its own with no add_dependencies
+# on its test target (platform.error_mode before T264) fails here, by name. A test that is no
+# module's (tools.*, the lint, build.*) is not read. Skipped, and saying so, without a tree.
+Write-Host 'the configured tree: what each module''s tests run is its own or a start it declares'
+$treeReady = $BuildDir -and $CtestExe -and $NinjaExe -and ((Split-Path -Leaf $NinjaExe) -match '(?i)^ninja(\.exe)?$') -and
+             (Test-Path -LiteralPath (Join-Path $BuildDir 'modules.json')) -and (Test-Path -LiteralPath (Join-Path $BuildDir 'CTestTestfile.cmake'))
+if (-not $treeReady) {
+  Write-Host '  skipped: no configured Ninja tree named (-BuildDir, -CtestExe, -NinjaExe; CTest passes its own)'
+} else {
+  $tree = Get-Content -LiteralPath (Join-Path $BuildDir 'modules.json') -Raw | ConvertFrom-Json
+  $treeListing = (& $CtestExe --test-dir $BuildDir --show-only=json-v1 2>$null) -join "`n"
+  $listingCode = $LASTEXITCODE
+  $treeTargets = @(ConvertFrom-NinjaTargets -Lines @(& $NinjaExe -C $BuildDir -t targets all 2>$null))
+  $ninjaCode = $LASTEXITCODE
+  Test-That 'CTest lists the tree''s tests and ninja its targets' { $listingCode -eq 0 -and $ninjaCode -eq 0 -and $treeTargets.Count -gt 0 }
+  $own = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+  foreach ($treeRow in @($tree.modules)) {
+    $treeSet = New-Object System.Collections.Generic.HashSet[string] ([StringComparer]::Ordinal)
+    foreach ($treeTarget in @("engine_$($treeRow.name)", "engine_$($treeRow.name)_impl", "engine_$($treeRow.name)_tests", "engine_$($treeRow.name)_bench")) { [void]$treeSet.Add($treeTarget) }
+    $treeStarts = $treeRow.test_reach.PSObject.Properties['starts']
+    if ($treeStarts) { foreach ($treeStart in @($treeStarts.Value)) { if ($treeStart) { [void]$treeSet.Add([string]$treeStart) } } }
+    $own[[string]$treeRow.name] = $treeSet
+  }
+  $strays = New-Object System.Collections.Generic.List[string]
+  $read = 0
+  if ($listingCode -eq 0 -and $treeListing.Trim()) {
+    foreach ($treeTest in @(($treeListing | ConvertFrom-Json).tests)) {
+      if (-not $treeTest) { continue }
+      $treeTestName = [string]$treeTest.name
+      $treeModule = if ($treeTestName -match '^bench\.(.+)$') { $Matches[1] } else { ($treeTestName -split '\.')[0] }
+      if (-not $own.ContainsKey($treeModule)) { continue }
+      $read++
+      $treeOne = @{ kind = 'ctestInfo'; tests = @($treeTest) } | ConvertTo-Json -Depth 32
+      foreach ($treeHelper in @(Get-TestHelperTargets -Json $treeOne -Filter $null -Available $treeTargets -BuildDir $BuildDir)) {
+        if (-not $own[$treeModule].Contains($treeHelper)) { $strays.Add("$treeTestName runs $treeHelper, which is not ${treeModule}'s own target and not in its test_reach.starts") }
+      }
+    }
+  }
+  foreach ($stray in $strays) { Write-Host "       $stray" }
+  Test-That "every target the tree's $read module tests run is the module's own or a start it declares" { $read -gt 0 -and $strays.Count -eq 0 }
 }
 
 # Never too little: whatever a module's tests reach, a change there selects them.

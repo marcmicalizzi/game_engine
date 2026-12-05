@@ -758,8 +758,10 @@ function Get-AffectedTargets {
     `test_reach.starts` (roadmap T264): the executables and run-time libraries its test target,
     its bench or an app builds first or is compiled with the path of, which
     cmake/EngineTestReach.cmake reads where the start is declared. `platform.error_mode` runs a
-    probe of its own; platform's test target names it with add_dependencies, so a selection that
-    holds platform builds the probe by name. A row with no `starts` (a tree configured before
+    probe of its own; platform's test target names it with add_dependencies, and that edge is what
+    builds it with engine_platform_tests. The list names such targets in the build list and in
+    `affected`'s output, and adds to the build only a start named by $<TARGET_FILE:...> with no
+    add_dependencies (none in the tree today). A row with no `starts` (a tree configured before
     T264) adds nothing.
 
     -Helpers (Get-TestHelperTargets) adds the executables a selected test's command runs that no
