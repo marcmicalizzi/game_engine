@@ -67,7 +67,7 @@ toolchain the hosted job uses — the four Linux presets, warnings-as-errors on 
 minutes (once warm) instead of a queue, and no dependency on GitHub answering:
 
 ```powershell
-tools/linux-build.ps1 [-Preset all|<name>] [-Test] [-Filter <regex>] [-Jobs 8] [-Shell] [-Rebuild] [-Prune] [-NoWait] [-Offline]
+tools/linux-build.ps1 [-Preset all|<name>] [-Test] [-Filter <regex>] [-Repeat <n>] [-Jobs 8] [-Shell] [-Rebuild] [-Prune] [-NoWait] [-Offline]
 ```
 
 Run it before pushing anything that touches C++: MSVC forgives a long list of things GCC and Clang

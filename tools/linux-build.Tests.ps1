@@ -313,7 +313,7 @@ Test-That 'the counters are read on both sides of the build, and the two lines p
 }
 Test-That 'a failed build still ends the run with its status, after the statistics and before the tests' {
   $exit = Find-Line '^if \[ "\$build_status" -ne 0 \]; then exit "\$build_status"; fi$'
-  $exit -gt (Find-Line '^ccache_report ') -and $exit -lt (Find-Line '^ctest --preset linux-clang-debug -R ''flora\|docs''$') -and
+  $exit -gt (Find-Line '^ccache_report ') -and $exit -lt (Find-Line '^exec ctest --preset linux-clang-debug -R "\$1"$') -and
     $lines[0] -eq 'set -eo pipefail'
 }
 Test-That 'the statistics are a difference of counters, never a zeroing of the machine''s' {
@@ -328,6 +328,175 @@ Test-That 'without -Rebuild nothing is removed' {
   $s = Get-PresetScript -Name 'linux-gcc-release' -FetchCacheArgs 'x'
   $s -notmatch 'find /src/build' -and $s -notmatch 'rm -rf'
 }
+
+# --- the test filter reaches CTest as one argument (roadmap T299) ------------------------------------
+#
+# Until 2026-12-05 the filter was spliced into the container's bash script between single quotes, so
+# a filter holding a quote ended the quoting and the rest ran as commands, and the run's status was
+# the last command's. The cases are over the argument list the tool hands docker, as text: nothing
+# here starts docker or a shell. The container's bash is stood in for by a reader of the shell's
+# grammar that runs nothing: it splits a command list the way bash would (quotes, backslashes,
+# separators) and reports anything bash would act on beyond plain words.
+
+function ConvertFrom-ShellText([string]$Text, [string[]]$Positional = @()) {
+  <# The commands bash would run for $Text, each as its words after quote removal, with $0..$9 and
+     ${0}..${9} expanded from $Positional; and in Other everything else bash would act on (a command
+     or other substitution, an unquoted expansion, which bash splits and globs, a redirection, a
+     subshell, a comment, an unterminated quote). Nothing is run. #>
+  $st = @{ Words = New-Object System.Collections.Generic.List[string]; Word = New-Object System.Text.StringBuilder; InWord = $false
+           Commands = New-Object System.Collections.Generic.List[object]; Other = New-Object System.Collections.Generic.List[string] }
+  $endWord = { if ($st.InWord) { $st.Words.Add($st.Word.ToString()); [void]$st.Word.Clear(); $st.InWord = $false } }
+  $endCommand = { & $endWord; if ($st.Words.Count -gt 0) { $st.Commands.Add([string[]]$st.Words.ToArray()); $st.Words.Clear() } }
+  # A $ at $i: the characters it consumes, appending a positional parameter's value or noting Other.
+  $dollar = {
+    param([int]$i, [bool]$quoted)
+    $next = if ($i + 1 -lt $Text.Length) { $Text[$i + 1] } else { [char]0 }
+    $digit = $null; $used = 1
+    if ($next -match '[0-9]') { $digit = [int]"$next"; $used = 2 }
+    elseif ($next -eq '{' -and $i + 3 -lt $Text.Length -and $Text[$i + 2] -match '[0-9]' -and $Text[$i + 3] -eq '}') { $digit = [int]"$($Text[$i + 2])"; $used = 4 }
+    elseif ($next -eq '(') { $st.Other.Add('command substitution $(') ; return 2 }
+    elseif ("$next" -match '[A-Za-z_{?@*#$!-]') { $st.Other.Add("expansion `$$next"); return 2 }
+    else { [void]$st.Word.Append('$'); $st.InWord = $true; return 1 }
+    if (-not $quoted) { $st.Other.Add("unquoted expansion of `$$digit") }
+    if ($digit -lt $Positional.Count) { [void]$st.Word.Append($Positional[$digit]) }
+    $st.InWord = $true
+    return $used
+  }
+  $i = 0
+  while ($i -lt $Text.Length) {
+    $c = $Text[$i]
+    if ($c -eq ' ' -or $c -eq "`t") { & $endWord; $i++; continue }
+    if ($c -eq "`n" -or $c -eq ';' -or $c -eq '&' -or $c -eq '|') { & $endCommand; $i++; continue }
+    if ($c -eq '<' -or $c -eq '>') { $st.Other.Add("redirection $c"); & $endWord; $i++; continue }
+    if ($c -eq '(' -or $c -eq ')') { $st.Other.Add("subshell $c"); & $endWord; $i++; continue }
+    if ($c -eq '#' -and -not $st.InWord) {
+      $st.Other.Add('comment')
+      while ($i -lt $Text.Length -and $Text[$i] -ne "`n") { $i++ }
+      continue
+    }
+    if ($c -eq [char]96) { $st.Other.Add('command substitution `'); $i++; continue }
+    if ($c -eq '\') {
+      if ($i + 1 -lt $Text.Length -and $Text[$i + 1] -ne "`n") { [void]$st.Word.Append($Text[$i + 1]); $st.InWord = $true }
+      $i += 2; continue
+    }
+    if ($c -eq [char]39) {
+      $close = $Text.IndexOf([char]39, $i + 1)
+      if ($close -lt 0) { $st.Other.Add('unterminated single quote'); break }
+      [void]$st.Word.Append($Text.Substring($i + 1, $close - $i - 1)); $st.InWord = $true
+      $i = $close + 1; continue
+    }
+    if ($c -eq '"') {
+      $st.InWord = $true
+      $i++
+      $closed = $false
+      while ($i -lt $Text.Length) {
+        $d = $Text[$i]
+        if ($d -eq '"') { $closed = $true; $i++; break }
+        if ($d -eq '\' -and $i + 1 -lt $Text.Length -and "$($Text[$i + 1])" -match '[$`"\\\n]') {
+          if ($Text[$i + 1] -ne "`n") { [void]$st.Word.Append($Text[$i + 1]) }
+          $i += 2; continue
+        }
+        if ($d -eq '$') { $i += (& $dollar $i $true); continue }
+        if ($d -eq [char]96) { $st.Other.Add('command substitution `'); $i++; continue }
+        [void]$st.Word.Append($d); $i++
+      }
+      if (-not $closed) { $st.Other.Add('unterminated double quote'); break }
+      continue
+    }
+    if ($c -eq '$') { $i += (& $dollar $i $false); continue }
+    [void]$st.Word.Append($c); $st.InWord = $true; $i++
+  }
+  & $endCommand
+  return [pscustomobject]@{ Commands = $st.Commands.ToArray(); Other = $st.Other.ToArray() }
+}
+
+# The test step bash would run from a docker argument list: the script is the element after -lc,
+# its positional parameters the elements after the script ($0 first), and the step is the script
+# from its ctest line to the end.
+function Read-TestStep([string[]]$runArgs) {
+  $at = [Array]::IndexOf($runArgs, '-lc')
+  $text = $runArgs[$at + 1]
+  $m = [regex]::Match($text, '(?m)^(exec )?ctest --preset ')
+  if (-not $m.Success) { throw 'the script has no ctest line' }
+  $positional = if ($runArgs.Count -gt $at + 2) { [string[]]$runArgs[($at + 2)..($runArgs.Count - 1)] } else { [string[]]@() }
+  return ConvertFrom-ShellText -Text $text.Substring($m.Index) -Positional $positional
+}
+function Test-SameList([object[]]$a, [object[]]$b) {
+  if ($a.Count -ne $b.Count) { return $false }
+  for ($k = 0; $k -lt $a.Count; $k++) { if (-not ([string]$a[$k] -ceq [string]$b[$k])) { return $false } }
+  return $true
+}
+
+# A single quote, a double quote, a semicolon, $(, a backtick, a comment and a newline, ending in a
+# backslash: every way the old splice let text out of its quotes, and the Windows command line's one
+# trap (a backslash before the closing quote).
+$q1 = [string][char]39; $q2 = [string][char]34; $bt = [string][char]96
+$hostileFilter = '^tools\.(lint|docs)' + $q1 + '; echo ' + $q2 + 'one $(echo two) ' + $bt + 'echo three' + $bt + $q2 + ' #' + "`n" + 'echo four ' + $q1 + '\'
+$t299Base = Get-BuildContainerArgs -SrcVolume s -DepsVolume d -RoleLabel l -Role build
+function Get-T299RunArgs([string]$filter, [int]$repeat = 0, [switch]$NoTest) {
+  Get-PresetRunArgs -ContainerName c -BuildContainerArgs $t299Base -Image img -Name 'linux-clang-minimal' -Test:(-not $NoTest) `
+                    -Filter $filter -Repeat $repeat -FetchCacheArgs '-DENGINE_FETCH_CACHE=/fetch'
+}
+
+Test-That 'T299: the reader sees the old splice of that filter, as text, run more than ctest' {
+  # The line as Get-PresetScript wrote it before 2026-12-05: the "before", never run.
+  $old = ConvertFrom-ShellText -Text "ctest --preset linux-clang-minimal -R '$hostileFilter'"
+  $old.Commands.Count -gt 1 -and $old.Other.Count -gt 0
+}
+Test-That 'T299: a filter holding quotes, a semicolon, $(, a backtick and a newline reaches ctest as one argument, and nothing else runs' {
+  $step = Read-TestStep (Get-T299RunArgs $hostileFilter 3)
+  $step.Other.Count -eq 0 -and $step.Commands.Count -eq 1 -and
+    (Test-SameList $step.Commands[0] @('exec', 'ctest', '--preset', 'linux-clang-minimal', '-R', $hostileFilter, '--repeat', 'until-fail:3'))
+}
+Test-That 'T299: the filter is the list''s last element, after bash as $0, and the only one that differs from a plain filter''s list' {
+  $a = Get-T299RunArgs $hostileFilter
+  $b = Get-T299RunArgs '^tools\.'
+  $a.Count -eq $b.Count -and (Test-SameList $a[0..($a.Count - 2)] $b[0..($b.Count - 2)]) -and $a[-1] -ceq $hostileFilter -and
+    $a[-2] -ceq 'bash' -and $a[-3].StartsWith('set -eo pipefail') -and $a[-4] -ceq '-lc' -and $a[-5] -ceq 'bash' -and $a[-6] -ceq 'img' -and
+    (Test-SameList $a[0..2] @('run', '--name', 'c')) -and (Test-SameList $a[3..($a.Count - 7)] $t299Base)
+}
+Test-That 'T299: no filter hands no positional parameter and writes no -R; without -Test there is no ctest and no filter' {
+  $none = Get-T299RunArgs ''
+  $noTest = Get-T299RunArgs $hostileFilter -NoTest
+  $step = Read-TestStep $none
+  $none[-2] -ceq '-lc' -and $step.Other.Count -eq 0 -and (Test-SameList $step.Commands[0] @('exec', 'ctest', '--preset', 'linux-clang-minimal')) -and
+    $noTest[-2] -ceq '-lc' -and $noTest[-1] -notmatch 'ctest' -and -not ($noTest -ceq $hostileFilter)
+}
+Test-That 'T299: the test step is the script''s last line and an exec, so the container''s exit status is CTest''s own' {
+  $text = (Get-T299RunArgs '^tools\.' 2)[-3]
+  $all = @($text -split "`n")
+  $all[0] -eq 'set -eo pipefail' -and $all[-1] -ceq 'exec ctest --preset linux-clang-minimal -R "$1" --repeat until-fail:2' -and
+    @($all | Where-Object { $_ -match 'ctest --preset' }).Count -eq 1
+}
+Test-That 'T299: the module refuses a preset name that is not a plain name, a job count under 1 and a negative repeat' {
+  $refused = 0
+  foreach ($bad in @({ Get-PresetScript -Name 'linux-clang-debug;x' -FetchCacheArgs 'x' }, { Get-PresetScript -Name 'linux clang' -FetchCacheArgs 'x' },
+                     { Get-PresetScript -Name 'linux-clang-debug' -Jobs 0 -FetchCacheArgs 'x' }, { Get-PresetScript -Name 'linux-clang-debug' -Repeat -1 -FetchCacheArgs 'x' })) {
+    try { & $bad | Out-Null } catch { $refused++ }
+  }
+  $refused -eq 4
+}
+Test-That 'T299: the presets -Preset accepts are CMakePresets.json''s visible linux- configure presets' {
+  $names = Get-LinuxPresetNames -PresetsJson ([IO.File]::ReadAllText((Join-Path $PSScriptRoot '../CMakePresets.json')))
+  $sample = Get-LinuxPresetNames -PresetsJson '{"configurePresets":[{"name":"base","hidden":true},{"name":"linux-hidden","hidden":true},{"name":"linux-a"},{"name":"msvc-debug"}]}'
+  ($names -ccontains 'linux-clang-debug') -and ($names -ccontains 'linux-server') -and -not ($names -ccontains 'msvc-debug') -and
+    @($names | Where-Object { $_ -notmatch '^linux-[a-z0-9-]+$' }).Count -eq 0 -and (Test-SameList $sample @('linux-a'))
+}
+# The one passage the list itself cannot show: PowerShell writing a Windows command line for a native
+# program, which parses it back by the C runtime's rules as docker's does. A child pwsh stands in for
+# docker and prints, base64, the last argument its runtime parsed. Quotes, backslashes, a backslash
+# before the end and a newline, and nothing a shell would run.
+$argvDir = Join-Path ([IO.Path]::GetTempPath()) "engine-linux-argv-$([guid]::NewGuid().ToString('N'))"
+New-Item -ItemType Directory -Force -Path $argvDir | Out-Null
+$argvEcho = Join-Path $argvDir 'last-argument.ps1'
+Set-Content -LiteralPath $argvEcho -Encoding ascii -Value '[Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(([Environment]::GetCommandLineArgs())[-1])))'
+Test-That 'T299: handed to a native program as linux-build.ps1 hands docker its arguments, quotes, backslashes and a newline arrive as one argument' {
+  $PSNativeCommandArgumentPassing = 'Standard'
+  $sent = 'a' + $q2 + 'b c' + $q1 + 'd\' + $q2 + 'e\\ f' + "`n" + 'g h\'
+  $back = & pwsh -NoProfile -File $argvEcho $sent
+  $LASTEXITCODE -eq 0 -and [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String("$back".Trim())) -ceq $sent
+}
+Remove-Item -Recurse -Force $argvDir -ErrorAction SilentlyContinue
 
 # --- the source sync: a file that vanished mid-sync is a warning (rsync's exit 24) ----------------
 
@@ -814,6 +983,27 @@ Test-That 'docker unreachable: one line, exit 1, no stack trace' {
   # Linux CI container), the not-on-PATH line. Either is one line.
   $r = Invoke-Script @('-Prune', '-Stale', '-WhatIf') @{ DOCKER_HOST = 'tcp://127.0.0.1:9'; DOCKER_CONTEXT = $null }
   (Test-OneLine $r) -and $r.Lines[0] -match 'docker'
+}
+# What the script splices into the container's line is held before docker is asked anything
+# (roadmap T299). Each refusal is one line, exit 1, naming the parameter.
+Test-That 'T299: a preset that is not a Linux preset of CMakePresets.json: one line, exit 1' {
+  $a = Invoke-Script @('-Preset', 'linux-nope', '-Test')
+  $b = Invoke-Script @('-Preset', 'msvc-debug')
+  $c = Invoke-Script @('-Preset', 'linux-clang-debug x')
+  (Test-OneLine $a) -and $a.Lines[0] -match '-Preset' -and $a.Lines[0] -match 'linux-clang-debug' -and (Test-OneLine $b) -and (Test-OneLine $c)
+}
+Test-That 'T299: -Jobs and -Repeat that are not positive integers: one line, exit 1' {
+  $r = @(@('-Preset', 'linux-clang-debug', '-Jobs', '0'), @('-Preset', 'linux-clang-debug', '-Jobs', '2.5'),
+         @('-Preset', 'linux-clang-debug', '-Test', '-Repeat', '0'), @('-Preset', 'linux-clang-debug', '-Test', '-Repeat', 'x'),
+         @('-Preset', 'linux-clang-debug', '-Test', '-Repeat', '-3')) | ForEach-Object { Invoke-Script $_ }
+  @($r | Where-Object { -not (Test-OneLine $_) }).Count -eq 0 -and $r[0].Lines[0] -match '-Jobs' -and $r[2].Lines[0] -match '-Repeat'
+}
+Test-That 'T299: -Filter or -Repeat without -Test, and a -Base that begins with a dash: one line, exit 1' {
+  $f = Invoke-Script @('-Preset', 'linux-clang-debug', '-Filter', 'tools')
+  $n = Invoke-Script @('-Preset', 'linux-clang-debug', '-Repeat', '3')
+  $b = Invoke-Script @('-Docs', '-Base', '--output=x')
+  (Test-OneLine $f) -and $f.Lines[0] -match '-Filter is a -Test option' -and (Test-OneLine $n) -and $n.Lines[0] -match '-Repeat is a -Test option' -and
+    (Test-OneLine $b) -and $b.Lines[0] -match '-Base'
 }
 
 # --- report ---------------------------------------------------------------------------------------------

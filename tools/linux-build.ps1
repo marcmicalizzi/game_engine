@@ -4,7 +4,7 @@
   Build and test the Linux presets in a container, from a Windows checkout.
 
 .DESCRIPTION
-  tools/linux-build.ps1 [-Preset <name>|all] [-Test] [-Filter <regex>] [-Jobs <n>]
+  tools/linux-build.ps1 [-Preset <name>|all] [-Test [-Filter <regex>] [-Repeat <n>]] [-Jobs <n>]
                         [-Shell] [-Rebuild] [-Docs [-Base <rev>]] [-Sync:$false]
                         [-NoWait] [-Offline]
   tools/linux-build.ps1 -Prune [-Stale [-KeepUnknown] [-Base <rev>]] [-WhatIf]
@@ -39,7 +39,8 @@
 
   Presets: linux-clang-debug, linux-gcc-release, linux-clang-minimal, linux-clang-no-ecs, or
   `all` for the four in that order — the same four, in the same order, as ci.yml's matrix.
-  Any other Linux preset in CMakePresets.json works too (linux-clang-asan, for instance).
+  Any other Linux preset in CMakePresets.json works too (linux-clang-asan, for instance); a name
+  that is not one of its visible `linux-` configure presets is refused in one line.
 
   The two **headless** presets — linux-server and linux-server-debug, which set
   ENGINE_WINDOW_BACKENDS=none for the Sandy Bridge GPU server — are built in the Dockerfile's
@@ -48,8 +49,14 @@
 
   Commands:
     -Test         also run CTest for the preset after the build (build alone is the default).
-    -Filter       a regex on test names, passed to `ctest -R`.
-    -Jobs         parallel compile jobs; default 8. See "Why eight" in docs/ci/local-linux.md.
+    -Filter       with -Test: a regex on test names, passed to `ctest -R` as one argument whatever
+                  it holds. It is handed to the container's bash as a positional parameter and
+                  read as "$1"; it never becomes part of a shell line (docs/ci/local-linux.md,
+                  "How the filter reaches CTest").
+    -Repeat       with -Test: run each selected test up to <n> times, stopping at its first
+                  failure (CTest's --repeat until-fail:<n>). A positive integer.
+    -Jobs         parallel compile jobs, a positive integer; default 8. See "Why eight" in
+                  docs/ci/local-linux.md.
     -Rebuild      delete build/<preset> inside the volume first, all but ninja's .ninja_log and
                   .ninja_deps. Downloaded dependencies live in a separate volume and survive, and
                   with ninja's records kept their objects are not compiled again.
@@ -112,7 +119,10 @@ param(
   [string]$Preset = 'all',
   [switch]$Test,
   [string]$Filter,
-  [int]$Jobs = 8,
+  # Both counts are taken as text and held to digits below, so that 2.5 or 8x is refused in one line
+  # rather than rounded or bound as a PowerShell error.
+  [string]$Repeat = '',
+  [string]$Jobs = '8',
   [switch]$Shell,
   [switch]$Rebuild,
   [switch]$Docs,
@@ -129,6 +139,11 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+# Every argument reaches docker as the string it is: quotes and backslashes escaped for the
+# Windows command line, which docker's own parser reads back. A caller's session set to 'Legacy'
+# would hand docker a filter holding a double quote garbled or split in two; this script's scope does not
+# inherit that (docs/ci/local-linux.md, "How the filter reaches CTest").
+$PSNativeCommandArgumentPassing = 'Standard'
 Import-Module (Join-Path $PSScriptRoot 'lib/MachineLock.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'lib/LinuxVolumes.psm1') -Force
 
@@ -416,8 +431,8 @@ function Invoke-Preset([string]$name) {
   # per preset, because a Debug tree cannot share one with a Release tree. Every compile goes
   # through ccache into the machine-wide /ccache, so an object any checkout has compiled with the
   # same command is not compiled again. The script itself — configure, build, the cache's two
-  # lines, the tests — is Get-PresetScript in tools/lib/LinuxVolumes.psm1.
-  $runScript = Get-PresetScript -Name $name -Jobs $Jobs -Test:$Test -Filter $Filter -Rebuild:$Rebuild -FetchCacheArgs $FetchCacheArgs
+  # lines, the tests — is Get-PresetScript in tools/lib/LinuxVolumes.psm1, and the whole argument
+  # list Get-PresetRunArgs, which hands the test filter to bash as an argument of its own.
 
   # A headless preset is built where no display development package exists, so `none` is verified
   # rather than merely configured. Ensure-Image is idempotent and cheap once the image is there.
@@ -425,10 +440,12 @@ function Invoke-Preset([string]$name) {
   Ensure-Image $target
   $image = Get-ImageTag $target
 
-  Write-Step "$name (jobs=$Jobs, container $target$(if ($Test) { ', with tests' })$(if ($Offline) { ', no network' }))"
+  Write-Step "$name (jobs=$JobCount, container $target$(if ($Test) { ', with tests' })$(if ($RepeatCount -gt 0) { ", each up to $RepeatCount times" })$(if ($Offline) { ', no network' }))"
   $started = [DateTime]::UtcNow
   $script:CurrentContainer = "engine-linux-$VolumeId-$PID-$name"
-  $runArgs = @('run', '--name', $script:CurrentContainer) + (Get-RunArgs 'build') + @($image, 'bash', '-lc', $runScript)
+  $runArgs = Get-PresetRunArgs -ContainerName $script:CurrentContainer -BuildContainerArgs (Get-RunArgs 'build') -Image $image `
+                               -Name $name -Jobs $JobCount -Test:$Test -Filter $Filter -Repeat $RepeatCount -Rebuild:$Rebuild `
+                               -FetchCacheArgs $FetchCacheArgs
   # The compiler's diagnostics are the product of this script, so they go to the caller's
   # streams as they arrive. The status therefore cannot be this function's return value — that
   # is its whole output stream — and is left in a script-scoped variable instead.
@@ -669,6 +686,26 @@ if ($LockOnly -gt 0) {
 if ($Stale -and -not $Prune) { Stop-WithLine '-Stale is a -Prune option: tools/linux-build.ps1 -Prune -Stale -WhatIf' }
 if ($KeepUnknown -and -not $Stale) { Stop-WithLine '-KeepUnknown is a -Prune -Stale option' }
 if ($WhatIfPreference -and -not $Prune) { Stop-WithLine '-WhatIf applies to -Prune only; a build has no dry run' }
+
+# What is spliced into the container's script is held to what it documents, before docker is asked
+# anything (docs/ci/local-linux.md, "How the filter reaches CTest"). The rejected value is not
+# echoed: it may hold a newline, and the refusal is one line.
+$KnownPresets = Get-LinuxPresetNames -PresetsJson ([System.IO.File]::ReadAllText((Join-Path $Root 'CMakePresets.json')))
+if ($Preset -ne 'all' -and $Preset -cnotin $KnownPresets) {
+  Stop-WithLine "-Preset is 'all' or a Linux preset of CMakePresets.json: $($KnownPresets -join ', ')"
+}
+if ($Jobs -cnotmatch '\A[1-9][0-9]{0,3}\z') { Stop-WithLine '-Jobs is a count of parallel compile jobs: a positive integer, at most 9999' }
+$JobCount = [int]$Jobs
+if ($PSBoundParameters.ContainsKey('Repeat') -and $Repeat -cnotmatch '\A[1-9][0-9]{0,8}\z') {
+  Stop-WithLine '-Repeat is how many times each test may run: a positive integer'
+}
+$RepeatCount = if ($Repeat) { [int]$Repeat } else { 0 }
+if ($Filter -and -not $Test) { Stop-WithLine '-Filter is a -Test option: tools/linux-build.ps1 -Test -Filter <regex>' }
+if ($RepeatCount -gt 0 -and -not $Test) { Stop-WithLine '-Repeat is a -Test option: tools/linux-build.ps1 -Test -Repeat <n>' }
+if ($Filter -and $Filter.Contains([char]0)) { Stop-WithLine '-Filter holds a NUL character, which no process argument can carry' }
+# -Base reaches only the host's git, as an argument of its own; one that begins with a dash would be
+# read by git as an option.
+if ($Base.StartsWith('-')) { Stop-WithLine '-Base is a revision, and a revision does not begin with a dash' }
 
 Ensure-Docker
 if ($Prune) { Invoke-Prune }

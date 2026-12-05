@@ -33,7 +33,7 @@ shader. This is the compiler-and-CPU half of the gate, moved to where the work h
 ## The command
 
 ```powershell
-pwsh tools/linux-build.ps1 [-Preset <name>|all] [-Test] [-Filter <regex>] [-Jobs <n>]
+pwsh tools/linux-build.ps1 [-Preset <name>|all] [-Test [-Filter <regex>] [-Repeat <n>]] [-Jobs <n>]
                            [-Shell] [-Rebuild] [-Docs [-Base <rev>]] [-Sync:$false]
                            [-NoWait] [-Offline]
 pwsh tools/linux-build.ps1 -Prune [-Stale [-KeepUnknown] [-Base <rev>]] [-WhatIf]
@@ -43,8 +43,9 @@ pwsh tools/linux-build.ps1 -Prune [-Stale [-KeepUnknown] [-Base <rev>]] [-WhatIf
 |---|---|
 | `-Preset` | one preset, or `all` for `linux-clang-debug`, `linux-gcc-release`, `linux-clang-minimal`, `linux-clang-no-ecs` — ci.yml's compile-and-test matrix, in ci.yml's order. Any other Linux preset works too: **`linux-clang-asan` is ci.yml's sanitizer job** (ASan and UBSan, undefined behaviour fatal, leaks reported; [what to run](what-to-run.md#sanitizers)) and is not in `all`, because it is a slower build the merge does not wait for. Default `all`. |
 | `-Test` | run CTest after the build. Without it the run is a compile check. |
-| `-Filter` | a regex on test names, passed through to `ctest -R`. |
-| `-Jobs` | parallel compile jobs. Default 8; see [Why eight jobs](#why-eight-jobs--and-why-the-worry-was-wrong). |
+| `-Filter` | with `-Test`: a regex on test names, passed to `ctest -R` as one argument whatever characters it holds; see [How the filter reaches CTest](#how-the-filter-reaches-ctest). |
+| `-Repeat` | with `-Test`: run each selected test up to `<n>` times, stopping at its first failure (CTest's `--repeat until-fail:<n>`). A positive integer. This is how a case suspected of failing now and then is run twenty times here, rather than by a second command of one's own. |
+| `-Jobs` | parallel compile jobs, a positive integer. Default 8; see [Why eight jobs](#why-eight-jobs--and-why-the-worry-was-wrong). |
 | `-Rebuild` | delete `build/<preset>` inside the volume first, **all but ninja's `.ninja_log` and `.ninja_deps`**. The dependencies' sources are in another volume and survive, so this costs a compile and not a download, and since 2026-11-16 (roadmap T25) it is **the engine's compile, not the third-party code's**: the objects under `/deps/<preset>` survive, and with ninja's two records kept (each edge's command hash, the headers each object read) the regenerated `build.ninja` names the same commands for them and ninja leaves them alone; CMake's cache, every generated file and the engine's own objects go as before. Until then the records went with the tree and every third-party object was compiled again: 1116 edges on 2026-09-24, all 635 third-party ones among them. Measured on 2026-11-16, `linux-clang-debug` on a fresh checkout's volumes: the full build planned 2,557 edges with 766 third-party compiles; the `-Rebuild` after it planned 1,729, and of its first 716 compiles none was a dependency's (the run was cut off by the machine's crash at edge 1,147, so there is no time for it). |
 | `-Shell` | an interactive `bash` in the container with the volumes mounted, for when a failure needs poking at. |
 | `-Docs` | run `tools/docs-gate.sh` and `tools/docs-check.sh` in the container and build nothing; `-Base` is what the gate diffs against (default `main`). See [Running the documentation gate here](#running-the-documentation-gate-here). |
@@ -63,10 +64,62 @@ the status is the first failure: nothing stops early, because a second compiler'
 entire reason for running four of them. 2 means another build held the lock and `-NoWait` was
 given; 3 means a wait for it gave up after four hours. `-Prune` exits 1 if docker refused a
 removal. Docker or git unreachable, or a switch given without the one it belongs to (`-Stale`
-without `-Prune`, `-WhatIf` on a build), is one line on stderr and exit 1, not a PowerShell error
-record.
+without `-Prune`, `-WhatIf` on a build, `-Filter` or `-Repeat` without `-Test`), or a value the
+script would splice into the container's line that is not what its flag documents (below), is one
+line on stderr and exit 1, not a PowerShell error record.
 
 `-Preset all` prints a summary table at the end. One preset prints its own line.
+
+### How the filter reaches CTest
+
+**The filter is an argument of its own from PowerShell to `ctest`, and no shell ever parses it**
+(roadmap T299, 2026-12-05). The container runs `bash -lc <script>`, and until then the script was
+built with the filter spliced in between single quotes, `ctest --preset <p> -R '<filter>'`. A
+filter holding a single quote closed the quoting and the rest of it ran in the container as
+commands; T285's author used exactly that to repeat a case twenty times, and the line it made was
+the one the owner's endpoint protection raised. Because the script's status was its last
+command's, a red CTest followed by anything that succeeded also read green.
+
+Now `Get-PresetRunArgs` (`tools/lib/LinuxVolumes.psm1`) builds the whole `docker run` argument list:
+`... <image> bash -lc <script> bash <filter>`. bash gives the arguments after the script to it as
+`$0` and `$1`, and the script's test step is `exec ctest --preset <p> -R "$1"`: a double-quoted
+parameter expansion is the value as one word, never split, never globbed, and nothing in it is read
+as a quote, a separator or a substitution. The script itself never holds a character of the filter,
+so it is the same text whatever the filter is. An argument rather than an escape, because an escape
+is a second grammar to get right for every character and the argument has none: docker starts the
+command from its argument list without a shell, and bash expands `"$1"` once and does not look
+inside the value.
+
+The one passage that remains is PowerShell writing a Windows command line for `docker.exe`, which
+docker parses back by the C runtime's rules (quotes and backslashes escaped with backslashes). The
+script pins `$PSNativeCommandArgumentPassing = 'Standard'` for its own scope, so a caller's session
+set to `Legacy` cannot garble an argument holding a double quote; `Windows`, the default, quotes
+`docker.exe`'s arguments the same way.
+
+The test step is the script's **last line and an `exec`**, so the container's exit status, and the
+run's, is CTest's own. `-Repeat <n>` adds `--repeat until-fail:<n>` to that line, for the use that
+found the hole.
+
+The other values the script puts into the container's line are held to what they document, before
+Docker is asked anything: **`-Preset`** is `all` or one of CMakePresets.json's visible `linux-`
+configure presets (`Get-LinuxPresetNames`), and the module refuses any name but letters, digits,
+dots, dashes and underscores whoever calls it; **`-Jobs`** and **`-Repeat`** are positive integers,
+read as digits so that `2.5` is refused rather than rounded. **`-Base`** reaches only the host's
+git, as an argument of its own, and is refused if it begins with a dash, which git would read as an
+option. The rest of the line is the script's own constants.
+
+`tools/linux-build.Tests.ps1` holds it over the argument list as text, never through Docker: a filter
+holding a single quote, a double quote, a semicolon, `$(`, a backtick, a comment, a newline and a
+trailing backslash comes out as the list's last element, the only one that differs from a plain
+filter's list, and a reader of the shell's grammar that runs nothing (it splits a command list the
+way bash would and reports any substitution, unquoted expansion, redirection or unterminated quote)
+reads the test step as exactly one command, `exec ctest --preset <p> -R <filter> --repeat
+until-fail:<n>`. The same reader reads the old splice of that filter as more than one command. A
+child `pwsh` standing in for `docker.exe` receives an argument holding quotes, backslashes and a
+newline byte for byte.
+
+`tools/remote-build.ps1` builds its ctest line for the GPU server the old way and has the same hole;
+its mend is roadmap T303.
 
 ## What it does, and the choices worth arguing about
 

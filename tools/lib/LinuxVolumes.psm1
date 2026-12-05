@@ -443,12 +443,21 @@ function Get-PresetScript {
     compiler cache's launcher, build, two lines of cache statistics, then the tests. `set -e`, and
     the build's status is kept across the statistics, so a failed build still ends the run with its
     own status and the tests never run over it (docs/ci/local-linux.md, "The command").
+
+    **The script never holds the test filter's text.** With -Filter the ctest line reads `-R "$1"`
+    and the filter is handed to bash as its first positional parameter (Get-PresetRunArgs), so no
+    character of it is ever parsed as shell: until 2026-12-05 (roadmap T299) it was spliced in
+    between single quotes, and a filter holding a quote ended the quoting and ran the rest as
+    commands. The name and the counts that are spliced are held to what they are: a preset name of
+    letters, digits, dots, dashes and underscores; a job count and a repeat count that are integers.
+    The ctest line is the script's last and an `exec`, so the run's exit status is CTest's own.
   #>
   param(
-    [Parameter(Mandatory)][string]$Name,
-    [int]$Jobs = 8,
+    [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9][A-Za-z0-9._-]*$')][string]$Name,
+    [ValidateRange(1, 4096)][int]$Jobs = 8,
     [switch]$Test,
     [string]$Filter,
+    [ValidateRange(0, [int]::MaxValue)][int]$Repeat = 0,
     [switch]$Rebuild,
     [Parameter(Mandatory)][string]$FetchCacheArgs
   )
@@ -496,11 +505,57 @@ function Get-PresetScript {
   $lines += 'ccache_report /tmp/ccache.before /tmp/ccache.after'
   $lines += 'if [ "$build_status" -ne 0 ]; then exit "$build_status"; fi'
   if ($Test) {
-    $testCmd = "ctest --preset $Name"
-    if ($Filter) { $testCmd += " -R '$Filter'" }
+    # "$1", double-quoted: the parameter's value as one word, never split, never globbed, and its
+    # characters never read as quotes, separators or substitutions. --repeat until-fail:<n> is
+    # -Repeat's (CTest 3.17+): each selected test runs up to <n> times and stops at its first failure.
+    $testCmd = "exec ctest --preset $Name"
+    if ($Filter) { $testCmd += ' -R "$1"' }
+    if ($Repeat -gt 0) { $testCmd += " --repeat until-fail:$Repeat" }
     $lines += $testCmd
   }
   return ($lines -join "`n")
+}
+
+function Get-PresetRunArgs {
+  <#
+  .SYNOPSIS
+    The whole `docker run` argument list for one preset's build container, as linux-build.ps1 hands
+    it to docker: `run --name <container>`, the build container's arguments (Get-BuildContainerArgs),
+    the image, then `bash -lc <script>` (Get-PresetScript) and, with -Test and -Filter, `bash` and
+    the filter as the script's $0 and $1. docker starts the command from this list without a shell,
+    so the filter arrives in bash as one argument and is read only where the script says "$1".
+    A function of its arguments, so tools/linux-build.Tests.ps1 holds the list without a daemon.
+  #>
+  param(
+    [Parameter(Mandatory)][string]$ContainerName,
+    [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$BuildContainerArgs,
+    [Parameter(Mandatory)][string]$Image,
+    [Parameter(Mandatory)][string]$Name,
+    [int]$Jobs = 8,
+    [switch]$Test,
+    [string]$Filter,
+    [int]$Repeat = 0,
+    [switch]$Rebuild,
+    [Parameter(Mandatory)][string]$FetchCacheArgs
+  )
+  $text = Get-PresetScript -Name $Name -Jobs $Jobs -Test:$Test -Filter $Filter -Repeat $Repeat -Rebuild:$Rebuild -FetchCacheArgs $FetchCacheArgs
+  $runArgs = @('run', '--name', $ContainerName) + @($BuildContainerArgs) + @($Image, 'bash', '-lc', $text)
+  if ($Test -and $Filter) { $runArgs += @('bash', $Filter) }
+  return , $runArgs
+}
+
+function Get-LinuxPresetNames {
+  <#
+  .SYNOPSIS
+    The presets linux-build.ps1 -Preset accepts besides `all`: every configure preset of
+    CMakePresets.json (its text, given) that is not hidden and whose name begins `linux-`.
+  #>
+  param([Parameter(Mandatory)][string]$PresetsJson)
+  $doc = $PresetsJson | ConvertFrom-Json
+  $names = @($doc.configurePresets | Where-Object {
+      -not ($_.PSObject.Properties.Name -contains 'hidden' -and $_.hidden) -and "$($_.name)" -like 'linux-*' } |
+    ForEach-Object { "$($_.name)" })
+  return , $names
 }
 
 # **rsync's exit 24 is a warning, not a failure** (2026-11-20): "some files vanished before they
@@ -565,5 +620,5 @@ Export-ModuleMember -Function Get-ShortHash, Get-CheckoutVolumeId, Get-CheckoutV
   ConvertTo-RootKey, Get-VolumeLabels, ConvertFrom-WorktreePorcelain, ConvertFrom-ContainerMounts,
   ConvertFrom-DockerSize, Format-DockerSize, New-VolumeFact, New-CheckoutFact, Get-VolumeVerdict,
   Get-OwnVolumeVerdict, Format-VolumeVerdict, Get-SharedVolume, Get-CcacheMaxSize, Get-BuildContainerArgs,
-  Get-CcacheReportScript, Get-PresetScript, Get-ShaderCacheDir, Get-SyncScript, Get-RsyncVanishedScript,
-  Resolve-SyncStatus
+  Get-CcacheReportScript, Get-PresetScript, Get-PresetRunArgs, Get-LinuxPresetNames, Get-ShaderCacheDir,
+  Get-SyncScript, Get-RsyncVanishedScript, Resolve-SyncStatus
