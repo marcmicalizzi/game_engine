@@ -444,8 +444,10 @@ function Get-PresetScript {
     the build's status is kept across the statistics, so a failed build still ends the run with its
     own status and the tests never run over it (docs/ci/local-linux.md, "The command").
 
-    **The script never holds the test filter's text.** With -Filter the ctest line reads `-R "$1"`
-    and the filter is handed to bash as its first positional parameter (Get-PresetRunArgs), so no
+    **The script never holds the test filter's text.** With -Filter the ctest line reads
+    `-R "${1:?}"` and the filter is handed to bash as its first positional parameter
+    (Get-PresetRunArgs: call that, not this, to run the script; this script run with no $1 stops at
+    the ctest line rather than selecting every test), so no
     character of it is ever parsed as shell: until 2026-12-05 (roadmap T299) it was spliced in
     between single quotes, and a filter holding a quote ended the quoting and ran the rest as
     commands. The name and the counts that are spliced are held to what they are: a preset name of
@@ -453,7 +455,9 @@ function Get-PresetScript {
     The ctest line is the script's last and an `exec`, so the run's exit status is CTest's own.
   #>
   param(
-    [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9][A-Za-z0-9._-]*$')][string]$Name,
+    # \A and \z, not ^ and $: .NET's $ also matches before a final newline, which would let a name
+    # ending in one split the cmake line in two.
+    [Parameter(Mandatory)][ValidatePattern('\A[A-Za-z0-9][A-Za-z0-9._-]*\z')][string]$Name,
     [ValidateRange(1, 9999)][int]$Jobs = 8,
     [switch]$Test,
     [string]$Filter,
@@ -508,8 +512,12 @@ function Get-PresetScript {
     # "$1", double-quoted: the parameter's value as one word, never split, never globbed, and its
     # characters never read as quotes, separators or substitutions. --repeat until-fail:<n> is
     # -Repeat's (CTest 3.17+): each selected test runs up to <n> times and stops at its first failure.
+    # "${1:?}" rather than "$1": a script asked for a filter that is run with no $1, or an empty one
+    # (a caller of this function that skipped Get-PresetRunArgs, or a shell that lost its positional
+    # parameters), stops with bash's own message instead of handing ctest -R "", which selects every
+    # test and reads green. With no filter asked for, there is no -R at all.
     $testCmd = "exec ctest --preset $Name"
-    if ($Filter) { $testCmd += ' -R "$1"' }
+    if ($Filter) { $testCmd += ' -R "${1:?}"' }
     if ($Repeat -gt 0) { $testCmd += " --repeat until-fail:$Repeat" }
     $lines += $testCmd
   }
@@ -523,7 +531,7 @@ function Get-PresetRunArgs {
     it to docker: `run --name <container>`, the build container's arguments (Get-BuildContainerArgs),
     the image, then `bash -lc <script>` (Get-PresetScript) and, with -Test and -Filter, `bash` and
     the filter as the script's $0 and $1. docker starts the command from this list without a shell,
-    so the filter arrives in bash as one argument and is read only where the script says "$1".
+    so the filter arrives in bash as one argument and is read only where the script says "${1:?}".
     A function of its arguments, so tools/linux-build.Tests.ps1 holds the list without a daemon.
   #>
   param(
@@ -553,7 +561,7 @@ function Get-LinuxPresetNames {
   param([Parameter(Mandatory)][string]$PresetsJson)
   $doc = $PresetsJson | ConvertFrom-Json
   $names = @($doc.configurePresets | Where-Object {
-      -not ($_.PSObject.Properties.Name -contains 'hidden' -and $_.hidden) -and "$($_.name)" -like 'linux-*' } |
+      -not ($_.PSObject.Properties.Name -contains 'hidden' -and $_.hidden) -and "$($_.name)" -clike 'linux-*' } |
     ForEach-Object { "$($_.name)" })
   return , $names
 }

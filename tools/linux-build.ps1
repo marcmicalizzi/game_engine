@@ -51,7 +51,7 @@
     -Test         also run CTest for the preset after the build (build alone is the default).
     -Filter       with -Test: a regex on test names, passed to `ctest -R` as one argument whatever
                   it holds. It is handed to the container's bash as a positional parameter and
-                  read as "$1"; it never becomes part of a shell line (docs/ci/local-linux.md,
+                  read as "${1:?}"; it never becomes part of a shell line (docs/ci/local-linux.md,
                   "How the filter reaches CTest").
     -Repeat       with -Test: run each selected test up to <n> times, stopping at its first
                   failure (CTest's --repeat until-fail:<n>). A positive integer.
@@ -144,6 +144,9 @@ Set-StrictMode -Version Latest
 # would hand docker a filter holding a double quote garbled or split in two; this script's scope
 # does not inherit that (docs/ci/local-linux.md, "How the filter reaches CTest").
 $PSNativeCommandArgumentPassing = 'Standard'
+# And a native command's status stays in $LASTEXITCODE: a session with this set true would turn a
+# red ctest in the container into a PowerShell error, exit 1, and skip the rest of `all`.
+$PSNativeCommandUseErrorActionPreference = $false
 Import-Module (Join-Path $PSScriptRoot 'lib/MachineLock.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'lib/LinuxVolumes.psm1') -Force
 

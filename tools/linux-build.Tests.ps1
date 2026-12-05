@@ -8,8 +8,9 @@
   Which volumes a sweep removes is a pure function of the volumes (names, labels, sizes), the
   repository's checkouts (present, main, locked, merged, dirty) and the containers holding volumes,
   so every case writes a machine down and checks the verdicts. **Nothing here talks to a Docker
-  daemon**: the two cases that run the script stop before docker is asked anything, one at argument
-  validation and one with DOCKER_HOST pointed at a port nobody listens on. Nor does anything talk to
+  daemon**: every case that runs the script stops before docker is asked anything, at argument
+  validation, and runs with DOCKER_HOST pointed at a port nobody listens on, so that a validation
+  that regressed fails on the daemon's line instead of reaching one. Nor does anything talk to
   the GPU server: remote-build.ps1's reach step is held to a listener of the test's own on loopback.
 
       pwsh tools/linux-build.Tests.ps1
@@ -313,7 +314,7 @@ Test-That 'the counters are read on both sides of the build, and the two lines p
 }
 Test-That 'a failed build still ends the run with its status, after the statistics and before the tests' {
   $exit = Find-Line '^if \[ "\$build_status" -ne 0 \]; then exit "\$build_status"; fi$'
-  $exit -gt (Find-Line '^ccache_report ') -and $exit -lt (Find-Line '^exec ctest --preset linux-clang-debug -R "\$1"$') -and
+  $exit -gt (Find-Line '^ccache_report ') -and $exit -lt (Find-Line '^exec ctest --preset linux-clang-debug -R "\$\{1:\?\}"$') -and
     $lines[0] -eq 'set -eo pipefail'
 }
 Test-That 'the statistics are a difference of counters, never a zeroing of the machine''s' {
@@ -354,6 +355,11 @@ function ConvertFrom-ShellText([string]$Text, [string[]]$Positional = @()) {
     $digit = $null; $used = 1
     if ($next -match '[0-9]') { $digit = [int]"$next"; $used = 2 }
     elseif ($next -eq '{' -and $i + 3 -lt $Text.Length -and $Text[$i + 2] -match '[0-9]' -and $Text[$i + 3] -eq '}') { $digit = [int]"$($Text[$i + 2])"; $used = 4 }
+    elseif ($next -eq '{' -and $i + 5 -lt $Text.Length -and $Text[$i + 2] -match '[0-9]' -and $Text.Substring($i + 3, 3) -eq ':?}') {
+      # ${N:?}: the value, or, unset or empty, bash prints an error and the script stops there.
+      $digit = [int]"$($Text[$i + 2])"; $used = 6
+      if ($digit -ge $Positional.Count -or -not $Positional[$digit]) { $st.Other.Add('${' + $digit + ':?} unset or empty: bash stops'); return $used }
+    }
     elseif ($next -eq '(') { $st.Other.Add('command substitution $(') ; return 2 }
     elseif ("$next" -match '[A-Za-z_{?@*#$!-]') { $st.Other.Add("expansion `$$next"); return 2 }
     else { [void]$st.Word.Append('$'); $st.InWord = $true; return 1 }
@@ -465,16 +471,30 @@ Test-That 'T299: no filter hands no positional parameter and writes no -R; witho
 Test-That 'T299: the test step is the script''s last line and an exec, so the container''s exit status is CTest''s own' {
   $text = (Get-T299RunArgs '^tools\.' 2)[-3]
   $all = @($text -split "`n")
-  $all[0] -eq 'set -eo pipefail' -and $all[-1] -ceq 'exec ctest --preset linux-clang-minimal -R "$1" --repeat until-fail:2' -and
+  $all[0] -eq 'set -eo pipefail' -and $all[-1] -ceq 'exec ctest --preset linux-clang-minimal -R "${1:?}" --repeat until-fail:2' -and
     @($all | Where-Object { $_ -match 'ctest --preset' }).Count -eq 1
 }
 Test-That 'T299: the module refuses a preset name that is not a plain name, a job count under 1 and a negative repeat' {
   $refused = 0
   foreach ($bad in @({ Get-PresetScript -Name 'linux-clang-debug;x' -FetchCacheArgs 'x' }, { Get-PresetScript -Name 'linux clang' -FetchCacheArgs 'x' },
+                     { Get-PresetScript -Name "linux-clang-debug`n" -FetchCacheArgs 'x' },
                      { Get-PresetScript -Name 'linux-clang-debug' -Jobs 0 -FetchCacheArgs 'x' }, { Get-PresetScript -Name 'linux-clang-debug' -Repeat -1 -FetchCacheArgs 'x' })) {
     try { & $bad | Out-Null } catch { $refused++ }
   }
-  $refused -eq 4
+  $refused -eq 5
+}
+Test-That 'T299: a script asked for a filter and run with no $1, or an empty one, stops at the ctest line instead of selecting every test' {
+  # Get-PresetScript called alone, or a shell that lost its positional parameters: bash's ${1:?}.
+  $alone = Get-PresetRunArgs -ContainerName c -BuildContainerArgs $t299Base -Image img -Name 'linux-clang-minimal' -Test -Filter 'x' -FetchCacheArgs 'x'
+  $lost = [string[]]$alone[0..($alone.Count - 3)]
+  $empty = [string[]](@($lost) + @('bash', ''))
+  $a = Read-TestStep $lost
+  $b = Read-TestStep $empty
+  @($a.Other | Where-Object { $_ -match 'unset or empty' }).Count -eq 1 -and @($b.Other | Where-Object { $_ -match 'unset or empty' }).Count -eq 1
+}
+Test-That 'T299: linux-build.ps1 pins how PowerShell hands docker its arguments and keeps a native status in $LASTEXITCODE' {
+  $text = [IO.File]::ReadAllText($buildScript)
+  $text -cmatch '(?m)^\$PSNativeCommandArgumentPassing = ''Standard''\r?$' -and $text -cmatch '(?m)^\$PSNativeCommandUseErrorActionPreference = \$false\r?$'
 }
 Test-That 'T299: the presets -Preset accepts are CMakePresets.json''s visible linux- configure presets' {
   $names = Get-LinuxPresetNames -PresetsJson ([IO.File]::ReadAllText((Join-Path $PSScriptRoot '../CMakePresets.json')))
@@ -976,8 +996,9 @@ function Test-OneLine($r) {
     -not ($r.Lines -match 'ScriptStackTrace|CategoryInfo|Line \||At .*:\d+ char:')
 }
 
-Test-That '-Stale without -Prune: one line, exit 1' { Test-OneLine (Invoke-Script @('-Stale')) }
-Test-That '-WhatIf on a build: one line, exit 1' { Test-OneLine (Invoke-Script @('-Preset', 'linux-clang-debug', '-WhatIf')) }
+$noDaemon = @{ DOCKER_HOST = 'tcp://127.0.0.1:9'; DOCKER_CONTEXT = $null }
+Test-That '-Stale without -Prune: one line, exit 1' { Test-OneLine (Invoke-Script @('-Stale') $noDaemon) }
+Test-That '-WhatIf on a build: one line, exit 1' { Test-OneLine (Invoke-Script @('-Preset', 'linux-clang-debug', '-WhatIf') $noDaemon) }
 Test-That 'docker unreachable: one line, exit 1, no stack trace' {
   # A port nobody listens on, so the CLI fails at once; or, where docker is not installed (the
   # Linux CI container), the not-on-PATH line. Either is one line.
@@ -985,25 +1006,30 @@ Test-That 'docker unreachable: one line, exit 1, no stack trace' {
   (Test-OneLine $r) -and $r.Lines[0] -match 'docker'
 }
 # What the script splices into the container's line is held before docker is asked anything
-# (roadmap T299). Each refusal is one line, exit 1, naming the parameter.
+# (roadmap T299). Each refusal is one line, exit 1, naming the parameter and not docker, and every run
+# has DOCKER_HOST at a port nobody listens on: a refusal that regressed then fails on the daemon's
+# line here (or on the not-on-PATH line in the Linux container), and never reaches a daemon, takes the
+# build lock, or lets git write anything.
+function Test-Refusal([string[]]$arguments, [string]$names) {
+  $r = Invoke-Script $arguments @{ DOCKER_HOST = 'tcp://127.0.0.1:9'; DOCKER_CONTEXT = $null }
+  (Test-OneLine $r) -and $r.Lines[0] -cmatch $names -and $r.Lines[0] -notmatch 'docker'
+}
 Test-That 'T299: a preset that is not a Linux preset of CMakePresets.json: one line, exit 1' {
-  $a = Invoke-Script @('-Preset', 'linux-nope', '-Test')
-  $b = Invoke-Script @('-Preset', 'msvc-debug')
-  $c = Invoke-Script @('-Preset', 'linux-clang-debug x')
-  (Test-OneLine $a) -and $a.Lines[0] -match '-Preset' -and $a.Lines[0] -match 'linux-clang-debug' -and (Test-OneLine $b) -and (Test-OneLine $c)
+  (Test-Refusal @('-Preset', 'linux-nope', '-Test') '^linux-build: -Preset is .*linux-clang-debug') -and
+    (Test-Refusal @('-Preset', 'msvc-debug') '^linux-build: -Preset is ') -and
+    (Test-Refusal @('-Preset', 'linux-clang-debug x') '^linux-build: -Preset is ')
 }
 Test-That 'T299: -Jobs and -Repeat that are not positive integers: one line, exit 1' {
-  $r = @(@('-Preset', 'linux-clang-debug', '-Jobs', '0'), @('-Preset', 'linux-clang-debug', '-Jobs', '2.5'),
-         @('-Preset', 'linux-clang-debug', '-Test', '-Repeat', '0'), @('-Preset', 'linux-clang-debug', '-Test', '-Repeat', 'x'),
-         @('-Preset', 'linux-clang-debug', '-Test', '-Repeat', '-3')) | ForEach-Object { Invoke-Script $_ }
-  @($r | Where-Object { -not (Test-OneLine $_) }).Count -eq 0 -and $r[0].Lines[0] -match '-Jobs' -and $r[2].Lines[0] -match '-Repeat'
+  (Test-Refusal @('-Preset', 'linux-clang-debug', '-Jobs', '0') '^linux-build: -Jobs is ') -and
+    (Test-Refusal @('-Preset', 'linux-clang-debug', '-Jobs', '2.5') '^linux-build: -Jobs is ') -and
+    (Test-Refusal @('-Preset', 'linux-clang-debug', '-Test', '-Repeat', '0') '^linux-build: -Repeat is how many') -and
+    (Test-Refusal @('-Preset', 'linux-clang-debug', '-Test', '-Repeat', 'x') '^linux-build: -Repeat is how many') -and
+    (Test-Refusal @('-Preset', 'linux-clang-debug', '-Test', '-Repeat', '-3') '^linux-build: -Repeat is how many')
 }
 Test-That 'T299: -Filter or -Repeat without -Test, and a -Base that begins with a dash: one line, exit 1' {
-  $f = Invoke-Script @('-Preset', 'linux-clang-debug', '-Filter', 'tools')
-  $n = Invoke-Script @('-Preset', 'linux-clang-debug', '-Repeat', '3')
-  $b = Invoke-Script @('-Docs', '-Base', '--output=x')
-  (Test-OneLine $f) -and $f.Lines[0] -match '-Filter is a -Test option' -and (Test-OneLine $n) -and $n.Lines[0] -match '-Repeat is a -Test option' -and
-    (Test-OneLine $b) -and $b.Lines[0] -match '-Base'
+  (Test-Refusal @('-Preset', 'linux-clang-debug', '-Filter', 'tools') '^linux-build: -Filter is a -Test option') -and
+    (Test-Refusal @('-Preset', 'linux-clang-debug', '-Repeat', '3') '^linux-build: -Repeat is a -Test option') -and
+    (Test-Refusal @('-Docs', '-Base', '--output=x') '^linux-build: -Base is ')
 }
 
 # --- report ---------------------------------------------------------------------------------------------

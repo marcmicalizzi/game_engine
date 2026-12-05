@@ -82,13 +82,16 @@ command's, a red CTest followed by anything that succeeded also read green.
 
 Now `Get-PresetRunArgs` (`tools/lib/LinuxVolumes.psm1`) builds the whole `docker run` argument list:
 `... <image> bash -lc <script> bash <filter>`. bash gives the arguments after the script to it as
-`$0` and `$1`, and the script's test step is `exec ctest --preset <p> -R "$1"`: a double-quoted
+`$0` and `$1`, and the script's test step is `exec ctest --preset <p> -R "${1:?}"`: a double-quoted
 parameter expansion is the value as one word, never split, never globbed, and nothing in it is read
 as a quote, a separator or a substitution. The script itself never holds a character of the filter,
 so it is the same text whatever the filter is. An argument rather than an escape, because an escape
 is a second grammar to get right for every character and the argument has none: docker starts the
-command from its argument list without a shell, and bash expands `"$1"` once and does not look
-inside the value.
+command from its argument list without a shell, and bash expands `"${1:?}"` once and does not look
+inside the value. The `:?` is for the run where `$1` did not arrive or arrived empty (the script
+run without `Get-PresetRunArgs`, or a shell that lost its positional parameters): bash stops there
+with its own message instead of handing CTest `-R ""`, which selects every test and reads green.
+With no filter asked for there is no `-R` at all.
 
 The one passage that remains is PowerShell writing a Windows command line for `docker.exe`, which
 docker parses back by the C runtime's rules (quotes and backslashes escaped with backslashes). The
@@ -97,7 +100,9 @@ set to `Legacy` cannot garble an argument holding a double quote; `Windows`, the
 `docker.exe`'s arguments the same way.
 
 The test step is the script's **last line and an `exec`**, so the container's exit status, and the
-run's, is CTest's own. `-Repeat <n>` adds `--repeat until-fail:<n>` to that line, for the use that
+run's, is CTest's own. Beside the argument pin the script pins
+`$PSNativeCommandUseErrorActionPreference = $false`: a caller's session with it on would turn a red
+CTest into a PowerShell error, exit 1, and skip the rest of `all`. `-Repeat <n>` adds `--repeat until-fail:<n>` to that line, for the use that
 found the hole.
 
 The other values the script puts into the container's line are held to what they document, before
@@ -114,9 +119,12 @@ trailing backslash comes out as the list's last element, the only one that diffe
 filter's list, and a reader of the shell's grammar that runs nothing (it splits a command list the
 way bash would and reports any substitution, unquoted expansion, redirection or unterminated quote)
 reads the test step as exactly one command, `exec ctest --preset <p> -R <filter> --repeat
-until-fail:<n>`. The same reader reads the old splice of that filter as more than one command. A
-child `pwsh` standing in for `docker.exe` receives an argument holding quotes, backslashes and a
-newline byte for byte.
+until-fail:<n>`. The same reader reads the old splice of that filter as more than one command, and
+the test step with `$1` missing or empty as a stop. A child `pwsh` standing in for `docker.exe`
+receives an argument holding quotes, backslashes and a newline byte for byte. The refusals are held
+by running the script with `DOCKER_HOST` at a port nobody listens on and asking that each line name
+its parameter and not docker, so a refusal that regressed fails on the daemon's line and never
+reaches a daemon.
 
 `tools/remote-build.ps1` builds its ctest line for the GPU server the old way and has the same hole;
 its mend is roadmap T303.
