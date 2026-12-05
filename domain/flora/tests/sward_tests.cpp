@@ -16,6 +16,12 @@
 namespace {
 // The card's coverage against the near form's, at any elevation in the coverage test (G136).
 constexpr double k_card_share = 0.10;
+// G257: the ground image's drawn-leaf cover along its edges within this share of its middle's, and
+// the step across its wrap under this many times the mean step between neighbouring texels.
+// Cut at the cell the short sod's image read 0.80 and 0.74 along its edges and 1.28 and 1.33 across
+// its wrap; wrapped, 0.997 and 0.936, and 0.98 and 1.00 (2026-12-05).
+constexpr double k_seam_band = 0.10;
+constexpr double k_seam_step = 1.15;
 }  // namespace
 
 using namespace engine;
@@ -420,14 +426,15 @@ f64 rising_10(const void*, i64 x_mm, i64) noexcept {
 }
 f64 level(const void*, i64, i64) noexcept { return 3.0; }
 
-// One 64 m tile of 1 m patches, all grass, over `surface`, placed with `max_tilt_deg`.
+// One 64 m tile of 1 m patches over `surface`, placed with `max_tilt_deg`: all grass, or (G257)
+// grass at `weight` of 255 everywhere with a class at half density below the full one.
 struct Meadow {
   MaskGround ground;
   scene_gen::Context ctx;
   flora::SwardPlacements p;
   void* state = nullptr;
   const scene_gen::PlacementGeneratorDesc* gen = nullptr;
-  Meadow(scene_gen::HeightFn surface, f32 max_tilt_deg) {
+  Meadow(scene_gen::HeightFn surface, f32 max_tilt_deg, u32 weight = 255) {
     ground.info.cells = 64;
     ground.info.spacing_mm = 1000;
     ground.info.palette = 2;
@@ -436,7 +443,7 @@ struct Meadow {
     ground.words.resize(scene_gen::mask_tile_words(64), 0);
     ground.words[0] = 0xffff0001u;
     for (u32 i = 0; i < scene_gen::mask_points(64); ++i)
-      ground.words[i + 1] = 255;
+      ground.words[i + 1] = weight;
     ctx.tile_size = 64;
     ctx.ground.context = &ground;
     ctx.ground.surface_fn = surface;
@@ -449,6 +456,11 @@ struct Meadow {
     flora::SwardFamily family;
     family.near.push_back("near.clusters");
     family.cards.push_back("cards.clusters");
+    if (weight != 255) {
+      flora::SwardFamily half = family;
+      half.density = .5f;
+      p.families.push_back(half);
+    }
     p.families.push_back(family);
     gen = scene_gen::GeneratorRegistry::global().find_placement("sward");
     std::string error;
@@ -470,6 +482,43 @@ struct Meadow {
 f64 tilt_deg(const scene_gen::Placement& placed) {
   const Vec3 up = rotate(placed.rotation, Vec3::unit_y());
   return std::acos(std::min(1.0, static_cast<f64>(up.y))) * 57.29577951308232;
+}
+// A patch's turn on level ground, radians in [0, 2 pi): 2 atan2(q.y, q.w).
+f64 yaw_of(const scene_gen::Placement& placed) {
+  f64 yaw =
+      2.0 * std::atan2(static_cast<f64>(placed.rotation.y), static_cast<f64>(placed.rotation.w));
+  return yaw < 0 ? yaw + 6.283185307179586 : yaw;
+}
+// G257: the share of the ground inside the tile's border cells that no patch's own square (its
+// cell, moved and turned with it; the roots' extent) covers, on level ground, from 16 x 16 points a
+// cell. The leaves overhang the square; this is the ground a patch's roots leave bare.
+f64 bare_share(const scene_gen::Placements& out) {
+  const scene_gen::Placement* at[64][64] = {};
+  for (const auto& placed : out.instances) {
+    const u32 cell = placed.id - 1;
+    at[cell / 64][cell % 64] = &placed;
+  }
+  u64 bare = 0, points = 0;
+  for (u32 z = 1; z < 63; ++z)
+    for (u32 x = 1; x < 63; ++x)
+      for (u32 j = 0; j < 16; ++j)
+        for (u32 i = 0; i < 16; ++i) {
+          const f64 qx = x + (i + .5) / 16, qz = z + (j + .5) / 16;
+          bool covered = false;
+          for (u32 dz = z - 1; dz <= z + 1 && !covered; ++dz)
+            for (u32 dx = x - 1; dx <= x + 1 && !covered; ++dx) {
+              const scene_gen::Placement* p = at[dz][dx];
+              if (p == nullptr) continue;
+              const f64 yaw = yaw_of(*p), c = std::cos(yaw), s = std::sin(yaw);
+              const f64 ox = qx - static_cast<f64>(p->position.x);
+              const f64 oz = qz - static_cast<f64>(p->position.z);
+              const f64 lx = c * ox - s * oz, lz = s * ox + c * oz;
+              covered = std::fabs(lx) <= .5 + 1e-6 && std::fabs(lz) <= .5 + 1e-6;
+            }
+          bare += covered ? 0 : 1;
+          ++points;
+        }
+  return static_cast<f64>(bare) / static_cast<f64>(points);
 }
 // T172-2: a mask level of 8 m tiles that counts the reads of each tile, grass on the tiles whose
 // x + z is even and no tile at all where x is 7.
@@ -574,8 +623,37 @@ TEST_CASE("sward: a patch's place and turn are its hash's, in every ring and req
   }
 }
 
-TEST_CASE("sward: patches turn uniformly about their axes and stay inside a quarter cell") {
+// G257 (grass-sward.md, "Cells that tile and a ground image that wraps"): where every cell's class
+// is certain the patches tile the ground: each at its cell's centre, turned a whole number of
+// quarter turns, four ways alike, and no point of the ground outside every patch's square. Turned
+// freely and moved up to a quarter cell, as they were, they left bare the share `bare_share` reads
+// (0.159 of it on this tile), which a walker saw as the flat ground image through the gaps.
+TEST_CASE("sward: cells of a certain class tile the ground a quarter turn at a time (G257)") {
   Meadow meadow(&level, 15.0f);
+  const auto out = meadow.tile();
+  REQUIRE(out.instances.size() == 64 * 64);
+  u32 quarters[4] = {};
+  for (const auto& placed : out.instances) {
+    const u32 cell = placed.id - 1;
+    CHECK(placed.position.x == static_cast<f64>(cell % 64) + .5);
+    CHECK(placed.position.z == static_cast<f64>(cell / 64) + .5);
+    const f64 q = yaw_of(placed) / 1.5707963267948966;
+    const f64 whole = std::floor(q + .5);
+    CHECK(std::fabs(q - whole) < 1e-5);
+    ++quarters[static_cast<u32>(whole) % 4];
+  }
+  // 4096 turns: each quarter holds 1024 (sigma 28).
+  for (u32 count : quarters) {
+    CHECK(count > 1024 - 120);
+    CHECK(count < 1024 + 120);
+  }
+  CHECK(bare_share(out) < 1e-3);
+}
+
+// Between two classes (here 0.75 of the grass, between the half and the full class) a cell's patch
+// keeps the free turn and the move, which break up the edge where the classes mix (G257).
+TEST_CASE("sward: patches between classes turn uniformly about their axes inside a quarter cell") {
+  Meadow meadow(&level, 15.0f, 191);
   const auto out = meadow.tile();
   REQUIRE(out.instances.size() == 64 * 64);
   u32 bins[8] = {};
@@ -585,9 +663,7 @@ TEST_CASE("sward: patches turn uniformly about their axes and stay inside a quar
     // Level ground: no tilt, so the turn is the yaw alone, 2 atan2(q.y, q.w).
     CHECK(std::fabs(placed.rotation.x) < 1e-6f);
     CHECK(std::fabs(placed.rotation.z) < 1e-6f);
-    f64 yaw =
-        2.0 * std::atan2(static_cast<f64>(placed.rotation.y), static_cast<f64>(placed.rotation.w));
-    if (yaw < 0) yaw += 6.283185307179586;
+    const f64 yaw = yaw_of(placed);
     all_equal = all_equal && placed.rotation == out.instances[0].rotation;
     ++bins[std::min(7u, static_cast<u32>(yaw / 6.283185307179586 * 8))];
     cos_sum += std::cos(yaw);
@@ -860,7 +936,57 @@ TEST_CASE("sward ground: the bake is the same bytes, pinned") {
   pin = hash_combine(pin, hash_bytes(gr.roughness.data(), gr.roughness.size()));
   pin = hash_combine(pin, hash_bytes(gr.height.data(), gr.height.size()));
   pin = hash_combine(pin, hash_bytes(&gr.far_colour, sizeof(gr.far_colour)));
-  // Taken on MSVC; the Linux containers reproduce it (GCC and Clang at v3, GCC at v2). G265 moved
-  // it: the drawn mat-grass leaves the bake lays over the floor are one in 10/3 at 10/3 the width.
-  CHECK(pin == 9849303406984237110ull);
+  // JOIN: retaken by the join of G265 and G257 (G265's 9849303406984237110, G257's
+  // 15315237599497476793, base 1602608573147903650).
+  CHECK(pin == 0ull);
+}
+
+// G257 (grass-sward.md, "Cells that tile and a ground image that wraps"): the ground image repeats
+// every cell, so its top view of the drawn leaves must cover along its edges as it does inside and
+// run on across the wrap as it runs between two neighbouring texels. The short sod's: the drawn
+// leaves' cover in the four texels along each edge against the middle's, and the step in cover from
+// the last column (row) to the first against the mean step between neighbours inside.
+TEST_CASE(
+    "sward ground: the drawn leaves' top view wraps at the cell, edges as the middle (G257)") {
+  // The short sod at the meadow's dense cover (G255's 16,384 sliver leaves a square metre, which
+  // hide about two thirds of the cell from above), where the seam showed; at the fixture's 1,024
+  // ribbons the cover is a tenth of that and the seam was never seen.
+  flora::Sward recipe = ground_recipe(false);
+  recipe.sliver = true;
+  recipe.blades_m2 = 16384;
+  recipe.triangle_budget = 22000;
+  GroundCase g;
+  bake_case(recipe, flora::SwardForm::short_sod, g);
+  const u32 n = g.top.width;
+  REQUIRE(n == 256);
+  REQUIRE(g.top.height == 256);
+  const auto cover = [&](u32 x, u32 y) {
+    return static_cast<f64>(g.top.colour[(static_cast<usize>(y) * n + x) * 4 + 3]) / 255.0;
+  };
+  for (u32 axis = 0; axis < 2; ++axis) {
+    // axis 0 reads columns (x across), axis 1 rows.
+    const auto at = [&](u32 across, u32 along) {
+      return axis == 0 ? cover(across, along) : cover(along, across);
+    };
+    f64 band = 0, middle = 0, wrap = 0, inner = 0;
+    for (u32 along = 0; along < n; ++along) {
+      for (u32 k = 0; k < 4; ++k)
+        band += at(k, along) + at(n - 1 - k, along);
+      for (u32 k = 32; k < n - 32; ++k)
+        middle += at(k, along);
+      wrap += std::fabs(at(0, along) - at(n - 1, along));
+      for (u32 k = 0; k + 1 < n; ++k)
+        inner += std::fabs(at(k + 1, along) - at(k, along));
+    }
+    band /= 8.0 * n;
+    middle /= static_cast<f64>(n - 64) * n;
+    wrap /= n;
+    inner /= static_cast<f64>(n - 1) * n;
+    MESSAGE("axis ", axis, ": edge band ", band, " middle ", middle, " wrap step ", wrap,
+            " inner step ", inner);
+    REQUIRE(middle > .3);
+    CHECK(band / middle > 1 - k_seam_band);
+    CHECK(band / middle < 1 + k_seam_band);
+    CHECK(wrap / inner < k_seam_step);
+  }
 }

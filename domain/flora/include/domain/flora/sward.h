@@ -16,6 +16,8 @@ namespace engine::flora {
 // 8 (G141): the blade's albedo a live grass leaf's measured visible one.
 // 9 (G236): the coarse rung's coverage error its geometric error at the geometric threshold.
 // 10 (G265): a profile finer than the near leaf's floor drawn as fewer, wider leaves.
+// 10 (G257, the same release): the ground image's top view of the drawn leaves wraps at the cell's
+//    edges.
 inline constexpr u32 k_sward_version = 10;
 struct SwardProfile {
   std::string_view name;
@@ -45,7 +47,9 @@ bool sward_in_range(const Sward& params, std::string& error);
 bool solve_sward(const Sward& params, assets::MeshData& out, TreeReport* report, std::string* error,
                  Motion* motion, TreeLevels* levels = nullptr,
                  Vector<geometry::ClusterFileSwardVertex>* attributes = nullptr);
-// Orthographic top view of the same rest mesh. Uncovered pixels retain alpha zero;
+// Orthographic top view of the same rest mesh, wrapped at the cell's edges (G257: the leaves that
+// overhang one edge drawn in at the opposite one, as the tiled ground shows them). Uncovered pixels
+// retain alpha zero;
 // the cook combines them with its explicitly chosen soil, rather than inventing blade coverage.
 void bake_sward_ground(const assets::MeshData& mesh, const TreeLevels& levels, f32 cell_m,
                        u32 pixels, BakedAtlas& out, Vector<f32>* height = nullptr);

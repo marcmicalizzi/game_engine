@@ -731,6 +731,19 @@ bool pick_family(const SwardPlacements& p, const Vector<u32>& list, f32 density,
   family = list[upper];
   return true;
 }
+// G257 (grass-sward.md, "Cells that tile and a ground image that wraps"): how near a cell's density
+// must be to a class's for the pick to be certain — under half a step of the mask's 8 bits.
+constexpr f32 k_settle = 1.0f / 512.0f;
+// Whether a cell's pick is certain at `density`: the top class (every form's last family covers
+// weight 1) or, where the entry names no forms, any family's own density. A certain cell's
+// neighbours of the same density draw the same class, so its patch can tile them.
+bool settled_density(const Entry& entry, f32 density) {
+  if (density >= 1.0f - k_settle) return true;
+  if (entry.forms) return false;
+  for (const auto& family : entry.params.families)
+    if (std::fabs(density - family.density) <= k_settle) return true;
+  return false;
+}
 bool open(const JsonValue& params, const scene_gen::Context& context, void** state,
           std::string* error) {
   *state = nullptr;
@@ -994,8 +1007,19 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
       // whole patch still clears an earlier structure. (A quarter cell keeps neighbours' edges
       // within half a cell of touching; their leaves overhang the rest.)
       const f64 cell = static_cast<f64>(p.cell_m);
-      const f64 px = wx + (unit_of(random, 1) * 2 - 1) * k_jitter * cell;
-      const f64 pz = wz + (unit_of(random, 2) * 2 - 1) * k_jitter * cell;
+      // G257 (grass-sward.md, "Cells that tile and a ground image that wraps"): a cell whose class
+      // is certain stands at its centre, turned a whole number of quarter turns, so that a run of
+      // such cells tiles the ground with no gap between patches — turned freely and moved, square
+      // patches left 0.16 of a full field bare, and the flat ground image read through the gaps
+      // as lighter polygons at a walker's eye. A cell between two classes keeps the free turn and
+      // the move, which break up the edge where the classes mix. The density is the one the pick
+      // below sees, the bank's thinning included, at the cell's centre.
+      bool settled = settled_density(entry, density);
+      if (settled && context.exclusion != nullptr && !context.excluded_mm(x_mm, z_mm))
+        settled = settled_density(
+            entry, density * static_cast<f32>(context.riparian_factor_mm(x_mm, z_mm)));
+      const f64 px = settled ? wx : wx + (unit_of(random, 1) * 2 - 1) * k_jitter * cell;
+      const f64 pz = settled ? wz : wz + (unit_of(random, 2) * 2 - 1) * k_jitter * cell;
       bool excluded = false;
       {
         const TileSplit::Timed timed(split, TileSplit::k_exclusion);
@@ -1044,8 +1068,9 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
       {
         const TileSplit::Timed timed(split, TileSplit::k_ground);
         placed.position = {px, context.ground.surface_mm(px_mm, pz_mm), pz};
-        placed.rotation = patch_rotation(context.ground, px_mm, pz_mm, cell, p.max_tilt_deg,
-                                         unit_of(random, 3) * 6.283185307179586);
+        const f64 yaw = settled ? std::floor(unit_of(random, 3) * 4) * 1.5707963267948966
+                                : unit_of(random, 3) * 6.283185307179586;
+        placed.rotation = patch_rotation(context.ground, px_mm, pz_mm, cell, p.max_tilt_deg, yaw);
       }
       // A height field is sampled per patch, which is turned about its axis, moved in its cell and
       // tipped onto the ground. Wetness-specific morphology requires separately cooked families,

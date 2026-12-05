@@ -105,7 +105,8 @@ identity rotation, so the cards faced world X and Z everywhere and on a slope st
 independent streams of the placement's existing hash `random` (world seed, entry seed, cell ID: so
 the field is identical in every ring and no request order participates):
 
-- **A yaw**, uniform in [0, 2π), about the patch's own axis.
+- **A yaw**, uniform in [0, 2π), about the patch's own axis; **where the cell's class is certain,
+  quarter turns and no jitter, so the patches tile** ([G257](../experiments/grass-sward.md#cells-that-tile-and-a-ground-image-that-wraps)).
 - **A jitter** of the patch's centre up to a quarter cell a side. The bound is chosen so that
   neighbours' edges stay within half a cell of touching (their leaves overhang the rest) and so the
   exclusion stays exact: a square patch's half-diagonal is the same at any yaw, so the exclusion
@@ -530,7 +531,7 @@ bits on every toolchain` moved with this row (the draw is the drift's odds now) 
 
 **The bake over a floor** ([grounding](../experiments/grass-sward.md#the-floor-under-a-sward-g141-2026-11-10)).
 `bake_sward_ground_over` (`sward.h`) composes the sward's top view (`bake_sward_ground`, 16 samples
-a texel) over a floor at 256 px a cell, and `engine-content flora … --sward-assets` writes it in
+a texel, wrapped at the cell's edges, G257) over a floor at 256 px a cell, and `engine-content flora … --sward-assets` writes it in
 place of the old blade lines on one flat green at roughness 0.70. Per texel, with `c` the bake's
 cover of the texel: colour, roughness, normal and height are the floor's where `c` is 0, the blade's
 where it is 1, and weighed by `c` between. The drawn swards cover 2 to 6 % of the ground from

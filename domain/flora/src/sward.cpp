@@ -777,6 +777,35 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
 
 void bake_sward_ground(const assets::MeshData& mesh, const TreeLevels& levels, f32 cell_m,
                        u32 pixels, BakedAtlas& out, Vector<f32>* height) {
+  // G257 (grass-sward.md, "Cells that tile and a ground image that wraps"): the image tiles the
+  // ground a metre at a time, and the patch's leaves overhang its cell, so the top view is the
+  // patch's as its neighbours would show it — the leaves past each edge drawn in at the opposite
+  // one, from the patch's eight copies a cell away, under the bake's own depth test. Cut at the
+  // cell, the image lost the overhang's cover along every edge and from above showed a grid of
+  // seams a metre apart.
+  const u32 leaf_end = levels.leaf_index_end;
+  const u32 vertices = static_cast<u32>(mesh.positions.size());
+  assets::MeshData wrapped;
+  wrapped.positions.reserve(static_cast<usize>(vertices) * 9u);
+  wrapped.uvs.reserve(static_cast<usize>(vertices) * 9u);
+  wrapped.indices.reserve(static_cast<usize>(leaf_end) * 9u);
+  for (u32 copy = 0; copy < 9; ++copy) {
+    // The cell itself first, so a tie at equal depth keeps the triangle it always did.
+    const u32 k = (copy + 4) % 9;
+    const f32 du = (static_cast<f32>(k % 3) - 1.0f) * cell_m;
+    const f32 dv = (static_cast<f32>(k / 3) - 1.0f) * cell_m;
+    const u32 base = copy * vertices;
+    for (u32 v = 0; v < vertices; ++v) {
+      const Vec3 q = mesh.positions[v];
+      wrapped.positions.push_back({q.x + du, q.y, q.z + dv});
+      wrapped.uvs.push_back(v < mesh.uvs.size() ? mesh.uvs[v] : Vec2{});
+    }
+    for (u32 i = 0; i < leaf_end; ++i)
+      wrapped.indices.push_back(mesh.indices[i] + base);
+  }
+  TreeLevels leaves;
+  leaves.leaf_first_index = 0;
+  leaves.leaf_index_end = static_cast<u32>(wrapped.indices.size());
   TreeLevel level;
   level.tile_px = pixels;
   BakeJob job;
@@ -785,12 +814,12 @@ void bake_sward_ground(const assets::MeshData& mesh, const TreeLevels& levels, f
   job.view.normal = {0, 1, 0};
   job.view.u_min = job.view.v_min = -.5f * cell_m;
   job.view.u_max = job.view.v_max = .5f * cell_m;
-  job.ranges.push_back({0, levels.leaf_index_end});
+  job.ranges.push_back({0, leaves.leaf_index_end});
   job.card = job.view;
   level.jobs.push_back(std::move(job));
   BakeLook look;
   look.leaf = mesh.materials[0].base_color;
-  bake_level(mesh, levels, level, look, out, height);
+  bake_level(wrapped, leaves, level, look, out, height);
 }
 
 // ---- G141: the ground under the sward (flora.md, "The ground under the sward") ----------------

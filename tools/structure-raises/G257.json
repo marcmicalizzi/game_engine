@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G257",
+  "reason": "G257: the sward placement's quarter turn and the wrapped top view, each a pointer to grass-sward.md",
+  "date": "2026-12-05",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/flora.md": 212
+  }
+}
