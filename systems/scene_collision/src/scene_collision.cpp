@@ -584,7 +584,7 @@ bool SceneCollision::create(physics::World& physics, const renderer::SceneData& 
   // sources place their own. The terrain is the ground's, and a skinned instance moves, so neither
   // has a static body.
   bins_.clear();
-  clipped_.clear();
+  clip_rows_.clear();
   ahead_rows_.clear();
   ahead_candidates_.clear();
   ahead_next_ = 0;
@@ -668,25 +668,48 @@ bool SceneCollision::create(physics::World& physics, const renderer::SceneData& 
       // A piece reaching past the world's last tile is on no tile a key can name: its indices are
       // never narrowed to i32 (F11), and no tile of the stream is there to bin it into.
       if (!fits_i32(x0) || !fits_i32(x1) || !fits_i32(z0) || !fits_i32(z1)) continue;
-      if ((x1 - x0 + 1) * (z1 - z0 + 1) > 4096)
-        continue;  // a scene-sized mesh is ground, not a piece
+      // The tiles it reaches, each side at most 2^32, so their product in f64 is exact enough to
+      // compare and never wraps as an i64's would.
+      const f64 reached = static_cast<f64>(x1 - x0 + 1) * static_cast<f64>(z1 - z0 + 1);
       // **A mesh a kilometre across** (W272; docs: "A mesh a kilometre across"): an instance
       // reaching more tiles than `clip_tiles` is cut to each tile by the tile's build
-      // (`add_clip_piece`), so its whole proxy is never built, ahead or for a tile.
-      const bool clip = !box && config_.clip_tiles > 0 &&
-                        (x1 - x0 + 1) * (z1 - z0 + 1) > static_cast<i64>(config_.clip_tiles);
+      // (`add_clip_piece`), so its whole proxy is never built, ahead or for a tile. **And one tens
+      // of kilometres across** (W275; docs: "A mesh tens of kilometres across"): it is a row of
+      // `clip_rows_`, never an entry in each tile's bin, so however far it reaches it is held as a
+      // kilometre's is. The ground provider's own terrain mesh never reaches here (above).
+      const bool clip =
+          !box && config_.clip_tiles > 0 && reached > static_cast<f64>(config_.clip_tiles);
       if (clip) {
-        if (clipped_.size() < scene.instances.size())
-          clipped_.resize(scene.instances.size(), u8{0});
-        clipped_[i] = 1;
+        ClipRow row;
+        row.instance = i;
+        row.x0 = static_cast<i32>(x0);
+        row.x1 = static_cast<i32>(x1);
+        row.z0 = static_cast<i32>(z0);
+        row.z1 = static_cast<i32>(z1);
+        clip_rows_.push_back(row);
         ++stats_.clipped_instances;
+        continue;
+      }
+      // One held whole in every tile it reaches through that tile's bin, which past
+      // `k_max_binned_tiles` is refused, by name, rather than binned on a city of tiles.
+      if (reached > static_cast<f64>(k_max_binned_tiles)) {
+        ++stats_.refused_instances;
+        const char* name = instance.mesh < scene.mesh_info.size()
+                               ? scene.mesh_info[instance.mesh].name.c_str()
+                               : "";
+        ENGINE_LOG_WARN(
+            log_collision, "an instance reaching too many tiles to be held whole has no body",
+            log::field("instance", i), log::field("mesh", instance.mesh), log::field("name", name),
+            log::field("tiles", reached), log::field("limit", k_max_binned_tiles),
+            log::field("box", box), log::field("clip_tiles", config_.clip_tiles));
+        continue;
       }
       // Its proxy, which a tile's build will ask for by this mesh and scale (`add_piece`), built
       // ahead from the first `prefetch` on (W200), nearest first by where it stands: the centre of
       // its bounds, not its instance's origin, which an import that keeps its vertices in its
       // tile's coordinates under identity instances puts at one point for every building.
       if (ahead && box) ++stats_.proxy_ahead_declared;
-      if (ahead && !box && !clip) {
+      if (ahead && !box) {
         Placement placed;
         if (decompose(cell_frame_matrix(instance), placed)) {
           AheadRow row;
@@ -716,6 +739,11 @@ bool SceneCollision::create(physics::World& physics, const renderer::SceneData& 
       }
     }
   }
+  // What the bins hold (W275): an entry a tile, and its list.
+  stats_.bin_bytes = static_cast<u64>(bins_.capacity()) * (sizeof(u64) + sizeof(Vector<u32>)) +
+                     static_cast<u64>(clip_rows_.capacity()) * sizeof(ClipRow);
+  for (u32 b = 0; b < bins_.size(); ++b)
+    stats_.bin_bytes += static_cast<u64>(bins_.value_at(b).capacity()) * sizeof(u32);
   // **A declared prop's proxy at scale 1, built at the load** (docs: "A prop's proxy"; P45): the
   // scene names the meshes its game may place as props, so the first placement of one at its own
   // size, the common case, costs the tick no build and waits no update.
@@ -2295,6 +2323,26 @@ bool SceneCollision::add_box_piece(u32 mesh, u16 collider, const Mat4& linear, W
 // tile holds (a ruin laid in blocks is hundreds of pieces), with the compound's own tree doing the
 // culling the broadphase would otherwise do per piece. Its shape is built here, on whichever thread
 // asks, and the body made of it on the tick (`build_placements`).
+// A binned instance's piece in a tile's compound: a declared box (W206), binned by its box
+// (`create`), is the box at the instance's origin in the instance's frame (a declared `None` was
+// never binned); any other is its whole proxy.
+void SceneCollision::add_scene_piece(u32 i, WorldPos corner, PlacementScratch& scratch,
+                                     TilePlacements& out) {
+  const gfx::InstanceDesc& instance = scene_->instances[i];
+  if (instance_collider(*scene_, i) != nullptr) {
+    const Mat4 frame = instance_frame_matrix(instance, *scene_);
+    const bool added = add_box_piece(instance.mesh, scene_->instance_colliders[i], frame,
+                                     cell_corner(instance) + DVec3{frame.c[3].xyz()}, corner,
+                                     scratch, i, k_no_index);
+    out.box_pieces += added ? 1u : 0u;
+    return;
+  }
+  if (add_piece(instance.mesh, cell_frame_matrix(instance), to_world(gfx::instance_cell(instance)),
+                corner, scratch, i, k_no_index) &&
+      i < hung_houses_.size() && hung_houses_[i] != 0)
+    scratch.records.back().leaves = k_leaves_turn;
+}
+
 void SceneCollision::gather_placements(world::TileCoord coord, PlacementScratch& scratch,
                                        TilePlacements& out) {
   out.compound.reset();
@@ -2451,30 +2499,31 @@ void SceneCollision::gather_placements(world::TileCoord coord, PlacementScratch&
           earlier.add(shape);
     }
   }
-  if (const Vector<u32>* bin = bins_.find_value(key)) {
-    for (const u32 i : *bin) {
-      const gfx::InstanceDesc& instance = scene_->instances[i];
-      // A declared box (W206): binned by its box (`create`), its piece the box at the instance's
-      // origin, in the instance's frame. (A declared `None` was never binned.)
-      if (instance_collider(*scene_, i) != nullptr) {
-        const Mat4 frame = instance_frame_matrix(instance, *scene_);
-        const bool added = add_box_piece(instance.mesh, scene_->instance_colliders[i], frame,
-                                         cell_corner(instance) + DVec3{frame.c[3].xyz()}, corner,
-                                         scratch, i, k_no_index);
-        out.box_pieces += added ? 1u : 0u;
-        continue;
-      }
-      // An instance reaching more tiles than a ring holds (W272): its cut to this tile.
-      if (i < clipped_.size() && clipped_[i] != 0) {
+  // The scene's own instances in instance order, as the bins alone gave them before W275: the
+  // tile's bin and the cut instances reaching the tile (`clip_rows_`), both in that order, merged.
+  {
+    const Vector<u32>* bin = bins_.find_value(key);
+    const u32 binned = bin != nullptr ? bin->size() : 0u;
+    const auto reaches = [&](const ClipRow& row) {
+      return coord.x >= row.x0 && coord.x <= row.x1 && coord.z >= row.z0 && coord.z <= row.z1;
+    };
+    u32 b = 0;
+    u32 c = 0;
+    for (;;) {
+      while (c < clip_rows_.size() && !reaches(clip_rows_[c]))
+        ++c;
+      const bool more_binned = b < binned;
+      const bool more_cut = c < clip_rows_.size();
+      if (!more_binned && !more_cut) break;
+      if (more_cut && (!more_binned || clip_rows_[c].instance < (*bin)[b])) {
+        // An instance reaching more tiles than a ring holds (W272): its cut to this tile.
+        const u32 i = clip_rows_[c++].instance;
         if (add_clip_piece(i, coord, corner, scratch, out.tile_proxies) &&
             i < hung_houses_.size() && hung_houses_[i] != 0)
           scratch.records.back().leaves = k_leaves_turn;
         continue;
       }
-      if (add_piece(instance.mesh, cell_frame_matrix(instance),
-                    to_world(gfx::instance_cell(instance)), corner, scratch, i, k_no_index) &&
-          i < hung_houses_.size() && hung_houses_[i] != 0)
-        scratch.records.back().leaves = k_leaves_turn;
+      add_scene_piece((*bin)[b++], corner, scratch, out);
     }
   }
   if (scratch.children.empty()) return;

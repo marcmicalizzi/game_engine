@@ -8,11 +8,13 @@
 // (`scene_collision.landing_kilometre`).
 
 #include <core/jobs/job_system.h>
+#include <core/log/log.h>
 #include <core/time/time.h>
 #include <domain/physics/character.h>
 #include <domain/physics/physics.h>
 #include <systems/renderer/scene.h>
 #include <systems/scene_collision/collision_draw.h>
+#include <systems/scene_collision/proxy_source.h>
 #include <systems/scene_collision/scene_collision.h>
 #include <systems/world/world.h>
 
@@ -55,9 +57,8 @@ f64 ms(i64 ns) { return static_cast<f64>(ns) / 1.0e6; }
 
 // The block (eight small facades at eight scales) and a sheet a kilometre across under it, the
 // sheet the scene's last instance: 10 m squares, 20,000 triangles.
-void city(renderer::SceneData& scene) {
+void city(renderer::SceneData& scene, const facade_fixture::Sheet& sheet = {}) {
   std::string error;
-  const facade_fixture::Sheet sheet;
   REQUIRE_MESSAGE(facade_fixture::facade_scene(8, 8, true, scene, error, false, 12.0f, 8, &sheet),
                   error);
 }
@@ -237,7 +238,8 @@ TEST_CASE("scene_collision: the draw draws a mesh a kilometre across, the neares
         const Vec3 v1 = piece.vertices[piece.indices[i + 1]];
         const Vec3 v2 = piece.vertices[piece.indices[i + 2]];
         const Vec3 centre = in_tile(piece, (v0 + v1 + v2) * (1.0f / 3.0f));
-        const bool in = centre.x >= 0.0f && centre.x < 32.0f && centre.z >= 0.0f && centre.z < 32.0f;
+        const bool in =
+            centre.x >= 0.0f && centre.x < 32.0f && centre.z >= 0.0f && centre.z < 32.0f;
         owned += in ? 1u : 0u;
       }
     }
@@ -306,9 +308,9 @@ struct CityWalk {
 // the street at (42.3, 47), the ring filled at once, then a step a tick with the ring's update
 // before it — south into the fourth row's facade, east along it past its neighbours and across
 // two tiles' edges, then south-east over the bare sheet across a third.
-CityWalk walk_city(u32 clip_tiles) {
+CityWalk walk_city(u32 clip_tiles, const facade_fixture::Sheet& sheet = {}) {
   renderer::SceneData scene;
-  city(scene);
+  city(scene, sheet);
   physics::World physics;
   REQUIRE(physics.init(block_physics()) == physics::Status::Ok);
   SceneCollision collision;
@@ -437,4 +439,174 @@ TEST_CASE("scene_collision: a landing on a mesh a kilometre across builds its ti
   // The whole sheet's proxy is not built: the cut landing's proxies are the facades' and the cuts.
   CHECK(cut.proxy_triangles + k_sheet_triangles == whole.proxy_triangles + cut.clip_triangles);
   CHECK(cut.proxy_bytes < whole.proxy_bytes);
+}
+
+namespace {
+
+// W272's sheet turned 30 degrees and stretched 1.5 by 0.75 (W275): its triangles reach about 2,400
+// tiles and its bounds, the union of its clusters' spheres, more than 4,096.
+facade_fixture::Sheet turned_sheet() {
+  facade_fixture::Sheet s;
+  s.turn = 0.5235988f;
+  s.stretch = Vec3{1.5f, 1.0f, 0.75f};
+  return s;
+}
+
+// A point inside the sheet's bounds and 225 m off its triangles: 600 m from its middle along its
+// short side, which is 375 m from the middle to the edge.
+WorldPos off_the_sheet(const facade_fixture::Sheet& s) {
+  const Vec3 along = rotate(quat_from_axis_angle(Vec3::unit_y(), s.turn), Vec3{0.0f, 0.0f, 600.0f});
+  return middle() + DVec3{along};
+}
+
+// The warnings `create` gave instance `instance` a refusal by (W275).
+struct RefusalLines {
+  u32 instance = 0;
+  u32 named = 0;
+  f64 tiles = 0.0;
+  void operator()(const log::RingSink::Entry& e) {
+    if (e.message != "an instance reaching too many tiles to be held whole has no body") return;
+    bool ours = false;
+    for (const log::Field& f : e.fields) {
+      if (f.key == "instance" && f.kind == log::Field::Kind::Uint) ours = f.value.u == instance;
+      if (f.key == "tiles" && f.kind == log::Field::Kind::Float) tiles = f.value.f;
+    }
+    named += ours ? 1u : 0u;
+  }
+};
+
+}  // namespace
+
+// **A mesh reaching more than 4,096 tiles is cut to its tiles too** (W275; docs: "A mesh tens of
+// kilometres across"). Until W275 `create` gave an instance whose bounds reach more than 4,096 of
+// the collision's tiles no body anywhere, without a word: the sheet turned and stretched past that
+// fell through. Now it is cut to each tile as a kilometre's is: every held tile round the block
+// holds the triangles of it that reach the tile, and none outside; a tile inside its bounds and off
+// its triangles holds none of it; and a walk over it stands on it. Held whole in every tile
+// (`clip_tiles` 0) it is still refused, and named.
+TEST_CASE("scene_collision: a mesh reaching more than 4,096 tiles is cut to its tiles too") {
+  const facade_fixture::Sheet turned = turned_sheet();
+  renderer::SceneData scene;
+  city(scene, turned);
+  const u32 sheet = scene.instances.size() - 1;
+  std::string error;
+  log::RingSink ring(256);
+  log::add_sink(&ring);
+  CollisionView cut;
+  CollisionView whole;
+  const bool made_cut = cut.create(scene, nullptr, Config{}, 1.5f, &error);
+  const bool made_whole = whole.create(scene, nullptr, with_clip(0), 1.5f, &error);
+  log::remove_sink(&ring);
+  REQUIRE_MESSAGE(made_cut, error);
+  REQUIRE_MESSAGE(made_whole, error);
+  RefusalLines lines;
+  lines.instance = sheet;
+  ring.for_each(0, lines);
+  MESSAGE("the turned sheet, held whole: " << whole.collision().stats().refused_instances
+                                           << " refused, named " << lines.named
+                                           << " times, its bounds on " << lines.tiles << " tiles");
+  CHECK(whole.collision().stats().refused_instances == 1);
+  CHECK(lines.named == 1);
+  CHECK(lines.tiles > static_cast<f64>(k_max_binned_tiles));
+  const Stats& made = cut.collision().stats();
+  CHECK(made.refused_instances == 0);
+  CHECK(made.clipped_instances == 1);
+
+  cut.update(middle());
+  whole.update(middle());
+  const SceneCollision& a = cut.collision();
+  REQUIRE(a.held_tiles() == 9);
+  u64 held = 0;
+  for (u32 t = 0; t < 9; ++t) {
+    HeldPiece piece;
+    REQUIRE(piece_of(a, t, sheet, piece));
+    u32 outside = 0;
+    for (u32 i = 0; i + 2 < piece.indices.size(); i += 3)
+      outside += reaches(piece, i) ? 0u : 1u;
+    CHECK(outside == 0);
+    CHECK(piece.indices.size() >= 3);
+    held += piece.indices.size() / 3;
+    HeldPiece none;
+    CHECK_FALSE(piece_of(whole.collision(), t, sheet, none));
+  }
+  CHECK(a.stats().clip_triangles == held);
+  MESSAGE("round the block: " << held
+                              << " of the turned sheet's triangles in nine tiles, compounds "
+                              << a.stats().compound_bytes << " bytes, against "
+                              << whole.collision().stats().compound_bytes << " with it refused");
+
+  // Inside its bounds and off its triangles: the tiles there ask for their cuts and hold none.
+  const u64 builds = a.stats().clip_builds;
+  cut.update(off_the_sheet(turned));
+  // Every tile the ring holds there asked for its cut.
+  MESSAGE("off the sheet: " << a.stats().clip_builds - builds << " cuts asked for, "
+                            << a.held_tiles() << " tiles held");
+  REQUIRE(a.held_tiles() > 0);
+  CHECK(a.stats().clip_builds - builds == a.held_tiles());
+  for (u32 t = 0; t < a.held_tiles(); ++t) {
+    HeldPiece piece;
+    CHECK_FALSE(piece_of(a, t, sheet, piece));
+  }
+  CHECK(a.stats().clip_triangles == 0);
+
+  // The walk of W272's case over it: on it at the end, past the block's east edge.
+  const CityWalk walk = walk_city(k_clip_tiles, turned);
+  MESSAGE("the walk over the turned sheet ends at ("
+          << walk.feet.x << ", " << walk.feet.y << ", " << walk.feet.z << "), "
+          << walk.stats.activated << " tiles activated, " << walk.stats.clip_builds
+          << " cuts built");
+  CHECK(walk.feet.y > -0.05);
+  CHECK(walk.feet.y < 0.25);
+  CHECK(walk.feet.x > 96.0);
+  CHECK(walk.stats.clip_builds == walk.stats.activated);
+}
+
+// **A mesh tens of kilometres across costs the bins a row** (W275). A cut instance is in no tile's
+// bin: the kilometre sheet was an entry in each of the 2,112 tiles' bins its bounds reach, and the
+// same sheet thirty times as wide, 30 km on a side and about 900,000 tiles, costs the bins what the
+// kilometre's does, one row, and is held round the walker as the kilometre's is. What it still
+// costs is the collision's own copy, which is the mesh's and not its tiles'.
+TEST_CASE("scene_collision: a mesh tens of kilometres across costs the bins a row") {
+  renderer::SceneData scene;
+  city(scene);
+  facade_fixture::Sheet wide_sheet;
+  wide_sheet.stretch = Vec3{30.0f, 1.0f, 30.0f};
+  renderer::SceneData far;
+  city(far, wide_sheet);
+  const u32 sheet = far.instances.size() - 1;
+  ProxySource copy;
+  copy.build(scene, Config{}.mesh_error_m);
+  ProxySource wide_copy;
+  wide_copy.build(far, Config{}.mesh_error_m);
+  std::string error;
+  CollisionView cut;
+  CollisionView whole;
+  CollisionView wide;
+  CollisionView wide_whole;
+  REQUIRE_MESSAGE(cut.create(scene, nullptr, Config{}, 1.5f, &error, nullptr, &copy), error);
+  REQUIRE_MESSAGE(whole.create(scene, nullptr, with_clip(0), 1.5f, &error, nullptr, &copy), error);
+  REQUIRE_MESSAGE(wide.create(far, nullptr, Config{}, 1.5f, &error, nullptr, &wide_copy), error);
+  REQUIRE_MESSAGE(wide_whole.create(far, nullptr, with_clip(0), 1.5f, &error, nullptr, &wide_copy),
+                  error);
+  const Stats& s = cut.collision().stats();
+  const Stats& w = whole.collision().stats();
+  const Stats& x = wide.collision().stats();
+  MESSAGE("bins: the kilometre sheet cut "
+          << s.bin_bytes << " bytes, binned whole " << w.bin_bytes << "; 30 km cut " << x.bin_bytes
+          << ", whole refused " << wide_whole.collision().stats().refused_instances << "; the copy "
+          << copy.bytes() << " bytes, 30 km " << wide_copy.bytes());
+  CHECK(s.bin_bytes < w.bin_bytes);
+  CHECK(x.bin_bytes == s.bin_bytes);
+  CHECK(x.clipped_instances == 1);
+  CHECK(wide_whole.collision().stats().refused_instances == 1);
+  wide.update(middle());
+  REQUIRE(wide.collision().held_tiles() == 9);
+  for (u32 t = 0; t < 9; ++t) {
+    HeldPiece piece;
+    CHECK(piece_of(wide.collision(), t, sheet, piece));
+  }
+  MESSAGE("30 km round the block: " << wide.collision().stats().clip_triangles
+                                    << " triangles in nine cuts, compounds "
+                                    << wide.collision().stats().compound_bytes << " bytes");
+  CHECK(wide.collision().stats().clip_triangles > 0);
 }

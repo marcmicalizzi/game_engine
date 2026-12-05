@@ -158,9 +158,13 @@ inline MeshSource facade_mesh(const Facade& f) {
 // 10 m it is 20,000 triangles, which a debug build makes in seconds; at 2 m, 500,000, about one of
 // the city's meshes at the walk's 0.25 m cut (its 4 to 6 million lines a 32 m tile were three or
 // four such meshes).
+// `turn` (radians about +y) and `stretch` (in the mesh's x and z, before the turn) place it (W275:
+// turned 30 degrees and stretched 1.5 by 0.75, its bounds reach more than 4,096 tiles).
 struct Sheet {
   f32 size = 1000.0f;
   f32 cell = 10.0f;
+  f32 turn = 0.0f;
+  Vec3 stretch{1.0f, 1.0f, 1.0f};
 };
 
 inline MeshSource sheet_mesh(const Sheet& s) {
@@ -258,6 +262,8 @@ inline bool facade_scene(u32 meshes, u32 scales, bool small, renderer::SceneData
     renderer::SceneInstance i;
     i.mesh = scene.parts.size() - 1;
     i.transform.position = k_block_middle;
+    i.transform.rotation = quat_from_axis_angle(Vec3::unit_y(), sheet->turn);
+    i.transform.scale = sheet->stretch;
     gfx::InstanceDesc desc;
     if (!renderer::make_instance(scene, i, first, desc, &error)) return false;
     first += scene.parts[i.mesh].cluster_count;

@@ -147,6 +147,12 @@ inline constexpr f32 k_underfoot_error_m = 0.001f;
 // held tile's edge and for the float rounding of the tile's frame, no more.
 inline constexpr u32 k_clip_tiles = 9;
 inline constexpr f32 k_clip_skirt_m = 1.0f;
+// **The most tiles an instance is binned on** (W275; docs: "A mesh tens of kilometres across"): an
+// instance that is not cut is held whole in every tile it reaches, through an entry in each tile's
+// bin, so one reaching more than this — a declared box a city wide, or any mesh under `clip_tiles`
+// 0 — is refused a body, counted (`Stats::refused_instances`) and named by a warning. A cut one is
+// never binned and has no such limit.
+inline constexpr u32 k_max_binned_tiles = 4096;
 
 struct Config {
   f32 tile_size = 32.0f;
@@ -353,6 +359,13 @@ struct Stats {
   // tile they reach (at `create`); the cuts resident now, one a held tile (or a pending build) and
   // such an instance, and their triangles; and the cuts built over the consumer's life.
   u32 clipped_instances = 0;
+  // **A mesh tens of kilometres across** (W275; docs: "A mesh tens of kilometres across"): the
+  // scene's instances refused a body because they reach more than `k_max_binned_tiles` tiles and
+  // are not cut (a declared box, or `clip_tiles` 0), each named by a warning at `create`; and the
+  // bins' bytes, the tiles' entries and their lists of instances (a cut instance is in none of
+  // them) and the cut instances' rows, one each.
+  u32 refused_instances = 0;
+  u64 bin_bytes = 0;
   u32 clip_proxies = 0;
   u32 clip_triangles = 0;
   u64 clip_builds = 0;
@@ -1044,8 +1057,20 @@ class SceneCollision {
   // Its piece, as `add_piece` for a whole proxy.
   bool add_clip_piece(u32 instance, world::TileCoord coord, WorldPos corner,
                       PlacementScratch& scratch, Vector<u64>& held);
-  // Instances cut to each tile they reach (W272), by instance: 1 for one, set at `create`.
-  Vector<u8> clipped_;
+  // **Instances cut to each tile they reach** (W272, W275; docs: "A mesh tens of kilometres
+  // across"), in instance order, each with the tiles its bounds reach: never in `bins_`, whose
+  // entry a tile and list an entry would grow with the mesh's area, so a mesh of tens of
+  // kilometres costs a row here and nothing a tile until a tile is built.
+  struct ClipRow {
+    u32 instance = 0;
+    i32 x0 = 0;
+    i32 x1 = 0;
+    i32 z0 = 0;
+    i32 z1 = 0;
+  };
+  Vector<ClipRow> clip_rows_;
+  // One instance's piece in a tile's compound, from the bins or `clip_rows_` (`gather_placements`).
+  void add_scene_piece(u32 i, WorldPos corner, PlacementScratch& scratch, TilePlacements& out);
   // **A tile-handed mesh's proxy** (docs: "A tile's meshes"): keyed by the mesh's identity
   // (`renderer::placement_mesh_identity`) and the scale, built from the recipe through
   // `renderer::load_placement_mesh` — no device, the cache entry the renderer reads — outside the

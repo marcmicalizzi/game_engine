@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W275",
+  "reason": "W275: the section on a mesh tens of kilometres across, the rule's reason, the mend and its measurements, on the module's own page",
+  "date": "2026-12-05",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/scene_collision.md": 4403
+  }
+}
