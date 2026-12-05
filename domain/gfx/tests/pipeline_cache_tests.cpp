@@ -457,8 +457,9 @@ TEST_CASE("pipeline cache: a run's directory is written once a process, a newer 
 
 // **What the ends cost on a file of a run's and of engine-view's size** (T292; a measurement, never
 // a check, so it runs only when ENGINE_PIPELINE_CACHE_MEASURE names a cache file of this device's,
-// read and never written, and otherwise says so and passes): the process end's write at the sizes
-// T272's parts wrote (29, 58 and 81 MB, the file's own bytes cut, three times each); a device end
+// read and never written, and is skipped otherwise, as the tree's other long forms are, so no
+// suite's run writes its 2.8 GB): the process end's write at the sizes T272's parts wrote (29, 58
+// and 81 MB, the file's own bytes cut, three times each); a device end
 // in an options directory (engine-view's) merging the whole published file and writing it, twice;
 // and in a run's directory a device end merging a file another process published and the process's
 // end writing it once. Every time is printed and also in the device's log lines; nothing is
@@ -480,12 +481,10 @@ std::string measure_file() {
 f64 ms_since(i64 start) { return static_cast<f64>(time::monotonic_ns() - start) / 1e6; }
 }  // namespace
 
-TEST_CASE("pipeline cache: measured, a device end's merge and a process end's write on a file") {
+TEST_CASE("pipeline cache: measured, a device end's merge and a process end's write on a file" *
+          doctest::skip(measure_file().empty())) {
   const std::string source = measure_file();
-  if (source.empty()) {
-    MESSAGE("ENGINE_PIPELINE_CACHE_MEASURE names no file: nothing measured");
-    return;
-  }
+  REQUIRE_FALSE(source.empty());
   std::string bytes;
   REQUIRE(io::read_file(source, bytes) == io::Status::Ok);
   const test::TempDir tmp("gfx_pipeline_cache_measure");

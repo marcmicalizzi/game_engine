@@ -297,10 +297,10 @@ at 128 MB. So T272 changed the mechanism rather than the gate (`pipeline_keep.h`
 Roadmap T292 (batch 85, the night of 2026-12-04, `msvc-debug`, about 01:10 on a machine shared with
 other rows' builds: every figure an upper bound). Measured by the case `pipeline cache: measured, a
 device end's merge and a process end's write on a file`, which runs only when
-`ENGINE_PIPELINE_CACHE_MEASURE` names a cache file of the device's (otherwise it says so and
-passes), on engine-view's own file for the forest, read and never written: **459 MB** by then
-(T272 quoted about 119 MB; the file is keyed by the driver and grows with every pipeline the
-forest's loads have made on it, and this driver's was last written on 2026-12-04). The device's log lines say the same for every end in any run
+`ENGINE_PIPELINE_CACHE_MEASURE` names a cache file of the device's (`doctest::skip` otherwise, so
+no suite's run writes its 2.8 GB), on engine-view's own file for the forest, read and never
+written: **459 MB** (459,417,592 bytes) on 2026-12-05, where T272 and this row expected about
+119 MB; what grew it is roadmap T305. The device's log lines say the same for every end in any run
 (`ms` on `the published file merged before the write` and on `pipeline cache written`,
 `merge_ms` on `kept for the process's end`).
 
@@ -323,7 +323,8 @@ about 1.5 s on its 459 MB file**, after its frame loop and outside every frame; 
 engine-views under a test (the end-to-end set) pays it once a process. The drive's own counters over
 the case (`tools/disk-writes.ps1`, 150 s at 5 s) read 27 GB written to the system drive by the
 machine, other rows' builds, and could not see the test process (a process shorter than its
-samples); the case's own count is 1.9 GB (the nine cut writes and three whole files).
+samples); the case's own count is about 2.8 GB (the nine cut writes, 528 MB, and five whole files:
+the two copies in, the two device ends' writes and the process end's).
 
 ## The gate's lines
 
@@ -357,7 +358,8 @@ Remove-Item -LiteralPath (Join-Path $Logs "$Batch-pipeline-cache") -Recurse -For
 
 `$Logs` is outside the gate's worktree and absolute; a relative directory is refused by the main
 (the run then keeps no cache, as before). The Linux containers have no driver and need nothing; the
-GPU server's leg can set the same variable in its own run.
+GPU server's leg cannot be given the variable yet, since `tools/remote-build.ps1` passes the server's
+ctest nothing of the caller's environment (T302).
 
 **They wait for T292** (the independent read of T272): the part listing's hole above is mended
 (batch 85), and no night has run what a gate's wave one is, three presets' suites at once with
