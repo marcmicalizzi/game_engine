@@ -47,7 +47,7 @@ mcp_bridge.mcp_check_connect * 6  # b82-msvc-debug
 scatter * 18  # b82-msvc-debug
 tools.game_sdk * 76  # b82-msvc-debug
 volumetrics * 17  # b82-msvc-debug
-wind_field * 14  # b82-msvc-debug
+wind_field * 101  # b85-W271-msvc-debug
 engine_content tissue_tests.cpp 168  # b84-msvc-debug
 engine_content flora_tests.cpp 47  # b84-msvc-debug
 engine_content terrain_tests.cpp 43  # b84-msvc-debug
@@ -281,7 +281,7 @@ renderer terrain_footprint_tests.cpp 1  # b84-msvc-debug
 renderer terrain_rings_tests.cpp 1  # b84-msvc-debug
 renderer tile_layout_tests.cpp 1  # b84-msvc-debug
 renderer vertex_id_tests.cpp 1  # b84-msvc-debug
-renderer wind_places_tests.cpp 1  # b84-msvc-debug
+renderer wind_places_tests.cpp 3  # b85-W271-msvc-debug
 water swash_scene_tests.cpp 131  # b84-msvc-debug
 water water_scene_tests.cpp 66  # b84-msvc-debug
 water wind_scene_tests.cpp 63  # b84-msvc-debug

@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cmath>
 #include <condition_variable>
+#include <cstdio>
 #include <cstdlib>
 #include <mutex>
 #include <span>
@@ -474,17 +475,19 @@ namespace {
 
 // The long form's switch (ENGINE_WIND_CITY_BUILD=1): the city's tiles' builds take minutes each in
 // msvc-debug, past a suite's case.
-bool city_build_asked() {
+// `1` builds both tiles, `outskirts` or `core` the one (W271: one tile a CTest run, each under its
+// own bound); anything else, none.
+char city_build_asked() {
 #if defined(_WIN32)
   char* v = nullptr;
   std::size_t size = 0;
-  const bool asked =
-      _dupenv_s(&v, &size, "ENGINE_WIND_CITY_BUILD") == 0 && v != nullptr && v[0] == '1';
+  const char asked =
+      _dupenv_s(&v, &size, "ENGINE_WIND_CITY_BUILD") == 0 && v != nullptr ? v[0] : '\0';
   std::free(v);
   return asked;
 #else
   const char* v = std::getenv("ENGINE_WIND_CITY_BUILD");
-  return v != nullptr && v[0] == '1';
+  return v != nullptr ? v[0] : '\0';
 #endif
 }
 
@@ -492,11 +495,14 @@ bool city_build_asked() {
 
 // **What a city tile's build costs** (W271; wind_field.md, "A field over a city"), behind
 // ENGINE_WIND_CITY_BUILD=1 because it takes minutes: an outskirts tile of low and mid-rise blocks
-// and the core's tile with the towers, each built through the builder as the worker builds it, its
-// cells solved, sweeps, seconds and bytes kept printed. Its counts are checked, never its seconds.
+// and the core's tile with the towers (`outskirts` or `core` builds the one), each built through
+// the builder as the worker builds it, its cells solved, sweeps, seconds and bytes kept printed.
+// Each tile's start and end are printed and flushed as they happen, so a run its bound ends says
+// which tile it was in. Its counts are checked, never its seconds.
 TEST_CASE("wind places: a city tile's build, outskirts and core (long form)") {
   const gfx::WindFieldBuilder* builder = gfx::find_wind_field_builder("field");
-  if (builder == nullptr || !city_build_asked()) return;
+  const char asked = city_build_asked();
+  if (builder == nullptr || (asked != '1' && asked != 'o' && asked != 'c')) return;
   const Vector<gfx::WindFieldBox> city = city_fixture();
   WindFieldOptIn opt_in;
   opt_in.layers_m = {2.0, 6.0};
@@ -506,11 +512,19 @@ TEST_CASE("wind places: a city tile's build, outskirts and core (long form)") {
   REQUIRE(scene_wind_tiles(std::span<const gfx::WindFieldBox>(city.data(), city.size()), opt_in,
                            builder, tiles, &error));
   const i64 wanted[2][2] = {{256000, 4352000}, {1536000, 1280000}};
-  for (const auto& at : wanted) {
+  for (u32 w = 0; w < 2; ++w) {
+    if ((w == 0 && asked == 'c') || (w == 1 && asked == 'o')) continue;
+    const i64* at = wanted[w];
     for (gfx::WindFieldBuildDesc& d : tiles) {
       if (d.corner_x_mm != at[0] || d.corner_z_mm != at[1]) continue;
       d.layers_m = std::span<const f64>(opt_in.layers_m.data(), opt_in.layers_m.size());
       d.z0_m = 1.0;
+      std::printf(
+          "wind city: the tile from (%lld, %lld) m starts, %llu cells in its largest sector "
+          "grid\n",
+          static_cast<long long>(at[0] / 1000), static_cast<long long>(at[1] / 1000),
+          static_cast<unsigned long long>(builder->sector_cells(d)));
+      std::fflush(stdout);
       gfx::WindFieldTile tile;
       gfx::WindFieldBuildReport report;
       REQUIRE(builder->build(d, tile, &report, &error));
@@ -521,6 +535,10 @@ TEST_CASE("wind places: a city tile's build, outskirts and core (long form)") {
               " bytes kept; a zone place's comparisons ",
               static_cast<f64>(report.zone_visits) / static_cast<f64>(report.zone_places), " over ",
               report.zone_places, " places, ", d.boxes.size(), " boxes in the scene");
+      std::printf("wind city: the tile from (%lld, %lld) m is built, %.1f s, %u sweeps at most\n",
+                  static_cast<long long>(at[0] / 1000), static_cast<long long>(at[1] / 1000),
+                  report.seconds, report.sweeps_max);
+      std::fflush(stdout);
       CHECK(report.cells_solved > 0u);
       CHECK(tile.cells.size() == 2u * k_wind_tile_cells * k_wind_tile_cells * 16u);
     }
