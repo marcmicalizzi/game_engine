@@ -1242,18 +1242,14 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   out.gi_show_level = static_cast<i32>(gi_show_level.get());
   // R299: the `_quad` modules are in the build only with ENGINE_GI_QUAD_SHARE (domain/gfx's
   // CMakeLists.txt); without them, or on a device that cannot, the switch draws as off. A switch
-  // asked for and not honoured warns, as an asked-for shadow mode the device cannot draw does.
-#if ENGINE_GI_QUAD_SHARE
-  out.gi_quad = features.fragment_subgroup_shuffle && gi_quad_share.get();
-  if (gi_quad_share.get() && !features.fragment_subgroup_shuffle)
+  // asked for and not honoured warns, as an asked-for shadow mode the device cannot draw does. No
+  // `#if`: both configurations compile the same lines, so either build checks the other's.
+  constexpr bool quad_built = ENGINE_GI_QUAD_SHARE != 0;
+  out.gi_quad = quad_built && features.fragment_subgroup_shuffle && gi_quad_share.get();
+  if (gi_quad_share.get() && !out.gi_quad)
     ENGINE_LOG_WARN(log_renderer, "renderer.gi.quad_share off, the read is each pixel's own",
-                    log::field("reason", "no subgroup ballot and shuffle in the fragment stage"));
-#else
-  if (gi_quad_share.get())
-    ENGINE_LOG_WARN(log_renderer, "renderer.gi.quad_share not built, the read is each pixel's own",
-                    log::field("cmake_option", "ENGINE_GI_QUAD_SHARE"));
-  out.gi_quad = false;
-#endif
+                    log::field("reason", quad_built ? "no subgroup shuffle in the fragment stage"
+                                                    : "not built: ENGINE_GI_QUAD_SHARE is off"));
   out.gi_quad_count = out.gi_quad && gi_quad_count.get();
   out.gi_shell_m = static_cast<f32>(gi_shell_m.get());
   out.gi_shell_rays = static_cast<u32>(gi_shell_rays.get());
