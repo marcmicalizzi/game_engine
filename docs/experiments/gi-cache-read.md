@@ -512,16 +512,28 @@ say (three interleaved standing pairs, share off and on in one binary, a capture
 the count on, the lane's own eight corners live across the walk), since a share that costs the
 forest's resolve a warp an SM can lose more than its probes return.
 
-### The pairs (batch 86): the grove pays for the share, the forest is owed
+### The pairs (batch 86): the grove and the forest both pay for the share
 
-**The forest's pairs were not flown.** The staging is flown only with 24 GB of physical memory and
-22 GB of the card free (the owner's floor); in batch 86's first window (01:20 to 02:15 on
-2026-12-06, a look a minute) the card had 24 GB free and the machine 21.9 to 22.3 GB, and the floor
-never held for three looks in a row. The chain stands ready as written (row R299's scratch,
-`fly\orchestrate.ps1 -ForestOnly`, with a README: the warm-up, three walking pairs interleaved,
-three standing pairs, a capture a side). Its yardstick is R316's term: the bounce's read is 3.19 ms
-of the walk's 7.42 ms resolve and 1.00 of the standing 9.06
-([resolve in passes](resolve-in-passes.md#on-the-forest)).
+**The forest's pairs, flown at the join.** The floor never held in the row's own window (01:20 to
+02:15 on 2026-12-06: 21.9 to 22.3 GB free against the owner's 24), so the coordinator flew the
+chain once the rows were gone: 06:42 to 07:02 the same morning, 28 GB free physical, others' CPU 1
+to 7 % and the card 0 to 7 % busy at the flights' ends, the author's one msvc-release binary with
+the option on, the staging at the owner's settings (3840 x 2160, `--raster rt --shadows rt`, the
+bounce with guide and memory), a warm-up flight first, then the walk off and on interleaved three
+times, one GPU lock a flight, read from the second walk on (480 frames a flight). The on side's
+records name `visibility_resolve_rt_water_terrain_stochastic_quad`, the off side's its base alone.
+
+| | resolve | at gi's low level | at its high level | gi sample, low (share of frames) / high | span − gi sample − gi fold | W |
+|---|---|---|---|---|---|---|
+| off | 7.249, 7.289, 7.239 | 6.130, 6.741, 6.186 | 7.917, 7.908, 8.045 | 1.631 (50 %) / 2.312, 1.621 (58 %) / 2.265, 1.627 (50 %) / 2.299 | 18.167, 18.737, 17.864 | 387, 386, 391 |
+| on | 7.743, 7.852, 7.915 | 6.648, 7.431, 6.766 | 8.716, 8.733, 8.568 | 1.489 (54 %) / 2.043, 1.634 (64 %) / 2.311, 1.630 (55 %) / 2.232 | 18.567, 19.284, 19.297 | 392, 385, 389 |
+
+The share **costs** the walk's resolve 0.60 ms of 7.25 (+8 %; 0.49, 0.56 and 0.68 pair by pair, 0.52
+to 0.69 at `gi sample`'s low level and 0.52 to 0.83 at its high), in every pair, and the watts do
+not move. Its yardstick was R316's term, the bounce's read at 3.19 ms of the walk's 7.42 ms resolve
+([resolve in passes](resolve-in-passes.md#on-the-forest)): the share returns none of it. It pays on
+no scene measured, so by R312 the two modules, `gi_quad.slang`, the hooks and the switch go, and
+R326 closes with them.
 
 **The grove, where `visibility_resolve_rt_quad` draws.** `content/test-scenes/grove` along its own
 camera path (the first 240 frames, three times behind 60 of warm-up), 3840 x 2160, `--raster rt
