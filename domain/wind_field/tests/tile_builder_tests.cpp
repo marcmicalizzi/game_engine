@@ -246,17 +246,58 @@ TEST_CASE("wind_field: two tiles of a street agree with one build of both, withi
 }
 
 // **A tile's stop reaches its solve** (W271; wind_field.md, "What a load waits for"): the tile
-// builder hands the desc's flag to each sector's solve, which reads it before each sweep, so a flag
-// already set gives the tile up before its first sweep, with the error saying so; the renderer's
-// release sets it while a tile of a city builds.
+// builder hands the desc's stop to each sector's solve, which asks it before each sweep, so a stop
+// already answering true gives the tile up before its first sweep, with the error saying so, having
+// asked once; the renderer's release sets its flag while a tile of a city builds.
 TEST_CASE("wind_field: a tile whose stop is set gives up at its first sweep") {
   const gfx::WindFieldBuilder* builder = gfx::find_wind_field_builder("field");
   REQUIRE(builder != nullptr);
-  std::atomic<bool> stop{true};
+  u32 asked = 0;
   gfx::WindFieldBuildDesc d = reach_tile(std::span<const gfx::WindFieldBox>(k_street, 4), 0, 16);
-  d.stop = &stop;
+  d.stop = [](const void* context) {
+    ++*static_cast<u32*>(const_cast<void*>(context));
+    return true;
+  };
+  d.stop_context = &asked;
   gfx::WindFieldTile tile;
   std::string error;
   CHECK_FALSE(builder->build(d, tile, nullptr, &error));
   CHECK(error == "the build was stopped");
+  CHECK(asked == 1u);
+}
+
+// **Each sector says where it is** (W277; wind_field.md, "What a city tile costs"): the report
+// carries each solved sector's cells, sweeps and divergence, and `sector_done` is called once a
+// solved sector, in the sectors' order, with the report so far.
+TEST_CASE("wind_field: a tile reports each sector's solve as it ends") {
+  const gfx::WindFieldBuilder* builder = gfx::find_wind_field_builder("field");
+  REQUIRE(builder != nullptr);
+  struct Seen {
+    u32 calls = 0;
+    u32 last = 0;
+    bool ordered = true;
+  } seen;
+  gfx::WindFieldBuildDesc d = reach_tile(std::span<const gfx::WindFieldBox>(k_street, 4), 0, 16);
+  d.sector_done = [](const void* context, u32 sector, const gfx::WindFieldBuildReport& so_far) {
+    Seen& s = *static_cast<Seen*>(const_cast<void*>(context));
+    if ((s.calls > 0 && sector <= s.last) || so_far.sector_sweeps[sector] == 0) s.ordered = false;
+    s.last = sector;
+    ++s.calls;
+  };
+  d.sector_context = &seen;
+  gfx::WindFieldTile tile;
+  gfx::WindFieldBuildReport report;
+  std::string error;
+  REQUIRE(builder->build(d, tile, &report, &error));
+  u32 solved = 0;
+  u64 cells = 0;
+  for (u32 s = 0; s < gfx::k_wind_place_sectors; ++s) {
+    solved += report.sector_cells[s] > 0 ? 1u : 0u;
+    cells += report.sector_cells[s];
+  }
+  CHECK(solved > 0u);
+  CHECK(seen.calls == solved);
+  CHECK(seen.ordered);
+  CHECK(cells == report.cells_solved);
+  CHECK(report.capped == 0u);
 }

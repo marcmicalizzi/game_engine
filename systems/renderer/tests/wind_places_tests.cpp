@@ -493,7 +493,16 @@ char city_build_asked() {
 }
 bool city_build_on() {
   const char asked = city_build_asked();
-  return asked == '1' || asked == 'o' || asked == 'c';
+  return asked == '1' || asked == 'o' || asked == 'c' || asked == 's';
+}
+// Each sector's line as it ends (W277), flushed, so a run its bound ends says how far it got.
+void print_city_sector(const void*, u32 sector, const gfx::WindFieldBuildReport& r) {
+  std::printf(
+      "wind city:   sector %2u: %llu cells, %u sweeps, %.1f s (zones %.1f s), divergence "
+      "left %.3g\n",
+      sector, static_cast<unsigned long long>(r.sector_cells[sector]), r.sector_sweeps[sector],
+      r.sector_seconds[sector], r.sector_zone_seconds[sector], r.sector_divergence[sector]);
+  std::fflush(stdout);
 }
 
 }  // namespace
@@ -509,7 +518,7 @@ TEST_CASE("wind places: a city tile's build, outskirts and core (long form)" *
           doctest::skip(!city_build_on())) {
   const gfx::WindFieldBuilder* builder = gfx::find_wind_field_builder("field");
   const char asked = city_build_asked();
-  if (builder == nullptr || (asked != '1' && asked != 'o' && asked != 'c')) return;
+  if (builder == nullptr || !city_build_on()) return;
   const Vector<gfx::WindFieldBox> city = city_fixture();
   WindFieldOptIn opt_in;
   opt_in.layers_m = {2.0, 6.0};
@@ -518,14 +527,19 @@ TEST_CASE("wind places: a city tile's build, outskirts and core (long form)" *
   std::string error;
   REQUIRE(scene_wind_tiles(std::span<const gfx::WindFieldBox>(city.data(), city.size()), opt_in,
                            builder, tiles, &error));
-  const i64 wanted[2][2] = {{256000, 4352000}, {1536000, 1280000}};
-  for (u32 w = 0; w < 2; ++w) {
-    if ((w == 0 && asked == 'c') || (w == 1 && asked == 'o')) continue;
+  // W277's smaller tile (`s`): the outskirts tile's corner, 16 cells a side instead of 64.
+  const i64 wanted[3][2] = {{256000, 4352000}, {1536000, 1280000}, {256000, 4352000}};
+  for (u32 w = 0; w < 3; ++w) {
+    if ((w == 0 && asked != '1' && asked != 'o') || (w == 1 && asked != '1' && asked != 'c') ||
+        (w == 2 && asked != 's'))
+      continue;
     const i64* at = wanted[w];
     for (gfx::WindFieldBuildDesc& d : tiles) {
       if (d.corner_x_mm != at[0] || d.corner_z_mm != at[1]) continue;
       d.layers_m = std::span<const f64>(opt_in.layers_m.data(), opt_in.layers_m.size());
       d.z0_m = 1.0;
+      d.sector_done = &print_city_sector;
+      if (w == 2) d.nx = d.nz = 16;
       std::printf(
           "wind city: the tile from (%lld, %lld) m starts, %llu cells in its largest sector "
           "grid\n",
@@ -542,12 +556,15 @@ TEST_CASE("wind places: a city tile's build, outskirts and core (long form)" *
               " bytes kept; a zone place's comparisons ",
               static_cast<f64>(report.zone_visits) / static_cast<f64>(report.zone_places), " over ",
               report.zone_places, " places, ", d.boxes.size(), " boxes in the scene");
-      std::printf("wind city: the tile from (%lld, %lld) m is built, %.1f s, %u sweeps at most\n",
-                  static_cast<long long>(at[0] / 1000), static_cast<long long>(at[1] / 1000),
-                  report.seconds, report.sweeps_max);
+      std::printf(
+          "wind city: the tile from (%lld, %lld) m is built, %.1f s, %u sweeps at most, "
+          "%u sectors at the sweep ceiling, %llu bytes kept\n",
+          static_cast<long long>(at[0] / 1000), static_cast<long long>(at[1] / 1000),
+          report.seconds, report.sweeps_max, report.capped,
+          static_cast<unsigned long long>(tile.bytes()));
       std::fflush(stdout);
       CHECK(report.cells_solved > 0u);
-      CHECK(tile.cells.size() == 2u * k_wind_tile_cells * k_wind_tile_cells * 16u);
+      CHECK(tile.cells.size() == 2u * d.nx * d.nz * 16u);
     }
   }
 }
@@ -574,7 +591,7 @@ bool parked_build(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
   p.started.fetch_add(1u);
   std::unique_lock<std::mutex> lock(p.mutex);
   p.cv.wait(lock, [&] { return p.released; });
-  p.saw_stop.store(d.stop != nullptr && d.stop->load());
+  p.saw_stop.store(d.stop != nullptr && d.stop(d.stop_context));
   out = gfx::WindFieldTile{};
   out.corner_x_mm = d.corner_x_mm, out.corner_z_mm = d.corner_z_mm;
   out.nx = d.nx, out.nz = d.nz, out.cell_m = static_cast<f32>(d.cell_m);
@@ -658,8 +675,11 @@ TEST_CASE("wind places: the first frame's wait gives up at its bound, and a late
       std::this_thread::yield();
     places.stop();
     park(true);
-    while (!places.frame(0.0, 0.0) && !places.failed())
+    // Once stopped a frame takes nothing up; it says the field stopped when the runner has ended.
+    while (!places.failed()) {
+      CHECK_FALSE(places.frame(0.0, 0.0));
       std::this_thread::yield();
+    }
     CHECK(places.failed());
     CHECK(parked().saw_stop.load());
     CHECK(places.tiles_built() == 1u);
@@ -710,11 +730,13 @@ TEST_CASE("wind places: a field of several tiles never waits, nor a wait turned 
     CHECK_FALSE(places.frame(1.0, 0.05));
     CHECK(places.waits() == 0u);
     park(true);
-    f64 now = 2.0;
-    while (!places.frame(now, 0.05) && !places.failed()) {
-      now += 0.001;
+    // Let go, the one runner builds the four in the plan's order (no eye); the frame after it has
+    // counted all four takes them up together (W277: a tile is seen when it is done, so a frame
+    // between two finished tiles would take up the first alone).
+    while (places.tiles_built() < 4u)
       std::this_thread::yield();
-    }
+    const f64 now = 2.0;
+    CHECK(places.frame(now, 0.05));
     REQUIRE(places.ready());
     CHECK(places.waits() == 0u);
     CHECK(places.late_arrivals() == 1u);
@@ -722,7 +744,7 @@ TEST_CASE("wind places: a field of several tiles never waits, nor a wait turned 
     CHECK(places.view().tiles.size() == 4u);
     CHECK(places.weight(now) == 0.0f);
     CHECK(places.warnings() == 0u);
-    // The worker's lines are in the sink before the frame took the field (it joined the worker).
+    // The runner's lines are in the sink before it counts a tile built.
     u32 lines = 0;
     capture.sink.for_each(0, [&](const log::RingSink::Entry& entry) {
       if (entry.message != "a wind field tile is built") return;
@@ -797,4 +819,377 @@ TEST_CASE("wind places: a stacked box stands from the ground under its stack") {
   REQUIRE(read.size() == 2u);
   CHECK(read[1].base_y == 0.0);
   CHECK(read[1].top_y == doctest::Approx(50.0));
+}
+
+// ---- W277: several runners, nearest the eye first, a bound near the eye -------------------------
+
+namespace {
+
+// A scene of `count` boxes 16 by 16 by 8 m at the given places (world metres), each an instance.
+SceneData boxes_scene(std::span<const Vec2> at) {
+  SceneData data;
+  PropCollider box;
+  box.shape = PropShape::box;
+  box.half_extents = Vec3{8.0f, 4.0f, 8.0f};
+  box.center = Vec3{0.0f, 4.0f, 0.0f};
+  data.colliders.push_back(box);
+  for (const Vec2 p : at) {
+    gfx::InstanceDesc d;
+    d.rows[0].w = p.x;
+    d.rows[2].w = p.y;
+    data.instances.push_back(d);
+    data.instance_colliders.push_back(u16{1});
+  }
+  return data;
+}
+
+// **A small real build**: the "field" builder over the 8 by 8 cells at a tile's corner, so a case
+// solves real sectors in seconds (a tile's 64 by 64 cells are minutes in msvc-debug). A function of
+// the desc alone, as the real builder is.
+bool small_build(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
+                 gfx::WindFieldBuildReport* report, std::string* error) {
+  const gfx::WindFieldBuilder* real = gfx::find_wind_field_builder("field");
+  if (real == nullptr) return false;
+  gfx::WindFieldBuildDesc small = d;
+  small.nx = small.nz = 8;
+  return real->build(small, out, report, error);
+}
+const bool k_small_registered =
+    gfx::add_wind_field_builder(gfx::WindFieldBuilder{"small", &small_build, nullptr});
+
+// **A gate in the solve** (the stop case): the small build with the desc's stop asked through a
+// gate that parks the solve at its third ask (before its third sweep) until the case opens it, then
+// passes the ask on. Counts every ask and the solves parked.
+struct Gate {
+  std::mutex mutex;
+  std::condition_variable cv;
+  bool open = false;
+  u32 parked = 0;
+  std::atomic<u32> asks{0};
+};
+Gate& gate() {
+  static Gate g;
+  return g;
+}
+struct GateCall {
+  bool (*stop)(const void*) = nullptr;
+  const void* context = nullptr;
+  u32 asks = 0;
+};
+bool gate_ask(const void* context) {
+  GateCall& call = *static_cast<GateCall*>(const_cast<void*>(context));
+  Gate& g = gate();
+  g.asks.fetch_add(1u);
+  if (++call.asks == 3) {
+    std::unique_lock<std::mutex> lock(g.mutex);
+    ++g.parked;
+    g.cv.notify_all();
+    g.cv.wait(lock, [&] { return g.open; });
+  }
+  return call.stop != nullptr && call.stop(call.context);
+}
+bool gated_build(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
+                 gfx::WindFieldBuildReport* report, std::string* error) {
+  GateCall call{d.stop, d.stop_context, 0};
+  gfx::WindFieldBuildDesc gated = d;
+  gated.stop = &gate_ask;
+  gated.stop_context = &call;
+  return small_build(gated, out, report, error);
+}
+const bool k_gated_registered =
+    gfx::add_wind_field_builder(gfx::WindFieldBuilder{"gated", &gated_build, nullptr});
+
+// **A queue of builds** (the order and the bound cases): each build parks until the case grants
+// it a permit, so the case reads which tiles were started while every runner is parked in a build
+// or waiting for work, never while one is choosing. Its tile is a stand-in of the desc's corner.
+struct Queued {
+  std::mutex mutex;
+  std::condition_variable cv;
+  u32 permits = 0;
+  u32 parked = 0;
+};
+Queued& queued() {
+  static Queued q;
+  return q;
+}
+bool queued_build(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
+                  gfx::WindFieldBuildReport* report, std::string*) {
+  Queued& q = queued();
+  {
+    std::unique_lock<std::mutex> lock(q.mutex);
+    ++q.parked;
+    q.cv.notify_all();
+    q.cv.wait(lock, [&] { return q.permits > 0; });
+    --q.permits;
+    --q.parked;
+  }
+  out = gfx::WindFieldTile{};
+  out.corner_x_mm = d.corner_x_mm, out.corner_z_mm = d.corner_z_mm;
+  out.nx = d.nx, out.nz = d.nz, out.cell_m = static_cast<f32>(d.cell_m);
+  out.layers_m.push_back(2.0f);
+  out.cells.resize(d.nx * d.nz * gfx::k_wind_place_sectors, gfx::WindCell{});
+  out.blend_m.resize(d.nx * d.nz, u8{0});
+  if (report != nullptr) *report = gfx::WindFieldBuildReport{};
+  return true;
+}
+const bool k_queued_registered =
+    gfx::add_wind_field_builder(gfx::WindFieldBuilder{"queued", &queued_build, nullptr});
+void queue_permit(u32 n) {
+  Queued& q = queued();
+  {
+    const std::lock_guard<std::mutex> lock(q.mutex);
+    q.permits += n;
+  }
+  q.cv.notify_all();
+}
+// Waits until `started` builds have begun and `parked` of them are parked for a permit.
+void queue_settle(const WindPlaces& places, u32 started, u32 parked) {
+  while (places.tiles_started() < started)
+    std::this_thread::yield();
+  Queued& q = queued();
+  std::unique_lock<std::mutex> lock(q.mutex);
+  q.cv.wait(lock, [&] { return q.parked == parked; });
+}
+void queue_reset() {
+  Queued& q = queued();
+  const std::lock_guard<std::mutex> lock(q.mutex);
+  q.permits = 0;
+}
+
+// A tile's bytes: its corner, cells and blending heights.
+bool same_tile(const gfx::WindFieldTile& a, const gfx::WindFieldTile& b) {
+  if (a.corner_x_mm != b.corner_x_mm || a.corner_z_mm != b.corner_z_mm || a.nx != b.nx ||
+      a.nz != b.nz || a.cells.size() != b.cells.size() || a.blend_m.size() != b.blend_m.size())
+    return false;
+  for (u32 c = 0; c < a.cells.size(); ++c)
+    if (a.cells[c].along != b.cells[c].along || a.cells[c].across != b.cells[c].across ||
+        a.cells[c].up != b.cells[c].up || a.cells[c].turbulence != b.cells[c].turbulence)
+      return false;
+  for (u32 c = 0; c < a.blend_m.size(); ++c)
+    if (a.blend_m[c] != b.blend_m[c]) return false;
+  return true;
+}
+
+// The four tiles of 512 m (8 m cells) round the origin's quarter, a box in each tile's corner
+// window and one on the seam between the first two.
+const Vec2 k_four_boxes[5] = {
+    {24.0f, 24.0f}, {536.0f, 24.0f}, {24.0f, 536.0f}, {536.0f, 536.0f}, {508.0f, 40.0f}};
+WindFieldOptIn four_tiles(const char* builder) {
+  WindFieldOptIn opt_in;
+  opt_in.builder = builder;
+  opt_in.cell_m = 8.0;
+  opt_in.area_m = {0.0, 0.0, 1024.0, 1024.0};
+  return opt_in;
+}
+
+}  // namespace
+
+// **The same bytes at 1, 2 and 8 runners** (W277; wind_field.md, "Several workers, nearest the eye
+// first"): a tile is a function of its desc alone and is built into its own slot, so the four tiles
+// of a small real build are the same bytes whichever runner built which and in what order. And a
+// tile given back past the bound and built again when the eye returns is the same bytes as before.
+// Counts only: the case waits for `tiles_built`, never a time.
+TEST_CASE("wind places: a field's tiles are the same bytes at 1, 2 and 8 runners") {
+  if (gfx::find_wind_field_builder("field") == nullptr) return;
+  REQUIRE(k_small_registered);
+  const SceneData data = boxes_scene(std::span<const Vec2>(k_four_boxes, 5));
+  const WindFieldOptIn opt_in = four_tiles("small");
+  Vector<gfx::WindFieldTile> first;  // by plan index, from one runner
+  for (const u32 workers : {1u, 2u, 8u}) {
+    WindPlaces places;
+    std::string error;
+    WindPlacesConfig config;
+    config.workers = workers;
+    REQUIRE(places.start(data, opt_in, &error, config));
+    REQUIRE(places.tiles() == 4u);
+    while (places.tiles_built() < 4u && !places.failed())
+      std::this_thread::yield();
+    REQUIRE(places.frame(0.0, 0.0));
+    REQUIRE(places.resident() == 4u);
+    if (workers == 1u) {
+      first.resize(4);
+      for (u32 v = 0; v < 4; ++v)
+        first[places.visible_tile(v)] = places.view().tiles[v];
+      const u64 solved = places.report().cells_solved;
+      MESSAGE("four small tiles: ", solved, " cells solved, ", places.report().sweeps_max,
+              " sweeps at most");
+      CHECK(solved > 0u);
+      continue;
+    }
+    for (u32 v = 0; v < 4; ++v) {
+      INFO("runners ", workers, ", tile ", places.visible_tile(v));
+      CHECK(same_tile(places.view().tiles[v], first[places.visible_tile(v)]));
+    }
+  }
+  // Given back and built again: one tile kept, two runners; the eye at tile 0, then tile 3, then
+  // tile 0 again.
+  WindPlaces places;
+  std::string error;
+  WindPlacesConfig config;
+  config.workers = 2;
+  config.keep = 1;
+  config.await_eye = true;
+  REQUIRE(places.start(data, opt_in, &error, config));
+  const WorldPos at0{256.0, 0.0, 256.0}, at3{768.0, 0.0, 768.0};
+  CHECK_FALSE(places.frame(0.0, 0.0, &at0));
+  while (places.tiles_built() < 1u && !places.failed())
+    std::this_thread::yield();
+  REQUIRE(places.frame(1.0, 0.0, &at0));
+  CHECK(places.resident() == 1u);
+  CHECK(places.visible_tile(0) == 0u);
+  CHECK(places.frame(2.0, 0.0, &at3));
+  while (places.tiles_built() < 2u && !places.failed())
+    std::this_thread::yield();
+  REQUIRE(places.frame(3.0, 0.0, &at3));
+  CHECK(places.resident() == 1u);
+  CHECK(places.visible_tile(0) == 3u);
+  CHECK(places.evictions() == 1u);
+  CHECK(places.frame(4.0, 0.0, &at0));
+  while (places.tiles_built() < 3u && !places.failed())
+    std::this_thread::yield();
+  REQUIRE(places.frame(5.0, 0.0, &at0));
+  CHECK(places.resident() == 1u);
+  REQUIRE(places.visible_tile(0) == 0u);
+  CHECK(places.evictions() == 2u);
+  CHECK(places.tiles_started() == 3u);
+  CHECK(same_tile(places.view().tiles[0], first[0]));
+}
+
+// **Nearest the eye first** (W277): with two runners each parked in a build until the case grants
+// a permit, the first two tiles of a row of six started are the two nearest the eye; the eye moved
+// to the row's other end, the next tile a freed runner starts is the nearest to it, and the next
+// after that the second nearest. With no eye yet (`await_eye`) no tile starts. What parks the
+// runners: the queued builder holds each build until a permit; the case reads the order only once
+// every runner is parked there.
+TEST_CASE("wind places: the tiles nearest the eye are built first, and again when it moves") {
+  REQUIRE(k_queued_registered);
+  queue_reset();
+  const Vec2 one[1] = {{40.0f, 40.0f}};
+  const SceneData data = boxes_scene(std::span<const Vec2>(one, 1));
+  WindFieldOptIn opt_in;
+  opt_in.builder = "queued";
+  opt_in.area_m = {0.0, 0.0, 1536.0, 256.0};  // six tiles of 256 m in a row along x
+  {
+    WindPlaces places;
+    std::string error;
+    WindPlacesConfig config;
+    config.workers = 2;
+    config.await_eye = true;
+    REQUIRE(places.start(data, opt_in, &error, config));
+    REQUIRE(places.tiles() == 6u);
+    CHECK_FALSE(places.frame(0.0, 0.0));
+    CHECK(places.tiles_started() == 0u);  // no eye: the runners wait for one
+    const WorldPos east{1400.0, 0.0, 128.0}, west{100.0, 0.0, 128.0};
+    CHECK_FALSE(places.frame(1.0, 0.0, &east));
+    queue_settle(places, 2u, 2u);
+    const u32 a = places.started_tile(0), b = places.started_tile(1);
+    CHECK(std::min(a, b) == 4u);
+    CHECK(std::max(a, b) == 5u);
+    CHECK_FALSE(places.frame(2.0, 0.0, &west));
+    queue_permit(1);
+    queue_settle(places, 3u, 2u);
+    CHECK(places.started_tile(2) == 0u);
+    queue_permit(1);
+    queue_settle(places, 4u, 2u);
+    CHECK(places.started_tile(3) == 1u);
+    places.stop();
+    queue_permit(64);
+  }
+  queue_reset();
+}
+
+// **The bound near the eye** (W277): one runner and two tiles kept on a row of six. The eye at
+// the west end builds the two nearest and starts nothing more; at the east end it builds the two
+// there, and their arrival gives the west two back (the view holds two); back at the west end the
+// first west tile is started again. The queued builder parks each build until a permit.
+TEST_CASE("wind places: a field keeps its bound near the eye and gives the far tiles back") {
+  REQUIRE(k_queued_registered);
+  queue_reset();
+  const Vec2 one[1] = {{40.0f, 40.0f}};
+  const SceneData data = boxes_scene(std::span<const Vec2>(one, 1));
+  WindFieldOptIn opt_in;
+  opt_in.builder = "queued";
+  opt_in.area_m = {0.0, 0.0, 1536.0, 256.0};
+  {
+    WindPlaces places;
+    std::string error;
+    WindPlacesConfig config;
+    config.workers = 1;
+    config.keep = 2;
+    config.await_eye = true;
+    REQUIRE(places.start(data, opt_in, &error, config));
+    const WorldPos west{128.0, 0.0, 128.0}, east{1408.0, 0.0, 128.0};
+    CHECK_FALSE(places.frame(0.0, 0.0, &west));
+    queue_permit(2);
+    while (places.tiles_built() < 2u)
+      std::this_thread::yield();
+    CHECK(places.frame(1.0, 0.0, &west));
+    CHECK(places.resident() == 2u);
+    CHECK(places.tiles_started() == 2u);  // the third is past the bound: never started
+    CHECK(places.frame(2.0, 0.0, &east));
+    queue_permit(2);
+    while (places.tiles_built() < 4u)
+      std::this_thread::yield();
+    CHECK(places.frame(3.0, 0.0, &east));
+    CHECK(places.resident() == 2u);
+    CHECK(places.evictions() == 2u);
+    CHECK(places.started_tile(2) == 5u);
+    CHECK(places.started_tile(3) == 4u);
+    for (u32 v = 0; v < places.resident(); ++v)
+      CHECK(places.visible_tile(v) >= 4u);
+    CHECK(places.frame(4.0, 0.0, &west));
+    queue_settle(places, 5u, 1u);
+    CHECK(places.started_tile(4) == 0u);
+    places.stop();
+    queue_permit(64);
+  }
+  queue_reset();
+}
+
+// **A stop with several runners mid-solve** (W277): three runners each park in a real solve at its
+// third ask whether to stop (before its third sweep; the gate builder). The stop asked, the gate
+// opened, each solve's parked ask is answered yes and the solve ends there: nine asks in all (two
+// sweeps and the answer each), three answers, no fourth tile started, and the field said stopped.
+// Counts, never a time: what parks each runner is the gate, which the case opens only after the
+// stop.
+TEST_CASE("wind places: a stop with several runners mid-solve ends each at its next sweep") {
+  if (gfx::find_wind_field_builder("field") == nullptr) return;
+  REQUIRE(k_gated_registered);
+  Gate& g = gate();
+  {
+    const std::lock_guard<std::mutex> lock(g.mutex);
+    g.open = false;
+    g.parked = 0;
+  }
+  g.asks.store(0u);
+  const SceneData data = boxes_scene(std::span<const Vec2>(k_four_boxes, 5));
+  WindFieldOptIn opt_in = four_tiles("gated");
+  {
+    WindPlaces places;
+    std::string error;
+    WindPlacesConfig config;
+    config.workers = 3;
+    REQUIRE(places.start(data, opt_in, &error, config));
+    {
+      std::unique_lock<std::mutex> lock(g.mutex);
+      g.cv.wait(lock, [&] { return g.parked == 3u; });
+    }
+    CHECK(places.tiles_started() == 3u);
+    places.stop();
+    {
+      const std::lock_guard<std::mutex> lock(g.mutex);
+      g.open = true;
+    }
+    g.cv.notify_all();
+    while (!places.failed()) {
+      CHECK_FALSE(places.frame(0.0, 0.0));
+      std::this_thread::yield();
+    }
+    CHECK(places.stop_answers() == 3u);
+    CHECK(places.stop_asks() == 9u);
+    CHECK(g.asks.load() == 9u);
+    CHECK(places.tiles_started() == 3u);
+    CHECK(places.tiles_built() == 0u);
+    CHECK(places.error().find("stopped after 0 of 4") != std::string::npos);
+  }
 }

@@ -145,6 +145,28 @@ struct WindFieldBox {
 // (docs/subsystems/wind_field.md, "What it costs").
 inline constexpr u64 k_wind_field_max_sector_cells = 16'000'000;
 
+// What a build did, for the load's summary.
+struct WindFieldBuildReport {
+  u64 cells_solved = 0;  // the 3-D cells of every sector's grid
+  u64 clamped = 0;       // cell-sectors the encoding clamped
+  u32 sweeps_max = 0;    // the most relaxation sweeps a sector took
+  f64 seconds = 0.0;
+  // The zones' places evaluated and the boxes they visited (W271: their quotient is a place's
+  // comparisons, the handful of boxes binned near it rather than every box the grid holds).
+  u64 zone_places = 0;
+  u64 zone_visits = 0;
+  // **Each sector's solve** (W277; wind_field.md, "What a city tile costs"): its grid's cells (0
+  // where no box reaches the tile and nothing was solved), its relaxation sweeps, its seconds and
+  // the zones' share of them, and the largest divergence it left (the solve's tolerance is 10^-4);
+  // `capped` counts the sectors whose solve reached its sweep ceiling before the tolerance.
+  u64 sector_cells[k_wind_place_sectors] = {};
+  u32 sector_sweeps[k_wind_place_sectors] = {};
+  f64 sector_seconds[k_wind_place_sectors] = {};
+  f64 sector_zone_seconds[k_wind_place_sectors] = {};
+  f64 sector_divergence[k_wind_place_sectors] = {};
+  u32 capped = 0;
+};
+
 // One tile's build: its boxes (the tile's own and its apron's), its corner and cells, the slices'
 // heights (ascending; empty: the pedestrian layer alone, 2 m), the ground's roughness the free
 // wind's profile has, and the ceiling on a sector grid's cells (a build past it is refused before
@@ -167,23 +189,19 @@ struct WindFieldBuildDesc {
   // origin, so two neighbouring tiles' grids share their cells. `boxes` may then be every box of
   // the scene: the build picks.
   bool reach = false;
-  // **A stop asked while the tile builds** (W271; wind_field.md, "What a load waits for"): null, or
-  // a flag the builder reads before each relaxation sweep, giving the tile up (false, the error
-  // saying it was stopped) once it is set. A city tile's solve is minutes to hours on one thread,
-  // so a scene's release waits for one sweep and not for the tile.
-  const std::atomic<bool>* stop = nullptr;
-};
-
-// What a build did, for the load's summary.
-struct WindFieldBuildReport {
-  u64 cells_solved = 0;  // the 3-D cells of every sector's grid
-  u64 clamped = 0;       // cell-sectors the encoding clamped
-  u32 sweeps_max = 0;    // the most relaxation sweeps a sector took
-  f64 seconds = 0.0;
-  // The zones' places evaluated and the boxes they visited (W271: their quotient is a place's
-  // comparisons, the handful of boxes binned near it rather than every box the grid holds).
-  u64 zone_places = 0;
-  u64 zone_visits = 0;
+  // **A stop asked while the tile builds** (W271, W277; wind_field.md, "What a load waits for"):
+  // null, or a function the builder calls with `stop_context` before each relaxation sweep, giving
+  // the tile up (false, the error saying it was stopped) once it answers true. A city tile's solve
+  // is minutes on one thread, so a scene's release waits for one sweep and not for the tile. A
+  // function and not a flag, so the renderer's several workers share one flag and a case can count
+  // the sweeps that asked.
+  bool (*stop)(const void* context) = nullptr;
+  const void* stop_context = nullptr;
+  // **Each sector's end** (W277): null, or called on the building thread as each sector's solve
+  // ends, with the report so far, so a long form says where a tile is before its bound ends it.
+  void (*sector_done)(const void* context, u32 sector,
+                      const WindFieldBuildReport& so_far) = nullptr;
+  const void* sector_context = nullptr;
 };
 
 // A field builder: a capability registers one under a name (wind_field's is "field"); the renderer

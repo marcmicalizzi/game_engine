@@ -189,11 +189,6 @@ SectorGrid sector_grid(const gfx::WindFieldBuildDesc& d, f64 tallest, f64 top_sl
   return g;
 }
 
-// The desc's stop flag, read by the solve before each sweep (`BlockDesc::stop`).
-bool stop_asked(const void* flag) noexcept {
-  return static_cast<const std::atomic<bool>*>(flag)->load(std::memory_order_acquire);
-}
-
 // The boxes the build keeps, in the reference's terms.
 void reference_boxes(const gfx::WindFieldBuildDesc& d, Vector<Box>& out) {
   out.clear();
@@ -317,16 +312,21 @@ bool build_tile(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
     const Vector<Box>& used = d.reach ? picked : boxes;
     desc.boxes = used.data();
     desc.box_count = used.size();
-    if (d.stop != nullptr) {
-      desc.stop = &stop_asked;
-      desc.stop_context = d.stop;
-    }
+    // The stop goes to the solve as it came (read before each sweep).
+    desc.stop = d.stop;
+    desc.stop_context = d.stop_context;
+    const auto sector_start = std::chrono::steady_clock::now();
     BlockField field;
     if (!build_block_field(desc, field, error)) return false;
     rep.cells_solved += u64{field.nx} * field.ny * field.nz;
     rep.sweeps_max = std::max(rep.sweeps_max, field.iterations);
     rep.zone_places += field.zone_places;
     rep.zone_visits += field.zone_visits;
+    rep.sector_cells[s] = u64{field.nx} * field.ny * field.nz;
+    rep.sector_sweeps[s] = field.iterations;
+    rep.sector_zone_seconds[s] = field.zone_seconds;
+    rep.sector_divergence[s] = field.divergence_after;
+    rep.capped += field.iterations >= desc.max_iterations ? 1u : 0u;
     for (u32 k = 0; k < d.nz; ++k)
       for (u32 i = 0; i < d.nx; ++i) {
         const f64 wx = (static_cast<f64>(i) + 0.5) * d.cell_m;
@@ -354,6 +354,9 @@ bool build_tile(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
               gfx::WindCell{e.along, e.across, e.up, e.turbulence};
         }
       }
+    rep.sector_seconds[s] =
+        std::chrono::duration<f64>(std::chrono::steady_clock::now() - sector_start).count();
+    if (d.sector_done != nullptr) d.sector_done(d.sector_context, s, rep);
   }
   rep.seconds = std::chrono::duration<f64>(std::chrono::steady_clock::now() - start).count();
   if (report != nullptr) *report = rep;

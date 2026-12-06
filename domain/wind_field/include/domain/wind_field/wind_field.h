@@ -199,6 +199,9 @@ struct BlockField {
   // so `zone_visits / zone_places` is a place's comparisons (W271).
   u64 zone_places = 0;
   u64 zone_visits = 0;
+  // The seconds before the solve: the solid cells, the bins and the zones (W277: what a city
+  // tile's sector spends outside its sweeps). A clock's reading, never part of the field's bytes.
+  f64 zone_seconds = 0.0;
 };
 
 /// The free wind of the build's profile at height `y_m` over its value at `ref_m`.

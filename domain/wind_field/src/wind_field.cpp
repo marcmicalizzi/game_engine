@@ -1,6 +1,7 @@
 #include <core/math/deterministic.h>
 #include <domain/wind_field/wind_field.h>
 
+#include <chrono>
 #include <cmath>
 
 // The reference's arithmetic is the grounding page's (docs/experiments/wind-among-obstacles.md);
@@ -404,6 +405,7 @@ bool build_block_field(const BlockDesc& desc, BlockField& f, std::string* error)
     if (cells + cells / shortest > limit) return refuse("the grid's arrays pass 2^32 entries");
   }
   const u32 box_count = desc.boxes != nullptr ? desc.box_count : 0;
+  const auto zones_start = std::chrono::steady_clock::now();
   f.nx = desc.nx;
   f.ny = desc.ny;
   f.nz = desc.nz;
@@ -530,6 +532,8 @@ bool build_block_field(const BlockDesc& desc, BlockField& f, std::string* error)
     }
   }
 
+  f.zone_seconds =
+      std::chrono::duration<f64>(std::chrono::steady_clock::now() - zones_start).count();
   f.divergence_before = max_divergence(f);
   if (!desc.solve) {
     f.divergence_after = f.divergence_before;

@@ -282,7 +282,7 @@ renderer terrain_crest_tests.cpp 1  # b85b-msvc-debug
 renderer terrain_footprint_tests.cpp 1  # b85b-msvc-debug
 renderer terrain_rings_tests.cpp 1  # b85b-msvc-debug
 renderer vertex_id_tests.cpp 1  # b85b-msvc-debug
-renderer wind_places_tests.cpp 1  # b85b-msvc-debug
+renderer wind_places_tests.cpp 10  # b86-W277-msvc-debug
 water swash_scene_tests.cpp 122  # b85b-msvc-debug
 water wind_scene_tests.cpp 63  # b85b-msvc-debug
 water water_scene_tests.cpp 51  # b85b-msvc-debug

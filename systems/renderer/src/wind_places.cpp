@@ -1,5 +1,6 @@
 // The wind at a place, read by the trees and the water (wind_places.h; gfx.md, "The wind at a
 // place"; roadmap W215).
+#include <core/jobs/job_system.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
@@ -26,6 +27,16 @@ tunables::Float wind_field_wait_s{
     "The longest the first frame waits for a scene's wind field (W271), seconds: past it the wait "
     "gives up with a warning naming the tiles built, the free wind holds, and the field is taken "
     "up and eased in when its worker is done"};
+tunables::Int wind_field_workers{
+    "renderer.wind.field_workers", 4, 1, 64,
+    "The runners a scene's wind field is built by (W277), each a thread of the field's own pool "
+    "holding one sector's grid at a time (up to 0.83 GB at the build's ceiling): its tiles nearest "
+    "the eye first, read at the field's start"};
+tunables::Int wind_field_keep{
+    "renderer.wind.field_keep", 64, 1, 512,
+    "The most wind field tiles kept round the eye (W277): only the nearest this many are built, "
+    "and a tile past the bound is given back (and built again, to the same bytes, if the eye "
+    "returns); read at the field's start"};
 
 std::string field_of(const std::string& path, const char* what) {
   return path + ": sky.wind.field" + what;
@@ -464,12 +475,66 @@ void flora_place_wind(const FloraPlace& place, f32 weight, Vec2 to, f32 strength
 
 WindPlaces::~WindPlaces() {
   stop();
-  if (worker_.joinable()) worker_.join();
+  // Every runner ends within a sweep of its solve (the stop) and is waited for before the plan, the
+  // tiles and the flag they read go.
+  if (jobs_ != nullptr) {
+    jobs_->wait(*runners_);
+    jobs_.reset();
+  }
 }
 
-void WindPlaces::stop() noexcept { stop_.store(true, std::memory_order_release); }
+void WindPlaces::stop() noexcept {
+  {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    stop_.store(true, std::memory_order_release);
+  }
+  work_cv_.notify_all();
+  done_cv_.notify_all();
+}
 
-bool WindPlaces::start(const SceneData& data, const WindFieldOptIn& opt_in, std::string* error) {
+// The solves' question before each sweep (`gfx::WindFieldBuildDesc::stop`), counted.
+bool WindPlaces::ask_stop(const void* self) {
+  WindPlaces& p = *static_cast<WindPlaces*>(const_cast<void*>(self));
+  p.stop_asks_.fetch_add(1u, std::memory_order_acq_rel);
+  if (!p.stop_.load(std::memory_order_acquire)) return false;
+  p.stop_answers_.fetch_add(1u, std::memory_order_acq_rel);
+  return true;
+}
+
+u32 WindPlaces::started_tile(u32 n) const noexcept {
+  return n < started_.size() ? started_[n] : k_no_tile;
+}
+
+f64 WindPlaces::eye_distance2(u32 tile) const noexcept {
+  const f64 dx = centre_x_[tile] - eye_x_, dz = centre_z_[tile] - eye_z_;
+  return dx * dx + dz * dz;
+}
+
+// **The next tile** (W277): the idle tile nearest the eye (ties to the lower index; the plan's
+// order with no eye), if it is among the `keep` nearest of the whole plan; else none, and the
+// runner waits for the eye to move or a tile to be given back.
+u32 WindPlaces::pick_locked() {
+  const u32 n = descs_.size();
+  if (config_.await_eye && !eye_known_ && n > 1) return k_no_tile;
+  const auto distance = [&](u32 t) { return eye_known_ ? eye_distance2(t) : static_cast<f64>(t); };
+  u32 best = k_no_tile;
+  f64 best_d = 0.0;
+  for (u32 t = 0; t < n; ++t) {
+    if (state_[t] != k_idle) continue;
+    const f64 d = distance(t);
+    if (best == k_no_tile || d < best_d) best = t, best_d = d;
+  }
+  if (best == k_no_tile) return k_no_tile;
+  u32 nearer = 0;
+  for (u32 t = 0; t < n; ++t) {
+    const f64 d = distance(t);
+    nearer += d < best_d || (d == best_d && t < best) ? 1u : 0u;
+  }
+  return nearer < config_.keep ? best : k_no_tile;
+}
+
+bool WindPlaces::start(const SceneData& data, const WindFieldOptIn& opt_in, std::string* error,
+                       const WindPlacesConfig& config) {
   builder_ = gfx::find_wind_field_builder(opt_in.builder);
   if (builder_ == nullptr) {
     if (error != nullptr) *error = "no wind field builder \"" + opt_in.builder + "\"";
@@ -485,53 +550,115 @@ bool WindPlaces::start(const SceneData& data, const WindFieldOptIn& opt_in, std:
   if (!scene_wind_tiles(std::span<const gfx::WindFieldBox>(boxes_.data(), boxes_.size()), kept,
                         builder_, descs_, error))
     return false;
+  const u32 n = descs_.size();
+  config_ = config;
+  config_.workers = std::clamp(config.workers, 1u, 64u);
+  config_.keep = std::max(config.keep, 1u);
   for (gfx::WindFieldBuildDesc& d : descs_) {
     d.layers_m = std::span<const f64>(layers_.data(), layers_.size());
     if (data.wind.roughness_m > 0.0) d.z0_m = data.wind.roughness_m;
-    d.stop = &stop_;  // a release stops the tile under way at its solve's next sweep
+    // A release stops every tile under way at its solve's next sweep.
+    d.stop = &ask_stop;
+    d.stop_context = this;
+    centre_x_.push_back(static_cast<f64>(d.corner_x_mm) * 0.001 + 0.5 * d.cell_m * d.nx);
+    centre_z_.push_back(static_cast<f64>(d.corner_z_mm) * 0.001 + 0.5 * d.cell_m * d.nz);
   }
-  tiles_.resize(descs_.size());
+  side_m_ = descs_[0].cell_m * descs_[0].nx;
+  // Everything the frame and the runners keep, made here: no frame allocates for the field.
+  tiles_.resize(n);
+  state_.resize(n, u8{k_idle});
+  finished_.reserve(n);
+  taking_.reserve(n);
+  visible_.reserve(n);
+  visible_of_.reserve(n);
+  kept_distance_.reserve(n);
+  started_.reserve(std::min(k_started_kept, 8u * n));
   ENGINE_LOG_INFO(log_renderer, "the wind field builds", log::field("boxes", boxes_.size()),
-                  log::field("tiles", descs_.size()), log::field("cells_x", descs_[0].nx),
+                  log::field("tiles", n), log::field("cells_x", descs_[0].nx),
                   log::field("cells_z", descs_[0].nz), log::field("cell_m", descs_[0].cell_m),
-                  log::field("slices", layers_.size()));
-  // One worker for every tile, in the plan's order; the frame reads the free wind until it is done.
-  // A stop asked (the scene's release) ends it before the next tile, and the tile under way at its
-  // solve's next sweep (each desc's `stop`).
-  worker_ = std::thread([this] {
-    built_ = true;
-    for (u32 t = 0; t < descs_.size() && built_; ++t) {
-      if (stop_.load(std::memory_order_acquire)) {
-        built_ = false;
-        error_ = "the wind field's build was stopped after " + std::to_string(t) + " of " +
-                 std::to_string(descs_.size()) + " tiles";
-        break;
-      }
-      gfx::WindFieldBuildReport one;
-      built_ = builder_->build(descs_[t], tiles_[t], &one, &error_);
-      report_.cells_solved += one.cells_solved;
-      report_.clamped += one.clamped;
-      report_.sweeps_max = std::max(report_.sweeps_max, one.sweeps_max);
-      report_.seconds += one.seconds;
-      report_.zone_places += one.zone_places;
-      report_.zone_visits += one.zone_visits;
-      if (!built_) break;
-      const u32 done = tiles_built_.fetch_add(1u, std::memory_order_release) + 1u;
-      // One line a finished tile, from the worker (a sink takes records from any thread), so a
-      // field of several tiles says how far it is; never a line a frame.
-      ENGINE_LOG_INFO(log_renderer, "a wind field tile is built", log::field("tile", t),
-                      log::field("built", done), log::field("tiles", descs_.size()),
-                      log::field("seconds", one.seconds),
-                      log::field("cells", u64{tiles_[t].nx} * tiles_[t].nz),
-                      log::field("solved", one.cells_solved));
-    }
-    {
-      const std::lock_guard<std::mutex> lock(done_mutex_);
-      done_.store(true, std::memory_order_release);
-    }
-    done_cv_.notify_all();
-  });
+                  log::field("slices", layers_.size()), log::field("workers", config_.workers),
+                  log::field("keep", config_.keep));
+  // The runners, one a worker of the field's own pool (unpinned beside the frame's, as the
+  // poser's is): each takes tiles until the stop, a failure, or nothing within the bound is left.
+  jobs::JobSystemConfig pool;
+  pool.performance_workers = config_.workers;
+  pool.efficiency_workers = 1;  // never used; 0 would be one a CPU
+  pool.pin_threads = false;
+  jobs_ = std::make_unique<jobs::JobSystem>(pool);
+  runners_ = std::make_unique<jobs::Counter>();
+  Vector<jobs::Job> runs;
+  for (u32 w = 0; w < config_.workers; ++w)
+    runs.push_back(jobs::Job{&runner, this, nullptr});
+  jobs_->schedule(jobs::Pool::Performance, std::span<const jobs::Job>(runs.data(), runs.size()),
+                  *runners_);
   return true;
+}
+
+// **A runner** (W277): takes the next tile under the lock, builds it outside it into the tile's own
+// slot (a tile is a function of its desc alone, so the bytes never depend on which runner built it
+// or when), and hands it to the frame as finished. Ends at the stop, at a failure, and waits while
+// nothing within the bound is left to build.
+void WindPlaces::runner(void* self_ptr) {
+  WindPlaces& self = *static_cast<WindPlaces*>(self_ptr);
+  for (;;) {
+    u32 t = k_no_tile;
+    {
+      std::unique_lock<std::mutex> lock(self.mutex_);
+      self.work_cv_.wait(lock, [&] {
+        if (self.stop_.load(std::memory_order_acquire) || self.build_failed_) return true;
+        t = self.pick_locked();
+        return t != k_no_tile;
+      });
+      if (self.stop_.load(std::memory_order_acquire) || self.build_failed_) return;
+      self.state_[t] = k_building;
+      if (self.started_.size() < self.started_.capacity()) self.started_.push_back(t);
+      self.tiles_started_.fetch_add(1u, std::memory_order_acq_rel);
+    }
+    gfx::WindFieldBuildReport one;
+    std::string why;
+    const bool ok = self.builder_->build(self.descs_[t], self.tiles_[t], &one, &why);
+    if (!ok) {
+      {
+        const std::lock_guard<std::mutex> lock(self.mutex_);
+        self.state_[t] = k_idle;
+        if (!self.stop_.load(std::memory_order_acquire) && !self.build_failed_) {
+          self.build_failed_ = true;
+          self.build_error_ = why;
+        }
+      }
+      self.done_cv_.notify_all();
+      self.work_cv_.notify_all();  // the other runners end too
+      return;
+    }
+    u32 done = 0;
+    {
+      const std::lock_guard<std::mutex> lock(self.mutex_);
+      done = ++self.logged_;
+    }
+    // One line a finished tile, from its runner (a sink takes records from any thread), so a field
+    // of several tiles says how far it is; never a line a frame. Said before the tile is counted
+    // built, so whoever reads the count has the line.
+    ENGINE_LOG_INFO(log_renderer, "a wind field tile is built", log::field("tile", t),
+                    log::field("built", done), log::field("tiles", self.descs_.size()),
+                    log::field("seconds", one.seconds),
+                    log::field("cells", u64{self.descs_[t].nx} * self.descs_[t].nz),
+                    log::field("solved", one.cells_solved));
+    {
+      const std::lock_guard<std::mutex> lock(self.mutex_);
+      self.state_[t] = k_built;
+      self.finished_.push_back(t);
+      gfx::WindFieldBuildReport& r = self.built_report_;
+      r.cells_solved += one.cells_solved;
+      r.clamped += one.clamped;
+      r.sweeps_max = std::max(r.sweeps_max, one.sweeps_max);
+      r.seconds += one.seconds;
+      r.zone_places += one.zone_places;
+      r.zone_visits += one.zone_visits;
+      r.capped += one.capped;
+      self.tiles_built_.fetch_add(1u, std::memory_order_acq_rel);
+    }
+    self.done_cv_.notify_all();
+  }
 }
 
 void WindPlaces::fail(const std::string& why) {
@@ -542,25 +669,73 @@ void WindPlaces::fail(const std::string& why) {
                   log::field("why", error_));
 }
 
-bool WindPlaces::frame(f64 world_time_s, f64 wait_s) {
-  if (ready_) return true;
+// **The bound near the eye** (W277): past `keep` tiles in the view, the farthest are given back,
+// but only those farther than the `keep`-th nearest tile of the plan by more than half a tile's
+// side, so an eye standing on the line between two tiles does not give one back and build it
+// again with each step. A tile given back is idle again, and built again to the same bytes if the
+// eye returns.
+void WindPlaces::evict() {
+  if (!eye_known_ || visible_.size() <= config_.keep) return;
+  kept_distance_.clear();
+  for (u32 t = 0; t < descs_.size(); ++t)
+    kept_distance_.push_back(eye_distance2(t));
+  const u32 k = std::min(config_.keep, kept_distance_.size()) - 1u;
+  std::nth_element(kept_distance_.begin(), kept_distance_.begin() + k, kept_distance_.end());
+  const f64 limit = std::sqrt(kept_distance_[k]) + 0.5 * side_m_;
+  while (visible_.size() > config_.keep) {
+    u32 far = k_no_tile;
+    f64 far_d = limit * limit;
+    for (u32 v = 0; v < visible_.size(); ++v) {
+      const f64 d = eye_distance2(visible_of_[v]);
+      if (d > far_d) far = v, far_d = d;
+    }
+    if (far == k_no_tile) break;
+    {
+      const std::lock_guard<std::mutex> lock(mutex_);
+      state_[visible_of_[far]] = k_idle;
+    }
+    visible_.erase_unordered_at(far);
+    visible_of_.erase_unordered_at(far);
+    ++evictions_;
+    view_changed = true;
+  }
+}
+
+bool WindPlaces::frame(f64 world_time_s, f64 wait_s, const WorldPos* eye) {
   if (failed_) return false;
-  // Waited for (the default): the first frame waits for the worker, at most `wait_s`, so a field
-  // built in that time is there from the first picture and a capture is the same however fast the
-  // frames ran; the trees take their places at once. Not waited for, or past the bound: the frames
-  // read the free wind until it is done, then ease (W271: a city's whole field is hours on one
-  // worker, and a load must not wait for it without a stop). **Only a plan of one tile waits**: a
-  // plan of several (an area, a city's tiles of minutes each) takes the free wind from the first
-  // frame and the field when the worker is done. The first frame is the only one that may wait,
-  // waited or not, so the switch turned on later never stalls a running session.
+  if (stop_.load(std::memory_order_acquire)) {
+    // Released: nothing more is taken up; once every runner has ended the field is said stopped.
+    if (runners_ != nullptr && runners_->done())
+      fail("the wind field's build was stopped after " + std::to_string(tiles_built()) + " of " +
+           std::to_string(descs_.size()) + " tiles");
+    return false;
+  }
+  if (eye != nullptr) {
+    // Where the next tiles are measured from; the runners waiting for an eye or a tile in the bound
+    // are woken when it moved.
+    bool moved = false;
+    {
+      const std::lock_guard<std::mutex> lock(mutex_);
+      moved = !eye_known_ || eye->x != eye_x_ || eye->z != eye_z_;
+      eye_x_ = eye->x;
+      eye_z_ = eye->z;
+      eye_known_ = true;
+    }
+    if (moved) work_cv_.notify_all();
+  }
+  // Waited for (the default): the first frame of a plan of one tile waits for it, at most `wait_s`,
+  // so a field built in that time is there from the first picture and a capture is the same
+  // however fast the frames ran. **Only a plan of one tile waits**, and only the first frame.
   bool in_wait = false;
   const bool first = !waited_;
   waited_ = true;
   if (first && wait_s > 0.0 && descs_.size() == 1u) {
     ++waits_;
-    std::unique_lock<std::mutex> lock(done_mutex_);
-    in_wait = done_cv_.wait_for(lock, std::chrono::duration<f64>(wait_s),
-                                [this] { return done_.load(std::memory_order_acquire); });
+    std::unique_lock<std::mutex> lock(mutex_);
+    in_wait = done_cv_.wait_for(lock, std::chrono::duration<f64>(wait_s), [this] {
+      return !finished_.empty() || build_failed_ || stop_.load(std::memory_order_acquire);
+    });
+    in_wait = in_wait && !finished_.empty();
     if (!in_wait) {
       ++gave_up_;
       ++warnings_;
@@ -571,34 +746,69 @@ bool WindPlaces::frame(f64 world_time_s, f64 wait_s) {
                       log::field("tiles", descs_.size()));
     }
   }
-  if (!in_wait && !done_.load(std::memory_order_acquire)) return false;
-  if (worker_.joinable()) worker_.join();
-  if (!built_) {
+  // **A tile is seen when it is done**: the tiles finished since the last frame are taken up.
+  taking_.clear();
+  {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (build_failed_) {
+      error_ = build_error_;
+    } else {
+      for (const u32 t : finished_) {
+        taking_.push_back(t);
+        state_[t] = k_seen;
+      }
+      finished_.clear();
+      report_ = built_report_;
+    }
+  }
+  if (build_failed_) {
     fail(error_);
+    stop();
+    visible_.clear();
+    visible_of_.clear();
+    ready_ = false;
     return false;
   }
-  ready_ = true;
-  if (!in_wait) ++late_arrivals_;
-  arrived_s_ = in_wait ? world_time_s - k_wind_place_ease_s : world_time_s;
-  trees_fresh = false;
-  u64 cells = 0, bytes = 0;
-  for (const gfx::WindFieldTile& t : tiles_)
-    cells += u64{t.nx} * t.nz, bytes += t.bytes();
-  ENGINE_LOG_INFO(log_renderer, "the wind field is there", log::field("tiles", tiles_.size()),
-                  log::field("cells", cells), log::field("slices", layers_.size()),
-                  log::field("bytes", bytes), log::field("solved", report_.cells_solved),
-                  log::field("sweeps_max", report_.sweeps_max),
-                  log::field("clamped", report_.clamped), log::field("seconds", report_.seconds));
-  return true;
+  if (!taking_.empty()) {
+    for (const u32 t : taking_) {
+      visible_.push_back(std::move(tiles_[t]));
+      visible_of_.push_back(t);
+    }
+    weight_before = weight(world_time_s);
+    if (!in_wait) ++late_arrivals_;
+    arrived_s_ = in_wait ? world_time_s - k_wind_place_ease_s : world_time_s;
+    view_changed = true;
+    trees_fresh = false;
+    if (!arrived_) {
+      arrived_ = true;
+      u64 cells = 0, bytes = 0;
+      for (const gfx::WindFieldTile& t : visible_)
+        cells += u64{t.nx} * t.nz, bytes += t.bytes();
+      ENGINE_LOG_INFO(
+          log_renderer, "the wind field is there", log::field("tiles", visible_.size()),
+          log::field("of", descs_.size()), log::field("cells", cells),
+          log::field("slices", layers_.size()), log::field("bytes", bytes),
+          log::field("solved", report_.cells_solved), log::field("sweeps_max", report_.sweeps_max),
+          log::field("clamped", report_.clamped), log::field("seconds", report_.seconds));
+    }
+  }
+  const u32 before = evictions_;
+  evict();
+  if (evictions_ != before) {
+    weight_before = weight(world_time_s);
+    arrived_s_ = world_time_s;
+    trees_fresh = false;
+  }
+  ready_ = !visible_.empty();
+  return ready_;
 }
 
 gfx::WindFieldView WindPlaces::view() const noexcept {
-  if (!ready_) return gfx::WindFieldView{};
-  return gfx::WindFieldView{std::span<const gfx::WindFieldTile>(tiles_.data(), tiles_.size())};
+  return gfx::WindFieldView{std::span<const gfx::WindFieldTile>(visible_.data(), visible_.size())};
 }
 
 f32 WindPlaces::weight(f64 world_time_s) const noexcept {
-  if (!ready_) return 0.0f;
+  if (!arrived_) return 0.0f;
   const f64 t = (world_time_s - arrived_s_) / k_wind_place_ease_s;
   return static_cast<f32>(std::clamp(t, 0.0, 1.0));
 }
@@ -620,11 +830,20 @@ void GpuScene::wind_places_frame(f64 sky_time_s, f64 world_time_s, const gfx::Wi
     std::string error;
     // The load refused what the schema refuses (check_scene_wind_field); a start that still fails
     // (a scene made by hand, not read from a file) is said once and the free wind holds.
+    // The runners and the bound are read once, at the field's start (W277); the runners wait for
+    // the first frame's eye before a plan of several tiles takes its first.
+    WindPlacesConfig config;
+    config.workers = static_cast<u32>(wind_field_workers.get());
+    config.keep = static_cast<u32>(wind_field_keep.get());
+    config.await_eye = true;
     if (!read_scene_wind_field(*data_->sky->wind->field, "the scene", opt_in, error) ||
-        !wind_places_->start(*data_, opt_in, &error))
+        !wind_places_->start(*data_, opt_in, &error, config))
       wind_places_->fail(error);
   }
-  if (!wind_places_->frame(world_time_s, wind_field_wait.get() ? wind_field_wait_s.get() : 0.0))
+  // The eye the last frame stood at (`flora_frame` sets it every frame, after this): the tiles
+  // nearest it are built first and kept.
+  if (!wind_places_->frame(world_time_s, wind_field_wait.get() ? wind_field_wait_s.get() : 0.0,
+                           tail_eye_known_ ? &tail_eye_ : nullptr))
     return;
   const gfx::WindFieldView view = wind_places_->view();
   gfx::WindLive free = live;
@@ -673,7 +892,25 @@ void GpuScene::wind_places_pose(FloraPoseFrame& frame, f64 sky_time_s, const gfx
   const Vec2 to = frame.wind_to;
   const bool turned =
       to.x * places.trees_to.x + to.y * places.trees_to.y < std::cos(k_wind_place_turn);
-  if (!places.trees_fresh || turned || places.trees.size() != flora_instances_.size()) {
+  const u32 n = flora_instances_.size();
+  if (!places.trees_fresh || turned || places.trees.size() != n) {
+    // **A view that changed after the trees took their places** (W277: a tile arrived or was
+    // given back): each tree's ease starts from what it read at this moment, so a tile's arrival
+    // never steps a tree that was already under the field.
+    if (places.view_changed && places.tree_samples > 0 && places.trees.size() == n) {
+      const f32 w = places.weight_before;
+      places.trees_from.resize(n, FloraPlace{1.0f, 0.0f, 1.0f});
+      for (u32 i = 0; i < n; ++i) {
+        const FloraPlace a =
+            places.trees_from_free ? FloraPlace{1.0f, 0.0f, 1.0f} : places.trees_from[i];
+        const FloraPlace& b = places.trees[i];
+        places.trees_from[i] =
+            FloraPlace{a.along + (b.along - a.along) * w, a.across + (b.across - a.across) * w,
+                       a.turbulence + (b.turbulence - a.turbulence) * w};
+      }
+      places.trees_from_free = false;
+    }
+    places.view_changed = false;
     places.trees_most = sample_tree_places(
         places.view(), to,
         std::span<const FloraInstance>(flora_instances_.data(), flora_instances_.size()),
@@ -697,6 +934,22 @@ void GpuScene::wind_places_pose(FloraPoseFrame& frame, f64 sky_time_s, const gfx
   }
   frame.places = places.trees.data();
   frame.place_weight = places.weight(frame.time_s);
+  if (!places.trees_from_free && places.trees_from.size() == n) {
+    // Easing from what the trees read before the view changed: the blend, at the full weight.
+    const f32 w = frame.place_weight;
+    if (w < 1.0f) {
+      places.trees_now.resize(n, FloraPlace{});
+      for (u32 i = 0; i < n; ++i) {
+        const FloraPlace& a = places.trees_from[i];
+        const FloraPlace& b = places.trees[i];
+        places.trees_now[i] =
+            FloraPlace{a.along + (b.along - a.along) * w, a.across + (b.across - a.across) * w,
+                       a.turbulence + (b.turbulence - a.turbulence) * w};
+      }
+      frame.places = places.trees_now.data();
+    }
+    frame.place_weight = 1.0f;
+  }
   frame.wind_mean = mean;
 }
 
