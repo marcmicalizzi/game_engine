@@ -26,7 +26,6 @@
 #include <core/math/math.h>
 #include <core/math/world.h>
 
-#include <atomic>
 #include <span>
 #include <string>
 
