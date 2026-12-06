@@ -1037,17 +1037,55 @@ Test-That 'T303: -Repeat that is not a whole number from 1 to 9999, and -Filter 
     (Test-RemoteRefusal @('-Host', 'no-such-host.invalid', '-DryRun', '-Filter', 'tools') '^remote-build: -Filter is a -Test option') -and
     (Test-RemoteRefusal @('-Host', 'no-such-host.invalid', '-DryRun', '-Repeat', '3') '^remote-build: -Repeat is a -Test option')
 }
-Test-That 'T303: a -Host that begins with a dash, which ssh would read as an option: one line, exit 1' {
-  Test-RemoteRefusal @('-Host:-oProxyCommand=none', '-DryRun') '^remote-build: -Host is an ssh alias'
+Test-That 'T303: a -Host that is not a name (a space, ;, $(, a backtick, a quote, a newline, a leading dash): one line, exit 1' {
+  $bt = [string][char]96
+  $refusals = foreach ($bad in @('titan xp', 'titanxp;true', 'x$(id)', ('x' + $bt + 'id' + $bt), "titan'xp", "titanxp`nid", '-oProxyCommand=none')) {
+    Test-RemoteRefusal @("-Host:$bad", '-DryRun') '^remote-build: -Host is an ssh alias: '
+  }
+  # And the names the tree's own pages and cases use are names.
+  $names = foreach ($good in @('titanxp', 'no-such-host.invalid', 'stand-in-host', 'ssh://127.0.0.1:2222', 'user@host')) {
+    (Invoke-RemoteDryRun @('-Host', $good, '-DryRun')).Code -eq 0
+  }
+  @($refusals | Where-Object { -not $_ }).Count -eq 0 -and @($names | Where-Object { -not $_ }).Count -eq 0
 }
-Test-That 'T303: the refusals come before the reach, the sync and the script, and the script pins how ssh gets its argument' {
-  # Read off the text, since a case never runs remote-build.ps1 without -DryRun.
+# A preset name the file holds but that is not a plain name: only a CMakePresets.json of the case's own
+# can hold one, so the script and the files it reads run from a copy in this test's scratch directory.
+$presetTree = Join-Path $standIns 'preset-tree'
+New-Item -ItemType Directory -Force -Path (Join-Path $presetTree 'tools'), (Join-Path $presetTree 'cmake') | Out-Null
+Copy-Item -LiteralPath $remoteScript -Destination (Join-Path $presetTree 'tools')
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'lib') -Destination (Join-Path $presetTree 'tools') -Recurse
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../cmake/EngineShaderCosts.cmake') -Destination (Join-Path $presetTree 'cmake')
+Set-Content -LiteralPath (Join-Path $presetTree 'CMakePresets.json') -Encoding ascii -Value '{"configurePresets":[{"name":"linux-server"},{"name":"linux-x$(id)"},{"name":"linux-a;b"}]}'
+Test-That 'T303: a preset CMakePresets.json names that is not a plain name is refused; one that is runs' {
+  $remoteScript = Join-Path $presetTree 'tools/remote-build.ps1'
+  $plain = Invoke-RemoteDryRun @('-Host', 'no-such-host.invalid', '-DryRun', '-Preset', 'linux-server')
+  $plain.Code -eq 0 -and
+    (Test-RemoteRefusal @('-Host', 'no-such-host.invalid', '-DryRun', '-Preset', 'linux-x$(id)') '^remote-build: -Preset is a plain name: ') -and
+    (Test-RemoteRefusal @('-Host', 'no-such-host.invalid', '-DryRun', '-Preset', 'linux-a;b') '^remote-build: -Preset is a plain name: ')
+}
+Test-That 'T303: every refusal comes before the first top-level call that reaches, syncs, prunes or sends, and the script pins how ssh gets its argument' {
+  # Read off the script's syntax tree, since a case never runs remote-build.ps1 without -DryRun. A call
+  # is a command in the script's own body; a call inside a function's body (Invoke-Remote inside
+  # Invoke-SyncTree) runs only when that function is called, so it is not one, and a function's
+  # definition is not a command at all.
+  $tokens = $null; $errors = $null
+  $ast = [System.Management.Automation.Language.Parser]::ParseFile($remoteScript, [ref]$tokens, [ref]$errors)
+  $top = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) | Where-Object {
+      $p = $_.Parent; $inFunction = $false
+      while ($p) { if ($p -is [System.Management.Automation.Language.FunctionDefinitionAst]) { $inFunction = $true; break }; $p = $p.Parent }
+      -not $inFunction })
+  $offsets = { param($name) @($top | Where-Object { $_.GetCommandName() -ceq $name } | ForEach-Object { $_.Extent.StartOffset }) }
+  $stops = & $offsets 'Stop-WithLine'
+  $said = @($top | Where-Object { $_.GetCommandName() -ceq 'Stop-WithLine' } | ForEach-Object { "$($_.CommandElements[1].Extent.Text)" })
+  $every = @('-Preset is a plain name', '-Preset is a Linux preset', '-Repeat is how many', '-Filter is a -Test option', '-Repeat is a -Test option',
+             '-Filter holds a NUL', '-Host is an ssh alias')
+  $lastStop = ($stops | Measure-Object -Maximum).Maximum
+  $firsts = foreach ($name in @('Test-Reachable', 'Invoke-RemotePrune', 'Invoke-SyncTree', 'Invoke-Remote')) { $o = & $offsets $name; if ($o.Count) { ($o | Measure-Object -Minimum).Minimum } else { -1 } }
   $text = [IO.File]::ReadAllText($remoteScript)
-  $refuse = $text.IndexOf('Stop-WithLine "-Preset is')
-  $reach = $text.IndexOf('if (-not $DryRun) {')
-  $refuse -gt 0 -and $reach -gt $refuse -and $text.IndexOf('Stop-WithLine ''-Host is') -lt $reach -and
-    $text -cmatch '(?m)^\$PSNativeCommandArgumentPassing = ''Standard''\r?$' -and $text -cmatch '(?m)^\$PSNativeCommandUseErrorActionPreference = \$false\r?$' -and
-    $text -notmatch '-R ''\$Filter'''
+  $errors.Count -eq 0 -and $stops.Count -eq $every.Count -and @($every | Where-Object { $e = $_; -not @($said | Where-Object { $_.Contains($e) }).Count }).Count -eq 0 -and
+    $lastStop -gt 0 -and @($firsts | Where-Object { $_ -le $lastStop }).Count -eq 0 -and
+    @([regex]::Matches($text, '(?m)^\s*\$PSNativeCommandArgumentPassing\s*=')).Count -eq 1 -and $text -cmatch '(?m)^\$PSNativeCommandArgumentPassing = ''Standard''\r?$' -and
+    $text -cmatch '(?m)^\$PSNativeCommandUseErrorActionPreference = \$false\r?$' -and $text -notmatch '-R ''\$Filter'''
 }
 Remove-Item -Recurse -Force $standIns -ErrorAction SilentlyContinue
 

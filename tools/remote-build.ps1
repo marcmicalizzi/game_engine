@@ -16,16 +16,17 @@
   form, including the rules that apply to the machine this is pointed at.
 
     -Host       an alias in this machine's SSH config, e.g. `titanxp`. Required. Key-only auth:
-                this script never prompts and never handles a password. A name that begins with
-                a dash is refused: ssh would read it as an option.
+                this script never prompts and never handles a password. An alias is a name:
+                letters, digits and . _ @ : / [ ] -, beginning with a letter, a digit or _ (ssh
+                would read a leading dash as an option).
     -Preset     a visible `linux-` configure preset of CMakePresets.json; any other name is refused
                 in one line before anything is sent. Default `linux-server` — GCC, RelWithDebInfo,
                 x86-64-v2, ENGINE_WINDOW_BACKENDS=none, which is what a headless v2 server is.
     -Test       run CTest after the build.
-    -Filter     with -Test: a regex on test names, passed to `ctest -R` as one argument whatever it
-                holds. It is written into the remote script as one single-quoted sh word, every
-                quote in it escaped, so no character of it is read as shell (docs/ci/remote-linux.md,
-                "How the filter reaches CTest").
+    -Filter     with -Test: a regex on test names, passed to `ctest -R` as one argument holding
+                anything but NUL. It is written into the remote script as one single-quoted sh
+                word, every quote in it escaped, so no character of it is read as shell
+                (docs/ci/remote-linux.md, "How the filter reaches CTest").
     -Repeat     with -Test: run each selected test up to <n> times, stopping at its first failure
                 (CTest's --repeat until-fail:<n>). A whole number from 1 to 9999.
     -Jobs       parallel compile jobs. Default: the remote machine's own `nproc`. The shaders, built
@@ -122,7 +123,7 @@ Set-StrictMode -Version Latest
 $PSNativeCommandArgumentPassing = 'Standard'
 $PSNativeCommandUseErrorActionPreference = $false
 
-$Root =(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Import-Module (Join-Path $PSScriptRoot 'lib/RemoteSsh.psm1') -Force
 # BatchMode, ConnectTimeout and the keepalive, on every ssh and scp this script runs. ConnectTimeout
 # alone left three rows' runs at "reaching titanxp" for hours (tools/lib/RemoteSsh.psm1 says why).
@@ -405,6 +406,12 @@ function Stop-WithLine([string]$text) {
   [Console]::Error.WriteLine("remote-build: $text")
   exit 1
 }
+# A preset's name is written bare into the configure, build and test lines and `rm -rf "build/<name>"`,
+# so it is held to a plain name first, as Get-PresetScript holds linux-build.ps1's, and then to the
+# file's names: a name added to CMakePresets.json later cannot carry shell to the server.
+if ($Preset -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9._-]*\z') {
+  Stop-WithLine '-Preset is a plain name: letters, digits, dots, dashes and underscores, not beginning with a dot or a dash'
+}
 $KnownPresets = Get-LinuxPresetNames -PresetsJson ([System.IO.File]::ReadAllText((Join-Path $Root 'CMakePresets.json')))
 if ($Preset -cnotin $KnownPresets) {
   Stop-WithLine "-Preset is a Linux preset of CMakePresets.json: $($KnownPresets -join ', ')"
@@ -416,9 +423,12 @@ $RepeatCount = if ($Repeat) { [int]$Repeat } else { 0 }
 if ($Filter -and -not $Test) { Stop-WithLine '-Filter is a -Test option: tools/remote-build.ps1 -Host <alias> -Test -Filter <regex>' }
 if ($RepeatCount -gt 0 -and -not $Test) { Stop-WithLine '-Repeat is a -Test option: tools/remote-build.ps1 -Host <alias> -Test -Repeat <n>' }
 if ($Filter -and $Filter.Contains([char]0)) { Stop-WithLine '-Filter holds a NUL character, which no process argument can carry' }
-# ssh reads an argument that begins with a dash as an option (-oProxyCommand=... runs a command
-# here), and the host is the argument before the remote script.
-if ($Server.StartsWith('-')) { Stop-WithLine '-Host is an ssh alias, and an alias does not begin with a dash' }
+# An alias is a name: ssh reads an argument that begins with a dash as an option (-oProxyCommand=...
+# runs a command here), and the host is the argument before the remote script. Matched as text, not
+# by culture; ssh://host:port is a name here too.
+if (-not [regex]::IsMatch($Server, '\A[A-Za-z0-9_][A-Za-z0-9._@:/\[\]-]*\z', [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)) {
+  Stop-WithLine '-Host is an ssh alias: letters, digits and . _ @ : / [ ] -, beginning with a letter, a digit or _'
+}
 
 foreach ($tool in @('ssh', 'scp', 'tar', 'git')) {
   if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
