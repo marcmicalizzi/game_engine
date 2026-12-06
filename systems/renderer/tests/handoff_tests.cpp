@@ -244,7 +244,7 @@ TEST_CASE("renderer: the hand-off band's width tunable refuses what the word can
     const f32 middle = static_cast<f32>(std::stod(std::to_string(at)));
     const u32 from = cm(middle - half > 0.0f ? middle - half : 0.0f);
     const u32 to = cm(middle + half);
-    CHECK(band >> 16 == to);
+    CHECK((band >> 16) == to);
     CHECK((band & gfx::k_band_width_mask) == to - from);  // not the clamp's
     CHECK(gfx::handoff_thinning(band) == 0);
   }

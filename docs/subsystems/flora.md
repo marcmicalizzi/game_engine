@@ -106,7 +106,7 @@ independent streams of the placement's existing hash `random` (world seed, entry
 the field is identical in every ring and no request order participates):
 
 - **A yaw**, uniform in [0, 2π), about the patch's own axis; **where the cell's mask code is a
-  class's (in ring 0 every cell, G272), the near form turns by quarters with no jitter, so the patches tile, and its card keeps
+  class's (ring 0: every cell), the near form turns by quarters with no jitter, so the patches tile, and its card keeps
   the free yaw against the banding** ([G257](../experiments/grass-sward.md#cells-that-tile-and-a-ground-image-that-wraps)).
 - **A jitter** of the patch's centre up to a quarter cell a side. The bound is chosen so that
   neighbours' edges stay within half a cell of touching (their leaves overhang the rest) and so the
@@ -231,8 +231,8 @@ the checkout. The optional `bake_level` depth output leaves existing atlas bytes
 
 The `sward` placement generator reads `SwardPlacements`: a bounded tile window, 1/2 m cells,
 the mask's **palette** layer index, and ascending density families of near/card mesh paths.
-The same cooked `TerrainMaskPaint` is the runtime density field. Ring 1 picks a family by
-stable cell hashes; ring 0 and a whole read draw the class above, thinned within the cell (G272).
+The same cooked `TerrainMaskPaint` is the runtime density field. Ring 1 picks a class by
+cell hash; ring 0 and a whole read draw the class above, thinned in the cell (G272).
 The finite lattice gives collision-free nonzero u32 IDs; windows exceeding that ID space
 are refused. **Ring 0 places each patch twice** (G136, 2026-11-08): its near form, named
 `k_handoff_near`, and after every near form its card, `k_handoff_far`, at the same place and turn
