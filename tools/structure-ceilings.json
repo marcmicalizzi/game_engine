@@ -16,7 +16,7 @@
       "file": "systems/renderer/src/scene_renderer.cpp",
       "function": "SceneRenderer::record_frame",
       "why": "every pass and every feature flag of a frame",
-      "ceiling": 4068
+      "ceiling": 4069
     },
     {
       "id": "renderer.record_frame.add_pass",
@@ -32,14 +32,14 @@
       "measure": "file-lines",
       "file": "systems/renderer/src/gpu_scene.cpp",
       "why": "every feature's GPU state",
-      "ceiling": 7302
+      "ceiling": 7307
     },
     {
       "id": "renderer.gpu_scene_h.lines",
       "measure": "file-lines",
       "file": "systems/renderer/include/systems/renderer/gpu_scene.h",
       "why": "every feature's GPU state",
-      "ceiling": 2739
+      "ceiling": 2744
     },
     {
       "id": "engine_view.main_cpp.lines",
@@ -107,19 +107,19 @@
       "id": "page:docs/subsystems/renderer.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/renderer.md",
-      "ceiling": 1691502
+      "ceiling": 1693432
     },
     {
       "id": "page:docs/subsystems/apps.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/apps.md",
-      "ceiling": 806806
+      "ceiling": 807421
     },
     {
       "id": "page:docs/subsystems/gfx.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/gfx.md",
-      "ceiling": 430538
+      "ceiling": 430968
     },
     {
       "id": "page:docs/subsystems/geometry.md",
@@ -131,7 +131,7 @@
       "id": "page:docs/subsystems/flora.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/flora.md",
-      "ceiling": 276768
+      "ceiling": 276767
     },
     {
       "id": "page:docs/plan/05-simulation.md",
@@ -179,7 +179,7 @@
       "id": "page:AGENTS.md",
       "measure": "page-bytes",
       "file": "AGENTS.md",
-      "ceiling": 77197
+      "ceiling": 77211
     },
     {
       "id": "page:docs/subsystems/rocks.md",
@@ -209,7 +209,7 @@
       "id": "page:docs/subsystems/scene_collision.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/scene_collision.md",
-      "ceiling": 194674
+      "ceiling": 207463
     },
     {
       "id": "page:docs/subsystems/scene_gen.md",
@@ -257,7 +257,7 @@
       "id": "page:docs/experiments/README.md",
       "measure": "page-bytes",
       "file": "docs/experiments/README.md",
-      "ceiling": 113094
+      "ceiling": 113690
     },
     {
       "id": "page:docs/subsystems/water_live.md",
@@ -281,13 +281,19 @@
       "id": "page:docs/experiments/frame-waits-on-the-card.md",
       "measure": "page-bytes",
       "file": "docs/experiments/frame-waits-on-the-card.md",
-      "ceiling": 106225
+      "ceiling": 118243
     },
     {
       "id": "page:docs/experiments/resolve-in-passes.md",
       "measure": "page-bytes",
       "file": "docs/experiments/resolve-in-passes.md",
-      "ceiling": 103440
+      "ceiling": 117079
+    },
+    {
+      "id": "page:docs/experiments/grass-sward.md",
+      "measure": "page-bytes",
+      "file": "docs/experiments/grass-sward.md",
+      "ceiling": 103213
     }
   ],
   "rebaselines": [
@@ -6713,6 +6719,186 @@
           "id": "page:docs/experiments/resolve-in-passes.md",
           "old": 100000,
           "new": 103440
+        }
+      ]
+    },
+    {
+      "date": "2026-12-06",
+      "by": "Marc Micalizzi",
+      "reason": "",
+      "commit": "a992e339c",
+      "folded": [
+        {
+          "name": "F28",
+          "reason": "the frame-loop rule's paragraph for the ground tiles' change lists, and the index row of the meadow walk's page",
+          "date": "2026-12-06",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 925,
+            "page:docs/experiments/README.md": 248
+          }
+        },
+        {
+          "name": "G269",
+          "reason": "G269: the mask paragraph names the near field's coarser caster flag (k_field_caster_coarse), and the sward's switches name renderer.sward.caster_error_m, the second cut of the near casters",
+          "date": "2026-12-06",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 422,
+            "page:docs/subsystems/gfx.md": 430
+          }
+        },
+        {
+          "name": "G272",
+          "reason": "G272's density share: its design, the cases that hold it, its cost and the owner's captures on the sward's experiment page; the second reader's mends (the band width's limit, the watts over each flight's own run, what the motion off draws)",
+          "date": "2026-12-06",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/grass-sward.md": 3213
+          }
+        },
+        {
+          "name": "R299",
+          "reason": "R299: the bounce's read shared across a quad, in two resolve modules built only with ENGINE_GI_QUAD_SHARE (off by default, so the build's module count stays sixteen); record_frame's one call adding the count's copy and clear behind the resolve (renderer.gi.quad_count, a measurement); renderer.md's paragraph naming the switch, the build option and its fallback, and where it warns",
+          "date": "2026-12-05",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.record_frame.lines": 1,
+            "page:docs/subsystems/renderer.md": 600
+          }
+        },
+        {
+          "name": "R316",
+          "reason": "the frame record's resolve_sweep field of version 31 in apps.md's list of record fields",
+          "date": "2026-12-05",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/apps.md": 615
+          }
+        },
+        {
+          "name": "R317",
+          "reason": "R317 leg 2: GpuScene keeps each terrain level's last description and says whether every level is still (terrain_still), so the accumulation's witnesses ask a still terrain level's tile",
+          "date": "2026-12-05",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.gpu_scene_cpp.lines": 5,
+            "renderer.gpu_scene_h.lines": 5
+          }
+        },
+        {
+          "name": "R319",
+          "reason": "R319's split of the water tier: its section on the row's own page holds the forest's table by part, the fixture's, the gb20x capture pair and the first cuts' designs (R324, R325), measured in the night's forest window",
+          "date": "2026-12-06",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/resolve-in-passes.md": 13639
+          }
+        },
+        {
+          "name": "R323",
+          "reason": "R323: section 12 of frame-waits-on-the-card.md, the two levels of gi sample read from the records and the causes with their splitting flights; and the six flights as flown at the join, with what they rule out",
+          "date": "2026-12-06",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": -17,
+            "page:docs/subsystems/flora.md": -1,
+            "page:docs/experiments/frame-waits-on-the-card.md": 12018
+          }
+        },
+        {
+          "name": "T230",
+          "reason": "T230: the experiments index names the page of the budget sampler's own cost (one line), where the pairs of -GpuShare against without live",
+          "date": "2026-12-06",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/README.md": 348
+          }
+        },
+        {
+          "name": "T303",
+          "reason": "T303: AGENTS.md's synopsis of tools/remote-build.ps1 names -Repeat <n> beside -Filter under -Test, as T299 did for tools/linux-build.ps1: the repeat count replaces a second command of one's own in the filter",
+          "date": "2026-12-05",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:AGENTS.md": 14
+          }
+        },
+        {
+          "name": "W289",
+          "reason": "W289's section: the cut's reads measured before and after, the tree's design and bytes, the bench pair and the tree's build, at a city's density, and the cases that hold it",
+          "date": "2026-12-06",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/scene_collision.md": 12789
+          }
+        }
+      ],
+      "changes": [
+        {
+          "id": "renderer.record_frame.lines",
+          "old": 4068,
+          "new": 4069
+        },
+        {
+          "id": "renderer.gpu_scene_cpp.lines",
+          "old": 7302,
+          "new": 7307
+        },
+        {
+          "id": "renderer.gpu_scene_h.lines",
+          "old": 2739,
+          "new": 2744
+        },
+        {
+          "id": "page:docs/subsystems/renderer.md",
+          "old": 1691502,
+          "new": 1693432
+        },
+        {
+          "id": "page:docs/subsystems/apps.md",
+          "old": 806806,
+          "new": 807421
+        },
+        {
+          "id": "page:docs/subsystems/gfx.md",
+          "old": 430538,
+          "new": 430968
+        },
+        {
+          "id": "page:docs/subsystems/flora.md",
+          "old": 276768,
+          "new": 276767
+        },
+        {
+          "id": "page:AGENTS.md",
+          "old": 77197,
+          "new": 77211
+        },
+        {
+          "id": "page:docs/subsystems/scene_collision.md",
+          "old": 194674,
+          "new": 207463
+        },
+        {
+          "id": "page:docs/experiments/README.md",
+          "old": 113094,
+          "new": 113690
+        },
+        {
+          "id": "page:docs/experiments/frame-waits-on-the-card.md",
+          "old": 106225,
+          "new": 118243
+        },
+        {
+          "id": "page:docs/experiments/resolve-in-passes.md",
+          "old": 103440,
+          "new": 117079
+        },
+        {
+          "id": "page:docs/experiments/grass-sward.md",
+          "old": 100000,
+          "new": 103213
         }
       ]
     }
