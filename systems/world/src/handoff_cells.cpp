@@ -112,7 +112,8 @@ void PlacementTiles::split_near(TileBlock& block) {
   const u32 n = static_cast<u32>(block.instances.size());
   u32 count = 0;
   for (u32 i = 0; i < n && count == 0; ++i)
-    count += block.instances[i].handoff == scene_gen::k_handoff_near ? 1u : 0u;
+    count +=
+        scene_gen::handoff_role(block.instances[i].handoff) == scene_gen::k_handoff_near ? 1u : 0u;
   if (count == 0) return;
   const i64 start = time::monotonic_ns();
   // Which are moved, and the cells they span: at the configured size, or the first doubling of it
@@ -131,7 +132,8 @@ void PlacementTiles::split_near(TileBlock& block) {
     for (u32 i = 0; i < n; ++i) {
       const renderer::SceneInstance& instance = block.instances[i];
       split_cell_[i] = ~0u;
-      if (instance.handoff != scene_gen::k_handoff_near || cull_reach(instance.mesh) < 0.0f)
+      if (scene_gen::handoff_role(instance.handoff) != scene_gen::k_handoff_near ||
+          cull_reach(instance.mesh) < 0.0f)
         continue;
       const i64 cx = static_cast<i64>(std::floor(instance_x(instance) / size));
       const i64 cz = static_cast<i64>(std::floor(instance_z(instance) / size));

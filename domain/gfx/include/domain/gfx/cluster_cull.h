@@ -968,9 +968,11 @@ struct InstanceDesc {
   u32 terrain = 0;
   // **The hand-off band** (G136; renderer.md, "The hand-off by distance"): the distances from the
   // camera over which an instance with a hand-off role (`k_instance_handoff_mask`) gives way to its
-  // other form, centimetres, `from` in the low half and `to` in the high (`pack_handoff_band`); 0
-  // for everything with no role. It took the record's last spare word (what the 4x4 world
-  // matrix's fourth row left over once the cell took 12 bytes); the record is still 96 bytes.
+  // other form, centimetres, `to` in the high half and the width in bits 0-10
+  // (`pack_handoff_band`), and in bits 11-15 the density share's thinning code (G272,
+  // `k_band_thin_mask`); 0 for everything with no role and no share. It took the record's last
+  // spare word (what the 4x4 world matrix's fourth row left over once the cell took 12 bytes); the
+  // record is still 96 bytes.
   u32 band = 0;
 };
 static_assert(sizeof(InstanceDesc) == 96);
@@ -1004,46 +1006,85 @@ inline constexpr u32 k_instance_handoff_far = 2u << k_instance_handoff_shift;
 inline constexpr u32 k_instance_stamp_shift = 10u;
 inline constexpr u32 k_instance_stamp_mask = 0x3fffffu;  // 22 bits, after the shift
 inline constexpr u32 k_handoff_ramp_frames = 30u;
+// **The band's word** (G272): `to` in centimetres in the high half (bits 16-31), the band's width
+// in centimetres in bits 0-10 (`from` is `to` less it, the same integer the low half held before),
+// and in bits 11-15 the **density share**'s thinning code `c`: the instance keeps `(31 - c) / 31`
+// of its parts at any distance, one more factor of `handoff_keep` (grass-sward.md, "Classes that
+// meet within a cell"), so a sward cell drawn from the class above its painted density thins to it.
+// 0 for a share of one, which is every instance but such a cell's; an instance with no role keeps
+// the code alone.
+inline constexpr u32 k_band_width_mask = 0x7ffu;  // 20.47 m at most
+inline constexpr u32 k_band_thin_shift = 11u;
+inline constexpr u32 k_band_thin_max = 31u;
+inline constexpr u32 k_band_thin_mask = k_band_thin_max << k_band_thin_shift;
 
-// The band in the record's word: centimetres, each half clamped to [0, 655.35 m].
+// The band in the record's word: centimetres, `to` clamped to [0, 655.35 m] and the width to
+// [0, 20.47 m] (`from` moves up to meet it), no thinning.
 inline u32 pack_handoff_band(f32 from_m, f32 to_m) noexcept {
   const auto cm = [](f32 m) {
     const f32 c = m * 100.0f + 0.5f;
     return c <= 0.0f ? 0u : (c >= 65535.0f ? 65535u : static_cast<u32>(c));
   };
-  return cm(from_m) | (cm(to_m) << 16);
+  const u32 from = cm(from_m);
+  const u32 to = cm(to_m);
+  const u32 width = to > from ? to - from : 0u;
+  return (width > k_band_width_mask ? k_band_width_mask : width) | (to << 16);
 }
-// The role and the stamp into `flags`, keeping its other bits, and the band into `band`.
+// The band's ends, metres, as the shaders read them (scene.slang, `handoff_from`, `handoff_to`).
+inline f32 handoff_from_m(u32 band) noexcept {
+  return static_cast<f32>((band >> 16) - (band & k_band_width_mask)) * 0.01f;
+}
+inline f32 handoff_to_m(u32 band) noexcept { return static_cast<f32>(band >> 16) * 0.01f; }
+// The thinning code `code` (0 to 31) into a band word, keeping its band.
+inline u32 with_handoff_thinning(u32 band, u32 code) noexcept {
+  return (band & ~k_band_thin_mask) |
+         ((code > k_band_thin_max ? k_band_thin_max : code) << k_band_thin_shift);
+}
+inline u32 handoff_thinning(u32 band) noexcept {
+  return (band & k_band_thin_mask) >> k_band_thin_shift;
+}
+// The share of its parts the code keeps: exactly 1 for code 0, so a share of one changes no bit of
+// a keep it multiplies. scene.slang's `handoff_density`, operation for operation (a product alone,
+// which no compiler contracts).
+inline f32 handoff_density(u32 band) noexcept {
+  const u32 code = handoff_thinning(band);
+  return code == 0 ? 1.0f : static_cast<f32>(k_band_thin_max - code) * (1.0f / 31.0f);
+}
+// The role and the stamp into `flags`, keeping its other bits, and the band into `band` (with no
+// role, its thinning code alone).
 inline void set_instance_handoff(InstanceDesc& instance, u32 role, u32 band, u32 stamp) noexcept {
   instance.flags = (instance.flags & ~(k_instance_handoff_mask |
                                        (k_instance_stamp_mask << k_instance_stamp_shift))) |
                    (role & k_instance_handoff_mask) |
                    ((stamp & k_instance_stamp_mask) << k_instance_stamp_shift);
-  instance.band = (role & k_instance_handoff_mask) == 0 ? 0u : band;
+  instance.band = (role & k_instance_handoff_mask) == 0 ? (band & k_band_thin_mask) : band;
 }
 // Frames since `stamp` at the clock `tick`, both modulo 2^22; a stamp of 0 is settled.
 inline u32 handoff_age(u32 stamp, u32 tick) noexcept {
   return stamp == 0 ? k_handoff_ramp_frames : ((tick - stamp) & k_instance_stamp_mask);
 }
 // The CPU mirror of the pool pass's share of parts kept at `d` metres (scene.slang,
-// `handoff_keep`), `age` frames after the stamp (`k_handoff_ramp_frames` or more: settled).
+// `handoff_keep`), `age` frames after the stamp (`k_handoff_ramp_frames` or more: settled), times
+// the band's density share (G272; 1 with no thinning, which leaves the product's bits as they
+// were).
 inline f32 handoff_keep(u32 role, u32 band, f32 d, u32 age) noexcept {
-  const f32 from = static_cast<f32>(band & 0xffffu) * 0.01f;
-  const f32 to = static_cast<f32>(band >> 16) * 0.01f;
+  const f32 from = handoff_from_m(band);
+  const f32 to = handoff_to_m(band);
   const f32 width = to - from;
+  const f32 density = handoff_density(band);
   const auto clamp01 = [](f32 x) { return x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x); };
   const f32 grown = age >= k_handoff_ramp_frames
                         ? 1.0f
                         : static_cast<f32>(age) / static_cast<f32>(k_handoff_ramp_frames);
   if (role == k_instance_handoff_near) {
     const f32 share = width > 0.0f ? clamp01((to - d) / width) : (d < to ? 1.0f : 0.0f);
-    return share * grown;
+    return share * grown * density;
   }
   if (role == k_instance_handoff_far) {
     const f32 share = width > 0.0f ? clamp01((d - from) / width) : (d >= from ? 1.0f : 0.0f);
-    return share > 1.0f - grown ? share : 1.0f - grown;
+    return (share > 1.0f - grown ? share : 1.0f - grown) * density;
   }
-  return 1.0f;
+  return density;
 }
 
 // Places `instance` at `translation` with `linear`'s upper-left 3x3 (rotation and scale; its

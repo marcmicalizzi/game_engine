@@ -522,9 +522,10 @@ void hand_off(const Entry& entry, const Vector<Quat>& card_turns, scene_gen::Pla
   ENGINE_ASSERT(card_turns.size() == nears, "one card turn per near form");
   out.instances.reserve(2 * nears);
   for (u32 i = 0; i < nears; ++i) {
+    // Both forms keep the patch's density share (G272): the card thins as its near form does.
     scene_gen::Placement card = out.instances[i];
-    out.instances[i].handoff = scene_gen::k_handoff_near;
-    card.handoff = scene_gen::k_handoff_far;
+    out.instances[i].handoff = static_cast<u8>(card.handoff | scene_gen::k_handoff_near);
+    card.handoff = static_cast<u8>(card.handoff | scene_gen::k_handoff_far);
     card.mesh = card_of(entry, card.mesh);
     card.rotation = card_turns[i];
     out.instances.push_back(card);
@@ -734,6 +735,29 @@ bool pick_family(const SwardPlacements& p, const Vector<u32>& list, f32 density,
   }
   family = list[upper];
   return true;
+}
+// **G272, the density share** (grass-sward.md, "Classes that meet within a cell"): the lowest of a
+// form's families at or above `density` (every form's last covers 1), and the share of its parts
+// that draws `density` — one where the density is the class's. False where the cell draws nothing.
+bool share_family(const SwardPlacements& p, const Vector<u32>& list, f32 density, u32& family,
+                  f32& share) {
+  if (!(density > 0)) return false;
+  u32 upper = 0;
+  while (upper + 1 < list.size() && p.families[list[upper]].density < density)
+    ++upper;
+  family = list[upper];
+  const f32 at = p.families[family].density;
+  share = density >= at ? 1.0f : density / at;
+  return true;
+}
+// The share's thinning code (`scene_gen::handoff_thinning`; the renderer keeps (31 - code) / 31 of
+// the parts), rounded up or down by `unit`, a uniform of the cell's own hash, so a field's codes
+// average its share: unbiased, as the pick between classes was, but within a cell's parts rather
+// than by whole cells. A share of one is code 0 for every unit.
+constexpr u32 k_thin_max = scene_gen::k_handoff_thin_mask >> scene_gen::k_handoff_thin_shift;
+u32 thinning_code(f32 share, f64 unit) {
+  const f64 code = (1.0 - static_cast<f64>(share)) * static_cast<f64>(k_thin_max) + unit;
+  return std::min(static_cast<u32>(code), k_thin_max);
 }
 // G257 (grass-sward.md, "Cells that tile and a ground image that wraps"): a cell whose density lies
 // within half a step of the mask's 8 bits of a class's is that class's — the nearest code to the
@@ -1026,10 +1050,20 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
       // the move, which break up the edge where the classes mix. The density is the mask's alone:
       // a bank's thinning keeps or drops a patch and never moves the ones it keeps.
       const f32 settled_at = settled_class(entry, density);
-      const bool settled = settled_at >= 0;
-      if (settled) density = settled_at;
-      const f64 px = settled ? wx : wx + (unit_of(random, 1) * 2 - 1) * k_jitter * cell;
-      const f64 pz = settled ? wz : wz + (unit_of(random, 2) * 2 - 1) * k_jitter * cell;
+      if (settled_at >= 0) density = settled_at;
+      // G272 (grass-sward.md, "Classes that meet within a cell"): where the pool poses the patch —
+      // the inner ring and a read outside a world, `out.kind` 0 — no cell's class is a pick any
+      // more: it draws the lowest class at or above its density, thinned to it by the share, so
+      // every such cell is certain and tiles as G257's settled ones do. Ring 1's cards are past
+      // the pool's reach and keep the pick, the free turn and the move.
+      const bool shared = out.kind == 0;
+      const bool settled = settled_at >= 0 || shared;
+      // The forbs' drift keeps the place it had in every ring: the moved centre where the class is
+      // not certain.
+      const f64 bx = settled_at >= 0 ? wx : wx + (unit_of(random, 1) * 2 - 1) * k_jitter * cell;
+      const f64 bz = settled_at >= 0 ? wz : wz + (unit_of(random, 2) * 2 - 1) * k_jitter * cell;
+      const f64 px = settled ? wx : bx;
+      const f64 pz = settled ? wz : bz;
       bool excluded = false;
       {
         const TileSplit::Timed timed(split, TileSplit::k_exclusion);
@@ -1063,15 +1097,33 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
       CellSite at_cell;
       if (entry.forms || plants) {
         const TileSplit::Timed timed(split, TileSplit::k_site);
-        at_cell = cell_site(entry, context, words[0], sample, scene_gen::nearest_mm(px),
-                            scene_gen::nearest_mm(pz), random);
+        at_cell = cell_site(entry, context, words[0], sample, scene_gen::nearest_mm(bx),
+                            scene_gen::nearest_mm(bz), random);
       }
       const u32 form = at_cell.form;
       u32 upper = 0;
-      if (!pick_family(p, entry.form_families[form], density, random, upper)) continue;
+      // The pick's answer is kept where the share decides the patch: a cell's drift of forbs
+      // follows the cell that would have drawn a patch, so the community holds its cover.
+      const bool picked = pick_family(p, entry.form_families[form], density, random, upper);
+      u32 thinning = 0;
+      if (shared) {
+        f32 share = 1.0f;
+        if (!share_family(p, entry.form_families[form], density, upper, share)) continue;
+        thinning = thinning_code(share, unit_of(random, 13));
+      } else if (!picked) {
+        continue;
+      }
+      if (thinning == k_thin_max) {  // a share under 1/62: the patch would draw no part
+        if (plants && picked) {
+          const TileSplit::Timed timed(split, TileSplit::k_forbs);
+          add_forb(entry, context, random, id, bx, bz, at_cell.niche, out.kind == 1, forbs);
+        }
+        continue;
+      }
       const auto& family = p.families[upper];
       scene_gen::Placement placed;
       placed.id = id;
+      placed.handoff = static_cast<u8>(thinning << scene_gen::k_handoff_thin_shift);
       placed.mesh = entry.family_base[upper] + static_cast<u32>(random % family.near.size()) +
                     (out.kind == 1 ? family.near.size() : 0);
       const i64 px_mm = scene_gen::nearest_mm(px), pz_mm = scene_gen::nearest_mm(pz);
@@ -1097,9 +1149,9 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
       // tipped onto the ground. Wetness-specific morphology requires separately cooked families,
       // and the scale stays 1: silently scaling real leaf dimensions is forbidden.
       out.instances.push_back(placed);
-      if (plants) {
+      if (plants && picked) {
         const TileSplit::Timed timed(split, TileSplit::k_forbs);
-        add_forb(entry, context, random, id, px, pz, at_cell.niche, out.kind == 1, forbs);
+        add_forb(entry, context, random, id, bx, bz, at_cell.niche, out.kind == 1, forbs);
       }
     }
   }

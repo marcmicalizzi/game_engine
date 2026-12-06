@@ -4245,10 +4245,13 @@ void place_instance(const SceneInstance& source, const Mat4& fit, u32 first_pair
 }
 
 void apply_handoff(gfx::InstanceDesc& out, u8 handoff, u32 band) noexcept {
-  const u32 role = handoff == scene_gen::k_handoff_near  ? gfx::k_instance_handoff_near
-                   : handoff == scene_gen::k_handoff_far ? gfx::k_instance_handoff_far
-                                                         : 0u;
-  gfx::set_instance_handoff(out, role, band, 0);
+  const u8 named = scene_gen::handoff_role(handoff);
+  const u32 role = named == scene_gen::k_handoff_near  ? gfx::k_instance_handoff_near
+                   : named == scene_gen::k_handoff_far ? gfx::k_instance_handoff_far
+                                                       : 0u;
+  // G272: the placement's density share rides in the band's word, with a role or without.
+  gfx::set_instance_handoff(
+      out, role, gfx::with_handoff_thinning(band, scene_gen::handoff_thinning(handoff)), 0);
 }
 
 bool pairs_after(const SceneData& scene, u32 first_pair, std::span<const SceneInstance> instances,

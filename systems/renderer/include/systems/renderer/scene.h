@@ -110,6 +110,7 @@ struct SceneInstance {
   // **The hand-off role** (G136; renderer.md, "The hand-off by distance"):
   // `scene_gen::k_handoff_near` or `k_handoff_far` for a patch placed as both its forms, which the
   // renderer gives the band `renderer.flora.sward_near_m`/`sward_fade_m` say; 0, everything else.
+  // Bits 2-6: the sward's density share (G272; `scene_gen::handoff_thinning`).
   u8 handoff = 0;
   // **It stands on the ground** (G201 stage 2; renderer.md, "A tree seated by its footprint"): a
   // file's `ground: true` instance, a grounded scatter's, every placement generator's. What the
@@ -1363,7 +1364,9 @@ bool make_instance(const SceneData& scene, const SceneInstance& source, u32 firs
 void place_instance(const SceneInstance& source, const Mat4& fit, u32 first_pair,
                     gfx::InstanceDesc& out);
 // The record's hand-off role for `SceneInstance::handoff` and the band it carries (G136;
-// `gfx::set_instance_handoff`, stamp 0): no role, and a zero band, for an instance with none.
+// `gfx::set_instance_handoff`, stamp 0): no role, and a zero band, for an instance with none. The
+// byte's density share (G272, `scene_gen::handoff_thinning`) goes into the band's thinning bits,
+// with a role or without.
 void apply_handoff(gfx::InstanceDesc& out, u8 handoff, u32 band) noexcept;
 
 // Where the prefix sum ends after `instances`, starting at `first_pair`: `first_pair` plus each

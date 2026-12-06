@@ -501,31 +501,46 @@ static const uint k_instance_handoff_far = 2u << 8;
 static const uint k_instance_stamp_shift = 10u;
 static const uint k_instance_stamp_mask = 0x3fffffu;
 static const uint k_handoff_ramp_frames = 30u;
-float handoff_from(InstanceDesc instance) { return float(instance.band & 0xffffu) * 0.01; }
+// `band` (gfx::k_band_*, G272): `to` centimetres in bits 16-31, the width in bits 0-10, and in bits
+// 11-15 the density share's thinning code, which keeps (31 - code) / 31 of the parts at any distance.
+static const uint k_band_width_mask = 0x7ffu;
+static const uint k_band_thin_shift = 11u;
+static const uint k_band_thin_mask = 31u << 11;
+float handoff_from(InstanceDesc instance) {
+  return float((instance.band >> 16) - (instance.band & k_band_width_mask)) * 0.01;
+}
 float handoff_to(InstanceDesc instance) { return float(instance.band >> 16) * 0.01; }
+bool handoff_thinned(InstanceDesc instance) { return (instance.band & k_band_thin_mask) != 0u; }
+// gfx::handoff_density, operation for operation: exactly 1 with no thinning.
+float handoff_density(InstanceDesc instance) {
+  const uint code = (instance.band & k_band_thin_mask) >> k_band_thin_shift;
+  return code == 0u ? 1.0 : float(31u - code) * (1.0 / 31.0);
+}
 // Frames since the instance's stamp at the clock `tick`; a stamp of 0 is settled.
 uint handoff_age(InstanceDesc instance, uint tick) {
   const uint stamp = (instance.flags >> k_instance_stamp_shift) & k_instance_stamp_mask;
   return stamp == 0u ? k_handoff_ramp_frames : ((tick - stamp) & k_instance_stamp_mask);
 }
 // The share of its parts an instance keeps at `d` metres from the view's eye, `age` frames after
-// its stamp: gfx::handoff_keep, operation for operation. 1 for an instance with no role.
+// its stamp, times its density share (G272): gfx::handoff_keep, operation for operation. The share
+// alone for an instance with no role.
 float handoff_keep(InstanceDesc instance, float d, uint age) {
   const uint role = instance.flags & k_instance_handoff_mask;
   const float from = handoff_from(instance);
   const float to = handoff_to(instance);
   const float width = to - from;
+  const float density = handoff_density(instance);
   const float grown =
       age >= k_handoff_ramp_frames ? 1.0 : float(age) / float(k_handoff_ramp_frames);
   if (role == k_instance_handoff_near) {
     const float share = width > 0.0 ? saturate((to - d) / width) : (d < to ? 1.0 : 0.0);
-    return share * grown;
+    return share * grown * density;
   }
   if (role == k_instance_handoff_far) {
     const float share = width > 0.0 ? saturate((d - from) / width) : (d >= from ? 1.0 : 0.0);
-    return max(share, 1.0 - grown);
+    return max(share, 1.0 - grown) * density;
   }
-  return 1.0;
+  return density;
 }
 // The cull pass's test: true when a sphere `distance` metres from the view's eye (its centre) with
 // `radius` holds nothing the instance draws — a near form's sphere wholly at or past `to`, a

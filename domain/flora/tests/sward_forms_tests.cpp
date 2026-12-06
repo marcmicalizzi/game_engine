@@ -371,6 +371,8 @@ u64 pin_of(const scene_gen::Placements& out) {
     pin = hash_combine(pin, placed.id);
     pin = hash_combine(pin, placed.mesh);
     pin = hash_combine(pin, hash_bytes(&placed.position, sizeof(placed.position)));
+    // G272: a patch's density share, where it has one (a placement with none hashes as before).
+    if (scene_gen::handoff_thinning(placed.handoff) != 0) pin = hash_combine(pin, placed.handoff);
   }
   return hash_combine(pin, out.instances.size());
 }
@@ -383,7 +385,11 @@ TEST_CASE("sward forms: an entry naming no forms and no forbs places by its clas
   // was eeb8077c's placement (before G137) on this fixture until G257 (MSVC, 2026-12-05; GCC 13 and
   // Clang 18 at v3 reproduce it): this entry names no forms, so a cell whose mask code lies within
   // half a step of any class's own density now stands at its cell's centre and draws that class for
-  // certain; those cells' hashed moves are gone and the pin moved (was 10093430337790593354).
+  // certain; those cells' hashed moves are gone and the pin moved (was 10093430337790593354). It
+  // moved again for G272 (MSVC, 2026-12-05; GCC 13 and Clang 18 at v3 reproduce it): a whole read
+  // draws every cell's class at or above its density, thinned by its share, at the cell's centre
+  // (was 460229343480777680). The graded field's cells read 0.29 to 0.71 of full between its mask
+  // points, so the classes they draw are b and c alone, where the pick drew a, b and c.
   flora::SwardPlacements p;
   p.layer = 1;
   p.families.push_back(family_of(flora::SwardForm::any, .25f, "a"));
@@ -393,11 +399,14 @@ TEST_CASE("sward forms: an entry naming no forms and no forbs places by its clas
   Meadow meadow(&rising, p, 200, true);
   const auto out = meadow.tile();
   CHECK(out.instances.size() > 1000);
-  u32 used = 0;
-  for (const auto& placed : out.instances)
+  u32 used = 0, thinned = 0;
+  for (const auto& placed : out.instances) {
     used |= 1u << placed.mesh;
-  CHECK((used & 0x15u) == 0x15u);  // three classes' near meshes at least
-  CHECK(pin_of(out) == 460229343480777680ull);
+    thinned += scene_gen::handoff_thinning(placed.handoff) != 0 ? 1u : 0u;
+  }
+  CHECK(used == 0x14u);  // the near meshes of the two classes over the field's densities, b and c
+  CHECK(thinned > out.instances.size() / 2);  // a cell at a class's own density is the rare one
+  CHECK(pin_of(out) == 16708175952886463354ull);
 }
 
 TEST_CASE("sward forms: a wet cell grows a tall tussock and a steep dry one a short form") {
@@ -1027,9 +1036,11 @@ TEST_CASE("meadow: the covers and a tile's community are the same bits on every 
   p.forb_tile_cap = 4096;
   // Re-taken for G167 (MSVC, 2026-11-11): a cell draws a drift at its cover over the drift's share
   // of the cell, and the out-of-bloom species have no far form, so both rings' plants moved; the
-  // covers' pin above did not.
+  // covers' pin above did not. Re-taken for G272 (MSVC, 2026-12-05; GCC 13 and Clang 18 at v3
+  // reproduce it): the inner ring's cells draw the class at or above their density, thinned by its
+  // share, at their centres (was 11273859908338696005); the far ring's pin did not move.
   Meadow sloped(&rising, p, 120, true);
-  CHECK(pin_of(sloped.tile(0)) == 11273859908338696005ull);
+  CHECK(pin_of(sloped.tile(0)) == 5066347253693676352ull);
   CHECK(pin_of(sloped.tile(1)) ==
         18266861944754905536ull);  // the far ring: the cards and the far forms
   Meadow valley_floor(&valley, p);

@@ -276,6 +276,8 @@ struct Placement {
   // one thing as two forms near the camera — the sward's patch, as its near form and its card —
   // names each `k_handoff_near` or `k_handoff_far`, and the renderer hands one to the other across
   // a band of distance instead of at the tile's edge. 0 for everything else. It sits in padding.
+  // Bits 2-6 carry the sward's density share (G272, `k_handoff_thin_mask` below): read the role
+  // through `handoff_role`.
   u8 handoff = 0;
   // **How it collides** (W206; scene_collision.md, "How an instance collides"): 0, by its mesh's
   // proxy, which every generator's placement does; `n`, the scene's declared body `n - 1`
@@ -293,6 +295,17 @@ struct Placement {
 
 inline constexpr u8 k_handoff_near = 1;
 inline constexpr u8 k_handoff_far = 2;
+// **The density share** (G272; grass-sward.md, "Classes that meet within a cell"): `handoff`'s
+// bits 0-1 are the role above and bits 2-6 a thinning code `c` the renderer keeps
+// `(31 - c) / 31` of the patch's parts by (`gfx::InstanceDesc::band`'s same five bits), so a cell
+// drawn from a density class above its painted density thins towards it. 0 for everything else.
+inline constexpr u8 k_handoff_role_mask = 3;
+inline constexpr u8 k_handoff_thin_shift = 2;
+inline constexpr u8 k_handoff_thin_mask = 31u << k_handoff_thin_shift;
+constexpr u8 handoff_role(u8 handoff) noexcept { return handoff & k_handoff_role_mask; }
+constexpr u32 handoff_thinning(u8 handoff) noexcept {
+  return static_cast<u32>(handoff & k_handoff_thin_mask) >> k_handoff_thin_shift;
+}
 
 // What a generator made. `expand` fills `meshes` with what its instances index.
 //

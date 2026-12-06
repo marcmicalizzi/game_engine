@@ -177,6 +177,7 @@ TEST_CASE("sward exclusion: a stream's bed and banks are bare and its margin is 
   const auto out = meadow.tile(&ex);
   // Bank edge: 1.5 + 0.25 * 3 + 0.4 = 2.65 m from the line.
   u32 margin_base = 0, margin_kept = 0, far_base = 0, far_kept = 0;
+  f64 margin_drawn = 0;
   for (const auto& p : base.instances) {
     const f64 d = std::fabs(p.position.z - 32.0);
     const auto* kept = find(out, p.id);
@@ -186,7 +187,12 @@ TEST_CASE("sward exclusion: a stream's bed and banks are bare and its margin is 
     } else if (d < 2.65 + 3.0) {
       ++margin_base;
       margin_kept += kept != nullptr ? 1u : 0u;
-      if (kept != nullptr) CHECK(same(p, *kept));
+      // G272: the bank's factor thins a kept patch by its density share, within the cell, where it
+      // once kept or dropped the cell whole (grass-sward.md, "Classes that meet within a cell").
+      if (kept != nullptr) {
+        CHECK(same(p, *kept));
+        margin_drawn += static_cast<f64>(31 - scene_gen::handoff_thinning(kept->handoff)) / 31.0;
+      }
     } else {
       ++far_base;
       far_kept += kept != nullptr ? 1u : 0u;
@@ -197,7 +203,10 @@ TEST_CASE("sward exclusion: a stream's bed and banks are bare and its margin is 
   CHECK(far_kept == far_base);
   REQUIRE(margin_base > 300);
   // The factor runs from 0.2 at the edge to 1 at 3 m on a smoothstep: its mean is about 0.625.
-  const f64 kept_fraction = static_cast<f64>(margin_kept) / static_cast<f64>(margin_base);
+  // Every margin cell keeps its patch (the factor never falls under the share's least, 1/62), and
+  // the parts its share draws are the factor's.
+  CHECK(margin_kept == margin_base);
+  const f64 kept_fraction = margin_drawn / static_cast<f64>(margin_base);
   CHECK(kept_fraction > 0.5);
   CHECK(kept_fraction < 0.75);
 }

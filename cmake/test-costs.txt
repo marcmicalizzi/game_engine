@@ -216,7 +216,7 @@ renderer atlas_lod_tests.cpp 20  # b85b-msvc-debug
 renderer shadow_caster_tests.cpp 20  # b85b-msvc-debug
 renderer streaming_tests.cpp 20  # b85b-msvc-debug
 renderer ground_detail_rings_tests.cpp 18  # b85b-msvc-debug
-renderer handoff_tests.cpp 18  # b85b-msvc-debug
+renderer handoff_tests.cpp 58  # G272-msvc-debug, its own run (2026-12-05)
 renderer mesh_room_tests.cpp 13  # b85b-msvc-debug
 renderer renderer_tests.cpp 13  # b85b-msvc-debug
 renderer reference_tests.cpp 12  # b85b-msvc-debug

@@ -693,7 +693,7 @@ TEST_CASE("sward: a code half a mask step from a class settles on it, for certai
     Meadow meadow(&level, 15.0f, weight);
     const auto out = meadow.tile();
     REQUIRE(out.instances.size() == 64 * 64);
-    u32 off_centre = 0, off_quarter = 0, other_mesh = 0;
+    u32 off_centre = 0, off_quarter = 0, other_mesh = 0, thinned = 0;
     for (const auto& placed : out.instances) {
       const u32 cell = placed.id - 1;
       if (placed.position.x != static_cast<f64>(cell % 64) + .5 ||
@@ -703,29 +703,64 @@ TEST_CASE("sward: a code half a mask step from a class settles on it, for certai
       if (std::fabs(q - std::floor(q + .5)) >= 1e-5) ++off_quarter;
       // The half family's near form is mesh 0 (its card 1; the full family's near 2, card 3).
       if (placed.mesh != 0) ++other_mesh;
+      // G272: a cell at its class's density is the class whole, a share of one: main's bytes.
+      if (placed.handoff != 0) ++thinned;
     }
     CHECK(off_centre == 0);
     CHECK(off_quarter == 0);
     CHECK(other_mesh == 0);
+    CHECK(thinned == 0);
   }
 }
 
-// Fault (a) stated, not held (G257 leaves it to G272): a field painted full on its western half and
-// 42 of 255 (the walked meadow's blob) on its eastern, between no class and the half one, so the
-// eastern cells draw the half class or nothing, by whole cells, right up to the step. The counts
-// are today's; G272's mend is seen to move them.
-TEST_CASE("sward: a step in the painted density steps by whole cells (G257, stated for G272)") {
-  Meadow meadow(&level, 15.0f, 42);
-  // Every level of the mask's chain, row by row (x fastest), full west of its middle.
+namespace {
+// G272: the drawn density of a placed near form in the two-class meadow (mesh 0 the half class's,
+// mesh 2 the full's; a card one more): its class times the share its thinning code keeps, which is
+// what the renderer's keep draws of it in expectation (`gfx::handoff_density`).
+f64 drawn_density(const scene_gen::Placement& placed) {
+  const f64 at = placed.mesh >= 2 ? 1.0 : 0.5;
+  const u32 code = scene_gen::handoff_thinning(placed.handoff);
+  return at * static_cast<f64>(31 - code) / 31.0;
+}
+// Every level of a 64-cell mask's chain, row by row (x fastest), painted by column.
+template <typename Paint>
+void paint_columns(MaskGround& ground, Paint paint) {
   for (u32 m = 0; m < scene_gen::mask_mips(64); ++m) {
     const u32 side = scene_gen::mask_mip_side(64, m), base = scene_gen::mask_mip_offset(64, m);
     for (u32 i = 0; i < side * side; ++i)
-      meadow.ground.words[base + i + 1] = i % side < side / 2 ? 255u : 42u;
+      ground.words[base + i + 1] = paint(i % side, side);
   }
+}
+}  // namespace
+
+// **Fault (a), mended** (G257 stated it for G272; grass-sward.md, "Classes that meet within a
+// cell"): a field painted full on its western half and 42 of 255 (the walked meadow's blob) on its
+// eastern, between no class and the half one. The eastern cells drew the half class or nothing by
+// whole cells, right up to the step (the pick's odds 0.329 for the half class; ring 1's cards still
+// draw so). They now draw the half class in every cell, thinned to the paint: a share of 0.329,
+// codes 20 and 21 by the cell's hash, which average it.
+TEST_CASE("sward: a step in the painted density thins the class above it, cell by cell (G272)") {
+  Meadow meadow(&level, 15.0f, 42);
+  paint_columns(meadow.ground, [](u32 x, u32 side) { return x < side / 2 ? 255u : 42u; });
   const auto out = meadow.tile();
   u32 full = 0, half = 0, none = 64 * 2;
+  f64 east_sum = 0;
+  u32 east = 0;
   for (const auto& placed : out.instances) {
-    const u32 x = (placed.id - 1) % 64;
+    const u32 cell = placed.id - 1;
+    const u32 x = cell % 64;
+    // Every patch tiles: at its cell's centre, a whole number of quarter turns.
+    CHECK(placed.position.x == static_cast<f64>(x) + .5);
+    CHECK(placed.position.z == static_cast<f64>(cell / 64) + .5);
+    const f64 q = yaw_of(placed) / 1.5707963267948966;
+    CHECK(std::fabs(q - std::floor(q + .5)) < 1e-5);
+    if (x >= 32) {
+      const u32 code = scene_gen::handoff_thinning(placed.handoff);
+      CHECK(placed.mesh == 0);
+      CHECK((code == 20 || code == 21));
+      east_sum += drawn_density(placed);
+      ++east;
+    }
     if (x != 32 && x != 33) continue;  // the two columns of cells east of the step
     --none;
     if (placed.mesh == 2) ++full;
@@ -733,14 +768,80 @@ TEST_CASE("sward: a step in the painted density steps by whole cells (G257, stat
   }
   MESSAGE("the two columns of cells east of the step: ", full, " full, ", half, " half, ", none,
           " bare, of 128");
-  CHECK(full + half + none == 128);
+  CHECK(full == 0);
+  CHECK(half == 128);
+  CHECK(none == 0);
+  // The eastern half's drawn density is the paint's, 42 of 255, to the dither's noise: 2048 cells
+  // of a code rounded up with probability 0.79 (sigma of the mean 1.4e-4).
+  REQUIRE(east == 32u * 64u);
+  CHECK(std::fabs(east_sum / east - 42.0 / 255.0) < 1e-3);
 }
 
-// Between two classes (here 0.75 of the grass, between the half and the full class) a cell's patch
-// keeps the free turn and the move, which break up the edge where the classes mix (G257).
+// G272: a field painted from nothing on its west edge to full on its east, one step of the mask a
+// metre. The inner ring and a whole read draw each cell's class above its paint, thinned to it, so
+// the drawn density climbs the gradient cell by cell; ring 1's cards keep the pick between the two
+// classes on either side, which steps by whole cells. Measured: neighbouring cells along the
+// gradient differ by `pair contrast` (|a - b| over their mean, the cells 8 to 63 m east of the
+// edge, past the thinnest metres where a mean of nearly nothing makes any step a large one).
+// Measured (MSVC, 2026-12-05): the share 0.038 and a worst column step of 0.020; with the share
+// taken out of the placement, the inner ring's 0.458 and 0.133, the pick's. The bounds lie between.
+TEST_CASE("sward: a painted gradient climbs cell by cell, where the pick stepped (G272)") {
+  Meadow meadow(&level, 15.0f, 42);
+  paint_columns(meadow.ground, [](u32 x, u32 side) { return x * 255u / (side - 1); });
+  const auto shared = meadow.tile();
+  const auto cards = meadow.tile(1);
+  f64 grid[2][64][64] = {};  // [ring 0 near forms, ring 1 cards][z][x]: drawn density, 0 bare
+  for (const auto& placed : shared.instances) {
+    if (scene_gen::handoff_role(placed.handoff) == scene_gen::k_handoff_far) continue;
+    const u32 cell = placed.id - 1;
+    grid[0][cell / 64][cell % 64] = drawn_density(placed);
+  }
+  for (const auto& placed : cards.instances) {
+    CHECK(scene_gen::handoff_thinning(placed.handoff) == 0);  // past the pool: no share
+    const u32 cell = placed.id - 1;
+    grid[1][cell / 64][cell % 64] = placed.mesh >= 2 ? 1.0 : 0.5;
+  }
+  f64 contrast[2] = {}, mean[2] = {};
+  u32 pairs = 0;
+  for (u32 z = 0; z < 64; ++z) {
+    for (u32 x = 0; x < 64; ++x) {
+      for (u32 r = 0; r < 2; ++r)
+        mean[r] += grid[r][z][x] / 4096.0;
+      if (x < 8 || x == 63) continue;
+      ++pairs;
+      for (u32 r = 0; r < 2; ++r) {
+        const f64 a = grid[r][z][x], b = grid[r][z][x + 1];
+        contrast[r] += a + b > 0 ? std::fabs(a - b) / ((a + b) / 2) : 0.0;
+      }
+    }
+  }
+  contrast[0] /= pairs;
+  contrast[1] /= pairs;
+  // The column means climb with the paint: each within the dither's noise of the column before.
+  f64 worst_step = 0;
+  for (u32 x = 1; x < 64; ++x) {
+    f64 a = 0, b = 0;
+    for (u32 z = 0; z < 64; ++z) {
+      a += grid[0][z][x - 1] / 64;
+      b += grid[0][z][x] / 64;
+    }
+    worst_step = std::max(worst_step, std::fabs(b - a));
+  }
+  MESSAGE("pair contrast along the gradient: share ", contrast[0], ", the pick (ring 1) ",
+          contrast[1], "; mean drawn ", mean[0], " and ", mean[1], "; worst column step ",
+          worst_step);
+  CHECK(contrast[0] < 0.08);
+  CHECK(contrast[1] > 0.4);
+  CHECK(std::fabs(mean[0] - mean[1]) < 0.015);  // both unbiased over the field
+  CHECK(worst_step < 0.025);                    // the paint climbs 0.0157 a metre
+}
+
+// Between two classes (here 0.75 of the grass, between the half and the full class) a card of ring
+// 1 keeps the free turn and the move, which break up the edge where its classes mix (G257); the
+// near forms of the inner ring and a whole read tile there as everywhere (G272, the case after).
 TEST_CASE("sward: patches between classes turn uniformly about their axes inside a quarter cell") {
   Meadow meadow(&level, 15.0f, 191);
-  const auto out = meadow.tile();
+  const auto out = meadow.tile(1);
   REQUIRE(out.instances.size() == 64 * 64);
   u32 bins[8] = {};
   f64 cos_sum = 0, sin_sum = 0, worst = 0;
@@ -773,9 +874,11 @@ TEST_CASE("sward: patches between classes turn uniformly about their axes inside
   // Moved, and never more than a quarter cell a side.
   CHECK(worst <= 0.25 + 1e-9);
   CHECK(worst > 0.24);
-  // A field painted constantly between classes keeps its gaps (G257 leaves them; G272): the share
-  // of the ground outside every patch's square, said rather than held.
-  MESSAGE("between classes (191 of 255): bare share ", bare_share(out));
+  // Ring 1's cards keep the gaps (G257 left them for every cell between classes); the near forms,
+  // which the pool thins, tile the field at 191 as at a class (G272).
+  MESSAGE("between classes (191 of 255): ring 1's bare share ", bare_share(out));
+  const auto tiled = meadow.tile();
+  CHECK(bare_share(tiled) < 1e-3);
 }
 
 TEST_CASE("sward: a patch tips onto the slope, capped, and a cap of zero keeps it upright") {

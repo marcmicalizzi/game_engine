@@ -114,7 +114,11 @@ u32 cube_pixels(const Ids& p) {
 
 TEST_CASE("renderer: the hand-off's share is whole short of the band, none past it, monotone") {
   const u32 band = gfx::pack_handoff_band(21.0f, 29.0f);
-  CHECK(band == (2100u | (2900u << 16)));
+  // `to` in the high half and the width below it (G272: the low half's top five bits are the
+  // density share's), so `from` is the same whole centimetre it was.
+  CHECK(band == (800u | (2900u << 16)));
+  CHECK(gfx::handoff_from_m(band) == 21.0f);
+  CHECK(gfx::handoff_to_m(band) == 29.0f);
   const u32 settled = gfx::k_handoff_ramp_frames;
   f32 last_near = 2.0f, last_far = -1.0f;
   for (f32 d = 15.0f; d <= 35.0f; d += 0.25f) {
@@ -155,6 +159,49 @@ TEST_CASE("renderer: the hand-off's share is whole short of the band, none past 
   gfx::set_instance_handoff(near, gfx::k_instance_handoff_near, band, 77);
   CHECK((near.flags & gfx::k_instance_untraced) != 0);  // the caster policy's bits stay
   CHECK(((near.flags >> gfx::k_instance_stamp_shift) & gfx::k_instance_stamp_mask) == 77);
+}
+
+// **The density share** (G272; grass-sward.md, "Classes that meet within a cell"): one more factor
+// of the keep, in the band's word. Code 0 is a share of exactly one, so every keep it multiplies
+// is the bits it was; code c keeps (31 - c) / 31 at any distance, with a role or without, and a
+// record with no role keeps the code alone. A band wider than the width's eleven bits moves `from`
+// up to meet it.
+TEST_CASE("renderer: the density share multiplies the keep, and a share of one changes no bit") {
+  const u32 band = gfx::pack_handoff_band(21.0f, 29.0f);
+  const u32 settled = gfx::k_handoff_ramp_frames;
+  CHECK(gfx::handoff_thinning(band) == 0);
+  CHECK(gfx::handoff_density(band) == 1.0f);
+  CHECK(gfx::with_handoff_thinning(band, 0) == band);
+  for (u32 code = 1; code <= gfx::k_band_thin_max; ++code) {
+    CAPTURE(code);
+    const u32 thinned = gfx::with_handoff_thinning(band, code);
+    CHECK(gfx::handoff_thinning(thinned) == code);
+    CHECK(gfx::handoff_from_m(thinned) == 21.0f);  // the band is untouched
+    CHECK(gfx::handoff_to_m(thinned) == 29.0f);
+    const f32 density = gfx::handoff_density(thinned);
+    CHECK(density == static_cast<f32>(31 - code) * (1.0f / 31.0f));
+    for (const u32 role : {0u, gfx::k_instance_handoff_near, gfx::k_instance_handoff_far}) {
+      for (const f32 d : {10.0f, 22.0f, 25.0f, 28.5f, 40.0f}) {
+        for (const u32 age : {0u, 7u, settled}) {
+          CHECK(gfx::handoff_keep(role, thinned, d, age) ==
+                gfx::handoff_keep(role, band, d, age) * density);
+        }
+      }
+    }
+  }
+  CHECK(gfx::handoff_density(gfx::with_handoff_thinning(0, 31)) == 0.0f);
+  CHECK(gfx::handoff_thinning(gfx::with_handoff_thinning(0, 99)) == gfx::k_band_thin_max);
+  // A record with no role keeps the share alone, and its keep is the share at any distance.
+  gfx::InstanceDesc plain;
+  gfx::set_instance_handoff(plain, 0, gfx::with_handoff_thinning(band, 9), 7);
+  CHECK(plain.band == gfx::with_handoff_thinning(0, 9));
+  CHECK(gfx::handoff_keep(0, plain.band, 1000.0f, 0) == 22.0f * (1.0f / 31.0f));
+  // The width's limit: 20.47 m, `to` kept.
+  const u32 wide = gfx::pack_handoff_band(0.0f, 30.0f);
+  CHECK(gfx::handoff_to_m(wide) == 30.0f);
+  CHECK(gfx::handoff_from_m(wide) == static_cast<f32>(3000u - 2047u) * 0.01f);
+  CHECK(gfx::handoff_thinning(wide) == 0);
+  CHECK(gfx::handoff_from_m(gfx::pack_handoff_band(4.0f, 16.0f)) == 4.0f);  // 12 m: whole
 }
 
 TEST_CASE("renderer: an instance outside its hand-off band draws nothing, inside it everything") {
@@ -275,9 +322,10 @@ bool draw_field(const gfx::Device& device, const test::TempDir& tmp, bool stream
   SceneData data;
   if (!load_scene(desc, data, error)) return false;
   if (!streamed && band != 0) {
-    const u32 bits = role == scene_gen::k_handoff_near  ? gfx::k_instance_handoff_near
-                     : role == scene_gen::k_handoff_far ? gfx::k_instance_handoff_far
-                                                        : 0u;
+    const u8 named = scene_gen::handoff_role(role);
+    const u32 bits = named == scene_gen::k_handoff_near  ? gfx::k_instance_handoff_near
+                     : named == scene_gen::k_handoff_far ? gfx::k_instance_handoff_far
+                                                         : 0u;
     gfx::set_instance_handoff(data.instances[1], bits, band, 0);
   }
   data.dynamic = streamed;
@@ -370,6 +418,55 @@ TEST_CASE("renderer: the field's near form keeps every blade short of its band, 
   CHECK(pixels[3] < pixels[2]);
   CHECK(pixels[3] > 0);  // ...without dropping it whole
   CHECK(pixels[4] == 0);
+}
+
+// **G272: the density share thins a patch by the same order** (grass-sward.md, "Classes that meet
+// within a cell"). The cooked patch with no role, its placement's thinning code 10, 20 and 31 in
+// the byte (`scene_gen::k_handoff_thin_mask`): fewer pixels as the share falls, a nested set, and
+// none at code 31; read streamed it draws the ids it draws whole; and a near form whose band lies
+// past it, thinned by code 20, draws exactly what the patch with no role does at code 20 — the
+// share is one factor of the keep, the band's another.
+TEST_CASE("renderer: the density share thins a patch by the hand-off's order, whole and streamed") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const test::TempDir tmp("renderer_handoff_share");
+  REQUIRE(tmp.ok());
+  REQUIRE(write_text(tmp.file("sward.flora.json"), k_sward));
+  std::string error;
+  FieldShot plain;
+  if (!draw_field(gpu.device, tmp, false, 0, 0, plain, error)) {
+    MESSAGE("field not drawn here: " << error);
+    return;
+  }
+  REQUIRE(plain.patch_pixels > 500);
+  const auto coded = [](u32 code) {
+    return static_cast<u8>(code << scene_gen::k_handoff_thin_shift);
+  };
+  FieldShot shots[3];
+  const u32 codes[3] = {10, 20, 31};
+  for (u32 i = 0; i < 3; ++i)
+    REQUIRE_MESSAGE(draw_field(gpu.device, tmp, false, coded(codes[i]), 0, shots[i], error), error);
+  FieldShot streamed;
+  REQUIRE_MESSAGE(draw_field(gpu.device, tmp, true, coded(20), 0, streamed, error), error);
+  FieldShot near;
+  const u32 band =
+      gfx::with_handoff_thinning(gfx::pack_handoff_band(k_field_d + 0.3f, k_field_d + 0.7f), 20);
+  REQUIRE_MESSAGE(
+      draw_field(gpu.device, tmp, false, static_cast<u8>(scene_gen::k_handoff_near | coded(20)),
+                 band, near, error),
+      error);
+  MESSAGE("the patch's pixels at codes 0, 10, 20, 31: "
+          << plain.patch_pixels << ", " << shots[0].patch_pixels << ", " << shots[1].patch_pixels
+          << ", " << shots[2].patch_pixels);
+  CHECK(shots[0].patch_pixels < plain.patch_pixels);
+  CHECK(shots[1].patch_pixels < shots[0].patch_pixels);
+  CHECK(shots[1].patch_pixels > 0);
+  CHECK(shots[2].patch_pixels == 0);
+  CHECK(same_ids_of(streamed.frame, shots[1].frame));
+  CHECK(same_ids_of(near.frame, shots[1].frame));
 }
 
 namespace {

@@ -75,6 +75,7 @@ bool field_rests(InstanceDesc instance, float3 from_eye, FloraFieldFrame field) 
   if (instance.deform - field.field_first >= field.field_count) return false;
   const uint role = instance.flags & k_instance_handoff_mask;
   if (role == k_instance_handoff_near) return false;
+  if (handoff_thinned(instance)) return false;  // G272: its rest pose is every part
   float bound = field.rest.x;
   if (role == k_instance_handoff_far) bound = max(bound, handoff_to(instance));
   precise const float reach = field.rest.z * instance.scale_max;

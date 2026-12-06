@@ -1134,7 +1134,8 @@ batch 85's differs in 6.2 %. So the scene to walk is the one already cooked, on 
 
 ### Not mended: classes that meet within a field
 
-**Fault (a) is open.** Where the painted density lies between classes a cell still draws one whole
+**Fault (a) was open at G257's merge; G272 takes the route below** ([Classes that meet within a
+cell](#classes-that-meet-within-a-cell)). Where the painted density lies between classes a cell still draws one whole
 class, picked by its hash, so a blob of 0.165 is bare cells beside quarter-dense ones and an edge
 steps by cells. The renderer already has the rule a shoot that would mend it: the hand-off by
 distance (G136) keeps a per-instance share of a patch's parts in a stable order from each blade's
@@ -1149,3 +1150,87 @@ rather than from the cell's hash alone, which keeps the mix unbiased and breaks 
 clumps of one class into single cells, but leaves the metre step itself. The walked meadow also
 paints no gradient: its blob and edges hold three values, 0, 42 and 255 of 255, so every class
 boundary there is a hard line before any pick.
+
+## Classes that meet within a cell
+
+G272, 2026-12-05 (batch 86). After G257 the owner's walked meadow is even where it is painted full
+and its seams are gone, and **the trail's edge is still a staircase of whole cells**: a cell between
+two density classes drew one class whole, picked by its hash, so a field painted at 42 of 255 (the
+blob under the birches) was bare cells beside half-dense ones, and every painted edge stepped by
+metres.
+
+### The share
+
+- **A cell draws the class above its density, thinned to it** (`sward_placement.cpp`,
+  `share_family`). Where the pool poses the patch — the inner ring, and a read outside a world —
+  the cell's class is no longer a pick: it is the lowest class at or above the painted density
+  (after the bank's thinning, G135), and the **density share** `density / class` is the share of
+  the patch's parts the renderer keeps. A cell painted at a class's own density (within G257's half
+  mask step) is that class whole, a share of exactly one, and draws main's bytes. Every such cell is
+  certain, so every one stands at its cell's centre on a quarter turn and the field tiles (G257's
+  settled cells, now all of the inner ring's): the gaps between freely turned patches that a field
+  painted between classes kept are gone with the pick.
+- **Five bits, rounded by the cell's hash.** The share is a code `c` of 0 to 31, the parts kept
+  `(31 - c) / 31`, rounded up or down by stream 13 of the patch's hash so that a field's codes
+  average its share (`thinning_code`): unbiased, as the pick was, but within a cell's parts instead
+  of by whole cells. A code of 31 (a share under 1/62) places no patch.
+- **Where it rides.** `scene_gen::Placement::handoff` keeps its role in bits 0-1 and the code in
+  bits 2-6 (`k_handoff_thin_mask`, read through `handoff_role` and `handoff_thinning`), carried by
+  `renderer::SceneInstance::handoff` to the record. **`gfx::InstanceDesc` does not grow** (96
+  bytes): its `band` word held `from` and `to` in centimetres, sixteen bits each; it now holds `to`
+  in its high half as before, the band's width in bits 0-10 (`from` is `to` less it, the same whole
+  centimetre: no hand-off moves) and the code in bits 11-15 (`gfx::k_band_thin_mask`). The width's
+  eleven bits hold 20.47 m: a `renderer.flora.sward_fade_m` past it (the tunable takes 100) draws a
+  band of 20.47 m ending at the same `to`. A record with no role keeps the code alone.
+- **One more factor of the keep.** `handoff_keep` (`scene.slang`) and its mirror `gfx::handoff_keep`
+  multiply the hand-off's share by `handoff_density`, exactly 1 for code 0, so a share of one
+  changes no bit of any keep (a product, which no compiler contracts); with no role the keep is the
+  share alone. `deform.slang` runs the keep for an instance with a role **or** a code, with the
+  hand-off's order (an independent stream of each part's hash), so the parts a share keeps are a
+  nested set and the near form's blades and the card's bake groups thin alike. A thinned instance
+  is never put at rest (`field_rests`, both mirrors): its rest pose is every part.
+- **Ring 1 and the far forms are outside the pool's reach** and keep the pick, the free turn and the
+  move: at a class edge their cards still draw whole cells of one class, as before, and the inner
+  ring's thinned cards hand over to them at the ring's edge, where the expected density is the same
+  and the cells' pattern is not. They need their own answer (the roadmap's G275, proposed).
+- **The forbs keep their cells** (G140, G167): a cell's drift follows the pick's answer and the
+  moved centre the cell had, so the community's cover and every plant's place are main's.
+
+**What reads the share, and what does not.** The traced picture and the traced casters read it
+wherever the pool poses the patch: the per-frame cluster structures are built from the pool's
+positions, so a part the share drops is zero area to every ray (G136's rule). The cascaded maps draw
+a caster from the pool too, except where a caster is drawn at rest (the species' `shadow_rest`
+policy, or past `renderer.flora.rest_pose_cascades_m`): there the whole class casts, as the
+hand-off's band does today. The ground's bake is the class recipe's top view, one image a layer:
+the share changes which parts are drawn over it and not the image, as the pick never changed it
+either. With the flora motion off (`renderer.flora.motion=false`) the pool poses no field and
+nothing thins: neither the hand-off nor the share.
+
+### What holds it
+
+Cases on the placement over cooked-data fixtures (`sward_tests.cpp`, `sward_forms_tests.cpp`,
+`sward_exclusion_tests.cpp`), taken on MSVC and reproduced by Clang 18 and GCC 13:
+
+| Case | With the share | With it taken out |
+|---|---|---|
+| a step to 42 of 255 between the empty and the half class: the two columns east of it | 128 cells of 128 the half class at code 20 or 21 (0.355 or 0.323 of the parts); their mean within 0.001 of 42/255 | 37 half, 91 bare |
+| a gradient from 0 to 255 over 64 m: neighbouring cells' contrast (\|a - b\| over their mean) | 0.038 | 0.458 (ring 1's pick, unchanged: 0.458) |
+| the same: the worst step between column means (the paint climbs 0.0157 a metre) | 0.020 | 0.133 |
+| the same: mean drawn density, ring 0 against ring 1 | 0.498 against 0.492 | 0.492 both |
+
+The bounds stand between the two columns: contrast under 0.08, worst column step under 0.025,
+means within 0.015. A field painted at a class's own density draws main's placements to the bit and
+code 0 everywhere; a share of one changes no bit of the keep (the CPU mirror, every distance); and on
+the card the shares 0.68, 0.35 and 0 draw fewer, fewer and no pixels of a patch, read whole and
+streamed alike, a role's band past the patch drawing what no role draws (`handoff_tests.cpp`). Taking
+the placement's share out fails the first two cases, and taking the code out of `deform.slang`'s
+test fails the card's. A bank's margin keeps every cell now and draws the factor's share of its
+parts (0.5 to 0.75 of them, as it kept that share of whole cells). Two pins moved, both the inner
+ring's: a whole read of four classes over a graded field, which now draws the two classes above the
+field's densities (0.29 to 0.71) where the pick drew three, and the four forms' inner ring with the
+community; the far ring's pin did not move.
+
+**Not mended here.** The share is a cell's: a painted edge that runs across the cells' grid still
+steps by whole cells where the paint itself steps, now from the paint's density on one side to the
+paint's on the other instead of from bare to full. The walked meadow paints three values (0, 42 and
+255 of 255), so its trail is still a line of 1 m cells, each side drawn at its paint.

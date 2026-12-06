@@ -659,7 +659,7 @@ bool PlacementTiles::generate(TileCoord tile, u8 ring, u32 entries, bool for_que
       // table has no row for it. A pure read of the table, so it answers alike on the job.
       // A placement with a hand-off role (the sward's near form and its card, G136) keeps its own
       // mesh in every ring: its thinning by distance is the pool pass's, not a ring's (G204).
-      const u32 form = p.mesh < meshes.size() && p.handoff == 0
+      const u32 form = p.mesh < meshes.size() && scene_gen::handoff_role(p.handoff) == 0
                            ? renderer::pick_ring_form(scene_->ring_forms, scene_mesh, ring, p.scale)
                            : scene_mesh;
       renderer::SceneInstance instance;
@@ -1078,9 +1078,10 @@ void PlacementTiles::reform(TileBlock& block, u8 ring) {
   u32 moved_at = ~0u;  // the first index of the new list a placement came into or left from
   auto place = [&](const renderer::SceneInstance& from, u32 source, u8 tag, bool was_drawn) {
     // A hand-off role keeps its own mesh, as `generate` gives it (G204).
-    const u32 form = from.handoff != 0 ? source
-                                       : renderer::pick_ring_form(scene_->ring_forms, source, ring,
-                                                                  from.transform.scale);
+    const u32 form =
+        scene_gen::handoff_role(from.handoff) != 0
+            ? source
+            : renderer::pick_ring_form(scene_->ring_forms, source, ring, from.transform.scale);
     const bool shown = form != renderer::k_no_ring_form;
     if (shown != was_drawn && moved_at == ~0u)
       moved_at = static_cast<u32>(reform_instances_.size());
