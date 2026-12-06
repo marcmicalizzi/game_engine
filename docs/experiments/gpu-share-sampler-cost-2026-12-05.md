@@ -1,4 +1,4 @@
-# What sampling the card's other users costs a budget flight (T230, 2026-12-05)
+# What sampling the card's other users costs a budget flight (T230, 2026-12-05 to 06)
 
 `tools/frame-budget.ps1 -GpuShare` reads other programs' share of the GPU at every look of a pinned
 flight ([bench](../subsystems/bench.md#frame-budgets), "Other programs' share of the GPU through a
@@ -6,7 +6,9 @@ flight"), off by default because the budgets were taken without it and nothing h
 look costs the flight it reads. Roadmap T230 wants the gate to record the share on every budget
 flight, as a column that decides nothing, so that a threshold can later be set from gates' own
 flights; that is worth doing only if the sampling leaves the budgeted lines where they were. This
-page is the pairs that asked, and the answer: **not shown free**.
+page is the pairs that asked, and the answer: **not shown free, and not sized**. It rests on one row, the
+desert's total p99, at the strength of three pairs that agree in sign; the light run's frame thread
+moved further, but the records lay that row to the machine and not to the look (below).
 
 ## How it was flown
 
@@ -49,26 +51,67 @@ median, `rt` at the median, `shadow`, `sky`) moved by 0.003 ms or less at the me
 The desert's `clas` p99 is two-moded ([bench](../subsystems/bench.md#frame-budgets), "The desert's
 chain p99s are a share of a second mode, not a tail") and says nothing either way.
 
+## The flights, by the clock
+
+Each flight's run started through the row's lock tool at the time given, slept two minutes, then
+waited for the machine's GPU lock (the wait given) and flew. Others' CPU at the flight's start and
+end and the verdict are the harness's own fields (`machine_state`, the run's verdict); every flight
+was `locked` and not quiet.
+
+| flight | run | side | run started | lock wait | others' CPU start / end | verdict | `cpu_ms` median |
+|---|---|---|---|---|---|---|---|
+| f00 | desert | warm-up | 21:58 | 0 s | 100 / 55 % | busy | 0.975 |
+| f01 | desert | S | 22:04 | 0 s | 100 / 100 % | busy | 0.995 |
+| f02 | desert | P | 22:11 | 0 s | 100 / 100 % | busy | 1.002 |
+| f03 | desert | P | 22:19 | 0 s | 60 / 99 % | busy | 0.966 |
+| f04 | desert | S | 22:25 | 2 s | 100 / 86 % | busy | 1.005 |
+| f05 | desert | S | 22:33 | 12 s | 44 / 51 % | busy | 0.765 |
+| f06 | desert | P | 22:39 | 413 s | 50 / 41 % | busy | 0.672 |
+| f07 | light | warm-up | 22:51 | 110 s | 43 / 31 % | pass | 0.484 |
+| f08 | light | S | 22:59 | 21 s | 37 / 39 % | pass | 0.464 |
+| f09 | light | P | 23:05 | 54 s | 80 / 27 % | pass | 0.479 |
+| f10 | light | P | 23:12 | 489 s | 98 / 38 % | pass | 0.455 |
+| f11 | light | S | 23:26 | 319 s | 59 / 94 % | busy | 0.724 |
+| f12 | light | S | 23:57 | 0 s | 56 / 94 % | busy | 0.670 |
+| f13 | light | P | 00:03 | 48 s | 65 / 19 % | pass | 0.429 |
+
+f12's run was asked for at 23:37 and held by the lock tool until 23:57, because others' memory kept
+the machine's free physical memory under the tool's 14 GB floor (7.6 GB at 23:49): the busiest
+stretch of the evening, and it lands on the light run's two middle sampled flights.
+
 ## What moved
 
-**Two rows moved by more than the pair's own spread, read as what the flights without the sampler
-varied by among themselves.**
+**Not shown free, and not sized.** On the desert the total p99 read higher sampled in each of three
+pairs: +0.049, +0.066 and +0.013 ms, each the sampled flight's p99 less its pair's (S1 − P1, S2 − P2,
+S3 − P3 in the table above), a mean of +0.043 ms (the mean of the three sampled flights less the mean
+of the three unsampled), past the unsampled flights' spread of 0.035 and inside the sampled ones' of
+0.089. All three one way is what chance alone gives one time in eight (a paired t over the three is
+about 2.7 on two degrees of freedom, two-sided p about 0.11), so it says the sampler is not shown free
+and says nothing of how much it costs. The desert's resolve p99 was higher sampled in each pair too
+(+0.090, +0.224, +0.072), inside both sides' ranges.
 
-- **The light run's frame thread.** Its median read 0.464, 0.724 and 0.670 ms sampled against
-  0.479, 0.455 and 0.429 without, and two of the three sampled flights read `busy` over the run's
-  `cpu_ms` limit where no unsampled flight did. In those two the frame thread's fast mode itself sat
-  at 0.718 and 0.665 ms against 0.422 to 0.473 in the run's other four flights, every frame about 1.5
-  times dearer with the slow share no higher (3.8 and 2.4 %): the shape a busy sibling of the pinned
-  frame CPU gives ([bench](../subsystems/bench.md#frame-budgets), "The frame thread pinned": a loop
-  on that core's other hyperthread made every frame 1.4 times slower). A look is WMI work in the
-  tool's own process and in the WMI provider's host, on any core, that sibling included. **It is not
-  shown to be the look**: others' CPU read 94 % at the end of both slow flights and 19 to 39 % at the
-  end of the other four, so the machine changed under that pair, and three pairs do not separate the
-  two causes. The first sampled flight, with others' CPU at 37 to 39 %, read 0.464.
-- **The desert's total p99**, higher sampled in each pair (+0.049, +0.066, +0.013 ms), its mean
-  difference past the unsampled flights' range and inside the sampled ones'. The desert's resolve
-  p99 was higher sampled in each pair too (+0.090, +0.224, +0.072), inside both ranges. Three pairs
-  all higher is what chance alone gives one time in eight.
+**The light run's frame thread is the machine's, not the look's.** It read dearer in the two sampled
+flights whose ends found others' CPU at 94 % (0.724 and 0.670 against 0.455 and 0.429 ms), but by
+four observations in the records that row is the machine's:
+
+1. The rise is even through each of the two flights: their `cpu_ms` median by tenth of the flight is
+   0.645 to 0.775 and 0.615 to 0.709 ms, and only 18 and 25 % of their frames are under 0.55 ms against
+   68 to 78 % in the run's other four.
+2. A look is about 0.5 s of work in every 2.5 to 3.1 s, a fifth of the flight, and work there a fifth of
+   the time cannot make three quarters of the frames dearer; the 1.4 times a busy sibling of the
+   pinned frame CPU costs ([bench](../subsystems/bench.md#frame-budgets), "The frame thread pinned") was
+   measured with a loop that never stopped.
+3. The frame thread carries nothing at the looks' period: the first harmonic of `cpu_ms` at each
+   flight's own look period is 0.003 ms in both, against a rise of about 0.2 ms, and the largest in
+   2.4 to 3.2 s is 0.006 to 0.012 ms in all six flights, sampled or not.
+4. The one sampled flight on a machine like its pair's (f08, others' CPU 37 and 39 %) read 0.464
+   against its pair's 0.479: sampled, and cheaper.
+
+**The order's bias.** The order S P, P S, S P puts the second pair's sampled flight beside the third's,
+and on the light run both fell in the busiest stretch above. On the desert the order costs little:
+fitting a straight drift over the six flights in their order together with the side gives +0.040 ms
+for the side against +0.043 raw. Flying a pair's two flights closer together would not have helped:
+the light run's third pair flew six minutes apart and read 94 % and 19 % at their ends.
 
 Nothing moved at a GPU median: the largest difference was the desert's total, 0.016 ms, inside both
 sides' ranges.
@@ -91,24 +134,30 @@ its pair's looks:
 
 Chance alone is 18 to 19 % (half a second of each 2.6 to 2.8 s between looks), and the search over
 offsets lifts both columns alike. The sampled flights' slow frames follow the looks no more than
-frames no look could have touched: nothing here ties a slow GPU frame to a look. A Rayleigh test of
-the slow frames' phases over periods of 2.4 to 3.2 s found no peak at the looks' period in any
-flight, sampled or not.
+frames no look could have touched: nothing here ties a slow GPU frame to a look. The same slow
+frames' phases, tested for any period from 2.4 to 3.2 s (a Rayleigh statistic), peaked at 4.9 to
+8.9 in every flight, sampled or not, and in no sampled flight at its looks' period (3.045, 2.480
+and 2.530 s against looks every 2.75, 2.75 and 2.61 s).
 
 ## What the share itself read
 
 A mean of 1.0 to 1.5 % in every sampled flight; 11 to 18 of each flight's 71 to 101 looks above zero;
-the busiest look 11 % in every one, and always among its first 13 looks, which fall in the load. The
-counter (`UtilizationPercentage`) is a whole percent. On the desert the looks came every 2.6 to 2.8 s, and the
-frame thread's pin was looked at in the same loop, so a sampled flight's pin read 71 to 102 looks
-against 90 to 146 unsampled; every pin held. The board drew 104 to 138 W a flight on the desert and
-65 to 68 W on the light run, the same on both sides.
+the busiest look 11 % in every one, reached 2 to 7 times a flight and well into the path (f12's at
+looks 14, 22, 30 and 38, every eighth look, about every 21 s), not only in the load. The counter
+(`UtilizationPercentage`) is a whole percent. The looks came every 2.5 to 3.1 s, and the frame
+thread's pin was looked at in the same loop, so a sampled flight's pin read 71 to 102 looks against
+90 to 146 unsampled; every pin held. The board drew 104 to 138 W a flight on the desert and 65 to 68
+W on the light run, the same on both sides.
 
 ## What follows
 
-The switch stays off and the gate does not pass it. Before it may: a look that keeps off the pinned
-frame CPU's core, which the tool can arrange for its own process but not for the WMI provider's
-host, so most likely the counters read in-process through one query left open for the flight
-instead of a WMI enumeration of about 1,150 engine instances a look; or fewer looks. Then the pairs
-again, on the light run first, where the frame thread is judged and the cost showed, and with each
-pair's two flights close enough in time that others' CPU reads alike at their ends.
+The switch stays off, and the gate's column (every budget flight sampling the share, recorded in
+the verdict and deciding nothing) was not built, because its condition, a look shown free, was not
+met. What would meet it is not yet a cheaper look: the records do not show the look costing the
+frame thread anything, and a cheaper look is worth building only if the next pairs show a cost. The
+next step is the pairs flown again with others' CPU sampled through both flights of every pair (the
+pinned frame CPU's hyperthread sibling above all, beside the whole machine), in an order that never
+puts two flights of one side together (for example S P P S P S S P), on the desert, where the one row
+that stands moved. The record itself is for the threshold: once gates' own flights carry the share
+beside their p99s on a busy day, the share that calls a flight busy is set from them. **Until then a
+red stays red**, read as before, by hand against the previous gated binary.
