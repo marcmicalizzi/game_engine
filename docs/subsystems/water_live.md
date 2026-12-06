@@ -153,7 +153,7 @@ What that shows: in both forms the cards part in the update, not in the step's l
 
 - `live_water.name`: the domain's name in the summary and in every sentence about it. `tier`: `Live` steps it; `Baked` (the default) makes nothing and leaves the body parked.
 - `origin`: the domain's low corner in the world, x and z its least corner, y the datum its bed and depth are measured from (below the lowest ground under it). `size`: metres along x and z, a whole number of cells each way. `cell_m`: the cell's side; 0.25 m is what every case runs.
-- `manning`: Manning's n over the whole bed; 0.04 is a small natural channel with stones and weeds in Chow's table (from memory of the table, not read again tonight), and it kept the hollow's spill at one sub-step a tick before W260.
+- `manning`: Manning's n over the whole bed; 0.04 is a small natural channel with stones and weeds in Chow's table (from memory of the table, not read again), and it kept the hollow's spill at one sub-step a tick before W260; with W260's push the card takes two on about half the hollow's ticks (27,306 sub-steps for 18,000, 2026-12-05; the fixture's README).
 - `bed_from_ground`: the bed is the drawn ground at each cell's centre (below). `open_east`: the east edge lets water out and counts it; the other three are walls.
 - `sources`: a rectangle in metres from the domain's corner and its discharge in m³/s, constant from tick 0.
 - `water[].name`: the body's name in a refusal or a line on stderr. `shape.grid`: its `corner` the domain's `origin`, `nx` × `nz` its cells and `cell_m` its cell, all four exactly the domain's; with a live tier the device accepted, a grid that is not is refused naming the domain (with a baked tier the body is not drawn, and the load says so, below).
