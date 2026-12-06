@@ -228,11 +228,14 @@ u32 sward_handoff_band_tunable() noexcept {
   return gfx::pack_handoff_band(near - half > 0.0f ? near - half : 0.0f, near + half);
 }
 f32 sward_caster_m_tunable() noexcept { return static_cast<f32>(sward_caster_m.get()); }
+f32 sward_caster_error_m_tunable() noexcept {
+  return static_cast<f32>(sward_caster_error_m.get());
+}
 namespace {
 // G269's two words, or zeros: a radius, an error, and the frame able to keep the cut's records.
 Vec2 sward_coarse(bool own_records) noexcept {
   const f32 radius = sward_caster_m_tunable();
-  const f32 error = static_cast<f32>(sward_caster_error_m.get());
+  const f32 error = sward_caster_error_m_tunable();
   return own_records && radius > 0.0f && error > 0.0f ? Vec2{radius, error} : Vec2{};
 }
 }  // namespace

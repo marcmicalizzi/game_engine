@@ -1477,6 +1477,13 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   // **The casters in structures of their own** (R140; renderer.md, "The casters in instances of
   // their own"): only where there are casters to put there.
   out.caster_instances = out.casters && rt_caster_instances.get();
+  // G269's coarser caster needs a radius, the ray path and those records. A run that asks for it
+  // without one of them casts the drawn blades with no other sign, so it is said here.
+  if (sward_caster_error_m_tunable() > 0.0f &&
+      !(sward_caster_m_tunable() > 0.0f && out.ray_path && out.caster_instances))
+    ENGINE_LOG_WARN(log_renderer, "renderer.sward.caster_error_m off, the drawn blades cast",
+                    log::field("reason", "it needs renderer.sward.caster_m above 0, --raster rt "
+                                         "and renderer.rt.caster_instances"));
   // **Static structures for rigid forms** (renderer.md, "Static structures for rigid forms"). A
   // streamed world's ring-1-and-beyond forms are rigid and, drawn at their frontier, a fixed cut:
   // their structures are built once and referenced per instance, and the frame builds the rest.

@@ -148,6 +148,9 @@ u32 sward_gi_step_flags(const gfx::TlasReferenceParams& references) noexcept;
 // instance's coarser cut as its casters, and `sward_casters` sets `gfx::k_field_caster_coarse`
 // for the same frame. Otherwise z and w are 0 and the raster words are what they were.
 Vec4 sward_cull_raster(f32 sw_px, f32 raster_mode, bool own_records) noexcept;
+// The error as asked, whatever the frame can keep: what `resolve_settings` warns from when a run
+// sets it without the radius, the ray path or the casters' own records.
+f32 sward_caster_error_m_tunable() noexcept;
 struct SwardContact {
   f32 length_m = 0.0f;  // 0: off
   u32 steps = 16;

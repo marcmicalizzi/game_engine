@@ -652,7 +652,9 @@ drawing its near rung at 4K (the coarse rung takes over at 25 m).
 **The design.** One shortcut, `renderer.sward.caster_error_m` (metres, 0 off), beside
 `renderer.sward.caster_m`, on the ray path and with the casters in records of their own (R140,
 `renderer.rt.caster_instances`, which is off by default: without it the setting does nothing, since
-a caster sharing its instance's structure shares the drawn record's mask too):
+a caster sharing its instance's structure shares the drawn record's mask too; a run that sets the
+error without the radius, the ray path or those records is told so in one warning when its settings
+are resolved, "renderer.sward.caster_error_m off, the drawn blades cast"):
 
 - **The cut** (`near_field_casts` in `cluster_cull.slang`): on a camera's run, a pair of a field-kind
   instance (one whose caster policy, read from its asset's species, is untraced and casts its rest
