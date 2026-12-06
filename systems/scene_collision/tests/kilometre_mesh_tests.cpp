@@ -675,6 +675,9 @@ struct CutCounts {
   u64 selected = 0;
   u64 copied = 0;
   u64 cuts = 0;
+  u32 trees = 0;
+  u64 tree_bytes = 0;  // the trees' (Stats::cluster_tree_bytes), and the copy's whole
+  u64 copy_bytes = 0;
 };
 
 CutCounts cut_counts(const renderer::SceneData& scene, const facade_fixture::Sheet& sheet,
@@ -695,6 +698,9 @@ CutCounts cut_counts(const renderer::SceneData& scene, const facade_fixture::She
   out.read = collision.stats().clip_clusters_read;
   out.selected = collision.stats().clip_clusters_selected;
   out.cuts = collision.stats().clip_builds;
+  out.trees = collision.stats().cluster_trees;
+  out.tree_bytes = collision.stats().cluster_tree_bytes;
+  out.copy_bytes = copy.bytes();
   const Vec3 scale = sheet.stretch;
   const f32 reach = std::max({std::fabs(scale.x), std::fabs(scale.y), std::fabs(scale.z)});
   const f32 lo = -k_clip_skirt_m;
@@ -716,7 +722,9 @@ void print_counts(const char* what, const CutCounts& c) {
   MESSAGE(std::string(what) << ": " << c.cuts << " cuts read " << c.read
                             << " clusters of the copy's " << c.copied << " a cut ("
                             << c.copied * c.cuts << " in all); " << c.reaching
-                            << " reach their tiles at any error, " << c.selected << " selected");
+                            << " reach their tiles at any error, " << c.selected << " selected; "
+                            << c.trees << " tree of " << c.tree_bytes << " bytes beside the copy's "
+                            << c.copy_bytes);
 }
 
 }  // namespace
@@ -748,6 +756,7 @@ TEST_CASE("scene_collision: a tile's cut reads its share of the mesh") {
     const CutCounts c = cut_counts(scene, sheets[k], middle());
     print_counts(names[k], c);
     CHECK(c.cuts == 9);
+    CHECK(c.trees == 1);
     CHECK(c.selected > 0);
     CHECK(c.selected <= c.reaching);
     CHECK(c.reaching <= c.read);
@@ -785,6 +794,7 @@ TEST_CASE("scene_collision: a tile's cut reads its share of a city's ground") {
     const CutCounts c = cut_counts(scene, sheet, middle());
     print_counts(size > 1500.0f ? "2 m squares, 2 km" : "2 m squares, 1 km", c);
     CHECK(c.cuts == 9);
+    CHECK(c.trees == 1);
     CHECK(c.selected > 0);
     CHECK(c.selected <= c.reaching);
     CHECK(c.reaching <= c.read);
