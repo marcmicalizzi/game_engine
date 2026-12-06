@@ -40,7 +40,7 @@ bench.gfx * 4  # b82-msvc-debug
 doc_scene * 31  # b82-msvc-debug
 engine_editor * 121  # b82-msvc-debug
 engine_host * 84  # b82-msvc-debug
-engine_view.frame_loop * 366  # b82-msvc-debug
+engine_view.frame_loop * 370  # b82-msvc-debug, +18 the sward walk's case as titanxp (2026-12-05, msvc-debug)
 mcp_bridge * 25  # b82-msvc-debug
 mcp_bridge.mcp_check * 19  # b82-msvc-debug
 mcp_bridge.mcp_check_connect * 6  # b82-msvc-debug
@@ -211,7 +211,7 @@ renderer accumulation_tests.cpp 32  # b85b-msvc-debug
 renderer content_class_load_tests.cpp 32  # b85b-msvc-debug
 renderer trail_tests.cpp 32  # b85b-msvc-debug
 renderer cooked_load_tests.cpp 29  # b85b-msvc-debug
-renderer terrain_tiles_tests.cpp 27  # b85b-msvc-debug
+renderer terrain_tiles_tests.cpp 27  # b85b-msvc-debug, +3 the hand-over and compaction cases (2026-12-05, msvc-debug)
 renderer atlas_lod_tests.cpp 20  # b85b-msvc-debug
 renderer shadow_caster_tests.cpp 20  # b85b-msvc-debug
 renderer streaming_tests.cpp 20  # b85b-msvc-debug

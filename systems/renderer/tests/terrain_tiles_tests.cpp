@@ -737,7 +737,10 @@ TEST_CASE("world tiles: no hand-over grows a list on the frame's thread") {
   // reserved at the build too. A walk out across 20 tiles with a rebuild every third change, a
   // jump of 20 tiles back (a whole ring entering before one leaving), then 200 hand-overs back and
   // forth with no rebuild, past the change list's reserve. Every call whose set differs from what
-  // is held says so, though a compaction may leave the list as long as it was.
+  // is held says so (`said_nothing`). That check does not reach the case the flag in `set_tiles`
+  // exists for, a compaction that leaves the list exactly as long as it was: arriving there needs
+  // the change list's reserve to the entry, which only the build knows and no public name shows,
+  // so no case here holds the flag against the old comparison of lengths (roadmap F28).
   // A set of its own, so that what the hand-overs above grew does not stand in for its reserve.
   TerrainTileSet every;
   REQUIRE_MESSAGE(every.build(grid, t, k_waves, ground_at(2.0f, 5.0f), nullptr, &error), error);
@@ -805,6 +808,23 @@ TEST_CASE("world tiles: a change list compacts in one pass and allocates nothing
       ++wrong;
   }
   CHECK(wrong == 0);
+
+  // Interleaved, a tile named three times among others: it keeps its first place and its last
+  // ring, and the others keep their order.
+  Vector<TerrainTile> mixed;
+  mixed.reserve(8);
+  mixed.push_back(TerrainTile{1, 1, 0});
+  mixed.push_back(TerrainTile{2, 2, 0});
+  mixed.push_back(TerrainTile{1, 1, 1});
+  mixed.push_back(TerrainTile{3, 3, 1});
+  mixed.push_back(TerrainTile{1, 1, k_tile_gone});
+  mixed.push_back(TerrainTile{2, 2, 1});
+  HashMap<u64, u32> mixed_place;
+  mixed_place.reserve(8);
+  REQUIRE(compact_tile_changes(mixed, mixed_place) == 3);
+  CHECK((mixed[0].x == 1 && mixed[0].z == 1 && mixed[0].ring == k_tile_gone));
+  CHECK((mixed[1].x == 2 && mixed[1].z == 2 && mixed[1].ring == 1));
+  CHECK((mixed[2].x == 3 && mixed[2].z == 3 && mixed[2].ring == 1));
 }
 
 TEST_CASE("world tiles: a set's keys, rebuilds, windows and what it withholds") {
