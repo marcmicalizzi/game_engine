@@ -737,11 +737,22 @@ TEST_CASE("renderer: the resolve's sweep steps its word by the frame") {
     const u32 want = step == 0u ? 0u : gfx::k_resolve_sweep_terms[step - 1u];
     CHECK(resolve_sweep_word(f) == want);
   }
-  CHECK(resolve_sweep_word(2) == 7u);  // every ray first
-  CHECK(resolve_sweep_word(cycle - 1u) == gfx::k_resolve_diagnose_water);
+  CHECK(resolve_sweep_word(2) == 7u);                              // every ray first
+  CHECK(resolve_sweep_word(18) == gfx::k_resolve_diagnose_water);  // R316's terms keep their places
+  // R319's split after them, the three parts together last.
+  CHECK(resolve_sweep_word(20) == gfx::k_resolve_diagnose_water_pixels);
+  CHECK(resolve_sweep_word(cycle - 1u) ==
+        (gfx::k_resolve_diagnose_water_pixels | gfx::k_resolve_diagnose_wet |
+         gfx::k_resolve_diagnose_open_sea));
   REQUIRE(tunables::apply_overrides("renderer.resolve.sweep=-2"));
   CHECK(resolve_sweep_word(0) == gfx::k_resolve_diagnose_sun);
   CHECK(resolve_sweep_word(12345) == gfx::k_resolve_diagnose_sun);
+  REQUIRE(tunables::apply_overrides("renderer.resolve.sweep=-15"));  // the last term, held
+  CHECK(resolve_sweep_word(3) == gfx::k_resolve_sweep_terms[gfx::k_resolve_sweep_term_count - 1u]);
+  // R319's three bits are the last the word holds above the stop word: each fits, bit 19 at 31.
+  for (const u32 part : {gfx::k_resolve_diagnose_water_pixels, gfx::k_resolve_diagnose_wet,
+                         gfx::k_resolve_diagnose_open_sea})
+    CHECK(((part << gfx::k_resolve_sweep_shift) >> gfx::k_resolve_sweep_shift) == part);
   // Every term is a measurement bit and fits above the stop word.
   for (const u32 term : gfx::k_resolve_sweep_terms) {
     CHECK((term & ~gfx::k_resolve_diagnose_measure) == 0u);

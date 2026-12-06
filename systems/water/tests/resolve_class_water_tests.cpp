@@ -12,6 +12,7 @@
 #include <core/math/world.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/resolve_classes.h>
+#include <domain/gfx/visibility_resolve.h>
 #include <domain/scene_gen/scene_gen.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
@@ -21,11 +22,14 @@
 #include <systems/renderer/settings.h>
 
 #include <doctest/doctest.h>
+#include <test_device.h>
 #include <test_temp_dir.h>
 
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <string>
+#include <vector>
 
 using namespace engine;
 using namespace engine::renderer;
@@ -249,6 +253,138 @@ TEST_CASE("resolve classes: a basin's ground by the module without water is the 
         CHECK(band.worst > 4);
       }
     }
+  }
+}
+
+// **The water tier split** (R319; docs/experiments/resolve-in-passes.md, "The water tier split"):
+// R316's measurement form (`renderer.resolve.sweep`) on the fold's basin with its body open, so its
+// water, its wet band and the open sea past the plain's edge are all in view. The form at its word
+// 0 draws the
+// plain resolve's bytes and ids; every held term keeps the ids; each of R319's three parts reaches
+// its own pixels, which the tier's word turns too; the wet ground's are none of the water's; and
+// the three together draw the tier's word's bytes. Fails if a part's test is not in the resolve.
+TEST_CASE("resolve sweep: the water tier's three parts reach their pixels and draw the tier") {
+  gfx::Device device;
+  std::string error;
+  if (!device.create(renderer_test::device_options(), &error)) {
+    REQUIRE_MESSAGE(renderer_test::device_profile().empty(), error);
+    MESSAGE("renderer unavailable here: " << error);
+    return;
+  }
+  if (!device.features().buffer_int64_atomics) {
+    MESSAGE("no 64-bit buffer atomics here");
+    return;
+  }
+  const test::TempDir tmp("resolve_sweep_water");
+  const std::string path = tmp.file("sea.json");
+  {
+    // The fold's basin (above), its body open: past the ground's edge the plane is the sea.
+    std::string text = k_basin;
+    const std::string body = R"("name": "basin",)";
+    text.replace(text.find(body), body.size(), R"("name": "basin", "open": true,)");
+    std::ofstream file(path, std::ios::binary);
+    file << text;
+  }
+  ScopedTunable sweep("renderer.resolve.sweep", "0");
+  SceneDesc desc;
+  REQUIRE_MESSAGE(read_scene_file(path, desc, error), error);
+  desc.ddc = tmp.file("ddc");
+  SceneData data;
+  REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+  RenderSettings settings;
+  ResolvedSettings resolved;
+  resolve_settings(settings, device.features(), &data, resolved);
+  REQUIRE(check_availability(resolved, device.features()) == RenderAvailability::Ok);
+  GpuScene scene;
+  REQUIRE_MESSAGE(scene.create(device, data, resolved, &error), error);
+  REQUIRE(scene.has_water());
+  REQUIRE(scene.water_open_instance() != gfx::k_no_water_open);
+  SceneRenderer::Desc rd;
+  rd.width = 480;
+  rd.height = 320;
+  SceneRenderer plain;
+  REQUIRE_MESSAGE(plain.create(device, scene, resolved, rd, &error), error);
+  CHECK((plain.resolve_diagnose() & gfx::k_resolve_diagnose_sweep) == 0u);
+  sweep.set("1000000");  // the measurement form, holding the word 0 until a term is held
+  SceneRenderer form;
+  REQUIRE_MESSAGE(form.create(device, scene, resolved, rd, &error), error);
+  CHECK((form.resolve_diagnose() & gfx::k_resolve_diagnose_sweep) != 0u);
+  // From over the basin's rim across it towards the horizon: the water, its wet band, the plain,
+  // and past the plain's edge the open sea up to the horizon.
+  FrameDesc frame;
+  frame.camera.position = WorldPos{-14.0, 12.0, -14.0};
+  frame.camera.target = WorldPos{40.0, -6.0, 40.0};
+  frame.sky_time_s = 0.0;
+  frame.world_time_s = 3.0;
+  CaptureChannels channels;
+  channels.ids = true;
+  sweep.set("0");
+  CapturedFrame base;
+  REQUIRE_MESSAGE(plain.capture(frame, channels, base, &error), error);
+  sweep.set("1000000");
+  CapturedFrame word0;
+  REQUIRE_MESSAGE(form.capture(frame, channels, word0, &error), error);
+  CHECK(word0.color == base.color);
+  CHECK(word0.ids == base.ids);
+  const u32 pixels = base.width * base.height;
+  REQUIRE(word0.color.size() == u64{pixels} * 4u);
+  // Each term held in turn: t is the term's place in `gfx::k_resolve_sweep_terms`, plus one.
+  constexpr u32 k_terms = gfx::k_resolve_sweep_term_count;
+  std::vector<CapturedFrame> held(k_terms + 1u);
+  std::vector<std::vector<u8>> turned(k_terms + 1u, std::vector<u8>(pixels, 0u));
+  std::vector<u32> count(k_terms + 1u, 0u);
+  for (u32 t = 1; t <= k_terms; ++t) {
+    sweep.set(("-" + std::to_string(t)).c_str());
+    REQUIRE_MESSAGE(form.capture(frame, channels, held[t], &error), error);
+    CHECK(held[t].ids == base.ids);
+    for (u32 p = 0; p < pixels; ++p) {
+      if (std::memcmp(&held[t].color[u64{p} * 4], &word0.color[u64{p} * 4], 4) != 0) {
+        turned[t][p] = 1u;
+        ++count[t];
+      }
+    }
+    MESSAGE("term " << t << " (word " << gfx::k_resolve_sweep_terms[t - 1u] << ") turns "
+                    << count[t] << " of " << pixels << " px");
+  }
+  constexpr u32 k_tier = 9;     // R316's water tier
+  constexpr u32 k_pixels = 10;  // R319's: the water's own pixels
+  constexpr u32 k_wet = 11;     // the wet ground
+  constexpr u32 k_sea = 12;     // the open sea's test
+  constexpr u32 k_parts = 15;   // the three together
+  REQUIRE(gfx::k_resolve_sweep_terms[k_tier - 1u] == gfx::k_resolve_diagnose_water);
+  REQUIRE(gfx::k_resolve_sweep_terms[k_pixels - 1u] == gfx::k_resolve_diagnose_water_pixels);
+  REQUIRE(gfx::k_resolve_sweep_terms[k_wet - 1u] == gfx::k_resolve_diagnose_wet);
+  REQUIRE(gfx::k_resolve_sweep_terms[k_sea - 1u] == gfx::k_resolve_diagnose_open_sea);
+  CHECK(held[k_parts].color == held[k_tier].color);
+  u32 outside = 0;  // a part's pixel the tier's word leaves as it was
+  u32 both = 0;     // a wet pixel the water's own term turns too
+  for (u32 p = 0; p < pixels; ++p) {
+    for (const u32 t : {k_pixels, k_wet, k_sea})
+      outside += turned[t][p] != 0u && turned[k_tier][p] == 0u ? 1u : 0u;
+    both +=
+        turned[k_wet][p] != 0u && (turned[k_pixels][p] != 0u || turned[k_sea][p] != 0u) ? 1u : 0u;
+  }
+  MESSAGE("parts outside the tier's pixels " << outside << ", wet pixels the water's terms turn "
+                                             << both);
+  CHECK(count[k_pixels] > 1000u);
+  CHECK(count[k_wet] > 100u);
+  CHECK(count[k_sea] > 1000u);
+  CHECK(outside == 0u);
+  CHECK(both == 0u);
+  // R316's older bits on this fixture: with no light, texture, foliage, sky or bounce in the scene
+  // only the rays show, so where the resolve traces them every ray's word turns the water's
+  // pixels (their refraction meets no bed) and so does that word less the sun's (bits 2 and 4: no
+  // light here, so bit 4, the hits), which the sun's word alone does not draw.
+  u32 hits = 0;
+  for (u32 p = 0; p < pixels; ++p)
+    hits += std::memcmp(&held[1].color[u64{p} * 4], &held[2].color[u64{p} * 4], 4) != 0 ? 1u : 0u;
+  MESSAGE("every ray's word against the sun's: " << hits << " px apart; traced shadows "
+                                                 << resolved.shadows);
+  if (resolved.shadows) {
+    CHECK(count[1] > 1000u);
+    CHECK(hits > 1000u);
+  } else {
+    CHECK(count[1] == 0u);  // nothing traced: the rays' word draws the word 0
   }
 }
 

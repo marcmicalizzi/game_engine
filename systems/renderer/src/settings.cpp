@@ -371,21 +371,24 @@ tunables::Float resolve_half_rate_sides{
 // the sun's shadow in a pass of its own; both key the resolve's pipeline
 // (gfx::k_spec_resolve_diagnose).
 tunables::Int resolve_diagnose{
-    "renderer.resolve.diagnose", 0, 0, 131071,
+    "renderer.resolve.diagnose", 0, 0, 1048575,
     "Measurement only, a wrong picture by design: parts of the resolve taken out at its compile, "
     "a bit each (the sun's shadow rays 1, the lights' 2, reflection, refraction and through rays "
     "4, R283; the material's layers 32, the lights loop's shading 64, the water tier 128, R287; "
     "the layered ground 8192, foliage's optics 16384, the bounce's read 32768, the sky's terms "
-    "65536, R316; 8, 16 and 256 to 4095 are not this tunable's)"};
+    "65536, R316; the water's own pixels 131072, the wet ground 262144, the open sea's test "
+    "524288, R319; 8, 16 and 256 to 4095 are not this tunable's)"};
 // R316 (docs/experiments/resolve-in-passes.md, "Each term timed out"): the measurement form of the
 // resolve's pipeline, and the word it takes out at run time frame by frame.
 tunables::Int resolve_sweep{
-    "renderer.resolve.sweep", 0, -9, 1000000,
+    "renderer.resolve.sweep", 0, -15, 1000000,
     "Measurement only, a wrong picture by design on every frame but the word 0's: n > 0 steps the "
-    "resolve's run-time word every n frames through 0 and each of nine terms (every ray, the sun's "
-    "ray, the bounce's read, the layered ground, every material texture, the lights loop, "
-    "foliage's optics, the sky's terms, the water tier); -t holds term t; the record's "
-    "resolve_sweep names the word (R316)"};
+    "resolve's run-time word every n frames through 0 and each of fifteen terms (every ray, the "
+    "sun's ray, the bounce's read, the layered ground, every material texture, the lights loop, "
+    "foliage's optics, the sky's terms, the water tier, R316; the water's own pixels, the wet "
+    "ground, the open sea's test, the water's pixels with the sea's test, the water's pixels with "
+    "every ray, the three parts together, R319); -t holds term t; the record's resolve_sweep names "
+    "the word"};
 // R287 (docs/experiments/resolve-in-passes.md, "What holds the state"): under
 // `renderer.resolve.classes`, each class drawn by a pipeline of its own with the class a constant.
 tunables::Bool resolve_class_fold{

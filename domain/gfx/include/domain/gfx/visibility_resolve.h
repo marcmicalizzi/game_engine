@@ -1643,9 +1643,18 @@ inline constexpr u32 k_resolve_diagnose_ground = 8192u;
 inline constexpr u32 k_resolve_diagnose_foliage = 16384u;
 inline constexpr u32 k_resolve_diagnose_bounce = 32768u;
 inline constexpr u32 k_resolve_diagnose_sky = 65536u;
+// R319's split of the water tier (docs/experiments/resolve-in-passes.md, "The water tier split"),
+// measurement bits as R316's; the three together draw the tier's own word's picture: the water's
+// own pixels (a water material drawn as the plain modules draw it, and the open sea's test made
+// but its pixel never shaded), the wet ground on a pixel that is not water, and the open sea's test
+// on every pixel that is not water (in front of a surface, and on an empty pixel looking down).
+inline constexpr u32 k_resolve_diagnose_water_pixels = 131072u;
+inline constexpr u32 k_resolve_diagnose_wet = 262144u;
+inline constexpr u32 k_resolve_diagnose_open_sea = 524288u;
 inline constexpr u32 k_resolve_diagnose_measure =  // the measurement's bits
     7u | 32u | 64u | 128u | k_resolve_diagnose_ground | k_resolve_diagnose_foliage |
-    k_resolve_diagnose_bounce | k_resolve_diagnose_sky;
+    k_resolve_diagnose_bounce | k_resolve_diagnose_sky | k_resolve_diagnose_water_pixels |
+    k_resolve_diagnose_wet | k_resolve_diagnose_open_sea;
 // R316: **the measurement form**. A resolve pipeline made with this bit takes out, at run time,
 // the measurement bits the frame's `ResolveParams::resolve_stop` carries above
 // `k_resolve_sweep_shift` (`renderer.resolve.sweep`), so one load times every term against the
@@ -1658,7 +1667,10 @@ static_assert((k_resolve_diagnose_measure << k_resolve_sweep_shift) >> k_resolve
 static_assert((k_resolve_diagnose_measure & k_resolve_diagnose_sweep) == 0u);
 // The terms the sweep steps through after the word 0, in order (R316's row): every ray, the sun's
 // ray, the bounce's read, the layered ground, every material texture, the lights loop, foliage's
-// optics, the sky's terms, the water tier.
+// optics, the sky's terms, the water tier; then R319's split of the tier: the water's own pixels,
+// the wet ground, the open sea's test, the water's pixels with the sea's test (the test alone is
+// the difference from the first), the water's pixels with every ray (the water's own rays are
+// every ray's term less this word's), and the three parts together (the tier's picture).
 inline constexpr u32 k_resolve_sweep_terms[] = {
     k_resolve_diagnose_sun | k_resolve_diagnose_lights | k_resolve_diagnose_hits,
     k_resolve_diagnose_sun,
@@ -1668,7 +1680,13 @@ inline constexpr u32 k_resolve_sweep_terms[] = {
     k_resolve_diagnose_lights_loop,
     k_resolve_diagnose_foliage,
     k_resolve_diagnose_sky,
-    k_resolve_diagnose_water};
+    k_resolve_diagnose_water,
+    k_resolve_diagnose_water_pixels,  // R319
+    k_resolve_diagnose_wet,
+    k_resolve_diagnose_open_sea,
+    k_resolve_diagnose_water_pixels | k_resolve_diagnose_open_sea,
+    k_resolve_diagnose_water_pixels | 7u,
+    k_resolve_diagnose_water_pixels | k_resolve_diagnose_wet | k_resolve_diagnose_open_sea};
 inline constexpr u32 k_resolve_sweep_term_count =
     static_cast<u32>(sizeof(k_resolve_sweep_terms) / sizeof(k_resolve_sweep_terms[0]));
 // R287: bits 8 to 11 of the word hold a resolve class plus one on that class's own pipeline

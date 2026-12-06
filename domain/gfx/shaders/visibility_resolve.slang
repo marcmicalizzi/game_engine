@@ -281,6 +281,13 @@ static const uint k_diagnose_ground = 8192u;
 static const uint k_diagnose_foliage = 16384u;
 static const uint k_diagnose_bounce = 32768u;
 static const uint k_diagnose_sky = 65536u;
+// R319's split of the water tier (gfx::k_resolve_diagnose_water_pixels and after), measurement
+// bits like R316's, the three together the tier's picture: the water's own pixels (a water material
+// by the plain path, the open sea tested and never shaded), the wet ground on a pixel that is not
+// water, the open sea's test on every pixel that is not water.
+static const uint k_diagnose_water_pixels = 131072u;
+static const uint k_diagnose_wet = 262144u;
+static const uint k_diagnose_open_sea = 524288u;
 // **The measurement form** (R316; gfx::k_resolve_diagnose_sweep): a pipeline made with this bit
 // also takes out, at run time, the terms of the word `ResolveParams::resolve_stop` carries above
 // `gfx::k_resolve_sweep_shift` (`renderer.resolve.sweep`), so one load times every term against the
@@ -1561,6 +1568,7 @@ bool open_water_pixel(ResolveParams* params, float2 source, uint2 noise_pixel, b
   float3 ray;
   const float t = open_water_distance(params, source, eye, centre.y, ray);
   if (!(t > 0.0) || (has_surface && !(t < surface_distance))) return false;
+  if (diagnosed(k_diagnose_water_pixels)) return false;  // R319: tested, never shaded
   const float3 position = float3(eye.x + t * ray.x, centre.y, eye.z + t * ray.z);
   // The footprint: the plane's points through the next pixel across and down, as the mesh's
   // reconstruction takes its own; a neighbour that looks above the plane is a footprint as wide as
@@ -1740,8 +1748,8 @@ WaterWetGround water_ground_wetness(ResolveParams* params, ResolveMaterial mater
 // An empty pixel: the open sea where its ray looks down at it, the sky otherwise.
 float4 empty_pixel(ResolveParams* params, float2 source, uint2 noise_pixel) {
   float4 sea;
-  if (resolve_water_tier() && !stop_skips(k_stop_water) &&  // R287's rung
-      open_water_pixel(params, source, noise_pixel, false, 0.0, float3(0.0), sea))
+  if (resolve_water_tier() && !diagnosed(k_diagnose_open_sea) &&  // R287's rung, R319's
+      !stop_skips(k_stop_water) && open_water_pixel(params, source, noise_pixel, false, 0.0, float3(0.0), sea))
     return sea;
   return sky_pixel(params, source, noise_pixel);
 }
@@ -1941,7 +1949,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   // The open sea in front of a surface that is not water (water.md, "To the horizon"): the ground
   // below the level, seen through the plane, is under the sea.
   if ((material.flags & k_material_water) == 0 && resolve_water_tier() &&
-      !stop_skips(k_stop_water) && !g_count) {
+      !diagnosed(k_diagnose_open_sea) && !stop_skips(k_stop_water) && !g_count) {  // R319
     float4 sea;
     if (open_water_pixel(params, source, noise_pixel, true, length(from_eye), s.position, sea))
       return sea;
@@ -1990,7 +1998,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   float wet_sheet_dropped = 0.0;
   float wet_planed = 0.0;  // the bed the swash planes (W152-2): the wind's ripples drawn by 1 - it
 #ifdef RESOLVE_WATER
-  if ((material.flags & k_material_water) == 0 && resolve_water_tier() && !g_count) {
+  if ((material.flags & k_material_water) == 0 && resolve_water_tier() &&
+      !diagnosed(k_diagnose_wet) && !g_count) {  // R319
     const WaterWetGround wet = water_ground_wetness(params, material, instance, s.position, tri, at);
     wet_s = wet.s;
     // `renderer.water.wet_film` false (a measurement switch): the darkening and the damp roughness
@@ -2196,7 +2205,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
 #ifdef RESOLVE_WATER
   if (g_count && (material.flags & k_material_water) != 0) return float4(0.0, 0.0, 64.0 / 255.0, 1.0);
   if ((material.flags & k_material_water) != 0 && resolve_water_tier() &&
-      !stop_skips(k_stop_water)) {
+      !diagnosed(k_diagnose_water_pixels) && !stop_skips(k_stop_water)) {  // R319
     color = water_pixel(params, geo, instance, visible_index, entry.y, id & 0xff, source, s,
                         from_eye, material, ray_bias);
   } else
