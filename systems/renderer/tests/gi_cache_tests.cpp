@@ -1406,8 +1406,8 @@ TEST_CASE("gi cache: the read shared across a quad draws the same ids and bytes"
                                std::memcmp(shots[0].ids.data(), shots[shot].ids.data(),
                                            shots[0].ids.size() * sizeof(shots[0].ids[0])) == 0;
         MESSAGE(fixture.name << ", spreads " << std::string(spread) << ", "
-                             << std::string(shot == 1 ? "shared" : "counted")
-                             << ": " << apart << " colour steps apart from the read alone");
+                             << std::string(shot == 1 ? "shared" : "counted") << ": " << apart
+                             << " colour steps apart from the read alone");
         CHECK(apart == 0);
         CHECK(ids_equal);
       }
@@ -1415,9 +1415,9 @@ TEST_CASE("gi cache: the read shared across a quad draws the same ids and bytes"
       for (u32 l = 0; l < gfx::k_gi_quad_levels; ++l)
         agreed += counted[24 + l];
       MESSAGE(fixture.name << ", spreads " << std::string(spread) << ": " << counted[1]
-                           << " pixels read, " << agreed << " level reads agreed, probes " << counted[6] << " made of "
-                           << counted[gfx::k_gi_quad_probes] << " alone, " << counted[7]
-                           << " apart");
+                           << " pixels read, " << agreed << " level reads agreed, probes "
+                           << counted[6] << " made of " << counted[gfx::k_gi_quad_probes]
+                           << " alone, " << counted[7] << " apart");
       CHECK(counted[1] > 0u);
       CHECK(agreed > 0u);
       CHECK(counted[gfx::k_gi_quad_made] < counted[gfx::k_gi_quad_probes]);

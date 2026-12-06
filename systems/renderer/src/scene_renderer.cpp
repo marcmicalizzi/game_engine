@@ -2946,18 +2946,17 @@ void SceneRenderer::log_gi_quad_count(u32 slot) {
               sizeof(stats_.gi.quad_count));
   if (!resolved_.gi_log) return;  // the count is in Stats::gi either way
   char reads[192], whole[192], agree[192], probes[192], dependent[192], depth[192];
-  ENGINE_LOG_INFO(log_renderer, "gi quad count", log::field("frame", gi_frame_),
-                  log::field("lanes", w[0]), log::field("readers", w[1]),
-                  log::field("groups_whole", w[2]), log::field("groups_helper", w[3]),
-                  log::field("probes_alone", w[4]), log::field("hits", w[5]),
-                  log::field("probes_made", w[6]), log::field("apart", w[7]),
-                  log::field("cells_apart", w[56]),
-                  log::field("level_reads", gi_quad_words(reads, w + 8, 8)),
-                  log::field("level_whole", gi_quad_words(whole, w + 16, 8)),
-                  log::field("level_agree", gi_quad_words(agree, w + 24, 8)),
-                  log::field("pixels_by_probes", gi_quad_words(probes, w + 32, 8)),
-                  log::field("pixels_by_reads", gi_quad_words(dependent, w + 40, 8)),
-                  log::field("pixels_by_levels", gi_quad_words(depth, w + 48, 8)));
+  ENGINE_LOG_INFO(
+      log_renderer, "gi quad count", log::field("frame", gi_frame_), log::field("lanes", w[0]),
+      log::field("readers", w[1]), log::field("groups_whole", w[2]),
+      log::field("groups_helper", w[3]), log::field("probes_alone", w[4]), log::field("hits", w[5]),
+      log::field("probes_made", w[6]), log::field("apart", w[7]), log::field("cells_apart", w[56]),
+      log::field("level_reads", gi_quad_words(reads, w + 8, 8)),
+      log::field("level_whole", gi_quad_words(whole, w + 16, 8)),
+      log::field("level_agree", gi_quad_words(agree, w + 24, 8)),
+      log::field("pixels_by_probes", gi_quad_words(probes, w + 32, 8)),
+      log::field("pixels_by_reads", gi_quad_words(dependent, w + 40, 8)),
+      log::field("pixels_by_levels", gi_quad_words(depth, w + 48, 8)));
 }
 // The sky's sums of the frame that last used this slot (gfx::SkyFrame): the exposure it was drawn
 // at and what it was metered from.
