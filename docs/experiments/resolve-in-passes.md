@@ -416,6 +416,29 @@ The board drew 419 to 431 W standing in every word and about 386 W walking (the 
 4. **R311**, the classes as draws: no term here is what it removes; its return is each class's registers, which the folds bound at the same fifth of a millisecond, against the classify pass it adds (R297: ±0.3 ms).
 
 Not taken: a `gb20x` capture of a term (the window went to the pairs); the issue and warp numbers by term are owed to R319's flight.
+
+## The water tier split (R319, 2026-12-06)
+
+R316 found the water tier the standing resolve's largest term (5.35 ms of 9.06) and could not say whether that is the water's own pixels doing their work or something every dry pixel pays; R296 can only take out the second. This row divides the tier in three, in the same measurement form, and times each part on the forest.
+
+### The three parts, and the six words
+
+Three more measurement bits (`gfx::k_resolve_diagnose_water_pixels`, `_wet`, `_open_sea`; `visibility_resolve.slang`), the last three the run-time word holds above the stop word (bit 19 lands on bit 31). Each is a wrong picture by design, and **the three together draw the tier's own word's picture to the byte** (held by a case, below), so the parts divide the tier rather than overlap it:
+
+| bit | the part | what the picture loses | what it times |
+|---:|---|---|---|
+| 131072 | the water's own pixels | a water material is drawn by the plain path (as the plain modules draw it, and as the tier's word does); the open sea is tested on every pixel as before, but a pixel it claims is never shaded as sea and shows what is behind the plane | the water model's work on the pixels that are water, net of the plain shading that replaces it on the meshes; on the sea's pixels, the sea's shading net of the ground's or the sky's |
+| 262144 | the wet ground | the shore's records are not asked on a pixel that is not water: no darkening, film, sheet or swash foam | what a dry pixel pays for being wettable: the records' bounds walk, the banks' tree, the swash where in reach |
+| 524288 | the open sea's test | the plane is not tested on a pixel that is not water, in front of a surface or behind an empty pixel looking down: the ground under the sea level and the sky show | the test on every dry pixel, and where it claims the pixel, the sea's shading |
+
+The sweep (`renderer.resolve.sweep`) steps through R316's nine terms in their places and then six words: the three parts; the water's pixels with the sea's test, so that **the test alone** is that word's delta less the water's pixels' (the sea's shading is already out under the first); the water's pixels with every ray (7), so that **the water's own rays** are every ray's delta less that word's excess over the water's pixels' (the rays of the pixels that are not water are what is left); and the three together, whose picture is the tier's word's and whose time should be the tier's. A cycle is sixteen words; `-t` holds term t up to 15; `renderer.resolve.diagnose` takes the three bits too (now 0 to 1048575), the folded form. No new field of the record (its `resolve_sweep` names the word), no new tunable, no layout moved.
+
+**Held by cases.** In `systems/water/tests/resolve_class_water_tests.cpp`, "the water tier's three parts reach their pixels and draw the tier": the fold's basin (a bowl with a wet band a metre high round its waterline) with its body open, seen from over the rim across the water and the plain to the horizon, so the water, the wet band and the open sea past the plain's edge are all in view. The form at its word 0 draws the plain resolve's bytes and ids; every held word keeps the ids; each part turns its own pixels and none outside the tier's; no wet pixel is turned by either water part; and the three together draw the tier's word's bytes. On the RTX 5090 (rays) at 480 × 320: the tier turns 53,410 pixels, the water's pixels 42,273, the wet ground 11,137, the sea's test 22,600, the three together the tier's 53,410 byte for byte. R316's older bits that this fixture shows get their check there: every texture (32) and the lights loop's shading (64) each turn 69,087 ground pixels, and where rays are traced every ray (7) turns 5,474 and differs from the sun's alone in 5,468 (bit 4, the refraction and reflection rays: there is no light here for bit 2). The layered ground, foliage, the sky and the bounce are not in the scene and are left to R316's cube. Taking the wet ground's test of its bit out of the resolve fails the case (the wet word turns 0 pixels and the three together no longer draw the tier). The sweep's word case in the renderer (`shadow_caster_tests.cpp`) pins R316's terms in their places and the split after them.
+
+**What the word costs.** Nothing in the default pipeline: on `wind-street` (1280 × 720, traced primaries and shadows, the bounce with guide and memory, micromaps, accumulation, `ENGINE_PIPELINE_STATISTICS=1`) every pipeline the summary lists has the same registers, local memory and binary size under batch 85's gated binary and this branch's (the water family's resolve 168 registers, 480 B, 2,919,808 bytes on both). The forest's module, `visibility_resolve_rt_water_terrain_stochastic`, is 6,441,744 bytes of SPIR-V against 6,438,228 (R316's) and slangc's peak 2,087 MB on both (227 s here; R316's seconds were not recorded).
+
+<!-- R319-FLIGHTS -->
+
 ## What this does not cover, and the next legs
 
 - **The forest's pairs** (above): owed, and the measurement that decides both the constant at word 0 and the switch.
