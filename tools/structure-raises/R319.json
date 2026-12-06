@@ -1,10 +1,10 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R319",
-  "reason": "R319's split of the water tier: its section on the row's own page holds the forest's table by part, the fixture's and the first cuts' designs (R324, R325), measured in the night's forest window",
+  "reason": "R319's split of the water tier: its section on the row's own page holds the forest's table by part, the fixture's, the gb20x capture pair and the first cuts' designs (R324, R325), measured in the night's forest window",
   "date": "2026-12-06",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/experiments/resolve-in-passes.md": 12814
+    "page:docs/experiments/resolve-in-passes.md": 13639
   }
 }
