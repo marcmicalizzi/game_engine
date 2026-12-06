@@ -749,7 +749,16 @@ TEST_CASE("scene_collision: a tile's cut reads its share of the mesh") {
 // above. The fixture takes minutes to build in a debug build, so the case runs only when
 // `ENGINE_COLLISION_CITY_SHEET` is set (any value), in `msvc-release`.
 TEST_CASE("scene_collision: a tile's cut reads its share of a city's ground") {
-  if (std::getenv("ENGINE_COLLISION_CITY_SHEET") == nullptr) return;
+#if defined(_WIN32)
+  char* asked = nullptr;
+  std::size_t asked_size = 0;
+  const bool on =
+      _dupenv_s(&asked, &asked_size, "ENGINE_COLLISION_CITY_SHEET") == 0 && asked != nullptr;
+  std::free(asked);
+#else
+  const bool on = std::getenv("ENGINE_COLLISION_CITY_SHEET") != nullptr;
+#endif
+  if (!on) return;
   for (const f32 size : {1000.0f, 2000.0f}) {
     facade_fixture::Sheet sheet;
     sheet.size = size;
