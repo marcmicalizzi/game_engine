@@ -724,15 +724,25 @@ void print_counts(const char* what, const CutCounts& c) {
 // **A tile's cut reads its share of the mesh** (W289; docs: "A tile's cut reads its share"). Until
 // W289 a tile's cut of an instance reaching more tiles than a ring holds tested every cluster of
 // the mesh's copy against the tile, so a tile's build cost the mesh's clusters, not the tile's
-// share. Counted on the sheet as W272 laid it, as W275 turned and stretched it, and stretched to
-// 30 km: the clusters read against those whose sphere reaches the tile.
+// share: the nine cuts round the block read the kilometre sheet's 1,515 clusters each, 13,635,
+// where 510 reach their tiles. Counted on the sheet as W272 laid it, as W275 turned and stretched
+// it, stretched to 30 km, and laid two kilometres across in the same squares (four times the
+// clusters): the clusters read are at most `k_reads_a_reach` for each whose sphere reaches its
+// tile, and the two-kilometre sheet's cuts read about what the kilometre's do, not four times.
 TEST_CASE("scene_collision: a tile's cut reads its share of the mesh") {
+  // A leaf of the tree is up to four clusters, read whole when the box round their centres, widened
+  // by the largest of their spheres, reaches the tile; the sheet's clusters are 60 to 80 m across
+  // against the tile's 34 with its skirt, so a leaf's reach is a few times one cluster's.
+  constexpr u64 k_reads_a_reach = 6;
   facade_fixture::Sheet straight;
   facade_fixture::Sheet wide;
   wide.stretch = Vec3{30.0f, 1.0f, 30.0f};
-  const facade_fixture::Sheet sheets[3] = {straight, turned_sheet(), wide};
-  const char* names[3] = {"the kilometre sheet", "turned and stretched", "30 km"};
-  for (u32 k = 0; k < 3; ++k) {
+  facade_fixture::Sheet larger;
+  larger.size = 2000.0f;
+  const facade_fixture::Sheet sheets[4] = {straight, turned_sheet(), wide, larger};
+  const char* names[4] = {"the kilometre sheet", "turned and stretched", "30 km", "2 km"};
+  CutCounts counts[4];
+  for (u32 k = 0; k < 4; ++k) {
     renderer::SceneData scene;
     city(scene, sheets[k]);
     const CutCounts c = cut_counts(scene, sheets[k], middle());
@@ -741,9 +751,14 @@ TEST_CASE("scene_collision: a tile's cut reads its share of the mesh") {
     CHECK(c.selected > 0);
     CHECK(c.selected <= c.reaching);
     CHECK(c.reaching <= c.read);
+    CHECK(c.read <= k_reads_a_reach * c.reaching);
+    counts[k] = c;
   }
+  // Four times the clusters (the clusterizer's own partition, so not exactly), the same share of
+  // them round the block, read for about what the kilometre's cost: before W289, four times.
+  CHECK(counts[3].copied >= 3 * counts[0].copied);
+  CHECK(2 * counts[3].read < 3 * counts[0].read);
 }
-
 // **The same at a city's density** (W289): the sheet alone in 2 m squares, a kilometre across
 // (500,000 triangles, about one of the city's meshes at the walk's 0.25 m cut) and two, counted as
 // above. The fixture takes minutes to build in a debug build, so the case runs only when

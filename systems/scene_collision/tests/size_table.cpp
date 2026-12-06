@@ -13,6 +13,11 @@ ENGINE_EXPECT_SIZE(32, 8, scene_collision::GroundTime);
 // 40 since W272, 24 before: the sphere round its points (`center`, `radius`), which a cut to one
 // tile of a mesh a kilometre across tests before it reads a triangle.
 ENGINE_EXPECT_SIZE(40, 4, scene_collision::ProxySource::Cluster);
+// A node of the tree over a cut mesh's copied clusters (W289; scene_collision.md, "A tile's cut
+// reads its share"), walked by every tile's cut of the mesh and kept for the consumer's life, about
+// one for every two of the mesh's clusters: the box round its clusters' centres, the largest of
+// their spheres, and its run of the tree's order or its first child.
+ENGINE_EXPECT_SIZE(36, 4, scene_collision::ClusterTree::Node);
 // A door, kept per door and walked by `step_doors` every tick whether or not its tile is held: what
 // a building's doors keep resident (scene_collision.md, "What props and doors keep resident").
 // 88 since a door may come from a placed piece's declared leaf (S91): a 64-bit key from its place,

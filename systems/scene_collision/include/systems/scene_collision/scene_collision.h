@@ -374,6 +374,10 @@ struct Stats {
   // against the tile) and those it selected (within the error, and reaching the tile).
   u64 clip_clusters_read = 0;
   u64 clip_clusters_selected = 0;
+  // The trees over the cut meshes' clusters (`ClusterTree`, one a mesh a cut instance places, at
+  // `create`) and what they hold, kept for the consumer's life beside the copy.
+  u32 cluster_trees = 0;
+  u64 cluster_tree_bytes = 0;
   // A game's props (`set_props`; docs: "Props"): handed now, with a body now (their tile held, a
   // shape that collides), and the bodies made and let go over the consumer's life.
   // `prop_moves`: bodies put at a prop's new place, which is what a moved prop costs once its body
@@ -875,9 +879,10 @@ class SceneCollision {
     // The last `build_proxy`'s two halves (W200): the cut and weld, and the backend's shape.
     i64 cut_ns = 0;
     i64 shape_ns = 0;
-    // The last `cut_proxy`'s clusters read and selected (W289).
+    // The last `cut_proxy`'s clusters read and selected (W289), and the clusters a tree handed it.
     u64 cut_clusters_read = 0;
     u64 cut_clusters_selected = 0;
+    Vector<u32> cut_clusters;
     Vector<physics::BuiltChild> children;
     Vector<Vec3> vertices;
     Vector<u32> indices;
@@ -1053,11 +1058,16 @@ class SceneCollision {
   // [`lo`, `hi`] in x and z of the tile's frame, the proxy's points put there by `rotation` and
   // then `offset` (the piece's place in the compound); a cluster whose sphere does not reach it is
   // passed over whole. The kept triangles are the whole cut's, in its order, welded the same way.
+  // **Only the clusters that can reach the tile are read** (W289; docs: "A tile's cut reads its
+  // share"): with `tree`, the mesh's tree over its copied clusters, the cut reads the clusters
+  // `ClusterTree::query` hands back, ascending, and makes the same test on each; without it, every
+  // cluster of the copy. The same triangles in the same order either way.
   struct Clip {
     Quat rotation{};
     Vec3 offset{};
     f32 lo = 0.0f;
     f32 hi = 0.0f;
+    const ClusterTree* tree = nullptr;
   };
   u32 cut_proxy(const ProxySource& source, u32 mesh, Vec3 scale, PlacementScratch& scratch,
                 bool& coarsened, const Clip* clip = nullptr) const;
@@ -1082,6 +1092,17 @@ class SceneCollision {
     i32 z1 = 0;
   };
   Vector<ClipRow> clip_rows_;
+  // **A cut mesh's clusters as a tree** (W289; proxy_source.h, `ClusterTree`): one a mesh a cut
+  // instance places, built at `create` over the copy (`proxy_source_`) and read only after, so
+  // every thread's cut reads it without a lock; `cluster_tree_of_` is a scene mesh's slot in
+  // `cluster_trees_`, or `k_no_index`.
+  Vector<ClusterTree> cluster_trees_;
+  Vector<u32> cluster_tree_of_;
+  const ClusterTree* cluster_tree(u32 mesh) const noexcept {
+    return mesh < cluster_tree_of_.size() && cluster_tree_of_[mesh] != k_no_index
+               ? &cluster_trees_[cluster_tree_of_[mesh]]
+               : nullptr;
+  }
   // One instance's piece in a tile's compound, from the bins or `clip_rows_` (`gather_placements`).
   void add_scene_piece(u32 i, WorldPos corner, PlacementScratch& scratch, TilePlacements& out);
   // **A tile-handed mesh's proxy** (docs: "A tile's meshes"): keyed by the mesh's identity

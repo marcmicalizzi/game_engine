@@ -137,4 +137,47 @@ class ProxySource {
   Counts counts_;
 };
 
+// **A cut mesh's clusters as a tree** (W289; scene_collision.md, "A tile's cut reads its share").
+// A tile's cut of a mesh reaching more tiles than a ring holds (`SceneCollision::Clip`) wants the
+// clusters whose sphere, put where the piece stands, reaches the tile's square; until W289 it put
+// every cluster of the copy there to find them, so a tile's build cost the mesh's clusters — a
+// city's ground tens of kilometres across is millions — and not the tile's share. This is a tree
+// over one copied mesh's clusters, built once beside the copy for each mesh a cut instance places:
+// leaves of up to `k_leaf` clusters ordered by their spheres' size class and then their centres'
+// Morton codes, each node the box
+// round its clusters' centres and the largest of their spheres, in the mesh's own frame, so one
+// tree serves every instance and every tile. `query` hands back, ascending, every cluster whose
+// sphere the cut's own test could find reaching the tile, and a few more; the cut then makes its
+// own test on each, so the triangles it keeps are the ones it kept reading every cluster, in the
+// same order: the tree decides only which clusters are read.
+class ClusterTree {
+ public:
+  static constexpr u32 k_leaf = 4;
+  struct Node {
+    Vec3 lo{};  // the box round its clusters' centres, in the mesh's frame
+    Vec3 hi{};
+    f32 radius = 0.0f;  // the largest of their spheres
+    u32 first = 0;  // a leaf: its run of `order`; an inner node: its first child, then the second
+    u32 count = 0;  // a leaf's clusters; 0 an inner node
+  };
+
+  // Over mesh `mesh` of `copy`. Deterministic: a function of the clusters' centres and radii alone
+  // (the codes sorted with the cluster's index breaking a tie), whatever the toolchain.
+  void build(const ProxySource& copy, const ProxySource::Mesh& mesh);
+  // Into `out`, ascending: the clusters (indices into `copy.clusters(mesh)`) whose sphere, its
+  // centre scaled by `scale`, turned by `rotation` and moved by `offset`, its radius times the
+  // largest axis of `scale`, may reach [`lo`, `hi`] in x and in z — a node's bound is widened by a
+  // margin past the float rounding of the cut's own test, so no cluster that test passes is left
+  // out. `out` is cleared first and grows only past its capacity.
+  void query(Vec3 scale, Quat rotation, Vec3 offset, f32 lo, f32 hi, Vector<u32>& out) const;
+  // What it holds on the host, by capacity.
+  u64 bytes() const noexcept;
+  u32 nodes() const noexcept { return nodes_.size(); }
+
+ private:
+  void make(u32 node, u32 first, u32 count, std::span<const ProxySource::Cluster> clusters);
+  Vector<Node> nodes_;
+  Vector<u32> order_;
+};
+
 }  // namespace engine::scene_collision

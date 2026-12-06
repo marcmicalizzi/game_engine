@@ -585,6 +585,9 @@ bool SceneCollision::create(physics::World& physics, const renderer::SceneData& 
   // has a static body.
   bins_.clear();
   clip_rows_.clear();
+  cluster_trees_.clear();
+  cluster_tree_of_.clear();
+  cluster_tree_of_.resize(scene.parts.size(), k_no_index);
   ahead_rows_.clear();
   ahead_candidates_.clear();
   ahead_next_ = 0;
@@ -688,6 +691,16 @@ bool SceneCollision::create(physics::World& physics, const renderer::SceneData& 
         row.z1 = static_cast<i32>(z1);
         clip_rows_.push_back(row);
         ++stats_.clipped_instances;
+        // **Its mesh's clusters as a tree** (W289; docs: "A tile's cut reads its share"), once a
+        // mesh, so a tile's cut reads the clusters that can reach the tile and not the mesh's all.
+        const ProxySource::Mesh* copied = proxy_source_->mesh(instance.mesh);
+        if (copied != nullptr && cluster_tree_of_[instance.mesh] == k_no_index) {
+          cluster_tree_of_[instance.mesh] = cluster_trees_.size();
+          cluster_trees_.push_back(ClusterTree{});
+          cluster_trees_.back().build(*proxy_source_, *copied);
+          ++stats_.cluster_trees;
+          stats_.cluster_tree_bytes += cluster_trees_.back().bytes();
+        }
         continue;
       }
       // One held whole in every tile it reaches through that tile's bin, which past
@@ -1672,9 +1685,22 @@ u32 SceneCollision::cut_proxy(const ProxySource& source, u32 mesh, Vec3 scale,
     const f32 r = cluster.radius * reach;
     return c.x + r >= clip->lo && c.x - r <= clip->hi && c.z + r >= clip->lo && c.z - r <= clip->hi;
   };
+  // **Only the clusters that can reach the tile** (W289; docs: "A tile's cut reads its share"):
+  // with the mesh's tree the cut reads the clusters it hands back, ascending, every one the sphere
+  // test above could pass among them; without one, every cluster. The same test on each, so the
+  // same clusters selected in the same order.
+  const std::span<const ProxySource::Cluster> clusters = source.clusters(*copied);
+  const bool indexed = clip != nullptr && clip->tree != nullptr;
+  if (indexed)
+    clip->tree->query(scale, clip->rotation, clip->offset, clip->lo, clip->hi,
+                      scratch.cut_clusters);
+  const u32 reads = indexed ? scratch.cut_clusters.size() : static_cast<u32>(clusters.size());
+  const auto cluster_at = [&](u32 nth) -> const ProxySource::Cluster& {
+    return clusters[indexed ? scratch.cut_clusters[nth] : nth];
+  };
   u64 corners = 0;
-  for (const ProxySource::Cluster& cluster : source.clusters(*copied))
-    if (selected(cluster)) corners += 3u * static_cast<u64>(cluster.triangle_count);
+  for (u32 nth = 0; nth < reads; ++nth)
+    if (selected(cluster_at(nth))) corners += 3u * static_cast<u64>(cluster_at(nth).triangle_count);
   if (static_cast<u64>(remap.bucket_count()) > 4u * corners + 64u)
     remap = HashMap<u32, u32>{};
   else
@@ -1694,10 +1720,12 @@ u32 SceneCollision::cut_proxy(const ProxySource& source, u32 mesh, Vec3 scale,
   const bool mirrored = ((scale.x < 0.0f) != (scale.y < 0.0f)) != (scale.z < 0.0f);
   // A cut to a tile counts what the clusters it reads left out, and an emptied cluster has no
   // place to read.
-  for (const ProxySource::Emptied& cluster : source.emptied(*copied))
-    if (clip == nullptr && cluster.own_error <= threshold && threshold < cluster.parent_error)
-      left_out += cluster.left_out;
-  for (const ProxySource::Cluster& cluster : source.clusters(*copied)) {
+  if (clip == nullptr)
+    for (const ProxySource::Emptied& cluster : source.emptied(*copied))
+      if (cluster.own_error <= threshold && threshold < cluster.parent_error)
+        left_out += cluster.left_out;
+  for (u32 nth = 0; nth < reads; ++nth) {
+    const ProxySource::Cluster& cluster = cluster_at(nth);
     ++scratch.cut_clusters_read;
     if (!selected(cluster)) continue;
     ++scratch.cut_clusters_selected;
@@ -2171,6 +2199,7 @@ bool SceneCollision::add_clip_piece(u32 i, world::TileCoord coord, WorldPos corn
   clip.offset = relative(to_world(gfx::instance_cell(instance)), corner);
   clip.lo = -k_clip_skirt_m;
   clip.hi = static_cast<f32>(static_cast<f64>(tile_mm_) / 1000.0) + k_clip_skirt_m;
+  clip.tree = cluster_tree(mesh);
   const Proxy* proxy = clip_proxy_for(i, coord, mesh, placed.scale, clip, scratch, held);
   if (proxy == nullptr) return false;
   physics::BuiltChild child;

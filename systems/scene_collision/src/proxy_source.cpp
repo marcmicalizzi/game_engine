@@ -9,6 +9,7 @@
 #include <systems/scene_collision/proxy_source.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 namespace engine::scene_collision {
@@ -229,6 +230,164 @@ u64 ProxySource::bytes() const noexcept {
          u64{emptied_.capacity()} * sizeof(Emptied) + u64{points_.capacity()} * sizeof(Vec3) +
          u64{sources_.capacity()} * sizeof(u32) + u64{triangles_.capacity()} * sizeof(u32) +
          u64{parts_.capacity()} * sizeof(u16);
+}
+
+// ---- the tree over a cut mesh's clusters (W289)
+
+namespace {
+
+// The 18 low bits of `v` spread to every third bit of a u64 (the masks take 21).
+u64 spread3(u64 v) noexcept {
+  v &= 0x1FFFFFull;
+  v = (v | (v << 32)) & 0x1F00000000FFFFull;
+  v = (v | (v << 16)) & 0x1F0000FF0000FFull;
+  v = (v | (v << 8)) & 0x100F00F00F00F00Full;
+  v = (v | (v << 4)) & 0x10C30C30C30C30C3ull;
+  v = (v | (v << 2)) & 0x1249249249249249ull;
+  return v;
+}
+
+// The nodes a run of `count` clusters makes: a leaf, or a node and its two halves'.
+u32 node_count(u32 count) noexcept {
+  return count <= ClusterTree::k_leaf
+             ? 1u
+             : 1u + node_count(count / 2u) + node_count(count - count / 2u);
+}
+
+// A coordinate's 18-bit cell between `lo` and `hi` (0 where they meet).
+u64 cell18(f32 v, f32 lo, f32 hi) noexcept {
+  if (!(hi > lo)) return 0;
+  const f32 t = (v - lo) / (hi - lo);
+  const f32 c = std::clamp(t, 0.0f, 1.0f) * 262143.0f;
+  return static_cast<u64>(c);
+}
+
+}  // namespace
+
+void ClusterTree::build(const ProxySource& copy, const ProxySource::Mesh& mesh) {
+  nodes_.clear();
+  order_.clear();
+  const std::span<const ProxySource::Cluster> clusters = copy.clusters(mesh);
+  const u32 n = static_cast<u32>(clusters.size());
+  if (n == 0) return;
+  Vec3 lo = clusters[0].center;
+  Vec3 hi = lo;
+  for (const ProxySource::Cluster& c : clusters) {
+    lo = Vec3{std::min(lo.x, c.center.x), std::min(lo.y, c.center.y), std::min(lo.z, c.center.z)};
+    hi = Vec3{std::max(hi.x, c.center.x), std::max(hi.y, c.center.y), std::max(hi.z, c.center.z)};
+  }
+  // A cluster's key: its sphere's size class first (the radius's float exponent), then the Morton
+  // code of its centre, 18 bits an axis. A DAG's coarse clusters are few and wide and its fine ones
+  // many and small; a node's test is widened by its largest sphere, so a leaf that held one coarse
+  // cluster among fine ones would be read by every tile the coarse one reaches. By class first, a
+  // leaf holds one class but at the runs' seams. The codes and the clusters' indices are sorted
+  // together, the index breaking a tie, so the order is the same on every toolchain whatever its
+  // sort does with equal keys.
+  Vector<u64> keys;
+  keys.reserve(n);
+  for (u32 i = 0; i < n; ++i) {
+    const Vec3 p = clusters[i].center;
+    const u64 size_class = u64{std::bit_cast<u32>(clusters[i].radius) >> 23};
+    keys.push_back((size_class << 54) | spread3(cell18(p.x, lo.x, hi.x)) |
+                   (spread3(cell18(p.y, lo.y, hi.y)) << 1) |
+                   (spread3(cell18(p.z, lo.z, hi.z)) << 2));
+  }
+  order_.resize(n);
+  for (u32 i = 0; i < n; ++i)
+    order_[i] = i;
+  std::sort(order_.begin(), order_.end(),
+            [&](u32 a, u32 b) { return keys[a] != keys[b] ? keys[a] < keys[b] : a < b; });
+  // A leaf of `k_leaf` or fewer, halved by count above that.
+  nodes_.reserve(node_count(n));
+  nodes_.push_back(Node{});
+  make(0, 0, n, clusters);
+}
+
+void ClusterTree::make(u32 node, u32 first, u32 count,
+                       std::span<const ProxySource::Cluster> clusters) {
+  if (count <= k_leaf) {
+    Node leaf;
+    leaf.lo = clusters[order_[first]].center;
+    leaf.hi = leaf.lo;
+    for (u32 k = first; k < first + count; ++k) {
+      const ProxySource::Cluster& c = clusters[order_[k]];
+      leaf.lo = Vec3{std::min(leaf.lo.x, c.center.x), std::min(leaf.lo.y, c.center.y),
+                     std::min(leaf.lo.z, c.center.z)};
+      leaf.hi = Vec3{std::max(leaf.hi.x, c.center.x), std::max(leaf.hi.y, c.center.y),
+                     std::max(leaf.hi.z, c.center.z)};
+      leaf.radius = std::max(leaf.radius, c.radius);
+    }
+    leaf.first = first;
+    leaf.count = count;
+    nodes_[node] = leaf;
+    return;
+  }
+  const u32 kids = static_cast<u32>(nodes_.size());
+  nodes_.push_back(Node{});
+  nodes_.push_back(Node{});
+  const u32 half = count / 2u;
+  make(kids, first, half, clusters);
+  make(kids + 1u, first + half, count - half, clusters);
+  const Node& a = nodes_[kids];
+  const Node& b = nodes_[kids + 1u];
+  Node inner;
+  inner.lo = Vec3{std::min(a.lo.x, b.lo.x), std::min(a.lo.y, b.lo.y), std::min(a.lo.z, b.lo.z)};
+  inner.hi = Vec3{std::max(a.hi.x, b.hi.x), std::max(a.hi.y, b.hi.y), std::max(a.hi.z, b.hi.z)};
+  inner.radius = std::max(a.radius, b.radius);
+  inner.first = kids;
+  inner.count = 0;
+  nodes_[node] = inner;
+}
+
+void ClusterTree::query(Vec3 scale, Quat rotation, Vec3 offset, f32 lo, f32 hi,
+                        Vector<u32>& out) const {
+  out.clear();
+  if (nodes_.empty()) return;
+  // The map from the mesh's frame to the tile's is linear, `rotate` of the scaled point, so a box
+  // of centres goes to the box round its middle's image, as wide on each axis as the map's row of
+  // absolute values times the half-extents.
+  const Vec3 cx = rotate(rotation, Vec3{scale.x, 0.0f, 0.0f});
+  const Vec3 cy = rotate(rotation, Vec3{0.0f, scale.y, 0.0f});
+  const Vec3 cz = rotate(rotation, Vec3{0.0f, 0.0f, scale.z});
+  const Vec3 ax{std::fabs(cx.x), std::fabs(cy.x), std::fabs(cz.x)};
+  const Vec3 az{std::fabs(cx.z), std::fabs(cy.z), std::fabs(cz.z)};
+  const f32 reach = std::max({std::fabs(scale.x), std::fabs(scale.y), std::fabs(scale.z)});
+  const f32 at = std::fabs(offset.x) + std::fabs(offset.z);
+  // The depth is the halving's: about log2(n / k_leaf) + 1, under 40 for any u32 count.
+  u32 stack[64];
+  u32 top = 0;
+  stack[top++] = 0;
+  while (top > 0) {
+    const Node& node = nodes_[stack[--top]];
+    const Vec3 mid{(node.lo.x + node.hi.x) * 0.5f, (node.lo.y + node.hi.y) * 0.5f,
+                   (node.lo.z + node.hi.z) * 0.5f};
+    const Vec3 half{(node.hi.x - node.lo.x) * 0.5f, (node.hi.y - node.lo.y) * 0.5f,
+                    (node.hi.z - node.lo.z) * 0.5f};
+    const Vec3 turned = rotate(rotation, Vec3{mid.x * scale.x, mid.y * scale.y, mid.z * scale.z});
+    const Vec3 c = offset + turned;
+    const f32 r = node.radius * reach;
+    const f32 ex = ax.x * half.x + ax.y * half.y + ax.z * half.z + r;
+    const f32 ez = az.x * half.x + az.y * half.y + az.z * half.z + r;
+    // Past the rounding of the cut's own test (a few float steps of the largest term it sums) and
+    // of this one, many times over: a node it keeps that holds no cluster costs a leaf's read.
+    const f32 margin =
+        1.0e-5f * (at + std::fabs(turned.x) + std::fabs(turned.z) + ex + ez) + 1.0e-4f;
+    if (c.x + ex + margin < lo || c.x - ex - margin > hi || c.z + ez + margin < lo ||
+        c.z - ez - margin > hi)
+      continue;
+    if (node.count != 0) {
+      for (u32 k = node.first; k < node.first + node.count; ++k)
+        out.push_back(order_[k]);
+      continue;
+    }
+    stack[top++] = node.first + 1u;
+    stack[top++] = node.first;
+  }
+  std::sort(out.begin(), out.end());
+}
+
+u64 ClusterTree::bytes() const noexcept {
+  return u64{nodes_.capacity()} * sizeof(Node) + u64{order_.capacity()} * sizeof(u32);
 }
 
 }  // namespace engine::scene_collision
