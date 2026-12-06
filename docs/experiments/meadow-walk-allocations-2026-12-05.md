@@ -63,7 +63,8 @@ Held by `world tiles: no hand-over grows a list on the frame's thread` (renderer
 across 20 tiles whose worker takes the changes every third hand-over, then 200 hand-overs of a
 camera going back and forth with no rebuild (3,612 changes against a first fill of 112, past the
 reserve), allocate nothing on the frame's side, and the rebuild that takes them draws what a whole
-build draws. With the reserve taken out it counts the first change after the first swap.
+build draws. With the change lists' reserve taken out it fails by its counts: 8 allocations on the
+walk's frame side and 2 in the hand-overs with no rebuild.
 
 And by `frame loop: a walk over a sward on the world's tiles allocates only as tiles arrive`
 (`engine_view.frame_loop`): a sward scattered over the world's tiles (`--terrain-tiles`, a
