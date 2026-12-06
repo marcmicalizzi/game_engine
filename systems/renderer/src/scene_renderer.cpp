@@ -1612,6 +1612,14 @@ bool SceneRenderer::create_pipelines(std::string* error) {
                          error)
           : nullptr;
   if (resolve == nullptr || vertex == nullptr) return false;
+  if (resolved_.gi_quad) {  // R299: only two combinations have a `_quad` module; say so elsewhere
+    const char* base =
+        resolve_module(resolved_.shadows, scene_->has_water(), scene_->has_terrain_materials(),
+                       scene_->has_stochastic_materials());
+    if (resolve_quad_module(base, true) == base)
+      ENGINE_LOG_WARN(log_renderer, "renderer.gi.quad_share has no module for this scene's resolve",
+                      log::field("module", base));
+  }
   gfx::BindlessSet& bindless = scene_->bindless();
   if (resolved_.deform_pass) {
     const bool trail = scene_->trail().on();  // W222: chosen once, at the load

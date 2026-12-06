@@ -608,7 +608,8 @@ tunables::Bool gi_quad_share{
     "all four are at the read and on the same cells, for the same picture (false: each pixel "
     "probes its own; only in a build configured with ENGINE_GI_QUAD_SHARE, on a device whose "
     "fragment stage has the subgroup's ballot and shuffle, and only the test scenes' and the "
-    "forest's resolve modules have it) (docs/experiments/gi-cache-read.md; read at load)"};
+    "forest's resolve modules have it; anywhere else it draws as off and the load warns) "
+    "(docs/experiments/gi-cache-read.md; read at load)"};
 // R299's count: a measurement build's switch, never the frame's path (gfx::k_spec_gi_quad_count).
 tunables::Bool gi_quad_count{
     "renderer.gi.quad_count", false,
@@ -1240,12 +1241,16 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   out.gi_crown_prior = gi_crown_prior.get();
   out.gi_show_level = static_cast<i32>(gi_show_level.get());
   // R299: the `_quad` modules are in the build only with ENGINE_GI_QUAD_SHARE (domain/gfx's
-  // CMakeLists.txt); without them the switch falls back to the base module, and says so.
+  // CMakeLists.txt); without them, or on a device that cannot, the switch draws as off. A switch
+  // asked for and not honoured warns, as an asked-for shadow mode the device cannot draw does.
 #if ENGINE_GI_QUAD_SHARE
   out.gi_quad = features.fragment_subgroup_shuffle && gi_quad_share.get();
+  if (gi_quad_share.get() && !features.fragment_subgroup_shuffle)
+    ENGINE_LOG_WARN(log_renderer, "renderer.gi.quad_share off, the read is each pixel's own",
+                    log::field("reason", "no subgroup ballot and shuffle in the fragment stage"));
 #else
   if (gi_quad_share.get())
-    ENGINE_LOG_INFO(log_renderer, "renderer.gi.quad_share not built, the read is each pixel's own",
+    ENGINE_LOG_WARN(log_renderer, "renderer.gi.quad_share not built, the read is each pixel's own",
                     log::field("cmake_option", "ENGINE_GI_QUAD_SHARE"));
   out.gi_quad = false;
 #endif
