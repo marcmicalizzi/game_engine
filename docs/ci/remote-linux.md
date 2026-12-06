@@ -166,16 +166,26 @@ an escaped quote, open it again. It is the quoting the script already gave the c
 `checkout.txt`, and one function writes both. A filter holding NUL is refused, since no process
 argument can carry one; an empty filter writes no `-R`. The script pins
 `$PSNativeCommandArgumentPassing = 'Standard'` and `$PSNativeCommandUseErrorActionPreference = $false`
-for its own scope, as `linux-build.ps1` does, so the script reaches `ssh.exe` as one argument of the
-Windows command line whatever the caller's session says, and a red remote status stays an exit code.
+for its own scope, as `linux-build.ps1` does, so a red remote status stays an exit code. That the
+script then reaches ssh as one argument of the Windows command line, unchanged, rests on reading and
+on T299's argument-echo case in `tools.linux_build`, and holds for Windows' own OpenSSH, which reads
+its command line by the C runtime's rules as that case's reader does. Git for Windows' ssh, if it
+comes first on PATH, parses by the MSYS runtime's rules, which were not read for this, and nothing
+here checks them; what it would make of a quote or a backslash inside the script's one argument is
+therefore not stated here (on the development machine the one `ssh` on PATH was Windows' own,
+2026-12-05). The pin does nothing
+before PowerShell 7.3, which has no such variable.
 
 **Refused before anything is reached, synced or printed**, in one line and exit 1:
 
-- a `-Preset` that is not a visible `linux-` configure preset of `CMakePresets.json`, matched
-  case-sensitively: the name is written into the configure, build and test lines;
+- a `-Preset` that is not a plain name (letters, digits, dots, dashes and underscores, the pattern
+  `linux-build.ps1` holds its names to), or not a visible `linux-` configure preset of
+  `CMakePresets.json`, matched case-sensitively: the name is written bare into the configure, build
+  and test lines and an `rm -rf`, so a name added to the file later cannot carry shell either;
 - a `-Repeat` that is not a whole number from 1 to 9999, and `-Filter` or `-Repeat` without `-Test`;
-- a `-Host` that begins with a dash, which ssh would read as an option (`-oProxyCommand=` runs a
-  command on this machine) rather than as the host.
+- a `-Host` that is not a name: an alias is a name of letters, digits and `. _ @ : / [ ] -`,
+  beginning with a letter, a digit or `_`, matched as text and not by culture. A leading dash would
+  be read by ssh as an option (`-oProxyCommand=` runs a command on this machine).
 
 `-Repeat <n>` is CTest's `--repeat until-fail:<n>`: each selected test runs up to n times and stops
 at its first failure, which is how a flaky case is looked for without a second command on the
@@ -186,8 +196,12 @@ stand-in `ssh` and `scp` that record any start, T299's hostile filter (a single 
 a semicolon, `$(`, a backtick, spaces, a comment, a newline and a trailing backslash) is read back
 by T299's reader of the shell's grammar, which runs nothing, as the test step's one command with the
 filter one argument of the same characters; the printed script differs from a plain filter's in the
-test step alone; and each refusal is one line with nothing started. No case runs the script without
-`-DryRun`: that the refusals come before the reach is read off its text.
+test step alone. The refusal cases hold, under `-DryRun`, the exit code and the one line; a dry run
+starts nothing whether it refuses or not, so they cannot show that nothing is started. That is held
+by the order instead: no case runs the script without `-DryRun`, so a case reads its syntax tree and
+holds every refusal before the first call, in the script's own body, of `Test-Reachable`,
+`Invoke-RemotePrune`, `Invoke-SyncTree` and `Invoke-Remote` (a call inside a function's body is not
+one), and each of those calls to be there.
 
 ### The shaders build first
 
