@@ -1230,6 +1230,27 @@ ring's: a whole read of four classes over a graded field, which now draws the tw
 field's densities (0.29 to 0.71) where the pick drew three, and the four forms' inner ring with the
 community; the far ring's pin did not move.
 
+**What it costs.** Nothing is cooked again: the classes' patches are the same bytes (`k_sward_version`
+stays 10), and only the placement and the renderer change. A thinned patch keeps the class's
+triangles, its dropped parts drawn at zero area as the hand-off's are, so a cell that drew nothing
+and now draws a share costs a whole patch of its class. On the walked meadow (`g257-habit`, the
+owner's settings at 3840x2160, the walker's path, 300 frames, batch 85's gated binary against this
+change, three interleaved pairs, the GPU lock held, the affected tests running beside on the CPU)
+the field placed 5,740 patches where it placed 5,710 and the visible pairs rose 0.9 % (217,322 to
+219,281); the frame's median went from 14.95, 14.70 and 14.83 ms to 15.29, 14.82 and 15.10 ms,
+0.12 to 0.34 ms slower in every pair (about 1.6 %), the p95s overlapping (15.7 to 16.9 ms), at 433
+W before and 407 to 432 W after.
+
+**What the owner's captures show.** Under the birches the blob painted at 42 of 255 was bare cells
+beside quarter-dense ones; it is an even thin cover now. **The trail's edge reads more as the cell
+grid than it did**: its paint steps from 0 to 255 between two mask points a metre apart, so the
+cells along it lie between classes and before this change were each a whole class or nothing,
+moved and freely turned, which broke the line into a ragged staircase; now every one stands at its
+centre on a quarter turn and draws its share, so the staircase is the grid's own, straight-sided,
+with a few thinned blades in the corner cells. A ragged edge back is a choice between the moved,
+freely turned thinned cell (and the gaps G257 measured between such patches) and the grid; it is
+the owner's to walk, and is not made here.
+
 **Not mended here.** The share is a cell's: a painted edge that runs across the cells' grid still
 steps by whole cells where the paint itself steps, now from the paint's density on one side to the
 paint's on the other instead of from bare to full. The walked meadow paints three values (0, 42 and

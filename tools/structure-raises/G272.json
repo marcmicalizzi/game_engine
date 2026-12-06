@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G272",
+  "reason": "G272's density share: its design, the cases that hold it, its cost and the owner's captures on the sward's experiment page",
+  "date": "2026-12-06",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/grass-sward.md": 2914
+  }
+}
