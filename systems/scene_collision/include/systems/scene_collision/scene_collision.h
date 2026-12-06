@@ -369,6 +369,11 @@ struct Stats {
   u32 clip_proxies = 0;
   u32 clip_triangles = 0;
   u64 clip_builds = 0;
+  // **A tile's cut reads its share** (W289; docs: "A tile's cut reads its share"): over the cuts to
+  // a tile built, the copy's clusters each read (its sphere put where the piece stands and tested
+  // against the tile) and those it selected (within the error, and reaching the tile).
+  u64 clip_clusters_read = 0;
+  u64 clip_clusters_selected = 0;
   // A game's props (`set_props`; docs: "Props"): handed now, with a body now (their tile held, a
   // shape that collides), and the bodies made and let go over the consumer's life.
   // `prop_moves`: bodies put at a prop's new place, which is what a moved prop costs once its body
@@ -862,12 +867,17 @@ class SceneCollision {
     u32 clip_resident = 0;  // W272, the cuts to a tile (`clip_proxy_for`)
     u32 clip_triangles = 0;
     u64 clip_builds = 0;
+    u64 clip_clusters_read = 0;  // W289
+    u64 clip_clusters_selected = 0;
   };
   // What one thread's placements build uses, reused: the tick has one, a build ahead its own.
   struct PlacementScratch {
     // The last `build_proxy`'s two halves (W200): the cut and weld, and the backend's shape.
     i64 cut_ns = 0;
     i64 shape_ns = 0;
+    // The last `cut_proxy`'s clusters read and selected (W289).
+    u64 cut_clusters_read = 0;
+    u64 cut_clusters_selected = 0;
     Vector<physics::BuiltChild> children;
     Vector<Vec3> vertices;
     Vector<u32> indices;

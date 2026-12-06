@@ -398,6 +398,58 @@ ENGINE_BENCH(scene_collision_landing_kilometre_whole, "scene_collision.landing_k
   landing_kilometre(state, 0);
 }
 
+// **A tile's cut of a city's ground** (W289; docs/subsystems/scene_collision.md, "A tile's cut
+// reads its share"): the sheet alone, `size` metres across at a city mesh's density (2 m squares:
+// 500,000 triangles a kilometre square), the drop at its middle with no job system, the nine
+// tiles' cuts of it and their shapes built on the tick. Only the ring's fill is timed. Items are
+// the copy's clusters the nine cuts read, which is what the cut's cost grows with.
+static void cut_sheet(bench::State& state, f32 size) {
+  const bool small = bench::smoke_mode();
+  facade_fixture::Sheet sheet;
+  sheet.size = size;
+  sheet.cell = small ? 50.0f : 2.0f;
+  renderer::SceneData scene;
+  std::string error;
+  facade_fixture::facade_scene(0, 0, true, scene, error, false, 12.0f, 8, &sheet);
+  physics::WorldOptions options;
+  options.max_bodies = 1024;
+  world::RingParams params = scene_collision::ring_params_from_tunables(32.0f);
+  params.max_activations = 0;
+  params.max_deactivations = 0;
+  sim::ObserverSet at;
+  at.add(WorldPos{48.0, 0.0, 48.0}, 1.0f);
+  scene_collision::ProxySource copy;
+  copy.build(scene, scene_collision::Config{}.mesh_error_m);
+  u64 read = 0;
+  while (state.keep_running()) {
+    state.pause_timing();
+    {
+      physics::World physics;
+      physics.init(options);
+      scene_collision::SceneCollision collision;
+      collision.create(physics, scene, nullptr, scene_collision::Config{}, &error, nullptr, nullptr,
+                       &copy);
+      world::World ring(params);
+      ring.add_consumer(collision.consumer());
+      state.resume_timing();
+      ring.update(at, 0, true);
+      state.pause_timing();
+      read = collision.stats().clip_clusters_read;
+      bench::keep(read);
+    }
+    state.resume_timing();
+  }
+  state.set_items(read);
+}
+
+ENGINE_BENCH(scene_collision_cut_sheet_1km, "scene_collision.cut_sheet.1km") {
+  cut_sheet(state, 1000.0f);
+}
+
+ENGINE_BENCH(scene_collision_cut_sheet_2km, "scene_collision.cut_sheet.2km") {
+  cut_sheet(state, 2000.0f);
+}
+
 // **The block's landing with the builds ahead** (W200): the same block and drop, engine-view's
 // walker's settings — four workers, the tiles a tile past the ring and 4 s along the velocity, the
 // slots, the proxies within `walk.collision.proxy_ahead_m` — after a hover of the argument's

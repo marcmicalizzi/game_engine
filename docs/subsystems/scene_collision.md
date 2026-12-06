@@ -1062,6 +1062,18 @@ After (the same drop and runs, each beside its pair): 1,114, 809 and 861 ms, the
 
 **What it still costs.** The collision's own copy is the mesh's, not its tiles' ([The collision's own copy](#the-collisions-own-copy)): a mesh tens of kilometres across at a city's density is copied whole, once, at whatever it weighs. A tile's cut tests every cluster of the copy's mesh against the tile (`cut_proxy`'s sphere test), so a tile's build costs the mesh's cluster count, not the tile's share (Not yet).
 
+### A tile's cut reads its share
+
+(2026-12-05, roadmap W289.) **Measured first.** A tile's cut of a cut instance (`cut_proxy` with a `Clip`) put every cluster of the mesh's copy where the piece stands and tested its sphere against the tile, so its cost was the mesh's clusters. `Stats::clip_clusters_read` and `clip_clusters_selected` count, over the cuts built, the clusters read and those selected; `tests/kilometre_mesh_tests.cpp` counts beside them the clusters whose sphere reaches the tile at any error (the cut's own sphere test, made by the case over every cluster). The drop at the block's middle, nine cuts, with W272's cut:
+
+| The sheet | Read | Reach their tile | Selected |
+|---|---:|---:|---:|
+| W272's kilometre, 10 m squares (1,515 clusters in the copy) | 13,635 | 510 | 82 |
+| turned 30 degrees and stretched 1.5 by 0.75 (W275) | 13,635 | 776 | 130 |
+| stretched to 30 km | 13,635 | 390 | 54 |
+
+So a tile's cut read 166 clusters for each it selected on the kilometre sheet, and 27 for each that reaches its tile at any level of the DAG; the sheet's coarser levels cannot merge its squares, so every level reaches the tile with the triangles of the level below.
+
 ### What an activation costs
 
 `Stats` splits an activation's wall time (2026-10-24, roadmap W70): `ground_sample_ns` (and its most once, `max_ground_sample_ns`) — the ground's heights asked of the tile source, or the provider's `grid`, on the tick; `placement_ns` — the placements gathered from their generators or bins, their proxies cut and built and the compound built, on the tick (since W71 zero for a tile whose build ahead did it; a build the tick ran itself counts here); `body_ns` — the heightfield shape, the compound adopted into the table, and the bodies the physics world made. A build's wait is `prefetch_wait_ns`, and the worker's own time `ahead_ground_ns` and `ahead_placement_ns`. engine-view's summary carries the totals and its frame records the frame's share ([apps](apps.md#walking), "The frame record's walk"). After a flight to the forest POC's summit, a first walking frame's 637.7 ms of activation was 636.8 ms of ground heights — the tile set reader's lock, held by the terrain's rebuild — and 0.9 ms of bodies ([the measurement](../experiments/walk-stalls-2026-10-24.md)).

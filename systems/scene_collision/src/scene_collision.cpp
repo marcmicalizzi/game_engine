@@ -849,6 +849,8 @@ void SceneCollision::note_proxies() const noexcept {
   stats_.clip_proxies = proxy_stats_.clip_resident;
   stats_.clip_triangles = proxy_stats_.clip_triangles;
   stats_.clip_builds = proxy_stats_.clip_builds;
+  stats_.clip_clusters_read = proxy_stats_.clip_clusters_read;
+  stats_.clip_clusters_selected = proxy_stats_.clip_clusters_selected;
 }
 
 // ---- the ground
@@ -1638,6 +1640,8 @@ u32 SceneCollision::cut_proxy(const ProxySource& source, u32 mesh, Vec3 scale,
   vertices.clear();
   indices.clear();
   scratch.parts.clear();
+  scratch.cut_clusters_read = 0;
+  scratch.cut_clusters_selected = 0;
   coarsened = false;
   const ProxySource::Mesh* copied = source.mesh(mesh);
   if (copied == nullptr) return 0;
@@ -1694,7 +1698,9 @@ u32 SceneCollision::cut_proxy(const ProxySource& source, u32 mesh, Vec3 scale,
     if (clip == nullptr && cluster.own_error <= threshold && threshold < cluster.parent_error)
       left_out += cluster.left_out;
   for (const ProxySource::Cluster& cluster : source.clusters(*copied)) {
+    ++scratch.cut_clusters_read;
     if (!selected(cluster)) continue;
+    ++scratch.cut_clusters_selected;
     left_out += cluster.left_out;
     for (u32 t = 0; t < cluster.triangle_count; ++t) {
       const u32 packed = triangles[cluster.first_triangle + t];
@@ -2216,6 +2222,8 @@ const SceneCollision::Proxy* SceneCollision::clip_proxy_for(u32 instance, world:
   proxy_stats_.ns += time::monotonic_ns() - start;
   proxy_stats_.cut_ns += scratch.cut_ns;
   proxy_stats_.shape_ns += scratch.shape_ns;
+  proxy_stats_.clip_clusters_read += scratch.cut_clusters_read;
+  proxy_stats_.clip_clusters_selected += scratch.cut_clusters_selected;
   if (const std::unique_ptr<TileProxy>* found = tile_proxies_.find_value(key))
     return take(**found);  // another thread's, made meanwhile: this one goes with `made`
   proxy_stats_.triangles += made->proxy.triangles;

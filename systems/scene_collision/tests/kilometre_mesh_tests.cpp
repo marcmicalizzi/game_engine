@@ -10,6 +10,7 @@
 #include <core/jobs/job_system.h>
 #include <core/log/log.h>
 #include <core/time/time.h>
+#include <domain/gfx/cluster_cull.h>
 #include <domain/physics/character.h>
 #include <domain/physics/physics.h>
 #include <systems/renderer/scene.h>
@@ -24,7 +25,10 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <facade_fixture.h>
+#include <limits>
+#include <span>
 #include <string>
 #include <thread>
 
@@ -656,4 +660,279 @@ TEST_CASE("scene_collision: a scene whose only instance is cut builds its tiles 
     HeldPiece piece;
     CHECK(piece_of(collision, t, 0, piece));
   }
+}
+
+namespace {
+
+// **What a tile's cut reads** (W289; docs: "A tile's cut reads its share"). For the sheet's cuts
+// held round `at`: the copy's clusters the cuts read (`Stats::clip_clusters_read`), those whose
+// sphere, put where the piece stands at the sheet's scale, reaches the tile and its skirt at any
+// error (counted here, the cut's own sphere test over every cluster of the copy), and those the
+// cuts selected; with the copy's clusters of the sheet's mesh and the cuts made.
+struct CutCounts {
+  u64 read = 0;
+  u64 reaching = 0;
+  u64 selected = 0;
+  u64 copied = 0;
+  u64 cuts = 0;
+};
+
+CutCounts cut_counts(const renderer::SceneData& scene, const facade_fixture::Sheet& sheet,
+                     WorldPos at) {
+  const u32 instance = scene.instances.size() - 1;
+  const u32 mesh = scene.instances[instance].mesh;
+  ProxySource copy;
+  copy.build(scene, Config{}.mesh_error_m);
+  std::string error;
+  CollisionView view;
+  REQUIRE_MESSAGE(view.create(scene, nullptr, Config{}, 1.5f, &error, nullptr, &copy), error);
+  view.update(at);
+  const SceneCollision& collision = view.collision();
+  const ProxySource::Mesh* m = copy.mesh(mesh);
+  REQUIRE(m != nullptr);
+  CutCounts out;
+  out.copied = m->cluster_count;
+  out.read = collision.stats().clip_clusters_read;
+  out.selected = collision.stats().clip_clusters_selected;
+  out.cuts = collision.stats().clip_builds;
+  const Vec3 scale = sheet.stretch;
+  const f32 reach = std::max({std::fabs(scale.x), std::fabs(scale.y), std::fabs(scale.z)});
+  const f32 lo = -k_clip_skirt_m;
+  const f32 hi = 32.0f + k_clip_skirt_m;
+  for (u32 t = 0; t < collision.held_tiles(); ++t) {
+    HeldPiece piece;
+    if (!piece_of(collision, t, instance, piece)) continue;
+    for (const ProxySource::Cluster& c : copy.clusters(*m)) {
+      const Vec3 p =
+          in_tile(piece, Vec3{c.center.x * scale.x, c.center.y * scale.y, c.center.z * scale.z});
+      const f32 r = c.radius * reach;
+      out.reaching += (p.x + r >= lo && p.x - r <= hi && p.z + r >= lo && p.z - r <= hi) ? 1u : 0u;
+    }
+  }
+  return out;
+}
+
+void print_counts(const char* what, const CutCounts& c) {
+  MESSAGE(std::string(what) << ": " << c.cuts << " cuts read " << c.read
+                            << " clusters of the copy's " << c.copied << " a cut ("
+                            << c.copied * c.cuts << " in all); " << c.reaching
+                            << " reach their tiles at any error, " << c.selected << " selected");
+}
+
+}  // namespace
+
+// **A tile's cut reads its share of the mesh** (W289; docs: "A tile's cut reads its share"). Until
+// W289 a tile's cut of an instance reaching more tiles than a ring holds tested every cluster of
+// the mesh's copy against the tile, so a tile's build cost the mesh's clusters, not the tile's
+// share. Counted on the sheet as W272 laid it, as W275 turned and stretched it, and stretched to
+// 30 km: the clusters read against those whose sphere reaches the tile.
+TEST_CASE("scene_collision: a tile's cut reads its share of the mesh") {
+  facade_fixture::Sheet straight;
+  facade_fixture::Sheet wide;
+  wide.stretch = Vec3{30.0f, 1.0f, 30.0f};
+  const facade_fixture::Sheet sheets[3] = {straight, turned_sheet(), wide};
+  const char* names[3] = {"the kilometre sheet", "turned and stretched", "30 km"};
+  for (u32 k = 0; k < 3; ++k) {
+    renderer::SceneData scene;
+    city(scene, sheets[k]);
+    const CutCounts c = cut_counts(scene, sheets[k], middle());
+    print_counts(names[k], c);
+    CHECK(c.cuts == 9);
+    CHECK(c.selected > 0);
+    CHECK(c.selected <= c.reaching);
+    CHECK(c.reaching <= c.read);
+  }
+}
+
+// **The same at a city's density** (W289): the sheet alone in 2 m squares, a kilometre across
+// (500,000 triangles, about one of the city's meshes at the walk's 0.25 m cut) and two, counted as
+// above. The fixture takes minutes to build in a debug build, so the case runs only when
+// `ENGINE_COLLISION_CITY_SHEET` is set (any value), in `msvc-release`.
+TEST_CASE("scene_collision: a tile's cut reads its share of a city's ground") {
+  if (std::getenv("ENGINE_COLLISION_CITY_SHEET") == nullptr) return;
+  for (const f32 size : {1000.0f, 2000.0f}) {
+    facade_fixture::Sheet sheet;
+    sheet.size = size;
+    sheet.cell = 2.0f;
+    renderer::SceneData scene;
+    std::string error;
+    REQUIRE_MESSAGE(facade_fixture::facade_scene(0, 0, true, scene, error, false, 12.0f, 8, &sheet),
+                    error);
+    const CutCounts c = cut_counts(scene, sheet, middle());
+    print_counts(size > 1500.0f ? "2 m squares, 2 km" : "2 m squares, 1 km", c);
+    CHECK(c.cuts == 9);
+    CHECK(c.selected > 0);
+    CHECK(c.selected <= c.reaching);
+    CHECK(c.reaching <= c.read);
+  }
+}
+
+namespace {
+
+// **The cut as W272 made it** (W289): instance `i`'s proxy cut to the held tile `tile`, by W272's
+// code over every cluster of the copy — the clusters within the error whose sphere reaches the
+// tile's square and skirt, the triangles whose box does, welded by source vertex, a mirror put back
+// round — placed as `add_clip_piece` places it, with the instance's scale and turn taken from its
+// 3x4 as `decompose` takes them. The test's own reading of the rule, independent of any index.
+void reference_cut(const renderer::SceneData& scene, const ProxySource& copy, u32 i,
+                   const HeldTile& tile, Vector<Vec3>& vertices, Vector<u32>& indices) {
+  vertices.clear();
+  indices.clear();
+  const gfx::InstanceDesc& desc = scene.instances[i];
+  const ProxySource::Mesh* m = copy.mesh(desc.mesh);
+  if (m == nullptr) return;
+  const Mat4 frame = gfx::instance_matrix(desc, WorldEye{desc.cell, Vec3{}, Vec3{}});
+  const Vec3 c0 = frame.c[0].xyz();
+  const Vec3 c1 = frame.c[1].xyz();
+  const Vec3 c2 = frame.c[2].xyz();
+  f32 sx = length(c0);
+  const f32 sy = length(c1);
+  const f32 sz = length(c2);
+  if (determinant(Mat3(c0, c1, c2)) < 0.0f) sx = -sx;
+  const Quat rotation = quat_from_mat3(Mat3(c0 / sx, c1 / sy, c2 / sz));
+  const Vec3 scale{sx, sy, sz};
+  const Vec3 offset = relative(to_world(gfx::instance_cell(desc)), tile.corner);
+  const f32 reach = std::max({std::fabs(scale.x), std::fabs(scale.y), std::fabs(scale.z)});
+  f32 threshold = Config{}.mesh_error_m / reach;
+  if (threshold < m->floor) threshold = m->floor;
+  const f32 lo = -k_clip_skirt_m;
+  const f32 hi = 32.0f + k_clip_skirt_m;
+  const auto in_tile_of = [&](const Vec3& p) {
+    const Vec3 scaled{p.x * scale.x, p.y * scale.y, p.z * scale.z};
+    const Vec3 turned = rotate(rotation, scaled);
+    return offset + turned;
+  };
+  const bool mirrored = ((scale.x < 0.0f) != (scale.y < 0.0f)) != (scale.z < 0.0f);
+  const std::span<const Vec3> points = copy.points();
+  const std::span<const u32> sources = copy.sources();
+  const std::span<const u32> triangles = copy.triangles();
+  Vector<u32> keys;  // the weld: a source vertex, then its proxy vertex, in pairs (few: a tile's)
+  for (const ProxySource::Cluster& cluster : copy.clusters(*m)) {
+    if (!(cluster.own_error <= threshold && threshold < cluster.parent_error)) continue;
+    const Vec3 c = in_tile_of(cluster.center);
+    const f32 r = cluster.radius * reach;
+    if (!(c.x + r >= lo && c.x - r <= hi && c.z + r >= lo && c.z - r <= hi)) continue;
+    for (u32 t = 0; t < cluster.triangle_count; ++t) {
+      const u32 packed = triangles[cluster.first_triangle + t];
+      const u32 local[3] = {packed & 0xFFu, (packed >> 8) & 0xFFu, (packed >> 16) & 0xFFu};
+      f32 x0 = std::numeric_limits<f32>::max(), x1 = -x0, z0 = x0, z1 = -x0;
+      for (u32 k = 0; k < 3; ++k) {
+        const Vec3 q = in_tile_of(points[cluster.first_point + local[k]]);
+        x0 = std::min(x0, q.x);
+        x1 = std::max(x1, q.x);
+        z0 = std::min(z0, q.z);
+        z1 = std::max(z1, q.z);
+      }
+      if (x1 < lo || x0 > hi || z1 < lo || z0 > hi) continue;
+      u32 corner[3];
+      for (u32 k = 0; k < 3; ++k) {
+        const u32 v = cluster.first_point + local[k];
+        corner[k] = k_no_index;
+        for (u32 e = 0; e + 1 < keys.size() && corner[k] == k_no_index; e += 2)
+          if (keys[e] == sources[v]) corner[k] = keys[e + 1];
+        if (corner[k] != k_no_index) continue;
+        const Vec3 p = points[v];
+        corner[k] = vertices.size();
+        vertices.push_back(Vec3{p.x * scale.x, p.y * scale.y, p.z * scale.z});
+        keys.push_back(sources[v]);
+        keys.push_back(corner[k]);
+      }
+      if (corner[0] == corner[1] || corner[1] == corner[2] || corner[0] == corner[2]) continue;
+      indices.push_back(corner[0]);
+      indices.push_back(mirrored ? corner[2] : corner[1]);
+      indices.push_back(mirrored ? corner[1] : corner[2]);
+    }
+  }
+}
+
+bool same_piece(const HeldPiece& piece, const Vector<Vec3>& vertices, const Vector<u32>& indices) {
+  if (vertices.size() != piece.vertices.size() || indices.size() != piece.indices.size())
+    return false;
+  for (u32 i = 0; i < vertices.size(); ++i)
+    if (std::bit_cast<u32>(vertices[i].x) != std::bit_cast<u32>(piece.vertices[i].x) ||
+        std::bit_cast<u32>(vertices[i].y) != std::bit_cast<u32>(piece.vertices[i].y) ||
+        std::bit_cast<u32>(vertices[i].z) != std::bit_cast<u32>(piece.vertices[i].z))
+      return false;
+  for (u32 i = 0; i < indices.size(); ++i)
+    if (indices[i] != piece.indices[i]) return false;
+  return true;
+}
+
+// Every instance on every tile `cut` holds, against the reference: a piece that is the reference's
+// cut word for word, or no piece where the reference cuts nothing, or (an instance not cut) the
+// whole proxy `whole` holds on that tile. Returns the cut pieces compared.
+u32 compare_cuts(const renderer::SceneData& scene, const ProxySource& copy,
+                 const SceneCollision& cut, const SceneCollision& whole) {
+  u32 compared = 0;
+  Vector<Vec3> vertices;
+  Vector<u32> indices;
+  for (u32 t = 0; t < cut.held_tiles(); ++t) {
+    HeldTile ta;
+    REQUIRE(cut.held_tile(t, ta));
+    u32 w = 0;
+    HeldTile tb;
+    for (; w < whole.held_tiles(); ++w)
+      if (whole.held_tile(w, tb) && tb.coord.x == ta.coord.x && tb.coord.z == ta.coord.z) break;
+    REQUIRE(w < whole.held_tiles());
+    for (u32 i = 0; i < scene.instances.size(); ++i) {
+      reference_cut(scene, copy, i, ta, vertices, indices);
+      HeldPiece pa;
+      const bool has = piece_of(cut, t, i, pa);
+      HeldPiece pb;
+      bool ok = false;
+      if (has && same_piece(pa, vertices, indices)) {
+        ok = true;
+        ++compared;
+      } else if (!has) {
+        ok = indices.empty();
+      } else if (piece_of(whole, w, i, pb)) {
+        ok = pb.vertices.size() == pa.vertices.size() && pb.indices.size() == pa.indices.size() &&
+             std::equal(pa.indices.begin(), pa.indices.end(), pb.indices.begin());
+      }
+      CHECK_MESSAGE(ok, "instance " << i << " on tile (" << ta.coord.x << ", " << ta.coord.z
+                                    << "): " << (has ? pa.indices.size() / 3 : 0)
+                                    << " triangles held, the cut " << indices.size() / 3);
+    }
+  }
+  return compared;
+}
+
+}  // namespace
+
+// **A tile's cut is the triangles W272's cut kept, word for word** (W289). The cut reads only the
+// clusters that can reach its tile, and keeps what W272's cut over every cluster of the copy kept:
+// the same vertices, bit for bit, the same indices, in the same order, and no piece where it kept
+// nothing. On the sheet as laid, turned and stretched, and 30 km wide, round the block and on tiles
+// of the sheet 400 m off it; and on the block's facades cut to their tiles too (`clip_tiles` 1:
+// every facade reaching more than one tile), meshes with walls, reveals and sills at eight scales.
+TEST_CASE("scene_collision: a tile's cut is the triangles W272's cut kept, word for word") {
+  facade_fixture::Sheet straight;
+  facade_fixture::Sheet wide;
+  wide.stretch = Vec3{30.0f, 1.0f, 30.0f};
+  const facade_fixture::Sheet sheets[3] = {straight, turned_sheet(), wide};
+  const WorldPos places[2] = {middle(), WorldPos{348.0, 0.0, -252.0}};
+  u32 compared = 0;
+  for (const facade_fixture::Sheet& sheet : sheets) {
+    renderer::SceneData scene;
+    city(scene, sheet);
+    ProxySource copy;
+    copy.build(scene, Config{}.mesh_error_m);
+    for (const u32 clip : {k_clip_tiles, 1u}) {
+      std::string error;
+      CollisionView cut;
+      CollisionView whole;
+      REQUIRE_MESSAGE(cut.create(scene, nullptr, with_clip(clip), 1.5f, &error, nullptr, &copy),
+                      error);
+      REQUIRE_MESSAGE(whole.create(scene, nullptr, with_clip(0), 1.5f, &error, nullptr, &copy),
+                      error);
+      for (const WorldPos at : places) {
+        cut.update(at);
+        whole.update(at);
+        const u32 n = compare_cuts(scene, copy, cut.collision(), whole.collision());
+        CHECK(n > 0);
+        compared += n;
+      }
+    }
+  }
+  MESSAGE(compared << " cut pieces held to W272's cut");
 }
