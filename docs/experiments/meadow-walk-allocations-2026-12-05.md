@@ -37,11 +37,11 @@ path's. Never the frame's number: the stack and the record are the same frame's.
 |---|---:|---:|---|---|
 | `world::TileRing::update`: `tracked_` reserved to the tiles in reach (`tile_ring.cpp:170`), `importance_` assigned (`:189`), `sim::TierAssignment`'s `scores_` and `bands_` resized (`tiers.cpp:89`) | 24 | 18 | **no** in 15 of them (the first flight's frames 7, 10, 22, 138 ... 1023 set no field) | grows to the walk's high-water mark one tile at a time (an exact reserve each time the tracked set is larger); none in the second flight |
 | `GpuScene::admit_tail_blocks`: `tail_kept_` and `tail_admit_` assigned (`gpu_scene.cpp:1431`, `:1497`) | 81 | 68 | yes (a hand-over) | the same: an exact `assign` each time a hand-over names more blocks; F37's reserve by the declared blocks missed these two |
-| `world::PlacementTiles` collecting and splitting a built tile (`placement_tiles.cpp:1569`–`1571`, `handoff_cells.cpp:187`, `make_runs`) | 93 | 12 | yes (a patch) | per arrival; the second flight's three are here (frame 160) |
-| `TerrainTileSet::change_tiles`'s `changes_.push_back` (`terrain_tiles.cpp:917`) | 1 | 1 | yes (frame 12) | **F29's**: two lists swapped by `prepare`, a reserve in neither |
-| the rest (the instance table's room in `begin_frame`, a retired buffer's list) | 3 | 2 | yes | arrivals |
+| `world::PlacementTiles` collecting and splitting a built tile (`placement_tiles.cpp:1569`–`1571`, `handoff_cells.cpp:187`, `make_runs`), and `ViewWorld::hand_over` handing it on (`world_view.cpp:179`) | 92 | 11 | yes (a patch) | per arrival; the second flight's three are here (frame 160) |
+| `TerrainTileSet::change_tiles`'s `changes_.push_back` (`terrain_tiles.cpp:918`) | 1 | 1 | yes (frame 12) | **F29's**: two lists swapped by `prepare`, a reserve in neither |
+| the rest (the instance table's room in `begin_frame`, a retired buffer's list, `GpuScene::fit_tables` at frame 237) | 4 | 3 | yes | arrivals |
 
-Every frame with no field set that allocated is the ring's (202 allocations: 15 frames of them).
+Every frame with no field set that allocated is the ring's: 15 frames, holding 21 of its 24 allocations.
 So on this walk **the per-frame path that allocates is the world ring's own lists**, in the first
 flight only, and **the steady state holds** but for one arrival frame of the second flight. The
 known site of F29's shape cost one allocation here: the build fills the frame's list with the
@@ -56,20 +56,31 @@ the most tiles the world's ring can hold (`ring_reach_tiles`, the count a level'
 already sized by, for the outermost ring): the held map and a change list twice that, since one
 hand-over can let every held tile go and take as many in and names what entered before what left.
 A change list at its reserve (hand-overs that came while the worker still had the last rebuild) is
-compacted in place, a tile keeping its first place and its last ring, which is all a rebuild reads;
-a list still full after that grows, with one warning. On the meadow that is 177 tiles: two change lists and the held map of 354 entries each, under 20 kB, about what the lists reached before.
+compacted in place, a tile keeping its first place and its last ring, which is all a rebuild reads,
+in one linear pass through a tile-to-place map reserved beside it (`compact_tile_changes`); a list
+still full after that grows, with one warning. On the meadow that is 177 tiles: two change lists
+and the held map of 354 entries each, under 20 kB, about what the lists reached before. The bound
+is one observer's at weight 1 under the ring's default caps, which is what the world hands the
+ground; several observers, or two teleports within one rebuild's lag, can pass it.
 
 Held by `world tiles: no hand-over grows a list on the frame's thread` (renderer, no device): a walk
 across 20 tiles whose worker takes the changes every third hand-over, then 200 hand-overs of a
 camera going back and forth with no rebuild (3,612 changes against a first fill of 112, past the
 reserve), allocate nothing on the frame's side, and the rebuild that takes them draws what a whole
 build draws. With the change lists' reserve taken out it fails by its counts: 8 allocations on the
-walk's frame side and 2 in the hand-overs with no rebuild.
+walk's frame side and 2 in the hand-overs with no rebuild. The same case hands the whole set every
+frame (`set_tiles`, the path `engine-view --terrain-tiles` takes with no world) through a walk, a
+jump of 20 tiles and 200 hand-overs with no rebuild, and holds that path's scratch and held map at
+zero too. That case is what holds the reserve.
 
-And by `frame loop: a walk over a sward on the world's tiles allocates only as tiles arrive`
-(`engine_view.frame_loop`): a sward scattered over the world's tiles (`--terrain-tiles`, a
-millimetre provider), a walk at 1.4 m/s across three 16 m tiles flown twice; in the second flight
-no frame that is not an arrival by its record allocates or makes a buffer. The placements are built
+`frame loop: a walk over a sward on the world's tiles allocates only as tiles arrive`
+(`engine_view.frame_loop`) holds something else: the rule this page classified by, that on such a
+walk only a frame something arrived in may allocate. A sward scattered over the world's tiles
+(`--terrain-tiles`, a millimetre provider), a walk at 1.4 m/s across three 16 m tiles flown twice;
+in the second flight no frame that is not an arrival by its record allocates or makes a buffer, and
+at least half the frames are not arrivals (60 of 96 on the RTX 5090). It would pass without the mend
+(read from the debug flight's stacks, not run): the one allocation the reserve removed fell on an
+arrival frame. The placements are built
 inside the frame's update (`world.placements.max_builds=0`) and an offscreen frame waits for the
 ground's rebuild, so no worker decides which frame a tile lands in.
 

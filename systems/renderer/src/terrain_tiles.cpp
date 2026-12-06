@@ -893,7 +893,9 @@ bool TerrainTileSet::set_tiles(std::span<const TerrainTile> tiles) {
   // its changes instead (`change_tiles`), which cost what changed.
   incoming_.clear();
   incoming_.reserve(static_cast<u32>(tiles.size()));
-  const usize before = changes_.size();
+  // Told by a flag, not by the list's size: a compaction inside `push_change` can leave the list
+  // as long as it was though tiles changed.
+  bool changed = false;
   for (const TerrainTile& t : tiles) {
     const u64 key = packed(t.x, t.z);
     if (incoming_.find_value(key) != nullptr) continue;
@@ -902,6 +904,7 @@ bool TerrainTileSet::set_tiles(std::span<const TerrainTile> tiles) {
     if (held != nullptr && *held == t.ring) continue;
     held_.insert_or_assign(key, t.ring);
     push_change(t);
+    changed = true;
   }
   for (u32 k = 0; k < held_.size();) {
     const u64 key = held_.key_at(k);
@@ -910,11 +913,34 @@ bool TerrainTileSet::set_tiles(std::span<const TerrainTile> tiles) {
       continue;
     }
     push_change(tile_of(key, k_tile_gone));
+    changed = true;
     held_.erase(key);  // the map compacts: the next key is at k
   }
-  if (changes_.size() == before) return false;
+  if (!changed) return false;
   ++generation_;
   return true;
+}
+
+u32 compact_tile_changes(Vector<TerrainTile>& changes, HashMap<u64, u32>& place) {
+  // Linear through `place`, a tile to where it was kept, so a list that stays nearly full and
+  // compacts again at its next push costs a pass each time and never a pass a tile: 26,000 entries
+  // (an endless desert's 13,000 held tiles, twice) took 3.5 ms in msvc-debug on a busy machine
+  // (`world tiles: a change list compacts in one pass and allocates nothing`, 2026-12-06).
+  place.clear();
+  u32 kept = 0;
+  for (u32 i = 0; i < changes.size(); ++i) {
+    const TerrainTile t = changes[i];
+    const u64 key = packed(t.x, t.z);
+    const u32* at = place.find_value(key);
+    if (at != nullptr) {
+      changes[*at].ring = t.ring;
+    } else {
+      place.insert(key, kept);
+      changes[kept++] = t;
+    }
+  }
+  changes.resize(kept);
+  return kept;
 }
 
 bool TerrainTileSet::change_tiles(std::span<const TerrainTile> changes) {
@@ -945,23 +971,12 @@ void TerrainTileSet::push_change(const TerrainTile& t) {
 // rebuild (a window whose worker lags several of them). A tile named more than once keeps its first
 // place and its last ring, which is all a rebuild reads of it (`rebuild_changes` asks a touched
 // tile's key once, from its ring before the rebuild, and takes its last ring), so the rebuild is
-// the same; only a ring a tile held between two hand-overs is gone, which no layout needs. In place
-// and quadratic in the list, so it costs only when the list is full. A list still full after it —
-// more distinct tiles changed than the ring can hold twice over — grows, with one warning.
+// the same; only a ring a tile held between two hand-overs is gone, which no layout needs. The
+// layout `next_layout` asks for may differ, though: a window it would have moved for a tile that
+// came and went between rebuilds no longer moves. A list still full after it — more distinct tiles
+// changed than the ring can hold twice over — grows, with one warning.
 void TerrainTileSet::compact_changes() {
-  u32 kept = 0;
-  for (u32 i = 0; i < changes_.size(); ++i) {
-    const TerrainTile t = changes_[i];
-    u32 k = 0;
-    while (k < kept && (changes_[k].x != t.x || changes_[k].z != t.z))
-      ++k;
-    if (k < kept) {
-      changes_[k].ring = t.ring;
-    } else {
-      changes_[kept++] = t;
-    }
-  }
-  changes_.resize(kept);
+  const u32 kept = compact_tile_changes(changes_, change_at_);
   if (kept == changes_.capacity() && !changes_full_said_) {
     changes_full_said_ = true;
     ENGINE_LOG_WARN(log_renderer, "world tiles: more tiles changed between rebuilds than reserved",
@@ -1137,7 +1152,10 @@ bool TerrainTileSet::build(const TerrainDesc& terrain, const TerrainTilesDesc& t
   // ring can hold, and the held tiles and a change list for twice that: one hand-over can let every
   // held tile go and take as many in, and names what entered before what left, so for a moment the
   // map holds both. Never for what a flight reached. With no reserve in either change list, a swap
-  // left the frame the smaller one, which grew again at the next change.
+  // left the frame the smaller one, which grew again at the next change. The bound is one
+  // observer's at weight 1 under the ring's default caps on what an update may activate and
+  // deactivate, which is what `world::DrawnTiles` hands this; several observers, or two teleports
+  // within one rebuild's lag, can pass it, and then a list grows once and says so.
   most_held_ = 0;
   for (u32 r = 0; r < tiles.ring_count; ++r)
     most_held_ = std::max(most_held_, static_cast<u32>(ring_reach_tiles(tiles, r)));
@@ -1149,6 +1167,8 @@ bool TerrainTileSet::build(const TerrainDesc& terrain, const TerrainTilesDesc& t
   changes_.reserve(2 * most_held_);
   taken_.clear();
   taken_.reserve(2 * most_held_);
+  change_at_.clear();
+  change_at_.reserve(2 * most_held_);
   changes_full_said_ = false;
   generation_ = 0;
   set_tiles(std::span<const TerrainTile>(first.data(), first.size()));

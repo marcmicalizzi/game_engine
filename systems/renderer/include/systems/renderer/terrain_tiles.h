@@ -155,6 +155,11 @@ f64 terrain_far_reach_m(const TerrainTilesDesc& desc) noexcept;
 // distance as a float32 (`sim::TierAssignment`), so the two agree on every tile but one whose
 // centre is within half a float step of a ring's radius.
 void terrain_tiles_round(const TerrainTilesDesc& desc, WorldPos camera, Vector<TerrainTile>& out);
+// A change list compacted in place (F28): a tile named more than once keeps its first place and
+// its last ring, which is all a rebuild reads of it. Linear; `place` is its scratch (a tile to
+// its place), reserved by the caller for the list's capacity so the pass allocates nothing.
+// Returns the tiles kept.
+u32 compact_tile_changes(Vector<TerrainTile>& changes, HashMap<u64, u32>& place);
 
 // **A tile's neighbourhood**: the levels of the tiles round it that decide its mesh (0: not held).
 // Edges are -x, +x, -z, +z; corners (-x, -z), (+x, -z), (-x, +z), (+x, +z).
@@ -424,7 +429,8 @@ class TerrainTileSet final : public TerrainLevelSet {
   // held map and a change list twice that), so no hand-over grows one (F28); `push_change` compacts
   // a full change list.
   HashMap<u64, u8> held_;
-  HashMap<u64, u8> incoming_;  // set_tiles' scratch
+  HashMap<u64, u8> incoming_;    // set_tiles' scratch
+  HashMap<u64, u32> change_at_;  // the compaction's scratch: a tile to its place
   Vector<TerrainTile> changes_;
   Vector<TerrainTile> taken_;
   u32 most_held_ = 0;

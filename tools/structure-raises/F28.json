@@ -2,10 +2,10 @@
   "format": "engine.structure-raise.v1",
   "name": "F28",
   "reason": "the frame-loop rule's paragraph for the ground tiles' change lists, and the index row of the meadow walk's page",
-  "date": "2026-12-05",
+  "date": "2026-12-06",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/renderer.md": 764,
+    "page:docs/subsystems/renderer.md": 901,
     "page:docs/experiments/README.md": 248
   }
 }

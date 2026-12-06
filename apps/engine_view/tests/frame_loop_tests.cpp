@@ -739,7 +739,10 @@ TEST_CASE("frame loop: a streamed world's swaying trees round a standing camera 
 // or let go a chunk — is told from the others by the frame's own record; in the second flight no
 // other frame allocates or makes a buffer. **No worker decides which frame a tile lands in**: the
 // placements are built inside the frame's update (`world.placements.max_builds=0`), and an
-// offscreen frame waits for the ground's rebuild, so the flight is a function of its frames.
+// offscreen frame waits for the ground's rebuild, so the flight is a function of its frames. It
+// holds that rule, not the ground's reserve (roadmap F28): the one allocation the reserve removed
+// fell on an arrival frame, and the renderer's `world tiles: no hand-over grows a list on the
+// frame's thread` is what holds it.
 TEST_CASE("frame loop: a walk over a sward on the world's tiles allocates only as tiles arrive" *
           doctest::skip()) {
   const test::TempDir tmp("engine_view_frame_loop_sward_walk");
@@ -814,6 +817,9 @@ TEST_CASE("frame loop: a walk over a sward on the world's tiles allocates only a
   // The premise: tiles came and went in both flights, so the second is not a standing camera's.
   CHECK(arrivals[0] > 0);
   CHECK(arrivals[1] > 0);
+  // And enough frames that are not arrivals to assert on (60 of 96 when it was written): a flight
+  // whose every frame is an arrival would pass by construction.
+  CHECK(frames - arrivals[1] >= frames / 2);
   CHECK_MESSAGE(outside == 0, listed << '\n' << flown.allocation_sites);
   CHECK(outside_buffers == 0);
 }

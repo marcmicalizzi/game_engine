@@ -22,6 +22,7 @@
 #include <test_temp_dir.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <map>  // engine-lint: allow-std-container a test's edge census
@@ -688,7 +689,10 @@ TEST_CASE("world tiles: no hand-over grows a list on the frame's thread") {
   // A worker that takes nothing for 200 hand-overs of a camera going back and forth by a third of a
   // tile: the same tiles change ring again and again, past the list's reserve (twice the tiles the
   // ring can hold, under four first fills here), which the list compacts in place, and the rebuild
-  // that takes them at last draws what a whole build does.
+  // that takes them at last draws what a whole build does. **Its first hand-over is a jump of about
+  // 20 tiles** from where the walk ended back to x = 2 m: the one step that names a whole ring
+  // entering before a whole ring leaving, so the held map holds both for a moment. That is what
+  // holds `held_`'s doubled reserve; keep the jump.
   u64 lagging = 0;
   u64 entries = 0;
   f32 x = 2.0f;
@@ -727,6 +731,76 @@ TEST_CASE("world tiles: no hand-over grows a list on the frame's thread") {
   }
   CHECK(differ == 0);
   CHECK(drawn == whole_drawn);
+
+  // The whole set handed over every frame (`set_tiles`, the path `engine-view --terrain-tiles`
+  // takes with no world, `MovingGround::follow_tiles`): its scratch map and the held map are
+  // reserved at the build too. A walk out across 20 tiles with a rebuild every third change, a
+  // jump of 20 tiles back (a whole ring entering before one leaving), then 200 hand-overs back and
+  // forth with no rebuild, past the change list's reserve. Every call whose set differs from what
+  // is held says so, though a compaction may leave the list as long as it was.
+  u64 whole_allocations = 0;
+  u32 said_nothing = 0;
+  u32 whole_rebuilds = 0;
+  handed = 0;
+  for (u32 step = 1; step <= 261; ++step) {
+    x = step <= 60 ? 2.0f + static_cast<f32>(step) * t.tile_size / 3.0f
+                   : (step % 2 == 1 ? 2.0f : 2.0f + t.tile_size / 3.0f);
+    terrain_tiles_round(t, ground_at(x, 5.0f), next);
+    ring_events(held, next, changes);
+    std::swap(held, next);
+    const u64 before = mem::allocations_on_thread();
+    const bool changed = set.set_tiles(std::span<const TerrainTile>(held.data(), held.size()));
+    const TerrainRingLayout aim = set.next_layout(ground_at(x, 5.0f), set.layout());
+    const bool take = step <= 60 && changed && ++handed % 3 == 0 && !(aim == set.layout());
+    if (take) set.prepare(aim);
+    whole_allocations += mem::allocations_on_thread() - before;
+    if (!changes.empty() && !changed) ++said_nothing;
+    if (!take) continue;
+    REQUIRE_MESSAGE(set.update(ground_at(x, 5.0f), 0.0, aim, {}, nullptr, moved, &error), error);
+    ++whole_rebuilds;
+  }
+  MESSAGE("the whole set every frame: " << whole_rebuilds << " rebuilds, " << whole_allocations
+                                        << " allocations on the frame's side");
+  CHECK(whole_rebuilds > 5);
+  CHECK(said_nothing == 0);
+  CHECK(whole_allocations == 0);
+}
+
+TEST_CASE("world tiles: a change list compacts in one pass and allocates nothing") {
+  // `compact_tile_changes` at an endless desert's size: 13,000 held tiles, each named twice (a
+  // full list of 26,000). Each keeps its first place and its last ring, and the pass allocates
+  // nothing with its scratch reserved; its time is measured, not asserted.
+  constexpr u32 k_tiles = 13000;
+  Vector<TerrainTile> changes;
+  changes.reserve(2 * k_tiles);
+  for (u32 pass = 0; pass < 2; ++pass) {
+    for (u32 i = 0; i < k_tiles; ++i) {
+      const TerrainTile tile{static_cast<i32>(i % 128) - 64, static_cast<i32>(i / 128) - 50,
+                             static_cast<u8>(pass)};
+      changes.push_back(tile);
+    }
+  }
+  HashMap<u64, u32> place;
+  place.reserve(2 * k_tiles);
+  const u64 before = mem::allocations_on_thread();
+  const auto start = std::chrono::steady_clock::now();
+  const u32 kept = compact_tile_changes(changes, place);
+  const auto end = std::chrono::steady_clock::now();
+  const u64 allocations = mem::allocations_on_thread() - before;
+  MESSAGE("one pass over " << 2 * k_tiles << " entries: "
+                           << std::chrono::duration<f64, std::milli>(end - start).count() << " ms, "
+                           << allocations << " allocations");
+  CHECK(allocations == 0);
+  REQUIRE(kept == k_tiles);
+  REQUIRE(changes.size() == k_tiles);
+  u32 wrong = 0;
+  for (u32 i = 0; i < k_tiles; ++i) {
+    const TerrainTile& c = changes[i];
+    if (c.x != static_cast<i32>(i % 128) - 64 || c.z != static_cast<i32>(i / 128) - 50 ||
+        c.ring != 1)
+      ++wrong;
+  }
+  CHECK(wrong == 0);
 }
 
 TEST_CASE("world tiles: a set's keys, rebuilds, windows and what it withholds") {
