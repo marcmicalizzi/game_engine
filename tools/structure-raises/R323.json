@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R323",
+  "reason": "R323: section 12 of frame-waits-on-the-card.md, the two levels of gi sample read from the records and the causes with their splitting flights",
+  "date": "2026-12-05",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/frame-waits-on-the-card.md": 7658
+  }
+}
