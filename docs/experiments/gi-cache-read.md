@@ -510,6 +510,58 @@ say (three interleaved standing pairs, share off and on in one binary, a capture
 the count on, the lane's own eight corners live across the walk), since a share that costs the
 forest's resolve a warp an SM can lose more than its probes return.
 
+### The pairs (batch 86): the grove pays for the share, the forest is owed
+
+**The forest's pairs were not flown.** The staging is flown only with 24 GB of physical memory and
+22 GB of the card free (the owner's floor); in batch 86's first window (01:20 to 02:15 on
+2026-12-06, a look a minute) the card had 24 GB free and the machine 21.9 to 22.3 GB, and the floor
+never held for three looks in a row. The chain stands ready as written (row R299's scratch,
+`fly\orchestrate.ps1 -ForestOnly`, with a README: the warm-up, three walking pairs interleaved,
+three standing pairs, a capture a side). Its yardstick is R316's term: the bounce's read is 3.19 ms
+of the walk's 7.42 ms resolve and 1.00 of the standing 9.06
+([resolve in passes](resolve-in-passes.md#on-the-forest)).
+
+**The grove, where `visibility_resolve_rt_quad` draws.** `content/test-scenes/grove` along its own
+camera path (the first 240 frames, three times behind 60 of warm-up), 3840 x 2160, `--raster rt
+--shadows rt`, the bounce with guide and memory, accumulation on, 15:00 with the sun stopped, frame
+zones on, msvc-release of `b86-R299` with the option on, one binary, off and on interleaved three
+times, one GPU lock a flight, 01:44 to 01:46 with no build running (others' CPU 2 to 9 %, the card
+0 to 11 % busy at the flights' ends); read from the second repeat on (480 frames a flight), the
+resolve's median, and `gi sample` split at its two levels as R323's rule asks:
+
+| | resolve | at gi's low level | at its high level | gi sample, low (share of frames) | span − gi sample − gi fold | W |
+|---|---|---|---|---|---|---|
+| off | 3.065, 3.049, 3.059 | 2.954, 2.901, 2.997 | 3.161, 3.117, 3.171 | 0.787 (40 %), 0.773 (29 %), 0.802 (54 %) | 5.657, 5.629, 5.690 | 416, 420, 418 |
+| on | 3.474, 3.419, 3.390 | 3.389, 3.338, 3.221 | 3.577, 3.551, 3.461 | 0.814 (45 %), 0.799 (51 %), 0.774 (29 %) | 6.021, 5.989, 5.911 | 413, 419, 421 |
+
+The share **costs** the grove's resolve 0.36 ms of 3.06 (+12 %), the same in every pair and at
+both of `gi sample`'s levels, and the frame's span outside the bounce's own passes rises by the
+same 0.33; the watts do not move. The `_quad` pipeline is no larger than its base (below), so the
+cost is the share's own instructions: two ballots and six shuffles a level read to learn whether
+the four agree, which every whole group pays and only the 17 % of level reads that agree (the
+grove's count, batch 84, at 720p) are repaid for, with an eighth of the probes. The colour
+the two sides draw is the same bytes (the grove at 1280 x 720, 60 frames, sun stopped: 0 pixels
+apart).
+
+**The meadow, where neither module draws.** `content/test-scenes/meadow` as cooked
+(`game_engine_local\sward\g237-meadow`, its sward bakes beside it), walked along the after-merge
+walker's path with `--terrain-far 0`, otherwise as the grove, 01:34 to 01:37: its combination is
+`visibility_resolve_rt_water_terrain`, which has no `_quad` module, so the switch falls back by name
+and both sides draw the base module. The resolve read 4.958, 4.888, 4.874 off and 4.880, 4.866,
+4.870 on, `gi sample` 0.79 to 0.80 ms at its low level in most frames, watts 391 to 402: a pair of
+identical pipelines 0.03 ms apart, which is the method's floor on this machine tonight.
+
+**The `_quad` pipeline beside its base** (`ENGINE_PIPELINE_STATISTICS=1`, the RTX 5090's driver,
+`vs_fullscreen/fs_resolve`): `visibility_resolve_rt_quad` 128 registers, 128 bytes of local memory,
+a 454,144-byte binary, against `visibility_resolve_rt`'s 128, 128 and 388,608 (+17 % code); its
+cold pipeline compile 18.1 s. The forest's `_quad` pipeline's statistics come with its flights.
+
+**What the option costs a build** (msvc-release with the option on, slangc's own cost files,
+others' work beside it): the forest's `_quad` module 2,921 MiB and 394.8 s, against its base
+module's 2,087 MiB and 211.9 s in the same build, and `visibility_resolve_rt_quad` 592 MiB and
+9.8 s. With the option off, nothing: the sixteen modules' SPIR-V hashes in a tree with it on are
+the base's, and the off tree compiles neither `_quad` module.
+
 ### The case
 
 `gi cache: the read shared across a quad draws the same ids and bytes` (`gi_cache_tests.cpp`)
