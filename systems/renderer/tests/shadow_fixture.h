@@ -224,6 +224,34 @@ inline bool leaves_as_roots(const MeshSource& source, geometry::ClusterLodMesh& 
   return true;
 }
 
+// The caster with **one authored level above it** (G269's case, untraced_tests.cpp): the same shape
+// moved by `shift`, at a mesh-space error of `k_shifted_level_error` (geometry.md, "Authored
+// levels"). From the fixture's camera the picture's cut is the shape where it stands, and a cut
+// that takes the error is the moved one, so a shadow says which of the two cast it.
+inline constexpr f32 k_shifted_level_error = 0.5f;
+inline bool with_shifted_level(const MeshSource& source, Vec3 shift, geometry::ClusterLodMesh& out,
+                               std::string& error) {
+  const u32 n = static_cast<u32>(source.positions.size());
+  std::vector<Vec3> positions(source.positions.begin(), source.positions.end());
+  std::vector<Vec3> normals(source.normals.begin(), source.normals.end());
+  std::vector<u32> moved;
+  for (u32 v = 0; v < n; ++v) {
+    positions.push_back(source.positions[v] + shift);
+    normals.push_back(source.normals[v]);
+  }
+  for (const u32 i : source.indices)
+    moved.push_back(i + n);
+  geometry::AttributeSource attributes;
+  attributes.normals = std::span<const Vec3>(normals.data(), normals.size());
+  const geometry::ClusterLodLevel level{std::span<const u32>(moved.data(), moved.size()),
+                                        k_shifted_level_error};
+  return geometry::build_cluster_lod_levels(
+      std::span<const Vec3>(positions.data(), positions.size()),
+      std::span<const u32>(source.indices.data(), source.indices.size()),
+      std::span<const geometry::ClusterLodLevel>(&level, 1), geometry::ClusterLodOptions{}, out,
+      &error, attributes);
+}
+
 // The fixture frame's rotation: +x onto the sun's direction along the ground, +y up.
 inline Mat4 fixture_frame() {
   const Vec3 sun = normalize(Vec3{0.4f, 0.8f, 0.45f});  // frame_lighting's, which is fixed
@@ -248,11 +276,16 @@ inline const Vec3 k_target_local{-0.6f, 0.5f, 0.0f};
 // `ground_reach` is `ground_mesh`'s: how a case puts the same caster on a ground kilometres across,
 // a scene whose size has nothing to do with the caster's, as a ruin's wall on a 5 km terrain.
 // `caster_offset` moves the caster, in the fixture's frame (the off-frustum casters' cases).
+// `level_shift` not zero gives the caster `with_shifted_level`'s authored level, moved by it.
 inline bool make_scene(Caster caster, SceneData& out, std::string& error, f32 ground_reach = 0.0f,
-                       Vec3 caster_offset = Vec3{}) {
+                       Vec3 caster_offset = Vec3{}, Vec3 level_shift = Vec3{}) {
   geometry::ClusterLodMesh parts[2];
   if (!leaves_as_roots(ground_mesh(ground_reach), parts[0], error)) return false;
-  if (!leaves_as_roots(caster_mesh(caster), parts[1], error)) return false;
+  const bool shifted = level_shift.x != 0.0f || level_shift.y != 0.0f || level_shift.z != 0.0f;
+  if (!(shifted ? with_shifted_level(caster_mesh(caster), level_shift, parts[1], error)
+                : leaves_as_roots(caster_mesh(caster), parts[1], error))) {
+    return false;
+  }
   if (!geometry::merge_cluster_meshes(std::span<const geometry::ClusterLodMesh>(parts, 2), out.lod,
                                       out.parts, &error)) {
     return false;

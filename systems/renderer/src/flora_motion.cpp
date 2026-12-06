@@ -82,6 +82,15 @@ tunables::Bool sward_caster_sun_only{
     "With renderer.sward.caster_m, the near blades are met by the sun's rays only: the bounce's "
     "rays pass them, as with the radius 0 (G268, a shortcut); false, the default, meets them with "
     "every light's"};
+// **A coarser caster for the near blades** (G269; grass-shadows-g249.md, section 9), a shortcut off
+// until the owner has walked it: the near field's own caster records at a cut of this world error,
+// and its drawn blades met by no light's ray.
+tunables::Float sward_caster_error_m{
+    "renderer.sward.caster_error_m", 0.0, 0.0, 1000.0,
+    "Metres: with renderer.sward.caster_m on the ray path, a field-kind instance inside the radius "
+    "is met by the lights' rays through a caster cut of its own whose world error may reach this "
+    "(the coarse ribbons from about 0.012 m, the cards from 0.1 m), not through the drawn blades "
+    "(G269, a shortcut); 0, the default, casts the drawn blades"};
 tunables::Float sward_contact_m{
     "renderer.sward.contact_m", 0.0, 0.0, 4.0,
     "Metres: the length of the sun's contact shadow marched through the visibility buffer from a "
@@ -218,11 +227,25 @@ u32 sward_handoff_band_tunable() noexcept {
   return gfx::pack_handoff_band(near - half > 0.0f ? near - half : 0.0f, near + half);
 }
 f32 sward_caster_m_tunable() noexcept { return static_cast<f32>(sward_caster_m.get()); }
-void sward_casters(gfx::TlasReferenceParams& references) noexcept {
+namespace {
+// G269's two words, or zeros: a radius, an error, and the frame able to keep the cut's records.
+Vec2 sward_coarse(bool own_records) noexcept {
+  const f32 radius = sward_caster_m_tunable();
+  const f32 error = static_cast<f32>(sward_caster_error_m.get());
+  return own_records && radius > 0.0f && error > 0.0f ? Vec2{radius, error} : Vec2{};
+}
+}  // namespace
+void sward_casters(gfx::TlasReferenceParams& references, bool own_records) noexcept {
   references.field_caster_m = sward_caster_m_tunable();
   references.field_caster_flags = references.field_caster_m > 0.0f && sward_caster_sun_only.get()
                                       ? gfx::k_field_caster_sun_only
                                       : 0u;
+  if (sward_coarse(own_records).x > 0.0f)
+    references.field_caster_flags |= gfx::k_field_caster_coarse;
+}
+Vec4 sward_cull_raster(f32 sw_px, f32 raster_mode, bool own_records) noexcept {
+  const Vec2 coarse = sward_coarse(own_records);
+  return Vec4{sw_px, raster_mode, coarse.x, coarse.y};
 }
 u32 sward_gi_step_flags(const gfx::TlasReferenceParams& references) noexcept {
   return references.field_caster_m > 0.0f &&

@@ -94,6 +94,11 @@ struct Options {
   // G268's cut and the bounce it is about: renderer.sward.caster_sun_only, renderer.gi.mode=bounce.
   bool sun_only = false;
   bool bounce = false;
+  // G269: renderer.sward.caster_error_m, which needs the casters' own records
+  // (renderer.rt.caster_instances), and the caster's authored level moved by `level_shift`.
+  f32 caster_error_m = 0.0f;
+  bool own_records = false;
+  Vec3 level_shift{};
 };
 
 // A tunable set from text for a scope, put back after it.
@@ -121,9 +126,13 @@ Picture draw(const gfx::Device& device, const Options& options) {
   const ScopedTunable sun_only("renderer.sward.caster_sun_only",
                                options.sun_only ? "true" : "false");
   const ScopedTunable gi("renderer.gi.mode", options.bounce ? "bounce" : "off");
+  const ScopedTunable coarse("renderer.sward.caster_error_m",
+                             std::to_string(options.caster_error_m));
+  const ScopedTunable own("renderer.rt.caster_instances", options.own_records ? "true" : "false");
   SceneData data;
   std::string error;
-  REQUIRE_MESSAGE(make_scene(options.caster, data, error), error);
+  REQUIRE_MESSAGE(make_scene(options.caster, data, error, 0.0f, Vec3{}, options.level_shift),
+                  error);
   data.sources[k_cube].species = "sward";  // the field species' policy: never met by a light's ray
   if (options.ground_field) data.sources[k_ground].species = "sward";
   if (options.leaf) {
@@ -547,7 +556,7 @@ TEST_CASE("renderer: the sward's caster flags need the radius and the switch bot
       const ScopedTunable caster("renderer.sward.caster_m", std::to_string(radius));
       gfx::TlasReferenceParams references{};
       references.field_caster_flags = 0xffffffffu;  // whatever was there is overwritten
-      sward_casters(references);
+      sward_casters(references, true);
       const bool both = on && radius > 0.0f;
       cut += both ? 1u : 0u;
       wrong += std::fabs(references.field_caster_m - radius) > 1.0e-6f ? 1u : 0u;
@@ -564,6 +573,90 @@ TEST_CASE("renderer: the sward's caster flags need the radius and the switch bot
   CHECK(cut == 3);
   CHECK(wrong == 0);
   CHECK(sward_gi_step_flags(no_radius) == 0u);
+}
+
+TEST_CASE("renderer: the near field's coarser caster needs the radius, the error and own records") {
+  // G269 (docs/experiments/grass-shadows-g249.md, section 9): the cull's two words and the top
+  // level's `k_field_caster_coarse` are set together, and only with `renderer.sward.caster_m`,
+  // `renderer.sward.caster_error_m` and a frame that keeps the casters in records of their own on
+  // the ray path; otherwise the raster words are the two the frame always wrote, then zeros.
+  u32 wrong = 0;
+  u32 coarse = 0;
+  for (const f32 radius : {0.0f, 12.0f}) {
+    const ScopedTunable caster("renderer.sward.caster_m", std::to_string(radius));
+    for (const f32 error_m : {0.0f, 0.25f}) {
+      const ScopedTunable level("renderer.sward.caster_error_m", std::to_string(error_m));
+      for (const bool own_records : {false, true}) {
+        const bool on = radius > 0.0f && error_m > 0.0f && own_records;
+        coarse += on ? 1u : 0u;
+        gfx::TlasReferenceParams references{};
+        sward_casters(references, own_records);
+        wrong +=
+            ((references.field_caster_flags & gfx::k_field_caster_coarse) != 0u) != on ? 1u : 0u;
+        const Vec4 raster = sward_cull_raster(3.0f, 2.0f, own_records);
+        wrong += raster.x != 3.0f || raster.y != 2.0f ? 1u : 0u;
+        wrong += raster.z != (on ? radius : 0.0f) ? 1u : 0u;
+        wrong += std::fabs(raster.w - (on ? error_m : 0.0f)) > 1.0e-6f ? 1u : 0u;
+      }
+    }
+  }
+  MESSAGE(coarse << " of 8 settings coarse; " << wrong << " fields wrong");
+  CHECK(coarse == 1);
+  CHECK(wrong == 0);
+}
+
+TEST_CASE("renderer: renderer.sward.caster_error_m casts a coarser cut and not the drawn one") {
+  // G269 (docs/experiments/grass-shadows-g249.md, section 9): inside renderer.sward.caster_m, with
+  // renderer.sward.caster_error_m, a field-kind instance's lights' rays meet a cut of its own at
+  // that world error, in its caster record, and not its drawn clusters. The cube carries one
+  // authored level above it, the same cube moved 1.5 m sideways at 0.5 m of error, so the shadow
+  // says which cut cast it: the radius alone casts the drawn cube's, the error past 0.5 m the moved
+  // cube's (which the picture never draws, so its ids are the radius's), and an error under it
+  // takes the drawn cluster itself, which the drawn record no longer casts: no shadow at all.
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  Options near{RasterMode::RayTrace, true, false, false};
+  near.caster_m = 100.0f;
+  near.own_records = true;  // R140: the coarser cut is the casters' own records' alone
+  near.level_shift = Vec3{0.0f, 0.0f, -1.5f};
+  const Picture drawn = draw(gpu.device, near);
+  if (!drawn.available) {
+    MESSAGE("rt path unavailable here: " << drawn.why);
+    return;
+  }
+  Options coarse = near;
+  coarse.caster_error_m = 1.0f;
+  const Picture moved = draw(gpu.device, coarse);
+  Options finer = near;
+  finer.caster_error_m = 0.1f;
+  const Picture none = draw(gpu.device, finer);
+  u32 only_drawn = 0;  // ground the drawn cube shadows and the moved one leaves lit
+  u32 only_moved = 0;
+  for (u32 px = 0; px < k_width * k_height; ++px) {
+    if (!is_ground_px(drawn, px) || !is_ground_px(moved, px)) continue;
+    const bool a = drawn.frame.color[u64{px} * 4] == 0;
+    const bool b = moved.frame.color[u64{px} * 4] == 0;
+    only_drawn += a && !b ? 1u : 0u;
+    only_moved += b && !a ? 1u : 0u;
+  }
+  MESSAGE("shadowed ground: the drawn cut "
+          << shadowed_ground(drawn) << ", the coarser cut " << shadowed_ground(moved) << " ("
+          << only_drawn << " only the drawn's, " << only_moved
+          << " only the coarser's), an error under the level " << shadowed_ground(none)
+          << "; structures wanted " << drawn.wanted << " / " << moved.wanted << " / " << none.wanted
+          << "; ids differing from the radius's " << id_differences_of(drawn, moved) << " / "
+          << id_differences_of(drawn, none));
+  CHECK(shadowed_ground(drawn) > 200);
+  CHECK(shadowed_ground(moved) > 200);
+  CHECK(only_drawn > 100);  // the drawn cube casts nothing under the error
+  CHECK(only_moved > 100);  // and the moved cube does, which no camera ray meets:
+  CHECK(id_differences_of(drawn, moved) == 0);
+  CHECK(id_differences_of(drawn, none) == 0);
+  CHECK(moved.wanted > drawn.wanted);  // the coarser cut's structures are the frame's own
+  CHECK(shadowed_ground(none) == 0);
 }
 
 TEST_CASE("renderer: renderer.sward.contact_m shadows the ground under a field-kind instance") {

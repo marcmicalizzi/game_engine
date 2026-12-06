@@ -278,7 +278,8 @@ void attach_micromap(inout ClusterRecord record, uint cluster_id) {
 // drawn structure is every instance's of its mesh, and what keeps a light's ray off an untraced
 // one is its own top-level record's mask, not the structure. (Until R152 it was left out and the
 // frame built its drawn entries itself: the forest's litter, rigid and untraced, was most of what
-// the owner's worst view built.) Its casters never reach here, in any frame.
+// the owner's worst view built.) Its casters are built only as G269's near field cut, a field
+// instance's in structures of their own, which the cull keeps near the eye.
 //
 // **A field instance at rest is cached too** (field_rest.slang; renderer.md, "The far field at
 // rest"; R152): wholly past the frame's rest distance the pool gave it no block, so this frame it
@@ -391,8 +392,15 @@ void records_main(uint3 thread_id : SV_DispatchThreadID) {
   // is never a caster. In a frame whose picture is rasterized it is in none of the frame's
   // structures — no record, no slot, no count — so it costs the chain nothing; in a traced-primary
   // frame its drawn entries are built as any instance's, because there the structures *are* the
-  // picture, and its top-level mask keeps every light's ray off it (tlas_references.slang).
-  if ((instance.flags & k_instance_untraced) != 0 && (caster || !untraced_drawn())) return;
+  // picture, and its top-level mask keeps every light's ray off it (tlas_references.slang). Its
+  // casters are refused, but for one: a field instance's (untraced and shadowed at rest) in
+  // structures of their own, which the cull keeps only as a near field instance's coarser cut
+  // (G269, `near_field_casts`) and whose own record the lights' rays meet in place of the drawn one.
+  if ((instance.flags & k_instance_untraced) != 0) {
+    const uint field = k_instance_untraced | k_instance_shadow_rest;
+    if (!untraced_drawn() || (caster && ((instance.flags & field) != field || !caster_instances())))
+      return;
+  }
   uint* slots = (uint*)g_params.slots;
   if (caster) {
     // **A deformed caster the pool had no room for is not built** (renderer.md, "Shadows"). A

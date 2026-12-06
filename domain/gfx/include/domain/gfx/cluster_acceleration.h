@@ -642,6 +642,12 @@ struct TlasReferenceParams {
 // caster inside `field_caster_m` takes every bit but it, so the frame's bounce rays (which trace
 // that bit alone with `k_gi_step_bounce_mask`) meet exactly what they met with the radius 0.
 inline constexpr u32 k_field_caster_sun_only = 1u;
+// And (G269, the same page, section 9) **their own records at a coarser cut**: a field-kind
+// instance inside `field_caster_m` keeps the drawn record's mask it has with the radius 0, and its
+// caster record — the cut the cull kept for it, `CullParams::raster` z and w — takes the caster
+// bit alone, so the lights' rays meet that cut and not the picture's. Set only beside the cull's
+// two words and with the casters in records of their own (R140).
+inline constexpr u32 k_field_caster_coarse = 2u;
 static_assert(sizeof(TlasReferenceParams) == 128);
 inline constexpr u32 k_cluster_blas_none = 0xffffffffu;
 inline constexpr u32 k_tlas_references_workgroup = 64;

@@ -138,8 +138,16 @@ f32 sward_caster_m_tunable() noexcept;
 // `gfx::k_field_caster_sun_only` — and the flags the frame's bounce sample pass then takes
 // (`gfx::k_gi_step_bounce_mask`, or 0), so the bounce's rays pass the near blades the sun's rays
 // still meet. With the switch off, or the radius 0, both are what they were.
-void sward_casters(gfx::TlasReferenceParams& references) noexcept;
+// `own_records`: the frame traces its picture (`--raster rt`) and keeps the casters in records of
+// their own (R140), the two things G269's coarser cut needs; without them it is never set.
+void sward_casters(gfx::TlasReferenceParams& references, bool own_records) noexcept;
 u32 sward_gi_step_flags(const gfx::TlasReferenceParams& references) noexcept;
+// **A coarser caster for the near blades** (G269; grass-shadows-g249.md, section 9): with a radius,
+// `renderer.sward.caster_error_m` above 0 (off by default) and `own_records`, a camera run's
+// `gfx::CullParams::raster` carries the radius and that error in z and w, which keep a near field
+// instance's coarser cut as its casters, and `sward_casters` sets `gfx::k_field_caster_coarse`
+// for the same frame. Otherwise z and w are 0 and the raster words are what they were.
+Vec4 sward_cull_raster(f32 sw_px, f32 raster_mode, bool own_records) noexcept;
 struct SwardContact {
   f32 length_m = 0.0f;  // 0: off
   u32 steps = 16;

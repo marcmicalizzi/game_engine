@@ -43,9 +43,10 @@ struct TlasReferenceParams {
   uint64_t blas_count;    // uint: the records in `blas_dense`; the ranges clear it every frame
   // Metres: a field-kind instance nearer the eye is met by the lights' rays (G249 candidate d).
   float field_caster_m;
-  uint field_caster_flags;  // k_field_caster_sun_only
+  uint field_caster_flags;  // k_field_caster_sun_only, k_field_caster_coarse
 };
 static const uint k_field_caster_sun_only = 1u;  // gfx::k_field_caster_sun_only
+static const uint k_field_caster_coarse = 2u;    // gfx::k_field_caster_coarse
 static const uint k_ray_mask_bounce = 4u;        // gfx::k_ray_mask_bounce
 
 
@@ -72,11 +73,20 @@ static const uint k_blas_none = 0xffffffffu;  // gfx::k_cluster_blas_none
 uint bounce_bit(uint mask) {
   return (mask & k_ray_mask_caster) != 0u ? (mask | k_ray_mask_bounce) : (mask & ~k_ray_mask_bounce);
 }
-uint record_mask(InstanceDesc instance, float3 from_eye) {
+// **Their own records at a coarser cut** (G269, `k_field_caster_coarse`; cluster_cull.slang,
+// `near_field_casts`, the same test on the same operands): inside the radius the drawn record keeps
+// the mask it has with the radius 0, and the instance's caster record — the cull's coarser cut —
+// takes the caster bit alone, so every light's ray meets that cut instead of the picture's blades,
+// and under the sun's cut the bounce meets neither.
+bool near_field(InstanceDesc instance, float3 from_eye) {
   const uint field = k_instance_untraced | k_instance_shadow_rest;
+  return g_params.field_caster_m > 0.0 && (instance.flags & field) == field &&
+         dot(from_eye, from_eye) < g_params.field_caster_m * g_params.field_caster_m;
+}
+bool coarse_casters() { return (g_params.field_caster_flags & k_field_caster_coarse) != 0u; }
+uint record_mask(InstanceDesc instance, float3 from_eye) {
   const bool sun_only = (g_params.field_caster_flags & k_field_caster_sun_only) != 0u;
-  if (g_params.field_caster_m > 0.0 && (instance.flags & field) == field &&
-      dot(from_eye, from_eye) < g_params.field_caster_m * g_params.field_caster_m) {
+  if (!coarse_casters() && near_field(instance, from_eye)) {
     return sun_only ? (k_ray_mask_all & ~k_ray_mask_bounce) : k_ray_mask_all;
   }
   const uint mask = instance_ray_mask(instance.flags);
@@ -163,13 +173,16 @@ void tlas_references_main(uint3 thread_id : SV_DispatchThreadID) {
     uint* drawn_words = (uint*)(g_params.records + uint64_t(j) * k_record_floats * 4);
     uint* caster_words = (uint*)(g_params.records + uint64_t(i) * k_record_floats * 4);
     const uint drawn_index_mask = drawn_words[k_record_mask_word];
+    const float3 owner_from_eye = instance_from_eye(owner, g_params.eye);
     uint caster_mask = (drawn_index_mask >> 24) != 0u
                            ? (instance_ray_mask(owner.flags) & k_ray_mask_caster)
                            : 0u;
     if ((g_params.field_caster_flags & k_field_caster_sun_only) != 0u) caster_mask = bounce_bit(caster_mask);
+    if ((drawn_index_mask >> 24) != 0u && coarse_casters() && near_field(owner, owner_from_eye)) {
+      caster_mask = k_ray_mask_caster;  // G269: the lights' rays, and the bounce only without the cut
+    }
     caster_words[k_record_mask_word] = (drawn_index_mask & 0xffffffu) | (caster_mask << 24);
     caster_words[k_record_mask_word + 1] = drawn_words[k_record_mask_word + 1];
-    const float3 owner_from_eye = instance_from_eye(owner, g_params.eye);
     float4* caster_rows = (float4*)(g_params.records + uint64_t(i) * k_record_floats * 4);
     caster_rows[0] = float4(owner.rows[0].xyz, owner_from_eye.x);
     caster_rows[1] = float4(owner.rows[1].xyz, owner_from_eye.y);

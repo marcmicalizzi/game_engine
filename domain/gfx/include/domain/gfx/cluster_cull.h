@@ -179,7 +179,10 @@ struct CullParams {
   Vec4 lod;               // x = proj_scale (cot(fov_y/2) * viewport_height / 2), y = threshold_px,
                           // z = LOD selection enabled, w = frustum culling enabled
   Vec4 raster;            // x = projected cluster diameter (px) below which a cluster is software
-                          // rasterized, y = mode (k_raster_*), z and w unused
+                          // rasterized, y = mode (k_raster_*); z and w: G269's near
+                          // field casters (cluster_cull.slang, `near_field_casts`): a
+                          // field-kind instance nearer the eye than z metres keeps a
+                          // caster cut of its own at a world error up to w metres; 0 none
   u32 cluster_count = 0;  // the global cluster array; the dispatch covers pair_count instead
   u32 plane_count = 0;
   u32 count_index = 0;  // which u32 of draw_args counts hardware survivors: 0 for mesh-task

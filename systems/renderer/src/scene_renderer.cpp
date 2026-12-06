@@ -4411,7 +4411,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     cull.foliage_px = frame_foliage_px * cut_view.quality.lod_scale;
     cull.fade = frame_fade;
     cull.fade_turn = fade_turn;
-    cull.raster = Vec4{settings.sw_px, raster_mode, 0.0f, 0.0f};
+    cull.raster = sward_cull_raster(settings.sw_px, raster_mode, ray_path && caster_instances);
     cull.cluster_count = cluster_count;
     cull.count_index = count_index;
     cull.cone_cull = settings.cone ? 1u : 0u;
@@ -5147,7 +5147,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     // And each record's transform, from the instance's cell and this frame's eye (ADR-0053).
     tlas_references.instances = scene.instances.address;
     tlas_references.eye = gpu_eye;
-    sward_casters(tlas_references);  // G249 candidate d and G268's cut, each off by default
+    sward_casters(tlas_references, ray_path && caster_instances);  // G249 (d), G268's cut, G269's
     // A rigid form's instance takes its mesh's structure, built once (renderer.md, "Static
     // structures for rigid forms"): one u64 per mesh, 0 for a mesh with none.
     tlas_references.static_addresses = scene.static_addresses();

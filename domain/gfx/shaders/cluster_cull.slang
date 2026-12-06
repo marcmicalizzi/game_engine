@@ -49,7 +49,8 @@ struct CullParams {
   float4 camera;     // xyz this view's eye in the frame's space, w = znear
   float4 lod;        // x = proj_scale, y = threshold_px, z = lod enabled, w = frustum enabled
   // x = projected cluster diameter in pixels below which a cluster goes to the software
-  // rasterizer; y = mode: 0 everything hardware, 1 everything software, 2 split by x
+  // rasterizer; y = mode: 0 everything hardware, 1 everything software, 2 split by x; z and w the
+  // near field's own casters (G269, `near_field_casts`): the radius and the world error, 0 none
   float4 raster;
   uint cluster_count;
   uint plane_count;
@@ -224,6 +225,22 @@ float fade_split(float geometric, float coverage, bool fading, float threshold, 
   const float ratio = min(over_threshold(geometric, threshold), over_threshold(coverage, foliage));
   if (step_shift) return ratio <= 1.0 - fade ? 0.0 : 1.0;
   return clamp((ratio - (1.0 - fade)) / (2.0 * fade), 0.0, 1.0);
+}
+
+// **The near field's own casters** (G269; docs/experiments/grass-shadows-g249.md, section 9). With
+// `raster.z` above 0, on a camera's run, a field-kind instance (the caster policy's untraced-at-rest
+// pair) whose origin is nearer the eye than `raster.z` metres — tlas_references.slang's test, on
+// the same operands — casts through records of its own at a coarser cut than the picture's: a
+// transition is acceptable to it when the picture's test accepts it **or** its world error (times
+// the instance's largest scale) is at most `raster.w` metres, so the caster cut is the coarser of
+// the picture's and that error's, never a finer one, one cluster on every path of the DAG (the
+// cascades' texel rule, R103, with the world error for the texel). A cluster the picture draws is
+// drawn and casts nothing: the instance's drawn record then carries no caster bit, and a cluster in
+// both cuts in a caster entry too could overfill the instance's slice of the records pass.
+bool near_field_casts(CullParams* params, InstanceDesc instance, float3 from_eye) {
+  const uint field = k_instance_untraced | k_instance_shadow_rest;
+  return params->raster.z > 0.0 && params->cascade == 0 && (instance.flags & field) == field &&
+         dot(from_eye, from_eye) < params->raster.z * params->raster.z;
 }
 
 uint pack_splits(float own, float parent) {
@@ -785,6 +802,8 @@ void cull_instance_pair(CullParams* params, uint pair, uint instance_index, bool
       caster = true;
     }
   }
+  // A pair the picture could draw, of a near field instance with casters of its own (G269).
+  const bool field_cast = !caster && params->casters != 0 && near_field_casts(params, instance, from_eye);
   // The page this cluster's payload is in. Streaming is only ever on together with LOD selection
   // (renderer::resolve_settings forces the cut on with it), because the fallback clause of the
   // drawing rule *is* the LOD test: without a cut there is nothing for a missing page to fall back
@@ -911,19 +930,26 @@ void cull_instance_pair(CullParams* params, uint pair, uint instance_index, bool
       const bool fade = params->fade > 0.0 && params->cascade_error_m == 0.0;
       const bool own_fading = fade && own_cover_error < k_terminal_error;
       const bool parent_fading = fade && parent_cover_error < k_terminal_error;
+      bool drawn = own_ok && !parent_ok;
       if (own_fading || parent_fading) {
         const bool opaque = !pair_masked(params->masks, instance, index);
         split_own = fade_split(own, own_cover, own_fading, own_threshold, own_foliage,
                                params->fade, opaque);
         split_parent = fade_split(parent, parent_cover, parent_fading, parent_threshold,
                                   parent_foliage, params->fade, opaque);
-        if (!(split_own < split_parent)) {
-          if (counting && plain_drawn) count_hidden(params, k_hidden_finer);
+        drawn = split_own < split_parent;
+      }
+      if (!drawn) {
+        if (counting && plain_drawn) count_hidden(params, k_hidden_finer);
+        // The near field's coarser cut (G269, `near_field_casts`): the picture's test or the world
+        // error, on both sides of the transition, and switched at once (no fade band).
+        if (!field_cast || !(own_ok || own_error <= params->raster.w) ||
+            parent_ok || parent_error <= params->raster.w) {
           return;
         }
-      } else if (!(own_ok && !parent_ok)) {
-        if (counting && plain_drawn) count_hidden(params, k_hidden_finer);
-        return;
+        caster = true;
+        split_own = 0.0;
+        split_parent = 1.0;
       }
     } else {
       const float screen_px =
@@ -986,7 +1012,8 @@ void cull_instance_pair(CullParams* params, uint pair, uint instance_index, bool
     if (beyond_caster_horizon(params, center, radius)) return;
     // An instance the policy keeps out of the ray tracing chain (`k_instance_untraced`) casts no
     // traced shadow, so it is no caster: the chain would build it only to have nothing trace it.
-    if ((instance.flags & k_instance_untraced) != 0) return;
+    // Unless it is a near field instance's coarser cut (G269), which its own record casts.
+    if ((instance.flags & k_instance_untraced) != 0 && !field_cast) return;
     if (counting) count_hidden(params, k_hidden_casters);
     Atomic<uint>* count = (Atomic<uint>*)params->caster_count;
     const uint slot = count->add(1);

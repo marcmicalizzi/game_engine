@@ -606,3 +606,66 @@ field instances built a second time at a coarser level of their cluster DAG as c
 (bit 0 alone) while the drawn level stays untraced, measured against this table and walked, which
 is the resolve's files' and the records pass's work together. **G270**: the contact march's steps
 and thickness settled as a pair (32 steps finds nearly twice 16's shadowed pixels), on the walk.
+
+## 9. A coarser caster for the sun's rays (G269)
+
+**Row** G269, batch 86 (2026-12-05). Section 8 found the near blades' shadows cost 3.0 ms on G237's
+meadow at the owner's settings, the resolve's sun rays 1.8 of it and the bounce 1.0, all traversal,
+and G268's cut takes only the bounce's part. This row asks whether the lights' rays could meet a
+coarser level of the near patches' cluster DAG instead of the drawn blades. **The design and the
+count were written before the build**; the measurements are below them.
+
+**The count** (derived, from figures on other pages; the flights' own counts follow). G237's tall
+fescue at 1,024 blades a square metre (`dense`) is three rungs a patch: the near rung's 5,120
+triangles, the coarse ribbons' 3,072 and the cards' 96 at most ([grass kinds](grass-kinds.md)), 214
+clusters in all (section 8's setup). The default patch splits its 66 as 35, 28 and 3, about 37 and 27
+triangles a cluster ([grass sward](grass-sward.md#the-mend-k_sward_version-9)), so the dense patch is
+about 120, 90 and 4. From a standing eye inside 12 m there are about 450 patches (section 8), every one
+drawing its near rung at 4K (the coarse rung takes over at 25 m).
+
+- **What a second level costs.** A caster entry is an entry like a drawn one: a block of the
+  deformed-vertex pool posed every frame (the near blades sway), and a cluster structure built every
+  frame. The coarse ribbons as casters are about 450 x 90 = 40,000 more structures a frame, 54 % on
+  the 75,260 the view builds, which at the chain's 2.22 ms for those is about 1.2 ms if it scales
+  linearly, and the pool poses 60 % more of the near rung's triangles again. The cards are about
+  450 x 4 = 1,800 structures (2.4 %, about 0.05 ms) and 96 triangles a patch.
+- **What it can return.** At most the 2.8 ms the near blades' rays cost. The coarse ribbons keep 60 %
+  of the near rung's triangles in three quarters of its clusters, so their traversal would have to be
+  cheaper than the blades' by more than their own 1.2 ms of build and the posing: **by the count the
+  coarse ribbons do not pay, and the cards are the candidate**, cheap to build, traversed as masked
+  quads (the mask loop, or the micromaps where the bake made them) instead of thousands of 5–8 mm
+  ribbons. Their error is the price: the cards are the patch's impostor, so the shadow is the cards'
+  alpha silhouettes and not the drawn blades' own, and a drawn blade beside a card can take the
+  card's shadow, which no ray offset covers at 0.1 m of error.
+- **The drawn clusters leave the lights' structures.** If they stayed, a ray would meet both and pay
+  more. So inside the radius the drawn record keeps the mask it has with the radius 0 (0xfe, no
+  caster bit) and the instance's own caster record (R140) carries the coarser cut with the caster
+  bit alone (0x01), met by every light's ray and by the bounce (under G268's cut, by no bounce ray),
+  never by the camera.
+
+**The design.** One shortcut, `renderer.sward.caster_error_m` (metres, 0 off), beside
+`renderer.sward.caster_m`, on the ray path and with the casters in records of their own (R140,
+`renderer.rt.caster_instances`, which is off by default: without it the setting does nothing, since
+a caster sharing its instance's structure shares the drawn record's mask too):
+
+- **The cut** (`near_field_casts` in `cluster_cull.slang`): on a camera's run, a pair of a field-kind
+  instance whose origin is inside the radius (tlas_references.slang's test, on the same operands)
+  that the picture does not draw is kept as a caster when its transition is acceptable by the
+  picture's test **or** by its world error being at most the setting, on both sides: the cascades'
+  texel rule (R103) with a world error for the texel. So the caster cut is the coarser of the
+  picture's and the error's, never finer, one cluster on every path, and it switches at once (no
+  fade band). The cards' own error is 0.1 m and the coarse ribbons' 12 mm, so 0.1 or more casts the
+  cards and 0.012 to 0.1 the ribbons; one setting measures both.
+- **A cluster both cuts take is drawn and casts nothing.** Where the picture already draws the cut's
+  cluster (a patch drawn at its cards, a one-level mesh) the drawn record has no caster bit, and the
+  same pair as a caster entry too would let an instance's drawn and caster entries outnumber its
+  clusters, which is the room the records pass gives each instance (`slots`). From a standing eye at
+  4K a patch inside 12 m is never drawn at its cards, so the sward loses nothing to it; a mesh whose
+  coarser level is under the setting casts nothing inside the radius, which the case below holds.
+- **What else follows**: only pairs inside the view's frustum, as (d) (G252 stands); not with
+  streamed cluster pages (the streaming branch of the cut is left as it is); the records pass builds
+  a field-kind instance's casters on the ray path with own records, and refuses any other untraced
+  instance's casters as it always has (R110's case pins that); the top-level pass
+  takes `k_field_caster_coarse` beside the sun-only flag in `TlasReferenceParams::field_caster_flags`
+  (no new field: the block stays 128 bytes), and the cull the radius and the error in
+  `CullParams::raster`'s z and w, which were unused (the block stays 1,856 bytes).
