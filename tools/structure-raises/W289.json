@@ -1,10 +1,10 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W289",
-  "reason": "W289's section: the cut's reads measured before and after, the tree's design and bytes, the bench pair, at a city's density",
-  "date": "2026-12-05",
+  "reason": "W289's section: the cut's reads measured before and after, the tree's design and bytes, the bench pair and the tree's build, at a city's density, and the cases that hold it",
+  "date": "2026-12-06",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/scene_collision.md": 9912
+    "page:docs/subsystems/scene_collision.md": 12789
   }
 }
