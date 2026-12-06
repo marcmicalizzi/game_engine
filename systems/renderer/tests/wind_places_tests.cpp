@@ -956,6 +956,33 @@ void queue_reset() {
   q.permits = 0;
 }
 
+// **Finished out of the plan's order** (the same-bytes case): the small real build, then held
+// until the case names its tile (by its corner) as the next to hand over, so with every tile under
+// way at once the case decides the order the runners finish in, whatever the scheduler does.
+struct Ordered {
+  std::mutex mutex;
+  std::condition_variable cv;
+  i64 next_x = -1, next_z = -1;
+  u32 held = 0;
+};
+Ordered& ordered() {
+  static Ordered o;
+  return o;
+}
+bool ordered_build(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
+                   gfx::WindFieldBuildReport* report, std::string* error) {
+  const bool ok = small_build(d, out, report, error);
+  Ordered& o = ordered();
+  std::unique_lock<std::mutex> lock(o.mutex);
+  ++o.held;
+  o.cv.notify_all();
+  o.cv.wait(lock, [&] { return o.next_x == d.corner_x_mm && o.next_z == d.corner_z_mm; });
+  --o.held;
+  return ok;
+}
+const bool k_ordered_registered =
+    gfx::add_wind_field_builder(gfx::WindFieldBuilder{"ordered", &ordered_build, nullptr});
+
 // A tile's bytes: its corner, cells and blending heights.
 bool same_tile(const gfx::WindFieldTile& a, const gfx::WindFieldTile& b) {
   if (a.corner_x_mm != b.corner_x_mm || a.corner_z_mm != b.corner_z_mm || a.nx != b.nx ||
@@ -988,6 +1015,8 @@ WindFieldOptIn four_tiles(const char* builder) {
 // first"): a tile is a function of its desc alone and is built into its own slot, so the four tiles
 // of a small real build are the same bytes whichever runner built which and in what order. And a
 // tile given back past the bound and built again when the eye returns is the same bytes as before.
+// The order is forced once (the ordered builder: eight runners finishing in the reverse of the
+// plan's order), since the free runs finish out of order only when the scheduler happens to.
 // Counts only: the case waits for `tiles_built`, never a time.
 TEST_CASE("wind places: a field's tiles are the same bytes at 1, 2 and 8 runners") {
   if (gfx::find_wind_field_builder("field") == nullptr) return;
@@ -1021,6 +1050,47 @@ TEST_CASE("wind places: a field's tiles are the same bytes at 1, 2 and 8 runners
       CHECK(same_tile(places.view().tiles[v], first[places.visible_tile(v)]));
     }
   }
+  // Eight runners finishing in the reverse of the corners' order, one tile a frame, whatever the
+  // scheduler would have done: what the loop above sees only when the runners happen to finish out
+  // of order. What holds each runner: the ordered builder, until the case names its corner.
+  {
+    REQUIRE(k_ordered_registered);
+    Ordered& o = ordered();
+    {
+      const std::lock_guard<std::mutex> lock(o.mutex);
+      o.next_x = o.next_z = -1;
+      o.held = 0;
+    }
+    WindPlaces places;
+    std::string error;
+    WindPlacesConfig config;
+    config.workers = 8;
+    REQUIRE(places.start(data, four_tiles("ordered"), &error, config));
+    {
+      std::unique_lock<std::mutex> lock(o.mutex);
+      o.cv.wait(lock, [&] { return o.held == 4u; });
+    }
+    const i64 corners[4][2] = {{512000, 512000}, {0, 512000}, {512000, 0}, {0, 0}};
+    for (u32 i = 0; i < 4; ++i) {
+      {
+        const std::lock_guard<std::mutex> lock(o.mutex);
+        o.next_x = corners[i][0];
+        o.next_z = corners[i][1];
+      }
+      o.cv.notify_all();
+      while (places.tiles_built() < i + 1u)
+        std::this_thread::yield();
+      CHECK(places.frame(static_cast<f64>(i), 0.0));
+      CHECK(places.resident() == i + 1u);
+    }
+    // The last corner first: the plan's last tile arrived first and its first tile last.
+    CHECK(places.visible_tile(0) == 3u);
+    CHECK(places.visible_tile(3) == 0u);
+    for (u32 v = 0; v < 4; ++v) {
+      INFO("finished out of order, tile ", places.visible_tile(v));
+      CHECK(same_tile(places.view().tiles[v], first[places.visible_tile(v)]));
+    }
+  }
   // Given back and built again: one tile kept, two runners; the eye at tile 0, then tile 3, then
   // tile 0 again.
   WindPlaces places;
@@ -1044,6 +1114,11 @@ TEST_CASE("wind places: a field's tiles are the same bytes at 1, 2 and 8 runners
   CHECK(places.resident() == 1u);
   CHECK(places.visible_tile(0) == 3u);
   CHECK(places.evictions() == 1u);
+  // Tile 3's arrival and tile 0's giving back came in one frame (at 3 s, or at 2 s should the solve
+  // have ended inside the frame that moved the eye): the trees ease from the weight that stood
+  // before that frame, 1 or 0.5 after tile 0's arrival at 1 s, never from the 0 the arrival just
+  // reset it to.
+  CHECK(places.weight_before > 0.0f);
   CHECK(places.frame(4.0, 0.0, &at0));
   while (places.tiles_built() < 3u && !places.failed())
     std::this_thread::yield();
@@ -1051,6 +1126,7 @@ TEST_CASE("wind places: a field's tiles are the same bytes at 1, 2 and 8 runners
   CHECK(places.resident() == 1u);
   REQUIRE(places.visible_tile(0) == 0u);
   CHECK(places.evictions() == 2u);
+  CHECK(places.weight_before > 0.0f);
   CHECK(places.tiles_started() == 3u);
   CHECK(same_tile(places.view().tiles[0], first[0]));
 }

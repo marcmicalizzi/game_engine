@@ -746,11 +746,17 @@ bool WindPlaces::frame(f64 world_time_s, f64 wait_s, const WorldPos* eye) {
                       log::field("tiles", descs_.size()));
     }
   }
+  // The trees' ease as it stood before this frame changed the view: an arrival and a tile given
+  // back in one frame (the common case once the view holds `keep`) both ease from it, so it is
+  // read once, before either moves `arrived_s_`.
+  const f32 weight_now = weight(world_time_s);
   // **A tile is seen when it is done**: the tiles finished since the last frame are taken up.
   taking_.clear();
+  bool build_failed = false;  // `build_failed_` is the runners' too: read under the lock only
   {
     const std::lock_guard<std::mutex> lock(mutex_);
-    if (build_failed_) {
+    build_failed = build_failed_;
+    if (build_failed) {
       error_ = build_error_;
     } else {
       for (const u32 t : finished_) {
@@ -761,7 +767,7 @@ bool WindPlaces::frame(f64 world_time_s, f64 wait_s, const WorldPos* eye) {
       report_ = built_report_;
     }
   }
-  if (build_failed_) {
+  if (build_failed) {
     fail(error_);
     stop();
     visible_.clear();
@@ -774,7 +780,7 @@ bool WindPlaces::frame(f64 world_time_s, f64 wait_s, const WorldPos* eye) {
       visible_.push_back(std::move(tiles_[t]));
       visible_of_.push_back(t);
     }
-    weight_before = weight(world_time_s);
+    weight_before = weight_now;
     if (!in_wait) ++late_arrivals_;
     arrived_s_ = in_wait ? world_time_s - k_wind_place_ease_s : world_time_s;
     view_changed = true;
@@ -795,7 +801,7 @@ bool WindPlaces::frame(f64 world_time_s, f64 wait_s, const WorldPos* eye) {
   const u32 before = evictions_;
   evict();
   if (evictions_ != before) {
-    weight_before = weight(world_time_s);
+    weight_before = weight_now;
     arrived_s_ = world_time_s;
     trees_fresh = false;
   }
