@@ -286,3 +286,8 @@ endif()
 # tools/fetch-samples.ps1 fetches into content/samples (through tests/support/test_paths.h). That
 # case is skipped by default, and says so for a sample that is not there.
 target_compile_definitions(engine_renderer_tests PRIVATE ENGINE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+# R299: the two _quad resolve modules are built only with ENGINE_GI_QUAD_SHARE (domain/gfx's
+# CMakeLists.txt), so the renderer embeds them, and the share's device case is compiled, only then.
+# PRIVATE to the two targets, so turning the option over recompiles the renderer and nothing above.
+target_compile_definitions(engine_renderer PRIVATE ENGINE_GI_QUAD_SHARE=$<BOOL:${ENGINE_GI_QUAD_SHARE}>)
+target_compile_definitions(engine_renderer_tests PRIVATE ENGINE_GI_QUAD_SHARE=$<BOOL:${ENGINE_GI_QUAD_SHARE}>)

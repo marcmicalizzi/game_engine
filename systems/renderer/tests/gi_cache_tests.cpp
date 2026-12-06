@@ -1363,7 +1363,9 @@ TEST_CASE("gi cache: a scene moved by whole cells draws the same bytes with the 
 // memory, as the owner runs it. The third picture is the share with its count on
 // (`renderer.gi.quad_count`), which draws the same bytes again and must have shared: groups of
 // four agreed and fewer probes were made than the lanes alone would have, and no agreeing read's
-// shared terms differed in a bit from the lane's own.
+// shared terms differed in a bit from the lane's own. Compiled only where the `_quad` modules are
+// built (ENGINE_GI_QUAD_SHARE, off by default): without them there is no share to hold.
+#if ENGINE_GI_QUAD_SHARE
 TEST_CASE("gi cache: the read shared across a quad draws the same ids and bytes") {
   Gpu gpu;
   if (!gpu.ok) {
@@ -1423,19 +1425,23 @@ TEST_CASE("gi cache: the read shared across a quad draws the same ids and bytes"
     }
   }
 }
+#endif  // ENGINE_GI_QUAD_SHARE
 
 // R299: the read is shared only where the device's fragment stage has the subgroup's ballot and
 // shuffle, by that capability and never by a device's name; without it the switch draws as before.
+// And only where the build has the `_quad` modules (ENGINE_GI_QUAD_SHARE): without them the switch
+// is never set, whatever the device and the tunable say.
 TEST_CASE("gi cache: the read is shared across a quad only where the fragment stage can") {
   const ScopedTunable quad("renderer.gi.quad_share", "true");
   const ScopedTunable count("renderer.gi.quad_count", "true");
+  constexpr bool built = ENGINE_GI_QUAD_SHARE != 0;
   for (const bool can : {false, true}) {
     gfx::DeviceFeatures features;
     features.fragment_subgroup_shuffle = can;
     ResolvedSettings resolved;
     resolve_settings(RenderSettings{}, features, nullptr, resolved);
-    CHECK(resolved.gi_quad == can);
-    CHECK(resolved.gi_quad_count == can);
+    CHECK(resolved.gi_quad == (built && can));
+    CHECK(resolved.gi_quad_count == (built && can));
   }
 }
 TEST_CASE("gi cache: the frames with the cache on make no buffer and allocate as the mode off") {

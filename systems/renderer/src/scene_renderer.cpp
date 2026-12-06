@@ -67,8 +67,10 @@
 #include <shaders/resolve_half_sun.spv.h>
 #include <shaders/tlas_references.spv.h>
 #include <shaders/vertex_expand.spv.h>
+#if ENGINE_GI_QUAD_SHARE  // R299: built only with the CMake option (domain/gfx's CMakeLists.txt)
 #include <shaders/visibility_resolve_rt_quad.spv.h>
 #include <shaders/visibility_resolve_rt_water_terrain_stochastic_quad.spv.h>
+#endif
 #include <texture_feedback.h>
 
 namespace engine::renderer {
@@ -1005,12 +1007,15 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
                         shaders::k_vertex_expand_spirv_size);
   shaders_.add_embedded("fold_args", shaders::k_fold_args_spirv, shaders::k_fold_args_spirv_size);
   add_resolve_modules(shaders_);  // the sixteen, as the early compile has them (early_pipelines.h)
-  // R299: the two with the read of the cache shared across a quad (`resolve_quad_module`).
+  // R299: the two with the read of the cache shared across a quad (`resolve_quad_module`), where
+  // the build has them (ENGINE_GI_QUAD_SHARE); without them `gi_quad` is never set (settings.cpp).
+#if ENGINE_GI_QUAD_SHARE
   shaders_.add_embedded("visibility_resolve_rt_quad", shaders::k_visibility_resolve_rt_quad_spirv,
                         shaders::k_visibility_resolve_rt_quad_spirv_size);
   shaders_.add_embedded("visibility_resolve_rt_water_terrain_stochastic_quad",
                         shaders::k_visibility_resolve_rt_water_terrain_stochastic_quad_spirv,
                         shaders::k_visibility_resolve_rt_water_terrain_stochastic_quad_spirv_size);
+#endif
   shaders_.add_embedded("clas_records", shaders::k_clas_records_spirv,
                         shaders::k_clas_records_spirv_size);
   shaders_.add_embedded("tlas_references", shaders::k_tlas_references_spirv,

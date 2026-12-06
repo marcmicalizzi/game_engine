@@ -357,6 +357,24 @@ pays, the merge question is whether the other six ray-traced combinations get a 
 their own or the share moves behind a specialization constant in the eight; if it does not, the two
 modules and the file go (row R312).
 
+**Built only on request (batch 86).** The two modules are compiled only in a tree configured with
+the CMake option **`ENGINE_GI_QUAD_SHARE`**, off by default (`domain/gfx/CMakeLists.txt`): the
+forest's `_quad` module is 3,378 MiB of slangc and about 440 s (`cmake/shader-costs.txt`), which
+every build of every preset, the GPU server's included, would otherwise pay each time a file the
+resolve includes changes, for a switch that is off. With the option off the renderer embeds
+neither module (`scene_renderer.cpp`), `resolve_settings` never sets `gi_quad` and, where the
+tunable asks for the share, logs `renderer.gi.quad_share not built, the read is each pixel's own`
+at load, so the pipeline takes the base module by name: the same picture, the same pipeline as
+main's. The share's device case is compiled only with the option on; its partner holds the switch
+off without it, on every configuration. The define reaches the renderer and its tests alone
+(`systems/renderer/CMakeLists.txt`, private to both), so turning the option over recompiles the
+renderer and the two modules and nothing else. The structure check counts sixteen resolve
+modules again, since it counts the sources an `engine_shaders()` call names and the two are named
+through a variable set only under the option. To build them, add `-DENGINE_GI_QUAD_SHARE=ON` to a
+preset's configure (`cmake --preset <preset> -DENGINE_GI_QUAD_SHARE=ON` inside Visual Studio's
+developer environment on Windows; `tools/dev.ps1` then keeps the value the tree's cache holds). No
+preset turns it on.
+
 ### The design
 
 **What is shared.** At each level of the walk, a lane finds the level's base cell from its own
