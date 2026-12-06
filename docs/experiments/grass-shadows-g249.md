@@ -723,3 +723,55 @@ minutes for the 14 GB floor), so every figure is an upper bound.
   8.6 %**; B against the ribbons 15.5 % and 5.1 %. Seen at full size, the near ground's streaked
   light between the blades' shadows (the sun is low and ahead) becomes a broad darker band with a
   few blotches, the cards' silhouettes; the mid-ground's grass reads a little lighter.
+
+**With the sun behind** (east, the eye at (-8, 1.7, 0)), A and C only, three pairs after the hold:
+
+| | span | resolve | gi trace | traced primaries | rt chain | structures | board, W |
+|---|---|---|---|---|---|---|---|
+| A1, A2, A3 | 19.75, 20.18, 20.10 | 5.89, 5.92, 5.93 | 1.96, 2.01, 2.00 | 7.46, 7.64, 7.64 | 2.08 | 71,075 | 428, 415, 414 |
+| C1, C2, C3 | **17.43, 17.22, 17.09** | **4.43, 4.48, 4.43** | **1.15, 0.85, 0.85** | 7.59, 7.70, 7.70 | 2.10 | 71,538 | 412, 417, 420 |
+
+- **The saving holds and is larger**: 2.31, 2.97 and 3.01 ms of span a pair, the resolve 1.46 to
+  1.49, the bounce 0.8 to 1.2, for 463 structures and 0.02 ms of chain; the board's watts unmoved.
+- **The picture**: A against C, 25.0 to 31.6 % of the pixels over 8 and 8.9 to 13.2 % over 24. Run
+  to run, this time A is the unsettled one (A1 against A2 13.9 % and 5.4 %) and C the settled one
+  (0.05 %): which side's last frame varies between runs depends on the direction, so a count
+  against one capture is that much uncertain. To the eye at the near blades (the owner's own
+  commands' captures, below): the lit tips stand much as they did, and the blades under them lose
+  the fine shade each blade throws on the next, which comes back as a few broad, softer dark patches.
+
+**Off draws main's bytes.** Main (027a6190, copied out) flown once at A from the west beside the
+tip's three: span 17.66 ms and resolve 5.76 (the tip's A 17.59 to 18.03, 5.72 to 6.02), the same
+75,129 structures, and its capture against the tip's A1 0.01 % of the pixels over 8, under the
+tip's own run-to-run 0.16 %. The driver's statistics of the pipelines the change touches (every
+other pipeline of `cluster_cull`, `clas_records` and `tlas_references` identical): `cull_main` 72
+registers either side, its binary 72,960 to 73,472 bytes, 16 bytes of local memory either side;
+`cull_items_main` 77 to 76 registers, 72,064 to 72,320 bytes; `records_main` 30 registers,
+4,096 to 4,224 bytes; `tlas_references_main` 28 registers, 4,480 to 4,864 bytes. The shader
+compiles (the `.cost` beside each SPIR-V, peak and seconds, before and after): `cluster_cull` 333 MB and 5.5 s, then 333 and 4.8; `tlas_references` 281 and 0.6, then 281 and 0.7; `clas_records` 324 and 1.4, then 296 and 7.7; `clas_records_trail` 297 and 1.6, then 297 and 7.5.
+
+**What it means.** The coarser caster pays: about 2 ms of the 3.0 the near casters cost from the
+west and 2.3 to 3.0 from the east, more than the count's ceiling because the bounce, too, stops
+tracing the drawn blades. What it costs is the look of the sun's shadows close to the eye: the
+cards are the patch's impostor, so the shadow is theirs and not the blades'. Whether that trade is
+the right one is the owner's to judge on a walk; it stays off. The step between the two, a level
+built for the sun's rays (fewer, wider ribbons than the coarse rung, about the cards' cost), is
+G274.
+
+**For the owner's eye** (run offscreen first, every root named, at the tree's `msvc-release`
+binaries; `<bin>` is the folder holding engine-view, `<L>` the local folder). Facing the sun:
+
+```
+<bin>\engine-view.exe --scene <L>\sward\g237-meadow\scene.json --ddc <L>\sward\g237-ddc
+  --materials <L>\staging\v41\materials-b69 --camera-path <L>\coordinator\b85\after-merge\path-west.json
+  --terrain-far 0 --time-of-day 18 --time-rate 0 --width 3840 --height 2160 --raster rt --shadows rt
+  --tunable renderer.gi.mode=bounce --tunable renderer.gi.guide=true --tunable renderer.gi.memory=true
+  --tunable renderer.reconstruction.accumulation=on --tunable renderer.shadow.micromaps=true
+  --tunable renderer.flora.motion=true --tunable renderer.sward.transmission=true
+  --tunable renderer.sward.caster_m=12
+  --tunable renderer.rt.caster_instances=true --tunable renderer.sward.caster_error_m=0.5   # drop this line for off
+```
+
+With the sun behind, `path-east.json` in place of `path-west.json`. Look at the bare ground in the
+near right corner facing the sun (the streaks of light between the blades' shadows) and, with the
+sun behind, at the blades just below the lit tips in the lower third of the picture.
