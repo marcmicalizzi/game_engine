@@ -18,7 +18,7 @@
 # so the sixteen stay the bytes they were. They are built only with ENGINE_GI_QUAD_SHARE, off by
 # default: the forest's is about 3.4 GB and seven minutes of slangc, which every build of every
 # preset would pay each time a file the resolve includes changes, for a switch that is off. Without
-# them `renderer.gi.quad_share` falls back to the base module by name and says so once at load.
+# them `renderer.gi.quad_share` falls back to the base module by name and warns at load.
 option(ENGINE_GI_QUAD_SHARE "Build the two _quad resolve modules (the bounce's read shared across a quad, R299)" OFF)
 set(_gfx_gi_quad_sources "")
 if(ENGINE_GI_QUAD_SHARE)

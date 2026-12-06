@@ -363,8 +363,10 @@ forest's `_quad` module is 3,378 MiB of slangc and about 440 s (`cmake/shader-co
 every build of every preset, the GPU server's included, would otherwise pay each time a file the
 resolve includes changes, for a switch that is off. With the option off the renderer embeds
 neither module (`scene_renderer.cpp`), `resolve_settings` never sets `gi_quad` and, where the
-tunable asks for the share, logs `renderer.gi.quad_share not built, the read is each pixel's own`
-at load, so the pipeline takes the base module by name: the same picture, the same pipeline as
+tunable asks for the share, warns `renderer.gi.quad_share off, the read is each pixel's own` at
+load with the reason (not built; with the option on, a fragment stage with no subgroup shuffle;
+and `create_pipelines` warns for a scene whose combination has no `_quad` module), so the
+pipeline takes the base module by name: the same picture, the same pipeline as
 main's. The share's device case is compiled only with the option on; its partner holds the switch
 off without it, on every configuration. The define reaches the renderer and its tests alone
 (`systems/renderer/CMakeLists.txt`, private to both), so turning the option over recompiles the
