@@ -385,6 +385,9 @@ class TerrainTileSet final : public TerrainLevelSet {
                   std::atomic<i64>& mesh_ns) const;
   // The first time a rebuild leaves tiles empty by the holes, one line saying how many.
   void say_empty();
+  // A change into the frame's list, compacting it first when it is at its reserve.
+  void push_change(const TerrainTile& t);
+  void compact_changes();
 
   // `padding` may be asked from another thread while `update` runs: it takes this, and `update`
   // takes it only to swap the chunk lists.
@@ -417,10 +420,15 @@ class TerrainTileSet final : public TerrainLevelSet {
   TerrainRingLayout layout_;
   // The frame's: the tiles the world holds (tile → ring) and what changed since the last rebuild
   // was asked for, which `prepare` hands to the worker (`taken_`).
+  // The four are reserved at the build from `most_held_`, the most tiles the ring can hold (the
+  // held map and a change list twice that), so no hand-over grows one (F28); `push_change` compacts
+  // a full change list.
   HashMap<u64, u8> held_;
   HashMap<u64, u8> incoming_;  // set_tiles' scratch
   Vector<TerrainTile> changes_;
   Vector<TerrainTile> taken_;
+  u32 most_held_ = 0;
+  bool changes_full_said_ = false;
   // The worker's: the held tiles as of the last rebuild, every drawn tile's level and place in
   // its level's list (level << 24 | index), each level's count and the tiles its window leaves
   // out; and its scratch. `building_` is the whole rebuild's list.

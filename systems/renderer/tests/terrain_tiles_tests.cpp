@@ -9,6 +9,7 @@
 // the time-lapse across tiles — is terrain_tiles_gpu_tests.cpp, where the terrain capability is.
 #include <core/containers/hash_map.h>
 #include <core/hash/hash.h>
+#include <core/memory/memory.h>
 #include <domain/geometry/cluster_file.h>
 #include <domain/geometry/cluster_lod.h>
 #include <domain/gfx/cluster_cull.h>
@@ -613,6 +614,119 @@ TEST_CASE("world tiles: a rebuild of what changed draws what a whole build draws
   CHECK(rebuilds > 30);
   // A third of a tile's step changes a band of tiles, never the whole set.
   CHECK(most_built < held.size() / 2);
+}
+
+namespace {
+
+// The world's events between two first-fill sets, as `world::DrawnTiles` hands them over: what
+// entered or changed ring, then what left.
+void ring_events(const Vector<TerrainTile>& held, const Vector<TerrainTile>& next,
+                 Vector<TerrainTile>& out) {
+  out.clear();
+  for (const TerrainTile& n : next) {
+    bool same = false;
+    for (const TerrainTile& h : held)
+      same = same || (h.x == n.x && h.z == n.z && h.ring == n.ring);
+    if (!same) out.push_back(n);
+  }
+  for (const TerrainTile& h : held) {
+    bool still = false;
+    for (const TerrainTile& n : next)
+      still = still || (h.x == n.x && h.z == n.z);
+    if (!still) out.push_back(TerrainTile{h.x, h.z, k_tile_gone});
+  }
+}
+
+}  // namespace
+
+TEST_CASE("world tiles: no hand-over grows a list on the frame's thread") {
+  // Roadmap F28 (renderer.md, "The frame loop allocates nothing"): what the frame's thread does
+  // with the world's tiles — `change_tiles`, `next_layout`, and `prepare`, which hands the changes
+  // to the worker by swapping two lists — allocates nothing from the first hand-over on, whichever
+  // list each swap leaves the frame and however many hand-overs come before the worker takes them.
+  // The rebuild itself is the worker's (`update`), and is left out of the count. With no reserve,
+  // the first change after the first swap grew the list the swap gave the frame (a meadow walk's
+  // frame 12, 2026-12-05).
+  const TerrainDesc grid = grid_desc();
+  const TerrainTilesDesc t = small_tiles();
+  TerrainTileSet set;
+  std::string error;
+  REQUIRE_MESSAGE(set.build(grid, t, k_waves, ground_at(1.0f, 2.0f), nullptr, &error), error);
+  Vector<TerrainTile> held;
+  terrain_tiles_round(t, ground_at(1.0f, 2.0f), held);
+  Vector<TerrainTile> next;
+  Vector<TerrainTile> changes;
+  u64 allocations = 0;
+  u32 handed = 0;
+  u32 rebuilds = 0;
+  // A walk across 20 tiles in steps of a third of one; the worker takes the changes every third
+  // hand-over that changed anything, so the frame's list holds one hand-over's or three, on either
+  // side of a swap.
+  for (u32 step = 1; step <= 60; ++step) {
+    const f32 x = 1.0f + static_cast<f32>(step) * t.tile_size / 3.0f;
+    const f32 z = 2.0f + 30.0f * std::sin(static_cast<f32>(step) * 0.07f);
+    terrain_tiles_round(t, ground_at(x, z), next);
+    ring_events(held, next, changes);
+    std::swap(held, next);
+    const u64 before = mem::allocations_on_thread();
+    const bool changed =
+        set.change_tiles(std::span<const TerrainTile>(changes.data(), changes.size()));
+    const TerrainRingLayout target = set.next_layout(ground_at(x, z), set.layout());
+    const bool take = changed && ++handed % 3 == 0 && !(target == set.layout());
+    if (take) set.prepare(target);
+    allocations += mem::allocations_on_thread() - before;
+    if (!take) continue;
+    u32 moved = 0;
+    REQUIRE_MESSAGE(set.update(ground_at(x, z), 0.0, target, {}, nullptr, moved, &error), error);
+    ++rebuilds;
+  }
+  MESSAGE(handed << " hand-overs that changed tiles, " << rebuilds << " rebuilds, " << allocations
+                 << " allocations on the frame's side");
+  CHECK(rebuilds > 5);
+  CHECK(allocations == 0);
+
+  // A worker that takes nothing for 200 hand-overs of a camera going back and forth by a third of a
+  // tile: the same tiles change ring again and again, past the list's reserve (twice the tiles the
+  // ring can hold, under four first fills here), which the list compacts in place, and the rebuild
+  // that takes them at last draws what a whole build does.
+  u64 lagging = 0;
+  u64 entries = 0;
+  f32 x = 2.0f;
+  for (u32 step = 0; step < 200; ++step) {
+    x = step % 2 == 0 ? 2.0f + t.tile_size / 3.0f : 2.0f;
+    terrain_tiles_round(t, ground_at(x, 5.0f), next);
+    ring_events(held, next, changes);
+    std::swap(held, next);
+    entries += changes.size();
+    const u64 before = mem::allocations_on_thread();
+    (void)set.change_tiles(std::span<const TerrainTile>(changes.data(), changes.size()));
+    lagging += mem::allocations_on_thread() - before;
+  }
+  MESSAGE(entries << " changes handed over with no rebuild, against a first fill of "
+                  << held.size());
+  REQUIRE(entries > 4 * static_cast<u64>(held.size()));  // the premise: past the reserve
+  CHECK(lagging == 0);
+  const TerrainRingLayout target = set.next_layout(ground_at(x, 5.0f), set.layout());
+  set.prepare(target);
+  u32 moved = 0;
+  REQUIRE_MESSAGE(set.update(ground_at(x, 5.0f), 0.0, target, {}, nullptr, moved, &error), error);
+  TerrainTileSet whole;
+  REQUIRE_MESSAGE(whole.build(grid, t, k_waves, ground_at(x, 5.0f), nullptr, &error), error);
+  u32 differ = 0;
+  u32 drawn = 0;
+  u32 whole_drawn = 0;
+  for (u32 l = 1; l < whole.level_count(); ++l) {
+    drawn += set.chunks(l).size();
+    whole_drawn += whole.chunks(l).size();
+    for (const TerrainChunk& c : whole.chunks(l)) {
+      u32 level = 0;
+      u32 index = 0;
+      if (!set.find(c.i, c.j, level, index) || level != l || set.chunks(l)[index].key != c.key)
+        ++differ;
+    }
+  }
+  CHECK(differ == 0);
+  CHECK(drawn == whole_drawn);
 }
 
 TEST_CASE("world tiles: a set's keys, rebuilds, windows and what it withholds") {

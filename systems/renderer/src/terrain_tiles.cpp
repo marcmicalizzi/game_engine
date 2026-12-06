@@ -418,6 +418,21 @@ namespace {
 const scene_gen::TerrainHoles* holes_of(const TerrainDesc* desc) noexcept {
   return desc != nullptr && !desc->holes.empty() ? &desc->holes : nullptr;
 }
+
+// The tiles world ring `ring` can hold, counted with the camera anywhere in its tile: those whose
+// centre is within its radius past its hysteresis and a tile's half-diagonal. What a level reserves
+// slots for, and over the rings the most tiles the world holds at once.
+u64 ring_reach_tiles(const TerrainTilesDesc& tiles, u32 ring) noexcept {
+  const f64 reach =
+      static_cast<f64>(tiles.radius[ring]) * (1.0 + static_cast<f64>(tiles.hysteresis)) + 0.7072;
+  const i32 span = static_cast<i32>(std::ceil(reach)) + 1;
+  u64 count = 0;
+  for (i32 i = -span; i <= span; ++i) {
+    for (i32 j = -span; j <= span; ++j)
+      count += std::hypot(static_cast<f64>(i), static_cast<f64>(j)) <= reach ? 1u : 0u;
+  }
+  return count;
+}
 }  // namespace
 
 u64 terrain_tile_key(const TerrainTileMeshSpec& spec) noexcept {
@@ -886,7 +901,7 @@ bool TerrainTileSet::set_tiles(std::span<const TerrainTile> tiles) {
     const u8* held = held_.find_value(key);
     if (held != nullptr && *held == t.ring) continue;
     held_.insert_or_assign(key, t.ring);
-    changes_.push_back(t);
+    push_change(t);
   }
   for (u32 k = 0; k < held_.size();) {
     const u64 key = held_.key_at(k);
@@ -894,7 +909,7 @@ bool TerrainTileSet::set_tiles(std::span<const TerrainTile> tiles) {
       ++k;
       continue;
     }
-    changes_.push_back(tile_of(key, k_tile_gone));
+    push_change(tile_of(key, k_tile_gone));
     held_.erase(key);  // the map compacts: the next key is at k
   }
   if (changes_.size() == before) return false;
@@ -914,16 +929,51 @@ bool TerrainTileSet::change_tiles(std::span<const TerrainTile> changes) {
       if (held != nullptr && *held == t.ring) continue;
       held_.insert_or_assign(key, t.ring);
     }
-    changes_.push_back(t);
+    push_change(t);
     changed = true;
   }
   if (changed) ++generation_;
   return changed;
 }
 
+void TerrainTileSet::push_change(const TerrainTile& t) {
+  if (changes_.size() == changes_.capacity() && most_held_ > 0) compact_changes();
+  changes_.push_back(t);
+}
+
+// The frame's change list at its reserve: hand-overs that came while the worker still had the last
+// rebuild (a window whose worker lags several of them). A tile named more than once keeps its first
+// place and its last ring, which is all a rebuild reads of it (`rebuild_changes` asks a touched
+// tile's key once, from its ring before the rebuild, and takes its last ring), so the rebuild is
+// the same; only a ring a tile held between two hand-overs is gone, which no layout needs. In place
+// and quadratic in the list, so it costs only when the list is full. A list still full after it —
+// more distinct tiles changed than the ring can hold twice over — grows, with one warning.
+void TerrainTileSet::compact_changes() {
+  u32 kept = 0;
+  for (u32 i = 0; i < changes_.size(); ++i) {
+    const TerrainTile t = changes_[i];
+    u32 k = 0;
+    while (k < kept && (changes_[k].x != t.x || changes_[k].z != t.z))
+      ++k;
+    if (k < kept) {
+      changes_[k].ring = t.ring;
+    } else {
+      changes_[kept++] = t;
+    }
+  }
+  changes_.resize(kept);
+  if (kept == changes_.capacity() && !changes_full_said_) {
+    changes_full_said_ = true;
+    ENGINE_LOG_WARN(log_renderer, "world tiles: more tiles changed between rebuilds than reserved",
+                    log::field("changes", kept), log::field("most_held", most_held_));
+  }
+}
+
 void TerrainTileSet::prepare(const TerrainRingLayout& target) {
   (void)target;
-  // The changes since the last rebuild are the worker's from here; both lists keep their room.
+  // The changes since the last rebuild are the worker's from here. Both lists were reserved at the
+  // build for every change the ring can hand over (`most_held_`), so the frame's is never left the
+  // smaller one to grow again.
   std::swap(taken_, changes_);
   changes_.clear();
 }
@@ -1081,9 +1131,25 @@ bool TerrainTileSet::build(const TerrainDesc& terrain, const TerrainTilesDesc& t
   }
   Vector<TerrainTile> first;
   terrain_tiles_round(tiles, camera, first);
+  // **No hand-over grows a list on the frame's thread** (F28; renderer.md, "The frame loop
+  // allocates nothing"): the held tiles and the two change lists that take turns (`changes_` the
+  // frame's, `taken_` the worker's, swapped by `prepare`) are reserved here for the most tiles the
+  // ring can hold, and the held tiles and a change list for twice that: one hand-over can let every
+  // held tile go and take as many in, and names what entered before what left, so for a moment the
+  // map holds both. Never for what a flight reached. With no reserve in either change list, a swap
+  // left the frame the smaller one, which grew again at the next change.
+  most_held_ = 0;
+  for (u32 r = 0; r < tiles.ring_count; ++r)
+    most_held_ = std::max(most_held_, static_cast<u32>(ring_reach_tiles(tiles, r)));
+  most_held_ = std::max(most_held_, static_cast<u32>(first.size()));
   held_.clear();
+  held_.reserve(2 * most_held_);
+  incoming_.reserve(most_held_);
   changes_.clear();
+  changes_.reserve(2 * most_held_);
   taken_.clear();
+  taken_.reserve(2 * most_held_);
+  changes_full_said_ = false;
   generation_ = 0;
   set_tiles(std::span<const TerrainTile>(first.data(), first.size()));
   changes_.clear();  // the first fill is built whole, below
@@ -1111,16 +1177,7 @@ bool TerrainTileSet::build(const TerrainDesc& terrain, const TerrainTilesDesc& t
       const u64 side = static_cast<u64>(2 * half_mm_[level] / far_tile_mm_[level]);
       most_tiles = side * side - (level < far_ ? (side / 2) * (side / 2) : 0u);
     } else {
-      const f64 reach =
-          static_cast<f64>(tiles.radius[ring]) * (1.0 + static_cast<f64>(tiles.hysteresis)) +
-          0.7072;
-      const i32 span = static_cast<i32>(std::ceil(reach)) + 1;
-      for (i32 i = -span; i <= span; ++i) {
-        for (i32 j = -span; j <= span; ++j) {
-          const f64 d = std::hypot(static_cast<f64>(i), static_cast<f64>(j));
-          if (d <= reach) ++most_tiles;
-        }
-      }
+      most_tiles = ring_reach_tiles(tiles, ring);
     }
     u32 clusters = 0;
     u64 vertices = 0;

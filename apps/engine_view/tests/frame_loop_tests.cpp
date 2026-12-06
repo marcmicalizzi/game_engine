@@ -731,6 +731,92 @@ TEST_CASE("frame loop: a streamed world's swaying trees round a standing camera 
   CHECK(stood.allocations == 0);
   CHECK(stood.buffers == 0);
 }
+
+// Roadmap F28 (renderer.md, "The frame loop allocates nothing"): a walker's eye over a sward on the
+// ground drawn from the world's tiles (`--terrain-tiles`; a millimetre provider, which Waves is
+// not), across three 16 m tiles in the inner ring. A frame a tile or a patch arrived in — the world
+// built a placements tile or wrote a table slot, the instance table copied slots, the ground built
+// or let go a chunk — is told from the others by the frame's own record; in the second flight no
+// other frame allocates or makes a buffer. **No worker decides which frame a tile lands in**: the
+// placements are built inside the frame's update (`world.placements.max_builds=0`), and an
+// offscreen frame waits for the ground's rebuild, so the flight is a function of its frames.
+TEST_CASE("frame loop: a walk over a sward on the world's tiles allocates only as tiles arrive" *
+          doctest::skip()) {
+  const test::TempDir tmp("engine_view_frame_loop_sward_walk");
+  const std::string sward =
+      R"({"species":"sward","sward":{"species":"perennial_ryegrass","blades_m2":192,"density":0.5,)"
+      R"("tillers_per_clump":4,"leaves_per_tiller":3,"clumpiness":0.6,"seed":8801,)"
+      R"("triangle_budget":2400,"card_px":32}})";
+  REQUIRE(io::write_file(tmp.file("sward.flora.json"), sward) == io::Status::Ok);
+  const std::string scene =
+      R"({"format":"engine.scene.v1","name":"frame-loop-sward-walk",)"
+      R"("terrain":{"size":65,"extent":400,"seed":7,"dune_height":0.3,"dune_wavelength":60,)"
+      R"("generator":"Dunes"},)"
+      R"("meshes":[{"name":"sward","path":"sward.flora.json"}],)"
+      R"("scatters":[{"mesh":0,"center":[0,0,0],"radius_min":0.5,"radius_max":60,"count":400,)"
+      R"("seed":21}],)"
+      R"("world":{"tile_size":16,"rings":[{"radius":1.5},{"radius":3}]}})";
+  REQUIRE(io::write_file(tmp.file("walk.json"), scene) == io::Status::Ok);
+  // 48.7 m at 1.4 m/s, the eye 1.7 m over the ground, looking 10 m ahead along the walk.
+  const std::string path =
+      R"({"format":"engine.camera-path.v1","name":"walk","fps":30,"keys":[)"
+      R"({"time":0,"position":[-24,1.7,4],"ground":true,"target":[-14,0.3,2.36],)"
+      R"("target_ground":true},)"
+      R"({"time":34.8,"position":[24,1.7,-4],"ground":true,"target":[34,0.3,-5.64],)"
+      R"("target_ground":true}]})";
+  REQUIRE(io::write_file(tmp.file("path.json"), path) == io::Status::Ok);
+  const Flown flown =
+      fly(tmp, "sward-walk", tmp.file("walk.json"), tmp.file("path.json"),
+          {"--terrain-tiles", "--terrain-far", "0", "--tunable", "renderer.flora.motion=true",
+           "--tunable", "world.placements.max_builds=0"});
+  if (!flown.ran) return;
+  std::string text;
+  REQUIRE(io::read_file(tmp.file("sward-walk.jsonl"), text) == io::Status::Ok);
+  std::istringstream lines(text);
+  u32 frames = 0;
+  u32 arrivals[2] = {0, 0};
+  u64 at_arrivals = 0;
+  u64 outside = 0;
+  u64 outside_buffers = 0;
+  std::string listed;
+  for (std::string line; std::getline(lines, line);) {
+    if (line.empty()) continue;
+    JsonValue v;
+    REQUIRE(parse_json(line, v).ok);
+    if (v.find("format") != nullptr) continue;  // the summary
+    const u64 repeat = number(v, "repeat");
+    REQUIRE(repeat < 2);
+    const bool arrival = field(v, "world", "tiles_built") > 0 ||
+                         field(v, "world", "slots_written") > 0 || count(v, "table_slots") > 0 ||
+                         field(v, "terrain", "chunks_built") > 0 ||
+                         field(v, "terrain", "chunks_dropped") > 0;
+    arrivals[repeat] += arrival ? 1u : 0u;
+    if (repeat == 0) continue;  // the warm-up flight: reported by `fly`, not asserted
+    ++frames;
+    const u64 a = count(v, "allocations");
+    const u64 b = count(v, "buffers");
+    if (arrival) {
+      at_arrivals += a;
+      continue;
+    }
+    outside += a;
+    outside_buffers += b;
+    if (a > 0 || b > 0) {
+      listed += (listed.empty() ? "" : ", ") + std::string("frame ") +
+                std::to_string(number(v, "frame")) + ": " + std::to_string(a) + " allocations, " +
+                std::to_string(b) + " buffers";
+    }
+  }
+  MESSAGE("second flight: " << arrivals[1] << " of " << frames << " frames with an arrival, "
+                            << at_arrivals << " allocations in them; " << outside
+                            << " allocations and " << outside_buffers << " buffers outside them");
+  CHECK(frames == k_frames);
+  // The premise: tiles came and went in both flights, so the second is not a standing camera's.
+  CHECK(arrivals[0] > 0);
+  CHECK(arrivals[1] > 0);
+  CHECK_MESSAGE(outside == 0, listed << '\n' << flown.allocation_sites);
+  CHECK(outside_buffers == 0);
+}
 #endif  // ENGINE_VIEW_TESTS_FLORA
 #endif  // ENGINE_VIEW_WORLD
 

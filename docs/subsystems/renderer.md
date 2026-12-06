@@ -5954,6 +5954,15 @@ a new one joins `GpuScene::reserve_shift_lists` (by the slot) or `TileLayout::re
 by the slot, and `tile layout: no grouping of changes grows a list past its declared tiles` those
 by the block, with no device.
 
+**The world's ground tiles keep that rule too** (2026-12-05, F28). `TerrainTileSet::build` reserves
+the held tiles and the two change lists `prepare` swaps with the rebuild's worker from the most
+tiles the outermost ring reaches (twice it, since one hand-over can name every held tile leaving
+and as many entering), and a change list at its reserve is compacted in place, a tile keeping its
+first place and its last ring. `world tiles: no hand-over grows a list on the frame's thread`
+holds it with no device, and `engine_view.frame_loop`'s walk over a sward on the world's tiles
+tells an arrival from a per-frame path by the frame's own record. What a meadow walk still grows is
+roadmap F41 ([meadow walk](../experiments/meadow-walk-allocations-2026-12-05.md)).
+
 In debug builds, every counted submission captures up to 64 distinct allocation stacks (16 return
 addresses, count and requested bytes per stack) in caller-owned storage. `FlightBookkeeping`
 pauses capture as it excludes its allocations from the metric; submission-list and frame-record
