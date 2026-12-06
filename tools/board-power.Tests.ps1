@@ -186,24 +186,46 @@ try {
   }
 
   Write-Host 'tools/flythrough.ps1 with the watts'
-  # A stand-in engine-view: flies for three seconds, then prints a summary whose one measured window
-  # is its last two (the reduction reads the second of them and 250 ms after). With `--benchmark
-  # <file>` (frame-budget's flights) it writes the summary there too.
+  # A stand-in engine-view: flies, then prints a summary with one measured window. With a sampler
+  # beside it the window is closed by the lines it needs and not by a clock, as the sampler's own
+  # case above is. It used to fly three seconds and call its last two the window, which needs the
+  # stand-in sampler's pwsh to start within about two and a half seconds of the tool asking for it:
+  # at batch 86's gate, three suites side by side, one copy of this test found the flight over
+  # before its sampler had five lines in the window. ENGINE_BOARD_POWER_TEST_VIEW_CSV is this
+  # test's own hook, read by the stand-in alone and by no tool: the file the flight's sampler
+  # writes. The window opens once that file has a line and closes once eight are on disk stamped
+  # past its first second (which the reduction leaves out), each wait capped at a minute. With no
+  # sampler (the hook empty) it flies three seconds and the window is its last two. With
+  # `--benchmark <file>` (frame-budget's flights) it writes the summary there too.
   $view = Join-Path $scratch 'view-stub.ps1'
   @(
-    'Start-Sleep -Milliseconds 3000'
-    '$end = [DateTimeOffset]::Now.ToUnixTimeMilliseconds()'
+    '$csv = $env:ENGINE_BOARD_POWER_TEST_VIEW_CSV'
+    '$now = { [DateTimeOffset]::Now.ToUnixTimeMilliseconds() }'
+    '$after = { param([long]$ms)'
+    '  try {'
+    '    $fs = [IO.File]::Open($csv, ''Open'', ''Read'', ''ReadWrite'')'
+    '    try { $text = ([IO.StreamReader]::new($fs)).ReadToEnd() } finally { $fs.Dispose() }'
+    '  } catch { return 0 }'
+    '  @($text -split "`n" | Where-Object { $_ -match ''^(\d{4}/\d\d/\d\d \d\d:\d\d:\d\d\.\d{3}),'' -and'
+    '      ([DateTimeOffset][datetime]::ParseExact($Matches[1], ''yyyy/MM/dd HH:mm:ss.fff'', [Globalization.CultureInfo]::InvariantCulture)).ToUnixTimeMilliseconds() -gt $ms }).Count'
+    '}'
+    '$wait = { param([long]$ms, [int]$n) $sw = [Diagnostics.Stopwatch]::StartNew(); while ((& $after $ms) -lt $n -and $sw.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 50 } }'
+    'if ($csv) { & $wait 0 1; $start = & $now; & $wait ($start + 1000) 8; $end = & $now }'
+    'else { Start-Sleep -Milliseconds 3000; $end = & $now; $start = $end - 2000 }'
     '$s = [ordered]@{ format = ''engine.flythrough.v1''; views = ''single''; frames = 10; repeats = 1; quiet = $true; device = ''Test GPU 9000'''
     '  gpu_ms = @{ total = @{ median = 2.0; p95 = 2.1; p99 = 2.2 }; cull = @{ median = 0.1 }; hw = @{ median = 0.5 }; sw = @{ median = 0.0 }; hiz = @{ median = 0.0 }; resolve = @{ median = 1.0 }; rt = @{ median = 0.0 } }'
-    '  visible_pairs = @{ median = 10 }; measured = @(@{ repeat = 0; start_unix_ms = $end - 2000; end_unix_ms = $end }) }'
+    '  visible_pairs = @{ median = 10 }; measured = @(@{ repeat = 0; start_unix_ms = $start; end_unix_ms = $end }) }'
     '$line = $s | ConvertTo-Json -Depth 6 -Compress'
     '$i = [array]::IndexOf($args, ''--benchmark''); if ($i -ge 0) { $line | Set-Content $args[$i + 1] }'
     '$line'
     'exit 0'
   ) | Set-Content $view
   $flyOut = Join-Path $scratch 'fly'
-  & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'flythrough.ps1') -Exe $view -Resolutions 640x360 -Occlusion on -WaitQuiet 0 -Out $flyOut *> $null
-  $code = $LASTEXITCODE
+  $env:ENGINE_BOARD_POWER_TEST_VIEW_CSV = Join-Path $flyOut 'substitute-640x360-occlusion-on.power.csv'
+  try {
+    & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'flythrough.ps1') -Exe $view -Resolutions 640x360 -Occlusion on -WaitQuiet 0 -Out $flyOut *> $null
+    $code = $LASTEXITCODE
+  } finally { $env:ENGINE_BOARD_POWER_TEST_VIEW_CSV = '' }
   $summary = @(Get-Content (Join-Path $flyOut 'summary.json') -Raw | ConvertFrom-Json)[0]
   Test-That 'the run succeeds and its summary carries the watts of its measured frames' {
     $code -eq 0 -and $summary.board_power.count -ge 5 -and $summary.board_power.watts.median -ge 300 -and -not $summary.board_power.absent
@@ -265,6 +287,7 @@ try {
     foreach ($mode in @('', '1')) {
       $env:ENGINE_BOARD_POWER = $mode
       $liveOut = Join-Path $scratch "live-$(if ($mode) { 'on' } else { 'off' })"
+      $env:ENGINE_BOARD_POWER_TEST_VIEW_CSV = if ($mode) { Join-Path $liveOut 'scene-1080p.power.csv' } else { '' }
       $null = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'frame-budget.ps1') -Budget $budgetFile -Exe $view -AnyDevice -FrameCpu free -WaitQuiet 0 -Out $liveOut 2>&1
       $j = @(Get-Content (Join-Path $liveOut 'report.json') -Raw | ConvertFrom-Json)[0]
       $stubs = (Get-Stubs).Count
@@ -279,7 +302,7 @@ try {
         }
       }
     }
-  } finally { $env:ENGINE_GPU_LOCK = $savedLock; $env:ENGINE_BOARD_POWER = $savedBp }
+  } finally { $env:ENGINE_GPU_LOCK = $savedLock; $env:ENGINE_BOARD_POWER = $savedBp; $env:ENGINE_BOARD_POWER_TEST_VIEW_CSV = '' }
 } finally {
   $env:ENGINE_BOARD_POWER_SMI = $savedSmi
   Remove-Item -Recurse -Force -LiteralPath $scratch -ErrorAction SilentlyContinue
