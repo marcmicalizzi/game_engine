@@ -641,7 +641,13 @@ drawing its near rung at 4K (the coarse rung takes over at 25 m).
   more. So inside the radius the drawn record keeps the mask it has with the radius 0 (0xfe, no
   caster bit) and the instance's own caster record (R140) carries the coarser cut with the caster
   bit alone (0x01), met by every light's ray and by the bounce (under G268's cut, by no bounce ray),
-  never by the camera.
+  never by the camera. **Every ray that traces the caster bit meets it**, not the lights' alone: the
+  bounce's rays and its samples round the eye (stage 4) without G268's cut, the reflections' and
+  the refractions' rays (`trace_scene_hit`: a surface's, a pane's, the water's), and the reference
+  path tracer's shadow and bounce rays. Under (d) alone they met the drawn blades, so near the eye a
+  reflection or a bounce now meets the cards too. Only the camera's rays (0xfa: the ray path's
+  primaries and its tie scan, the path tracer's first ray) never meet it; the far field's own
+  structure and the micromap probe's test structure hold no such record.
 
 **The design.** One shortcut, `renderer.sward.caster_error_m` (metres, 0 off), beside
 `renderer.sward.caster_m`, on the ray path and with the casters in records of their own (R140,
@@ -649,7 +655,9 @@ drawing its near rung at 4K (the coarse rung takes over at 25 m).
 a caster sharing its instance's structure shares the drawn record's mask too):
 
 - **The cut** (`near_field_casts` in `cluster_cull.slang`): on a camera's run, a pair of a field-kind
-  instance whose origin is inside the radius (tlas_references.slang's test, on the same operands)
+  instance (one whose caster policy, read from its asset's species, is untraced and casts its rest
+  pose: `k_instance_untraced` and `k_instance_shadow_rest` together, whatever made the asset; the
+  list of who carries it today is `tlas_references.slang`'s, the same key (d) and G268 use) whose origin is inside the radius (tlas_references.slang's test, on the same operands)
   that the picture does not draw is kept as a caster when its transition is acceptable by the
   picture's test **or** by its world error being at most the setting, on both sides: the cascades'
   texel rule (R103) with a world error for the texel. So the caster cut is the coarser of the
@@ -662,6 +670,10 @@ a caster sharing its instance's structure shares the drawn record's mask too):
   clusters, which is the room the records pass gives each instance (`slots`). From a standing eye at
   4K a patch inside 12 m is never drawn at its cards, so the sward loses nothing to it; a mesh whose
   coarser level is under the setting casts nothing inside the radius, which the case below holds.
+  The rungs' distances follow the picture's resolution and LOD threshold: at 1080p the coarse
+  ribbons take over at about half of 4K's 25 m, so with an error between the ribbons' and the
+  cards' a patch near a 12 m radius drawn at its ribbons would cast nothing (the cards' setting
+  keeps it casting); the flights below are 4K only.
 - **What else follows**: only pairs inside the view's frustum, as (d) (G252 stands); not with
   streamed cluster pages (the streaming branch of the cut is left as it is); the records pass builds
   a field-kind instance's casters on the ray path with own records, and refuses any other untraced
@@ -736,7 +748,14 @@ minutes for the 14 GB floor), so every figure is an upper bound.
 - **The picture**: A against C, 25.0 to 31.6 % of the pixels over 8 and 8.9 to 13.2 % over 24. Run
   to run, this time A is the unsettled one (A1 against A2 13.9 % and 5.4 %) and C the settled one
   (0.05 %): which side's last frame varies between runs depends on the direction, so a count
-  against one capture is that much uncertain. To the eye at the near blades (the owner's own
+  against one capture is that much uncertain. **It is not the sway**: the world clock is stepped by
+  the frame, so every capture is the same pose (`world_time_s` 3.983 s at the captured frame 239 in
+  every flight's record, each flight `deterministic`); what moves it was not found (the second
+  read, 2026-12-06: C1's bounce traced at another level from C2's and C3's, 1.15 against 0.85 ms,
+  as R323's two-moded sample, yet the west's C2 and C3 differ by 9 % at the same 1.18). So every A
+  against C count, both directions, is an upper bound on what the cut changes, by up to the
+  run-to-run figure of its direction, and the bounce's saving from the east is 0.8 or 1.1 ms by the
+  level its process took. To the eye at the near blades (the owner's own
   commands' captures, below): the lit tips stand much as they did, and the blades under them lose
   the fine shade each blade throws on the next, which comes back as a few broad, softer dark patches.
 
