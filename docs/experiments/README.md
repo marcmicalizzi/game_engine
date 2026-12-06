@@ -289,6 +289,8 @@ Tree expansion: [species profiles](tree-species-expansion.md) and [season design
 
 [T253: the pair's floor](budget-pair-floor-2026-12-03.md) flies one gated binary against itself, A B B A, for every budget run on a busy night, twice hours apart, and says how far apart its medians and p99s land: the floor a pair of two binaries is judged by, and whether a p99 can be held by one.
 
+[T230: what sampling the card's other users costs a budget flight](gpu-share-sampler-cost-2026-12-05.md) flies `-GpuShare` against without in three interleaved pairs on two budget runs and finds it not shown free: the light run's frame thread dearer sampled, a heavy run's total p99 higher in each pair, and no slow GPU frame that follows a look.
+
 [T197: MSVC 19.44 and 19.51 leave a by-value aggregate's second copy unwritten at `/O2`](msvc-ob2-avx2-miscompile.md): a compiler fault found by `rocks`' escarpment pin when T193 turned `/Ob2` on, which main's `/Ob1` release flags reach too; the reduction in full, which toolsets and flags, the shape to look for, what `/fp:strict` and `/d2SSAOptimizer-` cost, and the canary in `core/base`.
 
 [T289: an offscreen replay against the window walk it replays](replay-against-window-2026-12-03.md) reads the forest's 33.0 against 41.7 ms by pass and world second by world second (most of it the two medians counting different frames), flies the staging walk at two world-clock steps, says what a replay may be read for, and answers W274's first question: whether the game's ground reads on the frame's thread cost the frame.

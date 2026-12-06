@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T230",
+  "reason": "T230: the experiments index names the page of the budget sampler's own cost (one line), where the pairs of -GpuShare against without live",
+  "date": "2026-12-06",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/README.md": 348
+  }
+}

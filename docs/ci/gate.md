@@ -686,7 +686,13 @@ case by its mark.
   gate does not pass it) samples the share through a pinned flight and prints it beside the
   verdict; **it decides nothing**, and a red budget stays red whatever it reads
   ([bench](../subsystems/bench.md#frame-budgets), "Other programs' share of the GPU through a
-  flight", says what is left before it may: T230 stays open).
+  flight", says what is left before it may: T230 stays open). The gate does not sample it yet
+  because the sampling itself is not shown free: three interleaved pairs a run on 2026-12-05 put
+  the light run's frame-thread median 0.165 ms higher sampled than not and the desert's total p99
+  0.043 ms higher, each past what the unsampled flights varied by among themselves
+  ([the sampler's cost](../experiments/gpu-share-sampler-cost-2026-12-05.md)). Until a cheaper
+  look is flown free, a budget red on a p99 with its medians on the baseline is read as before: by
+  hand, against the previous gated binary.
 
 **What the scripts deliberately do not do**: take or wait on the GPU lock (every test takes it,
 ADR-0049); stop a process, theirs included; reset, stack or cherry-pick the gate worktree (the
