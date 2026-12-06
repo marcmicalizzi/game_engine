@@ -808,6 +808,16 @@ tunables::Float reconstruction_light_moments{
     "start its history again from this "
     "frame's sample; 0, the default: off. Only on frames where something that casts can move; "
     "keeps 8 bytes a pixel (renderer.md, Light that moves over a still surface; read at load)"};
+// R317's second leg (docs/experiments/light-in-the-sward.md, "Where the witnesses stop"): which
+// test refused a soil pixel, drawn, so a capture counts them by colour.
+tunables::Bool reconstruction_witness_view{
+    "renderer.reconstruction.witness_view", false,
+    "A measurement, not a picture: under the accumulation, draw each pixel of a terrain level's "
+    "ground as the colour of where the light's witnesses' still test stopped (red: neither witness "
+    "asks this frame; green: no names, a fresh slot or no vector; blue: deformed, a terrain whose "
+    "levels moved this frame included; yellow: another instance there last frame; magenta: moved "
+    "past the match or by the host; cyan: asked; white: taken) and every other pixel black. Off by "
+    "default (light-in-the-sward.md; read at load)"};
 tunables::Bool gi_shell_clip{
     "renderer.gi.shell_clip", false,
     "The rays the cache traces from the eye stop at renderer.gi.shell_m, the reach of the volume "
@@ -1250,6 +1260,7 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   out.accumulation_light_follow = static_cast<u32>(reconstruction_light_follow.get());
   out.accumulation_light_margin = static_cast<f32>(reconstruction_light_margin.get());
   out.accumulation_light_moments = static_cast<f32>(reconstruction_light_moments.get());
+  out.accumulation_witness_view = reconstruction_witness_view.get();
   out.gi_shell_clip = gi_shell_clip.get();
   out.gi_shell_first = gi_shell_first.get();
   out.gi_preroll = static_cast<u32>(gi_preroll.get());

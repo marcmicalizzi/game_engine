@@ -209,6 +209,31 @@ static const uint k_accumulate_history = 1u;  // there is a frame before this on
 static const uint k_accumulate_mean = 2u;     // the running mean at the pixel's own place
 static const uint k_accumulate_names = 4u;    // last frame's names can be read through `pairs`
 static const uint k_accumulate_trusted = 8u;  // every vector names where its surface was (R194)
+// Every terrain level draws what it drew last frame (R317 leg 2; `GpuScene::terrain_still`).
+static const uint k_accumulate_terrain_still = 16u;
+static const uint k_accumulate_witness_view = 32u;  // `renderer.reconstruction.witness_view`
+
+// **Whether a pixel's surface is still, and if not why** (R272's and R317's witnesses ask only a
+// still one; `renderer.reconstruction.witness_view` draws the answer). Still: the same instance as
+// last frame at the pixel, on the screen within the match, never moved by the host, and **rigid,
+// or a terrain level's tile while every level draws what it drew last frame**. A terrain level is
+// drawn through the deformed-vertex pool's terrain stage (`InstanceDesc::terrain`, 1 + its level,
+// at byte 88; the stage never runs beside another), so its `deform` word is never the rigid one;
+// but its vertices are a function of its level's description alone, and where that is last
+// frame's to the byte (the CPU's test, the frame's flag) the pool writes the same positions as
+// last frame and the tile is as still as a rigid one. Until R317's second leg every soil pixel of a
+// ground drawn as levels (G237's meadow, the forest) was refused here and neither witness asked
+// it (docs/experiments/light-in-the-sward.md, "On the meadow").
+static const uint k_why_rigid = 0u;    // asked: rigid
+static const uint k_why_terrain = 1u;  // asked: a still terrain level's (refused as deformed before)
+static const uint k_why_unnamed = 2u;  // no names, the sky, a fresh slot, a pair past the table, no vector
+static const uint k_why_deformed = 3u; // deformed, a terrain level's on a frame its levels moved included
+static const uint k_why_other = 4u;    // another instance (or none) at the pixel last frame
+static const uint k_why_moving = 5u;   // moved past the match, or an instance the host has moved
+
+uint terrain_word(AccumulateParams* p, uint instance) {
+  return *(uint*)(p->instances + uint64_t(instance) * 96u + 88u);
+}
 
 // The pixel's depth slope (reversed-Z a pixel, x and y): in each axis the smaller of the two
 // one-sided differences to a covered neighbour, so a silhouette on one side does not count as the
@@ -308,6 +333,25 @@ bool reactive(AccumulateParams* p, uint64_t word) {
   return (flags & 16u) != 0;  // k_material_water
 }
 
+// The witnesses' one test of a still surface (above, `k_why_*`): `own` and `own_packed` are the
+// pixel's instance and motion word, `fresh` whether its slot was written since last frame.
+uint why_not_still(AccumulateParams* p, int2 local, int2 size, bool names, bool fresh, uint own,
+                   uint own_packed) {
+  if (!names || fresh || own == k_sky || own >= 0xfffffffdu || own_packed == k_motion_invalid)
+    return k_why_unnamed;
+  const bool rigid = *(uint*)(p->instances + uint64_t(own) * 96u + 80u) == 0xffffffffu;
+  const bool still_level = !rigid && (p->flags & k_accumulate_terrain_still) != 0 &&
+                           terrain_word(p, own) != 0u;
+  if (!rigid && !still_level) return k_why_deformed;
+  const uint64_t last_word = ((uint64_t*)p->prev_visibility)[local.y * size.x + local.x];
+  if (instance_of(p, last_word) != own) return k_why_other;
+  const float2 own_motion = float2(f16tof32(own_packed & 0xffffu), f16tof32(own_packed >> 16));
+  if (dot(own_motion, own_motion) > p->motion_match * p->motion_match ||
+      (p->moved_count != 0 && ever_moved(p, own)))
+    return k_why_moving;
+  return rigid ? k_why_rigid : k_why_terrain;
+}
+
 // Catmull-Rom's four weights for a sample `t` past the second of four texels: the cubic through
 // the two inner texels with the outer ones setting its slopes (Catmull and Rom 1974). Karis 2014
 // names the blur a bilinear history read leaves, "reprojection diffusion"; this is the usual
@@ -388,6 +432,7 @@ void accumulate_main(uint3 id : SV_DispatchThreadID) {
   bool moment_cut = false;
   bool moment_run = false;
   float moment_share = 0.0;
+  float4 view_colour = float4(-1.0, -1.0, -1.0, -1.0);  // the witnesses' view's, when it is on
   if ((p->flags & k_accumulate_history) != 0) {
     // The 3x3 round the pixel: its colours' mean and spread, the nearest surface (reversed-Z, so
     // the largest depth; an empty pixel is the farthest) and the instances it holds.
@@ -476,53 +521,55 @@ void accumulate_main(uint3 id : SV_DispatchThreadID) {
     // casts can move: a deformed-vertex pool, or an instance the host has moved.
     bool witnessed = false;
     bool light_mark = false;  // witnessed by its own samples (not only beside one): kept marked
-    if (p->light_before != 0 && names && !own_fresh && own != k_sky && own < 0xfffffffdu &&
-        own_packed != k_motion_invalid) {
-      const float2 own_motion = float2(f16tof32(own_packed & 0xffffu), f16tof32(own_packed >> 16));
-      const uint64_t last_word = ((uint64_t*)p->prev_visibility)[local.y * size.x + local.x];
-      const bool rigid = *(uint*)(p->instances + uint64_t(own) * 96u + 80u) == 0xffffffffu;
-      if (rigid && instance_of(p, last_word) == own &&
-          dot(own_motion, own_motion) <= p->motion_match * p->motion_match &&
-          (p->moved_count == 0 || !ever_moved(p, own))) {
-        // A witnessed sample is kept negated less one (`light_mark`), so last frame's witness is
-        // read with its value. **And a pixel beside one witnessed last frame is taken too**: at the
-        // frame an edge jumps, the pixels at its new place hold both lights in their 3x3 and are
-        // not witnessed, and in the frame after, the edge gone on, nothing changes at them, so they
-        // would keep the old light for the blend's length (the case's residual: a tenth of the
-        // contrast at a jump of 13 pixels a frame). Their neighbours, deeper in the jump, were.
-        float* before = (float*)p->light_before;
-        float was = before[at.y * p->light_stride + at.x];
-        bool beside = was < 0.0;
-        was = beside ? -was - 1.0 : was;
-        for (int k = 0; k < 9; ++k) {
-          const int2 n = corner + clamp(local + int2(k % 3 - 1, k / 3 - 1), int2(0, 0), size - 1);
-          beside = beside || before[n.y * p->light_stride + n.x] < 0.0;
-        }
-        const float margin = p->light_margin * max(max(was, y_hi), 1e-4);
-        light_mark = was < y_lo - margin || was > y_hi + margin;
-        witnessed = light_mark || beside;
+    // The still test, once for both witnesses and the view, and only where one of them reads it.
+    const bool moments_asks = p->moments != 0 && (p->moments_flags & k_moments_read) != 0;
+    const bool viewed = (p->flags & k_accumulate_witness_view) != 0;
+    const uint why = p->light_before != 0 || moments_asks || viewed
+                         ? why_not_still(p, local, size, names, own_fresh, own, own_packed)
+                         : k_why_unnamed;
+    if (p->light_before != 0 && why <= k_why_terrain) {
+      // A witnessed sample is kept negated less one (`light_mark`), so last frame's witness is
+      // read with its value. **And a pixel beside one witnessed last frame is taken too**: at the
+      // frame an edge jumps, the pixels at its new place hold both lights in their 3x3 and are
+      // not witnessed, and in the frame after, the edge gone on, nothing changes at them, so they
+      // would keep the old light for the blend's length (the case's residual: a tenth of the
+      // contrast at a jump of 13 pixels a frame). Their neighbours, deeper in the jump, were.
+      float* before = (float*)p->light_before;
+      float was = before[at.y * p->light_stride + at.x];
+      bool beside = was < 0.0;
+      was = beside ? -was - 1.0 : was;
+      for (int k = 0; k < 9; ++k) {
+        const int2 n = corner + clamp(local + int2(k % 3 - 1, k / 3 - 1), int2(0, 0), size - 1);
+        beside = beside || before[n.y * p->light_stride + n.x] < 0.0;
       }
+      const float margin = p->light_margin * max(max(was, y_hi), 1e-4);
+      light_mark = was < y_lo - margin || was > y_hi + margin;
+      witnessed = light_mark || beside;
     }
     if (light_mark) {
       ((float*)p->light_now)[at.y * p->light_stride + at.x] = -to_ycocg(colour.rgb).x - 1.0;
     }
     // **The second witness** (R317): the same pixel's surface as last frame, still on the screen
-    // and never moved by the host, rigid (a sward's blades are not asked: what trails on them is
-    // their own sway, shadows or not; the page); its state stepped.
-    if (p->moments != 0 && (p->moments_flags & k_moments_read) != 0 && names && !own_fresh &&
-        own != k_sky && own < 0xfffffffdu && own_packed != k_motion_invalid) {
-      const float2 own_motion = float2(f16tof32(own_packed & 0xffffu), f16tof32(own_packed >> 16));
-      const uint64_t last_word = ((uint64_t*)p->prev_visibility)[local.y * size.x + local.x];
-      const bool rigid = *(uint*)(p->instances + uint64_t(own) * 96u + 80u) == 0xffffffffu;
-      if (rigid && instance_of(p, last_word) == own &&
-          dot(own_motion, own_motion) <= p->motion_match * p->motion_match &&
-          (p->moved_count == 0 || !ever_moved(p, own))) {
-        moment_state = moments_step(p, ((uint2*)p->moments)[at.y * p->light_stride + at.x],
-                                    to_ycocg(colour.rgb).x, moment_cut, moment_run, moment_share);
-        moment_stepped = true;
-      }
+    // and never moved by the host, rigid or a still terrain level's (a sward's blades are not
+    // asked: what trails on them is their own sway, shadows or not; the page); its state stepped.
+    if (moments_asks && why <= k_why_terrain) {
+      moment_state = moments_step(p, ((uint2*)p->moments)[at.y * p->light_stride + at.x],
+                                  to_ycocg(colour.rgb).x, moment_cut, moment_run, moment_share);
+      moment_stepped = true;
     }
     counted_witnessed = witnessed || moment_cut;
+    // **The witnesses' view** (R317 leg 2, a measurement): a terrain level's pixel drawn as the
+    // colour of where the still test stopped, or of what was asked (cyan) and taken (white); every
+    // other pixel black. Not the picture: the history it leaves is the view's.
+    if (viewed) {
+      view_colour = float4(0.0, 0.0, 0.0, 1.0);
+      if (names && own != k_sky && own < 0xfffffffdu && terrain_word(p, own) != 0u) {
+        const float3 k_why_colour[6] = {float3(0, 1, 1), float3(0, 1, 1), float3(0, 1, 0),
+                                        float3(0, 0, 1), float3(1, 1, 0), float3(1, 0, 1)};
+        view_colour.rgb = (witnessed || moment_cut) ? float3(1, 1, 1) : k_why_colour[why];
+        if (!(p->light_before != 0 || moments_asks)) view_colour.rgb = float3(1, 0, 0);
+      }
+    }
     if (packed != k_motion_invalid) {
       const float2 motion = float2(f16tof32(packed & 0xffffu), f16tof32(packed >> 16));
       // Where the pixel's centre was, in last frame's picture; its four neighbours there.
@@ -629,6 +676,7 @@ void accumulate_main(uint3 id : SV_DispatchThreadID) {
       }
     }
   }
+  if (view_colour.a >= 0.0) result = float4(view_colour.rgb * p->ceiling, colour.a);
   g_storage_images[p->output][at] = exposed(p, max(result, 0.0));
   if (p->moments != 0) {
     ((uint2*)p->moments)[at.y * p->light_stride + at.x] =

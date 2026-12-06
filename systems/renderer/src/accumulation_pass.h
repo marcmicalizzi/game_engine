@@ -114,6 +114,12 @@ inline constexpr u32 k_accumulate_names = 4u;    // last frame's names can be re
 // tap's motion matching the pixel's proves nothing (a tail's mover has the camera's vectors, a
 // swaying tree its instance's), and only names and depths decide.
 inline constexpr u32 k_accumulate_trusted = 8u;
+// **Every terrain level draws what it drew last frame** (R317 leg 2; `GpuScene::terrain_still`): a
+// terrain level's tile, which the deformed-vertex pool's terrain stage draws, is then as still as a
+// rigid instance, and the light's witnesses ask its pixels (accumulate.slang, `why_not_still`).
+inline constexpr u32 k_accumulate_terrain_still = 16u;
+// `renderer.reconstruction.witness_view`: the picture is the witnesses' still test on the ground.
+inline constexpr u32 k_accumulate_witness_view = 32u;
 // How a history is read between its texels (`renderer.reconstruction.history_filter`).
 inline constexpr u32 k_accumulate_filter_bilinear = 0u;
 inline constexpr u32 k_accumulate_filter_catmull_rom = 1u;
@@ -132,7 +138,8 @@ class AccumulationPass {
         false;  // `renderer.reconstruction.census`: count what each frame took (R194 leg 2)
     u32 light_follow = k_accumulate_light_off;  // `renderer.reconstruction.light_follow` (R272)
     f32 light_margin = 0.25f;                   // `renderer.reconstruction.light_margin`
-    f32 light_moments = 0.0f;  // `renderer.reconstruction.light_moments` (R317): 0 off
+    f32 light_moments = 0.0f;   // `renderer.reconstruction.light_moments` (R317): 0 off
+    bool witness_view = false;  // `renderer.reconstruction.witness_view` (R317 leg 2)
   };
 
   bool create(const gfx::Device& device, GpuScene& scene, const MotionPass& motion,

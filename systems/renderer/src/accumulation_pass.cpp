@@ -231,6 +231,10 @@ bool AccumulationPass::record(const FramePassContext& context, std::string* erro
       moments_gate && history && names && moments_written_ && moments_serial_ + 1 == serial;
   moments_written_ = moments_gate;
   moments_serial_ = serial;
+  // **A still terrain is as still as a rigid instance** (R317 leg 2): a terrain level's tile is
+  // drawn by the pool's terrain stage, so it is never rigid, but where every level's description is
+  // last frame's its vertices are too, and the witnesses may ask its pixels. Read only by them.
+  const bool terrain_still = (light_gate || moments_gate) && scene_->terrain_still();
   for (u32 v = 0; v < view_count_; ++v) {
     const FramePassView& view = context.views[v];
     AccumulateParams p{};
@@ -290,7 +294,10 @@ bool AccumulationPass::record(const FramePassContext& context, std::string* erro
       p.flags = k_accumulate_mean | (history ? k_accumulate_history : 0u);
     } else if (history && !resampled) {
       p.flags = k_accumulate_history | (names ? k_accumulate_names : 0u) |
-                (trusted ? k_accumulate_trusted : 0u);
+                (trusted ? k_accumulate_trusted : 0u) |
+                (terrain_still ? k_accumulate_terrain_still : 0u) |
+                (options_.witness_view ? k_accumulate_witness_view : 0u);
+      if (options_.witness_view) p.instances = scene_->instances.address;
     }
     blocks[v] = p;
     view_width_[v] = view.width;

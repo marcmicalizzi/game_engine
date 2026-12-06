@@ -195,6 +195,7 @@ renderer alpha_mask_tests.cpp 135  # b85b-msvc-debug
 renderer sward_steps_tests.cpp 130  # b85b-msvc-debug
 renderer reflect_reach_tests.cpp 107  # b85b-msvc-debug
 renderer impostor_view_tests.cpp 79  # b85b-msvc-debug
+renderer light_terrain_tests.cpp 75  # R317 msvc-debug, RTX 5090, 2026-12-06 (74.4 s)
 renderer world_translation_tests.cpp 64  # b85b-msvc-debug
 renderer sky_scene_tests.cpp 62  # b85b-msvc-debug
 renderer terrain_motion_tests.cpp 62  # b85b-msvc-debug

@@ -192,6 +192,8 @@ endif()
 if(TARGET engine::terrain)
   # A scene whose terrain names the dune generator: fields, hash, sampler against mesh, the ground,
   # and the time-lapse's cadence and blend; and on a GPU, the moving terrain's pool pass.
+  # R317 leg 2: the light's witnesses ask a still dune field drawn as levels.
+  list(APPEND _renderer_tests tests/light_terrain_tests.cpp)
   list(APPEND _renderer_tests tests/terrain_generator_tests.cpp tests/terrain_motion_tests.cpp
        tests/terrain_clock_tests.cpp tests/terrain_crest_tests.cpp
        # The rings' chunks on the CPU: at their corners, their DAGs from them, their rests on the

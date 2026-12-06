@@ -4052,10 +4052,12 @@ void GpuScene::terrain_prepare(u32 slot, TerrainUpdate& out) {
     pending_geometry_bytes_ = 0;
     if (staging_ring_.mapped != nullptr) ring_slot_end_[region] = ring_head_;
   };
+  terrain_still_ = false;
   if (terrain_.empty() || terrain_table_.mapped == nullptr) {
     hand_over_geometry();
     return;
   }
+  bool still = true;  // R317 leg 2: every level as last frame's, and no field copied
   auto* table =
       static_cast<gfx::TerrainLevelDesc*>(terrain_table_.mapped) + u64{region} * terrain_.size();
   // The fields' copies, a budget a frame (`renderer.terrain.upload_mib`), in the order they were
@@ -4126,7 +4128,10 @@ void GpuScene::terrain_prepare(u32 slot, TerrainUpdate& out) {
       out.fields.push_back(l.fields[l.shown_b]);
     }
     table[k] = desc;
+    still = still && std::memcmp(&desc, &l.drawn, sizeof(desc)) == 0;
+    l.drawn = desc;
   }
+  terrain_still_ = still && out.copies.empty();
   out.table =
       terrain_table_.address + u64{region} * terrain_.size() * sizeof(gfx::TerrainLevelDesc);
   // The rings' chunk uploads since the last frame (the records of the slots they turn on or off are

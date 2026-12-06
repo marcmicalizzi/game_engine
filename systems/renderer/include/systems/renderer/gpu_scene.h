@@ -1353,6 +1353,9 @@ class GpuScene {
   // nothing.
   static constexpr u32 k_terrain_field_slots = 4;
   u32 terrain_level_count() const noexcept { return terrain_.size(); }
+  // Whether the last `terrain_prepare` wrote every level as the one before it did, to the byte, and
+  // copied nothing into a field: its tiles' vertices did not move (R317 leg 2; accumulation_pass.h).
+  bool terrain_still() const noexcept { return terrain_still_; }
   u32 terrain_field_slots(u32 level) const noexcept {
     return level < terrain_.size() ? terrain_[level].slots : 0u;
   }
@@ -2033,6 +2036,7 @@ class GpuScene {
     f32 skirt = 0.0f;    // metres a ring's skirt hangs below its border
     u32 flags = 0;       // gfx::TerrainLevelDesc::flags
     i32 spacing_mm = 0;  // gfx::TerrainLevelDesc::spacing_mm: 0 for the scene's grid
+    gfx::TerrainLevelDesc drawn{};  // what the last frame's table held for it (`terrain_still`)
     // Copies handed over and not yet wholly recorded, in order: `done` bytes of each went already.
     struct Pending {
       gfx::BufferResource staging;
@@ -2045,6 +2049,7 @@ class GpuScene {
     Vector<Pending> pending;
   };
   Vector<TerrainLevel> terrain_;
+  bool terrain_still_ = false;
   gfx::BufferResource terrain_table_;  // k_joint_slots regions of gfx::TerrainLevelDesc, mapped
   // ---- the rings' slots ----
   struct Range {
