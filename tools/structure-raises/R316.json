@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R316",
+  "reason": "the frame record's resolve_sweep field of version 31 in apps.md's list of record fields",
+  "date": "2026-12-05",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/apps.md": 615
+  }
+}
