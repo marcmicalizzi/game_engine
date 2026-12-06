@@ -211,7 +211,7 @@ renderer accumulation_tests.cpp 32  # b85b-msvc-debug
 renderer content_class_load_tests.cpp 32  # b85b-msvc-debug
 renderer trail_tests.cpp 32  # b85b-msvc-debug
 renderer cooked_load_tests.cpp 29  # b85b-msvc-debug
-renderer terrain_tiles_tests.cpp 26  # b85b-msvc-debug
+renderer terrain_tiles_tests.cpp 27  # b85b-msvc-debug
 renderer atlas_lod_tests.cpp 20  # b85b-msvc-debug
 renderer shadow_caster_tests.cpp 20  # b85b-msvc-debug
 renderer streaming_tests.cpp 20  # b85b-msvc-debug

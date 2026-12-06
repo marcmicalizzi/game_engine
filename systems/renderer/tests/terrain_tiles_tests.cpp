@@ -738,6 +738,10 @@ TEST_CASE("world tiles: no hand-over grows a list on the frame's thread") {
   // jump of 20 tiles back (a whole ring entering before one leaving), then 200 hand-overs back and
   // forth with no rebuild, past the change list's reserve. Every call whose set differs from what
   // is held says so, though a compaction may leave the list as long as it was.
+  // A set of its own, so that what the hand-overs above grew does not stand in for its reserve.
+  TerrainTileSet every;
+  REQUIRE_MESSAGE(every.build(grid, t, k_waves, ground_at(2.0f, 5.0f), nullptr, &error), error);
+  terrain_tiles_round(t, ground_at(2.0f, 5.0f), held);
   u64 whole_allocations = 0;
   u32 said_nothing = 0;
   u32 whole_rebuilds = 0;
@@ -749,14 +753,14 @@ TEST_CASE("world tiles: no hand-over grows a list on the frame's thread") {
     ring_events(held, next, changes);
     std::swap(held, next);
     const u64 before = mem::allocations_on_thread();
-    const bool changed = set.set_tiles(std::span<const TerrainTile>(held.data(), held.size()));
-    const TerrainRingLayout aim = set.next_layout(ground_at(x, 5.0f), set.layout());
-    const bool take = step <= 60 && changed && ++handed % 3 == 0 && !(aim == set.layout());
-    if (take) set.prepare(aim);
+    const bool changed = every.set_tiles(std::span<const TerrainTile>(held.data(), held.size()));
+    const TerrainRingLayout aim = every.next_layout(ground_at(x, 5.0f), every.layout());
+    const bool take = step <= 60 && changed && ++handed % 3 == 0 && !(aim == every.layout());
+    if (take) every.prepare(aim);
     whole_allocations += mem::allocations_on_thread() - before;
     if (!changes.empty() && !changed) ++said_nothing;
     if (!take) continue;
-    REQUIRE_MESSAGE(set.update(ground_at(x, 5.0f), 0.0, aim, {}, nullptr, moved, &error), error);
+    REQUIRE_MESSAGE(every.update(ground_at(x, 5.0f), 0.0, aim, {}, nullptr, moved, &error), error);
     ++whole_rebuilds;
   }
   MESSAGE("the whole set every frame: " << whole_rebuilds << " rebuilds, " << whole_allocations

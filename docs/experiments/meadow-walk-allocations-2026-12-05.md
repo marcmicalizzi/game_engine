@@ -70,8 +70,9 @@ reserve), allocate nothing on the frame's side, and the rebuild that takes them 
 build draws. With the change lists' reserve taken out it fails by its counts: 8 allocations on the
 walk's frame side and 2 in the hand-overs with no rebuild. The same case hands the whole set every
 frame (`set_tiles`, the path `engine-view --terrain-tiles` takes with no world) through a walk, a
-jump of 20 tiles and 200 hand-overs with no rebuild, and holds that path's scratch and held map at
-zero too. That case is what holds the reserve.
+jump of 20 tiles and 200 hand-overs with no rebuild, on a set of its own, and holds that path's
+scratch and held map at zero too: with their two reserves taken out it counts 4 allocations there
+(and 3 at the hand-overs' jump). That case is what holds the reserve.
 
 `frame loop: a walk over a sward on the world's tiles allocates only as tiles arrive`
 (`engine_view.frame_loop`) holds something else: the rule this page classified by, that on such a
