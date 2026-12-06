@@ -13,14 +13,15 @@
 
 #include <domain/gfx/cluster_cull.h>
 #include <systems/renderer/capture.h>
+#include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
+#include <foundation/tunables/tunables.h>
 
 #if ENGINE_RENDERER_TESTS_FLORA
 #include <domain/scene_gen/scene_gen.h>
-#include <foundation/tunables/tunables.h>
 #endif
 
 #include <doctest/doctest.h>
@@ -202,6 +203,51 @@ TEST_CASE("renderer: the density share multiplies the keep, and a share of one c
   CHECK(gfx::handoff_from_m(wide) == static_cast<f32>(3000u - 2047u) * 0.01f);
   CHECK(gfx::handoff_thinning(wide) == 0);
   CHECK(gfx::handoff_from_m(gfx::pack_handoff_band(4.0f, 16.0f)) == 4.0f);  // 12 m: whole
+}
+
+// **The band's width has no hidden limit** (G272): the width's eleven bits hold 20.47 m, so
+// `renderer.flora.sward_fade_m` refuses a width the word cannot hold (it took 100 m, and a band
+// past 20.47 m was drawn narrower with no word said), and at its largest, 20.46 m, the packed width
+// is the two ends' own whole centimetres at every centre the near tunable takes: the pack's clamp
+// is never what decides a band the tunables set.
+TEST_CASE("renderer: the hand-off band's width tunable refuses what the word cannot hold") {
+  tunables::Tunable* fade = tunables::find("renderer.flora.sward_fade_m");
+  tunables::Tunable* centre = tunables::find("renderer.flora.sward_near_m");
+  REQUIRE(fade != nullptr);
+  REQUIRE(centre != nullptr);
+  struct Restore {
+    tunables::Tunable* tunable;
+    std::string value;
+    explicit Restore(tunables::Tunable* t) : tunable(t) { tunable->append_value(value); }
+    ~Restore() { (void)tunable->set_from_text(value); }
+  };
+  const Restore keep_fade(fade);
+  const Restore keep_centre(centre);
+  std::string before;
+  fade->append_value(before);
+  CHECK_FALSE(fade->set_from_text("20.47"));
+  CHECK_FALSE(fade->set_from_text("100"));
+  std::string after;
+  fade->append_value(after);
+  CHECK(after == before);  // a refused value leaves the tunable as it was
+  REQUIRE(fade->set_from_text("20.46"));
+  const auto cm = [](f32 m) {
+    const f32 c = m * 100.0f + 0.5f;
+    return c <= 0.0f ? 0u : static_cast<u32>(c);
+  };
+  const f32 half = 0.5f * static_cast<f32>(20.46);
+  for (u32 i = 0; i <= 620; ++i) {
+    const f64 at = static_cast<f64>(i) * 0.9677;  // 0 to 600 m, off the centimetre grid
+    CAPTURE(at);
+    REQUIRE(centre->set_from_text(std::to_string(at)));
+    const u32 band = sward_handoff_band_tunable();
+    const f32 middle = static_cast<f32>(std::stod(std::to_string(at)));
+    const u32 from = cm(middle - half > 0.0f ? middle - half : 0.0f);
+    const u32 to = cm(middle + half);
+    CHECK(band >> 16 == to);
+    CHECK((band & gfx::k_band_width_mask) == to - from);  // not the clamp's
+    CHECK(gfx::handoff_thinning(band) == 0);
+  }
 }
 
 TEST_CASE("renderer: an instance outside its hand-off band draws nothing, inside it everything") {

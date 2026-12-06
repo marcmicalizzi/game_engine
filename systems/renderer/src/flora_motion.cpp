@@ -63,9 +63,12 @@ tunables::Float flora_sway_m{"renderer.flora.sway_m", 0.0, 0.0, 100'000.0,
 tunables::Float sward_near_m{"renderer.flora.sward_near_m", 25.0, 0.0, 600.0,
                              "Metres: the centre of the band over which a sward patch's near form "
                              "thins out and its card thickens in (G136)"};
-tunables::Float sward_fade_m{"renderer.flora.sward_fade_m", 8.0, 0.0, 100.0,
-                             "Metres: the width of the sward's hand-off band; 0 switches at the "
-                             "centre"};
+// The width rides in eleven bits of the record's band word beside G272's density share
+// (`gfx::k_band_width_mask`, 20.47 m), so the tunable refuses more than the word holds; 20.46 m
+// keeps the rounding of the band's two ends to whole centimetres off the pack's clamp.
+tunables::Float sward_fade_m{"renderer.flora.sward_fade_m", 8.0, 0.0, 20.46,
+                             "Metres: the width of the sward's hand-off band, at most 20.46 (the "
+                             "record's band word holds 20.47); 0 switches at the centre"};
 // **G249's candidates, each off** (docs/experiments/grass-shadows-g249.md): the sward's blades
 // traced as casters inside a radius, and a contact shadow marched in screen space towards the sun.
 tunables::Float sward_caster_m{

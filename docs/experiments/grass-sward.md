@@ -1180,8 +1180,8 @@ metres.
   bytes): its `band` word held `from` and `to` in centimetres, sixteen bits each; it now holds `to`
   in its high half as before, the band's width in bits 0-10 (`from` is `to` less it, the same whole
   centimetre: no hand-off moves) and the code in bits 11-15 (`gfx::k_band_thin_mask`). The width's
-  eleven bits hold 20.47 m: a `renderer.flora.sward_fade_m` past it (the tunable takes 100) draws a
-  band of 20.47 m ending at the same `to`. A record with no role keeps the code alone.
+  eleven bits hold 20.47 m, so `renderer.flora.sward_fade_m` refuses more than 20.46 m (it took
+  100, and a wider band drew narrower unsaid). A record with no role keeps the code alone.
 - **One more factor of the keep.** `handoff_keep` (`scene.slang`) and its mirror `gfx::handoff_keep`
   multiply the hand-off's share by `handoff_density`, exactly 1 for code 0, so a share of one
   changes no bit of any keep (a product, which no compiler contracts); with no role the keep is the
@@ -1204,7 +1204,9 @@ policy, or past `renderer.flora.rest_pose_cascades_m`): there the whole class ca
 hand-off's band does today. The ground's bake is the class recipe's top view, one image a layer:
 the share changes which parts are drawn over it and not the image, as the pick never changed it
 either. With the flora motion off (`renderer.flora.motion=false`) the pool poses no field and
-nothing thins: neither the hand-off nor the share.
+nothing thins: neither the hand-off nor the share, so the inner ring draws each cell's upper class
+whole, denser than its paint (the blob at 42 of 255 draws the half class in every cell), where
+the pick drew the paint's density on average. No setting gives the pick back in the inner ring.
 
 ### What holds it
 
@@ -1238,8 +1240,8 @@ owner's settings at 3840x2160, the walker's path, 300 frames, batch 85's gated b
 change, three interleaved pairs, the GPU lock held, the affected tests running beside on the CPU)
 the field placed 5,740 patches where it placed 5,710 and the visible pairs rose 0.9 % (217,322 to
 219,281); the frame's median went from 14.95, 14.70 and 14.83 ms to 15.29, 14.82 and 15.10 ms,
-0.12 to 0.34 ms slower in every pair (about 1.6 %), the p95s overlapping (15.7 to 16.9 ms), at 433
-W before and 407 to 432 W after.
+0.12 to 0.34 ms slower in every pair (about 1.6 %), the p95s overlapping (15.7 to 16.9 ms), at 436
+to 440 W before and 434 to 440 W after (the board's busy median over each flight's own run).
 
 **What the owner's captures show.** Under the birches the blob painted at 42 of 255 was bare cells
 beside quarter-dense ones; it is an even thin cover now. **The trail's edge reads more as the cell
