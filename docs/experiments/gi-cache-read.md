@@ -529,14 +529,15 @@ times, one GPU lock a flight, 01:44 to 01:46 with no build running (others' CPU 
 0 to 11 % busy at the flights' ends); read from the second repeat on (480 frames a flight), the
 resolve's median, and `gi sample` split at its two levels as R323's rule asks:
 
-| | resolve | at gi's low level | at its high level | gi sample, low (share of frames) | span − gi sample − gi fold | W |
+| | resolve | at gi's low level | at its high level | gi sample, low (share of frames) / high | span − gi sample − gi fold | W |
 |---|---|---|---|---|---|---|
-| off | 3.065, 3.049, 3.059 | 2.954, 2.901, 2.997 | 3.161, 3.117, 3.171 | 0.787 (40 %), 0.773 (29 %), 0.802 (54 %) | 5.657, 5.629, 5.690 | 416, 420, 418 |
-| on | 3.474, 3.419, 3.390 | 3.389, 3.338, 3.221 | 3.577, 3.551, 3.461 | 0.814 (45 %), 0.799 (51 %), 0.774 (29 %) | 6.021, 5.989, 5.911 | 413, 419, 421 |
+| off | 3.065, 3.049, 3.059 | 2.954, 2.901, 2.997 | 3.161, 3.117, 3.171 | 0.787 (40 %) / 0.909, 0.773 (29 %) / 0.889, 0.802 (54 %) / 0.994 | 5.657, 5.629, 5.690 | 416, 420, 418 |
+| on | 3.474, 3.419, 3.390 | 3.389, 3.338, 3.221 | 3.577, 3.551, 3.461 | 0.814 (45 %) / 1.064, 0.799 (51 %) / 0.956, 0.774 (29 %) / 0.888 | 6.021, 5.989, 5.911 | 413, 419, 421 |
 
-The share **costs** the grove's resolve 0.36 ms of 3.06 (+12 %), the same in every pair and at
-both of `gi sample`'s levels, and the frame's span outside the bounce's own passes rises by the
-same 0.33; the watts do not move. The `_quad` pipeline is no larger than its base (below), so the
+The share **costs** the grove's resolve 0.36 ms of 3.06 (+12 %; 0.41, 0.37 and 0.33 pair by pair,
+0.22 to 0.44 at `gi sample`'s low level and 0.29 to 0.43 at its high; an upper bound, as every
+figure on a shared machine), in every pair and at both of `gi sample`'s levels, and the frame's
+span outside the bounce's own passes rises by the same 0.33; the watts do not move. The `_quad` pipeline is no larger than its base (below), so the
 cost is the share's own instructions: two ballots and six shuffles a level read to learn whether
 the four agree, which every whole group pays and only the 17 % of level reads that agree (the
 grove's count, batch 84, at 720p) are repaid for, with an eighth of the probes. The colour
@@ -548,8 +549,12 @@ apart).
 walker's path with `--terrain-far 0`, otherwise as the grove, 01:34 to 01:37: its combination is
 `visibility_resolve_rt_water_terrain`, which has no `_quad` module, so the switch falls back by name
 and both sides draw the base module. The resolve read 4.958, 4.888, 4.874 off and 4.880, 4.866,
-4.870 on, `gi sample` 0.79 to 0.80 ms at its low level in most frames, watts 391 to 402: a pair of
-identical pipelines 0.03 ms apart, which is the method's floor on this machine tonight.
+4.870 on (the on side 0.078, 0.022 and 0.004 ms under the off pair by pair), watts 391 to 402.
+`gi sample` read 0.79 to 0.80 ms at its low level in every frame of four flights, but 1.11 ms at its
+high level in 81 % of M1-on's frames and 82 % of M2-off's, so two of the three pairs' sides fell
+in different modes (R323): marked here, not flown again, since the verdict is the resolve's own
+milliseconds, which the level does not move. A pair of identical pipelines 0.00 to 0.08 ms apart
+(0.02 between the medians) is the method's floor on this machine tonight.
 
 **The `_quad` pipeline beside its base** (`ENGINE_PIPELINE_STATISTICS=1`, the RTX 5090's driver,
 `vs_fullscreen/fs_resolve`): `visibility_resolve_rt_quad` 128 registers, 128 bytes of local memory,
