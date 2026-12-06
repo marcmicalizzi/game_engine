@@ -16,7 +16,7 @@
       "file": "systems/renderer/src/scene_renderer.cpp",
       "function": "SceneRenderer::record_frame",
       "why": "every pass and every feature flag of a frame",
-      "ceiling": 4067
+      "ceiling": 4068
     },
     {
       "id": "renderer.record_frame.add_pass",
@@ -107,7 +107,7 @@
       "id": "page:docs/subsystems/renderer.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/renderer.md",
-      "ceiling": 1690285
+      "ceiling": 1691502
     },
     {
       "id": "page:docs/subsystems/apps.md",
@@ -119,7 +119,7 @@
       "id": "page:docs/subsystems/gfx.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/gfx.md",
-      "ceiling": 429073
+      "ceiling": 430538
     },
     {
       "id": "page:docs/subsystems/geometry.md",
@@ -131,7 +131,7 @@
       "id": "page:docs/subsystems/flora.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/flora.md",
-      "ceiling": 275400
+      "ceiling": 276768
     },
     {
       "id": "page:docs/plan/05-simulation.md",
@@ -179,7 +179,7 @@
       "id": "page:AGENTS.md",
       "measure": "page-bytes",
       "file": "AGENTS.md",
-      "ceiling": 77119
+      "ceiling": 77197
     },
     {
       "id": "page:docs/subsystems/rocks.md",
@@ -209,7 +209,7 @@
       "id": "page:docs/subsystems/scene_collision.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/scene_collision.md",
-      "ceiling": 190027
+      "ceiling": 194674
     },
     {
       "id": "page:docs/subsystems/scene_gen.md",
@@ -227,7 +227,7 @@
       "id": "page:docs/ci/what-to-run.md",
       "measure": "page-bytes",
       "file": "docs/ci/what-to-run.md",
-      "ceiling": 135553
+      "ceiling": 137719
     },
     {
       "id": "page:docs/subsystems/animation.md",
@@ -257,7 +257,7 @@
       "id": "page:docs/experiments/README.md",
       "measure": "page-bytes",
       "file": "docs/experiments/README.md",
-      "ceiling": 112659
+      "ceiling": 113094
     },
     {
       "id": "page:docs/subsystems/water_live.md",
@@ -269,13 +269,25 @@
       "id": "page:docs/experiments/grass-kinds.md",
       "measure": "page-bytes",
       "file": "docs/experiments/grass-kinds.md",
-      "ceiling": 100759
+      "ceiling": 112608
     },
     {
       "id": "page:docs/subsystems/water_state.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/water_state.md",
       "ceiling": 111400
+    },
+    {
+      "id": "page:docs/experiments/frame-waits-on-the-card.md",
+      "measure": "page-bytes",
+      "file": "docs/experiments/frame-waits-on-the-card.md",
+      "ceiling": 106225
+    },
+    {
+      "id": "page:docs/experiments/resolve-in-passes.md",
+      "measure": "page-bytes",
+      "file": "docs/experiments/resolve-in-passes.md",
+      "ceiling": 103440
     }
   ],
   "rebaselines": [
@@ -6549,6 +6561,158 @@
           "id": "page:docs/subsystems/water_state.md",
           "old": 100000,
           "new": 111400
+        }
+      ]
+    },
+    {
+      "date": "2026-12-05",
+      "by": "Marc Micalizzi",
+      "reason": "",
+      "commit": "027a6190f",
+      "folded": [
+        {
+          "name": "G257",
+          "reason": "G257: the yaw bullet says the near form turns by quarters where settled and the card keeps the free yaw against the banding; the bake wraps",
+          "date": "2026-12-05",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/flora.md": 292
+          }
+        },
+        {
+          "name": "G265",
+          "reason": "G265: the near leaf's floor on grass-kinds.md section 8 (the floor, why a metric width, the design, the trade, the hand-off, the cost and the owner's commands) and its contract paragraph on flora.md",
+          "date": "2026-12-05",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/flora.md": 1076,
+            "page:docs/experiments/grass-kinds.md": 11849
+          }
+        },
+        {
+          "name": "G268",
+          "reason": "G268: the sward casters' cut (renderer.sward.caster_sun_only) hands its flag to the bounce's sample push, one line in record_frame, and a pointer to its page from renderer.md and gfx.md; the mend of its camera mask (0xfa) adds gfx.md's table of every record against every ray, and renderer.md's mention of the mask",
+          "date": "2026-12-05",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.record_frame.lines": 1,
+            "page:docs/subsystems/renderer.md": 353,
+            "page:docs/subsystems/gfx.md": 1465
+          }
+        },
+        {
+          "name": "R316",
+          "reason": "R316: the forest resolve timed term by term (its instrument, tables and ranking) lands beside the rungs it times, and renderer.md says the stop word's low byte is the stage and names the record's resolve_sweep",
+          "date": "2026-12-05",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 219,
+            "page:docs/experiments/resolve-in-passes.md": 3440
+          }
+        },
+        {
+          "name": "R317",
+          "reason": "R317: the accumulation's second witness (light_moments): a pointer on renderer.md's light section with what it does not take (a terrain level's ground included), and the experiments index line for its page",
+          "date": "2026-12-05",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 645,
+            "page:docs/experiments/README.md": 435
+          }
+        },
+        {
+          "name": "R318",
+          "reason": "R318: section 11 of frame-waits-on-the-card.md, the grounded walk with one term out (its flights and machine state, the tables, the pairs, the gi sample sighting, and what a row that builds would take up), the row's own page tonight",
+          "date": "2026-12-05",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/frame-waits-on-the-card.md": 6225
+          }
+        },
+        {
+          "name": "T264",
+          "reason": "T264 documents what build -Affected builds for a test's starts, how the tree check reads the CTest files and ninja's aliases, and which tests it does not read",
+          "date": "2026-12-05",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:AGENTS.md": 64,
+            "page:docs/ci/what-to-run.md": 2166
+          }
+        },
+        {
+          "name": "T299",
+          "reason": "T299: AGENTS.md's synopsis of tools/linux-build.ps1 names -Repeat <n>, the repeat count that replaces a second command of one's own in the filter",
+          "date": "2026-12-05",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:AGENTS.md": 14
+          }
+        },
+        {
+          "name": "W275",
+          "reason": "W275: the section on a mesh tens of kilometres across, the rule's reason, the mend and its measurements, on the module's own page",
+          "date": "2026-12-05",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/scene_collision.md": 4647
+          }
+        }
+      ],
+      "changes": [
+        {
+          "id": "renderer.record_frame.lines",
+          "old": 4067,
+          "new": 4068
+        },
+        {
+          "id": "page:docs/subsystems/renderer.md",
+          "old": 1690285,
+          "new": 1691502
+        },
+        {
+          "id": "page:docs/subsystems/gfx.md",
+          "old": 429073,
+          "new": 430538
+        },
+        {
+          "id": "page:docs/subsystems/flora.md",
+          "old": 275400,
+          "new": 276768
+        },
+        {
+          "id": "page:AGENTS.md",
+          "old": 77119,
+          "new": 77197
+        },
+        {
+          "id": "page:docs/subsystems/scene_collision.md",
+          "old": 190027,
+          "new": 194674
+        },
+        {
+          "id": "page:docs/ci/what-to-run.md",
+          "old": 135553,
+          "new": 137719
+        },
+        {
+          "id": "page:docs/experiments/README.md",
+          "old": 112659,
+          "new": 113094
+        },
+        {
+          "id": "page:docs/experiments/grass-kinds.md",
+          "old": 100759,
+          "new": 112608
+        },
+        {
+          "id": "page:docs/experiments/frame-waits-on-the-card.md",
+          "old": 100000,
+          "new": 106225
+        },
+        {
+          "id": "page:docs/experiments/resolve-in-passes.md",
+          "old": 100000,
+          "new": 103440
         }
       ]
     }
