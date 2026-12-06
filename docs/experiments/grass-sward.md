@@ -1125,6 +1125,13 @@ the same way: the band's deficit and the wrap's excess go to within the image's 
 triangles (a budget of 17,975) in 868 clusters over 53,829 vertices before and after, in its
 three levels; only the ground images and the placement's places and turns change.
 
+**After the merge (2026-12-05, batch 85's gated binaries).** The walked cook shows the mend without
+being cooked again, because the places and turns are the renderer's: G261's cook of 2026-12-04 and
+a cook of the same recipe by the merged binaries, drawn by the merged binaries from the owner's
+stand and from 5 m above (20, −15), differ by more than 24 of 255 in no sampled pixel (0.4 and 0.5 %
+by more than 8, the ground images' edges), where the old cook drawn by batch 84's binary and by
+batch 85's differs in 6.2 %. So the scene to walk is the one already cooked, on the new binaries.
+
 ### Not mended: classes that meet within a field
 
 **Fault (a) is open.** Where the painted density lies between classes a cell still draws one whole

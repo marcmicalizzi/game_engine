@@ -587,7 +587,18 @@ for 5 s). Run offscreen before it was written down (`--offscreen --audio off`, a
 opened: the pairs above). **Where to stand**:
 the path's eye, 1.7 m over the trail at (8, 0) looking west into the low sun; then turn to put the
 sun behind you. **What to look for**: with the cut, the blade shadows on the trail and on the blades
-below the near tips stay; the foot of the near stand is lighter, most of all looking into the sun.
+below the near tips stay; the foot of the near stand is lighter, most of all looking into the sun
+(as this row read it; the merged binaries' captures say the other direction shows more, next).
+
+**After the merge (2026-12-05, batch 85's gated binaries, this meadow and these flags, one capture a
+side, 150 frames, the sway on).** Looking west into the sun, the cut moves 5.8 % of the pixels by
+more than 24 of 255 (25.8 % by more than 8), the figure above. Looking east from (−8, 1.7, 0) to
+(12, 0.3, 0), the sun behind the eye, it moves **15.5 %** (37.5 % by more than 8): the near and
+middle stand is brighter and flatter throughout, not at its foot alone. With the sun behind, every
+blade in view is lit and its sun shadow falls away from the eye, so what darkened the gaps between
+the blades was the bounce's rays meeting the near blades, which is what the cut removes. **The cut
+shows most with the sun behind, and the walk takes both directions**: whether 0.8 ms is worth it is
+judged facing east at least as much as facing the sun.
 
 **What is left, as rows of the roadmap.** **G269**: the resolve's sun rays through the near blades are
 1.8 ms of (d)'s 3.0 and untouched by the cut; the next cut is a coarser caster for them, the near
