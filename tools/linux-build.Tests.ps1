@@ -960,6 +960,95 @@ if (-not $shExe) {
     ($jobs -join ',') -eq '4,1,16,1,1'
   }
 }
+
+# --- remote-build.ps1: the filter reaches the server's ctest as text (roadmap T303) ---------------------
+#
+# Until 2026-12-05 the filter went into the script ssh hands the server's shell between bare single
+# quotes, as linux-build.ps1's did before T299, and -Preset went in unchecked. The cases are over
+# -DryRun's printed script, with the stand-in ssh and scp above on PATH, and over the script's text:
+# nothing here reaches a server, and the server's sh is stood in for by T299's reader of the shell's
+# grammar, which runs nothing. The filter is T299's: a single and a double quote, a semicolon, $(, a
+# backtick, spaces, a comment, a newline and a trailing backslash.
+
+function Invoke-RemoteDryRunText([string[]]$arguments) {
+  $PSNativeCommandArgumentPassing = 'Standard'
+  $r = Invoke-RemoteDryRun $arguments
+  return [pscustomobject]@{ Code = $r.Code; Lines = $r.Lines; Text = ($r.Lines -join "`n") }
+}
+# The test step as the server's sh would read it: from the ctest line to the line before status=$?.
+function Read-RemoteTestStep([string]$text) {
+  $m = [regex]::Match($text, '(?ms)^(ctest --preset .*?)\nstatus=\$\?$')
+  if (-not $m.Success) { throw 'the dry run printed no ctest step' }
+  return ConvertFrom-ShellText -Text $m.Groups[1].Value
+}
+$t303Args = @('-Host', 'no-such-host.invalid', '-DryRun', '-Test')
+$t303Hostile = Invoke-RemoteDryRunText ($t303Args + @('-Filter', $hostileFilter, '-Repeat', '3'))
+$t303Plain = Invoke-RemoteDryRunText ($t303Args + @('-Filter', '^tools\.', '-Repeat', '3'))
+function Test-RemoteRefusal([string[]]$arguments, [string]$names) {
+  $PSNativeCommandArgumentPassing = 'Standard'
+  $r = Invoke-RemoteDryRun $arguments
+  $lines = @($r.Lines | Where-Object { $_.Trim() })
+  $r.Code -eq 1 -and $lines.Count -eq 1 -and $lines[0] -cmatch $names -and -not (Test-Path $started) -and
+    -not ($lines -match 'ScriptStackTrace|CategoryInfo|Line \||At .*:\d+ char:')
+}
+
+Test-That 'T303: the reader sees remote-build''s old splice of that filter, as text, run more than ctest' {
+  # The line as remote-build.ps1 wrote it before 2026-12-05: the "before", never run.
+  $old = ConvertFrom-ShellText -Text "ctest --preset linux-server -R '$hostileFilter'"
+  $old.Commands.Count -gt 1 -and $old.Other.Count -gt 0
+}
+Test-That 'T303: -DryRun -Test -Filter <that filter> -Repeat 3: ctest is the step''s one command, the filter one argument of the same characters' {
+  $step = Read-RemoteTestStep $t303Hostile.Text
+  $t303Hostile.Code -eq 0 -and -not (Test-Path $started) -and $step.Other.Count -eq 0 -and $step.Commands.Count -eq 1 -and
+    (Test-SameList $step.Commands[0] @('ctest', '--preset', 'linux-server', '-R', $hostileFilter, '--repeat', 'until-fail:3'))
+}
+Test-That 'T303: the printed script differs from a plain filter''s in the ctest step alone' {
+  $split = {
+    param($text)
+    $m = [regex]::Match($text, '(?ms)^ctest --preset .*?\nstatus=\$\?$')
+    @($text.Substring(0, $m.Index), $text.Substring($m.Index + $m.Length))
+  }
+  $a = & $split $t303Hostile.Text
+  $b = & $split $t303Plain.Text
+  $t303Plain.Code -eq 0 -and $a[0] -ceq $b[0] -and $a[1] -ceq $b[1] -and $a[0].Contains('cmake --preset linux-server ') -and
+    $a[1].Contains('exit $status')
+}
+Test-That 'T303: no filter, or an empty one, writes no -R; no -Repeat writes no --repeat; without -Test there is no ctest' {
+  $none = Invoke-RemoteDryRunText $t303Args
+  $empty = Invoke-RemoteDryRunText ($t303Args + @('-Filter', ''))
+  $noTest = Invoke-RemoteDryRunText @('-Host', 'no-such-host.invalid', '-DryRun')
+  $none.Code -eq 0 -and $empty.Code -eq 0 -and $noTest.Code -eq 0 -and
+    (Test-SameList (Read-RemoteTestStep $none.Text).Commands[0] @('ctest', '--preset', 'linux-server')) -and
+    (Test-SameList (Read-RemoteTestStep $empty.Text).Commands[0] @('ctest', '--preset', 'linux-server')) -and
+    $noTest.Text -notmatch '(?m)^ctest ' -and $noTest.Text -match '(?m)^status=0$'
+}
+Test-That 'T303: a -Preset that is not a Linux preset of CMakePresets.json: one line, exit 1, nothing started' {
+  (Test-RemoteRefusal @('-Host', 'no-such-host.invalid', '-DryRun', '-Preset', 'linux-nope') '^remote-build: -Preset is a Linux preset of CMakePresets\.json: .*linux-server') -and
+    (Test-RemoteRefusal @('-Host', 'no-such-host.invalid', '-DryRun', '-Preset', 'msvc-debug') '^remote-build: -Preset is ') -and
+    (Test-RemoteRefusal @('-Host', 'no-such-host.invalid', '-DryRun', '-Preset', 'linux-server; true') '^remote-build: -Preset is ') -and
+    (Test-RemoteRefusal @('-Host', 'no-such-host.invalid', '-DryRun', '-Preset', "linux-server`n") '^remote-build: -Preset is ') -and
+    (Test-RemoteRefusal @('-Host', 'no-such-host.invalid', '-DryRun', '-Preset', 'Linux-Server') '^remote-build: -Preset is ')
+}
+Test-That 'T303: -Repeat that is not a whole number from 1 to 9999, and -Filter or -Repeat without -Test: one line, exit 1' {
+  $refusals = foreach ($bad in @('0', '2.5', 'x', '-3', '10000', ' 3')) {
+    Test-RemoteRefusal ($t303Args + @("-Repeat:$bad")) '^remote-build: -Repeat is how many times each test may run: a whole number from 1 to 9999$'
+  }
+  @($refusals | Where-Object { -not $_ }).Count -eq 0 -and
+    (Test-RemoteRefusal @('-Host', 'no-such-host.invalid', '-DryRun', '-Filter', 'tools') '^remote-build: -Filter is a -Test option') -and
+    (Test-RemoteRefusal @('-Host', 'no-such-host.invalid', '-DryRun', '-Repeat', '3') '^remote-build: -Repeat is a -Test option')
+}
+Test-That 'T303: a -Host that begins with a dash, which ssh would read as an option: one line, exit 1' {
+  Test-RemoteRefusal @('-Host:-oProxyCommand=none', '-DryRun') '^remote-build: -Host is an ssh alias'
+}
+Test-That 'T303: the refusals come before the reach, the sync and the script, and the script pins how ssh gets its argument' {
+  # Read off the text, since a case never runs remote-build.ps1 without -DryRun.
+  $text = [IO.File]::ReadAllText($remoteScript)
+  $refuse = $text.IndexOf('Stop-WithLine "-Preset is')
+  $reach = $text.IndexOf('if (-not $DryRun) {')
+  $refuse -gt 0 -and $reach -gt $refuse -and $text.IndexOf('Stop-WithLine ''-Host is') -lt $reach -and
+    $text -cmatch '(?m)^\$PSNativeCommandArgumentPassing = ''Standard''\r?$' -and $text -cmatch '(?m)^\$PSNativeCommandUseErrorActionPreference = \$false\r?$' -and
+    $text -notmatch '-R ''\$Filter'''
+}
 Remove-Item -Recurse -Force $standIns -ErrorAction SilentlyContinue
 
 # --- the formatter's pin: tools/dev.ps1 format (tools/lib/Format.psm1) -----------------------------------

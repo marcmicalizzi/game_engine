@@ -4,7 +4,7 @@
   Build and test the engine on a remote Linux machine over SSH, from a Windows checkout.
 
 .DESCRIPTION
-  tools/remote-build.ps1 -Host <ssh alias> [-Preset <name>] [-Test] [-Filter <regex>]
+  tools/remote-build.ps1 -Host <ssh alias> [-Preset <name>] [-Test [-Filter <regex>] [-Repeat <n>]]
                          [-Jobs <n>] [-Clean] [-Fetch <dir>] [-Sync:$false] [-DryRun]
   tools/remote-build.ps1 -Host <ssh alias> -Prune [-Stale [-KeepUnknown]] [-WhatIf]
 
@@ -16,11 +16,18 @@
   form, including the rules that apply to the machine this is pointed at.
 
     -Host       an alias in this machine's SSH config, e.g. `titanxp`. Required. Key-only auth:
-                this script never prompts and never handles a password.
-    -Preset     a preset from CMakePresets.json. Default `linux-server` — GCC, RelWithDebInfo,
+                this script never prompts and never handles a password. A name that begins with
+                a dash is refused: ssh would read it as an option.
+    -Preset     a visible `linux-` configure preset of CMakePresets.json; any other name is refused
+                in one line before anything is sent. Default `linux-server` — GCC, RelWithDebInfo,
                 x86-64-v2, ENGINE_WINDOW_BACKENDS=none, which is what a headless v2 server is.
     -Test       run CTest after the build.
-    -Filter     a regex on test names, passed to `ctest -R`.
+    -Filter     with -Test: a regex on test names, passed to `ctest -R` as one argument whatever it
+                holds. It is written into the remote script as one single-quoted sh word, every
+                quote in it escaped, so no character of it is read as shell (docs/ci/remote-linux.md,
+                "How the filter reaches CTest").
+    -Repeat     with -Test: run each selected test up to <n> times, stopping at its first failure
+                (CTest's --repeat until-fail:<n>). A whole number from 1 to 9999.
     -Jobs       parallel compile jobs. Default: the remote machine's own `nproc`. The shaders, built
                 first, take at most this many and no more than the server's free memory over the
                 one-compile ceiling (docs/ci/remote-linux.md, "The shaders build first").
@@ -92,6 +99,9 @@ param(
   [string]$Preset = 'linux-server',
   [switch]$Test,
   [string]$Filter,
+  # Taken as text and held to digits below, so that 2.5 or 3x is refused in one line rather than
+  # rounded or bound as a PowerShell error.
+  [string]$Repeat = '',
   [int]$Jobs = 0,
   [switch]$Clean,
   [string]$Fetch,
@@ -106,8 +116,13 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+# The remote script reaches ssh as one argument, quotes and backslashes escaped for the Windows
+# command line, which ssh's own parser reads back; a caller's session set to 'Legacy' would hand it
+# a script holding a double quote garbled or split. A red remote status stays an exit code.
+$PSNativeCommandArgumentPassing = 'Standard'
+$PSNativeCommandUseErrorActionPreference = $false
 
-$Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$Root =(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Import-Module (Join-Path $PSScriptRoot 'lib/RemoteSsh.psm1') -Force
 # BatchMode, ConnectTimeout and the keepalive, on every ssh and scp this script runs. ConnectTimeout
 # alone left three rows' runs at "reaching titanxp" for hours (tools/lib/RemoteSsh.psm1 says why).
@@ -154,7 +169,7 @@ $RemoteCcacheDir = '$HOME/game_engine-ccache'
 $RemoteCcacheBase = '$HOME/game_engine-remote'
 $NoCcache = $env:ENGINE_CCACHE -eq '0'
 Import-Module (Join-Path $PSScriptRoot 'lib/LinuxVolumes.psm1') -Force -Function Get-CcacheReportScript, Get-CcacheMaxSize,
-  ConvertFrom-WorktreePorcelain, ConvertTo-CheckoutRoot, Format-DockerSize
+  ConvertFrom-WorktreePorcelain, ConvertTo-CheckoutRoot, Format-DockerSize, Get-LinuxPresetNames
 Import-Module (Join-Path $PSScriptRoot 'lib/RemoteTrees.psm1') -Force
 
 # ssh, with the output left on the caller's streams and the status in $LASTEXITCODE. It is never
@@ -383,6 +398,28 @@ function Get-RemoteJobs {
 
 # --- run ---------------------------------------------------------------------------------------
 
+# What is written into the remote script, or handed to ssh, is held to what it documents before
+# anything is reached, synced or printed (docs/ci/remote-linux.md, "How the filter reaches CTest";
+# roadmap T303). One line and exit 1; a rejected value is not echoed, since it may hold a newline.
+function Stop-WithLine([string]$text) {
+  [Console]::Error.WriteLine("remote-build: $text")
+  exit 1
+}
+$KnownPresets = Get-LinuxPresetNames -PresetsJson ([System.IO.File]::ReadAllText((Join-Path $Root 'CMakePresets.json')))
+if ($Preset -cnotin $KnownPresets) {
+  Stop-WithLine "-Preset is a Linux preset of CMakePresets.json: $($KnownPresets -join ', ')"
+}
+if ($PSBoundParameters.ContainsKey('Repeat') -and $Repeat -cnotmatch '\A[1-9][0-9]{0,3}\z') {
+  Stop-WithLine '-Repeat is how many times each test may run: a whole number from 1 to 9999'
+}
+$RepeatCount = if ($Repeat) { [int]$Repeat } else { 0 }
+if ($Filter -and -not $Test) { Stop-WithLine '-Filter is a -Test option: tools/remote-build.ps1 -Host <alias> -Test -Filter <regex>' }
+if ($RepeatCount -gt 0 -and -not $Test) { Stop-WithLine '-Repeat is a -Test option: tools/remote-build.ps1 -Host <alias> -Test -Repeat <n>' }
+if ($Filter -and $Filter.Contains([char]0)) { Stop-WithLine '-Filter holds a NUL character, which no process argument can carry' }
+# ssh reads an argument that begins with a dash as an option (-oProxyCommand=... runs a command
+# here), and the host is the argument before the remote script.
+if ($Server.StartsWith('-')) { Stop-WithLine '-Host is an ssh alias, and an alias does not begin with a dash' }
+
 foreach ($tool in @('ssh', 'scp', 'tar', 'git')) {
   if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
     throw "$tool not found on PATH. Git for Windows ships all four."
@@ -464,7 +501,7 @@ if (-not $DryRun) {
 
 # A dry run never connects, so it does not know the server's nproc: it prints the shell's own.
 $jobCount = if ($DryRun -and $Jobs -le 0) { '$(nproc)' } else { Get-RemoteJobs }
-Write-Step "$Preset on $Server (jobs=$jobCount$(if ($Test) { ', with tests' }))"
+Write-Step "$Preset on $Server (jobs=$jobCount$(if ($Test) { ', with tests' })$(if ($RepeatCount -gt 0) { ", each up to $RepeatCount times" }))"
 
 # FETCHCONTENT_BASE_DIR outside the build tree, so -Clean costs a compile and not a 300 MB
 # download, and FETCHCONTENT_UPDATES_DISCONNECTED so a reconfigure never re-fetches a pinned tag.
@@ -512,8 +549,14 @@ if ($Test) {
   # `set -e` off around the tests: a failing suite is a result to collect artefacts for, not a
   # reason to stop before collecting them. Its status is kept and re-raised at the end.
   $lines += 'set +e'
+  # The filter as one single-quoted sh word: inside single quotes sh reads every character as itself
+  # but the closing quote, and each quote of the filter is written '\'' (close, an escaped quote,
+  # open). Until 2026-12-05 (roadmap T303) it went between bare single quotes, so a quote in it
+  # ended the quoting and the rest ran as commands on the server. --repeat until-fail:<n> is
+  # -Repeat's (CTest 3.17+).
   $testCmd = "ctest --preset $Preset"
-  if ($Filter) { $testCmd += " -R '$Filter'" }
+  if ($Filter) { $testCmd += ' -R ' + (& $sq $Filter) }
+  if ($RepeatCount -gt 0) { $testCmd += " --repeat until-fail:$RepeatCount" }
   $lines += $testCmd
   $lines += 'status=$?'
 } else {
