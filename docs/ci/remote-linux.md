@@ -132,6 +132,7 @@ it. **v2 is not a preference, it is the CPU**: see the next section for what a v
 tools/remote-build.ps1 -Host titanxp                                   # build linux-server
 tools/remote-build.ps1 -Host titanxp -Test                             # and run the suite
 tools/remote-build.ps1 -Host titanxp -Test -Filter anim                # one module
+tools/remote-build.ps1 -Host titanxp -Test -Filter anim -Repeat 20     # each test up to 20 times, to its first failure
 tools/remote-build.ps1 -Host titanxp -Preset linux-server-debug -Test
 tools/remote-build.ps1 -Host titanxp -Test -Fetch .\out\titanxp        # bring the artefacts back
 tools/remote-build.ps1 -Host titanxp -Clean                            # drop the remote build tree
@@ -146,6 +147,47 @@ remote machine.
 One remote directory per local checkout, keyed by a hash of the checkout's path — the same rule
 `linux-build.ps1` applies to its volumes, and for the same reason: every agent worktree is a
 different tree and two of them must not share a build directory.
+
+### How the filter reaches CTest
+
+**The filter reaches the server's `ctest` as one argument of the same characters, and nothing in it
+is read as shell** (roadmap T303, 2026-12-05). Everything the server runs is one POSIX sh script,
+handed to `ssh` as the remote command, and ssh carries a command *string*, not an argument list:
+the server's login shell parses it. Until then the script said `ctest --preset <p> -R '<filter>'`,
+so a filter holding a single quote ended the quoting and the rest ran on the server as commands, as
+`linux-build.ps1`'s did before T299 ([local Linux builds](local-linux.md#how-the-filter-reaches-ctest)).
+T299's answer, the filter as a positional parameter, is not open here: past ssh there is no argument
+list to put it in, and a second `sh -c` would need the same quoting one level down.
+
+So the filter is written as **one single-quoted sh word**. Inside single quotes sh takes every
+character as itself (a double quote, `$`, a backtick, `;`, `#`, a space, a newline, a backslash)
+except the closing quote, and each single quote of the filter is written `'\''`: close the quoting,
+an escaped quote, open it again. It is the quoting the script already gave the checkout's path in
+`checkout.txt`, and one function writes both. A filter holding NUL is refused, since no process
+argument can carry one; an empty filter writes no `-R`. The script pins
+`$PSNativeCommandArgumentPassing = 'Standard'` and `$PSNativeCommandUseErrorActionPreference = $false`
+for its own scope, as `linux-build.ps1` does, so the script reaches `ssh.exe` as one argument of the
+Windows command line whatever the caller's session says, and a red remote status stays an exit code.
+
+**Refused before anything is reached, synced or printed**, in one line and exit 1:
+
+- a `-Preset` that is not a visible `linux-` configure preset of `CMakePresets.json`, matched
+  case-sensitively: the name is written into the configure, build and test lines;
+- a `-Repeat` that is not a whole number from 1 to 9999, and `-Filter` or `-Repeat` without `-Test`;
+- a `-Host` that begins with a dash, which ssh would read as an option (`-oProxyCommand=` runs a
+  command on this machine) rather than as the host.
+
+`-Repeat <n>` is CTest's `--repeat until-fail:<n>`: each selected test runs up to n times and stops
+at its first failure, which is how a flaky case is looked for without a second command on the
+server.
+
+`-DryRun` prints the script with the filter in it, and `tools.linux_build` holds it there. With
+stand-in `ssh` and `scp` that record any start, T299's hostile filter (a single and a double quote,
+a semicolon, `$(`, a backtick, spaces, a comment, a newline and a trailing backslash) is read back
+by T299's reader of the shell's grammar, which runs nothing, as the test step's one command with the
+filter one argument of the same characters; the printed script differs from a plain filter's in the
+test step alone; and each refusal is one line with nothing started. No case runs the script without
+`-DryRun`: that the refusals come before the reach is read off its text.
 
 ### The shaders build first
 
