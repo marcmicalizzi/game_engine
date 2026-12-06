@@ -238,3 +238,38 @@ a pixel a blade's shadow's edge crossed under the offsets before it moved holds 
 own samples, so no sample after it strays; on this soil the stripes are two to five pixels wide, so
 such pixels are many. Two flights of one setting differ at 128,582 pixels of the last frame, 39 of
 them by over 2 codes (at most 7): this branch with both off against main with `light_moments=3`.
+
+**On a still view** (the same pose and settings with `renderer.flora.motion=false`, 60 frames, so
+nothing moves and any change a witness makes is noise; 23:05 to 23:45): `light_moments=3` against
+both off differs on the ground at 853 pixels by over 2 codes (rms 0.47 codes), `light_follow=clip`
+at 19,455 (rms 1.74); two flights with both off differ at none there (rms 0.07) and at 137 pixels of
+the whole frame. Off the ground the second witness already differs at 85,609 pixels by over 2 codes
+(at most 177), on main's code as much as on this branch's: thin rigid features (tree crowns, the far
+sward's blades with their motion off) restart on samples that are their own offsets' spread, not a
+light's change. That is not this leg's (the soil adds 812 pixels to it); it is **R328**.
+
+**Held by a case** (`light_terrain_tests.cpp`, the dune field of `terrain_motion_tests` drawn as
+levels at 320 × 180, the sun 5° up and a two-hour jump at frame 16 of 32, against a renderer whose
+history is reset every frame; RTX 5090, msvc-debug, 72 s): over the 3,983 pixels the jump changed by
+more than 24 codes, the trail at ages 0, 1, 2, 4, 8, 15 is 24.41, 21.71, 19.37, 15.43, 9.96, 4.79
+codes with both off, 1.07, 0.65, 0.61, 0.54, 0.45, 0.36 with `clip` and 24.41, 0.18, 0.07, 0.13,
+0.15, 0.21 with `light_moments=3` (on a jump the second witness waits a frame, by design). **With
+the one line that sets `terrain_still` taken out** the same case fails: both witnesses take nothing
+and `clip`'s trail at age 1 is 21.71. A second case flies the field with no jump and holds both
+switches to the bytes of a flight with them off, with nothing taken.
+
+**What it costs** (three pairs, this branch's `engine-view` msvc-release, `light_moments=3` against both off, flown off, on, on, off, off, on along `path-west` at 4K with the owner's settings, 1,200 frames each; 2026-12-06 02:53 to 03:24, others' CPU 21 to 67 %, another row's tests running beside, other rows' device cases on the card between flights, so upper bounds): the frame passes, the accumulation among them, take 0.816, 0.814, 0.821 ms (median) off and 0.851, 0.847, 0.847 on, **+0.03 ms a frame** in every pair; the frame's GPU total moves by less than the pairs differ from each other (17.12 to 17.49 ms), and the card draws 424 to 427 W off and 421 to 427 W on (`nvidia-smi dmon`, samples at 50 % SM or more). The accumulate module's compile is 288 MB and 1.4 s (`accumulate.cost`), as before.
+
+**To see it** (once this is installed; the flights above are this command offscreen along
+`path-west`, every root named, and their captures were opened): stand where the flights stood,
+facing the low sun over the soil between the blades, and run it twice, the second time without the
+last `--tunable`:
+
+```powershell
+& "$env:ENGINE_LOCAL_ROOT\bin-interactive\engine-view.exe" --scene "$env:ENGINE_LOCAL_ROOT\sward\g237-meadow\scene.json" --ddc "$env:ENGINE_LOCAL_ROOT\sward\g237-ddc" --materials "$env:ENGINE_LOCAL_ROOT\staging\v41\materials-b69" --interactive --start 8,1.7,0 90,-4 --terrain-far 0 --time-of-day 18 --time-rate 0 --raster rt --shadows rt --tunable renderer.gi.mode=bounce --tunable renderer.gi.guide=true --tunable renderer.gi.memory=true --tunable renderer.shadow.micromaps=true --tunable renderer.flora.motion=true --tunable renderer.sward.transmission=true --tunable renderer.sward.caster_m=12 --tunable renderer.sward.contact_m=0.5 --tunable renderer.reconstruction.accumulation=on --tunable renderer.reconstruction.light_moments=3
+```
+
+The trail was on the bare soil a few metres ahead, where the swaying blades' shadow stripes cross
+it: without the witness each stripe drags a soft grey wake as it moves; with it the stripes stay
+crisper and nearer a fresh frame. The blades themselves trail as before (R322), and on a still
+view the crowns and the far sward may shimmer slightly with the witness on (R328).
