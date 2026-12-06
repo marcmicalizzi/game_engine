@@ -437,7 +437,45 @@ The sweep (`renderer.resolve.sweep`) steps through R316's nine terms in their pl
 
 **What the word costs.** Nothing in the default pipeline: on `wind-street` (1280 × 720, traced primaries and shadows, the bounce with guide and memory, micromaps, accumulation, `ENGINE_PIPELINE_STATISTICS=1`) every pipeline the summary lists has the same registers, local memory and binary size under batch 85's gated binary and this branch's (the water family's resolve 168 registers, 480 B, 2,919,808 bytes on both). The forest's module, `visibility_resolve_rt_water_terrain_stochastic`, is 6,441,744 bytes of SPIR-V against 6,438,228 (R316's) and slangc's peak 2,087 MB on both (227 s here; R316's seconds were not recorded).
 
-<!-- R319-FLIGHTS -->
+### The forest's tier by part (2026-12-06, 04:12 to 04:39)
+
+The staging's standing pose and its grounded walk at the owner's settings, flown as R316's were (the same arguments, 4K, `--no-lights`, 15:00, `--wait-quiet 20`), on one copied-out `msvc-release` binary of this branch, the RTX 5090, a warm-up load before the first flight, in the night's second forest window with no build, test run or container on the machine: three standing sweeps of 3,750 frames (`renderer.resolve.sweep=75`, sixteen words, a stand read past its first 150 frames, which held the words 0 and 7) and three walk sweeps of 640 frames × 4 (`sweep=1`, the first repeat dropped), the zones in the record. Each flight's free physical memory 24.6 to 27.4 GB, others' CPU 3 to 15 % and the card 0 to 16 % busy at a flight's ends; the harness called every flight quiet but the first walk's. Each cell is the mean of the three flights' deltas of the word's median resolve against the word 0's of the same flight; the three agreed within 0.05 ms standing and 0.15 walking.
+
+| word | standing: resolve | walking: resolve |
+|---|---:|---:|
+| the whole (word 0) | 8.95 | 7.60 |
+| the water tier (128) | −5.29 | −1.40 |
+| the water's own pixels (P) | **−4.61** | −0.16 |
+| the wet ground on a pixel not water (G) | −0.53 | **−0.92** |
+| the open sea's test (S) | +0.01 (noise) | +0.03 (noise) |
+| P with S | −4.66 | −0.18 |
+| P with every ray (P \| 7) | −5.31 | −0.68 |
+| the three together (P \| G \| S) | −5.32 | −1.37 |
+| every ray (7) | −4.50 | −0.59 |
+| R316's other terms, for the record: the sun's ray, the bounce's read, the ground, every texture | −1.20, −0.85, −0.70, −0.82 | −0.60, −3.32, −0.78, −0.84 |
+
+**Read.** The three together draw the tier's time as they draw its picture (−5.32 against −5.29 standing, −1.37 against −1.40 walking); the parts taken one at a time sum to 5.13 and 1.05, less than the three together by 0.19 and 0.32: what the parts share is paid while any one of them is on. The sea's test alone (P with S less P) is −0.05 standing and −0.02 walking: nothing measurable at either pose. **The water's own rays** (every ray's delta less what every ray takes beyond the water's pixels, P \| 7 less P: an inference by difference, since terms do not add) are about 3.8 ms standing and 0.07 walking; the pixels that are not water trace 0.70 and 0.51 of every ray's time.
+
+- **Standing, the tier is the water's own pixels**: 4.61 of 5.29 (87 %), and of those about 3.8 ms their rays (the sun's, the reflection R129 traces and its hit's shading). This is the lake in front of the standing pose doing its work, not something every pixel pays.
+- **Walking, the tier is the dry ground**: the wet ground on pixels that are not water is 0.92 of 1.40 (66 %), more than the water's pixels' 0.16 (the walk sees little water and much bank: the streams' records and the banks' tree are asked on every ground pixel).
+- **What a dry pixel pays for water**: the wet ground and the sea's test, 0.53 + 0.05 = **0.58 ms standing (6.5 % of the resolve) and 0.92 + 0.02 = 0.94 walking (12 %)**, plus the tier's registers on every pixel (R316's folded pair: about 0.3 ms, measured as a fold's margin over its word, so not in these words).
+- `gi sample`, by R323's rules: standing it sat at 0.97 ms in every word with a second level between 0.99 and 1.36 on 53 to 100 % of a word's frames at the low one (the word 0's 96 to 100 %); walking it flipped between 1.38 to 1.50 and 2.07 to 2.15 ms on 47 to 53 % of every word's frames, in every flight alike, so a walk's span delta carries that mode's noise and the resolve's own milliseconds above are the reading. The trace pass held 1.54 ms standing in every word and 2.8 to 3.2 walking (the path's wave R316 saw).
+- **The board**: 428 to 429 W over the standing flights' measured frames and 393 to 394 W walking (`nvidia-smi` every 500 ms; the words change every 75 frames or every frame, so the watts are the flight's: by word, standing, 421 to 434 W in every word where a window was long enough to read). A part out shortens the frame at the same power: no part is time the card idles through.
+- **Registers**: the form's pipeline (`visibility_resolve_rt_water_terrain_stochastic`, bit 4096) read 168 registers, 608 B of local memory and 5,951,616 bytes in every flight; the default is main's (above, on `wind-street`).
+
+### The fixture beside it
+
+The same three standing sweeps on `wind-street` (no open sea; its open pool, the pool's wet band, dunes, the blocks and an oak in one view, from (61, 3.2, −66) towards (47, −0.4, −52)) at 4K, flown in the same window after the forest (the forest's floors held, so this is a second scene, not the fallback): the resolve 2.05 ms, the tier −0.35, the water's pixels −0.15, the wet ground −0.16, the sea's test −0.01 (with P −0.04), the three together −0.36, the water's own rays about 0.07 and the other pixels' rays 0.24; 424 to 431 W; `gi sample` 0.41 and 0.47 ms. A dry pixel pays 0.16 to 0.20 ms there, half the tier, because the pool is a tenth of the frame. On this scene R316's layered ground and every texture read +0.12 to +0.15 ms with the term out in all three flights (the form's run-time half on a scene whose ground has no layers: a sighting, not this row's).
+
+### What it ranks, and the first cuts
+
+R316's ranking, read again with the split: R299 (the bounce's read) stays first walking (3.32 ms); **the water's own pixels' rays are the largest single piece standing (about 3.8 ms)**, which no row worked on until R325; **R296** returns at most what the dry pixels pay, 0.58 ms standing and 0.94 walking, plus the registers (about 0.3), which puts it level with R305 (the ground, 0.70 and 0.78) standing and ahead of it walking; R311 is unchanged. Two cuts follow (roadmap R324 and R325, designs; neither is built):
+
+- **R324, the wet ground asked only where a record can reach.** Every ground pixel walks the bodies' records (a box test each) and then the banks' tree before it knows it is dry. A coarse mask in the records' own frame (one bit a cell of, say, 16 m over the terrain's extent, set where any record's box with its reach, or any bank node's square, touches the cell; built where the records and the tree are built, `gfx::build_bank_tree`'s caller) read once a pixel before the walk; a pixel in an unset cell takes the zero the walk would return. Same bytes by construction (every record's box test and the tree's root miss there), held by the resolve's water cases and by a byte comparison on the forest's walk. Return at most the wet ground's 0.53 standing and 0.92 walking, less the share on pixels inside a record's box (honest work, not measured here) and the mask's read. Keep rule: kept if the forest's walk returns at least 0.3 ms with the same bytes.
+- **R325, the water's own pixels' rays.** About 3.8 ms standing (by difference): the reflection ray R129 traces from every water pixel and the shading of its hit, and the water's sun ray. The first cut is the reflection's hit shaded by fewer terms (no bounce read and the plain ground at the hit, as the hit's footprint at that distance cannot show them) or the reflection traced once per 2 × 2 quad and shared: a shortcut that changes the picture, behind one tunable, off, with its error against the full form on the lake and on `wind-street`'s pool, until the owner has walked it. Its first step is the measurement this table could not make: the reflection's ray and its hit's shading as two more sweep bits on the water's pixels, so that the 3.8 ms is split before anything is cut. Keep rule: the owner's eye, and at least 1 ms standing on the forest.
+
+Captured beside the sweeps (R316's owed `gb20x` read, metrics only, 30 s from 200 s into the standing path): the word 0 under the default pipeline and the tier held (`sweep=-9`); their issue and warps are read in the row's notes and are not yet on this page.
+
 
 ## What this does not cover, and the next legs
 
