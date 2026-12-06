@@ -371,10 +371,13 @@ TEST_CASE("resolve sweep: the water tier's three parts reach their pixels and dr
   CHECK(count[k_sea] > 1000u);
   CHECK(outside == 0u);
   CHECK(both == 0u);
-  // R316's older bits on this fixture: with no light, texture, foliage, sky or bounce in the scene
-  // only the rays show, so where the resolve traces them every ray's word turns the water's
-  // pixels (their refraction meets no bed) and so does that word less the sun's (bits 2 and 4: no
-  // light here, so bit 4, the hits), which the sun's word alone does not draw.
+  // R316's older bits where this fixture shows them: every material texture (32) and the lights
+  // loop's shading (64) turn the ground on both tiers; the layered ground, foliage, the sky and the
+  // bounce are not in the scene. Where the resolve traces rays, every ray's word turns the water's
+  // pixels and so does that word less the sun's (bits 2 and 4: no light here, so bit 4, the hits),
+  // which the sun's word alone does not draw.
+  CHECK(count[5] > 1000u);
+  CHECK(count[6] > 1000u);
   u32 hits = 0;
   for (u32 p = 0; p < pixels; ++p)
     hits += std::memcmp(&held[1].color[u64{p} * 4], &held[2].color[u64{p} * 4], 4) != 0 ? 1u : 0u;

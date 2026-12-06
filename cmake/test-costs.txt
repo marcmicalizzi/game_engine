@@ -300,7 +300,7 @@ water channel_light_scene_tests.cpp 4  # b85b-msvc-debug
 water channel_index_tests.cpp 2  # b85b-msvc-debug
 water dry_bank_scene_tests.cpp 2  # b85b-msvc-debug
 water live_body_scene_tests.cpp 2  # b85b-msvc-debug
-water resolve_class_water_tests.cpp 2  # b85b-msvc-debug
+water resolve_class_water_tests.cpp 124  # b86-R319 msvc-debug, RTX 5090: R319's case 122 s with its two pipelines compiled cold
 water swash_tests.cpp 2  # b85b-msvc-debug
 water channel_tests.cpp 1  # b85b-msvc-debug
 water fill_tests.cpp 1  # b85b-msvc-debug
