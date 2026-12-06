@@ -254,20 +254,26 @@ u32 node_count(u32 count) noexcept {
              : 1u + node_count(count / 2u) + node_count(count - count / 2u);
 }
 
-// A coordinate's 18-bit cell between `lo` and `hi` (0 where they meet).
+// A coordinate's 18-bit cell between `lo` and `hi` (0 where they meet). The clamp is written as
+// comparisons so a NaN (a NaN centre, or an infinite one, whose bound makes `t` inf / inf) maps to
+// cell 0: `std::clamp` hands a NaN back, and a NaN cast to an integer is undefined, which would
+// make the order, and so the reads, the compiler's.
 u64 cell18(f32 v, f32 lo, f32 hi) noexcept {
   if (!(hi > lo)) return 0;
   const f32 t = (v - lo) / (hi - lo);
-  const f32 c = std::clamp(t, 0.0f, 1.0f) * 262143.0f;
+  const f32 c = (t > 0.0f ? (t < 1.0f ? t : 1.0f) : 0.0f) * 262143.0f;
   return static_cast<u64>(c);
 }
 
 }  // namespace
 
 void ClusterTree::build(const ProxySource& copy, const ProxySource::Mesh& mesh) {
+  build(copy.clusters(mesh));
+}
+
+void ClusterTree::build(std::span<const ProxySource::Cluster> clusters) {
   nodes_.clear();
   order_.clear();
-  const std::span<const ProxySource::Cluster> clusters = copy.clusters(mesh);
   const u32 n = static_cast<u32>(clusters.size());
   if (n == 0) return;
   Vec3 lo = clusters[0].center;

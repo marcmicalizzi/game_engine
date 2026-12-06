@@ -164,6 +164,9 @@ class ClusterTree {
   // Over mesh `mesh` of `copy`. Deterministic: a function of the clusters' centres and radii alone
   // (the codes sorted with the cluster's index breaking a tie), whatever the toolchain.
   void build(const ProxySource& copy, const ProxySource::Mesh& mesh);
+  // The same over clusters given as they are: what the first form calls, and what a case hands a
+  // cluster no copy would (a NaN or an infinite centre).
+  void build(std::span<const ProxySource::Cluster> clusters);
   // Into `out`, ascending: the clusters (indices into `copy.clusters(mesh)`) whose sphere, its
   // centre scaled by `scale`, turned by `rotation` and moved by `offset`, its radius times the
   // largest axis of `scale`, may reach [`lo`, `hi`] in x and in z — a node's bound is widened by a

@@ -740,7 +740,10 @@ void print_counts(const char* what, const CutCounts& c) {
 TEST_CASE("scene_collision: a tile's cut reads its share of the mesh") {
   // A leaf of the tree is up to four clusters, read whole when the box round their centres, widened
   // by the largest of their spheres, reaches the tile; the sheet's clusters are 60 to 80 m across
-  // against the tile's 34 with its skirt, so a leaf's reach is a few times one cluster's.
+  // against the tile's 34 with its skirt, so a leaf's reach is a few times one cluster's. Both
+  // bounds are measured with room, not derived: on 2026-12-05 the most read a reaching cluster was
+  // 3.21 (the 2 km sheet's 1,617 against 504; the others 2.58 to 2.66) and the 2 km sheet's
+  // reads 1.19 times the kilometre's (1,617 against 1,359).
   constexpr u64 k_reads_a_reach = 6;
   facade_fixture::Sheet straight;
   facade_fixture::Sheet wide;
@@ -771,7 +774,11 @@ TEST_CASE("scene_collision: a tile's cut reads its share of the mesh") {
 // **The same at a city's density** (W289): the sheet alone in 2 m squares, a kilometre across
 // (500,000 triangles, about one of the city's meshes at the walk's 0.25 m cut) and two, counted as
 // above. The fixture takes minutes to build in a debug build, so the case runs only when
-// `ENGINE_COLLISION_CITY_SHEET` is set (any value), in `msvc-release`.
+// `ENGINE_COLLISION_CITY_SHEET` is set (any value), in `msvc-release`, through CTest and its
+// timeout once `engine_scene_collision_tests` is built:
+//   $env:ENGINE_COLLISION_CITY_SHEET='1'; ctest --preset msvc-release -R '^scene_collision$'
+// The part's 112 cases, this one among them, took 58 s that way on 2026-12-06 on a loaded machine
+// (the case alone about 16 s).
 TEST_CASE("scene_collision: a tile's cut reads its share of a city's ground") {
 #if defined(_WIN32)
   char* asked = nullptr;
@@ -799,6 +806,65 @@ TEST_CASE("scene_collision: a tile's cut reads its share of a city's ground") {
     CHECK(c.selected <= c.reaching);
     CHECK(c.reaching <= c.read);
   }
+}
+
+// **A NaN or an infinite centre changes no answer of the tree** (W289). Neither can pass the cut's
+// sphere test (every comparison with a NaN is false, and an infinite centre is past every tile),
+// and neither may lose the tree a cluster that does, nor reach an integer cast: a NaN centre makes
+// its 18-bit cell 0 and an infinite one makes every centre's cell on that axis 0. Built directly,
+// since the copy is built from what `geometry::build_cluster_lod` hands it, which sorts a NaN
+// position rather than refusing it (cluster.cpp, "NaN has bits too"). A grid of clusters 10 m
+// apart, the tree's answer filtered by the cut's own test against that test over every cluster, on
+// tiles across the grid and in a tipped, mirrored frame.
+TEST_CASE("scene_collision: a NaN or an infinite centre changes no answer of the cluster tree") {
+  Vector<ProxySource::Cluster> clusters;
+  for (u32 j = 0; j < 8; ++j)
+    for (u32 i = 0; i < 8; ++i) {
+      ProxySource::Cluster c;
+      c.center = Vec3{10.0f * static_cast<f32>(i), 0.0f, 10.0f * static_cast<f32>(j)};
+      c.radius = (i + j) % 5 == 0 ? 20.0f : 6.0f;
+      clusters.push_back(c);
+    }
+  clusters[9].center.x = std::numeric_limits<f32>::quiet_NaN();
+  clusters[42].center.z = std::numeric_limits<f32>::infinity();
+  ClusterTree tree;
+  tree.build(std::span<const ProxySource::Cluster>(clusters.data(), clusters.size()));
+  const Quat frames[2] = {
+      quat_from_axis_angle(Vec3::unit_y(), 0.0f),
+      quat_from_axis_angle(Vec3::unit_x(), 0.3f) * quat_from_axis_angle(Vec3::unit_y(), 0.35f)};
+  const Vec3 scales[2] = {Vec3{1.0f, 1.0f, 1.0f}, Vec3{-1.25f, 1.0f, 0.8f}};
+  const f32 lo = -k_clip_skirt_m;
+  const f32 hi = 32.0f + k_clip_skirt_m;
+  Vector<u32> asked;
+  u32 tiles = 0;
+  for (u32 f = 0; f < 2; ++f) {
+    const f32 reach =
+        std::max({std::fabs(scales[f].x), std::fabs(scales[f].y), std::fabs(scales[f].z)});
+    for (i32 tz = -3; tz <= 3; ++tz)
+      for (i32 tx = -3; tx <= 3; ++tx) {
+        const Vec3 offset{-32.0f * static_cast<f32>(tx), 0.0f, -32.0f * static_cast<f32>(tz)};
+        const auto passes = [&](const ProxySource::Cluster& c) {
+          const Vec3 p =
+              offset + rotate(frames[f], Vec3{c.center.x * scales[f].x, c.center.y * scales[f].y,
+                                              c.center.z * scales[f].z});
+          const f32 r = c.radius * reach;
+          return p.x + r >= lo && p.x - r <= hi && p.z + r >= lo && p.z - r <= hi;
+        };
+        tree.query(scales[f], frames[f], offset, lo, hi, asked);
+        Vector<u32> every;
+        for (u32 k = 0; k < clusters.size(); ++k)
+          if (passes(clusters[k])) every.push_back(k);
+        Vector<u32> through;
+        for (u32 k = 0; k < asked.size(); ++k) {
+          if (k > 0) CHECK(asked[k - 1] < asked[k]);
+          if (passes(clusters[asked[k]])) through.push_back(asked[k]);
+        }
+        CHECK(through.size() == every.size());
+        CHECK(std::equal(through.begin(), through.end(), every.begin(), every.end()));
+        if (!every.empty()) ++tiles;
+      }
+  }
+  CHECK(tiles > 20);
 }
 
 namespace {
@@ -936,19 +1002,55 @@ u32 compare_cuts(const renderer::SceneData& scene, const ProxySource& copy,
 // **A tile's cut is the triangles W272's cut kept, word for word** (W289). The cut reads only the
 // clusters that can reach its tile, and keeps what W272's cut over every cluster of the copy kept:
 // the same vertices, bit for bit, the same indices, in the same order, and no piece where it kept
-// nothing. On the sheet as laid, turned and stretched, and 30 km wide, round the block and on tiles
-// of the sheet 400 m off it; and on the block's facades cut to their tiles too (`clip_tiles` 1:
-// every facade reaching more than one tile), meshes with walls, reveals and sills at eight scales.
+// nothing. On the sheet as laid, turned and stretched, 30 km wide, two kilometres across (its tree
+// a level deeper), and tipped and mirrored (pitched about x, turned about y, its x axis negative:
+// the query's terms a turn about y alone leaves at zero), round the block, on tiles of the sheet
+// 400 m off it, at a corner of the sheet and on the middle of an edge (where the tree's root box
+// ends); and on the block's facades cut to their tiles too (`clip_tiles` 1: every facade reaching
+// more than one tile), meshes with walls, reveals and sills at eight scales.
 TEST_CASE("scene_collision: a tile's cut is the triangles W272's cut kept, word for word") {
-  facade_fixture::Sheet straight;
-  facade_fixture::Sheet wide;
-  wide.stretch = Vec3{30.0f, 1.0f, 30.0f};
-  const facade_fixture::Sheet sheets[3] = {straight, turned_sheet(), wide};
-  const WorldPos places[2] = {middle(), WorldPos{348.0, 0.0, -252.0}};
+  struct Laid {
+    facade_fixture::Sheet sheet;
+    bool tipped = false;
+  };
+  Laid laid[5];
+  laid[1].sheet = turned_sheet();
+  laid[2].sheet.stretch = Vec3{30.0f, 1.0f, 30.0f};
+  laid[3].sheet.size = 2000.0f;
+  laid[4].tipped = true;
+  const Quat tip =
+      quat_from_axis_angle(Vec3::unit_x(), 0.3f) * quat_from_axis_angle(Vec3::unit_y(), 0.35f);
+  const Vec3 tip_scale{-1.25f, 1.0f, 0.8f};
   u32 compared = 0;
-  for (const facade_fixture::Sheet& sheet : sheets) {
+  for (const Laid& l : laid) {
+    const facade_fixture::Sheet& sheet = l.sheet;
     renderer::SceneData scene;
     city(scene, sheet);
+    Quat rotation = quat_from_axis_angle(Vec3::unit_y(), sheet.turn);
+    Vec3 scale = sheet.stretch;
+    if (l.tipped) {
+      std::string error;
+      renderer::SceneInstance i;
+      i.mesh = scene.parts.size() - 1;
+      i.transform.position = facade_fixture::k_block_middle;
+      i.transform.rotation = tip;
+      i.transform.scale = tip_scale;
+      gfx::InstanceDesc desc;
+      REQUIRE_MESSAGE(
+          renderer::make_instance(scene, i, scene.instances.back().first_pair, desc, &error),
+          error);
+      scene.instances.back() = desc;
+      rotation = tip;
+      scale = tip_scale;
+    }
+    // A corner of the sheet and the middle of an edge, 20 m in, where the sheet lies.
+    const f32 in = 0.5f * sheet.size - 20.0f;
+    const auto on_sheet = [&](Vec3 local) {
+      return middle() +
+             DVec3{rotate(rotation, Vec3{local.x * scale.x, local.y * scale.y, local.z * scale.z})};
+    };
+    const WorldPos places[4] = {middle(), WorldPos{348.0, 0.0, -252.0},
+                                on_sheet(Vec3{in, 0.0f, -in}), on_sheet(Vec3{0.0f, 0.0f, in})};
     ProxySource copy;
     copy.build(scene, Config{}.mesh_error_m);
     for (const u32 clip : {k_clip_tiles, 1u}) {

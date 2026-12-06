@@ -450,6 +450,38 @@ ENGINE_BENCH(scene_collision_cut_sheet_2km, "scene_collision.cut_sheet.2km") {
   cut_sheet(state, 2000.0f);
 }
 
+// **What the tree adds to `create`** (W289; docs/subsystems/scene_collision.md, "A tile's cut reads
+// its share"): the tree over the sheet's copied clusters, built alone, at a city mesh's density (2
+// m squares) — the whole of what `create` gained, on the thread that loads the scene. Items are the
+// clusters the tree is built over.
+static void tree_sheet(bench::State& state, f32 size) {
+  facade_fixture::Sheet sheet;
+  sheet.size = size;
+  sheet.cell = bench::smoke_mode() ? 50.0f : 2.0f;
+  renderer::SceneData scene;
+  std::string error;
+  facade_fixture::facade_scene(0, 0, true, scene, error, false, 12.0f, 8, &sheet);
+  scene_collision::ProxySource copy;
+  copy.build(scene, scene_collision::Config{}.mesh_error_m);
+  const scene_collision::ProxySource::Mesh* mesh = copy.mesh(scene.parts.size() - 1);
+  u64 clusters = 0;
+  scene_collision::ClusterTree tree;
+  while (state.keep_running()) {
+    if (mesh != nullptr) tree.build(copy, *mesh);
+    clusters = mesh != nullptr ? copy.clusters(*mesh).size() : 0;
+    bench::keep(clusters);
+  }
+  state.set_items(clusters);
+}
+
+ENGINE_BENCH(scene_collision_tree_sheet_1km, "scene_collision.tree_sheet.1km") {
+  tree_sheet(state, 1000.0f);
+}
+
+ENGINE_BENCH(scene_collision_tree_sheet_2km, "scene_collision.tree_sheet.2km") {
+  tree_sheet(state, 2000.0f);
+}
+
 // **The block's landing with the builds ahead** (W200): the same block and drop, engine-view's
 // walker's settings — four workers, the tiles a tile past the ring and 4 s along the velocity, the
 // slots, the proxies within `walk.collision.proxy_ahead_m` — after a hover of the argument's
