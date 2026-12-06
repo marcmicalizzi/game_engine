@@ -1,10 +1,12 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R323",
-  "reason": "R323: section 12 of frame-waits-on-the-card.md, the two levels of gi sample read from the records and the causes with their splitting flights",
-  "date": "2026-12-05",
+  "reason": "R323: section 12 of frame-waits-on-the-card.md, the two levels of gi sample read from the records and the causes with their splitting flights; and the six flights as flown at the join, with what they rule out",
+  "date": "2026-12-06",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/experiments/frame-waits-on-the-card.md": 9186
+    "page:docs/subsystems/renderer.md": -17,
+    "page:docs/subsystems/flora.md": -1,
+    "page:docs/experiments/frame-waits-on-the-card.md": 12018
   }
 }

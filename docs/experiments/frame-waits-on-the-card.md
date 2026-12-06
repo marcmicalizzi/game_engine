@@ -523,6 +523,24 @@ With the scan on, a flight equals the control at all five walk poses (0, 0, 0, 3
 
 **How a forest pair is read until this is settled** (R299's and R319's tables tonight among them): every flight states its `gi sample` at both levels and its low share, not one median; a pair compares flights at one level over the frames it compares, or takes `gi sample` and `gi fold` out of the frame's span. A walk is read from its second walk (or past frame 900), each walk's `gi sample` stated. A stand is read by repeat and outside the ladder's 100 to 140 frames, where `trace` moves by up to 1.1 ms and `accumulate` by up to 1.7. A term in the resolve is safe from the level (the resolve's median moves by 0.05 ms at most across a flip, inside its frame-to-frame scatter); `medium` is not safe from the ladder.
 
+**The six flights, flown** (the coordinator, 2026-12-06, 06:26 to 06:41; batch 85's gated binary copied out, one lock a flight, 27.7 to 28.0 GB free physical, each called quiet by the harness with about 12 % of the processors in other hands; `gi sample` in ms, a flip a level held 20 frames either side):
+
+| Flight | High | Low | Low share | Flips |
+|---|---|---|---|---|
+| logged, a | 1.019 | 0.745 | 0.39 | 2 |
+| logged, b | 1.004 | 0.750 | 0.51 | 5 |
+| guides off, a | 0.975 | 0.730 | 0.52 | 7 |
+| guides off, b | 0.972 | 0.731 | 0.51 | 3 |
+| world clock held, a | 1.005 | 0.744 | 0.08 | 3 |
+| world clock held, b | 1.015 | 0.741 | 0.40 | 3 |
+
+- **All six flip, at R316's two levels**, so the sampler beside them changes nothing and the control holds.
+- **Not the guides** (half of cause 1): with `renderer.gi.guide=false` both levels sit 0.02 to 0.04 ms lower and the flips are as many.
+- **Not the world clock** (cause 3): with `--world-rate 0` the flips are there, and so is `trace`'s ladder (2.66 to 2.01 ms and 1.78 to 1.54 at the same frames), which is therefore not the world clock's either.
+- **Not the card's clocks or its P-state** (half of cause 2): over the 55 to 58 looks a flight with the card busy, the SM clock read 2,872 MHz (2,865 in two to four looks, and the ramp's two), the memory clock 14,001 MHz and the state P0, through two to seven flips.
+- **The flips follow a renderer's frame count.** Five of the six change level at the same frames of a repeat, whatever their side: to the low level at frames 115 to 123, to the high at 147 to 155, to the low again at 215 to 223 (the first repeat of both guides-off flights does it at 76 to 83, 124 to 130 and 196), and the level can differ across a repeat's boundary, where a new renderer starts. At the first of these `trace` steps 2.67 to 2.02 ms, `accumulate` enters a 2.58 ms stretch and `motion` doubles; at the second `trace` steps 1.78 to 1.54 and `accumulate` leaves it. So the standing model's recorded frames (60 of warm-up, then 240) hold a renderer still settling, and the bounce's level moves with the settling's steps. What steps there these flights do not name: the tiles arriving under `--terrain-async`, the ray-tracing capacity's steps and the cache's own filling are each counted from a renderer's start.
+- **Still open**: the bounce's own work against where its pages lie. The logged pair gave no counts: batch 85's binary wrote no `gi cache` line in a benchmark flight under `renderer.gi.log=true --log renderer=info` (none in either log; why was not looked for), so R327's counts in the frame's record come first. The next flight is a stand whose recorded frames start past the settling (a warm-up of 300 frames in place of 60): one level there makes the two levels the settling's, and every standing pair is then read from settled frames.
+
 ## What this does not cover, and stage 2
 
 - **Why a pass waits is inferred, not measured.** Power and `sm` say that time grew without work; only the device's counters say on what (issue stalls, warps in flight, L1 and L2 hit rates) and only per pass with the labels. §7 splits the counters by shader kind, which separates the resolve from the compute passes; §8's labelled capture names the resolve, the cull and the structure builds and loses the rest. The resolve holds few warps, at the cap its register count sets; the compute passes hold many that do not issue, and which of them waits longest is not split yet.
