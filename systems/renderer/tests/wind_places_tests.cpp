@@ -1111,9 +1111,11 @@ TEST_CASE("wind places: a field's tiles are the same bytes at 1, 2 and 8 runners
   while (places.tiles_built() < 2u && !places.failed())
     std::this_thread::yield();
   REQUIRE(places.frame(3.0, 0.0, &at3));
-  CHECK(places.resident() == 1u);
+  // REQUIRE: with tile 0 not given back it is never idle, and the wait for its rebuild below would
+  // never end (the case would fail by its part's timeout, not here).
+  REQUIRE(places.resident() == 1u);
   CHECK(places.visible_tile(0) == 3u);
-  CHECK(places.evictions() == 1u);
+  REQUIRE(places.evictions() == 1u);
   // Tile 3's arrival and tile 0's giving back came in one frame (at 3 s, or at 2 s should the solve
   // have ended inside the frame that moved the eye): the trees ease from the weight that stood
   // before that frame, 1 or 0.5 after tile 0's arrival at 1 s, never from the 0 the arrival just
@@ -1207,8 +1209,10 @@ TEST_CASE("wind places: a field keeps its bound near the eye and gives the far t
     while (places.tiles_built() < 4u)
       std::this_thread::yield();
     CHECK(places.frame(3.0, 0.0, &east));
-    CHECK(places.resident() == 2u);
-    CHECK(places.evictions() == 2u);
+    // REQUIRE: with the west two not given back no west tile is idle, and the wait for the fifth
+    // start below would never end (the case would fail by its part's timeout, not here).
+    REQUIRE(places.resident() == 2u);
+    REQUIRE(places.evictions() == 2u);
     CHECK(places.started_tile(2) == 5u);
     CHECK(places.started_tile(3) == 4u);
     for (u32 v = 0; v < places.resident(); ++v)
