@@ -87,7 +87,8 @@ tunables::Bool sward_caster_sun_only{
 // and its drawn blades met by no light's ray.
 tunables::Float sward_caster_error_m{
     "renderer.sward.caster_error_m", 0.0, 0.0, 1000.0,
-    "Metres: with renderer.sward.caster_m on the ray path, a field-kind instance inside the radius "
+    "Metres: with renderer.sward.caster_m and renderer.rt.caster_instances on the ray path, a "
+    "field-kind instance inside the radius "
     "is met by the lights' rays through a caster cut of its own whose world error may reach this "
     "(the coarse ribbons from about 0.012 m, the cards from 0.1 m), not through the drawn blades "
     "(G269, a shortcut); 0, the default, casts the drawn blades"};

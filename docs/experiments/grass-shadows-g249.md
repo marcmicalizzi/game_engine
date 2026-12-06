@@ -669,3 +669,57 @@ a caster sharing its instance's structure shares the drawn record's mask too):
   takes `k_field_caster_coarse` beside the sun-only flag in `TlasReferenceParams::field_caster_flags`
   (no new field: the block stays 128 bytes), and the cull the radius and the error in
   `CullParams::raster`'s z and w, which were unused (the block stays 1,856 bytes).
+
+**Held by** `renderer: renderer.sward.caster_error_m casts a coarser cut and not the drawn one`
+(`untraced_tests.cpp`): a field-kind cube carrying one authored level above it, the same cube moved
+1.5 m at 0.5 m of error, drawn with the radius alone, with the error at 1 m and at 0.1 m. The shadow
+on the ground says which cut cast it: the drawn cube's 1,249 pixels with the radius alone, the moved
+cube's 871 and none of the drawn's with the error past the level, and no shadow with the error under
+it; the picture's ids are the same in all three, and the coarser cut is 6 structures more (58, 64,
+58). Run once before the case set `renderer.rt.caster_instances` (so with the coarser cut never
+engaged, which is main's behaviour) it failed on all four of its checks. Beside it, in `gfx`,
+`tlas references: a near field instance's own record casts its coarser cut, and its drawn one
+nothing` holds the masks: with the flag, the field's drawn records are met by no light, its caster
+records inside the radius by every light and never by the bounce, and the camera meets no caster
+record.
+
+### What the flights found (2026-12-06)
+
+The meadow as G268 flew it (section 8): `--terrain-far 0 --time-of-day 18 --time-rate 0`, 4K,
+`--raster rt --shadows rt`, the bounce with its guide and memory, the accumulation, micromaps,
+flora motion, `renderer.sward.transmission=true`, `renderer.frame.zones=true`, a 60-second hold at
+each eye, `--frames 240 --repeat 3 --warmup 60`, `ENGINE_PIPELINE_STATISTICS=1` on every flight,
+the tree's `msvc-release` engine-view (45658f2d0) copied out, one GPU lock a flight and two minutes
+between them, a power file a flight. Three settings, interleaved: **A** `caster_m=12` (G268's full
+casters, the owner's (d)), **B** A with `renderer.rt.caster_instances=true`, **C** B with
+`caster_error_m=0.5` (the cards). The machine was never quiet: other rows' builds and device tests
+ran throughout (CPU 12 to 84 % at the starts, 6 to 27 GB free physical; one flight waited nine
+minutes for the 14 GB floor), so every figure is an upper bound.
+
+**Looking into the sun** (west, the eye at (8, 1.7, 0)), medians of each flight's 720 frames, ms:
+
+| | span | resolve | gi trace | traced primaries | rt chain | structures | board, W | device, MiB |
+|---|---|---|---|---|---|---|---|---|
+| A1, A2, A3 | 18.03, 17.70, 17.59 | 6.02, 5.72, 5.74 | 1.83, 1.82, 1.81 | 5.77, 5.77, 5.58 | 2.22 | 75,129 | 409, 411, 414 | 3,879 |
+| B1, B2, B3 | 17.13, 17.41, 17.68 | 5.72, 5.72, 5.74 | 1.56, 1.76, 1.77 | 5.51, 5.51, 5.69 | 2.21 | 75,129 | 421, 415, 411 | 3,879 |
+| C1, C2, C3 | **15.69, 15.72, 15.44** | **4.48, 4.49, 4.42** | **1.18, 1.18, 1.18** | 5.51, 5.70, 5.70 | 2.21 | 75,543 | 415, 405, 410 | 3,913 |
+| ribbons (0.05), once | 17.24 | 5.63 | 1.52 | 5.52 | 2.45 | 85,972 | 422 | 4,050 |
+
+- **The cards pay, and by more than the count allowed.** Every pair, C against A: the span 2.35,
+  1.98 and 2.15 ms less, the resolve 1.54, 1.23 and 1.33, the bounce's trace 0.65, 0.64 and 0.63;
+  against B, 1.7 ms of span. The near casters cost 3.0 ms in section 8; the cards take two thirds of
+  it. They cost 414 structures a frame (0.55 %, against the count's 1,800: only the patches in the
+  frustum cast) and the chain's time does not move; 34 MiB of device memory.
+- **The coarse ribbons do not pay**, as the count said, though for a smaller cost than it said:
+  10,843 structures more (the count's 40,000 took every patch in 12 m), 0.24 ms more chain, 0.1 ms
+  less resolve and 0.24 less bounce than B, so about the span B has.
+- **Own records pay a little by themselves** (B against A): the traced primaries 0.26 ms and the
+  bounce 0.06 less, the camera no longer passing through the casters in its structures.
+- **The picture changes, and much**: the pixels whose largest channel moved by more than 8 and 24
+  between captures of the same eye at the flight's last frame. Run to run, A moves 0.16 % and
+  0.02 % (A1 against A2, A2 against A3), B 1.06 % and 0.32 %, and **C 9.12 % and 2.82 %** (C2 against
+  C3: the cards' shadow is less settled between two runs of the same frame, cause not found; the
+  frames' caster counts are the same, 648 to 650). A against C: **17.8 to 23.0 % and 6.8 to
+  8.6 %**; B against the ribbons 15.5 % and 5.1 %. Seen at full size, the near ground's streaked
+  light between the blades' shadows (the sun is low and ahead) becomes a broad darker band with a
+  few blotches, the cards' silhouettes; the mid-ground's grass reads a little lighter.

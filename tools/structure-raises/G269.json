@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G269",
+  "reason": "G269: the mask paragraph names the near field's coarser caster flag (k_field_caster_coarse), and the sward's switches name renderer.sward.caster_error_m, the second cut of the near casters",
+  "date": "2026-12-06",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 422,
+    "page:docs/subsystems/gfx.md": 430
+  }
+}
