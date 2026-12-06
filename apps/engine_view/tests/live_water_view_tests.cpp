@@ -445,8 +445,9 @@ TEST_CASE("engine-view: a hollow on the scene's own ground fills, spills and lea
     CHECK(number(*block, "ticks_dropped") == 0.0);
     CHECK(number(*block, "overruns") == 0.0);
     CHECK(block->find("body_not_drawn") == nullptr);  // the grid body is the domain's, lifted
-    // One sub-step every tick on the RTX 5090 (2026-11-29); the card chooses from the speeds it
-    // computes, two nearby tunings took two, and the margin to a second was not measured.
+    // The card chooses from the speeds it computes. One sub-step every tick on the RTX 5090
+    // before W260's push (2026-11-29); with it, 27,306 sub-steps over the 18,000 ticks, at most
+    // two, so two on 9,306 of them (2026-12-05; the count *derived*).
     CHECK(number(*block, "most_substeps") <= 2.0);
     const f64 substeps = number(*block, "substeps");
     // The sources gave the discharge the scene states over the card's time, less what is still
@@ -465,8 +466,8 @@ TEST_CASE("engine-view: a hollow on the scene's own ground fills, spills and lea
           substeps / 16777216.0 * owed);
     // The run-off ends in the pond at the slope's foot, the scene's second basin (W225): the
     // summary's pools (water deeper than 5 cm at a Froude number under 0.3) whose rectangles centre
-    // in that basin's circle hold 49.3 of the 63.2 m^3 the domain holds at the end on the RTX 5090,
-    // 2026-11-29; held to half.
+    // in that basin's circle hold 49.1 of the 62.3 m^3 the domain holds at the end on the RTX 5090
+    // with W260's push, 2026-12-05 (49.3 of 63.2 before it, 2026-11-29); held to half.
     const JsonValue* basins = scene_json.find("terrain")->find("basins");
     REQUIRE((basins != nullptr && basins->is_array() && basins->size() >= 2));
     const JsonValue* centre = (*basins)[1].find("center");
@@ -490,9 +491,14 @@ TEST_CASE("engine-view: a hollow on the scene's own ground fills, spills and lea
     }
     CHECK(in_pond >= 0.5 * number(*block, "volume_m3"));
     // No water stands against a wall (W225: the walls stand where the ground keeps the water off
-    // them), and the full pond sheds through the open edge, behind the camera: 116.8 of the 180.0
-    // m^3 given on the RTX 5090, 2026-11-29, against an account bound of 0.81 m^3; held to half of
-    // the source, and far above what the bound could hide.
+    // them), and the full pond sheds through the open edge, behind the camera: 117.7 of the 180.0
+    // m^3 given on the RTX 5090 with W260's push, 2026-12-05, against an account bound of 1.23 m^3
+    // (95 bounds; before the push 116.8 against 0.81, 143 bounds, 2026-11-29). Held to half of the
+    // source, which is what says the pond sheds, and to fifty bounds, which says only that the
+    // outflow is far above what round-off could hide (the owner, 2026-12-05): the bound counts
+    // sub-steps, and at the two a tick allowed above, 36,000, it is 1.63 m^3 and the outflow 72
+    // bounds (*derived*), so a hundred held only while the card took one sub-step a tick. The
+    // account's drift stands some 800 times under the bound.
     const JsonValue* edges = block->find("edge_depth_m");
     REQUIRE_MESSAGE(edges != nullptr, run.output);
     for (const char* wall : {"west", "south", "north"}) {
@@ -502,7 +508,7 @@ TEST_CASE("engine-view: a hollow on the scene's own ground fills, spills and lea
     CHECK(number(*edges, "east") > 0.0);
     const f64 out = number(*block, "open_out_m3");
     CHECK(out >= 0.5 * number(*block, "source_m3"));
-    CHECK(out >= 100.0 * number(*block, "account_bound_m3"));
+    CHECK(out >= 50.0 * number(*block, "account_bound_m3"));
     // The account closes: held + out == tick 0 + sources + round-off.
     CHECK(std::fabs(number(*block, "account_drift_m3")) <= number(*block, "account_bound_m3"));
     MESSAGE("hollow: source " << number(*block, "source_m3") << " out "
