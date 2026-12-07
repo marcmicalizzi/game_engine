@@ -40,7 +40,7 @@ bench.gfx * 3  # b86-msvc-debug
 doc_scene * 29  # b86-msvc-debug
 engine_editor * 77  # b86-msvc-debug
 engine_host * 87  # b86-msvc-debug
-engine_view.frame_loop * 176  # F41's own msvc-debug runs, 2026-12-07 (175 and 173 s, no lock wait), not a gate's
+engine_view.frame_loop * 304  # b86-msvc-debug
 mcp_bridge * 23  # b86-msvc-debug
 mcp_bridge.mcp_check * 14  # b86-msvc-debug
 mcp_bridge.mcp_check_connect * 12  # b86-msvc-debug
