@@ -1,12 +1,12 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R325",
-  "reason": "R325: the water's own rays, its words and shortcut, and the pool's measurements (a section of resolve-in-passes, a paragraph of water.md, renderer.md's stop word)",
+  "reason": "R325: the water's own rays, its words and shortcut, and the pool's and the forest's measurements (a section of resolve-in-passes, a paragraph of water.md, renderer.md's stop word)",
   "date": "2026-12-07",
   "by": "Marc Micalizzi",
   "deltas": {
     "page:docs/subsystems/renderer.md": 29,
     "page:docs/subsystems/water.md": 471,
-    "page:docs/experiments/resolve-in-passes.md": 7414
+    "page:docs/experiments/resolve-in-passes.md": 8239
   }
 }
