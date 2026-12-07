@@ -150,8 +150,12 @@ float3 hit_raw_ambient(ResolveParams* params, SkyParams* sky, bool has_sky, floa
 
 // The hit's radiance towards the ray's origin (above). `footprint_m` is the ray's width at the hit,
 // metres, which picks the base colour's mip; `shadow` asks one shadow ray towards the sun from the
-// hit, and without it the sun reaches the hit unshadowed (the caller's half rate).
-float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footprint_m, bool shadow) {
+// hit, and without it the sun reaches the hit unshadowed (the caller's half rate). `lite` (R325's
+// shortcut, water_reflect.slang; false from every other caller, where it folds away) shades it by
+// fewer terms: the ground's root material at the mesh's UV instead of the layers' blend and the
+// shore's wet band, and the hemisphere's harmonics without the bounce's cache or a crown's prior.
+float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footprint_m, bool shadow,
+                 bool lite) {
   const SceneGeometry geo = geometry_of(params);
   InstanceDesc* instances = (InstanceDesc*)params->instances;
   const uint visible_index =
@@ -172,7 +176,7 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
   float3 emissive = float3(0.0);
   bool sampled_here = true;
 #ifdef MATERIAL_TERRAIN
-  if ((material.flags & k_material_terrain_layers) != 0) {
+  if ((material.flags & k_material_terrain_layers) != 0 && !lite) {
     // The shore's wet band (S99) where the bank meets the water, as the resolve finds it for a
     // ground pixel: the first thing a reflection of a shore shows. Only in the water modules, which
     // are the ones that hold the scene's shore records.
@@ -285,13 +289,15 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
   const float3 raw_front = ambient;
   // Foliage reads its tree's own shade as a prior, as the resolve does (R69 stage 7).
   float crown = -1.0;
-  if ((material.flags & k_material_masked) != 0u) {
+  if ((material.flags & k_material_masked) != 0u && !lite) {
     crown = gi_crown_prior(params->gi_crowns, params->gi_crown_count, instance, params->eye,
                            surf.position, n);
   }
-  ambient = scene_ambient(params->gi_cells, params->gi_flags, params->gi_count,
-                          params->gi_cell_scale, params->eye, surf.position,
-                          length(surf.position - params->camera.xyz), n, ambient, crown);
+  if (!lite) {
+    ambient = scene_ambient(params->gi_cells, params->gi_flags, params->gi_count,
+                            params->gi_cell_scale, params->eye, surf.position,
+                            length(surf.position - params->camera.xyz), n, ambient, crown);
+  }
   const float n_dot_v = max(dot(n, surface.view), 0.0);
   const float3 specular = brdf_env_specular_of(surface, n_dot_v);
   const float3 env_albedo = brdf_env_albedo(surface, n_dot_v);

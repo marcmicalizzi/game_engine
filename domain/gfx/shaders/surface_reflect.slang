@@ -84,7 +84,7 @@ float3 surface_seen(ResolveParams* params, RayDesc ray, SceneHit hit, float path
   // The ray's width at the hit, as the water's: this view's pixel angle times the whole path.
   const float p11 = length(params->view_proj[1].xyz);
   const float angle = 2.0 / max(p11 * float(params->height), 1e-6);
-  float3 radiance = shade_hit(params, ray, hit, angle * (path_m + hit.t), true);
+  float3 radiance = shade_hit(params, ray, hit, angle * (path_m + hit.t), true, false);
   if (params->sky_params != 0) {
     SkyParams* sky_params = (SkyParams*)params->sky_params;
     float3 inscatter = float3(0.0);

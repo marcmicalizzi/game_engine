@@ -1651,26 +1651,47 @@ inline constexpr u32 k_resolve_diagnose_sky = 65536u;
 inline constexpr u32 k_resolve_diagnose_water_pixels = 131072u;
 inline constexpr u32 k_resolve_diagnose_wet = 262144u;
 inline constexpr u32 k_resolve_diagnose_open_sea = 524288u;
+// R325's split of the water's own reflection (docs/experiments/resolve-in-passes.md, "The water's
+// own rays"), measurement bits as R319's, on a water pixel only (never the wet ground's film): the
+// reflection's ray not traced, the sky standing where it would have met something; and the ray
+// traced with what it met drawn as a constant grey, so its shading, its sun ray and its air are
+// out.
+inline constexpr u32 k_resolve_diagnose_water_reflect = 1048576u;
+inline constexpr u32 k_resolve_diagnose_water_reflect_shade = 2097152u;
 inline constexpr u32 k_resolve_diagnose_measure =  // the measurement's bits
     7u | 32u | 64u | 128u | k_resolve_diagnose_ground | k_resolve_diagnose_foliage |
     k_resolve_diagnose_bounce | k_resolve_diagnose_sky | k_resolve_diagnose_water_pixels |
-    k_resolve_diagnose_wet | k_resolve_diagnose_open_sea;
+    k_resolve_diagnose_wet | k_resolve_diagnose_open_sea | k_resolve_diagnose_water_reflect |
+    k_resolve_diagnose_water_reflect_shade;
 // R316: **the measurement form**. A resolve pipeline made with this bit takes out, at run time,
 // the measurement bits the frame's `ResolveParams::resolve_stop` carries above
 // `k_resolve_sweep_shift` (`renderer.resolve.sweep`), so one load times every term against the
-// word 0 under one program's registers. Without it the resolve reads none of those bits.
+// word 0 under one program's registers. Without it the resolve reads none of those bits. R325
+// moved the word down from bit 12 to bit 10 for its two bits, which bit 21 lands on bit 31.
 inline constexpr u32 k_resolve_diagnose_sweep = 4096u;
-inline constexpr u32 k_resolve_sweep_shift = 12u;
+inline constexpr u32 k_resolve_sweep_shift = 10u;
 static_assert((k_resolve_diagnose_measure << k_resolve_sweep_shift) >> k_resolve_sweep_shift ==
                   k_resolve_diagnose_measure,
               "the sweep's word fits above the stop word");
 static_assert((k_resolve_diagnose_measure & k_resolve_diagnose_sweep) == 0u);
+// **R325's shortcut** (`renderer.water.reflect_lite`, off; water_reflect.slang): bit 9 of
+// `ResolveParams::resolve_stop`, between the stop word's counting bit and the sweep, read by every
+// ray-traced water module on the picture's path: a water pixel's reflected hit is shaded by fewer
+// terms (the hemisphere's harmonics without the bounce's cache or a crown's prior, the ground's
+// root material without the layers' blend or the shore's wet band). A wrong picture, the owner's to
+// judge.
+inline constexpr u32 k_resolve_water_reflect_lite = 0x200u;
+static_assert(k_resolve_water_reflect_lite > k_resolve_count_rays &&
+              k_resolve_water_reflect_lite < (1u << k_resolve_sweep_shift));
 // The terms the sweep steps through after the word 0, in order (R316's row): every ray, the sun's
 // ray, the bounce's read, the layered ground, every material texture, the lights loop, foliage's
 // optics, the sky's terms, the water tier; then R319's split of the tier: the water's own pixels,
 // the wet ground, the open sea's test, the water's pixels with the sea's test (the test alone is
 // the difference from the first), the water's pixels with every ray (the water's own rays are
-// every ray's term less this word's), and the three parts together (the tier's picture).
+// every ray's term less this word's), and the three parts together (the tier's picture); then
+// R325's: the water's reflection not traced, the reflection's hit a constant (its trace is the
+// first's term less this one's), and the water's pixels with the sun's ray (the water's two sun
+// rays are the sun's term less this word's excess over the water's pixels').
 inline constexpr u32 k_resolve_sweep_terms[] = {
     k_resolve_diagnose_sun | k_resolve_diagnose_lights | k_resolve_diagnose_hits,
     k_resolve_diagnose_sun,
@@ -1686,7 +1707,10 @@ inline constexpr u32 k_resolve_sweep_terms[] = {
     k_resolve_diagnose_open_sea,
     k_resolve_diagnose_water_pixels | k_resolve_diagnose_open_sea,
     k_resolve_diagnose_water_pixels | 7u,
-    k_resolve_diagnose_water_pixels | k_resolve_diagnose_wet | k_resolve_diagnose_open_sea};
+    k_resolve_diagnose_water_pixels | k_resolve_diagnose_wet | k_resolve_diagnose_open_sea,
+    k_resolve_diagnose_water_reflect,  // R325
+    k_resolve_diagnose_water_reflect_shade,
+    k_resolve_diagnose_water_pixels | k_resolve_diagnose_sun};
 inline constexpr u32 k_resolve_sweep_term_count =
     static_cast<u32>(sizeof(k_resolve_sweep_terms) / sizeof(k_resolve_sweep_terms[0]));
 // R287: bits 8 to 11 of the word hold a resolve class plus one on that class's own pipeline

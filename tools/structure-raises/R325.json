@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R325",
+  "reason": "R325: the water's own rays, its words and shortcut (a section of resolve-in-passes, a paragraph of water.md, renderer.md's stop word)",
+  "date": "2026-12-06",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 29,
+    "page:docs/subsystems/water.md": 471,
+    "page:docs/experiments/resolve-in-passes.md": 4625
+  }
+}

@@ -389,6 +389,135 @@ TEST_CASE("resolve sweep: the water tier's three parts reach their pixels and dr
   } else {
     CHECK(count[1] == 0u);  // nothing traced: the rays' word draws the word 0
   }
+  // R325's two words (docs/experiments/resolve-in-passes.md, "The water's own rays"): the water's
+  // reflection not traced, and traced with what it met a constant, turn only water pixels, and the
+  // second only pixels the first turns (where the ray met something); without rays, neither turns
+  // any. Fails if either test of its bit is not in the water's reflection.
+  constexpr u32 k_reflect = 16;
+  constexpr u32 k_reflect_shade = 17;
+  REQUIRE(gfx::k_resolve_sweep_terms[k_reflect - 1u] == gfx::k_resolve_diagnose_water_reflect);
+  REQUIRE(gfx::k_resolve_sweep_terms[k_reflect_shade - 1u] ==
+          gfx::k_resolve_diagnose_water_reflect_shade);
+  u32 not_water = 0;    // a pixel either word turns that the water's own term does not
+  u32 not_reflect = 0;  // a pixel the constant turns that the untraced reflection does not
+  for (u32 p = 0; p < pixels; ++p) {
+    const bool either = turned[k_reflect][p] != 0u || turned[k_reflect_shade][p] != 0u;
+    not_water += either && turned[k_pixels][p] == 0u ? 1u : 0u;
+    not_reflect += turned[k_reflect_shade][p] != 0u && turned[k_reflect][p] == 0u ? 1u : 0u;
+  }
+  MESSAGE("the reflection's words: outside the water " << not_water << ", the constant outside the "
+                                                       << "untraced " << not_reflect);
+  CHECK(not_water == 0u);
+  CHECK(not_reflect == 0u);
+  if (resolved.shadows) {
+    CHECK(count[k_reflect] > 100u);
+    CHECK(count[k_reflect_shade] > 100u);
+  } else {
+    CHECK(count[k_reflect] == 0u);
+    CHECK(count[k_reflect_shade] == 0u);
+  }
+}
+
+// **R325's shortcut** (`renderer.water.reflect_lite`; docs/experiments/resolve-in-passes.md, "The
+// water's own rays"): a water pixel's reflected hit shaded by fewer terms. On the basin with a
+// layered ground (one tinted layer, which the full form's hit takes through the layers' blend and
+// the shortcut does not), it moves pixels where the device traces, and only pixels whose reflection
+// met something (those R325's untraced word turns); on the basin's own ground, with no layers and
+// no bounce's cache, it is the full form's bytes; without rays it moves nothing. Fails if the
+// shortcut's bit does not reach the resolve's word.
+TEST_CASE("resolve: the water's reflection shaded by fewer terms moves only what it met") {
+  gfx::Device device;
+  std::string error;
+  if (!device.create(renderer_test::device_options(), &error)) {
+    REQUIRE_MESSAGE(renderer_test::device_profile().empty(), error);
+    MESSAGE("renderer unavailable here: " << error);
+    return;
+  }
+  if (!device.features().buffer_int64_atomics) {
+    MESSAGE("no 64-bit buffer atomics here");
+    return;
+  }
+  const test::TempDir tmp("resolve_water_reflect_lite");
+  ScopedTunable sweep("renderer.resolve.sweep", "0");
+  ScopedTunable lite("renderer.water.reflect_lite", "false");
+  for (const bool layered : {false, true}) {
+    const std::string path = tmp.file(layered ? "layered.json" : "plain.json");
+    {
+      std::string text = k_basin;
+      if (layered) {
+        const std::string at = R"("dune_height": 0,)";
+        text.replace(text.find(at), at.size(),
+                     R"("dune_height": 0, "materials": {"layers": [{"name": "red", )"
+                     R"("tint": [0.8, 0.15, 0.1]}]},)");
+      }
+      std::ofstream file(path, std::ios::binary);
+      file << text;
+    }
+    SceneDesc desc;
+    REQUIRE_MESSAGE(read_scene_file(path, desc, error), error);
+    desc.ddc = tmp.file("ddc");
+    SceneData data;
+    REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+    RenderSettings settings;
+    ResolvedSettings resolved;
+    resolve_settings(settings, device.features(), &data, resolved);
+    REQUIRE(check_availability(resolved, device.features()) == RenderAvailability::Ok);
+    GpuScene scene;
+    REQUIRE_MESSAGE(scene.create(device, data, resolved, &error), error);
+    REQUIRE(scene.has_water());
+    SceneRenderer::Desc rd;
+    rd.width = 480;
+    rd.height = 320;
+    SceneRenderer plain;
+    REQUIRE_MESSAGE(plain.create(device, scene, resolved, rd, &error), error);
+    sweep.set("1000000");  // the measurement form, for R325's untraced word
+    SceneRenderer form;
+    REQUIRE_MESSAGE(form.create(device, scene, resolved, rd, &error), error);
+    sweep.set("0");
+    FrameDesc frame;
+    frame.camera.position = WorldPos{-14.0, 12.0, -14.0};
+    frame.camera.target = WorldPos{40.0, -6.0, 40.0};
+    frame.sky_time_s = 0.0;
+    frame.world_time_s = 3.0;
+    CaptureChannels channels;
+    channels.ids = true;
+    CapturedFrame full;
+    REQUIRE_MESSAGE(plain.capture(frame, channels, full, &error), error);
+    lite.set("true");
+    CapturedFrame shortcut;
+    REQUIRE_MESSAGE(plain.capture(frame, channels, shortcut, &error), error);
+    lite.set("false");
+    sweep.set("-16");  // the water's reflection not traced
+    CapturedFrame untraced;
+    REQUIRE_MESSAGE(form.capture(frame, channels, untraced, &error), error);
+    sweep.set("0");
+    REQUIRE(gfx::k_resolve_sweep_terms[15] == gfx::k_resolve_diagnose_water_reflect);
+    CHECK(shortcut.ids == full.ids);
+    const u32 pixels = full.width * full.height;
+    REQUIRE(full.color.size() == u64{pixels} * 4u);
+    u32 moved = 0;
+    u32 met = 0;
+    u32 outside = 0;  // a pixel the shortcut moves whose reflection met nothing
+    for (u32 p = 0; p < pixels; ++p) {
+      const bool m = std::memcmp(&shortcut.color[u64{p} * 4], &full.color[u64{p} * 4], 4) != 0;
+      const bool r = std::memcmp(&untraced.color[u64{p} * 4], &full.color[u64{p} * 4], 4) != 0;
+      moved += m ? 1u : 0u;
+      met += r ? 1u : 0u;
+      outside += m && !r ? 1u : 0u;
+    }
+    const Apart error_of = apart(shortcut, full);
+    MESSAGE(std::string(layered ? "layered" : "plain")
+            << " ground: the shortcut moves " << moved << " px (worst " << error_of.worst
+            << "), the "
+            << "reflection met something at " << met << ", moved outside it " << outside
+            << "; traced " << resolved.shadows);
+    CHECK(outside == 0u);
+    if (layered && resolved.shadows) {
+      CHECK(moved > 100u);
+    } else {
+      CHECK(moved == 0u);
+    }
+  }
 }
 
 #endif  // ENGINE_WATER_TESTS_DUNES

@@ -521,6 +521,34 @@ A side's watts are the flight's, since the two sides alternate every eight frame
 
 **What went, and what is kept.** The mask's code, its tunable, its cases and their cost rows are reverted on the branch (`git diff` against the base shows nothing under the source, schema, CMake or tools directories but this row's raise file). This section and water.md's paragraph stay, so the next attempt starts from the numbers. A mask that would pay asks for a test finer than a record's box. That is roadmap R330, and it starts from the count the forest's walk did not give: how many of its ground pixels a record actually reaches.
 
+## The water's own rays (R325, 2026-12-07)
+
+R319 found the standing resolve's largest single piece in the water's own pixels' rays, about 3.8 ms by difference: the sun's rays a water pixel traces, the reflection R129 traces and the shading of what it meets, and the refraction S86 traces. This row splits the reflection in two before cutting anything, then builds the first cut behind a tunable, off.
+
+### Two more bits, three more words
+
+Two measurement bits (`gfx::k_resolve_diagnose_water_reflect` 1048576 and `_water_reflect_shade` 2097152; `water_reflect.slang`), tested only by a water pixel's own reflection (`water_reflection`'s `own`), never by the wet ground's film, whose reflection is R324's ground:
+
+| bit | the term | what the picture loses |
+|---:|---|---|
+| 1048576 | the water's reflection not traced | where the ray would have met something, the sky stands (its trace, its hit's shading, the hit's sun ray at half rate and the air to it out) |
+| 2097152 | the reflection's hit a constant | the ray is traced, and what it met draws a mid grey: the hit's decode, material, ground, sun ray, ambient and air out, the trace kept |
+
+The run-time word had no room for them: R319's last bit sat on bit 31 with the word above bit 12. **The word now rides above bit 10** (`gfx::k_resolve_sweep_shift`; the stop and counting bits keep 0 to 8), so bit 21 lands on bit 31, and bit 9 is the shortcut's (below). The sweep steps through R316's nine and R319's six as before and then three words: the two bits, and **the water's pixels with the sun's ray** (P \| 1), so that **the water's two sun rays** (the surface's and the bottom's, `water_pixel_volume`) are the sun's term less that word's excess over the water's pixels' — the same subtraction R319 used for the water's rays, since the water's sun rays go through the shadow query every pixel uses and no third bit was left. Then: **the trace** is the first word's term less the second's, **the hit's shading** the second's, and **the refraction** what is left of the water's rays after the reflection and the sun's (an inference by difference; terms do not add). A cycle is nineteen words; `-t` holds term t up to 18; `renderer.resolve.diagnose` now takes 0 to 4194303.
+
+**Held by cases.** `systems/water/tests/resolve_class_water_tests.cpp`, R319's basin case: both words keep the ids, turn only water pixels, and the constant turns only pixels the untraced word turns (where the ray met something); without rays neither turns any. `systems/renderer/tests/shadow_caster_tests.cpp` pins the words' places and the shortcut's bit in the stop word.
+
+### The cut: the reflection's hit shaded by fewer terms
+
+**Chosen before the measurement, and why.** The two cuts the row names are the hit shaded by fewer terms and the reflection traced once a 2 × 2 quad and shared. The quad share was not built: in a fragment shader one lane of four tracing does not shorten the warp's path, it only lightens the ray hardware, and R299 measured a quad share of a much cheaper read costing the forest more in ballots and shuffles than it saved ([gi-cache-read](gi-cache-read.md#r299-a-levels-probes-shared-across-a-quad)); a water pixel's reflection is also inside the water branch, where a quad's four lanes are not all water. The resolve's sixteen modules build twice a night at most, so the cut had to be written with the bits, before the bits could be read.
+
+**What it does** (`renderer.water.reflect_lite`, off; `gfx::k_resolve_water_reflect_lite`, bit 9 of `ResolveParams::resolve_stop`, which `resolve_stop_word` sets): a water pixel's reflected hit (`shade_hit`'s `lite`) takes the hemisphere's harmonics without the bounce's cache or a crown's prior, and the ground's root material at the mesh's UV without the layers' blend or the shore's wet band (`water_ground_wetness`, the walk of the shore's records that R324 asks only where a record can reach). The hit's sun ray keeps its rate (`renderer.water.reflect_shadow`, which already takes it out on its own). Every other caller of `shade_hit` passes a constant false. A wrong picture: the reflected shade under a canopy is lit as by the open sky, and a reflected bank is its root material, not its layers or its wet band.
+
+**Held by a case** (`resolve_class_water_tests.cpp`, "the water's reflection shaded by fewer terms moves only what it met"): on the basin with one tinted layer it moves pixels where the device traces, and only pixels R325's untraced word turns; on the basin's own ground (no layers, no cache) it is the full form's bytes; without rays it moves nothing.
+
+### What it costs and returns
+
+Owed (below).
 ## The layered ground's registers, and the pass they do not yet pay for (R305, 2026-12-07)
 
 **In five lines.** Read again on R297's stand-in at the base, whose resolve is the pipeline the forest draws (the same SPIR-V, 6,441,744 B, and the same driver statistics as R316's read on the forest: 168 registers, 624 B of local memory, a 5,944,192 B binary; compared by those, not byte by byte), **the layered ground holds 80 bytes of the forest's one draw's spill and none of its registers**: with the ground folded out the draw is 168 and 544 B, with every texture out 168 and 528 B, and with the ground read from a buffer in place of evaluated (the resolve's half of the designed pass, compiled in scratch) 168 and 544 B. **The water tier holds the cap**: without it the draw is 168 and 272 B (R316's fold, read on the forest, not flown here); without it and the ground, 128 and 144 B, and the same with the ground read from the buffer. The ground's evaluation as a pass of its own compiles to 128 registers and 32 B, and under the class fold no class pipeline moves by more than 32 B with the ground out. So the pass R305 designed would move the ground's work (0.86 ms of the forest's standing resolve, 0.76 walking: R316; 0.49 to 0.60 ms of the stand-in's 3.0 ms at 4K, folded, in three pairs below) out of the one draw for 80 bytes of spill and no warp, and pay its own evaluation, a second decode and a buffer of 48 B a pixel. **It was not built.** It pays in a pipeline without the water tier, where the ground is the whole difference between twelve warps and sixteen: that is R296's dry classes, and roadmap R336 proposes the pass behind R296.

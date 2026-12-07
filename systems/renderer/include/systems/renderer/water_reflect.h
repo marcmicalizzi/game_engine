@@ -60,4 +60,9 @@ bool water_reflect_volume_tunable() noexcept;
 // in the cycle.
 u32 water_reflect_shadow_flags(u64 frame_index) noexcept;
 
+// `renderer.water.reflect_lite` (false; R325, docs/experiments/resolve-in-passes.md, "The water's
+// own rays"): a water pixel's reflected hit shaded by fewer terms, a shortcut the owner judges —
+// as `gfx::k_resolve_water_reflect_lite`, which `resolve_stop_word` sets in the resolve's word.
+bool water_reflect_lite_tunable() noexcept;
+
 }  // namespace engine::renderer

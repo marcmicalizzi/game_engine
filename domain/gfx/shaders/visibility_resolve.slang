@@ -288,13 +288,18 @@ static const uint k_diagnose_sky = 65536u;
 static const uint k_diagnose_water_pixels = 131072u;
 static const uint k_diagnose_wet = 262144u;
 static const uint k_diagnose_open_sea = 524288u;
+// R325's split of the water's own reflection (gfx::k_resolve_diagnose_water_reflect and after;
+// water_reflect.slang), on a water pixel only: the reflection's ray not traced (the sky stands), and
+// the ray traced with what it met shaded as a constant.
+static const uint k_diagnose_water_reflect = 1048576u;
+static const uint k_diagnose_water_reflect_shade = 2097152u;
 // **The measurement form** (R316; gfx::k_resolve_diagnose_sweep): a pipeline made with this bit
 // also takes out, at run time, the terms of the word `ResolveParams::resolve_stop` carries above
 // `gfx::k_resolve_sweep_shift` (`renderer.resolve.sweep`), so one load times every term against the
 // word 0 under the registers the form holds. Without the bit every test below is the constant's
 // alone and the driver folds the run-time half away with the rest.
 static const uint k_diagnose_sweep = 4096u;
-static const uint k_diagnose_sweep_shift = 12u;
+static const uint k_diagnose_sweep_shift = 10u;
 static uint g_sweep = 0u;
 bool diagnosed(uint bit) {
   if ((k_resolve_diagnose & bit) != 0u) return true;
@@ -1078,7 +1083,8 @@ float3 water_pixel_volume(ResolveParams* params, SceneGeometry geo, InstanceDesc
   }
   ambient = water_scene_ambient(params, s, s.normal, ambient);  // W161
 #ifdef RESOLVE_RAY_SHADOWS
-  reflected = water_reflection(params, s, r, ray_bias, reflected);  // R129: the scene, or the sky
+  // R129: the scene, or the sky
+  reflected = water_reflection(params, s, r, ray_bias, reflected, true);
 #endif
   float3 under = water_volume(o, path, n_b, albedo, params->sun.xyz, sun, sun_surface,
                               sun_bottom, ambient);
@@ -1122,7 +1128,8 @@ float3 water_pixel_low(ResolveParams* params, Surface s, float3 n, float3 view, 
   }
   ambient = water_scene_ambient(params, s, s.normal, ambient);  // W161
 #ifdef RESOLVE_RAY_SHADOWS
-  reflected = water_reflection(params, s, r, ray_bias, reflected);  // R129: the scene, or the sky
+  // R129: the scene, or the sky
+  reflected = water_reflection(params, s, r, ray_bias, reflected, true);
 #endif
   const float3 radiance =
       water_radiance(w, n, view, float2(edge, depth), params->sun.xyz, sun, ambient, reflected);
@@ -2611,7 +2618,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
         // the sheet is that body's water at no depth, so it is the same term by the same rule.
         sheet_ambient = water_scene_ambient(params, s, level, sheet_ambient);
 #ifdef RESOLVE_RAY_SHADOWS
-        sheet_reflected = water_reflection(params, s, r, ray_bias, sheet_reflected);
+        sheet_reflected = water_reflection(params, s, r, ray_bias, sheet_reflected, false);
 #endif
         float3 sheet_sun = float3(0.0);
         if (params->sun.y > 0.0 && dot(surface.normal, params->sun.xyz) > 0.0) {
@@ -2636,7 +2643,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       float3 reflected = params->sky.rgb;
       if (has_sky) reflected = sky_environment(sky, (SkyFrame*)sky->frame, r);
 #ifdef RESOLVE_RAY_SHADOWS
-      reflected = water_reflection(params, s, r, ray_bias, reflected);
+      reflected = water_reflection(params, s, r, ray_bias, reflected, false);
 #endif
       const float film_spec =
           brdf_env_specular(float3(k_wet_film_f0), surface.roughness, n_dot_v).x;
