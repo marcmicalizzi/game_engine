@@ -1338,7 +1338,55 @@ d (`sward_forms_tests.cpp`); the far ring's did not, since ring 1 never reads th
 pins hash a placement's byte but not its turn, so the quarter turn `fit_edge` chooses is held by the
 edge case's distance alone.
 
-**Owed when the branch was read** (2026-12-07): the two pins on Clang 18 and GCC 13 (the join's
-containers; the first leg's stopped at the edge case's compile), the walked meadow's cost as three
-interleaved pairs (not flown), the three poses' before and after (flown, not yet looked at), and the
-owner's walk along the trail's edge. G277 was not reached.
+**Three compilers** (2026-12-07): both moved pins are reproduced by Clang 18 (`linux-clang-debug`)
+and GCC 13 (`linux-gcc-release`) at `bef536160`, as on MSVC; that commit widens the edge case's
+helper axes by hand, which Clang's and GCC's `-Wdouble-promotion` asked for, and MSVC builds it
+and passes `flora` at the branch's tip (`msvc-debug`, 891 s beside other rows' builds). In
+`msvc-minimal` the renderer's five `handoff_tests.cpp` cases that need no flora pass on the device,
+the edge's C++ forms among them.
+
+### What it costs
+
+The walked short sod (`g257-habit`, the walker's held path, a still camera) at the owner's
+settings (3840 x 2160, `--raster rt --shadows rt`, the bounce with its guide and memory,
+accumulation, micromaps, `renderer.flora.motion=true`, `--terrain-far 0`, 15 h, the zones in the
+record), 2026-12-07 05:59 to 06:22: three interleaved pairs, both sides copied-out incremental
+release links (the base `861545f98`, the branch's engine code), one `--ddc` root and one material
+pack, each flight 300 frames three times in one process, medians and p95 over the 900, the board's
+power over those frames only. Upper bounds: other rows' builds and a Linux container ran beside
+them (the CPU 21 to 71 % busy at each start, 18 to 23 GB free physical), and each flight had the
+card to itself under the machine's lock.
+
+| ms (median / p95) | pair 1 | pair 2 | pair 3 |
+|---|---|---|---|
+| GPU span, base | 15.15 / 16.39 | 14.99 / 16.80 | 15.06 / 16.70 |
+| GPU span, G278 | 15.85 / 16.62 | 15.45 / 17.22 | 15.44 / 17.27 |
+| CPU, base | 0.543 / 0.748 | 0.549 / 0.635 | 0.548 / 0.646 |
+| CPU, G278 | 0.564 / 0.825 | 0.557 / 0.707 | 0.544 / 1.155 |
+| clusters' structures (`clas`), base / G278 | 4.30 / 4.60 | 4.31 / 4.60 | 4.31 / 4.60 |
+| bottom level (`blas`), base / G278 | 0.55 / 0.58 | 0.55 / 0.58 | 0.55 / 0.58 |
+| the pool's pass (`deform`), base / G278 | 0.26 / 0.29 | 0.24 / 0.27 | 0.24 / 0.27 |
+| cull, base / G278 | 0.065 / 0.066 | 0.065 / 0.066 | 0.065 / 0.066 |
+| resolve, base / G278 | 4.69 / 4.92 | 4.68 / 4.71 | 4.74 / 4.70 |
+| the bounce's trace, base / G278 | 0.70 / 0.96 | 0.70 / 0.70 | 0.70 / 0.70 |
+| board W (median), base / G278 | 432 / 430 | 434 / 433 | 431 / 433 |
+
+**The edge costs about 0.4 ms of GPU span a frame on the walked meadow, all of it in the ray
+tracing structures' builds**: pairs 2 and 3, the bounce at one level on both sides, read +0.46 and
++0.38 against a spread of 0.16 across the base's three flights and 0.01 across the branch's two at
+that level; pair 1's +0.70 carries the
+bounce's other level on its G278 side (0.96 against 0.70) and its resolve with it, and is not read
+as the edge's. The cluster structures take +0.29 to +0.30, the bottom level +0.03, the pool's pass
++0.03; the cull, the resolve (pairs 2 and 3) and the board's watts show no difference. The count
+says why: the after side places 5,818 field instances where the base placed 5,740 and its frame
+names 1,986,056 pairs in the tail where the base named 1,938,734 (+2.4 %), since a cell whose
+centre reads bare draws when one of its nine points does, and an edge cell draws the class at its
+densest point. The parts its line drops are still in the cut, drawn at no area, which is G277's
+question. The frame's CPU side (medians +0.021, +0.008 and -0.004 ms, signs mixed) and the ring's
+update (14.9 to 15.3 us a frame, both sides) show no difference. **Not measured**: the placement's and the tile build's time (the nine points a ring-0
+cell now reads, and `fit_edge`'s 4,096 evaluations on each cell the span test passes); the report
+carries neither, and the walker stands still, so tiles are built at the load alone.
+
+**Owed** (2026-12-07): the owner's walk along the trail's edge, from the standing view, from above
+and on the blob under the birches (the three poses' after pictures are flown); a ring-0 card laying
+the edge (G279); the square and feather declared by the patch (G280). G277 was not reached.
