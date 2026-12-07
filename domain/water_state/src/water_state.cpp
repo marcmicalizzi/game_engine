@@ -115,8 +115,10 @@ inline Flux face_flux(f64 g, f64 z, f64 hl, f64 ul, f64 vl, f64 hr, f64 ur, f64 
 // of 2026-12-06): the push reads the bed between two cell centres as a ramp, and past 45 degrees
 // the bed it reads is a riser, which pushes only the lower cell's water (the reconstruction's
 // wedge). Uncapped, 1 cm of water over a 10 m face inside one 0.25 m cell gains 6.5 m/s in one
-// 60 Hz tick; capped, at most g dt from the push. A lake at rest stays exact: there low - high
-// is dz, at least the capped fall, so t1 = t2 = the fall and both terms are zero to the bit.
+// 60 Hz tick; capped, at most g dt from the push. A lake at rest stays exact when the computed
+// low - high is at least the fall (always, by a margin, past the cap): then t1 = t2 = the fall and
+// both terms are zero to the bit. At or under the cap that is the uncapped push's condition, and
+// it can miss by an ulp where the heights are not binary fractions.
 inline f64 film_push(f64 g, f64 high, f64 low, f64 dz, f64 dx) noexcept {
   const f64 fall = dz < dx ? dz : dx;
   const f64 d = low - high;

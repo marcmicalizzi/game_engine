@@ -40,7 +40,9 @@ TEST_CASE("water_live: a film over risers taller than a cell runs as the referen
   // g dt h / (4 dx) from the dam break's own pressure across the face (1 % here), on a cell that
   // keeps 99 % of its depth: each axis's speed bounded by 1.1 g dt, 0.18 m/s (the plateau's corner
   // falls both ways, so its speed is up to sqrt(2) times that). Uncapped, the push gains
-  // g dt dz / dx, 6.5 m/s over the 10 m riser.
+  // g dt dz / dx, 6.5 m/s over the 10 m riser. The fastest is taken over every cell, and a foot
+  // cell wetted in the same step reads sqrt(g h) / 2 along its axis, about 0.157 m/s, whatever the
+  // cap does: 87 % of the bound, so the bound is not to be tightened under that.
   // Against the reference, the device file's argument (water_live_device_tests.cpp) with one
   // change: the card forms each face's surface h + z in single precision, so its rounding is an
   // ulp of the bed's height above the datum, up to 7.5 m here, not of a 1 cm film's depth. So a
@@ -52,7 +54,11 @@ TEST_CASE("water_live: a film over risers taller than a cell runs as the referen
   gfx::DeviceOptions device_options;
   device_options.overrides = gfx::test_device_overrides();
   if (!device.create(device_options, &error)) {
-    MESSAGE("no Vulkan device: " << error);
+    // A profile that yields no device fails the case rather than passing it with nothing run.
+    if (!device_options.overrides.empty())
+      FAIL_CHECK("the test's device profile asked for a device and got none: " << error);
+    else
+      MESSAGE("no Vulkan device: " << error);
     return;
   }
 

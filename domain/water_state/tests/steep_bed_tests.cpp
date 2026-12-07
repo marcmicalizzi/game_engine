@@ -454,7 +454,10 @@ TEST_CASE(
   // against a dry side gives half the reconstructed pressure), while the cell loses under 1 % of
   // its depth over the brink. So its speed after the tick is at most g dt (1 + h / (4 dx)) / 0.99,
   // 1.02 g dt, and the bound is 1.1 g dt, 0.180 m/s. Uncapped, the push gains g dt dz / dx:
-  // 6.5 m/s over the 10 m riser and 1.6 over the 2.5 m one.
+  // 6.5 m/s over the 10 m riser and 1.6 over the 2.5 m one. The fastest is taken over every cell,
+  // and the floor cell the brink wets in the same step reads sqrt(g h) / 2 by the same flux,
+  // (g h^2 / 4) / (c h / 2), about 0.157 m/s for 1 cm whatever the cap does: 87 % of the bound, so
+  // the bound is not to be tightened under that.
   const f64 tick = 1.0 / 60.0;
   const f64 bound = 1.1 * k_g * tick;
   for (const f64 riser : {10.0, 2.5}) {
