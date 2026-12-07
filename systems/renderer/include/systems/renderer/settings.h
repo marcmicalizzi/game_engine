@@ -740,7 +740,8 @@ bool sun_pass_tunable() noexcept;
 bool resolve_sweep_tunable() noexcept;
 u32 resolve_sweep_word(u64 frame_index) noexcept;
 // `gfx::ResolveParams::resolve_stop` for frame `frame_index`: the stop stage
-// (`resolve_stop_tunable`) with the sweep's word above `gfx::k_resolve_sweep_shift`.
+// (`resolve_stop_tunable`) with the sweep's word above `gfx::k_resolve_sweep_shift`, and R325's
+// shortcut bit (`gfx::k_resolve_water_reflect_lite`) while `renderer.water.reflect_lite` is on.
 u32 resolve_stop_word(u64 frame_index) noexcept;
 // The word a renderer made with `resolved` now gives its resolve (`SceneRenderer::resolve_diagnose`):
 // the two tunables' bits where the resolve traces shadows and does not draw direct, else 0. A host
