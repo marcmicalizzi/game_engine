@@ -2123,3 +2123,131 @@ TEST_CASE("flythrough: the frames that waited for the ground are counted and sum
                          k_ground_wait_frame_ms, summary);
   CHECK_FALSE(summary.ground_waits.has_value());
 }
+
+// **The bounce's counts ride the record** (R327, record version 32, summary version 26;
+// frame-waits-on-the-card.md, "The bounce's counts in the record"): a frame's `FrameStats::gi`
+// reaches its record and the record's JSON whole, a frame that ran no bounce has none (null, not a
+// block of zeros), and the summary takes each frame's median across its repeats, null with no
+// record carrying them.
+TEST_CASE("flythrough: the record and the summary carry the bounce's counts, none without it") {
+  FrameStats stats;
+  stats.gi.cache_frame = 41;
+  stats.gi.rays = 1000;
+  stats.gi.samples = 900;
+  stats.gi.young = 70;
+  stats.gi.dropped = 3;
+  stats.gi.cells = 5000;
+  stats.gi.evicted = 2;
+  stats.gi.guided = 400;
+  stats.gi.followed = 9;
+  const scene::FrameRecord record = frame_record(stats, 0, 0, 0.0);
+  REQUIRE(record.gi.has_value());
+  CHECK(record.gi->cache_frame == 41);
+  CHECK(record.gi->rays == 1000);
+  CHECK(record.gi->guided == 400);
+  CHECK(record.gi->followed == 9);
+  const std::string text = write_json(schema::to_json(record), JsonWriteOptions{.pretty = false});
+  CHECK(text.find("\"cache_frame\":41") != std::string::npos);
+  CHECK(text.find("\"guided\":400") != std::string::npos);
+  const scene::FrameRecord plain = frame_record(FrameStats{}, 0, 1, 0.0);
+  CHECK_FALSE(plain.gi.has_value());
+  // Three frames, three repeats; frame f's counts are f + 1 times the first's.
+  Vector<scene::FrameRecord> records;
+  for (u32 f = 0; f < 3; ++f) {
+    for (u32 r = 0; r < 3; ++r) {
+      scene::FrameRecord one = frame_record(stats, r, f, 0.0);
+      one.gi->rays = (f + 1) * (1000 + r);  // repeat 1 is each frame's median
+      records.push_back(one);
+    }
+  }
+  CameraPath path;
+  scene::FlythroughSummary summary;
+  summarize_frames(std::span<const scene::FrameRecord>(records.data(), records.size()), 3, 3, path,
+                   summary);
+  REQUIRE(summary.gi.has_value());
+  CHECK(summary.gi->records == 9);
+  CHECK(summary.gi->rays.median == doctest::Approx(2002.0));
+  CHECK(summary.gi->rays.max == doctest::Approx(3003.0));
+  CHECK(summary.gi->cells.median == doctest::Approx(5000.0));
+  for (scene::FrameRecord& r : records)
+    r.gi.reset();
+  summarize_frames(std::span<const scene::FrameRecord>(records.data(), records.size()), 3, 3, path,
+                   summary);
+  CHECK_FALSE(summary.gi.has_value());
+}
+
+namespace {
+
+// One tunable for one case, put back after it.
+struct HeldTunable {
+  tunables::Tunable* tunable = nullptr;
+  std::string previous;
+  HeldTunable(const char* name, const char* value) {
+    tunable = tunables::find(name);
+    REQUIRE(tunable != nullptr);
+    tunable->append_value(previous);
+    REQUIRE(tunable->set_from_text(value));
+  }
+  ~HeldTunable() {
+    if (tunable != nullptr) (void)tunable->set_from_text(previous);
+  }
+};
+
+}  // namespace
+
+// **A flight's records carry the frame's own counts, and nothing with the bounce off** (R327): with
+// the bounce on, every record of a frame that traced it carries counts of that frame, the cache's
+// frame count moving on at every record and rays traced; with it off no record carries any and
+// nothing was read back. Where the device cannot trace (the bounce traces the shadow rays' query)
+// the flight with it asked for runs none and its records carry none either: the count says which.
+TEST_CASE("flythrough: a flight's records carry the bounce's counts, and none with it off") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  World world;
+  REQUIRE_MESSAGE(world.write(), world.error);
+  for (const char* mode : {"off", "bounce"}) {
+    CAPTURE(mode);
+    const HeldTunable held("renderer.gi.mode", mode);
+    Rig rig;
+    REQUIRE_MESSAGE(rig.build(gpu.device, world.desc, RenderSettings{}, 160, 96), rig.error);
+    CameraPath path;
+    REQUIRE_MESSAGE(parse_camera_path(k_path_json, &rig.data.terrain, path, world.error),
+                    world.error);
+    FlightOptions options;
+    options.frames = 6;
+    options.warmup = 2;
+    options.frames_in_flight = 2;
+    Flight flight;
+    std::string error;
+    REQUIRE_MESSAGE(fly_camera_path(rig.renderer, path, options, flight, &error), error);
+    REQUIRE(flight.records.size() == 6);
+    // A frame ran the bounce when its `gi sample` zone was timed: its record, and only its, carries
+    // counts.
+    u32 sampled = 0;
+    u32 carried = 0;
+    u32 last_frame = 0;
+    for (const scene::FrameRecord& r : flight.records) {
+      CAPTURE(r.frame);
+      const scene::PassMs* ms = record_pass_ms(r);
+      const bool ran = ms != nullptr && ms->gi_trace > 0.0;
+      sampled += ran ? 1u : 0u;
+      CHECK(r.gi.has_value() == ran);
+      if (!r.gi.has_value()) continue;
+      ++carried;
+      CHECK(r.gi->rays > 0);
+      CHECK(r.gi->samples > 0);
+      // One step a frame, more where the eye jumped (the pre-roll): never the same frame twice.
+      CHECK(r.gi->cache_frame > last_frame);
+      last_frame = r.gi->cache_frame;
+    }
+    const bool bounce = rig.resolved.gi_mode == GiMode::Bounce;
+    MESSAGE("renderer.gi.mode=" << std::string(mode) << ": the bounce resolved " << bounce
+                                << ", records that sampled " << sampled << " and carried "
+                                << carried << " of " << flight.records.size());
+    CHECK(carried == (bounce ? flight.records.size() : 0u));
+    if (!bounce) CHECK(rig.renderer.stats().gi.rays == 0);
+  }
+}

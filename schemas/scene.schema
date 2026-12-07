@@ -2920,6 +2920,38 @@ struct FrameGpu @version(3) @additive(2, 3) {
   zones: FrameZone[] @since(3)
 }
 
+/// **The bounce's counts of one frame** (R327; docs/experiments/frame-waits-on-the-card.md, "The
+/// bounce's counts in the record"): the words the world-space cache's sample and fold passes counted
+/// into its header that frame (`gfx::k_gi_stat_*`, `renderer::GiStats`), the ones the log line under
+/// `renderer.gi.log` prints, so a flight's `gi sample` and `gi fold` are read beside the work they
+/// did. They come back with the frame's zones when its slot comes round (`frames_in_flight` frames
+/// later) and belong to the record that carries them, not to the frame being drawn then.
+/// `cache_frame` is the cache's own frame count after the frame's last step (its samples' stamp;
+/// a pre-roll adds its steps), which the log line names as `counted`. Rays traced; stride pixels
+/// sampled and those whose own cell was young; inserts a full bucket turned away (`dropped`); cells
+/// held after the fold and those of them young; cells the fold freed for a full bucket (`evicted`)
+/// and for their age (`expired`); the eye's shell (directions, hits, near hits, hits on whole cells
+/// that took no bounce); face cells whose fold gave up a long history (`let_go`), those folded at
+/// today's rate (`followed`); and the samples drawn with a trained guide behind them (`guided`).
+struct FrameGi @version(1) {
+  cache_frame: u32 = 0
+  rays: u32 = 0
+  samples: u32 = 0
+  young: u32 = 0
+  dropped: u32 = 0
+  cells: u32 = 0
+  young_cells: u32 = 0
+  evicted: u32 = 0
+  expired: u32 = 0
+  shell: u32 = 0
+  shell_hits: u32 = 0
+  shell_near: u32 = 0
+  shell_kept: u32 = 0
+  let_go: u32 = 0
+  followed: u32 = 0
+  guided: u32 = 0
+}
+
 /// The live wind of one frame (W151; docs/subsystems/gfx.md, "The live wind"): its mean 10 m up,
 /// where it blows to (degrees from +x towards +z), the forced gust's level in [0, 1] and the wind
 /// with it (`gfx::wind_live_speed`); the wind the trees' sway was given (their strength over the
@@ -2983,7 +3015,9 @@ struct FrameWind @version(1) {
 ///
 /// Version 28 (R71): `surface_reflect_rays`, the rays the resolve traced off smooth surfaces.
 /// Version 29 (R252): `gpu_ms` carries `frame_steps`.
-struct FrameRecord @version(31) @additive(30, 31) {
+///
+/// Version 32 (R327): `gi`, the bounce's counts of the frame (`FrameGi`), null where it ran none.
+struct FrameRecord @version(32) @additive(30, 31, 32) {
   /// Which pass over the path, from 0.
   repeat: u32 = 0
   /// The path frame, from 0; an interactive session's frame, from 0.
@@ -3196,6 +3230,12 @@ struct FrameRecord @version(31) @additive(30, 31) {
   /// `gfx::k_resolve_diagnose_measure`; 0 the whole resolve, and 0 always without the switch), a
   /// measurement's wrong picture on every frame where it is not 0.
   resolve_sweep: u32 = 0 @since(31)
+  /// Version 32 (R327; docs/experiments/frame-waits-on-the-card.md, "The bounce's counts in the
+  /// record"): what the world-space cache's two passes counted in this frame (see `FrameGi`), read
+  /// back with the frame's zones when its slot came round and put in this frame's own record. Null
+  /// on a frame that ran no bounce (the mode off, untraced shadows, a direct frame): then nothing
+  /// was read back.
+  gi: FrameGi? = null @since(32)
 }
 
 /// What a flight's frame loop allocated on the frame's thread, over its recorded frames (every
@@ -3727,6 +3767,22 @@ struct FlythroughGroundWaits @version(1) {
   first_ms: f64 = 0
 }
 
+/// **The bounce's counts over a run** (R327; `FrameRecord.gi`): the records that carried them, and
+/// over the path's frames, of each frame's median across the repeats, the counts a level of
+/// `gi sample` would move with: rays, samples, young samples, dropped inserts, cells held, cells
+/// evicted and guided samples. A run whose `gi sample` changes level is read from its records, not
+/// from these, which mix the two.
+struct FlythroughGi @version(1) {
+  records: u32 = 0
+  rays: Percentiles
+  samples: Percentiles
+  young: Percentiles
+  dropped: Percentiles
+  cells: Percentiles
+  evicted: Percentiles
+  guided: Percentiles
+}
+
 /// The last line of a flythrough benchmark's `.jsonl`, and engine-view's summary line. An
 /// interactive session measured with `--benchmark` ends its `.jsonl` with one too.
 ///
@@ -3763,7 +3819,9 @@ struct FlythroughGroundWaits @version(1) {
 /// Version 24 (R283): `resolve_diagnose`, the resolve's diagnostic word.
 ///
 /// Version 25 (W248): `ground_waits`, the frames that waited for the ground's rebuilds.
-struct FlythroughSummary @version(25) @additive(24, 25) {
+///
+/// Version 26 (R327): `gi`, the bounce's counts over the run (`FlythroughGi`).
+struct FlythroughSummary @version(26) @additive(24, 25, 26) {
   /// "engine.flythrough.v1".
   format: string
   scene: string
@@ -3914,4 +3972,7 @@ struct FlythroughSummary @version(25) @additive(24, 25) {
   /// their sum, and how the run stepped its ground (see `FlythroughGroundWaits`). Null when no
   /// record carries a `terrain` block.
   ground_waits: FlythroughGroundWaits? @since(25)
+  /// Version 26 (R327): the bounce's counts over the run (see `FlythroughGi`). Null when no record
+  /// carries `gi`: the bounce off, or a run before version 32 of the record.
+  gi: FlythroughGi? = null @since(26)
 }

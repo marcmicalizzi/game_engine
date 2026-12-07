@@ -138,6 +138,26 @@ scene::FrameRecord frame_record(const FrameStats& stats, u32 repeat, u32 frame, 
   out.resolve_sweep = stats.resolve_sweep;  // R316
   out.light_cap_pixels = stats.light_cap_pixels;  // R213
   out.surface_reflect_rays = stats.surface_reflect_rays;  // R71
+  // R327: the bounce's counts of this frame, none where it ran none (nothing was read back).
+  if (stats.gi.cache_frame != 0) {
+    const FrameGiCounts& c = stats.gi;
+    out.gi = scene::FrameGi{.cache_frame = c.cache_frame,
+                            .rays = c.rays,
+                            .samples = c.samples,
+                            .young = c.young,
+                            .dropped = c.dropped,
+                            .cells = c.cells,
+                            .young_cells = c.young_cells,
+                            .evicted = c.evicted,
+                            .expired = c.expired,
+                            .shell = c.shell,
+                            .shell_hits = c.shell_hits,
+                            .shell_near = c.shell_near,
+                            .shell_kept = c.shell_kept,
+                            .let_go = c.let_go,
+                            .followed = c.followed,
+                            .guided = c.guided};
+  }
   // Every bucket of the pass list (scene_renderer.h, T85) into the record's field of its name.
   scene::PassMs ms;
 #define ENGINE_RENDERER_PASS_RECORD(name, top) ms.name = stats.gpu_##name;
@@ -802,6 +822,34 @@ void summarize_frames(std::span<const scene::FrameRecord> records, u32 frames, u
   }
   summarize_slow(records, k_slow_frame_ms, out);
   summarize_ground_waits(records, k_ground_wait_frame_ms, out);
+  // R327: the bounce's counts over the path's frames, each frame's median across its repeats, and
+  // null when no record carries them.
+  out.gi.reset();
+  scene::FlythroughGi gi;
+  constexpr u32 k_gi_counts = 7;
+  Vector<f64> per_count[k_gi_counts];
+  for (u32 f = 0; f < frames; ++f) {
+    for (u32 c = 0; c < k_gi_counts; ++c) {
+      repeats_of.clear();
+      for (u32 k = 0; k < repeats; ++k) {
+        const scene::FrameRecord* r = slot[f * repeats + k];
+        if (r == nullptr || !r->gi.has_value()) continue;
+        if (c == 0) ++gi.records;
+        const scene::FrameGi& g = *r->gi;
+        const u32 counts[k_gi_counts] = {g.rays,  g.samples, g.young, g.dropped,
+                                         g.cells, g.evicted, g.guided};
+        repeats_of.push_back(static_cast<f64>(counts[c]));
+      }
+      if (!repeats_of.empty()) per_count[c].push_back(median_of(repeats_of));
+    }
+  }
+  if (gi.records > 0) {
+    scene::Percentiles* to[k_gi_counts] = {&gi.rays,  &gi.samples, &gi.young, &gi.dropped,
+                                           &gi.cells, &gi.evicted, &gi.guided};
+    for (u32 c = 0; c < k_gi_counts; ++c)
+      *to[c] = percentiles(std::span<const f64>(per_count[c].data(), per_count[c].size()));
+    out.gi = std::move(gi);
+  }
 }
 
 void summarize_ground_waits(std::span<const scene::FrameRecord> records, f64 threshold_ms,

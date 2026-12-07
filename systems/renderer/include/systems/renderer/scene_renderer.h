@@ -185,7 +185,31 @@ struct FrameGpu {
   std::span<const gfx::GpuTimer::Zone> zones;
 };
 
-// The world-space cache's counts for a frame (`FrameStats::gi`; R69 stage 2).
+// **The bounce's counts of one frame** (R327; the record's `gi`, docs/experiments/
+// frame-waits-on-the-card.md, "The bounce's counts in the record"), in that frame's own
+// `FrameStats`: `GiStats`'s words as the frame's slot holds them, and `cache_frame`, the cache's
+// frame count after the frame's last step — 0 when the frame ran no bounce, and then nothing was
+// read back.
+struct FrameGiCounts {
+  u32 cache_frame = 0;
+  u32 rays = 0;
+  u32 samples = 0;
+  u32 young = 0;
+  u32 dropped = 0;
+  u32 cells = 0;
+  u32 young_cells = 0;
+  u32 evicted = 0;
+  u32 expired = 0;
+  u32 shell = 0;
+  u32 shell_hits = 0;
+  u32 shell_near = 0;
+  u32 shell_kept = 0;
+  u32 let_go = 0;
+  u32 followed = 0;
+  u32 guided = 0;
+};
+
+// The world-space cache's counts for a frame (`Stats::gi`; R69 stage 2).
 struct GiStats {
   u32 rays = 0;
   u32 samples = 0;
@@ -312,6 +336,7 @@ struct FrameStats {
   u32 resolve_stop = 0;
   u32 sun_ray_rule = 0;
   u32 resolve_sweep = 0;  // R316: the terms `resolve_sweep_word` took out of the frame's resolve
+  FrameGiCounts gi;       // R327: the bounce's counts of this frame (`cache_frame` 0: none ran)
   // The pixels whose lights' shadow rays stopped at the cap with its bound unmet (R213;
   // `Stats::light_cap_pixels`, the record's `light_cap_pixels`).
   u32 light_cap_pixels = 0;
@@ -1371,6 +1396,8 @@ class SceneRenderer {
   // a body pushes has to still be alive when execute() records it.
   bool record_frame(const FrameDesc& frame, gfx::RgImage color_handle, std::string* error);
   void collect_slot(u32 slot);
+  // R327: the bounce's counts of the frame that last used this slot, for its own `FrameStats`.
+  FrameGiCounts frame_gi(u32 slot) const noexcept;
   // R228: the calling thread at the frame priority asked of it (`Desc::frame_priority` or the
   // named tunable), and the priority a thread had put back to it.
   void apply_frame_priority() noexcept;
@@ -1568,6 +1595,9 @@ class SceneRenderer {
     f32 refract_floor_m = 0.0f;
   };
   Vector<SlotWater> slot_water_;
+  // R327: the cache's frame count each slot's frame ran its bounce to, 0 for a frame that ran none:
+  // only such a frame copied its counts into the slot's statistics block.
+  Vector<u32> slot_gi_frame_;
   Vector<u32> slot_holes_;
   Vector<u32> slot_table_slots_;  // and what it wrote into the table set it flipped to
   Vector<u32> slot_table_pairs_;

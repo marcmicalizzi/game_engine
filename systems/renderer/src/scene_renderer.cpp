@@ -930,6 +930,7 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   slot_rt_capacity_.assign(desc.frames_in_flight, 0);
   slot_rt_references_.assign(desc.frames_in_flight, 0);
   slot_water_.assign(desc.frames_in_flight, SlotWater{});
+  slot_gi_frame_.assign(desc.frames_in_flight, 0u);  // R327
   slot_terrain_bytes_.assign(desc.frames_in_flight, 0);
   slot_cpu_.assign(desc.frames_in_flight, FrameCpu{});
   slot_submit_ns_.assign(desc.frames_in_flight, i64{0});
@@ -2828,6 +2829,7 @@ void SceneRenderer::collect_slot(u32 slot) {
     gpu_last_ns_ = span.last_ns;
   }
   last.visibility_m = slot < slot_visibility_.size() ? slot_visibility_[slot] : -1.0f;
+  last.gi = frame_gi(slot);  // R327: the bounce's counts, the same frame's as its zones
   stats_.terrain_upload_bytes += last.terrain_upload_bytes;
   if (!timer_.results().empty()) {
     for (u32 v = 0; v < view_count(); ++v) {
@@ -2868,6 +2870,10 @@ void SceneRenderer::fold_sky(u32 slot) {
 // `renderer.gi.log` one log line a frame of them: how a walk fills the cache is read from these.
 void SceneRenderer::fold_gi(u32 slot) {
   if (!gi_cache_.buffer.valid()) return;
+  // R327: only a frame that ran the bounce copied its counts into the slot's block; any other
+  // frame's block holds an older frame's words, which are not this frame's to fold.
+  const u32 counted = slot < slot_gi_frame_.size() ? slot_gi_frame_[slot] : 0u;
+  if (counted == 0) return;
   const u32 cascades = resolved_.csm ? scene_->shadow_cascades() : 0u;
   u32 words[gfx::k_gi_stat_copy_words];
   std::memcpy(
@@ -2899,7 +2905,8 @@ void SceneRenderer::fold_gi(u32 slot) {
                     log::field("shell", gi.shell), log::field("shell_hits", gi.shell_hits),
                     log::field("shell_near", gi.shell_near),
                     log::field("shell_kept", gi.shell_kept), log::field("let_go", gi.let_go),
-                    log::field("followed", gi.followed), log::field("guided", gi.guided));
+                    log::field("followed", gi.followed), log::field("guided", gi.guided),
+                    log::field("counted", counted));  // R327: the frame the counts are of
   }
 }
 
@@ -2907,6 +2914,38 @@ void SceneRenderer::collect_visible() {
   fold_visible(frames_.slot());
   fold_sky(frames_.slot());
   fold_gi(frames_.slot());
+}
+
+// R327 (the record's `gi`): the bounce's counts of the frame that last used this slot, put in that
+// frame's own `FrameStats` beside its zones. A frame that ran no bounce copied nothing into its
+// block, so nothing is read: `cache_frame` 0, and the record carries none.
+FrameGiCounts SceneRenderer::frame_gi(u32 slot) const noexcept {
+  FrameGiCounts out;
+  if (!gi_cache_.buffer.valid() || slot >= slot_gi_frame_.size() || slot_gi_frame_[slot] == 0)
+    return out;
+  const u32 cascades = resolved_.csm ? scene_->shadow_cascades() : 0u;
+  u32 words[gfx::k_gi_stat_copy_words];
+  std::memcpy(
+      words,
+      static_cast<const u8*>(stat_blocks_[slot].mapped) + gi_stat_offset(view_count(), cascades),
+      sizeof(words));
+  out.cache_frame = slot_gi_frame_[slot];
+  out.rays = words[gfx::k_gi_stat_rays];
+  out.samples = words[gfx::k_gi_stat_samples];
+  out.young = words[gfx::k_gi_stat_young];
+  out.dropped = words[gfx::k_gi_stat_dropped];
+  out.cells = words[gfx::k_gi_stat_cells];
+  out.young_cells = words[gfx::k_gi_stat_young_cells];
+  out.evicted = words[gfx::k_gi_stat_evicted];
+  out.expired = words[gfx::k_gi_stat_expired];
+  out.shell = words[gfx::k_gi_stat_shell];
+  out.shell_hits = words[gfx::k_gi_stat_shell_hits];
+  out.shell_near = words[gfx::k_gi_stat_shell_near];
+  out.shell_kept = words[gfx::k_gi_stat_shell_kept];
+  out.let_go = words[gfx::k_gi_stat_let_go];
+  out.followed = words[gfx::k_gi_stat_followed];
+  out.guided = words[gfx::k_gi_stat_guided];
+  return out;
 }
 
 // R228 (Desc::frame_priority): a call a frame costs a tunable read and a thread index; the OS is
@@ -3372,6 +3411,7 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
   // The target's own view, kept by its owner, so that a steady frame makes none (F34).
   const gfx::RgImage color_handle =
       graph_->import_image("color", color, own_color ? color_view_ : frame.color_view);
+  const u32 gi_before = gi_frame_;  // R327: the bounce ran this frame if its count moved
   if (!record_frame(frame, color_handle, error)) {
     frames_.end_frame();
     recording_ = false;
@@ -3409,6 +3449,7 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
     slot_rt_cache_[slot] = rt_cache_recording_ ? u8{1} : u8{0};
     slot_counted_[slot] = count_frames_ ? u8{1} : u8{0};
     slot_rt_capacity_[slot] = resolved_.rt_chain ? scene_->rt_capacity() : 0u;
+    slot_gi_frame_[slot] = gi_frame_ != gi_before ? gi_frame_ : 0u;  // R327
     if (slot < slot_rt_references_.size()) {
       slot_rt_references_[slot] = resolved_.rt_chain ? scene_->rt_reference_capacity() : 0u;
     }
