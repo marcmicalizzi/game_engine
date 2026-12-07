@@ -173,8 +173,9 @@ struct WindPlacesConfig {
 // sector's grid at a time, 52 bytes a cell, counted from the arrays and not measured (the faces,
 // the gusts and the solve's two f64 arrays, two byte arrays, and the face arrays' extra layer:
 // wind_field.md, "What bounds the memory"), so a runner's grid peaks at 52 bytes times the largest
-// sector grid of the plan's tiles; the tile it writes is beside it. The solve as of 2026-12-06
-// (W293 changes it); a solve that holds more a cell moves it.
+// sector grid of the plan's tiles; the tile it writes is beside it. The line solve's two planes
+// of doubles (W293: 16 bytes a column) are inside the figure on a grid at least twelve layers
+// high and up to 4 bytes a cell over it on one of four; a solve that holds more a cell moves it.
 inline constexpr u64 k_wind_runner_bytes_per_cell = 52;
 inline constexpr u32 k_wind_runners_max = 64;
 // `renderer.wind.field_memory_mib`'s default: the default's four runners on the city fixture's
