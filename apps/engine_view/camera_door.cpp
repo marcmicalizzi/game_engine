@@ -5,6 +5,7 @@
 #include "flags.h"
 #include "fly_camera.h"
 
+#include <core/json/json.h>
 #include <core/math/math.h>
 #include <core/time/time.h>
 #include <domain/protocol/listener.h>
@@ -389,7 +390,23 @@ int listen_flags_refused(const Options& options) {
                  options.record_input.empty() ? "--replay-input" : "--record-input");
     return 2;
   }
+  if (options.reference != 0 || options.verify_occlusion) {
+    std::fprintf(stderr,
+                 "engine-view: --listen and %s refuse each other: that run's frames take no "
+                 "camera from outside, so every write would wait untaken\n",
+                 options.reference != 0 ? "--reference" : "--verify-occlusion");
+    return 2;
+  }
   return 0;
+}
+
+std::string listen_announcement(u16 port, std::string_view token) {
+  JsonValue line = JsonValue::object();
+  line.set("listen", "ws://127.0.0.1:" + std::to_string(port) + "/");
+  line.set("token", std::string(token));
+  JsonWriteOptions compact;
+  compact.pretty = false;  // one line: the first line of stdout, which a client reads as one
+  return write_json(line, compact);
 }
 
 int CameraListener::start(const Options& options) {
@@ -422,7 +439,7 @@ int CameraListener::start(const Options& options) {
     return 1;
   }
   // The first line on stdout, before anything is served, so a client can be started from it.
-  const std::string line = listener_->announcement();
+  const std::string line = listen_announcement(listener_->port(), listener_->token());
   std::fwrite(line.data(), 1, line.size(), stdout);
   std::fputc('\n', stdout);
   std::fflush(stdout);

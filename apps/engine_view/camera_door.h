@@ -26,6 +26,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <type_traits>
 
 namespace engine::protocol {
@@ -200,10 +201,16 @@ struct FramedAngles {
 };
 FramedAngles framed_angles(const renderer::Camera& camera) noexcept;
 
-// The flags `--listen` refuses beside it (`--record-input`, `--replay-input`) and `--roles` given
-// alone: 0, or 2 once it said why on stderr. run_view asks it with the other usage checks, before
-// anything is read, and `CameraListener::start` again.
+// The flags `--listen` refuses beside it (`--record-input`, `--replay-input`, and `--reference` and
+// `--verify-occlusion`, whose frame loops never read the door) and `--roles` given alone: 0, or 2
+// once it said why on stderr. run_view asks it with the other usage checks, before anything is
+// read, and `CameraListener::start` again.
 int listen_flags_refused(const Options& options);
+
+// The listener's first line on stdout: the address and the token, one compact JSON object. Not
+// `protocol::Listener::announcement`, whose `shell` address makes a one-time ticket for a page
+// engine-view does not serve: a second secret printed for nothing.
+std::string listen_announcement(u16 port, std::string_view token);
 
 // The listener, its dispatcher and the door, for one run of engine-view.
 class CameraListener {

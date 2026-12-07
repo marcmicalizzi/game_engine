@@ -267,5 +267,28 @@ TEST_CASE("camera door: no --listen makes no listener, and --listen refuses what
     options.record_input = "session.jsonl";  // a recording would hold nothing of a write
     CHECK(listener.start(options) == 2);
     CHECK(listener.port() == 0);
+    // Runs whose frame loops never read the door: every write would wait untaken.
+    options.record_input.clear();
+    options.reference = 64;
+    CHECK(listener.start(options) == 2);
+    CHECK(listener.port() == 0);
+    options.reference = 0;
+    options.verify_occlusion = true;
+    CHECK(listener.start(options) == 2);
+    CHECK(listener.port() == 0);
   }
+}
+
+TEST_CASE("camera door: the listener's line names the address and the token, and no shell") {
+  const std::string line = view::listen_announcement(52341, "KmEe61mXoflJh8qj_-Jf2g");
+  CHECK(line.find('\n') == std::string::npos);  // one line
+  JsonValue parsed;
+  REQUIRE_MESSAGE(parse_json(line, parsed).ok, line);
+  REQUIRE(parsed.find("listen") != nullptr);
+  CHECK(parsed.find("listen")->as_string() == "ws://127.0.0.1:52341/");
+  REQUIRE(parsed.find("token") != nullptr);
+  CHECK(parsed.find("token")->as_string() == "KmEe61mXoflJh8qj_-Jf2g");
+  // engine-view serves no shell page, so it prints no shell address and makes no ticket.
+  CHECK(parsed.find("shell") == nullptr);
+  CHECK(parsed.find("session") == nullptr);
 }

@@ -167,6 +167,7 @@ TEST_CASE("listen: a client sets the camera, and the capture is a run started at
   const JsonValue* token = announcement.find("token");
   REQUIRE(listen != nullptr);
   REQUIRE(token != nullptr);
+  CHECK(announcement.find("shell") == nullptr);  // no shell page, so no ticket printed for one
   const std::string_view url = listen->as_string();
   REQUIRE(url.starts_with("ws://127.0.0.1:"));
   u16 port = 0;

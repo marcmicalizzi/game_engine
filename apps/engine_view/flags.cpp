@@ -1530,8 +1530,8 @@ constexpr Flag k_flags[] = {
      "  --listen <127.0.0.1:port>  serve camera.get, camera.set and camera.teleport over the\n"
      "                   protocol's loopback WebSocket (port 0: a free one), the address and a\n"
      "                   token printed first on stdout; loopback only. Refused beside\n"
-     "                   --record-input and --replay-input. Offscreen with no camera path, the\n"
-     "                   run waits for its first camera.set\n"},
+     "                   --record-input, --replay-input, --reference and --verify-occlusion.\n"
+     "                   Offscreen with no camera path, the run waits for its first camera.set\n"},
     {"--roles", FlagTakes::value, land_text, "roles.json",
      "  --roles <f>      --listen: the roles file a write's role is checked against\n"},
     {"--inject-input", FlagTakes::value, land_text, "input.jsonl",
