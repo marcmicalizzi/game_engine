@@ -2251,3 +2251,87 @@ TEST_CASE("flythrough: a flight's records carry the bounce's counts, and none wi
     if (!bounce) CHECK(rig.renderer.stats().gi.rays == 0);
   }
 }
+
+// **A frame that ran no cache pass while the cache exists carries none, and folds none** (R327's
+// two guards: `submit_recorded` keeps a slot's cache frame only when the frame moved the cache's
+// count, and `fold_gi` folds nothing for a slot that kept none). The flight case above cannot see
+// them: with the mode off there is no cache, and with the bounce every frame runs it. Here the
+// cache exists and frame B is drawn in the normals view, which runs no cache pass. Frames A, B, C,
+// D are each drawn blocking with two frames in flight, so after each the frame just drawn is
+// folded into `Stats::gi` (`render_offscreen`'s collect) and `Stats::last` is the frame two before
+// it, read when its slot came around: after C it is A, after D it is B. So: after B, `Stats::gi`
+// still holds A's words (not B's slot's stale block); after C, A's record words are A's own fold;
+// after D, B's record has no counts. Skips where the device cannot trace (the bounce traces the
+// shadow rays' query).
+TEST_CASE("flythrough: a frame that ran no bounce while the cache exists carries and folds none") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  if (!gpu.device.features().ray_query) {
+    MESSAGE(gpu.device.adapter().name << " has no ray queries: the bounce does not resolve");
+    return;
+  }
+  World world;
+  REQUIRE_MESSAGE(world.write(), world.error);
+  const HeldTunable held("renderer.gi.mode", "bounce");
+  Rig rig;
+  REQUIRE_MESSAGE(rig.build(gpu.device, world.desc, RenderSettings{}, 160, 96), rig.error);
+  REQUIRE(rig.resolved.gi_mode == GiMode::Bounce);
+  CameraPath path;
+  REQUIRE_MESSAGE(parse_camera_path(k_path_json, &rig.data.terrain, path, world.error),
+                  world.error);
+  const Stats& stats = rig.renderer.stats();
+  std::string error;
+  // Each frame is one submission (no redraw), so the slots alternate A, B, C, D = 0, 1, 0, 1.
+  const auto draw = [&](u64 index, gfx::ResolveMode mode) {
+    FrameDesc frame;
+    frame.camera = camera_path_frame(path, 0, path.frame_count());
+    frame.frame_index = index;
+    frame.view_mode = static_cast<u32>(mode);
+    const u64 before = stats.frames;
+    REQUIRE_MESSAGE(rig.renderer.render_offscreen(frame, &error), error);
+    REQUIRE(stats.frames == before + 1);
+  };
+  draw(0, gfx::ResolveMode::Shaded);  // A
+  const GiStats a = stats.gi;
+  REQUIRE(a.rays > 0);
+  REQUIRE(a.samples > 0);
+  draw(1, gfx::ResolveMode::Normals);  // B: no cache pass
+  // `fold_gi`'s guard: B's slot kept no cache frame, so its block (never written by a cache pass)
+  // is not folded over A's words.
+  CHECK(stats.gi.rays == a.rays);
+  CHECK(stats.gi.samples == a.samples);
+  CHECK(stats.gi.young == a.young);
+  CHECK(stats.gi.cells == a.cells);
+  CHECK(stats.gi.guided == a.guided);
+  draw(2, gfx::ResolveMode::Shaded);  // C: its begin_frame collected A
+  REQUIRE(stats.last.frame == 0);
+  const FrameGiCounts counted = stats.last.gi;
+  CHECK(counted.cache_frame != 0);
+  // A counted frame's record words are the renderer's own fold of that same frame.
+  CHECK(counted.rays == a.rays);
+  CHECK(counted.samples == a.samples);
+  CHECK(counted.young == a.young);
+  CHECK(counted.dropped == a.dropped);
+  CHECK(counted.cells == a.cells);
+  CHECK(counted.young_cells == a.young_cells);
+  CHECK(counted.evicted == a.evicted);
+  CHECK(counted.expired == a.expired);
+  CHECK(counted.shell == a.shell);
+  CHECK(counted.shell_hits == a.shell_hits);
+  CHECK(counted.shell_near == a.shell_near);
+  CHECK(counted.shell_kept == a.shell_kept);
+  CHECK(counted.let_go == a.let_go);
+  CHECK(counted.followed == a.followed);
+  CHECK(counted.guided == a.guided);
+  REQUIRE(frame_record(stats.last, 0, 0, 0.0).gi.has_value());
+  draw(3, gfx::ResolveMode::Shaded);  // D: its begin_frame collected B
+  REQUIRE(stats.last.frame == 1);
+  // `submit_recorded`'s guard: B did not move the cache's count, so its slot kept none.
+  CHECK(stats.last.gi.cache_frame == 0);
+  CHECK_FALSE(frame_record(stats.last, 0, 1, 0.0).gi.has_value());
+  MESSAGE("A's cache frame " << counted.cache_frame << ", rays " << a.rays << ", samples "
+                             << a.samples << ", cells " << a.cells);
+}

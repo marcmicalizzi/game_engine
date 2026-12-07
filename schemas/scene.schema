@@ -3016,7 +3016,8 @@ struct FrameWind @version(1) {
 /// Version 28 (R71): `surface_reflect_rays`, the rays the resolve traced off smooth surfaces.
 /// Version 29 (R252): `gpu_ms` carries `frame_steps`.
 ///
-/// Version 32 (R327): `gi`, the bounce's counts of the frame (`FrameGi`), null where it ran none.
+/// Version 32 (R327): `gi`, the cache's counts of the frame (`FrameGi`), null where it ran neither
+/// of the cache's passes.
 struct FrameRecord @version(32) @additive(30, 31, 32) {
   /// Which pass over the path, from 0.
   repeat: u32 = 0
@@ -3233,8 +3234,9 @@ struct FrameRecord @version(32) @additive(30, 31, 32) {
   /// Version 32 (R327; docs/experiments/frame-waits-on-the-card.md, "The bounce's counts in the
   /// record"): what the world-space cache's two passes counted in this frame (see `FrameGi`), read
   /// back with the frame's zones when its slot came round and put in this frame's own record. Null
-  /// on a frame that ran no bounce (the mode off, untraced shadows, a direct frame): then nothing
-  /// was read back.
+  /// on a frame that ran neither of the cache's passes (the mode off, untraced shadows, a direct or
+  /// unshaded frame): then nothing was read back. `renderer.gi.mode=sky` runs them too, and its
+  /// records carry `gi`.
   gi: FrameGi? = null @since(32)
 }
 
@@ -3973,6 +3975,6 @@ struct FlythroughSummary @version(26) @additive(24, 25, 26) {
   /// record carries a `terrain` block.
   ground_waits: FlythroughGroundWaits? @since(25)
   /// Version 26 (R327): the bounce's counts over the run (see `FlythroughGi`). Null when no record
-  /// carries `gi`: the bounce off, or a run before version 32 of the record.
+  /// carries `gi`: no frame ran the cache's passes, or a run before version 32 of the record.
   gi: FlythroughGi? = null @since(26)
 }
