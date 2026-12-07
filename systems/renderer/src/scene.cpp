@@ -3593,7 +3593,7 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
   // The sky's wind field (W215; wind_places.h, `check_scene_wind_field`): everything the schema
   // refuses, so a file the load accepts is one its first frame can build.
   if (out.sky.has_value() && out.sky->wind.has_value() && out.sky->wind->field.has_value() &&
-      !check_scene_wind_field(*out.sky->wind->field, out, path, error, &out.wind_sized))
+      !check_scene_wind_field(*out.sky->wind->field, out, path, error))
     return false;
   return true;
 }
@@ -4160,7 +4160,6 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   out.dynamic = world_is_dynamic(resolved.world, !out.streamed.empty());
   out.sky = resolved.sky;
   out.wind = resolved.wind;
-  out.wind_sized = resolved.wind_sized;
   out.medium = resolved.medium;
   out.props = resolved.props;
   out.fires = resolved.fires;
@@ -4194,6 +4193,9 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   } else {
     out.mesh_leaves.clear();
   }
+  // The wind field's plan, sized from the instances as loaded (seated and fitted), so its start
+  // sizes nothing on the frame's thread (W297; wind_places.h, `size_scene_wind_field`).
+  size_scene_wind_field(out, out.wind_sized);
   out.build_ns = time::monotonic_ns() - build_start;
   // What the load cost and what it made: an offscreen run has no other line that says it, and a
   // scene of hundreds of thousands of ruin blocks spends its time here, in the instance table.

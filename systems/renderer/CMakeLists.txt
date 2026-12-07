@@ -256,6 +256,7 @@ endif()
 # The HDR output test draws its second case under the sky capability's sky (E39).
 if(TARGET engine_renderer_tests AND TARGET engine::sky)
   target_compile_definitions(engine_renderer_tests PRIVATE ENGINE_HDR_TESTS_SKY=1 ENGINE_FRAME_PASS_TESTS_SKY=1)
+  target_compile_definitions(engine_renderer_tests PRIVATE ENGINE_WIND_PLACES_TESTS_SKY=1)
 endif()
 # The sand's detail is held to its CPU mirror in double precision, which lives beside the BSDF's
 # in domain/gfx's tests (ground_detail_reference.h, brdf_reference.h): one mirror for both modules.

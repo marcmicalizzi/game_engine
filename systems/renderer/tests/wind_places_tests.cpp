@@ -6,6 +6,8 @@
 #include <systems/renderer/wind_places.h>
 
 #include <doctest/doctest.h>
+#include <test_paths.h>
+#include <test_temp_dir.h>
 
 #include <algorithm>
 #include <atomic>
@@ -13,6 +15,7 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <mutex>
 #include <span>
 #include <string>
@@ -117,13 +120,7 @@ TEST_CASE("wind places: the load refuses a field its first frame could not build
   }
   field.area_m = {-64.0f, -64.0f, 4064.0f, 64.0f};
   if (has_builder) {
-    // What the sizing found is kept for the field's start (W297): two boxes, 34 tiles.
-    WindFieldSized sized;
-    CHECK(check_scene_wind_field(field, desc, "s.json", error, &sized));
-    CHECK(sized.boxes == 2u);
-    CHECK(sized.tiles == 17u * 2u);
-    CHECK(sized.largest_sector_cells > 0u);
-    CHECK(sized.largest_sector_cells <= gfx::k_wind_field_max_sector_cells);
+    CHECK(check_scene_wind_field(field, desc, "s.json", error));
   } else {
     CHECK_FALSE(check_scene_wind_field(field, desc, "s.json", error));
     CHECK(error.find("which this build does not have") != std::string::npos);
@@ -1313,6 +1310,19 @@ bool sized_build(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
 const bool k_sized_registered =
     gfx::add_wind_field_builder(gfx::WindFieldBuilder{"sized", &sized_build, &sized_cells});
 
+#if ENGINE_WIND_PLACES_TESTS_SKY
+// **A builder that sizes as the real one does and counts it** (the load case): its grids are the
+// "field" builder's, every one counted, and its tiles the stand-in's.
+std::atomic<u32> g_counted_calls{0};
+u64 counted_cells(const gfx::WindFieldBuildDesc& d) {
+  g_counted_calls.fetch_add(1, std::memory_order_relaxed);
+  const gfx::WindFieldBuilder* real = gfx::find_wind_field_builder("field");
+  return real != nullptr && real->sector_cells != nullptr ? real->sector_cells(d) : 0u;
+}
+const bool k_counted_registered =
+    gfx::add_wind_field_builder(gfx::WindFieldBuilder{"counted", &sized_build, &counted_cells});
+#endif
+
 }  // namespace
 
 // **The runners are as many as the memory budget holds** (W297; wind_field.md, "What the runners
@@ -1369,15 +1379,23 @@ TEST_CASE("wind places: the runners are as many as the memory budget holds, a cu
     CHECK(entry.fields[1].value.u == 4u);   // started
   });
   CHECK(cuts == 1u);
-  // **The load's sizing is carried in**: a start handed the plan as the load sized it (as many
-  // boxes and tiles as its own) sizes no tile and takes the load's figure; one whose boxes differ
-  // sizes its four tiles itself. Counted by the builder's sizer.
+  // **The load's sizing is carried in**: a start handed the plan as the load sized it (its boxes'
+  // hash, as many boxes and tiles) sizes no tile and takes the load's figure; one sized with one
+  // box moved a metre, every count the same, sizes its four tiles itself. Counted by the sizer.
   Vector<gfx::WindFieldBox> boxes;
   scene_wind_boxes(data, boxes);
+  const u64 planned =
+      wind_boxes_hash(std::span<const gfx::WindFieldBox>(boxes.data(), boxes.size()));
+  boxes[0].x += 1.0;
+  const u64 moved = wind_boxes_hash(std::span<const gfx::WindFieldBox>(boxes.data(), boxes.size()));
+  CHECK(moved != planned);
   for (const bool same : {true, false}) {
     INFO("the load's plan is the start's: ", same);
-    const WindFieldSized sized{k_city_sector_cells,
-                               static_cast<u32>(boxes.size()) + (same ? 0u : 1u), 4u};
+    WindFieldSized sized;
+    sized.largest_sector_cells = k_city_sector_cells;
+    sized.boxes = static_cast<u32>(boxes.size());
+    sized.tiles = 4u;
+    sized.boxes_hash = same ? planned : moved;
     WindPlaces places;
     std::string error;
     WindPlacesConfig config;
@@ -1404,3 +1422,77 @@ TEST_CASE("wind places: the runners are as many as the memory budget holds, a cu
     CHECK(places.runners() == 2u);
   }
 }
+
+#if ENGINE_WIND_PLACES_TESTS_SKY
+// **The load sizes the plan from the instances as loaded, and the start sizes nothing** (W297;
+// wind_field.md, "What the runners may hold"): a scene read from a file whose one box stands on a
+// unit cube fitted to 24 m. The file's box (what the read's check sizes) is the cube's 1 m; the
+// loaded one is 24 m, so the figure the load keeps is the loaded plan's: its boxes' hash, and the
+// largest grid a start sizing for itself finds. A start handed it sizes no tile; one handed nothing
+// sizes its four. Counted by the builder's sizer. No device.
+TEST_CASE(
+    "wind places: the load sizes the plan from the fitted instances, and the start sizes "
+    "nothing") {
+  const gfx::WindFieldBuilder* real = gfx::find_wind_field_builder("field");
+  if (real == nullptr || real->sector_cells == nullptr) return;  // a build without the capability
+  REQUIRE(k_counted_registered);
+  test::TempDir tmp{"engine_renderer_wind_sized"};
+  std::string block =
+      test::data_path(ENGINE_SOURCE_DIR "/content/test-scenes/wind-street/block.gltf",
+                      "content/test-scenes/wind-street/block.gltf");
+  for (char& c : block)
+    c = c == '\\' ? '/' : c;  // the path goes into JSON text
+  const std::string text =
+      R"({"format":"engine.scene.v1","name":"wind-sized","sky":{"latitude_deg":43.65,)"
+      R"("day_of_year":140,"turbidity":2.5,"wind":{"speed_m_s":8,"to_deg":0,"field":{)"
+      R"("builder":"counted","cell_m":4,"layers_m":[2],"margin_m":32,)"
+      R"("area_m":[-128,-128,128,128]}}},"meshes":[{"name":"block","path":")" +
+      block +
+      R"(","fit":{"height":24}}],"instances":[{"mesh":0,"translation":[0,0,0],)"
+      R"("collision":{"shape":"Box","half_extents":[0.5,0.5,0.5],"center":[0,0.5,0]}}]})";
+  const std::string path = tmp.file("scene.json");
+  {
+    std::ofstream f(path, std::ios::binary);
+    f << text;
+    REQUIRE(f.good());
+  }
+  SceneDesc desc;
+  std::string error;
+  REQUIRE_MESSAGE(read_scene_file(path, desc, error), error);
+  desc.ddc = tmp.file("ddc");
+  desc.cache = true;
+  SceneData data;
+  REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+  Vector<gfx::WindFieldBox> file_boxes;
+  Vector<gfx::WindFieldBox> loaded_boxes;
+  scene_wind_boxes(desc, file_boxes);
+  scene_wind_boxes(data, loaded_boxes);
+  REQUIRE(file_boxes.size() == 1u);
+  REQUIRE(loaded_boxes.size() == 1u);
+  MESSAGE("the file's box ", file_boxes[0].top_y - file_boxes[0].base_y, " m high, the loaded ",
+          loaded_boxes[0].top_y - loaded_boxes[0].base_y, " m");
+  CHECK(loaded_boxes[0].top_y - loaded_boxes[0].base_y >
+        10.0 * (file_boxes[0].top_y - file_boxes[0].base_y));
+  const WindFieldSized& sized = data.wind_sized;
+  CHECK(sized.boxes == 1u);
+  CHECK(sized.tiles == 4u);
+  CHECK(sized.boxes_hash ==
+        wind_boxes_hash(std::span<const gfx::WindFieldBox>(loaded_boxes.data(), 1)));
+  CHECK(sized.boxes_hash !=
+        wind_boxes_hash(std::span<const gfx::WindFieldBox>(file_boxes.data(), 1)));
+  REQUIRE(data.sky.has_value());
+  WindFieldOptIn opt_in;
+  REQUIRE(read_scene_wind_field(*data.sky->wind->field, "the scene", opt_in, error));
+  for (const bool handed : {false, true}) {
+    INFO("handed the load's figure: ", handed);
+    WindPlaces places;
+    WindPlacesConfig config;
+    config.sized = handed ? &sized : nullptr;
+    const u32 before = g_counted_calls.load(std::memory_order_relaxed);
+    REQUIRE(places.start(data, opt_in, &error, config));
+    CHECK(g_counted_calls.load(std::memory_order_relaxed) - before == (handed ? 0u : 4u));
+    CHECK(places.largest_sector_cells() == sized.largest_sector_cells);
+  }
+  CHECK(sized.largest_sector_cells > 0u);
+}
+#endif

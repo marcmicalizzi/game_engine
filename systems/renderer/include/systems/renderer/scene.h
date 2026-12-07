@@ -660,13 +660,15 @@ bool placement_mesh_hangs_leaves(const scene_gen::PlacementMesh& mesh) noexcept;
 struct SceneDesc;
 bool hang_scene_leaves(SceneDesc& desc, std::string& error);
 
-// **The wind field's plan as the load sized it** (W297; wind_places.h, `check_scene_wind_field`):
-// its tiles' largest sector grid and the boxes and tiles it planned, so the field's first frame
-// sizes nothing the load sized. Zero boxes: not sized (a scene made by hand, or no field).
+// **The wind field's plan as the load sized it** (W297; wind_places.h, `size_scene_wind_field`):
+// its tiles' largest sector grid, the boxes and tiles it planned, and the hash of those boxes, so
+// the field's first frame sizes nothing the load sized. Zero boxes: not sized (a scene made by
+// hand, or no field).
 struct WindFieldSized {
   u64 largest_sector_cells = 0;
   u32 boxes = 0;
   u32 tiles = 0;
+  u64 boxes_hash = 0;  // `wind_boxes_hash` of the planned boxes
 };
 
 struct SceneDesc {
@@ -792,7 +794,6 @@ struct SceneDesc {
   // The scene's wind (`Sky.wind`; gfx.md, "The wind a scene names"; W136), read and checked: kind
   // none when the sky names none, and every reader draws what it drew.
   gfx::WindDesc wind{};
-  WindFieldSized wind_sized{};  // filled by the read's check of `Sky.wind.field` (W297)
   // The scene's participating medium (`engine.scene.Medium`, the volumetrics capability's type):
   // the block as the file gave it, read by nothing here. Null: no medium.
   JsonValue medium;
@@ -1273,7 +1274,7 @@ struct SceneData {
   // Carried from the `SceneDesc`: the scene's wind (gfx.md, "The wind a scene names"; W136), kind
   // none without one.
   gfx::WindDesc wind{};
-  WindFieldSized wind_sized{};  // carried from the `SceneDesc` (W297)
+  WindFieldSized wind_sized{};  // sized at the end of `load_scene` (W297)
   // **Each mesh's leaves, measured at the load** (S112; `measure_mesh_leaves`), what a host's sound
   // hears a crown by; empty entries for meshes with none. Kept through the release of the floats.
   Vector<MeshLeaves> mesh_leaves;

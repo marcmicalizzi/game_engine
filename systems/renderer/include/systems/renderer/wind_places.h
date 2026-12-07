@@ -78,11 +78,20 @@ bool read_scene_wind_field(const scene::WindField& field, const std::string& pat
 // says is refused: the numbers, then the tile the scene's declared boxes make (a box at all, at
 // most `k_wind_place_max_cells` a side), then the builder, then the largest sector grid the build
 // would solve against `gfx::k_wind_field_max_sector_cells`, the sentence naming both. A file that
-// passes is one the first frame can start. `sized`, where given, keeps what the sizing found
-// (scene.h, `WindFieldSized`), so the field's start sizes nothing the load sized (W297).
+// passes is one the first frame can start.
 bool check_scene_wind_field(const scene::WindField& field, const SceneDesc& desc,
-                            const std::string& path, std::string& error,
-                            WindFieldSized* sized = nullptr);
+                            const std::string& path, std::string& error);
+
+// **The plan the field's start will make, sized at the load** (W297; wind_field.md, "What the
+// runners may hold"): from the loaded instances (seated and fitted, as `start` reads them), the
+// same boxes, tiles and sizing loop as `start`, so the start takes the figure and sizes nothing on
+// the frame's thread. `load_scene` calls it last, on the load's thread; `out` is zero where the
+// scene names no field or its plan is refused (the start then says why).
+void size_scene_wind_field(const SceneData& data, WindFieldSized& out);
+// The hash of a plan's boxes, every value's bits in order (`core/hash`): `start` takes the load's
+// figure only where its own boxes hash the same, so a box moved or scaled after the sizing is
+// sized again rather than trusted.
+u64 wind_boxes_hash(std::span<const gfx::WindFieldBox> boxes) noexcept;
 
 // A point of an instance's mesh space in the world, in f64 from its cell and its rows (ADR-0053).
 WorldPos wind_place_of(const gfx::InstanceDesc& d, Vec3 p) noexcept;
@@ -153,10 +162,10 @@ struct WindPlacesConfig {
   // **The runners' memory budget** (W297; wind_field.md, "What the runners may hold"), bytes: the
   // GPU scene fills it from `renderer.wind.field_memory_mib`; the default, no bound, is the cases'.
   u64 memory_bytes = ~u64{0};
-  // **The plan as the load sized it** (W297; scene.h, `WindFieldSized`), read during `start` only:
-  // where it planned as many boxes and tiles as the start does, its largest grid is taken and no
-  // tile is sized again; else (null, a scene made by hand, a load that kept other boxes) the start
-  // sizes every tile.
+  // **The plan as the load sized it** (W297; `size_scene_wind_field`), read during `start` only:
+  // where its boxes hash as the start's own and it planned as many tiles, its largest grid is
+  // taken and no tile is sized again; else (null, a scene made by hand, boxes moved since) the
+  // start sizes every tile.
   const WindFieldSized* sized = nullptr;
 };
 

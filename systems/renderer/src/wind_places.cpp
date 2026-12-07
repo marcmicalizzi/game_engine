@@ -1,5 +1,6 @@
 // The wind at a place, read by the trees and the water (wind_places.h; gfx.md, "The wind at a
 // place"; roadmap W215).
+#include <core/hash/hash.h>
 #include <core/jobs/job_system.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/gpu_scene.h>
@@ -8,6 +9,7 @@
 #include <systems/renderer/wind_places.h>
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <renderer_log.h>
@@ -129,7 +131,7 @@ bool read_scene_wind_field(const scene::WindField& field, const std::string& pat
 }
 
 bool check_scene_wind_field(const scene::WindField& field, const SceneDesc& desc,
-                            const std::string& path, std::string& error, WindFieldSized* sized) {
+                            const std::string& path, std::string& error) {
   WindFieldOptIn opt_in;
   if (!wind_field_numbers(field, path, opt_in, error)) return false;
   Vector<gfx::WindFieldBox> boxes;
@@ -148,13 +150,8 @@ bool check_scene_wind_field(const scene::WindField& field, const SceneDesc& desc
     error = path + ": " + error;
     return false;
   }
-  // The largest grid, as the field's start would take it (a builder that cannot size a grid at
-  // the build's ceiling), kept for the start (W297).
-  u64 largest = 0;
   for (u32 t = 0; t < tiles.size(); ++t) {
     const u64 cells = builder->sector_cells != nullptr ? builder->sector_cells(tiles[t]) : 0u;
-    largest =
-        std::max(largest, builder->sector_cells != nullptr ? cells : tiles[t].max_sector_cells);
     if (cells > tiles[t].max_sector_cells) {
       error =
           field_of(path, "") + ": its tallest box makes a sector's grid of " +
@@ -168,10 +165,51 @@ bool check_scene_wind_field(const scene::WindField& field, const SceneDesc& desc
       return false;
     }
   }
-  if (sized != nullptr)
-    *sized =
-        WindFieldSized{largest, static_cast<u32>(boxes.size()), static_cast<u32>(tiles.size())};
   return true;
+}
+
+namespace {
+
+// A plan's largest sector grid, sized without building (a builder that cannot size one at the
+// build's ceiling): the load's fill and the start's own sizing are this one loop (W297).
+u64 wind_plan_largest_cells(const gfx::WindFieldBuilder& builder,
+                            std::span<const gfx::WindFieldBuildDesc> descs) {
+  u64 largest = 0;
+  for (const gfx::WindFieldBuildDesc& d : descs)
+    largest = std::max(
+        largest, builder.sector_cells != nullptr ? builder.sector_cells(d) : d.max_sector_cells);
+  return largest;
+}
+
+}  // namespace
+
+u64 wind_boxes_hash(std::span<const gfx::WindFieldBox> boxes) noexcept {
+  u64 h = hash_combine(k_hash_seed, boxes.size());
+  for (const gfx::WindFieldBox& b : boxes)
+    for (const f64 v : {b.x, b.z, b.half_x, b.half_z, b.axis_x, b.axis_z, b.base_y, b.top_y})
+      h = hash_combine(h, std::bit_cast<u64>(v));
+  return h;
+}
+
+void size_scene_wind_field(const SceneData& data, WindFieldSized& out) {
+  out = WindFieldSized{};
+  if (!data.sky.has_value() || !data.sky->wind.has_value() || !data.sky->wind->field.has_value())
+    return;
+  WindFieldOptIn opt_in;
+  std::string error;
+  if (!read_scene_wind_field(*data.sky->wind->field, "the scene", opt_in, error)) return;
+  const gfx::WindFieldBuilder* builder = gfx::find_wind_field_builder(opt_in.builder);
+  if (builder == nullptr) return;
+  Vector<gfx::WindFieldBox> boxes;
+  scene_wind_boxes(data, boxes);
+  const std::span<const gfx::WindFieldBox> all(boxes.data(), boxes.size());
+  Vector<gfx::WindFieldBuildDesc> tiles;
+  if (!scene_wind_tiles(all, opt_in, builder, tiles, nullptr)) return;
+  out.largest_sector_cells = wind_plan_largest_cells(
+      *builder, std::span<const gfx::WindFieldBuildDesc>(tiles.data(), tiles.size()));
+  out.boxes = boxes.size();
+  out.tiles = tiles.size();
+  out.boxes_hash = wind_boxes_hash(all);
 }
 
 namespace {
@@ -596,19 +634,18 @@ bool WindPlaces::start(const SceneData& data, const WindFieldOptIn& opt_in, std:
   // holds one sector's grid at a time, so its peak is the plan's largest grid at 52 bytes a cell
   // (sized without building; a builder that cannot size one is taken at the build's ceiling), and
   // the runners started are as many of those asked as the budget holds, at least one. Read once,
-  // here. **The load has sized it already** (`check_scene_wind_field`), so a plan of as many boxes
-  // and tiles as the load's takes its figure and sizes nothing on the frame's thread; only a
-  // scene the load did not check (made by hand) is sized here.
+  // here. **The load has sized it already** (`size_scene_wind_field`, from the same loaded
+  // instances), so a plan whose boxes hash as the load's, with as many tiles, takes its figure and
+  // sizes nothing on the frame's thread; a scene made by hand, or boxes moved since, is sized here.
   const WindFieldSized* sized = config.sized;
   config_.sized = nullptr;
-  largest_cells_ = 0;
-  if (sized != nullptr && sized->boxes != 0 && sized->boxes == boxes_.size() && sized->tiles == n)
+  const std::span<const gfx::WindFieldBox> planned(boxes_.data(), boxes_.size());
+  if (sized != nullptr && sized->boxes != 0 && sized->boxes == boxes_.size() && sized->tiles == n &&
+      sized->boxes_hash == wind_boxes_hash(planned))
     largest_cells_ = sized->largest_sector_cells;
   else
-    for (const gfx::WindFieldBuildDesc& d : descs_)
-      largest_cells_ =
-          std::max(largest_cells_, builder_->sector_cells != nullptr ? builder_->sector_cells(d)
-                                                                     : d.max_sector_cells);
+    largest_cells_ = wind_plan_largest_cells(
+        *builder_, std::span<const gfx::WindFieldBuildDesc>(descs_.data(), descs_.size()));
   const u32 asked = std::clamp(config.workers, 1u, k_wind_runners_max);
   config_.workers = wind_field_runners(asked, config.memory_bytes, largest_cells_);
   if (config_.workers < asked)
