@@ -883,7 +883,8 @@ TEST_CASE("sward: a painted edge across the cells is drawn along the paint's lin
     const Vec3 ax = rotate(placed->rotation, Vec3::unit_x());
     const Vec3 az = rotate(placed->rotation, Vec3::unit_z());
     const f64 dx = x - placed->position.x, dz = z - placed->position.z;
-    const f64 u = dx * ax.x + dz * ax.z, v = dx * az.x + dz * az.z;
+    const f64 u = dx * static_cast<f64>(ax.x) + dz * static_cast<f64>(ax.z);
+    const f64 v = dx * static_cast<f64>(az.x) + dz * static_cast<f64>(az.z);
     return class_density *
            static_cast<f64>(scene_gen::edge_share(code, static_cast<f32>(u), static_cast<f32>(v)));
   };
