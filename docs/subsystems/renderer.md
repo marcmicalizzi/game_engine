@@ -5968,8 +5968,8 @@ frame's thread` holds it with no device, for the hand-overs and for the whole se
 excepts a frame something arrived in, told by the frame's own record, and asserts zero on the rest
 of its second flight; the first flight's are reported, not asserted, since the renderer's own
 first-flight growth is not an arrival in the record and lands by timing (the ray-tracing chain's
-capacity step, read back two frames late and taken when a worker has made it: frame 162 of the
-meadow's walk, F43). The tail's admission keeps its lists by the block as well (2026-12-06, F41):
+capacity step, chosen from a read-back two frames late: frame 162 of the meadow's walk, its
+buffers made on the frame's thread, F43). The tail's admission keeps its lists by the block as well (2026-12-06, F41):
 a byte a live block and a block handed over, and the changed blocks that take records, from
 `declare_dynamic_tiles`, about 42 B a declared block (0.39 MB for 9,300), held by `tail budget:
 more blocks than any commit before grow no list past the declared tiles`.

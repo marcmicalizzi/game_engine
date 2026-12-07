@@ -106,7 +106,7 @@ The counts are the debug flight's stacks above (202).
 | `world::TileRing::update` (tracked tiles, importance, the tiers' scores and bands) | 24 | per-frame path: 21 of them on frames with nothing arrived | reserved at `configure` from the ring's own parameters ([world](../subsystems/world.md), "The ring's lists are reserved at configure") |
 | `GpuScene::admit_tail_blocks` (`tail_kept_`, `tail_admit_`) | 81 | per-frame path: an exact `assign` each time a hand-over names more blocks than any before | reserved in `declare_dynamic_tiles` by the declared blocks, with the admission's candidates, their first places and their order (about 42 B a declared block); `tail_block_meshes_`, a mesh a changed block's tree, is bounded by the instances and reserved nowhere (F43) |
 | `world::PlacementTiles::collect` (a built tile's instances, tags and forms into its block) and `build_due` | 43 | `collect`'s: load-ins, the tile's own instances on the frame it is collected; `build_due`'s `ranks_` and `emptied_`: member lists grown to the walk's high-water mark, on arrival frames (a per-frame path); the 43 were not split between the two by stack | `collect`'s: none, outside the rule; `build_due`'s: **not mended here** (F43) |
-| `world::PlacementTiles::split_near` (a tile's hand-off cells) | 45 | per-frame path on arrival frames: six member scratch lists (`split_cell_`, `split_counts_`, `split_before_`, `split_instances_`, `split_tags_`, `split_sources_`) are resized to the tile's instance count and reused across tiles, so they grow by doubling at each arrival larger than any before, to what the walk reached; only the set's own cells are the tile's | **not mended here** (F43) |
+| `world::PlacementTiles::split_near` (a tile's hand-off cells) | 45 | per-frame path on arrival frames: six member scratch lists (`split_cell_`, `split_counts_`, `split_before_`, `split_instances_`, `split_tags_`, `split_sources_`) are resized to the tile's instance count and reused across tiles, so they grow, by half again or straight to the count, at each arrival larger than any before, to what the walk reached; only the set's own cells are the tile's | **not mended here** (F43) |
 | `PlacementTiles::make_runs` into `runs_`, `ViewWorld::hand_over` into `blocks_` | 4 | per-frame path: the runs a commit hands over grow past `create`'s reserve of a run a tile when hand-off cells add runs | **not mended here** (F43): the bound is declared (`most_hand_over_blocks`), and a case can hold it, since `end_update` commits when only a hand-off cell moved and nothing is due, and that commit reaches `make_runs` with no build beside it |
 | the instance table's room, a retired buffer, `fit_tables`, F28's change list | 5 | arrivals (F28's mended) | none |
 
@@ -123,8 +123,9 @@ chunk built or dropped; 273 of each flight's 1309 frames):
 The two left are not the ring's or the tail's: each also creates three device buffers, and both
 were among the 17 before. **Frame 162 is the ray-tracing chain's capacity step**: its record's
 `rt_capacity` moves from 188,416 to 212,992 (`rt_built_capacity` follows at 163), two frames after
-the arrival at 160, since the step is chosen from a read-back two frames late, made on a worker and
-taken by the frame that finds it made. **Frame 7's cause is not known**: it is a frame before an
+the arrival at 160, since the step is chosen from a read-back two frames late, and its three
+buffers were made on the frame's thread (frame 26's step, which went through the worker, made
+none), by a path not known. **Frame 7's cause is not known**: it is a frame before an
 arrival (8), and the same walk in a debug build at 640x360 made the same three buffers and two
 allocations at frame 12, an arrival (93 allocations in 11 frames of its first flight, all
 arrivals). Neither is an arrival in the record, and where they land moves with timing, so the 17 to

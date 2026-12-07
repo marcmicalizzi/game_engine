@@ -758,15 +758,15 @@ TEST_CASE("frame loop: a streamed world's swaying trees round a standing camera 
 // offscreen frame waits for the ground's rebuild, so the flight is a function of its frames. **The
 // first flight's frames with nothing arrived are reported, not asserted** (roadmap F41, F43): the
 // renderer's own first-flight growth is not an arrival in the record and lands on a frame chosen by
-// timing — the ray-tracing chain's capacity step is chosen from a read-back two frames late, made
-// on a worker and taken by the frame that finds it made (frame 162 of the meadow's 1920x1080 walk,
-// two frames after an arrival), and another three-buffer step whose cause is not known landed on
-// frame 7 in a release flight and on an arrival in a debug one. The world ring's lists, which grew
-// on such frames to the walk's high-water mark, are held by `world: a walk grows none of the ring's
-// lists past what configure reserved`; the ground's reserve (F28) and the tail admission's (F41)
-// fall on arrival frames and are held by the renderer's `world tiles: no hand-over grows a list on
-// the frame's thread` and `tail budget: more blocks than any commit before grow no list past the
-// declared tiles`.
+// timing — the ray-tracing chain's capacity step is chosen from a read-back two frames late (frame
+// 162 of the meadow's 1920x1080 walk, two frames after an arrival, whose three buffers were made on
+// the frame's thread by a path not known), and another three-buffer step whose cause is not known
+// landed on frame 7 in a release flight and on an arrival in a debug one. The world ring's lists,
+// which grew on such frames to the walk's high-water mark, are held by `world: a walk grows none of
+// the ring's lists past what configure reserved`; the ground's reserve (F28) and the tail
+// admission's (F41) fall on arrival frames and are held by the renderer's `world tiles: no
+// hand-over grows a list on the frame's thread` and `tail budget: more blocks than any commit
+// before grow no list past the declared tiles`.
 TEST_CASE("frame loop: a walk over a sward on the world's tiles allocates only as tiles arrive" *
           doctest::skip()) {
   const test::TempDir tmp("engine_view_frame_loop_sward_walk");

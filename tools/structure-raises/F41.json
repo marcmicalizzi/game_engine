@@ -6,7 +6,7 @@
   "by": "Marc Micalizzi",
   "deltas": {
     "renderer.gpu_scene_cpp.lines": 7,
-    "page:docs/subsystems/renderer.md": 653,
+    "page:docs/subsystems/renderer.md": 671,
     "page:docs/subsystems/world.md": 1754
   }
 }
