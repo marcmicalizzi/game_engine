@@ -602,13 +602,99 @@ function Get-BudgetRedWhy {
   ''
 }
 
+function Get-BinaryDigest {
+  <#
+  .SYNOPSIS
+    A binary's SHA-256 as the budgets' digest reads it (T258): read past the build stamp and the
+    fields the linker derives from the whole image, so that a commit which changes only a page, a
+    test or a script keeps an app's digest, and a commit that changes one engine source does not.
+  .DESCRIPTION
+    A file that is no PE image (an ELF, a stand-in, a library someone else built) is its plain
+    SHA-256, Form 'bytes'. A PE image is hashed with these bytes zeroed, and nothing else, Form
+    'pe-past-stamp': the COFF header's time stamp and the optional header's checksum; each debug
+    directory entry's time stamp, a CodeView record's GUID and age (the PDB signature), and a
+    reproducible link's hash record (/Brepro writes the time stamp, the signature and that record
+    from a hash of the image, so a moved stamp moves all three); the export and resource
+    directories' time stamps; and the `.stamp` section's raw bytes (cmake/WriteBuildStamp.cmake:
+    a dirty byte, then the commit). Code, data, imports, the PDB's path and every other section are
+    hashed as they are. Stamp is what the `.stamp` section says ('<commit>' or '<commit> dirty'),
+    or '' when it has none, so a verdict still names the commit each binary it flew was built from.
+  #>
+  param([Parameter(Mandatory)][string]$Path)
+  $bytes = [IO.File]::ReadAllBytes($Path)
+  $form = 'bytes'
+  $stamp = ''
+  $u16 = { param($o) [int][BitConverter]::ToUInt16($bytes, $o) }
+  $u32 = { param($o) [long][BitConverter]::ToUInt32($bytes, $o) }
+  $zero = { param([long]$o, [long]$n) if ($o -ge 0 -and $n -gt 0 -and $o + $n -le $bytes.Length) { [Array]::Clear($bytes, [int]$o, [int]$n) } }
+  $pe = if ($bytes.Length -ge 64 -and $bytes[0] -eq 0x4D -and $bytes[1] -eq 0x5A) { & $u32 0x3C } else { -1 }
+  if ($pe -gt 0 -and $pe + 24 -le $bytes.Length -and $bytes[$pe] -eq 0x50 -and $bytes[$pe + 1] -eq 0x45 -and $bytes[$pe + 2] -eq 0 -and $bytes[$pe + 3] -eq 0) {
+    $sectionCount = & $u16 ($pe + 6)
+    $optSize = & $u16 ($pe + 20)
+    $opt = $pe + 24
+    $magic = & $u16 $opt
+    $dirs = switch ($magic) { 0x10b { $opt + 96 } 0x20b { $opt + 112 } default { -1 } }
+    $table = $opt + $optSize
+    if ($dirs -gt 0 -and $table + 40 * $sectionCount -le $bytes.Length) {
+      $form = 'pe-past-stamp'
+      $sections = @(for ($i = 0; $i -lt $sectionCount; $i++) {
+          $s = $table + 40 * $i
+          [pscustomobject]@{ Name = [Text.Encoding]::ASCII.GetString($bytes, $s, 8).TrimEnd([char]0)
+                             Va = (& $u32 ($s + 12)); VSize = (& $u32 ($s + 8)); RawSize = (& $u32 ($s + 16)); Raw = (& $u32 ($s + 20)) } })
+      $offsetOf = { param([long]$rva)
+        foreach ($s in $sections) { if ($rva -ge $s.Va -and $rva -lt $s.Va + [Math]::Max($s.VSize, $s.RawSize)) { return $s.Raw + ($rva - $s.Va) } }
+        -1 }
+      $dirCount = & $u32 ($dirs - 4)
+      $dir = { param($i) if ($i -lt $dirCount) { [pscustomobject]@{ Rva = (& $u32 ($dirs + 8 * $i)); Size = (& $u32 ($dirs + 8 * $i + 4)) } } else { $null } }
+      $stampSection = $sections | Where-Object { $_.Name -eq '.stamp' } | Select-Object -First 1
+      if ($stampSection -and $stampSection.Raw + $stampSection.RawSize -le $bytes.Length -and $stampSection.RawSize -ge 2) {
+        $end = [Array]::IndexOf($bytes, [byte]0, [int]($stampSection.Raw + 1), [int]($stampSection.RawSize - 1))
+        if ($end -gt $stampSection.Raw + 1) {
+          $stamp = [Text.Encoding]::ASCII.GetString($bytes, [int]($stampSection.Raw + 1), [int]($end - $stampSection.Raw - 1))
+          if ($bytes[$stampSection.Raw] -eq [byte][char]'1') { $stamp += ' dirty' }
+        }
+      }
+      # Every zeroing comes after every read: the stamp above, the directories' records below.
+      $records = @()
+      $debug = & $dir 6
+      if ($debug -and $debug.Size -gt 0) {
+        $at = & $offsetOf $debug.Rva
+        for ($e = 0; $at -ge 0 -and $e -lt [Math]::Floor($debug.Size / 28); $e++) {
+          $entry = $at + 28 * $e
+          if ($entry + 28 -gt $bytes.Length) { break }
+          $records += [pscustomobject]@{ Entry = $entry; Type = (& $u32 ($entry + 12)); Size = (& $u32 ($entry + 16)); Raw = (& $u32 ($entry + 24)) }
+        }
+      }
+      $exportDir = & $dir 0
+      $resourceDir = & $dir 2
+      & $zero ($pe + 8) 4
+      & $zero ($opt + 64) 4
+      foreach ($r in $records) {
+        & $zero ($r.Entry + 4) 4
+        # CodeView (2): 'RSDS', the GUID and the age; the PDB's path after them stays.
+        if ($r.Type -eq 2 -and $r.Size -ge 24 -and $r.Raw + 24 -le $bytes.Length -and [Text.Encoding]::ASCII.GetString($bytes, [int]$r.Raw, 4) -eq 'RSDS') { & $zero ($r.Raw + 4) 20 }
+        # The reproducible link's hash (16).
+        if ($r.Type -eq 16) { & $zero $r.Raw $r.Size }
+      }
+      if ($exportDir -and $exportDir.Size -ge 8) { $at = & $offsetOf $exportDir.Rva; if ($at -ge 0) { & $zero ($at + 4) 4 } }
+      if ($resourceDir -and $resourceDir.Size -ge 8) { $at = & $offsetOf $resourceDir.Rva; if ($at -ge 0) { & $zero ($at + 4) 4 } }
+      if ($stampSection) { & $zero $stampSection.Raw $stampSection.RawSize }
+    }
+  }
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try { $hash = -join ($sha.ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') }) } finally { $sha.Dispose() }
+  [pscustomobject]@{ Sha256 = $hash; Form = $form; Stamp = $stamp }
+}
+
 function Get-BudgetInputs {
   <#
   .SYNOPSIS
     The bytes a frame-budget flight is a function of (T252; docs/ci/gate.md, "The budgets first, and carried by
     their bytes"), each as a SHA-256 and one digest over them all.
   .DESCRIPTION
-    The release engine-view and every library beside it; the budget file less its `occupancy` list
+    The release engine-view and every library beside it, each read past its build stamp
+    (Get-BinaryDigest, T258: a commit that changes no engine source keeps its digest), with the
+    commit each stamp names in Stamps, outside the digest; the budget file less its `occupancy` list
     (the occupancy step's, which decides nothing; T260); the judge
     (tools/frame-budget.ps1 and the modules it imports that shape a verdict, tools/lib/FrameBudget.psm1 and
     tools/lib/BoardPower.psm1); each run's scene and camera path, and
@@ -634,6 +720,19 @@ function Get-BudgetInputs {
     $files[(& $keyOf $full)] = if (Test-Path -LiteralPath $full -PathType Leaf) { (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash.ToLowerInvariant() } else { 'missing' }
     $true
   }
+  # A binary the build made (engine-view, a library beside it, a run's prepare tool) is keyed past
+  # its build stamp (Get-BinaryDigest, T258), and the commit its stamp names is kept beside the
+  # digest, outside it.
+  $stamps = [ordered]@{}
+  $addBinary = { param($p)
+    $full = [IO.Path]::GetFullPath($p)
+    if (-not $seen.Add($full)) { return }
+    $key = & $keyOf $full
+    if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { $files[$key] = 'missing'; return }
+    $d = Get-BinaryDigest -Path $full
+    $files[$key] = $d.Sha256
+    if ($d.Stamp) { $stamps[$key] = $d.Stamp }
+  }
   # A scene, a path or a glTF file, and every file its strings name, breadth first.
   $follow = { param($start)
     $queue = New-Object System.Collections.Generic.Queue[string]
@@ -655,10 +754,10 @@ function Get-BudgetInputs {
     $exe = if ($IsWindows) { '.exe' } else { '' }
     $bin = Join-Path $Root "build/$Preset/bin"
     $view = Join-Path $bin "engine-view$exe"
-    [void](& $add $view)
+    & $addBinary $view
     if (-not (Test-Path -LiteralPath $view -PathType Leaf)) { $why.Add("no release engine-view at $view") }
     if (Test-Path -LiteralPath $bin) {
-      foreach ($l in @(Get-ChildItem -LiteralPath $bin -File | Where-Object { $_.Extension -in '.dll', '.so' } | Sort-Object Name)) { [void](& $add $l.FullName) }
+      foreach ($l in @(Get-ChildItem -LiteralPath $bin -File | Where-Object { $_.Extension -in '.dll', '.so' } | Sort-Object Name)) { & $addBinary $l.FullName }
     }
     foreach ($judge in 'tools/frame-budget.ps1', 'tools/lib/FrameBudget.psm1', 'tools/lib/BoardPower.psm1') { [void](& $add (Join-Path $Root $judge)) }
     $budget = Join-Path $Root 'content/budgets/frame-budgets.json'
@@ -675,7 +774,7 @@ function Get-BudgetInputs {
       [void]$seen.Add([IO.Path]::GetFullPath($budget))
       foreach ($r in @($plan.runs)) {
         foreach ($n in 'scene', 'path') { if ($r.PSObject.Properties[$n] -and $r.$n) { & $follow (Join-Path $Root "$($r.$n)") } }
-        if ($r.PSObject.Properties['prepare'] -and $r.prepare) { [void](& $add (Join-Path $bin ("$(@($r.prepare)[0])" + $exe))) }
+        if ($r.PSObject.Properties['prepare'] -and $r.prepare) { & $addBinary (Join-Path $bin ("$(@($r.prepare)[0])" + $exe)) }
       }
     }
   } catch { $why.Add("the inputs could not be read: $($_.Exception.Message)") }
@@ -689,7 +788,7 @@ function Get-BudgetInputs {
   $lines = @($files.Keys | Sort-Object -CaseSensitive | ForEach-Object { "file $_ $($files[$_])" }) + "device $device"
   $sha = [Security.Cryptography.SHA256]::Create()
   try { $digest = -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($lines -join "`n")) | ForEach-Object { $_.ToString('x2') }) } finally { $sha.Dispose() }
-  [ordered]@{ digest = $digest; carryable = ($why.Count -eq 0); why = @($why); device = $device; files = $files }
+  [ordered]@{ digest = $digest; carryable = ($why.Count -eq 0); why = @($why); device = $device; files = $files; stamps = $stamps }
 }
 
 function Find-BudgetCarry {
@@ -931,5 +1030,5 @@ Export-ModuleMember -Function Get-GateFilters, Get-WeakerCardFilter, Get-ReachFa
   Get-CTestList, Get-ReachSelection, Get-ReachAdded, ConvertTo-NameFilter, Get-SplitPlan, ConvertTo-CommandLine, Read-CTestLog,
   Test-NoCaseByDesign, Get-SuiteState, Get-RerunPlan, Test-RunExplained, Get-IntegrityFindings, Read-ContainerVerdict,
   Read-LegVerdict, Get-WorktreeDirt, Get-TreeLitter, Get-TreeEntries, Start-GateProcess, Get-GateSteps, Get-BudgetStepState,
-  Read-BudgetBusyRuns, Read-BudgetPairedRuns, Read-BudgetPairLines, Get-BudgetRedWhy, Get-BudgetInputs, Find-BudgetCarry, Get-FoldPlan, Get-OpenStepsText,
+  Read-BudgetBusyRuns, Read-BudgetPairedRuns, Read-BudgetPairLines, Get-BudgetRedWhy, Get-BinaryDigest, Get-BudgetInputs, Find-BudgetCarry, Get-FoldPlan, Get-OpenStepsText,
   Get-CaptureRaw, Remove-CaptureRaw, Read-BudgetBoardPower, Format-OccupancyLines

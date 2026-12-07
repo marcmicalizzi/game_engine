@@ -12,6 +12,12 @@
 #
 # **Only apps link it**, so a commit recompiles one two-line file and relinks the handful of
 # executables in bin/, not the hundreds of test and bench binaries.
+#
+# **The stamp is in a binary and its digest reads past it** (roadmap T258): on MSVC its bytes are a
+# section of their own, `.stamp`, of a fixed size (cmake/WriteBuildStamp.cmake), so a commit changes
+# those bytes and the ones the linker derives from the whole image, and nothing else. `--version`,
+# the report's `build` and the crash record still name the commit; the gate's budget digest
+# (tools/lib/Gate.psm1, Get-BinaryDigest) is the one reader that skips it.
 set(ENGINE_BUILD_STAMP_DIR "${CMAKE_BINARY_DIR}/generated/build_stamp")
 set(_engine_stamp_script "${CMAKE_CURRENT_LIST_DIR}/WriteBuildStamp.cmake")
 
@@ -32,3 +38,15 @@ add_dependencies(engine_build_stamp engine_build_stamp_update)
 target_include_directories(engine_build_stamp PUBLIC "${ENGINE_BUILD_STAMP_DIR}/include")
 target_compile_options(engine_build_stamp PRIVATE ${ENGINE_NO_EXCEPTIONS_FLAGS})
 engine_apply_warnings(engine_build_stamp)
+
+# **An app's optimized link is reproducible** (roadmap T258): two links of one tree give the same
+# bytes, so the gate carries the frame budgets from one verdict to the next by the binary's bytes
+# (docs/ci/gate.md, "What the bytes are in practice"). MSVC stamps every image with the time of its
+# link and a random PDB signature, and an incremental link patches the last image in place, so its
+# layout depends on what was linked before; `/Brepro` derives the time stamp and the signature
+# from the image's own bytes, and `/INCREMENTAL:NO` links it whole every time. Through the stamp's
+# usage requirements, so it reaches exactly the apps (the targets that link the stamp, which are
+# what the budgets and the release copies are) and no test executable. Debug keeps its incremental
+# links, which a developer's edit-and-run loop leans on and nothing carries.
+target_link_options(engine_build_stamp INTERFACE
+  "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<NOT:$<CONFIG:Debug>>>:/Brepro;/INCREMENTAL:NO>")

@@ -388,7 +388,12 @@ function Invoke-BudgetsFront {
                                          wait_quiet_s = $BudgetWaitQuiet; flights = @($carry.Budgets.flights); inputs = $inputs
                                          pair_chains = $(if ($carry.Budgets.PSObject.Properties['pair_chains']) { $carry.Budgets.pair_chains } else { [ordered]@{} }) }
     if ($carry.Budgets.PSObject.Properties['red_by_pair'] -and $carry.Budgets.red_by_pair) { $script:result.budgets.red_by_pair = $carry.Budgets.red_by_pair }
-    "BUDGETS CARRIED from $($carry.Path) ($($carry.Batch)): $($carry.State), the release engine-view and every input the same bytes (digest $($inputs.digest.Substring(0, 16))); nothing flown $(Stamp)"
+    # Past the build stamp (T258): say which commit's binary flew and which one this tree holds.
+    $viewKey = 'build/msvc-release/bin/engine-view' + $(if ($IsWindows) { '.exe' } else { '' })
+    $nowStamp = if ($inputs.stamps.Contains($viewKey)) { $inputs.stamps[$viewKey] } else { '' }
+    $flownStamp = if ($carry.Budgets.inputs.PSObject.Properties['stamps'] -and $carry.Budgets.inputs.stamps -and $carry.Budgets.inputs.stamps.PSObject.Properties[$viewKey]) { "$($carry.Budgets.inputs.stamps.$viewKey)" } else { '' }
+    $built = if ($nowStamp -or $flownStamp) { "; built from $(if ($flownStamp) { $flownStamp } else { 'a commit its verdict does not name' }) then, $(if ($nowStamp) { $nowStamp } else { 'no stamp' }) now" } else { '' }
+    "BUDGETS CARRIED from $($carry.Path) ($($carry.Batch)): $($carry.State), the release engine-view and every input the same bytes past the build stamp (digest $($inputs.digest.Substring(0, 16))$built); nothing flown $(Stamp)"
     return
   }
   if (-not $inputs.carryable) { "budgets: nothing to carry by ($($inputs.why -join '; '))" }

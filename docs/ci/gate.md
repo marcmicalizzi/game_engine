@@ -291,14 +291,39 @@ them, and its follow-up flew them at 09:58 beside another project's build, twice
   gate tree** wherever a run's `prepare` writes its kit during the flight (static-world's
   `kit/*.gltf`): the digest before the flight lacks the kit and the one after has it, so that
   verdict carries nothing; the persistent gate tree keeps its kit, and its later verdicts carry.
-- **What the bytes are in practice.** Every app links the build stamp (`cmake/EngineBuildStamp.cmake`),
-  the commit it was built from, and MSVC links with a time stamp and a PDB signature of its own, so
-  a release `engine-view` of another commit is never the same bytes: today a carry happens between
-  two gates of **the same tip** (a gate run again after a red suite read as a flake; a `-Completes`
-  whose earlier verdict skipped the budgets or lacks them while another verdict in `-Logs` flew
-  them). A follow-up after a mend that touches no engine code still flies, because its stamp moved;
-  carrying those as well needs a link that does not stamp time and a digest that reads past the
-  build stamp, which is roadmap T258.
+- **What the bytes are in practice** (roadmap T258). Every app links the build stamp
+  (`cmake/EngineBuildStamp.cmake`), the commit it was built from, and until batch 87 MSVC linked
+  each release app incrementally with a time stamp and a PDB signature of its own, so a release
+  `engine-view` of another commit was never the same bytes and a carry happened only between two
+  gates of the same tip. Batch 86 met the cost: its follow-up after a mend to one tools test flew
+  the budgets again, because the stamp's commit had moved `engine-view`'s bytes. Now a follow-up
+  whose mend touches no engine source carries, by three pieces that each do one thing:
+  - **The stamp keeps out of the code.** Its bytes are a section of their own, `.stamp`, 48 bytes
+    whatever the commit (a dirty byte, then the commit), read at run time through a volatile access
+    (`cmake/WriteBuildStamp.cmake`), so a commit moves those bytes and no instruction, offset or
+    other section.
+  - **An app's optimized link is reproducible**: `/Brepro /INCREMENTAL:NO`, through the stamp
+    library's usage requirements, so on every MSVC configuration but Debug it reaches exactly the
+    apps and no test executable. The time stamp, the PDB signature and a hash record are then
+    derived from the image's own bytes, and the image is linked whole each time, so two links of
+    one tree are the same bytes.
+  - **The digest reads past the stamp** (`Get-BinaryDigest`, `tools/lib/Gate.psm1`): a PE image is
+    hashed with the `.stamp` section zeroed, and with what the linker derives from the whole image,
+    so moves with the stamp: the COFF time stamp, the checksum, each debug entry's time stamp, the
+    CodeView GUID and age, the reproducible link's hash record, and the export and resource
+    directories' time stamps. The code, the data, the imports, the PDB's path and every other
+    byte are hashed as they are, so a change to one engine source is another digest. A file that
+    is no PE image (an ELF, a stand-in) is its plain SHA-256; the budgets fly on Windows.
+
+  What a binary tells of its commit is unchanged: `engine-view --version`, the report's `build`,
+  the crash record and every other app's `--version` read the stamp as before, and the verdict's
+  `budgets.inputs.stamps` names the commit each binary of the digest was built from (outside the
+  digest), so a carried verdict says which commit's binary flew; the console's `BUDGETS CARRIED`
+  line says both. **The carry is not weakened**: a quiet over and a pair's `pair-over` are carried
+  exactly as before; only which bytes count as the same binary changed. A follow-up flown in the
+  other session state (locked or unlocked) still flies, since the state is in the digest: batch
+  86's two verdicts differed there too (`session locked`, then `unlocked`), so that follow-up would
+  have flown under this rule as well.
 
 ### A busy end flight judged by a pair
 
