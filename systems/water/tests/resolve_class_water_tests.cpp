@@ -397,8 +397,8 @@ TEST_CASE("resolve sweep: the water tier's three parts reach their pixels and dr
 // records are uploaded): with the mask, without it (every ground pixel walks, as before R324), and
 // with every cell clear (a measurement). With and without draw the same colour and ids at every
 // pose: the mask is conservative. Every cell clear turns the band's and the banks' pixels, so the
-// resolve reads the mask: the case fails with that read taken out. And the mask leaves most of its
-// cells clear.
+// resolve reads the mask: the case fails with that read taken out. And the mask leaves cells clear
+// (a tenth of its grid at least) where no record reaches.
 TEST_CASE("resolve: the wet ground's mask draws the walk's bytes, and the resolve reads it") {
   gfx::Device device;
   std::string error;
@@ -414,12 +414,17 @@ TEST_CASE("resolve: the wet ground's mask draws the walk's bytes, and the resolv
   const test::TempDir tmp("resolve_wet_mask");
   const std::string path = tmp.file("basin-brook.json");
   {
-    // S106's brook (channel_scene_tests.cpp, `k_brook`), laid on the plain north of the basin, its
-    // surface a few decimetres over the ground so its banks wet the plain beside it.
+    // The basin on a plain four times as wide (256 m), and S106's brook (channel_scene_tests.cpp,
+    // `k_brook`) laid on it 100 m north of the basin, its surface a few decimetres over the ground
+    // so its banks wet the plain beside it. The basin's box (its map's square grown by 25 times
+    // its metre of fringe, about 41 m from its centre) and the brook's squares leave the plain
+    // between them, and past the brook, in no record's reach: cells the mask leaves clear.
     std::string text = k_basin;
+    const std::string extent = R"("extent": 64)";
+    text.replace(text.find(extent), extent.size(), R"("extent": 256)");
     text.insert(text.rfind('}'), R"(,
   "water_channels": [{"name": "brook",
-    "points": [[-12, 0.3, 22], [0, 0.25, 22], [12, 0.2, 22]],
+    "points": [[-12, 0.3, 100], [0, 0.25, 100], [12, 0.2, 100]],
     "width_m": [3, 3, 2.74], "depth_m": [0.5, 0.4755, 0.35], "slope": [0.017, 0.03, 0.067],
     "discharge_m3s": [3.08, 3.08, 3.08], "speed_mps": [2.053, 2.159, 3.213],
     "froude": [0.927, 1.0, 1.734], "wet_left_m": [1.5, 1.5, 1.37],
@@ -443,7 +448,7 @@ TEST_CASE("resolve: the wet ground's mask draws the walk's bytes, and the resolv
     WorldPos target;
   };
   const Pose poses[2] = {{WorldPos{-14.0, 12.0, -14.0}, WorldPos{2.0, -2.0, 2.0}},
-                         {WorldPos{-18.0, 5.0, 12.0}, WorldPos{0.0, 0.0, 22.0}}};
+                         {WorldPos{-18.0, 5.0, 90.0}, WorldPos{0.0, 0.0, 100.0}}};
   const char* choices[3] = {"on", "off", "empty"};
   CapturedFrame shots[3][2];
   gfx::WetMask masks[3];
@@ -479,7 +484,7 @@ TEST_CASE("resolve: the wet ground's mask draws the walk's bytes, and the resolv
   CHECK(on.width > 0u);
   CHECK(on.height > 0u);
   CHECK(on.cells_set > 0u);
-  CHECK(u64{on.cells_set} * 2u < u64{on.width} * on.height);
+  CHECK(u64{on.cells_set} * 10u < u64{on.width} * on.height * 9u);  // a tenth of them clear
   CHECK(masks[1].width == 0u);
   CHECK(masks[2].width == on.width);
   CHECK(masks[2].cells_set == 0u);

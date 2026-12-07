@@ -1,13 +1,13 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R324",
-  "reason": "R324, the wet ground's mask: gpu_scene.cpp builds and uploads it after the shore records (and a second copy under the cycle measurement), gpu_scene.h its header accessor, the cycle's buffer and address; water.md the section The wet ground's mask; resolve-in-passes.md R324's own section",
-  "date": "2026-12-06",
+  "reason": "R324: the wet ground's mask, its section in water.md and its wind-street and no-water readings in resolve-in-passes.md",
+  "date": "2026-12-07",
   "by": "Marc Micalizzi",
   "deltas": {
     "renderer.gpu_scene_cpp.lines": 15,
     "renderer.gpu_scene_h.lines": 8,
     "page:docs/subsystems/water.md": 2790,
-    "page:docs/experiments/resolve-in-passes.md": 884
+    "page:docs/experiments/resolve-in-passes.md": 3509
   }
 }

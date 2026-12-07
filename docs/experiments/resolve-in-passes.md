@@ -482,7 +482,23 @@ R319's first cut for what a dry pixel pays: the wet ground asked only where a re
 
 ### What it returned
 
-Owed: the pairs below are filled from this row's flights.
+The flights are R319's (the same arguments: 4K, `--no-lights`, 15:00, `--wait-quiet 20`, `ENGINE_PIPELINE_STATISTICS=1` on every load) on one copied-out `msvc-release` binary of this branch on the RTX 5090. A pair is in one process where it can be: `renderer.water.wet_mask=cycle` uploads the shore buffer twice, once with the mask and once with an empty header, and the frame reads the second on frames whose `(frame / 8) % 2` is 1. That puts on and off eight frames apart under one load. `empty` (every cell clear, which changes the picture) is a measurement only. It bounds what the walk costs on ground the mask could skip.
+
+**`wind-street`** (the pool's standing pose, 2026-12-06, 23:38 to 00:23, other rows' builds and device tests running; 33 to 34 GB free physical). The resolve's median, off then on:
+
+| flight | off | on | Δ | board | `gi sample` off / on |
+|---|---:|---:|---:|---:|---:|
+| cycle 1 (1,600 frames) | 2.081 | 2.091 | +0.010 | 413 W | 0.440 / 0.437 |
+| cycle 2 | 2.097 | 2.112 | +0.015 | 414 W | 0.435 / 0.436 |
+| cycle 3 | 2.209 | 2.221 | +0.012 | 417 W | 0.436 / 0.430 |
+| separate flights 1 (800 frames each) | 2.218 | 2.234 | +0.016 | 369 / 274 W | 0.441 / 0.455 |
+| separate flights 2 | 2.220 | 2.233 | +0.013 | 412 / 413 W | 0.438 / 0.446 |
+| separate flights 3 | 2.216 | 2.228 | +0.012 | 313 / 413 W | 0.432 / 0.438 |
+| `empty` (every cell clear) | | 2.109 | −0.11 against off | 414 W | 0.444 |
+
+`gi sample` sat at its low level on 96 to 100 % of every side's frames. A separate flight's 3.8 s give five or six power samples, so its watts are a ramp, not a side. **Here the mask returns nothing and costs about 0.013 ms**: the pose looks at the pool from 20 m, and every ground pixel in the view lies in a cell the pool's box sets. The walk's own cost on that ground is 0.11 ms (`empty`), which R319's wet-ground word read as 0.16 at 2.05. That is the case the keep rule exists for. A frame whose ground is all within reach of a record pays one word's read a pixel for nothing.
+
+**The driver's statistics.** `wind-street`'s `visibility_resolve_rt_water` has 168 registers and 480 B of local memory, the same as main's (R319, above). Its binary is 2,921,216 bytes against main's 2,919,808 (+1,408). `_stochastic` has 168 and 480 B, and its binary is 3,058,688. **A scene with no water compiles main's pipeline.** On `desert-overlook` (1080p, standing, a load of batch 86's gated binary and one of this branch's), `visibility_resolve_rt` reads the same on both: 885,088 bytes of SPIR-V, and `fs_resolve` at 168 registers, 48 B of local memory and 494,336 bytes. The mask's read is inside `RESOLVE_WATER`, so the module without water does not hold it.
 
 ## What this does not cover, and the next legs
 
