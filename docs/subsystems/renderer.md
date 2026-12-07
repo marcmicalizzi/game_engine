@@ -5966,8 +5966,10 @@ a tile keeping its first place and its last ring. `world tiles: no hand-over gro
 frame's thread` holds it with no device, for the hand-overs and for the whole set every frame.
 `engine_view.frame_loop`'s walk over a sward on the world's tiles is the one case of that test that
 excepts a frame something arrived in, told by the frame's own record, and asserts zero on the rest.
-What a meadow walk still grows is roadmap F41
-([meadow walk](../experiments/meadow-walk-allocations-2026-12-05.md)).
+The tail's admission keeps its lists by the block as well (2026-12-06, F41): a byte a live block
+and a block handed over, and the changed blocks that take records, from `declare_dynamic_tiles`,
+held by `tail budget: more blocks than any commit before grow no list past the declared tiles`.
+What a meadow walk still allocates is on [meadow walk](../experiments/meadow-walk-allocations-2026-12-05.md#f41-2026-12-06).
 
 In debug builds, every counted submission captures up to 64 distinct allocation stacks (16 return
 addresses, count and requested bytes per stack) in caller-owned storage. `FlightBookkeeping`

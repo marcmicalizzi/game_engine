@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace engine::world {
 
@@ -90,6 +91,31 @@ void TileRing::configure(const RingParams& params) {
   // window only has to reach the tiles that could be *promoted*: those inside the outermost radius.
   // One tile of slack covers a centre just inside it from an observer in the next tile over.
   reach_tiles_ = params.ring_count > 0 ? params.radius[params.ring_count - 1] + 1.0f : 0.0f;
+  // **The lists an update fills, reserved here** (F41; world.md, "The ring's lists are reserved at
+  // configure"): before it they grew to the walk's high-water mark one exact reserve at a time, on
+  // frames where nothing arrived. For one observer of weight 1 a candidate's centre is within
+  // `reach_tiles_` of it, and a tile still active was within the outer radius widened by the
+  // hysteresis of the last update's observer, which a walk has moved by less than a tile since. A
+  // square of tiles holds every centre within the larger of the two (at most ceil(2d) + 1 a side),
+  // and a rate-limited update leaves at most its deactivations active past it. The square is 4/pi
+  // of the disc the lists reach anyway, whatever the radius.
+  if (params.ring_count > 0) {
+    const f64 widened = static_cast<f64>(params.radius[params.ring_count - 1]) *
+                            (1.0 + std::max(static_cast<f64>(params.hysteresis), 0.0)) +
+                        1.0;
+    const f64 d = std::max(static_cast<f64>(reach_tiles_), widened);
+    const u64 side = static_cast<u64>(std::ceil(2.0 * d)) + 1;
+    reserved_tiles_ = static_cast<u32>(
+        std::min<u64>(side * side + params.max_deactivations, std::numeric_limits<u32>::max()));
+    for (Vector<u64>* list : {&candidates_, &tracked_, &active_keys_})
+      list->reserve(reserved_tiles_);
+    for (Vector<u8>* list : {&tier_, &active_rings_})
+      list->reserve(reserved_tiles_);
+    centers_.reserve(reserved_tiles_);
+    importance_.reserve(reserved_tiles_);
+    changes_.reserve(reserved_tiles_);
+    tiers_.reserve(reserved_tiles_);
+  }
 }
 
 u8 TileRing::ring_of(TileCoord tile) const noexcept {
@@ -167,7 +193,7 @@ u32 TileRing::update(const sim::ObserverSet& observers, Vector<TileEvent>& event
   // so the merge is tile order and every index below is a tile's place in it.
   tracked_.clear();
   tier_.clear();
-  tracked_.reserve(candidates_.size() + active_keys_.size());
+  // No reserve of the sum here (F41): the merge holds the union, which `configure` reserved for.
   u32 a = 0;
   u32 c = 0;
   while (a < active_keys_.size() || c < candidates_.size()) {

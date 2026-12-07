@@ -43,6 +43,8 @@ u32 max_builds_tunable() noexcept { return static_cast<u32>(placements_max_build
 bool World::configure(const RingParams& params, const char** error) {
   if (!valid_ring_params(params, error)) return false;
   ring_.configure(params);
+  // An update's events are some of the tiles it tracks (F41).
+  events_.reserve(ring_.reserved_tiles());
   return true;
 }
 

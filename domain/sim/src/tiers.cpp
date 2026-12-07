@@ -75,6 +75,14 @@ u8 bands_of(f32 value, const TierParams& params) noexcept {
 
 }  // namespace
 
+void TierAssignment::reserve(u32 entities) {
+  scores_.reserve(entities);
+  bands_.reserve(entities);
+  promotions_.reserve(entities);
+  demotions_.reserve(entities);
+  accepted_.reserve(entities);
+}
+
 TierStats TierAssignment::assign_tiers(const TierInput& entities, const ObserverSet& observers,
                                        const TierParams& params, Vector<TierChange>& changes) {
   TierStats stats;

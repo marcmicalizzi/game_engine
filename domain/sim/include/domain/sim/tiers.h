@@ -126,6 +126,9 @@ class TierAssignment {
   jobs::JobSystem* job_system() const noexcept { return jobs_; }
   // Entities per job. Only a hint: the result never depends on it.
   void set_grain(u32 value) noexcept { grain_ = value != 0 ? value : 1u; }
+  // Room for `entities` in every list `assign_tiers` fills (F41): a caller that knows the most its
+  // population can hold reserves it once, at its load, so no tick grows one on its thread.
+  void reserve(u32 entities);
 
   // Scores every entity, applies hysteresis and the rate limits, updates `entities.tiers`, and
   // appends the accepted changes to `changes` in ascending index order. `changes` is not

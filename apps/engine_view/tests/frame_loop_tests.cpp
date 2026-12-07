@@ -752,15 +752,20 @@ TEST_CASE("frame loop: a streamed world's swaying trees round a standing camera 
 // ground drawn from the world's tiles (`--terrain-tiles`; a millimetre provider, which Waves is
 // not), across three 16 m tiles in the inner ring. A frame a tile or a patch arrived in — the world
 // built a placements tile or wrote a table slot, the instance table copied slots, the ground built
-// or let go a chunk — is told from the others by the frame's own record; in the second flight no
-// other frame allocates or makes a buffer. **No worker decides which frame a tile lands in**: the
-// placements are built inside the frame's update (`world.placements.max_builds=0`), and an
-// offscreen frame waits for the ground's rebuild, so the flight is a function of its frames. It
-// holds that rule, not the ground's reserve (roadmap F28): the one allocation the reserve removed
-// fell on an arrival frame, and the renderer's `world tiles: no hand-over grows a list on the
-// frame's thread` is what holds it.
-TEST_CASE("frame loop: a walk over a sward on the world's tiles allocates only as tiles arrive" *
-          doctest::skip()) {
+// or let go a chunk — is told from the others by the frame's own record; in either flight, the
+// first included (roadmap F41), no other frame allocates or makes a buffer: the world ring's lists,
+// which grew on such frames of the first flight to the walk's high-water mark, are reserved when it
+// is configured. A frame something arrived in may still allocate, in the first flight (a tile's own
+// instances, its hand-off cells): those are load-ins. **No worker decides which frame a tile lands
+// in**: the placements are built inside the frame's update (`world.placements.max_builds=0`), and
+// an offscreen frame waits for the ground's rebuild, so the flight is a function of its frames. The
+// ground's reserve (F28) and the tail admission's (F41) fall on arrival frames and are held by the
+// renderer's `world tiles: no hand-over grows a list on the frame's thread` and `tail budget: more
+// blocks than any commit before grow no list past the declared tiles`.
+TEST_CASE(
+    "frame loop: a walk over a sward on the world's tiles allocates only as tiles arrive, "
+    "in both flights" *
+    doctest::skip()) {
   const test::TempDir tmp("engine_view_frame_loop_sward_walk");
   const std::string sward =
       R"({"species":"sward","sward":{"species":"perennial_ryegrass","blades_m2":192,"density":0.5,)"
@@ -810,25 +815,25 @@ TEST_CASE("frame loop: a walk over a sward on the world's tiles allocates only a
                          field(v, "terrain", "chunks_built") > 0 ||
                          field(v, "terrain", "chunks_dropped") > 0;
     arrivals[repeat] += arrival ? 1u : 0u;
-    if (repeat == 0) continue;  // the warm-up flight: reported by `fly`, not asserted
-    ++frames;
+    frames += repeat == 1 ? 1u : 0u;
     const u64 a = count(v, "allocations");
     const u64 b = count(v, "buffers");
     if (arrival) {
-      at_arrivals += a;
+      at_arrivals += repeat == 1 ? a : 0u;
       continue;
     }
     outside += a;
     outside_buffers += b;
     if (a > 0 || b > 0) {
-      listed += (listed.empty() ? "" : ", ") + std::string("frame ") +
-                std::to_string(number(v, "frame")) + ": " + std::to_string(a) + " allocations, " +
-                std::to_string(b) + " buffers";
+      listed += (listed.empty() ? "" : ", ") + std::string("flight ") + std::to_string(repeat) +
+                " frame " + std::to_string(number(v, "frame")) + ": " + std::to_string(a) +
+                " allocations, " + std::to_string(b) + " buffers";
     }
   }
-  MESSAGE("second flight: " << arrivals[1] << " of " << frames << " frames with an arrival, "
-                            << at_arrivals << " allocations in them; " << outside
-                            << " allocations and " << outside_buffers << " buffers outside them");
+  MESSAGE("both flights: " << arrivals[0] << " and " << arrivals[1] << " of " << frames
+                           << " frames with an arrival, " << at_arrivals
+                           << " allocations in the second's; " << outside << " allocations and "
+                           << outside_buffers << " buffers outside them");
   CHECK(frames == k_frames);
   // The premise: tiles came and went in both flights, so the second is not a standing camera's.
   CHECK(arrivals[0] > 0);

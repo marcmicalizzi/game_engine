@@ -2001,6 +2001,13 @@ void GpuScene::declare_dynamic_tiles(u32 tiles) {
   writes_.reserve(TileLayout::writes_bound(tiles));
   block_stamps_.reserve(3 * tiles + 256);
   stamps_kept_.reserve(3 * tiles + 256);
+  // F41: and the tail's admission, by the block: a byte a live block and a block handed over, and
+  // the changed blocks that take records, in admission order.
+  tail_kept_.reserve(tiles);
+  tail_admit_.reserve(tiles);
+  tail_candidates_.reserve(tiles);
+  tail_block_first_.reserve(tiles);
+  tail_order_.reserve(tiles);
 }
 
 u32 GpuScene::table_first_pair(u32 slot) const noexcept {

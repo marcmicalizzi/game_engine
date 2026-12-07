@@ -92,3 +92,42 @@ each grows to what the walk reached, one exact reserve at a time, and the first 
 where nothing arrived. Both have a bound the scene declares (the ring's tiles in reach; the blocks
 `declare_dynamic_tiles` names), and roadmap F41 is to reserve them from it, as F37 did for the
 hand-over's other lists, and then to hold the first flight's non-arrival frames at zero too.
+
+## F41 (2026-12-06)
+
+The three places F28 left, sorted by the rule ([renderer](../subsystems/renderer.md#the-frame-loop-allocates-nothing)):
+a **per-frame path** runs on frames where nothing arrived, or grows a list a little at each
+hand-over to what the walk happens to reach, and is mended by a reserve from a bound the scene
+declares; a **load-in** is one allocation of a size the arrival itself sets, and is outside the rule.
+The counts are the debug flight's stacks above (202).
+
+| Place | Allocations | Kind | What was done |
+|---|---:|---|---|
+| `world::TileRing::update` (tracked tiles, importance, the tiers' scores and bands) | 24 | per-frame path: 21 of them on frames with nothing arrived | reserved at `configure` from the ring's own parameters ([world](../subsystems/world.md), "The ring's lists are reserved at configure") |
+| `GpuScene::admit_tail_blocks` (`tail_kept_`, `tail_admit_`) | 81 | per-frame path: an exact `assign` each time a hand-over names more blocks than any before | reserved in `declare_dynamic_tiles` by the declared blocks, with the admission's candidates, their first places and their order |
+| `world::PlacementTiles::collect` (a built tile's instances, tags and forms into its block) and `build_due` | 43 | load-in: a tile's own instances, three lists of its count, on the frame it is collected | none: outside the rule |
+| `world::PlacementTiles::split_near` (a tile's hand-off cells) | 45 | load-in: the cells of the tile that arrived, grown by doubling as they are counted out | none (F43: one allocation of the counted size instead of the doubling) |
+| `PlacementTiles::make_runs` into `runs_`, `ViewWorld::hand_over` into `blocks_` | 4 | per-frame path: the runs a commit hands over grow past `create`'s reserve of a run a tile when hand-off cells add runs | **not mended here**: the bound is declared (`most_hand_over_blocks`), but no case here could hold the reserve (F43) |
+| the instance table's room, a retired buffer, `fit_tables`, F28's change list | 5 | arrivals (F28's mended) | none |
+
+**The flights.** The same trail as above, three flights, 1920x1080, `msvc-release`, the owner's
+settings with `--terrain-far 0 --time-of-day 15 --time-rate 0`, read by each frame's own record
+(an arrival is a frame whose record counts a built tile, written slots, table slots or a terrain
+chunk built or dropped; 273 of each flight's 1309 frames):
+
+| Build | First flight | Second | Third | Frames with nothing arrived that allocate | Machine |
+|---|---|---|---|---|---|
+| before (the gated tree) | 203 allocations in 90 frames, 30 buffers in 6 | 3 in 1 (frame 160) | 0 | 17 frames, 23 allocations | other jobs at 100 % of the CPU |
+| after | 94 in 13 frames, 29 buffers in 5 | 3 in 1 (frame 160) | 0 | 2 frames, 1 allocation each (7 and 162) | 2.0 GB physical free, other jobs at 41 to 73 % |
+
+The two left are not the ring's or the tail's: each also creates three device buffers, one a
+frame before an arrival the record marks (8) and one two frames after another (160), and both
+were among the 17 before. The same walk in a debug build at 640x360, whose arrivals fall on other
+frames, allocated on none of its frames with nothing arrived (93 allocations in 11 frames of the
+first flight, all arrivals), so their stacks were not caught; F43 is to find what they upload.
+
+The cases, each taken out by hand and run, then put back and run: the ring's case failed with 7
+allocations budgeted and 7 unlimited and passes with none (157 tracked tiles at most, against 305
+and 289 reserved); the tail's failed with 19 and passes with no allocation and no buffer;
+`engine_view.frame_loop`'s walk failed with 1 allocation on a frame with nothing arrived in the
+first flight, and passes with its first flight's 4 allocations and 1 buffer all on arrivals.

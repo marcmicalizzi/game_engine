@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "F41",
+  "reason": "F41: the tail admission's by-block reserves in declare_dynamic_tiles (gpu_scene.cpp, 7 lines), the renderer page's frame-loop section naming the case that holds them, and world.md's section on the ring's lists reserved at configure",
+  "date": "2026-12-06",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_cpp.lines": 7,
+    "page:docs/subsystems/renderer.md": 298,
+    "page:docs/subsystems/world.md": 1573
+  }
+}

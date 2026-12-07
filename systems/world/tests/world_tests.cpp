@@ -2,6 +2,7 @@
 // docs/subsystems/world.md): tile order, the ring as `sim::TierAssignment` over tiles, the
 // per-update budget, hysteresis, determinism from the observer set, and the order consumers are
 // called in. No device, no files.
+#include <core/memory/memory.h>
 #include <domain/sim/tiers.h>
 #include <systems/world/tile_ring.h>
 #include <systems/world/world.h>
@@ -364,6 +365,51 @@ TEST_CASE("world: hysteresis crosses a ring boundary once where none would thras
   };
   CHECK(flips(0.0f) >= 30);
   CHECK(flips(0.15f) <= 2);
+}
+
+// **A walk grows none of the ring's lists** (F41; world.md, "The ring's lists are reserved at
+// configure"). The meadow's ring (16 m tiles, rings of 2, 4 and 6 tiles, hysteresis 0.15), as a
+// streamed world budgets it and unlimited as a drawn ground runs it, filled at a walker's start and
+// then walked at 1.4 m/s, 30 updates a second, 120 m along a slanted line, so the tracked set
+// passes through the counts a walker's place in its tile gives. After the first fill the walk's
+// updates make no engine allocation on this thread, and none tracks more than `reserved_tiles()`.
+// Before F41 the tracked tiles, their importance and the tiers' scores and bands grew one exact
+// reserve at a time to the walk's high-water mark, on updates that activated nothing. The world
+// has no consumer and no worker: nothing but the ring runs, and on this thread.
+TEST_CASE("world: a walk grows none of the ring's lists past what configure reserved") {
+  for (const bool budgeted : {true, false}) {
+    RingParams params;
+    params.tile_size = 16.0f;
+    params.ring_count = 3;
+    params.radius[0] = 2.0f;
+    params.radius[1] = 4.0f;
+    params.radius[2] = 6.0f;
+    params.hysteresis = 0.15f;
+    params.max_activations = budgeted ? 8u : 0u;
+    params.max_deactivations = budgeted ? 16u : 0u;
+    World world;
+    REQUIRE(world.configure(params));
+    WorldPos at{3.0, 0.0, -60.0};
+    sim::ObserverSet walker;
+    walker.add(at, 1.0f);
+    world.update(walker, 0, /*unlimited=*/true);
+    u32 most_tracked = 0;
+    const u64 allocations = mem::allocations_on_thread();
+    for (u64 tick = 1; tick <= 2580; ++tick) {
+      at.x += 0.35 * 1.4 / 30.0;
+      at.z += 1.4 / 30.0;
+      walker.clear();
+      walker.add(at, 1.0f);
+      world.update(walker, tick);
+      most_tracked = std::max(most_tracked, world.ring().stats().tracked);
+    }
+    const u64 made = mem::allocations_on_thread() - allocations;
+    MESSAGE((budgeted ? "budgeted" : "unlimited")
+            << ": the walk tracked at most " << most_tracked << " tiles of the "
+            << world.ring().reserved_tiles() << " reserved, and made " << made << " allocations");
+    CHECK(most_tracked <= world.ring().reserved_tiles());
+    CHECK(made == 0);
+  }
 }
 
 TEST_CASE("world: a teleport activates the new place nearest first and lets the old go farthest") {

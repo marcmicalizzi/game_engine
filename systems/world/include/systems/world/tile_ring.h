@@ -206,6 +206,11 @@ class TileRing {
     return {active_rings_.data(), active_rings_.size()};
   }
   const RingStats& stats() const noexcept { return stats_; }
+  // **The most tiles one update tracks for one observer of weight 1, walking** (F41; world.md,
+  // "The ring's lists are reserved at configure"): what `configure` reserved every list `update`
+  // fills to, so a walk grows none of them on the frame's thread. Several observers, a heavier one
+  // or a teleport can pass it; the lists then grow, once, to what that update needed.
+  u32 reserved_tiles() const noexcept { return reserved_tiles_; }
 
  private:
   void add_candidates(WorldPos observer, f32 weight);
@@ -217,6 +222,7 @@ class TileRing {
   sim::TierAssignment tiers_;
   sim::ObserverSet ground_;  // the observers on the ground plane: tiles are columns (03 §3.7)
   f32 reach_tiles_ = 0.0f;   // the enumeration window's radius, in tiles
+  u32 reserved_tiles_ = 0;   // `reserved_tiles()`
   // What is active, sorted by key.
   Vector<u64> active_keys_;
   Vector<u8> active_rings_;

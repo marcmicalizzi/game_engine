@@ -7,6 +7,7 @@
 // past the whole budget is still refused, with a sentence, and the scene takes the next commit.
 #include "test_device.h"
 
+#include <core/memory/memory.h>
 #include <domain/geometry/cluster.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/resources.h>
@@ -851,6 +852,70 @@ TEST_CASE("tail budget: a far tile on a slope leans no more than its feet allow"
   CHECK(std::memcmp(scene.instance_record(0)->rows, rest.rows, sizeof(rest.rows)) == 0);
   CHECK(scene.instance_record(0)->flags == rest.flags);
   CHECK_MESSAGE(scene.validate_tables(&error), error);
+  scene.destroy();
+}
+
+// **A commit naming more blocks than any before grows no list past the declared tiles** (F41;
+// renderer.md, "The frame loop allocates nothing"). The streamed trees' admission keeps a byte a
+// live block and a byte a block handed over, which it assigned to the exact count, so a meadow
+// walk's hand-over that named a few more blocks than any before grew both on the frame's thread
+// (81 of its 202 allocations on 2026-12-05). Here twelve tiles are declared; two tiles of eleven
+// palms and one go over first, which grow the trees' tables, then one tile of a palm and two (one
+// kept as it is), and then three, four and on to all twelve, each naming more blocks than any
+// commit before: over those the thread makes no engine allocation and no device buffer, since
+// `declare_dynamic_tiles` reserved every list a commit grows by the block. No worker runs here.
+TEST_CASE("tail budget: more blocks than any commit before grow no list past the declared tiles") {
+  const test::TempDir tmp("renderer_tail_budget_blocks");
+  REQUIRE(tmp.ok());
+  Rig rig(tmp);
+  if (!rig.ok) {
+    MESSAGE("skipped: " << rig.why);
+    return;
+  }
+  std::string error;
+  GpuScene scene;
+  REQUIRE_MESSAGE(scene.create(rig.device, rig.data, rig.resolved, &error), error);
+  REQUIRE(scene.flora_tail());
+  constexpr u32 k_tiles = 12;
+  scene.declare_dynamic_tiles(k_tiles);
+  // The tail and its blocks, sized once for every commit below: what is counted is the scene's.
+  Vector<SceneInstance> tail;
+  tail.reserve(k_tiles);
+  Vector<DynamicBlock> blocks;
+  blocks.reserve(k_tiles);
+  GpuScene::TileChange change;
+  const auto hand_over = [&](u64 first_key, u32 tiles, u32 palms_each, u32 last_palms) {
+    tail.clear();
+    blocks.clear();
+    for (u32 k = 0; k < tiles; ++k) {
+      DynamicBlock block;
+      block.key = first_key + k;
+      block.first = tail.size();
+      block.count = k + 1 < tiles ? palms_each : last_palms;
+      blocks.push_back(block);
+      palms(tail, 1000.0 * static_cast<f64>(first_key + k), block.count);
+    }
+    if (!scene.set_dynamic_instances(std::span<const SceneInstance>(tail.data(), tail.size()),
+                                     std::span<const DynamicBlock>(blocks.data(), blocks.size()),
+                                     change, nullptr, &error)) {
+      return false;
+    }
+    return !scene.relayout_pending() || scene.relayout(&error);
+  };
+  REQUIRE_MESSAGE(hand_over(100, 2, k_tiles - 1, 1), error);
+  REQUIRE_MESSAGE(hand_over(1, 1, 1, 1), error);
+  REQUIRE_MESSAGE(hand_over(1, 2, 1, 1), error);
+  const u64 allocations = mem::allocations_on_thread();
+  const u64 buffers = gfx::buffers_created_on_thread();
+  for (u32 n = 3; n <= k_tiles; ++n)
+    REQUIRE_MESSAGE(hand_over(1, n, 1, 1), error);
+  const u64 made = mem::allocations_on_thread() - allocations;
+  const u64 made_buffers = gfx::buffers_created_on_thread() - buffers;
+  MESSAGE("commits of 3 to " << k_tiles << " blocks of a palm made " << made << " allocations and "
+                             << made_buffers << " device buffers");
+  CHECK(scene.tile_layout().blocks().size() == k_tiles);
+  CHECK(made == 0);
+  CHECK(made_buffers == 0);
   scene.destroy();
 }
 
