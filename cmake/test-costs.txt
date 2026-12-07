@@ -287,13 +287,13 @@ renderer tile_layout_tests.cpp 1  # b86-msvc-debug
 renderer vertex_id_tests.cpp 1  # b86-msvc-debug
 water reflect_scene_tests.cpp 313  # b86-msvc-debug
 water channel_light_scene_tests.cpp 141  # b86-msvc-debug
-water resolve_class_water_tests.cpp 281  # b87-R324-msvc-debug
+water resolve_class_water_tests.cpp 137  # b86-msvc-debug
 water wind_scene_tests.cpp 136  # b86-msvc-debug
 water swash_scene_tests.cpp 127  # b86-msvc-debug
 water water_scene_tests.cpp 48  # b86-msvc-debug
 water dry_bank_scene_tests.cpp 28  # b86-msvc-debug
 water live_body_scene_tests.cpp 27  # b86-msvc-debug
-water wet_ground_scene_tests.cpp 45  # b87-R324-msvc-debug
+water wet_ground_scene_tests.cpp 16  # b86-msvc-debug
 water refract_scene_tests.cpp 9  # b86-msvc-debug
 water shore_scene_tests.cpp 8  # b86-msvc-debug
 water water_tests.cpp 8  # b86-msvc-debug

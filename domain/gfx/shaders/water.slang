@@ -616,20 +616,6 @@ struct WaterShore {
   uint pad0;
   uint pad1;
 };
-static const uint64_t k_water_shore_bytes = 112;  // sizeof(gfx::WaterShore)
-
-// Mirrors gfx::WetMask (32 bytes; R324, water.md "The wet ground's mask"): after the last shore
-// record in the same buffer, then its words, a bit a cell over every record's box in the frame of
-// `reference`. `width` 0: no mask.
-struct WetMask {
-  float2 origin;
-  float inv_cell;
-  uint reference;
-  uint width;
-  uint height;
-  uint cells_set;  // the CPU's count, unread here
-  uint pad0;
-};
 
 // **Where the level meets the ground, per pixel**: the distance in from the waterline, metres, as
 // the depth here over the depth map's slope — the larger of the one-sided differences either way

@@ -813,14 +813,6 @@ bool water_wet_film_tunable() noexcept;
 // `gfx::k_shadow_wet_banks_off`), `cycle` when (f / 8) % 2 is 0, so one flight measures the
 // banks' cost against the same frames without them.
 bool water_banks_tunable(u64 frame_index) noexcept;
-// `renderer.water.wet_mask` (`on`; R324; water.md, "The wet ground's mask"), read once per scene
-// where its shore records are uploaded: `on` writes the mask after the records, so a ground pixel
-// no record can reach skips the walk and draws the same bytes; `off` writes none (every ground
-// pixel walks, as before R324); `empty` is a measurement, every cell clear, so no ground is wet and
-// a flight times the whole walk; `cycle` is a measurement too, a second copy of the records with no
-// mask that frame f reads when (f / 8) % 2 is 1, so one flight pairs on and off on the same frames.
-enum class WaterWetMask : u32 { On, Off, Empty, Cycle };
-WaterWetMask water_wet_mask_tunable() noexcept;
 // `renderer.material.normal_filter` (true), read once per scene at its material upload: a built
 // normal map's normal-variance chain is uploaded beside it and widens the GGX roughness by what the
 // pixel's footprint no longer resolves (R97; renderer.md, "Normal filtering"). False uploads no

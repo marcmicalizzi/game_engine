@@ -1104,24 +1104,6 @@ struct WaterShore {
 };
 static_assert(sizeof(WaterShore) == 112);
 
-// **The wet ground's mask** (roadmap R324; water.md, "The wet ground's mask"; wet_ground.h,
-// `build_wet_mask`): written in the shore records' own buffer right after the last record (at
-// `ResolveParams::water_shores` + `water_shore_count` x 112 bytes), then its words, a bit a cell of
-// a grid over every record's box in the frame of one instance, `reference`'s (the banks' tree's,
-// else the first body's). A ground pixel whose cell's bit is clear is in no record's box, so it
-// takes the zero the walk would return without walking. `width` 0 is no mask (every ground pixel
-// walks, `renderer.water.wet_mask=off`). Mirrored by water.slang's `WetMask`.
-struct WetMask {
-  Vec2 origin{};        // the grid's corner (x, z) in the reference instance's frame, metres
-  f32 inv_cell = 0.0f;  // cells per metre
-  u32 reference = 0;    // the instance whose frame the grid is in
-  u32 width = 0;        // cells along x; 0: no mask
-  u32 height = 0;       // cells along z
-  u32 cells_set = 0;    // the bits set (the CPU's count: the shader reads none of it)
-  u32 pad0 = 0;
-};
-static_assert(sizeof(WetMask) == 32);
-
 inline void set_uv_transform(ResolveMaterial& material, Vec2 offset, f32 rotation,
                              Vec2 scale) noexcept {
   const bool identity = offset.x == 0.0f && offset.y == 0.0f && rotation == 0.0f &&

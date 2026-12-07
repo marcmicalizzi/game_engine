@@ -4674,7 +4674,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     // modules read.
     resolve.water_open_instance = scene.water_open_instance();
     resolve.water_open_material = scene.water_open_material();
-    resolve.water_shores = scene.water_shores_address(frame.frame_index);
+    resolve.water_shores = scene.water_shores_address();
     resolve.water_shore_count = scene.water_shore_count();
     // The tide's phase (S94; water.md, "The shore"): the world clock over the M2 period, in double,
     // since the water's clock above wraps every 1,024 s.

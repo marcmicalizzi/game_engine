@@ -901,17 +901,8 @@ tunables::Enum<WaterBanksChoice> water_banks{
     "cycle: frame f walks them when (f / 8) % 2 is 0, so one flight pairs the two (water.md, "
     "The banks)"};
 
-constexpr const char* k_water_wet_mask_choices[] = {"on", "off", "empty", "cycle"};
-tunables::Enum<WaterWetMask> water_wet_mask{
-    "renderer.water.wet_mask", WaterWetMask::On, k_water_wet_mask_choices,
-    "Read at a scene's load: on, a ground pixel in no water record's reach skips the wet ground's "
-    "walk (the same picture); off, every ground pixel walks; empty (measurement only) skips it "
-    "everywhere, so no ground is wet; cycle (measurement only): frame f walks every ground pixel "
-    "when (f / 8) % 2 is 1, so one flight pairs on and off (water.md, The wet ground's mask)"};
-
 }  // namespace
 
-WaterWetMask water_wet_mask_tunable() noexcept { return water_wet_mask.get(); }
 bool water_wet_film_tunable() noexcept { return water_wet_film.get(); }
 bool water_banks_tunable(u64 frame_index) noexcept {
   const WaterBanksChoice choice = water_banks.get();

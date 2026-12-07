@@ -345,10 +345,6 @@ ENGINE_EXPECT_SIZE(800, 4, gfx::GiGuide);
 // the branch shades a lifted body by and the swash takes its phase from, and a pad to keep the
 // stride a multiple of 16; its alignment 8 from the address.
 ENGINE_EXPECT_SIZE(112, 8, gfx::WaterShore);
-// The wet ground's mask's header (R324; water.md, "The wet ground's mask"), mirrored by
-// water.slang's `WetMask`, read right after the last shore record (so the 112-byte stride keeps it
-// 16-aligned).
-ENGINE_EXPECT_SIZE(32, 4, gfx::WetMask);
 // A body's height function (water_swash.h; S100), GPU-mirrored by water_waves.slang's
 // `WaterSurface`: the header, then the spectrum's sixteen waves. 624 since S100 stage B: what the
 // mesh resolves (three spacings, one in the old pad) and the swell's flag. 632 since S102: the
