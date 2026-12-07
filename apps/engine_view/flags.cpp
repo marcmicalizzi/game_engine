@@ -9,6 +9,7 @@
 #include "pacing.h"
 
 #include <core/math/math.h>
+#include <foundation/net/socket.h>
 #include <systems/renderer/clocks.h>
 #include <systems/renderer/terrain_tiles.h>
 
@@ -456,8 +457,21 @@ FlagResult land_text(Options& o, const FlagArgs& in) {
                        : a == "--tunables"        ? o.tunables_file
                        : a == "--world-log"       ? o.world_log
                        : a == "--world-handover"  ? o.world_handover
+                       : a == "--roles"           ? o.roles
                                                   : o.dump_action_map;
   named = in.values[0];
+  return FlagResult::run;
+}
+
+// `--listen`: loopback or nothing (AGENTS.md, a listener binds loopback unless the user opts in),
+// refused here, before anything binds, in the net module's own words (camera_door.h, T241).
+FlagResult land_listen(Options& o, const FlagArgs& in) {
+  std::string why;
+  if (!net::parse_loopback_address(in.values[0], o.listen_port, why)) {
+    std::fprintf(in.err, "engine-view: --listen %s: %s\n", in.values[0], why.c_str());
+    return FlagResult::usage;
+  }
+  o.listen = in.values[0];
   return FlagResult::run;
 }
 
@@ -913,6 +927,7 @@ constexpr std::string_view k_usage_synopsis =
     "                   [--record-input <log.jsonl>]\n"
     "                   [--replay-input <log.jsonl>] [--windowed]\n"
     "                   [--inject-input <log.jsonl>] [--input-map <map.json>]\n"
+    "                   [--listen 127.0.0.1:<port> [--roles <roles.json>]]\n"
     "                   [--game <module.dll> [--game-state <state.json>]] [--report <report.json>]\n"
     "                   [--player <rig.glb>] [--audio auto|off|null|<device>] [--audio-out <f.wav>]\n"
     "                   [--on-end panel|quit] [--dump-action-map <f>]\n"
@@ -1511,6 +1526,14 @@ constexpr Flag k_flags[] = {
      "  --no-present-timing  a window's --benchmark asks the driver for no display times, so its\n"
      "                   records carry no shown_ms or latency_ms (on NVIDIA's driver a chain that\n"
      "                   asks paces FIFO differently; this measures the one that does not)\n"},
+    {"--listen", FlagTakes::value, land_listen, "127.0.0.1:0",
+     "  --listen <127.0.0.1:port>  serve camera.get, camera.set and camera.teleport over the\n"
+     "                   protocol's loopback WebSocket (port 0: a free one), the address and a\n"
+     "                   token printed first on stdout; loopback only. Refused beside\n"
+     "                   --record-input and --replay-input. Offscreen with no camera path, the\n"
+     "                   run waits for its first camera.set\n"},
+    {"--roles", FlagTakes::value, land_text, "roles.json",
+     "  --roles <f>      --listen: the roles file a write's role is checked against\n"},
     {"--inject-input", FlagTakes::value, land_text, "input.jsonl",
      "  --inject-input <f>  --interactive: push a log's keys and mouse motion into the window's own\n"
      "                   event queue at their ticks, as if typed, for a test or a smoke run with\n"

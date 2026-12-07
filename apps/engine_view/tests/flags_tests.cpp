@@ -76,7 +76,7 @@ TEST_CASE("flags: every row parses its example and takes exactly its values") {
   const Quiet quiet;
   REQUIRE(quiet.file != nullptr);
   const std::span<const view::Flag> table = view::flag_table();
-  CHECK(table.size() == 152);
+  CHECK(table.size() == 154);
   for (const view::Flag& flag : table) {
     CAPTURE(flag.name);
     REQUIRE(flag.land != nullptr);

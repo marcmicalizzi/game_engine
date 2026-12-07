@@ -3490,6 +3490,58 @@ struct EditorStateResult @version(2) {
   tool: string @since(2)
 }
 
+// ---- engine-view's camera from outside (roadmap T241; docs/subsystems/apps.md, "--listen: a
+// camera from outside") ------------------------------------------------------------------------
+// `engine-view --listen` serves three methods and nothing else: `camera.get` (read-only),
+// `camera.set` and `camera.teleport` (writes). A write is taken by the frame thread at a frame's
+// boundary through a one-slot mailbox and answered with the frame that first drew it.
+
+/// Parameters of `camera.set`, a write: where engine-view's camera stands and looks.
+struct ViewCameraSetParams @version(1) {
+  /// The eye, a point in the world (ADR-0053).
+  position: worldpos @unit(m)
+  /// Where it looks, when given; otherwise `yaw_deg` and `pitch_deg` say it.
+  target: worldpos? @unit(m)
+  /// The look in engine-view's fly convention, forward = (-cos p sin y, sin p, -cos p cos y): yaw
+  /// about +y, counter-clockwise from above, 0 looking along -z; pitch up positive, held short of
+  /// the pole as the fly camera holds it.
+  yaw_deg: f32 = 0 @unit(deg)
+  pitch_deg: f32 = 0 @unit(deg)
+  /// The vertical field of view; 0 keeps the camera's own.
+  fov_deg: f32 = 0 @unit(deg)
+  /// The near plane; 0 keeps the camera's own.
+  znear: f32 = 0 @unit(m)
+  /// Who asks: the role gate reads `role` (docs/subsystems/protocol.md, "Roles, leases and
+  /// proposals").
+  attribution: engine.doc.Attribution?
+}
+
+/// Parameters of `camera.teleport`, a write: the walker's feet on the ground under `position`
+/// (the ground query a game's `walker_teleport` uses), the eye at the body's height, the look as
+/// given. Only a session that walks takes it.
+struct ViewCameraTeleportParams @version(1) {
+  /// The point whose ground the feet are set on; its height is the ground's, not this.
+  position: worldpos @unit(m)
+  yaw_deg: f32 = 0 @unit(deg)
+  pitch_deg: f32 = 0 @unit(deg)
+  attribution: engine.doc.Attribution?
+}
+
+/// What `camera.get` answers, and a write once the frame thread has answered it.
+struct ViewCameraResult @version(1) {
+  /// The camera the last frame drew (for a write that was taken: the first frame drawn with it),
+  /// in `render.capture`'s shape (roadmap A32).
+  camera: RenderFramedCamera
+  /// That frame's index; 0 before the first frame.
+  frame: u64 = 0
+  /// What holds the camera: "loading" (no frame yet), "still" (a set holds it), "orbit", "path",
+  /// "fly" or "walk".
+  mode: string
+  /// The last write's number (1 for the first), and whether the frame thread has taken it.
+  write: u64 = 0
+  taken: bool = false
+}
+
 // ---- subscriptions and events (roadmap A2; docs/subsystems/protocol.md, "Events") -------------
 // A client on a socket connection subscribes to kinds of event and the host pushes each one to it
 // as a JSON-RPC notification, `method: "event.<kind>"` with one of the types below as `params`, on

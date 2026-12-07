@@ -183,6 +183,12 @@ struct Options {
   std::string record_input;
   std::string replay_input;
   std::string inject_input;
+  // `--listen <127.0.0.1:port>`: the protocol's listener for a camera from outside (camera_door.h,
+  // roadmap T241), loopback only and off unless asked; `--roles`: the roles file its writes are
+  // checked against.
+  std::string listen;
+  u16 listen_port = 0;
+  std::string roles;
   // `--game`: a game module run from the session (game_runner.h); `--game-state`: its state file.
   std::string game;
   std::string game_state;

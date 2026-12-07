@@ -579,6 +579,13 @@ class FlySession {
     teleport_pitch_ = pitch;
   }
   void set_walk_scale(f32 speed, f32 sprint) noexcept;
+  // **A camera from outside's lens** (camera_door.h, `camera.set`; T241): the field of view and
+  // near plane the session draws with from now on, each kept where it is 0. Only a live session
+  // takes one, and `--listen` refuses a recording, so no log is told of it.
+  void set_lens(f32 fov_y, f32 znear) noexcept {
+    if (fov_y > 0.0f) header_.fov_y = fov_y;
+    if (znear > 0.0f) header_.znear = znear;
+  }
   // A game's door toggle (game_runner.h, `door_toggle`; S91): to the walker, applied at its next
   // step before the interact. False with no walker, or as `Walker::request_door_toggle` is.
   bool request_door_toggle(u64 key) noexcept {

@@ -256,6 +256,22 @@ TEST_CASE("frame loop: the desert overlook allocates nothing in its second fligh
   CHECK(text.find("\"long_frames\"") != std::string::npos);
 }
 
+// Roadmap T241 (apps.md, "--listen: a camera from outside"): the same flight with the listener
+// serving and no client. Its threads are the listener's and allocate on their own; the frame's
+// thread reads the door with no lock and allocates nothing for it.
+TEST_CASE("frame loop: the desert overlook with a listener allocates nothing in its second flight" *
+          doctest::skip()) {
+  const test::TempDir tmp("engine_view_frame_loop_listen");
+  const std::string file = overlook_scene(tmp);
+  if (file.empty()) return;
+  const Flown flown =
+      fly(tmp, "desert-overlook listening", file,
+          committed_dir("desert-overlook") + "/camera-path.json", {"--listen", "127.0.0.1:0"});
+  if (!flown.ran) return;
+  CHECK_MESSAGE(flown.allocations == 0, flown.first << '\n' << flown.allocation_sites);
+  CHECK(flown.buffers == 0);
+}
+
 // Roadmap R158 (renderer.md, "Sampling over time: the accumulation"): with the engine's own
 // accumulation on, its images are made at load and at a resize and nothing in a frame, and its
 // inputs (the motion pass, last frame's buffers, the moved table) keep what they had. The same

@@ -22,6 +22,7 @@
 // 64-bit buffer atomics, no presentation support, or `--raster rt` / `--shadows rt` on a device
 // that cannot trace), which tests treat as a skip. A device without mesh shaders is not one of
 // them: it draws through the vertex-shader baseline tier.
+#include "camera_door.h"
 #include "flags.h"
 #include "fly_camera.h"
 #include "frame_records.h"
@@ -2628,10 +2629,12 @@ int run_offscreen(Options& options, Interactive& interactive) {
         break;
       }
     }
+    view::DoorFrame door(view::active_camera_door());  // a camera from outside (T241)
     auto camera_at = [&](u32 f) {
-      return have_path
-                 ? renderer::camera_path_frame(path, f, frames)
-                 : renderer::orbit_camera(scene_data.center, scene_data.radius, options.orbit, f);
+      return have_path     ? renderer::camera_path_frame(path, f, frames)
+             : door.holds() ? door.still()
+                            : renderer::orbit_camera(scene_data.center, scene_data.radius,
+                                                     options.orbit, f);
     };
     // A frame's characters (animation.h, "The clock"). A replay's world was brought up to the
     // session's tick by the tick observer, so its frames only take the matrices as they stand; any
@@ -3138,13 +3141,23 @@ int run_offscreen(Options& options, Interactive& interactive) {
       u64 last = 0;
       bool shot_failed = false;
       renderer::TemporalChange temporal;
+      if (!door.await_first(camera_at(0), error)) {  // `--listen`: frames from the first set
+        exit_code = fail("listen", error);
+        break;
+      }
       for (u32 f = 0; f < frames; ++f) {
+        door.before_camera(camera_at(f));
         if (!world_before(camera_at(f), f == 0 ? WorldStep::restart : WorldStep::budgeted, 0, f,
                           true)) {
           break;
         }
         renderer::FrameDesc frame;
         frame.camera = camera_at(f);
+        door.drawn(frame.camera, f,
+                   have_path      ? view::CameraMode::path
+                   : door.holds() ? view::CameraMode::still
+                                  : view::CameraMode::orbit,
+                   0);
         frame.frame_index = f;
         frame.sky_time_s = sun_at(frame.frame_index);
         frame.world_time_s = clock.world_at(frame.frame_index);
@@ -3940,6 +3953,7 @@ int run_view(int argc, char** argv) {
                  "start it somewhere else\n");
     return k_exit_usage;
   }
+  if (view::listen_flags_refused(options) != 0) return k_exit_usage;
   if (options.start_given && !live) {
     std::fprintf(stderr,
                  "engine-view: --start is where a live --interactive session begins; a replay "
@@ -4447,6 +4461,12 @@ int run_view(int argc, char** argv) {
   // Every source of the rates has been read — the flags, a replay's header, a restored state — so
   // the dunes' motion takes its rate per real second from here (renderer/clocks.h).
   settle_world_rate(options);
+  // `--listen`, a camera from outside (camera_door.h, T241): its line first, before the device.
+  view::CameraListener outside;
+  if (const int code = outside.start(options); code != 0) {
+    log::remove_sink(&stderr_sink);
+    return code;
+  }
 
   // The reference path never opens a window, so it comes before the display is even asked for,
   // and neither does the offscreen one.
@@ -5243,6 +5263,7 @@ int run_view(int argc, char** argv) {
     u32 control_seen[view::k_view_controls] = {};
     u32 modes_seen = 0;   // the walk mode's switches acted on (a console line and the title)
     u32 camera_seen = 0;  // the same for first person and third person (P53)
+    view::DoorFrame door(view::active_camera_door());  // a camera from outside (T241)
     bool exit_requested = false;
     // **The run's end, seen** (`--on-end`, game_result_panel above): a live window stays on the
     // result panel when its module ends the run — the default for somebody at the window; an
@@ -5721,6 +5742,7 @@ int run_view(int argc, char** argv) {
           // A module held for its milestone (ABI 7) has not handed the player control yet: the
           // walker stands, and what was pressed meanwhile reaches neither it nor the recording.
           if (game_held()) edge.clear();
+          door.before_ticks(session);  // a write from outside lands at the next tick (T241)
           (void)session.run(edge.events(), 0, SimTick{to});
           if (session.tick().value > before) {
             // Fed, so recorded: what the log holds is exactly what the camera was flown with.
@@ -5822,6 +5844,9 @@ int run_view(int argc, char** argv) {
             session, view::fly_interpolate(session.previous(), session.state(), alpha),
             frame.camera, session.third_person());
         frame.frame_index = session.frame_index();
+        door.drawn(frame.camera, frame.frame_index,
+                   session.walking() ? view::CameraMode::walk : view::CameraMode::fly,
+                   session.teleports());
         view::set_frame_walker(walker, session.walking(), frame.flora);  // the trees' push
 #if ENGINE_VIEW_WALK_PHYSICS
         if (collision_draw.draw
@@ -5859,6 +5884,13 @@ int run_view(int argc, char** argv) {
                                                   static_cast<u32>(rendered), options.fly_frames)
                            : renderer::orbit_camera(scene_data.center, scene_data.radius,
                                                     options.orbit, rendered);
+        door.before_camera(frame.camera);  // a set from outside holds the camera (T241)
+        if (door.holds()) frame.camera = door.still();
+        door.drawn(frame.camera, rendered,
+                   !window_path.keys.empty() ? view::CameraMode::path
+                   : door.holds()            ? view::CameraMode::still
+                                             : view::CameraMode::orbit,
+                   0);
         frame.frame_index = rendered;
         // As offscreen: a sixtieth of a second a frame, so frame f is lit as `--frames` lights it.
         sun.time_s =
