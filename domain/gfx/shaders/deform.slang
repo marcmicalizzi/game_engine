@@ -726,10 +726,11 @@ void field_vertex(MeshDesc mesh, InstanceDesc instance, DeformDesc deform, uint 
   // the order of an independent stream of the blade's hash, and every vertex of a part it does not
   // keep goes to the part's root: zero area, so no rasterizer and no ray meets it. Every vertex of
   // a part reads the same root, so the part goes whole. G272: a patch the density share thins
-  // (scene.slang, `handoff_density`) is kept by the same order, with or without a role.
+  // (scene.slang, `handoff_density`) is kept by the same order, with or without a role; G278: an
+  // edge cell's share by its root's place in the patch's square (`handoff_density_at`).
   if ((instance.flags & k_instance_handoff_mask) != 0 || handoff_thinned(instance)) {
     const float3 root_at = instance_point(instance, instance_from_eye(instance, field.eye), blade.xyz);
-    const float keep = handoff_keep(instance, length(root_at), handoff_age(instance, asuint(field.push.w)));
+    const float keep = handoff_keep(instance, length(root_at), handoff_age(instance, asuint(field.push.w)), blade.xz);
     const float order = float(field_hash(h ^ 0x68e31da4u) >> 8) * (1.0 / 16777216.0);
     if (!(order < keep)) {
       position = blade.xyz;

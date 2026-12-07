@@ -27,6 +27,7 @@
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <span>
@@ -115,9 +116,10 @@ u32 cube_pixels(const Ids& p) {
 
 TEST_CASE("renderer: the hand-off's share is whole short of the band, none past it, monotone") {
   const u32 band = gfx::pack_handoff_band(21.0f, 29.0f);
-  // `to` in the high half and the width below it (G272: the low half's top five bits are the
-  // density share's), so `from` is the same whole centimetre it was.
-  CHECK(band == (800u | (2900u << 16)));
+  // `to` in the high half and the width below it in 2 cm steps (G272: the low half's top five bits
+  // are the density share's; G278: the bit below them the edge's), so an even width keeps `from`
+  // the whole centimetre it was.
+  CHECK(band == (400u | (2900u << 16)));
   CHECK(gfx::handoff_from_m(band) == 21.0f);
   CHECK(gfx::handoff_to_m(band) == 29.0f);
   const u32 settled = gfx::k_handoff_ramp_frames;
@@ -165,8 +167,8 @@ TEST_CASE("renderer: the hand-off's share is whole short of the band, none past 
 // **The density share** (G272; grass-sward.md, "Classes that meet within a cell"): one more factor
 // of the keep, in the band's word. Code 0 is a share of exactly one, so every keep it multiplies
 // is the bits it was; code c keeps (31 - c) / 31 at any distance, with a role or without, and a
-// record with no role keeps the code alone. A band wider than the width's eleven bits moves `from`
-// up to meet it.
+// record with no role keeps the code alone. A band wider than the width's ten bits of 2 cm steps
+// (G278) moves `from` up to meet it.
 TEST_CASE("renderer: the density share multiplies the keep, and a share of one changes no bit") {
   const u32 band = gfx::pack_handoff_band(21.0f, 29.0f);
   const u32 settled = gfx::k_handoff_ramp_frames;
@@ -197,19 +199,83 @@ TEST_CASE("renderer: the density share multiplies the keep, and a share of one c
   gfx::set_instance_handoff(plain, 0, gfx::with_handoff_thinning(band, 9), 7);
   CHECK(plain.band == gfx::with_handoff_thinning(0, 9));
   CHECK(gfx::handoff_keep(0, plain.band, 1000.0f, 0) == 22.0f * (1.0f / 31.0f));
-  // The width's limit: 20.47 m, `to` kept.
+  // The width's limit: 20.46 m (G278: 1023 steps of 2 cm), `to` kept.
   const u32 wide = gfx::pack_handoff_band(0.0f, 30.0f);
   CHECK(gfx::handoff_to_m(wide) == 30.0f);
-  CHECK(gfx::handoff_from_m(wide) == static_cast<f32>(3000u - 2047u) * 0.01f);
+  CHECK(gfx::handoff_from_m(wide) == static_cast<f32>(3000u - 2046u) * 0.01f);
   CHECK(gfx::handoff_thinning(wide) == 0);
   CHECK(gfx::handoff_from_m(gfx::pack_handoff_band(4.0f, 16.0f)) == 4.0f);  // 12 m: whole
 }
 
-// **The band's width has no hidden limit** (G272): the width's eleven bits hold 20.47 m, so
-// `renderer.flora.sward_fade_m` refuses a width the word cannot hold (it took 100 m, and a band
-// past 20.47 m was drawn narrower with no word said), and at its largest, 20.46 m, the packed width
-// is the two ends' own whole centimetres at every centre the near tunable takes: the pack's clamp
-// is never what decides a band the tunables set.
+// **G278: the painted edge** (grass-sward.md, "A painted edge that is not the cell grid"): bit 10
+// of the band's word reads the code as an edge across the patch's 1 m square instead of an even
+// share: bit 4 the amplitude (whole or two thirds), bit 3 the line's direction (the patch's +x, or
+// its diagonal +x+z), bits 0-2 the line's place, and a part keeps that amplitude where its root
+// stands past the line, nothing a quarter metre short of it, and a ramp between. The bit leaves the
+// band and the code alone, rides with no role, and without it every root reads the even share, to
+// the bit; the placement's shape (`scene_gen::edge_share`) is the one the keep draws.
+TEST_CASE("renderer: an edge cell's share is a feathered line across its square (G278)") {
+  const u32 band = gfx::pack_handoff_band(21.0f, 29.0f);
+  const u32 settled = gfx::k_handoff_ramp_frames;
+  CHECK(gfx::with_handoff_edge(band, false) == band);
+  const u32 edged = gfx::with_handoff_edge(band, true);
+  CHECK(edged != band);
+  CHECK(gfx::handoff_from_m(edged) == 21.0f);
+  CHECK(gfx::handoff_to_m(edged) == 29.0f);
+  CHECK(gfx::handoff_thinning(edged) == 0);
+  CHECK(gfx::with_handoff_edge(edged, false) == band);
+  gfx::InstanceDesc plain;
+  gfx::set_instance_handoff(plain, 0, gfx::with_handoff_thinning(edged, 15), 3);
+  CHECK(plain.band == (gfx::k_band_edge | gfx::with_handoff_thinning(0, 15)));
+  CHECK(gfx::handoff_thinned(edged));
+  CHECK_FALSE(gfx::handoff_thinned(band));
+  for (u32 code = 0; code <= gfx::k_band_thin_max; ++code) {
+    CAPTURE(code);
+    const u32 even = gfx::with_handoff_thinning(band, code);
+    const u32 laid = gfx::with_handoff_edge(even, true);
+    const f32 s = gfx::handoff_density(even);
+    const f32 amplitude = (code & 16u) != 0 ? 1.0f : 0.6666667f;
+    for (u32 j = 0; j < 32; ++j) {
+      for (u32 i = 0; i < 32; ++i) {
+        const f32 x = (static_cast<f32>(i) + 0.5f) / 32.0f - 0.5f;
+        const f32 z = (static_cast<f32>(j) + 0.5f) / 32.0f - 0.5f;
+        CHECK(gfx::handoff_density_at(even, x, z) == s);
+        const f32 at = gfx::handoff_density_at(laid, x, z);
+        CHECK(at >= 0.0f);
+        CHECK(at <= amplitude);
+        CHECK(gfx::handoff_keep(gfx::k_instance_handoff_near, laid, 22.0f, settled, x, z) ==
+              gfx::handoff_keep(gfx::k_instance_handoff_near, band, 22.0f, settled) * at);
+#if ENGINE_RENDERER_TESTS_FLORA
+        CHECK(at == scene_gen::edge_share(code, x, z));
+#endif
+      }
+    }
+    // The kept side is the line's +x (+x+z on the diagonal) side, and half the amplitude stands on
+    // the line itself.
+    const bool diagonal = (code & 8u) != 0;
+    const f32 reach = diagonal ? 0.70710678f : 0.5f;
+    const f32 line = reach * (static_cast<f32>(2u * (code & 7u)) - 7.0f) * 0.125f;
+    if (diagonal) {
+      CHECK(gfx::handoff_density_at(laid, 0.45f, 0.45f) >=
+            gfx::handoff_density_at(laid, -0.45f, -0.45f));
+      CHECK(gfx::handoff_density_at(laid, -0.45f, 0.45f) ==
+            gfx::handoff_density_at(laid, 0.45f, -0.45f));
+    } else {
+      CHECK(gfx::handoff_density_at(laid, 0.45f, 0.0f) >
+            gfx::handoff_density_at(laid, -0.45f, 0.0f));
+      CHECK(gfx::handoff_density_at(laid, line, -0.4f) == amplitude * 0.5f);
+      CHECK(gfx::handoff_density_at(laid, line + 0.3f, 0.3f) == amplitude);
+      CHECK(gfx::handoff_density_at(laid, line - 0.3f, 0.1f) == 0.0f);
+    }
+  }
+}
+
+// **The band's width has no hidden limit** (G272): the width's bits hold 20.46 m (G278: ten bits
+// of 2 cm steps; eleven of centimetres before), so `renderer.flora.sward_fade_m` refuses a width
+// the word cannot hold (it took 100 m, and a band past the word's width was drawn narrower with no
+// word said), and at its largest, 20.46 m, the packed width is the two ends' own whole centimetres,
+// to the 2 cm step below, at every centre the near tunable takes: the pack's clamp is never what
+// decides a band the tunables set.
 TEST_CASE("renderer: the hand-off band's width tunable refuses what the word cannot hold") {
   tunables::Tunable* fade = tunables::find("renderer.flora.sward_fade_m");
   tunables::Tunable* centre = tunables::find("renderer.flora.sward_near_m");
@@ -245,7 +311,7 @@ TEST_CASE("renderer: the hand-off band's width tunable refuses what the word can
     const u32 from = cm(middle - half > 0.0f ? middle - half : 0.0f);
     const u32 to = cm(middle + half);
     CHECK((band >> 16) == to);
-    CHECK((band & gfx::k_band_width_mask) == to - from);  // not the clamp's
+    CHECK(2 * (band & gfx::k_band_width_mask) == (to - from) / 2 * 2);  // not the clamp's
     CHECK(gfx::handoff_thinning(band) == 0);
   }
 }
@@ -335,10 +401,11 @@ struct ScopedTunable {
 
 // The patch at the origin, and an anchor patch of no role well behind the eye, so the prefix is
 // never empty and the patch is the second instance in both reads.
-SceneInstance patch(u8 role) {
+SceneInstance patch(u8 role, f32 yaw = 0.0f) {
   SceneInstance p;
   p.mesh = 0;
   p.handoff = role;
+  if (yaw != 0.0f) p.transform.rotation = quat_from_axis_angle(Vec3{0.0f, 1.0f, 0.0f}, yaw);
   return p;
 }
 SceneInstance anchor() {
@@ -356,15 +423,15 @@ struct FieldShot {
 // The field drawn on the hardware rasterizer: the patch read whole (`streamed` false: in the
 // prefix, `role` and `band` set on its record after the load when `band` is not 0, else the
 // tunable's) or streamed (in a tail of its own, its band the tunable's, its stamp the first
-// fill's).
+// fill's), turned `yaw` about +y (G278's edge).
 bool draw_field(const gfx::Device& device, const test::TempDir& tmp, bool streamed, u8 role,
-                u32 band, FieldShot& out, std::string& error) {
+                u32 band, FieldShot& out, std::string& error, f32 yaw = 0.0f) {
   SceneDesc desc;
   desc.meshes.push_back(tmp.file("sward.flora.json"));
   desc.ddc = tmp.file("ddc");
   desc.cache = true;
   desc.instances.push_back(anchor());
-  if (!streamed) desc.instances.push_back(patch(role));
+  if (!streamed) desc.instances.push_back(patch(role, yaw));
   SceneData data;
   if (!load_scene(desc, data, error)) return false;
   if (!streamed && band != 0) {
@@ -397,7 +464,7 @@ bool draw_field(const gfx::Device& device, const test::TempDir& tmp, bool stream
   rd.height = k_field_height;
   if (!renderer.create(device, scene, resolved, rd, &error)) return false;
   if (streamed) {
-    const SceneInstance tail = patch(role);
+    const SceneInstance tail = patch(role, yaw);
     if (!renderer.set_dynamic_instances(std::span<const SceneInstance>(&tail, 1), &error))
       return false;
   }
@@ -513,6 +580,60 @@ TEST_CASE("renderer: the density share thins a patch by the hand-off's order, wh
   CHECK(shots[2].patch_pixels == 0);
   CHECK(same_ids_of(streamed.frame, shots[1].frame));
   CHECK(same_ids_of(near.frame, shots[1].frame));
+}
+
+// **G278: an edge cell keeps the parts on its painted side** (grass-sward.md, "A painted edge that
+// is not the cell grid"). The cooked patch with no role, evenly at code 15 (a share of 16/31) and
+// with the edge bit at code 16 | 3 (whole past a line 6 cm short of the patch's middle, along its
+// +x): the eye looks down -z, so unturned the patch's +x side is the picture's right half, and
+// turned half a turn its left. The edge keeps the parts on its own side of its own frame, so the
+// right half draws more than it did evenly and the left less, and turning the patch moves what it
+// keeps to the left half. Read streamed it draws the ids it draws whole.
+TEST_CASE("renderer: an edge cell keeps the parts on its painted side, whole and streamed") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  const test::TempDir tmp("renderer_handoff_edge");
+  REQUIRE(tmp.ok());
+  REQUIRE(write_text(tmp.file("sward.flora.json"), k_sward));
+  std::string error;
+  const u8 even = static_cast<u8>(15u << scene_gen::k_handoff_thin_shift);
+  const u8 edge =
+      static_cast<u8>(((16u | 3u) << scene_gen::k_handoff_thin_shift) | scene_gen::k_handoff_edge);
+  FieldShot flat;
+  if (!draw_field(gpu.device, tmp, false, even, 0, flat, error)) {
+    MESSAGE("field not drawn here: " << error);
+    return;
+  }
+  FieldShot laid, turned, streamed;
+  REQUIRE_MESSAGE(draw_field(gpu.device, tmp, false, edge, 0, laid, error), error);
+  REQUIRE_MESSAGE(draw_field(gpu.device, tmp, false, edge, 0, turned, error, 3.14159265f), error);
+  REQUIRE_MESSAGE(draw_field(gpu.device, tmp, true, edge, 0, streamed, error), error);
+  const auto halves = [](const FieldShot& shot, u32& left, u32& right) {
+    left = right = 0;
+    for (u32 y = 0; y < k_field_height; ++y) {
+      for (u32 x = 0; x < k_field_width; ++x) {
+        if (shot.frame.ids[(u64{y} * k_field_width + x) * k_id_words] != 1u) continue;
+        (x < k_field_width / 2 ? left : right) += 1;
+      }
+    }
+  };
+  u32 flat_left = 0, flat_right = 0, laid_left = 0, laid_right = 0, turned_left = 0,
+      turned_right = 0;
+  halves(flat, flat_left, flat_right);
+  halves(laid, laid_left, laid_right);
+  halves(turned, turned_left, turned_right);
+  MESSAGE("the patch's pixels, left and right: evenly at code 15 "
+          << flat_left << ", " << flat_right << "; laid " << laid_left << ", " << laid_right
+          << "; laid and turned " << turned_left << ", " << turned_right);
+  REQUIRE(flat.patch_pixels > 200);
+  CHECK(laid_right > flat_right);
+  CHECK(laid_left < flat_left);
+  CHECK(turned_left > laid_left);
+  CHECK(turned_right < laid_right);
+  CHECK(same_ids_of(streamed.frame, laid.frame));
 }
 
 namespace {

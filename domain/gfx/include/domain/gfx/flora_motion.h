@@ -161,8 +161,9 @@ inline bool field_rests(const InstanceDesc& instance, Vec3 from_eye,
   if (instance.deform - field.field_first >= field.field_count) return false;
   const u32 role = instance.flags & k_instance_handoff_mask;
   if (role == k_instance_handoff_near) return false;
-  // Nor one the density share thins (G272): its rest pose is every part, which it does not draw.
-  if ((instance.band & k_band_thin_mask) != 0) return false;
+  // Nor one the density share thins (G272) or an edge lays (G278): its rest pose is every part,
+  // which it does not draw.
+  if ((instance.band & (k_band_thin_mask | k_band_edge)) != 0) return false;
   f32 bound = field.rest.x;
   if (role == k_instance_handoff_far) {
     const f32 to = static_cast<f32>(instance.band >> 16) * 0.01f;

@@ -517,14 +517,27 @@ u32 card_of(const Entry& entry, u32 near_mesh) {
     ++family;
   return near_mesh + static_cast<u32>(entry.params.families[family].near.size());
 }
+u32 thinning_code(f32 share, f64 unit);  // below, with the share
 void hand_off(const Entry& entry, const Vector<Quat>& card_turns, scene_gen::Placements& out) {
   const u32 nears = out.instances.size();
   ENGINE_ASSERT(card_turns.size() == nears, "one card turn per near form");
   out.instances.reserve(2 * nears);
   for (u32 i = 0; i < nears; ++i) {
-    // Both forms keep the patch's density share (G272): the card thins as its near form does.
+    // Both forms keep the patch's density share (G272): the card thins as its near form does,
+    // evenly (G278): it keeps the free turn, so its square is not the one the edge was fit to, and
+    // an edge's card thins evenly to the edge's mean over the square.
     scene_gen::Placement card = out.instances[i];
     out.instances[i].handoff = static_cast<u8>(card.handoff | scene_gen::k_handoff_near);
+    if ((card.handoff & scene_gen::k_handoff_edge) != 0) {
+      const u32 code = scene_gen::handoff_thinning(card.handoff);
+      f32 mean = 0;
+      for (u32 j = 0; j < 8; ++j)
+        for (u32 n = 0; n < 8; ++n)
+          mean += scene_gen::edge_share(code, (static_cast<f32>(n) + 0.5f) * 0.125f - 0.5f,
+                                        (static_cast<f32>(j) + 0.5f) * 0.125f - 0.5f) *
+                  (1.0f / 64.0f);
+      card.handoff = static_cast<u8>(thinning_code(mean, 0.5) << scene_gen::k_handoff_thin_shift);
+    }
     card.handoff = static_cast<u8>(card.handoff | scene_gen::k_handoff_far);
     card.mesh = card_of(entry, card.mesh);
     card.rotation = card_turns[i];
@@ -758,6 +771,119 @@ constexpr u32 k_thin_max = scene_gen::k_handoff_thin_mask >> scene_gen::k_handof
 u32 thinning_code(f32 share, f64 unit) {
   const f64 code = (1.0 - static_cast<f64>(share)) * static_cast<f64>(k_thin_max) + unit;
   return std::min(static_cast<u32>(code), k_thin_max);
+}
+// The layer's painted density in a mask sample (the words' first holds each channel's layer).
+f32 layer_density(std::span<const u32> words, const scene_gen::MaskSample& sample, u32 layer) {
+  f32 density = 0;
+  for (u32 ch = 0; ch < scene_gen::k_mask_channels; ++ch)
+    if (((words[0] >> (ch * 8)) & 255u) == layer) density += sample.weight[ch];
+  return density;
+}
+// **G278** (grass-sward.md, "A painted edge that is not the cell grid"): the paint at a 3 x 3 of a
+// cell's points — its corners, its sides' middles and its centre, `out[3 * j + i]` at world x
+// offset (i - 1) and z offset (j - 1) half cells — read from the words of the mask tile that holds
+// its centre (a cell of the tiles' grid lies within one mask tile, its far side on the tile's last
+// points). On the walked meadow's half-metre mask the nine are mask points.
+void cell_paint(const scene_gen::GroundMaskInfo& info, std::span<const u32> words,
+                const scene_gen::MaskTileRef& centre, u32 layer, f64 cell_m, f32 (&out)[9]) {
+  const f64 step = .5 * cell_m * 1000.0 / static_cast<f64>(info.spacing_mm);
+  const f64 last = static_cast<f64>(info.cells);
+  const auto point = [&](i64 whole, f64 frac, f64 by, i64& at, f64& part) {
+    const f64 p = std::clamp(static_cast<f64>(whole) + frac + by, 0.0, last);
+    at = std::min(static_cast<i64>(p), static_cast<i64>(info.cells) - 1);
+    part = p - static_cast<f64>(at);
+  };
+  for (u32 j = 0; j < 3; ++j) {
+    for (u32 i = 0; i < 3; ++i) {
+      scene_gen::MaskTileRef ref = centre;
+      point(centre.point_x, centre.frac_x, (static_cast<f64>(i) - 1.0) * step, ref.point_x,
+            ref.frac_x);
+      point(centre.point_z, centre.frac_z, (static_cast<f64>(j) - 1.0) * step, ref.point_z,
+            ref.frac_z);
+      out[3 * j + i] = layer_density(words, scene_gen::mask_sample(info, words, ref, 0), layer);
+    }
+  }
+}
+// A cell is an edge where its paint spans at least 0.6 of the class at its densest point (the
+// trail's 0 to 255 spans the whole class, the blob's 0 to 42 two thirds of the quarter class; a
+// graded field of 0.42 a metre, the forms' pinned fixture, 0.56 at most) and the edge's shape at
+// its best turn misses the paint by at most half what the even share does (squared, over an 8 x 8
+// of the cell's points). A gradient over metres spans a few hundredths of a class a cell and stays
+// even.
+constexpr f32 k_edge_span = .6f;
+constexpr f32 k_edge_fit = .5f;
+constexpr u32 k_edge_grid = 8;
+// G278: whether the cell with paint `paint` (`cell_paint`'s, the bank's factor applied) draws as an
+// edge: the class at or above its densest point, its amplitude (whole, or two thirds where the
+// paint's top is that much under the class, rounded between them by `unit`), and the line's
+// direction (along one of the patch's axes or its diagonal, under a whole number of quarter turns
+// tried from `hashed` on) and place that lay `scene_gen::edge_share` nearest the paint. False, and
+// nothing set, where the cell stays even.
+bool fit_edge(const SwardPlacements& p, const Vector<u32>& list, const f32 (&paint)[9], f64 unit,
+              u32 hashed, u32& family, u32& code, u32& quarter) {
+  f32 hi = paint[0], lo = paint[0];
+  for (const f32 v : paint) {
+    hi = std::max(hi, v);
+    lo = std::min(lo, v);
+  }
+  u32 top = 0;
+  f32 unused = 1.0f;
+  if (!share_family(p, list, hi, top, unused)) return false;
+  const f32 at = p.families[top].density;
+  if (!((hi - lo) / at >= k_edge_span)) return false;
+  const f32 rise = std::min(1.0f, hi / at);
+  const bool whole = rise >= 1.0f - 1e-6f ||
+                     (rise > 2.0f / 3.0f && unit < static_cast<f64>((rise - 2.0f / 3.0f) * 3.0f));
+  // The paint over an 8 x 8 of the cell's points, a share of the class: the nine read bilinearly.
+  f32 want[k_edge_grid * k_edge_grid];
+  f32 x_of[k_edge_grid];
+  f32 mean = 0;
+  for (u32 n = 0; n < k_edge_grid; ++n)
+    x_of[n] = (static_cast<f32>(n) + 0.5f) / static_cast<f32>(k_edge_grid) - 0.5f;
+  for (u32 j = 0; j < k_edge_grid; ++j) {
+    for (u32 i = 0; i < k_edge_grid; ++i) {
+      const f32 gx = 2.0f * (x_of[i] + 0.5f), gz = 2.0f * (x_of[j] + 0.5f);
+      const u32 ci = gx < 1.0f ? 0u : 1u, cj = gz < 1.0f ? 0u : 1u;
+      const f32 fx = gx - static_cast<f32>(ci), fz = gz - static_cast<f32>(cj);
+      const f32 v = (paint[3 * cj + ci] * (1 - fx) + paint[3 * cj + ci + 1] * fx) * (1 - fz) +
+                    (paint[3 * cj + 3 + ci] * (1 - fx) + paint[3 * cj + 3 + ci + 1] * fx) * fz;
+      want[k_edge_grid * j + i] = std::min(1.0f, v / at);
+      mean += want[k_edge_grid * j + i] / static_cast<f32>(k_edge_grid * k_edge_grid);
+    }
+  }
+  f32 even = 0;
+  for (const f32 v : want)
+    even += (v - mean) * (v - mean);
+  // `patch_rotation`'s yaw takes the patch's (x, z) to the world's (x cos + z sin, z cos - x sin);
+  // a world point is in the patch's frame at (x cos - z sin, x sin + z cos).
+  constexpr f32 k_cos[4] = {1, 0, -1, 0}, k_sin[4] = {0, 1, 0, -1};
+  f32 best = 0;
+  u32 chosen = 0, turn = 4;
+  for (u32 k = 0; k < 4; ++k) {
+    const u32 q = (hashed + k) % 4;
+    for (u32 shape = 0; shape < 16; ++shape) {
+      const u32 c = (whole ? 16u : 0u) | shape;
+      f32 miss = 0;
+      for (u32 j = 0; j < k_edge_grid; ++j) {
+        for (u32 i = 0; i < k_edge_grid; ++i) {
+          const f32 lx = x_of[i] * k_cos[q] - x_of[j] * k_sin[q];
+          const f32 lz = x_of[i] * k_sin[q] + x_of[j] * k_cos[q];
+          const f32 d = scene_gen::edge_share(c, lx, lz) - want[k_edge_grid * j + i];
+          miss += d * d;
+        }
+      }
+      if (turn == 4 || miss < best) {
+        best = miss;
+        chosen = c;
+        turn = q;
+      }
+    }
+  }
+  if (!(best <= k_edge_fit * even)) return false;
+  family = top;
+  code = chosen;
+  quarter = turn;
+  return true;
 }
 // G257 (grass-sward.md, "Cells that tile and a ground image that wraps"): a cell whose density lies
 // within half a step of the mask's 8 bits of a class's is that class's — the nearest code to the
@@ -1028,10 +1154,19 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
       }
       if (row_state[slot] != 1) continue;
       const auto sample = scene_gen::mask_sample(info, words, ref, 0);
-      f32 density = 0;
-      for (u32 ch = 0; ch < scene_gen::k_mask_channels; ++ch)
-        if (((words[0] >> (ch * 8)) & 255u) == p.layer) density += sample.weight[ch];
-      if (!(density > 0)) continue;
+      f32 density = layer_density(words, sample, p.layer);
+      // G278 (grass-sward.md, "A painted edge that is not the cell grid"): where the pool poses the
+      // patch, a 1 m cell's paint at nine points, read before its centre decides anything, so a
+      // cell a painted edge crosses may draw though its centre reads none.
+      const bool shared = out.kind == 0;
+      f32 paint[9] = {};
+      bool crossed = false;
+      if (shared && p.cell_m == 1) {
+        cell_paint(info, words, ref, p.layer, 1.0, paint);
+        for (const f32 v : paint)
+          crossed = crossed || v != paint[4];
+      }
+      if (!(density > 0) && !crossed) continue;
       const u32 id =
           static_cast<u32>(tile_id * entry.cells * entry.cells + z * entry.cells + x + 1);
       const u64 random = hash_combine(hash_combine(context.world_seed, p.seed), id);
@@ -1056,7 +1191,6 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
       // more: it draws the lowest class at or above its density, thinned to it by the share, so
       // every such cell is certain and tiles as G257's settled ones do. Ring 1's cards are past
       // the pool's reach and keep the pick, the free turn and the move.
-      const bool shared = out.kind == 0;
       const bool settled = settled_at >= 0 || shared;
       // The forbs' drift keeps the place it had in every ring: the moved centre where the class is
       // not certain.
@@ -1065,6 +1199,7 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
       const f64 px = settled ? wx : bx;
       const f64 pz = settled ? wz : bz;
       bool excluded = false;
+      f32 bank = 1.0f;  // G135's factor at the patch, which an edge's paint takes too (G278)
       {
         const TileSplit::Timed timed(split, TileSplit::k_exclusion);
         for (const auto& earlier : context.earlier) {
@@ -1085,8 +1220,10 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
           const i64 jx_mm = scene_gen::nearest_mm(px), jz_mm = scene_gen::nearest_mm(pz);
           if (context.excluded_mm(jx_mm, jz_mm))
             excluded = true;
-          else
-            density *= static_cast<f32>(context.riparian_factor_mm(jx_mm, jz_mm));
+          else {
+            bank = static_cast<f32>(context.riparian_factor_mm(jx_mm, jz_mm));
+            density *= bank;
+          }
         }
       }
       if (excluded) continue;
@@ -1106,14 +1243,28 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
       // follows the cell that would have drawn a patch, so the community holds its cover.
       const bool picked = pick_family(p, entry.form_families[form], density, random, upper);
       u32 thinning = 0;
+      // The settled turn, a whole number of quarter turns by the hash, unless the cell is an edge.
+      u32 quarter = static_cast<u32>(std::floor(unit_of(random, 3) * 4)) % 4;
+      bool edge = false;
       if (shared) {
         f32 share = 1.0f;
-        if (!share_family(p, entry.form_families[form], density, upper, share)) continue;
-        thinning = thinning_code(share, unit_of(random, 13));
+        const bool even = share_family(p, entry.form_families[form], density, upper, share);
+        if (even) thinning = thinning_code(share, unit_of(random, 13));
+        // G278: a cell a painted edge crosses draws the class at its densest point with the edge's
+        // shape laid across the patch (its code in the thinning's bits beside the edge bit), turned
+        // so the shape's line meets the paint's. A 1 m cell only: the renderer lays the shape over
+        // a patch a metre square.
+        if (crossed) {
+          for (f32& v : paint)
+            v *= bank;
+          edge = fit_edge(p, entry.form_families[form], paint, unit_of(random, 13), quarter, upper,
+                          thinning, quarter);
+        }
+        if (!even && !edge) continue;
       } else if (!picked) {
         continue;
       }
-      if (thinning == k_thin_max) {  // a share under 1/62: the patch would draw no part
+      if (!edge && thinning == k_thin_max) {  // a share under 1/62: the patch would draw no part
         if (plants && picked) {
           const TileSplit::Timed timed(split, TileSplit::k_forbs);
           add_forb(entry, context, random, id, bx, bz, at_cell.niche, out.kind == 1, forbs);
@@ -1123,7 +1274,8 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
       const auto& family = p.families[upper];
       scene_gen::Placement placed;
       placed.id = id;
-      placed.handoff = static_cast<u8>(thinning << scene_gen::k_handoff_thin_shift);
+      placed.handoff = static_cast<u8>((thinning << scene_gen::k_handoff_thin_shift) |
+                                       (edge ? scene_gen::k_handoff_edge : 0u));
       placed.mesh = entry.family_base[upper] + static_cast<u32>(random % family.near.size()) +
                     (out.kind == 1 ? family.near.size() : 0);
       const i64 px_mm = scene_gen::nearest_mm(px), pz_mm = scene_gen::nearest_mm(pz);
@@ -1136,8 +1288,7 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
         // was added against (flora.md, "Grass sward (G90)"). The card stands for the patch as a
         // whole, and the gaps a free turn leaves are the near band's fault, not the card's.
         const f64 free_yaw = unit_of(random, 3) * 6.283185307179586;
-        const f64 yaw =
-            settled ? std::floor(unit_of(random, 3) * 4) * 1.5707963267948966 : free_yaw;
+        const f64 yaw = settled ? static_cast<f64>(quarter) * 1.5707963267948966 : free_yaw;
         const Quat free_turn =
             patch_rotation(context.ground, px_mm, pz_mm, cell, p.max_tilt_deg, free_yaw);
         placed.rotation = !settled || out.kind == 1 ? free_turn

@@ -836,6 +836,88 @@ TEST_CASE("sward: a painted gradient climbs cell by cell, where the pick stepped
   CHECK(worst_step < 0.025);                    // the paint climbs 0.0157 a metre
 }
 
+// **G278: a painted edge across the cells, drawn along the paint** (grass-sward.md, "A painted edge
+// that is not the cell grid"). A trail's edge as the walked meadow paints one: full west of a line
+// that climbs 0.6 m east a metre north, none east of it, on a mask of whole metres. A cell the line
+// crosses is between classes; with G272's even share its drawn density was one number over the
+// whole square, so the edge stepped by whole cells. Each such cell now carries the edge bit, the
+// class at its densest point, and the code and quarter turn that lay `scene_gen::edge_share` along
+// its paint: sampled 16 x 16 a cell over the cells the line crosses, the drawn density's mean
+// distance from the paint's own (bilinear, as the ground reads it) is `laid`; the cell's mean
+// paint drawn evenly over it, G272's share before its rounding, is `even`. Measured (MSVC,
+// 2026-12-06): 101 cells crossed, 103 edges (the nine points see a crossing the corners miss),
+// laid 0.108 and even 0.197; with `fit_edge` taken out every cell draws its share evenly and laid
+// is even's. The laid error is mostly the feather's: this mask's points are a metre apart, so the
+// paint's ramp is a metre wide where the shape's is half that (the walked meadow's mask is half a
+// metre). The bounds lie between.
+TEST_CASE("sward: a painted edge across the cells is drawn along the paint's line (G278)") {
+  Meadow meadow(&level, 0.0f, 42);
+  const auto painted = [](f64 x, f64 z) { return x < 20.0 + 0.6 * z ? 1.0 : 0.0; };
+  const u32 side = scene_gen::mask_mip_side(64, 0);
+  for (u32 i = 0; i < side * side; ++i)
+    meadow.ground.words[scene_gen::mask_mip_offset(64, 0) + i + 1] =
+        painted(i % side, i / side) > 0 ? 255u : 0u;
+  const auto out = meadow.tile();
+  const scene_gen::Placement* at[64][64] = {};
+  u32 edges = 0;
+  for (const auto& placed : out.instances) {
+    const u32 cell = placed.id - 1;
+    at[cell / 64][cell % 64] = &placed;
+    // Every patch still tiles: at its cell's centre, a whole number of quarter turns.
+    CHECK(placed.position.x == static_cast<f64>(cell % 64) + .5);
+    CHECK(placed.position.z == static_cast<f64>(cell / 64) + .5);
+    const f64 q = yaw_of(placed) / 1.5707963267948966;
+    CHECK(std::fabs(q - std::floor(q + .5)) < 1e-5);
+    if ((placed.handoff & scene_gen::k_handoff_edge) != 0) ++edges;
+  }
+  // The drawn density at (x, z) of the cell's own patch: its class times its share, evenly, or laid
+  // across its square in its own frame where the bit says (`scene_gen::edge_share`).
+  const auto drawn = [&](f64 x, f64 z) {
+    const scene_gen::Placement* placed =
+        at[std::min(63, static_cast<i32>(z))][std::min(63, static_cast<i32>(x))];
+    if (placed == nullptr) return 0.0;
+    const f64 class_density = placed->mesh >= 2 ? 1.0 : 0.5;
+    const u32 code = scene_gen::handoff_thinning(placed->handoff);
+    if ((placed->handoff & scene_gen::k_handoff_edge) == 0)
+      return class_density * static_cast<f64>(31 - code) / 31.0;
+    const Vec3 ax = rotate(placed->rotation, Vec3::unit_x());
+    const Vec3 az = rotate(placed->rotation, Vec3::unit_z());
+    const f64 dx = x - placed->position.x, dz = z - placed->position.z;
+    const f64 u = dx * ax.x + dz * ax.z, v = dx * az.x + dz * az.z;
+    return class_density *
+           static_cast<f64>(scene_gen::edge_share(code, static_cast<f32>(u), static_cast<f32>(v)));
+  };
+  f64 laid = 0, even = 0;
+  u32 samples = 0, crossed = 0;
+  for (u32 cz = 0; cz < 63; ++cz) {
+    for (u32 cx = 0; cx < 63; ++cx) {
+      const f64 c00 = painted(cx, cz), c10 = painted(cx + 1, cz);
+      const f64 c01 = painted(cx, cz + 1), c11 = painted(cx + 1, cz + 1);
+      if (c00 == c10 && c00 == c01 && c00 == c11) continue;  // the line does not cross it
+      ++crossed;
+      const f64 centre = (c00 + c10 + c01 + c11) / 4;  // G272's even share, unrounded
+      for (u32 j = 0; j < 16; ++j) {
+        for (u32 i = 0; i < 16; ++i) {
+          const f64 fu = (i + .5) / 16, fv = (j + .5) / 16;
+          const f64 truth =
+              (c00 * (1 - fu) + c10 * fu) * (1 - fv) + (c01 * (1 - fu) + c11 * fu) * fv;
+          laid += std::fabs(drawn(cx + fu, cz + fv) - truth);
+          even += std::fabs(centre - truth);
+          ++samples;
+        }
+      }
+    }
+  }
+  laid /= samples;
+  even /= samples;
+  MESSAGE("cells the line crosses: ", crossed, ", edge cells ", edges,
+          "; mean distance from the paint, laid ", laid, ", even ", even);
+  CHECK(crossed > 60);
+  CHECK(edges >= crossed - 4);
+  CHECK(laid < 0.15);
+  CHECK(even > 0.17);
+}
+
 // Between two classes (here 0.75 of the grass, between the half and the full class) a card of ring
 // 1 keeps the free turn and the move, which break up the edge where its classes mix (G257); the
 // near forms of the inner ring and a whole read tile there as everywhere (G272, the case after).

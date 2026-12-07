@@ -968,11 +968,11 @@ struct InstanceDesc {
   u32 terrain = 0;
   // **The hand-off band** (G136; renderer.md, "The hand-off by distance"): the distances from the
   // camera over which an instance with a hand-off role (`k_instance_handoff_mask`) gives way to its
-  // other form, centimetres, `to` in the high half and the width in bits 0-10
-  // (`pack_handoff_band`), and in bits 11-15 the density share's thinning code (G272,
-  // `k_band_thin_mask`); 0 for everything with no role and no share. It took the record's last
-  // spare word (what the 4x4 world matrix's fourth row left over once the cell took 12 bytes); the
-  // record is still 96 bytes.
+  // other form, `to` in centimetres in the high half and the width in 2 cm steps in bits 0-9
+  // (`pack_handoff_band`), bit 10 the painted edge (G278, `k_band_edge`), and in bits 11-15 the
+  // density share's thinning code (G272, `k_band_thin_mask`); 0 for everything with no role and no
+  // share. It took the record's last spare word (what the 4x4 world matrix's fourth row left over
+  // once the cell took 12 bytes); the record is still 96 bytes.
   u32 band = 0;
 };
 static_assert(sizeof(InstanceDesc) == 96);
@@ -1007,19 +1007,23 @@ inline constexpr u32 k_instance_stamp_shift = 10u;
 inline constexpr u32 k_instance_stamp_mask = 0x3fffffu;  // 22 bits, after the shift
 inline constexpr u32 k_handoff_ramp_frames = 30u;
 // **The band's word** (G272): `to` in centimetres in the high half (bits 16-31), the band's width
-// in centimetres in bits 0-10 (`from` is `to` less it, the same integer the low half held before),
-// and in bits 11-15 the **density share**'s thinning code `c`: the instance keeps `(31 - c) / 31`
-// of its parts at any distance, one more factor of `handoff_keep` (grass-sward.md, "Classes that
-// meet within a cell"), so a sward cell drawn from the class above its painted density thins to it.
-// 0 for a share of one, which is every instance but such a cell's; an instance with no role keeps
-// the code alone.
-inline constexpr u32 k_band_width_mask = 0x7ffu;  // 20.47 m at most
+// below it (`from` is `to` less it), and in bits 11-15 the **density share**'s thinning code `c`:
+// the instance keeps `(31 - c) / 31` of its parts at any distance, one more factor of
+// `handoff_keep` (grass-sward.md, "Classes that meet within a cell"), so a sward cell drawn from
+// the class above its painted density thins to it. 0 for a share of one, which is every instance
+// but such a cell's; an instance with no role keeps the code and the edge alone.
+// **G278**: the width is in steps of 2 cm in bits 0-9 (20.46 m at most, the width tunable's own
+// limit), and bit 10 is the painted edge (`k_band_edge`, from `scene_gen::k_handoff_edge`): the
+// share laid across the patch's square as `handoff_density_at` says rather than evenly. An odd
+// centimetre of width is the step below it, so `from` moves up by a centimetre at most.
+inline constexpr u32 k_band_width_mask = 0x3ffu;  // 2 cm steps: 20.46 m at most
+inline constexpr u32 k_band_edge = 1u << 10;
 inline constexpr u32 k_band_thin_shift = 11u;
 inline constexpr u32 k_band_thin_max = 31u;
 inline constexpr u32 k_band_thin_mask = k_band_thin_max << k_band_thin_shift;
 
-// The band in the record's word: centimetres, `to` clamped to [0, 655.35 m] and the width to
-// [0, 20.47 m] (`from` moves up to meet it), no thinning.
+// The band in the record's word: `to` in centimetres clamped to [0, 655.35 m] and the width in 2 cm
+// steps to [0, 20.46 m] (`from` moves up to meet it), no thinning.
 inline u32 pack_handoff_band(f32 from_m, f32 to_m) noexcept {
   const auto cm = [](f32 m) {
     const f32 c = m * 100.0f + 0.5f;
@@ -1027,12 +1031,12 @@ inline u32 pack_handoff_band(f32 from_m, f32 to_m) noexcept {
   };
   const u32 from = cm(from_m);
   const u32 to = cm(to_m);
-  const u32 width = to > from ? to - from : 0u;
-  return (width > k_band_width_mask ? k_band_width_mask : width) | (to << 16);
+  const u32 steps = (to > from ? to - from : 0u) / 2u;
+  return (steps > k_band_width_mask ? k_band_width_mask : steps) | (to << 16);
 }
 // The band's ends, metres, as the shaders read them (scene.slang, `handoff_from`, `handoff_to`).
 inline f32 handoff_from_m(u32 band) noexcept {
-  return static_cast<f32>((band >> 16) - (band & k_band_width_mask)) * 0.01f;
+  return static_cast<f32>((band >> 16) - 2u * (band & k_band_width_mask)) * 0.01f;
 }
 inline f32 handoff_to_m(u32 band) noexcept { return static_cast<f32>(band >> 16) * 0.01f; }
 // The thinning code `code` (0 to 31) into a band word, keeping its band.
@@ -1050,14 +1054,38 @@ inline f32 handoff_density(u32 band) noexcept {
   const u32 code = handoff_thinning(band);
   return code == 0 ? 1.0f : static_cast<f32>(k_band_thin_max - code) * (1.0f / 31.0f);
 }
+// The painted edge (G278) into a band word, keeping the rest of it.
+inline u32 with_handoff_edge(u32 band, bool edge) noexcept {
+  return (band & ~k_band_edge) | (edge ? k_band_edge : 0u);
+}
+// The share a part keeps whose root stands at (`x`, `z`) of its patch's own frame, metres: the
+// density share, evenly, or with the edge bit the edge's code laid across the 1 m square
+// (`scene_gen::edge_share`: the amplitude, the line's direction and its place, the feather 0.5 m).
+// scene.slang's `handoff_density_at`, operation for operation.
+inline f32 handoff_density_at(u32 band, f32 x, f32 z) noexcept {
+  if ((band & k_band_edge) == 0) return handoff_density(band);
+  const u32 code = handoff_thinning(band);
+  const bool diagonal = (code & 8u) != 0;
+  const f32 amplitude = (code & 16u) != 0 ? 1.0f : 0.6666667f;
+  const f32 along = diagonal ? (x + z) * 0.70710678f : x;
+  const f32 reach = diagonal ? 0.70710678f : 0.5f;
+  const f32 line = reach * (static_cast<f32>(2u * (code & 7u)) - 7.0f) * 0.125f;
+  const f32 keep = 0.5f + (along - line) * (1.0f / 0.5f);
+  return amplitude * (keep < 0.0f ? 0.0f : (keep > 1.0f ? 1.0f : keep));
+}
+// An instance the pool must pose part by part for its share: an even share under one, or an edge.
+inline bool handoff_thinned(u32 band) noexcept {
+  return (band & (k_band_thin_mask | k_band_edge)) != 0;
+}
 // The role and the stamp into `flags`, keeping its other bits, and the band into `band` (with no
-// role, its thinning code alone).
+// role, its thinning code and its edge alone).
 inline void set_instance_handoff(InstanceDesc& instance, u32 role, u32 band, u32 stamp) noexcept {
   instance.flags = (instance.flags & ~(k_instance_handoff_mask |
                                        (k_instance_stamp_mask << k_instance_stamp_shift))) |
                    (role & k_instance_handoff_mask) |
                    ((stamp & k_instance_stamp_mask) << k_instance_stamp_shift);
-  instance.band = (role & k_instance_handoff_mask) == 0 ? (band & k_band_thin_mask) : band;
+  instance.band =
+      (role & k_instance_handoff_mask) == 0 ? (band & (k_band_thin_mask | k_band_edge)) : band;
 }
 // Frames since `stamp` at the clock `tick`, both modulo 2^22; a stamp of 0 is settled.
 inline u32 handoff_age(u32 stamp, u32 tick) noexcept {
@@ -1066,12 +1094,14 @@ inline u32 handoff_age(u32 stamp, u32 tick) noexcept {
 // The CPU mirror of the pool pass's share of parts kept at `d` metres (scene.slang,
 // `handoff_keep`), `age` frames after the stamp (`k_handoff_ramp_frames` or more: settled), times
 // the band's density share (G272; 1 with no thinning, which leaves the product's bits as they
-// were).
-inline f32 handoff_keep(u32 role, u32 band, f32 d, u32 age) noexcept {
+// were) at the part's root (`root_x`, `root_z` of the patch's frame: G278's edge; an even share
+// reads neither).
+inline f32 handoff_keep(u32 role, u32 band, f32 d, u32 age, f32 root_x = 0.0f,
+                        f32 root_z = 0.0f) noexcept {
   const f32 from = handoff_from_m(band);
   const f32 to = handoff_to_m(band);
   const f32 width = to - from;
-  const f32 density = handoff_density(band);
+  const f32 density = handoff_density_at(band, root_x, root_z);
   const auto clamp01 = [](f32 x) { return x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x); };
   const f32 grown = age >= k_handoff_ramp_frames
                         ? 1.0f

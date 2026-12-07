@@ -276,8 +276,8 @@ struct Placement {
   // one thing as two forms near the camera — the sward's patch, as its near form and its card —
   // names each `k_handoff_near` or `k_handoff_far`, and the renderer hands one to the other across
   // a band of distance instead of at the tile's edge. 0 for everything else. It sits in padding.
-  // Bits 2-6 carry the sward's density share (G272, `k_handoff_thin_mask` below): read the role
-  // through `handoff_role`.
+  // Bits 2-6 carry the sward's density share (G272, `k_handoff_thin_mask` below) and bit 7 its
+  // painted edge (G278, `k_handoff_edge`): read the role through `handoff_role`.
   u8 handoff = 0;
   // **How it collides** (W206; scene_collision.md, "How an instance collides"): 0, by its mesh's
   // proxy, which every generator's placement does; `n`, the scene's declared body `n - 1`
@@ -305,6 +305,31 @@ inline constexpr u8 k_handoff_thin_mask = 31u << k_handoff_thin_shift;
 constexpr u8 handoff_role(u8 handoff) noexcept { return handoff & k_handoff_role_mask; }
 constexpr u32 handoff_thinning(u8 handoff) noexcept {
   return static_cast<u32>(handoff & k_handoff_thin_mask) >> k_handoff_thin_shift;
+}
+// **A painted edge across the cell** (G278; grass-sward.md, "A painted edge that is not the cell
+// grid"): bit 7 of `handoff`, set where a painted edge (a trail's) crosses a 1 m cell. Its five
+// thinning bits are then the edge's code (`edge_share`), not an even share: the renderer keeps a
+// part by where its root stands across the line, so the kept parts follow the paint inside the
+// cell; the sward turns the patch a quarter turn at a time so that the line meets the paint's.
+// `gfx::k_band_edge` carries it to the record.
+inline constexpr u8 k_handoff_edge = 1u << 7;
+// The edge's feather across its line, metres: the walked meadow's mask step, over which its paint
+// climbs from none to full.
+inline constexpr f32 k_edge_feather_m = 0.5f;
+// The share an edge cell keeps at (`x`, `z`) of its patch's own frame (metres, the 1 m square's
+// centre at the origin), from its five-bit `code`: bit 4 the amplitude (1, whole; 0, two thirds),
+// bit 3 the line's direction (0 across the patch's x, 1 across its diagonal x + z), bits 0-2 the
+// line's place, an eighth of the square's reach a step from nearly all kept (0) to nearly none
+// (7); the kept side is the one the direction points to, the share falling to none over the
+// feather. `gfx::handoff_density_at` and scene.slang's, operation for operation.
+constexpr f32 edge_share(u32 code, f32 x, f32 z) noexcept {
+  const bool diagonal = (code & 8u) != 0;
+  const f32 amplitude = (code & 16u) != 0 ? 1.0f : 0.6666667f;
+  const f32 along = diagonal ? (x + z) * 0.70710678f : x;
+  const f32 reach = diagonal ? 0.70710678f : 0.5f;
+  const f32 line = reach * (static_cast<f32>(2u * (code & 7u)) - 7.0f) * 0.125f;
+  const f32 keep = 0.5f + (along - line) * (1.0f / k_edge_feather_m);
+  return amplitude * (keep < 0.0f ? 0.0f : (keep > 1.0f ? 1.0f : keep));
 }
 
 // What a generator made. `expand` fills `meshes` with what its instances index.

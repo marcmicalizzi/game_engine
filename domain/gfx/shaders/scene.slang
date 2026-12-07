@@ -501,20 +501,38 @@ static const uint k_instance_handoff_far = 2u << 8;
 static const uint k_instance_stamp_shift = 10u;
 static const uint k_instance_stamp_mask = 0x3fffffu;
 static const uint k_handoff_ramp_frames = 30u;
-// `band` (gfx::k_band_*, G272): `to` centimetres in bits 16-31, the width in bits 0-10, and in bits
-// 11-15 the density share's thinning code, which keeps (31 - code) / 31 of the parts at any distance.
-static const uint k_band_width_mask = 0x7ffu;
+// `band` (gfx::k_band_*, G272): `to` centimetres in bits 16-31, the width in 2 cm steps in bits 0-9,
+// bit 10 the painted edge (G278), and in bits 11-15 the density share's thinning code, which keeps
+// (31 - code) / 31 of the parts at any distance.
+static const uint k_band_width_mask = 0x3ffu;
+static const uint k_band_edge = 1u << 10;
 static const uint k_band_thin_shift = 11u;
 static const uint k_band_thin_mask = 31u << 11;
 float handoff_from(InstanceDesc instance) {
-  return float((instance.band >> 16) - (instance.band & k_band_width_mask)) * 0.01;
+  return float((instance.band >> 16) - 2u * (instance.band & k_band_width_mask)) * 0.01;
 }
 float handoff_to(InstanceDesc instance) { return float(instance.band >> 16) * 0.01; }
-bool handoff_thinned(InstanceDesc instance) { return (instance.band & k_band_thin_mask) != 0u; }
+bool handoff_thinned(InstanceDesc instance) {
+  return (instance.band & (k_band_thin_mask | k_band_edge)) != 0u;  // G278: an edge is thinned
+}
 // gfx::handoff_density, operation for operation: exactly 1 with no thinning.
 float handoff_density(InstanceDesc instance) {
   const uint code = (instance.band & k_band_thin_mask) >> k_band_thin_shift;
   return code == 0u ? 1.0 : float(31u - code) * (1.0 / 31.0);
+}
+// gfx::handoff_density_at, operation for operation (G278): the share at a part's root `at` (x, z of
+// the patch's own frame), evenly, or where the edge bit says the edge's code (scene_gen::edge_share:
+// bit 4 the amplitude, bit 3 the diagonal, bits 0-2 the line's place) across its 1 m square.
+float handoff_density_at(InstanceDesc instance, float2 at) {
+  if ((instance.band & k_band_edge) == 0u) return handoff_density(instance);
+  const uint code = (instance.band & k_band_thin_mask) >> k_band_thin_shift;
+  const bool diagonal = (code & 8u) != 0u;
+  const float amplitude = (code & 16u) != 0u ? 1.0 : 0.6666667;
+  const float along = diagonal ? (at.x + at.y) * 0.70710678 : at.x;
+  const float reach = diagonal ? 0.70710678 : 0.5;
+  const float line = reach * (float(2u * (code & 7u)) - 7.0) * 0.125;
+  const float keep = 0.5 + (along - line) * (1.0 / 0.5);
+  return amplitude * saturate(keep);
 }
 // Frames since the instance's stamp at the clock `tick`; a stamp of 0 is settled.
 uint handoff_age(InstanceDesc instance, uint tick) {
@@ -522,14 +540,14 @@ uint handoff_age(InstanceDesc instance, uint tick) {
   return stamp == 0u ? k_handoff_ramp_frames : ((tick - stamp) & k_instance_stamp_mask);
 }
 // The share of its parts an instance keeps at `d` metres from the view's eye, `age` frames after
-// its stamp, times its density share (G272): gfx::handoff_keep, operation for operation. The share
-// alone for an instance with no role.
-float handoff_keep(InstanceDesc instance, float d, uint age) {
+// its stamp, times its density share (G272) at its root `at` (G278): gfx::handoff_keep, operation
+// for operation. The share alone for an instance with no role.
+float handoff_keep(InstanceDesc instance, float d, uint age, float2 at) {
   const uint role = instance.flags & k_instance_handoff_mask;
   const float from = handoff_from(instance);
   const float to = handoff_to(instance);
   const float width = to - from;
-  const float density = handoff_density(instance);
+  const float density = handoff_density_at(instance, at);
   const float grown =
       age >= k_handoff_ramp_frames ? 1.0 : float(age) / float(k_handoff_ramp_frames);
   if (role == k_instance_handoff_near) {

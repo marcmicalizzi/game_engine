@@ -1181,7 +1181,9 @@ metres.
   in its high half as before, the band's width in bits 0-10 (`from` is `to` less it, the same whole
   centimetre: no hand-off moves) and the code in bits 11-15 (`gfx::k_band_thin_mask`). The width's
   eleven bits hold 20.47 m, so `renderer.flora.sward_fade_m` refuses more than 20.46 m (it took
-  100, and a wider band drew narrower unsaid). A record with no role keeps the code alone.
+  100, and a wider band drew narrower unsaid). A record with no role keeps the code alone. (G278
+  took bit 10 for its edge and keeps the width in 2 cm steps in bits 0-9: [A painted edge that is
+  not the cell grid](#a-painted-edge-that-is-not-the-cell-grid).)
 - **One more factor of the keep.** `handoff_keep` (`scene.slang`) and its mirror `gfx::handoff_keep`
   multiply the hand-off's share by `handoff_density`, exactly 1 for code 0, so a share of one
   changes no bit of any keep (a product, which no compiler contracts); with no role the keep is the
@@ -1256,4 +1258,61 @@ the owner's to walk, and is not made here.
 **Not mended here.** The share is a cell's: a painted edge that runs across the cells' grid still
 steps by whole cells where the paint itself steps, now from the paint's density on one side to the
 paint's on the other instead of from bare to full. The walked meadow paints three values (0, 42 and
-255 of 255), so its trail is still a line of 1 m cells, each side drawn at its paint.
+255 of 255), so its trail is still a line of 1 m cells, each side drawn at its paint. G278 mends
+it, next.
+
+## A painted edge that is not the cell grid
+
+G278, 2026-12-06 (batch 87). After G272 a painted gradient is an even thin cover, and a hard
+painted edge (the walked meadow's trail, W222's ground) is the cell grid's own staircase: each cell
+the edge crosses draws its share evenly over its whole square, so the drawn density is one number a
+metre and the edge is straight-sided with right-angled corners. The paint itself is not: the mask
+is read bilinearly between its points (`scene_gen::mask_sample`, the ground's own formula), so
+inside a cell the trail's edge is a ramp along its own line.
+
+### What the keep follows
+
+The row named two routes: the density read at each part's own root, or the cell's read jittered by
+the part. **Neither fits the record as it is.** A part's root is known only to the pool pass, the
+mask lives on the CPU (nothing on the card reads it), and the record has the band word's thinning
+code and nothing else of the cell's paint: `gfx::InstanceDesc` stays 96 bytes and its other words
+are full. So the placement reads the paint where it already reads it and hands the card a *shape*,
+not a paint:
+
+- **Nine points, read where the centre is read.** For a cell of 1 m whose patch the pool poses
+  (the inner ring and a whole read) the sward samples the mask at the cell's corners, its sides'
+  middles and its centre (`cell_paint`, the same mask tile as the centre, clamped to it), with the
+  bank's factor the centre took. On the walked meadow's half-metre mask the nine are mask points; a
+  cell whose nine agree is not looked at again. A cell the trail's edge crosses can read nothing at
+  its centre and still draw: the centre is one of nine.
+- **One shape, coded in five bits.** `scene_gen::edge_share(code, x, z)` is a feathered line across
+  the patch's square, in the patch's own frame: bit 3 of the code says whether the line runs across
+  the patch's x axis or its diagonal (x + z), bits 0-2 place it at one of eight positions inside the
+  square, a part keeps everything a quarter metre past the line on its +x (+x+z) side, nothing a
+  quarter metre short of it, and a ramp between (`k_edge_feather_m`, 0.5 m), and bit 4 says whether
+  the kept side keeps the whole class or two thirds of it (the blob's 0 to 42 under a quarter
+  class). With the cell's quarter turn (G257 chose it by the hash; here `fit_edge` chooses it) that
+  is eight directions, eight places and two heights. The code rides where the share's code does,
+  and bit 7 of the placement's `handoff` (`scene_gen::k_handoff_edge`) says the five bits are an
+  edge and not a share. The patch still stands at its centre on a quarter turn, so the field still
+  tiles (G257).
+- **Where it applies.** A cell is an edge where its paint spans at least 0.6 of the class at its
+  densest point (`k_edge_span`: the trail's 0 to 255 spans the whole class; a field graded 0.42 a
+  metre, the forms' pinned fixture, 0.56 at most, and stays even) and the best of the 4 x 16
+  turns and shapes misses the paint, read bilinearly at an 8 x 8 of the cell's points, by at most
+  half what the even share does (`k_edge_fit`, squared, summed). The cell then draws **the class at
+  its densest point**; an even cell draws the lowest class at or above its centre, as before. 1 m
+  cells only: the card lays the shape over a patch a metre square, and a 2 m entry stays even.
+- **On the card.** `gfx::k_band_edge`, bit 10 of the band's word, carries the bit (the width now
+  in 2 cm steps in bits 0-9: 20.46 m still, the tunable's limit, and an odd centimetre of width the
+  step below it, so `from` moves up a centimetre at most); `handoff_density_at` in `scene.slang`
+  and its mirror `gfx::handoff_density_at` (`scene_gen::edge_share` operation for operation, which
+  a case holds to the bit) read the code as the shape at the part's root in the patch's own frame
+  (`deform.slang`'s keep passes `blade.xz`), and the keep's order is the hand-off's, so the kept
+  parts stay a nested set. An edge is thinned for `handoff_thinned` and never at rest for
+  `field_rests`, though its code may be 0. The card of a ring-0 pair keeps the free turn (G257), so
+  its square is not the one the shape was fit to: it drops the bit and thins evenly to the shape's
+  mean over the square.
+
+Nothing is cooked again: the patches are the same bytes and `k_sward_version` stays 10. What moves
+is the placement (an edge cell's class, its turn, its code and its bit) and the band word's layout.

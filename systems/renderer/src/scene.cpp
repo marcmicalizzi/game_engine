@@ -4252,9 +4252,13 @@ void apply_handoff(gfx::InstanceDesc& out, u8 handoff, u32 band) noexcept {
   const u32 role = named == scene_gen::k_handoff_near  ? gfx::k_instance_handoff_near
                    : named == scene_gen::k_handoff_far ? gfx::k_instance_handoff_far
                                                        : 0u;
-  // G272: the placement's density share rides in the band's word, with a role or without.
+  // G272: the placement's density share rides in the band's word, with a role or without, and
+  // G278's painted edge beside it.
   gfx::set_instance_handoff(
-      out, role, gfx::with_handoff_thinning(band, scene_gen::handoff_thinning(handoff)), 0);
+      out, role,
+      gfx::with_handoff_edge(gfx::with_handoff_thinning(band, scene_gen::handoff_thinning(handoff)),
+                             (handoff & scene_gen::k_handoff_edge) != 0),
+      0);
 }
 
 bool pairs_after(const SceneData& scene, u32 first_pair, std::span<const SceneInstance> instances,

@@ -371,8 +371,11 @@ u64 pin_of(const scene_gen::Placements& out) {
     pin = hash_combine(pin, placed.id);
     pin = hash_combine(pin, placed.mesh);
     pin = hash_combine(pin, hash_bytes(&placed.position, sizeof(placed.position)));
-    // G272: a patch's density share, where it has one (a placement with none hashes as before).
-    if (scene_gen::handoff_thinning(placed.handoff) != 0) pin = hash_combine(pin, placed.handoff);
+    // G272: a patch's density share, where it has one (a placement with none hashes as before),
+    // and G278's edge, whose code may be 0.
+    if (scene_gen::handoff_thinning(placed.handoff) != 0 ||
+        (placed.handoff & scene_gen::k_handoff_edge) != 0)
+      pin = hash_combine(pin, placed.handoff);
   }
   return hash_combine(pin, out.instances.size());
 }
@@ -389,7 +392,10 @@ TEST_CASE("sward forms: an entry naming no forms and no forbs places by its clas
   // moved again for G272 (MSVC, 2026-12-05; GCC 13 and Clang 18 at v3 reproduce it): a whole read
   // draws every cell's class at or above its density, thinned by its share, at the cell's centre
   // (was 460229343480777680). The graded field's cells read 0.29 to 0.71 of full between its mask
-  // points, so the classes they draw are b and c alone, where the pick drew a, b and c.
+  // points, so the classes they draw are b and c alone, where the pick drew a, b and c. It moved
+  // again for G278 (MSVC, 2026-12-06): the graded words wrap from 255 to a few tens between
+  // neighbouring points, a hard edge, so a cell such a wrap crosses is an edge drawn from the class
+  // at its densest point, d, with its line across it (was 16708175952886463354).
   flora::SwardPlacements p;
   p.layer = 1;
   p.families.push_back(family_of(flora::SwardForm::any, .25f, "a"));
@@ -404,7 +410,7 @@ TEST_CASE("sward forms: an entry naming no forms and no forbs places by its clas
     used |= 1u << placed.mesh;
     thinned += scene_gen::handoff_thinning(placed.handoff) != 0 ? 1u : 0u;
   }
-  CHECK(used == 0x14u);  // the near meshes of the two classes over the field's densities, b and c
+  CHECK(used == 0x54u);  // b and c over the field's densities, d at its wraps' edges (G278)
   CHECK(thinned > out.instances.size() / 2);  // a cell at a class's own density is the rare one
   CHECK(pin_of(out) == 16708175952886463354ull);
 }
@@ -1038,7 +1044,9 @@ TEST_CASE("meadow: the covers and a tile's community are the same bits on every 
   // of the cell, and the out-of-bloom species have no far form, so both rings' plants moved; the
   // covers' pin above did not. Re-taken for G272 (MSVC, 2026-12-05; GCC 13 and Clang 18 at v3
   // reproduce it): the inner ring's cells draw the class at or above their density, thinned by its
-  // share, at their centres (was 11273859908338696005); the far ring's pin did not move.
+  // share, at their centres (was 11273859908338696005); the far ring's pin did not move. Re-taken
+  // for G278 (MSVC, 2026-12-06): the graded words' wraps are edges, drawn from their densest
+  // point's class with a line across the cell (was 5066347253693676352).
   Meadow sloped(&rising, p, 120, true);
   CHECK(pin_of(sloped.tile(0)) == 5066347253693676352ull);
   CHECK(pin_of(sloped.tile(1)) ==
