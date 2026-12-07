@@ -599,25 +599,6 @@ tunables::Int gi_show_level{
     "A diagnostic: the resolve's read of the cache takes one level of the ladder whole, the "
     "surface's own plus this many, with the cache filled as ever (-1: the walk) (renderer.md, "
     "Indirect light, Stage 6; read at load)"};
-// **R299** (docs/experiments/gi-cache-read.md, "R299: a level's probes shared across a quad"):
-// the resolve's read shares a level's probes across a quad where the four agree. The same bytes;
-// off until its pair is flown.
-tunables::Bool gi_quad_share{
-    "renderer.gi.quad_share", false,
-    "The resolve's read of the cache shares a level's probes across a 2 x 2 quad of pixels where "
-    "all four are at the read and on the same cells, for the same picture (false: each pixel "
-    "probes its own; only in a build configured with ENGINE_GI_QUAD_SHARE, on a device whose "
-    "fragment stage has the subgroup's ballot and shuffle, and only the test scenes' and the "
-    "forest's resolve modules have it; anywhere else it draws as off and the load warns) "
-    "(docs/experiments/gi-cache-read.md; read at load)"};
-// R299's count: a measurement build's switch, never the frame's path (gfx::k_spec_gi_quad_count).
-tunables::Bool gi_quad_count{
-    "renderer.gi.quad_count", false,
-    "A measurement: with renderer.gi.quad_share on, the resolve counts its read of the cache (the "
-    "groups of four that agree level by level, a pixel's probes, hits and level reads) into words "
-    "behind the cache, read back into the frame's statistics and, with renderer.gi.log, logged a "
-    "frame at a time as \"gi quad count\" (docs/experiments/"
-    "gi-cache-read.md; read at load)"};
 // **R171** (renderer.md, "Indirect light", "R171: the grain on a plain wall"): the read's
 // shrinkage by the cells' measured spreads. Off: it costs 0.5 ms indoors and 0.9 ms on an open lane
 // at 3840 x 2160 for six-tenths of the grain indoors. The fold measures the spread either way.
@@ -1240,17 +1221,6 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   out.gi_guide = gi_guide.get();
   out.gi_crown_prior = gi_crown_prior.get();
   out.gi_show_level = static_cast<i32>(gi_show_level.get());
-  // R299: the `_quad` modules are in the build only with ENGINE_GI_QUAD_SHARE (domain/gfx's
-  // CMakeLists.txt); without them, or on a device that cannot, the switch draws as off. A switch
-  // asked for and not honoured warns, as an asked-for shadow mode the device cannot draw does. No
-  // `#if`: both configurations compile the same lines, so either build checks the other's.
-  constexpr bool quad_built = ENGINE_GI_QUAD_SHARE != 0;
-  out.gi_quad = quad_built && features.fragment_subgroup_shuffle && gi_quad_share.get();
-  if (gi_quad_share.get() && !out.gi_quad)
-    ENGINE_LOG_WARN(log_renderer, "renderer.gi.quad_share off, the read is each pixel's own",
-                    log::field("reason", quad_built ? "no subgroup shuffle in the fragment stage"
-                                                    : "not built: ENGINE_GI_QUAD_SHARE is off"));
-  out.gi_quad_count = out.gi_quad && gi_quad_count.get();
   out.gi_shell_m = static_cast<f32>(gi_shell_m.get());
   out.gi_shell_rays = static_cast<u32>(gi_shell_rays.get());
   out.gi_shell_refresh = static_cast<u32>(gi_shell_refresh.get());

@@ -358,11 +358,6 @@ GiLevelRead gi_read_level(uint64_t cache, uint count, int64_t3 mm, uint l, uint 
                                  terrain_floor_div(shifted.y, size),
                                  terrain_floor_div(shifted.z, size));
   const float3 f = float3(shifted - base * size) / float(size);
-#ifdef RESOLVE_GI_QUAD
-  // R299: a quad's lanes share this level's probes where all four are here and agree
-  // (gi_quad.slang, which only the `_quad` modules include; every other module is the bytes it was).
-  if (gi_quad_read_level(cache, count, base, f, l, face, confident, measured, out)) return out;
-#endif
   for (uint corner = 0u; corner < 8u; ++corner) {
     const int64_t3 o = int64_t3(corner & 1u, (corner >> 1) & 1u, (corner >> 2) & 1u);
     const float3 w3 = lerp(1.0 - f, f, float3(o));

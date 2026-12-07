@@ -28,7 +28,6 @@
 
 #include <accumulation_pass.h>
 #include <algorithm>
-#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -67,10 +66,6 @@
 #include <shaders/resolve_half_sun.spv.h>
 #include <shaders/tlas_references.spv.h>
 #include <shaders/vertex_expand.spv.h>
-#if ENGINE_GI_QUAD_SHARE  // R299: built only with the CMake option (domain/gfx's CMakeLists.txt)
-#include <shaders/visibility_resolve_rt_quad.spv.h>
-#include <shaders/visibility_resolve_rt_water_terrain_stochastic_quad.spv.h>
-#endif
 #include <texture_feedback.h>
 
 namespace engine::renderer {
@@ -198,10 +193,6 @@ constexpr u64 sky_stat_offset(u32 views, u32 cascades) noexcept {
 // the sky's sums, copied from the cache's header behind its fold.
 constexpr u64 gi_stat_offset(u32 views, u32 cascades) noexcept {
   return sky_stat_offset(views, cascades) + ((sizeof(gfx::SkyFrame) + 15) & ~u64{15});
-}
-// R299's count (`gfx::k_gi_quad_count_words`, `renderer.gi.quad_count`), behind the cache's counts.
-constexpr u64 gi_quad_stat_offset(u32 views, u32 cascades) noexcept {
-  return gi_stat_offset(views, cascades) + sizeof(u32) * gfx::k_gi_stat_copy_words;
 }
 // Where a slot's `gfx::SkyParams` is in its resolve buffer: behind the views' blocks, the lights,
 // the shadow maps' block and the ground's detail.
@@ -377,17 +368,6 @@ const char* resolve_module(bool shadows, bool water, bool terrain, bool stochast
         {"visibility_resolve_water_terrain_stochastic",
          "visibility_resolve_rt_water_terrain_stochastic"}}}};
   return k_modules[stochastic ? 1 : 0][terrain ? 1 : 0][water ? 1 : 0][shadows ? 1 : 0];
-}
-// **R299** (docs/experiments/gi-cache-read.md, "R299: a level's probes shared across a quad"): the
-// read of the cache shared across a quad is in two modules of its own, the test scenes' and the
-// forest's, so the sixteen stay the bytes they were; any other combination reads as ever, which is
-// the same picture. The split's pipelines (R151) and the early compile keep the sixteen.
-const char* resolve_quad_module(const char* module, bool quad) noexcept {
-  if (!quad) return module;
-  if (std::strcmp(module, "visibility_resolve_rt") == 0) return "visibility_resolve_rt_quad";
-  if (std::strcmp(module, "visibility_resolve_rt_water_terrain_stochastic") == 0)
-    return "visibility_resolve_rt_water_terrain_stochastic_quad";
-  return module;
 }
 
 // **A cascade's caster volumes** (R49; renderer.md, "Cascaded shadow maps"): every view's frustum
@@ -958,8 +938,7 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
       gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
   // The statistics block ends with the sky's sums (`gfx::SkyFrame`), copied there after the
   // frame, for a scene with a sky.
-  const u64 stat_bytes = gi_quad_stat_offset(views, cascades) +
-                         (resolved_.gi_quad_count ? sizeof(u32) * gfx::k_gi_quad_count_words : 0);
+  const u64 stat_bytes = gi_stat_offset(views, cascades) + sizeof(u32) * gfx::k_gi_stat_copy_words;
   bool ok = true;
   for (u32 slot = 0; slot < desc.frames_in_flight && ok; ++slot) {
     // Two cull blocks per view and one per shadow cascade behind them, one resolve block per view
@@ -1007,15 +986,6 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
                         shaders::k_vertex_expand_spirv_size);
   shaders_.add_embedded("fold_args", shaders::k_fold_args_spirv, shaders::k_fold_args_spirv_size);
   add_resolve_modules(shaders_);  // the sixteen, as the early compile has them (early_pipelines.h)
-  // R299: the two with the read of the cache shared across a quad (`resolve_quad_module`), where
-  // the build has them (ENGINE_GI_QUAD_SHARE); without them `gi_quad` is never set (settings.cpp).
-#if ENGINE_GI_QUAD_SHARE
-  shaders_.add_embedded("visibility_resolve_rt_quad", shaders::k_visibility_resolve_rt_quad_spirv,
-                        shaders::k_visibility_resolve_rt_quad_spirv_size);
-  shaders_.add_embedded("visibility_resolve_rt_water_terrain_stochastic_quad",
-                        shaders::k_visibility_resolve_rt_water_terrain_stochastic_quad_spirv,
-                        shaders::k_visibility_resolve_rt_water_terrain_stochastic_quad_spirv_size);
-#endif
   shaders_.add_embedded("clas_records", shaders::k_clas_records_spirv,
                         shaders::k_clas_records_spirv_size);
   shaders_.add_embedded("tlas_references", shaders::k_tlas_references_spirv,
@@ -1094,10 +1064,9 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   // frame allocates for it; its first frame's fold clears it.
   if (pipelines_.gi_sample.pipeline.valid()) {
     gi_count_ = gfx::gi_cell_count(resolved_.gi_cache_bytes);
-    if (!gfx::create_buffer(
-            device, gfx::gi_buffer_bytes(gi_count_, resolved_.gi_guide, resolved_.gi_quad_count),
-            gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress, false, gi_cache_,
-            error)) {
+    if (!gfx::create_buffer(device, gfx::gi_buffer_bytes(gi_count_, resolved_.gi_guide),
+                            gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress,
+                            false, gi_cache_, error)) {
       destroy();
       return false;
     }
@@ -1217,12 +1186,10 @@ bool SceneRenderer::create_frame_pass_pipelines(std::string* error) {
   if (pipelines_.resolve_linear.valid()) gfx::destroy_pipeline(device, pipelines_.resolve_linear);
   if (pipelines_.encode.valid()) gfx::destroy_pipeline(device, pipelines_.encode);
   pipelines_.resolve_linear = pipelines_.encode = {};
-  const gfx::Shader* resolve =
-      shaders_.get(resolve_quad_module(resolve_module(resolved_.shadows, scene_->has_water(),
-                                                      scene_->has_terrain_materials(),
-                                                      scene_->has_stochastic_materials()),
-                                       resolved_.gi_quad),
-                   error);
+  const gfx::Shader* resolve = shaders_.get(
+      resolve_module(resolved_.shadows, scene_->has_water(), scene_->has_terrain_materials(),
+                     scene_->has_stochastic_materials()),
+      error);
   const gfx::Shader* encode = resolve != nullptr ? shaders_.get("frame_encode", error) : nullptr;
   if (encode == nullptr) return false;
   gfx::BindlessSet& bindless = scene_->bindless();
@@ -1239,7 +1206,6 @@ bool SceneRenderer::create_frame_pass_pipelines(std::string* error) {
                              scene_->has_transmitting_materials(),
                              scene_->has_projected_materials()),
       resolve_diagnose_);  // R283
-  if (resolved_.gi_quad_count) resolve_desc.specialization.set(gfx::k_spec_gi_quad_count, 1u);
   gfx::GraphicsPipelineDesc encode_desc;
   encode_desc.vertex = encode->module;
   encode_desc.vertex_entry = "vs_encode";
@@ -1604,22 +1570,12 @@ bool SceneRenderer::create_pipelines(std::string* error) {
   const gfx::Shader* hiz = fold != nullptr ? shaders_.get("hiz_build", error) : nullptr;
   const gfx::Shader* vertex = hiz != nullptr ? shaders_.get("cluster_vertex", error) : nullptr;
   const gfx::Shader* resolve =
-      hiz != nullptr
-          ? shaders_.get(resolve_quad_module(resolve_module(resolved_.shadows, scene_->has_water(),
-                                                            scene_->has_terrain_materials(),
-                                                            scene_->has_stochastic_materials()),
-                                             resolved_.gi_quad),
-                         error)
-          : nullptr;
+      hiz != nullptr ? shaders_.get(resolve_module(resolved_.shadows, scene_->has_water(),
+                                                   scene_->has_terrain_materials(),
+                                                   scene_->has_stochastic_materials()),
+                                    error)
+                     : nullptr;
   if (resolve == nullptr || vertex == nullptr) return false;
-  if (resolved_.gi_quad) {  // R299: only two combinations have a `_quad` module; say so elsewhere
-    const char* base =
-        resolve_module(resolved_.shadows, scene_->has_water(), scene_->has_terrain_materials(),
-                       scene_->has_stochastic_materials());
-    if (resolve_quad_module(base, true) == base)
-      ENGINE_LOG_WARN(log_renderer, "renderer.gi.quad_share has no module for this scene's resolve",
-                      log::field("module", base));
-  }
   gfx::BindlessSet& bindless = scene_->bindless();
   if (resolved_.deform_pass) {
     const bool trail = scene_->trail().on();  // W222: chosen once, at the load
@@ -1954,7 +1910,6 @@ bool SceneRenderer::create_pipelines(std::string* error) {
                              scene_->has_transmitting_materials(),
                              scene_->has_projected_materials()),
       resolve_diagnose_);  // R283
-  if (resolved_.gi_quad_count) resolve_desc.specialization.set(gfx::k_spec_gi_quad_count, 1u);
   // The one draw's pipeline, unless the renderer is made to draw by class (R151): the same module
   // twice in one batch is the driver compiling it twice. Started on a worker when the scene file
   // was read (early_pipelines.h; R205): taken after the batch, so the rest compiles beside it.
@@ -2893,79 +2848,6 @@ void SceneRenderer::collect_slot(u32 slot) {
   fold_gi(slot);
 }
 
-// **R299's count** (gi_quad.slang; docs/experiments/gi-cache-read.md, "R299: a level's probes
-// shared across a quad"; `renderer.gi.quad_count`, a measurement): the words the resolve counted
-// behind the cache this frame, copied into the slot's statistics block, then cleared for the next.
-void SceneRenderer::add_gi_quad_count_passes(gfx::RenderGraph& graph, gfx::RgBuffer rg_gi,
-                                             gfx::RgBuffer rg_stats, u32 slot) {
-  const gfx::BufferResource* stat_target = &stat_blocks_[slot];
-  const gfx::BufferResource* cache = &gi_cache_;
-  const u32 cascades = resolved_.csm ? scene_->shadow_cascades() : 0u;
-  const gfx::BufferCopy copy{gfx::gi_quad_count_offset(gi_count_, resolved_.gi_guide),
-                             gi_quad_stat_offset(view_count(), cascades),
-                             sizeof(u32) * gfx::k_gi_quad_count_words};
-  graph.add_pass(
-      "gi quad count", gfx::PassKind::Transfer,
-      [&](gfx::PassBuilder& b) {
-        b.read(rg_gi, gfx::Access::TransferRead);
-        b.write(rg_stats, gfx::Access::TransferWrite);
-      },
-      [cache, stat_target, copy](gfx::CommandList cb, gfx::RenderGraph&) {
-        cb.copy_buffer(cache->buffer, stat_target->buffer, copy);
-      });
-  graph.add_pass(
-      "gi quad count clear", gfx::PassKind::Transfer,
-      [&](gfx::PassBuilder& b) { b.write(rg_gi, gfx::Access::TransferWrite); },
-      [cache, copy](gfx::CommandList cb, gfx::RenderGraph&) {
-        cb.fill_buffer(cache->buffer, copy.src_offset, copy.size, 0u);
-      });
-}
-
-namespace {
-// Words as text, space-separated, into a buffer of the caller's (no allocation).
-std::string_view gi_quad_words(char (&out)[192], const u32* words, u32 n) noexcept {
-  usize at = 0;
-  for (u32 i = 0; i < n; ++i) {
-    if (i > 0 && at < sizeof(out)) out[at++] = ' ';
-    const auto r = std::to_chars(out + at, out + sizeof(out), words[i]);
-    at = static_cast<usize>(r.ptr - out);
-  }
-  return std::string_view(out, at);
-}
-}  // namespace
-
-// The resolve reads the cache's cells (R69), and with R299's count on writes the words behind them.
-void SceneRenderer::declare_gi_read(gfx::PassBuilder& b, gfx::RgBuffer rg_gi) const {
-  if (resolved_.gi_quad_count)
-    b.write(rg_gi, gfx::Access::FragmentReadWrite);
-  else
-    b.read(rg_gi, gfx::Access::FragmentRead);
-}
-
-// R299's count, as the frame that last used this slot counted it, into Stats::gi; with
-// `renderer.gi.log`, one log line a frame of it.
-static_assert(sizeof(GiStats::quad_count) == sizeof(u32) * gfx::k_gi_quad_count_words);
-void SceneRenderer::log_gi_quad_count(u32 slot) {
-  const u32 cascades = resolved_.csm ? scene_->shadow_cascades() : 0u;
-  u32* w = stats_.gi.quad_count;
-  std::memcpy(w,
-              static_cast<const u8*>(stat_blocks_[slot].mapped) +
-                  gi_quad_stat_offset(view_count(), cascades),
-              sizeof(stats_.gi.quad_count));
-  if (!resolved_.gi_log) return;  // the count is in Stats::gi either way
-  char reads[192], whole[192], agree[192], probes[192], dependent[192], depth[192];
-  ENGINE_LOG_INFO(
-      log_renderer, "gi quad count", log::field("frame", gi_frame_), log::field("lanes", w[0]),
-      log::field("readers", w[1]), log::field("groups_whole", w[2]),
-      log::field("groups_helper", w[3]), log::field("probes_alone", w[4]), log::field("hits", w[5]),
-      log::field("probes_made", w[6]), log::field("apart", w[7]), log::field("cells_apart", w[56]),
-      log::field("level_reads", gi_quad_words(reads, w + 8, 8)),
-      log::field("level_whole", gi_quad_words(whole, w + 16, 8)),
-      log::field("level_agree", gi_quad_words(agree, w + 24, 8)),
-      log::field("pixels_by_probes", gi_quad_words(probes, w + 32, 8)),
-      log::field("pixels_by_reads", gi_quad_words(dependent, w + 40, 8)),
-      log::field("pixels_by_levels", gi_quad_words(depth, w + 48, 8)));
-}
 // The sky's sums of the frame that last used this slot (gfx::SkyFrame): the exposure it was drawn
 // at and what it was metered from.
 void SceneRenderer::fold_sky(u32 slot) {
@@ -3008,7 +2890,6 @@ void SceneRenderer::fold_gi(u32 slot) {
   gi.let_go = words[gfx::k_gi_stat_let_go];
   gi.followed = words[gfx::k_gi_stat_followed];
   gi.guided = words[gfx::k_gi_stat_guided];
-  if (resolved_.gi_quad_count) log_gi_quad_count(slot);  // R299
   if (resolved_.gi_log) {
     ENGINE_LOG_INFO(log_renderer, "gi cache", log::field("frame", gi_frame_),
                     log::field("rays", gi.rays), log::field("samples", gi.samples),
@@ -7495,7 +7376,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
             b.read(far_rg.clas, gfx::Access::FragmentRayQueryRead);
           }
           if (half_on || sun_on) b.read(rg_half, gfx::Access::FragmentRead);  // their answers
-          if (gi_on) declare_gi_read(b, rg_gi);  // the cache's cells (R69), and R299's count
+          if (gi_on) b.read(rg_gi, gfx::Access::FragmentRead);  // the cache's cells (R69)
         },
         [&, class_plan](gfx::CommandList cb, gfx::RenderGraph&) {
           if (class_plan.classes == 0) {
@@ -7519,7 +7400,6 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
           }
         });
   }
-  if (gi_on && resolved_.gi_quad_count) add_gi_quad_count_passes(graph, rg_gi, rg_stats, slot);
   // ---- the frame passes (frame_pass.h, renderer.md "Frame passes") ---------------------------
   //
   // Each registered pass adds its passes to the graph over the linear image the resolve just wrote,

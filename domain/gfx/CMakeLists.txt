@@ -13,18 +13,6 @@
 # compile with Slang's -O2 with that pass made block-local (roadmap F31, cmake/EngineShaders.cmake,
 # docs/experiments/resolve-cold-compile.md). Same call and directory as the rest, so no build tree
 # keeps an old header of theirs ahead of the new one.
-# R299 (docs/experiments/gi-cache-read.md, "Where the code lives: two modules of its own"): the read
-# of the cache shared across a quad is in two modules of its own, the test scenes' and the forest's,
-# so the sixteen stay the bytes they were. They are built only with ENGINE_GI_QUAD_SHARE, off by
-# default: the forest's is about 3.4 GB and seven minutes of slangc, which every build of every
-# preset would pay each time a file the resolve includes changes, for a switch that is off. Without
-# them `renderer.gi.quad_share` falls back to the base module by name and warns at load.
-option(ENGINE_GI_QUAD_SHARE "Build the two _quad resolve modules (the bounce's read shared across a quad, R299)" OFF)
-set(_gfx_gi_quad_sources "")
-if(ENGINE_GI_QUAD_SHARE)
-  set(_gfx_gi_quad_sources shaders/visibility_resolve_rt_quad.slang
-                           shaders/visibility_resolve_rt_water_terrain_stochastic_quad.slang)
-endif()
 engine_shaders(NAME gfx SOURCES shaders/cluster_mesh.slang shaders/cluster_cull.slang
                              shaders/cluster_sw_raster.slang
                              shaders/resolve_half_sun.slang
@@ -65,8 +53,7 @@ engine_shaders(NAME gfx SOURCES shaders/cluster_mesh.slang shaders/cluster_cull.
                              shaders/visibility_resolve_terrain_stochastic.slang
                              shaders/visibility_resolve_rt_terrain_stochastic.slang
                              shaders/visibility_resolve_water_terrain_stochastic.slang
-                             shaders/visibility_resolve_rt_water_terrain_stochastic.slang
-                             ${_gfx_gi_quad_sources})
+                             shaders/visibility_resolve_rt_water_terrain_stochastic.slang)
 engine_module(NAME gfx LAYER domain
   DEPS base containers memory hash json log math platform schemas io gpu_lock time jobs tunables
   SOURCES src/adapter.cpp src/device.cpp src/device_memory.cpp src/device_caps.cpp

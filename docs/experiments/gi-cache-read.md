@@ -34,7 +34,8 @@ row's figures stand beside, is [frame waits](frame-waits-on-the-card.md#the-fore
   pixel through a hash, two dependent reads each, a level waiting on the one before it. That is
   **an estimate from the read's rules, not a count**: nothing reads the cache's state back.
   The one exact lever costed here is a quad's four pixels sharing a level's probes where they
-  fall in the same cells (R299, open); the others change the picture.
+  fall in the same cells (R299: built, measured to cost on the grove and the forest, and taken
+  out by R312, [below](#r299-a-levels-probes-shared-across-a-quad)); the others change the picture.
 
 ## Why the read was looked at
 
@@ -321,6 +322,17 @@ finding (they never reach 255), and its lever is the walk's (a cap of three leve
 eighth), which changes the picture and is the cache's own row.
 
 ## R299: a level's probes shared across a quad
+
+**Taken out (R312, batch 87, 2026-12-06).** The share paid on no scene measured: it cost the grove's
+resolve 0.36 ms of 3.06 and the forest walk's 0.49 to 0.68 ms of 7.25, in interleaved pairs at both
+of `gi sample`'s levels ([the pairs](#the-pairs-batch-86-the-grove-and-the-forest-both-pay-for-the-share)),
+because its ballots and shuffles cost more than the probes they returned. So `gi_quad.slang`, the
+two `_quad` modules, the hooks in `gi_cache.slang` and `visibility_resolve.slang`, the switch
+`renderer.gi.quad_share` and its count `renderer.gi.quad_count`, the CMake option
+`ENGINE_GI_QUAD_SHARE`, `gfx::DeviceFeatures::fragment_subgroup_shuffle` and the two cases went,
+and the sixteen resolve modules' SPIR-V was the same bytes before and after. This section stays as
+the record of what was built and measured; the code it names is no longer in the tree (it is in
+the history at `6a94649d9`).
 
 Roadmap [R299](../roadmap.md), the second design [above](#what-removes-probes-costed), built
 behind `renderer.gi.quad_share` (off). The code is `domain/gfx/shaders/gi_quad.slang`, reached from

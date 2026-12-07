@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R312",
+  "reason": "",
+  "date": "2026-12-06",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.record_frame.lines": -1,
+    "page:docs/subsystems/renderer.md": -600
+  }
+}

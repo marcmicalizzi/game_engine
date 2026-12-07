@@ -2303,15 +2303,9 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
         crown = gi_crown_prior(params->gi_crowns, params->gi_crown_count, instance, params->eye,
                                s.position, s.normal);
       }
-#ifdef RESOLVE_GI_QUAD
-      gi_quad_begin(params->gi_cells, params->gi_count, params->gi_shell_pad);  // R299, gi_quad.slang
-#endif
       ambient = scene_ambient(params->gi_cells, params->gi_flags, params->gi_count,
                               params->gi_cell_scale, params->eye, s.position,
                               length(s.position - params->camera.xyz), s.normal, ambient, crown);
-#ifdef RESOLVE_GI_QUAD
-      gi_quad_end();  // R299: the read's bits are its own; the count, where it is on
-#endif
     }
     const float n_dot_v = max(dot(surface.normal, surface.view), 0.0);
     float3 indirect;

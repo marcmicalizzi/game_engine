@@ -3135,13 +3135,6 @@ SHaRC (spatially hashed radiance cache) and of Binder et al., "Massively Paralle
 Filtering" (2019), whose cells are found from a point's position and normal alone, so nothing in
 it is a screen-space history and nothing swims when the camera turns.
 
-**The read shared across a quad** (R299, [the read](../experiments/gi-cache-read.md#r299-a-levels-probes-shared-across-a-quad)):
-under `renderer.gi.quad_share` (off) a quad's four lanes that agree on a level's cells share its
-probes, for the same bytes. It lives in two resolve modules of their own, built only with the CMake
-option `ENGINE_GI_QUAD_SHARE` (off by default: the forest's is about 3.4 GB and seven minutes of
-slangc); without them, on a device whose fragment stage has no subgroup shuffle, or for a scene
-whose resolve has no `_quad` module, the switch draws as off and warns at load.
-
 **The key** (`domain/gfx/gi_cache.h`, mirrored by `shaders/gi_cache.slang`) is never a float of the
 world (ADR-0053): each axis of the point is `eye.cell * 64,000 + round((eye.local + from_eye) * 1000)`
 in 64-bit millimetres — the eye's cell in integers, the rest a float the size of the distance from

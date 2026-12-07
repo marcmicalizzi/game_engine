@@ -928,26 +928,6 @@ constexpr u32 gi_shell_word(f32 reach_m, u32 refresh, bool first = true) noexcep
 // Bit 25 of `gi_shell_word` (`k_gi_guide`) turns it on; without it no sample reads or writes a
 // guide and a frame draws the bytes it drew.
 inline constexpr u32 k_gi_guide = 1u << 25;
-// **R299's count** (gi_quad.slang; docs/experiments/gi-cache-read.md, "R299: a level's probes
-// shared across a quad"). The resolve's read shared across a quad is compiled only into the `_quad`
-// resolve modules; `renderer.gi.quad_count` sets this specialization constant on their pipeline,
-// and the resolve then counts into `k_gi_quad_count_words` words behind the cache's guides
-// (`gi_quad_count_offset`), which the renderer copies out and clears each frame. A measurement,
-// never the frame's path. The words (u32, a frame's sums):
-//   [0] lanes at the read's call   [1] of them, pixels that read a level   [2] whole groups of four
-//   at the call   [3] of them, groups with a helper lane   [4] probes read alone (a corner of
-//   nonzero weight each)   [5] of them, hits   [6] probes made with the share   [7] agreeing reads
-//   whose shared terms differ from the lane's own in any bit (0 by construction)
-//   [8, 16) level reads at level l (the last: 7 and above)   [16, 24) of them, in a whole group
-//   [24, 32) of them, in an agreeing group   [32, 40) pixels by probes read alone, in eights
-//   (0, 1-8, ..., 57 and over)   [40, 48) by dependent reads (probes and hits) in sixteens
-//   [48, 56) by level reads (0 to 7 and over)   [56] agreeing reads where an exchanged cell's words
-//   differ from the lane's own lookup's   [57, 64) unused
-inline constexpr u32 k_spec_gi_quad_count = 299u;
-inline constexpr u32 k_gi_quad_count_words = 64;
-inline constexpr u32 k_gi_quad_probes = 4;
-inline constexpr u32 k_gi_quad_made = 6;
-inline constexpr u32 k_gi_quad_levels = 8;
 inline constexpr u32 k_gi_guide_rows = 8;
 inline constexpr u32 k_gi_guide_cols = 16;
 inline constexpr u32 k_gi_guide_bins = k_gi_guide_rows * k_gi_guide_cols;
@@ -994,13 +974,6 @@ constexpr u32 gi_guide_count(u32 count) noexcept { return count / 256 < 64 ? 64u
 // The buffer's bytes with the guides behind the cells.
 constexpr u64 gi_buffer_bytes(u32 count, bool guides) noexcept {
   return gi_buffer_bytes(count) + (guides ? u64{gi_guide_count(count)} * k_gi_guide_bytes : 0);
-}
-// R299's count, behind the guides: where it starts, and the buffer's bytes with it.
-constexpr u64 gi_quad_count_offset(u32 count, bool guides) noexcept {
-  return gi_buffer_bytes(count, guides);
-}
-constexpr u64 gi_buffer_bytes(u32 count, bool guides, bool quad_count) noexcept {
-  return gi_buffer_bytes(count, guides) + (quad_count ? u64{k_gi_quad_count_words} * 4 : 0);
 }
 
 // A guide's hash from its cell's (`gi_hash` at the guide's level and the surface's face), and its
