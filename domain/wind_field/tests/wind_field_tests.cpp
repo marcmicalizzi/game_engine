@@ -383,14 +383,51 @@ TEST_CASE("wind_field: a desc is validated at the door") {
   d = BlockDesc{};
   d.sor_omega = 2.0;
   CHECK(refused(d));
+  d = BlockDesc{};
+  d.sor_omega = -0.5;  // 0 is the fit; below it is refused
+  CHECK(refused(d));
+}
+
+// **The over-relaxation** (W293; wind_field.md, "The solve"): 0, the default, is Young's optimum
+// for the line iteration by the page's formula (on the default grid, 32 × 16 × 32 cells of 2 m with
+// α 1 and 3, every angle is π / 33); a named ω inside (0, 2) is the solve's exactly, so the fitted
+// value given back builds the same faces to the bit, and ω 1 (line Gauss–Seidel) takes more sweeps.
+TEST_CASE("wind_field: the solve's over-relaxation is fitted at 0 and taken as given otherwise") {
+  const Box box{20.0, 30.0, 4.0, 6.0, 10.0, 1.0, 0.0};
+  BlockDesc fit;
+  fit.boxes = &box;
+  fit.box_count = 1;
+  BlockField fitted;
+  REQUIRE(build_block_field(fit, fitted));
+  const f64 cx = 1.0 / 4.0, cy = 9.0 / 4.0, c = std::cos(3.14159265358979323846 / 33.0);
+  const f64 mu = 2.0 * cx * (c + c) / (4.0 * cx + 2.0 * cy * (1.0 - c));
+  CHECK(fitted.omega == doctest::Approx(2.0 / (1.0 + std::sqrt(1.0 - mu * mu))));
+  CHECK(fitted.omega > 1.0);
+  CHECK(fitted.omega < 2.0);
+  BlockDesc named = fit;
+  named.sor_omega = fitted.omega;
+  BlockField same;
+  REQUIRE(build_block_field(named, same));
+  CHECK(same.omega == fitted.omega);
+  CHECK(same.iterations == fitted.iterations);
+  REQUIRE(same.u.size() == fitted.u.size());
+  CHECK(std::memcmp(same.u.data(), fitted.u.data(), fitted.u.size() * sizeof(f64)) == 0);
+  named.sor_omega = 1.0;
+  BlockField plain;
+  REQUIRE(build_block_field(named, plain));
+  MESSAGE("fitted omega ", fitted.omega, ": ", fitted.iterations,
+          " sweeps; omega 1: ", plain.iterations);
+  CHECK(plain.omega == 1.0);
+  CHECK(plain.divergence_after < named.tolerance);
+  CHECK(plain.iterations > fitted.iterations);
 }
 
 // **The same bytes from every toolchain** (docs/subsystems/wind_field.md, "Determinism"): the
 // sector table is exact on the axes and unit everywhere, and a build turned off the grid, among
 // three boxes one of them yawed, encodes its floor and its 6 m layer to bytes whose hash is pinned:
-// taken on MSVC (x64, msvc-release and msvc-debug) and to be reproduced by Clang 18
-// (linux-clang-debug) and GCC 13 (linux-gcc-release). A move of it is a change of the build's
-// arithmetic, said in the commit.
+// taken on MSVC (x64, msvc-release and msvc-debug) and reproduced by Clang 18 (linux-clang-debug)
+// and GCC 13 (linux-gcc-release). A move of it is a change of the build's arithmetic, said in the
+// commit.
 TEST_CASE("wind_field: the sector table and an encoded build are the same bytes everywhere") {
   CHECK(sector_to(0).x == 1.0);
   CHECK(sector_to(0).z == 0.0);
@@ -637,9 +674,11 @@ PointSolve point_relaxation(BlockDesc desc) {
 
 // **The line solve against the point relaxation it replaced** (W293; wind_field.md, "The solve"):
 // a block of a city at a city tile's cells, 4 m across and 2 m up (the vertical coupling 36 times
-// the horizontal), twelve boxes 8 to 30 m high on a diagonal sector, under a lid at 120 m (a city
-// tile's sector grids are 2.5 heights of their tallest box; the ratio grows with the grid, and at
-// 60 m it was 7.5, 32 sweeps against 240, measured in msvc-release). Both solves leave the
+// the horizontal), twelve boxes 8 to 30 m high on a diagonal sector, under a lid at 120 m: 60
+// layers, about the outskirts tile's sector grids' 62, and four heights of these boxes where a
+// tile's rule would give 2.5 (the ratio grows with the grid's height, and at 60 m it was 7.5, 32
+// sweeps against 240, measured in msvc-release, so the bar holds here and not on a lower lid; the
+// city tiles' 23 to 28 times are the page's). Both solves leave the
 // divergence under the tolerance; the line solve does it in under a tenth of the sweeps; and the
 // field they leave is the same solid cells and, encoded, the same bytes at every cell of every
 // layer to within one of the encoding's steps (1/32 of the free wind), with how many cells take a
