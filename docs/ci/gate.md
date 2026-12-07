@@ -315,7 +315,8 @@ them, and its follow-up flew them at 09:58 beside another project's build, twice
     so moves with the stamp: the COFF time stamp, the checksum, each debug entry's time stamp, the
     CodeView GUID and age, the reproducible link's hash record, and the export and resource
     directories' time stamps. The code, the data, the imports, the PDB's path and every other
-    byte are hashed as they are, so a change to one engine source is another digest. A file that
+    byte are hashed as they are, so a change to one engine source is another digest (and so,
+    until T315, is another worktree: the PDB's path is absolute). A file that
     is no PE image (an ELF, a stand-in) is its plain SHA-256; the budgets fly on Windows.
 
   What a binary tells of its commit is unchanged: `engine-view --version`, the report's `build`,
