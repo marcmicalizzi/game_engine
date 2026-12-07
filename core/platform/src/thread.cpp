@@ -129,6 +129,20 @@ bool set_current_thread_name(const char* name) {
   return SUCCEEDED(::SetThreadDescription(::GetCurrentThread(), wide));
 }
 
+bool current_thread_name(char* out, usize capacity) {
+  if (out == nullptr || capacity == 0) return false;
+  out[0] = '\0';
+  PWSTR wide = nullptr;
+  if (FAILED(::GetThreadDescription(::GetCurrentThread(), &wide)) || wide == nullptr) return false;
+  // The names this tree sets are ASCII (set_current_thread_name widens byte by byte).
+  usize n = 0;
+  for (; n + 1 < capacity && wide[n] != L'\0'; ++n)
+    out[n] = static_cast<char>(wide[n] < 128 ? wide[n] : L'?');
+  out[n] = '\0';
+  ::LocalFree(wide);
+  return true;
+}
+
 u16 current_cpu() {
   PROCESSOR_NUMBER pn{};
   ::GetCurrentProcessorNumberEx(&pn);
@@ -209,6 +223,18 @@ bool set_current_thread_name(const char* name) {
     buf[n] = name[n];
   buf[n] = '\0';
   return ::pthread_setname_np(::pthread_self(), buf) == 0;
+}
+
+bool current_thread_name(char* out, usize capacity) {
+  if (out == nullptr || capacity == 0) return false;
+  out[0] = '\0';
+  char buf[16] = {};
+  if (::pthread_getname_np(::pthread_self(), buf, sizeof(buf)) != 0) return false;
+  usize n = 0;
+  for (; n + 1 < capacity && buf[n] != '\0'; ++n)
+    out[n] = buf[n];
+  out[n] = '\0';
+  return true;
 }
 
 u16 current_cpu() {

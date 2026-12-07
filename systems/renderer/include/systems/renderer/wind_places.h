@@ -147,7 +147,26 @@ struct WindPlacesConfig {
   u32 workers = 1;
   u32 keep = k_wind_place_max_tiles;
   bool await_eye = false;
+  // **The runners' memory budget** (W297; wind_field.md, "What the runners may hold"), bytes: the
+  // GPU scene fills it from `renderer.wind.field_memory_mib`; the default, no bound, is the cases'.
+  u64 memory_bytes = ~u64{0};
 };
+
+// **What a runner holds while it builds** (W297; wind_field.md, "What the runners may hold"): one
+// sector's grid at a time, 52 bytes a cell (the faces, the gusts and the solve's two f64 arrays,
+// two byte arrays, and the face arrays' extra layer: wind_field.md, "What bounds the memory"), so
+// a runner's peak is 52 bytes times the largest sector grid of the plan's tiles. The base's solve
+// (2026-12-06); a solve that holds more a cell moves it.
+inline constexpr u64 k_wind_runner_bytes_per_cell = 52;
+inline constexpr u32 k_wind_runners_max = 64;
+// `renderer.wind.field_memory_mib`'s default: the default's four runners on the city fixture's
+// largest grid (8.86 million cells, 440 MiB a runner), two at the build's ceiling (793 MiB).
+inline constexpr u32 k_wind_runners_budget_mib = 2048;
+// The runners a field starts: as many of `asked` (1 to `k_wind_runners_max`) as `budget_bytes`
+// holds at `largest_sector_cells` each, and never fewer than one (a single runner's peak is bounded
+// by the build's own ceiling, `gfx::k_wind_field_max_sector_cells`). A plan that solves nothing
+// (no box reaches any tile: 0 cells) holds nothing and starts what was asked.
+u32 wind_field_runners(u32 asked, u64 budget_bytes, u64 largest_sector_cells) noexcept;
 
 // The field's state for one scene: the builds on their workers, the tiles that are there, and what
 // the readers sampled from them.
@@ -196,6 +215,11 @@ class WindPlaces {
   const gfx::WindFieldBuildReport& report() const noexcept { return report_; }
   u32 boxes() const noexcept { return boxes_.size(); }
   u32 tiles() const noexcept { return descs_.size(); }
+  // The runners started (W297: the threads of the field's pool, `wind-<i>`, after the budget's
+  // cut), the largest sector grid of the plan's tiles and a runner's peak bytes from it.
+  u32 runners() const noexcept;
+  u64 largest_sector_cells() const noexcept { return largest_cells_; }
+  u64 runner_peak_bytes() const noexcept { return largest_cells_ * k_wind_runner_bytes_per_cell; }
   // The tiles the runners have finished, rebuilt ones counted again (read on any thread), and the
   // tiles they have started.
   u32 tiles_built() const noexcept { return tiles_built_.load(std::memory_order_acquire); }
@@ -253,6 +277,7 @@ class WindPlaces {
   std::unique_ptr<jobs::JobSystem> jobs_;
   std::unique_ptr<jobs::Counter> runners_;
   WindPlacesConfig config_;
+  u64 largest_cells_ = 0;
   std::atomic<bool> stop_{false};
   std::atomic<u32> tiles_built_{0};
   std::atomic<u32> tiles_started_{0};

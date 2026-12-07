@@ -343,6 +343,13 @@ TEST_CASE("wind places: a city of 5,257 boxes on a slope loads as tiles under th
   CHECK(tiles.size() <= k_wind_place_max_tiles);
   CHECK(over == 0u);
   CHECK(most <= gfx::k_wind_field_max_sector_cells);
+  // **What the runners may hold** (W297): the default budget holds the default's four runners on
+  // this city's largest grid, and a request of the tunable's 64 starts those four.
+  const u64 budget = u64{k_wind_runners_budget_mib} << 20;
+  MESSAGE("a runner here holds ", static_cast<f64>(most * k_wind_runner_bytes_per_cell) / 1.0e6,
+          " MB; the default budget starts ", wind_field_runners(64, budget, most), " of 64 asked");
+  CHECK(wind_field_runners(4, budget, most) == 4u);
+  CHECK(wind_field_runners(64, budget, most) == 4u);
 }
 
 // **A body's every box is an obstacle, turned by its own turn** (W220; `PropCollision` version 2):
@@ -1272,4 +1279,81 @@ TEST_CASE("wind places: a stop with several runners mid-solve ends each at its n
     CHECK(places.tiles_built() == 0u);
     CHECK(places.error().find("stopped after 0 of 4") != std::string::npos);
   }
+}
+
+namespace {
+
+// **A builder whose grid is the city's** (the budget case): it sizes every tile's largest sector
+// grid at the city fixture's 8.86 million cells without building one, and builds a stand-in tile
+// at once, so a field of four tiles starts its runners by the city's figure and ends in no time.
+constexpr u64 k_city_sector_cells = 8'860'000;
+u64 sized_cells(const gfx::WindFieldBuildDesc&) { return k_city_sector_cells; }
+bool sized_build(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
+                 gfx::WindFieldBuildReport* report, std::string*) {
+  out = gfx::WindFieldTile{};
+  out.corner_x_mm = d.corner_x_mm, out.corner_z_mm = d.corner_z_mm;
+  out.nx = d.nx, out.nz = d.nz, out.cell_m = static_cast<f32>(d.cell_m);
+  out.layers_m.push_back(2.0f);
+  out.cells.resize(d.nx * d.nz * gfx::k_wind_place_sectors, gfx::WindCell{});
+  out.blend_m.resize(d.nx * d.nz, u8{0});
+  if (report != nullptr) *report = gfx::WindFieldBuildReport{};
+  return true;
+}
+const bool k_sized_registered =
+    gfx::add_wind_field_builder(gfx::WindFieldBuilder{"sized", &sized_build, &sized_cells});
+
+}  // namespace
+
+// **The runners are as many as the memory budget holds** (W297; wind_field.md, "What the runners
+// may hold"): a runner holds one sector's grid at a time, 52 bytes a cell, so the runners started
+// are as many of those asked as the budget holds at the plan's largest grid, at least one, and a
+// cut is said once. Counted, by the budget and a grid's size: the table, then two fields started
+// (64 asked, cut to 4; 3 asked, not cut), whose pool's workers are counted when `start` returns
+// (the job system makes them in its constructor), not when they run. No device, no time.
+TEST_CASE("wind places: the runners are as many as the memory budget holds, a cut said once") {
+  const u64 mib = u64{1} << 20;
+  const u64 budget = u64{k_wind_runners_budget_mib} * mib;
+  const u64 ceiling = gfx::k_wind_field_max_sector_cells;
+  CHECK(wind_field_runners(64, budget, k_city_sector_cells) == 4u);  // 440 MiB a runner
+  CHECK(wind_field_runners(4, budget, k_city_sector_cells) == 4u);
+  CHECK(wind_field_runners(3, budget, k_city_sector_cells) == 3u);
+  CHECK(wind_field_runners(64, budget, ceiling) == 2u);  // 793 MiB a runner
+  CHECK(wind_field_runners(64, 16384u * mib, ceiling) == 20u);
+  CHECK(wind_field_runners(64, 256u * mib, ceiling) == 1u);  // never fewer than one
+  CHECK(wind_field_runners(0, budget, k_city_sector_cells) == 1u);
+  CHECK(wind_field_runners(200, ~u64{0}, ceiling) == k_wind_runners_max);
+  CHECK(wind_field_runners(64, budget, 0u) == 64u);  // nothing solved holds nothing
+  REQUIRE(k_sized_registered);
+  const SceneData data = boxes_scene(std::span<const Vec2>(k_four_boxes, 5));
+  struct CaptureLog {
+    log::RingSink sink{256};
+    CaptureLog() { log::add_sink(&sink); }
+    ~CaptureLog() { log::remove_sink(&sink); }
+  } capture;
+  for (const u32 asked : {64u, 3u}) {
+    INFO("asked ", asked);
+    WindPlaces places;
+    std::string error;
+    WindPlacesConfig config;
+    config.workers = asked;
+    config.memory_bytes = budget;
+    REQUIRE(places.start(data, four_tiles("sized"), &error, config));
+    CHECK(places.largest_sector_cells() == k_city_sector_cells);
+    CHECK(places.runner_peak_bytes() == k_city_sector_cells * k_wind_runner_bytes_per_cell);
+    CHECK(places.runners() == (asked == 64u ? 4u : 3u));
+    while (places.tiles_built() < 4u && !places.failed())
+      std::this_thread::yield();
+    CHECK(places.frame(0.0, 0.0));
+    CHECK(places.resident() == 4u);
+  }
+  u32 cuts = 0;
+  capture.sink.for_each(0, [&](const log::RingSink::Entry& entry) {
+    if (entry.message != "the wind field starts fewer runners than asked, by its memory") return;
+    ++cuts;
+    CHECK(entry.level == log::Level::Warn);
+    REQUIRE(entry.fields.size() == 5u);
+    CHECK(entry.fields[0].value.u == 64u);  // asked
+    CHECK(entry.fields[1].value.u == 4u);   // started
+  });
+  CHECK(cuts == 1u);
 }

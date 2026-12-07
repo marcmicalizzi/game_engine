@@ -133,7 +133,18 @@ struct JobSystemConfig {
   bool pin_threads = true;
   u32 queue_capacity = 4096;   // per worker deque and per pool inbox; power of two
   u32 spin_iterations = 2000;  // idle spins before a worker sleeps
+  // **The system's name, which its threads carry** (W297; jobs.md, "A system's threads carry its
+  // name"): null or empty names a performance worker `perf-<i>` and an efficiency worker
+  // `eff-<i>`, the engine pool's names; a name gives `<name>-<i>` and `<name>-e<i>`, so a profile
+  // or a debugger tells a system of its own (the wind field's runners) from the engine's pool.
+  // Copied once when the system starts (the pointer need not outlive the constructor), and cut to
+  // `k_job_system_name_max` characters, so the longest thread name, `<name>-e4095`, is 14
+  // characters and fits Linux's 15 whole.
+  const char* name = nullptr;
 };
+
+// The most characters of `JobSystemConfig::name` a system keeps; the rest is cut.
+inline constexpr u32 k_job_system_name_max = 8;
 
 struct WorkerInfo {
   u16 index = 0;  // 0..worker_count-1 within its pool
@@ -156,6 +167,9 @@ struct JobSystemStats {
   u64 parked = 0;        // foreign jobs a waiter inside a lent job took and put back in a queue
   u64 help_escapes = 0;  // parked jobs run in place because every queue they could go to was full
   u32 max_job_nesting = 0;  // the most jobs one thread has had on its stack at once
+  // Workers whose name the OS refused (`platform::set_current_thread_name` false): counted, never
+  // ignored, so a system whose threads do not carry its name says so.
+  u32 names_refused = 0;
 };
 
 class JobSystem {
@@ -229,6 +243,8 @@ class JobSystem {
 
   JobSystemStats stats() const noexcept;
   const platform::Topology& topology() const noexcept { return topo_; }
+  // The name the system's threads carry (cut to `k_job_system_name_max`); "" for the default.
+  const char* name() const noexcept { return name_; }
 
  private:
   // Read-only, for core/jobs' own tests alone (wakeup_tests.cpp defines the friend): a pool's
@@ -271,6 +287,8 @@ class JobSystem {
   std::atomic<u64> parked_{0};
   std::atomic<u64> help_escapes_{0};
   std::atomic<u32> max_job_nesting_{0};
+  std::atomic<u32> names_refused_{0};
+  char name_[k_job_system_name_max + 1] = {};
 };
 
 }  // namespace engine::jobs

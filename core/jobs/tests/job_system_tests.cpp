@@ -346,3 +346,88 @@ TEST_CASE("Counter: done only after the last signal has finished with it") {
   reused.wait_blocking();
   CHECK(reused.done());
 }
+
+// **A system's threads carry its name** (W297; jobs.md, "A system's threads carry its name"): every
+// job reads, through the platform layer, the name the OS holds for the thread it runs on, and the
+// case holds each read to the name the worker that ran it should carry. Only workers run the jobs
+// (the case waits with `wait_blocking`, which never helps), and a worker names itself before its
+// first job, so the reads assume nothing about which worker ran which job or when: a job run at all
+// reads its own worker's name. Every pool runs at least one job (64 a pool, run only by that pool's
+// workers), so no read the case wants is missing.
+namespace {
+
+struct NameRead {
+  bool on_worker = false;
+  bool read = false;
+  Pool pool = Pool::Performance;
+  u16 index = 0;
+  char name[32] = {};
+};
+
+void read_name(void* p) {
+  auto* r = static_cast<NameRead*>(p);
+  const WorkerInfo* w = JobSystem::current_worker();
+  r->on_worker = w != nullptr;
+  if (w != nullptr) r->pool = w->pool, r->index = w->index;
+  r->read = platform::current_thread_name(r->name, sizeof(r->name));
+}
+
+// Runs 64 jobs a pool on `js` and checks every read against `perf`/`eff` and the worker's index.
+void check_names(JobSystem& js, const std::string& perf, const std::string& eff) {
+  constexpr u32 k_per_pool = 64;
+  std::vector<NameRead> reads(2 * k_per_pool);
+  Counter counter;
+  counter.add(2 * k_per_pool);
+  for (u32 i = 0; i < 2 * k_per_pool; ++i)
+    js.schedule(i < k_per_pool ? Pool::Performance : Pool::Efficiency,
+                Job{read_name, &reads[i], &counter});
+  counter.wait_blocking();
+  u32 seen[2] = {0, 0};
+  for (u32 i = 0; i < 2 * k_per_pool; ++i) {
+    const NameRead& r = reads[i];
+    INFO("job ", i);
+    REQUIRE(r.on_worker);
+    REQUIRE(r.read);
+    CHECK((r.pool == Pool::Performance) == (i < k_per_pool));
+    const std::string want = (r.pool == Pool::Performance ? perf : eff) + std::to_string(r.index);
+    CHECK(std::string(r.name) == want);
+    ++seen[r.pool == Pool::Performance ? 0 : 1];
+  }
+  CHECK(seen[0] == k_per_pool);
+  CHECK(seen[1] == k_per_pool);
+  CHECK(js.stats().names_refused == 0u);
+}
+
+}  // namespace
+
+TEST_CASE("JobSystem: a system's threads carry its name, cut to its bound, and the default's") {
+  // The default: the engine pool's names, exactly as before a config took a name.
+  {
+    JobSystem js(
+        JobSystemConfig{.performance_workers = 3, .efficiency_workers = 2, .pin_threads = false});
+    CHECK(std::string(js.name()).empty());
+    check_names(js, "perf-", "eff-");
+  }
+  // A name of its own, and the string it came from gone before a job runs: copied at the start.
+  {
+    std::string asked = "wind";
+    JobSystem js(JobSystemConfig{.performance_workers = 3,
+                                 .efficiency_workers = 2,
+                                 .pin_threads = false,
+                                 .name = asked.c_str()});
+    asked.assign("overwritten");
+    CHECK(std::string(js.name()) == "wind");
+    check_names(js, "wind-", "wind-e");
+  }
+  // A name past the bound is cut to `k_job_system_name_max` characters, never refused, so its
+  // longest thread name fits Linux's 15.
+  {
+    JobSystem js(JobSystemConfig{.performance_workers = 2,
+                                 .efficiency_workers = 1,
+                                 .pin_threads = false,
+                                 .name = "abcdefghijklmnop"});
+    CHECK(std::string(js.name()) == "abcdefgh");
+    CHECK(std::string(js.name()).size() == k_job_system_name_max);
+    check_names(js, "abcdefgh-", "abcdefgh-e");
+  }
+}

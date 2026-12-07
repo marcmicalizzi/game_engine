@@ -133,6 +133,18 @@ TEST_CASE("thread: pinning moves the thread onto the requested CPU") {
 TEST_CASE("thread: naming, priority, and thread index") {
   std::thread th([] {
     CHECK(set_current_thread_name("engine-test-thread"));
+    // Read back as the OS holds it (W297): whole on Windows, the kernel's 15 characters on Linux,
+    // and cut to the reader's buffer.
+    char read[64] = {};
+    CHECK(current_thread_name(read, sizeof(read)));
+#if ENGINE_PLATFORM_LINUX
+    CHECK(std::string(read) == "engine-test-thr");
+#else
+    CHECK(std::string(read) == "engine-test-thread");
+#endif
+    char small[5] = {};
+    CHECK(current_thread_name(small, sizeof(small)));
+    CHECK(std::string(small) == "engi");
     CHECK(set_current_thread_priority(ThreadPriority::BelowNormal));
     CHECK(current_thread_priority() == ThreadPriority::BelowNormal);  // read back as the OS has it
 #if ENGINE_PLATFORM_WINDOWS

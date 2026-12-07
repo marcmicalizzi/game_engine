@@ -30,8 +30,16 @@ tunables::Float wind_field_wait_s{
 tunables::Int wind_field_workers{
     "renderer.wind.field_workers", 4, 1, 64,
     "The runners a scene's wind field is built by (W277), each a thread of the field's own pool "
-    "holding one sector's grid at a time (up to 0.83 GB at the build's ceiling): its tiles nearest "
-    "the eye first, read at the field's start"};
+    "(wind-0 and on) holding one sector's grid at a time, 52 bytes a cell (0.83 GB at the build's "
+    "ceiling of 16 million cells): at most as many as renderer.wind.field_memory_mib holds at the "
+    "plan's largest grid (W297), its tiles nearest the eye first, read at the field's start"};
+tunables::Int wind_field_memory_mib{
+    "renderer.wind.field_memory_mib", k_wind_runners_budget_mib, 256, 16384,
+    "The most memory a scene's wind field's runners hold while they build (W297), MiB: a field "
+    "starts as many of renderer.wind.field_workers as this holds at 52 bytes a cell of its plan's "
+    "largest sector grid, never fewer than one, and warns once when it starts fewer. 2048 keeps "
+    "the default four on the city fixture (440 MiB a runner) and two at the build's ceiling (793 "
+    "MiB); 16384, the most it takes, is 20 runners at the ceiling. Read at the field's start"};
 tunables::Int wind_field_keep{
     "renderer.wind.field_keep", 64, 1, 512,
     "The most wind field tiles kept round the eye (W277): only the nearest this many are built, "
@@ -501,6 +509,18 @@ bool WindPlaces::ask_stop(const void* self) {
   return true;
 }
 
+u32 wind_field_runners(u32 asked, u64 budget_bytes, u64 largest_sector_cells) noexcept {
+  const u32 want = std::clamp(asked, 1u, k_wind_runners_max);
+  const u64 peak = largest_sector_cells * k_wind_runner_bytes_per_cell;
+  if (peak == 0) return want;
+  const u64 held = budget_bytes / peak;
+  return held >= want ? want : std::max(static_cast<u32>(held), 1u);
+}
+
+u32 WindPlaces::runners() const noexcept {
+  return jobs_ != nullptr ? jobs_->worker_count(jobs::Pool::Performance) : 0u;
+}
+
 u32 WindPlaces::started_tile(u32 n) const noexcept {
   return n < started_.size() ? started_[n] : k_no_tile;
 }
@@ -552,7 +572,6 @@ bool WindPlaces::start(const SceneData& data, const WindFieldOptIn& opt_in, std:
     return false;
   const u32 n = descs_.size();
   config_ = config;
-  config_.workers = std::clamp(config.workers, 1u, 64u);
   config_.keep = std::max(config.keep, 1u);
   for (gfx::WindFieldBuildDesc& d : descs_) {
     d.layers_m = std::span<const f64>(layers_.data(), layers_.size());
@@ -564,6 +583,24 @@ bool WindPlaces::start(const SceneData& data, const WindFieldOptIn& opt_in, std:
     centre_z_.push_back(static_cast<f64>(d.corner_z_mm) * 0.001 + 0.5 * d.cell_m * d.nz);
   }
   side_m_ = descs_[0].cell_m * descs_[0].nx;
+  // **The runners the budget holds** (W297; wind_field.md, "What the runners may hold"): a runner
+  // holds one sector's grid at a time, so its peak is the plan's largest grid at 52 bytes a cell
+  // (sized without building, as the load's check sizes it; a builder that cannot size one is
+  // taken at the build's ceiling), and the runners started are as many of those asked as the
+  // budget holds, at least one. Read once, here.
+  largest_cells_ = 0;
+  for (const gfx::WindFieldBuildDesc& d : descs_)
+    largest_cells_ =
+        std::max(largest_cells_, builder_->sector_cells != nullptr ? builder_->sector_cells(d)
+                                                                   : d.max_sector_cells);
+  const u32 asked = std::clamp(config.workers, 1u, k_wind_runners_max);
+  config_.workers = wind_field_runners(asked, config.memory_bytes, largest_cells_);
+  if (config_.workers < asked)
+    ENGINE_LOG_WARN(log_renderer, "the wind field starts fewer runners than asked, by its memory",
+                    log::field("asked", asked), log::field("started", config_.workers),
+                    log::field("runner_mib", runner_peak_bytes() >> 20),
+                    log::field("budget_mib", config.memory_bytes >> 20),
+                    log::field("largest_sector_cells", largest_cells_));
   // Everything the frame and the runners keep, made here: no frame allocates for the field.
   tiles_.resize(n);
   state_.resize(n, u8{k_idle});
@@ -577,13 +614,17 @@ bool WindPlaces::start(const SceneData& data, const WindFieldOptIn& opt_in, std:
                   log::field("tiles", n), log::field("cells_x", descs_[0].nx),
                   log::field("cells_z", descs_[0].nz), log::field("cell_m", descs_[0].cell_m),
                   log::field("slices", layers_.size()), log::field("workers", config_.workers),
-                  log::field("keep", config_.keep));
+                  log::field("keep", config_.keep),
+                  log::field("runner_mib", runner_peak_bytes() >> 20));
   // The runners, one a worker of the field's own pool (unpinned beside the frame's, as the
   // poser's is): each takes tiles until the stop, a failure, or nothing within the bound is left.
+  // Named for the field (`wind-<i>`, the idle efficiency worker `wind-e0`; W297), so a profile
+  // tells them from the engine pool's `perf-<i>`.
   jobs::JobSystemConfig pool;
   pool.performance_workers = config_.workers;
   pool.efficiency_workers = 1;  // never used; 0 would be one a CPU
   pool.pin_threads = false;
+  pool.name = "wind";
   jobs_ = std::make_unique<jobs::JobSystem>(pool);
   runners_ = std::make_unique<jobs::Counter>();
   Vector<jobs::Job> runs;
@@ -842,6 +883,7 @@ void GpuScene::wind_places_frame(f64 sky_time_s, f64 world_time_s, const gfx::Wi
     config.workers = static_cast<u32>(wind_field_workers.get());
     config.keep = static_cast<u32>(wind_field_keep.get());
     config.await_eye = true;
+    config.memory_bytes = static_cast<u64>(wind_field_memory_mib.get()) << 20;
     if (!read_scene_wind_field(*data_->sky->wind->field, "the scene", opt_in, error) ||
         !wind_places_->start(*data_, opt_in, &error, config))
       wind_places_->fail(error);

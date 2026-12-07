@@ -26,8 +26,12 @@ u64 hold_current_thread();
 // The held thread's priority (it may be another thread, or gone: false then).
 bool set_held_thread_priority(u64 hold, ThreadPriority priority);
 void release_held_thread(u64 hold);
-// Names are truncated to 63 characters.
+// Names are truncated to 63 characters (Linux: 15, the kernel's limit).
 bool set_current_thread_name(const char* name);
+// The calling thread's name as the OS holds it (Windows: its description; Linux: its 15-character
+// name), copied into `out` (`capacity` bytes with the terminator, cut to fit); false, and `out`
+// empty, when the OS cannot say. Cold: the cases' read of what a pool named its workers (W297).
+bool current_thread_name(char* out, usize capacity);
 
 // Engine id of the CPU the calling thread is running on right now, or k_invalid_cpu.
 u16 current_cpu();

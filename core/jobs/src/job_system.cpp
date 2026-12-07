@@ -109,6 +109,15 @@ JobSystem::JobSystem(const JobSystemConfig& config) : topo_(platform::topology()
   ENGINE_VERIFY(
       config_.queue_capacity >= 2 && (config_.queue_capacity & (config_.queue_capacity - 1)) == 0,
       "JobSystem: queue_capacity must be a power of two");
+  // The name, copied once and cut (jobs.md, "A system's threads carry its name"); the copy of the
+  // config points at it, never at the caller's string.
+  if (config.name != nullptr) {
+    u32 n = 0;
+    for (; n < k_job_system_name_max && config.name[n] != '\0'; ++n)
+      name_[n] = config.name[n];
+    name_[n] = '\0';
+  }
+  config_.name = name_;
   pools_ = static_cast<PoolState*>(
       mem::allocate(sizeof(PoolState) * static_cast<usize>(Pool::Count), alignof(PoolState)));
   for (u32 p = 0; p < static_cast<u32>(Pool::Count); ++p) {
@@ -230,10 +239,17 @@ void JobSystem::worker_main(JobSystem* self, Worker* worker) {
   t_current_system = self;
   t_current_worker = &worker->info;
 
+  // `perf-<i>` and `eff-<i>` by default, `<name>-<i>` and `<name>-e<i>` for a named system: at most
+  // 8 + 6 characters, which every platform keeps whole (Linux's limit is 15). A refusal is counted.
   char name[32];
-  std::snprintf(name, sizeof(name), "%s-%u",
-                worker->info.pool == Pool::Performance ? "perf" : "eff", worker->info.index);
-  platform::set_current_thread_name(name);
+  const bool performance = worker->info.pool == Pool::Performance;
+  if (self->name_[0] == '\0')
+    std::snprintf(name, sizeof(name), "%s-%u", performance ? "perf" : "eff", worker->info.index);
+  else
+    std::snprintf(name, sizeof(name), "%s-%s%u", self->name_, performance ? "" : "e",
+                  worker->info.index);
+  if (!platform::set_current_thread_name(name))
+    self->names_refused_.fetch_add(1, std::memory_order_relaxed);
   ENGINE_PROFILE_THREAD(name);
   if (self->config_.pin_threads && worker->info.cpu != platform::k_invalid_cpu) {
     platform::pin_current_thread(worker->info.cpu);
@@ -643,6 +659,7 @@ JobSystemStats JobSystem::stats() const noexcept {
   s.parked = parked_.load(std::memory_order_relaxed);
   s.help_escapes = help_escapes_.load(std::memory_order_relaxed);
   s.max_job_nesting = max_job_nesting_.load(std::memory_order_relaxed);
+  s.names_refused = names_refused_.load(std::memory_order_relaxed);
   return s;
 }
 
