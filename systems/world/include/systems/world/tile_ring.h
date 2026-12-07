@@ -208,8 +208,10 @@ class TileRing {
   const RingStats& stats() const noexcept { return stats_; }
   // **The most tiles one update tracks for one observer of weight 1, walking** (F41; world.md,
   // "The ring's lists are reserved at configure"): what `configure` reserved every list `update`
-  // fills to, so a walk grows none of them on the frame's thread. Several observers, a heavier one
-  // or a teleport can pass it; the lists then grow, once, to what that update needed.
+  // fills to, so a walk grows none of them on the frame's thread. It assumes one observer of weight
+  // 1 moving less than a tile an update, and no demotions deferred past one update's
+  // `max_deactivations`: several observers, a heavier one, a teleport or a backlog of deferred
+  // demotions can pass it, and the lists then grow on the frame's thread with no warning.
   u32 reserved_tiles() const noexcept { return reserved_tiles_; }
 
  private:

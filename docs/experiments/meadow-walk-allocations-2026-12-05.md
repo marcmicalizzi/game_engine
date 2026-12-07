@@ -104,10 +104,10 @@ The counts are the debug flight's stacks above (202).
 | Place | Allocations | Kind | What was done |
 |---|---:|---|---|
 | `world::TileRing::update` (tracked tiles, importance, the tiers' scores and bands) | 24 | per-frame path: 21 of them on frames with nothing arrived | reserved at `configure` from the ring's own parameters ([world](../subsystems/world.md), "The ring's lists are reserved at configure") |
-| `GpuScene::admit_tail_blocks` (`tail_kept_`, `tail_admit_`) | 81 | per-frame path: an exact `assign` each time a hand-over names more blocks than any before | reserved in `declare_dynamic_tiles` by the declared blocks, with the admission's candidates, their first places and their order |
-| `world::PlacementTiles::collect` (a built tile's instances, tags and forms into its block) and `build_due` | 43 | load-in: a tile's own instances, three lists of its count, on the frame it is collected | none: outside the rule |
-| `world::PlacementTiles::split_near` (a tile's hand-off cells) | 45 | load-in: the cells of the tile that arrived, grown by doubling as they are counted out | none (F43: one allocation of the counted size instead of the doubling) |
-| `PlacementTiles::make_runs` into `runs_`, `ViewWorld::hand_over` into `blocks_` | 4 | per-frame path: the runs a commit hands over grow past `create`'s reserve of a run a tile when hand-off cells add runs | **not mended here**: the bound is declared (`most_hand_over_blocks`), but no case here could hold the reserve (F43) |
+| `GpuScene::admit_tail_blocks` (`tail_kept_`, `tail_admit_`) | 81 | per-frame path: an exact `assign` each time a hand-over names more blocks than any before | reserved in `declare_dynamic_tiles` by the declared blocks, with the admission's candidates, their first places and their order (about 42 B a declared block); `tail_block_meshes_`, a mesh a changed block's tree, is bounded by the instances and reserved nowhere (F43) |
+| `world::PlacementTiles::collect` (a built tile's instances, tags and forms into its block) and `build_due` | 43 | `collect`'s: load-ins, the tile's own instances on the frame it is collected; `build_due`'s `ranks_` and `emptied_`: member lists grown to the walk's high-water mark, on arrival frames (a per-frame path); the 43 were not split between the two by stack | `collect`'s: none, outside the rule; `build_due`'s: **not mended here** (F43) |
+| `world::PlacementTiles::split_near` (a tile's hand-off cells) | 45 | per-frame path on arrival frames: six member scratch lists (`split_cell_`, `split_counts_`, `split_before_`, `split_instances_`, `split_tags_`, `split_sources_`) are resized to the tile's instance count and reused across tiles, so they grow by doubling at each arrival larger than any before, to what the walk reached; only the set's own cells are the tile's | **not mended here** (F43) |
+| `PlacementTiles::make_runs` into `runs_`, `ViewWorld::hand_over` into `blocks_` | 4 | per-frame path: the runs a commit hands over grow past `create`'s reserve of a run a tile when hand-off cells add runs | **not mended here** (F43): the bound is declared (`most_hand_over_blocks`), and a case can hold it, since `end_update` commits when only a hand-off cell moved and nothing is due, and that commit reaches `make_runs` with no build beside it |
 | the instance table's room, a retired buffer, `fit_tables`, F28's change list | 5 | arrivals (F28's mended) | none |
 
 **The flights.** The same trail as above, three flights, 1920x1080, `msvc-release`, the owner's
@@ -120,14 +120,26 @@ chunk built or dropped; 273 of each flight's 1309 frames):
 | before (the gated tree) | 203 allocations in 90 frames, 30 buffers in 6 | 3 in 1 (frame 160) | 0 | 17 frames, 23 allocations | other jobs at 100 % of the CPU |
 | after | 94 in 13 frames, 29 buffers in 5 | 3 in 1 (frame 160) | 0 | 2 frames, 1 allocation each (7 and 162) | 2.0 GB physical free, other jobs at 41 to 73 % |
 
-The two left are not the ring's or the tail's: each also creates three device buffers, one a
-frame before an arrival the record marks (8) and one two frames after another (160), and both
-were among the 17 before. The same walk in a debug build at 640x360, whose arrivals fall on other
-frames, allocated on none of its frames with nothing arrived (93 allocations in 11 frames of the
-first flight, all arrivals), so their stacks were not caught; F43 is to find what they upload.
+The two left are not the ring's or the tail's: each also creates three device buffers, and both
+were among the 17 before. **Frame 162 is the ray-tracing chain's capacity step**: its record's
+`rt_capacity` moves from 188,416 to 212,992 (`rt_built_capacity` follows at 163), two frames after
+the arrival at 160, since the step is chosen from a read-back two frames late, made on a worker and
+taken by the frame that finds it made. **Frame 7's cause is not known**: it is a frame before an
+arrival (8), and the same walk in a debug build at 640x360 made the same three buffers and two
+allocations at frame 12, an arrival (93 allocations in 11 frames of its first flight, all
+arrivals). Neither is an arrival in the record, and where they land moves with timing, so the 17 to
+2 frames moves with the machine and the build as well as with the change (F43).
 
 The cases, each taken out by hand and run, then put back and run: the ring's case failed with 7
 allocations budgeted and 7 unlimited and passes with none (157 tracked tiles at most, against 305
-and 289 reserved); the tail's failed with 19 and passes with no allocation and no buffer;
-`engine_view.frame_loop`'s walk failed with 1 allocation on a frame with nothing arrived in the
-first flight, and passes with its first flight's 4 allocations and 1 buffer all on arrivals.
+and 289 reserved); the tail's failed with 19 with the two byte lists' reserves out and passes with
+no allocation and no buffer. Its counted commits first kept every block but the newest, so the
+other three lists held one entry and the case could not see their reserves (taken out, it still
+passed): since 2026-12-07 every counted commit moves every palm by its transform, which a tree's
+key holds, so every block changes, and with those three reserves out it failed with 9.
+`engine_view.frame_loop`'s walk asserted the first flight's frames with nothing arrived at zero on
+2026-12-06 (taken out: 1 allocation there) and passed three `msvc-release` runs that way (4 allocations
+and 1 buffer in its first flight, all on 36 arrival frames of 96); it now **reports them and does
+not assert them**, because the renderer's own first-flight growth (the chain's step above) is not
+an arrival in its record and lands by timing, and holds its second flight at zero as before. The
+ring's lists are held by the world's case.

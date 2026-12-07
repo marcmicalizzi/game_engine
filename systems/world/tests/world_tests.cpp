@@ -404,7 +404,7 @@ TEST_CASE("world: a walk grows none of the ring's lists past what configure rese
       most_tracked = std::max(most_tracked, world.ring().stats().tracked);
     }
     const u64 made = mem::allocations_on_thread() - allocations;
-    MESSAGE((budgeted ? "budgeted" : "unlimited")
+    MESSAGE(std::string(budgeted ? "budgeted" : "unlimited")
             << ": the walk tracked at most " << most_tracked << " tiles of the "
             << world.ring().reserved_tiles() << " reserved, and made " << made << " allocations");
     CHECK(most_tracked <= world.ring().reserved_tiles());
