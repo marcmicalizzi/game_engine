@@ -39,14 +39,16 @@ target_include_directories(engine_build_stamp PUBLIC "${ENGINE_BUILD_STAMP_DIR}/
 target_compile_options(engine_build_stamp PRIVATE ${ENGINE_NO_EXCEPTIONS_FLAGS})
 engine_apply_warnings(engine_build_stamp)
 
-# **An app's optimized link is reproducible** (roadmap T258): two links of one tree give the same
-# bytes, so the gate carries the frame budgets from one verdict to the next by the binary's bytes
-# (docs/ci/gate.md, "What the bytes are in practice"). MSVC stamps every image with the time of its
-# link and a random PDB signature, and an incremental link patches the last image in place, so its
-# layout depends on what was linked before; `/Brepro` derives the time stamp and the signature
-# from the image's own bytes, and `/INCREMENTAL:NO` links it whole every time. Through the stamp's
-# usage requirements, so it reaches exactly the apps (the targets that link the stamp, which are
-# what the budgets and the release copies are) and no test executable. Debug keeps its incremental
-# links, which a developer's edit-and-run loop leans on and nothing carries.
+# **An app's optimized link is whole** (roadmap T258): `/INCREMENTAL:NO`, so two links of one tree
+# lay the image out alike and differ only in what the gate's digest reads past (the link's time
+# stamp and PDB signature; docs/ci/gate.md, "What the bytes are in practice"). An incremental link
+# patches the last image in place, padding and thunks where the history left them, so its layout
+# depends on what was linked before. Through the stamp's usage requirements, so it reaches exactly
+# the apps (the targets that link the stamp, which are what the budgets and the release copies
+# are) and no test executable. Debug keeps its incremental links, which a developer's edit-and-run
+# loop leans on and nothing carries. `/Brepro` was tried and is not here: measured on 2026-12-06,
+# two `/Brepro` links of one tree still differed in the time stamp, the signature and the hash
+# record and in nothing else, so its hash reads more than the image (the PDB is the likely input),
+# and it bought nothing the digest does not already read past.
 target_link_options(engine_build_stamp INTERFACE
-  "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<NOT:$<CONFIG:Debug>>>:/Brepro;/INCREMENTAL:NO>")
+  "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<NOT:$<CONFIG:Debug>>>:/INCREMENTAL:NO>")

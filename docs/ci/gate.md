@@ -302,11 +302,14 @@ them, and its follow-up flew them at 09:58 beside another project's build, twice
     whatever the commit (a dirty byte, then the commit), read at run time through a volatile access
     (`cmake/WriteBuildStamp.cmake`), so a commit moves those bytes and no instruction, offset or
     other section.
-  - **An app's optimized link is reproducible**: `/Brepro /INCREMENTAL:NO`, through the stamp
-    library's usage requirements, so on every MSVC configuration but Debug it reaches exactly the
-    apps and no test executable. The time stamp, the PDB signature and a hash record are then
-    derived from the image's own bytes, and the image is linked whole each time, so two links of
-    one tree are the same bytes.
+  - **An app's optimized link is whole**: `/INCREMENTAL:NO`, through the stamp library's usage
+    requirements, so on every MSVC configuration but Debug it reaches exactly the apps and no test
+    executable. An incremental link patches the last image in place, so its layout depends on what
+    was linked before; a whole link lays one tree's image out the same every time, and two links
+    differ only in the time stamp and the PDB signature, which the digest reads past. `/Brepro`
+    was tried first and left out: two `/Brepro` links of one tree still differed in exactly those
+    fields and its hash record (its hash reads more than the image; the PDB is the likely input),
+    so it bought nothing.
   - **The digest reads past the stamp** (`Get-BinaryDigest`, `tools/lib/Gate.psm1`): a PE image is
     hashed with the `.stamp` section zeroed, and with what the linker derives from the whole image,
     so moves with the stamp: the COFF time stamp, the checksum, each debug entry's time stamp, the
