@@ -1434,7 +1434,10 @@ TEST_CASE(
     "wind places: the load sizes the plan from the fitted instances, and the start sizes "
     "nothing") {
   const gfx::WindFieldBuilder* real = gfx::find_wind_field_builder("field");
-  if (real == nullptr || real->sector_cells == nullptr) return;  // a build without the capability
+  if (real == nullptr || real->sector_cells == nullptr) {
+    MESSAGE("this build has no wind field builder that sizes a grid: the case checks nothing");
+    return;
+  }
   REQUIRE(k_counted_registered);
   test::TempDir tmp{"engine_renderer_wind_sized"};
   std::string block =
