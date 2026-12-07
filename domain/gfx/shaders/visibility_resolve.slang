@@ -1650,6 +1650,24 @@ bool open_water_pixel(ResolveParams* params, float2 source, uint2 noise_pixel, b
 // eye, where a pixel is many times longer along the view than across it, the sheet's foam was a
 // crisp lace on the ground's pixels and a grey mean on the mesh's. A traced hit (hit_shade.slang)
 // has no kept triangle and gives its own footprint, as it did.
+// **Whether any shore record can reach a ground point** (R324; water.md, "The wet ground's mask";
+// gfx::build_wet_mask, whose `wet_mask_reaches` is this read in the same float arithmetic): one bit
+// of the mask written after the records. A clear bit is a point in no body's box and no bank
+// stretch's square, where the walk below finds nothing; no mask (`width` 0) reaches everywhere.
+bool water_wet_mask_reaches(ResolveParams* params, float3 position) {
+  const uint64_t at = params->water_shores + uint64_t(params->water_shore_count) * k_water_shore_bytes;
+  const WetMask mask = ((WetMask*)at)[0];
+  if (mask.width == 0u) return true;
+  InstanceDesc* instances = (InstanceDesc*)params->instances;
+  const float3 local = position - instance_from_eye(instances[mask.reference], params->eye);
+  const float2 c = floor((local.xz - mask.origin) * mask.inv_cell);
+  if (!(c.x >= 0.0 && c.y >= 0.0 && c.x < float(mask.width) && c.y < float(mask.height)))
+    return false;
+  const uint cell = uint(c.y) * mask.width + uint(c.x);
+  const uint word = ((uint*)(at + 32))[cell >> 5u];
+  return ((word >> (cell & 31u)) & 1u) != 0u;
+}
+
 WaterWetGround water_ground_wetness_of(ResolveParams* params, ResolveMaterial material,
                                        InstanceDesc instance, float3 position, float footprint,
                                        TriangleFetch tri, ScreenBarycentrics at) {
@@ -1670,6 +1688,7 @@ WaterWetGround water_ground_wetness_of(ResolveParams* params, ResolveMaterial ma
                       (instance.flags & k_instance_uv_from_corner) != 0 || instance.terrain != 0 ||
                       instance.mesh == shores[0].terrain_mesh;
   if (!ground) return g;
+  if (!water_wet_mask_reaches(params, position)) return g;  // R324: no record reaches here
   uint b = 0;
   for (; b < params->water_shore_count; ++b) {
     const WaterShore shore = shores[b];

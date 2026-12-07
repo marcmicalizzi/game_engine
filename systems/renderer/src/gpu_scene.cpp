@@ -6712,9 +6712,12 @@ gfx::GroundDetailParams GpuScene::ground_detail_params() const noexcept {
 // water modules to find the terrain pixels just above its level by. A scene with none uploads
 // nothing and the resolve reads nothing.
 bool GpuScene::upload_water_shores(std::string* error) {
-  if (water_shores_.size != 0) gfx::destroy_buffer(*device_, water_shores_);
-  water_shores_ = gfx::BufferResource{};
+  for (gfx::BufferResource* b : {&water_shores_, &water_shores_walk_}) {
+    if (b->size != 0) gfx::destroy_buffer(*device_, *b);
+    *b = gfx::BufferResource{};
+  }
   water_shore_count_ = 0;
+  water_wet_mask_ = gfx::WetMask{};
   Vector<gfx::WaterShore> shores;
   Vector<gfx::WaterShore> banks;
   u32 bank_reference = ~0u;
@@ -6726,17 +6729,8 @@ bool GpuScene::upload_water_shores(std::string* error) {
     // frame (the tree has one), written after every body's as one tree.
     if (water.channel) {
       if (bank_reference == ~0u) bank_reference = i;
-      const gfx::InstanceDesc& here = data_->instances[i];
-      const gfx::InstanceDesc& ref = data_->instances[bank_reference];
-      // Where each stands: its cell on the 64 m grid plus its translation column, in f64.
-      const auto offset = [&](u32 r, i32 a, i32 b) {
-        return static_cast<f64>(a - b) * k_world_cell_m +
-               (static_cast<f64>(here.rows[r].w) - static_cast<f64>(ref.rows[r].w));
-      };
-      const f64 ox = offset(0, here.cell.x, ref.cell.x);
-      const f64 oy = offset(1, here.cell.y, ref.cell.y);
-      const f64 oz = offset(2, here.cell.z, ref.cell.z);
-      const f32 dx = static_cast<f32>(ox), dy = static_cast<f32>(oy), dz = static_cast<f32>(oz);
+      const Vec3 o = gfx::instance_offset_m(data_->instances[i], data_->instances[bank_reference]);
+      const f32 dx = o.x, dy = o.y, dz = o.z;
       for (gfx::WaterShore bank : water.banks) {
         bank.stretch_a = Vec4{bank.stretch_a.x + dx, bank.stretch_a.y + dz, bank.stretch_a.z + dy,
                               bank.stretch_a.w};
@@ -6804,9 +6798,28 @@ bool GpuScene::upload_water_shores(std::string* error) {
                     log::field("records", shores.size()));
   }
   if (shores.empty()) return true;
-  if (!gfx::upload_buffer(*device_, shores.data(), u64{shores.size()} * sizeof(gfx::WaterShore),
-                          k_storage, water_shores_, error))
+  // R324: the wet ground's mask after the records (gfx::build_wet_mask), in the banks' frame, else
+  // the first body's; `renderer.water.wet_mask=off` writes a header with no mask.
+  const u32 reference = bank_reference != ~0u ? bank_reference : shores[0].instance;
+  const WaterWetMask choice = water_wet_mask_tunable();
+  Vector<gfx::WetMaskBox> boxes;
+  Vector<u32> bits;
+  if (choice != WaterWetMask::Off) gfx::wet_mask_boxes(shores, data_->instances, reference, boxes);
+  gfx::build_wet_mask(boxes, reference, choice == WaterWetMask::Empty, water_wet_mask_, bits);
+  ENGINE_LOG_INFO(log_renderer, "water wet mask", log::field("width", water_wet_mask_.width),
+                  log::field("height", water_wet_mask_.height),
+                  log::field("cells_set", water_wet_mask_.cells_set),
+                  log::field("words", bits.size()));
+  Vector<u8> bytes;
+  gfx::shore_buffer_bytes(shores, water_wet_mask_, bits, bytes);
+  if (!gfx::upload_buffer(*device_, bytes.data(), bytes.size(), k_storage, water_shores_, error))
     return false;
+  if (choice == WaterWetMask::Cycle) {  // a measurement: a copy with no mask for the odd frames
+    gfx::shore_buffer_bytes(shores, gfx::WetMask{}, Vector<u32>{}, bytes);
+    if (!gfx::upload_buffer(*device_, bytes.data(), bytes.size(), k_storage, water_shores_walk_,
+                            error))
+      return false;
+  }
   water_shore_count_ = shores.size();
   return true;
 }
@@ -6919,8 +6932,10 @@ void GpuScene::destroy() noexcept {
   const gfx::Device& device = *device_;
   // A dynamic scene's `instances` and `pair_table` name one of its table sets, which own them.
   gfx::destroy_opacity_micromaps(device, micromaps_);
-  if (water_shores_.size != 0) gfx::destroy_buffer(device, water_shores_);
-  water_shores_ = gfx::BufferResource{};
+  for (gfx::BufferResource* b : {&water_shores_, &water_shores_walk_}) {
+    if (b->size != 0) gfx::destroy_buffer(device, *b);
+    *b = gfx::BufferResource{};
+  }
   water_shore_count_ = 0;
   if (water_surfaces_.size != 0) gfx::destroy_buffer(device, water_surfaces_);
   water_surfaces_ = gfx::BufferResource{};

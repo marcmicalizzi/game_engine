@@ -633,11 +633,17 @@ class GpuScene {
   u32 water_open_material() const noexcept { return water_open_material_; }
   // The wet band (water.md, "The shore"; roadmap S97): the scene's water bodies' gfx::WaterShore
   // records, one a body with a depth map and a wet_m, and their count — what
-  // ResolveParams::water_shores and water_shore_count carry; 0 and 0 for none.
-  u64 water_shores_address() const noexcept {
-    return water_shore_count_ != 0 ? water_shores_.address : 0u;
+  // ResolveParams::water_shores and water_shore_count carry; 0 and 0 for none. Under
+  // `renderer.water.wet_mask=cycle` (R324, a measurement) frame f reads a copy with no mask when
+  // (f / 8) % 2 is 1.
+  u64 water_shores_address(u64 frame_index = 0) const noexcept {
+    if (water_shore_count_ == 0) return 0u;
+    const bool walk = water_shores_walk_.size != 0 && (frame_index / 8u) % 2u == 1u;
+    return walk ? water_shores_walk_.address : water_shores_.address;
   }
   u32 water_shore_count() const noexcept { return water_shore_count_; }
+  // The wet ground's mask written after them (R324; gfx::WetMask): width 0 for none.
+  const gfx::WetMask& water_wet_mask() const noexcept { return water_wet_mask_; }
   // The water reflects the scene (R129; water_reflect.h): the plane a frame's mirrored caster
   // volume is fit to — the open body's level when the scene has one, else the level of the body
   // nearest `eye` (the distance from the eye to the body's depth map's square, or to its instance's
@@ -2567,6 +2573,8 @@ class GpuScene {
   u32 water_open_material_ = 0;
   gfx::BufferResource water_shores_;
   u32 water_shore_count_ = 0;
+  gfx::WetMask water_wet_mask_{};
+  gfx::BufferResource water_shores_walk_;  // `wet_mask=cycle`'s copy with no mask (R324)
   // The lifted water bodies (S100): their `gfx::WaterSurface`s, each one's arrival field, which
   // instance has which (~0u: none), and their deform records.
   gfx::BufferResource water_surfaces_;

@@ -476,6 +476,13 @@ R316's ranking, read again with the split: R299 (the bounce's read) stays first 
 
 **Captured beside the sweeps** (R316's owed `gb20x` read, `tools/gpu-pass-metrics.ps1 record -MetricsOnly`, 30 s from 200 s into the standing path, after the sweeps, in the same window; the clocks tied to the frame records within 0.4 ms). The word 0 on the default pipeline: the resolve 8.93 ms a frame at a median 16 % SM issue (14 to 17) and 21 % of the warp slots in flight (16 to 22), DRAM 2 %, every SM active (1,908 frames in the window). The water tier held (`sweep=-9`, the form): 3.63 ms at 18 % issue (15 to 20) and 20 % in flight (16 to 21), DRAM 4 % (2,904 frames). **Taking the tier out removes 59 % of the resolve's time and moves its issue by two points and its warps not at all**: what the rest of the resolve waits on is the same as what the tier waited on, so no part of the tier is a stall the others do not share, and R325's cut would return its time without changing the resolve's occupancy. (A capture's own watts, 438 and 444 W, are not a side of anything; a first word 0 capture held no frame, its pipeline compiled cold past the window, and was flown again.)
 
+## The wet ground's mask (R324, 2026-12-07)
+
+R319's first cut for what a dry pixel pays: the wet ground asked only where a record can reach. Built as [water.md](../subsystems/water.md#the-wet-grounds-mask) says (a bit a cell over the union of the shore records' boxes, after the records in their own buffer, read once a ground pixel before the walk; `renderer.water.wet_mask`, `on`), so `ResolveParams`, the sweep word and every layout but the shore buffer's tail are as they were. Two choices against R319's sketch: the grid covers **the records' boxes, not the terrain's extent** (a pixel outside every box is outside the grid and takes the zero without a read of a word), and **a tree node marks nothing** (its square only steers the walk; marking the root's would set every cell the streams cross).
+
+### What it returned
+
+Owed: the pairs below are filled from this row's flights.
 
 ## What this does not cover, and the next legs
 
