@@ -820,7 +820,10 @@ which by CMake's default compiles `/O2 /Ob1` (inline only what is marked so) and
 executables 1,337 to 644 MB, `engine-view` 62.9 to 43.5 MB, 3.8 GB of `.ilk` gone, the tree 24.5
 to 21.4 GB), no compile-time cost found, the 13 determinism and state-hash tests its author ran unmoved, and the bench rows the
 experiment lists. **Switching a tree to `full` recompiles the whole release preset** (the flags are
-in ccache's key), once.
+in ccache's key), once. **The apps link whole in every setting** (T258): what links the build
+stamp is linked `/INCREMENTAL:NO` in every MSVC configuration but Debug, so with `cmake` an app has
+no thunks and no `.ilk` (still `/OPT:NOREF,NOICF` under `/debug`), and a release build after a
+commit writes each app whole ([the gate](gate.md#the-budgets-first-and-carried-by-their-bytes)).
 
 ### The miscompile scan (T197)
 
@@ -829,7 +832,7 @@ compiler's own listings for the MSVC fault that `rocks`' pin found
 ([the page](../experiments/msvc-ob2-avx2-miscompile.md#the-search-as-a-tool) has what it reads, what
 a candidate is and what a run costs). **It runs weekly, and before and after a change of compiler
 or of the release flags** (`/Ob`, `/arch`, `ENGINE_MSVC_RELEASE_CODEGEN`'s default), on a built
-`msvc-release` tree; it is not a test and no gate waits for it. Its matcher is tested in every
+`msvc-release` tree; it is not a test and no gate waits for it. A change of the link alone (T258's `/INCREMENTAL:NO`) is not one: the scan reads the compiler's listings, which no link flag moves. Its matcher is tested in every
 suite (`tools.miscompile_scan`).
 ## The gate's wall clock (T77)
 

@@ -93,7 +93,7 @@ if ($v.PSObject.Properties['completes'] -and $v.completes -and $v.PSObject.Prope
 }
 # Budgets carried by their bytes from an earlier verdict (T252) are said too: no flight of this gate's.
 if ($v.PSObject.Properties['budgets'] -and $v.budgets -and $v.budgets.PSObject.Properties['carried_from'] -and $v.budgets.carried_from) {
-  "after-gate: $($v.batch)'s budgets were carried from $($v.budgets.carried_from) ($($v.budgets.carried_batch)): the same release engine-view and inputs, byte for byte"
+  "after-gate: $($v.batch)'s budgets were carried from $($v.budgets.carried_from) ($($v.budgets.carried_batch)): the same release engine-view and inputs, byte for byte past the build stamp (T258)"
 }
 # The binaries it installs are the gate worktree's, so that tree must be exactly the gated commit
 # (T217-H1): no tracked change, no untracked file git does not ignore, no unfinished merge.

@@ -717,21 +717,22 @@ foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine
   # dirty byte and the commit, cmake/WriteBuildStamp.cmake). What the linker derives from the whole
   # image (the time stamp, the checksum, the signature, the hash record) is a function of $Link, so
   # "another link" and "another commit" each move them as /Brepro would.
-  $newPe = { param([string]$Path, [byte]$Code, [string]$Commit, [bool]$Dirty, [int]$Link, [string]$Pdb = 'D:\t\engine-view.pdb')
+  $newPe = { param([string]$Path, [byte]$Code, [string]$Commit, [bool]$Dirty, [int]$Link, [string]$Pdb = 'D:\t\engine-view.pdb', [int]$StampSize = 48, [int]$Stamps = 1)
     $b = New-Object byte[] 0x800
     $put32 = { param($o, $v) [BitConverter]::GetBytes([uint32]$v).CopyTo($b, $o) }
     $put16 = { param($o, $v) [BitConverter]::GetBytes([uint16]$v).CopyTo($b, $o) }
     $b[0] = 0x4D; $b[1] = 0x5A; & $put32 0x3C 0x40
     [Text.Encoding]::ASCII.GetBytes("PE`0`0").CopyTo($b, 0x40)
-    & $put16 0x44 0x8664; & $put16 0x46 3; & $put32 0x48 (0x5F000000 + $Link); & $put16 0x54 0xF0; & $put16 0x56 0x22
+    & $put16 0x44 0x8664; & $put16 0x46 (2 + $Stamps); & $put32 0x48 (0x5F000000 + $Link); & $put16 0x54 0xF0; & $put16 0x56 0x22
     $opt = 0x58
     & $put16 $opt 0x20b; & $put32 ($opt + 64) (0x1000 + $Link); & $put32 ($opt + 108) 16
     & $put32 ($opt + 112 + 8 * 6) 0x2000; & $put32 ($opt + 112 + 8 * 6 + 4) 56
-    $sec = { param($i, $name, $va, $raw)
+    $sec = { param($i, $name, $va, $raw, $vsize = 0x200)
       $s = 0x148 + 40 * $i
       [Text.Encoding]::ASCII.GetBytes($name).CopyTo($b, $s)
-      & $put32 ($s + 8) 0x200; & $put32 ($s + 12) $va; & $put32 ($s + 16) 0x200; & $put32 ($s + 20) $raw }
-    & $sec 0 '.text' 0x1000 0x200; & $sec 1 '.rdata' 0x2000 0x400; & $sec 2 '.stamp' 0x3000 0x600
+      & $put32 ($s + 8) $vsize; & $put32 ($s + 12) $va; & $put32 ($s + 16) 0x200; & $put32 ($s + 20) $raw }
+    & $sec 0 '.text' 0x1000 0x200; & $sec 1 '.rdata' 0x2000 0x400; & $sec 2 '.stamp' 0x3000 0x600 $StampSize
+    if ($Stamps -gt 1) { & $sec 3 '.stamp' 0x4000 0x600 48 }
     for ($i = 0; $i -lt 0x200; $i++) { $b[0x200 + $i] = [byte](($Code + $i) % 251) }
     # Two debug entries at the start of .rdata: CodeView (2) at 0x440, the hash record (16) at 0x480.
     foreach ($e in @(@(0, 2, 0x440, 24 + $Pdb.Length + 1), @(1, 16, 0x480, 36))) {
@@ -741,7 +742,7 @@ foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine
     [Text.Encoding]::ASCII.GetBytes('RSDS').CopyTo($b, 0x440)
     for ($i = 0; $i -lt 20; $i++) { $b[0x444 + $i] = [byte](($Link * 7 + $i) % 256) }
     [Text.Encoding]::ASCII.GetBytes($Pdb).CopyTo($b, 0x458)
-    for ($i = 0; $i -lt 36; $i++) { $b[0x480 + $i] = [byte](($Link * 13 + $i) % 256) }
+    & $put32 0x480 32; for ($i = 0; $i -lt 32; $i++) { $b[0x484 + $i] = [byte](($Link * 13 + $i) % 256) }
     $b[0x600] = if ($Dirty) { [byte][char]'1' } else { [byte][char]'0' }
     [Text.Encoding]::ASCII.GetBytes($Commit).CopyTo($b, 0x601)
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Path) | Out-Null
@@ -767,6 +768,28 @@ foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine
   }
   Test-That 'a commit that changes one engine source gives another digest, and so does another tree''s PDB path (T258)' {
     $dg.source.Sha256 -ne $dg.page.Sha256 -and $dg.tree.Sha256 -ne $dg.link1.Sha256
+  }
+  # One byte changed beside each run the digest skips, or in the code, is another digest: the code's
+  # first and last byte, the COFF header's after its time stamp, the optional header's after its
+  # checksum, a debug entry's after its time stamp, the PDB path's first, the hash record's length,
+  # the last byte before the stamp's section and the first of its padding (its 49th).
+  $link1 = Join-Path $pe 'link1.exe'
+  $unmoved = @(foreach ($flipAt in 0x200, 0x3FF, 0x4C, 0x9C, 0x408, 0x458, 0x480, 0x5FF, 0x630) {
+      $flipBytes = [IO.File]::ReadAllBytes($link1); $flipBytes[$flipAt] = $flipBytes[$flipAt] -bxor 0x5A
+      $flipPath = Join-Path $pe "flip-$flipAt.exe"; [IO.File]::WriteAllBytes($flipPath, $flipBytes)
+      $flipDigest = Get-BinaryDigest -Path $flipPath
+      if ($flipDigest.Form -ne 'pe-past-stamp' -or $flipDigest.Sha256 -eq $dg.link1.Sha256) { $flipAt } })
+  Test-That 'one byte changed beside each field the digest skips, or in the code, is another digest (T258)' { $unmoved.Count -eq 0 }
+  # A stamp that is not the one 48-byte section the build writes skips nothing: the file as it is.
+  & $newPe (Join-Path $pe 'wide1.exe') 7 $commitA $false 1 -StampSize 0x200
+  & $newPe (Join-Path $pe 'wide2.exe') 7 $commitA $false 2 -StampSize 0x200
+  & $newPe (Join-Path $pe 'twice.exe') 7 $commitA $false 1 -Stamps 2
+  [IO.File]::WriteAllBytes((Join-Path $pe 'cut.exe'), [IO.File]::ReadAllBytes($link1)[0..0x41F])
+  $odd = @{}
+  foreach ($oddName in 'wide1', 'wide2', 'twice', 'cut') { $odd[$oddName] = Get-BinaryDigest -Path (Join-Path $pe "$oddName.exe") }
+  Test-That 'a .stamp of another size, two of them, or a cut image is hashed as it is, naming no stamp (T258)' {
+    @($odd.Values | Where-Object { $_.Form -ne 'bytes' -or $_.Stamp -ne '' }).Count -eq 0 -and $odd.wide1.Sha256 -ne $odd.wide2.Sha256 -and
+      @(foreach ($oddName in $odd.Keys) { if ($odd[$oddName].Sha256 -ne (Get-FileHash -LiteralPath (Join-Path $pe "$oddName.exe") -Algorithm SHA256).Hash.ToLowerInvariant()) { $oddName } }).Count -eq 0
   }
   Test-That 'a file that is no PE image is its plain SHA-256 and names no stamp (T258)' {
     $plain.Form -eq 'bytes' -and $plain.Stamp -eq '' -and

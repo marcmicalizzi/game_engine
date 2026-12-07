@@ -263,7 +263,7 @@ them, and its follow-up flew them at 09:58 beside another project's build, twice
   `carried`.
 - **Carried by bytes.** `budgets.inputs` records a SHA-256 of everything a flight is a function of
   (`Get-BudgetInputs`, `tools/lib/Gate.psm1`): the release `engine-view` and every library beside
-  it; the budget file less its `occupancy` list (the occupancy step's, which decides nothing, so an
+  it, each read past its build stamp ("What the bytes are in practice", below); the budget file less its `occupancy` list (the occupancy step's, which decides nothing, so an
   edit to it voids no carry; keyed by the rest as compact JSON); the judge (`tools/frame-budget.ps1`, `tools/lib/FrameBudget.psm1`, and the
   watts sampler it imports, `tools/lib/BoardPower.psm1`, whose report column is in a verdict); each
   run's scene and camera path and every file a scene names, followed through the JSON and glTF
@@ -271,7 +271,8 @@ them, and its follow-up flew them at 09:58 beside another project's build, twice
   `prepare` tool; and the adapter and driver `nvidia-smi` names, with the Windows session's state
   (locked or unlocked, a `LogonUI` process as `foundation/bench` reads it), which selects the
   budget rows a run is judged by ([bench](../subsystems/bench.md)). Keys are paths under the gate
-  worktree, so another worktree of the same bytes gives the same `digest`. Before it flies, a gate
+  worktree, so its own path is in no key; it is still in a release app's bytes (the PDB's absolute
+  path), so until T315 another worktree of the same commit gives another `digest`. Before it flies, a gate
   or a `-Completes` looks through every `*-gate.verdict*.json` in its `-Logs` (and the verdict
   `-Completes` names) for the newest whose budgets were **decided** over the same digest, and
   carries that state: nothing is flown, `budgets.carried_from` and `sources.budgets` name the
@@ -311,13 +312,16 @@ them, and its follow-up flew them at 09:58 beside another project's build, twice
     fields and its hash record (its hash reads more than the image; the PDB is the likely input),
     so it bought nothing.
   - **The digest reads past the stamp** (`Get-BinaryDigest`, `tools/lib/Gate.psm1`): a PE image is
-    hashed with the `.stamp` section zeroed, and with what the linker derives from the whole image,
-    so moves with the stamp: the COFF time stamp, the checksum, each debug entry's time stamp, the
-    CodeView GUID and age, the reproducible link's hash record, and the export and resource
-    directories' time stamps. The code, the data, the imports, the PDB's path and every other
-    byte are hashed as they are, so a change to one engine source is another digest (and so,
-    until T315, is another worktree: the PDB's path is absolute). A file that
-    is no PE image (an ELF, a stand-in) is its plain SHA-256; the budgets fly on Windows.
+    hashed with the `.stamp` section's 48 bytes zeroed, and with what the linker derives from the
+    whole image, so moves with the stamp: the COFF time stamp, the checksum, each debug entry's time
+    stamp, the CodeView GUID and age, a reproducible link's 32-byte hash, and the export and
+    resource directories' time stamps, each found through the image's own tables and checked to lie
+    inside the file. The code, the data, the imports, the PDB's path, the stamp section's padding
+    and every other byte are hashed as they are, so a change to one engine source is another digest
+    (and so, until T315, is another worktree: the PDB's path is absolute). An image whose stamp is
+    not one `.stamp` section of exactly 48 bytes, or whose headers do not hold their own tables, is
+    hashed as it is, and so is a file that is no PE image (an ELF, a stand-in): what is skipped
+    never grows past what the build stamp writes. The budgets fly on Windows.
 
   Shown on 2026-12-06 in one worktree's `msvc-release` (`engine-view.exe`, 69,080,064 bytes; the
   incremental link had made it 85.4 MB): two whole links of one commit differed in five bytes (the
