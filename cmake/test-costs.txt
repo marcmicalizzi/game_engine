@@ -90,6 +90,7 @@ engine_view game_sound_view_tests.cpp 52  # b86-msvc-debug
 engine_view ring_forms_view_tests.cpp 42  # b86-msvc-debug
 engine_view game_view_tests.cpp 32  # b86-msvc-debug
 engine_view walk_water_view_tests.cpp 25  # b86-msvc-debug
+engine_view listen_view_tests.cpp 25  # b87-T241 msvc-debug, titanxp tier, no lock wait
 engine_view player_gait_tests.cpp 23  # b86-msvc-debug
 engine_view walk_ruins_view_tests.cpp 23  # b86-msvc-debug
 engine_view replay_ground_tests.cpp 22  # b86-msvc-debug
@@ -108,6 +109,7 @@ engine_view game_hud_tests.cpp 8  # b86-msvc-debug
 engine_view live_water_lod_tests.cpp 6  # b86-msvc-debug
 engine_view wind_view_tests.cpp 3  # b86-msvc-debug
 engine_view game_runner_tests.cpp 2  # b86-msvc-debug
+engine_view camera_door_tests.cpp 2  # b87-T241 msvc-debug
 engine_view anim_lod_tests.cpp 1  # b86-msvc-debug
 engine_view anim_visibility_view_tests.cpp 1  # b86-msvc-debug
 engine_view crash_view_tests.cpp 1  # b86-msvc-debug
