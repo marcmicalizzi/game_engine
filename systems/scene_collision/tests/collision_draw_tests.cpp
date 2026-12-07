@@ -5,6 +5,7 @@
 
 #include <domain/geometry/cluster_lod.h>
 #include <domain/gfx/device.h>
+#include <domain/gfx/test_profile.h>
 #include <domain/physics/physics.h>
 #include <domain/scene_gen/scene_gen.h>
 #include <systems/renderer/capture.h>
@@ -21,6 +22,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <string>
+#include <string_view>
 
 using namespace engine;
 using namespace engine::scene_collision;
@@ -184,15 +186,31 @@ TEST_CASE("scene_collision: the draw's budget drops the farthest tile first") {
 
 namespace {
 
+// The case's device, opened as a test's device profile asks (domain/gfx/test_profile.h; roadmap
+// W295): a machine with none skips the case, a profile that yields none fails it, and the device
+// that opens is held to lack every row the profile removes, so the case cannot pass on that tier
+// as the card it is (until 2026-12-06 it opened `gfx::DeviceOptions{}` and did).
 struct Gpu {
   gfx::Device device;
   std::string why;
   bool ok = false;
   Gpu() {
+    gfx::DeviceOptions options;
+    options.overrides = gfx::test_device_overrides();
     std::string error;
-    if (!device.create(gfx::DeviceOptions{}, &error)) {
+    if (!device.create(options, &error)) {
+      if (!options.overrides.empty()) {
+        FAIL_CHECK("the test's device profile asked for a device and got none: " << error);
+      }
       why = "no Vulkan device: " + error;
       return;
+    }
+    for (const std::string& absent : options.overrides.absent) {
+      for (const gfx::DeviceRequirement& row : device.requirements()) {
+        if (std::string_view(row.name) != absent) continue;
+        CHECK_MESSAGE(!row.pass,
+                      "the device opened with " << absent << ", which the test's profile removes");
+      }
     }
     if (!device.features().buffer_int64_atomics) {
       why = std::string(device.adapter().name) + " has no 64-bit buffer atomics";

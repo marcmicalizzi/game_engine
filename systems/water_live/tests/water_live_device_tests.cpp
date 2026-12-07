@@ -7,6 +7,8 @@
 // perturbation (it is contractive in L1), so what single precision adds is at most about one ulp
 // of relative error per step, and after S steps at most S x 2^-23 of the water involved; where a
 // reference bound is a count of double's ulps it is scaled by 2^29.
+#include "test_device.h"
+
 #include <domain/gfx/device.h>
 #include <domain/water_state/water_state.h>
 #include <systems/water_live/water_live.h>
@@ -39,13 +41,7 @@ constexpr f32 k_no_limit = std::numeric_limits<f32>::infinity();
 
 std::string ops_name(Ops ops) { return ops == Ops::fixed ? "fixed" : "native"; }
 
-// A device for one case; a machine with none skips it.
-bool open_device(gfx::Device& device) {
-  std::string error;
-  if (device.create(gfx::DeviceOptions{}, &error)) return true;
-  MESSAGE("no Vulkan device: " << error);
-  return false;
-}
+using water_live_test::open_device;
 
 u32 mix(u32 x, u32 y) {
   u32 h = x * 0x9e3779b1u ^ (y + 0x7f4a7c15u) * 0x85ebca77u;

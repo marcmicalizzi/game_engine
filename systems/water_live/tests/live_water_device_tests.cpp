@@ -3,6 +3,8 @@
 // its own at the top, the submission, `commit` — the way engine-view adapts the renderer's frame
 // step, and holds the state to the reference, to itself and to the same ticks handed over at
 // another frame rate.
+#include "test_device.h"
+
 #include <core/memory/memory.h>
 #include <domain/gfx/commands.h>
 #include <domain/gfx/device.h>
@@ -26,12 +28,7 @@ namespace {
 
 constexpr f64 k_ulp_f32 = 1.0 / 16777216.0;  // 2^-24, as water_live_device_tests.cpp argues
 
-bool open_device(gfx::Device& device) {
-  std::string error;
-  if (device.create(gfx::DeviceOptions{}, &error)) return true;
-  MESSAGE("no Vulkan device: " << error);
-  return false;
-}
+using water_live_test::open_device;
 
 // A dam break in a closed basin over a box: 48 x 24 cells of 0.25 m, water 0.6 m deep over the
 // western third, a box 0.3 m high in the east.

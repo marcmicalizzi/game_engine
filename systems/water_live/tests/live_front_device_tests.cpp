@@ -4,6 +4,7 @@
 // measured as the reference's is in live_front_tests.cpp, by the rule as built and by the fresh
 // front's candidate from the same states.
 #include "live_front.h"
+#include "test_device.h"
 
 #include <domain/gfx/commands.h>
 #include <domain/gfx/device.h>
@@ -20,12 +21,7 @@ using namespace engine::live_front;
 
 namespace {
 
-bool open_device(gfx::Device& device) {
-  std::string error;
-  if (device.create(gfx::DeviceOptions{}, &error)) return true;
-  MESSAGE("no Vulkan device: " << error);
-  return false;
-}
+using water_live_test::open_device;
 
 // `ticks` frames of one tick each over `d` on the card, each frame's state read back and measured
 // by every one of `measures`.
