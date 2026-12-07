@@ -4,7 +4,7 @@
 // measured as the reference's is in live_front_tests.cpp, by the rule as built and by the fresh
 // front's candidate from the same states.
 #include "live_front.h"
-#include "test_device.h"
+#include "water_live_test_device.h"
 
 #include <domain/gfx/commands.h>
 #include <domain/gfx/device.h>

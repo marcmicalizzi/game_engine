@@ -1,11 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W295",
-  "reason": "W295 with T281 and W288: the two modules' device cases now open through the test profile, and their pages say which cases run under titanxp, that they pass there, and what the profile still does not stand in for",
+  "reason": "W295 with T281 and W288: the two modules' device cases now open through the test profile, and their pages say which cases ran under titanxp by hand, that they passed there, that the merge's weaker-card leg does not run the two parts yet (T317), and what the profile still does not stand in for",
   "date": "2026-12-06",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/scene_collision.md": 375,
-    "page:docs/subsystems/water_live.md": 622
+    "page:docs/subsystems/scene_collision.md": 531,
+    "page:docs/subsystems/water_live.md": 885
   }
 }

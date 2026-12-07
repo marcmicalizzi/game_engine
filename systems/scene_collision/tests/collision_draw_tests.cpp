@@ -189,7 +189,9 @@ namespace {
 // The case's device, opened as a test's device profile asks (domain/gfx/test_profile.h; roadmap
 // W295): a machine with none skips the case, a profile that yields none fails it, and the device
 // that opens is held to lack every row the profile removes, so the case cannot pass on that tier
-// as the card it is (until 2026-12-06 it opened `gfx::DeviceOptions{}` and did).
+// as the card it is (until 2026-12-06 it opened `gfx::DeviceOptions{}` and did). Where no profile
+// is set the check asserts nothing: only a run that sets one holds it, and the merge's weaker-card
+// leg does not run `scene_collision.gpu` yet (T317).
 struct Gpu {
   gfx::Device device;
   std::string why;

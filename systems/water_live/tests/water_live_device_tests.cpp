@@ -7,7 +7,7 @@
 // perturbation (it is contractive in L1), so what single precision adds is at most about one ulp
 // of relative error per step, and after S steps at most S x 2^-23 of the water involved; where a
 // reference bound is a count of double's ulps it is scaled by 2^29.
-#include "test_device.h"
+#include "water_live_test_device.h"
 
 #include <domain/gfx/device.h>
 #include <domain/water_state/water_state.h>
