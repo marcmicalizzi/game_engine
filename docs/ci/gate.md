@@ -319,6 +319,13 @@ them, and its follow-up flew them at 09:58 beside another project's build, twice
     until T315, is another worktree: the PDB's path is absolute). A file that
     is no PE image (an ELF, a stand-in) is its plain SHA-256; the budgets fly on Windows.
 
+  Shown on 2026-12-06 in one worktree's `msvc-release` (`engine-view.exe`, 69,080,064 bytes; the
+  incremental link had made it 85.4 MB): two whole links of one commit differed in five bytes (the
+  COFF time stamp, three debug entries' time stamps, the CodeView age; the PDB was reused, so its
+  GUID stayed), a build two commits on that changed only scripts, tests and pages differed in
+  those and the stamp's 40 bytes, and all three had one digest, as did `engine-content.exe`'s.
+  The stand-in cases in `tools.gate` hold the same three promises over images written by the test.
+
   What a binary tells of its commit is unchanged: `engine-view --version`, the report's `build`,
   the crash record and every other app's `--version` read the stamp as before, and the verdict's
   `budgets.inputs.stamps` names the commit each binary of the digest was built from (outside the
