@@ -232,7 +232,10 @@ the checkout. The optional `bake_level` depth output leaves existing atlas bytes
 The `sward` placement generator reads `SwardPlacements`: a bounded tile window, 1/2 m cells,
 the mask's **palette** layer index, and ascending density families of near/card mesh paths.
 The same cooked `TerrainMaskPaint` is the runtime density field. Ring 1 picks a class by
-cell hash; ring 0 and a whole read draw the class above, thinned in the cell (G272).
+cell hash; ring 0 and a whole read draw the class above, thinned in the cell (G272), and a 1 m
+cell a painted edge crosses draws the class at its densest point with a feathered line across
+its square, fit to the paint at nine points (G278, bit 7 of `Placement::handoff`, its card
+thinned evenly to the line's mean; [grass sward](../experiments/grass-sward.md#a-painted-edge-that-is-not-the-cell-grid)).
 The finite lattice gives collision-free nonzero u32 IDs; windows exceeding that ID space
 are refused. **Ring 0 places each patch twice** (G136, 2026-11-08): its near form, named
 `k_handoff_near`, and after every near form its card, `k_handoff_far`, at the same place and turn

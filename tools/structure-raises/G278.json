@@ -1,10 +1,12 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "G278",
-  "reason": "G278's section on the painted edge: the shape, its code, where it applies, what holds it, on the sward's own page",
+  "reason": "G278's section on the painted edge on the sward's own page, and its reader's mends: the band word's layout on renderer.md, the edge placement on flora.md, what holds the shader and what is owed",
   "date": "2026-12-07",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/experiments/grass-sward.md": 5817
+    "page:docs/subsystems/renderer.md": 25,
+    "page:docs/subsystems/flora.md": 318,
+    "page:docs/experiments/grass-sward.md": 6713
   }
 }

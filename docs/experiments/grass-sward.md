@@ -1327,7 +1327,18 @@ evenly is 0.197; with `fit_edge`'s call taken out there are no edges and it is 0
 fails. Most of what is left is the feather's: that mask's ramp is a metre wide, the shape's half a
 metre, the walked meadow's mask half a metre. On the card (`handoff_tests.cpp`) the patch's pixels
 left and right of the picture's middle are 210 and 173 at an even code 15, 96 and 253 laid along
-its +x, and 288 and 66 laid and turned half a turn, read whole and streamed alike; the CPU mirror is
-`scene_gen::edge_share` to the bit at every code. Two pins moved, both a whole read of the forms'
-graded fixture, whose words wrap from 255 to a few tens between points: those wraps are hard edges
-now, drawn from class d (`sward_forms_tests.cpp`); the far ring's did not.
+its +x, and 288 and 66 laid and turned half a turn, read whole and streamed alike (the same counts
+on the baseline tier). The two C++ forms are held to the bit: `gfx::handoff_density_at` is
+`scene_gen::edge_share` at every code over a 32 x 32 of the square. **The shader's form is held by
+direction only**: the device case asks which half of the picture keeps more, not the line's place
+or its feather, so a slip in `scene.slang`'s arithmetic that leaves the kept side where it is would
+pass it. Two pins moved, the whole read's and the inner ring's of the forms' graded fixture, whose
+words wrap from 255 to a few tens between points: those wraps are hard edges now, drawn from class
+d (`sward_forms_tests.cpp`); the far ring's did not, since ring 1 never reads the nine points. The
+pins hash a placement's byte but not its turn, so the quarter turn `fit_edge` chooses is held by the
+edge case's distance alone.
+
+**Owed when the branch was read** (2026-12-07): the two pins on Clang 18 and GCC 13 (the join's
+containers; the first leg's stopped at the edge case's compile), the walked meadow's cost as three
+interleaved pairs (not flown), the three poses' before and after (flown, not yet looked at), and the
+owner's walk along the trail's edge. G277 was not reached.

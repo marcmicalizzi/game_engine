@@ -7257,8 +7257,8 @@ fade in.**
   (`Placement::handoff`, carried by `SceneInstance::handoff`); the next ring places the card alone,
   with no role, and the rings past it nothing, as before ([flora](flora.md#grass-sward-g90)).
 - **A band per instance.** An instance with a role carries it in `InstanceDesc::flags` bits 8-9
-  and the band `[from, to)` in the record's last spare word (`InstanceDesc::band`: `to` and the
-  width in cm and G272's density share, grass-sward.md's "The share"), set from
+  and the band `[from, to)` in the record's last spare word (`InstanceDesc::band`: `to` in cm, the
+  width in 2 cm steps, G272's density share, grass-sward.md's "The share", and G278's edge), set from
   `renderer.flora.sward_near_m` (25 m) and `renderer.flora.sward_fade_m` (8 m): `[21, 29)` m by
   default. The record is still 96 bytes.
 - **The cull pass draws each form only on its side** (`cluster_cull.slang`, `handoff_outside` in
