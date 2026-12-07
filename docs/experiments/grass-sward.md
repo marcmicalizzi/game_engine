@@ -1316,3 +1316,18 @@ not a paint:
 
 Nothing is cooked again: the patches are the same bytes and `k_sward_version` stays 10. What moves
 is the placement (an edge cell's class, its turn, its code and its bit) and the band word's layout.
+
+### What holds it
+
+MSVC, 2026-12-06: a field painted full west of a line climbing 0.6 m east a metre north and bare
+east of it, on a mask of whole metres (`sward_tests.cpp`): of the 101 cells the line crosses, 103
+cells are edges (the nine points see crossings the corners miss), and the drawn density's mean
+distance from the paint over them, 16 x 16 a cell, is 0.108 where the cells' mean paint drawn
+evenly is 0.197; with `fit_edge`'s call taken out there are no edges and it is 0.198, and the case
+fails. Most of what is left is the feather's: that mask's ramp is a metre wide, the shape's half a
+metre, the walked meadow's mask half a metre. On the card (`handoff_tests.cpp`) the patch's pixels
+left and right of the picture's middle are 210 and 173 at an even code 15, 96 and 253 laid along
+its +x, and 288 and 66 laid and turned half a turn, read whole and streamed alike; the CPU mirror is
+`scene_gen::edge_share` to the bit at every code. Two pins moved, both a whole read of the forms'
+graded fixture, whose words wrap from 255 to a few tens between points: those wraps are hard edges
+now, drawn from class d (`sward_forms_tests.cpp`); the far ring's did not.

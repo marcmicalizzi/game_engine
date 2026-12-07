@@ -412,7 +412,7 @@ TEST_CASE("sward forms: an entry naming no forms and no forbs places by its clas
   }
   CHECK(used == 0x54u);  // b and c over the field's densities, d at its wraps' edges (G278)
   CHECK(thinned > out.instances.size() / 2);  // a cell at a class's own density is the rare one
-  CHECK(pin_of(out) == 16708175952886463354ull);
+  CHECK(pin_of(out) == 9571026812743420168ull);
 }
 
 TEST_CASE("sward forms: a wet cell grows a tall tussock and a steep dry one a short form") {
@@ -1048,7 +1048,7 @@ TEST_CASE("meadow: the covers and a tile's community are the same bits on every 
   // for G278 (MSVC, 2026-12-06): the graded words' wraps are edges, drawn from their densest
   // point's class with a line across the cell (was 5066347253693676352).
   Meadow sloped(&rising, p, 120, true);
-  CHECK(pin_of(sloped.tile(0)) == 5066347253693676352ull);
+  CHECK(pin_of(sloped.tile(0)) == 5023789660012327226ull);
   CHECK(pin_of(sloped.tile(1)) ==
         18266861944754905536ull);  // the far ring: the cards and the far forms
   Meadow valley_floor(&valley, p);

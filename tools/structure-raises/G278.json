@@ -1,10 +1,10 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "G278",
-  "reason": "G278's section on the painted edge: the shape, its code, where it applies, what holds it and what it costs, on the sward's own page",
+  "reason": "G278's section on the painted edge: the shape, its code, where it applies, what holds it, on the sward's own page",
   "date": "2026-12-07",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/experiments/grass-sward.md": 4646
+    "page:docs/experiments/grass-sward.md": 5817
   }
 }
