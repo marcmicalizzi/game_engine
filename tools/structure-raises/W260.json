@@ -1,11 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W260",
-  "reason": "W260 (ADR-0086): water_state.md's step and cases say where the film's push enters, capped at one cell's width, with pointers to steep-slope-form.md, and its measured figures are re-read with the push or marked as from before it; water_live.md's scheme list names the push and its cap on the card and its cases list the riser case that holds the card past the cap, and its manning line says what the card does on the hollow with the push (two sub-steps on about half its ticks)",
+  "reason": "W260 (ADR-0086): water_state.md's step and cases say where the film's push enters, capped at one cell's width, with pointers to steep-slope-form.md, and its measured figures are re-read with the push or marked as from before it; water_live.md's scheme list names the push and its cap on the card, its cases list the riser case that holds the card past the cap with the bound's reason, and its manning line says what the card does on the hollow with the push (two sub-steps on about half its ticks)",
   "date": "2026-12-06",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/water_live.md": 1238,
+    "page:docs/subsystems/water_live.md": 1412,
     "page:docs/subsystems/water_state.md": 1497
   }
 }
