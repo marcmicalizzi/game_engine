@@ -1,10 +1,12 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R327",
-  "reason": "R327: the page records the bounce's counts in the record (section 13), the grove's check against the log in debug and release, and the forest's stand still owed",
+  "reason": "R327: the page records the bounce's counts in the record (section 13), the grove's check against the log in debug and release, and the forest's stand still owed; the reader's lines for the record's gi (version 32) and the summary's gi (26) in apps.md's list of record fields, and what the passes counted now reaching the frame's record in renderer.md",
   "date": "2026-12-07",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/experiments/frame-waits-on-the-card.md": 3715
+    "page:docs/subsystems/renderer.md": 473,
+    "page:docs/subsystems/apps.md": 917,
+    "page:docs/experiments/frame-waits-on-the-card.md": 3921
   }
 }

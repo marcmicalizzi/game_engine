@@ -3305,7 +3305,11 @@ reproduces the stage-1 read, so every lever was judged on its own against the re
   cleared for the next frame; `renderer.gi.log` writes them as one log line a frame
   (`--log info`: a record must pass the global level and its category's both, so
   `--log warn,renderer=info` prints nothing at info, which stage 4 found), which is how a walk's
-  fill is read.
+  fill is read. Only a frame that ran the passes copied its words (its slot keeps the cache's count
+  it ran to, `slot_gi_frame_`), so only its words are folded: they reach that frame's own record
+  beside its zones (`FrameStats::gi`, the record's `gi`, version 32; R327), a frame that ran none
+  folds nothing and its record carries `null`, and the line's `counted` names the frame the words
+  are of, its `frame` being the cache's count at the fold, ahead of it by the frames in flight.
 **What it costs, and why it is off.** On the owner's v25 walk at 3840×2160 (`msvc-release`, median
 of 301 frames, a shared machine; [the page](../experiments/gi-cache-2026-11-07.md#the-v25-walk-at-38402160-what-it-costs-and-what-it-looks-like)):
 the sample pass is 1.62 ms under `sky` and 3.88 under `bounce`, the fold 0.01, and **the read adds
