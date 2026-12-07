@@ -205,7 +205,8 @@ struct Gpu {
       why = "no Vulkan device: " + error;
       return;
     }
-    for (const std::string& absent : options.overrides.absent) {
+    // The profile asked of gfx again, not `options`: a Gpu that dropped the line above must fail.
+    for (const std::string& absent : gfx::test_device_overrides().absent) {
       for (const gfx::DeviceRequirement& row : device.requirements()) {
         if (std::string_view(row.name) != absent) continue;
         CHECK_MESSAGE(!row.pass,
