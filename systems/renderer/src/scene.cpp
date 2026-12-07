@@ -3593,7 +3593,7 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
   // The sky's wind field (W215; wind_places.h, `check_scene_wind_field`): everything the schema
   // refuses, so a file the load accepts is one its first frame can build.
   if (out.sky.has_value() && out.sky->wind.has_value() && out.sky->wind->field.has_value() &&
-      !check_scene_wind_field(*out.sky->wind->field, out, path, error))
+      !check_scene_wind_field(*out.sky->wind->field, out, path, error, &out.wind_sized))
     return false;
   return true;
 }
@@ -4160,6 +4160,7 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   out.dynamic = world_is_dynamic(resolved.world, !out.streamed.empty());
   out.sky = resolved.sky;
   out.wind = resolved.wind;
+  out.wind_sized = resolved.wind_sized;
   out.medium = resolved.medium;
   out.props = resolved.props;
   out.fires = resolved.fires;

@@ -38,8 +38,9 @@ tunables::Int wind_field_memory_mib{
     "The most memory a scene's wind field's runners hold while they build (W297), MiB: a field "
     "starts as many of renderer.wind.field_workers as this holds at 52 bytes a cell of its plan's "
     "largest sector grid, never fewer than one, and warns once when it starts fewer. 2048 keeps "
-    "the default four on the city fixture (440 MiB a runner) and two at the build's ceiling (793 "
-    "MiB); 16384, the most it takes, is 20 runners at the ceiling. Read at the field's start"};
+    "the default four on the city fixture (439 MiB a runner) and two at the build's ceiling (793 "
+    "MiB); 16384, the most it takes, is 20 runners at the ceiling, so no setting reaches the 29.5 "
+    "to 53 GB that 64 runners held before the budget. Read at the field's start"};
 tunables::Int wind_field_keep{
     "renderer.wind.field_keep", 64, 1, 512,
     "The most wind field tiles kept round the eye (W277): only the nearest this many are built, "
@@ -128,7 +129,7 @@ bool read_scene_wind_field(const scene::WindField& field, const std::string& pat
 }
 
 bool check_scene_wind_field(const scene::WindField& field, const SceneDesc& desc,
-                            const std::string& path, std::string& error) {
+                            const std::string& path, std::string& error, WindFieldSized* sized) {
   WindFieldOptIn opt_in;
   if (!wind_field_numbers(field, path, opt_in, error)) return false;
   Vector<gfx::WindFieldBox> boxes;
@@ -147,8 +148,13 @@ bool check_scene_wind_field(const scene::WindField& field, const SceneDesc& desc
     error = path + ": " + error;
     return false;
   }
+  // The largest grid, as the field's start would take it (a builder that cannot size a grid at
+  // the build's ceiling), kept for the start (W297).
+  u64 largest = 0;
   for (u32 t = 0; t < tiles.size(); ++t) {
     const u64 cells = builder->sector_cells != nullptr ? builder->sector_cells(tiles[t]) : 0u;
+    largest =
+        std::max(largest, builder->sector_cells != nullptr ? cells : tiles[t].max_sector_cells);
     if (cells > tiles[t].max_sector_cells) {
       error =
           field_of(path, "") + ": its tallest box makes a sector's grid of " +
@@ -162,6 +168,9 @@ bool check_scene_wind_field(const scene::WindField& field, const SceneDesc& desc
       return false;
     }
   }
+  if (sized != nullptr)
+    *sized =
+        WindFieldSized{largest, static_cast<u32>(boxes.size()), static_cast<u32>(tiles.size())};
   return true;
 }
 
@@ -585,14 +594,21 @@ bool WindPlaces::start(const SceneData& data, const WindFieldOptIn& opt_in, std:
   side_m_ = descs_[0].cell_m * descs_[0].nx;
   // **The runners the budget holds** (W297; wind_field.md, "What the runners may hold"): a runner
   // holds one sector's grid at a time, so its peak is the plan's largest grid at 52 bytes a cell
-  // (sized without building, as the load's check sizes it; a builder that cannot size one is
-  // taken at the build's ceiling), and the runners started are as many of those asked as the
-  // budget holds, at least one. Read once, here.
+  // (sized without building; a builder that cannot size one is taken at the build's ceiling), and
+  // the runners started are as many of those asked as the budget holds, at least one. Read once,
+  // here. **The load has sized it already** (`check_scene_wind_field`), so a plan of as many boxes
+  // and tiles as the load's takes its figure and sizes nothing on the frame's thread; only a
+  // scene the load did not check (made by hand) is sized here.
+  const WindFieldSized* sized = config.sized;
+  config_.sized = nullptr;
   largest_cells_ = 0;
-  for (const gfx::WindFieldBuildDesc& d : descs_)
-    largest_cells_ =
-        std::max(largest_cells_, builder_->sector_cells != nullptr ? builder_->sector_cells(d)
-                                                                   : d.max_sector_cells);
+  if (sized != nullptr && sized->boxes != 0 && sized->boxes == boxes_.size() && sized->tiles == n)
+    largest_cells_ = sized->largest_sector_cells;
+  else
+    for (const gfx::WindFieldBuildDesc& d : descs_)
+      largest_cells_ =
+          std::max(largest_cells_, builder_->sector_cells != nullptr ? builder_->sector_cells(d)
+                                                                     : d.max_sector_cells);
   const u32 asked = std::clamp(config.workers, 1u, k_wind_runners_max);
   config_.workers = wind_field_runners(asked, config.memory_bytes, largest_cells_);
   if (config_.workers < asked)
@@ -884,6 +900,7 @@ void GpuScene::wind_places_frame(f64 sky_time_s, f64 world_time_s, const gfx::Wi
     config.keep = static_cast<u32>(wind_field_keep.get());
     config.await_eye = true;
     config.memory_bytes = static_cast<u64>(wind_field_memory_mib.get()) << 20;
+    config.sized = &data_->wind_sized;  // the load's sizing (W297)
     if (!read_scene_wind_field(*data_->sky->wind->field, "the scene", opt_in, error) ||
         !wind_places_->start(*data_, opt_in, &error, config))
       wind_places_->fail(error);

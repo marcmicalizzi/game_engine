@@ -41,6 +41,7 @@ namespace engine::renderer {
 
 struct SceneData;
 struct SceneDesc;
+struct WindFieldSized;
 
 // The world seconds the trees take to go from the free wind to their place's when the tile arrives.
 inline constexpr f64 k_wind_place_ease_s = 2.0;
@@ -77,9 +78,11 @@ bool read_scene_wind_field(const scene::WindField& field, const std::string& pat
 // says is refused: the numbers, then the tile the scene's declared boxes make (a box at all, at
 // most `k_wind_place_max_cells` a side), then the builder, then the largest sector grid the build
 // would solve against `gfx::k_wind_field_max_sector_cells`, the sentence naming both. A file that
-// passes is one the first frame can start.
+// passes is one the first frame can start. `sized`, where given, keeps what the sizing found
+// (scene.h, `WindFieldSized`), so the field's start sizes nothing the load sized (W297).
 bool check_scene_wind_field(const scene::WindField& field, const SceneDesc& desc,
-                            const std::string& path, std::string& error);
+                            const std::string& path, std::string& error,
+                            WindFieldSized* sized = nullptr);
 
 // A point of an instance's mesh space in the world, in f64 from its cell and its rows (ADR-0053).
 WorldPos wind_place_of(const gfx::InstanceDesc& d, Vec3 p) noexcept;
@@ -150,17 +153,23 @@ struct WindPlacesConfig {
   // **The runners' memory budget** (W297; wind_field.md, "What the runners may hold"), bytes: the
   // GPU scene fills it from `renderer.wind.field_memory_mib`; the default, no bound, is the cases'.
   u64 memory_bytes = ~u64{0};
+  // **The plan as the load sized it** (W297; scene.h, `WindFieldSized`), read during `start` only:
+  // where it planned as many boxes and tiles as the start does, its largest grid is taken and no
+  // tile is sized again; else (null, a scene made by hand, a load that kept other boxes) the start
+  // sizes every tile.
+  const WindFieldSized* sized = nullptr;
 };
 
 // **What a runner holds while it builds** (W297; wind_field.md, "What the runners may hold"): one
-// sector's grid at a time, 52 bytes a cell (the faces, the gusts and the solve's two f64 arrays,
-// two byte arrays, and the face arrays' extra layer: wind_field.md, "What bounds the memory"), so
-// a runner's peak is 52 bytes times the largest sector grid of the plan's tiles. The base's solve
-// (2026-12-06); a solve that holds more a cell moves it.
+// sector's grid at a time, 52 bytes a cell, counted from the arrays and not measured (the faces,
+// the gusts and the solve's two f64 arrays, two byte arrays, and the face arrays' extra layer:
+// wind_field.md, "What bounds the memory"), so a runner's grid peaks at 52 bytes times the largest
+// sector grid of the plan's tiles; the tile it writes is beside it. The solve as of 2026-12-06
+// (W293 changes it); a solve that holds more a cell moves it.
 inline constexpr u64 k_wind_runner_bytes_per_cell = 52;
 inline constexpr u32 k_wind_runners_max = 64;
 // `renderer.wind.field_memory_mib`'s default: the default's four runners on the city fixture's
-// largest grid (8.86 million cells, 440 MiB a runner), two at the build's ceiling (793 MiB).
+// largest grid (8.86 million cells, 439 MiB a runner), two at the build's ceiling (793 MiB).
 inline constexpr u32 k_wind_runners_budget_mib = 2048;
 // The runners a field starts: as many of `asked` (1 to `k_wind_runners_max`) as `budget_bytes`
 // holds at `largest_sector_cells` each, and never fewer than one (a single runner's peak is bounded

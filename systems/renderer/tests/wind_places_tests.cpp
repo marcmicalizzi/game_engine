@@ -117,7 +117,13 @@ TEST_CASE("wind places: the load refuses a field its first frame could not build
   }
   field.area_m = {-64.0f, -64.0f, 4064.0f, 64.0f};
   if (has_builder) {
-    CHECK(check_scene_wind_field(field, desc, "s.json", error));
+    // What the sizing found is kept for the field's start (W297): two boxes, 34 tiles.
+    WindFieldSized sized;
+    CHECK(check_scene_wind_field(field, desc, "s.json", error, &sized));
+    CHECK(sized.boxes == 2u);
+    CHECK(sized.tiles == 17u * 2u);
+    CHECK(sized.largest_sector_cells > 0u);
+    CHECK(sized.largest_sector_cells <= gfx::k_wind_field_max_sector_cells);
   } else {
     CHECK_FALSE(check_scene_wind_field(field, desc, "s.json", error));
     CHECK(error.find("which this build does not have") != std::string::npos);
@@ -1286,8 +1292,13 @@ namespace {
 // **A builder whose grid is the city's** (the budget case): it sizes every tile's largest sector
 // grid at the city fixture's 8.86 million cells without building one, and builds a stand-in tile
 // at once, so a field of four tiles starts its runners by the city's figure and ends in no time.
+// Every grid it sizes is counted, so a case can hold that a start sized none.
 constexpr u64 k_city_sector_cells = 8'860'000;
-u64 sized_cells(const gfx::WindFieldBuildDesc&) { return k_city_sector_cells; }
+std::atomic<u32> g_sized_calls{0};
+u64 sized_cells(const gfx::WindFieldBuildDesc&) {
+  g_sized_calls.fetch_add(1, std::memory_order_relaxed);
+  return k_city_sector_cells;
+}
 bool sized_build(const gfx::WindFieldBuildDesc& d, gfx::WindFieldTile& out,
                  gfx::WindFieldBuildReport* report, std::string*) {
   out = gfx::WindFieldTile{};
@@ -1309,12 +1320,14 @@ const bool k_sized_registered =
 // are as many of those asked as the budget holds at the plan's largest grid, at least one, and a
 // cut is said once. Counted, by the budget and a grid's size: the table, then two fields started
 // (64 asked, cut to 4; 3 asked, not cut), whose pool's workers are counted when `start` returns
-// (the job system makes them in its constructor), not when they run. No device, no time.
+// (the job system makes them in its constructor), not when they run; then a start handed the
+// load's sizing, which sizes nothing, and a builder that cannot size, taken at the ceiling. No
+// device, no time.
 TEST_CASE("wind places: the runners are as many as the memory budget holds, a cut said once") {
   const u64 mib = u64{1} << 20;
   const u64 budget = u64{k_wind_runners_budget_mib} * mib;
   const u64 ceiling = gfx::k_wind_field_max_sector_cells;
-  CHECK(wind_field_runners(64, budget, k_city_sector_cells) == 4u);  // 440 MiB a runner
+  CHECK(wind_field_runners(64, budget, k_city_sector_cells) == 4u);  // 439 MiB a runner
   CHECK(wind_field_runners(4, budget, k_city_sector_cells) == 4u);
   CHECK(wind_field_runners(3, budget, k_city_sector_cells) == 3u);
   CHECK(wind_field_runners(64, budget, ceiling) == 2u);  // 793 MiB a runner
@@ -1356,4 +1369,38 @@ TEST_CASE("wind places: the runners are as many as the memory budget holds, a cu
     CHECK(entry.fields[1].value.u == 4u);   // started
   });
   CHECK(cuts == 1u);
+  // **The load's sizing is carried in**: a start handed the plan as the load sized it (as many
+  // boxes and tiles as its own) sizes no tile and takes the load's figure; one whose boxes differ
+  // sizes its four tiles itself. Counted by the builder's sizer.
+  Vector<gfx::WindFieldBox> boxes;
+  scene_wind_boxes(data, boxes);
+  for (const bool same : {true, false}) {
+    INFO("the load's plan is the start's: ", same);
+    const WindFieldSized sized{k_city_sector_cells,
+                               static_cast<u32>(boxes.size()) + (same ? 0u : 1u), 4u};
+    WindPlaces places;
+    std::string error;
+    WindPlacesConfig config;
+    config.workers = 64;
+    config.memory_bytes = budget;
+    config.sized = &sized;
+    const u32 before = g_sized_calls.load(std::memory_order_relaxed);
+    REQUIRE(places.start(data, four_tiles("sized"), &error, config));
+    CHECK(g_sized_calls.load(std::memory_order_relaxed) - before == (same ? 0u : 4u));
+    CHECK(places.largest_sector_cells() == k_city_sector_cells);
+    CHECK(places.runners() == 4u);
+  }
+  // **A builder that cannot size a grid is taken at the build's ceiling**: "small" has no sizer,
+  // so 64 asked under the default budget start the ceiling's two.
+  {
+    REQUIRE(k_small_registered);
+    WindPlaces places;
+    std::string error;
+    WindPlacesConfig config;
+    config.workers = 64;
+    config.memory_bytes = budget;
+    REQUIRE(places.start(data, four_tiles("small"), &error, config));
+    CHECK(places.largest_sector_cells() == gfx::k_wind_field_max_sector_cells);
+    CHECK(places.runners() == 2u);
+  }
 }
