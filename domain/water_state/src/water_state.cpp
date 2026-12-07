@@ -15,6 +15,10 @@
 //     it, and the normal momentum's flux corrected on each side by g/2 (h^2 - h*^2): the
 //     hydrostatic reconstruction, Audusse, Bouchut, Bristeau and Sainte-Marie (2016), (3.1)-(3.5),
 //     after Audusse et al. (2004);
+//   - where the bed falls under water on the higher cell, the bed's push on that water taken over
+//     its own depth down the fall rather than the lower cell's wedge alone (W260, this module's
+//     derivation, docs/experiments/steep-slope-form.md, "The mend"), so a sheet on a plane is
+//     driven by g h dz whatever its depth against dz and a lake at rest is unchanged to the bit;
 //   - the flux of the system without a bed between the two reconstructed states: the
 //     central-upwind flux of Bollermann, Chen, Kurganov and Noelle (2014), (2.8), with its
 //     one-sided speeds (2.13)-(2.14), applied across x faces and y faces in turn;
@@ -87,6 +91,33 @@ inline Flux face_flux(f64 g, f64 z, f64 hl, f64 ul, f64 vl, f64 hr, f64 ur, f64 
                   apam * (energy(g, hr, ur, vr, z) - energy(g, hl, ul, vl, z))) /
                  span;
   return {fh, fn, ft, fg};
+}
+
+// The bed's push the hydrostatic reconstruction leaves out under water on a falling bed (W260,
+// docs/experiments/steep-slope-form.md, "The mend"). Across a face whose bed falls by dz from the
+// higher cell (its own depth `high`) to the lower (`low`), the reconstruction pushes the lower
+// cell by its water against a riser, g times the integral over the fall of the lower cell's level
+// wedge, max(0, low - t) for t from 0 to dz. The mend takes the depth over the fall as the larger
+// of that wedge and the higher cell's own depth, a film that keeps its depth down the half cell,
+// and returns the difference, g times the integral of max(0, high - max(0, low - t)):
+//   - zero where high <= max(0, low - dz): every lake at rest (low - high == dz) and every
+//     shoreline (a dry higher cell, high == 0), to the bit where the depths are exact;
+//   - with the riser's push, g high dz on a uniform sheet (high == low), the plane's own drive
+//     whatever the sheet's depth against dz, where the reconstruction alone gives
+//     g dz (h - dz / 2), or g h^2 / 2 under a sheet thinner than dz;
+//   - continuous in all three, and zero on a flat face (dz == 0) and at an edge's ghost.
+// With t1 = clamp(low - high, 0, dz) and t2 = min(low, dz) the integral is
+// ((t2 - d)^2 - (t1 - d)^2) / 2 + high (dz - t2), d = low - high. It acts on the higher cell's
+// water, down the fall.
+inline f64 film_push(f64 g, f64 high, f64 low, f64 dz) noexcept {
+  const f64 d = low - high;
+  const f64 t1 = d < 0.0 ? 0.0 : (d < dz ? d : dz);
+  const f64 t2 = low < dz ? low : dz;
+  const f64 a = t2 - d;
+  const f64 b = t1 - d;
+  const f64 wedge = 0.5 * (a * a - b * b);
+  const f64 film = high * (dz - t2);
+  return g * (wedge + film);
 }
 
 // h^(1/3) from core/math's deterministic log and exp: the C library's cbrt and pow differ in the
@@ -452,8 +483,16 @@ void Solver::face(const f64* bed, u32 l, u32 r, f64 ln, f64 lt, f64 rn, f64 rt, 
   const f64 hr = er > 0.0 ? er : 0.0;
   const Flux f = face_flux(g, zf, hl, ln, lt, hr, rn, rt);
   out.h[index] = f.h;
-  out.nl[index] = f.n - pressure(g, hl);
-  out.nr[index] = f.n - pressure(g, hr);
+  f64 nl = f.n - pressure(g, hl);
+  f64 nr = f.n - pressure(g, hr);
+  // The film's push on the higher cell, down the fall (W260): the left cell's momentum term is
+  // subtracted in its update, the right cell's added, so the push enters each with its sign.
+  if (zl > zr)
+    nl -= film_push(g, h_[l], h_[r], zl - zr);
+  else if (zr > zl)
+    nr -= film_push(g, h_[r], h_[l], zr - zl);
+  out.nl[index] = nl;
+  out.nr[index] = nr;
   out.t[index] = f.t;
   out.g[index] = f.g;
   const u32 carried = config_.carried;

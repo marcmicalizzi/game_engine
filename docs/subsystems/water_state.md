@@ -109,7 +109,8 @@ u64 n  = solver.advance(in, duration_s, jobs); // to exactly duration_s, the las
    U' = U − Δt/Δx (F_{i+1/2−} − F_{i−1/2+}) in each direction, where the normal momentum's flux on each
    side is H plus g/2 (h_i² − h*²) for that side's h*. The g/2 h_i² of the two faces of one cell cancel
    exactly, so each face stores H − g/2 h*_L² and H − g/2 h*_R² and the cell takes the difference; the
-   bed enters only here, there is no other bed-slope term at first order.
+   bed enters here and, where it falls under the higher cell's water, in the film's push on that water
+   (W260, [the push](../experiments/steep-slope-form.md#the-push): this engine's derivation, not a published mend; W269).
 4. **The dissipation** of the transport, below.
 5. **Clamp and sources.** A depth a rounding error below zero is set to zero and the water that
    added is counted (`Ledger::roundoff_m3`). Then the source: h += Δt s for s ≥ 0, and for s < 0 the
@@ -252,7 +253,7 @@ why. Measured on MSVC 14.51, `msvc-debug` unless named, 2026-11-25:
 | `two carried quantities are counted and the step does not know which is which` | the rough slope with a foam made by the dissipation (decay 4 s) and a sediment settling and lifted, 30 s; again with the two swapped | each account closes to 1e-12; swapped, every byte of each quantity and of the water is the same | foam 0, sediment 1.9e-14 |
 | `a carried concentration makes no new extremum` | a concentration in [0.2, 0.8] over a dam's break on a bumpy bed, 20 s | inside [0.2, 0.8] to 1e-12 in every cell over 1 µm deep | 0.20023 to 0.79940 |
 | `a bore's dissipation is the jump's head loss times the flux through it` | Stoker's case at 800 cells, 4 s to 6 s | the step's loss rate within 25 % of Bélanger's; the given-out dissipation within 50 %, four fifths of it within 0.5 m of the bore | +9 %; +27 %; 93 % |
-| `a bowl's water sloshes as Thacker's planar surface` | SWASHES §4.2.2, one period at 0.08 and 0.04 m cells | L1 order ≥ 0.5, the check with teeth; the finest L1 ≤ 0.27 and its mean velocity's error ≤ 0.32 of the speed are regression pins (measured and 15 %), not bounds of correctness | L1 0.417, 0.233 (order 0.84); velocity off 0.50, 0.28 |
+| `a bowl's water sloshes as Thacker's planar surface` | SWASHES §4.2.2, one period at 0.08 and 0.04 m cells | L1 order ≥ 0.5, the check with teeth; the finest L1 ≤ 0.20 and its mean velocity's error ≤ 0.24 of the speed are regression pins (measured and 15 %), not bounds of correctness | L1 0.324, 0.173 (order 0.90); velocity off 0.41, 0.21 |
 | `a hollow fills to its lip and spills at critical depth over it` | W176's geometry (below), 0.125 m cells, Q 0.1 and 0.02 m³/s, both starts, 900 s; optimised builds only | critical flow on the lip, settled, outflow, count, both starts, the crest energies' ratio (below); the lake's level is not held | below |
 | `a hollow at twice the cell is recorded beside it` | the same at 0.25 m, Q 0.1 | the same less the lip | below |
 | `a hollow's crest in one dimension` | the section alone, one cell wide, q 0.05 m²/s | critical flow on the lip; the depth lost across the wall within 25 % of q Δz / (h_L abs(a⁻)) | below |
@@ -260,16 +261,17 @@ why. Measured on MSVC 14.51, `msvc-debug` unless named, 2026-11-25:
 | the bumps, the sill, the ledge, the perturbed and emerged lakes, section 8's graded and wall hollows | W199's cases (below) | the lakes, the ledge and the graded hollow held; the bumps and the sill reported | "Moving water over a bed that steps" |
 | `a dam break's bytes over a flat bed are the same on every toolchain` | Stoker's 800-cell run's hash | the hash MSVC gave, 11759616244214831310 | pinned |
 | `the same bytes twice and at any thread count` | the rough slope with everything on, 20 s: twice on one thread, once on four workers three rows a job | the same state hash all three times | equal |
-| `the slope's bytes are the same on every toolchain` | the same run's hash | the hash MSVC gave, 17390608002821259899 | pinned |
+| `the slope's bytes are the same on every toolchain` | the same run's hash | the hash MSVC gave, 8090025143624673352 | pinned |
+| the steep bed (W260) | `steep_bed_tests.cpp`: a lake on a 45° bank, a uniform sheet at six slopes, a dam break down a slope | [the cases](../experiments/steep-slope-form.md#the-cases-before-and-after) | |
 | `a step refuses inputs that do not fit the grid` | a bed of the wrong size | nothing changes, the step returns 0 | |
 
 The dry bed's error is larger and converges more slowly than the wet one's: at the front the depth
 falls to zero as the fan's square and the first-order scheme smears it. The bowl's slosh is damped
-by the scheme's numerical dissipation (its mean velocity is 28 % short of the closed form's after one
+by the scheme's numerical dissipation (its mean velocity is 21 % short of the closed form's after one
 period at 4 cm cells). A second-order form has all these numbers to beat.
 
 **The baked edges' cases** (W229, W251), `edge_tests.cpp`, measured on MSVC 14.51 `msvc-debug`,
-2026-12-03. The channel is 3.5 m wide (14 cells of 0.25 m) and 100 m long (400), Manning's n 0.04,
+2026-12-03, and with W260's push 2026-12-05 (the cases' own runs; the knocked edges' figures are not re-read). The channel is 3.5 m wide (14 cells of 0.25 m) and 100 m long (400), Manning's n 0.04,
 Q 0.10 m³/s, walls along its sides; it starts on the profile it is held to with the discharge in
 every cell, settles 300 s and is read over 60 s more; depths are each section's mean. The closed
 forms are the wide channel's (*derived* from Manning's law with the hydraulic radius taken as the
@@ -282,16 +284,16 @@ max(0.05 h, 1 mm), and every discharge within 0.5 %.
 | case | what | bound | measured |
 |---|---|---|---|
 | `an outflow-only edge takes nothing in where a source pushes towards it` | 32 × 8 flat cells, 5 cm deep, a source on the west column, 3 s; the same with an open west edge | the outflow-only edge's sum never falls and ends exactly 0; the open edge took water in (the defect W229 names); both accounts to 1e-12 | 0 (the open edge took in 0.0249 m³) |
-| `a basin draining through an outflow-only edge drains as through an open one` | 24 × 8 cells sloping to the west edge, 20 s | the same state hash both ways | equal; 0.516 m³ out |
+| `a basin draining through an outflow-only edge drains as through an open one` | 24 × 8 cells sloping to the west edge, 20 s | the same state hash both ways | equal; 0.521 m³ out |
 | `a straight channel settles on Manning's normal depth between a flux and a stage edge` | S 2e-4, flux west, stage east at bed + h_n | every section within max(0.05 h, 1 mm) of h_n (0.2210 m); discharge out and at mid-reach within 0.5 % of Q | worst 0.025 mm (bound 11.05); out +0.001 %, mid −0.12 % |
-| `the channel at the forest stream's steepest slope reports its departure` | the same at S 5e-4 (h_n 0.1679 m) | the same | worst 0.082 mm at 99.6 m (bound 8.40); out +0.002 %, mid −0.24 % |
-| `a channel ending at a critical edge settles on the drawdown to critical depth` | S 2e-4, flux west, critical east | the brink's depth (2/3 of the last cells' E) within max(0.05 h_c, 1 mm) of h_c 0.0437 m; every section, the brink's own included, within the bound of the drawdown's depth there (the scheme and the M2 curve are both hydrostatic, so the 4 d_c the mixed tier's settle check leaves out behind a real brink, "Falls live in the mixed tier", is not left out here); discharges 0.5 % | brink 0.0439 m, off 0.24 mm (bound 2.18); worst 2.36 mm at 0.375 m (bound 3.10), 0.36 mm at 90 m; the last cell −1.79 mm (bound 2.75); out +0.17 %, mid −0.32 %; its edge knocked to open: brink 0.124 m, worst 131 mm, out −44 % |
+| `the channel at the forest stream's steepest slope reports its departure` | the same at S 5e-4 (h_n 0.1679 m) | the same | worst 0.094 mm at 99.6 m (bound 8.40); out +0.003 %, mid −0.24 % |
+| `a channel ending at a critical edge settles on the drawdown to critical depth` | S 2e-4, flux west, critical east | the brink's depth (2/3 of the last cells' E) within max(0.05 h_c, 1 mm) of h_c 0.0437 m; every section, the brink's own included, within the bound of the drawdown's depth there (the scheme and the M2 curve are both hydrostatic, so the 4 d_c the mixed tier's settle check leaves out behind a real brink, "Falls live in the mixed tier", is not left out here); discharges 0.5 % | brink 0.0439 m, off 0.24 mm (bound 2.18); worst 2.36 mm at 0.375 m (bound 3.10), 0.37 mm at 90 m; the last cell −1.79 mm (bound 2.75); out +0.18 %, mid −0.31 %; its edge knocked to open: brink 0.124 m, worst 131 mm, out −44 % |
 | `a channel started 5 cm over normal depth settles on it` | the first channel started at h_n + 5 cm in every cell, 600 s | as the first channel, and the discharge in within 0.5 % | worst 0.025 mm (bound 11.05); out −0.007 %, mid −0.12 %; flux edge knocked to open: worst 20.0 mm, in and out −84 %; to a wall: worst 21.3 mm, in 0; stage edge knocked to open: worst 92.9 mm, out −19 % |
 | `a backwater behind a stage edge passes the flux edge's discharge` | the first channel started at h_n, its stage edge 5 cm over h_n's level, 960 s; the M1 backwater integrated upstream from the stage by fourth-order Runge-Kutta in 1 cm steps (Chow 1959, ch. 9) | every section within max(0.05 h, 1 mm) of the M1 profile (0.271 m at the stage to 0.262 m 100 m up); in, out and mid-reach within 0.5 % | worst 0.012 mm (bound 13.55); out +0.012 %, mid −0.06 %; stage edge knocked to open: worst 30.4 mm, out −21 %; to a wall: worst 251 mm, out 0; flux edge knocked to open: worst 10.7 mm, within its bound, but the reach runs backwards, out −0.0093 m³/s |
 | `a channel started at normal depth draws down to a critical edge` | the third channel started at h_n in every cell, 1800 s | as the third channel | brink 0.04385 m, off 0.19 mm; worst 2.41 mm at 0.375 m (bound 3.10); out +0.004 %, mid −0.38 %; critical edge knocked to open: brink 0.230 m, worst 290 mm, out −16 %; to a wall: brink 0.508 m, worst 707 mm, out 0 |
 | `a pool at rest behind stage edges stays at rest to the bit` | 32 × 24 cells of dyadic bed and an island, level 0.5 m, stage edges west, east and north at it, 20 s | **zero**: the state hash unchanged, every edge's sum exactly 0 | 0 in 788 steps |
-| `each edge's sum closes the account` | 40 × 24 cells of 1 % slope, a flux edge (0.05 m³/s), a critical one, an outflow-only one and a stage one, a spring and a drain, 60 s | the four sums add to the total to 1e-13 of the water involved; surface + each edge − initial − source within 1e-12 | 1.3e-13 of 13.3 m³; the flux edge took 3.0004 m³ of the 3 asked |
-| `the baked edges' bytes are the same twice, at any thread count and on every toolchain` | that run's hash, twice on one thread, once on four workers | equal, and the hash MSVC gave, 17320177098260409120 | pinned |
+| `each edge's sum closes the account` | 40 × 24 cells of 1 % slope, a flux edge (0.05 m³/s), a critical one, an outflow-only one and a stage one, a spring and a drain, 60 s | the four sums add to the total to 1e-13 of the water involved; surface + each edge − initial − source within 1e-12 | 3.5e-14 of 13.4 m³; the flux edge took 3.0003 m³ of the 3 asked |
+| `the baked edges' bytes are the same twice, at any thread count and on every toolchain` | that run's hash, twice on one thread, once on four workers | equal, and the hash MSVC gave, 9606666158137184278 | pinned |
 | `a step refuses a flux edge's negative discharge and a stage edge's unbounded level` | | the step returns 0 and nothing moves | |
 
 The first three channels start on the answer they are held to, so they hold that an edge leaves a
@@ -318,16 +320,16 @@ the friction over the crest at most 1.2 and 1.8 mm, the bound max(0.05 E_c, 1 mm
 returns everything a run measured, so W176's comparison against the steady solve is a case beside
 these on the same runs.
 
-**What holds** (`msvc-release`, the four runs on threads of their own): the crest's last column of cells stands at the critical section's specific energy, 0.0947 m against E_c = 0.0951 m at Q = 0.1 (its depth 0.0644 m against y_c = 0.0634 m) and 0.0322 m against 0.0325 m at Q = 0.02, inside the bound; the lake is settled (its 10 s mean moved 9e-9 m and 1.5e-5 m over the last τ, its range over the last 10 s 1.3e-9 m and 1.4e-6 m); the outflow over the last 10 s is 0.1000 and 0.01999 m³/s; the water is counted to 1.3e-11 m³ of 90 m³ and 1.6e-11 of 18; the two starts end within 2e-5 m of each other; and the crest energies' ratio is 2.944 against the law's 5^(2/3) = 2.924, inside the two bounds' sum (0.29). (The lakes' levels' ratio, 2.728, would pass the same test, but for the wrong reason: each level is wrong by the step's loss.) A run is 81,142 and 73,971 steps; the four took 86 s on four threads in `msvc-release` on a shared machine. At 0.25 m cells the lip's column reads 0.0927 m (the crest two cells long, not asserted) and the lake 0.1309 m.
+**What holds** (`msvc-release`, the four runs on threads of their own): the crest's last column of cells stands at the critical section's specific energy, 0.0947 m against E_c = 0.0951 m at Q = 0.1 (its depth 0.0644 m against y_c = 0.0634 m; before W260's push, not re-read with it in an optimised build, [what else moved](../experiments/steep-slope-form.md#what-else-moved)) and 0.0322 m against 0.0325 m at Q = 0.02, inside the bound; the lake is settled (its 10 s mean moved 9e-9 m and 1.5e-5 m over the last τ, its range over the last 10 s 1.3e-9 m and 1.4e-6 m); the outflow over the last 10 s is 0.1000 and 0.01999 m³/s; the water is counted to 1.3e-11 m³ of 90 m³ and 1.6e-11 of 18; the two starts end within 2e-5 m of each other; and the crest energies' ratio is 2.944 against the law's 5^(2/3) = 2.924, inside the two bounds' sum (0.29). (The lakes' levels' ratio, 2.728, would pass the same test, but for the wrong reason: each level is wrong by the step's loss.) A run is 81,142 and 73,971 steps; the four took 86 s on four threads in `msvc-release` on a shared machine. At 0.25 m cells the lip's column reads 0.0927 m (the crest two cells long, not asserted) and the lake 0.1309 m.
 
 **What does not: the lake stands too high, because of the step.** The lake's level over the sill is
 0.1315 m at Q = 0.1 (38 % over E_c) and 0.0482 m at 0.02 (48 % over), at 0.125 m cells and the same at
-0.25 m (0.1309 m), from both starts — far outside W176's bound of 5 % of E_c, so that part of W176's
+0.25 m (0.1309 m; 0.1292 m with W260's push), from both starts — far outside W176's bound of 5 % of E_c, so that part of W176's
 specification **fails today and is not asserted**; the case prints it. The one-dimensional case
-places it: with no sideways contraction the crest's last cell stands at y_c (0.0644 m against
-0.0634 m) with the critical section's specific energy (0.0947 m against 0.0951 m) — the flux sets
-critical flow on the lip, as W176's specification expects — while the lake stands at 0.1279 m: a head
-of 0.033 m (35 % of E_c) is lost at the hollow's upstream face, where the bed steps up 0.5 m under
+places it: with no sideways contraction the crest's last cell stands near y_c (0.0608 m against
+0.0634 m) with the critical section's specific energy (0.0953 m against 0.0951 m) — the flux sets
+critical flow on the lip, as W176's specification expects — while the lake stands at 0.1276 m (with W260's push; 0.0644, 0.0947 and 0.1279 m before, [what else moved](../experiments/steep-slope-form.md#what-else-moved)): a head
+of 0.032 m (34 % of E_c) is lost at the hollow's upstream face, where the bed steps up 0.5 m under
 0.13 m of water; the entrance's contraction in two dimensions adds about 4 mm.
 
 **Why** (*derived* from the scheme and the cases; the published account below is read only as far as
@@ -392,7 +394,7 @@ digits shown in `msvc-debug`, which runs no finer grid and no hollow.
 
 The errors are of the paper's order (the reference's central-upwind flux is not HLL, so they are not
 the same numbers) and fall with the cell on the two smooth bumps; on the shock's they grow (e_q 0.091
-to 0.106, e_B 1.18 to 1.63 from 75 to 150 cells), as they are expected to: the measure's 1/Δx weight
+to 0.106, e_B 1.18 to 1.63 from 75 to 150 cells), as they are expected to (before W260's push; with it the shock's bump reads 0.114 and 1.62 at 75 cells and the sill's e_B 0.0216, [what else moved](../experiments/steep-slope-form.md#what-else-moved)): the measure's 1/Δx weight
 on a jump of fixed size grows like √(1/Δx). The same measure over the cells more than two cells from
 the shock's exact place is what a scheme keeping moving states can hold to round-off: today e_q
 0.021 and e_B 0.143 upstream, 0.00092 and 0.0050 downstream at 75 cells, 0.014 and 0.118, 0.013 and
