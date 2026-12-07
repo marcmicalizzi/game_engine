@@ -548,7 +548,24 @@ The run-time word had no room for them: R319's last bit sat on bit 31 with the w
 
 ### What it costs and returns
 
-Owed (below).
+**On wind-street's pool** (4K, `msvc-release` at `62bfe2b92`, RTX 5090, 2026-12-07 01:15 to 01:31; the machine's three build places were busy beside it, so every number is an upper bound and only differences inside one flight are read). Three interleaved sweeps (`renderer.resolve.sweep=70`, the first 140 records skipped), word 0's resolve 2.151, 2.158 and 2.097 ms; each word's resolve less its own flight's word 0:
+
+| word | per flight (ms) | mean |
+|---|---|---:|
+| the water's pixels (P) | −0.249, −0.260, −0.218 | −0.243 |
+| the reflection not traced | −0.116, −0.088, −0.127 | −0.110 |
+| the reflection's hit a constant | −0.106, −0.159, −0.114 | −0.126 |
+| the sun | −0.223, −0.235, −0.160 | −0.206 |
+| P \| the sun | −0.462, −0.499, −0.430 | −0.464 |
+
+So on the pool **the trace costs nothing measurable** (the constant word saves as much as the untraced one, within the flights' spread), **the hit's shading is 0.11 to 0.13 ms**, **the water's two sun rays nothing measurable** (0.206 − (0.464 − 0.243) = −0.015), and the refraction and the rest of the water's pixels about 0.12 ms. The pool is not the forest: R319's 3.8 ms is a lake's worth of pixels at the standing pose.
+
+**The shortcut, three interleaved pairs** (600 frames each, 60 skipped; resolve and span medians, off → on): 2.208 → 2.168, 2.210 → 2.164, 2.210 → 2.168 ms (−0.043 mean); span 4.726 → 4.684, 4.722 → 4.672, 4.731 → 4.681. The board's watts (415 → 411, 409 → 416, 406 → 414) are five or six samples a flight and read as noise. **Its error on the pool** (a still pair, `--world-rate 0`, 4K): 77,395 pixels moved by more than 2 of 255 (0.93 % of the frame), 2 by more than 8, the largest 9 — a low change spread over the reflected bank, no feature lost.
+
+**The default pipeline.** With `ENGINE_PIPELINE_STATISTICS=1`, batch 86's gated binary against this tip on the pool: 51 of the 53 pipelines identical; the two ray-traced water resolves differ by the shortcut's run-time bit (the measurement bits fold as specialisation constants): the same registers, binary 3,057,280 → 3,063,936 and 2,919,808 → 2,919,936 bytes, local memory 16 bytes more. Their timings match (resolve 2.232 against 2.235 ms over 240 frames). The slowest module, `rt_water_terrain_stochastic`, compiled in 238 s at a 2,087 MB peak to 6,451,592 bytes of SPIR-V, against R319's 227 s, 2,087 MB and 6,441,744.
+
+**On the forest: owed** to the row's second leg (the standing sweep ×3, the shortcut's pairs, the lake's capture pair), and with it whether the cut meets the bar (the owner's eye and at least 1 ms standing). On the pool it returns 0.04 ms of the hit's 0.12, a third, which at the forest's lake would need the hit's shading to be about 3 ms of the 3.8 to reach 1 ms.
+
 ## The layered ground's registers, and the pass they do not yet pay for (R305, 2026-12-07)
 
 **In five lines.** Read again on R297's stand-in at the base, whose resolve is the pipeline the forest draws (the same SPIR-V, 6,441,744 B, and the same driver statistics as R316's read on the forest: 168 registers, 624 B of local memory, a 5,944,192 B binary; compared by those, not byte by byte), **the layered ground holds 80 bytes of the forest's one draw's spill and none of its registers**: with the ground folded out the draw is 168 and 544 B, with every texture out 168 and 528 B, and with the ground read from a buffer in place of evaluated (the resolve's half of the designed pass, compiled in scratch) 168 and 544 B. **The water tier holds the cap**: without it the draw is 168 and 272 B (R316's fold, read on the forest, not flown here); without it and the ground, 128 and 144 B, and the same with the ground read from the buffer. The ground's evaluation as a pass of its own compiles to 128 registers and 32 B, and under the class fold no class pipeline moves by more than 32 B with the ground out. So the pass R305 designed would move the ground's work (0.86 ms of the forest's standing resolve, 0.76 walking: R316; 0.49 to 0.60 ms of the stand-in's 3.0 ms at 4K, folded, in three pairs below) out of the one draw for 80 bytes of spill and no warp, and pay its own evaluation, a second decode and a buffer of 48 B a pixel. **It was not built.** It pays in a pipeline without the water tier, where the ground is the whole difference between twelve warps and sixteen: that is R296's dry classes, and roadmap R336 proposes the pass behind R296.
