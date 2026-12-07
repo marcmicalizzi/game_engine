@@ -258,6 +258,83 @@ SlopeDam run_slope_dam(f64 theta, f64 cell) {
   return r;
 }
 
+// ---- the push's cap: risers taller than a cell (ADR-0086) -----------------------------------
+
+// A lake of level `eta` over a bed of stairs in x and in y, 0.25 m cells, each riser `rise` high
+// inside one face and four cells of tread: a riser of 0.75 m is three cells' width, past the
+// push's cap. The treads under the level are wet on both sides of their risers; the ones above it
+// are dry, a shoreline at a riser.
+Rest run_stairs(f64 rise, f64 eta) {
+  Config config;
+  config.nx = 48;
+  config.ny = 24;
+  config.cell_m = 0.25;
+  config.gravity = k_g;
+  Solver solver(config);
+  std::vector<f64> bed(solver.cell_count());
+  std::vector<f64> before(solver.cell_count());
+  for (u32 y = 0; y < config.ny; ++y) {
+    for (u32 x = 0; x < config.nx; ++x) {
+      const f64 bx = static_cast<f64>(x / 4) * rise;
+      const f64 by = static_cast<f64>(y / 4) * rise;
+      const f64 z = bx > by ? bx : by;
+      const u32 i = solver.index(x, y);
+      bed[i] = z;
+      const f64 h = eta - z;
+      solver.depth()[i] = h > 0.0 ? h : 0.0;
+      before[i] = solver.depth()[i];
+    }
+  }
+  Inputs in;
+  in.bed_m = bed;
+  solver.advance(in, 20.0);
+  Rest r;
+  for (u32 i = 0; i < solver.cell_count(); ++i) {
+    const f64 h = solver.depth()[i];
+    if (h != before[i] || solver.momentum_x()[i] != 0.0 || solver.momentum_y()[i] != 0.0) ++r.moved;
+    if (before[i] == 0.0 && h != 0.0) ++r.wet_dry;
+    if (before[i] > 0.0) {
+      const f64 d = std::fabs(h + bed[i] - eta);
+      r.drift = d > r.drift ? d : r.drift;
+    }
+    r.fastest = solver.speed()[i] > r.fastest ? solver.speed()[i] : r.fastest;
+  }
+  r.roundoff = solver.ledger().roundoff_m3;
+  return r;
+}
+
+struct Brink {
+  f64 fastest = 0.0;  // the fastest cell after the first tick, m/s
+  u64 steps = 0;      // the steps the tick took
+  f64 fall_dt = 0.0;  // the stable step after a second, s
+};
+
+// A film `film` m deep at rest on a plateau `riser` m above a dry floor, the riser inside one face
+// of 0.25 m cells, one row of 16 cells, the plateau the western half: one 60 Hz tick, then on to a
+// second.
+Brink run_brink(f64 riser, f64 film) {
+  Config config;
+  config.nx = 16;
+  config.ny = 1;
+  config.cell_m = 0.25;
+  config.gravity = k_g;
+  Solver solver(config);
+  std::vector<f64> bed(solver.cell_count());
+  for (u32 x = 0; x < config.nx; ++x) {
+    bed[x] = x < 8 ? riser : 0.0;
+    solver.depth()[x] = x < 8 ? film : 0.0;
+  }
+  Inputs in;
+  in.bed_m = bed;
+  Brink r;
+  r.steps = solver.advance(in, 1.0 / 60.0);
+  for (u32 i = 0; i < solver.cell_count(); ++i)
+    r.fastest = solver.speed()[i] > r.fastest ? solver.speed()[i] : r.fastest;
+  solver.advance(in, 1.0 - 1.0 / 60.0);
+  r.fall_dt = solver.stable_step();
+  return r;
+}
+
 }  // namespace
 
 TEST_CASE("water_state: a lake at rest against a steep bank stays exactly at rest") {
@@ -365,4 +442,49 @@ TEST_CASE("water_state: a dam break down a frictionless slope keeps to its own e
     CHECK(fine.l1_own <= 0.12);
     CHECK(std::log2(coarse.l1_own / fine.l1_own) >= 0.7);
   }
+}
+
+TEST_CASE(
+    "water_state: a film at a riser taller than a cell gains at most the capped push a tick") {
+  // ADR-0086: the push's fall is capped at one cell's width. A 1 cm film at rest on a plateau over
+  // a riser of 10 m (40 cells' width) and of 2.5 m (10) inside one face. The brink cell's first
+  // tick from rest takes one step (the stable step at rest is 0.45 x 0.25 / (2 sqrt(g h)), 0.18 s,
+  // longer than the tick), in which its momentum gains dt/dx times the capped push, at most
+  // g h dx, plus the dam break's own pressure across the face, g h^2 / 4 (the central-upwind flux
+  // against a dry side gives half the reconstructed pressure), while the cell loses under 1 % of
+  // its depth over the brink. So its speed after the tick is at most g dt (1 + h / (4 dx)) / 0.99,
+  // 1.02 g dt, and the bound is 1.1 g dt, 0.180 m/s. Uncapped, the push gains g dt dz / dx:
+  // 6.5 m/s over the 10 m riser and 1.6 over the 2.5 m one.
+  const f64 tick = 1.0 / 60.0;
+  const f64 bound = 1.1 * k_g * tick;
+  for (const f64 riser : {10.0, 2.5}) {
+    const Brink b = run_brink(riser, 0.01);
+    MESSAGE("film over a " << riser << " m riser: fastest " << b.fastest << " m/s after one tick ("
+                           << b.steps << " step), bound " << bound << "; the stable step after 1 s "
+                           << b.fall_dt << " s");
+    CHECK(b.steps == 1u);
+    CHECK(b.fastest <= bound);
+  }
+}
+
+TEST_CASE("water_state: still water over stairs of risers taller than a cell stays at rest") {
+  // ADR-0086's check that the cap leaves a lake at rest exact. Over a riser past the cap a lake's
+  // surface is level, so the lower cell is deeper than the higher by the whole riser, more than the
+  // capped fall: the push's two limits are then both the fall and its terms are zero to the bit,
+  // as on every lake. Held to the steep bank's bounds (above): not a bit moved where every height
+  // is a binary fraction (risers of 0.75 m, three cells), the surface within 1e-13 m and no speed
+  // over 1e-11 m/s over risers no binary fraction holds (0.6371 m), the dry treads above the level
+  // dry to the bit in both.
+  const Rest exact = run_stairs(0.75, 2.0);
+  const Rest inexact = run_stairs(0.6371, 1.9137);
+  MESSAGE("stairs, binary fractions: moved " << exact.moved << ", dry cells wetted "
+                                             << exact.wet_dry);
+  MESSAGE("stairs, inexact: surface drift " << inexact.drift << " m, fastest " << inexact.fastest
+                                            << " m/s, dry cells wetted " << inexact.wet_dry);
+  CHECK(exact.moved == 0u);
+  CHECK(exact.wet_dry == 0u);
+  CHECK(exact.roundoff == 0.0);
+  CHECK(inexact.drift <= 1e-13);
+  CHECK(inexact.fastest <= 1e-11);
+  CHECK(inexact.wet_dry == 0u);
 }

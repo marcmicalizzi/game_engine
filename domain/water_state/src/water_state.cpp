@@ -18,7 +18,8 @@
 //   - where the bed falls under water on the higher cell, the bed's push on that water taken over
 //     its own depth down the fall rather than the lower cell's wedge alone (W260, this module's
 //     derivation, docs/experiments/steep-slope-form.md, "The mend"), so a sheet on a plane is
-//     driven by g h dz whatever its depth against dz and a lake at rest is unchanged to the bit;
+//     driven by g h dz whatever its depth against dz and a lake at rest is unchanged to the bit,
+//     the fall capped at one cell's width (ADR-0086);
 //   - the flux of the system without a bed between the two reconstructed states: the
 //     central-upwind flux of Bollermann, Chen, Kurganov and Noelle (2014), (2.8), with its
 //     one-sided speeds (2.13)-(2.14), applied across x faces and y faces in turn;
@@ -109,14 +110,22 @@ inline Flux face_flux(f64 g, f64 z, f64 hl, f64 ul, f64 vl, f64 hr, f64 ur, f64 
 // With t1 = clamp(low - high, 0, dz) and t2 = min(low, dz) the integral is
 // ((t2 - d)^2 - (t1 - d)^2) / 2 + high (dz - t2), d = low - high. It acts on the higher cell's
 // water, down the fall.
-inline f64 film_push(f64 g, f64 high, f64 low, f64 dz) noexcept {
+//
+// The fall is capped at one cell's width dx, a face of 45 degrees (ADR-0086, the owner's decision
+// of 2026-12-06): the push reads the bed between two cell centres as a ramp, and past 45 degrees
+// the bed it reads is a riser, which pushes only the lower cell's water (the reconstruction's
+// wedge). Uncapped, 1 cm of water over a 10 m face inside one 0.25 m cell gains 6.5 m/s in one
+// 60 Hz tick; capped, at most g dt from the push. A lake at rest stays exact: there low - high
+// is dz, at least the capped fall, so t1 = t2 = the fall and both terms are zero to the bit.
+inline f64 film_push(f64 g, f64 high, f64 low, f64 dz, f64 dx) noexcept {
+  const f64 fall = dz < dx ? dz : dx;
   const f64 d = low - high;
-  const f64 t1 = d < 0.0 ? 0.0 : (d < dz ? d : dz);
-  const f64 t2 = low < dz ? low : dz;
+  const f64 t1 = d < 0.0 ? 0.0 : (d < fall ? d : fall);
+  const f64 t2 = low < fall ? low : fall;
   const f64 a = t2 - d;
   const f64 b = t1 - d;
   const f64 wedge = 0.5 * (a * a - b * b);
-  const f64 film = high * (dz - t2);
+  const f64 film = high * (fall - t2);
   return g * (wedge + film);
 }
 
@@ -488,9 +497,9 @@ void Solver::face(const f64* bed, u32 l, u32 r, f64 ln, f64 lt, f64 rn, f64 rt, 
   // The film's push on the higher cell, down the fall (W260): the left cell's momentum term is
   // subtracted in its update, the right cell's added, so the push enters each with its sign.
   if (zl > zr)
-    nl -= film_push(g, h_[l], h_[r], zl - zr);
+    nl -= film_push(g, h_[l], h_[r], zl - zr, config_.cell_m);
   else if (zr > zl)
-    nr -= film_push(g, h_[r], h_[l], zr - zl);
+    nr -= film_push(g, h_[r], h_[l], zr - zl, config_.cell_m);
   out.nl[index] = nl;
   out.nr[index] = nr;
   out.t[index] = f.t;
