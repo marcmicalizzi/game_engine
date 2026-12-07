@@ -191,7 +191,7 @@ namespace {
 // that opens is held to lack every row the profile removes, so the case cannot pass on that tier
 // as the card it is (until 2026-12-06 it opened `gfx::DeviceOptions{}` and did). Where no profile
 // is set the check asserts nothing: only a run that sets one holds it, and the merge's weaker-card
-// leg does not run `scene_collision.gpu` yet (T317).
+// leg runs `scene_collision.gpu` as that card (since batch 87: `tools/lib/Gate.psm1`).
 struct Gpu {
   gfx::Device device;
   std::string why;

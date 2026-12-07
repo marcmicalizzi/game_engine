@@ -7,10 +7,12 @@
 // and 5 m risers inside one 0.25 m face, held to the reference cell by cell in all four forms of
 // the step, and its brink's first tick held to the cap's own bound.
 //
-// Its device opens through gfx::test_device_overrides(), so it runs as the weaker card a test's
-// profile names; the step is compute alone and asks for no capability a profile takes away.
+// Its device opens through the module's one helper (water_live_test_device.h, W295), so it runs as
+// the weaker card a test's profile names and is held to lack what that profile removes; the step is
+// compute alone and asks for no capability a profile takes away.
+#include "water_live_test_device.h"
+
 #include <domain/gfx/device.h>
-#include <domain/gfx/test_profile.h>
 #include <domain/water_state/water_state.h>
 #include <systems/water_live/water_live.h>
 
@@ -50,17 +52,8 @@ TEST_CASE("water_live: a film over risers taller than a cell runs as the referen
   // the L1 against the reference is at most S x N_wet x 2^-23 x z_max over the water; the volume
   // S x 2^-24 as the device file holds it (the update's rounding of each cell's own depth).
   gfx::Device device;
+  if (!water_live_test::open_device(device)) return;
   std::string error;
-  gfx::DeviceOptions device_options;
-  device_options.overrides = gfx::test_device_overrides();
-  if (!device.create(device_options, &error)) {
-    // A profile that yields no device fails the case rather than passing it with nothing run.
-    if (!device_options.overrides.empty())
-      FAIL_CHECK("the test's device profile asked for a device and got none: " << error);
-    else
-      MESSAGE("no Vulkan device: " << error);
-    return;
-  }
 
   water_state::Config config;
   config.nx = 32;

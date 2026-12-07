@@ -8,7 +8,8 @@
 // fails it, as the renderer's and gfx's cases do; and the device that opens is held to lack every
 // row the profile removes, so a helper that drops the profile fails on that tier instead of passing
 // as the card it is. Where no profile is set the check asserts nothing: only a run that sets one
-// holds it, and the merge's weaker-card leg does not run this module's device part yet (T317).
+// holds it, and the merge's weaker-card leg runs this module's device part as that card (since
+// batch 87: `tools/lib/Gate.psm1`'s weaker-card set).
 // (Named for the module: the affected selection finds a test header by its bare name, and the
 // renderer's tests have a `test_device.h` of their own.)
 

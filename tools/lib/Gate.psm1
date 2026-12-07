@@ -10,8 +10,11 @@ Set-StrictMode -Version 3.0
 # its device half (engine_cli.gpu, T170). CTest's regex has no \d.
 $script:ReleaseFilter = '^engine_(view|editor|host|cli|content)(\.([0-9]+|gpu))?$'
 # The weaker card's set (T162): the renderer's parts, the water's (three since T268; the bare name
-# alone was the set until gate b82b ran no water as that card, T270) and the CLI's device half.
-$script:WeakerCardFilter = '^(renderer\.[0-9]+|water(\.[0-9]+)?|engine_cli\.gpu)$'
+# alone was the set until gate b82b ran no water as that card, T270), the live water's and the
+# collision draw's device parts (since batch 87: their cases hold the device to lack what the
+# profile removes, W295, and only a run that sets the profile makes that check assert) and the
+# CLI's device half.
+$script:WeakerCardFilter = '^(renderer\.[0-9]+|water(\.[0-9]+)?|water_live\.gpu|scene_collision\.gpu|engine_cli\.gpu)$'
 
 function Get-GateFilters {
   <#

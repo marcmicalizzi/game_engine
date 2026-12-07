@@ -165,7 +165,8 @@ through `cmd` or a Unix shell. In order:
    (its end-to-end cases depend on which window the desktop has in front, A40). Nothing else is run
    again: a failure is a verdict. Each second look is named in the suite's line and the verdict file.
 5. **Only when every suite is green**: the listener check and the weaker card's
-   leg (the renderer's parts, `water`'s and `engine_cli.gpu` as a Titan Xp, T162; its console, holds
+   leg (the renderer's parts, `water`'s, `water_live.gpu`, `scene_collision.gpu` and `engine_cli.gpu`
+   as a Titan Xp, T162; the two device parts since batch 87, W295; its console, holds
    and kept logs are tagged `weaker-card`: until batch 84 they had the suite's own names, so gate
    b83's leg overwrote wave one's `msvc-debug` console and appended its holds to wave one's); between the two,
    **whatever the suites did**, the budgets' runs that the front flight found over only on a busy

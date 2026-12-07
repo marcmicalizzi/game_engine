@@ -619,7 +619,10 @@ $n = 0; foreach ($t in 'water.1', 'water.2', 'tools.gate', 'tools.gate_scenarios
   Test-That 'the weaker card''s set takes water whole or in its parts, and nothing beside it (T270)' {
     $w = Get-WeakerCardFilter
     'water' -match $w -and 'water.1' -match $w -and 'water.3' -match $w -and 'renderer.4' -match $w -and 'engine_cli.gpu' -match $w -and
-      'water_x' -notmatch $w -and 'water.' -notmatch $w -and 'engine_cli' -notmatch $w
+      'water_x' -notmatch $w -and 'water.' -notmatch $w -and 'engine_cli' -notmatch $w -and
+      # W295's two device parts (batch 87), and not their modules' CPU halves or another part.
+      'water_live.gpu' -match $w -and 'scene_collision.gpu' -match $w -and 'water_live' -notmatch $w -and
+      'scene_collision' -notmatch $w -and 'water_live.gpux' -notmatch $w -and 'water_liveXgpu' -notmatch $w
   }
   # ---- T286: the split line's halves, from a build tree's own lists --------------------------------
   $splb = Join-Path $fx 'split-build'
@@ -980,7 +983,7 @@ foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine
   }
   Test-That 'green suites earn the listener check, the budgets and the weaker card''s set as that card' {
     ($g.Calls -match 'check-no-listeners -Preset msvc-release').Count -eq 1 -and ($g.Calls -match 'frame-budget -Preset msvc-release -WaitQuiet 120').Count -eq 1 -and
-      ($g.Calls -match [regex]::Escape('dev test -Preset msvc-debug -Filter ^(renderer\.[0-9]+|water(\.[0-9]+)?|engine_cli\.gpu)$ -Jobs 3 | device=titanxp')).Count -eq 1
+      ($g.Calls -match [regex]::Escape('dev test -Preset msvc-debug -Filter ^(renderer\.[0-9]+|water(\.[0-9]+)?|water_live\.gpu|scene_collision\.gpu|engine_cli\.gpu)$ -Jobs 3 | device=titanxp')).Count -eq 1
   }
   Test-That 'the order: the release build, then the budgets alone, then the Linux leg, the other builds and wave one (T252)' {
     $budget = Get-CallTime $g.Calls 'frame-budget'
