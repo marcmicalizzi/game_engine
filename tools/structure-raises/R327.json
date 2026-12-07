@@ -1,10 +1,10 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R327",
-  "reason": "R327: the page records the bounce's counts in the record (section 13), the grove's check against the log, and the forest's stand still owed",
-  "date": "2026-12-06",
+  "reason": "R327: the page records the bounce's counts in the record (section 13), the grove's check against the log in debug and release, and the forest's stand still owed",
+  "date": "2026-12-07",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/experiments/frame-waits-on-the-card.md": 3623
+    "page:docs/experiments/frame-waits-on-the-card.md": 3715
   }
 }
