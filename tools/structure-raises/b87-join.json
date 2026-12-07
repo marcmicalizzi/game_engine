@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "b87-join",
+  "reason": "the join's dated note on resolve-in-passes.md: where the ranking stands once R299 is answered, R324 is out and R325 is held",
+  "date": "2026-12-07",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/resolve-in-passes.md": 722
+  }
+}
