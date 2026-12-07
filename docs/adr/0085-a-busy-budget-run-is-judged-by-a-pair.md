@@ -1,6 +1,6 @@
 # ADR-0085: A busy budget run is judged by a pair against the last gated binary
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-03
 - **Plan references:** docs/plan/09-testing-profiling.md, docs/plan/11-performance-principles.md §11.1; ADR-0018 (frame budgets are merge gates), roadmap T253, T252, T277
 - **Docs touched:** `docs/subsystems/bench.md` ("A busy flight judged by a pair"), `docs/ci/gate.md` ("A busy end flight judged by a pair"), `docs/experiments/budget-pair-floor-2026-12-03.md`

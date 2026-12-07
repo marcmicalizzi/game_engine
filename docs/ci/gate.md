@@ -302,9 +302,9 @@ them, and its follow-up flew them at 09:58 beside another project's build, twice
 
 ### A busy end flight judged by a pair
 
-**Proposed, not in use: the coordinator does not pass `-BudgetPrevious` until
-[ADR-0085](../adr/0085-a-busy-budget-run-is-judged-by-a-pair.md) is accepted by the owner**, and a
-gate without it behaves exactly as before (the scenarios hold every earlier case unchanged).
+**In use from batch 87's gate: the owner accepted
+[ADR-0085](../adr/0085-a-busy-budget-run-is-judged-by-a-pair.md) on 2026-12-06, as written**, and a
+gate without `-BudgetPrevious` behaves exactly as before (the scenarios hold every earlier case).
 
 A run over its budget only on a busy machine was inconclusive twice over (exit 4 at the front, 4
 again at the end) and waited for a quiet machine nobody can promise (T253, the owner, 2026-11-30).
