@@ -137,7 +137,11 @@ struct BlockDesc {
   f64 alpha_v = 3.0;
   f64 tolerance = 1.0e-4;
   u32 max_iterations = 4000;
-  f64 sor_omega = 1.8;
+  /// The solve's over-relaxation (W293; wind_field.md, "The solve"): 0, the default, is Young's
+  /// optimum for the vertical line relaxation on this grid with no box, which is what every build
+  /// uses; a value inside (0, 2) is taken as given, for the cases that measure the sweeps against
+  /// ω.
+  f64 sor_omega = 0.0;
   bool solve = true;  // false keeps the zones' field, for the cases that compare the two
   /// **The zones binned** (W271; wind_field.md, "What a place's zones look at"): each cell's zones
   /// visit only the boxes whose zones' rectangle in the wind's frame (`k_zone_bin_cells` cells a
@@ -193,6 +197,7 @@ struct BlockField {
   Vector<f64> turbulence;  // a cell's gust factor over the free wind's, nx * ny * nz
   Vector<u8> solid;        // nx * ny * nz, index (k * ny + j) * nx + i
   u32 iterations = 0;
+  f64 omega = 0.0;  // the over-relaxation the solve used (fitted unless the desc named one)
   f64 divergence_before = 0.0;  // the zones' field's largest |div| cell / U_ref
   f64 divergence_after = 0.0;
   // What the zones looked at: the places evaluated (faces and centres) and the boxes they visited,
@@ -211,9 +216,9 @@ f64 free_profile(const BlockField& field, f64 y_m) noexcept;
 /// profile, nothing solid). False, `field` empty and the reason in `error`, for a desc the build
 /// refuses: no cells or a cell not over zero, a roughness `z0_m` not over zero, a reference
 /// height not over the roughness (the profile's normalisation would divide by zero), a grid whose
-/// arrays pass the index type (2^32 entries), moduli not over zero, or an over-relaxation outside
-/// (0, 2), or a sector past the sixteen. The desc is validated, never asserted: W215 feeds it a
-/// scene's data.
+/// arrays pass the index type (2^32 entries), moduli not over zero, or an over-relaxation neither 0
+/// (fitted) nor inside (0, 2), or a sector past the sixteen. The desc is validated, never asserted:
+/// W215 feeds it a scene's data.
 bool build_block_field(const BlockDesc& desc, BlockField& field, std::string* error = nullptr);
 
 /// The largest |div u| of the field, times a cell over the reference wind.

@@ -9,7 +9,9 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <string_view>
@@ -386,8 +388,9 @@ TEST_CASE("wind_field: a desc is validated at the door") {
 // **The same bytes from every toolchain** (docs/subsystems/wind_field.md, "Determinism"): the
 // sector table is exact on the axes and unit everywhere, and a build turned off the grid, among
 // three boxes one of them yawed, encodes its floor and its 6 m layer to bytes whose hash is pinned:
-// taken on MSVC (x64, msvc-debug) and reproduced by Clang 18 (linux-clang-debug) and GCC 13
-// (linux-gcc-release). A move of it is a change of the build's arithmetic, said in the commit.
+// taken on MSVC (x64, msvc-release and msvc-debug) and to be reproduced by Clang 18
+// (linux-clang-debug) and GCC 13 (linux-gcc-release). A move of it is a change of the build's
+// arithmetic, said in the commit.
 TEST_CASE("wind_field: the sector table and an encoded build are the same bytes everywhere") {
   CHECK(sector_to(0).x == 1.0);
   CHECK(sector_to(0).z == 0.0);
@@ -450,8 +453,10 @@ TEST_CASE("wind_field: the sector table and an encoded build are the same bytes 
   MESSAGE("golden: solid ", solid, ", sweeps ", f.iterations, ", encoded ", hash, ", faces ",
           faces);
   CHECK(solid == 288u);
-  CHECK(hash == 0xf2328dde6f9e5e36ull);
-  CHECK(faces == 0xf88cd9de839c3f48ull);
+  // Moved by W293 (2026-12-06): the vertical line solve at its fitted ω leaves λ, and so every
+  // face, at another point inside the tolerance, in 16 sweeps where the point relaxation took 48.
+  CHECK(hash == 0x1184aed29f243e56ull);
+  CHECK(faces == 0x14e55c59065ee8cdull);
   desc.sector = k_sectors;  // a seventeenth sector is refused, never wrapped
   std::string error;
   CHECK_FALSE(build_block_field(desc, f, &error));
@@ -506,6 +511,190 @@ TEST_CASE("wind_field: the zones binned are the zones every box gives, with a ha
   CHECK(std::memcmp(binned.turbulence.data(), every.turbulence.data(),
                     every.turbulence.size() * sizeof(f64)) == 0);
   CHECK(std::memcmp(binned.solid.data(), every.solid.data(), every.solid.size()) == 0);
+}
+
+namespace {
+
+// **The point relaxation the build solved with until W293, kept only here** (wind_field.md, "The
+// solve"): Gauss–Seidel cell by cell at a fixed ω of 1.8 in one order, the divergence read every
+// sixteenth sweep, then the faces moved by λ's gradient, as `build_block_field` did. The case below
+// holds the line solve to it; nothing at run time calls it.
+struct PointSolve {
+  BlockField field;
+  u32 sweeps = 0;
+};
+PointSolve point_relaxation(BlockDesc desc) {
+  PointSolve out;
+  desc.solve = false;
+  BlockField& f = out.field;
+  REQUIRE(build_block_field(desc, f));
+  const u32 nx = f.nx, ny = f.ny, nz = f.nz;
+  const auto cell = [&](u32 i, u32 j, u32 k) { return (k * ny + j) * nx + i; };
+  const auto ui = [&](u32 i, u32 j, u32 k) { return (k * ny + j) * (nx + 1) + i; };
+  const auto vi = [&](u32 i, u32 j, u32 k) { return (k * (ny + 1) + j) * nx + i; };
+  const f64 h = f.cell_m, hy = f.cell_y_m;
+  const f64 cx = desc.alpha_h * desc.alpha_h / (h * h);
+  const f64 cy = desc.alpha_v * desc.alpha_v / (hy * hy);
+  const u32 cells = nx * ny * nz;
+  Vector<f64> lambda, div0;
+  Vector<u8> faces;
+  lambda.resize(cells, 0.0);
+  div0.resize(cells, 0.0);
+  faces.resize(cells, u8{0});
+  for (u32 k = 0; k < nz; ++k)
+    for (u32 j = 0; j < ny; ++j)
+      for (u32 i = 0; i < nx; ++i) {
+        const u32 c = cell(i, j, k);
+        if (f.solid[c]) continue;
+        div0[c] = (f.u[ui(i + 1, j, k)] - f.u[ui(i, j, k)]) / h +
+                  (f.v[vi(i, j + 1, k)] - f.v[vi(i, j, k)]) / hy +
+                  (f.w[cell(i, j, k) + nx * ny] - f.w[cell(i, j, k)]) / h;
+        u8 m = 0;
+        if (i == 0 || !f.solid[c - 1]) m |= 1u;
+        if (i + 1 == nx || !f.solid[c + 1]) m |= 2u;
+        if (j > 0 && !f.solid[c - nx]) m |= 4u;
+        if (j + 1 == ny || !f.solid[c + nx]) m |= 8u;
+        if (k == 0 || !f.solid[c - nx * ny]) m |= 16u;
+        if (k + 1 == nz || !f.solid[c + nx * ny]) m |= 32u;
+        faces[c] = m;
+      }
+  const auto neighbours = [&](u32 i, u32 j, u32 k, u8 m, f64& sum, f64& weight) {
+    const u32 c = cell(i, j, k);
+    sum = 0.0;
+    weight = 0.0;
+    // Each open face: its weight, and its neighbour's λ (0 past an open side of the domain).
+    const bool open[6] = {(m & 1u) != 0, (m & 2u) != 0,  (m & 4u) != 0,
+                          (m & 8u) != 0, (m & 16u) != 0, (m & 32u) != 0};
+    const bool inside[6] = {i > 0, i + 1 < nx, true, j + 1 < ny, k > 0, k + 1 < nz};
+    const u32 at[6] = {c - 1, c + 1, c - nx, c + nx, c - nx * ny, c + nx * ny};
+    const f64 coupling[6] = {cx, cx, cy, cy, cx, cx};
+    for (u32 n = 0; n < 6; ++n) {
+      if (!open[n]) continue;
+      weight += coupling[n];
+      if (inside[n]) sum += coupling[n] * lambda[at[n]];
+    }
+  };
+  u32 it = 0;
+  for (; it < desc.max_iterations; ++it) {
+    for (u32 k = 0; k < nz; ++k)
+      for (u32 j = 0; j < ny; ++j)
+        for (u32 i = 0; i < nx; ++i) {
+          const u32 c = cell(i, j, k);
+          if (f.solid[c] || faces[c] == 0) continue;
+          f64 sum, weight;
+          neighbours(i, j, k, faces[c], sum, weight);
+          lambda[c] += 1.8 * ((sum + 2.0 * div0[c]) / weight - lambda[c]);
+        }
+    if ((it & 15u) != 15u) continue;
+    f64 worst = 0.0;
+    for (u32 k = 0; k < nz; ++k)
+      for (u32 j = 0; j < ny; ++j)
+        for (u32 i = 0; i < nx; ++i) {
+          const u32 c = cell(i, j, k);
+          if (f.solid[c]) continue;
+          f64 sum, weight;
+          neighbours(i, j, k, faces[c], sum, weight);
+          worst = std::max(worst, std::fabs(div0[c] + 0.5 * (sum - weight * lambda[c])) * h);
+        }
+    if (worst < desc.tolerance) {
+      ++it;
+      break;
+    }
+  }
+  out.sweeps = it;
+  const auto lam = [&](i64 i, i64 j, i64 k) -> f64 {
+    if (i < 0 || j < 0 || k < 0 || i >= i64{nx} || j >= i64{ny} || k >= i64{nz}) return 0.0;
+    return lambda[cell(static_cast<u32>(i), static_cast<u32>(j), static_cast<u32>(k))];
+  };
+  const auto solid_at = [&](i64 i, i64 j, i64 k) -> bool {
+    if (j < 0) return true;
+    if (i < 0 || k < 0 || i >= i64{nx} || j >= i64{ny} || k >= i64{nz}) return false;
+    return f.solid[cell(static_cast<u32>(i), static_cast<u32>(j), static_cast<u32>(k))] != 0;
+  };
+  const f64 gx = 0.5 * desc.alpha_h * desc.alpha_h / h;
+  const f64 gy = 0.5 * desc.alpha_v * desc.alpha_v / hy;
+  for (u32 k = 0; k < nz; ++k)
+    for (u32 j = 0; j < ny; ++j)
+      for (u32 i = 0; i <= nx; ++i)
+        if (!solid_at(i64{i} - 1, j, k) && !solid_at(i, j, k))
+          f.u[ui(i, j, k)] += gx * (lam(i, j, k) - lam(i64{i} - 1, j, k));
+  for (u32 k = 0; k < nz; ++k)
+    for (u32 j = 0; j <= ny; ++j)
+      for (u32 i = 0; i < nx; ++i)
+        if (!solid_at(i, i64{j} - 1, k) && !solid_at(i, j, k))
+          f.v[vi(i, j, k)] += gy * (lam(i, j, k) - lam(i, i64{j} - 1, k));
+  for (u32 k = 0; k <= nz; ++k)
+    for (u32 j = 0; j < ny; ++j)
+      for (u32 i = 0; i < nx; ++i)
+        if (!solid_at(i, j, i64{k} - 1) && !solid_at(i, j, k))
+          f.w[(k * ny + j) * nx + i] += gx * (lam(i, j, k) - lam(i, j, i64{k} - 1));
+  f.iterations = it;
+  f.divergence_after = max_divergence(f);
+  return out;
+}
+
+}  // namespace
+
+// **The line solve against the point relaxation it replaced** (W293; wind_field.md, "The solve"):
+// a block of a city at a city tile's cells, 4 m across and 2 m up (the vertical coupling 36 times
+// the horizontal), twelve boxes 8 to 30 m high on a diagonal sector, under a lid at 120 m (a city
+// tile's sector grids are 2.5 heights of their tallest box; the ratio grows with the grid, and at
+// 60 m it was 7.5, 32 sweeps against 240, measured in msvc-release). Both solves leave the
+// divergence under the tolerance; the line solve does it in under a tenth of the sweeps; and the
+// field they leave is the same solid cells and, encoded, the same bytes at every cell of every
+// layer to within one of the encoding's steps (1/32 of the free wind), with how many cells take a
+// step printed.
+TEST_CASE("wind_field: the line solve reaches the tolerance in a tenth of the point sweeps") {
+  Box boxes[12];
+  for (u32 n = 0; n < 12; ++n)
+    boxes[n] = Box{40.0 + 36.0 * static_cast<f64>(n % 4),
+                   44.0 + 40.0 * static_cast<f64>(n / 4),
+                   6.0 + static_cast<f64>(n % 3) * 2.0,
+                   5.0 + static_cast<f64>(n % 2) * 3.0,
+                   8.0 + static_cast<f64>((n * 5) % 12) * 2.0,
+                   n % 3 == 0 ? 0.8 : 1.0,
+                   n % 3 == 0 ? 0.6 : 0.0};
+  BlockDesc d;
+  d.boxes = boxes;
+  d.box_count = 12;
+  d.nx = 48;
+  d.ny = 60;
+  d.nz = 48;
+  d.cell_m = 4.0;
+  d.cell_y_m = 2.0;
+  d.origin_x = -10.0;
+  d.origin_z = -20.0;
+  d.sector = 1;
+  d.z0_m = 0.5;
+  BlockField line;
+  REQUIRE(build_block_field(d, line));
+  const PointSolve point = point_relaxation(d);
+  const BlockField& old = point.field;
+  u32 stepped = 0, beyond = 0, solid_differ = 0;
+  Vector<Encoded> a, b;
+  for (u32 j = 0; j < line.ny; ++j) {
+    encode_layer(line, j, a);
+    encode_layer(old, j, b);
+    REQUIRE(a.size() == b.size());
+    for (u32 n = 0; n < a.size(); ++n) {
+      const i32 most = std::max({std::abs(i32{a[n].along} - i32{b[n].along}),
+                                 std::abs(i32{a[n].across} - i32{b[n].across}),
+                                 std::abs(i32{a[n].up} - i32{b[n].up})});
+      stepped += most == 1 ? 1u : 0u;
+      beyond += most > 1 ? 1u : 0u;
+    }
+  }
+  for (u32 n = 0; n < line.solid.size(); ++n)
+    solid_differ += line.solid[n] != old.solid[n] ? 1u : 0u;
+  MESSAGE("sweeps: line ", line.iterations, " at the fitted omega ", line.omega, ", point ",
+          point.sweeps, " at 1.8; divergence left ", line.divergence_after, " and ",
+          old.divergence_after, "; encoded cells a step apart ", stepped, ", more than a step ",
+          beyond, " of ", line.nx * line.ny * line.nz);
+  CHECK(solid_differ == 0u);
+  CHECK(line.divergence_after < d.tolerance);
+  CHECK(old.divergence_after < d.tolerance);
+  CHECK(10u * line.iterations <= point.sweeps);
+  CHECK(beyond == 0u);
 }
 
 namespace {

@@ -365,6 +365,24 @@ f64 cell_divergence(const BlockField& f, u32 i, u32 j, u32 k) noexcept {
   return du / f.cell_m + dv / f.cell_y_m + dw / f.cell_m;
 }
 
+// **Young's optimum for the vertical line relaxation** (W293; wind_field.md, "The solve"). On the
+// grid with no box, the line-Jacobi iteration's slowest mode is the lowest one each way: λ 0 one
+// cell past either side across (sin, θ = π / (n + 1)) and past the top, the ground closed (cos, θ =
+// π / (2 ny + 1)); its eigenvalue is μ = 2 cx (cos θx + cos θz) / (4 cx + 2 cy (1 − cos θy)), the
+// three-dimensional form of the line case Mahmoodi Darian (2025) writes for two, and the ordering
+// (columns by colour within a plane, planes in order) is consistent, so ω = 2 / (1 + √(1 − μ²)).
+// The boxes' closed faces are not in it; the measured sweeps say how near it stays
+// (wind_field.md). core/math's cosine, so ω is the same bits on every toolchain.
+f64 fitted_omega(u32 nx, u32 ny, u32 nz, f64 cx, f64 cy) noexcept {
+  constexpr f64 k_pi = 3.14159265358979323846;
+  const f64 tx = k_pi / static_cast<f64>(nx + 1);
+  const f64 tz = k_pi / static_cast<f64>(nz + 1);
+  const f64 ty = k_pi / static_cast<f64>(2 * ny + 1);
+  const f64 mu =
+      2.0 * cx * (det::cos(tx) + det::cos(tz)) / (4.0 * cx + 2.0 * cy * (1.0 - det::cos(ty)));
+  return 2.0 / (1.0 + std::sqrt(1.0 - mu * mu));
+}
+
 }  // namespace
 
 f64 max_divergence(const BlockField& f) noexcept {
@@ -390,8 +408,8 @@ bool build_block_field(const BlockDesc& desc, BlockField& f, std::string* error)
   if (!(desc.z0_m > 0.0)) return refuse("the roughness z0 is not over zero");
   if (!(desc.ref_m > desc.z0_m)) return refuse("the reference height is not over z0");
   if (!(desc.alpha_h > 0.0) || !(desc.alpha_v > 0.0)) return refuse("a modulus is not over zero");
-  if (!(desc.sor_omega > 0.0) || !(desc.sor_omega < 2.0))
-    return refuse("the over-relaxation is outside (0, 2)");
+  if (!(desc.sor_omega >= 0.0) || !(desc.sor_omega < 2.0))
+    return refuse("the over-relaxation is neither 0 (fitted) nor inside (0, 2)");
   if (desc.sector >= k_sectors) return refuse("the sector is not one of the sixteen");
   {
     // Every array is indexed in u32: the largest is a face array, one cell longer on an axis.
@@ -543,10 +561,16 @@ bool build_block_field(const BlockDesc& desc, BlockField& f, std::string* error)
   // **The mass-consistent step** (Sherman's variational form as URock writes it): u = u0 + ½ α_h²
   // ∂λ/∂x, v = v0 + ½ α_v² ∂λ/∂y, w = w0 + ½ α_h² ∂λ/∂z, with ∇·u = 0; so in each fluid cell
   // Σ c_n (λ_n − λ) = −2 div0 over its open faces, c = α² / h², λ = 0 beyond the open sides.
-  // Gauss–Seidel with over-relaxation in a fixed order, so the bytes do not depend on anything but
-  // the desc.
+  // **Vertical line over-relaxation** (W293; wind_field.md, "The solve"): each column's fluid cells
+  // are solved together for their vertical coupling (a tridiagonal system, by elimination down and
+  // substitution up) and the column over-relaxed towards that solution, the columns of a plane in
+  // two colours by the parity of i, the planes in order of k. On a city tile's 4 m by 2 m cells
+  // with α_v 3 the vertical coupling cy is 36 times the horizontal cx, which held point relaxation
+  // at a fixed ω of 1.8 to thousands of sweeps; a column solve takes the strong coupling whole. One
+  // fixed order and no threads, so the bytes depend on nothing but the desc.
   const f64 cx = desc.alpha_h * desc.alpha_h / (h * h);
   const f64 cy = desc.alpha_v * desc.alpha_v / (hy * hy);
+  f.omega = desc.sor_omega > 0.0 ? desc.sor_omega : fitted_omega(f.nx, f.ny, f.nz, cx, cy);
   Vector<f64> lambda;
   lambda.resize(static_cast<u32>(cells), 0.0);
   Vector<f64> div0;
@@ -589,6 +613,15 @@ bool build_block_field(const BlockDesc& desc, BlockField& f, std::string* error)
       if (k + 1 < f.nz) sum += cx * lambda[static_cast<u32>(cell_index(f, i, j, k + 1))];
     }
   };
+  // One plane's elimination: for each of its cells (row j, column i), the reciprocal of the pivot
+  // left after the cells below it in its column, and the right-hand side carried up (then, on the
+  // way back down, the column's solution). Two planes of doubles, never a cell's worth of memory.
+  const u32 plane = f.nx * f.ny;
+  Vector<f64> pivot;
+  pivot.resize(plane, 0.0);
+  Vector<f64> carry;
+  carry.resize(plane, 0.0);
+  const f64 omega = f.omega;
   u32 iteration = 0;
   for (; iteration < desc.max_iterations; ++iteration) {
     // A stop asked (W271): a city tile's sector is up to max_iterations sweeps of millions of
@@ -597,17 +630,74 @@ bool build_block_field(const BlockDesc& desc, BlockField& f, std::string* error)
       f.iterations = iteration;
       return refuse("the build was stopped");
     }
-    for (u32 k = 0; k < f.nz; ++k)
-      for (u32 j = 0; j < f.ny; ++j)
-        for (u32 i = 0; i < f.nx; ++i) {
-          const u32 c = static_cast<u32>(cell_index(f, i, j, k));
-          if (f.solid[c] || faces[c] == 0) continue;
-          f64 sum, weight;
-          neighbours(i, j, k, faces[c], sum, weight);
-          const f64 target = (sum + 2.0 * div0[c]) / weight;
-          lambda[c] += desc.sor_omega * (target - lambda[c]);
+    for (u32 k = 0; k < f.nz; ++k) {
+      const u32 base = k * plane;
+      for (u32 colour = 0; colour < 2; ++colour) {
+        // Down the columns (j ascending): the open faces' weight and the horizontal neighbours'
+        // λ (the other colour's, and the planes either side) on the diagonal and the right-hand
+        // side, the coupling to the cell below eliminated. A cell with no open face (a solid one)
+        // is not in the system; one whose face below is open has a fluid cell below in its column.
+        for (u32 j = 0; j < f.ny; ++j) {
+          const u32 row = j * f.nx;
+          for (u32 i = colour; i < f.nx; i += 2) {
+            const u32 c = base + row + i;
+            const u8 m = faces[c];
+            if (m == 0) continue;
+            f64 weight = 0.0, sum = 0.0;
+            if (m & 1u) {
+              weight += cx;
+              if (i > 0) sum += lambda[c - 1];
+            }
+            if (m & 2u) {
+              weight += cx;
+              if (i + 1 < f.nx) sum += lambda[c + 1];
+            }
+            if (m & 16u) {
+              weight += cx;
+              if (k > 0) sum += lambda[c - plane];
+            }
+            if (m & 32u) {
+              weight += cx;
+              if (k + 1 < f.nz) sum += lambda[c + plane];
+            }
+            f64 rhs = cx * sum + 2.0 * div0[c];
+            if (m & 8u) weight += cy;  // above: a fluid cell, or λ 0 past the top
+            const u32 p = row + i;
+            if (m & 4u) {
+              weight += cy;
+              const f64 below = pivot[p - f.nx];
+              weight -= cy * cy * below;
+              rhs += cy * carry[p - f.nx] * below;
+            }
+            // The column is an M-matrix with λ 0 past its top, so every pivot is over zero; a
+            // pivot that is not (a sealed pocket of air, which boxes standing on the floor cannot
+            // make) leaves that cell's λ where it is.
+            pivot[p] = weight > 0.0 ? 1.0 / weight : 0.0;
+            carry[p] = rhs;
+          }
         }
-    if ((iteration & 15u) != 15u) continue;
+        // Back up the columns (j descending): each cell's solution from the one above it, and λ
+        // over-relaxed towards it.
+        for (u32 j = f.ny; j-- > 0;) {
+          const u32 row = j * f.nx;
+          for (u32 i = colour; i < f.nx; i += 2) {
+            const u32 c = base + row + i;
+            const u8 m = faces[c];
+            if (m == 0) continue;
+            const u32 p = row + i;
+            if (!(pivot[p] > 0.0)) continue;
+            f64 x = carry[p];
+            if ((m & 8u) && j + 1 < f.ny) x += cy * carry[p + f.nx];
+            x *= pivot[p];
+            carry[p] = x;
+            lambda[c] += omega * (x - lambda[c]);
+          }
+        }
+      }
+    }
+    // The divergence is read every eighth sweep: a line sweep converges in tens to hundreds of
+    // sweeps where the point sweep took thousands, so a check every sixteenth overshot by more.
+    if ((iteration & 7u) != 7u) continue;
     // The divergence the field would have now: div0 + ½ Σ c (λ_n − λ).
     f64 worst = 0.0;
     for (u32 k = 0; k < f.nz; ++k)
