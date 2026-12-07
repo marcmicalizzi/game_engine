@@ -393,7 +393,8 @@ TEST_CASE("sward forms: an entry naming no forms and no forbs places by its clas
   // draws every cell's class at or above its density, thinned by its share, at the cell's centre
   // (was 460229343480777680). The graded field's cells read 0.29 to 0.71 of full between its mask
   // points, so the classes they draw are b and c alone, where the pick drew a, b and c. It moved
-  // again for G278 (MSVC, 2026-12-06): the graded words wrap from 255 to a few tens between
+  // again for G278 (MSVC, 2026-12-06; Clang 18 debug and GCC 13 release at v3 reproduce it at
+  // bef536160): the graded words wrap from 255 to a few tens between
   // neighbouring points, a hard edge, so a cell such a wrap crosses is an edge drawn from the class
   // at its densest point, d, with its line across it (was 16708175952886463354).
   flora::SwardPlacements p;
@@ -1045,7 +1046,8 @@ TEST_CASE("meadow: the covers and a tile's community are the same bits on every 
   // covers' pin above did not. Re-taken for G272 (MSVC, 2026-12-05; GCC 13 and Clang 18 at v3
   // reproduce it): the inner ring's cells draw the class at or above their density, thinned by its
   // share, at their centres (was 11273859908338696005); the far ring's pin did not move. Re-taken
-  // for G278 (MSVC, 2026-12-06): the graded words' wraps are edges, drawn from their densest
+  // for G278 (MSVC, 2026-12-06; Clang 18 debug and GCC 13 release at v3 reproduce it at
+  // bef536160): the graded words' wraps are edges, drawn from their densest
   // point's class with a line across the cell (was 5066347253693676352).
   Meadow sloped(&rising, p, 120, true);
   CHECK(pin_of(sloped.tile(0)) == 5023789660012327226ull);
