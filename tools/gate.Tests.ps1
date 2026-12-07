@@ -711,6 +711,81 @@ foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine
   Test-That 'the device line names the session''s state, which selects the budget rows (T252, S4)' {
     -not $IsWindows -or $in1.device -match '(^|; )session (locked|unlocked)$'
   }
+  # ---- T258: a binary's digest past its build stamp, over stand-in PE images ------------------------
+  # A PE32+ image of three sections as MSVC lays one out: .text (the code), .rdata (a debug directory
+  # with a CodeView record and a reproducible link's hash record, and the PDB's path) and .stamp (the
+  # dirty byte and the commit, cmake/WriteBuildStamp.cmake). What the linker derives from the whole
+  # image (the time stamp, the checksum, the signature, the hash record) is a function of $Link, so
+  # "another link" and "another commit" each move them as /Brepro would.
+  $newPe = { param([string]$Path, [byte]$Code, [string]$Commit, [bool]$Dirty, [int]$Link, [string]$Pdb = 'D:\t\engine-view.pdb')
+    $b = New-Object byte[] 0x800
+    $put32 = { param($o, $v) [BitConverter]::GetBytes([uint32]$v).CopyTo($b, $o) }
+    $put16 = { param($o, $v) [BitConverter]::GetBytes([uint16]$v).CopyTo($b, $o) }
+    $b[0] = 0x4D; $b[1] = 0x5A; & $put32 0x3C 0x40
+    [Text.Encoding]::ASCII.GetBytes("PE`0`0").CopyTo($b, 0x40)
+    & $put16 0x44 0x8664; & $put16 0x46 3; & $put32 0x48 (0x5F000000 + $Link); & $put16 0x54 0xF0; & $put16 0x56 0x22
+    $opt = 0x58
+    & $put16 $opt 0x20b; & $put32 ($opt + 64) (0x1000 + $Link); & $put32 ($opt + 108) 16
+    & $put32 ($opt + 112 + 8 * 6) 0x2000; & $put32 ($opt + 112 + 8 * 6 + 4) 56
+    $sec = { param($i, $name, $va, $raw)
+      $s = 0x148 + 40 * $i
+      [Text.Encoding]::ASCII.GetBytes($name).CopyTo($b, $s)
+      & $put32 ($s + 8) 0x200; & $put32 ($s + 12) $va; & $put32 ($s + 16) 0x200; & $put32 ($s + 20) $raw }
+    & $sec 0 '.text' 0x1000 0x200; & $sec 1 '.rdata' 0x2000 0x400; & $sec 2 '.stamp' 0x3000 0x600
+    for ($i = 0; $i -lt 0x200; $i++) { $b[0x200 + $i] = [byte](($Code + $i) % 251) }
+    # Two debug entries at the start of .rdata: CodeView (2) at 0x440, the hash record (16) at 0x480.
+    foreach ($e in @(@(0, 2, 0x440, 24 + $Pdb.Length + 1), @(1, 16, 0x480, 36))) {
+      $at = 0x400 + 28 * $e[0]
+      & $put32 ($at + 4) (0x5F000000 + $Link); & $put32 ($at + 12) $e[1]; & $put32 ($at + 16) $e[3]
+      & $put32 ($at + 20) (0x2000 + $e[2] - 0x400); & $put32 ($at + 24) $e[2] }
+    [Text.Encoding]::ASCII.GetBytes('RSDS').CopyTo($b, 0x440)
+    for ($i = 0; $i -lt 20; $i++) { $b[0x444 + $i] = [byte](($Link * 7 + $i) % 256) }
+    [Text.Encoding]::ASCII.GetBytes($Pdb).CopyTo($b, 0x458)
+    for ($i = 0; $i -lt 36; $i++) { $b[0x480 + $i] = [byte](($Link * 13 + $i) % 256) }
+    $b[0x600] = if ($Dirty) { [byte][char]'1' } else { [byte][char]'0' }
+    [Text.Encoding]::ASCII.GetBytes($Commit).CopyTo($b, 0x601)
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Path) | Out-Null
+    [IO.File]::WriteAllBytes($Path, $b) }
+  $pe = Join-Path $base 'pe'
+  $commitA = 'a' * 40; $commitB = 'b' * 40
+  & $newPe (Join-Path $pe 'link1.exe') 7 $commitA $false 1
+  & $newPe (Join-Path $pe 'link2.exe') 7 $commitA $false 2
+  & $newPe (Join-Path $pe 'page.exe') 7 $commitB $false 3
+  & $newPe (Join-Path $pe 'dirty.exe') 7 $commitB $true 4
+  & $newPe (Join-Path $pe 'source.exe') 8 $commitB $false 5
+  & $newPe (Join-Path $pe 'tree.exe') 7 $commitA $false 1 'D:\u\engine-view.pdb'
+  $dg = @{}
+  foreach ($n in 'link1', 'link2', 'page', 'dirty', 'source', 'tree') { $dg[$n] = Get-BinaryDigest -Path (Join-Path $pe "$n.exe") }
+  $plain = Get-BinaryDigest -Path (Join-Path $bi "build/msvc-release/bin/$viewName")
+  Test-That 'a binary''s digest: two links of one tree give one digest, whatever the link stamped of its own (T258)' {
+    $dg.link1.Form -eq 'pe-past-stamp' -and $dg.link1.Sha256 -eq $dg.link2.Sha256 -and
+      (Get-FileHash -LiteralPath (Join-Path $pe 'link1.exe')).Hash -ne (Get-FileHash -LiteralPath (Join-Path $pe 'link2.exe')).Hash
+  }
+  Test-That 'a commit that changes only a page, a test or a script gives the same digest, and the stamp still names each commit (T258)' {
+    $dg.page.Sha256 -eq $dg.link1.Sha256 -and $dg.dirty.Sha256 -eq $dg.link1.Sha256 -and
+      $dg.link1.Stamp -eq $commitA -and $dg.page.Stamp -eq $commitB -and $dg.dirty.Stamp -eq "$commitB dirty"
+  }
+  Test-That 'a commit that changes one engine source gives another digest, and so does another tree''s PDB path (T258)' {
+    $dg.source.Sha256 -ne $dg.page.Sha256 -and $dg.tree.Sha256 -ne $dg.link1.Sha256
+  }
+  Test-That 'a file that is no PE image is its plain SHA-256 and names no stamp (T258)' {
+    $plain.Form -eq 'bytes' -and $plain.Stamp -eq '' -and
+      $plain.Sha256 -eq (Get-FileHash -LiteralPath (Join-Path $bi "build/msvc-release/bin/$viewName") -Algorithm SHA256).Hash.ToLowerInvariant()
+  }
+  # The budgets' inputs over a stand-in engine-view: its digest past the stamp, the stamp beside it.
+  $biPe = Join-Path $base 'budget-inputs-pe'
+  Copy-Item -LiteralPath (Join-Path $bi 'content') -Destination (Join-Path $biPe 'content') -Recurse
+  $peView = Join-Path $biPe "build/msvc-release/bin/$viewName"
+  & $newPe $peView 7 $commitA $false 1
+  $inA = Get-BudgetInputs -Root $biPe
+  & $newPe $peView 7 $commitB $false 3
+  $inB = Get-BudgetInputs -Root $biPe
+  & $newPe $peView 8 $commitB $false 5
+  $inC = Get-BudgetInputs -Root $biPe
+  Test-That 'the budgets'' digest carries across a commit that changes no engine source and not across one that does, and names each binary''s commit beside it (T258)' {
+    $inA.carryable -and $inA.digest -eq $inB.digest -and $inB.digest -ne $inC.digest -and
+      $inA.stamps["build/msvc-release/bin/$viewName"] -eq $commitA -and $inB.stamps["build/msvc-release/bin/$viewName"] -eq $commitB
+  }
   $cv = Join-Path $base 'carry-verdicts'
   $mk = { param($name, $ended, $state, $digest, $carryable = $true)
     Write-Text (Join-Path $cv "$name-gate.verdict.json") (@{ batch = $name; ended = $ended; budgets = @{ state = $state; inputs = @{ digest = $digest; carryable = $carryable } }; steps = @{ budgets = 0 } } | ConvertTo-Json -Depth 6)

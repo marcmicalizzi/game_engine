@@ -22,9 +22,11 @@
 #                           directory whose files refer to that one (a scene's `../../flora/...`);
 #       tools/...           a script (or a file one reads): the tests whose command names it or a
 #                           file of tools/ that names it, transitively (`runs`; the commands from
-#                           Get-ToolTests); anything else there (a C++ tool), every tools test; and
-#                           the modules whose files run a script from the tree (`"tools/...`,
-#                           `${CMAKE_SOURCE_DIR}/tools/`);
+#                           Get-ToolTests), never through a test script's name; anything else there
+#                           (a C++ tool), every tools test; and the modules whose files start it or
+#                           one of those by its path (`"tools/x.ps1`, `${CMAKE_SOURCE_DIR}/tools/
+#                           x.ps1`; a module's CMakeLists, its tests alone), or name tools/ alone. A
+#                           test script (`*.Tests.ps1`) is its own test and nothing else (T313);
 #       tests/support/*.h   the modules whose files include it, or a support header that does;
 #       a shader            also every module whose shaders include it, through relative paths;
 #       cmake/<file>.cmake  the modules whose CMakeLists call what it defines, when all it holds is
@@ -252,6 +254,7 @@ function Get-AffectedByEdges {
   $cmake = New-Object System.Collections.Generic.List[string]
   $testHeaders = New-Object System.Collections.Generic.List[string]
   $toolScripts = New-Object System.Collections.Generic.List[string]
+  $toolPaths = New-Object System.Collections.Generic.List[string]
   $toolsChanged = $false
   foreach ($raw in $Changed) {
     $path = ($raw -replace '\\', '/').Trim()
@@ -285,6 +288,7 @@ function Get-AffectedByEdges {
       # tools/ that names it (Get-AffectedMentions' `runs`); a C++ tool (tools/shader_meter) or
       # anything else there, every tools test, as before the map existed.
       $toolsChanged = $true
+      $toolPaths.Add($path)
       $leaf = [IO.Path]::GetFileName($path)
       if ($null -ne $ToolTests -and $ToolTests.Count -gt 0 -and $leaf -ne 'CMakeLists.txt' -and
           $path -match '\.(ps1|psm1|sh|cmd|json|txt)$') { $toolScripts.Add($path) }
@@ -348,7 +352,29 @@ function Get-AffectedByEdges {
     $notes.Add("content: $(@($contentDirs | Sort-Object) -join ', ') and the modules whose files name them")
   }
   if ($toolsChanged) {
-    foreach ($rec in @($mentions | Where-Object { $_.kind -eq 'reads' -and $_.target -eq 'tools' })) { Add-Reader $rec.file 'a script in tools/' }
+    # The modules whose files start a changed file of tools/ by its path (T313), or a script that
+    # names it (the `runs` records), not every module that starts any script: until batch 87 one
+    # test script's change selected the 16 modules round every module whose files name a script.
+    # A test script is started by its CTest test alone (Get-ToolTests finds it by its command), so
+    # it reaches no module's file; a line that names tools/ alone may start anything.
+    $toolReach = New-Object System.Collections.Generic.HashSet[string] ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($tp in $toolPaths) {
+      if ($tp -like '*.Tests.ps1' -and $null -ne $ToolTests -and $ToolTests.Count -gt 0) { continue }
+      [void]$toolReach.Add($tp)
+      foreach ($rec in @($mentions | Where-Object { $_.kind -eq 'runs' -and $_.target -eq $tp })) { [void]$toolReach.Add(($rec.file -replace '\\', '/')) }
+    }
+    foreach ($rec in @($mentions | Where-Object { $_.kind -eq 'reads' -and ($_.target -eq 'tools' -or $_.target -like 'tools/*') })) {
+      $t = [string]$rec.target
+      $reached = if ($t -eq 'tools') { $toolReach.Count -gt 0 }
+                 elseif ($t.EndsWith('/')) { @($toolReach | Where-Object { $_.StartsWith($t, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0 }
+                 else { $toolReach.Contains($t) }
+      if (-not $reached) { continue }
+      # A module's CMakeLists names a script to start it in a test of the module's (add_test): that
+      # module's tests, not everything that links the module.
+      $owners = Get-PathOwners $byPath ($rec.file -replace '\\', '/')
+      if ([IO.Path]::GetFileName($rec.file) -eq 'CMakeLists.txt' -and $owners.Count -gt 0) { foreach ($o in $owners) { [void]$direct.Add($o.name) }; continue }
+      Add-Reader $rec.file "a script in tools/ ($t)"
+    }
   }
   foreach ($h in $headers) {
     $includers = @($mentions | Where-Object { $_.kind -eq 'includes' -and $_.target -eq $h })
@@ -383,7 +409,10 @@ function Get-AffectedByEdges {
   foreach ($tp in $toolScripts) {
     $reach = New-Object System.Collections.Generic.HashSet[string] ([StringComparer]::OrdinalIgnoreCase)
     [void]$reach.Add($tp)
-    foreach ($rec in @($mentions | Where-Object { $_.kind -eq 'runs' -and $_.target -eq $tp })) { [void]$reach.Add(($rec.file -replace '\\', '/')) }
+    # A test script is its own test (T313): what names it runs nothing.
+    if ($tp -notlike '*.Tests.ps1') {
+      foreach ($rec in @($mentions | Where-Object { $_.kind -eq 'runs' -and $_.target -eq $tp })) { [void]$reach.Add(($rec.file -replace '\\', '/')) }
+    }
     $hit = @(foreach ($name in $ToolTests.Keys) { if (@($ToolTests[$name] | Where-Object { $reach.Contains($_) }).Count -gt 0) { $name } })
     foreach ($n in $hit) { [void]$toolSelected.Add($n) }
     if ($hit.Count -eq 0) { $notes.Add("no test runs $tp, nor a script that names it") }
@@ -476,8 +505,8 @@ function Get-AffectedMentions {
     The text references the `edges` rule needs for a set of changed paths, read from the working
     tree with git grep (tracked and untracked, not ignored): records of kind, target and file.
   .DESCRIPTION
-    reads    target content/<dir> (or content/* for a path built from pieces) or tools: a file that
-             names it;
+    reads    target content/<dir> (or content/* for a path built from pieces), tools/<file>,
+             tools/<dir>/, or tools (a line that names tools/ alone): a file that names it;
     refers   target content/<dir>: a content file in another directory that refers to it;
     includes target tests/support/<h>: a file that includes it, or a support header that does;
     slang    target a changed shader: a shader that includes it, through any number of others;
@@ -564,20 +593,33 @@ function Get-AffectedMentions {
     }
   }
 
-  # tools/: what runs a script from the tree.
+  # tools/: what runs a script from the tree, by the path it names (T313): target `tools/<file>` for
+  # a file, `tools/<dir>/` for a directory, and `tools` for a line that names the directory alone
+  # and builds the rest out of pieces, which may be any script. A name that is no file of the tree
+  # (an MCP method, "tools/list") reads a directory that holds nothing, so it reaches nothing.
   $toolPaths = @($paths | Where-Object { $_ -like 'tools/*' -and $_ -notlike 'tools/schemac/*' })
   if ($toolPaths.Count -gt 0) {
     $script = '"/?tools/|[}]/tools/'
     foreach ($hit in (Find-Lines @($script) @('core', 'foundation', 'domain', 'systems', 'apps', 'game', 'tests'))) {
-      if ($hit.Text -match $script) { Add-Record 'reads' 'tools' $hit.File }
+      foreach ($m in [regex]::Matches($hit.Text, '(?:"/?|[}]/)tools/([A-Za-z0-9_./-]*)')) {
+        $named = $m.Groups[1].Value.TrimEnd('/')
+        if (-not $named) { Add-Record 'reads' 'tools' $hit.File }
+        elseif ($named -match '\.[A-Za-z0-9]+$') { Add-Record 'reads' "tools/$named" $hit.File }
+        else { Add-Record 'reads' "tools/$named/" $hit.File }
+      }
     }
   }
 
   # A file under tools/: the files of tools/ that name it, through any number of others (a test
   # script names the script it runs, which imports a module by its file name), so the rule can
   # select the tests whose command names any of them. By name, comments included: a name in a
-  # comment selects a test too many, never too few.
+  # comment selects a test too many, never too few. **A test script runs nothing by its name**
+  # (T313): CTest runs it, and no script runs or imports another's test file, so a file of tools/
+  # that names a `*.Tests.ps1` is recorded (its test is selected) but the closure does not grow
+  # through that name, and a changed test script is read as its own test alone (batch 86: one
+  # test script's name, in comments, reached 25 of the tools' tests).
   foreach ($tp in $toolPaths) {
+    if ($tp -like '*.Tests.ps1') { continue }
     $names = New-Object System.Collections.Generic.HashSet[string]
     [void]$names.Add([IO.Path]::GetFileName($tp))
     # A file of a directory under tools/ may be read by the directory, by no name of its own
@@ -594,6 +636,7 @@ function Get-AffectedMentions {
       foreach ($f in (Find-Files "(^|[^A-Za-z0-9_.-])($alt)([^A-Za-z0-9_.-]|$)" @('tools', ':!tools/schemac', ':!*.md'))) {
         if (-not $seen.Add($f)) { continue }
         Add-Record 'runs' $tp $f
+        if ($f -like '*.Tests.ps1') { continue }
         if ($names.Add([IO.Path]::GetFileName($f))) { $grew = $true }
       }
     }

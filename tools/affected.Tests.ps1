@@ -570,6 +570,30 @@ $r = Tools @('tools/shader_meter/src/main.cpp')
 Test-That 'a C++ tool under tools/ still runs every tools test' { (Runs $r 'tools.shader_cache') -and (Runs $r 'tools.lint') -and $r.Tools }
 $r = Tools @('tools/gpu-lock.ps1') @((Ref 'reads' 'tools' 'foundation/io/tests/lock_tests.cpp'))
 Test-That 'a module whose tests run a script from the tree is still reached' { ($r.Modules -join ',') -eq 'io' }
+# T313 (batch 86's follow-up): a script reaches the modules whose files start it by its path, not
+# every module that starts any script; a test script is its own test and nothing else.
+$startsOther = @((Ref 'reads' 'tools/other.ps1' 'foundation/io/tests/lock_tests.cpp'), (Ref 'reads' 'tools/list/' 'systems/renderer/src/rpc.cpp'))
+$r = Tools @('tools/gpu-lock.ps1') $startsOther
+Test-That 'a module whose files start another script by its path, or name a directory of tools/ the change is not in, is not reached (T313)' {
+  $r.Modules.Count -eq 0 -and @($r.Changed).Count -eq 0
+}
+$r = Tools @('tools/gpu-lock.ps1') @((Ref 'reads' 'tools/gpu-lock.ps1' 'foundation/io/tests/lock_tests.cpp'))
+Test-That 'one whose tests start the changed script by its path is (T313)' { ($r.Modules -join ',') -eq 'io' -and @($r.Changed).Count -eq 0 }
+$r = Tools @('tools/lib/GpuLock.psm1') @((Ref 'runs' 'tools/lib/GpuLock.psm1' 'tools/gpu-lock.ps1'), (Ref 'reads' 'tools/gpu-lock.ps1' 'foundation/io/tests/lock_tests.cpp'))
+Test-That 'and one that starts a script which names the changed file, through the scripts that do (T313)' { ($r.Modules -join ',') -eq 'io' }
+$r = Tools @('tools/ci/check.ps1') @((Ref 'reads' 'tools/ci/' 'foundation/io/tests/lock_tests.cpp'))
+Test-That 'a line that names a directory of tools/ reaches what changed in it (T313)' { ($r.Modules -join ',') -eq 'io' }
+$r = Tools @('tools/mcp-check.ps1') @((Ref 'reads' 'tools/mcp-check.ps1' 'foundation/io/CMakeLists.txt'))
+Test-That 'a module''s CMakeLists that starts the script in a test reaches that module''s tests, not what links the module (T313)' {
+  ($r.Modules -join ',') -eq 'io' -and @($r.Changed).Count -eq 0 -and (Runs $r 'mcp_bridge.mcp_check')
+}
+$r = Tools @('tools/mcp-check.ps1') @((Ref 'reads' 'tools/mcp-check.ps1' 'foundation/io/src/lock.cpp'))
+Test-That 'one a module''s own source names is a change to the module, as before (T313)' { ($r.Changed -join ',') -eq 'io' -and $r.Modules -contains 'renderer' }
+$r = Tools @('tools/affected.Tests.ps1') @((Ref 'reads' 'tools' 'foundation/io/tests/lock_tests.cpp'), (Ref 'reads' 'tools/affected.Tests.ps1' 'foundation/io/CMakeLists.txt'),
+                                          (Ref 'runs' 'tools/affected.Tests.ps1' 'tools/no-driver.Tests.ps1'))
+Test-That 'a test script is read as its own test: no module, not a module that names tools/ alone, not a test that names it (T313)' {
+  (@($r.ToolTests) -join ',') -eq 'tools.affected' -and $r.Modules.Count -eq 0 -and -not (Runs $r 'tools.no_driver') -and -not (Runs $r 'tools.lint')
+}
 
 $r = Edges @('domain/gfx/shaders/brdf.slang') @((Ref 'slang' 'domain/gfx/shaders/brdf.slang' 'systems/cloth/shaders/cloth.slang'))
 Test-That 'a shader another module''s shader includes is a change to that module too' { $r.Modules -contains 'cloth' -and $r.Modules -contains 'renderer' }
@@ -638,6 +662,9 @@ try {
   Set-RepoFile 'domain/gfx/src/log.cpp' "ENGINE_LOG_CATEGORY_DEFINE(log_c, `"content`");`n"
   Set-RepoFile 'foundation/io/tests/lock_tests.cpp' "auto s = ENGINE_SOURCE_DIR `"/tools/gpu-lock.ps1`";`n"
   Set-RepoFile 'tools/gpu-lock.ps1' "# tools/gpu-lock.ps1`n"
+  Set-RepoFile 'domain/gfx/src/rpc.cpp' "auto m = `"tools/list`";`n"
+  Set-RepoFile 'systems/renderer/tests/pieces_tests.cpp' "auto p = std::string(ENGINE_SOURCE_DIR) + `"/tools/`" + name;`n"
+  Set-RepoFile 'tools/naming.Tests.ps1' "# rule.Tests.ps1 holds the rule`n"
   Set-RepoFile 'tests/support/tile_fixture.h' "#pragma once`n"
   Set-RepoFile 'tests/support/wrapper.h' "#include <tile_fixture.h>`n"
   Set-RepoFile 'systems/renderer/tests/tile_tests.cpp' "#include <wrapper.h>`n"
@@ -664,7 +691,7 @@ try {
 
   $changed = @('content/flora/oak.flora.json', 'tools/gpu-lock.ps1', 'tests/support/tile_fixture.h',
                'domain/gfx/shaders/brdf.slang', 'cmake/EngineCloth.cmake', 'cmake/EngineGlobal.cmake',
-               'tools/lib/Rule.psm1', 'domain/gfx/tests/water_reference.h', 'tools/raises/R1.json')
+               'tools/lib/Rule.psm1', 'domain/gfx/tests/water_reference.h', 'tools/raises/R1.json', 'tools/rule.Tests.ps1')
   # From the repository's root, as `dev.ps1 test -Affected` runs it: where PowerShell expands a
   # native command's wildcards (Linux, macOS), the root's CMakeLists.txt is what `*CMakeLists.txt`
   # would turn into if the grep's pathspecs ever reached git through `& git` again.
@@ -680,7 +707,12 @@ try {
   Test-That 'a path built from "content" reads every directory, a log category called so does not' {
     (Has 'reads' 'content/*' 'domain/gfx/src/pieces.cpp') -and -not (Has 'reads' 'content/*' 'domain/gfx/src/log.cpp')
   }
-  Test-That 'a test that runs a script from the tree reads the tools' { Has 'reads' 'tools' 'foundation/io/tests/lock_tests.cpp' }
+  Test-That 'a test that runs a script from the tree reads that script, by its path (T313)' {
+    (Has 'reads' 'tools/gpu-lock.ps1' 'foundation/io/tests/lock_tests.cpp') -and -not (Has 'reads' 'tools' 'foundation/io/tests/lock_tests.cpp')
+  }
+  Test-That 'a line that names tools/ alone reads any script, and a name that is no file reads a directory (T313)' {
+    (Has 'reads' 'tools' 'systems/renderer/tests/pieces_tests.cpp') -and (Has 'reads' 'tools/list/' 'domain/gfx/src/rpc.cpp')
+  }
   Test-That 'a support header is found through the support header that includes it' {
     (Has 'includes' 'tests/support/tile_fixture.h' 'tests/support/wrapper.h') -and (Has 'includes' 'tests/support/tile_fixture.h' 'systems/renderer/tests/tile_tests.cpp')
   }
@@ -700,6 +732,9 @@ try {
     -not (Has 'runs' 'tools/lib/Rule.psm1' 'tools/my-dev.ps1') -and -not (Has 'runs' 'tools/lib/Rule.psm1' 'tools/README.md')
   }
   Test-That 'a file of a directory under tools/ is run by the script that reads the directory' { Has 'runs' 'tools/raises/R1.json' 'tools/raise-check.ps1' }
+  Test-That 'a test script that names another test script runs nothing, and a changed test script is run by nothing of tools/ (T313)' {
+    -not (Has 'runs' 'tools/lib/Rule.psm1' 'tools/naming.Tests.ps1') -and @($found | Where-Object { $_.kind -eq 'runs' -and $_.target -eq 'tools/rule.Tests.ps1' }).Count -eq 0
+  }
   Test-That 'a test header is found through the test header that includes it, in another module''s tests' {
     (Has 'includes' 'domain/gfx/tests/water_reference.h' 'domain/gfx/tests/water_helpers.h') -and
     (Has 'includes' 'domain/gfx/tests/water_reference.h' 'systems/water/tests/water_tests.cpp')

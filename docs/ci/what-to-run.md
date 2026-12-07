@@ -148,9 +148,11 @@ per-build figures were taken with a job object instead. It is not run by the gat
     script no test runs selects no tools test, and the run says so (roadmap T183: the tools' own
     tests had been about 1,100 s of a 1,839 s run for any change there). Anything else under
     `tools/` (the shader meter's C++), a tree with no CTest file, and `templates/` still run every
-    tools test; any of them builds the apps. It also reaches the modules whose files run a script
-    from the tree (`"tools/...`, `${CMAKE_SOURCE_DIR}/tools/...`: `gpu_lock`, `mcp_bridge`,
-    `engine_host`, `engine_view`).
+    tools test; any of them builds the apps. It reaches the modules whose files start that script,
+    or one that names it, **by its path** (`"/tools/gpu-lock.ps1"`; `tools/` alone reaches every
+    script; a module's `CMakeLists.txt`, its own tests only). **A test script (`*.Tests.ps1`) is
+    its own test alone**: nothing runs another's, so its name is not followed (T313: batch 86's
+    one test script had selected 16 modules and 25 tools tests).
   - A `tests/support` header reaches the files that include it, through the support headers that
     do; a support source no test target lists runs everything.
   - A shader is also a change to every module whose shaders include it, by relative path.

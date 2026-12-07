@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T258",
+  "reason": "T313: the affected rule's tools paragraph says a script is reached by its path and a test script is its own test",
+  "date": "2026-12-06",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/ci/what-to-run.md": 229
+  }
+}
