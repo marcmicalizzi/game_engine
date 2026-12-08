@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "b88-join",
+  "reason": "the forest's stand on R331's section 14 of frame-waits-on-the-card.md, flown and written by the coordinator at the join",
+  "date": "2026-12-08",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/frame-waits-on-the-card.md": 4555
+  }
+}
