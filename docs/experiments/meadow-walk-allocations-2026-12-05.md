@@ -196,3 +196,14 @@ zero when the step is reached (an arrival's frame), and is taken at the window's
 a frame that drops runs grows at once, as it does today. No picture changes unless a frame inside
 the window would have dropped, which is the drop path's growth today, and no arrival waits, since
 an arrival is what takes the step. The list of retired buffers is reserved once, a member of four.
+
+**The walk flown before and after** (release, 1920x1080, the trail, settings and derived-data root
+of F41's flights, offscreen, 2026-12-07 at 23:29 and 23:32; each waited behind another row's device
+tests for the lock, then flew with 21 to 22 GB physical free and other jobs at 34 and 40 % of the
+CPU): the gated tree made 97 allocations in 14 frames and 29 buffers in 5 in its first flight, this
+row's 93 in 14 and 29 in 5; both made none in their second and third. The frames with nothing
+arrived that allocate were frame 152 before and frames 1 and 152 after, each the runs' step (one
+allocation, three buffers), landing by timing. Of the 93, a debug flight of the same tip named every
+site: 45 in `split_near`, the sward's five lists, which no bound declares; 42 in `collect`, a tile's
+own instances on the frame it is collected, outside the rule; 2 the runs' step's retired list; 3 the
+tables' room growing on an arrival (`TableRoom`, `fit_tables`); and 1 a job's slots in `start_job`.
