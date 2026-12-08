@@ -25,9 +25,10 @@ tunables::Int water_reflect_shadow{
     "flat mirror's ray met one (water.md, Reflections of the scene; R129)"};
 tunables::Bool water_reflect_lite{
     "renderer.water.reflect_lite", false,
-    "A shortcut, a wrong picture until the owner has judged it: what a water pixel's reflection "
-    "meets is shaded by fewer terms, the sky's harmonics without the bounce's cache and the "
-    "ground's root material without its layers or the shore's wet band (resolve-in-passes.md, "
+    "A shortcut, off until the owner has judged its picture by eye, and read when the renderer "
+    "is made (on is a second resolve pipeline): what a water pixel's reflection meets is shaded "
+    "by fewer terms, the sky's harmonics without the bounce's cache and the ground's root "
+    "material without its layers or the shore's wet band (resolve-in-passes.md, "
     "The water's own rays; R325)"};
 
 }  // namespace
