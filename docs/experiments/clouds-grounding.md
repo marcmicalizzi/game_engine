@@ -12,7 +12,7 @@ The far-field cloud layer is one slab of procedural cloud in the volumetrics cap
 - **The shape** is value-noise fbm of three octaves from 4,096 m cells, remapped by inverted Worley cells of 2,048 m (the Perlin–Worley of the production renderers). It is multiplied by a height profile, thresholded by the coverage and eroded by 512 m Worley cells. The extinction in a core is one constant, 0.04 /m.
 - **The march** runs at a quarter of the view's resolution on each side, 48 samples a texel, with a two-lobe Henyey–Greenstein phase, four samples towards the sun, one isotropic octave of multiple scattering (0.3 at a quarter of the optical depth), the sky's ambient light, and the air in front from the sky's aerial table. The upsample is a cubic B-spline. The result is composited into **sky pixels only**.
 - **The drift** is the closed-form integral of the terrain's wind record aloft (its strength times 8 m/s times 2), on the world clock. Without a wind record the clouds drift on a steady 16 m/s.
-- **Its shadow** reaches only the froxels (a 128 × 128 map, 23 m texels). The ground is not shadowed, a cloud in front of a surface is not drawn, and the eye cannot be in or above a cloud.
+- **Its shadow** reaches only the froxels (a 128 × 128 map of 23 m texels, about 3 km across: the froxels' 1.5 km reach either side of the eye). The ground is not shadowed, and a cloud in front of a surface is not drawn, so with the eye in or above the layer every cloud seen against the ground is missing.
 
 What the owner sees is therefore one kind of cloud at one height, with one darkness, which never forms, grows or rains, and which casts no shadow on the ground. The forest names no clouds at all (its medium block is `{"dust": {"scale": 0}}`, [campfire-flame](campfire-flame.md#the-clouds-the-cause-and-the-fix)).
 
@@ -44,9 +44,9 @@ The atlas says the levels overlap and their limits shift with latitude. Altostra
 
 **Darkness is optical depth, and optical depth is water.** Cloud droplets scatter visible light almost without absorbing it: the single-scattering albedo is about 0.999996 at 645 nm, and the asymmetry parameter g is 0.85 to 0.86 (Davis, Forster, Diner and Mayer, arXiv 2011.14537; read to 100,000 of 182,000 characters). A cloud is grey from below because it reflects most of the light back up, not because it absorbs it.
 
-**Extinction from water.** The extinction coefficient of droplets is σ = 3 LWC / (2 ρ_w r_e), where LWC is the liquid water content and r_e the effective radius. This page uses that standard relation; it was not read in a source tonight, so it is checked against a number that was. Davis et al. give 15.8 to 16.7 /km for 0.1 g/m³ across the MODIS channels. The relation gives 15 /km for 0.1 g/m³ at r_e = 10 µm, which agrees within the spread of r_e.
+**Extinction from water.** The extinction coefficient of droplets is σ = 3 LWC / (2 ρ_w r_e), where LWC is the liquid water content and r_e the effective radius. This page uses that standard relation; it was not read in a source tonight, so it is checked against a number that was. Davis et al. give 15.82 /km for 0.1 g/m³ at 645 nm, rising to 16.70 at 2,130 nm, for a size distribution of r_e = 10 µm (effective variance 0.1; their table 1 and figure 4). The relation gives 15 /km at the same 10 µm. The 5 % between them is not a spread of radii, since both take 10 µm: the relation takes the large-drop limit of the extinction efficiency, 2, and the paper's Mie calculation a little more.
 
-**The engine's one constant, 0.04 /m, is about 0.27 g/m³ at 10 µm.** That is a plausible cumulus core. Cumulus hold up to 1.25 g of water per kg of air at mid-cloud, about 1.1 g/m³ at cloud height, and none at the base or the top. Their droplets run from about 5 µm to 20–30 µm in the upper cloud, at 23 to 1,300 per cm³ in temperate clouds (Wikipedia, "Cumulus cloud"; read).
+**The engine's one constant, 0.04 /m, is about 0.27 g/m³ at 10 µm.** That is a plausible cumulus core. Cumulus hold up to 1.25 g of water per kg of air at mid-cloud, about 1.1 to 1.4 g/m³ in air of 0.9 to 1.1 kg/m³ (3 to 1 km up; this page's arithmetic), and none at the base or the top. Their droplets run from about 5 µm to 20–30 µm **in diameter** in the upper cloud (radii of 2.5 to 15 µm), at 23 to 1,300 per cm³ in temperate clouds (Wikipedia, "Cumulus cloud"; read).
 
 **A stratocumulus deck**, a year of it on the Atacama coast (Schween, del Rio, García, Osses, Westbrook and Löhnert 2022, ACP, CC BY 4.0; read to 100,000 of 159,000 characters):
 - Its liquid water path averages about 20 g/m² in summer and 70 g/m² in winter.
@@ -68,7 +68,7 @@ Stratocumulus retrievals use τ = 9 LWP / (5 ρ_w r_e), a fifth more than the un
 | sun overhead (μ₀ = 1) | 0.80 | 0.59 | 0.38 | 0.19 | 0.10 | 0.05 |
 | sun at 60° (μ₀ = 0.5) | 0.56 | 0.41 | 0.27 | 0.13 | 0.07 | 0.04 |
 
-The τ = 5 row reproduces Davis et al.'s range: 0.32 at a grazing sun to 0.82 overhead. Bohren and colleagues found that an optical depth of about 10 hides the sun's disc completely (cited by Davis et al.; Bohren's paper not read). Davis et al.'s convective example has τ = 40 at its centre and 22 on average.
+The τ = 5 column agrees with Davis et al.'s range, which they state at g = 0.85 as about 0.32 at a grazing sun to about 0.82 overhead: the formula gives 0.32 grazing and 0.80 overhead at g = 0.85 (0.82 at g = 0.86, their droplets' g at 645 nm). Bohren and colleagues found that an optical depth of about 10 hides the sun's disc completely (cited by Davis et al.; Bohren's paper not read). Davis et al.'s convective example has τ = 40 at its centre and 22 on average.
 
 **This table is the "heaviness" the owner asked for.** A thin layer of τ ≈ 5 lets through most of the light. A storm's τ of a hundred or more lets through a tenth or less, and its base is an order of magnitude darker than a thin stratocumulus's. Optical depth is extinction times thickness, so a cloud gets heavier with water and with depth.
 
@@ -104,7 +104,7 @@ The τ = 5 row reproduces Davis et al.'s range: 0.32 at a grazing sun to 0.82 ov
 ## Behaviour
 
 **Drift by the wind at each layer's height.**
-- Clouds do not all move with the wind at their tops. Tropical cumulus move with the wind near their base, and the winds at base and top differ by 1 to 2 m/s. It has not been shown that cirrus move with the jet-level wind. Winds measured by tracking clouds miss radiosondes by 3–4 m/s rms below 700 hPa, 4–6 m/s between 700 and 400 hPa, and 6–8 m/s above (NCEP, "Cloud motion winds"; read).
+- Clouds do not all move with the wind at their tops. Tropical cumulus move with the wind near their base, and the winds at base and top differ by 1 to 2 m/s. Cirrus, the tracers at jet level, may not move with the jet-level wind (the source suggests they lag it, a slow bias of up to 5 to 6 m/s before correction, and says it has not been conclusively shown). Winds measured by tracking clouds miss radiosondes by 3–4 m/s rms below 700 hPa, 4–6 m/s between 700 and 400 hPa, and 6–8 m/s above (NCEP, "Cloud motion winds"; read).
 - Thunderstorms move with the mean wind of the lowest 6 km (Stull §14.1; read).
 - Aloft, the polar jet's core sits near 9 km at 25 to 100 m/s, about 40 m/s as a three-month mean. The subtropical jet runs at 40 to 80 m/s in the winter hemisphere (Stull §11.8; search summary).
 - **So a low layer drifts at its base's wind, a storm at the 0–6 km mean, and a high layer several times faster** than the 10 m wind the scene names. Today's single "strength × 16 m/s" has the right order for the middle levels only. How the wind grows with height above the boundary layer (the geostrophic and thermal wind) was not read tonight, and R337 owes it. The near-ground profile is already grounded in [wind](wind.md#the-wind-near-the-ground).
@@ -116,15 +116,15 @@ The τ = 5 row reproduces Davis et al.'s range: 0.32 at a grazing sun to 0.82 ov
 
 **The day.**
 - Over a marine stratocumulus deck, cloud is thickest at night and near sunrise and thinnest in mid-afternoon. At Ascension Island in August the daytime cover falls from about 54 % mid-morning to 42 % mid-afternoon, and the liquid water path peaks at night on clean days (Zhang and Zuidema 2019, ACP, CC BY 4.0; read).
-- On the Atacama coast the deck is present about 90 % of winter and spring nights, about 30 points less often by day, and nearly never on summer afternoons. Its water peaks at night and is least in the early afternoon, losing about half by day in winter and spring (an amplitude of about 70 g/m² in winter and 17 in summer). **It evaporates from its base around noon and forms again in the afternoon or evening**, its base rising 50 to 100 m from sunrise (Schween et al. 2022; read).
+- On the Atacama coast the deck is present about 90 % of winter and spring nights, about 30 points less often by day, and nearly never on summer afternoons. Its water peaks at night and is least in the early afternoon, with a day's amplitude of about 70 g/m² in winter, against the winter mean of 70, and 17 in summer, against 20. **It evaporates from its base around noon and forms again in the afternoon or evening**, its base rising 50 to 100 m from sunrise (Schween et al. 2022; read).
 - Over land the near-ground wind peaks in the afternoon, when convection mixes the air aloft down ([wind](wind.md#the-wind-near-the-ground), Stull 1988). Fair-weather cumulus follow the same heating. Their timing and amplitude were not read tonight and are owed to R340.
 
 **Fronts.** A warm front's cloud arrives high and thin and lowers into rain over a day or more (above). A cold front's arrives as a line of storms. The scene's wind climate already has a synoptic time scale: knots of its weather process are `synoptic_h` apart, 48 h by default, for fronts and highs passing every three to five days ([wind](wind.md), `engine.scene.WindClimate`). **A front can be that process's shift, so the clouds and the wind tell the same story.**
 
 **Precipitation shafts and virga.**
 - Rain falls from a storm's base downwind of its main updraft. Further downwind the rain evaporates before reaching the ground, as virga (Stull §14.1; read).
-- A large drop, 1.5 mm in radius, falls at about 9.3 m/s at 70 kPa, and drops over about 2.5 mm break up (Stull §7.6; search summary).
-- A shaft therefore leans by the change of wind between the cloud base and the ground over the drops' fall speed: 5 m/s of shear over 9 m/s of fall gives about 30°. Snow, falling more slowly, leans further. Snow's fall speed was not read.
+- A large drop, 1.5 mm in radius, falls at about 9.3 m/s at 70 kPa, the largest at about 11 m/s, and drops over about 2.5 mm in radius break up (Stull §7.6; read).
+- A shaft therefore leans by the change of wind between the cloud base and the ground over the drops' fall speed: 5 m/s of shear over 9.3 m/s of fall gives about 28°, for the large drops. A shaft's smaller drops fall more slowly and lean further, and snow further still. The fall speeds of the smaller drops and of snow were not read.
 
 ## The design, staged
 
@@ -154,15 +154,17 @@ Nothing was flown tonight, so every cost is scaled from the engine's own measure
 - The erg's sky turn, with the cloud layer and with the dust and the plumes: the medium took 0.505 ms.
 - The campfire with no fire, with dust but no clouds: 0.195 ms.
 
-The froxel passes are a fixed grid and the apply is per pixel in both flights, so **the march and its upsample take at most about 0.31 ms over a view that is mostly sky at 1080p**. This is an upper bound, because the erg's plumes add to the fill as well.
+The froxel passes are a fixed grid and the apply is per pixel in both flights, so **the march and its upsample take at most about 0.31 ms at 1080p over the sky turn's views** (0.505 − 0.195, a difference of two scenes' flights). It is an upper bound for that view, because the erg's plumes add to the fill as well. **How much of the turn's views was sky was not recorded** on either page, so 0.31 ms is that turn's share of the sky, not a measured full sky; the scalings below assume the turn was mostly sky, and they would be low if it was not.
 
 The march scales with its texels and its samples, and the upsample with the sky's pixels:
 
-- **At 3840 × 2160, today's layer over a full sky is about 1.25 ms.** That is four times the texels at a quarter of the view's resolution.
+- **At 3840 × 2160, today's layer over a full sky is about 1.25 ms** (a scaling: four times the texels at a quarter of the view's resolution, 4 × 0.31).
 - On a view that is partly sky it costs that share of 1.25 ms.
-- **Measured alongside it:** the medium's froxels at 4K already take 0.96 ms of the forest's stand on its own ([frame-waits-on-the-card](frame-waits-on-the-card.md#the-forest-by-pass)), where the frame on the card averages about 18.9 ms.
+- **Measured alongside it:** the medium's froxels at 4K already take 0.96 ms of the forest's stand on its own ([frame-waits-on-the-card](frame-waits-on-the-card.md#the-forest-by-pass)), where the frame on the card is about 18.9 ms (the resolve's 10.4 ms is 54 to 55 % of it).
 
-For the vertex path's card, the Maxwell Titan X, the scaling is by arithmetic throughput. By the vendors' published single-precision figures, which were not re-read for this page, it is about 6 TFLOPS against about 105 for the RTX 5090: a factor of about 17.
+For the vertex path's card, the Maxwell Titan X, the scaling is by arithmetic throughput. By the vendors' published single-precision figures, which were not re-read for this page, it is about 6 TFLOPS against about 105 for the RTX 5090: a factor of about 17. A march that waits on its texture reads would scale by memory bandwidth instead, by the same vendors' figures (also not re-read) about 336 against 1,792 GB/s, a factor of about 5. The vertex path's figures below take the 17 and are therefore the pessimistic end; neither is a measurement.
+
+**What each cost below is.** Only the 0.505, 0.195 and 0.96 ms above are measurements, and none of them was taken on a quiet machine. Today's layer at 4K (1.25 ms) is a scaling of their difference. Every stage's cost is an **estimate** built on that scaling or on none, and says so in the [table](#the-stages-side-by-side). What would measure each: the medium's own GPU timer (the flight summary's `medium.gpu_ms`, as [volumetrics](../subsystems/volumetrics.md#what-it-costs) reads it) on a branch's binary against main's, at 3840 × 2160 under `--raster rt --shadows rt` with no temporal accumulation, once looking up at a full sky and once on the forest's stand, as a pair; for stage 2 the resolve's register count from the driver as well; for the vertex path, the same pair on the vertex-path card.
 
 ### Stage 1 (R337): layers with their genera, lit by their water
 
@@ -196,9 +198,9 @@ Each layer's base and thickness default from the atlas's table for the sky provi
 4. A CPU case box-counts the field's shadow perimeter near 1.35.
 5. The water contents and the ice clouds are read before they are pinned (owed).
 
-**Cost** (scaled, without temporal accumulation): the cumuliform layer as today, about 1.25 ms over a full 4K sky. The adaptive steps should take most of a clear share back, by an amount that has to be measured. A marched middle layer costs in proportion to its samples, and the high shell is a few texture reads a texel. **About 1.3 to 2.0 ms over a full sky at 4K, and its sky share of that on a scene with little sky**. A scene with no clouds costs nothing.
+**Cost** (an estimate on a scaling, without temporal accumulation): the cumuliform layer as today, about 1.25 ms over a full 4K sky (scaled). The adaptive steps should take most of a clear share back, by an amount that has to be measured. A marched middle layer costs in proportion to its samples, and the high shell is a few texture reads a texel. **About 1.3 to 2.0 ms over a full sky at 4K (estimated), and its sky share of that on a scene with little sky**. A scene with no clouds costs nothing.
 
-**On the vertex path**: the march is a compute pass and runs on any card. At 1920 × 1080 with a quarter of the texels and 48 samples it would be about 0.31 × 17 ≈ 5 ms, which is too much. The baseline tier therefore marches an eighth of the view's resolution with 24 samples and draws the middle layer as a shell as well: about 0.6 ms, to be measured.
+**On the vertex path**: the march is a compute pass and runs on any card. At 1920 × 1080 with a quarter of the texels and 48 samples it would be about 0.31 × 17 ≈ 5.3 ms by arithmetic throughput (about 1.6 ms by bandwidth), which is too much. The baseline tier therefore marches an eighth of the view's resolution (a quarter of the texels) with 24 samples (half) and draws the middle layer as a shell as well: 5.3 / 8 ≈ 0.7 ms, an estimate to be measured.
 
 **Effort** M to L; design. **Depends on** R334.
 
@@ -208,12 +210,12 @@ Each layer's base and thickness default from the atlas's table for the sky provi
 - **The clouds' shadow on the ground and on everything else**: a sun-transmittance map through every layer, in two levels round the eye.
   - The near level is 512² at about 16 m, which is 8 km.
   - The far level is 512² at about 128 m, which is 65 km.
-  - It is read by the resolve as a factor on the sun or the moon, under both shadow modes, by the traced path's hit shading and by the bounce. The froxels' map today is 128² over 1.5 km.
+  - It is read by the resolve as a factor on the sun or the moon, under both shadow modes, by the traced path's hit shading and by the bounce. The froxels' map today is 128² at 23 m, about 3 km across.
   - The near texel comes from the sun's disc: a cloud 1.5 km up casts a penumbra about 1.5 km × 0.0093 ≈ 14 m wide (this page's arithmetic). The texel resolves the penumbra and wastes nothing finer.
 - **Overcast light**: the sky's ambient (its nine harmonics) is taken through the clouds. It is lit by the clouds' own light and dimmed by their transmittance, so a heavy sky makes a flat, dim day, as the [table](#what-makes-a-cloud-dark-or-heavy) says it does.
 - **The renderer gains a registration point**: a sun-transmittance map and an ambient scale that any frame pass may fill, so the renderer names no cloud. That is the same shape as `frame_pass.h` and the sky provider.
 
-**Cost** (scaled, without temporal accumulation): the two maps are 0.5 M texels marched with 8 to 16 samples of the coarse shape, a small fraction of the view's march; R338 measures it. The resolve's read is one bilinear fetch a pixel in a shader that is already register-bound (168 registers, [frame-waits-on-the-card](frame-waits-on-the-card.md#why-the-resolve-holds-a-fifth-of-the-slots)). **Its cost is the registers it adds**, which R338 reads from the driver and states before anything else. The estimate is 0.1 to 0.3 ms at 4K, to be measured as a pair. With no clouds the specialization bit leaves the resolve's pipeline as it is.
+**Cost** (an estimate, without temporal accumulation): the two maps are 0.5 M texels marched with 8 to 16 samples of the coarse shape, a small fraction of the view's march; R338 measures it. The resolve's read is one bilinear fetch a pixel in a shader that is already register-bound (168 registers, [frame-waits-on-the-card](frame-waits-on-the-card.md#why-the-resolve-holds-a-fifth-of-the-slots)). **Its cost is the registers it adds**, which R338 reads from the driver and states before anything else. The estimate is 0.1 to 0.3 ms at 4K, to be measured as a pair. With no clouds the specialization bit leaves the resolve's pipeline as it is.
 
 **On the vertex path**: the same map read by the cascaded maps' resolve variant, at 256² a level.
 
@@ -226,9 +228,9 @@ Each layer's base and thickness default from the atlas's table for the sky provi
 - This is R83's "RT tier" remainder, done as a depth-aware march rather than traced bricks. The march ends at the pixel's surface depth from the visibility buffer, at a quarter of the resolution with a depth-aware upsample, behind the froxels.
 - Within the froxels' reach (1.5 km) the froxel fill samples the same density, so the near cloud and the far cloud are one field.
 
-**Cost** (scaled, without temporal accumulation):
+**Cost** (an estimate on a scaling, without temporal accumulation):
 - From the ground, a surface pixel's ray ends before any layer's base and its texel exits at the slab test, so a view like the forest's costs stage 1's sky share plus that test.
-- With the eye in or above a layer, every texel marches. That is about 1.25 ms at 48 samples over the whole view, **up to about 2.5 ms at 4K with a denser march near the eye**.
+- With the eye in or above a layer, every texel marches. That is about 1.25 ms at 48 samples over the whole view (scaled), **up to about 2.5 ms at 4K with a denser march near the eye** (estimated: twice the samples, a guess at what the near cloud needs).
 
 **On the vertex path**: off. A layer the eye stands in becomes a height fog term in the froxels.
 
@@ -238,7 +240,7 @@ Each layer's base and thickness default from the atlas's table for the sky provi
 
 **What it draws.**
 - **The weather map becomes a function of the scene's wind climate.** The same seeded synoptic process that turns the wind turns the cloud: a warm front's sequence from Cs to As to Ns across a day, under a frontal slope of about 1:300, and a cold front's line of storms at the wind's shift.
-- **Convection as a population of cells**, born on a seeded space-time lattice. They grow, mature and decay over their lifetimes: fair-weather cumulus for minutes, 12 to 24 for clouds 240 m to 1.2 km across, and less for smaller ones; storm cells 30 to 60 minutes; pulse showers 15 minutes; supercells hours. They line up in streets in moderate wind, or form open and closed cells over a warmer sea.
+- **Convection as a population of cells**, born on a seeded space-time lattice. They grow, mature and decay over their lifetimes: fair-weather cumulus for minutes (three simulated clouds 240 m to 1.2 km across were followed for 12 to 24, and smaller ones live shorter); storm cells 30 to 60 minutes; pulse showers 15 minutes; supercells hours. They line up in streets in moderate wind, or form open and closed cells over a warmer sea.
 - **Anvils** spread downwind near the tropopause, with mammatus beneath.
 - **The day's cycle**: cumulus forming after the morning's heating, and a marine deck that loses its water by day, breaks from its base around noon and forms again by evening. The lifetime distribution and the continental day's timing are owed.
 - **Precipitation shafts** in the march and the froxels below a raining cell. They lean by the shear over the drops' fall speed, with virga downwind.
@@ -253,12 +255,12 @@ Each layer's base and thickness default from the atlas's table for the sky provi
 
 ### The stages side by side
 
-| Stage | Row | What the owner sees | 4K cost, full sky, no temporal (scaled) | With no clouds | Vertex path |
+| Stage | Row | What the owner sees | 4K cost, full sky, no temporal: every figure an estimate, none measured | With no clouds | Vertex path |
 |---|---|---|---|---|---|
-| Layers, genera, water | R337 | high, middle and low clouds of their kinds; thin bright sheets and dark heavy storms; shapes with a measured edge | 1.3–2.0 ms (today's layer ≈ 1.25) | 0 | eighth resolution, ~0.6 ms at 1080p, to be measured |
-| The world under them | R338 | cloud shadows sweeping the ground; an overcast day's flat dim light | 0.1–0.3 ms, set by the resolve's registers | 0 (specialization bit) | the same map, 256² a level |
-| Into them | R339 | clouds in front of mountains, fog banks, flying in and above cloud | stage 1's sky share on the ground; up to ~2.5 ms with the eye in cloud | 0 | off (height fog) |
-| Weather | R340 | fronts arriving, storms that build and rain and die, the day's cumulus, standing wave clouds | ~0 on the card beyond stages 1 and 3 | 0 | the same model |
+| Layers, genera, water | R337 | high, middle and low clouds of their kinds; thin bright sheets and dark heavy storms; shapes with a measured edge | 1.3–2.0 ms, estimated on a scaling (today's layer ≈ 1.25, scaled from 1080p) | 0 | eighth resolution, ~0.7 ms at 1080p, estimated |
+| The world under them | R338 | cloud shadows sweeping the ground; an overcast day's flat dim light | 0.1–0.3 ms, estimated; set by the resolve's registers | 0 (specialization bit) | the same map, 256² a level |
+| Into them | R339 | clouds in front of mountains, fog banks, flying in and above cloud | stage 1's sky share on the ground; up to ~2.5 ms with the eye in cloud, estimated | 0 | off (height fog) |
+| Weather | R340 | fronts arriving, storms that build and rain and die, the day's cumulus, standing wave clouds | ~0 on the card beyond stages 1 and 3, estimated by analogy | 0 | the same model |
 
 ## What the owner is asked to decide
 
@@ -283,10 +285,10 @@ Each layer's base and thickness default from the atlas's table for the sky provi
 | Source | How far read | Licence or terms | What was taken |
 |---|---|---|---|
 | WMO, *International Cloud Atlas*, 2017 edition, "Levels" and "Cloud classification summary", cloudatlas.wmo.int | read | WMO copyright: copying for personal non-commercial use; facts cited, no text reproduced | the genera by level; table 6's heights by latitude; which genera span levels |
-| Davis, Forster, Diner and Mayer, "Toward cloud tomography from space using MISR and MODIS", arXiv 2011.14537 (ar5iv HTML) | read, the first 100,000 of 182,000 characters | arXiv; the licence was not shown on the HTML (numbers from the text, cited) | the δ-Eddington transmittance; g 0.85–0.86; ω ≈ 0.999996 at 645 nm; T at τ 5 of 0.32–0.82; Bohren's τ ≈ 10; 0.1 g/m³ ≈ 16 /km; the τ 40 and 22 example |
-| Stull, *Practical Meteorology* (UBC), via LibreTexts: §6.3, §6.4, §6.6, §6.7, §14.1, §17.7 read; §7.6 and §11.8 by search summary | as marked | CC BY-NC-SA 4.0: facts and formulas cited; no text, figure or data enters the tree | streets and cells; the classification; lognormal sizes; the fractal dimension 1.35/2.35; storm anatomy, sizes, lifetimes and motion; λ = 2πM/N and lenticulars; drop fall speed; jet speeds |
+| Davis, Forster, Diner and Mayer, "Toward cloud tomography from space using MISR and MODIS", arXiv 2011.14537 (ar5iv HTML) | read, the first 100,000 of 182,000 characters | arXiv; the licence was not shown on the HTML (numbers from the text, cited) | the δ-Eddington transmittance; g 0.85–0.86; ω ≈ 0.999996 at 645 nm; T at τ 5 of 0.32–0.82; Bohren's τ ≈ 10; 15.82 /km at 645 nm (16.70 at 2,130 nm) for 0.1 g/m³ at r_e 10 µm; the τ 40 and 22 example |
+| Stull, *Practical Meteorology* (UBC), via LibreTexts: §6.3, §6.4, §6.6, §6.7, §7.6, §14.1, §17.7 read (§7.6 by the second reader); §11.8 by search summary | as marked | CC BY-NC-SA 4.0: facts and formulas cited; no text, figure or data enters the tree | streets and cells; the classification; lognormal sizes; the fractal dimension 1.35/2.35; storm anatomy, sizes, lifetimes and motion; λ = 2πM/N and lenticulars; drop fall speed; jet speeds |
 | NWS Spotter's Field Guide, "Thunderstorm life cycle", weather.gov/spotterguide/life | read | US government work | the stages; 30–60 min; 12–18 km deep |
-| NCEP, "Cloud motion winds", ftp.emc.ncep.noaa.gov (OSSE pages) | read | US government work | errors by level; cumulus move with the base wind; cirrus not shown to move with the jet |
+| NCEP, "Cloud motion winds", ftp.emc.ncep.noaa.gov (OSSE pages) | read | US government work | errors by level; cumulus move with the base wind; cirrus may lag the jet-level wind, not conclusively shown |
 | Penn State METEO 3, "Warm fronts and stationary fronts" | read | CC BY-NC-SA 4.0: facts cited | the slope about 1:300; Cs → As → Ns over a day or more; lift cm/s against m/s |
 | Zhang and Zuidema 2019, *ACP* 19, 14493 | read, the first 100,000 of 152,000 characters | CC BY 4.0 | the deck's diurnal cycle at Ascension; cover 54 % to 42 %; the boundary layer's depth |
 | Schween, del Rio, García, Osses, Westbrook and Löhnert 2022, *ACP* 22, 12241 | read, the first 100,000 of 159,000 characters | CC BY 4.0 | the deck's water path by season, its thickness and base, its day and night |
