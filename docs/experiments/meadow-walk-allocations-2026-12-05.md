@@ -144,3 +144,55 @@ and 1 buffer in its first flight, all on 36 arrival frames of 96); it now **repo
 not assert them**, because the renderer's own first-flight growth (the chain's step above) is not
 an arrival in its record and lands by timing, and holds its second flight at zero as before. The
 ring's lists are held by the world's case.
+
+## F43 (2026-12-07)
+
+What F41 left, each a per-frame path given a reserve from a bound the scene or the host declares,
+or said to have none. The rule is F41's: a reserve is taken from a declared bound, never from what
+a walk reached.
+
+| Place | Bound | What was done |
+|---|---|---|
+| `PlacementTiles::runs_` and engine-view's `ViewWorld::blocks_` | the host's declared blocks, `most_hand_over_blocks` (moved from engine-view into the world, unchanged) | reserved by `declare_hand_over_blocks` and in `ViewWorld::create`, the same count the renderer is declared |
+| the commit's `ranks_` (`build_due`, `admit`, `start_job`) and `emptied_` | the tiles held, at most the ring's `reserved_tiles()` (F41's square, under its assumptions) | reserved at `set_ring` |
+| `split_near`'s `split_counts_` | `k_max_block_cells` (4,096), whatever placed the tile | reserved at `create` when the cells are on (16 kB) |
+| `split_near`'s other five | a tile's instances, which only a finite entry declares (`StreamedPlacements::tile_instances`) | reserved at `create` to the most one tile holds; **the sward declares none**, so on the meadow these five still grow on an arrival larger than any before: what would declare one is the generator's own most a tile, which `scene_gen` does not ask for (F45) |
+| `GpuScene::tail_block_meshes_` | the tail's instances (the instance capacity less the scene's own) | reserved in `reserve_shift_lists`, 4 bytes a slot |
+
+**The first commit that keeps a block** made no allocation of its own when its commit was trapped
+by count in a debug build (the tail case, both its old warm-up and its new one): the one F41 saw
+was in a warm-up the case no longer has. A commit that first poses twelve swaying palms makes the
+trees' posing pool (`FloraPoser::recut`, 78 allocations, once): a pool made the first time it pays.
+
+The cases, each with its reserve taken out by hand, built and run, then put back with git, rebuilt
+and run again (debug build, 2026-12-07): `handoff cells: a walk among the cells hands more runs and
+grows none past the declared` (an eye 120 m among nine tiles' cells with no build: 9 runs to 51,
+1,139 declared) made 5 allocations with the runs' reserve out and none with it;
+`handoff cells: a walk's builds grow no list past what the ring and the scene declare` (a world
+walked 100 m, budgeted, by a sparse consumer and one declaring its count a tile) read the ranks
+0 to 19, the emptied tiles 0 to 4, the runs 0 to 63 and the declared tiles' split lists 0 to 2,048
+with their reserves out, and no list moved with them (116 ranks reserved, 31 tiles held at most);
+`tail budget: more blocks than any commit before grow no list past the declared tiles`, whose
+warm-up now changes at most six palms a commit so its counted commits pass it, made 2 allocations
+with `tail_block_meshes_`'s reserve out and none with it. Engine-view's blocks follow the runs one
+for one and have no case of their own.
+
+**The first flight's two frames with nothing arrived are the visible list's runs growing**, not
+the ray-tracing chain's step. A debug flight of the same walk at this row's tip, with the frame's
+allocation sites printed, had one such frame (152; 93 allocations in 13 frames and 29 buffers in 5
+in its first flight, all others arrivals, and none in its second and third) and named it:
+`SceneRenderer::step_runs`, then `resize_runs` and `GpuScene::fit_runs`, the runs laid out again
+because their own policy (an `RtCapacity` of its own) grew them from what the frame drew, with no
+run dropped. Its three buffers are the new visible list and the deformed-vertex pool's per-entry
+blocks and slots (the record's `deform_alloc` moves on that frame, as it does on F41's frames 7 and
+162), and its one allocation is the list `resize_runs` makes for the old buffers it retires. The
+ray-tracing chain's step beside frame 162 made no buffer, as frame 26's did not. The record has no
+field for the runs' capacity, and this row adds none.
+
+Moving that step is a line in `step_runs`, which is not this row's to write, so the first flight
+stays reported. The design (F45): a growth the policy asks for with no run dropped is headroom, not
+need, so it may wait, for at most a window of frames, for a frame whose own count is already above
+zero when the step is reached (an arrival's frame), and is taken at the window's end if none comes;
+a frame that drops runs grows at once, as it does today. No picture changes unless a frame inside
+the window would have dropped, which is the drop path's growth today, and no arrival waits, since
+an arrival is what takes the step. The list of retired buffers is reserved once, a member of four.
