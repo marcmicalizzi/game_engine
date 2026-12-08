@@ -987,11 +987,40 @@ TEST_CASE("sward: a step between two covers keeps the thinner one under the edge
   void* state = nullptr;
   std::string error;
   REQUIRE_MESSAGE(gen->open(schema::to_json(p), ctx, &state, &error), error);
-  scene_gen::Placements out;
+  scene_gen::Placements out, ring0;
   ctx.ring = scene_gen::k_no_ring;
   const bool tiled = gen->tile(state, {0, 0}, ctx, out, &error);
+  ctx.ring = 0;
+  const bool tiled0 = gen->tile(state, {0, 0}, ctx, ring0, &error);
   gen->close(state);
   REQUIRE_MESSAGE(tiled, error);
+  REQUIRE_MESSAGE(tiled0, error);
+  // The inner ring places the whole read's near forms and after them a card of each (G136): a
+  // cover beneath an edge has its card too, at its own share, on the edge's card's free turn.
+  const u32 nears = out.instances.size();
+  REQUIRE(ring0.instances.size() == 2 * nears);
+  u32 covers = 0;
+  for (u32 i = 0; i < nears; ++i) {
+    const scene_gen::Placement& whole = out.instances[i];
+    const scene_gen::Placement& inner = ring0.instances[i];
+    const scene_gen::Placement& card = ring0.instances[nears + i];
+    CHECK(inner.id == whole.id);
+    CHECK(inner.mesh == whole.mesh);
+    CHECK(inner.handoff == (whole.handoff | scene_gen::k_handoff_near));
+    CHECK(card.id == whole.id);
+    CHECK(scene_gen::handoff_role(card.handoff) == scene_gen::k_handoff_far);
+    CHECK(std::memcmp(&card.position, &whole.position, sizeof(whole.position)) == 0);
+    if (i > 0 && whole.id == out.instances[i - 1].id &&
+        (out.instances[i - 1].handoff & scene_gen::k_handoff_edge) != 0) {
+      ++covers;
+      CHECK(scene_gen::handoff_thinning(card.handoff) ==
+            scene_gen::handoff_thinning(whole.handoff));
+      CHECK(std::memcmp(&card.rotation, &ring0.instances[nears + i - 1].rotation,
+                        sizeof(card.rotation)) == 0);
+    }
+  }
+  MESSAGE("covers beneath an edge: ", covers);
+  CHECK(covers > 0);
   Vector<const scene_gen::Placement*> at[64][64];
   for (const auto& placed : out.instances) {
     const u32 cell = placed.id - 1;

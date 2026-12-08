@@ -1390,6 +1390,7 @@ carries neither, and the walker stands still, so tiles are built at the load alo
 **Owed** (2026-12-07): the owner's walk along the trail's edge, from the standing view, from above
 and on the blob under the birches (the three poses' after pictures are flown); a ring-0 card laying
 the edge (G279); the square and feather declared by the patch (G280). G277 was not reached.
+
 ## A step between two covers
 
 G282, 2026-12-07 (batch 88). At batch 87's look after the merge the walked meadow's blob under the
@@ -1448,7 +1449,17 @@ before the mend, whose near sides were nearer and whose wedges were bare). Along
 an edge of the full class at two thirds or whole now stands over a quarter-class cover at code 10 or
 11; at the diagonal corners the edge (code 12 or 29) over the same cover; a cell with a single blob
 point at a corner no longer fits the shape (its rise is not a line) and draws the full class
-evenly, a corner of an eighth of a cell drawn full. With the cover's line taken out (the second
+evenly, a corner of an eighth of a cell drawn full (G283). **The dense side dithers by the edge's
+amplitude**: the blob's border cells rise 0.835 of the full class over the cover, and the code has
+two amplitudes, so `unit` rounds each cell to two thirds or whole (about half each) and the full
+field's side of the cell draws 0.83 or 1.17 of the class (the edge's 0.667 or 1 over the cover's
+0.165) where its paint is 1: the mean over cells is the paint, a step of 17 % either way from cell
+to cell along the border, where G278 drew that side whole. A trail's edge rises the whole class and
+is not touched. The case holds the floor and the mean distance and not this; whether it reads from
+the blob's stand is the owner's (G284). Of the 36 border cells, 24 are an edge over a cover and 12
+the single-corner cells drawn whole. The same case tiles the inner ring too (added at the row's
+reading, 2026-12-08): its near forms are the whole read's, and each of the 24 covers has its card
+after the near forms, at its own share and on its edge's card's free turn. With the cover's line taken out (the second
 patch not placed) the case fails: 1,405 samples under the floor, the worst 0.165 (the corner cells'
 blob halves bare), the straight sides' far side 0.04 under, and the mean distance 0.129. Two pins of the forms' graded fixture moved, both its
 wraps (its words fall from 255 to a few tens between points, not to bare ground): the whole read
