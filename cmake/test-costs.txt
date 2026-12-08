@@ -190,7 +190,7 @@ gfx visibility_tests.cpp 1  # b87-msvc-debug
 gfx wet_ground_tests.cpp 1  # b87-msvc-debug
 gfx wind_place_tests.cpp 1  # b87-msvc-debug
 gfx wind_tests.cpp 1  # b87-msvc-debug
-renderer gi_cache_tests.cpp 323  # b87-msvc-debug
+renderer gi_cache_tests.cpp 352  # b87-msvc-debug, +29 s for R331's pad case (b88-msvc-debug, timed alone)
 renderer flora_motion_tests.cpp 171  # b87-msvc-debug
 renderer light_trail_tests.cpp 168  # b87-msvc-debug
 renderer world_translation_tests.cpp 143  # b87-msvc-debug
