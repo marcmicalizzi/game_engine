@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W292",
+  "reason": "W292 (2026-12-07): water_state.md's table of cases names film_push_tests.cpp, the stepped grid that holds the film push's edge values to the branching form's bytes.",
+  "date": "2026-12-07",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/water_state.md": 171
+  }
+}

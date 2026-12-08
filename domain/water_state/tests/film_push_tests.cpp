@@ -1,9 +1,9 @@
 // The film's push held to its bytes at its edge values (W292; docs/experiments/steep-slope-form.md,
-// "What it costs"). The push is formed on both sides of a face with the fall clamped at zero, so
-// the side whose bed does not fall must return +0 exactly: subtracting +0 leaves every momentum
-// flux as it was, where the branching form subtracted nothing. A small grid holding every edge the
-// push meets is stepped, and its state hash is the one the branching form gave (taken at
-// 14c62071b, before W292, and reproduced by the branch-free form to the bit).
+// "What it costs"). A small grid holding every edge the push meets is stepped and its state hash
+// pinned: taken with the push's branching form at 14c62071b, and given to the bit by the two forms
+// W292 measured and did not keep (both sides' push with the fall clamped at zero, whose side that
+// does not fall returns +0; and that with one branch a face skipping where both sides are +0 by
+// construction). Another form of the push gives this hash, or says which bytes it moves and why.
 #include <domain/water_state/water_state.h>
 
 #include <doctest/doctest.h>
@@ -60,7 +60,7 @@ constexpr u64 k_branching_hash = 0x7061ef9213c4b5a8ull;
 
 }  // namespace
 
-TEST_CASE("water_state: the film's push on both sides moves no byte at its edge values") {
+TEST_CASE("water_state: the film's push at its edge values gives the branching form's bytes") {
   water_state::Config config;
   config.nx = k_nx;
   config.ny = k_ny;
