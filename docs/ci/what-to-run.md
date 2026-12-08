@@ -119,11 +119,11 @@ ran as if it were the change's. `tools/build-tree.Tests.ps1` (CTest `tools.build
 four states over trees it writes, and runs a copy of `dev.ps1` against a stand-in `cmake` for the
 configure-again, the refusal and the ordinary cases.
 
-How a tree comes to that state is not known, and the slot tools cannot tell: `slot.ps1` neither
-writes nor reads a build tree (`reset` leaves `build/` in place), and its check for a process under
-the slot sees an engine binary or a test run but not Visual Studio's `cmake` or `ninja`, which run
-from outside it. Two things narrow it. CMake writes `build.ninja` through a temporary file it renames
-into place only when the content differs, so a configure that is stopped leaves the old file or none,
+How a tree comes to that state is not known, and the slot tools cannot tell: `slot.ps1` writes
+nothing in a preset's tree (`reset` leaves `build/` in place), and its check for a process under the
+slot sees an engine binary or a test run but not Visual Studio's `cmake`, `ninja` or compiler, which
+run from outside it. Two things narrow it. CMake writes `build.ninja` through a temporary file it
+renames into place once the file is whole, so a configure that is stopped leaves the old file or none,
 not a short one; and 2 bytes is exactly a line ending, which is what PowerShell's `Set-Content` or
 `Out-File` writes for an empty string. So the likelier cause is a script or a hand that wrote to the
 path, not CMake; whichever it was, the build now says so instead of passing.
