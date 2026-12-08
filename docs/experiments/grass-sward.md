@@ -1390,3 +1390,68 @@ carries neither, and the walker stands still, so tiles are built at the load alo
 **Owed** (2026-12-07): the owner's walk along the trail's edge, from the standing view, from above
 and on the blob under the birches (the three poses' after pictures are flown); a ring-0 card laying
 the edge (G279); the square and feather declared by the patch (G280). G277 was not reached.
+## A step between two covers
+
+G282, 2026-12-07 (batch 88). At batch 87's look after the merge the walked meadow's blob under the
+birches (a disc painted 42 of 255 inside a field painted full, on the half-metre mask) showed bare
+soil in wedges about a cell wide at its border, two on each side from a standing eye ten metres
+off, where batch 86's binaries drew an even thin cover. The trail's edge, where the paint falls to
+nothing, was right.
+
+### The cause, on the cells
+
+`sward_tests.cpp`'s case "a step between two covers keeps the thinner one under the edge (G282)"
+lays the blob as the meadow paints it (17 x 17 points of a half-metre mask at 42, the disc's
+corners cut four, three, two and one points deep, inside a field at 255, over the meadow's four
+classes) and prints, for each of the 36 cells its border crosses, the nine points and every patch
+the cell places with its class, even or edge, code and quarter turn. One sward entry, one patch a
+cell: the second candidate the row named (two entries' lines fit apart over one cell) is not it.
+**Every border cell spanned 0.835 of the full class, so every one was a G278 edge drawn from the
+full class at its densest point, and the shape keeps nothing past its line.** Along the disc's
+straight sides the line fell at place 1 of 8 (code 17), which kept 0.19 of the class even at the
+blob's side of the cell, over its 0.165; at the eight corner cells a diagonal line crosses
+(nine points `255 255 42 / 255 42 42 / 42 42 42`, code 28, the line at the square's middle) the
+blob's half of the cell was drawn at none: those are the wedges. Sampled 16 x 16 a cell, 840 of the
+border cells' 9,216 samples drew less than the blob's paint less one step of its class's code, the
+worst 0.165 under (all of it).
+
+### The mend: the cover beneath the edge
+
+The shape is one feathered line from a level to none, five bits, and the band's word has no bit
+for a second level (`gfx::InstanceDesc` stays 96 bytes, and its band word is full). So the floor is
+not coded in the edge: it is drawn as a patch of its own.
+
+- **The edge lays the rise.** `fit_edge` (`sward_placement.cpp`) fits the shape to the paint less
+  the cell's thinnest point of its nine, `(paint - thinnest) / class`, and rounds the amplitude
+  between two thirds and whole from that rise, `(hi - thinnest) / class`. The span test and the
+  class (the one at the cell's densest point) are G278's.
+- **The cover beneath.** Where the thinnest point is above nothing the cell places a second
+  near form after the edge's: the lowest class at or above that point, thinned to it by G272's
+  share (rounded by stream 14 of the cell's hash), at the cell's centre on the cell's hashed
+  quarter turn, with the cell's id; in the inner ring its card beside the edge's, on the edge's
+  card's free turn. It is the patch a cell painted at that density draws, so the blob's own cells
+  and the cover under its border are one field. A share under 1/62 places none.
+- **A trail's edge is G278's to the bit.** Its far side reads 0 of 255, so the rise is the paint,
+  every float of the fit is the one G278 computed (`v - 0` is `v`), and no cover is placed: the G278
+  case asserts no cell of its trail places two patches, and its distances are unchanged (0.108
+  laid, 0.197 even).
+
+Nothing is cooked again (`k_sward_version` stays 10): the placement alone changes. The renderer,
+the band word and the shaders are untouched.
+
+### What holds it
+
+MSVC, 2026-12-07: the case above with the mend, 0 of 9,216 samples under the floor, the worst
+0.003 under the blob's paint (inside one step of the quarter class's code, the share's rounding);
+the drawn density's mean distance from the paint 0.074 against the even share's 0.185 (0.043
+before the mend, whose near sides were nearer and whose wedges were bare). Along the straight sides
+an edge of the full class at two thirds or whole now stands over a quarter-class cover at code 10 or
+11; at the diagonal corners the edge (code 12 or 29) over the same cover; a cell with a single blob
+point at a corner no longer fits the shape (its rise is not a line) and draws the full class
+evenly, a corner of an eighth of a cell drawn full. With the cover's line taken out (the second
+patch not placed) the case fails: 1,405 samples under the floor, the worst 0.165 (the corner cells'
+blob halves bare), the straight sides' far side 0.04 under, and the mean distance 0.129. Two pins of the forms' graded fixture moved, both its
+wraps (its words fall from 255 to a few tens between points, not to bare ground): the whole read
+of four classes now draws a beneath 28 of its 34 edges and its edges from b and c, where G278 drew
+them from d, and the four forms' inner ring has no edge left and is back at G272's pin. The far
+ring's pin did not move.

@@ -396,7 +396,11 @@ TEST_CASE("sward forms: an entry naming no forms and no forbs places by its clas
   // again for G278 (MSVC, 2026-12-06; Clang 18 debug and GCC 13 release at v3 reproduce it at
   // bef536160): the graded words wrap from 255 to a few tens between
   // neighbouring points, a hard edge, so a cell such a wrap crosses is an edge drawn from the class
-  // at its densest point, d, with its line across it (was 16708175952886463354).
+  // at its densest point, d, with its line across it (was 16708175952886463354). It moved again for
+  // G282 (MSVC, 2026-12-07): an edge lays the paint's rise above the cell's thinnest point, which a
+  // wrap leaves at a few tens of 255, and draws a cover of that point's paint beneath it; the rise
+  // fits the shape at the full class no better than half the even share, so the wraps' edges are
+  // the 34 cells drawn from b and c, 28 of them over a patch of a (was 9571026812743420168).
   flora::SwardPlacements p;
   p.layer = 1;
   p.families.push_back(family_of(flora::SwardForm::any, .25f, "a"));
@@ -411,9 +415,11 @@ TEST_CASE("sward forms: an entry naming no forms and no forbs places by its clas
     used |= 1u << placed.mesh;
     thinned += scene_gen::handoff_thinning(placed.handoff) != 0 ? 1u : 0u;
   }
-  CHECK(used == 0x54u);  // b and c over the field's densities, d at its wraps' edges (G278)
+  // b and c over the field's densities and at its wraps' edges, a beneath those edges (G282:
+  // measured, 34 edges of 4,096 cells, 28 over a cover of class a; G278 drew d at the wraps)
+  CHECK(used == 0x15u);
   CHECK(thinned > out.instances.size() / 2);  // a cell at a class's own density is the rare one
-  CHECK(pin_of(out) == 9571026812743420168ull);
+  CHECK(pin_of(out) == 15949104859447245708ull);
 }
 
 TEST_CASE("sward forms: a wet cell grows a tall tussock and a steep dry one a short form") {
@@ -1048,9 +1054,13 @@ TEST_CASE("meadow: the covers and a tile's community are the same bits on every 
   // share, at their centres (was 11273859908338696005); the far ring's pin did not move. Re-taken
   // for G278 (MSVC, 2026-12-06; Clang 18 debug and GCC 13 release at v3 reproduce it at
   // bef536160): the graded words' wraps are edges, drawn from their densest
-  // point's class with a line across the cell (was 5066347253693676352).
+  // point's class with a line across the cell (was 5066347253693676352). Re-taken for G282 (MSVC,
+  // 2026-12-07), and back at G272's value: an edge lays the paint's rise above the cell's thinnest
+  // point over a cover of that point's paint, and the wraps fall from 255 to a few tens, not to
+  // bare ground, so their rise fits the shape no better than half the even share and no cell of
+  // this tile is an edge (was 5023789660012327226).
   Meadow sloped(&rising, p, 120, true);
-  CHECK(pin_of(sloped.tile(0)) == 5023789660012327226ull);
+  CHECK(pin_of(sloped.tile(0)) == 5066347253693676352ull);
   CHECK(pin_of(sloped.tile(1)) ==
         18266861944754905536ull);  // the far ring: the cards and the far forms
   Meadow valley_floor(&valley, p);

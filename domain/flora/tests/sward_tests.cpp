@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <string>
 
 namespace {
 // The card's coverage against the near form's, at any elevation in the coverage test (G136).
@@ -859,9 +860,11 @@ TEST_CASE("sward: a painted edge across the cells is drawn along the paint's lin
         painted(i % side, i / side) > 0 ? 255u : 0u;
   const auto out = meadow.tile();
   const scene_gen::Placement* at[64][64] = {};
-  u32 edges = 0;
+  u32 edges = 0, twice = 0;
   for (const auto& placed : out.instances) {
     const u32 cell = placed.id - 1;
+    // G282: the far side of a trail's edge is bare, so no cover is drawn beneath it.
+    if (at[cell / 64][cell % 64] != nullptr) ++twice;
     at[cell / 64][cell % 64] = &placed;
     // Every patch still tiles: at its cell's centre, a whole number of quarter turns.
     CHECK(placed.position.x == static_cast<f64>(cell % 64) + .5);
@@ -913,10 +916,171 @@ TEST_CASE("sward: a painted edge across the cells is drawn along the paint's lin
   even /= samples;
   MESSAGE("cells the line crosses: ", crossed, ", edge cells ", edges,
           "; mean distance from the paint, laid ", laid, ", even ", even);
+  CHECK(twice == 0);
   CHECK(crossed > 60);
   CHECK(edges >= crossed - 4);
   CHECK(laid < 0.15);
   CHECK(even > 0.17);
+}
+
+// **G282: a painted step between two covers keeps the thinner cover under its line**
+// (grass-sward.md, "A step between two covers"). The walked meadow's blob as it paints it: a disc
+// of 17 x 17 points of its half-metre mask at 42 of 255, its corners cut four, three, two and one
+// points deep, in a field painted full, over its four classes (0.25 to 1). A cell the disc's border
+// crosses spans 0.835 of the full class, so it is an edge (G278) drawn from the full class at its
+// densest point; the shape keeps nothing past its line, so the blob's side of the line drew bare
+// soil where its paint is 42 of 255: a strip along the disc's straight sides and a wedge most of a
+// cell wide where a corner's single full point turned the line to the diagonal. The case prints
+// each border cell's nine points (of 255), and each patch the cell places: its class, even or edge,
+// its code and its quarter turn. Sampled 16 x 16 a cell over the border cells, the drawn density
+// (each patch's class times its share, or its shape laid in its own frame) is held at or above the
+// cell's thinnest painted point less one step of the thinner class's code (`under`), and its mean
+// distance from the paint is printed beside the even share's. Measured (MSVC, 2026-12-07), before
+// the mend: 36 border cells, 840 of their 9,216 samples under the floor, the worst 0.165 under (the
+// eight corner cells a diagonal line crosses, code 28, the blob's half drawn at none); the drawn
+// density 0.043 from the paint on the mean, the even share 0.185. With the cover beneath each edge
+// (`fit_edge` lays the rise above the thinnest point, the placement draws that point's paint under
+// it): none under, the worst 0.003 (the quarter class's code rounding), the mean 0.074; with the
+// cover's patch not placed, 1,405 under and the mean 0.129.
+TEST_CASE("sward: a step between two covers keeps the thinner one under the edge (G282)") {
+  constexpr u32 k_points = 129;  // one 64 m mask tile of 128 half-metre steps
+  constexpr u32 k_blob = 24;     // the disc's first point, 12 m from the tile's corner
+  MaskGround ground;
+  ground.info.cells = 128;
+  ground.info.spacing_mm = 500;
+  ground.info.palette = 2;
+  ground.info.tile_max_x = 0;
+  ground.info.tile_max_z = 0;
+  ground.words.resize(scene_gen::mask_tile_words(128), 0);
+  ground.words[0] = 0xffff0001u;
+  const auto weight = [&](u32 i, u32 j) -> u32 {
+    if (i < k_blob || j < k_blob || i > k_blob + 16 || j > k_blob + 16) return 255;
+    const u32 r = j - k_blob;
+    const u32 inset = r < 4 ? 4 - r : (r > 12 ? r - 12 : 0);
+    return i >= k_blob + inset && i <= k_blob + 16 - inset ? 42u : 255u;
+  };
+  for (u32 m = 0; m < scene_gen::mask_mips(128); ++m) {
+    const u32 side = scene_gen::mask_mip_side(128, m), base = scene_gen::mask_mip_offset(128, m);
+    for (u32 i = 0; i < side * side; ++i)
+      ground.words[base + i + 1] = m == 0 ? weight(i % side, i / side) : 255u;
+  }
+  REQUIRE(scene_gen::mask_mip_side(128, 0) == k_points);
+  scene_gen::Context ctx;
+  ctx.tile_size = 64;
+  ctx.ground.context = &ground;
+  ctx.ground.surface_fn = level;
+  ctx.ground.masks_fn = [](const void* s, scene_gen::GroundMasks& out, std::string*) {
+    out = {&k_masks, s};
+    return true;
+  };
+  flora::SwardPlacements p;
+  p.layer = 1;
+  for (const f32 density : {.25f, .5f, .75f, 1.0f}) {
+    flora::SwardFamily family;
+    family.density = density;
+    family.near.push_back("near.clusters");
+    family.cards.push_back("cards.clusters");
+    p.families.push_back(family);
+  }
+  const auto* gen = scene_gen::GeneratorRegistry::global().find_placement("sward");
+  REQUIRE(gen != nullptr);
+  void* state = nullptr;
+  std::string error;
+  REQUIRE_MESSAGE(gen->open(schema::to_json(p), ctx, &state, &error), error);
+  scene_gen::Placements out;
+  ctx.ring = scene_gen::k_no_ring;
+  const bool tiled = gen->tile(state, {0, 0}, ctx, out, &error);
+  gen->close(state);
+  REQUIRE_MESSAGE(tiled, error);
+  Vector<const scene_gen::Placement*> at[64][64];
+  for (const auto& placed : out.instances) {
+    const u32 cell = placed.id - 1;
+    at[cell / 64][cell % 64].push_back(&placed);
+  }
+  // A patch's class from its near mesh (each family one near form and one card, in order).
+  const auto class_of = [](const scene_gen::Placement& placed) {
+    return 0.25 * static_cast<f64>(placed.mesh / 2 + 1);
+  };
+  const auto drawn = [&](f64 x, f64 z) {
+    f64 sum = 0;
+    for (const scene_gen::Placement* placed :
+         at[std::min(63, static_cast<i32>(z))][std::min(63, static_cast<i32>(x))]) {
+      const u32 code = scene_gen::handoff_thinning(placed->handoff);
+      if ((placed->handoff & scene_gen::k_handoff_edge) == 0) {
+        sum += class_of(*placed) * static_cast<f64>(31 - code) / 31.0;
+        continue;
+      }
+      const Vec3 ax = rotate(placed->rotation, Vec3::unit_x());
+      const Vec3 az = rotate(placed->rotation, Vec3::unit_z());
+      const f64 dx = x - placed->position.x, dz = z - placed->position.z;
+      const f64 u = dx * static_cast<f64>(ax.x) + dz * static_cast<f64>(ax.z);
+      const f64 v = dx * static_cast<f64>(az.x) + dz * static_cast<f64>(az.z);
+      sum += class_of(*placed) * static_cast<f64>(scene_gen::edge_share(code, static_cast<f32>(u),
+                                                                        static_cast<f32>(v)));
+    }
+    return sum;
+  };
+  u32 border = 0, samples = 0, under = 0;
+  f64 worst = 0, laid = 0, even = 0;
+  for (u32 cz = 0; cz < 64; ++cz) {
+    for (u32 cx = 0; cx < 64; ++cx) {
+      f64 nine[9];
+      f64 lo = 1, hi = 0, mean = 0;
+      for (u32 j = 0; j < 3; ++j) {
+        for (u32 i = 0; i < 3; ++i) {
+          nine[3 * j + i] = static_cast<f64>(weight(2 * cx + i, 2 * cz + j)) / 255.0;
+          lo = std::min(lo, nine[3 * j + i]);
+          hi = std::max(hi, nine[3 * j + i]);
+        }
+      }
+      if (lo == hi) continue;
+      ++border;
+      // The paint, bilinear between the half-metre points, as the ground and the sward read it.
+      const auto paint = [&](f64 fu, f64 fv) {
+        const u32 i = fu < .5 ? 0u : 1u, j = fv < .5 ? 0u : 1u;
+        const f64 a = 2 * fu - i, b = 2 * fv - j;
+        return (nine[3 * j + i] * (1 - a) + nine[3 * j + i + 1] * a) * (1 - b) +
+               (nine[3 * j + i + 3] * (1 - a) + nine[3 * j + i + 4] * a) * b;
+      };
+      for (u32 j = 0; j < 16; ++j)
+        for (u32 i = 0; i < 16; ++i)
+          mean += paint((i + .5) / 16, (j + .5) / 16) / 256;
+      // One step of the thinner side's class code: what rounding its share may take off.
+      const f64 step = 0.25 * std::ceil(lo / 0.25 - 1e-9) / 31.0 + 1e-6;
+      f64 low = 1e9;
+      for (u32 j = 0; j < 16; ++j) {
+        for (u32 i = 0; i < 16; ++i) {
+          const f64 fu = (i + .5) / 16, fv = (j + .5) / 16;
+          const f64 d = drawn(cx + fu, cz + fv);
+          low = std::min(low, d - lo);
+          if (d < lo - step) ++under;
+          worst = std::max(worst, lo - d);
+          laid += std::fabs(d - paint(fu, fv));
+          even += std::fabs(mean - paint(fu, fv));
+          ++samples;
+        }
+      }
+      std::string line;
+      for (const f64 v : nine)
+        line += std::to_string(static_cast<u32>(v * 255 + .5)) + " ";
+      line += "|";
+      for (const scene_gen::Placement* placed : at[cz][cx]) {
+        const f64 q = yaw_of(*placed) / 1.5707963267948966;
+        line += " class " + std::to_string(class_of(*placed)).substr(0, 4) +
+                ((placed->handoff & scene_gen::k_handoff_edge) != 0 ? " edge" : " even") +
+                " code " + std::to_string(scene_gen::handoff_thinning(placed->handoff)) + " turn " +
+                std::to_string(static_cast<u32>(std::floor(q + .5)) % 4) + ";";
+      }
+      MESSAGE("cell (", cx, ", ", cz, ") nine ", line, " lowest drawn less the floor ", low);
+    }
+  }
+  laid /= samples;
+  even /= samples;
+  MESSAGE("border cells ", border, ": ", under, " of ", samples, " samples under the floor, worst ",
+          worst, "; mean distance from the paint, laid ", laid, ", even ", even);
+  CHECK(border == 36);
+  CHECK(under == 0);
+  CHECK(laid < 0.1);  // the near side still follows the paint (the even share is 0.185 from it)
 }
 
 // Between two classes (here 0.75 of the grass, between the half and the full class) a card of ring

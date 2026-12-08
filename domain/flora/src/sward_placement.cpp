@@ -815,12 +815,18 @@ constexpr f32 k_edge_fit = .5f;
 constexpr u32 k_edge_grid = 8;
 // G278: whether the cell with paint `paint` (`cell_paint`'s, the bank's factor applied) draws as an
 // edge: the class at or above its densest point, its amplitude (whole, or two thirds where the
-// paint's top is that much under the class, rounded between them by `unit`), and the line's
+// paint's rise is that much under the class, rounded between them by `unit`), and the line's
 // direction (along one of the patch's axes or its diagonal, under a whole number of quarter turns
 // tried from `hashed` on) and place that lay `scene_gen::edge_share` nearest the paint. False, and
 // nothing set, where the cell stays even.
+//
+// **G282** (grass-sward.md, "A step between two covers"): the shape keeps nothing past its line, so
+// it lays the paint's rise above the cell's thinnest point, `thinnest`, and the sward draws that
+// cover beneath it as an even patch of its own (the placement loop). Where the far side is bare
+// ground (a trail's edge) that point is 0 and every value here is G278's to the bit; where it is a
+// thinner cover (the blob's border, 42 of 255 against full) the shape drew bare wedges over it.
 bool fit_edge(const SwardPlacements& p, const Vector<u32>& list, const f32 (&paint)[9], f64 unit,
-              u32 hashed, u32& family, u32& code, u32& quarter) {
+              u32 hashed, u32& family, u32& code, u32& quarter, f32& thinnest) {
   f32 hi = paint[0], lo = paint[0];
   for (const f32 v : paint) {
     hi = std::max(hi, v);
@@ -831,10 +837,11 @@ bool fit_edge(const SwardPlacements& p, const Vector<u32>& list, const f32 (&pai
   if (!share_family(p, list, hi, top, unused)) return false;
   const f32 at = p.families[top].density;
   if (!((hi - lo) / at >= k_edge_span)) return false;
-  const f32 rise = std::min(1.0f, hi / at);
+  const f32 rise = std::min(1.0f, (hi - lo) / at);
   const bool whole = rise >= 1.0f - 1e-6f ||
                      (rise > 2.0f / 3.0f && unit < static_cast<f64>((rise - 2.0f / 3.0f) * 3.0f));
-  // The paint over an 8 x 8 of the cell's points, a share of the class: the nine read bilinearly.
+  // The paint's rise over the floor at an 8 x 8 of the cell's points, a share of the class: the
+  // nine read bilinearly.
   f32 want[k_edge_grid * k_edge_grid];
   f32 x_of[k_edge_grid];
   f32 mean = 0;
@@ -847,7 +854,7 @@ bool fit_edge(const SwardPlacements& p, const Vector<u32>& list, const f32 (&pai
       const f32 fx = gx - static_cast<f32>(ci), fz = gz - static_cast<f32>(cj);
       const f32 v = (paint[3 * cj + ci] * (1 - fx) + paint[3 * cj + ci + 1] * fx) * (1 - fz) +
                     (paint[3 * cj + 3 + ci] * (1 - fx) + paint[3 * cj + 3 + ci + 1] * fx) * fz;
-      want[k_edge_grid * j + i] = std::min(1.0f, v / at);
+      want[k_edge_grid * j + i] = std::min(1.0f, (v - lo) / at);
       mean += want[k_edge_grid * j + i] / static_cast<f32>(k_edge_grid * k_edge_grid);
     }
   }
@@ -883,6 +890,7 @@ bool fit_edge(const SwardPlacements& p, const Vector<u32>& list, const f32 (&pai
   family = top;
   code = chosen;
   quarter = turn;
+  thinnest = lo;
   return true;
 }
 // G257 (grass-sward.md, "Cells that tile and a ground image that wraps"): a cell whose density lies
@@ -1245,7 +1253,9 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
       u32 thinning = 0;
       // The settled turn, a whole number of quarter turns by the hash, unless the cell is an edge.
       u32 quarter = static_cast<u32>(std::floor(unit_of(random, 3) * 4)) % 4;
+      const u32 hashed = quarter;
       bool edge = false;
+      f32 thinnest = 0;  // G282: an edge's thinnest painted point, drawn beneath it
       if (shared) {
         f32 share = 1.0f;
         const bool even = share_family(p, entry.form_families[form], density, upper, share);
@@ -1257,8 +1267,8 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
         if (crossed) {
           for (f32& v : paint)
             v *= bank;
-          edge = fit_edge(p, entry.form_families[form], paint, unit_of(random, 13), quarter, upper,
-                          thinning, quarter);
+          edge = fit_edge(p, entry.form_families[form], paint, unit_of(random, 13), hashed, upper,
+                          thinning, quarter, thinnest);
         }
         if (!even && !edge) continue;
       } else if (!picked) {
@@ -1300,6 +1310,33 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
       // tipped onto the ground. Wetness-specific morphology requires separately cooked families,
       // and the scale stays 1: silently scaling real leaf dimensions is forbidden.
       out.instances.push_back(placed);
+      // G282 (grass-sward.md, "A step between two covers"): where an edge's far side is a thinner
+      // cover and not bare ground, the cell draws that cover beneath the edge: the class at or
+      // above its thinnest point, thinned to it, evenly over the cell, at its centre on the hashed
+      // quarter turn, as a cell painted at that density draws, and its card beside the edge's. The
+      // edge's patch lays the rise above it.
+      if (edge && thinnest > 0) {
+        u32 under = 0;
+        f32 share = 1.0f;
+        const bool covers = share_family(p, entry.form_families[form], thinnest, under, share);
+        const u32 code = thinning_code(share, unit_of(random, 14));
+        if (covers && code < k_thin_max) {
+          scene_gen::Placement beneath = placed;
+          beneath.handoff = static_cast<u8>(code << scene_gen::k_handoff_thin_shift);
+          beneath.mesh =
+              entry.family_base[under] + static_cast<u32>(random % p.families[under].near.size());
+          {
+            const TileSplit::Timed timed(split, TileSplit::k_ground);
+            beneath.rotation = patch_rotation(context.ground, px_mm, pz_mm, cell, p.max_tilt_deg,
+                                              static_cast<f64>(hashed) * 1.5707963267948966);
+          }
+          out.instances.push_back(beneath);
+          if (context.ring == 0) {
+            const Quat card_turn = card_turns.back();  // the edge's card's free turn
+            card_turns.push_back(card_turn);
+          }
+        }
+      }
       if (plants && picked) {
         const TileSplit::Timed timed(split, TileSplit::k_forbs);
         add_forb(entry, context, random, id, bx, bz, at_cell.niche, out.kind == 1, forbs);

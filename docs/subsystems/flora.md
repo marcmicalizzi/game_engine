@@ -236,8 +236,12 @@ cell hash; ring 0 and a whole read draw the class above, thinned in the cell (G2
 cell a painted edge crosses draws the class at its densest point with a feathered line across
 its square, fit to the paint at nine points (G278, bit 7 of `Placement::handoff`, its card
 thinned evenly to the line's mean; [grass sward](../experiments/grass-sward.md#a-painted-edge-that-is-not-the-cell-grid)).
-The finite lattice gives collision-free nonzero u32 IDs; windows exceeding that ID space
-are refused. **Ring 0 places each patch twice** (G136, 2026-11-08): its near form, named
+The line lays the paint's rise above the cell's thinnest point; where that point is a thinner
+cover and not bare ground the cell places a second patch beneath the edge's, that point's class
+thinned evenly to it, with the cell's id (G282, [a step between two
+covers](../experiments/grass-sward.md#a-step-between-two-covers)).
+The finite lattice gives collision-free nonzero u32 IDs, one a cell (the cover beneath an edge
+shares its cell's); windows exceeding that ID space are refused. **Ring 0 places each patch twice** (G136, 2026-11-08): its near form, named
 `k_handoff_near`, and after every near form its card, `k_handoff_far`, at the same place and turn
 and with the same id; ring 1 the card alone, with no role; later rings return empty; a read
 outside a streamed world (`expand`, the whole read) places the near form alone, as it did. The renderer hands the two over across a band of distance
