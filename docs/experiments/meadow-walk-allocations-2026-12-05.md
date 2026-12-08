@@ -121,7 +121,7 @@ chunk built or dropped; 273 of each flight's 1309 frames):
 | after | 94 in 13 frames, 29 buffers in 5 | 3 in 1 (frame 160) | 0 | 2 frames, 1 allocation each (7 and 162) | 2.0 GB physical free, other jobs at 41 to 73 % |
 
 The two left are not the ring's or the tail's: each also creates three device buffers, and both
-were among the 17 before. **Frame 162 is the ray-tracing chain's capacity step**: its record's
+were among the 17 before. **Frame 162 is the ray-tracing chain's capacity step** (2026-12-07, F43: inferred not to be: the visible list's runs grown by `step_runs`, [below](#f43-2026-12-07)): its record's
 `rt_capacity` moves from 188,416 to 212,992 (`rt_built_capacity` follows at 163), two frames after
 the arrival at 160, since the step is chosen from a read-back two frames late, and its three
 buffers were made on the frame's thread (frame 26's step, which went through the worker, made
@@ -141,7 +141,7 @@ key holds, so every block changes, and with those three reserves out it failed w
 `engine_view.frame_loop`'s walk asserted the first flight's frames with nothing arrived at zero on
 2026-12-06 (taken out: 1 allocation there) and passed three `msvc-release` runs that way (4 allocations
 and 1 buffer in its first flight, all on 36 arrival frames of 96); it now **reports them and does
-not assert them**, because the renderer's own first-flight growth (the chain's step above) is not
+not assert them**, because the renderer's own first-flight growth (the chain's step above; 2026-12-07, F43: inferred to be the visible list's runs grown by `step_runs`, [below](#f43-2026-12-07)) is not
 an arrival in its record and lands by timing, and holds its second flight at zero as before. The
 ring's lists are held by the world's case.
 
@@ -153,11 +153,11 @@ a walk reached.
 
 | Place | Bound | What was done |
 |---|---|---|
-| `PlacementTiles::runs_` and engine-view's `ViewWorld::blocks_` | the host's declared blocks, `most_hand_over_blocks` (moved from engine-view into the world, unchanged) | reserved by `declare_hand_over_blocks` and in `ViewWorld::create`, the same count the renderer is declared |
-| the commit's `ranks_` (`build_due`, `admit`, `start_job`) and `emptied_` | the tiles held, at most the ring's `reserved_tiles()` (F41's square, under its assumptions) | reserved at `set_ring` |
+| `PlacementTiles::runs_` and engine-view's `ViewWorld::blocks_` | the host's declared blocks, `most_hand_over_blocks` (moved from engine-view into the world, unchanged) | reserved by `declare_hand_over_blocks` and in `ViewWorld::create`, the same count the renderer is declared: a `TileRange` and a `DynamicBlock` a declared block (their bytes not worked here). The bound adds the activations' 8 where the ring's own bound uses its 16 deactivations; the ring's slack covers the difference today, and the bound rests on it |
+| the commit's `ranks_` (`build_due`, `admit`, `start_job`) and `emptied_` | the tiles held, at most the ring's `reserved_tiles()` (F41's square, under its assumptions) | `ranks_`, `emptied_` and `admit_meshes`' `waiting_` reserved at `set_ring`: 56 bytes a reserved tile (two 24-byte ranks and a key; computed, not measured), 6.5 kB at the case's 116, growing with the square of the ring's radius in tiles, which no scene caps; `waiting_` is held by no case |
 | `split_near`'s `split_counts_` | `k_max_block_cells` (4,096), whatever placed the tile | reserved at `create` when the cells are on (16 kB) |
-| `split_near`'s other five | a tile's instances, which only a finite entry declares (`StreamedPlacements::tile_instances`) | reserved at `create` to the most one tile holds; **the sward declares none**, so on the meadow these five still grow on an arrival larger than any before: what would declare one is the generator's own most a tile, which `scene_gen` does not ask for (F45) |
-| `GpuScene::tail_block_meshes_` | the tail's instances (the instance capacity less the scene's own) | reserved in `reserve_shift_lists`, 4 bytes a slot |
+| `split_near`'s other five | a tile's instances, which only a finite entry declares (`StreamedPlacements::tile_instances`) | reserved at `create` to the most one tile holds, about 133 bytes an instance (a 120-byte `SceneInstance`, a tag and three words; computed) a consumer, resident while the cells are on: 0 on the meadow, which has no finite entry, 272 kB at the case's 2,048, and no cap but what a scene declares; **the sward declares none**, so on the meadow these five still grow on an arrival larger than any before: what would declare one is the generator's own most a tile, which `scene_gen` does not ask for (F45) |
+| `GpuScene::tail_block_meshes_` | the tail's instances (the instance capacity less the scene's own) | reserved in `reserve_shift_lists`, 4 bytes a slot (3 MB at a forest's 750,000; computed) |
 
 **The first commit that keeps a block** made no allocation of its own when its commit was trapped
 by count in a debug build (the tail case, both its old warm-up and its new one): the one F41 saw
@@ -179,23 +179,19 @@ for one and have no case of their own.
 
 **The first flight's two frames with nothing arrived are the visible list's runs growing**, not
 the ray-tracing chain's step. A debug flight of the same walk at this row's tip, with the frame's
-allocation sites printed, had one such frame (152; 93 allocations in 13 frames and 29 buffers in 5
+allocation sites printed by the debug build's own report (its output and the symbolized stacks are kept with the row's records, not committed), had one such frame (152; 93 allocations in 13 frames and 29 buffers in 5
 in its first flight, all others arrivals, and none in its second and third) and named it:
 `SceneRenderer::step_runs`, then `resize_runs` and `GpuScene::fit_runs`, the runs laid out again
 because their own policy (an `RtCapacity` of its own) grew them from what the frame drew, with no
 run dropped. Its three buffers are the new visible list and the deformed-vertex pool's per-entry
-blocks and slots (the record's `deform_alloc` moves on that frame, as it does on F41's frames 7 and
-162), and its one allocation is the list `resize_runs` makes for the old buffers it retires. The
-ray-tracing chain's step beside frame 162 made no buffer, as frame 26's did not. The record has no
+blocks and slots, and its one allocation is the list `resize_runs` makes for the old buffers it retires. That frame is the one seen directly. F41's release frames 7 and 162 are **inferred** to be the same step from their records' signature (one allocation, three buffers, nothing arrived), not shown: the pool pass's GPU time `deform_alloc` moves on both and `rt_capacity` also steps at 162, and a ray-tracing step through the worker made no buffer at frame 26. The record has no
 field for the runs' capacity, and this row adds none.
 
 Moving that step is a line in `step_runs`, which is not this row's to write, so the first flight
 stays reported. The design (F45): a growth the policy asks for with no run dropped is headroom, not
 need, so it may wait, for at most a window of frames, for a frame whose own count is already above
 zero when the step is reached (an arrival's frame), and is taken at the window's end if none comes;
-a frame that drops runs grows at once, as it does today. No picture changes unless a frame inside
-the window would have dropped, which is the drop path's growth today, and no arrival waits, since
-an arrival is what takes the step. The list of retired buffers is reserved once, a member of four.
+a frame that drops runs grows at once, as it does today. The count is the frame thread's allocation count read at `step_runs` in `begin_frame` against its value at the frame's start: engine-view's world update and hand-over run in the flythrough's `before_frame` hook, before `begin_frame`, so an arrival's frame has counted before the step is asked. The window is not chosen; the policy's own `slope_frames` is the candidate. A frame inside it whose runs would not fit drops them, which loses their clusters from that one frame's picture and grows at once; today's growth, read back two frames late, allows the same, so a deferral costs at most one more such frame in a window, and the case that asserts the first flight must count drops as well. No arrival waits, since an arrival is what takes the step. The list of retired buffers becomes a member reserved at four. That part is the renderer's (`scene_renderer_runs.cpp`); the sward's bound, the generator's own most a tile, is `scene_gen`'s and `domain/flora`'s, and the two may be taken apart.
 
 **The walk flown before and after** (release, 1920x1080, the trail, settings and derived-data root
 of F41's flights, offscreen, 2026-12-07 at 23:29 and 23:32; each waited behind another row's device
@@ -203,7 +199,6 @@ tests for the lock, then flew with 21 to 22 GB physical free and other jobs at 3
 CPU): the gated tree made 97 allocations in 14 frames and 29 buffers in 5 in its first flight, this
 row's 93 in 14 and 29 in 5; both made none in their second and third. The frames with nothing
 arrived that allocate were frame 152 before and frames 1 and 152 after, each the runs' step (one
-allocation, three buffers), landing by timing. Of the 93, a debug flight of the same tip named every
-site: 45 in `split_near`, the sward's five lists, which no bound declares; 42 in `collect`, a tile's
-own instances on the frame it is collected, outside the rule; 2 the runs' step's retired list; 3 the
-tables' room growing on an arrival (`TableRoom`, `fit_tables`); and 1 a job's slots in `start_job`.
+allocation, three buffers), landing by timing. The four fewer are the runs and engine-view's blocks of them, four on F41's count; the split lists' reserve takes nothing on the meadow; and since the runs' step landed once before and twice after, the figure moves by about one with timing. The debug flight of the same tip (93 allocations in 13 frames, its step once) named every site of its own 93: 45 in `split_near`, the sward's five lists, which no bound declares; 42 in `collect`, a tile's
+own instances on the frame it is collected, outside the rule; 2 the runs' steps' retired lists; 3 the
+tables' room growing on an arrival (`TableRoom`, `fit_tables`); and 1 a job's slots in `start_job`. All 45 of `split_near`'s came through `finalize`, a built tile finished on the frame's thread; the stacks do not tell which of the five lists grew, nor a load-in from a later arrival, so whether some are the hand-off cells' own pushes at load-in is not known.

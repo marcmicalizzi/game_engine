@@ -5940,7 +5940,7 @@ the most blocks one hand-over will name, once after the load; engine-view's stre
 declares the square of tiles round its one observer out to the outer radius widened by the
 hysteresis and a tile, plus a rate-limited update's activations, the hand-off cells within twice
 the band's end, its margin, its hold and a tile of the eye, and the game's props' block
-(`most_hand_over_blocks`, `world_view.cpp`). From it `TileLayout::reserve` gives the live blocks,
+(`most_hand_over_blocks`, `systems/world`'s `placement_tiles.h` since F43). From it `TileLayout::reserve` gives the live blocks,
 the new ones, the keys, the blocks by slot and a change's actions that count each, the free runs
 three times it (one a block at rest, and one more for each block a change frees or moves, since a
 run a split left with no pairs may not merge) and the numbering's runs four times; `GpuScene`
@@ -5969,14 +5969,15 @@ frame's thread` holds it with no device, for the hand-overs and for the whole se
 excepts a frame something arrived in, told by the frame's own record, and asserts zero on the rest
 of its second flight; the first flight's are reported, not asserted, since the renderer's own
 first-flight growth is not an arrival in the record and lands by timing (the visible list's runs grown with
-no run dropped, `step_runs` laying them out again on the frame's thread: frames 7 and 162 of the
-meadow's walk, three buffers and one allocation each, F43; F45 proposes moving that step). The tail's admission keeps its lists by the block as well (2026-12-06, F41):
+no run dropped, `step_runs` laying them out again on the frame's thread, three buffers and one
+allocation: seen by its allocation sites at frame 152 of a debug flight of the meadow's walk, and
+inferred for frames 7 and 162 of its release flight, F43; F45 proposes moving that step). The tail's admission keeps its lists by the block as well (2026-12-06, F41):
 a byte a live block and a block handed over, and the changed blocks that take records, from
 `declare_dynamic_tiles`, about 42 B a declared block (0.39 MB for 9,300), held by `tail budget:
 more blocks than any commit before grow no list past the declared tiles`; and the mesh of a
 changed block's swaying tree by the tail's instances, in `reserve_shift_lists` (2026-12-07, F43:
 4 bytes a slot, 3 MB at a forest's 750,000).
-What a meadow walk still allocates is on [meadow walk](../experiments/meadow-walk-allocations-2026-12-05.md#f41-2026-12-06).
+What a meadow walk still allocates is on [meadow walk](../experiments/meadow-walk-allocations-2026-12-05.md#f43-2026-12-07).
 
 In debug builds, every counted submission captures up to 64 distinct allocation stacks (16 return
 addresses, count and requested bytes per stack) in caller-owned storage. `FlightBookkeeping`
