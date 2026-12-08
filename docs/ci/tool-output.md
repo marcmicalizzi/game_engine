@@ -66,3 +66,38 @@ it does not require a pinned culture. The survey on the day the rule landed (202
 
 A tool whose output a test matches or a page quotes, and which prints anything beyond those, pins
 the invariant culture at its top as `gpu-pass-metrics.ps1` does.
+
+## Two streams have no order between them
+
+PowerShell reads a program's stdout and its stderr through two pipes on two threads, and `2>&1`
+(or `*>&1`) hands the lines on in the order they were **read**, not written. Each stream's own lines
+keep their order; a line of one can come before, or among, earlier lines of the other. Measured
+under pwsh 7.6 on the development machine (2026-12-08, beside other work): of 600 runs of a command
+that writes six lines to stderr and then one to stdout, 5 came back with the stdout line out of
+place, twice ahead of all six and three times among them.
+
+A line is never broken, so a test that matches **one line** of a merged capture is safe. A test that
+matches a message **spanning lines** is not, when the other stream writes anything near it, and
+CMake's refusals are that shape: a `FATAL_ERROR`'s text is wrapped over several lines of stderr, and
+the configure's last line, `-- Configuring incomplete, errors occurred!`, goes to stdout.
+`tools.test_costs` looked for the three wrapped lines of the configure's refusal of a part past its
+budget in the merged text, and failed that one check of 62 once (batch 88's join,
+`linux-gcc-release`, beside the Windows device tests), on a tree where it had passed in
+`linux-clang-debug` minutes before. The failed check printed nothing of what it had met, so the
+cause was not read from that run: it is the one this mechanism allows, shown apart from it by the
+600 runs (roadmap T326).
+
+What a tool's test does about it:
+
+- **A message that spans lines is read from its own stream**: `2> <file>` beside the pipeline and
+  the file read whole (pwsh 7 writes the program's text there as it came, with no error record
+  round it), as `test-costs.Tests.ps1`'s configure does.
+- **A check on captured output says what it saw when it fails.** That file's `Test-That` takes a
+  third block, run only on a failure and printed under the `FAIL` line, because a red in the log of
+  a container that is gone cannot be asked again.
+
+No lint holds this: one line cannot say whether a match crosses lines. The survey that day found
+five `2>&1` captures of a program's lines in three tests' files, four of them read by line or by
+exit code, and one file that collapses whitespace to match across lines (`test-costs.Tests.ps1`: the
+mended check, a script-mode error with no stdout line to land in it, and the tool's own single
+stream, wrapped by `Out-String`).

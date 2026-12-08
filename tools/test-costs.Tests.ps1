@@ -45,11 +45,16 @@ $scratch = Join-Path ([IO.Path]::GetTempPath()) "engine-test-costs-$([guid]::New
 New-Item -ItemType Directory -Force -Path $scratch | Out-Null
 if (-not $Cmake) { $found = Get-Command cmake -ErrorAction SilentlyContinue; if ($found) { $Cmake = $found.Source } }
 
-function Test-That([string]$what, [scriptblock]$condition) {
+# $seen: what the check looked at, printed only when it fails, so a failure in a log nobody can
+# run again says what it met (docs/ci/tool-output.md, "Two streams have no order between them").
+function Test-That([string]$what, [scriptblock]$condition, [scriptblock]$seen) {
   $script:checks++
   $ok = $false
   try { $ok = [bool](& $condition) } catch { $ok = $false }
-  if ($ok) { Write-Host "  ok   $what" } else { Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what) }
+  if ($ok) { Write-Host "  ok   $what" } else {
+    Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what)
+    if ($seen) { try { Write-Host "       saw: $(& $seen)" } catch { Write-Host '       saw: (unreadable)' } }
+  }
 }
 
 function Write-Text([string]$path, [string]$text) {
@@ -448,20 +453,27 @@ Test Passed.
           'add_custom_target(engine_r_tests SOURCES a_tests.cpp b_tests.cpp c_tests.cpp)',
           "_engine_defer_test_parts(r engine_r_tests $parts `"$labels`" OFF `"`")"
         ) -join "`n")
-      $out = @(& $Cmake -S $src -B (Join-Path $src 'build') 2>&1 | ForEach-Object { "$_" })
+      # The refusal is three wrapped lines on stderr and the configure's last line is on stdout.
+      # A merged 2>&1 keeps no order between the two streams, so that line can land among the
+      # three (T326: one check of 62, once, in a loaded container); stderr is read on its own.
+      $errFile = Join-Path $src 'stderr.txt'
+      $std = @(& $Cmake -S $src -B (Join-Path $src 'build') 2> $errFile | ForEach-Object { "$_" })
+      $code = $LASTEXITCODE
+      $err = if (Test-Path -LiteralPath $errFile) { [IO.File]::ReadAllText($errFile) } else { '' }
       $tf = Join-Path $src 'build/CTestTestfile.cmake'
-      [pscustomobject]@{ Code = $LASTEXITCODE; Out = (($out -join ' ') -replace '\s+', ' '); Tests = $(if (Test-Path -LiteralPath $tf) { [IO.File]::ReadAllText($tf) } else { '' }) }
+      [pscustomobject]@{ Code = $code; Out = ($err -replace '\s+', ' ').Trim(); Std = (($std -join ' ') -replace '\s+', ' '); Tests = $(if (Test-Path -LiteralPath $tf) { [IO.File]::ReadAllText($tf) } else { '' }) }
     }
+    $saw = { param($c) "exit $($c.Code); stderr: $($c.Out); stdout: $($c.Std)" }
     $over = & $cfg 2 'unit;r'
     Test-That 'a configure whose table puts a part past the work a part has stops, naming the part, the count that fits and the remedy (T283)' {
       $over.Code -ne 0 -and $over.Out.Contains('r.2 is 650 s by the cost table, past the 600 s of work a part has; PARTS 3 fits it (its largest part 400 s): raise its PARTS, or refresh cmake/test-costs.txt if the table is stale')
-    }
+    } { & $saw $over }
     $fits = & $cfg 3 'unit;r'
     Test-That 'the same tree at the count it names configures, a part a file (T283)' {
       $fits.Code -eq 0 -and $fits.Tests.Contains('[=[r.1]=]') -and $fits.Tests.Contains('[=[r.3]=]') -and -not $fits.Tests.Contains('[=[r.4]=]')
-    }
+    } { & $saw $fits }
     $e2eOver = & $cfg 2 'e2e;r'
-    Test-That 'an end-to-end test''s parts over it configure, as the refusal leaves them (T283)' { $e2eOver.Code -eq 0 -and $e2eOver.Tests.Contains('[=[r.2]=]') }
+    Test-That 'an end-to-end test''s parts over it configure, as the refusal leaves them (T283)' { $e2eOver.Code -eq 0 -and $e2eOver.Tests.Contains('[=[r.2]=]') } { & $saw $e2eOver }
 
     # ---- the GPU chains' deal (engine_deal_gpu_chains, roadmap T89): items with seconds and one
     # without, a group named for its lock among them
