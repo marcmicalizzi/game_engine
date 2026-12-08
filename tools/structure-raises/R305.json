@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R305",
+  "reason": "R305: the layered ground's registers read on the forest's specialization, the designed pass's two halves compiled in scratch, a ceiling pair on the stand-in, and why the pass waits for R296 (R336)",
+  "date": "2026-12-07",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/resolve-in-passes.md": 12478
+  }
+}
