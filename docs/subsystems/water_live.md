@@ -135,13 +135,13 @@ What that shows: in both forms the cards part in the update, not in the step's l
 **What a scene writes to see water: two blocks** (the hollow's own, 2026-11-29). The `live_water` block makes the domain and steps it; a water body whose shape is a grid lying exactly on the domain's cells draws it. Without the body the water steps and nothing shows; without the block a grid body refuses the load.
 
 ```json
-"live_water": {
+"live_water": [{
   "name": "hollow", "tier": "Live",
   "origin": [-10, -1.5, -14], "size": [36, 28], "cell_m": 0.25, "manning": 0.04,
   "bed_from_ground": true,
   "open_east": true,
   "sources": [{"min": [3, 13], "max": [5, 15], "discharge_m3s": 0.6}]
-},
+}],
 "water": [{
   "name": "hollow", "level_m": 0,
   "shape": {"grid": {"corner": [-10, -1.5, -14], "nx": 144, "nz": 112, "cell_m": 0.25}},
@@ -232,6 +232,7 @@ With the tier baked, or in a build without the capability, the rule is not asked
 **Until W254 a host steps none of it** (decision 6): engine-view checks a mixed area's shape, says once at the load that it keeps its channels' reaches baked until the live water draws their ripples, white water and wet banks, and carries it as a baked block (the summary's `tier` `mixed`, with `baked_because`); a build without this capability carries a mixed area too, since it draws its baked water, and refuses only a `Live` one. So `mixed_domain` is held by its cases, on a stream nobody draws yet.
 
 **Held by** `tests/mixed_area_tests.cpp` (no device) and `tests/mixed_area_device_tests.cpp` on **a generated stream shaped like the forest's** (`tests/mixed_stream.h`): 3.5 m wide, 0.10 m³/s, Manning's n 0.04, its bed carved half a metre into a terrain grid whose points stand at the cells' centres, a pool at its head, 100 m of pool-riffle run at a slope of 2.8 × 10⁻⁴ (Manning's normal depth 0.2 m, Froude 0.10) and 30 m of step-pool at 0.08 below a brink, its stations the steady answer (the M2 drawdown to critical depth at the brink, integrated as W251's cases do, every metre and every quarter metre over the last two; the steep reach at its own normal depth, Froude 1.3); a mixed area round all of it. Without a device: the reach is the run to the brink, the steep reach left baked, the domain the area cut to 400 × 34 cells, a flux edge of 0.1 m³/s upstream and a critical edge onto the steep reach, outflow-only banks; the start's discharge equals the stations' in every row to 10⁻¹² m³/s and its volume equals the stations' to 10⁻⁵ of it (the stations' arrays are f32), 5,600 cells wet and the banks dry; each refusal above. On the card: started from the stations, stepped 120 s and then 60 s more, every wet cell within W176's bound carried to a stream (max(0.05 E, 1 mm), E the station's depth) of its stations' level, the brink's own column held to the drawdown itself, since across its last quarter metre the stations' straight line departs from a depth that goes as the root of the distance (W251's case holds that cell so); the time it took is reported against a 16 m tile's crossing time (7 to 13 s by the design); over the last 60 s the flux edge passed its discharge to the card's rounding, the critical edge the stations' discharge within 0.5 % (W251's at its brink), and nothing crossed the banks, each edge's balance against what the baked answer assumed reported.
+
 ## Capability contract (ADR-0027)
 
 This is a capability: it was added without editing `core/`, `foundation/`, the render graph,

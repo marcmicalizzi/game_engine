@@ -267,18 +267,18 @@ bool mixed_domain(const scene::LiveWater& area, const DomainWaters& waters,
       } else if (length > 0.0) {
         // Without the host's answer: inside the stations' wet reach, left the side of (-dz, dx).
         const f64 lateral = ((wx - p.x) * -dz + (wz - p.z) * dx) / length;
-        const f64 wl = static_cast<f64>(c.wet_left_m[s]) +
-                       t * (static_cast<f64>(c.wet_left_m[s + 1]) - c.wet_left_m[s]);
-        const f64 wr = static_cast<f64>(c.wet_right_m[s]) +
-                       t * (static_cast<f64>(c.wet_right_m[s + 1]) - c.wet_right_m[s]);
+        const f64 wl0 = static_cast<f64>(c.wet_left_m[s]);
+        const f64 wr0 = static_cast<f64>(c.wet_right_m[s]);
+        const f64 wl = wl0 + t * (static_cast<f64>(c.wet_left_m[s + 1]) - wl0);
+        const f64 wr = wr0 + t * (static_cast<f64>(c.wet_right_m[s + 1]) - wr0);
         wet = lateral >= -wr && lateral <= wl;
       }
       const u32 i = y * nx + x;
       const f64 level = p.y + t * (q.y - p.y) - datum;
       if (!wet || !(level > out.bed_m[i]) || !(length > 0.0)) continue;
       out.depth_m[i] = level - out.bed_m[i];
-      q_at[i] = static_cast<f64>(c.discharge_m3s[s]) +
-                t * (static_cast<f64>(c.discharge_m3s[s + 1]) - c.discharge_m3s[s]);
+      const f64 q0 = static_cast<f64>(c.discharge_m3s[s]);
+      q_at[i] = q0 + t * (static_cast<f64>(c.discharge_m3s[s + 1]) - q0);
       tx[i] = dx / length;  // the stations run downstream
       tz[i] = dz / length;
     }
