@@ -46,7 +46,16 @@ The atlas says the levels overlap and their limits shift with latitude. Altostra
 
 **Extinction from water.** The extinction coefficient of droplets is σ = 3 LWC / (2 ρ_w r_e), where LWC is the liquid water content and r_e the effective radius. This page uses that standard relation; it was not read in a source tonight, so it is checked against a number that was. Davis et al. give 15.8 to 16.7 /km for 0.1 g/m³ across the MODIS channels. The relation gives 15 /km for 0.1 g/m³ at r_e = 10 µm, which agrees within the spread of r_e.
 
-**The engine's one constant, 0.04 /m, is about 0.27 g/m³ at 10 µm.** That is a plausible cumulus core. Cumulus hold up to 1.25 g of water per kg of air at mid-cloud, about 1.1 g/m³ at cloud height, and none at the base or the top. Their droplets run from about 5 µm to 20–30 µm in the upper cloud, at 23 to 1,300 per cm³ in temperate clouds (Wikipedia, "Cumulus cloud"; read). Water content by genus for Sc, St, As and Ns, and ice content for cirrus, were **not read**; they are owed to R337.
+**The engine's one constant, 0.04 /m, is about 0.27 g/m³ at 10 µm.** That is a plausible cumulus core. Cumulus hold up to 1.25 g of water per kg of air at mid-cloud, about 1.1 g/m³ at cloud height, and none at the base or the top. Their droplets run from about 5 µm to 20–30 µm in the upper cloud, at 23 to 1,300 per cm³ in temperate clouds (Wikipedia, "Cumulus cloud"; read).
+
+**A stratocumulus deck**, a year of it on the Atacama coast (Schween, del Rio, García, Osses, Westbrook and Löhnert 2022, ACP, CC BY 4.0; read to 100,000 of 159,000 characters):
+- Its liquid water path averages about 20 g/m² in summer and 70 g/m² in winter.
+- It is about 300 m thick at night in spring and fall and 400 m in winter.
+- Its base is at 500 to 1,100 m.
+
+Stratocumulus retrievals use τ = 9 LWP / (5 ρ_w r_e), a fifth more than the uniform cloud's 3/2 for the same water (Cadeddu, Ghate and Mech 2020, AMT, CC BY 4.0, after Painemal and Zuidema 2011; read). At 10 µm that gives τ ≈ 3.6 to 12.6 for the deck's seasonal means (this page's arithmetic). Drizzle begins in the cloud above about 150 g/m², and closed cells rain above about 200 g/m² (Cadeddu et al.): τ ≈ 27 and 36.
+
+**So a non-raining deck is τ of a few to about a dozen, and a deck that rains is past twenty-five.** Water content for St, As and Ns, and ice content for cirrus, were **not read**; they are owed to R337.
 
 **How dark the base is.** The δ-Eddington two-stream transmittance of a cloud of optical depth τ, lit at a cosine μ₀ of the sun's zenith angle, is
 
@@ -102,10 +111,12 @@ The τ = 5 row reproduces Davis et al.'s range: 0.32 at a grazing sun to 0.82 ov
 
 **Lifetimes.**
 - A thunderstorm cell lives 30 to 60 minutes through its cumulus, mature and dissipating stages (NWS; Stull §14.1; read). A pulse storm's shower lasts about 15 minutes, a supercell hours, and a mesoscale convective complex 6 to 12 hours.
-- **A fair-weather cumulus's lifetime was not read.** The large-eddy simulation studies that track them (Zhao and Austin 2005, Heus and colleagues, Gu and colleagues 2024) were found but not readable tonight. It is owed to R340 before a number is pinned.
+- **A fair-weather cumulus lives minutes, and a small one fewer.** In a 25 m large-eddy simulation of trade cumulus (BOMEX), three representative clouds of 240, 597 and 1,161 m equivalent diameter were followed for 12, 18 and 24 minutes (the paper's conclusions say 12 to 18), with bases near 550 m and the largest class's updrafts peaking at 2.8 m/s (Maury et al. 2022, AMT, CC BY 4.0; read). Small clouds live notably shorter. About 2,150 clouds were tracked in a 12.8 km domain over 30 minutes, and 970 completed a life cycle. The per-class lifetimes are in a table that was not in the extracted text, so they are not read.
+- Clouds dissipate by precipitation or entrainment, whatever their lifetime (Witte, Chuang and Feingold 2014, ACP; abstract read). Their base area goes with their upper area and their height (Dawe and Austin 2012, ACP; abstract read). A search summary of the latter's text, not read here, says nearly a third of 3,171 tracked clouds lived under 4 minutes. The lifetime distribution is owed to R340 before a number is pinned.
 
 **The day.**
 - Over a marine stratocumulus deck, cloud is thickest at night and near sunrise and thinnest in mid-afternoon. At Ascension Island in August the daytime cover falls from about 54 % mid-morning to 42 % mid-afternoon, and the liquid water path peaks at night on clean days (Zhang and Zuidema 2019, ACP, CC BY 4.0; read).
+- On the Atacama coast the deck is present about 90 % of winter and spring nights, about 30 points less often by day, and nearly never on summer afternoons. Its water peaks at night and is least in the early afternoon, losing about half by day in winter and spring (an amplitude of about 70 g/m² in winter and 17 in summer). **It evaporates from its base around noon and forms again in the afternoon or evening**, its base rising 50 to 100 m from sunrise (Schween et al. 2022; read).
 - Over land the near-ground wind peaks in the afternoon, when convection mixes the air aloft down ([wind](wind.md#the-wind-near-the-ground), Stull 1988). Fair-weather cumulus follow the same heating. Their timing and amplitude were not read tonight and are owed to R340.
 
 **Fronts.** A warm front's cloud arrives high and thin and lowers into rain over a day or more (above). A cold front's arrives as a line of storms. The scene's wind climate already has a synoptic time scale: knots of its weather process are `synoptic_h` apart, 48 h by default, for fronts and highs passing every three to five days ([wind](wind.md), `engine.scene.WindClimate`). **A front can be that process's shift, so the clouds and the wind tell the same story.**
@@ -227,9 +238,9 @@ Each layer's base and thickness default from the atlas's table for the sky provi
 
 **What it draws.**
 - **The weather map becomes a function of the scene's wind climate.** The same seeded synoptic process that turns the wind turns the cloud: a warm front's sequence from Cs to As to Ns across a day, under a frontal slope of about 1:300, and a cold front's line of storms at the wind's shift.
-- **Convection as a population of cells**, born on a seeded space-time lattice. They grow, mature and decay over their lifetimes (storm cells 30 to 60 minutes, pulse showers 15 minutes, supercells hours). They line up in streets in moderate wind, or form open and closed cells over a warmer sea.
+- **Convection as a population of cells**, born on a seeded space-time lattice. They grow, mature and decay over their lifetimes: fair-weather cumulus for minutes, 12 to 24 for clouds 240 m to 1.2 km across, and less for smaller ones; storm cells 30 to 60 minutes; pulse showers 15 minutes; supercells hours. They line up in streets in moderate wind, or form open and closed cells over a warmer sea.
 - **Anvils** spread downwind near the tropopause, with mammatus beneath.
-- **The day's cycle**: cumulus forming after the morning's heating, and a marine deck thinning in the afternoon. The cumulus lifetimes and timings are owed.
+- **The day's cycle**: cumulus forming after the morning's heating, and a marine deck that loses its water by day, breaks from its base around noon and forms again by evening. The lifetime distribution and the continental day's timing are owed.
 - **Precipitation shafts** in the march and the froxels below a raining cell. They lean by the shear over the drops' fall speed, with virga downwind.
 - **Lenticular clouds** standing over the terrain's ridges at λ = 2π M / N.
 - **The CPU's function** answers cover, precipitation and visibility at a place for gameplay.
@@ -263,8 +274,8 @@ Each layer's base and thickness default from the atlas's table for the sky provi
 - **Schneider and Vos 2015** ("The real-time volumetric cloudscapes of Horizon Zero Dawn", SIGGRAPH Advances): the slides are a PDF. The fetch tool could not extract them and saved the file to the session's tool-results folder. It was not opened, and no figure from it is used. Only the "under two milliseconds" on PS4 from Guerrilla's own web page is used.
 - **Hillaire 2016** (Frostbite's sky, atmosphere and clouds; course notes as PDF; the EA page returned 404), **Högfeldt 2016** (Chalmers thesis, PDF; abstract seen in a search summary only), **Wrenninge et al.** (*Oz*, the octave approximation), Schneider's 2017, 2022 and 2023 slides (PDFs), and **Bohren's** dark-cloud experiment (cited through Davis et al.): **not read**.
 - **The ISCCP cloud types**' boundaries of optical depth and cloud-top pressure (Rossow and Schiffer 1999, BAMS; Hahn et al. 2001): the HTML pages show only a diagram. **Not read**; no boundary is used.
-- **Wood 2012** (stratocumulus review, *Monthly Weather Review*): HTTP 403, **not read**. The stratocumulus's water content, thickness and optical depth are therefore owed.
-- **Shallow cumulus lifetimes** (Zhao and Austin 2005; Heus et al.; Gu et al. 2024; Chen et al., EGU 2024, CC BY 4.0, abstract with no numbers): **not read**; no lifetime is used.
+- **Wood 2012** (stratocumulus review, *Monthly Weather Review*): HTTP 403, **not read**. The deck's numbers come from one year at one coast (Schween et al.) and one retrieval study (Cadeddu et al.), so a deck's water at other places is owed.
+- **Shallow cumulus lifetime distributions** (Zhao and Austin 2005; Heus et al.; Gu et al. 2024; Chen et al., EGU 2024, CC BY 4.0, an abstract with no numbers; the full text of Dawe and Austin 2012): **not read**. Only Maury et al.'s three clouds are used.
 - **Wind growing with height above the boundary layer**; **ice water content and crystal size of cirrus**; **snow's fall speed**; **the timing and amplitude of continental cumulus over the day**; **Kelvin–Helmholtz billows**: **not read**, owed to the stage that needs them.
 
 ## Sources
@@ -278,6 +289,10 @@ Each layer's base and thickness default from the atlas's table for the sky provi
 | NCEP, "Cloud motion winds", ftp.emc.ncep.noaa.gov (OSSE pages) | read | US government work | errors by level; cumulus move with the base wind; cirrus not shown to move with the jet |
 | Penn State METEO 3, "Warm fronts and stationary fronts" | read | CC BY-NC-SA 4.0: facts cited | the slope about 1:300; Cs → As → Ns over a day or more; lift cm/s against m/s |
 | Zhang and Zuidema 2019, *ACP* 19, 14493 | read, the first 100,000 of 152,000 characters | CC BY 4.0 | the deck's diurnal cycle at Ascension; cover 54 % to 42 %; the boundary layer's depth |
+| Schween, del Rio, García, Osses, Westbrook and Löhnert 2022, *ACP* 22, 12241 | read, the first 100,000 of 159,000 characters | CC BY 4.0 | the deck's water path by season, its thickness and base, its day and night |
+| Cadeddu, Ghate and Mech 2020, *AMT* 13, 1485 | read | CC BY 4.0 | τ = 9 LWP / (5 ρ_w r_e) after Painemal and Zuidema 2011; r_e 10 µm; drizzle above about 150 g/m², rain above about 200 g/m² |
+| Maury et al. 2022, *AMT* 15, 335 | read, the first 100,000 of 106,000 characters | CC BY 4.0 | three BOMEX clouds' sizes and lifetimes; base about 550 m; the domain's counts; updrafts |
+| Witte, Chuang and Feingold 2014, *ACP* 14, 6729; Dawe and Austin 2012, *ACP* 12, 1101 | abstracts read | CC BY 3.0 | dissipation by precipitation or entrainment; base area against upper area and height |
 | NASA Earth Observatory, "Cloudy Earth" (science.nasa.gov) | read | NASA, US government | 67 % cover; <10 % clear skies over ocean, ~30 % over land |
 | Wikipedia, "Cumulus cloud" | read | CC BY-SA (facts cited to its references; no text) | the water content, droplet sizes and numbers; base heights |
 | Toft, Bowles and Zimmermann, "Optimisations for real-time volumetric cloudscapes", arXiv 1609.05344 | read | arXiv; the licence was not shown | the measured costs by resolution and steps on a GTX 1080 |
