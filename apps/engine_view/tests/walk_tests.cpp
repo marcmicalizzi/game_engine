@@ -762,6 +762,35 @@ TEST_CASE("walk: with no terrain, a start over nothing is refused by its place a
   CHECK(x == 50.0);
 }
 
+TEST_CASE("walk: with no terrain, a collision that cannot be made at the drop leaves it flying") {
+  // The stair scene and a streamed entry no build carries a generator for: something collides, so
+  // the walker is available until its first drop, where the collision cannot be made.
+  renderer::SceneData scene = stair_scene();
+  renderer::StreamedPlacements unknown;
+  unknown.generator = "w303-no-such-placement-generator";
+  unknown.where = "walk_tests: an unknown generator";
+  scene.streamed.push_back(std::move(unknown));
+  view::Walker walker;
+  std::string error;
+  REQUIRE_MESSAGE(walker.start(view::WalkParams{}, 240, scene, &error), error);
+  if (std::string(walker.collision()) != "physics") {
+    CHECK_FALSE(walker.available());
+    return;
+  }
+  CHECK(walker.available());
+  // `--walk` over the floor, then F: the start's drop finds no collision and no walker is left, so
+  // the session flies (never a walk with no walker, whose camera would stand at the origin) and F
+  // switches nothing.
+  const input::RawEvent press_f[] = {key(5, k_key_f, true), key(7, k_key_f, false)};
+  const Stairs s = climb(walker, WorldPos{0.0, 5.0, 3.0}, true, press_f, 60);
+  CHECK_FALSE(s.walking);
+  CHECK_FALSE(walker.available());
+  CHECK_FALSE(walker.player());
+  CHECK_FALSE(walker.refused());
+  CHECK(walker.why().find("could not be made") != std::string::npos);
+  CHECK(s.stats.drops == 0);
+}
+
 namespace {
 
 // Water deepening eastwards from x = 2 at half a metre a metre: the chest's 1.4 m at x = 4.8.
