@@ -32,7 +32,7 @@
       "measure": "file-lines",
       "file": "systems/renderer/src/gpu_scene.cpp",
       "why": "every feature's GPU state",
-      "ceiling": 7314
+      "ceiling": 7316
     },
     {
       "id": "renderer.gpu_scene_h.lines",
@@ -107,13 +107,13 @@
       "id": "page:docs/subsystems/renderer.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/renderer.md",
-      "ceiling": 1694001
+      "ceiling": 1694854
     },
     {
       "id": "page:docs/subsystems/apps.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/apps.md",
-      "ceiling": 816814
+      "ceiling": 822921
     },
     {
       "id": "page:docs/subsystems/gfx.md",
@@ -131,7 +131,7 @@
       "id": "page:docs/subsystems/flora.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/flora.md",
-      "ceiling": 277085
+      "ceiling": 277468
     },
     {
       "id": "page:docs/plan/05-simulation.md",
@@ -149,7 +149,7 @@
       "id": "page:docs/subsystems/water.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/water.md",
-      "ceiling": 344764
+      "ceiling": 345574
     },
     {
       "id": "page:docs/subsystems/protocol.md",
@@ -173,7 +173,7 @@
       "id": "page:docs/subsystems/world.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/world.md",
-      "ceiling": 177790
+      "ceiling": 179444
     },
     {
       "id": "page:AGENTS.md",
@@ -227,7 +227,7 @@
       "id": "page:docs/ci/what-to-run.md",
       "measure": "page-bytes",
       "file": "docs/ci/what-to-run.md",
-      "ceiling": 138442
+      "ceiling": 140508
     },
     {
       "id": "page:docs/subsystems/animation.md",
@@ -257,13 +257,13 @@
       "id": "page:docs/experiments/README.md",
       "measure": "page-bytes",
       "file": "docs/experiments/README.md",
-      "ceiling": 113690
+      "ceiling": 114752
     },
     {
       "id": "page:docs/subsystems/water_live.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/water_live.md",
-      "ceiling": 124808
+      "ceiling": 132375
     },
     {
       "id": "page:docs/experiments/grass-kinds.md",
@@ -275,25 +275,25 @@
       "id": "page:docs/subsystems/water_state.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/water_state.md",
-      "ceiling": 113035
+      "ceiling": 113170
     },
     {
       "id": "page:docs/experiments/frame-waits-on-the-card.md",
       "measure": "page-bytes",
       "file": "docs/experiments/frame-waits-on-the-card.md",
-      "ceiling": 127794
+      "ceiling": 143245
     },
     {
       "id": "page:docs/experiments/resolve-in-passes.md",
       "measure": "page-bytes",
       "file": "docs/experiments/resolve-in-passes.md",
-      "ceiling": 126796
+      "ceiling": 163827
     },
     {
       "id": "page:docs/experiments/grass-sward.md",
       "measure": "page-bytes",
       "file": "docs/experiments/grass-sward.md",
-      "ceiling": 113509
+      "ceiling": 122958
     }
   ],
   "rebaselines": [
@@ -7097,6 +7097,200 @@
           "id": "page:docs/experiments/grass-sward.md",
           "old": 103213,
           "new": 113509
+        }
+      ]
+    },
+    {
+      "date": "2026-12-08",
+      "by": "Marc Micalizzi",
+      "reason": "",
+      "commit": "72280e46d",
+      "folded": [
+        {
+          "name": "b88-join",
+          "reason": "the forest's stands flown and written by the coordinator at the join: R331's section 14 of frame-waits-on-the-card.md, R325's forest paragraph and table on resolve-in-passes.md, and renderer.md's line for the diagnose constant's bit 22",
+          "date": "2026-12-08",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 85,
+            "page:docs/experiments/frame-waits-on-the-card.md": 4555,
+            "page:docs/experiments/resolve-in-passes.md": 2230
+          }
+        },
+        {
+          "name": "F43",
+          "reason": "F43: the placements consumer's lists reserved from what the scene and the host declare (world.md, a paragraph beside the ring's), the tail admission's mesh list in reserve_shift_lists (gpu_scene.cpp, two lines), and on the renderer's page the meadow walk's first-flight frames named as the runs' step (seen at one frame, inferred at two), the hand-over bound's new home and the newer section's link",
+          "date": "2026-12-08",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.gpu_scene_cpp.lines": 2,
+            "page:docs/subsystems/renderer.md": 351,
+            "page:docs/subsystems/world.md": 1654
+          }
+        },
+        {
+          "name": "G282",
+          "reason": "G282: the sward's cover beneath a painted edge, its cause, mend, case, pictures and cost on the grass sward page, with G277's per-pass table, and one sentence on the flora page",
+          "date": "2026-12-08",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/flora.md": 383,
+            "page:docs/experiments/grass-sward.md": 9449
+          }
+        },
+        {
+          "name": "R305",
+          "reason": "R305: the layered ground's registers read on the forest's specialization, the designed pass's two halves compiled in scratch, a ceiling pair on the stand-in, and why the pass waits for R296 (R336)",
+          "date": "2026-12-07",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/resolve-in-passes.md": 13813
+          }
+        },
+        {
+          "name": "R325",
+          "reason": "R325: the water's own rays, its words and shortcut, the shortcut moved into the pipeline's key, and the pool's and the forest's measurements (a section of resolve-in-passes, a paragraph of water.md)",
+          "date": "2026-12-08",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/water.md": 810,
+            "page:docs/experiments/resolve-in-passes.md": 20988
+          }
+        },
+        {
+          "name": "R331",
+          "reason": "R331's section 14 of frame-waits-on-the-card.md (the bounce's two levels against the cache's size and place, and the reader's corrections), and renderer.md's line for the diagnostic renderer.gi.cache_pad_mib",
+          "date": "2026-12-08",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 376,
+            "page:docs/experiments/frame-waits-on-the-card.md": 10896
+          }
+        },
+        {
+          "name": "R334",
+          "reason": "The experiments index names the clouds grounding page (R334)",
+          "date": "2026-12-07",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/README.md": 416
+          }
+        },
+        {
+          "name": "T320",
+          "reason": "T320 and T319: what-to-run.md gains the section on a tree that is configured and holds nothing to build (dev.ps1's new rule, its test, and what is known of how a slot's tree comes to that state); apps.md's listener section says both camera writes require a position and is refused 1004 without one, and its tests paragraph names the new cases",
+          "date": "2026-12-07",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/apps.md": 466,
+            "page:docs/ci/what-to-run.md": 2066
+          }
+        },
+        {
+          "name": "W252",
+          "reason": "W252: the mixed area (ADR-0083 decisions 1, 2, 4 and 5) is a new section of the water_live page, the list of areas, the reach, its cut, edges and start, and what the cases hold; its example written as a list; renderer.md names live_water's tree read beside water_channels'",
+          "date": "2026-12-08",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 41,
+            "page:docs/subsystems/water_live.md": 7567,
+            "page:docs/subsystems/water_state.md": -36
+          }
+        },
+        {
+          "name": "W292",
+          "reason": "W292 (2026-12-07): water_state.md's table of cases names film_push_tests.cpp, the stepped grid that holds the film push's edge values to the branching form's bytes; docs/experiments/README.md indexes film-push-forms.md, the page the push's measured forms moved to so that steep-slope-form.md keeps room under the default page ceiling.",
+          "date": "2026-12-08",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/README.md": 315,
+            "page:docs/subsystems/water_state.md": 171
+          }
+        },
+        {
+          "name": "W299",
+          "reason": "W299: the experiments index names the vertical drop's page (the film push's cap against a measured straight drop), one line",
+          "date": "2026-12-07",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/README.md": 331
+          }
+        },
+        {
+          "name": "W303",
+          "reason": "W303: apps.md's walker section gains 'A scene with no terrain', the design W304 reuses (what the walker first stands on, the collision's ring in place of the ground's look-ahead, what each terrain reader answers without one)",
+          "date": "2026-12-07",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/apps.md": 5641
+          }
+        }
+      ],
+      "changes": [
+        {
+          "id": "renderer.gpu_scene_cpp.lines",
+          "old": 7314,
+          "new": 7316
+        },
+        {
+          "id": "page:docs/subsystems/renderer.md",
+          "old": 1694001,
+          "new": 1694854
+        },
+        {
+          "id": "page:docs/subsystems/apps.md",
+          "old": 816814,
+          "new": 822921
+        },
+        {
+          "id": "page:docs/subsystems/flora.md",
+          "old": 277085,
+          "new": 277468
+        },
+        {
+          "id": "page:docs/subsystems/water.md",
+          "old": 344764,
+          "new": 345574
+        },
+        {
+          "id": "page:docs/subsystems/world.md",
+          "old": 177790,
+          "new": 179444
+        },
+        {
+          "id": "page:docs/ci/what-to-run.md",
+          "old": 138442,
+          "new": 140508
+        },
+        {
+          "id": "page:docs/experiments/README.md",
+          "old": 113690,
+          "new": 114752
+        },
+        {
+          "id": "page:docs/subsystems/water_live.md",
+          "old": 124808,
+          "new": 132375
+        },
+        {
+          "id": "page:docs/subsystems/water_state.md",
+          "old": 113035,
+          "new": 113170
+        },
+        {
+          "id": "page:docs/experiments/frame-waits-on-the-card.md",
+          "old": 127794,
+          "new": 143245
+        },
+        {
+          "id": "page:docs/experiments/resolve-in-passes.md",
+          "old": 126796,
+          "new": 163827
+        },
+        {
+          "id": "page:docs/experiments/grass-sward.md",
+          "old": 113509,
+          "new": 122958
         }
       ]
     }
