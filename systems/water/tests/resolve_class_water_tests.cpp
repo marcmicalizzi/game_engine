@@ -423,8 +423,10 @@ TEST_CASE("resolve sweep: the water tier's three parts reach their pixels and dr
 // layered ground (one tinted layer, which the full form's hit takes through the layers' blend and
 // the shortcut does not), it moves pixels where the device traces, and only pixels whose reflection
 // met something (those R325's untraced word turns); on the basin's own ground, with no layers and
-// no bounce's cache, it is the full form's bytes; without rays it moves nothing. Fails if the
-// shortcut's bit does not reach the resolve's word.
+// no bounce's cache, it is the full form's bytes; without rays it moves nothing. The switch keys
+// the pipeline (bit 22 of the word the renderer is made with) and off leaves that word as it was.
+// Fails if the shortcut's bit does not reach the pipeline's word or the shader does not read it
+// there.
 TEST_CASE("resolve: the water's reflection shaded by fewer terms moves only what it met") {
   gfx::Device device;
   std::string error;
@@ -474,6 +476,16 @@ TEST_CASE("resolve: the water's reflection shaded by fewer terms moves only what
     SceneRenderer form;
     REQUIRE_MESSAGE(form.create(device, scene, resolved, rd, &error), error);
     sweep.set("0");
+    // The shortcut keys the pipeline (gfx::k_resolve_diagnose_water_reflect_lite), so it is read
+    // when a renderer is made: a renderer of its own, and the plain one's word without the bit.
+    lite.set("true");
+    SceneRenderer shortened;
+    REQUIRE_MESSAGE(shortened.create(device, scene, resolved, rd, &error), error);
+    lite.set("false");
+    CHECK((plain.resolve_diagnose() & gfx::k_resolve_diagnose_water_reflect_lite) == 0u);
+    CHECK(shortened.resolve_diagnose() ==
+          (plain.resolve_diagnose() |
+           (resolved.shadows ? gfx::k_resolve_diagnose_water_reflect_lite : 0u)));
     FrameDesc frame;
     frame.camera.position = WorldPos{-14.0, 12.0, -14.0};
     frame.camera.target = WorldPos{40.0, -6.0, 40.0};
@@ -483,10 +495,8 @@ TEST_CASE("resolve: the water's reflection shaded by fewer terms moves only what
     channels.ids = true;
     CapturedFrame full;
     REQUIRE_MESSAGE(plain.capture(frame, channels, full, &error), error);
-    lite.set("true");
     CapturedFrame shortcut;
-    REQUIRE_MESSAGE(plain.capture(frame, channels, shortcut, &error), error);
-    lite.set("false");
+    REQUIRE_MESSAGE(shortened.capture(frame, channels, shortcut, &error), error);
     sweep.set("-16");  // the water's reflection not traced
     CapturedFrame untraced;
     REQUIRE_MESSAGE(form.capture(frame, channels, untraced, &error), error);

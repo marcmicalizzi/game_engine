@@ -9,7 +9,6 @@
 #include <systems/renderer/scene.h>
 #include <systems/renderer/settings.h>
 #include <systems/renderer/view_set.h>
-#include <systems/renderer/water_reflect.h>
 
 #include <algorithm>
 #include <cstring>
@@ -978,8 +977,7 @@ u32 resolve_sweep_word(u64 frame_index) noexcept {
 }
 u32 resolve_stop_word(u64 frame_index) noexcept {
   return resolve_stop_tunable(frame_index) |
-         (resolve_sweep_word(frame_index) << gfx::k_resolve_sweep_shift) |
-         (water_reflect_lite_tunable() ? gfx::k_resolve_water_reflect_lite : 0u);  // R325
+         (resolve_sweep_word(frame_index) << gfx::k_resolve_sweep_shift);
 }
 bool sun_pass_tunable() noexcept { return shadow_sun_pass.get(); }
 ResolveClassMode resolve_classes_tunable() noexcept { return resolve_classes.get(); }

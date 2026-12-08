@@ -758,21 +758,33 @@ TEST_CASE("renderer: the resolve's sweep steps its word by the frame") {
                          gfx::k_resolve_diagnose_open_sea, gfx::k_resolve_diagnose_water_reflect,
                          gfx::k_resolve_diagnose_water_reflect_shade})
     CHECK(((part << gfx::k_resolve_sweep_shift) >> gfx::k_resolve_sweep_shift) == part);
-  // Every term is a measurement bit and fits above the stop word and R325's shortcut bit (9).
+  // Every term is a measurement bit and fits above the stop word.
   for (const u32 term : gfx::k_resolve_sweep_terms) {
     CHECK((term & ~gfx::k_resolve_diagnose_measure) == 0u);
-    CHECK(((term << gfx::k_resolve_sweep_shift) & 0x3ffu) == 0u);
+    CHECK(((term << gfx::k_resolve_sweep_shift) & 0x1ffu) == 0u);
   }
-  // The shortcut's bit rides the word beside the sweep and the stop, and only when it is on.
+  // R325's shortcut keys the pipeline and never rides the run-time word: on, it is bit 22 of the
+  // word a renderer is made with wherever the resolve traces shadows, and nowhere else; off, the
+  // word is the one the tree makes without it. Fails if the switch reaches the run-time word.
   struct RestoreLite {
     ~RestoreLite() { (void)tunables::apply_overrides("renderer.water.reflect_lite=false"); }
   } restore_lite;
   REQUIRE(tunables::apply_overrides("renderer.resolve.sweep=2"));
-  CHECK((resolve_stop_word(32) & gfx::k_resolve_water_reflect_lite) == 0u);
+  ResolvedSettings traced;
+  traced.shadows = true;
+  ResolvedSettings maps;  // the cascaded maps: no traced shadows
+  ResolvedSettings direct;
+  direct.shadows = true;
+  direct.direct = true;
+  const u32 stop_off = resolve_stop_word(32);
+  const u32 traced_off = resolve_diagnose_of(traced);
+  CHECK((traced_off & gfx::k_resolve_diagnose_water_reflect_lite) == 0u);
   REQUIRE(tunables::apply_overrides("renderer.water.reflect_lite=true"));
-  CHECK(resolve_stop_word(32) ==
-        (gfx::k_resolve_water_reflect_lite |
-         (gfx::k_resolve_diagnose_water_reflect << gfx::k_resolve_sweep_shift)));
+  CHECK(resolve_stop_word(32) == stop_off);
+  CHECK(stop_off == (gfx::k_resolve_diagnose_water_reflect << gfx::k_resolve_sweep_shift));
+  CHECK(resolve_diagnose_of(traced) == (traced_off | gfx::k_resolve_diagnose_water_reflect_lite));
+  CHECK((resolve_diagnose_of(maps) & gfx::k_resolve_diagnose_water_reflect_lite) == 0u);
+  CHECK(resolve_diagnose_of(direct) == 0u);
 }
 
 // **The measurement form draws the frame as set at its word 0** (R316): a resolve pipeline made

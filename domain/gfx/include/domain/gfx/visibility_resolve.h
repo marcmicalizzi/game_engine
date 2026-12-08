@@ -1674,15 +1674,19 @@ static_assert((k_resolve_diagnose_measure << k_resolve_sweep_shift) >> k_resolve
                   k_resolve_diagnose_measure,
               "the sweep's word fits above the stop word");
 static_assert((k_resolve_diagnose_measure & k_resolve_diagnose_sweep) == 0u);
-// **R325's shortcut** (`renderer.water.reflect_lite`, off; water_reflect.slang): bit 9 of
-// `ResolveParams::resolve_stop`, between the stop word's counting bit and the sweep, read by every
-// ray-traced water module on the picture's path: a water pixel's reflected hit is shaded by fewer
-// terms (the hemisphere's harmonics without the bounce's cache or a crown's prior, the ground's
-// root material without the layers' blend or the shore's wet band). A wrong picture, the owner's to
-// judge.
-inline constexpr u32 k_resolve_water_reflect_lite = 0x200u;
-static_assert(k_resolve_water_reflect_lite > k_resolve_count_rays &&
-              k_resolve_water_reflect_lite < (1u << k_resolve_sweep_shift));
+// **R325's shortcut** (`renderer.water.reflect_lite`, off; water_reflect.slang): bit 22 of this
+// word, set where the resolve traces shadows, read by every ray-traced water module on the
+// picture's path: a water pixel's reflected hit is shaded by fewer terms (the hemisphere's
+// harmonics without the bounce's cache or a crown's prior, the ground's root material without the
+// layers' blend or the shore's wet band). A wrong picture, the owner's to judge. A bit of the
+// pipeline's key and not of the run-time word, so that with it off the driver folds its branches
+// away and the pipeline is the one the tree compiles without it (resolve-in-passes.md, "The water's
+// own rays"); on, it is a second pipeline from the same SPIR-V. Neither a measurement bit nor the
+// sweep's: `renderer.resolve.diagnose` cannot set it.
+inline constexpr u32 k_resolve_diagnose_water_reflect_lite = 4194304u;
+static_assert((k_resolve_diagnose_water_reflect_lite &
+               (k_resolve_diagnose_measure | k_resolve_diagnose_sweep |
+                k_resolve_diagnose_sun_pass | k_resolve_diagnose_pass_water | (15u << 8u))) == 0u);
 // The terms the sweep steps through after the word 0, in order (R316's row): every ray, the sun's
 // ray, the bounce's read, the layered ground, every material texture, the lights loop, foliage's
 // optics, the sky's terms, the water tier; then R319's split of the tier: the water's own pixels,

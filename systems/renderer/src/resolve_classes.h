@@ -48,8 +48,9 @@ std::string resolve_manifest_path(const std::string& named);
 gfx::Specialization resolve_specialization(bool foliage, bool light_cap, bool specular,
                                            bool reflect, bool transmit, bool projection) noexcept;
 // R283 (docs/experiments/resolve-in-passes.md): the word of `gfx::k_spec_resolve_diagnose` the
-// resolve's pipelines are made with — the measurement's bits of `renderer.resolve.diagnose` and the
-// sun pass's under `renderer.shadow.sun_pass` — where the resolve traces shadows, and 0 elsewhere;
+// resolve's pipelines are made with — the measurement's bits of `renderer.resolve.diagnose`, the
+// sun pass's under `renderer.shadow.sun_pass` and R325's shortcut under
+// `renderer.water.reflect_lite` — where the resolve traces shadows, and 0 elsewhere;
 // and `spec` with it set where it is not 0, so a pipeline without it is made as it was.
 u32 resolve_diagnose_word(bool shadows) noexcept;
 gfx::Specialization resolve_diagnosed(gfx::Specialization spec, u32 diagnose) noexcept;

@@ -740,12 +740,14 @@ bool sun_pass_tunable() noexcept;
 bool resolve_sweep_tunable() noexcept;
 u32 resolve_sweep_word(u64 frame_index) noexcept;
 // `gfx::ResolveParams::resolve_stop` for frame `frame_index`: the stop stage
-// (`resolve_stop_tunable`) with the sweep's word above `gfx::k_resolve_sweep_shift`, and R325's
-// shortcut bit (`gfx::k_resolve_water_reflect_lite`) while `renderer.water.reflect_lite` is on.
+// (`resolve_stop_tunable`) with the sweep's word above `gfx::k_resolve_sweep_shift`.
 u32 resolve_stop_word(u64 frame_index) noexcept;
-// The word a renderer made with `resolved` now gives its resolve (`SceneRenderer::resolve_diagnose`):
-// the two tunables' bits where the resolve traces shadows and does not draw direct, else 0. A host
-// names it in its report before the renderer exists (engine-view's `machine.resolve_diagnose`).
+// The word a renderer made with `resolved` now gives its resolve
+// (`SceneRenderer::resolve_diagnose`): the two tunables' bits and R325's shortcut
+// (`renderer.water.reflect_lite`, `gfx::k_resolve_diagnose_water_reflect_lite`) where the resolve
+// traces shadows and does not draw direct, else 0 (the measurement form's bit wherever the sweep is
+// on and it does not). A host names it in its report before the renderer exists (engine-view's
+// `machine.resolve_diagnose`).
 u32 resolve_diagnose_of(const ResolvedSettings& resolved) noexcept;
 // `renderer.shadow.light_tolerance` (2^-12): `gfx::ResolveParams::light_tolerance`, the share of a
 // pixel's other light below which a traced light is not tested for its shadow (R115; renderer.md,

@@ -40,14 +40,16 @@ bool water_reflect_diagnostic(uint flags) {
   return (flags & both) == both;
 }
 
-// **The shortcut** (R325; `renderer.water.reflect_lite`, off; gfx::k_resolve_water_reflect_lite in
-// `ResolveParams::resolve_stop`, which a measurement's stop and count bits share but never set): a
-// water pixel's reflected hit shaded by fewer terms (`shade_hit`'s `lite`): the hemisphere the sky's
-// harmonics alone, without the bounce's cache or a crown's prior, and the ground's root material at
-// the mesh's UV, without the layers' blend or the shore's wet band. A wrong picture by the reflection
-// of shade and of a layered or wet bank, for the time the hit's shading costs (resolve-in-passes.md,
-// "The water's own rays"); the wet ground's film keeps the full form.
-static const uint k_stop_water_reflect_lite = 0x200u;
+// **The shortcut** (R325; `renderer.water.reflect_lite`, off;
+// gfx::k_resolve_diagnose_water_reflect_lite, bit 22 of the specialization word
+// `k_resolve_diagnose`): a water pixel's reflected hit shaded by
+// fewer terms (`shade_hit`'s `lite`): the hemisphere the sky's harmonics alone, without the bounce's
+// cache or a crown's prior, and the ground's root material at the mesh's UV, without the layers'
+// blend or the shore's wet band. A wrong picture by the reflection of shade and of a layered or wet
+// bank, for the time the hit's shading costs (resolve-in-passes.md, "The water's own rays"); the wet
+// ground's film keeps the full form. A constant of the pipeline, never a run-time bit: off, the
+// driver folds `lite` to false and the pipeline is the one the tree compiles without the shortcut.
+static const uint k_diagnose_water_reflect_lite = 4194304u;
 // The colour a reflected hit draws under R325's measurement word: a mid grey, never the sky.
 static const float k_water_reflect_measure_grey = 0.25;
 
@@ -101,7 +103,7 @@ float3 water_reflection(ResolveParams* params, Surface s, float3 r, float ray_bi
   const float p11 = length(params->view_proj[1].xyz);
   const float angle = 2.0 / max(p11 * float(params->height), 1e-6);
   const float footprint_m = angle * (length(s.position - params->camera.xyz) + hit.t);
-  const bool lite = own && (params->resolve_stop & k_stop_water_reflect_lite) != 0u;
+  const bool lite = own && (k_resolve_diagnose & k_diagnose_water_reflect_lite) != 0u;
   float3 radiance = shade_hit(params, ray, hit, footprint_m,
                               water_reflect_shadowed(params->shadow_flags, g_fade_pixel), lite);
   // The air between the surface and the hit, out of the frame's aerial table along the ray's
