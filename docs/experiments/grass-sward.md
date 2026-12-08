@@ -1454,7 +1454,9 @@ blob halves bare), the straight sides' far side 0.04 under, and the mean distanc
 wraps (its words fall from 255 to a few tens between points, not to bare ground): the whole read
 of four classes now draws a beneath 28 of its 34 edges and its edges from b and c, where G278 drew
 them from d, and the four forms' inner ring has no edge left and is back at G272's pin. The far
-ring's pin did not move.
+ring's pin did not move. Both moved pins and the new case are reproduced by Clang 18
+(`linux-clang-debug`) and GCC 13 (`linux-gcc-release`), `flora` passing whole on each
+(2026-12-08).
 
 **What the pictures show** (2026-12-07, 22:40 to 22:56: the walked short sod, `g257-habit`, at the
 owner's settings and 15 h, the three poses of batch 87's look, 150 frames each, batch 87's gated
@@ -1477,3 +1479,31 @@ visible pairs (235,000 to 236,089). The GPU span's medians read 15.91, 15.83 and
 and 16.10, 15.97 and 15.68 after, +0.19, +0.14 and -0.20 a pair: no difference past the spread,
 an upper bound beside the others' work. The board drew 428 to 433 W on both sides (its busy
 median over each flight). The bounce's level was not read (no zones in these records).
+
+**Where the walked meadow's frame goes, a pass at a time** (G277's first question, 2026-12-08
+00:45 and 00:48, not quiet: the CPU 68 to 70 % busy at the starts, 20 to 22 GB free physical,
+other rows' work queued on the card's lock). One flight a side from the walker's stand with the
+zones in the record (`renderer.frame.zones=true`), 900 frames each, medians, the bounce at one
+level on both (`gi sample` 0.955): this change's binary then batch 87's gated one.
+
+| ms (median) | G282 | batch 87 |
+|---|---|---|
+| GPU span | 16.73 | 16.83 |
+| resolve | 5.137 | 5.137 |
+| clusters' structures (`clas`) | 4.886 | 4.882 |
+| primary rays (`trace`) | 2.349 | 2.329 |
+| the bounce (`gi sample`, `gi fold`) | 0.955, 0.310 | 0.955, 0.294 |
+| accumulation | 0.781 | 0.784 |
+| bottom level (`blas`) | 0.580 | 0.578 |
+| the pool and motion (`deform`, `motion pool`, `motion`) | 0.267, 0.253, 0.274 | 0.266, 0.253, 0.276 |
+| top level, cull, records | 0.132, 0.064, 0.061 | 0.130, 0.064, 0.061 |
+| board W (busy median) | 414 | 412 |
+
+The cover beneath the edges moves no pass past a few hundredths. The clusters' structures are
+the frame's second-largest term, 29 % of the span, built every frame for every visible cluster of
+the pool's posed patches, the parts a share or an edge drops among them at zero area; how much of
+the 4.9 ms is those parts is the question G277 asks next, and needs the cut's count of pairs whose
+every part is dropped. A part's order is a hash of its root and the instance's seed
+(`deform.slang`), so a cluster leaves the cut only where every part in it is dropped: an even share
+`s` over a cluster's `k` parts does that with odds `(1 - s)^k`, an edge's far side for whole
+clusters.

@@ -1,11 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "G282",
-  "reason": "G282: the sward's cover beneath a painted edge, its cause, mend, case, pictures and cost on the grass sward page, and one sentence on the flora page",
+  "reason": "G282: the sward's cover beneath a painted edge, its cause, mend, case, pictures and cost on the grass sward page, with G277's per-pass table, and one sentence on the flora page",
   "date": "2026-12-08",
   "by": "Marc Micalizzi",
   "deltas": {
     "page:docs/subsystems/flora.md": 383,
-    "page:docs/experiments/grass-sward.md": 6584
+    "page:docs/experiments/grass-sward.md": 8443
   }
 }
