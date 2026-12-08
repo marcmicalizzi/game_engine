@@ -460,6 +460,15 @@ if(ENGINE_PWSH)
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   set_tests_properties(tools.no_driver PROPERTIES LABELS "tools")
 
+  # When a build tree is configured (tools/lib/BuildTree.psm1, roadmap T320): a cache beside a
+  # build.ninja that holds a build statement, and `tools/dev.ps1 build` and `test` configuring again
+  # or refusing otherwise, run against a stand-in cmake in a scratch root. No real build.
+  add_test(NAME tools.build_tree
+    COMMAND "${ENGINE_PWSH}" -NoProfile -ExecutionPolicy Bypass
+            -File "${CMAKE_SOURCE_DIR}/tools/build-tree.Tests.ps1"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+  set_tests_properties(tools.build_tree PROPERTIES LABELS "tools")
+
   # Which Linux build volumes `tools/linux-build.ps1 -Prune -Stale` removes
   # (tools/lib/LinuxVolumes.psm1), over a machine written down in the test: the sweep deletes
   # build trees on a daemon every checkout shares, so its rule is tested as a rule. No daemon is

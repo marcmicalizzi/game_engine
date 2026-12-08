@@ -213,6 +213,20 @@ TEST_CASE("camera door: the methods through a dispatcher, their gates and their 
         protocol::codes::k_invalid_argument);
   CHECK(code_of(call(d, "camera.set", R"({"position":[1,2]})")) ==
         protocol::codes::k_invalid_params);
+  // A write that names no position (a turn, a null) is refused by the field's name, not read as
+  // the world's origin (roadmap T319); a misspelt name is an unknown field, refused as params.
+  for (const char* method : {"camera.set", "camera.teleport"}) {
+    for (const char* params : {R"({"yaw_deg":30})", R"({"position":null,"yaw_deg":30})"}) {
+      const JsonValue no_position = call(d, method, params);
+      CHECK_MESSAGE(code_of(no_position) == protocol::codes::k_invalid_argument,
+                    method << " " << params << ": " << write_json(no_position));
+      const JsonValue* e = no_position.find("error");
+      REQUIRE(e != nullptr);
+      CHECK(e->find("message")->as_string().starts_with("position is missing"));
+    }
+    CHECK(code_of(call(d, method, R"({"posiiton":[1,2,3],"yaw_deg":30})")) ==
+          protocol::codes::k_invalid_params);
+  }
   CHECK(door.posted() == 0u);
 
   // A run with no session has no walker to teleport.

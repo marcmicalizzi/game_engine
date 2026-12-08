@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T320",
+  "reason": "T320 and T319: what-to-run.md gains the section on a tree that is configured and holds nothing to build (dev.ps1's new rule, its test, and what is known of how a slot's tree comes to that state); apps.md's listener section says both camera writes require a position and is refused 1004 without one, and its tests paragraph names the new cases",
+  "date": "2026-12-07",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/apps.md": 466,
+    "page:docs/ci/what-to-run.md": 2067
+  }
+}

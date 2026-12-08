@@ -1,7 +1,8 @@
 // A camera from outside, end to end (docs/subsystems/apps.md, "--listen: a camera from outside";
 // roadmap T241): engine-view offscreen with `--listen 127.0.0.1:0`, driven through foundation/net's
 // own WebSocket client. A client without the token is closed with 1008 before any method runs; a
-// role whose methods do not name the write is refused 1008; a client in a role that may places the
+// role whose methods do not name the write is refused 1008; a write that names no position is
+// refused 1004 and moves nothing (roadmap T319); a client in a role that may places the
 // camera, and the run's capture is the same bytes as a run started at that camera (a one-key
 // camera path); an address that is not loopback, and a replay beside the flag, are refused before
 // anything binds. Every run is `--offscreen`: no window, and no audio device.
@@ -204,8 +205,18 @@ TEST_CASE("listen: a client sets the camera, and the capture is a run started at
   const JsonValue before = call(ws, 2, "camera.get", "{" + attributed("viewer") + "}");
   REQUIRE(error_code(before) == 0);
   CHECK(before.find("result")->find("write")->as_int() == 0);
+  // A write that names no position, from the role that may write: refused 1004 by the field's
+  // name, and nothing posted, so the camera has not moved and the run still waits (roadmap T319).
+  const JsonValue turn =
+      call(ws, 3, "camera.set", R"({"yaw_deg":90,"pitch_deg":-10,)" + attributed("camera") + "}");
+  CHECK_MESSAGE(error_code(turn) == 1004, write_json(turn));
+  CHECK(write_json(turn).find("position is missing") != std::string::npos);
+  const JsonValue unmoved = call(ws, 4, "camera.get", "{" + attributed("camera") + "}");
+  REQUIRE(error_code(unmoved) == 0);
+  CHECK(unmoved.find("result")->find("write")->as_int() == 0);
+  CHECK(unmoved.find("result")->find("mode")->as_string() == "loading");
   // The role that may: posted, and taken at the run's first frame (now or after the answer).
-  const JsonValue set = call(ws, 3, "camera.set", "{" + camera + "," + attributed("camera") + "}");
+  const JsonValue set = call(ws, 5, "camera.set", "{" + camera + "," + attributed("camera") + "}");
   REQUIRE_MESSAGE(error_code(set) == 0, write_json(set));
   CHECK(set.find("result")->find("write")->as_int() == 1);
   const std::string when = set.find("result")->find("taken")->as_bool() ? "" : "not yet ";

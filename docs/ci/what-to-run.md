@@ -103,6 +103,31 @@ most, from the performance counters; `-Out` keeps the same as JSON. A process th
 one sample (a compiler) and a mapped file's writes do not show in its process list, which is why the
 per-build figures were taken with a job object instead. It is not run by the gate.
 
+### A tree that is configured and holds nothing to build
+
+`tools/dev.ps1 build` (and `test` and `bench`, which build first) takes a tree as configured when it
+has a `CMakeCache.txt` beside a `build.ninja` that holds at least one `build` statement, in itself or
+in a file it names by `include` or `subninja` (`tools/lib/BuildTree.psm1`, roadmap T320). A cache
+with no `build.ninja`, or with one that holds no build statement, is named on a line of its own
+(`build/<preset>: build.ninja holds no build statement (2 bytes) beside its CMakeCache.txt;
+configuring again`) and configured again; if the configure leaves it so, the run is refused before
+anything is built or tested and says to configure with `-Fresh`. A tree with no cache is an ordinary
+first build and configures without a word. Before T320 the rule was that both files exist, and
+batch 87 found a slot's `build/msvc-minimal` with a real cache beside a `build.ninja` of 2 bytes:
+ninja answered that there was no work to do, the build exited 0, and a test executable six days old
+ran as if it were the change's. `tools/build-tree.Tests.ps1` (CTest `tools.build_tree`) holds the
+four states over trees it writes, and runs a copy of `dev.ps1` against a stand-in `cmake` for the
+configure-again, the refusal and the ordinary cases.
+
+How a tree comes to that state is not known, and the slot tools cannot tell: `slot.ps1` neither
+writes nor reads a build tree (`reset` leaves `build/` in place), and its check for a process under
+the slot sees an engine binary or a test run but not Visual Studio's `cmake` or `ninja`, which run
+from outside it. Two things narrow it. CMake writes `build.ninja` through a temporary file it renames
+into place only when the content differs, so a configure that is stopped leaves the old file or none,
+not a short one; and 2 bytes is exactly a line ending, which is what PowerShell's `Set-Content` or
+`Out-File` writes for an empty string. So the likelier cause is a script or a hand that wrote to the
+path, not CMake; whichever it was, the build now says so instead of passing.
+
 ## What "affected" means
 
 `tools/dev.ps1 test -Affected [-Base main]` (the rule is `tools/lib/Affected.psm1`, tested by

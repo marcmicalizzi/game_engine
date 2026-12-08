@@ -136,13 +136,24 @@ bool check_angles(f32 yaw_deg, f32 pitch_deg, protocol::RpcError& error) {
   return true;
 }
 
+// A write's position is optional in the schema only so that its absence can be told from the
+// origin: a request that leaves it out (a client that meant to turn the camera, or misspelt the
+// field) is refused by name rather than moving the eye to cell zero (roadmap T319).
+constexpr const char* k_no_position =
+    "position is missing: a camera write names where the eye stands (camera.get answers where it "
+    "is now)";
+
 bool camera_set(protocol::Context& ctx, const protocol::ViewCameraSetParams& p,
                 protocol::ViewCameraResult& out, protocol::RpcError& error) {
-  if (!finite(p.position) || (p.target.has_value() && !finite(*p.target))) {
+  if (!p.position.has_value()) {
+    return refused(error, protocol::codes::k_invalid_argument, k_no_position);
+  }
+  const WorldPos position = *p.position;
+  if (!finite(position) || (p.target.has_value() && !finite(*p.target))) {
     return refused(error, protocol::codes::k_invalid_argument,
                    "position and target must be finite world positions");
   }
-  if (p.target.has_value() && *p.target == p.position) {
+  if (p.target.has_value() && *p.target == position) {
     return refused(error, protocol::codes::k_invalid_argument,
                    "target is the position itself: the camera would look nowhere");
   }
@@ -157,7 +168,7 @@ bool camera_set(protocol::Context& ctx, const protocol::ViewCameraSetParams& p,
   }
   CameraWrite write;
   write.kind = CameraWriteKind::set;
-  write.position = p.position;
+  write.position = position;
   write.has_target = p.target.has_value() ? 1u : 0u;
   if (p.target.has_value()) write.target = *p.target;
   write.yaw = radians(p.yaw_deg);
@@ -169,14 +180,17 @@ bool camera_set(protocol::Context& ctx, const protocol::ViewCameraSetParams& p,
 
 bool camera_teleport(protocol::Context& ctx, const protocol::ViewCameraTeleportParams& p,
                      protocol::ViewCameraResult& out, protocol::RpcError& error) {
-  if (!finite(p.position)) {
+  if (!p.position.has_value()) {
+    return refused(error, protocol::codes::k_invalid_argument, k_no_position);
+  }
+  if (!finite(*p.position)) {
     return refused(error, protocol::codes::k_invalid_argument,
                    "position must be a finite world position");
   }
   if (!check_angles(p.yaw_deg, p.pitch_deg, error)) return false;
   CameraWrite write;
   write.kind = CameraWriteKind::teleport;
-  write.position = p.position;
+  write.position = *p.position;
   write.yaw = radians(p.yaw_deg);
   write.pitch = radians(p.pitch_deg);
   return write_camera(ctx, write, out, error);

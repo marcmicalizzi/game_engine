@@ -20,7 +20,10 @@
                 The shaders have a cache of their own by the same rules (ENGINE_SHADER_CACHE=1
                 or 0, the store <main checkout>_local\shader-cache or $env:ENGINE_SHADER_CACHE_DIR;
                 docs/ci/what-to-run.md, "The shader cache"), on any system, ccache or none.
-    build       Build the preset (configures first if needed). -Affected builds only what
+    build       Build the preset (configures first if needed: no CMakeCache.txt, or a build.ninja
+                missing or holding no build statement, which it names and configures again, and
+                refuses if the configure leaves it so; tools/lib/BuildTree.psm1, roadmap T320;
+                `test` and `bench` build through it). -Affected builds only what
                 `test -Affected` would run: the affected modules' libraries, tests and benches,
                 the apps that link them, what their tests start (modules.json's
                 test_reach.starts: a probe, an app, a game module), and every app when the
@@ -217,14 +220,28 @@ function Invoke-Configure {
 }
 
 function Invoke-Build {
-  # A failed configure can leave CMakeCache.txt without build.ninja; require both. A tree whose
-  # compiler launcher is not the one this checkout now wants (ccache installed since, ENGINE_CCACHE
-  # changed) is configured again; that changes every compile command, so its next build is whole.
-  $configured = (Test-Path (Join-Path $BuildDir 'CMakeCache.txt')) -and (Test-Path (Join-Path $BuildDir 'build.ninja'))
+  # A configured tree is a CMakeCache.txt beside a build.ninja that holds a build statement
+  # (tools/lib/BuildTree.psm1, roadmap T320): a failed configure can leave the cache without the
+  # file, and a tree has been found with the file at 2 bytes, which ninja builds as "no work to do"
+  # and exits 0. Either is configured again, saying so, and refused if the configure does not mend
+  # it: a green that built nothing is not a green. A tree whose compiler launcher is not the one
+  # this checkout now wants (ccache installed since, ENGINE_CCACHE changed) is configured again;
+  # that changes every compile command, so its next build is whole.
+  $tree = Get-BuildTreeState -BuildDir $BuildDir
+  $configured = $tree.Configured
+  if ($tree.State -in @('ninja-missing', 'ninja-empty')) {
+    Write-Host "build/${Preset}: $($tree.Reason); configuring again" -ForegroundColor Yellow
+  }
   $plan = Get-CcacheSetup   # first: it imports the module the next line calls
   $relaunch = $configured -and (Test-CcacheReconfigure -Plan $plan -CachedLauncher (Read-CachedLauncher $BuildDir))
   $relaunch = $relaunch -or ($configured -and (Test-ShaderCacheReconfigure -Plan (Get-ShaderCacheSetup) -CachedDir (Read-CachedShaderCacheDir $BuildDir)))
-  if ($Fresh -or -not $configured -or $relaunch) { Invoke-Configure }
+  if ($Fresh -or -not $configured -or $relaunch) {
+    Invoke-Configure
+    $tree = Get-BuildTreeState -BuildDir $BuildDir
+    if (-not $tree.Configured) {
+      throw "build/${Preset} is not configured after a configure: $($tree.Reason). Nothing was built; run: tools/dev.ps1 configure -Preset $Preset -Fresh"
+    }
+  }
   Ensure-Tool cmake
   $buildArgs = @('--build', '--preset', $Preset)
   if ($Affected) {
@@ -381,7 +398,7 @@ function Show-Affected {
   $result = Get-Affected
   if (-not $result.All) {
     Write-Host "  ctest -R '$($result.Filter)'"
-    if (Test-Path -LiteralPath (Join-Path $BuildDir 'build.ninja')) {
+    if ((Get-BuildTreeState -BuildDir $BuildDir).Configured) {
       $targets = @(Get-AffectedBuildTargets $result)
       Write-Host ("  build -Affected: {0} target(s){1}" -f $targets.Count, $(if ($targets.Count) { ": $($targets -join ' ')" } else { '' }))
     }
@@ -403,6 +420,7 @@ function Test-OffConfiguration {
 # it (tools/lib/CTestLogs.psm1), because the next pass or the next invocation writes the same file.
 Import-Module (Join-Path $PSScriptRoot 'lib/CTestLogs.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'lib/NoDriver.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'lib/BuildTree.psm1') -Force
 # A process this script starts itself (a bench) inherits this process's quiet error mode, which is
 # meant to let a binary the loader stops (a DLL not found) exit with its status instead of raising a
 # box nobody answers; whether the inherited mode covers a static import at process start is open

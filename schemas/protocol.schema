@@ -3498,8 +3498,9 @@ struct EditorStateResult @version(2) {
 
 /// Parameters of `camera.set`, a write: where engine-view's camera stands and looks.
 struct ViewCameraSetParams @version(1) {
-  /// The eye, a point in the world (ADR-0053).
-  position: worldpos @unit(m)
+  /// The eye, a point in the world (ADR-0053). Required: optional only so that a request that
+  /// leaves it out is refused by name instead of read as the world's origin (roadmap T319).
+  position: worldpos? @unit(m)
   /// Where it looks, when given; otherwise `yaw_deg` and `pitch_deg` say it.
   target: worldpos? @unit(m)
   /// The look in engine-view's fly convention, forward = (-cos p sin y, sin p, -cos p cos y): yaw
@@ -3520,8 +3521,9 @@ struct ViewCameraSetParams @version(1) {
 /// (the ground query a game's `walker_teleport` uses), the eye at the body's height, the look as
 /// given. Only a session that walks takes it.
 struct ViewCameraTeleportParams @version(1) {
-  /// The point whose ground the feet are set on; its height is the ground's, not this.
-  position: worldpos @unit(m)
+  /// The point whose ground the feet are set on; its height is the ground's, not this. Required,
+  /// and refused by name when absent, as `camera.set`'s is (roadmap T319).
+  position: worldpos? @unit(m)
   yaw_deg: f32 = 0 @unit(deg)
   pitch_deg: f32 = 0 @unit(deg)
   attribution: engine.doc.Attribution?
