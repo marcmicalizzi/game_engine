@@ -1,13 +1,14 @@
 // The reference over a vertical drop, against a laboratory drop (roadmap W299; docs/experiments/
-// steep-slope-form.md, "The cap at one cell's width"). ADR-0086 caps the film's push at one cell's
+// vertical-drop-cap.md, "The runs"). ADR-0086 caps the film's push at one cell's
 // width from the ramp reading's failure at a riser, not from a measurement; this file runs the
 // reference over a straight drop, a horizontal reach ending at a riser many cells tall above a
 // horizontal floor, and sets what it computes beside what a free overfall and a straight drop are
-// measured to do: Rouse's brink depth (0.715 of the critical depth, a secondary account) and Rand's
+// measured to do: the brink's depth (0.715 of the critical depth by theory, 0.71 measured, in
+// Chanson's account citing Rouse 1936) and Rand's
 // (1955) flow geometry below the drop as Chow (1959) gives it (a secondary account of a secondary
 // account). What the depth-averaged equations can hold of those, and what they cannot, is on the
-// page; here a quantity is asserted only where the committed code meets it, and the rest is
-// printed.
+// page (vertical-drop-cap.md, "What the equations can hold at all"); here a quantity is asserted
+// only where the committed code meets it, and the rest is printed.
 #include <domain/water_state/water_state.h>
 
 #include <doctest/doctest.h>
@@ -29,7 +30,7 @@ constexpr f64 k_g = 9.81;
 constexpr f64 k_tick = 1.0 / 60.0;
 
 // The long forms (cells of 0.0625 and 0.03125 m) run only when ENGINE_WATER_DROP_LONG_CASES is 1,
-// through CTest so that its timeout ends them (steep-slope-form.md, "The cap at one cell's width").
+// through CTest so that its timeout ends them (docs/experiments/vertical-drop-cap.md, "The runs").
 bool drop_long_cases() {
   bool on = false;
 #if defined(_WIN32)
@@ -179,12 +180,12 @@ void report(const char* grid, f64 yc_over_h, f64 h, const Drop& d) {
                        << std::string(grid) << " m: steady " << d.steady << " after " << d.ticks
                        << " ticks (last change " << d.change << " m); approach " << d.up / d.yc
                        << " yc; brink " << d.brink / d.yc << " yc (to the riser "
-                       << d.brink_face / d.yc << ", Rouse 0.715); pool " << d.pool << " m (Rand "
-                       << m.pool << ", ratio " << d.pool / m.pool << "); toe " << d.toe
-                       << " m (Rand " << m.toe << ", ratio " << d.toe / m.toe << "); its sequent "
-                       << sequent_of(d.toe, d.q) << " m (Rand " << m.sequent << ", ratio "
-                       << sequent_of(d.toe, d.q) / m.sequent << "); shallow from " << d.resume
-                       << " m (Rand's landing " << m.drop_length << "); energy lost "
+                       << d.brink_face / d.yc << ", Chanson's account 0.715); pool " << d.pool
+                       << " m (Rand " << m.pool << ", ratio " << d.pool / m.pool << "); toe "
+                       << d.toe << " m (Rand " << m.toe << ", ratio " << d.toe / m.toe
+                       << "); its sequent " << sequent_of(d.toe, d.q) << " m (Rand " << m.sequent
+                       << ", ratio " << sequent_of(d.toe, d.q) / m.sequent << "); shallow from "
+                       << d.resume << " m (Rand's landing " << m.drop_length << "); energy lost "
                        << (e0 - e1) / e0 << " (Rand's toe " << (e0 - e1_rand) / e0 << "); q " << d.q
                        << ", in the toe's cells " << d.toe_q << ", out " << d.outflow);
 }
@@ -197,16 +198,19 @@ constexpr f64 k_ratios[] = {0.1, 0.2, 0.4};
 TEST_CASE("water_state: flow over a vertical drop, against a measured straight drop") {
   // Three drop numbers (yc/h 0.1, 0.2 and 0.4 over a 2 m riser, D 0.001 to 0.064) at cells of
   // 0.25 and 0.125 m: the riser is 8 and 16 cells' width, past the push's cap at both. What is
-  // held, at both grids: the flow reaches a steady state by the stated criterion; the approach
-  // stands at the critical depth within 0.5 %, where a free overfall's approach in a horizontal
-  // channel is critical three to four critical depths above the brink (Chanson's account) and a
-  // frictionless reach keeps that depth to the brink (read 0.1 % at 0.25 m); and the flow carries
-  // its discharge (the cells below the riser and the open end within 0.5 % of q). None of the
-  // three tells the cap's variants apart: each passes with the cap at 30 degrees and with none.
-  // What is printed: each quantity beside its measure (steep-slope-form.md, "The cap at one cell's
-  // width", has the table, which quantities the equations can hold at all, and what the variants
-  // read). Measured beside a drop asserted to nothing: the brink, the pool, the toe, the sequent
-  // depth and the energy lost, which the committed cap misses (the page).
+  // held, at both grids, and what each bound can catch:
+  //   - the flow reaches a steady state by the stated criterion (it can fail: at 1e-7 of the
+  //     critical depth a tick it did, 2026-12-07);
+  //   - the approach stands at the critical depth within 0.5 %, a chosen bound and not a derived
+  //     one (read 0.088 % at 0.25 m), where a free overfall's approach in a horizontal channel is
+  //     critical three to four critical depths above the brink (Chanson's account) and a
+  //     frictionless reach keeps that depth to the brink;
+  //   - the discharge in the cells below the riser and out of the open end within 0.5 % of q
+  //     (read within 0.01 %): any volume-conserving step holds these once the flow is steady, so
+  //     they test conservation, not the drop.
+  // None of them is a measurement of the drop, and none tells the cap's variants apart; what does
+  // is printed: each quantity beside its measure, the brink, the pool, the toe, the sequent depth
+  // and the energy lost, which the committed cap misses (vertical-drop-cap.md, "The runs").
   for (const f64 cell : {0.25, 0.125}) {
     for (const f64 ratio : k_ratios) {
       const Drop d = run_drop(ratio, k_drop_h, cell);
@@ -219,11 +223,9 @@ TEST_CASE("water_state: flow over a vertical drop, against a measured straight d
   }
 }
 
-TEST_CASE("water_state: flow over a vertical drop at finer cells (long)") {
-  if (!drop_long_cases()) {
-    MESSAGE("skipped: set ENGINE_WATER_DROP_LONG_CASES=1 to run the 0.0625 and 0.03125 m cells");
-    return;
-  }
+// The same at cells of 0.0625 and 0.03125 m; ENGINE_WATER_DROP_LONG_CASES=1 runs it.
+TEST_CASE("water_state: flow over a vertical drop at finer cells (long)" *
+          doctest::skip(!drop_long_cases())) {
   for (const f64 cell : {0.0625, 0.03125}) {
     for (const f64 ratio : k_ratios) {
       const Drop d = run_drop(ratio, k_drop_h, cell);
