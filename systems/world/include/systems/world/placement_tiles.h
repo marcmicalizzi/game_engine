@@ -244,8 +244,9 @@ class PlacementTiles {
   // the nearest first. Without one, tile order. **The commit's lists by the tile are reserved from
   // it** (F43): the due tiles' and the drawn tiles' ranks, the tiles a build emptied and the tiles
   // that wait for their meshes, each at most the tiles held, which the ring's `reserved_tiles()`
-  // bounds under its own assumptions (tile_ring.h). A consumer with no ring reserves only the ranks,
-  // for the finite entries' tiles, at `create`; its emptied and waiting tiles are not reserved.
+  // bounds under its own assumptions (tile_ring.h). A consumer with no ring reserves only the
+  // ranks, for the finite entries' tiles, at `create`; its emptied and waiting tiles are not
+  // reserved.
   void set_ring(const TileRing* ring);
 
   // **A tile's meshes** (world.md, "A tile's meshes: residency by reference"; tile_meshes.h): the
