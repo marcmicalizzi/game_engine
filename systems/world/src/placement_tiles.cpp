@@ -289,7 +289,18 @@ bool PlacementTiles::create(const renderer::SceneData& scene, const PlacementTil
   tail_.reserve(total);
   tail_tags_.reserve(total);
   earlier_.reserve(largest);
+  if (cells_on()) reserve_split(largest);  // F43
   return true;
+}
+
+void PlacementTiles::set_ring(const TileRing* ring) {
+  ring_ = ring;
+  if (ring == nullptr) return;
+  // F43: every tile held is one the ring tracks (set_ring's note).
+  const u32 held = ring->reserved_tiles();
+  ranks_.reserve(held);
+  emptied_.reserve(held);
+  waiting_.reserve(held);
 }
 
 TileConsumer PlacementTiles::consumer() noexcept {

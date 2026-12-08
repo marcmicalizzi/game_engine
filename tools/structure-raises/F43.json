@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "F43",
+  "reason": "F43: the placements consumer's lists reserved from what the scene and the host declare (world.md, a paragraph beside the ring's), and the tail admission's mesh list in reserve_shift_lists (gpu_scene.cpp, two lines)",
+  "date": "2026-12-07",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_cpp.lines": 2,
+    "page:docs/subsystems/world.md": 1654
+  }
+}

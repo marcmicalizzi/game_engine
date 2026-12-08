@@ -34,33 +34,6 @@ ENGINE_LOG_CATEGORY_DEFINE(log_view_world, "view.world");
 // takes their count over this many updates, nearest first (scatter.md, "A moving ground").
 constexpr u32 k_restand_tiles = 4;
 
-// **The most blocks one hand-over names** (F37; renderer.md, "The frame loop allocates nothing"),
-// which the renderer reserves every list a hand-over grows from, once, at the load. A tile is
-// active within the outer radius, widened by the hysteresis and a tile, of the one observer, the
-// camera: the square of tiles round it, and a rate-limited update's activations over that for the
-// few it leaves active outside. A tile's hand-off cells are runs of their own, each within the
-// band's end, the margin, the lead (at most the band's end) and the hold of the eye, and a tile
-// more for the placements' reach; at most a tile's own cells each. The game's props: one more.
-u32 most_hand_over_blocks(const world::RingParams& ring,
-                          const world::PlacementTilesConfig& config) {
-  const f64 reach = static_cast<f64>(ring.radius[ring.ring_count - 1]) *
-                        (1.0 + static_cast<f64>(ring.hysteresis)) +
-                    1.0;
-  const u64 side = 2 * static_cast<u64>(std::ceil(reach)) + 1;
-  u64 blocks = side * side + ring.max_activations + 1;
-  const f64 cell = static_cast<f64>(config.handoff_cell_m);
-  if (config.handoff_to_m > 0.0f && cell > 0.0) {
-    const f64 tile = static_cast<f64>(ring.tile_size);
-    const f64 band = 2.0 * static_cast<f64>(config.handoff_to_m) +
-                     static_cast<f64>(config.handoff_margin_m) +
-                     static_cast<f64>(config.handoff_hold_m) + tile;
-    const u64 cells_side = 2 * static_cast<u64>(std::ceil(band / cell)) + 1;
-    const u64 per_tile = static_cast<u64>(std::ceil(tile / cell));
-    blocks += std::min(cells_side * cells_side, side * side * per_tile * per_tile);
-  }
-  return static_cast<u32>(std::min<u64>(blocks, 0xffffffffull));
-}
-
 }  // namespace
 
 ViewWorld::~ViewWorld() { close_log(); }
@@ -123,7 +96,13 @@ bool ViewWorld::create(const renderer::SceneData& data, renderer::SceneRenderer&
     world::admission_tunables(placements_config_);  // no trading at the cap (T131)
     if (!placements_.create(data, placements_config_, error)) return false;
     placements_.set_run_sink(&ViewWorld::hand_over, this);
-    renderer.declare_dynamic_tiles(most_hand_over_blocks(params, placements_config_));
+    // The most blocks one hand-over names (world::most_hand_over_blocks), which every list a
+    // hand-over grows is reserved from once, here: the renderer's, the consumer's runs and the
+    // blocks handed below (F37, F43).
+    const u32 most = world::most_hand_over_blocks(params, placements_config_);
+    renderer.declare_dynamic_tiles(most);
+    placements_.declare_hand_over_blocks(most);
+    blocks_.reserve(most);
     // A streamed world's tiles are built off this thread, and a tile's meshes too (world.md,
     // "Builds off the frame's thread", "A tile's meshes: residency by reference"): a pool of its
     // own, small — one job of tiles at a time and a mesh build or two beside it — since the frame's

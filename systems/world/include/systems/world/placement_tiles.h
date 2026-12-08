@@ -110,6 +110,15 @@ struct PlacementTilesConfig {
 // `sward_fade_m`), written into a host's config.
 void admission_tunables(PlacementTilesConfig& config) noexcept;
 
+// **The most blocks one hand-over names** (F37, F43; renderer.md, "The frame loop allocates
+// nothing") for one observer of weight 1 on `ring` and the consumer's hand-off cells: the square of
+// tiles round it out to the outer radius widened by the hysteresis and a tile, a rate-limited
+// update's activations over that, a tile's hand-off cells within twice the band's end, its margin,
+// its hold and a tile of the eye (at most a tile's own cells each), and one block a host appends
+// after the tiles (engine-view's game props). What a host declares to the renderer
+// (`declare_dynamic_tiles`) and to the consumer (`PlacementTiles::declare_hand_over_blocks`).
+u32 most_hand_over_blocks(const RingParams& ring, const PlacementTilesConfig& config);
+
 // Where the tail goes once an update. False with `error` is logged and counted, and the tail is
 // offered again on the next change.
 using InstanceSink = bool (*)(void* context, std::span<const renderer::SceneInstance> tail,
@@ -232,8 +241,12 @@ class PlacementTiles {
   // The row to register, after the ground's: every ring (a ring's representation is the config's).
   TileConsumer consumer() noexcept;
   // The ring whose scores order the tiles of one ring when the pair budget cannot draw them all:
-  // the nearest first. Without one, tile order.
-  void set_ring(const TileRing* ring) noexcept { ring_ = ring; }
+  // the nearest first. Without one, tile order. **The commit's lists by the tile are reserved from
+  // it** (F43): the due tiles' and the drawn tiles' ranks, the tiles a build emptied and the tiles
+  // that wait for their meshes, each at most the tiles held, which the ring's `reserved_tiles()`
+  // bounds under its own assumptions (tile_ring.h). A consumer with no ring reserves them for the
+  // finite entries' tiles alone, at `create`.
+  void set_ring(const TileRing* ring);
 
   // **A tile's meshes** (world.md, "A tile's meshes: residency by reference"; tile_meshes.h): the
   // room they arrive into (the renderer's `GpuScene::mesh_room()`, as a `TileMeshConfig`), where an
@@ -374,6 +387,11 @@ class PlacementTiles {
     }
   }
   std::span<const TileRange> runs() const noexcept { return {runs_.data(), runs_.size()}; }
+  // **The most runs one commit hands** (F43; renderer.md, "The frame loop allocates nothing"): a
+  // host's declared bound (`most_hand_over_blocks`), which the runs are reserved to, so a commit
+  // whose hand-off cells add runs grows no list on the committing thread. `create` reserves a run
+  // a finite entry's tile; this, called after it, the rest.
+  void declare_hand_over_blocks(u32 blocks);
   // Whether the pair budget left an active tile's placements out of the tail at the last commit.
   bool withheld(TileCoord tile) const noexcept;
   // **A moving ground** (world.md, "The consumers"; scatter.md, "A moving ground"): the time the
@@ -642,7 +660,11 @@ class PlacementTiles {
   }
   f32 cull_reach(u32 mesh);           // how far from its origin the cull can find the mesh, scale 1
   void split_near(TileBlock& block);  // a build's near placements, apart and by cell
-  bool refresh_cells();               // which cells the band reaches now; true when one changed
+  // `split_near`'s scratch reserved from what the scene declares (F43): the cells' counts to
+  // `k_max_block_cells`, and the five lists by the instance to `most_instances`, the most one tile
+  // of the finite entries holds (`StreamedPlacements::tile_instances`; zero for none).
+  void reserve_split(u32 most_instances);
+  bool refresh_cells();  // which cells the band reaches now; true when one changed
   u64 next_cell_key();
   void make_runs(Vector<TileRange>& out) const;  // what a commit hands a run sink
   Vector<f32> cull_reach_;                       // per scene mesh; below zero until asked

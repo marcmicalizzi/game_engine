@@ -859,16 +859,18 @@ TEST_CASE("tail budget: a far tile on a slope leans no more than its feet allow"
 // renderer.md, "The frame loop allocates nothing"). The streamed trees' admission keeps a byte a
 // live block and a byte a block handed over, which it assigned to the exact count, so a meadow
 // walk's hand-over that named a few more blocks than any before grew both on the frame's thread
-// (81 of its 202 allocations on 2026-12-05). Here twelve tiles are declared; two tiles of eleven
-// palms and one go over first, which grow the trees' tables, then one tile of a palm and two (one
-// kept as it is: the first commit that keeps a block makes one allocation, once, whose site is not
-// known, F43), and then three, four and on to all twelve, each naming more blocks than any commit
-// before and moving every palm, so every block changes and takes records: over those the thread
-// makes no engine allocation and no device buffer, since `declare_dynamic_tiles` reserved all five
-// lists a commit grows by the block (the two bytes, the candidates, their first places and their
-// order). Not held here: `tail_block_meshes_`, a mesh a changed block's tree, bounded by the
-// instances and reserved nowhere, which the warm-up's twelve palms size past every counted commit
-// (F43). No worker runs here.
+// (81 of its 202 allocations on 2026-12-05). Here twelve tiles are declared; a tile of six palms
+// goes over first, then it again as it is and a second of six (the first commit that keeps a
+// block, which makes the trees' posing pool once, `FloraPoser::recut`, and nothing for the block
+// it keeps: trapped on 2026-12-07, F43), which grow the trees' tables to twelve records while no
+// commit changes more than six
+// palms, then one tile of a palm and two, and then three, four and on to all twelve, each naming
+// more blocks than any commit before and moving every palm, so every block changes and takes
+// records: over those the thread makes no engine allocation and no device buffer, since
+// `declare_dynamic_tiles` reserved all five lists a commit grows by the block (the two bytes, the
+// candidates, their first places and their order) and `reserve_shift_lists` the mesh a changed
+// block's tree by the tail's instances, which the last commits pass the warm-up's six of (F43).
+// No worker runs here.
 TEST_CASE("tail budget: more blocks than any commit before grow no list past the declared tiles") {
   const test::TempDir tmp("renderer_tail_budget_blocks");
   REQUIRE(tmp.ok());
@@ -910,7 +912,8 @@ TEST_CASE("tail budget: more blocks than any commit before grow no list past the
     }
     return !scene.relayout_pending() || scene.relayout(&error);
   };
-  REQUIRE_MESSAGE(hand_over(100, 2, k_tiles - 1, 1, 0.0f), error);
+  REQUIRE_MESSAGE(hand_over(100, 1, k_tiles / 2, k_tiles / 2, 0.0f), error);
+  REQUIRE_MESSAGE(hand_over(100, 2, k_tiles / 2, k_tiles / 2, 0.0f), error);
   REQUIRE_MESSAGE(hand_over(1, 1, 1, 1, 0.0f), error);
   REQUIRE_MESSAGE(hand_over(1, 2, 1, 1, 0.0f), error);
   const u64 allocations = mem::allocations_on_thread();

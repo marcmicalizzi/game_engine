@@ -7,6 +7,7 @@
 // (T214).
 #include <core/json/json.h>
 #include <core/math/world.h>
+#include <core/memory/memory.h>
 #include <domain/geometry/cluster_file.h>
 #include <domain/scene_gen/scene_gen.h>
 #include <systems/renderer/scene.h>
@@ -43,6 +44,7 @@ constexpr u8 k_tag_far = 2;
 // ring: what a hand-authored scatter with a near form is to the consumer.
 struct Patches {
   std::string path;
+  bool sparse = false;  // nothing on a tile whose x + z is odd (F43's walk)
 };
 bool patches_open(const JsonValue& params, const scene_gen::Context&, void** state,
                   std::string* error) {
@@ -54,6 +56,8 @@ bool patches_open(const JsonValue& params, const scene_gen::Context&, void** sta
   }
   auto* p = new Patches;
   p->path = std::string(text);
+  const JsonValue* sparse = params.find("sparse");
+  if (sparse != nullptr) (void)sparse->get_bool(p->sparse);
   *state = p;
   return true;
 }
@@ -88,8 +92,9 @@ bool patches_meshes(void* state, const scene_gen::Context&, Vector<scene_gen::Pl
       scene_gen::PlacementMesh{static_cast<const Patches*>(state)->path, "handoff-patch"});
   return true;
 }
-bool patches_tile(void*, scene_gen::TileCoord tile, const scene_gen::Context& context,
+bool patches_tile(void* state, scene_gen::TileCoord tile, const scene_gen::Context& context,
                   scene_gen::Placements& out, std::string*) {
+  if (static_cast<const Patches*>(state)->sparse && ((tile.x + tile.z) & 1) != 0) return true;
   const f64 t = static_cast<f64>(context.tile_size);
   patches_place(t * tile.x, t * tile.z, t, out);
   return true;
@@ -120,7 +125,7 @@ TileEvent arrival(i32 x, i32 z) {
 }
 
 // The scene: the patches over tiles of 32 m, the grid's DAG as their mesh.
-void make_scene(const test::TempDir& tmp, renderer::SceneData& scene) {
+void make_scene(const test::TempDir& tmp, renderer::SceneData& scene, bool sparse = false) {
   std::string error;
   {
     renderer::SceneDesc grid;
@@ -136,8 +141,8 @@ void make_scene(const test::TempDir& tmp, renderer::SceneData& scene) {
   const std::string text =
       std::string(R"({"format":"engine.scene.v1","name":"handoff-cells",)") +
       R"("placements":[{"generator":"handoff-patches","params":{"path":")" +
-      json_path(tmp.file("patch.clusters")) +
-      R"("}}],"world":{"tile_size":32,"rings":[{"radius":2.5},{"radius":6}]},)" +
+      json_path(tmp.file("patch.clusters")) + (sparse ? R"(","sparse":true)" : R"(")") +
+      R"(}}],"world":{"tile_size":32,"rings":[{"radius":2.5},{"radius":6}]},)" +
       R"("terrain":{"size":17,"extent":40,"seed":3,"dune_height":0.0}})";
   REQUIRE(write_text(tmp.file("scene.json"), text));
   renderer::SceneDesc desc;
@@ -642,6 +647,27 @@ struct PlacementTilesTestPeek {
   }
   static void stale_tail(const PlacementTiles& t) { t.tail_stale_ = true; }
   static void commit_tail(PlacementTiles& t) { t.commit_tail(); }
+  // The room of the lists a commit grows by the tile, the instance and the run (F43).
+  struct Room {
+    u32 ranks = 0;
+    u32 emptied = 0;
+    u32 runs = 0;
+    u32 split[6] = {};
+    bool operator==(const Room&) const = default;
+  };
+  static Room room(const PlacementTiles& t) {
+    Room r;
+    r.ranks = static_cast<u32>(t.ranks_.capacity());
+    r.emptied = static_cast<u32>(t.emptied_.capacity());
+    r.runs = static_cast<u32>(t.runs_.capacity());
+    r.split[0] = static_cast<u32>(t.split_cell_.capacity());
+    r.split[1] = static_cast<u32>(t.split_counts_.capacity());
+    r.split[2] = static_cast<u32>(t.split_before_.capacity());
+    r.split[3] = static_cast<u32>(t.split_instances_.capacity());
+    r.split[4] = static_cast<u32>(t.split_tags_.capacity());
+    r.split[5] = static_cast<u32>(t.split_sources_.capacity());
+    return r;
+  }
 };
 }  // namespace engine::world
 
@@ -762,4 +788,144 @@ TEST_CASE(
                          << " cell runs, " << short_ranges.own_instances << " in its range; "
                          << "committed " << committed.cell_runs << " cell runs, stats "
                          << cells.stats().instances << " against " << run_total);
+}
+
+// **The runs a commit hands stay within the blocks declared** (F43; renderer.md, "The frame loop
+// allocates nothing"). A commit hands a tile's own run and a run for each hand-off cell the band
+// reaches, so the runs grow when an eye comes among the cells, and `end_update` commits when only
+// a cell came or went, with nothing due and nothing built. Nine tiles are filled with the eye 76 m
+// west of their middle row, out of every cell's reach (nine runs), and the eye then walks 120 m
+// east along that row at 1.4 m/s, 30 updates a second, each a budgeted update with no event: the
+// runs pass four times the first fill's and the thread makes no engine allocation, since
+// `declare_hand_over_blocks` reserved the runs to what a host declares for this ring and these
+// cells (`most_hand_over_blocks`). Before F43 they grew one reserve at a time to the walk's most,
+// on the frame's thread (4 of a meadow walk's 202 allocations on 2026-12-05, with engine-view's
+// blocks of them). No worker runs here: the consumer has no job system.
+TEST_CASE(
+    "handoff cells: a walk among the cells hands more runs and grows none past the declared") {
+  const test::TempDir tmp("world_handoff_cells_runs");
+  REQUIRE(tmp.ok());
+  renderer::SceneData scene;
+  make_scene(tmp, scene);
+  std::string error;
+  const PlacementTilesConfig config = cells_config();
+  RingParams ring;
+  ring.tile_size = 32.0f;
+  ring.ring_count = 2;
+  ring.radius[0] = 2.5f;
+  ring.radius[1] = 6.0f;
+  const u32 declared = most_hand_over_blocks(ring, config);
+  PlacementTiles cells;
+  REQUIRE_MESSAGE(cells.create(scene, config, &error), error);
+  cells.set_run_sink(&take_runs, nullptr);
+  cells.declare_hand_over_blocks(declared);
+  WorldPos eye{-60.0, 1.7, 16.0};
+  cells.set_handoff_eyes(std::span<const WorldPos>(&eye, 1));
+  const TileConsumer consumer = cells.consumer();
+  cells.begin_update(0);
+  for (i32 z = -1; z <= 1; ++z)
+    for (i32 x = -1; x <= 1; ++x)
+      REQUIRE(consumer.activate(consumer.context, arrival(x, z)));
+  consumer.commit(consumer.context);
+  cells.end_update();
+  const u32 first_runs = static_cast<u32>(cells.runs().size());
+  u32 most_runs = first_runs;
+  const u64 allocations = mem::allocations_on_thread();
+  for (u32 tick = 0; tick < 2580; ++tick) {
+    eye.x += 1.4 / 30.0;
+    cells.set_handoff_eyes(std::span<const WorldPos>(&eye, 1));
+    cells.begin_update(4);
+    (void)cells.end_update();
+    most_runs = std::max(most_runs, static_cast<u32>(cells.runs().size()));
+  }
+  const u64 made = mem::allocations_on_thread() - allocations;
+  MESSAGE("the walk handed at most " << most_runs << " runs (the first fill " << first_runs
+                                     << ", declared " << declared << ") and made " << made
+                                     << " allocations");
+  CHECK(first_runs == 9u);
+  CHECK(most_runs > 4u * first_runs);
+  CHECK(most_runs <= declared);
+  CHECK(made == 0u);
+}
+
+// **A walk's builds grow no list by the tile past what the ring and the scene declare** (F43;
+// world.md, "The ring's lists are reserved at configure"). A world on 32 m tiles (rings of 1.5 and
+// 3 tiles) walked 100 m at 1.4 m/s, 30 updates a second, each budgeted to four builds, by two
+// consumers of the patches: one whose tiles are sparse (nothing on a tile whose x + z is odd, so
+// some builds come out empty) and declare no count, and one that declares its exact count a tile
+// (`StreamedPlacements::tile_instances`, as a finite entry does). Each list's room is read after
+// `create` and `set_ring` and again after the walk, and none grew: the due and drawn tiles' ranks
+// and the emptied tiles, at most the tiles held, from the ring's `reserved_tiles()` (`set_ring`);
+// `split_near`'s six from the declared count (`create`); the runs from the declared blocks. The
+// sparse consumer's split lists have no declared bound and are only said. The builds are on this
+// thread: no job system, no worker.
+TEST_CASE("handoff cells: a walk's builds grow no list past what the ring and the scene declare") {
+  const test::TempDir tmp("world_handoff_cells_lists");
+  REQUIRE(tmp.ok());
+  renderer::SceneData open_scene;
+  make_scene(tmp, open_scene, /*sparse=*/true);
+  renderer::SceneData finite_scene;
+  make_scene(tmp, finite_scene);
+  for (i32 z = -8; z <= 8; ++z)
+    for (i32 x = -8; x <= 8; ++x)
+      finite_scene.streamed[0].tile_instances.push_back({x, z, 2u * 32u * 32u});
+  std::string error;
+  RingParams params;
+  params.tile_size = 32.0f;
+  params.ring_count = 2;
+  params.radius[0] = 1.5f;
+  params.radius[1] = 3.0f;
+  World world;
+  REQUIRE(world.configure(params));
+  PlacementTilesConfig config = cells_config();
+  config.ring_count = 2;
+  const u32 declared = most_hand_over_blocks(params, config);
+  PlacementTiles open;
+  PlacementTiles finite;
+  using Room = PlacementTilesTestPeek::Room;
+  Room open_room;
+  Room finite_room;
+  for (PlacementTiles* tiles : {&open, &finite}) {
+    REQUIRE_MESSAGE(tiles->create(tiles == &open ? open_scene : finite_scene, config, &error),
+                    error);
+    tiles->set_run_sink(&take_runs, nullptr);
+    tiles->declare_hand_over_blocks(declared);
+    tiles->set_ring(&world.ring());
+    (void)world.add_consumer(tiles->consumer());
+  }
+  open_room = PlacementTilesTestPeek::room(open);
+  finite_room = PlacementTilesTestPeek::room(finite);
+  WorldPos at{-50.0, 0.0, 16.0};
+  sim::ObserverSet walker;
+  walker.add(at, 1.0f);
+  u32 most_held = 0;
+  for (u64 tick = 0; tick <= 2143; ++tick) {
+    if (tick != 0) at.x += 1.4 / 30.0;
+    walker.clear();
+    walker.add(at, 1.0f);
+    open.begin_update(tick == 0 ? 0u : 4u);
+    finite.begin_update(tick == 0 ? 0u : 4u);
+    world.update(walker, tick, /*unlimited=*/tick == 0);
+    (void)open.end_update();
+    (void)finite.end_update();
+    most_held = std::max(most_held, PlacementTilesTestPeek::tiles(open));
+    most_held = std::max(most_held, PlacementTilesTestPeek::tiles(finite));
+  }
+  const Room open_after = PlacementTilesTestPeek::room(open);
+  const Room finite_after = PlacementTilesTestPeek::room(finite);
+  MESSAGE("held at most " << most_held << " tiles of " << world.ring().reserved_tiles()
+                          << " reserved; ranks " << open_room.ranks << " -> " << open_after.ranks
+                          << ", emptied " << open_room.emptied << " -> " << open_after.emptied
+                          << ", runs " << open_room.runs << " -> " << open_after.runs
+                          << "; the declared tiles' split lists " << finite_room.split[0] << " -> "
+                          << finite_after.split[0] << ", the open ones' (no bound declared) "
+                          << open_room.split[0] << " -> " << open_after.split[0]);
+  CHECK(finite.stats().tiles_built > 20u);
+  // The sparse consumer's empty builds were let go (`emptied_`), so it holds fewer tiles.
+  CHECK(PlacementTilesTestPeek::tiles(open) < PlacementTilesTestPeek::tiles(finite));
+  CHECK(most_held <= world.ring().reserved_tiles());
+  CHECK(open_room.ranks == open_after.ranks);
+  CHECK(open_room.emptied == open_after.emptied);
+  CHECK(open_room.runs == open_after.runs);
+  CHECK(finite_room == finite_after);
 }

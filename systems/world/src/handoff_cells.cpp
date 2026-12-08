@@ -57,6 +57,44 @@ bool PlacementTiles::cell_key_reserved(u64 key) noexcept {
   return (key >> 32) == (k_cell_key_base >> 32);
 }
 
+// Moved here from engine-view's world (F43), unchanged, so the world's cases declare what a host
+// declares.
+u32 most_hand_over_blocks(const RingParams& ring, const PlacementTilesConfig& config) {
+  const f64 reach = static_cast<f64>(ring.radius[ring.ring_count - 1]) *
+                        (1.0 + static_cast<f64>(ring.hysteresis)) +
+                    1.0;
+  const u64 side = 2 * static_cast<u64>(std::ceil(reach)) + 1;
+  u64 blocks = side * side + ring.max_activations + 1;
+  const f64 cell = static_cast<f64>(config.handoff_cell_m);
+  if (config.handoff_to_m > 0.0f && cell > 0.0) {
+    const f64 tile = static_cast<f64>(ring.tile_size);
+    const f64 band = 2.0 * static_cast<f64>(config.handoff_to_m) +
+                     static_cast<f64>(config.handoff_margin_m) +
+                     static_cast<f64>(config.handoff_hold_m) + tile;
+    const u64 cells_side = 2 * static_cast<u64>(std::ceil(band / cell)) + 1;
+    const u64 per_tile = static_cast<u64>(std::ceil(tile / cell));
+    blocks += std::min(cells_side * cells_side, side * side * per_tile * per_tile);
+  }
+  return static_cast<u32>(std::min<u64>(blocks, 0xffffffffull));
+}
+
+void PlacementTiles::declare_hand_over_blocks(u32 blocks) { runs_.reserve(blocks); }
+
+// **`split_near`'s scratch from what the scene declares** (F43). The cells' counts are at most
+// `k_max_block_cells` whatever placed the tile, since a tile whose cells would pass it is grouped
+// by larger cells; the lists by the instance are a tile's instances, which only a finite entry
+// declares (its exact count a tile). A generator with no finite bound (the sward's, a scatter's)
+// declares none, and those five lists still grow on an arrival larger than any before: what would
+// declare one is the generator's own most a tile, which `scene_gen` does not ask for yet.
+void PlacementTiles::reserve_split(u32 most_instances) {
+  split_counts_.reserve(static_cast<u32>(k_max_block_cells));
+  split_cell_.reserve(most_instances);
+  split_before_.reserve(most_instances + 1u);
+  split_instances_.reserve(most_instances);
+  split_tags_.reserve(most_instances);
+  split_sources_.reserve(most_instances);
+}
+
 // **How far from its origin the cull pass can find a placement of `mesh`, at scale 1**: the
 // farthest any of its clusters' spheres reaches, plus the padding a swaying mesh's spheres are
 // tested with (`renderer::flora_bounds_padding`, the bound `GpuScene` gives the instance). The
