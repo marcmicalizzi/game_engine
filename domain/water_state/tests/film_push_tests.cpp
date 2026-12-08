@@ -1,9 +1,13 @@
-// The film's push held to its bytes at its edge values (W292; docs/experiments/steep-slope-form.md,
-// "What it costs"). A small grid holding every edge the push meets is stepped and its state hash
+// The film's push held to its bytes at its edge values (W292;
+// docs/experiments/film-push-forms.md, "The branch-free form"). A small grid holding every edge
+// the push meets is stepped and its state hash
 // pinned: taken with the push's branching form at 14c62071b, and given to the bit by the two forms
 // W292 measured and did not keep (both sides' push with the fall clamped at zero, whose side that
 // does not fall returns +0; and that with one branch a face skipping where both sides are +0 by
 // construction). Another form of the push gives this hash, or says which bytes it moves and why.
+// A -0 returned by the push anywhere could not move it: no face's momentum flux is ever -0, so
+// x - (-0) is x there (docs/experiments/film-push-forms.md). The case holds the push's bits, not
+// the sign of a zero.
 #include <domain/water_state/water_state.h>
 
 #include <doctest/doctest.h>
@@ -18,8 +22,9 @@ constexpr u32 k_nx = 6;
 constexpr u32 k_ny = 4;
 
 // Beds, m, row y = 0 first. Row 0: a flat face whose beds are +0 and -0 (a fall of +0 one way and
-// -0 the other), a fall of 0.1 under the cap of one cell's width (0.25 m), a fall of 0.5 past it,
-// a flat top, and a fall of 0.9 past it. Row 1 the same beds under a lake at rest, so the faces
+// -0 the other, which the branching form never passes to the push: both its comparisons are
+// false), a fall of 0.1 under the cap of one cell's width (0.25 m), a fall of 0.5 past it, a flat
+// top, and a fall of 0.9 past it. Row 1 the same beds under a lake at rest, so the faces
 // between rows 0 and 1 are flat. Row 2 a plane falling 0.07 a cell to the west. Row 3 risers and
 // flats, so the faces between rows 2 and 3 fall both ways.
 constexpr f64 k_bed[k_ny][k_nx] = {
@@ -54,9 +59,10 @@ constexpr f64 k_hv[k_ny][k_nx] = {
     {0.0, -0.01, 0.0, -0.0, 0.0, 0.02},
 };
 
-// The hash of the state after k_steps steps under the branching form (14c62071b).
+// The hash of the state after k_steps steps under the branching form (14c62071b). GCC and Clang
+// must give the same (ADR-0035); only MSVC has shown it so far.
 constexpr u32 k_steps = 24;
-constexpr u64 k_branching_hash = 0x7061ef9213c4b5a8ull;
+constexpr u64 k_branching_hash = 8098017015664784808ull;  // MSVC 14.51, 2026-12-07 (W292)
 
 }  // namespace
 
@@ -81,5 +87,8 @@ TEST_CASE("water_state: the film's push at its edge values gives the branching f
   in.bed_m = bed;
   in.manning = manning;
   for (u32 s = 0; s < k_steps; ++s) REQUIRE(solver.step(in, 0.004) > 0.0);
-  CHECK(solver.state_hash() == k_branching_hash);
+  const u64 hash = solver.state_hash();
+  if (hash != k_branching_hash)
+    MESSAGE("replacement: constexpr u64 k_branching_hash = " << hash << "ull;");
+  CHECK(hash == k_branching_hash);
 }

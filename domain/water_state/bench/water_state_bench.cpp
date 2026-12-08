@@ -1,6 +1,6 @@
 // Micro-benchmarks for the water_state reference (docs/plan/11-performance-principles.md §11.8):
 // one step of a square grid of side N, a lake with dry islands and a dam's break across it, on one
-// thread. Items are cells, so the harness's rate is cells a second.
+// thread, and the same break on a flat bed (W292). Items are cells, so the rate is cells a second.
 #include <domain/water_state/water_state.h>
 #include <foundation/bench/bench.h>
 
@@ -36,8 +36,8 @@ ENGINE_BENCH_ARGS(water_state_step, "water_state.step", 64, 256, 512) {
 }
 
 // The same dam's break on a flat bed, no island and no lump (W292): no face steps, so the film's
-// push costs the face loop its comparison of the two beds and nothing more, which is what this row
-// is set beside water_state.step to show.
+// push meets only the face loop's two comparisons of the beds. It is the bed on which forms of
+// the push are compared beside water_state.step's lumpy one.
 ENGINE_BENCH_ARGS(water_state_step_flat, "water_state.step_flat", 64, 256, 512) {
   const u32 n = static_cast<u32>(state.arg());
   water_state::Config config;
