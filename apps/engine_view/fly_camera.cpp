@@ -873,8 +873,9 @@ bool FlySession::start(const input::ActionMap& map, const SessionHeader& header,
   // its first tick: the camera it starts from is the eye, and the trajectory's seed stays the
   // header's start, so a replay seeds the same chain and drops the walker the same way.
   if (header.walking && can_walk()) {
-    walking_ = true;
+    // On a scene with no terrain a start over nothing is refused, and the session flies (W303).
     state_.position = walker_->drop(state_.position);
+    walking_ = !walker_->refused();
     previous_ = state_;
     trajectory_.last = state_;
   }
@@ -937,8 +938,8 @@ void FlySession::land(u64 waited, bool resident) {
     state_.position = walker_->teleport(landing_.at);
     previous_ = state_;  // the frame cuts to the new place rather than smearing across
   } else {
-    walking_ = true;
     state_.position = walker_->drop(landing_.at);
+    walking_ = !walker_->refused();  // nothing under it (W303): flying on
   }
 }
 

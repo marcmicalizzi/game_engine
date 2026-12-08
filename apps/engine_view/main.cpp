@@ -744,7 +744,7 @@ void attach_game(view::FlySession& session, f64 sun_offset_s, f64 sun_rate, f64 
   if (g_game->props().declared()) walker.set_props(&view::GameProps::walk_props, &g_game->props());
   walker.set_door_service(&view::GameRunner::walk_door_ask, g_game);  // props P45, doors S91
   // `ground_height` (ABI 5) is the walker's own ground: none without a terrain.
-  if (walker.available()) {
+  if (walker.ground() != nullptr) {
     g_game->set_ground(
         [](void* user, f64 x, f64 z, f64& out) {
           return static_cast<view::Walker*>(user)->ground_height(x, z, out);
@@ -2781,8 +2781,8 @@ int run_offscreen(Options& options, Interactive& interactive) {
       const auto readiness = [&]() {
         view::Readiness r;
         r.frame_done = !records.empty();
-        r.controllable = !walker.available() || walker.stats().ticks > 0;
-        r.collision = !walker.available() || walker.ground_ready();
+        r.controllable = !walker.player() || walker.stats().ticks > 0;
+        r.collision = !walker.player() || walker.ground_ready();
         r.world_settled = true;
 #if ENGINE_VIEW_WORLD
         if (view_world.valid()) {
@@ -2916,7 +2916,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
         p.terrain = renderer::frame_terrain(time_lapse);
         p.wind = frame_wind(session, view_renderer);
         p.walk.reset();
-        if (walker.available()) p.walk = walked;
+        if (walker.player()) p.walk = walked;
         // Everything but `begin_frame` and `submit_frame`, from the top of the loop; its parts were
         // timed above, and what they leave is `other`.
         world_parts.total_ms =
@@ -5905,8 +5905,8 @@ int run_view(int argc, char** argv) {
       startup.feed([&]() {
         view::Readiness r;
         r.frame_done = rendered > 0;
-        r.controllable = !walker.available() || walker.stats().ticks > 0;
-        r.collision = !walker.available() || walker.ground_ready();
+        r.controllable = !walker.player() || walker.stats().ticks > 0;
+        r.collision = !walker.player() || walker.ground_ready();
         r.world_settled = true;
 #if ENGINE_VIEW_WORLD
         if (view_world.valid()) {
@@ -6020,7 +6020,7 @@ int run_view(int argc, char** argv) {
           if (keep_records) p.terrain = renderer::frame_terrain(time_lapse);
           p.wind = wind_now;
           p.walk.reset();
-          if (walker.available()) p.walk = walked;
+          if (walker.player()) p.walk = walked;
           p.ticks = ticks_this_frame;
           // A session's simulated time, or the path time a windowed flight drew.
           p.time = path_in_window

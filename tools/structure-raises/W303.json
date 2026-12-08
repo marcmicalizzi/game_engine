@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W303",
+  "reason": "W303: apps.md's walker section gains 'A scene with no terrain', the design W304 reuses (what the walker first stands on, the collision's ring in place of the ground's look-ahead, what each terrain reader answers without one)",
+  "date": "2026-12-07",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/apps.md": 5149
+  }
+}

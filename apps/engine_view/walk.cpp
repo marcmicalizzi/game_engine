@@ -139,6 +139,19 @@ namespace {
 
 ENGINE_LOG_CATEGORY_DEFINE(log_walk, "view.walk");
 
+// **Something to stand on with no terrain** (W303): a streamed entry, or an instance that does not
+// declare `None` (an instance past the end of `instance_colliders` collides by its mesh).
+bool scene_collides(const renderer::SceneData& scene) noexcept {
+  if (!scene.streamed.empty()) return true;
+  for (u32 i = 0; i < scene.instances.size(); ++i) {
+    const u16 n = i < scene.instance_colliders.size() ? scene.instance_colliders[i] : u16{0};
+    if (n == 0 || n > scene.colliders.size() ||
+        scene.colliders[n - 1u].shape != renderer::PropShape::none)
+      return true;
+  }
+  return false;
+}
+
 // **The ground read ahead of the walker** (W235; tileset.md, "Reading ahead of a walker"): the
 // radius of authored ground kept resident round the feet (and round a flying camera, and round the
 // points a game asked last frame), and how far ahead along the walker's velocity a second region
@@ -382,6 +395,18 @@ struct Walker::Impl {
   const scene_gen::GroundProvider* ground = nullptr;
   const char* collision = "none";
   std::string why = "the walker has not started";
+  // **Whether it can walk** (walk.h, `available`): over a terrain, or (W303) on the scene's own
+  // collision alone, which is made at the first drop (`deferred`), so a session over a scene with
+  // no terrain that only flies makes no physics world, no workers and no proxy.
+  bool walkable = false;
+  bool deferred = false;
+  const scene_gen::TileSource* tiles = nullptr;
+  const scene_collision::ProxySource* proxies = nullptr;
+  // The drops and teleports refused because nothing was under them (no terrain, no collision), and
+  // the last one's place.
+  u32 refusals = 0;
+  bool refused = false;
+  WorldPos refused_at{};
   DrawnGround drawn;
   WalkStats stats;
   WalkTiming timing;
@@ -541,7 +566,9 @@ struct Walker::Impl {
   // This step's scale for the depth at the feet, and whether the chest's wall stops it: 1 and false
   // with no water, which multiplies nothing.
   f32 wade(WorldPos at, Vec3 direction) {
-    if (depth == nullptr) return 1.0f;
+    // A depth is the water's level less the terrain's surface (water.h `depth_at`), so with no
+    // terrain it is not the depth over what the feet stand on, and is not asked (W303).
+    if (depth == nullptr || ground == nullptr) return 1.0f;
     const i64 asked = time::monotonic_ns();
     const f32 d = depth(depth_context, at);
     ++timing.water_queries;
@@ -739,6 +766,87 @@ struct Walker::Impl {
     leaf_indices.reserve(leaves.size());
     leaf_moves.reserve(leaves.size());
   }
+  // **The collision made**: at `start` over a terrain, and (W303) at the first drop on a scene with
+  // none. The world, the ring, the consumer, its workers and the boom's sphere, in the order a walk
+  // over a terrain has always made them, so a recorded walk meets the same bodies. False, `failed`
+  // saying what, when the scene's collision cannot be made.
+  bool make_collision(const renderer::SceneData& data, std::string& failed) {
+    physics::WorldOptions options;
+    options.max_bodies = 4096;
+    options.max_body_pairs = 16384;
+    options.max_contact_constraints = 8192;
+    const f32 tile = data.world.enabled ? data.world.tile_size : 32.0f;
+    // The ring activates tiles whose centre is within `radius_tiles` of the feet, so it reads
+    // ground up to a tile's half-diagonal past that: a tile more covers it (W239).
+    if (ahead_m > 0.0)
+      landing_m = std::max(landing_m,
+                           static_cast<f64>(params.radius_tiles + 1.0f) * static_cast<f64>(tile));
+    scene_collision::Config config;
+    config.tile_size = tile;
+    config.spacing_m = params.spacing_m;
+    config.mesh_error_m = params.mesh_error_m;
+    config.ground_error_m = params.ground_error_m;
+    config.max_refreshes = params.max_refreshes;
+    // A prop's proxy off the tick (scene_collision.h, `Config::prop_build_updates`): a constant of
+    // the walk, so a replay makes each prop's body at the tick the recording did.
+    config.prop_build_updates = scene_collision::k_walk_prop_build_updates;
+    // Built ahead a tile past the ring (`walk.collision.prefetch_tiles`): not in the walk's header,
+    // since it changes no body and no step.
+    const f32 ahead = scene_collision::prefetch_tunable();
+    config.prefetch_radius_tiles = ahead > 0.0f ? params.radius_tiles + ahead : 0.0f;
+    if (ahead > 0.0f) {
+      // **Ahead of a running walker** (T166; scene_collision.md): several workers, so a drop's ring
+      // is built at once rather than a tile after another on the tick, the builds handed over by
+      // when the ring will want them, twice the workers at a time, along the walker's velocity, and
+      // tile-handed meshes' copies kept between builds. Unpinned: they share the machine with the
+      // renderer's and the terrain's.
+      const u32 count = scene_collision::prefetch_workers_tunable();
+      jobs::JobSystemConfig workers;
+      workers.performance_workers = count;
+      workers.pin_threads = false;
+      jobs = std::make_unique<jobs::JobSystem>(workers);
+      config.ring_radius_tiles = params.radius_tiles;
+      config.lead_s = scene_collision::lead_tunable();
+      config.prefetch_slots = 2 * count;
+      config.mesh_copy_bytes = scene_collision::mesh_copies_tunable();
+      // The scene's own meshes' proxies built ahead round the walker or the flying camera, nearest
+      // first (W200, `walk.collision.proxy_ahead_m`): a landing on a city finds them built.
+      config.proxy_ahead_m = scene_collision::proxy_ahead_tunable();
+    }
+    world::RingParams rings;
+    rings.tile_size = tile;
+    rings.ring_count = 1;
+    for (f32& r : rings.radius)
+      r = 0.0f;
+    rings.radius[0] = params.radius_tiles;
+    rings.max_activations = params.max_tiles;
+    rings.max_deactivations = 2 * params.max_tiles;
+    const char* ring_error = nullptr;
+    if (world.init(options) != physics::Status::Ok) {
+      failed = "the physics world could not be made";
+      return false;
+    }
+    if (!ring.configure(rings, &ring_error)) {
+      failed = std::string("the collision ring: ") + ring_error;
+      return false;
+    }
+    if (!consumer.create(world, data, ground, config, &failed, tiles, jobs.get(), proxies))
+      return false;
+    ring.add_consumer(consumer.consumer());
+    // The boom's sphere (`cast_boom`): its radius is drawn-only, read now and never recorded.
+    const f32 boom_radius = fly_boom_from_tunables().radius_m;
+    has_boom_sphere =
+        boom_radius > 0.0f && world.create_sphere(boom_radius, boom_sphere) == physics::Status::Ok;
+    support_scratch.resize(k_max_walk_supports);
+    attach_leaves(data);
+    physical = true;
+    collision = "physics";
+    stats.hash = hash_combine(stats.hash, 1);
+    ENGINE_LOG_INFO(log_walk, "walker", log::field("collision", "physics"),
+                    log::field("tile", tile), log::field("spacing_m", params.spacing_m),
+                    log::field("radius_tiles", params.radius_tiles));
+    return true;
+  }
 #endif
 
   // The provider's height where the walker follows the ground: its own time on still ground, the
@@ -769,6 +877,7 @@ struct Walker::Impl {
   // tiles, the finest tile level's cell, which has no edge, from the tiles' own source (a tile is
   // triangulated with the grid's diagonal).
   f32 drawn_at(f64 x, f64 z) {
+    if (ground == nullptr) return std::numeric_limits<f32>::quiet_NaN();  // no terrain (W303)
     const scene_gen::Lattice& l = drawn.lattice;
     const bool tiled = drawn.tiles != nullptr && l.spacing_mm > 0;
     if (!tiled && l.size < 2) return std::numeric_limits<f32>::quiet_NaN();
@@ -864,109 +973,61 @@ bool Walker::start(const WalkParams& params, u32 tick_hz, const renderer::SceneD
   w.tick_hz = tick_hz > 0 ? tick_hz : 240u;
   w.dt = 1.0f / static_cast<f32>(w.tick_hz);
   w.scene = &scene;
-  if (!scene.terrain.enabled) {
+  w.tiles = tiles;
+  w.proxies = proxies;
+  w.walkable = false;
+  w.deferred = false;
+  const bool terrain = scene.terrain.enabled;
+  if (terrain) {
+    w.terrain = std::make_unique<renderer::TerrainSampler>(scene.terrain);
+    if (!w.terrain->ok()) {
+      w.collision = "none";
+      w.why = w.terrain->error();
+      w.terrain.reset();
+      return true;
+    }
+    w.ground = &w.terrain->provider();
+    w.ahead_m = ground_ahead_m.get();
+    w.asked_bytes = static_cast<u64>(ground_asked_mib.get()) * 1024 * 1024;
+    w.asks.reserve(k_ask_points);
+    w.ahead_s = ground_ahead_s.get();
+    w.landing_m = w.ahead_m;
+    w.own_set = held_set(*w.ground);
+    w.drawn_set = tiles != nullptr ? held_set(*tiles) : nullptr;
+    w.drawn.lattice = renderer::terrain_scene_lattice(scene.terrain);
+    w.collision = "ground-follow";
+  } else if (!scene_collides(scene)) {
     w.collision = "none";
-    w.why = "the scene has no terrain to walk on";
+    w.why = "the scene has no terrain, and nothing in it collides: there is nothing to walk on";
     return true;
   }
-  w.terrain = std::make_unique<renderer::TerrainSampler>(scene.terrain);
-  if (!w.terrain->ok()) {
-    w.collision = "none";
-    w.why = w.terrain->error();
-    w.terrain.reset();
-    return true;
-  }
-  w.ground = &w.terrain->provider();
-  w.ahead_m = ground_ahead_m.get();
-  w.asked_bytes = static_cast<u64>(ground_asked_mib.get()) * 1024 * 1024;
-  w.asks.reserve(k_ask_points);
-  w.ahead_s = ground_ahead_s.get();
-  w.landing_m = w.ahead_m;
-  w.own_set = held_set(*w.ground);
-  w.drawn_set = tiles != nullptr ? held_set(*tiles) : nullptr;
-  w.drawn.lattice = renderer::terrain_scene_lattice(scene.terrain);
   w.stats.hash = hash_combine(k_hash_seed, k_walk_version);
-  w.collision = "ground-follow";
+  w.walkable = true;
 #if ENGINE_VIEW_WALK_PHYSICS
-  physics::WorldOptions options;
-  options.max_bodies = 4096;
-  options.max_body_pairs = 16384;
-  options.max_contact_constraints = 8192;
-  const f32 tile = scene.world.enabled ? scene.world.tile_size : 32.0f;
-  // The ring activates tiles whose centre is within `radius_tiles` of the feet, so it reads ground
-  // up to a tile's half-diagonal past that: a tile more covers it (W239).
-  if (w.ahead_m > 0.0)
-    w.landing_m = std::max(w.landing_m,
-                           static_cast<f64>(params.radius_tiles + 1.0f) * static_cast<f64>(tile));
-  scene_collision::Config config;
-  config.tile_size = tile;
-  config.spacing_m = params.spacing_m;
-  config.mesh_error_m = params.mesh_error_m;
-  config.ground_error_m = params.ground_error_m;
-  config.max_refreshes = params.max_refreshes;
-  // A prop's proxy off the tick (scene_collision.h, `Config::prop_build_updates`): a constant of
-  // the walk, so a replay makes each prop's body at the tick the recording did.
-  config.prop_build_updates = scene_collision::k_walk_prop_build_updates;
-  // Built ahead a tile past the ring (`walk.collision.prefetch_tiles`): not in the walk's header,
-  // since it changes no body and no step.
-  const f32 ahead = scene_collision::prefetch_tunable();
-  config.prefetch_radius_tiles = ahead > 0.0f ? params.radius_tiles + ahead : 0.0f;
-  if (ahead > 0.0f) {
-    // **Ahead of a running walker** (T166; scene_collision.md): several workers, so a drop's ring
-    // is built at once rather than a tile after another on the tick, the builds handed over by
-    // when the ring will want them, twice the workers at a time, along the walker's velocity, and
-    // tile-handed meshes' copies kept between builds. Unpinned: they share the machine with the
-    // renderer's and the terrain's.
-    const u32 count = scene_collision::prefetch_workers_tunable();
-    jobs::JobSystemConfig workers;
-    workers.performance_workers = count;
-    workers.pin_threads = false;
-    w.jobs = std::make_unique<jobs::JobSystem>(workers);
-    config.ring_radius_tiles = params.radius_tiles;
-    config.lead_s = scene_collision::lead_tunable();
-    config.prefetch_slots = 2 * count;
-    config.mesh_copy_bytes = scene_collision::mesh_copies_tunable();
-    // The scene's own meshes' proxies built ahead round the walker or the flying camera, nearest
-    // first (W200, `walk.collision.proxy_ahead_m`): a landing on a city finds them built.
-    config.proxy_ahead_m = scene_collision::proxy_ahead_tunable();
-  }
-  world::RingParams ring;
-  ring.tile_size = tile;
-  ring.ring_count = 1;
-  for (f32& r : ring.radius)
-    r = 0.0f;
-  ring.radius[0] = params.radius_tiles;
-  ring.max_activations = params.max_tiles;
-  ring.max_deactivations = 2 * params.max_tiles;
-  std::string why;
-  const char* ring_error = nullptr;
-  if (w.world.init(options) != physics::Status::Ok) {
-    why = "the physics world could not be made";
-  } else if (!w.ring.configure(ring, &ring_error)) {
-    why = std::string("the collision ring: ") + ring_error;
-  } else if (!w.consumer.create(w.world, scene, w.ground, config, &why, tiles, w.jobs.get(),
-                                proxies)) {
-    // `why` says what
-  } else {
-    w.ring.add_consumer(w.consumer.consumer());
-    // The boom's sphere (`cast_boom`): its radius is drawn-only, read now and never recorded.
-    const f32 boom_radius = fly_boom_from_tunables().radius_m;
-    w.has_boom_sphere = boom_radius > 0.0f &&
-                        w.world.create_sphere(boom_radius, w.boom_sphere) == physics::Status::Ok;
-    w.support_scratch.resize(k_max_walk_supports);
-    w.attach_leaves(scene);
-    w.physical = true;
+  if (!terrain) {
+    // **On the scene's collision alone** (W303; apps.md, "A scene with no terrain"): made at the
+    // first drop, where the walker is first put down.
+    w.deferred = true;
     w.collision = "physics";
+    w.why = "the scene has no terrain: the walker stands on the scene's collision alone";
+    return true;
+  }
+  std::string why;
+  if (w.make_collision(scene, why)) {
     w.why.clear();
-    w.stats.hash = hash_combine(w.stats.hash, 1);
-    ENGINE_LOG_INFO(log_walk, "walker", log::field("collision", "physics"),
-                    log::field("tile", tile), log::field("spacing_m", params.spacing_m),
-                    log::field("radius_tiles", params.radius_tiles));
     return true;
   }
   w.why = "the scene's collision could not be made (" + why + "): the walker follows the ground";
   ENGINE_LOG_WARN(log_walk, "the walker follows the ground", log::field("why", why));
 #else
+  if (!terrain) {
+    w.walkable = false;
+    w.collision = "none";
+    w.why =
+        "this build has no physics (the physics or scene_collision capability is off) and the "
+        "scene no terrain to follow: there is nothing to walk on";
+    return true;
+  }
   w.why =
       "this build has no physics (the physics or scene_collision capability is off): the walker "
       "follows the ground and walks through what stands on it";
@@ -974,7 +1035,10 @@ bool Walker::start(const WalkParams& params, u32 tick_hz, const renderer::SceneD
   return true;
 }
 
-bool Walker::available() const noexcept { return impl_->ground != nullptr; }
+bool Walker::available() const noexcept { return impl_->walkable; }
+bool Walker::player() const noexcept {
+  return impl_->walkable && (impl_->ground != nullptr || impl_->placed);
+}
 const char* Walker::collision() const noexcept { return impl_->collision; }
 const std::string& Walker::why() const noexcept { return impl_->why; }
 const WalkParams& Walker::params() const noexcept { return impl_->params; }
@@ -1287,7 +1351,7 @@ bool Walker::ground_height(f64 x, f64 z, f64& out) {
 
 bool Walker::on_ground() const noexcept {
   const Impl& w = *impl_;
-  if (w.ground == nullptr || !w.placed) return false;
+  if (!w.walkable || !w.placed) return false;
 #if ENGINE_VIEW_WALK_PHYSICS
   if (w.physical) return w.body.state().ground == physics::Ground::OnGround;
 #endif
@@ -1296,9 +1360,11 @@ bool Walker::on_ground() const noexcept {
 
 bool Walker::ground_ready() const noexcept {
   const Impl& w = *impl_;
-  if (w.ground == nullptr || !w.placed) return false;
+  if (!w.walkable || !w.placed) return false;
 #if ENGINE_VIEW_WALK_PHYSICS
   if (w.physical) {
+    // With no terrain there is no ground tile: a held tile under the feet (W303).
+    if (w.ground == nullptr) return w.consumer.covers(w.feet);
     f32 height = 0.0f;
     return w.consumer.ground_height(w.feet, height);
   }
@@ -1343,8 +1409,9 @@ f32 wade_scale(f32 depth) noexcept {
 }
 
 WorldPos Walker::teleport(WorldPos at) {
-  if (impl_->ground != nullptr) ++impl_->stats.teleports;
-  return drop(at);
+  const WorldPos out = drop_at(at, true);
+  if (impl_->walkable && !impl_->refused) ++impl_->stats.teleports;
+  return out;
 }
 
 void Walker::look_ahead(WorldPos camera) {
@@ -1356,7 +1423,7 @@ void Walker::look_ahead(WorldPos camera) {
   }
 #if ENGINE_VIEW_WALK_PHYSICS
   Impl& w = *impl_;
-  if (w.ground == nullptr || !w.physical) return;
+  if (!w.physical) return;  // over a terrain, or on collision alone once made (W303)
   // The drawn ground's time first, as before the ring's update: under a time-lapse nothing is
   // built ahead, and the consumer must know.
   w.consumer.set_ground_time(w.ground_time());
@@ -1396,9 +1463,15 @@ void Walker::forget_landing() noexcept {
     if (set != nullptr) hold(set, k_landing_slot, 0.0, 0.0, -1);
 }
 
-WorldPos Walker::drop(WorldPos camera) {
+WorldPos Walker::drop(WorldPos camera) { return drop_at(camera, false); }
+
+bool Walker::refused() const noexcept { return impl_->refused; }
+
+WorldPos Walker::drop_at(WorldPos camera, bool stay) {
   Impl& w = *impl_;
-  if (w.ground == nullptr) return camera;
+  (void)stay;  // a teleport's: where a refusal leaves the walker (physics only)
+  w.refused = false;
+  if (!w.walkable) return camera;
   ++w.stats.drops;
   // A drop or a teleport stands on ground it may never have read: its reads are the jump's
   // (W239), counted apart from a step's; the region round it is posted for the frames after, and
@@ -1409,6 +1482,19 @@ WorldPos Walker::drop(WorldPos camera) {
   for (const HeldSet* set : {w.own_set, w.drawn_set != w.own_set ? w.drawn_set : nullptr})
     if (set != nullptr) hold(set, k_landing_slot, 0.0, 0.0, -1);
 #if ENGINE_VIEW_WALK_PHYSICS
+  if (w.deferred) {
+    // **The collision of a scene with no terrain, made where the walker is first put down** (W303).
+    w.deferred = false;
+    std::string failed;
+    if (!w.make_collision(*w.scene, failed)) {
+      w.walkable = false;
+      w.collision = "none";
+      w.why = "the scene has no terrain and its collision could not be made (" + failed + ")";
+      ENGINE_LOG_WARN(log_walk, "nothing to walk on", log::field("why", failed));
+      --w.stats.drops;
+      return camera;
+    }
+  }
   if (w.physical) {
     // Every tile round the camera, and its ground as drawn, before anything is looked for; and
     // every prop's proxy in reach, here and at the walk's first tick (`props_now`).
@@ -1428,6 +1514,22 @@ WorldPos Walker::drop(WorldPos camera) {
         w.world.cast_ray(camera + DVec3{0.0, 20000.0, 0.0}, Vec3{0.0f, -40000.0f, 0.0f}, hit,
                          statics)) {
       feet.y = hit.position.y;
+    } else if (w.ground == nullptr) {
+      // **Nothing under it** (W303): no terrain and no collision above or below the place. The
+      // walk is refused there, naming it: a drop leaves the camera flying where it was, a
+      // teleport leaves the walker standing where it stood, its ring put back round its feet.
+      --w.stats.drops;
+      ++w.refusals;
+      w.refused = true;
+      w.refused_at = camera;
+      ENGINE_LOG_WARN(log_walk, "nothing to stand on here: no terrain and no collision under it",
+                      log::field("x", camera.x), log::field("y", camera.y),
+                      log::field("z", camera.z));
+      if (!stay || !w.placed) return camera;
+      w.move_ring(w.feet, true);
+      while (w.consumer.refresh(w.feet, w.params.radius) > 0) {
+      }
+      return eye();
     } else {
       feet.y = static_cast<f64>(w.ground_at(camera.x, camera.z));
     }
@@ -1435,10 +1537,12 @@ WorldPos Walker::drop(WorldPos camera) {
     if (!w.body.valid()) {
       if (w.body.create(w.world, w.character_config(), feet) != physics::Status::Ok) {
         w.physical = false;
-        w.collision = "ground-follow";
-        w.why =
-            "the walker's capsule could not be made from the header's numbers: the walker "
-            "follows the ground";
+        w.collision = w.ground != nullptr ? "ground-follow" : "none";
+        w.why = w.ground != nullptr
+                    ? "the walker's capsule could not be made from the header's numbers: the "
+                      "walker follows the ground"
+                    : "the walker's capsule could not be made from the header's numbers, and the "
+                      "scene has no terrain to follow: there is nothing to walk on";
       }
     } else {
       (void)w.body.teleport(feet);
@@ -1451,6 +1555,13 @@ WorldPos Walker::drop(WorldPos camera) {
     }
   }
 #endif
+  if (w.ground == nullptr) {
+    // No terrain and no physical walker: nothing to follow (only a capsule the header's numbers
+    // cannot make reaches here).
+    w.walkable = false;
+    --w.stats.drops;
+    return camera;
+  }
   w.feet = WorldPos{camera.x, static_cast<f64>(w.ground_at(camera.x, camera.z)), camera.z};
   w.vy = 0.0f;
   w.airborne = false;
@@ -1461,7 +1572,7 @@ WorldPos Walker::drop(WorldPos camera) {
 
 WorldPos Walker::step(const WalkInput& input) {
   Impl& w = *impl_;
-  if (w.ground == nullptr || !w.placed) return eye();
+  if (!w.walkable || !w.placed) return eye();
   struct Step {
     WalkTiming& into;
     i64 start = time::monotonic_ns();
@@ -1578,6 +1689,26 @@ JsonValue Walker::summary_json() const {
   out.set("sprint_scale", JsonValue(w.sprint_scale));
   out.set("max_ground_error_m", JsonValue(w.stats.max_ground_error_m));
   out.set("hash", hex16(w.stats.hash));
+  if (w.walkable && w.ground == nullptr) {
+    // **What the terrain's readers answer without one** (W303; apps.md, "A scene with no terrain"),
+    // by name: no number stands in for a ground that is not there.
+    out.set("max_ground_error_m", JsonValue());
+    JsonValue none = JsonValue::object();
+    none.set("ground_error", "none: there is no drawn ground to hold the collision against");
+    none.set("ground_height", "none: a game's ground_height answers Unsupported");
+    none.set("wading", "not asked: a depth is measured to the terrain, and there is none");
+    none.set("ground_follow", "none: with no physics there is nothing to follow");
+    out.set("without_terrain", std::move(none));
+  }
+  if (w.refusals > 0) {
+    // The drops and teleports refused for nothing under them, and the last one's place (W303).
+    out.set("refusals", static_cast<u64>(w.refusals));
+    JsonValue at = JsonValue::array();
+    at.push_back(JsonValue(w.refused_at.x));
+    at.push_back(JsonValue(w.refused_at.y));
+    at.push_back(JsonValue(w.refused_at.z));
+    out.set("refused_at", std::move(at));
+  }
   // Crouching (walk.h): how often, how long, and the stands a ceiling refused.
   JsonValue crouch = JsonValue::object();
   crouch.set("available", w.params.crouch_height > 0.0f);

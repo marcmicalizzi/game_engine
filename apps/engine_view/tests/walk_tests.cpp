@@ -604,6 +604,166 @@ TEST_CASE("walk: walking back and forth over the same ground is the same walk ea
 
 namespace {
 
+// **A scene with no terrain** (W303; apps.md, "A scene with no terrain"): a 20 m floor, its top at
+// y = 0, and north of the start (-z) a stair of six 0.18 m risers on 0.3 m treads, from z = -2,
+// up to a landing 1.26 m high that runs to z = -9.8 — every piece an instance of one 1 m cube
+// declaring a box (scene_collision.md, "How an instance collides"), so the collision is the boxes.
+renderer::SceneData stair_scene() {
+  renderer::SceneData scene;
+  const Vec3 corners[8] = {{-0.5f, -0.5f, -0.5f}, {0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, -0.5f},
+                           {-0.5f, 0.5f, -0.5f},  {-0.5f, -0.5f, 0.5f}, {0.5f, -0.5f, 0.5f},
+                           {0.5f, 0.5f, 0.5f},    {-0.5f, 0.5f, 0.5f}};
+  // Counter-clockwise seen from outside: -z, +z, -x, +x, -y, +y.
+  const u32 faces[36] = {0, 3, 2, 0, 2, 1, 4, 5, 6, 4, 6, 7, 0, 4, 7, 0, 7, 3,
+                         1, 2, 6, 1, 6, 5, 0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2};
+  std::string error;
+  geometry::ClusterLodMesh cube;
+  REQUIRE_MESSAGE(geometry::build_cluster_lod(std::span<const Vec3>(corners, 8),
+                                              std::span<const u32>(faces, 36),
+                                              geometry::ClusterLodOptions{}, cube, &error),
+                  error);
+  REQUIRE_MESSAGE(
+      geometry::merge_cluster_meshes(std::span<const geometry::ClusterLodMesh>(&cube, 1), scene.lod,
+                                     scene.parts, &error),
+      error);
+  scene.mesh_fit.resize(scene.parts.size(), Mat4::identity());
+  u32 first = 0;
+  const auto place = [&](Vec3 at, Vec3 half) {
+    renderer::SceneInstance instance;
+    instance.transform.position = at;
+    gfx::InstanceDesc desc;
+    REQUIRE_MESSAGE(renderer::make_instance(scene, instance, first, desc, &error), error);
+    first += scene.parts[0].cluster_count;
+    scene.instances.push_back(desc);
+    renderer::PropCollider box;
+    box.shape = renderer::PropShape::box;
+    box.half_extents = half;
+    box.center = Vec3{0.0f, half.y, 0.0f};  // standing on its instance's origin
+    scene.colliders.push_back(box);
+    scene.instance_colliders.push_back(static_cast<u16>(scene.colliders.size()));
+  };
+  place(Vec3{0.0f, -1.0f, 0.0f}, Vec3{10.0f, 0.5f, 10.0f});  // the floor, its top at 0
+  for (u32 k = 1; k <= 6; ++k) {
+    const f32 z = -2.0f - 0.3f * (static_cast<f32>(k) - 0.5f);
+    place(Vec3{0.0f, 0.0f, z}, Vec3{1.0f, 0.09f * static_cast<f32>(k), 0.15f});
+  }
+  place(Vec3{0.0f, 0.0f, -6.8f}, Vec3{1.0f, 0.63f, 3.0f});  // the landing, z from -3.8 to -9.8
+  scene.pair_count = first;
+  return scene;
+}
+
+struct Stairs {
+  u64 hash = 0;
+  u64 walker_hash = 0;
+  bool walking = false;
+  WorldPos first{};  // the feet after the first tick
+  WorldPos last{};
+  view::WalkStats stats;
+  JsonValue summary;
+};
+
+// A session over the stair scene from `start`, its `events` to `ticks`; `walker` is started by the
+// caller, which reads what it says before the session runs.
+Stairs climb(view::Walker& walker, WorldPos start, bool walking,
+             std::span<const input::RawEvent> events, u64 ticks) {
+  view::SessionHeader header = walk_header();
+  header.start.position = start;
+  header.start.pitch = 0.0f;
+  header.walking = walking;
+  const input::ActionMap map = view::default_fly_map();  // the session reads it every tick
+  view::FlySession session;
+  session.set_walker(&walker);
+  std::string error;
+  REQUIRE_MESSAGE(session.start(map, header, &error), error);
+  Stairs out;
+  u32 cursor = 0;
+  for (u64 t = 1; t <= ticks; ++t) {
+    cursor = session.run(events, cursor, SimTick{t});
+    if (t == 1) out.first = walker.feet();
+  }
+  out.hash = session.trajectory().hash;
+  out.walker_hash = walker.stats().hash;
+  out.walking = session.walking();
+  out.last = walker.feet();
+  out.stats = walker.stats();
+  out.summary = walker.summary_json();
+  return out;
+}
+
+}  // namespace
+
+TEST_CASE("walk: a scene with no terrain is walked on its collision, up a stair, the same twice") {
+  const renderer::SceneData scene = stair_scene();
+  const input::RawEvent hold_w[] = {key(10, k_key_w, true), key(1450, k_key_w, false)};
+  view::Walker walker;
+  std::string error;
+  REQUIRE_MESSAGE(walker.start(view::WalkParams{}, 240, scene, &error), error);
+  if (std::string(walker.collision()) != "physics") {
+    // A build with no physics has nothing to follow without a terrain, and says so.
+    CHECK_FALSE(walker.available());
+    CHECK(walker.why().find("nothing to walk on") != std::string::npos);
+    return;
+  }
+  CHECK(walker.available());
+  CHECK_FALSE(walker.player());  // nobody stands yet: the collision is made at the first drop
+  CHECK(walker.why().find("no terrain") != std::string::npos);
+  // `--walk` from 5 m over the floor, W held six seconds north: 9 m at a walk, up the stair.
+  const Stairs a = climb(walker, WorldPos{0.0, 5.0, 3.0}, true, hold_w, 1500);
+  MESSAGE("first feet y " << a.first.y << ", last (" << a.last.x << ", " << a.last.y << ", "
+                          << a.last.z << "), climbed " << a.stats.climb_m << " m, walked "
+                          << a.stats.distance_m << " m, hash " << a.hash << ", walker "
+                          << a.walker_hash);
+  CHECK(a.walking);
+  CHECK_FALSE(walker.refused());
+  CHECK(walker.player());
+  CHECK(walker.ground_ready());
+  CHECK(std::fabs(a.first.y) < 0.05);        // on the floor's top
+  CHECK(std::fabs(a.last.y - 1.26) < 0.05);  // on the landing
+  CHECK(a.last.z < -4.5);                    // past the stair's last riser
+  CHECK(a.stats.climb_m > 1.2);
+  CHECK(a.summary.find("max_ground_error_m")->is_null());  // no drawn ground: no number
+  CHECK(a.summary.find("without_terrain") != nullptr);
+  CHECK(a.summary.find("refusals") == nullptr);
+  // The same events again over a new walker: the same camera at every tick and the same walker.
+  view::Walker again;
+  REQUIRE_MESSAGE(again.start(view::WalkParams{}, 240, scene, &error), error);
+  const Stairs b = climb(again, WorldPos{0.0, 5.0, 3.0}, true, hold_w, 1500);
+  CHECK(a.hash == b.hash);
+  CHECK(a.walker_hash == b.walker_hash);
+  CHECK(b.last.z == a.last.z);
+}
+
+TEST_CASE("walk: with no terrain, a start over nothing is refused by its place and flies") {
+  const renderer::SceneData scene = stair_scene();
+  view::Walker walker;
+  std::string error;
+  REQUIRE_MESSAGE(walker.start(view::WalkParams{}, 240, scene, &error), error);
+  if (std::string(walker.collision()) != "physics") {
+    CHECK_FALSE(walker.available());
+    return;
+  }
+  // `--walk` 40 m east of the floor's edge, then F pressed there: nothing under either.
+  const input::RawEvent press_f[] = {key(5, k_key_f, true), key(7, k_key_f, false)};
+  const Stairs s = climb(walker, WorldPos{50.0, 5.0, 0.0}, true, press_f, 60);
+  CHECK_FALSE(s.walking);
+  CHECK(walker.refused());
+  CHECK_FALSE(walker.player());
+  CHECK(s.stats.drops == 0);
+  const JsonValue* refusals = s.summary.find("refusals");
+  REQUIRE(refusals != nullptr);
+  u64 count = 0;
+  CHECK(refusals->get_u64(count));
+  CHECK(count == 2);  // the start and the F
+  const JsonValue* at = s.summary.find("refused_at");
+  REQUIRE(at != nullptr);
+  f64 x = 0.0;
+  REQUIRE(at->size() == 3);
+  CHECK((*at)[usize{0}].get_f64(x));
+  CHECK(x == 50.0);
+}
+
+namespace {
+
 // Water deepening eastwards from x = 2 at half a metre a metre: the chest's 1.4 m at x = 4.8.
 f32 shelving(const void*, WorldPos at) noexcept {
   return std::max(0.0f, 0.5f * (static_cast<f32>(at.x) - 2.0f));

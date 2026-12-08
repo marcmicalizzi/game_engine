@@ -349,8 +349,10 @@ class Walker {
   Walker& operator=(const Walker&) = delete;
 
   // Over `scene`'s terrain, and its placements where the build collides with them, stepping at
-  // `tick_hz`. `scene` must outlive the walker. A scene with no terrain cannot be walked:
-  // `available()` is false and says why, and nothing else here is called. False with `error` only
+  // `tick_hz`. `scene` must outlive the walker. **A scene with no terrain** (W303; apps.md, "A
+  // scene with no terrain") is walked on its collision alone where the build has physics and
+  // something in it collides, that collision made at the first drop; otherwise `available()` is
+  // false and says why, and nothing else here is called. False with `error` only
   // for a collision that cannot be made (a generator the build does not carry). `tiles`: the tile
   // source the renderer draws the world's tiles from, when it does, which the collision's ground is
   // then made of (renderer.md, "The ground from the world's tiles"): what is walked on is what is
@@ -360,8 +362,12 @@ class Walker {
              std::string* error, const scene_gen::TileSource* tiles = nullptr,
              const scene_collision::ProxySource* proxies = nullptr);
   bool available() const noexcept;
-  // "physics" or "ground-follow" (or "none" before `start` or without a terrain), and the sentence
-  // saying why a walker is not the physical one.
+  // **Whether there is a player to wait for** (apps.md, "--startup-trace"): `available()` over a
+  // terrain, and on a scene with no terrain once the walker has been put down, so a session there
+  // that only flies is ready as it always was.
+  bool player() const noexcept;
+  // "physics" or "ground-follow" (or "none" before `start` or with nothing to walk on), and the
+  // sentence saying why a walker is not the physical one.
   const char* collision() const noexcept;
   const std::string& why() const noexcept;
   const WalkParams& params() const noexcept;
@@ -424,8 +430,11 @@ class Walker {
   // maxima started again: a frame record's own (`WalkProbe`).
   void take_max_ns(i64& step, i64& query) noexcept;
   // A switch to walking: the feet on the ground under `camera` — the highest surface below it, or
-  // the ground's own height where there is none — and the eye returned.
+  // the ground's own height where there is none — and the eye returned. **With no terrain and
+  // nothing under it** (W303) the drop is refused: `refused()` says so, the camera is returned as
+  // it was and the walker is not put down; a teleport refused leaves the walker where it stood.
   WorldPos drop(WorldPos camera);
+  bool refused() const noexcept;  // the last drop or teleport found nothing to stand on
   // **Whether a jump's ground is here** (W239; tileset.md, "A jump waits for its ground"): posts
   // the landing round `at` to both sets' read-ahead (slot 3, the larger of `walk.ground.ahead_m`
   // and the collision ring's reach) and answers whether every tile of it is resident now. True at
@@ -518,6 +527,7 @@ class Walker {
   JsonValue summary_json() const;
 
  private:
+  WorldPos drop_at(WorldPos at, bool stay);
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };
