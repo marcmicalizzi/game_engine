@@ -1455,3 +1455,25 @@ wraps (its words fall from 255 to a few tens between points, not to bare ground)
 of four classes now draws a beneath 28 of its 34 edges and its edges from b and c, where G278 drew
 them from d, and the four forms' inner ring has no edge left and is back at G272's pin. The far
 ring's pin did not move.
+
+**What the pictures show** (2026-12-07, 22:40 to 22:56: the walked short sod, `g257-habit`, at the
+owner's settings and 15 h, the three poses of batch 87's look, 150 frames each, batch 87's gated
+binary against this change's, one `--ddc` root and one material pack). From the blob's stand
+(-18, 1.7, -2) facing (-18, 0.2, -12) the gated binary draws four bare wedges of soil at the
+disc's cut corners, two a side; this change draws the blob an even thin cover out to its outline,
+and 0.22 % of the picture's pixels differ by more than 24 of 255, every one in the blob's band.
+From the trail's standing view (6, 1.7, 8) the trail's edge is unchanged: 578 pixels (0.01 %)
+differ, all at the far blob under the birches. From above (20, 5, -15) no pixel differs by more
+than 24.
+
+**What it costs.** On the walked meadow from the walker's stand (the owner's settings at 3840 x
+2160, 15 h, 300 frames three times in one process a flight, both sides copied-out release
+binaries, one `--ddc` root and one material pack), 2026-12-07 23:57 to 2026-12-08 00:28: three
+interleaved pairs, batch 87's gated binary against this change, each flight under the machine's
+lock with other rows' builds, tests and flights queued beside it (the CPU 19 to 71 % busy at the
+starts, 25 to 26 GB free physical). The cell grid places 60 more instances in that view (6,535 to
+6,595: the covers beneath the blob's and the field's edges) and the frame names 0.46 % more
+visible pairs (235,000 to 236,089). The GPU span's medians read 15.91, 15.83 and 15.88 ms before
+and 16.10, 15.97 and 15.68 after, +0.19, +0.14 and -0.20 a pair: no difference past the spread,
+an upper bound beside the others' work. The board drew 428 to 433 W on both sides (its busy
+median over each flight). The bounce's level was not read (no zones in these records).
