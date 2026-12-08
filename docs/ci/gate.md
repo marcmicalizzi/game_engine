@@ -505,8 +505,9 @@ its cycles. A quarter of the instants fall between frames (the frame thread's ga
 (its slot's binary, 2026-12-01 at 22:23 to 22:55, beside 69 to 82 % of others' CPU); the first gate's
 step (b82, 2026-12-02 at six, main's code, its own quiet check); and three the coordinator flew
 through the gate's own command that night on a machine the step's own check called quiet (21:42, 21:45 and 21:49, the gate
-worktree at main's code, read from their `occupancy.json` alone). Every figure the median over a
-flight's 1,317 to 1,466 frames, the tie checked by the labels in each:
+worktree at main's code, read from their `occupancy.json` alone). A zone's milliseconds are its time
+over the read window divided by the window's 1,317 to 1,466 frames, a mean; its shares are medians
+over the window's instants; the tie checked by the labels in each:
 
 zone | ms: T260 ×3 / b82 / quiet ×3 | SM issue % | warps in flight %
 ---|---|---|---
@@ -565,6 +566,29 @@ not settle it. What would: the card's clocks beside each flight (`clocks.sm`, `c
 board-power sampler does not read), and three flights at each of two hours with nothing else resident
 on the card, so a session's shift is told from a binary's. Refit the limits when a binary moves a pass
 on purpose, with the flights that show it, in the commit that moves it.
+
+**The first red, and what it was** (gate b88, 2026-12-08; roadmap T327). `accumulate` read 1.040 ms
+over its 1.034 on a flight its summary called quiet (issue 39 % against 41, warps 41 % against 42),
+with every other step green. The batch had not touched the pass, neither its shader nor its code,
+and over the flight's 4,323 frame records its **median** was 0.779 ms against 0.776 in gate b87's
+flight. The limit judges the window's mean, and two things move that mean and leave the median:
+
+- **Two runs of slow frames early in a flight**: about 105 frames near 2 ms from two and a half
+  to three seconds after the first frame and about 170 near 1.1 ms 2.4 s later, in the first repeat
+  of gates b85b to b88's flights (the third of b85's) and of four flights flown without the profiler.
+- **A state a flight is in or is not**, in which between a fifth and a third of the frames, singly,
+  take the pass 0.95 to 1.25 ms with the other zones no slower on that frame. Gates b85b and b88
+  were in it (667 and 698 single slow frames a flight), b85 and b87 were not (22 and 107); b85 and
+  b85b flew three hours apart on one day and read 0.769 and 1.011 ms.
+
+The same hour, batch 87's kept binary and the gated tip's flew the flight without the profiler,
+main, tip, tip, main, both copied out and on one scratch `--ddc` root after a flight each to fill
+it (the card 3 to 5 % busy before each, 411 to 418 W in flight): the pass's median 0.784, 0.771,
+0.779 and 0.783 ms, the first repeat's mean 1.002, 0.987, 0.996 and 0.978, and all four in the
+state. So a session's state that main's binary shared passed the limit, as "Between sessions it is
+not" above says one would, and the merge past it was the owner's, by hand. What the step lacks is
+what the budgets have: a pair against the kept binary before an over is read (T327). What the two
+runs and the state are is R341's.
 
 The budgets' watts are a recorded column too (T259): `budgets.board_power` carries each run's
 `BoardPower` block from the flight's `report.json` (the end flight's for the runs flown again),
