@@ -541,6 +541,14 @@ tunables::Int gi_cache_mib{
     "The world-space cache's size in MiB, made once at load: 32 bytes a cell, a power of two of "
     "cells and a 4-byte key each, and a 64-byte header (renderer.md, Indirect light: the "
     "world-space cache; read at load)"};
+// A diagnostic (R331; frame-waits-on-the-card.md §14): the cache made after a pad buffer of this
+// many MiB, held as long as the cache, so the cache's pages lie elsewhere with nothing else of it
+// changed. 0, the default, makes none, and the load is the one it was.
+tunables::Int gi_cache_pad_mib{
+    "renderer.gi.cache_pad_mib", 0, 0, 4096,
+    "A diagnostic: a device-local pad of this many MiB made just before the world-space cache and "
+    "kept as long as it, to move the cache's place in memory; 0 makes none (frame-waits-on-the-"
+    "card.md section 14; read at load)"};
 // Two million rays: R127's primary trace on the forest is 15.4 ms for 24.9 million at full width,
 // so about 1.2 ms of traversal if these cost what those do; one pixel in every stride is sampled.
 tunables::Int gi_rays_per_frame{
@@ -1206,6 +1214,7 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   // traces the shadow rays' query, so it needs them.
   out.gi_mode = out.shadows && !out.direct ? gi_mode.get() : GiMode::Off;
   out.gi_cache_bytes = static_cast<u64>(gi_cache_mib.get()) << 20;
+  out.gi_cache_pad_bytes = static_cast<u64>(gi_cache_pad_mib.get()) << 20;
   out.gi_rays_per_frame = static_cast<u32>(gi_rays_per_frame.get());
   out.gi_cell_scale = static_cast<f32>(gi_cell_scale.get());
   out.gi_log = gi_log.get();

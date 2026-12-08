@@ -1065,12 +1065,24 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   // frame allocates for it; its first frame's fold clears it.
   if (pipelines_.gi_sample.pipeline.valid()) {
     gi_count_ = gfx::gi_cell_count(resolved_.gi_cache_bytes);
+    // R331's diagnostic: a pad first, so the cache's allocation follows it (frame-waits-on-the-
+    // card.md §14); with `renderer.gi.cache_pad_mib` 0 nothing is made and the load is as it was.
+    if (resolved_.gi_cache_pad_bytes > 0 &&
+        !gfx::create_buffer(device, resolved_.gi_cache_pad_bytes, gfx::BufferUsage::Storage, false,
+                            gi_pad_, error)) {
+      destroy();
+      return false;
+    }
     if (!gfx::create_buffer(device, gfx::gi_buffer_bytes(gi_count_, resolved_.gi_guide),
                             gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress,
                             false, gi_cache_, error)) {
       destroy();
       return false;
     }
+    // Where the cache lies, so a flight's level can be read beside it (R331).
+    ENGINE_LOG_INFO(log_renderer, "gi cache made", log::field("cells", u64{gi_count_}),
+                    log::field("bytes", gi_cache_.size), log::field("address", gi_cache_.address),
+                    log::field("pad_bytes", resolved_.gi_cache_pad_bytes));
     gi_reset_ = true;
     // The crowns' priors (stage 7): each mesh's own shade, from its own leaves, once.
     // Measured by the scene at its upload (T138), so a host that released the float positions
@@ -2053,6 +2065,7 @@ void SceneRenderer::destroy() noexcept {
   sky_params_address_ = 0;
   destroy_shadow_maps();
   gfx::destroy_buffer(device, gi_cache_);
+  gfx::destroy_buffer(device, gi_pad_);
   gfx::destroy_buffer(device, gi_crowns_);
   gi_crown_count_ = 0;
   gfx::destroy_buffer(device, sky_facing_);

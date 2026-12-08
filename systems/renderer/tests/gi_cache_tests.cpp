@@ -1355,6 +1355,37 @@ TEST_CASE("gi cache: a scene moved by whole cells draws the same bytes with the 
   }
 }
 
+// R331's diagnostic (frame-waits-on-the-card.md §14): `renderer.gi.cache_pad_mib` makes one buffer
+// more at the load, just before the cache, and moves nothing in the picture; at 0 it makes none.
+// The pad's load is put between two loads without it, and compared with the second, so a buffer
+// made once by whichever load came first is not counted as the pad's.
+TEST_CASE("gi cache: a pad before the cache is one buffer more at the load and the same bytes") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("gi cache unavailable here: " << gpu.why);
+    return;
+  }
+  const test::TempDir tmp("engine_gi_pad");
+  const Fixture fixture = field_fixture(tmp.native(), WorldPos{});
+  const ScopedTunable mode("renderer.gi.mode", "bounce");
+  const char* pads[] = {"0", "3", "0"};
+  u64 made[3] = {0, 0, 0};
+  CapturedFrame shots[3];
+  for (u32 i = 0; i < 3; ++i) {
+    const ScopedTunable pad("renderer.gi.cache_pad_mib", pads[i]);
+    const u64 before = gfx::buffers_created_on_thread();
+    Rig rig;
+    REQUIRE_MESSAGE(rig.build(gpu.device, fixture.desc, false), rig.error);
+    made[i] = gfx::buffers_created_on_thread() - before;
+    REQUIRE_MESSAGE(capture_after(rig, fixture.camera, 12, shots[i]), rig.error);
+  }
+  MESSAGE("buffers at the load: " << made[0] << " without a pad, " << made[1] << " with 3 MiB, "
+                                  << made[2] << " without again");
+  CHECK(made[1] == made[2] + 1);
+  CHECK(bytes_apart(shots[0], shots[1]) == 0);
+  CHECK(bytes_apart(shots[2], shots[1]) == 0);
+}
+
 TEST_CASE("gi cache: the frames with the cache on make no buffer and allocate as the mode off") {
   Gpu gpu;
   if (!gpu.ok) {

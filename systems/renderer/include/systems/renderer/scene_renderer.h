@@ -1464,6 +1464,10 @@ class SceneRenderer {
   // cache"): its cells, made once at load where `renderer.gi.mode` is on (`resolved_.gi_mode`) and
   // never by a frame; the first frame that records its passes clears it (`gi_reset_`).
   gfx::BufferResource gi_cache_;
+  // A diagnostic (R331): the pad made just before the cache under `renderer.gi.cache_pad_mib`, held
+  // as long as the cache so the cache's pages lie elsewhere; nothing reads it, and with the
+  // tunable 0 (the default) there is none.
+  gfx::BufferResource gi_pad_;
   u32 gi_count_ = 0;
   // The crowns' priors (crown_priors.h; renderer.md, "Indirect light", "Stage 7"): one record a
   // mesh and the grids behind them, made once at load beside the cache where a mesh has a crown.
