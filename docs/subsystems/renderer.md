@@ -3209,6 +3209,7 @@ water"). The plain modules do not have it, so a frame with no water is the bytes
 filled unevenly enough to turn 2,600 inserts a frame away, and many more on a turn, below), made once at load and never by a frame (`gi cache: the frames with the cache on
 make no buffer and allocate as the mode off`). The mode is `off` without traced shadows, whose query
 the sample pass is. `ResolveParams` grew two rows, 496 to 528 bytes (544 with S97's wet-band row after them).
+A diagnostic, `renderer.gi.cache_pad_mib` (0), makes a device-local pad just before it, which moved its device address by the pad where both were allocations of their own and not at 2 MiB; where the allocator puts either is not fixed ([frame waits §14](../experiments/frame-waits-on-the-card.md#14-the-caches-size-and-place-against-the-two-levels-r331-batch-88-2026-12-07)).
 
 **What it buys, judged by the reference tracer** at one bounce — direct light plus the environment
 through the scene's real visibility, which is what stage 1a estimates — at 128×128 after 64 frames

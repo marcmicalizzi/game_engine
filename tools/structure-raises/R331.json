@@ -1,10 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R331",
-  "reason": "R331's section 14 of frame-waits-on-the-card.md: the bounce's two levels against the cache's size and place, and against the rays a frame, measured on the grove",
+  "reason": "R331's section 14 of frame-waits-on-the-card.md (the bounce's two levels against the cache's size and place, and the reader's corrections), and renderer.md's line for the diagnostic renderer.gi.cache_pad_mib",
   "date": "2026-12-08",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/experiments/frame-waits-on-the-card.md": 8524
+    "page:docs/subsystems/renderer.md": 376,
+    "page:docs/experiments/frame-waits-on-the-card.md": 10706
   }
 }
