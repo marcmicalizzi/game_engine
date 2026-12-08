@@ -2682,6 +2682,18 @@ bool prepare_water_channels(JsonValue& value, schema::ReadContext& ctx, void* wi
   return ok;
 }
 
+// The file's `live_water`, read as a tree before it is mapped (W252): since `Scene` version 16 a
+// list of areas; one object is version 15's one block, read as a list of one. A scene stores no
+// version, so the block's shape says which it is (water_live.md, "A mixed area").
+bool prepare_live_water(JsonValue& value, schema::ReadContext&, void*) {
+  if (value.is_object()) {
+    JsonValue list = JsonValue::array();
+    list.push_back(std::move(value));
+    value = std::move(list);
+  }
+  return true;
+}
+
 // A declared body (`engine.scene.PropCollision`): a prop's (P45) and, since `Instance` version 5,
 // an instance's (W206). False for a box that is not one: a half extent at or under zero, or a
 // number that is not finite.
@@ -2738,9 +2750,10 @@ bool read_scene_text(std::string_view text, const std::string& path, bool withou
   // straight from the text, with no tree of the whole file (D40; core/schema/json_text.h): a forest
   // staging's file is 172 MB, and the tree path's verdicts are kept word for word.
   bool without = without_water_channels;
-  const schema::TreeField channels{"water_channels", &prepare_water_channels, &without};
+  const schema::TreeField trees[2] = {{"water_channels", &prepare_water_channels, &without},
+                                      {"live_water", &prepare_live_water, nullptr}};
   schema::TextReadOptions options;
-  options.tree_fields = std::span<const schema::TreeField>(&channels, 1);
+  options.tree_fields = std::span<const schema::TreeField>(trees, 2);
   // **Strictly** (C64; renderer.md, "Content classes at load"): a key given twice anywhere refuses
   // the file, naming the key, because the parser's ordinary rule (the last one wins) would let a
   // text merge or an append lose an instance's raise, or anything else the file says.
@@ -2777,6 +2790,8 @@ bool read_scene_props(const std::string& path, Vector<SceneProp>& out, std::stri
   JsonParseResult parsed;
   schema::TextReadOptions strict;  // the same strict grammar as `read_scene_text` (C64)
   strict.parse.refuse_duplicate_keys = true;
+  const schema::TreeField live{"live_water", &prepare_live_water, nullptr};  // W252
+  strict.tree_fields = std::span<const schema::TreeField>(&live, 1);
   const bool read = schema::read_json_text(file, text, ctx, parsed, strict);
   if (!parsed.ok) {
     error = std::string(path) + ":" + std::to_string(parsed.line) + ": " + parsed.message;
@@ -3561,9 +3576,15 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
   }
   profiling::TraceStage water_stage("water");
   // R266: a host running the live domain claims the baked body it starts from (scene_water.h).
-  const bool claims = options.live_water && file.live_water.has_value() &&
-                      file.live_water->tier == scene::LiveWaterTier::Live;
-  const std::string_view claimed = claims ? std::string_view(file.live_water->start_body) : "";
+  // W252: the first area whose tier is `Live` (the host runs one; a mixed area names no body).
+  std::string_view claimed;
+  if (options.live_water) {
+    for (const scene::LiveWater& area : file.live_water)
+      if (area.tier == scene::LiveWaterTier::Live) {
+        claimed = area.start_body;
+        break;
+      }
+  }
   if (!read_scene_water(file, path, dir, ground, claimed, out, error)) return false;  // water.md
   if (!read_scene_water_channels(file, path, dir, ground, out, error)) return false;  // S96
   water_stage.end();

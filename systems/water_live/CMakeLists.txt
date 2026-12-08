@@ -19,7 +19,7 @@ engine_shaders(NAME water_live SOURCES shaders/water_step.slang FLAGS -fp-mode p
 
 engine_module(NAME water_live LAYER systems OPTIONAL
   DEPS base containers math gfx sim schemas water_state
-  SOURCES src/water_live.cpp src/live_water.cpp)
+  SOURCES src/water_live.cpp src/live_water.cpp src/mixed_area.cpp)
 if(TARGET engine_water_live AND TARGET engine_shaders_water_live)
   target_link_libraries(engine_water_live PRIVATE engine_shaders_water_live)
 endif()
@@ -30,11 +30,12 @@ engine_module_tests(NAME water_live
     tests/live_water_device_tests.cpp tests/size_table.cpp tests/live_water_meets_tests.cpp
     tests/live_front_tests.cpp tests/live_front_device_tests.cpp
     tests/water_live_edge_device_tests.cpp tests/riser_device_tests.cpp
+    tests/mixed_area_tests.cpp tests/mixed_area_device_tests.cpp
   # scene_gen: the drawn front's measurement (W250, tests/live_front.h) makes the hollow's ground
   # from its ridges and basins, the waves' own arithmetic.
   DEPS scene_gen
   DEVICE_FILES water_live_device_tests.cpp live_water_device_tests.cpp live_front_device_tests.cpp
-    water_live_edge_device_tests.cpp riser_device_tests.cpp)
+    water_live_edge_device_tests.cpp riser_device_tests.cpp mixed_area_device_tests.cpp)
 # The SPIR-V case reads the embedded module, and the device cases hold it to the reference.
 if(TARGET engine_water_live_tests AND TARGET engine_shaders_water_live)
   target_link_libraries(engine_water_live_tests PRIVATE engine_shaders_water_live)

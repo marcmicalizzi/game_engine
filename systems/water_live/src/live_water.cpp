@@ -4,6 +4,7 @@
 #include <systems/water_live/live_water.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -318,6 +319,7 @@ bool check_baked_water(const scene::LiveWater& block, const DomainWaters& waters
       charge(by_water, true, 0, std::string(), asked - channels_before, channels_start);
   };
   for (u32 k = 0; k < static_cast<u32>(waters.channels.size()); ++k) {
+    if (k == waters.claimed_channel) continue;  // W252: a mixed area's reach, claimed
     const scene::WaterChannel& channel = waters.channels[k];
     const std::string sentence = who + " and the baked water channel \"" + channel.name +
                                  "\" cover the same ground: a channel inside a live domain is a "
@@ -606,7 +608,7 @@ bool domain_from_block(const scene::LiveWater& block, DomainDesc& out, std::stri
   if (out.live && waters != nullptr) {
     edge_inflows(block, waters->channels, out.inflows);
     for (const EdgeInflow& in : out.inflows) {
-      if (!in.taken) continue;  // through an open edge: listed, no source
+      if (!in.taken || in.index == waters->claimed_channel) continue;  // open edge; W252's reach
       if (out.source_m_per_s.empty()) out.source_m_per_s.resize(cells, 0.0);
       const f64 rate = in.discharge_m3s / (static_cast<f64>(in.last - in.first + 1) * cell * cell);
       for (u32 i = in.first; i <= in.last; ++i) {
@@ -770,12 +772,23 @@ bool LiveWater::create(const gfx::Device& device, const DomainDesc& domain,
   config.edges = domain.edges;  // walls unless the block opened them (W211)
   const u32 cells = config.nx * config.ny;
   if (domain.bed_m.size() != cells || domain.depth_m.size() != cells ||
-      (!domain.source_m_per_s.empty() && domain.source_m_per_s.size() != cells))
+      (!domain.source_m_per_s.empty() && domain.source_m_per_s.size() != cells) ||
+      (!domain.hu_m2s.empty() && domain.hu_m2s.size() != cells) ||
+      domain.hv_m2s.size() != domain.hu_m2s.size())
     return fail(error, "water_live: a domain whose bed, water or sources do not fit its grid");
   if (!step_.create(device, config, options_.step, error)) return false;
   device_ = &device;
   Vector<f64> zero;
   zero.resize(cells, 0.0);
+  // W252: a mixed area's start moves along its reach; every other domain's is at rest.
+  const bool moving = !domain.hu_m2s.empty();
+  const f64* hu = moving ? domain.hu_m2s.data() : zero.data();
+  const f64* hv = moving ? domain.hv_m2s.data() : zero.data();
+  std::array<f64, water_state::k_edge_count> edge_q{}, edge_level{};
+  for (u32 e = 0; e < water_state::k_edge_count; ++e) {
+    edge_q[e] = domain.edge_discharge_m3s[e];
+    edge_level[e] = domain.edge_level_m[e];
+  }
   Vector<f64> manning;
   if (domain.manning > 0.0) manning.resize(cells, domain.manning);
   // The sources with the compensated remainder, the frame step's one form ("Sources", above): a
@@ -786,8 +799,8 @@ bool LiveWater::create(const gfx::Device& device, const DomainDesc& domain,
       !step_.set_manning({manning.data(), manning.size()}, error) ||
       !step_.set_source({domain.source_m_per_s.data(), domain.source_m_per_s.size()}, 1,
                         !domain.source_m_per_s.empty(), error) ||
-      !step_.write_state({domain.depth_m.data(), cells}, {zero.data(), cells}, {zero.data(), cells},
-                         error)) {
+      !step_.set_edges(edge_q, edge_level, domain.grid.origin.y, error) ||
+      !step_.write_state({domain.depth_m.data(), cells}, {hu, cells}, {hv, cells}, error)) {
     destroy();
     return false;
   }
@@ -805,6 +818,16 @@ bool LiveWater::create(const gfx::Device& device, const DomainDesc& domain,
   start_depth_.resize(cells, 0.0);
   for (u32 i = 0; i < cells; ++i)
     start_depth_[i] = domain.depth_m[i];
+  start_hu_.clear();
+  start_hv_.clear();
+  if (moving) {
+    start_hu_.resize(cells, 0.0);
+    start_hv_.resize(cells, 0.0);
+    for (u32 i = 0; i < cells; ++i) {
+      start_hu_[i] = domain.hu_m2s[i];
+      start_hv_[i] = domain.hv_m2s[i];
+    }
+  }
   zeros_ = std::move(zero);
   discharge_m3s_ = domain.discharge_m3s;
   edges_ = domain.edges;
@@ -815,8 +838,10 @@ bool LiveWater::restart(std::string* error) {
   if (!stepping()) return fail(error, "water_live: no domain");
   const u32 cells = step_.cell_count();
   step_.set_current_copy(committed_copy_);
-  if (!step_.write_state({start_depth_.data(), cells}, {zeros_.data(), cells},
-                         {zeros_.data(), cells}, error))
+  const bool moving = !start_hu_.empty();  // W252
+  if (!step_.write_state({start_depth_.data(), cells},
+                         {moving ? start_hu_.data() : zeros_.data(), cells},
+                         {moving ? start_hv_.data() : zeros_.data(), cells}, error))
     return false;
   owed_.empty();
   armed_count_ = 0;

@@ -83,8 +83,8 @@ std::string meets_scene(f64 size_z, const char* edges, const char* channels = ""
     "discharge_m3s": [0.2, 0.2, 0.2], "speed_mps": [0.5, 0.5, 0.5],
     "froude": [0.357, 0.357, 0.357], "wet_left_m": [1, 1, 1], "wet_right_m": [1, 1, 1],
     "flags": [0, 0, 0]}%s],
-  "live_water": {"name": "pool", "tier": "Live", "origin": [-6, -0.5, -2],
-    "size": [12, %.2f], "cell_m": 0.25, "manning": 0.04, "bed_from_ground": true%s}})",
+  "live_water": [{"name": "pool", "tier": "Live", "origin": [-6, -0.5, -2],
+    "size": [12, %.2f], "cell_m": 0.25, "manning": 0.04, "bed_from_ground": true%s}]})",
                 channels, size_z, edges);
   return text;
 }
@@ -97,8 +97,8 @@ std::string waters_scene(f64 size_z, const char* waters, const char* terrain = "
   std::snprintf(text, sizeof text,
                 R"({"format": "engine.scene.v1", "name": "live water meets baked water",
   "terrain": {"size": 161, "extent": 40, "seed": 1, "dune_height": 0, "dune_wavelength": 40%s}%s,
-  "live_water": {"name": "pool", "tier": "Live", "origin": [-6, -1, -2],
-    "size": [12, %.2f], "cell_m": 0.25, "manning": 0.04, "bed_from_ground": true}})",
+  "live_water": [{"name": "pool", "tier": "Live", "origin": [-6, -1, -2],
+    "size": [12, %.2f], "cell_m": 0.25, "manning": 0.04, "bed_from_ground": true}]})",
                 terrain, waters, size_z);
   return text;
 }
@@ -208,9 +208,9 @@ std::string split_scene(f64& lake_zmax, bool bed_from_ground = false) {
     append_channel(t, name, short_one, 0.4, 1.5);
   }
   t += R"(],
-  "live_water": {"name": "pool", "tier": "Live", "origin": [0, -1, 0], "size": [32, 25],
+  "live_water": [{"name": "pool", "tier": "Live", "origin": [0, -1, 0], "size": [32, 25],
     "cell_m": 0.25, "manning": 0.04)";
-  t += bed_from_ground ? R"(, "bed_from_ground": true}})" : "}}";
+  t += bed_from_ground ? R"(, "bed_from_ground": true}]})" : "}]}";
   return t;
 }
 

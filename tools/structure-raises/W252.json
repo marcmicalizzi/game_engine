@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W252",
+  "reason": "W252: the mixed area (ADR-0083 decisions 1, 2, 4 and 5) is a new section of the water_live page, the list of areas, the reach, its cut, edges and start, and what the cases hold",
+  "date": "2026-12-07",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/water_live.md": 7564,
+    "page:docs/subsystems/water_state.md": -36
+  }
+}

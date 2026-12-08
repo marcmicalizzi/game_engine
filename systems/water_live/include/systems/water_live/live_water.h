@@ -124,7 +124,14 @@ struct DomainDesc {
   f64 manning = 0.0;
   Vector<f64> bed_m;
   Vector<f64> depth_m;
+  // W252: the momenta at tick 0, m^2/s along world x and z (a mixed area's reach); empty: at rest.
+  Vector<f64> hu_m2s;
+  Vector<f64> hv_m2s;
   water_state::Edges edges{};  // walls unless the block opens them
+  // W252: what each baked edge imposes (W251), in `EdgeSide` order: a flux edge's discharge in,
+  // m^3/s, and a stage edge's level, a world height. Read only for an edge of that kind.
+  f64 edge_discharge_m3s[4] = {};
+  f64 edge_level_m[4] = {};
   Vector<f64> source_m_per_s;  // empty: no source
   f64 discharge_m3s = 0.0;     // the sources' sum, as the block gives it
   bool bed_from_ground = false;
@@ -168,6 +175,9 @@ struct DomainWaters {
   std::span<const scene::WaterBody> bodies;
   std::span<const scene::WaterChannel> channels;
   BakedDrawn drawn{};
+  /// W252: the channel a mixed area's reach is (its index in `channels`), claimed and not judged by
+  /// the rule beside baked water, nor taken as a stream that runs in; ~0u: none.
+  u32 claimed_channel = ~0u;
 };
 
 /// The scene's block (`engine.scene.LiveWater`) to a domain: the bed a flat floor at the datum, or
@@ -382,6 +392,8 @@ class LiveWater {
   f64 discharge_m3s_ = 0.0;
   water_state::Edges edges_{};
   Vector<f64> start_depth_;  // the water at tick 0, kept for restart
+  Vector<f64> start_hu_;     // W252: its momenta, or empty (at rest: `zeros_`)
+  Vector<f64> start_hv_;
   Vector<f64> zeros_;
   f64 world_rate_ = 1.0;
   OwedTicks owed_;

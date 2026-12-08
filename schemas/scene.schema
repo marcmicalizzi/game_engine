@@ -2226,11 +2226,17 @@ struct Georeference @version(1) {
   unit_m: f64 = 1
 }
 
-/// Whether a live domain steps (ADR-0080 decision 4 and the owner's sixth: baked is the default for
-/// every scene that says nothing). `Baked`: the domain is carried and nothing steps.
+/// The highest tier an area of live water allows (ADR-0080 decision 4 and the owner's sixth: baked
+/// is the default for every scene that says nothing; ADR-0083 decision 1). `Baked`: the area is
+/// carried and nothing steps. `Live`: the area's water steps, awake whole. `Mixed` (read from
+/// `LiveWater` version 3, W252): baked water is drawn everywhere and the state runs where it is
+/// woken, its water found from the baked answer inside the area, not named (a channel's live reach
+/// from its stations; docs/subsystems/water_live.md, "A mixed area"). The game's setting may lower
+/// an area's tier, never raise it.
 enum LiveWaterTier : u8 {
   Baked = 0
   Live = 1
+  Mixed = 2
 }
 
 /// A box standing on a live domain's floor (`LiveWater.boxes`, W191): the bed is raised to
@@ -2278,8 +2284,11 @@ struct LiveWaterSource @version(1) {
 /// (ADR-0080 decision 5) is a later stage's. Its edges are walls unless opened (version 2). W191's
 /// first stage holds one domain, awake over its whole footprint (a domain of one tile). Version 2
 /// (W211) adds the open edges, the sources, the bed from the ground and the first water from a
-/// baked body.
-struct LiveWater @version(2) @additive(2) {
+/// baked body. **Version 3 (W252, ADR-0083 decision 1) makes it one area of a list**
+/// (`Scene.live_water`) and adds the tier `Mixed`, whose area names no water: no boxes, ramps,
+/// regions, sources, open edges or start body, its bed from the ground, its water a channel's live
+/// reach found from the channel's own stations.
+struct LiveWater @version(3) @additive(2) {
   name: string
   tier: LiveWaterTier = Baked
   /// The domain's low corner (its least world x and z); its y is the datum the bed is measured from.
@@ -2314,8 +2323,10 @@ struct LiveWater @version(2) @additive(2) {
 /// version 6 `sky`, version 7 `props`, version 8 `water` and `medium`, version 9 `fires`, version 10
 /// `formation`, version 11 `water_channels`, version 12 `sound`, version 13 `lamps` (R86)
 /// and a mesh's `sound` (S112, `Mesh` version 3), version 14 `georeference` (W186).
-/// Version 15 `live_water` (W191).
-struct Scene @version(15) @additive(14, 15) {
+/// Version 15 `live_water` (W191). Version 16 (W252): `live_water` is a list of areas, where it was
+/// one block (a scene stores no version, so the scene's reader tells the two by their shape: an
+/// object is version 15's one block, read as a list of one).
+struct Scene @version(16) @additive(14, 15) {
   /// "engine.scene.v1". Empty is accepted, for the files written before the field existed.
   format: string
   name: string
@@ -2380,11 +2391,12 @@ struct Scene @version(15) @additive(14, 15) {
   /// Where on the Earth the scene is (`Georeference`, W186): carried for tools and never read by
   /// the picture. Null: the scene says nothing of it, and reads and draws exactly as it did.
   georeference: Georeference? @since(14)
-  /// A live domain of water (`LiveWater`, W191; docs/subsystems/water_live.md), read by the host
-  /// that carries the live water capability and by nothing in the renderer. Null: none, and the
-  /// scene reads and draws exactly as it did; a build without the capability refuses a scene whose
-  /// domain is `Live`, with a sentence.
-  live_water: LiveWater? @since(15)
+  /// The areas of live water (`LiveWater`, W191, W252; docs/subsystems/water_live.md), read by the
+  /// host that carries the live water capability and by nothing in the renderer. Empty: none, and
+  /// the scene reads and draws exactly as it did; a build without the capability refuses a scene
+  /// with an area whose tier is not `Baked`, with a sentence. One object (version 15's block) is read
+  /// as a list of one.
+  live_water: LiveWater[] @since(15)
 }
 
 /// Where the owner's replacements for a scene's placeholders are: a local file, never committed.

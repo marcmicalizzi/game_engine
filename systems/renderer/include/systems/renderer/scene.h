@@ -808,12 +808,12 @@ struct SceneDesc {
   // Where on the Earth the scene is (`engine.scene.Georeference`, W186; scene_gen's
   // georeference.h), its form checked and nothing in it read. Null: the file says nothing of it.
   std::optional<scene::Georeference> georeference;
-  // The file's live domain of water (`engine.scene.LiveWater`, W191; docs/subsystems/water_live.md,
-  // "A scene's domain"), its form checked by the schema's read and nothing in it read here but its
-  // `tier` and `start_body` when `SceneFileOptions::live_water` asks (R266): the host that carries
-  // the capability makes it from this, so no host parses a scene's file a second
-  // time for one block (the forest's 165 MB file: 3.9 s of a load). Null: the file has none.
-  std::optional<scene::LiveWater> live_water;
+  // The file's areas of live water (`engine.scene.LiveWater`, W191, W252; water_live.md, "A
+  // scene's domain"), their form checked by the schema's read and nothing in them read here but a
+  // `Live` area's `tier` and `start_body` when `SceneFileOptions::live_water` asks (R266): the host
+  // that carries the capability makes them from this, so no host parses a scene's file a second
+  // time for them (the forest's 165 MB file: 3.9 s of a load). Empty: the file has none.
+  Vector<scene::LiveWater> live_water;
   // The baked body that live domain starts from, when the reader was told the host runs it live
   // (`SceneFileOptions::live_water`, R266): its description as the file gave it, for the start
   // state, with no mesh and no instance made of it. Null otherwise: every body is drawn.
@@ -1301,7 +1301,7 @@ struct SceneData {
   std::optional<scene::Georeference> georeference;
   // Carried from the `SceneDesc`: the scene's live domain of water (W191), for the host that
   // carries the capability; the renderer reads nothing of it.
-  std::optional<scene::LiveWater> live_water;
+  Vector<scene::LiveWater> live_water;
   std::optional<scene::WaterBody> live_water_start;  // `SceneDesc::live_water_start` (R266)
   // ---- what the scene was made under (C64; docs/content-classes.md, "What decided at
   // instantiation means") -----------------------------------------------------------------------

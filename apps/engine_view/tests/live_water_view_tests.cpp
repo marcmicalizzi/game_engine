@@ -456,7 +456,9 @@ TEST_CASE("engine-view: a hollow on the scene's own ground fills, spills and lea
     REQUIRE(io::read_file(scene, scene_text) == io::Status::Ok);
     JsonValue scene_json;
     REQUIRE(parse_json(scene_text, scene_json).ok);
-    const JsonValue* sources = scene_json.find("live_water")->find("sources");
+    const JsonValue* areas = scene_json.find("live_water");  // a list of areas since W252
+    REQUIRE((areas != nullptr && areas->is_array() && areas->size() == 1));
+    const JsonValue* sources = (*areas)[0].find("sources");
     REQUIRE((sources != nullptr && sources->is_array() && sources->size() == 1));
     const f64 discharge = number((*sources)[0], "discharge_m3s");
     REQUIRE(discharge > 0.0);
@@ -577,9 +579,9 @@ TEST_CASE("engine-view: a still lake on a streamed tiles ground stays at rest, a
     const std::string scene = tmp.file(name + ".json");
     char block[512];
     std::snprintf(block, sizeof block,
-                  R"("live_water": {"name": "%s", "tier": "Live", %s, "cell_m": 0.25,
+                  R"("live_water": [{"name": "%s", "tier": "Live", %s, "cell_m": 0.25,
       "manning": 0.03, "bed_from_ground": true,
-      "water": [{"min": [0, 0], "max": [%.1f, %.1f], "level_m": %.1f}]})",
+      "water": [{"min": [0, 0], "max": [%.1f, %.1f], "level_m": %.1f}]}])",
                   d.name, d.place, d.size_m, d.size_m, d.level_m);
     REQUIRE(io::write_file(scene, std::string(R"({"format": "engine.scene.v1", "name": "tiles lake",
   "terrain": {"size": 33, "extent": 16, "provider": "tiles",

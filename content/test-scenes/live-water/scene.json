@@ -9,7 +9,7 @@
     "dune_height": 0.05,
     "dune_wavelength": 40
   },
-  "live_water": {
+  "live_water": [{
     "name": "basin",
     "tier": "Live",
     "origin": [-24, 0.5, -16],
@@ -18,5 +18,5 @@
     "manning": 0.02,
     "boxes": [{"min": [22, 13], "max": [26, 19], "height_m": 1.0}],
     "water": [{"min": [0, 0], "max": [12, 32], "level_m": 0.4}]
-  }
+  }]
 }

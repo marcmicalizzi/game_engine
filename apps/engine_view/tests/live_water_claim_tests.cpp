@@ -90,10 +90,10 @@ std::string scene_text(const char* tier, bool block, bool grid_body) {
   text += "]";
   if (block) {
     text += R"(,
-  "live_water": {"name": "claim", "tier": ")";
+  "live_water": [{"name": "claim", "tier": ")";
     text += tier;
     text += R"(", "origin": [-8, -0.5, -8], "size": [16, 16], "cell_m": 0.25,
-    "manning": 0.03, "start_body": "pond"})";
+    "manning": 0.03, "start_body": "pond"}])";
   }
   text += "}\n";
   return text;

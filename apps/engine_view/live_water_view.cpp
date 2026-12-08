@@ -27,6 +27,7 @@
 #include <systems/renderer/terrain.h>
 #include <systems/renderer/terrain_tiles.h>
 #include <systems/water_live/live_water.h>
+#include <systems/water_live/mixed_area.h>
 
 #include <algorithm>
 #include <chrono>
@@ -463,6 +464,7 @@ bool make_window(const renderer::SceneData& data, const scene::LiveWater& block,
 struct State {
   std::string name;
   bool live = false;
+  bool mixed = false;  // W252: a mixed area, carried baked (ADR-0083 decision 6)
   std::string baked;  // why a live domain runs baked, or empty
   water_live::DomainGrid grid;
   water_live::LiveWater water;
@@ -574,7 +576,7 @@ void live_water_attach(FlySession& session, u32 session_hz, const f64* world_rat
 bool live_water_load(const renderer::SceneData& data, const std::string& scene_path,
                      const gfx::Device& device, renderer::SceneRenderer& renderer,
                      std::string* error) {
-  if (!data.live_water) {
+  if (data.live_water.empty()) {
     // W192: a water body whose shape is a grid is drawn from a live domain, and with none it would
     // stand parked under the ground for the whole run: refused, as a grid no domain matches is.
     if (renderer.scene().water_live_count() > 0) {
@@ -585,8 +587,32 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
     }
     return true;
   }
+  // W252: the scene's areas. This host runs one area, awake whole: the one whose tier is not
+  // `Baked` (two such are refused until W253 tiles them); with none, the first, carried baked.
+  const scene::LiveWater* chosen = nullptr;
+  for (const scene::LiveWater& area : data.live_water) {
+    if (area.tier == scene::LiveWaterTier::Baked) continue;
+    if (chosen != nullptr) {
+      if (error != nullptr)
+        *error = scene_path + ": live_water names two areas that are not baked, \"" + chosen->name +
+                 "\" and \"" + area.name + "\": this build runs one area, awake whole (W253)";
+      return false;
+    }
+    chosen = &area;
+  }
+  if (chosen == nullptr) chosen = &data.live_water.front();
+  // ADR-0083 decision 6 (W252): a mixed area keeps its channels' reaches baked, and so steps
+  // nothing, until the live water draws what the baked water does (W254); its shape is checked.
+  std::string mixed;
+  if (chosen->tier == scene::LiveWaterTier::Mixed) {
+    if (!water_live::check_mixed_area(*chosen, error)) {
+      if (error != nullptr) *error = scene_path + ": " + *error;
+      return false;
+    }
+    mixed = water_live::k_mixed_kept_baked;
+  }
   // A baked block steps nothing, so it takes nothing from the ground.
-  scene::LiveWater local = *data.live_water;
+  scene::LiveWater local = *chosen;
   if (local.tier != scene::LiveWaterTier::Live) local.bed_from_ground = false;
   const scene::LiveWater* block = &local;
   auto state = std::make_unique<State>();
@@ -669,6 +695,12 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
   state->start_claimed = data.live_water_start.has_value();
   state->name = domain.name;
   state->live = domain.live;
+  if (!mixed.empty()) {
+    state->mixed = true;
+    state->baked = mixed;
+    std::fprintf(stderr, "engine-view: live water \"%s\" is a mixed area: %s\n",
+                 domain.name.c_str(), mixed.c_str());
+  }
   state->grid = domain.grid;
   state->baked_cells_asked = domain.baked_cells_asked;
   state->baked_check_ms = domain.baked_check_ms;
@@ -809,7 +841,7 @@ JsonValue live_water_summary() {
   State& s = *g_state;
   JsonValue out = JsonValue::object();
   out.set("name", s.name);
-  out.set("tier", s.live && s.baked.empty() ? "live" : "baked");
+  out.set("tier", s.mixed ? "mixed" : (s.live && s.baked.empty() ? "live" : "baked"));
   if (!s.baked.empty()) out.set("baked_because", s.baked);
   if (!s.body_not_drawn.empty()) out.set("body_not_drawn", s.body_not_drawn);  // W212
   out.set("nx", u64{s.grid.nx});
@@ -1094,12 +1126,16 @@ namespace engine::view {
 
 bool live_water_load(const renderer::SceneData& data, const std::string& scene_path,
                      const gfx::Device&, renderer::SceneRenderer&, std::string* error) {
-  if (!data.live_water || data.live_water->tier != scene::LiveWaterTier::Live) return true;
-  if (error != nullptr)
-    *error = scene_path +
-             ": live_water names a live domain, which this build does not have: its capability "
-             "(water_live) is switched off or not linked into this executable";
-  return false;
+  // A mixed area draws its baked water until W254, so it is carried as a baked one is (W252).
+  for (const scene::LiveWater& area : data.live_water) {
+    if (area.tier != scene::LiveWaterTier::Live) continue;
+    if (error != nullptr)
+      *error = scene_path +
+               ": live_water names a live domain, which this build does not have: its capability "
+               "(water_live) is switched off or not linked into this executable";
+    return false;
+  }
+  return true;
 }
 
 bool live_water_claims(bool) noexcept { return false; }

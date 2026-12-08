@@ -31,7 +31,7 @@
       ]
     }
   },
-  "live_water": {
+  "live_water": [{
     "name": "hollow",
     "tier": "Live",
     "origin": [-10, -1.5, -14],
@@ -41,7 +41,7 @@
     "bed_from_ground": true,
     "open_east": true,
     "sources": [{"min": [3, 13], "max": [5, 15], "discharge_m3s": 0.6}]
-  },
+  }],
   "water": [
     {
       "name": "hollow",
