@@ -1987,7 +1987,7 @@ void GpuScene::reserve_shift_lists() {
   if (slot_rank_.capacity() < instance_capacity_) slot_rank_.reserve(instance_capacity_);
   if (instance_table_.capacity() < instance_capacity_) instance_table_.reserve(instance_capacity_);
   if (tail_keys_.capacity() < instance_capacity_) tail_keys_.reserve(instance_capacity_);
-  // F43: the tail admission's mesh a changed block's swaying tree, at most the tail's instances.
+  // F43: the tail admission's record-taking meshes, one a changed block's tree: at most the tail's.
   if (tail_block_meshes_.capacity() < tail) tail_block_meshes_.reserve(tail);
 }
 

@@ -863,8 +863,7 @@ TEST_CASE("tail budget: a far tile on a slope leans no more than its feet allow"
 // goes over first, then it again as it is and a second of six (the first commit that keeps a
 // block, which makes the trees' posing pool once, `FloraPoser::recut`, and nothing for the block
 // it keeps: trapped on 2026-12-07, F43), which grow the trees' tables to twelve records while no
-// commit changes more than six
-// palms, then one tile of a palm and two, and then three, four and on to all twelve, each naming
+// commit changes more than six palms, then one tile of a palm and two, and then three, four and on to all twelve, each naming
 // more blocks than any commit before and moving every palm, so every block changes and takes
 // records: over those the thread makes no engine allocation and no device buffer, since
 // `declare_dynamic_tiles` reserved all five lists a commit grows by the block (the two bytes, the
