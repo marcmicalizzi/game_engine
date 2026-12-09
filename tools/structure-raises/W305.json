@@ -1,10 +1,10 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W305",
-  "reason": "water_state.md: an edge's kind cell by cell (W280, W305), the lists on the reference and on the card, their refusal, what a split side does with an unread input, the module's compile cost, and the cases with what they read on 2026-12-09",
+  "reason": "water_state.md: an edge's kind cell by cell (W280, W305), the lists on the reference and on the card, their refusal, what a split side does with an unread input, the module's compile cost and the step's cost beside the base, and the cases with what they read on 2026-12-09",
   "date": "2026-12-09",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/water_state.md": 3424
+    "page:docs/subsystems/water_state.md": 3781
   }
 }

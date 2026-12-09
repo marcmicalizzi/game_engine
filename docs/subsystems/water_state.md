@@ -217,7 +217,10 @@ card's `create`. **The card** (W305) takes the same lists, through `DeviceStep::
 (15), and its cells' kinds, its flux cells' count and its level stand behind the ghosts in the
 ghosts' buffer (`cell_kind` in `water_step.slang`), so `StepParams` keeps its size. The step's
 module compiles in 321 MB and 1.6 s against 312 MB and 1.7 s before (`water_step.cost`, uncached,
-2026-12-09).
+2026-12-09). A side of one kind costs the reference what it cost: the bench's grids, walled all
+round, step in 8.82 and 38.0 ms at 256² and 512² over the lumpy bed against 8.97 and 38.3 ms
+before, and 6.63 and 29.7 ms over the flat one against 6.82 and 29.6 (`msvc-release`, the median
+of three runs a side interleaved, 2026-12-09, beside other builds: upper bounds).
 
 The cases (`edge_runs_tests.cpp`, and water_live's `edge_runs_device_tests.cpp`), as they read on
 2026-12-09. A side named by one kind steps the bytes of a list of one run and of three runs of
