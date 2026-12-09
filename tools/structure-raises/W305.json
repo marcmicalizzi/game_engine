@@ -1,10 +1,10 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W305",
-  "reason": "water_state.md: an edge's kind cell by cell (W280, W305), the lists on the reference and on the card, their refusal and the cases",
-  "date": "2026-12-08",
+  "reason": "water_state.md: an edge's kind cell by cell (W280, W305), the lists on the reference and on the card, their refusal, what a split side does with an unread input, and the cases",
+  "date": "2026-12-09",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/water_state.md": 2273
+    "page:docs/subsystems/water_state.md": 2569
   }
 }

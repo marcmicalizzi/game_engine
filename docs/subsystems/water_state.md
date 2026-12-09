@@ -205,7 +205,11 @@ same bytes. The ghosts were per cell already; now the kind is too: a face reads 
 kind, a side's discharge is shared over its flux cells alone (by conveyance, evenly over the flux
 cells when none is wet), its level is held at its stage cells, and its sum counts every cell that
 is not a wall. A side keeps one discharge and one level (`Inputs`), its flux cells' and its stage
-cells' alike: two stations on one side would need a value a run, which no case asks yet. A list
+cells' alike: two stations on one side would need a value a run, which no case asks yet. A
+discharge given to a side with no flux cell, or a level to one with no stage cell, is not read, as
+neither is on a side of another kind today: a caller may fill all four sides' inputs, and refusing
+an unread value would make that a fault, which the inputs' check keeps for values it would use.
+A list
 that does not cover its side (a run of no cell, a kind the enum lacks, counts that do not add up
 to the side's cells) is refused by the step, as inputs that do not fit are, and by the card's
 `create`. **The card** (W305) takes the same lists, through `DeviceStep::create` and
