@@ -90,19 +90,20 @@ bool classify_live(ResolveParams* params) {
 #endif
 }
 
+// The scene's terrain mesh, as the first shore record names it or, with none, the first live grid.
+uint classify_terrain_mesh(ResolveParams* params) {
+  if (params->water_shore_count != 0) return ((WaterShore*)params->water_shores)[0].terrain_mesh;
+  return ((WaterLiveRecord*)params->water_live)[0].terrain_mesh;
+}
+
+// The tests in the order they had before the live grids (R273), the terrain mesh read last and only
+// when the cheaper tests fail, so a pipeline without `k_diagnose_water_live` compiles what it did.
 bool classify_wettable(ResolveParams* params, uint material_flags, InstanceDesc instance) {
-  uint terrain_mesh = 0xffffffffu;
-  if (params->water_shore_count != 0) {
-    terrain_mesh = ((WaterShore*)params->water_shores)[0].terrain_mesh;
-  } else if (classify_live(params)) {
-    terrain_mesh = ((WaterLiveRecord*)params->water_live)[0].terrain_mesh;
-  } else {
-    return false;
-  }
+  if (params->water_shore_count == 0 && !classify_live(params)) return false;
   if ((params->shadow_flags & k_shadow_wet_class_off) != 0) return false;
   return (material_flags & k_water_wet_materials) != 0 ||
          (instance.flags & k_instance_uv_from_corner) != 0 || instance.terrain != 0 ||
-         instance.mesh == terrain_mesh;
+         instance.mesh == classify_terrain_mesh(params);
 }
 
 bool classify_wet(ResolveParams* params, uint material_flags, InstanceDesc instance, float2 source,
