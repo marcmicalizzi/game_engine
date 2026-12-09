@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W314",
+  "reason": "W314 (2026-12-08): a page of its own, docs/experiments/live-water-chain.md, the live water's chain to the forest's stream read from the code; the experiments index gains its row and water_live.md one pointer line to it at the end of A mixed area",
+  "date": "2026-12-08",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/README.md": 556,
+    "page:docs/subsystems/water_live.md": 251
+  }
+}
