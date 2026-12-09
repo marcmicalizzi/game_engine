@@ -54,11 +54,15 @@ $checks = 0
 $base = Join-Path ([IO.Path]::GetTempPath()) "engine-gate-$([guid]::NewGuid().ToString('N'))"
 $clock = [Diagnostics.Stopwatch]::StartNew()
 
-function Test-That([string]$what, [scriptblock]$condition) {
+# -Seen: what the check looked at, printed when it fails (docs/ci/tool-output.md).
+function Test-That([string]$what, [scriptblock]$condition, [scriptblock]$Seen = $null) {
   $script:checks++
   $ok = $false
   try { $ok = [bool](& $condition) } catch { $ok = $false; Write-Host "       ($($_.Exception.Message))" }
-  if ($ok) { Write-Host "  ok   $what" } else { Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what) }
+  if ($ok) { Write-Host "  ok   $what" } else {
+    Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what)
+    if ($Seen) { try { @(& $Seen) | ForEach-Object { Write-Host "       saw: $_" } } catch { Write-Host "       (what it saw does not print: $($_.Exception.Message))" } }
+  }
 }
 
 function Invoke-TGit([string]$dir, [string[]]$gitArgs) {
@@ -929,16 +933,31 @@ foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine
         $lines[1] -eq 'OCCUPANCY o6 pair against the gated binary of 72280e46d03f (b88): busy, the column red (the limit read red); the pair cannot settle it: accumulate issue unpaired' -and
         $lines[2] -eq 'OCCUPANCY o6 pair: accumulate ms previous 1.040, 1.039; tip 1.041, 1.042; tip - previous 0.002, floor 0.051: within' -and
         $lines[3] -eq 'OCCUPANCY o6 pair: accumulate issue previous 39.000, 40.000; tip 39.000, 38.000; tip - previous -1.000, floor n/a: unpaired'
-    }
+    } { $lines }
     # T327: the occupancy's chains ride in the budgets' map as `occupancy:<id>`; a carried map's
     # occupancy keys are dropped, the budgets' own kept, and a gate that paired nothing changes nothing.
-    $m = Merge-OccupancyPairChains -Chains ('{"erg":2,"occupancy:old":3}' | ConvertFrom-Json) -Occupancy ([ordered]@{ pair_chains = [ordered]@{ 'static-4k-rt-bounce' = 1 } })
+    # A chain is taken only for an entry whose pair read paired and left its column green: a quiet
+    # over's red with a paired pair never lengthens a chain, whatever the step's map says.
+    $entryJson = { param([string]$id, [string]$verdict, [string]$before, [string]$state) '{"id":"' + $id + '","state":"recorded","pair":{"verdict":"' + $verdict + '","state_before":"' + $before + '","state":"' + $state + '","chain":0}}' }
+    $occOk = ('{"entries":[' + (& $entryJson 'static-4k-rt-bounce' 'paired' 'inconclusive' 'green') + '],"pair_chains":{"static-4k-rt-bounce":1}}') | ConvertFrom-Json
+    $occQuiet = ('{"entries":[' + (& $entryJson 'static-4k-rt-bounce' 'paired' 'red' 'red') + '],"pair_chains":{"static-4k-rt-bounce":1}}') | ConvertFrom-Json
+    $m = Merge-OccupancyPairChains -Chains ('{"erg":2,"occupancy:old":3}' | ConvertFrom-Json) -Occupancy ([ordered]@{ entries = @($occOk.entries); pair_chains = [ordered]@{ 'static-4k-rt-bounce' = 1 } })
     $m2 = Merge-OccupancyPairChains -Chains ('{"erg":2,"occupancy:old":3}' | ConvertFrom-Json) -Occupancy ('{"pair_chains":{}}' | ConvertFrom-Json)
     $m3 = Merge-OccupancyPairChains -Chains ([ordered]@{ erg = 1 }) -Occupancy ([ordered]@{ recorded = 'skipped' })
-    Test-That 'the occupancy''s chains of pairs ride in the budgets'' map as occupancy:<id>; a carried one is dropped; nothing paired changes nothing (T327)' {
-      (@($m.Keys) -join ',') -eq 'erg,occupancy:static-4k-rt-bounce' -and $m['occupancy:static-4k-rt-bounce'] -eq 1 -and $m['erg'] -eq 2 -and
-        (@($m2.Keys) -join ',') -eq 'erg' -and $null -eq $m3
-    }
+    $mq = Merge-OccupancyPairChains -Chains ('{"erg":2}' | ConvertFrom-Json) -Occupancy ([ordered]@{ entries = @($occQuiet.entries); pair_chains = $occQuiet.pair_chains })
+    $mapText = { param($x) if ($null -eq $x) { 'null' } else { (@($x.Keys | ForEach-Object { "${_}=$($x[$_])" }) -join ',') } }
+    Test-That 'the occupancy''s chains of pairs ride in the budgets'' map as occupancy:<id>; a carried one is dropped; nothing paired changes nothing; a quiet red with a paired pair writes none (T327)' {
+      (& $mapText $m) -eq 'erg=2,occupancy:static-4k-rt-bounce=1' -and (& $mapText $m2) -eq 'erg=2' -and $null -eq $m3 -and $null -eq $mq
+    } { "busy over paired: $(& $mapText $m); nothing paired, a carried key: $(& $mapText $m2); skipped: $(& $mapText $m3); quiet red paired: $(& $mapText $mq)" }
+    # T327: why the column is red, for the gate's `OCCUPANCY RED:` line: a quiet over whose pair read
+    # paired stays red and says the merge is the owner's; a pair-over says the tip is dearer.
+    $whyQuiet = Get-OccupancyRedWhy $occQuiet
+    $whyOver = Get-OccupancyRedWhy (('{"entries":[' + (& $entryJson 'o' 'pair-over' 'inconclusive' 'red') + ']}') | ConvertFrom-Json)
+    $whyPlain = Get-OccupancyRedWhy ('{"entries":[{"id":"o","state":"recorded","pair":null}]}' | ConvertFrom-Json)
+    Test-That 'the red line: a quiet over red whatever its paired pair, the merge the owner''s; a steady pair dearer; a quiet over with no pair (T327)' {
+      $whyQuiet -eq 'a pass past its limit on a quiet machine, red whatever its pair against the kept binary read (static-4k-rt-bounce paired): a quiet over is not turned green by a pair, so the merge is the owner''s' -and
+        $whyOver -eq 'a steady pair says a pass costs the tip more than the kept binary' -and $whyPlain -eq 'a pass past its limit on a quiet machine'
+    } { "quiet paired: $whyQuiet"; "pair-over: $whyOver"; "no pair: $whyPlain" }
     $rawDir = Join-Path $base 'raw-unit'; New-Item -ItemType Directory -Force -Path (Join-Path $rawDir 'a') | Out-Null
     foreach ($n in 'a/profile.nsys-rep', 'a/profile.jsonl', 'a/profile.sqlite', 'a/x.qdstrm', 'a/frames.jsonl', 'a/read.txt', 'a/occupancy.json', 'a/power.csv') { Set-Content -LiteralPath (Join-Path $rawDir $n) 'x' -NoNewline }
     $gone = @(Remove-CaptureRaw -Dir $rawDir)

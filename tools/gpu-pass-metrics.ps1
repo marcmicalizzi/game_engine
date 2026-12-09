@@ -424,12 +424,14 @@ function Get-OccupancyLines {
   kept 2; tip 1, tip 2; $null for a flight that recorded none), -Sessions the four flights' session
   states (Get-SessionState: previous-1, tip-1, tip-2, previous-2), -Floor the budget file's
   `tolerance.pair.gpu.median`. Each flight's number is an upper bound, so a line under its limit in
-  either tip flight is under it, and a pair with no line over in both tip flights is `pass`. Each line
+  either tip flight is under it, and a pair with no line over in both tip flights is `pass` (a line one
+  tip flight lacks is read as over there, as the budgets read one, and is `unpaired`). Each line
   over in both is Get-PairLineState's: milliseconds at the floor, a share at none (the budget file
   holds no floor for a share, so it is `unpaired`, its difference said). Any line dearer is
   `pair-over`; else any unsteady or unpaired is `busy` (the pair cannot settle it); else `paired`,
-  unless the kept binary's chain for this flight has reached -ChainMost (`tolerance.pair.chain_most`),
-  when it is `busy` and says the chain's end. A pair that cannot be read (a flight with no table, the
+  unless the kept binary's chain for this flight has reached -ChainMost (`tolerance.pair.chain_most`;
+  0, the file holding none, ends every chain, as the budgets' does), when it is `busy` and says the
+  chain's end. A pair that cannot be read (a flight with no table, the
   flights in different session states) is `busy` and says why.
 #>
 function Test-OccupancyPair {
@@ -447,27 +449,61 @@ function Test-OccupancyPair {
   $k1 = @(Get-OccupancyLines -Occupancy $Kept[0] -Limits $Limits); $k2 = @(Get-OccupancyLines -Occupancy $Kept[1] -Limits $Limits)
   $at = { param($set, $row) @($set | Where-Object { $_.Line -eq $row.Line -and $_.Stat -eq $row.Stat }) | Select-Object -First 1 }
   $rows = @()
-  foreach ($row in $t1) {
-    $o = & $at $t2 $row
-    if (-not $row.Over -or -not $o -or -not $o.Over) { continue }
+  # Every line either tip flight holds: a line under its limit in one tip flight is under it, and a
+  # line one tip flight lacks is read as over there, as the budgets' Test-FrameBudgetPair reads a line
+  # its second flight lacks, so its row has one tip number and is `unpaired` (the pair cannot settle it).
+  $keys = @(@($t1) + @($t2) | ForEach-Object { "$($_.Line)|$($_.Stat)" } | Select-Object -Unique)
+  foreach ($key in $keys) {
+    $a = @($t1 | Where-Object { "$($_.Line)|$($_.Stat)" -eq $key }) | Select-Object -First 1
+    $b = @($t2 | Where-Object { "$($_.Line)|$($_.Stat)" -eq $key }) | Select-Object -First 1
+    if (($a -and -not $a.Over) -or ($b -and -not $b.Over)) { continue }
+    $row = if ($a) { $a } else { $b }
+    $tipv = @(@($a, $b) | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_.Value })
     $kv = @(@((& $at $k1 $row), (& $at $k2 $row)) | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_.Value })
-    $st = Get-PairLineState -Previous $kv -Tip @([double]$row.Value, [double]$o.Value) -Floor $(if ($row.Stat -eq 'ms') { $Floor } else { $null })
-    $rows += [pscustomobject]@{ Line = $row.Line; Stat = $row.Stat; Limit = $row.Limit; Previous = $kv; Tip = @([double]$row.Value, [double]$o.Value); Difference = $st.Difference; Floor = $st.Floor; State = $st.State }
+    $st = Get-PairLineState -Previous $kv -Tip $tipv -Floor $(if ($row.Stat -eq 'ms') { $Floor } else { $null })
+    $rows += [pscustomobject]@{ Line = $row.Line; Stat = $row.Stat; Limit = $row.Limit; Previous = $kv; Tip = $tipv; Difference = $st.Difference; Floor = $st.Floor; State = $st.State }
   }
   $r.rows = $rows
   if (-not $rows) { $r.verdict = 'pass'; $r.why = 'each line under its limit in a tip flight of the pair'; return $r }
   $states = @($rows | ForEach-Object { $_.State })
   if ($states -contains 'dearer') { $r.verdict = 'pair-over'; $r.why = 'a steady pair says the tip costs more than the kept binary by more than the floor'; return $r }
   if ($states | Where-Object { $_ -ne 'within' }) { $r.verdict = 'busy'; $r.why = "the pair cannot settle it: $(@($rows | Where-Object { $_.State -ne 'within' } | ForEach-Object { "$($_.Line) $($_.Stat) $($_.State)" }) -join ', ')"; return $r }
-  if ($ChainMost -gt 0 -and $Chain -ge $ChainMost) { $r.verdict = 'busy'; $r.why = "the kept binary's flight rests on $Chain pairs in a row, the chain's end (tolerance.pair.chain_most $ChainMost): it needs a flight within its limits by itself"; return $r }
+  # As the budgets' (Test-FrameBudgetPair): a chain at or past chain_most, and with no chain_most (0) any chain, pairs nothing.
+  if ($Chain -ge $ChainMost) { $r.verdict = 'busy'; $r.why = "the kept binary's flight rests on $Chain pairs in a row, the chain's end (tolerance.pair.chain_most $ChainMost): it needs a flight within its limits by itself"; return $r }
   $r.verdict = 'paired'; $r.why = 'over only beside the kept binary flown in the same minutes, and within the floor of it'
   return $r
 }
 
-# The column's state after a pair (T327): a pair that settles decides (`pass` and `paired` green,
-# `pair-over` red), one that cannot (`busy`) leaves the state the limit gave the gate's own flight.
+# The column's state after a pair (T327): **a quiet over stays red whatever the pair says**
+# (ADR-0085 decision 2 holds the budgets' quiet over so, and whether the occupancy may differ is the
+# owner's choice, not made: docs/ci/gate.md, "What the owner decides about the pair", point 1), so the
+# pair over a red flight is evidence and decides nothing. Over a busy flight's inconclusive a pair that
+# settles decides (`pass` and `paired` green, `pair-over` red) and one that cannot (`busy`) leaves it.
 function Resolve-OccupancyPairState([string]$Before, [string]$Verdict) {
+  if ($Before -eq 'red') { return 'red' }
   switch ($Verdict) { 'pass' { return 'green' } 'paired' { return 'green' } 'pair-over' { return 'red' } default { return $Before } }
+}
+
+# What the column's line adds when a pair read `pass` or `paired` over a quiet over (T327): the column
+# is red because the over was quiet, not by the pair, and the merge is the owner's. '' otherwise.
+function Get-OccupancyPairHeld([string]$Before, [string]$Verdict) {
+  if ($Before -ne 'red' -or $Verdict -notin 'pass', 'paired') { return '' }
+  return "the column stays red: the over was on a quiet machine, which a pair does not turn green (ADR-0085 decision 2; the owner has not chosen otherwise for the occupancy), so the pair's $Verdict is evidence and the merge is the owner's"
+}
+
+# The step's state and chains over its flights (T327): red if any flight is red, else inconclusive,
+# else green, none when no flight was judged; a paired flight is judged by what the pair left
+# (Resolve-OccupancyPairState). A chain entry is written only for a flight whose column the pair
+# turned green (`paired`, as the budgets' T253: one more than the kept binary's chain for it), so a
+# quiet red never lengthens a chain, and a flight within its limits by itself is not named.
+function Get-OccupancyStepVerdict($Entries) {
+  $judged = @(@($Entries) | ForEach-Object { if ($_.Contains('pair') -and $_.pair) { $_.pair.state } elseif ($_.Contains('limits') -and $_.limits) { $_.limits.state } })
+  $state = if ($judged -contains 'red') { 'red' } elseif ($judged -contains 'inconclusive') { 'inconclusive' } elseif ($judged -contains 'green') { 'green' } else { 'none' }
+  $chains = [ordered]@{}
+  foreach ($e in @($Entries)) {
+    if ($e.Contains('pair') -and $e.pair -and $e.pair.verdict -eq 'paired' -and $e.pair.state -eq 'green') { $chains[$e.id] = [int]$e.pair.chain + 1 }
+  }
+  return [ordered]@{ state = $state; pair_chains = $chains }
 }
 
 <#
@@ -536,6 +572,8 @@ function Invoke-OccupancyPair {
     -Floor (Get-PairFloor $Plan 'gpu' 'median') -Chain $p.chain -ChainMost $most -Sessions @($order | ForEach-Object { if ($sessions.ContainsKey($_)) { $sessions[$_] } else { 'unknown' } })
   $p.verdict = $j.verdict; $p.why = $j.why; $p.rows = $j.rows
   $p.state = Resolve-OccupancyPairState -Before $Before -Verdict $j.verdict
+  $held = Get-OccupancyPairHeld -Before $Before -Verdict $j.verdict
+  if ($held) { $p.why = "$($p.why); $held" }
   return $p
 }
 
@@ -813,14 +851,11 @@ if ($Action -eq 'gate') {
   }
   if ($flights.Count) { $all.entries = @($entries) }
   # The step's state over its flights' limits (T262): red if any is red, else inconclusive, else green;
-  # none when no flight was judged.
-  # A flight paired against the kept binary (T327) is judged by what the pair left (Resolve-OccupancyPairState).
-  $judged = @($all.entries | ForEach-Object { if ($_.Contains('pair') -and $_.pair) { $_.pair.state } elseif ($_.Contains('limits') -and $_.limits) { $_.limits.state } })
-  $all.state = if ($judged -contains 'red') { 'red' } elseif ($judged -contains 'inconclusive') { 'inconclusive' } elseif ($judged -contains 'green') { 'green' } else { 'none' }
-  # The chains of pairs (T327, as the budgets' T253): a flight the pair completed (`paired`) is one more
-  # than the kept binary's chain for it; one within its limits by a flight of its own is not named.
-  $all.pair_chains = [ordered]@{}
-  foreach ($e in $all.entries) { if ($e.Contains('pair') -and $e.pair -and $e.pair.verdict -eq 'paired' -and $e.pair.state -eq 'green') { $all.pair_chains[$e.id] = [int]$e.pair.chain + 1 } }
+  # none when no flight was judged. A flight paired against the kept binary (T327) is judged by what
+  # the pair left, and the chains count only a column a pair turned green (Get-OccupancyStepVerdict).
+  $sv = Get-OccupancyStepVerdict -Entries @($all.entries)
+  $all.state = $sv.state
+  $all.pair_chains = $sv.pair_chains
   $all.seconds = [math]::Round($clock.Elapsed.TotalSeconds, 1)
   [IO.File]::WriteAllText((Join-Path $Out 'occupancy.json'), ($all | ConvertTo-Json -Depth 10), [Text.UTF8Encoding]::new($false))
   foreach ($e in $all.entries) {

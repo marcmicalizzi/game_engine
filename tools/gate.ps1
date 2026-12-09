@@ -539,8 +539,7 @@ function Invoke-Occupancy {
     foreach ($l in $left) { "OCCUPANCY raw file left by the step: $($l.Name) ($($l.Bytes) bytes), $(if ($l.Left) { "NOT deleted: $($l.Left)" } else { 'deleted by the gate' })" }
     if ($state -eq 'red') {
       $red.Add('occupancy')
-      $byPair = $occ -and @($occ.entries | Where-Object { $_.PSObject.Properties['pair'] -and $_.pair -and $_.pair.verdict -eq 'pair-over' }).Count
-      "OCCUPANCY RED: $(if ($byPair) { 'a steady pair says a pass costs the tip more than the kept binary' } else { 'a pass past its limit on a quiet machine' }) $(Stamp)"
+      "OCCUPANCY RED: $(Get-OccupancyRedWhy $occ) $(Stamp)"
     }
     "OCCUPANCY done in $seconds s ($(switch ($state) { 'red' { 'red' } 'inconclusive' { 'over beside a busy machine: inconclusive, holds nothing' } 'green' { 'within its limits' } default { 'recorded, no limit judged' } })) $(Stamp)"
   } catch {

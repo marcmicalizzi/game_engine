@@ -39,11 +39,16 @@ $root = Join-Path ([System.IO.Path]::GetTempPath()) ('engine-gpu-pass-metrics-' 
 $failures = New-Object System.Collections.Generic.List[string]
 $checks = 0
 
-function Test-That([string]$what, [scriptblock]$condition) {
+# -Seen: what the check looked at, printed when it fails (docs/ci/tool-output.md: a failing check says
+# what it met), so a failure in a gate's log can be read without running it again.
+function Test-That([string]$what, [scriptblock]$condition, [scriptblock]$Seen = $null) {
   $script:checks++
   $ok = $false
-  try { $ok = [bool](& $condition) } catch { $ok = $false }
-  if ($ok) { Write-Host "  ok   $what" } else { Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what) }
+  try { $ok = [bool](& $condition) } catch { $ok = $false; Write-Host "       ($($_.Exception.Message))" }
+  if ($ok) { Write-Host "  ok   $what" } else {
+    Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what)
+    if ($Seen) { try { @(& $Seen) | ForEach-Object { Write-Host "       saw: $_" } } catch { Write-Host "       (what it saw does not print: $($_.Exception.Message))" } }
+  }
 }
 
 # The metric names a GB20x general set carries that the reader reads, under its own ids.
@@ -520,26 +525,54 @@ try {
 
   # T327: an over judged by a pair against the kept binary, on tables: the budgets' rule (ADR-0085)
   # over the occupancy's lines, at the budget file's own pair floor. The functions are the tool's own.
-  foreach ($n in 'Get-OccupancyLines', 'Test-OccupancyPair', 'Resolve-OccupancyPairState', 'Format-OccupancyPairRow', 'Invoke-OccupancyPair') {
+  foreach ($n in 'Get-OccupancyLines', 'Test-OccupancyPair', 'Resolve-OccupancyPairState', 'Get-OccupancyPairHeld', 'Get-OccupancyStepVerdict', 'Format-OccupancyPairRow', 'Invoke-OccupancyPair') {
     $fn = $ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq $n }, $true) | Select-Object -First 1
     Invoke-Expression $fn.Extent.Text
   }
   $floor = (Get-Content -LiteralPath $budgetFile -Raw | ConvertFrom-Json).tolerance.pair.gpu.median
   $t = { param([double]$resolve, [double]$issue = 25) & $occOf 4.6 @(@('resolve', $resolve, $issue, 20), @('trace', 0.72, 10, 49)) }
   $ln = @(Get-OccupancyLines -Occupancy (& $t 2.1 18) -Limits $lim)
+  $lnText = @($ln | ForEach-Object { '{0}/{1}={2}{3}' -f $_.Line, $_.Stat, $_.Value, $(if ($_.Over) { '!' } else { '' }) }) -join ' '
   Test-That 'a pair reads the limits'' lines: the frame and each zone''s ms, a share over only in a zone past its ms (T327)' {
-    (@($ln | ForEach-Object { '{0}/{1}={2}{3}' -f $_.Line, $_.Stat, $_.Value, $(if ($_.Over) { '!' } else { '' }) }) -join ' ') -eq
-      'the frame/ms=4.6 resolve/ms=2.1! resolve/issue=18! resolve/warps=20 trace/ms=0.72 trace/issue=10 trace/warps=49'
-  }
+    $lnText -eq 'the frame/ms=4.6 resolve/ms=2.1! resolve/issue=18! resolve/warps=20 trace/ms=0.72 trace/issue=10 trace/warps=49'
+  } { $lnText }
+  # A pair settles a busy over's inconclusive; a quiet over's red stays red whatever the pair reads
+  # (ADR-0085 decision 2; gate.md, "What the owner decides about the pair", point 1).
   $j = Test-OccupancyPair -Limits $lim -Kept @((& $t 2.08), (& $t 2.09)) -Tip @((& $t 1.95), (& $t 2.11)) -Floor $floor
-  Test-That 'a line under its limit in either tip flight of the pair is under it: pass, the column green from red (T327)' {
-    $j.verdict -eq 'pass' -and @($j.rows).Count -eq 0 -and (Resolve-OccupancyPairState -Before 'red' -Verdict $j.verdict) -eq 'green'
-  }
+  $fromBusy = Resolve-OccupancyPairState -Before 'inconclusive' -Verdict $j.verdict; $fromQuiet = Resolve-OccupancyPairState -Before 'red' -Verdict $j.verdict
+  Test-That 'a line under its limit in either tip flight of the pair is under it: pass, the column green from a busy over, still red from a quiet one (T327)' {
+    $j.verdict -eq 'pass' -and @($j.rows).Count -eq 0 -and $fromBusy -eq 'green' -and $fromQuiet -eq 'red'
+  } { "verdict $($j.verdict), rows $(@($j.rows).Count), from inconclusive $fromBusy, from red $fromQuiet" }
   $j = Test-OccupancyPair -Limits $lim -Kept @((& $t 2.08), (& $t 2.09)) -Tip @((& $t 2.10), (& $t 2.11)) -Floor $floor -Chain 1 -ChainMost 3
-  Test-That 'over in both, steady, the tip within the floor of the kept binary: paired, green, the row side by side at 3 % + 0.02 ms (T327)' {
-    $j.verdict -eq 'paired' -and (Resolve-OccupancyPairState -Before 'red' -Verdict $j.verdict) -eq 'green' -and @($j.rows).Count -eq 1 -and
-      (Format-OccupancyPairRow $j.rows[0]) -eq 'resolve ms: previous 2.080, 2.090; tip 2.100, 2.110; tip - previous 0.020, floor 0.083: within'
-  }
+  $pairedRow = if (@($j.rows).Count) { Format-OccupancyPairRow $j.rows[0] } else { '' }
+  $fromBusy = Resolve-OccupancyPairState -Before 'inconclusive' -Verdict $j.verdict; $fromQuiet = Resolve-OccupancyPairState -Before 'red' -Verdict $j.verdict
+  Test-That 'over in both, steady, the tip within the floor of the kept binary: paired, green from a busy over and red from a quiet one, the row side by side at 3 % + 0.02 ms (T327)' {
+    $j.verdict -eq 'paired' -and $fromBusy -eq 'green' -and $fromQuiet -eq 'red' -and @($j.rows).Count -eq 1 -and
+      $pairedRow -eq 'resolve ms: previous 2.080, 2.090; tip 2.100, 2.110; tip - previous 0.020, floor 0.083: within'
+  } { "verdict $($j.verdict), from inconclusive $fromBusy, from red $fromQuiet, row '$pairedRow'" }
+  $heldQuiet = Get-OccupancyPairHeld -Before 'red' -Verdict 'paired'; $heldBusy = Get-OccupancyPairHeld -Before 'inconclusive' -Verdict 'paired'; $heldUnsettled = Get-OccupancyPairHeld -Before 'red' -Verdict 'busy'
+  Test-That 'a quiet over''s pass or paired says the column is red because the over was quiet and the merge is the owner''s; nothing else says it (T327)' {
+    $heldQuiet -match '^the column stays red: the over was on a quiet machine, which a pair does not turn green .*the pair''s paired is evidence and the merge is the owner''s$' -and
+      (Get-OccupancyPairHeld -Before 'red' -Verdict 'pass') -match 'pair''s pass is evidence' -and $heldBusy -eq '' -and $heldUnsettled -eq ''
+  } { "red/paired '$heldQuiet'; inconclusive/paired '$heldBusy'; red/busy '$heldUnsettled'" }
+  # The step's state and its chains over entries as the gate action holds them: a quiet red whose pair
+  # read paired stays red and writes no chain; a busy over whose pair read paired is green and its
+  # chain one more than the kept binary's; the step red when either flight is.
+  $entryOf = { param([string]$id, [string]$before, [string]$verdict, [int]$chain)
+    [ordered]@{ id = $id; limits = [ordered]@{ state = $before }; pair = [ordered]@{ verdict = $verdict; chain = $chain; state_before = $before; state = (Resolve-OccupancyPairState -Before $before -Verdict $verdict) } } }
+  $svQuiet = Get-OccupancyStepVerdict -Entries @(& $entryOf 'quiet' 'red' 'paired' 1)
+  $svBusy = Get-OccupancyStepVerdict -Entries @(& $entryOf 'busy' 'inconclusive' 'paired' 1)
+  $svBoth = Get-OccupancyStepVerdict -Entries @((& $entryOf 'quiet' 'red' 'paired' 1), (& $entryOf 'busy' 'inconclusive' 'paired' 2), [ordered]@{ id = 'within'; limits = [ordered]@{ state = 'green' }; pair = $null })
+  $svText = { param($sv) "state $($sv.state), chains {$(@($sv.pair_chains.Keys | ForEach-Object { "${_}=$($sv.pair_chains[$_])" }) -join ',')}" }
+  Test-That 'a quiet red with a paired pair stays red and writes no chain; a busy over with a paired pair goes green with its chain one more (T327)' {
+    (& $svText $svQuiet) -eq 'state red, chains {}' -and (& $svText $svBusy) -eq 'state green, chains {busy=2}' -and (& $svText $svBoth) -eq 'state red, chains {busy=3}'
+  } { "quiet: $(& $svText $svQuiet); busy: $(& $svText $svBusy); both: $(& $svText $svBoth)" }
+  $svBusyPassed = Get-OccupancyStepVerdict -Entries @(& $entryOf 'busy' 'inconclusive' 'pass' 1)
+  $svBusyOver = Get-OccupancyStepVerdict -Entries @(& $entryOf 'busy' 'inconclusive' 'pair-over' 0)
+  $svBusyUnsettled = Get-OccupancyStepVerdict -Entries @(& $entryOf 'busy' 'inconclusive' 'busy' 0)
+  Test-That 'a busy over settled by its pair: pass green with no chain (under by a flight of its own), pair-over red, unsettled inconclusive (T327)' {
+    (& $svText $svBusyPassed) -eq 'state green, chains {}' -and (& $svText $svBusyOver) -eq 'state red, chains {}' -and (& $svText $svBusyUnsettled) -eq 'state inconclusive, chains {}'
+  } { "pass: $(& $svText $svBusyPassed); pair-over: $(& $svText $svBusyOver); busy: $(& $svText $svBusyUnsettled)" }
   $j = Test-OccupancyPair -Limits $lim -Kept @((& $t 1.90), (& $t 1.91)) -Tip @((& $t 2.10), (& $t 2.11)) -Floor $floor
   Test-That 'steady and the tip dearer than the floor: pair-over, red even from a busy over''s inconclusive (T327)' {
     $j.verdict -eq 'pair-over' -and (Resolve-OccupancyPairState -Before 'inconclusive' -Verdict $j.verdict) -eq 'red' -and $j.rows[0].State -eq 'dearer' -and
@@ -556,9 +589,20 @@ try {
       (Format-OccupancyPairRow @($j.rows | Where-Object { $_.Stat -eq 'issue' })[0]) -eq 'resolve issue: previous 18.000, 18.000; tip 18.000, 17.000; tip - previous -0.500, floor n/a: unpaired'
   }
   $j = Test-OccupancyPair -Limits $lim -Kept @((& $t 2.08), (& $t 2.09)) -Tip @((& $t 2.10), (& $t 2.11)) -Floor $floor -Chain 3 -ChainMost 3
-  Test-That 'a chain of pairs has an end: a kept binary resting on chain_most pairs pairs nothing more, busy, saying so (T327)' {
-    $j.verdict -eq 'busy' -and $j.why -match 'rests on 3 pairs in a row, the chain''s end \(tolerance\.pair\.chain_most 3\)' -and $j.rows[0].State -eq 'within'
-  }
+  $j0 = Test-OccupancyPair -Limits $lim -Kept @((& $t 2.08), (& $t 2.09)) -Tip @((& $t 2.10), (& $t 2.11)) -Floor $floor -Chain 0 -ChainMost 0
+  Test-That 'a chain of pairs has an end: a kept binary resting on chain_most pairs pairs nothing more, and a file with no chain_most pairs nothing, as the budgets'' (T327)' {
+    $j.verdict -eq 'busy' -and $j.why -match 'rests on 3 pairs in a row, the chain''s end \(tolerance\.pair\.chain_most 3\)' -and $j.rows[0].State -eq 'within' -and
+      $j0.verdict -eq 'busy' -and $j0.why -match 'chain_most 0'
+  } { "chain 3 of 3: $($j.verdict) '$($j.why)'; chain 0 of 0: $($j0.verdict) '$($j0.why)'" }
+  # A line one tip flight lacks is not under its limit there (the budgets' reading): a zone over in tip 1
+  # and absent from tip 2's table is a row with one tip number, unpaired, and the pair cannot settle it.
+  $tipLacks = & $occOf 4.6 @(, @('trace', 0.72, 10, 49))
+  $jl = Test-OccupancyPair -Limits $lim -Kept @((& $t 2.08), (& $t 2.09)) -Tip @((& $t 2.10), $tipLacks) -Floor $floor -ChainMost 3
+  $jl2 = Test-OccupancyPair -Limits $lim -Kept @((& $t 2.08), (& $t 2.09)) -Tip @($tipLacks, (& $t 2.10)) -Floor $floor -ChainMost 3
+  Test-That 'a zone over in one tip flight and absent from the other is not under: unpaired, busy, in either order (T327)' {
+    $jl.verdict -eq 'busy' -and $jl.why -eq 'the pair cannot settle it: resolve ms unpaired' -and @($jl.rows[0].Tip).Count -eq 1 -and
+      $jl2.verdict -eq 'busy' -and $jl2.why -eq 'the pair cannot settle it: resolve ms unpaired'
+  } { "tip 2 lacks it: $($jl.verdict) '$($jl.why)'; tip 1 lacks it: $($jl2.verdict) '$($jl2.why)'" }
   $j = Test-OccupancyPair -Limits $lim -Kept @((& $t 2.08), $null) -Tip @((& $t 2.10), $null) -Floor $floor
   $j2 = Test-OccupancyPair -Limits $lim -Kept @((& $t 2.08), (& $t 2.09)) -Tip @((& $t 2.10), (& $t 2.11)) -Floor $floor -Sessions @('unlocked', 'unlocked', 'locked', 'unlocked')
   $j3 = Test-OccupancyPair -Limits $lim -Kept @((& $t 2.08), (& $t 2.09)) -Tip @((& $t 2.10), (& $t 2.11)) -Floor $null
@@ -583,11 +627,13 @@ try {
       $pRed.state -eq 'red' -and $pRed.why -match "had budgets 'red', not green" -and
       $pSha.state -eq 'inconclusive' -and $pSha.why -match 'not the 00' -and -not (Test-Path -LiteralPath (Join-Path $root 'pair-red'))
   }
-  Test-That 'the gate action pairs an over, and only an over, against -Previous, and its chains count only what a pair completed (T327)' {
-    $src = Get-Content $tool -Raw
-    $src.Contains("if (`$Previous -and `$e.limits.state -in 'red', 'inconclusive') {") -and $src.Contains("`$e.pair.verdict -eq 'paired' -and `$e.pair.state -eq 'green'") -and
-      $src.Contains("`$r.EngineArgs = @(`$Rec.EngineArgs) + @('--ddc', (Join-Path `$Repo 'ddc'))")
-  }
+  $src = Get-Content $tool -Raw
+  $srcNeeds = @("if (`$Previous -and `$e.limits.state -in 'red', 'inconclusive') {", "`$e.pair.verdict -eq 'paired' -and `$e.pair.state -eq 'green'",
+    "`$r.EngineArgs = @(`$Rec.EngineArgs) + @('--ddc', (Join-Path `$Repo 'ddc'))", "`$sv = Get-OccupancyStepVerdict -Entries @(`$all.entries)",
+    "`$held = Get-OccupancyPairHeld -Before `$Before -Verdict `$j.verdict")
+  Test-That 'the gate action pairs an over, and only an over, against -Previous, judges the step and its chains by Get-OccupancyStepVerdict, and says a quiet over''s held red (T327)' {
+    @($srcNeeds | Where-Object { -not $src.Contains($_) }).Count -eq 0
+  } { @($srcNeeds | Where-Object { -not $src.Contains($_) } | ForEach-Object { "missing from the tool: $_" }) }
 
   Test-That 'record reads the summary with it, never Get-Content -Tail (T267)' { $src = Get-Content $tool -Raw; $src -match '\(Read-LastLine -Path "\$Out\\frames\.jsonl"\)\.Line' -and $src -notmatch 'frames\.jsonl"\s+-Tail' }
 }

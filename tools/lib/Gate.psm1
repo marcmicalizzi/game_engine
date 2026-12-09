@@ -1010,21 +1010,38 @@ function Format-OccupancyLines {
 # **The occupancy's chains of pairs ride in the budgets' map** (T327; docs/ci/gate.md, "An over judged
 # by a pair"): as `occupancy:<id>` in `budgets.pair_chains`, so tools/after-gate.ps1 keeps them in
 # kept.json beside the budgets' own and Read-KeptBinary gives them back to the next gate's pair. Every
-# `occupancy:` key the map holds (a carried verdict's) is dropped and the step's own written. Returns
-# $null when there is nothing to write or drop, so a gate that paired nothing leaves the map as it was.
+# `occupancy:` key the map holds (a carried verdict's) is dropped and the step's own written. A chain
+# is taken only for a flight whose entry says its pair read `paired` and left the column green: a quiet
+# over stays red whatever its pair (docs/ci/gate.md, "An over judged by a pair"), and its pair never
+# lengthens a chain, whatever the step's own map says. Returns $null when there is nothing to write or
+# drop, so a gate that paired nothing leaves the map as it was.
 function Merge-OccupancyPairChains {
   param($Chains, $Occupancy)
   $pairs = { param($m) if ($m -is [Collections.IDictionary]) { foreach ($k in @($m.Keys)) { [pscustomobject]@{ Name = "$k"; Value = $m[$k] } } }
                        elseif ($null -ne $m) { foreach ($p in @($m.PSObject.Properties)) { [pscustomobject]@{ Name = $p.Name; Value = $p.Value } } } }
-  $oc = $null
-  if ($Occupancy -is [Collections.IDictionary]) { if ($Occupancy.Contains('pair_chains')) { $oc = $Occupancy['pair_chains'] } }
-  elseif ($null -ne $Occupancy -and $Occupancy.PSObject.Properties['pair_chains']) { $oc = $Occupancy.pair_chains }
-  $own = @(& $pairs $oc); $had = @(& $pairs $Chains)
+  $field = { param($o, [string]$n) if ($o -is [Collections.IDictionary]) { if ($o.Contains($n)) { $o[$n] } } elseif ($null -ne $o -and $o.PSObject.Properties[$n]) { $o.$n } }
+  $oc = & $field $Occupancy 'pair_chains'
+  $greened = @(@(& $field $Occupancy 'entries') | Where-Object { $p = & $field $_ 'pair'; $null -ne $p -and "$(& $field $p 'verdict')" -eq 'paired' -and "$(& $field $p 'state')" -eq 'green' } | ForEach-Object { "$(& $field $_ 'id')" })
+  $own = @(& $pairs $oc | Where-Object { $_.Name -in $greened }); $had = @(& $pairs $Chains)
   if (-not $own.Count -and -not @($had | Where-Object { $_.Name -like 'occupancy:*' }).Count) { return $null }
   $out = [ordered]@{}
   foreach ($e in $had) { if ($e.Name -notlike 'occupancy:*') { $out[$e.Name] = $e.Value } }
   foreach ($e in $own) { $out["occupancy:$($e.Name)"] = [int]$e.Value }
   return $out
+}
+
+# Why the occupancy column is red, for the gate's `OCCUPANCY RED:` line (T327): a steady pair that says
+# a pass costs the tip more; a quiet over whose pair read `pass` or `paired`, which stays red (a quiet
+# over is never turned green by a pair until the owner chooses so; docs/ci/gate.md, "What the owner
+# decides about the pair", point 1); or a quiet over with no pair, or one its pair could not settle.
+function Get-OccupancyRedWhy {
+  param($Occupancy)
+  $all = if ($null -ne $Occupancy -and $Occupancy.PSObject.Properties['entries']) { @($Occupancy.entries) } else { @() }
+  $entries = @($all | Where-Object { $null -ne $_ -and $_.PSObject.Properties['pair'] -and $_.pair })
+  if (@($entries | Where-Object { $_.pair.verdict -eq 'pair-over' }).Count) { return 'a steady pair says a pass costs the tip more than the kept binary' }
+  $held = @($entries | Where-Object { $_.pair.state_before -eq 'red' -and $_.pair.verdict -in 'pass', 'paired' } | ForEach-Object { "$($_.id) $($_.pair.verdict)" })
+  if ($held.Count) { return "a pass past its limit on a quiet machine, red whatever its pair against the kept binary read ($($held -join ', ')): a quiet over is not turned green by a pair, so the merge is the owner's" }
+  return 'a pass past its limit on a quiet machine'
 }
 
 function Start-GateProcess {
@@ -1083,4 +1100,4 @@ Export-ModuleMember -Function Get-GateFilters, Get-WeakerCardFilter, Get-ReachFa
   Test-NoCaseByDesign, Get-SuiteState, Get-RerunPlan, Test-RunExplained, Get-IntegrityFindings, Read-ContainerVerdict,
   Read-LegVerdict, Get-WorktreeDirt, Get-TreeLitter, Get-TreeEntries, Start-GateProcess, Get-GateSteps, Get-BudgetStepState,
   Read-BudgetBusyRuns, Read-BudgetPairedRuns, Read-BudgetPairLines, Get-BudgetRedWhy, Get-BinaryDigest, Get-BudgetInputs, Find-BudgetCarry, Get-FoldPlan, Get-OpenStepsText,
-  Get-CaptureRaw, Remove-CaptureRaw, Read-BudgetBoardPower, Format-OccupancyLines, Merge-OccupancyPairChains
+  Get-CaptureRaw, Remove-CaptureRaw, Read-BudgetBoardPower, Format-OccupancyLines, Merge-OccupancyPairChains, Get-OccupancyRedWhy
