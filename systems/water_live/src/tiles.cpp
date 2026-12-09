@@ -111,7 +111,7 @@ bool TiledArea::create(const DomainDesc& desc, const TileRanges& ranges, std::st
   tiles_x_ = (nx + off_x_ + k_tile_cells - 1) / k_tile_cells;
   tiles_y_ = (ny + off_y_ + k_tile_cells - 1) / k_tile_cells;
   tiles_.clear();
-  tiles_.resize(usize{tiles_x_} * tiles_y_);
+  tiles_.resize(tiles_x_ * tiles_y_);
   pending_.clear();
   account_ = {};
   pages_made_ = 0;
@@ -221,7 +221,7 @@ f64 TiledArea::volume_m3() const noexcept {
   f64 sum = 0.0;
   for (const Tile& t : tiles_) {
     if (!t.awake) continue;
-    for (usize i = 0; i < t.h.size(); ++i)
+    for (u32 i = 0; i < t.h.size(); ++i)
       sum += t.h[i] * area;
   }
   return sum;
@@ -231,7 +231,7 @@ void TiledArea::wake(u32 tile, TileWake reason) {
   Tile& t = tiles_[tile];
   if (t.awake) return;
   const TileRect r = rect(tile);
-  const usize n = usize{r.nx} * r.ny;
+  const u32 n = r.nx * r.ny;
   if (t.h.empty()) {  // the pages, made at the first wake and kept (ADR-0081 decision 11)
     t.h.resize(n);
     t.hu.resize(n);
@@ -377,7 +377,7 @@ void TiledArea::make_grid(u32 tile) {
   c.cell_m = static_cast<f64>(desc_.grid.cell_m);
   c.edges = t.edges.edges;
   t.grid = std::make_unique<water_state::Solver>(c);
-  const usize n = usize{c.nx} * c.ny;
+  const u32 n = c.nx * c.ny;
   t.bed.resize(n);
   t.manning.clear();
   t.source.clear();
@@ -438,7 +438,7 @@ f64 TiledArea::substep(f64 max_dt) {
   f64 b = 0.0;
   for (const Tile& t : tiles_) {
     if (!t.awake) continue;
-    for (usize k = 0; k < t.h.size(); ++k)
+    for (u32 k = 0; k < t.h.size(); ++k)
       fold_speed(t.h[k], t.hu[k], t.hv[k], a, b);
   }
   const water_state::Config c{};
@@ -612,8 +612,8 @@ void TiledArea::check(const TileTick& tk) {
 void TiledArea::tick(const TileTick& tk) {
   // The decisions read at tick - k_check_ticks, in the order they were read. One that arrives late
   // (the card's form) is applied at the tick it arrives, and counted there.
-  usize kept = 0;
-  for (usize d = 0; d < pending_.size(); ++d) {
+  u32 kept = 0;
+  for (u32 d = 0; d < pending_.size(); ++d) {
     const Decision dec = pending_[d];
     if (dec.apply_at > tk.tick) {
       pending_[kept++] = dec;

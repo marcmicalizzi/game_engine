@@ -35,9 +35,9 @@ DomainDesc flat_area(u32 nx, u32 ny, i32 cx, i32 cz) {
   d.grid.cell_m = 0.25f;
   d.grid.origin = WorldPos{cx * 0.25, 0.0, cz * 0.25};
   d.manning = 0.03;
-  d.bed_m.resize(usize{nx} * ny);
-  d.depth_m.resize(usize{nx} * ny);
-  for (usize i = 0; i < d.bed_m.size(); ++i) {
+  d.bed_m.resize(nx * ny);
+  d.depth_m.resize(nx * ny);
+  for (u32 i = 0; i < d.bed_m.size(); ++i) {
     d.bed_m[i] = 0.0;
     d.depth_m[i] = 0.0;
   }
@@ -101,7 +101,7 @@ TEST_CASE("water_live: every tile awake steps as one grid over the area, to the 
   c.cell_m = static_cast<f64>(d.grid.cell_m);
   water_state::Solver one(c);
   Vector<f64> manning(d.bed_m.size(), d.manning);
-  for (usize i = 0; i < d.bed_m.size(); ++i)
+  for (u32 i = 0; i < d.bed_m.size(); ++i)
     one.depth()[i] = d.depth_m[i];
   water_state::Inputs in;
   in.bed_m = {d.bed_m.data(), d.bed_m.size()};
@@ -212,7 +212,7 @@ TEST_CASE("water_live: a settled tile retires and what it held over the baked an
   // 11 s, 680 ticks. So the tile should retire within about 1,500 ticks; the limit is 3,600 (one
   // minute of state, under a second of CPU a hundred ticks here).
   DomainDesc d = flat_area(128, 64, 0, 0);
-  for (usize i = 0; i < d.depth_m.size(); ++i)
+  for (u32 i = 0; i < d.depth_m.size(); ++i)
     d.depth_m[i] = 0.2;
   TiledArea tiles;
   std::string error;
