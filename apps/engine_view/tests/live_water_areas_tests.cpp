@@ -148,7 +148,10 @@ TEST_CASE("engine-view: a mixed area is carried baked and says so once at the lo
     // One line at the load, naming the area and why it steps nothing (water_live::k_mixed_kept_baked).
     CHECK_MESSAGE(count_of(kept.output, "engine-view: live water \"brook\" is a mixed area: ") == 1u,
                   kept.output);
-    CHECK(count_of(kept.output, "keeps its channels' reaches baked, and steps nothing") == 1u);
+    // The sentence is in the summary's `baked_because` too (the runner merges stdout and stderr), so
+    // the line is counted by its own prefix.
+    CHECK(count_of(kept.output,
+                   "is a mixed area: it keeps its channels' reaches baked, and steps nothing") == 1u);
     JsonValue summary;
     REQUIRE_MESSAGE(summary_of(kept, summary), kept.output);
     const JsonValue* block = summary.find("live_water");
