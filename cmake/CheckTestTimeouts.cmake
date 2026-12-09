@@ -69,8 +69,8 @@ list(LENGTH _missing _missing_count)
 if(_missing_count GREATER 0)
   string(JOIN ", " _names ${_missing})
   message(FATAL_ERROR "build.test_timeouts: ${_missing_count} of ${_count} tests in ${BUILD_DIR} "
-    "have no TIMEOUT (or 0) in CTest's listing: ${_names}. Each runs under the invocation's default "
-    "and, if it never converges, for hours; register it before the finalize in "
+    "have no TIMEOUT (or 0) in CTest's listing: ${_names}. Each runs under whatever default the invocation "
+    "reads, or none; register it before the finalize in "
     "cmake/EngineTesting.cmake runs, or give it a TIMEOUT where it is registered (T324)")
 endif()
 message(STATUS "build.test_timeouts: ${_count} of ${_count} tests have a TIMEOUT; the shortest "

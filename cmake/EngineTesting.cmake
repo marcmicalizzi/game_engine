@@ -70,20 +70,21 @@ target_compile_definitions(engine_test_main PRIVATE
   ENGINE_TEST_GPU_LOCK_WAIT_S=${ENGINE_TEST_GPU_LOCK_WAIT_S})
 
 # **Every test has a TIMEOUT** (roadmap T324; docs/ci/what-to-run.md, "Every test has a
-# timeout"). A test that can wait for the card gets work plus queue above; until T324 nothing gave
-# the rest one, so they ran under whatever the invocation's default was, and a `water_state` case
-# under a hand edit that never converged ran on for hours. The finalize below gives every test that
-# has none of its own the same number a test that can wait has, work plus queue: a test that opens
-# no device still queues, for cores rather than the card, beside the gate's other suites and
-# containers, and one number for every test of a tree is one a reader can hold in mind. Not a
-# multiple of its row in cmake/test-costs.txt: the table holds the parted and the `gpu` tests,
-# which carry a TIMEOUT already, and no other. 2,400 s here (9,000 on the linux-server presets) is
-# 2.8 times the longest test without one at the merge gate of 2026-12-08, `flora` at 847 s in
-# `msvc-no-ecs` beside
-# three suites and the containers (819 s in `msvc-debug`, 509 s in `linux-clang-debug`).
-# `build.test_timeouts` holds it: no test of the configured tree, in CTest's own listing, without one.
-math(EXPR _engine_test_timeout_s "${ENGINE_TEST_WORK_TIMEOUT_S} + ${ENGINE_TEST_GPU_LOCK_WAIT_S}")
-
+# timeout"). A test that can wait for the card gets work plus queue above. Every other test that
+# has none of its own gets ENGINE_TEST_TIMEOUT_S from the finalize below, 1,500 s: the number
+# CTest's `TimeOut` default (DART_TESTING_TIMEOUT, which include(CTest) writes into
+# DartConfiguration.tcl) already holds, and which those tests most likely ran under until T324
+# (not yet shown on this tree: docs/ci/test-timeouts.md says what will show it). Set on the test,
+# the bound is in CTest's own listing, which `build.test_timeouts` reads, and it holds wherever the
+# property is read, whatever the invocation's configuration file says. Not longer: the longest
+# such test at the merge gate of 2026-12-08 was `flora`, 847 s in `msvc-no-ecs` beside three suites
+# and the containers (819 s in `msvc-debug`, 509 s in `linux-clang-debug`), 1.8 times under it, and
+# a longer bound buys nothing measured and costs every hang the difference. Not a multiple of its
+# row in cmake/test-costs.txt: the table holds the parted and the `gpu` tests, which carry a
+# TIMEOUT already, and no other.
+set(ENGINE_TEST_TIMEOUT_S 1500 CACHE STRING
+  "Seconds a test with no TIMEOUT of its own may run (T324; docs/ci/test-timeouts.md)")
+set(_engine_test_timeout_s "${ENGINE_TEST_TIMEOUT_S}")
 # Seconds per test source file, which a parted test's files are dealt by (_engine_test_parts in
 # cmake/EngineModule.cmake; docs/ci/what-to-run.md, "Parts dealt by cost"). One line a file,
 # `<test> <basename> <seconds>`; `#` starts a comment. tools/test-costs.ps1 writes it from a CTest
@@ -205,7 +206,7 @@ endfunction()
 #   - `desktop` adds RESOURCE_LOCK `e2e_apps` (windows and input devices, one of each; engine_app):
 #     an app that can open a window. A headless app's end-to-end test has `e2e` and not this;
 #   - `wall_clock` (above) adds RUN_SERIAL;
-#   - a test with no TIMEOUT of its own gets work plus queue, `_engine_test_timeout_s` (above;
+#   - a test with no TIMEOUT of its own gets `ENGINE_TEST_TIMEOUT_S`, 1,500 s (above;
 #     roadmap T324), so that every test of every directory ends;
 #   - every test gets ENGINE_TEST_DEVICES in its environment, which it and every process it starts
 #     inherit (roadmap T170; docs/ci/what-to-run.md, "Tests that open no device"): `forbidden`
@@ -245,7 +246,7 @@ function(_engine_finalize_tests)
       endif()
     endforeach()
   endforeach()
-  message(STATUS "Test timeouts: ${_given} tests with none of their own given ${_engine_test_timeout_s} s (work plus queue; T324)")
+  message(STATUS "Test timeouts: ${_given} tests with none of their own given ${_engine_test_timeout_s} s (ENGINE_TEST_TIMEOUT_S; T324)")
 
   # One item a test, or a group of the tests that share a resource lock other than a chain's; its
   # seconds the sum of what was measured, and none when nothing of it was.
