@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R332",
+  "reason": "R332 indexes its page, closed-room-at-noon.md, in the experiments index: one row of 665 bytes",
+  "date": "2026-12-08",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/README.md": 665
+  }
+}
