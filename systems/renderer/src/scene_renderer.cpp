@@ -7156,8 +7156,13 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     }
     // **The motion pass** (motion_pass.h; gfx.md, "Motion from the visibility buffer"; R154): one
     // thread a pixel over the finished visibility buffer. Its body is the pass's own; what it reads
-    // is named here, where the frame's buffers are.
-    if (motion_on) {
+    // is named here, where the frame's buffers are. `renderer.gi.sample_before_motion` (R343, a
+    // diagnostic, off) records it after the indirect light's section instead, which draws the same
+    // bytes: it reads the visibility, the pair table, the pools and the scene and writes only the
+    // motion buffer and its depth; the half sun pass and the cache's passes write only their own
+    // buffers (`rg_half`, `rg_gi`, `rg_stats`) and read neither of the motion pass's, which nothing
+    // reads before the frame's registered passes (frame-waits-on-the-card.md §16).
+    auto add_motion = [&] {
       graph.add_pass(
           "motion", gfx::PassKind::Compute,
           [&](gfx::PassBuilder& b) {
@@ -7175,7 +7180,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
           [&](gfx::CommandList cb, gfx::RenderGraph&) {
             motion_->record(cb, pipelines.motion, timer, slot);
           });
-    }
+    };
+    const bool motion_after_gi = motion_on && gi_on && resolved_.gi_sample_before_motion;
+    if (motion_on && !motion_after_gi) add_motion();
     // **The half-rate sun pass** (R126; renderer.md, "A shading rate by region"): one thread per
     // 2x2 block of each view's half-rate columns, reading the view's own resolve block, tracing the
     // sun's ray from the block's top-left pixel where the block holds one pair, and writing an
@@ -7348,6 +7355,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
       }
       gi_reset_ = false;
     }
+    if (motion_after_gi) add_motion();  // R343's diagnostic: the motion pass after the cache's
     // The resolve by pixel class, as planned before the imports (`class_plan`, above).
     resolve_classes_drawn_ = class_plan.classes;
     resolve_classes_plain_ = class_plan.plain;

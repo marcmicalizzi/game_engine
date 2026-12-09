@@ -456,6 +456,7 @@ struct ResolvedSettings {
   GiMode gi_mode = GiMode::Off;
   u64 gi_cache_bytes = 0;
   u64 gi_cache_pad_bytes = 0;  // `renderer.gi.cache_pad_mib`: a diagnostic pad before it (R331)
+  bool gi_sample_before_motion = false;  // `renderer.gi.sample_before_motion`: a diagnostic (R343)
   u32 gi_rays_per_frame = 0;
   f32 gi_cell_scale = 0.0f;
   bool gi_log = false;           // `renderer.gi.log`: one log line a frame of the cache's counts

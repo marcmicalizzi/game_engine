@@ -551,6 +551,14 @@ tunables::Int gi_cache_pad_mib{
     "A diagnostic: a device-local pad of this many MiB made just before the world-space cache and "
     "kept as long as it, which may move the cache's device address; 0 makes none (frame-waits-on-"
     "the-card.md section 14; read at load)"};
+// A diagnostic (R343; frame-waits-on-the-card.md §16): the indirect light's section recorded before
+// the motion pass. Neither reads what the other writes (scene_renderer.cpp, at the motion pass), so
+// the picture is the same bytes; what moves is the screen-sized write the sample pass follows.
+tunables::Bool gi_sample_before_motion{
+    "renderer.gi.sample_before_motion", false,
+    "A diagnostic: the indirect light's clear, sample and fold passes recorded before the motion "
+    "pass instead of after it, which draws the same bytes (false: the frame's order as it was) "
+    "(frame-waits-on-the-card.md section 16; read at load)"};
 // Two million rays: R127's primary trace on the forest is 15.4 ms for 24.9 million at full width,
 // so about 1.2 ms of traversal if these cost what those do; one pixel in every stride is sampled.
 tunables::Int gi_rays_per_frame{
@@ -1217,6 +1225,7 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   out.gi_mode = out.shadows && !out.direct ? gi_mode.get() : GiMode::Off;
   out.gi_cache_bytes = static_cast<u64>(gi_cache_mib.get()) << 20;
   out.gi_cache_pad_bytes = static_cast<u64>(gi_cache_pad_mib.get()) << 20;
+  out.gi_sample_before_motion = gi_sample_before_motion.get();
   out.gi_rays_per_frame = static_cast<u32>(gi_rays_per_frame.get());
   out.gi_cell_scale = static_cast<f32>(gi_cell_scale.get());
   out.gi_log = gi_log.get();

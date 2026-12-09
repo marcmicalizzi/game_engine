@@ -1386,6 +1386,53 @@ TEST_CASE("gi cache: a pad before the cache is one buffer more at the load and t
   CHECK(bytes_apart(shots[2], shots[1]) == 0);
 }
 
+// R343's diagnostic (frame-waits-on-the-card.md §16): `renderer.gi.sample_before_motion` records
+// the cache's passes before the motion pass. Neither reads what the other writes, so with the
+// bounce and the accumulation on every frame of a moving camera is the same bytes either way; an
+// undeclared read between them would show here as a frame apart. Off by default.
+TEST_CASE("gi cache: the sample pass before the motion pass draws the same bytes, frame by frame") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("gi cache unavailable here: " << gpu.why);
+    return;
+  }
+  const test::TempDir tmp("engine_gi_before_motion");
+  const Fixture fixture = field_fixture(tmp.native(), WorldPos{});
+  const ScopedTunable mode("renderer.gi.mode", "bounce");
+  const ScopedTunable accumulation("renderer.reconstruction.accumulation", "on");
+  constexpr u32 k_frames = 10;
+  std::vector<CapturedFrame> shots[2];
+  for (u32 m = 0; m < 2; ++m) {
+    const ScopedTunable order("renderer.gi.sample_before_motion", m == 0 ? "false" : "true");
+    Rig rig;
+    REQUIRE_MESSAGE(rig.build(gpu.device, fixture.desc, false), rig.error);
+    REQUIRE(rig.resolved.gi_mode == GiMode::Bounce);
+    REQUIRE(rig.resolved.accumulation == Accumulation::On);
+    CHECK(rig.resolved.gi_sample_before_motion == (m == 1));
+    FrameDesc frame;
+    for (u32 i = 0; i < k_frames; ++i) {
+      frame.frame_index = i;
+      frame.camera = fixture.camera;
+      const DVec3 step{0.03 * static_cast<f64>(i), 0.0, 0.0};  // the motion pass has work
+      frame.camera.position = frame.camera.position + step;
+      frame.camera.target = frame.camera.target + step;
+      CapturedFrame shot;
+      REQUIRE_MESSAGE(rig.renderer.capture(frame, CaptureChannels{}, shot, &rig.error), rig.error);
+      shots[m].push_back(std::move(shot));
+    }
+    CHECK(rig.renderer.motion_bytes() > 0);
+  }
+  u64 changed = 0;  // the fixture's premise: the frames are not one picture
+  for (u32 i = 0; i < k_frames; ++i) {
+    const u64 apart = bytes_apart(shots[0][i], shots[1][i]);
+    if (i > 0) changed += bytes_apart(shots[0][i - 1], shots[0][i]);
+    if (apart != 0) MESSAGE("frame " << i << ": " << apart << " colour steps apart");
+    CHECK(apart == 0);
+  }
+  MESSAGE("colour steps between frames, summed over the run: " << changed);
+  CHECK(changed > 0);
+}
+
 TEST_CASE("gi cache: the frames with the cache on make no buffer and allocate as the mode off") {
   Gpu gpu;
   if (!gpu.ok) {
