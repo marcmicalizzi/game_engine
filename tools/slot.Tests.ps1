@@ -209,9 +209,11 @@ try {
     $proc = Start-Process -FilePath $held -ArgumentList '-NoProfile', '-Command', 'Start-Sleep 300' -PassThru
     $until = [DateTime]::UtcNow.AddSeconds(120)
     while ((& $under) -eq 0 -and -not $proc.HasExited -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 50 }
-    $seen = (& $under) -gt 0
+    # Not `$seen`: a condition runs inside Test-That, whose -Seen parameter that name would read (names
+    # are case-blind), so the case failed with every one of its conditions true (T327, 2026-12-09).
+    $sleeperFound = (& $under) -gt 0
     $r = Invoke-Slot @('reset', '-Slot', '2', '-To', $second)
-    Test-That 'reset refuses while a process runs from under the slot' { $seen -and $r.Code -eq 1 -and $r.Out.Contains('running process') -and (Invoke-TGit $s2 @('rev-parse', 'HEAD')) -eq $first }
+    Test-That 'reset refuses while a process runs from under the slot' { $sleeperFound -and $r.Code -eq 1 -and $r.Out.Contains('running process') -and (Invoke-TGit $s2 @('rev-parse', 'HEAD')) -eq $first }
   } finally {
     # The test started this one itself, so the test ends it, and waits until it is gone.
     if ($proc -and -not $proc.HasExited) { $proc.Kill() }
