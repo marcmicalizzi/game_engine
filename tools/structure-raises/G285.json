@@ -2,9 +2,9 @@
   "format": "engine.structure-raise.v1",
   "name": "G285",
   "reason": "G285: the pairs the keep drops whole, read from the cooked data with the line said before the count, on grass-sward.md (the row's page)",
-  "date": "2026-12-08",
+  "date": "2026-12-09",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/experiments/grass-sward.md": 3269
+    "page:docs/experiments/grass-sward.md": 4186
   }
 }

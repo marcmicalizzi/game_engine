@@ -1526,10 +1526,12 @@ the keep drops before the cluster structures (`clas`, 4.89 of the walked meadow'
 **What the data says before any count.** `deform.slang` keeps a part where an order drawn from its
 blade's hash (its root's bits and the instance's seed) is under the keep, so a pair could leave the
 cut only where every part of its cluster is dropped. The walked meadow's full class (`d100-v0`) is
-16,400 parts in 17,975 triangles and 53,829 vertices, 868 clusters over three levels (its
-`build.json`), and a cluster holds at most 64 vertices by default
-(`geometry::ClusterLodOptions::max_vertices`), about 3.3 a blade: some 19 parts a cluster at the
-finest level, which is consistent with about 850 of the 868 clusters being the finest level's. An even share `s` drops such a cluster whole with odds `(1 - s)^19`: 10^-9 at the
+16,400 parts in 17,975 triangles and 53,829 vertices, 868 clusters over three levels (the
+`build.json` the cook writes beside the class's patch, outside the tree), and a cluster holds at
+most 64 vertices by default (`geometry::ClusterLodOptions::max_vertices`), about 3.3 a blade: some
+19 parts a cluster at the finest level. That is inferred, not read: the file gives no clusters by
+level, and if the coarser levels' clusters are more of the 868 than the few the 17,975 triangles
+leave room for, the finest level's hold more parts each and the odds below fall further. An even share `s` drops such a cluster whole with odds `(1 - s)^19`: 10^-9 at the
 blob's cover (codes 10 and 11, a share of 0.65 to 0.68), 0.54 at the thinnest share a code places
 (1/31). So the pairs dropped whole are almost all of two kinds: an edge's far side, where the shape
 is exactly zero a quarter metre short of its line (for a line across the patch's x axis, 0 to 0.69 of
@@ -1543,8 +1545,12 @@ the cut (drawn pairs and shadow casters, the clusters `clas` builds), about 0.15
 cost in proportion to the clusters built, and the test that finds them costs the cull pass under a
 tenth of that. `clas` reads steady to 0.01 ms between flights (G278's 4.30, 4.31, 4.31), but the
 frame's span spreads 0.16 ms between flights of one side: a cut under that is not seen in the frame
-the owner walks, while its test runs on every thinned pair of every scene. G278's edge added 2.4 %
-pairs for 0.29 ms of `clas`; 3 % returns about half of it.
+the owner walks, while its test runs on every thinned pair of every scene. The proportion is
+4.89 ms over the clusters built, so 3 % of them is 0.147 ms. G278's record is not on that base: its
++2.4 % (1,938,734 to 1,986,056) counts the pairs the tail's placed instances name over every level,
+the scene's pair table, not the cut, whose count it did not record; its +0.29 ms of `clas`, if the
+proportion holds, is about 6 % more clusters built. So 3 % of the cut returns about half of what the
+edge cost in time, and the line does not rest on the 2.4 %.
 
 **The count, not taken.** It was to be taken by a build that is not committed: the cull pass runs
 `deform.slang`'s keep over every vertex of a thinned pair's cluster (its part, its root, the
@@ -1553,6 +1559,9 @@ part is kept, or, in a second mode, drops an edge's pair whose rest sphere lies 
 side; one binary flown on the walked meadow (`g257-habit`, the walker's stand, the owner's settings
 at 3840 x 2160, 15 h, `--terrain-far 0`, the zones in the record) with each mode and without,
 interleaved, and the record's `visible_pairs`, `shadow_casters` and `rt_built` with the `clas` zone
-read side by side. The build had no place on 2026-12-08: from 19:46 the machine stood under the
-physical-memory floor the builds wait for. Until it is taken the reading above is a prediction (about
-1 % of the cut, under the line), not a finding, and no cut is built.
+read side by side. It was not taken on 2026-12-08 because the machine had too little free memory
+for a build. Until it is taken the reading above is a guess, not a finding, and no cut is built:
+the guess is that the share is under the line, about 1 %, and it is not derived. Deriving it needs
+the share of the cut's pairs that are edge cells' (the trail's and the blob's borders) and how they
+split among the eight places and the two directions, the share in the near form's band, and the
+share of thinned pairs at codes near 31; the count measures the sum directly.
