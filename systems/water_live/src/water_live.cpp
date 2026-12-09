@@ -130,16 +130,18 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
   flags_ = 0;
   if (options.stored_faces) flags_ |= k_flag_stored_faces;
   // The edges' lists, kept here so config_ names no caller's memory (W305).
-  usize listed = 0;
+  // Counted in the Vector's u32: a list that fits has at most its side's cells as runs.
+  u32 listed = 0;
   for (const std::span<const water_state::EdgeRun> runs : config.edge_runs)
-    listed += runs.size();
+    listed += static_cast<u32>(runs.size());
   runs_.resize(listed);
-  usize at = 0;
+  u32 at = 0;
   for (std::span<const water_state::EdgeRun>& runs : config_.edge_runs) {
-    for (usize k = 0; k < runs.size(); ++k)
+    const u32 length = static_cast<u32>(runs.size());
+    for (u32 k = 0; k < length; ++k)
       runs_[at + k] = runs[k];
-    runs = std::span<const water_state::EdgeRun>{runs_.data() + at, runs.size()};
-    at += runs.size();
+    runs = std::span<const water_state::EdgeRun>{runs_.data() + at, length};
+    at += length;
   }
   // Each edge's kind, a nibble an edge in k_edge_count's order (the shader's edge_kind): a side of
   // one kind is that kind, as it was before sides were split; a side of several (W280, W305) is
@@ -279,7 +281,7 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
   // A split side's kinds, written once behind the ghosts (zero, as the clear left them); the edges'
   // values at the buffer's head are set_edges' to write.
   Vector<u32> image;
-  image.resize(static_cast<usize>(ghost_bytes / sizeof(u32)), 0u);
+  image.resize(static_cast<u32>(ghost_bytes / sizeof(u32)), 0u);
   u32* block = image.data() + ghost_floats / sizeof(u32);
   for (u32 e = 0; e < k_edge_count; ++e)
     block[e] = flux_cells[e];

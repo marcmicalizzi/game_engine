@@ -256,16 +256,18 @@ Solver::Solver(const Config& config) : config_(config) {
   ghost_n_.resize(edge_cells, 0.0);
   ghost_t_.resize(edge_cells, 0.0);
   // The edges' lists, kept here so config_ names no caller's memory (a move keeps the buffer).
-  usize listed = 0;
+  // Counted in the Vector's u32: a list that fits has at most its side's cells as runs.
+  u32 listed = 0;
   for (const std::span<const EdgeRun> runs : config_.edge_runs)
-    listed += runs.size();
+    listed += static_cast<u32>(runs.size());
   runs_.resize(listed);
-  usize at = 0;
+  u32 at = 0;
   for (std::span<const EdgeRun>& runs : config_.edge_runs) {
-    for (usize k = 0; k < runs.size(); ++k)
+    const u32 length = static_cast<u32>(runs.size());
+    for (u32 k = 0; k < length; ++k)
       runs_[at + k] = runs[k];
-    runs = std::span<const EdgeRun>{runs_.data() + at, runs.size()};
-    at += runs.size();
+    runs = std::span<const EdgeRun>{runs_.data() + at, length};
+    at += length;
   }
   edge_kind_.resize(edge_cells, Edge::closed);
   edges_fit_ = edge_kinds(config_, {edge_kind_.data(), edge_kind_.size()});
