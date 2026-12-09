@@ -91,6 +91,14 @@ struct Edges {
   Edge north = Edge::closed;  // y = ny * cell_m
 };
 
+/// A run of one edge's cells that share a kind (W280; docs/subsystems/water_state.md, "An edge's
+/// kind cell by cell"): `cells` cells from where the run before it ended, along the edge from its
+/// low end (west and east from y = 0, south and north from x = 0).
+struct EdgeRun {
+  Edge kind = Edge::closed;
+  u32 cells = 0;
+};
+
 /// What one carried quantity does besides riding the mass fluxes. The step treats every quantity
 /// alike; which is foam and which is sediment is only these numbers and the inputs it is given.
 struct CarriedConfig {
@@ -120,8 +128,23 @@ struct Config {
   u32 carried = 0;             // carried quantities in use, at most k_max_carried
   std::array<CarriedConfig, k_max_carried> carried_config{};
   Edges edges{};
+  /// Per edge (west, east, south, north), its kinds cell by cell as a run-length list (W280). An
+  /// empty list is the side as one run of `edges`' kind; a list whose runs are all one kind is that
+  /// kind, the same bytes. A list fits its side when every run has a known kind and at least one
+  /// cell and the runs add up to the side's cells (ny for west and east, nx for south and north);
+  /// with a list that does not, step() and advance() refuse (0), as for inputs that do not fit. A
+  /// side's discharge and level (Inputs) are its flux and stage cells' alike. Read at construction:
+  /// a Solver or a card's step keeps its own copy, and its config() names that copy.
+  std::array<std::span<const EdgeRun>, k_edge_count> edge_runs{};
   u32 rows_per_job = 16;  // rows a job takes when a JobSystem is given; does not change the bytes
 };
+
+/// The edges' kinds cell by cell (W280), from `config.edges` and `config.edge_runs`: `out` holds
+/// 2 * (nx + ny) kinds, west's ny, east's ny, south's nx and north's nx, each side from its low end
+/// (the order of a solver's ghosts and of the card's). False, with `out` all walls, when a list
+/// does not fit its side or `out` is not that long. The one reading of the lists the reference and
+/// the card share.
+bool edge_kinds(const Config& config, std::span<Edge> out) noexcept;
 
 /// The inputs of one step, read and never kept: a step may find any of them changed.
 /// Every non-empty span has nx * ny values in the state's index order.
@@ -275,8 +298,9 @@ class Solver {
   void face(const f64* bed, u32 l, u32 r, f64 ln, f64 lt, f64 rn, f64 rt, const Faces& out,
             u32 index) noexcept;
   // The baked edges (W251), kept apart from the interior's faces: each flux, stage or critical
-  // edge's ghosts, and the face between an edge cell and its ghost. ghost_edges() raises a and b
-  // to the ghosts' fastest speeds, so the step's limit covers every face.
+  // cell's ghost, and the face between an edge cell and its ghost, the kind read cell by cell
+  // (W280). ghost_edges() raises a and b to the ghosts' fastest speeds, so the step's limit covers
+  // every face.
   void ghost_edges(const Inputs& in, f64& a, f64& b) noexcept;
   void ghost_face(const f64* bed, u32 cell, u32 ghost, bool ghost_first, f64 cn, f64 ct,
                   const Faces& out, u32 index) noexcept;
@@ -311,6 +335,18 @@ class Solver {
   // The baked edges' ghosts, one an edge cell: west's ny, east's ny, south's nx, north's nx, in
   // that order. Depth, the velocity along the face's axis (x for an x face) and the one across it.
   Vector<f64> ghost_h_, ghost_n_, ghost_t_;
+  // The edges' kinds (W280): the lists as given (config_.edge_runs names this copy), and the kind
+  // of each edge cell in the ghosts' order (edge_kinds()); per edge, whether any of its cells is
+  // not a wall, has a ghost, or holds a stage, and how many are flux cells (a flux edge's discharge
+  // goes evenly over those when none is wet). edges_fit_ is false when a list does not fit its
+  // side.
+  Vector<EdgeRun> runs_;
+  Vector<Edge> edge_kind_;
+  std::array<bool, k_edge_count> edge_open_{};
+  std::array<bool, k_edge_count> edge_ghosts_{};
+  std::array<bool, k_edge_count> edge_stage_{};
+  std::array<u32, k_edge_count> flux_cells_{};
+  bool edges_fit_ = true;
 };
 
 }  // namespace engine::water_state

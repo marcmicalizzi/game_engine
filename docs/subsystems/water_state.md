@@ -195,6 +195,25 @@ the cell flowing in at w and the ghost still, a⁺ = c, a⁻ = −(w + c) and th
 −c h w / (2c + w), about half the cell's inward flux while the flow is subcritical (*derived*);
 against the mirrored ghost the two terms cancel to the bit.
 
+**An edge's kind cell by cell** (W280). A side's kind may change along it, which is
+ADR-0083's predicate beside baked water carried to the cell: a cell of the channel's wet reach
+takes the station's share (a flux or a stage run), a cell of its dry bank is outflow-only.
+`Config::edge_runs` gives each side a run-length list (`EdgeRun`, a kind and a count of cells from
+the side's low end), read once by `edge_kinds()` into a kind an edge cell in the ghosts' order; an
+empty list is `Config::edges`' one kind, and a list whose runs are all one kind is that kind, the
+same bytes. The ghosts were per cell already; now the kind is too: a face reads its own cell's
+kind, a side's discharge is shared over its flux cells alone (by conveyance, evenly over the flux
+cells when none is wet), its level is held at its stage cells, and its sum counts every cell that
+is not a wall. A side keeps one discharge and one level (`Inputs`), its flux cells' and its stage
+cells' alike: two stations on one side would need a value a run, which no case asks yet. A list
+that does not cover its side (a run of no cell, a kind the enum lacks, counts that do not add up
+to the side's cells) is refused by the step, as inputs that do not fit are.
+The cases: `edge_runs_tests.cpp` holds a side named by one kind to the bytes of a list of one run,
+refuses lists that do not fit, and runs W280's stream (a 40 × 32 grid, the stream entering by four
+cells of the north side, a wall elsewhere, and leaving by four of the south, whose banks are
+outflow-only) to an account that closes to 1e-12 of what moved, a bank that stays dry and
+takes nothing in, and a picture that mirrors across the stream's axis.
+
 **The bed and its roughness.** `Inputs::bed_m` and `Inputs::manning` are read at every step and
 nothing derived from either is kept, so a step may find them changed: a bed raised or scoured, a bed
 whose ripples made it rougher. The state does not move with the bed: each cell keeps its depth (its
@@ -491,9 +510,9 @@ device and need nothing.
   and lets reflected waves leave through it (a generating-absorbing boundary); the baked edges (W251)
   take a discharge or a level and keep the outgoing characteristic, which passes a long wave out but
   generates none.
-- **A baked edge along part of a side**: an edge's kind covers its whole side, so a reach that meets
-  the baked answer over a few cells of a long side (a stream leaving a tile's corner) needs the side
-  split by cells; the ghosts are per cell already, the kind is not.
+- **A value a run**: a side split by cells (W280) has one discharge and one level, so two stations
+  meeting one side (two streams leaving one tile's side) would share them; a run's own value is
+  the change, when a case asks for it.
 - A second-order form (in space, with a limiter, and in time), and a reconstruction that keeps a
   moving steady state across a bed step ("The hollow").
 - **The bumps held to their closed forms**: built and reported since 2026-11-26 ("Moving water over a

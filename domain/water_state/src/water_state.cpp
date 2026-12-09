@@ -175,6 +175,46 @@ u64 fnv_bytes(u64 hash, const f64* data, usize count) noexcept {
 
 }  // namespace
 
+// ---- an edge's kind cell by cell (W280) ---------------------------------------------------------
+
+bool edge_kinds(const Config& config, std::span<Edge> out) noexcept {
+  const u32 nx = config.nx;
+  const u32 ny = config.ny;
+  for (Edge& k : out)
+    k = Edge::closed;
+  if (out.size() != 2 * (usize{nx} + ny)) return false;
+  const std::array<Edge, k_edge_count> one{config.edges.west, config.edges.east, config.edges.south,
+                                           config.edges.north};
+  usize base = 0;
+  bool fit = true;
+  for (u32 e = 0; e < k_edge_count; ++e) {
+    const u32 count = e < 2 ? ny : nx;
+    const std::span<const EdgeRun> runs = config.edge_runs[e];
+    if (runs.empty()) {
+      for (u32 k = 0; k < count; ++k)
+        out[base + k] = one[e];
+    } else {
+      u64 at = 0;
+      for (const EdgeRun& run : runs) {
+        if (run.cells == 0 || static_cast<u32>(run.kind) > static_cast<u32>(Edge::critical) ||
+            at + run.cells > count) {
+          fit = false;
+          break;
+        }
+        for (u32 k = 0; k < run.cells; ++k)
+          out[base + at + k] = run.kind;
+        at += run.cells;
+      }
+      if (at != count) fit = false;
+    }
+    base += count;
+  }
+  if (!fit)
+    for (Edge& k : out)
+      k = Edge::closed;
+  return fit;
+}
+
 Solver::Solver(const Config& config) : config_(config) {
   ENGINE_ASSERT(config_.carried <= k_max_carried, "water_state: too many carried quantities");
   if (config_.carried > k_max_carried) config_.carried = k_max_carried;
@@ -215,6 +255,32 @@ Solver::Solver(const Config& config) : config_(config) {
   ghost_h_.resize(edge_cells, 0.0);
   ghost_n_.resize(edge_cells, 0.0);
   ghost_t_.resize(edge_cells, 0.0);
+  // The edges' lists, kept here so config_ names no caller's memory (a move keeps the buffer).
+  usize listed = 0;
+  for (const std::span<const EdgeRun> runs : config_.edge_runs)
+    listed += runs.size();
+  runs_.resize(listed);
+  usize at = 0;
+  for (std::span<const EdgeRun>& runs : config_.edge_runs) {
+    for (usize k = 0; k < runs.size(); ++k)
+      runs_[at + k] = runs[k];
+    runs = std::span<const EdgeRun>{runs_.data() + at, runs.size()};
+    at += runs.size();
+  }
+  edge_kind_.resize(edge_cells, Edge::closed);
+  edges_fit_ = edge_kinds(config_, {edge_kind_.data(), edge_kind_.size()});
+  for (u32 e = 0, base = 0; e < k_edge_count; ++e) {
+    const u32 count = e < 2 ? ny : nx;
+    for (u32 k = 0; k < count; ++k) {
+      const Edge kind = edge_kind_[base + k];
+      edge_open_[e] = edge_open_[e] || kind != Edge::closed;
+      edge_ghosts_[e] =
+          edge_ghosts_[e] || kind == Edge::flux || kind == Edge::stage || kind == Edge::critical;
+      edge_stage_[e] = edge_stage_[e] || kind == Edge::stage;
+      flux_cells_[e] += kind == Edge::flux ? 1u : 0u;
+    }
+    base += count;
+  }
 }
 
 bool Solver::inputs_fit(const Inputs& in) const noexcept {
@@ -234,14 +300,13 @@ bool Solver::inputs_fit(const Inputs& in) const noexcept {
     if (q >= config_.carried && (!in.carried_source[q].empty() || !in.carried_exchange[q].empty()))
       return false;
   }
-  const std::array<Edge, k_edge_count> kinds{config_.edges.west, config_.edges.east,
-                                             config_.edges.south, config_.edges.north};
+  if (!edges_fit_) return false;
   for (u32 e = 0; e < k_edge_count; ++e) {
-    if (kinds[e] == Edge::flux) {
+    if (flux_cells_[e] != 0) {
       const f64 q = in.edge_discharge_m3_per_s[e];
       if (!(q >= 0.0) || !std::isfinite(q)) return false;
     }
-    if (kinds[e] == Edge::stage && !std::isfinite(in.edge_level_m[e])) return false;
+    if (edge_stage_[e] && !std::isfinite(in.edge_level_m[e])) return false;
   }
   return true;
 }
@@ -323,14 +388,12 @@ void Solver::ghost_edges(const Inputs& in, f64& a, f64& b) noexcept {
   const f64 sqrt_g = std::sqrt(g);
   const f64* bed = in.bed_m.data();
   const f64* manning = in.manning.empty() ? nullptr : in.manning.data();
-  const std::array<Edge, k_edge_count> kinds{config_.edges.west, config_.edges.east,
-                                             config_.edges.south, config_.edges.north};
   for (u32 e = 0; e < k_edge_count; ++e) {
-    const Edge kind = kinds[e];
-    if (kind != Edge::flux && kind != Edge::stage && kind != Edge::critical) continue;
+    if (!edge_ghosts_[e]) continue;
     const bool x_edge = e < 2;
     const u32 count = x_edge ? ny : nx;
     const u32 base = e == 0 ? 0 : e == 1 ? ny : e == 2 ? 2 * ny : 2 * ny + nx;
+    const Edge* kinds = edge_kind_.data() + base;  // the edge's kinds cell by cell (W280)
     // The outward normal along the face's axis: west and south face -x and -y.
     const f64 out_sign = (e == 0 || e == 2) ? -1.0 : 1.0;
     const auto cell_of = [&](u32 k) -> u32 {
@@ -340,10 +403,12 @@ void Solver::ghost_edges(const Inputs& in, f64& a, f64& b) noexcept {
       return (ny - 1) * nx + k;
     };
     // A flux edge shares its discharge by each wet cell's conveyance h^(5/3) / n (Manning's law per
-    // strip of the section), summed along the edge in its order; with no wet cell, evenly.
+    // strip of the section), summed along the edge in its order; with no wet cell, evenly. On a
+    // side split by cells, over its flux cells alone.
     f64 conveyance_sum = 0.0;
-    if (kind == Edge::flux) {
+    if (flux_cells_[e] != 0) {
       for (u32 k = 0; k < count; ++k) {
+        if (kinds[k] != Edge::flux) continue;
         const u32 i = cell_of(k);
         const f64 h = h_[i];
         f64 conveyance = 0.0;
@@ -357,6 +422,8 @@ void Solver::ghost_edges(const Inputs& in, f64& a, f64& b) noexcept {
       }
     }
     for (u32 k = 0; k < count; ++k) {
+      const Edge kind = kinds[k];
+      if (kind != Edge::flux && kind != Edge::stage && kind != Edge::critical) continue;
       const u32 i = cell_of(k);
       const f64 h = h_[i];
       const f64 un = x_edge ? u_[i] : v_[i];
@@ -369,7 +436,7 @@ void Solver::ghost_edges(const Inputs& in, f64& a, f64& b) noexcept {
       if (kind == Edge::flux) {
         const f64 discharge = in.edge_discharge_m3_per_s[e];
         const f64 share = conveyance_sum > 0.0 ? discharge * ghost_h_[base + k] / conveyance_sum
-                                               : discharge / static_cast<f64>(count);
+                                               : discharge / static_cast<f64>(flux_cells_[e]);
         const f64 q = share / config_.cell_m;  // into the rectangle, m^2/s
         const f64 s = flux_ghost_root(sqrt_g, out + 2.0 * c, q);
         hg = s * s;
@@ -439,7 +506,8 @@ void Solver::ghost_face(const f64* bed, u32 cell, u32 ghost, bool ghost_first, f
 // points in, so the mass flux there is the cell's own outflow or zero to the bit.
 void Solver::edge_face_x(const f64* bed, u32 edge, u32 y, const Faces& out, u32 index) noexcept {
   const u32 nx = config_.nx;
-  const Edge kind = edge == 0 ? config_.edges.west : config_.edges.east;
+  const u32 ghost = (edge == 0 ? 0 : config_.ny) + y;
+  const Edge kind = edge_kind_[ghost];  // the cell's own kind (W280)
   const u32 cell = y * nx + (edge == 0 ? 0 : nx - 1);
   const f64 u = u_[cell];
   const f64 v = v_[cell];
@@ -452,7 +520,6 @@ void Solver::edge_face_x(const f64* bed, u32 edge, u32 y, const Faces& out, u32 
       face(bed, cell, cell, u, v, sign * u, v, out, index);
     return;
   }
-  const u32 ghost = (edge == 0 ? 0 : config_.ny) + y;
   ghost_face(bed, cell, ghost, edge == 0, u, v, out, index);
 }
 
@@ -460,7 +527,8 @@ void Solver::edge_face_x(const f64* bed, u32 edge, u32 y, const Faces& out, u32 
 void Solver::edge_face_y(const f64* bed, u32 edge, u32 x, const Faces& out, u32 index) noexcept {
   const u32 nx = config_.nx;
   const u32 ny = config_.ny;
-  const Edge kind = edge == 2 ? config_.edges.south : config_.edges.north;
+  const u32 ghost = 2 * ny + (edge == 2 ? 0 : nx) + x;
+  const Edge kind = edge_kind_[ghost];  // the cell's own kind (W280)
   const u32 cell = edge == 2 ? x : (ny - 1) * nx + x;
   const f64 u = u_[cell];
   const f64 v = v_[cell];
@@ -473,7 +541,6 @@ void Solver::edge_face_y(const f64* bed, u32 edge, u32 x, const Faces& out, u32 
       face(bed, cell, cell, v, u, sign * v, u, out, index);
     return;
   }
-  const u32 ghost = 2 * ny + (edge == 2 ? 0 : nx) + x;
   ghost_face(bed, cell, ghost, edge == 2, v, u, out, index);
 }
 
@@ -589,23 +656,24 @@ void Solver::update_rows(const Inputs& in, f64 dt, u32 begin, u32 end) noexcept 
   for (u32 y = begin; y < end; ++y) {
     RowSums sums{};
     const u32 frow = y * (nx + 1);
-    // Every edge that is not a wall counts what crosses it, into its own sum and the total.
-    if (config_.edges.west != Edge::closed) {
+    // Every edge cell that is not a wall counts what crosses it, into its edge's sum and the total.
+    if (edge_kind_[y] != Edge::closed) {
       const f64 o = fx_h_[frow] * edge_volume;
       sums.open -= o;
       sums.edge[0] -= o;
       for (u32 k = 0; k < carried; ++k)
         sums.carried[k].open_edge_out -= fx_c_[k * x_faces + frow] * edge_volume;
     }
-    if (config_.edges.east != Edge::closed) {
+    if (edge_kind_[ny + y] != Edge::closed) {
       const f64 o = fx_h_[frow + nx] * edge_volume;
       sums.open += o;
       sums.edge[1] += o;
       for (u32 k = 0; k < carried; ++k)
         sums.carried[k].open_edge_out += fx_c_[k * x_faces + frow + nx] * edge_volume;
     }
-    if (y == 0 && config_.edges.south != Edge::closed) {
+    if (y == 0 && edge_open_[2]) {
       for (u32 x = 0; x < nx; ++x) {
+        if (edge_kind_[2 * ny + x] == Edge::closed) continue;
         const f64 o = fy_h_[x] * edge_volume;
         sums.open -= o;
         sums.edge[2] -= o;
@@ -613,8 +681,9 @@ void Solver::update_rows(const Inputs& in, f64 dt, u32 begin, u32 end) noexcept 
           sums.carried[k].open_edge_out -= fy_c_[k * y_faces + x] * edge_volume;
       }
     }
-    if (y + 1 == ny && config_.edges.north != Edge::closed) {
+    if (y + 1 == ny && edge_open_[3]) {
       for (u32 x = 0; x < nx; ++x) {
+        if (edge_kind_[2 * ny + nx + x] == Edge::closed) continue;
         const f64 o = fy_h_[ny * nx + x] * edge_volume;
         sums.open += o;
         sums.edge[3] += o;

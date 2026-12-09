@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W305",
+  "reason": "water_state.md: an edge's kind cell by cell (W280), the run-length lists, their refusal and the stream's case",
+  "date": "2026-12-08",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/water_state.md": 1642
+  }
+}
