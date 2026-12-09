@@ -69,4 +69,21 @@ with that test's name (the line and what it printed are below).
 
 ## How a timed-out test reads
 
+CTest ends the test's process when its `TIMEOUT` runs out and counts it failed, not skipped. Its
+progress line ends `***Timeout` and the seconds it ran instead of `Passed`, and the summary lists
+it among the failures with `(Timeout)` after its name; from the suite of 2026-12-02 (`msvc-no-ecs`),
+where `water` ran out its 2,400 s:
+
+```
+ 32/182 Test #165: water ............................***Timeout 2400.07 sec
+The following tests FAILED:
+	165 - water (Timeout)                                   gpu unit water
+```
+
+CTest's exit code is 8, as for any failure, and `tools/dev.ps1 test` stops with `tests failed (8)`;
+it is never the 75 of a test whose wait for the card ran out, which a reader re-runs later. The
+test's output up to the end is in `Testing/Temporary/LastTest*.log`, with no doctest summary after
+it: the cases that ended have their `--duration` lines there, and the one that ran out is the case of
+the file's set that has none. A timeout is a fault of the test or of the change under it, never of the machine:
+read what that case was doing before raising anything.
 ## The shortcut's case, cold (T325)
