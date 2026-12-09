@@ -4,9 +4,8 @@ Every CTest test of a configured tree has a `TIMEOUT` of its own (roadmap T324),
 cost is the driver compiling pipelines it has not met is sized for a card that has not met them
 (T325). [What to run](what-to-run.md#every-test-has-a-timeout) has the short form.
 
-**Not yet run (2026-12-08).** The change was written on a night when nothing could be built: the
-configure's line, the check and the demonstration below are described from their scripts and from
-CTest's documentation, and every statement marked *unverified* waits on them.
+Written on 2026-12-08 and first built and run on 2026-12-09; every figure below is from those runs
+or from the logs it names.
 
 ## Before
 
@@ -17,15 +16,16 @@ work alone, 600 s, `tools.gate_scenarios` at 3,000 s, one test at 1,650 s and on
 tests: 38 with a `TIMEOUT`, **166 without** (every module's unit test, every bench's smoke run,
 every tool's test, the lint and the documentation check).
 
-A test without one runs under the invocation's default. `include(CTest)` (top of
+A test without one ran under the invocation's default. `include(CTest)` (top of
 `cmake/EngineTesting.cmake`) writes `TimeOut: 1500` into the build tree's `DartConfiguration.tcl`
 from `DART_TESTING_TIMEOUT`, and ctest(1) documents `TimeOut` as the default for a test the
-`TIMEOUT` property or `--timeout` does not cover. It documents that file under the dashboard client,
-and does not say whether a plain `ctest` or `ctest --preset` run reads it. *Unverified* on this
-tree: **most likely those 166 tests were already bounded at 1,500 s**, by a number nothing here
-chose and no listing shows. The row was opened after a `water_state` case under a hand edit ran on
-for hours (2026-12-07); if the default reaches a plain run, that was the test executable started by
-hand, which no `TIMEOUT` reaches either.
+`TIMEOUT` property or `--timeout` does not cover. It documents that file under the dashboard client
+and does not say whether a plain `ctest` run reads it; **a plain run does** (the demonstration
+below, 2026-12-09). So **those 166 tests were already bounded at 1,500 s** whenever CTest ran them,
+by a number nothing here chose and no listing showed. The row was opened after a `water_state` case
+under a hand edit ran on for hours (2026-12-07); that run was therefore not a CTest run of a tree
+configured with that default, and most likely the test executable started by hand, which no
+`TIMEOUT` reaches either (which invocation it was is not recorded).
 
 ## The rule
 
@@ -35,7 +35,7 @@ every directory to deal the GPU chains, so a test registered anywhere — a modu
 tool's, a bench's smoke run — is held to it without its author asking; a test that sets its own
 keeps it, and no device test's bound moves.
 
-So the change makes the bound **explicit and uniform**, and (if the default applied) **no longer**:
+So the change makes the bound **explicit and uniform**, and **no longer**:
 set on the test, it is in CTest's listing, which `build.test_timeouts` reads, and it holds whether
 or not an invocation reads `DartConfiguration.tcl`. Why 1,500 s:
 
@@ -68,17 +68,21 @@ or not an invocation reads `DartConfiguration.tcl`. Why 1,500 s:
 on a pass it prints the count and the shortest and longest timeouts. The finalize cannot hold
 itself: a test registered after it ran (a deferred call of the top directory's, as
 `tools.gate_scenarios` is, which sets its own) or a `TIMEOUT 0` set after it would still have none,
-and only the listing shows that. *Not yet run*: by the script's own text a failure is a fatal error
-reading `build.test_timeouts: <n> of <total> tests in <build> have no TIMEOUT (or 0) in CTest's listing: <names>`, and the configure prints
-`Test timeouts: <n> tests with none of their own given 1500 s` (166 expected on `msvc-debug`, plus
-the check itself).
+and only the listing shows that. A failure is a fatal error reading `build.test_timeouts: <n> of
+<total> tests in <build> have no TIMEOUT (or 0) in CTest's listing: <names>`. On the `msvc-debug`
+tree of 2026-12-09 the configure printed `Test timeouts: 168 tests with none of their own given
+1500 s (T324)` and the check passed in 1 to 32 s over three runs (it lists the tree once through
+`ctest`), printing `206
+of 206 tests have a TIMEOUT; the shortest 30.0 s (platform.error_mode), the longest 3000.0 s
+(tools.gate_scenarios)`.
 
-**The demonstration** that settles the default (a scratch project, never the tree): one test with
-no `TIMEOUT` that sleeps past a `TimeOut` of a few seconds written into its `DartConfiguration.tcl`,
-run by a plain `ctest -V`, whose `Test timeout computed to be:` line names the number it ran under.
-If it is the file's, the page keeps "explicit and uniform, no longer"; if it is CTest's
-no-default of about ten million seconds, the 166 tests had **no bound at all** before T324 and the
-change is what gave them one.
+**The demonstration** that settled the default (2026-12-09, a scratch project, never the tree):
+`DART_TESTING_TIMEOUT` set to 5 before `include(CTest)`, and three tests, one with `TIMEOUT 5`, one
+with none that exits at once, and one with none that sleeps 30 s after starting a detached child of
+its own. A plain `ctest -V` printed `Test timeout computed to be: 5` for all three and ended the
+sleeper at 5.10 s with `***Timeout`: the file's `TimeOut` reaches a run that names no `--timeout`.
+The child the killed test had started was gone when CTest returned, so a timed-out test does not
+leave its own children running on Windows.
 
 ## How a timed-out test reads
 
@@ -103,10 +107,48 @@ the machine: read what that case was doing before raising anything.
 ## The shortcut's case, cold (T325)
 
 The reflection shortcut's case in `systems/water/tests/resolve_class_water_tests.cpp` is a standing
-form the suite runs and a long form behind `ENGINE_WATER_RESOLVE_LONG_CASES=1`; their costs, cold
-(the test executable copied to a path no driver cache has met, never a cleared cache) and warm, on
-the device as it is and as `titanxp`, are owed and fill this section once measured, with the water
-part that holds the file on both tiers and that file's row in `cmake/test-costs.txt`.
+form the suite runs and a long form behind `ENGINE_WATER_RESOLVE_LONG_CASES=1`. The base's case made
+three renderers on each of two grounds, the layered one's three traced resolves among them, and
+took 603 s in its author's first device run against the 600 s of work a part has. The standing form
+makes two renderers on the plain basin: the full form and the shortcut. It keeps what the base's
+case held there: bit 22 reaches the word a renderer is made with exactly where the resolve traces,
+and on a ground with no layers and no bounce's cache the shortcut draws the full form's ids and
+bytes (0 pixels moved). What only the long form holds is the shader reading the bit: on the layered
+ground it moved 487 pixels (worst 19 of 255), every one a pixel whose reflection met something (490
+did, 0 moved outside them), and on the plain ground none.
+
+Measured 2026-12-09 on the RTX 5090 in `msvc-debug`, the device as it is and as `titanxp`, the card
+otherwise idle of this row. **Cold** means the driver's own shader cache pointed at an empty scratch
+directory for the process (`__GL_SHADER_DISK_CACHE_PATH`, as [gfx](../subsystems/gfx.md#the-pipeline-cache)'s
+measurement of the engine's cache did; nothing was cleared), with the engine's pipeline cache off as
+in every test. A copy of the executable at a new path is **not** cold: copies at a path the driver
+had never seen ran the standing form in 1.9 s (device) and 1.8 s (`titanxp`), so the driver's cache
+does not key on the executable's path. Seconds of the case's or the part's own run:
+
+| | device as is | `titanxp` |
+|---|---|---|
+| standing form alone, cold | 198 | 39 |
+| standing form alone, warm (its cache directory's second run) | 10 | 2.6 |
+| standing form inside `water.2`, cold | 86 | 1.6 |
+| the file's three cases inside `water.2`, cold | 238 | 106 |
+| `water.2` whole, cold | 477 | 383 |
+| `water.2` whole, the machine's own cache | 130 | 112 |
+| the file's three cases inside `water.2`, the machine's own cache | 6.7 | 5.5 |
+| long form alone, cold | 1,144 | not run |
+
+Alone and cold, the standing form compiles every traced resolve the plain basin draws with; inside
+its part the cases before it have compiled those, and what is left is the traced water module for
+bit 22, 86 s. On `titanxp` nothing traces, the shortcut's word is the plain one's, and it costs
+nothing more. **Cold, the part stands under its 600 s on both tiers**; its slowest case cold is
+`water dry bank: ground outside an outline is dry ground, whatever its height` (143 s and 156 s),
+which this row does not touch. The long form alone and cold is 1,144 s, under the part's `TIMEOUT`
+of work plus queue and nearly twice the work a part has, which is why no suite runs it.
+
+**Why the cost table does not hold the cold figure.** `cmake/test-costs.txt` is written from the
+gate's console logs, where every card has met the suite's pipelines, so the file's row is its warm
+cost, 7 s (6.7 s here, the slowest of the two tiers). A cold card — the GPU server after a driver
+change, a weekly runner, a fresh machine — pays the part's cold figure once a build, and the deal
+leaves it room: 477 s of 600.
 
 **When the long form runs.** A change to the water reflection's shortcut (`renderer.water.reflect_lite`,
 `gfx::k_resolve_diagnose_water_reflect_lite`, `shade_hit`'s `lite` in `domain/gfx/shaders/hit_shade.slang`, which `water_reflect.slang` computes from the word) or to

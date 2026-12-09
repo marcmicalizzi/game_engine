@@ -74,8 +74,8 @@ target_compile_definitions(engine_test_main PRIVATE
 # has none of its own gets _engine_test_timeout_s from the finalize below, 1,500 s, one figure set
 # here and changed here, for every preset: the number
 # CTest's `TimeOut` default (DART_TESTING_TIMEOUT, which include(CTest) writes into
-# DartConfiguration.tcl) already holds, and which those tests most likely ran under until T324
-# (not yet shown on this tree: docs/ci/test-timeouts.md says what will show it). Set on the test,
+# DartConfiguration.tcl) already holds, and which those tests ran under in a plain `ctest` run
+# until T324 (shown 2026-12-09: docs/ci/test-timeouts.md, "The demonstration"). Set on the test,
 # the bound is in CTest's own listing, which `build.test_timeouts` reads, and it holds wherever the
 # property is read, whatever the invocation's configuration file says. Not longer: the longest
 # such test at the merge gate of 2026-12-08 was `flora`, 847 s in `msvc-no-ecs` beside three suites
