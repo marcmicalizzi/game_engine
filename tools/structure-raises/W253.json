@@ -2,10 +2,10 @@
   "format": "engine.structure-raise.v1",
   "name": "W253",
   "reason": "W253 (2026-12-08): the tiles that wake and retire get a page of their own, water-tiles.md; water_live.md gains one paragraph pointing at it and the experiments index its row",
-  "date": "2026-12-08",
+  "date": "2026-12-09",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/experiments/README.md": 508,
-    "page:docs/subsystems/water_live.md": 468
+    "page:docs/experiments/README.md": 620,
+    "page:docs/subsystems/water_live.md": 504
   }
 }
