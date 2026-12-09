@@ -264,7 +264,7 @@ What it does not change:
 
 So the row's first wish, a published mend read whole before one is chosen, **is not met**: the two it names could not be read with the tools a row may use, and the one read whole holds the thick sheet by a term that is not a reconstruction's. The mend below is this page's derivation, chosen against the alternatives in the last paragraph of "The push", and its showing is the cases; the owner took it on that footing (2026-12-04, above). Chen and Noelle's text is the first thing to read when its PDF can be turned into text (W269); if their partly-wet source term differs from the push, the cases below are where the two are compared.
 
-**Sought again on 2026-12-08 (W269)**: neither text could be read; Chen and Noelle's first-order scheme as an open implementation writes it (secondary) is the push less a triangle, worse on every sheet and uncapped at a riser, so the push stays: [the published mends](published-steep-mends.md).
+**Sought again on 2026-12-08 (W269)**: neither text could be read; Chen and Noelle's first-order scheme as an open implementation writes it (secondary) is the push less a piece under the lower cell's water (a triangle on a uniform sheet), worse on every sheet and uncapped at a riser as written there, so the push stays: [the published mends](published-steep-mends.md).
 
 ### The first finding: two failures, two parts of a face
 
