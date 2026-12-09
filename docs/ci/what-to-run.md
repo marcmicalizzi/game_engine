@@ -987,7 +987,7 @@ wrongly left out queues in the lock.
 
 ### Every test has a timeout
 
-Every CTest test has a `TIMEOUT`: a test with none of its own gets `ENGINE_TEST_TIMEOUT_S`, 1,500 s, CTest's own default made explicit, and `build.test_timeouts` fails naming any test the listing shows without one (T324; not yet run). Why that number, how a timed-out test reads, and the cases a cold card makes long (T325): [test timeouts](test-timeouts.md).
+Every CTest test has a `TIMEOUT`: a test with none of its own gets 1,500 s, CTest's own default made explicit and set once in `cmake/EngineTesting.cmake`, and `build.test_timeouts` fails naming any test the listing shows without one (T324; not yet run). Why that number, how a timed-out test reads, and the cases a cold card makes long (T325): [test timeouts](test-timeouts.md).
 
 ### Parts dealt by cost
 

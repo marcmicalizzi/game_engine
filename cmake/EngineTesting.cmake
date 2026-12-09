@@ -71,7 +71,8 @@ target_compile_definitions(engine_test_main PRIVATE
 
 # **Every test has a TIMEOUT** (roadmap T324; docs/ci/what-to-run.md, "Every test has a
 # timeout"). A test that can wait for the card gets work plus queue above. Every other test that
-# has none of its own gets ENGINE_TEST_TIMEOUT_S from the finalize below, 1,500 s: the number
+# has none of its own gets _engine_test_timeout_s from the finalize below, 1,500 s, one figure set
+# here and changed here, for every preset: the number
 # CTest's `TimeOut` default (DART_TESTING_TIMEOUT, which include(CTest) writes into
 # DartConfiguration.tcl) already holds, and which those tests most likely ran under until T324
 # (not yet shown on this tree: docs/ci/test-timeouts.md says what will show it). Set on the test,
@@ -82,9 +83,7 @@ target_compile_definitions(engine_test_main PRIVATE
 # a longer bound buys nothing measured and costs every hang the difference. Not a multiple of its
 # row in cmake/test-costs.txt: the table holds the parted and the `gpu` tests, which carry a
 # TIMEOUT already, and no other.
-set(ENGINE_TEST_TIMEOUT_S 1500 CACHE STRING
-  "Seconds a test with no TIMEOUT of its own may run (T324; docs/ci/test-timeouts.md)")
-set(_engine_test_timeout_s "${ENGINE_TEST_TIMEOUT_S}")
+set(_engine_test_timeout_s 1500)
 # Seconds per test source file, which a parted test's files are dealt by (_engine_test_parts in
 # cmake/EngineModule.cmake; docs/ci/what-to-run.md, "Parts dealt by cost"). One line a file,
 # `<test> <basename> <seconds>`; `#` starts a comment. tools/test-costs.ps1 writes it from a CTest
@@ -206,7 +205,7 @@ endfunction()
 #   - `desktop` adds RESOURCE_LOCK `e2e_apps` (windows and input devices, one of each; engine_app):
 #     an app that can open a window. A headless app's end-to-end test has `e2e` and not this;
 #   - `wall_clock` (above) adds RUN_SERIAL;
-#   - a test with no TIMEOUT of its own gets `ENGINE_TEST_TIMEOUT_S`, 1,500 s (above;
+#   - a test with no TIMEOUT of its own gets `_engine_test_timeout_s`, 1,500 s (above;
 #     roadmap T324), so that every test of every directory ends;
 #   - every test gets ENGINE_TEST_DEVICES in its environment, which it and every process it starts
 #     inherit (roadmap T170; docs/ci/what-to-run.md, "Tests that open no device"): `forbidden`
@@ -246,7 +245,7 @@ function(_engine_finalize_tests)
       endif()
     endforeach()
   endforeach()
-  message(STATUS "Test timeouts: ${_given} tests with none of their own given ${_engine_test_timeout_s} s (ENGINE_TEST_TIMEOUT_S; T324)")
+  message(STATUS "Test timeouts: ${_given} tests with none of their own given ${_engine_test_timeout_s} s (T324)")
 
   # One item a test, or a group of the tests that share a resource lock other than a chain's; its
   # seconds the sum of what was measured, and none when nothing of it was.

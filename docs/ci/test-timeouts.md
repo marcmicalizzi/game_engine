@@ -29,7 +29,7 @@ hand, which no `TIMEOUT` reaches either.
 
 ## The rule
 
-**A test with no `TIMEOUT` of its own gets `ENGINE_TEST_TIMEOUT_S`, 1,500 s**, on every preset. It
+**A test with no `TIMEOUT` of its own gets 1,500 s**, on every preset: one figure, `_engine_test_timeout_s` in `cmake/EngineTesting.cmake`, set there and changed there. It
 is set in `_engine_finalize_tests` (`cmake/EngineTesting.cmake`), which already visits every test of
 every directory to deal the GPU chains, so a test registered anywhere — a module's, an app's, a
 tool's, a bench's smoke run — is held to it without its author asking; a test that sets its own
@@ -52,8 +52,7 @@ or not an invocation reads `DartConfiguration.tcl`. Why 1,500 s:
   | `bench.physics` | 216 s | 208 s | 120 s | 28 s |
 
   `flora` at 847 s is the longest, 1.8 times under the bound, with 653 s of room. The sanitizer
-  presets and the GPU server are slower and were not read here; a preset that needs more sets
-  `ENGINE_TEST_TIMEOUT_S` rather than every preset paying for it.
+  presets and the GPU server are slower and were not read here.
 - **Not longer than the default.** A first draft gave these tests work plus queue, 2,400 s (9,000 s
   on the server's presets), the number a device test has. Nothing measured needs it, a CPU test does
   not wait for the card, and every hang would have cost the difference.
@@ -110,10 +109,12 @@ the device as it is and as `titanxp`, are owed and fill this section once measur
 part that holds the file on both tiers and that file's row in `cmake/test-costs.txt`.
 
 **When the long form runs.** A change to the water reflection's shortcut (`renderer.water.reflect_lite`,
-`gfx::k_resolve_diagnose_water_reflect_lite`, `shade_hit`'s `lite` in `water_reflect.slang`) or to
+`gfx::k_resolve_diagnose_water_reflect_lite`, `shade_hit`'s `lite` in `domain/gfx/shaders/hit_shade.slang`, which `water_reflect.slang` computes from the word) or to
 what the layered ground's reflected hit reads runs it once on a device before it is handed over:
 
 ```powershell
 $env:ENGINE_WATER_RESOLVE_LONG_CASES = '1'
-build/msvc-debug/systems/water/engine_water_tests.exe "--test-case=*moves only what it met (long)*"
+pwsh tools/dev.ps1 test -Preset msvc-debug -Filter '^water\.<n>$'
 ```
+
+Through CTest, so the part's own `TIMEOUT` bounds it, never the executable started bare. `<n>` is the part whose command names `resolve_class_water_tests.cpp`: after a configure, `ctest --preset msvc-debug -N -V -R '^water\.'` prints each part's command with its `--source-file=` list, and the deal follows `cmake/test-costs.txt`, so read it each time rather than remembering it.
