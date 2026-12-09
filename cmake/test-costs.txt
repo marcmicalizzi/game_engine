@@ -292,8 +292,8 @@ water water_scene_tests.cpp 59  # b88-msvc-debug
 water shore_scene_tests.cpp 10  # b88-msvc-debug
 water wet_ground_scene_tests.cpp 10  # b88-msvc-debug
 water reflect_scene_tests.cpp 9  # b88-msvc-debug
-water resolve_class_water_tests.cpp 9  # b88-msvc-debug
 water refract_scene_tests.cpp 7  # b88-msvc-debug
+water resolve_class_water_tests.cpp 7  # T324-msvc-debug
 water outline_index_tests.cpp 6  # b88-msvc-debug
 water query_tests.cpp 6  # b88-msvc-debug
 water water_tests.cpp 5  # b88-msvc-debug
