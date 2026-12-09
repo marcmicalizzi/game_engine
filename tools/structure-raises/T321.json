@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T321",
+  "reason": "T321's survey of what every protocol method does with a params field left out is a page of its own; the experiments index gains its one row (2026-12-08)",
+  "date": "2026-12-08",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/README.md": 610
+  }
+}
