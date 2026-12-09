@@ -191,7 +191,7 @@ The cases, by name, each asserting with room:
 
 **After them, unnumbered, in order:**
 
-- **The water's picture at an opening (S, with W302).** A space's footprint is dry in W302's mask, which the resolve's open plane reads, so a stairwell under an open body's level shows no plane. It needs W302's stage, and the resolve's files.
+- **The water's picture at an opening (S, with W302; roadmap W326 carries it).** A space's footprint is dry in W302's mask, which the resolve's open plane reads, so a stairwell under an open body's level shows no plane. It needs W302's stage, and the resolve's files.
 - **The ears and the dust in a space (S).** Readers 13 and 14, from W323's index. Beside anything.
 - **An opening in a steep face (M):** a hole into a space or a cave's mouth through a face the plan cannot say, the caves' hole as a volume (the ground's triangles inside it dropped whatever their slope). It needs W324.
 - **Rooms resident by portal (L):** the caves' portal rule for authored spaces, so a city's underground is loaded by what can be seen. It needs the streaming path's contract, which the caves wait for too.
