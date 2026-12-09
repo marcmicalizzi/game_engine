@@ -25,12 +25,14 @@ $failures = New-Object System.Collections.Generic.List[string]
 $checks = 0
 $base = Join-Path ([IO.Path]::GetTempPath()) "engine-slot-$([guid]::NewGuid().ToString('N'))"
 
-function Test-That([string]$what, [scriptblock]$condition) {
+function Test-That([string]$what, [scriptblock]$condition, [scriptblock]$Seen = $null) {
   $script:checks++
   $ok = $false
-  try { $ok = [bool](& $condition) } catch { $ok = $false }
+  try { $ok = [bool](& $condition) } catch { $ok = $false; Write-Host "       ($($_.Exception.Message))" }
   if ($ok) { Write-Host "  ok   $what" } else {
     Write-Host "  FAIL $what" -ForegroundColor Red; $failures.Add($what)
+    # -Seen: what a check on a table looked at (docs/ci/tool-output.md).
+    if ($Seen) { try { @(& $Seen) | ForEach-Object { Write-Host "       saw: $_" } } catch { Write-Host "       (what it saw does not print: $($_.Exception.Message))" } }
     # A check that fails once in many runs has to name itself: what the last call of slot.ps1
     # returned. (2026-12-04: "claim without -Owner is a usage error (2)" failed once in the minimal
     # Linux container and passed in the debug one on the same tree; its path can only exit 2, so the
@@ -153,12 +155,28 @@ try {
     (& $row 8 904 'pwsh' 'C:\pwsh\pwsh.exe' "pwsh -Command git -C '$s2' status" 5),
     (& $row 9 8 'pwsh' 'C:\pwsh\pwsh.exe' 'pwsh -File slot.ps1 reset -Slot 2' 6),
     (& $row 10 905 'engine_view_tests' "$s2$($sep)build$($sep)msvc-debug$($sep)bin$($sep)t.exe" 't.exe' 7),
-    (& $row 11 906 'explorer' 'C:\Windows\explorer.exe' 'explorer.exe' 0))
+    (& $row 11 906 'explorer' 'C:\Windows\explorer.exe' 'explorer.exe' 0),
+    # The other slash and the other case; the folder before a `;`; a sibling slot before one.
+    (& $row 12 907 'cmake' 'C:\cmake\bin\cmake.exe' ('cmake --build ' + $s2.Replace('\', '/').ToUpperInvariant() + '/build/msvc-debug') 8),
+    (& $row 13 908 'pwsh' 'C:\pwsh\pwsh.exe' "pwsh -Command Set-Location $s2; ninja" 9),
+    (& $row 14 909 'pwsh' 'C:\pwsh\pwsh.exe' "pwsh -Command Set-Location ${s2}0; ninja" 9))
   $found = @(Select-ProcessesUnder -Path $s2 -Table $table -Exclude @(9, 8))
-  Test-That 'a build is found by its executable, a command line naming the slot, and what those started; not a reused id, a sibling slot or the asker (T323)' {
-    (@($found | ForEach-Object { '{0}:{1}' -f $_.Id, $_.Why }) -join '|') -eq
-      '1:its command line names the slot|2:started by pwsh (1)|3:started by cmake (2)|5:its command line names the slot|6:its command line names the slot|10:its executable is under the slot'
-  }
+  $foundText = @($found | ForEach-Object { '{0}:{1}' -f $_.Id, $_.Why }) -join '|'
+  Test-That 'a build is found by its executable, a command line naming the slot (either slash, either case), and what those started; not a reused id, a sibling slot or the asker (T323)' {
+    $foundText -eq '1:its command line names the slot|2:started by pwsh (1)|3:started by cmake (2)|5:its command line names the slot|6:its command line names the slot|10:its executable is under the slot|12:its command line names the slot|13:its command line names the slot'
+  } { $foundText }
+  # The asker's chain on a table: followed up while each parent started no later than its child; a
+  # parent id reused by a later process (here a build of the slot's) ends it, and so does a cycle.
+  Invoke-Expression ($slotAst.FindAll({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Select-AskerChain' }, $true) | Select-Object -First 1).Extent.Text
+  $asked = @(
+    (& $row 30 20 'pwsh' 'C:\pwsh\pwsh.exe' 'pwsh' 0), (& $row 40 30 'pwsh' 'C:\pwsh\pwsh.exe' 'pwsh' 5), (& $row 50 40 'pwsh' 'C:\pwsh\pwsh.exe' 'pwsh -File slot.ps1 reset -Slot 2' 10),
+    (& $row 41 900 'cmake' 'C:\cmake\bin\cmake.exe' "cmake --build $s2$($sep)build$($sep)msvc-debug" 20), (& $row 60 41 'pwsh' 'C:\pwsh\pwsh.exe' 'pwsh -File slot.ps1 reset -Slot 2' 10),
+    (& $row 70 71 'pwsh' 'C:\pwsh\pwsh.exe' 'pwsh' 0), (& $row 71 70 'pwsh' 'C:\pwsh\pwsh.exe' 'pwsh' 0))
+  $c50 = (Select-AskerChain -Table $asked -Self 50) -join ','; $c60 = (Select-AskerChain -Table $asked -Self 60) -join ','; $c70 = (Select-AskerChain -Table $asked -Self 70) -join ','
+  $reused = (@(Select-ProcessesUnder -Path $s2 -Table $asked -Exclude (Select-AskerChain -Table $asked -Self 60)) | ForEach-Object { $_.Id }) -join ','
+  Test-That 'the asker and what started it are left out, and nothing else: a reused parent id is not the asker''s, a cycle ends (T323)' {
+    $c50 -eq '50,40,30' -and $c60 -eq '60' -and $c70 -eq '70,71' -and $reused -eq '41'
+  } { "chain of 50: $c50; of 60: $c60; of 70: $c70; found beside 60: $reused" }
 
   # A process whose executable is under the slot: a copy of pwsh sleeping.
   $pwshExe = (Get-Process -Id $PID).Path

@@ -135,17 +135,22 @@ function Read-Marker([string]$path) {
 # the caller may not read (another user's). Returns { Id; Name; Why } a process.
 function Select-ProcessesUnder {
   param([string]$Path, [object[]]$Table, [int[]]$Exclude = @())
-  $full = ([System.IO.Path]::GetFullPath($Path)).TrimEnd('\', '/')
-  $prefixes = @(($full + '\'), ($full + '/')) | Select-Object -Unique
-  $names = { param([string]$s) if (-not $s) { return $false }; foreach ($p in $prefixes) { if ($s.IndexOf($p, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true } }
-             # The folder itself at the end of an argument (`-Cwd <slot>`, `git -C <slot>`), quoted or not.
-             return [regex]::IsMatch($s, '(?i)' + [regex]::Escape($full) + '[\\/]?(?=["''\s]|$)') }
+  # Either slash, either case: the slot's path and every string it is looked for in are read with `/`
+  # for each separator (`cmake --build D:/.../slot-2/build`, `-Cwd D:\...\slot-2`), case ignored.
+  $norm = { param([string]$s) $s.Replace('\', '/') }
+  $full = (& $norm ([System.IO.Path]::GetFullPath($Path))).TrimEnd('/')
+  $prefix = $full + '/'
+  $names = { param([string]$s) if (-not $s) { return $false }; $s = & $norm $s
+             if ($s.IndexOf($prefix, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+             # The folder itself at the end of an argument (`-Cwd <slot>`, `git -C <slot>`, `Set-Location <slot>;`),
+             # quoted or not; `slot-1` is never found in `slot-10`.
+             return [regex]::IsMatch($s, '(?i)' + [regex]::Escape($full) + '/?(?=["''\s;,)]|$)') }
   $byId = @{}; foreach ($p in $Table) { $byId[[int]$p.Id] = $p }
   $why = @{}
   foreach ($p in $Table) {
     if ([int]$p.Id -in $Exclude) { continue }
-    $exe = "$($p.Path)"
-    if ($exe -and @($prefixes | Where-Object { $exe.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count) { $why[[int]$p.Id] = 'its executable is under the slot' }
+    $exe = & $norm "$($p.Path)"
+    if ($exe -and $exe.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { $why[[int]$p.Id] = 'its executable is under the slot' }
     elseif (& $names "$($p.CommandLine)") { $why[[int]$p.Id] = 'its command line names the slot' }
   }
   # Descendants of what was found, to any depth; a parent id is trusted only when the parent started first.
@@ -178,14 +183,26 @@ function Get-ProcessTable {
       [pscustomobject]@{ Id = [int]$_.Id; Parent = $(if ($pp) { [int]$pp.Id } else { 0 }); Name = "$($_.ProcessName)"; Path = "$($_.Path)"; CommandLine = "$($_.CommandLine)"; Started = $st } })
 }
 
+# The process asking and every process that started it, on a table: a parent id is followed only to a
+# parent that started no later than its child, since a parent that exited leaves its id to be reused by
+# any later process (a build's among them), which is not the asker's and must not be left out.
+function Select-AskerChain {
+  param([object[]]$Table, [int]$Self)
+  $byId = @{}; foreach ($p in $Table) { $byId[[int]$p.Id] = $p }
+  $chain = [Collections.Generic.List[int]]::new(); $chain.Add($Self); $at = $Self
+  while ($byId.ContainsKey($at)) {
+    $child = $byId[$at]; $up = [int]$child.Parent
+    if (-not $up -or $chain.Contains($up) -or -not $byId.ContainsKey($up)) { break }
+    $par = $byId[$up]
+    if ($child.Started -and $par.Started -and [datetime]$par.Started -gt [datetime]$child.Started) { break }
+    $chain.Add($up); $at = $up
+  }
+  return $chain.ToArray()
+}
+
 function Get-ProcessesUnder([string]$path) {
   $table = Get-ProcessTable
-  # This process and every one that started it.
-  $byId = @{}; foreach ($p in $table) { $byId[$p.Id] = $p }
-  $self = [Collections.Generic.List[int]]::new(); $at = $PID
-  while ($at -and $byId.ContainsKey($at) -and -not $self.Contains($at)) { $self.Add($at); $at = [int]$byId[$at].Parent }
-  if (-not $self.Contains($PID)) { $self.Add($PID) }
-  Select-ProcessesUnder -Path $path -Table $table -Exclude $self.ToArray()
+  Select-ProcessesUnder -Path $path -Table $table -Exclude (Select-AskerChain -Table $table -Self $PID)
 }
 
 function Get-SlotDirs {

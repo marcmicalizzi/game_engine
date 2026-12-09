@@ -69,10 +69,12 @@ worktrees (and a third that `add` makes), including the refusals.
 under the slot, which finds a test run and an engine binary but no build: MSVC's `cl` and `link`,
 `ninja`, `cmake` and `ccache` live outside every slot. Now a process is the slot's when its executable
 is under the slot, when its command line names the slot's folder (`dev.ps1`'s pwsh, a lock tool's run
-with `-Cwd <slot>`, `cmake --build <slot>/build/...`, `cl` or `ccache` with a source under the slot),
+with `-Cwd <slot>`, `cmake --build <slot>/build/...`, `cl` or `ccache` with a source under the slot;
+either slash, either case, and `slot-1` never found in `slot-10`),
 or when such a process started it at any depth (a child that started before its parent is a reused
 id and is not counted); the process asking and everything that started it are left out, since the
-shell that runs `reset` may name the slot itself. The refusal says which and why. **It cannot see a
+shell that runs `reset` may name the slot itself, followed by the same rule (`Select-AskerChain`), so
+a reused id is not left out. The refusal says which and why. **It cannot see a
 process's working directory**, which Windows keeps in that process's own memory: a build typed at a
 prompt that changed into the slot, whose command line names nothing under it, is not found, and
 neither is a process whose command line the caller may not read. The rule is held on a table of
