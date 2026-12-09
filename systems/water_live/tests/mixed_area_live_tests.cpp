@@ -58,7 +58,7 @@ TEST_CASE("water_live: LiveWater starts and restarts a mixed reach with its mome
         ++off;
       if (hu[i] != 0.0) ++moving;
     }
-    MESSAGE(when << ": " << off << " cells off the start, " << moving << " moving");
+    MESSAGE(std::string(when) << ": " << off << " cells off the start, " << moving << " moving");
     CHECK(off == 0u);
     CHECK(moving > 0u);  // the stream's start runs along its reach, not at rest
   };
@@ -77,8 +77,8 @@ TEST_CASE("water_live: LiveWater starts and restarts a mixed reach with its mome
     const f64 in = -(after.open_edge_m3[water_live::k_edge_west] -
                      before.open_edge_m3[water_live::k_edge_west]);
     const f64 owed = MixedStream::k_discharge * k_span_s;
-    MESSAGE(when << ": the flux edge took in " << in << " m3 against " << owed << " over "
-                 << steps << " steps");
+    MESSAGE(std::string(when) << ": the flux edge took in " << in << " m3 against " << owed
+                              << " over " << steps << " steps");
     CHECK(std::fabs(in - owed) <= steps * 0x1p-23 * owed);
   };
   flux_edge_passes("from the start");
