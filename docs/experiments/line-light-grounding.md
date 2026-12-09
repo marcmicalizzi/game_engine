@@ -1,0 +1,338 @@
+# A long fixture is one light: the line light's grounding and a staged design
+
+Roadmap R333 (2026-12-08; the Toronto proof of concept's gap G-T79). **Read and derived, nothing
+built, run on a device or measured**: this page has what was read and how far, the forms a line
+or tube light is shaded and shadowed by, where each fails, the design staged as rows with what
+each stage would cost a pixel as an estimate and what would measure it, and what the design makes
+of the stations that asked for it. The rules that follow it go on the renderer's page when the
+first stage lands ([renderer](../subsystems/renderer.md#lamps) has the lamp as it is today, and
+[lights by reach](lights-by-reach.md) the grid and the cap it builds on).
+
+## The question
+
+A lamp is a point or a spot (`engine.scene.Lamp` version 2, R86 and R239). A subway station's
+light comes from long continuous fixtures — platform-length strips, coffered concourse runs — so
+the Toronto proof of concept lights each station with a point lamp every 20 m of platform, one or
+two a concourse, underpass and link, capped at 24 a station: **154 lamps over eight stations**, of
+the 256 a scene may name, with emissive fixtures drawn between them that light nothing; and the
+city's night scene, whose street lights fill the room, gives up 154 of them for stations nobody
+sees from the street (its `GAPS.md`, G-T79). The room's half of the gap is R249's
+([more lamps than the room](lights-by-reach.md#more-lamps-than-the-room)) and is not repeated here.
+This page asks what one light a fixture would be: what it is physically, how its diffuse and
+specular light are integrated at a pixel, how it is shadowed by rays, how the light grid finds
+its cells, and what the reference, the cases and the path tracer need.
+
+## What was read
+
+**How far each source was read.** The fetch tool turns a page into text and answers through a
+small model, so "read" below means the whole page passed through that tool and its account was
+read; a PDF arrives as bytes and is **not read**; a summary on somebody else's page is
+**secondary**. No number below comes from a source that was not read, and none from code before
+its licence was read.
+
+| Source | Read how | Licence | What it says that matters here |
+|---|---|---|---|
+| Heitz and Hill, "Real-Time Line- and Disk-Light Shading with Linearly Transformed Cosines", SIGGRAPH 2017 course (slides on the second author's site) | **Not read** (the slides are a PDF; the Unity blog posts that described the talk answer 404 at both addresses tried) | — | Through the search engine's abstract only: the polygon method (below) extended to line and disk lights, "a good approximation for thin emitting cylinders". |
+| The same authors' demo code, `webgl/shaders/ltc/ltc_line.fs` in the repository `selfshadow/ltc_code` | **Read through the fetch tool, whole** (the tool's account of every function) | BSD two-clause, with a request that users cite Heitz, Dupuy, Hill and Neubelt 2016 (the `LICENSE` file read through the tool, which would not quote it whole) | **The line light is a Lambertian cylinder in its thin limit.** The diffuse term is the clamped cosine integrated over the segment in closed form, `I_diffuse_line(p1, p2)`: both ends below the horizon give 0; an end below is moved along the segment to the horizon; with `wt` the segment's direction, `l1`, `l2` the ends' parameters along it, `po` the shading point's foot on the line and `d = |po|`, `I = [(Fpo(d,l2) − Fpo(d,l1))·po.z + (Fwt(d,l2) − Fwt(d,l1))·wt.z] / π`, `Fpo(d,l) = l/(d(d²+l²)) + atan(l/d)/d²`, `Fwt(d,l) = l²/(d(d²+l²))`. The specular term transforms both ends by the LTC's inverse matrix, takes the same diffuse integral, and multiplies by a **width factor** `1/|M⁻ᵀ·normalize(p1 × p2)|` — how the transform stretches the thin strip's width. The cylinder's radius `R` multiplies the line integral; the two end caps are optional disks; the sum is clamped to 1. A numerical cylinder (20 angles × 100 steps) and numerical disks are the reference beside it. |
+| The same repository's fitting program, `fit/fitLTC.cpp` | **Read through the fetch tool, whole** | As above | The tables: **64 × 64** cells, roughness `a/63` with α = roughness² (floored at 1e-5) on one axis and `x = t/63`, cos θ = 1 − x² (θ capped at 1.57 rad) on the other ("parameterised by sqrt(1 − cos θ)"); per cell a Nelder–Mead fit of three matrix entries (m11, m22, m13) minimising the cubed difference between the BRDF and the LTC, sampled from both with a multiple-importance weight, 32 × 32 stratified samples, at most 100 iterations, isotropic at θ = 0 and seeded from the rougher neighbour there; two four-channel tables out: four entries of the inverse matrix normalised by its middle entry, and the lobe's **norm**, its **Fresnel** share (the Schlick (1 − v·h)⁵ term averaged), an unused channel and a sphere-clipping term. The BRDF fitted is `BrdfGGX` from a file not read, so which masking term the published tables carry is **not known here**. |
+| Heitz, Dupuy, Hill and Neubelt, "Real-Time Polygonal-Light Shading with Linearly Transformed Cosines", SIGGRAPH 2016, the first author's project page | **Read through the fetch tool, whole**: a link hub; **the paper not read** (a document host's viewer) | — | A clamped cosine transformed linearly to take GGX's roughness, anisotropy and skew; "not perfect" but recovers the lobe's main features; no accuracy, failure or timing figures on the page. |
+| Peters, "BRDF Importance Sampling for Linear Lights", Computer Graphics Forum 40(8), HPG 2021, the author's page | **Read through the fetch tool, whole**: the abstract and links; **the paper not read** (PDF only) | Code on GitHub; **its licence not read** | Linear lights are "infinitesimally thin cylinders"; sampled in proportion to projected solid angle by inverse-function sampling that converges in two iterations, or to an LTC, combined by MIS; low variance at two samples a pixel outside penumbrae. Nothing taken: the path tracer's form below is the plain one. |
+| pbrt, fourth edition, "Cylinders" (pbr-book.org) | **Read through the fetch tool, whole** | — | A cylinder is sampled uniformly by area (height and angle uniform, pdf 1/area, area `(zMax − zMin)·radius·phiMax`), converted to solid angle by `distance² / |cos θ|`; pbrt has no solid-angle sampler for it. |
+| Karis, "Real Shading in Unreal Engine 4", SIGGRAPH 2013 course notes | **Not read** (PDF; it was not read for R87 either) | — | Its tube light's representative point and normalisation are known here only through the next row. |
+| Tardif, "Area Lights" (the author's site) | **Secondary** (an account of Karis 2013 and Frostbite) | — | A tube's specular takes the point of the segment nearest the reflection ray, pushed out by the tube's radius, and the sphere light's widened roughness `saturate(R/(2·dist) + α)` with the tube's radius put in its place; the diffuse from the two ends' cosines over a combined distance; no comparison with a reference, no failure stated. |
+| Howell's catalogue of configuration factors, B-71 (a surface swept by an infinite line, seen from an element) | **Not read** (the formula is an image the tool cannot read) | — | — |
+| Platform illuminance (BS EN 12464-1:2021 through a designer's page; a rail engineering article) and T5 lamp data sheets (28 W, 1,149 mm, 2,600 lm at 25 °C) | **Secondary** (a search engine's account of each) | — | 100 lux maintained for a subway between platforms, 150 lux asked for accessibility; a 28 W T5 2,600 lm over 1.149 m, about **2,260 lm a metre** bare. Used only to check the design's arithmetic below, never as a constant. |
+
+**What was derived here**, in place of what could not be read, is arithmetic that can be checked
+by hand, and it was checked by quadrature (a scratch script on the CPU, double precision; its
+figures are in the sections below): the closed form's agreement with the integral it stands for,
+the tube's photometry, and the tube against its line.
+
+## What a line light is
+
+**A tube is a Lambertian cylinder**: a diffusing lamp or a strip under an opal cover has the same
+luminance seen from every direction. An element `dl` of it, seen at an angle θ from its axis,
+shows the projected area `2R·sin θ·dl`, so the line it shrinks to has an intensity a metre that
+falls with `sin θ`: **I(θ) = I⊥ sin θ**, end-on nothing. That is the model `ltc_line.fs` integrates
+(its `sin θ` is the `d/r` in the integrand below), and the one taken here, not a line of isotropic
+points: a tube seen end-on is a disk, not a bright line.
+
+**Its photometry, derived.** The flux a metre of a line of `I⊥ sin θ` is `∫ I⊥ sin θ dΩ = I⊥ ∫₀^π
+sin θ · 2π sin θ dθ = π² I⊥`. So a tube named by its **luminous flux a metre** Φℓ (lm/m) has
+**I⊥ = Φℓ / π²** candela a metre, and its luminance is `Φℓ / (2π² R)` (its exitance is its flux a
+metre over its circumference, and a Lambertian exitance is π times the luminance) — which is the
+number a fixture's emissive mesh takes to match its light, as a globe takes `I / (πr²)` today. A
+T5 tube of 2,260 lm/m and 8 mm radius is about 14,300 cd/m².
+
+**The diffuse integral.** With the shading point at the origin, its normal `+z`, the segment from
+`p1` to `p2`, `wt` its direction, `po` the foot of the perpendicular and `d = |po|`, a point of the
+line is `po + l·wt` at distance `r = √(d² + l²)`, its cosine at the receiver `(po.z + l·wt.z)/r` and
+its `sin θ` to the axis `d/r`. The irradiance is
+
+`E = I⊥ · w · G`, `G = ∫ d (po.z + l wt.z) / r⁴ dl = ½[(Fpo(d,l2) − Fpo(d,l1))·po.z + (Fwt(d,l2) − Fwt(d,l1))·wt.z]`
+
+over the segment clipped at the receiver's horizon, `w` the reach's window (below). `G` is
+`ltc_line.fs`'s `I_diffuse_line` times π/2, and `ltc_line.fs`'s `R · I_diffuse_line` is the same
+integral for a cylinder of radius `R` and unit radiance, divided by π. **Checked**: against a
+50,000-step quadrature of the integrand, `G` agreed to 1.5e-11 and 4.5e-11 (two segments above the
+horizon), 5.5e-9 (one crossing it, clipped) and 3.3e-7 (a 30 m segment rising from 0.3 m beside the
+point, where the quadrature is the coarser of the two). A long line facing the point gives
+`G = π/(2d)`, so **E = Φℓ / (2π d)** — the cylinder's own law; the quadrature over a 2 km line put
+`E · 2πd` at 1.000000 at 0.5, 3 and 10 m.
+
+**The tube against its line.** The line form is exact for a facing receiver at any distance the
+tube allows: a Lambertian cylinder, integrated over its visible surface (a 4 m tube of 5 cm radius,
+180 angles × 800 steps), and the line of the same flux agree to **0.9986 to 0.9999** facing it from
+10, 3, 2 and 1.5 radii, and at 60° off the receiver's normal. **Where the two part is the horizon**:
+a tube whose axis stands 15° above the receiver's plane puts its upper half above it while the line
+is clipped at its centre, and the line gives **0.983** of the tube's light; at 5° above, 3 radii
+from the surface's normal line, **0.900**. That is a few percent of a light that is itself at a
+grazing cosine, so the line form stands, and the error is the tube's radius against its height
+above the receiver's plane (a case can hold it, below). **At `d → 0` the line form has no limit**
+(`G ~ 1/d`): a receiver cannot be inside the tube, so `d` is floored at the tube's radius, and at
+1e-4 m for a tube of no radius as a point light's falloff floors its distance (`brdf.slang`). A
+segment that passes through the shading point is that case; the scratch script's first try at one
+returned 3.6e14 before the floor.
+
+## The forms for the specular lobe
+
+**Linearly transformed cosines (the line form).** The GGX lobe at a view is approximated by a
+clamped cosine under a 3 × 3 transform `M`; integrating it over any shape is integrating the
+plain cosine over the shape transformed by `M⁻¹`, which for a line is the closed form above run
+on the two transformed ends, times the width factor, times the lobe's norm and Fresnel from the
+second table. **What it costs**: one pair of table fetches a pixel (at the surface's roughness and
+`√(1 − n·v)`; shared by every line light at the pixel), two matrix-vector products a light, the
+closed form, a cross product, a normalise and the width factor. **What it gets right**: the
+highlight is the lobe integrated over the actual segment, so a glossy floor shows a long tube as a
+long streak whose length and fade follow the tube and the roughness, and the specular light is a
+function of the segment's ends, so the cut and the fill of [the cap](lights-by-reach.md#the-cap)
+can split it (below). **Where it fails** (from the fitting code and the form; the paper's own
+accuracy figures were not read): the fit is three numbers a cell and isotropic GGX, so a lobe's
+shape is approximate wherever GGX is not a skewed cosine, worst toward grazing views (the table's
+last column is θ = 1.57 rad, and the fit's samples thin out there) and at the smallest roughness
+(α floored at 1e-5, where a 64-cell axis is coarse); the width factor treats the strip as thin
+**after** the transform, so a tube seen close and at grazing, whose transformed width is not thin,
+is off by an amount nobody has measured here; the end caps are dropped (a tube's ends are a few
+square centimetres). Its error is a function of roughness and view angle alone and is measured,
+not assumed: the reference below integrates the engine's own BSDF over the segment by quadrature
+and tables the form against it.
+
+**The representative point** (Karis 2013, known here through a secondary account only). The point
+of the segment nearest the reflection ray is taken as the light's one direction, the BSDF
+evaluated there, and the lobe widened (roughness raised by the tube's radius over twice its
+distance) to stand for the tube's width, with a normalisation for the energy. It needs no table and
+costs a point light's shading and a closest-point solve. **Where it fails**, by construction: a
+single direction cannot give a long tube's highlight its length on a smooth surface (the lobe is
+widened in every direction, not along the tube), the normalisation is the sphere's in the account
+read and its error for a long segment is not stated anywhere read; it splits into no parts a ray
+can each shadow. **Not taken**: its constants are not read in a primary source, and it has no
+second implementation to be held to.
+
+**Not considered further**: a stochastic pick of points along the tube (it needs frames or
+neighbours to settle, which [the cap](lights-by-reach.md#the-cap)'s rule rules out for the
+resolve: a frame is right by itself), and Peters' projected-solid-angle sampling for the resolve
+(the same reason; it is the path tracer's later choice, R346 below).
+
+## Shadowing a segment by rays
+
+A point light's shadow is one ray. A segment's visibility from a point is a function along it, and
+its exact answer is the unoccluded parts' integral. **The form chosen** splits the clipped segment
+into `K` parts of **equal angle as seen from the point** (the closed form's own parameter: `φ =
+atan(l/d)`, from `φ1` to `φ2`), traces **one ray to each part's middle angle**, and adds each part's
+own closed form, diffuse and specular, weighted by its ray's answer:
+
+`L = Σₖ vₖ (diffuseₖ + specularₖ)`, `vₖ ∈ {0, 1}`.
+
+Both integrals are **additive over parts of one segment** (the LTC's width factor depends only on
+the plane through the point and the line, the same for every part), so with every ray seen the sum
+is the unshadowed light to rounding, and with every ray blocked it is zero: exact at both ends,
+and between them a `K`-step quadrature of the visibility along the angle, which is where the
+integrand's weight lies (a part `dφ` carries `cos²φ` of a facing line's light, so equal angles
+put the rays where the light is). **`K` is a function of the point and the segment alone**: the
+subtended angle `Δφ = φ2 − φ1` over a step of π/4, rounded up, from 1 to `k_max` = 4 — a strip
+overhead (Δφ near π) takes four rays, a fixture 30 m away (a few degrees) one. Every ray stops
+short of the line by the bias and the tube's radius (`spot.z`, as a globe's does today), so a
+tube's own sleeve never shadows it. **What it gets wrong**: a penumbra is `K + 1` levels, not a
+ramp, so a pillar between a platform and its strip casts a stepped edge where the light changes
+part; at `K` = 4 the step is a quarter of the strip's light where the angles are even. It is
+deterministic (the same point traces the same rays in every frame), which is what the resolve's
+rule asks.
+
+**Under the cap on shadow rays** (R213: at most `renderer.shadow.light_rays`, 8, a pixel). The
+ranking is unchanged: a line light is a candidate weighted by its unshadowed irradiance at the
+point, `I⊥ w G` (which no eye moves), beside the point lights' luminance times `n·l`. **The cut
+counts rays, not lights**: the ranked candidates are taken in order while their rays (`K` for a
+line, one for a point) fit in the cap; the first that does not fit and every one under it are
+added at the fill. So the cap still bounds a pixel's rays at 8 (two strips overhead at `K` = 4
+take all eight) and Lightcuts' bound holds as it is written, because the weight is irradiance for
+both kinds. **Under the cascaded maps** a line is unshadowed, as every lamp is, and the faint test
+(R115) takes a line whose whole unshadowed light is under the tolerance at the pixel's sun
+visibility, as it takes a point.
+
+## How the light grid finds a segment's cells
+
+A point light's grid entry is a sphere of its reach; a segment's is a **capsule**: every point
+within the reach of the segment (the window below is zero outside it, exactly). The builder solves
+a row of cells at a time today (`gfx::build_light_grid`: the x-interval a sphere meets in a row);
+a capsule meets a row in one interval too, since it is convex: the union of the two end spheres'
+intervals and the finite cylinder's (a quadratic in x, clipped to the segment's slab), grown by the
+margin the spheres take (`gfx::light_grid_margin`). `light_grid_culls_at` and
+`light_grid_reaches_all` take the eye's distance to the segment where they take its distance to a
+centre. **The window** is Karis's on the nearest distance to the segment, `(1 − (dmin/r)⁴)²`
+multiplied into `I⊥ G`, not applied element by element inside the integral (which has no closed
+form). Checked by quadrature on a 10 m line broadside: the nearest-distance window gives 1.0002 of
+the per-element one at a fifteenth of the reach, 1.004 at a fifth, 1.043 at half, **1.167 at four
+fifths**; both are zero beyond the capsule, so the cull stays exact and only the falloff's shape
+near the reach differs, which is a limit put on a light so it can be culled, not a physical law.
+
+**The default reach**: the fire's rule on the tube's broadside intensity, `√(I⊥ L / 0.05 lux)` from
+the segment, at most 400 m (`k_fire_max_reach_m`). A 150 m platform strip of 2,000 lm/m reaches
+the cap; as for a street head ([more lamps than the room](lights-by-reach.md#more-lamps-than-the-room)),
+**an author names `reach_m`**: a station's strip lights its platform and walls within 10 to 15 m.
+
+## The design, staged
+
+### What the lamp gains
+
+`engine.scene.Lamp` version 3, additive: **`length_m`** (0, the default: the point or spot it
+was, to the byte), **`axis`** (the tube's direction, any length, read to unit length in f64;
+required with a length; in the world on a scene's `lamps`, in the prop's frame on a prop's,
+turned and stretched with each placed instance as `direction` is, the length scaled by the axis's
+stretch), and **`flux_lm_per_m`** (lumens a metre with a sky; the stand-in's units without), which
+a tube reads in place of `intensity`. `position` is the tube's centre and `radius_m` the tube's
+radius (the shadow rays' stop and the line's distance floor). A tube with a cone is refused naming
+the lamp and the field (a strip that lights one way is a ribbon, which is the area light R246 owns),
+as is a length without an axis or a flux. A prop's scale multiplies the flux a metre by the scale,
+so the tube's whole flux goes by the square, as a point lamp's intensity does.
+
+**`gfx::ResolveLight` does not grow** (64 bytes): a new type `k_light_line`, with
+`position_radius` the centre and the reach, `color_intensity` the colour and `I⊥` in the frame's
+units, `direction_type.xyz` the half-segment (centre to one end, its length half the tube's) and
+`w` the type, `spot.z` the tube's radius. **Five readers test a light's type by `w >= 1.5`** for a
+directional light (`light_sample` in `material.slang`, the resolve's leading-light count and its
+sky test, `path_trace.slang`, and `light_grid.cpp`'s `directional`): a type above 2 would read as
+directional in every one, so the stage that adds the type makes each an equality, in the same
+commit, and a case holds a line light out of the leading lights.
+
+### Stage 1 (R333's build): the light, its shadow, its cells and its reference
+
+- **The shading.** In the resolve's one walk, a line light takes a branch of its own before
+  `light_sample`: the clip, the parts' angles, `K` closed forms for the diffuse and `K` LTC line
+  integrals for the specular (the table fetched once a pixel), the parts' rays, the sum. **The
+  diffuse lobe's Fresnel** (`brdf_eval` takes `1 − F(v·h)` per direction) is taken at the half
+  vector of the direction to the clipped segment's nearest point: one Schlick term for the whole
+  light, an approximation the reference measures. **Foliage** takes the line's diffuse closed form
+  for the sheet and its transmitted and sphere terms at that same direction. The branch is behind
+  a specialization constant that the load sets only where the scene's file or a prop names a tube,
+  as `k_spec_scene_light_cap` is set (the stage takes its bit then): **a scene with no tube compiles
+  the resolve it compiles today**, its pipeline statistics word for word.
+- **The table.** 64 × 64, the fitting code's parameterisation, **fitted in the tree to the
+  engine's own BSDF** — `brdf_reference.h`'s GGX, Smith height-correlated visibility, Schlick
+  Fresnel — by a host tool written from the published method (a port of `fitLTC.cpp` is allowed by
+  its BSD licence, recorded in `third_party/LICENSES.md` with the citation its licence asks for), not
+  taken from the published tables, whose masking term was not read and need not be the engine's.
+  Two RGBA16F layers, **64 KiB**, made at the load only when the scene has a tube; committed as the
+  tool's output beside the tool, with a CPU case that fits a handful of cells again and finds the
+  committed numbers.
+- **Its cells**: the capsule in `build_light_grid`, `light_grid_culls_at` and
+  `light_grid_reaches_all`; `light_grid_tests.cpp` gains the capsule under the same rule as the
+  sphere — every point where a line's window is above zero, by the reader's f32 arithmetic, has
+  its bit; points ulps either side of every cell face the capsule crosses.
+- **The reference in double**, beside `brdf_reference.h`'s point light: the clipped closed form,
+  the parts, and the LTC line with the same committed table (the shader's form, mirrored), and a
+  second function that integrates `eval` over the segment by quadrature (the form's truth). CPU
+  cases: the closed form against the quadrature (to 1e-6 relative, where it measured 1e-11 to
+  3e-7), the parts summing to the whole, the tube against its line at the horizon (the 0.983 and
+  0.900 above, as a bound the tube's radius over its height states), and the LTC's specular
+  against the quadrature tabled by roughness and view angle, its bound pinned at what it measures.
+- **The resolve held to the reference**, `lamp_tests.cpp`'s floor rig with the globe's lamp made a
+  tube (4 m, 2 cm, 2.6 m up): the light (with it less without) held at every third pixel to the
+  reference's form within the point lamp's 2% and 0.002, on a rough grey floor and a glossy one;
+  under traced shadows a slab under part of the tube, the floor's pixels that see every part and
+  none held to the unshadowed and to zero, and the pixels between held to the reference's own
+  parts and rays; the grid on and off the same bytes; the cap at 8 and at 3 with two tubes and a
+  point, the same bytes with the grid and without and the rays counted; a scene with no tube the
+  bytes and the pipeline statistics of main's.
+
+### Stage 2 (proposed R346): the path tracer lights the frame's lamps
+
+The reference path tracer reads `frame_lighting`'s array, which holds the stand-in's two lights or
+the moon and **no lamp and no fire** (renderer.md, "Lamps"): a lamp has never had a reference
+picture. Its next-event estimate gains the frame's lamps — points and spots as the resolve's
+`light_sample`, and a tube by one point sampled on its clipped segment uniformly in the angle φ
+(a density of `1/Δφ` a radian, which `dl = d sec²φ dφ` turns into a density a metre; pbrt's
+uniform sampling of the cylinder's surface by area is the other choice), its ray to that point; with
+samples accumulated the picture converges to the tube with its true penumbra, which is what the
+resolve's `K`-step shadow is judged against. Peters' projected-solid-angle sampling is the
+variance reduction to take later, once its paper and its code's licence are read.
+
+### Stage 3 (proposed R347): the bounce's and the reflection's hits lit by the lamps
+
+The traced reflection's hit and the bounce's hit are lit by the sun alone (`hit_shade.slang`): no
+point light, no lamp, no tube. **A station underground has no sun**, so its bounce is dark and its
+floors reflect unlit walls, whatever lamps it holds. Both hits have a point and can ask the light
+grid as the resolve does ([lights by reach](lights-by-reach.md#what-was-taken) lists what each
+reader would ask); unshadowed or under one ray a hit, by the bounce's own budget. It is not this
+row's but it decides whether the stations read as lit rooms.
+
+### Later, not proposed here
+
+A strip that lights one way (a ribbon: cosine-weighted about a facing axis, the surface-mounted
+fixtures of a coffered ceiling) is a degenerate rectangle and belongs with R246's area lights; a
+tube's end caps (`ltc_line.fs`'s disks) are a few square centimetres and are left out; the grid's
+room and the lamps past 256 are R249's.
+
+## What each stage would cost a pixel (estimates; nothing measured)
+
+The baseline is R86's measurement (renderer.md, "Lamps"): **a point lamp reaching every pixel of a
+3840 × 2160 frame costs about 0.065 ms of the resolve under traced shadows** at the owner's
+settings — a third its shading (about 0.022 ms), the rest its ray (about 0.043 ms) — and 0.027 ms
+under the cascaded maps.
+
+| | A point lamp (R86, measured) | A tube, stage 1 (estimate) | What would measure it |
+|---|---|---|---|
+| Shading, a light at a pixel | `light_sample` and one BSDF: ~0.022 ms a whole 4K screen | The clip, the parts' angles, `K` diffuse closed forms (each two `atan`s and two reciprocals) and `K` LTC integrals (two matrix products and a closed form each), the table's two fetches shared by the pixel: **3 to 6 times a point's at `K` = 4**, 0.07 to 0.13 ms a screen; once with `K` = 1 under the maps | The resolve's median on a fixture of tubes at 4K (a lantern-street variant), three interleaved pairs against main's binary with the watts, the owner's settings |
+| Rays | 1 | `K`, 1 to 4 by the angle (**up to 0.17 ms a screen** at 4), never past the cap's 8 a pixel | The same flights, and the frame record's `light_cap_pixels` |
+| Registers | — | The branch holds the transformed ends, the line's frame, the parts' running sums and the table's five numbers: **20 to 30 more at its peak**, an estimate; folded away where the constant is 0 | `ENGINE_PIPELINE_STATISTICS=1` on the fixture and on the forest staging ([resolve-cold-compile](resolve-cold-compile.md#what-the-driver-says-the-modules-are)) |
+| The compile | — | Every resolve module grows by the branch; each module's slangc peak and seconds | `<stem>.cost` beside the SPIR-V, and `build.shader_pool` |
+| Memory | 64 bytes a light in the array | The same 64 bytes; **64 KiB of table** a scene with a tube | The load's statistics |
+| The grid's CPU | 0.26 ms at 64 lamps of 8 m (R87) | A capsule's cells grow with its length: a 150 m strip of 15 m reach covers about six times a 30 m sphere's volume; a station's dozen tubes, a few tenths of a millisecond | The frame record's `passes` on the fixture |
+
+So **a tube costs about 0.2 to 0.3 ms of a 4K resolve where it reaches every pixel under traced
+shadows**, against the 0.13 ms of the two point lamps a platform pixel is reached by today (a lamp
+every 20 m, a reach of 15 m) — **one and a half to two times the points it replaces, for a
+continuous light instead of pools**; and nothing at all in a scene with no tube, which the forest
+staging is (one campfire and the moon): its pair is the proof, flown when stage 1 lands.
+
+## What the design makes of the stations
+
+**The numbers G-T79 gives**: 154 lamps over eight stations, at most 24 a station, a lamp every
+20 m of platform. **As tubes**: a platform's two strips are two lamps (one a strip, or one each
+side of a split the station's plan already has), and a concourse's runs a lamp each — about **6 to
+10 lamps a station, 48 to 80 for the eight**, so **74 to 106 of the 256 go back to the streets**
+(their room past 256 stays R249's). A platform pixel's walk lists the two strips over it, where it
+lists two or three point lamps today; under traced shadows the two strips take the cap's eight rays
+between them where both subtend most of the sky, and a concourse fixture beside them is ranked
+against them and filled, as the cap does now.
+
+**The light they give, checked by arithmetic** (secondary figures for the targets): a long strip
+of 2,000 lm/m 3 m above the floor gives **106 lux under it, 74 lux 2 m aside, 28 lux 5 m aside**
+(facing up; a bare T5's 2,260 lm/m at 3.5 m, 103 lux under it) — the 100 to 150 lux a platform is
+lit to. The same flux as point lamps every 20 m at the same height gives **356 lux under a lamp
+and 18 lux midway**: a twentyfold swing along the platform, the pools of light the gap describes,
+which no choice of reach or spacing at 24 a station removes. Each strip's emissive mesh takes the
+tube's luminance, `Φℓ / (2π² R)`, so the fixture drawn is as bright as the light it gives.
+
+**What stays dark until stage 3**: the stations are lit by lamps alone, and the bounce and the
+traced reflection read no lamp, so walls lit only by the floor's bounce and every reflection in a
+polished floor stay unlit; that is R347's, and with R332 (a closed room underground at midday) it
+decides whether the stations read as lit rooms.
+
+## Choices left to the owner
+
+- **The specular form**: linearly transformed cosines with a table fitted in the tree (chosen here:
+  a long highlight, a second implementation to hold it to, 64 KiB), or the representative point (no
+  table, no length to the highlight, its constants unread). An ADR would record the choice when the
+  build starts.
+- **`k_max`, the rays a tube may take**: 4 here (a penumbra in five levels, two strips in the cap's
+  eight). 8 would give a penumbra in nine levels and let one strip take the whole cap.
