@@ -160,8 +160,8 @@ value **v = ρ E / (2.5 · 2^EV100)**. The offscreen target is 8-bit with the sR
 curve's linear segment, v = 1 / (255 × 12.92) = 3.0 × 10⁻⁴ (far below the display's shoulder, which
 starts at 0.6; the dither spreads a value under a code over neighbouring pixels, so this is where a
 light stops showing as a level, not where every trace of it ends; a 10-bit window's first code is
-four times lower, which lengthens each reach below by about a third, the fifth root of four, past
-the head's inner cone). So a lamp's light alone
+four times lower, which lengthens each reach below, past the head's inner
+cone, by the fifth root of four on the road (1.32) and the fourth root on a facing wall (1.41)). So a lamp's light alone
 stops showing on a surface where
 
   **E < E_min = 3.0 × 10⁻⁴ × 2.5 × 2^EV100 / ρ**.
@@ -175,9 +175,9 @@ from a source read here**):
 
 | EV100 | E_min, ρ = 1 | E_min, ρ = 0.1 | reach on a wall facing the head, ρ = 1 / 0.1 | reach on the road, ρ = 1 / 0.1 | the cone ignored: √(I / E_min) on a facing surface, ρ = 1 / 0.1 |
 |---:|---:|---:|---|---|---|
-| 3 | 0.0061 lux | 0.061 lux | 100 m / 56 m | 61 m / 38 m | 561 m / 177 m |
-| 5 | 0.024 lux | 0.24 lux | 70 m / 39 m | 46 m / 28 m | 280 m / 89 m |
-| 7 | 0.097 lux | 0.97 lux | 49 m / 26 m | 35 m / 21 m | 140 m / 44 m |
+| 3 | 0.0061 lux | 0.061 lux | 100.0 m / 55.6 m | 61.4 m / 38.1 m | 561 m / 177 m |
+| 5 | 0.024 lux | 0.24 lux | 70.3 m / 38.7 m | 46.1 m / 28.3 m | 280 m / 89 m |
+| 7 | 0.097 lux | 0.97 lux | 49.2 m / 26.4 m | 34.5 m / 20.6 m | 140 m / 44 m |
 
 **The geometry.** The head at h = 9 m, a point at x metres from the pole's foot, d = √(x² + h²), the
 cone's term as above. **The road** (normal up): `E = I s cos θ / d²`, which is `I h / d³` inside
@@ -185,21 +185,22 @@ cone's term as above. **The road** (normal up): `E = I s cos θ / d²`, which is
 the pole): `E = I s (x / d) / d²` = `4 I h² x / d⁵` past 15.6 m — the brightest point of such a wall,
 since the cone closes towards the horizontal above it (at 60 m the wall 4 m up has a third of its
 foot's light, 8 m up a seventy-seventh). Each reach is where E falls to E_min, found by bisection on
-these forms; the last column is the sphere's bound the first version of this page used, which treats
-the head as 1,910 cd in every direction, and is kept only to show what the cone takes away. The
+these forms, to a tenth of a metre; the last column is the sphere's bound, which treats the head as
+1,910 cd in every direction (what its axis intensity alone gives), kept only to show what the cone
+takes away. The
 engine's default rule, 0.05 lux on the sphere, gives 195 m.
 
-**What follows.** A cut-off head's light falls as the fifth power of the distance past its inner
-cone, so **the wall and the road give nearly the same reach**: a facing wall shows a head's light
-about 1.2 to 1.6 times as far as the road does, both under a code past 21 to 100 m. **On a lit street
+**What follows.** Past its inner cone a cut-off head's light falls as the fifth power of the
+distance on the road and as the fourth on a facing wall's foot (where `x` grows with `d`), so **the wall and the road give nearly the same reach**: a facing wall shows a head's light
+about 1.2 to 1.6 times as far as the road does, both under a code past 20.6 to 100 m. **On a lit street
 it ends sooner**: against the street's own 11.3 lux, Weber's 2% (Lightcuts' threshold, [the
 cap](lights-by-reach.md#the-cap)) is 0.23 lux, which this head's light passes at about 39 m on a
 facing wall and 29 m on the road. **So an author's 40 to 60 m `reach_m` (R239's note) is physical for
 a cut-off head**: it holds every point where the head's light shows on a lit street, and drops only
 a bright surface's light at a dark exposure (to 100 m at EV100 3 on a white wall), which a dark
 street with no other light would show. **What that does to the case for a wide radius round the
-eye**: the first version argued the selection had to reach hundreds of metres because a facing wall
-shows a head's light that far; with the cone it does not, so the reach asks nothing of the radius
+eye**: by the sphere's bound a facing wall would show a head's light to 140 to 561 m, and the
+selection would have to reach that far; with the cone it does not, so the reach asks nothing of the radius
 past 100 m. What still asks for it is that **a lamp's pool is seen from wherever the street is in
 view**: a pool 20 to 40 m across under a head that the selection left out is a dark stretch of road
 at any distance, so the radius sets how far down a street the pools stop, and the far field's baked
@@ -286,13 +287,17 @@ others are in it ([above](#the-room-today-from-the-code)).
   any eye and must not change as the walk goes. (1) It is counted over **every lamp the scene can
   light, known at the load**: the file's lamps, which the load already reads whole, and for the lamps
   tiles bring a bound declared before any tile arrives (below). (2) The count is conservative: eyes
-  are sampled on a grid of spacing g over the lamps' box grown by D, and at each sample the lamps
-  within **D + g√3/2** are counted; every eye lies within g√3/2 of a sample, so its sphere of D lies
+  are sampled on a cubic grid of spacing g, a tenth of the radius being tried (so the margin is
+  under 9% of it), over the lamps' box grown by D, and at each sample the lamps within
+  **D + g√3/2** are counted — the file's lamps there, and for every tile that sphere meets, its
+  declared most, as if all of them stood inside it; every eye lies within g√3/2 of a sample, so its sphere of D lies
   inside that sample's sphere of D + g√3/2, and the most any sample counts bounds every eye, between
   samples too. D is the largest radius at which that most is within the room (a bisection, at the
   load). (3) **When the room would still be exceeded, the radius shrinks, never a cut by rank**: D is
-  lowered until the bound holds, however small that makes it, and is not computed again while the
-  scene runs. On R239's street grid (a lamp every 35 m on each kerb, streets every 105 m: 12 lamps a
+  lowered until the bound holds, and is not computed again while the scene runs. A D at or under
+  the band would light no lamp fully anywhere: the load refuses such a scene, naming the most lamps
+  one sample's sphere held, as the reader refuses a 257th lamp today — a scene is never loaded to
+  light nothing. On R239's street grid (a lamp every 35 m on each kerb, streets every 105 m: 12 lamps a
   105 m block, 1.09 × 10⁻³ a square metre) the disc's estimate, π D² × density = room, gives 274 m at
   256 and 547 m at 1,024; the conservative count's D is lower by about g√3/2 and the grid's lumps.
 - **What the tree lacks for a tile's lamps: a count known before the tiles arrive.** A placed prop's
@@ -302,8 +307,9 @@ others are in it ([above](#the-room-today-from-the-code)).
   step every lamp's weight at once, past the walk's bound — the fault the rule above forbids. So the
   lamps tiles bring need one of: **a declared density** (recommended): the scene states the most
   lamps a tile may place, D is computed at the load from the file's lamps and that bound over every
-  tile, and a tile that places more has its excess refused in its own order and counted, which is a
-  function of the tile's content and not of the path; or **a lamp table built ahead**: the content
+  tile, and a tile that places more has its excess refused in its own order, warned of and counted in the
+  statistics as `lamps_refused` counts a tail's lamps past the room today, which is a function of
+  the tile's content and not of the path; or **a lamp table built ahead**: the content
   build writes every tile's lamps into one table the load reads whole. Either is R352's first item.
   And the ring must hold every tile whose lamps the selection could light (its activation radius at
   least D plus a tile's diagonal, with no deferred promotion inside it), or the table built ahead
@@ -311,13 +317,29 @@ others are in it ([above](#the-room-today-from-the-code)).
 - **The off-frustum caster volumes.** Today the first four finite lights in array order that fit a
   volume get one ([the readers](#the-room-today-from-the-code)). Under B the array's set changes with
   the walk, so a far lamp entering ahead of a near one in the table's order takes its volume, and the
-  near lamp's off-frustum shadow, at full weight, vanishes in one frame. **The rule**: when the frame
-  lights more finite lights than the volumes' room, their volumes are replaced by **one**, the hull
-  of the frustum and every lit finite light's sphere. It is a function of the eye and the lamps; it
-  only adds casters to each light's own volume, and a caster added for a light can shadow only that
-  light (a shadow's caster lies on the segment from the lit point to the light, inside the light's
-  sphere), so the picture moves by an entering lamp's weighted light, which the fade bounds. It costs
-  more pairs through the cull and leaves the water's two volumes their slots. The alternative, array
+  near lamp's off-frustum shadow, at full weight, vanishes in one frame. **The rule** (recommended; the owner chooses): when the
+  frame lights more finite lights than the volumes' room, the finite lights' volumes are replaced by
+  **one**, holding the frustum and every lit finite light's sphere; the key light's volume keeps its
+  own slot as today. **In the volume's form** (at most 13 planes and one sphere,
+  `caster_volume.h`), it is the frustum's own planes, each moved out to the farthest support of the
+  frustum and of the lit spheres along its normal, with the sphere about the eye of radius D plus the
+  largest reach: each half-space and the sphere hold every lit light's sphere and so its own volume,
+  which makes the merged volume a conservative superset of every volume it replaces. **What it
+  changes**: casters are not kept per light, so a caster the merged volume adds can shadow any light
+  whose ray crosses it. For a point light that changes nothing drawn (a shadow's caster lies on the
+  segment from the lit point to the light, inside the light's sphere, which its own volume already
+  held). **For the key light it can**: the key light's volume stops at the shadow distance, and a
+  caster past it but inside the merged volume would shadow the sun or the moon, appearing as a lamp
+  enters — as a caster inside any lamp's volume can today. So the stage either limits the key light's
+  ray to the shadow distance in the shadow query (recommended: the sun's shadow is then a function of
+  the frame's cut and its distance alone) or states that pop and counts it. **What it costs, and what
+  it depends on besides the eye and the lamps**: roughly every pair within D plus a lamp's reach of
+  the eye kept as a caster every frame; and past the ray-tracing chain's budget the casters that
+  survive are chosen by a capacity whose growth and shrink follow the recent frames
+  (`renderer::RtCapacity`, renderer.md "The ray-tracing chain's memory": drawn clusters before any
+  caster, the drop counted), which is history and not the eye. The stage shows a case under the
+  budget with nothing dropped, and above it a counted drop. It leaves the water's two volumes their
+  slots. The alternative, array
   order kept, is the pop described, and is not recommended.
 - **What it fails at**: a scene dense in one place gets a small D everywhere (a downtown sets the
   suburbs' radius); the fade drops pools that are still seen ([what follows](#street-lighting-and-the-reach-the-engines-exposure-gives)),
@@ -373,7 +395,9 @@ horizon, since a pool is seen from wherever its street is in view.
 
 ## The stages
 
-1. **R352 (L): more lamps than the room lit by reach round the eye.** **First**, a lamp count known
+1. **R352 (L): more lamps than the room lit by reach round the eye.** The band, the declared count
+   and the merged caster volume below are this page's recommendations, each as the owner chooses
+   ([choices](#choices-left-to-the-owner)). **First**, a lamp count known
    before any tile arrives: the file's lamps, read whole at the load as today, and for the lamps tiles
    place a declared most-per-tile (or a table built ahead); D computed once at the load from it by
    the conservative count, shrunk rather than cut, never computed again as the tail changes. Then:
