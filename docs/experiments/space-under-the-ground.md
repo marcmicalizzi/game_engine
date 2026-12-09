@@ -186,13 +186,14 @@ The cases, by name, each asserting with room:
 
 - A rim cell's triangles are clipped along a hole's outline in the world tiles' meshes, with the outline locked through the DAG, so an entrance's or a mouth's opening is its polygon.
 - Cases: a rim clipped to within a millimetre of its outline at every level that draws it, a terrain with no openings byte-identical, the collision's opening inside the drawn one.
-- It needs W323, and can be built beside W302 (the water's mask). It also serves the caves' mouths.
+- It reads nothing of a space, so it needs no other row: it can be built now, beside W323 and W302 (the water's mask). It also serves the caves' mouths.
+- What it leaves: the placements kept off an opening's lip. The exclusion reads a hole, but not the lip round it, which the caves' page asks for ([caves](../subsystems/caves.md#what-the-terrains-hole-must-be)), and no row carries that today.
 
 **After them, unnumbered, in order:**
 
 - **The water's picture at an opening (S, with W302).** A space's footprint is dry in W302's mask, which the resolve's open plane reads, so a stairwell under an open body's level shows no plane. It needs W302's stage, and the resolve's files.
 - **The ears and the dust in a space (S).** Readers 13 and 14, from W323's index. Beside anything.
-- **A space's openings in a steep face (M):** the caves' hole as a volume (the ground's triangles inside it dropped whatever their slope). It needs W324.
+- **An opening in a steep face (M):** a hole into a space or a cave's mouth through a face the plan cannot say, the caves' hole as a volume (the ground's triangles inside it dropped whatever their slope). It needs W324.
 - **Rooms resident by portal (L):** the caves' portal rule for authored spaces, so a city's underground is loaded by what can be seen. It needs the streaming path's contract, which the caves wait for too.
 
 **What W323 does at an entrance meanwhile, and what it looks like:** the hole as today, a staircase rim covered by the entrance's own mesh, open on the near levels and closed far off. It is the cave mouth's picture.
