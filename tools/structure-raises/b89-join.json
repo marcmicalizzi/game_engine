@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "b89-join",
+  "reason": "the join of W305 and W253 (2026-12-09): water_live.md's paragraph on the edges says what a side split cell by cell is on the card, the sentence W305's hand-over owed where the rows meet",
+  "date": "2026-12-09",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/water_live.md": 444
+  }
+}
