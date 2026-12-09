@@ -67,7 +67,7 @@ usize count_of(const std::string& text, const std::string& what) {
 std::string scene_with(const test::TempDir& tmp, const char* name, const std::string& areas) {
   const std::string path = tmp.file(name);
   const std::string text =
-      R"({"format":"engine.scene.v1","name":"live water areas (W312)",)"
+      R"({"format":"engine.scene.v1","name":"live water areas, W312",)"
       R"("terrain":{"size":65,"extent":96,"seed":1,"dune_height":0.05,"dune_wavelength":40},)"
       R"("live_water":[)" +
       areas + "]}";
