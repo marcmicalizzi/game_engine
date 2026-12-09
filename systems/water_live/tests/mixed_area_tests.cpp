@@ -37,8 +37,8 @@ Made make(const MixedStream& s, const scene::LiveWater& area, u32 which = 0) {
   Vector<MixedReach> reaches;
   water_live::mixed_reaches(area, waters.channels, reaches);
   Made m;
-  m.ok = water_live::mixed_domain(area, reaches, which, waters, ground, m.domain, &m.start,
-                                  &m.error);
+  m.ok =
+      water_live::mixed_domain(area, reaches, which, waters, ground, m.domain, &m.start, &m.error);
   if (which < reaches.size()) m.reach = reaches[which];
   return m;
 }
@@ -95,8 +95,8 @@ TEST_CASE("water_live: a mixed area's reach is the stream's live stations, cut a
 
 TEST_CASE("water_live: each reach of a mixed area's list makes its own domain") {
   // W306: a fall's lip half way down the run splits it into two reaches; `mixed_domain` cuts each
-  // from the one list `mixed_reaches` found. The two domains do not meet: each is cut at its own end
-  // stations, so the lip's stretch, x from 50 to 51 m, stays baked between them.
+  // from the one list `mixed_reaches` found. The two domains do not meet: each is cut at its own
+  // end stations, so the lip's stretch, x from 50 to 51 m, stays baked between them.
   MixedStream s = water_live_test::make_mixed_stream();
   constexpr u32 k_lip = 50;  // the station at x = 50 m
   REQUIRE(s.channel.points[k_lip].x == 50.0);

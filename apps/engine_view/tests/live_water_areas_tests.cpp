@@ -29,9 +29,9 @@ struct Run {
 
 Run run_view(const std::string& scene) {
   static const std::string exe = test::app_path(ENGINE_APP_PATH);
-  const std::vector<std::string> args = {exe,         "--scene",  scene,  "--offscreen",
-                                         "--frames",  "2",        "--width", "160",
-                                         "--height",  "90",       "--audio", "off"};
+  const std::vector<std::string> args = {exe,        "--scene", scene,     "--offscreen",
+                                         "--frames", "2",       "--width", "160",
+                                         "--height", "90",      "--audio", "off"};
   std::vector<std::string_view> argv;
   for (const std::string& a : args)
     argv.push_back(a);
@@ -63,7 +63,8 @@ usize count_of(const std::string& text, const std::string& what) {
 }
 
 // A scene on the live-water fixture's small terrain whose `live_water` list is `areas`, written in
-// the case's scratch directory. It names no material and no water body, so it loads on any checkout.
+// the case's scratch directory. It names no material and no water body, so it loads on any
+// checkout.
 std::string scene_with(const test::TempDir& tmp, const char* name, const std::string& areas) {
   const std::string path = tmp.file(name);
   const std::string text =
@@ -94,10 +95,10 @@ constexpr const char* k_mixed_creek =
 TEST_CASE("engine-view: two areas that are not baked are refused, naming both") {
   const test::TempDir tmp("live_water_areas_two");
   // A live area beside a mixed one, and two mixed areas.
-  const Run beside = run_view(
-      scene_with(tmp, "beside.json", std::string(k_live_basin) + "," + k_mixed_brook));
-  const Run mixed = run_view(
-      scene_with(tmp, "mixed.json", std::string(k_mixed_brook) + "," + k_mixed_creek));
+  const Run beside =
+      run_view(scene_with(tmp, "beside.json", std::string(k_live_basin) + "," + k_mixed_brook));
+  const Run mixed =
+      run_view(scene_with(tmp, "mixed.json", std::string(k_mixed_brook) + "," + k_mixed_creek));
   if constexpr (ENGINE_VIEW_WATER_LIVE == 0) {
     // Without the capability a live area is refused as one this build does not have, and two mixed
     // areas are carried baked (after the device: a machine with none exits 3 first).
@@ -112,13 +113,15 @@ TEST_CASE("engine-view: two areas that are not baked are refused, naming both") 
     // ADR-0083 decision 6 and W252: one area awake whole, so a second that is not baked is refused
     // with both names, whether the second steps (live) or not (mixed: it is kept baked anyway).
     CHECK(beside.exit_code == 1);
-    CHECK_MESSAGE(beside.output.find("names two areas that are not baked, \"basin\" and \"brook\"") !=
-                      std::string::npos,
-                  beside.output);
+    CHECK_MESSAGE(
+        beside.output.find("names two areas that are not baked, \"basin\" and \"brook\"") !=
+            std::string::npos,
+        beside.output);
     CHECK(mixed.exit_code == 1);
-    CHECK_MESSAGE(mixed.output.find("names two areas that are not baked, \"brook\" and \"creek\"") !=
-                      std::string::npos,
-                  mixed.output);
+    CHECK_MESSAGE(
+        mixed.output.find("names two areas that are not baked, \"brook\" and \"creek\"") !=
+            std::string::npos,
+        mixed.output);
     CHECK(count_of(beside.output + mixed.output, "is a mixed area") == 0u);
   }
 }
@@ -145,13 +148,16 @@ TEST_CASE("engine-view: a mixed area is carried baked and says so once at the lo
     MESSAGE("engine-view unavailable here: " << kept.output);
   } else {
     REQUIRE_MESSAGE(kept.exit_code == 0, kept.output);
-    // One line at the load, naming the area and why it steps nothing (water_live::k_mixed_kept_baked).
-    CHECK_MESSAGE(count_of(kept.output, "engine-view: live water \"brook\" is a mixed area: ") == 1u,
-                  kept.output);
-    // The sentence is in the summary's `baked_because` too (the runner merges stdout and stderr), so
-    // the line is counted by its own prefix.
+    // One line at the load, naming the area and why it steps nothing
+    // (water_live::k_mixed_kept_baked).
+    CHECK_MESSAGE(
+        count_of(kept.output, "engine-view: live water \"brook\" is a mixed area: ") == 1u,
+        kept.output);
+    // The sentence is in the summary's `baked_because` too (the runner merges stdout and stderr),
+    // so the line is counted by its own prefix.
     CHECK(count_of(kept.output,
-                   "is a mixed area: it keeps its channels' reaches baked, and steps nothing") == 1u);
+                   "is a mixed area: it keeps its channels' reaches baked, and steps nothing") ==
+          1u);
     JsonValue summary;
     REQUIRE_MESSAGE(summary_of(kept, summary), kept.output);
     const JsonValue* block = summary.find("live_water");

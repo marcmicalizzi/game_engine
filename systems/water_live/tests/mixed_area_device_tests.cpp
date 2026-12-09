@@ -53,7 +53,7 @@ struct Measured {
   f64 crossed[water_state::k_edge_count] = {};  // net out through each edge, m^3
   f64 volume_change_m3 = 0.0;                   // the reach's storage, end less start
   f64 roundoff_m3 = 0.0;                        // depth the clamp added
-  f64 account_m3 = 0.0;   // volume change + net out - roundoff: zero to the rounding
+  f64 account_m3 = 0.0;  // volume change + net out - roundoff: zero to the rounding
   f64 account_bound_m3 = 0.0;
   f64 steps = 0.0;
 };
@@ -178,8 +178,8 @@ void run_reach(gfx::Device& device, f64 settle_s, Measured& out) {
   // what moves the account is each wet cell's own update rounding its depth (half an ulp of the
   // deepest water a cell a step, water_live_device_tests.cpp's closed basin) and each step's edge
   // sums rounded to float (an ulp of what crossed, as the flux edge's check).
-  out.account_bound_m3 = out.steps * 0x1p-24 * wet_cells * deepest * area_m2 +
-                         out.steps * 0x1p-23 * through;
+  out.account_bound_m3 =
+      out.steps * 0x1p-24 * wet_cells * deepest * area_m2 + out.steps * 0x1p-23 * through;
 }
 
 // The report every form prints: the settle, each edge's ledger against the baked answer, and the
@@ -198,16 +198,13 @@ void report(const Measured& m) {
             << " edge: " << m.crossed[e] << " m3 out over " << k_measure_s
             << " s; the baked answer's " << baked << "; balance " << m.crossed[e] - baked);
   }
-  MESSAGE("the reach's storage changed by " << m.volume_change_m3 << " m3 over " << k_measure_s
-                                            << " s (the drain), the edges' net out "
-                                            << m.crossed[0] + m.crossed[1] + m.crossed[2] +
-                                                   m.crossed[3]
-                                            << " m3, round-off clamped " << m.roundoff_m3
-                                            << " m3; the account closes to " << m.account_m3
-                                            << " m3 of a bound " << m.account_bound_m3 << " m3 ("
-                                            << m.steps << " steps); the critical edge passes "
-                                            << m.crossed[water_live::k_edge_east] / assumed
-                                            << " of the inflow");
+  MESSAGE("the reach's storage changed by "
+          << m.volume_change_m3 << " m3 over " << k_measure_s
+          << " s (the drain), the edges' net out "
+          << m.crossed[0] + m.crossed[1] + m.crossed[2] + m.crossed[3] << " m3, round-off clamped "
+          << m.roundoff_m3 << " m3; the account closes to " << m.account_m3 << " m3 of a bound "
+          << m.account_bound_m3 << " m3 (" << m.steps << " steps); the critical edge passes "
+          << m.crossed[water_live::k_edge_east] / assumed << " of the inflow");
 }
 
 }  // namespace
