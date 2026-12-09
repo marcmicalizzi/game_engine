@@ -195,7 +195,7 @@ the cell flowing in at w and the ghost still, a⁺ = c, a⁻ = −(w + c) and th
 −c h w / (2c + w), about half the cell's inward flux while the flow is subcritical (*derived*);
 against the mirrored ghost the two terms cancel to the bit.
 
-**An edge's kind cell by cell** (W280). A side's kind may change along it, which is
+**An edge's kind cell by cell** (W280, W305). A side's kind may change along it, which is
 ADR-0083's predicate beside baked water carried to the cell: a cell of the channel's wet reach
 takes the station's share (a flux or a stage run), a cell of its dry bank is outflow-only.
 `Config::edge_runs` gives each side a run-length list (`EdgeRun`, a kind and a count of cells from
@@ -207,12 +207,18 @@ cells when none is wet), its level is held at its stage cells, and its sum count
 is not a wall. A side keeps one discharge and one level (`Inputs`), its flux cells' and its stage
 cells' alike: two stations on one side would need a value a run, which no case asks yet. A list
 that does not cover its side (a run of no cell, a kind the enum lacks, counts that do not add up
-to the side's cells) is refused by the step, as inputs that do not fit are.
+to the side's cells) is refused by the step, as inputs that do not fit are, and by the card's
+`create`. **The card** (W305) takes the same lists, through `DeviceStep::create` and
+`LiveWater::create` (`DomainDesc::edge_runs`): a side of one kind keeps its kind's nibble in
+`StepParams::edges` and runs the path it ran before; a split side's nibble is `k_edge_by_cell`
+(15), and its cells' kinds, its flux cells' count and its level stand behind the ghosts in the
+ghosts' buffer (`cell_kind` in `water_step.slang`), so `StepParams` keeps its size.
 The cases: `edge_runs_tests.cpp` holds a side named by one kind to the bytes of a list of one run,
 refuses lists that do not fit, and runs W280's stream (a 40 × 32 grid, the stream entering by four
 cells of the north side, a wall elsewhere, and leaving by four of the south, whose banks are
 outflow-only) to an account that closes to 1e-12 of what moved, a bank that stays dry and
-takes nothing in, and a picture that mirrors across the stream's axis.
+takes nothing in, and a picture that mirrors across the stream's axis; water_live's `edge_runs_device_tests.cpp` holds the card to the
+reference on a domain with three sides split, and a list of one kind to that kind's bytes.
 
 **The bed and its roughness.** `Inputs::bed_m` and `Inputs::manning` are read at every step and
 nothing derived from either is kept, so a step may find them changed: a bed raised or scoured, a bed

@@ -128,6 +128,10 @@ struct DomainDesc {
   Vector<f64> hu_m2s;
   Vector<f64> hv_m2s;
   water_state::Edges edges{};  // walls unless the block opens them
+  // W305: each edge's kinds cell by cell, in `EdgeSide` order, as water_state::Config::edge_runs
+  // reads them (an empty list: the side is `edges`' one kind); LiveWater::create hands them to the
+  // step, which keeps its own copy, and refuses a list that does not fit its side.
+  Vector<water_state::EdgeRun> edge_runs[4];
   // W252: what each baked edge imposes (W251), in `EdgeSide` order: a flux edge's discharge in,
   // m^3/s, and a stage edge's level, a world height. Read only for an edge of that kind.
   f64 edge_discharge_m3s[4] = {};

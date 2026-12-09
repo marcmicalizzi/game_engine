@@ -5,6 +5,7 @@
 #include <domain/gfx/gpu_timer.h>
 #include <domain/gfx/render_graph.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -70,16 +71,17 @@ bool run_graph(const gfx::Device& device, Build&& build, std::string* error) {
       device, [&](gfx::CommandList commands) { graph.execute(commands); }, error);
 }
 
-void add_copy(gfx::RenderGraph& graph, gfx::RgBuffer from, gfx::RgBuffer to, u64 bytes) {
+void add_copy(gfx::RenderGraph& graph, gfx::RgBuffer from, gfx::RgBuffer to, u64 bytes,
+              u64 to_offset = 0) {
   graph.add_pass(
       "water.copy", gfx::PassKind::Transfer,
       [&](gfx::PassBuilder& b) {
         b.read(from, gfx::Access::TransferRead);
         b.write(to, gfx::Access::TransferWrite);
       },
-      [from, to, bytes](gfx::CommandList commands, gfx::RenderGraph& g) {
+      [from, to, bytes, to_offset](gfx::CommandList commands, gfx::RenderGraph& g) {
         commands.copy_buffer(g.buffer(from).buffer, g.buffer(to).buffer,
-                             gfx::BufferCopy{0, 0, bytes});
+                             gfx::BufferCopy{0, to_offset, bytes});
       });
 }
 
@@ -127,18 +129,53 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
   groups_y_ = (config.ny + k_group_side - 1) / k_group_side;
   flags_ = 0;
   if (options.stored_faces) flags_ |= k_flag_stored_faces;
-  // Each edge's kind, a nibble an edge in k_edge_count's order (the shader's edge_kind).
-  const water_state::Edge kinds[k_edge_count] = {config.edges.west, config.edges.east,
-                                                 config.edges.south, config.edges.north};
+  // The edges' lists, kept here so config_ names no caller's memory (W305).
+  usize listed = 0;
+  for (const std::span<const water_state::EdgeRun> runs : config.edge_runs)
+    listed += runs.size();
+  runs_.resize(listed);
+  usize at = 0;
+  for (std::span<const water_state::EdgeRun>& runs : config_.edge_runs) {
+    for (usize k = 0; k < runs.size(); ++k)
+      runs_[at + k] = runs[k];
+    runs = std::span<const water_state::EdgeRun>{runs_.data() + at, runs.size()};
+    at += runs.size();
+  }
+  // Each edge's kind, a nibble an edge in k_edge_count's order (the shader's edge_kind): a side of
+  // one kind is that kind, as it was before sides were split; a side of several (W280, W305) is
+  // k_edge_by_cell, and its cells' kinds are read from the ghosts' buffer.
+  const u32 edge_cells = 2 * (config.nx + config.ny);
+  Vector<water_state::Edge> kinds;
+  kinds.resize(edge_cells, water_state::Edge::closed);
+  if (!water_state::edge_kinds(config_, {kinds.data(), kinds.size()}))
+    return fail(error, "water_live: an edge's list that does not fit its side");
   edges_ = 0;
   ghost_edges_ = false;
-  for (u32 e = 0; e < k_edge_count; ++e) {
-    const u32 kind = static_cast<u32>(kinds[e]);
-    if (kind > static_cast<u32>(water_state::Edge::critical))
+  by_cell_ = false;
+  flux_sides_ = 0;
+  stage_sides_ = 0;
+  u32 flux_cells[k_edge_count] = {};
+  for (u32 e = 0, base = 0; e < k_edge_count; ++e) {
+    const u32 count = e < 2 ? config.ny : config.nx;
+    const u32 first = static_cast<u32>(kinds[base]);
+    if (first > static_cast<u32>(water_state::Edge::critical))
       return fail(error, "water_live: an edge of no known kind");
-    edges_ |= kind << (4 * e);
-    ghost_edges_ = ghost_edges_ || kind >= static_cast<u32>(water_state::Edge::flux);
+    bool one = true;
+    for (u32 k = 0; k < count; ++k) {
+      const u32 kind = static_cast<u32>(kinds[base + k]);
+      one = one && kind == first;
+      ghost_edges_ = ghost_edges_ || kind >= static_cast<u32>(water_state::Edge::flux);
+      flux_cells[e] += kind == static_cast<u32>(water_state::Edge::flux) ? 1u : 0u;
+      if (kind == static_cast<u32>(water_state::Edge::stage)) stage_sides_ |= 1u << e;
+    }
+    if (flux_cells[e] != 0) flux_sides_ |= 1u << e;
+    edges_ |= (one ? first : k_edge_by_cell) << (4 * e);
+    by_cell_ = by_cell_ || !one;
+    base += count;
   }
+  // A split side's cells are read in the edges' pass and at every edge face, so its buffer is the
+  // whole one even with no ghost among them.
+  ghost_edges_ = ghost_edges_ || by_cell_;
   current_ = 0;
   device_ = &device;
 
@@ -174,8 +211,12 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
   const u64 x_faces = options.stored_faces ? u64{config.nx + 1} * config.ny * 16 : 16;
   const u64 y_faces = options.stored_faces ? u64{config.nx} * (config.ny + 1) * 16 : 16;
   // The edges' values, the ghosts' speeds and a ghost an edge cell, four floats each; a token 16
-  // bytes without a flux, stage or critical edge.
-  const u64 ghost_bytes = ghost_edges_ ? (2 + 2 * u64{config.nx + config.ny}) * 16 : 16;
+  // bytes without a flux, stage or critical edge. With a split side, the kinds after them: each
+  // edge's count of flux cells, each split edge's level (set_edges), then a kind an edge cell, four
+  // bytes each (the shader's cell_kind).
+  const u64 ghost_floats = (2 + u64{edge_cells}) * 16;
+  const u64 kinds_bytes = by_cell_ ? (2 * k_edge_count + u64{edge_cells}) * sizeof(u32) : 0;
+  const u64 ghost_bytes = ghost_edges_ ? ghost_floats + kinds_bytes : 16;
   if (!gfx::create_buffer(device, ghost_bytes, k_state_usage, false, ghosts_, error) ||
       !gfx::create_buffer(device, planes, k_state_usage, false, state_[0], error) ||
       !gfx::create_buffer(device, planes, k_state_usage, false, state_[1], error) ||
@@ -186,7 +227,7 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
       !gfx::create_buffer(device, plane, input_usage, false, source_, error) ||
       !gfx::create_buffer(device, group_bytes, k_state_usage, false, partials_, error) ||
       !gfx::create_buffer(device, sizeof(WaterLedger), k_state_usage, false, ledger_, error) ||
-      !gfx::create_buffer(device, planes < 256 ? 256 : planes,
+      !gfx::create_buffer(device, std::max({planes, u64{256}, ghost_bytes}),
                           gfx::BufferUsage::TransferSrc | gfx::BufferUsage::TransferDst, true,
                           staging_, error)) {
     destroy();
@@ -195,7 +236,7 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
   // A dry grid over a bed of zero, an empty ledger, and the records of that state.
   WaterLedger empty;
   empty.remaining_s = infinity();
-  return run_graph(
+  const bool made = run_graph(
       device,
       [&](gfx::RenderGraph& graph) {
         const Imports im = import_all(graph, state_, bed_, manning_, source_, partials_, ledger_,
@@ -234,6 +275,17 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
             });
       },
       error);
+  if (!made || !by_cell_) return made;
+  // A split side's kinds, written once behind the ghosts (zero, as the clear left them); the edges'
+  // values at the buffer's head are set_edges' to write.
+  Vector<u32> image;
+  image.resize(static_cast<usize>(ghost_bytes / sizeof(u32)), 0u);
+  u32* block = image.data() + ghost_floats / sizeof(u32);
+  for (u32 e = 0; e < k_edge_count; ++e)
+    block[e] = flux_cells[e];
+  for (u32 k = 0; k < edge_cells; ++k)
+    block[2 * k_edge_count + k] = static_cast<u32>(kinds[k]);
+  return upload(ghosts_, image.data(), ghost_bytes, error);
 }
 
 void DeviceStep::destroy() noexcept {
@@ -288,27 +340,34 @@ bool DeviceStep::set_edges(const std::array<f64, water_state::k_edge_count>& dis
                            const std::array<f64, water_state::k_edge_count>& level_m, f64 datum_m,
                            std::string* error) {
   if (!valid()) return fail(error, "water_live: no device");
-  const water_state::Edge kinds[k_edge_count] = {config_.edges.west, config_.edges.east,
-                                                 config_.edges.south, config_.edges.north};
+  // A side of one kind has one value, its discharge or its level, at the buffer's head. A side
+  // split by cells (W305) may hold flux and stage cells together, as the reference's may: its
+  // discharge stays at the head and its level goes behind the flux cells' counts.
   f32 values[k_edge_count] = {};
+  f32 levels[k_edge_count] = {};
   for (u32 e = 0; e < k_edge_count; ++e) {
-    if (kinds[e] == water_state::Edge::flux) {
+    if ((flux_sides_ >> e) & 1u) {
       const f64 q = discharge_m3_per_s[e];
       if (!(q >= 0.0) || !std::isfinite(q))
         return fail(error, "water_live: a flux edge's discharge is negative or unbounded");
       values[e] = static_cast<f32>(q);
-    } else if (kinds[e] == water_state::Edge::stage) {
+    }
+    if ((stage_sides_ >> e) & 1u) {
       if (!std::isfinite(level_m[e]))
         return fail(error, "water_live: a stage edge's unbounded level");
-      values[e] = static_cast<f32>(level_m[e] - datum_m);
+      (((edges_ >> (4 * e)) & 15u) == k_edge_by_cell ? levels : values)[e] =
+          static_cast<f32>(level_m[e] - datum_m);
     }
   }
   if (!ghost_edges_) return true;  // no edge reads a value
-  return upload(ghosts_, values, sizeof values, error);
+  if (!upload(ghosts_, values, sizeof values, error)) return false;
+  if (!by_cell_) return true;
+  const u64 behind = (2 + 2 * u64{config_.nx + config_.ny}) * 16 + k_edge_count * sizeof(u32);
+  return upload(ghosts_, levels, sizeof levels, error, behind);
 }
 
 bool DeviceStep::upload(const gfx::BufferResource& target, const void* data, u64 bytes,
-                        std::string* error) {
+                        std::string* error, u64 offset) {
   std::memcpy(staging_.mapped, data, static_cast<usize>(bytes));
   return run_graph(
       *device_,
@@ -317,7 +376,7 @@ bool DeviceStep::upload(const gfx::BufferResource& target, const void* data, u64
         const gfx::RgBuffer to =
             graph.import_buffer("water.input", target, gfx::PipelineStage::ComputeShader,
                                 gfx::MemoryAccess::ShaderRead);
-        add_copy(graph, from, to, bytes);
+        add_copy(graph, from, to, bytes, offset);
       },
       error);
 }

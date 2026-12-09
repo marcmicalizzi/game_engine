@@ -75,11 +75,13 @@ static const uint k_edge_outflow = 2u;
 static const uint k_edge_flux = 3u;
 static const uint k_edge_stage = 4u;
 static const uint k_edge_critical = 5u;
+// A side whose kinds differ along it (W305): its cells' kinds are read cell by cell (cell_kind).
+static const uint k_edge_by_cell = 15u;
 
 uint edge_kind(uint e) { return (g_step.edges >> (4u * e)) & 15u; }
 
-// Whether any edge has a ghost of its own (flux, stage, critical): then edges_main runs before
-// each step's length and the ghosts' speeds join it.
+// Whether any edge has a ghost of its own (flux, stage, critical) or is split by cells: then
+// edges_main runs before each step's length and the ghosts' speeds join it.
 bool any_ghost_edge() {
   [ForceUnroll]
   for (uint e = 0u; e < k_edge_count; ++e)
@@ -400,10 +402,22 @@ uint edge_cell(uint e, uint k) {
   return (ny - 1u) * nx + k;
 }
 
+// A side split by cells (W280, W305): behind the ghosts, in 32-bit words, each edge's count of flux
+// cells, each split edge's level (from the grid's datum, m), then a kind an edge cell in the ghosts'
+// order (DeviceStep::create and set_edges write them). A side of one kind reads none of it.
+uint kinds_word() { return (2u + 2u * (g_step.nx + g_step.ny)) * 4u; }
+
+// Edge e's k-th cell's kind: its side's, or for a split side its own (the reference's edge_kind_).
+uint cell_kind(uint e, uint k) {
+  const uint kind = edge_kind(e);
+  if (kind != k_edge_by_cell) return kind;
+  return ((uint*)g_step.ghosts)[kinds_word() + 2u * k_edge_count + ghost_slot(e, k) - 2u];
+}
+
 // The face between edge e's cell c (its k-th) and its ghost; cn and ct the cell's velocities along
 // the face's axis and across it. The reference's edge_face_x and edge_face_y.
 Face edge_face(float g, uint e, uint k, Cell c, float cn, float ct) {
-  const uint kind = edge_kind(e);
+  const uint kind = cell_kind(e, k);
   const bool first = e == 0u || e == 2u;  // the ghost is the face's west or south side
   if (kind <= k_edge_outflow) {
     float sign = kind == k_edge_open ? 1.0 : -1.0;
@@ -483,20 +497,26 @@ void edges_main(uint3 lid : SV_GroupThreadID) {
   float a = 0.0;
   float b = 0.0;
   for (uint e = 0u; e < k_edge_count; ++e) {
-    const uint kind = edge_kind(e);  // the same for every thread: the barriers below are uniform
-    if (kind < k_edge_flux) continue;
+    const uint side = edge_kind(e);  // the same for every thread: the barriers below are uniform
+    if (side < k_edge_flux) continue;
     const bool x_edge = e < 2u;
     const uint count = x_edge ? g_step.ny : g_step.nx;
     const float out_sign = (e == 0u || e == 2u) ? -1.0 : 1.0;
     const float value = e == 0u ? values.x : e == 1u ? values.y : e == 2u ? values.z : values.w;
+    // A split side's flux cells share its discharge (`value`) and its stage cells hold its level
+    // behind the ghosts; a side of one kind has the one value and all its cells.
+    const bool split = side == k_edge_by_cell;
+    const float level = split ? ((float*)g_step.ghosts)[kinds_word() + k_edge_count + e] : value;
+    const uint flux_count = split ? ((uint*)g_step.ghosts)[kinds_word() + e] : count;
     float conveyance_sum = 0.0;
-    if (kind == k_edge_flux) {
+    if (side == k_edge_flux || split) {
       const uint run = (count + k_group_cells - 1u) / k_group_cells;
       const uint begin = t * run;
       const uint end = min(begin + run, count);
       float part = 0.0;
       for (uint k = begin; k < end; ++k) {
-        precise float p = part + conveyance(edge_cell(e, k));
+        const float ck = cell_kind(e, k) == k_edge_flux ? conveyance(edge_cell(e, k)) : 0.0;
+        precise float p = part + ck;
         part = p;
       }
       s_conv[t] = part;
@@ -510,6 +530,8 @@ void edges_main(uint3 lid : SV_GroupThreadID) {
       GroupMemoryBarrierWithGroupSync();
     }
     for (uint k = t; k < count; k += k_group_cells) {
+      const uint kind = cell_kind(e, k);
+      if (kind < k_edge_flux) continue;  // a split side's wall, open or outflow-only cell
       const uint i = edge_cell(e, k);
       const float h = state[i];
       const bool wet = h >= dry;
@@ -529,7 +551,7 @@ void edges_main(uint3 lid : SV_GroupThreadID) {
           precise float dk = value * conveyance(i);
           share = div_op(dk, conveyance_sum);
         } else {
-          share = div_op(value, float(count));
+          share = div_op(value, float(flux_count));
         }
         const float q = div_op(share, g_step.cell_m);
         precise float twice_c = 2.0 * c;
@@ -543,7 +565,7 @@ void edges_main(uint3 lid : SV_GroupThreadID) {
         }
         tg = 0.0;
       } else if (kind == k_edge_stage) {
-        precise float depth = value - bed[i];
+        precise float depth = level - bed[i];
         hg = depth > 0.0 ? depth : 0.0;
         if (wet && hg >= dry) {
           precise float ghg = g * hg;
@@ -892,22 +914,22 @@ void update_main(uint3 id : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint3 l
     precise float edge_volume = dt * g_step.cell_m;
     // Each edge's own sum, every edge but a wall: a corner cell on two such edges gives each its
     // own face's volume.
-    if (x == 0u && edge_kind(0u) != k_edge_closed) {
+    if (x == 0u && cell_kind(0u, y) != k_edge_closed) {
       precise float o = fw.h * edge_volume;
       precise float r = cell_open.x - o;
       cell_open.x = r;
     }
-    if (x + 1u == nx && edge_kind(1u) != k_edge_closed) {
+    if (x + 1u == nx && cell_kind(1u, y) != k_edge_closed) {
       precise float o = fe.h * edge_volume;
       precise float r = cell_open.y + o;
       cell_open.y = r;
     }
-    if (y == 0u && edge_kind(2u) != k_edge_closed) {
+    if (y == 0u && cell_kind(2u, x) != k_edge_closed) {
       precise float o = fs.h * edge_volume;
       precise float r = cell_open.z - o;
       cell_open.z = r;
     }
-    if (y + 1u == ny && edge_kind(3u) != k_edge_closed) {
+    if (y + 1u == ny && cell_kind(3u, x) != k_edge_closed) {
       precise float o = fn.h * edge_volume;
       precise float r = cell_open.w + o;
       cell_open.w = r;

@@ -770,6 +770,9 @@ bool LiveWater::create(const gfx::Device& device, const DomainDesc& domain,
   config.ny = domain.grid.ny;
   config.cell_m = static_cast<f64>(domain.grid.cell_m);
   config.edges = domain.edges;  // walls unless the block opened them (W211)
+  // A side split by cells (W305): the step copies the lists.
+  for (u32 e = 0; e < water_state::k_edge_count; ++e)
+    config.edge_runs[e] = {domain.edge_runs[e].data(), domain.edge_runs[e].size()};
   const u32 cells = config.nx * config.ny;
   if (domain.bed_m.size() != cells || domain.depth_m.size() != cells ||
       (!domain.source_m_per_s.empty() && domain.source_m_per_s.size() != cells) ||

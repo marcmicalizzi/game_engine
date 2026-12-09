@@ -82,11 +82,17 @@ struct StepParams {
   f32 dry_depth_m = 1e-9f;
   f32 max_dt = 0.0f;        // 0: fold the ledger's sums in and choose no step (a flush)
   f32 source_scale = 1.0f;  // this step applies source * dt * source_scale (set_source's clock)
-  u32 edges = 0;    // each edge's water_state::Edge, four bits an edge, west in the lowest (W251)
+  u32 edges = 0;    // each edge's water_state::Edge, four bits an edge, west in the lowest (W251),
+                    // or k_edge_by_cell for a side split by cells (W305)
   u64 faces_x = 0;  // with k_flag_stored_faces: (nx + 1) * ny faces of four floats
   u64 faces_y = 0;  // nx * (ny + 1) faces
   u64 ghosts = 0;   // the baked edges' values, their ghosts' speeds and their ghosts (W251)
 };
+
+/// StepParams::edges' nibble for a side whose kinds differ along it (W305): its cells' kinds are
+/// read from the ghosts' buffer, behind the ghosts (shaders/water_step.slang, `cell_kind`). A side
+/// of one kind keeps that kind's nibble, so it runs as it ran before sides were split.
+inline constexpr u32 k_edge_by_cell = 15u;
 
 inline constexpr u32 k_flag_manning = 16u;
 inline constexpr u32 k_flag_source = 32u;
@@ -171,9 +177,11 @@ class DeviceStep {
   ~DeviceStep();
   ENGINE_NON_COPYABLE(DeviceStep);
 
-  /// The grid is `config`'s (nx, ny, cell_m, gravity, cfl, dry_depth_m, edges; carried and
-  /// rows_per_job are not read: depth and the momenta only, for now). The state starts dry over a
-  /// bed of zero, the ledger empty.
+  /// The grid is `config`'s (nx, ny, cell_m, gravity, cfl, dry_depth_m, edges and edge_runs;
+  /// carried and rows_per_job are not read: depth and the momenta only, for now). The edges' lists
+  /// are the reference's (water_state::edge_kinds, W280), copied here: refused as the reference
+  /// refuses one that does not fit its side. The state starts dry over a bed of zero, the ledger
+  /// empty.
   bool create(const gfx::Device& device, const water_state::Config& config,
               const StepOptions& options, std::string* error = nullptr);
   void destroy() noexcept;
@@ -264,7 +272,8 @@ class DeviceStep {
   // update); with `timer`, each pass is a zone of its own.
   void add_step(gfx::RenderGraph& graph, const GraphImports& imports, f32 max_dt,
                 gfx::GpuTimer* timer);
-  bool upload(const gfx::BufferResource& target, const void* data, u64 bytes, std::string* error);
+  bool upload(const gfx::BufferResource& target, const void* data, u64 bytes, std::string* error,
+              u64 offset = 0);
   bool set_remaining(f32 remaining_s, std::string* error);
   StepParams params(u32 from) const noexcept;
 
@@ -277,9 +286,13 @@ class DeviceStep {
   u32 groups_x_ = 0;
   u32 groups_y_ = 0;
   u32 flags_ = 0;
-  u32 edges_ = 0;             // StepParams::edges
-  bool ghost_edges_ = false;  // a flux, stage or critical edge: edges_main runs each step
-  u32 current_ = 0;           // the state copy that holds the state
+  u32 edges_ = 0;                      // StepParams::edges
+  bool ghost_edges_ = false;           // a flux, stage or critical edge: edges_main runs each step
+  bool by_cell_ = false;               // a side split by cells (W305): its kinds behind the ghosts
+  u32 flux_sides_ = 0;                 // the sides holding a flux cell, a bit a side (set_edges)
+  u32 stage_sides_ = 0;                // the sides holding a stage cell
+  Vector<water_state::EdgeRun> runs_;  // the edges' lists; config_.edge_runs names this copy
+  u32 current_ = 0;                    // the state copy that holds the state
   gfx::ShaderModuleHandle module_;
   gfx::ComputePipeline prime_;
   gfx::ComputePipeline dt_;
