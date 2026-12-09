@@ -286,11 +286,12 @@ class DeviceStep {
   u32 groups_x_ = 0;
   u32 groups_y_ = 0;
   u32 flags_ = 0;
-  u32 edges_ = 0;                      // StepParams::edges
-  bool ghost_edges_ = false;           // a flux, stage or critical edge: edges_main runs each step
-  bool by_cell_ = false;               // a side split by cells (W305): its kinds behind the ghosts
-  u32 flux_sides_ = 0;                 // the sides holding a flux cell, a bit a side (set_edges)
-  u32 stage_sides_ = 0;                // the sides holding a stage cell
+  u32 edges_ = 0;             // StepParams::edges
+  bool ghost_edges_ = false;  // a flux, stage or critical edge or a side split by cells: edges_main
+                              // runs each step
+  bool by_cell_ = false;      // a side split by cells (W305): its kinds behind the ghosts
+  u32 flux_sides_ = 0;        // the sides holding a flux cell, a bit a side (set_edges)
+  u32 stage_sides_ = 0;       // the sides holding a stage cell
   Vector<water_state::EdgeRun> runs_;  // the edges' lists; config_.edge_runs names this copy
   u32 current_ = 0;                    // the state copy that holds the state
   gfx::ShaderModuleHandle module_;

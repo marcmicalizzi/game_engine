@@ -211,9 +211,9 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
   const u64 x_faces = options.stored_faces ? u64{config.nx + 1} * config.ny * 16 : 16;
   const u64 y_faces = options.stored_faces ? u64{config.nx} * (config.ny + 1) * 16 : 16;
   // The edges' values, the ghosts' speeds and a ghost an edge cell, four floats each; a token 16
-  // bytes without a flux, stage or critical edge. With a split side, the kinds after them: each
-  // edge's count of flux cells, each split edge's level (set_edges), then a kind an edge cell, four
-  // bytes each (the shader's cell_kind).
+  // bytes without a flux, stage or critical edge or a side split by cells. With a split side, the
+  // kinds after them: each edge's count of flux cells, each split edge's level (set_edges), then a
+  // kind an edge cell, four bytes each (the shader's cell_kind).
   const u64 ghost_floats = (2 + u64{edge_cells}) * 16;
   const u64 kinds_bytes = by_cell_ ? (2 * k_edge_count + u64{edge_cells}) * sizeof(u32) : 0;
   const u64 ghost_bytes = ghost_edges_ ? ghost_floats + kinds_bytes : 16;
@@ -285,7 +285,11 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
     block[e] = flux_cells[e];
   for (u32 k = 0; k < edge_cells; ++k)
     block[2 * k_edge_count + k] = static_cast<u32>(kinds[k]);
-  return upload(ghosts_, image.data(), ghost_bytes, error);
+  if (!upload(ghosts_, image.data(), ghost_bytes, error)) {
+    destroy();  // no kinds: a step that reads them would read the clear's zeros as walls
+    return false;
+  }
+  return true;
 }
 
 void DeviceStep::destroy() noexcept {
@@ -765,7 +769,9 @@ void DeviceStep::add_step(gfx::RenderGraph& graph, const GraphImports& imports, 
           b.read(im.manning, gfx::Access::ComputeRead);
           b.read(im.source, gfx::Access::ComputeRead);
           b.read(im.ledger, gfx::Access::ComputeRead);
-          if (ghosts && !stored) b.read(im.ghosts, gfx::Access::ComputeRead);
+          // The edge faces read the ghosts when the faces are not stored; the ledger reads a split
+          // side's kinds behind them in every form.
+          if (ghosts && (!stored || by_cell_)) b.read(im.ghosts, gfx::Access::ComputeRead);
           b.write(im.state[to], gfx::Access::ComputeWrite);
           b.write(im.partials, gfx::Access::ComputeWrite);
         },

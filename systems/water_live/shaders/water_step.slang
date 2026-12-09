@@ -505,9 +505,15 @@ void edges_main(uint3 lid : SV_GroupThreadID) {
     const float value = e == 0u ? values.x : e == 1u ? values.y : e == 2u ? values.z : values.w;
     // A split side's flux cells share its discharge (`value`) and its stage cells hold its level
     // behind the ghosts; a side of one kind has the one value and all its cells.
+    // The two reads behind the ghosts are if-blocks, never a conditional expression: a buffer with
+    // no split side ends at the ghosts, and both arms of a select may be evaluated.
     const bool split = side == k_edge_by_cell;
-    const float level = split ? ((float*)g_step.ghosts)[kinds_word() + k_edge_count + e] : value;
-    const uint flux_count = split ? ((uint*)g_step.ghosts)[kinds_word() + e] : count;
+    float level = value;
+    uint flux_count = count;
+    if (split) {
+      level = ((float*)g_step.ghosts)[kinds_word() + k_edge_count + e];
+      flux_count = ((uint*)g_step.ghosts)[kinds_word() + e];
+    }
     float conveyance_sum = 0.0;
     if (side == k_edge_flux || split) {
       const uint run = (count + k_group_cells - 1u) / k_group_cells;
