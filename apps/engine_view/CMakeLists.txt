@@ -172,6 +172,8 @@ list(APPEND _view_tests tests/live_water_claim_tests.cpp)  # R266: a start body 
 list(APPEND _view_tests tests/live_water_meets_tests.cpp)
 # A live grid body at its finest level at any `--lod` (W226): the ids at two thresholds.
 list(APPEND _view_tests tests/live_water_lod_tests.cpp)
+# A scene's list of areas (W252, W312): two not baked refused, a mixed one carried baked.
+list(APPEND _view_tests tests/live_water_areas_tests.cpp)
 if(TARGET engine::world)
   # `--world`: a streamed scene's tile ring with the camera as its observer (world_view.cpp,
   # docs/subsystems/world.md). The world capability is optional (ADR-0027), so this is the same
