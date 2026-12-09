@@ -135,7 +135,11 @@ TEST_CASE("water_live: every tile awake steps as one grid over the area, to the 
   CHECK(a.retries == 0u);
   CHECK(a.seam_out_m3 == 0.0);
   CHECK(a.edge_out_m3 == 0.0);
-  CHECK(a.source_m3 == doctest::Approx(one.ledger().source_m3).epsilon(1e-12));
+  // The same rain summed in two orders (by tile, by row): each sum of a sub-step's n terms errs by
+  // at most n eps of it, and the running total by eps a sub-step, so the two differ by at most
+  // 2 (n + s) eps of the total, within twice the rounding bound.
+  CHECK(std::fabs(a.source_m3 - one.ledger().source_m3) <=
+        2.0 * rounding_bound(tile_steps, 150u * 90u, a.source_m3));
   const f64 expect = a.woken_m3 + a.source_m3 + a.roundoff_m3;
   CHECK(std::fabs(tiles.volume_m3() - expect) <= rounding_bound(tile_steps, 150u * 90u, expect));
 }
@@ -186,6 +190,13 @@ TEST_CASE("water_live: a front that nears a sleeping tile wakes it before it arr
     if (woke_east == 0 && tiles.awake(1)) {
       woke_east = k;
       substeps_at_wake = tiles.account().substeps;
+      // From the wake on the two tiles are one grid: the untiled grid starts from the tiles' state
+      // at the end of the wake's tick, so what crossed the seam before it does not enter.
+      for (u32 i = 0; i < 128u * 32u; ++i) {
+        one.depth()[i] = tiles.depth(i % 128, i / 128);
+        one.momentum_x()[i] = tiles.momentum_x(i % 128, i / 128);
+        one.momentum_y()[i] = tiles.momentum_y(i % 128, i / 128);
+      }
     }
     if (seam_wet == 0 && tiles.depth(63, 16) >= water_live::k_settle_floor_m) seam_wet = k;
   }
@@ -207,14 +218,14 @@ TEST_CASE("water_live: a front that nears a sleeping tile wakes it before it arr
   // takes from a cell no more than it holds: at most 32 cells of 1 mm a sub-step crossed.
   CHECK(std::fabs(tiles.account().seam_out_m3) <=
         static_cast<f64>(substeps_at_wake) * 32.0 * water_live::k_settle_floor_m * 0.0625);
-  // No line where the seam stood. The east tile woke while the seam's cells were still dry, so
-  // nothing crossed the outflow-only seam before it (seam out, above, is exactly zero), and from
-  // the wake on the two tiles step as one grid (the first case's property). So the tiles hold, cell
-  // for cell and to the bit, what one grid over the whole floor holds: whatever that grid's front
-  // does at x = 16 m, the tiles' does. (Ritter's 3.43 m/s is the frictionless tip's and no measure
-  // of where the front is: under Manning's n a tip that thins to nothing runs far slower, and a
-  // cell 9 m past the seam, picked by that arithmetic, was still dry at tick 600.)
-  CHECK(tiles.account().seam_out_m3 == 0.0);
+  // No line where the seam stood: from the wake on the two tiles step as one grid (the first case's
+  // property), so started from the tiles' state at the wake's tick, one grid over the whole floor
+  // holds what the tiles hold, cell for cell and to the bit, through tick 600, and whatever that
+  // grid's front does at x = 16 m, the tiles' does. Before the wake the design allows a crossing
+  // under the bound's millimetre, which the bound above holds; nothing here asks for less.
+  // (Ritter's 3.43 m/s is the frictionless tip's and no measure of where the front is: under
+  // Manning's n a tip that thins to nothing runs far slower, and a cell 9 m past the seam, picked
+  // by that arithmetic, was still dry at tick 600.)
   u32 differ = 0;
   f64 east = 0.0;
   for (u32 y = 0; y < 32; ++y) {
@@ -227,13 +238,16 @@ TEST_CASE("water_live: a front that nears a sleeping tile wakes it before it arr
     }
   }
   CHECK(differ == 0u);
-  // And the front did cross: the seam's own cells held a millimetre at seam_wet, before tick 600,
-  // and a wet cell beside a dry one on a flat floor passes it water at the next sub-step.
+  // A smoke check, no measure of the front: some water lies east of the seam at tick 600 (the
+  // seam's own cells held a millimetre at seam_wet, before it).
   CHECK(east > 0.0);
-  // A closed basin: what was laid is held, to the rounding.
-  CHECK(std::fabs(tiles.volume_m3() - laid) <=
-        1e-12 * laid + std::fabs(tiles.account().seam_out_m3) + tiles.account().roundoff_m3);
-  CHECK(tiles.account().retires == 0u);
+  // A closed basin: what the tiles hold is what was laid, less what crossed the seam while it was
+  // an outflow-only edge, plus the clamped round-off, to the rounding.
+  const water_live::TileAccount& a = tiles.account();
+  const f64 expect =
+      laid + a.woken_m3 + a.source_m3 - a.edge_out_m3 - a.seam_out_m3 + a.roundoff_m3;
+  CHECK(std::fabs(tiles.volume_m3() - expect) <= rounding_bound(a.substeps, 128u * 32u, laid));
+  CHECK(a.retires == 0u);
 }
 
 TEST_CASE("water_live: a settled tile retires and what it held over the baked answer is counted") {
@@ -408,4 +422,64 @@ TEST_CASE("water_live: a tile beside a sleeping one meets the baked answer throu
   CHECK(a.seam_out_by_side_m3[water_live::k_edge_east] >= 0.5 * through);
   CHECK(std::fabs(a.woken_m3 - a.retired_m3 - a.seam_out_m3 - a.edge_out_m3 + a.roundoff_m3) <=
         rounding_bound(a.substeps, 64u * 64u, a.woken_m3));
+}
+
+TEST_CASE(
+    "water_live: an event on a tile an observer holds makes it the event's and restarts its "
+    "settling") {
+  // One tile, a lake at rest 0.2 m deep behind walls: every cell stands within the bound at every
+  // check, so only the decisions' timing decides when it retires. An observer inside the tile wakes
+  // it at tick 1 and a settled run begins at the check at tick 30; an event touches it at tick 100;
+  // the observer leaves at tick 110. The tile is then the event's: the observers leaving does not
+  // retire it, and its run begins again at a check after the event, so it retires settled no sooner
+  // than a crossing after the event. A crossing is the tile's 16 m at the lake's wave speed,
+  // sqrt(g 0.2) = 1.40 m/s: 686 ticks. Had the event left the run begun at tick 30 standing, the
+  // settle would be read at the check at 720 and applied at 750, before 100 + 686 = 786.
+  DomainDesc d = flat_area(64, 64, 0, 0);
+  for (u32 i = 0; i < d.depth_m.size(); ++i)
+    d.depth_m[i] = 0.2;
+  TiledArea tiles;
+  std::string error;
+  REQUIRE_MESSAGE(tiles.create(d, {}, &error), error);
+  REQUIRE(tiles.tile_count() == 1u);
+  const TileObserver inside{8.0, 8.0};
+  const TileEvent touch{4.0, 4.0, 5.0, 5.0};
+  const f64 wave = std::sqrt(water_state::Config{}.gravity * 0.2);
+  const u64 crossing = static_cast<u64>(std::ceil(16.0 / wave * 60.0));
+  u64 retired_at = 0;
+  for (u64 k = 1; k <= 1800 && retired_at == 0; ++k) {
+    TileTick t = at(k);
+    if (k < 110) t.observers = {&inside, 1};
+    if (k == 100) t.events = {&touch, 1};
+    tiles.tick(t);
+    if (k == 1) CHECK(tiles.woken_by(0) == TileWake::observer);
+    if (k == 200) {
+      CHECK(tiles.awake(0));
+      CHECK(tiles.woken_by(0) == TileWake::event);
+    }
+    if (k > 1 && !tiles.awake(0)) retired_at = k;
+  }
+  const water_live::TileAccount& a = tiles.account();
+  MESSAGE("crossing " << crossing << " ticks; retired at tick " << retired_at);
+  REQUIRE(retired_at > 0u);
+  CHECK(retired_at >= 100u + crossing);
+  CHECK(a.wakes == 1u);
+  CHECK(a.retires_settled == 1u);
+  CHECK(a.retires_unheld == 0u);
+}
+
+TEST_CASE("water_live: a need's margin is 4 m times the world rate in cells, at most a tile") {
+  // ceil(4 m x rate / cell), capped at the tile's 64 cells; nothing at a rate of 0.
+  DomainDesc coarse = flat_area(64, 64, 0, 0);
+  coarse.grid.cell_m = 0.5f;
+  TiledArea a;
+  std::string error;
+  REQUIRE_MESSAGE(a.create(coarse, {}, &error), error);
+  CHECK(a.need_margin(1.0) == 8u);
+  TiledArea b;
+  REQUIRE_MESSAGE(b.create(flat_area(64, 64, 0, 0), {}, &error), error);
+  CHECK(b.need_margin(1.0) == 16u);
+  CHECK(b.need_margin(2.0) == 32u);
+  CHECK(b.need_margin(20.0) == 64u);
+  CHECK(b.need_margin(0.0) == 0u);
 }

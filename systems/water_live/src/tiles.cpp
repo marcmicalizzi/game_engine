@@ -254,6 +254,7 @@ void TiledArea::wake(u32 tile, TileWake reason) {
   t.awake = true;
   t.reason = reason;
   t.settled_run = false;
+  t.disturbed_at = now_;
   t.dirty = true;
   for (u32 s = 0; s < 4; ++s) {
     const i32 nb = neighbour(tile, s);
@@ -591,6 +592,9 @@ void TiledArea::check(const TileTick& tk) {
       continue;
     }
     if (!t.settled_run) {
+      // A run begins only at a check after the tile's last wake or event: at the wake's own tick
+      // the tile holds the baked answer it was laid from, before anything disturbs it.
+      if (tk.tick <= t.disturbed_at) continue;
       t.settled_run = true;
       t.settled_since = tk.tick;
       continue;
@@ -610,6 +614,7 @@ void TiledArea::check(const TileTick& tk) {
 }
 
 void TiledArea::tick(const TileTick& tk) {
+  now_ = tk.tick;
   // The decisions read at tick - k_check_ticks, in the order they were read. One that arrives late
   // (the card's form) is applied at the tick it arrives, and counted there.
   u32 kept = 0;
@@ -633,8 +638,13 @@ void TiledArea::tick(const TileTick& tk) {
       if (tile_touches(i, e)) {
         wake(i, TileWake::event);
         // An event on a tile an observer woke makes it the event's: what the event disturbed is
-        // retired by settling, not by the observers leaving.
-        tiles_[i].reason = TileWake::event;
+        // retired by settling, not by the observers leaving. On a tile already awake it ends any
+        // settled run, so a settle decision read before the event is dropped when it falls due
+        // and a new run begins at a check after the event.
+        Tile& hit = tiles_[i];
+        hit.reason = TileWake::event;
+        hit.settled_run = false;
+        hit.disturbed_at = tk.tick;
       }
   // Observers: within range wakes; beyond range and hysteresis, a tile an observer woke retires,
   // settled or not.

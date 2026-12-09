@@ -200,6 +200,7 @@ class TiledArea {
     bool held = false;  // an observer is within the hold range at the last tick
     bool settled_run = false;
     u64 settled_since = 0;
+    u64 disturbed_at = 0;   // the tick of its last wake or event: a settled run begins after it
     Vector<f64> h, hu, hv;  // the pages: own cells, the tile's row-major order
     std::unique_ptr<water_state::Solver> grid;
     TileEdges edges;
@@ -233,6 +234,7 @@ class TiledArea {
   Vector<Decision> pending_;
   TileAccount account_;
   u32 pages_made_ = 0;
+  u64 now_ = 0;  // the tick `tick` is at, which a wake records
 };
 
 }  // namespace engine::water_live
