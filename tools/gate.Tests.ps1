@@ -1296,8 +1296,11 @@ foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine
   $keptBare = Join-Path $base 'kept-bare'
   Write-Text (Join-Path $keptBare 'engine-view.exe') 'bytes nobody recorded'
   $kq = Invoke-Gate 'batchKQ' ($busyGreen + @{ budgets = @(@{ exit = 4; busy = @('r1') }, @{ exit = 0 }) }) @('-Skip', 'linux', '-BudgetPrevious', $keptBare)
+  # No budget flight names the folder; the occupancy step is handed it and reads the kept binary itself,
+  # flying nothing beside a folder with no kept.json (T327; gpu-pass-metrics.Tests holds that refusal).
   Test-That 'a -BudgetPrevious that is no kept binary flies the end flight alone, as before, and says why (T253)' {
-    $kq.Code -eq 0 -and $kq.Verdict.states.budgets -eq 'green' -and ($kq.Calls -match '-Previous').Count -eq 0 -and $kq.Out -match 'BUDGETS not paired: no kept\.json' -and
+    $kq.Code -eq 0 -and $kq.Verdict.states.budgets -eq 'green' -and ($kq.Calls -match 'frame-budget .*-Previous').Count -eq 0 -and
+      ($kq.Calls -match 'gpu-pass-metrics gate .*-Previous ').Count -eq 1 -and $kq.Out -match 'BUDGETS not paired: no kept\.json' -and
       ($kq.Verdict.budgets.rests_on -join ',') -eq 'front,end' -and -not $kq.Verdict.budgets.PSObject.Properties['pair_chains'] -and -not $kq.Verdict.budgets.PSObject.Properties['red_by_pair']
   }
   $ks = Invoke-Gate 'batchKS' ($busyGreen + @{ budgets = @(@{ exit = 4; busy = @('r1') }, @{ exit = 1; pairover = @('r1') }) }) @('-Skip', 'linux', '-BudgetPrevious', $keptPrev)
