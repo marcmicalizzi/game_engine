@@ -139,23 +139,30 @@ void mixed_reaches(const scene::LiveWater& area, std::span<const scene::WaterCha
   }
 }
 
-bool mixed_domain(const scene::LiveWater& area, const DomainWaters& waters,
-                  const DomainGround& ground, DomainDesc& out, MixedReach* reach_out,
+bool mixed_domain(const scene::LiveWater& area, std::span<const MixedReach> reaches, u32 which,
+                  const DomainWaters& waters, const DomainGround& ground, DomainDesc& out,
                   MixedStart* start_out, std::string* error) {
   out = DomainDesc{};
   if (!check_mixed_area(area, error)) return false;
   const std::string who = "live_water \"" + area.name + "\" (Mixed)";
-  Vector<MixedReach> reaches;
-  mixed_reaches(area, waters.channels, reaches);
   if (reaches.empty())
     return fail(error, who +
                            " holds no live reach: no channel runs two stations through it at a "
                            "slope the rule lets live (ADR-0083 decision 2)");
-  if (reaches.size() > 1)
-    return fail(error, who + " holds two live reaches, of \"" + reaches[0].channel + "\" and \"" +
-                           reaches[1].channel +
-                           "\": this build makes one reach an area, awake whole (W253 tiles it)");
-  const MixedReach& r = reaches[0];
+  if (which >= reaches.size())
+    return fail(error, who + ": reach " + std::to_string(which) + " of a list of " +
+                           std::to_string(reaches.size()));
+  const MixedReach& r = reaches[which];
+  // The list is `mixed_reaches`' over these channels: a reach naming a channel or stations they do
+  // not hold is the caller's mistake, refused rather than read past an array's end.
+  if (r.index >= waters.channels.size() || waters.channels[r.index].name != r.channel ||
+      !(r.first < r.last) || r.last >= waters.channels[r.index].points.size() ||
+      r.last >= waters.channels[r.index].discharge_m3s.size() ||
+      r.last >= waters.channels[r.index].speed_mps.size() ||
+      r.last >= waters.channels[r.index].wet_left_m.size() ||
+      r.last >= waters.channels[r.index].wet_right_m.size())
+    return fail(error, who + ": reach " + std::to_string(which) + " (\"" + r.channel +
+                           "\") is not one the channels given hold");
   const scene::WaterChannel& c = waters.channels[r.index];
   if (!(r.froude_in < 1.0))
     return fail(error, who + ": the reach of \"" + c.name + "\" enters supercritical (Froude " +
@@ -329,7 +336,6 @@ bool mixed_domain(const scene::LiveWater& area, const DomainWaters& waters,
     const f64 dz = c.points[k + 1].z - c.points[k].z;
     st.stations_m3 += 0.5 * (area_at(k) + area_at(k + 1)) * std::sqrt(dx * dx + dz * dz);
   }
-  if (reach_out != nullptr) *reach_out = r;
   if (start_out != nullptr) *start_out = st;
   return true;
 }

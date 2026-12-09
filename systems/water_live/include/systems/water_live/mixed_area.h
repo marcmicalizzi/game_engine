@@ -7,7 +7,8 @@
 // under 0.03 where the writer gave no class), never past a slope of 0.10; the domain is the area
 // cut along the reach's axis at the reach's two end stations; its ends are W251's baked edges,
 // placed by the stations' Froude numbers; and the water at tick 0 is the stations' answer laid on
-// the cells. One reach an area, awake whole: the tiles that wake and retire are W253's.
+// the cells. Each reach of the list its own domain, awake whole: the tiles that wake and retire,
+// and which reach a host wakes, are W253's.
 
 #include <core/base/types.h>
 #include <core/containers/vector.h>
@@ -86,9 +87,12 @@ struct MixedStart {
   f64 worst_section = 0.0;  // the largest |a section's discharge - its stations'|, m^3/s
 };
 
-/// **A mixed area to a domain** (W252): `check_mixed_area`, then the area's one live reach (none
-/// and two are refused with a sentence); the domain the area cut along the reach's axis at its end
-/// stations, each moved to the nearest cell line; the bed the ground's at each cell's centre (as
+/// **A mixed area to a domain** (W252, W306): `check_mixed_area`, then reach `which` of the list
+/// `mixed_reaches` found in the area (an empty list is refused with a sentence, as is a `which` or
+/// a reach the list and `waters.channels` do not hold), so that an area holding several reaches
+/// makes each one's domain from the one list; the domain the area cut along that reach's axis at
+/// its end stations, each moved to the nearest cell line; the bed the ground's at each cell's
+/// centre (as
 /// `domain_from_block` takes it); the rule beside baked water asked of every other water, the
 /// reach's channel claimed; the edges (decision 4): upstream a flux edge of the first station's
 /// discharge (a supercritical inflow, which takes its depth from outside too, is refused: no such
@@ -100,9 +104,9 @@ struct MixedStart {
 /// without one) and the level stands over its bed; its momentum along the line's tangent, each
 /// row's discharge shared by the wet cells' conveyance h^(5/3) / n and scaled so the row carries
 /// the stations' discharge exactly. Manning's n is the area's, or the channel's where the area
-/// gives 0.
-bool mixed_domain(const scene::LiveWater& area, const DomainWaters& waters,
-                  const DomainGround& ground, DomainDesc& out, MixedReach* reach, MixedStart* start,
-                  std::string* error);
+/// gives 0. Which of an area's reaches a host wakes, and how two share it, is W253's.
+bool mixed_domain(const scene::LiveWater& area, std::span<const MixedReach> reaches, u32 which,
+                  const DomainWaters& waters, const DomainGround& ground, DomainDesc& out,
+                  MixedStart* start, std::string* error);
 
 }  // namespace engine::water_live

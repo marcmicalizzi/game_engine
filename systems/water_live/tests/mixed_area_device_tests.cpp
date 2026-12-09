@@ -31,13 +31,14 @@ TEST_CASE("water_live: a mixed area's reach settles on its stations on the card"
   waters.bodies = {&s.pool, 1};
   waters.drawn = water_live::BakedDrawn{&water_live_test::mixed_stream_drawn, &s};
   const water_live::DomainGround ground{&water_live_test::mixed_stream_ground, &s};
+  const scene::LiveWater area = water_live_test::mixed_stream_area();
+  Vector<water_live::MixedReach> reaches;
+  water_live::mixed_reaches(area, waters.channels, reaches);
   water_live::DomainDesc domain;
-  water_live::MixedReach reach;
   water_live::MixedStart start;
   std::string error;
-  REQUIRE_MESSAGE(water_live::mixed_domain(water_live_test::mixed_stream_area(), waters, ground,
-                                           domain, &reach, &start, &error),
-                  error);
+  REQUIRE_MESSAGE(
+      water_live::mixed_domain(area, reaches, 0, waters, ground, domain, &start, &error), error);
   REQUIRE(domain.edges.east == water_state::Edge::critical);
   const u32 nx = domain.grid.nx;
   const u32 ny = domain.grid.ny;

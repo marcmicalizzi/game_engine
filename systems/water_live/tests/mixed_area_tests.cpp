@@ -27,14 +27,19 @@ struct Made {
   MixedStart start;
 };
 
-Made make(const MixedStream& s, const scene::LiveWater& area, bool with_pool = true) {
+// Reach `which` of the list `mixed_reaches` finds in the area (W306), as a host would make it.
+Made make(const MixedStream& s, const scene::LiveWater& area, u32 which = 0) {
   water_live::DomainWaters waters;
   waters.channels = {&s.channel, 1};
-  if (with_pool) waters.bodies = {&s.pool, 1};
+  waters.bodies = {&s.pool, 1};
   waters.drawn = water_live::BakedDrawn{&water_live_test::mixed_stream_drawn, &s};
   const water_live::DomainGround ground{&water_live_test::mixed_stream_ground, &s};
+  Vector<MixedReach> reaches;
+  water_live::mixed_reaches(area, waters.channels, reaches);
   Made m;
-  m.ok = water_live::mixed_domain(area, waters, ground, m.domain, &m.reach, &m.start, &m.error);
+  m.ok = water_live::mixed_domain(area, reaches, which, waters, ground, m.domain, &m.start,
+                                  &m.error);
+  if (which < reaches.size()) m.reach = reaches[which];
   return m;
 }
 
@@ -86,6 +91,52 @@ TEST_CASE("water_live: a mixed area's reach is the stream's live stations, cut a
     CHECK(m.domain.hu_m2s[i] == doctest::Approx(MixedStream::k_q).epsilon(1e-6));
   }
   CHECK(m.domain.depth_m[3u * m.domain.grid.nx + 100] == 0.0);  // a bank
+}
+
+TEST_CASE("water_live: each reach of a mixed area's list makes its own domain") {
+  // W306: a fall's lip half way down the run splits it into two reaches; `mixed_domain` cuts each
+  // from the one list `mixed_reaches` found, and the two domains meet without overlapping.
+  MixedStream s = water_live_test::make_mixed_stream();
+  constexpr u32 k_lip = 50;  // the station at x = 50 m
+  REQUIRE(s.channel.points[k_lip].x == 50.0);
+  s.channel.flags[k_lip] = static_cast<u16>(s.channel.flags[k_lip] | (u16{1} << 5));
+  const scene::LiveWater area = water_live_test::mixed_stream_area();
+  water_live::DomainWaters waters;
+  waters.channels = {&s.channel, 1};
+  Vector<MixedReach> reaches;
+  water_live::mixed_reaches(area, waters.channels, reaches);
+  REQUIRE(reaches.size() == 2u);
+  CHECK(reaches[0].last == k_lip);
+  CHECK(reaches[1].first == k_lip + 1);
+  const Made above = make(s, area, 0);
+  const Made below = make(s, area, 1);
+  REQUIRE_MESSAGE(above.ok, above.error);
+  REQUIRE_MESSAGE(below.ok, below.error);
+  // The reach above ends on the lip and meets it with a critical edge; the one below starts from
+  // its own first station's discharge and ends on the brink as the whole run did.
+  CHECK(above.domain.edges.west == water_state::Edge::flux);
+  CHECK(above.domain.edges.east == water_state::Edge::critical);
+  CHECK(below.domain.edges.west == water_state::Edge::flux);
+  CHECK(below.domain.edges.east == water_state::Edge::critical);
+  CHECK(below.domain.edge_discharge_m3s[water_live::k_edge_west] ==
+        doctest::Approx(MixedStream::k_discharge).epsilon(1e-7));
+  // Cut at the stations' cell lines: x from 0 to 50 m and from 51 to 100 m.
+  CHECK(above.domain.grid.origin.x == 0.0);
+  CHECK(above.domain.grid.nx == 200u);
+  CHECK(below.domain.grid.origin.x == 51.0);
+  CHECK(below.domain.grid.nx == 196u);
+  CHECK(above.domain.grid.origin.x + above.domain.grid.nx * MixedStream::k_cell <=
+        below.domain.grid.origin.x);
+  // Each start is its own stations' answer, as the whole run's is.
+  for (const Made* m : {&above, &below}) {
+    CHECK(m->start.wet_cells == m->domain.grid.nx * 14u);
+    CHECK(m->start.worst_section <= 1e-12);
+    CHECK(std::fabs(m->start.volume_m3 - m->start.stations_m3) <= 1e-5 * m->start.stations_m3);
+  }
+  // A reach the list does not hold is refused, not read.
+  const Made past = make(s, area, 2);
+  CHECK_FALSE(past.ok);
+  CHECK(past.error.find("of a list of 2") != std::string::npos);
 }
 
 TEST_CASE("water_live: a mixed area names no water and refuses what it cannot make") {
