@@ -28,7 +28,7 @@ TrixiShallowWater.jl (MIT), in this page's notation, for a face between a left a
 
 - the face's bed **b\* = min(max(b_L, b_R), min(H_L, H_R))**: the hydrostatic reconstruction's higher bed, lowered to the lower of the two surfaces where that surface stands under it (the wet-dry front's structure the abstract names);
 - each side's face depth **h\* = min(H − b\*, h)**;
-- each side's bed term **(g/2)(h + h\*)(b\* − b)**, added where the hydrostatic reconstruction adds (g/2)(h² − h\*²) (Trixi applies its two-point term at half weight);
+- each side's bed term **(g/2)(h + h\*)(b\* − b)**, added where the hydrostatic reconstruction adds (g/2)(h² − h\*²): the code returns g (h + h\*)(b\* − b), and the half is this page's reading of how the package weights such a term, not read in its code; it is the weight under which the form is the hydrostatic reconstruction on a wet face and a lake stays at rest, which twice it would not;
 - HLL speeds min(u_L − c_L, u_R − c_R, 0) and max(u_L + c_L, u_R + c_R, 0), a face state under its wet threshold given no velocity.
 
 Whether that is the paper's scheme was not checked against the paper.
