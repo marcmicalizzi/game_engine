@@ -235,7 +235,7 @@ With the tier baked, or in a build without the capability, the rule is not asked
 
 **The chain from here to a live stream in the forest** (W314, 2026-12-08): what each row on the way promises, what the tree held that day by file and case, the steps left and their order are on [live-water-chain](../experiments/live-water-chain.md).
 
-**Tiles that wake and retire** (W253, from 2026-12-08): an area tiled 64 cells a side on the world's grid, pages at a tile's first wake, seams, and the decisions that wake and retire a tile, written first in the reference's form (`TiledArea`, `tiles.h`, with `tests/tiles_tests.cpp`; not yet compiled or run, 2026-12-08) and described, with what a tile costs and what is not built, on [water-tiles](../experiments/water-tiles.md). Until the card's form lands a host runs one area awake whole, as above.
+**Tiles that wake and retire** (W253, from 2026-12-08): an area tiled 64 cells a side on the world's grid, pages at a tile's first wake, seams, and the decisions that wake and retire a tile, built first in the reference's form (`TiledArea`, `tiles.h`, held by `tests/tiles_tests.cpp`, first run 2026-12-09) and described, with what a tile costs and what is not built, on [water-tiles](../experiments/water-tiles.md). Until the card's form lands a host runs one area awake whole, as above.
 
 ## Capability contract (ADR-0027)
 
