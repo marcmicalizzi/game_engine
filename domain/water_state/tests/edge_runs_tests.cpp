@@ -187,18 +187,16 @@ TEST_CASE(
   // stage's level and still, the bank dry, and the discharge comes in for 240 s. Held:
   //   - the account: the volume's change is what came in over the four north cells less what left
   //     over the four south cells, within 1e-12 of the water involved;
-  //   - nothing in through the bank: every cell outside the groove is dry to the bit at every
-  //   second
-  //     (its bed stands 0.3 m over the groove's, over the stage's level), and the walls pass
-  //     nothing;
-  //   - the stream passes its discharge: over the last 60 s, what left over the four cells is
-  //   within
-  //     2 % of what came in (the settled stream; the margin is the residual of its slowest mode,
-  //     reported);
+  //   - nothing in through the bank: every cell outside the groove is dry to the bit at
+  //     every second (its bed stands 0.3 m over the groove's, over the stage's level), and
+  //     the walls pass nothing;
+  //   - the stream passes its discharge: over the last 60 s, what left over the four cells
+  //     is within 2 % of what came in. A settling check with room: the bed's friction damps
+  //     the start's surge over h^(4/3) / (g n^2 |u|), about 26 s at 0.1 m and 0.2 m/s, so
+  //     by 180 s what is left of it is about 1e-3 of the surge (read 5e-7 on 2026-12-09);
   //   - the cells' kinds are where the lists put them: the layout mirrors itself across the
-  //   groove's
-  //     axis, so the state does too, within 1e-9 m of depth and 1e-9 m^2/s of momentum (a run moved
-  //     by one cell breaks the mirror by millimetres; rounding leaves it at 1e-15).
+  //     groove's axis, so the state does too, within 1e-9 m of depth and 1e-9 m^2/s of
+  //     momentum (read 0 to the bit on 2026-12-09).
   Config config;
   config.nx = k_nx;
   config.ny = k_ny;

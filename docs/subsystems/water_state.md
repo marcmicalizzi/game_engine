@@ -209,20 +209,30 @@ cells' alike: two stations on one side would need a value a run, which no case a
 discharge given to a side with no flux cell, or a level to one with no stage cell, is not read, as
 neither is on a side of another kind today: a caller may fill all four sides' inputs, and refusing
 an unread value would make that a fault, which the inputs' check keeps for values it would use.
-A list
-that does not cover its side (a run of no cell, a kind the enum lacks, counts that do not add up
-to the side's cells) is refused by the step, as inputs that do not fit are, and by the card's
-`create`. **The card** (W305) takes the same lists, through `DeviceStep::create` and
+A list that does not cover its side (a run of no cell, a kind the enum lacks, counts that do not
+add up to the side's cells) is refused by the step, as inputs that do not fit are, and by the
+card's `create`. **The card** (W305) takes the same lists, through `DeviceStep::create` and
 `LiveWater::create` (`DomainDesc::edge_runs`): a side of one kind keeps its kind's nibble in
 `StepParams::edges` and runs the path it ran before; a split side's nibble is `k_edge_by_cell`
 (15), and its cells' kinds, its flux cells' count and its level stand behind the ghosts in the
-ghosts' buffer (`cell_kind` in `water_step.slang`), so `StepParams` keeps its size.
-The cases: `edge_runs_tests.cpp` holds a side named by one kind to the bytes of a list of one run,
-refuses lists that do not fit, and runs W280's stream (a 40 × 32 grid, the stream entering by four
-cells of the north side, a wall elsewhere, and leaving by four of the south, whose banks are
-outflow-only) to an account that closes to 1e-12 of what moved, a bank that stays dry and
-takes nothing in, and a picture that mirrors across the stream's axis; water_live's `edge_runs_device_tests.cpp` holds the card to the
-reference on a domain with three sides split, and a list of one kind to that kind's bytes.
+ghosts' buffer (`cell_kind` in `water_step.slang`), so `StepParams` keeps its size. The step's
+module compiles in 321 MB and 1.6 s against 312 MB and 1.7 s before (`water_step.cost`, uncached,
+2026-12-09).
+
+The cases (`edge_runs_tests.cpp`, and water_live's `edge_runs_device_tests.cpp`), as they read on
+2026-12-09. A side named by one kind steps the bytes of a list of one run and of three runs of
+that kind (the lumpy case, 549 steps, the hash and every sum equal), on the reference and on the
+card (303 steps, the hash equal); lists that do not fit are refused by both. W280's stream (a 40 ×
+32 grid, entering by four cells of the north side between walls and leaving by four of the south
+between outflow-only banks, west and east walls) closes its account to 5e-15 m³ of the 10.3 m³
+involved over 240 s (held to 1e-12 of it), keeps its banks dry to the bit, passes 1.2 m³ in and 1.2 m³ out over its last
+60 s (5e-7 apart, held to 2 %), and mirrors across its axis to the bit (held to 1e-9). The card
+on a domain with three sides split (a flux run between walls; outflow-only, critical and stage
+runs; open, outflow-only and wall runs) takes the reference's 592 steps in each of its three
+forms, its balance within 1.3e-7 m³ against a bound of 4.8e-4, and its depth and along-axis
+momentum within 2.8e-7 and 3.6e-7 in L1 against 7.1e-5; the across momentum is reported (8e-7),
+as the baked edges' case reports it. Read cell by cell wrong (a cell's kind taken from its
+neighbour's), the reference's stream and the card's split case fail.
 
 **The bed and its roughness.** `Inputs::bed_m` and `Inputs::manning` are read at every step and
 nothing derived from either is kept, so a step may find them changed: a bed raised or scoured, a bed
