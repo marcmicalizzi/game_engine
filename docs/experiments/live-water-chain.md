@@ -26,7 +26,7 @@ A live stream in the forest is drawn by W254, which ADR-0083's sixth decision ho
 - (c) The worst-case tiles printed at load and the cap: S. Needs W253's tile count.
 - (d) A live scene among `engine_view.frame_loop`'s flights, and decision 15's case: S, routine. Needs nothing; the fixture `content/test-scenes/live-water` exists. Beside anything that does not edit engine-view's tests of the same file.
 - (e) engine-host's `render.*` session makes the scheduler and steps a live domain: M. Needs nothing; beside anything outside `apps/engine_host`.
-- (f) Past four times the world rate, the state stands and resumes where it stood: S. Needs a baked start; W252's lift from the stations is one for a mixed reach, none exists for a `Live` area.
+- (f) Past four times the world rate a domain starts again as a waking tile does when the rate falls back (decision 7); today such a tick carries no length (`k_fastest_world_rate`), so the state stands and resumes where it stood: S. Needs a baked start; W252's lift from the stations is one for a mixed reach, and a `Live` area has only its load state.
 - (g) The idle slots' cost apart from the step's: S, a measurement. Needs (a), which changes what an idle slot costs.
 
 ### W192: drawing reads the state
@@ -69,11 +69,11 @@ A live stream in the forest is drawn by W254, which ADR-0083's sixth decision ho
 
 ### W199: moving water over a bed that steps (under way on 2026-12-08)
 
-**Held at `bf577905c`.** The reference's hydrostatic reconstruction with W260's film push (`domain/water_state/src/water_state.cpp`), the same on the card. The bump cases report and do not assert: in `moving_water_tests.cpp` "a subcritical flow over a bump keeps its discharge and its head", the transcritical one and the one with a shock carry `(void)k_bump_steady_bound;  // ... not yet asserted`, and the supercritical sill `(void)k_sill_steady_bound`. Held: "a lake at rest beside dry islands, perturbed by a hair, stays at rest" and "a lake at rest beside an emerged bump stays at rest"; the graded hollow and the vertical wall in `hollow_tests.cpp` (the wall reported). The row's status matches the tree. **Left after the first order**: second order in space in the reference and on the card, L, which ADR-0080 decision 9 puts before any live picture is judged; it has no row yet.
+**Held at `bf577905c`.** The reference's hydrostatic reconstruction with W260's film push (`domain/water_state/src/water_state.cpp`), the same on the card. The bump cases report and do not assert: in `moving_water_tests.cpp` "a subcritical flow over a bump keeps its discharge and its head", the subcritical and transcritical ones carry `(void)k_bump_steady_bound` ("not yet asserted"), the one with a shock `(void)k_shock_smooth_bound` (only its shock's place is asserted), and the supercritical sill `(void)k_sill_steady_bound`. Held: "a lake at rest beside dry islands, perturbed by a hair, stays at rest" and "a lake at rest beside an emerged bump stays at rest"; the graded hollow and the vertical wall in `hollow_tests.cpp` (the wall reported). The row's status matches the tree. **Left after the first order**: second order in space in the reference and on the card, L, which ADR-0080 decision 9 puts before any live picture is judged; it has no row yet.
 
 ### W253: tiles that wake and retire (under way on 2026-12-08)
 
-**Held at `bf577905c`.** Nothing of tiles: engine-view runs one area awake whole and refuses two areas that are not baked (`live_water_load`: "this build runs one area, awake whole (W253)"), and `mixed_domain` refuses two reaches ("this build makes one reach an area, awake whole (W253 tiles it)", `systems/water_live/src/mixed_area.cpp`). W252's lift from the stations (`mixed_domain`, `MixedStart`) is the start a waking tile needs. **What the night's design said and the tree adds**: a tile wakes in engine-view only from an observer, which is the walker's body in a walking session with its physics; a flying session, a flight and an offscreen run have none (ADR-0081 decision 5), so the owner flying over the forest wakes nothing, and a case of a ring of tiles round a walker needs the walk. The retirement by settling is built against the bound, but ADR-0083 decision 5 trusts it on the stream only after W199's mend.
+**Held at `bf577905c`.** Nothing of tiles: engine-view runs one area awake whole and refuses two areas that are not baked (`live_water_load`: "this build runs one area, awake whole (W253)"), and `mixed_domain` refuses two reaches ("this build makes one reach an area, awake whole (W253 tiles it)", `systems/water_live/src/mixed_area.cpp`). W252's lift from the stations (`mixed_domain`, `MixedStart`) is the start a waking tile needs. **What the tree adds to the row's text**: a tile wakes in engine-view only from an observer, which is the walker's body in a walking session with its physics; a flying session, a flight and an offscreen run have none (ADR-0081 decision 5), so the owner flying over the forest wakes nothing, and a case of a ring of tiles round a walker needs the walk. Its retirement by settling, once built, is trusted on the stream only after W199's mend (ADR-0083 decision 5).
 
 ### W254: the forest's stream drawn live (nothing built)
 
@@ -104,7 +104,7 @@ The forest's scene itself is outside the tree: it writes `live_water` as version
 
 - `water_live.md`'s paragraph "The host's list and the owner's decision A" says the owner has not answered ADR-0081's decision A; ADR-0081 was accepted on 2026-11-29 with that decision as recommended. The constant behind it, `k_freeze_lag_ticks`, is the decision as taken. The paragraph is the module page's to mend.
 - ADR-0081 decision 6 sizes the host's list at 128 beside a card queue of 64; the tree's one list is 64 (`k_owed_capacity`), as this stage has no card queue. Whoever builds the queue sizes both.
-- A tile's pages grown in `prepare` are the first growth a live scene makes after its load, and no case flies a live scene for allocations (W191 (d)): the frame loop's rule is unheld for exactly the change W253 makes.
+- W253 grows a tile's pages in `prepare` (ADR-0081 decision 11) while no case flies a live scene for allocations (W191 (d)), so the frame loop's rule is unheld for exactly the change W253 makes.
 
 ## The order for the next nights
 
