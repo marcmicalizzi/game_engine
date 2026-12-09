@@ -1,4 +1,5 @@
 #include <core/ids/id128.h>
+#include <core/log/host_level_spec.h>
 #include <core/log/log.h>
 #include <core/platform/thread.h>
 
@@ -112,6 +113,45 @@ TEST_CASE("log: categories register at static initialization and are found by na
     if (c == &test_alpha) saw_alpha = true;
   }
   CHECK(saw_alpha);
+}
+
+// A host's reading of `--log` (roadmap T322; host_level_spec.h): a named category is heard at the
+// level it names, where apply_level_spec alone leaves the floor above it.
+TEST_CASE("log: a host's spec hears a named category and holds the rest at the default") {
+  reset_levels();
+  std::string error;
+  CHECK(apply_level_spec("warn", &error));
+  CHECK(apply_level_spec("test.alpha=info", &error));
+  CHECK_FALSE(test_alpha.enabled(Level::Info));  // the floor is still warn: nothing is heard
+
+  reset_levels();
+  CHECK(apply_host_level_spec("test.alpha=info", Level::Warn, &error));
+  CHECK(test_alpha.enabled(Level::Info));
+  CHECK_FALSE(test_alpha.enabled(Level::Debug));
+  CHECK_FALSE(test_beta.enabled(Level::Info));  // not named: the host's default, warnings and up
+  CHECK(test_beta.enabled(Level::Warn));
+  CHECK(global_min_level() == Level::Info);
+  {
+    Category late{"test.late"};  // registered after the spec: the default holds it too
+    CHECK_FALSE(late.enabled(Level::Info));
+    CHECK(late.enabled(Level::Warn));
+  }
+
+  // A bare level is every unnamed category's, and the floor is the lowest level the spec names.
+  reset_levels();
+  CHECK(apply_host_level_spec("info,test.b*=debug", Level::Warn, &error));
+  CHECK(test_alpha.enabled(Level::Info));
+  CHECK_FALSE(test_alpha.enabled(Level::Debug));
+  CHECK(test_beta.enabled(Level::Debug));
+  CHECK(global_min_level() == Level::Debug);
+
+  // A malformed entry changes nothing and is named.
+  reset_levels();
+  CHECK_FALSE(apply_host_level_spec("test.alpha=info,test.beta=loud", Level::Warn, &error));
+  CHECK(error.find("loud") != std::string::npos);
+  CHECK(test_alpha.min_level() == Level::Trace);
+  CHECK(global_min_level() == (ENGINE_DEBUG ? Level::Debug : Level::Info));
+  reset_levels();
 }
 
 TEST_CASE("log: level specs apply to existing and later categories") {

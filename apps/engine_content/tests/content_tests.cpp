@@ -144,6 +144,10 @@ struct CubeOptions {
   // this makes it renumber every one of them — which the vertex order of the default cube never
   // does, and which is what a builder that leaves a stream out of the weld gets wrong.
   bool reverse_faces = false;
+  // Two scene roots naming the one mesh, the second three metres along x: the import flattens them
+  // into one mesh and says so in an info line of the `assets` category, which is what the case for
+  // a host's `--log <category>=info` listens for (roadmap T322).
+  bool two_roots = false;
 };
 
 // The six base colors the generated materials cycle through; the first is the textured one.
@@ -278,10 +282,12 @@ bool write_cube_glb(const std::string& path, const CubeOptions& options = {}) {
                                 ? "{\"uri\":\"textures/not_there.png\"}"
                                 : "{\"bufferView\":4,\"mimeType\":\"image/png\"}";
   std::string json =
-      "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
-      "\"nodes\":[{\"mesh\":0}],"
-      "\"meshes\":[{\"primitives\":[" +
-      primitives + "]" + (options.morph ? ",\"weights\":[0]" : "") +
+      std::string("{\"asset\":{\"version\":\"2.0\"},\"scene\":0,") +
+      (options.two_roots ? "\"scenes\":[{\"nodes\":[0,1]}],\"nodes\":[{\"mesh\":0},{\"mesh\":0,"
+                           "\"translation\":[3,0,0]}],"
+                         : "\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0}],") +
+      "\"meshes\":[{\"primitives\":[" + primitives + "]" +
+      (options.morph ? ",\"weights\":[0]" : "") +
       "}],"
       "\"materials\":[" +
       materials +
@@ -1432,6 +1438,48 @@ TEST_CASE("engine-content: failures and usage errors have their own exit codes")
   CHECK(content({"info"}, true).exit_code == 2);
   CHECK(content({"info", out, "--extra"}, true).exit_code == 2);
   CHECK(content({"--help"}).exit_code == 0);
+}
+
+// A host's `--log <category>=info` is heard (roadmap T322). A line passes its category's own level
+// and the global floor both (core/log's Category::enabled), and engine-content set the floor to
+// warn before it applied the spec, so `--log assets=info` raised the category and printed none of
+// its info lines. The host's reading (log::apply_host_level_spec) puts the floor at the spec's
+// lowest level and holds every category the spec does not name at warnings. No device is opened.
+TEST_CASE(
+    "engine-content: --log <category>=info prints that category's info lines and no other's") {
+  const test::TempDir tmp("engine_content_tests");
+  const std::filesystem::path dir = tmp.native();
+  const std::string mesh = slashes(dir / "two_roots.glb");
+  REQUIRE(write_cube_glb(mesh, CubeOptions{.two_roots = true}));
+  const std::string said = "glTF scene of several mesh roots imported as one mesh";
+
+  // No spec: warnings and up, so the import's info line is not printed.
+  const Run plain =
+      content({"build", mesh, slashes(dir / "plain.clusters")}, /*merge_stderr=*/true);
+  REQUIRE_MESSAGE(plain.exit_code == 0, plain.output);
+  CHECK_MESSAGE(plain.output.find(said) == std::string::npos, plain.output);
+
+  // The category named at info: its line, and no info line of any category the spec did not name.
+  const Run heard =
+      content({"build", mesh, slashes(dir / "heard.clusters"), "--log", "assets=info"}, true);
+  REQUIRE_MESSAGE(heard.exit_code == 0, heard.output);
+  const usize at = heard.output.find(said);
+  REQUIRE_MESSAGE(at != std::string::npos, heard.output);
+  const usize line_start =
+      heard.output.rfind('\n', at) == std::string::npos ? 0 : heard.output.rfind('\n', at) + 1;
+  CHECK(heard.output.substr(line_start, at - line_start).find(" info assets ") !=
+        std::string::npos);
+  std::istringstream lines(heard.output);
+  for (std::string line; std::getline(lines, line);) {
+    if (line.find(" info ") != std::string::npos)
+      CHECK_MESSAGE(line.find(" info assets ") != std::string::npos, line);
+  }
+
+  // A bare level is every category's, as it always was.
+  const Run every =
+      content({"build", mesh, slashes(dir / "every.clusters"), "--log", "info"}, true);
+  REQUIRE_MESSAGE(every.exit_code == 0, every.output);
+  CHECK_MESSAGE(every.output.find(said) != std::string::npos, every.output);
 }
 
 #if ENGINE_CONTENT_DWELLINGS

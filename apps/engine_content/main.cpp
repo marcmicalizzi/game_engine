@@ -39,6 +39,7 @@
 #include <core/hash/hash.h>
 #include <core/jobs/job_system.h>
 #include <core/json/json.h>
+#include <core/log/host_level_spec.h>
 #include <core/log/log.h>
 #include <core/platform/cpu_baseline.h>
 #include <core/platform/process.h>
@@ -304,8 +305,7 @@ void start_logging(log::StreamSink& sink, const std::string& spec) {
   log::add_sink(&sink);
   if (spec.empty()) return;
   sink.set_min_level(log::Level::Trace);
-  log::apply_level_spec("warn");
-  log::apply_level_spec(spec);
+  (void)log::apply_host_level_spec(spec, log::Level::Warn);
 }
 
 bool next_value(int argc, char** argv, int& i, std::string& out) {

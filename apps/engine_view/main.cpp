@@ -69,6 +69,7 @@ struct SessionSoundJobs { explicit SessionSoundJobs(auto&) noexcept {} };
 #include <core/jobs/job_system.h>
 #include <core/json/json.h>
 #include <core/json/json_value.h>
+#include <core/log/host_level_spec.h>
 #include <core/log/log.h>
 #include <core/math/math.h>
 #include <core/platform/cpu_baseline.h>
@@ -4209,10 +4210,9 @@ int run_view(int argc, char** argv) {
   stderr_sink.set_min_level(log::Level::Warn);
   log::add_sink(&stderr_sink);
   if (!options.log_spec.empty()) {
-    // With an explicit spec the category levels decide what reaches stderr.
+    // With an explicit spec the category levels decide what reaches stderr (T322).
     stderr_sink.set_min_level(log::Level::Trace);
-    log::apply_level_spec("warn");
-    log::apply_level_spec(options.log_spec);
+    (void)log::apply_host_level_spec(options.log_spec, log::Level::Warn);
   }
   // The startup trace from here on, dated from the process's launch (startup.h): before the
   // tunables and the device, so everything that costs time before the first frame is in it.

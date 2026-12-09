@@ -16,6 +16,7 @@
 #include "render_methods.h"
 
 #include <core/json/json.h>
+#include <core/log/host_level_spec.h>
 #include <core/log/log.h>
 #include <core/platform/cpu_baseline.h>
 #include <core/platform/process.h>
@@ -352,7 +353,7 @@ int main(int argc, char** argv) {
   log::install_assert_hook();
   if (!log_spec.empty()) {
     std::string error;
-    if (!log::apply_level_spec(log_spec, &error)) {
+    if (!log::apply_host_level_spec(log_spec, log::Level::Warn, &error)) {
       std::fprintf(stderr, "engine-host: %s\n", error.c_str());
       return 2;
     }
