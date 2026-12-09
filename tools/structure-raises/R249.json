@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R249",
+  "reason": "R249's grounding page indexed in the experiments README (one row)",
+  "date": "2026-12-09",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/README.md": 701
+  }
+}
