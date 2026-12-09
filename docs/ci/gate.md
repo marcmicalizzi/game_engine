@@ -589,6 +589,11 @@ state. So a session's state that main's binary shared passed the limit, as "Betw
 not" above says one would, and the merge past it was the owner's, by hand. What the step lacked is
 what the budgets have: a pair against the kept binary before an over is read (T327, next section).
 What the two runs and the state are is R341's.
+R341 read them on the static world without the profiler in the frame-waits page's
+[section 15](../experiments/frame-waits-on-the-card.md#15-accumulates-slow-frames-on-the-static-world-r341-batch-89-2026-12-08)
+(two early runs at a fixed time from the process's first frame, single slow frames on a 97.9 Hz beat
+that is not the frame's, and the stalls of the gate's profiled flights, none shown to be the pass's
+own work), and what it left, two choices for the owner among them, is carried by roadmap R342.
 
 ### An over judged by a pair
 
