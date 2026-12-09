@@ -28,11 +28,12 @@ namespace engine::water_live {
 inline constexpr u32 k_tile_cells = 64;
 /// The reduction's period in ticks: a decision read at tick T is applied at T + this (decision 3).
 inline constexpr u64 k_check_ticks = 30;
-/// The margin a need is looked for within, in cells from a seam, at a world rate of 1: a front at
+/// The margin a need is looked for within, in metres from a seam at a world rate of 1: a front at
 /// up to 4 m/s crosses 4 m between entering the band and the wake (two periods of 0.5 s). The
 /// margin is this times the world rate the tick ran at (ADR-0083's acceptance note: W253 builds the
-/// margin times the rate, not checks spaced in state time), at most the tile's own extent.
-inline constexpr u32 k_need_margin_cells = 16;
+/// margin times the rate, not checks spaced in state time), in the area's cells rounded up (16 at
+/// 0.25 m cells), at most the tile's own extent.
+inline constexpr f64 k_need_margin_m = 4.0;
 /// W176's bound, carried to a stream (decision 5): |eta_live - eta_baked| <= max(k_settle_fraction
 /// * E, k_settle_floor_m), E the head the level answers to, here the baked depth over the cell's
 /// bed.
@@ -62,7 +63,8 @@ struct TileRanges {
   f64 hysteresis_m = 16.0;
 };
 
-/// Why a tile is awake: the first reason that woke it since it last slept.
+/// Why a tile is awake: the reason that woke it since it last slept, except that an event on a tile
+/// an observer woke makes it the event's.
 enum class TileWake : u8 { none = 0, observer = 1, event = 2, need = 3 };
 
 /// One tick handed to the tiles: its number, its length in the state's time (1/60 s times the world
@@ -75,8 +77,13 @@ struct TileTick {
   std::span<const TileEvent> events;
 };
 
+/// None of the types below is kept per element of anything the frame walks, mirrored on the card or
+/// laid over bytes on disk (one per area or per tile, on the CPU), so none has a size-table entry.
+///
 /// The area's account since `create`, m^3, summed in tile order at each sub-step:
 ///   volume == woken - retired + source - edge_out - seam_out (+ roundoff)
+/// except where a halo's end cell stands at a seam or an area edge that is not a wall: there a
+/// crossing is counted by two tiles (docs/experiments/water-tiles.md, "Seams").
 /// `balance` is what retiring tiles held over the baked answer (live - baked), the ledger's balance
 /// ADR-0083 decision 7 spends downstream (not built) and drops at a save.
 struct TileAccount {
@@ -86,6 +93,10 @@ struct TileAccount {
   f64 source_m3 = 0.0;
   f64 edge_out_m3 = 0.0;  // out through the area's own edges (in counts negative)
   f64 seam_out_m3 = 0.0;  // out through seams with sleeping tiles (in counts negative)
+  // The same by side (EdgeSide's order), each sub-step's net through a tile's side counted as out
+  // or in, so a stream that runs through a tile shows on both of its sides.
+  f64 seam_in_by_side_m3[4] = {};
+  f64 seam_out_by_side_m3[4] = {};
   f64 roundoff_m3 = 0.0;
   u64 substeps = 0;
   u64 wakes = 0;

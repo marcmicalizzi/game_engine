@@ -92,7 +92,7 @@ bool TiledArea::create(const DomainDesc& desc, const TileRanges& ranges, std::st
       (!desc.source_m_per_s.empty() && desc.source_m_per_s.size() != cells))
     return fail("a tiled area's momenta and sources must cover its grid or be empty");
   // The tiles stand on the world's grid of cells: the corner must be on it.
-  const f64 cell = desc.grid.cell_m;
+  const f64 cell = static_cast<f64>(desc.grid.cell_m);
   const f64 corner[2] = {desc.grid.origin.x / cell, desc.grid.origin.z / cell};
   u32 offset[2] = {0, 0};
   for (u32 a = 0; a < 2; ++a) {
@@ -164,7 +164,7 @@ f64 TiledArea::bound_at(u32 i) const noexcept {
 
 f64 TiledArea::tile_distance(u32 tile, const TileObserver& o) const noexcept {
   const TileRect r = rect(tile);
-  const f64 cell = desc_.grid.cell_m;
+  const f64 cell = static_cast<f64>(desc_.grid.cell_m);
   const f64 x0 = desc_.grid.origin.x + r.x0 * cell;
   const f64 x1 = desc_.grid.origin.x + (r.x0 + r.nx) * cell;
   const f64 z0 = desc_.grid.origin.z + r.y0 * cell;
@@ -176,7 +176,7 @@ f64 TiledArea::tile_distance(u32 tile, const TileObserver& o) const noexcept {
 
 bool TiledArea::tile_touches(u32 tile, const TileEvent& e) const noexcept {
   const TileRect r = rect(tile);
-  const f64 cell = desc_.grid.cell_m;
+  const f64 cell = static_cast<f64>(desc_.grid.cell_m);
   const f64 x0 = desc_.grid.origin.x + r.x0 * cell;
   const f64 x1 = desc_.grid.origin.x + (r.x0 + r.nx) * cell;
   const f64 z0 = desc_.grid.origin.z + r.y0 * cell;
@@ -185,7 +185,8 @@ bool TiledArea::tile_touches(u32 tile, const TileEvent& e) const noexcept {
 }
 
 u32 TiledArea::need_margin(f64 world_rate) const noexcept {
-  const f64 m = std::ceil(k_need_margin_cells * (world_rate > 0.0 ? world_rate : 0.0));
+  const f64 rate = world_rate > 0.0 ? world_rate : 0.0;
+  const f64 m = std::ceil(k_need_margin_m * rate / static_cast<f64>(desc_.grid.cell_m));
   const f64 most = k_tile_cells;
   return static_cast<u32>(m < most ? m : most);
 }
@@ -216,7 +217,7 @@ std::span<f64> TiledArea::page_depth(u32 tile) noexcept {
 }
 
 f64 TiledArea::volume_m3() const noexcept {
-  const f64 area = f64{desc_.grid.cell_m} * desc_.grid.cell_m;
+  const f64 area = static_cast<f64>(desc_.grid.cell_m) * static_cast<f64>(desc_.grid.cell_m);
   f64 sum = 0.0;
   for (const Tile& t : tiles_) {
     if (!t.awake) continue;
@@ -237,7 +238,7 @@ void TiledArea::wake(u32 tile, TileWake reason) {
     t.hv.resize(n);
     ++pages_made_;
   }
-  const f64 area = f64{desc_.grid.cell_m} * desc_.grid.cell_m;
+  const f64 area = static_cast<f64>(desc_.grid.cell_m) * static_cast<f64>(desc_.grid.cell_m);
   f64 laid = 0.0;
   for (u32 y = 0; y < r.ny; ++y) {
     for (u32 x = 0; x < r.nx; ++x) {
@@ -266,7 +267,7 @@ void TiledArea::retire(u32 tile, bool settled) {
   Tile& t = tiles_[tile];
   if (!t.awake) return;
   const TileRect r = rect(tile);
-  const f64 area = f64{desc_.grid.cell_m} * desc_.grid.cell_m;
+  const f64 area = static_cast<f64>(desc_.grid.cell_m) * static_cast<f64>(desc_.grid.cell_m);
   f64 held = 0.0;
   f64 over = 0.0;
   for (u32 y = 0; y < r.ny; ++y) {
@@ -298,7 +299,7 @@ TileEdges TiledArea::tile_edges(u32 tile) const {
   TileEdges out;
   const TileRect r = rect(tile);
   const water_state::Config c{};
-  const f64 cell = desc_.grid.cell_m;
+  const f64 cell = static_cast<f64>(desc_.grid.cell_m);
   for (u32 side = 0; side < 4; ++side) {
     const i32 nb = neighbour(tile, side);
     const bool at_area_edge = nb < 0;
@@ -373,7 +374,7 @@ void TiledArea::make_grid(u32 tile) {
   water_state::Config c;
   c.nx = r.nx + hw + he;
   c.ny = r.ny + hs + hn;
-  c.cell_m = desc_.grid.cell_m;
+  c.cell_m = static_cast<f64>(desc_.grid.cell_m);
   c.edges = t.edges.edges;
   t.grid = std::make_unique<water_state::Solver>(c);
   const usize n = usize{c.nx} * c.ny;
@@ -442,7 +443,7 @@ f64 TiledArea::substep(f64 max_dt) {
   }
   const water_state::Config c{};
   const f64 speed = a + b;
-  const f64 cell = desc_.grid.cell_m;
+  const f64 cell = static_cast<f64>(desc_.grid.cell_m);
   const f64 stable = speed > 0.0 ? c.cfl * cell / speed : std::numeric_limits<f64>::infinity();
   f64 dt = stable < max_dt ? stable : max_dt;
   // Every awake tile takes the same length. A tile whose baked edges' ghosts are faster than the
@@ -493,7 +494,19 @@ f64 TiledArea::substep(f64 max_dt) {
     account_.roundoff_m3 += l.roundoff_m3;
     for (u32 e = 0; e < 4; ++e) {
       if (t.edges.halo[e]) continue;
-      (t.edges.area_edge[e] ? account_.edge_out_m3 : account_.seam_out_m3) += l.edge_out_m3[e];
+      // A side's sum covers every cell of the grid along it, a halo's end cells too: where one
+      // stands at an edge that is not a wall, its crossing is counted by both tiles (the page,
+      // "Seams", has the size; W305's list puts a wall there).
+      const f64 out = l.edge_out_m3[e];
+      if (t.edges.area_edge[e]) {
+        account_.edge_out_m3 += out;
+        continue;
+      }
+      account_.seam_out_m3 += out;
+      if (out > 0.0)
+        account_.seam_out_by_side_m3[e] += out;
+      else
+        account_.seam_in_by_side_m3[e] -= out;
     }
   }
   ++account_.substeps;
@@ -517,7 +530,7 @@ u64 TiledArea::advance(f64 duration_s) {
 void TiledArea::check(const TileTick& tk) {
   const water_state::Config c{};
   const u32 margin = need_margin(tk.world_rate);
-  const f64 cell = desc_.grid.cell_m;
+  const f64 cell = static_cast<f64>(desc_.grid.cell_m);
   const u64 apply_at = tk.tick + k_check_ticks;
   const auto queued = [this, apply_at](u32 tile, bool to_wake) {
     for (const Decision& d : pending_)
@@ -617,7 +630,12 @@ void TiledArea::tick(const TileTick& tk) {
   // Events wake what they touch, at their own tick.
   for (const TileEvent& e : tk.events)
     for (u32 i = 0; i < tile_count(); ++i)
-      if (tile_touches(i, e)) wake(i, TileWake::event);
+      if (tile_touches(i, e)) {
+        wake(i, TileWake::event);
+        // An event on a tile an observer woke makes it the event's: what the event disturbed is
+        // retired by settling, not by the observers leaving.
+        tiles_[i].reason = TileWake::event;
+      }
   // Observers: within range wakes; beyond range and hysteresis, a tile an observer woke retires,
   // settled or not.
   for (u32 i = 0; i < tile_count(); ++i) {
