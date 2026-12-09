@@ -716,6 +716,26 @@ named.
    moved 0.769 to 1.040 (0.271), so a median form would have been green at every gate on that pass;
    the median would also stop seeing a regression that slows only some frames. Built: the mean,
    unchanged, and the pair reads it too.
+
+   **What each statistic reads** (R341's measurements, section 15 of
+   `docs/experiments/frame-waits-on-the-card.md`, on its branch at this writing). Three things the
+   binary does not cause move a gate flight: (a) under the profiler every gate flight carries 1 to 4
+   stalls of 11 to 500 ms in one zone (b85: `accumulate` 500 ms; b87: 71 and 252; b82: the resolve 279
+   and 317), where no flight without the profiler has a zone over 10 ms, and one 500 ms frame alone
+   adds 0.116 ms to the window's mean; (b) two runs of slow frames come at a fixed time after the
+   process's first frame (4 to 5 s and 6 to 7.5 s), inside the window after a 2 s warm-up and outside
+   it after 8 s; (c) a state of single slow frames, a 97.9 Hz beat that is not the frame's, adds about
+   0.1 ms to `accumulate`'s mean in a flight that is in it. b88's `accumulate` mean of 0.930 over its
+   median of 0.779 is +0.050 from the runs and +0.103 from the single frames. **The mean** reads all
+   three, so its limit is crossed by the profiler's stalls and the beat as readily as by the binary;
+   **the median** reads none of them, and none of a regression confined to a minority of frames;
+   **the pair** reads all three on both sides, so the stalls and the runs largely cancel and the beat
+   cancels only when both sides are in the same state, which the pair's spread then shows. Four
+   options for the owner, none built and no limit moved: (i) the mean, as now; (ii) the median, with
+   limits taken on its own figure; (iii) **the window starting after both runs** (past 7.5 s from the
+   first frame), which keeps the mean and drops (b); (iv) **a rule for a frame whose zone passes 10 ms
+   under the profiler** (left out of the window, or counted and named), which drops (a). (iii) and
+   (iv) are R342's, beside the mean and the median; any of them changes what the pair reads too.
 4. **A share has no pair floor.** A share line over in both tip flights is `unpaired`, so a pair
    cannot settle an over that carries one (b88's carried two: issue 39 % under 41, warps 41 % under
    42). A floor from the within-session spread ("Within one session the floor is narrow": three
