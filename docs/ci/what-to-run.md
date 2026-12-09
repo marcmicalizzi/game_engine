@@ -985,6 +985,10 @@ open a device for certain (`protocol`, `audio` and `engine_content` carry `gpu` 
 shorten the GPU chain by their minutes and is left for when the label can say so, since a test
 wrongly left out queues in the lock.
 
+### Every test has a timeout
+
+Every CTest test has a `TIMEOUT`: a test with none of its own gets work plus queue, 2,400 s, the number a test that can wait for the card has, and `build.test_timeouts` fails naming any test the listing shows without one (T324). Why that number, how a timed-out test reads, and the cases a cold card makes long (T325): [test timeouts](test-timeouts.md).
+
 ### Parts dealt by cost
 
 `engine_module_tests(... PARTS <n>)` and now `engine_app(... E2E_PARTS <n>)` register one executable

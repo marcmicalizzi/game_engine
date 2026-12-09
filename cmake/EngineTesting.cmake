@@ -69,6 +69,21 @@ set(ENGINE_TEST_WORK_TIMEOUT_S 600 CACHE STRING
 target_compile_definitions(engine_test_main PRIVATE
   ENGINE_TEST_GPU_LOCK_WAIT_S=${ENGINE_TEST_GPU_LOCK_WAIT_S})
 
+# **Every test has a TIMEOUT** (roadmap T324; docs/ci/what-to-run.md, "Every test has a
+# timeout"). A test that can wait for the card gets work plus queue above; until T324 nothing gave
+# the rest one, so they ran under whatever the invocation's default was, and a `water_state` case
+# under a hand edit that never converged ran on for hours. The finalize below gives every test that
+# has none of its own the same number a test that can wait has, work plus queue: a test that opens
+# no device still queues, for cores rather than the card, beside the gate's other suites and
+# containers, and one number for every test of a tree is one a reader can hold in mind. Not a
+# multiple of its row in cmake/test-costs.txt: the table holds the parted and the `gpu` tests,
+# which carry a TIMEOUT already, and no other. 2,400 s here (9,000 on the linux-server presets) is
+# 2.8 times the longest test without one at the merge gate of 2026-12-08, `flora` at 847 s in
+# `msvc-no-ecs` beside
+# three suites and the containers (819 s in `msvc-debug`, 509 s in `linux-clang-debug`).
+# `build.test_timeouts` holds it: no test of the configured tree, in CTest's own listing, without one.
+math(EXPR _engine_test_timeout_s "${ENGINE_TEST_WORK_TIMEOUT_S} + ${ENGINE_TEST_GPU_LOCK_WAIT_S}")
+
 # Seconds per test source file, which a parted test's files are dealt by (_engine_test_parts in
 # cmake/EngineModule.cmake; docs/ci/what-to-run.md, "Parts dealt by cost"). One line a file,
 # `<test> <basename> <seconds>`; `#` starts a comment. tools/test-costs.ps1 writes it from a CTest
@@ -190,6 +205,8 @@ endfunction()
 #   - `desktop` adds RESOURCE_LOCK `e2e_apps` (windows and input devices, one of each; engine_app):
 #     an app that can open a window. A headless app's end-to-end test has `e2e` and not this;
 #   - `wall_clock` (above) adds RUN_SERIAL;
+#   - a test with no TIMEOUT of its own gets work plus queue, `_engine_test_timeout_s` (above;
+#     roadmap T324), so that every test of every directory ends;
 #   - every test gets ENGINE_TEST_DEVICES in its environment, which it and every process it starts
 #     inherit (roadmap T170; docs/ci/what-to-run.md, "Tests that open no device"): `forbidden`
 #     without `gpu`, so a `gfx::Device::create` anywhere in its tree ends that process with a line
@@ -202,9 +219,15 @@ endfunction()
 function(_engine_finalize_tests)
   _engine_test_directories("${CMAKE_SOURCE_DIR}" _dirs)
   set(_gpu_tests "")
+  set(_given 0)
   foreach(_dir IN LISTS _dirs)
     get_property(_tests DIRECTORY "${_dir}" PROPERTY TESTS)
     foreach(_test IN LISTS _tests)
+      get_property(_timeout TEST "${_test}" DIRECTORY "${_dir}" PROPERTY TIMEOUT)
+      if("${_timeout}" STREQUAL "" OR "${_timeout}" STREQUAL "0")
+        set_property(TEST "${_test}" DIRECTORY "${_dir}" PROPERTY TIMEOUT ${_engine_test_timeout_s})
+        math(EXPR _given "${_given} + 1")
+      endif()
       get_property(_labels TEST "${_test}" DIRECTORY "${_dir}" PROPERTY LABELS)
       get_property(_locks TEST "${_test}" DIRECTORY "${_dir}" PROPERTY RESOURCE_LOCK)
       if("desktop" IN_LIST _labels AND NOT "e2e_apps" IN_LIST _locks)
@@ -222,6 +245,7 @@ function(_engine_finalize_tests)
       endif()
     endforeach()
   endforeach()
+  message(STATUS "Test timeouts: ${_given} tests with none of their own given ${_engine_test_timeout_s} s (work plus queue; T324)")
 
   # One item a test, or a group of the tests that share a resource lock other than a chain's; its
   # seconds the sum of what was measured, and none when nothing of it was.
@@ -289,6 +313,14 @@ function(_engine_finalize_tests)
   message(STATUS "GPU chains: ${_engine_gpu_chains} (ENGINE_TEST_GPU_CHAINS ${ENGINE_TEST_GPU_CHAINS}) over ${_total} gpu-labelled tests (${_summary} by cmake/test-costs.txt; ${_unmeasured} unmeasured)")
 endfunction()
 cmake_language(DEFER CALL _engine_finalize_tests)
+
+# The finalize's promise, read back from CTest's own listing of the generated tree (roadmap T324):
+# a test registered after the finalize ran (a deferred call of the top directory's), or one whose
+# TIMEOUT was set to 0, would have none, and this fails naming it.
+add_test(NAME build.test_timeouts
+  COMMAND "${CMAKE_COMMAND}" "-DCTEST=${CMAKE_CTEST_COMMAND}" "-DBUILD_DIR=${CMAKE_BINARY_DIR}"
+          -P "${CMAKE_SOURCE_DIR}/cmake/CheckTestTimeouts.cmake")
+set_tests_properties(build.test_timeouts PROPERTIES LABELS "build")
 
 # Banned-pattern lint as a test so CI cannot forget it.
 find_program(ENGINE_PWSH NAMES pwsh powershell)

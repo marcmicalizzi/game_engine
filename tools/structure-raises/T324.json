@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T324",
+  "reason": "T324: what-to-run.md says every test has a timeout and points at the new page that holds why, how a timed-out test reads and T325's costs; resolve-in-passes.md says the reflection shortcut's case is now a standing form and a long form behind ENGINE_WATER_RESOLVE_LONG_CASES (T325)",
+  "date": "2026-12-08",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "engine_view.run_view.lines": -1,
+    "page:docs/ci/what-to-run.md": 385,
+    "page:docs/experiments/resolve-in-passes.md": 599
+  }
+}
