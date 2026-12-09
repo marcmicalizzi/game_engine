@@ -105,6 +105,12 @@
           A flight whose entry carries `limits` is judged by Test-OccupancyLimits (T262): the entry's
           `limits.state` and the step's `state`, red (over, the flight's own summary quiet: T276),
           inconclusive (over, the summary not quiet, without the field, or unread), green, none.
+          -Previous <kept binaries> (T327; gate.md, "An over judged by a pair"): a flight over its
+          limits, and only one, is flown again as the budgets' pair flies (a warm-up of the kept binary,
+          then kept, tip, tip, kept, each recorded and read alike, every side `--ddc <repo>/ddc`) and
+          judged by Test-OccupancyPair at the budget file's pair floor: pass and paired make it green,
+          pair-over red, and a pair that cannot settle it leaves the limit's state; the entry's `pair`
+          says which, and the step's `pair_chains` the flights a pair completed.
   read -DropRaw deletes the raw files once read, whatever the read did (the coordinator's forest read).
   read takes GB20x's general set or its top-level set (`record -MetricSet gb20x-top`) from one table of
           their names (T267), names the set in its first line and in -ZonesJson, and prints the
@@ -181,7 +187,8 @@ param(
   [string]$Budget = '', [string]$Preset = 'msvc-release',   # gate: the budget file whose `occupancy` flights are flown, and the build whose engine-view flies them
   [switch]$DropRaw,   # read: delete the capture's raw files (report, export, database) once read, on every way out (T260)
   [int]$WarmFrames = 0,   # record: fly this many frames with no capture first, inside the same lock, so the driver has compiled every pipeline before the window opens (T260); the lease is then 20 minutes
-  [int]$LockTimeoutMinutes = 240   # record: how long the card's lock is waited for (gpu-lock.ps1 -TimeoutMinutes); a flight that never started under it exits 8. The gate's step waits 30 (T260's read)
+  [int]$LockTimeoutMinutes = 240,   # record: how long the card's lock is waited for (gpu-lock.ps1 -TimeoutMinutes); a flight that never started under it exits 8. The gate's step waits 30 (T260's read)
+  [string]$Previous = ''   # gate: the kept binary's folder (tools/after-gate.ps1 -CopyTo, its kept.json); a flight over its limits is flown again as a pair against it (T327)
 )
 $ErrorActionPreference = 'Stop'
 # One text on every machine: `-f` formats by the thread's culture, and a table this tool prints is
@@ -382,6 +389,163 @@ function Test-OccupancyLimits {
   return $r
 }
 
+# **The lines a pair reads** (T327; docs/ci/gate.md, "An over judged by a pair"): one flight's table
+# against the limits, a line a statistic the limits hold (the frame's milliseconds, each zone's
+# milliseconds, SM issue and warps in flight), with its value, its limit and whether it is over by
+# Test-OccupancyLimits' own rule: milliseconds past theirs, a share under its limit only in a zone past
+# its milliseconds. A zone the table lacks gives no line.
+function Get-OccupancyLines {
+  param($Occupancy, $Limits)
+  $has = { param($o, $n) $null -ne $o -and $o.PSObject.Properties[$n] -and $null -ne $o.$n }
+  $lines = [Collections.Generic.List[object]]::new()
+  if (-not $Limits -or -not $Occupancy) { return $lines.ToArray() }
+  if ((& $has $Limits 'frame_ms') -and (& $has $Occupancy 'frame_ms')) {
+    $lines.Add([pscustomobject]@{ Line = 'the frame'; Stat = 'ms'; Value = [double]$Occupancy.frame_ms; Limit = [double]$Limits.frame_ms; Over = [double]$Occupancy.frame_ms -gt [double]$Limits.frame_ms })
+  }
+  if (& $has $Limits 'zones') {
+    foreach ($p in $Limits.zones.PSObject.Properties) {
+      $lim = $p.Value; $z = @($Occupancy.zones | Where-Object { $_.zone -eq $p.Name }) | Select-Object -First 1
+      if (-not $z -or $null -eq $z.ms) { continue }
+      $msOver = (& $has $lim 'ms') -and [double]$z.ms -gt [double]$lim.ms
+      if (& $has $lim 'ms') { $lines.Add([pscustomobject]@{ Line = $p.Name; Stat = 'ms'; Value = [double]$z.ms; Limit = [double]$lim.ms; Over = $msOver }) }
+      foreach ($s in 'issue', 'warps') {
+        if (-not (& $has $lim $s) -or -not (& $has $z $s) -or -not (& $has $z.$s 'p50')) { continue }
+        $lines.Add([pscustomobject]@{ Line = $p.Name; Stat = $s; Value = [double]$z.$s.p50; Limit = [double]$lim.$s; Over = $msOver -and [double]$z.$s.p50 -lt [double]$lim.$s })
+      }
+    }
+  }
+  return $lines.ToArray()
+}
+
+<#
+  **An over judged by a pair** (T327; docs/ci/gate.md, "An over judged by a pair"). The budgets' pair
+  (ADR-0085; tools/lib/FrameBudget.psm1's Test-FrameBudgetPair) over the occupancy's lines: -Kept and
+  -Tip are the two kept-binary flights' and the two tip flights' tables in flight order (kept 1,
+  kept 2; tip 1, tip 2; $null for a flight that recorded none), -Sessions the four flights' session
+  states (Get-SessionState: previous-1, tip-1, tip-2, previous-2), -Floor the budget file's
+  `tolerance.pair.gpu.median`. Each flight's number is an upper bound, so a line under its limit in
+  either tip flight is under it, and a pair with no line over in both tip flights is `pass`. Each line
+  over in both is Get-PairLineState's: milliseconds at the floor, a share at none (the budget file
+  holds no floor for a share, so it is `unpaired`, its difference said). Any line dearer is
+  `pair-over`; else any unsteady or unpaired is `busy` (the pair cannot settle it); else `paired`,
+  unless the kept binary's chain for this flight has reached -ChainMost (`tolerance.pair.chain_most`),
+  when it is `busy` and says the chain's end. A pair that cannot be read (a flight with no table, the
+  flights in different session states) is `busy` and says why.
+#>
+function Test-OccupancyPair {
+  param($Limits, [object[]]$Kept, [object[]]$Tip, $Floor, [int]$Chain = 0, [int]$ChainMost = 0, [string[]]$Sessions = @())
+  $r = [ordered]@{ verdict = 'busy'; why = ''; rows = @(); chain = $Chain }
+  $names = @('previous-1', 'previous-2'); $gone = @()
+  for ($i = 0; $i -lt 2; $i++) { if ($null -eq @($Kept)[$i]) { $gone += $names[$i] } }
+  for ($i = 0; $i -lt 2; $i++) { if ($null -eq @($Tip)[$i]) { $gone += "tip-$($i + 1)" } }
+  if ($gone) { $r.why = "the pair is not read: $($gone -join ', ') recorded no table"; return $r }
+  $seen = @($Sessions | Where-Object { $_ } | Select-Object -Unique)
+  if ($Sessions.Count -and ($seen.Count -ne 1 -or $seen[0] -in 'changed', 'unknown')) {
+    $r.why = "the pair is not read: its flights' session states are $($Sessions -join ', '), not one known state"; return $r
+  }
+  $t1 = @(Get-OccupancyLines -Occupancy $Tip[0] -Limits $Limits); $t2 = @(Get-OccupancyLines -Occupancy $Tip[1] -Limits $Limits)
+  $k1 = @(Get-OccupancyLines -Occupancy $Kept[0] -Limits $Limits); $k2 = @(Get-OccupancyLines -Occupancy $Kept[1] -Limits $Limits)
+  $at = { param($set, $row) @($set | Where-Object { $_.Line -eq $row.Line -and $_.Stat -eq $row.Stat }) | Select-Object -First 1 }
+  $rows = @()
+  foreach ($row in $t1) {
+    $o = & $at $t2 $row
+    if (-not $row.Over -or -not $o -or -not $o.Over) { continue }
+    $kv = @(@((& $at $k1 $row), (& $at $k2 $row)) | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_.Value })
+    $st = Get-PairLineState -Previous $kv -Tip @([double]$row.Value, [double]$o.Value) -Floor $(if ($row.Stat -eq 'ms') { $Floor } else { $null })
+    $rows += [pscustomobject]@{ Line = $row.Line; Stat = $row.Stat; Limit = $row.Limit; Previous = $kv; Tip = @([double]$row.Value, [double]$o.Value); Difference = $st.Difference; Floor = $st.Floor; State = $st.State }
+  }
+  $r.rows = $rows
+  if (-not $rows) { $r.verdict = 'pass'; $r.why = 'each line under its limit in a tip flight of the pair'; return $r }
+  $states = @($rows | ForEach-Object { $_.State })
+  if ($states -contains 'dearer') { $r.verdict = 'pair-over'; $r.why = 'a steady pair says the tip costs more than the kept binary by more than the floor'; return $r }
+  if ($states | Where-Object { $_ -ne 'within' }) { $r.verdict = 'busy'; $r.why = "the pair cannot settle it: $(@($rows | Where-Object { $_.State -ne 'within' } | ForEach-Object { "$($_.Line) $($_.Stat) $($_.State)" }) -join ', ')"; return $r }
+  if ($ChainMost -gt 0 -and $Chain -ge $ChainMost) { $r.verdict = 'busy'; $r.why = "the kept binary's flight rests on $Chain pairs in a row, the chain's end (tolerance.pair.chain_most $ChainMost): it needs a flight within its limits by itself"; return $r }
+  $r.verdict = 'paired'; $r.why = 'over only beside the kept binary flown in the same minutes, and within the floor of it'
+  return $r
+}
+
+# The column's state after a pair (T327): a pair that settles decides (`pass` and `paired` green,
+# `pair-over` red), one that cannot (`busy`) leaves the state the limit gave the gate's own flight.
+function Resolve-OccupancyPairState([string]$Before, [string]$Verdict) {
+  switch ($Verdict) { 'pass' { return 'green' } 'paired' { return 'green' } 'pair-over' { return 'red' } default { return $Before } }
+}
+
+<#
+  The pair's flights (T327), as the budgets' pair flies them (Get-PairFlights): one unjudged warm-up
+  flight of the kept binary, then kept, tip, tip, kept, each a `record` of its own under its own lock
+  with the gate flight's settings, warm-up frames and capture window, and each but the warm-up `read`
+  by starts: the profiler on every side, so its cost is in both and never one side's. Every side is
+  given the tree's derived-data root (`--ddc <repo>/ddc`), since a binary copied out of its checkout
+  finds none and decodes its textures (bench.md, "Frame budgets": the erg's pairing that lied); the bounded wait for a quiet
+  machine comes before each. Each flight's folder is `<Dir>/pair/<side>-<n>` and its raw files are
+  deleted in a `finally`, as the gate flight's are. -KeptDir is read as the budgets read it
+  (Read-KeptBinary: its kept.json, its budgets decided green, its engine-view the bytes it names); one
+  that is no reference flies nothing and leaves the limit's state. The kept binary's chain for this
+  flight is its kept.json's `budgets.pair_chains["occupancy:<id>"]` (tools/gate.ps1 writes it there,
+  so tools/after-gate.ps1 keeps it with no change of its own).
+#>
+function Invoke-OccupancyPair {
+  param([string]$Id, [string]$Dir, [hashtable]$Rec, [hashtable]$Wait, $Limits, $Plan, [string]$Repo, [string]$Before, [string]$KeptDir)
+  $p = [ordered]@{ against = ''; kept_sha256 = ''; verdict = 'busy'; why = ''; chain = 0; rows = @(); flights = @(); state_before = $Before; state = $Before }
+  $k = Read-KeptBinary -Dir $KeptDir
+  if (-not $k.Ok) { $p.why = "not paired: $($k.Why)"; return $p }
+  $p.against = $k.Said; $p.kept_sha256 = $k.Sha256
+  $key = "occupancy:$Id"
+  $p.chain = if ($k.PairChains.ContainsKey($key)) { [int]$k.PairChains[$key] } else { 0 }
+  $tables = @{}; $sessions = @{}; $flown = [Collections.Generic.List[object]]::new()
+  foreach ($fl in (Get-PairFlights)) {
+    $name = "$($fl.Side)-$($fl.N)"
+    $sub = Join-Path $Dir "pair/$name"
+    $one = [ordered]@{ flight = $name; binary = $(if ($fl.Exe -eq 'previous') { 'kept' } else { 'tip' }); state = 'failed'; why = ''; session = ''; quiet_wait = $null; raw_deleted = @(); raw_bytes = 0 }
+    try {
+      New-Item -ItemType Directory -Force $sub | Out-Null
+      $one.quiet_wait = Wait-QuietCard @Wait
+      if (-not $one.quiet_wait.quiet) { $one.state = 'not run'; $one.why = "the machine was not quiet within $($one.quiet_wait.wait_s) s; the lock was not asked for"; continue }
+      $r = @{} + $Rec
+      $r.Out = $sub; $r.Exe = $(if ($fl.Exe -eq 'previous') { $k.Exe } else { $Rec.Exe })
+      $r.EngineArgs = @($Rec.EngineArgs) + @('--ddc', (Join-Path $Repo 'ddc'))
+      $said = @(& $PSCommandPath record @r *>&1 | ForEach-Object { "$_" })
+      $code = $LASTEXITCODE
+      $said | Where-Object { $_ -notmatch '^\s*(\[\d+/\d+\]\s*)?\[=*\s*\d+%' } | Set-Content -LiteralPath (Join-Path $sub 'record.txt')
+      if ($code) { $one.why = "record exited $code"; continue }
+      $last = (Read-LastLine -Path (Join-Path $sub 'frames.jsonl')).Line
+      $sum = if ($last) { try { $last | ConvertFrom-Json } catch { $null } } else { $null }
+      $one.session = if ($sum) { Get-SessionState -Summary $sum } else { 'unknown' }
+      if (-not $fl.Judged) { $one.state = 'warm-up'; continue }
+      $zj = Join-Path $sub 'occupancy.json'
+      $read = @(& $PSCommandPath read -Out $sub -ZonesJson $zj *>&1 | ForEach-Object { "$_" } | Where-Object { $_ -notmatch '^\s*(\[\d+/\d+\]\s*)?\[=*\s*\d+%' })
+      $code = $LASTEXITCODE
+      $read | Set-Content -LiteralPath (Join-Path $sub 'read.txt')
+      if (-not (Test-Path -LiteralPath $zj)) { $one.why = "read exited $code and wrote no table"; continue }
+      $t = Get-Content -LiteralPath $zj -Raw | ConvertFrom-Json
+      if ("$($t.state)" -ne 'dealt') { $one.state = 'no frames'; $one.why = "$($t.why)"; continue }
+      $one.state = 'recorded'; $tables[$name] = $t; $sessions[$name] = $one.session
+    } catch {
+      $one.state = 'failed'; $one.why = "$($_.Exception.Message)"
+    } finally {
+      $gone = @(Remove-CaptureRaw -Dir $sub)
+      $one.raw_deleted = @($gone | ForEach-Object { $_.Name }); $one.raw_bytes = [long](($gone | Measure-Object Bytes -Sum).Sum)
+      $flown.Add($one)
+    }
+  }
+  $p.flights = $flown.ToArray()
+  $pairTol = $Plan.tolerance.PSObject.Properties['pair']
+  $most = if ($null -ne $pairTol -and $null -ne $pairTol.Value -and $null -ne $pairTol.Value.PSObject.Properties['chain_most']) { [int]$pairTol.Value.chain_most } else { 0 }
+  $order = @('previous-1', 'tip-1', 'tip-2', 'previous-2')
+  $j = Test-OccupancyPair -Limits $Limits -Kept @($tables['previous-1'], $tables['previous-2']) -Tip @($tables['tip-1'], $tables['tip-2']) `
+    -Floor (Get-PairFloor $Plan 'gpu' 'median') -Chain $p.chain -ChainMost $most -Sessions @($order | ForEach-Object { if ($sessions.ContainsKey($_)) { $sessions[$_] } else { 'unknown' } })
+  $p.verdict = $j.verdict; $p.why = $j.why; $p.rows = $j.rows
+  $p.state = Resolve-OccupancyPairState -Before $Before -Verdict $j.verdict
+  return $p
+}
+
+# One line of a pair as the console and the verdict's reader print it. Culture-free.
+function Format-OccupancyPairRow($Row) {
+  $n = { param($v) if ($null -eq $v) { 'n/a' } else { '{0:F3}' -f [double]$v } }
+  '{0} {1}: previous {2}; tip {3}; tip - previous {4}, floor {5}: {6}' -f $Row.Line, $Row.Stat, ((@($Row.Previous) | ForEach-Object { & $n $_ }) -join ', '),
+    ((@($Row.Tip) | ForEach-Object { & $n $_ }) -join ', '), (& $n $Row.Difference), (& $n $Row.Floor), $Row.State
+}
+
 if ($Action -eq 'record') {
   if (-not $Exe -or -not (Test-Path $Exe)) { throw "-Exe: engine-view.exe not found ($Exe)" }
   if (-not $CameraPath -or -not (Test-Path $CameraPath)) { throw "-CameraPath not found ($CameraPath)" }
@@ -550,7 +714,7 @@ if ($Action -eq 'gate') {
   $env:ENGINE_DEFAULT_MATERIALS = '0'
   $entries = foreach ($f in $flights) {
     $e = [ordered]@{ id = "$($f.id)"; run = "$($f.run)"; state = 'failed'; why = ''; lines = @(); quiet_wait = $null; seconds_lock_wait = $null; seconds_warm = $null; seconds_record = 0; seconds_read = 0
-                     occupancy = $null; limits = $null; board_power = $null; raw_deleted = @(); raw_bytes = 0 }
+                     occupancy = $null; limits = $null; pair = $null; board_power = $null; raw_deleted = @(); raw_bytes = 0 }
     $dir = Join-Path $Out $e.id
     try {
       if ($nsysWhy) { $e.state = 'not run'; $e.why = $nsysWhy; continue }
@@ -588,8 +752,9 @@ if ($Action -eq 'gate') {
       # three figures, a look every `quiet.look_s` (30) for at most `quiet.wait_s` (300).
       $q = if ($f.PSObject.Properties['quiet']) { $f.quiet } else { $null }
       $qv = { param($n, $d) if ($q -and $q.PSObject.Properties[$n]) { [double]$q.$n } else { $d } }
-      $e.quiet_wait = Wait-QuietCard -MinFreeGb (& $qv 'min_free_gb' $MinFreeGb) -MinCardFreeGb (& $qv 'min_card_free_gb' $MinCardFreeGb) -MaxBusyPct (& $qv 'max_busy_pct' $MaxBusyPct) `
-        -WaitSeconds (& $qv 'wait_s' 300) -LookSeconds (& $qv 'look_s' 30) -Smi (Get-SmiCommand)
+      $wait = @{ MinFreeGb = (& $qv 'min_free_gb' $MinFreeGb); MinCardFreeGb = (& $qv 'min_card_free_gb' $MinCardFreeGb); MaxBusyPct = (& $qv 'max_busy_pct' $MaxBusyPct)
+                 WaitSeconds = (& $qv 'wait_s' 300); LookSeconds = (& $qv 'look_s' 30); Smi = (Get-SmiCommand) }
+      $e.quiet_wait = Wait-QuietCard @wait
       if (-not $e.quiet_wait.quiet) {
         $last = $e.quiet_wait.seen[-1]
         $e.state = 'not run'
@@ -629,6 +794,11 @@ if ($Action -eq 'gate') {
       if ($f.PSObject.Properties['limits'] -and $f.limits) {
         $qf = Get-FlightQuiet -FramesFile (Join-Path $dir 'frames.jsonl')
         $e.limits = Test-OccupancyLimits -Occupancy $e.occupancy -Limits $f.limits -Quiet $qf.quiet -QuietWhy $qf.why
+        # An over, and only an over, is flown again as a pair against the kept binary (T327): what the
+        # pair settles decides the column, what it cannot leaves the limit's state.
+        if ($Previous -and $e.limits.state -in 'red', 'inconclusive') {
+          $e.pair = Invoke-OccupancyPair -Id $e.id -Dir $dir -Rec $rec -Wait $wait -Limits $f.limits -Plan $plan -Repo $repo -Before $e.limits.state -KeptDir $Previous
+        }
       }
       if ($e.occupancy.state -eq 'dealt') { $e.state = 'recorded' }
       elseif ($e.occupancy.state -eq 'refused') { $e.why = "the read by starts refused: $($e.occupancy.why)" }
@@ -644,12 +814,21 @@ if ($Action -eq 'gate') {
   if ($flights.Count) { $all.entries = @($entries) }
   # The step's state over its flights' limits (T262): red if any is red, else inconclusive, else green;
   # none when no flight was judged.
-  $judged = @($all.entries | ForEach-Object { if ($_.Contains('limits') -and $_.limits) { $_.limits.state } })
+  # A flight paired against the kept binary (T327) is judged by what the pair left (Resolve-OccupancyPairState).
+  $judged = @($all.entries | ForEach-Object { if ($_.Contains('pair') -and $_.pair) { $_.pair.state } elseif ($_.Contains('limits') -and $_.limits) { $_.limits.state } })
   $all.state = if ($judged -contains 'red') { 'red' } elseif ($judged -contains 'inconclusive') { 'inconclusive' } elseif ($judged -contains 'green') { 'green' } else { 'none' }
+  # The chains of pairs (T327, as the budgets' T253): a flight the pair completed (`paired`) is one more
+  # than the kept binary's chain for it; one within its limits by a flight of its own is not named.
+  $all.pair_chains = [ordered]@{}
+  foreach ($e in $all.entries) { if ($e.Contains('pair') -and $e.pair -and $e.pair.verdict -eq 'paired' -and $e.pair.state -eq 'green') { $all.pair_chains[$e.id] = [int]$e.pair.chain + 1 } }
   $all.seconds = [math]::Round($clock.Elapsed.TotalSeconds, 1)
   [IO.File]::WriteAllText((Join-Path $Out 'occupancy.json'), ($all | ConvertTo-Json -Depth 10), [Text.UTF8Encoding]::new($false))
   foreach ($e in $all.entries) {
     "occupancy $($e.id): $($e.state)$(if ($e.why) { ": $($e.why)" })"
+    if ($e.Contains('pair') -and $e.pair) {
+      "  pair against $(if ($e.pair.against) { $e.pair.against } else { 'no kept binary' }): $($e.pair.verdict), the column $($e.pair.state) (the limit read $($e.pair.state_before)): $($e.pair.why)"
+      foreach ($row in @($e.pair.rows)) { "    $(Format-OccupancyPairRow $row)" }
+    }
     if ($e.Contains('raw_deleted') -and $e.raw_deleted.Count) { "  raw files deleted: $($e.raw_deleted -join ', ') ($($e.raw_bytes) bytes)" }
   }
   "occupancy: $($all.seconds) s; $Out\occupancy.json"

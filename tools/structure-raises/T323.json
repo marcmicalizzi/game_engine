@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T323",
+  "reason": "T323: what-to-run.md's slot pool says what slot.ps1 reset now finds of a build (by command line and by what started it) and what it cannot see (a process's working directory)",
+  "date": "2026-12-08",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/ci/what-to-run.md": 1087
+  }
+}

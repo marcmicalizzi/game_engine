@@ -994,7 +994,37 @@ function Format-OccupancyLines {
       if ($l.state -in 'red', 'inconclusive' -and $l.PSObject.Properties['quiet_why'] -and $l.quiet_why) { $lim += "; the machine: $($l.quiet_why)" }
     }
     '{0}{5}: {1} frames of {2} ms, {3}; {4}{6}' -f $head, $o.frames, (& $fig $o.frame_ms '{0:F2}'), $tie, ($zones -join ', '), $qw, $lim
+    # An over flown again as a pair against the kept binary (T327): what the pair read, what the
+    # column is after it, and each line over in both tip flights side by side.
+    if ($e.PSObject.Properties['pair'] -and $e.pair) {
+      $p = $e.pair
+      "OCCUPANCY $($e.id) pair against $(if ($p.against) { $p.against } else { 'no kept binary' }): $($p.verdict), the column $($p.state) (the limit read $($p.state_before)); $($p.why)"
+      foreach ($r in @($p.rows)) {
+        $two = { param($v) (@($v) | ForEach-Object { & $fig $_ '{0:F3}' }) -join ', ' }
+        "OCCUPANCY $($e.id) pair: $($r.Line) $($r.Stat) previous $(& $two $r.Previous); tip $(& $two $r.Tip); tip - previous $(& $fig $r.Difference '{0:F3}'), floor $(& $fig $r.Floor '{0:F3}'): $($r.State)"
+      }
+    }
   }
+}
+
+# **The occupancy's chains of pairs ride in the budgets' map** (T327; docs/ci/gate.md, "An over judged
+# by a pair"): as `occupancy:<id>` in `budgets.pair_chains`, so tools/after-gate.ps1 keeps them in
+# kept.json beside the budgets' own and Read-KeptBinary gives them back to the next gate's pair. Every
+# `occupancy:` key the map holds (a carried verdict's) is dropped and the step's own written. Returns
+# $null when there is nothing to write or drop, so a gate that paired nothing leaves the map as it was.
+function Merge-OccupancyPairChains {
+  param($Chains, $Occupancy)
+  $pairs = { param($m) if ($m -is [Collections.IDictionary]) { foreach ($k in @($m.Keys)) { [pscustomobject]@{ Name = "$k"; Value = $m[$k] } } }
+                       elseif ($null -ne $m) { foreach ($p in @($m.PSObject.Properties)) { [pscustomobject]@{ Name = $p.Name; Value = $p.Value } } } }
+  $oc = $null
+  if ($Occupancy -is [Collections.IDictionary]) { if ($Occupancy.Contains('pair_chains')) { $oc = $Occupancy['pair_chains'] } }
+  elseif ($null -ne $Occupancy -and $Occupancy.PSObject.Properties['pair_chains']) { $oc = $Occupancy.pair_chains }
+  $own = @(& $pairs $oc); $had = @(& $pairs $Chains)
+  if (-not $own.Count -and -not @($had | Where-Object { $_.Name -like 'occupancy:*' }).Count) { return $null }
+  $out = [ordered]@{}
+  foreach ($e in $had) { if ($e.Name -notlike 'occupancy:*') { $out[$e.Name] = $e.Value } }
+  foreach ($e in $own) { $out["occupancy:$($e.Name)"] = [int]$e.Value }
+  return $out
 }
 
 function Start-GateProcess {
@@ -1053,4 +1083,4 @@ Export-ModuleMember -Function Get-GateFilters, Get-WeakerCardFilter, Get-ReachFa
   Test-NoCaseByDesign, Get-SuiteState, Get-RerunPlan, Test-RunExplained, Get-IntegrityFindings, Read-ContainerVerdict,
   Read-LegVerdict, Get-WorktreeDirt, Get-TreeLitter, Get-TreeEntries, Start-GateProcess, Get-GateSteps, Get-BudgetStepState,
   Read-BudgetBusyRuns, Read-BudgetPairedRuns, Read-BudgetPairLines, Get-BudgetRedWhy, Get-BinaryDigest, Get-BudgetInputs, Find-BudgetCarry, Get-FoldPlan, Get-OpenStepsText,
-  Get-CaptureRaw, Remove-CaptureRaw, Read-BudgetBoardPower, Format-OccupancyLines
+  Get-CaptureRaw, Remove-CaptureRaw, Read-BudgetBoardPower, Format-OccupancyLines, Merge-OccupancyPairChains

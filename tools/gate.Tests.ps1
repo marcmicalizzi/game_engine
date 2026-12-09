@@ -916,6 +916,29 @@ foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine
     Test-That 'the occupancy lines: a null figure reads n/a, never 0%, and an inconclusive says the machine''s state (T267''s reader, T276)' {
       $lines[0] -eq 'OCCUPANCY o5: recorded: 3 frames of n/a ms, tie checked; resolve 5.50 ms (15% issue / n/a warps), trace 2.00 ms (n/a issue / 40% warps); limits inconclusive: resolve 5.500 ms over its 4.000; the machine: the flight''s summary records no quiet field'
     }
+    # T327: an over flown again as a pair prints what the pair read, the column after it, and each
+    # line side by side, one text under a comma culture; a figure the pair has none of reads n/a.
+    $occ = '{"entries":[{"id":"o6","state":"recorded","occupancy":{"tie_checked":true,"frames":3,"frame_ms":4.6,"zones":[{"zone":"accumulate","ms":1.04,"issue":{"p50":39},"warps":{"p50":41}}]},' +
+           '"limits":{"state":"red","over":["accumulate 1.040 ms over its 1.034"],"falls":[],"missing":[],"quiet":true,"quiet_why":"q"},' +
+           '"pair":{"against":"the gated binary of 72280e46d03f (b88)","verdict":"busy","why":"the pair cannot settle it: accumulate issue unpaired","chain":0,"state_before":"red","state":"red",' +
+           '"rows":[{"Line":"accumulate","Stat":"ms","Previous":[1.04,1.039],"Tip":[1.041,1.042],"Difference":0.002,"Floor":0.0512,"State":"within"},' +
+           '{"Line":"accumulate","Stat":"issue","Previous":[39,40],"Tip":[39,38],"Difference":-1,"Floor":null,"State":"unpaired"}]}}]}' | ConvertFrom-Json
+    try { [cultureinfo]::CurrentCulture = $comma; $lines = @(Format-OccupancyLines $occ) } finally { [cultureinfo]::CurrentCulture = $saved }
+    Test-That 'the occupancy lines: a pair says what it read, the column after it and each line side by side, a point for the decimal under a comma culture (T327)' {
+      $lines.Count -eq 4 -and
+        $lines[1] -eq 'OCCUPANCY o6 pair against the gated binary of 72280e46d03f (b88): busy, the column red (the limit read red); the pair cannot settle it: accumulate issue unpaired' -and
+        $lines[2] -eq 'OCCUPANCY o6 pair: accumulate ms previous 1.040, 1.039; tip 1.041, 1.042; tip - previous 0.002, floor 0.051: within' -and
+        $lines[3] -eq 'OCCUPANCY o6 pair: accumulate issue previous 39.000, 40.000; tip 39.000, 38.000; tip - previous -1.000, floor n/a: unpaired'
+    }
+    # T327: the occupancy's chains ride in the budgets' map as `occupancy:<id>`; a carried map's
+    # occupancy keys are dropped, the budgets' own kept, and a gate that paired nothing changes nothing.
+    $m = Merge-OccupancyPairChains -Chains ('{"erg":2,"occupancy:old":3}' | ConvertFrom-Json) -Occupancy ([ordered]@{ pair_chains = [ordered]@{ 'static-4k-rt-bounce' = 1 } })
+    $m2 = Merge-OccupancyPairChains -Chains ('{"erg":2,"occupancy:old":3}' | ConvertFrom-Json) -Occupancy ('{"pair_chains":{}}' | ConvertFrom-Json)
+    $m3 = Merge-OccupancyPairChains -Chains ([ordered]@{ erg = 1 }) -Occupancy ([ordered]@{ recorded = 'skipped' })
+    Test-That 'the occupancy''s chains of pairs ride in the budgets'' map as occupancy:<id>; a carried one is dropped; nothing paired changes nothing (T327)' {
+      (@($m.Keys) -join ',') -eq 'erg,occupancy:static-4k-rt-bounce' -and $m['occupancy:static-4k-rt-bounce'] -eq 1 -and $m['erg'] -eq 2 -and
+        (@($m2.Keys) -join ',') -eq 'erg' -and $null -eq $m3
+    }
     $rawDir = Join-Path $base 'raw-unit'; New-Item -ItemType Directory -Force -Path (Join-Path $rawDir 'a') | Out-Null
     foreach ($n in 'a/profile.nsys-rep', 'a/profile.jsonl', 'a/profile.sqlite', 'a/x.qdstrm', 'a/frames.jsonl', 'a/read.txt', 'a/occupancy.json', 'a/power.csv') { Set-Content -LiteralPath (Join-Path $rawDir $n) 'x' -NoNewline }
     $gone = @(Remove-CaptureRaw -Dir $rawDir)

@@ -586,9 +586,140 @@ main, tip, tip, main, both copied out and on one scratch `--ddc` root after a fl
 it (the card 3 to 5 % busy before each, 411 to 418 W in flight): the pass's median 0.784, 0.771,
 0.779 and 0.783 ms, the first repeat's mean 1.002, 0.987, 0.996 and 0.978, and all four in the
 state. So a session's state that main's binary shared passed the limit, as "Between sessions it is
-not" above says one would, and the merge past it was the owner's, by hand. What the step lacks is
-what the budgets have: a pair against the kept binary before an over is read (T327). What the two
-runs and the state are is R341's.
+not" above says one would, and the merge past it was the owner's, by hand. What the step lacked is
+what the budgets have: a pair against the kept binary before an over is read (T327, next section).
+What the two runs and the state are is R341's.
+
+### An over judged by a pair
+
+**With `-BudgetPrevious`, a flight over its limits is flown again as a pair against the kept binary**
+(roadmap T327; `tools/gpu-pass-metrics.ps1 gate -Previous`, which the gate passes the same folder the
+budgets pair against). Only an over: a flight within its limits, or one that recorded nothing, flies
+nothing more, and a gate without the flag behaves exactly as before.
+
+- **What is flown**: the budgets' pair ([ADR-0085](../adr/0085-a-busy-budget-run-is-judged-by-a-pair.md),
+  `Get-PairFlights`): one unjudged warm-up flight of the kept binary, then kept, tip, tip, kept. Each
+  is a `record` of its own under its own GPU lock with the gate flight's settings, warm-up frames,
+  capture window and quiet check, after the step's bounded wait for a quiet machine, and each but
+  the warm-up is `read` by starts. **The profiler is on every side**, so a capture's own cost (53 to
+  78 W and up to 2 % of a frame on the forest) is in both sides and never one side's; the gate's own
+  flight is not a side, as the budgets' front flight is not. Every side is given the tree's
+  derived-data root (`--ddc <tree>/ddc`): a binary copied out of its checkout finds none and decodes
+  its textures ([bench](../subsystems/bench.md), "a pairing that lied"). Each flight's folder is
+  `<id>/pair/<flight>`, its raw files deleted as the gate flight's are.
+- **What it judges**: the limits' own lines, each flight's table read as `Test-OccupancyLimits` reads
+  it (`Get-OccupancyLines`): the frame's milliseconds, each limited zone's milliseconds (the window's
+  mean), and its SM issue and warps in flight (the window's median share), a share over only in a
+  zone past its milliseconds. Each flight is an upper bound, so **a line under its limit in either tip
+  flight is under it**, and a pair with no line over in both tip flights is `pass`. Each line over in
+  both is the budgets' `Get-PairLineState` at the budget file's own floor, `tolerance.pair.gpu.median`
+  (3 % + 0.02 ms of the kept binary's mean): `unsteady` when the two kept flights or the two tip
+  flights differ by more than the floor, `dearer` when steady and the tip's mean is over the kept
+  one's by more than it, `within` otherwise, and `unpaired` for a share, since the file holds no
+  floor for one (its difference is still said). Any dearer line is `pair-over`; else any unsteady or
+  unpaired is `busy`; else `paired`. **A chain of pairs has an end**: a kept binary whose flight
+  already rests on `tolerance.pair.chain_most` (3) pairs in a row pairs nothing more (`busy`, saying
+  so). The chain rides in the budgets' map as `occupancy:<id>` (`Merge-OccupancyPairChains`), so
+  `tools/after-gate.ps1` keeps it in `kept.json` with the budgets' own and needs no change; a flight
+  the pair completed (`paired`) is one more than the kept binary's, a flight within its limits by
+  itself is not named. A pair whose flights recorded no table, or flew in more than one session
+  state, is `busy`, saying which.
+- **"Not the change's", by hand**: for each line over in both tip flights, take the two kept and two
+  tip numbers from `<id>/pair/<flight>/occupancy.json`; the floor is `f = 0.03 × (k1 + k2) / 2 + 0.02`
+  ms; the pair is steady when `|k1 - k2| <= f` and `|t1 - t2| <= f`, and the over is not the change's
+  when it is steady and `(t1 + t2) / 2 - (k1 + k2) / 2 <= f`.
+- **The states are the budgets' pair's, and no new one** (`Resolve-OccupancyPairState`): what a pair
+  settles decides the column, `pass` and `paired` green and `pair-over` red (a steady pair says the
+  tip costs more, on a quiet flight or a busy one); what it cannot settle (`busy`) leaves the state
+  the limit gave the gate's flight, red over a quiet flight and inconclusive over a busy one. The
+  kept binary is read as the budgets read it (`Read-KeptBinary`): its `kept.json`, its budgets
+  decided green, its `engine-view` the bytes the record names; one that is not a reference flies
+  nothing, leaves the limit's state and says why. `kept.json` records no occupancy state, so a binary
+  merged by hand past an occupancy red (batch 88's) is a reference; refusing it would need
+  `tools/after-gate.ps1` to record that state.
+- **The verdict**: each paired entry's `pair` holds `against` (the kept binary as `Read-KeptBinary`
+  says it), `kept_sha256`, `verdict`, `why`, `chain`, `rows` (line, statistic, the kept and tip
+  numbers, the difference, the floor, the state), `flights` (each flight's state, why, session,
+  quiet wait and raw files deleted), `state_before` and `state`; the step's `pair_chains` names the
+  flights a pair completed. The console prints `OCCUPANCY <id> pair against <the kept binary>:
+  <verdict>, the column <state> (the limit read <state>); <why>` and one `OCCUPANCY <id> pair:` line a
+  row, `<line> <stat> previous <k1>, <k2>; tip <t1>, <t2>; tip - previous <d>, floor <f>: <state>`.
+- **What it costs**: on an over only, five records and four reads beside the gate's own, about 13
+  minutes on T260's figures (a record about 40 s under its lock, a read 118 to 164 s off the card),
+  plus each flight's wait for the lock and for a quiet machine.
+
+**The proof** (2026-12-08, 20:15 to 20:32, the step driven end to end through the tool with both
+sides batch 88's kept binary, copied out twice, and a scratch copy of the budget file holding
+`accumulate` to 0.5 ms with no share limit, so that the flight was over and the pair flew; the
+committed limits did not move). The gate's flight read `accumulate` at 1.030 ms on a machine its
+summary called busy (others' CPU 28 % at the start, 36 % at the end), so the limit read
+inconclusive; the pair read `paired` and the column green: `accumulate ms: previous 1.076, 1.061;
+tip 1.078, 1.036; tip - previous -0.012, floor 0.052: within`. All five flights flew unlocked and
+in R341's state (the pass at 1.04 to 1.08 ms, issue 39 to 40 %), the board at a median of 415 to 430 W
+and 98 to 99 % busy. The step took 978 s: the gate's flight 51 s to record and 138 s to read, the
+pair about 13 minutes; the six captures' raw files (902 MB) were deleted and none was left. **Read
+again against the committed limits**, the same tables say something else: the gate's flight is
+green (1.030 under 1.034, its issue of 40 % named as a fall), and the pair, both of whose tip flights
+are over (1.078 and 1.036, issue 39 and 40 % under 41), is `busy`: its milliseconds within, its issue
+`unpaired`. So a quiet flight in the state b88's red was in would most likely keep its red under the
+built form, by the share's want of a floor (point 4 below), with the pair's milliseconds saying the
+binary did not move.
+
+Held by `tools.gpu_pass_metrics` (the lines a pair reads; `pass`, `paired`, `pair-over`, unsteady, a
+share unpaired, the chain's end, a flight with no table, two session states, no floor; three kept
+folders that are no reference, each leaving the limit's state) and `tools.gate`'s unit part (the
+pair's console lines under a comma culture, the chains' ride in the budgets' map).
+
+### What the owner decides about the pair
+
+The step above follows the budgets' pair wherever the budgets have a rule. Four points it needed a
+rule they do not have, or have the other way; each is written here with what it would have said of
+gates b85 to b88 (their `occupancy.json` and frame records, read on 2026-12-08), and the built form is
+named.
+
+1. **A quiet over is paired** (built, as T327 asks). [ADR-0085](../adr/0085-a-busy-budget-run-is-judged-by-a-pair.md)
+   decision 2 keeps the budgets' quiet over red whatever the pair, because an absolute budget is what
+   a quiet flight is held to. The occupancy's limits are not that: they sit a tenth past the slowest
+   of seven flights over three sessions, and one binary read every pass 8 to 19 % slower in one
+   session than another ("The limit per pass"), so a quiet over cannot tell a session's state from a
+   binary's. The guard against a drift that each pair passes is the chain's end. The other form pairs
+   only an inconclusive over: gate b88 would have stayed red. The built form would have flown its pair
+   (not flown on b88's binaries); the four flights the coordinator flew that hour without the
+   profiler read `accumulate`'s first repeat at 1.002, 0.987, 0.996 and 0.978 ms, under the 1.034
+   limit, which would be `pass`, but the proof's four judged flights under the profiler in the same
+   state (below) read 1.036 to 1.078 with issue under its limit, which is `busy` and keeps the red. b85 to b87 were within their
+   limits and would have flown no pair under either form. The switch is one condition in the gate
+   action (`$e.limits.state -in 'red', 'inconclusive'`).
+2. **A pair that cannot settle leaves the limit's state** (built). Red stays red, inconclusive stays
+   inconclusive: the budgets' unsettled pair is likewise the state the run had without it. The row's
+   wording asked for inconclusive when the kept binary cannot stand; that would turn a quiet over with
+   no reference from the gate's red into a column that holds nothing, unless the column were given a
+   place among the gate's `states`, which it has never had. Either way the merge is the owner's.
+3. **The window's mean against the flight's median.** The limits judge the window's mean, which
+   R341's slow frames move while the median stands. Over the six gate flights (one not quiet, b86b):
+
+   gate | quiet | `accumulate` mean / median | `gi fold` mean / median | the frame mean / median | mean form | median form, today's limits
+   ---|---|---|---|---|---|---
+   b85 | yes | 0.769 / 0.765 | 0.101 / 0.149 | 4.068 / 3.878 | green | red: `gi fold`
+   b85b | yes | 1.011 / 0.768 | 0.118 / 0.160 | 4.683 / 4.414 | green | red: `gi fold`
+   b86 | yes | 0.968 / 0.775 | 0.112 / 0.181 | 4.466 / 3.939 | green | red: `gi fold`
+   b86b | no | 0.973 / 0.764 | 0.113 / 0.155 | 4.474 / 4.212 | green | inconclusive: `gi fold`
+   b87 | yes | 0.910 / 0.776 | 0.107 / 0.179 | 4.237 / 3.924 | green | red: `gi fold`
+   b88 | yes | 1.040 / 0.779 | 0.116 / 0.182 | 4.676 / 4.341 | **red: `accumulate`** | red: `gi fold`
+
+   The mean is the read's (the zone's time in the 8 s window over the window's frames); the median is
+   the engine's own timer per frame over the flight's 4,323 records, since the records do not mark
+   the window's frames. They are two instruments: on `gi fold` the timer reads 0.04 to 0.07 ms above
+   the read on every gate, so **the median form cannot use today's limits** (all six over `gi fold`'s
+   0.132), and needs limits taken on its own figure, which moves a limit and is the owner's. On
+   `accumulate` alone the median held 0.764 to 0.779 ms over the six (0.015 ms apart) where the mean
+   moved 0.769 to 1.040 (0.271), so a median form would have been green at every gate on that pass;
+   the median would also stop seeing a regression that slows only some frames. Built: the mean,
+   unchanged, and the pair reads it too.
+4. **A share has no pair floor.** A share line over in both tip flights is `unpaired`, so a pair
+   cannot settle an over that carries one (b88's carried two: issue 39 % under 41, warps 41 % under
+   42). A floor from the within-session spread ("Within one session the floor is narrow": three
+   points in issue and warps over three quiet flights) would be a new tolerance, the owner's.
 
 The budgets' watts are a recorded column too (T259): `budgets.board_power` carries each run's
 `BoardPower` block from the flight's `report.json` (the end flight's for the runs flown again),

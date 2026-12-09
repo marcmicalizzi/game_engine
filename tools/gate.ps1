@@ -23,7 +23,8 @@
        earlier verdict when the release engine-view and everything they read are the same bytes,
        else flown; then the card's occupancy by pass (T260: the budget file's occupancy flights
        under Nsight, read by starts, a column of the verdict red only for a pass past its limit on a quiet machine (T262), its raw
-       capture files deleted; -Skip occupancy leaves it out); then the Linux leg (the three containers, one after another) started beside
+       capture files deleted; with -BudgetPrevious an over is flown again as a pair against the kept binary, whose
+       settled reading decides the column, T327; -Skip occupancy leaves it out); then the Linux leg (the three containers, one after another) started beside
        everything below, and the other three Windows builds (configured if the preset has no build
        tree, three attempts each, each after a short wait for memory to spare);
     4. the suites in two waves through the tree's own `tools/dev.ps1 test`, `-Jobs` each:
@@ -494,7 +495,8 @@ function Invoke-Occupancy {
   # it has the same quiet minutes; the budget file's occupancy flights flown once more under Nsight by
   # `tools/gpu-pass-metrics.ps1 gate`, which takes the GPU lock a flight itself as the budgets do, and
   # read by the zones' starts. **A recorded column that decides only through its limits** (T262): no
-  # state among `states`, red (the gate's red) only for a pass past its limit on a quiet machine, never
+  # state among `states`, red (the gate's red) only for a pass past its limit on a quiet machine that a
+  # pair against the kept binary did not settle, or for a pair that found the tip dearer (T327), never
   # the gate's inconclusive; a flight that did not record says why in its entry. The gate then sweeps the step's
   # folder for raw capture files the step did not delete and deletes them, naming each.
   # -NotFlown: the budgets were not flown (skipped, or the release build failed), so neither is this
@@ -514,7 +516,10 @@ function Invoke-Occupancy {
   # a gate that died here would leave no verdict for a step that decides nothing (T260's read).
   try {
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    $code = Start-GateProcess -Script $tool -Arguments @('gate', '-Out', $out, '-Preset', 'msvc-release') -Log (Join-Path $Logs "$Batch-occupancy.log") -WorkingDirectory $Root
+    # With -BudgetPrevious, a flight over its limits is flown again as a pair against the binary the
+    # last merge kept (T327; docs/ci/gate.md, "An over judged by a pair"), the folder the budgets pair against.
+    $stepArgs = @('gate', '-Out', $out, '-Preset', 'msvc-release') + $(if ($BudgetPrevious) { @('-Previous', $BudgetPrevious) } else { @() })
+    $code = Start-GateProcess -Script $tool -Arguments $stepArgs -Log (Join-Path $Logs "$Batch-occupancy.log") -WorkingDirectory $Root
     $seconds = [math]::Round($clock.Elapsed.TotalSeconds, 1)
     $file = Join-Path $out 'occupancy.json'
     $occ = $null
@@ -527,11 +532,16 @@ function Invoke-Occupancy {
     $record = [ordered]@{ recorded = $(if ($occ) { 'yes' } else { 'not run' }); state = $state; exit = $code; seconds = $seconds; out = $out
                           why = $(if ($occ) { '' } else { "the step exited $code and wrote no occupancy.json (its log: $(Join-Path $Logs "$Batch-occupancy.log"))" })
                           entries = $(if ($occ) { @($occ.entries) } else { @() })
+                          pair_chains = $(if ($occ -and $occ.PSObject.Properties['pair_chains'] -and $occ.pair_chains) { $occ.pair_chains } else { [ordered]@{} })
                           raw_left_by_the_step = @($left | ForEach-Object { [ordered]@{ name = $_.Name; bytes = $_.Bytes; deleted = -not $_.Left; error = $_.Left } }) }
     $script:result.occupancy = $record
     if ($occ) { Format-OccupancyLines $occ } else { "OCCUPANCY not run: $($record.why)" }
     foreach ($l in $left) { "OCCUPANCY raw file left by the step: $($l.Name) ($($l.Bytes) bytes), $(if ($l.Left) { "NOT deleted: $($l.Left)" } else { 'deleted by the gate' })" }
-    if ($state -eq 'red') { $red.Add('occupancy'); "OCCUPANCY RED: a pass past its limit on a quiet machine $(Stamp)" }
+    if ($state -eq 'red') {
+      $red.Add('occupancy')
+      $byPair = $occ -and @($occ.entries | Where-Object { $_.PSObject.Properties['pair'] -and $_.pair -and $_.pair.verdict -eq 'pair-over' }).Count
+      "OCCUPANCY RED: $(if ($byPair) { 'a steady pair says a pass costs the tip more than the kept binary' } else { 'a pass past its limit on a quiet machine' }) $(Stamp)"
+    }
     "OCCUPANCY done in $seconds s ($(switch ($state) { 'red' { 'red' } 'inconclusive' { 'over beside a busy machine: inconclusive, holds nothing' } 'green' { 'within its limits' } default { 'recorded, no limit judged' } })) $(Stamp)"
   } catch {
     $why = "the step threw: $($_.Exception.Message)"
@@ -768,6 +778,12 @@ foreach ($n in $result.no_verdict) { $red.Add("no verdict: $n") }
 
 # Each step's state and the verdict it comes from (T220): what a follow-up reads to know what is left
 # to complete, and the folded verdict's record of where every green came from.
+# The occupancy's chains of pairs ride in the budgets' map as `occupancy:<id>` (T327;
+# Merge-OccupancyPairChains), so the kept binary's kept.json carries them to the next gate's pair.
+if ($result.Contains('budgets') -and $result.budgets -is [System.Collections.IDictionary] -and $result.Contains('occupancy')) {
+  $merged = Merge-OccupancyPairChains -Chains $(if ($result.budgets.Contains('pair_chains')) { $result.budgets['pair_chains'] } else { $null }) -Occupancy $result['occupancy']
+  if ($null -ne $merged) { $result.budgets['pair_chains'] = $merged }
+}
 $st = $result.states
 $own = [ordered]@{ verdict = $verdictPath; batch = $Batch; started = $result.started; ended = '' }
 function Set-State([string]$step, [string]$state, [switch]$Kept, [switch]$AndOwn) {

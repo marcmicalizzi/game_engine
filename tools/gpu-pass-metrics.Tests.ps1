@@ -518,6 +518,77 @@ try {
   }
   Test-That 'the gate action judges by the flight''s own summary, never the wrapper''s CPU stamps (T276)' { $src = Get-Content $tool -Raw; $src.Contains('$qf = Get-FlightQuiet -FramesFile (Join-Path $dir ''frames.jsonl'')') -and $src -notmatch 'Get-FlightBusy|max_cpu_pct' }
 
+  # T327: an over judged by a pair against the kept binary, on tables: the budgets' rule (ADR-0085)
+  # over the occupancy's lines, at the budget file's own pair floor. The functions are the tool's own.
+  foreach ($n in 'Get-OccupancyLines', 'Test-OccupancyPair', 'Resolve-OccupancyPairState', 'Format-OccupancyPairRow', 'Invoke-OccupancyPair') {
+    $fn = $ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq $n }, $true) | Select-Object -First 1
+    Invoke-Expression $fn.Extent.Text
+  }
+  $floor = (Get-Content -LiteralPath $budgetFile -Raw | ConvertFrom-Json).tolerance.pair.gpu.median
+  $t = { param([double]$resolve, [double]$issue = 25) & $occOf 4.6 @(@('resolve', $resolve, $issue, 20), @('trace', 0.72, 10, 49)) }
+  $ln = @(Get-OccupancyLines -Occupancy (& $t 2.1 18) -Limits $lim)
+  Test-That 'a pair reads the limits'' lines: the frame and each zone''s ms, a share over only in a zone past its ms (T327)' {
+    (@($ln | ForEach-Object { '{0}/{1}={2}{3}' -f $_.Line, $_.Stat, $_.Value, $(if ($_.Over) { '!' } else { '' }) }) -join ' ') -eq
+      'the frame/ms=4.6 resolve/ms=2.1! resolve/issue=18! resolve/warps=20 trace/ms=0.72 trace/issue=10 trace/warps=49'
+  }
+  $j = Test-OccupancyPair -Limits $lim -Kept @((& $t 2.08), (& $t 2.09)) -Tip @((& $t 1.95), (& $t 2.11)) -Floor $floor
+  Test-That 'a line under its limit in either tip flight of the pair is under it: pass, the column green from red (T327)' {
+    $j.verdict -eq 'pass' -and @($j.rows).Count -eq 0 -and (Resolve-OccupancyPairState -Before 'red' -Verdict $j.verdict) -eq 'green'
+  }
+  $j = Test-OccupancyPair -Limits $lim -Kept @((& $t 2.08), (& $t 2.09)) -Tip @((& $t 2.10), (& $t 2.11)) -Floor $floor -Chain 1 -ChainMost 3
+  Test-That 'over in both, steady, the tip within the floor of the kept binary: paired, green, the row side by side at 3 % + 0.02 ms (T327)' {
+    $j.verdict -eq 'paired' -and (Resolve-OccupancyPairState -Before 'red' -Verdict $j.verdict) -eq 'green' -and @($j.rows).Count -eq 1 -and
+      (Format-OccupancyPairRow $j.rows[0]) -eq 'resolve ms: previous 2.080, 2.090; tip 2.100, 2.110; tip - previous 0.020, floor 0.083: within'
+  }
+  $j = Test-OccupancyPair -Limits $lim -Kept @((& $t 1.90), (& $t 1.91)) -Tip @((& $t 2.10), (& $t 2.11)) -Floor $floor
+  Test-That 'steady and the tip dearer than the floor: pair-over, red even from a busy over''s inconclusive (T327)' {
+    $j.verdict -eq 'pair-over' -and (Resolve-OccupancyPairState -Before 'inconclusive' -Verdict $j.verdict) -eq 'red' -and $j.rows[0].State -eq 'dearer' -and
+      (Format-OccupancyPairRow $j.rows[0]) -eq 'resolve ms: previous 1.900, 1.910; tip 2.100, 2.110; tip - previous 0.200, floor 0.077: dearer'
+  }
+  $j = Test-OccupancyPair -Limits $lim -Kept @((& $t 1.90), (& $t 2.10)) -Tip @((& $t 2.10), (& $t 2.11)) -Floor $floor
+  Test-That 'the kept binary''s two flights apart by more than the floor: unsteady, busy, and the limit''s state stands (T327)' {
+    $j.verdict -eq 'busy' -and $j.why -eq 'the pair cannot settle it: resolve ms unsteady' -and (Resolve-OccupancyPairState -Before 'red' -Verdict $j.verdict) -eq 'red' -and
+      (Resolve-OccupancyPairState -Before 'inconclusive' -Verdict $j.verdict) -eq 'inconclusive'
+  }
+  $j = Test-OccupancyPair -Limits $lim -Kept @((& $t 2.08 18), (& $t 2.09 18)) -Tip @((& $t 2.10 18), (& $t 2.11 17)) -Floor $floor
+  Test-That 'a share has no floor in the budget file: unpaired, its difference said, so the pair cannot settle it (T327)' {
+    $j.verdict -eq 'busy' -and $j.why -eq 'the pair cannot settle it: resolve issue unpaired' -and
+      (Format-OccupancyPairRow @($j.rows | Where-Object { $_.Stat -eq 'issue' })[0]) -eq 'resolve issue: previous 18.000, 18.000; tip 18.000, 17.000; tip - previous -0.500, floor n/a: unpaired'
+  }
+  $j = Test-OccupancyPair -Limits $lim -Kept @((& $t 2.08), (& $t 2.09)) -Tip @((& $t 2.10), (& $t 2.11)) -Floor $floor -Chain 3 -ChainMost 3
+  Test-That 'a chain of pairs has an end: a kept binary resting on chain_most pairs pairs nothing more, busy, saying so (T327)' {
+    $j.verdict -eq 'busy' -and $j.why -match 'rests on 3 pairs in a row, the chain''s end \(tolerance\.pair\.chain_most 3\)' -and $j.rows[0].State -eq 'within'
+  }
+  $j = Test-OccupancyPair -Limits $lim -Kept @((& $t 2.08), $null) -Tip @((& $t 2.10), $null) -Floor $floor
+  $j2 = Test-OccupancyPair -Limits $lim -Kept @((& $t 2.08), (& $t 2.09)) -Tip @((& $t 2.10), (& $t 2.11)) -Floor $floor -Sessions @('unlocked', 'unlocked', 'locked', 'unlocked')
+  $j3 = Test-OccupancyPair -Limits $lim -Kept @((& $t 2.08), (& $t 2.09)) -Tip @((& $t 2.10), (& $t 2.11)) -Floor $null
+  Test-That 'a pair not read: a flight with no table, flights in two session states, no floor in the budget file: busy, saying which (T327)' {
+    $j.verdict -eq 'busy' -and $j.why -eq 'the pair is not read: previous-2, tip-2 recorded no table' -and
+      $j2.verdict -eq 'busy' -and $j2.why -eq 'the pair is not read: its flights'' session states are unlocked, unlocked, locked, unlocked, not one known state' -and
+      $j3.verdict -eq 'busy' -and $j3.rows[0].State -eq 'unpaired'
+  }
+  # The kept binary is read as the budgets read it (Read-KeptBinary): no record, a record whose budgets
+  # were not green, an engine-view that is not the bytes it names; none flies anything, each leaves the
+  # limit's state and says why.
+  $kd = Join-Path $root 'kept'; New-Item -ItemType Directory -Force $kd | Out-Null
+  [IO.File]::WriteAllBytes((Join-Path $kd 'engine-view.exe'), [byte[]](1, 2, 3))
+  $sha = (Get-FileHash -LiteralPath (Join-Path $kd 'engine-view.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+  $pNone = Invoke-OccupancyPair -Id 'o' -Dir (Join-Path $root 'pair-none') -Before 'red' -KeptDir $kd
+  Set-Content -LiteralPath (Join-Path $kd 'kept.json') ('{"format":"engine.kept-binary.v1","commit":"abc","batch":"b0","engine_view_sha256":"' + $sha + '","budgets":{"state":"red","rests_on":["front"],"pair_chains":{}}}')
+  $pRed = Invoke-OccupancyPair -Id 'o' -Dir (Join-Path $root 'pair-red') -Before 'red' -KeptDir $kd
+  Set-Content -LiteralPath (Join-Path $kd 'kept.json') ('{"format":"engine.kept-binary.v1","commit":"abc","batch":"b0","engine_view_sha256":"00' + $sha.Substring(2) + '","budgets":{"state":"green","rests_on":["front"],"pair_chains":{}}}')
+  $pSha = Invoke-OccupancyPair -Id 'o' -Dir (Join-Path $root 'pair-sha') -Before 'inconclusive' -KeptDir $kd
+  Test-That 'a kept binary that is no reference flies nothing and leaves the limit''s state, saying why (T327)' {
+    $pNone.state -eq 'red' -and $pNone.verdict -eq 'busy' -and $pNone.why -match '^not paired: no kept\.json in ' -and @($pNone.flights).Count -eq 0 -and
+      $pRed.state -eq 'red' -and $pRed.why -match "had budgets 'red', not green" -and
+      $pSha.state -eq 'inconclusive' -and $pSha.why -match 'not the 00' -and -not (Test-Path -LiteralPath (Join-Path $root 'pair-red'))
+  }
+  Test-That 'the gate action pairs an over, and only an over, against -Previous, and its chains count only what a pair completed (T327)' {
+    $src = Get-Content $tool -Raw
+    $src.Contains("if (`$Previous -and `$e.limits.state -in 'red', 'inconclusive') {") -and $src.Contains("`$e.pair.verdict -eq 'paired' -and `$e.pair.state -eq 'green'") -and
+      $src.Contains("`$r.EngineArgs = @(`$Rec.EngineArgs) + @('--ddc', (Join-Path `$Repo 'ddc'))")
+  }
+
   Test-That 'record reads the summary with it, never Get-Content -Tail (T267)' { $src = Get-Content $tool -Raw; $src -match '\(Read-LastLine -Path "\$Out\\frames\.jsonl"\)\.Line' -and $src -notmatch 'frames\.jsonl"\s+-Tail' }
 }
 finally {

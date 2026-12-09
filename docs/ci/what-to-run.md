@@ -59,11 +59,24 @@ last use and the pool's total; a new slot's first build is whole, from the compi
 | `slot.ps1 list` | each slot's path, HEAD, branch or detached, dirty count, its build directories with the time of the newest file under each (its last use), size and file count, and its owner; then the pool's total |
 | `slot.ps1 add -Slot 11 [-To <sha\|main>]` | `git worktree add --detach` at the commit in the slots directory; refuses a slot that exists and an unknown commit; no build: warm it |
 | `slot.ps1 claim -Slot 2 -Owner S100` / `release -Slot 2` | writes or removes `build/slot-owner.json` (owner, time, branch; git-ignored with `build/`); a second owner is refused |
-| `slot.ps1 reset -Slot 2 [-To <sha\|main>] [-Force]` | `git checkout --detach`, `build/` left in place; refuses a dirty tree, a process whose executable is under the slot (best effort: a compiler, a test run, an engine binary), and a claimed slot unless `-Force` |
+| `slot.ps1 reset -Slot 2 [-To <sha\|main>] [-Force]` | `git checkout --detach`, `build/` left in place; refuses a dirty tree, a process at work in the slot (below), and a claimed slot unless `-Force` |
 | `slot.ps1 warm -Slot 2 [-Preset msvc-debug,msvc-release] [-Base <sha>]` | `tools/dev.ps1 build` for each preset inside the slot, `-Affected -Base` when a base is given; honours `CMAKE_BUILD_PARALLEL_LEVEL` |
 
 `tools/slot.Tests.ps1` (CTest `tools.slot`) drives every command over a throwaway repository with two
-worktrees (and a third that `add` makes), including the refusals. A slot is not an agent's own checkout to leave dirty: whoever
+worktrees (and a third that `add` makes), including the refusals.
+
+**What `reset` sees of a build** (T323, batch 89). It asked only for a process whose executable lives
+under the slot, which finds a test run and an engine binary but no build: MSVC's `cl` and `link`,
+`ninja`, `cmake` and `ccache` live outside every slot. Now a process is the slot's when its executable
+is under the slot, when its command line names the slot's folder (`dev.ps1`'s pwsh, a lock tool's run
+with `-Cwd <slot>`, `cmake --build <slot>/build/...`, `cl` or `ccache` with a source under the slot),
+or when such a process started it at any depth (a child that started before its parent is a reused
+id and is not counted); the process asking and everything that started it are left out, since the
+shell that runs `reset` may name the slot itself. The refusal says which and why. **It cannot see a
+process's working directory**, which Windows keeps in that process's own memory: a build typed at a
+prompt that changed into the slot, whose command line names nothing under it, is not found, and
+neither is a process whose command line the caller may not read. The rule is held on a table of
+processes in `tools.slot` (`Select-ProcessesUnder`). A slot is not an agent's own checkout to leave dirty: whoever
 finishes commits or abandons the branch, and the coordinator releases and resets the slot.
 
 What it saves, measured on 2026-11-08 (host i9-10980XE, 36 threads, `CMAKE_BUILD_PARALLEL_LEVEL=4`,

@@ -119,20 +119,73 @@ function Read-Marker([string]$path) {
   try { return Get-Content -Raw -LiteralPath $m | ConvertFrom-Json } catch { return [pscustomobject]@{ owner = '(unreadable marker)'; time = ''; branch = '' } }
 }
 
-# Best effort: a process whose executable lives under the slot. A shell sitting in the directory
-# has no file open that Windows shows here, so this finds compilers, test runs and engine binaries,
-# which are what a reset would break (LNK1168 for the next build).
+# **Work in a slot, as the machine's process table shows it** (T323; docs/ci/what-to-run.md, "The slot
+# pool"). Until batch 89 this asked only for a process whose executable lives under the slot, and said
+# that found compilers: it found test runs and engine binaries, but MSVC's `cl`, `link`, `ninja`,
+# `cmake` and `ccache` live outside every slot, so a reset or a release beside a running build saw
+# nothing of it. Now a process is the slot's when (1) its executable is under the slot, (2) its command
+# line names the slot's folder (dev.ps1's pwsh, a lock tool's run with `-Cwd`, `cmake --build <slot>/build/...`,
+# `cl` and `ccache` with a source under the slot, `git -C <slot>`), or (3) a process found so started it,
+# at any depth (ninja under cmake under dev.ps1; a child that started before its parent is a reused id,
+# not a child). The process asking, and every process that started it, are never counted: the shell that
+# runs `slot.ps1 reset` may name the slot itself. **What it cannot see**: another process's working
+# directory, which Windows keeps in that process's own memory and no table gives, so a build started by
+# hand inside the slot whose command line names nothing under it, by a shell that names nothing under it
+# either (`ninja` typed at a prompt that `cd`'d there), is not found; nor is a process whose command line
+# the caller may not read (another user's). Returns { Id; Name; Why } a process.
+function Select-ProcessesUnder {
+  param([string]$Path, [object[]]$Table, [int[]]$Exclude = @())
+  $full = ([System.IO.Path]::GetFullPath($Path)).TrimEnd('\', '/')
+  $prefixes = @(($full + '\'), ($full + '/')) | Select-Object -Unique
+  $names = { param([string]$s) if (-not $s) { return $false }; foreach ($p in $prefixes) { if ($s.IndexOf($p, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true } }
+             # The folder itself at the end of an argument (`-Cwd <slot>`, `git -C <slot>`), quoted or not.
+             return [regex]::IsMatch($s, '(?i)' + [regex]::Escape($full) + '[\\/]?(?=["''\s]|$)') }
+  $byId = @{}; foreach ($p in $Table) { $byId[[int]$p.Id] = $p }
+  $why = @{}
+  foreach ($p in $Table) {
+    if ([int]$p.Id -in $Exclude) { continue }
+    $exe = "$($p.Path)"
+    if ($exe -and @($prefixes | Where-Object { $exe.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count) { $why[[int]$p.Id] = 'its executable is under the slot' }
+    elseif (& $names "$($p.CommandLine)") { $why[[int]$p.Id] = 'its command line names the slot' }
+  }
+  # Descendants of what was found, to any depth; a parent id is trusted only when the parent started first.
+  $grew = $true
+  while ($grew) {
+    $grew = $false
+    foreach ($p in $Table) {
+      $id = [int]$p.Id
+      if ($why.ContainsKey($id) -or $id -in $Exclude -or -not $byId.ContainsKey([int]$p.Parent) -or -not $why.ContainsKey([int]$p.Parent) -or [int]$p.Parent -eq $id) { continue }
+      $par = $byId[[int]$p.Parent]
+      if ($p.Started -and $par.Started -and [datetime]$p.Started -lt [datetime]$par.Started) { continue }
+      $why[$id] = "started by $($par.Name) ($($par.Id))"; $grew = $true
+    }
+  }
+  @($Table | Where-Object { $why.ContainsKey([int]$_.Id) } | Sort-Object { [int]$_.Id } | ForEach-Object { [pscustomobject]@{ Id = [int]$_.Id; Name = "$($_.Name)"; Why = $why[[int]$_.Id] } })
+}
+
+# The machine's process table, one read: on Windows Win32_Process (id, parent, executable, command line,
+# start), elsewhere Get-Process. Each field is read once into a plain object: a process that exits
+# between two reads of a script property answers null the second time, and a call on null stopped this
+# script once in a full run (docs/ci/what-to-run.md, "Checks on events, not seconds").
+function Get-ProcessTable {
+  if ($IsWindows) {
+    return @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | ForEach-Object {
+        [pscustomobject]@{ Id = [int]$_.ProcessId; Parent = [int]$_.ParentProcessId; Name = "$($_.Name)"; Path = "$($_.ExecutablePath)"; CommandLine = "$($_.CommandLine)"; Started = $_.CreationDate } })
+  }
+  return @(Get-Process -ErrorAction SilentlyContinue | ForEach-Object {
+      $pp = try { $_.Parent } catch { $null }
+      $st = try { $_.StartTime } catch { $null }
+      [pscustomobject]@{ Id = [int]$_.Id; Parent = $(if ($pp) { [int]$pp.Id } else { 0 }); Name = "$($_.ProcessName)"; Path = "$($_.Path)"; CommandLine = "$($_.CommandLine)"; Started = $st } })
+}
+
 function Get-ProcessesUnder([string]$path) {
-  $prefix = ([System.IO.Path]::GetFullPath($path)).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
-  # Path is read once. It is a script property (`$this.MainModule.FileName`) that asks the process
-  # again on every read, so `$_.Path -and $_.Path.StartsWith(...)` answers null the second time for
-  # a process that exits between the two reads, and the call on null stops this script: on a machine
-  # busy with compilers starting and ending, `reset` failed that way once in a full run and passed
-  # alone (docs/ci/what-to-run.md, "Checks on events, not seconds").
-  @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
-      $exe = $_.Path
-      $exe -and $exe.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)
-    })
+  $table = Get-ProcessTable
+  # This process and every one that started it.
+  $byId = @{}; foreach ($p in $table) { $byId[$p.Id] = $p }
+  $self = [Collections.Generic.List[int]]::new(); $at = $PID
+  while ($at -and $byId.ContainsKey($at) -and -not $self.Contains($at)) { $self.Add($at); $at = [int]$byId[$at].Parent }
+  if (-not $self.Contains($PID)) { $self.Add($PID) }
+  Select-ProcessesUnder -Path $path -Table $table -Exclude $self.ToArray()
 }
 
 function Get-SlotDirs {
@@ -194,7 +247,7 @@ function Invoke-Reset {
   if ($dirty.Count -gt 0) { Stop-Refused "slot-$Slot has $($dirty.Count) uncommitted change(s), first: $($dirty[0])" }
   $busy = Get-ProcessesUnder $path
   if ($busy.Count -gt 0) {
-    $names = ($busy | Select-Object -First 5 | ForEach-Object { "$($_.ProcessName) ($($_.Id))" }) -join ', '
+    $names = ($busy | Select-Object -First 5 | ForEach-Object { "$($_.Name) ($($_.Id): $($_.Why))" }) -join ', '
     Stop-Refused "slot-$Slot has $($busy.Count) running process(es) from under it: $names"
   }
   $rev = Invoke-Git $path @('rev-parse', '--verify', '--quiet', "$To^{commit}")

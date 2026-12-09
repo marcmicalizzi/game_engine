@@ -134,6 +134,32 @@ try {
   Test-That 'list counts the dirty file' { $r.Out.Contains('dirty 1') }
   Invoke-TGit $s2 @('checkout', '--', 'a.txt') | Out-Null
 
+  # T323: a build in a slot is found on a table of processes as the machine gives one: by its
+  # executable, by a command line that names the slot (its folder at an argument's end included), and
+  # by being started by one of those at any depth; a reused parent id, a sibling slot's name, and the
+  # process asking with what started it are not the slot's. The function is the script's own.
+  $slotAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'slot.ps1'), [ref]$null, [ref]$null)
+  Invoke-Expression ($slotAst.FindAll({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Select-ProcessesUnder' }, $true) | Select-Object -First 1).Extent.Text
+  $sep = [IO.Path]::DirectorySeparatorChar; $t0 = [datetime]'2026-12-08T20:00:00'
+  $row = { param([int]$id, [int]$parent, [string]$name, [string]$path, [string]$cmd, [int]$at) [pscustomobject]@{ Id = $id; Parent = $parent; Name = $name; Path = $path; CommandLine = $cmd; Started = $t0.AddSeconds($at) } }
+  $table = @(
+    (& $row 1 900 'pwsh' 'C:\pwsh\pwsh.exe' "pwsh -NoProfile -File $s2$($sep)tools$($sep)dev.ps1 build -Preset msvc-debug" 0),
+    (& $row 2 1 'cmake' 'C:\cmake\bin\cmake.exe' 'cmake --build build/msvc-debug' 1),
+    (& $row 3 2 'ninja' 'C:\cmake\bin\ninja.exe' 'ninja' 2),
+    (& $row 4 3 'cl' 'C:\VS\cl.exe' 'cl /c x.cpp' -5),
+    (& $row 5 901 'ccache' 'C:\ccache\ccache.exe' "ccache cl.exe /c $s2$($sep)core$($sep)base$($sep)x.cpp" 3),
+    (& $row 6 902 'pwsh' 'C:\pwsh\pwsh.exe' "pwsh -File row-lock.ps1 run -Kind build -Cwd $s2" 4),
+    (& $row 7 903 'pwsh' 'C:\pwsh\pwsh.exe' "pwsh -File row-lock.ps1 run -Kind build -Cwd ${s2}0" 4),
+    (& $row 8 904 'pwsh' 'C:\pwsh\pwsh.exe' "pwsh -Command git -C '$s2' status" 5),
+    (& $row 9 8 'pwsh' 'C:\pwsh\pwsh.exe' 'pwsh -File slot.ps1 reset -Slot 2' 6),
+    (& $row 10 905 'engine_view_tests' "$s2$($sep)build$($sep)msvc-debug$($sep)bin$($sep)t.exe" 't.exe' 7),
+    (& $row 11 906 'explorer' 'C:\Windows\explorer.exe' 'explorer.exe' 0))
+  $found = @(Select-ProcessesUnder -Path $s2 -Table $table -Exclude @(9, 8))
+  Test-That 'a build is found by its executable, a command line naming the slot, and what those started; not a reused id, a sibling slot or the asker (T323)' {
+    (@($found | ForEach-Object { '{0}:{1}' -f $_.Id, $_.Why }) -join '|') -eq
+      '1:its command line names the slot|2:started by pwsh (1)|3:started by cmake (2)|5:its command line names the slot|6:its command line names the slot|10:its executable is under the slot'
+  }
+
   # A process whose executable is under the slot: a copy of pwsh sleeping.
   $pwshExe = (Get-Process -Id $PID).Path
   $copy = Join-Path $s2 ('hold' + [IO.Path]::GetExtension($pwshExe))
