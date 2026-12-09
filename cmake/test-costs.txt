@@ -134,6 +134,7 @@ engine_view time_controls_tests.cpp 1  # b91-msvc-debug
 engine_view walk_ground_tests.cpp 1  # b91-msvc-debug
 engine_view wind_controls_tests.cpp 1  # b91-msvc-debug
 engine_view wind_view_tests.cpp 1  # b91-msvc-debug
+gfx water_shading_tests.cpp 63  # R273-msvc-debug-2026-12-09
 gfx ground_detail_tests.cpp 62  # b91-msvc-debug
 gfx sky_balance_tests.cpp 50  # b91-msvc-debug
 gfx terrain_material_tests.cpp 23  # b91-msvc-debug
@@ -155,7 +156,6 @@ gfx light_grid_tests.cpp 2  # b91-msvc-debug
 gfx morph_deform_tests.cpp 2  # b91-msvc-debug
 gfx shading_tests.cpp 2  # b91-msvc-debug
 gfx swapchain_tests.cpp 2  # b91-msvc-debug
-gfx water_shading_tests.cpp 2  # b91-msvc-debug
 gfx adapter_tests.cpp 1  # b91-msvc-debug
 gfx authored_tangent_tests.cpp 1  # b91-msvc-debug
 gfx bindless_tests.cpp 1  # b91-msvc-debug
