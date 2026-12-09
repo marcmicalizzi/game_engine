@@ -1,0 +1,638 @@
+// Tiles that wake and retire (roadmap W253; docs/experiments/water-tiles.md): the reference's form.
+
+#include <systems/water_live/tiles.h>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace engine::water_live {
+
+namespace {
+
+// The edges in `EdgeSide` order, as a Solver's `Edges` names them.
+water_state::Edge& side_kind(water_state::Edges& e, u32 side) noexcept {
+  switch (side) {
+    case k_edge_west: return e.west;
+    case k_edge_east: return e.east;
+    case k_edge_south: return e.south;
+    default: return e.north;
+  }
+}
+
+water_state::Edge side_kind(const water_state::Edges& e, u32 side) noexcept {
+  switch (side) {
+    case k_edge_west: return e.west;
+    case k_edge_east: return e.east;
+    case k_edge_south: return e.south;
+    default: return e.north;
+  }
+}
+
+// A cell's index along one side of a tile: the cells of side `side` of `r`, k from the side's low
+// end.
+void side_cell(const TileRect& r, u32 side, u32 k, u32& x, u32& y) noexcept {
+  switch (side) {
+    case k_edge_west:
+      x = r.x0;
+      y = r.y0 + k;
+      return;
+    case k_edge_east:
+      x = r.x0 + r.nx - 1;
+      y = r.y0 + k;
+      return;
+    case k_edge_south:
+      x = r.x0 + k;
+      y = r.y0;
+      return;
+    default:
+      x = r.x0 + k;
+      y = r.y0 + r.ny - 1;
+      return;
+  }
+}
+
+u32 side_length(const TileRect& r, u32 side) noexcept {
+  return side == k_edge_west || side == k_edge_east ? r.ny : r.nx;
+}
+
+// The velocity rule and the fastest speeds exactly as `water_state::Solver` takes them
+// (velocity_rows, max_speeds and step), so that a step over every tile is the length a Solver over
+// the whole area would take.
+void fold_speed(f64 h, f64 hu, f64 hv, f64& a, f64& b) noexcept {
+  const water_state::Config c{};
+  const bool wet = h >= c.dry_depth_m;
+  const f64 u = wet ? hu / h : 0.0;
+  const f64 v = wet ? hv / h : 0.0;
+  const f64 s = std::sqrt(c.gravity * h);
+  const f64 au = std::fabs(u) + s;
+  const f64 av = std::fabs(v) + s;
+  a = au > a ? au : a;
+  b = av > b ? av : b;
+}
+
+}  // namespace
+
+TiledArea::~TiledArea() = default;
+
+bool TiledArea::create(const DomainDesc& desc, const TileRanges& ranges, std::string* error) {
+  const auto fail = [error](const char* why) {
+    if (error != nullptr) *error = why;
+    return false;
+  };
+  const u32 nx = desc.grid.nx;
+  const u32 ny = desc.grid.ny;
+  const usize cells = usize{nx} * ny;
+  if (nx == 0 || ny == 0 || !(desc.grid.cell_m > 0.0f))
+    return fail("a tiled area needs a grid of at least one cell");
+  if (desc.bed_m.size() != cells || desc.depth_m.size() != cells)
+    return fail("a tiled area's bed and water at tick 0 must cover its grid");
+  if ((!desc.hu_m2s.empty() && desc.hu_m2s.size() != cells) ||
+      (!desc.hv_m2s.empty() && desc.hv_m2s.size() != cells) ||
+      (!desc.source_m_per_s.empty() && desc.source_m_per_s.size() != cells))
+    return fail("a tiled area's momenta and sources must cover its grid or be empty");
+  // The tiles stand on the world's grid of cells: the corner must be on it.
+  const f64 cell = desc.grid.cell_m;
+  const f64 corner[2] = {desc.grid.origin.x / cell, desc.grid.origin.z / cell};
+  u32 offset[2] = {0, 0};
+  for (u32 a = 0; a < 2; ++a) {
+    const f64 whole = std::round(corner[a]);
+    if (std::fabs(corner[a] - whole) > 1e-6)
+      return fail("a tiled area's corner is not on the world's grid of its cells");
+    const f64 m = whole - std::floor(whole / k_tile_cells) * k_tile_cells;
+    offset[a] = static_cast<u32>(m) % k_tile_cells;
+  }
+  desc_ = desc;
+  ranges_ = ranges;
+  nx_ = nx;
+  ny_ = ny;
+  off_x_ = offset[0];
+  off_y_ = offset[1];
+  tiles_x_ = (nx + off_x_ + k_tile_cells - 1) / k_tile_cells;
+  tiles_y_ = (ny + off_y_ + k_tile_cells - 1) / k_tile_cells;
+  tiles_.clear();
+  tiles_.resize(usize{tiles_x_} * tiles_y_);
+  pending_.clear();
+  account_ = {};
+  pages_made_ = 0;
+  return true;
+}
+
+TileRect TiledArea::rect(u32 tile) const noexcept {
+  const u32 tx = tile % tiles_x_;
+  const u32 ty = tile / tiles_x_;
+  const u32 x0 = tx * k_tile_cells > off_x_ ? tx * k_tile_cells - off_x_ : 0;
+  const u32 y0 = ty * k_tile_cells > off_y_ ? ty * k_tile_cells - off_y_ : 0;
+  const u32 x1 = std::min(nx_, (tx + 1) * k_tile_cells - off_x_);
+  const u32 y1 = std::min(ny_, (ty + 1) * k_tile_cells - off_y_);
+  return TileRect{x0, y0, x1 - x0, y1 - y0};
+}
+
+u32 TiledArea::awake_count() const noexcept {
+  u32 n = 0;
+  for (const Tile& t : tiles_)
+    n += t.awake ? 1u : 0u;
+  return n;
+}
+
+u64 TiledArea::page_bytes() const noexcept {
+  return u64{3} * k_tile_cells * k_tile_cells * sizeof(f64);
+}
+
+u64 TiledArea::card_tile_bytes() noexcept {
+  // DeviceStep's per-cell buffers today: two copies of k_state_planes planes, the bed, Manning's n
+  // and the source, in floats; and a record per 16 x 16 workgroup (WaterPartial, 32 bytes).
+  const u64 cells = u64{k_tile_cells} * k_tile_cells;
+  return (2 * u64{k_state_planes} + 3) * cells * sizeof(f32) + (cells / 256) * 32;
+}
+
+i32 TiledArea::neighbour(u32 tile, u32 side) const noexcept {
+  const u32 tx = tile % tiles_x_;
+  const u32 ty = tile / tiles_x_;
+  switch (side) {
+    case k_edge_west: return tx > 0 ? static_cast<i32>(tile - 1) : -1;
+    case k_edge_east: return tx + 1 < tiles_x_ ? static_cast<i32>(tile + 1) : -1;
+    case k_edge_south: return ty > 0 ? static_cast<i32>(tile - tiles_x_) : -1;
+    default: return ty + 1 < tiles_y_ ? static_cast<i32>(tile + tiles_x_) : -1;
+  }
+}
+
+f64 TiledArea::bound_at(u32 i) const noexcept {
+  const f64 e = k_settle_fraction * desc_.depth_m[i];
+  return e > k_settle_floor_m ? e : k_settle_floor_m;
+}
+
+f64 TiledArea::tile_distance(u32 tile, const TileObserver& o) const noexcept {
+  const TileRect r = rect(tile);
+  const f64 cell = desc_.grid.cell_m;
+  const f64 x0 = desc_.grid.origin.x + r.x0 * cell;
+  const f64 x1 = desc_.grid.origin.x + (r.x0 + r.nx) * cell;
+  const f64 z0 = desc_.grid.origin.z + r.y0 * cell;
+  const f64 z1 = desc_.grid.origin.z + (r.y0 + r.ny) * cell;
+  const f64 dx = o.x < x0 ? x0 - o.x : (o.x > x1 ? o.x - x1 : 0.0);
+  const f64 dz = o.z < z0 ? z0 - o.z : (o.z > z1 ? o.z - z1 : 0.0);
+  return std::sqrt(dx * dx + dz * dz);
+}
+
+bool TiledArea::tile_touches(u32 tile, const TileEvent& e) const noexcept {
+  const TileRect r = rect(tile);
+  const f64 cell = desc_.grid.cell_m;
+  const f64 x0 = desc_.grid.origin.x + r.x0 * cell;
+  const f64 x1 = desc_.grid.origin.x + (r.x0 + r.nx) * cell;
+  const f64 z0 = desc_.grid.origin.z + r.y0 * cell;
+  const f64 z1 = desc_.grid.origin.z + (r.y0 + r.ny) * cell;
+  return e.x0 <= x1 && e.x1 >= x0 && e.z0 <= z1 && e.z1 >= z0;
+}
+
+u32 TiledArea::need_margin(f64 world_rate) const noexcept {
+  const f64 m = std::ceil(k_need_margin_cells * (world_rate > 0.0 ? world_rate : 0.0));
+  const f64 most = k_tile_cells;
+  return static_cast<u32>(m < most ? m : most);
+}
+
+f64 TiledArea::depth(u32 x, u32 y) const noexcept {
+  const u32 t = tile_of(x, y);
+  if (!tiles_[t].awake) return desc_.depth_m[y * nx_ + x];
+  const TileRect r = rect(t);
+  return tiles_[t].h[(y - r.y0) * r.nx + (x - r.x0)];
+}
+
+f64 TiledArea::momentum_x(u32 x, u32 y) const noexcept {
+  const u32 t = tile_of(x, y);
+  if (!tiles_[t].awake) return desc_.hu_m2s.empty() ? 0.0 : desc_.hu_m2s[y * nx_ + x];
+  const TileRect r = rect(t);
+  return tiles_[t].hu[(y - r.y0) * r.nx + (x - r.x0)];
+}
+
+f64 TiledArea::momentum_y(u32 x, u32 y) const noexcept {
+  const u32 t = tile_of(x, y);
+  if (!tiles_[t].awake) return desc_.hv_m2s.empty() ? 0.0 : desc_.hv_m2s[y * nx_ + x];
+  const TileRect r = rect(t);
+  return tiles_[t].hv[(y - r.y0) * r.nx + (x - r.x0)];
+}
+
+std::span<f64> TiledArea::page_depth(u32 tile) noexcept {
+  return {tiles_[tile].h.data(), tiles_[tile].h.size()};
+}
+
+f64 TiledArea::volume_m3() const noexcept {
+  const f64 area = f64{desc_.grid.cell_m} * desc_.grid.cell_m;
+  f64 sum = 0.0;
+  for (const Tile& t : tiles_) {
+    if (!t.awake) continue;
+    for (usize i = 0; i < t.h.size(); ++i)
+      sum += t.h[i] * area;
+  }
+  return sum;
+}
+
+void TiledArea::wake(u32 tile, TileWake reason) {
+  Tile& t = tiles_[tile];
+  if (t.awake) return;
+  const TileRect r = rect(tile);
+  const usize n = usize{r.nx} * r.ny;
+  if (t.h.empty()) {  // the pages, made at the first wake and kept (ADR-0081 decision 11)
+    t.h.resize(n);
+    t.hu.resize(n);
+    t.hv.resize(n);
+    ++pages_made_;
+  }
+  const f64 area = f64{desc_.grid.cell_m} * desc_.grid.cell_m;
+  f64 laid = 0.0;
+  for (u32 y = 0; y < r.ny; ++y) {
+    for (u32 x = 0; x < r.nx; ++x) {
+      const u32 i = (r.y0 + y) * nx_ + r.x0 + x;
+      const u32 k = y * r.nx + x;
+      t.h[k] = desc_.depth_m[i];
+      t.hu[k] = desc_.hu_m2s.empty() ? 0.0 : desc_.hu_m2s[i];
+      t.hv[k] = desc_.hv_m2s.empty() ? 0.0 : desc_.hv_m2s[i];
+      laid += t.h[k] * area;
+    }
+  }
+  account_.woken_m3 += laid;
+  t.awake = true;
+  t.reason = reason;
+  t.settled_run = false;
+  t.dirty = true;
+  for (u32 s = 0; s < 4; ++s) {
+    const i32 nb = neighbour(tile, s);
+    if (nb >= 0) tiles_[static_cast<u32>(nb)].dirty = true;
+  }
+  ++account_.wakes;
+  ++account_.wakes_by[static_cast<u32>(reason)];
+}
+
+void TiledArea::retire(u32 tile, bool settled) {
+  Tile& t = tiles_[tile];
+  if (!t.awake) return;
+  const TileRect r = rect(tile);
+  const f64 area = f64{desc_.grid.cell_m} * desc_.grid.cell_m;
+  f64 held = 0.0;
+  f64 over = 0.0;
+  for (u32 y = 0; y < r.ny; ++y) {
+    for (u32 x = 0; x < r.nx; ++x) {
+      const u32 i = (r.y0 + y) * nx_ + r.x0 + x;
+      const f64 h = t.h[y * r.nx + x];
+      held += h * area;
+      over += (h - desc_.depth_m[i]) * area;
+    }
+  }
+  account_.retired_m3 += held;
+  account_.balance_m3 += over;
+  ++account_.retires;
+  ++(settled ? account_.retires_settled : account_.retires_unheld);
+  t.awake = false;
+  t.reason = TileWake::none;
+  t.settled_run = false;
+  t.grid.reset();
+  for (u32 s = 0; s < 4; ++s) {
+    const i32 nb = neighbour(tile, s);
+    if (nb >= 0) tiles_[static_cast<u32>(nb)].dirty = true;
+  }
+}
+
+// W305: a kind per border cell (a run-length list a side) replaces the one kind a side here, and
+// nowhere else. The one kind today covers a halo side's two end cells too, which are the awake
+// neighbour's (docs/experiments/water-tiles.md, "Seams").
+TileEdges TiledArea::tile_edges(u32 tile) const {
+  TileEdges out;
+  const TileRect r = rect(tile);
+  const water_state::Config c{};
+  const f64 cell = desc_.grid.cell_m;
+  for (u32 side = 0; side < 4; ++side) {
+    const i32 nb = neighbour(tile, side);
+    const bool at_area_edge = nb < 0;
+    // Inward along the side's normal: +x at the west side, -x at the east, likewise in y.
+    const f64 inward = side == k_edge_west || side == k_edge_south ? 1.0 : -1.0;
+    const bool along_x = side == k_edge_west || side == k_edge_east;
+    if (!at_area_edge && tiles_[static_cast<u32>(nb)].awake) {
+      out.halo[side] = true;
+      side_kind(out.edges, side) = water_state::Edge::closed;
+      continue;
+    }
+    // The baked answer along the tile's own cells of this side.
+    f64 inflow = 0.0;
+    f64 level = 0.0;
+    f64 froude = 0.0;
+    u32 wet = 0;
+    for (u32 k = 0; k < side_length(r, side); ++k) {
+      u32 x = 0;
+      u32 y = 0;
+      side_cell(r, side, k, x, y);
+      const u32 i = y * nx_ + x;
+      const f64 h = desc_.depth_m[i];
+      if (!(h >= c.dry_depth_m)) continue;
+      const f64 q = along_x ? (desc_.hu_m2s.empty() ? 0.0 : desc_.hu_m2s[i])
+                            : (desc_.hv_m2s.empty() ? 0.0 : desc_.hv_m2s[i]);
+      inflow += inward * q * cell;
+      level += desc_.bed_m[i] + h;
+      const f64 fr = std::fabs(q / h) / std::sqrt(c.gravity * h);
+      froude = fr > froude ? fr : froude;
+      ++wet;
+    }
+    water_state::Edge kind = water_state::Edge::outflow;
+    if (at_area_edge) {
+      out.area_edge[side] = true;
+      kind = side_kind(desc_.edges, side);
+      if (kind == water_state::Edge::flux) {
+        // The tile's share of the area's discharge is the baked answer's across its own cells.
+        if (inflow > 0.0)
+          out.discharge_m3s[side] = inflow;
+        else
+          kind = water_state::Edge::outflow;
+      } else if (kind == water_state::Edge::stage) {
+        out.level_datum_m[side] = desc_.edge_level_m[side] - desc_.grid.origin.y;
+      }
+    } else if (wet > 0) {
+      // A seam with a sleeping tile: W251's edge with the baked answer outside it (decision 4).
+      if (inflow > 0.0) {
+        kind = water_state::Edge::flux;
+        out.discharge_m3s[side] = inflow;
+      } else if (froude > 1.0) {
+        kind = water_state::Edge::open;
+      } else {
+        kind = water_state::Edge::stage;
+        out.level_datum_m[side] = level / wet;
+      }
+    }
+    side_kind(out.edges, side) = kind;
+  }
+  return out;
+}
+
+void TiledArea::make_grid(u32 tile) {
+  Tile& t = tiles_[tile];
+  const TileRect r = rect(tile);
+  t.edges = tile_edges(tile);
+  const u32 hw = t.edges.halo[k_edge_west] ? 1u : 0u;
+  const u32 he = t.edges.halo[k_edge_east] ? 1u : 0u;
+  const u32 hs = t.edges.halo[k_edge_south] ? 1u : 0u;
+  const u32 hn = t.edges.halo[k_edge_north] ? 1u : 0u;
+  t.gx0 = r.x0 - hw;
+  t.gy0 = r.y0 - hs;
+  water_state::Config c;
+  c.nx = r.nx + hw + he;
+  c.ny = r.ny + hs + hn;
+  c.cell_m = desc_.grid.cell_m;
+  c.edges = t.edges.edges;
+  t.grid = std::make_unique<water_state::Solver>(c);
+  const usize n = usize{c.nx} * c.ny;
+  t.bed.resize(n);
+  t.manning.clear();
+  t.source.clear();
+  if (desc_.manning > 0.0) t.manning.resize(n);
+  if (!desc_.source_m_per_s.empty()) t.source.resize(n);
+  for (u32 y = 0; y < c.ny; ++y) {
+    for (u32 x = 0; x < c.nx; ++x) {
+      const u32 k = y * c.nx + x;
+      const u32 ax = t.gx0 + x;
+      const u32 ay = t.gy0 + y;
+      const u32 i = ay * nx_ + ax;
+      t.bed[k] = desc_.bed_m[i];
+      if (!t.manning.empty()) t.manning[k] = desc_.manning;
+      // A source acts on the tile's own cells only: a halo's is its own tile's.
+      if (!t.source.empty()) t.source[k] = tile_of(ax, ay) == tile ? desc_.source_m_per_s[i] : 0.0;
+    }
+  }
+  t.dirty = false;
+}
+
+void TiledArea::load_grid(u32 tile) {
+  Tile& t = tiles_[tile];
+  water_state::Solver& g = *t.grid;
+  const u32 gnx = g.config().nx;
+  const u32 gny = g.config().ny;
+  std::span<f64> h = g.depth();
+  std::span<f64> hu = g.momentum_x();
+  std::span<f64> hv = g.momentum_y();
+  for (u32 y = 0; y < gny; ++y) {
+    for (u32 x = 0; x < gnx; ++x) {
+      const u32 k = y * gnx + x;
+      const u32 ax = t.gx0 + x;
+      const u32 ay = t.gy0 + y;
+      const u32 owner = tile_of(ax, ay);
+      if (owner != tile && !tiles_[owner].awake) {
+        // A halo's corner over a sleeping diagonal tile: read by no cell of this tile.
+        h[k] = 0.0;
+        hu[k] = 0.0;
+        hv[k] = 0.0;
+        continue;
+      }
+      const Tile& o = tiles_[owner];
+      const TileRect r = rect(owner);
+      const u32 j = (ay - r.y0) * r.nx + (ax - r.x0);
+      h[k] = o.h[j];
+      hu[k] = o.hu[j];
+      hv[k] = o.hv[j];
+    }
+  }
+  g.reset_ledger();
+}
+
+f64 TiledArea::substep(f64 max_dt) {
+  for (u32 i = 0; i < tile_count(); ++i)
+    if (tiles_[i].awake && tiles_[i].dirty) make_grid(i);
+  // The fastest speeds over every awake cell, as one Solver over the awake cells takes them.
+  f64 a = 0.0;
+  f64 b = 0.0;
+  for (const Tile& t : tiles_) {
+    if (!t.awake) continue;
+    for (usize k = 0; k < t.h.size(); ++k)
+      fold_speed(t.h[k], t.hu[k], t.hv[k], a, b);
+  }
+  const water_state::Config c{};
+  const f64 speed = a + b;
+  const f64 cell = desc_.grid.cell_m;
+  const f64 stable = speed > 0.0 ? c.cfl * cell / speed : std::numeric_limits<f64>::infinity();
+  f64 dt = stable < max_dt ? stable : max_dt;
+  // Every awake tile takes the same length. A tile whose baked edges' ghosts are faster than the
+  // cells takes a shorter one; the sub-step is then taken again by every tile at that length, from
+  // the pages, which nothing has written yet.
+  for (;;) {
+    bool again = false;
+    for (u32 i = 0; i < tile_count() && !again; ++i) {
+      Tile& t = tiles_[i];
+      if (!t.awake) continue;
+      load_grid(i);
+      water_state::Inputs in;
+      in.bed_m = {t.bed.data(), t.bed.size()};
+      if (!t.manning.empty()) in.manning = {t.manning.data(), t.manning.size()};
+      if (!t.source.empty()) in.source_m_per_s = {t.source.data(), t.source.size()};
+      for (u32 e = 0; e < 4; ++e) {
+        in.edge_discharge_m3_per_s[e] = t.edges.discharge_m3s[e];
+        in.edge_level_m[e] = t.edges.level_datum_m[e];
+      }
+      const f64 taken = t.grid->step(in, dt);
+      if (!(taken > 0.0)) return 0.0;
+      if (taken < dt) {
+        dt = taken;
+        again = true;
+      }
+    }
+    if (!again) break;
+    ++account_.retries;
+  }
+  // The tiles' own cells back into their pages, and their account.
+  for (u32 i = 0; i < tile_count(); ++i) {
+    Tile& t = tiles_[i];
+    if (!t.awake) continue;
+    const TileRect r = rect(i);
+    const water_state::Solver& g = *t.grid;
+    const u32 gnx = g.config().nx;
+    for (u32 y = 0; y < r.ny; ++y) {
+      for (u32 x = 0; x < r.nx; ++x) {
+        const u32 k = (r.y0 + y - t.gy0) * gnx + (r.x0 + x - t.gx0);
+        const u32 j = y * r.nx + x;
+        t.h[j] = g.depth()[k];
+        t.hu[j] = g.momentum_x()[k];
+        t.hv[j] = g.momentum_y()[k];
+      }
+    }
+    const water_state::Ledger& l = g.ledger();
+    account_.source_m3 += l.source_m3;
+    account_.roundoff_m3 += l.roundoff_m3;
+    for (u32 e = 0; e < 4; ++e) {
+      if (t.edges.halo[e]) continue;
+      (t.edges.area_edge[e] ? account_.edge_out_m3 : account_.seam_out_m3) += l.edge_out_m3[e];
+    }
+  }
+  ++account_.substeps;
+  return dt;
+}
+
+u64 TiledArea::advance(f64 duration_s) {
+  if (awake_count() == 0 || !(duration_s > 0.0)) return 0;
+  u64 steps = 0;
+  f64 remaining = duration_s;
+  while (remaining > 0.0) {
+    const f64 dt = substep(remaining);
+    if (!(dt > 0.0)) break;
+    ++steps;
+    if (dt == remaining) break;
+    remaining -= dt;
+  }
+  return steps;
+}
+
+void TiledArea::check(const TileTick& tk) {
+  const water_state::Config c{};
+  const u32 margin = need_margin(tk.world_rate);
+  const f64 cell = desc_.grid.cell_m;
+  const u64 apply_at = tk.tick + k_check_ticks;
+  const auto queued = [this, apply_at](u32 tile, bool to_wake) {
+    for (const Decision& d : pending_)
+      if (d.apply_at == apply_at && d.tile == tile && d.wake == to_wake) return true;
+    return false;
+  };
+  // First every awake tile's reading: whether it stands within the bound, its fastest wave, and the
+  // needs it makes. A neighbour an awake tile needs does not settle at this check; a sleeping one
+  // is woken at apply_at.
+  Vector<u8> within_all(tile_count(), u8{1});
+  Vector<u8> needed(tile_count(), u8{0});
+  Vector<f64> speeds(tile_count(), 0.0);
+  for (u32 i = 0; i < tile_count(); ++i) {
+    Tile& t = tiles_[i];
+    if (!t.awake) continue;
+    const TileRect r = rect(i);
+    bool within = true;
+    f64 a = 0.0;
+    f64 b = 0.0;
+    for (u32 y = 0; y < r.ny; ++y) {
+      for (u32 x = 0; x < r.nx; ++x) {
+        const u32 k = y * r.nx + x;
+        const u32 cell_index = (r.y0 + y) * nx_ + r.x0 + x;
+        const f64 live = t.h[k];
+        const f64 baked = desc_.depth_m[cell_index];
+        fold_speed(live, t.hu[k], t.hv[k], a, b);
+        fold_speed(baked, desc_.hu_m2s.empty() ? 0.0 : desc_.hu_m2s[cell_index],
+                   desc_.hv_m2s.empty() ? 0.0 : desc_.hv_m2s[cell_index], a, b);
+        const bool wet = live >= c.dry_depth_m || baked >= c.dry_depth_m;
+        const f64 over = live - baked;  // the same bed: the levels' difference
+        if (wet && std::fabs(over) > bound_at(cell_index)) within = false;
+        if (!(live >= c.dry_depth_m) || !(over > bound_at(cell_index))) continue;
+        // Need: water over the baked answer within the margin of a seam with a sleeping tile.
+        const u32 from_side[4] = {x, r.nx - 1 - x, y, r.ny - 1 - y};
+        for (u32 s = 0; s < 4; ++s) {
+          if (from_side[s] >= margin) continue;
+          const i32 nb = neighbour(i, s);
+          if (nb < 0) continue;
+          if (tiles_[static_cast<u32>(nb)].awake) {
+            needed[static_cast<u32>(nb)] = 1;
+            continue;
+          }
+          if (!queued(static_cast<u32>(nb), true))
+            pending_.push_back(Decision{apply_at, static_cast<u32>(nb), true});
+        }
+      }
+    }
+    within_all[i] = within ? 1 : 0;
+    speeds[i] = a > b ? a : b;
+  }
+  // Then settling: every wet cell within the bound at two checks a crossing apart.
+  for (u32 i = 0; i < tile_count(); ++i) {
+    Tile& t = tiles_[i];
+    if (!t.awake) continue;
+    const TileRect r = rect(i);
+    if (within_all[i] == 0 || needed[i] != 0) {
+      t.settled_run = false;
+      continue;
+    }
+    if (!t.settled_run) {
+      t.settled_run = true;
+      t.settled_since = tk.tick;
+      continue;
+    }
+    // Two checks a crossing apart: the tile's longer side at its fastest wave, in ticks of this
+    // tick's rate.
+    const f64 speed = speeds[i];
+    u64 crossing = k_check_ticks;
+    if (speed > 0.0 && tk.world_rate > 0.0) {
+      const f64 s = static_cast<f64>(r.nx > r.ny ? r.nx : r.ny) * cell / speed;
+      const f64 ticks = std::ceil(s * 60.0 / tk.world_rate);
+      if (ticks > f64(crossing)) crossing = static_cast<u64>(ticks);
+    }
+    if (tk.tick - t.settled_since >= crossing && !queued(i, false))
+      pending_.push_back(Decision{apply_at, i, false});
+  }
+}
+
+void TiledArea::tick(const TileTick& tk) {
+  // The decisions read at tick - k_check_ticks, in the order they were read. One that arrives late
+  // (the card's form) is applied at the tick it arrives, and counted there.
+  usize kept = 0;
+  for (usize d = 0; d < pending_.size(); ++d) {
+    const Decision dec = pending_[d];
+    if (dec.apply_at > tk.tick) {
+      pending_[kept++] = dec;
+      continue;
+    }
+    Tile& t = tiles_[dec.tile];
+    if (dec.wake) {
+      wake(dec.tile, TileWake::need);
+    } else if (t.awake && !t.held && t.settled_run) {
+      retire(dec.tile, true);
+    }
+  }
+  pending_.resize(kept);
+  // Events wake what they touch, at their own tick.
+  for (const TileEvent& e : tk.events)
+    for (u32 i = 0; i < tile_count(); ++i)
+      if (tile_touches(i, e)) wake(i, TileWake::event);
+  // Observers: within range wakes; beyond range and hysteresis, a tile an observer woke retires,
+  // settled or not.
+  for (u32 i = 0; i < tile_count(); ++i) {
+    f64 nearest = std::numeric_limits<f64>::infinity();
+    for (const TileObserver& o : tk.observers) {
+      const f64 d = tile_distance(i, o);
+      nearest = d < nearest ? d : nearest;
+    }
+    Tile& t = tiles_[i];
+    t.held = nearest <= ranges_.wake_m + ranges_.hysteresis_m;
+    if (nearest <= ranges_.wake_m) wake(i, TileWake::observer);
+    if (t.awake && t.reason == TileWake::observer && !t.held) retire(i, false);
+  }
+  if (tk.length_s > 0.0) advance(tk.length_s);
+  if (tk.tick % k_check_ticks == 0) check(tk);
+}
+
+}  // namespace engine::water_live
