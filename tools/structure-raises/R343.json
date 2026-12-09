@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R343",
+  "reason": "R343 step 1: the separating flight added at the end of section 16 of the frame-waits page (the switch read in the code and the records, eighteen processes over three settings, marks and the answer)",
+  "date": "2026-12-09",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/frame-waits-on-the-card.md": 3994
+  }
+}
