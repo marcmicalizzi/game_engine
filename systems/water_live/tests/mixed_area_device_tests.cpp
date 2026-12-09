@@ -231,14 +231,12 @@ TEST_CASE("water_live: a mixed area's reach settles on its stations on the card"
   CHECK(std::fabs(m.account_m3) <= m.account_bound_m3);
 }
 
-TEST_CASE("water_live: a mixed area's reach passes its stations' discharge once it has settled") {
-  // W311's long form: after an 1800 s settle the critical edge passes the stations' discharge
-  // within W251's 0.5 % at its brink, the account still closed. ENGINE_WATER_LIVE_LONG_CASES=1,
-  // through CTest with a timeout (docs/subsystems/water_live.md, "A mixed area").
-  if (!mixed_long_cases()) {
-    MESSAGE("the long form runs when ENGINE_WATER_LIVE_LONG_CASES is 1");
-    return;
-  }
+// W311's long form: after an 1800 s settle the critical edge passes the stations' discharge within
+// W251's 0.5 % at its brink, the account still closed. Skipped unless ENGINE_WATER_LIVE_LONG_CASES
+// is 1, through CTest so that the part's timeout ends it (docs/subsystems/water_live.md, "A mixed
+// area").
+TEST_CASE("water_live: a mixed area's reach passes its stations' discharge once it has settled" *
+          doctest::skip(!mixed_long_cases())) {
   gfx::Device device;
   if (!water_live_test::open_device(device)) return;
   Measured m;

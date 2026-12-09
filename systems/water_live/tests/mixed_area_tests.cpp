@@ -95,7 +95,8 @@ TEST_CASE("water_live: a mixed area's reach is the stream's live stations, cut a
 
 TEST_CASE("water_live: each reach of a mixed area's list makes its own domain") {
   // W306: a fall's lip half way down the run splits it into two reaches; `mixed_domain` cuts each
-  // from the one list `mixed_reaches` found, and the two domains meet without overlapping.
+  // from the one list `mixed_reaches` found. The two domains do not meet: each is cut at its own end
+  // stations, so the lip's stretch, x from 50 to 51 m, stays baked between them.
   MixedStream s = water_live_test::make_mixed_stream();
   constexpr u32 k_lip = 50;  // the station at x = 50 m
   REQUIRE(s.channel.points[k_lip].x == 50.0);
@@ -125,8 +126,11 @@ TEST_CASE("water_live: each reach of a mixed area's list makes its own domain") 
   CHECK(above.domain.grid.nx == 200u);
   CHECK(below.domain.grid.origin.x == 51.0);
   CHECK(below.domain.grid.nx == 196u);
-  CHECK(above.domain.grid.origin.x + above.domain.grid.nx * MixedStream::k_cell <=
-        below.domain.grid.origin.x);
+  // The baked gap between them is the lip's 1 m stretch exactly: 200 x 0.25 = 50 and 204 x 0.25 =
+  // 51 are exact in binary, and so is their difference.
+  CHECK(below.domain.grid.origin.x -
+            (above.domain.grid.origin.x + above.domain.grid.nx * MixedStream::k_cell) ==
+        1.0);
   // Each start is its own stations' answer, as the whole run's is.
   for (const Made* m : {&above, &below}) {
     CHECK(m->start.wet_cells == m->domain.grid.nx * 14u);
