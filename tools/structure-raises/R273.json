@@ -1,7 +1,7 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R273",
-  "reason": "thin live water drawn as wet ground (R273): the resolve block names the frame slot's live grids and the resolve pass declares their state, each grid names its instance, water material and terrain mesh, the specialization table names bit 23, water.md gains the section that describes it, what its cases hold and what they read on the first device runs of 2026-12-09, and apps.md says what the summary's diagnose word now carries",
+  "reason": "thin live water drawn as wet ground (R273): the resolve block names the frame slot's live grids and the resolve pass declares their state, each grid names its instance, water material and terrain mesh, the specialization table names bit 23, water.md gains the section that describes it, what its cases hold, what they read on both tiers on 2026-12-09, what each fails with its line taken out, what the hollow's resolve costs at 4K and what a baked scene's pipelines read against main's, and apps.md says what the summary's diagnose word now carries",
   "date": "2026-12-09",
   "by": "Marc Micalizzi",
   "deltas": {
@@ -9,6 +9,6 @@
     "renderer.gpu_scene_cpp.lines": 11,
     "page:docs/subsystems/renderer.md": 211,
     "page:docs/subsystems/apps.md": 223,
-    "page:docs/subsystems/water.md": 5932
+    "page:docs/subsystems/water.md": 6988
   }
 }
