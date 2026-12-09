@@ -4210,9 +4210,15 @@ int run_view(int argc, char** argv) {
   stderr_sink.set_min_level(log::Level::Warn);
   log::add_sink(&stderr_sink);
   if (!options.log_spec.empty()) {
-    // With an explicit spec the category levels decide what reaches stderr (T322).
+    // With an explicit spec the category levels decide what reaches stderr (T322); a malformed
+    // one changes nothing and is a usage error.
+    std::string log_error;
+    if (!log::apply_host_level_spec(options.log_spec, log::Level::Warn, &log_error)) {
+      std::fprintf(stderr, "engine-view: --log: %s\n", log_error.c_str());
+      log::remove_sink(&stderr_sink);
+      return k_exit_usage;
+    }
     stderr_sink.set_min_level(log::Level::Trace);
-    (void)log::apply_host_level_spec(options.log_spec, log::Level::Warn);
   }
   // The startup trace from here on, dated from the process's launch (startup.h): before the
   // tunables and the device, so everything that costs time before the first frame is in it.

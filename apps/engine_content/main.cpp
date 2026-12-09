@@ -300,12 +300,19 @@ void print_json(const JsonValue& value) {
 }
 
 // Routes the log to stderr: warnings and above by default, whatever `--log` asks for otherwise.
-void start_logging(log::StreamSink& sink, const std::string& spec) {
+// A malformed spec changes nothing, is named on stderr, and leaves no sink: false, a usage error.
+bool start_logging(log::StreamSink& sink, const std::string& spec) {
   sink.set_min_level(log::Level::Warn);
   log::add_sink(&sink);
-  if (spec.empty()) return;
+  if (spec.empty()) return true;
+  std::string error;
+  if (!log::apply_host_level_spec(spec, log::Level::Warn, &error)) {
+    std::fprintf(stderr, "engine-content: --log: %s\n", error.c_str());
+    log::remove_sink(&sink);
+    return false;
+  }
   sink.set_min_level(log::Level::Trace);
-  (void)log::apply_host_level_spec(spec, log::Level::Warn);
+  return true;
 }
 
 bool next_value(int argc, char** argv, int& i, std::string& out) {
@@ -657,7 +664,7 @@ int build_command(int argc, char** argv) {
   if (options.jobs > 4096) return usage("--jobs is 1..4096, or absent for one per CPU");
 
   log::StreamSink stderr_sink(stderr, log::StreamSink::Format::Text);
-  start_logging(stderr_sink, options.log_spec);
+  if (!start_logging(stderr_sink, options.log_spec)) return k_exit_usage;
   // A source a capability's derived step takes (an audio clip) is that step's to build; the mesh
   // flags do not apply to it.
   const content_build::DerivedStep* step = nullptr;
@@ -941,7 +948,7 @@ int build_all_command(int argc, char** argv) {
   if (options.jobs > 4096) return usage("--jobs is 1..4096, or absent for one per CPU");
 
   log::StreamSink stderr_sink(stderr, log::StreamSink::Format::Text);
-  start_logging(stderr_sink, options.log_spec);
+  if (!start_logging(stderr_sink, options.log_spec)) return k_exit_usage;
   const int code = build_all(options);
   log::remove_sink(&stderr_sink);
   return code;
@@ -1142,7 +1149,7 @@ int texture_command(int argc, char** argv) {
   }
 
   log::StreamSink stderr_sink(stderr, log::StreamSink::Format::Text);
-  start_logging(stderr_sink, options.log_spec);
+  if (!start_logging(stderr_sink, options.log_spec)) return k_exit_usage;
   const int code = texture_command_run(options);
   log::remove_sink(&stderr_sink);
   return code;
@@ -1690,7 +1697,7 @@ int read_command(int argc, char** argv, const char* name, int (*run)(const std::
   }
 
   log::StreamSink stderr_sink(stderr, log::StreamSink::Format::Text);
-  start_logging(stderr_sink, log_spec);
+  if (!start_logging(stderr_sink, log_spec)) return k_exit_usage;
   const int code = run(positional[0]);
   log::remove_sink(&stderr_sink);
   return code;

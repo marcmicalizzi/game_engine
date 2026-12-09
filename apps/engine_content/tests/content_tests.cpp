@@ -1463,23 +1463,46 @@ TEST_CASE(
   const Run heard =
       content({"build", mesh, slashes(dir / "heard.clusters"), "--log", "assets=info"}, true);
   REQUIRE_MESSAGE(heard.exit_code == 0, heard.output);
-  const usize at = heard.output.find(said);
-  REQUIRE_MESSAGE(at != std::string::npos, heard.output);
-  const usize line_start =
-      heard.output.rfind('\n', at) == std::string::npos ? 0 : heard.output.rfind('\n', at) + 1;
-  CHECK(heard.output.substr(line_start, at - line_start).find(" info assets ") !=
-        std::string::npos);
+  // A text record is `HH:MM:SS.mmm <level> <category> [t<n>] <message> <fields>`, the level padded
+  // to five characters (core/log's format_text), so a line is read by its fields, never by a
+  // fixed run of spaces. Lines that are not records (the tool's own output) start otherwise.
+  const auto record_of = [](const std::string& line, std::string& level, std::string& category) {
+    std::istringstream fields(line);
+    std::string time;
+    std::string thread;
+    if (!(fields >> time >> level >> category >> thread)) return false;
+    return time.size() == 12 && time[2] == ':' && time[5] == ':' && time[8] == '.' &&
+           thread.size() > 3 && thread.front() == '[' && thread[1] == 't' && thread.back() == ']';
+  };
+  bool said_by_assets = false;
+  usize info_records = 0;
   std::istringstream lines(heard.output);
   for (std::string line; std::getline(lines, line);) {
-    if (line.find(" info ") != std::string::npos)
-      CHECK_MESSAGE(line.find(" info assets ") != std::string::npos, line);
+    std::string level;
+    std::string category;
+    if (!record_of(line, level, category) || level != "info") continue;
+    ++info_records;
+    CHECK_MESSAGE(category == "assets", line);
+    if (line.find(said) != std::string::npos) said_by_assets = category == "assets";
   }
+  CHECK_MESSAGE(said_by_assets, heard.output);
+  CHECK(info_records >= 1u);
 
   // A bare level is every category's, as it always was.
   const Run every =
       content({"build", mesh, slashes(dir / "every.clusters"), "--log", "info"}, true);
   REQUIRE_MESSAGE(every.exit_code == 0, every.output);
   CHECK_MESSAGE(every.output.find(said) != std::string::npos, every.output);
+
+  // A malformed spec is a usage error that names the entry and changes nothing: no build, and not
+  // the flood of every category's lines a trace sink under the default floor would print.
+  const Run typo =
+      content({"build", mesh, slashes(dir / "typo.clusters"), "--log", "assets=loud"}, true);
+  CHECK(typo.exit_code == 2);
+  CHECK_MESSAGE(typo.output.find("malformed log level entry 'assets=loud'") != std::string::npos,
+                typo.output);
+  CHECK_MESSAGE(typo.output.find(said) == std::string::npos, typo.output);
+  CHECK_FALSE(std::filesystem::exists(dir / "typo.clusters"));
 }
 
 #if ENGINE_CONTENT_DWELLINGS

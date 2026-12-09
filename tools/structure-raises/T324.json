@@ -1,12 +1,14 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "T324",
-  "reason": "T324: what-to-run.md says every test has a timeout and points at the new page that holds why, how a timed-out test reads and T325's costs; resolve-in-passes.md says the reflection shortcut's case is now a standing form and a long form behind ENGINE_WATER_RESOLVE_LONG_CASES (T325)",
+  "reason": "T324: what-to-run.md says every test has a timeout and points at the page that holds why, how a timed-out test reads and T325's costs; resolve-in-passes.md says the reflection shortcut's case is a standing form and a long form behind ENGINE_WATER_RESOLVE_LONG_CASES, and that its costs are owed (T325); engine-view's run_view takes a malformed --log as a usage error, printing the entry and leaving by the usage exit, as engine-host and engine-mcp do, and apps.md says how engine-host's and engine-mcp's --log now hold the categories a spec does not name at warnings, and why (T322)",
   "date": "2026-12-08",
   "by": "Marc Micalizzi",
   "deltas": {
-    "engine_view.run_view.lines": -1,
-    "page:docs/ci/what-to-run.md": 385,
-    "page:docs/experiments/resolve-in-passes.md": 599
+    "engine_view.main_cpp.lines": 6,
+    "engine_view.run_view.lines": 5,
+    "page:docs/subsystems/apps.md": 885,
+    "page:docs/ci/what-to-run.md": 391,
+    "page:docs/experiments/resolve-in-passes.md": 766
   }
 }
