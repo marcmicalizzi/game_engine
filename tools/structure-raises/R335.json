@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R335",
+  "reason": "R335: section 16 of the frame-waits page, the bounce levels against the work between two sample passes (122 processes on the grove), placed after section 14 as the brief asks",
+  "date": "2026-12-09",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/frame-waits-on-the-card.md": 10620
+  }
+}
