@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W302",
+  "reason": "W302's design page (open-water-reach.md) indexed in the experiments' README: one row",
+  "date": "2026-12-09",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/README.md": 509
+  }
+}
