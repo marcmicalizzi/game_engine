@@ -1,12 +1,12 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R343",
-  "reason": "R343 step 1: the separating flight added at the end of section 16 of the frame-waits page; step 2:renderer.gi.sample_before_motion, a diagnostic that records the motion pass after the indirect light's section (record_frame: the motion pass as a lambda called at one of two places, with the proof the order is free in its comment; renderer.md: the switch beside the bounce's other diagnostic)",
+  "reason": "R343 step 1: the separating flight added at the end of section 16 of the frame-waits page; step 2: renderer.gi.sample_before_motion, a diagnostic that records the motion pass after the indirect light's section (record_frame: the motion pass as a lambda called at one of two places, with the proof the order is free in its comment; renderer.md: the switch beside the bounce's other diagnostic; the frame-waits page: the switch, its proof and its grove flights after step 1's part of section 16)",
   "date": "2026-12-09",
   "by": "Marc Micalizzi",
   "deltas": {
     "renderer.record_frame.lines": 8,
     "page:docs/subsystems/renderer.md": 883,
-    "page:docs/experiments/frame-waits-on-the-card.md": 3994
+    "page:docs/experiments/frame-waits-on-the-card.md": 10064
   }
 }
