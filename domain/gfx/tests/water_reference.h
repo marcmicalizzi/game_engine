@@ -13,6 +13,7 @@
 
 #include <core/base/types.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <domain/gfx/water_live_grid.h>
 #include <domain/gfx/water_spectrum.h>
 #include <domain/gfx/water_swash.h>
 
@@ -454,6 +455,65 @@ inline Dvec3 radiance_volume(const Params& w, Dvec3 n, Dvec3 v, double from_edge
                      brdf_ref::v_smith(n_dot_v, n_dot_l, alpha) * n_dot_l);
   }
   return under * (1.0 - fresnel * shore) + (sky * fresnel + glitter) * shore;
+}
+
+// water.slang's `water_sheet_over_ground`: the body's water at no depth over a ground of wet albedo
+// `albedo` and shading normal `n_b`, its surface `n` and its lobe `w.roughness`.
+inline Dvec3 sheet_over_ground(const Params& w, const Optics& o, Dvec3 v, Dvec3 n, Dvec3 n_b,
+                               Dvec3 albedo, Dvec3 sun_dir, Dvec3 sun, double sun_visibility,
+                               Dvec3 ambient, Dvec3 reflected) {
+  Path none;
+  none.t = Dvec3{0.0, -1.0, 0.0};
+  const Dvec3 under =
+      volume(o, none, n_b, albedo, sun_dir, sun, sun_visibility, sun_visibility, ambient);
+  return radiance_volume(w, n, v, std::max(w.shore, 1.0), sun_dir, sun * sun_visibility, reflected,
+                         under);
+}
+
+// ---- thin live water on the ground (R273; water.slang, "thin live water on the ground") ---------
+inline constexpr double k_live_wet_m = 1.0e-4;
+inline constexpr double k_live_film_m = 2.0e-3;
+// `water_live_film` and the saturation `water_live_wetness` hands the ground.
+inline double live_film(double depth) {
+  return brdf_ref::clamp01((depth - k_live_wet_m) / (k_live_film_m - k_live_wet_m));
+}
+inline double live_saturation(double depth) {
+  return depth > 0.0 ? brdf_ref::clamp01(depth / k_live_wet_m) : 0.0;
+}
+// `water_live_sample`: the depth bilinear between the four cells' centres round (x, z) of the
+// body's frame, a cell at or under the dry depth holding none, and the slope of bed plus depth as
+// that patch's derivative.
+struct LiveSample {
+  double depth = 0.0;
+  double slope_x = 0.0;
+  double slope_z = 0.0;
+  bool inside = false;
+};
+inline LiveSample live_sample(const gfx::WaterLiveGrid& g, const float* h, const float* b, double x,
+                              double z) {
+  LiveSample o;
+  const double cell = static_cast<double>(g.cell_m);
+  const double fx = (x - static_cast<double>(g.origin_x)) / cell;
+  const double fz = (z - static_cast<double>(g.origin_z)) / cell;
+  if (!(fx >= 0.0 && fz >= 0.0 && fx <= g.nx && fz <= g.ny)) return o;
+  o.inside = true;
+  const double cx = std::clamp(fx - 0.5, 0.0, static_cast<double>(g.nx - 1));
+  const double cz = std::clamp(fz - 0.5, 0.0, static_cast<double>(g.ny - 1));
+  const u32 ix = std::min(static_cast<u32>(cx), g.nx - 2);
+  const u32 iz = std::min(static_cast<u32>(cz), g.ny - 2);
+  const double tx = cx - ix;
+  const double tz = cz - iz;
+  const u32 k = iz * g.nx + ix;
+  const auto held = [&](u32 i) { return h[i] > g.dry_depth_m ? static_cast<double>(h[i]) : 0.0; };
+  const double h00 = held(k), h10 = held(k + 1), h01 = held(k + g.nx), h11 = held(k + g.nx + 1);
+  o.depth = (h00 + (h10 - h00) * tx) + ((h01 + (h11 - h01) * tx) - (h00 + (h10 - h00) * tx)) * tz;
+  if (o.depth > 0.0) {
+    const double e00 = b[k] + h00, e10 = b[k + 1] + h10;
+    const double e01 = b[k + g.nx] + h01, e11 = b[k + g.nx + 1] + h11;
+    o.slope_x = ((e10 - e00) + ((e11 - e01) - (e10 - e00)) * tz) / cell;
+    o.slope_z = ((e01 - e00) + ((e11 - e10) - (e01 - e00)) * tx) / cell;
+  }
+  return o;
 }
 
 // ---- the wave as height (S100; water_waves.slang, step for step in double)

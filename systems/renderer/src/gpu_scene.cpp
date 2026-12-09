@@ -3372,6 +3372,8 @@ bool GpuScene::make_water_live(Vector<u32>& live_of, std::string* error) {
     grid.origin_z = static_cast<f32>(-0.5 * static_cast<f64>(g.cell_m) * static_cast<f64>(g.nz));
     grid.dry_depth_m = 1.0e-9f;
     grid.park_m = static_cast<f32>(gfx::k_water_bank_park_m);
+    grid.instance = i;  // R273: the resolve's way to the body's frame; its material comes later
+    grid.terrain_mesh = data_->terrain.enabled ? data_->terrain_mesh : 0xffffffffu;
     live_of[i] = water_live_load_.size();
     water_live_load_.push_back(grid);
     water_live_instances_.push_back(i);
@@ -6717,6 +6719,15 @@ bool GpuScene::upload_water_shores(std::string* error) {
   if (water_shores_.size != 0) gfx::destroy_buffer(*device_, water_shores_);
   water_shores_ = gfx::BufferResource{};
   water_shore_count_ = 0;
+  // R273: each live grid names its body's water material, which the table holds only by now, in
+  // every slot's copy (the sheet a ground pixel draws is that material's water).
+  for (u32 k = 0; k < water_live_load_.size(); ++k) {
+    const u32 m = data_->instances[water_live_instances_[k]].mesh;
+    water_live_load_[k].material = m < mesh_material_base_.size() ? mesh_material_base_[m] : ~0u;
+    auto* copies = static_cast<gfx::WaterLiveGrid*>(water_live_grids_.mapped);
+    for (u32 s = 0; s < k_joint_slots && copies != nullptr; ++s)
+      copies[u64{s} * water_live_load_.size() + k].material = water_live_load_[k].material;
+  }
   Vector<gfx::WaterShore> shores;
   Vector<gfx::WaterShore> banks;
   u32 bank_reference = ~0u;

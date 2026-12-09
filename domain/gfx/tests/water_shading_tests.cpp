@@ -1459,6 +1459,371 @@ TEST_CASE("material resolve: a live body is shaded by its lifted surface's depth
   device.destroy();
 }
 
+// **Thin live water drawn as wet ground** (R273; water.md, "Thin live water on the ground";
+// docs/experiments/live-water-surface-grounding.md, "What each reader of a live body reads"). A
+// ground quad leaning 0.1 m a metre towards a sun 16.7° up, under a live grid whose state holds
+// nothing over its near rows, a ramp to 2 mm, and 2 mm over the rest. Where the film is whole the
+// ground's own pixel is the body's sheet over the ground wetted to saturation 1
+// (`water_live_wetness`, `water_sheet_over_ground`), its surface the state's slope, held to the
+// reference in double within 2 of 255; where the state is dry the pixels are the bytes the frame
+// draws with the reading taken out (no grid named); with the reading taken out the sheet's pixels
+// are dry ground, which differs; and a pipeline without the switch
+// (`k_resolve_diagnose_water_live`) draws what the switch draws with no grid named, byte for byte.
+// The worked figure of the grounding (0.42 of the dry soil's brightness for a 2 mm film over level
+// soil at that sun, before the film's reflection of the sky) is the reference's own sum at the
+// worked sky and view, held within a hundredth.
+TEST_CASE("material resolve: thin live water is drawn on the ground's pixels as wet ground") {
+  namespace wet = gfx::wet_reference;
+  constexpr double k_elevation = 16.7 * 3.14159265358979323846 / 180.0;
+  {
+    // The worked sum on level soil (the grounding's "What it does to a film"): a soil whose wet
+    // factor is 0.51, E = 1, the sky's light 0.0425 of it, the view 60° from the vertical across
+    // the sun's plane, no reflection of the sky.
+    const double a = 0.0789;
+    const ref::Dvec3 wetted{wet::albedo(a, 1.0, 0.5), wet::albedo(a, 1.0, 0.5),
+                            wet::albedo(a, 1.0, 0.5)};
+    const ref::Dvec3 sun{-std::cos(k_elevation), std::sin(k_elevation), 0.0};
+    const ref::Dvec3 up{0.0, 1.0, 0.0};
+    const ref::Dvec3 v{0.0, std::cos(60.0 * 3.14159265358979323846 / 180.0),
+                       std::sin(60.0 * 3.14159265358979323846 / 180.0)};
+    gfx::ResolveMaterial body;
+    gfx::WaterShading shading;
+    shading.roughness = 0.06f;
+    gfx::set_water_material(body, shading);
+    wref::Params w = wref::params_of(body);
+    w.roughness = wref::roughness_with(w.roughness, 0.0);
+    wref::Optics clear;
+    clear.extinction = ref::splat(0.0);
+    clear.scattering = ref::splat(0.0);
+    clear.transmission = 1.0;
+    const double sky = 0.0425;
+    const ref::Dvec3 sheet = wref::sheet_over_ground(
+        w, clear, v, up, up, wetted, sun, ref::splat(1.0), 1.0, ref::splat(sky), ref::splat(0.0));
+    const double dry = (a / ref::k_pi) * std::sin(k_elevation) + a * sky;
+    const double share = sheet.x / dry;
+    MESSAGE("the worked film: wet factor " << wetted.x / a << ", " << share
+                                           << " of the dry soil (the grounding's 0.0556 / 0.1339)");
+    CHECK(std::abs(wetted.x / a - 0.51) < 0.005);
+    CHECK(std::abs(share - 0.0556 / 0.1339) < 0.01);
+  }
+
+  gfx::Device device;
+  std::string error;
+  if (!gfx_test::open_device(device)) return;
+  if (!gfx_test::require(device, {gfx_test::Need::VisibilityBuffer})) return;
+
+  constexpr double k_sun = 3.0;
+  constexpr f32 k_lean = 0.1f;
+  const Vec3 positions[4] = {Vec3{-5.0f, -5.0f * k_lean, -5.0f}, Vec3{5.0f, 5.0f * k_lean, -5.0f},
+                             Vec3{5.0f, 5.0f * k_lean, 5.0f}, Vec3{-5.0f, -5.0f * k_lean, 5.0f}};
+  const u32 indices[6] = {0, 2, 1, 0, 3, 2};
+  const ref::Dvec3 n_ground = ref::normalize(ref::Dvec3{-static_cast<double>(k_lean), 1.0, 0.0});
+  const Vec3 n_f{static_cast<f32>(n_ground.x), static_cast<f32>(n_ground.y),
+                 static_cast<f32>(n_ground.z)};
+  const Vec3 normals[4] = {n_f, n_f, n_f, n_f};
+  const Vec2 uvs[4] = {Vec2{0.0f, 0.0f}, Vec2{0.0f, 0.0f}, Vec2{0.0f, 0.0f}, Vec2{0.0f, 0.0f}};
+  geometry::ClusterMesh mesh;
+  {
+    geometry::AttributeSource source;
+    source.normals = normals;
+    source.uvs = uvs;
+    REQUIRE(geometry::build_clusters(positions, indices, geometry::ClusterBuildOptions{}, mesh,
+                                     &error, source));
+  }
+  REQUIRE(mesh.clusters.size() == 1);
+
+  // The ground (its one cluster's material), the live body's water and its optics.
+  gfx::WaterShading still;
+  still.shallow = Vec3{0.30f, 0.55f, 0.50f};
+  still.deep = Vec3{0.02f, 0.06f, 0.08f};
+  still.roughness = 0.06f;
+  still.depth_fade_m = 1.0f;
+  gfx::WaterOptics clear;
+  clear.turbidity = 0.3f;
+  gfx::ResolveMaterial material_table[3];
+  material_table[0].albedo = Vec4{0.55f, 0.45f, 0.32f, 0.9f};
+  gfx::set_water_material(material_table[1], still);
+  material_table[1].flags |= gfx::k_material_water_live;
+  gfx::set_water_optics(material_table[1], material_table[2], clear);
+  const u32 material_index[1] = {0};
+
+  // The grid over the quad, in the ground's own frame (its instance is the body's): 40 cells of
+  // 0.25 m a side, the bed the ground's plane at each centre, the depth by row.
+  constexpr u32 k_cells = 40;
+  constexpr f32 k_cell = 0.25f;
+  gfx::WaterLiveGrid grid{};
+  grid.nx = k_cells;
+  grid.ny = k_cells;
+  grid.cell_m = k_cell;
+  grid.origin_x = -5.0f;
+  grid.origin_z = -5.0f;
+  grid.dry_depth_m = 1.0e-9f;
+  grid.instance = 0;
+  grid.material = 1;
+  grid.terrain_mesh = 0;
+  std::vector<f32> depths(k_cells * k_cells);
+  std::vector<f32> beds(k_cells * k_cells);
+  for (u32 z = 0; z < k_cells; ++z) {
+    const f32 zc = -5.0f + k_cell * (static_cast<f32>(z) + 0.5f);
+    for (u32 x = 0; x < k_cells; ++x) {
+      const f32 xc = -5.0f + k_cell * (static_cast<f32>(x) + 0.5f);
+      beds[z * k_cells + x] = k_lean * xc;
+      depths[z * k_cells + x] =
+          zc < -2.0f ? 0.0f : (zc < 0.0f ? 2.0e-3f * (zc + 2.0f) / 2.0f : 2.0e-3f);
+    }
+  }
+
+  constexpr gfx::BufferUsage k_storage = gfx::BufferUsage::Storage;
+  gfx::BufferResource clusters;
+  gfx::BufferResource triangles;
+  gfx::BufferResource attributes;
+  gfx::BufferResource materials;
+  gfx::BufferResource cluster_materials;
+  gfx::BufferResource state;
+  gfx::BufferResource bed;
+  gfx::BufferResource grids;
+  gfx_test::SingleInstance scene;
+  REQUIRE(gfx::upload_buffer(device, mesh.clusters.data(), sizeof(geometry::ClusterDesc), k_storage,
+                             clusters, &error));
+  REQUIRE(scene.create(device, mesh, 1, &error));
+  REQUIRE(gfx::upload_buffer(device, mesh.triangles.data(), mesh.triangles.size() * sizeof(u32),
+                             k_storage, triangles, &error));
+  REQUIRE(gfx::upload_buffer(device, mesh.attributes.data(),
+                             mesh.attributes.size() * sizeof(geometry::VertexAttributes), k_storage,
+                             attributes, &error));
+  REQUIRE(gfx::upload_buffer(device, material_table, sizeof(material_table), k_storage, materials,
+                             &error));
+  REQUIRE(gfx::upload_buffer(device, material_index, sizeof(material_index), k_storage,
+                             cluster_materials, &error));
+  REQUIRE(gfx::upload_buffer(device, depths.data(), depths.size() * sizeof(f32), k_storage, state,
+                             &error));
+  REQUIRE(
+      gfx::upload_buffer(device, beds.data(), beds.size() * sizeof(f32), k_storage, bed, &error));
+  grid.state = state.address;
+  grid.bed = bed.address;
+  REQUIRE(gfx::upload_buffer(device, &grid, sizeof(grid), k_storage, grids, &error));
+
+  const Vec3 eye{0.0f, 600.0f, 0.0f};
+  const Vec3 target{};
+  const Vec3 view_up{0.0f, 0.0f, -1.0f};
+  const f32 fov_y = radians(1.0f);
+  const Mat4 view_proj = perspective_reversed_z(fov_y, 1.0f, 0.1f) * look_at(eye, target, view_up);
+  gfx::BufferResource vis;
+  gfx::BufferResource params;
+  gfx::BufferResource host_color;
+  REQUIRE(gfx::create_buffer(
+      device, u64{k_size} * k_size * sizeof(u64),
+      k_storage | gfx::BufferUsage::ShaderDeviceAddress | gfx::BufferUsage::TransferDst, false, vis,
+      &error));
+  REQUIRE(gfx::create_buffer(device, sizeof(gfx::ResolveParams),
+                             k_storage | gfx::BufferUsage::ShaderDeviceAddress, true, params,
+                             &error));
+  REQUIRE(gfx::create_buffer(device, u64{k_size} * k_size * 4, gfx::BufferUsage::TransferDst, true,
+                             host_color, &error));
+  gfx::FrameContext frames;
+  REQUIRE(frames.create(device, 2, &error));
+  gfx::BindlessSet bindless;
+  REQUIRE(bindless.create(device, gfx::BindlessConfig{}, &error));
+  gfx::ShaderModuleHandle resolve_module =
+      gfx::create_shader_module(device, shaders::k_visibility_resolve_water_spirv,
+                                shaders::k_visibility_resolve_water_spirv_size, &error);
+  REQUIRE(resolve_module.valid());
+  gfx_test::ClusterRaster raster;
+  REQUIRE_MESSAGE(raster.create(device, bindless.pipeline_layout(),
+                                geometry::ClusterBuildOptions{}.max_triangles, &error),
+                  error);
+  // The pipeline with the switch, as a scene with a live body makes it, and without.
+  gfx::PipelineHandle live_pipeline = {};
+  gfx::PipelineHandle plain_pipeline = {};
+  for (gfx::PipelineHandle* made : {&live_pipeline, &plain_pipeline}) {
+    gfx::GraphicsPipelineDesc resolve_desc;
+    resolve_desc.vertex = resolve_module;
+    resolve_desc.vertex_entry = "vs_fullscreen";
+    resolve_desc.fragment = resolve_module;
+    resolve_desc.fragment_entry = "fs_resolve";
+    resolve_desc.layout = bindless.pipeline_layout();
+    resolve_desc.color_format = gfx::Format::R8G8B8A8Unorm;
+    if (made == &live_pipeline)
+      resolve_desc.specialization.set(gfx::k_spec_resolve_diagnose,
+                                      gfx::k_resolve_diagnose_water_live);
+    REQUIRE_MESSAGE(gfx::create_graphics_pipeline(device, resolve_desc, *made, &error), error);
+  }
+
+  gfx::ClusterDrawParams draw{};
+  draw.view_proj = view_proj;
+  draw.clusters = clusters.address;
+  draw.mesh = scene.meshes.address;
+  draw.instances = scene.instances.address;
+  draw.triangles = triangles.address;
+  draw.visibility = vis.address;
+  draw.extent = gfx::draw_extent(k_size, k_size);
+
+  const ref::Dvec3 sun_ref{-std::cos(k_elevation), std::sin(k_elevation), 0.0};
+  auto* block = static_cast<gfx::ResolveParams*>(params.mapped);
+  const u64 block_address = params.address;
+  // One frame: the pipeline and whether the block names the grid; the picture's bytes out.
+  const auto frame = [&](gfx::PipelineHandle pipeline, bool named, std::vector<u8>& out) {
+    *block = gfx::ResolveParams{};
+    block->sky = Vec4{0.0f, 0.0f, 0.0f, 1.0f};
+    block->sun = Vec4{static_cast<f32>(sun_ref.x), static_cast<f32>(sun_ref.y),
+                      static_cast<f32>(sun_ref.z), static_cast<f32>(k_sun)};
+    block->camera = Vec4{eye, 0.0f};
+    block->view_proj = view_proj;
+    block->visibility = vis.address;
+    block->clusters = clusters.address;
+    block->mesh = scene.meshes.address;
+    block->instances = scene.instances.address;
+    block->triangles = triangles.address;
+    block->materials = materials.address;
+    block->cluster_materials = cluster_materials.address;
+    block->attributes = attributes.address;
+    block->width = k_size;
+    block->height = k_size;
+    block->water_live = named ? grids.address : 0;
+    block->water_live_count = named ? 1u : 0u;
+    gfx::RenderGraph graph(device);
+    const gfx::RgBuffer rg_vis = graph.import_buffer("vis", vis);
+    const gfx::RgBuffer rg_host = graph.import_buffer("host", host_color);
+    const gfx::RgImage target_image = graph.create_image(
+        "resolved", {k_size, k_size, gfx::Format::R8G8B8A8Unorm,
+                     gfx::ImageUsage::ColorAttachment | gfx::ImageUsage::TransferSrc});
+    graph.add_pass(
+        "clear", gfx::PassKind::Transfer,
+        [&](gfx::PassBuilder& b) { b.write(rg_vis, gfx::Access::TransferWrite); },
+        [&](gfx::CommandList cb, gfx::RenderGraph&) {
+          cb.fill_buffer(vis.buffer, 0, gfx::k_whole_size, 0);
+        });
+    graph.add_pass(
+        "visibility", gfx::PassKind::Raster,
+        [&](gfx::PassBuilder& b) {
+          b.render_area(k_size, k_size);
+          b.write(rg_vis, gfx::Access::FragmentReadWrite);
+        },
+        [&](gfx::CommandList cb, gfx::RenderGraph&) { raster.draw(cb, bindless, draw, 1); });
+    graph.add_pass(
+        "resolve", gfx::PassKind::Raster,
+        [&](gfx::PassBuilder& b) {
+          gfx::ClearColor clear_color{};
+          b.color_attachment(target_image, gfx::LoadOp::Clear, clear_color);
+          b.read(rg_vis, gfx::Access::FragmentRead);
+        },
+        [&](gfx::CommandList cb, gfx::RenderGraph&) {
+          cb.bind_pipeline(gfx::BindPoint::Graphics, pipeline);
+          bindless.bind(cb, gfx::BindPoint::Graphics);
+          cb.push_constants(bindless.pipeline_layout(), gfx::ShaderStage::All, 0, sizeof(u64),
+                            &block_address);
+          cb.draw(3, 1, 0, 0);
+        });
+    graph.add_pass(
+        "readback", gfx::PassKind::Transfer,
+        [&](gfx::PassBuilder& b) {
+          b.read(target_image, gfx::Access::TransferRead);
+          b.write(rg_host, gfx::Access::TransferWrite);
+        },
+        [&](gfx::CommandList cb, gfx::RenderGraph& g) {
+          VkBufferImageCopy region{};
+          region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+          region.imageExtent = {k_size, k_size, 1};
+          vkCmdCopyImageToBuffer(gfx::vk::native(cb), gfx::vk::native(g.image(target_image).image),
+                                 gfx::vk::native(g.image_layout(target_image)),
+                                 gfx::vk::native(host_color.buffer), 1, &region);
+        });
+    REQUIRE_MESSAGE(graph.compile(&error), error);
+    gfx::CommandList commands = frames.begin_frame();
+    graph.execute(commands);
+    REQUIRE(frames.wait(frames.end_frame()));
+    const u8* bytes = static_cast<const u8*>(host_color.mapped);
+    out.assign(bytes, bytes + u64{k_size} * k_size * 4);
+    graph.reset();
+  };
+  std::vector<u8> drawn;
+  std::vector<u8> taken_out;
+  std::vector<u8> plain;
+  frame(live_pipeline, true, drawn);
+  frame(live_pipeline, false, taken_out);
+  frame(plain_pipeline, true, plain);
+
+  // The reference, a pixel at a time, where the film is whole: the view ray meets the ground's
+  // plane, the state's depth and slope there as the shader reads them, the sheet over the ground
+  // wetted at saturation 1 (the plain ground's porosity, 0.5).
+  wref::Params w = wref::params_of(material_table[1]);
+  w.roughness = wref::roughness_with(w.roughness, 0.0);
+  const wref::Optics o = wref::optics_of(material_table[2]);
+  const ref::Dvec3 soil = ref::dvec3(material_table[0].albedo);
+  const ref::Dvec3 wetted{wet::albedo(soil.x, 1.0, 0.5), wet::albedo(soil.y, 1.0, 0.5),
+                          wet::albedo(soil.z, 1.0, 0.5)};
+  const ref::Dvec3 eye_d = ref::dvec3(eye);
+  const ref::Dvec3 p0 = ref::dvec3(positions[0]);
+  const ref::Dvec3 plane =
+      ref::normalize(ref::cross(ref::dvec3(positions[3]) - p0, ref::dvec3(positions[1]) - p0));
+  int worst = 0;
+  u32 sheeted = 0;
+  u32 dry = 0;
+  u32 dry_same = 0;
+  u32 sheet_darker = 0;
+  double drawn_sum = 0.0;
+  double dry_sum = 0.0;
+  for (u32 y = 0; y < k_size; ++y) {
+    for (u32 x = 0; x < k_size; ++x) {
+      const ref::Dvec3 dir = ref::pixel_direction(
+          eye_d, ref::dvec3(target), ref::dvec3(view_up), static_cast<double>(fov_y), 1.0, k_size,
+          k_size, static_cast<double>(x) + 0.5, static_cast<double>(y) + 0.5);
+      const double t = ref::dot(p0 - eye_d, plane) / ref::dot(dir, plane);
+      const ref::Dvec3 p = eye_d + dir * t;
+      if (std::abs(p.x) > 4.5 || std::abs(p.z) > 4.5) continue;
+      const u64 at = (u64{y} * k_size + x) * 4;
+      if (p.z < -2.3) {  // every cell round it dry: the bytes the frame draws with no grid named
+        ++dry;
+        if (std::memcmp(&drawn[at], &taken_out[at], 3) == 0) ++dry_same;
+        continue;
+      }
+      if (p.z < 0.3) continue;  // the ramp: drawn, not compared
+      const wref::LiveSample a = wref::live_sample(grid, depths.data(), beds.data(), p.x, p.z);
+      REQUIRE(a.inside);
+      REQUIRE(wref::live_film(a.depth) == 1.0);
+      REQUIRE(wref::live_saturation(a.depth) == 1.0);
+      const ref::Dvec3 n_sheet = ref::normalize(ref::Dvec3{-a.slope_x, 1.0, -a.slope_z});
+      const ref::Dvec3 v = ref::normalize(eye_d - p);
+      const ref::Dvec3 linear =
+          wref::sheet_over_ground(w, o, v, n_sheet, n_ground, wetted, sun_ref, ref::splat(k_sun),
+                                  1.0, ref::splat(0.0), ref::splat(0.0));
+      const u8 expect[3] = {ref::display(linear.x), ref::display(linear.y), ref::display(linear.z)};
+      for (u32 c = 0; c < 3; ++c)
+        worst = std::max(worst, std::abs(int{drawn[at + c]} - int{expect[c]}));
+      if (int{taken_out[at + 1]} > int{drawn[at + 1]} + 4) ++sheet_darker;
+      drawn_sum += drawn[at + 1];
+      dry_sum += taken_out[at + 1];
+      ++sheeted;
+    }
+  }
+  MESSAGE("thin live water: the sheet worst "
+          << worst << " of 255 against the reference over " << sheeted << " pixels, "
+          << sheet_darker << " darker than the same pixels dry (green "
+          << drawn_sum / std::max(sheeted, 1u) << " against " << dry_sum / std::max(sheeted, 1u)
+          << "); " << dry_same << " of " << dry << " dry pixels the bytes with no "
+          << "grid named (" << std::string(raster.name()) << " path)");
+  CHECK(sheeted > 3000);
+  CHECK(worst <= 2);
+  CHECK(sheet_darker == sheeted);
+  CHECK(dry > 1500);
+  CHECK(dry_same == dry);
+  // Without the switch the reading is folded away: the bytes the switch draws with no grid named.
+  CHECK(plain == taken_out);
+
+  gfx::destroy_pipeline(device, live_pipeline);
+  gfx::destroy_pipeline(device, plain_pipeline);
+  raster.destroy(device);
+  gfx::destroy_shader_module(device, resolve_module);
+  bindless.destroy();
+  scene.destroy(device);
+  for (gfx::BufferResource* b : {&host_color, &params, &vis, &attributes, &cluster_materials,
+                                 &materials, &triangles, &clusters, &state, &bed, &grids}) {
+    gfx::destroy_buffer(device, *b);
+  }
+  frames.destroy();
+  device.destroy();
+}
+
 // ---- S100 stage B, on the CPU: the wind's sea, the lee and the shallows -------------------------
 // (water_spectrum.h, water_swash.h and water_reference.h, which mirrors water_waves.slang; the pool
 // pass holds the shader to the same reference in deform_tests.cpp.)

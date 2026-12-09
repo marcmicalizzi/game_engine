@@ -1,0 +1,13 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R273",
+  "reason": "thin live water drawn as wet ground (R273): the resolve block names the frame slot's live grids, each grid names its instance, water material and terrain mesh, the specialization table names bit 23, and water.md gains the section that describes it",
+  "date": "2026-12-08",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.record_frame.lines": 2,
+    "renderer.gpu_scene_cpp.lines": 11,
+    "page:docs/subsystems/renderer.md": 211,
+    "page:docs/subsystems/water.md": 3665
+  }
+}

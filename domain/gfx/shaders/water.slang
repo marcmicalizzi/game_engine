@@ -1736,6 +1736,105 @@ WaterWetGround water_swash_saturation(WaterShore s, float2 p, float h, float t, 
   return g;
 }
 
+// ---- thin live water on the ground (R273; water.md, "Thin live water on the ground";
+// docs/experiments/live-water-surface-grounding.md, "What each reader of a live body reads") ------
+// A live body's grid as the resolve reads it (gfx::WaterLiveGrid, water_live_grid.h: the 64 bytes
+// deform.slang's `WaterLiveGrid` mirrors for the pool, its last four words named here): `state` the
+// depths (`nx * ny` f32, cell (x, z) at `z * nx + x`), `bed` the bed's heights over the datum, the
+// cells' square side, the datum less the body's level, cell (0, 0)'s low corner in the body's frame,
+// and the body's instance, its water material's place in the table and the scene's terrain mesh.
+struct WaterLiveRecord {
+  uint64_t state;
+  uint64_t bed;
+  uint nx;
+  uint ny;
+  float cell_m;
+  float level_offset;
+  float origin_x;
+  float origin_z;
+  float dry_depth_m;
+  float park_m;
+  uint instance;
+  uint material;
+  uint terrain_mesh;
+  uint reserved;
+};
+// The depth at which the ground under a live film is saturated: a tenth of a millimetre, the
+// thinnest film road sensors report (reasoning, to be measured against a capture; the solver's dry
+// depth of 1e-9 m is a numerical floor, not a wetness).
+static const float k_live_wet_m = 1.0e-4;
+// The depth at which the film is whole and the body's sheet is drawn on the ground's own pixels:
+// the depth that drowns the bed's roughness, one to three times its random roughness, a smooth
+// soil's 2 mm (the grounding's §1; no terrain layer carries a roughness yet).
+static const float k_live_film_m = 2.0e-3;
+// The film's weight at a depth: nothing at `k_live_wet_m`, whole at `k_live_film_m`. The ground's
+// pixels draw the body's sheet by it and the body's own pixels its surface, so the mesh's edge
+// inside the film is no edge.
+float water_live_film(float depth) {
+  return saturate((depth - k_live_wet_m) / (k_live_film_m - k_live_wet_m));
+}
+
+// The state at a point `p` of the body's frame: its depth, bilinear between the four cells' centres
+// round it (the body's mesh stands a vertex on each), and the slope of its surface, bed plus depth,
+// as that bilinear patch's own derivative — the differences across the cell pair it lies between.
+// `inside` false off the grid's rectangle, where nothing is read.
+struct WaterLiveSample {
+  float depth;
+  float2 slope;
+  bool inside;
+};
+WaterLiveSample water_live_sample(WaterLiveRecord g, float2 p, bool with_slope) {
+  WaterLiveSample o;
+  o.depth = 0.0;
+  o.slope = float2(0.0, 0.0);
+  o.inside = false;
+  const float2 f = (p - float2(g.origin_x, g.origin_z)) / g.cell_m;
+  if (!(all(f >= float2(0.0, 0.0)) && all(f <= float2(float(g.nx), float(g.ny))))) return o;
+  o.inside = true;
+  const float2 c = clamp(f - 0.5, float2(0.0, 0.0), float2(float(g.nx - 1u), float(g.ny - 1u)));
+  const uint2 i0 = min(uint2(c), uint2(g.nx - 2u, g.ny - 2u));
+  const float2 t = c - float2(i0);
+  const uint k = i0.y * g.nx + i0.x;
+  float* h = (float*)g.state;
+  const float4 raw = float4(h[k], h[k + 1u], h[k + g.nx], h[k + g.nx + 1u]);
+  // A cell at or under the solver's dry depth holds no water.
+  const float h00 = raw.x > g.dry_depth_m ? raw.x : 0.0;
+  const float h10 = raw.y > g.dry_depth_m ? raw.y : 0.0;
+  const float h01 = raw.z > g.dry_depth_m ? raw.z : 0.0;
+  const float h11 = raw.w > g.dry_depth_m ? raw.w : 0.0;
+  o.depth = lerp(lerp(h00, h10, t.x), lerp(h01, h11, t.x), t.y);
+  if (with_slope && o.depth > 0.0) {
+    float* b = (float*)g.bed;
+    const float e00 = b[k] + h00;
+    const float e10 = b[k + 1u] + h10;
+    const float e01 = b[k + g.nx] + h01;
+    const float e11 = b[k + g.nx + 1u] + h11;
+    o.slope = float2(lerp(e10 - e00, e11 - e01, t.y), lerp(e01 - e00, e11 - e10, t.x)) / g.cell_m;
+  }
+  return o;
+}
+
+// **A ground point under a live body's thin water** (R273): what the state's depth there hands the
+// ground's material, as the swash hands it the sheet's — the saturation, whole at `k_live_wet_m`;
+// the film's weight, rising from there to whole at `k_live_film_m`; and with the film the body's
+// sheet drawn on the ground's own pixels (`water_sheet_over_ground`), its surface the state's slope
+// and its lobe the body's roughness. The wettest of `g` and this, as the shore's records combine.
+WaterWetGround water_live_wetness(WaterLiveRecord r, float2 p, WaterWetGround g) {
+  const WaterLiveSample a = water_live_sample(r, p, true);
+  if (!(a.depth > 0.0)) return g;
+  const float film = water_live_film(a.depth);
+  g.s = max(g.s, saturate(a.depth / k_live_wet_m));
+  g.film = max(g.film, film);
+  if (film > g.sheet) {
+    g.sheet = film;
+    g.body = r.material;
+    g.sheet_slope = a.slope;
+    g.sheet_smooth = 1.0;
+    g.sheet_dropped = 0.0;
+  }
+  return g;
+}
+
 // ---- the channels' banks (S99; water.md, "Channels"; gfx::WaterShore's stretch fields) ---------
 // A channel stretch's record: `stretch_a` and `stretch_b` its two points (x, z, the surface's
 // height, the half width), instance-local; `wet_m` its bank's fringe (the spray band's included).

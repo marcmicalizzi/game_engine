@@ -40,7 +40,15 @@ struct WaterLiveGrid {
   // How far under the bed a dry vertex with no wet neighbour parks, metres (the rim's rule,
   // `k_water_bank_park_m`): the ground's depth test hides it.
   f32 park_m = 0.0f;
-  u32 reserved[4] = {};
+  // **What the resolve reads besides** (R273; water.md, "Thin live water on the ground"), words the
+  // pool's stage does not read (deform.slang keeps them as `reserved`): the body's instance, its
+  // water material's place in the table, and the scene's terrain mesh (0xffffffff: none), so a
+  // ground pixel finds the body's frame, the sheet its water and the ground test its mesh from the
+  // grid alone. The resolve mirrors them in water.slang (`WaterLiveRecord`).
+  u32 instance = 0;
+  u32 material = 0xffffffffu;
+  u32 terrain_mesh = 0xffffffffu;
+  u32 reserved = 0;
 };
 static_assert(sizeof(WaterLiveGrid) == 64);
 

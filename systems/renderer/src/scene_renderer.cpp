@@ -752,6 +752,8 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   // R283: the resolve's diagnostic word, and the sun pass wherever the resolve traces the sun's ray
   // (the rays, or the rays near and the maps far); refused, said once, where it traces none.
   resolve_diagnose_ = resolve_diagnose_of(resolved);
+  // R273: a scene with a live body reads its film on the ground; every other folds it away.
+  if (scene.water_live_count() != 0) resolve_diagnose_ |= gfx::k_resolve_diagnose_water_live;
   {  // R347: the lamps at a traced hit, compiled in only where a hit can meet one
     const SceneData& data = scene.data();
     resolve_diagnose_ |=
@@ -4725,6 +4727,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     resolve.water_open_material = scene.water_open_material();
     resolve.water_shores = scene.water_shores_address();
     resolve.water_shore_count = scene.water_shore_count();
+    resolve.water_live = scene.water_live_grid_address(slot, 0);  // R273: this slot's grids
+    resolve.water_live_count = resolve.water_live != 0 ? scene.water_live_count() : 0u;
     // The tide's phase (S94; water.md, "The shore"): the world clock over the M2 period, in double,
     // since the water's clock above wraps every 1,024 s.
     {

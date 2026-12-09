@@ -820,6 +820,10 @@ ResolveVariant predict_resolve_variant(const SceneDesc& desc, const ResolvedSett
   v.color_format = color_format;
   for (const SceneMeshInfo& info : desc.mesh_info) {
     if (info.water.has_value()) v.water = true;
+    // R273: a body drawn from a live grid keys the resolve as the renderer will
+    // (`GpuScene::make_water_live`'s rule).
+    if (info.water.has_value() && !info.water->channel && info.water->body.shape.grid.has_value())
+      v.diagnose |= gfx::k_resolve_diagnose_water_live;
   }
   // **The scene's `Mesh.sampling` over a mesh no file of which is read** (T150; renderer.md,
   // "Stochastic mesh materials"): plain materials as many as its entries name plus one, by the
