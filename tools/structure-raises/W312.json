@@ -1,10 +1,10 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W312",
-  "reason": "W306, W311 and W312 (2026-12-08, read on 2026-12-09): water_live.md's mixed area says mixed_domain takes the list mixed_reaches finds and that two reaches' domains stand apart with the lip's stretch baked between them, what the reach's account closes to and the drain and rate the standing case reads, when and how the long form behind ENGINE_WATER_LIVE_LONG_CASES is run and what it read, and what the LiveWater and engine-view cases hold",
+  "reason": "W306, W311 and W312 (2026-12-08, read on 2026-12-09): water_live.md's mixed area says mixed_domain takes the list mixed_reaches finds and that two reaches' domains stand apart with the lip's stretch baked between them, what the reach's account closes to and the drain and rate the standing case reads, that the long form runs in the device part and what it read on both tiers, and what the LiveWater and engine-view cases hold",
   "date": "2026-12-09",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/water_live.md": 3322
+    "page:docs/subsystems/water_live.md": 3118
   }
 }

@@ -5,9 +5,8 @@
 // time it takes is reported against a 16 m tile's crossing time (7 to 13 s by the design); each
 // edge's ledger is reported against what the baked answer assumed crossed it, and the reach's
 // account (its volume's change against the edges' net) is held closed. The reach is still
-// draining storage at 180 s, so the critical edge's rate against the inflow is held only by the
-// long form, after an 1800 s settle, which runs when ENGINE_WATER_LIVE_LONG_CASES is 1, through
-// CTest so that its timeout ends it.
+// draining storage at 180 s, so the critical edge's rate against the inflow is held by the long
+// form, after an 1800 s settle.
 
 #include "mixed_stream.h"
 #include "water_live_test_device.h"
@@ -20,7 +19,6 @@
 
 #include <array>
 #include <cmath>
-#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -28,22 +26,6 @@ using namespace engine;
 using water_live_test::MixedStream;
 
 namespace {
-
-// W311's long form, off unless the variable is 1 (as vertical_drop_tests.cpp's).
-bool mixed_long_cases() {
-  bool on = false;
-#if defined(_WIN32)
-  char* v = nullptr;
-  std::size_t size = 0;
-  if (_dupenv_s(&v, &size, "ENGINE_WATER_LIVE_LONG_CASES") == 0 && v != nullptr)
-    on = std::string(v) == "1";
-  std::free(v);
-#else
-  const char* v = std::getenv("ENGINE_WATER_LIVE_LONG_CASES");
-  on = v != nullptr && std::string(v) == "1";
-#endif
-  return on;
-}
 
 // What the reach did over the last 60 s of a run.
 struct Measured {
@@ -229,11 +211,9 @@ TEST_CASE("water_live: a mixed area's reach settles on its stations on the card"
 }
 
 // W311's long form: after an 1800 s settle the critical edge passes the stations' discharge within
-// W251's 0.5 % at its brink, the account still closed. Skipped unless ENGINE_WATER_LIVE_LONG_CASES
-// is 1, through CTest so that the part's timeout ends it (docs/subsystems/water_live.md, "A mixed
-// area").
-TEST_CASE("water_live: a mixed area's reach passes its stations' discharge once it has settled" *
-          doctest::skip(!mixed_long_cases())) {
+// W251's 0.5 % at its brink, the account still closed. It runs in the suite: the settle is 3.1 s
+// of wall time in msvc-debug (docs/subsystems/water_live.md, "A mixed area").
+TEST_CASE("water_live: a mixed area's reach passes its stations' discharge once it has settled") {
   gfx::Device device;
   if (!water_live_test::open_device(device)) return;
   Measured m;
