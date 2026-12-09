@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W304",
+  "reason": "W304's design page, space-under-the-ground.md, indexed in the experiments README (one row)",
+  "date": "2026-12-08",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/README.md": 507
+  }
+}
