@@ -139,7 +139,7 @@ does not key on the executable's path. Seconds of the case's or the part's own r
 Alone and cold, the standing form compiles every traced resolve the plain basin draws with; inside
 its part the cases before it have compiled those, and what is left is the traced water module for
 bit 22, 86 s. On `titanxp` nothing traces, the shortcut's word is the plain one's, and it costs
-nothing more. **Cold, the part stands under its 600 s on both tiers**; its slowest case cold is
+nothing more. **Cold, `water.2` as then dealt stood under its 600 s on both tiers**; its slowest case cold is
 `water dry bank: ground outside an outline is dry ground, whatever its height` (143 s and 156 s),
 which this row does not touch. The long form alone and cold is 1,144 s, under the part's `TIMEOUT`
 of work plus queue and nearly twice the work a part has, which is why no suite runs it.
@@ -147,8 +147,14 @@ of work plus queue and nearly twice the work a part has, which is why no suite r
 **Why the cost table does not hold the cold figure.** `cmake/test-costs.txt` is written from the
 gate's console logs, where every card has met the suite's pipelines, so the file's row is its warm
 cost, 7 s (6.7 s here, the slowest of the two tiers). A cold card — the GPU server after a driver
-change, a weekly runner, a fresh machine — pays the part's cold figure once a build, and the deal
-leaves it room: 477 s of 600.
+change, a weekly runner, a fresh machine — pays the part's cold figure once a build. The figures
+above were taken with the file in `water.2`; the row's move from 9 s to 7 s deals it into `water.3`
+instead, which cold took 974 s on the RTX 5090 and 685 s as `titanxp` (the file's cases about 236 s
+and 90 s of them). **That part is over its 600 s cold with or without this file**: its other cases
+alone are about 737 s and 594 s, `water reflect: a far bank of sand under the masks reflects as
+sand, not the first layer` 315 s and 299 s of it. A deal made from warm costs cannot see that, and
+the merge's gate, which runs warm, does not meet it. A cold card does: the part still ends inside
+its `TIMEOUT` of work plus queue, 2,400 s, but not inside the 600 s of work the deal planned for it.
 
 **When the long form runs.** A change to the water reflection's shortcut (`renderer.water.reflect_lite`,
 `gfx::k_resolve_diagnose_water_reflect_lite`, `shade_hit`'s `lite` in `domain/gfx/shaders/hit_shade.slang`, which `water_reflect.slang` computes from the word) or to
