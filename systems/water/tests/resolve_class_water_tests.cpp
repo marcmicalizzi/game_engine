@@ -86,6 +86,25 @@ Apart apart(const CapturedFrame& a, const CapturedFrame& b) {
   return out;
 }
 
+// The long form of the reflection shortcut's case runs only when ENGINE_WATER_RESOLVE_LONG_CASES
+// is 1, through CTest so that its timeout ends it (roadmap T325; docs/ci/what-to-run.md, "Every
+// test has a timeout"): on a card that has not met its pipelines it compiles the layered ground's
+// traced resolve three times over, about ten minutes in `msvc-debug`.
+bool resolve_long_cases() {
+  bool on = false;
+#if defined(_WIN32)
+  char* v = nullptr;
+  std::size_t size = 0;
+  if (_dupenv_s(&v, &size, "ENGINE_WATER_RESOLVE_LONG_CASES") == 0 && v != nullptr)
+    on = std::string(v) == "1";
+  std::free(v);
+#else
+  const char* v = std::getenv("ENGINE_WATER_RESOLVE_LONG_CASES");
+  on = v != nullptr && std::string(v) == "1";
+#endif
+  return on;
+}
+
 }  // namespace
 
 TEST_CASE("resolve classes: a basin's ground by the module without water is the one draw's") {
@@ -419,7 +438,82 @@ TEST_CASE("resolve sweep: the water tier's three parts reach their pixels and dr
 }
 
 // **R325's shortcut** (`renderer.water.reflect_lite`; docs/experiments/resolve-in-passes.md, "The
-// water's own rays"): a water pixel's reflected hit shaded by fewer terms. On the basin with a
+// water's own rays"), the standing form (roadmap T325): the switch keys the pipeline (bit 22 of the
+// word the renderer is made with) where the device traces and off leaves that word as it was, and
+// on the basin's own ground, with no layers and no bounce's cache, the shortcut draws the full
+// form's ids and bytes. One renderer with the shortcut on the plain basin is the one pipeline it
+// compiles that no other case does (the traced water module for bit 22, about 90 s cold in
+// `msvc-debug`); the layered ground's three, which hold that the shader reads the bit and moves
+// only what its reflection met, are the long form's below. Fails if the bit does not reach the
+// pipeline's word, or if the shortcut moves a pixel of a ground it has nothing to drop from.
+TEST_CASE("resolve: the water's reflection shortcut keys its pipeline and leaves a plain ground") {
+  gfx::Device device;
+  std::string error;
+  if (!device.create(renderer_test::device_options(), &error)) {
+    REQUIRE_MESSAGE(renderer_test::device_profile().empty(), error);
+    MESSAGE("renderer unavailable here: " << error);
+    return;
+  }
+  if (!device.features().buffer_int64_atomics) {
+    MESSAGE("no 64-bit buffer atomics here");
+    return;
+  }
+  const test::TempDir tmp("resolve_water_reflect_lite");
+  ScopedTunable sweep("renderer.resolve.sweep", "0");  // the plain word: no measurement form
+  ScopedTunable lite("renderer.water.reflect_lite", "false");
+  const std::string path = tmp.file("plain.json");
+  {
+    std::ofstream file(path, std::ios::binary);
+    file << k_basin;
+  }
+  SceneDesc desc;
+  REQUIRE_MESSAGE(read_scene_file(path, desc, error), error);
+  desc.ddc = tmp.file("ddc");
+  SceneData data;
+  REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+  RenderSettings settings;
+  ResolvedSettings resolved;
+  resolve_settings(settings, device.features(), &data, resolved);
+  REQUIRE(check_availability(resolved, device.features()) == RenderAvailability::Ok);
+  GpuScene scene;
+  REQUIRE_MESSAGE(scene.create(device, data, resolved, &error), error);
+  REQUIRE(scene.has_water());
+  SceneRenderer::Desc rd;
+  rd.width = 480;
+  rd.height = 320;
+  SceneRenderer plain;
+  REQUIRE_MESSAGE(plain.create(device, scene, resolved, rd, &error), error);
+  // The shortcut keys the pipeline (gfx::k_resolve_diagnose_water_reflect_lite), so it is read
+  // when a renderer is made: a renderer of its own, and the plain one's word without the bit.
+  lite.set("true");
+  SceneRenderer shortened;
+  REQUIRE_MESSAGE(shortened.create(device, scene, resolved, rd, &error), error);
+  lite.set("false");
+  CHECK((plain.resolve_diagnose() & gfx::k_resolve_diagnose_water_reflect_lite) == 0u);
+  CHECK(shortened.resolve_diagnose() ==
+        (plain.resolve_diagnose() |
+         (resolved.shadows ? gfx::k_resolve_diagnose_water_reflect_lite : 0u)));
+  FrameDesc frame;
+  frame.camera.position = WorldPos{-14.0, 12.0, -14.0};
+  frame.camera.target = WorldPos{40.0, -6.0, 40.0};
+  frame.sky_time_s = 0.0;
+  frame.world_time_s = 3.0;
+  CaptureChannels channels;
+  channels.ids = true;
+  CapturedFrame full;
+  REQUIRE_MESSAGE(plain.capture(frame, channels, full, &error), error);
+  CapturedFrame shortcut;
+  REQUIRE_MESSAGE(shortened.capture(frame, channels, shortcut, &error), error);
+  CHECK(shortcut.ids == full.ids);
+  REQUIRE(full.color.size() == shortcut.color.size());
+  const Apart moved = apart(shortcut, full);
+  MESSAGE("plain ground: the shortcut moves " << moved.pixels << " px (worst " << moved.worst
+                                              << "); traced " << resolved.shadows);
+  CHECK(moved.pixels == 0u);
+}
+
+// **R325's shortcut**, the long form (ENGINE_WATER_RESOLVE_LONG_CASES=1; roadmap T325): a water
+// pixel's reflected hit shaded by fewer terms. On the basin with a
 // layered ground (one tinted layer, which the full form's hit takes through the layers' blend and
 // the shortcut does not), it moves pixels where the device traces, and only pixels whose reflection
 // met something (those R325's untraced word turns); on the basin's own ground, with no layers and
@@ -427,7 +521,8 @@ TEST_CASE("resolve sweep: the water tier's three parts reach their pixels and dr
 // the pipeline (bit 22 of the word the renderer is made with) and off leaves that word as it was.
 // Fails if the shortcut's bit does not reach the pipeline's word or the shader does not read it
 // there.
-TEST_CASE("resolve: the water's reflection shaded by fewer terms moves only what it met") {
+TEST_CASE("resolve: the water's reflection shaded by fewer terms moves only what it met (long)" *
+          doctest::skip(!resolve_long_cases())) {
   gfx::Device device;
   std::string error;
   if (!device.create(renderer_test::device_options(), &error)) {
