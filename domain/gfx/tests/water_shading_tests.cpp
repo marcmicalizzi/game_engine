@@ -1595,9 +1595,10 @@ TEST_CASE("material resolve: a live body is shaded by its lifted surface's depth
 // 3 mm keeps it whole under the 16-bit grid's step in the drawn plane's height). Where it is whole
 // the ground's own pixel is the body's sheet over the ground wetted to saturation 1
 // (`water_live_wetness`, `water_sheet_over_ground`), its surface the state's slope, held to the
-// reference in double within 2 of 255; where the state is dry the pixels are the bytes the frame
-// draws with the reading taken out (no grid named); with the reading taken out the sheet's pixels
-// are dry ground, which differs; and a pipeline without the switch
+// reference in double within 2 of 255; where the state is dry, and on a bank whose cells hold
+// 3 mm but whose state's surface stands half a metre under the drawn ground, the pixels are the
+// bytes the frame draws with the reading taken out (no grid named); with the reading taken out the
+// sheet's pixels are dry ground, which differs; and a pipeline without the switch
 // (`k_resolve_diagnose_water_live`) draws the same bytes with the grid named and without. The
 // worked figure of the grounding (0.42 of the dry soil's brightness for a whole film over level
 // soil at that sun, before the film's reflection of the sky) is held only as the reference's own
@@ -1680,7 +1681,12 @@ TEST_CASE("material resolve: thin live water is drawn on the ground's pixels as 
   const u32 material_index[1] = {0};
 
   // The grid over the quad, in the ground's own frame (its instance is the body's): 40 cells of
-  // 0.25 m a side, the bed the ground's plane at each centre, the depth by row.
+  // 0.25 m a side, the bed the ground's plane at each centre, the depth by row. **A bank above the
+  // water** on the columns past x = 3 m: their bed half a metre under the drawn plane, so the
+  // state's surface there stands under the drawn ground and those pixels read no depth however deep
+  // the cells are (`water_live_wetness`'s clamp at the pixel's height).
+  constexpr f32 k_bank_x = 3.0f;
+  constexpr f32 k_bank_drop = 0.5f;
   constexpr u32 k_cells = 40;
   constexpr f32 k_cell = 0.25f;
   gfx::WaterLiveGrid grid{};
@@ -1699,7 +1705,7 @@ TEST_CASE("material resolve: thin live water is drawn on the ground's pixels as 
     const f32 zc = -5.0f + k_cell * (static_cast<f32>(z) + 0.5f);
     for (u32 x = 0; x < k_cells; ++x) {
       const f32 xc = -5.0f + k_cell * (static_cast<f32>(x) + 0.5f);
-      beds[z * k_cells + x] = k_lean * xc;
+      beds[z * k_cells + x] = k_lean * xc - (xc > k_bank_x ? k_bank_drop : 0.0f);
       depths[z * k_cells + x] =
           zc < -2.0f ? 0.0f : (zc < 0.0f ? 3.0e-3f * (zc + 2.0f) / 2.0f : 3.0e-3f);
     }
@@ -1895,6 +1901,8 @@ TEST_CASE("material resolve: thin live water is drawn on the ground's pixels as 
   u32 dry = 0;
   u32 dry_same = 0;
   u32 sheet_darker = 0;
+  u32 bank = 0;
+  u32 bank_same = 0;
   double drawn_sum = 0.0;
   double dry_sum = 0.0;
   for (u32 y = 0; y < k_size; ++y) {
@@ -1912,9 +1920,19 @@ TEST_CASE("material resolve: thin live water is drawn on the ground's pixels as 
         continue;
       }
       if (p.z < 0.3) continue;  // the ramp: drawn, not compared
+      // Between the last column at the plane and the first under the bank (centres 2.875 and
+      // 3.125 m) the bilinear surface crosses the drawn ground: drawn, not compared.
+      if (p.x > 2.8 && p.x < 3.2) continue;
       const wref::LiveSample a = wref::live_sample(grid, depths.data(), beds.data(), p.x, p.z);
       REQUIRE(a.inside);
       const double depth = wref::live_depth(a, p.y);
+      if (p.x >= 3.2) {  // the bank: 3 mm in its cells, its surface half a metre under the pixel
+        REQUIRE(a.depth > wref::k_live_film_m);
+        REQUIRE(depth == 0.0);
+        ++bank;
+        if (std::memcmp(&drawn[at], &taken_out[at], 3) == 0) ++bank_same;
+        continue;
+      }
       REQUIRE(wref::live_sheets(grid));
       REQUIRE(wref::live_film(depth) == 1.0);
       REQUIRE(wref::live_saturation(depth) == 1.0);
@@ -1936,13 +1954,18 @@ TEST_CASE("material resolve: thin live water is drawn on the ground's pixels as 
           << worst << " of 255 against the reference over " << sheeted << " pixels, "
           << sheet_darker << " darker than the same pixels dry (green "
           << drawn_sum / std::max(sheeted, 1u) << " against " << dry_sum / std::max(sheeted, 1u)
-          << "); " << dry_same << " of " << dry << " dry pixels the bytes with no "
-          << "grid named (" << std::string(raster.name()) << " path)");
+          << "); " << dry_same << " of " << dry << " dry pixels and " << bank_same << " of " << bank
+          << " bank pixels the bytes with no grid named (" << std::string(raster.name())
+          << " path)");
   CHECK(sheeted > 3000);
   CHECK(worst <= 2);
   CHECK(sheet_darker == sheeted);
   CHECK(dry > 1500);
   CHECK(dry_same == dry);
+  // A bank above deep water beside it is dry ground: the cells' depth read at the pixel's own
+  // height, not drawn as a sheet a cell inland.
+  CHECK(bank > 400);
+  CHECK(bank_same == bank);
   // Without the switch the reading is folded away: one pipeline, the same bytes with the grid named
   // and without (a pipeline that read the grid would draw the sheet here).
   CHECK(plain_named == plain_unnamed);
