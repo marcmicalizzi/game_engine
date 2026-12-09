@@ -1721,7 +1721,7 @@ WaterWetGround water_ground_wetness_of(ResolveParams* params, ResolveMaterial ma
     for (uint k = 0; on_ground && k < params->water_live_count; ++k) {
       const WaterLiveRecord r = grids[k];
       const float3 local = position - instance_from_eye(bodies[r.instance], params->eye);
-      g = water_live_wetness(r, local.xz, g);
+      g = water_live_wetness(r, local, g);
     }
   }
   if (params->water_shore_count == 0 || stop_skips(k_stop_water)) return g;

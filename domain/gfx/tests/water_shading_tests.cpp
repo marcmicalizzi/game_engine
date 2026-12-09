@@ -1445,6 +1445,135 @@ TEST_CASE("material resolve: a live body is shaded by its lifted surface's depth
   CHECK(deep > 1000);
   CHECK(worst <= 2);
 
+  // **The same body as a scene with a live grid draws it** (R273; water.md, "Thin live water on
+  // the ground"): the pipeline with `k_resolve_diagnose_water_live` and the body's grid named, its
+  // state the still depth plus the height at every cell's centre. The depth at a pixel is then the
+  // state's, bilinear between the centres (`water_ref::live_sample`), and the surface fades in over
+  // the film's 0.1 to 2 mm (`water_ref::live_film`) in place of the 3 cm above; within the same 2
+  // of 255. The pipeline without the switch, above, is what a scene with no live grid would draw.
+  constexpr u32 k_cells = 40;
+  constexpr f32 k_cell = 0.25f;
+  gfx::WaterLiveGrid grid{};
+  grid.nx = k_cells;
+  grid.ny = k_cells;
+  grid.cell_m = k_cell;
+  grid.origin_x = -5.0f;
+  grid.origin_z = -5.0f;
+  grid.dry_depth_m = 1.0e-9f;
+  grid.instance = 0;
+  grid.material = 0;
+  std::vector<f32> depths(k_cells * k_cells);
+  std::vector<f32> beds(k_cells * k_cells, 0.0f);
+  for (u32 z = 0; z < k_cells; ++z) {
+    for (u32 x = 0; x < k_cells; ++x) {
+      const f32 xc = -5.0f + k_cell * (static_cast<f32>(x) + 0.5f);
+      depths[z * k_cells + x] = std::max(k_still + k_lean * xc, 0.0f);
+    }
+  }
+  gfx::BufferResource state;
+  gfx::BufferResource bed_heights;
+  gfx::BufferResource grids;
+  REQUIRE(gfx::upload_buffer(device, depths.data(), depths.size() * sizeof(f32), k_storage, state,
+                             &error));
+  REQUIRE(gfx::upload_buffer(device, beds.data(), beds.size() * sizeof(f32), k_storage, bed_heights,
+                             &error));
+  grid.state = state.address;
+  grid.bed = bed_heights.address;
+  REQUIRE(gfx::upload_buffer(device, &grid, sizeof(grid), k_storage, grids, &error));
+  resolve_desc.specialization.set(gfx::k_spec_resolve_diagnose, gfx::k_resolve_diagnose_water_live);
+  gfx::PipelineHandle live_pipeline = {};
+  REQUIRE_MESSAGE(gfx::create_graphics_pipeline(device, resolve_desc, live_pipeline, &error),
+                  error);
+  block->water_live = grids.address;
+  block->water_live_count = 1;
+  gfx::RenderGraph live_graph(device);
+  const gfx::RgBuffer live_vis = live_graph.import_buffer("vis", vis);
+  const gfx::RgBuffer live_host = live_graph.import_buffer("host", host_color);
+  const gfx::RgImage live_target = live_graph.create_image(
+      "resolved", {k_size, k_size, gfx::Format::R8G8B8A8Unorm,
+                   gfx::ImageUsage::ColorAttachment | gfx::ImageUsage::TransferSrc});
+  live_graph.add_pass(
+      "resolve", gfx::PassKind::Raster,
+      [&](gfx::PassBuilder& b) {
+        gfx::ClearColor clear_color{};
+        b.color_attachment(live_target, gfx::LoadOp::Clear, clear_color);
+        b.read(live_vis, gfx::Access::FragmentRead);
+      },
+      [&](gfx::CommandList cb, gfx::RenderGraph&) {
+        cb.bind_pipeline(gfx::BindPoint::Graphics, live_pipeline);
+        bindless.bind(cb, gfx::BindPoint::Graphics);
+        cb.push_constants(bindless.pipeline_layout(), gfx::ShaderStage::All, 0, sizeof(u64),
+                          &block_address);
+        cb.draw(3, 1, 0, 0);
+      });
+  live_graph.add_pass(
+      "readback", gfx::PassKind::Transfer,
+      [&](gfx::PassBuilder& b) {
+        b.read(live_target, gfx::Access::TransferRead);
+        b.write(live_host, gfx::Access::TransferWrite);
+      },
+      [&](gfx::CommandList cb, gfx::RenderGraph& g) {
+        VkBufferImageCopy region{};
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.imageExtent = {k_size, k_size, 1};
+        vkCmdCopyImageToBuffer(gfx::vk::native(cb), gfx::vk::native(g.image(live_target).image),
+                               gfx::vk::native(g.image_layout(live_target)),
+                               gfx::vk::native(host_color.buffer), 1, &region);
+      });
+  REQUIRE_MESSAGE(live_graph.compile(&error), error);
+  gfx::CommandList live_commands = frames.begin_frame();
+  live_graph.execute(live_commands);
+  REQUIRE(frames.wait(frames.end_frame()));
+  int live_worst = 0;
+  u32 live_compared = 0;
+  u32 live_dry = 0;
+  u32 thin = 0;
+  u32 live_deep = 0;
+  for (u32 y = 0; y < k_size; ++y) {
+    for (u32 x = 0; x < k_size; ++x) {
+      const ref::Dvec3 dir = ref::pixel_direction(
+          eye_d, ref::dvec3(target), ref::dvec3(view_up), static_cast<double>(fov_y), 1.0, k_size,
+          k_size, static_cast<double>(x) + 0.5, static_cast<double>(y) + 0.5);
+      const double t = ref::dot(p0 - eye_d, plane) / ref::dot(dir, plane);
+      const ref::Dvec3 p = eye_d + dir * t;
+      if (std::abs(p.x) > 4.7 || std::abs(p.z) > 4.7) continue;
+      const wref::LiveSample a = wref::live_sample(grid, depths.data(), beds.data(), p.x, p.z);
+      REQUIRE(a.inside);
+      const double depth = a.depth;
+      const ref::Dvec3 v = ref::normalize(eye_d - p);
+      const wref::Path path = wref::path(n_ref, v, depth, 0.0, 0.0);
+      const ref::Dvec3 under =
+          wref::volume(o, path, up_d, bed, sun_ref, ref::splat(k_sun), 1.0, 1.0, ref::splat(0.0));
+      const ref::Dvec3 linear =
+          wref::radiance_volume(w, n_ref, v, wref::live_film(depth) * w.shore, sun_ref,
+                                ref::splat(k_sun), ref::splat(0.0), under);
+      const u8 expect[3] = {ref::display(linear.x), ref::display(linear.y), ref::display(linear.z)};
+      const u8* got = static_cast<const u8*>(host_color.mapped) + (u64{y} * k_size + x) * 4;
+      for (u32 c = 0; c < 3; ++c)
+        live_worst = std::max(live_worst, std::abs(int{got[c]} - int{expect[c]}));
+      ++live_compared;
+      if (depth <= 0.0) {
+        ++live_dry;
+      } else if (depth < wref::k_live_film_m) {
+        ++thin;
+      } else {
+        ++live_deep;
+      }
+    }
+  }
+  MESSAGE("the live body with its grid read: worst "
+          << live_worst << " of 255 over " << live_compared << " pixels (" << live_dry << " bed, "
+          << thin << " under the film's 2 mm, " << live_deep << " deeper)");
+  CHECK(live_compared > 10000);
+  CHECK(live_dry > 1000);
+  CHECK(thin > 100);
+  CHECK(live_deep > 1000);
+  CHECK(live_worst <= 2);
+  live_graph.reset();
+  gfx::destroy_pipeline(device, live_pipeline);
+  for (gfx::BufferResource* b : {&grids, &bed_heights, &state})
+    gfx::destroy_buffer(device, *b);
+
   graph.reset();
   gfx::destroy_pipeline(device, resolve_pipeline);
   raster.destroy(device);
@@ -1462,16 +1591,19 @@ TEST_CASE("material resolve: a live body is shaded by its lifted surface's depth
 // **Thin live water drawn as wet ground** (R273; water.md, "Thin live water on the ground";
 // docs/experiments/live-water-surface-grounding.md, "What each reader of a live body reads"). A
 // ground quad leaning 0.1 m a metre towards a sun 16.7° up, under a live grid whose state holds
-// nothing over its near rows, a ramp to 2 mm, and 2 mm over the rest. Where the film is whole the
-// ground's own pixel is the body's sheet over the ground wetted to saturation 1
+// nothing over its near rows, a ramp to 3 mm, and 3 mm over the rest (the film is whole from 2 mm;
+// 3 mm keeps it whole under the 16-bit grid's step in the drawn plane's height). Where it is whole
+// the ground's own pixel is the body's sheet over the ground wetted to saturation 1
 // (`water_live_wetness`, `water_sheet_over_ground`), its surface the state's slope, held to the
 // reference in double within 2 of 255; where the state is dry the pixels are the bytes the frame
 // draws with the reading taken out (no grid named); with the reading taken out the sheet's pixels
 // are dry ground, which differs; and a pipeline without the switch
-// (`k_resolve_diagnose_water_live`) draws what the switch draws with no grid named, byte for byte.
-// The worked figure of the grounding (0.42 of the dry soil's brightness for a 2 mm film over level
-// soil at that sun, before the film's reflection of the sky) is the reference's own sum at the
-// worked sky and view, held within a hundredth.
+// (`k_resolve_diagnose_water_live`) draws the same bytes with the grid named and without. The
+// worked figure of the grounding (0.42 of the dry soil's brightness for a whole film over level
+// soil at that sun, before the film's reflection of the sky) is held only as the reference's own
+// sum at the worked sky and view, within a hundredth: the drawn quad leans and is seen from
+// overhead under no sky, so its ratio is another. The soil's albedo, 0.0789, is the one at which
+// the engine's wet factor is the grounding's 0.51.
 TEST_CASE("material resolve: thin live water is drawn on the ground's pixels as wet ground") {
   namespace wet = gfx::wet_reference;
   constexpr double k_elevation = 16.7 * 3.14159265358979323846 / 180.0;
@@ -1569,7 +1701,7 @@ TEST_CASE("material resolve: thin live water is drawn on the ground's pixels as 
       const f32 xc = -5.0f + k_cell * (static_cast<f32>(x) + 0.5f);
       beds[z * k_cells + x] = k_lean * xc;
       depths[z * k_cells + x] =
-          zc < -2.0f ? 0.0f : (zc < 0.0f ? 2.0e-3f * (zc + 2.0f) / 2.0f : 2.0e-3f);
+          zc < -2.0f ? 0.0f : (zc < 0.0f ? 3.0e-3f * (zc + 2.0f) / 2.0f : 3.0e-3f);
     }
   }
 
@@ -1738,10 +1870,12 @@ TEST_CASE("material resolve: thin live water is drawn on the ground's pixels as 
   };
   std::vector<u8> drawn;
   std::vector<u8> taken_out;
-  std::vector<u8> plain;
+  std::vector<u8> plain_named;
+  std::vector<u8> plain_unnamed;
   frame(live_pipeline, true, drawn);
   frame(live_pipeline, false, taken_out);
-  frame(plain_pipeline, true, plain);
+  frame(plain_pipeline, true, plain_named);
+  frame(plain_pipeline, false, plain_unnamed);
 
   // The reference, a pixel at a time, where the film is whole: the view ray meets the ground's
   // plane, the state's depth and slope there as the shader reads them, the sheet over the ground
@@ -1780,8 +1914,10 @@ TEST_CASE("material resolve: thin live water is drawn on the ground's pixels as 
       if (p.z < 0.3) continue;  // the ramp: drawn, not compared
       const wref::LiveSample a = wref::live_sample(grid, depths.data(), beds.data(), p.x, p.z);
       REQUIRE(a.inside);
-      REQUIRE(wref::live_film(a.depth) == 1.0);
-      REQUIRE(wref::live_saturation(a.depth) == 1.0);
+      const double depth = wref::live_depth(a, p.y);
+      REQUIRE(wref::live_sheets(grid));
+      REQUIRE(wref::live_film(depth) == 1.0);
+      REQUIRE(wref::live_saturation(depth) == 1.0);
       const ref::Dvec3 n_sheet = ref::normalize(ref::Dvec3{-a.slope_x, 1.0, -a.slope_z});
       const ref::Dvec3 v = ref::normalize(eye_d - p);
       const ref::Dvec3 linear =
@@ -1807,8 +1943,9 @@ TEST_CASE("material resolve: thin live water is drawn on the ground's pixels as 
   CHECK(sheet_darker == sheeted);
   CHECK(dry > 1500);
   CHECK(dry_same == dry);
-  // Without the switch the reading is folded away: the bytes the switch draws with no grid named.
-  CHECK(plain == taken_out);
+  // Without the switch the reading is folded away: one pipeline, the same bytes with the grid named
+  // and without (a pipeline that read the grid would draw the sheet here).
+  CHECK(plain_named == plain_unnamed);
 
   gfx::destroy_pipeline(device, live_pipeline);
   gfx::destroy_pipeline(device, plain_pipeline);

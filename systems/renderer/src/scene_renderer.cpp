@@ -7460,6 +7460,11 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
             b.read(rg_pool, gfx::Access::FragmentRead);
             b.read(rg_slots, gfx::Access::FragmentRead);
           }
+          // R273: the ground's reading of thin live water, the live body's depth and the traced hit
+          // read the live step's state and bed through the grids' addresses.
+          if (scene.water_live_count() != 0)
+            for (const gfx::RgBuffer r : scene.water_live_reads(&graph))
+              b.read(r, gfx::Access::FragmentRead);
           read_scene(b, gfx::Access::FragmentRead, true);
           if (fading) b.read(rg_fade, gfx::Access::FragmentRead);  // the shadow rays
           // A masked candidate's pair (R186 A1), and the capped pixels' count behind the list

@@ -1781,6 +1781,7 @@ float water_live_film(float depth) {
 struct WaterLiveSample {
   float depth;
   float2 slope;
+  float surface;  // bed plus depth in the body's frame, where the slope is asked for
   bool inside;
 };
 WaterLiveSample water_live_sample(WaterLiveRecord g, float2 p, bool with_slope) {
@@ -1788,6 +1789,7 @@ WaterLiveSample water_live_sample(WaterLiveRecord g, float2 p, bool with_slope) 
   o.depth = 0.0;
   o.slope = float2(0.0, 0.0);
   o.inside = false;
+  o.surface = 0.0;
   const float2 f = (p - float2(g.origin_x, g.origin_z)) / g.cell_m;
   if (!(all(f >= float2(0.0, 0.0)) && all(f <= float2(float(g.nx), float(g.ny))))) return o;
   o.inside = true;
@@ -1810,6 +1812,7 @@ WaterLiveSample water_live_sample(WaterLiveRecord g, float2 p, bool with_slope) 
     const float e01 = b[k + g.nx] + h01;
     const float e11 = b[k + g.nx + 1u] + h11;
     o.slope = float2(lerp(e10 - e00, e11 - e01, t.y), lerp(e01 - e00, e11 - e10, t.x)) / g.cell_m;
+    o.surface = g.level_offset + lerp(lerp(e00, e10, t.x), lerp(e01, e11, t.x), t.y);
   }
   return o;
 }
@@ -1819,13 +1822,18 @@ WaterLiveSample water_live_sample(WaterLiveRecord g, float2 p, bool with_slope) 
 // the film's weight, rising from there to whole at `k_live_film_m`; and with the film the body's
 // sheet drawn on the ground's own pixels (`water_sheet_over_ground`), its surface the state's slope
 // and its lobe the body's roughness. The wettest of `g` and this, as the shore's records combine.
-WaterWetGround water_live_wetness(WaterLiveRecord r, float2 p, WaterWetGround g) {
-  const WaterLiveSample a = water_live_sample(r, p, true);
-  if (!(a.depth > 0.0)) return g;
-  const float film = water_live_film(a.depth);
-  g.s = max(g.s, saturate(a.depth / k_live_wet_m));
+// `p` is the ground point in the body's frame. Its depth is the cells', no deeper than the state's
+// surface stands over the point's own height, so a bank pixel above deep water beside it reads none
+// and the waterline stays where the surface meets the drawn ground. A grid that names no water
+// material wets the ground and draws no sheet.
+WaterWetGround water_live_wetness(WaterLiveRecord r, float3 p, WaterWetGround g) {
+  const WaterLiveSample a = water_live_sample(r, p.xz, true);
+  const float depth = min(a.depth, max(a.surface - p.y, 0.0));
+  if (!(depth > 0.0)) return g;
+  const float film = water_live_film(depth);
+  g.s = max(g.s, saturate(depth / k_live_wet_m));
   g.film = max(g.film, film);
-  if (film > g.sheet) {
+  if (film > g.sheet && r.material != 0xffffffffu) {
     g.sheet = film;
     g.body = r.material;
     g.sheet_slope = a.slope;

@@ -487,6 +487,7 @@ struct LiveSample {
   double depth = 0.0;
   double slope_x = 0.0;
   double slope_z = 0.0;
+  double surface = 0.0;  // bed plus depth, in the body's frame (the level's offset added)
   bool inside = false;
 };
 inline LiveSample live_sample(const gfx::WaterLiveGrid& g, const float* h, const float* b, double x,
@@ -508,13 +509,26 @@ inline LiveSample live_sample(const gfx::WaterLiveGrid& g, const float* h, const
   const double h00 = held(k), h10 = held(k + 1), h01 = held(k + g.nx), h11 = held(k + g.nx + 1);
   o.depth = (h00 + (h10 - h00) * tx) + ((h01 + (h11 - h01) * tx) - (h00 + (h10 - h00) * tx)) * tz;
   if (o.depth > 0.0) {
-    const double e00 = b[k] + h00, e10 = b[k + 1] + h10;
-    const double e01 = b[k + g.nx] + h01, e11 = b[k + g.nx + 1] + h11;
+    const double e00 = static_cast<double>(b[k]) + h00;
+    const double e10 = static_cast<double>(b[k + 1]) + h10;
+    const double e01 = static_cast<double>(b[k + g.nx]) + h01;
+    const double e11 = static_cast<double>(b[k + g.nx + 1]) + h11;
     o.slope_x = ((e10 - e00) + ((e11 - e01) - (e10 - e00)) * tz) / cell;
     o.slope_z = ((e01 - e00) + ((e11 - e10) - (e01 - e00)) * tx) / cell;
+    o.surface = static_cast<double>(g.level_offset) + (e00 + (e10 - e00) * tx) +
+                ((e01 + (e11 - e01) * tx) - (e00 + (e10 - e00) * tx)) * tz;
   }
   return o;
 }
+
+// `water_live_wetness`'s depth at a ground point of height `y` in the body's frame: the cells'
+// depth, no deeper than the state's surface stands over the point, so a bank above the water
+// beside it reads none.
+inline double live_depth(const LiveSample& a, double y) {
+  return std::min(a.depth, std::max(a.surface - y, 0.0));
+}
+// Whether the ground draws the body's sheet: only when the grid names a water material.
+inline bool live_sheets(const gfx::WaterLiveGrid& g) { return g.material != 0xffffffffu; }
 
 // ---- the wave as height (S100; water_waves.slang, step for step in double)
 // ----------------------- `field` is the WaterSurface's field as the CPU holds it: (depth, arrival)
