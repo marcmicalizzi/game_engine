@@ -143,13 +143,24 @@ TEST_CASE("water_live: every tile awake steps as one grid over the area, to the 
 TEST_CASE("water_live: a front that nears a sleeping tile wakes it before it arrives") {
   // Two tiles side by side, dry. The west one is woken by an event at tick 0 and a dam's water put
   // in it; the east one sleeps behind an outflow-only seam (the baked answer is dry there). The
-  // front runs at 2 sqrt(g h) = 3.4 m/s, under the 4 m/s the margin is sized for.
+  // front runs at most 2 sqrt(g h) = 3.4 m/s (Ritter's frictionless tip), under the 4 m/s the
+  // margin is sized for.
   DomainDesc d = flat_area(128, 32, 0, 0);
   TiledArea tiles;
   std::string error;
   REQUIRE_MESSAGE(tiles.create(d, {}, &error), error);
   REQUIRE(tiles.tile_count() == 2u);
   const TileEvent whole_west{0.0, 0.0, 15.9, 8.0};
+  // The same floor and dam as one grid with no tiles, stepped beside them.
+  water_state::Config c;
+  c.nx = 128;
+  c.ny = 32;
+  c.cell_m = static_cast<f64>(d.grid.cell_m);
+  water_state::Solver one(c);
+  Vector<f64> manning(d.bed_m.size(), d.manning);
+  water_state::Inputs in;
+  in.bed_m = {d.bed_m.data(), d.bed_m.size()};
+  in.manning = {manning.data(), manning.size()};
   u64 woke_east = 0;
   u64 seam_wet = 0;  // the first tick the seam's cells hold the bound's millimetre
   u64 substeps_at_wake = 0;
@@ -161,13 +172,17 @@ TEST_CASE("water_live: a front that nears a sleeping tile wakes it before it arr
       // The event's own boundary, before its first sub-step: the dam is put in the woken tile.
       tiles.tick(TileTick{0, 0.0, 1.0, {}, t.events});
       std::span<f64> h = tiles.page_depth(0);
-      for (u32 y = 0; y < 32; ++y)
-        for (u32 x = 0; x < 24; ++x)
+      for (u32 y = 0; y < 32; ++y) {
+        for (u32 x = 0; x < 24; ++x) {
           h[y * 64 + x] = 0.3;
+          one.depth()[y * 128 + x] = 0.3;
+        }
+      }
       laid = tiles.volume_m3();
       continue;
     }
     tiles.tick(t);
+    one.advance(in, k_tick_s);
     if (woke_east == 0 && tiles.awake(1)) {
       woke_east = k;
       substeps_at_wake = tiles.account().substeps;
@@ -192,8 +207,29 @@ TEST_CASE("water_live: a front that nears a sleeping tile wakes it before it arr
   // takes from a cell no more than it holds: at most 32 cells of 1 mm a sub-step crossed.
   CHECK(std::fabs(tiles.account().seam_out_m3) <=
         static_cast<f64>(substeps_at_wake) * 32.0 * water_live::k_settle_floor_m * 0.0625);
-  // The water runs on past the seam: no line in sight where it stood.
-  CHECK(tiles.depth(100, 16) > 1e-3);
+  // No line where the seam stood. The east tile woke while the seam's cells were still dry, so
+  // nothing crossed the outflow-only seam before it (seam out, above, is exactly zero), and from
+  // the wake on the two tiles step as one grid (the first case's property). So the tiles hold, cell
+  // for cell and to the bit, what one grid over the whole floor holds: whatever that grid's front
+  // does at x = 16 m, the tiles' does. (Ritter's 3.43 m/s is the frictionless tip's and no measure
+  // of where the front is: under Manning's n a tip that thins to nothing runs far slower, and a
+  // cell 9 m past the seam, picked by that arithmetic, was still dry at tick 600.)
+  CHECK(tiles.account().seam_out_m3 == 0.0);
+  u32 differ = 0;
+  f64 east = 0.0;
+  for (u32 y = 0; y < 32; ++y) {
+    for (u32 x = 0; x < 128; ++x) {
+      const u32 i = y * 128 + x;
+      differ += tiles.depth(x, y) != one.depth()[i] ? 1u : 0u;
+      differ += tiles.momentum_x(x, y) != one.momentum_x()[i] ? 1u : 0u;
+      differ += tiles.momentum_y(x, y) != one.momentum_y()[i] ? 1u : 0u;
+      if (x >= 64) east += tiles.depth(x, y);
+    }
+  }
+  CHECK(differ == 0u);
+  // And the front did cross: the seam's own cells held a millimetre at seam_wet, before tick 600,
+  // and a wet cell beside a dry one on a flat floor passes it water at the next sub-step.
+  CHECK(east > 0.0);
   // A closed basin: what was laid is held, to the rounding.
   CHECK(std::fabs(tiles.volume_m3() - laid) <=
         1e-12 * laid + std::fabs(tiles.account().seam_out_m3) + tiles.account().roundoff_m3);
