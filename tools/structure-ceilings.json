@@ -257,13 +257,13 @@
       "id": "page:docs/experiments/README.md",
       "measure": "page-bytes",
       "file": "docs/experiments/README.md",
-      "ceiling": 114752
+      "ceiling": 119924
     },
     {
       "id": "page:docs/subsystems/water_live.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/water_live.md",
-      "ceiling": 132375
+      "ceiling": 132626
     },
     {
       "id": "page:docs/experiments/grass-kinds.md",
@@ -281,7 +281,7 @@
       "id": "page:docs/experiments/frame-waits-on-the-card.md",
       "measure": "page-bytes",
       "file": "docs/experiments/frame-waits-on-the-card.md",
-      "ceiling": 143245
+      "ceiling": 171984
     },
     {
       "id": "page:docs/experiments/resolve-in-passes.md",
@@ -293,7 +293,7 @@
       "id": "page:docs/experiments/grass-sward.md",
       "measure": "page-bytes",
       "file": "docs/experiments/grass-sward.md",
-      "ceiling": 122958
+      "ceiling": 127144
     }
   ],
   "rebaselines": [
@@ -7291,6 +7291,145 @@
           "id": "page:docs/experiments/grass-sward.md",
           "old": 113509,
           "new": 122958
+        }
+      ]
+    },
+    {
+      "date": "2026-12-09",
+      "by": "Marc Micalizzi",
+      "reason": "",
+      "commit": "d3764d9dc",
+      "folded": [
+        {
+          "name": "G285",
+          "reason": "G285: the pairs the keep drops whole, read from the cooked data with the line said before the count, on grass-sward.md (the row's page)",
+          "date": "2026-12-09",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/grass-sward.md": 4186
+          }
+        },
+        {
+          "name": "R249",
+          "reason": "R249's grounding page indexed in the experiments README (one row)",
+          "date": "2026-12-09",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/README.md": 717
+          }
+        },
+        {
+          "name": "R332",
+          "reason": "R332 indexes its page, closed-room-at-noon.md, in the experiments index: one row",
+          "date": "2026-12-08",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/README.md": 702
+          }
+        },
+        {
+          "name": "R333",
+          "reason": "R333 (2026-12-08): docs/experiments/README.md indexes line-light-grounding.md, the page that grounds a long fixture as one light (a tube's diffuse closed form, linearly transformed cosines for its lobe, a shadow in rays of equal angle, a capsule in the light grid) and stages its build.",
+          "date": "2026-12-08",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/README.md": 589
+          }
+        },
+        {
+          "name": "R335",
+          "reason": "R335: section 16 of the frame-waits page, the bounce levels against the work between two sample passes (122 processes on the grove), placed after section 14 as the brief asks",
+          "date": "2026-12-09",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/frame-waits-on-the-card.md": 15536
+          }
+        },
+        {
+          "name": "R341",
+          "reason": "R341's section 15 on the page: accumulate's slow frames on the static world, the three things above the pass's floor and what each was shown and excluded to be",
+          "date": "2026-12-08",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/frame-waits-on-the-card.md": 13203
+          }
+        },
+        {
+          "name": "R349",
+          "reason": "R349 (2026-12-08): docs/experiments/README.md indexes occupancy-track-2026-12-08.md, the page that reads where the occupancy track stands from the tree, kept as a page of its own so the track's two pinned pages do not grow",
+          "date": "2026-12-08",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/README.md": 410
+          }
+        },
+        {
+          "name": "T321",
+          "reason": "T321's survey of what every protocol method does with a params field left out is a page of its own; the experiments index gains its one row (2026-12-08)",
+          "date": "2026-12-08",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/README.md": 610
+          }
+        },
+        {
+          "name": "W269",
+          "reason": "W269 (2026-12-08): docs/experiments/README.md indexes published-steep-mends.md, the page the published mends search and their comparison with the film push went to, so that steep-slope-form.md keeps room under the default page ceiling.",
+          "date": "2026-12-08",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/README.md": 487
+          }
+        },
+        {
+          "name": "W302",
+          "reason": "W302's design page (open-water-reach.md) indexed in the experiments' README: one row",
+          "date": "2026-12-09",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/README.md": 509
+          }
+        },
+        {
+          "name": "W304",
+          "reason": "W304's design page, space-under-the-ground.md, indexed in the experiments README (one row)",
+          "date": "2026-12-08",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/README.md": 509
+          }
+        },
+        {
+          "name": "W314",
+          "reason": "W314 (2026-12-08): a page of its own, docs/experiments/live-water-chain.md, the live water's chain to the forest's stream read from the code; the experiments index gains its row and water_live.md one pointer line to it at the end of A mixed area",
+          "date": "2026-12-08",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/README.md": 639,
+            "page:docs/subsystems/water_live.md": 251
+          }
+        }
+      ],
+      "changes": [
+        {
+          "id": "page:docs/experiments/README.md",
+          "old": 114752,
+          "new": 119924
+        },
+        {
+          "id": "page:docs/subsystems/water_live.md",
+          "old": 132375,
+          "new": 132626
+        },
+        {
+          "id": "page:docs/experiments/frame-waits-on-the-card.md",
+          "old": 143245,
+          "new": 171984
+        },
+        {
+          "id": "page:docs/experiments/grass-sward.md",
+          "old": 122958,
+          "new": 127144
         }
       ]
     }
