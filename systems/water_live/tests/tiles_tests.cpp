@@ -312,10 +312,14 @@ TEST_CASE("water_live: a walker's ring wakes, holds and retires tiles by distanc
   waters.bodies = {&s.pool, 1};
   waters.drawn = water_live::BakedDrawn{&water_live_test::mixed_stream_drawn, &s};
   const water_live::DomainGround ground{&water_live_test::mixed_stream_ground, &s};
+  // The one reach `mixed_reaches` finds in the area, as a host makes it (W306).
+  const scene::LiveWater area = water_live_test::mixed_stream_area();
+  Vector<water_live::MixedReach> reaches;
+  water_live::mixed_reaches(area, waters.channels, reaches);
+  REQUIRE(!reaches.empty());
   DomainDesc d;
   std::string error;
-  REQUIRE_MESSAGE(water_live::mixed_domain(water_live_test::mixed_stream_area(), waters, ground, d,
-                                           nullptr, nullptr, &error),
+  REQUIRE_MESSAGE(water_live::mixed_domain(area, reaches, 0, waters, ground, d, nullptr, &error),
                   error);
   TiledArea tiles;
   REQUIRE_MESSAGE(tiles.create(d, {}, &error), error);
@@ -364,10 +368,14 @@ TEST_CASE("water_live: a tile beside a sleeping one meets the baked answer throu
   waters.bodies = {&s.pool, 1};
   waters.drawn = water_live::BakedDrawn{&water_live_test::mixed_stream_drawn, &s};
   const water_live::DomainGround ground{&water_live_test::mixed_stream_ground, &s};
+  // The one reach `mixed_reaches` finds in the area, as a host makes it (W306).
+  const scene::LiveWater area = water_live_test::mixed_stream_area();
+  Vector<water_live::MixedReach> reaches;
+  water_live::mixed_reaches(area, waters.channels, reaches);
+  REQUIRE(!reaches.empty());
   DomainDesc d;
   std::string error;
-  REQUIRE_MESSAGE(water_live::mixed_domain(water_live_test::mixed_stream_area(), waters, ground, d,
-                                           nullptr, nullptr, &error),
+  REQUIRE_MESSAGE(water_live::mixed_domain(area, reaches, 0, waters, ground, d, nullptr, &error),
                   error);
   TiledArea tiles;
   REQUIRE_MESSAGE(tiles.create(d, {}, &error), error);
