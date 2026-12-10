@@ -778,6 +778,18 @@ f32 shadow_light_cap_share_tunable() noexcept;
 // the pipelines are made: a scene that cannot exceed the cap draws R87's resolve, at its cost.
 inline constexpr u64 k_light_cap_leading = 2;
 bool shadow_light_cap_compiled(u64 fires, u64 lamps, bool props_light) noexcept;
+// **R347: what a traced hit is lit by** (renderer.md, "What a traced hit is lit by"):
+// `renderer.lights.hits` — off (the default), the bounce's and the reflection's hits lit by the sun
+// and the cache alone, as before; unshadowed, every fire and lamp reaching the hit added through
+// the resolve's own `light_sample`; shadowed, the same with one shadow ray a hit toward one lamp
+// chosen by its unshadowed light there, weighted so the frames' mean is the shadowed sum.
+enum class HitLamps : u8 { Off, Unshadowed, Shadowed };
+HitLamps hit_lamps_tunable() noexcept;
+// Whether the pipelines are made with `gfx::k_resolve_diagnose_hit_lamps`: the tunable is not off,
+// the resolve traces shadows (`shadows` and not `direct`), and the scene's file names a fire or a
+// lamp, or a prop carrying one. Read when the pipelines are made, as the light cap's; the early
+// compile asks it with the same file, so the two agree.
+bool hit_lamps_compiled(bool traced, u64 fires, u64 lamps, bool props_light) noexcept;
 // `renderer.water.white_tier` (1): `gfx::ResolveParams::water_white_tier`, the white water's tier
 // (W139; water.md, "Shading"): 0 the low tier's white, 1 the top tier's.
 u32 water_white_tier_tunable() noexcept;

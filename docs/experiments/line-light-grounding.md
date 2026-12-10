@@ -287,16 +287,39 @@ samples accumulated the picture converges to the tube with its true penumbra, wh
 resolve's `K`-step shadow is judged against. Peters' projected-solid-angle sampling is the
 variance reduction to take later, once its paper and its code's licence are read.
 
-### Stage 3 (proposed R347): the bounce's and the reflection's hits lit by the lamps
+### Stage 3 (R347): the bounce's and the reflection's hits lit by the lamps
 
-At the traced reflection's hit and the bounce's hit (`hit_shade.slang`) **the sun is the only
+At the traced reflection's hit and the bounce's hit (`hit_shade.slang`) **the sun was the only
 direct light**: the hit adds its surface's emission and the sky's ambient (the hemisphere of sky
-and lit ground), and no point light, lamp or tube reaches it. **A station underground has no sun
-and sees no sky**, so its bounce is dark and its floors reflect unlit walls, whatever lamps it
-holds. Both hits have a point and can ask the light
-grid as the resolve does ([lights by reach](lights-by-reach.md#what-was-taken) lists what each
-reader would ask); unshadowed or under one ray a hit, by the bounce's own budget. It is not this
-row's but it decides whether the stations read as lit rooms.
+and lit ground), and no point light, lamp or tube reached it. **A station underground has no sun
+and sees no sky**, so its bounce was dark and its floors reflected unlit walls, whatever lamps it
+held. Both hits have a point and can ask the light grid as the resolve does ([lights by
+reach](lights-by-reach.md#what-was-taken) lists what each reader would ask).
+
+**What was built** (R347, 2026-12-10; [renderer](../subsystems/renderer.md#what-a-traced-hit-is-lit-by)
+has the rules): `renderer.lights.hits`, off by default, `unshadowed` or `shadowed`. Each hit walks
+the grid at its own point and adds every fire and lamp past the array's leading lights through the
+resolve's own `light_sample` and BSDF; `shadowed` traces one ray a hit toward one lamp chosen with
+probability proportional to its unshadowed luminance there and weights the answer so the mean over
+frames is the shadowed sum (a one-sample estimator with the unshadowed sum as its control variate:
+exact wherever every lamp is seen or one lamp reaches the hit). Off is bit 24 of the resolve's
+specialization word unset: the pipelines the tree made before. **A tube joins at the walk**: its
+`light_sample` (stage 1's clip and closest point) is all a hit would need; its K-part shadow would
+stay the resolve's, and a hit would take one ray toward the tube's chosen part as it takes one
+toward a chosen lamp.
+
+**The reference** (`domain/gfx/tests/hit_lamps_reference.h`, double, beside `brdf_reference.h`):
+a lamp's light at a point as `light_sample` gives it, a lit surface's radiance by
+`brdf_reference.h`'s `direct`, and the first bounce's irradiance at a receiver in a closed convex
+room, the lamp-lit faces integrated by the midpoint rule (64 × 64 cells a face) with the BSDF's
+radiance towards the receiver, not a Lambertian's. **What it is held against**
+(`hit_lamps_tests.cpp`): a mirror floor's reflection of a lamp-lit wall, with a board whose shadow the shadowed value keeps; a spot's cone at the hit; the bounce's first bounce in a closed box seeing one wall; the bytes of a scene with no lamp and of the cascaded maps at every value; the pipelines' statistics with the value off. The agreement each measured is recorded here by the row's last commit.
+
+**What it costs**: the flights on `lamp-room` and a lamp-lit grove over a polished slab are recorded here by the row's last commit.
+
+**What is left for a tube**: its `light_sample` at the walk, and in the `shadowed` value a part of
+it chosen as a lamp is; its specular form at a polished floor's hit is the resolve's choice (below),
+read by the hit through the same function.
 
 ### Later, not proposed here
 
@@ -347,10 +370,13 @@ and 18 lux midway**: a twentyfold swing along the platform, the pools of light t
 which no choice of reach or spacing at 24 a station removes. Each strip's emissive mesh takes the
 tube's luminance, `Φℓ / (2π² R)`, so the fixture drawn is as bright as the light it gives.
 
-**What stays dark until stage 3**: the stations are lit by lamps alone, and the bounce and the
+**What stayed dark until stage 3**: the stations are lit by lamps alone, and the bounce and the
 traced reflection read no lamp, so walls lit only by the floor's bounce and every reflection in a
-polished floor stay unlit; that is R347's, and with R332 (a closed room underground at midday) it
-decides whether the stations read as lit rooms.
+polished floor stayed unlit. R347 lights both hits under `renderer.lights.hits`; the reflection
+carries the lamps whole, and the bounce carries them only as far as the cache's ratio to the sky's
+harmonics allows (sixteen times the sky's ambient, which at night underground is starlight's:
+R360), so with R332 (a closed room underground at midday) it still decides whether the stations
+read as lit rooms.
 
 ## Choices left to the owner
 

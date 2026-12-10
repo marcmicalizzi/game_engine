@@ -230,6 +230,16 @@ float3 gi_bounce(ResolveParams* params, float3 origin, float3 dir) {
                       : brdf_direct(surface, sun_dir, sun);
     }
   }
+  // **R347: the fires and lamps at the hit** (hit_shade.slang, `hit_lamps`; renderer.md, "What a
+  // traced hit is lit by"), compiled in by the one bit of the resolve's word this pipeline is made
+  // with; its seed the sample's pixel and the ray's direction, so two rays of a pixel choose apart.
+  if (hit_lamps_compiled()) {
+    const float bias = ray_offset(geo, instance, params->shadow_bias, params->shadow_bias_steps);
+    const uint seed = hit_lamps_hash(g_fade_pixel.x * 0x8da6b343u ^ g_fade_pixel.y * 0xd8163841u ^
+                                     asuint(dir.x) ^ hit_lamps_hash(asuint(dir.z)));
+    light += hit_lamps(params, surface, hit.position, hit.geometric, optics, transmit, spread,
+                       bias, true, seed);
+  }
   // The cache at the hit, and **nothing** where its cells are empty: only the picture's pixels
   // sample, so a surface out of every view (the wall behind the eye, a trunk's far side) has no
   // cells, and taking the open sky's harmonics there lit the inside of the box as if it had no

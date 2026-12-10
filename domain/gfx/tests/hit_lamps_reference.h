@@ -1,0 +1,108 @@
+#pragma once
+
+// **The lamps at a traced hit, on the CPU in double** (roadmap R347; docs/subsystems/renderer.md,
+// "What a traced hit is lit by"; docs/experiments/line-light-grounding.md, stage 3). The lamp's
+// light at a point as the resolve's `light_sample` gives it (material.slang: the windowed inverse
+// square, `brdf_distance_attenuation`, and a spot's cone, `brdf_spot_attenuation`), a lit surface's
+// radiance towards a point by `brdf_reference.h`'s `direct` — the BSDF the resolve and a hit call —
+// and the **first bounce**: the irradiance at a receiver from every lit face of a closed convex
+// room, integrated over the faces by the midpoint rule,
+//
+//   E(x) = sum over faces of the integral of L(y -> x) cos(theta_x) cos(theta_y) / r^2 dA(y),
+//
+// with L(y -> x) the face's lamp-lit radiance towards x (view-dependent: the BSDF's, not a
+// Lambertian's) and no occlusion, which a convex room has none of between its faces or from the
+// lamp inside it. What a world-space cache holds at x after it settles is that over pi: the mean
+// radiance of the cosine-weighted hemisphere (renderer.md, "Indirect light: the world-space
+// cache"), where no bounce past the first reaches it.
+
+#include <brdf_reference.h>
+#include <cmath>
+#include <cstddef>
+
+namespace hit_lamps_ref {
+
+using brdf_ref::Dvec3;
+
+struct Lamp {
+  Dvec3 position;
+  Dvec3 color{1.0, 1.0, 1.0};  // linear, of luminance 1 as `read_lamp` gives it
+  double intensity = 1.0;
+  double reach = 1.0;  // metres; the window's end
+  bool spot = false;
+  Dvec3 axis;  // unit, the way the light goes
+  double cos_inner = 1.0;
+  double cos_outer = 0.0;
+};
+
+// `light_sample`'s point and spot light: the radiance arriving at `p`, the unit direction towards
+// the lamp, and the distance.
+inline Dvec3 lamp_radiance(const Lamp& lamp, Dvec3 p, Dvec3& towards, double& distance) {
+  const Dvec3 to_light = lamp.position - p;
+  const double d2 = brdf_ref::dot(to_light, to_light);
+  distance = std::sqrt(d2);
+  towards = to_light * (1.0 / (distance > 0.0 ? distance : 1.0));
+  double attenuation = brdf_ref::distance_attenuation(d2, lamp.reach);
+  if (lamp.spot) {
+    attenuation *=
+        brdf_ref::spot_attenuation(towards * -1.0, lamp.axis, lamp.cos_inner, lamp.cos_outer);
+  }
+  return lamp.color * (lamp.intensity * attenuation);
+}
+
+// A surface of this albedo and roughness at `p`, facing `normal`, lit by the lamp and seen from
+// `eye`: its radiance towards the eye (`brdf_reference.h`'s `direct`, as the resolve and a traced
+// hit take a light). Zero where the lamp is behind it.
+inline Dvec3 lit_radiance(Dvec3 albedo, double roughness, double metallic, Dvec3 p, Dvec3 normal,
+                          Dvec3 eye, const Lamp& lamp) {
+  Dvec3 towards;
+  double distance = 0.0;
+  const Dvec3 radiance = lamp_radiance(lamp, p, towards, distance);
+  if (brdf_ref::dot(normal, towards) <= 0.0) return Dvec3{};
+  brdf_ref::Surface s;
+  s.position = p;
+  s.normal = normal;
+  s.view = brdf_ref::normalize(eye - p);
+  s.albedo = albedo;
+  s.roughness = roughness;
+  s.metallic = metallic;
+  return brdf_ref::direct(s, towards, radiance);
+}
+
+// A rectangle `origin + a u + b v`, a and b in [0, 1], facing `normal` (into the room).
+struct Face {
+  Dvec3 origin, u, v, normal;
+};
+
+// The first bounce's irradiance at `x` (facing `nx`) from the lamp-lit faces, every face a grid of
+// `steps` x `steps` midpoint cells. A face in the receiver's own plane adds nothing (its cosine is
+// zero), so the receiver's face may be in the list.
+inline Dvec3 first_bounce_irradiance(Dvec3 x, Dvec3 nx, const Face* faces, std::size_t count,
+                                     Dvec3 albedo, double roughness, const Lamp& lamp,
+                                     unsigned steps) {
+  Dvec3 sum;
+  for (std::size_t f = 0; f < count; ++f) {
+    const Face& face = faces[f];
+    const double area = std::sqrt(brdf_ref::dot(face.u, face.u) * brdf_ref::dot(face.v, face.v));
+    const double cell = area / (static_cast<double>(steps) * static_cast<double>(steps));
+    for (unsigned i = 0; i < steps; ++i) {
+      for (unsigned j = 0; j < steps; ++j) {
+        const double a = (static_cast<double>(i) + 0.5) / static_cast<double>(steps);
+        const double b = (static_cast<double>(j) + 0.5) / static_cast<double>(steps);
+        const Dvec3 y = face.origin + face.u * a + face.v * b;
+        const Dvec3 d = y - x;
+        const double r2 = brdf_ref::dot(d, d);
+        if (r2 < 1e-12) continue;
+        const Dvec3 w = d * (1.0 / std::sqrt(r2));
+        const double cos_x = brdf_ref::dot(nx, w);
+        const double cos_y = -brdf_ref::dot(face.normal, w);
+        if (cos_x <= 0.0 || cos_y <= 0.0) continue;
+        const Dvec3 l = lit_radiance(albedo, roughness, 0.0, y, face.normal, x, lamp);
+        sum = sum + l * (cos_x * cos_y / r2 * cell);
+      }
+    }
+  }
+  return sum;
+}
+
+}  // namespace hit_lamps_ref

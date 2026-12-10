@@ -437,6 +437,15 @@ bool scene_light_cap(std::span<const FireDesc> fires, std::span<const FireDesc> 
     props_light = props_light || prop.fire.has_value() || prop.lamp.has_value();
   return shadow_light_cap_compiled(fires.size(), lamps.size(), props_light);
 }
+u32 scene_hit_lamps(bool traced, std::span<const FireDesc> fires, std::span<const FireDesc> lamps,
+                    std::span<const SceneProp> props) noexcept {
+  bool props_light = false;
+  for (const SceneProp& prop : props)
+    props_light = props_light || prop.fire.has_value() || prop.lamp.has_value();
+  return hit_lamps_compiled(traced, fires.size(), lamps.size(), props_light)
+             ? gfx::k_resolve_diagnose_hit_lamps
+             : 0u;
+}
 bool scene_light_cap(const SceneData& data) noexcept {
   return scene_light_cap(std::span<const FireDesc>(data.fires.data(), data.fires.size()),
                          std::span<const FireDesc>(data.lamps.data(), data.lamps.size()),
@@ -743,6 +752,14 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   // R283: the resolve's diagnostic word, and the sun pass wherever the resolve traces the sun's ray
   // (the rays, or the rays near and the maps far); refused, said once, where it traces none.
   resolve_diagnose_ = resolve_diagnose_of(resolved);
+  {  // R347: the lamps at a traced hit, compiled in only where a hit can meet one
+    const SceneData& data = scene.data();
+    resolve_diagnose_ |=
+        scene_hit_lamps(resolved.shadows && !resolved.direct,
+                        std::span<const FireDesc>(data.fires.data(), data.fires.size()),
+                        std::span<const FireDesc>(data.lamps.data(), data.lamps.size()),
+                        std::span<const SceneProp>(data.props.data(), data.props.size()));
+  }
   if (sun_pass_tunable() && (resolve_diagnose_ & gfx::k_resolve_diagnose_sun_pass) == 0u) {
     ENGINE_LOG_INFO(log_renderer, "sun pass refused: this resolve traces no sun ray",
                     log::field("shadows", resolved.shadows), log::field("direct", resolved.direct));
@@ -1753,9 +1770,12 @@ bool SceneRenderer::create_pipelines(std::string* error) {
             device, gi->module, "gi_sample_main",
             std::span<const gfx::DescriptorSetLayoutHandle>(&set_layout, 1),
             sizeof(gfx::GiStepPush),
-            resolve_specialization(scene_->has_foliage_materials(), light_cap_,
-                                   scene_->has_specular_materials(), false, false,
-                                   scene_->has_projected_materials()),
+            // R347: the one bit of the resolve's word the bounce reads, the lamps at its hits;
+            // without it the word is unset and the pipeline is the one it was.
+            resolve_diagnosed(resolve_specialization(scene_->has_foliage_materials(), light_cap_,
+                                                     scene_->has_specular_materials(), false, false,
+                                                     scene_->has_projected_materials()),
+                              resolve_diagnose_ & gfx::k_resolve_diagnose_hit_lamps),
             pipelines_.gi_sample, error) ||
         !gfx::create_compute_pipeline(
             device, gi->module, "gi_fold_main",
@@ -3715,6 +3735,19 @@ gfx::RgBuffer add_trail_upload(gfx::RenderGraph& graph, GpuScene& scene) {
 
 }  // namespace
 
+// R347's run-time word (`ResolveParams::light_cap_rays`' upper half, `gfx::hit_lamps_word`): the
+// tunable as it stands this frame (a renderer made with it on and turned off since keeps its
+// pipeline and lights no hit), the first light a hit reads — the one behind this frame's fires and
+// lamps, which `record_frame` appends last — and the frame's seed; 0 where the pipelines lack the
+// bit.
+u32 SceneRenderer::hit_lamps_word(u64 frame_index) const noexcept {
+  const HitLamps mode = hit_lamps_tunable();
+  if (mode == HitLamps::Off || (resolve_diagnose_ & gfx::k_resolve_diagnose_hit_lamps) == 0u)
+    return 0u;
+  const u32 first = frame_lighting_.light_count - stats_.fire_lights - stats_.lamp_lights;
+  return gfx::hit_lamps_word(first, mode == HitLamps::Shadowed, frame_index);
+}
+
 bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_handle,
                                  std::string* error) {
   GpuScene& scene = *scene_;
@@ -4392,8 +4425,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     gi_frame_ += gi_steps;
   }
   const u32 gi_shell_columns = gfx::gi_shell_columns(gi_shell_rays);
-  // R213: the cap's word, read once a frame for every view's params and the resolve's declaration.
-  const u32 light_cap_word = shadow_light_cap_tunable();
+  // R213: the cap's word, once a frame for every view's params and the resolve's; R347's above it.
+  const u32 light_cap_word = shadow_light_cap_tunable() | hit_lamps_word(frame.frame_index);
 
   for (u32 v = 0; v < views; ++v) {
     const View& view = views_[v];

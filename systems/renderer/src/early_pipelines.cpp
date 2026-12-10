@@ -870,6 +870,8 @@ ResolveVariant predict_resolve_variant(const SceneDesc& desc, const ResolvedSett
   // ones (the rocks', the banks'), so a pack with a stochastic role is read as reaching a scene
   // that generates meshes. A guess, said on renderer.md with the cases it gets wrong.
   v.light_cap = scene_light_cap(desc.fires, desc.lamps, desc.props);  // R213
+  v.diagnose |= scene_hit_lamps(resolved.shadows && !resolved.direct, desc.fires, desc.lamps,
+                                desc.props);  // R347, as the renderer's
   // R267, both ways round: a world's placement entry generates only where its tiles hand meshes or
   // one of its resident meshes is made at the load (a recipe, a generator's file); one that places
   // built containers (the meadow's sward families) generates nothing, and the worker reads those

@@ -437,6 +437,16 @@ tunables::Int shadow_light_cap_fill{
     "renderer.shadow.light_cap_fill", 0, 0, 2,
     "What the lights past the cap are added at: 0 the traced lights' visibility weighted by their "
     "irradiance, 1 unshadowed, 2 not at all"};
+// R347: the lamps at a traced hit (renderer.md, "What a traced hit is lit by"). Off by default:
+// off is the pipelines the tree compiles without it, to the byte.
+constexpr const char* k_hit_lamps_choices[] = {"off", "unshadowed", "shadowed"};
+tunables::Enum<HitLamps> lights_hits{
+    "renderer.lights.hits", HitLamps::Off, k_hit_lamps_choices,
+    "The fires' and lamps' light at the bounce's and the traced reflection's hits: off, the sun "
+    "and the cache alone; unshadowed, every one reaching the hit; shadowed, the same with one "
+    "shadow ray a hit toward one lamp chosen by its light there (an unbiased estimate over "
+    "frames). Only with traced shadows and a scene that names a fire or a lamp (renderer.md, What "
+    "a traced hit is lit by; read when the renderer is made)"};
 // W139: the white water's tier (water.md, "Shading"; docs/experiments/white-water.md). The low
 // tier is the white W130 drew, kept whole for low graphics settings; the top tier is the default.
 tunables::Int water_white_tier{
@@ -973,6 +983,10 @@ f32 shadow_light_cap_share_tunable() noexcept {
 bool shadow_light_cap_compiled(u64 fires, u64 lamps, bool props_light) noexcept {
   const u64 rays = static_cast<u64>(shadow_light_rays.get());
   return rays != 0 && (props_light || k_light_cap_leading + fires + lamps > rays);
+}
+HitLamps hit_lamps_tunable() noexcept { return lights_hits.get(); }
+bool hit_lamps_compiled(bool traced, u64 fires, u64 lamps, bool props_light) noexcept {
+  return traced && lights_hits.get() != HitLamps::Off && (props_light || fires + lamps > 0);
 }
 u32 water_white_tier_tunable() noexcept { return static_cast<u32>(water_white_tier.get()); }
 u32 foliage_backlit_tier_tunable() noexcept { return static_cast<u32>(foliage_backlit_tier.get()); }

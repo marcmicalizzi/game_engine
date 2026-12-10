@@ -59,6 +59,11 @@ gfx::Specialization resolve_diagnosed(gfx::Specialization spec, u32 diagnose) no
 bool scene_light_cap(std::span<const FireDesc> fires, std::span<const FireDesc> lamps,
                      std::span<const SceneProp> props) noexcept;
 bool scene_light_cap(const SceneData& data) noexcept;
+// R347: `gfx::k_resolve_diagnose_hit_lamps` where a resolve made with `diagnose` (the word above,
+// zero with `direct`) traces shadows and the file names a fire or a lamp (`hit_lamps_compiled`),
+// else 0; the renderer and the early compile both ask it, with the same file.
+u32 scene_hit_lamps(bool traced, std::span<const FireDesc> fires, std::span<const FireDesc> lamps,
+                    std::span<const SceneProp> props) noexcept;
 
 struct ResolveClassPlan {
   u32 classes = 0;  // gfx::ResolveClass bits the resolve draws; 0: the one fullscreen draw

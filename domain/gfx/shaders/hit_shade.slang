@@ -148,6 +148,90 @@ float3 hit_raw_ambient(ResolveParams* params, SkyParams* sky, bool has_sky, floa
   return ambient_radiance(params->sky.rgb, ground, x);
 }
 
+// **The lamps at a traced hit** (R347; renderer.md, "What a traced hit is lit by";
+// docs/experiments/line-light-grounding.md, stage 3). Bit 24 of the resolve's word
+// (`gfx::k_resolve_diagnose_hit_lamps`), set by `renderer.lights.hits` where the resolve traces
+// shadows and the scene names a fire or a lamp; without it every caller's branch folds away at the
+// driver's compile. Read by the reflection's hit (`shade_hit`, below) and the bounce's
+// (gi_update.slang, `gi_bounce`), which both include this file inside visibility_resolve.slang.
+static const uint k_diagnose_hit_lamps = 16777216u;
+// The run-time word in `light_cap_rays`' upper half (visibility_resolve.h, `k_hit_lamps_*`).
+static const uint k_hit_lamps_on = 16777216u;  // bit 24 of the word, not of the constant
+static const uint k_hit_lamps_shadowed = 33554432u;
+
+bool hit_lamps_compiled() { return (k_resolve_diagnose & k_diagnose_hit_lamps) != 0u; }
+
+uint hit_lamps_hash(uint x) {  // a 32-bit integer mix (Wellons' lowbias32)
+  x ^= x >> 16u;
+  x *= 0x7feb352du;
+  x ^= x >> 15u;
+  x *= 0x846ca68bu;
+  x ^= x >> 16u;
+  return x;
+}
+
+// The direct light of the frame's fires and lamps at a hit: the point asks the light grid with its
+// own position (`light_walk_begin`, as the resolve's pixel does), skips the array's leading lights
+// (the stand-in's two or a sky's moon, which the hit already has as its sun and its ambient), and
+// adds each light's term through the resolve's own `light_sample` and BSDF, so a lamp's falloff,
+// cone and colour are the resolve's to the formula. **A tube (R333) joins here**: its sample would
+// be `light_sample`'s, a line's closest point and its solid angle, and nothing below would change.
+// With `trace` and the shadowed word, one shadow ray toward **one lamp chosen by its unshadowed light
+// at the hit** (a one-pass weighted reservoir, probability w_j / W with w the term's luminance), and
+// the estimate S − (1 − v_j) L_j W / w_j: its mean over the choice is Σ v_i L_i, the shadowed sum,
+// exactly; every lamp seen, or one lamp alone, is the sum itself with no variance. Where lamps of
+// different colours reach one hit the estimate's channel may go below zero and is clamped there
+// (a bias that only those hits carry). `bias` is the hit's own ray offset; `seed` varies per hit.
+float3 hit_lamps(ResolveParams* params, BrdfSurface surface, float3 position, float3 geometric,
+                 bool foliage, float transmit, float spread, float bias, bool trace, uint seed) {
+  const uint word = params->light_cap_rays;
+  if ((word & k_hit_lamps_on) == 0u) return float3(0.0);
+  const uint first = (word >> 16u) & 255u;
+  const bool shadowed = trace && (word & k_hit_lamps_shadowed) != 0u;
+  ResolveLight* lights = (ResolveLight*)params->lights;
+  LightWalk walk = light_walk_begin(
+      params->light_grid != 0 ? params->lights + uint64_t(params->light_grid) : uint64_t(0),
+      params->light_count, position);
+  uint state = hit_lamps_hash(seed ^ hit_lamps_hash((word >> 26u) * 0x9e3779b9u));
+  float3 sum = float3(0.0);
+  float total = 0.0;
+  float chosen_w = 0.0;
+  float3 chosen_lit = float3(0.0);
+  float3 chosen_dir = float3(0.0, 1.0, 0.0);
+  float chosen_t = 0.0;
+  uint i;
+  while (light_walk_next(walk, i)) {
+    if (i < first || lights[i].direction_type.w >= 1.5) continue;
+    float3 dir;
+    float3 radiance;
+    float dist;
+    if (!light_sample(lights[i], position, dir, radiance, dist)) continue;
+    if (foliage ? !brdf_foliage_lights(surface, dir, transmit, spread)
+                : dot(surface.normal, dir) <= 0.0) {
+      continue;
+    }
+    const float3 lit = foliage ? brdf_foliage_direct(surface, dir, radiance, transmit, spread)
+                               : brdf_direct(surface, dir, radiance);
+    sum += lit;
+    if (!shadowed) continue;
+    const float w = dot(lit, float3(0.2126, 0.7152, 0.0722));
+    if (!(w > 0.0)) continue;
+    total += w;
+    state = hit_lamps_hash(state + i);
+    if (float(state >> 8u) * (1.0 / 16777216.0) * total < w) {
+      chosen_w = w;
+      chosen_lit = lit;
+      chosen_dir = dir;
+      chosen_t = dist - bias - lights[i].spot.z;  // short of the globe, as the resolve's
+    }
+  }
+  if (chosen_w <= 0.0) return sum;
+  const float3 side = foliage ? ray_side(geometric, chosen_dir) : geometric;
+  if (!shadow_ray_blocked(params, k_shadow_lights, position + side * bias, chosen_dir, chosen_t))
+    return sum;
+  return max(sum - chosen_lit * (total / chosen_w), float3(0.0));
+}
+
 // The hit's radiance towards the ray's origin (above). `footprint_m` is the ray's width at the hit,
 // metres, which picks the base colour's mip; `shadow` asks one shadow ray towards the sun from the
 // hit, and without it the sun reaches the hit unshadowed (the caller's half rate). `lite` (R325's
@@ -282,6 +366,14 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
       light += foliage ? brdf_foliage_direct(surface, sun_dir, sun, transmit, spread)
                        : brdf_direct(surface, sun_dir, sun);
     }
+  }
+  // R347: the fires and lamps reaching the hit, their one ray at the caller's rate (`shadow`) and
+  // none at a far hit, whose structure is not the frame's.
+  if (hit_lamps_compiled()) {
+    const float bias = ray_offset(geo, instance, params->shadow_bias, params->shadow_bias_steps);
+    const uint seed = hit_lamps_hash(g_fade_pixel.x * 0x8da6b343u ^ g_fade_pixel.y * 0xd8163841u);
+    light += hit_lamps(params, surface, surf.position, surf.geometric, foliage, transmit, spread,
+                       bias, shadow && !hit.far, seed);
   }
   // The ambient the resolve would give this surface: the sky's harmonics (or the stand-in's
   // hemisphere), through the world-space cache where the frame reads one.

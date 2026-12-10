@@ -1,0 +1,793 @@
+// **The lamps at a traced hit** (roadmap R347; docs/subsystems/renderer.md, "What a traced hit is
+// lit by"; docs/experiments/line-light-grounding.md, stage 3): `renderer.lights.hits` off,
+// unshadowed and shadowed. Held to `hit_lamps_reference.h` (double, beside brdf_reference.h): a
+// mirror floor's reflection of a lamp-lit wall — the reflection's hit — with a panel whose shadow
+// the shadowed value keeps and the unshadowed one does not, and a spot's cone at the hit; and the
+// bounce's first-bounce irradiance in a closed box against what the cache holds once it settles.
+// Then the bytes: a scene with no lamp, and the cascaded maps (a device with no ray queries), the
+// same at every value; and with the switch off the resolve's and the bounce's pipelines are the
+// ones made without the bit.
+
+#include "test_device.h"
+
+#include <core/math/world.h>
+#include <domain/gfx/device.h>
+#include <domain/gfx/pipeline_batch.h>
+#include <domain/gfx/visibility_resolve.h>
+#include <foundation/io/vfs.h>
+#include <foundation/tunables/tunables.h>
+#include <systems/renderer/capture.h>
+#include <systems/renderer/fire.h>
+#include <systems/renderer/gpu_scene.h>
+#include <systems/renderer/scene.h>
+#include <systems/renderer/scene_renderer.h>
+#include <systems/renderer/settings.h>
+
+#include <doctest/doctest.h>
+#include <test_temp_dir.h>
+
+#include <algorithm>
+#include <brdf_reference.h>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <hit_lamps_reference.h>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace engine;
+using namespace engine::renderer;
+
+namespace {
+
+constexpr u32 k_width = 256;
+constexpr u32 k_height = 192;
+
+// A tunable set for the length of a scope (read when a renderer is made, and the hits' value each
+// frame).
+struct ScopedTunable {
+  tunables::Tunable* tunable = nullptr;
+  std::string previous;
+  ScopedTunable(const char* name, const char* value) {
+    tunable = tunables::find(name);
+    REQUIRE_MESSAGE(tunable != nullptr, name);
+    tunable->append_value(previous);
+    REQUIRE(tunable->set_from_text(value));
+  }
+  ~ScopedTunable() {
+    if (tunable != nullptr) (void)tunable->set_from_text(previous);
+  }
+  ScopedTunable(const ScopedTunable&) = delete;
+  ScopedTunable& operator=(const ScopedTunable&) = delete;
+};
+
+constexpr const char* k_values[] = {"off", "unshadowed", "shadowed"};
+
+void put_f32(std::string& bytes, f32 v) {
+  char b[4];
+  std::memcpy(b, &v, 4);
+  bytes.append(b, 4);
+}
+void put_u32(std::string& bytes, u32 v) {
+  char b[4];
+  std::memcpy(b, &v, 4);
+  bytes.append(b, 4);
+}
+
+struct Quad {
+  Vec3 centre, u, v, normal;  // half-axes; drawn counter-clockwise seen from `normal`
+};
+struct Part {
+  std::vector<Quad> quads;
+  Vec3 base;
+  f32 metallic = 0.0f;
+  f32 roughness = 1.0f;
+};
+
+// One glTF mesh, a primitive and a material a part.
+bool write_parts(const test::TempDir& dir, const std::string& name, const std::vector<Part>& parts,
+                 std::string& gltf_path) {
+  std::string bytes;
+  std::string views, accessors, primitives, materials;
+  const auto n = [](u64 v) { return std::to_string(v); };
+  const auto f = [](f32 v) { return std::to_string(v); };
+  u32 view = 0;
+  for (u32 p = 0; p < parts.size(); ++p) {
+    const Part& part = parts[p];
+    const u32 vertices = static_cast<u32>(part.quads.size()) * 4;
+    const u32 indices = static_cast<u32>(part.quads.size()) * 6;
+    const u64 at = bytes.size();
+    for (const Quad& q : part.quads) {
+      const bool flip = dot(cross(q.u, q.v), q.normal) < 0.0f;
+      const Vec3 u = flip ? q.v : q.u;
+      const Vec3 v = flip ? q.u : q.v;
+      for (const Vec3& c :
+           {q.centre - u - v, q.centre + u - v, q.centre + u + v, q.centre - u + v}) {
+        put_f32(bytes, c.x);
+        put_f32(bytes, c.y);
+        put_f32(bytes, c.z);
+      }
+    }
+    for (const Quad& q : part.quads) {
+      for (u32 i = 0; i < 4; ++i) {
+        put_f32(bytes, q.normal.x);
+        put_f32(bytes, q.normal.y);
+        put_f32(bytes, q.normal.z);
+      }
+    }
+    for (u32 i = 0; i < vertices; ++i) {
+      put_f32(bytes, 0.0f);
+      put_f32(bytes, 0.0f);
+    }
+    for (u32 q = 0; q < part.quads.size(); ++q) {
+      const u32 b = q * 4;
+      for (const u32 i : {b, b + 1, b + 2, b, b + 2, b + 3})
+        put_u32(bytes, i);
+    }
+    const u64 vec3_bytes = u64{vertices} * 12;
+    const u64 uv_bytes = u64{vertices} * 8;
+    const u64 offsets[4] = {at, at + vec3_bytes, at + 2 * vec3_bytes,
+                            at + 2 * vec3_bytes + uv_bytes};
+    const u64 lengths[4] = {vec3_bytes, vec3_bytes, uv_bytes, u64{indices} * 4};
+    for (u32 k = 0; k < 4; ++k) {
+      views += std::string(view + k == 0 ? "" : ",") +
+               "{\"buffer\":0,\"byteOffset\":" + n(offsets[k]) +
+               ",\"byteLength\":" + n(lengths[k]) + "}";
+    }
+    if (p != 0) accessors += ",";
+    accessors += "{\"bufferView\":" + n(view) + ",\"componentType\":5126,\"count\":" + n(vertices) +
+                 ",\"type\":\"VEC3\",\"min\":[-3,-3,-3],\"max\":[3,4,3]},"
+                 "{\"bufferView\":" +
+                 n(view + 1) + ",\"componentType\":5126,\"count\":" + n(vertices) +
+                 ",\"type\":\"VEC3\"},{\"bufferView\":" + n(view + 2) +
+                 ",\"componentType\":5126,\"count\":" + n(vertices) +
+                 ",\"type\":\"VEC2\"},{\"bufferView\":" + n(view + 3) +
+                 ",\"componentType\":5125,\"count\":" + n(indices) + ",\"type\":\"SCALAR\"}";
+    if (p != 0) primitives += ",";
+    primitives += "{\"attributes\":{\"POSITION\":" + n(view) + ",\"NORMAL\":" + n(view + 1) +
+                  ",\"TEXCOORD_0\":" + n(view + 2) + "},\"indices\":" + n(view + 3) +
+                  ",\"material\":" + n(p) + "}";
+    if (p != 0) materials += ",";
+    materials += "{\"name\":\"m" + n(p) + "\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[" +
+                 f(part.base.x) + "," + f(part.base.y) + "," + f(part.base.z) +
+                 ",1],\"metallicFactor\":" + f(part.metallic) +
+                 ",\"roughnessFactor\":" + f(part.roughness) + "}}";
+    view += 4;
+  }
+  const std::string bin = dir.file(name + ".bin");
+  if (io::write_file(bin, bytes) != io::Status::Ok) return false;
+  const std::string json =
+      "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
+      "\"nodes\":[{\"mesh\":0,\"name\":\"room\"}],\"meshes\":[{\"name\":\"room\",\"primitives\":[" +
+      primitives + "]}],\"materials\":[" + materials +
+      "],\"buffers\":[{\"byteLength\":" + n(bytes.size()) + ",\"uri\":\"" + name +
+      ".bin\"}],\"bufferViews\":[" + views + "],\"accessors\":[" + accessors + "]}";
+  gltf_path = dir.file(name + ".gltf");
+  return io::write_file(gltf_path, json) == io::Status::Ok;
+}
+
+// The six inward faces of the box [lo, hi] as quads, the floor first.
+std::vector<Quad> box_inward(Vec3 lo, Vec3 hi) {
+  const Vec3 c = (lo + hi) * 0.5f;
+  const Vec3 h = (hi - lo) * 0.5f;
+  return {
+      {Vec3{c.x, lo.y, c.z}, Vec3{h.x, 0, 0}, Vec3{0, 0, h.z}, Vec3{0, 1, 0}},
+      {Vec3{c.x, hi.y, c.z}, Vec3{h.x, 0, 0}, Vec3{0, 0, h.z}, Vec3{0, -1, 0}},
+      {Vec3{lo.x, c.y, c.z}, Vec3{0, h.y, 0}, Vec3{0, 0, h.z}, Vec3{1, 0, 0}},
+      {Vec3{hi.x, c.y, c.z}, Vec3{0, h.y, 0}, Vec3{0, 0, h.z}, Vec3{-1, 0, 0}},
+      {Vec3{c.x, c.y, lo.z}, Vec3{h.x, 0, 0}, Vec3{0, h.y, 0}, Vec3{0, 0, 1}},
+      {Vec3{c.x, c.y, hi.z}, Vec3{h.x, 0, 0}, Vec3{0, h.y, 0}, Vec3{0, 0, -1}},
+  };
+}
+// A closed box [lo, hi], outward.
+std::vector<Quad> box_outward(Vec3 lo, Vec3 hi) {
+  std::vector<Quad> q = box_inward(lo, hi);
+  for (Quad& face : q) {
+    face.normal = face.normal * -1.0f;
+  }
+  return q;
+}
+
+FireDesc point_lamp(Vec3 at, f32 intensity) {
+  FireDesc lamp;
+  lamp.lamp = true;
+  lamp.name = "lamp";
+  lamp.position = WorldPos{static_cast<f64>(at.x), static_cast<f64>(at.y), static_cast<f64>(at.z)};
+  lamp.intensity = intensity;  // the stand-in's units
+  lamp.color = Vec3{1.0f, 1.0f, 1.0f};
+  lamp.reach_m = 12.0f;
+  lamp.radius_m = 0.0f;  // no globe: nothing between the lamp and what it lights
+  return lamp;
+}
+
+hit_lamps_ref::Lamp reference_lamp(const FireDesc& lamp) {
+  hit_lamps_ref::Lamp out;
+  out.position = brdf_ref::Dvec3{lamp.position.x, lamp.position.y, lamp.position.z};
+  out.color = brdf_ref::dvec3(lamp.color);
+  out.intensity = static_cast<f64>(lamp.intensity);
+  out.reach = static_cast<f64>(lamp.reach_m);
+  out.spot = lamp.direction.x != 0.0f || lamp.direction.y != 0.0f || lamp.direction.z != 0.0f;
+  out.axis = brdf_ref::dvec3(lamp.direction);
+  out.cos_inner = static_cast<f64>(lamp.cos_inner);
+  out.cos_outer = static_cast<f64>(lamp.cos_outer);
+  return out;
+}
+
+struct Rig {
+  SceneData data;
+  ResolvedSettings resolved;
+  GpuScene scene;
+  SceneRenderer renderer;
+  std::string error;
+
+  bool build(const gfx::Device& device, const std::string& room, ShadowMode shadows,
+             const FireDesc* lamp, bool stand_in_lights = false) {
+    SceneDesc desc;
+    desc.meshes.push_back(room);
+    desc.cache = false;
+    if (!load_scene(desc, data, error)) return false;
+    if (lamp != nullptr) data.lamps.push_back(*lamp);
+    RenderSettings settings;
+    settings.shadows = shadows;
+    settings.lights = stand_in_lights;
+    settings.dither = false;
+    resolve_settings(settings, device.features(), &data, resolved);
+    const RenderAvailability availability = check_availability(resolved, device.features());
+    if (availability != RenderAvailability::Ok) {
+      error = "unavailable: " + unavailable_reason(availability, device);
+      return false;
+    }
+    if (!scene.create(device, data, resolved, &error)) return false;
+    SceneRenderer::Desc rd;
+    rd.width = k_width;
+    rd.height = k_height;
+    rd.color_format = gfx::Format::R16G16B16A16Sfloat;
+    rd.display = gfx::DisplayEncoding::Linear;
+    return renderer.create(device, scene, resolved, rd, &error);
+  }
+
+  // The linear light after `frames` frames (the last one captured).
+  bool light_after(const FrameDesc& base, u32 frames, Vector<f32>& out) {
+    FrameDesc frame = base;
+    for (u32 i = 0; i + 1 < frames; ++i) {
+      frame.frame_index = i;
+      if (!renderer.render_offscreen(frame, &error)) return false;
+    }
+    frame.frame_index = frames - 1;
+    CaptureChannels channels;
+    channels.color = false;
+    channels.light = true;
+    CapturedFrame shot;
+    if (!renderer.capture(frame, channels, shot, &error)) return false;
+    out = std::move(shot.light);
+    return true;
+  }
+};
+
+bool open_device(gfx::Device& device, bool needs_rays) {
+  std::string error;
+  if (!device.create(renderer_test::device_options(), &error)) {
+    MESSAGE("skipped: no Vulkan device: " << error);
+    return false;
+  }
+  if (!device.features().buffer_int64_atomics) {
+    MESSAGE("skipped: no 64-bit buffer atomics");
+    return false;
+  }
+  if (needs_rays && !device.features().ray_query) {
+    MESSAGE("skipped here: the device has no ray queries (the case below holds that tier)");
+    return false;
+  }
+  return true;
+}
+
+FrameDesc look(Vec3 eye, Vec3 target, f32 fov_y) {
+  FrameDesc frame;
+  frame.camera.position =
+      WorldPos{static_cast<f64>(eye.x), static_cast<f64>(eye.y), static_cast<f64>(eye.z)};
+  frame.camera.target =
+      WorldPos{static_cast<f64>(target.x), static_cast<f64>(target.y), static_cast<f64>(target.z)};
+  frame.camera.fov_y = fov_y;
+  frame.camera.znear = 0.02f;
+  return frame;
+}
+
+// The pixel's ray, as look_at and the projection lay it out (row 0 the top; lamp_tests.cpp's).
+brdf_ref::Dvec3 pixel_ray(Vec3 eye, Vec3 target, f32 fov_y, u32 px, u32 py) {
+  const Vec3 f = normalize(target - eye);
+  const Vec3 s = normalize(cross(f, Vec3{0.0f, 1.0f, 0.0f}));
+  const Vec3 u = cross(s, f);
+  const f64 t = std::tan(0.5 * static_cast<f64>(fov_y));
+  const f64 aspect = static_cast<f64>(k_width) / k_height;
+  const f64 xn = (2.0 * (px + 0.5) / k_width - 1.0) * t * aspect;
+  const f64 yn = (1.0 - 2.0 * (py + 0.5) / k_height) * t;
+  return brdf_ref::normalize(brdf_ref::dvec3(f) + brdf_ref::dvec3(s) * xn +
+                             brdf_ref::dvec3(u) * yn);
+}
+
+// Whether the segment from `a` along `d` for [0, t_max] meets the box [lo, hi] (the slab test).
+bool segment_meets_box(brdf_ref::Dvec3 a, brdf_ref::Dvec3 d, f64 t_max, brdf_ref::Dvec3 lo,
+                       brdf_ref::Dvec3 hi) {
+  f64 t0 = 0.0, t1 = t_max;
+  const f64 o[3] = {a.x, a.y, a.z}, dd[3] = {d.x, d.y, d.z};
+  const f64 l[3] = {lo.x, lo.y, lo.z}, h[3] = {hi.x, hi.y, hi.z};
+  for (u32 k = 0; k < 3; ++k) {
+    if (std::fabs(dd[k]) < 1e-12) {
+      if (o[k] < l[k] || o[k] > h[k]) return false;
+      continue;
+    }
+    const f64 a0 = (l[k] - o[k]) / dd[k], a1 = (h[k] - o[k]) / dd[k];
+    t0 = std::max(t0, std::min(a0, a1));
+    t1 = std::min(t1, std::max(a0, a1));
+  }
+  return t0 <= t1;
+}
+
+brdf_ref::Dvec3 grown(brdf_ref::Dvec3 v, f64 by) { return {v.x + by, v.y + by, v.z + by}; }
+
+// ---- the mirror room: the reflection's hit ----------------------------------------------------
+//
+// A 4 x 3 x 4 m room of grey walls (0.5, roughness 1) round a mirror floor (0.9, metallic,
+// roughness 0.05, so its reflected share replaces the ambient wholly, surface_reflect.slang), one
+// lamp under the ceiling, and — with `panel` — a thin closed board between the lamp and the +x
+// wall. The floor's pixel, with the hits' lamps less without (the same renderer settings otherwise,
+// and nothing else differs: no cache, one frame), is the floor's reflected share
+// (`env_specular_of`) times the lamp's light on the wall the reflection meets (`lit_radiance`,
+// seen from the floor point), or zero where the board stands between that wall point and the lamp
+// and the value is shadowed.
+const Vec3 k_room_lo{-2.0f, 0.0f, -2.0f};
+const Vec3 k_room_hi{2.0f, 3.0f, 2.0f};
+const brdf_ref::Dvec3 k_panel_lo{0.98, 1.4, -0.5};
+const brdf_ref::Dvec3 k_panel_hi{1.02, 2.6, 0.5};
+const Vec3 k_mirror_lamp{0.0f, 2.4f, 0.0f};
+const Vec3 k_mirror_eye{-1.7f, 1.2f, 0.15f};
+const Vec3 k_mirror_target{1.0f, 0.2f, 0.0f};
+const f32 k_mirror_fov = 70.0f * k_pi / 180.0f;
+
+bool write_mirror_room(const test::TempDir& dir, bool panel, std::string& path) {
+  std::vector<Quad> faces = box_inward(k_room_lo, k_room_hi);
+  Part floor;
+  floor.quads.push_back(faces[0]);
+  floor.base = Vec3{0.9f, 0.9f, 0.9f};
+  floor.metallic = 1.0f;
+  floor.roughness = 0.05f;
+  Part walls;
+  walls.quads.assign(faces.begin() + 1, faces.end());
+  if (panel) {
+    const std::vector<Quad> board =
+        box_outward(Vec3{static_cast<f32>(k_panel_lo.x), static_cast<f32>(k_panel_lo.y),
+                         static_cast<f32>(k_panel_lo.z)},
+                    Vec3{static_cast<f32>(k_panel_hi.x), static_cast<f32>(k_panel_hi.y),
+                         static_cast<f32>(k_panel_hi.z)});
+    walls.quads.insert(walls.quads.end(), board.begin(), board.end());
+  }
+  walls.base = Vec3{0.5f, 0.5f, 0.5f};
+  return write_parts(dir, panel ? "mirror_panel" : "mirror", {floor, walls}, path);
+}
+
+struct MirrorCounts {
+  u32 checked = 0;
+  u32 shadowed = 0;
+  u32 inner = 0, falloff = 0, outside = 0;
+  f64 worst = 0.0;
+};
+
+// The three values' pictures of the mirror room, and every usable floor pixel held to the
+// reference: `got[1]` (unshadowed) less `got[0]` (off) to the unshadowed light, `got[2]` less
+// `got[0]` to the shadowed.
+void mirror_room(const FireDesc& lamp, bool panel, MirrorCounts& counts) {
+  gfx::Device device;
+  if (!open_device(device, true)) return;
+  const test::TempDir dir("renderer_hit_lamps_mirror");
+  std::string room;
+  REQUIRE(write_mirror_room(dir, panel, room));
+  const FrameDesc frame = look(k_mirror_eye, k_mirror_target, k_mirror_fov);
+  Vector<f32> got[3];
+  for (u32 v = 0; v < 3; ++v) {
+    const ScopedTunable hits("renderer.lights.hits", k_values[v]);
+    Rig rig;
+    if (!rig.build(device, room, ShadowMode::RayTraced, &lamp)) {
+      REQUIRE_MESSAGE(rig.error.rfind("unavailable", 0) == 0, rig.error);
+      MESSAGE("skipped: " << rig.error);
+      return;
+    }
+    CHECK(((rig.renderer.resolve_diagnose() & gfx::k_resolve_diagnose_hit_lamps) != 0u) ==
+          (v != 0));
+    REQUIRE_MESSAGE(rig.light_after(frame, 1, got[v]), rig.error);
+    REQUIRE(got[v].size() == size_t{k_width} * k_height * 3);
+    CHECK(rig.renderer.stats().lamp_lights == 1);
+  }
+  const hit_lamps_ref::Lamp ref = reference_lamp(lamp);
+  const brdf_ref::Dvec3 e = brdf_ref::dvec3(k_mirror_eye);
+  const brdf_ref::Dvec3 lo = brdf_ref::dvec3(k_room_lo), hi = brdf_ref::dvec3(k_room_hi);
+  for (u32 py = 1; py < k_height; py += 2) {
+    for (u32 px = 1; px < k_width; px += 2) {
+      const brdf_ref::Dvec3 d = pixel_ray(k_mirror_eye, k_mirror_target, k_mirror_fov, px, py);
+      if (d.y >= -1e-3) continue;
+      const f64 tf = -e.y / d.y;
+      const brdf_ref::Dvec3 p = e + d * tf;
+      if (std::fabs(p.x) > 1.85 || std::fabs(p.z) > 1.85) continue;
+      if (panel && segment_meets_box(e, d, tf, grown(k_panel_lo, -0.05), grown(k_panel_hi, 0.05)))
+        continue;
+      // The mirror direction, and the face it meets first.
+      const brdf_ref::Dvec3 r{d.x, -d.y, d.z};
+      f64 t_hit = 1e30;
+      brdf_ref::Dvec3 n_hit;
+      const f64 o[3] = {p.x, p.y, p.z}, rr[3] = {r.x, r.y, r.z};
+      const f64 lw[3] = {lo.x, lo.y, lo.z}, hw[3] = {hi.x, hi.y, hi.z};
+      for (u32 k = 0; k < 3; ++k) {
+        if (std::fabs(rr[k]) < 1e-9) continue;
+        const f64 plane = rr[k] > 0.0 ? hw[k] : lw[k];
+        const f64 t = (plane - o[k]) / rr[k];
+        if (t > 1e-6 && t < t_hit) {
+          t_hit = t;
+          n_hit = brdf_ref::Dvec3{};
+          (&n_hit.x)[k] = rr[k] > 0.0 ? -1.0 : 1.0;
+        }
+      }
+      const brdf_ref::Dvec3 h = p + r * t_hit;
+      // Away from the room's edges, and from the board seen in the mirror.
+      bool near_edge = false;
+      const f64 hp[3] = {h.x, h.y, h.z};
+      for (u32 k = 0; k < 3; ++k) {
+        if ((&n_hit.x)[k] != 0.0) continue;
+        near_edge = near_edge || hp[k] - lw[k] < 0.1 || hw[k] - hp[k] < 0.1;
+      }
+      if (near_edge) continue;
+      if (panel &&
+          segment_meets_box(p, r, t_hit, grown(k_panel_lo, -0.05), grown(k_panel_hi, 0.05)))
+        continue;
+      // The board's shadow on the wall point, and its edge: the segment to the lamp meeting the
+      // board grown by 5 cm and not the board shrunk by 5 cm is a footprint astride the edge.
+      const brdf_ref::Dvec3 to_lamp = ref.position - h;
+      const f64 lamp_d = std::sqrt(brdf_ref::dot(to_lamp, to_lamp));
+      const brdf_ref::Dvec3 l = to_lamp * (1.0 / lamp_d);
+      bool in_shadow = false;
+      if (panel) {
+        const bool wide =
+            segment_meets_box(h, l, lamp_d, grown(k_panel_lo, -0.05), grown(k_panel_hi, 0.05));
+        const bool narrow =
+            segment_meets_box(h, l, lamp_d, grown(k_panel_lo, 0.05), grown(k_panel_hi, -0.05));
+        if (wide != narrow) continue;
+        in_shadow = narrow;
+      }
+      brdf_ref::Surface floor;
+      floor.position = p;
+      floor.normal = brdf_ref::Dvec3{0.0, 1.0, 0.0};
+      floor.view = d * -1.0;
+      floor.albedo = brdf_ref::splat(0.9);
+      floor.roughness = 0.05;
+      floor.metallic = 1.0;
+      const brdf_ref::Dvec3 share = brdf_ref::env_specular_of(floor, floor.view.y);
+      const brdf_ref::Dvec3 seen =
+          hit_lamps_ref::lit_radiance(brdf_ref::splat(0.5), 1.0, 0.0, h, n_hit, p, ref) * share;
+      if (ref.spot) {
+        const f64 c = brdf_ref::dot(l * -1.0, ref.axis);
+        if (c >= ref.cos_inner) {
+          ++counts.inner;
+        } else if (c > ref.cos_outer + 0.01) {
+          ++counts.falloff;
+        } else if (c < ref.cos_outer - 0.01) {
+          ++counts.outside;
+        } else {
+          continue;  // a margin of 0.01 in the cosine at the cone's end
+        }
+      }
+      const u32 i = (py * k_width + px) * 3;
+      for (u32 v = 1; v < 3; ++v) {
+        const brdf_ref::Dvec3 want = (v == 2 && in_shadow) ? brdf_ref::Dvec3{} : seen;
+        for (u32 ch = 0; ch < 3; ++ch) {
+          const f64 on = static_cast<f64>(got[v][i + ch]);
+          const f64 off = static_cast<f64>(got[0][i + ch]);
+          const f64 w = ch == 0 ? want.x : (ch == 1 ? want.y : want.z);
+          // 2% and 0.002 as lamp_tests.cpp's floor, and a half's rounding of each picture (the
+          // target is R16G16B16A16: 2^-11 of each value, two of them).
+          const f64 room = std::fabs(w) * 0.02 + 2e-3 + (std::fabs(on) + std::fabs(off)) / 2048.0;
+          const f64 err = std::fabs((on - off) - w) / room;
+          counts.worst = std::max(counts.worst, err);
+          if (err > 1.0) {
+            MESSAGE(k_values[v] << " pixel " << px << "," << py << " wall (" << h.x << ", " << h.y
+                                << ", " << h.z << ") channel " << ch << ": " << (on - off)
+                                << " against the reference's " << w);
+          }
+          CHECK(err <= 1.0);
+        }
+      }
+      ++counts.checked;
+      if (in_shadow) {
+        ++counts.shadowed;
+        // The unshadowed value lights the shadowed wall point: visibly more than the shadowed one.
+        const f64 lit_on = static_cast<f64>(got[1][i + 1]) - static_cast<f64>(got[0][i + 1]);
+        const f64 dark_on = static_cast<f64>(got[2][i + 1]) - static_cast<f64>(got[0][i + 1]);
+        CHECK(lit_on > dark_on + 0.25 * seen.y);
+      }
+    }
+  }
+}
+
+// ---- the closed box: the bounce's hit ---------------------------------------------------------
+//
+// A 4 m box of grey walls (0.5, roughness 1), closed, one point lamp inside, the eye close to the
+// -x wall seeing the +x wall alone. With `renderer.gi.mode=bounce`, the hits' fallback off and no
+// shell round the eye, only the +x wall's pixels sample the cache, so a bounce's hit on any other
+// wall reads an empty cell (nothing) and the cache at the +x wall holds the first bounce of the
+// lamp's light and nothing past it (renderer.md, "Indirect light: the world-space cache"): the
+// mean radiance of its hemisphere, E / pi. The pixel takes it times its ambient weights
+// (`env_albedo + env_specular_of`, the resolve's untraced line); the pixel with the hits' lamps
+// less without is that, since without them the box holds no indirect light at all.
+const Vec3 k_box_lo{-2.0f, -2.0f, -2.0f};
+const Vec3 k_box_hi{2.0f, 2.0f, 2.0f};
+const Vec3 k_box_lamp{-0.4f, 0.8f, 0.5f};
+const Vec3 k_box_eye{-1.95f, 0.0f, 0.0f};
+const Vec3 k_box_target{2.0f, 0.0f, 0.0f};
+constexpr u32 k_box_frames = 256;
+
+}  // namespace
+
+TEST_CASE("hit lamps: a mirror's reflection of a lamp-lit wall, and a board's shadow on it") {
+  MirrorCounts counts;
+  mirror_room(point_lamp(k_mirror_lamp, 3.0f), true, counts);
+  if (counts.checked == 0) return;  // skipped, said above
+  MESSAGE("the mirror room: " << counts.checked << " floor pixels held on both values ("
+                              << counts.shadowed << " see a wall point in the board's shadow), "
+                              << "worst at " << counts.worst << " of the allowance");
+  CHECK(counts.checked > 1500);
+  CHECK(counts.shadowed > 100);
+}
+
+TEST_CASE("hit lamps: a spot's cone at the reflection's hit") {
+  FireDesc spot = point_lamp(k_mirror_lamp, 6.0f);
+  spot.direction = normalize(Vec3{1.0f, -0.35f, 0.0f});
+  spot.cos_inner = std::cos(15.0f * k_pi / 180.0f);
+  spot.cos_outer = std::cos(30.0f * k_pi / 180.0f);
+  MirrorCounts counts;
+  mirror_room(spot, false, counts);
+  if (counts.checked == 0) return;
+  MESSAGE("the spot: " << counts.inner << " floor pixels see a wall point inside its inner cone, "
+                       << counts.falloff << " in its falloff, " << counts.outside
+                       << " past its outer cone; worst at " << counts.worst << " of the allowance");
+  CHECK(counts.inner > 50);
+  CHECK(counts.falloff > 50);
+  CHECK(counts.outside > 50);
+}
+
+TEST_CASE("hit lamps: the bounce's first bounce in a closed box against the CPU's integral") {
+  gfx::Device device;
+  if (!open_device(device, true)) return;
+  const test::TempDir dir("renderer_hit_lamps_box");
+  Part walls;
+  walls.quads = box_inward(k_box_lo, k_box_hi);
+  walls.base = Vec3{0.5f, 0.5f, 0.5f};
+  std::string room;
+  REQUIRE(write_parts(dir, "box", {walls}, room));
+  const FireDesc lamp = point_lamp(k_box_lamp, 1.5f);
+  // The +x wall alone in view: its half-width at the eye's distance fills the width.
+  const f64 aspect = static_cast<f64>(k_width) / k_height;
+  const f32 fov_y = static_cast<f32>(2.0 * std::atan(1.9 / (3.95 * aspect)));
+  const FrameDesc frame = look(k_box_eye, k_box_target, fov_y);
+  const ScopedTunable mode("renderer.gi.mode", "bounce");
+  const ScopedTunable fallback("renderer.gi.hit_fallback", "false");
+  const ScopedTunable shell("renderer.gi.shell_rays", "0");
+  Vector<f32> got[3];
+  for (u32 v = 0; v < 3; ++v) {
+    const ScopedTunable hits("renderer.lights.hits", k_values[v]);
+    Rig rig;
+    if (!rig.build(device, room, ShadowMode::RayTraced, &lamp)) {
+      REQUIRE_MESSAGE(rig.error.rfind("unavailable", 0) == 0, rig.error);
+      MESSAGE("skipped: " << rig.error);
+      return;
+    }
+    REQUIRE(rig.resolved.gi_mode == GiMode::Bounce);
+    REQUIRE_MESSAGE(rig.light_after(frame, k_box_frames, got[v]), rig.error);
+  }
+  // One lamp and nothing between it and any wall: the shadowed value's one ray is never blocked,
+  // so its estimate is the unshadowed sum, and the two pictures are the same bytes.
+  CHECK(got[2] == got[1]);
+
+  const hit_lamps_ref::Face faces[] = {
+      {{-2, -2, -2}, {4, 0, 0}, {0, 0, 4}, {0, 1, 0}},
+      {{-2, 2, -2}, {4, 0, 0}, {0, 0, 4}, {0, -1, 0}},
+      {{-2, -2, -2}, {0, 4, 0}, {0, 0, 4}, {1, 0, 0}},
+      {{2, -2, -2}, {0, 4, 0}, {0, 0, 4}, {-1, 0, 0}},
+      {{-2, -2, -2}, {4, 0, 0}, {0, 4, 0}, {0, 0, 1}},
+      {{-2, -2, 2}, {4, 0, 0}, {0, 4, 0}, {0, 0, -1}},
+  };
+  const hit_lamps_ref::Lamp ref = reference_lamp(lamp);
+  const brdf_ref::Dvec3 e = brdf_ref::dvec3(k_box_eye);
+  f64 worst = 0.0;
+  u32 points = 0;
+  for (const f64 y : {-1.0, 0.0, 1.0}) {
+    for (const f64 z : {-1.2, 0.0, 1.2}) {
+      const brdf_ref::Dvec3 x{2.0, y, z};
+      const brdf_ref::Dvec3 nx{-1.0, 0.0, 0.0};
+      const brdf_ref::Dvec3 irradiance = hit_lamps_ref::first_bounce_irradiance(
+          x, nx, faces, 6, brdf_ref::splat(0.5), 1.0, ref, 64);
+      brdf_ref::Surface s;
+      s.position = x;
+      s.normal = nx;
+      s.view = brdf_ref::normalize(e - x);
+      s.albedo = brdf_ref::splat(0.5);
+      s.roughness = 1.0;
+      const f64 n_dot_v = brdf_ref::dot(s.normal, s.view);
+      const brdf_ref::Dvec3 weight =
+          brdf_ref::env_albedo(s, n_dot_v) + brdf_ref::env_specular_of(s, n_dot_v);
+      const brdf_ref::Dvec3 want = irradiance * (1.0 / brdf_ref::k_pi) * weight;
+      // The pixels whose wall point lies within 10 cm of x: their mean, on and off.
+      f64 sum = 0.0;
+      u32 count = 0;
+      for (u32 py = 0; py < k_height; ++py) {
+        for (u32 px = 0; px < k_width; ++px) {
+          const brdf_ref::Dvec3 d = pixel_ray(k_box_eye, k_box_target, fov_y, px, py);
+          if (d.x <= 0.0) continue;
+          const brdf_ref::Dvec3 w = e + d * ((2.0 - e.x) / d.x);
+          if ((w.y - y) * (w.y - y) + (w.z - z) * (w.z - z) > 0.01) continue;
+          const u32 i = (py * k_width + px) * 3 + 1;
+          sum += static_cast<f64>(got[1][i]) - static_cast<f64>(got[0][i]);
+          ++count;
+        }
+      }
+      REQUIRE(count > 50);
+      const f64 mean = sum / count;
+      const f64 apart = std::fabs(mean - want.y) / want.y;
+      worst = std::max(worst, apart);
+      ++points;
+      MESSAGE("wall point (2, " << y << ", " << z << "): the cache's first bounce " << mean
+                                << " over " << count << " pixels, the integral's " << want.y
+                                << " (E " << irradiance.y << "), " << apart * 100.0 << "% apart");
+      CHECK(apart <= 0.10);
+    }
+  }
+  MESSAGE("the box: " << points << " wall points, the worst " << worst * 100.0 << "% apart");
+}
+
+TEST_CASE("hit lamps: a scene with no lamp draws the same bytes at every value") {
+  gfx::Device device;
+  if (!open_device(device, true)) return;
+  const test::TempDir dir("renderer_hit_lamps_none");
+  std::string room;
+  REQUIRE(write_mirror_room(dir, true, room));
+  const FrameDesc frame = look(k_mirror_eye, k_mirror_target, k_mirror_fov);
+  const ScopedTunable mode("renderer.gi.mode", "bounce");
+  Vector<f32> got[3];
+  for (u32 v = 0; v < 3; ++v) {
+    const ScopedTunable hits("renderer.lights.hits", k_values[v]);
+    Rig rig;
+    // The stand-in's two point lights lead the array, as in every scene with no sky: a hit never
+    // reads them (its sun and ambient stand for them), and no lamp means no bit.
+    if (!rig.build(device, room, ShadowMode::RayTraced, nullptr, true)) {
+      REQUIRE_MESSAGE(rig.error.rfind("unavailable", 0) == 0, rig.error);
+      MESSAGE("skipped: " << rig.error);
+      return;
+    }
+    CHECK((rig.renderer.resolve_diagnose() & gfx::k_resolve_diagnose_hit_lamps) == 0u);
+    REQUIRE_MESSAGE(rig.light_after(frame, 8, got[v]), rig.error);
+  }
+  CHECK(got[1] == got[0]);
+  CHECK(got[2] == got[0]);
+}
+
+TEST_CASE("hit lamps: the cascaded maps and a device without ray queries, the same bytes") {
+  gfx::Device device;
+  if (!open_device(device, false)) return;
+  const test::TempDir dir("renderer_hit_lamps_maps");
+  std::string room;
+  REQUIRE(write_mirror_room(dir, true, room));
+  const FrameDesc frame = look(k_mirror_eye, k_mirror_target, k_mirror_fov);
+  const FireDesc lamp = point_lamp(k_mirror_lamp, 3.0f);
+  std::vector<ShadowMode> modes{ShadowMode::Cascaded};
+  if (!device.features().ray_query) modes.push_back(ShadowMode::Auto);  // the profile's own pick
+  for (const ShadowMode shadows : modes) {
+    Vector<f32> got[3];
+    u32 made = 0;
+    for (u32 v = 0; v < 3; ++v) {
+      const ScopedTunable hits("renderer.lights.hits", k_values[v]);
+      Rig rig;
+      if (!rig.build(device, room, shadows, &lamp)) {
+        REQUIRE_MESSAGE(rig.error.rfind("unavailable", 0) == 0, rig.error);
+        MESSAGE("not available here: " << rig.error);
+        break;
+      }
+      CHECK((rig.renderer.resolve_diagnose() & gfx::k_resolve_diagnose_hit_lamps) == 0u);
+      REQUIRE_MESSAGE(rig.light_after(frame, 2, got[v]), rig.error);
+      CHECK(rig.renderer.stats().lamp_lights == 1);
+      ++made;
+    }
+    if (made < 3) continue;
+    CHECK(got[1] == got[0]);
+    CHECK(got[2] == got[0]);
+  }
+}
+
+namespace {
+
+void set_statistics_switch(const char* value) {
+#if defined(_WIN32)
+  (void)_putenv_s("ENGINE_PIPELINE_STATISTICS", value);
+#else
+  (void)setenv("ENGINE_PIPELINE_STATISTICS", value, 1);
+#endif
+}
+
+// The statistics of the first pipeline made since `from` whose entry names `entry`.
+const Vector<gfx::PipelineStatistic>* statistics_of(const Vector<gfx::PipelineCreation>& all,
+                                                    size_t from, const char* entry) {
+  for (size_t i = from; i < all.size(); ++i) {
+    if (all[i].entry.find(entry) != std::string::npos) return &all[i].statistics;
+  }
+  return nullptr;
+}
+
+bool same_statistics(const Vector<gfx::PipelineStatistic>& a,
+                     const Vector<gfx::PipelineStatistic>& b) {
+  if (a.size() != b.size()) return false;
+  for (size_t i = 0; i < a.size(); ++i) {
+    if (a[i].executable != b[i].executable || a[i].name != b[i].name || a[i].value != b[i].value)
+      return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "hit lamps: with the switch off the resolve's and the bounce's pipelines are the base's") {
+  set_statistics_switch("1");
+  gfx::Device device;
+  const bool opened = open_device(device, true);
+  set_statistics_switch("0");
+  if (!opened) return;
+  const test::TempDir dir("renderer_hit_lamps_statistics");
+  std::string room;
+  REQUIRE(write_mirror_room(dir, true, room));
+  const FireDesc lamp = point_lamp(k_mirror_lamp, 3.0f);
+  const ScopedTunable mode("renderer.gi.mode", "bounce");
+  // Three renderers of one device: the lamp's room off; the room with no lamp at unshadowed, whose
+  // pipelines are made without the bit (no lamp to light a hit) and are the tree's without R347;
+  // and the lamp's room at unshadowed, with the bit.
+  struct Made {
+    const char* value;
+    bool lamp;
+    size_t from = 0;
+  } made[] = {{"off", true, 0}, {"unshadowed", false, 0}, {"unshadowed", true, 0}};
+  Vector<gfx::PipelineCreation> creations;
+  for (Made& m : made) {
+    gfx::pipeline_creations(device, creations);
+    m.from = creations.size();
+    const ScopedTunable hits("renderer.lights.hits", m.value);
+    Rig rig;
+    if (!rig.build(device, room, ShadowMode::RayTraced, m.lamp ? &lamp : nullptr)) {
+      REQUIRE_MESSAGE(rig.error.rfind("unavailable", 0) == 0, rig.error);
+      MESSAGE("skipped: " << rig.error);
+      return;
+    }
+    const bool bit = (rig.renderer.resolve_diagnose() & gfx::k_resolve_diagnose_hit_lamps) != 0u;
+    CHECK(bit == (m.lamp && std::string(m.value) != "off"));
+  }
+  gfx::pipeline_creations(device, creations);
+  for (const char* entry : {"fs_resolve", "gi_sample_main"}) {
+    const Vector<gfx::PipelineStatistic>* off = statistics_of(creations, made[0].from, entry);
+    const Vector<gfx::PipelineStatistic>* base = statistics_of(creations, made[1].from, entry);
+    const Vector<gfx::PipelineStatistic>* on = statistics_of(creations, made[2].from, entry);
+    REQUIRE_MESSAGE(off != nullptr, entry);
+    REQUIRE_MESSAGE(base != nullptr, entry);
+    REQUIRE_MESSAGE(on != nullptr, entry);
+    if (off->empty()) {
+      MESSAGE(
+          "the driver reports no statistics (no VK_KHR_pipeline_executable_properties): the "
+          "words alone held");
+      return;
+    }
+    CHECK_MESSAGE(same_statistics(*off, *base), entry);
+    // And the bit reaches the pipeline: with it, the driver compiles more.
+    CHECK_MESSAGE(!same_statistics(*on, *off), entry);
+    for (const gfx::PipelineStatistic& s : *on) {
+      for (const gfx::PipelineStatistic& t : *off) {
+        if (s.executable == t.executable && s.name == t.name && s.value != t.value) {
+          MESSAGE(entry << " " << s.executable << " " << s.name << ": " << t.value << " off, "
+                        << s.value << " with the lamps at its hits");
+        }
+      }
+    }
+  }
+}

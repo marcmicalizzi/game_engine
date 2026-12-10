@@ -1531,7 +1531,9 @@ struct ResolveParams {
   // rest are added at the fill `(light_cap_rays >> 8) & 3` names (`k_light_cap_fill_*`). A pixel
   // that stops at the cap with its bound unmet adds one to the u32 at `light_cap_count` (0: not
   // counted). `light_cap_rays` 0 traces every light, the picture R87 drew. A new 16-byte row: the
-  // block grew from 608 to 624 bytes.
+  // block grew from 608 to 624 bytes. **Its upper half is R347's** (`k_hit_lamps_*`, below): the
+  // first light a traced hit reads, whether its lamps are shadowed, and the frame's seed; read only
+  // by a pipeline made with `k_resolve_diagnose_hit_lamps`, and the cap reads the low half masked.
   u64 light_cap_count = 0;
   u32 light_cap_rays = 0;
   f32 light_cap_share = 0.0f;
@@ -1577,6 +1579,22 @@ inline f32 water_clock(f64 time_s) noexcept {
 }
 static_assert(sizeof(ResolveParams) == 656);
 static_assert(sizeof(ResolveParams) % 16 == 0, "the block is read as float4 rows on the GPU");
+// R347's run-time word in `ResolveParams::light_cap_rays`' upper half (renderer.md, "What a traced
+// hit is lit by"): bits 16 to 23 the first light of the array a hit reads (behind the stand-in's
+// two or a sky's moon, which a hit already has as its sun and ambient), bit 24 set while the hits
+// are lit, bit 25 set when a hit traces one shadow ray toward one lamp, bits 26 to 31 the frame's
+// index modulo 64, which seeds the lamp's choice. Zero where the pipeline lacks
+// `k_resolve_diagnose_hit_lamps` or the tunable is off, and a hit then adds no lamp.
+inline constexpr u32 k_hit_lamps_first_shift = 16u;
+inline constexpr u32 k_hit_lamps_first_mask = 255u;
+inline constexpr u32 k_hit_lamps_on = 1u << 24u;
+inline constexpr u32 k_hit_lamps_shadowed = 1u << 25u;
+inline constexpr u32 k_hit_lamps_frame_shift = 26u;
+constexpr u32 hit_lamps_word(u32 first_light, bool shadowed, u64 frame_index) noexcept {
+  return ((first_light & k_hit_lamps_first_mask) << k_hit_lamps_first_shift) | k_hit_lamps_on |
+         (shadowed ? k_hit_lamps_shadowed : 0u) |
+         (static_cast<u32>(frame_index & 63u) << k_hit_lamps_frame_shift);
+}
 
 // ---- the sun's masks by region and by distance (renderer.md; R139) -----------------------------
 //
@@ -1687,6 +1705,21 @@ inline constexpr u32 k_resolve_diagnose_water_reflect_lite = 4194304u;
 static_assert((k_resolve_diagnose_water_reflect_lite &
                (k_resolve_diagnose_measure | k_resolve_diagnose_sweep |
                 k_resolve_diagnose_sun_pass | k_resolve_diagnose_pass_water | (15u << 8u))) == 0u);
+// **R347: the lamps at a traced hit** (`renderer.lights.hits`, off; hit_shade.slang's `hit_lamps`;
+// renderer.md, "What a traced hit is lit by"): bit 24 of this word, set where the resolve traces
+// shadows, does not draw direct, and the scene's file names a fire or a lamp
+// (`hit_lamps_compiled`), and read by the resolve's reflected hits and by the bounce's sample pass
+// (whose pipeline takes this bit alone of the word): each hit walks the light grid at its own point
+// and adds the lamps' direct light through `light_sample`. A bit of the pipeline's key, so off is
+// the pipeline the tree compiles without it, and the run-time half (unshadowed or shadowed, the
+// first light the hits read) rides `ResolveParams::light_cap_rays`' upper half
+// (`k_hit_lamps_*`). Neither a measurement bit nor the sweep's.
+inline constexpr u32 k_resolve_diagnose_hit_lamps = 16777216u;
+static_assert((k_resolve_diagnose_hit_lamps &
+               (k_resolve_diagnose_measure | k_resolve_diagnose_sweep |
+                k_resolve_diagnose_sun_pass | k_resolve_diagnose_pass_water | (15u << 8u) |
+                k_resolve_diagnose_water_reflect_lite | 8388608u)) == 0u,
+              "R347's bit is its own: not R325's 22, not R273's 23");
 // The terms the sweep steps through after the word 0, in order (R316's row): every ray, the sun's
 // ray, the bounce's read, the layered ground, every material texture, the lights loop, foliage's
 // optics, the sky's terms, the water tier; then R319's split of the tier: the water's own pixels,

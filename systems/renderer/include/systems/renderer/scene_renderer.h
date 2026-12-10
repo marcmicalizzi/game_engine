@@ -1513,6 +1513,10 @@ class SceneRenderer {
   FireSet fires_;
   // R213: the resolve's pipelines were made with the capped walk compiled in (`scene_light_cap`).
   bool light_cap_ = false;
+  // R347: the frame's word for `gfx::ResolveParams::light_cap_rays`' upper half (renderer.md, "What
+  // a traced hit is lit by"), 0 unless `renderer.lights.hits` is on and the pipelines carry its
+  // bit.
+  u32 hit_lamps_word(u64 frame_index) const noexcept;
   // **The far forest's hand-off** (renderer.md, "The far forest"): which of the load's far tiles
   // R283: the resolve's pipelines' `gfx::k_spec_resolve_diagnose` word (`resolve_diagnose_word`);
   // with its sun-pass bit every frame that shades records the sun pass before the resolve.
