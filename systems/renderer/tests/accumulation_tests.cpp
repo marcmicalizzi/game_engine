@@ -562,7 +562,7 @@ TEST_CASE("accumulation: the head split draws the one dispatch's bytes") {
       for (u32 k = 0; k < k_frames; ++k) {
         const Difference apart = difference(shots[0][k].color, shots[h][k].color);
         if (apart.worst != 0) {
-          MESSAGE((m == 0 ? "mesh path" : "vertex tier")
+          MESSAGE(std::string(m == 0 ? "mesh path" : "vertex tier")
                   << ", head of " << k_heads[h] << " rows, frame " << k << ": worst " << apart.worst
                   << " codes apart");
         }
