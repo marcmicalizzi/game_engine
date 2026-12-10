@@ -572,7 +572,7 @@ not quiet figures; CTest's own "Total Test time" in each case, builds not includ
 | Run | Time |
 |---|---|
 | `test -Affected` that reaches the renderer (36 tests: `gfx`, `renderer`, `engine_view`, the capabilities above them) | 29 min |
-| `test -Affected` that selects everything (a changed test scene, `cmake/`, a `core/` header): the `msvc-debug` suite | 36 min (91 tests, 2026-10-04); 42 to 49 min beside a gate's containers (99 tests, 2026-10-10) |
+| `test -Affected` that selects everything (a changed test scene, `cmake/`, a `core/` header): the `msvc-debug` suite | 36 min (91 tests, 2026-10-04); 42 to 49 min beside a gate's containers (99 tests, 2026-10-10); **3 h 39 min on 2026-12-10** (206 tests, with the driver and no `-Jobs`, so one after another, the machine otherwise quiet; the longest `flora` 808 s, `engine_view.3` 801 s, `water.3` 712 s): the rows above and below are as old and wait on T339 |
 | `test -Filter engine_cli` alone (the end-to-end host tests) | 7 min |
 | `msvc-minimal` suite | 13 min (59 tests, 2026-10-04); 17 min beside the other two suites (68 tests, 2026-10-10) |
 | `msvc-no-ecs` suite | 29 min (81 tests, 2026-10-04); 45 min beside the other two suites (90 tests, 2026-10-10) |
