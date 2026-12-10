@@ -137,6 +137,7 @@ engine_view wind_view_tests.cpp 1  # b91-msvc-debug
 gfx water_shading_tests.cpp 63  # R273-msvc-debug-2026-12-09
 gfx ground_detail_tests.cpp 62  # b91-msvc-debug
 gfx sky_balance_tests.cpp 50  # b91-msvc-debug
+gfx water_live_ground_tests.cpp 30  # R273-msvc-debug-2026-12-10
 gfx terrain_material_tests.cpp 23  # b91-msvc-debug
 gfx sky_tests.cpp 22  # b91-msvc-debug
 gfx dielectric_specular_tests.cpp 21  # b91-msvc-debug
