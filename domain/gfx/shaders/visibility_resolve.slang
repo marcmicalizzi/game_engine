@@ -1345,13 +1345,22 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
   if (live) depth = max(has_map ? depth : depth + local.y, 0.0);
   // **The state's own depth** (R273, R265's mend): where the frame names this body's grid, the depth
   // at the pixel is the state's, read as the ground's pixels beside it read it, in place of the
-  // drawn ground's map lifted (no clip, no difference between the map's ground and the bed).
+  // drawn ground's map lifted (no clip, no difference between the map's ground and the bed). **Its
+  // normal is the same sample's** (R273, 2026-12-10): the slope of the water's surface from wet
+  // cells only, which the ground's pixels beside it draw their sheet by, and not the mesh's
+  // interpolated normal, which on a wet-to-dry triangle leans towards a dry vertex's level one.
+  bool live_read = false;
+  float2 live_slope = float2(0.0, 0.0);
   if (live && resolve_water_live()) {
     WaterLiveRecord* grids = (WaterLiveRecord*)params->water_live;
     for (uint k = 0; k < params->water_live_count; ++k) {
       if (grids[k].material != index) continue;
-      const WaterLiveSample a = water_live_sample(grids[k], local.xz, false);
-      if (a.inside) depth = a.depth;
+      const WaterLiveSample a = water_live_sample(grids[k], local.xz);
+      if (a.inside) {
+        depth = a.depth;
+        live_slope = a.slope;
+        live_read = true;
+      }
       break;
     }
   }
@@ -1394,7 +1403,8 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
     // weight (`water_live_wetness`) and the two are one surface, as the swash's sheet is (water.md,
     // "One sheet"); elsewhere a film fades to its wet bed over S108's last 3 cm
     // (`k_channel_shore_depth`: 2 cm of water mirrors the sky as a metre does).
-    n = dot(s.normal, s.geometric) < 0.0 ? -s.normal : s.normal;
+    n = live_read ? water_sheet_normal(float3(0.0, 1.0, 0.0), live_slope, 1.0)
+                  : (dot(s.normal, s.geometric) < 0.0 ? -s.normal : s.normal);
     w.shore = 1.0;
     edge = resolve_water_live() ? water_live_film(depth)
                                 : clamp(depth / k_channel_shore_depth, 0.0, 1.0);

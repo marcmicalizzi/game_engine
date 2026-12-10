@@ -480,16 +480,28 @@ inline double live_film(double depth) {
 inline double live_saturation(double depth) {
   return depth > 0.0 ? brdf_ref::clamp01(depth / k_live_wet_m) : 0.0;
 }
-// `water_live_sample`: the depth bilinear between the four cells' centres round (x, z) of the
-// body's frame, a cell at or under the dry depth holding none, and the slope of bed plus depth as
-// that patch's derivative.
+// `water_live_sample`: the water's surface from wet cells only (R273, 2026-12-10). The four cells'
+// centres round (x, z) of the body's frame carry their levels, bed plus depth; a cell at or under
+// the dry depth carries the level its wet neighbours among the four give it (`live_carried`); the
+// surface is that patch, bilinear, its slope the patch's derivative, the depth the surface over
+// the bed's bilinear, never below nothing; `wet` false where none of the four holds water.
 struct LiveSample {
   double depth = 0.0;
   double slope_x = 0.0;
   double slope_z = 0.0;
-  double surface = 0.0;  // bed plus depth, in the body's frame (the level's offset added)
+  double surface = 0.0;  // the water's surface, in the body's frame (the level's offset added)
+  bool wet = false;
   bool inside = false;
 };
+// `water_live_carried`: a dry corner's level from its edge neighbours `a`, `b` and its diagonal `d`
+// (each with whether it is wet): the plane through the three, the mean of the wet edge neighbours,
+// or the diagonal's; over the corner's bed (a front over a dry floor) mirrored under it, the park
+// at most.
+inline double live_carried(double bed, double park, double a, bool wa, double b, bool wb, double d,
+                           bool wd) {
+  const double level = wa && wb ? (wd ? a + b - d : 0.5 * (a + b)) : (wa ? a : (wb ? b : d));
+  return level > bed ? bed - std::min(level - bed, park) : level;
+}
 inline LiveSample live_sample(const gfx::WaterLiveGrid& g, const float* h, const float* b, double x,
                               double z) {
   LiveSample o;
@@ -505,27 +517,44 @@ inline LiveSample live_sample(const gfx::WaterLiveGrid& g, const float* h, const
   const double tx = cx - ix;
   const double tz = cz - iz;
   const u32 k = iz * g.nx + ix;
-  const auto held = [&](u32 i) { return h[i] > g.dry_depth_m ? static_cast<double>(h[i]) : 0.0; };
-  const double h00 = held(k), h10 = held(k + 1), h01 = held(k + g.nx), h11 = held(k + g.nx + 1);
-  o.depth = (h00 + (h10 - h00) * tx) + ((h01 + (h11 - h01) * tx) - (h00 + (h10 - h00) * tx)) * tz;
-  if (o.depth > 0.0) {
-    const double e00 = static_cast<double>(b[k]) + h00;
-    const double e10 = static_cast<double>(b[k + 1]) + h10;
-    const double e01 = static_cast<double>(b[k + g.nx]) + h01;
-    const double e11 = static_cast<double>(b[k + g.nx + 1]) + h11;
-    o.slope_x = ((e10 - e00) + ((e11 - e01) - (e10 - e00)) * tz) / cell;
-    o.slope_z = ((e01 - e00) + ((e11 - e10) - (e01 - e00)) * tx) / cell;
-    o.surface = static_cast<double>(g.level_offset) + (e00 + (e10 - e00) * tx) +
-                ((e01 + (e11 - e01) * tx) - (e00 + (e10 - e00) * tx)) * tz;
+  const u32 at[4] = {k, k + 1, k + g.nx, k + g.nx + 1};  // 00, 10, 01, 11
+  bool w[4];
+  double bed[4];
+  double e[4];
+  for (u32 i = 0; i < 4; ++i) {
+    w[i] = h[at[i]] > g.dry_depth_m;
+    bed[i] = static_cast<double>(b[at[i]]);
+    e[i] = bed[i] + static_cast<double>(h[at[i]]);
   }
+  if (!(w[0] || w[1] || w[2] || w[3])) return o;
+  o.wet = true;
+  const double park = static_cast<double>(g.park_m);
+  // Each corner's edge neighbours and diagonal, in the shader's order.
+  constexpr u32 edge_a[4] = {1, 0, 0, 1};
+  constexpr u32 edge_b[4] = {2, 3, 3, 2};
+  constexpr u32 diagonal[4] = {3, 2, 1, 0};
+  double level[4];
+  for (u32 i = 0; i < 4; ++i) {
+    level[i] = w[i] ? e[i]
+                    : live_carried(bed[i], park, e[edge_a[i]], w[edge_a[i]], e[edge_b[i]],
+                                   w[edge_b[i]], e[diagonal[i]], w[diagonal[i]]);
+  }
+  const auto bilinear = [&](const double* v) {
+    return (v[0] + (v[1] - v[0]) * tx) +
+           ((v[2] + (v[3] - v[2]) * tx) - (v[0] + (v[1] - v[0]) * tx)) * tz;
+  };
+  o.slope_x = ((level[1] - level[0]) + ((level[3] - level[2]) - (level[1] - level[0])) * tz) / cell;
+  o.slope_z = ((level[2] - level[0]) + ((level[3] - level[1]) - (level[2] - level[0])) * tx) / cell;
+  o.surface = static_cast<double>(g.level_offset) + bilinear(level);
+  o.depth = std::max(bilinear(level) - bilinear(bed), 0.0);
   return o;
 }
 
-// `water_live_wetness`'s depth at a ground point of height `y` in the body's frame: the cells'
-// depth, no deeper than the state's surface stands over the point, so a bank above the water
-// beside it reads none.
+// `water_live_wetness`'s depth at a ground point of height `y` in the body's frame: the water's
+// surface over the point, so a bank above the water beside it reads none and the waterline is
+// where the level meets the ground.
 inline double live_depth(const LiveSample& a, double y) {
-  return std::min(a.depth, std::max(a.surface - y, 0.0));
+  return a.wet ? std::max(a.surface - y, 0.0) : 0.0;
 }
 // Whether the ground draws the body's sheet: only when the grid names a water material.
 inline bool live_sheets(const gfx::WaterLiveGrid& g) { return g.material != 0xffffffffu; }

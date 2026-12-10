@@ -1774,20 +1774,44 @@ float water_live_film(float depth) {
   return saturate((depth - k_live_wet_m) / (k_live_film_m - k_live_wet_m));
 }
 
-// The state at a point `p` of the body's frame: its depth, bilinear between the four cells' centres
-// round it (the body's mesh stands a vertex on each), and the slope of its surface, bed plus depth,
-// as that bilinear patch's own derivative — the differences across the cell pair it lies between.
+// The state at a point `p` of the body's frame: **the water's surface from wet cells only** (R273,
+// 2026-12-10; docs/experiments/live-water-track-regime.md, §4 and §5 step 1). The four cells'
+// centres round `p` (the body's mesh stands a vertex on each) carry their levels, bed plus depth; a
+// cell at or under the solver's dry depth holds no water and carries no level of its own, but the
+// one its wet neighbours among the four carry to it (`water_live_carried`), so the surface is the
+// water's and never the bank's: a dry cell's bed taken into the surface drew the sheet on the
+// ground past the waterline, up to a cell wide and ending on the dry cells' centres (2026-12-09's
+// grey patch and bright line on the hollow, both the ground's own pixels by the ids capture of
+// 2026-12-10). `surface` is that patch, bilinear; `slope` its own derivative, the differences
+// across the cell pair `p` lies between; `depth` the surface over the state's bed, bilinear, never
+// below nothing. `wet` false where none of the four holds water (nothing else is then read);
 // `inside` false off the grid's rectangle, where nothing is read.
 struct WaterLiveSample {
   float depth;
   float2 slope;
-  float surface;  // bed plus depth in the body's frame, where the slope is asked for
+  float surface;  // the water's surface in the body's frame (the level's offset added)
+  bool wet;
   bool inside;
 };
-WaterLiveSample water_live_sample(WaterLiveRecord g, float2 p, bool with_slope) {
+// The level a dry corner of the four takes from its wet neighbours among them, given its own bed
+// `bed`, its two edge neighbours' levels `a` and `b` and the diagonal's `d`, each with whether it
+// is wet: the plane through the three where all three are; the mean of its wet edge neighbours
+// otherwise; the diagonal's where it is the one wet. **A level standing over the dry corner's bed**
+// is a front over a dry floor, where the state holds no water: the corner stands as far under its
+// bed as the level would stand over it, the park at most (W242's rule for the mesh's dry vertex),
+// so the surface meets the bed half-way between the centres and never at a dry centre's grid line.
+// A level at or under the bed (a bank) is kept, and the waterline is where it meets the drawn
+// ground.
+float water_live_carried(float bed, float park, float a, bool wa, float b, bool wb, float d,
+                         bool wd) {
+  const float level = wa && wb ? (wd ? a + b - d : 0.5 * (a + b)) : (wa ? a : (wb ? b : d));
+  return level > bed ? bed - min(level - bed, park) : level;
+}
+WaterLiveSample water_live_sample(WaterLiveRecord g, float2 p) {
   WaterLiveSample o;
   o.depth = 0.0;
   o.slope = float2(0.0, 0.0);
+  o.wet = false;
   o.inside = false;
   o.surface = 0.0;
   const float2 f = (p - float2(g.origin_x, g.origin_z)) / g.cell_m;
@@ -1800,20 +1824,27 @@ WaterLiveSample water_live_sample(WaterLiveRecord g, float2 p, bool with_slope) 
   float* h = (float*)g.state;
   const float4 raw = float4(h[k], h[k + 1u], h[k + g.nx], h[k + g.nx + 1u]);
   // A cell at or under the solver's dry depth holds no water.
-  const float h00 = raw.x > g.dry_depth_m ? raw.x : 0.0;
-  const float h10 = raw.y > g.dry_depth_m ? raw.y : 0.0;
-  const float h01 = raw.z > g.dry_depth_m ? raw.z : 0.0;
-  const float h11 = raw.w > g.dry_depth_m ? raw.w : 0.0;
-  o.depth = lerp(lerp(h00, h10, t.x), lerp(h01, h11, t.x), t.y);
-  if (with_slope && o.depth > 0.0) {
-    float* b = (float*)g.bed;
-    const float e00 = b[k] + h00;
-    const float e10 = b[k + 1u] + h10;
-    const float e01 = b[k + g.nx] + h01;
-    const float e11 = b[k + g.nx + 1u] + h11;
-    o.slope = float2(lerp(e10 - e00, e11 - e01, t.y), lerp(e01 - e00, e11 - e10, t.x)) / g.cell_m;
-    o.surface = g.level_offset + lerp(lerp(e00, e10, t.x), lerp(e01, e11, t.x), t.y);
-  }
+  const bool w00 = raw.x > g.dry_depth_m;
+  const bool w10 = raw.y > g.dry_depth_m;
+  const bool w01 = raw.z > g.dry_depth_m;
+  const bool w11 = raw.w > g.dry_depth_m;
+  if (!(w00 || w10 || w01 || w11)) return o;
+  o.wet = true;
+  float* b = (float*)g.bed;
+  const float4 bed = float4(b[k], b[k + 1u], b[k + g.nx], b[k + g.nx + 1u]);
+  const float4 wet_e = bed + raw;
+  float e00 = wet_e.x;
+  float e10 = wet_e.y;
+  float e01 = wet_e.z;
+  float e11 = wet_e.w;
+  if (!w00) e00 = water_live_carried(bed.x, g.park_m, wet_e.y, w10, wet_e.z, w01, wet_e.w, w11);
+  if (!w10) e10 = water_live_carried(bed.y, g.park_m, wet_e.x, w00, wet_e.w, w11, wet_e.z, w01);
+  if (!w01) e01 = water_live_carried(bed.z, g.park_m, wet_e.x, w00, wet_e.w, w11, wet_e.y, w10);
+  if (!w11) e11 = water_live_carried(bed.w, g.park_m, wet_e.y, w10, wet_e.z, w01, wet_e.x, w00);
+  o.slope = float2(lerp(e10 - e00, e11 - e01, t.y), lerp(e01 - e00, e11 - e10, t.x)) / g.cell_m;
+  const float level = lerp(lerp(e00, e10, t.x), lerp(e01, e11, t.x), t.y);
+  o.surface = g.level_offset + level;
+  o.depth = max(level - lerp(lerp(bed.x, bed.y, t.x), lerp(bed.z, bed.w, t.x), t.y), 0.0);
   return o;
 }
 
@@ -1822,13 +1853,14 @@ WaterLiveSample water_live_sample(WaterLiveRecord g, float2 p, bool with_slope) 
 // the film's weight, rising from there to whole at `k_live_film_m`; and with the film the body's
 // sheet drawn on the ground's own pixels (`water_sheet_over_ground`), its surface the state's slope
 // and its lobe the body's roughness. The wettest of `g` and this, as the shore's records combine.
-// `p` is the ground point in the body's frame. Its depth is the cells', no deeper than the state's
-// surface stands over the point's own height, so a bank pixel above deep water beside it reads none
-// and the waterline stays where the surface meets the drawn ground. A grid that names no water
-// material wets the ground and draws no sheet.
+// `p` is the ground point in the body's frame. Its depth is the water's surface over the point's
+// own height (`water_live_sample`, the surface from wet cells only), so a bank pixel above the
+// water beside it reads none and the waterline is where the water's level meets the drawn ground,
+// curved as the ground is. A grid that names no water material wets the ground and draws no sheet.
 WaterWetGround water_live_wetness(WaterLiveRecord r, float3 p, WaterWetGround g) {
-  const WaterLiveSample a = water_live_sample(r, p.xz, true);
-  const float depth = min(a.depth, max(a.surface - p.y, 0.0));
+  const WaterLiveSample a = water_live_sample(r, p.xz);
+  if (!a.wet) return g;
+  const float depth = max(a.surface - p.y, 0.0);
   if (!(depth > 0.0)) return g;
   const float film = water_live_film(depth);
   g.s = max(g.s, saturate(depth / k_live_wet_m));
