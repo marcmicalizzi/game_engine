@@ -313,9 +313,20 @@ a lamp's light at a point as `light_sample` gives it, a lit surface's radiance b
 `brdf_reference.h`'s `direct`, and the first bounce's irradiance at a receiver in a closed convex
 room, the lamp-lit faces integrated by the midpoint rule (64 × 64 cells a face) with the BSDF's
 radiance towards the receiver, not a Lambertian's. **What it is held against**
-(`hit_lamps_tests.cpp`): a mirror floor's reflection of a lamp-lit wall, with a board whose shadow the shadowed value keeps; a spot's cone at the hit; the bounce's first bounce in a closed box seeing one wall; the bytes of a scene with no lamp and of the cascaded maps at every value; the pipelines' statistics with the value off. The agreement each measured is recorded here by the row's last commit.
+(`hit_lamps_tests.cpp`): a mirror floor's reflection of a lamp-lit wall, with a board whose shadow the shadowed value keeps; a spot's cone at the hit; the bounce's first bounce in a closed box seeing one wall; the bytes of a scene with no lamp and of the cascaded maps at every value; the pipelines' statistics with the value off. Measured on the RTX 5090 (2026-12-10): the mirror's floor pixels (4,552, 731 of them seeing the board's shadow) at worst 4.3% of their allowance (lamp_tests' 2% and 0.002 and a half's rounding of each picture), the spot's (212 inside the inner cone, 784 in the falloff, 4,173 past the outer) at worst 4.1%, and the box's nine wall points 0.09% to 0.68% from the integral, held at 2%. With the hits' word forced to zero the mirror case fails (the on-against-off check). The profile with no ray queries skips the traced cases and holds the bytes; the statistics case finds the lamps-on pipelines larger (the resolve's fragment binary 494,336 to 514,560 bytes, the bounce's sample 490,624 to 554,240) and the off ones the base's.
 
-**What it costs**: the flights on `lamp-room` and a lamp-lit grove over a polished slab are recorded here by the row's last commit.
+**What it costs** (RTX 5090, 3840 × 2160, `--raster rt --shadows rt`, the bounce with its guide and memory, the accumulation off, at midnight; slot-1's msvc-release at 143f44515; median GPU ms over 240 frames after 300, two processes a setting interleaved, most not quiet: the machine carried other rows' builds and tests, 8 to 24% CPU from others; the brief's third round was cut for the night's budget). The reflection is inside the resolve; `gi_trace` holds the bounce's sample.
+
+| scene | value | frame total | resolve |
+|---|---|---|---|
+| lamp-room (2 lamps) | off | 3.79, 3.76 | 1.97, 1.95 |
+| | unshadowed | 3.97, 3.97 | 2.32, 2.06 |
+| | shadowed | 3.90, 3.97 | 2.05, 2.06 |
+| grove-lamps (6 lamps, scratch scene) | off | 9.08, 9.69 | 6.39, 6.76 |
+| | unshadowed | 9.98, 9.91 | 6.85, 6.81 |
+| | shadowed | 10.25 | 7.13 |
+
+About 0.2 ms a frame in the room and 0.3 to 0.6 ms in the grove, 5% of either. The pictures: in the grove, off reflects only the lamps' globes in the slab, and both values reflect the lamp-lit trunks and leaves, the shadowed a little darker where leaves hide lamps; in `lamp-room` the three are nearly one picture, since the room's walls are matte and the bounce is held by the cache's ratio (R360).
 
 **What is left for a tube**: its `light_sample` at the walk, and in the `shadowed` value a part of
 it chosen as a lamp is; its specular form at a polished floor's hit is the resolve's choice (below),
