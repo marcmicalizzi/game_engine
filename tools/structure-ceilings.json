@@ -16,7 +16,7 @@
       "file": "systems/renderer/src/scene_renderer.cpp",
       "function": "SceneRenderer::record_frame",
       "why": "every pass and every feature flag of a frame",
-      "ceiling": 4068
+      "ceiling": 4076
     },
     {
       "id": "renderer.record_frame.add_pass",
@@ -46,7 +46,7 @@
       "measure": "file-lines",
       "file": "apps/engine_view/main.cpp",
       "why": "every play feature and every flag",
-      "ceiling": 6492
+      "ceiling": 6498
     },
     {
       "id": "engine_view.run_view.lines",
@@ -54,7 +54,7 @@
       "file": "apps/engine_view/main.cpp",
       "function": "run_view",
       "why": "the windowed loop",
-      "ceiling": 2677
+      "ceiling": 2682
     },
     {
       "id": "engine_view.run_offscreen.lines",
@@ -107,13 +107,13 @@
       "id": "page:docs/subsystems/renderer.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/renderer.md",
-      "ceiling": 1694854
+      "ceiling": 1695737
     },
     {
       "id": "page:docs/subsystems/apps.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/apps.md",
-      "ceiling": 822921
+      "ceiling": 824024
     },
     {
       "id": "page:docs/subsystems/gfx.md",
@@ -227,7 +227,7 @@
       "id": "page:docs/ci/what-to-run.md",
       "measure": "page-bytes",
       "file": "docs/ci/what-to-run.md",
-      "ceiling": 140508
+      "ceiling": 142139
     },
     {
       "id": "page:docs/subsystems/animation.md",
@@ -257,13 +257,13 @@
       "id": "page:docs/experiments/README.md",
       "measure": "page-bytes",
       "file": "docs/experiments/README.md",
-      "ceiling": 119924
+      "ceiling": 120582
     },
     {
       "id": "page:docs/subsystems/water_live.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/water_live.md",
-      "ceiling": 132626
+      "ceiling": 136678
     },
     {
       "id": "page:docs/experiments/grass-kinds.md",
@@ -275,19 +275,19 @@
       "id": "page:docs/subsystems/water_state.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/water_state.md",
-      "ceiling": 113170
+      "ceiling": 116951
     },
     {
       "id": "page:docs/experiments/frame-waits-on-the-card.md",
       "measure": "page-bytes",
       "file": "docs/experiments/frame-waits-on-the-card.md",
-      "ceiling": 171984
+      "ceiling": 182048
     },
     {
       "id": "page:docs/experiments/resolve-in-passes.md",
       "measure": "page-bytes",
       "file": "docs/experiments/resolve-in-passes.md",
-      "ceiling": 163827
+      "ceiling": 164815
     },
     {
       "id": "page:docs/experiments/grass-sward.md",
@@ -7430,6 +7430,141 @@
           "id": "page:docs/experiments/grass-sward.md",
           "old": 122958,
           "new": 127144
+        }
+      ]
+    },
+    {
+      "date": "2026-12-10",
+      "by": "Marc Micalizzi",
+      "reason": "",
+      "commit": "5de991027",
+      "folded": [
+        {
+          "name": "b89-join",
+          "reason": "the join of W305 and W253 (2026-12-09): water_live.md's paragraph on the edges says what a side split cell by cell is on the card, the sentence W305's hand-over owed where the rows meet",
+          "date": "2026-12-09",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/water_live.md": 444
+          }
+        },
+        {
+          "name": "R343",
+          "reason": "R343 step 1: the separating flight added at the end of section 16 of the frame-waits page; step 2: renderer.gi.sample_before_motion, a diagnostic that records the motion pass after the indirect light's section (record_frame: the motion pass as a lambda called at one of two places, with the proof the order is free in its comment; renderer.md: the switch beside the bounce's other diagnostic; the frame-waits page: the switch, its proof and its grove flights after step 1's part of section 16)",
+          "date": "2026-12-09",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.record_frame.lines": 8,
+            "page:docs/subsystems/renderer.md": 883,
+            "page:docs/experiments/frame-waits-on-the-card.md": 10064
+          }
+        },
+        {
+          "name": "T323",
+          "reason": "T323: what-to-run.md's slot pool says what slot.ps1 reset now finds of a build (by command line, either slash and case, and by what started it), how the asker's chain is followed, and what it cannot see (a process's working directory)",
+          "date": "2026-12-09",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/ci/what-to-run.md": 1234
+          }
+        },
+        {
+          "name": "T324",
+          "reason": "T324: what-to-run.md says every test has a timeout and points at the page that holds why, how a timed-out test reads and T325's costs; resolve-in-passes.md says the reflection shortcut's case is a standing form and a long form behind ENGINE_WATER_RESOLVE_LONG_CASES, with the cold costs measured on 2026-12-09 and the part the cost table now deals it into (T325); engine-view's run_view takes a malformed --log as a usage error, printing the entry and leaving by the usage exit, as engine-host and engine-mcp do, and apps.md says how engine-host's and engine-mcp's --log now hold the categories a spec does not name at warnings for every sink, the ring log.tail reads included, and why (T322)",
+          "date": "2026-12-09",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "engine_view.main_cpp.lines": 6,
+            "engine_view.run_view.lines": 5,
+            "page:docs/subsystems/apps.md": 1103,
+            "page:docs/ci/what-to-run.md": 397,
+            "page:docs/experiments/resolve-in-passes.md": 988
+          }
+        },
+        {
+          "name": "W253",
+          "reason": "W253 (2026-12-08, first run 2026-12-09): the tiles that wake and retire get a page of their own, water-tiles.md; water_live.md gains one paragraph pointing at it and the experiments index its row",
+          "date": "2026-12-09",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/README.md": 658,
+            "page:docs/subsystems/water_live.md": 490
+          }
+        },
+        {
+          "name": "W305",
+          "reason": "water_state.md: an edge's kind cell by cell (W280, W305), the lists on the reference and on the card, their refusal, what a split side does with an unread input, the module's compile cost and the step's cost beside the base, and the cases with what they read on 2026-12-09",
+          "date": "2026-12-09",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/water_state.md": 3781
+          }
+        },
+        {
+          "name": "W312",
+          "reason": "W306, W311 and W312 (2026-12-08, read on 2026-12-09): water_live.md's mixed area says mixed_domain takes the list mixed_reaches finds and that two reaches' domains stand apart with the lip's stretch baked between them, what the reach's account closes to and the drain and rate the standing case reads, that the long form runs in the device part and what it read on both tiers, and what the LiveWater and engine-view cases hold",
+          "date": "2026-12-09",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/water_live.md": 3118
+          }
+        }
+      ],
+      "changes": [
+        {
+          "id": "renderer.record_frame.lines",
+          "old": 4068,
+          "new": 4076
+        },
+        {
+          "id": "engine_view.main_cpp.lines",
+          "old": 6492,
+          "new": 6498
+        },
+        {
+          "id": "engine_view.run_view.lines",
+          "old": 2677,
+          "new": 2682
+        },
+        {
+          "id": "page:docs/subsystems/renderer.md",
+          "old": 1694854,
+          "new": 1695737
+        },
+        {
+          "id": "page:docs/subsystems/apps.md",
+          "old": 822921,
+          "new": 824024
+        },
+        {
+          "id": "page:docs/ci/what-to-run.md",
+          "old": 140508,
+          "new": 142139
+        },
+        {
+          "id": "page:docs/experiments/README.md",
+          "old": 119924,
+          "new": 120582
+        },
+        {
+          "id": "page:docs/subsystems/water_live.md",
+          "old": 132626,
+          "new": 136678
+        },
+        {
+          "id": "page:docs/subsystems/water_state.md",
+          "old": 113170,
+          "new": 116951
+        },
+        {
+          "id": "page:docs/experiments/frame-waits-on-the-card.md",
+          "old": 171984,
+          "new": 182048
+        },
+        {
+          "id": "page:docs/experiments/resolve-in-passes.md",
+          "old": 163827,
+          "new": 164815
         }
       ]
     }
