@@ -13,6 +13,14 @@ constexpr u32 k_workgroup = 8;  // accumulate.slang's
 constexpr u32 k_census_buckets = 64;
 constexpr u32 k_census_words = 8 + 4 * k_census_buckets;
 
+// accumulate.slang's `AccumulatePush`: the view's block and the dispatch's first row of pixels.
+struct Push {
+  u64 params = 0;
+  u32 first_row = 0;
+  u32 pad = 0;
+};
+static_assert(sizeof(Push) == 16, "accumulate.slang's AccumulatePush");
+
 }  // namespace
 
 bool AccumulationPass::create(const gfx::Device& device, GpuScene& scene, const MotionPass& motion,
@@ -29,7 +37,7 @@ bool AccumulationPass::create(const gfx::Device& device, GpuScene& scene, const 
   if (shader == nullptr) return false;
   const gfx::DescriptorSetLayoutHandle set_layout = scene.bindless().layout();
   const std::span<const gfx::DescriptorSetLayoutHandle> sets(&set_layout, 1);
-  if (!gfx::create_compute_pipeline(device, shader->module, "accumulate_main", sets, sizeof(u64),
+  if (!gfx::create_compute_pipeline(device, shader->module, "accumulate_main", sets, sizeof(Push),
                                     pipeline_, error)) {
     return false;
   }
@@ -362,12 +370,34 @@ bool AccumulationPass::record(const FramePassContext& context, std::string* erro
                                                                        gfx::RenderGraph&) {
         cb.bind_pipeline(gfx::BindPoint::Compute, pipeline_.pipeline);
         bindless->bind(cb, gfx::BindPoint::Compute);
+        // **The head** (R342, a measurement): each view's first `head_rows` rows of workgroups in
+        // a zone of their own ahead of the rest. A wait that comes before the pass's work lands in
+        // the head whatever its length; work spread over the pass's reads lands there by the
+        // head's share of the rows. Every pixel is still drawn once, from the same inputs and by
+        // its own thread alone (no pixel reads what another writes here), so the picture is the
+        // same to the byte. Off (0), one dispatch a view and one zone, as before it.
+        const u32 head_rows = options_.head_rows;
+        if (head_rows > 0) {
+          timer->begin(cb, "accumulate head");
+          for (u32 v = 0; v < view_count_; ++v) {
+            const u32 rows = (view_height_[v] + k_workgroup - 1) / k_workgroup;
+            Push push;
+            push.params = params_[slot].address + u64{v} * sizeof(AccumulateParams);
+            cb.push_constants(pipeline_.layout, gfx::ShaderStage::Compute, 0, sizeof(Push), &push);
+            cb.dispatch((view_width_[v] + k_workgroup - 1) / k_workgroup,
+                        rows < head_rows ? rows : head_rows, 1);
+          }
+          timer->end(cb);
+        }
         timer->begin(cb, "accumulate");
         for (u32 v = 0; v < view_count_; ++v) {
-          const u64 block = params_[slot].address + u64{v} * sizeof(AccumulateParams);
-          cb.push_constants(pipeline_.layout, gfx::ShaderStage::Compute, 0, sizeof(u64), &block);
-          cb.dispatch((view_width_[v] + k_workgroup - 1) / k_workgroup,
-                      (view_height_[v] + k_workgroup - 1) / k_workgroup, 1);
+          const u32 rows = (view_height_[v] + k_workgroup - 1) / k_workgroup;
+          if (rows <= head_rows) continue;
+          Push push;
+          push.params = params_[slot].address + u64{v} * sizeof(AccumulateParams);
+          push.first_row = head_rows * k_workgroup;
+          cb.push_constants(pipeline_.layout, gfx::ShaderStage::Compute, 0, sizeof(Push), &push);
+          cb.dispatch((view_width_[v] + k_workgroup - 1) / k_workgroup, rows - head_rows, 1);
         }
         timer->end(cb);
       });

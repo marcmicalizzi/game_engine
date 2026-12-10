@@ -1451,6 +1451,7 @@ bool SceneRenderer::create_motion(std::string* error) {
   options.light_margin = resolved_.accumulation_light_margin;
   options.light_moments = resolved_.accumulation_light_moments;
   options.witness_view = resolved_.accumulation_witness_view;
+  options.head_rows = resolved_.accumulation_head_rows;
   motion_->set_fade_turn(resolved_.accumulation_fade_turn);
   accumulation_ = new AccumulationPass;
   if (!motion_->keep_motion(*device_, views_, error) ||
@@ -2791,7 +2792,7 @@ void SceneRenderer::collect_slot(u32 slot) {
     last.gpu_frame_steps = frame_step_zones_ms();  // R252: every registered step's zone
     for (u32 p = 0; p < frame_pass_count_; ++p)
       last.gpu_frame_passes += timer_.ms(frame_passes_[p].zone);
-    last.gpu_frame_passes += timer_.ms("frame encode");
+    last.gpu_frame_passes += timer_.ms("frame encode") + timer_.ms("accumulate head");  // R342
     // The texture residency's feedback (R172 stage 2) is no bucket's: its own account has it.
     if (texture_residency_ != nullptr)
       scene_->texture_residency_feedback_ms(timer_.ms("texture residency"));

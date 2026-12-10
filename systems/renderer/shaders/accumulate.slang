@@ -275,6 +275,11 @@ static const uint k_sky = 0xffffffffu;             // the instance of a pixel th
 
 struct AccumulatePush {
   uint64_t params;  // AccumulateParams*: this view's block
+  // R342's measurement (`renderer.reconstruction.accumulate_head_rows`): the dispatch's first row
+  // of pixels, so a view can be drawn as its head of workgroup rows and the rest, each timed as a
+  // zone of its own; 0 for the one dispatch a view of every other frame (accumulation_pass.cpp).
+  uint first_row;
+  uint pad;
 };
 [[vk::push_constant]] ConstantBuffer<AccumulatePush> g_push;
 
@@ -398,8 +403,9 @@ bool history_catmull_rom(AccumulateParams* p, int2 corner, int2 size, float2 bas
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void accumulate_main(uint3 id : SV_DispatchThreadID) {
+void accumulate_main(uint3 dispatched : SV_DispatchThreadID) {
   AccumulateParams* p = (AccumulateParams*)g_push.params;
+  const uint2 id = uint2(dispatched.x, dispatched.y + g_push.first_row);
   if (id.x >= p->width || id.y >= p->height) return;
   const int2 local = int2(id.xy);
   const int2 size = int2(p->width, p->height);

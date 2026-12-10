@@ -843,6 +843,16 @@ tunables::Bool reconstruction_witness_view{
     "levels moved this frame included; yellow: another instance there last frame; magenta: moved "
     "past the match or by the host; cyan: asked; white: taken) and every other pixel black. Off by "
     "default (light-in-the-sward.md; read at load)"};
+// R342 (docs/experiments/frame-waits-on-the-card.md, section 15): where a slow accumulate frame's
+// time goes, by a zone that holds a wait before the pass's work whole whatever its length.
+tunables::Int reconstruction_accumulate_head_rows{
+    "renderer.reconstruction.accumulate_head_rows", 0, 0, 1024,
+    "A measurement, not a picture: under the accumulation, time each view's first this many rows "
+    "of workgroups (eight pixels a row) as the zone `accumulate head` and the rest as "
+    "`accumulate`, so a wait that comes before the pass's work lands in the head whatever its "
+    "length and work spread over the pass lands in it by its share; the picture is the same to "
+    "the byte. 0: one dispatch a view and one zone, as without it (frame-waits-on-the-card.md, "
+    "section 15; read at load)"};
 tunables::Bool gi_shell_clip{
     "renderer.gi.shell_clip", false,
     "The rays the cache traces from the eye stop at renderer.gi.shell_m, the reach of the volume "
@@ -1288,6 +1298,7 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   out.accumulation_light_margin = static_cast<f32>(reconstruction_light_margin.get());
   out.accumulation_light_moments = static_cast<f32>(reconstruction_light_moments.get());
   out.accumulation_witness_view = reconstruction_witness_view.get();
+  out.accumulation_head_rows = static_cast<u32>(reconstruction_accumulate_head_rows.get());
   out.gi_shell_clip = gi_shell_clip.get();
   out.gi_shell_first = gi_shell_first.get();
   out.gi_preroll = static_cast<u32>(gi_preroll.get());

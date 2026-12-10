@@ -140,6 +140,10 @@ class AccumulationPass {
     f32 light_margin = 0.25f;                   // `renderer.reconstruction.light_margin`
     f32 light_moments = 0.0f;   // `renderer.reconstruction.light_moments` (R317): 0 off
     bool witness_view = false;  // `renderer.reconstruction.witness_view` (R317 leg 2)
+    // `renderer.reconstruction.accumulate_head_rows` (R342, a measurement): each view's first this
+    // many rows of workgroups dispatched and timed as `accumulate head`, the rest as `accumulate`;
+    // 0, one dispatch a view and one zone.
+    u32 head_rows = 0;
   };
 
   bool create(const gfx::Device& device, GpuScene& scene, const MotionPass& motion,

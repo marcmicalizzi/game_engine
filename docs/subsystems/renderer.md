@@ -8848,7 +8848,11 @@ session, which is where a distant crown line shimmers.
 `history_trusted`, `history_fresh`, `history_runs`, `history_whole`, `FrameRecord` version 24):
 per frame, counted by wave in the accumulation pass under `renderer.reconstruction.census`, the pixels with a history to read, those that
 took one, those that took one with their own vectors trusted, and those of instances new to their
-slot.
+slot. **The head** (`renderer.reconstruction.accumulate_head_rows`, R342, a measurement; 0, off)
+dispatches each view's first that many rows of workgroups as a zone of its own, `accumulate head`,
+and the rest as `accumulate` from a push-constant first row, so a wait before the pass's work is
+told from work spread over it; every pixel is still drawn once by its own thread, the same bytes
+([frame waits, §15](../experiments/frame-waits-on-the-card.md#15-accumulates-slow-frames-on-the-static-world-r341-batch-89-2026-12-08)).
 
 On the forest staging's grounded walk (2,401 frames at 3840 × 2160, `--raster rt --shadows rt`,
 the bounce, micromaps, 2026-11-21 02:04 to 02:07, `msvc-release`): the tables wrote slots on

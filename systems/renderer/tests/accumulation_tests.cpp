@@ -516,6 +516,63 @@ TEST_CASE("reconstruction: a provider named beside the accumulation imports last
   }
 }
 
+// R342's measurement (`renderer.reconstruction.accumulate_head_rows`, frame-waits-on-the-card.md
+// section 15): the pass drawn as each view's first rows of workgroups and then the rest draws the
+// one dispatch's bytes frame by frame, at a head of one row, of seven, and of more rows than the
+// view has (the rest's dispatch left out), on every tier the device has, the vertex tier included,
+// eight frames from a reset with the view turning so the history is read off its pixels. Fails if
+// the rest's dispatch starts anywhere but the head's end (the push's `first_row`), which leaves
+// rows drawn from the frame before or draws some twice over others.
+TEST_CASE("accumulation: the head split draws the one dispatch's bytes") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  ScopedTunable mode("renderer.reconstruction.accumulation", "on");
+  ScopedTunable phases("renderer.reconstruction.phases", "8");
+  constexpr u32 k_frames = 8;
+  constexpr u32 k_heads[4] = {0, 1, 7, 1024};
+  const RasterMode modes[2] = {RasterMode::Hardware, RasterMode::Vertex};
+  for (u32 m = 0; m < 2; ++m) {
+    if (modes[m] == RasterMode::Hardware && !gpu.device.features().mesh_shader) {
+      MESSAGE("mesh skipped: no mesh shaders on this device");
+      continue;
+    }
+    Vector<CapturedFrame> shots[4];
+    for (u32 h = 0; h < 4; ++h) {
+      ScopedTunable head("renderer.reconstruction.accumulate_head_rows",
+                         std::to_string(k_heads[h]).c_str());
+      Rig rig;
+      REQUIRE_MESSAGE(rig.build(gpu.device, ground_scene(), modes[m]), rig.error);
+      REQUIRE(rig.resolved.accumulation == Accumulation::On);
+      REQUIRE(rig.resolved.accumulation_head_rows == k_heads[h]);
+      shots[h].resize(k_frames);
+      for (u32 k = 0; k < k_frames; ++k) {
+        FrameDesc frame;
+        const f32 angle = 22.0f + 0.5f * static_cast<f32>(k);
+        frame.camera =
+            orbit_camera_at(rig.data.center, rig.data.radius, angle, 0.4f, k_orbit_pitch);
+        frame.history_reset = k == 0;
+        REQUIRE_MESSAGE(rig.shoot(frame, shots[h][k]), rig.error);
+      }
+    }
+    CHECK(difference(shots[0][0].color, shots[0][k_frames - 1].color).worst > 0);  // it turned
+    for (u32 h = 1; h < 4; ++h) {
+      for (u32 k = 0; k < k_frames; ++k) {
+        const Difference apart = difference(shots[0][k].color, shots[h][k].color);
+        if (apart.worst != 0) {
+          MESSAGE((m == 0 ? "mesh path" : "vertex tier")
+                  << ", head of " << k_heads[h] << " rows, frame " << k << ": worst " << apart.worst
+                  << " codes apart");
+        }
+        CHECK(std::memcmp(shots[0][k].color.data(), shots[h][k].color.data(),
+                          shots[0][k].color.size()) == 0);
+      }
+    }
+  }
+}
+
 // The vertex tier runs it: the pass reads buffers and images and no rasterizer, and the vertex
 // tier's visibility buffer is the mesh path's word for word (the vertex path tests), so the same
 // frames accumulate to the same bytes. `RasterMode::Vertex` takes the vertex tier on a card with
