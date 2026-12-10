@@ -438,7 +438,10 @@ tunables::Int shadow_light_cap_fill{
     "What the lights past the cap are added at: 0 the traced lights' visibility weighted by their "
     "irradiance, 1 unshadowed, 2 not at all"};
 // R347: the lamps at a traced hit (renderer.md, "What a traced hit is lit by"). Off by default:
-// off is the pipelines the tree compiles without it, to the byte.
+// off leaves bit 24 of the resolve's word unset, and against the base's binary (2026-12-10,
+// lamp-room and glass-street) the resolve's and the bounce's sample pipelines kept every driver
+// statistic and the captures their bytes; what every build pays is the SPIR-V the traced modules
+// compile and embed (renderer.md has the numbers).
 constexpr const char* k_hit_lamps_choices[] = {"off", "unshadowed", "shadowed"};
 tunables::Enum<HitLamps> lights_hits{
     "renderer.lights.hits", HitLamps::Off, k_hit_lamps_choices,
