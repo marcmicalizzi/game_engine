@@ -483,8 +483,8 @@ void mirror_room(const FireDesc& lamp, bool panel, MirrorCounts& counts) {
           const f64 w = ch == 0 ? want.x : (ch == 1 ? want.y : want.z);
           // 2% and 0.002 as lamp_tests.cpp's floor, and a half's rounding of each picture (the
           // target is R16G16B16A16: 2^-11 of each value, two of them).
-          const f64 room = std::fabs(w) * 0.02 + 2e-3 + (std::fabs(on) + std::fabs(off)) / 2048.0;
-          const f64 err = std::fabs((on - off) - w) / room;
+          const f64 allow = std::fabs(w) * 0.02 + 2e-3 + (std::fabs(on) + std::fabs(off)) / 2048.0;
+          const f64 err = std::fabs((on - off) - w) / allow;
           counts.worst = std::max(counts.worst, err);
           if (err > 1.0) {
             MESSAGE(k_values[v] << " pixel " << px << "," << py << " wall (" << h.x << ", " << h.y
@@ -635,7 +635,10 @@ TEST_CASE("hit lamps: the bounce's first bounce in a closed box against the CPU'
       MESSAGE("wall point (2, " << y << ", " << z << "): the cache's first bounce " << mean
                                 << " over " << count << " pixels, the integral's " << want.y
                                 << " (E " << irradiance.y << "), " << apart * 100.0 << "% apart");
-      CHECK(apart <= 0.10);
+      // Measured on the RTX 5090, 2026-12-10: the nine points 0.09% to 0.68% apart
+      // (the cache's settling and the reference's 64 x 64 midpoint cells); held at 2%,
+      // three times the worst, which a lamp's light lost or doubled at the hit is far outside.
+      CHECK(apart <= 0.02);
     }
   }
   MESSAGE("the box: " << points << " wall points, the worst " << worst * 100.0 << "% apart");
@@ -712,7 +715,7 @@ void set_statistics_switch(const char* value) {
 // The statistics of the first pipeline made since `from` whose entry names `entry`.
 const Vector<gfx::PipelineStatistic>* statistics_of(const Vector<gfx::PipelineCreation>& all,
                                                     size_t from, const char* entry) {
-  for (size_t i = from; i < all.size(); ++i) {
+  for (u32 i = static_cast<u32>(from); i < all.size(); ++i) {
     if (all[i].entry.find(entry) != std::string::npos) return &all[i].statistics;
   }
   return nullptr;
@@ -721,7 +724,7 @@ const Vector<gfx::PipelineStatistic>* statistics_of(const Vector<gfx::PipelineCr
 bool same_statistics(const Vector<gfx::PipelineStatistic>& a,
                      const Vector<gfx::PipelineStatistic>& b) {
   if (a.size() != b.size()) return false;
-  for (size_t i = 0; i < a.size(); ++i) {
+  for (u32 i = 0; i < a.size(); ++i) {
     if (a[i].executable != b[i].executable || a[i].name != b[i].name || a[i].value != b[i].value)
       return false;
   }
@@ -784,7 +787,7 @@ TEST_CASE(
     for (const gfx::PipelineStatistic& s : *on) {
       for (const gfx::PipelineStatistic& t : *off) {
         if (s.executable == t.executable && s.name == t.name && s.value != t.value) {
-          MESSAGE(entry << " " << s.executable << " " << s.name << ": " << t.value << " off, "
+          MESSAGE(entry << " " << s.name << ": " << t.value << " off, "
                         << s.value << " with the lamps at its hits");
         }
       }

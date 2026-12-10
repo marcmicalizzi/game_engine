@@ -22,7 +22,7 @@
 
 namespace hit_lamps_ref {
 
-using brdf_ref::Dvec3;
+using engine::brdf_ref::Dvec3;
 
 struct Lamp {
   Dvec3 position;
@@ -39,13 +39,13 @@ struct Lamp {
 // the lamp, and the distance.
 inline Dvec3 lamp_radiance(const Lamp& lamp, Dvec3 p, Dvec3& towards, double& distance) {
   const Dvec3 to_light = lamp.position - p;
-  const double d2 = brdf_ref::dot(to_light, to_light);
+  const double d2 = engine::brdf_ref::dot(to_light, to_light);
   distance = std::sqrt(d2);
   towards = to_light * (1.0 / (distance > 0.0 ? distance : 1.0));
-  double attenuation = brdf_ref::distance_attenuation(d2, lamp.reach);
+  double attenuation = engine::brdf_ref::distance_attenuation(d2, lamp.reach);
   if (lamp.spot) {
     attenuation *=
-        brdf_ref::spot_attenuation(towards * -1.0, lamp.axis, lamp.cos_inner, lamp.cos_outer);
+        engine::brdf_ref::spot_attenuation(towards * -1.0, lamp.axis, lamp.cos_inner, lamp.cos_outer);
   }
   return lamp.color * (lamp.intensity * attenuation);
 }
@@ -58,15 +58,15 @@ inline Dvec3 lit_radiance(Dvec3 albedo, double roughness, double metallic, Dvec3
   Dvec3 towards;
   double distance = 0.0;
   const Dvec3 radiance = lamp_radiance(lamp, p, towards, distance);
-  if (brdf_ref::dot(normal, towards) <= 0.0) return Dvec3{};
-  brdf_ref::Surface s;
+  if (engine::brdf_ref::dot(normal, towards) <= 0.0) return Dvec3{};
+  engine::brdf_ref::Surface s;
   s.position = p;
   s.normal = normal;
-  s.view = brdf_ref::normalize(eye - p);
+  s.view = engine::brdf_ref::normalize(eye - p);
   s.albedo = albedo;
   s.roughness = roughness;
   s.metallic = metallic;
-  return brdf_ref::direct(s, towards, radiance);
+  return engine::brdf_ref::direct(s, towards, radiance);
 }
 
 // A rectangle `origin + a u + b v`, a and b in [0, 1], facing `normal` (into the room).
@@ -83,7 +83,7 @@ inline Dvec3 first_bounce_irradiance(Dvec3 x, Dvec3 nx, const Face* faces, std::
   Dvec3 sum;
   for (std::size_t f = 0; f < count; ++f) {
     const Face& face = faces[f];
-    const double area = std::sqrt(brdf_ref::dot(face.u, face.u) * brdf_ref::dot(face.v, face.v));
+    const double area = std::sqrt(engine::brdf_ref::dot(face.u, face.u) * engine::brdf_ref::dot(face.v, face.v));
     const double cell = area / (static_cast<double>(steps) * static_cast<double>(steps));
     for (unsigned i = 0; i < steps; ++i) {
       for (unsigned j = 0; j < steps; ++j) {
@@ -91,11 +91,11 @@ inline Dvec3 first_bounce_irradiance(Dvec3 x, Dvec3 nx, const Face* faces, std::
         const double b = (static_cast<double>(j) + 0.5) / static_cast<double>(steps);
         const Dvec3 y = face.origin + face.u * a + face.v * b;
         const Dvec3 d = y - x;
-        const double r2 = brdf_ref::dot(d, d);
+        const double r2 = engine::brdf_ref::dot(d, d);
         if (r2 < 1e-12) continue;
         const Dvec3 w = d * (1.0 / std::sqrt(r2));
-        const double cos_x = brdf_ref::dot(nx, w);
-        const double cos_y = -brdf_ref::dot(face.normal, w);
+        const double cos_x = engine::brdf_ref::dot(nx, w);
+        const double cos_y = -engine::brdf_ref::dot(face.normal, w);
         if (cos_x <= 0.0 || cos_y <= 0.0) continue;
         const Dvec3 l = lit_radiance(albedo, roughness, 0.0, y, face.normal, x, lamp);
         sum = sum + l * (cos_x * cos_y / r2 * cell);
