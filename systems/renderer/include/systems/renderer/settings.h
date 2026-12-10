@@ -92,6 +92,14 @@ enum class WaterQuality : u8 { Low, High };
 // traced.
 enum class GiMode : u8 { Off, Sky, Bounce };
 
+// **The motion pass's place in the frame** (`renderer.motion.place`, read at load; R343, R359;
+// frame-waits-on-the-card.md §16): `BeforeLight`, today's, just after the sky's passes;
+// `AfterLight`, after the indirect light's section (only where the bounce's cache runs);
+// `AfterResolve`, after the resolve, just before the frame's registered passes. Every place draws
+// the same bytes (scene_renderer.cpp, at the motion pass, has why); a diagnostic until the flights
+// choose.
+enum class MotionPlace : u8 { BeforeLight, AfterLight, AfterResolve };
+
 // How many views the frame has and how they are laid out over the target (04 §4.6,
 // systems/renderer/view_set.h). `Single` is one rectilinear view over the whole target and is
 // what every existing caller gets. `Surround3` is three views with per-monitor off-axis frusta,
@@ -456,7 +464,7 @@ struct ResolvedSettings {
   GiMode gi_mode = GiMode::Off;
   u64 gi_cache_bytes = 0;
   u64 gi_cache_pad_bytes = 0;  // `renderer.gi.cache_pad_mib`: a diagnostic pad before it (R331)
-  bool gi_sample_before_motion = false;  // `renderer.gi.sample_before_motion`: a diagnostic (R343)
+  MotionPlace motion_place = MotionPlace::BeforeLight;  // `renderer.motion.place` (R343, R359)
   u32 gi_rays_per_frame = 0;
   f32 gi_cell_scale = 0.0f;
   bool gi_log = false;           // `renderer.gi.log`: one log line a frame of the cache's counts

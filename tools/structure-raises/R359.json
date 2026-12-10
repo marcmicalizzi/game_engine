@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R359",
+  "reason": "R359: the motion pass's third place (after the resolve) and its tunable in record_frame; renderer.md's sentence names the three places",
+  "date": "2026-12-09",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.record_frame.lines": 8,
+    "page:docs/subsystems/renderer.md": 113
+  }
+}

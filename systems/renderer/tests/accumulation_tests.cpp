@@ -556,11 +556,12 @@ TEST_CASE("accumulation: the vertex tier accumulates the mesh path's bytes") {
   CHECK(std::memcmp(drawn[0].color.data(), drawn[1].color.data(), drawn[0].color.size()) == 0);
 }
 
-// R343's diagnostic (`renderer.gi.sample_before_motion`, frame-waits-on-the-card.md §16) where the
-// bounce does not run: on every tier, the weaker card's included (no ray queries, so no cache), the
-// switch moves nothing and the accumulated frames of a turning camera are the same bytes. The case
-// with the bounce on is gi_cache_tests.cpp's.
-TEST_CASE("accumulation: with no bounce the sample-before-motion switch changes no frame") {
+// The motion pass's place (`renderer.motion.place`, R343, R359; frame-waits-on-the-card.md §16)
+// where the bounce does not run: on every tier, the weaker card's included (no ray queries, so no
+// cache), `after_light` leaves the pass where it was and `after_resolve` moves it past the resolve,
+// and the accumulated frames of a turning camera are the same bytes at all three. The case with the
+// bounce on is gi_cache_tests.cpp's.
+TEST_CASE("accumulation: with no bounce every place of the motion pass draws the same frames") {
   Gpu gpu;
   if (!gpu.ok) {
     MESSAGE("skipped: " << gpu.why);
@@ -569,14 +570,16 @@ TEST_CASE("accumulation: with no bounce the sample-before-motion switch changes 
   ScopedTunable mode("renderer.reconstruction.accumulation", "on");
   ScopedTunable gi("renderer.gi.mode", "bounce");
   constexpr u32 k_frames = 8;
-  Vector<CapturedFrame> shots[2];
-  for (u32 m = 0; m < 2; ++m) {
-    ScopedTunable order("renderer.gi.sample_before_motion", m == 0 ? "false" : "true");
+  constexpr const char* k_places[] = {"before_light", "after_light", "after_resolve"};
+  constexpr u32 k_place_count = 3;
+  Vector<CapturedFrame> shots[k_place_count];
+  for (u32 m = 0; m < k_place_count; ++m) {
+    ScopedTunable order("renderer.motion.place", k_places[m]);
     Rig rig;
     REQUIRE_MESSAGE(rig.build(gpu.device, ground_scene()), rig.error);
     REQUIRE(rig.resolved.accumulation == Accumulation::On);
     CHECK(rig.resolved.gi_mode == GiMode::Off);  // no traced shadows here: the bounce cannot run
-    CHECK(rig.resolved.gi_sample_before_motion == (m == 1));
+    CHECK(rig.resolved.motion_place == static_cast<MotionPlace>(m));
     shots[m].resize(k_frames);
     for (u32 k = 0; k < k_frames; ++k) {
       FrameDesc frame;
@@ -587,10 +590,14 @@ TEST_CASE("accumulation: with no bounce the sample-before-motion switch changes 
     }
   }
   for (u32 k = 0; k < k_frames; ++k) {
-    const Difference apart = difference(shots[0][k].color, shots[1][k].color);
-    if (apart.worst != 0) MESSAGE("frame " << k << ": worst " << apart.worst << " codes apart");
-    CHECK(std::memcmp(shots[0][k].color.data(), shots[1][k].color.data(),
-                      shots[0][k].color.size()) == 0);
+    for (u32 m = 1; m < k_place_count; ++m) {
+      const Difference apart = difference(shots[0][k].color, shots[m][k].color);
+      if (apart.worst != 0)
+        MESSAGE(std::string(k_places[m])
+                << ", frame " << k << ": worst " << apart.worst << " codes apart");
+      CHECK(std::memcmp(shots[0][k].color.data(), shots[m][k].color.data(),
+                        shots[0][k].color.size()) == 0);
+    }
   }
   CHECK(difference(shots[0][0].color, shots[0][k_frames - 1].color).worst > 0);  // it turned
 }
