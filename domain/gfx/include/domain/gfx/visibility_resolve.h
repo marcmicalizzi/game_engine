@@ -1581,9 +1581,10 @@ static_assert(sizeof(ResolveParams) == 656);
 static_assert(sizeof(ResolveParams) % 16 == 0, "the block is read as float4 rows on the GPU");
 // R347's run-time word in `ResolveParams::light_cap_rays`' upper half (renderer.md, "What a traced
 // hit is lit by"): bits 16 to 23 the first light of the array a hit reads (behind the stand-in's
-// two or a sky's moon, which a hit already has as its sun and ambient), bit 24 set while the hits
-// are lit, bit 25 set when a hit traces one shadow ray toward one lamp, bits 26 to 31 the frame's
-// index modulo 64, which seeds the lamp's choice. Zero where the pipeline lacks
+// two orbiting point lights or a sky's moon: no hit was ever lit by them, and the row adds the
+// scene's fires and lamps alone), bit 24 set while the hits are lit, bit 25 set when a hit traces
+// one shadow ray toward one lamp, bits 26 to 31 the frame's index modulo 64, which seeds the lamp's
+// choice with the params' own clocks (`water_time_s`, `gi_frame`). Zero where the pipeline lacks
 // `k_resolve_diagnose_hit_lamps` or the tunable is off, and a hit then adds no lamp.
 inline constexpr u32 k_hit_lamps_first_shift = 16u;
 inline constexpr u32 k_hit_lamps_first_mask = 255u;

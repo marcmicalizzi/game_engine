@@ -2,8 +2,11 @@
 // lit by"; docs/experiments/line-light-grounding.md, stage 3): `renderer.lights.hits` off,
 // unshadowed and shadowed. Held to `hit_lamps_reference.h` (double, beside brdf_reference.h): a
 // mirror floor's reflection of a lamp-lit wall — the reflection's hit — with a panel whose shadow
-// the shadowed value keeps and the unshadowed one does not, and a spot's cone at the hit; and the
-// bounce's first-bounce irradiance in a closed box against what the cache holds once it settles.
+// the shadowed value keeps and the unshadowed one does not, a spot's cone at the hit, the stand-in's
+// leading lights left to the pixel, and two lamps of one colour with the board hiding one of them
+// from part of the walls, frame by frame against the shadowed estimate's two outcomes and its mean
+// over 64 and 256 frames; and the bounce's first-bounce irradiance in a closed box against what the
+// cache holds once it settles.
 // Then the bytes: a scene with no lamp, and the cascaded maps (a device with no ray queries), the
 // same at every value; and with the switch off the resolve's and the bounce's pipelines are the
 // ones made without the bit.
@@ -222,12 +225,14 @@ struct Rig {
   std::string error;
 
   bool build(const gfx::Device& device, const std::string& room, ShadowMode shadows,
-             const FireDesc* lamp, bool stand_in_lights = false) {
+             const FireDesc* lamp, bool stand_in_lights = false,
+             const FireDesc* second_lamp = nullptr) {
     SceneDesc desc;
     desc.meshes.push_back(room);
     desc.cache = false;
     if (!load_scene(desc, data, error)) return false;
     if (lamp != nullptr) data.lamps.push_back(*lamp);
+    if (second_lamp != nullptr) data.lamps.push_back(*second_lamp);
     RenderSettings settings;
     settings.shadows = shadows;
     settings.lights = stand_in_lights;
@@ -255,6 +260,10 @@ struct Rig {
       if (!renderer.render_offscreen(frame, &error)) return false;
     }
     frame.frame_index = frames - 1;
+    return light_of(frame, out);
+  }
+  // The linear light of one frame, drawn and captured.
+  bool light_of(const FrameDesc& frame, Vector<f32>& out) {
     CaptureChannels channels;
     channels.color = false;
     channels.light = true;
@@ -376,7 +385,10 @@ struct MirrorCounts {
 // The three values' pictures of the mirror room, and every usable floor pixel held to the
 // reference: `got[1]` (unshadowed) less `got[0]` (off) to the unshadowed light, `got[2]` less
 // `got[0]` to the shadowed.
-void mirror_room(const FireDesc& lamp, bool panel, MirrorCounts& counts) {
+// With `stand_in`, the stand-in's two orbiting point lights lead the array (as in every scene with
+// no sky and `RenderSettings::lights`): the hits skip them, so the pixel's difference is still the
+// lamp's term alone.
+void mirror_room(const FireDesc& lamp, bool panel, MirrorCounts& counts, bool stand_in = false) {
   gfx::Device device;
   if (!open_device(device, true)) return;
   const test::TempDir dir("renderer_hit_lamps_mirror");
@@ -387,7 +399,7 @@ void mirror_room(const FireDesc& lamp, bool panel, MirrorCounts& counts) {
   for (u32 v = 0; v < 3; ++v) {
     const ScopedTunable hits("renderer.lights.hits", k_values[v]);
     Rig rig;
-    if (!rig.build(device, room, ShadowMode::RayTraced, &lamp)) {
+    if (!rig.build(device, room, ShadowMode::RayTraced, &lamp, stand_in)) {
       REQUIRE_MESSAGE(rig.error.rfind("unavailable", 0) == 0, rig.error);
       MESSAGE("skipped: " << rig.error);
       return;
@@ -552,6 +564,281 @@ TEST_CASE("hit lamps: a spot's cone at the reflection's hit") {
   CHECK(counts.outside > 50);
 }
 
+TEST_CASE("hit lamps: the stand-in's leading lights are not a hit's, the lamp's term alone is") {
+  // The stand-in's two orbiting point lights lead the array and the bit is set: the floor's pixel
+  // with the hits' lamps less without is still the lamp's term at the wall alone, so a hit that
+  // read the leading lights (the word's first light wrong) would add theirs and fail here.
+  MirrorCounts counts;
+  mirror_room(point_lamp(k_mirror_lamp, 3.0f), true, counts, true);
+  if (counts.checked == 0) return;
+  MESSAGE("the stand-in's lights on: " << counts.checked << " floor pixels held ("
+                                       << counts.shadowed << " in the board's shadow), worst at "
+                                       << counts.worst << " of the allowance");
+  CHECK(counts.checked > 1500);
+  CHECK(counts.shadowed > 100);
+}
+
+namespace {
+
+// The second lamp of the two-lamp case: weaker, under the ceiling on the +z side, so the board
+// hides it from the +x wall's -z end where it hides the first from the wall's middle.
+const Vec3 k_second_lamp{0.3f, 2.7f, 1.3f};
+constexpr u32 k_two_frames = 256;
+constexpr u32 k_two_short = 64;  // the seed's frame bits' period, the mean held against it
+
+struct TwoPixel {
+  u32 index = 0;              // of the first channel in the light capture
+  brdf_ref::Dvec3 sum;        // S times the floor's share: the unshadowed value
+  brdf_ref::Dvec3 shadowed;   // Σ v L times the share
+  brdf_ref::Dvec3 mean;       // the estimate's mean over the choice, times the share
+  brdf_ref::Dvec3 low;        // the outcome where the hidden lamp is chosen, times the share
+  brdf_ref::Dvec3 deviation;  // the estimate's standard deviation over the choice, times the share
+  bool varies = false;        // one lamp of the two hidden: two outcomes
+};
+
+f64 channel(const brdf_ref::Dvec3& v, u32 ch) { return ch == 0 ? v.x : (ch == 1 ? v.y : v.z); }
+
+}  // namespace
+
+TEST_CASE("hit lamps: two lamps and a board, the shadowed value's one ray against its estimator") {
+  gfx::Device device;
+  if (!open_device(device, true)) return;
+  const test::TempDir dir("renderer_hit_lamps_two");
+  std::string room;
+  REQUIRE(write_mirror_room(dir, true, room));
+  const FireDesc strong = point_lamp(k_mirror_lamp, 3.0f);
+  const FireDesc weak = point_lamp(k_second_lamp, 1.5f);
+  const FrameDesc frame = look(k_mirror_eye, k_mirror_target, k_mirror_fov);
+  const hit_lamps_ref::Lamp refs[2] = {reference_lamp(strong), reference_lamp(weak)};
+
+  // The pixels held, from the geometry alone, as the mirror room's: a floor point away from the
+  // room's edges whose reflection meets a wall away from its edges and not the board, and whose
+  // wall point is, for each lamp, clearly in the board's shadow or clearly out of it.
+  std::vector<TwoPixel> pixels;
+  u32 classes[3] = {0, 0, 0};  // both seen, one hidden, both hidden
+  const brdf_ref::Dvec3 e = brdf_ref::dvec3(k_mirror_eye);
+  const brdf_ref::Dvec3 lo = brdf_ref::dvec3(k_room_lo), hi = brdf_ref::dvec3(k_room_hi);
+  for (u32 py = 1; py < k_height; py += 2) {
+    for (u32 px = 1; px < k_width; px += 2) {
+      const brdf_ref::Dvec3 d = pixel_ray(k_mirror_eye, k_mirror_target, k_mirror_fov, px, py);
+      if (d.y >= -1e-3) continue;
+      const f64 tf = -e.y / d.y;
+      const brdf_ref::Dvec3 p = e + d * tf;
+      if (std::fabs(p.x) > 1.85 || std::fabs(p.z) > 1.85) continue;
+      if (segment_meets_box(e, d, tf, grown(k_panel_lo, -0.05), grown(k_panel_hi, 0.05))) continue;
+      const brdf_ref::Dvec3 r{d.x, -d.y, d.z};
+      f64 t_hit = 1e30;
+      brdf_ref::Dvec3 n_hit;
+      const f64 o[3] = {p.x, p.y, p.z}, rr[3] = {r.x, r.y, r.z};
+      const f64 lw[3] = {lo.x, lo.y, lo.z}, hw[3] = {hi.x, hi.y, hi.z};
+      for (u32 k = 0; k < 3; ++k) {
+        if (std::fabs(rr[k]) < 1e-9) continue;
+        const f64 plane = rr[k] > 0.0 ? hw[k] : lw[k];
+        const f64 t = (plane - o[k]) / rr[k];
+        if (t > 1e-6 && t < t_hit) {
+          t_hit = t;
+          n_hit = brdf_ref::Dvec3{};
+          (&n_hit.x)[k] = rr[k] > 0.0 ? -1.0 : 1.0;
+        }
+      }
+      const brdf_ref::Dvec3 h = p + r * t_hit;
+      bool near_edge = false;
+      const f64 hp[3] = {h.x, h.y, h.z};
+      for (u32 k = 0; k < 3; ++k) {
+        if ((&n_hit.x)[k] != 0.0) continue;
+        near_edge = near_edge || hp[k] - lw[k] < 0.1 || hw[k] - hp[k] < 0.1;
+      }
+      if (near_edge) continue;
+      if (segment_meets_box(p, r, t_hit, grown(k_panel_lo, -0.05), grown(k_panel_hi, 0.05)))
+        continue;
+      brdf_ref::Dvec3 lit[2];
+      bool seen[2] = {true, true};
+      bool astride = false;
+      for (u32 j = 0; j < 2; ++j) {
+        const brdf_ref::Dvec3 to_lamp = refs[j].position - h;
+        const f64 lamp_d = std::sqrt(brdf_ref::dot(to_lamp, to_lamp));
+        const brdf_ref::Dvec3 l = to_lamp * (1.0 / lamp_d);
+        const bool wide =
+            segment_meets_box(h, l, lamp_d, grown(k_panel_lo, -0.05), grown(k_panel_hi, 0.05));
+        const bool narrow =
+            segment_meets_box(h, l, lamp_d, grown(k_panel_lo, 0.05), grown(k_panel_hi, -0.05));
+        astride = astride || wide != narrow;
+        seen[j] = !narrow;
+        lit[j] = hit_lamps_ref::lit_radiance(brdf_ref::splat(0.5), 1.0, 0.0, h, n_hit, p, refs[j]);
+      }
+      if (astride) continue;
+      // Both lamps must reach the point for the choice to be between two.
+      if (!(brdf_ref::luminance(lit[0]) > 0.0 && brdf_ref::luminance(lit[1]) > 0.0))
+        continue;
+      brdf_ref::Surface floor;
+      floor.position = p;
+      floor.normal = brdf_ref::Dvec3{0.0, 1.0, 0.0};
+      floor.view = d * -1.0;
+      floor.albedo = brdf_ref::splat(0.9);
+      floor.roughness = 0.05;
+      floor.metallic = 1.0;
+      const brdf_ref::Dvec3 share = brdf_ref::env_specular_of(floor, floor.view.y);
+      const hit_lamps_ref::ShadowedEstimate est = hit_lamps_ref::shadowed_estimate(lit, seen, 2);
+      TwoPixel t;
+      t.index = (py * k_width + px) * 3;
+      t.sum = est.sum * share;
+      t.shadowed = est.shadowed * share;
+      t.mean = est.mean * share;
+      t.deviation = brdf_ref::Dvec3{std::sqrt(est.variance.x), std::sqrt(est.variance.y),
+                                    std::sqrt(est.variance.z)} *
+                    share;
+      t.varies = seen[0] != seen[1];
+      t.low = t.varies ? hit_lamps_ref::shadowed_outcome(lit, seen, 2, seen[0] ? 1 : 0) * share
+                       : t.mean;
+      // One colour: the estimator's mean is the shadowed sum, the reference's own check.
+      for (u32 ch = 0; ch < 3; ++ch) {
+        CHECK(std::fabs(channel(t.mean, ch) - channel(t.shadowed, ch)) <=
+              1e-9 * (channel(t.sum, ch) + 1e-12));
+      }
+      ++classes[(seen[0] ? 0u : 1u) + (seen[1] ? 0u : 1u)];
+      pixels.push_back(t);
+    }
+  }
+  MESSAGE("the two lamps: " << classes[0] << " floor pixels see both at their wall point, "
+                            << classes[1] << " one of them, " << classes[2] << " neither");
+  CHECK(classes[0] > 500);
+  CHECK(classes[1] > 100);
+
+  // Off, at the first frame and at the last: the picture the lamps' terms are taken from, the same
+  // at every frame (nothing in the room moves with the frame or the world's clock).
+  const auto at = [&frame](u32 f) {
+    FrameDesc out = frame;
+    out.frame_index = f;
+    out.world_time_s = static_cast<f64>(f) / 60.0;  // the world's clock runs, as engine-view's
+    return out;
+  };
+  Vector<f32> off, off_last;
+  {
+    const ScopedTunable hits("renderer.lights.hits", "off");
+    Rig rig;
+    if (!rig.build(device, room, ShadowMode::RayTraced, &strong, false, &weak)) {
+      REQUIRE_MESSAGE(rig.error.rfind("unavailable", 0) == 0, rig.error);
+      MESSAGE("skipped: " << rig.error);
+      return;
+    }
+    REQUIRE_MESSAGE(rig.light_of(at(0), off), rig.error);
+    REQUIRE_MESSAGE(rig.light_of(at(k_two_frames - 1), off_last), rig.error);
+    CHECK(rig.renderer.stats().lamp_lights == 2);
+  }
+  REQUIRE(off.size() == size_t{k_width} * k_height * 3);
+  CHECK(off_last == off);
+
+  // Shadowed, frame by frame.
+  const ScopedTunable hits("renderer.lights.hits", "shadowed");
+  Rig rig;
+  REQUIRE_MESSAGE(rig.build(device, room, ShadowMode::RayTraced, &strong, false, &weak), rig.error);
+  REQUIRE((rig.renderer.resolve_diagnose() & gfx::k_resolve_diagnose_hit_lamps) != 0u);
+  const auto allowance = [](f64 want, f64 on, f64 base) {
+    // The mirror room's: 2% and 0.002, and a half's rounding of each picture (R16G16B16A16).
+    return std::fabs(want) * 0.02 + 2e-3 + (std::fabs(on) + std::fabs(base)) / 2048.0;
+  };
+  std::vector<f64> sum_short(pixels.size() * 3, 0.0), sum_long(pixels.size() * 3, 0.0);
+  u64 flat_wrong = 0, at_sum = 0, at_low = 0, at_neither = 0;
+  f64 flat_worst = 0.0;
+  Vector<f32> light;
+  for (u32 f = 0; f < k_two_frames; ++f) {
+    REQUIRE_MESSAGE(rig.light_of(at(f), light), rig.error);
+    REQUIRE(light.size() == off.size());
+    for (size_t k = 0; k < pixels.size(); ++k) {
+      const TwoPixel& t = pixels[k];
+      for (u32 ch = 0; ch < 3; ++ch) {
+        const f64 base = static_cast<f64>(off[t.index + ch]);
+        const f64 on = static_cast<f64>(light[t.index + ch]) - base;
+        sum_long[k * 3 + ch] += on;
+        if (f < k_two_short) sum_short[k * 3 + ch] += on;
+        if (!t.varies) {
+          // Both seen or both hidden: no variance, every frame the value itself.
+          const f64 want = channel(t.mean, ch);
+          const f64 err = std::fabs(on - want) / allowance(want, on + base, base);
+          flat_worst = std::max(flat_worst, err);
+          if (err > 1.0 && flat_wrong++ < 8) {
+            MESSAGE("frame " << f << " pixel " << t.index / 3 << " channel " << ch << ": " << on
+                             << " against " << want);
+          }
+          continue;
+        }
+        // One hidden: one of the estimator's two outcomes, S or the low one.
+        const f64 s = channel(t.sum, ch), l = channel(t.low, ch);
+        const bool near_s = std::fabs(on - s) <= allowance(s, on + base, base);
+        const bool near_l = std::fabs(on - l) <= allowance(l, on + base, base);
+        if (near_s) {
+          ++at_sum;
+        } else if (near_l) {
+          ++at_low;
+        } else if (at_neither++ < 8) {
+          MESSAGE("frame " << f << " pixel " << t.index / 3 << " channel " << ch << ": " << on
+                           << " is neither outcome, " << s << " or " << l);
+        }
+      }
+    }
+  }
+  MESSAGE("no-variance pixels: worst at " << flat_worst << " of the allowance over "
+                                          << k_two_frames << " frames");
+  CHECK(flat_wrong == 0);
+  // A single frame is S or the low outcome; both occur, which the unshadowed sum alone (every
+  // frame S) and a value that traced no ray do not.
+  MESSAGE("one-hidden pixel-channel-frames: " << at_sum << " at S, " << at_low
+                                              << " at the low outcome, " << at_neither
+                                              << " at neither");
+  CHECK(at_neither == 0);
+  CHECK(at_sum > 0);
+  CHECK(at_low > 0);
+
+  // The mean over N frames against Σ v L. The bound is the reference's own: the model's allowance
+  // at S (each frame's outcome carries at most that) plus five standard deviations of a mean of N
+  // independent choices, sd / sqrt(N) (over the few hundred pixel-channels held, a normal tail of
+  // five deviations is under 1e-6 each). Worst measured: written below when the case runs.
+  f64 worst_long = 0.0, worst_short = 0.0, z_long = 0.0, z_short = 0.0;
+  f64 square_long = 0.0, square_short = 0.0;
+  u64 held = 0, moved = 0;
+  for (size_t k = 0; k < pixels.size(); ++k) {
+    const TwoPixel& t = pixels[k];
+    if (!t.varies) continue;
+    for (u32 ch = 0; ch < 3; ++ch) {
+      const f64 want = channel(t.shadowed, ch);
+      const f64 sd = channel(t.deviation, ch);
+      const f64 base = static_cast<f64>(off[t.index + ch]);
+      const f64 s = channel(t.sum, ch);
+      const f64 m_long = sum_long[k * 3 + ch] / k_two_frames;
+      const f64 m_short = sum_short[k * 3 + ch] / k_two_short;
+      const f64 sd_long = sd / std::sqrt(static_cast<f64>(k_two_frames));
+      const f64 sd_short = sd / std::sqrt(static_cast<f64>(k_two_short));
+      const f64 e_long = std::fabs(m_long - want) / (allowance(s, s + base, base) + 5.0 * sd_long);
+      const f64 e_short =
+          std::fabs(m_short - want) / (allowance(s, s + base, base) + 5.0 * sd_short);
+      worst_long = std::max(worst_long, e_long);
+      worst_short = std::max(worst_short, e_short);
+      if (sd > 0.0) {
+        z_long = std::max(z_long, std::fabs(m_long - want) / sd_long);
+        z_short = std::max(z_short, std::fabs(m_short - want) / sd_short);
+      }
+      square_long += (m_long - want) * (m_long - want);
+      square_short += (m_short - want) * (m_short - want);
+      ++held;
+      if (std::fabs(m_long - m_short) > 1e-6 * (std::fabs(s) + 1e-6)) ++moved;
+      CHECK(e_long <= 1.0);
+      CHECK(e_short <= 1.0);
+    }
+  }
+  const f64 rms_long = held > 0 ? std::sqrt(square_long / static_cast<f64>(held)) : 0.0;
+  const f64 rms_short = held > 0 ? std::sqrt(square_short / static_cast<f64>(held)) : 0.0;
+  MESSAGE("the mean of " << k_two_frames << " frames: worst at " << worst_long
+                         << " of its bound, the farthest " << z_long << " deviations; of "
+                         << k_two_short << ": " << worst_short << " and " << z_short
+                         << "; rms from the shadowed sum " << rms_long << " against " << rms_short
+                         << "; " << moved << " of " << held << " pixel-channels moved past "
+                         << k_two_short << " frames");
+  // The choice's period is longer than the frame bits' 64 (the world's clock seeds it as well):
+  // the mean over 256 frames is not the mean over the first 64 again, and is nearer the sum.
+  CHECK(moved * 10 >= held * 9);
+  CHECK(rms_long < rms_short);
+}
+
 TEST_CASE("hit lamps: the bounce's first bounce in a closed box against the CPU's integral") {
   gfx::Device device;
   if (!open_device(device, true)) return;
@@ -712,6 +999,40 @@ void set_statistics_switch(const char* value) {
 #endif
 }
 
+// The switch as the case found it, put back when the case ends: its value, or unset.
+struct StatisticsSwitchRestore {
+  bool had = false;
+  std::string value;
+  StatisticsSwitchRestore() {
+#if defined(_WIN32)
+    char* found = nullptr;
+    size_t length = 0;
+    if (_dupenv_s(&found, &length, "ENGINE_PIPELINE_STATISTICS") == 0 && found != nullptr) {
+      had = true;
+      value = found;
+    }
+    std::free(found);
+#else
+    const char* found = std::getenv("ENGINE_PIPELINE_STATISTICS");
+    had = found != nullptr;
+    if (had) value = found;
+#endif
+  }
+  ~StatisticsSwitchRestore() {
+    if (had) {
+      set_statistics_switch(value.c_str());
+      return;
+    }
+#if defined(_WIN32)
+    (void)_putenv_s("ENGINE_PIPELINE_STATISTICS", "");  // an empty value removes it on Windows
+#else
+    (void)unsetenv("ENGINE_PIPELINE_STATISTICS");
+#endif
+  }
+  StatisticsSwitchRestore(const StatisticsSwitchRestore&) = delete;
+  StatisticsSwitchRestore& operator=(const StatisticsSwitchRestore&) = delete;
+};
+
 // The statistics of the first pipeline made since `from` whose entry names `entry`.
 const Vector<gfx::PipelineStatistic>* statistics_of(const Vector<gfx::PipelineCreation>& all,
                                                     size_t from, const char* entry) {
@@ -735,10 +1056,13 @@ bool same_statistics(const Vector<gfx::PipelineStatistic>& a,
 
 TEST_CASE(
     "hit lamps: with the switch off the resolve's and the bounce's pipelines are the base's") {
-  set_statistics_switch("1");
   gfx::Device device;
-  const bool opened = open_device(device, true);
-  set_statistics_switch("0");
+  bool opened = false;
+  {
+    const StatisticsSwitchRestore restore;  // the value the case found, back once the device is made
+    set_statistics_switch("1");
+    opened = open_device(device, true);
+  }
   if (!opened) return;
   const test::TempDir dir("renderer_hit_lamps_statistics");
   std::string room;

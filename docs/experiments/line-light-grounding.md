@@ -302,7 +302,14 @@ the grid at its own point and adds every fire and lamp past the array's leading 
 resolve's own `light_sample` and BSDF; `shadowed` traces one ray a hit toward one lamp chosen with
 probability proportional to its unshadowed luminance there and weights the answer so the mean over
 frames is the shadowed sum (a one-sample estimator with the unshadowed sum as its control variate:
-exact wherever every lamp is seen or one lamp reaches the hit). Off is bit 24 of the resolve's
+exact wherever every lamp is seen or one lamp reaches the hit). The choice is seeded by the pixel,
+six bits of the frame's index and the params' own clocks (the world clock as the water reads it,
+the cache's step), so its period is long wherever the world's clock runs or the bounce steps, and
+64 frames where both are held. The array's leading lights (the stand-in's two orbiting point
+lights, a sky's moon) are skipped because no hit was ever lit by them and the row adds the scene's
+fires and lamps alone: a stand-in scene's hits still lack the two, and a sky's night hits the
+moon's direct light. The measurement sweep's light-shadow term leaves the hit's ray out as it
+leaves the resolve's. Off is bit 24 of the resolve's
 specialization word unset: the pipelines the tree made before. **A tube joins at the walk**: its
 `light_sample` (stage 1's clip and closest point) is all a hit would need; its K-part shadow would
 stay the resolve's, and a hit would take one ray toward the tube's chosen part as it takes one

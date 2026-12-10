@@ -445,7 +445,8 @@ tunables::Enum<HitLamps> lights_hits{
     "The fires' and lamps' light at the bounce's and the traced reflection's hits: off, the sun "
     "and the cache alone; unshadowed, every one reaching the hit; shadowed, the same with one "
     "shadow ray a hit toward one lamp chosen by its light there (an unbiased estimate over "
-    "frames). Only with traced shadows and a scene that names a fire or a lamp (renderer.md, What "
+    "frames, whose choice repeats every 64 frames where the world's clock is held and the bounce "
+    "is off). Only with traced shadows and a scene that names a fire or a lamp (renderer.md, What "
     "a traced hit is lit by; read when the renderer is made)"};
 // W139: the white water's tier (water.md, "Shading"; docs/experiments/white-water.md). The low
 // tier is the white W130 drew, kept whole for low graphics settings; the top tier is the default.

@@ -17,6 +17,7 @@
 // cache"), where no bounce past the first reaches it.
 
 #include <brdf_reference.h>
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 
@@ -67,6 +68,53 @@ inline Dvec3 lit_radiance(Dvec3 albedo, double roughness, double metallic, Dvec3
   s.roughness = roughness;
   s.metallic = metallic;
   return engine::brdf_ref::direct(s, towards, radiance);
+}
+
+// **The shadowed value's estimate** (`hit_lamps`' one ray, hit_shade.slang): the lamps' terms at a
+// hit `lit[i]` (the hit's radiance from lamp i, unshadowed) and whether each lamp is seen. The hit
+// chooses lamp j with probability w_j / W (w a term's luminance, W their sum) and returns the
+// unshadowed sum S where j is seen, and S − L_j W / w_j, clamped at zero per channel, where it is
+// not: two outcomes a hit where one lamp of two is hidden. Their mean over the choice is the
+// shadowed sum Σ v_i L_i where no clamp binds; the variance, per channel, is what a mean over N
+// frames divides by N. w is `brdf_reference.h`'s `luminance`, the weights `hit_lamps` takes.
+inline Dvec3 shadowed_outcome(const Dvec3* lit, const bool* seen, std::size_t count,
+                              std::size_t j) {
+  Dvec3 sum;
+  double total = 0.0;
+  for (std::size_t i = 0; i < count; ++i) {
+    sum = sum + lit[i];
+    total += std::max(engine::brdf_ref::luminance(lit[i]), 0.0);
+  }
+  if (seen[j]) return sum;
+  const Dvec3 r = sum - lit[j] * (total / engine::brdf_ref::luminance(lit[j]));
+  return Dvec3{std::max(r.x, 0.0), std::max(r.y, 0.0), std::max(r.z, 0.0)};
+}
+struct ShadowedEstimate {
+  Dvec3 sum;       // S, the unshadowed value
+  Dvec3 shadowed;  // Σ v_i L_i
+  Dvec3 mean;      // the estimate's mean over the choice
+  Dvec3 variance;  // its variance over the choice, per channel
+};
+inline ShadowedEstimate shadowed_estimate(const Dvec3* lit, const bool* seen, std::size_t count) {
+  ShadowedEstimate e;
+  double total = 0.0;
+  for (std::size_t i = 0; i < count; ++i) {
+    e.sum = e.sum + lit[i];
+    if (seen[i]) e.shadowed = e.shadowed + lit[i];
+    total += std::max(engine::brdf_ref::luminance(lit[i]), 0.0);
+  }
+  if (!(total > 0.0)) return e;
+  for (std::size_t j = 0; j < count; ++j) {
+    const double w = engine::brdf_ref::luminance(lit[j]);
+    if (w > 0.0) e.mean = e.mean + shadowed_outcome(lit, seen, count, j) * (w / total);
+  }
+  for (std::size_t j = 0; j < count; ++j) {
+    const double w = engine::brdf_ref::luminance(lit[j]);
+    if (!(w > 0.0)) continue;
+    const Dvec3 d = shadowed_outcome(lit, seen, count, j) - e.mean;
+    e.variance = e.variance + Dvec3{d.x * d.x, d.y * d.y, d.z * d.z} * (w / total);
+  }
+  return e;
 }
 
 // A rectangle `origin + a u + b v`, a and b in [0, 1], facing `normal` (into the room).

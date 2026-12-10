@@ -161,6 +161,15 @@ static const uint k_hit_lamps_shadowed = 33554432u;
 
 bool hit_lamps_compiled() { return (k_resolve_diagnose & k_diagnose_hit_lamps) != 0u; }
 
+// The frame's world clock's bits, a part of the lamp's choice's seed: the word the C++ fills with
+// `water_time_s` in every module, which the modules without the water name `display_pad` so that
+// their bytes stay what they were (visibility_resolve.slang, RESOLVE_WATER).
+#ifdef RESOLVE_WATER
+uint hit_lamps_clock(ResolveParams* params) { return asuint(params->water_time_s); }
+#else
+uint hit_lamps_clock(ResolveParams* params) { return params->display_pad; }
+#endif
+
 uint hit_lamps_hash(uint x) {  // a 32-bit integer mix (Wellons' lowbias32)
   x ^= x >> 16u;
   x *= 0x7feb352du;
@@ -172,7 +181,10 @@ uint hit_lamps_hash(uint x) {  // a 32-bit integer mix (Wellons' lowbias32)
 
 // The direct light of the frame's fires and lamps at a hit: the point asks the light grid with its
 // own position (`light_walk_begin`, as the resolve's pixel does), skips the array's leading lights
-// (the stand-in's two or a sky's moon, which the hit already has as its sun and its ambient), and
+// — the stand-in's two orbiting point lights or a sky's moon, which no hit was ever lit by (before
+// R347 a hit read no light of the array at all) and which this row does not add: it adds the
+// scene's fires and lamps, so a stand-in scene's hits still lack the two orbiting lights and a
+// sky's night hits the moon's direct light — and
 // adds each light's term through the resolve's own `light_sample` and BSDF, so a lamp's falloff,
 // cone and colour are the resolve's to the formula. **A tube (R333) joins here**: its sample would
 // be `light_sample`'s, a line's closest point and its solid angle, and nothing below would change.
@@ -182,17 +194,26 @@ uint hit_lamps_hash(uint x) {  // a 32-bit integer mix (Wellons' lowbias32)
 // exactly; every lamp seen, or one lamp alone, is the sum itself with no variance. Where lamps of
 // different colours reach one hit the estimate's channel may go below zero and is clamped there
 // (a bias that only those hits carry). `bias` is the hit's own ray offset; `seed` varies per hit.
+// The choice's frame part is the word's six bits of the frame's index and the params' own clocks:
+// the world clock as the water reads it (`water_time_s`) and the cache's step (`gi_frame`), so a
+// still camera's mean keeps improving past 64 frames wherever the world's clock runs or the bounce
+// steps; with both held (`--time-rate 0` and no bounce) the period is the six bits', 64 frames.
+// The measurement sweep's light-shadow term (R316, `stop_skips`) leaves this ray out as the
+// resolve's own lamp rays: the sum is then the unshadowed one.
 float3 hit_lamps(ResolveParams* params, BrdfSurface surface, float3 position, float3 geometric,
                  bool foliage, float transmit, float spread, float bias, bool trace, uint seed) {
   const uint word = params->light_cap_rays;
   if ((word & k_hit_lamps_on) == 0u) return float3(0.0);
   const uint first = (word >> 16u) & 255u;
-  const bool shadowed = trace && (word & k_hit_lamps_shadowed) != 0u;
+  const bool shadowed =
+      trace && (word & k_hit_lamps_shadowed) != 0u && !stop_skips(k_stop_light_shadows);
   ResolveLight* lights = (ResolveLight*)params->lights;
   LightWalk walk = light_walk_begin(
       params->light_grid != 0 ? params->lights + uint64_t(params->light_grid) : uint64_t(0),
       params->light_count, position);
-  uint state = hit_lamps_hash(seed ^ hit_lamps_hash((word >> 26u) * 0x9e3779b9u));
+  uint state = hit_lamps_hash(seed ^ hit_lamps_hash((word >> 26u) * 0x9e3779b9u ^
+                                                    hit_lamps_clock(params) ^
+                                                    hit_lamps_hash(params->gi_frame)));
   float3 sum = float3(0.0);
   float total = 0.0;
   float chosen_w = 0.0;
