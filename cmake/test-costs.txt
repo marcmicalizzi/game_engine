@@ -201,6 +201,7 @@ renderer impostor_view_tests.cpp 93  # b89b-msvc-debug
 renderer reflect_reach_tests.cpp 88  # b89b-msvc-debug
 renderer terrain_motion_tests.cpp 62  # b89b-msvc-debug
 renderer reflect_city_tests.cpp 59  # b89b-msvc-debug
+renderer hit_lamps_tests.cpp 59  # b90-R347-msvc-debug, its eight cases on the RTX 5090
 renderer flora_scene_tests.cpp 42  # b89b-msvc-debug
 renderer alpha_mask_tests.cpp 37  # b89b-msvc-debug
 renderer sky_scene_tests.cpp 37  # b89b-msvc-debug
