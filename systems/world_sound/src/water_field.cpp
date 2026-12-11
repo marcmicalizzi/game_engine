@@ -118,6 +118,26 @@ void bubble_shape(f64 peak_hz, f64 (&out)[8]) noexcept {
     p /= sum;
 }
 
+// A stretch's or a fall's octave shape, powers summing to one (`cost_stretch`'s, S113): a stream
+// rings at the Hinze scale; a fall lower as its flow grows, with more in the middle octaves where it
+// lands in water and more at the top where it lands on the bed.
+void stretch_shape(const Stretch& st, f64 (&shape)[8]) noexcept {
+  if (!st.fall) {
+    bubble_shape(k_hinze_hz, shape);
+    return;
+  }
+  const f64 q = st.discharge_m3s > 0.0f ? static_cast<f64>(st.discharge_m3s) : 0.0;
+  bubble_shape(k_hinze_hz / std::cbrt(1.0 + q), shape);
+  f64 sum = 0.0;
+  for (u32 b = 0; b < 8; ++b) {
+    if (st.lands_on_water && b >= 2 && b <= 5) shape[b] *= pow10(k_fall_water_db);
+    if (!st.lands_on_water && b >= 6) shape[b] *= pow10(k_fall_rock_db);
+    sum += shape[b];
+  }
+  for (f64& p : shape)
+    p /= sum;
+}
+
 u64 key_of(const WorldPos& p, u64 salt) noexcept {
   const f64 v[3] = {p.x, p.y, p.z};
   return (hash_bytes(v, sizeof(v)) ^ salt) | 1u;
@@ -369,45 +389,33 @@ void WorldField::add_water_to_bed(const WaterSource& s, const WorldPos& listener
   }
 }
 
-// A stretch or a fall from the snapshot: its power, its spreading and its path, as one source.
-void WorldField::cost_stretch(const Stretch& st, const WorldPos& listener) noexcept {
+// A stretch or a fall before its path (S127: `cost_stretch`'s first half, which the gather runs
+// too when the cap bites): whether it is taken, where it sounds, its power, distance and key.
+bool WorldField::screen_stretch(const Stretch& st, const WorldPos& listener, WaterSource& s,
+                                f64& power) const noexcept {
   const f64 eff = k_water_airborne_efficiency;
   const f64 q = st.discharge_m3s > 0.0f ? static_cast<f64>(st.discharge_m3s) : 0.0;
   const f64 h = st.drop_m > 0.0f ? static_cast<f64>(st.drop_m) : 0.0;
-  if (!(q > 0.0) || !(h > 0.0)) return;  // no flow, or still water: nothing given up
+  if (!(q > 0.0) || !(h > 0.0)) return false;  // no flow, or still water: nothing given up
   // A stream past `audio.world.water_reach_m` is not taken (a fall is, to the whole reach): the
   // forest staging's walk sent 39,142 stretches a refresh within 2 km, at 10 ms.
   if (!st.fall) {
     const f64 mx = 0.5 * (st.a.x + st.b.x) - listener.x, mz = 0.5 * (st.a.z + st.b.z) - listener.z;
     const f64 hx = 0.5 * (st.b.x - st.a.x), hz = 0.5 * (st.b.z - st.a.z);
     const f64 far = std::sqrt(mx * mx + mz * mz) - std::sqrt(hx * hx + hz * hz);
-    if (far > config_.water_reach_m) return;
+    if (far > config_.water_reach_m) return false;
   }
-  WaterSource s;
   s.kind = st.fall ? WorldVoiceKind::Fall : WorldVoiceKind::Stream;
-  f64 shape[8];
   f64 intensity = 0.0;
-  f64 r = 0.0;
-  f64 height = 0.0;
   if (st.fall) {
     const f64 width = st.wet_width_m > 0.1f ? static_cast<f64>(st.wet_width_m) : 0.1;
     const f64 held = q < k_fall_unit_cap_m2_s * width ? q : k_fall_unit_cap_m2_s * width;
     const f64 watts = eff * k_rho * k_g * held * h;
     s.at = st.b;  // the foot
-    const f64 dx = s.at.x - listener.x, dy = s.at.y - listener.y, dz = s.at.z - listener.z;
-    r = std::sqrt(dx * dx + dy * dy + dz * dz);
+    const f64 fx = s.at.x - listener.x, fy = s.at.y - listener.y, fz = s.at.z - listener.z;
+    f64 r = std::sqrt(fx * fx + fy * fy + fz * fz);
     r = r > k_fall_min_m ? r : k_fall_min_m;
     intensity = watts / (2.0 * k_pi * r * r);  // a point over the ground: the half space
-    bubble_shape(k_hinze_hz / std::cbrt(1.0 + q), shape);
-    f64 sum = 0.0;
-    for (u32 b = 0; b < 8; ++b) {
-      if (st.lands_on_water && b >= 2 && b <= 5) shape[b] *= pow10(k_fall_water_db);
-      if (!st.lands_on_water && b >= 6) shape[b] *= pow10(k_fall_rock_db);
-      sum += shape[b];
-    }
-    for (f64& p : shape)
-      p /= sum;
-    height = k_fall_height_m;
     s.spread = 0.0f;
   } else {
     const f64 watts = eff * k_rho * k_g * q * h;
@@ -415,49 +423,63 @@ void WorldField::cost_stretch(const Stretch& st, const WorldPos& listener) noexc
     const f64 len = std::sqrt(lx * lx + ly * ly + lz * lz);
     const f64 half = 0.5 * static_cast<f64>(st.wet_width_m);
     const f64 least = half > k_water_min_m ? half : k_water_min_m;
+    f64 r = 0.0;
     f64 angle = 0.0;
     line_from(st.a, st.b, listener, least, s.at, r, angle);
     intensity = len > 1e-6 && angle > 0.0 ? (watts / len) * angle / (2.0 * k_pi * r)
                                           : watts / (2.0 * k_pi * r * r);
     s.spread = static_cast<f32>(angle / k_pi < 1.0 ? angle / k_pi : 1.0);
-    bubble_shape(k_hinze_hz, shape);
-    height = k_stream_height_m;
     const f64 share = (k_trickle_none_m3_s - q) / (k_trickle_none_m3_s - k_trickle_full_m3_s);
     s.trickle = share < 0.0 ? 0.0 : (share > 1.0 ? 1.0 : share);
     const f64 rate = k_bubbles_per_m3 * q;
     s.bubbles_hz = s.trickle > 0.0 ? (rate < k_bubbles_max_hz ? rate : k_bubbles_max_hz) : 0.0;
   }
-  const f64 power = intensity / k_intensity_ref;
+  power = intensity / k_intensity_ref;
   // A stretch 20 dB under the floor before its path is not taken: a thousand of them summed in a
   // bed would still be at the floor.
-  if (!(power > cull_power_)) return;
+  if (!(power > cull_power_)) return false;
   const f64 dx = s.at.x - listener.x, dy = s.at.y - listener.y, dz = s.at.z - listener.z;
   s.dist = std::sqrt(dx * dx + dz * dz);
-  if (dx * dx + dy * dy + dz * dz > config_.reach_m * config_.reach_m) return;
+  if (dx * dx + dy * dy + dz * dz > config_.reach_m * config_.reach_m) return false;
+  // Identity: where the stretch starts and ends (a fall: its foot), so a stretch keeps its voice
+  // across refreshes while the listener moves along it.
+  s.key = key_of(st.a, key_of(st.b, st.fall ? 0xfa11ull : 0x5eull));
+  return true;
+}
+
+// A stretch or a fall from the snapshot: its power, its spreading and its path, as one source.
+void WorldField::cost_stretch(const Stretch& st, const WorldPos& listener) noexcept {
+  WaterSource s;
+  f64 power = 0.0;
+  if (!screen_stretch(st, listener, s, power)) return;
+  f64 shape[8];
+  stretch_shape(st, shape);
+  const f64 height = st.fall ? k_fall_height_m : k_stream_height_m;
+  const f64 dx = s.at.x - listener.x, dy = s.at.y - listener.y, dz = s.at.z - listener.z;
   path_terms(dx, dy + height, dz, height, s.path);
   s.total = 0.0;
   for (u32 b = 0; b < 8; ++b) {
     s.band[b] = power * shape[b] * s.path[b];
     s.total += s.band[b];
   }
-  // Identity: where the stretch starts and ends (a fall: its foot), so a stretch keeps its voice
-  // across refreshes while the listener moves along it.
-  s.key = key_of(st.a, key_of(st.b, st.fall ? 0xfa11ull : 0x5eull));
   take_water(s);
 }
 
-// A stretch of surf (since S122 a line the host's records were joined into, `join_surf`).
-void WorldField::cost_surf(const Surf& su, const WorldPos& listener) noexcept {
+// A stretch of surf before its path (S127: `cost_surf`'s first half, which the gather runs too when
+// the cap bites). 0: not seen (out of reach, or culled and counted in `culled`); 1: seen, with no
+// power to take; 2: seen and taken.
+u32 WorldField::screen_surf(const Surf& su, const WorldPos& listener, WaterSource& s, f64& power,
+                            u64& culled) const noexcept {
   const f64 eff = k_water_airborne_efficiency;
-  if (!(su.power_w_m > 0.0f) || !(su.length_m > 0.0f) || !(su.period_s > 0.0f)) return;
+  if (!(su.power_w_m > 0.0f) || !(su.length_m > 0.0f) || !(su.period_s > 0.0f)) return 0u;
   const f64 sx = su.at.x - listener.x, sz = su.at.z - listener.z;
   if (std::sqrt(sx * sx + sz * sz) - 0.5 * static_cast<f64>(su.length_m) > config_.water_reach_m)
-    return;
+    return 0u;
   // The streams' cull before the closed forms, on a bound of what it could deliver after its
   // path: one under the floor less 20 dB is skipped, counted and never costed.
   if (config_.surf_cull && !(surf_bound_power(su, listener, eff) > cull_power_)) {
-    ++res_surf_culled_;
-    return;
+    ++culled;
+    return 0u;
   }
   const f64 xi = static_cast<f64>(su.surf_similarity);
   const f64 watts_m = eff * static_cast<f64>(su.power_w_m) * (xi > 2.0 ? k_surging_share : 1.0);
@@ -467,32 +489,163 @@ void WorldField::cost_surf(const Surf& su, const WorldPos& listener) noexcept {
   const f64 ux = al > 1e-9 ? ax / al : 1.0, uz = al > 1e-9 ? az / al : 0.0;
   const WorldPos a{su.at.x - ux * half, su.at.y, su.at.z - uz * half};
   const WorldPos b{su.at.x + ux * half, su.at.y, su.at.z + uz * half};
-  WaterSource s;
   s.kind = WorldVoiceKind::Surf;
   f64 r = 0.0;
   f64 angle = 0.0;
   line_from(a, b, listener, k_fall_min_m, s.at, r, angle);
   const f64 intensity = watts_m * angle / (2.0 * k_pi * r);
   s.spread = static_cast<f32>(angle / k_pi < 1.0 ? angle / k_pi : 1.0);
+  power = intensity / k_intensity_ref;
+  const f64 dx = s.at.x - listener.x, dy = s.at.y - listener.y, dz = s.at.z - listener.z;
+  s.dist = std::sqrt(dx * dx + dz * dz);
+  if (dx * dx + dy * dy + dz * dz > config_.reach_m * config_.reach_m) return 0u;
+  s.period_s = static_cast<f64>(su.period_s);
+  s.arrival_s = static_cast<f64>(su.arrival_s);
+  s.key = key_of(su.at, 0x5afull);
+  // `take_water` refuses a source whose bands sum to nothing. Its bands are this power times a
+  // shape whose octaves are all positive times the path's terms, none of which reaches zero within
+  // any reach the tunables allow, so the sum is nothing exactly when the power is (S127).
+  return power > 0.0 ? 2u : 1u;
+}
+
+// A stretch of surf (since S122 a line the host's records were joined into, `join_surf`).
+void WorldField::cost_surf(const Surf& su, const WorldPos& listener) noexcept {
+  WaterSource s;
+  f64 power = 0.0;
+  if (screen_surf(su, listener, s, power, res_surf_culled_) == 0u) return;
   const f64 hb = static_cast<f64>(su.height_m);
   const f64 octaves = hb <= 1.0 ? 0.0 : (hb >= 2.0 ? 1.0 : hb - 1.0);
   f64 shape[8];
   bubble_shape(k_surf_peak_hz * std::pow(k_surf_peak_big_hz / k_surf_peak_hz, octaves), shape);
-  const f64 power = intensity / k_intensity_ref;
   const f64 dx = s.at.x - listener.x, dy = s.at.y - listener.y, dz = s.at.z - listener.z;
-  s.dist = std::sqrt(dx * dx + dz * dz);
-  if (dx * dx + dy * dy + dz * dz > config_.reach_m * config_.reach_m) return;
   path_terms(dx, dy + k_surf_height_m, dz, k_surf_height_m, s.path);
   s.total = 0.0;
   for (u32 i = 0; i < 8; ++i) {
     s.band[i] = power * shape[i] * s.path[i];
     s.total += s.band[i];
   }
-  s.period_s = static_cast<f64>(su.period_s);
-  s.arrival_s = static_cast<f64>(su.arrival_s);
-  s.key = key_of(su.at, 0x5afull);
   ++res_surf_seen_;
   take_water(s);
+}
+
+// ---- the water capped at the gather (S127; world_sound.md, "The water capped at the gather") ----
+
+void WorldField::gather_stretch(const Stretch& st) noexcept {
+  ++snap_.sent;
+  if (!snap_.capped) {
+    if (!config_.gather_cap || snap_.sent <= config_.max_water) {
+      snap_.stretches.push_back(st);  // S122's copy: `compute` caps what it costs
+      return;
+    }
+    cap_snapshot();
+  }
+  WaterSource s;
+  f64 power = 0.0;
+  if (screen_stretch(st, snap_.listener, s, power)) keep_water(s.dist, s.key, &st, nullptr);
+}
+
+void WorldField::gather_surf(const Surf& su) noexcept {
+  ++snap_.sent;
+  if (!snap_.capped) {
+    if (!config_.gather_cap || snap_.sent <= config_.max_water) {
+      snap_.surf.push_back(su);
+      return;
+    }
+    cap_snapshot();
+  }
+  WaterSource s;
+  f64 power = 0.0;
+  const u32 seen = screen_surf(su, snap_.listener, s, power, snap_.culled);
+  if (seen == 0u) return;
+  ++snap_.surf_seen;
+  if (seen == 2u) keep_water(s.dist, s.key, nullptr, &su);
+}
+
+void WorldField::cap_snapshot() noexcept {
+  // What is held is `max_water` records at most, sent in the order `compute` takes them (the flow
+  // table's, then the surf's), so none is dropped here: each one `take_water` would take is moved
+  // to the front of its table, in the order it came, with a slot of its own.
+  snap_.capped = true;
+  const WorldPos at = snap_.listener;
+  u32 kept = 0;
+  for (u32 i = 0; i < snap_.stretches.size(); ++i) {
+    WaterSource s;
+    f64 power = 0.0;
+    if (!screen_stretch(snap_.stretches[i], at, s, power)) continue;
+    if (kept != i) snap_.stretches[kept] = snap_.stretches[i];
+    snap_.slots.push_back(WaterSlot{s.dist, s.key, kept, false});
+    ++kept;
+  }
+  snap_.stretches.resize(kept);
+  kept = 0;
+  for (u32 i = 0; i < snap_.surf.size(); ++i) {
+    WaterSource s;
+    f64 power = 0.0;
+    const u32 seen = screen_surf(snap_.surf[i], at, s, power, snap_.culled);
+    if (seen == 0u) continue;
+    ++snap_.surf_seen;
+    if (seen != 2u) continue;
+    if (kept != i) snap_.surf[kept] = snap_.surf[i];
+    snap_.slots.push_back(WaterSlot{s.dist, s.key, kept, true});
+    ++kept;
+  }
+  snap_.surf.resize(kept);
+}
+
+void WorldField::keep_water(f64 dist, u64 key, const Stretch* st, const Surf* su) noexcept {
+  // `take_water`'s rule, on the same (distance, key) in the same order, so each slot ends holding
+  // the source `water_` would hold at that index: while there is room, the next slot; then one is
+  // dropped whichever it is, and the farthest kept goes if this one is nearer (S127).
+  Vector<WaterSlot>& slots = snap_.slots;
+  const bool surf = su != nullptr;
+  if (slots.size() < config_.max_water) {
+    WaterSlot k{dist, key, 0u, surf};
+    if (surf) {
+      k.index = snap_.surf.size();
+      snap_.surf.push_back(*su);
+    } else {
+      k.index = snap_.stretches.size();
+      snap_.stretches.push_back(*st);
+    }
+    slots.push_back(k);
+    return;
+  }
+  ++snap_.dropped;
+  if (config_.max_water == 0) return;
+  const auto farther = [&slots](u32 a, u32 b) noexcept {
+    if (slots[a].dist != slots[b].dist) return slots[a].dist < slots[b].dist;
+    return slots[a].key < slots[b].key;
+  };
+  if (gather_heap_.empty()) {
+    for (u32 i = 0; i < slots.size(); ++i)
+      gather_heap_.push_back(i);
+    std::make_heap(gather_heap_.begin(), gather_heap_.end(), farther);
+  }
+  const u32 top = gather_heap_.front();
+  const bool nearer =
+      dist < slots[top].dist || (dist == slots[top].dist && key < slots[top].key);
+  if (!nearer) return;
+  std::pop_heap(gather_heap_.begin(), gather_heap_.end(), farther);
+  WaterSlot& k = slots[top];
+  // Over the record it replaces when that was of its kind; else at the end of its own table (the
+  // other's record is left dead: no slot names it, and nothing costs or hashes it).
+  if (k.surf == surf) {
+    if (surf) {
+      snap_.surf[k.index] = *su;
+    } else {
+      snap_.stretches[k.index] = *st;
+    }
+  } else if (surf) {
+    k.index = snap_.surf.size();
+    snap_.surf.push_back(*su);
+  } else {
+    k.index = snap_.stretches.size();
+    snap_.stretches.push_back(*st);
+  }
+  k.dist = dist;
+  k.key = key;
+  k.surf = surf;
+  std::push_heap(gather_heap_.begin(), gather_heap_.end(), farther);
 }
 
 void WorldField::refresh_water(const WorldPos& listener) noexcept {
@@ -502,10 +655,26 @@ void WorldField::refresh_water(const WorldPos& listener) noexcept {
   res_water_dropped_ = 0;
   res_surf_culled_ = 0;
   res_surf_seen_ = 0;
-  for (const Stretch& st : snap_.stretches)
-    cost_stretch(st, listener);
-  for (const Surf& su : snap_.surf)
-    cost_surf(su, listener);
+  if (snap_.capped) {
+    // The gather kept what `take_water` would keep, slot by slot (S127): each costs here as it
+    // would have, in the order `water_` would have held it, and none is dropped; the counts are
+    // the gather's, made over every record sent.
+    for (const WaterSlot& k : snap_.slots) {
+      if (k.surf) {
+        cost_surf(snap_.surf[k.index], listener);
+      } else {
+        cost_stretch(snap_.stretches[k.index], listener);
+      }
+    }
+    res_water_dropped_ = snap_.dropped;
+    res_surf_culled_ = snap_.culled;
+    res_surf_seen_ = snap_.surf_seen;
+  } else {
+    for (const Stretch& st : snap_.stretches)
+      cost_stretch(st, listener);
+    for (const Surf& su : snap_.surf)
+      cost_surf(su, listener);
+  }
   // Everything into its sector's bed, by power (the surf at its mean over a period).
   for (const WaterSource& s : water_)
     add_water_to_bed(s, listener, 1.0);

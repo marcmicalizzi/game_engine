@@ -96,6 +96,11 @@ struct StageConfig {
   // The wind's turbulence over the frame's mean at each source's place (`gfx::wind_gust`). Off
   // only in the cases that hold a law to a fixed wind: the gust's sines would move the level.
   bool turbulence = true;
+  // **The water capped at the gather** (S127; world_sound.md): past `audio.world.max_water`
+  // records the tables send, a refresh's snapshot keeps exactly what its compute would keep, so its
+  // copy and its hash on the tick's thread are bounded. Off only in the case that holds the two
+  // equal: every record copied, as S122 did.
+  bool gather_cap = true;
 };
 
 /// What a crown is, for its sound (audio.md, "The shaped-noise voice"; world-sound.md): leaves
