@@ -69,7 +69,7 @@
       "measure": "shader-modules",
       "match": "visibility_resolve*.slang",
       "why": "every surface feature doubles the material resolve's module count",
-      "ceiling": 16
+      "ceiling": 20
     },
     {
       "id": "schemas.scene_root.fields",
@@ -93,7 +93,7 @@
       "path": "apps/engine_view",
       "macro_prefix": "ENGINE_VIEW_",
       "why": "the same, in every source file of the app and its tests",
-      "ceiling": 166
+      "ceiling": 169
     },
     {
       "id": "engine_host.ops_methods.if_engine_host",
@@ -107,25 +107,25 @@
       "id": "page:docs/subsystems/renderer.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/renderer.md",
-      "ceiling": 1704877
+      "ceiling": 1706443
     },
     {
       "id": "page:docs/subsystems/apps.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/apps.md",
-      "ceiling": 824024
+      "ceiling": 824663
     },
     {
       "id": "page:docs/subsystems/gfx.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/gfx.md",
-      "ceiling": 430968
+      "ceiling": 431270
     },
     {
       "id": "page:docs/subsystems/geometry.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/geometry.md",
-      "ceiling": 327005
+      "ceiling": 328329
     },
     {
       "id": "page:docs/subsystems/flora.md",
@@ -155,7 +155,7 @@
       "id": "page:docs/subsystems/protocol.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/protocol.md",
-      "ceiling": 322204
+      "ceiling": 322397
     },
     {
       "id": "page:docs/experiments/e10-generated-props.md",
@@ -257,13 +257,13 @@
       "id": "page:docs/experiments/README.md",
       "measure": "page-bytes",
       "file": "docs/experiments/README.md",
-      "ceiling": 120582
+      "ceiling": 122773
     },
     {
       "id": "page:docs/subsystems/water_live.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/water_live.md",
-      "ceiling": 136678
+      "ceiling": 137453
     },
     {
       "id": "page:docs/experiments/grass-kinds.md",
@@ -287,13 +287,19 @@
       "id": "page:docs/experiments/resolve-in-passes.md",
       "measure": "page-bytes",
       "file": "docs/experiments/resolve-in-passes.md",
-      "ceiling": 164815
+      "ceiling": 175115
     },
     {
       "id": "page:docs/experiments/grass-sward.md",
       "measure": "page-bytes",
       "file": "docs/experiments/grass-sward.md",
-      "ceiling": 127144
+      "ceiling": 127312
+    },
+    {
+      "id": "page:docs/subsystems/bench.md",
+      "measure": "page-bytes",
+      "file": "docs/subsystems/bench.md",
+      "ceiling": 101635
     }
   ],
   "rebaselines": [
@@ -7634,6 +7640,160 @@
           "id": "page:docs/experiments/frame-waits-on-the-card.md",
           "old": 182048,
           "new": 197945
+        }
+      ]
+    },
+    {
+      "date": "2026-12-11",
+      "by": "Marc Micalizzi",
+      "reason": "",
+      "commit": "155a1718c",
+      "folded": [
+        {
+          "name": "b91-join",
+          "reason": "The join: R373's cold-compile tables written into the resolve page once its flights were read, and R290's and T341's paragraphs meeting on the bench page, each branch under the ceiling alone",
+          "date": "2026-12-11",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/resolve-in-passes.md": 2642,
+            "page:docs/subsystems/bench.md": 1100
+          }
+        },
+        {
+          "name": "G225",
+          "reason": "G225: a glTF's named nodes reach the scene as parts - the container's sections 56 to 58 on geometry.md, engine-content info's two fields on apps.md, the pick by part on renderer.md, RenderCaptureResult version 4 on protocol.md",
+          "date": "2026-12-10",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 407,
+            "page:docs/subsystems/apps.md": 94,
+            "page:docs/subsystems/geometry.md": 1197,
+            "page:docs/subsystems/protocol.md": 193
+          }
+        },
+        {
+          "name": "G285",
+          "reason": "G285: the count and the cut's design on a page of its own (sward-pairs-dropped-whole.md), a pointer from grass-sward.md and its line in the experiments index",
+          "date": "2026-12-11",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/README.md": 370,
+            "page:docs/experiments/grass-sward.md": 168
+          }
+        },
+        {
+          "name": "R372",
+          "reason": "R372: the ladder's row in the experiments index; and the join's mend of G225's container reader (one compare a part for a string's end) said on geometry.md",
+          "date": "2026-12-11",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/geometry.md": 127,
+            "page:docs/experiments/README.md": 449
+          }
+        },
+        {
+          "name": "R373",
+          "reason": "R373: four resolve modules of a class each (the sky and the ground of the traced stochastic layered-ground and water variants, the class folded by slangc), the pages that say what they are, what slangc hands the driver, the bytes and what is owed",
+          "date": "2026-12-11",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "gfx.resolve_modules": 4,
+            "page:docs/subsystems/renderer.md": 1159,
+            "page:docs/subsystems/gfx.md": 302,
+            "page:docs/experiments/resolve-in-passes.md": 7658
+          }
+        },
+        {
+          "name": "R374",
+          "reason": "two index rows for R374's grounding page and design page",
+          "date": "2026-12-11",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/README.md": 748
+          }
+        },
+        {
+          "name": "T341",
+          "reason": "T341: bench.md's capture section says what the gb20x-top set's GCC instruction columns are, what NVIDIA's post reads a high miss share as, and that the share is of the GCC's traffic, not the SM's own cache's hit rate",
+          "date": "2026-12-11",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/bench.md": 535
+          }
+        },
+        {
+          "name": "W335",
+          "reason": "W335: the switch for looking at a mixed area live (ADR-0083 decision 6(b)), its end-to-end cases' capability guards, and the pointers to its page from the pages that describe engine-view, the live water and the experiments",
+          "date": "2026-12-11",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "engine_view.if_engine_view": 3,
+            "page:docs/subsystems/apps.md": 545,
+            "page:docs/experiments/README.md": 624,
+            "page:docs/subsystems/water_live.md": 775
+          }
+        }
+      ],
+      "changes": [
+        {
+          "id": "gfx.resolve_modules",
+          "old": 16,
+          "new": 20
+        },
+        {
+          "id": "engine_view.if_engine_view",
+          "old": 166,
+          "new": 169
+        },
+        {
+          "id": "page:docs/subsystems/renderer.md",
+          "old": 1704877,
+          "new": 1706443
+        },
+        {
+          "id": "page:docs/subsystems/apps.md",
+          "old": 824024,
+          "new": 824663
+        },
+        {
+          "id": "page:docs/subsystems/gfx.md",
+          "old": 430968,
+          "new": 431270
+        },
+        {
+          "id": "page:docs/subsystems/geometry.md",
+          "old": 327005,
+          "new": 328329
+        },
+        {
+          "id": "page:docs/subsystems/protocol.md",
+          "old": 322204,
+          "new": 322397
+        },
+        {
+          "id": "page:docs/experiments/README.md",
+          "old": 120582,
+          "new": 122773
+        },
+        {
+          "id": "page:docs/subsystems/water_live.md",
+          "old": 136678,
+          "new": 137453
+        },
+        {
+          "id": "page:docs/experiments/resolve-in-passes.md",
+          "old": 164815,
+          "new": 175115
+        },
+        {
+          "id": "page:docs/experiments/grass-sward.md",
+          "old": 127144,
+          "new": 127312
+        },
+        {
+          "id": "page:docs/subsystems/bench.md",
+          "old": 100000,
+          "new": 101635
         }
       ]
     }
