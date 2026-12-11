@@ -78,18 +78,15 @@ bool allowed_kind(const TypeRef& ref, const std::string& path, std::string& erro
 }
 
 // Whether a value of kind `from` reads into a field of kind `to` without loss of meaning. The
-// JSON reader still checks the value (an integer out of the new range is refused there).
+// JSON reader still checks the value (an integer out of the new range is refused there). Two
+// structs, and two fixed arrays of one length, are walked by `compare_type` and never asked here;
+// a fixed array that reaches this changed its length (or lost its element type), which no value
+// survives.
 enum class Compat { Same, Converts, Incompatible };
 
 Compat compat(const TypeRef& from, const TypeRef& to) {
-  if (from.kind == to.kind) {
-    if (from.kind == Kind::FixedArray) {
-      if (from.fixed_count != to.fixed_count || from.element == nullptr || to.element == nullptr)
-        return Compat::Incompatible;
-      return compat(*from.element, *to.element);
-    }
-    return Compat::Same;
-  }
+  if (from.kind == to.kind)
+    return from.kind == Kind::FixedArray ? Compat::Incompatible : Compat::Same;
   if (schema::is_integer(from.kind) && schema::is_integer(to.kind)) return Compat::Converts;
   if (schema::is_integer(from.kind) && schema::is_float(to.kind)) return Compat::Converts;
   if (schema::is_float(from.kind) && schema::is_float(to.kind)) return Compat::Converts;
@@ -105,8 +102,16 @@ std::string describe_kind(const TypeRef& ref) {
   return out;
 }
 
-bool compare(const TypeInfo& from, const TypeInfo& to, const std::string& prefix,
-             ReloadReport& report, std::string& error) {
+bool compare_type(const TypeRef& from, const TypeRef& to, const std::string& path,
+                  ReloadReport& report, std::string& error);
+
+// One struct's fields against another's, by name: a field the new build has and the old did not
+// is added (defaulted), one the old had and the new does not is removed (dropped), and one both
+// have is compared by `compare_type`. The top level and every struct below it, inside a struct or
+// inside a fixed array, go through this one function, so the rules cannot drift between levels
+// (roadmap F35: two structs in a fixed array were once called the same without reading a field).
+bool compare_fields(const TypeInfo& from, const TypeInfo& to, const std::string& prefix,
+                    ReloadReport& report, std::string& error) {
   for (const FieldInfo& t : to.fields) {
     if ((t.flags & FieldFlag::transient) != 0) continue;
     const FieldInfo* f = from.find_field(t.name);
@@ -115,20 +120,7 @@ bool compare(const TypeInfo& from, const TypeInfo& to, const std::string& prefix
       report.added.push_back(path);
       continue;
     }
-    if (f->type.kind == Kind::Struct && t.type.kind == Kind::Struct && f->type.type != nullptr &&
-        t.type.type != nullptr) {
-      if (!compare(*f->type.type, *t.type.type, path + ".", report, error)) return false;
-      continue;
-    }
-    switch (compat(f->type, t.type)) {
-      case Compat::Same: break;
-      case Compat::Converts: report.converted.push_back(path); break;
-      case Compat::Incompatible:
-        error = "state field '" + path + "' was " + describe_kind(f->type) + " and is now " +
-                describe_kind(t.type) + ": the old value cannot be carried; rename the field " +
-                "(the old one is then dropped and the new one defaulted) or keep its kind";
-        return false;
-    }
+    if (!compare_type(f->type, t.type, path, report, error)) return false;
   }
   for (const FieldInfo& f : from.fields) {
     if ((f.flags & FieldFlag::transient) != 0) continue;
@@ -137,6 +129,30 @@ bool compare(const TypeInfo& from, const TypeInfo& to, const std::string& prefix
       report.removed.push_back(prefix + f.name);
   }
   return true;
+}
+
+// One field's old type against its new one, at `path`. A struct is compared field by field
+// (`compare_fields`, its fields named `path.field`); a fixed array that kept its length is its
+// element compared at `path[]`, as `check_state_type` names it, so a struct inside one is
+// `slots[].hp`; anything else is a value that is the same, converts (reported) or cannot be
+// carried (refused, naming the path).
+bool compare_type(const TypeRef& from, const TypeRef& to, const std::string& path,
+                  ReloadReport& report, std::string& error) {
+  if (from.kind == Kind::Struct && to.kind == Kind::Struct && from.type != nullptr &&
+      to.type != nullptr)
+    return compare_fields(*from.type, *to.type, path + ".", report, error);
+  if (from.kind == Kind::FixedArray && to.kind == Kind::FixedArray &&
+      from.fixed_count == to.fixed_count && from.element != nullptr && to.element != nullptr)
+    return compare_type(*from.element, *to.element, path + "[]", report, error);
+  switch (compat(from, to)) {
+    case Compat::Same: return true;
+    case Compat::Converts: report.converted.push_back(path); return true;
+    case Compat::Incompatible: break;
+  }
+  error = "state field '" + path + "' was " + describe_kind(from) + " and is now " +
+          describe_kind(to) + ": the old value cannot be carried; rename the field " +
+          "(the old one is then dropped and the new one defaulted) or keep its kind";
+  return false;
 }
 
 }  // namespace
@@ -173,7 +189,7 @@ bool migrate_state(const TypeInfo& from_type, const void* from, const TypeInfo& 
             to_type.qualified_name + "; a module keeps one state type for its life";
     return false;
   }
-  if (!compare(from_type, to_type, "", report, error)) return false;
+  if (!compare_fields(from_type, to_type, "", report, error)) return false;
 
   // The bytes handed across: schema JSON text, what a save of the state would write.
   JsonValue json;

@@ -7,14 +7,18 @@
 // host loads is a copy in the test's own scratch directory.
 #include "hotload_test_support.h"
 
+#include <core/schema/ops.h>
 #include <foundation/hotload/module_host.h>
 
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
+#include <array>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <schemas/hotload_test.h>
+#include <span>
 #include <string>
 
 #if defined(__linux__)
@@ -63,6 +67,182 @@ bool listed(const Vector<std::string>& names, std::string_view name) {
     if (n == name) return true;
   return false;
 }
+
+// ---- hand-built state descriptors for the nested-struct migration cases (roadmap F35) ----------
+//
+// Two builds of one state are one qualified name with two layouts, which the registry would refuse
+// as a collision, so these are written the way schemac writes a descriptor, by hand and never
+// registered: each case is two descriptors, the old state's values and the report expected.
+
+schema::TypeRef scalar_ref(schema::Kind kind, usize size) {
+  schema::TypeRef r;
+  r.kind = kind;
+  r.size = size;
+  r.align = size;
+  return r;
+}
+
+schema::TypeRef struct_ref(const schema::TypeInfo& type) {
+  schema::TypeRef r;
+  r.kind = schema::Kind::Struct;
+  r.size = type.size;
+  r.align = type.align;
+  r.type = &type;
+  return r;
+}
+
+schema::TypeRef fixed_ref(const schema::TypeRef& element, u32 count, usize size, usize align,
+                          const schema::ArrayOps& ops) {
+  schema::TypeRef r;
+  r.kind = schema::Kind::FixedArray;
+  r.fixed_count = count;
+  r.size = size;
+  r.align = align;
+  r.element = &element;
+  r.array_ops = &ops;
+  return r;
+}
+
+schema::FieldInfo field_info(const char* name, const schema::TypeRef& type, usize offset) {
+  schema::FieldInfo f{};
+  f.name = name;
+  f.type = type;
+  f.offset = static_cast<u32>(offset);
+  f.since_version = 1;
+  f.flags = 0;
+  f.doc = "";
+  return f;
+}
+
+schema::TypeInfo struct_info(const char* qualified_name, const char* name, usize size, usize align,
+                             std::span<const schema::FieldInfo> fields,
+                             const schema::StructOps& ops) {
+  schema::TypeInfo t{};
+  t.qualified_name = qualified_name;
+  t.name = name;
+  t.ns = "engine.hotload_test";
+  t.kind = schema::Kind::Struct;
+  t.size = static_cast<u32>(size);
+  t.align = static_cast<u32>(align);
+  t.version = 1;
+  t.flags = 0;
+  t.tag = "";
+  t.doc = "";
+  t.fields = fields;
+  t.enum_underlying = schema::Kind::Bool;
+  t.ops = &ops;
+  return t;
+}
+
+// The element structs: one field each, at offset 0 and the whole struct, named and kinded by the
+// struct so a descriptor can be built for any of them. `SlotHp` is the old build's; the others are
+// what a new build made of it: the field renamed (defaulting to 5), retyped to i32, widened to f64.
+struct SlotHp {
+  static constexpr const char* k_field = "hp";
+  static constexpr schema::Kind k_kind = schema::Kind::F32;
+  f32 hp = 0.0f;
+  bool operator==(const SlotHp&) const = default;
+};
+struct SlotHealth {
+  static constexpr const char* k_field = "health";
+  static constexpr schema::Kind k_kind = schema::Kind::F32;
+  f32 health = 5.0f;
+  bool operator==(const SlotHealth&) const = default;
+};
+struct SlotHpI32 {
+  static constexpr const char* k_field = "hp";
+  static constexpr schema::Kind k_kind = schema::Kind::I32;
+  i32 hp = 0;
+  bool operator==(const SlotHpI32&) const = default;
+};
+struct SlotHpF64 {
+  static constexpr const char* k_field = "hp";
+  static constexpr schema::Kind k_kind = schema::Kind::F64;
+  f64 hp = 0.0;
+  bool operator==(const SlotHpF64&) const = default;
+};
+
+// `struct Slots { slots: Slot[N] }` with `Slot` one of the element structs above.
+template <class Element, u32 N>
+struct SlotsState {
+  std::array<Element, N> slots{};
+  bool operator==(const SlotsState&) const = default;
+};
+
+template <class Element, u32 N>
+struct SlotsDesc {
+  using State = SlotsState<Element, N>;
+  schema::FieldInfo slot_fields[1]{};
+  schema::TypeInfo slot{};
+  schema::TypeRef element{};
+  schema::FieldInfo state_fields[1]{};
+  schema::TypeInfo state{};
+
+  SlotsDesc() {
+    slot_fields[0] = field_info(Element::k_field, scalar_ref(Element::k_kind, sizeof(Element)), 0);
+    slot = struct_info("engine.hotload_test.Slot", "Slot", sizeof(Element), alignof(Element),
+                       slot_fields, schema::StructOpsFor<Element>::ops);
+    element = struct_ref(slot);
+    state_fields[0] = field_info(
+        "slots",
+        fixed_ref(element, N, sizeof(std::array<Element, N>), alignof(std::array<Element, N>),
+                  schema::FixedArrayOpsFor<std::array<Element, N>>::ops),
+        offsetof(State, slots));
+    state = struct_info("engine.hotload_test.Slots", "Slots", sizeof(State), alignof(State),
+                        state_fields, schema::StructOpsFor<State>::ops);
+  }
+  SlotsDesc(const SlotsDesc&) = delete;
+  SlotsDesc& operator=(const SlotsDesc&) = delete;
+};
+
+// One level deeper: `struct Squads { squads: Squad[2] }`, `struct Squad { id: u32  stats: Stats }`,
+// with `Stats` one of the element structs above: a struct inside a struct inside a fixed array.
+template <class Inner>
+struct Squad {
+  u32 id = 0;
+  Inner stats{};
+  bool operator==(const Squad&) const = default;
+};
+
+template <class Inner>
+struct SquadsState {
+  std::array<Squad<Inner>, 2> squads{};
+  bool operator==(const SquadsState&) const = default;
+};
+
+template <class Inner>
+struct SquadsDesc {
+  using Element = Squad<Inner>;
+  using State = SquadsState<Inner>;
+  schema::FieldInfo stats_fields[1]{};
+  schema::TypeInfo stats{};
+  schema::FieldInfo squad_fields[2]{};
+  schema::TypeInfo squad{};
+  schema::TypeRef element{};
+  schema::FieldInfo state_fields[1]{};
+  schema::TypeInfo state{};
+
+  SquadsDesc() {
+    stats_fields[0] = field_info(Inner::k_field, scalar_ref(Inner::k_kind, sizeof(Inner)), 0);
+    stats = struct_info("engine.hotload_test.Stats", "Stats", sizeof(Inner), alignof(Inner),
+                        stats_fields, schema::StructOpsFor<Inner>::ops);
+    squad_fields[0] = field_info("id", scalar_ref(schema::Kind::U32, sizeof(u32)),
+                                 offsetof(Element, id));
+    squad_fields[1] = field_info("stats", struct_ref(stats), offsetof(Element, stats));
+    squad = struct_info("engine.hotload_test.Squad", "Squad", sizeof(Element), alignof(Element),
+                        squad_fields, schema::StructOpsFor<Element>::ops);
+    element = struct_ref(squad);
+    state_fields[0] = field_info(
+        "squads",
+        fixed_ref(element, 2, sizeof(std::array<Element, 2>), alignof(std::array<Element, 2>),
+                  schema::FixedArrayOpsFor<std::array<Element, 2>>::ops),
+        offsetof(State, squads));
+    state = struct_info("engine.hotload_test.Squads", "Squads", sizeof(State), alignof(State),
+                        state_fields, schema::StructOpsFor<State>::ops);
+  }
+  SquadsDesc(const SquadsDesc&) = delete;
+  SquadsDesc& operator=(const SquadsDesc&) = delete;
+};
 
 }  // namespace
 
@@ -1124,6 +1304,42 @@ TEST_CASE("hotload: unloading leaves no handle open") {
 #endif
 }
 
+TEST_CASE("hotload: after unload no held function is handed out, and a reload hands them back") {
+  // Roadmap F35: `unload()` kept the export table and `find_function` searched it before asking
+  // whether anything was loaded, so a name held before the unload came back `Ok`, with a pointer
+  // into the closed library.
+  if (in_bundle()) return;
+  engine::test::TempDir dir("hotload-unload-held");
+  const std::string live = place(dir, HOTLOAD_MODULE_COUNTER_V1, "live");
+  Counter counter(dir);
+  REQUIRE(counter.load(live) == Status::Ok);
+  counter.call_bump();
+  CHECK(counter.call_get() == 1.0);
+
+  counter.host.unload();
+  REQUIRE_FALSE(counter.host.loaded());
+  FunctionId again;
+  CHECK(counter.host.find<NumberFn>("get", again) == Status::NotLoaded);
+  CHECK_FALSE(again.valid());
+  CHECK(counter.host.find<NumberFn>("no_such_function", again) == Status::NotLoaded);
+  // Compared outside the macro: a function pointer is not something every doctest prints.
+  const bool get_cleared = counter.host.function<NumberFn>(counter.get) == nullptr;
+  const bool bump_cleared = counter.host.function<VoidFn>(counter.bump) == nullptr;
+  CHECK(get_cleared);
+  CHECK(bump_cleared);
+
+  // The names are kept: a reload of the watched file re-resolves the ids handed out before, and
+  // the state starts at its defaults, since the unload destroyed the old one.
+  REQUIRE_MESSAGE(counter.host.reload() == Status::Ok, counter.host.last_error());
+  const bool get_back = counter.host.function<NumberFn>(counter.get) != nullptr;
+  REQUIRE(get_back);
+  CHECK(counter.call_get() == 0.0);
+  counter.call_bump();
+  CHECK(counter.call_get() == 1.0);
+  REQUIRE(counter.host.find<NumberFn>("get", again) == Status::Ok);
+  CHECK(again.index == counter.get.index);
+}
+
 TEST_CASE("hotload: views read through the host's descriptors, and go stale") {
   if (in_bundle()) return;
   ModuleHost host;
@@ -1202,6 +1418,33 @@ TEST_CASE("hotload: views read through the host's descriptors, and go stale") {
   CHECK(host.stats().refused_reads == 3);
 }
 
+TEST_CASE("hotload: a read into a null value is refused and counted, never written through") {
+  // Roadmap F35: `HostApi::read` and `read_element` wrote their answer through `out` without
+  // looking at it, where every other entry refuses a null pointer.
+  ModuleHost host;
+  const HostApi* api = host.context()->api;
+  hotload_test::Character npc;
+  npc.health = 3.0f;
+  npc.inventory.push_back(Id128{1, 2});
+  FieldRef health, inventory;
+  const char* type = "engine.hotload_test.Character";
+  REQUIRE(host.resolve(type, "health", health) == Result::Ok);
+  REQUIRE(host.resolve(type, "inventory", inventory) == Result::Ok);
+  const View view = host.bind(npc);
+
+  CHECK(api->read(api->host, view, health, nullptr) == Result::InvalidArgument);
+  CHECK(api->read_element(api->host, view, inventory, 0, nullptr) == Result::InvalidArgument);
+  CHECK(host.stats().refused_reads == 2);
+
+  // The same reads with somewhere to put the answer still answer, and are not counted.
+  Value v;
+  REQUIRE(api->read(api->host, view, health, &v) == Result::Ok);
+  CHECK(v.f == 3.0);
+  REQUIRE(api->read_element(api->host, view, inventory, 0, &v) == Result::Ok);
+  CHECK(v.kind == ValueKind::Id128);
+  CHECK(host.stats().refused_reads == 2);
+}
+
 TEST_CASE("hotload: a module's state holds fixed-layout values only, and migrates field by field") {
   std::string error;
   CHECK(check_state_type(schema::type_of<hotload_test::Ten>(), error));
@@ -1224,6 +1467,118 @@ TEST_CASE("hotload: a module's state holds fixed-layout values only, and migrate
   hotload_test::Attributes other;
   CHECK_FALSE(migrate_state(schema::type_of<hotload_test::Ten>(), &from,
                             schema::type_of<hotload_test::Attributes>(), &other, report, error));
+}
+
+TEST_CASE("hotload: a struct inside a fixed array migrates by the top level's rules") {
+  // Roadmap F35: `migrate_state` called two structs inside a fixed array the same without reading
+  // a field, so `Slot{hp}` renamed `Slot{health}` lost the value with an empty report and an f32
+  // become i32 was carried where the top level refuses it. Each case's report is worked by hand
+  // from the two descriptors (DRAFT of batch 92).
+  std::string error;
+  ReloadReport report;
+
+  SUBCASE("the same layout, described twice, carries every value and reports nothing") {
+    const SlotsDesc<SlotHp, 2> old_desc;
+    const SlotsDesc<SlotHp, 2> new_desc;
+    SlotsState<SlotHp, 2> from;
+    from.slots[0].hp = 3.0f;
+    from.slots[1].hp = 4.0f;
+    SlotsState<SlotHp, 2> to;
+    REQUIRE_MESSAGE(migrate_state(old_desc.state, &from, new_desc.state, &to, report, error),
+                    error);
+    CHECK(to.slots[0].hp == 3.0f);
+    CHECK(to.slots[1].hp == 4.0f);
+    CHECK(report.added.empty());
+    CHECK(report.removed.empty());
+    CHECK(report.converted.empty());
+  }
+
+  SUBCASE("a field renamed inside the element is a drop and an addition, reported") {
+    const SlotsDesc<SlotHp, 2> old_desc;
+    const SlotsDesc<SlotHealth, 2> new_desc;
+    SlotsState<SlotHp, 2> from;
+    from.slots[0].hp = 3.0f;
+    from.slots[1].hp = 4.0f;
+    SlotsState<SlotHealth, 2> to;
+    REQUIRE_MESSAGE(migrate_state(old_desc.state, &from, new_desc.state, &to, report, error),
+                    error);
+    REQUIRE(report.added.size() == 1);
+    CHECK(report.added[0] == "slots[].health");
+    REQUIRE(report.removed.size() == 1);
+    CHECK(report.removed[0] == "slots[].hp");
+    CHECK(report.converted.empty());
+    // The value is lost, as a renamed field at the top level loses it: the new field's default.
+    CHECK(to.slots[0].health == 5.0f);
+    CHECK(to.slots[1].health == 5.0f);
+  }
+
+  SUBCASE("a field retyped f32 to i32 inside the element is refused, naming it") {
+    const SlotsDesc<SlotHp, 2> old_desc;
+    const SlotsDesc<SlotHpI32, 2> new_desc;
+    SlotsState<SlotHp, 2> from;
+    from.slots[0].hp = 3.0f;
+    SlotsState<SlotHpI32, 2> to;
+    CHECK_FALSE(migrate_state(old_desc.state, &from, new_desc.state, &to, report, error));
+    MESSAGE("refused: " << error);
+    CHECK(contains(error, "'slots[].hp' was f32 and is now i32"));
+  }
+
+  SUBCASE("a field widened f32 to f64 inside the element converts, reported") {
+    const SlotsDesc<SlotHp, 2> old_desc;
+    const SlotsDesc<SlotHpF64, 2> new_desc;
+    SlotsState<SlotHp, 2> from;
+    from.slots[0].hp = 3.0f;
+    from.slots[1].hp = 4.0f;
+    SlotsState<SlotHpF64, 2> to;
+    REQUIRE_MESSAGE(migrate_state(old_desc.state, &from, new_desc.state, &to, report, error),
+                    error);
+    REQUIRE(report.converted.size() == 1);
+    CHECK(report.converted[0] == "slots[].hp");
+    CHECK(report.added.empty());
+    CHECK(report.removed.empty());
+    CHECK(to.slots[0].hp == 3.0);
+    CHECK(to.slots[1].hp == 4.0);
+  }
+
+  SUBCASE("a fixed array whose length changed is refused, naming the array") {
+    const SlotsDesc<SlotHp, 2> old_desc;
+    const SlotsDesc<SlotHp, 3> new_desc;
+    SlotsState<SlotHp, 2> from;
+    SlotsState<SlotHp, 3> to;
+    CHECK_FALSE(migrate_state(old_desc.state, &from, new_desc.state, &to, report, error));
+    MESSAGE("refused: " << error);
+    CHECK(contains(error, "'slots' was struct engine.hotload_test.Slot[2] and is now struct "
+                          "engine.hotload_test.Slot[3]"));
+  }
+
+  SUBCASE("a struct inside a struct inside a fixed array: renamed, and retyped") {
+    const SquadsDesc<SlotHp> old_desc;
+    SquadsState<SlotHp> from;
+    from.squads[0].id = 7;
+    from.squads[0].stats.hp = 3.0f;
+    from.squads[1].id = 9;
+    from.squads[1].stats.hp = 4.0f;
+
+    const SquadsDesc<SlotHealth> renamed;
+    SquadsState<SlotHealth> to;
+    REQUIRE_MESSAGE(migrate_state(old_desc.state, &from, renamed.state, &to, report, error),
+                    error);
+    REQUIRE(report.added.size() == 1);
+    CHECK(report.added[0] == "squads[].stats.health");
+    REQUIRE(report.removed.size() == 1);
+    CHECK(report.removed[0] == "squads[].stats.hp");
+    CHECK(report.converted.empty());
+    CHECK(to.squads[0].id == 7u);
+    CHECK(to.squads[1].id == 9u);
+    CHECK(to.squads[0].stats.health == 5.0f);
+
+    const SquadsDesc<SlotHpI32> retyped;
+    SquadsState<SlotHpI32> to_retyped;
+    CHECK_FALSE(
+        migrate_state(old_desc.state, &from, retyped.state, &to_retyped, report, error));
+    MESSAGE("refused: " << error);
+    CHECK(contains(error, "'squads[].stats.hp' was f32 and is now i32"));
+  }
 }
 
 TEST_CASE("hotload: a build compiled from source onto the watched file is swapped in") {
