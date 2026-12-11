@@ -380,10 +380,10 @@ allowance): the point lamp 2,485 floor pixels, worst 3.5e-5; the fire 2,441, wor
 spot 84 pixels inside its inner cone, 220 in its falloff and 2,132 past its outer cone, worst
 6.0e-5; the slab 1,875 pixels seeing both lamps and 131 the second alone, worst 5.1e-5; the resolve
 against the path tracer on 2,133 pixels (308 with a lamp hidden), worst 0.099, and the one-lamp
-mean at worst 3.1 of its five deviations on the 2,131 pixels where it chooses among two or three.
+mean at worst 3.1 units of its bound (five allowed) on the 2,131 pixels where it chooses among two or three.
 With one lamp the one-lamp form is not the every-lamp form's bytes: its weight `W / w` is 1 only
-to the GPU's division (2.5 ulp in Vulkan's precision rules), so that case holds the two pictures
-to 4 ulp. On the titanxp profile (no cluster structures) every case skips with the reason.
+to the GPU's division (2.5 ulp in Vulkan's precision rules), so that case holds the two
+pictures to 4 ulp: 1.0 ulp at worst, measured. On the titanxp profile (no cluster structures) every case skips with the reason.
 
 **The cost** (RESULTS-PENDING).
 
