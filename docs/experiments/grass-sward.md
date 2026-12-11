@@ -1565,3 +1565,5 @@ the guess is that the share is under the line, about 1 %, and it is not derived.
 the share of the cut's pairs that are edge cells' (the trail's and the blob's borders) and how they
 split among the eight places and the two directions, the share in the near form's band, and the
 share of thinned pairs at codes near 31; the count measures the sum directly.
+
+The count's second attempt (2026-12-11, not taken again) and the design of the cut it would release: [the sward's pairs dropped whole](sward-pairs-dropped-whole.md).
