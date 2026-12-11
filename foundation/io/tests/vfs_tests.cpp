@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <fstream>
 #include <string>
 #include <utility>
 
@@ -176,6 +177,114 @@ TEST_CASE("io: overwrite_file writes in place, cuts, grows, makes, and remakes w
   CHECK(list_directory(join_path(tmp.path(), "new/dir"), entries) == Status::Ok);
   REQUIRE(entries.size() == 1);
   CHECK(entries[0].name == "file.json");
+}
+
+namespace {
+
+// Bytes that are not all alike, so a look that compared only lengths, or only the first of
+// `publish_file`'s 64 KiB reads, would be caught.
+std::string publish_pattern(usize n) {
+  std::string out(n, '\0');
+  for (usize i = 0; i < n; ++i)
+    out[i] = static_cast<char>('a' + i % 23);
+  return out;
+}
+
+// The temporaries a publish leaves beside its target in `dir`.
+u32 temps_in(const std::string& dir) {
+  Vector<DirEntry> entries;
+  REQUIRE(list_directory(dir, entries) == Status::Ok);
+  u32 n = 0;
+  for (const DirEntry& e : entries) {
+    if (e.name.ends_with(".tmp")) ++n;
+  }
+  return n;
+}
+
+}  // namespace
+
+// **A publish over a held target** (roadmap F33; io.md, "Writing a file"). Held here as MSVC's
+// runtime opens a file (an `ifstream` shares reading and writing, never deletion), which is what
+// stops a rename on Windows, as F30's micromap case holds its pack. The same bytes there are the
+// answer: kept, Ok, after the one refused rename. On POSIX a held file stops no rename, and the
+// publish replaces it.
+TEST_CASE("io: publish_file over a held target of the same bytes keeps it and leaves no temp") {
+  TempDir tmp("engine_io");
+  const std::string file = join_path(tmp.path(), "entry.bin");
+  const std::string bytes = publish_pattern(100000);
+  PublishReport report;
+  REQUIRE(publish_file(file, bytes, &report) == Status::Ok);
+  CHECK(report.renames == 1);
+  CHECK_FALSE(report.kept);
+  {
+    std::ifstream holder(file, std::ios::binary);
+    REQUIRE(holder.is_open());
+    CHECK(publish_file(file, bytes, &report) == Status::Ok);
+    CHECK(report.renames == 1);
+#if ENGINE_PLATFORM_WINDOWS
+    CHECK(report.kept);
+#else
+    CHECK_FALSE(report.kept);
+#endif
+    CHECK(temps_in(tmp.path()) == 0);
+  }
+  std::string data;
+  REQUIRE(read_file(file, data) == Status::Ok);
+  CHECK(data == bytes);
+  CHECK(temps_in(tmp.path()) == 0);
+}
+
+// Other bytes there are not the answer: on Windows the publish is refused `k_publish_tries` times
+// in all (a count, never a clock) and fails with the rename's status, the file there untouched;
+// released, the other bytes replace it in one rename on every platform.
+TEST_CASE("io: publish_file over a held target of other bytes retries to its bound, no temp left") {
+  TempDir tmp("engine_io");
+  const std::string file = join_path(tmp.path(), "entry.bin");
+  const std::string first = publish_pattern(100000);
+  std::string other = first;
+  // The same length, and past the first 64 KiB read: only the bytes tell the two apart.
+  other[99000] = other[99000] == 'a' ? 'b' : 'a';
+  REQUIRE(publish_file(file, first) == Status::Ok);
+  PublishReport report;
+  {
+    std::ifstream holder(file, std::ios::binary);
+    REQUIRE(holder.is_open());
+    const Status published = publish_file(file, other, &report);
+    CHECK_FALSE(report.kept);
+#if ENGINE_PLATFORM_WINDOWS
+    CHECK(published != Status::Ok);
+    CHECK(report.renames == k_publish_tries);
+#else
+    CHECK(published == Status::Ok);
+    CHECK(report.renames == 1);
+#endif
+    CHECK(temps_in(tmp.path()) == 0);
+  }
+  std::string data;
+  REQUIRE(read_file(file, data) == Status::Ok);
+#if ENGINE_PLATFORM_WINDOWS
+  CHECK(data == first);
+#else
+  CHECK(data == other);
+#endif
+  CHECK(publish_file(file, other, &report) == Status::Ok);
+  CHECK(report.renames == 1);
+  CHECK_FALSE(report.kept);
+  REQUIRE(read_file(file, data) == Status::Ok);
+  CHECK(data == other);
+  CHECK(temps_in(tmp.path()) == 0);
+}
+
+// A publish that cannot write its temporary (no directory) tries no rename and leaves nothing.
+TEST_CASE("io: publish_file into a missing directory fails at once and leaves nothing") {
+  TempDir tmp("engine_io");
+  PublishReport report;
+  CHECK(publish_file(join_path(tmp.path(), "no/such/entry.bin"), "x", &report) != Status::Ok);
+  CHECK(report.renames == 0);
+  CHECK_FALSE(report.kept);
+  Vector<DirEntry> entries;
+  CHECK(list_directory(tmp.path(), entries) == Status::Ok);
+  CHECK(entries.empty());
 }
 
 TEST_CASE("io: mounts resolve virtual paths and refuse escapes") {

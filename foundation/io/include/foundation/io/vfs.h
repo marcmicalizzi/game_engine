@@ -86,6 +86,28 @@ Status write_file(std::string_view native_path, std::string_view data);
 // Writes a sibling temporary file, flushes, then renames over the target, so readers see the
 // old or the new contents and never a mix. Does not create parent directories.
 Status write_file_atomic(std::string_view native_path, std::string_view data);
+
+// **A cache's publish** (roadmap F33; docs/subsystems/io.md, "Writing a file"): `write_file_atomic`
+// for a target whose bytes are the answer to a key, so that a file already there holding exactly
+// `data` is that answer. On Windows a rename over a file someone holds open without sharing its
+// deletion is refused (a scanner reading a file just written, a reader of another build, a second
+// copy of a test); then, when the file there is `data` byte for byte, the publish succeeds and
+// leaves it, and anything else is tried again `k_publish_tries` times in all, `k_publish_wait_ms`
+// apart, and fails with the rename's status. A refusal that is not a held file (a missing
+// directory, a directory in the way on POSIX) fails at once. No path leaves the temporary file. It
+// sleeps on the calling thread while it retries, so a caller on a frame's path does not call it.
+// The values are F30's for the micromap pack (6 tries 50 ms apart, about a quarter of a second, at
+// load), which a scanner's read of a file just written fits inside.
+inline constexpr u32 k_publish_tries = 6;
+inline constexpr u32 k_publish_wait_ms = 50;
+// What a publish did, for a caller or a test that asks.
+struct PublishReport {
+  u32 renames = 0;    // renames tried: 0 when the temporary could not be written
+  bool kept = false;  // a refused rename found `data` already there, and left it (Ok)
+};
+Status publish_file(std::string_view native_path, std::string_view data,
+                    PublishReport* report = nullptr);
+
 // Appends to the file, creating it when absent (journals and logs).
 Status append_file(std::string_view native_path, std::string_view data);
 
