@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W221",
+  "reason": "W221: water.md states the rule for small still water under a scene's wind and the field's cavity caveat, gfx.md corrects the shortest band's length on a basin, and the experiments index gains the small-water grounding page",
+  "date": "2026-12-11",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/gfx.md": 156,
+    "page:docs/subsystems/water.md": 1081,
+    "page:docs/experiments/README.md": 589
+  }
+}
