@@ -239,6 +239,8 @@ With the tier baked, or in a build without the capability, the rule is not asked
 
 **Tiles that wake and retire** (W253, from 2026-12-08): an area tiled 64 cells a side on the world's grid, pages at a tile's first wake, seams, and the decisions that wake and retire a tile, built first in the reference's form (`TiledArea`, `tiles.h`, held by `tests/tiles_tests.cpp`, first run 2026-12-09) and described, with what a tile costs and what is not built, on [water-tiles](../experiments/water-tiles.md). Until the card's form lands a host runs one area awake whole, as above.
 
+**A tile's body, and the switch for looking** (W335, W254's first stage, 2026-12-10): `TileBodies` (`tile_bodies.h`) matches the scene's grid bodies to a `TiledArea`'s tile squares (64 cells of the area's size, the corner on the world's grid, at the datum) and says at each tick which body draws, one for each awake tile and none other, with each body's bed and depths in its own cells. engine-view's `water_live.mixed.look` (off by default; ADR-0083 decision 6(b)) uses it to step a mixed area's first reach on the host and draw it by those bodies, with the channels running into the area left undrawn while it is on, so no water is drawn twice. Held by `tests/tile_bodies_tests.cpp`; the rule and what it lacks on [water-tile-bodies](../experiments/water-tile-bodies.md).
+
 ## Capability contract (ADR-0027)
 
 This is a capability: it was added without editing `core/`, `foundation/`, the render graph,

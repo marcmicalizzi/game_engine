@@ -19,7 +19,8 @@ engine_shaders(NAME water_live SOURCES shaders/water_step.slang FLAGS -fp-mode p
 
 engine_module(NAME water_live LAYER systems OPTIONAL
   DEPS base containers math gfx sim schemas water_state
-  SOURCES src/water_live.cpp src/live_water.cpp src/mixed_area.cpp src/tiles.cpp)
+  SOURCES src/water_live.cpp src/live_water.cpp src/mixed_area.cpp src/tiles.cpp
+    src/tile_bodies.cpp)
 if(TARGET engine_water_live AND TARGET engine_shaders_water_live)
   target_link_libraries(engine_water_live PRIVATE engine_shaders_water_live)
 endif()
@@ -31,7 +32,7 @@ engine_module_tests(NAME water_live
     tests/live_front_tests.cpp tests/live_front_device_tests.cpp
     tests/water_live_edge_device_tests.cpp tests/riser_device_tests.cpp
     tests/mixed_area_tests.cpp tests/mixed_area_device_tests.cpp tests/edge_runs_device_tests.cpp
-    tests/tiles_tests.cpp tests/mixed_area_live_tests.cpp
+    tests/tiles_tests.cpp tests/mixed_area_live_tests.cpp tests/tile_bodies_tests.cpp
   # scene_gen: the drawn front's measurement (W250, tests/live_front.h) makes the hollow's ground
   # from its ridges and basins, the waves' own arithmetic.
   DEPS scene_gen

@@ -1,0 +1,29 @@
+{
+  "format": "engine.scene.v1",
+  "name": "a mixed area round a brook, its two tiles' grid bodies (W335)",
+  "terrain": {"size": 161, "extent": 40, "seed": 1, "dune_height": 0, "dune_wavelength": 40},
+  "description": "A mixed area (W252) round a brook on flat ground, 3.5 m wide, 0.2 m deep and 0.1 m^3/s, its live reach the whole run of stations (28 m of 0.25 m cells cut into two tiles on the world grid), and a grid body (W192) on each tile square, its level the area datum a metre under the ground, so it answers dry to the walker and a game module. With water_live.mixed.look off the area is carried baked; with it on the tiles step on the host and each awake tile is drawn by its body (W335). It names no material and nothing git ignores.",
+  "water": [
+    {"name": "tile-west", "level_m": -1,
+     "shape": {"grid": {"corner": [-16, -1, 0], "nx": 64, "nz": 64, "cell_m": 0.25}},
+     "wave_amplitude_m": 0, "wet_m": 0, "foam_m": 0, "depth_fade_m": 1.5, "roughness": 0.06},
+    {"name": "tile-east", "level_m": -1,
+     "shape": {"grid": {"corner": [0, -1, 0], "nx": 64, "nz": 64, "cell_m": 0.25}},
+     "wave_amplitude_m": 0, "wet_m": 0, "foam_m": 0, "depth_fade_m": 1.5, "roughness": 0.06}
+  ],
+  "water_channels": [
+    {"name": "brook",
+     "points": [[-14, 0.2, 8], [-7, 0.2, 8], [0, 0.2, 8], [7, 0.2, 8], [14, 0.2, 8]],
+     "width_m": [3.5, 3.5, 3.5, 3.5, 3.5], "depth_m": [0.2, 0.2, 0.2, 0.2, 0.2],
+     "slope": [0.0003, 0.0003, 0.0003, 0.0003, 0.0003],
+     "discharge_m3s": [0.1, 0.1, 0.1, 0.1, 0.1],
+     "speed_mps": [0.143, 0.143, 0.143, 0.143, 0.143],
+     "froude": [0.102, 0.102, 0.102, 0.102, 0.102],
+     "wet_left_m": [1.75, 1.75, 1.75, 1.75, 1.75], "wet_right_m": [1.75, 1.75, 1.75, 1.75, 1.75],
+     "flags": [0, 0, 0, 0, 0]}
+  ],
+  "live_water": [
+    {"name": "brook-area", "tier": "Mixed", "origin": [-16, -1, 0], "size": [32, 16],
+     "cell_m": 0.25, "bed_from_ground": true}
+  ]
+}

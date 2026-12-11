@@ -32,9 +32,11 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
 // one instance per channel, appended after the bodies, each mesh's `SceneMeshInfo` carrying a
 // `SceneWater` whose `channel` is set and whose `body` holds the channel's optics under a
 // body's names. Nothing for a file with none. False with a sentence for a build without the water
-// capability, or a channel it refuses.
+// capability, or a channel it refuses. With `look` (W335, `SceneFileOptions::live_water_look`) a
+// channel with a point inside an area whose tier is `Mixed` keeps its mesh and its description and
+// has no instance: the host draws that area's reach live, and nothing is drawn twice.
 bool read_scene_water_channels(const scene::Scene& file, const std::string& path,
-                               const std::string& dir, const TerrainSampler& ground, SceneDesc& out,
-                               std::string& error);
+                               const std::string& dir, const TerrainSampler& ground, bool look,
+                               SceneDesc& out, std::string& error);
 
 }  // namespace engine::renderer

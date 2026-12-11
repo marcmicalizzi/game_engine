@@ -21,6 +21,7 @@ class Device;
 namespace engine::renderer {
 class SceneRenderer;
 struct SceneData;
+struct SceneFileOptions;
 }  // namespace engine::renderer
 namespace engine::water_live {
 class LiveWater;
@@ -43,14 +44,16 @@ bool live_water_load(const renderer::SceneData& scene, const std::string& scene_
                      const gfx::Device& device, renderer::SceneRenderer& renderer,
                      std::string* error);
 
-/// Whether this run draws a scene's live domain, which is what the scene's read is told
-/// (`renderer::SceneFileOptions::live_water`, R266): this build runs it and the run lifts grid
-/// bodies (`lifts_grid`: not under `--stream`). A live block's start body is then the domain's
-/// water and the reader draws nothing baked of it, where the file has a grid body to draw the
-/// domain; a device that refuses the domain then refuses the load in `live_water_load`, naming the
-/// domain and the body. False without the capability, where every body is drawn and a live block
-/// is refused.
-bool live_water_claims(bool lifts_grid) noexcept;
+/// What the scene's read is told of the live water. `options.live_water` (R266): whether this run
+/// draws a scene's live domain, which is this build running it and the run lifting grid bodies
+/// (`lifts_grid`: not under `--stream`). A live block's start body is then the domain's water and
+/// the reader draws nothing baked of it, where the file has a grid body to draw the domain; a
+/// device that refuses the domain then refuses the load in `live_water_load`, naming the domain and
+/// the body. `options.live_water_look` (W335): the same, with `water_live.mixed.look` on, so a
+/// channel that runs into a mixed area is not drawn while the host draws its tiles
+/// (docs/experiments/water-tile-bodies.md). Both false without the capability, where every body is
+/// drawn and a live block is refused.
+void live_water_claims(bool lifts_grid, renderer::SceneFileOptions& options) noexcept;
 
 /// Once for each frame the host hands over, before the `submit_frame` (or the capture) that draws
 /// it: the scheduler is stepped up to `world_ticks` 60 Hz ticks since the run began (a frame drawn
