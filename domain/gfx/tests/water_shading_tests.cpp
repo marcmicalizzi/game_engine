@@ -1451,9 +1451,10 @@ TEST_CASE("material resolve: a live body is shaded by its lifted surface's depth
   // state's, bilinear between the centres (`water_ref::live_sample`), and the surface fades in over
   // the film's 0.1 to 2 mm (`water_ref::live_film`) in place of the 3 cm above; within the same 2
   // of 255. **Its normal is the state's surface's slope** (R273, 2026-12-10), here k_lean along x,
-  // and not the vertices' `n_ref`, which leans the other way: a pixel shaded by the mesh's normal
-  // moves the sun's glitter by many times the lobe. The pipeline without the switch, above, is what
-  // a scene with no live grid would draw.
+  // the cell centres' own slopes interpolated since 2026-12-11 (one-sided where the front leaves a
+  // neighbour dry), and not the vertices' `n_ref`, which leans the other way: a pixel shaded by
+  // the mesh's normal moves the sun's glitter by many times the lobe. The pipeline without the
+  // switch, above, is what a scene with no live grid would draw.
   constexpr u32 k_cells = 40;
   constexpr f32 k_cell = 0.25f;
   gfx::WaterLiveGrid grid{};

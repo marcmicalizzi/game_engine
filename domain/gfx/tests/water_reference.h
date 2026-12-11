@@ -483,8 +483,9 @@ inline double live_saturation(double depth) {
 // `water_live_sample`: the water's surface from wet cells only (R273, 2026-12-10). The four cells'
 // centres round (x, z) of the body's frame carry their levels, bed plus depth; a cell at or under
 // the dry depth carries the level its wet neighbours among the four give it (`live_carried`); the
-// surface is that patch, bilinear, its slope the patch's derivative, the depth the surface over
-// the bed's bilinear, never below nothing; `wet` false where none of the four holds water.
+// surface is that patch, bilinear, its slope the centres' own slopes interpolated (2026-12-11),
+// the depth the surface over the bed's bilinear, never below nothing; `wet` false where none of
+// the four holds water.
 struct LiveSample {
   double depth = 0.0;
   double slope_x = 0.0;
@@ -543,8 +544,71 @@ inline LiveSample live_sample(const gfx::WaterLiveGrid& g, const float* h, const
     return (v[0] + (v[1] - v[0]) * tx) +
            ((v[2] + (v[3] - v[2]) * tx) - (v[0] + (v[1] - v[0]) * tx)) * tz;
   };
-  o.slope_x = ((level[1] - level[0]) + ((level[3] - level[2]) - (level[1] - level[0])) * tz) / cell;
-  o.slope_z = ((level[2] - level[0]) + ((level[3] - level[1]) - (level[2] - level[0])) * tx) / cell;
+  // The patch's own derivative: constant along a cell's axis, stepping at its edges.
+  const double facet_x =
+      ((level[1] - level[0]) + ((level[3] - level[2]) - (level[1] - level[0])) * tz) / cell;
+  const double facet_z =
+      ((level[2] - level[0]) + ((level[3] - level[1]) - (level[2] - level[0])) * tx) / cell;
+  // **The slope, continuous across cells** (R273, 2026-12-11; `water_live_level_at`,
+  // `water_live_centre_slope`, `water_live_mean_slope`): each of the four centres' slope on an axis
+  // from its own neighbours on it — central where both are wet, one-sided from a wet centre with
+  // one, level for a wet centre alone, none for a dry centre without two wet neighbours — and the
+  // bilinear mean over the centres that have one; the patch's derivative where none has.
+  const auto level_of = [&](int col, int row, bool& wet) {
+    wet = false;
+    if (col < 0 || row < 0 || col >= static_cast<int>(g.nx) || row >= static_cast<int>(g.ny))
+      return 0.0;
+    const u32 cell_k = static_cast<u32>(row) * g.nx + static_cast<u32>(col);
+    wet = h[cell_k] > g.dry_depth_m;
+    return static_cast<double>(b[cell_k]) + static_cast<double>(h[cell_k]);
+  };
+  struct CentreSlope {
+    double value = 0.0;
+    double has = 0.0;
+  };
+  const auto centre_slope = [cell](double l, bool wl, double c, bool wc, double r, bool wr) {
+    CentreSlope s;
+    if (wl && wr) {
+      s.value = (r - l) / (2.0 * cell);
+      s.has = 1.0;
+    } else if (wc && wr) {
+      s.value = (r - c) / cell;
+      s.has = 1.0;
+    } else if (wc && wl) {
+      s.value = (c - l) / cell;
+      s.has = 1.0;
+    } else {
+      s.has = wc ? 1.0 : 0.0;
+    }
+    return s;
+  };
+  const int jx = static_cast<int>(ix);
+  const int jz = static_cast<int>(iz);
+  bool wo[8];
+  const double eo[8] = {level_of(jx - 1, jz, wo[0]), level_of(jx - 1, jz + 1, wo[1]),
+                        level_of(jx + 2, jz, wo[2]), level_of(jx + 2, jz + 1, wo[3]),
+                        level_of(jx, jz - 1, wo[4]), level_of(jx + 1, jz - 1, wo[5]),
+                        level_of(jx, jz + 2, wo[6]), level_of(jx + 1, jz + 2, wo[7])};
+  const CentreSlope along_x[4] = {centre_slope(eo[0], wo[0], e[0], w[0], e[1], w[1]),
+                                  centre_slope(e[0], w[0], e[1], w[1], eo[2], wo[2]),
+                                  centre_slope(eo[1], wo[1], e[2], w[2], e[3], w[3]),
+                                  centre_slope(e[2], w[2], e[3], w[3], eo[3], wo[3])};
+  const CentreSlope along_z[4] = {centre_slope(eo[4], wo[4], e[0], w[0], e[2], w[2]),
+                                  centre_slope(eo[5], wo[5], e[1], w[1], e[3], w[3]),
+                                  centre_slope(e[0], w[0], e[2], w[2], eo[6], wo[6]),
+                                  centre_slope(e[1], w[1], e[3], w[3], eo[7], wo[7])};
+  const double weight[4] = {(1.0 - tx) * (1.0 - tz), tx * (1.0 - tz), (1.0 - tx) * tz, tx * tz};
+  const auto mean = [&weight](const CentreSlope* s, double facet) {
+    double sum = 0.0;
+    double acc = 0.0;
+    for (u32 n = 0; n < 4; ++n) {
+      sum += weight[n] * s[n].has;
+      acc += weight[n] * s[n].has * s[n].value;
+    }
+    return sum > 0.0 ? acc / sum : facet;
+  };
+  o.slope_x = mean(along_x, facet_x);
+  o.slope_z = mean(along_z, facet_z);
   o.surface = static_cast<double>(g.level_offset) + bilinear(level);
   o.depth = std::max(bilinear(level) - bilinear(bed), 0.0);
   return o;

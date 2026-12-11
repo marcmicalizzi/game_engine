@@ -1782,8 +1782,9 @@ float water_live_film(float depth) {
 // water's and never the bank's: a dry cell's bed taken into the surface drew the sheet on the
 // ground past the waterline, up to a cell wide and ending on the dry cells' centres (2026-12-09's
 // grey patch and bright line on the hollow, both the ground's own pixels by the ids capture of
-// 2026-12-10). `surface` is that patch, bilinear; `slope` its own derivative, the differences
-// across the cell pair `p` lies between; `depth` the surface over the state's bed, bilinear, never
+// 2026-12-10). `surface` is that patch, bilinear; `slope` the level's slope at the four centres,
+// interpolated (2026-12-11: one field across the cells, below); `depth` the surface over the
+// state's bed, bilinear, never
 // below nothing. `wet` false where none of the four holds water (nothing else is then read);
 // `inside` false off the grid's rectangle, where nothing is read.
 struct WaterLiveSample {
@@ -1806,6 +1807,38 @@ float water_live_carried(float bed, float park, float a, bool wa, float b, bool 
                          bool wd) {
   const float level = wa && wb ? (wd ? a + b - d : 0.5 * (a + b)) : (wa ? a : (wb ? b : d));
   return level > bed ? bed - min(level - bed, park) : level;
+}
+// A cell's level, bed plus depth, and whether it holds water, at cell (x, z) of the grid; a cell off
+// the grid is dry and nothing is read for it.
+float water_live_level_at(WaterLiveRecord g, int x, int z, out bool wet) {
+  wet = false;
+  if (x < 0 || z < 0 || x >= int(g.nx) || z >= int(g.ny)) return 0.0;
+  const uint k = uint(z) * g.nx + uint(x);
+  const float h = ((float*)g.state)[k];
+  wet = h > g.dry_depth_m;
+  return ((float*)g.bed)[k] + h;
+}
+// **The level's slope at a cell's centre along one axis** (R273, 2026-12-11), from the centre's
+// level `c` and its two neighbours' on the axis, `l` and `r`, each with whether it holds water: the
+// central difference where both neighbours are wet, one-sided from the centre where it and one
+// neighbour are, level where the centre alone is. `.y` is 1 where the centre has a slope and 0
+// where it has none, a dry centre without two wet neighbours on the axis: such a centre takes no
+// part in the pixel's mean, so a dry centre carries its wet neighbours' slope and never a level
+// one. A centre's slope is its own neighbourhood's alone, never the stencil's it is read from, so
+// the field the pixel interpolates is one field across every cell edge.
+float2 water_live_centre_slope(float l, bool wl, float c, bool wc, float r, bool wr, float cell) {
+  if (wl && wr) return float2((r - l) / (2.0 * cell), 1.0);
+  if (wc && wr) return float2((r - c) / cell, 1.0);
+  if (wc && wl) return float2((c - l) / cell, 1.0);
+  return float2(0.0, wc ? 1.0 : 0.0);
+}
+// The four corners' slopes on one axis (`v`, in the order 00, 10, 01, 11; `has` 1 where a corner
+// has one) weighed by `b`, the bilinear weights: their weighted mean over the corners that have
+// one, or `fallback` where none of the four has.
+float water_live_mean_slope(float4 v, float4 has, float4 b, float fallback) {
+  const float4 m = b * has;
+  const float sum = m.x + m.y + m.z + m.w;
+  return sum > 0.0 ? dot(m, v) / sum : fallback;
 }
 WaterLiveSample water_live_sample(WaterLiveRecord g, float2 p) {
   WaterLiveSample o;
@@ -1841,7 +1874,41 @@ WaterLiveSample water_live_sample(WaterLiveRecord g, float2 p) {
   if (!w10) e10 = water_live_carried(bed.y, g.park_m, wet_e.x, w00, wet_e.w, w11, wet_e.z, w01);
   if (!w01) e01 = water_live_carried(bed.z, g.park_m, wet_e.x, w00, wet_e.w, w11, wet_e.y, w10);
   if (!w11) e11 = water_live_carried(bed.w, g.park_m, wet_e.y, w10, wet_e.z, w01, wet_e.x, w00);
-  o.slope = float2(lerp(e10 - e00, e11 - e01, t.y), lerp(e01 - e00, e11 - e10, t.x)) / g.cell_m;
+  // **The slope, continuous across cells** (R273, 2026-12-11): the patch's own derivative is
+  // constant along a cell's axis and steps at every cell edge, which drew the hollow's run in flat
+  // bands a cell wide. The slope is the four centres' own slopes (`water_live_centre_slope`, from
+  // each centre's neighbours on the axis: the 4 x 4 block less its corners, 8 cells more than the
+  // four read above), interpolated by the bilinear weights over the centres that have one; the
+  // patch's derivative only where none of the four has. The ground's sheet, the live arm and the
+  // traced hit all read it here.
+  const int2 j = int2(i0);
+  bool wa, wb, wc, wd, we, wf, wg, wh;
+  const float ea = water_live_level_at(g, j.x - 1, j.y, wa);      // x - 1 of row 0
+  const float eb = water_live_level_at(g, j.x - 1, j.y + 1, wb);  // x - 1 of row 1
+  const float ec = water_live_level_at(g, j.x + 2, j.y, wc);      // x + 2 of row 0
+  const float ed = water_live_level_at(g, j.x + 2, j.y + 1, wd);  // x + 2 of row 1
+  const float ee = water_live_level_at(g, j.x, j.y - 1, we);      // z - 1 of column 0
+  const float ef = water_live_level_at(g, j.x + 1, j.y - 1, wf);  // z - 1 of column 1
+  const float eg = water_live_level_at(g, j.x, j.y + 2, wg);      // z + 2 of column 0
+  const float eh = water_live_level_at(g, j.x + 1, j.y + 2, wh);  // z + 2 of column 1
+  const float cm = g.cell_m;
+  const float2 x00 = water_live_centre_slope(ea, wa, wet_e.x, w00, wet_e.y, w10, cm);
+  const float2 x10 = water_live_centre_slope(wet_e.x, w00, wet_e.y, w10, ec, wc, cm);
+  const float2 x01 = water_live_centre_slope(eb, wb, wet_e.z, w01, wet_e.w, w11, cm);
+  const float2 x11 = water_live_centre_slope(wet_e.z, w01, wet_e.w, w11, ed, wd, cm);
+  const float2 z00 = water_live_centre_slope(ee, we, wet_e.x, w00, wet_e.z, w01, cm);
+  const float2 z10 = water_live_centre_slope(ef, wf, wet_e.y, w10, wet_e.w, w11, cm);
+  const float2 z01 = water_live_centre_slope(wet_e.x, w00, wet_e.z, w01, eg, wg, cm);
+  const float2 z11 = water_live_centre_slope(wet_e.y, w10, wet_e.w, w11, eh, wh, cm);
+  const float4 bw =
+      float4((1.0 - t.x) * (1.0 - t.y), t.x * (1.0 - t.y), (1.0 - t.x) * t.y, t.x * t.y);
+  const float2 facet =
+      float2(lerp(e10 - e00, e11 - e01, t.y), lerp(e01 - e00, e11 - e10, t.x)) / cm;
+  o.slope = float2(
+      water_live_mean_slope(float4(x00.x, x10.x, x01.x, x11.x), float4(x00.y, x10.y, x01.y, x11.y),
+                            bw, facet.x),
+      water_live_mean_slope(float4(z00.x, z10.x, z01.x, z11.x), float4(z00.y, z10.y, z01.y, z11.y),
+                            bw, facet.y));
   const float level = lerp(lerp(e00, e10, t.x), lerp(e01, e11, t.x), t.y);
   o.surface = g.level_offset + level;
   o.depth = max(level - lerp(lerp(bed.x, bed.y, t.x), lerp(bed.z, bed.w, t.x), t.y), 0.0);
