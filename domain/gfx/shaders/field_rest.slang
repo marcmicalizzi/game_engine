@@ -2,7 +2,9 @@
 // kind" and "The far field at rest"; gfx/flora_motion.h; R95, R152). No bindings and no entry
 // points: the three passes that read the block include this — the pool pass (deform.slang), which
 // poses a blade from it, and the pool's allocator (deform_alloc.slang) and the ray tracing chain's
-// records (clas_records.slang), which ask it whether an instance stands at rest.
+// records (clas_records.slang), which ask it whether an instance stands at rest. The cull pass
+// (cluster_cull.slang) includes it for the hand-off's keep alone (G285, below), which it shares
+// with the pool pass so the two can never disagree about a part.
 //
 // **Past the rest distance a field does not sway, and the frame builds nothing for it.** A blade's
 // share of the wind falls to zero over a band that ends `k_field_rest_margin_m` short of the
@@ -115,6 +117,64 @@ bool field_rests_at(uint64_t field, InstanceDesc instance) {
   if (instance.deform - block->field_first >= block->field_count) return false;
   const FloraFieldFrame frame = block[0];
   return field_rests(instance, instance_from_eye(instance, frame.eye), frame);
+}
+
+// ---- the hand-off's keep (G136, G272, G278; renderer.md, "The hand-off by distance") ------------
+//
+// **One copy, two readers** (G285; docs/experiments/sward-pairs-dropped-whole.md): the pool pass
+// (deform.slang, `field_vertex`) collapses every part the keep does not keep to its root, and the
+// cull pass (cluster_cull.slang, `field_pair_dropped`) leaves out a pair whose every part it would
+// collapse. Both call the functions below and nothing else, so the cull drops exactly what the
+// pool would collapse: the same blade hash, the same order stream, `handoff_keep` at the same
+// root's distance from the frame's eye and at the same clock.
+
+uint field_hash(uint x) {  // lowbias32, as flora_motion.cpp's hash32
+  x ^= x >> 16;
+  x *= 0x7feb352du;
+  x ^= x >> 15;
+  x *= 0x846ca68bu;
+  x ^= x >> 16;
+  return x;
+}
+
+// The instance's seed from its placement alone — its cell and its offset into it — so a whole read
+// and a streamed one, which place it at the same bits, give each blade the same phase.
+uint field_seed(InstanceDesc instance) {
+  uint h = field_hash(uint(instance.cell.x) * 0x9e3779b9u ^ asuint(instance.rows[0].w));
+  h = field_hash(h ^ (uint(instance.cell.z) * 0x85ebca6bu) ^ asuint(instance.rows[2].w));
+  return field_hash(h ^ asuint(instance.rows[1].w));
+}
+
+// The blade's own hash, from its root's bits (`blade.xyz`, mesh space, as the field part table
+// holds it) and its instance's seed: its phase in the pool pass, and its place in the keep's order.
+uint field_blade_hash(float4 blade, uint seed) {
+  return field_hash(field_hash(asuint(blade.x) * 0x9e3779b9u ^ asuint(blade.z)) ^ asuint(blade.y) ^
+                    seed);
+}
+
+// Whether the keep thins an instance at all: a hand-off role, or a band the density share or an
+// edge thins (G272, G278). Every other field instance keeps every part.
+bool field_keep_applies(InstanceDesc instance) {
+  return (instance.flags & k_instance_handoff_mask) != 0 || handoff_thinned(instance);
+}
+
+// Whether the pool pass poses a record's vertices as a field: its stages in `deform_main`'s order
+// (the terrain and the water stages come before the flora stage and return), the field bit, and a
+// part table, without which `field_vertex` returns every vertex at rest.
+bool field_posed(DeformDesc deform) {
+  if ((deform.stages & (k_deform_stage_terrain | k_deform_stage_water)) != 0) return false;
+  return (deform.stages & k_deform_stage_flora) != 0 &&
+         (deform.stages & k_deform_flora_field) != 0 && deform.joints != 0;
+}
+
+// Whether the part rooted at `blade.xyz` with hash `h` is kept: its order, an independent stream of
+// the hash, under `handoff_keep` at its root's distance from the frame's eye (`from_eye`, the
+// instance's translation from it) and its instance's age at the hand-off's clock `tick`.
+bool field_part_kept(InstanceDesc instance, float3 from_eye, uint tick, float4 blade, uint h) {
+  const float3 root_at = instance_point(instance, from_eye, blade.xyz);
+  const float keep = handoff_keep(instance, length(root_at), handoff_age(instance, tick), blade.xz);
+  const float order = float(field_hash(h ^ 0x68e31da4u) >> 8) * (1.0 / 16777216.0);
+  return order < keep;
 }
 
 #endif  // ENGINE_FIELD_REST_SLANG
