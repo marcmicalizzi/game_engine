@@ -397,6 +397,13 @@ tunables::Bool resolve_class_fold{
     "renderer.resolve.class_fold", false,
     "Under renderer.resolve.classes, each class's draw by a pipeline of its own compiled with the "
     "class as a constant, so what the class cannot reach is not in it; the same picture (R287)"};
+// R373 (docs/experiments/resolve-in-passes.md, "A class in a module of its own"): the same fold
+// made by slangc for the classes that have a module of their own.
+tunables::Bool resolve_class_module{
+    "renderer.resolve.class_module", false,
+    "Under renderer.resolve.class_fold, a class that has a module of its own (the sky and the "
+    "ground of the traced layered-ground and water variants, the class folded by slangc) is drawn "
+    "by that module's pipeline, every other class as the fold draws it; the same picture (R373)"};
 tunables::Bool shadow_sun_pass{
     "renderer.shadow.sun_pass", false,
     "The sun's shadow ray in a pass of its own before the resolve, a bit a pixel, which the "
@@ -1022,6 +1029,7 @@ u32 resolve_stop_word(u64 frame_index) noexcept {
 bool sun_pass_tunable() noexcept { return shadow_sun_pass.get(); }
 ResolveClassMode resolve_classes_tunable() noexcept { return resolve_classes.get(); }
 bool resolve_class_fold_tunable() noexcept { return resolve_class_fold.get(); }
+bool resolve_class_module_tunable() noexcept { return resolve_class_module.get(); }
 ResolveClassMode resolve_classes_tunable(u64 frame_index) noexcept {
   const ResolveClassMode mode = resolve_classes.get();
   if (mode != ResolveClassMode::Cycle) return mode;

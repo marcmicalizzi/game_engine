@@ -5349,6 +5349,17 @@ class by a pipeline of its own, the class a constant of it (bits 8 to 11 of
 `gfx::k_spec_resolve_diagnose`'s word), so the facts the class exit proved decide every branch
 that asks them at the driver's compile; the same picture, and seven pipelines of the scene's module
 where there was one ([the resolve in passes](../experiments/resolve-in-passes.md#what-holds-the-state-r287-2026-12-01)).
+`renderer.resolve.class_module` (R373, off, read with the pipelines and only under the fold) draws
+a class that has a module of its own by that module's pipeline and every other class as the fold
+draws it: the same fold made by slangc, the variant's source compiled with `RESOLVE_FOLD_CLASS`
+(the class plus one, answered by the one `resolve_class_folded`, so the two forms cannot drift), so
+the driver is handed the class's own small module and not the variant's whole one. Four modules
+today, the sky and the ground of the traced layered-ground variant with stochastic mesh materials
+(`rt_terrain_stochastic`, the forest's module without water) and of the traced water variant
+(`rt_water`), named by `resolve_class_module_name`; on any other variant the switch makes nothing. Off it asks for no such module, so none is loaded and no pipeline is made from one
+(the four are registered with the library and embedded in the binary); the same picture, held by
+`resolve classes: a class drawn by its own module draws the one draw's bytes` and the water
+module's basin case ([the measurement](../experiments/resolve-in-passes.md#a-class-in-a-module-of-its-own)).
 
 ## Frame passes
 

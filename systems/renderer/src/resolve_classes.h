@@ -25,6 +25,15 @@ namespace engine::renderer {
 // pipelines: the scene's own, and the same combination with no water.
 const char* resolve_module_name(bool shadows, bool water, bool terrain, bool stochastic) noexcept;
 
+// R373 (`renderer.resolve.class_module`): the module of a class of its own for a combination — the
+// variant's resolve with the class folded by slangc — or null where the class has none. Four today:
+// the sky and the ground of the traced layered-ground variant with stochastic mesh materials and of
+// the traced water variant.
+const char* resolve_class_module_name(bool shadows, bool water, bool terrain, bool stochastic,
+                                      u32 resolve_class) noexcept;
+// Their embedded SPIR-V into `library` (resolve_classes.cpp); a module is loaded on its first use.
+void add_resolve_class_modules(gfx::ShaderLibrary& library);
+
 // The sixteen resolve modules' embedded SPIR-V into `library` (early_pipelines.cpp): the renderer's
 // library and the early compile's (early_pipelines.h) hold the same bytes under the same names.
 void add_resolve_modules(gfx::ShaderLibrary& library);
@@ -72,7 +81,8 @@ struct ResolveClassPlan {
   gfx::PipelineHandle module;        // the scene's own resolve module, depth-equal
   gfx::PipelineHandle plain_module;  // the same combination without water, depth-equal
   // R287 (`renderer.resolve.class_fold`): where valid, the class drawn by `module` is drawn by its
-  // own pipeline instead, the class a constant of it; null handles leave `module`.
+  // own pipeline instead, the class a constant of it (R373: or the class's own module's pipeline,
+  // `renderer.resolve.class_module`); null handles leave `module`.
   const gfx::PipelineHandle* folded = nullptr;
 };
 

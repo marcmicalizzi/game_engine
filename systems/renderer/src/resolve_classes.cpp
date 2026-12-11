@@ -8,8 +8,41 @@
 #include <systems/renderer/scene_renderer.h>
 
 #include <cstring>
+#include <shaders/visibility_resolve_rt_terrain_stochastic_ground.spv.h>
+#include <shaders/visibility_resolve_rt_terrain_stochastic_sky.spv.h>
+#include <shaders/visibility_resolve_rt_water_ground.spv.h>
+#include <shaders/visibility_resolve_rt_water_sky.spv.h>
 
 namespace engine::renderer {
+
+// R373: two classes of two variants, a combination being the variant's four facts as
+// `resolve_module_name` reads them, both traced: the layered ground with stochastic mesh materials
+// and no water (the village's; the forest's module without water) and the water without the
+// layered ground or the stochastic define (`wind-street`'s, R287's stand-in).
+const char* resolve_class_module_name(bool shadows, bool water, bool terrain, bool stochastic,
+                                      u32 resolve_class) noexcept {
+  const bool ground_variant = terrain && stochastic && !water;
+  const bool water_variant = water && !terrain && !stochastic;
+  if (!shadows || !(ground_variant || water_variant)) return nullptr;
+  const bool sky = resolve_class == static_cast<u32>(gfx::ResolveClass::Sky);
+  const bool ground = resolve_class == static_cast<u32>(gfx::ResolveClass::Ground);
+  if (!sky && !ground) return nullptr;
+  if (ground_variant) {
+    return sky ? "visibility_resolve_rt_terrain_stochastic_sky"
+               : "visibility_resolve_rt_terrain_stochastic_ground";
+  }
+  return sky ? "visibility_resolve_rt_water_sky" : "visibility_resolve_rt_water_ground";
+}
+
+void add_resolve_class_modules(gfx::ShaderLibrary& library) {
+#define ENGINE_RESOLVE_CLASS_MODULE(name) \
+  library.add_embedded(#name, shaders::k_##name##_spirv, shaders::k_##name##_spirv_size)
+  ENGINE_RESOLVE_CLASS_MODULE(visibility_resolve_rt_terrain_stochastic_sky);
+  ENGINE_RESOLVE_CLASS_MODULE(visibility_resolve_rt_terrain_stochastic_ground);
+  ENGINE_RESOLVE_CLASS_MODULE(visibility_resolve_rt_water_sky);
+  ENGINE_RESOLVE_CLASS_MODULE(visibility_resolve_rt_water_ground);
+#undef ENGINE_RESOLVE_CLASS_MODULE
+}
 
 ResolveClassPlan plan_resolve_classes(const ResolveClassFrame& frame, gfx::PipelineHandle classify,
                                       gfx::PipelineHandle module,
@@ -162,12 +195,25 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
         if (!water && (gfx::k_resolve_class_water_mask & (1u << c)) != 0) continue;
         if (pipelines_.resolve_class_folded[f][c].valid()) continue;
         gfx::GraphicsPipelineDesc folded = desc;
-        folded.specialization = resolve_diagnosed(
-            spec, resolve_diagnose_ | ((c + 1u) << gfx::k_resolve_diagnose_class_shift));
+        // R373 (`renderer.resolve.class_module`): a class with a module of its own is drawn by
+        // it, the fold slangc's; off, no such module is asked for and nothing of it is loaded.
+        const char* own =
+            resolve_class_module_tunable()
+                ? resolve_class_module_name(resolved_.shadows, water, terrain, stochastic, c)
+                : nullptr;
+        if (own != nullptr) {
+          const gfx::Shader* own_module = shaders_.get(own, error);
+          if (own_module == nullptr) return false;
+          folded.vertex = folded.fragment = own_module->module;
+        } else {
+          folded.specialization = resolve_diagnosed(
+              spec, resolve_diagnose_ | ((c + 1u) << gfx::k_resolve_diagnose_class_shift));
+        }
         if (!gfx::create_graphics_pipeline(device, folded, pipelines_.resolve_class_folded[f][c],
                                            error)) {
           return false;
         }
+        if (own != nullptr && f == 0) resolve_classes_own_module_ |= 1u << c;
       }
     } else if (!pipelines_.resolve_class[f].valid() &&
                !gfx::create_graphics_pipeline(device, desc, pipelines_.resolve_class[f], error)) {
@@ -186,7 +232,8 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
                                                                          : "cycle"),
                   log::field("water", water), log::field("plain_module", plain != nullptr),
                   log::field("linear", linear),
-                  log::field("class_fold", resolve_class_fold_tunable()));  // R287
+                  log::field("class_fold", resolve_class_fold_tunable()),   // R287
+                  log::field("own_modules", resolve_classes_own_module_));  // R373
   return batch.end(error);
 }
 

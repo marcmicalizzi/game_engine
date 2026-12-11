@@ -711,3 +711,42 @@ R297's "To read a rung again" holds the scene, the command and the reading. The 
 - **The wide frame** ([R288](../roadmap.md)): the half pass's sides kept beside the sun pass.
 - **The `perturbs` list** (above): one predicate shared with the resolve.
 - **Not read**: Laine, Karras and Aila's own measurements (the abstract only).
+
+## A class in a module of its own
+
+R373, batch 91 (2026-12-10). **What it asks.** R287's fold makes a class's pipeline from the variant's whole module with the class in bits 8 to 11 of constant 283, so the fold is the driver's: on `wind-street` each surface class compiled cold in 57.0 to 57.3 s and the sky in 33.4 s, against the one draw's 116.0 s, every one at 168 registers ([above](#by-class-a-pipeline-a-class-the-class-a-constant)). The owner's direction of 2026-12-10 is small specialised shaders, with targets for the baseline: no single pipeline over about 5 s cold at the driver from SPIR-V, a scene's whole list cold in under 60 s on eight cores, a warm start under a second. What had not been measured is the same fold made by slangc, so the driver is handed a small module. This section measures that difference, contained, and nothing else; slangc's own seconds and peak are reported beside it and are not the benchmark (the measured compile is the driver's, from SPIR-V).
+
+**What was built.** One definition of the fold, two ways to answer it: `resolve_class_folded()` (`visibility_resolve.slang`) returns `RESOLVE_FOLD_CLASS` (the class plus one) where the module is compiled with that define and the constant's bits where it is not, and every fold of R287 asks it and nothing else, so the two forms cannot drift. Four wrapper modules, each `LARGE_FUNCTION_SOURCES` beside the sixteen: `visibility_resolve_rt_terrain_stochastic_sky` and `_ground` (the traced layered-ground variant with stochastic mesh materials and no water, which the contained scene draws, and which is the forest's module without water), `visibility_resolve_rt_water_sky` and `_ground` (the traced water variant `wind-street` draws, R287's stand-in). `renderer.resolve.class_module` (off), read with the pipelines and only under `renderer.resolve.class_fold`, draws a class that has a module of its own by that module's pipeline (`resolve_class_module_name`) and every other class by the constant's; off it asks for no such module, so none is loaded and no pipeline is made from one. Held by `resolve classes: a class drawn by its own module draws the one draw's bytes` (a layered ground under a sky with a stochastic plane beside it, the switch's draw against the one draw's colour, ids and depth, both classes holding pixels, and the switch off making no pipeline from any of the four) and the water module's basin case (a third renderer under the switch, its colour and ids the one draw's at the four poses).
+
+### What slangc hands the driver
+
+Built in `msvc-release` and `msvc-debug` on 2026-12-11 (each module's `<stem>.cost` and SPIR-V in the build tree; the four rows are in `cmake/shader-costs.txt`, all under the heavy line). The fold made by slangc removes what the class cannot reach before the driver sees a byte, and how much that is depends on the class:
+
+| module | SPIR-V | of its variant's | slangc peak | slangc seconds |
+|---|---:|---:|---:|---:|
+| `visibility_resolve_rt_terrain_stochastic` (the variant whole) | 1,298,208 B | | 637 MiB | 10.4 |
+| its sky, `_sky` | 106,916 B | 8.2 % | 639 MiB | 7.1 |
+| its ground, `_ground` | 1,276,884 B | 98.4 % | 637 MiB | 10.4 |
+| `visibility_resolve_rt_water` (the variant whole) | 4,632,152 B | | 1,285 MiB | 47.3 |
+| its sky, `_sky` | 784,004 B | 16.9 % | 1,285 MiB | 29.1 |
+| its ground, `_ground` | 3,945,840 B | 85.2 % | 1,285 MiB | 42.6 |
+
+- **The sky without water is small already**: 107 KB of SPIR-V, under the few hundred kilobytes the row set as the mark, so the sky's fold was not completed further (nothing a surface needs was found standing in it by size, and no commit of that kind was made).
+- **The ground is nearly its whole variant**: the layered ground is where the variant's code is, so a module of the ground class hands the driver 98 % of what the one draw's module does. A small module for the ground needs the ground's own terms cut, not the class fold.
+- **slangc's peak is the variant's, not the class's**: it inlines the whole resolve before the fold's dead code goes, so a module of a class costs the build what its variant costs (the seconds fall with the module, the memory does not).
+- **The gates' weight** (for R296): the sky of the water variant is 784 KB against 107 KB without water, about 0.68 MB of SPIR-V that is the open sea and the wet ground asked of a sky pixel; the two variants also differ in the layered ground and the stochastic define, which a sky pixel never reaches, so the difference is the water tier's to within what those leave in the sky's prologue. The ground of the water variant keeps 85 % of its variant.
+- **What the binary carries**: the four modules embed 6,113,644 bytes of SPIR-V in every binary that links the renderer, loaded only under the switch.
+
+### The bytes, and the cases
+
+**C held: the module draws the constant's picture to the byte** (2026-12-11, `msvc-release`, the village's path, five frames at 1280 × 720, `--raster rt --shadows rt`, one binary and one derived-data root). Under `renderer.resolve.class_mask` the sky by its module and by the constant captured the same bytes, and so did the ground (the module's flights logging `own_modules=5`, the constant's 0); the whole frame with the switch on captured the bytes of `renderer.resolve.classes=off`. The cases: `resolve classes: a class drawn by its own module draws the one draw's bytes` passed on the RTX 5090 (55 s in `msvc-debug`; traced shadows with both modules made, and the fold's draw without them) and on the baseline tier's device (`ENGINE_GFX_TEST_DEVICE=titanxp`: no ray queries, so no own module and the fold's bytes held); the water module's basin case passed on both, its third renderer drawing the water variant's sky and ground by their own modules at the one draw's colour and ids at all four poses. With the switch left off in the case's loop it fails where it should (`own_modules` 0 against 5) and nowhere else.
+
+**The village is thin in both classes.** Its census at the path's first pose, 1280 × 720: sky 51,430 pixels (5.6 %), ground 119,311 (12.9 %), the rigid class 750,818 (81 %). Neither reaches the fifth of the frame the row asked for. The bytes and the compile do not depend on the cover; B's milliseconds do, and a scene that draws `rt_terrain_stochastic` with more sky and ground (or the modules made for the variant a fuller scene draws) is B's to choose.
+
+### What is owed
+
+**No cold compile and no frame time has been read** (A and B). The card was the coordinator's until after midnight, and from 01:21 to about 03:00 the machine's GPU lock was held by another row's runaway driver compile, with about 1 GB of free physical memory beside it; after it, the card was shared with other rows' flights and captures, and A and B are read only on a quiet machine. Owed, each a flight of the chain in the local folder under `coordinator/b91/R373/scripts` (`chain.ps1 -Only <regex>`, every flight under its own lock, offscreen, a stop file between flights):
+
+1. **A, the driver's cold compile** (`-Only '^A-v-'`, then `'^T-v-'`): `gfx.pipelines.threads=1`, the engine's pipeline cache off and the driver's disk cache off with its path an empty directory of the run's own, three cold runs a form interleaved, `ENGINE_PIPELINE_STATISTICS=1`; cold is known by every creation's `from_cache=false` and three runs within their spread. Then the list together at the default thread count.
+2. **B, the class's draw alone** (`-Only '^B-'`): 3840 × 2160, `--raster rt --shadows rt` at the owner's settings, the village's path, A B A B A B, `--wait-quiet`, the recorded `machine_state` quoted.
+3. The water variant's A on `wind-street` (`-Only '^A-w-'`).

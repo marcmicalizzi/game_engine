@@ -7,11 +7,15 @@
 
 #include "test_device.h"
 
+#include <core/containers/vector.h>
 #include <core/math/math.h>
 #include <core/math/world.h>
 #include <domain/gfx/device.h>
+#include <domain/gfx/pipeline_batch.h>
 #include <domain/gfx/resolve_classes.h>
 #include <domain/scene_gen/scene_gen.h>
+#include <foundation/image/png.h>
+#include <foundation/io/vfs.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/frame_pass.h>
@@ -21,8 +25,13 @@
 #include <systems/renderer/settings.h>
 
 #include <doctest/doctest.h>
+#include <test_temp_dir.h>
 
+#include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <string>
+#include <vector>
 
 using namespace engine;
 using namespace engine::renderer;
@@ -140,6 +149,49 @@ u32 pixels_apart(const CapturedFrame& a, const CapturedFrame& b) {
 }
 
 bool null_pass(const FramePassContext&, void*, std::string*) { return true; }
+
+// R373: a unit plane whose one material asks for stochastic sampling (the glTF's `extras`, as
+// imported_stochastic_tests.cpp writes it), its base colour a 4x4 noise image beside it: a scene
+// that holds it draws with the `_stochastic` variant of its combination.
+bool write_stochastic_plane(const std::string& dir) {
+  std::filesystem::create_directories(dir);
+  std::vector<u8> bin;
+  const f32 floats[32] = {-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0, 0, 0, 1, 0,
+                          0,  1,  0, 0, 1,  0, 0, 1, 0, 1,  1, 1, 1, 0, 0, 0};
+  for (const f32 v : floats) {
+    u32 bits = 0;
+    std::memcpy(&bits, &v, 4);
+    for (u32 i = 0; i < 4; ++i)
+      bin.push_back(static_cast<u8>((bits >> (8 * i)) & 0xffu));
+  }
+  const u8 indices[12] = {0, 0, 1, 0, 2, 0, 0, 0, 2, 0, 3, 0};
+  bin.insert(bin.end(), indices, indices + 12);
+  std::ofstream(dir + "/plane.bin", std::ios::binary)
+      .write(reinterpret_cast<const char*>(bin.data()), static_cast<std::streamsize>(bin.size()));
+  u8 rgba[4 * 4 * 4];
+  for (u32 i = 0; i < 64; ++i)
+    rgba[i] = (i & 3u) == 3u ? 255 : static_cast<u8>(60 + (i * 97u) % 150u);
+  if (image::write_png(dir + "/image.png", 4, 4, 4, rgba) != io::Status::Ok) return false;
+  const std::string json =
+      "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
+      "\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,"
+      "\"NORMAL\":1,\"TEXCOORD_0\":2},\"indices\":3,\"material\":0}]}],"
+      "\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":0},"
+      "\"metallicFactor\":0,\"roughnessFactor\":1},\"extras\":{\"sampling\":\"stochastic\"}}],"
+      "\"textures\":[{\"source\":0}],\"images\":[{\"uri\":\"image.png\"}],\"accessors\":["
+      "{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\","
+      "\"min\":[-1,-1,0],\"max\":[1,1,0]},"
+      "{\"bufferView\":1,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"},"
+      "{\"bufferView\":2,\"componentType\":5126,\"count\":4,\"type\":\"VEC2\"},"
+      "{\"bufferView\":3,\"componentType\":5123,\"count\":6,\"type\":\"SCALAR\"}],"
+      "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":48},"
+      "{\"buffer\":0,\"byteOffset\":48,\"byteLength\":48},"
+      "{\"buffer\":0,\"byteOffset\":96,\"byteLength\":32},"
+      "{\"buffer\":0,\"byteOffset\":128,\"byteLength\":12}],"
+      "\"buffers\":[{\"uri\":\"plane.bin\",\"byteLength\":140}]}";
+  std::ofstream(dir + "/plane.gltf", std::ios::binary) << json;
+  return std::filesystem::exists(dir + "/plane.gltf");
+}
 
 constexpr u32 bit(gfx::ResolveClass c) { return 1u << static_cast<u32>(c); }
 
@@ -368,6 +420,135 @@ TEST_CASE("resolve classes: each class by a pipeline of its own draws the one dr
   Rig rig;
   REQUIRE_MESSAGE(rig.build(gpu.device, true, ShadowMode::Off), rig.error);
   CHECK(rig.renderer.resolve_classes_folded() == 0);
+}
+
+// R373 (`renderer.resolve.class_module`): under the fold, the sky and the ground of the traced
+// layered-ground variant with stochastic mesh materials drawn by modules of their own (the class
+// folded by slangc, visibility_resolve_rt_terrain_stochastic_sky.slang and _ground) and every
+// other class as the fold draws it: the one draw's bytes on a layered ground under a sky, on each
+// tier the classes run on. Only the traced variant has modules of its own, so without traced
+// shadows the switch makes none and the case holds the fold's draw; off, nothing is made from
+// such a module. The water variant's two are held by the water module's basin case.
+TEST_CASE("resolve classes: a class drawn by its own module draws the one draw's bytes") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const test::TempDir tmp("resolve_class_module");
+  const std::string colour = tmp.file("ground.png");
+  {
+    const u8 pixel[] = {120, 96, 64, 255};
+    REQUIRE(image::write_png(colour, 1, 1, 4, pixel) == io::Status::Ok);
+  }
+  const std::string plane = tmp.file("plane");
+  REQUIRE(write_stochastic_plane(plane));
+  // A layered ground of 64 m with one layer, under a sky: the eye 3 m over it, towards the
+  // horizon, sees the ground and, past its edge, the sky. A plane edge-on to the eye at the origin
+  // whose material asks for stochastic sampling makes the scene's variant the one with the
+  // stochastic define (built textures, so through a derived-data root in the scratch directory).
+  const auto ground_scene = [&](SceneDesc& desc) {
+    desc.meshes.push_back("");
+    desc.meshes.push_back(plane + "/plane.gltf");
+    desc.terrain.enabled = true;
+    desc.terrain.size = 33;
+    desc.terrain.extent = 64;
+    desc.terrain.dune_height = 0.4f;
+    desc.terrain.materials.emplace();
+    scene::TerrainMaterialLayer layer;
+    layer.name = "ground";
+    layer.base_color = colour;
+    desc.terrain.materials->layers.push_back(layer);
+    desc.cache = true;
+    desc.ddc = tmp.file("ddc");
+    scene::Sky entry;
+    entry.latitude_deg = 31.1f;
+    entry.day_of_year = 100.0f;
+    entry.turbidity = 1.6f;
+    desc.sky = entry;
+  };
+  const auto build = [&](Rig& rig, ShadowMode shadows) {
+    SceneDesc desc;
+    ground_scene(desc);
+    if (!load_scene(desc, rig.data, rig.error)) return false;
+    RenderSettings settings;
+    settings.shadows = shadows;
+    resolve_settings(settings, gpu.device.features(), &rig.data, rig.resolved);
+    if (check_availability(rig.resolved, gpu.device.features()) != RenderAvailability::Ok) {
+      rig.error = "unavailable";
+      return false;
+    }
+    if (!rig.scene.create(gpu.device, rig.data, rig.resolved, &rig.error)) return false;
+    SceneRenderer::Desc rd;
+    rd.width = k_width;
+    rd.height = k_height;
+    return rig.renderer.create(gpu.device, rig.scene, rig.resolved, rd, &rig.error);
+  };
+  constexpr u32 k_five = gfx::k_resolve_class_all & ~gfx::k_resolve_class_water_mask;
+  constexpr u32 k_own = bit(gfx::ResolveClass::Sky) | bit(gfx::ResolveClass::Ground);
+  const bool traced = gpu.device.features().ray_query;
+  const ShadowMode modes[2] = {ShadowMode::Off, ShadowMode::RayTraced};
+  for (const ShadowMode shadows : modes) {
+    if (shadows == ShadowMode::RayTraced && !traced) {
+      MESSAGE("traced shadows skipped: no ray queries on " << gpu.device.adapter().name);
+      continue;
+    }
+    CAPTURE(static_cast<u32>(shadows));
+    ScopedTunable mode("renderer.resolve.classes", "cycle");
+    ScopedTunable fold("renderer.resolve.class_fold", "true");
+    ScopedTunable own("renderer.resolve.class_module", "true");
+    Rig rig;
+    REQUIRE_MESSAGE(build(rig, shadows), rig.error);
+    REQUIRE(rig.scene.has_terrain_materials());
+    REQUIRE(rig.scene.has_stochastic_materials());
+    REQUIRE_FALSE(rig.scene.has_water());
+    CHECK(rig.renderer.resolve_classes_folded() == k_five);
+    CHECK(rig.renderer.resolve_classes_own_module() ==
+          (shadows == ShadowMode::RayTraced ? k_own : 0u));
+    mode.set("off");
+    CapturedFrame one;
+    REQUIRE_MESSAGE(shoot(rig, one), rig.error);
+    CHECK(rig.renderer.resolve_classes_drawn() == 0);
+    mode.set("draws");
+    CapturedFrame owned;
+    REQUIRE_MESSAGE(shoot(rig, owned), rig.error);
+    CHECK(rig.renderer.resolve_classes_drawn() == k_five);
+    REQUIRE(owned.color.size() == one.color.size());
+    CHECK(pixels_apart(owned, one) == 0);
+    CHECK(owned.color == one.color);
+    CHECK(owned.ids == one.ids);
+    CHECK(owned.depth == one.depth);
+    // Both classes that have a module of their own hold pixels, so both modules drew.
+    SceneRenderer::ResolveClassCensus census;
+    REQUIRE_MESSAGE(rig.renderer.resolve_class_census(census, &rig.error), rig.error);
+    CHECK(census.unclassed == 0);
+    CHECK(census.pixels[static_cast<u32>(gfx::ResolveClass::Sky)] > 1000);
+    CHECK(census.pixels[static_cast<u32>(gfx::ResolveClass::Ground)] > 1000);
+  }
+  // Off by default: the fold alone asks for no class's own module, and the device made no
+  // pipeline from one.
+  ScopedTunable mode("renderer.resolve.classes", "draws");
+  ScopedTunable fold("renderer.resolve.class_fold", "true");
+  Vector<gfx::PipelineCreation> creations;
+  gfx::pipeline_creations(gpu.device, creations);
+  const usize before = creations.size();
+  Rig rig;
+  REQUIRE_MESSAGE(build(rig, traced ? ShadowMode::RayTraced : ShadowMode::Off), rig.error);
+  CHECK(rig.renderer.resolve_classes_folded() == k_five);
+  CHECK(rig.renderer.resolve_classes_own_module() == 0);
+  creations.clear();
+  gfx::pipeline_creations(gpu.device, creations);
+  REQUIRE(creations.size() > before);
+  const std::string own_modules[4] = {"visibility_resolve_rt_terrain_stochastic_sky",
+                                      "visibility_resolve_rt_terrain_stochastic_ground",
+                                      "visibility_resolve_rt_water_sky",
+                                      "visibility_resolve_rt_water_ground"};
+  u32 from_own = 0;
+  for (u32 i = static_cast<u32>(before); i < creations.size(); ++i) {
+    for (const std::string& name : own_modules)
+      from_own += creations[i].shader == name ? 1u : 0u;
+  }
+  CHECK(from_own == 0);
 }
 
 TEST_CASE("resolve classes: every class has its own exact depth, and none is 0 or 1") {

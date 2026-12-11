@@ -714,6 +714,9 @@ ResolveClassMode resolve_classes_tunable(u64 frame_index) noexcept;
 // R287: `renderer.resolve.class_fold` (false): each class's draw by a pipeline of its own, the
 // class a constant of it (`gfx::k_resolve_diagnose_class_shift`); the same picture.
 bool resolve_class_fold_tunable() noexcept;
+// R373: `renderer.resolve.class_module` (false): under the fold, a class that has a module of its
+// own (the class folded by slangc, `resolve_class_module_name`) is drawn by that module's pipeline.
+bool resolve_class_module_tunable() noexcept;
 // The split's measurement switches, never defaults (R151;
 // docs/experiments/resolve-by-class-2026-11-12.md): `renderer.resolve.class_mask` (127, every
 // class), the classes a frame draws — a class left out keeps the clear, so a flight under one bit

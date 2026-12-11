@@ -1090,6 +1090,9 @@ class SceneRenderer {
   // R287: the classes with a pipeline of their own for the frame's target
   // (`renderer.resolve.class_fold`, made with the renderer), a gfx::ResolveClass bit each.
   u32 resolve_classes_folded() const noexcept;
+  // R373: of them, the classes whose pipeline is their own module's
+  // (`renderer.resolve.class_module`, made with the renderer): 0 with the switch off.
+  u32 resolve_classes_own_module() const noexcept { return resolve_classes_own_module_; }
   // How many pixels of the target the last frame's classify pass gave each class, read back from
   // its depth image (a blocking copy: a test's and a measurement's, never a frame's). False when
   // the last frame drew no classes. `unclassed` counts pixels holding no class's depth: none, in a
@@ -1559,6 +1562,7 @@ class SceneRenderer {
   // without water; 0 for the one fullscreen draw.
   u32 resolve_classes_drawn_ = 0;
   u32 resolve_classes_plain_ = 0;
+  u32 resolve_classes_own_module_ = 0;  // R373
   bool create_linear_target(std::string* error);
   void destroy_linear_target() noexcept;
   // **The overlay's UI layer on an HDR target** (overlay.h, renderer.md "The overlay"): the

@@ -273,7 +273,17 @@ static const uint k_diagnose_water = 128u;
 // neighbours (every gradient is the triangle's, material.slang), so the facts the exit proved may be
 // taken as constants and what the class cannot reach is dead before the driver allocates.
 static const uint k_diagnose_class_shift = 8u;
-uint resolve_class_folded() { return (k_resolve_diagnose >> k_diagnose_class_shift) & 15u; }
+// R373: a class's own module (visibility_resolve_rt_terrain_stochastic_sky.slang and its three
+// siblings) is this source with RESOLVE_FOLD_CLASS defined to the class plus one, so the fold is
+// slangc's and the driver is handed the small module; without it the class is the constant's, as
+// above. One answer either way: every fold below asks this function and nothing else.
+uint resolve_class_folded() {
+#ifdef RESOLVE_FOLD_CLASS
+  return RESOLVE_FOLD_CLASS;
+#else
+  return (k_resolve_diagnose >> k_diagnose_class_shift) & 15u;
+#endif
+}
 // R316's terms (docs/experiments/resolve-in-passes.md, "Each term timed out"), measurement bits like
 // R287's, a wrong picture each: the layered ground alone (the root's own maps kept), foliage's
 // optics, the bounce's read (the hemisphere stays the stand-in's), the sky's terms in the main path.
