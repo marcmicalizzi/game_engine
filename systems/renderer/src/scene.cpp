@@ -769,7 +769,9 @@ void adopt_container(geometry::ClusterFileData& container_data, const std::strin
     out.part_material.push_back(-1);
   }
   // Relative image paths belong to the mesh the container was built from; a container that
-  // does not name one resolves them beside itself.
+  // does not name one resolves them beside itself. A glTF's cache hit sets them beside the glTF
+  // it was asked for instead (`load_source_mesh`, F27): the entry is shared by every file of the
+  // same bytes, and names only the first.
   out.image_dir = std::string(io::parent_path(container_data.source_path.empty()
                                                   ? std::string_view(container)
                                                   : std::string_view(container_data.source_path)));
@@ -1163,10 +1165,16 @@ bool load_source_mesh(const std::string& path, const SceneDesc& desc, u64 expect
     // were built (an older engine-view, a cache that lost them, `engine-content build` without
     // `--cache`): the load's texture pass builds whatever of them is missing and trusts the rest.
     adopt_container(container_data, container, desc, out, lod, pages);
-    // A glTF's cache entry: its own materials are the file's, and a default the build appended
-    // after them is not one a scene's `Mesh.sampling` names (T150), as on the miss.
-    if (!cache_path.empty())
+    if (!cache_path.empty()) {
+      // A glTF's cache entry: its own materials are the file's, and a default the build appended
+      // after them is not one a scene's `Mesh.sampling` names (T150), as on the miss.
       out.file_materials = std::min<u32>(gltf_materials, out.data.materials.size());
+      // **Its images are beside this glTF, not beside the one that wrote the entry** (F27). The key
+      // covers the file's bytes and its buffers' and never an image named by path (assets.md,
+      // "Source hash"), so a byte-identical glTF in another folder hits the same entry, whose
+      // `source_path` names the first; the miss reads them beside `path`, and so does the hit.
+      out.image_dir = std::string(io::parent_path(path));
+    }
     return true;
   }
   ENGINE_STARTUP_STAGE("mesh build");  // a miss: the import, the repairs, the DAG, the write
