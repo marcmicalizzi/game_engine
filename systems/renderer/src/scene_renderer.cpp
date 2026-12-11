@@ -3734,6 +3734,20 @@ gfx::RgBuffer add_trail_upload(gfx::RenderGraph& graph, GpuScene& scene) {
   return cells;
 }
 
+// **The pairs the keep drops whole** (G285; renderer.md, "The hand-off by distance";
+// `gfx::CullParams::field_cut`): a camera view's blocks carry the deform records and the motion
+// records the pool pass reads, so the cull leaves out a field pair every part of which the pool
+// pass would collapse. Only in a frame whose pool pass poses the field — the pass on (`deform`),
+// the field's records and a field block (`flora`, the frame's part-pose region, which the pool pass
+// keeps every part without) — and only while the renderer's switch is on, which a test clears to
+// draw the same frame without the cut. A cascade's block never: it may draw an entry at rest.
+void set_field_cut(gfx::CullParams& cull, bool on, u64 deform, u64 motion, u64 flora) noexcept {
+  const bool cut = on && deform != 0 && motion != 0 && flora != 0;
+  cull.field_cut = cut ? 1u : 0u;
+  cull.field_deform = cut ? deform : 0u;
+  cull.field_motion = cut ? motion : 0u;
+}
+
 }  // namespace
 
 // R347's run-time word (`ResolveParams::light_cap_rays`' upper half, `gfx::hit_lamps_word`): the
@@ -4525,6 +4539,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     cull.run_capacity = run_length;
     cull.run_drops = scene.visible.address + scene.run_drops_offset();
     scene.set_sway_lod(slot, cull);  // the cut is the calm one in a gale (R206)
+    set_field_cut(cull, field_cut_ && resolved_.deform_pass, deform_table_address,
+                  scene.flora_motion_address(), flora_table);  // the pairs dropped whole (G285)
     // A pair's instance in one load (W6), under `renderer.cull.pair_table`; 0 searches, as main.
     cull.pairs = cull_table ? scene.pair_table.address : 0;
     cull.terrain = terrain_table;

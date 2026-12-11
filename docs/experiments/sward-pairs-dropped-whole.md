@@ -51,27 +51,87 @@ cook). The scratch build's third mode, an edge's pairs
 dropped by their rest sphere alone, was not flown: whether such a test reaches the same pairs is not
 known.
 
-## The cut the count releases (designed, nothing built)
+## The cut (written 2026-12-11, not yet compiled or run)
 
-In `cluster_cull.slang`, after `handoff_outside`, a pair of a deformed instance with a hand-off role or
-a thinned band whose deform record poses it as a field leaves the cut when the keep drops every part
-its cluster holds. To be exact the test must be `deform.slang`'s keep and nothing near it: the same
-blade hash and order stream, `handoff_keep` at the same root distance, computed from the **frame's**
-eye as the pool pass computes it (`FloraFieldFrame::eye`, not a view's camera, so a second view or a
-shadow cascade's run drops what the pool would collapse and nothing else) and at the pool's clock for
-the age. Then the pool, the rasterizers, the ray path and the shadow casters all lose a pair that
-each of them met only as triangles of no area, and the traced picture still matches the rasterized
-cut word for word. A geometric test on the cluster's rest sphere is not exact: a cluster can hold a
-blade's upper vertices without its root, so the sphere does not bound the roots, and a sphere test
-needs a margin of the mesh's longest part, which the cull pass does not have. The exact test costs a
-loop over the cluster's vertices (up to 64 motion records and joint loads) on every thinned pair; that
-is why the count, which is the same loop, also says what the test costs in the `cull` zone. A case
-in a test file of its own would hold identical visibility buffers with and without the cut on both
-tiers. The cull pass reads two addresses it does not have today, the frame's deform records and the
-meshes' motion records: `gfx::CullParams` grows by them (the scratch build took 32 bytes, 1,856 to
-1,888), so its size-table pin moves and the cases that pin the block run.
+**What it is.** In `cluster_cull.slang`, right after `handoff_outside`, `field_pair_dropped` leaves
+out a pair of a field instance the keep thins (a hand-off role, or a band the density share or an
+edge thins) when the keep drops every part its cluster holds. A geometric test on the cluster's rest
+sphere was not taken: a cluster can hold a blade's upper vertices without its root, so the sphere
+does not bound the roots, and a sphere test needs a margin of the mesh's longest part, which the cull
+pass does not have. The test is the exact one, a loop over the cluster's vertices.
 
-The cut is G285's next step: the test above in the cull pass behind nothing (it changes no picture,
-and a scene with no thinned sward pays one test of an instance's role and band a pair), the
-case, the cull module's compile and the pipeline's registers before and after, the renderer's cull
-and sward cases on both tiers, and the meadow before and after in three interleaved pairs.
+**It is the pool pass's keep, not a copy of it.** The blade hash, the instance's seed, the order
+stream and the comparison with `handoff_keep` moved out of `deform.slang` into `field_rest.slang`
+(`field_hash`, `field_seed`, `field_blade_hash`, `field_part_kept`, with `field_keep_applies` for
+the role-or-band test and `field_posed` for the record), which the pool pass already included and
+the cull pass now includes, and both passes call them. The pool pass computes the same operations
+in the same order as before, so its pictures move by nothing. What the cull pass hands the keep is
+what the pool pass hands it:
+
+- **The eye.** The pool pass measures a root from `FloraFieldFrame::eye`; the cull pass from
+  `CullParams::eye`. Both are the frame's origin, `gfx::frame_eye(frame_eye(frame.camera))`, written
+  in `SceneRenderer::record_frame` (the field block through `GpuScene::flora_frame`), and
+  `instance_from_eye` reads only the cell, the local and the residual, not the `masks` word the
+  cull's copy also carries. A view's camera (`CullParams::camera`) is not read, so a second view
+  drops what the pool would collapse for every view and nothing else.
+- **The clock.** The pool pass reads the field block's `push.w`, the cull pass `handoff_tick`; both
+  are `GpuScene::handoff_tick()`, read after `flora_frame` has advanced the frame count, in the same
+  frame.
+- **The record and the parts.** The cull pass reads the same deform table the pool pass is handed
+  (`deform_table_address`, final before the views' blocks are filled) and the same motion records
+  (`GpuScene::flora_motion_address`), at the same vertex (`cluster.vertex_offset + i`). A vertex
+  whose record names no part of the table stays at rest in the pool pass, so it keeps the pair; a
+  record the pool pass does not pose as a field (`field_posed`: the terrain and water stages come
+  first, the field bit, a part table) keeps every pair.
+- **When the pool pass poses at all.** The renderer sets the cut (`set_field_cut`) only in a frame
+  whose pool pass runs (`ResolvedSettings::deform_pass`) with a field block (`flora_table`): without
+  one, `field_vertex` returns every vertex at rest.
+
+The loop asks a part once per run of its vertices in the cluster (a part's vertices are adjacent and
+all read its root), so a finest cluster of about 19 blades is about 19 evaluations, not 64.
+
+**Why nothing drawn changes**, from the code:
+
+- **The visible list's runs.** A dropped pair takes no entry in the hardware or the software run,
+  so no pool block; with the cut off, its entry's block held every vertex at its part's root
+  (`field_vertex`), so its triangles had no area and no rasterizer covered a pixel with them. The
+  occlusion pass's flags do not mark it, which moves it between the two passes and nothing else: a
+  pair of no area wrote no depth to the Hi-Z either way.
+- **The ray path.** The records the chain builds come from the same runs; a dropped pair's cluster
+  structure was triangles of no area that no ray meets, so the traced picture keeps its relation to
+  the rasterized cut.
+- **The casters.** The cut runs before the frustum, cone and caster-volume tests, so a pair it drops
+  is neither drawn nor a caster. A camera block's caster run is given pool blocks and deformed like a
+  drawn run (renderer.md, "Shadows"), so the caster such a pair would have been was triangles of no
+  area too; G269's near-field casters are entries of the same kind.
+- **A second view.** The test reads the frame's eye, never the view's, and the pool pass poses an
+  entry once whatever view appended it.
+- **A shadow cascade's run.** Left whole: the renderer sets `field_cut` on camera blocks only and
+  the shader refuses it on a cascade's block, because a cascade may draw an entry at its rest pose
+  (`deform_alloc.slang`, `entry_need`: the caster policy's `k_instance_shadow_rest`, the rest
+  distance, the cascade's texel), every part shown.
+- **A field at rest** (R152) is never cut: `field_rests` is false for a thinned instance and a near
+  form, and a far form at rest stands past its band's end, where its keep is one.
+
+**Where the picture can still differ: the pool's budget.** An entry the pool had no room for draws
+its rest pose, every part. Without the cut such a pair's parts showed whole when the budget ran out;
+with it the pair is gone, and the entries it no longer takes leave room for others. Both are
+overflow, which the frame counts (`DeformAlloc`'s overflow words), and the cut moves it towards what
+the frame means. A streamed scene's page requests are the same kind: a dropped pair asks for no page,
+as a pair `handoff_outside` drops does not.
+
+**What it costs when it does nothing.** A pair of an instance with no role and no thinned band pays
+the block's `field_cut` and `cascade` words, which every thread of the dispatch reads alike, and one
+test of the instance's flags and band, which the pass has loaded already; nothing else is read. With
+no field in the frame (no flora stage, or the pass off) the block's word is 0 and the test ends at
+it. The block grows 32 bytes (1,856 to 1,888: the two addresses, the word, three pad words). The
+compile seconds and the pipeline's registers before and after, and the walked meadow before and
+after, are owed to the first build.
+
+**What holds it.** `systems/renderer/tests/sward_cut_tests.cpp`: two thinned patches — an edge whose
+line leaves about 69 % of the square on its zero side, and a near form whose band lies across the
+patch — drawn on the hardware, vertex and software rasterizers and the ray path with the cut and
+without it (`SceneRenderer::field_cut`, the switch a test clears), the ids and the depth the same
+bytes, and the ray path's difference from the hardware rasterizer the same count either way; and a
+count, the edge's visible pairs fewer with the cut, so the first case cannot pass by the cut doing
+nothing.

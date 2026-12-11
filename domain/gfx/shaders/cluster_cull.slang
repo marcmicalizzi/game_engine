@@ -15,6 +15,7 @@
 
 #include "dispatch.slang"
 #include "scene.slang"
+#include "field_rest.slang"  // the hand-off's keep, the pool pass's own (G285, `field_pair_dropped`)
 
 // Mirrors geometry::ClusterLodDesc (48 bytes).
 struct ClusterLodDesc {
@@ -43,7 +44,7 @@ struct StreamParams {
 static const uint k_caster_volume_planes = 13;
 static const uint k_max_caster_volumes = 5;
 
-// Read through a device address; mirrors gfx::CullParams (1856 bytes).
+// Read through a device address; mirrors gfx::CullParams (1888 bytes).
 struct CullParams {
   float4 planes[6];  // inward-facing, normalized: dot(n, p) + w >= 0 inside
   float4 camera;     // xyz this view's eye in the frame's space, w = znear
@@ -159,7 +160,15 @@ struct CullParams {
   uint64_t run_drops;    // offset 1840
   // gfx::CullParams::sway_lod (R206): a float per mesh, the most padding a deformed instance of it
   // takes on its LOD spheres; 0 for none (the LOD spheres take the whole padding, as before).
-  uint64_t sway_lod;     // offset 1848; the block is 1,856 bytes
+  uint64_t sway_lod;     // offset 1848
+  // gfx::CullParams::field_deform / field_motion / field_cut (G285): the frame's deform records
+  // (the table the pool pass reads), the meshes' motion records (a u32 per scene vertex, part |
+  // fraction << 16), and 1 to leave out a pair every part of which the keep drops
+  // (`field_pair_dropped`); 0 in any of the three drops nothing.
+  uint64_t field_deform; // offset 1856
+  uint64_t field_motion; // offset 1864
+  uint field_cut;        // offset 1872
+  uint field_pad[3];     // the block is 1,888 bytes
 };
 
 // gfx::CullParams::hiz_flags and the debug counters' layout (gfx::k_hidden_*).
@@ -666,6 +675,46 @@ void cull_pair(uint pair, bool vertex_draw) {
   cull_instance_pair(params, pair, instance_index, vertex_draw);
 }
 
+// **The pairs the keep drops whole** (G285; renderer.md, "The hand-off by distance";
+// docs/experiments/sward-pairs-dropped-whole.md). A pair of a field instance the keep thins (a
+// hand-off role or a thinned band) whose every part the pool pass would collapse to its root is
+// triangles of no area to every reader — the rasterizers, the ray path, the casters — so it leaves
+// the cut: no entry, no pool block, no cluster structure. The test is the pool pass's own keep
+// (field_rest.slang, `field_part_kept`), run over the cluster's vertices with what the pool pass
+// reads — the deform record and the motion records it reads, the frame's eye (`from_eye`, from
+// `CullParams::eye`, which is the field block's) and the hand-off's clock (`handoff_tick`, the
+// field block's `push.w`) — so it drops exactly the pairs the pool would collapse, in every view:
+// the root's distance is from the frame's eye, never this view's camera. A part whose record names
+// no part of the table stays at rest in the pool pass, so it keeps the pair. Not on a cascade's run,
+// which may draw an entry at its rest pose (deform_alloc.slang, `entry_need`), every part shown;
+// the renderer sets `field_cut` on camera blocks only, and the test here says so again. One test
+// of the block's word and the instance's role and band for every other pair.
+bool field_pair_dropped(CullParams* params, InstanceDesc instance, ClusterDesc cluster,
+                        float3 from_eye) {
+  if (params->field_cut == 0 || params->cascade != 0) return false;
+  if (instance.deform == k_invalid_deform || !field_keep_applies(instance)) return false;
+  if (params->field_deform == 0 || params->field_motion == 0) return false;
+  const DeformDesc deform = ((DeformDesc*)params->field_deform)[instance.deform];
+  if (!field_posed(deform)) return false;
+  const uint seed = field_seed(instance);
+  uint* motion = (uint*)params->field_motion;
+  // A part's vertices lie together in a cluster and all read its root, so a run of one part is
+  // asked once: the same part gives the same answer, and asking again would cost the same loads.
+  uint last = 0xffffffffu;
+  for (uint i = 0; i < cluster.vertex_count; ++i) {
+    const uint part = motion[cluster.vertex_offset + i] & 0xffffu;
+    if (part == last) continue;
+    last = part;
+    if (part >= deform.joint_count) return false;
+    const float4 blade = ((float4*)deform.joints)[part];  // root xyz, length
+    if (field_part_kept(instance, from_eye, params->handoff_tick, blade,
+                        field_blade_hash(blade, seed))) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // Everything a pair's thread does once its instance is known: by the lookup above, or by the item
 // it is a lane of (`cull_items_main`, below), which needs none.
 [ForceInline]
@@ -739,6 +788,9 @@ void cull_instance_pair(CullParams* params, uint pair, uint instance_index, bool
       handoff_outside(instance, length(center - params->camera.xyz), radius, params->handoff_tick)) {
     return;
   }
+  // And a pair whose every part the keep drops (G285, `field_pair_dropped` above): the keep's own
+  // test, part by part, where the band's above is the sphere's.
+  if (field_pair_dropped(params, instance, cluster, from_eye)) return;
 
   // **A caster outside the frustum** (renderer.md, "Shadows"). The shadow rays meet only what the
   // frame builds, so a pair the frustum drops would stop casting into the view the moment its
