@@ -643,7 +643,7 @@ bool shadow_ray_blocked(ResolveParams* params, uint bit, float3 origin, float3 d
                                                                 : 0u) |
         (bit == k_shadow_sun && sun_casters_solid(params, origin) ? RAY_FLAG_FORCE_OPAQUE : 0u);
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> masked;
-    masked.TraceRayInline(g_scenes[NonUniformResourceIndex(params->scene)], masked_flags,
+    masked.TraceRayInline(g_scenes[params->scene], masked_flags,
                           k_ray_mask_caster, ray);
     while (masked.Proceed()) {
       if (masked.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
@@ -685,7 +685,7 @@ bool shadow_ray_blocked(ResolveParams* params, uint bit, float3 origin, float3 d
     return masked.CommittedStatus() != COMMITTED_NOTHING;
   }
   RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
-  query.TraceRayInline(g_scenes[NonUniformResourceIndex(params->scene)], flags, k_ray_mask_caster, ray);
+  query.TraceRayInline(g_scenes[params->scene], flags, k_ray_mask_caster, ray);
   while (query.Proceed()) {
   }
   return query.CommittedStatus() != COMMITTED_NOTHING;

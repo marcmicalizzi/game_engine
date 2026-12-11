@@ -71,7 +71,7 @@ bool trace_hit_in(ResolveParams* params, uint scene, uint mask, RayDesc ray, out
       masked ? ((params->shadow_flags & k_shadow_micromap_2state) != 0 ? k_ray_flag_force_omm_2_state
                                                                         : 0u)
              : RAY_FLAG_FORCE_OPAQUE;
-  query.TraceRayInline(g_scenes[NonUniformResourceIndex(scene)], flags, mask, ray);
+  query.TraceRayInline(g_scenes[scene], flags, mask, ray);
   MaskTables masks = no_mask_tables();
   masks.materials = params->materials;
   masks.cluster_materials = params->cluster_materials;
@@ -134,8 +134,7 @@ bool far_sun_blocked(ResolveParams* params, float3 origin, float3 direction, flo
   ray.TMin = t_min;
   ray.TMax = 1e30;
   RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
-  query.TraceRayInline(g_scenes[NonUniformResourceIndex(params->far_word & 0xffffffu)],
-                       RAY_FLAG_NONE, 0xffu, ray);
+  query.TraceRayInline(g_scenes[params->far_word & 0xffffffu], RAY_FLAG_NONE, 0xffu, ray);
   query.Proceed();
   return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
 }
