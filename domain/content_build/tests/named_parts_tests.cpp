@@ -356,12 +356,14 @@ TEST_CASE("named parts: a reader refuses a map or a string that names what the f
   std::string error;
   REQUIRE(geometry::read_cluster_file(out, good, &error));
   const std::string bad = io::join_path(tmp.path(), "bad.clusters");
-  for (u32 form = 0; form < 3; ++form) {
+  for (u32 form = 0; form < 4; ++form) {
     CAPTURE(form);
     geometry::ClusterFileData data = good;
     if (form == 0) data.cluster_named_part[0] = k_named;  // a part past the table
     if (form == 1) data.named_parts[3].name = data.named_part_strings.size();  // past section 58
     if (form == 2) data.cluster_named_part.resize(data.cluster_named_part.size() - 1);
+    // Section 58 with its last NUL gone: its last string runs off the section's end.
+    if (form == 3) data.named_part_strings.resize(data.named_part_strings.size() - 1);
     REQUIRE(geometry::write_cluster_file(bad, data, &error));
     geometry::ClusterFileData read;
     CHECK_FALSE(geometry::read_cluster_file(bad, read, &error));

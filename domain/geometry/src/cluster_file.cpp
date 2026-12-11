@@ -1098,12 +1098,13 @@ bool read_memory(std::span<const u8> bytes, ClusterFileData& out, std::string* e
       if (part != k_no_named_part && part >= count)
         return fail(error, "cluster file section cluster_named_part names a part it lacks");
     }
+    // An offset inside a section whose last byte is NUL names a terminated string: one compare a
+    // part, where a scan from each offset costs the section's length a part in a file written to
+    // cost that. The writer ends every string with a NUL, so its section always ends in one.
     const Vector<u8>& text = result.named_part_strings;
-    const auto terminated = [&text](u32 offset) {
-      for (u32 i = offset; i < text.size(); ++i) {
-        if (text[i] == 0) return true;
-      }
-      return false;
+    const bool ends_in_nul = !text.empty() && text[text.size() - 1] == 0;
+    const auto terminated = [&text, ends_in_nul](u32 offset) {
+      return ends_in_nul && offset < text.size();
     };
     for (const ClusterFileNamedPart& part : result.named_parts) {
       if (!terminated(part.name) ||
