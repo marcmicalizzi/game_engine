@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "F27",
+  "reason": "F27: renderer.md, Built textures, says why a glTF cache hit reads its images beside the glTF asked for",
+  "date": "2026-12-11",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 726
+  }
+}
