@@ -4,6 +4,7 @@
 
 #include <doctest/doctest.h>
 
+#include <atomic>
 #include <cstring>
 #include <string>
 #include <thread>
@@ -155,6 +156,91 @@ TEST_CASE("memory: many concurrent allocations balance to zero") {
     CHECK(mem::stats(tag).bytes_current == before.bytes_current);
     CHECK(mem::stats(tag).allocation_count == before.allocation_count + k_threads * k_per_thread);
   }
+}
+
+// The counts are a slot per thread, summed when read (T254; memory.md, "What an allocation writes,
+// and where"). A thread's slot outlives it: the next thread to claim it adds on. Threads started
+// and joined one after another take the same slot in turn, so a slot that forgot its counts when
+// given back, or a new owner that started its own from zero, loses them here, and the totals are
+// exact because nothing else in this process allocates through mem:: while the case runs.
+TEST_CASE("memory: counts made on threads that have ended stay in the totals") {
+  static constexpr u32 k_threads = 64;
+  static constexpr u32 k_per_thread = 5;
+  const u64 counter_before = mem::allocation_counter();
+  const mem::Stats before = mem::total_stats();
+  for (u32 t = 0; t < k_threads; ++t) {
+    std::thread worker([] {
+      for (u32 i = 0; i < k_per_thread; ++i)
+        mem::deallocate(mem::allocate(48, 8), 48, 8);
+    });
+    worker.join();
+  }
+  const mem::Stats after = mem::total_stats();
+  CHECK(mem::allocation_counter() == counter_before + k_threads * k_per_thread);
+  CHECK(after.allocation_count == before.allocation_count + k_threads * k_per_thread);
+  CHECK(after.free_count == before.free_count + k_threads * k_per_thread);
+  CHECK(after.bytes_current == before.bytes_current);
+}
+
+// More threads alive at once than there are slots (256): the ones that find none count in the
+// shared slot, and the sum is still every allocation and free. Each thread allocates, then waits
+// until all have, so all of them hold a slot or the shared one at the same time.
+TEST_CASE("memory: the totals stay exact with more threads alive than count slots") {
+  static constexpr u32 k_threads = 300;
+  static constexpr u32 k_per_thread = 4;
+  const u64 counter_before = mem::allocation_counter();
+  const mem::Stats before = mem::total_stats();
+  std::atomic<u32> arrived{0};
+  std::vector<std::thread> threads;
+  threads.reserve(k_threads);
+  for (u32 t = 0; t < k_threads; ++t) {
+    threads.emplace_back([&arrived] {
+      void* blocks[k_per_thread];
+      for (void*& block : blocks)
+        block = mem::allocate(32, 8);
+      arrived.fetch_add(1, std::memory_order_acq_rel);
+      while (arrived.load(std::memory_order_acquire) < k_threads)
+        std::this_thread::yield();
+      for (void* block : blocks)
+        mem::deallocate(block, 32, 8);
+    });
+  }
+  for (std::thread& th : threads)
+    th.join();
+  const mem::Stats after = mem::total_stats();
+  CHECK(mem::allocation_counter() == counter_before + k_threads * k_per_thread);
+  CHECK(after.allocation_count == before.allocation_count + k_threads * k_per_thread);
+  CHECK(after.free_count == before.free_count + k_threads * k_per_thread);
+  CHECK(after.bytes_current == before.bytes_current);
+}
+
+// The sum is read while threads come and go and their slots change hands: it never goes back.
+TEST_CASE("memory: the allocation counter read while slots change hands only grows") {
+  std::atomic<bool> stop{false};
+  std::atomic<bool> grew_only{true};
+  std::thread reader([&] {
+    u64 last = 0;
+    while (!stop.load(std::memory_order_acquire)) {
+      const u64 now = mem::allocation_counter();
+      if (now < last) grew_only.store(false, std::memory_order_relaxed);
+      last = now;
+    }
+  });
+  for (u32 round = 0; round < 50; ++round) {
+    std::vector<std::thread> crew;
+    crew.reserve(8);
+    for (u32 t = 0; t < 8; ++t) {
+      crew.emplace_back([] {
+        for (u32 i = 0; i < 64; ++i)
+          mem::deallocate(mem::allocate(64, 8), 64, 8);
+      });
+    }
+    for (std::thread& th : crew)
+      th.join();
+  }
+  stop.store(true, std::memory_order_release);
+  reader.join();
+  CHECK(grew_only.load());
 }
 
 TEST_CASE("memory: DefaultAlloc satisfies the policy and is empty") {
