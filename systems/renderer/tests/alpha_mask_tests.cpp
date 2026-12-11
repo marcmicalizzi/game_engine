@@ -1765,7 +1765,7 @@ TEST_CASE("alpha mask: a load with no store shares its micromap's entries by the
   CHECK(keyed.cache.stored);
   CHECK(keyed.cache.bake_entries == 0);  // a keyed load's sharing is the store's, not counted here
   // The bake's own entries twice over; the micromap's once.
-  REQUIRE(one.cache.bake_entries > 0);
+  CHECK(one.cache.bake_entries > 0);
   CHECK(one.stats.unique_entries <= one.cache.bake_entries);
   CHECK(bare.cache.bake_entries == 2 * one.cache.bake_entries);
   CHECK(bare.cache.share_hashed_bytes == 2 * one.cache.share_hashed_bytes);
