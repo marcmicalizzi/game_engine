@@ -53,8 +53,8 @@ known.
 
 ## The cut (written 2026-12-11, not yet compiled or run)
 
-**What it is.** In `cluster_cull.slang`, right after `handoff_outside`, `field_pair_dropped` leaves
-out a pair of a field instance the keep thins (a hand-off role, or a band the density share or an
+**What it is.** In `cluster_cull.slang`, behind the LOD selection and before the Hi-Z test,
+`field_pair_dropped` leaves out a pair of a field instance the keep thins (a hand-off role, or a band the density share or an
 edge thins) when the keep drops every part its cluster holds. A geometric test on the cluster's rest
 sphere was not taken: a cluster can hold a blade's upper vertices without its root, so the sphere
 does not bound the roots, and a sphere test needs a margin of the mesh's longest part, which the cull
@@ -119,10 +119,10 @@ all read its root), so a finest cluster of about 19 blades is about 19 evaluatio
 - **The ray path.** The records the chain builds come from the same runs; a dropped pair's cluster
   structure was triangles of no area that no ray meets, so the traced picture keeps its relation to
   the rasterized cut.
-- **The casters.** The cut runs before the frustum, cone and caster-volume tests, so a pair it drops
-  is neither drawn nor a caster. A camera block's caster run is given pool blocks and deformed like a
-  drawn run (renderer.md, "Shadows"), so the caster such a pair would have been was triangles of no
-  area too; G269's near-field casters are entries of the same kind.
+- **The casters.** The cut runs after the frustum, cone and caster-volume tests and drops a pair
+  whether they made it a drawn pair or a caster. A camera block's caster run is given pool blocks
+  and deformed like a drawn run (renderer.md, "Shadows"), so the caster such a pair would have been
+  was triangles of no area too; G269's near-field casters are entries of the same kind.
 - **A second view.** The test reads the frame's eye, never the view's, and the pool pass poses an
   entry once whatever view appended it.
 - **A shadow cascade's run.** Left whole: the renderer sets `field_cut` on camera blocks only and
@@ -136,16 +136,24 @@ all read its root), so a finest cluster of about 19 blades is about 19 evaluatio
 its rest pose, every part. Without the cut such a pair's parts showed whole when the budget ran out;
 with it the pair is gone, and the entries it no longer takes leave room for others. Both are
 overflow, which the frame counts (`DeformAlloc`'s overflow words), and the cut moves it towards what
-the frame means. A streamed scene's page requests are the same kind: a dropped pair asks for no page,
-as a pair `handoff_outside` drops does not.
+the frame means. A streamed scene's pages are not moved: the requests are made in the LOD
+selection, before the test, as without the cut (a request decides what the cut can select, so a
+test before them would move the selection), and a dropped pair marks its page read as a drawn one
+does, since the cut still selects it and a page nothing marked would be the first to go and turn
+the selection back to its parent.
 
-**What it costs when it does nothing.** A pair of an instance with no role and no thinned band pays
-the block's `field_cut` and `cascade` words, which every thread of the dispatch reads alike, and one
-test of the instance's flags and band, which the pass has loaded already; nothing else is read. With
-no field in the frame (no flora stage, or the pass off) the block's word is 0 and the test ends at
-it. The block grows 32 bytes (1,856 to 1,888: the two addresses, the word, three pad words). The
-compile seconds and the pipeline's registers before and after, and the walked meadow before and
-after, are owed to the first build.
+**What it costs when it does nothing.** The test sits behind the LOD selection and before the Hi-Z
+test, so only a pair the cut selected reaches it: every level of a thinned instance's DAG but its
+cut's is gone before the loop, and the count's scratch build, which tested before the selection and
+paid +0.05 ms of `cull`, is an upper bound the cut's own flight replaces. A selected pair of an
+instance with no role and no thinned band pays the block's `field_cut` and `cascade` words, which
+every thread of the dispatch reads alike, and one test of the instance's flags and band, which the
+pass has loaded already; nothing else is read. With no field in the frame (no flora stage, or the
+pass off) the block's word is 0 and the test ends at it. A part the loop asks costs two keeps where
+the pool's costs one (the slack's two distances) and three dots for its size. The block grows 32
+bytes (1,856 to 1,888: the two addresses, the word, three pad words). The compile seconds and the
+pipeline's registers before and after, and the walked meadow before and after, are owed to the
+first build; the flight decides the figure.
 
 **What holds it.** `systems/renderer/tests/sward_cut_tests.cpp`: two thinned patches — an edge whose
 line leaves about 69 % of the square on its zero side, and a near form whose band lies across the

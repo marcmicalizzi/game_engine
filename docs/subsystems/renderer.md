@@ -7338,7 +7338,9 @@ fade in.**
   `field_cut`). The one source is compiled into two pipelines whose rounding may differ by a few
   ulps, so the cull's keep has a slack towards keeping, sixteen times the bound on that difference
   and scaled as it is (the derivation is at the function): it drops only parts clearly collapsed,
-  and the pool still decides every part of a pair it keeps. It
+  and the pool still decides every part of a pair it keeps. The test sits behind the LOD selection,
+  before the Hi-Z test, so only the cut's own pairs pay its loop, a streamed scene's requests are
+  made as without it, and a dropped pair marks its page read. It
   is set on a camera view's blocks in a frame whose pool pass poses the field, never on a cascade's,
   which may draw an entry at rest. Every reader met such a pair as triangles of no area, so no
   picture changes; `SceneRenderer::field_cut(false)` draws the same frame without the cut, which is

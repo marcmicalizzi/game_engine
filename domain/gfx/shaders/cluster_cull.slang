@@ -690,8 +690,9 @@ void cull_pair(uint pair, bool vertex_draw) {
 // whose record names no part of the table stays at rest in the pool pass, so it keeps the pair.
 // Not on a cascade's run,
 // which may draw an entry at its rest pose (deform_alloc.slang, `entry_need`), every part shown;
-// the renderer sets `field_cut` on camera blocks only, and the test here says so again. One test
-// of the block's word and the instance's role and band for every other pair.
+// the renderer sets `field_cut` on camera blocks only, and the test here says so again. Called
+// behind the LOD selection (`cull_instance_pair`), so one test of the block's word and the
+// instance's role and band for every other pair the cut selected.
 bool field_pair_dropped(CullParams* params, InstanceDesc instance, ClusterDesc cluster,
                         float3 from_eye) {
   if (params->field_cut == 0 || params->cascade != 0) return false;
@@ -791,9 +792,6 @@ void cull_instance_pair(CullParams* params, uint pair, uint instance_index, bool
       handoff_outside(instance, length(center - params->camera.xyz), radius, params->handoff_tick)) {
     return;
   }
-  // And a pair whose every part the keep drops (G285, `field_pair_dropped` above): the keep's own
-  // test, part by part, where the band's above is the sphere's.
-  if (field_pair_dropped(params, instance, cluster, from_eye)) return;
 
   // **A caster outside the frustum** (renderer.md, "Shadows"). The shadow rays meet only what the
   // frame builds, so a pair the frustum drops would stop casting into the view the moment its
@@ -1033,6 +1031,20 @@ void cull_instance_pair(CullParams* params, uint pair, uint instance_index, bool
         }
       }
     }
+  }
+  // **A pair whose every part the keep drops** (G285, `field_pair_dropped` above): the keep's test
+  // part by part, where `handoff_outside` above is the sphere's. Here, behind the LOD selection, so
+  // only the cut's own pairs pay its loop and not every level of a thinned instance's DAG; a
+  // streamed scene's page requests above are made as they were without the cut, since a request
+  // decides what the cut can select and moving the test before them would move the selection. The
+  // dropped pair's page is marked read as a drawn pair's is below: the cut still selects it, and a
+  // page nothing marked would go first and turn the selection back to its parent.
+  if (field_pair_dropped(params, instance, cluster, from_eye)) {
+    if (params->streaming != 0) {
+      uint* used = (uint*)stream->used;
+      used[page] = 1u;
+    }
+    return;
   }
   // A Hi-Z that feeds the occlusion term alone (`k_cull_hiz_lod_only`: last frame's, on a path that
   // keeps every pair it does not draw as a caster) culls nothing.
