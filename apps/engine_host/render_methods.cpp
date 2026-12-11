@@ -24,6 +24,7 @@
 #include <systems/renderer/camera_path.h>
 #include <systems/renderer/capture.h>
 #include <systems/renderer/flythrough.h>
+#include <systems/renderer/named_parts.h>
 #include <systems/renderer/settings.h>
 
 #include <atomic>
@@ -1196,6 +1197,30 @@ bool render_capture(protocol::Context& ctx, const protocol::RenderCaptureParams&
   }
   if (!files.depth.empty()) out.files.insert_or_assign("depth", file_uri(files.depth));
   if (!files.normals.empty()) out.files.insert_or_assign("normals", file_uri(files.normals));
+  // The named parts the ids show (G225; assets.md, "Named parts"): a census by part, and what a
+  // client picks a pixel's part by.
+  if (!shot.ids.empty()) {
+    Vector<renderer::FramePart> parts;
+    renderer::frame_parts(*scene->gpu, std::span<const u32>(shot.ids.data(), shot.ids.size()),
+                          parts);
+    for (const renderer::FramePart& part : parts) {
+      renderer::PickedPart picked;
+      if (part.clusters.empty() ||
+          !renderer::picked_part(*scene->gpu, part.instance, part.clusters[0], picked)) {
+        continue;
+      }
+      protocol::RenderCapturePart entry;
+      entry.instance = part.instance;
+      entry.part = part.part;
+      entry.node = picked.node;
+      entry.name = std::string(picked.name);
+      entry.extras = std::string(picked.extras);
+      entry.pixels = part.pixels;
+      for (const u32 c : part.clusters)
+        entry.clusters.push_back(c);
+      out.parts.push_back(std::move(entry));
+    }
+  }
   fill_stats(scene->view->stats(), scene->view->views(), out.stats);
   fill_ground(*scene, out.stats);
   return true;

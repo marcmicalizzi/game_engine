@@ -1396,6 +1396,13 @@ int info(const std::string& path) {
   summary.set("cost", cost_json(data, header.total_bytes, images.bytes));
   summary.set("morph_channels", JsonValue(lod.mesh.morph_channels.size()));
   summary.set("morph_deltas", JsonValue(lod.mesh.morph_delta_count));
+  // The named parts (sections 56 to 58, G225): how many nodes of the source a pick can name, and
+  // how many clusters are no part's; zero for a container with none.
+  u32 unnamed_clusters = 0;
+  for (const u32 part : data.cluster_named_part)
+    unnamed_clusters += part == geometry::k_no_named_part ? 1u : 0u;
+  summary.set("named_parts", JsonValue(data.named_parts.size()));
+  summary.set("unnamed_clusters", JsonValue(data.named_parts.empty() ? 0u : unnamed_clusters));
   // A generated tree's impostor chain (section 38; flora.md, "The impostor chain"), only when it
   // has one: each authored level, what it stands for, its atlas and the error it switches at.
   if (!data.impostors.empty()) {

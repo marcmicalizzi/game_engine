@@ -17,5 +17,5 @@ engine_module(NAME content_build LAYER domain
 # The protocol's `ContentBuildOptions` states the same defaults `MeshOptions` has, and the test
 # that holds them together reads both, so it links the generated protocol types.
 engine_module_tests(NAME content_build
-  SOURCES tests/content_build_tests.cpp tests/image_identities_tests.cpp
+  SOURCES tests/content_build_tests.cpp tests/image_identities_tests.cpp tests/named_parts_tests.cpp
   DEPS schemas schema)

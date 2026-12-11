@@ -202,6 +202,20 @@ struct Primitive {
   i32 skin = -1;
 };
 
+// **A named part** (G225; assets.md, "Named parts"): a node of the default scene that has a name
+// and a mesh with triangles. `node` is its index in the file, `extras` its `extras` exactly as the
+// file wrote them (the JSON text, never interpreted; empty when the node states none), and the
+// triangles that are its are its primitives, `primitive_count` of them from `first_primitive` in
+// MeshData::primitives — a run, because the walk appends one node's primitives together and no
+// repair adds or removes a primitive.
+struct NamedPart {
+  std::string name;
+  std::string extras;
+  u32 node = 0;
+  u32 first_primitive = 0;
+  u32 primitive_count = 0;
+};
+
 // One node of the file's hierarchy, kept only when the file has skins or animations: a skeleton
 // is a node subtree, and an animation channel names a node. `parent` is -1 for a root, and a
 // node's parent always comes before it, so a single forward pass composes model transforms.
@@ -335,6 +349,10 @@ struct MeshData {
   // writes them into the container's sections 51 and 52.
   Vector<geometry::ClusterFileLight> lights;
   Vector<geometry::ClusterFileCamera> cameras;
+  // **The named parts** (G225; assets.md, "Named parts"), in the order the walk meets them: empty
+  // unless two nodes or more of the default scene carry geometry and a name, since one is the mesh
+  // itself, which a scene already names. The content build writes them as sections 56 to 58.
+  Vector<NamedPart> parts;
   // **More than four influences** (G2; assets.md, "The influences"): a vertex with JOINTS_1 and
   // WEIGHTS_1 keeps its four heaviest joints, renormalized, and this says what that cost: how many
   // vertices had more than four non-zero weights, and the largest and the summed share of weight
@@ -452,6 +470,12 @@ geometry::ClusterFileMaterial cluster_file_material(const Material& material) no
 geometry::ClusterFileMaterialSampling cluster_file_material_sampling(
     const Material& material) noexcept;
 void write_import_sections(const MeshData& mesh, geometry::ClusterFileData& data);
+// Sections 56 to 58 (G225): the named parts, each cluster's part through `primitive_of_cluster`
+// (the primitive each cluster of `data.mesh` was built from, in the clusters' final order, as both
+// builders keep it), and each part's finest triangles from the primitives as they are now (after
+// the repairs). Nothing for a mesh with no parts, so its container is the bytes it was.
+void write_named_parts(const MeshData& mesh, std::span<const u32> primitive_of_cluster,
+                       geometry::ClusterFileData& data);
 // A material's section-55 record (R234), and the reverse: the record's numbers and its two bits of
 // `Material::extensions` back onto a material, which is how a container's material is drawn as its
 // source's.

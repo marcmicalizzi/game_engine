@@ -2008,3 +2008,104 @@ TEST_CASE("render: one load at two dates, each sun where the ephemeris puts it")
   CHECK(error_code(refused) == k_invalid_argument);
   CHECK(error_message(refused).find("clock.date") != std::string::npos);
 }
+
+// **`render.capture` names the glTF nodes a frame shows** (G225; assets.md, "Named parts"): a file
+// of one quad instanced by three nodes — "left", "right" with `extras`, and one with no name — is
+// captured with the ids channel, and `parts` holds the two named ones, each with its pixels and the
+// clusters a client picks it by: the pixels of the ids file whose (instance, cluster) is among a
+// part's clusters are exactly that part's count, and the unnamed quad's pixels are no part's.
+TEST_CASE("render: a capture's parts name the glTF nodes its pixels show") {
+  const test::TempDir tmp("engine_render_named_parts");
+  std::string bin;
+  const auto put = [&bin](const void* data, usize size) {
+    bin.append(static_cast<const char*>(data), size);
+  };
+  const f32 positions[12] = {0, 0, 0, 2, 0, 0, 2, 2, 0, 0, 2, 0};
+  const f32 normals[12] = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+  const u16 indices[6] = {0, 1, 2, 0, 2, 3};
+  put(positions, sizeof(positions));
+  put(normals, sizeof(normals));
+  put(indices, sizeof(indices));
+  REQUIRE(write_text(tmp.file("quads.bin"), bin));
+  const std::string gltf =
+      R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],)"
+      R"("nodes":[{"name":"tile","children":[1,2,3]},)"
+      R"({"name":"left","mesh":0,"translation":[-3,0,0]},)"
+      R"({"name":"right","mesh":0,"translation":[0,0,0],"extras":{"id":7}},)"
+      R"({"mesh":0,"translation":[3,0,0]}],)"
+      R"("meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1},"indices":2}]}],)"
+      R"("accessors":[{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3",)"
+      R"("min":[0,0,0],"max":[2,2,0]},)"
+      R"({"bufferView":1,"componentType":5126,"count":4,"type":"VEC3"},)"
+      R"({"bufferView":2,"componentType":5123,"count":6,"type":"SCALAR"}],)"
+      R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":48},)"
+      R"({"buffer":0,"byteOffset":48,"byteLength":48},)"
+      R"({"buffer":0,"byteOffset":96,"byteLength":12}],)"
+      R"("buffers":[{"uri":"quads.bin","byteLength":108}]})";
+  REQUIRE(write_text(tmp.file("quads.gltf"), gltf));
+
+  Host host;
+  REQUIRE(host.ok);
+  const JsonValue loaded =
+      host.call("render.load", "{\"mesh\":" + json_path(tmp.file("quads.gltf")) +
+                                   ",\"cache\":false,\"settings\":{\"shadows\":\"off\"}}");
+  if (error_code(loaded) == k_render_unavailable) {
+    MESSAGE("render.* unavailable here: " << error_message(loaded));
+    return;
+  }
+  const std::string id = text(result_of(loaded), "scene");
+  constexpr u32 k_width = 160;
+  constexpr u32 k_height = 120;
+  const JsonValue captured =
+      host.call("render.capture",
+                "{\"scene\":\"" + id +
+                    "\",\"camera\":{\"position\":[1,-3,10],\"target\":[1,1,0]},\"width\":" +
+                    std::to_string(k_width) + ",\"height\":" + std::to_string(k_height) +
+                    ",\"channels\":[\"color\",\"ids\"],\"out_dir\":" + json_path(tmp.path()) +
+                    ",\"name\":\"quads\"}");
+  const JsonValue& shot = result_of(captured);
+  const JsonValue* parts = shot.find("parts");
+  REQUIRE(parts != nullptr);
+  REQUIRE(parts->size() == 2);
+  std::string ids;
+  REQUIRE(read_bytes(uri_at(*shot.find("files"), "ids"), ids));
+  REQUIRE(ids.size() == usize{k_width} * k_height * 3 * 4);
+  const auto word = [&ids](usize at) {
+    u32 v = 0;
+    std::memcpy(&v, ids.data() + at * 4, 4);
+    return v;
+  };
+  u32 covered = 0;
+  for (usize p = 0; p < usize{k_width} * k_height; ++p)
+    covered += word(p * 3) != ~u32{0} ? 1u : 0u;
+  u32 named = 0;
+  const char* const names[2] = {"left", "right"};
+  for (usize i = 0; i < 2; ++i) {
+    const JsonValue& part = (*parts)[i];
+    INFO(names[i]);
+    CHECK(text(part, "name") == names[i]);
+    CHECK(text(part, "extras") == (i == 1 ? R"({"id":7})" : ""));
+    CHECK(number(part, "part") == i);
+    const JsonValue* clusters = part.find("clusters");
+    REQUIRE(clusters != nullptr);
+    REQUIRE(clusters->size() > 0);
+    const u64 instance = number(part, "instance");
+    u32 picked = 0;
+    for (usize p = 0; p < usize{k_width} * k_height; ++p) {
+      if (word(p * 3) != instance) continue;
+      for (usize c = 0; c < clusters->size(); ++c) {
+        u64 cluster = 0;
+        REQUIRE((*clusters)[c].get_u64(cluster));
+        if (cluster == word(p * 3 + 1)) {
+          ++picked;
+          break;
+        }
+      }
+    }
+    CHECK(number(part, "pixels") > 100);
+    CHECK(number(part, "pixels") == picked);
+    named += picked;
+  }
+  // The quad with no name covers pixels too, and they are no part's.
+  CHECK(covered > named + 100);
+}
