@@ -8,6 +8,7 @@
 // device.
 
 #include <core/jobs/job_system.h>
+#include <core/json/json.h>
 #include <core/memory/memory.h>
 #include <core/time/time.h>
 #include <foundation/tunables/tunables.h>
@@ -184,6 +185,7 @@ struct Session {
   bool clock = true;  // the sky's and the world's clocks run
   bool turbulence = true;
   bool gather_cap = true;  // S127: off only for the reference the cap is held to
+  u64 fail_write_at = 0;   // the fault seam's tick for the next `open_stage` (S127; 0: never)
   Session(World world_in, jobs::JobSystem* jobs, bool turbulence_in = true,
           bool gather_cap_in = true)
       : w(std::move(world_in)), turbulence(turbulence_in), gather_cap(gather_cap_in) {
@@ -204,6 +206,7 @@ struct Session {
     config.world = true;
     config.turbulence = turbulence;
     config.gather_cap = gather_cap;
+    config.fault_fail_write_at_tick = fail_write_at;
     config.tick_hz = 60;
     REQUIRE(stage.open(config, nullptr, nullptr));
     stage.set_canopy(CanopySource{&w, &World::canopy});
@@ -579,6 +582,41 @@ TEST_CASE("world refresh: a reopened stage starts clean") {
   s.tick(1);
   CHECK(s.stage.world_stats().refresh_started == 1u);
   CHECK(s.stage.world_stats().refresh_skipped == 0u);
+}
+
+TEST_CASE("world refresh: a stage stopped with a refresh in flight and opened again sounds") {
+  // S127 (`open` starts a session clean) with S122's worker: the write fails at the stage's ninth
+  // tick, while the refresh gathered at the field's seventh is in flight, two ticks short of its
+  // apply (queued, on the worker, or written: whichever the race gives), so the stop settles it
+  // (`settle`: a queued one computed here, a running one waited for, a written one left).
+  // The stage is closed and opened again over the same world with its job system kept: the first
+  // refresh is started, its result applied at its tick, and frames are pulled again. Until S127
+  // `stopped` outlived the session and the reopened stage ticked nothing.
+  auto jobs = make_jobs();
+  Session s(world(), jobs.get());
+  s.tick(30);
+  s.fail_write_at = 9;
+  s.reopen(world());
+  s.tick(12);
+  REQUIRE(s.stage.world_refresh_settled());  // the stop settled the refresh in flight
+  const JsonValue failed = s.stage.summary_json();
+  const JsonValue* was_stopped = failed.find("stopped");
+  REQUIRE(was_stopped != nullptr);
+  REQUIRE(write_json(*was_stopped) == "true");
+  CHECK(s.stage.stats().frames == 8u * 800u);  // ticks 1 to 8 pulled, 48,000 / 60 frames each
+  s.fail_write_at = 0;
+  s.reopen(world());
+  CHECK(s.stage.stats().frames == 0u);
+  s.tick(3);
+  CHECK(s.stage.world_stats().refresh_started == 1u);
+  REQUIRE(settle(s.stage));
+  s.tick(1);
+  CHECK(s.stage.world_stats().crown_voices > 0u);
+  CHECK(s.stage.stats().frames == 4u * 800u);
+  const JsonValue again = s.stage.summary_json();
+  const JsonValue* stopped = again.find("stopped");
+  REQUIRE(stopped != nullptr);
+  CHECK(write_json(*stopped) == "false");
 }
 
 TEST_CASE("world refresh: past the cap the gather keeps exactly what the compute would keep") {
