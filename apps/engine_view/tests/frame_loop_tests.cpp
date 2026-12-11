@@ -109,6 +109,7 @@ struct Flown {
   std::string first;             // the first frames that allocated, for the message
   std::string allocation_sites;  // debug child output, printed only when zero is violated
   std::string provider;          // the last record's `reconstruction.provider`
+  u32 zone_records = 0;          // records whose `gpu_frame` carries `zones_ns` (R289)
   JsonValue summary;
 };
 
@@ -162,6 +163,10 @@ Flown fly(const test::TempDir& tmp, const std::string& name, const std::string& 
     if (const JsonValue* rec = value.find("reconstruction"); rec != nullptr) {
       if (const JsonValue* provider = rec->find("provider"); provider != nullptr)
         out.provider = provider->as_string();
+    }
+    if (const JsonValue* gpu = value.find("gpu_frame"); gpu != nullptr && gpu->is_object()) {
+      const JsonValue* zones = gpu->find("zones_ns");
+      if (zones != nullptr && zones->is_object()) ++out.zone_records;
     }
     const u64 a = number(value, "allocations");
     const u64 b = number(value, "buffers");
@@ -268,6 +273,29 @@ TEST_CASE("frame loop: the desert overlook with a listener allocates nothing in 
       fly(tmp, "desert-overlook listening", file,
           committed_dir("desert-overlook") + "/camera-path.json", {"--listen", "127.0.0.1:0"});
   if (!flown.ran) return;
+  CHECK_MESSAGE(flown.allocations == 0, flown.first << '\n' << flown.allocation_sites);
+  CHECK(flown.buffers == 0);
+}
+
+// Roadmap R289 (docs/experiments/frame-waits-on-the-card.md, "17. The zones on every record"):
+// the first of the three figures `renderer.frame.zones` waits on to be on by default. On, the
+// renderer publishes every timer zone of a frame and each record carries them, so the second
+// flight must still allocate nothing and make no buffer; the records carrying `zones_ns` is the
+// premise that the zones were on (a device with no timer carries none, and says so).
+TEST_CASE("frame loop: the desert overlook with its zones on allocates nothing in its second flight" *
+          doctest::skip()) {
+  const test::TempDir tmp("engine_view_frame_loop_zones");
+  const std::string file = overlook_scene(tmp);
+  if (file.empty()) return;
+  const Flown flown = fly(tmp, "desert-overlook with zones", file,
+                          committed_dir("desert-overlook") + "/camera-path.json",
+                          {"--tunable", "renderer.frame.zones=true"});
+  if (!flown.ran) return;
+  if (flown.zone_records == 0) {
+    MESSAGE("no record carries zones_ns: this device's timer has no zones; the count stands alone");
+  } else {
+    CHECK(flown.zone_records == flown.records);
+  }
   CHECK_MESSAGE(flown.allocations == 0, flown.first << '\n' << flown.allocation_sites);
   CHECK(flown.buffers == 0);
 }
