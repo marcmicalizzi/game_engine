@@ -14,7 +14,8 @@
 //
 // A Job is a plain function pointer plus a context pointer (no std::function, no allocation
 // per job). Completion is tracked with Counters. Waiting on a Counter from a worker thread
-// runs other jobs meanwhile; waiting from an outside thread spins briefly, then blocks.
+// runs other jobs meanwhile; waiting from an outside thread runs Performance jobs until it finds
+// none, then blocks.
 //
 // Machines without efficiency cores still get an Efficiency pool: a few workers pinned to
 // performance CPUs at below-normal OS priority, so callers never special-case the topology.
@@ -184,9 +185,10 @@ class JobSystem {
   void schedule(Pool pool, std::span<const Job> jobs, Counter& counter);
 
   // Waits until the counter reaches zero. From a worker thread this executes other jobs of
-  // its pool meanwhile; from any other thread it helps the Performance pool briefly and then
-  // blocks. Consequently a Performance job may run on the waiting thread, where
-  // current_worker() is null; Efficiency jobs only ever run on Efficiency workers.
+  // its pool meanwhile; from any other thread it helps the Performance pool until 256 looks have
+  // found nothing, a look that ran a job not counting, and then blocks (docs/subsystems/jobs.md,
+  // "How an outside thread waits"). Consequently a Performance job may run on the waiting
+  // thread, where current_worker() is null; Efficiency jobs only ever run on Efficiency workers.
   //
   // Helping is one level deep (docs/subsystems/jobs.md, "Helping is one level deep"): a waiting
   // thread runs any job of the pool only while no job lent to it by an earlier wait is still on
