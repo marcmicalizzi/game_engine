@@ -16,6 +16,7 @@
       // engine-lint: allow-temp-path <reason>
       // engine-lint: allow-vulkan <reason>
       // engine-lint: allow-html-sink <reason>   (apps/engine_shell/; in its HTML, an HTML comment)
+      // engine-lint: allow-libm <reason>        (the reason is required)
 
   A file may opt out entirely with the same marker anywhere in its first 5 lines.
 
@@ -173,7 +174,25 @@ $rules = @(
   @{ Name = 'human-flag'; Marker = 'allow-human-flag'; Scope = 'all'; CodeOnly = $true
      Pattern = '(->|\.)human\b'
      AllowedPaths = @('domain/protocol/src/policy.cpp')
-     Message = 'Role::human is read only in domain/protocol/src/policy.cpp; a check that a caller is a person reads Caller::human_via (domain/protocol/policy.h), never the role''s flag, see docs/subsystems/protocol.md "The task ledger and review items"' }
+     Message = 'Role::human is read only in domain/protocol/src/policy.cpp; a check that a caller is a person reads Caller::human_via (domain/protocol/policy.h), never the role''s flag, see docs/subsystems/protocol.md "The task ledger and review items"' },
+  # docs/subsystems/geometry.md, "The same bytes from every toolchain"; roadmap T248 (W215's
+  # independent read, 2026-11-30). A cluster container, a built texture and a wind-field tile are
+  # functions of their source and options, not of the C library that built the tool, and the C
+  # library's transcendentals are not correctly rounded: MSVC's CRT, glibc and LLVM's libc differ
+  # in the last bit, and a last bit can move a decision. A golden only records the bytes three
+  # toolchains agree on: with std::pow and std::log put back, the wind field's did not move on
+  # MSVC. So the call itself is refused on these three modules' engine code (their tests and
+  # benches make inputs and references, and are not read). The way out is core/math's
+  # deterministic ports (engine::det, <core/math/deterministic.h>: the same bits everywhere), sqrt,
+  # which IEEE rounds correctly, or a reviewed marker on a use that decides no byte (a measurement
+  # a report prints, a validator's slack), and this marker must say why. A wrapper elsewhere that
+  # calls the library (core/math's slerp, quat_from_axis_angle, perspective) is not seen; the
+  # builders call none today. Comments are not read, and the names are matched case-sensitively
+  # (`Log(`, `Exp(` would be the engine's own).
+  @{ Name = 'libm'; Marker = 'allow-libm'; Scope = 'engine'; CodeOnly = $true; MarkerReason = $true; CaseSensitive = $true
+     PathPattern = '^domain/(geometry|texture|wind_field)/'
+     Pattern = '(?:(?<![\w:.>])|(?<=\bstd::)|(?<=(?<![\w>])::))(?:a?sinh?|a?cosh?|a?tanh?|atan2|sincos|pow|exp|exp2|expm1|log|log2|log10|log1p|hypot|cbrt|erfc?|tgamma|lgamma)[fl]?\s*\('
+     Message = 'a C library transcendental rounds differently on MSVC, glibc and LLVM''s libc, and these modules'' bytes are the same from every toolchain: call engine::det (<core/math/deterministic.h>) or sqrt, or mark a use that decides no byte with // engine-lint: allow-libm <reason>, see docs/subsystems/geometry.md "The same bytes from every toolchain"' }
 )
 
 $violations = New-Object System.Collections.Generic.List[string]
@@ -214,7 +233,11 @@ foreach ($dir in $scanRoots) {
       }
       if ($rule.PathPattern -and $rel -notmatch $rule.PathPattern) { continue }
       if ($rule.AllowedPaths -and (Test-AllowedPath $rel $rule.AllowedPaths)) { continue }
-      if ($head -match "engine-lint:\s*$($rule.Marker)") { continue }
+      # A rule with `MarkerReason` counts its marker only with a reason after it (the libm rule's
+      # exceptions are reviewed one by one, and the reason is what the review read). The reason is on
+      # the marker's own line: `$head` joins five lines, and a bare marker is not given the next.
+      $markerRegex = if ($rule.MarkerReason) { "engine-lint:[ \t]*$($rule.Marker)[ \t]+\S" } else { "engine-lint:\s*$($rule.Marker)" }
+      if ($head -match $markerRegex) { continue }
       for ($i = 0; $i -lt $lines.Count; $i++) {
         $line = $lines[$i]
         # A CodeOnly rule reads what the compiler reads: a `//` comment, a one-line `/* */` and a
@@ -225,8 +248,13 @@ foreach ($dir in $scanRoots) {
           $code = $code -replace '/\*.*?\*/', '' -replace '//.*$', ''
           if ($code -match '^\s*(\*|/\*)') { $code = '' }
         }
-        if ($code -match $rule.Pattern -and $line -notmatch "engine-lint:\s*$($rule.Marker)") {
-          $report = "{0}:{1}: [{2}] {3}`n    {4}" -f $rel, ($i + 1), $rule.Name, $rule.Message, $line.Trim()
+        $hit = if ($rule.CaseSensitive) { $code -cmatch $rule.Pattern } else { $code -match $rule.Pattern }
+        if ($hit -and $line -notmatch $markerRegex) {
+          $message = $rule.Message
+          if ($rule.MarkerReason -and $line -match "engine-lint:\s*$($rule.Marker)\b") {
+            $message = "an $($rule.Marker) marker says why: engine-lint: $($rule.Marker) <reason>"
+          }
+          $report = "{0}:{1}: [{2}] {3}`n    {4}" -f $rel, ($i + 1), $rule.Name, $message, $line.Trim()
           if ($rule.Pending -and (Test-AllowedPath $rel $rule.Pending)) {
             $pending.Add($report)
           } else {

@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T248",
+  "reason": "T248's libm lint: AGENTS.md gains its rule's line, geometry.md and texture.md say what it refuses, where, and the reviewed uses",
+  "date": "2026-12-11",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/geometry.md": 1381,
+    "page:AGENTS.md": 467,
+    "page:docs/subsystems/texture.md": 253
+  }
+}

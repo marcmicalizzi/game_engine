@@ -634,6 +634,56 @@ $editor = Join-Path $bin 'engine-editor.exe'
   $root = New-Fixture
   Set-FixtureFile $root 'domain/protocol/tests/policy_tests.cpp' "bool shipped(const Role& r) { return r.human; }  // engine-lint: allow-human-flag the shipped file's one person`n"
   Test-That 'a line-level allow-human-flag marker opts a line out' { (Invoke-Lint $root).Code -eq 0 }
+
+  # libm (geometry.md, "The same bytes from every toolchain"; roadmap T248): the C library's
+  # transcendentals are refused in the engine code of the three modules whose bytes are the same
+  # from every toolchain, and only there. What passes: core/math's deterministic ports and other
+  # qualified names, a member, sqrt, a comment, the modules' tests, and another module.
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/wind_field/src/wind_field.cpp' @'
+#include <core/math/deterministic.h>
+#include <cmath>
+// Not std::pow or std::log: their last bit is the platform's.
+namespace engine::wind_field {
+double power(double a, double b) { return det::exp(b * det::log(a)); }
+double speed(double u, double v) { return std::sqrt(u * u + v * v); }
+double logged(Profile& p) { return p.log(2.0) + p->exp(1.0); }
+void note() { ENGINE_LOG_INFO(wind, "built", log::field("cells", 4)); }
+double sines(double x) { return explode(x) + cosine(x) + sincos_table[0] + Log(x).value + x; }
+}
+'@
+  Set-FixtureFile $root 'domain/geometry/tests/terrain_tests.cpp' "#include <cmath>`nfloat h(float x) { return std::sin(x) * std::cos(x); }`n"
+  Set-FixtureFile $root 'domain/texture/bench/texture_bench.cpp' "#include <cmath>`ndouble g = std::pow(2.0, 2.4);`n"
+  Set-FixtureFile $root 'domain/physics/src/solver.cpp' "#include <cmath>`nnamespace engine::physics { float s(float a) { return std::sin(a); } }`n"
+  Test-That 'det::, members, sqrt, comments, the modules'' tests and other modules pass the libm rule' { (Invoke-Lint $root).Code -eq 0 }
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/geometry/src/cluster.cpp' "#include <cmath>`nnamespace engine::geometry {`nfloat a(float c) { return std::acos(c); }`nfloat b(float x) { return powf(x, 2.4f); }`ndouble c(double y, double x) { return ::atan2(y, x); }`n}`n"
+  Test-Reports 'std::acos in a cluster builder is reported with its file and line' $root 'domain/geometry/src/cluster.cpp:3: [libm]'
+  Test-Reports 'a bare powf is reported' $root 'domain/geometry/src/cluster.cpp:4: [libm]'
+  Test-Reports 'a global ::atan2 is reported' $root 'domain/geometry/src/cluster.cpp:5: [libm]'
+  Test-Reports 'and the message names the deterministic ports' $root 'engine::det (<core/math/deterministic.h>)'
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/texture/src/mips.cpp' "#include <cmath>`ndouble decode(double c) { return std::pow((c + 0.055) / 1.055, 2.4); }`n"
+  Test-Reports 'a texture builder is held to it' $root 'domain/texture/src/mips.cpp:2: [libm]'
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/wind_field/include/domain/wind_field/profile.h' "#pragma once`n#include <cmath>`ninline double profile(double y) { return std::log(y) + std::expm1(y) + std::hypot(y, y) + std::cbrt(y); }`n"
+  Test-Reports 'a public header of the wind field is held to it' $root 'domain/wind_field/include/domain/wind_field/profile.h:3: [libm]'
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/texture/src/texture_build.cpp' "#include <cmath>`ndouble psnr(double mse) { return 10.0 * std::log10(65025.0 / mse); }  // engine-lint: allow-libm a report's number`n"
+  Set-FixtureFile $root 'domain/geometry/src/stress_mesh.cpp' "#include <cmath>`n// engine-lint: allow-libm fixture sources made at run time, not a build`nfloat x(float t) { return std::sin(t); }`n"
+  Test-That 'an allow-libm marker with its reason opts a line out, and at a file''s head the file' { (Invoke-Lint $root).Code -eq 0 }
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/texture/src/texture_build.cpp' "#include <cmath>`ndouble psnr(double mse) { return 10.0 * std::log10(65025.0 / mse); }  // engine-lint: allow-libm`n"
+  Test-Reports 'an allow-libm marker with no reason is reported' $root 'domain/texture/src/texture_build.cpp:2: [libm] an allow-libm marker says why'
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/geometry/src/stress_mesh.cpp' "#include <cmath>`n// engine-lint: allow-libm`nfloat x(float t) { return std::sin(t); }`n"
+  Test-Reports 'and at a file''s head it opts nothing out' $root 'domain/geometry/src/stress_mesh.cpp:3: [libm]'
 } finally {
   foreach ($r in $roots) {
     if ($KeepTemp) {

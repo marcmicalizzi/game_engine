@@ -263,7 +263,10 @@ and the reason the cache key names nothing about the machine. What holds it:
   double precision. Encoding is a binary search over the thresholds, so it is exact rounding of the
   true curve up to the tables' own float rounding, and decoding then encoding is the identity on
   every code. The test checks every entry against `std::pow` to within an ulp — a check that the
-  table was typed right, not a dependency on the library.
+  table was typed right, not a dependency on the library. The lint's `libm` rule (roadmap T248,
+  [geometry](geometry.md#the-same-bytes-from-every-toolchain)) refuses a C library transcendental
+  in this module's engine code; the one reviewed use is the build report's PSNR, which no byte of
+  a texture reads.
 - **The filter is a polynomial**, evaluated with IEEE arithmetic in one order; with contraction off
   tree-wide every compiler computes the same floats. Normalizing a normal is a division by a
   `sqrt`, which IEEE requires to be correctly rounded.

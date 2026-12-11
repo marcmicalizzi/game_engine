@@ -2979,7 +2979,9 @@ bool measure_lod_attribute_error(const ClusterLodMesh& mesh, std::span<const u32
 
   // A uniform grid over the coarse triangles, in CSR form so the whole thing is three arrays and
   // no allocation per cell. About one triangle a cell, capped so a large mesh does not turn the
-  // index into the cost.
+  // index into the cost. This function is a measurement for content_build's stats and the tests:
+  // no container byte reads it, so the C library's cbrt and acos below decide nothing that has to
+  // be the same from every toolchain (geometry.md, "The same bytes from every toolchain").
   Vec3 lo = coarse[0].p[0];
   Vec3 hi = lo;
   for (const SampledTriangle& tri : coarse) {
@@ -2989,7 +2991,8 @@ bool measure_lod_attribute_error(const ClusterLodMesh& mesh, std::span<const u32
     }
   }
   const f32 extent = std::max(std::max(hi.x - lo.x, hi.y - lo.y), std::max(hi.z - lo.z, 1e-6f));
-  u32 axis_cells = static_cast<u32>(std::cbrt(static_cast<f64>(coarse.size())) + 1.0);
+  const f64 per_axis = std::cbrt(static_cast<f64>(coarse.size()));  // engine-lint: allow-libm stats
+  u32 axis_cells = static_cast<u32>(per_axis + 1.0);
   if (axis_cells < 1) axis_cells = 1;
   if (axis_cells > 64) axis_cells = 64;
   const f32 cell = extent / static_cast<f32>(axis_cells);
@@ -3126,7 +3129,8 @@ bool measure_lod_attribute_error(const ClusterLodMesh& mesh, std::span<const u32
       const Vec2 delta = got_uv - want_uv;
       const f32 uv_texels = std::sqrt(delta.x * delta.x + delta.y * delta.y) * options.uv_texels;
       const f32 cosine = std::max(-1.0f, std::min(1.0f, dot(got_normal, want_normal)));
-      const f32 degrees = std::acos(cosine) * 180.0f / 3.14159265358979323846f;
+      const f32 off_rad = std::acos(cosine);  // engine-lint: allow-libm stats measurement
+      const f32 degrees = off_rad * 180.0f / 3.14159265358979323846f;
       uv_errors.push_back(uv_texels);
       normal_errors.push_back(degrees);
       uv_total += static_cast<f64>(uv_texels);

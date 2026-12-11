@@ -628,8 +628,12 @@ bool build_texture(std::span<const u8> rgba, u32 width, u32 height, u32 source_c
     }
     r.max_error = worst;
     const f64 mse = samples != 0 ? squared / static_cast<f64>(samples) : 0.0;
-    r.psnr =
-        mse == 0.0 ? std::numeric_limits<f64>::infinity() : 10.0 * std::log10(255.0 * 255.0 / mse);
+    // The report's PSNR: printed and summarised, never a byte of the texture.
+    if (mse == 0.0) {
+      r.psnr = std::numeric_limits<f64>::infinity();
+    } else {
+      r.psnr = 10.0 * std::log10(255.0 * 255.0 / mse);  // engine-lint: allow-libm report only
+    }
   }
   return true;
 }
