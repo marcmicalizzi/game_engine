@@ -43,8 +43,16 @@ failed zero-allocation test carries attribution rather than only a total.
 
 **Tested** (`tests/memory_tests.cpp`): a 32 MiB block made while the log is off is not in it; one made while it is on is, with its address, size, tag and a stack; a block under the threshold is not; a freed block leaves; turning the log off empties it; with the floor lowered, a 3 MiB block is kept and leaves when freed, a floor under 1 MiB reads back as 1 MiB, and a block under 1 MiB is never kept; sampled at a 1 MiB gap, 64 MiB of 4 KiB blocks is kept as 40 to 130 entries of weight 1 MiB, and all of them leave when the blocks are freed.
 
+## What an allocation writes, and where
+
+Every `allocate` and `deallocate` writes the allocator's own bookkeeping besides the backend heap's, in every build, and in a build with tracking (`msvc-debug`, and `msvc-release`, which is `RelWithDebInfo`: the build engine-view and the owner's flights run) a tag's totals and a tracking shard as well. On one thread that is a handful of uncontended atomics; on N threads allocating at once each shared word is a cache line every one of them takes in turn. The frame allocates nothing in a steady state, so this is paid at a load, by a content build and on the tile workers, not by the frame (roadmap T254, from the outside review of 2026-11-29).
+
+**Before T254** an allocation made three locked adds and a peak read on the totals (`bytes_current`, `allocation_count`, the global allocation counter, `bytes_peak`), whose words are one 32-byte object beside the counter; with tracking, the same on its tag's 32-byte totals (two tags to a line, and nearly every allocation is under the untagged one), and a tracking shard's lock taken by a bare exchange loop with no pause, two 32-byte shards to a line. A free made two locked adds on the totals, two on its tag's, and the shard's lock.
+
+**The bench** (`bench/memory_bench.cpp`, `tools/dev.ps1 bench -Preset msvc-release -Filter "memory*"`): N threads, the bench's own and N − 1 helpers, each allocate and free 4,096 blocks of 16 to 768 bytes a round, 64 live at a time; a round ends when the slowest has finished. `memory.churn.shared_tag/<N>` runs every thread untagged, `memory.churn.own_tag/<N>` each under a tag of its own; N is 1, 2, 4, 8 and 16, and a row above the machine's performance cores is oversubscribed and not read. The backend heap is the same on both sides of a pair, so a pair of builds reads what the bookkeeping costs and how it grows with N; one build's rows alone read the backend as much as the counters.
+
 **Depends on.** `base`, `hash` (for the tracker's pointer hashing).
 
-**Testing.** `tools/dev.ps1 test -Filter memory`. Per-tag tests skip themselves when tracking is compiled out (Release builds).
+**Testing.** `tools/dev.ps1 test -Filter memory`. Per-tag tests skip themselves when tracking is compiled out (Release builds). `engine_memory_bench` is smoke-run under CTest as `bench.memory` ([above](#what-an-allocation-writes-and-where)).
 
 **Performance notes.** Backend is the platform aligned heap (`_aligned_malloc` / `aligned_alloc`); mimalloc is the planned replacement behind the same interface. Tracking costs one sharded spinlock acquisition and a hash-table update per allocation and per free; it is off in shipping builds. The arena's fast path is an aligned pointer bump with one branch. Chunks default to 64 KB; requests larger than a chunk get a dedicated chunk.
