@@ -43,6 +43,10 @@ visibility_resolve_terrain_stochastic 420 8.1  # b80-F31, large-function optimiz
 visibility_resolve_terrain 420 6.2  # b80-F31, large-function optimizer
 visibility_resolve 419 4.0  # b80-F31, large-function optimizer
 visibility_resolve_stochastic 388 4.6  # b80-F31, large-function optimizer
+visibility_resolve_rt_water_ground 1285 42.6  # b91-R373, a class's own module (msvc-release, cache stored)
+visibility_resolve_rt_water_sky 1285 29.1  # b91-R373, a class's own module (msvc-release, cache stored)
+visibility_resolve_rt_terrain_stochastic_sky 639 7.1  # b91-R373, a class's own module (msvc-release, cache stored)
+visibility_resolve_rt_terrain_stochastic_ground 637 10.4  # b91-R373, a class's own module (msvc-release, cache stored)
 gi_update_terrain 725 12.8  # b80-F31, the shader cache's stored measurement
 gi_update 708 10.7  # b80-F31, the shader cache's stored measurement
 terrain_footprint_reads 689 10.5  # b80-F31, the shader cache's stored measurement

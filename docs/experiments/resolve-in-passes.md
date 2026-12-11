@@ -718,10 +718,31 @@ R373, batch 91 (2026-12-10). **What it asks.** R287's fold makes a class's pipel
 
 **What was built.** One definition of the fold, two ways to answer it: `resolve_class_folded()` (`visibility_resolve.slang`) returns `RESOLVE_FOLD_CLASS` (the class plus one) where the module is compiled with that define and the constant's bits where it is not, and every fold of R287 asks it and nothing else, so the two forms cannot drift. Four wrapper modules, each `LARGE_FUNCTION_SOURCES` beside the sixteen: `visibility_resolve_rt_terrain_stochastic_sky` and `_ground` (the traced layered-ground variant with stochastic mesh materials and no water, which the contained scene draws, and which is the forest's module without water), `visibility_resolve_rt_water_sky` and `_ground` (the traced water variant `wind-street` draws, R287's stand-in). `renderer.resolve.class_module` (off), read with the pipelines and only under `renderer.resolve.class_fold`, draws a class that has a module of its own by that module's pipeline (`resolve_class_module_name`) and every other class by the constant's; off it asks for no such module, so none is loaded and no pipeline is made from one. Held by `resolve classes: a class drawn by its own module draws the one draw's bytes` (a layered ground under a sky with a stochastic plane beside it, the switch's draw against the one draw's colour, ids and depth, both classes holding pixels, and the switch off making no pipeline from any of the four) and the water module's basin case (a third renderer under the switch, its colour and ids the one draw's at the four poses).
 
+### What slangc hands the driver
+
+Built in `msvc-release` and `msvc-debug` on 2026-12-11 (each module's `<stem>.cost` and SPIR-V in the build tree; the four rows are in `cmake/shader-costs.txt`, all under the heavy line). The fold made by slangc removes what the class cannot reach before the driver sees a byte, and how much that is depends on the class:
+
+| module | SPIR-V | of its variant's | slangc peak | slangc seconds |
+|---|---:|---:|---:|---:|
+| `visibility_resolve_rt_terrain_stochastic` (the variant whole) | 1,298,208 B | | 637 MiB | 10.4 |
+| its sky, `_sky` | 106,916 B | 8.2 % | 639 MiB | 7.1 |
+| its ground, `_ground` | 1,276,884 B | 98.4 % | 637 MiB | 10.4 |
+| `visibility_resolve_rt_water` (the variant whole) | 4,632,152 B | | 1,285 MiB | 47.3 |
+| its sky, `_sky` | 784,004 B | 16.9 % | 1,285 MiB | 29.1 |
+| its ground, `_ground` | 3,945,840 B | 85.2 % | 1,285 MiB | 42.6 |
+
+- **The sky without water is small already**: 107 KB of SPIR-V, under the few hundred kilobytes the row set as the mark, so the sky's fold was not completed further (nothing a surface needs was found standing in it by size, and no commit of that kind was made).
+- **The ground is nearly its whole variant**: the layered ground is where the variant's code is, so a module of the ground class hands the driver 98 % of what the one draw's module does. A small module for the ground needs the ground's own terms cut, not the class fold.
+- **slangc's peak is the variant's, not the class's**: it inlines the whole resolve before the fold's dead code goes, so a module of a class costs the build what its variant costs (the seconds fall with the module, the memory does not).
+- **The gates' weight** (for R296): the sky of the water variant is 784 KB against 107 KB without water, about 0.68 MB of SPIR-V that is the open sea and the wet ground asked of a sky pixel; the two variants also differ in the layered ground and the stochastic define, which a sky pixel never reaches, so the difference is the water tier's to within what those leave in the sky's prologue. The ground of the water variant keeps 85 % of its variant.
+- **What the binary carries**: the four modules embed 6,113,644 bytes of SPIR-V in every binary that links the renderer, loaded only under the switch.
+
 ### What is owed
 
-Nothing above has been measured yet (2026-12-10, batch 91): the card was the coordinator's until
-after midnight, so the branch was neither built nor flown. Owed, in this order: the bytes under the
-mask (C), the driver's cold compile of each form a pipeline alone and the list together (A), the
-class's draw alone at 3840 × 2160 along the village's path (B), and the water variant's A on
-wind-street.
+**No pipeline of either form has met the driver yet** (2026-12-11, batch 91). The card was the coordinator's until after midnight, and from 01:21 the machine's GPU lock was held by another row's runaway driver compile with no known end, with about 1 GB of free physical memory beside it; every ask of this row's waited behind it, and the renderer's part that holds the new case gave up twice after half an hour in the line (exit 75: nothing ran). The water module's basin case did run (inside `water.3`, whose part ran out its 2,400 s, 2,605 s of it summed waits for the lock): **its third renderer, the water variant's sky and ground drawn by their own modules, drew the one draw's colour and ids at all four poses**, both own modules made (`own_modules=5`). Owed, in this order, each a flight of the chain in the local folder under `coordinator/b91/R373/scripts` (`chain.ps1 -Only <regex>`, every flight under its own lock, offscreen, a stop file between flights):
+
+1. The renderer's `renderer.1` part (the new case `resolve classes: a class drawn by its own module draws the one draw's bytes`) and `water.3` on both tiers.
+2. **C, the bytes**, on the village (`-Only '^(S-census|C-)'`): the census first (sky and ground each a fifth of the frame or more, to confirm the scene), each class under the mask by the constant and by its module, the whole frame with the switch on against `renderer.resolve.classes=off`, and that frame again for the process's own repeatability.
+3. **A, the driver's cold compile** (`-Only '^A-v-'`, then `'^T-v-'`): `gfx.pipelines.threads=1`, the engine's pipeline cache off and the driver's disk cache off with its path an empty directory of the run's own, three cold runs a form interleaved, `ENGINE_PIPELINE_STATISTICS=1`; cold is known by every creation's `from_cache=false` and three runs within their spread. Then the list together at the default thread count.
+4. **B, the class's draw alone** (`-Only '^B-'`): 3840 × 2160, `--raster rt --shadows rt` at the owner's settings, the village's path, A B A B A B, `--wait-quiet`, the recorded `machine_state` quoted; read on a quiet machine only.
+5. The water variant's A on `wind-street` (`-Only '^A-w-'`).
