@@ -1641,6 +1641,8 @@ class SceneRenderer {
   u32 width_ = 0;
   u32 height_ = 0;
   u64 submitted_ = 0;  // frames submitted; also the slot-warmup counter
+  // R377: the device's first frame marked (`gfx::mark_first_frame`), at the second `begin_frame`.
+  bool first_frame_marked_ = false;
   // When the frame being recorded passed its tables, its terrain, its passes' setup and its
   // graph: what a slow frame's line names (submit_frame).
   static constexpr i64 k_slow_frame_ns = 25'000'000;

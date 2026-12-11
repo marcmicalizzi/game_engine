@@ -41,6 +41,9 @@ struct PipelineRequest {
   // The driver's creation feedback (`VkPipelineCreationFeedback`, core in Vulkan 1.3; T239): the
   // pipeline's own flags, so a creation says whether it came from the device's pipeline cache.
   u32 feedback_flags = 0;
+  // R377 (`PipelineCreation`): set by `describe_request` on the asking thread.
+  bool after_first_frame = false;
+  bool reloaded = false;
 };
 
 struct ModuleName {
@@ -59,12 +62,14 @@ struct PipelineRecorder {
   std::thread::id owner;
   u32 depth = 0;
   Vector<PipelineRequest> requests;
+  bool first_frame = false;  // `mark_first_frame` (R377)
 };
 
 // pipeline_batch.cpp
 void register_module(PipelineRecorder& recorder, ShaderModuleHandle module, u64 spirv_bytes);
 void forget_module(PipelineRecorder& recorder, ShaderModuleHandle module);
-// Fills the request's `shader`, `entry` and `spirv_bytes` from its modules and entry points.
+// Fills the request's `shader`, `entry` and `spirv_bytes` from its modules and entry points, and
+// its `after_first_frame` and `reloaded` from the device's mark and the calling thread's scope.
 void describe_request(PipelineRecorder& recorder, PipelineRequest& request);
 // Whether the calling thread holds `recorder`'s open batch, and if so records the request.
 bool record_if_batched(PipelineRecorder& recorder, PipelineRequest& request);

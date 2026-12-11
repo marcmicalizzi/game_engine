@@ -2415,6 +2415,8 @@ bool SceneRenderer::set_dynamic_instances(std::span<const SceneInstance> tail,
 
 bool SceneRenderer::poll_shaders(Vector<std::string>& changed, std::string* error) {
   if (shaders_.poll_changes(changed, error) == 0) return true;
+  // R377: a developer's reload, counted apart from a pipeline made in play.
+  const gfx::PipelineReloadScope reloading;
   frames_.wait_idle();
   pipelines_.destroy(*device_);
   return create_pipelines(error) && (!linear_wanted() || create_frame_pass_pipelines(error));
@@ -3028,6 +3030,12 @@ void SceneRenderer::begin_frame() {
   if (profiling::capture_enabled()) {
     capture_frame_ = g_capture_frames.fetch_add(1, std::memory_order_relaxed) + 1;
     profiling::capture_frame(capture_frame_);
+  }
+  // R377 (gfx.md, "Pipelines after the first frame"): a frame has been recorded and submitted, so
+  // what its first use made is behind the mark; every pipeline made from here on is counted late.
+  if (!first_frame_marked_ && submitted_ > 0) {
+    gfx::mark_first_frame(*device_);
+    first_frame_marked_ = true;
   }
   // The wait for the slot first, on its own clock: it is the GPU's time, and what follows it — the
   // slot's deferred frees, its timestamps, the fold, a step of the chain's capacity — is the CPU's

@@ -186,6 +186,14 @@ Flown fly(const test::TempDir& tmp, const std::string& name, const std::string& 
   // The summary's block is the records' totals.
   CHECK(number(*loop, "allocations") == out.first_allocations + out.allocations);
   CHECK(number(*loop, "buffers") == out.first_buffers + out.buffers);
+  // R377 (gfx.md, "Pipelines after the first frame"): and no pipeline made in play, in either
+  // flight. The summary is written after both, so its count covers every frame.
+  const JsonValue* load = out.summary.find("load");
+  REQUIRE_MESSAGE(load != nullptr && load->find("pipelines") != nullptr,
+                  "the summary has no load.pipelines block");
+  CHECK_MESSAGE(number(*load->find("pipelines"), "after_first_frame") == 0,
+                name << ": pipelines made after the first frame: "
+                     << write_json(*load->find("pipelines"), JsonWriteOptions{.pretty = false}));
   const JsonValue* device = out.summary.find("device");
   REQUIRE(device != nullptr);
   CHECK_FALSE(device->as_string().empty());

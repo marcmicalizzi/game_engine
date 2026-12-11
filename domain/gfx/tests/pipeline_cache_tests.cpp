@@ -808,6 +808,84 @@ TEST_CASE("pipeline batch: recorded, compiled together at its end, timed under t
   gfx::destroy_shader_module(device, module);
 }
 
+// R377 (pipeline_batch.h, "The creations after the first frame"; gfx.md, "Pipelines after the
+// first frame"): nothing counts late on a device never marked; after the mark a creation counts
+// `after_first_frame`, and one asked for inside a reload scope counts `reloaded` instead — batched
+// as well, its answer taken on the asking thread although a pool thread compiles it — and the
+// summary block says both.
+TEST_CASE("pipeline creations: counted after the first frame, and a reload apart") {
+  gfx::Device device;
+  if (!gfx_test::open_device(device)) return;
+  const gfx::Handles& h = device.handles();
+  std::string error;
+  gfx::ShaderModuleHandle module =
+      gfx::create_shader_module(device, shaders::k_fill_spirv, shaders::k_fill_spirv_size, &error);
+  REQUIRE_MESSAGE(module.valid(), error);
+  VkDescriptorSetLayoutBinding binding{};
+  binding.binding = 0;
+  binding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+  binding.descriptorCount = 1;
+  binding.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+  VkDescriptorSetLayoutCreateInfo layout_info{};
+  layout_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+  layout_info.bindingCount = 1;
+  layout_info.pBindings = &binding;
+  VkDescriptorSetLayout set_layout = VK_NULL_HANDLE;
+  REQUIRE(vkCreateDescriptorSetLayout(h.device, &layout_info, nullptr, &set_layout) == VK_SUCCESS);
+  const gfx::DescriptorSetLayoutHandle layouts[] = {gfx::vk::wrap(set_layout)};
+  auto make = [&](gfx::ComputePipeline& out) {
+    return gfx::create_compute_pipeline(device, module, "fill", layouts, sizeof(FillParams), out,
+                                        &error);
+  };
+  gfx::ComputePipeline before;
+  REQUIRE_MESSAGE(make(before), error);
+  CHECK_FALSE(gfx::first_frame_marked(device));
+  gfx::PipelineLateCounts counts = gfx::pipeline_late_counts(device);
+  CHECK(counts.before_first_frame == 1);
+  CHECK(counts.after_first_frame == 0);
+  CHECK(counts.reloaded == 0);
+
+  gfx::mark_first_frame(device);
+  gfx::mark_first_frame(device);  // the first mark counts, a second changes nothing
+  CHECK(gfx::first_frame_marked(device));
+  gfx::ComputePipeline late;
+  REQUIRE_MESSAGE(make(late), error);
+  constexpr u32 k_reloaded = 3;
+  gfx::ComputePipeline reloaded[k_reloaded];
+  {
+    const gfx::PipelineReloadScope reloading;
+    REQUIRE_MESSAGE(make(reloaded[0]), error);
+    gfx::PipelineBatch batch(device);
+    for (u32 i = 1; i < k_reloaded; ++i)
+      REQUIRE_MESSAGE(make(reloaded[i]), error);
+    REQUIRE_MESSAGE(batch.end(&error), error);
+  }
+  for (const gfx::ComputePipeline& p : reloaded)
+    CHECK(p.pipeline.valid());
+  counts = gfx::pipeline_late_counts(device);
+  CHECK(counts.before_first_frame == 1);
+  CHECK(counts.after_first_frame == 1);
+  CHECK(counts.reloaded == k_reloaded);
+
+  const JsonValue summary = gfx::pipeline_creations_json(device);
+  const JsonValue* after = summary.find("after_first_frame");
+  const JsonValue* again = summary.find("reloaded");
+  REQUIRE(after != nullptr);
+  REQUIRE(again != nullptr);
+  u64 value = 0;
+  REQUIRE(after->get_u64(value));
+  CHECK(value == 1);
+  REQUIRE(again->get_u64(value));
+  CHECK(value == k_reloaded);
+
+  gfx::destroy_compute_pipeline(device, before);
+  gfx::destroy_compute_pipeline(device, late);
+  for (gfx::ComputePipeline& p : reloaded)
+    gfx::destroy_compute_pipeline(device, p);
+  vkDestroyDescriptorSetLayout(h.device, set_layout, nullptr);
+  gfx::destroy_shader_module(device, module);
+}
+
 // The driver's own statistics (pipeline_batch.h; gfx.md, "What the driver says a pipeline costs";
 // R205): with ENGINE_PIPELINE_STATISTICS=1 a device whose driver offers
 // VK_KHR_pipeline_executable_properties keeps each executable's numbers with the creation and the
