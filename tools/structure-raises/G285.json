@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G285",
+  "reason": "G285: the count and the cut's design on a page of its own (sward-pairs-dropped-whole.md), a pointer from grass-sward.md and its line in the experiments index",
+  "date": "2026-12-11",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/README.md": 370,
+    "page:docs/experiments/grass-sward.md": 168
+  }
+}
