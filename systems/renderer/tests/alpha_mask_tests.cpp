@@ -1711,6 +1711,86 @@ TEST_CASE(
           << differing_pixels(keyed.frame, bare.frame) << " pixel(s) from the rooted loads");
 }
 
+// **A load with no store holds what a keyed load holds** (R212; renderer.md, "The bake is read
+// back"). The masked caster scene written twice under two names is two meshes whose cards are the
+// same texture and UVs under two material indices, as streamed-forest's far tiles hold the same
+// trees' cards: the bake shares an entry only within one material index, so it makes every entry
+// twice, and the load shares them by their bytes before it builds them. Counted, with no root: the
+// two-mesh bake made twice the one-mesh bake's entries and hashed twice its bytes, and its
+// micromap holds the one-mesh micromap's entries, states' bytes and driver's micromap. Held to the
+// keyed load: an unkeyed bake on the keyed load's own load path (a root, the store's floor above
+// the scene) draws the keyed picture to the byte, and both unkeyed micromaps' states are the keyed
+// one's triangle by triangle (`renderer.rt.micromap_capture`).
+TEST_CASE("alpha mask: a load with no store shares its micromap's entries by their bytes") {
+  Fixture fx;
+  test::TempDir root{"omm_share"};
+  const std::filesystem::path dir(fx.tmp.path());
+  REQUIRE(write_caster_scene(dir, "caster_masked_again.gltf", "MASK"));
+  const std::string again = (dir / "caster_masked_again.gltf").string();
+  RenderSettings rays = base_settings(RasterMode::Hardware);
+  rays.shadows = ShadowMode::RayTraced;
+  const ShotView view = micromap_shadow_view();
+  TunableScope on("renderer.shadow.micromaps=true", "renderer.shadow.micromaps=true");
+  TunableScope cap("renderer.rt.micromap_level=6", "renderer.rt.micromap_level=6");
+  TunableScope fine("renderer.rt.micromap_texels=0.01", "renderer.rt.micromap_texels=4");
+  TunableScope floor("renderer.rt.micromap_store_min=0", "renderer.rt.micromap_store_min=0");
+  TunableScope capture("renderer.rt.micromap_capture=true", "renderer.rt.micromap_capture=false");
+  const MicromapShot one = shoot_micromaps(fx.caster_masked, rays, view);
+  if (!one.skip.empty() || !one.baked) {
+    MESSAGE("skipped: " << (one.skip.empty() ? std::string("no micromaps here") : one.skip));
+    return;
+  }
+  const MicromapShot bare = shoot_micromaps(fx.caster_masked, rays, view, false, {}, again);
+  const MicromapShot keyed =
+      shoot_micromaps(fx.caster_masked, rays, view, false, root.path() + "/keyed", again);
+  MicromapShot unkeyed;
+  {
+    TunableScope above("renderer.rt.micromap_store_min=1073741824",
+                       "renderer.rt.micromap_store_min=0");
+    unkeyed = shoot_micromaps(fx.caster_masked, rays, view, false, root.path() + "/unkeyed", again);
+  }
+  MESSAGE("no root: one mesh's bake made " << one.cache.bake_entries << " entries, shared "
+                                           << one.stats.unique_entries << "; two meshes' made "
+                                           << bare.cache.bake_entries << ", shared "
+                                           << bare.stats.unique_entries << ", hashing "
+                                           << bare.cache.share_hashed_bytes << " bytes; keyed "
+                                           << keyed.stats.unique_entries);
+  // The loads are what they are meant to be: two with no store, one keyed and stored.
+  CHECK(bare.cache.generation == 0);
+  CHECK_FALSE(bare.cache.unkeyed.empty());
+  CHECK_FALSE(bare.cache.stored);
+  CHECK_FALSE(unkeyed.cache.unkeyed.empty());
+  CHECK_FALSE(unkeyed.cache.stored);
+  CHECK(keyed.cache.unkeyed.empty());
+  CHECK(keyed.cache.stored);
+  CHECK(keyed.cache.bake_entries == 0);  // a keyed load's sharing is the store's, not counted here
+  // The bake's own entries twice over; the micromap's once.
+  REQUIRE(one.cache.bake_entries > 0);
+  CHECK(one.stats.unique_entries <= one.cache.bake_entries);
+  CHECK(bare.cache.bake_entries == 2 * one.cache.bake_entries);
+  CHECK(bare.cache.share_hashed_bytes == 2 * one.cache.share_hashed_bytes);
+  CHECK(bare.stats.unique_entries == one.stats.unique_entries);
+  CHECK(bare.stats.data_bytes == one.stats.data_bytes);
+  CHECK(bare.stats.storage_bytes == one.stats.storage_bytes);
+  CHECK(bare.stats.triangles == 2 * one.stats.triangles);
+  CHECK(bare.stats.micro_unknown == 2 * one.stats.micro_unknown);
+  // The keyed load's micromap, entry for entry and state for state, and its picture.
+  CHECK(unkeyed.stats.unique_entries == keyed.stats.unique_entries);
+  CHECK(unkeyed.stats.data_bytes == keyed.stats.data_bytes);
+  CHECK(unkeyed.stats.storage_bytes == keyed.stats.storage_bytes);
+  CHECK(bare.stats.unique_entries == keyed.stats.unique_entries);
+  const StateDiff rooted = compare_states(keyed.cache, unkeyed.cache);
+  const StateDiff unrooted = compare_states(keyed.cache, bare.cache);
+  CHECK(rooted.triangles > 0);
+  CHECK(rooted.triangles_apart == 0);
+  CHECK(unrooted.triangles_apart == 0);
+  CHECK(unrooted.micro_apart == 0);
+  CHECK(differing_pixels(keyed.frame, unkeyed.frame) == 0);
+  // A load with no root is another load path (the budget case above): its pixels printed.
+  MESSAGE("no root against the keyed load: " << differing_pixels(keyed.frame, bare.frame)
+                                             << " pixel(s)");
+}
+
 // The micromaps are really in the structures: `renderer.shadow.opaque_rays` forces every caster
 // solid, which a micromap's transparent micro-triangle is not — the traversal never reports it,
 // forced or not — so with micromaps the forced shadow loses the bake's transparent micro-triangles,
