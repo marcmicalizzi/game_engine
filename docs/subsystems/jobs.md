@@ -12,7 +12,7 @@
 - Submitting from a worker of the target pool pushes to that worker's deque; from anywhere else, to the pool's inbox. When both are full the submitter runs the job inline (backpressure).
 - Idle workers spin briefly, then sleep on an eventcount (`epoch` + `sleepers`); submitters notify only when a sleeper exists, and a sequentially consistent fence on each side between its write and its read keeps a job from being queued under a sleeping worker (see "Sleeping, and why a queued job always wakes a worker").
 - The first outside thread to submit to a pool (normally the main thread) is given that pool's **guest deque**, a worker's deque with no worker: what it submits goes there instead of the inbox, it pops its own newest work from it while it waits, and workers steal from it after their own victims. Every other outside thread, and a worker submitting to the other pool, uses the inbox.
-- `wait(Counter)` from a worker executes other jobs of its pool; from an outside thread it helps the Performance pool for a short spin and then blocks. A Performance job may therefore run on the main thread with `current_worker() == nullptr`; Efficiency jobs run only on Efficiency workers. Helping is one level deep (below).
+- `wait(Counter)` from a worker executes other jobs of its pool; from an outside thread it helps the Performance pool until 256 looks have found nothing and then blocks (see "How an outside thread waits"). A Performance job may therefore run on the main thread with `current_worker() == nullptr`; Efficiency jobs run only on Efficiency workers. Helping is one level deep (below).
 
 **Invariants.**
 - Every scheduled job executes exactly once and signals its counter once.
@@ -49,6 +49,14 @@
 With the guest deque the slowest texture's mips took 545 ms (114 s without it) and the texture builds' summed times fell from 1,062,830 ms to 791,631 ms. `engine_jobs_bench`, same build, before and after (the "before" carries the new bookkeeping — `queued_` and the nesting count — under the old rule; the harness recorded 11–12 % of the CPU used by others, upper bounds): `jobs.nested.saturated/1` 17.92 → 11.96 ms, `/8` 2.835 → 2.846 ms; `jobs.parallel_for.small/1` 14.21 → 11.44 µs, `/8` 14.11 → 13.10 µs.
 
 `JobSystemStats` says how it went: `foreign_helps` (lent jobs), `parked`, `help_escapes`, and `max_job_nesting`, the most jobs one thread has had on its stack.
+
+## How an outside thread waits
+
+**The rule** (T254, 2026-12-11). An outside thread's `wait` — the main thread's, normally — runs Performance jobs while it can find them and blocks on the counter after **256 looks that found nothing**; a look that ran a job does not count. The lent path above has always counted that way (`misses`), and now the two agree: the bound is on time spent finding nothing, never on work done.
+
+**Why.** The outside loop used to count every look, a job run included, towards its 256, so a waiter whose group was a few thousand jobs ran 256 of them and then slept with the rest still queued: one thread of the N+1 sat out the tail of every large `parallel_for` the main thread made (the outside review of 2026-11-29). A miss means nothing was queued anywhere the waiter looks (its guest deque, the inbox, every worker's deque) at that instant, which is the group's tail and not its middle.
+
+**What it changes.** The waiter now runs as many of the pool's queued jobs as it finds, its own group's and others' (others' are lent, one level deep, as before), until its counter reads done or it misses 256 times; before, at most 256 a wait. A main thread that waits while the Performance pool carries long jobs of another group can therefore run more of them than it did, and return later by up to one such job, as a worker's wait always could. Held by `job_system_tests.cpp`'s "an outside thread's wait runs its group's jobs until none is queued": one worker parked in a gate until all 10,000 jobs of a group have run, so the waiting thread must run them; the old rule ran 256 and the case fails by that count (the gate gives up after 20 s, a bound on the failure and not a measurement).
 
 ## What a job may assume
 
