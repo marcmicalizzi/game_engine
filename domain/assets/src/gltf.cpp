@@ -1059,10 +1059,23 @@ bool append_node(Context& ctx, const cgltf_node& node, const Mat4& parent) {
     // instances then play the same weights, which is what the format can express and what glTF
     // node weights would have to override per instance. That override is a follow-up.
     const u32 morph_base = begin_mesh_morph(ctx, node, *node.mesh);
+    const u32 first_primitive = ctx.mesh->primitives.size();
     for (cgltf_size i = 0; i < node.mesh->primitives_count; ++i) {
       if (!append_primitive(ctx, node.mesh->primitives[i], place, normal_transform, skin_index,
                             morph_base))
         return false;
+    }
+    // A named node's primitives are its part (G225; assets.md, "Named parts"). Each visit of a
+    // node is a part of its own, so two nodes instancing one mesh are two parts.
+    const u32 end_primitive = ctx.mesh->primitives.size();
+    if (node.name != nullptr && node.name[0] != '\0' && end_primitive > first_primitive) {
+      NamedPart named;
+      named.name = node.name;
+      if (node.extras.data != nullptr) named.extras = node.extras.data;
+      named.node = static_cast<u32>(cgltf_node_index(ctx.gltf, &node));
+      named.first_primitive = first_primitive;
+      named.primitive_count = end_primitive - first_primitive;
+      ctx.mesh->parts.push_back(std::move(named));
     }
   }
   for (cgltf_size i = 0; i < node.children_count; ++i) {
@@ -1501,6 +1514,9 @@ bool build_mesh(const cgltf_data& data, MeshData& out, std::string* error) {
     if (!append_node(ctx, *scene->nodes[i], Mat4::identity())) return false;
   }
   if (out.positions.empty()) return fail(error, "glTF: the scene has no triangle geometry");
+  // One named node is the mesh itself, which the scene that places it already names: parts are
+  // kept from two on, so a file of one named object keeps its key and its container's bytes (G225).
+  if (out.parts.size() < 2) out.parts.clear();
   if (!ctx.saw_normals) out.normals.clear();
   if (!ctx.saw_uvs) out.uvs.clear();
   // A file whose skins the default scene never instances imports as a static mesh: the stream
@@ -1525,6 +1541,35 @@ bool build_mesh(const cgltf_data& data, MeshData& out, std::string* error) {
   // `morph_of_mesh`, which only the walk knows. Nothing else about them changed.
   if (rigged && !collect_animations(data, node_remap, ctx.morph_of_mesh, out, error)) return false;
   return true;
+}
+
+// Whether the default scene has two nodes or more that carry geometry and a name, which is when
+// the import keeps named parts (G225). A node is the scene's when its chain of parents ends at one
+// of the scene's roots; the chain is followed at most 257 steps, so a hostile file's depth or loop
+// costs a bounded walk per node and never a recursion (T187).
+bool states_named_parts(const cgltf_data& data) noexcept {
+  const cgltf_scene* scene = data.scene;
+  if (scene == nullptr && data.scenes_count > 0) scene = &data.scenes[0];
+  if (scene == nullptr) return false;
+  u32 named = 0;
+  for (cgltf_size i = 0; i < data.nodes_count && named < 2; ++i) {
+    const cgltf_node& node = data.nodes[i];
+    if (node.name == nullptr || node.name[0] == '\0' || node.mesh == nullptr ||
+        node.mesh->primitives_count == 0) {
+      continue;
+    }
+    const cgltf_node* root = &node;
+    for (u32 step = 0; root->parent != nullptr && step < 257; ++step)
+      root = root->parent;
+    if (root->parent != nullptr) continue;
+    for (cgltf_size r = 0; r < scene->nodes_count; ++r) {
+      if (scene->nodes[r] == root) {
+        ++named;
+        break;
+      }
+    }
+  }
+  return named >= 2;
 }
 
 bool subtree_has_mesh(const cgltf_node& node, u32 depth) noexcept {
@@ -1964,6 +2009,11 @@ bool source_mesh_hash(std::string_view path, u64& out, u64& bytes_out, std::stri
       break;
     }
   }
+  // And for a file whose default scene has two named nodes or more carrying geometry (G225): its
+  // container now carries sections 56 to 58, so an entry built before, which names no part, is
+  // rebuilt; a file of one named object or of none keeps its key and its bytes.
+  if (states_named_parts(*document.data))
+    hash = hash_combine(hash, u64{0x4732323550415254ull});  // "G225PART"
   out = hash;
   return true;
 }
@@ -2160,6 +2210,44 @@ void write_import_sections(const MeshData& mesh, geometry::ClusterFileData& data
   }
   data.lights = mesh.lights;
   data.cameras = mesh.cameras;
+}
+
+void write_named_parts(const MeshData& mesh, std::span<const u32> primitive_of_cluster,
+                       geometry::ClusterFileData& data) {
+  data.named_parts.clear();
+  data.cluster_named_part.clear();
+  data.named_part_strings.clear();
+  if (mesh.parts.empty()) return;
+  const auto append_string = [&data](const std::string& text) {
+    const u32 offset = data.named_part_strings.size();
+    for (const char c : text)
+      data.named_part_strings.push_back(static_cast<u8>(c));
+    data.named_part_strings.push_back(u8{0});
+    return offset;
+  };
+  // Each primitive's part, from the parts' runs; the finest triangles each part brought, from the
+  // primitives as the repairs left them.
+  Vector<u32> part_of_primitive(mesh.primitives.size(), geometry::k_no_named_part);
+  data.named_parts.reserve(mesh.parts.size());
+  for (u32 i = 0; i < mesh.parts.size(); ++i) {
+    const NamedPart& part = mesh.parts[i];
+    geometry::ClusterFileNamedPart record;
+    record.node = part.node;
+    record.name = append_string(part.name);
+    record.extras =
+        part.extras.empty() ? geometry::k_no_named_part_extras : append_string(part.extras);
+    for (u32 p = part.first_primitive;
+         p < part.first_primitive + part.primitive_count && p < mesh.primitives.size(); ++p) {
+      part_of_primitive[p] = i;
+      record.triangles += mesh.primitives[p].index_count / 3;
+    }
+    data.named_parts.push_back(record);
+  }
+  data.cluster_named_part.reserve(static_cast<u32>(primitive_of_cluster.size()));
+  for (const u32 primitive : primitive_of_cluster)
+    data.cluster_named_part.push_back(primitive < part_of_primitive.size()
+                                          ? part_of_primitive[primitive]
+                                          : geometry::k_no_named_part);
 }
 
 static_assert(

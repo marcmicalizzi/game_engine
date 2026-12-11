@@ -1003,6 +1003,13 @@ struct SourceMesh {
   // "Doors"): mesh space, shut, with the way each swings, what a host places a door from. Empty for
   // every mesh that declares none.
   Vector<geometry::ClusterFileDoor> doors;
+  // **The named parts** (G225; the container's sections 56 to 58, or the glTF's nodes on a miss;
+  // assets.md, "Named parts"): the table, one part word a cluster of this mesh in its own order
+  // (`geometry::k_no_named_part` for none), and the strings; what a pick names a pixel by
+  // (`named_parts.h`). Empty for every mesh with fewer than two named nodes.
+  Vector<geometry::ClusterFileNamedPart> named_parts;
+  Vector<u32> cluster_named_part;
+  Vector<u8> named_part_strings;
   // **The far form** (G198; the container's sections 44 to 48; renderer.md, "The far tile"): what a
   // far tile draws this mesh as, its parts' materials this mesh's parts. Empty for a container that
   // carries none, which a far tile bakes from the finest level instead (the same bytes).

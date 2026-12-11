@@ -1355,6 +1355,11 @@ bool build_one(const std::string& input, const std::string& output, const MeshOp
   // What the import read beyond the materials (G2): the second-UV slots, the lights, the cameras;
   // nothing for a file that states none. The renderer's glTF path calls the same function.
   assets::write_import_sections(mesh, data);
+  // The named parts (G225; sections 56 to 58), nothing for a file with fewer than two: every part
+  // of the merge here is one primitive, in index order, so `part_of_cluster` is each cluster's
+  // primitive. The renderer's glTF path calls the same function.
+  assets::write_named_parts(
+      mesh, std::span<const u32>(part_of_cluster.data(), part_of_cluster.size()), data);
   // Image paths as the glTF gives them, relative to the glTF file; an image the file embedded has
   // no path of its own, so its **encoded bytes** travel in the container instead and the slot
   // keeps an empty path. That is what makes the container drawable wherever it ends up: a GLB

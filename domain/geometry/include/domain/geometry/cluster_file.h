@@ -281,11 +281,24 @@ enum class ClusterSection : u32 {
   // other container is the bytes it was; a reader without it draws every material at the
   // extensions' defaults, which is what a material that states neither is. Resident.
   MaterialSpecular = 55,
+  // **The named parts of an imported glTF** (G225; geometry.md, "Named parts"; assets.md, "Named
+  // parts"): what a picked pixel, a census and an edit name a node of the file by. 56 is one
+  // `ClusterFileNamedPart` per part — the glTF node, its name and its `extras` as offsets into 58,
+  // and the finest triangles it brought; 57 one `u32` per cluster, parallel to `ClusterMaterial`
+  // and reordered with it, the part that cluster's triangles are (`k_no_named_part` for a cluster
+  // of no named node); 58 the names and extras as NUL-terminated strings back to back. A cluster
+  // is one part's at every level because the builders build one DAG a primitive and a primitive is
+  // one node's, so the map needs no triangle-level record. **Written only when the source has two
+  // named nodes or more that carry geometry**, all three together, so every other container is the
+  // bytes it was. Resident.
+  NamedParts = 56,
+  ClusterNamedPart = 57,
+  NamedPartStrings = 58,
 };
 
 // One past the highest kind this build knows, which is how wide a by-kind table has to be.
 inline constexpr u32 k_cluster_section_kinds =
-    static_cast<u32>(ClusterSection::MaterialSpecular) + 1;
+    static_cast<u32>(ClusterSection::NamedPartStrings) + 1;
 
 // Names the kinds this build knows, "unknown" for anything else; for diagnostics and for
 // `engine-content info`.
@@ -644,6 +657,23 @@ struct ClusterFileImpostor {
   f32 difference = 0.0f;
 };
 
+// **A named part** (G225), as section 56 records it: a node of the source that carries geometry
+// and has a name. 16 bytes. `name` and `extras` are byte offsets into section 58; `extras` is
+// `k_no_named_part_extras` for a node whose file states none, and otherwise the node's `extras` as
+// the file's own JSON text, kept and never interpreted. `triangles` is what its primitives brought
+// to the finest level.
+struct ClusterFileNamedPart {
+  u32 node = 0;
+  u32 name = 0;
+  u32 extras = ~u32{0};
+  u32 triangles = 0;
+};
+inline constexpr u32 k_no_named_part = ~u32{0};         // section 57: a cluster of no named node
+inline constexpr u32 k_no_named_part_extras = ~u32{0};  // section 56: a node with no `extras`
+// A part's name and extras out of section 58 (empty for an offset past it or none).
+std::string_view named_part_string(std::span<const u8> strings, u32 offset) noexcept;
+
+static_assert(sizeof(ClusterFileNamedPart) == 16, "a cluster file named part is 16 bytes");
 static_assert(sizeof(ClusterFileHeader) == 32, "the cluster file header is 32 bytes on the wire");
 static_assert(sizeof(ClusterFileMotionPart) == 32, "a cluster file motion part is 32 bytes");
 static_assert(sizeof(ClusterFileMotionVertex) == 4, "a cluster file motion vertex is 4 bytes");
@@ -759,7 +789,20 @@ struct ClusterFileData {
   // The source's own class (section 54), `content_class::encode_classes`'s bytes: empty for every
   // source that is not classified, and written only when not empty (C62).
   Vector<u8> content_classes;
+  // The named parts (sections 56 to 58, G225): the table, empty or one part per entry of
+  // `named_parts` for each cluster (`k_no_named_part` for none), and the strings the table's
+  // offsets name. All three empty for a source with fewer than two named nodes, and written only
+  // when `named_parts` is not empty.
+  Vector<ClusterFileNamedPart> named_parts;
+  Vector<u32> cluster_named_part;
+  Vector<u8> named_part_strings;
 };
+
+// Part `part`'s name and extras (empty for none), and cluster `cluster`'s part
+// (`k_no_named_part` for a cluster of no named node and for a container with none).
+std::string_view named_part_name(const ClusterFileData& data, u32 part) noexcept;
+std::string_view named_part_extras(const ClusterFileData& data, u32 part) noexcept;
+u32 named_part_of_cluster(const ClusterFileData& data, u32 cluster) noexcept;
 
 // Whether a container's mesh is one a far form is baked for (G198; geometry.md, "The far form"): a
 // rigid mesh — no skin, no morph channels, no motion contract (it sways) and no impostor chain (it

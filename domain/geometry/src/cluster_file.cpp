@@ -372,6 +372,16 @@ u64 encode(const ClusterFileData& data, std::string& out) {
     add_section(payloads, ClusterSection::ContentClasses, 1u, data.content_classes.size(),
                 data.content_classes.data());
   }
+  // The named parts (G225), all three or none, and only for a source with two named nodes or more.
+  if (!data.named_parts.empty()) {
+    add_section(payloads, ClusterSection::NamedParts,
+                static_cast<u32>(sizeof(ClusterFileNamedPart)), data.named_parts.size(),
+                data.named_parts.data());
+    add_section(payloads, ClusterSection::ClusterNamedPart, static_cast<u32>(sizeof(u32)),
+                data.cluster_named_part.size(), data.cluster_named_part.data());
+    add_section(payloads, ClusterSection::NamedPartStrings, 1u, data.named_part_strings.size(),
+                data.named_part_strings.data());
+  }
 
   u64 offset = k_header_bytes + k_record_bytes * payloads.size();
   for (Payload& payload : payloads) {
@@ -607,6 +617,9 @@ const char* cluster_section_name(u32 kind) noexcept {
     case ClusterSection::Doors: return "doors";
     case ClusterSection::ContentClasses: return "content_classes";
     case ClusterSection::MaterialSpecular: return "material_specular";
+    case ClusterSection::NamedParts: return "named_parts";
+    case ClusterSection::ClusterNamedPart: return "cluster_named_part";
+    case ClusterSection::NamedPartStrings: return "named_part_strings";
   }
   return "unknown";
 }
@@ -614,6 +627,34 @@ const char* cluster_section_name(u32 kind) noexcept {
 u64 cluster_file_hash(const ClusterFileData& data) {
   std::string bytes;
   return encode(data, bytes);
+}
+
+std::string_view named_part_string(std::span<const u8> strings, u32 offset) noexcept {
+  if (offset >= strings.size()) return {};
+  const char* begin = reinterpret_cast<const char*>(strings.data()) + offset;
+  usize length = 0;
+  while (offset + length < strings.size() && begin[length] != '\0')
+    ++length;
+  return std::string_view(begin, length);
+}
+
+std::string_view named_part_name(const ClusterFileData& data, u32 part) noexcept {
+  if (part >= data.named_parts.size()) return {};
+  return named_part_string({data.named_part_strings.data(), data.named_part_strings.size()},
+                           data.named_parts[part].name);
+}
+
+std::string_view named_part_extras(const ClusterFileData& data, u32 part) noexcept {
+  if (part >= data.named_parts.size()) return {};
+  const u32 offset = data.named_parts[part].extras;
+  if (offset == k_no_named_part_extras) return {};
+  return named_part_string({data.named_part_strings.data(), data.named_part_strings.size()},
+                           offset);
+}
+
+u32 named_part_of_cluster(const ClusterFileData& data, u32 cluster) noexcept {
+  return cluster < data.cluster_named_part.size() ? data.cluster_named_part[cluster]
+                                                  : k_no_named_part;
 }
 
 ClusterImageSummary summarize_cluster_images(const ClusterFileData& data) {
@@ -1034,6 +1075,42 @@ bool read_memory(std::span<const u8> bytes, ClusterFileData& out, std::string* e
     if (classes->element_size != 1)
       return fail(error, "cluster file section content_classes is not bytes");
     copy_section(bytes, *classes, result.content_classes);
+  }
+  // The named parts (G225): three sections or none; a file without them names no part. Every map
+  // entry names a part or none, and every offset a NUL-terminated string inside section 58.
+  if (const ClusterFileSection* parts = found[static_cast<u32>(ClusterSection::NamedParts)];
+      parts != nullptr && parts->element_count != 0) {
+    const ClusterFileSection* map = found[static_cast<u32>(ClusterSection::ClusterNamedPart)];
+    const ClusterFileSection* strings = found[static_cast<u32>(ClusterSection::NamedPartStrings)];
+    if (parts->element_size != sizeof(ClusterFileNamedPart))
+      return fail(error, "cluster file section named_parts is not 16-byte records");
+    if (map == nullptr || map->element_size != sizeof(u32) ||
+        map->element_count != result.mesh.mesh.clusters.size()) {
+      return fail(error, "cluster file has named parts but no cluster_named_part word per cluster");
+    }
+    if (strings == nullptr || strings->element_size != 1)
+      return fail(error, "cluster file has named parts but no named_part_strings section");
+    copy_section(bytes, *parts, result.named_parts);
+    copy_section(bytes, *map, result.cluster_named_part);
+    copy_section(bytes, *strings, result.named_part_strings);
+    const u32 count = result.named_parts.size();
+    for (const u32 part : result.cluster_named_part) {
+      if (part != k_no_named_part && part >= count)
+        return fail(error, "cluster file section cluster_named_part names a part it lacks");
+    }
+    const Vector<u8>& text = result.named_part_strings;
+    const auto terminated = [&text](u32 offset) {
+      for (u32 i = offset; i < text.size(); ++i) {
+        if (text[i] == 0) return true;
+      }
+      return false;
+    };
+    for (const ClusterFileNamedPart& part : result.named_parts) {
+      if (!terminated(part.name) ||
+          (part.extras != k_no_named_part_extras && !terminated(part.extras))) {
+        return fail(error, "cluster file section named_parts names a string past section 58");
+      }
+    }
   }
   // The far form (G198): five sections or none; a file without them has none.
   if (const ClusterFileSection* far = found[static_cast<u32>(ClusterSection::FarForm)];
@@ -1562,6 +1639,10 @@ constexpr ClusterSection k_resident_kinds[] = {
     // A few dozen bytes, and only in a container whose source is classified (C62): the load
     // decides an instance on it before it reads a page.
     ClusterSection::ContentClasses,
+    // 16 bytes a part and 4 a cluster, and only in an imported glTF with named nodes (G225).
+    ClusterSection::NamedParts,
+    ClusterSection::ClusterNamedPart,
+    ClusterSection::NamedPartStrings,
 };
 
 // The per-page streams, which a resident read leaves on disk. They are still *listed*, with zero

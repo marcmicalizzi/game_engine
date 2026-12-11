@@ -559,7 +559,8 @@ bool write_cluster_cache(const std::string& path, const std::string& source,
                          const Vector<u32>& part_of_cluster, geometry::ClusterLodMesh& lod,
                          geometry::ClusterPages& pages,
                          Vector<geometry::ClusterFileTexture>& textures, u64 source_hash,
-                         u64 build_key, const Vector<u8>* classes = nullptr) {
+                         u64 build_key, const Vector<u8>* classes = nullptr,
+                         const Vector<u32>* primitive_of_cluster = nullptr) {
   geometry::ClusterFileData data;
   // Section 54 (C62): the source's own class, as engine-content build writes it; none when null.
   if (classes != nullptr) data.content_classes = *classes;
@@ -596,6 +597,12 @@ bool write_cluster_cache(const std::string& path, const std::string& source,
   }
   // The second-UV slots, lights and cameras (G2), as engine-content build writes them.
   assets::write_import_sections(mesh_data, data);
+  // The named parts (G225), each cluster's through the primitive it was built from.
+  if (primitive_of_cluster != nullptr) {
+    assets::write_named_parts(
+        mesh_data, std::span<const u32>(primitive_of_cluster->data(), primitive_of_cluster->size()),
+        data);
+  }
   // The image paths as the glTF gave them, and beside them the bytes of the images it embedded,
   // so that what this container draws is what the glTF draws. Writing only the (empty) paths is
   // what made a cache hit a different picture from a cache miss ([geometry](geometry.md)).
@@ -724,6 +731,10 @@ void adopt_container(geometry::ClusterFileData& container_data, const std::strin
   out.seat = container_data.seat;
   out.perches = std::move(container_data.perches);  // section 43 (A43): declared perches, if any
   out.doors = std::move(container_data.doors);      // section 53 (S91): declared leaves, if any
+  // Sections 56 to 58 (G225): the named parts, in the clusters' order as read.
+  out.named_parts = std::move(container_data.named_parts);
+  out.cluster_named_part = std::move(container_data.cluster_named_part);
+  out.named_part_strings = std::move(container_data.named_part_strings);
   // Its far form (G198; sections 44 to 48): none but a rigid mesh's whose build baked one.
   out.far_form = std::move(container_data.far_form);
   // A generated tree's motion contract, for the flora stage and the collision (renderer.md, "The
@@ -1217,8 +1228,10 @@ bool load_source_mesh(const std::string& path, const SceneDesc& desc, u64 expect
   Vector<f32> mask_covers;
   content_build::measure_mask_covers(out.data, out.image_dir, mask_covers);
   Vector<geometry::ClusterLodMesh> parts;
+  Vector<u32> part_primitive;  // the primitive each built part is, for the named parts (G225)
   for (const assets::Primitive& primitive : out.data.primitives) {
     if (primitive.index_count < 3) continue;
+    part_primitive.push_back(static_cast<u32>(&primitive - out.data.primitives.data()));
     const std::span<const u32> range(out.data.indices.data() + primitive.first_index,
                                      primitive.index_count);
     geometry::ClusterLodOptions part_options = import_options;
@@ -1254,12 +1267,28 @@ bool load_source_mesh(const std::string& path, const SceneDesc& desc, u64 expect
   // cache write below takes the mesh's own copy.
   out.lod_coverage = lod.coverage;
   if (cache_path.empty()) lod.coverage = Vector<u32>();
+  // The named parts (G225), by the function the container's write calls, so a miss names a pixel
+  // as the hit that reads the container back does: each cluster's primitive, then its part.
+  Vector<u32> primitive_of_cluster;
+  if (!out.data.parts.empty()) {
+    primitive_of_cluster.reserve(out.part_of_cluster.size());
+    for (const u32 part : out.part_of_cluster)
+      primitive_of_cluster.push_back(part < part_primitive.size() ? part_primitive[part] : ~u32{0});
+    geometry::ClusterFileData named;
+    assets::write_named_parts(
+        out.data, std::span<const u32>(primitive_of_cluster.data(), primitive_of_cluster.size()),
+        named);
+    out.named_parts = std::move(named.named_parts);
+    out.cluster_named_part = std::move(named.cluster_named_part);
+    out.named_part_strings = std::move(named.named_part_strings);
+  }
   // Into the cache for the next run, as the same container engine-content build writes, the
   // source's identity included (T78): either app fills the cache, either app finds it, and
   // `build-all` takes the entry as current.
   if (!cache_path.empty()) {
     if (write_cluster_cache(cache_path, path, out.data, out.part_material, out.part_of_cluster, lod,
-                            built, out.textures, source_hash, cache_key, class_record)) {
+                            built, out.textures, source_hash, cache_key, class_record,
+                            out.data.parts.empty() ? nullptr : &primitive_of_cluster)) {
       // The entry this load just wrote holds the same bytes in the same order this mesh is now in,
       // so a streamed run may read its pages back out of it rather than out of host memory.
       out.container = cache_path;
@@ -2165,8 +2194,13 @@ bool stream_authored(SceneDesc& resolved, Vector<SourceMesh>& sources,
           // Given back, not cleared (W51-3): a cleared Vector keeps its source's whole capacity.
           copy.part_of_cluster = Vector<u32>();
           copy.motion_vertices = Vector<geometry::ClusterFileMotionVertex>();
-          for (const u32 c : map.clusters)
+          copy.cluster_named_part = Vector<u32>();
+          for (const u32 c : map.clusters) {
             copy.part_of_cluster.push_back(source.part_of_cluster[c]);
+            // The named parts' map (G225) keeps to the form's clusters as the materials' does.
+            if (c < source.cluster_named_part.size())
+              copy.cluster_named_part.push_back(source.cluster_named_part[c]);
+          }
           copy.lod_coverage = std::move(coverage);
           if (source.motion_vertices.size() == dags[m].mesh.vertices.size()) {
             for (const u32 v : map.vertices)
@@ -2492,8 +2526,13 @@ bool make_placement_forms(SceneDesc& resolved, Vector<SourceMesh>& sources,
           SourceMesh copy = source;
           // Given back, not cleared (W51-3): a cleared Vector keeps its source's whole capacity.
           copy.part_of_cluster = Vector<u32>();
-          for (const u32 c : map.clusters)
+          copy.cluster_named_part = Vector<u32>();
+          for (const u32 c : map.clusters) {
             copy.part_of_cluster.push_back(source.part_of_cluster[c]);
+            // The named parts' map (G225) keeps to the form's clusters as the materials' does.
+            if (c < source.cluster_named_part.size())
+              copy.cluster_named_part.push_back(source.cluster_named_part[c]);
+          }
           copy.lod_coverage = std::move(coverage);
           copy.motion_vertices = Vector<geometry::ClusterFileMotionVertex>();
           if (sways && !still) {
@@ -4020,6 +4059,12 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
             std::span<const u32>(source_of_cluster.data() + part.first_cluster, part.cluster_count),
             out.sources[m].lod_coverage);
       }
+      // And its named parts' map (G225), for the same reason as its materials'.
+      if (!out.sources[m].cluster_named_part.empty()) {
+        geometry::permute_cluster_array(
+            std::span<const u32>(source_of_cluster.data() + part.first_cluster, part.cluster_count),
+            out.sources[m].cluster_named_part);
+      }
     }
   }
   merge_stage.end();
@@ -4568,6 +4613,8 @@ bool load_placement_mesh(const scene_gen::PlacementMesh& mesh, const PlacementMe
   geometry::permute_cluster_array(order, out.source.part_of_cluster);
   if (!out.source.lod_coverage.empty())
     geometry::permute_cluster_array(order, out.source.lod_coverage);
+  if (!out.source.cluster_named_part.empty())  // the named parts' map (G225), with the materials'
+    geometry::permute_cluster_array(order, out.source.cluster_named_part);
   out.source.path = mesh.path;
   out.reach = ground_radius(out.lod, out.part.first_cluster, out.part.cluster_count);
   if (options.textures) load_placement_textures(desc, options, out);

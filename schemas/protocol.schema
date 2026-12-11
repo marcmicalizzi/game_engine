@@ -1150,7 +1150,23 @@ struct RenderFramedCamera @version(2) @additive(2) {
   pitch_deg: f32 = 0
   roll_deg: f32 = 0 @since(2) @unit(deg)
 }
-struct RenderCaptureResult @version(3) {
+/// One named part of an imported glTF that a captured frame's id channel shows (roadmap G225;
+/// assets.md, "Named parts"): a node of the file with a name and geometry, as an instance of its
+/// mesh draws it. `pixels` is how many pixels name it, and `clusters` the scene clusters those
+/// pixels name, ascending, so a client that reads the ids channel picks a pixel's part by finding
+/// its (instance, cluster) here; a cluster is one part's at every level of detail. `extras` is the
+/// node's `extras` exactly as the file wrote them, empty for none.
+struct RenderCapturePart @version(1) {
+  instance: u32 = 0
+  part: u32 = 0
+  node: u32 = 0
+  name: string
+  extras: string
+  pixels: u32 = 0
+  clusters: u32[]
+}
+
+struct RenderCaptureResult @version(4) {
   width: u32 = 0
   height: u32 = 0
   /// Pixels the scene covered. Zero for a reference capture, which has no visibility buffer to
@@ -1180,6 +1196,9 @@ struct RenderCaptureResult @version(3) {
   records: id128[] @since(3)
   /// With `keep`: the id the host's listener serves this capture under (`GET /capture/<id>`).
   capture: string @since(3)
+  /// With the `ids` channel: the named parts the frame shows, by instance and part (see
+  /// `RenderCapturePart`); empty for a scene whose meshes name none.
+  parts: RenderCapturePart[] @since(4)
 }
 
 /// Parameters of `render.benchmark`. Without `camera_path` the camera is held still for every
