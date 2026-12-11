@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <string>
 
@@ -1795,4 +1796,34 @@ TEST_CASE("cluster file: a missing file and an unwritable directory report the r
   error.clear();
   CHECK_FALSE(write_cluster_file(tmp.file("no/such/dir/out.clusters"), data, &error));
   CHECK(error.find("cannot write") != std::string::npos);
+}
+
+// **A cache entry written again while someone holds it** (roadmap F33; io.md, "Writing a file"):
+// a second copy of a test, or a scanner reading the file just written, holds it as MSVC's runtime
+// opens a file (an `ifstream` shares reading and writing, never deletion), and on Windows the
+// rename over it is refused. The container there is the same bytes, so the write succeeds, leaves
+// it and leaves no temporary. Through `write_file_atomic` it failed after its retries.
+TEST_CASE("cluster file: a write over a held file of the same bytes succeeds and leaves no temp") {
+  const test::TempDir tmp("engine_cluster_file");
+  ClusterFileData data;
+  Vector<u32> indices;
+  make_fixture(data, indices);
+  const std::string path = tmp.file("held.clusters");
+  std::string error;
+  REQUIRE_MESSAGE(write_cluster_file(path, data, &error), error);
+  std::string first;
+  REQUIRE(io::read_file(path, first) == io::Status::Ok);
+  {
+    std::ifstream holder(path, std::ios::binary);
+    REQUIRE(holder.is_open());
+    error.clear();
+    CHECK_MESSAGE(write_cluster_file(path, data, &error), error);
+  }
+  std::string after;
+  REQUIRE(io::read_file(path, after) == io::Status::Ok);
+  CHECK(after == first);
+  Vector<io::DirEntry> entries;
+  REQUIRE(io::list_directory(tmp.path(), entries) == io::Status::Ok);
+  REQUIRE(entries.size() == 1);
+  CHECK(entries[0].name == "held.clusters");
 }
