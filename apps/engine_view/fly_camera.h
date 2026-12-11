@@ -591,6 +591,7 @@ class FlySession {
   bool request_door_toggle(u64 key) noexcept {
     return walker_ != nullptr && walker_->request_door_toggle(key);
   }
+  // The teleports that moved the camera: a walker's refused over nothing (W303) is not one (W310).
   u32 teleports() const noexcept { return teleports_; }
   // **The live wind** (W151; wind_controls.h): started from the header's `wind` block, stepped on
   // every tick by the wind keys' presses and the gust key held — before the tick observer, so a

@@ -139,10 +139,16 @@ namespace {
 
 ENGINE_LOG_CATEGORY_DEFINE(log_walk, "view.walk");
 
-// **Something to stand on with no terrain** (W303): a streamed entry, or an instance that does not
-// declare `None` (an instance past the end of `instance_colliders` collides by its mesh).
+// **Something to stand on with no terrain** (W303; apps.md, "A scene with no terrain"): whatever
+// the collision makes a body for — a streamed entry; an instance that does not declare `None` (one
+// past the end of `instance_colliders`, or naming no entry of the table, collides by its mesh, as
+// scene_collision.md, "How an instance collides", has it); or a prop the scene declares for a game
+// to place, unless it declares `None` (scene_collision.md, "Props"). Until W310 the props were left
+// out, so a scene of props alone, a level a game builds of what it places, had no walker.
 bool scene_collides(const renderer::SceneData& scene) noexcept {
   if (!scene.streamed.empty()) return true;
+  for (const renderer::SceneProp& prop : scene.props)
+    if (prop.collider.shape != renderer::PropShape::none) return true;
   for (u32 i = 0; i < scene.instances.size(); ++i) {
     const u16 n = i < scene.instance_colliders.size() ? scene.instance_colliders[i] : u16{0};
     if (n == 0 || n > scene.colliders.size() ||
@@ -1525,7 +1531,14 @@ WorldPos Walker::drop_at(WorldPos camera, bool stay) {
       ENGINE_LOG_WARN(log_walk, "nothing to stand on here: no terrain and no collision under it",
                       log::field("x", camera.x), log::field("y", camera.y),
                       log::field("z", camera.z));
-      if (!stay || !w.placed) return camera;
+      if (!stay) {
+        // **A refused drop leaves nobody standing** (W310): the session flies on, so `player()`
+        // says no player, as before a first drop, even where an earlier drop had put one down; the
+        // body stays where it stood, and the next drop that finds ground moves it there.
+        w.placed = false;
+        return camera;
+      }
+      if (!w.placed) return camera;
       w.move_ring(w.feet, true);
       while (w.consumer.refresh(w.feet, w.params.radius) > 0) {
       }

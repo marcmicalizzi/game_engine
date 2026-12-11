@@ -363,8 +363,8 @@ class Walker {
              const scene_collision::ProxySource* proxies = nullptr);
   bool available() const noexcept;
   // **Whether there is a player to wait for** (apps.md, "--startup-trace"): `available()` over a
-  // terrain, and on a scene with no terrain once the walker has been put down, so a session there
-  // that only flies is ready as it always was.
+  // terrain, and on a scene with no terrain while the walker is put down — from a drop that found
+  // ground to a drop refused (W310) — so a session there that only flies is ready as it always was.
   bool player() const noexcept;
   // "physics" or "ground-follow" (or "none" before `start` or with nothing to walk on), and the
   // sentence saying why a walker is not the physical one.
@@ -432,7 +432,8 @@ class Walker {
   // A switch to walking: the feet on the ground under `camera` — the highest surface below it, or
   // the ground's own height where there is none — and the eye returned. **With no terrain and
   // nothing under it** (W303) the drop is refused: `refused()` says so, the camera is returned as
-  // it was and the walker is not put down; a teleport refused leaves the walker where it stood.
+  // it was and no walker is put down — one an earlier drop put down is taken up, `player()` false
+  // (W310); a teleport refused leaves the walker standing where it stood.
   WorldPos drop(WorldPos camera);
   bool refused() const noexcept;  // the last drop or teleport found nothing to stand on
   // **Whether a jump's ground is here** (W239; tileset.md, "A jump waits for its ground"): posts

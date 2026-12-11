@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W310",
+  "reason": "apps.md's 'A scene with no terrain' says what W310 mended: a scene's declared props count as something that collides, a refused teleport keeps the view and is no teleport, a refused drop takes up the walker, and the three cases",
+  "date": "2026-12-11",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/apps.md": 1194
+  }
+}
