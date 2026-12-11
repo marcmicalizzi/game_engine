@@ -5,8 +5,10 @@
 // the class pipelines of `renderer.resolve.class_fold` fold it at the driver from the variant's whole
 // module. Drawn only under `renderer.resolve.class_module` (off), by the class's depth-equal draw;
 // same entry points (vs_fullscreen, fs_resolve) and same ResolveParams.
-// The traced, layered-ground variant's ground class (k_resolve_class_ground + 1).
+// The traced, layered-ground variant with stochastic mesh materials (the village's, and the
+// forest's module without water): sky class (k_resolve_class_sky + 1).
+#define MATERIAL_STOCHASTIC 1
 #define MATERIAL_TERRAIN 1
 #define RESOLVE_RAY_SHADOWS 1
-#define RESOLVE_FOLD_CLASS 3u
+#define RESOLVE_FOLD_CLASS 1u
 #include "visibility_resolve.slang"

@@ -27,7 +27,8 @@ const char* resolve_module_name(bool shadows, bool water, bool terrain, bool sto
 
 // R373 (`renderer.resolve.class_module`): the module of a class of its own for a combination — the
 // variant's resolve with the class folded by slangc — or null where the class has none. Four today:
-// the sky and the ground of the traced layered-ground variant and of the traced water variant.
+// the sky and the ground of the traced layered-ground variant with stochastic mesh materials and of
+// the traced water variant.
 const char* resolve_class_module_name(bool shadows, bool water, bool terrain, bool stochastic,
                                       u32 resolve_class) noexcept;
 // Their embedded SPIR-V into `library` (resolve_classes.cpp); a module is loaded on its first use.

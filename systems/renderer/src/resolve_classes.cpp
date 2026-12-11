@@ -8,33 +8,37 @@
 #include <systems/renderer/scene_renderer.h>
 
 #include <cstring>
-#include <shaders/visibility_resolve_rt_terrain_ground.spv.h>
-#include <shaders/visibility_resolve_rt_terrain_sky.spv.h>
+#include <shaders/visibility_resolve_rt_terrain_stochastic_ground.spv.h>
+#include <shaders/visibility_resolve_rt_terrain_stochastic_sky.spv.h>
 #include <shaders/visibility_resolve_rt_water_ground.spv.h>
 #include <shaders/visibility_resolve_rt_water_sky.spv.h>
 
 namespace engine::renderer {
 
-// R373: two classes of two variants. A combination is the variant's four facts as
-// `resolve_module_name` reads them, and only a traced variant without the stochastic define has
-// a class of its own; the water variant is the one without the layered ground (`wind-street`'s),
-// the other the one without water (the village's).
+// R373: two classes of two variants, a combination being the variant's four facts as
+// `resolve_module_name` reads them, both traced: the layered ground with stochastic mesh materials
+// and no water (the village's; the forest's module without water) and the water without the
+// layered ground or the stochastic define (`wind-street`'s, R287's stand-in).
 const char* resolve_class_module_name(bool shadows, bool water, bool terrain, bool stochastic,
                                       u32 resolve_class) noexcept {
-  if (!shadows || stochastic || water == terrain) return nullptr;
+  const bool ground_variant = terrain && stochastic && !water;
+  const bool water_variant = water && !terrain && !stochastic;
+  if (!shadows || !(ground_variant || water_variant)) return nullptr;
   const bool sky = resolve_class == static_cast<u32>(gfx::ResolveClass::Sky);
   const bool ground = resolve_class == static_cast<u32>(gfx::ResolveClass::Ground);
   if (!sky && !ground) return nullptr;
-  if (terrain)
-    return sky ? "visibility_resolve_rt_terrain_sky" : "visibility_resolve_rt_terrain_ground";
+  if (ground_variant) {
+    return sky ? "visibility_resolve_rt_terrain_stochastic_sky"
+               : "visibility_resolve_rt_terrain_stochastic_ground";
+  }
   return sky ? "visibility_resolve_rt_water_sky" : "visibility_resolve_rt_water_ground";
 }
 
 void add_resolve_class_modules(gfx::ShaderLibrary& library) {
 #define ENGINE_RESOLVE_CLASS_MODULE(name) \
   library.add_embedded(#name, shaders::k_##name##_spirv, shaders::k_##name##_spirv_size)
-  ENGINE_RESOLVE_CLASS_MODULE(visibility_resolve_rt_terrain_sky);
-  ENGINE_RESOLVE_CLASS_MODULE(visibility_resolve_rt_terrain_ground);
+  ENGINE_RESOLVE_CLASS_MODULE(visibility_resolve_rt_terrain_stochastic_sky);
+  ENGINE_RESOLVE_CLASS_MODULE(visibility_resolve_rt_terrain_stochastic_ground);
   ENGINE_RESOLVE_CLASS_MODULE(visibility_resolve_rt_water_sky);
   ENGINE_RESOLVE_CLASS_MODULE(visibility_resolve_rt_water_ground);
 #undef ENGINE_RESOLVE_CLASS_MODULE

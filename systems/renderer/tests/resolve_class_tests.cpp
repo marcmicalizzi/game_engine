@@ -27,7 +27,11 @@
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
+#include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <string>
+#include <vector>
 
 using namespace engine;
 using namespace engine::renderer;
@@ -145,6 +149,49 @@ u32 pixels_apart(const CapturedFrame& a, const CapturedFrame& b) {
 }
 
 bool null_pass(const FramePassContext&, void*, std::string*) { return true; }
+
+// R373: a unit plane whose one material asks for stochastic sampling (the glTF's `extras`, as
+// imported_stochastic_tests.cpp writes it), its base colour a 4x4 noise image beside it: a scene
+// that holds it draws with the `_stochastic` variant of its combination.
+bool write_stochastic_plane(const std::string& dir) {
+  std::filesystem::create_directories(dir);
+  std::vector<u8> bin;
+  const f32 floats[32] = {-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0, 0, 0, 1, 0,
+                          0,  1,  0, 0, 1,  0, 0, 1, 0, 1,  1, 1, 1, 0, 0, 0};
+  for (const f32 v : floats) {
+    u32 bits = 0;
+    std::memcpy(&bits, &v, 4);
+    for (u32 i = 0; i < 4; ++i)
+      bin.push_back(static_cast<u8>((bits >> (8 * i)) & 0xffu));
+  }
+  const u8 indices[12] = {0, 0, 1, 0, 2, 0, 0, 0, 2, 0, 3, 0};
+  bin.insert(bin.end(), indices, indices + 12);
+  std::ofstream(dir + "/plane.bin", std::ios::binary)
+      .write(reinterpret_cast<const char*>(bin.data()), static_cast<std::streamsize>(bin.size()));
+  u8 rgba[4 * 4 * 4];
+  for (u32 i = 0; i < 64; ++i)
+    rgba[i] = (i & 3u) == 3u ? 255 : static_cast<u8>(60 + (i * 97u) % 150u);
+  if (image::write_png(dir + "/image.png", 4, 4, 4, rgba) != io::Status::Ok) return false;
+  const std::string json =
+      "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
+      "\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,"
+      "\"NORMAL\":1,\"TEXCOORD_0\":2},\"indices\":3,\"material\":0}]}],"
+      "\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":0},"
+      "\"metallicFactor\":0,\"roughnessFactor\":1},\"extras\":{\"sampling\":\"stochastic\"}}],"
+      "\"textures\":[{\"source\":0}],\"images\":[{\"uri\":\"image.png\"}],\"accessors\":["
+      "{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\","
+      "\"min\":[-1,-1,0],\"max\":[1,1,0]},"
+      "{\"bufferView\":1,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"},"
+      "{\"bufferView\":2,\"componentType\":5126,\"count\":4,\"type\":\"VEC2\"},"
+      "{\"bufferView\":3,\"componentType\":5123,\"count\":6,\"type\":\"SCALAR\"}],"
+      "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":48},"
+      "{\"buffer\":0,\"byteOffset\":48,\"byteLength\":48},"
+      "{\"buffer\":0,\"byteOffset\":96,\"byteLength\":32},"
+      "{\"buffer\":0,\"byteOffset\":128,\"byteLength\":12}],"
+      "\"buffers\":[{\"uri\":\"plane.bin\",\"byteLength\":140}]}";
+  std::ofstream(dir + "/plane.gltf", std::ios::binary) << json;
+  return std::filesystem::exists(dir + "/plane.gltf");
+}
 
 constexpr u32 bit(gfx::ResolveClass c) { return 1u << static_cast<u32>(c); }
 
@@ -376,12 +423,12 @@ TEST_CASE("resolve classes: each class by a pipeline of its own draws the one dr
 }
 
 // R373 (`renderer.resolve.class_module`): under the fold, the sky and the ground of the traced
-// layered-ground variant drawn by modules of their own (the class folded by slangc,
-// visibility_resolve_rt_terrain_sky.slang and _ground) and every other class as the fold draws
-// it: the one draw's bytes on a layered ground under a sky, on each tier the classes run on. Only
-// the traced variant has modules of its own, so without traced shadows the switch makes none and
-// the case holds the fold's draw; off, nothing is made from such a module. The water variant's two
-// are held by the water module's basin case.
+// layered-ground variant with stochastic mesh materials drawn by modules of their own (the class
+// folded by slangc, visibility_resolve_rt_terrain_stochastic_sky.slang and _ground) and every
+// other class as the fold draws it: the one draw's bytes on a layered ground under a sky, on each
+// tier the classes run on. Only the traced variant has modules of its own, so without traced
+// shadows the switch makes none and the case holds the fold's draw; off, nothing is made from
+// such a module. The water variant's two are held by the water module's basin case.
 TEST_CASE("resolve classes: a class drawn by its own module draws the one draw's bytes") {
   Gpu gpu;
   if (!gpu.ok) {
@@ -394,10 +441,15 @@ TEST_CASE("resolve classes: a class drawn by its own module draws the one draw's
     const u8 pixel[] = {120, 96, 64, 255};
     REQUIRE(image::write_png(colour, 1, 1, 4, pixel) == io::Status::Ok);
   }
+  const std::string plane = tmp.file("plane");
+  REQUIRE(write_stochastic_plane(plane));
   // A layered ground of 64 m with one layer, under a sky: the eye 3 m over it, towards the
-  // horizon, sees the ground and, past its edge, the sky.
+  // horizon, sees the ground and, past its edge, the sky. A plane edge-on to the eye at the origin
+  // whose material asks for stochastic sampling makes the scene's variant the one with the
+  // stochastic define (built textures, so through a derived-data root in the scratch directory).
   const auto ground_scene = [&](SceneDesc& desc) {
     desc.meshes.push_back("");
+    desc.meshes.push_back(plane + "/plane.gltf");
     desc.terrain.enabled = true;
     desc.terrain.size = 33;
     desc.terrain.extent = 64;
@@ -407,7 +459,8 @@ TEST_CASE("resolve classes: a class drawn by its own module draws the one draw's
     layer.name = "ground";
     layer.base_color = colour;
     desc.terrain.materials->layers.push_back(layer);
-    desc.cache = false;
+    desc.cache = true;
+    desc.ddc = tmp.file("ddc");
     scene::Sky entry;
     entry.latitude_deg = 31.1f;
     entry.day_of_year = 100.0f;
@@ -447,6 +500,8 @@ TEST_CASE("resolve classes: a class drawn by its own module draws the one draw's
     Rig rig;
     REQUIRE_MESSAGE(build(rig, shadows), rig.error);
     REQUIRE(rig.scene.has_terrain_materials());
+    REQUIRE(rig.scene.has_stochastic_materials());
+    REQUIRE_FALSE(rig.scene.has_water());
     CHECK(rig.renderer.resolve_classes_folded() == k_five);
     CHECK(rig.renderer.resolve_classes_own_module() ==
           (shadows == ShadowMode::RayTraced ? k_own : 0u));
@@ -484,9 +539,10 @@ TEST_CASE("resolve classes: a class drawn by its own module draws the one draw's
   creations.clear();
   gfx::pipeline_creations(gpu.device, creations);
   REQUIRE(creations.size() > before);
-  const std::string own_modules[4] = {
-      "visibility_resolve_rt_terrain_sky", "visibility_resolve_rt_terrain_ground",
-      "visibility_resolve_rt_water_sky", "visibility_resolve_rt_water_ground"};
+  const std::string own_modules[4] = {"visibility_resolve_rt_terrain_stochastic_sky",
+                                      "visibility_resolve_rt_terrain_stochastic_ground",
+                                      "visibility_resolve_rt_water_sky",
+                                      "visibility_resolve_rt_water_ground"};
   u32 from_own = 0;
   for (usize i = before; i < creations.size(); ++i) {
     for (const std::string& name : own_modules)

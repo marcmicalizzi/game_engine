@@ -1,13 +1,13 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R373",
-  "reason": "R373: four resolve modules of a class each (the sky and the ground of the traced layered-ground and water variants, the class folded by slangc), and the pages that say what they are and what they measured",
+  "reason": "R373: four resolve modules of a class each (the sky and the ground of the traced stochastic layered-ground and water variants, the class folded by slangc), and the pages that say what they are and what they measured",
   "date": "2026-12-10",
   "by": "Marc Micalizzi",
   "deltas": {
     "gfx.resolve_modules": 4,
-    "page:docs/subsystems/renderer.md": 1082,
-    "page:docs/subsystems/gfx.md": 291,
-    "page:docs/experiments/resolve-in-passes.md": 2378
+    "page:docs/subsystems/renderer.md": 1159,
+    "page:docs/subsystems/gfx.md": 302,
+    "page:docs/experiments/resolve-in-passes.md": 2501
   }
 }
