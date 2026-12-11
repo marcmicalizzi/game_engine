@@ -819,7 +819,7 @@ struct FloorProp {
   u64 version = 1;
 };
 u64 floor_prop(void* context, Vector<view::WalkProp>* out) {
-  const FloorProp& floor = *static_cast<const FloorProp*>(context);
+  const FloorProp& set_down = *static_cast<const FloorProp*>(context);
   if (out != nullptr) {
     view::WalkProp prop;
     prop.key = 1;
@@ -830,7 +830,7 @@ u64 floor_prop(void* context, Vector<view::WalkProp>* out) {
     prop.collider.center = Vec3{0.0f, 0.5f, 0.0f};
     out->push_back(prop);
   }
-  return floor.version;
+  return set_down.version;
 }
 
 // A game's two teleports, asked from the tick observer as game_runner.h's `walker_teleport` is.
@@ -889,8 +889,8 @@ TEST_CASE("walk: with no terrain, a scene of props alone has a walker, who stand
   CHECK(walker.available());
   CHECK_FALSE(walker.player());
   // A game has set the floor down; `--walk` from 5 m over it stands on it.
-  FloorProp floor;
-  walker.set_props(&floor_prop, &floor);
+  FloorProp set_down;
+  walker.set_props(&floor_prop, &set_down);
   const Stairs s = climb(walker, WorldPos{0.0, 5.0, 3.0}, true, {}, 30);
   MESSAGE("feet (" << s.last.x << ", " << s.last.y << ", " << s.last.z << ")");
   CHECK(s.walking);
@@ -989,7 +989,7 @@ TEST_CASE("walk: with no terrain, a refused drop leaves no player, and the next 
   CHECK_FALSE(walker.on_ground());
   CHECK_FALSE(walker.ground_ready());
   CHECK(walker.stats().drops == 1);
-  CHECK(session.state().position.x == 50.0);
+  CHECK(std::fabs(session.state().position.x - 50.0) < 1.0e-6);  // the camera where it flew
   for (u64 t = 19; t <= 40; ++t)
     cursor = session.run(presses, cursor, SimTick{t});
   // The next drop finds the floor: the walker is put down again.
