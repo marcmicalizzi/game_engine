@@ -116,6 +116,18 @@
           their names (T267), names the set in its first line and in -ZonesJson, and prints the
           top-level set's memory columns by zone (the L1's and the L2's hits, the local-and-global
           traffic, the RT core, the pixel registers).
+  read prints the top-level set's instruction traffic by zone where the export has it (T341): the
+          requests the SMs' own instruction caches (the ICC) send on to the GCC, the mid-level cache
+          that serves instructions, constants and descriptors between those caches and the L2, and
+          the requests that miss the GCC too, each as a share of its instruction throughput and as
+          GB/s; the GCC's constant hit rate; and a derived miss share, misses over requests summed over
+          a zone's instants. The config's advice for a low instruction hit rate: less loop unrolling,
+          no forced inlining, or callable shaders in ray tracing. NVIDIA's post (2024-08-08) reads
+          misses rising faster than the work, with warps stalled on "no instruction", as hot code
+          too large for the instruction cache (unrolling grows it, and warps drifting apart in
+          their streams want more of it at once), and asks for less unrolling. The share is of the GCC's request traffic,
+          not a hit rate of the SM's own cache, which the set does not sample. -ZonesJson adds the
+          figures as a zone's `inst`; a capture without the names reads as before.
   record samples the card's watts beside the flight (T259; BoardPower.psm1) into power.csv, reduced
           over the frame records' measured windows into power.json and printed.
   ENGINE_NSYS names an nsys outside Program Files; ENGINE_BOARD_POWER_SMI an nvidia-smi (BoardPower.psm1's).
@@ -1012,8 +1024,18 @@ $metricSets = [ordered]@{
     memory = [ordered]@{
       'L1 local+global' = '^L1TEX Local\+Global Data-Stage Throughput \[Throughput %\]'; 'L1 tag hit' = '^L1TEX Tag-Stage Bandwidth \(hit\) \[Throughput %\]'
       'L1 tag miss' = '^L1TEX Tag-Stage Bandwidth \(miss\) \[Throughput %\]'; 'L2 hit from L1 reads' = '^VidL2 Sector Hit-Rate from L1TEX Reads \[Ratio %\]'
-      'L2 hit' = '^VidL2 Sector Hit-Rate \[Ratio %\]'; 'RT core' = '^RTCORE Throughput \[Throughput %\]'; 'pixel registers' = '^Pixel Register Allocation \[Occupancy %\]' } }
+      'L2 hit' = '^VidL2 Sector Hit-Rate \[Ratio %\]'; 'RT core' = '^RTCORE Throughput \[Throughput %\]'; 'pixel registers' = '^Pixel Register Allocation \[Occupancy %\]' }
+    inst = [ordered]@{
+      'inst requests %' = '^GCC Inst Bandwidth \[Throughput %\]'; 'inst misses %' = '^GCC Inst Miss Bandwidth \[Throughput %\]'
+      'inst requests GB/s' = '^GCC Inst Bandwidth \[GB/s\]'; 'inst misses GB/s' = '^GCC Inst Miss Bandwidth \[GB/s\]'; 'constant hit' = '^GCC Constant Hit-Rate \[Ratio %\]' } }
 }
+# `inst` (T341): the instruction traffic the SMs' own instruction caches (the ICC) send on to the GCC,
+# the mid-level cache between the SMs' small caches and the L2, and the part of it that misses the GCC
+# too, each as a share of the GCC's 128-byte-a-cycle instruction throughput and as GB/s, beside the
+# GCC's constant hit rate (the set has no instruction hit rate). Names as two forest captures of
+# 2026-12-10 exported them. Printed in a table of their own, with the share of requests that missed
+# (misses over requests, summed over the zone's instants, the GB/s form where both are there), only
+# when the export holds at least one: a capture without them reads as it did before them.
 function Find-Metric($pattern) { if (-not $pattern) { return -1 }; foreach ($kv in $metricName.GetEnumerator()) { if ($kv.Value -match $pattern) { return $kv.Key } }; return -1 }
 $setName = ''; foreach ($k in $metricSets.Keys) { if ((Find-Metric $metricSets[$k].issue) -ge 0) { $setName = $k; break } }
 # No set known reads no name at all, so every column is n/a as the set line says.
@@ -1031,12 +1053,16 @@ $nCols = $metricIndex.Count + 2; $computeCol = $metricIndex.Count; $warpCol = $m
 $col['compute'] = if ($computeSrc.Count) { $computeCol } else { -1 }
 $mem = [ordered]@{}; foreach ($k in $set.memory.Keys) { $mem[$k] = Find-Metric $set.memory[$k] }
 $memFound = @($mem.Values | Where-Object { $_ -ge 0 }).Count
+$inst = [ordered]@{}; if ($set.Contains('inst')) { foreach ($k in $set.inst.Keys) { $inst[$k] = Find-Metric $set.inst[$k] } }
+$instFound = @($inst.Values | Where-Object { $_ -ge 0 }).Count
+# The miss share's two sources: the GB/s pair where the export holds both, else the throughput pair.
+$instPair = @(foreach ($p in @(@('inst requests GB/s', 'inst misses GB/s'), @('inst requests %', 'inst misses %'))) { if ($instFound -and $inst[$p[0]] -ge 0 -and $inst[$p[1]] -ge 0) { , @($inst[$p[0]], $inst[$p[1]]) } })
 function Set-Derived([double[]]$row) {
   $s = [double]::NaN; foreach ($c in $computeSrc) { if (-not [double]::IsNaN($row[$c])) { $s = $(if ([double]::IsNaN($s)) { $row[$c] } else { $s + $row[$c] }) } }
   $row[$computeCol] = $s
   $w = $(if ($warpSrc.Count) { 0.0 } else { [double]::NaN }); foreach ($c in $warpSrc) { if (-not [double]::IsNaN($row[$c])) { $w += $row[$c] } }; $row[$warpCol] = $w
 }
-"metric set: $(if ($setName) { "$setName ($($set.about)): $(@($col.Values | Where-Object { $_ -ge 0 }).Count) of the reader's 8 columns$(if ($set.memory.Count) { ", $memFound of its $($set.memory.Count) memory columns" })" } else { "none the reader knows (no SM issue metric of $(@($metricSets.Keys) -join ' or ')): every column reads n/a" })"
+"metric set: $(if ($setName) { "$setName ($($set.about)): $(@($col.Values | Where-Object { $_ -ge 0 }).Count) of the reader's 8 columns$(if ($set.memory.Count) { ", $memFound of its $($set.memory.Count) memory columns" })$(if ($instFound) { ", $instFound of its $($inst.Count) instruction columns ($(@($inst.Keys | Where-Object { $inst[$_] -ge 0 } | ForEach-Object { $metricName[$inst[$_]] }) -join '; '))" })" } else { "none the reader knows (no SM issue metric of $(@($metricSets.Keys) -join ' or ')): every column reads n/a" })"
 
 # ---- the read by starts (R285; docs/subsystems/bench.md, "The read by starts") ----
 # A frame record of FrameGpu version 3 carries the frame's first mark on the host's clock
@@ -1227,6 +1253,11 @@ function Invoke-ByStarts {
   $script:occ.frames = $nWin; $script:occ.instants = $total; $script:occ.frame_ms = [math]::Round($spanMean, 3)
   $num = { param($v, [int]$d) if ([double]::IsNaN($v)) { $null } else { [math]::Round($v, $d) } }
   $pct = { param($rs, $c) [ordered]@{ p50 = (& $num (& $pick $rs $c 0.5) 1); p10 = (& $num (& $pick $rs $c 0.1) 1); p90 = (& $num (& $pick $rs $c 0.9) 1) } }
+  # The share of the zone's instruction requests to the GCC that missed it, %: misses over requests,
+  # each summed over the instants that hold both (one peak for both, so the sums' ratio is the count's).
+  $missShare = { param($rs) if (-not $instPair.Count) { return [double]::NaN }; $q = $instPair[0][0]; $m = $instPair[0][1]; $sq = 0.0; $sm = 0.0
+    foreach ($r in $rs) { if (-not [double]::IsNaN($r[$q]) -and -not [double]::IsNaN($r[$m])) { $sq += $r[$q]; $sm += $r[$m] } }
+    if ($sq -gt 0) { 100.0 * $sm / $sq } else { [double]::NaN } }
   $zoneRows = [Collections.Generic.List[object]]::new()
   foreach ($n in $names) {
     $rs = if ($acc.ContainsKey($n)) { , $acc[$n] } else { , [Collections.Generic.List[double[]]]::new() }
@@ -1238,6 +1269,8 @@ function Invoke-ByStarts {
       sms_active = (& $num (& $pick $rs $col.active 0.5) 1); dram_read = (& $num (& $pick $rs $col.dread 0.5) 1); dram_write = (& $num (& $pick $rs $col.dwrite 0.5) 1) })
     # The memory columns where the set has them (T267): the median, by the set's own names.
     if ($memFound) { $mm = [ordered]@{}; foreach ($k in $mem.Keys) { $mm[$k] = & $num (& $pick $rs $mem[$k] 0.5) 1 }; $zoneRows[$zoneRows.Count - 1].memory = $mm }
+    # The instruction traffic where the export has it (T341): the medians, and the miss share an added field.
+    if ($instFound) { $im = [ordered]@{}; foreach ($k in $inst.Keys) { $im[$k] = & $num (& $pick $rs $inst[$k] 0.5) 1 }; $im['inst miss share'] = & $num (& $missShare $rs) 1; $zoneRows[$zoneRows.Count - 1].inst = $im }
     '{0} | {1} | {2} | {3} | {4} | {5} | {6} | {7} | {8} | {9} | {10} | {11}' -f $n, $perFrame, $share, $rs.Count, (& $fq $rs $col.issue), (& $fq $rs $warpCol),
       (& $fm $rs $col.pixel), (& $fm $rs $col.compute), (& $fm $rs $col.vtg), (& $fm $rs $col.active), (& $fm $rs $col.dread), (& $fm $rs $col.dwrite)
   }
@@ -1253,8 +1286,20 @@ function Invoke-ByStarts {
       $n + ' | ' + ((@($mem.Keys) | ForEach-Object { & $fm $rs $mem[$_] }) -join ' | ')
     }
   }
+  if ($instFound) {
+    ''
+    $unchecked + "Instruction traffic by zone ($setName; the same zones; the median, as the set gives it: requests from the SMs' instruction caches to the GCC and the ones that missed it there too, a share of the GCC's instruction throughput and GB/s as exported, the GCC's constant hit rate a ratio, %; the miss share is misses over requests summed over the zone's instants, % - a share of the GCC's traffic, not a hit rate of the SM's own cache):"
+    ''
+    'zone | ' + (@($inst.Keys) -join ' | ') + ' | inst miss share'
+    '---|' + ((@($inst.Keys) | ForEach-Object { '---:' }) -join '|') + '|---:'
+    foreach ($n in $names) {
+      $rs = if ($acc.ContainsKey($n)) { , $acc[$n] } else { , [Collections.Generic.List[double[]]]::new() }
+      $sh = & $missShare $rs
+      $n + ' | ' + ((@($inst.Keys) | ForEach-Object { if ($_ -like '*GB/s') { $m = & $pick $rs $inst[$_] 0.5; if ([double]::IsNaN($m)) { 'n/a' } else { [string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:G4}', $m) } } else { & $fm $rs $inst[$_] } }) -join ' | ') + ' | ' + $(if ([double]::IsNaN($sh)) { 'n/a' } else { [string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:F1}', $sh) })
+    }
+  }
   # What else the counters part, for the zones of at least 0.2 ms: every other rate the set samples.
-  $main = @($col.Values) + $computeSrc + @($mem.Values)
+  $main = @($col.Values) + $computeSrc + @($mem.Values) + @($inst.Values)
   $others = @($metricName.GetEnumerator() | Where-Object { $_.Key -notin $main -and $_.Value -match '\[(Throughput %|GB/s|MHz)\]$' } | Sort-Object Key)
   if ($others.Count) {
     ''
