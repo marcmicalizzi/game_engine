@@ -532,6 +532,27 @@ Test-That 'a test shader keeps the shader rule: a change to its module' { ($r.Mo
 $r = Edges @('systems/renderer/tests/frame_tests.cpp', 'domain/sky/src/earth.cpp')
 Test-That 'a test source beside a source of another module adds nothing to that module''s reach' { ($r.Modules -join ',') -eq 'engine_cli,engine_view,renderer,sky' }
 
+# T238 (batch 77's first gate): a new engine-view case wrote a scene with a sky, the minimal
+# engine-view refuses such a scene, and the gate's minimal suite was the first to run it. A change
+# to engine-view's own cases, or to what they read, is owed them in msvc-minimal too (OffCases);
+# a change that only reaches them through what they link is not.
+$r = Edges @('apps/engine_view/tests/sky_view_tests.cpp')
+Test-That 'an engine-view case that changed is owed in the minimal preset too (T238)' { (@($r.OffCases) -join ',') -eq 'engine_view' -and ($r.Modules -join ',') -eq 'engine_view' }
+$r = Edges @('apps/engine_view/tests/view_process.h') @((Ref 'includes' 'apps/engine_view/tests/view_process.h' 'apps/engine_view/tests/sky_view_tests.cpp'))
+Test-That 'and so is a test header of its own (T238)' { (@($r.OffCases) -join ',') -eq 'engine_view' }
+$r = Edges @('content/test-scenes/sky/scene.json') @((Ref 'reads' 'content/test-scenes' 'apps/engine_view/tests/sky_view_tests.cpp'))
+Test-That 'and a scene its cases read (T238)' { (@($r.OffCases) -join ',') -eq 'engine_view' }
+$r = Edges @('apps/engine_view/tests/sky_view_tests.cpp', 'CMakeLists.txt')
+Test-That 'and when everything is selected it is still owed: the minimal suite is another preset (T238)' { $r.All -and (@($r.OffCases) -join ',') -eq 'engine_view' }
+foreach ($path in 'apps/engine_view/main.cpp', 'systems/renderer/src/frame.cpp', 'systems/renderer/tests/frame_tests.cpp', 'apps/engine_cli/tests/cli_tests.cpp') {
+  $r = Edges @($path)
+  Test-That "$path owes nothing in the minimal preset: no engine-view case changed (T238)" { @($r.OffCases).Count -eq 0 }
+}
+$r = Get-AffectedTests -Modules $edgeModules -Layers $layers -Changed @('apps/engine_view/tests/sky_view_tests.cpp') -Rule modules
+Test-That 'the other rules carry the field, empty (T238)' {
+  @($r.OffCases).Count -eq 0 -and @((Get-AffectedTests -Modules $edgeModules -Layers $layers -Changed @('x') -Rule all).OffCases).Count -eq 0
+}
+
 # The tools' tests by the scripts each runs (roadmap T183): the commands as CTest holds them.
 $ctestJson = @'
 {"kind":"ctestInfo","version":{"major":1,"minor":0},"tests":[

@@ -51,6 +51,10 @@
 #     when modules.json has no test edges (a tree configured before them); `all` selects
 #     everything.
 #   - Documentation selects nothing but the checks that always run.
+#   - **A case that loads a scene meets the minimal build's refusal** (T238): engine_view's tests,
+#     selected by their own files or by what those read, are named for msvc-minimal as well
+#     (OffCases, $script:OffConfigurationCases), since the minimal engine-view refuses a scene
+#     with a capability's block and its Linux container skips every engine-view case.
 #   - The tools' own tests (`tools.*`) start the apps they test (tools.game_sdk exports and runs
 #     engine-view; the e10 harness reads this tree's binaries), and CTest records no target a
 #     test needs, so when any of them runs every app the graph declares is built with them
@@ -68,6 +72,12 @@ Set-StrictMode -Version Latest
 
 $script:AlwaysTests = @('lint.banned_patterns', 'lint.licenses', 'docs_check', 'structure_check', 'build.shader_pool')
 $script:LayerDirs = @('core', 'foundation', 'domain', 'systems', 'apps', 'game')
+# The modules whose cases load scenes a test writes or names, which a build without a capability
+# refuses when the scene has that capability's block (T238: batch 77's sky case went red three
+# hours into the gate's minimal suite, the one place a minimal engine-view ran). A change to their
+# own test files, or to what those read, is owed their tests in the minimal preset as well
+# (OffCases); tools/dev.ps1 names the run, and the author makes it (docs/ci/what-to-run.md).
+$script:OffConfigurationCases = @('engine_view')
 # The words after which a word of a command line held in a string is a command or a script
 # (Get-ToolCodePaths, T314); `;`, `&&` and `||` ending the word before count too.
 $script:CommandPlace = @('&&', '||', ';', '|', '&', '.', '-File', '-f', 'pwsh', 'pwsh.exe', 'powershell', 'powershell.exe',
@@ -82,7 +92,9 @@ function Get-AffectedTests {
     sorted), Changed (module names holding a changed file), Tools (bool: the tools' own tests),
     Filter (a CTest -R regex, or $null when All), Apps (the apps to build because the tools'
     tests run: every module of the apps layer when Tools, else none), Notes (strings worth
-    printing).
+    printing), OffCases (the modules of $script:OffConfigurationCases whose own test files, or
+    what they read, changed: their tests are owed a run in the minimal preset too, T238; the
+    `edges` rule's, and empty under the others).
   #>
   param(
     [Parameter(Mandatory)] [object[]]$Modules,   # modules.json's "modules": name, layer, path, optional, deps[, test_reach]
@@ -98,7 +110,7 @@ function Get-AffectedTests {
   if ($Rule -eq 'all') {
     $apps = @($Modules | Where-Object { $_.layer -eq 'apps' } | ForEach-Object { $_.name } | Sort-Object)
     return @{ All = $true; Reason = 'the rule `all` was asked for'; Modules = @($Modules | ForEach-Object { $_.name } | Sort-Object)
-              Changed = @(); Tools = $true; ToolTests = @(); Filter = $null; Apps = $apps; Notes = @() }
+              Changed = @(); Tools = $true; ToolTests = @(); Filter = $null; Apps = $apps; Notes = @(); OffCases = @() }
   }
   $withEdges = @($Modules | Where-Object { $_.PSObject.Properties.Name -contains 'test_reach' -and $null -ne $_.test_reach })
   if ($Rule -eq 'edges' -and $Modules.Count -gt 0 -and $withEdges.Count -eq $Modules.Count) {
@@ -147,7 +159,7 @@ function Get-AffectedTests {
   if ($all) {
     return @{ All = $true; Reason = $all; Modules = @($Modules | ForEach-Object { $_.name } | Sort-Object)
               Changed = @($changedModules | Sort-Object); Tools = $true; ToolTests = @(); Filter = $null; Apps = $apps
-              Notes = $notes.ToArray() }
+              Notes = $notes.ToArray(); OffCases = @() }
   }
 
   # Everything that depends on a changed module, transitively.
@@ -187,7 +199,7 @@ function Get-AffectedTests {
   if ($tools) { $parts.Add('^tools\.') }
   if (-not $tools) { $apps = @() }
   return @{ All = $false; Reason = $null; Modules = $names; Changed = @($changedModules | Sort-Object)
-            Tools = $tools; ToolTests = @(); Filter = ($parts -join '|'); Apps = $apps; Notes = $notes.ToArray() }
+            Tools = $tools; ToolTests = @(); Filter = ($parts -join '|'); Apps = $apps; Notes = $notes.ToArray(); OffCases = @() }
 }
 
 # The modules whose directory holds a path: the deepest, or every module that shares it.
@@ -423,12 +435,16 @@ function Get-AffectedByEdges {
     if ($hit.Count -eq 0) { $notes.Add("no test runs $tp, nor a script that names it") }
   }
   if ($script:edgeTools) { $tools = $true }
+  # T238: a module whose cases load scenes, selected by its own test files or by what they read,
+  # is named for the minimal preset too (OffCases): a case that writes a scene with a capability's
+  # block is refused where the capability is off, and only the merge ran a minimal build.
+  $offCases = @($script:OffConfigurationCases | Where-Object { $direct.Contains($_) } | Sort-Object)
 
   $apps = @($Modules | Where-Object { $_.layer -eq 'apps' } | ForEach-Object { $_.name } | Sort-Object)
   if ($script:edgeAll) {
     return @{ All = $true; Reason = $script:edgeAll; Modules = @($Modules | ForEach-Object { $_.name } | Sort-Object)
               Changed = @($changedModules | Sort-Object); Tools = $true; ToolTests = @(); Filter = $null; Apps = $apps
-              Notes = $notes.ToArray() }
+              Notes = $notes.ToArray(); OffCases = $offCases }
   }
 
   # A module's tests are selected when what they link or start holds a changed module. The reach
@@ -473,7 +489,8 @@ function Get-AffectedByEdges {
   $anyTools = $tools -or $toolSelected.Count -gt 0
   if (-not $anyTools) { $apps = @() }
   return @{ All = $false; Reason = $null; Modules = $names; Changed = @($changedModules | Sort-Object)
-            Tools = $anyTools; ToolTests = @($toolSelected); Filter = ($parts -join '|'); Apps = $apps; Notes = $notes.ToArray() }
+            Tools = $anyTools; ToolTests = @($toolSelected); Filter = ($parts -join '|'); Apps = $apps; Notes = $notes.ToArray()
+            OffCases = $offCases }
 }
 
 function Get-ToolTests {
