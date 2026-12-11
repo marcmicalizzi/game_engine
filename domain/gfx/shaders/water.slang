@@ -1825,7 +1825,8 @@ float water_live_level_at(WaterLiveRecord g, int x, int z, out bool wet) {
 // where it has none, a dry centre without two wet neighbours on the axis: such a centre takes no
 // part in the pixel's mean, so a dry centre carries its wet neighbours' slope and never a level
 // one. A centre's slope is its own neighbourhood's alone, never the stencil's it is read from, so
-// the field the pixel interpolates is one field across every cell edge.
+// the field the pixel interpolates is one field across the lines through the centres, where the
+// stencil moves to the next pair of cells.
 float2 water_live_centre_slope(float l, bool wl, float c, bool wc, float r, bool wr, float cell) {
   if (wl && wr) return float2((r - l) / (2.0 * cell), 1.0);
   if (wc && wr) return float2((r - c) / cell, 1.0);
@@ -1875,12 +1876,15 @@ WaterLiveSample water_live_sample(WaterLiveRecord g, float2 p) {
   if (!w01) e01 = water_live_carried(bed.z, g.park_m, wet_e.x, w00, wet_e.w, w11, wet_e.y, w10);
   if (!w11) e11 = water_live_carried(bed.w, g.park_m, wet_e.y, w10, wet_e.z, w01, wet_e.x, w00);
   // **The slope, continuous across cells** (R273, 2026-12-11): the patch's own derivative is
-  // constant along a cell's axis and steps at every cell edge, which drew the hollow's run in flat
-  // bands a cell wide. The slope is the four centres' own slopes (`water_live_centre_slope`, from
-  // each centre's neighbours on the axis: the 4 x 4 block less its corners, 8 cells more than the
-  // four read above), interpolated by the bilinear weights over the centres that have one; the
-  // patch's derivative only where none of the four has. The ground's sheet, the live arm and the
-  // traced hit all read it here.
+  // constant from one centre to the next along an axis and steps on every line through the
+  // centres, where the stencil moves on, which drew the hollow's run in flat bands a cell wide. The
+  // slope is the four centres' own slopes (`water_live_centre_slope`, from each centre's neighbours
+  // on the axis: the 4 x 4 block less its corners, 8 cells more than the four read above, paid on
+  // every pixel at least one of whose four cells holds water), interpolated by the bilinear weights
+  // over the centres that have one; the patch's derivative only where none of the four has, which
+  // a wet corner never lacks, so only in the grid's outer half-cell band (where `t` is clamped to 0
+  // or 1) and on lines of no weight. The ground's sheet and the live arm read the slope here; the
+  // traced hit reads the same depth and draws no sheet, so it reads no slope.
   const int2 j = int2(i0);
   bool wa, wb, wc, wd, we, wf, wg, wh;
   const float ea = water_live_level_at(g, j.x - 1, j.y, wa);      // x - 1 of row 0

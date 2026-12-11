@@ -544,7 +544,8 @@ inline LiveSample live_sample(const gfx::WaterLiveGrid& g, const float* h, const
     return (v[0] + (v[1] - v[0]) * tx) +
            ((v[2] + (v[3] - v[2]) * tx) - (v[0] + (v[1] - v[0]) * tx)) * tz;
   };
-  // The patch's own derivative: constant along a cell's axis, stepping at its edges.
+  // The patch's own derivative: constant from one centre to the next along an axis, stepping on
+  // the lines through the centres, where the stencil moves on.
   const double facet_x =
       ((level[1] - level[0]) + ((level[3] - level[2]) - (level[1] - level[0])) * tz) / cell;
   const double facet_z =
