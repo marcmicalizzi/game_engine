@@ -174,6 +174,8 @@ list(APPEND _view_tests tests/live_water_meets_tests.cpp)
 list(APPEND _view_tests tests/live_water_lod_tests.cpp)
 # A scene's list of areas (W252, W312): two not baked refused, a mixed one carried baked.
 list(APPEND _view_tests tests/live_water_areas_tests.cpp)
+# The switch for looking at a mixed area live (W335): off as before, on a body per awake tile.
+list(APPEND _view_tests tests/live_water_look_tests.cpp)
 if(TARGET engine::world)
   # `--world`: a streamed scene's tile ring with the camera as its observer (world_view.cpp,
   # docs/subsystems/world.md). The world capability is optional (ADR-0027), so this is the same

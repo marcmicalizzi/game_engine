@@ -2433,7 +2433,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
       file_options.world = options.world;
       file_options.world_instances = options.world_instances;
       renderer::scene_file_options(request_of(options), file_options);  // `--ground-time`
-      file_options.live_water = view::live_water_claims(!desc.stream);   // R266
+      view::live_water_claims(!desc.stream, file_options);  // R266, W335
       ENGINE_STARTUP_STAGE_DETAIL("scene file", options.scene);
       if (!renderer::read_scene_file(options.scene, file_options, desc, error)) {
         exit_code = fail("scene", error);
@@ -4824,7 +4824,7 @@ int run_view(int argc, char** argv) {
         file_options.world = options.world;
         file_options.world_instances = options.world_instances;
         renderer::scene_file_options(request_of(options), file_options);  // `--ground-time`
-        file_options.live_water = view::live_water_claims(!desc.stream);   // R266
+        view::live_water_claims(!desc.stream, file_options);  // R266, W335
         if (!renderer::read_scene_file(options.scene, file_options, desc, error)) {
           exit_code = fail("scene", error);
           return false;

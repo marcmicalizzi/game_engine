@@ -18,9 +18,11 @@
 
 #if ENGINE_VIEW_WATER_LIVE
 
+#include <domain/gfx/resources.h>
 #include <domain/scene_gen/scene_gen.h>
 #include <domain/scene_gen/tile_source.h>
 #include <domain/sim/scheduler.h>
+#include <foundation/tunables/tunables.h>
 #include <systems/renderer/frame_step.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene_renderer.h>
@@ -28,6 +30,8 @@
 #include <systems/renderer/terrain_tiles.h>
 #include <systems/water_live/live_water.h>
 #include <systems/water_live/mixed_area.h>
+#include <systems/water_live/tile_bodies.h>
+#include <systems/water_live/tiles.h>
 
 #include <algorithm>
 #include <chrono>
@@ -324,6 +328,26 @@ namespace {
 
 constexpr const char* k_zone = "water_live";
 
+// W335 (docs/experiments/water-tile-bodies.md): ADR-0083 decision 6(b)'s switch, off, read once a
+// load, by `live_water_claims` for the scene's read.
+tunables::Bool g_look{"water_live.mixed.look", false,
+                      "Step a mixed area's first live reach as W253's tiles and draw each awake "
+                      "tile by its grid body, for looking (ADR-0083 decision 6(b); W335): its "
+                      "channels' sheets are not drawn while it is on"};
+// The switch as `live_water_claims` read it for the scene's read; the load follows it, so the
+// tunable is read once a load and the reader and the host never disagree (off under `--stream`).
+bool g_look_claimed = false;
+// What the switch lacks, said once at the load.
+constexpr const char* k_look_lacks =
+    "for looking only (ADR-0083 decision 6(b)): it lacks its ripples (R274), white water (W193) "
+    "and the ground's store (W197); its tiles step on the host as the reference does (W253's card "
+    "form is not built); each tile line shows a dry strip a cell wide, a body's vertices being at "
+    "its cells' centres; and a channel that runs into the area is not drawn while it is on, so its "
+    "banks and plunges go with its sheet, a sleeping tile's stretch shows no water, and a reach "
+    "after the first, or a steep channel with no live reach, is neither stepped nor drawn (W254 "
+    "(c) "
+    "cuts the sheets at the tile lines)";
+
 // ---- W211: the drawn ground under a domain, the scene's baked water
 // ------------------------------
 
@@ -465,7 +489,7 @@ struct State {
   std::string name;
   bool live = false;
   bool mixed = false;  // W252: a mixed area, carried baked (ADR-0083 decision 6)
-  std::string baked;  // why a live domain runs baked, or empty
+  std::string baked;   // why a live domain runs baked, or empty
   water_live::DomainGrid grid;
   water_live::LiveWater water;
   std::unique_ptr<sim::SimScheduler> scheduler;
@@ -501,10 +525,31 @@ struct State {
   // W192: the renderer, and the scene's body drawn from this domain (its live body index), or ~0u.
   renderer::SceneRenderer* renderer = nullptr;
   u32 body = ~0u;
+  // W335 (docs/experiments/water-tile-bodies.md): the switch for looking. The mixed area's first
+  // live reach, stepped as W253's tiles on the host, each awake tile drawn by its grid body (the
+  // scene's live body `bodies.body_of(tile)`), whose bed and per-slot depths are made here.
+  bool look = false;
+  bool look_registered = false;
+  water_live::DomainDesc look_desc;
+  std::unique_ptr<water_live::TiledArea> tiles;
+  water_live::TileBodies bodies;
+  std::string reach;
+  u32 reaches = 0;
+  const gfx::Device* device = nullptr;
+  Vector<gfx::BufferResource> look_bed;        // by tile; empty for a tile with no body
+  Vector<gfx::BufferResource> look_depth;      // by tile, then frame slot
+  Vector<water_live::TileObserver> stand_ins;  // a tile's centre each, where no walker observes
+  const FlySession* session = nullptr;         // a walking session's walker is the one observer
+  u64 look_ticks = 0;
+  u64 look_recordings = 0;
+  u64 look_mismatches = 0;  // recordings whose live bodies were not the awake tiles with one
+  u32 look_stray = 0;       // grid bodies on no tile's square, parked throughout
+  u64 look_walker_ticks = 0;
+  f64 look_tick_ms_max = 0.0;  // the slowest tick with no wake, and with one
+  f64 look_wake_ms_max = 0.0;
 };
 
 std::unique_ptr<State> g_state;
-
 bool record_step(const renderer::FrameStepContext& context, void* user, std::string* error) {
   State& state = *static_cast<State*>(user);
   if (!state.water.record(*context.graph, context.timer, k_zone, context.slot, error)) return false;
@@ -547,11 +592,224 @@ void observe_tick(void* user, const FlySession& session, const input::InputState
   }
 }
 
+// ---- W335: the switch for looking (docs/experiments/water-tile-bodies.md) ----------------------
+
+// One 60 Hz tick of the reach's tiles at `rate`: a walking session's walker is the one observer
+// (ADR-0081 decision 5), and with none the switch's stand-ins, one at each tile's centre, wake and
+// hold the reach whole. Never the camera. A tick past four times the world rate has no length, as
+// a live domain's has none.
+void look_tick(State& s, f64 rate) {
+  const auto start = std::chrono::steady_clock::now();
+  const u64 wakes = s.tiles->account().wakes;
+  water_live::TileObserver walker;
+  water_live::TileTick t;
+  t.tick = ++s.look_ticks;
+  t.world_rate = rate;
+  t.length_s = rate > 0.0 && rate <= water_live::k_fastest_world_rate
+                   ? rate / static_cast<f64>(water_live::k_tick_hz)
+                   : 0.0;
+  if (s.session != nullptr && s.session->walking() && s.session->walker() != nullptr) {
+    const WorldPos feet = s.session->walker()->feet();
+    walker = water_live::TileObserver{feet.x, feet.z};
+    t.observers = {&walker, 1};
+    ++s.look_walker_ticks;
+  } else {
+    t.observers = {s.stand_ins.data(), s.stand_ins.size()};
+  }
+  s.tiles->tick(t);
+  s.bodies.place(*s.tiles);
+  const f64 ms =
+      std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - start).count();
+  f64& slowest = s.tiles->account().wakes != wakes ? s.look_wake_ms_max : s.look_tick_ms_max;
+  slowest = std::max(slowest, ms);
+}
+
+// The frame step: each body of an awake tile is pointed at this slot's copy of its tile's depths,
+// written now, and every other body at the GPU scene's zero buffer, parked under the ground. It
+// records no pass: the copies are host-visible and written before the recording is submitted.
+bool record_look(const renderer::FrameStepContext& context, void* user, std::string* error) {
+  State& s = *static_cast<State*>(user);
+  if (context.slot >= renderer::k_joint_slots) {
+    if (error != nullptr) *error = "live water: a frame slot past the bodies' copies";
+    return false;
+  }
+  const renderer::GpuScene& scene = s.renderer->scene();
+  const f32 dry = water_live::StepParams{}.dry_depth_m;
+  u32 live = 0;
+  u32 owed = 0;
+  for (u32 t = 0; t < s.bodies.tiles(); ++t) {
+    const u32 body = s.bodies.body_of(t);
+    if (body == ~0u) continue;
+    if (s.tiles->awake(t)) ++owed;
+    if (!s.bodies.drawn(t)) {
+      (void)scene.set_water_live_source(body, 0, 0, context.slot);
+      continue;
+    }
+    const gfx::BufferResource& depth = s.look_depth[t * renderer::k_joint_slots + context.slot];
+    s.bodies.depths(*s.tiles, t,
+                    {static_cast<f32*>(depth.mapped),
+                     usize{water_live::k_tile_cells} * water_live::k_tile_cells});
+    (void)scene.set_water_live_source(body, depth.address, s.look_bed[t].address, context.slot,
+                                      dry);
+    ++live;
+  }
+  ++s.look_recordings;
+  if (live != owed) ++s.look_mismatches;
+  return true;
+}
+
+void commit_look(const renderer::FrameStepCommit&, void*) {}
+
+// A window's or a replay's session: the tiles' ticks fall due as a live domain's do.
+void observe_look_tick(void* user, const FlySession& session, const input::InputState& input) {
+  auto* s = static_cast<State*>(user);
+  if (s->next != nullptr) s->next(s->next_user, session, input);
+  const u64 due = session.tick().value * water_live::k_tick_hz / s->session_hz;
+  while (s->look_ticks < due)
+    look_tick(*s, s->world_rate != nullptr ? *s->world_rate : 1.0);
+}
+
+// The reach's tiles from the domain, every tile asleep, and the bodies matched to them.
+bool look_start(State& s, std::string* error) {
+  s.tiles = std::make_unique<water_live::TiledArea>();
+  s.look_ticks = 0;
+  s.look_recordings = 0;  // a repeat's summary is that repeat's alone, as its ticks are
+  s.look_mismatches = 0;
+  s.look_walker_ticks = 0;
+  if (!s.tiles->create(s.look_desc, water_live::TileRanges{}, error)) return false;
+  const renderer::GpuScene& scene = s.renderer->scene();
+  Vector<water_live::TileBodyGrid> grids;
+  for (u32 k = 0; k < scene.water_live_count(); ++k) {
+    const gfx::WaterLiveGrid* g = scene.water_live_grid(k);
+    grids.push_back(water_live::TileBodyGrid{scene.water_live_corner(k), g->nx, g->ny, g->cell_m});
+  }
+  if (!s.bodies.create(*s.tiles, s.look_desc, {grids.data(), grids.size()}, error)) return false;
+  // A grid body on no tile's square stays parked while the switch draws (a square has at most one).
+  s.look_stray = static_cast<u32>(grids.size()) - s.bodies.bodied();
+  return true;
+}
+
+// The switch's load: the tiles, the bodies' storage (a bed and a depth copy a frame slot, 64²
+// floats each, host-visible), the stand-ins and the frame step. Everything a frame touches is made
+// here.
+bool look_load(State& s, const gfx::Device& device, renderer::SceneRenderer& renderer,
+               std::string* error) {
+  s.device = &device;
+  s.renderer = &renderer;
+  if (!look_start(s, error)) return false;
+  const u32 tiles = s.bodies.tiles();
+  const u64 bytes = u64{water_live::k_tile_cells} * water_live::k_tile_cells * sizeof(f32);
+  const gfx::BufferUsage usage = gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
+  s.look_bed.resize(tiles, gfx::BufferResource{});
+  s.look_depth.resize(tiles * renderer::k_joint_slots, gfx::BufferResource{});
+  for (u32 t = 0; t < tiles; ++t) {
+    if (s.bodies.body_of(t) == ~0u) continue;
+    if (!gfx::create_buffer(device, bytes, usage, true, s.look_bed[t], error)) return false;
+    s.bodies.beds(s.look_desc, t,
+                  {static_cast<f32*>(s.look_bed[t].mapped),
+                   usize{water_live::k_tile_cells} * water_live::k_tile_cells});
+    for (u32 slot = 0; slot < renderer::k_joint_slots; ++slot)
+      if (!gfx::create_buffer(device, bytes, usage, true,
+                              s.look_depth[t * renderer::k_joint_slots + slot], error))
+        return false;
+  }
+  // A stand-in observer at each tile's centre, for a run with no walker: the reach awake whole.
+  const f64 cell = static_cast<f64>(s.look_desc.grid.cell_m);
+  for (u32 t = 0; t < tiles; ++t) {
+    const water_live::TileRect r = s.tiles->rect(t);
+    s.stand_ins.push_back(water_live::TileObserver{
+        s.look_desc.grid.origin.x + (static_cast<f64>(r.x0) + 0.5 * r.nx) * cell,
+        s.look_desc.grid.origin.z + (static_cast<f64>(r.y0) + 0.5 * r.ny) * cell});
+  }
+  if (!renderer.add_frame_step(&record_look, &commit_look, &s, k_zone, error)) {
+    if (error != nullptr) *error = "live water: " + *error;
+    return false;
+  }
+  s.look_registered = true;
+  s.look = true;
+  return true;
+}
+
+// The bodies' storage, given back (the device is idle: `live_water_end`, or a load that failed).
+void look_free(State& s) {
+  if (s.device == nullptr) return;
+  for (gfx::BufferResource& b : s.look_bed)
+    if (b.size != 0) gfx::destroy_buffer(*s.device, b);
+  for (gfx::BufferResource& b : s.look_depth)
+    if (b.size != 0) gfx::destroy_buffer(*s.device, b);
+  s.look_bed.clear();
+  s.look_depth.clear();
+}
+
+// The summary's `look` block: the tiles, the bodies, the ticks and the area's account (tiles.h:
+// volume == woken - retired + source - edge_out - seam_out + roundoff), its drift against the
+// rounding W253's cases bound it by, (4 s + n) 2^-53 V over s sub-steps and n cells.
+JsonValue look_summary(const State& s) {
+  const water_live::TiledArea& tiles = *s.tiles;
+  const water_live::TileAccount& a = tiles.account();
+  JsonValue out = JsonValue::object();
+  out.set("reach", s.reach);
+  out.set("reaches", u64{s.reaches});
+  out.set("tiles", u64{s.bodies.tiles()});
+  out.set("tiles_bodied", u64{s.bodies.bodied()});
+  out.set("bodies_stray", u64{s.look_stray});
+  out.set("tiles_awake", u64{tiles.awake_count()});
+  out.set("bodies_drawn", u64{s.bodies.drawn_count()});
+  out.set("most_bodies_drawn", u64{s.bodies.most_drawn()});
+  out.set("bodies_appeared", s.bodies.appeared());
+  out.set("bodies_left", s.bodies.left());
+  out.set("recordings", s.look_recordings);
+  out.set("recordings_mismatched", s.look_mismatches);
+  out.set("ticks", s.look_ticks);
+  out.set("walker_ticks", s.look_walker_ticks);
+  out.set("tick_ms_max", s.look_tick_ms_max);
+  out.set("wake_tick_ms_max", s.look_wake_ms_max);
+  out.set("pages_made", u64{tiles.pages_made()});
+  out.set("page_bytes", tiles.page_bytes());
+  out.set("wakes", a.wakes);
+  out.set("retires", a.retires);
+  out.set("substeps", a.substeps);
+  JsonValue levels = JsonValue::array();
+  for (u32 t = 0; t < s.bodies.tiles(); ++t) {
+    const water_live::TileSquare& q = s.bodies.square(t);
+    JsonValue item = JsonValue::object();
+    item.set("body", s.bodies.body_of(t) == ~0u ? -1.0 : static_cast<f64>(s.bodies.body_of(t)));
+    item.set("wet", q.wet);
+    item.set("level_min_m", q.level_min_m);
+    item.set("level_max_m", q.level_max_m);
+    levels.push_back(std::move(item));
+  }
+  out.set("tile_levels", std::move(levels));
+  const f64 volume = tiles.volume_m3();
+  const f64 drift = volume - (a.woken_m3 - a.retired_m3 + a.source_m3 - a.edge_out_m3 -
+                              a.seam_out_m3 + a.roundoff_m3);
+  const f64 cells =
+      static_cast<f64>(s.bodies.tiles()) * water_live::k_tile_cells * water_live::k_tile_cells;
+  out.set("volume_m3", volume);
+  out.set("woken_m3", a.woken_m3);
+  out.set("retired_m3", a.retired_m3);
+  out.set("balance_m3", a.balance_m3);
+  out.set("source_m3", a.source_m3);
+  out.set("edge_out_m3", a.edge_out_m3);
+  out.set("seam_out_m3", a.seam_out_m3);
+  out.set("account_drift_m3", drift);
+  out.set("account_bound_m3", (4.0 * static_cast<f64>(a.substeps) + cells) *
+                                  1.1102230246251565e-16 * std::max(a.woken_m3, volume));
+  return out;
+}
+
 }  // namespace
-
-bool live_water_claims(bool lifts_grid) noexcept { return lifts_grid; }
-
+void live_water_claims(bool lifts_grid, renderer::SceneFileOptions& options) noexcept {
+  options.live_water = lifts_grid;
+  g_look_claimed = lifts_grid && g_look.get();  // W335: read once; the load follows it
+  options.live_water_look = g_look_claimed;
+}
 bool live_water_flight(bool restart_here, bool recorded, f64 world_rate, std::string* error) {
+  if (g_state && g_state->look) {  // W335: every repeat starts the tiles again from the load
+    if (restart_here && !look_start(*g_state, error)) return false;
+    if (recorded) look_tick(*g_state, world_rate);
+    return true;
+  }
   if (!g_state || !g_state->scheduler) return true;
   State& s = *g_state;
   if (restart_here && !s.water.restart(error)) return false;
@@ -564,13 +822,14 @@ bool live_water_flight(bool restart_here, bool recorded, f64 world_rate, std::st
 }
 
 void live_water_attach(FlySession& session, u32 session_hz, const f64* world_rate) {
-  if (!g_state || !g_state->scheduler) return;
+  if (!g_state || (!g_state->scheduler && !g_state->look)) return;
   State& s = *g_state;
   s.session_hz = session_hz > 0 ? session_hz : 1u;
   s.world_rate = world_rate;
   s.next = session.tick_observer();
   s.next_user = session.tick_observer_user();
-  session.set_tick_observer(&observe_tick, &s);
+  s.session = &session;  // W335: its walker, when it walks, wakes the tiles
+  session.set_tick_observer(s.look ? &observe_look_tick : &observe_tick, &s);
 }
 
 bool live_water_load(const renderer::SceneData& data, const std::string& scene_path,
@@ -581,7 +840,8 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
     // stand parked under the ground for the whole run: refused, as a grid no domain matches is.
     if (renderer.scene().water_live_count() > 0) {
       if (error != nullptr)
-        *error = scene_path + ": a water body's shape is a grid, which is drawn from a live domain, " +
+        *error = scene_path +
+                 ": a water body's shape is a grid, which is drawn from a live domain, " +
                  "and the scene names none (its live_water block)";
       return false;
     }
@@ -601,6 +861,8 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
     chosen = &area;
   }
   if (chosen == nullptr) chosen = &data.live_water.front();
+  // W335: the switch for looking steps and draws a mixed area's first reach live anyway.
+  const bool look = chosen->tier == scene::LiveWaterTier::Mixed && g_look_claimed;
   // ADR-0083 decision 6 (W252): a mixed area keeps its channels' reaches baked, and so steps
   // nothing, until the live water draws what the baked water does (W254); its shape is checked.
   std::string mixed;
@@ -609,11 +871,11 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
       if (error != nullptr) *error = scene_path + ": " + *error;
       return false;
     }
-    mixed = water_live::k_mixed_kept_baked;
+    if (!look) mixed = water_live::k_mixed_kept_baked;
   }
   // A baked block steps nothing, so it takes nothing from the ground.
   scene::LiveWater local = *chosen;
-  if (local.tier != scene::LiveWaterTier::Live) local.bed_from_ground = false;
+  if (local.tier != scene::LiveWaterTier::Live && !look) local.bed_from_ground = false;
   const scene::LiveWater* block = &local;
   auto state = std::make_unique<State>();
   // W211: the bed from the drawn ground, the scene's baked water (water_live.md, "A domain over a
@@ -661,8 +923,27 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
   BakedFootprints footprints;
   make_footprints(footprints, data, *block, waters, sampler.get());
   water_live::DomainDesc domain;
-  if (!water_live::domain_from_block(*block, domain, error, ground.height ? &ground : nullptr,
-                                     &waters)) {
+  if (look) {
+    // W335: the area's first live reach (W252, W306), its tiles the host's below.
+    Vector<water_live::MixedReach> reaches;
+    water_live::mixed_reaches(*block, waters.channels, reaches);
+    if (reaches.empty()) {
+      if (error != nullptr)
+        *error = scene_path + ": live water \"" + block->name +
+                 "\" has no live reach for water_live.mixed.look to step";
+      return false;
+    }
+    if (!water_live::mixed_domain(*block, {reaches.data(), reaches.size()}, 0, waters, ground,
+                                  domain, nullptr, error)) {
+      if (error != nullptr) *error = scene_path + ": " + *error;
+      return false;
+    }
+    state->reaches = static_cast<u32>(reaches.size());
+    state->reach = reaches[0].channel;
+    domain.live = false;        // no card domain: the tiles step on the host
+    state->look_desc = domain;  // a copy: `domain` is read below
+  } else if (!water_live::domain_from_block(*block, domain, error,
+                                            ground.height ? &ground : nullptr, &waters)) {
     if (error != nullptr) *error = scene_path + ": " + *error;
     return false;
   }
@@ -800,10 +1081,10 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
                      "its water at tick 0 and is not drawn baked\n",
                      domain.name.c_str(), domain.start_body.c_str());
       else if (!domain.start_body.empty() && state->body == ~0u) {
-        state->start_baked = grid_body.empty()  ? "the scene has no grid body"
-                             : lifted == ~0u    ? "this run lifts no grid body"
-                                                : "streaming was asked for, so the grid body "
-                                                  "the run lifted after all is left parked";
+        state->start_baked = grid_body.empty() ? "the scene has no grid body"
+                             : lifted == ~0u   ? "this run lifts no grid body"
+                                               : "streaming was asked for, so the grid body "
+                                                 "the run lifted after all is left parked";
         std::fprintf(stderr,
                      "engine-view: live water \"%s\" starts from the baked body \"%s\", which "
                      "stays drawn baked: nothing draws the live domain (%s)\n",
@@ -813,10 +1094,10 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
   }
   // W212: a grid body nothing lifts stays parked under the ground; said, not silent. The state
   // still steps where it can.
-  if (!grid_body.empty() && state->body == ~0u) {
+  if (!grid_body.empty() && state->body == ~0u && !look) {
     // R266: lifted, and kept parked under the start body drawn baked.
     const bool kept = !state->start_baked.empty() && renderer.scene().water_live_count() > 0;
-    state->body_not_drawn = !domain.live           ? "the domain's tier is baked"
+    state->body_not_drawn = !domain.live            ? "the domain's tier is baked"
                             : !state->baked.empty() ? "the domain runs baked: " + state->baked
                             : kept ? "the baked body \"" + domain.start_body + "\" is drawn instead"
                                    : "this run lifts no grid body (a streamed scene's pool pass "
@@ -824,11 +1105,33 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
     std::fprintf(stderr, "engine-view: water body \"%s\" is not drawn: %s\n", grid_body.c_str(),
                  state->body_not_drawn.c_str());
   }
+  // W335 (docs/experiments/water-tile-bodies.md): the switch for looking, said once at the load.
+  if (look) {
+    state->mixed = true;
+    if (!look_load(*state, device, renderer, error)) {
+      if (error != nullptr) *error = scene_path + ": live water \"" + domain.name + "\": " + *error;
+      look_free(*state);
+      return false;
+    }
+    std::fprintf(
+        stderr,
+        "engine-view: live water \"%s\" is a mixed area stepped and drawn live by "
+        "water_live.mixed.look, its reach \"%s\" (the first of %u) in %u tiles, %u of them "
+        "with a grid body to draw them, and %u grid bodies on no tile's square, parked: "
+        "%s\n",
+        domain.name.c_str(), state->reach.c_str(), state->reaches, state->bodies.tiles(),
+        state->bodies.bodied(), state->look_stray, k_look_lacks);
+  }
   g_state = std::move(state);
   return true;
 }
 
 void live_water_frame(u64 world_ticks, f64 world_rate) {
+  if (g_state && g_state->look) {  // W335: one tile tick a world tick, as a live domain's
+    while (g_state->look_ticks < world_ticks)
+      look_tick(*g_state, world_rate);
+    return;
+  }
   if (!g_state || !g_state->scheduler) return;
   g_state->water.set_world_rate(world_rate);
   while (g_state->scheduler->tick().value < world_ticks)
@@ -852,6 +1155,7 @@ JsonValue live_water_summary() {
   origin.push_back(s.grid.origin.y);
   origin.push_back(s.grid.origin.z);
   out.set("origin", std::move(origin));
+  if (s.look) out.set("look", look_summary(s));  // W335
   if (!s.water.stepping()) return out;
   s.water.finish();
   const water_live::LiveStats& st = s.water.stats();
@@ -1111,6 +1415,8 @@ JsonValue live_water_summary() {
 void live_water_end(renderer::SceneRenderer& renderer) {
   if (!g_state) return;
   if (g_state->registered) renderer.remove_frame_step(&record_step, g_state.get());
+  if (g_state->look_registered) renderer.remove_frame_step(&record_look, g_state.get());
+  look_free(*g_state);
   g_state.reset();
 }
 
@@ -1138,7 +1444,10 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
   return true;
 }
 
-bool live_water_claims(bool) noexcept { return false; }
+void live_water_claims(bool, renderer::SceneFileOptions& options) noexcept {
+  options.live_water = false;
+  options.live_water_look = false;
+}
 void live_water_frame(u64, f64) {}
 bool live_water_flight(bool, bool, f64, std::string*) { return true; }
 void live_water_attach(FlySession&, u32, const f64*) {}

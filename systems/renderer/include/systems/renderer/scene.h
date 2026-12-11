@@ -871,6 +871,12 @@ struct SceneFileOptions {
   // keeps its description in `SceneDesc::live_water_start`. False, and with a baked tier: every
   // body is drawn as it always was.
   bool live_water = false;
+  // **The host looks at a mixed area live** (W335; docs/experiments/water-tile-bodies.md): only
+  // engine-view with `water_live.mixed.look` on says so. A channel with a point inside an area
+  // whose tier is `Mixed` then has no instance (its mesh and description stay, for the walker's and
+  // a game module's queries), since the host draws that reach a tile at a time. False: drawn as
+  // always.
+  bool live_water_look = false;
 };
 
 // Reads a scene file (schema `engine.scene.Scene`): meshes with an optional name, content hash,

@@ -549,8 +549,8 @@ void find_plunges(const scene::Scene& file, SceneDesc& out) {
 }  // namespace
 
 bool read_scene_water_channels(const scene::Scene& file, const std::string& path,
-                               const std::string& dir, const TerrainSampler& ground, SceneDesc& out,
-                               std::string& error) {
+                               const std::string& dir, const TerrainSampler& ground, bool look,
+                               SceneDesc& out, std::string& error) {
   if (file.water_channels.empty()) return true;
   const scene_gen::GeneratorRegistry& registry = scene_gen::GeneratorRegistry::global();
   const scene_gen::PlacementGeneratorDesc* generator = registry.find_placement("water_channel");
@@ -628,7 +628,19 @@ bool read_scene_water_channels(const scene::Scene& file, const std::string& path
     water.banks = channel_bank_records(c, stands);
     info.water = std::move(water);
     out.mesh_info.push_back(std::move(info));
-    out.instances.push_back(instance);
+    // W335 (docs/experiments/water-tile-bodies.md): while the host looks at a mixed area live, a
+    // channel that runs into one is not drawn; its mesh and description stay for the queries.
+    // "Into" is water_live's `mixed_reaches` test, which this reader cannot call: a station in the
+    // area's rectangle with its edges included, x0 <= x <= x0 + size.x and z0 <= z <= z0 + size.y.
+    bool looked = false;
+    for (const scene::LiveWater& area : file.live_water) {
+      if (!look || area.tier != scene::LiveWaterTier::Mixed) continue;
+      for (const WorldPos& p : c.points)
+        looked = looked || (p.x >= area.origin.x && p.z >= area.origin.z &&
+                            p.x <= area.origin.x + static_cast<f64>(area.size.x) &&
+                            p.z <= area.origin.z + static_cast<f64>(area.size.y));
+    }
+    if (!looked) out.instances.push_back(instance);
   }
   return true;
 }
