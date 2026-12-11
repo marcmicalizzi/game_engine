@@ -6,6 +6,7 @@
 // takes `ledger.json.lock` between processes, reads the file, changes it and writes it back
 // (`update_ledger`, over side_file.h), so two engine-cli calls at once, or engine-host beside
 // engine-cli, lose nothing to each other and never mint one id twice.
+#include "strict_json.h"
 #include "subject_digest.h"
 
 #include <core/hash/hash.h>
@@ -1582,7 +1583,9 @@ void SessionManager::read_ledger_look(io::Vfs& vfs, LedgerLook& look) {
   JsonValue value;
   RpcError error;
   LedgerFile ledger;
-  if (!parse_json(text, value).ok ||
+  // Strictly, as every read of the ledger is (strict_json.h): a ledger holding a key twice is not
+  // one this tree wrote, and is announced as nothing.
+  if (!detail::parse_strict_json(text, value).ok ||
       !detail::map_side_json(
           schema::type_of<LedgerFile>(), &ledger,
           [](void* object) { *static_cast<LedgerFile*>(object) = LedgerFile{}; }, value, look.path,

@@ -213,6 +213,42 @@ TEST_CASE("listener: the protocol over a loopback WebSocket, with the token, fro
   listener.stop();
 }
 
+// Roadmap A63 (json.md, "Parser"): the credentials file is read strictly. A credential holding a key
+// twice — a second "role" a merge or a tool's append left in, which the parser's ordinary rule
+// would let decide — refuses the whole file, naming the key and quoting no digest, and the file read
+// before stays.
+TEST_CASE("listener: a credentials file holding a key twice is refused, naming the key") {
+  protocol::Policy policy;
+  std::string error;
+  REQUIRE_MESSAGE(policy.load_roles("roles.json", R"({"default_role":"designer","roles":[
+    {"name":"director","methods":["*"],"layers":["*"],"object_types":["*"]},
+    {"name":"designer","methods":["doc.*"],"layers":["*"],"object_types":["*"]}]})",
+                                    error),
+                  error);
+  const std::string digest = protocol::token_digest("a63");
+  protocol::Credentials credentials;
+  REQUIRE_MESSAGE(credentials.load("c.json",
+                                   R"({"credentials":[{"name":"agent-1","actor":"agent",
+    "role":"designer","token_sha256":")" +
+                                       digest + R"("}]})",
+                                   &policy, error),
+                  error);
+  CHECK_FALSE(credentials.load("c.json",
+                               R"({"credentials":[{"name":"agent-1","actor":"agent",
+    "role":"designer","token_sha256":")" +
+                                   digest + R"(","role":"director"}]})",
+                               &policy, error));
+  CHECK(error.rfind("c.json: ", 0) == 0);
+  CHECK(error.find("'role'") != std::string::npos);
+  CHECK(error.find("given twice") != std::string::npos);
+  CHECK(error.find(digest) == std::string::npos);
+  REQUIRE(credentials.file().credentials.size() == 1);
+  CHECK(credentials.file().credentials[0].role == "designer");
+  // Malformed text that is not a key given twice is still "not JSON".
+  CHECK_FALSE(credentials.load("c.json", "{not json", &policy, error));
+  CHECK(error == "c.json is not JSON");
+}
+
 // Roadmap A4, ADR-0069 (protocol.md, "Who a connection is"): a credential the operator issued binds
 // its connection's identity, a call naming another is refused before its handler, a token nobody
 // issued is refused before any method, and a browser page buys its cookie with a one-time ticket.

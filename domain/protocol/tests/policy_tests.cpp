@@ -317,6 +317,32 @@ TEST_CASE("policy: a roles file is checked when it is read") {
   CHECK(shipped.find_role("designer")->review_required);
 }
 
+// Roadmap A63 (json.md, "Parser"): the roles file is read strictly. A key given twice in one object
+// refuses the whole file and names the key, where the parser's ordinary rule (the last one wins)
+// would let a merged or appended second "methods" widen a role without anyone seeing it; the roles
+// read before stay. The same key in two objects is not given twice.
+TEST_CASE("policy: a roles file holding a key twice is refused, naming the key") {
+  Policy p;
+  std::string error;
+  REQUIRE_MESSAGE(p.load_roles("r.json", k_roles, error), error);
+  CHECK_FALSE(p.load_roles(
+      "r.json", R"({"roles":[{"name":"qa","methods":["review.raise"],"methods":["*"]}]})", error));
+  CHECK(error.rfind("r.json: ", 0) == 0);
+  CHECK(error.find("'methods'") != std::string::npos);
+  CHECK(error.find("given twice") != std::string::npos);
+  CHECK(p.find_role("mapper") != nullptr);
+  REQUIRE(p.find_role("qa") != nullptr);
+  CHECK(p.find_role("qa")->methods.empty());  // k_roles' own qa, not the refused file's
+  CHECK_FALSE(p.load_roles(
+      "r.json",
+      R"({"default_role":"qa","roles":[{"name":"qa"},{"name":"d"}],"default_role":"d"})", error));
+  CHECK(error.find("'default_role'") != std::string::npos);
+  CHECK(p.find_role("mapper") != nullptr);
+  REQUIRE_MESSAGE(p.load_roles("r.json", R"({"roles":[{"name":"a"},{"name":"b"}]})", error), error);
+  CHECK(p.find_role("a") != nullptr);
+  CHECK(p.find_role("b") != nullptr);
+}
+
 // Every method's class (protocol.md, "What a read may do"): a read, a read that leaves a file, or a
 // write. The builtin table's three that the sort moved are pinned here so a later registration
 // cannot quietly put them back; engine-host's and the editor's are pinned by their own tests.

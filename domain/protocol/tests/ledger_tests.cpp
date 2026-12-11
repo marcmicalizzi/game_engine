@@ -693,6 +693,53 @@ TEST_CASE("ledger: a version-1 ledger reads, keeps its ids and draws new ones") 
                                                          {"attribution", who("b")}}));
   CHECK(num(at(closed, "revision")) == 2);
 }
+
+// Roadmap A63 (json.md, "Parser"): the ledger is read strictly, by every call and by the look that
+// announces another host's writes. A ledger holding one key twice in an object — a merge's or a
+// tool's append, never a host's write — is refused whole and named, where the parser's ordinary rule
+// would let the last "title", "status" or "claimed_by" stand without anyone seeing it: a read and a
+// write both answer the I/O error naming the key, the write leaves the file as it found it, and the
+// look announces nothing.
+TEST_CASE("ledger: a ledger holding a key twice is refused, naming the key") {
+  test::TempDir tmp("protocol_ledger");
+  const std::string dir = tmp.file("doc");
+  Host h;
+  Collect pushed;
+  Subscriptions subscriptions;
+  subscriptions.attach(&pushed);
+  h.sessions.set_events(&subscriptions);
+  h.sessions.set_ledger_waker([](void*) {}, nullptr);
+  (void)subscriptions.subscribe(7, "", event_bit(EventKind::Session));
+  h.open(dir, true);
+  (void)h.task("task.create", obj({{"title", JsonValue("one")}, {"attribution", who("a")}}));
+  CHECK(h.sessions.look_at_ledgers(true) == 0);  // its own write: nothing more to announce
+
+  const std::string twice =
+      R"({"revision":7,"tasks":[{"id":1,"key":"task/1","title":"one","title":"two",)"
+      R"("created_by":{"actor":"a"}}]})";
+  {
+    std::ofstream out(dir + "/ledger.json", std::ios::binary | std::ios::trunc);
+    out << twice;
+  }
+  // Read by the ordinary rule this is a changed ledger (another revision, another title), which the
+  // look would announce; refused, it announces nothing.
+  const usize mark = pushed.sent.size();
+  CHECK(h.sessions.look_at_ledgers(true) == 0);
+  CHECK(pushed.sent.size() == mark);
+
+  JsonValue error;
+  CHECK(h.fails("task.list", JsonValue::object(), &error) == codes::k_io_error);
+  std::string message(at(error, "message").as_string());
+  CHECK(message.find("'title'") != std::string::npos);
+  CHECK(message.find("given twice") != std::string::npos);
+  CHECK(h.fails("task.create", obj({{"title", JsonValue("three")}, {"attribution", who("a")}}),
+                &error) == codes::k_io_error);
+  message = std::string(at(error, "message").as_string());
+  CHECK(message.find("'title'") != std::string::npos);
+  std::string after;
+  REQUIRE(h.vfs.read(dir + "/ledger.json", after) == io::Status::Ok);
+  CHECK(after == twice);
+}
 // The lists' order, limit and ids (protocol.md, "The ledger's lists"): by last change, then by id,
 // `Newest` the reverse; `limit` and how many more matched; the ids an event named, one gone; a
 // limit past 1,024 refused rather than clamped; and the ledger's revision, moved by a write and
