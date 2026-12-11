@@ -190,7 +190,7 @@ u64 chain_bytes_from(const TextureBoundState::Texture& tex, u32 top) noexcept {
 }  // namespace
 
 void GpuScene::TextureBoundDelete::operator()(TextureBoundState* state) const noexcept {
-  delete state;
+  delete state;  // engine-lint: allow-raw-new the unique_ptr's deleter
 }
 
 const TextureBoundUse& GpuScene::texture_bound_use() const noexcept {

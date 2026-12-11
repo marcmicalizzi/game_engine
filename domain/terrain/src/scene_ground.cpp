@@ -359,8 +359,9 @@ bool dunes_make(const scene::Terrain& entry, const scene_gen::Context&,
     if (!validate_bands(std::span<const BandDesc>(desc.bands.data(), desc.bands.size()), &why))
       return fail("terrain.bands: " + why);
   }
-  out = scene_gen::GroundProvider(&k_dunes_ops,
-                                  new DunesGround{entry, DuneField(desc), time_us_of(entry.time)});
+  auto* dunes_ground = new DunesGround{  // engine-lint: allow-raw-new an ops table's context
+      entry, DuneField(desc), time_us_of(entry.time)};
+  out = scene_gen::GroundProvider(&k_dunes_ops, dunes_ground);
   return true;
 }
 

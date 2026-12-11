@@ -684,6 +684,48 @@ double sines(double x) { return explode(x) + cosine(x) + sincos_table[0] + Log(x
   $root = New-Fixture
   Set-FixtureFile $root 'domain/geometry/src/stress_mesh.cpp' "#include <cmath>`n// engine-lint: allow-libm`nfloat x(float t) { return std::sin(t); }`n"
   Test-Reports 'and at a file''s head it opts nothing out' $root 'domain/geometry/src/stress_mesh.cpp:3: [libm]'
+
+  # raw-new (plan 08 §8.1; roadmap T15): a new-expression or a delete-expression in engine code is
+  # reported. What passes: a placement new, `= delete`, operator new and delete, an ops table's
+  # context closed by `delete static_cast<T*>(context);`, the words in a string or a comment,
+  # make_unique, a test, and a marked line with its reason.
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/physics/src/solver.cpp' @'
+#include <memory>
+#include <new>
+// Never a raw new or delete here: a unique_ptr owns.
+namespace engine::physics {
+struct Body { Body(const Body&) = delete; static void* operator new(unsigned long n); static void operator delete(void* p); };
+void open(void** state) { auto e = std::make_unique<Body>(); *state = e.release(); }
+void close(void* state) noexcept { delete static_cast<Body*>(state); }
+void construct(void* storage) { ::new (storage) Body(); new(storage) Body(); }
+void note() { ENGINE_LOG_INFO(physics, "a new body, delete it later", log::field("q", '"')); }
+int renew(int new_size) { return new_size; }
+void release(Body* b) { if (b->drop() == 0) delete b; }  // engine-lint: allow-raw-new the count's last release
+}
+'@
+  Set-FixtureFile $root 'domain/physics/tests/body_tests.cpp' "int main() { int* p = new int(1); delete p; return 0; }`n"
+  Test-That 'placement new, = delete, operators, a context close, strings, comments, tests and a marked line pass raw-new' { (Invoke-Lint $root).Code -eq 0 }
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/physics/src/solver.cpp' "namespace engine::physics {`nstruct Impl {};`nImpl* make() { return new Impl(); }`nvoid drop(Impl* impl) { delete impl; }`nvoid buffer() { float* b = new float[4]; delete[] b; }`n}`n"
+  Test-Reports 'a raw new in engine code is reported with its file and line' $root 'domain/physics/src/solver.cpp:3: [raw-new]'
+  Test-Reports 'a raw delete is reported' $root 'domain/physics/src/solver.cpp:4: [raw-new]'
+  Test-Reports 'an array new and delete[] are reported' $root 'domain/physics/src/solver.cpp:5: [raw-new]'
+  Test-Reports 'and the message names unique_ptr and the marker' $root 'engine-lint: allow-raw-new <reason>'
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'systems/renderer/src/pass.cpp' "namespace engine::renderer {`nstruct Pass {};`nvoid close(void* state) { delete static_cast<Pass*>(state)->next; }`nPass* p = new Pass;  // engine-lint: allow-raw-new`n}`n"
+  Test-Reports 'a delete of something reached through the context is not the context close' $root 'systems/renderer/src/pass.cpp:3: [raw-new]'
+  Test-Reports 'an allow-raw-new marker with no reason is reported' $root 'systems/renderer/src/pass.cpp:4: [raw-new] an allow-raw-new marker says why'
+
+  # The Pending list (roadmap T369): the owners T15's count found are reported and do not fail.
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/nav/src/crowd.cpp' "namespace engine::nav {`nstruct Impl {};`nImpl* make() { return new Impl(); }`n}`n"
+  $result = Invoke-Lint $root
+  Test-That 'a raw new in a file on the Pending list is reported as known and does not fail' {
+    $result.Code -eq 0 -and $result.Out.Contains('known violation') -and $result.Out.Contains('domain/nav/src/crowd.cpp:3: [raw-new]')
+  }
 } finally {
   foreach ($r in $roots) {
     if ($KeepTemp) {

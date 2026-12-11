@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T15",
+  "reason": "T15's raw-new lint: AGENTS.md's container rule names it and its marker",
+  "date": "2026-12-11",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:AGENTS.md": 173
+  }
+}

@@ -17,6 +17,7 @@
       // engine-lint: allow-vulkan <reason>
       // engine-lint: allow-html-sink <reason>   (apps/engine_shell/; in its HTML, an HTML comment)
       // engine-lint: allow-libm <reason>        (the reason is required)
+      // engine-lint: allow-raw-new <reason>     (the reason is required)
 
   A file may opt out entirely with the same marker anywhere in its first 5 lines.
 
@@ -192,7 +193,28 @@ $rules = @(
   @{ Name = 'libm'; Marker = 'allow-libm'; Scope = 'engine'; CodeOnly = $true; MarkerReason = $true; CaseSensitive = $true
      PathPattern = '^domain/(geometry|texture|wind_field)/'
      Pattern = '(?:(?<![\w:.>])|(?<=\bstd::)|(?<=(?<![\w>])::))(?:a?sinh?|a?cosh?|a?tanh?|atan2|sincos|pow|exp|exp2|expm1|log|log2|log10|log1p|hypot|cbrt|erfc?|tgamma|lgamma)[fl]?\s*\('
-     Message = 'a C library transcendental rounds differently on MSVC, glibc and LLVM''s libc, and these modules'' bytes are the same from every toolchain: call engine::det (<core/math/deterministic.h>) or sqrt, or mark a use that decides no byte with // engine-lint: allow-libm <reason>, see docs/subsystems/geometry.md "The same bytes from every toolchain"' }
+     Message = 'a C library transcendental rounds differently on MSVC, glibc and LLVM''s libc, and these modules'' bytes are the same from every toolchain: call engine::det (<core/math/deterministic.h>) or sqrt, or mark a use that decides no byte with // engine-lint: allow-libm <reason>, see docs/subsystems/geometry.md "The same bytes from every toolchain"' },
+  # Plan 08 §8.1's banned patterns, the first of three (roadmap T15, batch 92). A raw new or delete
+  # is an owner the type system does not know about: a path that returns early leaks it, and a
+  # second path deletes it twice. Engine code owns through core/containers, std::unique_ptr
+  # (make_unique, or make_unique_for_overwrite for a buffer left uninitialised on purpose) and the
+  # registration points' "function pointer and a context". Not reported: a placement new, which
+  # constructs in storage something else owns; `= delete`; `operator new` and `operator delete`;
+  # and `delete static_cast<T*>(context)`, the close half of an ops table's context (the open half
+  # is make_unique(...).release(), or a marked new). Strings and comments are not read. A use that
+  # stays, the marker with its reason: an intrusive count's last release, a third-party API's own
+  # ownership (Jolt's Ref and global factory), a deleter, a deliberate leak to process exit.
+  # `Pending` lists the files T15's count found owning raw pointers that unique ownership would
+  # hold (pimpls, the renderer's passes, the audio backend's devices): reported, exit 0, and
+  # emptied by roadmap T369.
+  @{ Name = 'raw-new'; Marker = 'allow-raw-new'; Scope = 'engine'; CodeOnly = $true; StripStrings = $true
+     MarkerReason = $true; CaseSensitive = $true
+     Pattern = '(?<![\w.>])(?<!\boperator\s*)new\s+(?!\()[A-Za-z_:]|(?<![\w.>])(?<!=\s*)(?<!\boperator\s*)delete\b(?!\s*static_cast\s*<\s*[\w:]+\s*\*\s*>\s*\(\s*\w+\s*\)\s*;)(\s*\[\s*\])?\s*[A-Za-z_(*:]'
+     Pending = @('domain/audio/src/backend.cpp', 'domain/nav/src/crowd.cpp', 'domain/nav/src/nav_mesh.cpp',
+                 'domain/nav/src/rebuild_queue.cpp', 'domain/physics/src/character.cpp',
+                 'domain/physics/src/world.cpp', 'systems/renderer/src/reconstruction_pass.cpp',
+                 'systems/renderer/src/scene_renderer.cpp')
+     Message = 'a raw new or delete is an owner nothing tracks; own through core/containers or std::unique_ptr (make_unique), or a registration point''s context closed by delete static_cast<T*>(context), or mark a use that has to stay with // engine-lint: allow-raw-new <reason>, see docs/plan/08-toolchain.md §8.1' }
 )
 
 $violations = New-Object System.Collections.Generic.List[string]
@@ -245,6 +267,10 @@ foreach ($dir in $scanRoots) {
         # tree's headers, which comment with `//`; a miss here is a missed report, never a false one.
         $code = $line
         if ($rule.CodeOnly) {
+          # `StripStrings` empties a character and a string literal on the line first, so a log
+          # message's "a new tile" is not a new-expression (a raw string over several lines is not
+          # seen: a false report, which its marker answers).
+          if ($rule.StripStrings) { $code = $code -replace "'(?:[^'\\]|\\.)'", "''" -replace '"(?:[^"\\]|\\.)*"', '""' }
           $code = $code -replace '/\*.*?\*/', '' -replace '//.*$', ''
           if ($code -match '^\s*(\*|/\*)') { $code = '' }
         }

@@ -204,7 +204,7 @@ bool capture_start(const CaptureOptions& options) {
   const u32 capacity = std::max<u32>(options.capacity, 1);
   if (g_capacity != capacity || !g_slots) {
     g_slots.reset();
-    g_slots.reset(new Slot[capacity]);
+    g_slots.reset(new Slot[capacity]);  // engine-lint: allow-raw-new owned by g_slots at once
     g_capacity = capacity;
   }
   g_claim.claimed.store(0, std::memory_order_relaxed);
