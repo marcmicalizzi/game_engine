@@ -37,14 +37,17 @@
           -Duration and the profile ends when it does.
 
   read    Reads a recorded folder (no device): exports the report with Nsight's own `nsys export
-          --type jsonlines` (2026.1 and later) and `nsys stats --report vulkan_gpu_marker_sum`,
-          then joins every GPU metric sample to the pass labels whose GPU ranges hold it, and
+          --type jsonlines` (2026.1 and later; `-Stats` adds `nsys stats --report
+          vulkan_gpu_marker_sum`, a second export to SQLite, off since T287), then joins every GPU metric sample to the pass labels whose GPU ranges hold it, and
           prints per pass: its share of the labelled GPU time, its milliseconds a frame, the
           median and 90th percentile of SM issue and of warps in flight (the three kinds summed,
           as a share of the SMs' warp slots; pixel and compute beside), unallocated warps where
           the metric set has them, SMs active, DRAM read and write, and the sampling instants
           that fell in it. An instant that falls in no label (between passes, or in another
-          process's work) is counted as `(none)`. About 40 s for five seconds of metrics at 2 kHz.
+          process's work) is counted as `(none)`. The export is read by a C# reader compiled once a
+          process (T287: the PowerShell loop cost about 125 us a line, some 40 minutes for a forest
+          capture's 2.1 GB); the last line says what the read cost by phase, and -ZonesJson keeps it
+          as `reduction`.
 
   record -MetricsOnly and the label-free read (R219 stage 2, 2026-11-30). `--trace=none`: no
           Vulkan layer, so no registry write, and an unelevated agent can make it. The owner's
@@ -197,6 +200,7 @@ param(
   [switch]$JsonlOnly,   # read: the export (profile.jsonl) is already made; no nsys command runs
   [string]$ZonesJson = '', # read: the by-zone table of the read by starts also written as JSON to this file (the gate's column, T260)
   [string]$Budget = '', [string]$Preset = 'msvc-release',   # gate: the budget file whose `occupancy` flights are flown, and the build whose engine-view flies them
+  [switch]$Stats,   # read: also run `nsys stats --report vulkan_gpu_marker_sum` (a second, SQLite, export of the report; T287 made it opt-in)
   [switch]$DropRaw,   # read: delete the capture's raw files (report, export, database) once read, on every way out (T260)
   [int]$WarmFrames = 0,   # record: fly this many frames with no capture first, inside the same lock, so the driver has compiled every pipeline before the window opens (T260); the lease is then 20 minutes
   [int]$LockTimeoutMinutes = 240,   # record: how long the card's lock is waited for (gpu-lock.ps1 -TimeoutMinutes); a flight that never started under it exits 8. The gate's step waits 30 (T260's read)
@@ -698,12 +702,19 @@ if ($Action -eq 'record') {
     }
     $code = $LASTEXITCODE
   } finally { Stop-BoardPowerSampler $sampler }
+  # What record does after the flight, timed (T287): the 46 minutes of CPU seen after a standing
+  # flight in batch 83 were `Get-Content -Tail 1` here, which T267 had replaced the night before in a
+  # tree that flight did not have. Kept in state.txt so the next one is a number, not a sighting.
+  $reduce = [Diagnostics.Stopwatch]::StartNew()
   # From the file's end, never `Get-Content -Tail` (T267: 26 minutes over a walk's records).
   $summaryLine = if (Test-Path "$Out\frames.jsonl") { (Read-LastLine -Path "$Out\frames.jsonl").Line } else { '' }
   $summary = if ($summaryLine) { try { $summaryLine | ConvertFrom-Json -Depth 8 } catch { $null } } else { $null }
   $power = Get-BoardPower -Sampler $sampler -Summary $summary
   $power | ConvertTo-Json -Depth 4 | Set-Content "$Out\power.json"
   "record: board power over the measured frames (recorded, no limit): $(Format-BoardPower $power)"
+  $reduced = 'reduced in {0:F1} s after the flight (the summary''s line and the board''s power)' -f $reduce.Elapsed.TotalSeconds
+  "record: $reduced"
+  if (Test-Path "$Out\state.txt") { $reduced | Add-Content "$Out\state.txt" }
   # Two things the capture needs are the machine's to give, and this tool never asks for either.
   # - The GPU's performance counters: the owner opened them to all users on this machine on his own
   #   decision (2026-11-30), and a metrics-only capture reads them without elevation since.
@@ -895,6 +906,21 @@ if ($DropRaw) {
   }
   exit $code
 }
+# **The reduction's seconds** (T287; bench.md, "What a read costs"): the read's wall clock by phase,
+# printed as its last line and kept in -ZonesJson as `reduction`, so a gate's or a coordinator's
+# read says what it cost the machine beside what it found. A phase is the time since the last one.
+$script:readClock = [Diagnostics.Stopwatch]::StartNew(); $script:phaseAt = 0.0
+$script:reduction = [ordered]@{ seconds = 0.0; phases = [ordered]@{}; export_bytes = 0L; lines = 0L; metric_rows = 0L; instants = 0 }
+function Stop-Phase([string]$name) {
+  $now = $script:readClock.Elapsed.TotalSeconds; $script:reduction.phases[$name] = [math]::Round($now - $script:phaseAt, 2); $script:phaseAt = $now
+}
+function Complete-Reduction {
+  $script:reduction.seconds = [math]::Round($script:readClock.Elapsed.TotalSeconds, 2)
+  if ($script:occ) { Save-Occupancy }
+  'read: the reduction took {0:F1} s ({1}); {2:N0} bytes of export, {3:N0} lines, {4:N0} metric rows, {5:N0} instants' -f $script:reduction.seconds,
+    ((@($script:reduction.phases.Keys) | ForEach-Object { '{0} {1:F1}' -f $_, $script:reduction.phases[$_] }) -join ', '),
+    $script:reduction.export_bytes, $script:reduction.lines, $script:reduction.metric_rows, $script:reduction.instants
+}
 $nsys = if ($JsonlOnly) { '' } else { Find-Nsys }
 $rep = Join-Path $Out 'profile.nsys-rep'
 if (-not $JsonlOnly -and -not (Test-Path $rep)) { throw "no profile.nsys-rep in $Out" }
@@ -903,7 +929,13 @@ if (-not (Test-Path $jl)) {
   & $nsys export --type jsonlines --force-overwrite=true -o $jl $rep
   if ($LASTEXITCODE) { throw "nsys export --type jsonlines failed ($LASTEXITCODE)" }
 }
-if (-not $JsonlOnly) { & $nsys stats --report vulkan_gpu_marker_sum --format csv --force-overwrite=true -o (Join-Path $Out 'stats') $rep | Out-Null }
+Stop-Phase 'export'
+# Nsight's own sum of the labels, for a person to read beside the table: opt-in (T287), because
+# `nsys stats` exports the whole report to SQLite first (600 MB beside a forest capture's 2.1 GB
+# jsonl), a second full export of the capture that nothing here reads.
+if ($Stats -and -not $JsonlOnly) { & $nsys stats --report vulkan_gpu_marker_sum --format csv --force-overwrite=true -o (Join-Path $Out 'stats') $rep | Out-Null }
+Stop-Phase 'stats'
+$script:reduction.export_bytes = (Get-Item -LiteralPath $jl).Length
 
 # One pass over the export. Read from Nsight Systems 2026.6.1's own export on 2026-11-30: every
 # line is one row of the report's SQLite tables as a JSON object, its table named by a "table" field
@@ -917,50 +949,143 @@ if (-not $JsonlOnly) { & $nsys stats --report vulkan_gpu_marker_sum --format csv
 #   buffer's workload, not a label;
 # - StringIds (id, value): the label's text.
 # Every other table is counted with its columns, for the report of what is missing.
+#
+# **The pass is C#, compiled once a process** (T287; bench.md, "What a read costs"). The same loop in
+# PowerShell cost about 125 us a line whatever the line, inside a function or not (a statement is
+# that dear), so a forest capture's 2.1 GB export took some 40 minutes of one core; the C# reader
+# streams it at about 1.6 us a line (21 MB in 0.27 s, against 21.1 s) for a compile of about a
+# second. It keeps the PowerShell loop's rules exactly: a table is the text after the line's first
+# `"table":"`, every table counted and its first row's columns listed, a GPU_METRICS row read by the
+# same four patterns (the first parsed whole, as before) and kept when it has a timestamp, a metric
+# id and a value, a VULKAN_WORKLOAD row a label when its textId, start and end are there and not
+# null. What it does not read it does not keep: the metric samples, the labels and the few rows the
+# PowerShell below still reads (the metric names, the strings, the session's start) are all it
+# returns, so memory is the samples' and not the export's.
+if (-not ('EngineNsys.ExportReader' -as [type])) {
+  Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+namespace EngineNsys {
+  public sealed class TableSeen { public string Name; public long Count; public string[] Columns; }
+  public sealed class Export {
+    public List<TableSeen> Tables = new List<TableSeen>();
+    public List<string> MetricKeys = new List<string>();
+    public long[] Ts; public int[] Ms; public double[] Vs;
+    public long[] LabelStart; public long[] LabelEnd; public string[] LabelText;
+    public List<string> Kept = new List<string>();
+    public long Lines; public long MetricRows; public long Workloads;
+  }
+  public static class ExportReader {
+    static readonly Regex Ts = new Regex("\"timestamp\":(-?\\d+)", RegexOptions.Compiled);
+    static readonly Regex Id = new Regex("\"metricId\":(\\d+)", RegexOptions.Compiled);
+    static readonly Regex Val = new Regex("\"value\":(-?[0-9.]+(?:[eE][-+]?\\d+)?)", RegexOptions.Compiled);
+    static readonly Regex Ty = new Regex("\"typeId\":(\\d+)", RegexOptions.Compiled);
+    const string MetricRow = "\"table\":\"GPU_METRICS\"";
+    static bool Has(JsonElement o, string k, out JsonElement v) { return o.TryGetProperty(k, out v) && v.ValueKind != JsonValueKind.Null; }
+    public static Export Read(string path) {
+      var x = new Export();
+      var seen = new Dictionary<string, TableSeen>(StringComparer.Ordinal);
+      var index = new Dictionary<string, int>(StringComparer.Ordinal);
+      var ts = new List<long>(); var ms = new List<int>(); var vs = new List<double>();
+      var ls = new List<long>(); var le = new List<long>(); var lt = new List<string>();
+      bool seenMetricRow = false;
+      using (var reader = new StreamReader(path)) {
+        string line;
+        while ((line = reader.ReadLine()) != null) {
+          x.Lines++;
+          if (line.Length < 2) continue;
+          if (seenMetricRow && line.Contains(MetricRow)) {
+            x.MetricRows++;
+            var a = Ts.Match(line); var b = Id.Match(line); var c = Val.Match(line);
+            if (a.Success && b.Success && c.Success) {
+              var d = Ty.Match(line);
+              string key = (d.Success ? d.Groups[1].Value : "") + "/" + b.Groups[1].Value;
+              int k; if (!index.TryGetValue(key, out k)) { k = index.Count; index[key] = k; x.MetricKeys.Add(key); }
+              ts.Add(long.Parse(a.Groups[1].Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture)); ms.Add(k);
+              vs.Add(double.Parse(c.Groups[1].Value, CultureInfo.InvariantCulture));
+            }
+            continue;
+          }
+          int i = line.IndexOf("\"table\":\"", StringComparison.Ordinal);
+          string t = i < 0 ? "(untagged)" : line.Substring(i + 9, line.IndexOf('"', i + 9) - i - 9);
+          TableSeen s; bool known = seen.TryGetValue(t, out s);
+          if (!known) { s = new TableSeen { Name = t, Count = 0, Columns = new string[0] }; seen[t] = s; x.Tables.Add(s); }
+          s.Count++;
+          if (known && t != "TARGET_INFO_GPU_METRICS" && t != "StringIds" && t != "VULKAN_WORKLOAD") continue;
+          if (t == "GPU_METRICS") { seenMetricRow = true; x.MetricRows++; }
+          using (var doc = JsonDocument.Parse(line)) {
+            var o = doc.RootElement;
+            if (!known) { var cols = new List<string>(); foreach (var p in o.EnumerateObject()) cols.Add(p.Name); s.Columns = cols.ToArray(); }
+            JsonElement v1, v2, v3, v4;
+            if (t == "GPU_METRICS") {
+              if (Has(o, "timestamp", out v1) && Has(o, "metricId", out v2) && Has(o, "value", out v3)) {
+                string key = (Has(o, "typeId", out v4) ? v4.ToString() : "") + "/" + v2.ToString();
+                int k; if (!index.TryGetValue(key, out k)) { k = index.Count; index[key] = k; x.MetricKeys.Add(key); }
+                ts.Add(v1.GetInt64()); ms.Add(k); vs.Add(v3.GetDouble());
+              }
+            } else if (t == "VULKAN_WORKLOAD") {
+              if (Has(o, "textId", out v1) && Has(o, "start", out v2) && Has(o, "end", out v3)) { ls.Add(v2.GetInt64()); le.Add(v3.GetInt64()); lt.Add(v1.ToString()); }
+              else x.Workloads++;
+            } else if (t == "TARGET_INFO_GPU_METRICS" || t == "StringIds" || t == "TARGET_INFO_SESSION_START_TIME") {
+              x.Kept.Add(line);
+            }
+          }
+        }
+      }
+      x.Ts = ts.ToArray(); x.Ms = ms.ToArray(); x.Vs = vs.ToArray();
+      x.LabelStart = ls.ToArray(); x.LabelEnd = le.ToArray(); x.LabelText = lt.ToArray();
+      return x;
+    }
+    // One row a sampling instant (NaN where a metric has no sample), the instants in time order: the
+    // samples sorted by timestamp with Array.Sort, as the PowerShell did, each value written at its
+    // metric's column, a later sample of one metric at one instant over an earlier.
+    public static List<double[]> Rows(List<long> ts, List<int> ms, List<double> vs, int nCols, List<long> times) {
+      var keys = ts.ToArray(); var order = new int[keys.Length];
+      for (int i = 0; i < order.Length; i++) order[i] = i;
+      Array.Sort(keys, order);
+      var rows = new List<double[]>();
+      int k = 0;
+      while (k < order.Length) {
+        long t = keys[k]; var row = new double[nCols];
+        for (int c = 0; c < nCols; c++) row[c] = double.NaN;
+        while (k < order.Length && keys[k] == t) { row[ms[order[k]]] = vs[order[k]]; k++; }
+        rows.Add(row); times.Add(t);
+      }
+      return rows;
+    }
+    // A column of the instants' rows, NaN left out, sorted ascending: what the read by starts' `$pick`
+    // looked a percentile up in, built in one pass rather than one PowerShell loop a percentile.
+    public static double[] Sorted(List<double[]> rows, int c) {
+      var l = new List<double>(rows.Count);
+      foreach (var r in rows) { if (!double.IsNaN(r[c])) l.Add(r[c]); }
+      l.Sort();
+      return l.ToArray();
+    }
+  }
+}
+'@
+}
+$export = [EngineNsys.ExportReader]::Read((Resolve-Path -LiteralPath $jl).Path)
 $tables = [ordered]@{}
+foreach ($tb in $export.Tables) { $tables[$tb.Name] = @{ count = $tb.Count; columns = @($tb.Columns) } }
 $strings = @{}; $names = @{}; $metricIndex = @{}
-$ts = [Collections.Generic.List[long]]::new(); $ms = [Collections.Generic.List[int]]::new(); $vs = [Collections.Generic.List[double]]::new()
-$labels = [Collections.Generic.List[object]]::new(); $workloads = 0; $sessionStart = $null; $sessionClockNs = 0L
+for ($q = 0; $q -lt $export.MetricKeys.Count; $q++) { $metricIndex[$export.MetricKeys[$q]] = $q }
+$ts = [Collections.Generic.List[long]]::new($export.Ts); $ms = [Collections.Generic.List[int]]::new($export.Ms); $vs = [Collections.Generic.List[double]]::new($export.Vs)
+$labels = [Collections.Generic.List[object]]::new(); $workloads = $export.Workloads; $sessionStart = $null; $sessionClockNs = 0L
+for ($q = 0; $q -lt $export.LabelStart.Length; $q++) { $labels.Add(@($export.LabelStart[$q], $export.LabelEnd[$q], $export.LabelText[$q])) }
+$metricRows = $export.MetricRows; $nLines = $export.Lines
 $tmp = [Text.Json.JsonElement]::new()   # typed, so TryGetProperty's out parameter binds
 function Has($o, $k) { return $o.TryGetProperty($k, [ref]$script:tmp) -and $script:tmp.ValueKind -ne [Text.Json.JsonValueKind]::Null }
-$rx = [Text.RegularExpressions.RegexOptions]::Compiled
-$reTs = [regex]::new('"timestamp":(-?\d+)', $rx); $reId = [regex]::new('"metricId":(\d+)', $rx)
-$reVal = [regex]::new('"value":(-?[0-9.]+(?:[eE][-+]?\d+)?)', $rx); $reType = [regex]::new('"typeId":(\d+)', $rx)
-$metricRow = '"table":"GPU_METRICS"'; $seenMetricRow = $false; $metricRows = 0
-$reader = [IO.StreamReader]::new($jl)
-while ($null -ne ($line = $reader.ReadLine())) {
-  if ($line.Length -lt 2) { continue }
-  if ($seenMetricRow -and $line.Contains($metricRow)) {
-    # The bulk of the export (29 rows a sample on GB20x, 2,000 samples a second): read by four
-    # compiled patterns rather than a JSON parse and with no function call, which is many times
-    # dearer in a PowerShell loop.
-    $metricRows++
-    $a = $reTs.Match($line); $b = $reId.Match($line); $c = $reVal.Match($line)
-    if ($a.Success -and $b.Success -and $c.Success) {
-      $d = $reType.Match($line); $id = $(if ($d.Success) { $d.Groups[1].Value } else { '' }) + '/' + $b.Groups[1].Value
-      if (-not $metricIndex.ContainsKey($id)) { $metricIndex[$id] = $metricIndex.Count }
-      $ts.Add([long]$a.Groups[1].Value); $ms.Add($metricIndex[$id]); $vs.Add([double]::Parse($c.Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture))
-    }
-    continue
-  }
+# The few rows the reader handed back, read here as before (names, strings, the session's start).
+foreach ($line in $export.Kept) {
   $i = $line.IndexOf('"table":"')
-  $t = if ($i -lt 0) { '(untagged)' } else { $line.Substring($i + 9, $line.IndexOf('"', $i + 9) - $i - 9) }
-  $known = $tables.Contains($t)
-  if (-not $known) { $tables[$t] = @{ count = 0; columns = @() } }
-  $tables[$t].count++
-  if ($known -and $t -notin 'TARGET_INFO_GPU_METRICS', 'StringIds', 'VULKAN_WORKLOAD') { continue }
-  if ($t -eq 'GPU_METRICS') { $seenMetricRow = $true; $metricRows++ }   # the first is parsed whole, for its columns
+  $t = $line.Substring($i + 9, $line.IndexOf('"', $i + 9) - $i - 9)
   $doc = [Text.Json.JsonDocument]::Parse($line); $o = $doc.RootElement
-  if (-not $known) { $tables[$t].columns = @($o.EnumerateObject() | ForEach-Object Name) }
   switch ($t) {
-    'GPU_METRICS' {
-      if ((Has $o 'timestamp') -and (Has $o 'metricId') -and (Has $o 'value')) {
-        $dev = if (Has $o 'typeId') { $tmp.ToString() } else { '' }
-        $id = "$dev/" + $o.GetProperty('metricId').ToString()
-        if (-not $metricIndex.ContainsKey($id)) { $metricIndex[$id] = $metricIndex.Count }
-        $ts.Add($o.GetProperty('timestamp').GetInt64()); $ms.Add($metricIndex[$id]); $vs.Add($o.GetProperty('value').GetDouble())
-      }
-    }
     'TARGET_INFO_GPU_METRICS' {
       if ((Has $o 'metricId') -and (Has $o 'metricName')) {
         $dev = if (Has $o 'typeId') { $tmp.ToString() } else { '' }
@@ -975,15 +1100,12 @@ while ($null -ne ($line = $reader.ReadLine())) {
       if (Has $o 'systemClockNs') { $sessionClockNs = $tmp.GetInt64() }
     }
     'StringIds' { if ((Has $o 'id') -and (Has $o 'value')) { $strings[$o.GetProperty('id').ToString()] = $o.GetProperty('value').GetString() } }
-    'VULKAN_WORKLOAD' {
-      if ((Has $o 'textId') -and (Has $o 'start') -and (Has $o 'end')) {
-        $labels.Add(@($o.GetProperty('start').GetInt64(), $o.GetProperty('end').GetInt64(), $o.GetProperty('textId').ToString()))
-      } else { $workloads++ }
-    }
   }
   $doc.Dispose()
 }
-$reader.Close()
+$export = $null
+Stop-Phase 'parse'
+$script:reduction.lines = $nLines; $script:reduction.metric_rows = $ts.Count
 if ($tables.Contains('GPU_METRICS')) { $tables['GPU_METRICS'].count = $metricRows }
 $missing = @()
 if (-not $tables.Contains('TARGET_INFO_GPU_METRICS')) { $missing += 'GPU metrics (no TARGET_INFO_GPU_METRICS: the capture sampled none; were the counters readable?)' }
@@ -997,6 +1119,7 @@ if ($missing.Count -gt 0) {
   'The export does not hold what the join needs. Missing: ' + ($missing -join '; ')
   'Tables found (rows, columns):'
   foreach ($k in $tables.Keys) { "  {0} ({1}): {2}" -f $k, $tables[$k].count, ($tables[$k].columns -join ', ') }
+  Complete-Reduction
   exit 3
 }
 $metricName = @{}; foreach ($kv in $metricIndex.GetEnumerator()) { $metricName[$kv.Value] = $(if ($names.ContainsKey($kv.Key)) { $names[$kv.Key] } else { "metric $($kv.Key)" }) }
@@ -1086,21 +1209,17 @@ function Get-Q([Collections.Generic.List[double]]$l, [double]$p) { if ($l.Count 
 # The read by starts as data (-ZonesJson; the gate's recorded column, T260): `dealt` with the tie's
 # words and the by-zone rows, or `none` with the one line that says why nothing was dealt, or
 # `refused` with the refusal. Numbers rounded as the table prints them; JSON is culture-free.
-$script:occ = [ordered]@{ state = 'none'; why = ''; tie = ''; tie_checked = $false; frames = 0; instants = 0; frame_ms = $null; sample_at = $SampleAt; metric_set = $setName; zones = @() }
+$script:occ = [ordered]@{ state = 'none'; why = ''; tie = ''; tie_checked = $false; frames = 0; instants = 0; frame_ms = $null; sample_at = $SampleAt; metric_set = $setName; zones = @()
+                          reduction = $script:reduction }
 function Save-Occupancy { if ($ZonesJson) { [IO.File]::WriteAllText($ZonesJson, ($script:occ | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false)) } }
 function Set-OccWhy([string]$text) { $script:occ.why = $text; return $text }
 function Invoke-ByStarts {
   $framesFile = Join-Path $Out 'frames.jsonl'
   if (-not (Test-Path $framesFile)) { $null = Set-OccWhy 'no frames.jsonl beside the capture: no frame records to deal by'; return }
-  $order = [int[]](0..($ts.Count - 1)); $keys = $ts.ToArray(); [Array]::Sort($keys, $order)
-  $rows = [Collections.Generic.List[double[]]]::new(); $times = [Collections.Generic.List[long]]::new()
-  $i = 0
-  while ($i -lt $order.Length) {
-    $t = $keys[$i]; $row = [double[]]::new($nCols); for ($c = 0; $c -lt $nCols; $c++) { $row[$c] = [double]::NaN }
-    while ($i -lt $order.Length -and $keys[$i] -eq $t) { $row[$ms[$order[$i]]] = $vs[$order[$i]]; $i++ }
-    Set-Derived $row
-    $rows.Add($row); $times.Add($t)
-  }
+  $times = [Collections.Generic.List[long]]::new()
+  $rows = [EngineNsys.ExportReader]::Rows($ts, $ms, $vs, $nCols, $times)   # in C# (T287)
+  foreach ($row in $rows) { Set-Derived $row }
+  Stop-Phase 'instants'; $script:reduction.instants = $rows.Count
   if ($rows.Count -lt 2) { $null = Set-OccWhy "the capture holds $($rows.Count) sampling instants, under the two a period needs"; return }
   $dts = [Collections.Generic.List[double]]::new(); for ($k = 1; $k -lt $times.Count; $k++) { $dts.Add($times[$k] - $times[$k - 1]) }
   $dts.Sort(); $period = Get-Q $dts 0.5
@@ -1124,6 +1243,7 @@ function Invoke-ByStarts {
     if ($null -eq $j.PSObject.Properties['frame'] -or -not $j.gpu_frame -or -not $j.gpu_frame.zones) { continue }
     $frames.Add([pscustomobject]@{ first = $f; span = [double]$j.gpu_frame.span_ms; zones = @($j.gpu_frame.zones) })
   }
+  Stop-Phase 'records'
   ''
   if ($withZones -eq 0) { Set-OccWhy "The read by starts: the frame records carry no zone starts ($emptyZones records with a GPU block and no zones: recorded without renderer.frame.zones, which ``record`` turns on, or before FrameGpu version 3); nothing to deal by start."; return }
   # The resolve's runs of pixel warps (no vtg warps), as the label-free fold finds them.
@@ -1178,7 +1298,7 @@ function Invoke-ByStarts {
       $mode = "the tie is not checked: $($res.Count) resolve labels or runs of pixel warps fell within $('{0:F2}' -f $reach) ms of a recorded resolve, under the $floor (half the $($frames.Count) recorded frames) a check needs; the zones are dealt on the session clock alone, and every table below rests on that unchecked tie"
     } elseif ([math]::Abs($med) -gt $MaxSkewMs -or ([math]::Abs($med) -gt $TieToleranceMs -and $spread -gt $TieToleranceMs)) {
       Set-OccWhy "The read by starts refuses: the check finds the clocks $('{0:F3}' -f $med) ms apart by $by, spread $('{0:F3}' -f $spread) ms (10th to 90th), past -MaxSkewMs $MaxSkewMs or -TieToleranceMs $TieToleranceMs. The records' first marks and the capture are on one counter, so a skew this size means that premise failed, not that a shift is due."
-      $script:occ.state = 'refused'; Save-Occupancy
+      $script:occ.state = 'refused'; Stop-Phase 'tie'; Complete-Reduction
       exit 3
     } elseif ([math]::Abs($med) -gt $TieToleranceMs) {
       $offset = $offset - [long]($med * 1e6); $mode = "anchored: the clocks disagree by $('{0:F3}' -f $med) ms by $by, past -TieToleranceMs $TieToleranceMs; the zones are shifted by it"
@@ -1231,13 +1351,15 @@ function Invoke-ByStarts {
     if (-not $acc.ContainsKey($name)) { $acc[$name] = [Collections.Generic.List[double[]]]::new() }
     $acc[$name].Add($rows[$k]); $dealt[$k] = $name
   }
+  Stop-Phase 'deal'
   # Milliseconds a frame by zone, over the frames and zones whose middle falls inside the read window
   # (its first instant stands for the period before it).
   $nWin = 0; $spanSum = 0.0; $wLo = $tLo - $period
   for ($q = 0; $q -lt $fs.Count; $q++) { $mid = ($fs[$q] + $fe[$q]) / 2; if ($mid -ge $wLo -and $mid -le $tHi) { $nWin++; $spanSum += ($fe[$q] - $fs[$q]) / 1e6 } }
   for ($q = 0; $q -lt $zs.Count; $q++) { $mid = ($zs[$q] + $ze[$q]) / 2; if ($mid -ge $wLo -and $mid -le $tHi) { $zoneMs[$zn[$q]] = $zoneMs[$zn[$q]] + ($ze[$q] - $zs[$q]) / 1e6 } }
   $nWin = [math]::Max(1, $nWin); $spanMean = $spanSum / $nWin
-  $pick = { param($rs, $c, $p) if ($c -lt 0) { return [double]::NaN }; $l = [Collections.Generic.List[double]]::new($rs.Count); foreach ($r in $rs) { if (-not [double]::IsNaN($r[$c])) { $l.Add($r[$c]) } }; $l.Sort(); return (Get-Q $l $p) }
+  # Get-Q's rank over the column sorted in C# (T287: the PowerShell loop here was half the read by starts).
+  $pick = { param($rs, $c, $p) if ($c -lt 0) { return [double]::NaN }; $l = [EngineNsys.ExportReader]::Sorted($rs, $c); if ($l.Length -eq 0) { return [double]::NaN }; return $l[[int][math]::Floor($p * ($l.Length - 1))] }
   $fq = { param($rs, $c) $m = & $pick $rs $c 0.5; if ([double]::IsNaN($m)) { 'n/a' } else { '{0:F0} ({1:F0}-{2:F0})' -f $m, (& $pick $rs $c 0.1), (& $pick $rs $c 0.9) } }
   $fm = { param($rs, $c) $m = & $pick $rs $c 0.5; if ([double]::IsNaN($m)) { 'n/a' } else { '{0:F0}' -f $m } }
   $total = 0; foreach ($v in $acc.Values) { $total += $v.Count }
@@ -1313,6 +1435,7 @@ function Invoke-ByStarts {
       $n + ' | ' + (($others | ForEach-Object { $m = & $pick $rs $_.Key 0.5; if ([double]::IsNaN($m)) { 'n/a' } else { '{0:G4}' -f $m } }) -join ' | ')
     }
   }
+  Stop-Phase 'zone tables'
   # Held against the labels where a label is named as a zone: the same instants' figures by the two
   # joins (the labels' by timestamp, [start, end), as the label join below reads them).
   if ($labels.Count) {
@@ -1329,7 +1452,11 @@ function Invoke-ByStarts {
       $t = [double]$times[$k]; if ($t -lt $tLo -or $t -gt $tHi -or -not (& $inFrame ($t - $shift))) { continue }; $t = $t - $shift   # where the zones' join deals it
       while ($li -lt $lr.Count -and $lr[$li].s -le $t) { $open.Add($lr[$li]); $li++ }
       for ($q = $open.Count - 1; $q -ge 0; $q--) { if ($open[$q].e -le $t) { $open.RemoveAt($q) } }
-      foreach ($n in @($open | ForEach-Object n | Select-Object -Unique)) {
+      # Each open label's name once (a set, not `Select-Object -Unique`: a pipeline an instant was a
+      # third of this join, T287; both case-sensitive, first seen first).
+      $uniq = [Collections.Generic.List[string]]::new(); $seenN = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+      foreach ($x in $open) { if ($seenN.Add([string]$x.n)) { $uniq.Add([string]$x.n) } }
+      foreach ($n in $uniq) {
         if (-not $lab.ContainsKey($n)) { $lab[$n] = [Collections.Generic.List[double[]]]::new(); $cross[$n] = @{} }
         $lab[$n].Add($rows[$k]); $z = if ($dealt.ContainsKey($k)) { $dealt[$k] } else { '(not dealt)' }; $cross[$n][$z] = 1 + $cross[$n][$z]
       }
@@ -1360,6 +1487,7 @@ function Invoke-ByStarts {
     foreach ($n in @($cross.Keys | Sort-Object { - $lab[$_].Count })) {
       '  ' + $n + ': ' + ((@($cross[$n].GetEnumerator() | Sort-Object Value -Descending) | ForEach-Object { '{0} {1}' -f $_.Key, $_.Value }) -join ', ')
     }
+    Stop-Phase 'labels by starts'
   }
 }
 Invoke-ByStarts
@@ -1551,6 +1679,8 @@ if ($labelFree) {
   }
   $stateFile = Join-Path $Out 'state.txt'
   if (Test-Path $stateFile) { ''; 'The machine at the flight''s ends:'; Get-Content $stateFile | ForEach-Object { '  ' + $_ } }
+  Stop-Phase 'label-free'
+  ''; Complete-Reduction
   exit 0
 }
 
@@ -1559,28 +1689,28 @@ $ranges = @($labels | ForEach-Object { [pscustomobject]@{ start = $_[0]; end = $
 
 # The join: the samples grouped by time (one group a sampling instant), every group to every label
 # range holding it ([start, end)), sweeping both in time order.
-$order = [int[]](0..($ts.Count - 1)); $keys = $ts.ToArray(); [Array]::Sort($keys, $order)
 $acc = @{}    # pass -> list of double[] (one per sampling instant)
 $time = @{}; $count = @{}
 foreach ($r in $ranges) { $time[$r.text] = $time[$r.text] + ($r.end - $r.start); $count[$r.text] = $count[$r.text] + 1 }
 $open = [Collections.Generic.List[object]]::new(); $ri = 0
-$i = 0
-while ($i -lt $order.Length) {
-  $t = $keys[$i]
-  $row = [double[]]::new($nCols); for ($c = 0; $c -lt $nCols; $c++) { $row[$c] = [double]::NaN }
-  while ($i -lt $order.Length -and $keys[$i] -eq $t) { $row[$ms[$order[$i]]] = $vs[$order[$i]]; $i++ }
+$joinTimes = [Collections.Generic.List[long]]::new()
+$joinRows = [EngineNsys.ExportReader]::Rows($ts, $ms, $vs, $nCols, $joinTimes)   # the instants, built in C# (T287)
+for ($at = 0; $at -lt $joinRows.Count; $at++) {
+  $t = $joinTimes[$at]; $row = $joinRows[$at]
   Set-Derived $row
   while ($ri -lt $ranges.Count -and $ranges[$ri].start -le $t) { $open.Add($ranges[$ri]); $ri++ }
   for ($k = $open.Count - 1; $k -ge 0; $k--) { if ($open[$k].end -le $t) { $open.RemoveAt($k) } }
-  $passes = if ($open.Count) { @($open | ForEach-Object text | Select-Object -Unique) } else { @('(none)') }
+  # Each open range's pass once, first seen first (a set, as in the read by starts' cross-table; T287).
+  $passes = [Collections.Generic.List[string]]::new()
+  if ($open.Count) { $seenP = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal); foreach ($x in $open) { if ($seenP.Add([string]$x.text)) { $passes.Add([string]$x.text) } } }
+  else { $passes.Add('(none)') }
   foreach ($p in $passes) { if (-not $acc.ContainsKey($p)) { $acc[$p] = [Collections.Generic.List[double[]]]::new() }; $acc[$p].Add($row) }
 }
 function Get-Pct($p, $c, $q) {
   if ($c -lt 0 -or -not $acc.ContainsKey($p)) { return [double]::NaN }
-  $l = [Collections.Generic.List[double]]::new($acc[$p].Count)
-  foreach ($r in $acc[$p]) { if (-not [double]::IsNaN($r[$c])) { $l.Add($r[$c]) } }
-  if ($l.Count -eq 0) { return [double]::NaN }
-  $l.Sort(); return $l[[int][math]::Floor($q * ($l.Count - 1))]
+  $l = [EngineNsys.ExportReader]::Sorted($acc[$p], $c)   # sorted in C# (T287)
+  if ($l.Length -eq 0) { return [double]::NaN }
+  return $l[[int][math]::Floor($q * ($l.Length - 1))]
 }
 function Format-Pct($v) { if ([double]::IsNaN($v)) { 'n/a' } else { '{0:F1}' -f $v } }
 
@@ -1634,3 +1764,5 @@ if ($engine.Count) {
     '{0} | {1:F3} | {2:F3} | {3} | {4}' -f $b, $kv.Value, $lab, ($match -join ', '), $verdict
   }
 }
+Stop-Phase 'labels'
+''; Complete-Reduction

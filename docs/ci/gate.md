@@ -449,7 +449,8 @@ Linux leg and the other builds start, so in the same quiet minutes, the gate run
   that never ends but the flight itself, as for the budgets: the wrapper never kills it, so the
   lock is not released under it.
 - **The raw files do not outlive the step.** A capture (`.nsys-rep`) and its export (`profile.jsonl`,
-  the `.sqlite` that `nsys stats` makes, a refused run's `.qdstrm`) hold the capturing process's whole
+  the `.sqlite` that `nsys stats` makes under `read -Stats`, which the step never asks for since T287,
+  a refused run's `.qdstrm`) hold the capturing process's whole
   environment (`record` scrubs names that read as secrets; the rest is in them), so the step deletes
   them in a `finally` on every way out, a failure included, and each entry names what it deleted and
   how many bytes; the gate sweeps the folder again after the step and names, in
