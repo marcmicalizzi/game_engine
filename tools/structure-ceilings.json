@@ -16,7 +16,7 @@
       "file": "systems/renderer/src/scene_renderer.cpp",
       "function": "SceneRenderer::record_frame",
       "why": "every pass and every feature flag of a frame",
-      "ceiling": 4076
+      "ceiling": 4084
     },
     {
       "id": "renderer.record_frame.add_pass",
@@ -107,7 +107,7 @@
       "id": "page:docs/subsystems/renderer.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/renderer.md",
-      "ceiling": 1695737
+      "ceiling": 1704877
     },
     {
       "id": "page:docs/subsystems/apps.md",
@@ -227,7 +227,7 @@
       "id": "page:docs/ci/what-to-run.md",
       "measure": "page-bytes",
       "file": "docs/ci/what-to-run.md",
-      "ceiling": 142139
+      "ceiling": 142385
     },
     {
       "id": "page:docs/subsystems/animation.md",
@@ -281,7 +281,7 @@
       "id": "page:docs/experiments/frame-waits-on-the-card.md",
       "measure": "page-bytes",
       "file": "docs/experiments/frame-waits-on-the-card.md",
-      "ceiling": 182048
+      "ceiling": 197945
     },
     {
       "id": "page:docs/experiments/resolve-in-passes.md",
@@ -7565,6 +7565,75 @@
           "id": "page:docs/experiments/resolve-in-passes.md",
           "old": 163827,
           "new": 164815
+        }
+      ]
+    },
+    {
+      "date": "2026-12-10",
+      "by": "Marc Micalizzi",
+      "reason": "",
+      "commit": "51d0b7643",
+      "folded": [
+        {
+          "name": "R342",
+          "reason": "R342: the accumulation's head split (renderer.reconstruction.accumulate_head_rows), a measurement, described where the census is on renderer.md and its flights in frame-waits section 15",
+          "date": "2026-12-10",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 522,
+            "page:docs/experiments/frame-waits-on-the-card.md": 5916
+          }
+        },
+        {
+          "name": "R347",
+          "reason": "R347: renderer.md's section on what a traced hit is lit by (renderer.lights.hits: its three values, its bit, its estimator and its period, why off, what off costs measured against the base, what holds it)",
+          "date": "2026-12-10",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 8505
+          }
+        },
+        {
+          "name": "R359",
+          "reason": "R359: the motion pass's third place (after the resolve) and its tunable in record_frame; renderer.md's sentence names the three places; frame-waits §16 continued with the three places flown on three scenes",
+          "date": "2026-12-10",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.record_frame.lines": 8,
+            "page:docs/subsystems/renderer.md": 113,
+            "page:docs/experiments/frame-waits-on-the-card.md": 9981
+          }
+        },
+        {
+          "name": "T339",
+          "reason": "The timing table gains the join's measured whole-selection run of 2026-12-10 (206 tests, 3 h 39 min), which the October figure every wait is sized from is a sixth of",
+          "date": "2026-12-10",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/ci/what-to-run.md": 246
+          }
+        }
+      ],
+      "changes": [
+        {
+          "id": "renderer.record_frame.lines",
+          "old": 4076,
+          "new": 4084
+        },
+        {
+          "id": "page:docs/subsystems/renderer.md",
+          "old": 1695737,
+          "new": 1704877
+        },
+        {
+          "id": "page:docs/ci/what-to-run.md",
+          "old": 142139,
+          "new": 142385
+        },
+        {
+          "id": "page:docs/experiments/frame-waits-on-the-card.md",
+          "old": 182048,
+          "new": 197945
         }
       ]
     }
