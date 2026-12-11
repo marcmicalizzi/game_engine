@@ -18,16 +18,20 @@
 // register count (ENGINE_PIPELINE_STATISTICS=1) is what moves, and the bench reads it back. The
 // warps an SM holds follow from that count; nothing here asks for an occupancy.
 
-// Mirrors LoadPush in occupancy_bench.cpp (40 bytes).
+// Mirrors LoadPush in occupancy_bench.cpp (56 bytes).
 struct LoadPush {
   uint64_t out;   // uint[threads]: one word a thread, so no step is dead code
   uint64_t data;  // uint[mask + 1]: the dependent reads' buffer
   uint mask;      // a power of two minus one
-  uint steps;     // the costly step's length: FMA rounds, reads, or rays
+  uint steps;     // the costly step's length: FMA rounds, reads, rays, or rounds of the hot path
   uint scene;     // bindless slot of the top-level structure
   uint salt;
   float extent;   // the ray loads' box, metres
   uint threads;
+  uint near_mask;    // R290: the cached reads' working set, words (a power of two minus one)
+  uint scene_large;  // R290: bindless slot of the structure larger than the L2
+  float extent_large;  // R290: that structure's side, metres
+  uint pad;
 };
 
 [[vk::push_constant]] ConstantBuffer<LoadPush> g_push;
@@ -103,3 +107,36 @@ static const int K_MOST = 150;
   OCCUPANCY_MANY(MANY, STEP, K)                            \
   OCCUPANCY_FEW(FEW_MOST, STEP, K_MOST)                 \
   OCCUPANCY_MANY(MOST, STEP, K_MOST)
+
+// **The control that moves occupancy without changing the code** (R290). Few and many above move
+// the warps an SM holds by moving the registers, and with them the schedule the compiler chooses,
+// which moved the arithmetic by ±10 % on its own (the page's sweep). Here one body is compiled twice
+// with nothing different but the size of a groupshared array, so the registers and the instructions
+// are the same and shared memory, not registers, caps the groups an SM holds. The GB20x SM has 100
+// KiB of shared memory for groups (CUDA's table for compute capability 12.0; 1 KiB of it is kept a
+// group): CAP_WORDS_48 asks 7 KiB a group, so twelve groups of four warps (48 warps) fit in 96 KiB;
+// CAP_WORDS_12 asks 28 KiB, so three fit (87 KiB) and four do not (116 KiB): twelve warps. Both ask
+// enough that the driver gives shared memory its largest carve-out of the SM's 128 KiB, so the L1
+// data cache left beside it is the same in both forms. That the caps hold is read from the counters'
+// warps in flight, not assumed. Each thread writes one word of its own slice and reads another word of
+// it whose place depends on its result, so the array cannot be removed or shrunk.
+static const uint CAP_WORDS_48 = 1792;
+static const uint CAP_WORDS_12 = 7168;
+groupshared uint g_cap48[CAP_WORDS_48];
+groupshared uint g_cap12[CAP_WORDS_12];
+
+// BODY(seed, tid) is the load; CAP is 48 or 12, the warps an SM the array leaves room for.
+#define OCCUPANCY_CAPPED(NAME, BODY, CAP)                                     \
+  [shader("compute")]                                                         \
+  [numthreads(128, 1, 1)]                                                     \
+  void NAME(uint3 id : SV_DispatchThreadID, uint3 gt : SV_GroupThreadID) {    \
+    const uint tid = id.x;                                                    \
+    const uint s = mix(tid ^ g_push.salt);                                    \
+    const uint per = CAP_WORDS_##CAP / 128u;                                  \
+    const uint base = gt.x * per;                                             \
+    g_cap##CAP[base + s % per] = s;                                           \
+    uint r = s;                                                               \
+    if (tid < g_push.threads) r = BODY(s, tid);                               \
+    r = fold(r, g_cap##CAP[base + (r >> 7) % per]);                           \
+    if (tid < g_push.threads) ((uint*)g_push.out)[tid] = r;                   \
+  }
