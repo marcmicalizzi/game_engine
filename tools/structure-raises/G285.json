@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G285",
+  "reason": "G285's cut: the pool pass's keep in the cull pass (two lines in record_frame setting the cull block's three words; the hand-off section of renderer.md and the CullParams list of gfx.md say what it is and why no picture changes)",
+  "date": "2026-12-11",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.record_frame.lines": 2,
+    "page:docs/subsystems/renderer.md": 1457,
+    "page:docs/subsystems/gfx.md": 778
+  }
+}
