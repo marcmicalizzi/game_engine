@@ -275,6 +275,11 @@ bool ReferenceRenderer::render(const Camera& camera, const ReferenceSettings& se
   params.width = width_;
   params.height = height_;
   params.light_count = lighting.light_count;
+  // The frame's fires and lamps where it uploaded them for the resolve (R346), from the first fire,
+  // as a traced hit reads them (R347): the same records, read in place, the fires at this frame's
+  // clock. `lighting` above is the frame's leading lights alone, so each is lit once.
+  params.lamp_count = renderer_->stats().fire_lights + renderer_->stats().lamp_lights;
+  params.lamps = params.lamp_count != 0 ? renderer_->frame_lamps_address() : 0;
   params.scene = scene_->tlas_slot();
   params.max_bounces = settings.max_bounces;
   params.seed = settings.seed;
@@ -289,7 +294,8 @@ bool ReferenceRenderer::render(const Camera& camera, const ReferenceSettings& se
   params.flags = (settings.uniform_sky ? gfx::k_pt_uniform_sky : 0u) |
                  (settings.pixel_center ? gfx::k_pt_pixel_center : 0u) |
                  (resolved.dither ? gfx::k_pt_dither : 0u) |
-                 (scene_->has_masked() ? gfx::k_pt_alpha_masks : 0u);
+                 (scene_->has_masked() ? gfx::k_pt_alpha_masks : 0u) |
+                 (settings.one_lamp ? gfx::k_pt_one_lamp : 0u);
   params.sky_params = sky ? renderer_->sky_params_address() : 0;
   // A furnace is a closed environment and *nothing else*: a furnace with a sun in it does not
   // test energy conservation, it tests the sun. So the flag that makes the environment uniform
@@ -297,6 +303,8 @@ bool ReferenceRenderer::render(const Camera& camera, const ReferenceSettings& se
   if (settings.uniform_sky) {
     params.sun.w = 0.0f;
     params.light_count = 0;
+    params.lamp_count = 0;
+    params.lamps = 0;
   }
   // The sand's detail: the block the frame's resolve read, the same numbers and the same wind at
   // the same surface time, which the path tracer draws unfiltered (path_trace.slang says why).

@@ -4150,6 +4150,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   fires_.burn_lamps(sky_on ? 1.0f / gfx::k_sky_sun_lux : 1.0f, frame_lamps_);
   stats_.lamp_lights = lit ? add_lamp_lights(frame_lamps_, frame.camera.position, lighting) : 0;
   stats_.lamps_refused = fires_.lamps_refused();
+  frame_lamps_address_ =
+      lights_address + sizeof(gfx::ResolveLight) *  // R346: R347's first light
+                           (lighting.light_count - stats_.fire_lights - stats_.lamp_lights);
   std::memcpy(resolve_bytes + sizeof(gfx::ResolveParams) * views, lighting.lights,  // by count:
               sizeof(gfx::ResolveLight) * lighting.light_count);  // no reader passes light_count
   const u32 lights_grid = write_light_grid(lighting, light_grid_cells_, resolve_bytes, views,

@@ -80,6 +80,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/dynamic_instances_tests.cpp tests/fire_tests.cpp tests/lamp_tests.cpp
                     # R347: the lamps at the bounce's and the reflection's hits.
                     tests/hit_lamps_tests.cpp
+                    # R346: the reference path tracer lights the frame's lamps.
+                    tests/reference_lamps_tests.cpp
                     # R71: a smooth surface reflects the scene (content/test-scenes/glass-street).
                     tests/surface_reflect_tests.cpp
                     # R257: what a reflection can see when the eye cannot (content/test-scenes/glass-reach).

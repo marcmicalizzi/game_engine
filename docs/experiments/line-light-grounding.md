@@ -275,17 +275,128 @@ lights and out of the spot's cone.
   point, the same bytes with the grid and without and the rays counted; a scene with no tube the
   bytes and the pipeline statistics of main's.
 
-### Stage 2 (proposed R346): the path tracer lights the frame's lamps
+### Stage 2 (R346): the path tracer lights the frame's lamps
 
-The reference path tracer reads `frame_lighting`'s array, which holds the stand-in's two lights or
-the moon and **no lamp and no fire** (renderer.md, "Lamps"): a lamp has never had a reference
-picture. Its next-event estimate gains the frame's lamps — points and spots as the resolve's
-`light_sample`, and a tube by one point sampled on its clipped segment uniformly in the angle φ
-(a density of `1/Δφ` a radian, which `dl = d sec²φ dφ` turns into a density a metre; pbrt's
+The reference path tracer read `frame_lighting`'s array, which holds the stand-in's two lights or
+the moon and **no lamp and no fire** (renderer.md, "Lamps"): no lamp had a reference picture.
+**Points and spots, and the fires' lights with them, were written on 2026-12-10 (R346); the tube
+waits for R333**, and is sketched at the end of this section.
+
+**What was read for many lamps.** The two editions of pbrt, through the fetch tool (each page whole,
+its account read; the book's text is © Pharr, Jakob and Humphreys under **CC BY-NC-ND 4.0**, read
+on both pages' footers before anything was taken). Nothing of its text or code is taken: the rows
+below say what each section says in this page's own words, the two estimators' forms are
+mathematics, and one number is the book's, cited as such.
+
+| Source | Read how | What it says that matters here |
+|---|---|---|
+| pbrt, third edition, §14.3 "Direct Lighting" | Through the fetch tool, whole | Two strategies, **both unbiased**: an estimate of every light's term, summed (splitting), or one light picked and its term divided by its probability; the probabilities may be any that are nonzero wherever a light contributes, and the closer they follow each light's contribution the more efficient the estimate. The section favours every light when a pixel takes few samples, for the lower noise, and allows one light where many samples a pixel share that work. No measured comparison. |
+| pbrt, fourth edition, §12.6 "Light Sampling" | Through the fetch tool, whole | The one-light estimator `f_j / p(j)` (its equation 12.2), unbiased where `p(j) > 0` wherever `f_j ≠ 0`; samplers uniform, by power, and by a light hierarchy (a BVH weighted by an importance of the light's power, bounds, cone, distance and the surface's normal), the last pbrt's default; every light at a point is said not to be workable at thousands of lights, with one scene of 8,878 lights as the case (the book's number, cited). |
+| pbrt, fourth edition, "Light Sources: Further Reading" | Through the fetch tool, whole | The many-light literature by title: Ward 1991 and **Shirley, Wang and Zimmerman 1996** ("Monte Carlo techniques for direct lighting calculations") as the early work, Conty Estevez and Kulla 2018 as the light BVH pbrt's sampler follows, Bitterli et al. 2020 (ReSTIR). **None of these papers was read**: what they say is known here only through that page's one-line accounts (secondary). |
+
+**The choice, and why.** **Every light a vertex, one shadow ray each, is the default**: pbrt-v3's
+first strategy with one sample a light — a fire's light and a lamp are delta lights, so one ray is
+a term's visibility exactly and splitting it further buys nothing. A reference is a picture another
+is judged against pixel by pixel, at hundreds to a thousand samples, and the frame carries at most
+`k_max_fires` (64) fires and `k_max_lamps` (256) lamps, each windowed to zero past its reach, so the
+sum adds only the lights that reach a vertex and **has no selection noise**: a pixel-centred direct
+picture is the converged one at a single sample, which is what lets the cases below hold it to the
+model with no statistics at all. **The other is built beside it** (`ReferenceSettings::one_lamp`,
+`gfx::k_pt_one_lamp`, a comparison's knob reached only from that struct: no host sets it): one
+light a vertex chosen with probability `p_j = w_j / W`, `w_j` the luminance of light j's unshadowed
+term at the vertex and `W` their sum — pbrt-v4's equation 12.2 with probabilities that follow each
+light's own contribution there, which pbrt-v3 calls the efficient choice and which a vertex can
+afford exactly for the few hundred lights of a frame, where pbrt-v4's power and hierarchy samplers
+exist for scenes of thousands that cannot — its term weighted by `W / w_j` and its one ray traced.
+**Its mean is the same sum**: `E[X] = Σ_j (w_j / W) · v_j L_j W / w_j = Σ_j v_j L_j`, every light
+of nonzero term having `w_j > 0`; its variance a channel is `Σ_j v_j L_j² W / w_j − (Σ_j v_j L_j)²`,
+which the resolve-and-one-lamp case below computes from the model and holds the mean of 256 samples
+to five of its deviations.
+
+**The choice is a one-pass weighted reservoir of one** (a light kept at its turn with probability
+`w_j / T_j`, `T_j = w_1 + … + w_j` the running sum). Its source is not read here — it is the form
+the ReSTIR line of work builds on (Bitterli et al. 2020, named above, not read) — so it is derived
+on this page: candidate j is kept at its turn with probability `w_j / T_j` and survives each later
+turn k with probability `1 − w_k / T_k = T_{k−1} / T_k`, so `P(j) = (w_j / T_j) Π_{k>j} T_{k−1} / T_k
+= w_j / T_n = w_j / W`. **It draws one uniform a vertex and keeps the path's stream**: the uniform
+comes from a side state of the path's (its state with a constant mixed in, never advanced) and is
+rescaled at each candidate to a fresh one — kept, `u ← u T / w`; passed, `u ← (u T − w) / (T − w)`,
+each uniform on [0, 1) given the outcome — so the draws after the vertex (the BSDF's direction, the
+roulette) are the every-light form's, and the two forms' pictures differ by the choice alone. The
+rescaling spends the float's resolution, a factor `T / w` at a kept candidate.
+
+**What a vertex costs.** Both read every light's record and call `light_sample` for it (a distance,
+the window, the cone) and the BSDF for each light whose term is not zero; the default then traces a
+ray for each of those, the other rescales one uniform for each and traces one ray. A light past its
+reach, outside its cone or behind the surface adds nothing and spends no ray under either. The path
+tracer walks the frame's array, not the light grid: the grid's cells are another row's (R353) and a
+reference pays a record a light, not a ray. The cost measured is below.
+
+**How a fire and a lamp reach it.** The path tracer reads the frame's fires and then its lamps where
+the frame uploaded them for the resolve, from the first fire — **R347's convention**, the range a
+traced hit is lit by (`light_count − fire_lights − lamp_lights`;
+[renderer](../subsystems/renderer.md#what-a-traced-hit-is-lit-by)), written from the same quantities
+(`SceneRenderer::frame_lamps_address`, `PathTraceParams::lamps` and `lamp_count` = `fire_lights +
+lamp_lights`, a row of the block, 368 to 384 bytes): the same records in the same units, so the
+reach, the cone, the colour and a globe's radius (its ray stops that far short of the centre) are
+the resolve's to the bit, and `light_sample` and `brdf_direct` are the resolve's functions. The
+reference records its one frame at its own clock (`ReferenceSettings::world_time_s`), so a fire's
+flickered light is the one that frame burnt. The array's leading lights stay what the path tracer
+read before, so each light is lit once. **Neither the resolve's cap on a pixel's rays nor its faint
+light's borrowed answer is taken**: a reference traces what it adds. A scene with no fire and no
+lamp reads nothing of this and draws no random number for it.
+
+**A lamp's emissive globe is lit by bounce twice.** A bounce ray that lands on a lamp's emissive
+glass carries its emission (weight 1, as every emitter), and the lamp is also sampled directly as
+its point light, so from the second vertex on such a lamp lights twice: from far enough off, a globe
+of `L = I / (π r²)` (renderer.md, "Lamps") adds `I cos θ / d²` again, the point light's own term. A
+lamp with no emissive globe is free of it, and so is the direct light (`max_bounces` 0) the cases
+below hold. **R366 proposes counting the two once.** What was read of the resolve's own bounce: a
+traced hit brings back its surface's emission (`hit_shade.slang`'s header), and gi_update's bounce
+is the code it was copied from, so the resolve's indirect light may count a globe the same way; that
+was not read further.
+
+**What holds it** (`reference_lamps_tests.cpp`, the direct light alone — no bounce — at the pixels'
+centres, a light's light the frame with it less the frame without, against `brdf_reference.h`'s
+`direct` in double through `hit_lamps_reference.h`, within the lamp cases' 2% and 0.002): one point
+lamp over a grey floor (roughness 0.5); one fire over the floor, its light as the frame burns it at
+the reference's clock; a spot inside its inner cone and through its falloff, and past its outer cone
+the bytes of no spot; two lamps and a slab hiding the first from part of the floor, both pictures
+carrying the stand-in's two leading lights and a fire, so the address the frame gives is held (one
+that did not skip the leading lights, or skipped the fire, moves the difference), the shadowed
+pixels the model with that lamp removed, outside a band at each shadow's edge (the floor points
+whose segment to a lamp meets the slab grown by 5 cm and not the slab shrunk by 5 cm); the resolve
+against the path tracer on three lamps (two points and a spot of three colours) and the slab, the
+same allowance and a half's rounding of each of the resolve's pictures, with every lamp traced at
+every pixel (`renderer.shadow.light_tolerance` 0, three lamps under the cap); the one-lamp
+estimator's mean over 256 samples against the every-lamp value; and with no fire and no lamp both
+estimators giving one picture, and a fire and a lamp the frame does not light (`scene_lights` off)
+giving the picture of none. **Not held by a case**: a light past the first vertex (the same function
+at every vertex, times the throughput), a globe's radius, foliage, and a sky — the units under a
+sky are shared by construction (the same records, burnt at `1 / k_sky_sun_lux`, and `sky_light_at`
+applied to directional lights alone, which no fire or lamp is).
+Measured on 2026-12-11, msvc-debug on the RTX 5090 (worst error as a share of each case's
+allowance): the point lamp 2,485 floor pixels, worst 3.5e-5; the fire 2,441, worst 7.8e-5; the
+spot 84 pixels inside its inner cone, 220 in its falloff and 2,132 past its outer cone, worst
+6.0e-5; the slab 1,875 pixels seeing both lamps and 131 the second alone, worst 5.1e-5; the resolve
+against the path tracer on 2,133 pixels (308 with a lamp hidden), worst 0.099, and the one-lamp
+mean at worst 3.1 of its five deviations on the 2,131 pixels where it chooses among two or three.
+With one lamp the one-lamp form is not the every-lamp form's bytes: its weight `W / w` is 1 only
+to the GPU's division (2.5 ulp in Vulkan's precision rules), so that case holds the two pictures
+to 4 ulp. On the titanxp profile (no cluster structures) every case skips with the reason.
+
+**The cost** (RESULTS-PENDING).
+
+**The picture** (RESULTS-PENDING).
+
+**What is left for a tube (R333).** Its sample by one point on its clipped segment uniformly in the
+angle φ (a density of `1/Δφ` a radian, which `dl = d sec²φ dφ` turns into a density a metre; pbrt's
 uniform sampling of the cylinder's surface by area is the other choice), its ray to that point; with
 samples accumulated the picture converges to the tube with its true penumbra, which is what the
-resolve's `K`-step shadow is judged against. Peters' projected-solid-angle sampling is the
-variance reduction to take later, once its paper and its code's licence are read.
+resolve's `K`-step shadow is judged against. It joins `lamps_direct` as a lamp does, after the fires
+and the lamps. Peters'
+projected-solid-angle sampling is the variance reduction to take later, once its paper and its
+code's licence are read.
 
 ### Stage 3 (R347): the bounce's and the reflection's hits lit by the lamps
 

@@ -51,7 +51,7 @@
 
 [[vk::binding(3, 0)]] RaytracingAccelerationStructure g_scenes[];
 
-// Mirrors gfx::PathTraceParams (368 bytes).
+// Mirrors gfx::PathTraceParams (384 bytes).
 struct PathTraceParams {
   column_major float4x4 clip_to_ray;  // clip to the world direction of a primary ray (view_ray.slang)
   float4 camera;  // xyz the eye in the frame's space (PathTraceParams::eye)
@@ -95,6 +95,11 @@ struct PathTraceParams {
   uint extra_vertices;  // the count of `extra` below (ResolveParams::extra_vertices)
   uint64_t hit_entries;
   uint64_t extra;  // VertexExtra[] parallel to the attributes (scene.slang); 0: none
+  // The frame's fires and lamps (R346): ResolveLight[lamp_count] where the frame uploaded them for
+  // the resolve, behind its leading lights, from its first fire (R347's range). 0 and 0: none.
+  uint64_t lamps;
+  uint lamp_count;
+  uint lamps_pad;
 };
 
 struct PathTracePush {
@@ -110,6 +115,9 @@ static const uint k_pt_roulette_depth = 3u;
 // The frame has alpha-tested materials (gfx::k_pt_alpha_masks; renderer.md, "Alpha-tested
 // geometry"): every ray decides its non-opaque candidates in its loop instead of by a flag.
 static const uint k_pt_alpha_masks = 8u;
+// The frame's fires and lamps by one a vertex, chosen by its unshadowed light there, in place of
+// every one a vertex (gfx::k_pt_one_lamp; `lamps_direct` below).
+static const uint k_pt_one_lamp = 16u;
 
 // The loop's rule for a non-opaque candidate (alpha_mask.slang): a masked pair by its mask at level
 // 0; anything else non-opaque is a shadow caster, which the camera ray leaves out (as the culling
@@ -206,14 +214,117 @@ bool occluded(PathTraceParams* params, float3 origin, float3 direction, float t_
   return query.CommittedStatus() != COMMITTED_NOTHING;
 }
 
+// ---- the frame's lamps (R346; renderer.md, "Reference renderer") ------------------------------
+//
+// The frame's fires and then its lamps, the range a traced hit is lit by (R347), are the records
+// the frame uploaded for the resolve, read where the frame put them, and each is taken by the
+// resolve's own `light_sample` (falloff, reach, cone, colour) and BSDF. Each is a delta light, so
+// it is next-event estimation's alone (a lamp's emissive globe is a surface besides, which a bounce
+// ray can still find). **Two estimators of their sum** (docs/experiments/line-light-grounding.md,
+// "Stage 2" has the sources): by default **every one a vertex** with one shadow ray each — the
+// plain sum, no selection noise, so a pixel-centred direct picture is exact at one sample, and a
+// light past its reach or outside its cone adds nothing and spends no ray; with `k_pt_one_lamp`,
+// **one a vertex** chosen with probability w_j / W (w the luminance of its unshadowed term there,
+// W their sum) by a one-pass weighted reservoir, its term weighted by W / w_j and its one ray
+// traced: the mean over the choice is the same sum, Σ v_i L_i.
+// Neither has the resolve's shortcuts (the cap on a pixel's rays, the faint light's borrowed
+// answer): a reference traces what it adds.
+
+// One lamp's unshadowed term at the vertex; false where it adds nothing (past its reach, outside
+// its cone, facing away), which spends no ray.
+bool lamp_term(ResolveLight lamp, BrdfSurface surface, float3 position, bool foliage,
+               float transmit, float spread, out float3 term, out float3 light_dir,
+               out float light_distance) {
+  float3 radiance;
+  term = float3(0.0);
+  if (!light_sample(lamp, position, light_dir, radiance, light_distance)) return false;
+  if (foliage ? !brdf_foliage_lights(surface, light_dir, transmit, spread)
+              : dot(surface.normal, light_dir) <= 0.0) {
+    return false;
+  }
+  term = foliage ? brdf_foliage_direct(surface, light_dir, radiance, transmit, spread)
+                 : brdf_direct(surface, light_dir, radiance);
+  return sampling_luminance(term) > 0.0;
+}
+
+// Whether the lamp is seen from the vertex: the array's lights' ray, stopped short by the vertex's
+// offset and the globe's radius (`spot.z`), as the resolve's.
+bool lamp_seen(PathTraceParams* params, ResolveLight lamp, float3 position, float3 front,
+               float bias, bool foliage, float3 light_dir, float light_distance) {
+  const float3 origin =
+      foliage ? position + ray_side(front, light_dir) * bias : position + front * bias;
+  return !occluded(params, origin, light_dir, light_distance - bias - lamp.spot.z);
+}
+
+float3 lamps_direct(PathTraceParams* params, BrdfSurface surface, float3 position, float3 front,
+                    float bias, bool foliage, float transmit, float spread, inout uint rng) {
+  ResolveLight* lamps = (ResolveLight*)params->lamps;
+  float3 direct = float3(0.0);
+  if ((params->flags & k_pt_one_lamp) == 0) {
+    for (uint i = 0; i < params->lamp_count; ++i) {
+      float3 term;
+      float3 light_dir;
+      float light_distance;
+      if (!lamp_term(lamps[i], surface, position, foliage, transmit, spread, term, light_dir,
+                     light_distance)) {
+        continue;
+      }
+      if (lamp_seen(params, lamps[i], position, front, bias, foliage, light_dir, light_distance)) {
+        direct += term;
+      }
+    }
+    return direct;
+  }
+  // One uniform for the whole choice, drawn from a side state of the path's and rescaled at each
+  // candidate to a fresh uniform, so the path's own stream is not advanced: the draws after this
+  // vertex are the every-one form's.
+  uint pick = rng ^ 0x68e31da4u;
+  float u = rng_next(pick);
+  float total = 0.0;
+  float chosen_w = 0.0;
+  float3 chosen_term = float3(0.0);
+  float3 chosen_dir = float3(0.0, 1.0, 0.0);
+  float chosen_distance = 0.0;
+  uint chosen = 0;
+  for (uint i = 0; i < params->lamp_count; ++i) {
+    float3 term;
+    float3 light_dir;
+    float light_distance;
+    if (!lamp_term(lamps[i], surface, position, foliage, transmit, spread, term, light_dir,
+                   light_distance)) {
+      continue;
+    }
+    const float w = sampling_luminance(term);
+    total += w;
+    const float at = u * total;  // uniform in [0, total): this one is kept below w
+    if (chosen_w <= 0.0 || at < w) {  // the first candidate whatever u is
+      chosen = i;
+      chosen_w = w;
+      chosen_term = term;
+      chosen_dir = light_dir;
+      chosen_distance = light_distance;
+      u = at / w;
+    } else {
+      u = (at - w) / (total - w);
+    }
+    u = min(u, 0.99999994);
+  }
+  if (!(chosen_w > 0.0)) return direct;
+  if (!lamp_seen(params, lamps[chosen], position, front, bias, foliage, chosen_dir,
+                 chosen_distance)) {
+    return direct;
+  }
+  return chosen_term * (total / chosen_w);
+}
+
 // Next-event estimation: the sun and every analytic light, each with one shadow ray, each
-// weighted by the same `brdf_direct` the resolve calls. Delta lights, so no MIS weight. `bias` is
-// how far `shadow_origin` sits off the surface (`ray_offset`), which a light's ray stops short by.
+// weighted by the same `brdf_direct` the resolve calls, then the frame's fires and lamps (above).
+// Delta lights, so no MIS weight. `bias` is how far `shadow_origin` sits off the surface (`ray_offset`), which a light's ray stops short by.
 // Foliage optics (R164; brdf.slang, "foliage") take a light from behind the sheet too, and its ray
 // leaves from the side of the plane the light is on, as the resolve's does (`ray_side`); `front` is
 // the geometric normal on the ray's side. Every other material reads what it always read.
 float3 next_event(PathTraceParams* params, BrdfSurface surface, float3 position, float3 front,
-                  float bias, bool foliage, float transmit, float spread) {
+                  float bias, bool foliage, float transmit, float spread, inout uint rng) {
   float3 direct = float3(0.0);
   SkyParams* sky = (SkyParams*)params->sky_params;
   const bool has_sky = params->sky_params != 0;
@@ -247,6 +358,9 @@ float3 next_event(PathTraceParams* params, BrdfSurface surface, float3 position,
     }
     direct += foliage ? brdf_foliage_direct(surface, light_dir, radiance, transmit, spread)
                       : brdf_direct(surface, light_dir, radiance);
+  }
+  if (params->lamp_count != 0) {  // a frame with no fire and no lamp reads nothing of this
+    direct += lamps_direct(params, surface, position, front, bias, foliage, transmit, spread, rng);
   }
   return direct;
 }
@@ -401,7 +515,7 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     const float transmit = foliage ? material_foliage_transmit(material) : 0.0;
     const float spread = foliage ? material_foliage_spread(material) : 0.0;
     radiance += throughput *
-                next_event(params, surface, s.position, front, bias, foliage, transmit, spread);
+                next_event(params, surface, s.position, front, bias, foliage, transmit, spread, rng);
 
     if (bounce >= params->max_bounces) break;
 

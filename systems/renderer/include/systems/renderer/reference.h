@@ -66,6 +66,11 @@ struct ReferenceSettings {
   // and the rasterizer point-samples it; a comparison that is about shading rather than about
   // antialiasing turns the jitter off.
   bool pixel_center = false;
+  // **The frame's fires and lamps by one a vertex** (`gfx::k_pt_one_lamp`, R346): chosen by its
+  // unshadowed light there and weighted by its probability, one shadow ray. Off (the default),
+  // every one a vertex with a ray each: the same mean with no selection noise, at a ray each that
+  // reaches the vertex. A comparison's knob, reached only from this struct: no host sets it.
+  bool one_lamp = false;
   u64 frame_index = 0;  // drives the light orbit, exactly as a capture's frame number does
   // The frame's clocks, exactly as a frame's `FrameDesc::world_time_s` and `sky_time_s`: both
   // integrators light with the sun at the same place on its arc (lighting.h, "The sun's day") and
