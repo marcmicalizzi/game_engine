@@ -54,3 +54,22 @@ OCCUPANCY_LOAD(step_reads, 88, reads_few, reads_many, reads_few_most, reads_most
 OCCUPANCY_MANY(arith_sweep_a, step_arith, 12)
 OCCUPANCY_MANY(arith_sweep_b, step_arith, 25)
 OCCUPANCY_MANY(arith_sweep_c, step_arith, 54)
+
+// R290's first missing kind: dependent reads through a working set the L2 holds and the L1 does
+// not (`near_mask + 1` words: 16 MiB in the measured run, against the card's 96 MiB of L2 and the
+// 28 KiB of L1 the control leaves), so a read waits a cache's latency instead of queueing at DRAM,
+// with one read in flight a thread: the kind where the sources predict warps matter most. The
+// buffer is the reads' own, each word a hash of its index, so a chain stays inside the mask.
+uint near_body(uint seed, uint tid) {
+  uint* data = (uint*)g_push.data;
+  const uint mask = g_push.near_mask;
+  uint index = seed & mask;
+  const uint n = g_push.steps;
+  for (uint i = 0; i < n; ++i) {
+    index = (data[index] + i) & mask;
+  }
+  return index ^ seed;
+}
+
+OCCUPANCY_CAPPED(near_w48, near_body, 48)
+OCCUPANCY_CAPPED(near_w12, near_body, 12)

@@ -16,6 +16,17 @@
 // small (a few thousand threads, a 4 MB buffer, a four-instance structure); the gigabyte buffer and
 // the long steps are the measured run's alone. A device with no Vulkan driver skips the whole bench
 // with a line, and one without ray queries skips the ray loads.
+//
+// R290 adds four registrations, each under the control that moves occupancy without changing the
+// code (occupancy_common.slang, OCCUPANCY_CAPPED: the same entry compiled with a groupshared array
+// that leaves room for 48 or for 12 warps an SM): `gfx.occupancy.icache` (the hot path too large
+// for the instruction cache, four steps of its footprint, variant 10 * (step + 1) + 0 at 48 warps
+// and
+// + 1 at 12; its line in the report numbers the form 2 * step + 0 or 1), and `gfx.occupancy.near`
+// (dependent reads the L2 holds), `gfx.occupancy.diverge` (four materials and 0 to 3 rays a pixel)
+// and `gfx.occupancy.coherent` (sun rays against a structure larger than the L2), each variant 0 at
+// 48 warps and 1 at 12. Under ENGINE_PIPELINE_STATISTICS=1 the line also carries the driver's
+// binary size and shared memory.
 #include <core/base/assert.h>
 #include <core/base/macros.h>
 #include <core/base/types.h>
@@ -39,9 +50,15 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <shaders/occupancy_icache_k1024.spv.h>
+#include <shaders/occupancy_icache_k256.spv.h>
+#include <shaders/occupancy_icache_k64.spv.h>
 #include <shaders/occupancy_loads.spv.h>
 #include <shaders/occupancy_rays.spv.h>
 #include <string>
+#if ENGINE_GFX_BENCH_ICACHE_4096
+#include <shaders/occupancy_icache_k4096.spv.h>
+#endif
 
 using namespace engine;
 
@@ -57,41 +74,132 @@ struct LoadPush {
   u32 salt = 0;
   f32 extent = 0.0f;
   u32 threads = 0;
+  u32 near_mask = 0;
+  u32 scene_large = 0;
+  f32 extent_large = 0.0f;
+  u32 pad = 0;
 };
-static_assert(sizeof(LoadPush) == 40);
+static_assert(sizeof(LoadPush) == 56);
 
-enum Kind : u32 { k_arith = 0, k_reads = 1, k_rays = 2, k_kinds = 3 };
-// Forms 4 to 6 are the arithmetic's sweep alone (occupancy_loads.slang); the other loads have 0
-// to 3.
-constexpr u32 k_forms = 7;
-constexpr const char* k_kind_names[k_kinds] = {"arith", "reads", "rays"};
-constexpr const char* k_entries[k_kinds][k_forms] = {
-    {"arith_few", "arith_many", "arith_few_most", "arith_most", "arith_sweep_a", "arith_sweep_b",
-     "arith_sweep_c"},
-    {"reads_few", "reads_many", "reads_few_most", "reads_most"},
-    {"rays_few", "rays_many", "rays_few_most", "rays_most"}};
-// Each load's own K and K_MOST (shaders/occupancy_*.slang), and whether the form keeps them alive.
-constexpr u32 k_live[k_kinds][k_forms] = {
-    {76, 76, 150, 150, 12, 25, 54}, {88, 88, 150, 150}, {60, 60, 150, 150}};
-constexpr bool k_alive[k_forms] = {false, true, false, true, true, true, true};
+enum Kind : u32 {
+  k_arith = 0,
+  k_reads = 1,
+  k_rays = 2,
+  k_icache = 3,
+  k_near = 4,
+  k_diverge = 5,
+  k_coherent = 6,
+  k_kinds = 7
+};
+constexpr const char* k_kind_names[k_kinds] = {"arith", "reads",   "rays",    "icache",
+                                               "near",  "diverge", "coherent"};
 
-// How big a run is: the smoke run's sizes keep CTest under two seconds and 256 MB of the device.
+// The SPIR-V modules. The instruction kind has one a step (its hot path is the module).
+enum Module : u32 {
+  m_loads,
+  m_rays,
+  m_icache_64,
+  m_icache_256,
+  m_icache_1024,
+  m_icache_4096,
+  k_modules
+};
+struct Spirv {
+  const unsigned char* bytes;
+  usize size;
+  const char* name;
+};
+const Spirv k_spirv[k_modules] = {
+    {shaders::k_occupancy_loads_spirv, shaders::k_occupancy_loads_spirv_size, "occupancy_loads"},
+    {shaders::k_occupancy_rays_spirv, shaders::k_occupancy_rays_spirv_size, "occupancy_rays"},
+    {shaders::k_occupancy_icache_k64_spirv, shaders::k_occupancy_icache_k64_spirv_size,
+     "occupancy_icache_k64"},
+    {shaders::k_occupancy_icache_k256_spirv, shaders::k_occupancy_icache_k256_spirv_size,
+     "occupancy_icache_k256"},
+    {shaders::k_occupancy_icache_k1024_spirv, shaders::k_occupancy_icache_k1024_spirv_size,
+     "occupancy_icache_k1024"},
+#if ENGINE_GFX_BENCH_ICACHE_4096
+    {shaders::k_occupancy_icache_k4096_spirv, shaders::k_occupancy_icache_k4096_spirv_size,
+     "occupancy_icache_k4096"}
+#else
+    {nullptr, 0, "occupancy_icache_k4096"}  // built with ENGINE_GFX_BENCH_ICACHE_4096=ON
+#endif
+};
+constexpr bool k_module_rays[k_modules] = {false, true, false, false, false, false};
+
+// One variant: its entry point and module; `live`, the K of R286's loads
+// (shaders/occupancy_*.slang) or the instruction kind's copies; whether the form keeps its K values
+// alive across the step; and the warps an SM the control leaves room for (0: no control, R286's
+// forms).
+struct Variant {
+  const char* entry;
+  Module module;
+  u32 live;
+  bool alive;
+  u32 cap;
+};
+// Forms 4 to 6 are the arithmetic's sweep alone (occupancy_loads.slang); R286's other loads have 0
+// to 3; the instruction kind has eight, its four steps at 48 and at 12 warps; R290's other kinds
+// two.
+constexpr u32 k_forms = 8;
+constexpr Variant k_variants[k_kinds][k_forms] = {
+    {{"arith_few", m_loads, 76, false, 0},
+     {"arith_many", m_loads, 76, true, 0},
+     {"arith_few_most", m_loads, 150, false, 0},
+     {"arith_most", m_loads, 150, true, 0},
+     {"arith_sweep_a", m_loads, 12, true, 0},
+     {"arith_sweep_b", m_loads, 25, true, 0},
+     {"arith_sweep_c", m_loads, 54, true, 0}},
+    {{"reads_few", m_loads, 88, false, 0},
+     {"reads_many", m_loads, 88, true, 0},
+     {"reads_few_most", m_loads, 150, false, 0},
+     {"reads_most", m_loads, 150, true, 0}},
+    {{"rays_few", m_rays, 60, false, 0},
+     {"rays_many", m_rays, 60, true, 0},
+     {"rays_few_most", m_rays, 150, false, 0},
+     {"rays_most", m_rays, 150, true, 0}},
+    {{"icache_w48", m_icache_64, 64, false, 48},
+     {"icache_w12", m_icache_64, 64, false, 12},
+     {"icache_w48", m_icache_256, 256, false, 48},
+     {"icache_w12", m_icache_256, 256, false, 12},
+     {"icache_w48", m_icache_1024, 1024, false, 48},
+     {"icache_w12", m_icache_1024, 1024, false, 12},
+     {"icache_w48", m_icache_4096, 4096, false, 48},
+     {"icache_w12", m_icache_4096, 4096, false, 12}},
+    {{"near_w48", m_loads, 0, false, 48}, {"near_w12", m_loads, 0, false, 12}},
+    {{"diverge_w48", m_rays, 0, false, 48}, {"diverge_w12", m_rays, 0, false, 12}},
+    {{"coherent_w48", m_rays, 0, false, 48}, {"coherent_w12", m_rays, 0, false, 12}}};
+// The copies a thread walks at every step of the instruction kind in the measured run: `steps`
+// rounds of K copies, so the work is the same and only the hot path's footprint moves. A step of
+// 16,384 copies was built and dropped (2026-12-11): the driver took 43 minutes and 42 GB to create
+// one of its pipelines (docs/experiments/occupancy-reference-loads.md).
+constexpr u32 k_icache_copies = 16384;
+// The largest step a run creates unless ENGINE_OCCUPANCY_LARGE=1 asks for the rest (run_load).
+constexpr u32 k_icache_default_copies = 256;
+
+// How big a run is: the smoke run's sizes keep CTest short and under 256 MB of the device.
 struct Sizes {
   u32 threads;
-  u32 data_log2;  // the reads' buffer holds 2^data_log2 words
-  u32 steps[k_kinds];
+  u32 data_log2;       // the reads' buffer holds 2^data_log2 words
+  u32 near_log2;       // the cached reads' working set, 2^near_log2 words of that buffer
+  u32 steps[k_kinds];  // the instruction kind's measured rounds are k_icache_copies / K (run)
   u32 tile_quads;      // one bottom-level tile is tile_quads^2 quads
   u32 instances_side;  // the top level is side^2 instances of it
+  u32 large_quads;     // the large structure: side^2 distinct tiles of large_quads^2 quads each
+  u32 large_side;
   // Dispatches a submit: back to back inside one timed zone, so the card is not idle between them
   // while the host waits (the watts are read over the run); a dispatch's time is the zone's share.
   u32 per_submit;
 };
 
 Sizes run_sizes() {
-  if (bench::smoke_mode()) return Sizes{1u << 13, 20, {64, 16, 1}, 16, 2, 1};
+  if (bench::smoke_mode())
+    return Sizes{1u << 13, 20, 16, {64, 16, 1, 1, 16, 1, 1}, 16, 2, 16, 2, 1};
   // 2^21 threads are eight full waves of 48 warps on the 170 SMs of an RTX 5090; a gigabyte of
-  // words is ten times its L2. The steps put each load at several milliseconds there.
-  return Sizes{1u << 21, 28, {24576, 64, 96}, 64, 7, 4};
+  // words is ten times its L2, 16 MiB a sixth of it. The steps put each load at several
+  // milliseconds there. The large structure is 64 distinct tiles of 64,800 triangles (u16 indices
+  // cap a tile's vertices at 65,536), 4.1 M triangles in one bottom level.
+  return Sizes{1u << 21, 28, 22, {24576, 64, 96, 1, 1024, 64, 32}, 64, 7, 180, 8, 4};
 }
 
 constexpr f32 k_tile_size = 16.0f;
@@ -103,6 +211,8 @@ struct Load {
   gfx::ComputePipeline pipeline;
   f64 registers = -1.0;
   f64 local_bytes = -1.0;
+  f64 binary_bytes = -1.0;
+  f64 shared_bytes = -1.0;
   Vector<f64> gpu_ms;
   // The first and last dispatch on the system clock (Unix ms), so the card's own samples taken
   // beside the run (nvidia-smi, Nsight) can be cut into the variants' windows.
@@ -151,22 +261,30 @@ class Fixture {
       written += words[i] != 0 ? 1u : 0u;
     return written;
   }
-  bool has_rays() const noexcept { return scene_ != gfx::BindlessSet::k_invalid_slot; }
+  bool has_rays() const noexcept {
+    return scene_ != gfx::BindlessSet::k_invalid_slot &&
+           large_scene_ != gfx::BindlessSet::k_invalid_slot;
+  }
 
   // One dispatch of `kind`'s form, timed, waited for.
   bool run(Kind kind, u32 form) {
     Load& load = loads_[kind][form];
     if (!load.tried) make(kind, form);
     if (!load.ok) return false;
+    const Variant& variant = k_variants[kind][form];
     LoadPush push;
     push.out = out_.address;
     push.data = data_.address;
     push.mask = static_cast<u32>((u64{1} << sizes_.data_log2) - 1);
-    push.steps = sizes_.steps[kind];
+    push.steps = kind == k_icache && !bench::smoke_mode() ? k_icache_copies / variant.live
+                                                          : sizes_.steps[kind];
     push.scene = has_rays() ? scene_ : 0;
     push.salt = salt_++;
     push.extent = extent_;
     push.threads = sizes_.threads;
+    push.near_mask = static_cast<u32>((u64{1} << sizes_.near_log2) - 1);
+    push.scene_large = has_rays() ? large_scene_ : 0;
+    push.extent_large = large_extent_;
     gfx::CommandList cb = frames_.begin_frame();
     const u32 slot = frames_.slot();
     timer_.begin_frame(cb, slot);
@@ -180,17 +298,22 @@ class Fixture {
     gfx::RenderGraph graph(device_);
     const gfx::RgBuffer rg_out = graph.import_buffer("occupancy out", out_);
     const gfx::RgBuffer rg_data = graph.import_buffer("occupancy data", data_);
-    const bool rays = kind == k_rays;
+    const bool rays = kind == k_rays || kind == k_diverge;
+    const bool large = kind == k_coherent;
+    const bool reads = kind == k_reads || kind == k_near || kind == k_diverge;
     const gfx::RgBuffer rg_scene =
         rays ? graph.import_buffer("occupancy tlas", tlas_.buffer) : gfx::RgBuffer{};
+    const gfx::RgBuffer rg_large =
+        large ? graph.import_buffer("occupancy large tlas", large_tlas_.buffer) : gfx::RgBuffer{};
     const u32 last = sizes_.per_submit - 1;
     for (u32 i = 0; i <= last; ++i) {
       graph.add_pass(
           "occupancy load", gfx::PassKind::Compute,
           [&](gfx::PassBuilder& b) {
             b.write(rg_out, gfx::Access::ComputeWrite);
-            if (kind == k_reads) b.read(rg_data, gfx::Access::ComputeRead);
+            if (reads) b.read(rg_data, gfx::Access::ComputeRead);
             if (rays) b.read(rg_scene, gfx::Access::RayQueryRead);
+            if (large) b.read(rg_large, gfx::Access::RayQueryRead);
           },
           [&, i](gfx::CommandList pass, gfx::RenderGraph&) {
             if (i == 0) timer_.begin(pass, "load");
@@ -232,10 +355,9 @@ class Fixture {
     if (!frames_.create(device_, 2, &why_)) return false;
     if (!timer_.create(device_, 2, 4, &why_)) return false;
     if (!bindless_.create(device_, gfx::BindlessConfig{}, &why_)) return false;
-    loads_module_ = gfx::create_shader_module(device_, shaders::k_occupancy_loads_spirv,
-                                              shaders::k_occupancy_loads_spirv_size, &why_);
-    if (!loads_module_.valid()) return false;
-    gfx::name_shader_module(device_, loads_module_, "occupancy_loads");
+    for (u32 m = 0; m < k_modules; ++m) {
+      if (!k_module_rays[m] && !make_module(static_cast<Module>(m))) return false;
+    }
     constexpr gfx::BufferUsage k_address =
         gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
     // The smoke run reads the output back to see that every load wrote it (run_load), so there it
@@ -250,8 +372,19 @@ class Fixture {
     }
     if (!fill_data()) return false;
     if (device_.features().ray_query && bindless_.has_acceleration_structures()) {
-      if (!build_scene()) return false;
+      if (!build_scene() || !build_large_scene()) return false;
+      for (u32 m = 0; m < k_modules; ++m) {
+        if (k_module_rays[m] && !make_module(static_cast<Module>(m))) return false;
+      }
     }
+    return true;
+  }
+
+  bool make_module(Module m) {
+    if (k_spirv[m].bytes == nullptr) return true;  // a step this build left out (run_load says so)
+    modules_[m] = gfx::create_shader_module(device_, k_spirv[m].bytes, k_spirv[m].size, &why_);
+    if (!modules_[m].valid()) return false;
+    gfx::name_shader_module(device_, modules_[m], k_spirv[m].name);
     return true;
   }
 
@@ -259,7 +392,7 @@ class Fixture {
     gfx::ComputePipeline fill;
     const gfx::DescriptorSetLayoutHandle set_layout = bindless_.layout();
     if (!gfx::create_compute_pipeline(
-            device_, loads_module_, "fill_chain",
+            device_, modules_[m_loads], "fill_chain",
             std::span<const gfx::DescriptorSetLayoutHandle>(&set_layout, 1), sizeof(LoadPush), fill,
             &why_)) {
       return false;
@@ -365,38 +498,132 @@ class Fixture {
     }
     scene_ = bindless_.add_acceleration_structure(tlas_.handle);
     extent_ = k_tile_spacing * static_cast<f32>(side - 1) + k_tile_size;
-    rays_module_ = gfx::create_shader_module(device_, shaders::k_occupancy_rays_spirv,
-                                             shaders::k_occupancy_rays_spirv_size, &why_);
-    if (!rays_module_.valid()) return false;
-    gfx::name_shader_module(device_, rays_module_, "occupancy_rays");
     return scene_ != gfx::BindlessSet::k_invalid_slot;
+  }
+
+  // R290's structure larger than the L2: side^2 tiles side by side, each a geometry of its own with
+  // its own vertices (so no two share memory, unlike the small structure's instances of one tile),
+  // in one bottom level under a top level of one instance. Its bytes are printed by the report.
+  bool build_large_scene() {
+    const u32 q = sizes_.large_quads;
+    const u32 n = q + 1;
+    const u32 side = sizes_.large_side;
+    const u32 tiles = side * side;
+    Vector<Vec3> positions;
+    Vector<u16> indices;
+    positions.reserve(tiles * n * n);
+    indices.reserve(q * q * 6);
+    for (u32 t = 0; t < tiles; ++t) {
+      const f32 ox = k_tile_size * static_cast<f32>(t % side);
+      const f32 oz = k_tile_size * static_cast<f32>(t / side);
+      const f32 lift = 0.5f * static_cast<f32>((t * 7u) % 5u) - 1.0f;
+      const f32 stretch = 0.6f + 0.3f * static_cast<f32>((t * 3u) % 5u);
+      for (u32 z = 0; z < n; ++z) {
+        for (u32 x = 0; x < n; ++x) {
+          const f32 fx = k_tile_size * static_cast<f32>(x) / static_cast<f32>(q);
+          const f32 fz = k_tile_size * static_cast<f32>(z) / static_cast<f32>(q);
+          const f32 h = 0.8f * std::sin(0.9f * fx) * std::cos(0.7f * fz) +
+                        0.4f * std::sin(2.3f * fx + 1.7f * fz) +
+                        0.15f * std::sin(5.1f * fx - 3.7f * fz);
+          positions.push_back(Vec3{ox + fx, lift + stretch * h, oz + fz});
+        }
+      }
+    }
+    for (u32 z = 0; z < q; ++z) {
+      for (u32 x = 0; x < q; ++x) {
+        const u32 a = z * n + x;
+        const u16 quad[6] = {static_cast<u16>(a),     static_cast<u16>(a + n),
+                             static_cast<u16>(a + 1), static_cast<u16>(a + 1),
+                             static_cast<u16>(a + n), static_cast<u16>(a + n + 1)};
+        for (const u16 i : quad)
+          indices.push_back(i);
+      }
+    }
+    if (!gfx::upload_buffer(device_, positions.data(), positions.size() * sizeof(Vec3),
+                            gfx::k_build_input_usage, large_vertices_, &why_) ||
+        !gfx::upload_buffer(device_, indices.data(), indices.size() * sizeof(u16),
+                            gfx::k_build_input_usage, large_indices_, &why_)) {
+      return false;
+    }
+    Vector<gfx::ClusterGeometry> geometries;
+    geometries.reserve(tiles);
+    for (u32 t = 0; t < tiles; ++t) {
+      gfx::ClusterGeometry geometry;
+      geometry.vertices = large_vertices_.address + u64{t} * n * n * sizeof(Vec3);
+      geometry.vertex_count = n * n;
+      geometry.indices = large_indices_.address;
+      geometry.triangle_count = q * q * 2;
+      geometries.push_back(geometry);
+    }
+    const std::span<const gfx::ClusterGeometry> all(geometries.data(), geometries.size());
+    gfx::BufferResource scratch;
+    gfx::BufferResource instances;
+    bool ok =
+        gfx::create_blas(device_, all, gfx::k_build_fast_trace, large_blas_, &why_) &&
+        gfx::create_tlas(device_, 1, gfx::k_build_fast_trace, large_tlas_, &why_) &&
+        gfx::create_scratch(
+            device_, std::max(large_blas_.build_scratch_bytes, large_tlas_.build_scratch_bytes),
+            scratch, &why_) &&
+        gfx::create_buffer(device_, gfx::k_instance_record_bytes, gfx::k_build_input_usage, true,
+                           instances, &why_);
+    if (ok) {
+      gfx::TlasInstance instance;
+      instance.transform = translation(Vec3{0.0f, 0.0f, 0.0f});
+      instance.blas = large_blas_.address;
+      gfx::write_instances(std::span<const gfx::TlasInstance>(&instance, 1), instances.mapped);
+      ok = gfx::submit_immediate(
+          device_,
+          [&](gfx::CommandList cb) {
+            gfx::build_blas(cb, large_blas_, all, gfx::k_build_fast_trace, scratch);
+            gfx::acceleration_build_barrier(cb, gfx::PipelineStage::AccelerationBuild,
+                                            gfx::MemoryAccess::AccelerationStructureRead);
+            gfx::build_tlas(cb, large_tlas_, instances.address, 1, gfx::k_build_fast_trace,
+                            scratch);
+            gfx::acceleration_build_barrier(cb, gfx::PipelineStage::ComputeShader,
+                                            gfx::MemoryAccess::AccelerationStructureRead);
+          },
+          &why_);
+    }
+    // The build's scratch and its one instance record are not read again: the structure is
+    // built when submit_immediate returns.
+    gfx::destroy_buffer(device_, instances);
+    gfx::destroy_buffer(device_, scratch);
+    if (!ok) return false;
+    large_scene_ = bindless_.add_acceleration_structure(large_tlas_.handle);
+    large_extent_ = k_tile_size * static_cast<f32>(side);
+    return large_scene_ != gfx::BindlessSet::k_invalid_slot;
   }
 
   void make(Kind kind, u32 form) {
     Load& load = loads_[kind][form];
     load.tried = true;
-    const gfx::ShaderModuleHandle module = kind == k_rays ? rays_module_ : loads_module_;
+    const Variant& variant = k_variants[kind][form];
     const gfx::DescriptorSetLayoutHandle set_layout = bindless_.layout();
     std::string error;
     load.ok = gfx::create_compute_pipeline(
-        device_, module, k_entries[kind][form],
+        device_, modules_[variant.module], variant.entry,
         std::span<const gfx::DescriptorSetLayoutHandle>(&set_layout, 1), sizeof(LoadPush),
         load.pipeline, &error);
     if (!load.ok) {
-      std::fprintf(stderr, "occupancy: %s: %s\n", k_entries[kind][form], error.c_str());
+      std::fprintf(stderr, "occupancy: %s: %s\n", variant.entry, error.c_str());
       why_ = error;
       return;
     }
     // The driver's own count for this pipeline (gfx.md, "What the driver says a pipeline costs"):
-    // present only under ENGINE_PIPELINE_STATISTICS=1.
+    // present only under ENGINE_PIPELINE_STATISTICS=1. Several modules hold an entry of one name
+    // (the instruction kind's), and the bench makes one pipeline at a time, so the last creation
+    // of the name is this one.
     Vector<gfx::PipelineCreation> creations;
     gfx::pipeline_creations(device_, creations);
     for (u32 i = creations.size(); i-- > 0;) {
-      if (creations[i].entry != k_entries[kind][form]) continue;
+      if (creations[i].entry != variant.entry) continue;
       for (const gfx::PipelineStatistic& s : creations[i].statistics) {
         if (s.name == "Register Count") load.registers = s.value;
         // Reported as 2^36 plus the bytes (gfx.md); the low part is the spill.
         if (s.name == "Local Memory Size") load.local_bytes = std::fmod(s.value, 68719476736.0);
+        if (s.name == "Binary Size") load.binary_bytes = s.value;
+        // Read the same way, in case it carries the same high bit (the low part is the bytes).
+        if (s.name == "Shared Memory Size") load.shared_bytes = std::fmod(s.value, 68719476736.0);
       }
       break;
     }
@@ -419,20 +646,29 @@ class Fixture {
       timer_.end_frame(cb);
       (void)frames_.wait(frames_.end_frame());
     }
+    if (large_blas_.buffer.size != 0) {
+      std::printf(
+          "occupancy large structure: blas_bytes=%llu triangles=%u\n",
+          static_cast<unsigned long long>(large_blas_.buffer.size),
+          sizes_.large_side * sizes_.large_side * sizes_.large_quads * sizes_.large_quads * 2u);
+    }
     for (u32 kind = 0; kind < k_kinds; ++kind) {
       for (u32 form = 0; form < k_forms; ++form) {
         Load& load = loads_[kind][form];
         if (!load.ok || load.gpu_ms.empty()) continue;
+        const Variant& variant = k_variants[kind][form];
+        const u32 steps = kind == k_icache && !bench::smoke_mode() ? k_icache_copies / variant.live
+                                                                   : sizes_.steps[kind];
         Vector<f64>& ms = load.gpu_ms;
         std::sort(ms.begin(), ms.end());
         const auto at = [&](f64 p) { return ms[static_cast<u32>(p * (ms.size() - 1) + 0.5)]; };
         std::printf(
-            "occupancy %s/%u %s live=%u alive=%d registers=%.0f local_bytes=%.0f threads=%u "
-            "steps=%u gpu_ms median=%.4f p10=%.4f p90=%.4f n=%zu first_unix_ms=%lld "
-            "last_unix_ms=%lld\n",
-            k_kind_names[kind], form, k_entries[kind][form], k_live[kind][form],
-            k_alive[form] ? 1 : 0, load.registers, load.local_bytes, sizes_.threads,
-            sizes_.steps[kind], at(0.5), at(0.1), at(0.9), static_cast<size_t>(ms.size()),
+            "occupancy %s/%u %s live=%u alive=%d cap=%u registers=%.0f local_bytes=%.0f "
+            "binary_bytes=%.0f shared_bytes=%.0f threads=%u steps=%u gpu_ms median=%.4f p10=%.4f "
+            "p90=%.4f n=%zu first_unix_ms=%lld last_unix_ms=%lld\n",
+            k_kind_names[kind], form, variant.entry, variant.live, variant.alive ? 1 : 0,
+            variant.cap, load.registers, load.local_bytes, load.binary_bytes, load.shared_bytes,
+            sizes_.threads, steps, at(0.5), at(0.1), at(0.9), static_cast<size_t>(ms.size()),
             static_cast<long long>(load.first_unix_ms), static_cast<long long>(load.last_unix_ms));
       }
     }
@@ -447,8 +683,13 @@ class Fixture {
         if (load.ok) gfx::destroy_compute_pipeline(device_, load.pipeline);
       }
     }
-    if (rays_module_.valid()) gfx::destroy_shader_module(device_, rays_module_);
-    if (loads_module_.valid()) gfx::destroy_shader_module(device_, loads_module_);
+    for (gfx::ShaderModuleHandle& module : modules_) {
+      if (module.valid()) gfx::destroy_shader_module(device_, module);
+    }
+    gfx::destroy_acceleration_structure(device_, large_tlas_);
+    gfx::destroy_acceleration_structure(device_, large_blas_);
+    gfx::destroy_buffer(device_, large_indices_);
+    gfx::destroy_buffer(device_, large_vertices_);
     gfx::destroy_acceleration_structure(device_, tlas_);
     gfx::destroy_acceleration_structure(device_, blas_);
     gfx::destroy_buffer(device_, scratch_);
@@ -471,8 +712,7 @@ class Fixture {
   gfx::FrameContext frames_;
   gfx::GpuTimer timer_;
   gfx::BindlessSet bindless_;
-  gfx::ShaderModuleHandle loads_module_{};
-  gfx::ShaderModuleHandle rays_module_{};
+  gfx::ShaderModuleHandle modules_[k_modules]{};
   gfx::BufferResource out_;
   gfx::BufferResource data_;
   gfx::BufferResource vertices_;
@@ -481,8 +721,14 @@ class Fixture {
   gfx::BufferResource scratch_;
   gfx::AccelerationStructure blas_;
   gfx::AccelerationStructure tlas_;
+  gfx::BufferResource large_vertices_;
+  gfx::BufferResource large_indices_;
+  gfx::AccelerationStructure large_blas_;
+  gfx::AccelerationStructure large_tlas_;
   u32 scene_ = gfx::BindlessSet::k_invalid_slot;
+  u32 large_scene_ = gfx::BindlessSet::k_invalid_slot;
   f32 extent_ = 0.0f;
+  f32 large_extent_ = 0.0f;
   u32 salt_ = 1;
   Load loads_[k_kinds][k_forms];
   Load* slot_owner_[2] = {nullptr, nullptr};
@@ -502,15 +748,40 @@ void run_load(bench::State& state, Kind kind) {
     said = true;
     return;
   }
-  if (kind == k_rays && !fixture.has_rays()) {
+  if ((kind == k_rays || kind == k_diverge || kind == k_coherent) && !fixture.has_rays()) {
     static bool said = false;
     if (!said) std::printf("occupancy: rays skipped, the device has no ray queries\n");
     said = true;
     return;
   }
-  const u32 form = static_cast<u32>(state.arg());
+  const u32 arg = static_cast<u32>(state.arg());
+  const u32 form = kind == k_icache ? (arg / 10 - 1) * 2 + arg % 10 : arg;
   const bool check = bench::smoke_mode();
+  if (kind == k_icache && k_variants[kind][form].live > k_icache_default_copies) {
+    // The driver's pipeline create grows about as the square of the module (2026-12-11, cold, no
+    // cache: 0.2 s at 64 copies, 0.8 s at 256, 9 s at 1,024, 118 s at 4,096, 43 min at 16,384), so
+    // a smoke run, which every suite and gate pays, and a bare run create neither large step: they
+    // run only when ENGINE_OCCUPANCY_LARGE=1 asks for them, and the 4,096-copy one only in a build
+    // with ENGINE_GFX_BENCH_ICACHE_4096=ON (bench.md, "The occupancy reference loads").
+    const bool asked = test::detail::environment("ENGINE_OCCUPANCY_LARGE") == "1";
+    const bool built = k_spirv[k_variants[kind][form].module].bytes != nullptr;
+    if (!asked || !built) {
+      static bool said[2] = {false, false};
+      if (!said[asked ? 1 : 0]) {
+        std::printf(asked ? "occupancy: icache step of %u copies not built "
+                            "(ENGINE_GFX_BENCH_ICACHE_4096=ON)\n"
+                          : "occupancy: icache steps past %u copies skipped; "
+                            "ENGINE_OCCUPANCY_LARGE=1 runs them\n",
+                    asked ? k_variants[kind][form].live : k_icache_default_copies);
+      }
+      said[asked ? 1 : 0] = true;
+      return;
+    }
+  }
   if (check) fixture.clear_output();
+  // Each call's window on the system clock, printed as it ends: a variant listed A B B A has two
+  // runs, and the card's once-a-second watts are cut by run, not by the variant's first and last.
+  const i64 start_ms = unix_ms();
   while (state.keep_running()) {
     if (!fixture.run(kind, form)) {
       // A pipeline that would not build (its line is on stderr), a graph that would not compile,
@@ -520,6 +791,9 @@ void run_load(bench::State& state, Kind kind) {
       ENGINE_VERIFY(false, "occupancy bench: a load failed to run");
     }
   }
+  std::printf("occupancy run %s/%u %s start_unix_ms=%lld end_unix_ms=%lld\n", k_kind_names[kind],
+              form, k_variants[kind][form].entry, static_cast<long long>(start_ms),
+              static_cast<long long>(unix_ms()));
   if (check) {
     // Every thread wrote its word. The few and many forms seed their step differently (the many
     // form's step starts from the chain's last link alone), so their words differ by design and
@@ -541,3 +815,20 @@ ENGINE_BENCH_ARGS(occupancy_arith, "gfx.occupancy.arith", 0, 1, 2, 3, 4, 5, 6) {
 }
 ENGINE_BENCH_ARGS(occupancy_reads, "gfx.occupancy.reads", 0, 1, 2, 3) { run_load(state, k_reads); }
 ENGINE_BENCH_ARGS(occupancy_rays, "gfx.occupancy.rays", 0, 1, 2, 3) { run_load(state, k_rays); }
+// R290: the instruction kind's four steps (64 to 4,096 copies), each at 48 and 12 warps an SM, and
+// the three kinds R286 left out at 48 and 12. Each pair is listed A B B A: a variant's dispatches
+// from both of its runs go into one median, so a drift of the card over the pair's seconds falls on
+// both sides alike (the harness prints each run; the bench's own line is the pair's).
+// The instruction kind's variant is 10 * (step + 1) + (0 at 48 warps, 1 at 12), so that one step's
+// pair is one filter (`--filter=gfx.occupancy.icache/3*`) for its Nsight capture.
+ENGINE_BENCH_ARGS(occupancy_icache, "gfx.occupancy.icache", 10, 11, 11, 10, 20, 21, 21, 20, 30, 31,
+                  31, 30, 40, 41, 41, 40) {
+  run_load(state, k_icache);
+}
+ENGINE_BENCH_ARGS(occupancy_near, "gfx.occupancy.near", 0, 1, 1, 0) { run_load(state, k_near); }
+ENGINE_BENCH_ARGS(occupancy_diverge, "gfx.occupancy.diverge", 0, 1, 1, 0) {
+  run_load(state, k_diverge);
+}
+ENGINE_BENCH_ARGS(occupancy_coherent, "gfx.occupancy.coherent", 0, 1, 1, 0) {
+  run_load(state, k_coherent);
+}

@@ -27,6 +27,7 @@
 # do not move with load or preset. Rows under the line are the shaders at 400 MiB and over, and
 # every resolve variant. Before the optimizer change the same build measured the largest at
 # 29,982 MiB and 464.3 s (docs/experiments/resolve-cold-compile.md, "Where slangc's memory goes").
+occupancy_icache_k1024 516 5.7  # b91-R290, the occupancy bench's 1,024-copy step, 16 noinline blocks at -O2 (the 4,096-copy step, 1125 MiB and 25.1 s, builds only with ENGINE_GFX_BENCH_ICACHE_4096=ON)
 visibility_resolve_rt_water_terrain_stochastic 2384 277.6  # b80-F31, large-function optimizer
 visibility_resolve_rt_water_terrain 1798 137.5  # b80-F31, large-function optimizer
 visibility_resolve_rt_water_stochastic 1542 81.1  # b90-R347, the lamps at the reflection's hit (was 1285 at b80-F31)

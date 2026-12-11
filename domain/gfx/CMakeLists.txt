@@ -189,11 +189,23 @@ endif()
 # same work with little and with much live state, for arithmetic, dependent reads and ray queries.
 # The bench opens a device, so its smoke run is a `gpu` test and takes the GPU lock per device as a
 # test does (the bench main does not set the switch; its environment here does), with no pipeline
-# cache, like every test.
+# cache, like every test. R290 adds the instruction kind, one module a step of its hot path's
+# footprint (occupancy_icache.slang says why its path is written in blocks), and the control that
+# caps occupancy by shared memory alone. The 4,096-copy step is built only on asking: slangc peaks
+# at 1.1 GB on it and the driver takes two minutes an entry to create its pipeline (bench.md,
+# "The occupancy reference loads").
+option(ENGINE_GFX_BENCH_ICACHE_4096 "Build the occupancy bench's 4,096-copy instruction step" OFF)
 engine_module_bench(NAME gfx SOURCES bench/occupancy_bench.cpp)
 if(TARGET engine_gfx_bench)
+  set(_gfx_bench_icache_large)
+  if(ENGINE_GFX_BENCH_ICACHE_4096)
+    set(_gfx_bench_icache_large bench/shaders/occupancy_icache_k4096.slang)
+    target_compile_definitions(engine_gfx_bench PRIVATE ENGINE_GFX_BENCH_ICACHE_4096=1)
+  endif()
   engine_shaders(NAME gfx_bench
-    SOURCES bench/shaders/occupancy_loads.slang bench/shaders/occupancy_rays.slang)
+    SOURCES bench/shaders/occupancy_loads.slang bench/shaders/occupancy_rays.slang
+            bench/shaders/occupancy_icache_k64.slang bench/shaders/occupancy_icache_k256.slang
+            bench/shaders/occupancy_icache_k1024.slang ${_gfx_bench_icache_large})
   target_link_libraries(engine_gfx_bench PRIVATE engine_shaders_gfx_bench)
   engine_test_waits_for_gpu(bench.gfx)
   if(TEST bench.gfx)
