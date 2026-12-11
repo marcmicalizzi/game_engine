@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R284",
+  "reason": "R284 part 1: a traced frame skips the visibility fill; the proof is in record_frame's comment and renderer.md's invariant",
+  "date": "2026-12-11",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.record_frame.lines": 6,
+    "page:docs/subsystems/renderer.md": 967
+  }
+}
