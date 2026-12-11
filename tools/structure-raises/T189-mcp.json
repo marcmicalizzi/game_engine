@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T189-mcp",
+  "reason": "T189 (engine-mcp): the workspace's files are written by rename, and where a relative path starts is the host's; two sentences in the engine-mcp section and the save_game row",
+  "date": "2026-12-11",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/apps.md": 906
+  }
+}
