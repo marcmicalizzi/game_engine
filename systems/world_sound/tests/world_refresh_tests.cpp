@@ -586,8 +586,9 @@ TEST_CASE("world refresh: a reopened stage starts clean") {
 
 TEST_CASE("world refresh: a stage stopped with a refresh in flight and opened again sounds") {
   // S127 (`open` starts a session clean) with S122's worker: the write fails at the stage's ninth
-  // tick, while the refresh gathered at the field's seventh is in flight, two ticks short of its
-  // apply (queued, on the worker, or written: whichever the race gives), so the stop settles it
+  // tick (60 / 8: gathers at ticks 1, 8, 15, each applied three on), while the eighth's refresh is
+  // in flight, two ticks short of its apply (queued, on the worker, or written: whichever the race
+  // gives), so the stop settles it
   // (`settle`: a queued one computed here, a running one waited for, a written one left).
   // The stage is closed and opened again over the same world with its job system kept: the first
   // refresh is started, its result applied at its tick, and frames are pulled again. Until S127
