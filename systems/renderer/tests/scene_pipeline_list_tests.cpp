@@ -152,7 +152,7 @@ TEST_CASE("renderer: a load creates its pipeline list, and none after the first 
 
   Vector<gfx::PipelineCreation> creations;
   gfx::pipeline_creations(device, creations);
-  const usize first = creations.size();  // the scene's own, before the renderer
+  const u32 first = creations.size();  // the scene's own, before the renderer
   SceneRenderer renderer;
   SceneRenderer::Desc rd;
   rd.width = k_width;
@@ -164,7 +164,7 @@ TEST_CASE("renderer: a load creates its pipeline list, and none after the first 
   creations.clear();
   gfx::pipeline_creations(device, creations);
   Vector<ScenePipeline> made;
-  for (usize i = first; i < creations.size(); ++i) {
+  for (u32 i = first; i < creations.size(); ++i) {
     const gfx::PipelineCreation& c = creations[i];
     if (c.shader == "alpha_coverage" || c.shader == "opacity_micromap_bake") continue;
     CHECK_MESSAGE(c.ok, c.shader << " " << c.entry);
@@ -174,7 +174,7 @@ TEST_CASE("renderer: a load creates its pipeline list, and none after the first 
   sort_list(made);
   sort_list(listed);
   CHECK(made.size() == listed.size());
-  for (usize i = 0; i < std::min(made.size(), listed.size()); ++i) {
+  for (u32 i = 0; i < std::min(made.size(), listed.size()); ++i) {
     CHECK_MESSAGE(made[i] == listed[i], "made " << made[i].shader << " " << made[i].entry
                                                 << ", listed " << listed[i].shader << " "
                                                 << listed[i].entry);
