@@ -676,6 +676,12 @@ struct Stats {
   // a tail's first bound, measured once, its redraws in `run_redraws`. A frame drawn in flight
   // hands back drops only past that point, so `run_drop_frames` above `run_redraws` says one did.
   u64 run_measured = 0;
+  // **Steps of the runs that waited** (F45; rt_capacity.h, `StepDeferral`): growths or shrinks the
+  // policy asked for with no run dropped that waited at least one frame for a frame already
+  // allocating or arriving, and of those the ones the window ran out on, taken on a frame that was
+  // neither. A frame drawn in flight that dropped while a step waited is in `run_drop_frames`.
+  u64 run_deferred = 0;
+  u64 run_deferred_late = 0;
   // The deformed-vertex pool's suballocation, one frame late like the visible counts and read the
   // same way — out of a host-visible copy of a device record, never from inside a frame.
   // `deform_overflow_*` is what the budget refused: those (instance, cluster) pairs drew their
@@ -1699,6 +1705,17 @@ class SceneRenderer {
   // first folded frame; the stride is its limit.
   RtCapacity run_policy_;
   bool run_policy_set_ = false;
+  // **A step that is headroom waits for a frame that allocates anyway** (F45; rt_capacity.h,
+  // `StepDeferral`): the step the policy asked for with no run dropped, and the frame thread's
+  // allocations and buffers, less a flight's bookkeeping, at the end of the last submission (the
+  // frame's start: a host's turn comes after it), which `step_runs` reads the frame's own against.
+  StepDeferral run_deferral_;
+  u64 run_mark_allocations_ = ~u64{0};
+  u64 run_mark_buffers_ = ~u64{0};
+  // The buffers a lay-out of the runs retires (four at most: the list, the vertex path's records,
+  // the pool's blocks and slots), kept so that a step allocates no list for them (F45).
+  Vector<gfx::BufferResource> runs_retired_;
+  void mark_run_frame() noexcept;  // the frame's start, for `step_runs`
   void step_runs(i64 now_ns);
   u32 first_runs() const noexcept;  // the runs' first bound for the scene (W156), 0 for the stride
   u64 submit_recorded(const FrameDesc& frame, std::string* error);  // one frame, as submitted

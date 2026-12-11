@@ -579,6 +579,7 @@ class GpuScene {
     bool after_carry_read = false;
   };
   bool prepare_tables(u32 slot, TableUpdate& out, std::string* error = nullptr);
+  bool tables_pending() const noexcept { return tables_changed_; }  // the next one writes (F45)
   // The mesh of instance `index`, prefix or tail; ~0 past the end and for a hole's null instance
   // (whose mesh is `null_mesh()`, one past the scene's). What a census or an id capture turns an
   // instance into, since `SceneData::instances` holds only the prefix.

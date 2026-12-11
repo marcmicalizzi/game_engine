@@ -952,6 +952,7 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   slot_terrain_bytes_.assign(desc.frames_in_flight, 0);
   slot_cpu_.assign(desc.frames_in_flight, FrameCpu{});
   slot_submit_ns_.assign(desc.frames_in_flight, i64{0});
+  runs_retired_.reserve(4);  // what a lay-out of the runs retires, at most (F45)
   slot_visibility_.assign(desc.frames_in_flight, -1.0f);
   constexpr gfx::BufferUsage k_address =
       gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
@@ -2121,6 +2122,8 @@ void SceneRenderer::destroy() noexcept {
   submitted_ = 0;
   rt_observed_ = false;
   run_policy_set_ = false;
+  run_deferral_.clear();
+  run_mark_allocations_ = run_mark_buffers_ = ~u64{0};
   recorded_ = 0;
   collected_ = 0;
   flags_dirty_ = true;
@@ -2147,6 +2150,7 @@ void SceneRenderer::reset_stats() noexcept {
     folded = ~u64{0};
   rt_observed_ = false;
   run_policy_set_ = false;
+  run_deferral_.clear();  // a step asked of the policy before goes with it (F45)
   sample_gpu_memory();  // a reset must not leave a summary with no memory figure at all
 }
 
@@ -3534,6 +3538,7 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
                     log::field("slowest_pass_ms", frame_cpu_.slowest_pass_ms),
                     log::field("submit_ms", frame_cpu_.submit_ms));
   }
+  mark_run_frame();  // the next frame starts here, for the runs' step (F45)
   return value;
 }
 

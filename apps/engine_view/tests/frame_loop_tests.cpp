@@ -756,15 +756,21 @@ TEST_CASE("frame loop: a streamed world's swaying trees round a standing camera 
 // other frame allocates or makes a buffer. **No worker decides which frame a tile lands in**: the
 // placements are built inside the frame's update (`world.placements.max_builds=0`), and an
 // offscreen frame waits for the ground's rebuild, so the flight is a function of its frames. **The
-// first flight's frames with nothing arrived are reported, not asserted** (roadmap F41, F43): the
-// renderer's own first-flight growth is not an arrival in the record and lands on a frame chosen by
-// timing — the ray-tracing chain's capacity step is chosen from a read-back two frames late (frame
-// 162 of the meadow's 1920x1080 walk, two frames after an arrival, whose three buffers were made on
-// the frame's thread by a path not known), and another three-buffer step whose cause is not known
-// landed on frame 7 in a release flight and on an arrival in a debug one. The world ring's lists,
-// which grew on such frames to the walk's high-water mark, are held by `world: a walk grows none of
-// the ring's lists past what configure reserved`; the ground's reserve (F28) and the tail
-// admission's (F41) fall on arrival frames and are held by the renderer's `world tiles: no
+// first flight's frames with nothing arrived are held at zero too** (roadmap F45, 2026-12-11): the
+// one per-frame path F43 left there, the visible list's runs laid out again by their policy with no
+// run dropped (three buffers and one allocation, frame 152 of a debug flight of the meadow's
+// 1920x1080 walk, inferred for frames 7 and 162 of a release one), now waits up to the policy's
+// `slope_frames` for a frame already allocating or arriving and makes no list for what it retires
+// (`StepDeferral`, renderer.md, "The frame loop allocates nothing"). At this case's size the runs
+// are not expected to step at all (they start at the pair stride, read here to be under one step
+// of 65,536 entries, and a first window of 240 frames would give it back, more than the run flies),
+// so the assertion holds what F41 and F43 reserved, and
+// the runs' step is held by `runs' step: headroom waits for a busy frame, at most the window, and a
+// drop does not` and the meadow's flights. The runs' block of the summary is reported, and no frame
+// of either flight may reach the picture with a pair dropped (`drop_frames` above `redraws`). The
+// world ring's lists, which grew on such frames to the walk's high-water mark, are held by `world: a
+// walk grows none of the ring's lists past what configure reserved`; the ground's reserve (F28) and
+// the tail admission's (F41) fall on arrival frames and are held by the renderer's `world tiles: no
 // hand-over grows a list on the frame's thread` and `tail budget: more blocks than any commit
 // before grow no list past the declared tiles`.
 TEST_CASE("frame loop: a walk over a sward on the world's tiles allocates only as tiles arrive" *
@@ -828,7 +834,7 @@ TEST_CASE("frame loop: a walk over a sward on the world's tiles allocates only a
       at_arrivals += repeat == 1 ? a : 0u;
       continue;
     }
-    // The first flight's: reported, not asserted (the comment above says why).
+    // The first flight's are held at zero since F45 (the comment above says why).
     (repeat == 0 ? first_outside : outside) += a;
     (repeat == 0 ? first_outside_buffers : outside_buffers) += b;
     if (a > 0 || b > 0) {
@@ -837,13 +843,21 @@ TEST_CASE("frame loop: a walk over a sward on the world's tiles allocates only a
             ": " + std::to_string(a) + " allocations, " + std::to_string(b) + " buffers";
     }
   }
-  MESSAGE("first flight (reported): " << arrivals[0] << " of " << frames
-                                      << " frames with an arrival; " << first_outside
-                                      << " allocations and " << first_outside_buffers
-                                      << " buffers outside them [" << first_listed << "]");
+  MESSAGE("first flight: " << arrivals[0] << " of " << frames << " frames with an arrival; "
+                           << first_outside << " allocations and " << first_outside_buffers
+                           << " buffers outside them [" << first_listed << "]");
   MESSAGE("second flight: " << arrivals[1] << " of " << frames << " frames with an arrival, "
                             << at_arrivals << " allocations in them; " << outside
                             << " allocations and " << outside_buffers << " buffers outside them");
+  // The runs' block over both flights and their warm-ups (`renderer::runs_summary`; F45).
+  const JsonValue* runs = flown.summary.find("runs");
+  REQUIRE_MESSAGE(runs != nullptr, "the summary has no runs block");
+  const u64 drop_frames = count(*runs, "drop_frames");
+  const u64 redraws = count(*runs, "redraws");
+  MESSAGE("runs: capacity " << count(*runs, "capacity") << ", " << count(*runs, "drops_total")
+                            << " entries dropped in " << drop_frames << " frames, " << redraws
+                            << " redrawn, " << count(*runs, "deferred") << " steps waited ("
+                            << count(*runs, "deferred_late") << " to the window's end)");
   CHECK(frames == k_frames);
   // The premise: tiles came and went in both flights, so the second is not a standing camera's.
   CHECK(arrivals[0] > 0);
@@ -853,6 +867,12 @@ TEST_CASE("frame loop: a walk over a sward on the world's tiles allocates only a
   CHECK(frames - arrivals[1] >= frames / 2);
   CHECK_MESSAGE(outside == 0, listed << '\n' << flown.allocation_sites);
   CHECK(outside_buffers == 0);
+  // F45: the first flight's too, and no frame reached the picture with a pair dropped (a dropping
+  // attempt that was not drawn again; renderer.md, "The visible list's runs are sized by the
+  // frame").
+  CHECK_MESSAGE(first_outside == 0, first_listed);
+  CHECK(first_outside_buffers == 0);
+  CHECK(drop_frames == redraws);
 }
 #endif  // ENGINE_VIEW_TESTS_FLORA
 #endif  // ENGINE_VIEW_WORLD
