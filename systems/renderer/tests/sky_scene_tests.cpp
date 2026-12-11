@@ -802,9 +802,10 @@ TEST_CASE("sky scene: the same frame meters the same exposure in fresh renderers
 // **The sky's tables follow their inputs** (R284; renderer.md): a frame whose block repeats the
 // last recording's records no view, aerial or frame table and draws from the ones already there,
 // and a frame that moves any one input — the eye's height, the exposure, the hour — records them
-// again. One renderer draws the frames in turn, each twice so the second is a repeat; every one is
-// held against a renderer that drew that frame alone, its colour to the byte and its meter to the
-// bit. A key that left an input out draws the previous frame's sky and fails here.
+// again. One renderer draws the first frame and then each frame twice, so the second is a repeat
+// and every moved frame follows the first; every one is held against a renderer that drew that
+// frame alone, its colour to the byte and its meter to the bit. A key that left an input out draws
+// the first frame's sky under the moved one and fails here.
 TEST_CASE("sky scene: a frame that repeats the sky's block draws what a fresh renderer draws") {
   Gpu gpu;
   if (!gpu.ok) {
@@ -846,6 +847,8 @@ TEST_CASE("sky scene: a frame that repeats the sky's block draws what a fresh re
   REQUIRE(held.renderer.sky().active());
   for (u32 i = 0; i < 4; ++i) {
     CAPTURE(names[i]);
+    // The first frame again, so that each moved frame follows the block it moves one input of.
+    (void)meter(held, base);
     const Metered drawn = meter(held, *frames[i]);
     const Metered repeated = meter(held, *frames[i]);
     Rig fresh;
