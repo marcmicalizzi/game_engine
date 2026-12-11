@@ -1,4 +1,4 @@
-# ADR-0088: A scene's pipelines are a function of what it declares, made whole before its first frame and never during play
+# ADR-0087: A scene's pipelines are a function of what it declares, made whole before its first frame and never during play
 
 - **Status:** Proposed
 - **Date:** 2026-12-11

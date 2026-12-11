@@ -1,6 +1,6 @@
 # Pipelines before the first frame: a scene's list, made from what its content declares (R374, a design, 2026-12-11)
 
-**Status: a design; nothing built or run.** The sources and every figure it rests on are on [the grounding page](pipeline-compile-grounding.md); the decision it asks the owner to accept is [ADR-0088](../adr/0088-a-scenes-pipelines-are-made-before-its-first-frame.md) (proposed). It is a page of its own rather than a section of [the resolve's cold compile](resolve-cold-compile.md) because its subject is every pipeline a scene makes and the load's order, of which the resolve is the largest case; that page keeps the resolve's own measurements.
+**Status: a design; nothing built or run.** The sources and every figure it rests on are on [the grounding page](pipeline-compile-grounding.md); the decision it asks the owner to accept is [ADR-0087](../adr/0087-a-scenes-pipelines-are-made-before-its-first-frame.md) (proposed). It is a page of its own rather than a section of [the resolve's cold compile](resolve-cold-compile.md) because its subject is every pipeline a scene makes and the load's order, of which the resolve is the largest case; that page keeps the resolve's own measurements.
 
 **The four targets** (the owner, 2026-12-10; their sources on [the grounding page](pipeline-compile-grounding.md#the-four-targets)): (1) a scene's whole list, cold from SPIR-V with empty caches, under 60 s on eight cores; (2) under 3 minutes on the six-core minimum machine; (3) no single pipeline over about 5 s; (4) a warm start under a second, and no pipeline ever created during play.
 
@@ -116,4 +116,4 @@
 3. **Target 3 against the frame**: if the water or the layered ground reaches 5 s only through passes that cost frame time, which wins? This page assumes the frame (R205's rule) until told.
 4. **A settings change during play** (shadows mode, classes, an HDR output) applied behind a cover while the new list compiles: acceptable, as a game applies a graphics option?
 5. **The minimum machine's run**: a salted cold list each week takes the i7-980 runner for minutes of its time; is that its use? Its list is its own tier's, not the RTX 5090's.
-6. **ADR-0088**, proposed: a scene's pipelines are a function of its declared facts, the device and its load settings, made whole before the first frame, and never in play.
+6. **ADR-0087**, proposed: a scene's pipelines are a function of its declared facts, the device and its load settings, made whole before the first frame, and never in play.
