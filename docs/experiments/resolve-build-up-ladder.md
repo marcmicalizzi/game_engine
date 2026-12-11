@@ -26,7 +26,7 @@ Batch 90's gated `engine-view` (main `c97b90c5c`), copied out of the tree. The f
 
 ## The card's counters at the two ends
 
-Two captures by `tools/gpu-pass-metrics.ps1 record -MetricsOnly -MetricSet gb20x-top`, thirty seconds each at one instant every 500 µs, the same pose and settings, 21:30 to 23:09 the same evening on the same quiet machine (27 GB free, others' CPU 11 %). The instruction columns were read by a scratch copy of the reader that names the set's instruction-fetch metrics; putting them in the tool is T341. Every figure is the median over a zone's instants and a share of its peak, as the set gives it.
+Two captures by `tools/gpu-pass-metrics.ps1 record -MetricsOnly -MetricSet gb20x-top`, thirty seconds each at one instant every 500 µs, the same pose and settings, 21:30 to 23:09 the same evening on the same quiet machine (27 GB free, others' CPU 11 %). The instruction columns are the requests the SMs' own instruction caches send on to the card's mid-level cache and the ones that miss there too ([bench](../subsystems/bench.md), T341, which put them in the reader the same night; these two were read by a scratch copy that named them first). They are a share of that cache's request throughput, not a hit rate of an SM's own cache. Every figure is the median over a zone's instants and a share of its peak, as the set gives it; the bandwidth beside it is the export's `[GB/s]` column, which holds figures near 1.4e10 and is read here as bytes a second.
 
 **The whole frame** (1,880 of 1,884 frames tied to the records within 0.41 ms):
 
