@@ -7331,10 +7331,14 @@ fade in.**
   `handoff_outside` drops a pair by its sphere; inside the band, and on an edge's zero side, a
   cluster can lie short of that test with every one of its parts collapsed by the pool pass, which
   the walked meadow's count put at 5.5 % of its cut. The cull pass's `field_pair_dropped` runs the
-  pool pass's own keep over the cluster's vertices — one function in `field_rest.slang`,
-  `field_part_kept`, which `field_vertex` calls too, at the frame's eye and the hand-off's clock,
-  which the renderer writes into the field block and the cull blocks alike — and leaves out a pair
-  none of whose parts it keeps (`gfx::CullParams::field_deform`, `field_motion`, `field_cut`). It
+  pool pass's keep over the cluster's vertices — `field_rest.slang`'s `field_part_kept`, which
+  `field_vertex` calls, asked through `field_part_kept_within`, at the frame's eye and the
+  hand-off's clock, which the renderer writes into the field block and the cull blocks alike — and
+  leaves out a pair none of whose parts it keeps (`gfx::CullParams::field_deform`, `field_motion`,
+  `field_cut`). The one source is compiled into two pipelines whose rounding may differ by a few
+  ulps, so the cull's keep has a slack towards keeping, sixteen times the bound on that difference
+  and scaled as it is (the derivation is at the function): it drops only parts clearly collapsed,
+  and the pool still decides every part of a pair it keeps. It
   is set on a camera view's blocks in a frame whose pool pass poses the field, never on a cascade's,
   which may draw an entry at rest. Every reader met such a pair as triangles of no area, so no
   picture changes; `SceneRenderer::field_cut(false)` draws the same frame without the cut, which is

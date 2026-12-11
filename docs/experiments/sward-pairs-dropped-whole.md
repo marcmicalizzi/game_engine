@@ -58,7 +58,7 @@ out a pair of a field instance the keep thins (a hand-off role, or a band the de
 edge thins) when the keep drops every part its cluster holds. A geometric test on the cluster's rest
 sphere was not taken: a cluster can hold a blade's upper vertices without its root, so the sphere
 does not bound the roots, and a sphere test needs a margin of the mesh's longest part, which the cull
-pass does not have. The test is the exact one, a loop over the cluster's vertices.
+pass does not have. The test is the keep itself, a loop over the cluster's vertices.
 
 **It is the pool pass's keep, not a copy of it.** The blade hash, the instance's seed, the order
 stream and the comparison with `handoff_keep` moved out of `deform.slang` into `field_rest.slang`
@@ -66,7 +66,26 @@ stream and the comparison with `handoff_keep` moved out of `deform.slang` into `
 the role-or-band test and `field_posed` for the record), which the pool pass already included and
 the cull pass now includes, and both passes call them. The pool pass computes the same operations
 in the same order as before, so its pictures move by nothing. What the cull pass hands the keep is
-what the pool pass hands it:
+what the pool pass hands it (the list below); what it does with the answer has a slack towards
+keeping, because the one source is two compiles.
+
+**The slack.** The keep's arithmetic is not `precise` (only `instance_from_eye` is), so the cull's
+pipeline and the pool's may contract or order it differently and round a part's keep a few ulps
+apart; a part whose order lay between the two would then be cut with its pair while the pool kept
+it, a blade gone for a frame. The cull therefore asks `field_part_kept_within`, a second entry
+beside `field_part_kept` (the pool's, unchanged, so no operation is added to its path), and keeps a
+part when it is kept within the slack. The bound, with e = 2^-24 and only the assumption that each
+operation is correctly rounded or fused: the root's position is three dots of three products plus
+`from_eye`, four operations a component, so two evaluations differ by at most 8e·S, S the sum of
+the terms' sizes (|rows|·|root| + |from_eye|, summed over the components); `length` adds at most
+10e·d, and S ≥ d, so the two distances lie within 18e·S. The rest of `handoff_keep` at a given
+distance (two divisions, the edge's `0.5 + (along - line)·2`, two products, each of a value at most
+1) lies within 32e between two evaluations. `handoff_keep` is monotone in the distance for every
+role, so the cull takes the larger of its keeps at d ∓ 16·18e·S and adds 16·32e: a sixteenfold
+margin on both, the distance's scaled as its error is (about 1 mm at 50 m of S), so it holds at any
+distance and for any band, a zero-width band's step included, which a slack on the keep alone would
+not cover. A pair dropped is then one whose every part is clearly collapsed; a pair kept is posed
+part by part by the pool, so the picture is the pool's either way.
 
 - **The eye.** The pool pass measures a root from `FloraFieldFrame::eye`; the cull pass from
   `CullParams::eye`. Both are the frame's origin, `gfx::frame_eye(frame_eye(frame.camera))`, written

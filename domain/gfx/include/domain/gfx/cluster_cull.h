@@ -407,8 +407,9 @@ struct CullParams {
   // **The pairs the keep drops whole** (G285; renderer.md, "The hand-off by distance";
   // cluster_cull.slang, `field_pair_dropped`): with `field_cut` 1, a pair of a field instance the
   // hand-off's keep thins (a role, or a band the density share or an edge thins) leaves the cut
-  // when the keep drops every part its cluster holds. The test is the pool pass's own keep
-  // (field_rest.slang, `field_part_kept`) over the cluster's vertices, reading the frame's deform
+  // when the keep drops every part its cluster holds. The test is the pool pass's keep with a
+  // slack towards keeping (field_rest.slang, `field_part_kept_within`: the two pipelines may round
+  // it a few ulps apart) over the cluster's vertices, reading the frame's deform
   // records (`field_deform`, the table the pool pass reads, `DeformDesc[]`) and the meshes' motion
   // records (`field_motion`, a u32 per scene vertex, part | fraction << 16), at `eye` and
   // `handoff_tick`, which are the field block's eye and clock. Such a pair is triangles of no area

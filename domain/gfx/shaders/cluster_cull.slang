@@ -680,12 +680,15 @@ void cull_pair(uint pair, bool vertex_draw) {
 // hand-off role or a thinned band) whose every part the pool pass would collapse to its root is
 // triangles of no area to every reader — the rasterizers, the ray path, the casters — so it leaves
 // the cut: no entry, no pool block, no cluster structure. The test is the pool pass's own keep
-// (field_rest.slang, `field_part_kept`), run over the cluster's vertices with what the pool pass
-// reads — the deform record and the motion records it reads, the frame's eye (`from_eye`, from
-// `CullParams::eye`, which is the field block's) and the hand-off's clock (`handoff_tick`, the
-// field block's `push.w`) — so it drops exactly the pairs the pool would collapse, in every view:
-// the root's distance is from the frame's eye, never this view's camera. A part whose record names
-// no part of the table stays at rest in the pool pass, so it keeps the pair. Not on a cascade's run,
+// with a slack towards keeping (field_rest.slang, `field_part_kept_within`), run over the
+// cluster's vertices with what the pool pass reads — the deform record and the motion records it
+// reads, the frame's eye (`from_eye`, from `CullParams::eye`, which is the field block's) and the
+// hand-off's clock (`handoff_tick`, the field block's `push.w`) — in every view: the root's
+// distance is from the frame's eye, never this view's camera. The two pipelines may round the keep
+// a few ulps apart, so a part within the slack of being kept keeps its pair, and the pool decides
+// it as it always did; a pair dropped here is one whose every part is clearly collapsed. A part
+// whose record names no part of the table stays at rest in the pool pass, so it keeps the pair.
+// Not on a cascade's run,
 // which may draw an entry at its rest pose (deform_alloc.slang, `entry_need`), every part shown;
 // the renderer sets `field_cut` on camera blocks only, and the test here says so again. One test
 // of the block's word and the instance's role and band for every other pair.
@@ -707,8 +710,8 @@ bool field_pair_dropped(CullParams* params, InstanceDesc instance, ClusterDesc c
     last = part;
     if (part >= deform.joint_count) return false;
     const float4 blade = ((float4*)deform.joints)[part];  // root xyz, length
-    if (field_part_kept(instance, from_eye, params->handoff_tick, blade,
-                        field_blade_hash(blade, seed))) {
+    if (field_part_kept_within(instance, from_eye, params->handoff_tick, blade,
+                               field_blade_hash(blade, seed))) {
       return false;
     }
   }
