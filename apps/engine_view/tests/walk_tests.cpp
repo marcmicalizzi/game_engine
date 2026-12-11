@@ -850,7 +850,10 @@ void ask_teleports(void* user, const view::FlySession& session, const input::Inp
 }
 
 // A session over the stair scene from 5 m over the floor, started walking, with `asked`'s teleports.
-void start_on_floor(view::FlySession& session, view::Walker& walker, GameTeleports& asked) {
+// `map` is the caller's and outlives the session: the session's input state keeps its address
+// (input.h `InputState::set_map`) and reads it every tick.
+void start_on_floor(view::FlySession& session, view::Walker& walker, GameTeleports& asked,
+                    const input::ActionMap& map) {
   view::SessionHeader header = walk_header();
   header.start.position = WorldPos{0.0, 5.0, 3.0};
   header.start.yaw = 0.0f;
@@ -860,7 +863,7 @@ void start_on_floor(view::FlySession& session, view::Walker& walker, GameTelepor
   asked.session = &session;
   session.set_tick_observer(&ask_teleports, &asked);
   std::string error;
-  REQUIRE_MESSAGE(session.start(view::default_fly_map(), header, &error), error);
+  REQUIRE_MESSAGE(session.start(map, header, &error), error);
 }
 
 }  // namespace
@@ -920,8 +923,9 @@ TEST_CASE("walk: with no terrain, a teleport over nothing keeps the view and is 
   asked.to[1] = WorldPos{0.0, 5.0, -6.8};
   asked.heading[1] = 0.5f;
   asked.pitch[1] = -0.3f;
+  const input::ActionMap map = view::default_fly_map();  // declared first: outlives the session
   view::FlySession session;
-  start_on_floor(session, walker, asked);
+  start_on_floor(session, walker, asked, map);
   REQUIRE(session.walking());
   const std::span<const input::RawEvent> no_events;
   u32 cursor = 0;
@@ -967,8 +971,9 @@ TEST_CASE("walk: with no terrain, a refused drop leaves no player, and the next 
   asked.to[0] = WorldPos{50.0, 5.0, 0.0};
   asked.tick[1] = 20;
   asked.to[1] = WorldPos{0.0, 5.0, 3.0};
+  const input::ActionMap map = view::default_fly_map();  // declared first: outlives the session
   view::FlySession session;
-  start_on_floor(session, walker, asked);
+  start_on_floor(session, walker, asked, map);
   REQUIRE(session.walking());
   const input::RawEvent presses[] = {key(5, k_key_f, true),  key(6, k_key_f, false),
                                      key(15, k_key_f, true), key(16, k_key_f, false),
