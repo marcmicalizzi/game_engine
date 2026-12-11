@@ -77,6 +77,10 @@ class Checkpoints {
   // this document's.
   static bool find(const io::Vfs& vfs, std::string_view dir, std::string_view id,
                    CheckpointInfo& out, std::string* error);
+  // `read` and `read_blobs` take `id` as `find` gives it: a full commit name (40 or 64 lowercase
+  // hexadecimal characters). Anything else is refused before git runs, since it would reach git as
+  // an option or a revision expression (roadmap F35).
+  //
   // The manifest and layers the checkpoint holds, read from the commit and checked as a load checks
   // them (each file canonical JSON of its schema type, a tile's records in its tile).
   static bool read(const io::Vfs& vfs, std::string_view dir, std::string_view id,
@@ -86,6 +90,13 @@ class Checkpoints {
   static bool read_blobs(const io::Vfs& vfs, std::string_view dir, std::string_view id,
                          std::span<const std::string> names,
                          Vector<std::pair<std::string, std::string>>& out, std::string* error);
+
+  // The regular files of a tar stream as `git archive --format=tar` writes it, appended to `files`
+  // as (path, bytes) pairs; every other kind of entry is skipped. What `read` and `read_blobs` read
+  // a commit through, public so the cases can hand it bytes no git writes: an entry whose size runs
+  // past the stream's end is refused with a sentence, whatever its size field says (roadmap F35).
+  static bool parse_archive(std::string_view tar,
+                            Vector<std::pair<std::string, std::string>>& files, std::string* error);
 };
 
 }  // namespace engine::doc

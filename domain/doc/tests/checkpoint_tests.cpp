@@ -294,3 +294,102 @@ TEST_CASE("checkpoints: refused on a document with unsaved changes, and without 
   CHECK(error.find("not saved") != std::string::npos);
   CHECK_FALSE(Checkpoints::initialized(vfs, dir));
 }
+
+namespace {
+
+// One ustar header block for an entry `name` of kind `type` whose size field says `size`, written
+// in the base-256 form tar uses past eleven octal digits, so any 64-bit size can be said. Nothing
+// of the header but the name, the size, the kind and the magic is read (checkpoint.cpp, `parse_tar`).
+std::string tar_header(const std::string& name, u64 size, char type = '0') {
+  std::string h(512, '\0');
+  h.replace(0, name.size(), name);  // every name here is shorter than the field's 100 bytes
+  h[124] = static_cast<char>(0x80);
+  for (usize i = 0; i < 8; ++i)
+    h[128 + i] = static_cast<char>((size >> (8 * (7 - i))) & 0xffu);
+  h[156] = type;
+  h.replace(257, 5, "ustar");
+  return h;
+}
+
+// `body` and the zeros that pad it to a whole block.
+std::string tar_body(const std::string& body) {
+  return body + std::string((512 - body.size() % 512) % 512, '\0');
+}
+
+}  // namespace
+
+// Roadmap F35: an entry's size near 2^64 wrapped the archive's bound check, and its step to the next
+// header brought the reader back to the same header for ever. The bytes are built here, since no git
+// writes them; the loop itself is shown by its arithmetic, never run.
+TEST_CASE("checkpoints: an archive entry's size is held to what is left of the stream") {
+  // Two files as `git archive` writes them: read back by name, byte for byte.
+  const std::string second(600, 's');
+  const std::string well = tar_header("manifest.json", 5) + tar_body("hello") +
+                           tar_header("layers/base.json", second.size()) + tar_body(second) +
+                           std::string(1024, '\0');
+  Vector<std::pair<std::string, std::string>> files;
+  std::string error;
+  REQUIRE_MESSAGE(Checkpoints::parse_archive(well, files, &error), error);
+  REQUIRE(files.size() == 2);
+  CHECK(files[0].first == "manifest.json");
+  CHECK(files[0].second == "hello");
+  CHECK(files[1].first == "layers/base.json");
+  CHECK(files[1].second == second);
+
+  // The size 2^64 - 512, after its header (`at` = 512). Before F35 the bound was `at + size >
+  // tar.size()`, which wraps to zero and passes, and the step `(size + 511) / 512 * 512` took `at`
+  // back to zero: the same header again.
+  u64 huge = ~u64{0};
+  huge -= 511;
+  const u64 at = 512;
+  CHECK(at + huge == u64{0});
+  CHECK(at + (huge + 511) / 512 * 512 == u64{0});
+  const std::string hostile = tar_header("manifest.json", huge) + std::string(1024, '\0');
+  files.clear();
+  CHECK_FALSE(Checkpoints::parse_archive(hostile, files, &error));
+  CHECK(error.find("truncated") != std::string::npos);
+  CHECK(files.empty());
+
+  // One byte more than the stream holds is refused; exactly what it holds is read.
+  const std::string past = tar_header("a.json", 513) + std::string(512, 'x');
+  CHECK_FALSE(Checkpoints::parse_archive(past, files, &error));
+  const std::string exact = tar_header("a.json", 512) + std::string(512, 'x');
+  files.clear();
+  REQUIRE_MESSAGE(Checkpoints::parse_archive(exact, files, &error), error);
+  REQUIRE(files.size() == 1);
+  CHECK(files[0].second == std::string(512, 'x'));
+}
+
+// Roadmap F35: `read` and `read_blobs` handed their `id` to git as it came, so a revision expression
+// read a tree no checkpoint names and a leading `--` was one of git's options.
+TEST_CASE("checkpoints: read only by a full commit name") {
+  if (!have_git()) return;
+  TempDir tmp("engine_doc_checkpoint_name");
+  io::Vfs vfs;
+  REQUIRE(vfs.mount("docs", tmp.path(), /*writable=*/true) == io::Status::Ok);
+  const std::string dir = "docs://world";
+  std::string error;
+  Document doc;
+  DocumentManifest manifest;
+  REQUIRE(DocumentStore::create(vfs, dir, "World", doc, manifest, &error));
+  CheckpointInfo taken;
+  REQUIRE_MESSAGE(Checkpoints::take(vfs, dir, doc, manifest, "one", who("ann", ""), taken, &error),
+                  error);
+
+  CheckpointState state;
+  REQUIRE_MESSAGE(Checkpoints::read(vfs, dir, taken.id, state, &error), error);
+  // `HEAD` names that same commit to git, and was read before F35.
+  CHECK_FALSE(Checkpoints::read(vfs, dir, "HEAD", state, &error));
+  CHECK(error.find("full commit name") != std::string::npos);
+  CHECK_FALSE(Checkpoints::read(vfs, dir, taken.id.substr(0, 10), state, &error));
+  CHECK_FALSE(Checkpoints::read(vfs, dir, "--output=" + tmp.file("written.tar"), state, &error));
+  CHECK_FALSE(Checkpoints::read(vfs, dir, taken.id + "^", state, &error));
+  CHECK_FALSE(vfs.exists("docs://written.tar"));  // git never ran to write it
+
+  const std::string names[] = {BlobStore::name_of("anything")};
+  Vector<std::pair<std::string, std::string>> blobs;
+  CHECK_FALSE(Checkpoints::read_blobs(vfs, dir, "HEAD", names, blobs, &error));
+  CHECK(error.find("full commit name") != std::string::npos);
+  REQUIRE_MESSAGE(Checkpoints::read_blobs(vfs, dir, taken.id, names, blobs, &error), error);
+  CHECK(blobs.empty());
+}
