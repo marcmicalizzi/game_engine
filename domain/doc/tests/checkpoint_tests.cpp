@@ -3,8 +3,9 @@
 // their attribution and journal positions, found by an abbreviated name and refused for a name that
 // is not one of this document's, and read back — a single-file layer and a tile-partitioned one —
 // record for record as they were saved, with a blob the checkpoint holds read back by name after
-// the store collected it. A machine with no git skips every case, saying so; `ENGINE_GIT` naming
-// nothing runnable is the unavailable path.
+// the store collected it. A machine with no git skips every case that needs it, saying so (the tar
+// reader's case hands it bytes and runs everywhere); `ENGINE_GIT` naming nothing runnable is the
+// unavailable path.
 #include <core/platform/process.h>
 #include <core/schema/json_reflect.h>
 #include <domain/doc/blob_store.h>
