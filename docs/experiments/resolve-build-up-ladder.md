@@ -58,3 +58,120 @@ What the two say together: **instruction traffic follows the size of the shader 
 ## Reading these numbers on other hardware
 
 One card, the development desktop's, which is near the top of what the engine will run on. The register cap and the instruction store are the card's; the fixed 37 s is this driver and this processor. The ordering of the findings should carry (a fold at the driver does not shorten a compile; a large shader asks more of the instruction path than a small one); the figures do not.
+
+## The compile's seconds by term
+
+R382, batch 92 (2026-12-11, read from logs; nothing flown). **What it asks.** The target is no pipeline over about 5 s cold at the driver, from SPIR-V ([the design](pipelines-before-the-first-frame.md)). R373 found the pixel class the wrong cut for that ([a class in a module of its own](resolve-in-passes.md#a-class-in-a-module-of-its-own)): the ground by its own module compiles in 17.0 s against 17.5 by the constant. So which cut does reach 5 s? Every rung above created its resolve pipeline cold, and the creations were logged (`pipeline created shader=... spirv_bytes=... ms=... from_cache=...`). This section reads them for seconds, beside R373's contained creations and two earlier cold loads of the forest, and asks what the seconds follow.
+
+### What each number is
+
+| Source | What was read | Conditions | Kind |
+|---|---|---|---|
+| The ladder's 27 flights (2026-12-10) | each flight's `err.log`, `command.txt` and summary | the forest staging loading at 3840 × 2160; one module of 6,782,888 bytes of SPIR-V folded by the diagnose word; the resolve made by the early compile's worker while the load ran; the driver's statistics on in 25 flights; the driver's disk cache as the machine had it. **The resolve was cold** (`from_cache=false`) in the 23 rungs that changed the word. In each of those it was the only cold creation of its process. 53 creations from the engine's cache were made beside it in 17 rungs, and none in the other 6 (the floor and five one-term rungs). The four flights of word 0 found it in the engine's cache (0.06 to 0.25 s). | **an upper bound**: a staging load beside it |
+| R373's ten `A` flights (2026-12-11, 04:00 to 04:49) | `state.txt`, each flight's summary (the creations with the driver's statistics) | the village and `wind-street`, 640 × 360; one batch thread; the engine's cache off and the driver's disk cache in an empty directory of the run's own; statistics on; the class pipelines made one after another with none beside them; 33.7 to 35.6 GB free, the CPU at 5 to 24 % | **a cost** |
+| R373's three `T` flights | the same | the village, all cold, the batch at its default width, statistics off; 50 cold creations beside the one-draw resolve in `T-v-one` | a cost with others compiling beside it: the control |
+| The staging loads `A` and `S-on-0` of 2026-12-01 | `err.log`, `command.txt` | the forest staging loading at 4K; the module of that day, 7,072,488 bytes; statistics off; the engine's cache missed | an upper bound |
+
+Only costs are fitted below. The ladder is set beside the fit and never mixed into it.
+
+**The creations.** The ladder's cold rungs, every one from the same 6,782,888 bytes of SPIR-V. B is the fragment stage's driver binary, as the driver reports it. The fit is the next subsection's.
+
+| Rung (word) | B, MB | Registers | Seconds logged | Beside it (cached) | The fit |
+|---|---:|---:|---:|---:|---:|
+| C0-floor (123111) | 0.142 | 89 | 36.9 | 0 | 21.5 |
+| A-hits (123107) | 0.142 | 89 | 39.9 | 0 | 21.5 |
+| A-sky (57575) | 0.155 | 96 | 42.1 | 53 | 21.7 |
+| A-foliage (106727) | 0.155 | 96 | 42.6 | 0 | 21.7 |
+| A-sun (123110) | 0.168 | 96 | 39.6 | 0 | 21.8 |
+| A-bounce (90343) | 0.215 | 96 | 37.7 | 0 | 22.4 |
+| A-tex (123079) | 0.231 | 128 | 39.2 | 0 | 22.7 |
+| C2-ground (114887) | 0.751 | 168 | 48.2 | 53 | 32.5 |
+| C3 to C8 (49351 to 132) | 0.766 to 0.892 | 168 | 50.6 to 54.6 | 53 | 32.9 to 35.9 |
+| C9-nowat (128) | 0.892 | 168 | 51.3 | 53 | 35.9 |
+| A-water (122983) | 4.376 | 168 | 187.0 | 53 | 164.5 |
+| A-watray (122979) | 4.707 | 168 | 207.5 | 53 | 180.0 |
+| S-tex, S-sun, S-ground, S-hits (32, 1, 8192, 4) | 5.338 to 5.553 | 168 | 261.5 to 284.2 | 53 | 210.7 to 221.5 |
+| S-bounce, S-sky (32768, 65536) | 5.906, 5.912 | 168 | 310.8, 319.1 | 53 | 239.7, 240.0 |
+
+R373's costs. Each value is the median of the runs. The class pipelines of a form are named by their binary, because the summary does not name the class.
+
+| Module handed to the driver | SPIR-V, MB | B, MB | Seconds (runs) |
+|---|---:|---:|---|
+| `rt_terrain_stochastic` (the village), the one draw | 1.298 | 0.891 | 18.55 (18.3 to 19.9, six) |
+| the same, the ground by the constant | 1.298 | 0.830 | 17.49 (16.9 to 18.2, three) |
+| the same, the three mesh classes | 1.298 | 0.321 to 0.330 | 4.87 to 5.07 (4.7 to 5.6, six each) |
+| the same, the sky by the constant | 1.298 | 0.064 | 2.34 (three) |
+| its ground module | 1.277 | 0.830 | 17.01 (16.9 to 18.0, three) |
+| its sky module | 0.107 | (the sky's) | 0.49 (three) |
+| `rt_water` (`wind-street`), the one draw | 4.632 | 2.921 | 91.3 (88.3 to 95.6, four) |
+| the same, its six surface classes | 4.632 | 1.081 to 1.247 | 32.4 to 34.5 (30.4 to 37.9) |
+| the same, the sky by the constant | 4.632 | 0.516 | 18.56 (two) |
+| its ground module | 3.946 | 1.125 | 30.2 (two) |
+| its sky module | 0.784 | 0.517 | 7.56 (two) |
+
+### Seconds against bytes
+
+**The fit.** Over R373's eighteen contained points (a grid over both exponents, the two weights by least squares on relative error):
+
+t ≈ 1.15 · S^1.5 + 18.3 · B^1.4 seconds,
+
+where S is the SPIR-V handed to the driver and B is the fragment binary it made, both in MB. The relative error is 7.4 % rms, and no point is off by more than about 11 %. The exponents trade against each other: B at 1.3 to 1.5 (with S at 1.65 to 1.3) stays within 1.3 points of the best. B at 1.0 is three times worse (24 % rms), and so is B at 2.0 (21 %). **Both terms are superlinear.** The first is the driver digesting the module whatever it keeps: it is why the floor still cost 37 s in the ladder, and why a sky's pipeline drops from 18.6 s to 7.6 s on `wind-street` when the module shrinks and the program does not. The second is compiling what is left. R290's runaway grew about as the square of its module, but that was straight-line code, one copy repeated. The resolve's programs grow at about the power 1.4 of their binary.
+
+**Size, not particular terms.** The village and `wind-street` points lie on one surface whichever class or variant made them, within the fit's error. In the ladder the seconds rise with B and nothing else: the floor and every one-term rung (B 0.14 to 0.23 MB) read 37 to 43 s, with no term apart from the others, and A-hits reads 3 s over the floor with the same program. The land's cumulative rungs (0.75 to 0.89 MB) read 48 to 55 s; the water and the near-wholes, 187 to 319 s, in the order of their binaries within about 12 s. A term costs what it adds to the program, at the power 1.4.
+
+**The ladder against the fit** reads 1.14 to 1.97 times over it. The excess is about 15 s at every small rung and 22 to 79 s at the large ones. Two things could be that 15 s: the staging load running beside the compile, or the digestion of a 6.8 MB module growing faster than the fit, whose largest module is 4.6 MB. The logs cannot separate them. Nothing the design proposes hands the driver a module that size.
+
+**Statistics are not why the ladder's large rungs are long.** The two loads of 2026-12-01, statistics off, created the forest's whole resolve cold in **352.1 and 333.6 s**. On the village, `T-v-one` (statistics off, 50 cold creations beside it) took 18.9 s against 18.3 to 19.9 alone with statistics on. The "about 95 s without statistics" in this page's conditions and on [the grounding page](pipeline-compile-grounding.md) comes from no run folder read here; the two that exist say five and a half minutes. The night's flight below has a pair that settles it.
+
+### Which terms carry the seconds
+
+A term's binary on the bare floor (its rung less the floor, or for the ground, less textures) against the binary the whole loses with it (the whole, 5.944 MB, less its `S` rung). Seconds by the fit's B term: the first column what the term adds to the floor's compile, the second what it carries of the whole's.
+
+| Term (bit) | On the floor | Out of the whole | Ratio | Seconds on the floor | Seconds in the whole |
+|---|---:|---:|---:|---:|---:|
+| the water tier (128) | 4.234 MB | 5.052 MB | 1.2 | 143 | 206 |
+| textures (32) | 0.089 | 0.606 | 6.8 | 1.2 | 31 |
+| the sun's ray (1) | 0.026 | 0.547 | 21 | 0.3 | 28 |
+| the layered ground (8192) | 0.520 | 0.518 | 1.0 | 9.9 | 27 |
+| every ray (4) | 0 (no water to reach) | 0.392 | | 0 | 20 |
+| the bounce's read (32768) | 0.073 | 0.039 | 0.5 | 0.9 | 2 |
+| the sky's terms (65536) | 0.013 | 0.033 | 2.4 | 0.2 | 2 |
+| foliage (16384) | 0.013 | not flown | | 0.2 | |
+
+- **The water tier carries the compile**: 85 % of the whole's binary, and about 206 s of the 221 s the fit's program term gives the whole. Alone on a floor with no ray and no texture it is still 4.4 MB of binary: 187 s logged and about 165 s by the fit (145 of it the program's). That is the tier's own code, not its rays.
+- **Water multiplies what it contains.** The sun's ray adds 0.026 MB to the floor and takes 0.547 MB out of the whole, 21 times as much; textures take 6.8 times their floor's share. The tier shades the land's terms again at its own places (R205's copies). The layered ground does not multiply: the same 0.52 MB on the floor and in the whole.
+- **The land's own terms are small but for the ground.** Everything on the land but the ground (C8 less the ground's share) is about 0.37 MB. The layered ground adds 0.52 MB to that, and takes the registers to the cap.
+
+### What a 5 s pipeline holds, and the variants that would get there
+
+By the fit, a module of its own (SPIR-V about 1.46 times its binary, the village's ratio) compiles in 5 s at **about 0.37 MB of fragment binary, from about 0.54 MB of SPIR-V**. Folded at the driver from the village's 1.3 MB module the line is about 0.29 MB. From `wind-street`'s 4.6 MB module nothing passes: the digestion alone is 11.5 s. A specialization constant can stay a switch only inside a module of about 1.5 MB or less.
+
+| Variant (what its facts fold out) | B, MB | Seconds, own module | Measured | How sure |
+|---|---:|---:|---|---|
+| the sky, no water tier | 0.064 | 0.4 | 0.49 (village module) | measured |
+| the sky of a scene with water, the wet ground's and the open sea's gates folded out (R296) | about 0.06 | about 0.5 | 7.1 to 8.0 with the gates | high: it is the program above |
+| a land surface with no layered ground and no water: the village's rigid, masked and deformed classes | 0.32 to 0.33 | 4.0 to 4.2 | 4.7 to 5.3 through the 1.3 MB module | medium: under the line by about a second, within the fit's error of it |
+| the same on the forest (foliage, the bounce, the sun, the lights loop) | about 0.37 (C8 less the ground) | about 5.0 | not flown | low: on the line, and the ladder's rungs are upper bounds |
+| the layered ground's class | 0.75 to 0.83 | 13.5 to 15.6 | 17.0 (village module) | measured: over by 3.4 times |
+| the water tier alone, no ray, no texture | 4.38 | about 160 | 187 (ladder, upper bound) | high that it is far over |
+| the water with its reflected hit shaded in a pass of its own (R380) | the tier less at most the rays' 0.39 | over 100 | not flown | high that it stays over |
+
+**What a variant has to be split by.** The sky and the land surfaces reach 5 s by facts a scene declares: no water tier (or its gates folded out where a class cannot meet water) and no layered ground. The layered ground does not. It is one fact, and its own 0.52 MB on a base of 0.27 to 0.33 MB would have to fall to under about 0.1 MB a piece. So the ground leaves the pixel's program (a pass of its own whose output the land's module reads), or splits along five or more of its own parts. The ladder holds the ground as one bit, so neither split is sized here: roadmap R384. The water tier is twelve times the line with no ray and no texture in it. No declared fact divides it. R380's reflected hit in a pass returns at most the rays' 0.39 MB of the tier's 5 MB. The tier divides first by R319's three parts (the water's own pixels, the wet ground, the open sea's test), which the ladder added at 21:35 and never flew, and then by what the largest part holds.
+
+### What the data cannot say, and the night's flight that would
+
+The logs cannot say how the water tier's 4.2 MB divides among its parts, what the land surfaces cost as a fold on the forest's own terms, or whether the statistics lengthen a creation. The flight that would says all three at once. It is a chain of contained creations, one engine-view process each, on batch 91's gated release binary (copied out by the gate), in the conditions of R373's `A`: 640 × 360; the engine's cache off; the driver's disk cache in an empty directory of the run's own; one batch thread; statistics on; the one draw (`renderer.resolve.classes=off`) folded by a diagnose word.
+
+- **On the village**, each of these alone on the floor: the floor, the sky, the sun, the bounce, textures, and textures with the ground; then everything but the ground; then the whole, with statistics and without.
+- **On `wind-street`**: the floor; everything but water; R319's three parts each alone on the floor; the tier alone, and with its rays; R325's reflection not traced, and its hit a constant; then the whole, with statistics and without.
+
+The order is smallest program first. Each creation runs under a timeout of three times its prediction (abandoned, never killed, and the chain stopped). Each flight's prediction is scaled by what the ones before it measured. A scene's first flight fills the chain's own derived-data root and is not a point. About 20 to 30 minutes on the card (the two first loads build their content) in about 75 minutes of wall, with two minutes between flights.
+
+What each outcome would mean:
+
+- The village's one-term rungs at 2 to 4 s and everything but the ground at or under about 6 s (folded) puts a land module under 5 s. R379 builds those. Over 7 s, the forest's land needs its lights split too.
+- The ground's rung at 14 to 17 s holds the ground's 10 s. R384 sizes its parts.
+- R319's three parts' binaries say which part of the water to divide. If the wet ground alone is over about 0.3 MB, the wet class cannot meet 5 s either.
+- R325's two rungs against the whole say what R380's pass returns. The prediction is under a tenth of the 91 s.
+- The two pairs without statistics settle the 95 s. Within a tenth, the ladder's seconds stand as read here. Three times quicker, every creation read with statistics on is that much long, this section's fit included.
+- Each point's measured seconds against the fit with its measured binary: within 15 %, the fit stands; otherwise it is fitted again with the new points.
