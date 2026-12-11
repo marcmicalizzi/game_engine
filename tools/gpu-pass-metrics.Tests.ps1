@@ -196,7 +196,10 @@ try {
   # 40, 20 and 1 (cull, trace, resolve, accumulate, between), its tag hits twice that and misses 1, the
   # L2's hit rates 90 and 85, the RT core 60 in trace and 0 elsewhere, the pixel registers 50 in the
   # resolve and 0 elsewhere.
-  function New-Starts([string]$name, [double]$Skew = 0, [switch]$Uncalibrated, [switch]$Labels, [switch]$Top) {
+  # -Inst (T341, with -Top): the GCC's instruction columns as two forest captures of 2026-12-10
+  # exported them: requests 20 % (cull, trace, between) and 40 % (resolve, accumulate), misses 2 and
+  # 10 %, the GB/s forms 100 times the shares (so the miss share is 10 % and 25 %), constant hit 90.
+  function New-Starts([string]$name, [double]$Skew = 0, [switch]$Uncalibrated, [switch]$Labels, [switch]$Top, [switch]$Inst) {
     $d = Join-Path $root $name; New-Item -ItemType Directory -Force $d | Out-Null
     $S = 5000000000000
     $rows = [System.Collections.Generic.List[string]]::new()
@@ -205,6 +208,10 @@ try {
         16 = 'Sync CS SM Warps [Occupancy %]'; 17 = 'Async CS SM Warps [Occupancy %]'; 19 = 'VRAM Read Bandwidth [Throughput %]'; 20 = 'VRAM Write Bandwidth [Throughput %]'
         30 = 'L1TEX Local+Global Data-Stage Throughput [Throughput %]'; 31 = 'L1TEX Tag-Stage Bandwidth (hit) [Throughput %]'; 32 = 'L1TEX Tag-Stage Bandwidth (miss) [Throughput %]'
         33 = 'VidL2 Sector Hit-Rate from L1TEX Reads [Ratio %]'; 34 = 'VidL2 Sector Hit-Rate [Ratio %]'; 35 = 'RTCORE Throughput [Throughput %]'; 36 = 'Pixel Register Allocation [Occupancy %]' } } else { $metricNames }
+    # (Int keys of an ordered table index by position, so the copy is built with Add.)
+    if ($Inst) { $copy = [ordered]@{}; foreach ($kv in $setNames.GetEnumerator()) { $copy.Add($kv.Key, $kv.Value) }; $setNames = $copy
+      $setNames.Add(40, 'GCC Inst Bandwidth [Throughput %]'); $setNames.Add(41, 'GCC Inst Bandwidth [GB/s]'); $setNames.Add(42, 'GCC Inst Miss Bandwidth [Throughput %]')
+      $setNames.Add(43, 'GCC Inst Miss Bandwidth [GB/s]'); $setNames.Add(44, 'GCC Constant Hit-Rate [Ratio %]') }
     foreach ($kv in $setNames.GetEnumerator()) { $rows.Add(('{{"metricId":{0},"metricName":"{1}","sourceId":{2},"table":"TARGET_INFO_GPU_METRICS","typeId":{2},"typeName":""}}' -f $kv.Key, $kv.Value, $type)) }
     $rows.Add('{"metricId":6,"metricName":"GR Active [Throughput %]","sourceId":281479271677952,"table":"TARGET_INFO_GPU_METRICS","typeId":281479271677952,"typeName":""}')
     for ($k = 0; $k -le 60; $k++) {
@@ -215,6 +222,10 @@ try {
       if ($Top) {
         $values = @($values | Where-Object { $_[0] -ne 7 }) + @(@(17, 3), @(30, $v[4]), @(31, (2 * $v[4])), @(32, 1), @(33, 90), @(34, 85),
           @(35, $(if ($l -ge 2 -and $l -lt 6 -and $k -lt 60) { 60 } else { 0 })), @(36, $(if ($l -ge 6 -and $l -lt 16 -and $k -lt 60) { 50 } else { 0 })))
+      }
+      if ($Inst) {
+        $big = $l -ge 6 -and $l -lt 19 -and $k -lt 60; $q = if ($big) { 40 } else { 20 }; $m = if ($big) { 10 } else { 2 }
+        $values = @($values) + @(@(40, $q), @(41, (100 * $q)), @(42, $m), @(43, (100 * $m)), @(44, 90))
       }
       foreach ($m in $values) {
         $rows.Add(('{{"metricId":{0},"rawTimestamp":{1},"table":"GPU_METRICS","timestamp":{1},"typeId":{2},"value":{3}.0}}' -f $m[0], $t, $type, $m[1]))
@@ -333,6 +344,37 @@ try {
     $res.memory.'L1 local+global' -eq 40 -and $res.memory.'pixel registers' -eq 50 -and $res.warps.p50 -eq 23 -and $res.compute -eq 3 -and $null -eq $res.sms_active -and
       ($r.lines | Where-Object { $_ -eq 'zone | GR Active [Throughput %]' }).Count -eq 1
   }
+  # T341: a top-level capture without the GCC's names reads as before it: the set line ends at the
+  # memory columns, no instruction table, no `inst` in a zone; nor does the general set grow one.
+  Test-That 'top set without the GCC''s names: no instruction columns, the set line and the zones as before (T341)' {
+    $r.lines[0] -eq 'metric set: gb20x-top (GB20x''s top-level overview): 6 of the reader''s 8 columns, 7 of its 7 memory columns' -and $r.text -notmatch 'Instruction traffic' -and
+      @($o.zones | Where-Object { $_.PSObject.Properties['inst'] }).Count -eq 0
+  }
+  $zj = Join-Path (Join-Path $root 'starts') 'occupancy-t341.json'
+  $r = Invoke-Read (Join-Path $root 'starts') @('-SampleAt', 'mid', '-ZonesJson', $zj)
+  Test-That 'the general set: no instruction columns either (T341)' {
+    $r.lines[0] -eq 'metric set: gb20x (GB20x''s general set): 7 of the reader''s 8 columns' -and $r.text -notmatch 'Instruction traffic' -and
+      @((Get-Content -LiteralPath $zj -Raw | ConvertFrom-Json).zones | Where-Object { $_.PSObject.Properties['inst'] }).Count -eq 0
+  }
+  # T341: the GCC's instruction columns, under the names the export gives them, by zone; the miss
+  # share misses over requests (25 % where requests are 4000 GB/s and misses 1000, 10 % elsewhere).
+  $zj = Join-Path (Join-Path $root 'starts-inst') 'occupancy.json'
+  $r = Invoke-Read (New-Starts 'starts-inst' -Top -Inst) @('-SampleAt', 'mid', '-ZonesJson', $zj)
+  $o = Get-Content -LiteralPath $zj -Raw | ConvertFrom-Json
+  Test-That 'top set with the GCC''s names: the five found and named in the set line (T341)' {
+    $r.code -eq 0 -and $r.lines[0] -eq 'metric set: gb20x-top (GB20x''s top-level overview): 6 of the reader''s 8 columns, 7 of its 7 memory columns, 5 of its 5 instruction columns (GCC Inst Bandwidth [Throughput %]; GCC Inst Miss Bandwidth [Throughput %]; GCC Inst Bandwidth [GB/s]; GCC Inst Miss Bandwidth [GB/s]; GCC Constant Hit-Rate [Ratio %])'
+  } { $r.lines[0] }
+  Test-That 'top set: the instruction columns by zone, the miss share beside them (T341)' {
+    $r.text -match 'zone \| inst requests % \| inst misses % \| inst requests GB/s \| inst misses GB/s \| constant hit \| inst miss share' -and
+      ($r.lines | Where-Object { $_ -eq 'resolve | 40 | 10 | 4000 | 1000 | 90 | 25.0' }).Count -eq 1 -and ($r.lines | Where-Object { $_ -eq 'trace | 20 | 2 | 2000 | 200 | 90 | 10.0' }).Count -eq 1 -and
+      ($r.lines | Where-Object { $_ -eq 'accumulate | 40 | 10 | 4000 | 1000 | 90 | 25.0' }).Count -eq 1
+  } { $r.lines | Where-Object { $_ -like 'resolve | *' -or $_ -like 'trace | *' } }
+  Test-That 'top set: the instruction figures a zone''s added `inst` in -ZonesJson, every other field where it was, and not among the other rates (T341)' {
+    $res = @($o.zones | Where-Object { $_.zone -eq 'resolve' })[0]; $tr = @($o.zones | Where-Object { $_.zone -eq 'trace' })[0]
+    $res.inst.'inst requests %' -eq 40 -and $res.inst.'inst misses GB/s' -eq 1000 -and $res.inst.'constant hit' -eq 90 -and $res.inst.'inst miss share' -eq 25 -and $tr.inst.'inst miss share' -eq 10 -and
+      (@($res.PSObject.Properties.Name) -join ',') -eq 'zone,ms,share_pct,instants,issue,warps,pixel,compute,vtg,sms_active,dram_read,dram_write,memory,inst' -and
+      $res.memory.'L1 local+global' -eq 40 -and $r.text -notmatch 'zone \| .*GCC Inst'
+  } { (Get-Content -LiteralPath $zj -Raw) }
   # The label-free read under the top-level set's names: the kinds fixture renamed, its SMs active gone.
   $kt = Join-Path $root 'kinds-top'; New-Item -ItemType Directory -Force $kt | Out-Null
   $ren = @{ 'SMs Active [Throughput %]' = 'SM Throughput [Throughput %]'; 'SM Issue [Throughput %]' = 'SM Issue Stage Throughput [Throughput %]'
