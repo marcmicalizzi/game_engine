@@ -359,51 +359,61 @@ constexpr double k_reach_elevation = 60.0 * k_pi_d / 180.0;
 double reach_rise() { return std::cos(k_reach_elevation) / (1.0 + std::sin(k_reach_elevation)); }
 
 // The curved reach's state: the bed the plane at each centre, the depth 5 mm + c x² (c = 0.04 per
-// metre), so the level is rise x + 0.005 + c x² and its slope along x rise + 2 c x.
+// metre), so the level is rise x + 0.005 + c x² and its slope along x rise + 2 c x. `along_z`
+// lays the same reach along z instead (the bed rising and the water deepening along z, every
+// column alike), which only the case with no device reads.
 constexpr double k_curve = 0.04;
 constexpr double k_least_m = 0.005;
-void curved_state(std::vector<f32>& depths, std::vector<f32>& beds) {
+void curved_state(std::vector<f32>& depths, std::vector<f32>& beds, bool along_z = false) {
   const double rise = reach_rise();
   depths.assign(k_cells * k_cells, 0.0f);
   beds.assign(k_cells * k_cells, 0.0f);
   for (u32 z = 0; z < k_cells; ++z) {
     for (u32 x = 0; x < k_cells; ++x) {
-      const double xc = cell_centre(x);
-      beds[z * k_cells + x] = static_cast<f32>(rise * xc);
-      depths[z * k_cells + x] = static_cast<f32>(k_least_m + k_curve * xc * xc);
+      const double c = cell_centre(along_z ? z : x);
+      beds[z * k_cells + x] = static_cast<f32>(rise * c);
+      depths[z * k_cells + x] = static_cast<f32>(k_least_m + k_curve * c * c);
     }
   }
 }
 
-// **The branches' strip** (R273, 2026-12-11): the same plane, and a column of cells wet or dry the
-// same in every row, so that along x every rule of `water_live_centre_slope` is met (centres at
-// x = -4.75 + 0.5 i):
-// - i 0 to 3 wet, 4 dry, 5 and 6 wet: centre 4 is a dry centre between two wet ones and takes their
-//   central difference, the plane's rise; 3 and 5 take one-sided differences, the rise again; so
-//   from centre 2 to centre 6 (x in [-3.75, -1.75]) the slope is the rise;
+// **The branches' strip** (R273, 2026-12-11): a curved bed, B(x) = rise x + 0.04 x², and a column
+// of cells wet or dry the same in every row, so that along x every rule of
+// `water_live_centre_slope` is met (centres at x = -4.75 + 0.5 i). Wet cells hold 0.2 m, so a wet
+// level is B + 0.2, and a difference of two levels over the quadratic is its derivative B' at the
+// midpoint of the two centres, exactly: a central difference is B' at the centre, a one-sided one
+// B' half a cell off it. The curve is what lets the rules be told apart (on a plane every one of
+// them gives the rise):
+// - i 0 to 3 wet, 4 dry, 5 and 6 wet: centre 4 (x = -2.75) is a dry centre between two wet ones
+//   and takes their central difference, B'(-2.75); with no slope there the pixel at that centre
+//   would take centre 5's, B'(-2.0), 0.06 off. Centre 3 takes B'(-3.5) one-sided, 5 and 6 B'(-2.0);
 // - 7 and 8 dry: a dry bar two cells wide, neither centre with a slope; the patch between them has
 //   no wet corner and is dry ground (x in (-1.25, -0.75));
 // - 9 wet between two dry: a wet centre alone, level; with 8 and 10 without a slope the field is 0
-//   from centre 8 to centre 10 (x in (-0.75, 0.25)), a flat band in the plane's rise;
+//   from centre 8 to centre 10 (x in (-0.75, 0.25)), a flat band where B' is near the rise;
 // - 10 and 11 dry, a second bar (x in (0.25, 0.75)); 12 to 19 wet.
-// Wet cells hold 0.2 m. A dry centre beside a wet one carries the wet level, which stands over its
-// bed and is mirrored under it by the park (`water_live_carried`, W242), so the film is whole over
-// most of a patch and thins to nothing in the fifth of it nearest a dry centre; the drawn case
-// compares only where the film is whole. The slopes read the raw levels, never a carried one.
+// A dry centre beside a wet one carries the wet level, which stands over its bed (by 0.07 to 0.37
+// m on this bed) and is mirrored under it by the park (`water_live_carried`, W242), so the film
+// is whole over most of a patch and thins to nothing in the fifth of it nearest a dry centre (the
+// bed's sag under a patch's chord, at most 2.5 mm, moves that by a hundredth of the patch); the
+// drawn case compares only where the film is whole. The slopes read the raw levels, never a
+// carried one.
 constexpr f32 k_branch_depth_m = 0.2f;
+constexpr double k_branch_curve = 0.04;
+double branch_bed(double x) { return reach_rise() * x + k_branch_curve * x * x; }
+double branch_slope(double x) { return reach_rise() + 2.0 * k_branch_curve * x; }
 bool branch_wet(u32 i) { return i <= 3 || i == 5 || i == 6 || i == 9 || i >= 12; }
 void branch_state(std::vector<f32>& depths, std::vector<f32>& beds) {
-  const double rise = reach_rise();
   depths.assign(k_cells * k_cells, 0.0f);
   beds.assign(k_cells * k_cells, 0.0f);
   for (u32 z = 0; z < k_cells; ++z) {
     for (u32 x = 0; x < k_cells; ++x) {
-      beds[z * k_cells + x] = static_cast<f32>(rise * cell_centre(x));
+      beds[z * k_cells + x] = static_cast<f32>(branch_bed(cell_centre(x)));
       depths[z * k_cells + x] = branch_wet(x) ? k_branch_depth_m : 0.0f;
     }
   }
 }
-// The strip's regions along x: the rise (2 to 6), the flat band (8 to 10), the two dry bars.
+// The strip's regions along x: centres 2 to 6, the flat band (8 to 10), the two dry bars.
 bool branch_rising(double x) { return x >= -3.75 && x <= -1.75; }
 bool branch_level(double x) { return x > -0.7 && x < 0.2; }
 bool branch_bar(double x) { return (x > -1.2 && x < -0.8) || (x > 0.3 && x < 0.7); }
@@ -417,80 +427,114 @@ bool branch_waterline(double x) {
 
 }  // namespace
 
-// **The slope by hand** (R273, 2026-12-11): the reference's slope against what the levels make it,
-// with no device and without the shader's own rules restated, so that the mirror and the shader
-// cannot share a mistake the two cases below would pass.
-// - The curved reach: a central difference of a quadratic is its derivative at the centre, and the
-//   bilinear mean of a field linear along x is that field, so wherever all four centres are
-//   interior (|x|, |z| up to 4.2 m) the slope is rise + 2 c x along x and 0 along z, to the f32
-//   rounding of the state (about 1e-7 of slope).
-// - The branches' strip: the rise over the dry centre between two wet ones and its one-sided
-//   neighbours, 0 over the wet centre alone's band, and no water over either dry bar.
+// **The slope by hand** (R273, 2026-12-11), with no device.
+// - The curved reach, along x and again laid along z: a central difference of a quadratic is its
+//   derivative at the centre, and the bilinear mean of a field linear along an axis is that field,
+//   so wherever all four centres are interior (|x|, |z| up to 4.2 m) the slope along the reach is
+//   rise + 2 c times the coordinate and across it 0, to the f32 rounding of the state (about 1e-7
+//   of slope). This is held against the levels' own derivative on both axes, a formula apart from
+//   the mirror's differences and weights, so the mirror and the shader cannot share a mistake there
+//   (a wrong row, column or weight on either axis).
+// - The branches' strip holds the rules' own outputs, which the mirror shares with the shader: at
+//   the centres 2 to 6, the derivative B' where they are central and B' half a cell off where they
+//   are one-sided; 0 over the wet centre alone's band; nothing across; no water over the bars. One
+//   of them is held against the derivative itself: the dry centre between two wet ones, B'(-2.75)
+//   at centre 4 and just right of it, which no slope there would miss by 0.06.
 TEST_CASE("water reference: thin live water's slope is the levels' own derivative") {
   const gfx::WaterLiveGrid grid = strip_grid();
   const double rise = reach_rise();
   std::vector<f32> depths;
   std::vector<f32> beds;
-  curved_state(depths, beds);
   // A lattice of 121 rows by 647 columns over [-4.2, 4.2] on both axes.
   const auto at_row = [](int j) { return -4.2 + 0.07 * j; };
   const auto at_column = [](int i) { return -4.2 + 0.013 * i; };
-  double worst_x = 0.0;
-  double worst_z = 0.0;
-  u32 samples = 0;
-  for (int j = 0; j <= 120; ++j) {
-    for (int i = 0; i <= 646; ++i) {
-      const double x = at_column(i);
-      const wref::LiveSample a = wref::live_sample(grid, depths.data(), beds.data(), x, at_row(j));
-      REQUIRE(a.wet);
-      worst_x = std::max(worst_x, std::abs(a.slope_x - (rise + 2.0 * k_curve * x)));
-      worst_z = std::max(worst_z, std::abs(a.slope_z));
-      ++samples;
+  for (const bool along_z : {false, true}) {
+    curved_state(depths, beds, along_z);
+    double worst_along = 0.0;
+    double worst_across = 0.0;
+    u32 samples = 0;
+    for (int j = 0; j <= 120; ++j) {
+      for (int i = 0; i <= 646; ++i) {
+        // Along the reach the lattice's columns, across it its rows.
+        const double u = at_column(i);
+        const double v = at_row(j);
+        const double x = along_z ? v : u;
+        const double z = along_z ? u : v;
+        const wref::LiveSample a = wref::live_sample(grid, depths.data(), beds.data(), x, z);
+        REQUIRE(a.wet);
+        const double along = along_z ? a.slope_z : a.slope_x;
+        const double across = along_z ? a.slope_x : a.slope_z;
+        worst_along = std::max(worst_along, std::abs(along - (rise + 2.0 * k_curve * u)));
+        worst_across = std::max(worst_across, std::abs(across));
+        ++samples;
+      }
     }
+    MESSAGE("the curved reach along " << (along_z ? "z" : "x") << ": " << samples
+                                      << " samples, the slope along it off rise + 2 c u by "
+                                      << worst_along << " at most, across it off 0 by "
+                                      << worst_across);
+    CHECK(worst_along < 1.0e-5);
+    CHECK(worst_across < 1.0e-5);
   }
-  MESSAGE("the curved reach: " << samples << " samples, the slope along x off rise + 2 c x by "
-                               << worst_x << " at most, along z off 0 by " << worst_z);
-  CHECK(worst_x < 1.0e-5);
-  CHECK(worst_z < 1.0e-5);
 
   branch_state(depths, beds);
-  double worst_rising = 0.0;
+  // The centres 2 to 6 and just right of the dry one, each with the slope the levels give there.
+  struct Expect {
+    double x;
+    double slope;
+  };
+  const Expect at_centres[6] = {
+      {-3.75, branch_slope(-3.75)},           // 2: central
+      {-3.25, branch_slope(-3.5)},            // 3: one-sided, towards 2
+      {-2.75, branch_slope(-2.75)},           // 4: dry between two wet, central
+      {-2.75 + 1.0e-6, branch_slope(-2.75)},  // just right of 4: its slope, 1.2e-7 of 5's in it
+      {-2.25, branch_slope(-2.0)},            // 5: one-sided, towards 6
+      {-1.75, branch_slope(-2.0)},            // 6: one-sided, towards 5
+  };
+  double worst_centre = 0.0;
+  double worst_dry = 0.0;
   double worst_level = 0.0;
   double worst_across = 0.0;
-  u32 rising = 0;
+  u32 centres = 0;
   u32 level = 0;
   u32 bar = 0;
   u32 bar_dry = 0;
   for (int j = 0; j <= 120; ++j) {
+    const double z = at_row(j);
+    for (const Expect& e : at_centres) {
+      const wref::LiveSample a = wref::live_sample(grid, depths.data(), beds.data(), e.x, z);
+      REQUIRE(a.wet);
+      const double off = std::abs(a.slope_x - e.slope);
+      worst_centre = std::max(worst_centre, off);
+      if (e.x > -2.76 && e.x < -2.74) worst_dry = std::max(worst_dry, off);
+      worst_across = std::max(worst_across, std::abs(a.slope_z));
+      ++centres;
+    }
     for (int i = 0; i <= 646; ++i) {
       const double x = at_column(i);
-      const wref::LiveSample a = wref::live_sample(grid, depths.data(), beds.data(), x, at_row(j));
+      const wref::LiveSample a = wref::live_sample(grid, depths.data(), beds.data(), x, z);
       if (branch_bar(x)) {
         ++bar;
         if (!a.wet) ++bar_dry;
         continue;
       }
-      if (!branch_rising(x) && !branch_level(x)) continue;
+      if (!branch_level(x)) continue;
       REQUIRE(a.wet);
       worst_across = std::max(worst_across, std::abs(a.slope_z));
-      if (branch_rising(x)) {
-        worst_rising = std::max(worst_rising, std::abs(a.slope_x - rise));
-        ++rising;
-      } else {
-        worst_level = std::max(worst_level, std::abs(a.slope_x));
-        ++level;
-      }
+      worst_level = std::max(worst_level, std::abs(a.slope_x));
+      ++level;
     }
   }
-  MESSAGE("the branches' strip: the rise off by " << worst_rising << " over " << rising
-                                                  << " samples, the level band off 0 by "
-                                                  << worst_level << " over " << level << ", "
-                                                  << bar_dry << " of " << bar
-                                                  << " samples over the bars dry");
-  CHECK(rising > 10000);
+  MESSAGE("the branches' strip: the centres off their slopes by "
+          << worst_centre << " over " << centres
+          << " samples (the dry centre between two wet off B' by " << worst_dry
+          << "), the level band off 0 by " << worst_level << " over " << level << ", " << bar_dry
+          << " of " << bar << " samples over the bars dry");
+  CHECK(centres == 726);
   CHECK(level > 5000);
   CHECK(bar > 5000);
-  CHECK(worst_rising < 1.0e-5);
+  CHECK(worst_dry < 1.0e-5);
+  CHECK(worst_centre < 1.0e-5);
   CHECK(worst_level < 1.0e-5);
   CHECK(worst_across < 1.0e-5);
   CHECK(bar_dry == bar);
@@ -732,24 +776,25 @@ TEST_CASE("material resolve: thin live water's slope is continuous across its ce
 }
 
 // **Every rule of the centres' slope, drawn** (R273, 2026-12-11): the branches' strip
-// (`branch_state`) under the curved reach's sun and water, against the reference, so the shader's
-// rules no other case reaches are held to the mirror's: a dry centre between two wet ones, a wet
-// centre alone (its band drawn level in the plane's rise, which is the field the rules make, not a
-// fault), a dry bar two cells wide. The mirror is held to the levels' own slope on the same strip
-// by the case above, with no device.
+// (`branch_state`, its curved bed drawn as the ground) under the curved reach's sun and water,
+// against the reference, so the shader's rules no other case reaches are held to the mirror's: a
+// dry centre between two wet ones (whose slope the case above holds to the bed's own derivative),
+// a wet centre alone (its band drawn level where the bed rises, which is the field the rules make,
+// not a fault), a dry bar two cells wide. On the curved bed the rules give different slopes, so a
+// rule taken wrongly moves the sun's glint on its flank by 0.06 of slope or more, several codes.
 // - every pixel whose film is whole, off the waterlines, is the sheet over the ground wetted to
-//   saturation 1 within 2 of 255 of the reference, and the counts show each region drawn: the rise
-//   over the dry centre between two wet ones, the level band round the wet centre alone;
-// - every pixel over a dry bar, off its waterlines, is the bytes the frame draws with no grid named.
+//   saturation 1 within 2 of 255 of the reference, and the counts show each region drawn: centres
+//   2 to 6 round the dry centre between two wet ones, the level band round the wet centre alone;
+// - every pixel over a dry bar, off its waterlines, is the bytes the frame draws with no grid
+//   named.
 TEST_CASE("material resolve: thin live water's slope keeps its rules at dry centres") {
   gfx::Device device;
   if (!gfx_test::open_device(device)) return;
   if (!gfx_test::require(device, {gfx_test::Need::VisibilityBuffer})) return;
 
   constexpr double k_sun = 3.0;
-  const double rise = reach_rise();
-  const Strip strip = make_strip([rise](double x) { return static_cast<f32>(rise * x); },
-                                 [rise](double) { return rise; });
+  const Strip strip = make_strip([](double x) { return static_cast<f32>(branch_bed(x)); },
+                                 [](double x) { return branch_slope(x); });
   gfx::WaterShading still;
   still.shallow = Vec3{0.30f, 0.55f, 0.50f};
   still.deep = Vec3{0.02f, 0.06f, 0.08f};
@@ -808,7 +853,7 @@ TEST_CASE("material resolve: thin live water's slope keeps its rules at dry cent
   }
   MESSAGE("the branches' strip: the sheet worst "
           << worst << " of 255 against the reference over " << sheeted << " pixels (" << rising
-          << " over the rise by the dry centre between two wet, " << level
+          << " over centres 2 to 6 round the dry centre between two wet, " << level
           << " in the level band round the wet centre alone); " << bar_same << " of " << bar
           << " pixels over the dry bars the bytes with no grid named (" << path << " path)");
   CHECK(sheeted > 4000);
