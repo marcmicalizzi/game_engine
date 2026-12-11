@@ -156,6 +156,18 @@ TEST_CASE("resolve classes: a basin's ground by the module without water is the 
   SceneRenderer folded;
   REQUIRE_MESSAGE(folded.create(device, scene, resolved, rd, &error), error);
   CHECK(folded.resolve_classes_folded() == gfx::k_resolve_class_all);
+  // R373 (`renderer.resolve.class_module`): a third, the classes that have a module of their own
+  // drawn by it, the class folded by slangc (the traced water variant's sky and ground,
+  // visibility_resolve_rt_water_sky.slang and _ground; the renderer's own case holds the layered
+  // ground's). The basin's ground is the rigid class, so here the sky's module draws and the
+  // ground's is made and holds no pixel. Without traced shadows no class has one.
+  ScopedTunable own("renderer.resolve.class_module", "true");
+  SceneRenderer owned;
+  REQUIRE_MESSAGE(owned.create(device, scene, resolved, rd, &error), error);
+  CHECK(owned.resolve_classes_folded() == gfx::k_resolve_class_all);
+  constexpr u32 k_own = (1u << static_cast<u32>(gfx::ResolveClass::Sky)) |
+                        (1u << static_cast<u32>(gfx::ResolveClass::Ground));
+  CHECK(owned.resolve_classes_own_module() == (resolved.shadows ? k_own : 0u));
 
   constexpr u32 k_base = gfx::k_resolve_class_all & ~gfx::k_resolve_class_water_mask;
   const u32 water = static_cast<u32>(gfx::ResolveClass::Water);
@@ -215,6 +227,28 @@ TEST_CASE("resolve classes: a basin's ground by the module without water is the 
                  << " pixels differ, worst " << fold_apart.worst);
     REQUIRE(by_fold.color.size() == one.color.size());
     CHECK(by_fold.color == one.color);
+
+    // R373: the classes with a module of their own by it, the rest as the fold draws them: the
+    // one draw's colour and ids (the third renderer's own one draw, made under `cycle`).
+    {
+      CaptureChannels channels;
+      channels.color = true;
+      channels.ids = true;
+      mode.set("off");
+      CapturedFrame own_one;
+      REQUIRE_MESSAGE(owned.capture(frame, channels, own_one, &error), error);
+      CHECK(owned.resolve_classes_drawn() == 0);
+      mode.set("draws");
+      CapturedFrame by_own;
+      REQUIRE_MESSAGE(owned.capture(frame, channels, by_own, &error), error);
+      CHECK(owned.resolve_classes_drawn() == gfx::k_resolve_class_all);
+      REQUIRE(by_own.color.size() == one.color.size());
+      CHECK(by_own.color == one.color);
+      CHECK(own_one.color == one.color);
+      CHECK(by_own.ids == own_one.ids);
+      CHECK(by_own.ids.size() == own_one.ids.size());
+      CHECK(by_own.ids.size() > 0);
+    }
 
     // The classes that cannot touch water by the module without it.
     mode.set("modules");

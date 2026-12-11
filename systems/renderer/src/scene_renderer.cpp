@@ -1005,6 +1005,7 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
                         shaders::k_vertex_expand_spirv_size);
   shaders_.add_embedded("fold_args", shaders::k_fold_args_spirv, shaders::k_fold_args_spirv_size);
   add_resolve_modules(shaders_);  // the sixteen, as the early compile has them (early_pipelines.h)
+  add_resolve_class_modules(shaders_);  // R373: named only; loaded under class_module alone
   shaders_.add_embedded("clas_records", shaders::k_clas_records_spirv,
                         shaders::k_clas_records_spirv_size);
   shaders_.add_embedded("tlas_references", shaders::k_tlas_references_spirv,
