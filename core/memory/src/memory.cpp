@@ -165,7 +165,7 @@ ENGINE_NO_INLINE CountSlot* claim_count_slot() noexcept {
   return &g_shared_slot;
 }
 
-void count(std::atomic<u64> CountSlot::* word) noexcept {
+void bump_count(std::atomic<u64> CountSlot::* word) noexcept {
   CountSlot* slot = t_slot;
   if (slot == nullptr) [[unlikely]]
     slot = claim_count_slot();
@@ -616,7 +616,7 @@ void* try_allocate(usize bytes, usize align) noexcept {
   void* p = backend_allocate(bytes, align);
   if (p == nullptr) return nullptr;
 
-  count(&CountSlot::allocations);
+  bump_count(&CountSlot::allocations);
   ++t_allocations;
 #if ENGINE_DEBUG
   capture_allocation(bytes);
@@ -667,7 +667,7 @@ void deallocate(void* p, usize bytes, [[maybe_unused]] usize align) noexcept {
   else if (g_sample_interval.load(std::memory_order_relaxed) != 0)
     forget_sampled(p);
   g_total_bytes.sub(bytes);
-  count(&CountSlot::frees);
+  bump_count(&CountSlot::frees);
   backend_free(p);
 }
 
