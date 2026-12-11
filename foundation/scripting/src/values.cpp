@@ -352,7 +352,16 @@ bool convert(lua_State* L, Impl& impl, int index, JsonValue& out, std::string& e
       return true;
     }
     case LUA_TVECTOR: {
+      // A vector's components are numbers too, and a script can build one from 0/0 or math.huge:
+      // the same check a number gets, before anything is written (roadmap F35).
       const f32* v = lua_tovector(L, index);
+      for (int i = 0; i < 3; ++i) {
+        if (!std::isfinite(static_cast<f64>(v[i]))) {
+          error = "a returned vector has a component that is not finite (nan or inf has no JSON "
+                  "form)";
+          return false;
+        }
+      }
       JsonValue::Array array;
       for (int i = 0; i < 3; ++i)
         array.push_back(number_json(static_cast<f64>(v[i])));
