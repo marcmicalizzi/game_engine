@@ -8,11 +8,13 @@
 // number and one sample is the converged value), against `brdf_reference.h`'s model in double
 // through `hit_lamps_reference.h`:
 //  - one point lamp over a grey plane;
-//  - one fire over the plane, its light as the frame burns it at the reference's clock;
+//  - one fire over the plane, its light as the frame burns it at the reference's clock (the one
+//    case that holds the fire being read: an address that skips it fails here);
 //  - one spot: inside its inner cone, through its falloff, and nothing moved past its outer cone;
 //  - two lamps and a slab hiding one of them from part of the floor, behind the stand-in's leading
 //    lights and a fire in both pictures: the shadowed pixel is the model with that lamp removed,
-//    and the address the frame gives skips the leading lights and starts at the fire;
+//    and the address the frame gives skips the leading lights (not that it starts at the fire,
+//    which is the fire case's);
 //  - the resolve against the path tracer on three lamps and the slab, and the one-lamp estimator's
 //    mean over 256 samples against the every-lamp value within five standard deviations of that
 //    mean (the variance its choice has, computed from the model);
@@ -506,6 +508,9 @@ TEST_CASE("reference lamps: one fire over a plane against the model in double") 
   CHECK(with.renderer.stats().fire_lights == 1);
   CHECK(with.renderer.stats().lamp_lights == 0);
   const hit_lamps_ref::Lamp ref = reference_fire(fire);
+  // This case holds the fire being read at all: an address past it (the line in `record_frame`
+  // without `- stats_.fire_lights`) reads the slot behind the frame's one light, a zero record that
+  // lights nothing, and every pixel here falls short of the fire's term.
   // The flame's column, which no pixel is held through.
   const brdf_ref::Dvec3 flame_lo{1.5 - 0.2 - k_band_m, 0.0, 3.0 - 0.2 - k_band_m};
   const brdf_ref::Dvec3 flame_hi{1.5 + 0.2 + k_band_m, 4.0 + k_band_m, 3.0 + 0.2 + k_band_m};
@@ -601,8 +606,12 @@ TEST_CASE("reference lamps: a lamp behind a slab is the model with that lamp rem
       point_lamp(Vec3{-1.0f, 2.2f, 1.2f}, 3.0f, Vec3{1.0f, 0.82f, 0.58f}),
       point_lamp(Vec3{1.4f, 2.0f, 2.4f}, 2.0f, Vec3{0.45f, 0.7f, 1.0f})};
   // Both pictures carry the stand-in's two leading lights and one fire, at the same frame and the
-  // same clock, so their difference is the lamps' alone: an address that did not skip the leading
-  // lights, or skipped the fire, or a count that left the fire out, moves it.
+  // same clock, so their difference is the lamps' alone. It holds an address that does not skip the
+  // leading lights, and, with the address at the fire, a count that leaves the fire out (the
+  // difference becomes the fire and the first lamp). It does not hold the fire itself: an address
+  // that skips the fire, with or without the fire in the count, reads the two lamps and then slots
+  // past the frame's lights, which `record_frame` never writes and a fresh device holds at zero,
+  // and a zero record lights nothing. That the fire is read at all is the fire case's.
   const std::vector<FireDesc> fires = {floor_fire(Vec3{3.5f, 0.0f, 5.5f}, 1.0f)};
   Rig with;
   if (!build_or_skip(with, device, gltf, lamps, true, true, fires)) return;

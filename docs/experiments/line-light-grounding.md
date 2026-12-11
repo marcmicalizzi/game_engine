@@ -360,11 +360,15 @@ was not read further.
 centres, a light's light the frame with it less the frame without, against `brdf_reference.h`'s
 `direct` in double through `hit_lamps_reference.h`, within the lamp cases' 2% and 0.002): one point
 lamp over a grey floor (roughness 0.5); one fire over the floor, its light as the frame burns it at
-the reference's clock; a spot inside its inner cone and through its falloff, and past its outer cone
-the bytes of no spot; two lamps and a slab hiding the first from part of the floor, both pictures
-carrying the stand-in's two leading lights and a fire, so the address the frame gives is held (one
-that did not skip the leading lights, or skipped the fire, moves the difference), the shadowed
-pixels the model with that lamp removed, outside a band at each shadow's edge (the floor points
+the reference's clock, which is **the one case that holds the fire being read** (an address past
+the fire reads the slot behind the frame's one light, a zero record that lights nothing, and the
+floor falls short of the fire's term); a spot inside its inner cone and through its falloff, and
+past its outer cone the bytes of no spot; two lamps and a slab hiding the first from part of the
+floor, both pictures carrying the stand-in's two leading lights and a fire, which holds an address
+that skips the leading lights, and, with the address at the fire, a count that leaves the fire out
+(the difference becomes the fire and the first lamp) — not the fire itself, since an address past
+it reads the two lamps and then slots `record_frame` never writes, zero on a fresh device — the
+shadowed pixels the model with that lamp removed, outside a band at each shadow's edge (the floor points
 whose segment to a lamp meets the slab grown by 5 cm and not the slab shrunk by 5 cm); the resolve
 against the path tracer on three lamps (two points and a spot of three colours) and the slab, the
 same allowance and a half's rounding of each of the resolve's pictures, with every lamp traced at
