@@ -151,12 +151,50 @@ Read on 2026-12-11 from the statistics run (`ENGINE_PIPELINE_STATISTICS=1`, `ENG
 
 Each fourfold step of the module cost the driver 4.6, 11, 13 and 22 times the time, about the square of the size and growing faster; the two entries of a step (the cap's two array sizes) took the same within 6 %. **The same module at slangc `-O0` would not load**: the driver refused it (`CreateComputePipeline: failed to parse SPIR-V`, exit 3 at the first entry). **For R374's rows**: a pipeline's create time is not linear in its size on this driver; a shader that grows past a megabyte of SPIR-V an entry pays seconds to minutes cold, and the statistics run that found this held the machine's GPU lock for an hour and a half (01:22 to 02:53) with the card idle and three rows waiting. The bench now creates the steps past 256 copies only when asked (`ENGINE_OCCUPANCY_LARGE=1`, and the 4,096-copy module only in a build with `-DENGINE_GFX_BENCH_ICACHE_4096=ON`; slangc peaks at 1.1 GiB on it) ([bench](../subsystems/bench.md#the-occupancy-reference-loads-engine_gfx_bench)).
 
-### What was not flown
+### The flights (2026-12-11, 03:02 to 04:15)
 
-The flights and captures this section was built for are owed: the card was held by the statistics run until past the row's last hour. The chain that flies them, each step its own GPU lock, two minutes apart, a stop file between: the instruction kind A B B A a step (`ENGINE_OCCUPANCY_LARGE=1`, `ENGINE_PIPELINE_CACHE` a run's directory so later runs skip the create, `--filter=gfx.occupancy.icache/<step>* --min-time=3000 --wait-quiet=20 --json`, `nvidia-smi dmon` beside it); then `near`, `diverge` and `coherent` the same way; then one metrics-only Nsight capture a step (`--trace=none --gpu-metrics-set=gb20x-top`, ten seconds of the step's pair from the same pipeline cache, one export read, the raw files deleted).
+How: `engine_gfx_bench` from the slot's `msvc-release` build, `ENGINE_OCCUPANCY_LARGE=1`, `ENGINE_PIPELINE_STATISTICS=1` (so every line carries the driver's registers and binary), a pipeline cache of the run's own; `--filter=gfx.occupancy.<kind>/<step>* --min-time=3000 --wait-quiet=20`, one GPU lock a flight; the board's power, utilisation and SM clock read by `nvidia-smi` every half second by the flight's own wrapper and averaged over each variant's two runs (each run's first second dropped). A dispatch is 2^21 threads; a figure is the median of a variant's dispatches over both of its runs (A B B A). The instruction kind was flown twice: a lock a step (03:02 to 03:17) and the three steps in one run (03:50 to 03:57); the table gives the two medians, which agree within 1.3 %. **The 4,096-copy step was not flown** (below).
+
+**The machine**: not quiet. Free physical memory 24 to 36 GB, free commit over 415 GB; others' CPU 9 to 99 % at the flights' ends (another row's driver tests and a Linux container ran beside them); 34 processes held a context on the card, the desktop's, idle between flights at 1 to 2 % and 60 to 96 W; other rows' device tests took the GPU lock between flights (one wait of 514 s), never during one. Every figure is an upper bound from a shared machine. Watts are `nvidia-smi`'s board power, not the owner's cable meter; the board's limit is 600 W.
+
+**The instruction kind** (ms a dispatch; every thread walks 16,384 copies a dispatch, so the work is equal at every step; the clock is the SM clock's commonest reading over the variant's runs):
+
+| Step | Driver's binary | Registers | 48 warps: ms | W | MHz | 12 warps: ms | W | MHz | 12 over 48 |
+|---|---|---|---|---|---|---|---|---|---|
+| 64 copies | 30,848 B | 36 / 36 | 20.65, 20.59 | 600 | 2,710 | 40.84, 40.81 | 402 | 2,835 | 1.98 |
+| 256 | 117,120 B | 38 / 39 | 25.38, 25.38 | 428 | 2,345 | 43.86, 43.97 | 410 | 2,835 | 1.73 |
+| 1,024 | 462,336 B | 36 / 36 | 24.99, 24.96 | 591 | 2,797 | 50.81, 50.18 | 408 | 2,850 | 2.02 |
+
+Against 64 copies, the time a dispatch grew **+23 % and +21 % at 48 warps** (256 and 1,024 copies) and **+7.5 % and +24 % at 12**. The 256-copy step at 48 warps ran, in both flights, at a lower SM clock (2,340 to 2,355 MHz against 2,700 to 2,800 everywhere else) and a lower draw (428 W against 600): reproducible and not explained here. In cycles (time times the clock) the growth is about the same at both occupancies: **+7 % at 256 copies and +25 % at 1,024, at 48 warps and at 12 alike**.
+
+**The counters** (one metrics-only capture a step, 04:01 to 04:13: `nsys profile --trace=none --gpu-metrics-set=gb20x-top --gpu-metrics-frequency=2000`, the step's pair at `--min-time=2500`, the same pipeline cache; GB20x's set names the instruction columns `GCC Inst Bandwidth` and `GCC Inst Miss Bandwidth`, the SM's instruction fetches that reach the GPC's cache and those that miss it there). Each capture's instants are dealt by warps in flight, the 12-warp form at 25 % of the slots and the 48-warp form at 95 to 100 %, and each figure is the median over that form's instants (40,000 to 100,000 a form):
+
+| Step | Warps | SM issue | Inst requests | Inst requests GB/s | Inst misses | Inst misses GB/s | L2 hit | GPC clock |
+|---|---|---|---|---|---|---|---|---|
+| 64 copies | 12 | 46 % | 0 % | 0 | 0 % | 0 | | 2,840 MHz |
+| 64 | 48 | 98 % | 0 % | 0 | 0 % | 0 | | 2,630 |
+| 256 | 12 | 43 % | 100 % | 31.2 | 0 % | 0 | | 2,830 |
+| 256 | 48 | 92 % | 100 % | 26.0 | 0 % | 0 | | 2,350 |
+| 1,024 | 12 | 38 % | 77 % | 24.2 | 30 % | 9.5 | 99 % | 2,830 |
+| 1,024 | 48 | 79 % | 58 % | 17.5 | 28 % | 8.3 | 99 % | 2,745 |
+
+Read with the times above: **at 30 KB the SM's own instruction cache holds the path** (no fetch reaches the GPC's cache) and the load issues on 98 % of the cycles at 48 warps; **at 117 KB it no longer does**: every copy's instructions come from the GPC's cache at its full rate (100 % of the column's peak, no misses), the issue falls to 92 % and the cycles a dispatch rise 7 %; **at 462 KB the GPC's cache misses too**, 28 to 30 % of the requests at 8 to 9 GB/s, served by the L2 (99 % hits), the issue falls to 79 % at 48 warps and 38 % at 12, and the cycles rise 25 %. The second captures of 64 copies agree with the first to a point on every column.
+
+**The verdict.** Yes: with the registers level (36 to 39) and no local memory, the binary alone moves the issue rate and the instruction traffic, from the first step past the SM's own cache (between 31 and 117 KB of binary on this card) and more sharply once the path passes the GPC's cache (by 462 KB). By how much, against the control: moving occupancy alone (48 warps to 12, 64 copies) halves the issue rate and doubles the time; growing the path from 31 KB to 462 KB at either occupancy costs a quarter of the cycles (+25 %) and a fifth of the issue rate (98 to 79 % at 48 warps, 46 to 38 % at 12). **The post's signature, a stall that is worse at more warps, did not show up to 462 KB**: the cycles grew alike at 48 and at 12, and the time ratio of the two occupancies stayed 1.98, 1.73 and 2.02 (the 256-copy step's dip is its lower clock). **Where the frame's passes sit on that scale**: the whole resolve asks the GPC's cache at 44 % with 21 % misses, and the bounce's sampling at 45 % with 15 %, which is the 1,024-copy step's ground (58 to 77 % with 28 to 30 %); this bench at that ground still issues on 79 % of the cycles at 48 warps, so instruction supply at those rates costs arithmetic about a quarter of its cycles and cannot by itself bring a pass down to the 15 % issue those passes read. The fold to the resolve's floor (0.14 MB, requests at 1 %) is the 64-to-256-copy ground. **What the bench cannot say about the frame**: its copies are arithmetic in a straight line, with no texture reads, rays or divergence inside a warp, so the miss's latency here has nothing else to hide behind or to stack on; in the resolve an instruction miss waits beside its reads and rays, and whether those waits add or overlap is not measured here. The 4,096-copy step (1.8 MB, between the frame's land shader and its resolve) is the next measurement (below).
+
+**The other three kinds** (one flight, 03:28 to 03:36):
+
+| Kind | Registers | Driver's binary | 48 warps: ms | W | 12 warps: ms | W | 12 over 48 |
+|---|---|---|---|---|---|---|---|
+| `near`: dependent reads in 16 MiB (the L2 holds it) | 16 | 1,920 B | 19.38 | 369 | 19.49 | 370 | 1.01 |
+| `diverge`: four materials, 0 to 3 rays a thread | 69 | 10,624 B | 13.49 | 590 | 24.70 | 446 | 1.83 |
+| `coherent`: sun rays, 4.1 M triangles, 256 MB structure | 69 | 7,424 B | 7.15 | 348 | 7.89 | 333 | 1.10 |
+
+The control moved occupancy and nothing else (the driver's `Shared Memory Size` 7,168 and 28,672 bytes, the registers and binaries equal in each pair). **The cached chain gains nothing from four times the warps** (1 %, at 370 W: a dependent read inside the L2 waits the same at twelve warps as at forty-eight, so the L2's own rate or the chain's latency sets it, not the warps' cover); the divergent load gains 45 % (its rays and arithmetic interleave across warps); the coherent rays against a structure four times the L2 gain 9 %, which is R286's small-structure rays again (the RT units, not the warps, set it).
 ## What this does not cover
 
-- R290's four kinds and the control are built and not flown (What was not flown, above): until they are, the cached-read load, a divergent load, coherent shadow rays against a structure larger than the L2 and a hot path past the instruction cache have no figures here.
+- The instruction kind's 4,096-copy step (1.8 MB of driver binary, between the frame's land shader and its whole resolve) was not flown: its module builds only with `-DENGINE_GFX_BENCH_ICACHE_4096=ON` and its two creates take 118 s each cold, and the night's time went to the three smaller steps and their captures. It is the step most likely to show a stall the smaller ones did not.
+- The bench's copies are arithmetic: no texture reads, no rays, no divergence inside a warp. What a large hot path costs a pass whose waits are reads and rays (the resolve) is not what it costs these copies.
 - A quiet machine: every figure was taken beside others' builds (the machine's state, above), so each is an upper bound.
 - The owner's meter on the card's cable: every watt here is `nvidia-smi`'s board power.
 - The compiled instructions: SASS and instruction counts were not read, so "the same instructions" rests on the source and on the issue-times-time stand-in.
