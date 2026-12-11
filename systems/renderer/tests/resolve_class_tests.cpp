@@ -544,7 +544,7 @@ TEST_CASE("resolve classes: a class drawn by its own module draws the one draw's
                                       "visibility_resolve_rt_water_sky",
                                       "visibility_resolve_rt_water_ground"};
   u32 from_own = 0;
-  for (usize i = before; i < creations.size(); ++i) {
+  for (u32 i = static_cast<u32>(before); i < creations.size(); ++i) {
     for (const std::string& name : own_modules)
       from_own += creations[i].shader == name ? 1u : 0u;
   }
