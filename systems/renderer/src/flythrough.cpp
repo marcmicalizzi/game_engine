@@ -15,6 +15,7 @@
 #include <cstring>
 #include <limits>
 #include <renderer_log.h>
+#include <span>
 #include <string>
 #include <utility>
 
