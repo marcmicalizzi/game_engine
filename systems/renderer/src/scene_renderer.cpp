@@ -1415,6 +1415,13 @@ bool SceneRenderer::record_texture_residency(gfx::RenderGraph& graph, u32 slot, 
 }
 
 bool SceneRenderer::create_motion(std::string* error) {
+  // R377: the passes the load registers compile in one batch — the exposure's two, the feedback's,
+  // the residency's, `accumulate`, and the first registration's linear resolve, encode and class
+  // twins — where `accumulate` and the rest were made one at a time before. Safe because each
+  // creation below runs once: only the first registration makes the frame passes' pipelines
+  // (`add_frame_pass`), and nothing here uses a pipeline before a frame records. A provider's
+  // creation (`create_reconstruction`) is its own and runs after the end.
+  gfx::PipelineBatch batch(*device_);
   // **The eye's adaptation** (exposure_pass.h; renderer.md, "Exposure: the eye's adaptation"): a
   // frame pass of the renderer's own when the tunable or the scene's sky asks for it, and nothing
   // otherwise.
@@ -1447,7 +1454,7 @@ bool SceneRenderer::create_motion(std::string* error) {
       return false;
     }
   }
-  if (!resolved_.reconstruction_inputs) return true;
+  if (!resolved_.reconstruction_inputs) return batch.end(error);
   motion_ = new MotionPass;
   if (!motion_->create(*device_, *scene_, views_, desc_.frames_in_flight, error)) return false;
   // What the inputs keep on the device, said once at load (renderer.md, "Sampling over time: the
@@ -1457,11 +1464,12 @@ bool SceneRenderer::create_motion(std::string* error) {
                   log::field("pool_bytes", scene_->deform_pool.size));
   // **A provider named outright** (reconstruction_pass.h; renderer.md, "Sampling over time: a
   // reconstruction provider"; R159), through the same stage as the engine's own.
-  if (resolved_.reconstruction_provider[0] != '\0') return create_reconstruction(error);
+  if (resolved_.reconstruction_provider[0] != '\0')
+    return batch.end(error) && create_reconstruction(error);
   // **The engine's own accumulation** (accumulation_pass.h; renderer.md, "Sampling over time: the
   // accumulation"), only under `renderer.reconstruction.accumulation`: a frame pass of the
   // renderer's own, after every pass that composites light.
-  if (resolved_.accumulation == Accumulation::Off) return true;
+  if (resolved_.accumulation == Accumulation::Off) return batch.end(error);
   motion_->set_phases(resolved_.reconstruction_phases);
   AccumulationPass::Options options;
   options.mean = resolved_.accumulation == Accumulation::Mean;
@@ -1493,7 +1501,7 @@ bool SceneRenderer::create_motion(std::string* error) {
                   log::field("device_bytes", accumulation_->device_bytes()),
                   log::field("linear_bytes", u64{width_} * height_ * 8),
                   log::field("inputs_bytes", motion_->device_bytes()));
-  return true;
+  return batch.end(error);
 }
 
 bool SceneRenderer::exposure_state(ExposureState& out) {
