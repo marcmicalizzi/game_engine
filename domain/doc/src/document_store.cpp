@@ -720,6 +720,14 @@ bool writes_leave(const UnderRoot& under, const std::string& root, std::string_v
 // document does this; `load` reads through a log and never acts on it.
 bool finish_pending(const std::string& root, std::string_view dir, std::string* error) {
   const std::string log_path = join(root, DocumentStore::k_save_log);
+  // The log is a file of the document like any other (T190, roadmap F35): one that leaves through
+  // a link is refused before it is read, or its operations would be carried out on this document
+  // from a file outside it, and the link is left where it is.
+  const UnderRoot under(root);
+  if (under.leaves(log_path)) {
+    set_error(error, join(dir, DocumentStore::k_save_log), k_leaves_by_link);
+    return false;
+  }
   std::string text;
   const io::Status s = io::read_file(log_path, text);
   if (s == io::Status::NotFound) return true;
@@ -728,7 +736,7 @@ bool finish_pending(const std::string& root, std::string_view dir, std::string* 
     return false;
   }
   Vector<FileOp> ops;
-  if (parse_log(text, ops) && (writes_leave(UnderRoot(root), root, dir, ops, error) ||
+  if (parse_log(text, ops) && (writes_leave(under, root, dir, ops, error) ||
                                !apply_ops(root, dir, ops, nullptr, error)))
     return false;
   if (const io::Status r = io::remove_file(log_path);
@@ -1361,7 +1369,13 @@ bool DocumentStore::load(const io::Vfs& vfs, std::string_view dir, Document& out
   DiskView disk(vfs, dir);
   // A whole save log means a save stopped after it had begun changing files: what is read is what
   // it would have left, and the first save of this document finishes it on disk (or removes a torn
-  // one, whose save touched nothing).
+  // one, whose save touched nothing). The log is held under the document like every file `load`
+  // reads (T190, roadmap F35): read through a link out of it, a file anywhere would say what every
+  // other file of the document holds. Asked before the log is open, so it is the disk that answers.
+  if (disk.leaves_by_link(std::string(k_save_log))) {
+    set_error(error, path_of(dir, k_save_log), k_leaves_by_link);
+    return false;
+  }
   known->log_pending = disk.open_log();
   const std::string manifest_path = path_of(dir, k_manifest_file);
   std::string text;

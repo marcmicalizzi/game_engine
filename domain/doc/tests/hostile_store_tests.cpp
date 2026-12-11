@@ -144,6 +144,64 @@ TEST_CASE("doc store hostile: a save does not write through a link the load neve
   CHECK(error.find("through a link") != std::string::npos);
 }
 
+// Roadmap F35: the save log was read through a link out of the document, by `load` (which reads the
+// document through a whole log) and by the next save (which carries the log out on the document).
+// The log outside is a real one, a save stopped after it wrote its log, so a reader that followed
+// the link would load, or write, another document's files.
+TEST_CASE("doc store hostile: a save log that leaves the document by a link is refused") {
+  const test::TempDir tmp("engine_doc_hostile_log_link");
+  io::Vfs vfs;
+  REQUIRE(vfs.mount("docs", tmp.path(), /*writable=*/true) == io::Status::Ok);
+  std::string error;
+  Document made;
+  DocumentManifest made_manifest;
+  REQUIRE_MESSAGE(DocumentStore::create(vfs, "docs://d", "D", made, made_manifest, &error), error);
+  {
+    Document other;
+    DocumentManifest other_manifest;
+    REQUIRE_MESSAGE(
+        DocumentStore::create(vfs, "docs://other", "Other", other, other_manifest, &error), error);
+    other.add_layer("extra", LayerRole::Feature);
+    SaveOptions stop;
+    stop.stop_after = 1;  // the log, whole, and nothing after it
+    CHECK_FALSE(
+        DocumentStore::save(vfs, "docs://other", other, other_manifest, &error, nullptr, stop));
+    REQUIRE(std::filesystem::exists(tmp.file("other/save.pending")));
+  }
+  // A file link needs the privilege on Windows: said, and not run, where the process lacks it.
+  std::error_code ec;
+  std::filesystem::create_symlink(tmp.file("other/save.pending"), tmp.file("d/save.pending"), ec);
+  if (ec) {
+    MESSAGE("no file link could be made here, so the save log's case does not run: "
+            << ec.message());
+    return;
+  }
+
+  Document doc;
+  DocumentManifest manifest;
+  CHECK_FALSE(DocumentStore::load(vfs, "docs://d", doc, manifest, &error));
+  CHECK(error.find("through a link") != std::string::npos);
+  CHECK(error.find("other") == std::string::npos);  // where it leads is not told
+
+  // A save that knows nothing of the directory finishes a log it finds first: refused as well,
+  // with the link left in place and nothing of the other document's written here.
+  Document stranger;
+  DocumentManifest stranger_manifest;
+  REQUIRE_MESSAGE(DocumentStore::create(vfs, "docs://e", "E", stranger, stranger_manifest, &error),
+                  error);
+  CHECK_FALSE(DocumentStore::save(vfs, "docs://d", stranger, stranger_manifest, &error));
+  CHECK(error.find("through a link") != std::string::npos);
+  CHECK(std::filesystem::is_symlink(std::filesystem::symlink_status(tmp.file("d/save.pending"))));
+  CHECK_FALSE(std::filesystem::exists(tmp.file("d/layers/extra.json")));
+  CHECK(std::filesystem::exists(tmp.file("other/save.pending")));
+
+  // With the link gone the document loads as it was made.
+  std::filesystem::remove(tmp.file("d/save.pending"), ec);
+  REQUIRE_FALSE(ec);
+  REQUIRE_MESSAGE(DocumentStore::load(vfs, "docs://d", doc, manifest, &error), error);
+  CHECK(doc.layer_count() == 1u);
+}
+
 TEST_CASE("doc store hostile: a layer file outside the document is refused by the rule alone") {
   const test::TempDir tmp("engine_doc_hostile_file");
   io::Vfs vfs;
