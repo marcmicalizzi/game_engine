@@ -219,9 +219,21 @@ class Database {
   // SQLite's message for the most recent failure. Empty when nothing failed.
   std::string_view last_error() const noexcept { return error_; }
 
+  // How many transactions this object's connection has rolled back, counted by SQLite's rollback
+  // hook: a `Transaction` left uncommitted, a COMMIT that failed, a caller's own ROLLBACK, and a
+  // rollback SQLite made itself after an error. It only ever grows, across a close and a reopen
+  // too. A cache of what the file holds (`EventLog`'s per-tile sequences) compares it with the
+  // count it last saw, because a rollback can take back rows the cache already counted
+  // (docs/subsystems/store.md, "Sequences after a rollback"). The hook is the connection's one
+  // rollback hook: a caller that sets its own through `handle()` replaces it.
+  u64 rollbacks() const noexcept { return rollbacks_; }
+
  private:
   friend class Statement;
   friend class Transaction;
+
+  // sqlite3_rollback_hook's callback; `self` is the Database, which is neither copied nor moved.
+  static void on_rollback(void* self);
 
   struct CacheEntry {
     std::string sql;
@@ -240,6 +252,7 @@ class Database {
   Vector<CacheEntry> cache_;
   HashMap<std::string, u32> cache_index_;
   u32 cache_capacity_ = 64;
+  u64 rollbacks_ = 0;
   bool in_transaction_ = false;
 };
 

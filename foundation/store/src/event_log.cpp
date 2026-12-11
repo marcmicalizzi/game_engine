@@ -101,6 +101,7 @@ i32 EventLog::schema_version() noexcept {
 Status EventLog::open() {
   if (db_ == nullptr || !db_->is_open()) return Status::NotOpen;
   next_sequence_.clear();
+  rollbacks_seen_ = db_->rollbacks();
   return db_->migrate(
       std::span<const Migration>(k_migrations, sizeof(k_migrations) / sizeof(k_migrations[0])));
 }
@@ -121,6 +122,15 @@ Status EventLog::highest_sequence(TileId tile, u64& out) {
 Status EventLog::next_sequence(TileId tile, u64& out) {
   out = 0;
   if (db_ == nullptr || !db_->is_open()) return Status::NotOpen;
+  // A rollback anywhere on the connection since the cache was last valid (this log's batch, a
+  // commit that failed, a caller's own transaction around single appends) may have taken back rows
+  // whose sequences the cache already counted, and a cache left ahead of the file numbers the next
+  // append past a gap. So a rollback this log has not seen drops the whole cache, which costs one
+  // index seek a tile to rebuild (store.md, "Sequences after a rollback").
+  if (const u64 rollbacks = db_->rollbacks(); rollbacks != rollbacks_seen_) {
+    next_sequence_.clear();
+    rollbacks_seen_ = rollbacks;
+  }
   if (const u64* cached = next_sequence_.find_value(tile); cached != nullptr) {
     out = *cached;
     return Status::Ok;
@@ -192,7 +202,12 @@ Status EventLog::append(std::span<EventRecord> records) {
       return status;
     }
   }
-  return transaction.commit();
+  // A COMMIT that fails leaves nothing of the batch (Transaction::commit rolls it back), so the
+  // sequences it advanced the cache by name nothing. The rollback count would drop the cache at the
+  // next append as well; this says so where the failure is.
+  status = transaction.commit();
+  if (status != Status::Ok) next_sequence_.clear();
+  return status;
 }
 
 Status EventLog::replay(TileId tile, u64 from_sequence, EventVisitor fn, void* user) {
@@ -452,11 +467,20 @@ Status EventLog::snapshot(TileId tile, u64 sim_tick, i64 game_time_us, SnapshotI
   info = SnapshotInfo{};
   if (db_ == nullptr || !db_->is_open()) return Status::NotOpen;
 
+  // The sequence it covers, the projections it packs and the row it writes are one moment of the
+  // file: as three statements, another connection's append or projection between the first two
+  // would give a blob that does not hold what its sequence claims, and a replay from that sequence
+  // would apply an event the blob already folds in, or skip one it does not. BEGIN IMMEDIATE takes
+  // the write lock first, so the reads cannot go stale before the write.
+  Transaction transaction;
+  Status status = db_->begin(transaction, true);
+  if (status != Status::Ok) return status;
+
   // What the file holds, not what this log last appended: another connection may have appended to
   // the tile since (store.md, "Two connections, one file"). The append cache learns it too, so this
   // log's next append does not collide with those events.
   u64 highest = 0;
-  Status status = highest_sequence(tile, highest);
+  status = highest_sequence(tile, highest);
   if (status != Status::Ok) return status;
   const u64 next = highest + 1;
   if (u64* cached = next_sequence_.find_value(tile); cached != nullptr && *cached < next) {
@@ -477,21 +501,27 @@ Status EventLog::snapshot(TileId tile, u64 sim_tick, i64 game_time_us, SnapshotI
   for (u32 i = 0; i < 4; ++i)
     bytes[8 + i] = static_cast<u8>((builder.count >> (i * 8)) & 0xFFu);
 
-  Statement stmt;
-  status = db_->prepare(
-      "INSERT INTO snapshots(tile,seq,sim_tick,game_time,record_count,blob) "
-      "VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(tile) DO UPDATE SET seq=excluded.seq, "
-      "sim_tick=excluded.sim_tick, game_time=excluded.game_time, "
-      "record_count=excluded.record_count, blob=excluded.blob",
-      stmt);
-  if (status != Status::Ok) return status;
-  stmt.bind(1, as_i64(tile))
-      .bind(2, as_i64(next - 1))
-      .bind(3, as_i64(sim_tick))
-      .bind(4, game_time_us)
-      .bind(5, static_cast<i64>(builder.count))
-      .bind_ref(6, std::span<const u8>(bytes.data(), bytes.size()));
-  status = stmt.run();
+  {
+    // Scoped so the statement, which holds `bytes` by reference, is back in the cache before the
+    // commit.
+    Statement stmt;
+    status = db_->prepare(
+        "INSERT INTO snapshots(tile,seq,sim_tick,game_time,record_count,blob) "
+        "VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(tile) DO UPDATE SET seq=excluded.seq, "
+        "sim_tick=excluded.sim_tick, game_time=excluded.game_time, "
+        "record_count=excluded.record_count, blob=excluded.blob",
+        stmt);
+    if (status != Status::Ok) return status;
+    stmt.bind(1, as_i64(tile))
+        .bind(2, as_i64(next - 1))
+        .bind(3, as_i64(sim_tick))
+        .bind(4, game_time_us)
+        .bind(5, static_cast<i64>(builder.count))
+        .bind_ref(6, std::span<const u8>(bytes.data(), bytes.size()));
+    status = stmt.run();
+    if (status != Status::Ok) return status;
+  }
+  status = transaction.commit();
   if (status != Status::Ok) return status;
 
   info.tile = tile;
@@ -561,7 +591,9 @@ struct SnapshotRestore {
 void restore_projection(const ProjectionRecord& record, void* user) {
   auto* restore = static_cast<SnapshotRestore*>(user);
   if (restore->status != Status::Ok) return;
-  restore->status = restore->log->insert_projection(record);
+  // An upsert, not an insert: the tile's own rows are gone already, but an entity that left the
+  // tile after the snapshot is filed under the tile it went to, and one (entity, kind) is one row.
+  restore->status = restore->log->upsert_projection(record);
 }
 
 }  // namespace
@@ -574,6 +606,18 @@ Status EventLog::restore_snapshot(TileId tile, SnapshotInfo& info) {
   Transaction transaction;
   Status status = db_->begin(transaction, true);
   if (status != Status::Ok) return status;
+  // The tile is exactly the snapshot afterwards (store.md, "Restoring a snapshot"), so whatever is
+  // filed under it now goes first: a projection written since, or an entity that came in since,
+  // would otherwise survive the restore beside the snapshot's rows. One range of the table's key.
+  // A snapshot that is missing or unreadable returns before the commit, and the rows come back.
+  {
+    Statement clear;
+    status = db_->prepare("DELETE FROM projections WHERE tile=?1", clear);
+    if (status != Status::Ok) return status;
+    clear.bind(1, as_i64(tile));
+    status = clear.run();
+    if (status != Status::Ok) return status;
+  }
   SnapshotRestore restore{this, Status::Ok};
   status = load_snapshot(tile, info, &restore_projection, &restore);
   if (status != Status::Ok) return status;
