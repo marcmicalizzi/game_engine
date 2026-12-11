@@ -7,9 +7,11 @@
 #include <core/time/time.h>
 #include <domain/gfx/backend/vulkan/vulkan.h>
 #include <domain/gfx/device.h>
+#include <domain/gfx/pipeline.h>
 #include <domain/gfx/pipeline_batch.h>
 #include <domain/gfx/pipeline_cache.h>
 #include <domain/gfx/pipeline_keep.h>
+#include <domain/gfx/shader_library.h>
 #include <foundation/io/vfs.h>
 
 #include <doctest/doctest.h>
@@ -23,6 +25,7 @@
 #include <cstring>
 #include <filesystem>
 #include <shaders/fill.spv.h>
+#include <span>
 #include <string>
 #include <thread>
 
@@ -884,6 +887,107 @@ TEST_CASE("pipeline creations: counted after the first frame, and a reload apart
     gfx::destroy_compute_pipeline(device, p);
   vkDestroyDescriptorSetLayout(h.device, set_layout, nullptr);
   gfx::destroy_shader_module(device, module);
+}
+
+// R377 (pipeline.h, `salt_spirv`; gfx.md, "A salted compile"): without a device, the salt adds one
+// `OpSourceExtension` at the head of the debug section and moves no other word, so the module
+// reflects the same; two salts make two modules and one salt the same one twice; words that are not
+// a module are refused.
+TEST_CASE("shader salt: one debug instruction, every other word kept, new bytes per salt") {
+  Vector<u32> words(static_cast<u32>(shaders::k_fill_spirv_size / 4));
+  std::memcpy(words.data(), shaders::k_fill_spirv, shaders::k_fill_spirv_size);
+  const std::span<const u32> plain(words.data(), words.size());
+  Vector<u32> a;
+  Vector<u32> again;
+  Vector<u32> b;
+  std::string error;
+  REQUIRE_MESSAGE(gfx::salt_spirv(plain, "one", a, &error), error);
+  REQUIRE_MESSAGE(gfx::salt_spirv(plain, "one", again, &error), error);
+  REQUIRE_MESSAGE(gfx::salt_spirv(plain, "two", b, &error), error);
+  // "engine-salt one" is 15 bytes: four words with its nul, and the instruction's own word.
+  REQUIRE(a.size() == words.size() + 5u);
+  CHECK(std::memcmp(a.data(), again.data(), usize{a.size()} * 4u) == 0);
+  REQUIRE(b.size() == a.size());
+  CHECK(std::memcmp(a.data(), b.data(), usize{a.size()} * 4u) != 0);
+  // Where it went: every instruction before it sets a mode, and the words around it are the
+  // module's own, in order.
+  u32 at = 5;
+  while (at < words.size()) {
+    const u32 op = words[at] & 0xffffu;
+    const bool mode = op == 17u || op == 10u || op == 11u || op == 14u || op == 15u || op == 16u ||
+                      op == 331u;
+    if (!mode) break;
+    at += words[at] >> 16;
+  }
+  CHECK((a[at] & 0xffffu) == 4u);  // OpSourceExtension
+  CHECK((a[at] >> 16) == 5u);
+  CHECK(std::memcmp(a.data(), words.data(), usize{at} * 4u) == 0);
+  CHECK(std::memcmp(a.data() + at + 5u, words.data() + at, usize{words.size() - at} * 4u) == 0);
+  gfx::ShaderReflection before;
+  gfx::ShaderReflection after;
+  REQUIRE(gfx::reflect_spirv(plain, before, &error));
+  REQUIRE_MESSAGE(gfx::reflect_spirv(std::span<const u32>(a.data(), a.size()), after, &error),
+                  error);
+  REQUIRE(after.entry_points.size() == before.entry_points.size());
+  for (u32 i = 0; i < before.entry_points.size(); ++i)
+    CHECK(after.entry_points[i].name == before.entry_points[i].name);
+  CHECK(after.bindings.size() == before.bindings.size());
+  CHECK(after.push_constant_bytes == before.push_constant_bytes);
+  // Refused: no header, and an instruction that claims more than the module holds.
+  Vector<u32> refused;
+  CHECK_FALSE(gfx::salt_spirv(std::span<const u32>(words.data(), 3), "one", refused, &error));
+  Vector<u32> overrun = words;
+  overrun[5] = (0xffffu << 16) | (overrun[5] & 0xffffu);
+  CHECK_FALSE(gfx::salt_spirv(std::span<const u32>(overrun.data(), overrun.size()), "one",
+                              refused, &error));
+}
+
+namespace {
+
+// ENGINE_SHADER_SALT for the devices opened after it; "" removes it.
+void set_salt_switch(const char* value) {
+#if defined(_WIN32)
+  (void)_putenv_s("ENGINE_SHADER_SALT", value);
+#else
+  if (value[0] == '\0') {
+    (void)unsetenv("ENGINE_SHADER_SALT");
+  } else {
+    (void)setenv("ENGINE_SHADER_SALT", value, 1);
+  }
+#endif
+}
+
+// The fill's output on a new device under the salt `value`, and its one module's size as the
+// device's timings recorded it.
+bool salted_fill(const char* value, Vector<u32>& out, u64& module_bytes) {
+  set_salt_switch(value);
+  gfx::Device device;
+  const bool opened = gfx_test::open_device(device);
+  set_salt_switch("");
+  if (!opened) return false;
+  REQUIRE(fill(device, out));
+  Vector<gfx::PipelineCreation> creations;
+  gfx::pipeline_creations(device, creations);
+  REQUIRE(creations.size() == 1);
+  module_bytes = creations[0].spirv_bytes;
+  return true;
+}
+
+}  // namespace
+
+// R377 (gfx.md, "A salted compile"): with a device, a salted device hands the driver the salted
+// module — larger by the instruction — and the program computes the same bytes.
+TEST_CASE("shader salt: the device compiles the salted module, and computes the same bytes") {
+  Vector<u32> plain;
+  u64 plain_bytes = 0;
+  if (!salted_fill("", plain, plain_bytes)) return;
+  Vector<u32> salted;
+  u64 salted_bytes = 0;
+  REQUIRE(salted_fill("r377-case", salted, salted_bytes));
+  CHECK(plain_bytes == shaders::k_fill_spirv_size);
+  CHECK(salted_bytes > plain_bytes);
+  REQUIRE(salted.size() == plain.size());
+  CHECK(std::memcmp(salted.data(), plain.data(), usize{plain.size()} * 4u) == 0);
 }
 
 // The driver's own statistics (pipeline_batch.h; gfx.md, "What the driver says a pipeline costs";

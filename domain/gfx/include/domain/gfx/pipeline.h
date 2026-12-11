@@ -6,11 +6,13 @@
 
 #include <core/base/assert.h>
 #include <core/base/types.h>
+#include <core/containers/vector.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/rhi.h>
 
 #include <span>
 #include <string>
+#include <string_view>
 
 namespace engine::gfx {
 
@@ -20,9 +22,24 @@ namespace engine::gfx {
 // for: the renderer's overlay pass (systems/renderer, `overlay.h`; ADR-0054) draws with it.
 enum class BlendMode : u8 { None, Alpha };
 
-// SPIR-V bytes (4-byte aligned, as the embedded headers provide). Null on failure.
+// SPIR-V bytes (4-byte aligned, as the embedded headers provide). Null on failure. Under
+// `ENGINE_SHADER_SALT`, read when the device was made, the module is the bytes salted
+// (`salt_spirv`), and its size in the pipelines' timings is the salted one.
 ShaderModuleHandle create_shader_module(const Device& device, const unsigned char* spirv,
                                         usize bytes, std::string* error = nullptr);
+
+// **A salt for a cold compile** (R377; gfx.md, "A salted compile"; R205's method). `words` with
+// one `OpSourceExtension` instruction naming "engine-salt <salt>" inserted at the head of the
+// debug section — after the last `OpCapability`, `OpExtension`, `OpExtInstImport`,
+// `OpMemoryModel`, `OpEntryPoint`, `OpExecutionMode` and `OpExecutionModeId`, which is where the
+// specification's logical layout puts it — and every other word as it was, into `out`. The
+// instruction "has no semantic impact and can safely be removed from a module" (the SPIR-V
+// specification, `OpSourceExtension`), so what the driver compiles is the same program; but every
+// cache keyed by the module's bytes — the engine's pipeline cache and the driver's own disk cache
+// — misses, which is the point: a cold compile on demand that deletes nothing in any cache. False,
+// with `error`, for words that are not a module or whose instructions overrun it.
+bool salt_spirv(std::span<const u32> words, std::string_view salt, Vector<u32>& out,
+                std::string* error = nullptr);
 void destroy_shader_module(const Device& device, ShaderModuleHandle module) noexcept;
 
 struct ComputePipeline {

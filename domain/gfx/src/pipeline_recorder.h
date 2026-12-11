@@ -63,6 +63,10 @@ struct PipelineRecorder {
   u32 depth = 0;
   Vector<PipelineRequest> requests;
   bool first_frame = false;  // `mark_first_frame` (R377)
+  // ENGINE_SHADER_SALT's value when the device was made (R377; `salt_spirv`, pipeline.h): every
+  // module the device makes is salted with it. Written once before the device is handed out and
+  // never again, so it is read without the lock. Empty: nothing salted.
+  std::string shader_salt;
 };
 
 // pipeline_batch.cpp
