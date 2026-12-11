@@ -142,8 +142,10 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
   const bool water = scene_->has_water();
   const bool terrain = scene_->has_terrain_materials();
   const bool stochastic = scene_->has_stochastic_materials();
-  const gfx::Shader* module =
-      shaders_.get(resolve_module_name(resolved_.shadows, water, terrain, stochastic), error);
+  // R377: the scene's module and specialization from the one choice (scene_pipeline_list.h).
+  const ResolvePipelineChoice choice =
+      resolve_pipeline_choice(pipeline_facts(), resolved_.shadows, resolve_diagnose_);
+  const gfx::Shader* module = shaders_.get(choice.module, error);
   if (module == nullptr) return false;
   // The module without water, for a scene with water (`modules`): the pixels that cannot touch
   // water stop carrying its registers and its tests.
@@ -182,11 +184,12 @@ bool SceneRenderer::create_resolve_class_pipelines(bool linear, std::string* err
     desc.depth_test = true;
     desc.depth_write = false;
     desc.depth_compare = gfx::CompareOp::Equal;
+    // The undiagnosed word the folds add their class to, and the diagnosed one the choice gives.
     const gfx::Specialization spec = resolve_specialization(
         scene_->has_foliage_materials(), light_cap_, scene_->has_specular_materials(),
         scene_->has_reflective_materials(), scene_->has_transmitting_materials(),
         scene_->has_projected_materials());  // R177, R234, R71, R235, R236
-    desc.specialization = resolve_diagnosed(spec, resolve_diagnose_);  // R283
+    desc.specialization = choice.specialization;  // R283's word folded in
     if (resolve_class_fold_tunable()) {
       // R287: a pipeline a class, the class a constant (`gfx::k_resolve_diagnose_class_shift`),
       // in place of the one class pipeline of the scene's module; the water classes only where

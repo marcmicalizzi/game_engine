@@ -1052,6 +1052,14 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
     }
     ENGINE_LOG_INFO(log_renderer, "shader manifest", log::field("path", manifest));
   }
+  // **The load's one batch** (R377; renderer.md, "Where pipelines are created"): the sky's tables,
+  // everything `create_pipelines` makes and the overlay's two are recorded and compiled together at
+  // its end, on the device's pool, where the sky's five and the overlay's two were made one at a
+  // time before. `create_pipelines`' own batch nests in it. Nothing between here and the end uses a
+  // pipeline; the bakes, which use theirs at once, run after it, and the frame passes'
+  // registrations (`create_motion`) after them, because a nested registration's `valid()` guard
+  // would see a recorded creation's null handle and record it twice.
+  gfx::PipelineBatch load_batch(device);
   // The scene's sky, when it names one (sky.h): its provider made through the registry, its tables'
   // buffers and pipelines, its stars. Nothing for a scene that names none.
   profiling::TraceStage sky_stage("sky");
@@ -1070,13 +1078,18 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
 
   graph_ = new gfx::RenderGraph(device);  // shared by the slots: its views retire by slot (F34)
   graph_->set_frames(&frames_);
-  if (!create_pipelines(error) || !scene.bake_shadow_coverage(shaders_, error) ||
+  bool recorded = create_pipelines(error) &&
+                  overlay_.create(device, scene.bindless(), shaders_, desc_.color_format,
+                                  desc_.frames_in_flight, error);
+  if (recorded) {
+    // The compile itself, a stage of its own: "pipelines" is now the recording.
+    ENGINE_STARTUP_STAGE("pipelines compile");
+    recorded = load_batch.end(error);
+  }
+  if (!recorded || !scene.bake_shadow_coverage(shaders_, error) ||
       !scene.bake_micromaps(shaders_, error) ||
       !targets_.create(device, views_, targets_hiz_wanted(), targets_depth_wanted(), error) ||
-      !create_color_target(error) || !create_shadow_maps(error) ||
-      !overlay_.create(device, scene.bindless(), shaders_, desc_.color_format,
-                       desc_.frames_in_flight, error) ||
-      !create_motion(error)) {
+      !create_color_target(error) || !create_shadow_maps(error) || !create_motion(error)) {
     destroy();
     return false;
   }
@@ -1218,10 +1231,9 @@ bool SceneRenderer::create_frame_pass_pipelines(std::string* error) {
   if (pipelines_.resolve_linear.valid()) gfx::destroy_pipeline(device, pipelines_.resolve_linear);
   if (pipelines_.encode.valid()) gfx::destroy_pipeline(device, pipelines_.encode);
   pipelines_.resolve_linear = pipelines_.encode = {};
-  const gfx::Shader* resolve = shaders_.get(
-      resolve_module(resolved_.shadows, scene_->has_water(), scene_->has_terrain_materials(),
-                     scene_->has_stochastic_materials()),
-      error);
+  const ResolvePipelineChoice resolve_choice =  // R377: the frame's own resolve's choice
+      resolve_pipeline_choice(pipeline_facts(), resolved_.shadows, resolve_diagnose_);
+  const gfx::Shader* resolve = shaders_.get(resolve_choice.module, error);
   const gfx::Shader* encode = resolve != nullptr ? shaders_.get("frame_encode", error) : nullptr;
   if (encode == nullptr) return false;
   gfx::BindlessSet& bindless = scene_->bindless();
@@ -1232,12 +1244,7 @@ bool SceneRenderer::create_frame_pass_pipelines(std::string* error) {
   resolve_desc.fragment_entry = "fs_resolve";
   resolve_desc.layout = bindless.pipeline_layout();
   resolve_desc.color_format = k_frame_pass_format;
-  resolve_desc.specialization = resolve_diagnosed(
-      resolve_specialization(scene_->has_foliage_materials(), light_cap_,
-                             scene_->has_specular_materials(), scene_->has_reflective_materials(),
-                             scene_->has_transmitting_materials(),
-                             scene_->has_projected_materials()),
-      resolve_diagnose_);  // R283
+  resolve_desc.specialization = resolve_choice.specialization;
   gfx::GraphicsPipelineDesc encode_desc;
   encode_desc.vertex = encode->module;
   encode_desc.vertex_entry = "vs_encode";
@@ -1602,12 +1609,11 @@ bool SceneRenderer::create_pipelines(std::string* error) {
   const gfx::Shader* fold = sw != nullptr ? shaders_.get("fold_args", error) : nullptr;
   const gfx::Shader* hiz = fold != nullptr ? shaders_.get("hiz_build", error) : nullptr;
   const gfx::Shader* vertex = hiz != nullptr ? shaders_.get("cluster_vertex", error) : nullptr;
-  const gfx::Shader* resolve =
-      hiz != nullptr ? shaders_.get(resolve_module(resolved_.shadows, scene_->has_water(),
-                                                   scene_->has_terrain_materials(),
-                                                   scene_->has_stochastic_materials()),
-                                    error)
-                     : nullptr;
+  // R377: the resolve's module and specialization from the one choice the early compile makes too
+  // (scene_pipeline_list.h).
+  const ResolvePipelineChoice resolve_choice =
+      resolve_pipeline_choice(pipeline_facts(), resolved_.shadows, resolve_diagnose_);
+  const gfx::Shader* resolve = hiz != nullptr ? shaders_.get(resolve_choice.module, error) : nullptr;
   if (resolve == nullptr || vertex == nullptr) return false;
   gfx::BindlessSet& bindless = scene_->bindless();
   if (resolved_.deform_pass) {
@@ -1940,12 +1946,7 @@ bool SceneRenderer::create_pipelines(std::string* error) {
   resolve_desc.fragment_entry = "fs_resolve";
   resolve_desc.layout = bindless.pipeline_layout();
   resolve_desc.color_format = desc_.color_format;
-  resolve_desc.specialization = resolve_diagnosed(
-      resolve_specialization(scene_->has_foliage_materials(), light_cap_,
-                             scene_->has_specular_materials(), scene_->has_reflective_materials(),
-                             scene_->has_transmitting_materials(),
-                             scene_->has_projected_materials()),
-      resolve_diagnose_);  // R283
+  resolve_desc.specialization = resolve_choice.specialization;  // R177 to R283, chosen once
   // The one draw's pipeline, unless the renderer is made to draw by class (R151): the same module
   // twice in one batch is the driver compiling it twice. Started on a worker when the scene file
   // was read (early_pipelines.h; R205): taken after the batch, so the rest compiles beside it.
@@ -2119,6 +2120,7 @@ void SceneRenderer::destroy() noexcept {
   scene_ = nullptr;
   width_ = height_ = 0;
   submitted_ = 0;
+  first_frame_marked_ = false;  // the device keeps its own mark (pipeline_batch.h)
   rt_observed_ = false;
   run_policy_set_ = false;
   recorded_ = 0;
@@ -2420,6 +2422,46 @@ bool SceneRenderer::poll_shaders(Vector<std::string>& changed, std::string* erro
   frames_.wait_idle();
   pipelines_.destroy(*device_);
   return create_pipelines(error) && (!linear_wanted() || create_frame_pass_pipelines(error));
+}
+
+ScenePipelineFacts SceneRenderer::pipeline_facts() const {
+  ScenePipelineFacts facts;
+  facts.water = scene_->has_water();
+  facts.terrain = scene_->has_terrain_materials();
+  facts.stochastic = scene_->has_stochastic_materials();
+  facts.foliage = scene_->has_foliage_materials();
+  facts.light_cap = light_cap_;
+  facts.specular = scene_->has_specular_materials();
+  facts.reflect = scene_->has_reflective_materials();
+  facts.transmit = scene_->has_transmitting_materials();
+  facts.projection = scene_->has_projected_materials();
+  facts.masked = scene_->has_masked();
+  facts.morphed = scene_->morphed();
+  facts.dynamic = scene_->dynamic();
+  facts.trail = scene_->trail().on();
+  facts.rt_cache = scene_->rt_cache();
+  facts.sky = sky_.active();
+  facts.sky_adapted = sky_.active() && sky_.entry().exposure == scene::SkyExposure::Adapted;
+  return facts;
+}
+
+// The settings `create_motion` reads, read the same way (R377): what the load registers.
+Vector<ScenePipeline> SceneRenderer::pipeline_list() const {
+  const ScenePipelineFacts facts = pipeline_facts();
+  ScenePipelineOptions options;
+  options.diagnose = resolve_diagnose_;
+  options.classes = resolve_classes_tunable();
+  options.class_fold = resolve_class_fold_tunable();
+  options.frame_passes = linear_wanted();
+  options.exposure = exposure_options_from_tunables().adapt || facts.sky_adapted;
+  options.texture_feedback = !TextureFeedback::path_wanted().empty();
+  u32 first = 0;
+  u32 count = 0;
+  options.texture_residency = scene_->texture_residency_run(first, count);
+  options.accumulation = resolved_.reconstruction_inputs &&
+                         resolved_.reconstruction_provider[0] == '\0' &&
+                         resolved_.accumulation != Accumulation::Off;
+  return scene_pipeline_list(facts, resolved_, options);
 }
 
 // The visible-pair counts of the frame that last used `slot`, per view and summed. The three

@@ -215,6 +215,7 @@ renderer handoff_tests.cpp 29  # b91-msvc-debug
 renderer terrain_tiles_tests.cpp 29  # b91-msvc-debug
 renderer ground_detail_rings_tests.cpp 27  # b91-msvc-debug
 renderer early_pipelines_tests.cpp 25  # b91-msvc-debug
+renderer scene_pipeline_list_tests.cpp 10  # R377, a guess from early_pipelines_tests.cpp's one load: the night measures it
 renderer serialized_frame_tests.cpp 23  # b91-msvc-debug
 renderer shadow_map_tests.cpp 22  # b91-msvc-debug
 renderer content_class_load_tests.cpp 19  # b91-msvc-debug

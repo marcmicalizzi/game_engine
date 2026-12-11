@@ -49,6 +49,7 @@
 #include <systems/renderer/lighting.h>
 #include <systems/renderer/overlay.h>
 #include <systems/renderer/rt_capacity.h>
+#include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/shadow_cascades.h>
 #include <systems/renderer/sky.h>
 #include <systems/renderer/streaming.h>
@@ -1231,6 +1232,13 @@ class SceneRenderer {
   // fatal for the caller; a shader that does not compile is not a failure — it keeps its last
   // good version and its diagnostics land in `error`.
   bool poll_shaders(Vector<std::string>& changed, std::string* error = nullptr);
+
+  // **The scene's pipelines as one list** (R377; scene_pipeline_list.h; renderer.md, "Where
+  // pipelines are created"): the facts this renderer's GPU scene declares, and the list those facts,
+  // its resolved settings and the settings read at its load give. What a case holds the device's
+  // creations equal to; nothing reads it on the frame's path.
+  ScenePipelineFacts pipeline_facts() const;
+  Vector<ScenePipeline> pipeline_list() const;
 
  private:
   struct Pipelines {
