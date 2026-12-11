@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <renderer_log.h>
 #include <shaders/sky_luts.spv.h>
 
@@ -142,6 +143,22 @@ void SkyPass::destroy() noexcept {
   device_ = nullptr;
   star_count_ = 0;
   tables_built_ = false;
+  frame_tables_ = false;
+}
+
+bool SkyPass::take_frame_tables(const gfx::SkyParams& block) noexcept {
+  // Everything in front of the views (gfx::SkyParams): 18 rows, the eight addresses, the flags,
+  // the view count, the shoulder and the pad, all explicit, so the bytes compared are the fields.
+  static_assert(k_table_inputs == 368, "the block's fields in front of its views");
+  // Bytes, not values: two blocks the same bit for bit are the same input to the passes, and a
+  // sign of zero or a NaN that differs only records once more.
+  if (frame_tables_ && tables_built_ &&
+      std::memcmp(table_inputs_, &block, k_table_inputs) == 0) {
+    return false;
+  }
+  std::memcpy(table_inputs_, &block, k_table_inputs);
+  frame_tables_ = true;
+  return true;
 }
 
 bool SkyPass::create(const gfx::Device& device, const SceneData& scene, gfx::ShaderLibrary& shaders,

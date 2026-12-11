@@ -1,11 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R284",
-  "reason": "R284: a traced frame skips the visibility fill (record_frame's comment and renderer.md's invariant hold the proof); renderer.md says why the ray queries index the structure plainly",
+  "reason": "R284: a traced frame skips the visibility fill, and the sky's view, aerial and frame tables are recorded only when their block moved (record_frame's comments hold the proofs); renderer.md says why for each and why the ray queries index the structure plainly",
   "date": "2026-12-11",
   "by": "Marc Micalizzi",
   "deltas": {
-    "renderer.record_frame.lines": 6,
-    "page:docs/subsystems/renderer.md": 1624
+    "renderer.record_frame.lines": 16,
+    "page:docs/subsystems/renderer.md": 3146
   }
 }

@@ -4096,6 +4096,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   const bool sky_on = sky_.active();
   frame_sky_ = FrameSky{};
   u64 sky_address = 0;
+  bool sky_tables = false;  // R284: this frame records the view, aerial and frame tables (sky.h)
   // What the encode after the frame passes needs of the sky: its shoulder (the knee of the
   // display's curve, 1 for the stand-in), and the sun's light for the passes.
   f32 frame_knee = 1.0f;
@@ -4114,6 +4115,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     }
     gfx::SkyParams block;
     sky_.fill(frame_sky_, views_, frame.camera, exposure, block);
+    sky_tables = !direct && sky_.take_frame_tables(block);  // the direct path draws no sky passes
     frame_knee = block.shoulder;
     frame_sun_light = block.sun_illuminance.xyz();
     std::memcpy(resolve_bytes + sky_params_offset(views), &block, sizeof(block));
@@ -5736,9 +5738,15 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
   if (sky_on) {
     sb_sky.transmittance = graph.import_buffer("sky transmittance", sky_.transmittance);
     sb_sky.multiscatter = graph.import_buffer("sky multiscatter", sky_.multiscatter);
-    sb_sky.view = graph.import_buffer("sky view", sky_.sky_view);
-    sb_sky.aerial = graph.import_buffer("sky aerial", sky_.aerial);
-    sb_sky.frame = graph.import_buffer("sky frame", sky_.frame);
+    // A frame that records none of the three (R284) reads what an earlier one wrote: named by that
+    // write, so its first reader here waits for it.
+    const gfx::PipelineStage kept_stage =
+        sky_tables ? gfx::PipelineStage::None : gfx::PipelineStage::ComputeShader;
+    const gfx::MemoryAccess kept_access =
+        sky_tables ? gfx::MemoryAccess::None : gfx::MemoryAccess::ShaderWrite;
+    sb_sky.view = graph.import_buffer("sky view", sky_.sky_view, kept_stage, kept_access);
+    sb_sky.aerial = graph.import_buffer("sky aerial", sky_.aerial, kept_stage, kept_access);
+    sb_sky.frame = graph.import_buffer("sky frame", sky_.frame, kept_stage, kept_access);
   }
   // The term's Hi-Z (R118) starts empty — everything far, nothing hidden — on a frame whose last
   // one built none, so its first frame reads no stale pyramid.
@@ -7155,7 +7163,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     hiz_lod_built_ = hiz_lod;
     if (csm) add_shadow_maps();
     // The sky (sky.h, sky_luts.slang): the scene's two tables on its first frame, then every frame
-    // the sky from the eye and the air to a surface, and the frame's sums from the first — all four
+    // whose block moved the sky from the eye and the air to a surface, and the frame's sums — all four
     // under one zone, "sky", which is the frame's and no view's. One small compute dispatch each.
     if (sky_on) {
       const u64* sky_push = &sky_address;
@@ -7186,14 +7194,16 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
                 sb_sky.multiscatter, sb_sky.transmittance, {});
         sky_.set_tables_built();
       }
-      add_sky("sky view", sky_.view_pipeline, groups(gfx::k_sky_view_width),
-              groups(gfx::k_sky_view_height), sb_sky.view, sb_sky.transmittance,
-              sb_sky.multiscatter);
-      add_sky("sky aerial", sky_.aerial_pipeline, groups(gfx::k_sky_aerial_width),
-              groups(gfx::k_sky_aerial_height), sb_sky.aerial, sb_sky.transmittance,
-              sb_sky.multiscatter);
-      add_sky("sky frame", sky_.frame_pipeline, 1, 1, sb_sky.frame, sb_sky.view,
-              sb_sky.transmittance);
+      if (sky_tables) {  // R284: only when their block moved (sky.h, `take_frame_tables`)
+        add_sky("sky view", sky_.view_pipeline, groups(gfx::k_sky_view_width),
+                groups(gfx::k_sky_view_height), sb_sky.view, sb_sky.transmittance,
+                sb_sky.multiscatter);
+        add_sky("sky aerial", sky_.aerial_pipeline, groups(gfx::k_sky_aerial_width),
+                groups(gfx::k_sky_aerial_height), sb_sky.aerial, sb_sky.transmittance,
+                sb_sky.multiscatter);
+        add_sky("sky frame", sky_.frame_pipeline, 1, 1, sb_sky.frame, sb_sky.view,
+                sb_sky.transmittance);
+      }
     }
     // **The motion pass** (motion_pass.h; gfx.md, "Motion from the visibility buffer"; R154): one
     // thread a pixel over the finished visibility buffer. Its body is the pass's own; what it reads

@@ -31,6 +31,7 @@
 #include <domain/gfx/sky.h>
 #include <domain/scene_gen/sky.h>
 
+#include <cstddef>
 #include <span>
 #include <string>
 
@@ -103,6 +104,16 @@ class SkyPass {
   bool tables_built() const noexcept { return tables_built_; }
   void set_tables_built() noexcept { tables_built_ = true; }
 
+  // **The view, aerial and frame tables follow their inputs** (R284; renderer.md, "The sky's tables
+  // follow their inputs"): whether this frame records them. They read nothing of the frame but its
+  // block in front of the views — the air, the lights, the eye's height, the exposure, the flags,
+  // the tables' addresses — and the scene's two tables, so a frame whose block is, byte for byte,
+  // the one the last recording read would write the same bytes, and records none. The first frame
+  // after `create` (a scene's sky made, or made again on a new device) and a frame that builds the
+  // scene's two tables always record. True remembers `block` as what the tables hold from this frame
+  // on, as `set_tables_built` does for the two: the caller records them in the same frame.
+  bool take_frame_tables(const gfx::SkyParams& block) noexcept;
+
   // The buffers the passes write and the resolve and the reference read.
   gfx::BufferResource transmittance;
   gfx::BufferResource multiscatter;
@@ -129,6 +140,11 @@ class SkyPass {
   Vec3 ground_albedo_{};
   u32 star_count_ = 0;
   bool tables_built_ = false;
+  // The bytes of the block in front of its views, which no table reads (sky_luts.slang), as the
+  // last frame that recorded the three tables wrote them; valid once `frame_tables_` is set.
+  static constexpr std::size_t k_table_inputs = offsetof(gfx::SkyParams, views);
+  u8 table_inputs_[k_table_inputs] = {};
+  bool frame_tables_ = false;
 };
 
 }  // namespace engine::renderer
