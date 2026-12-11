@@ -139,15 +139,17 @@ The yardstick a frame's passes are read against, the most a single-kind load dre
 
 Read on 2026-12-11 from the statistics run (`ENGINE_PIPELINE_STATISTICS=1`, `ENGINE_PIPELINE_CACHE=0`, `--smoke`), `gfx.pipelines`' create time an entry point, RTX 5090, driver as installed that night; each module is the step's blocks of 64 copies, `[noinline]`, slangc `-O2`:
 
-| Step | SPIR-V an entry | Create, cold | Note |
-|---|---|---|---|
-| 64 copies | 0.05 MB | 0.18 s | |
-| 256 | 0.19 MB | 0.83 s | |
-| 1,024 | 0.73 MB | 9.2 s | |
-| 4,096 | 2.8 MB | 118 s | |
-| 16,384 | 11 MB | 2,552 s (43 min) | 42 GB of the process's private memory, one core; the second entry not ended at 02:20 |
+| Step | SPIR-V an entry | Create, cold | Driver's binary | Registers (48 / 12 warps) | Note |
+|---|---|---|---|---|---|
+| 64 copies | 0.05 MB | 0.18 s | 30,848 B | 36 / 36 | |
+| 256 | 0.19 MB | 0.83 s | 117,120 B | 38 / 39 | |
+| 1,024 | 0.73 MB | 9.2 s | 462,336 B | 36 / 36 | |
+| 4,096 | 2.8 MB | 118 s | 1,843,200 B | 37 / 36 | |
+| 16,384 | 11 MB | 2,552 s and 2,654 s (43 and 44 min) | 7,366,656 B | 37 / 36 | 42 GB of the process's private memory at its peak, one core; dropped |
 
-Each fourfold step of the module cost the driver 4.6, 11, 13 and 22 times the time, about the square of the size and growing faster; the two entries of a step (the cap's two array sizes) took the same within 6 %. **The same module at slangc `-O0` would not load**: the driver refused it (`CreateComputePipeline: failed to parse SPIR-V`, exit 3 at the first entry). **For R374's rows**: a pipeline's create time is not linear in its size on this driver; a shader that grows past a megabyte of SPIR-V an entry pays seconds to minutes cold, and the statistics run that found this held the machine's GPU lock for 90 minutes with the card idle. The bench now creates the steps past 256 copies only when asked (`ENGINE_OCCUPANCY_LARGE=1`, and the 4,096-copy module only in a build with `-DENGINE_GFX_BENCH_ICACHE_4096=ON`; slangc peaks at 1.1 GiB on it) ([bench](../subsystems/bench.md#the-occupancy-reference-loads-engine_gfx_bench)).
+**The footprint did grow with K and the registers held**: the driver's binary is 450 bytes a copy at every step (30 KB to 7.4 MB, about 28 SASS instructions a copy at 16 bytes each), so the blocks were not folded together, and the register count stays at 36 to 39 with no local memory, so a flight compares footprints at equal registers. The control holds as designed: `Shared Memory Size` reads 7,168 bytes in the 48-warp forms and 28,672 in the 12-warp ones, for every kind. The other kinds' registers: `near` 16, `diverge` 69, `coherent` 69, each equal in its two forms.
+
+Each fourfold step of the module cost the driver 4.6, 11, 13 and 22 times the time, about the square of the size and growing faster; the two entries of a step (the cap's two array sizes) took the same within 6 %. **The same module at slangc `-O0` would not load**: the driver refused it (`CreateComputePipeline: failed to parse SPIR-V`, exit 3 at the first entry). **For R374's rows**: a pipeline's create time is not linear in its size on this driver; a shader that grows past a megabyte of SPIR-V an entry pays seconds to minutes cold, and the statistics run that found this held the machine's GPU lock for an hour and a half (01:22 to 02:53) with the card idle and three rows waiting. The bench now creates the steps past 256 copies only when asked (`ENGINE_OCCUPANCY_LARGE=1`, and the 4,096-copy module only in a build with `-DENGINE_GFX_BENCH_ICACHE_4096=ON`; slangc peaks at 1.1 GiB on it) ([bench](../subsystems/bench.md#the-occupancy-reference-loads-engine_gfx_bench)).
 
 ### What was not flown
 
