@@ -2,6 +2,8 @@
 
 Numbered, dated, and immutable once accepted. To change a decision, write a new ADR that supersedes the old one and mark the old one `Superseded by ADR-NNNN`. Use [0000-template.md](0000-template.md).
 
+Accepting a proposed ADR is the owner's. Each proposed ADR has an acceptance row in the [roadmap](../roadmap.md), `blocked` on the owner's review, and [proposed.md](proposed.md) lists them for one sitting, a line each: the decision, what was built under it, its acceptance row, and what is the owner's beyond the decision as built.
+
 | ADR | Title | Status |
 |---|---|---|
 | [0001](0001-headless-engine-server.md) | Headless engine server with a versioned protocol; the editor is a client | Accepted |
