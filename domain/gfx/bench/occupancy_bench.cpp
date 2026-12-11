@@ -171,11 +171,11 @@ constexpr Variant k_variants[k_kinds][k_forms] = {
     {{"coherent_w48", m_rays, 0, false, 48}, {"coherent_w12", m_rays, 0, false, 12}}};
 // The copies a thread walks at every step of the instruction kind in the measured run: `steps`
 // rounds of K copies, so the work is the same and only the hot path's footprint moves. A step of
-// 16,384 copies was built and dropped (2026-12-11): the driver had compiled one pipeline for over
-// fifteen minutes and 31 GB without finishing (docs/experiments/occupancy-reference-loads.md).
+// 16,384 copies was built and dropped (2026-12-11): the driver took 43 minutes and 42 GB to create
+// one of its pipelines (docs/experiments/occupancy-reference-loads.md).
 constexpr u32 k_icache_copies = 16384;
-// The largest step a run creates unless ENGINE_OCCUPANCY_LARGE=1 asks for the rest (run_load). u32
-// k_icache_default_copies = 256;
+// The largest step a run creates unless ENGINE_OCCUPANCY_LARGE=1 asks for the rest (run_load).
+constexpr u32 k_icache_default_copies = 256;
 
 // How big a run is: the smoke run's sizes keep CTest short and under 256 MB of the device.
 struct Sizes {
