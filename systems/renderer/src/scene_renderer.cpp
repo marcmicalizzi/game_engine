@@ -146,9 +146,9 @@ tunables::Bool timer_view_zones{
     "multi-view pass is one zone, the first view's, and nothing between its views can order them"};
 // **Each zone's start, in the frame record** (R285; bench.md, "The read by starts"): off, a frame
 // publishes no zones and its record carries none, the frame's thread doing exactly what it did
-// before; on, `FrameGpu::zones` names the timer's zones and `frame_record` copies them (a vector
-// and a string each). Read once, when the renderer is made. `gpu-pass-metrics.ps1 record` turns it
-// on.
+// before; on, `FrameGpu::zones` names the timer's zones and `frame_record` carries them (three
+// lists of integers, the names once a file: R289). Read once, when the renderer is made.
+// `gpu-pass-metrics.ps1 record` turns it on.
 // **The pools over the deforming entries alone** (R295; docs/experiments/deform-dispatch.md): on,
 // the allocator lists the entries it gives a block and the deform and motion pools dispatch a group
 // per entry of that list; off, a group per entry of every run, a rigid one's leaving at once. The
@@ -159,7 +159,7 @@ tunables::Bool deform_dense{"renderer.deform.dense", true,
                             "gave a block (R295); off, over every visible entry, the same bytes"};
 tunables::Bool frame_zones{"renderer.frame.zones", false,
                            "Put every GPU timer zone of a frame, with its start from the frame's "
-                           "first mark, in the frame record (FrameGpu.zones), for "
+                           "first mark, in the frame record (FrameGpu.zones_ns), for "
                            "tools/gpu-pass-metrics.ps1's read by starts (R285)"};
 // **The tail's CPU table grows into room made ahead** (W155; renderer.md, "The tail's CPU table
 // grows into room made ahead"): bytes of the next growth's block faulted in a frame, between frames,

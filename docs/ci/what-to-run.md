@@ -413,14 +413,17 @@ affected build sees without a driver. A file's cases run alone with doctest's fi
   list" and "flythrough: the record carries the resolve's stop stage and the sun ray's rule".
   `engine_engine_view_tests`: "engine-view: a window's long frames without records match the
   records' and allocate nothing". `tools.frame_budget`, which reads the records the budgets judge.
-- **The frame's GPU block** (`scene::FrameGpu`, `gfx::GpuTimer`'s span and zones; R285).
+- **The frame's GPU block** (`scene::FrameGpu`, `gfx::GpuTimer`'s span and zones; R285, R289).
   `engine_renderer_tests`: "flythrough: a frame's sections sum to its wall time, and a slow host
   turn is named" (the span and every zone on a device, with `renderer.frame.zones` on), "flythrough:
   a flight's records carry no zones unless renderer.frame.zones is on", "flythrough: a record
-  carries each zone's start from the frame's first mark", "flythrough: a record allocates nothing
-  for zones it was not given" and "flythrough: a record with no GPU span still says whether its
-  thread stopped". `engine_engine_view_tests`: the cases of `frame_records_tests.cpp`, which build
-  `scene::FrameGpu`. `tools.gpu_pass_metrics`, which reads `first_ns` and `zones`.
+  carries each zone's start from the frame's first mark", "flythrough: a file's records name each
+  zone once, a new zone where it first appears", "flythrough: a zone past the record's range is
+  counted in dropped, not wrapped", "flythrough: a record allocates nothing for zones it was not
+  given" and "flythrough: a record with no GPU span still says whether its thread stopped".
+  `engine_engine_view_tests`: the cases of `frame_records_tests.cpp`, which build
+  `scene::FrameGpu`. `tools.gpu_pass_metrics`, which reads `first_ns` and both forms of the zones
+  (`zones_ns` since `FrameGpu` version 4, `zones` before it).
 - **Push blocks checked against the shader's reflection** need no driver to fail:
   "dynamic instances: the pair expansion's push constants are the shader's" (`PairExpandParams`).
 

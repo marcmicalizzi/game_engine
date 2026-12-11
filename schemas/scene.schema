@@ -2885,11 +2885,31 @@ struct FrameWorld @version(3) {
 /// One `gfx::GpuTimer` zone of a frame (R285): the timer's name for it (a bucket of `PassMs` sums
 /// one or several of these), when it began, milliseconds after the frame's first mark, and how long
 /// it ran. A frame's zones are in recording order and, the timer writing its marks after every
-/// earlier command, do not overlap.
+/// earlier command, do not overlap. `FrameGpu.zones` held these at version 3; since version 4
+/// (R289) the zones are `FrameGpu.zones_ns` and this list is written empty.
 struct FrameZone @version(1) {
   name: string
   start_ms: f64 = 0
   ms: f64 = 0
+}
+
+/// **A frame's zones, a name once a file and integer nanoseconds a zone** (R289;
+/// docs/experiments/frame-waits-on-the-card.md, "17. The zones on every record"). The same zones
+/// `FrameZone` held — every `gfx::GpuTimer` zone of the frame in recording order — as three lists
+/// of one length: each zone's name as an index into its file's table of names (`name`), its start
+/// from the frame's first mark (`start_ns`) and its length (`ns`), both the timer's own integer
+/// nanoseconds (`gfx::GpuTimer::Zone::start_ns`, `ns`), exact, with 4.29 s of range. The table is
+/// built by reading the file's records in their order: each record lists in `added` the names it is
+/// the first of its file to use, which join the table in that order (`renderer::ZoneNames`), so a
+/// file names each zone once and a frame's zone set may vary. A zone that could not be carried — a
+/// name past the table's 256, a start or a length past a `u32` — is left out and counted in
+/// `dropped`, never wrapped, and the writer logs the first such zone of a file.
+struct FrameZones @version(1) {
+  added: string[]
+  name: u8[]
+  start_ns: u32[]
+  ns: u32[]
+  dropped: u32 = 0
 }
 
 /// **The frame on the GPU's own clock** (W155; docs/subsystems/renderer.md, "What a slot wait
@@ -2916,7 +2936,11 @@ struct FrameZone @version(1) {
 /// counter's, the clock an Nsight capture's `systemClockNs` is on; 0 uncalibrated), and every timer
 /// zone of the frame in recording order (`zones`, `FrameZone`), each with its start from that mark,
 /// so a counter sample taken on the host's clock can be dealt to the zone that holds it.
-struct FrameGpu @version(3) @additive(2, 3) {
+/// Version 4 (R289; docs/experiments/frame-waits-on-the-card.md §17): the zones as `zones_ns`
+/// (`FrameZones`: a name index, a start and a length in nanoseconds a zone, the names once a file),
+/// null where the renderer published none; `zones` is written empty. A reader tells the two forms
+/// apart by which one a record fills, and reads both: the gate pairs a binary against a kept one.
+struct FrameGpu @version(4) @additive(2, 3, 4) {
   span_ms: f64 = 0
   untimed_ms: f64 = 0
   calibrated: bool = false
@@ -2929,7 +2953,8 @@ struct FrameGpu @version(3) @additive(2, 3) {
   idle_ms: f64 = 0 @since(2)
   starved_ms: f64 = 0 @since(2)
   first_ns: i64 = 0 @since(3)
-  zones: FrameZone[] @since(3)
+  zones: FrameZone[] @since(3) @deprecated
+  zones_ns: FrameZones? = null @since(4)
 }
 
 /// **The bounce's counts of one frame** (R327; docs/experiments/frame-waits-on-the-card.md, "The

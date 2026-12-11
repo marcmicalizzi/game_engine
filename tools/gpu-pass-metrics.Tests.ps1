@@ -26,7 +26,10 @@
     -SampleAt (the default, start, included); the tie tied, shifted, refused past -MaxSkewMs, and
     "not checked" with its tables marked when nothing falls within reach (never "tied"); each
     label's instants by the zone they were dealt to; records with no zones named as recorded
-    without renderer.frame.zones; and the names `record` scrubs from the capture's environment.
+    without renderer.frame.zones; and the names `record` scrubs from the capture's environment;
+  - both forms of the records' zones (R289): FrameGpu version 4's (name indices into the file's
+    table, built from a record outside the window, and whole nanoseconds) read zone for zone as
+    version 3's, and a version 4 file cut from its names names no zone wrongly.
 
       pwsh tools/gpu-pass-metrics.Tests.ps1 [-KeepTemp]
 #>
@@ -199,7 +202,7 @@ try {
   # -Inst (T341, with -Top): the GCC's instruction columns as two forest captures of 2026-12-10
   # exported them: requests 20 % (cull, trace, between) and 40 % (resolve, accumulate), misses 2 and
   # 10 %, the GB/s forms 100 times the shares (so the miss share is 10 % and 25 %), constant hit 90.
-  function New-Starts([string]$name, [double]$Skew = 0, [switch]$Uncalibrated, [switch]$Labels, [switch]$Top, [switch]$Inst) {
+  function New-Starts([string]$name, [double]$Skew = 0, [switch]$Uncalibrated, [switch]$Labels, [switch]$Top, [switch]$Inst, [switch]$Version4) {
     $d = Join-Path $root $name; New-Item -ItemType Directory -Force $d | Out-Null
     $S = 5000000000000
     $rows = [System.Collections.Generic.List[string]]::new()
@@ -242,7 +245,20 @@ try {
     [System.IO.File]::WriteAllLines((Join-Path $d 'profile.jsonl'), $rows)
     $recs = for ($f = 0; $f -lt 3; $f++) {
       $first = if ($Uncalibrated) { 0 } else { $S + 1000000 + 10000000 * $f + [long]($Skew * 1e6) }
-      ('{{"frame":{0},"gpu_ms":{{"cull":1.0,"trace":2.0,"resolve":5.0,"total":9.5}},"gpu_frame":{{"span_ms":10.0,"idle_ms":0.0,"first_ns":{1},"zones":[{{"name":"cull","start_ms":0.0,"ms":1.0}},{{"name":"trace","start_ms":1.0,"ms":2.0}},{{"name":"resolve","start_ms":3.0,"ms":5.0}},{{"name":"accumulate","start_ms":8.0,"ms":1.5}}]}}}}' -f $f, $first)
+      if ($Version4) {
+        # FrameGpu version 4 (R289): the same zones as name indices, starts and lengths in whole
+        # nanoseconds, the version-3 list written empty. The names joined the file's table in a
+        # record before these (below), so these add none and the table is in another order.
+        ('{{"frame":{0},"gpu_ms":{{"cull":1.0,"trace":2.0,"resolve":5.0,"total":9.5}},"gpu_frame":{{"span_ms":10.0,"idle_ms":0.0,"first_ns":{1},"zones":[],"zones_ns":{{"added":[],"name":[3,1,0,2],"start_ns":[0,1000000,3000000,8000000],"ns":[1000000,2000000,5000000,1500000],"dropped":0}}}}}}' -f $f, $first)
+      } else {
+        ('{{"frame":{0},"gpu_ms":{{"cull":1.0,"trace":2.0,"resolve":5.0,"total":9.5}},"gpu_frame":{{"span_ms":10.0,"idle_ms":0.0,"first_ns":{1},"zones":[{{"name":"cull","start_ms":0.0,"ms":1.0}},{{"name":"trace","start_ms":1.0,"ms":2.0}},{{"name":"resolve","start_ms":3.0,"ms":5.0}},{{"name":"accumulate","start_ms":8.0,"ms":1.5}}]}}}}' -f $f, $first)
+      }
+    }
+    if ($Version4) {
+      # The file's first record, a second before the capture and so outside the read's window: its
+      # names still join the table, and the three records the read takes name their zones by it.
+      $early = if ($Uncalibrated) { 0 } else { $S - 1000000000 }
+      $recs = @(('{{"frame":0,"repeat":0,"gpu_ms":{{"resolve":5.0,"total":5.0}},"gpu_frame":{{"span_ms":10.0,"idle_ms":0.0,"first_ns":{0},"zones":[],"zones_ns":{{"added":["resolve","trace","accumulate","cull"],"name":[0],"start_ns":[3000000],"ns":[5000000],"dropped":0}}}}}}' -f $early)) + @($recs)
     }
     [System.IO.File]::WriteAllLines((Join-Path $d 'frames.jsonl'), [string[]]$recs)
     return $d
@@ -304,6 +320,23 @@ try {
   [System.IO.File]::WriteAllLines((Join-Path $nz 'frames.jsonl'), @('{"frame":0,"gpu_ms":{"resolve":5.0,"total":9.5},"gpu_frame":{"span_ms":10.0,"first_ns":5000001000000,"zones":[]}}'))
   $r = Invoke-Read $nz
   Test-That 'records without zones say they were recorded without renderer.frame.zones' { $r.code -eq 0 -and $r.text -match '1 records with a GPU block and no zones: recorded without renderer\.frame\.zones' }
+
+  # R289, the two forms through one reader: the same capture beside FrameGpu version 4's records
+  # (a name index into the file's table, whose names joined it in a record outside the window, and
+  # whole nanoseconds) reads zone for zone as version 3's file does — the gate pairs a binary
+  # against a kept one of the older version, so neither form may read differently.
+  $zoneRows = { param($res) @($res.lines | Where-Object { $_ -match '^(cull|trace|resolve|accumulate|\(between (zones|frames)\)) \| ' }) }
+  $r3 = Invoke-Read (Join-Path $root 'starts') @('-SampleAt', 'mid')
+  $r4 = Invoke-Read (New-Starts 'starts-v4' -Version4) @('-SampleAt', 'mid')
+  Test-That 'version 4 records: four carry zones, the three in the window read, the clocks tied' { $r4.code -eq 0 -and $r4.text -match '3 frames of the records fall in the capture''s window \(4 carry zones\); the clocks tied' } { $r4.lines | Select-Object -First 30 }
+  Test-That 'version 4 records: every zone''s row as version 3''s file gives it' { $a = & $zoneRows $r3; $b = & $zoneRows $r4; $a.Count -ge 6 -and ($a -join "`n") -eq ($b -join "`n") } { & $zoneRows $r4 }
+  # A version 4 file whose names never joined its table (a file cut after its first record): every
+  # zone is named as an index the table does not hold, never given another zone's name.
+  $cut = Join-Path $root 'starts-v4-cut'; New-Item -ItemType Directory -Force $cut | Out-Null
+  Copy-Item (Join-Path $root 'starts\profile.jsonl') $cut
+  [System.IO.File]::WriteAllLines((Join-Path $cut 'frames.jsonl'), [string[]]@(Get-Content -LiteralPath (Join-Path $root 'starts-v4\frames.jsonl') | Select-Object -Skip 1))
+  $r = Invoke-Read $cut @('-SampleAt', 'mid')
+  Test-That 'version 4 records cut from their names: the zones named as indices not in the table' { $r.code -eq 0 -and $r.text -match '\(name 3, not in the file''s table\)' -and @(& $zoneRows $r | Where-Object { $_ -match '^(cull|trace|resolve|accumulate) ' }).Count -eq 0 } { $r.lines | Select-Object -First 40 }
 
   # -ZonesJson (T260): the read by starts as data, the gate's recorded column. The tied capture's
   # zones, numbers as the table prints them; the records without zones and the refusal say why.

@@ -89,7 +89,11 @@
           the one `systemClockNs` is on; on Linux the two are not known to be one clock, and where
           the device has no calibrated timestamps `first_ns` is 0: both are read by the layout.
           The records carry zones only when engine-view ran with `--tunable renderer.frame.zones=true`,
-          which `record` passes; a file without them says so and is read as before.
+          which `record` passes; a file without them says so and is read as before. Both forms of
+          the zones are read (R289): FrameGpu version 4's `gpu_frame.zones_ns` (a name index into
+          the file's table, which every record's `added` builds in the records' order, and a start
+          and a length in whole nanoseconds) and version 3's `gpu_frame.zones` (a name, `start_ms`
+          and `ms` each), since the gate pairs a binary against a kept one of the older version.
 
   gate    (T260; docs/ci/gate.md, "The card's occupancy by pass"). The gate's occupancy step: the
           budget file's `occupancy` flights (a budget run's scene and path at a size and settings of
@@ -1089,6 +1093,31 @@ function Get-Q([Collections.Generic.List[double]]$l, [double]$p) { if ($l.Count 
 $script:occ = [ordered]@{ state = 'none'; why = ''; tie = ''; tie_checked = $false; frames = 0; instants = 0; frame_ms = $null; sample_at = $SampleAt; metric_set = $setName; zones = @() }
 function Save-Occupancy { if ($ZonesJson) { [IO.File]::WriteAllText($ZonesJson, ($script:occ | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false)) } }
 function Set-OccWhy([string]$text) { $script:occ.why = $text; return $text }
+# A record's zones in one shape, whichever version wrote them (R289; frame-waits-on-the-card.md
+# §17): FrameGpu version 4's `zones_ns` (each zone a name index into the file's table, `$Table`,
+# which every record's `added` builds in the records' order, and a start and a length in whole
+# nanoseconds) or version 3's `zones` (a name, `start_ms` and `ms` each). The gate pairs this
+# binary against a kept one of the older version, so both forms are read, here and nowhere else.
+# An index the table does not hold is named so, never guessed.
+function Get-RecordZones($g, [Collections.Generic.List[string]]$Table) {
+  if ($null -ne $g.PSObject.Properties['zones_ns'] -and $null -ne $g.zones_ns) {
+    $zn = $g.zones_ns; $nm = @($zn.name); $st = @($zn.start_ns); $ln = @($zn.ns)
+    $out = [Collections.Generic.List[object]]::new()
+    for ($k = 0; $k -lt $nm.Count; $k++) {
+      $i = [int]$nm[$k]
+      $name = if ($i -lt $Table.Count) { $Table[$i] } else { "(name $i, not in the file's table)" }
+      $out.Add([pscustomobject]@{ name = $name; start_ms = [double]$st[$k] / 1e6; ms = [double]$ln[$k] / 1e6 })
+    }
+    return , $out.ToArray()
+  }
+  if ($null -ne $g.PSObject.Properties['zones'] -and $g.zones) { return , @($g.zones) }
+  return , @()
+}
+# The names a version 4 line adds to its file's table, in order (none for any other line).
+function Add-ZoneNames([string]$Line, [Collections.Generic.List[string]]$Table) {
+  if (-not $Line.Contains('"zones_ns":{"added":[') -or $Line.Contains('"zones_ns":{"added":[]')) { return }
+  foreach ($n in @(($Line | ConvertFrom-Json -Depth 8).gpu_frame.zones_ns.added)) { $Table.Add([string]$n) }
+}
 function Invoke-ByStarts {
   $framesFile = Join-Path $Out 'frames.jsonl'
   if (-not (Test-Path $framesFile)) { $null = Set-OccWhy 'no frames.jsonl beside the capture: no frame records to deal by'; return }
@@ -1113,18 +1142,26 @@ function Invoke-ByStarts {
   if ($FromS -gt 0) { $tLo = $times[0] + [long]($FromS * 1e9) }; if ($ToS -gt 0) { $tHi = $times[0] + [long]($ToS * 1e9) }
   # The records: only the frames whose first mark falls in the capture's window are parsed whole.
   $reFirst = [regex]'"first_ns":(-?\d+)'
-  $frames = [Collections.Generic.List[object]]::new(); $withZones = 0; $uncal = 0; $emptyZones = 0
+  $frames = [Collections.Generic.List[object]]::new(); $withZones = 0; $uncal = 0; $emptyZones = 0; $dropped = 0
+  # The file's table of zone names (version 4, R289): every line's names join it in the lines'
+  # order, a line outside the window included, so an index read later finds its name.
+  $zoneTable = [Collections.Generic.List[string]]::new()
   $lo = $sessionClockNs + $tLo - 100000000; $hi = $sessionClockNs + $tHi
   foreach ($l in [IO.File]::ReadLines($framesFile)) {
-    if (-not $l.Contains('"zones":[{')) { if ($l.Contains('"gpu_frame"')) { $emptyZones++ }; continue }
+    Add-ZoneNames $l $zoneTable
+    if (-not $l.Contains('"zones":[{') -and -not $l.Contains('"zones_ns":{')) { if ($l.Contains('"gpu_frame"')) { $emptyZones++ }; continue }
     $m = $reFirst.Match($l); $f = if ($m.Success) { [long]$m.Groups[1].Value } else { 0L }
     $withZones++
     if ($f -eq 0) { $uncal++ } elseif ($sessionClockNs -gt 0 -and ($f -lt $lo -or $f -gt $hi)) { continue }
     $j = $l | ConvertFrom-Json -Depth 8
-    if ($null -eq $j.PSObject.Properties['frame'] -or -not $j.gpu_frame -or -not $j.gpu_frame.zones) { continue }
-    $frames.Add([pscustomobject]@{ first = $f; span = [double]$j.gpu_frame.span_ms; zones = @($j.gpu_frame.zones) })
+    if ($null -eq $j.PSObject.Properties['frame'] -or -not $j.gpu_frame) { continue }
+    if ($null -ne $j.gpu_frame.PSObject.Properties['zones_ns'] -and $null -ne $j.gpu_frame.zones_ns) { $dropped += [int]$j.gpu_frame.zones_ns.dropped }
+    $zones = Get-RecordZones $j.gpu_frame $zoneTable
+    if ($zones.Count -eq 0) { continue }
+    $frames.Add([pscustomobject]@{ first = $f; span = [double]$j.gpu_frame.span_ms; zones = $zones })
   }
   ''
+  if ($dropped -gt 0) { "The read by starts: $dropped zones of the frames read were left out of their records (FrameZones.dropped: a name past the file's 256, or a start or a length past 4.29 s); they are in no zone below." }
   if ($withZones -eq 0) { Set-OccWhy "The read by starts: the frame records carry no zone starts ($emptyZones records with a GPU block and no zones: recorded without renderer.frame.zones, which ``record`` turns on, or before FrameGpu version 3); nothing to deal by start."; return }
   # The resolve's runs of pixel warps (no vtg warps), as the label-free fold finds them.
   $runs = [Collections.Generic.List[long]]::new(); $start = -1L; $last = -1L
