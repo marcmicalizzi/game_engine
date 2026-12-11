@@ -743,10 +743,40 @@ Built in `msvc-release` and `msvc-debug` on 2026-12-11 (each module's `<stem>.co
 
 **The village is thin in both classes.** Its census at the path's first pose, 1280 × 720: sky 51,430 pixels (5.6 %), ground 119,311 (12.9 %), the rigid class 750,818 (81 %). Neither reaches the fifth of the frame the row asked for. The bytes and the compile do not depend on the cover; B's milliseconds do, and a scene that draws `rt_terrain_stochastic` with more sky and ground (or the modules made for the variant a fuller scene draws) is B's to choose.
 
+### The driver's cold compile
+
+**A, read 2026-12-11 between 04:00 and 04:55** (`msvc-release`, the RTX 5090, 640 × 360, two frames; the engine's pipeline cache off and the driver's disk cache off with its path an empty directory of the run's own, so every creation logged `from_cache=false`; `gfx.pipelines.threads=1`; the forms interleaved, one GPU lock a flight; 34 to 35 GB of physical memory free and the CPU at 6 to 15 % over each flight, another row's ten-second captures between some of them). Seconds at the driver from SPIR-V, each pipeline alone.
+
+The village (`rt_terrain_stochastic`), the median of three runs a form:
+
+| pipeline | by the constant | by its own module | the three runs (constant; module) |
+|---|---:|---:|---|
+| sky | 2.34 | 0.49 | 2.39, 2.34, 2.30; 0.49, 0.49, 0.56 |
+| ground | 17.49 | 17.01 | 18.15, 16.91, 17.49; 16.89, 17.01, 18.02 |
+| rigid | 4.97 | (the constant's) 4.88 | |
+| masked | 4.90 | (the constant's) 4.83 | |
+| deformed | 5.06 | (the constant's) 5.08 | |
+| the one draw | 18.43 | 18.65 | |
+| the six together | 53.05 | 50.94 | 56.62, 52.39, 53.05; 50.36, 50.94, 53.65 |
+
+`wind-street` (`rt_water`), two runs a form:
+
+| pipeline | by the constant | by its own module |
+|---|---:|---:|
+| sky | 18.94, 18.18 | 8.00, 7.11 |
+| ground | 34.62, 34.36 | 31.45, 28.92 |
+| rigid, masked, deformed, water, wet (the constant's in both forms) | 31.6 to 37.9 | 30.4 to 35.1 |
+| the one draw | 95.58, 89.51 | 93.12, 88.32 |
+| the eight together | 325.1, 305.0 | 301.4, 278.6 |
+
+- **The driver folds on the constant already, and well.** A sky pixel's pipeline from the whole 1.3 MB module costs 2.3 s against the one draw's 18.4 s. Handing the driver the 107 KB module takes it to 0.49 s: 1.9 s saved, of the six pipelines' 53.
+- **The ground does not move without water** (17.5 s against 17.0 s, the runs' spreads overlapping): its module is 98 % of its variant. With water it falls by a tenth or so (the second pair ran faster in every pipeline, the unchanged ones by 0 to 10 %, so about half of the ground's 9 and 16 % is the form), in step with its 85 % of the SPIR-V.
+- **Against the 5 s mark.** Without water the sky passes either way, the three mesh classes stand at it, and the ground and the one draw are at three and a half times it. With water nothing passes: every surface class is 29 to 38 s, the sky by its own module 7 to 8 s, the one draw a minute and a half. The class is the wrong cut for the compile: what a ground or a water pixel needs is most of its variant, so a small module comes from splitting the variant by what a scene's materials ask (R374's facts), not by which pixels a draw covers.
+- **These seconds are not R287's.** That section read the surface classes at 57 s and the sky at 33 s on this scene; the same pipelines are 32 to 38 s and 18 to 19 s here. The modules, the driver's state and the machine's load all differ between the two nights, and only the pairs within one night are compared.
+
+**The list together**, the village cold at the default thread count, one flight each, the flight's whole wall time with its load: 24.5 s with the classes off (the one draw's pipeline 18.9 s), 40.3 s with the classes by the constant and 40.2 s by the modules (the six resolve pipelines 57.1 and 54.7 s of driver time across the threads, each mesh class 6.5 to 7 s beside the others). The scene's list is under the minute in every form on this machine, whose core count is above the target's eight.
+
 ### What is owed
 
-**No cold compile and no frame time has been read** (A and B). The card was the coordinator's until after midnight, and from 01:21 to about 03:00 the machine's GPU lock was held by another row's runaway driver compile, with about 1 GB of free physical memory beside it; after it, the card was shared with other rows' flights and captures, and A and B are read only on a quiet machine. Owed, each a flight of the chain in the local folder under `coordinator/b91/R373/scripts` (`chain.ps1 -Only <regex>`, every flight under its own lock, offscreen, a stop file between flights):
-
-1. **A, the driver's cold compile** (`-Only '^A-v-'`, then `'^T-v-'`): `gfx.pipelines.threads=1`, the engine's pipeline cache off and the driver's disk cache off with its path an empty directory of the run's own, three cold runs a form interleaved, `ENGINE_PIPELINE_STATISTICS=1`; cold is known by every creation's `from_cache=false` and three runs within their spread. Then the list together at the default thread count.
-2. **B, the class's draw alone** (`-Only '^B-'`): 3840 × 2160, `--raster rt --shadows rt` at the owner's settings, the village's path, A B A B A B, `--wait-quiet`, the recorded `machine_state` quoted.
-3. The water variant's A on `wind-street` (`-Only '^A-w-'`).
+1. **B, the class's draw alone** (`chain.ps1 -Only '^B-'` in the local folder under `coordinator/b91/R373/scripts`): 3840 × 2160, `--raster rt --shadows rt` at the owner's settings, A B A B A B, `--wait-quiet`, the recorded `machine_state` quoted. Not read: the village is thin in both classes, and a scene with more sky and ground is the fairer place for it.
+2. A third run a form on `wind-street`, and the same pairs on the baseline tier's card.
