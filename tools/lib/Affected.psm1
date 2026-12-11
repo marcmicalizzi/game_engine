@@ -21,8 +21,9 @@
 #                           out of pieces, which is every directory), through every content
 #                           directory whose files refer to that one (a scene's `../../flora/...`);
 #       tools/...           a script (or a file one reads): the tests whose command names it or a
-#                           file of tools/ that names it, transitively (`runs`; the commands from
-#                           Get-ToolTests), never through a test script's name; anything else there
+#                           file of tools/ that names it in code as a path (Get-ToolCodePaths: not
+#                           a comment, a help block or a message; T314), transitively (`runs`; the
+#                           commands from Get-ToolTests), never through a test script's name; anything else there
 #                           (a C++ tool), every tools test; and the modules whose files start it or
 #                           one of those by its path (`"tools/x.ps1`, `${CMAKE_SOURCE_DIR}/tools/
 #                           x.ps1`; a module's CMakeLists, its tests alone), or name tools/ alone. A
@@ -67,6 +68,10 @@ Set-StrictMode -Version Latest
 
 $script:AlwaysTests = @('lint.banned_patterns', 'lint.licenses', 'docs_check', 'structure_check', 'build.shader_pool')
 $script:LayerDirs = @('core', 'foundation', 'domain', 'systems', 'apps', 'game')
+# The words after which a word of a command line held in a string is a command or a script
+# (Get-ToolCodePaths, T314); `;`, `&&` and `||` ending the word before count too.
+$script:CommandPlace = @('&&', '||', ';', '|', '&', '.', '-File', '-f', 'pwsh', 'pwsh.exe', 'powershell', 'powershell.exe',
+                         'bash', 'sh', 'source', 'exec', 'call', 'start')
 
 function Get-AffectedTests {
   <#
@@ -612,12 +617,33 @@ function Get-AffectedMentions {
 
   # A file under tools/: the files of tools/ that name it, through any number of others (a test
   # script names the script it runs, which imports a module by its file name), so the rule can
-  # select the tests whose command names any of them. By name, comments included: a name in a
-  # comment selects a test too many, never too few. **A test script runs nothing by its name**
-  # (T313): CTest runs it, and no script runs or imports another's test file, so a file of tools/
-  # that names a `*.Tests.ps1` is recorded (its test is selected) but the closure does not grow
-  # through that name, and a changed test script is read as its own test alone (batch 86: one
-  # test script's name, in comments, reached 25 of the tools' tests).
+  # select the tests whose command names any of them. **Named in code, as a path of its own**
+  # (T314, Get-ToolCodePaths): a string or bare word outside every comment and help block whose
+  # whole text is a path ending in the name (`'remote-build.ps1'`, `'tools/remote-build.ps1'`,
+  # `"$PSScriptRoot/lib/Affected.psm1"`), which is how a script runs, imports, copies or reads
+  # another. A comment, a help block, a message or a test's title names a file among other words
+  # and runs nothing: until T314 the closure grew through every such name, and a change to
+  # tools/remote-build.ps1 reached 77 files of tools/ through gate.ps1's and dev.ps1's. The hubs
+  # every script mentions (dev.ps1, the modules of tools/lib/) are followed from the scripts that
+  # run or import them, by the same rule. **A test script runs nothing by its name** (T313): CTest
+  # runs it, and no script runs or imports another's test file, so a file of tools/ that names a
+  # `*.Tests.ps1` is recorded (its test is selected) but the closure does not grow through that
+  # name, and a changed test script is read as its own test alone (batch 86: one test script's
+  # name, in comments, reached 25 of the tools' tests).
+  $codePaths = @{}
+  function Find-CodePaths([string]$file) {
+    if ($codePaths.ContainsKey($file)) { return , $codePaths[$file] }
+    $text = ''
+    if ($Rev) {
+      $lines = @(& git -C $Root show "${Rev}:$file" 2>$null)
+      if ($LASTEXITCODE -eq 0) { $text = $lines -join "`n" }
+    } else {
+      $full = Join-Path $Root $file
+      if (Test-Path -LiteralPath $full -PathType Leaf) { $text = [IO.File]::ReadAllText($full) }
+    }
+    $codePaths[$file] = Get-ToolCodePaths -Text $text -Name $file   # the array itself (its return keeps it whole)
+    return , $codePaths[$file]
+  }
   foreach ($tp in $toolPaths) {
     if ($tp -like '*.Tests.ps1') { continue }
     $names = New-Object System.Collections.Generic.HashSet[string]
@@ -633,8 +659,14 @@ function Get-AffectedMentions {
     while ($grew) {
       $grew = $false
       $alt = (@($names) | ForEach-Object { [regex]::Escape($_) }) -join '|'
+      # The grep finds every file that holds a name at all; a file is taken only when a path of its
+      # code names one (a file that names it in a comment alone is looked at again when the set of
+      # names grows, from the same reading).
+      $inPath = "(^|[\\/])($alt)$|(^|[\\/])($alt)[\\/]"
       foreach ($f in (Find-Files "(^|[^A-Za-z0-9_.-])($alt)([^A-Za-z0-9_.-]|$)" @('tools', ':!tools/schemac', ':!*.md'))) {
-        if (-not $seen.Add($f)) { continue }
+        if ($seen.Contains($f)) { continue }
+        if (@((Find-CodePaths $f) | Where-Object { $_ -match $inPath }).Count -eq 0) { continue }
+        [void]$seen.Add($f)
         Add-Record 'runs' $tp $f
         if ($f -like '*.Tests.ps1') { continue }
         if ($names.Add([IO.Path]::GetFileName($f))) { $grew = $true }
@@ -708,6 +740,94 @@ function Get-AffectedMentions {
     }
   }
   return $out.ToArray()
+}
+
+function Get-ToolCodePaths {
+  <#
+  .SYNOPSIS
+    The words of a file of tools/ that can name a file it runs, imports, copies or reads (T314):
+    each string or bare word of its code that holds no white space, so a path and not a sentence.
+  .DESCRIPTION
+    PowerShell (.ps1, .psm1) is read by PowerShell's own tokenizer: a comment, a help block (a
+    block comment, like this one) and a here-string (a block of text, a stand-in script's or a page's) are never
+    a path; a string inside an expandable one (`"$(Join-Path $r 'x.ps1')"`) is read on its own;
+    a string with white space gives the words at a command's place, the first and each after
+    `&&`, `;`, `|`, `-File`, `bash` and the like ($script:CommandPlace), so a command line a
+    container or a shell runs names its scripts and a message ("build it first: tools/dev.ps1
+    build") names none.
+    JSON: every key and string value. Anything else (sh, cmd, txt, CMake, C++): the words of each
+    line outside its comment (`#`, `//`, `REM`, `::` by the file's kind), split at white space,
+    quotes, brackets and `=`; a message there is not told from a path, which selects a test too
+    many, never too few. A name is then looked for at the end of a word, or before a separator:
+    `tools/x.ps1`, `$PSScriptRoot\lib\X.psm1`, `'structure-raises'`, `tools/structure-raises/*.json`.
+  #>
+  param(
+    [AllowEmptyString()] [string]$Text = '',
+    [Parameter(Mandatory)] [string]$Name   # the file's path or name: its extension says how to read it
+  )
+  $out = New-Object System.Collections.Generic.List[string]
+  if (-not $Text) { return , $out.ToArray() }
+  $leaf = [IO.Path]::GetFileName(($Name -replace '\\', '/'))
+  if ($leaf -match '\.(ps1|psm1)$') {
+    $tokens = $null
+    $errors = $null
+    [void][System.Management.Automation.Language.Parser]::ParseInput($Text, [ref]$tokens, [ref]$errors)
+    $queue = New-Object System.Collections.Generic.Queue[object]
+    foreach ($t in @($tokens)) { $queue.Enqueue($t) }
+    while ($queue.Count -gt 0) {
+      $t = $queue.Dequeue()
+      $kind = [string]$t.Kind
+      if ($kind -in @('Comment', 'HereStringLiteral', 'HereStringExpandable')) { continue }
+      if ($t -is [System.Management.Automation.Language.StringExpandableToken] -and $null -ne $t.NestedTokens) {
+        foreach ($n in $t.NestedTokens) { $queue.Enqueue($n) }
+      }
+      $word = if ($t -is [System.Management.Automation.Language.StringToken]) { $t.Value }
+              elseif ($kind -in @('Generic', 'Identifier')) { $t.Text }
+              else { $null }
+      if (-not $word) { continue }
+      if ($word -notmatch '\s') { $out.Add($word); continue }
+      # A string with white space is a sentence or a command line (`bash -lc 'tools/docs-gate.sh
+      # ... && tools/docs-check.sh'`): its words at a command's place are paths, the rest prose.
+      $words = @($word.Trim() -split '\s+')
+      for ($i = 0; $i -lt $words.Count; $i++) {
+        $before = if ($i -gt 0) { $words[$i - 1] } else { '' }
+        if ($i -eq 0 -or $before -in $script:CommandPlace -or $before.EndsWith(';') -or $before.EndsWith('&&') -or $before.EndsWith('||')) {
+          $w = $words[$i].Trim([char[]]"'`"``();")
+          if ($w) { $out.Add($w) }
+        }
+      }
+    }
+    return , $out.ToArray()
+  }
+  if ($leaf -match '\.json$') {
+    $doc = $null
+    try { $doc = $Text | ConvertFrom-Json -AsHashtable -Depth 100 } catch { $doc = $null }
+    if ($null -ne $doc) {
+      $stack = New-Object System.Collections.Generic.Stack[object]
+      $stack.Push($doc)
+      while ($stack.Count -gt 0) {
+        $v = $stack.Pop()
+        if ($v -is [string]) { if ($v -and $v -notmatch '\s') { $out.Add($v) }; continue }
+        if ($v -is [System.Collections.IDictionary]) {
+          foreach ($k in $v.Keys) { $stack.Push([string]$k); $stack.Push($v[$k]) }
+          continue
+        }
+        if ($v -is [System.Collections.IEnumerable]) { foreach ($e in $v) { $stack.Push($e) } }
+      }
+      return , $out.ToArray()
+    }
+  }
+  foreach ($line in ($Text -split "`r?`n")) {
+    $code = $line
+    if ($leaf -match '\.(c|cc|cpp|h|hpp|inl|slang)$') { $code = $code -replace '//.*$', '' }
+    elseif ($leaf -match '\.(cmd|bat)$') {
+      if ($code -match '^(?i)\s*(@?rem\b|::)') { continue }
+      $code = $code -replace '(?i)%~dp0', '/'   # "%~dp0run-tests.ps1": the script beside this one
+    }
+    elseif ($leaf -notmatch '\.json$') { $code = $code -replace '(^|\s)#.*$', '' }
+    foreach ($w in ($code -split '[\s"''`(),;=<>|&{}\[\]]+')) { if ($w) { $out.Add($w) } }
+  }
+  return , $out.ToArray()
 }
 
 function Get-CMakeDefinitions {
@@ -968,4 +1088,4 @@ function ConvertFrom-NinjaQuery {
   return , $files   # the comma keeps PowerShell from unrolling the dictionary into its pairs
 }
 
-Export-ModuleMember -Function Get-AffectedTests, Get-ToolTests, Get-AffectedMentions,Get-CMakeDefinitions, Get-ChangedPaths, Get-AffectedTargets, Get-TestHelperTargets, Get-CTestCommands, ConvertFrom-NinjaTargets, ConvertFrom-NinjaQuery
+Export-ModuleMember -Function Get-AffectedTests, Get-ToolTests, Get-AffectedMentions, Get-ToolCodePaths, Get-CMakeDefinitions, Get-ChangedPaths, Get-AffectedTargets, Get-TestHelperTargets, Get-CTestCommands, ConvertFrom-NinjaTargets, ConvertFrom-NinjaQuery

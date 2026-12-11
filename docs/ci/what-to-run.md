@@ -183,7 +183,28 @@ path, not CMake; whichever it was, the build now says so instead of passing.
   - A script under `tools/` (`.ps1`, `.psm1`, `.sh`, `.cmd`, or a `.json` or `.txt` one reads)
     runs the tests whose command names it or names a file of `tools/` that names it, through any
     number of others (`affected.Tests.ps1` imports `lib/Affected.psm1`; `no-driver.Tests.ps1` runs
-    `dev.ps1`, which imports it too) — the commands are CTest's own (`ctest --show-only=json-v1`),
+    `dev.ps1`, which imports it too). **A file names another in code, as a path of its own**
+    (roadmap T314, `Get-ToolCodePaths`): in PowerShell, read by PowerShell's own tokenizer, a
+    string or bare word outside every comment, help block and here-string whose whole text is a
+    path ending in the name (`Join-Path $PSScriptRoot 'remote-build.ps1'`, gate.ps1's leg table's
+    `Script = 'tools/remote-build.ps1'`, `Import-Module (Join-Path $PSScriptRoot
+    'lib/Affected.psm1')`), or a word at a command's place in a command line held in a string
+    (the first, and each after `&&`, `;`, `|`, `-File`, `bash` and the like:
+    `bash -lc 'tools/docs-gate.sh ... && tools/docs-check.sh'`); in JSON a key or value that is a
+    path; elsewhere a word outside the comment (`%~dp0run-tests.ps1` in a `.cmd`). A comment, a
+    help block, a message ("build it first: tools/dev.ps1 build") or a test's title names a file
+    among other words and runs nothing, so the closure does not grow through it, and a hub every
+    script mentions — `dev.ps1`, a module of `tools/lib/` — is followed from the scripts that run
+    or import it. Until T314 every name counted: a change to `tools/remote-build.ps1` reached 79
+    files of `tools/` through `tools/lib/`'s comments, `dev.ps1` and `gate.ps1`, and with them every
+    tools test; now it reaches five (`gate.ps1` and `after-gate.ps1`, `gate.Tests.ps1`,
+    `linux-build.Tests.ps1`, and `affected.Tests.ps1`, whose own case names it) and selects
+    `tools.linux_build`, `tools.gate`, `tools.gate_scenarios` and `tools.affected`; a change to
+    `tools/dev.ps1` reaches 20 rather than 79. Read on the tree of 2026-12-11, the rule keeps 190
+    of the 295 names that tie one file of `tools/` to another and drops the rest, 28 of them a
+    name in a message, a title or a page's text, every one read by eye. A sentence that begins
+    with a script's name reads as a command line: a test too many, never too few. The
+    commands are CTest's own (`ctest --show-only=json-v1`),
     so a module's test that runs a script (`mcp_bridge.mcp_check`) is selected by its name; a
     script no test runs selects no tools test, and the run says so (roadmap T183: the tools' own
     tests had been about 1,100 s of a 1,839 s run for any change there). Anything else under
