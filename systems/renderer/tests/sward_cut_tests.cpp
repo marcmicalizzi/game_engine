@@ -190,7 +190,8 @@ TEST_CASE("renderer: the pairs the keep drops whole leave the cut and change no 
         MESSAGE("path " << static_cast<u32>(raster) << " not drawn here: " << error);
         continue;
       }
-      REQUIRE_MESSAGE(draw_cut(gpu.device, tmp, raster, which, true, cut, unavailable, error), error);
+      REQUIRE_MESSAGE(draw_cut(gpu.device, tmp, raster, which, true, cut, unavailable, error),
+                      error);
       MESSAGE("patch " << static_cast<u32>(which) << ", path " << static_cast<u32>(raster)
                        << ": pixels " << plain.patch_pixels << " without the cut, "
                        << cut.patch_pixels << " with it; visible pairs " << plain.visible_pairs
