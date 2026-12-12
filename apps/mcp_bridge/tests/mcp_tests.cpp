@@ -1436,6 +1436,30 @@ TEST_CASE("mcp: a workspace file is replaced by rename and never written through
     CHECK(rewritten());
     CHECK(temporaries() == 0u);
   }
+
+#if ENGINE_PLATFORM_WINDOWS
+  // A reader that does not share the file's deletion (the CRT's own open, as a viewer's) refuses
+  // the rename: the tool says the file is held open by another program and leaves it as it was,
+  // and never falls back to writing in place (the coordinator's decision on T189). POSIX's rename
+  // replaces a name held open, so this half is Windows'.
+  std::filesystem::remove(report, ec);
+  {
+    std::ofstream f(report, std::ios::binary | std::ios::trunc);
+    f << kept;
+  }
+  {
+    std::ifstream held(report, std::ios::binary);
+    REQUIRE(held.good());
+    const JsonValue answered = mcp.tool("adapters", "{}");
+    const std::string said = text_of(answered);
+    CAPTURE(said);
+    CHECK(is_error(answered));
+    CHECK(said.find("another program holds it open") != std::string::npos);
+    CHECK(said.find("adapters.json") != std::string::npos);
+  }
+  CHECK(contents(report) == kept);
+  CHECK(temporaries() == 0u);
+#endif
 }
 
 // scenes and unload where nothing is loaded, which every machine can answer: the list is empty and
