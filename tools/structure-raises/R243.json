@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R243",
+  "reason": "R243's chromatic-adaptation grounding page gets its row in the experiments index",
+  "date": "2026-12-11",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/README.md": 718
+  }
+}
