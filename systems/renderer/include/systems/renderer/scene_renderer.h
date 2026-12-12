@@ -1014,6 +1014,11 @@ class SceneRenderer {
   // with (0 without a sky): valid until that frame's slot is recorded again.
   const FrameSky& frame_sky() const noexcept { return frame_sky_; }
   u64 sky_params_address() const noexcept { return sky_params_address_; }
+  // Where the last frame uploaded its fires and then its lamps for the resolve: `Stats::fire_lights`
+  // plus `Stats::lamp_lights` lights (`gfx::ResolveLight`) behind its leading lights, the range a
+  // traced hit is lit by (R347) and what the reference path tracer lights with (R346). Valid, like
+  // the sky's block, until that frame's slot is recorded again.
+  u64 frame_lamps_address() const noexcept { return frame_lamps_address_; }
 
   // Screen-sized resources for a new size. The GPU must be idle (the renderer waits).
   bool resize(u32 width, u32 height, std::string* error = nullptr);
@@ -1599,6 +1604,7 @@ class SceneRenderer {
   bool drawn_ = false;  // a frame has been submitted, so the visibility buffer holds one
   FrameSky frame_sky_;
   u64 sky_params_address_ = 0;
+  u64 frame_lamps_address_ = 0;  // frame_lamps_address()
   Vector<gfx::BufferResource> params_;       // two CullParams per view, per slot
   Vector<gfx::BufferResource> resolves_;     // one ResolveParams per view plus the lights, a slot
   Vector<gfx::BufferResource> stat_blocks_;  // host-visible copies of the argument blocks

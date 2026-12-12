@@ -218,6 +218,7 @@ renderer early_pipelines_tests.cpp 25  # b91-msvc-debug
 renderer scene_pipeline_list_tests.cpp 17  # R377, b92-night msvc-debug: 9.7 s and 7.3 s for its two loads
 renderer serialized_frame_tests.cpp 23  # b91-msvc-debug
 renderer shadow_map_tests.cpp 22  # b91-msvc-debug
+renderer reference_lamps_tests.cpp 20  # R346 msvc-debug, its case set on a warm device
 renderer content_class_load_tests.cpp 19  # b91-msvc-debug
 renderer caster_volume_tests.cpp 18  # b91-msvc-debug
 renderer shadow_caster_tests.cpp 15  # b91-msvc-debug

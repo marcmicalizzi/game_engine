@@ -407,7 +407,10 @@ static_assert(offsetof(gfx::RayVisibilityParams, flags) == 256);
 // 352, not 336: the scene grid's UV frame, the resolve's three words, which a world tile's material
 // lookup places its corner in (2026-10-06). The block had no pad word to take them, so it grew a
 // row.
-ENGINE_EXPECT_SIZE(368, 8, gfx::PathTraceParams);
+// 384, not 368: the frame's fires and lamps, an address and a count where the frame uploaded them
+// for the resolve, and a pad (R346, 2026-12-10). The block had no spare word, so it grew a row.
+ENGINE_EXPECT_SIZE(384, 8, gfx::PathTraceParams);
+static_assert(offsetof(gfx::PathTraceParams, lamps) == 368);
 
 // 112, not 64: the occlusion and emissive textures, the occlusion strength, a sampler for each
 // slot (two 16-bit halves per word, the base colour keeping `sampler`) and one UV transform (a
