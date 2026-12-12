@@ -172,8 +172,8 @@ TEST_CASE("doc store hostile: a save log that leaves the document by a link is r
   std::error_code ec;
   std::filesystem::create_symlink(tmp.file("other/save.pending"), tmp.file("d/save.pending"), ec);
   if (ec) {
-    MESSAGE("no file link could be made here, so the save log's case does not run: "
-            << ec.message());
+    MESSAGE(
+        "no file link could be made here, so the save log's case does not run: " << ec.message());
     return;
   }
 

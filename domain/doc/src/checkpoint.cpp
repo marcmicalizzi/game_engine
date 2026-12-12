@@ -287,9 +287,9 @@ bool parse_tar(std::string_view tar, Vector<std::pair<std::string, std::string>>
 }
 
 // `id` goes to git as an argument, so it is a whole commit name and nothing else (roadmap F35): not
-// one of git's options (`--output=<file>` would have `git archive` write a file), and not a revision
-// expression (`HEAD`, `<name>^`, a branch), which would read a tree no checkpoint names. `find` is
-// where an abbreviated name or a client's text becomes a full name.
+// one of git's options (`--output=<file>` would have `git archive` write a file), and not a
+// revision expression (`HEAD`, `<name>^`, a branch), which would read a tree no checkpoint names.
+// `find` is where an abbreviated name or a client's text becomes a full name.
 bool check_commit_name(std::string_view id, std::string* error) {
   if (is_commit_name(id)) return true;
   return fail(error, "'" + one_line(id) +

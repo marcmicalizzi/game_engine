@@ -300,7 +300,8 @@ namespace {
 
 // One ustar header block for an entry `name` of kind `type` whose size field says `size`, written
 // in the base-256 form tar uses past eleven octal digits, so any 64-bit size can be said. Nothing
-// of the header but the name, the size, the kind and the magic is read (checkpoint.cpp, `parse_tar`).
+// of the header but the name, the size, the kind and the magic is read (checkpoint.cpp,
+// `parse_tar`).
 std::string tar_header(const std::string& name, u64 size, char type = '0') {
   std::string h(512, '\0');
   h.replace(0, name.size(), name);  // every name here is shorter than the field's 100 bytes
@@ -319,9 +320,9 @@ std::string tar_body(const std::string& body) {
 
 }  // namespace
 
-// Roadmap F35: an entry's size near 2^64 wrapped the archive's bound check, and its step to the next
-// header brought the reader back to the same header for ever. The bytes are built here, since no git
-// writes them; the loop itself is shown by its arithmetic, never run.
+// Roadmap F35: an entry's size near 2^64 wrapped the archive's bound check, and its step to the
+// next header brought the reader back to the same header for ever. The bytes are built here, since
+// no git writes them; the loop itself is shown by its arithmetic, never run.
 TEST_CASE("checkpoints: an archive entry's size is held to what is left of the stream") {
   // Two files as `git archive` writes them: read back by name, byte for byte.
   const std::string second(600, 's');
@@ -361,8 +362,8 @@ TEST_CASE("checkpoints: an archive entry's size is held to what is left of the s
   CHECK(files[0].second == std::string(512, 'x'));
 }
 
-// Roadmap F35: `read` and `read_blobs` handed their `id` to git as it came, so a revision expression
-// read a tree no checkpoint names and a leading `--` was one of git's options.
+// Roadmap F35: `read` and `read_blobs` handed their `id` to git as it came, so a revision
+// expression read a tree no checkpoint names and a leading `--` was one of git's options.
 TEST_CASE("checkpoints: read only by a full commit name") {
   if (!have_git()) return;
   TempDir tmp("engine_doc_checkpoint_name");
