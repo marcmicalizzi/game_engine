@@ -226,6 +226,9 @@ void Transaction::rollback() noexcept {
 
 Database::~Database() { close(); }
 
+// Counts and nothing more: SQLite forbids a rollback hook to touch the connection that called it.
+void Database::on_rollback(void* self) { ++static_cast<Database*>(self)->rollbacks_; }
+
 void Database::record_error(std::string_view what) noexcept {
   error_.assign(what);
   if (db_ != nullptr) {
@@ -272,6 +275,8 @@ Status Database::open(std::string_view native_path, const OpenOptions& options) 
     }
     return rc == SQLITE_CANTOPEN && !options.create ? Status::NotFound : status;
   }
+  // Before anything can run on the connection, so no rollback goes uncounted (`rollbacks()`).
+  sqlite3_rollback_hook(db_, &Database::on_rollback, this);
 
   const Status status = apply_pragmas(options);
   if (status != Status::Ok) {

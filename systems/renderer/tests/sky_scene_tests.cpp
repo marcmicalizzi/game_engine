@@ -22,6 +22,7 @@
 #include <domain/scene_gen/scene_gen.h>
 #include <domain/scene_gen/sky.h>
 #include <systems/renderer/capture.h>
+#include <systems/renderer/frame_pass.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/lighting.h>
 #include <systems/renderer/reference.h>
@@ -797,6 +798,133 @@ TEST_CASE("sky scene: the same frame meters the same exposure in fresh renderers
       CHECK(std::memcmp(m->shot.color.data(), a.shot.color.data(), a.shot.color.size()) == 0);
     }
   }
+}
+
+// **The sky's tables follow their inputs** (R284; renderer.md): a frame whose block repeats the
+// last recording's records no view, aerial or frame table and draws from the ones already there,
+// and a frame that moves any one input — the eye's height, the exposure, the hour — records them
+// again. One renderer draws the first frame and then each frame twice, so the second is a repeat
+// and every moved frame follows the first; every one is held against a renderer that drew that
+// frame alone, its colour to the byte and its meter to the bit. A key that left an input out draws
+// the first frame's sky under the moved one and fails here.
+TEST_CASE("sky scene: a frame that repeats the sky's block draws what a fresh renderer draws") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const scene::Sky entry = erg_sky();
+  RenderSettings settings;
+  settings.shadows = ShadowMode::Off;
+  constexpr u32 k_width = 96;
+  constexpr u32 k_height = 54;
+  struct Metered {
+    SkyStats sky;
+    CapturedFrame shot;
+  };
+  const auto meter = [&](Rig& rig, const FrameDesc& frame) {
+    Metered out;
+    REQUIRE_MESSAGE(rig.renderer.capture(frame, CaptureChannels{}, out.shot, &rig.error),
+                    rig.error);
+    out.sky = rig.renderer.stats().sky;
+    return out;
+  };
+  FrameDesc base;
+  base.camera = aimed(Vec3{0.0f, 20.0f, 0.0f}, normalize(Vec3{1.0f, 0.25f, 0.5f}), 60.0f);
+  base.sky_time_s = 15.5 * 3600.0;
+  FrameDesc higher = base;  // the eye's height alone
+  higher.camera.position.y += 300.0;
+  FrameDesc brighter = base;  // the exposure alone
+  brighter.exposure.compensation_ev = 1.0f;
+  FrameDesc later = base;  // the hour alone
+  later.sky_time_s += 60.0;
+  const FrameDesc* frames[4] = {&base, &higher, &brighter, &later};
+  const char* names[4] = {"the first frame", "the eye 300 m higher", "a stop brighter",
+                          "a minute later"};
+
+  Rig held;
+  REQUIRE_MESSAGE(held.build(gpu.device, hills(entry), settings, k_width, k_height, false),
+                  held.error);
+  REQUIRE(held.renderer.sky().active());
+  for (u32 i = 0; i < 4; ++i) {
+    const std::string name = names[i];  // a pointer would be captured as its address
+    CAPTURE(name);
+    // The first frame again, so that each moved frame follows the block it moves one input of.
+    (void)meter(held, base);
+    const Metered drawn = meter(held, *frames[i]);
+    const Metered repeated = meter(held, *frames[i]);
+    Rig fresh;
+    REQUIRE_MESSAGE(fresh.build(gpu.device, hills(entry), settings, k_width, k_height, false),
+                    fresh.error);
+    const Metered alone = meter(fresh, *frames[i]);
+    REQUIRE(alone.sky.active);
+    for (const Metered* m : {&drawn, &repeated}) {
+      CHECK(same_bits(m->sky.exposure, alone.sky.exposure));
+      CHECK(same_bits(m->sky.ev100, alone.sky.ev100));
+      CHECK(same_bits(m->sky.lux, alone.sky.lux));
+      CHECK(same_bits(m->sky.sky_lux, alone.sky.sky_lux));
+      REQUIRE(m->shot.color.size() == alone.shot.color.size());
+      CHECK(std::memcmp(m->shot.color.data(), alone.shot.color.data(), alone.shot.color.size()) ==
+            0);
+    }
+  }
+}
+
+namespace {
+
+// A frame pass that refuses the frame: `record_frame` returns false after the sky took its key
+// and before the graph ran, so the frame's sky tables were never written.
+bool refuse_frame(const FramePassContext&, void*, std::string* error) {
+  if (error != nullptr) *error = "refused by the case";
+  return false;
+}
+
+}  // namespace
+
+// A frame that took the sky's tables and failed before it ran forgets them (R284; renderer.md, "The
+// sky's tables follow their inputs"): the same block drawn next records them, and draws what a
+// fresh renderer draws. Without the forgetting it would draw the earlier block's sky, and say
+// nothing.
+TEST_CASE("sky scene: a frame that failed after taking the sky's tables leaves them to the next") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const scene::Sky entry = erg_sky();
+  RenderSettings settings;
+  settings.shadows = ShadowMode::Off;
+  constexpr u32 k_width = 96;
+  constexpr u32 k_height = 54;
+  FrameDesc base;
+  base.camera = aimed(Vec3{0.0f, 20.0f, 0.0f}, normalize(Vec3{1.0f, 0.25f, 0.5f}), 60.0f);
+  base.sky_time_s = 15.5 * 3600.0;
+  FrameDesc higher = base;
+  higher.camera.position.y += 300.0;
+
+  Rig held;
+  REQUIRE_MESSAGE(held.build(gpu.device, hills(entry), settings, k_width, k_height, false),
+                  held.error);
+  REQUIRE(held.renderer.sky().active());
+  CapturedFrame first;
+  REQUIRE_MESSAGE(held.renderer.capture(base, CaptureChannels{}, first, &held.error), held.error);
+  REQUIRE_MESSAGE(held.renderer.add_frame_pass(FramePassStage::AfterResolve, refuse_frame, nullptr,
+                                               "refuse", &held.error),
+                  held.error);
+  CapturedFrame failed;
+  CHECK_FALSE(held.renderer.capture(higher, CaptureChannels{}, failed, &held.error));
+  held.renderer.remove_frame_pass(refuse_frame, nullptr);
+  CapturedFrame after;
+  REQUIRE_MESSAGE(held.renderer.capture(higher, CaptureChannels{}, after, &held.error), held.error);
+
+  Rig fresh;
+  REQUIRE_MESSAGE(fresh.build(gpu.device, hills(entry), settings, k_width, k_height, false),
+                  fresh.error);
+  CapturedFrame alone;
+  REQUIRE_MESSAGE(fresh.renderer.capture(higher, CaptureChannels{}, alone, &fresh.error),
+                  fresh.error);
+  REQUIRE(after.color.size() == alone.color.size());
+  CHECK(std::memcmp(after.color.data(), alone.color.data(), alone.color.size()) == 0);
 }
 
 // **The run's exposure rules over the scene's** (R239; renderer.md, "Exposure"; the Toronto proof

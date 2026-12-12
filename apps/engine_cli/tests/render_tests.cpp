@@ -1567,10 +1567,13 @@ TEST_CASE("render: the endless desert benchmarked on its tiles, with its sky") {
     CHECK(number(ground, "levels") == 1 + 2 + 3);
     CHECK(number(ground, "chunks") > 0);
     CHECK(number(ground, "device_bytes") > 0);
-    // The sky columns: the hour the clock asked for, and what the sky's passes cost a frame.
+    // The sky columns: the hour the clock asked for, and what the sky's passes cost a frame. A
+    // frame whose sky block repeats the last recording's records no sky pass (R284; renderer.md,
+    // "The sky's tables follow their inputs"), so the last frame's cost and the median are present
+    // and may be 0; the flight's worst frame is the first's at least, which recorded them.
     const JsonValue& sky = member(stats, "sky");
     CHECK(std::abs(real(sky, "hour") - 16.0) < 1.0e-6);
-    CHECK(real(member(stats, "gpu_ms"), "sky") > 0.0);
+    CHECK(real(member(stats, "gpu_ms"), "sky") >= 0.0);
     // And the flythrough summary carries the blocks engine-view's `--benchmark` ends with.
     const JsonValue& summary = member(bench, "flythrough");
     CHECK(number(summary, "frames") == 12);
@@ -1582,7 +1585,8 @@ TEST_CASE("render: the endless desert benchmarked on its tiles, with its sky") {
     const JsonValue& sun = member(summary, "sun");
     REQUIRE(sun.is_object());
     CHECK(std::abs(real(member(sun, "sky"), "hour") - 16.0) < 1.0e-6);
-    CHECK(real(member(member(summary, "gpu_ms"), "sky"), "median") > 0.0);
+    CHECK(real(member(member(summary, "gpu_ms"), "sky"), "median") >= 0.0);
+    CHECK(real(member(member(summary, "gpu_ms"), "sky"), "max") > 0.0);
 
     // **A request that names no far levels draws what engine-view draws**: both take the
     // `renderer.terrain.far_levels` tunable's count. From the orbit's 2 km up the ground runs past

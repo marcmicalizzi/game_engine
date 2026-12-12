@@ -186,8 +186,8 @@ bool occluded(PathTraceParams* params, float3 origin, float3 direction, float t_
   ray.TMax = t_max;
   if ((params->flags & k_pt_alpha_masks) != 0) {
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> masked;
-    masked.TraceRayInline(g_scenes[NonUniformResourceIndex(params->scene)],
-                          RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, k_ray_mask_caster, ray);
+    masked.TraceRayInline(g_scenes[params->scene], RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH,
+                          k_ray_mask_caster, ray);
     while (masked.Proceed()) {
       if (masked.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
       if (pt_candidate_keeps(params, masked.CandidateGeometryIndex(),
@@ -200,7 +200,7 @@ bool occluded(PathTraceParams* params, float3 origin, float3 direction, float t_
   }
   const uint flags = RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH;
   RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
-  query.TraceRayInline(g_scenes[NonUniformResourceIndex(params->scene)], flags, k_ray_mask_caster, ray);
+  query.TraceRayInline(g_scenes[params->scene], flags, k_ray_mask_caster, ray);
   while (query.Proceed()) {
   }
   return query.CommittedStatus() != COMMITTED_NOTHING;
@@ -287,7 +287,7 @@ float3 trace_path(PathTraceParams* params, float3 origin, float3 direction, inou
     // ray, never lets it.
     const uint ray_mask = bounce == 0 ? k_ray_mask_camera : k_ray_mask_caster;
     RayQuery<RAY_FLAG_NONE> query;
-    query.TraceRayInline(g_scenes[NonUniformResourceIndex(params->scene)], flags, ray_mask, ray);
+    query.TraceRayInline(g_scenes[params->scene], flags, ray_mask, ray);
     while (query.Proceed()) {
       if (!masked || query.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
       if (pt_candidate_keeps(params, query.CandidateGeometryIndex(), query.CandidateInstanceID(),

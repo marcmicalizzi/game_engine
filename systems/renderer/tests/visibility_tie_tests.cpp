@@ -518,6 +518,58 @@ TEST_CASE("visibility ties: a tie between the two occlusion passes resolves as o
   CHECK(not_won_by(b, 1) == 0);
 }
 
+// R284: a frame that traces its primaries does not clear the visibility buffer first, since the
+// trace writes every word of it, a miss as 0 (renderer.md, "The ray path writes every word"). Held
+// where a skipped clear would show: frames that cover every pixel, then one that looks away from
+// the box and covers none, which must be word for word what a renderer that drew nothing before it
+// draws. Two covered frames first, so that a second buffer the motion pass keeps in turn is covered
+// too. The colour is reported and not held: a renderer's history may reach it, the words may not.
+TEST_CASE("visibility ties: a traced frame after a covered one leaves no word behind") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("renderer unavailable here: " << gpu.why);
+    return;
+  }
+  if (!gpu.device.features().ray_query) {
+    MESSAGE("no ray queries on " << gpu.device.adapter().name << ": the ray path is not drawn");
+    return;
+  }
+  const MeshSource box = box_mesh();
+  const f32 paddings[1] = {0.0f};
+  RenderSettings s;
+  s.shadows = ShadowMode::Off;
+  s.occlusion = false;
+  s.raster = RasterMode::RayTrace;
+  Rig traced;
+  if (!traced.build(gpu.device, box, paddings, s)) {
+    REQUIRE_MESSAGE(!traced.unavailable.empty(), traced.error);
+    MESSAGE("ray path unavailable here: " << traced.unavailable);
+    return;
+  }
+  Rig fresh;
+  REQUIRE_MESSAGE(fresh.build(gpu.device, box, paddings, s), (fresh.error + fresh.unavailable));
+  // Half a unit in front of the box's +z face, looking at its centre: the face fills the view.
+  const FrameDesc covering = frame_at(Vec3{0.0f, 0.0f, 1.5f}, Vec3{0.0f, 0.0f, 0.0f});
+  const FrameDesc away = frame_at(k_eye, k_eye * 2.0f);
+  const CaptureChannels channels = all_channels();
+  std::string error;
+  CapturedFrame covered_shot, away_shot, fresh_shot;
+  for (u32 f = 0; f < 2; ++f) {
+    REQUIRE_MESSAGE(traced.renderer.capture(covering, channels, covered_shot, &error), error);
+    REQUIRE(covered_shot.covered == k_width * k_height);
+  }
+  REQUIRE_MESSAGE(traced.renderer.capture(away, channels, away_shot, &error), error);
+  REQUIRE_MESSAGE(fresh.renderer.capture(away, channels, fresh_shot, &error), error);
+  const Difference d = compare(away_shot, fresh_shot);
+  MESSAGE("after two covered frames the frame that looks away covers "
+          << away_shot.covered << " pixels, a fresh renderer's " << fresh_shot.covered << "; "
+          << d.ids << " id, " << d.depth << " depth and " << d.color << " colour pixels differ");
+  CHECK(fresh_shot.covered == 0);
+  CHECK(away_shot.covered == 0);
+  CHECK(d.ids == 0);
+  CHECK(d.depth == 0);
+}
+
 TEST_CASE("visibility ties: back-to-back faces resolve the same way every run and with occlusion") {
   Gpu gpu;
   if (!gpu.ok) {
