@@ -3449,6 +3449,7 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
       graph_->import_image("color", color, own_color ? color_view_ : frame.color_view);
   const u32 gi_before = gi_frame_;  // R327: the bounce ran this frame if its count moved
   if (!record_frame(frame, color_handle, error)) {
+    sky_.forget_frame_tables();  // R284: this frame's sky tables are never written (sky.h)
     frames_.end_frame();
     recording_ = false;
     return 0;
@@ -3473,6 +3474,7 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
   }
   recording_ = false;
   if (value != 0) commit_frame_steps(slot, frame.frame_index, value);  // accepted (frame_step.h)
+  if (value == 0) sky_.forget_frame_tables();  // R284: refused, so its sky tables never ran
   if (slot < slot_frame_.size()) {
     slot_frame_[slot] = frame.frame_index;
     slot_submission_[slot] = submitted_;

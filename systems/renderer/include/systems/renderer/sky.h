@@ -113,6 +113,9 @@ class SkyPass {
   // scene's two tables always record. True remembers `block` as what the tables hold from this frame
   // on, as `set_tables_built` does for the two: the caller records them in the same frame.
   bool take_frame_tables(const gfx::SkyParams& block) noexcept;
+  // A frame that took the tables and then never ran (its recording failed, or the queue refused
+  // it) wrote none of them: the next frame records them whatever its block.
+  void forget_frame_tables() noexcept { frame_tables_ = false; }
 
   // The buffers the passes write and the resolve and the reference read.
   gfx::BufferResource transmittance;
