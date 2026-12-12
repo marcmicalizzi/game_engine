@@ -367,7 +367,7 @@ TEST_CASE("JobSystem: an outside thread's wait runs its group's jobs until none 
   const u64 helped =
       (after.helper_runs - before.helper_runs) - (after.inline_runs - before.inline_runs);
   MESSAGE("the waiting thread ran " << helped << " of " << k_jobs << " jobs; the gate "
-                                    << (gate.gave_up.load() ? "gave up" : "opened"));
+                                    << std::string(gate.gave_up.load() ? "gave up" : "opened"));
   CHECK(gate.ran.load() == k_jobs);
   CHECK(after.inline_runs == before.inline_runs);
   CHECK(helped > 256);
