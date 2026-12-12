@@ -333,6 +333,13 @@ void mark_first_frame(const Device& device) noexcept {
                   log::field("pending", recorder->requests.size()));
 }
 
+void begin_pipeline_load(const Device& device) noexcept {
+  detail::PipelineRecorder* recorder = recorder_of(device);
+  if (recorder == nullptr) return;
+  const std::lock_guard<std::mutex> lock(recorder->mutex);
+  recorder->first_frame = false;
+}
+
 bool first_frame_marked(const Device& device) noexcept {
   detail::PipelineRecorder* recorder = recorder_of(device);
   if (recorder == nullptr) return false;

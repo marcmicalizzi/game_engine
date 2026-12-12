@@ -204,3 +204,47 @@ TEST_CASE("renderer: a load creates its pipeline list, and none after the first 
   CHECK(late.reloaded == 0);
   renderer.remove_frame_pass(&nothing, &user);
 }
+
+// The first-frame mark is the load's, not the device's (pipeline_batch.h, `begin_pipeline_load`):
+// a second renderer made on a device that has drawn frames — engine-view's `--verify-occlusion`,
+// engine-host's next `render.load` — counts its own load before its own first frame.
+TEST_CASE("renderer: two loads on one device each make none after their first frame") {
+  gfx::Device device;
+  std::string error;
+  if (!device.create(renderer_test::device_options(), &error)) {
+    MESSAGE("skipped: no Vulkan device: " << error);
+    return;
+  }
+  if (!device.features().buffer_int64_atomics) {
+    MESSAGE("skipped: " << device.adapter().name << " has no 64-bit buffer atomics");
+    return;
+  }
+  SceneData data;
+  REQUIRE_MESSAGE(load_scene(hills(), data, error), error);
+  ResolvedSettings resolved;
+  resolve_settings(RenderSettings{}, device.features(), &data, resolved);
+  if (check_availability(resolved, device.features()) != RenderAvailability::Ok) {
+    MESSAGE("skipped: the default settings are unavailable on this device");
+    return;
+  }
+  CaptureChannels channels;
+  channels.color = true;
+  CapturedFrame frame;
+  for (u32 load = 0; load < 2; ++load) {
+    CAPTURE(load);
+    GpuScene scene;
+    REQUIRE_MESSAGE(scene.create(device, data, resolved, &error), error);
+    SceneRenderer renderer;
+    SceneRenderer::Desc rd;
+    rd.width = k_width;
+    rd.height = k_height;
+    REQUIRE_MESSAGE(renderer.create(device, scene, resolved, rd, &error), error);
+    REQUIRE_MESSAGE(renderer.capture(looking(), channels, frame, &error), error);
+    REQUIRE_MESSAGE(renderer.capture(looking(), channels, frame, &error), error);
+    REQUIRE(gfx::first_frame_marked(device));
+    const gfx::PipelineLateCounts counts = gfx::pipeline_late_counts(device);
+    CHECK(counts.after_first_frame == 0);
+    CHECK(counts.reloaded == 0);
+    CHECK(counts.before_first_frame > 0);
+  }
+}

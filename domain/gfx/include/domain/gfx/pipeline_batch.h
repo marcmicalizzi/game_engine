@@ -122,7 +122,12 @@ u64 pipeline_creation_count(const Device& device) noexcept;
 //     that keys a pipeline (engine-host's rebuild for a call's new settings; the design's open
 //     question 1: counted apart, never in a measured run).
 // The first mark counts and later ones do nothing; a device never marked counts nothing late.
+// **The mark is the load's, not the device's**: a load begins with `begin_pipeline_load`
+// (`SceneRenderer::create`, `EarlyPipelines::start`), which clears it, so a second renderer on one
+// device (engine-view's `--verify-occlusion`, engine-host's next `render.load`) counts its own
+// load before its own first frame. What was counted stays counted.
 void mark_first_frame(const Device& device) noexcept;
+void begin_pipeline_load(const Device& device) noexcept;
 bool first_frame_marked(const Device& device) noexcept;
 
 // Every creation asked for on this thread while one is open is `reloaded`. Nests; per thread, not

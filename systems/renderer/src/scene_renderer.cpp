@@ -1060,6 +1060,9 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   // registrations (`create_motion`) after them, because a nested registration's `valid()` guard
   // would see a recorded creation's null handle and record it twice.
   gfx::PipelineBatch load_batch(device);
+  // The device's first-frame mark is the load's (pipeline_batch.h): a renderer made on a device
+  // that has drawn frames counts its own load before its own first frame.
+  gfx::begin_pipeline_load(device);
   // The scene's sky, when it names one (sky.h): its provider made through the registry, its tables'
   // buffers and pipelines, its stars. Nothing for a scene that names none.
   profiling::TraceStage sky_stage("sky");

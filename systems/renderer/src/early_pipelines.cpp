@@ -16,6 +16,7 @@
 #include <domain/geometry/material_sampling.h>
 #include <domain/gfx/display.h>
 #include <domain/gfx/pipeline.h>
+#include <domain/gfx/pipeline_batch.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <domain/materials/materials.h>
 #include <foundation/io/vfs.h>
@@ -916,6 +917,9 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
   if (variant.shadows && !device.features().acceleration_structure)
     return fail("the device has no acceleration structures for the resolve's shadow rays");
   device_ = &device;
+  // R377: a load begins here, before the renderer's (pipeline_batch.h, `begin_pipeline_load`), so
+  // the worker's compile is never counted as made after an earlier load's first frame.
+  gfx::begin_pipeline_load(device);
   std::string why;
   if (!shaders_.create(&device, &why)) return fail(why);
   add_resolve_modules(shaders_);
