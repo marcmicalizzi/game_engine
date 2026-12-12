@@ -298,8 +298,9 @@ TEST_CASE("frame loop: the desert overlook with a listener allocates nothing in 
 // `std::string`, outside the engine's count, and none is new to the file). Either way the frame
 // itself allocates nothing and makes no buffer. A device whose timer has no zones carries none and
 // says so; then the "on" figure is not judged.
-TEST_CASE("frame loop: the desert overlook with its zones on allocates nothing in its second flight" *
-          doctest::skip()) {
+TEST_CASE(
+    "frame loop: the desert overlook with its zones on allocates nothing in its second flight" *
+    doctest::skip()) {
   // Engine allocations building one record of the overlook's second flight with the zones off
   // (2026-12-11, msvc-debug, R289's night: the run's MESSAGE).
   constexpr u64 k_record_allocations_off = 0;
@@ -310,13 +311,12 @@ TEST_CASE("frame loop: the desert overlook with its zones on allocates nothing i
   const Flown off = fly(tmp, "desert-overlook zones off", file, path,
                         {"--tunable", "renderer.frame.zones=false"});
   if (!off.ran) return;
-  const Flown on = fly(tmp, "desert-overlook zones on", file, path,
-                       {"--tunable", "renderer.frame.zones=true"});
+  const Flown on =
+      fly(tmp, "desert-overlook zones on", file, path, {"--tunable", "renderer.frame.zones=true"});
   if (!on.ran) return;
-  MESSAGE("building the second flight's " << k_frames << " records allocated "
-                                          << off.record_allocations << " with the zones off, "
-                                          << on.record_allocations << " on; " << on.zone_records
-                                          << " of them carried zones_ns");
+  MESSAGE("building the second flight's "
+          << k_frames << " records allocated " << off.record_allocations << " with the zones off, "
+          << on.record_allocations << " on; " << on.zone_records << " of them carried zones_ns");
   for (const Flown* flown : {&off, &on}) {
     CHECK_MESSAGE(flown->allocations == 0, flown->first << '\n' << flown->allocation_sites);
     CHECK(flown->buffers == 0);
@@ -325,7 +325,8 @@ TEST_CASE("frame loop: the desert overlook with its zones on allocates nothing i
   CHECK(off.zone_records == 0u);
   CHECK(off.record_allocations == k_frames * k_record_allocations_off);
   if (on.zone_records == 0) {
-    MESSAGE("no record carries zones_ns: this device's timer has no zones; the on side stands alone");
+    MESSAGE(
+        "no record carries zones_ns: this device's timer has no zones; the on side stands alone");
     return;
   }
   CHECK(on.zone_records == k_frames);

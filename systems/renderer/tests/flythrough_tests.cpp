@@ -1435,8 +1435,8 @@ struct ZonesTunable {
 
 namespace {
 
-// A timer zone as `gfx::GpuTimer` gives it (R289): the milliseconds are the whole nanoseconds over a
-// million, as the timer's own are the same product before rounding.
+// A timer zone as `gfx::GpuTimer` gives it (R289): the milliseconds are the whole nanoseconds over
+// a million, as the timer's own are the same product before rounding.
 gfx::GpuTimer::Zone timer_zone(const char* name, u64 start_ns, u64 ns) {
   gfx::GpuTimer::Zone zone;
   zone.name = name;
@@ -1510,9 +1510,8 @@ TEST_CASE("flythrough: a record carries each zone's start from the frame's first
 // every record as the timer did. The two records below are read back from their lines.
 TEST_CASE("flythrough: a file's records name each zone once, a new zone where it first appears") {
   const gfx::GpuTimer::Zone first[] = {timer_zone("cull", 0, 100), timer_zone("trace", 200, 300)};
-  const gfx::GpuTimer::Zone second[] = {timer_zone("cull", 0, 110),
-                                        timer_zone("table copy", 150, 20),
-                                        timer_zone("trace", 210, 290)};
+  const gfx::GpuTimer::Zone second[] = {
+      timer_zone("cull", 0, 110), timer_zone("table copy", 150, 20), timer_zone("trace", 210, 290)};
   const gfx::GpuTimer::Zone third[] = {timer_zone("trace", 0, 280), timer_zone("cull", 300, 90)};
   ZoneNames table;
   FrameStats stats;
@@ -1561,8 +1560,7 @@ TEST_CASE("flythrough: a file's records name each zone once, a new zone where it
 // name does not join the table.
 TEST_CASE("flythrough: a zone past the record's range is counted in dropped, not wrapped") {
   constexpr u64 k_past = u64{std::numeric_limits<u32>::max()} + 1;
-  const gfx::GpuTimer::Zone zones[] = {timer_zone("cull", 0, 100),
-                                       timer_zone("late", k_past, 10),
+  const gfx::GpuTimer::Zone zones[] = {timer_zone("cull", 0, 100), timer_zone("late", k_past, 10),
                                        timer_zone("long", 100, k_past),
                                        timer_zone("trace", u64{4'294'967'290}, 5)};
   FrameStats stats;
@@ -1599,14 +1597,15 @@ TEST_CASE("flythrough: a zone past the record's range is counted in dropped, not
   CHECK(full.size() == k_max_zone_names);
 }
 
-// **What the zones cost the frame's thread, counted, and the record's bytes** (R285, R289; bench.md,
-// "The read by starts"): a frame the renderer publishes no zones for (`renderer.frame.zones` off)
-// builds nothing for them in its record, so the GPU block allocates exactly what a record without
-// one does; a frame of sixty zones, the forest's count, builds three lists (and, the first time a
-// file meets them, its names), so a flight's steady record allocates three more than one with no
-// zones, where version 3's built a vector and a string a zone. The counter sees the engine's own
-// allocations; the names are `std::string`, outside it. And the line's bytes, printed for the page:
-// the same sixty zones as version 3 wrote them, and as version 4 does.
+// **What the zones cost the frame's thread, counted, and the record's bytes** (R285, R289;
+// bench.md, "The read by starts"): a frame the renderer publishes no zones for
+// (`renderer.frame.zones` off) builds nothing for them in its record, so the GPU block allocates
+// exactly what a record without one does; a frame of sixty zones, the forest's count, builds three
+// lists (and, the first time a file meets them, its names), so a flight's steady record allocates
+// three more than one with no zones, where version 3's built a vector and a string a zone. The
+// counter sees the engine's own allocations; the names are `std::string`, outside it. And the
+// line's bytes, printed for the page: the same sixty zones as version 3 wrote them, and as version
+// 4 does.
 TEST_CASE("flythrough: a record allocates nothing for zones it was not given") {
   const char* const names[] = {"cull",      "cull instances", "resolve classify", "trace",
                                "gi sample", "gi fold",        "accumulate",       "resolve.1"};
