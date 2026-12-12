@@ -1,4 +1,6 @@
 // The side files' lock, ids and reads (side_file.h; protocol.md, "Two hosts, one side file").
+#include "strict_json.h"
+
 #include <core/platform/random.h>
 #include <core/platform/thread.h>
 #include <core/time/time.h>
@@ -186,8 +188,10 @@ bool read_side_json(const io::Vfs& vfs, std::string_view path, JsonValue& value,
     error = make_error(codes::k_io_error, std::string(path) + ": " + io::status_name(s));
     return false;
   }
-  if (const JsonParseResult r = parse_json(text, value); !r.ok) {
-    error = make_error(codes::k_io_error, std::string(path) + ": " + r.message);
+  // Strictly (strict_json.h): a ledger item, a lease or a transaction given one key twice is not a
+  // file any host wrote, and is refused whole rather than read by the key's order.
+  if (const JsonParseResult r = parse_strict_json(text, value); !r.ok) {
+    error = make_error(codes::k_io_error, std::string(path) + ": " + strict_json_error(r));
     return false;
   }
   return true;

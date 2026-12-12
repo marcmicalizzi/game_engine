@@ -1,3 +1,5 @@
+#include "strict_json.h"
+
 #include <core/hash/base64.h>
 #include <core/hash/sha256.h>
 #include <core/json/json.h>
@@ -76,8 +78,11 @@ std::string token_digest(std::string_view token) { return sha256_hex(sha256(toke
 bool Credentials::load(std::string_view path, std::string_view text, const Policy* policy,
                        std::string& error) {
   JsonValue value;
-  if (!parse_json(text, value).ok) {
-    error = std::string(path) + " is not JSON";
+  // Strictly (strict_json.h): a key given twice would decide a credential's role or policy by its
+  // order. The refusal names the key and its line, never a value, so it quotes no digest.
+  if (const JsonParseResult r = detail::parse_strict_json(text, value); !r.ok) {
+    error = std::string(path) + (r.duplicate_key.empty() ? std::string(" is not JSON")
+                                                         : ": " + detail::strict_json_error(r));
     return false;
   }
   CredentialsFile file;

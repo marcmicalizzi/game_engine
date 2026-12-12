@@ -6,10 +6,12 @@
 // takes `ledger.json.lock` between processes, reads the file, changes it and writes it back
 // (`update_ledger`, over side_file.h), so two engine-cli calls at once, or engine-host beside
 // engine-cli, lose nothing to each other and never mint one id twice.
+#include "strict_json.h"
 #include "subject_digest.h"
 
 #include <core/hash/hash.h>
 #include <core/json/json.h>
+#include <core/log/log.h>
 #include <core/schema/json_reflect.h>
 #include <core/time/time.h>
 #include <domain/doc/document_store.h>
@@ -27,6 +29,8 @@
 namespace engine::protocol {
 
 namespace {
+
+ENGINE_LOG_CATEGORY_DEFINE(log_ledger, "protocol.ledger");
 
 constexpr std::string_view k_ledger_file = "ledger.json";
 constexpr u32 k_history_max = 256;
@@ -1582,8 +1586,19 @@ void SessionManager::read_ledger_look(io::Vfs& vfs, LedgerLook& look) {
   JsonValue value;
   RpcError error;
   LedgerFile ledger;
-  if (!parse_json(text, value).ok ||
-      !detail::map_side_json(
+  // Strictly, as every read of the ledger is (strict_json.h): a ledger holding a key twice is not
+  // one this tree wrote, and is announced as nothing. The operator's log says so, with the path and
+  // the key (or the parser's message), since the subscribers keep showing the old list and say
+  // nothing until a call answers 1005. It is said at each notice the file is still refused at.
+  const JsonParseResult parsed = detail::parse_strict_json(text, value);
+  if (!parsed.ok) {
+    ENGINE_LOG_WARN(log_ledger, "a ledger that does not read strictly is not announced",
+                    log::field("path", look.path), log::field("key", parsed.duplicate_key),
+                    log::field("line", parsed.line), log::field("message", parsed.message));
+    look.read = false;  // looked at again at the next notice
+    return;
+  }
+  if (!detail::map_side_json(
           schema::type_of<LedgerFile>(), &ledger,
           [](void* object) { *static_cast<LedgerFile*>(object) = LedgerFile{}; }, value, look.path,
           error)) {
