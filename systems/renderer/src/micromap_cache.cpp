@@ -5,6 +5,8 @@
 #include <foundation/io/vfs.h>
 #include <systems/renderer/micromap_cache.h>
 
+#include "micromap_assembly.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -482,6 +484,12 @@ void count_states(const u32* words, u32 level, u64 out[3]) noexcept {
 
 bool assemble_micromaps(std::span<const MicromapPackView> sources,
                         std::span<const MicromapRun> runs, MicromapAssembly& out) {
+  return assemble_micromaps_hashed(sources, runs, out, &hash_bytes);
+}
+
+bool assemble_micromaps_hashed(std::span<const MicromapPackView> sources,
+                               std::span<const MicromapRun> runs, MicromapAssembly& out,
+                               MicromapStatesHash hash) {
   out = MicromapAssembly{};
   gfx::MicromapStats& stats = out.stats;
   u32 triangle_count = 0;
@@ -526,9 +534,9 @@ bool assemble_micromaps(std::span<const MicromapPackView> sources,
       const u32* states = src.data.data() + record.data_offset / sizeof(u32);
       if (entry == ~0u) {
         // Shared with an earlier entry of the same level and the same words, else a new one.
-        const u64 hash =
-            hash_bytes(states, words * sizeof(u32), hash_combine(k_hash_seed, record.level));
-        const u32* earlier = by_states.find_value(hash);
+        const u64 hashed =
+            hash(states, words * sizeof(u32), hash_combine(k_hash_seed, record.level));
+        const u32* earlier = by_states.find_value(hashed);
         if (earlier != nullptr) {
           const u32 e = *earlier;
           const MicromapPackView& other = sources[out.entry_source[e]];
@@ -543,7 +551,7 @@ bool assemble_micromaps(std::span<const MicromapPackView> sources,
         }
         if (entry == ~0u) {
           entry = static_cast<u32>(out.triangles.size());
-          if (earlier == nullptr) by_states.try_emplace(hash, entry);
+          if (earlier == nullptr) by_states.try_emplace(hashed, entry);
           gfx::MicromapTriangle made;
           made.data_offset = static_cast<u32>(data_bytes);
           made.level = record.level;
