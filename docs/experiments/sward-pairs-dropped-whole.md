@@ -51,7 +51,7 @@ cook). The scratch build's third mode, an edge's pairs
 dropped by their rest sphere alone, was not flown: whether such a test reaches the same pairs is not
 known.
 
-## The cut (written 2026-12-11, not yet compiled or run)
+## The cut (2026-12-11)
 
 **What it is.** In `cluster_cull.slang`, behind the LOD selection and before the Hi-Z test,
 `field_pair_dropped` leaves out a pair of a field instance the keep thins (a hand-off role, or a band the density share or an
@@ -151,9 +151,8 @@ every thread of the dispatch reads alike, and one test of the instance's flags a
 pass has loaded already; nothing else is read. With no field in the frame (no flora stage, or the
 pass off) the block's word is 0 and the test ends at it. A part the loop asks costs two keeps where
 the pool's costs one (the slack's two distances) and three dots for its size. The block grows 32
-bytes (1,856 to 1,888: the two addresses, the word, three pad words). The compile seconds and the
-pipeline's registers before and after, and the walked meadow before and after, are owed to the
-first build; the flight decides the figure.
+bytes (1,856 to 1,888: the two addresses, the word, three pad words). The compile, the registers and the
+walked meadow before and after are below, under the night's build.
 
 **What holds it.** `systems/renderer/tests/sward_cut_tests.cpp`: two thinned patches — an edge whose
 line leaves about 69 % of the square on its zero side, and a near form whose band lies across the
@@ -162,3 +161,54 @@ without it (`SceneRenderer::field_cut`, the switch a test clears), the ids and t
 bytes, and the ray path's difference from the hardware rasterizer the same count either way; and a
 count, the edge's visible pairs fewer with the cut, so the first case cannot pass by the cut doing
 nothing.
+
+## The night's build and flight, 2026-12-11
+
+**Built and held.** The cut compiled on MSVC at its first build but for one narrowing in the case (a
+`u64` index into the capture's `u32`-indexed vector), mended. Both cases pass on the card as it is
+(an RTX 5090): every path draws the field here (the hardware, vertex and software rasterizers and
+the ray path), each with the same ids and depth bytes with the cut as without it, and the ray path's
+difference from the hardware rasterizer the same either way (0 pixels on the edge patch, 1 on the
+band's). The edge patch's visible pairs fall from 15 to 4 with the cut, the band patch's from 15 to
+8. Made to fail once: with the cull's `return false` on a kept part turned into `continue` (every
+pair of a thinned instance dropped), the equal-picture case went red on every path, the patches' 120
+and 261 pixels gone with the cut; restored with `git restore`, rebuilt, green. The pins of the cull
+block (`dynamic_instances_tests.cpp`, the six gfx files `what-to-run.md` names, the size table)
+pass with it. The older card's profile and the count case's own revert (`set_field_cut` writing
+zero) are owed.
+
+**The compile and the registers.** The cull module (`cluster_cull.slang`) compiles in 335 MB and
+8.7 s against 356 MB and 3.6 s before; the after side was timed beside an eight-way build, so the
+seconds are an upper bound and not a cost. The driver's own statistics (`ENGINE_PIPELINE_STATISTICS=1`,
+both sides): `cull_main`, the pair cull, 72 registers to 80 and 73,472 to 78,976 bytes of binary;
+`cull_items_main` 76 to 76 (72,320 to 77,952 bytes); the node and instance passes unchanged
+(33 to 40 registers each). The pool pass's `deform_main` is 56 registers and 116,608 bytes on both sides.
+
+**Pair a of the walked meadow** (the count's flight: `g257-habit`, `--terrain-far 0`, the walker's
+stand, the owner's settings at 3840 x 2160, 15 h, `--time-rate 0`, zones in the record, 300 frames
+three times after 60 of warm-up, `--wait-quiet 20`, each flight alone under the machine's GPU lock).
+The before side is main's gated binary, the after side the cut's release build, both copied out and
+reading one derived-data root. One flight a side, 21:54 and 22:02; not quiet (others' CPU 57 % and
+15 % busy at the starts, the card otherwise idle, 30.5 and 32.5 GB free physical), so the times are
+upper bounds.
+
+| median of 900 frames | before | the cut | difference |
+|---|---|---|---|
+| visible pairs | 236,089 | 223,059 | -13,030 (-5.52 %) |
+| shadow casters | 158 | 158 | 0 |
+| clusters built (`rt_built`) | 236,247 | 223,217 | -13,030 (-5.52 %) |
+| `clas` ms | 4.659 | 4.422 | -0.237 (-5.1 %) |
+| `cull` ms | 0.064 | 0.087 | +0.023 (the loop) |
+| `deform`, `blas` ms | 0.267, 0.586 | 0.268, 0.576 | +0.001, -0.010 |
+| GPU span ms | 15.638 | 15.564 | -0.074 |
+| `gi sample` ms | 0.697 | 0.955 | the bounce at another level |
+| board W (busy median, 1 s samples) | 450 | 447 | -3 |
+
+**What it reads.** The cut leaves out 13,030 pairs, nine fewer than the count's exact keep (13,039):
+the slack keeps a near tie, as it was built to. Every one is a drawn pair; the casters do not move.
+`clas` falls by 0.237 ms, in proportion to the clusters it is given, and the loop costs the cull
+pass 0.023 ms, under half of the count's +0.051 (the test now sits behind the LOD selection), so
+the cull's rise takes a tenth of the saving: about 0.22 ms a frame net on this stand. The span is not
+a figure here, because the bounce ran at two levels in the two processes (R323's), as it did in the
+count; with the bounce's difference taken out the cut's flight is about 0.33 ms the cheaper. Pairs b
+and c, interleaved, are owed: they are for `clas` and the span on a quieter card.

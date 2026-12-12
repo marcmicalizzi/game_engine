@@ -7326,8 +7326,8 @@ fade in.**
   one holds: a cell that comes into reach as the walker moves is not faded in (its tile's load-in
   is long over, and its blades are past the band's end, where their share is nothing), and one
   that comes with its tile fades in with it, since the tile's block is handed, and stamped, first.
-- **A pair whose every part the keep drops leaves the cut** (G285, written 2026-12-11, not yet
-  compiled or run; [the count and the cut](../experiments/sward-pairs-dropped-whole.md)).
+- **A pair whose every part the keep drops leaves the cut** (G285, 2026-12-11; [the count, the cut
+  and its flight](../experiments/sward-pairs-dropped-whole.md)).
   `handoff_outside` drops a pair by its sphere; inside the band, and on an edge's zero side, a
   cluster can lie short of that test with every one of its parts collapsed by the pool pass, which
   the walked meadow's count put at 5.5 % of its cut. The cull pass's `field_pair_dropped` runs the
@@ -7347,6 +7347,8 @@ fade in.**
   how `sward_cut_tests.cpp` holds that on every rasterizer and the ray path. The one difference is
   the pool's budget: an entry it has no room for draws its rest pose, and a dropped pair is no
   entry. A pair of an instance with no role and no thinned band pays one test of its flags and band.
+  On the walked meadow (one flight a side, 2026-12-11) it left out 236,089 - 223,059 pairs (5.5 %)
+  and took `clas` from 4.66 to 4.42 ms for 0.023 ms more of `cull`.
 
 **What it does not do.** The pool pass is what thins: an entry the deformed-vertex pool's budget
 had no block for, or a frame with the flora motion off, draws both forms whole across the band (8 m
