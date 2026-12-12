@@ -174,8 +174,11 @@ band's). The edge patch's visible pairs fall from 15 to 4 with the cut, the band
 pair of a thinned instance dropped), the equal-picture case went red on every path, the patches' 120
 and 261 pixels gone with the cut; restored with `git restore`, rebuilt, green. The pins of the cull
 block (`dynamic_instances_tests.cpp`, the six gfx files `what-to-run.md` names, the size table)
-pass with it. The older card's profile and the count case's own revert (`set_field_cut` writing
-zero) are owed.
+pass with it. The count case was made to fail once too: with `set_field_cut` writing zero, the
+edge's visible pairs stayed 15 with the cut and its `cut < plain` went red; restored, green. Under
+the older card's profile (`ENGINE_GFX_TEST_DEVICE=titanxp`) both cases pass on the hardware, vertex
+and software rasterizers with the same counts (15 to 4, 15 to 8); the ray path is not drawn there,
+since the profile traces no rays.
 
 **The compile and the registers.** The cull module (`cluster_cull.slang`) compiles in 335 MB and
 8.7 s against 356 MB and 3.6 s before; the after side was timed beside an eight-way build, so the
