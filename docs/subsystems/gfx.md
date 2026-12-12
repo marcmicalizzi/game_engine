@@ -787,7 +787,7 @@ Roadmap W151 (2026-11-20; the owner: "two keys that step the wind up and down du
 ### What the live wind does not do
 
 - **The trees hold at 42 m/s** (W154; until then they saturated at 10 m/s): past the wind at which fewer than half of a storm's trees stand, the sway holds the pose its law gives there, and nothing breaks ([flora](flora.md#motion-in-a-storm)).
-- **No cat's paws**: a gust's first visible mark on water is the darkened patch of capillary ripples it raises within seconds (Cox and Munk's slope variance follows the wind in seconds); the table's shortest band is metres, and nothing draws the capillary roughness by the wind. The water's answer to a gust is therefore nothing a viewer sees, which is the significant sea's truth and not the surface's.
+- **No cat's paws**: a gust's first visible mark on water is the darkened patch of capillary ripples it raises within seconds (Cox and Munk's slope variance follows the wind in seconds); the table's shortest band is a sixteenth of its peak's length (metres at sea, millimetres on a basin, there with gravity's dispersion: [small water](../experiments/small-water-under-wind.md)), and nothing draws the capillary roughness by the wind. The water's answer to a gust is therefore nothing a viewer sees, which is the significant sea's truth and not the surface's.
 - The live wind does not turn the shore's trains (as the scene's wind does not), and the foam does not read it.
 - The dunes' transport and the volumetrics' dust read the dunes' own record, not the live wind.
 
