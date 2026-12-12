@@ -683,13 +683,14 @@ TEST_CASE("world refresh: past the cap a walker's ticks allocate nothing") {
   // S127: the capped snapshot's room is `open`'s (its slots and its heap reserved at `max_water`,
   // each table holding at most the slots of its kind), so a walk whose every gather crosses the
   // cap allocates nothing on the tick's thread, the compute's included (no job system: it runs at
-  // the gather).
+  // the gather). Counted from the first tick, so the first gather to cross the cap is inside the
+  // count: counted after a warm-up, the slots grow once at that gather and the case would pass
+  // without `open`'s reserve.
   const Tunable cap("audio.world.max_water", "8");
   for (const u32 streams : {24u, 4u}) {
     Session s(capped_water(streams), nullptr);
-    s.tick(60);
     const u64 before = mem::allocations_on_thread();
-    s.tick(1200);
+    s.tick(1260);
     CHECK(mem::allocations_on_thread() - before == 0u);
     CHECK(s.stage.world_stats().water_dropped > 0u);
     CHECK(s.stage.world_stats().refresh_started > 100u);
