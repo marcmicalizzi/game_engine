@@ -52,7 +52,7 @@ the baseline cards and 4,096 Vulkan's floor). A side under 16,384 can still pass
 limit is lower: `gfx` holds every 2D image it makes to the device's own `maxImageDimension2D`
 (T191, `image_extent_fits` in `create_image_2d` and `create_sampled_image_levels`, so both
 uploads), refused with the image's extent and the limit in the message. `write_texture_file` refuses
-the same and writes through `io::write_file_atomic`.
+the same and writes through `io::publish_file` ([io](io.md#writing-a-file)): a held file of the same bytes is taken as written, and one of other bytes is retried, short waits first, for at most 160 ms.
 
 ## Formats per slot, and why
 

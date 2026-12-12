@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "b92-join",
+  "reason": "F33's join sentences: geometry.md and texture.md name io::publish_file, its held-file rule and its waits, where they named write_file_atomic",
+  "date": "2026-12-12",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/apps.md": -11,
+    "page:docs/subsystems/geometry.md": 215,
+    "page:docs/subsystems/texture.md": 149
+  }
+}
