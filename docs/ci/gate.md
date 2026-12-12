@@ -596,6 +596,30 @@ R341 read them on the static world without the profiler in the frame-waits page'
 that is not the frame's, and the stalls of the gate's profiled flights, none shown to be the pass's
 own work), and what it left, two choices for the owner among them, is carried by roadmap R342.
 
+**The second red, and the first read with its pair** (gate b92, 2026-12-12; roadmap R395). `gi sample`
+read 0.567 ms over its 0.484 on the gate's first flight, which its summary called quiet (33 GB free,
+the card 0 % busy before it), with the budgets and every other step green; the nine gates before it
+that flew the step had read the pass between 0.370 and 0.440 ms. This was the first quiet over flown with `-BudgetPrevious`,
+so the step flew its pair straight after (next section): batch 91's kept binary, the tip, the tip, the
+kept binary read **0.371 ms on all four**, and the column stayed red as a quiet over does. What the
+red flight held that the four did not:
+
+- **Idle time inside the pass's range.** The pass was dealt 1,551 of the profiler's instants against
+  1,043 to 1,057 in the pair's flights, and a tenth or more of them showed no issue at all (issue's
+  10th percentile 0 % against 23 %; its median 24 % against 25 %). The extra third of a pass is the
+  card waiting between the pass's two labels, not the pass's shading running slower.
+- **`accumulate` shorter by 0.11 to 0.21 ms**: 0.773 ms against 0.884 to 0.981 in the four, the
+  other passes within a hundredth (resolve 1.632, trace 0.651, the frame 4.284 ms).
+
+Unlike the first red, **the batch had touched this pass**: R284 dropped `NonUniformResourceIndex` at
+the bounce's ray query (`gi_update.slang`, one token, with the resolve's, the hit shading's and the
+path tracer's). The tip's two later flights matched the kept binary's to the thousandth, so the
+change is not what the flight read; and the red flight was the first recorded run after that shader's
+first compile at the driver (the step's warm run made it), which nothing here tested, because the
+state cannot be made again without the driver's cache folders, which no tool of ours touches. The
+merge past it was the owner's, by hand, on the pair's reading. What the idle time is, and whether a
+tip's first flight after a shader's first compile reads differently from its second, is R395's.
+
 ### An over judged by a pair
 
 **With `-BudgetPrevious`, a flight over its limits is flown again as a pair against the kept binary**
