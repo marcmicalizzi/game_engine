@@ -1052,6 +1052,17 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
     }
     ENGINE_LOG_INFO(log_renderer, "shader manifest", log::field("path", manifest));
   }
+  // **The load's one batch** (R377; renderer.md, "Where pipelines are created"): the sky's tables,
+  // everything `create_pipelines` makes and the overlay's two are recorded and compiled together at
+  // its end, on the device's pool, where the sky's five and the overlay's two were made one at a
+  // time before. `create_pipelines`' own batch nests in it. Nothing between here and the end uses a
+  // pipeline; the bakes, which use theirs at once, run after it, and the frame passes'
+  // registrations (`create_motion`) after them, because a nested registration's `valid()` guard
+  // would see a recorded creation's null handle and record it twice.
+  gfx::PipelineBatch load_batch(device);
+  // The device's first-frame mark is the load's (pipeline_batch.h): a renderer made on a device
+  // that has drawn frames counts its own load before its own first frame.
+  gfx::begin_pipeline_load(device);
   // The scene's sky, when it names one (sky.h): its provider made through the registry, its tables'
   // buffers and pipelines, its stars. Nothing for a scene that names none.
   profiling::TraceStage sky_stage("sky");
@@ -1070,13 +1081,20 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
 
   graph_ = new gfx::RenderGraph(device);  // shared by the slots: its views retire by slot (F34)
   graph_->set_frames(&frames_);
-  if (!create_pipelines(error) || !scene.bake_shadow_coverage(shaders_, error) ||
+  bool recorded = create_pipelines(error, /*take_early=*/false) &&
+                  overlay_.create(device, scene.bindless(), shaders_, desc_.color_format,
+                                  desc_.frames_in_flight, error);
+  if (recorded) {
+    // The compile itself, a stage of its own: "pipelines" is now the recording. The early resolve
+    // is taken after it, so the batch compiled beside the early compile (renderer.md, "Where
+    // pipelines are created").
+    ENGINE_STARTUP_STAGE("pipelines compile");
+    recorded = load_batch.end(error) && take_early_resolve(error);
+  }
+  if (!recorded || !scene.bake_shadow_coverage(shaders_, error) ||
       !scene.bake_micromaps(shaders_, error) ||
       !targets_.create(device, views_, targets_hiz_wanted(), targets_depth_wanted(), error) ||
-      !create_color_target(error) || !create_shadow_maps(error) ||
-      !overlay_.create(device, scene.bindless(), shaders_, desc_.color_format,
-                       desc_.frames_in_flight, error) ||
-      !create_motion(error)) {
+      !create_color_target(error) || !create_shadow_maps(error) || !create_motion(error)) {
     destroy();
     return false;
   }
@@ -1218,10 +1236,9 @@ bool SceneRenderer::create_frame_pass_pipelines(std::string* error) {
   if (pipelines_.resolve_linear.valid()) gfx::destroy_pipeline(device, pipelines_.resolve_linear);
   if (pipelines_.encode.valid()) gfx::destroy_pipeline(device, pipelines_.encode);
   pipelines_.resolve_linear = pipelines_.encode = {};
-  const gfx::Shader* resolve = shaders_.get(
-      resolve_module(resolved_.shadows, scene_->has_water(), scene_->has_terrain_materials(),
-                     scene_->has_stochastic_materials()),
-      error);
+  const ResolvePipelineChoice resolve_choice =  // R377: the frame's own resolve's choice
+      resolve_pipeline_choice(pipeline_facts(), resolved_.shadows, resolve_diagnose_);
+  const gfx::Shader* resolve = shaders_.get(resolve_choice.module, error);
   const gfx::Shader* encode = resolve != nullptr ? shaders_.get("frame_encode", error) : nullptr;
   if (encode == nullptr) return false;
   gfx::BindlessSet& bindless = scene_->bindless();
@@ -1232,12 +1249,7 @@ bool SceneRenderer::create_frame_pass_pipelines(std::string* error) {
   resolve_desc.fragment_entry = "fs_resolve";
   resolve_desc.layout = bindless.pipeline_layout();
   resolve_desc.color_format = k_frame_pass_format;
-  resolve_desc.specialization = resolve_diagnosed(
-      resolve_specialization(scene_->has_foliage_materials(), light_cap_,
-                             scene_->has_specular_materials(), scene_->has_reflective_materials(),
-                             scene_->has_transmitting_materials(),
-                             scene_->has_projected_materials()),
-      resolve_diagnose_);  // R283
+  resolve_desc.specialization = resolve_choice.specialization;
   gfx::GraphicsPipelineDesc encode_desc;
   encode_desc.vertex = encode->module;
   encode_desc.vertex_entry = "vs_encode";
@@ -1408,6 +1420,13 @@ bool SceneRenderer::record_texture_residency(gfx::RenderGraph& graph, u32 slot, 
 }
 
 bool SceneRenderer::create_motion(std::string* error) {
+  // R377: the passes the load registers compile in one batch — the exposure's two, the feedback's,
+  // the residency's, `accumulate`, and the first registration's linear resolve, encode and class
+  // twins — where `accumulate` and the rest were made one at a time before. Safe because each
+  // creation below runs once: only the first registration makes the frame passes' pipelines
+  // (`add_frame_pass`), and nothing here uses a pipeline before a frame records. A provider's
+  // creation (`create_reconstruction`) is its own and runs after the end.
+  gfx::PipelineBatch batch(*device_);
   // **The eye's adaptation** (exposure_pass.h; renderer.md, "Exposure: the eye's adaptation"): a
   // frame pass of the renderer's own when the tunable or the scene's sky asks for it, and nothing
   // otherwise.
@@ -1440,7 +1459,7 @@ bool SceneRenderer::create_motion(std::string* error) {
       return false;
     }
   }
-  if (!resolved_.reconstruction_inputs) return true;
+  if (!resolved_.reconstruction_inputs) return batch.end(error);
   motion_ = new MotionPass;
   if (!motion_->create(*device_, *scene_, views_, desc_.frames_in_flight, error)) return false;
   // What the inputs keep on the device, said once at load (renderer.md, "Sampling over time: the
@@ -1450,11 +1469,12 @@ bool SceneRenderer::create_motion(std::string* error) {
                   log::field("pool_bytes", scene_->deform_pool.size));
   // **A provider named outright** (reconstruction_pass.h; renderer.md, "Sampling over time: a
   // reconstruction provider"; R159), through the same stage as the engine's own.
-  if (resolved_.reconstruction_provider[0] != '\0') return create_reconstruction(error);
+  if (resolved_.reconstruction_provider[0] != '\0')
+    return batch.end(error) && create_reconstruction(error);
   // **The engine's own accumulation** (accumulation_pass.h; renderer.md, "Sampling over time: the
   // accumulation"), only under `renderer.reconstruction.accumulation`: a frame pass of the
   // renderer's own, after every pass that composites light.
-  if (resolved_.accumulation == Accumulation::Off) return true;
+  if (resolved_.accumulation == Accumulation::Off) return batch.end(error);
   motion_->set_phases(resolved_.reconstruction_phases);
   AccumulationPass::Options options;
   options.mean = resolved_.accumulation == Accumulation::Mean;
@@ -1486,7 +1506,7 @@ bool SceneRenderer::create_motion(std::string* error) {
                   log::field("device_bytes", accumulation_->device_bytes()),
                   log::field("linear_bytes", u64{width_} * height_ * 8),
                   log::field("inputs_bytes", motion_->device_bytes()));
-  return true;
+  return batch.end(error);
 }
 
 bool SceneRenderer::exposure_state(ExposureState& out) {
@@ -1574,7 +1594,7 @@ bool SceneRenderer::create_color_target(std::string* error) {
          gfx::create_image_view(*device_, color_, color_view_, error);  // the graph's (F34)
 }
 
-bool SceneRenderer::create_pipelines(std::string* error) {
+bool SceneRenderer::create_pipelines(std::string* error, bool take_early) {
   ENGINE_STARTUP_STAGE("pipelines");
   const gfx::Device& device = *device_;
   // **Every creation below is recorded and compiled at once, in parallel, at `batch.end`**
@@ -1602,12 +1622,12 @@ bool SceneRenderer::create_pipelines(std::string* error) {
   const gfx::Shader* fold = sw != nullptr ? shaders_.get("fold_args", error) : nullptr;
   const gfx::Shader* hiz = fold != nullptr ? shaders_.get("hiz_build", error) : nullptr;
   const gfx::Shader* vertex = hiz != nullptr ? shaders_.get("cluster_vertex", error) : nullptr;
+  // R377: the resolve's module and specialization from the one choice the early compile makes too
+  // (scene_pipeline_list.h).
+  const ResolvePipelineChoice resolve_choice =
+      resolve_pipeline_choice(pipeline_facts(), resolved_.shadows, resolve_diagnose_);
   const gfx::Shader* resolve =
-      hiz != nullptr ? shaders_.get(resolve_module(resolved_.shadows, scene_->has_water(),
-                                                   scene_->has_terrain_materials(),
-                                                   scene_->has_stochastic_materials()),
-                                    error)
-                     : nullptr;
+      hiz != nullptr ? shaders_.get(resolve_choice.module, error) : nullptr;
   if (resolve == nullptr || vertex == nullptr) return false;
   gfx::BindlessSet& bindless = scene_->bindless();
   if (resolved_.deform_pass) {
@@ -1940,34 +1960,24 @@ bool SceneRenderer::create_pipelines(std::string* error) {
   resolve_desc.fragment_entry = "fs_resolve";
   resolve_desc.layout = bindless.pipeline_layout();
   resolve_desc.color_format = desc_.color_format;
-  resolve_desc.specialization = resolve_diagnosed(
-      resolve_specialization(scene_->has_foliage_materials(), light_cap_,
-                             scene_->has_specular_materials(), scene_->has_reflective_materials(),
-                             scene_->has_transmitting_materials(),
-                             scene_->has_projected_materials()),
-      resolve_diagnose_);  // R283
+  resolve_desc.specialization = resolve_choice.specialization;  // R177 to R283, chosen once
   // The one draw's pipeline, unless the renderer is made to draw by class (R151): the same module
   // twice in one batch is the driver compiling it twice. Started on a worker when the scene file
   // was read (early_pipelines.h; R205): taken after the batch, so the rest compiles beside it.
   const bool one_draw = resolve_one_draw_built(resolve_class_mode_for(resolve_classes_tunable(),
                                                                       scene_->has_masked())) ||
                         resolved_.direct;
-  const ResolveKey key{resolve->name,
-                       resolve->hash,
-                       desc_.color_format,
-                       scene_->has_foliage_materials(),
-                       light_cap_,
-                       scene_->has_specular_materials(),
-                       bindless.capacity(),
-                       scene_->has_reflective_materials(),
-                       scene_->has_transmitting_materials(),
-                       scene_->has_projected_materials(),
-                       resolve_diagnose_};  // R283
+  const ResolveKey key = early_resolve_key(*resolve);
   const bool early = one_draw && desc_.early != nullptr && desc_.early->has(key);
   // Asked only where a compile was started and not taken: another key is then a wrong guess, and
   // is counted as one (a re-create after the take, or nothing started, is not).
   if (one_draw && desc_.early != nullptr && !early && desc_.early->stats().started)
     (void)desc_.early->take(key, pipelines_.resolve);
+  // R377: at a load the take waits for the load's batch to end (`create`), so that batch compiles
+  // on the pool while the early compile runs on its own thread, and the take waits only for what
+  // is left of it.
+  early_take_pending_ = early && !take_early;
+  if (early_take_pending_) early_resolve_desc_ = resolve_desc;
   return gfx::create_graphics_pipeline(device, vertex_desc, pipelines_.vertex, error) &&
          gfx::create_compute_pipeline(device, sw->module, "sw_raster_main", {},
                                       sizeof(gfx::ClusterDrawParams), pipelines_.software, error) &&
@@ -1998,8 +2008,35 @@ bool SceneRenderer::create_pipelines(std::string* error) {
           gfx::create_graphics_pipeline(device, resolve_desc, pipelines_.resolve, error)) &&
          create_resolve_class_pipelines(linear_wanted(), error) &&  // R151: in this batch
          batch.end(error) &&
-         (!early || desc_.early->take(key, pipelines_.resolve) ||
+         (!early || !take_early || desc_.early->take(key, pipelines_.resolve) ||
           gfx::create_graphics_pipeline(device, resolve_desc, pipelines_.resolve, error));
+}
+
+ResolveKey SceneRenderer::early_resolve_key(const gfx::Shader& resolve) const {
+  return ResolveKey{resolve.name,
+                    resolve.hash,
+                    desc_.color_format,
+                    scene_->has_foliage_materials(),
+                    light_cap_,
+                    scene_->has_specular_materials(),
+                    scene_->bindless().capacity(),
+                    scene_->has_reflective_materials(),
+                    scene_->has_transmitting_materials(),
+                    scene_->has_projected_materials(),
+                    resolve_diagnose_};  // R283
+}
+
+// R377: the early resolve taken after the load's batch (`create_pipelines`' `take_early`), or made
+// here, outside any batch, when the take finds nothing.
+bool SceneRenderer::take_early_resolve(std::string* error) {
+  if (!early_take_pending_) return true;
+  early_take_pending_ = false;
+  const gfx::Shader* resolve = shaders_.get(
+      resolve_pipeline_choice(pipeline_facts(), resolved_.shadows, resolve_diagnose_).module,
+      error);
+  if (resolve == nullptr) return false;
+  return desc_.early->take(early_resolve_key(*resolve), pipelines_.resolve) ||
+         gfx::create_graphics_pipeline(*device_, early_resolve_desc_, pipelines_.resolve, error);
 }
 
 void SceneRenderer::destroy() noexcept {
@@ -2119,6 +2156,8 @@ void SceneRenderer::destroy() noexcept {
   scene_ = nullptr;
   width_ = height_ = 0;
   submitted_ = 0;
+  first_frame_marked_ = false;  // the next load clears the device's mark (pipeline_batch.h)
+  early_take_pending_ = false;
   rt_observed_ = false;
   run_policy_set_ = false;
   recorded_ = 0;
@@ -2415,9 +2454,51 @@ bool SceneRenderer::set_dynamic_instances(std::span<const SceneInstance> tail,
 
 bool SceneRenderer::poll_shaders(Vector<std::string>& changed, std::string* error) {
   if (shaders_.poll_changes(changed, error) == 0) return true;
+  // R377: a developer's reload, counted apart from a pipeline made in play.
+  const gfx::PipelineReloadScope reloading;
   frames_.wait_idle();
   pipelines_.destroy(*device_);
   return create_pipelines(error) && (!linear_wanted() || create_frame_pass_pipelines(error));
+}
+
+ScenePipelineFacts SceneRenderer::pipeline_facts() const {
+  ScenePipelineFacts facts;
+  facts.water = scene_->has_water();
+  facts.terrain = scene_->has_terrain_materials();
+  facts.stochastic = scene_->has_stochastic_materials();
+  facts.foliage = scene_->has_foliage_materials();
+  facts.light_cap = light_cap_;
+  facts.specular = scene_->has_specular_materials();
+  facts.reflect = scene_->has_reflective_materials();
+  facts.transmit = scene_->has_transmitting_materials();
+  facts.projection = scene_->has_projected_materials();
+  facts.masked = scene_->has_masked();
+  facts.morphed = scene_->morphed();
+  facts.dynamic = scene_->dynamic();
+  facts.trail = scene_->trail().on();
+  facts.rt_cache = scene_->rt_cache();
+  facts.sky = sky_.active();
+  facts.sky_adapted = sky_.active() && sky_.entry().exposure == scene::SkyExposure::Adapted;
+  return facts;
+}
+
+// The settings `create_motion` reads, read the same way (R377): what the load registers.
+Vector<ScenePipeline> SceneRenderer::pipeline_list() const {
+  const ScenePipelineFacts facts = pipeline_facts();
+  ScenePipelineOptions options;
+  options.diagnose = resolve_diagnose_;
+  options.classes = resolve_classes_tunable();
+  options.class_fold = resolve_class_fold_tunable();
+  options.frame_passes = linear_wanted();
+  options.exposure = exposure_options_from_tunables().adapt || facts.sky_adapted;
+  options.texture_feedback = !TextureFeedback::path_wanted().empty();
+  u32 first = 0;
+  u32 count = 0;
+  options.texture_residency = scene_->texture_residency_run(first, count);
+  options.accumulation = resolved_.reconstruction_inputs &&
+                         resolved_.reconstruction_provider[0] == '\0' &&
+                         resolved_.accumulation != Accumulation::Off;
+  return scene_pipeline_list(facts, resolved_, options);
 }
 
 // The visible-pair counts of the frame that last used `slot`, per view and summed. The three
@@ -3028,6 +3109,12 @@ void SceneRenderer::begin_frame() {
   if (profiling::capture_enabled()) {
     capture_frame_ = g_capture_frames.fetch_add(1, std::memory_order_relaxed) + 1;
     profiling::capture_frame(capture_frame_);
+  }
+  // R377 (gfx.md, "Pipelines after the first frame"): a frame has been recorded and submitted, so
+  // what its first use made is behind the mark; every pipeline made from here on is counted late.
+  if (!first_frame_marked_ && submitted_ > 0) {
+    gfx::mark_first_frame(*device_);
+    first_frame_marked_ = true;
   }
   // The wait for the slot first, on its own clock: it is the GPU's time, and what follows it — the
   // slot's deferred frees, its timestamps, the fold, a step of the chain's capacity — is the CPU's

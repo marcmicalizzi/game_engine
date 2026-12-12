@@ -49,6 +49,7 @@
 #include <systems/renderer/lighting.h>
 #include <systems/renderer/overlay.h>
 #include <systems/renderer/rt_capacity.h>
+#include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/shadow_cascades.h>
 #include <systems/renderer/sky.h>
 #include <systems/renderer/streaming.h>
@@ -891,6 +892,7 @@ struct FrameDesc {
 };
 
 class EarlyPipelines;
+struct ResolveKey;
 
 class SceneRenderer {
  public:
@@ -1232,6 +1234,13 @@ class SceneRenderer {
   // good version and its diagnostics land in `error`.
   bool poll_shaders(Vector<std::string>& changed, std::string* error = nullptr);
 
+  // **The scene's pipelines as one list** (R377; scene_pipeline_list.h; renderer.md, "Where
+  // pipelines are created"): the facts this renderer's GPU scene declares, and the list those
+  // facts, its resolved settings and the settings read at its load give. What a case holds the
+  // device's creations equal to; nothing reads it on the frame's path.
+  ScenePipelineFacts pipeline_facts() const;
+  Vector<ScenePipeline> pipeline_list() const;
+
  private:
   struct Pipelines {
     gfx::PipelineHandle direct;
@@ -1383,7 +1392,11 @@ class SceneRenderer {
     void destroy(const gfx::Device& device) noexcept;
   };
 
-  bool create_pipelines(std::string* error);
+  // `take_early` false (the load, R377): an early resolve the scene's key matches is left for
+  // `take_early_resolve`, which `create` calls once the load's batch has ended.
+  bool create_pipelines(std::string* error, bool take_early = true);
+  bool take_early_resolve(std::string* error);
+  ResolveKey early_resolve_key(const gfx::Shader& resolve) const;
   // Whether the renderer's settings read the Hi-Z (two-pass occlusion, the occlusion term of the
   // LOD threshold) and the depth image (the direct path, the resolve by pixel class while its
   // tunable names a mode and its pipelines are made) at a create or a resize.
@@ -1641,6 +1654,12 @@ class SceneRenderer {
   u32 width_ = 0;
   u32 height_ = 0;
   u64 submitted_ = 0;  // frames submitted; also the slot-warmup counter
+  // R377: the device's first frame marked (`gfx::mark_first_frame`), at the second `begin_frame`.
+  bool first_frame_marked_ = false;
+  // R377: the early resolve matched at the load and not yet taken, and the desc a failed take makes
+  // it from (`take_early_resolve`).
+  bool early_take_pending_ = false;
+  gfx::GraphicsPipelineDesc early_resolve_desc_;
   // When the frame being recorded passed its tables, its terrain, its passes' setup and its
   // graph: what a slow frame's line names (submit_frame).
   static constexpr i64 k_slow_frame_ns = 25'000'000;

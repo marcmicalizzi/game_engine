@@ -130,6 +130,22 @@ std::string pipeline_cache_switch() {
 #endif
 }
 
+// ENGINE_SHADER_SALT's value (R377; `salt_spirv`, pipeline.h; gfx.md, "A salted compile"): every
+// module this process's devices make is salted with it; empty when unset, and nothing is salted.
+std::string shader_salt_switch() {
+#if ENGINE_COMPILER_MSVC
+  char* value = nullptr;
+  size_t size = 0;
+  if (_dupenv_s(&value, &size, "ENGINE_SHADER_SALT") != 0 || value == nullptr) return {};
+  std::string out(value);
+  std::free(value);
+  return out;
+#else
+  const char* value = std::getenv("ENGINE_SHADER_SALT");
+  return value != nullptr ? std::string(value) : std::string();
+#endif
+}
+
 PipelineCacheIdentity pipeline_cache_identity(VkPhysicalDevice physical) {
   VkPhysicalDeviceProperties props{};
   vkGetPhysicalDeviceProperties(physical, &props);
@@ -1350,6 +1366,11 @@ bool Device::create(const DeviceOptions& options, std::string* error) {
   // ---- pipeline cache (pipeline_cache.h): never a reason to fail ----
   open_pipeline_cache(options, h, impl->pipeline_cache, impl->cache_bytes, impl->keep);
   impl->pipelines = std::make_unique<detail::PipelineRecorder>();
+  impl->pipelines->shader_salt = shader_salt_switch();  // R377: set once, read by every module
+  if (!impl->pipelines->shader_salt.empty()) {
+    ENGINE_LOG_INFO(log_device, "shader salt",
+                    log::field("salt", std::string_view(impl->pipelines->shader_salt)));
+  }
   h.pipelines = impl->pipelines.get();
 
   impl_ = impl;
@@ -1610,6 +1631,18 @@ ShaderModuleHandle create_shader_module(const Device& device, const unsigned cha
   info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
   info.codeSize = bytes;
   info.pCode = reinterpret_cast<const u32*>(spirv);
+  // R377: under ENGINE_SHADER_SALT every module is new to every cache keyed by its bytes, and the
+  // program the driver compiles is the same (`salt_spirv`).
+  Vector<u32> salted;
+  if (const detail::PipelineRecorder* recorder = device.handles().pipelines;
+      recorder != nullptr && !recorder->shader_salt.empty()) {
+    if (!salt_spirv(std::span<const u32>(reinterpret_cast<const u32*>(spirv), bytes / 4),
+                    recorder->shader_salt, salted, error)) {
+      return {};
+    }
+    info.codeSize = usize{salted.size()} * 4u;
+    info.pCode = salted.data();
+  }
   VkShaderModule module = VK_NULL_HANDLE;
   const VkResult r = vkCreateShaderModule(device.handles().device, &info, nullptr, &module);
   if (r != VK_SUCCESS) {
@@ -1618,8 +1651,76 @@ ShaderModuleHandle create_shader_module(const Device& device, const unsigned cha
   }
   // Known by its size, and by its name once the library names it, for the pipelines' timings.
   if (detail::PipelineRecorder* recorder = device.handles().pipelines; recorder != nullptr)
-    detail::register_module(*recorder, vk::wrap(module), bytes);
+    detail::register_module(*recorder, vk::wrap(module), info.codeSize);
   return vk::wrap(module);
+}
+
+namespace {
+
+// The instructions the debug section follows in a module's logical layout (the SPIR-V
+// specification, 2.4): capabilities, extensions, imports, the memory model, the entry points and
+// their execution modes.
+bool before_debug_section(u32 opcode) noexcept {
+  switch (opcode) {
+    case 17u:   // OpCapability
+    case 10u:   // OpExtension
+    case 11u:   // OpExtInstImport
+    case 14u:   // OpMemoryModel
+    case 15u:   // OpEntryPoint
+    case 16u:   // OpExecutionMode
+    case 331u:  // OpExecutionModeId
+      return true;
+    default: return false;
+  }
+}
+
+constexpr u32 k_op_source_extension = 4u;
+constexpr u32 k_spirv_header_words = 5u;
+
+}  // namespace
+
+bool salt_spirv(std::span<const u32> words, std::string_view salt, Vector<u32>& out,
+                std::string* error) {
+  out.clear();
+  if (words.size() < k_spirv_header_words || words[0] != 0x07230203u) {
+    if (error != nullptr) *error = "salt_spirv: not a SPIR-V module";
+    return false;
+  }
+  usize at = k_spirv_header_words;
+  while (at < words.size()) {
+    const usize count = words[at] >> 16;
+    if (count == 0 || count > words.size() - at) {
+      if (error != nullptr) *error = "salt_spirv: an instruction overruns the module";
+      return false;
+    }
+    if (!before_debug_section(words[at] & 0xffffu)) break;
+    at += count;
+  }
+  // A literal string: its bytes, a nul, zeros to the word's end (one word of zeros when the bytes
+  // fill their last word exactly).
+  std::string text = "engine-salt ";
+  text.append(salt.data(), salt.size());
+  const usize string_words = text.size() / 4u + 1u;
+  const usize instruction_words = 1u + string_words;
+  if (instruction_words > 0xffffu || words.size() + instruction_words > 0xffffffffu) {
+    if (error != nullptr) *error = "salt_spirv: the salt is too long";
+    return false;
+  }
+  out.reserve(static_cast<u32>(words.size() + instruction_words));
+  for (usize i = 0; i < at; ++i)
+    out.push_back(words[i]);
+  out.push_back(static_cast<u32>(instruction_words << 16) | k_op_source_extension);
+  for (usize w = 0; w < string_words; ++w) {
+    u32 word = 0;
+    for (usize b = 0; b < 4u; ++b) {
+      const usize i = w * 4u + b;
+      if (i < text.size()) word |= u32{static_cast<u8>(text[i])} << (8u * b);
+    }
+    out.push_back(word);
+  }
+  for (usize i = at; i < words.size(); ++i)
+    out.push_back(words[i]);
+  return true;
 }
 
 void destroy_shader_module(const Device& device, ShaderModuleHandle module) noexcept {

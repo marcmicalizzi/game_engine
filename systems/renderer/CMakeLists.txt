@@ -45,6 +45,8 @@ engine_module(NAME renderer LAYER systems
           src/scene_ground_plan.cpp src/sway_forms.cpp src/source_images.cpp
           src/resolve_classes.cpp src/early_pipelines.cpp src/temporal_change.cpp src/texture_feedback.cpp
           src/exposure_pass.cpp
+          # R377: a scene's pipelines as one list, the resolve chosen once (scene_pipeline_list.h).
+          src/scene_pipeline_list.cpp
           # R252: the frame steps' registration, call and commit (frame_step.h, ADR-0081).
           src/frame_step.cpp
           # R207: the micromaps' bake keyed, stored and read back (micromap_cache.h).
@@ -182,6 +184,9 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/resolve_class_tests.cpp
                     # R205: the resolve's pipeline started from the scene file, taken at creation.
                     tests/early_pipelines_tests.cpp
+                    # R377: the device's creations are the scene's list, and none after the first
+                    # frame but a late registration's.
+                    tests/scene_pipeline_list_tests.cpp
                     # R4 stage 1: the Hi-Z and the depth image made only for a frame that reads them.
                     tests/frame_targets_tests.cpp
                     # R168: the eye's adaptation's model on the CPU (exposure.h); no device.

@@ -16,6 +16,7 @@
 #include <domain/geometry/material_sampling.h>
 #include <domain/gfx/display.h>
 #include <domain/gfx/pipeline.h>
+#include <domain/gfx/pipeline_batch.h>
 #include <domain/gfx/visibility_resolve.h>
 #include <domain/materials/materials.h>
 #include <foundation/io/vfs.h>
@@ -23,6 +24,7 @@
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
+#include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/settings.h>
 #include <systems/renderer/surface_reflect.h>
 
@@ -915,6 +917,9 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
   if (variant.shadows && !device.features().acceleration_structure)
     return fail("the device has no acceleration structures for the resolve's shadow rays");
   device_ = &device;
+  // R377: a load begins here, before the renderer's (pipeline_batch.h, `begin_pipeline_load`), so
+  // the worker's compile is never counted as made after an earlier load's first frame.
+  gfx::begin_pipeline_load(device);
   std::string why;
   if (!shaders_.create(&device, &why)) return fail(why);
   add_resolve_modules(shaders_);
@@ -968,11 +973,22 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     }
     const MeshDeclarations& declared = reads.declared;
     const u32 opened = reads.opened;
+    // R377: the module and the specialization from the one choice the renderer makes too
+    // (scene_pipeline_list.h), on the facts as this worker knows them.
+    ScenePipelineFacts facts;
+    facts.water = predicted.water;
+    facts.terrain = predicted.terrain;
+    facts.stochastic = declared.stochastic;
+    facts.foliage = declared.foliage;
+    facts.light_cap = stats_.key.light_cap;
+    facts.specular = declared.specular;
+    facts.reflect = declared.reflect;
+    facts.transmit = through && declared.transmit;
+    facts.projection = declared.projection;
+    const ResolvePipelineChoice choice =
+        resolve_pipeline_choice(facts, predicted.shadows, stats_.key.diagnose);
     std::string missing;
-    const gfx::Shader* module =
-        shaders_.get(resolve_module_name(predicted.shadows, predicted.water, predicted.terrain,
-                                         declared.stochastic),
-                     &missing);
+    const gfx::Shader* module = shaders_.get(choice.module, &missing);
     {
       const std::lock_guard<std::mutex> lock(mutex_);
       module_ = module;
@@ -1010,10 +1026,7 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     desc.fragment_entry = "fs_resolve";
     desc.layout = bindless_.pipeline_layout();
     desc.color_format = stats_.key.color_format;
-    desc.specialization = resolve_diagnosed(
-        resolve_specialization(declared.foliage, stats_.key.light_cap, declared.specular,
-                               declared.reflect, stats_.key.transmit, declared.projection),
-        stats_.key.diagnose);  // R283
+    desc.specialization = choice.specialization;
     gfx::PipelineHandle made;
     std::string failure;
     const i64 begin = time::monotonic_ns();

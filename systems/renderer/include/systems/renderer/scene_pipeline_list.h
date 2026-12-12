@@ -1,0 +1,98 @@
+#pragma once
+
+// **A scene's pipelines, one list** (roadmap R377, the first stage of R374's design; renderer.md,
+// "Where pipelines are created"; docs/experiments/pipelines-before-the-first-frame.md, section 1).
+//
+// The list is a function of three things and nothing else:
+//   - **the scene's facts** (`ScenePipelineFacts`): what its content declares that keys a pipeline
+//     — the material flags that pick the resolve's module and its specialization, alpha-tested
+//     materials, morph targets, a streamed world, the walker's trail, the cluster structure cache,
+//     the lights' cap, a sky. Today they are the GPU scene's flags after the load, or the early
+//     compile's prediction of the same from the scene file (`predict_resolve_variant`); R378 reads
+//     them from a record the content build writes;
+//   - **the device**, through the settings resolved against it (`ResolvedSettings`: the raster
+//     path, the vertex path's indexed draw, the ray path, the cascaded maps, the deform pool, the
+//     chain, the bounce, the reconstruction's inputs);
+//   - **the settings read at the load** (`ScenePipelineOptions`): the resolve's diagnostic word,
+//     the resolve's class mode, and which frame passes the load registers.
+//
+// **The resolve is chosen in one place** (`resolve_pipeline_choice`): the early compile, the
+// renderer's creation and the frame passes' linear twin all take its module and its
+// specialization from it, so the pipeline the early compile starts and the one the renderer asks
+// for cannot be chosen by two copies of a rule. The rest of the list names what
+// `SceneRenderer::create_pipelines`, the sky, the overlay, the frame passes and the passes the load
+// registers create, and the renderer's case (`scene_pipeline_list_tests.cpp`) holds the device's
+// creations equal to it. The bakes (`alpha_coverage`, `opacity_micromap_bake`) are made and used at
+// the load, in the same breath, and are not the list's.
+
+#include <core/base/types.h>
+#include <core/containers/vector.h>
+#include <domain/gfx/pipeline.h>
+#include <systems/renderer/settings.h>
+
+#include <string>
+
+namespace engine::renderer {
+
+// What a scene's content declares that keys its pipelines.
+struct ScenePipelineFacts {
+  bool water = false;        // a water material (`GpuScene::has_water`)
+  bool terrain = false;      // a layered ground's material (`has_terrain_materials`)
+  bool stochastic = false;   // a stochastic mesh material (`has_stochastic_materials`)
+  bool foliage = false;      // foliage optics (`has_foliage_materials`, R177)
+  bool light_cap = false;    // more lights than the shadow rays' cap (`scene_light_cap`, R213)
+  bool specular = false;     // a declared reflectance (`has_specular_materials`, R234)
+  bool reflect = false;      // a smooth material (`has_reflective_materials`, R71)
+  bool transmit = false;     // a material seen through (`has_transmitting_materials`, R235)
+  bool projection = false;   // a projected material (`has_projected_materials`, R236)
+  bool masked = false;       // an alpha-tested material (`has_masked`)
+  bool morphed = false;      // morph targets (`GpuScene::morphed`)
+  bool dynamic = false;      // instances that come and go (`GpuScene::dynamic`)
+  bool trail = false;        // the walker's trail (`GpuScene::trail().on()`, W222)
+  bool rt_cache = false;     // the resident cluster structure cache (`GpuScene::rt_cache`)
+  bool sky = false;          // a sky the scene names (`SkyPass::active`)
+  bool sky_adapted = false;  // that sky asks for the eye's adaptation (`SkyExposure::Adapted`)
+  bool operator==(const ScenePipelineFacts&) const noexcept = default;
+};
+
+// The resolve's module and its specialization (R177, R213, R234, R71, R235, R236, R283).
+struct ResolvePipelineChoice {
+  const char* module = nullptr;  // its name in the shader library (`resolve_module_name`)
+  gfx::Specialization specialization;
+};
+ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, bool shadows,
+                                              u32 diagnose) noexcept;
+
+// The settings read at the load that choose pipelines beyond the resolved settings.
+struct ScenePipelineOptions {
+  u32 diagnose = 0;  // `resolve_diagnose_of`: the resolve's word, R283
+  // `renderer.resolve.classes` as read when the pipelines are made (`resolve_classes_tunable`),
+  // and its fold (`resolve_class_fold_tunable`, R287). R373's class modules
+  // (`renderer.resolve.class_module`) are a diagnostic the list does not name.
+  ResolveClassMode classes = ResolveClassMode::Off;
+  bool class_fold = false;
+  // A frame pass the load registers, or an overlay's UI layer: the resolve's linear-format twin,
+  // the encode, and the classes' linear twins (`SceneRenderer::linear_wanted`).
+  bool frame_passes = false;
+  bool exposure = false;           // the eye's adaptation (`exposure_options_from_tunables`)
+  bool texture_feedback = false;   // `TextureFeedback::path_wanted` names a file
+  bool texture_residency = false;  // the scene's textures have a ceiling (`texture_residency_run`)
+  bool accumulation = false;       // the engine's own accumulation (`Accumulation` not off)
+};
+
+// One pipeline as the device's timings name it (`gfx::PipelineCreation`): the module's name, two
+// joined by '+' when a graphics pipeline's stages come from two, and the entry points joined by
+// '/'.
+struct ScenePipeline {
+  std::string shader;
+  std::string entry;
+  bool operator==(const ScenePipeline&) const noexcept = default;
+};
+
+// The list, in no particular order; a pipeline made twice (the record passes' plain and cached
+// variants share three entry points) is listed twice.
+Vector<ScenePipeline> scene_pipeline_list(const ScenePipelineFacts& facts,
+                                          const ResolvedSettings& resolved,
+                                          const ScenePipelineOptions& options);
+
+}  // namespace engine::renderer

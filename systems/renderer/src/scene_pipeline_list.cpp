@@ -1,0 +1,202 @@
+// A scene's pipelines, one list (scene_pipeline_list.h; renderer.md, "Where pipelines are
+// created"; roadmap R377). Every condition here is `SceneRenderer::create_pipelines`' (and the
+// sky's, the overlay's, the frame passes' and `create_motion`'s) read off the same facts and
+// settings; the renderer's case holds the device's creations equal to it on scenes that reach each
+// branch, so a pipeline added there and not here fails a case rather than a frame.
+#include "resolve_classes.h"
+
+#include <domain/gfx/resolve_classes.h>
+#include <domain/gfx/visibility_resolve.h>
+#include <systems/renderer/scene_pipeline_list.h>
+
+#include <string>
+#include <utility>
+
+namespace engine::renderer {
+
+namespace {
+
+void add(Vector<ScenePipeline>& out, const char* shader, const char* entry) {
+  ScenePipeline p;
+  p.shader = shader;
+  p.entry = entry;
+  out.push_back(std::move(p));
+}
+
+}  // namespace
+
+ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, bool shadows,
+                                              u32 diagnose) noexcept {
+  ResolvePipelineChoice out;
+  out.module = resolve_module_name(shadows, facts.water, facts.terrain, facts.stochastic);
+  out.specialization =
+      resolve_diagnosed(resolve_specialization(facts.foliage, facts.light_cap, facts.specular,
+                                               facts.reflect, facts.transmit, facts.projection),
+                        diagnose);
+  return out;
+}
+
+Vector<ScenePipeline> scene_pipeline_list(const ScenePipelineFacts& facts,
+                                          const ResolvedSettings& resolved,
+                                          const ScenePipelineOptions& options) {
+  Vector<ScenePipeline> out;
+  const bool direct = resolved.direct;
+  const bool mesh_pipeline = !resolved.direct && !resolved.vertex_path && !resolved.ray_path &&
+                             resolved.settings.raster != RasterMode::Software;
+  const bool indexed = resolved.vertex_indexed;
+  // The deformed-vertex pool's passes.
+  if (resolved.deform_pass) {
+    const char* deform = facts.trail ? "deform_trail" : "deform";
+    const char* alloc = facts.trail ? "deform_alloc_trail" : "deform_alloc";
+    add(out, deform, "deform_main");
+    if (facts.morphed) add(out, deform, "deform_cache_main");
+    add(out, alloc, "deform_alloc_tiles_main");
+    add(out, alloc, "deform_alloc_scan_main");
+    add(out, alloc, "deform_alloc_place_main");
+  }
+  if (resolved.reconstruction_inputs) add(out, "motion", "motion_main");
+  // The ray tracing chain: its records in their plain variant, and the cached one beside it with
+  // the resident cluster structure cache (R106), whose four passes come from the same module.
+  if (resolved.rt_chain) {
+    const char* records = facts.trail ? "clas_records_trail" : "clas_records";
+    add(out, "clas_chunks", "clas_chunks_main");
+    add(out, "tlas_references", "tlas_references_main");
+    add(out, "tlas_references", "blas_compact_main");
+    add(out, records, "records_main");
+    const u32 variants = facts.rt_cache ? 2u : 1u;
+    for (u32 v = 0; v < variants; ++v) {
+      add(out, records, v == 0 ? "ranges_count_main" : "ranges_count_cached_main");
+      add(out, records, v == 0 ? "ranges_main" : "ranges_cached_main");
+      add(out, records, "keep_cut_main");
+      add(out, records, "keep_ties_main");
+      add(out, records, "keep_fine_main");
+      add(out, records, v == 0 ? "ranges_kept_count_main" : "ranges_kept_count_cached_main");
+      add(out, records, v == 0 ? "ranges_kept_main" : "ranges_kept_cached_main");
+      add(out, records, v == 0 ? "emit_main" : "emit_cached_main");
+    }
+    if (facts.rt_cache) {
+      add(out, records, "cache_scan_main");
+      add(out, records, "cache_evict_main");
+      add(out, records, "cache_assign_main");
+      add(out, records, "cache_references_main");
+    }
+  }
+  if (facts.dynamic) {
+    add(out, "pair_expand", "pair_expand_main");
+    add(out, "pair_expand", "pair_shift_main");
+    add(out, "pair_expand", "pair_expand_runs_main");
+  }
+  if (resolved.ray_path) add(out, "ray_visibility", "trace_main");
+  if (resolved.shadows) {
+    add(out, "resolve_half_sun", "half_sun_main");
+    if ((options.diagnose & gfx::k_resolve_diagnose_sun_pass) != 0u)
+      add(out, "resolve_half_sun", "sun_pass_main");
+  }
+  if (resolved.gi_mode != GiMode::Off) {
+    const char* gi = facts.terrain ? "gi_update_terrain" : "gi_update";
+    add(out, gi, "gi_sample_main");
+    add(out, gi, "gi_fold_main");
+  }
+  // The rasterizers. The vertex path's indexed draw has its own module, a fallback whose fragment
+  // stage is `cluster_vertex`'s, and the expand pass.
+  const char* vertex = indexed ? "cluster_vertex_indexed" : "cluster_vertex";
+  if (indexed) {
+    add(out, "cluster_vertex_indexed+cluster_vertex", "vs_cluster_fallback/fs_visibility");
+    add(out, "vertex_expand", "expand_main");
+  }
+  if (direct) add(out, "cluster_mesh", "mesh_main/fs_color");
+  if (mesh_pipeline) add(out, "cluster_mesh", "mesh_main/fs_visibility");
+  // The cascaded maps: the picture's own rasterizer with no fragment stage.
+  if (resolved.csm) {
+    if (mesh_pipeline) {
+      add(out, "cluster_mesh", "mesh_main");
+    } else {
+      add(out, vertex, indexed ? "vs_cluster_indexed" : "vs_cluster");
+      if (indexed) add(out, "cluster_vertex_indexed", "vs_cluster_fallback");
+    }
+  }
+  // The masked variants, only for a scene with an alpha-tested material.
+  if (facts.masked && (mesh_pipeline || resolved.vertex_path)) {
+    if (mesh_pipeline) {
+      add(out, "cluster_mesh", "mesh_main_masked/fs_visibility_masked");
+      if (resolved.csm) add(out, "cluster_mesh", "mesh_main_masked/fs_mask_depth");
+    } else if (indexed) {
+      add(out, "cluster_vertex_indexed",
+          "vs_cluster_fallback_masked/fs_visibility_fallback_masked");
+      add(out, "cluster_vertex_indexed", "vs_cluster_indexed_masked/fs_visibility_indexed_masked");
+      if (resolved.csm) {
+        add(out, "cluster_vertex_indexed", "vs_cluster_indexed_masked/fs_mask_depth_indexed");
+        add(out, "cluster_vertex_indexed", "vs_cluster_fallback_masked/fs_mask_depth_fallback");
+      }
+    } else {
+      add(out, "cluster_vertex", "vs_cluster_masked/fs_visibility_masked");
+      if (resolved.csm) add(out, "cluster_vertex", "vs_cluster_masked/fs_mask_depth");
+    }
+  }
+  // What every renderer makes: the picture's vertex draw, the software rasterizer, the fold, the
+  // cull pass's entries and the Hi-Z.
+  add(out, vertex,
+      indexed ? "vs_cluster_indexed/fs_visibility_indexed" : "vs_cluster/fs_visibility");
+  add(out, "cluster_sw_raster", "sw_raster_main");
+  add(out, "fold_args", "fold_args_main");
+  add(out, "cluster_cull", indexed ? "cull_vertex_main" : "cull_main");
+  add(out, "cluster_cull", "cull_instances_main");
+  add(out, "cluster_cull", indexed ? "cull_items_vertex_main" : "cull_items_main");
+  add(out, "cluster_cull", "mesh_bounds_main");
+  add(out, "cluster_cull", "cull_nodes_main");
+  add(out, "cluster_cull", "cull_node_instances_main");
+  add(out, "cluster_cull", "cull_node_measure_main");
+  add(out, "cluster_cull", "cull_node_guard_main");
+  add(out, "hiz_build", "hiz_build_main");
+  // The resolve: the one draw (made early on its worker or here), the class split's pipelines
+  // (R151), and with a frame pass the same at the linear format, with the encode.
+  const ResolvePipelineChoice resolve =
+      resolve_pipeline_choice(facts, resolved.shadows, options.diagnose);
+  const ResolveClassMode mode = resolve_class_mode_for(options.classes, facts.masked);
+  if (resolve_one_draw_built(mode) || direct) add(out, resolve.module, "vs_fullscreen/fs_resolve");
+  if (mode != ResolveClassMode::Off && !direct) {
+    add(out, facts.water ? "resolve_classify_water" : "resolve_classify",
+        "vs_classify/fs_classify");
+    const char* plain =
+        facts.water && mode != ResolveClassMode::Draws
+            ? resolve_module_name(resolved.shadows, false, facts.terrain, facts.stochastic)
+            : nullptr;
+    for (u32 f = 0; f < (options.frame_passes ? 2u : 1u); ++f) {
+      if (options.class_fold) {
+        for (u32 c = 0; c < gfx::k_resolve_classes; ++c) {
+          if (!facts.water && (gfx::k_resolve_class_water_mask & (1u << c)) != 0) continue;
+          add(out, resolve.module, "vs_fullscreen/fs_resolve");
+        }
+      } else {
+        add(out, resolve.module, "vs_fullscreen/fs_resolve");
+      }
+      if (plain != nullptr) add(out, plain, "vs_fullscreen/fs_resolve");
+    }
+  }
+  if (options.frame_passes) {
+    add(out, resolve.module, "vs_fullscreen/fs_resolve");
+    add(out, "frame_encode", "vs_encode/fs_encode");
+  }
+  // The sky's tables (sky.h), only where the scene names a sky.
+  if (facts.sky) {
+    add(out, "sky_luts", "transmittance_main");
+    add(out, "sky_luts", "multiscatter_main");
+    add(out, "sky_luts", "sky_view_main");
+    add(out, "sky_luts", "aerial_main");
+    add(out, "sky_luts", "sky_frame_main");
+  }
+  // The overlay's two (overlay.h): into the target's format and into the UI layer's.
+  add(out, "overlay", "vs_overlay/fs_overlay");
+  add(out, "overlay", "vs_overlay/fs_overlay");
+  // The passes the load registers (`SceneRenderer::create_motion`).
+  if (options.exposure) {
+    add(out, "exposure", "exposure_histogram_main");
+    add(out, "exposure", "exposure_adapt_main");
+  }
+  if (options.texture_feedback) add(out, "texture_feedback", "texture_feedback_main");
+  if (options.texture_residency) add(out, "texture_feedback", "texture_feedback_main");
+  if (options.accumulation) add(out, "accumulate", "accumulate_main");
+  return out;
+}
+
+}  // namespace engine::renderer

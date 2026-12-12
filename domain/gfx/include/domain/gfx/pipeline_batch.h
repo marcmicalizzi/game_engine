@@ -67,6 +67,11 @@ struct PipelineCreation {
   // warm cache by, where a time would be the machine's.
   bool feedback = false;
   bool from_cache = false;
+  // R377 (gfx.md, "Pipelines after the first frame"): asked for after the device's first frame
+  // (`mark_first_frame`) outside a `PipelineReloadScope`, or inside one at any time. Decided on the
+  // thread that asked, when it asked, so a batched creation compiled on a pool thread keeps it.
+  bool after_first_frame = false;
+  bool reloaded = false;
 };
 
 // One batch's end: how many it compiled, on how many threads, the wall time of the whole and the
@@ -106,8 +111,44 @@ void pipeline_batches(const Device& device, Vector<PipelineBatchRecord>& out);
 // cache may have grown since it last wrote it (T239), without the driver's size query.
 u64 pipeline_creation_count(const Device& device) noexcept;
 
+// **The creations after the first frame** (R377; gfx.md, "Pipelines after the first frame"; the
+// design, docs/experiments/pipelines-before-the-first-frame.md, target 4). A scene's pipelines are
+// made before its first frame; whoever draws the frames marks the device once the first has been
+// recorded (`SceneRenderer::begin_frame` does at its second frame), and every creation asked for
+// after the mark is counted, by its kind:
+//   - `after_first_frame`: any creation but the two below. Held at zero by the frame-loop cases.
+//   - `reloaded`: a creation asked for inside a `PipelineReloadScope` on the asking thread — a
+//     shader hot reload (`SceneRenderer::poll_shaders`), or a developer's change of a setting
+//     that keys a pipeline (engine-host's rebuild for a call's new settings; the design's open
+//     question 1: counted apart, never in a measured run).
+// The first mark counts and later ones do nothing; a device never marked counts nothing late.
+// **The mark is the load's, not the device's**: a load begins with `begin_pipeline_load`
+// (`SceneRenderer::create`, `EarlyPipelines::start`), which clears it, so a second renderer on one
+// device (engine-view's `--verify-occlusion`, engine-host's next `render.load`) counts its own
+// load before its own first frame. What was counted stays counted.
+void mark_first_frame(const Device& device) noexcept;
+void begin_pipeline_load(const Device& device) noexcept;
+bool first_frame_marked(const Device& device) noexcept;
+
+// Every creation asked for on this thread while one is open is `reloaded`. Nests; per thread, not
+// per device, because a reload is an act of the thread that does it.
+class PipelineReloadScope {
+ public:
+  PipelineReloadScope() noexcept;
+  ~PipelineReloadScope();
+  ENGINE_NON_COPYABLE(PipelineReloadScope);
+};
+
+struct PipelineLateCounts {
+  u64 before_first_frame = 0;  // neither of the two below: every creation, on a device not marked
+  u64 after_first_frame = 0;
+  u64 reloaded = 0;
+};
+PipelineLateCounts pipeline_late_counts(const Device& device) noexcept;
+
 // The summary block (apps.md, "The summary's load block"): the count, the sum of the creations'
-// seconds, every batch, and every creation sorted slowest first.
+// seconds, `after_first_frame` and `reloaded` (R377, `pipeline_late_counts`), every batch, and
+// every creation sorted slowest first.
 JsonValue pipeline_creations_json(const Device& device);
 
 const char* pipeline_kind_name(PipelineKind kind) noexcept;

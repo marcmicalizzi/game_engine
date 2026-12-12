@@ -7,9 +7,11 @@
 #include <core/time/time.h>
 #include <domain/gfx/backend/vulkan/vulkan.h>
 #include <domain/gfx/device.h>
+#include <domain/gfx/pipeline.h>
 #include <domain/gfx/pipeline_batch.h>
 #include <domain/gfx/pipeline_cache.h>
 #include <domain/gfx/pipeline_keep.h>
+#include <domain/gfx/shader_library.h>
 #include <foundation/io/vfs.h>
 
 #include <doctest/doctest.h>
@@ -23,6 +25,7 @@
 #include <cstring>
 #include <filesystem>
 #include <shaders/fill.spv.h>
+#include <span>
 #include <string>
 #include <thread>
 
@@ -806,6 +809,192 @@ TEST_CASE("pipeline batch: recorded, compiled together at its end, timed under t
   gfx::destroy_compute_pipeline(device, now);
   vkDestroyDescriptorSetLayout(h.device, set_layout, nullptr);
   gfx::destroy_shader_module(device, module);
+}
+
+// R377 (pipeline_batch.h, "The creations after the first frame"; gfx.md, "Pipelines after the
+// first frame"): nothing counts late on a device never marked; after the mark a creation counts
+// `after_first_frame`, and one asked for inside a reload scope counts `reloaded` instead — batched
+// as well, its answer taken on the asking thread although a pool thread compiles it — and the
+// summary block says both.
+TEST_CASE("pipeline creations: counted after the first frame, and a reload apart") {
+  gfx::Device device;
+  if (!gfx_test::open_device(device)) return;
+  const gfx::Handles& h = device.handles();
+  std::string error;
+  gfx::ShaderModuleHandle module =
+      gfx::create_shader_module(device, shaders::k_fill_spirv, shaders::k_fill_spirv_size, &error);
+  REQUIRE_MESSAGE(module.valid(), error);
+  VkDescriptorSetLayoutBinding binding{};
+  binding.binding = 0;
+  binding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+  binding.descriptorCount = 1;
+  binding.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+  VkDescriptorSetLayoutCreateInfo layout_info{};
+  layout_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+  layout_info.bindingCount = 1;
+  layout_info.pBindings = &binding;
+  VkDescriptorSetLayout set_layout = VK_NULL_HANDLE;
+  REQUIRE(vkCreateDescriptorSetLayout(h.device, &layout_info, nullptr, &set_layout) == VK_SUCCESS);
+  const gfx::DescriptorSetLayoutHandle layouts[] = {gfx::vk::wrap(set_layout)};
+  auto make = [&](gfx::ComputePipeline& out) {
+    return gfx::create_compute_pipeline(device, module, "fill", layouts, sizeof(FillParams), out,
+                                        &error);
+  };
+  gfx::ComputePipeline before;
+  REQUIRE_MESSAGE(make(before), error);
+  CHECK_FALSE(gfx::first_frame_marked(device));
+  gfx::PipelineLateCounts counts = gfx::pipeline_late_counts(device);
+  CHECK(counts.before_first_frame == 1);
+  CHECK(counts.after_first_frame == 0);
+  CHECK(counts.reloaded == 0);
+
+  gfx::mark_first_frame(device);
+  gfx::mark_first_frame(device);  // the first mark counts, a second changes nothing
+  CHECK(gfx::first_frame_marked(device));
+  gfx::ComputePipeline late;
+  REQUIRE_MESSAGE(make(late), error);
+  constexpr u32 k_reloaded = 3;
+  gfx::ComputePipeline reloaded[k_reloaded];
+  {
+    const gfx::PipelineReloadScope reloading;
+    REQUIRE_MESSAGE(make(reloaded[0]), error);
+  }
+  {
+    // Asked inside the scope and compiled at an end outside it: the answer is the asker's, taken
+    // when it asked, never the thread's or the moment's that records the creation.
+    gfx::PipelineBatch batch(device);
+    {
+      const gfx::PipelineReloadScope reloading;
+      for (u32 i = 1; i < k_reloaded; ++i)
+        REQUIRE_MESSAGE(make(reloaded[i]), error);
+    }
+    REQUIRE_MESSAGE(batch.end(&error), error);
+  }
+  for (const gfx::ComputePipeline& p : reloaded)
+    CHECK(p.pipeline.valid());
+  counts = gfx::pipeline_late_counts(device);
+  CHECK(counts.before_first_frame == 1);
+  CHECK(counts.after_first_frame == 1);
+  CHECK(counts.reloaded == k_reloaded);
+
+  const JsonValue summary = gfx::pipeline_creations_json(device);
+  const JsonValue* after = summary.find("after_first_frame");
+  const JsonValue* again = summary.find("reloaded");
+  REQUIRE(after != nullptr);
+  REQUIRE(again != nullptr);
+  u64 value = 0;
+  REQUIRE(after->get_u64(value));
+  CHECK(value == 1);
+  REQUIRE(again->get_u64(value));
+  CHECK(value == k_reloaded);
+
+  gfx::destroy_compute_pipeline(device, before);
+  gfx::destroy_compute_pipeline(device, late);
+  for (gfx::ComputePipeline& p : reloaded)
+    gfx::destroy_compute_pipeline(device, p);
+  vkDestroyDescriptorSetLayout(h.device, set_layout, nullptr);
+  gfx::destroy_shader_module(device, module);
+}
+
+// R377 (pipeline.h, `salt_spirv`; gfx.md, "A salted compile"): without a device, the salt adds one
+// `OpSourceExtension` at the head of the debug section and moves no other word, so the module
+// reflects the same; two salts make two modules and one salt the same one twice; words that are not
+// a module are refused.
+TEST_CASE("shader salt: one debug instruction, every other word kept, new bytes per salt") {
+  Vector<u32> words(static_cast<u32>(shaders::k_fill_spirv_size / 4));
+  std::memcpy(words.data(), shaders::k_fill_spirv, shaders::k_fill_spirv_size);
+  const std::span<const u32> plain(words.data(), words.size());
+  Vector<u32> a;
+  Vector<u32> again;
+  Vector<u32> b;
+  std::string error;
+  REQUIRE_MESSAGE(gfx::salt_spirv(plain, "one", a, &error), error);
+  REQUIRE_MESSAGE(gfx::salt_spirv(plain, "one", again, &error), error);
+  REQUIRE_MESSAGE(gfx::salt_spirv(plain, "two", b, &error), error);
+  // "engine-salt one" is 15 bytes: four words with its nul, and the instruction's own word.
+  REQUIRE(a.size() == words.size() + 5u);
+  CHECK(std::memcmp(a.data(), again.data(), usize{a.size()} * 4u) == 0);
+  REQUIRE(b.size() == a.size());
+  CHECK(std::memcmp(a.data(), b.data(), usize{a.size()} * 4u) != 0);
+  // Where it went: every instruction before it sets a mode, and the words around it are the
+  // module's own, in order.
+  u32 at = 5;
+  while (at < words.size()) {
+    const u32 op = words[at] & 0xffffu;
+    const bool mode =
+        op == 17u || op == 10u || op == 11u || op == 14u || op == 15u || op == 16u || op == 331u;
+    if (!mode) break;
+    at += words[at] >> 16;
+  }
+  CHECK((a[at] & 0xffffu) == 4u);  // OpSourceExtension
+  CHECK((a[at] >> 16) == 5u);
+  CHECK(std::memcmp(a.data(), words.data(), usize{at} * 4u) == 0);
+  CHECK(std::memcmp(a.data() + at + 5u, words.data() + at, usize{words.size() - at} * 4u) == 0);
+  gfx::ShaderReflection before;
+  gfx::ShaderReflection after;
+  REQUIRE(gfx::reflect_spirv(plain, before, &error));
+  REQUIRE_MESSAGE(gfx::reflect_spirv(std::span<const u32>(a.data(), a.size()), after, &error),
+                  error);
+  REQUIRE(after.entry_points.size() == before.entry_points.size());
+  for (u32 i = 0; i < before.entry_points.size(); ++i)
+    CHECK(after.entry_points[i].name == before.entry_points[i].name);
+  CHECK(after.bindings.size() == before.bindings.size());
+  CHECK(after.push_constant_bytes == before.push_constant_bytes);
+  // Refused: no header, and an instruction that claims more than the module holds.
+  Vector<u32> refused;
+  CHECK_FALSE(gfx::salt_spirv(std::span<const u32>(words.data(), 3), "one", refused, &error));
+  Vector<u32> overrun = words;
+  overrun[5] = (0xffffu << 16) | (overrun[5] & 0xffffu);
+  CHECK_FALSE(gfx::salt_spirv(std::span<const u32>(overrun.data(), overrun.size()), "one", refused,
+                              &error));
+}
+
+namespace {
+
+// ENGINE_SHADER_SALT for the devices opened after it; "" removes it.
+void set_salt_switch(const char* value) {
+#if defined(_WIN32)
+  (void)_putenv_s("ENGINE_SHADER_SALT", value);
+#else
+  if (value[0] == '\0') {
+    (void)unsetenv("ENGINE_SHADER_SALT");
+  } else {
+    (void)setenv("ENGINE_SHADER_SALT", value, 1);
+  }
+#endif
+}
+
+// The fill's output on a new device under the salt `value`, and its one module's size as the
+// device's timings recorded it.
+bool salted_fill(const char* value, Vector<u32>& out, u64& module_bytes) {
+  set_salt_switch(value);
+  gfx::Device device;
+  const bool opened = gfx_test::open_device(device);
+  set_salt_switch("");
+  if (!opened) return false;
+  REQUIRE(fill(device, out));
+  Vector<gfx::PipelineCreation> creations;
+  gfx::pipeline_creations(device, creations);
+  REQUIRE(creations.size() == 1);
+  module_bytes = creations[0].spirv_bytes;
+  return true;
+}
+
+}  // namespace
+
+// R377 (gfx.md, "A salted compile"): with a device, a salted device hands the driver the salted
+// module — larger by the instruction — and the program computes the same bytes.
+TEST_CASE("shader salt: the device compiles the salted module, and computes the same bytes") {
+  Vector<u32> plain;
+  u64 plain_bytes = 0;
+  if (!salted_fill("", plain, plain_bytes)) return;
+  Vector<u32> salted;
+  u64 salted_bytes = 0;
+  REQUIRE(salted_fill("r377-case", salted, salted_bytes));
+  CHECK(plain_bytes == shaders::k_fill_spirv_size);
+  CHECK(salted_bytes > plain_bytes);
+  REQUIRE(salted.size() == plain.size());
+  CHECK(std::memcmp(salted.data(), plain.data(), usize{plain.size()} * 4u) == 0);
 }
 
 // The driver's own statistics (pipeline_batch.h; gfx.md, "What the driver says a pipeline costs";
