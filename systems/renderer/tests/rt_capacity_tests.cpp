@@ -639,7 +639,8 @@ TEST_CASE("runs' step: headroom waits for a busy frame, at most the window, and 
   }
   {
     // A frame that read back a drop takes the policy's answer at once, and that answer replaces a
-    // waiting shrink even when it is the capacity held (a growth at the limit): no shrink on a drop.
+    // waiting shrink even when it is the capacity held (a growth at the limit): no shrink on a
+    // drop.
     StepDeferral d;
     CHECK(d.step(k_held, k_grown, false, false, k_window, take) == k_grown);  // a shrink waits
     CHECK(d.waiting());

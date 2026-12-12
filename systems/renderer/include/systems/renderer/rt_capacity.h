@@ -376,7 +376,7 @@ class RtCapacity {
   u32 held_count_ = 0;
 };
 
-// **A step that is headroom waits for a frame that allocates anyway** (F45, 2026-12-11; renderer.md,
+// **A step that is headroom waits for a frame that allocates anyway** (F45, 2026-12-11; renderer.md
 // "The frame loop allocates nothing"). The visible list's runs are laid out again by their policy
 // (`RtCapacity`, above) on the frame's thread, three device buffers, and a growth the policy asks
 // for when no run dropped is headroom, not need: nothing is missing from the picture yet. Such a

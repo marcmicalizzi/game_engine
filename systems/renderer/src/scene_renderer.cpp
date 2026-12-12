@@ -2150,7 +2150,8 @@ void SceneRenderer::reset_stats() noexcept {
     folded = ~u64{0};
   rt_observed_ = false;
   run_policy_set_ = false;
-  run_deferral_.clear();  // a step asked of the policy before goes with it (F45)
+  // A step asked of the policy before goes with it (F45).
+  run_deferral_.clear();
   sample_gpu_memory();  // a reset must not leave a summary with no memory figure at all
 }
 
