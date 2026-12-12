@@ -1216,8 +1216,8 @@ TEST_CASE("renderer: a map's reflection is predicted from the record of the load
     const std::string rough_dir = gpu.tmp.file("rough");
     REQUIRE(io::make_directories(rough_dir) == io::Status::Ok);
     REQUIRE(write_map(rough_dir + "/mr.png", 204));
-    // Not the pane's bytes: a cache hit on a glTF's bytes resolves its images beside the glTF that
-    // wrote the entry (`adopt_container`), so a copy of the pane would sample the pane's map.
+    // Not the pane's bytes: since F27 a cache hit reads its images beside its own glTF, so a copy
+    // would sample its own map; the bytes differ only to keep the pane's record apart.
     const std::string rough = rough_dir + "/rough.gltf";
     REQUIRE(io::write_file(rough, uv_triangle_gltf(map_smooth_material(), k_map_images) + "\n\n") ==
             io::Status::Ok);
