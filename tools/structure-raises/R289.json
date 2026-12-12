@@ -1,15 +1,15 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R289",
-  "reason": "the frame record's zones as FrameGpu version 4 (R289): the shape and its readers on the pages that describe the record, section 17 of the frame-waits page, and the one line engine-view's window loop needs for its session's table of zone names",
-  "date": "2026-12-11",
+  "reason": "the frame record's zones as FrameGpu version 4 (R289): the shape and its readers on the pages that describe the record, section 17 of the frame-waits page, the one line engine-view's window loop needs for its session's table of zone names, and the night's decisions and measured figures (the removed field, the reader's tables and refusal, what was flown)",
+  "date": "2026-12-12",
   "by": "Marc Micalizzi",
   "deltas": {
     "engine_view.main_cpp.lines": 1,
     "page:docs/subsystems/renderer.md": 321,
     "page:docs/subsystems/apps.md": 649,
     "page:docs/ci/what-to-run.md": 255,
-    "page:docs/experiments/frame-waits-on-the-card.md": 4626,
-    "page:docs/subsystems/bench.md": 663
+    "page:docs/experiments/frame-waits-on-the-card.md": 7875,
+    "page:docs/subsystems/bench.md": 986
   }
 }
