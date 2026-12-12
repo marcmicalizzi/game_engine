@@ -3,6 +3,7 @@
 // host; who may claim, update and close what; a review item for a person that no agent can close;
 // and two hosts writing one directory's ledger at once without losing a write.
 #include <core/json/json.h>
+#include <core/log/log.h>
 #include <domain/protocol/clients.h>
 #include <domain/protocol/dir_watch.h>
 #include <domain/protocol/events.h>
@@ -722,10 +723,26 @@ TEST_CASE("ledger: a ledger holding a key twice is refused, naming the key") {
     out << twice;
   }
   // Read by the ordinary rule this is a changed ledger (another revision, another title), which the
-  // look would announce; refused, it announces nothing.
+  // look would announce; refused, it announces nothing, and says why in the operator's log: one
+  // warning naming the key (the coordinator's decision 3; there is no count of refusals to read).
+  struct Warnings final : log::Sink {
+    std::vector<std::string> keys;
+    void write(const log::Record& record) override {
+      if (record.level != log::Level::Warn ||
+          std::string_view(record.category->name()) != "protocol.ledger")
+        return;
+      for (const log::Field& f : record.fields)
+        if (f.key == "key" && f.kind == log::Field::Kind::String) keys.emplace_back(f.string());
+    }
+  } warnings;
+  log::add_sink(&warnings);
   const usize mark = pushed.sent.size();
-  CHECK(h.sessions.look_at_ledgers(true) == 0);
+  const u32 announced = h.sessions.look_at_ledgers(true);
+  log::remove_sink(&warnings);
+  CHECK(announced == 0);
   CHECK(pushed.sent.size() == mark);
+  REQUIRE(warnings.keys.size() == 1);
+  CHECK(warnings.keys[0] == "title");
 
   JsonValue error;
   CHECK(h.fails("task.list", JsonValue::object(), &error) == codes::k_io_error);
