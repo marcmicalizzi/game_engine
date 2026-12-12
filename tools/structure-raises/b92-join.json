@@ -1,0 +1,13 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "b92-join",
+  "reason": "F33's join sentences on geometry.md and texture.md (io::publish_file, its held-file rule and waits), and R346's two sentences on renderer.md (the reference path tracer lights the frame's fires and lamps)",
+  "date": "2026-12-12",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 342,
+    "page:docs/subsystems/apps.md": -11,
+    "page:docs/subsystems/geometry.md": 215,
+    "page:docs/subsystems/texture.md": 149
+  }
+}
