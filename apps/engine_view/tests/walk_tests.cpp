@@ -883,8 +883,10 @@ TEST_CASE("walk: with no terrain, a scene of props alone has a walker, who stand
   view::Walker walker;
   std::string error;
   REQUIRE_MESSAGE(walker.start(view::WalkParams{}, 240, scene, &error), error);
-  if (std::string(walker.collision()) != "physics") {
-    CHECK_FALSE(walker.available());  // no physics: nothing to follow without a terrain
+  // A build with no physics has nothing to follow without a terrain. Asked of the build and not of
+  // the walker, whose "none" is the very fault this case holds.
+  if (std::string(k_collision) != "physics") {
+    CHECK_FALSE(walker.available());
     return;
   }
   // Until W310 the walker's own test of what collides left the props out: "nothing in it
