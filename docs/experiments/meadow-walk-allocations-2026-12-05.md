@@ -245,7 +245,11 @@ drop in those frames regrows at once.
 
 **The frame-loop case.** `engine_view.frame_loop`'s walk over a sward now holds its first flight's
 frames with nothing arrived at zero, and holds that no frame reached the picture with a pair dropped.
-Read, not run: at that case's size the runs are not expected to step at all (they start at the pair
-stride, under one step of 65,536 entries, and the first window that would give that guess back is
-240 frames, more than the case flies), so on the base it should pass too, as F41's three runs did on
-2026-12-06. The runs' step itself is held by the CPU case of `StepDeferral` and by this walk's flights.
+**At that case's size the runs cannot step** (the night of 2026-12-11, `msvc-debug` on the RTX 5090):
+its runs ended at 36,864 entries, the pair stride, under the policy's one step of 65,536, which is the
+least the policy lays out while the stride is the most, so it passes on the base too, as F41's three
+runs did on 2026-12-06. The coordinator asked for a case that makes the runs step and fails on the
+base; the same walk with five times the sward's scatters, the cascaded maps and windows of 24 frames
+still ended at the stride, 49,152 entries, and stepped nothing, so no configuration the case's
+harness exposes steps the runs at its 160x96 size, and that case was taken out after its one build
+cycle. The runs' step is held by the CPU case of `StepDeferral` and by this walk's flights.

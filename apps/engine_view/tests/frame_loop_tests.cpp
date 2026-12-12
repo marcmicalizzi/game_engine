@@ -761,18 +761,18 @@ TEST_CASE("frame loop: a streamed world's swaying trees round a standing camera 
 // run dropped (three buffers and one allocation, frame 152 of a debug flight of the meadow's
 // 1920x1080 walk, inferred for frames 7 and 162 of a release one), now waits up to two frames (what
 // the policy's projection covers) for a frame already allocating or arriving, retires into no list
-// (`StepDeferral`, renderer.md, "The frame loop allocates nothing"). At this case's size the runs
-// are not expected to step at all (they start at the pair stride, read here to be under one step
-// of 65,536 entries, and a first window of 240 frames would give it back, more than the run flies),
-// so the assertion holds what F41 and F43 reserved, and
-// the runs' step is held by `runs' step: headroom waits for a busy frame, at most the window, and a
-// drop does not` and the meadow's flights. The runs' block of the summary is reported, and no frame
-// of either flight may reach the picture with a pair dropped (`drop_frames` above `redraws`). The
-// world ring's lists, which grew on such frames to the walk's high-water mark, are held by `world: a
-// walk grows none of the ring's lists past what configure reserved`; the ground's reserve (F28) and
-// the tail admission's (F41) fall on arrival frames and are held by the renderer's `world tiles: no
-// hand-over grows a list on the frame's thread` and `tail budget: more blocks than any commit
-// before grow no list past the declared tiles`.
+// (`StepDeferral`, renderer.md, "The frame loop allocates nothing"). **At this case's size the runs
+// cannot step**: they start at the pair stride, 36,864 entries (measured 2026-12-11; 49,152 with
+// five times the scatters), under the policy's one step of 65,536, which is the least it lays out
+// and the stride the most. So the assertion holds what F41 and F43 reserved, and the runs' step is
+// held by `runs' step: headroom waits for a busy frame, at most the window, and a drop does not`
+// and the meadow's flights. The runs' block of the summary is reported, and no frame of either
+// flight may reach the picture with a pair dropped (`drop_frames` above `redraws`). The world
+// ring's lists, which grew on such frames to the walk's high-water mark, are held by `world: a
+// walk grows none of the ring's lists past what configure reserved`; the ground's reserve (F28)
+// and the tail admission's (F41) fall on arrival frames and are held by the renderer's `world
+// tiles: no hand-over grows a list on the frame's thread` and `tail budget: more blocks than any
+// commit before grow no list past the declared tiles`.
 TEST_CASE("frame loop: a walk over a sward on the world's tiles allocates only as tiles arrive" *
           doctest::skip()) {
   const test::TempDir tmp("engine_view_frame_loop_sward_walk");
