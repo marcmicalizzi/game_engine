@@ -327,10 +327,10 @@ TEST_CASE("engine-view: a steady flight with the look switch on allocates only a
                   std::to_string(static_cast<u32>(frame)) + ": " +
                   std::to_string(static_cast<u32>(made));
     }
-    MESSAGE("look steady: the wake's frame "
-            << wake[0] << " and " << wake[1] << " allocations, the other frames " << other[0]
-            << " and " << other[1] << " (repeats 0 and 1)" << (listed.empty() ? "" : ": ")
-            << listed);
+    MESSAGE("look steady: the wake's frame " << wake[0] << " and " << wake[1]
+                                             << " allocations, the other frames " << other[0]
+                                             << " and " << other[1] << " (repeats 0 and 1)"
+                                             << (listed.empty() ? std::string() : ": " + listed));
     CHECK(records == 192u);
     CHECK(wake[1] > 0.0);  // the count sees the tiles: the wake makes their pages and grids
     CHECK_MESSAGE(other[1] == 0.0, listed << '\n' << run.output);
