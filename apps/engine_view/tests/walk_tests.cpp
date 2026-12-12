@@ -791,6 +791,223 @@ TEST_CASE("walk: with no terrain, a collision that cannot be made at the drop le
   CHECK(s.stats.drops == 0);
 }
 
+// ---- W303's leftovers (W310; apps.md, "A scene with no terrain") ------------------------------
+
+namespace {
+
+// **A scene of props alone**: the stair scene's cube kept as a mesh with no instance of it, and
+// declared a prop a game may place whose body is `body` — a box the floor's size, or `None`.
+renderer::SceneData props_scene(renderer::PropShape body) {
+  renderer::SceneData scene = stair_scene();
+  scene.instances.clear();
+  scene.instance_colliders.clear();
+  scene.colliders.clear();
+  scene.pair_count = 0;
+  renderer::SceneProp prop;
+  prop.name = "floor";
+  prop.mesh = 0;
+  prop.collider.shape = body;
+  prop.collider.half_extents = Vec3{10.0f, 0.5f, 10.0f};
+  prop.collider.center = Vec3{0.0f, 0.5f, 0.0f};
+  scene.props.push_back(std::move(prop));
+  return scene;
+}
+
+// The one prop a game has set down (walk.h `PropsFn`): that floor, its top at y = 0, as the stair
+// scene's own floor is.
+struct FloorProp {
+  u64 version = 1;
+};
+u64 floor_prop(void* context, Vector<view::WalkProp>* out) {
+  const FloorProp& set_down = *static_cast<const FloorProp*>(context);
+  if (out != nullptr) {
+    view::WalkProp prop;
+    prop.key = 1;
+    prop.mesh = 0;
+    prop.origin = WorldPos{0.0, -1.0, 0.0};
+    prop.collider.shape = renderer::PropShape::box;
+    prop.collider.half_extents = Vec3{10.0f, 0.5f, 10.0f};
+    prop.collider.center = Vec3{0.0f, 0.5f, 0.0f};
+    out->push_back(prop);
+  }
+  return set_down.version;
+}
+
+// A game's two teleports, asked from the tick observer as game_runner.h's `walker_teleport` is.
+struct GameTeleports {
+  view::FlySession* session = nullptr;
+  u64 tick[2] = {0, 0};
+  WorldPos to[2] = {};
+  f32 heading[2] = {0.0f, 0.0f};
+  f32 pitch[2] = {0.0f, 0.0f};
+};
+void ask_teleports(void* user, const view::FlySession& session, const input::InputState&) {
+  GameTeleports& asked = *static_cast<GameTeleports*>(user);
+  for (u32 i = 0; i < 2; ++i) {
+    if (session.tick().value == asked.tick[i])
+      asked.session->request_teleport(asked.to[i], asked.heading[i], asked.pitch[i]);
+  }
+}
+
+// A session over the stair scene from 5 m over the floor, started walking, with `asked`'s
+// teleports. `map` is the caller's and outlives the session: the session's input state keeps its
+// address (input.h `InputState::set_map`) and reads it every tick.
+void start_on_floor(view::FlySession& session, view::Walker& walker, GameTeleports& asked,
+                    const input::ActionMap& map) {
+  view::SessionHeader header = walk_header();
+  header.start.position = WorldPos{0.0, 5.0, 3.0};
+  header.start.yaw = 0.0f;
+  header.start.pitch = 0.0f;
+  header.walking = true;
+  session.set_walker(&walker);
+  asked.session = &session;
+  session.set_tick_observer(&ask_teleports, &asked);
+  std::string error;
+  REQUIRE_MESSAGE(session.start(map, header, &error), error);
+}
+
+}  // namespace
+
+TEST_CASE("walk: with no terrain, a scene of props alone has a walker, who stands on a prop") {
+  // Declared `None`, the prop has no body: nothing collides, and there is nothing to walk on.
+  {
+    const renderer::SceneData none = props_scene(renderer::PropShape::none);
+    view::Walker walker;
+    std::string error;
+    REQUIRE_MESSAGE(walker.start(view::WalkParams{}, 240, none, &error), error);
+    CHECK_FALSE(walker.available());
+    CHECK(std::string(walker.collision()) == "none");
+    CHECK(walker.why().find("nothing to walk on") != std::string::npos);
+  }
+  const renderer::SceneData scene = props_scene(renderer::PropShape::box);
+  view::Walker walker;
+  std::string error;
+  REQUIRE_MESSAGE(walker.start(view::WalkParams{}, 240, scene, &error), error);
+  // A build with no physics has nothing to follow without a terrain. Asked of the build and not of
+  // the walker, whose "none" is the very fault this case holds.
+  if (std::string(k_collision) != "physics") {
+    CHECK_FALSE(walker.available());
+    return;
+  }
+  // Until W310 the walker's own test of what collides left the props out: "nothing in it
+  // collides", and no walker.
+  CHECK(walker.available());
+  CHECK_FALSE(walker.player());
+  // A game has set the floor down; `--walk` from 5 m over it stands on it.
+  FloorProp set_down;
+  walker.set_props(&floor_prop, &set_down);
+  const Stairs s = climb(walker, WorldPos{0.0, 5.0, 3.0}, true, {}, 30);
+  MESSAGE("feet (" << s.last.x << ", " << s.last.y << ", " << s.last.z << ")");
+  CHECK(s.walking);
+  CHECK_FALSE(walker.refused());
+  CHECK(walker.player());
+  CHECK(std::fabs(s.last.y) < 0.05);  // on the prop's top
+  CHECK(s.stats.drops == 1);
+}
+
+TEST_CASE("walk: with no terrain, a teleport over nothing keeps the view and is no teleport") {
+  const renderer::SceneData scene = stair_scene();
+  view::Walker walker;
+  std::string error;
+  REQUIRE_MESSAGE(walker.start(view::WalkParams{}, 240, scene, &error), error);
+  if (std::string(walker.collision()) != "physics") {
+    CHECK_FALSE(walker.available());
+    return;
+  }
+  // At tick 10 a game teleports the walker 40 m past the floor's edge, looking elsewhere: nothing
+  // is there. At tick 20 onto the landing, looking elsewhere again: it stands there.
+  GameTeleports asked;
+  asked.tick[0] = 10;
+  asked.to[0] = WorldPos{50.0, 5.0, 0.0};
+  asked.heading[0] = 1.0f;
+  asked.pitch[0] = -0.4f;
+  asked.tick[1] = 20;
+  asked.to[1] = WorldPos{0.0, 5.0, -6.8};
+  asked.heading[1] = 0.5f;
+  asked.pitch[1] = -0.3f;
+  const input::ActionMap map = view::default_fly_map();  // declared first: outlives the session
+  view::FlySession session;
+  start_on_floor(session, walker, asked, map);
+  REQUIRE(session.walking());
+  const std::span<const input::RawEvent> no_events;
+  u32 cursor = 0;
+  for (u64 t = 1; t <= 15; ++t)
+    cursor = session.run(no_events, cursor, SimTick{t});
+  // Refused: the walker stands where it stood, the view looks where it looked (until W310 the
+  // refused teleport's heading and pitch), and neither the session nor the walker counts it.
+  CHECK(walker.refused());
+  CHECK(session.walking());
+  CHECK(walker.player());
+  CHECK(session.teleports() == 0);
+  CHECK(walker.stats().teleports == 0);
+  CHECK(session.state().yaw == 0.0f);
+  CHECK(session.state().pitch == 0.0f);
+  CHECK(std::fabs(walker.feet().y) < 0.05);
+  CHECK(std::fabs(walker.feet().z - 3.0) < 0.05);
+  for (u64 t = 16; t <= 30; ++t)
+    cursor = session.run(no_events, cursor, SimTick{t});
+  // Taken: the walker on the landing, the view the request's, one teleport.
+  CHECK_FALSE(walker.refused());
+  CHECK(session.walking());
+  CHECK(session.teleports() == 1);
+  CHECK(walker.stats().teleports == 1);
+  CHECK(session.state().yaw == 0.5f);
+  CHECK(session.state().pitch == -0.3f);
+  CHECK(std::fabs(walker.feet().y - 1.26) < 0.05);
+}
+
+TEST_CASE("walk: with no terrain, a refused drop leaves no player, and the next drop stands") {
+  const renderer::SceneData scene = stair_scene();
+  view::Walker walker;
+  std::string error;
+  REQUIRE_MESSAGE(walker.start(view::WalkParams{}, 240, scene, &error), error);
+  if (std::string(walker.collision()) != "physics") {
+    CHECK_FALSE(walker.available());
+    return;
+  }
+  // Walking from the start; F at 5 flies; a flight's teleport at 10 takes the camera 40 m past the
+  // floor's edge; F at 15 drops there onto nothing; a flight's teleport at 20 brings the camera
+  // back over the floor; F at 25 drops onto it.
+  GameTeleports asked;
+  asked.tick[0] = 10;
+  asked.to[0] = WorldPos{50.0, 5.0, 0.0};
+  asked.tick[1] = 20;
+  asked.to[1] = WorldPos{0.0, 5.0, 3.0};
+  const input::ActionMap map = view::default_fly_map();  // declared first: outlives the session
+  view::FlySession session;
+  start_on_floor(session, walker, asked, map);
+  REQUIRE(session.walking());
+  const input::RawEvent presses[] = {key(5, k_key_f, true),  key(6, k_key_f, false),
+                                     key(15, k_key_f, true), key(16, k_key_f, false),
+                                     key(25, k_key_f, true), key(26, k_key_f, false)};
+  u32 cursor = 0;
+  for (u64 t = 1; t <= 8; ++t)
+    cursor = session.run(presses, cursor, SimTick{t});
+  // Flying after a walk: the walker is still put down where it stood, as over a terrain.
+  CHECK_FALSE(session.walking());
+  CHECK(walker.player());
+  for (u64 t = 9; t <= 18; ++t)
+    cursor = session.run(presses, cursor, SimTick{t});
+  // The drop over nothing is refused and the session flies on: no player now (until W310 the walk
+  // before it left `player()` true while the camera flew).
+  CHECK(walker.refused());
+  CHECK_FALSE(session.walking());
+  CHECK_FALSE(walker.player());
+  CHECK_FALSE(walker.on_ground());
+  CHECK_FALSE(walker.ground_ready());
+  CHECK(walker.stats().drops == 1);
+  CHECK(std::fabs(session.state().position.x - 50.0) < 1.0e-6);  // the camera where it flew
+  for (u64 t = 19; t <= 40; ++t)
+    cursor = session.run(presses, cursor, SimTick{t});
+  // The next drop finds the floor: the walker is put down again.
+  CHECK_FALSE(walker.refused());
+  CHECK(session.walking());
+  CHECK(walker.player());
+  CHECK(walker.stats().drops == 2);
+  CHECK(std::fabs(walker.feet().y) < 0.05);
+  CHECK(std::fabs(walker.feet().z - 3.0) < 0.05);
+}
+
 namespace {
 
 // Water deepening eastwards from x = 2 at half a metre a metre: the chest's 1.4 m at x = 4.8.

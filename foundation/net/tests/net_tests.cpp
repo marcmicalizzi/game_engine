@@ -1,7 +1,8 @@
 // foundation/net (docs/subsystems/net.md): the loopback-only address rule, the HTTP subset, the
 // WebSocket frame codec against RFC 6455's own examples, and a real server and client on loopback
 // — echo, fragmentation with a ping in the middle, a refused upgrade's close code, an unmasked
-// client frame refused, two connections at once, and the static-path guard.
+// client frame refused, two connections at once, and the static-path guard — and which close codes
+// each end sends and takes (roadmap A71).
 #include <foundation/net/http.h>
 #include <foundation/net/server.h>
 #include <foundation/net/socket.h>
@@ -10,8 +11,11 @@
 #include <doctest/doctest.h>
 
 #include <atomic>
+#include <charconv>
 #include <chrono>
+#include <initializer_list>
 #include <string>
+#include <system_error>
 #include <thread>
 
 using namespace engine;
@@ -19,7 +23,8 @@ using namespace engine::net;
 
 namespace {
 
-// An echo handler: "refuse" in the query refuses the upgrade with 1008, a GET answers its path.
+// An echo handler: "refuse" in the query refuses the upgrade with 1008, "close=<code>" refuses it
+// with that code, a GET answers its path.
 class EchoHandler final : public ServerHandler {
  public:
   void http(const HttpRequest& request, HttpResponse& response) override {
@@ -32,6 +37,16 @@ class EchoHandler final : public ServerHandler {
       close = close_code::k_policy;
       reason = "refused: " + value;
       return false;
+    }
+    if (request.query_param("close", value)) {
+      u16 code = 0;
+      const std::from_chars_result parsed =
+          std::from_chars(value.data(), value.data() + value.size(), code);
+      if (parsed.ec == std::errc() && parsed.ptr == value.data() + value.size()) {
+        close = code;
+        reason = "closed with " + value;
+        return false;
+      }
     }
     return true;
   }
@@ -248,6 +263,143 @@ TEST_CASE("net: a server and a client on loopback") {
 
   server.stop();
   CHECK(server.connections() == 0);
+}
+
+// net.md, "Which close codes" (roadmap A71): two sets, held code by code at their edges and whole
+// by count. The receiving set is the wider, and contains the sending one.
+TEST_CASE("net: which close codes this end sends and which it takes from a peer") {
+  struct Row {
+    u16 code;
+    bool send;
+    bool receive;
+  };
+  const Row rows[] = {
+      {0, false, false},    {999, false, false},  {1000, true, true},    {1003, true, true},
+      {1004, false, true},  {1005, false, false}, {1006, false, false},  {1007, true, true},
+      {1011, true, true},   {1012, true, true},   {1013, true, true},    {1014, true, true},
+      {1015, false, false}, {1016, false, true},  {2999, false, true},   {3000, true, true},
+      {4999, true, true},   {5000, false, false}, {65535, false, false},
+  };
+  for (const Row& row : rows) {
+    INFO("code " << row.code);
+    CHECK(sendable_close_code(row.code) == row.send);
+    CHECK(receivable_close_code(row.code) == row.receive);
+  }
+  u32 sendable = 0;
+  u32 receivable = 0;
+  for (u32 c = 0; c <= 0xffffu; ++c) {
+    const u16 code = static_cast<u16>(c);
+    sendable += sendable_close_code(code) ? 1u : 0u;
+    receivable += receivable_close_code(code) ? 1u : 0u;
+    if (sendable_close_code(code)) CHECK(receivable_close_code(code));
+  }
+  CHECK(sendable == 4u + 8u + 2000u);  // 1000-1003, 1007-1014, 3000-4999
+  CHECK(receivable == 4000u - 3u);     // 1000-4999 but 1005, 1006, 1015
+}
+
+// The three codes the registry added after RFC 6455, each way over a real connection: the server's
+// close (a handler's refusal) reaches the engine's client as itself, and the client's close reaches
+// the server, whose echo carries it back. Before A71 both ends took them for protocol errors, so
+// every one of these ended 1002.
+TEST_CASE("net: the registered close codes 1012 to 1014 pass each way") {
+  EchoHandler handler;
+  Server server;
+  std::string error;
+  REQUIRE_MESSAGE(server.start(0, handler, error), error);
+  for (const u16 code :
+       {close_code::k_service_restart, close_code::k_try_again_later, close_code::k_bad_gateway}) {
+    INFO("code " << code);
+    {
+      WebSocket ws;
+      REQUIRE_MESSAGE(
+          websocket_connect(server.port(), "/?close=" + std::to_string(code), {}, ws, error),
+          error);
+      Message m;
+      CHECK_FALSE(ws.receive(m, 10000));
+      CHECK(ws.close_code() == code);
+      CHECK(ws.close_reason() == "closed with " + std::to_string(code));
+    }
+    {
+      WebSocket ws;
+      REQUIRE_MESSAGE(websocket_connect(server.port(), "/", {}, ws, error), error);
+      REQUIRE(ws.send_close(code, "leaving"));
+      Message m;
+      CHECK_FALSE(ws.receive(m, 10000));
+      CHECK(ws.close_code() == code);  // the server's echo
+    }
+  }
+  server.stop();
+}
+
+// What a peer may not send is refused, and only that: a close frame written raw (the engine's own
+// `close` will not send these) with a forbidden code is answered 1002, and one with a code the
+// registry has not assigned yet is echoed as itself.
+TEST_CASE("net: a peer's close code is refused only where RFC 6455 forbids it") {
+  EchoHandler handler;
+  Server server;
+  std::string error;
+  REQUIRE_MESSAGE(server.start(0, handler, error), error);
+  struct Row {
+    u16 sent;
+    u16 seen;
+  };
+  const Row rows[] = {
+      {999, close_code::k_protocol_error},
+      {1004, 1004},
+      {1005, close_code::k_protocol_error},
+      {1006, close_code::k_protocol_error},
+      {1015, close_code::k_protocol_error},
+      {1016, 1016},
+      {2999, 2999},
+      {5000, close_code::k_protocol_error},
+  };
+  static constexpr u8 k_mask[4] = {0x0a, 0x1b, 0x2c, 0x3d};
+  for (const Row& row : rows) {
+    INFO("code " << row.sent);
+    WebSocket ws;
+    REQUIRE_MESSAGE(websocket_connect(server.port(), "/", {}, ws, error), error);
+    std::string payload;
+    payload.push_back(static_cast<char>(row.sent >> 8));
+    payload.push_back(static_cast<char>(row.sent & 0xffu));
+    payload.append("raw");
+    std::string raw;
+    encode_frame(Opcode::Close, payload, true, k_mask, raw);
+    REQUIRE(ws.socket().send_all(raw));
+    Message m;
+    CHECK_FALSE(ws.receive(m, 10000));
+    CHECK(ws.close_code() == row.seen);
+    if (row.seen == close_code::k_protocol_error)
+      CHECK(ws.close_reason() == "the peer sent a close code nobody may send");
+  }
+  server.stop();
+}
+
+// The row's own sighting (A70's revert check, 2026-12-02): a full server closes the next
+// connection 1013, and the engine's client must report 1013 — try again later — not 1002.
+TEST_CASE("net: a full server's 1013 reaches the engine's client as 1013") {
+  EchoHandler handler;
+  Server server;
+  std::string error;
+  REQUIRE_MESSAGE(server.start(0, handler, error), error);
+  Vector<WebSocket> held;
+  held.reserve(Server::k_max_connections);
+  for (u32 i = 0; i < Server::k_max_connections; ++i) {
+    WebSocket& ws = held.emplace_back();
+    REQUIRE_MESSAGE(websocket_connect(server.port(), "/", {}, ws, error), error);
+    // A round trip each, so every one has taken its place before the next arrives.
+    REQUIRE(ws.send_text("in"));
+    Message reply;
+    REQUIRE(ws.receive(reply, 10000));
+  }
+  WebSocket extra;
+  REQUIRE_MESSAGE(websocket_connect(server.port(), "/", {}, extra, error), error);
+  Message none;
+  CHECK_FALSE(extra.receive(none, 10000));
+  CHECK(extra.close_code() == close_code::k_try_again_later);
+  CHECK(extra.close_reason() == "too many connections");
+  for (WebSocket& ws : held)
+    ws.close(close_code::k_normal, "done");
+  server.stop();
 }
 
 // net.md, "Two bounds": sockets that never send a byte hold no place a client needs.
