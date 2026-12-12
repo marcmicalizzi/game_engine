@@ -8,7 +8,9 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
+#include <iterator>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -121,6 +123,19 @@ u32 process_id() noexcept {
 #else
   return static_cast<u32>(::getpid());
 #endif
+}
+
+// `<target>.<pid>.<counter>.tmp`: the temporary `write_file_atomic` and `publish_file` write
+// beside their target. gfx's pipeline cache recognizes a killed process's by this shape
+// (pipeline_cache.cpp, `is_cache_temp`), so it is one function and one shape.
+std::string temp_beside(std::string_view native_path) {
+  std::string temp_name(native_path);
+  temp_name.push_back('.');
+  temp_name.append(std::to_string(process_id()));
+  temp_name.push_back('.');
+  temp_name.append(std::to_string(g_temp_counter.fetch_add(1, std::memory_order_relaxed)));
+  temp_name.append(".tmp");
+  return temp_name;
 }
 
 bool valid_scheme(std::string_view scheme) noexcept {
@@ -251,13 +266,7 @@ Status write_file(std::string_view native_path, std::string_view data) {
 
 Status write_file_atomic(std::string_view native_path, std::string_view data) {
   const fs::path target = to_path(native_path);
-  std::string temp_name(native_path);
-  temp_name.push_back('.');
-  temp_name.append(std::to_string(process_id()));
-  temp_name.push_back('.');
-  temp_name.append(std::to_string(g_temp_counter.fetch_add(1, std::memory_order_relaxed)));
-  temp_name.append(".tmp");
-  const fs::path temp = to_path(temp_name);
+  const fs::path temp = to_path(temp_beside(native_path));
   const Status written = write_to(temp, data);
   if (written != Status::Ok) {
     std::error_code ignored;
@@ -277,6 +286,73 @@ Status write_file_atomic(std::string_view native_path, std::string_view data) {
       return s;
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+}
+
+namespace {
+
+// `publish_file`'s waits between renames, short first (F33's decision): a brief hold, the common
+// one, costs what `write_file_atomic`'s 5 ms cadence cost, and the worst case (160 ms) is under its
+// 200 ms, since one caller publishes on the walker's tick (F52).
+constexpr u32 k_publish_waits_ms[] = {5, 5, 10, 20, 40, 80};
+static_assert(std::size(k_publish_waits_ms) + 1 == k_publish_tries,
+              "a publish tries one rename more than it waits");
+
+// Whether the file at `native_path` holds exactly `data`. Read through a `FileHandle`, which
+// shares reading, writing and deletion, so whoever holds the file does not stop the look; a file
+// that will not open, or is another length, is not it.
+bool holds_bytes(std::string_view native_path, std::string_view data) {
+  FileHandle file;
+  if (file.open(native_path) != Status::Ok || file.size() != data.size()) return false;
+  char buf[64 * 1024];
+  u64 at = 0;
+  while (at < data.size()) {
+    const u64 want = std::min<u64>(sizeof(buf), data.size() - at);
+    u64 got = 0;
+    if (file.read_at(at, buf, want, got) != Status::Ok || got != want) return false;
+    if (std::memcmp(buf, data.data() + at, static_cast<usize>(want)) != 0) return false;
+    at += want;
+  }
+  return true;
+}
+
+}  // namespace
+
+Status publish_file(std::string_view native_path, std::string_view data, PublishReport* report) {
+  PublishReport local;
+  PublishReport& out = report != nullptr ? *report : local;
+  out = PublishReport{};
+  const fs::path target = to_path(native_path);
+  const fs::path temp = to_path(temp_beside(native_path));
+  const Status written = write_to(temp, data);
+  if (written != Status::Ok) {
+    std::error_code ignored;
+    fs::remove(temp, ignored);
+    return written;
+  }
+  // F30's rule, for any target whose bytes are its key's answer: a rename refused because the file
+  // there is held (`PermissionDenied` or `IoError`, as `write_file_atomic` reads it) is a success
+  // when that file is these bytes, and is otherwise tried again within the bound. The look comes
+  // after a refusal and never before, so an unheld publish costs what `write_file_atomic` costs.
+  for (u32 attempt = 1;; ++attempt) {
+    out.renames = attempt;
+    std::error_code ec;
+    fs::rename(temp, target, ec);
+    if (!ec) return Status::Ok;
+    const Status s = status_from(ec);
+    const bool held = s == Status::PermissionDenied || s == Status::IoError;
+    if (held && holds_bytes(native_path, data)) {
+      out.kept = true;
+      std::error_code ignored;
+      fs::remove(temp, ignored);
+      return Status::Ok;
+    }
+    if (!held || attempt >= k_publish_tries) {
+      std::error_code ignored;
+      fs::remove(temp, ignored);
+      return s;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(k_publish_waits_ms[attempt - 1]));
   }
 }
 

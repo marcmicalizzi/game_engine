@@ -21,6 +21,10 @@
 #include <execinfo.h>
 #endif
 
+#if defined(_M_X64) || defined(__x86_64__)
+#include <immintrin.h>
+#endif
+
 #ifndef ENGINE_MEMORY_TRACKING
 #define ENGINE_MEMORY_TRACKING 0
 #endif
@@ -78,33 +82,120 @@ void ensure_untagged_registered() {
 
 // --- statistics -----------------------------------------------------------------------------
 
-struct AtomicStats {
-  std::atomic<u64> bytes_current{0};
-  std::atomic<u64> bytes_peak{0};
-  std::atomic<u64> allocation_count{0};
-  std::atomic<u64> free_count{0};
+// The bytes every thread shares: live and peak, on a line of their own. The peak needs the one
+// live total at the moment it is passed, so these two stay a single shared word and its peak;
+// the counts, which need no such moment, are the threads' own (below).
+struct alignas(64) TotalBytes {
+  std::atomic<u64> current{0};
+  std::atomic<u64> peak{0};
 
-  void record_allocation(usize bytes) noexcept {
-    const u64 now = bytes_current.fetch_add(bytes, std::memory_order_relaxed) + bytes;
-    allocation_count.fetch_add(1, std::memory_order_relaxed);
-    u64 peak = bytes_peak.load(std::memory_order_relaxed);
-    while (now > peak && !bytes_peak.compare_exchange_weak(peak, now, std::memory_order_relaxed)) {
+  void add(usize bytes) noexcept {
+    const u64 now = current.fetch_add(bytes, std::memory_order_relaxed) + bytes;
+    u64 seen = peak.load(std::memory_order_relaxed);
+    while (now > seen && !peak.compare_exchange_weak(seen, now, std::memory_order_relaxed)) {
     }
   }
-  void record_free(usize bytes) noexcept {
-    bytes_current.fetch_sub(bytes, std::memory_order_relaxed);
-    free_count.fetch_add(1, std::memory_order_relaxed);
-  }
-  Stats snapshot() const noexcept {
-    return Stats{bytes_current.load(std::memory_order_relaxed),
-                 bytes_peak.load(std::memory_order_relaxed),
-                 allocation_count.load(std::memory_order_relaxed),
-                 free_count.load(std::memory_order_relaxed)};
-  }
+  void sub(usize bytes) noexcept { current.fetch_sub(bytes, std::memory_order_relaxed); }
 };
 
-AtomicStats g_total;
-std::atomic<u64> g_allocation_counter{0};
+TotalBytes g_total_bytes;
+
+// The allocation and free counts, as a slot per thread summed by whoever reads them (T254): the
+// global allocation counter and the totals' two counts were three locked adds per allocation on
+// a line every allocating thread shared. A thread claims a free slot at its first allocation and
+// gives it back when it ends; its counts stay in the slot, and the next thread to claim it adds
+// on, so a slot's words only grow and the sum over the slots is every allocation and free ever
+// made. A slot has one writer at a time: its owner writes with a relaxed load and store (no
+// locked add), and the hand-over between owners is the `owned` flag's release and acquire, so the
+// next owner's first load sees the last one's final count. A thread that finds every slot taken,
+// or allocates after its slot was given back (another thread-local's destructor), counts in
+// `g_shared_slot` with locked adds, which is what every thread paid before.
+struct alignas(64) CountSlot {
+  std::atomic<u64> allocations{0};
+  std::atomic<u64> frees{0};
+  std::atomic<bool> owned{false};
+};
+
+constexpr u32 k_count_slots = 256;
+CountSlot g_count_slots[k_count_slots];
+CountSlot g_shared_slot;
+// One past the highest slot ever claimed: a reader sums [0, g_slots_used) and the shared slot, so
+// a read costs the threads the process has had, not the 256 lines.
+std::atomic<u32> g_slots_used{0};
+
+// The calling thread's slot: null until its first allocation or free, `&g_shared_slot` for good
+// once its lease has ended. Trivially destructible, so it may be read during any thread-local
+// destructor, after the lease's.
+thread_local CountSlot* t_slot = nullptr;
+
+// Gives the calling thread's slot back when the thread ends. Armed by claim_count_slot (the
+// assignment there is the first use that makes the thread register this destructor).
+struct SlotLease {
+  CountSlot* slot = nullptr;
+  SlotLease() noexcept = default;
+  SlotLease(const SlotLease&) = delete;
+  SlotLease& operator=(const SlotLease&) = delete;
+  ~SlotLease() {
+    t_slot = &g_shared_slot;
+    if (slot != nullptr) slot->owned.store(false, std::memory_order_release);
+    slot = nullptr;
+  }
+};
+thread_local SlotLease t_lease;
+
+ENGINE_NO_INLINE CountSlot* claim_count_slot() noexcept {
+  for (u32 i = 0; i < k_count_slots; ++i) {
+    CountSlot& slot = g_count_slots[i];
+    if (slot.owned.load(std::memory_order_relaxed)) continue;
+    bool expected = false;
+    if (slot.owned.compare_exchange_strong(expected, true, std::memory_order_acquire,
+                                           std::memory_order_relaxed)) {
+      // Raised before this thread's first count lands in the slot, so the thread's own next read
+      // includes it; another thread's read may miss a count made since, as it may miss any.
+      u32 used = g_slots_used.load(std::memory_order_relaxed);
+      while (used < i + 1 &&
+             !g_slots_used.compare_exchange_weak(used, i + 1, std::memory_order_relaxed)) {
+      }
+      t_lease.slot = &slot;
+      t_slot = &slot;
+      return &slot;
+    }
+  }
+  t_slot = &g_shared_slot;
+  return &g_shared_slot;
+}
+
+void bump_count(std::atomic<u64> CountSlot::* word) noexcept {
+  CountSlot* slot = t_slot;
+  if (slot == nullptr) [[unlikely]]
+    slot = claim_count_slot();
+  std::atomic<u64>& c = slot->*word;
+  if (slot == &g_shared_slot) {
+    c.fetch_add(1, std::memory_order_relaxed);
+  } else {
+    c.store(c.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+  }
+}
+
+struct Counts {
+  u64 allocations = 0;
+  u64 frees = 0;
+};
+
+// Each word read once, relaxed: not one instant across the threads, but every word only grows, so
+// two reads by one thread never go backwards, and a thread's own allocations are in its next read.
+Counts sum_counts() noexcept {
+  Counts c;
+  const u32 used = g_slots_used.load(std::memory_order_relaxed);
+  for (u32 i = 0; i < used; ++i) {
+    c.allocations += g_count_slots[i].allocations.load(std::memory_order_relaxed);
+    c.frees += g_count_slots[i].frees.load(std::memory_order_relaxed);
+  }
+  c.allocations += g_shared_slot.allocations.load(std::memory_order_relaxed);
+  c.frees += g_shared_slot.frees.load(std::memory_order_relaxed);
+  return c;
+}
+
 // The calling thread's own count: a plain increment, no atomic, since only its thread writes it.
 thread_local u64 t_allocations = 0;
 
@@ -140,6 +231,43 @@ void capture_allocation(usize bytes) noexcept {
 
 #if ENGINE_MEMORY_TRACKING
 
+// The spin-wait hint, here rather than `platform::pause_cpu` because `platform` depends on this
+// module: the same instruction (PAUSE on x86-64; a compiler barrier elsewhere, as platform's).
+void spin_pause() noexcept {
+#if defined(_M_X64) || defined(__x86_64__)
+  _mm_pause();
+#else
+  std::atomic_signal_fence(std::memory_order_seq_cst);
+#endif
+}
+
+// A tag's totals, one cache line each (T254; memory.md, "What an allocation writes, and where"):
+// two tags' counters on one line made every allocation under one invalidate the other's.
+struct alignas(64) AtomicStats {
+  std::atomic<u64> bytes_current{0};
+  std::atomic<u64> bytes_peak{0};
+  std::atomic<u64> allocation_count{0};
+  std::atomic<u64> free_count{0};
+
+  void record_allocation(usize bytes) noexcept {
+    const u64 now = bytes_current.fetch_add(bytes, std::memory_order_relaxed) + bytes;
+    allocation_count.fetch_add(1, std::memory_order_relaxed);
+    u64 peak = bytes_peak.load(std::memory_order_relaxed);
+    while (now > peak && !bytes_peak.compare_exchange_weak(peak, now, std::memory_order_relaxed)) {
+    }
+  }
+  void record_free(usize bytes) noexcept {
+    bytes_current.fetch_sub(bytes, std::memory_order_relaxed);
+    free_count.fetch_add(1, std::memory_order_relaxed);
+  }
+  Stats snapshot() const noexcept {
+    return Stats{bytes_current.load(std::memory_order_relaxed),
+                 bytes_peak.load(std::memory_order_relaxed),
+                 allocation_count.load(std::memory_order_relaxed),
+                 free_count.load(std::memory_order_relaxed)};
+  }
+};
+
 AtomicStats g_tag_stats[k_max_tags];
 
 // Pointer -> (bytes, tag) table so a free can be attributed to the tag that allocated it,
@@ -151,10 +279,16 @@ struct TrackEntry {
   TagId tag;
 };
 
-class Shard {
+// One cache line a shard (T254): two shards on a line made a lock taken in one invalidate the
+// other's. The lock is a test-and-test-and-set with the spin hint: a waiter reads the flag, which
+// shares the line, and tries the exchange only once it reads free, where a bare exchange loop
+// took the line exclusive on every turn and slowed the holder's own unlock.
+class alignas(64) Shard {
  public:
   void lock() noexcept {
     while (locked_.exchange(true, std::memory_order_acquire)) {
+      while (locked_.load(std::memory_order_relaxed))
+        spin_pause();
     }
   }
   void unlock() noexcept { locked_.store(false, std::memory_order_release); }
@@ -414,11 +548,16 @@ Stats stats([[maybe_unused]] TagId tag) noexcept {
 #endif
 }
 
-Stats total_stats() noexcept { return g_total.snapshot(); }
+Stats total_stats() noexcept {
+  const Counts counts = sum_counts();
+  return Stats{g_total_bytes.current.load(std::memory_order_relaxed),
+               g_total_bytes.peak.load(std::memory_order_relaxed), counts.allocations,
+               counts.frees};
+}
 
 bool tracking_enabled() noexcept { return ENGINE_MEMORY_TRACKING != 0; }
 
-u64 allocation_counter() noexcept { return g_allocation_counter.load(std::memory_order_relaxed); }
+u64 allocation_counter() noexcept { return sum_counts().allocations; }
 
 u64 allocations_on_thread() noexcept { return t_allocations; }
 
@@ -477,12 +616,12 @@ void* try_allocate(usize bytes, usize align) noexcept {
   void* p = backend_allocate(bytes, align);
   if (p == nullptr) return nullptr;
 
-  g_allocation_counter.fetch_add(1, std::memory_order_relaxed);
+  bump_count(&CountSlot::allocations);
   ++t_allocations;
 #if ENGINE_DEBUG
   capture_allocation(bytes);
 #endif
-  g_total.record_allocation(bytes);
+  g_total_bytes.add(bytes);
 #if ENGINE_MEMORY_TRACKING
   const TagId tag = t_current_tag;
   g_tag_stats[tag.value].record_allocation(bytes);
@@ -527,7 +666,8 @@ void deallocate(void* p, usize bytes, [[maybe_unused]] usize align) noexcept {
     (void)forget_large(p);
   else if (g_sample_interval.load(std::memory_order_relaxed) != 0)
     forget_sampled(p);
-  g_total.record_free(bytes);
+  g_total_bytes.sub(bytes);
+  bump_count(&CountSlot::frees);
   backend_free(p);
 }
 

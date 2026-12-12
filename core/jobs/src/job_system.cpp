@@ -609,9 +609,18 @@ void JobSystem::wait(Counter& counter) {
   // Outside thread (normally the main thread, itself a performance-class thread): help the
   // Performance pool while waiting so a parallel_for from the main thread uses it too. Never
   // run Efficiency work here; that would pull background jobs onto the critical thread.
+  //
+  // The bound is 256 fruitless looks, as the lent path's above: a look that ran a job does not
+  // count (T254; jobs.md, "How an outside thread waits"). Counting every look parked the waiter
+  // after its 256th job while thousands of its group's were still queued, and one thread of the
+  // N+1 sat out the tail.
   PoolState& perf = pools_[static_cast<u32>(Pool::Performance)];
-  for (u32 spin = 0; spin < 256 && !counter.done(); ++spin) {
-    if (!try_run_one_from_pool(perf, nullptr, counter)) platform::pause_cpu();
+  u32 misses = 0;
+  while (misses < 256 && !counter.done()) {
+    if (!try_run_one_from_pool(perf, nullptr, counter)) {
+      ++misses;
+      platform::pause_cpu();
+    }
   }
   counter.wait_blocking();
 }

@@ -86,6 +86,29 @@ Status write_file(std::string_view native_path, std::string_view data);
 // Writes a sibling temporary file, flushes, then renames over the target, so readers see the
 // old or the new contents and never a mix. Does not create parent directories.
 Status write_file_atomic(std::string_view native_path, std::string_view data);
+
+// **A cache's publish** (roadmap F33; docs/subsystems/io.md, "Writing a file"): `write_file_atomic`
+// for a target whose bytes are the answer to a key, so that a file already there holding exactly
+// `data` is that answer. On Windows a rename over a file someone holds open without sharing its
+// deletion is refused (a scanner reading a file just written, a reader of another build, a second
+// copy of a test); then, when the file there is `data` byte for byte, the publish succeeds and
+// leaves it, and anything else is tried again, `k_publish_tries` renames in all, and fails with
+// the rename's status. A refusal that is not a held file (a missing directory, a directory in the
+// way on POSIX) fails at once. The temporary is removed on every path where it can be; the one
+// where it cannot is a refusal of the temporary itself (a scanner on it) while the target already
+// holds `data`: the publish succeeds and the temporary may stay. It sleeps on the calling thread
+// between tries, short first: 5, 5, 10, 20, 40 and 80 ms (vfs.cpp, `k_publish_waits_ms`; 160 ms at
+// worst), because a brief hold is the common one and one caller is a tick's thread: the walker's,
+// when a collision tile builds a cluster-cache miss inline (roadmap F52 asks that it not wait).
+inline constexpr u32 k_publish_tries = 7;
+// What a publish did, for a caller or a test that asks.
+struct PublishReport {
+  u32 renames = 0;    // renames tried: 0 when the temporary could not be written
+  bool kept = false;  // a refused rename found `data` already there, and left it (Ok)
+};
+Status publish_file(std::string_view native_path, std::string_view data,
+                    PublishReport* report = nullptr);
+
 // Appends to the file, creating it when absent (journals and logs).
 Status append_file(std::string_view native_path, std::string_view data);
 

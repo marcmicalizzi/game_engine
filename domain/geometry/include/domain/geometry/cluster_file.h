@@ -822,8 +822,10 @@ inline ClusterFileMaterialSampling cluster_material_sampling(const ClusterFileDa
                                                   : ClusterFileMaterialSampling{};
 }
 
-// Writes the file through io::write_file_atomic, so a reader sees the old bytes or the new ones
-// and never a mix. Parent directories are not created. Returns false and fills `error`.
+// Writes the file through io::publish_file, so a reader sees the old bytes or the new ones and
+// never a mix, and a file there that someone holds and that is already these bytes is a success
+// (F33); one of other bytes is retried, up to 160 ms short waits first, on the calling thread.
+// Parent directories are not created. Returns false and fills `error`.
 bool write_cluster_file(std::string_view path, const ClusterFileData& data,
                         std::string* error = nullptr);
 
