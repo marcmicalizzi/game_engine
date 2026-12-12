@@ -388,7 +388,7 @@ class RtCapacity {
 // keeps it (a shrink is asked once, at its window's end), and a step the runs were laid out past
 // by something else (a measured frame, a frame somebody waited for, an arrival) is forgotten.
 // Arithmetic only, so it is tested on the CPU; the renderer derives the window from the runs'
-// policy (`window`, below), and a window of 0 is the rule before.
+// policy (`window_for`, below), and a window of 0 is the rule before.
 class StepDeferral {
  public:
   // **The window: the frames the policy's own projection still covers** (F45's decisions). A growth
@@ -400,7 +400,7 @@ class StepDeferral {
   // `frames_late`: 2 at the renderer's 4 and two frames in flight. A wait past it would leave
   // frames a steady rise overfills, and a frame drawn in flight that overfills loses pairs from its
   // picture; 0 (no projection, or a read-back as late as it reaches) is the rule before.
-  static constexpr u32 window(u32 slope_frames, u32 frames_late) noexcept {
+  static constexpr u32 window_for(u32 slope_frames, u32 frames_late) noexcept {
     return slope_frames > frames_late ? slope_frames - frames_late : 0;
   }
   // Why `step` answered what it did.

@@ -6003,7 +6003,7 @@ a **busy** frame — one whose host turn and `begin_frame` have already counted 
 buffer since the last submission ended, less a flight's bookkeeping, or one with a hand-over's
 tables to write, which its record names an arrival (`table_slots`) — for at most the frames the
 policy's projection covers, its `slope_frames` less the two the read-back is late (2,
-`StepDeferral::window`), and is taken at the window's end otherwise; a frame read back with a drop
+`StepDeferral::window_for`), and is taken at the window's end otherwise; a frame read back with a drop
 grows at once. Every waiting frame stays where a steady rise keeps the runs under four
 fifths; a shrink can land two frames stale (why: [meadow walk](../experiments/meadow-walk-allocations-2026-12-05.md#f45-2026-12-11)). The list of buffers a lay-out retires is a member
 reserved at four (`runs_retired_`), which was the step's one allocation. The runs' summary block

@@ -154,17 +154,18 @@ void SceneRenderer::step_runs(i64 now_ns) {
   // counted an allocation or a buffer since the last submission ended (the flight's count, less its
   // bookkeeping) or a hand-over left the tables to write, which makes the frame an arrival in its
   // record (`table_slots`). **The window is what the policy's projection still covers**
-  // (`StepDeferral::window`): its `slope_frames` less the frames the read-back is late, 2 at 4 and
-  // two in flight, so every frame a wait keeps at the old runs is one a steady rise leaves under
-  // four fifths of them; only a jump (an arrival's) overfills one, and it drops today as well while
-  // the read-back catches up. A frame that dropped takes its step at once, as before.
+  // (`StepDeferral::window_for`): its `slope_frames` less the frames the read-back is late, 2 at 4
+  // and two in flight, so every frame a wait keeps at the old runs is one a steady rise leaves
+  // under four fifths of them; only a jump (an arrival's) overfills one, and it drops today as well
+  // while the read-back catches up. A frame that dropped takes its step at once, as before.
   const u64 allocations = mem::allocations_on_thread() - FlightBookkeeping::allocations_left_out();
   const u64 buffers = gfx::buffers_created_on_thread() - FlightBookkeeping::buffers_left_out();
   const bool busy = allocations != run_mark_allocations_ || buffers != run_mark_buffers_ ||
                     scene.tables_pending();
   const bool was_waiting = run_deferral_.waiting();
   StepDeferral::Take take = StepDeferral::Take::None;
-  const u32 window = StepDeferral::window(run_policy_.config().slope_frames, frames_in_flight());
+  const u32 window =
+      StepDeferral::window_for(run_policy_.config().slope_frames, frames_in_flight());
   const u32 next = run_deferral_.step(asked, held, dropped != 0, busy, window, take);
   if (run_deferral_.waiting() && !was_waiting) ++stats_.run_deferred;
   if (take == StepDeferral::Take::Late) ++stats_.run_deferred_late;

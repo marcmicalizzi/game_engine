@@ -596,10 +596,10 @@ TEST_CASE("rt capacity: a give-back stands until the caller has resized") {
 TEST_CASE("runs' step: headroom waits for a busy frame, at most the window, and a drop does not") {
   using Take = StepDeferral::Take;
   // The window the renderer derives: the policy's projection (4 frames) less the read-back's two.
-  constexpr u32 k_window = StepDeferral::window(4, 2);
+  constexpr u32 k_window = StepDeferral::window_for(4, 2);
   static_assert(k_window == 2);
-  static_assert(StepDeferral::window(0, 2) == 0);  // no projection: the rule before
-  static_assert(StepDeferral::window(2, 2) == 0);
+  static_assert(StepDeferral::window_for(0, 2) == 0);  // no projection: the rule before
+  static_assert(StepDeferral::window_for(2, 2) == 0);
   constexpr u32 k_held = 65536;
   constexpr u32 k_grown = 131072;
   Take take = Take::None;

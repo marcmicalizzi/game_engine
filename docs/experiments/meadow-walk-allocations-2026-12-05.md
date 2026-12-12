@@ -225,7 +225,7 @@ allocating frame would mostly run out its window and land on a frame with nothin
 with tables to write is an arrival in its record by the same test the frame-loop case uses, so it
 may take the step whatever it counted.
 
-**The window is what the policy's projection still covers: two frames** (`StepDeferral::window`,
+**The window is what the policy's projection still covers: two frames** (`StepDeferral::window_for`,
 `slope_frames` less the frames the read-back is late; the coordinator's decision on the second
 read). A growth is asked when the demand projected `slope_frames` (4, `renderer.rt.slope_frames`)
 frames past the frame read back (`RtCapacity::ahead`) passes four fifths of the runs (half the 50 %
