@@ -334,8 +334,8 @@ TEST_CASE("policy: a roles file holding a key twice is refused, naming the key")
   REQUIRE(p.find_role("qa") != nullptr);
   CHECK(p.find_role("qa")->methods.empty());  // k_roles' own qa, not the refused file's
   CHECK_FALSE(p.load_roles(
-      "r.json",
-      R"({"default_role":"qa","roles":[{"name":"qa"},{"name":"d"}],"default_role":"d"})", error));
+      "r.json", R"({"default_role":"qa","roles":[{"name":"qa"},{"name":"d"}],"default_role":"d"})",
+      error));
   CHECK(error.find("'default_role'") != std::string::npos);
   CHECK(p.find_role("mapper") != nullptr);
   REQUIRE_MESSAGE(p.load_roles("r.json", R"({"roles":[{"name":"a"},{"name":"b"}]})", error), error);

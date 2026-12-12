@@ -697,10 +697,10 @@ TEST_CASE("ledger: a version-1 ledger reads, keeps its ids and draws new ones") 
 
 // Roadmap A63 (json.md, "Parser"): the ledger is read strictly, by every call and by the look that
 // announces another host's writes. A ledger holding one key twice in an object — a merge's or a
-// tool's append, never a host's write — is refused whole and named, where the parser's ordinary rule
-// would let the last "title", "status" or "claimed_by" stand without anyone seeing it: a read and a
-// write both answer the I/O error naming the key, the write leaves the file as it found it, and the
-// look announces nothing.
+// tool's append, never a host's write — is refused whole and named, where the parser's ordinary
+// rule would let the last "title", "status" or "claimed_by" stand without anyone seeing it: a read
+// and a write both answer the I/O error naming the key, the write leaves the file as it found it,
+// and the look announces nothing.
 TEST_CASE("ledger: a ledger holding a key twice is refused, naming the key") {
   test::TempDir tmp("protocol_ledger");
   const std::string dir = tmp.file("doc");

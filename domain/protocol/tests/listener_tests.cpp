@@ -213,10 +213,10 @@ TEST_CASE("listener: the protocol over a loopback WebSocket, with the token, fro
   listener.stop();
 }
 
-// Roadmap A63 (json.md, "Parser"): the credentials file is read strictly. A credential holding a key
-// twice — a second "role" a merge or a tool's append left in, which the parser's ordinary rule
-// would let decide — refuses the whole file, naming the key and quoting no digest, and the file read
-// before stays.
+// Roadmap A63 (json.md, "Parser"): the credentials file is read strictly. A credential holding a
+// key twice — a second "role" a merge or a tool's append left in, which the parser's ordinary rule
+// would let decide — refuses the whole file, naming the key and quoting no digest, and the file
+// read before stays.
 TEST_CASE("listener: a credentials file holding a key twice is refused, naming the key") {
   protocol::Policy policy;
   std::string error;

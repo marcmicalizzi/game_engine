@@ -1594,8 +1594,7 @@ void SessionManager::read_ledger_look(io::Vfs& vfs, LedgerLook& look) {
   if (!parsed.ok) {
     ENGINE_LOG_WARN(log_ledger, "a ledger that does not read strictly is not announced",
                     log::field("path", look.path), log::field("key", parsed.duplicate_key),
-                    log::field("line", parsed.line),
-                    log::field("message", parsed.message));
+                    log::field("line", parsed.line), log::field("message", parsed.message));
     look.read = false;  // looked at again at the next notice
     return;
   }
