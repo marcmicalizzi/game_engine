@@ -1,12 +1,12 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R377",
-  "reason": "R377: pipelines after the first frame, the salted compile and where pipelines are created, written with the code they describe",
+  "reason": "R377: pipelines after the first frame, the salted compile and where pipelines are created, written with the code they describe; in the night, the early resolve taken after the load's batch, the mark the load's, the reload scope over engine-host's rebuild, and the night's measured load",
   "date": "2026-12-11",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/renderer.md": 3611,
+    "page:docs/subsystems/renderer.md": 4694,
     "page:docs/subsystems/apps.md": 232,
-    "page:docs/subsystems/gfx.md": 3268
+    "page:docs/subsystems/gfx.md": 3807
   }
 }
