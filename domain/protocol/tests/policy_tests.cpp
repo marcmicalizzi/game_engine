@@ -659,6 +659,59 @@ TEST_CASE("leases: when the document requires them, every write is covered") {
   CHECK(host.property(oid(30), "text") == JsonValue("n"));
 }
 
+// Roadmap A63 (protocol.md, "Two hosts, one side file"): the lease table is a write grant, so it is
+// read strictly like the roles. A `leases.json` whose object says `required` twice, the second
+// false, would read leniently as not required and let b write a tile nobody leased; read strictly,
+// the checked write is refused with 1005 naming the file and the key, a new session's open is
+// refused the same way, and the file is left as it was.
+TEST_CASE("leases: a lease table holding a key twice refuses the open and every checked write") {
+  TempDir tmp("protocol_leases_twice");
+  const std::string dir = tmp.file("doc");
+  const std::string path = dir + "/leases.json";
+  const auto read_file = [](const std::string& name) {
+    std::ifstream in(name, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  };
+  std::string twice;
+  {
+    Host host;
+    host.make_world(dir);
+    const JsonValue a = who("a"), b = who("b");
+    host.ok("lease.require", obj({{"required", JsonValue(true)}, {"attribution", a}}));
+    host.ok("lease.acquire", obj({{"layer", JsonValue("world")},
+                                  {"tiles", ranges({range(0, 0, 1, 0)})},
+                                  {"attribution", a}}));
+    // Read as written, b's write to the unleased tile (5, 5) is refused for want of a lease.
+    CHECK(host.apply_fails(one(set(oid(4), "color", JsonValue(1))), b, "world") ==
+          codes::k_lease_required);
+    const std::string written = read_file(path);
+    const usize close = written.rfind('}');
+    REQUIRE(close != std::string::npos);
+    // The table's own `required` (true) stays first; the second, appended at the outer object's
+    // end, is the one the lenient rule would keep.
+    twice = written.substr(0, close) + R"(,"required":false)" + written.substr(close);
+    {
+      std::ofstream out(path, std::ios::binary | std::ios::trunc);
+      out << twice;
+    }
+    JsonValue e;
+    CHECK(host.apply_fails(one(set(oid(4), "color", JsonValue(2))), b, "world", &e) ==
+          codes::k_io_error);
+    const std::string message(at(e, "message").as_string());
+    CHECK_MESSAGE(message.find("leases.json") != std::string::npos, message);
+    CHECK_MESSAGE(message.find("'required'") != std::string::npos, message);
+    CHECK(host.property(oid(4), "color").is_null());
+  }
+  Host second;
+  JsonValue e;
+  CHECK(second.fails("session.open", obj({{"path", JsonValue(dir)}, {"create", JsonValue(false)}}),
+                     &e) == codes::k_io_error);
+  const std::string message(at(e, "message").as_string());
+  CHECK_MESSAGE(message.find("leases.json") != std::string::npos, message);
+  CHECK_MESSAGE(message.find("'required'") != std::string::npos, message);
+  CHECK(read_file(path) == twice);
+}
+
 TEST_CASE("proposals: an owner's layer, promoted by merge, taken back by two undos") {
   TempDir tmp("protocol_proposals");
   Host host;
