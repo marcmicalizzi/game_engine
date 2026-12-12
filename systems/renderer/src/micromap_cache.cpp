@@ -1,11 +1,11 @@
+#include "micromap_assembly.h"
+
 #include <core/hash/hash.h>
 #include <core/platform/random.h>
 #include <core/platform/thread.h>
 #include <core/time/time.h>
 #include <foundation/io/vfs.h>
 #include <systems/renderer/micromap_cache.h>
-
-#include "micromap_assembly.h"
 
 #include <algorithm>
 #include <cstdio>

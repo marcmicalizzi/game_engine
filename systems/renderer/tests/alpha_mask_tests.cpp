@@ -1749,12 +1749,11 @@ TEST_CASE("alpha mask: a load with no store shares its micromap's entries by the
                        "renderer.rt.micromap_store_min=0");
     unkeyed = shoot_micromaps(fx.caster_masked, rays, view, false, root.path() + "/unkeyed", again);
   }
-  MESSAGE("no root: one mesh's bake made " << one.cache.bake_entries << " entries, shared "
-                                           << one.stats.unique_entries << "; two meshes' made "
-                                           << bare.cache.bake_entries << ", shared "
-                                           << bare.stats.unique_entries << ", hashing "
-                                           << bare.cache.share_hashed_bytes << " bytes; keyed "
-                                           << keyed.stats.unique_entries);
+  MESSAGE("no root: one mesh's bake made "
+          << one.cache.bake_entries << " entries, shared " << one.stats.unique_entries
+          << "; two meshes' made " << bare.cache.bake_entries << ", shared "
+          << bare.stats.unique_entries << ", hashing " << bare.cache.share_hashed_bytes
+          << " bytes; keyed " << keyed.stats.unique_entries);
   // The loads are what they are meant to be: two with no store, one keyed and stored.
   CHECK(bare.cache.generation == 0);
   CHECK_FALSE(bare.cache.unkeyed.empty());

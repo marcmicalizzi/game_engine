@@ -138,9 +138,8 @@ struct Assemble {
     }
     stats = assembly.stats;
     if (capture != nullptr) {
-      capture_assembly(*capture,
-                       std::span<const MicromapPackView>(sources->data(), sources->size()),
-                       assembly);
+      capture_assembly(
+          *capture, std::span<const MicromapPackView>(sources->data(), sources->size()), assembly);
     }
     restored = restore_assembled_micromaps(
         *device, scene->cluster_count, scene->items, scene->triangle_counts,
@@ -239,9 +238,9 @@ struct ShareBake {
     self.report->share_hashed_bytes = shared.hashed_bytes;
     const std::span<const MicromapPackView> sources(&shared.source, 1);
     if (self.capture) capture_assembly(*self.report, sources, shared.assembly);
-    self.restored = restore_assembled_micromaps(
-        *self.device, self.scene->cluster_count, self.scene->items, self.scene->triangle_counts,
-        sources, shared.assembly, *self.out, &self.error);
+    self.restored = restore_assembled_micromaps(*self.device, self.scene->cluster_count,
+                                                self.scene->items, self.scene->triangle_counts,
+                                                sources, shared.assembly, *self.out, &self.error);
   }
 };
 

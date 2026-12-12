@@ -6,10 +6,10 @@
 // (R212), and the folder's pruning. No device: the
 // read back itself and the picture are alpha_mask_tests.cpp's.
 
+#include "../src/micromap_assembly.h"
+
 #include <core/hash/hash.h>
 #include <systems/renderer/micromap_cache.h>
-
-#include "../src/micromap_assembly.h"
 
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
@@ -574,16 +574,14 @@ u64 colliding_hash(const void*, usize, u64) noexcept { return 1; }
 // **A hash proposes, the level and the words decide** (R212; micromap_assembly.h). With a hash
 // that proposes the first entry for every later one, an entry is shared only when its level and
 // every word are the first's: e1 is e0's bytes and shares it; e2 is e0's word at another level and
-// e3 a byte apart at e0's level, and each stays an entry of its own; e4 is e3's bytes, but a refused
-// entry is never what the hash proposes, so it is refused by e0 and takes an entry too (a cost,
-// never a wrong state). Every triangle reads its own states through whatever entry it was given.
+// e3 a byte apart at e0's level, and each stays an entry of its own; e4 is e3's bytes, but a
+// refused entry is never what the hash proposes, so it is refused by e0 and takes an entry too (a
+// cost, never a wrong state). Every triangle reads its own states through whatever entry it was
+// given.
 TEST_CASE("micromap cache: entries whose hashes collide are shared only when their bytes match") {
   constexpr auto k_4state = static_cast<u16>(gfx::k_micromap_format_4state);
-  const gfx::MicromapTriangle records[5] = {{0, 1, k_4state},
-                                            {4, 1, k_4state},
-                                            {8, 2, k_4state},
-                                            {12, 1, k_4state},
-                                            {16, 1, k_4state}};
+  const gfx::MicromapTriangle records[5] = {
+      {0, 1, k_4state}, {4, 1, k_4state}, {8, 2, k_4state}, {12, 1, k_4state}, {16, 1, k_4state}};
   const u32 data[5] = {0x000000e4u, 0x000000e4u, 0x000000e4u, 0x000000e5u, 0x000000e5u};
   const i32 indices[6] = {0, 1, 2, 3, 4, 0};
   const MicromapPackView pack{{}, indices, records, data};
