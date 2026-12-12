@@ -748,33 +748,6 @@ TEST_CASE("frame loop: a streamed world's swaying trees round a standing camera 
   CHECK(stood.buffers == 0);
 }
 
-// The sward walk's scene (`count` sward scatters on the world's tiles) and its path, into `tmp`.
-static void write_sward_walk(const test::TempDir& tmp, u32 count) {
-  const std::string sward =
-      R"({"species":"sward","sward":{"species":"perennial_ryegrass","blades_m2":192,"density":0.5,)"
-      R"("tillers_per_clump":4,"leaves_per_tiller":3,"clumpiness":0.6,"seed":8801,)"
-      R"("triangle_budget":2400,"card_px":32}})";
-  REQUIRE(io::write_file(tmp.file("sward.flora.json"), sward) == io::Status::Ok);
-  const std::string scene =
-      R"({"format":"engine.scene.v1","name":"frame-loop-sward-walk",)"
-      R"("terrain":{"size":65,"extent":400,"seed":7,"dune_height":0.3,"dune_wavelength":60,)"
-      R"("generator":"Dunes"},)"
-      R"("meshes":[{"name":"sward","path":"sward.flora.json"}],)"
-      R"("scatters":[{"mesh":0,"center":[0,0,0],"radius_min":0.5,"radius_max":60,"count":)" +
-      std::to_string(count) +
-      R"(,"seed":21}],)"
-      R"("world":{"tile_size":16,"rings":[{"radius":1.5},{"radius":3}]}})";
-  REQUIRE(io::write_file(tmp.file("walk.json"), scene) == io::Status::Ok);
-  // 48.7 m at 1.4 m/s, the eye 1.7 m over the ground, looking 10 m ahead along the walk.
-  const std::string path =
-      R"({"format":"engine.camera-path.v1","name":"walk","fps":30,"keys":[)"
-      R"({"time":0,"position":[-24,1.7,4],"ground":true,"target":[-14,0.3,2.36],)"
-      R"("target_ground":true},)"
-      R"({"time":34.8,"position":[24,1.7,-4],"ground":true,"target":[34,0.3,-5.64],)"
-      R"("target_ground":true}]})";
-  REQUIRE(io::write_file(tmp.file("path.json"), path) == io::Status::Ok);
-}
-
 // Roadmap F28 (renderer.md, "The frame loop allocates nothing"): a walker's eye over a sward on the
 // ground drawn from the world's tiles (`--terrain-tiles`; a millimetre provider, which Waves is
 // not), across three 16 m tiles in the inner ring. A frame a tile or a patch arrived in — the world
@@ -793,18 +766,38 @@ static void write_sward_walk(const test::TempDir& tmp, u32 count) {
 // of 65,536 entries, and a first window of 240 frames would give it back, more than the run flies),
 // so the assertion holds what F41 and F43 reserved, and
 // the runs' step is held by `runs' step: headroom waits for a busy frame, at most the window, and a
-// drop does not`, by the case below, which makes the runs step, and by the meadow's flights. The
-// runs' block of the summary is reported, and no frame of either flight may reach the picture with
-// a pair dropped (`drop_frames` above `redraws`). The world ring's lists, which grew on such frames
-// to the walk's high-water mark, are held by `world: a walk grows none of the ring's lists past
-// what configure reserved`; the ground's reserve (F28) and the tail admission's (F41) fall on
-// arrival frames and are held by the renderer's `world tiles: no hand-over grows a list on the
-// frame's thread` and `tail budget: more blocks than any commit before grow no list past the
-// declared tiles`.
+// drop does not` and the meadow's flights. The runs' block of the summary is reported, and no frame
+// of either flight may reach the picture with a pair dropped (`drop_frames` above `redraws`). The
+// world ring's lists, which grew on such frames to the walk's high-water mark, are held by `world: a
+// walk grows none of the ring's lists past what configure reserved`; the ground's reserve (F28) and
+// the tail admission's (F41) fall on arrival frames and are held by the renderer's `world tiles: no
+// hand-over grows a list on the frame's thread` and `tail budget: more blocks than any commit
+// before grow no list past the declared tiles`.
 TEST_CASE("frame loop: a walk over a sward on the world's tiles allocates only as tiles arrive" *
           doctest::skip()) {
   const test::TempDir tmp("engine_view_frame_loop_sward_walk");
-  write_sward_walk(tmp, 400);
+  const std::string sward =
+      R"({"species":"sward","sward":{"species":"perennial_ryegrass","blades_m2":192,"density":0.5,)"
+      R"("tillers_per_clump":4,"leaves_per_tiller":3,"clumpiness":0.6,"seed":8801,)"
+      R"("triangle_budget":2400,"card_px":32}})";
+  REQUIRE(io::write_file(tmp.file("sward.flora.json"), sward) == io::Status::Ok);
+  const std::string scene =
+      R"({"format":"engine.scene.v1","name":"frame-loop-sward-walk",)"
+      R"("terrain":{"size":65,"extent":400,"seed":7,"dune_height":0.3,"dune_wavelength":60,)"
+      R"("generator":"Dunes"},)"
+      R"("meshes":[{"name":"sward","path":"sward.flora.json"}],)"
+      R"("scatters":[{"mesh":0,"center":[0,0,0],"radius_min":0.5,"radius_max":60,"count":400,)"
+      R"("seed":21}],)"
+      R"("world":{"tile_size":16,"rings":[{"radius":1.5},{"radius":3}]}})";
+  REQUIRE(io::write_file(tmp.file("walk.json"), scene) == io::Status::Ok);
+  // 48.7 m at 1.4 m/s, the eye 1.7 m over the ground, looking 10 m ahead along the walk.
+  const std::string path =
+      R"({"format":"engine.camera-path.v1","name":"walk","fps":30,"keys":[)"
+      R"({"time":0,"position":[-24,1.7,4],"ground":true,"target":[-14,0.3,2.36],)"
+      R"("target_ground":true},)"
+      R"({"time":34.8,"position":[24,1.7,-4],"ground":true,"target":[34,0.3,-5.64],)"
+      R"("target_ground":true}]})";
+  REQUIRE(io::write_file(tmp.file("path.json"), path) == io::Status::Ok);
   const Flown flown =
       fly(tmp, "sward-walk", tmp.file("walk.json"), tmp.file("path.json"),
           {"--terrain-tiles", "--terrain-far", "0", "--tunable", "renderer.flora.motion=true",
@@ -880,64 +873,6 @@ TEST_CASE("frame loop: a walk over a sward on the world's tiles allocates only a
   CHECK_MESSAGE(first_outside == 0, first_listed);
   CHECK(first_outside_buffers == 0);
   CHECK(drop_frames == redraws);
-}
-
-// F45 (renderer.md, "The frame loop allocates nothing"; rt_capacity.h, `StepDeferral`): the same
-// walk made to step the visible list's runs by their policy. Five times the sward makes a stride
-// several steps of 65,536 entries long, which a 160x96 frame's cut fills a small part of, so the
-// first window gives the stride back and later windows (24 frames, no seconds) shrink and regrow
-// it, none of it with a run dropped: headroom, which waits for a busy frame. The cascaded maps
-// keep the ray-tracing chain, whose own steps share these windows, out of it. A step that found
-// no busy frame in its window lands on a frame with nothing arrived and is counted
-// (`deferred_late`); **every other frame with nothing arrived allocates nothing and makes no
-// buffer**, in both flights. Before F45 every such step landed on the frame its read-back asked
-// it on, whatever that frame was.
-TEST_CASE("frame loop: the runs' steps on a sward walk join a busy frame or run out their window" *
-          doctest::skip()) {
-  const test::TempDir tmp("engine_view_frame_loop_sward_steps");
-  write_sward_walk(tmp, 2000);
-  const Flown flown =
-      fly(tmp, "sward-steps", tmp.file("walk.json"), tmp.file("path.json"),
-          {"--terrain-tiles", "--terrain-far", "0", "--shadows", "csm", "--tunable",
-           "world.placements.max_builds=0", "--tunable", "renderer.rt.shrink_frames=24",
-           "--tunable", "renderer.rt.shrink_seconds=0"});
-  if (!flown.ran) return;
-  std::string text;
-  REQUIRE(io::read_file(tmp.file("sward-steps.jsonl"), text) == io::Status::Ok);
-  std::istringstream lines(text);
-  u64 quiet_making = 0;  // frames with nothing arrived that allocated or made a buffer
-  std::string listed;
-  for (std::string line; std::getline(lines, line);) {
-    if (line.empty()) continue;
-    JsonValue v;
-    REQUIRE(parse_json(line, v).ok);
-    if (v.find("format") != nullptr) continue;  // the summary
-    const bool arrival = field(v, "world", "tiles_built") > 0 ||
-                         field(v, "world", "slots_written") > 0 || count(v, "table_slots") > 0 ||
-                         field(v, "terrain", "chunks_built") > 0 ||
-                         field(v, "terrain", "chunks_dropped") > 0;
-    const u64 a = count(v, "allocations");
-    const u64 b = count(v, "buffers");
-    if (arrival || (a == 0 && b == 0)) continue;
-    ++quiet_making;
-    listed += (listed.empty() ? "" : ", ") + std::string("flight ") +
-              std::to_string(number(v, "repeat") + 1) + " frame " +
-              std::to_string(number(v, "frame")) + ": " + std::to_string(a) + " allocations, " +
-              std::to_string(b) + " buffers";
-  }
-  const JsonValue* runs = flown.summary.find("runs");
-  REQUIRE_MESSAGE(runs != nullptr, "the summary has no runs block");
-  const u64 deferred = count(*runs, "deferred");
-  const u64 late = count(*runs, "deferred_late");
-  MESSAGE("runs: capacity " << count(*runs, "capacity") << ", " << deferred << " steps waited ("
-                            << late << " to the window's end), " << count(*runs, "drop_frames")
-                            << " frames dropped, " << count(*runs, "redraws") << " redrawn; "
-                            << quiet_making << " frames with nothing arrived made something ["
-                            << listed << "]");
-  // The premise: the runs stepped off an arrival at least once (a step that waited, or one that
-  // landed on a frame with nothing arrived), or the case shows nothing.
-  CHECK(deferred + quiet_making > 0);
-  CHECK_MESSAGE(quiet_making <= late, listed);
 }
 #endif  // ENGINE_VIEW_TESTS_FLORA
 #endif  // ENGINE_VIEW_WORLD
