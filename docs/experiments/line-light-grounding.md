@@ -389,9 +389,20 @@ With one lamp the one-lamp form is not the every-lamp form's bytes: its weight `
 to the GPU's division (2.5 ulp in Vulkan's precision rules), so that case holds the two
 pictures to 4 ulp: 1.0 ulp at worst, measured. On the titanxp profile (no cluster structures) every case skips with the reason.
 
-**The cost** (RESULTS-PENDING).
+**The cost** is not measured yet. What will be: the reference's GPU time per sample (`trace_ms`
+over the samples in engine-view's `--reference` summary, 64 samples of 640 × 360) at 0, 1, 8 and
+256 lamps, against the build before this stage at 0 and 256, each flight with its `machine_state`,
+flown on a quiet machine after 2026-12-11's merge rather than beside the night's other work on the
+card. Until then nothing here says what a lamp costs a sample; the cases above are what hold the
+stage.
 
-**The picture** (RESULTS-PENDING).
+**The picture** is not measured yet either. What will be, in the same flights: the no-lamp scene
+(`lamps-0`) and the glass street, this stage against the build before it, where the same bytes are
+expected because neither has a fire or a lamp; and the campfire, where a difference is expected —
+the fire's light added — and is reported as a count of the pixels that moved and the largest
+difference, not judged by it. Until then the claim that a scene with no fire and no lamp draws what
+it drew rests on the last case above (both estimators one picture with none, and a fire and a lamp
+the frame does not light giving the picture of none).
 
 **What is left for a tube (R333).** Its sample by one point on its clipped segment uniformly in the
 angle φ (a density of `1/Δφ` a radian, which `dl = d sec²φ dφ` turns into a density a metre; pbrt's
