@@ -98,8 +98,9 @@ struct StageConfig {
   bool turbulence = true;
   // **The water capped at the gather** (S127; world_sound.md): past `audio.world.max_water`
   // records the tables send, a refresh's snapshot keeps exactly what its compute would keep, so its
-  // copy and its hash on the tick's thread are bounded. Off only in the case that holds the two
-  // equal: every record copied, as S122 did.
+  // copy and its hash on the tick's thread are bounded. The switch exists for the one case that
+  // holds the capped and the uncapped gathers equal (every record copied, as S122 did); no host
+  // sets it, and the compute is private to `src/`, so no smaller seam reaches the comparison.
   bool gather_cap = true;
 };
 
