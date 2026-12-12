@@ -119,8 +119,8 @@ void bubble_shape(f64 peak_hz, f64 (&out)[8]) noexcept {
 }
 
 // A stretch's or a fall's octave shape, powers summing to one (`cost_stretch`'s, S113): a stream
-// rings at the Hinze scale; a fall lower as its flow grows, with more in the middle octaves where it
-// lands in water and more at the top where it lands on the bed.
+// rings at the Hinze scale; a fall lower as its flow grows, with more in the middle octaves where
+// it lands in water and more at the top where it lands on the bed.
 void stretch_shape(const Stretch& st, f64 (&shape)[8]) noexcept {
   if (!st.fall) {
     bubble_shape(k_hinze_hz, shape);
@@ -622,8 +622,7 @@ void WorldField::keep_water(f64 dist, u64 key, const Stretch* st, const Surf* su
     std::make_heap(gather_heap_.begin(), gather_heap_.end(), farther);
   }
   const u32 top = gather_heap_.front();
-  const bool nearer =
-      dist < slots[top].dist || (dist == slots[top].dist && key < slots[top].key);
+  const bool nearer = dist < slots[top].dist || (dist == slots[top].dist && key < slots[top].key);
   if (!nearer) return;
   std::pop_heap(gather_heap_.begin(), gather_heap_.end(), farther);
   WaterSlot& k = slots[top];
