@@ -634,6 +634,127 @@ $editor = Join-Path $bin 'engine-editor.exe'
   $root = New-Fixture
   Set-FixtureFile $root 'domain/protocol/tests/policy_tests.cpp' "bool shipped(const Role& r) { return r.human; }  // engine-lint: allow-human-flag the shipped file's one person`n"
   Test-That 'a line-level allow-human-flag marker opts a line out' { (Invoke-Lint $root).Code -eq 0 }
+
+  # libm (geometry.md, "The same bytes from every toolchain"; roadmap T248): the C library's
+  # transcendentals are refused in the engine code of the three modules whose bytes are the same
+  # from every toolchain, and only there. What passes: core/math's deterministic ports and other
+  # qualified names, a member, sqrt, a comment, the modules' tests, and another module.
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/wind_field/src/wind_field.cpp' @'
+#include <core/math/deterministic.h>
+#include <cmath>
+// Not std::pow or std::log: their last bit is the platform's.
+namespace engine::wind_field {
+double power(double a, double b) { return det::exp(b * det::log(a)); }
+double speed(double u, double v) { return std::sqrt(u * u + v * v); }
+double logged(Profile& p) { return p.log(2.0) + p->exp(1.0); }
+void note() { ENGINE_LOG_INFO(wind, "built", log::field("cells", 4)); }
+double sines(double x) { return explode(x) + cosine(x) + sincos_table[0] + Log(x).value + x; }
+}
+'@
+  Set-FixtureFile $root 'domain/geometry/tests/terrain_tests.cpp' "#include <cmath>`nfloat h(float x) { return std::sin(x) * std::cos(x); }`n"
+  Set-FixtureFile $root 'domain/texture/bench/texture_bench.cpp' "#include <cmath>`ndouble g = std::pow(2.0, 2.4);`n"
+  Set-FixtureFile $root 'domain/physics/src/solver.cpp' "#include <cmath>`nnamespace engine::physics { float s(float a) { return std::sin(a); } }`n"
+  Test-That 'det::, members, sqrt, comments, the modules'' tests and other modules pass the libm rule' { (Invoke-Lint $root).Code -eq 0 }
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/geometry/src/cluster.cpp' "#include <cmath>`nnamespace engine::geometry {`nfloat a(float c) { return std::acos(c); }`nfloat b(float x) { return powf(x, 2.4f); }`ndouble c(double y, double x) { return ::atan2(y, x); }`n}`n"
+  Test-Reports 'std::acos in a cluster builder is reported with its file and line' $root 'domain/geometry/src/cluster.cpp:3: [libm]'
+  Test-Reports 'a bare powf is reported' $root 'domain/geometry/src/cluster.cpp:4: [libm]'
+  Test-Reports 'a global ::atan2 is reported' $root 'domain/geometry/src/cluster.cpp:5: [libm]'
+  Test-Reports 'and the message names the deterministic ports' $root 'engine::det (<core/math/deterministic.h>)'
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/texture/src/mips.cpp' "#include <cmath>`ndouble decode(double c) { return std::pow((c + 0.055) / 1.055, 2.4); }`n"
+  Test-Reports 'a texture builder is held to it' $root 'domain/texture/src/mips.cpp:2: [libm]'
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/wind_field/include/domain/wind_field/profile.h' "#pragma once`n#include <cmath>`ninline double profile(double y) { return std::log(y) + std::expm1(y) + std::hypot(y, y) + std::cbrt(y); }`n"
+  Test-Reports 'a public header of the wind field is held to it' $root 'domain/wind_field/include/domain/wind_field/profile.h:3: [libm]'
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/texture/src/texture_build.cpp' "#include <cmath>`ndouble psnr(double mse) { return 10.0 * std::log10(65025.0 / mse); }  // engine-lint: allow-libm a report's number`n"
+  Set-FixtureFile $root 'domain/geometry/src/stress_mesh.cpp' "#include <cmath>`n// engine-lint: allow-libm fixture sources made at run time, not a build`nfloat x(float t) { return std::sin(t); }`n"
+  Test-That 'an allow-libm marker with its reason opts a line out, and at a file''s head the file' { (Invoke-Lint $root).Code -eq 0 }
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/texture/src/texture_build.cpp' "#include <cmath>`ndouble psnr(double mse) { return 10.0 * std::log10(65025.0 / mse); }  // engine-lint: allow-libm`n"
+  Test-Reports 'an allow-libm marker with no reason is reported' $root 'domain/texture/src/texture_build.cpp:2: [libm] an allow-libm marker says why'
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/geometry/src/stress_mesh.cpp' "#include <cmath>`n// engine-lint: allow-libm`nfloat x(float t) { return std::sin(t); }`n"
+  Test-Reports 'and at a file''s head it opts nothing out' $root 'domain/geometry/src/stress_mesh.cpp:3: [libm]'
+
+  # The libm rule's Pending list (roadmap T370): the limit operator's masks are reported as known
+  # and do not fail; once the file calls nothing from the C library, its entry is refused.
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/geometry/src/limit_surface.cpp' "#include <cmath>`nnamespace engine::geometry {`ndouble beta(double n) { return std::cos(6.283185307179586 / n); }`n}`n"
+  $result = Invoke-Lint $root
+  Test-That 'a libm call in a file on the Pending list is reported as known and does not fail' {
+    $result.Code -eq 0 -and $result.Out.Contains('known violation') -and $result.Out.Contains('domain/geometry/src/limit_surface.cpp:3: [libm]')
+  }
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/geometry/src/limit_surface.cpp' "#include <core/math/deterministic.h>`nnamespace engine::geometry {`ndouble beta(double n) { return det::cos(6.283185307179586 / n); }`n}`n"
+  Test-Reports 'a libm Pending entry whose file is mended is refused' $root 'domain/geometry/src/limit_surface.cpp: [libm] is on the rule''s Pending list and the rule finds nothing in it any more'
+
+  # raw-new (plan 08 §8.1; roadmap T15): a new-expression or a delete-expression in engine code is
+  # reported. What passes: a placement new, `= delete`, operator new and delete, an ops table's
+  # context closed by `delete static_cast<T*>(context);`, the words in a string or a comment,
+  # make_unique, a test, and a marked line with its reason.
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/physics/src/solver.cpp' @'
+#include <memory>
+#include <new>
+// Never a raw new or delete here: a unique_ptr owns.
+namespace engine::physics {
+struct Body { Body(const Body&) = delete; static void* operator new(unsigned long n); static void operator delete(void* p); };
+void open(void** state) { auto e = std::make_unique<Body>(); *state = e.release(); }
+void close(void* state) noexcept { delete static_cast<Body*>(state); }
+void construct(void* storage) { ::new (storage) Body(); new(storage) Body(); }
+void note() { ENGINE_LOG_INFO(physics, "a new body, delete it later", log::field("q", '"')); }
+int renew(int new_size) { return new_size; }
+void release(Body* b) { if (b->drop() == 0) delete b; }  // engine-lint: allow-raw-new the count's last release
+}
+'@
+  Set-FixtureFile $root 'domain/physics/tests/body_tests.cpp' "int main() { int* p = new int(1); delete p; return 0; }`n"
+  Test-That 'placement new, = delete, operators, a context close, strings, comments, tests and a marked line pass raw-new' { (Invoke-Lint $root).Code -eq 0 }
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/physics/src/solver.cpp' "namespace engine::physics {`nstruct Impl {};`nImpl* make() { return new Impl(); }`nvoid drop(Impl* impl) { delete impl; }`nvoid buffer() { float* b = new float[4]; delete[] b; }`n}`n"
+  Test-Reports 'a raw new in engine code is reported with its file and line' $root 'domain/physics/src/solver.cpp:3: [raw-new]'
+  Test-Reports 'a raw delete is reported' $root 'domain/physics/src/solver.cpp:4: [raw-new]'
+  Test-Reports 'an array new and delete[] are reported' $root 'domain/physics/src/solver.cpp:5: [raw-new]'
+  Test-Reports 'and the message names unique_ptr and the marker' $root 'engine-lint: allow-raw-new <reason>'
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'systems/renderer/src/pass.cpp' "namespace engine::renderer {`nstruct Pass {};`nvoid close(void* state) { delete static_cast<Pass*>(state)->next; }`nPass* p = new Pass;  // engine-lint: allow-raw-new`n}`n"
+  Test-Reports 'a delete of something reached through the context is not the context close' $root 'systems/renderer/src/pass.cpp:3: [raw-new]'
+  Test-Reports 'an allow-raw-new marker with no reason is reported' $root 'systems/renderer/src/pass.cpp:4: [raw-new] an allow-raw-new marker says why'
+
+  # The Pending list (roadmap T369): the owners T15's count found are reported and do not fail.
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/nav/src/crowd.cpp' "namespace engine::nav {`nstruct Impl {};`nImpl* make() { return new Impl(); }`n}`n"
+  $result = Invoke-Lint $root
+  Test-That 'a raw new in a file on the Pending list is reported as known and does not fail' {
+    $result.Code -eq 0 -and $result.Out.Contains('known violation') -and $result.Out.Contains('domain/nav/src/crowd.cpp:3: [raw-new]')
+  }
+
+  # A Pending list only shrinks: an entry whose file the rule finds nothing in any more is refused,
+  # and on the repository the lists are written for (a copy of the lint run with its own root), an
+  # entry whose file is gone.
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/nav/src/crowd.cpp' "#include <memory>`nnamespace engine::nav {`nstruct Impl {};`nstd::unique_ptr<Impl> make() { return std::make_unique<Impl>(); }`n}`n"
+  Test-Reports 'a raw-new Pending entry whose file is mended is refused' $root 'domain/nav/src/crowd.cpp: [raw-new] is on the rule''s Pending list and the rule finds nothing in it any more'
+
+  $root = New-Fixture
+  New-Item -ItemType Directory -Force -Path (Join-Path $root 'tools') | Out-Null
+  Copy-Item -LiteralPath $lint -Destination (Join-Path $root 'tools/lint.ps1')
+  $out = (& (Join-Path $root 'tools/lint.ps1') *>&1 | Out-String)
+  $code = $LASTEXITCODE
+  Test-That 'on its own root, a raw-new Pending entry whose file is gone is refused' {
+    $code -eq 1 -and $out.Contains('domain/audio/src/backend.cpp: [raw-new] is on the rule''s Pending list and is not in the tree')
+  }
 } finally {
   foreach ($r in $roots) {
     if ($KeepTemp) {

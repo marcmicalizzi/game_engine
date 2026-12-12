@@ -20,7 +20,7 @@ engine_module_tests(NAME geometry
           tests/cluster_pages_tests.cpp
           tests/cluster_file_tests.cpp tests/atlas_seam_tests.cpp tests/morph_tests.cpp
           tests/uv_repair_tests.cpp tests/zero_area_repair_tests.cpp tests/limit_surface_tests.cpp
-          tests/surface_binding_tests.cpp
+          tests/limit_mask_libm_tests.cpp tests/surface_binding_tests.cpp
           tests/vertex_id_tests.cpp tests/size_table.cpp
           tests/determinism_tests.cpp tests/heightfield_fold_tests.cpp tests/far_form_tests.cpp
           tests/aggregate_lod_tests.cpp tests/hostile_cluster_file_tests.cpp)

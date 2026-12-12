@@ -84,7 +84,7 @@ void backend_acquire() {
   JPH::RegisterDefaultAllocator();
   JPH::Trace = trace_impl;
   JPH_IF_ENABLE_ASSERTS(JPH::AssertFailed = assert_failed_impl;)
-  JPH::Factory::sInstance = new JPH::Factory();
+  JPH::Factory::sInstance = new JPH::Factory();  // engine-lint: allow-raw-new Jolt's global factory
   JPH::RegisterTypes();
 }
 
@@ -94,7 +94,7 @@ void backend_release() noexcept {
   if (--g_backend_users != 0) return;
 
   JPH::UnregisterTypes();
-  delete JPH::Factory::sInstance;
+  delete JPH::Factory::sInstance;  // engine-lint: allow-raw-new Jolt's global factory
   JPH::Factory::sInstance = nullptr;
 }
 

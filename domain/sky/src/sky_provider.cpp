@@ -134,7 +134,7 @@ bool earth_make(const scene::Sky& entry, scene_gen::SkyProvider& out, std::strin
     return refuse("sky.turbidity must be within [1, 10]");
   if (!in_range(static_cast<f64>(entry.ground_albedo), 0.0, 1.0))
     return refuse("sky.ground_albedo must be within [0, 1]");
-  auto* sky = new EarthSky{};
+  auto* sky = new EarthSky{};  // engine-lint: allow-raw-new an ops table's context
   sky->calendar.latitude_deg = static_cast<f64>(entry.latitude_deg);
   sky->calendar.day_of_year = static_cast<f64>(entry.day_of_year);
   sky->calendar.moon_age_days = static_cast<f64>(entry.moon_age_days);

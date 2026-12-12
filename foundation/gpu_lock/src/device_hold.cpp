@@ -52,7 +52,7 @@ struct ProcessHold {
 };
 
 ProcessHold& process_hold() {
-  static ProcessHold* hold = new ProcessHold();
+  static ProcessHold* hold = new ProcessHold();  // engine-lint: allow-raw-new a leak on purpose
   return *hold;
 }
 

@@ -10,7 +10,7 @@ Reasons: the graphics, physics, and RT ecosystem is C++; agents have their large
 
 Mitigations for agent-written C++, since memory safety is the primary hazard:
 - CI builds with clang-cl and AddressSanitizer/UndefinedBehaviorSanitizer; warnings as errors.
-- Banned-pattern linting: raw `new`/`delete`, C arrays, unchecked indexing outside audited hot loops.
+- Banned-pattern linting: raw `new`/`delete`, C arrays, unchecked indexing outside audited hot loops. *(Status, 2026-12-11: raw `new`/`delete` is `tools/lint.ps1`'s `raw-new`; C arrays and indexing are counted on roadmap T15, which says why a text lint cannot tell the fault from the rest.)*
 - Spans and views at module boundaries; code generation for all serialization.
 - Fuzz tests on every parser and protocol handler.
 - Track sanitizer findings per thousand lines of agent-written code per phase.

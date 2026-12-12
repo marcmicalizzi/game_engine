@@ -299,8 +299,9 @@ constexpr scene_gen::GroundTilesOps k_dune_tiles_ops{
 
 scene_gen::GroundTiles make_dune_tiles(const DuneField& field,
                                        const scene_gen::TileRecords& records, i64 tile_mm) {
-  return scene_gen::GroundTiles(
-      &k_dune_tiles_ops, new DuneTiles(field, records, tile_mm, overlay_rules_from_tunables()));
+  auto* dune_tiles = new DuneTiles(  // engine-lint: allow-raw-new an ops table's context
+      field, records, tile_mm, overlay_rules_from_tunables());
+  return scene_gen::GroundTiles(&k_dune_tiles_ops, dune_tiles);
 }
 
 DuneTiles* dune_tiles(const scene_gen::GroundTiles& tiles) noexcept {
