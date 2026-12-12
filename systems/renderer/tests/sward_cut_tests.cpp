@@ -150,7 +150,7 @@ bool draw_cut(const gfx::Device& device, const test::TempDir& tmp, RasterMode ra
 // Every id word and every depth of two captures the same.
 bool same_frame(const CapturedFrame& a, const CapturedFrame& b) {
   if (a.ids.size() != b.ids.size() || a.depth.size() != b.depth.size()) return false;
-  for (u64 i = 0; i < a.ids.size(); ++i)
+  for (u32 i = 0; i < a.ids.size(); ++i)
     if (a.ids[i] != b.ids[i]) return false;
   return std::memcmp(a.depth.data(), b.depth.data(), a.depth.size() * sizeof(a.depth[0])) == 0;
 }
