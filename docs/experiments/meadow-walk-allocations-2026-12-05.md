@@ -205,9 +205,39 @@ tables' room growing on an arrival (`TableRoom`, `fit_tables`); and 1 a job's sl
 
 ## F45 (2026-12-11)
 
-Part (a) of F45, written in batch 92's day stage and not yet compiled or flown: the runs' step that
-F43 named moved to a frame that allocates anyway. Part (b), the sward's declared most instances a
-tile, is not taken up here.
+Part (a) of F45, written in batch 92's day stage and built and flown that night: the runs' step that
+F43 named moved to a frame that allocates anyway, when one comes inside the window. Part (b), the
+sward's declared most instances a tile, is not taken up here.
+
+**The walk flown before and after** (the night of 2026-12-11, 23:45 to 23:47; release, the g237
+meadow and its derived-data root, `--terrain-far 0`, 1920x1080, `--raster rt --shadows rt`, the
+bounce with guide and memory, accumulation, micromaps, the sward's motion, the hour 15 held, a
+reconstruction of F28's trail along x = 0 from z -30 to 30 at 1.4 m/s, two flights of 1,287 frames
+after 12 of warm-up; one flight each, offscreen, under the GPU lock). The figures are counts, not
+times; the card was idle when each started (0 %, 17 to 19 W, 5.5 of 32.6 GB used) and 29 to 30 GB
+of physical memory were free; other rows were building. Binaries: the base is batch 91's gated
+`engine-view`, the tip this branch's `msvc-release` build.
+
+| flight | first flight: allocations, buffers (frames) | nothing arrived, made something | second flight | runs: `deferred`, `deferred_late` | `drop_frames`, `drops_total`, `redraws` |
+|---|---|---|---|---|---|
+| base | 107, 29 (10) | frame 497: 1 allocation, 3 buffers | 3, 0 (1) | (no keys) | 0, 0, 0 |
+| tip | 105, 29 (10) | frame 499: 0 allocations, 3 buffers | 3, 0 (1) | 2, 2 | 0, 0, 0 |
+| tip, `renderer.rt.slope_frames=0` | 105, 26 (9) | none | 3, 0 (1) | 0, 0 | 0, 0, 0 |
+
+Each flight had 155 arrival frames of 1,287. **The step the base took at frame 497 the tip asked on
+the same frame, found no busy frame in its two, and took at 499**: both of the tip's waiting steps
+ran their window out (`deferred_late` 2 of `deferred` 2) and none joined a busy frame. What moved is
+the retired list: the step makes its three buffers and no allocation now. No flight dropped a pair
+(the worst frame's drops are bounded by `drops_total`, 0 on both), and the tip took no step more
+than the base (both ended at 786,432 entries). The window-0 flight is not a pair with the base: the
+tunable that gives a window of 0 also takes the projection out of the runs' and the chain's growth,
+and that flight's runs stepped elsewhere (ending at 196,608) and none of its steps landed on a frame
+with nothing arrived. So on this walk **the rule held the picture and cost nothing, and did not
+move the step off a quiet frame**: an arrival here is about one frame in eight, and a window of two
+frames, the most that keeps every waiting frame inside the projection, often reaches none. A
+step that must never land on a quiet frame needs either a busy frame made for it (the step done
+beside the next hand-over, which is need waiting for arrivals) or the step's buffers made off the
+frame's thread as the ray-tracing chain's are through its worker; neither is this row's.
 
 **The rule** (`StepDeferral`, `systems/renderer`'s `rt_capacity.h`; [renderer](../subsystems/renderer.md#the-frame-loop-allocates-nothing)).
 A step the runs' policy asks for with no run dropped, a growth or a shrink, is headroom, not need,
