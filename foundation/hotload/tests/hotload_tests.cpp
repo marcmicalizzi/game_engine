@@ -226,8 +226,8 @@ struct SquadsDesc {
     stats_fields[0] = field_info(Inner::k_field, scalar_ref(Inner::k_kind, sizeof(Inner)), 0);
     stats = struct_info("engine.hotload_test.Stats", "Stats", sizeof(Inner), alignof(Inner),
                         stats_fields, schema::StructOpsFor<Inner>::ops);
-    squad_fields[0] = field_info("id", scalar_ref(schema::Kind::U32, sizeof(u32)),
-                                 offsetof(Element, id));
+    squad_fields[0] =
+        field_info("id", scalar_ref(schema::Kind::U32, sizeof(u32)), offsetof(Element, id));
     squad_fields[1] = field_info("stats", struct_ref(stats), offsetof(Element, stats));
     squad = struct_info("engine.hotload_test.Squad", "Squad", sizeof(Element), alignof(Element),
                         squad_fields, schema::StructOpsFor<Element>::ops);
@@ -1547,8 +1547,9 @@ TEST_CASE("hotload: a struct inside a fixed array migrates by the top level's ru
     SlotsState<SlotHp, 3> to;
     CHECK_FALSE(migrate_state(old_desc.state, &from, new_desc.state, &to, report, error));
     MESSAGE("refused: " << error);
-    CHECK(contains(error, "'slots' was struct engine.hotload_test.Slot[2] and is now struct "
-                          "engine.hotload_test.Slot[3]"));
+    CHECK(contains(error,
+                   "'slots' was struct engine.hotload_test.Slot[2] and is now struct "
+                   "engine.hotload_test.Slot[3]"));
   }
 
   SUBCASE("a struct inside a struct inside a fixed array: renamed, and retyped") {
@@ -1561,8 +1562,7 @@ TEST_CASE("hotload: a struct inside a fixed array migrates by the top level's ru
 
     const SquadsDesc<SlotHealth> renamed;
     SquadsState<SlotHealth> to;
-    REQUIRE_MESSAGE(migrate_state(old_desc.state, &from, renamed.state, &to, report, error),
-                    error);
+    REQUIRE_MESSAGE(migrate_state(old_desc.state, &from, renamed.state, &to, report, error), error);
     REQUIRE(report.added.size() == 1);
     CHECK(report.added[0] == "squads[].stats.health");
     REQUIRE(report.removed.size() == 1);
@@ -1574,8 +1574,7 @@ TEST_CASE("hotload: a struct inside a fixed array migrates by the top level's ru
 
     const SquadsDesc<SlotHpI32> retyped;
     SquadsState<SlotHpI32> to_retyped;
-    CHECK_FALSE(
-        migrate_state(old_desc.state, &from, retyped.state, &to_retyped, report, error));
+    CHECK_FALSE(migrate_state(old_desc.state, &from, retyped.state, &to_retyped, report, error));
     MESSAGE("refused: " << error);
     CHECK(contains(error, "'squads[].stats.hp' was f32 and is now i32"));
   }
