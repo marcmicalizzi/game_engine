@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "S127",
+  "reason": "S127: world_sound.md says how a gather past the water's cap keeps exactly what the compute would keep (the screen, the slots by take_water's rule, where the room comes from, what it rests on), that a stage opened again starts clean, and their cases and invariants; the refresh counters' meaning past the cap, dated; the cap case's measured figures",
+  "date": "2026-12-11",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/world_sound.md": 6711
+  }
+}

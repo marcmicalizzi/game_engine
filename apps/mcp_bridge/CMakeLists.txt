@@ -4,8 +4,9 @@
 # loopback WebSocket, which is what `net` (the client half of foundation/net) is for. It links no
 # protocol or schema library: every tool's input schema is generated at startup from the host's
 # own `schema.describe`, so the host is the one source of truth and the bridge cannot drift from it.
-# It links `io` for one thing: the host roots it started a host with, to open a path the host
-# answers as `<root>://<relative>` through the same checks (read_blob).
+# It links `io` for two things: the host roots it started a host with, to open a path the host
+# answers as `<root>://<relative>` through the same checks (read_blob, save_game's link), and
+# `io::write_file_atomic`, by which every file it writes in its workspace is replaced (T189).
 # The tests compile the bridge's sources but main.cpp in, as engine-editor's do, so a case can
 # drive `HostClient` against a test's own loopback server (tests/host_client_tests.cpp).
 set(_mcp_sources bridge.cpp host_client.cpp schema_gen.cpp tools.cpp)

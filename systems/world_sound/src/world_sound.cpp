@@ -334,6 +334,38 @@ struct SoundStage::Impl {
   // A source in the mixer's frame: its world position less the frame's corner.
   void place(Handle& h) noexcept { h.source.position = relative(h.at, frame); }
 
+  // **A reopened stage starts clean** (S127): nothing of the last session carries over. Until S127
+  // `stopped` did, so a stage stopped and opened again stayed silent; and the clips did, appended
+  // to (a reopened block's names found the last session's clips, whose store had gone). The
+  // field lets its mixer go first, then the output, the mixer and the store, in the order the
+  // destructor takes them (the output's thread calls into the mixer, the mixer reads the store).
+  void reset_session() {
+    field.release();
+    output.reset();
+    mixer.reset();
+    store.reset();
+    clips.clear();
+    for (Handle& h : handles)
+      h = Handle{};
+    issued = 0;
+    has_listener = false;
+    listener = WorldPos{};
+    frame = WorldPos{};
+    forward = Vec3{0.0f, 0.0f, -1.0f};
+    up = Vec3{0.0f, 1.0f, 0.0f};
+    block_frames = 0;
+    frame_numerator = 0;
+    hash = 0;
+    wav_fill = 0;
+    wav_ok = true;
+    wav_error.clear();
+    stats = StageStats{};
+    stopped = false;
+    stopped_why.clear();
+    stopped_tick = 0;
+    frame_moved = false;
+  }
+
   // The world's sound (S112): open when the config asks for it and the stage sounds.
   WorldField field;
   bool frame_moved = false;  // since the last tick: the world's voices are placed again
@@ -354,6 +386,7 @@ bool SoundStage::open(const StageConfig& config, const scene::Sound* block, std:
     if (error != nullptr) *error = "the sound stage is already open";
     return false;
   }
+  s.reset_session();  // a stage opened before carries nothing of it (S127)
   s.config = config;
   if (s.config.tick_hz == 0) s.config.tick_hz = 240;
   s.open = true;
@@ -459,6 +492,7 @@ bool SoundStage::open(const StageConfig& config, const scene::Sound* block, std:
   if (config.world) {
     FieldConfig field = field_config_from_tunables();
     field.turbulence = config.turbulence;
+    field.gather_cap = config.gather_cap;
     s.field.open(s.mixer.get(), s.config.tick_hz, field);
   }
   const u32 ch = s.mixer->channels();

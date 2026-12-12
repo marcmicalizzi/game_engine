@@ -13,6 +13,7 @@
 #include <core/ids/id128.h>
 #include <core/json/json.h>
 #include <foundation/io/roots.h>
+#include <foundation/io/vfs.h>
 
 #include <charconv>
 #include <cstdio>
@@ -229,11 +230,26 @@ bool output_name(const JsonValue& args, const std::string& dir, std::string_view
   return false;
 }
 
+// Every file the bridge writes in its workspace is replaced by rename (`io::write_file_atomic`),
+// never opened and truncated in place (roadmap T189): a link or a hard link someone left at the
+// name is replaced, not written through to the file it leads to, and a reader sees the old file or
+// the new one, never half of one. The directory is the caller's (`workspace_dir` makes it).
 bool write_file(const std::string& path, std::string_view text, ToolOutcome& out) {
-  std::ofstream file(native(path), std::ios::binary | std::ios::trunc);
-  if (file.good()) file.write(text.data(), static_cast<std::streamsize>(text.size()));
-  if (!file.good()) {
-    fail(out, "cannot write " + path, "Check that the workspace directory is writable.");
+  const io::Status written = io::write_file_atomic(path, text);
+  if (written == io::Status::PermissionDenied && io::exists(path)) {
+    // The name is there and the rename over it was refused: on Windows, another program holds the
+    // file open without sharing its deletion (a viewer, an editor). The file is replaced whole or
+    // not at all, so it is left as it was; never written in place, which is the fault T189 closed.
+    fail(out,
+         "cannot replace " + path +
+             ": permission denied; another program holds it open (or the file is read-only), "
+             "and it was left as it was",
+         "Close the program that has the file open, or name another output, and call again.");
+    return false;
+  }
+  if (written != io::Status::Ok) {
+    fail(out, "cannot write " + path + ": " + io::status_name(written),
+         "Check that the workspace directory is writable.");
     return false;
   }
   return true;
@@ -443,9 +459,18 @@ std::string session_text(const JsonValue& info) {
 // ---- session tools
 // --------------------------------------------------------------------------------
 
+// Where a path the host resolves without a session starts (`protocol::client_base` with no session:
+// `session.open`, `render.benchmark`'s camera path, `content.build`'s paths; protocol.md, "Where a
+// relative path starts"). Never the directory engine-mcp started in, which the host does not know.
+constexpr std::string_view k_host_relative_note =
+    "A relative path starts at the host's own document (its --doc). A host engine-mcp starts has "
+    "none unless --host-arg gives it one, so there a relative path is refused: name the place as "
+    "<root>://<path> (workspace://, the bridge's workspace, is always a root of such a host) or as "
+    "an absolute path under a root.";
+
 bool schema_open_session(Bridge& b, JsonValue& s, std::string& e) {
   if (!b.schemas().params_schema("session.open", s, e)) return false;
-  note(s, "path", "Relative paths are relative to the directory engine-mcp was started in.");
+  note(s, "path", k_host_relative_note);
   require(s, {"path"});
   return true;
 }
@@ -1261,8 +1286,8 @@ bool schema_benchmark(Bridge& b, JsonValue& s, std::string& e) {
                             "Base name of the files in <workspace>/benchmarks. "
                             "Omitted, the bridge picks benchmark-NNN."));
   note(s, "camera_path",
-       "A path file relative to the directory engine-mcp was started in; with "
-       "one, the flythrough summary is also written as <name>.jsonl.");
+       std::string("With a path file, the flythrough summary is also written as <name>.jsonl. ") +
+           std::string(k_host_relative_note));
   return true;
 }
 
@@ -1809,7 +1834,8 @@ void run_host_info(Bridge& b, const JsonValue&, ToolOutcome& out) {
 bool schema_build_content(Bridge& b, JsonValue& s, std::string& e) {
   if (!b.schemas().params_schema("content.build", s, e)) return false;
   note(s, "source",
-       "Paths are the host's; relative ones are relative to where engine-mcp started.");
+       std::string("Every path (source, manifest, output) is admitted by the host's roots. ") +
+           std::string(k_host_relative_note));
   props(s).set("name",
                prop("string",
                     "The whole result, metrics included, lands in "
@@ -2018,10 +2044,29 @@ void run_state_hash(Bridge& b, const JsonValue& args, ToolOutcome& out) {
 bool schema_save_game(Bridge& b, JsonValue& s, std::string& e) {
   if (!schema_session_ref(b, "session.save_game", s, e)) return false;
   note(s, "path",
-       "A new or empty directory outside the document's, on the host; relative paths are relative "
-       "to where engine-mcp started.");
+       "A new or empty directory under a writable root of the host, outside the open document but "
+       "its out/. A relative path starts at the session's document directory; workspace://<path> "
+       "names one in the bridge's workspace when engine-mcp started the host.");
   require(s, {"session", "path"});
   return true;
+}
+
+bool spawned_host_roots(const BridgeOptions& options, io::Roots& roots);
+
+// A path the host answered (`<root>://<relative>`) as the file it names on this machine, through
+// the roots of a host this bridge started (`spawned_host_roots`), and only when that file is there:
+// a link the bridge hands a client must open. Empty when attached (an attached host's roots are its
+// operator's), when no root of the bridge's holds the path, and when nothing is there.
+std::string answered_file(const BridgeOptions& options, const std::string& answered) {
+  if (options.connect_port != 0 || answered.empty()) return {};
+  io::Roots roots;
+  io::Admitted at;
+  io::Refusal refused = io::Refusal::none;
+  if (!spawned_host_roots(options, roots) ||
+      !roots.admit(answered, {}, io::Access::read, at, refused)) {
+    return {};
+  }
+  return io::exists(at.native) ? at.native : std::string();
 }
 
 void run_save_game(Bridge& b, const JsonValue& args, ToolOutcome& out) {
@@ -2039,7 +2084,10 @@ void run_save_game(Bridge& b, const JsonValue& args, ToolOutcome& out) {
                      : std::string()) +
                 ". load_game opens a new session on it and continues the run.";
   out.data = r;
-  link(out, file_uri(text_of(r, "path") + "/save.json"), "save.json", "application/json");
+  // The host answers the save's place portably (`<root>://<relative>`), which is no file:// path:
+  // the link is the file it names here, or none (T189).
+  const std::string save_json = answered_file(b.options(), text_of(r, "path") + "/save.json");
+  if (!save_json.empty()) link(out, file_uri(save_json), "save.json", "application/json");
 }
 
 bool schema_load_game(Bridge& b, JsonValue& s, std::string& e) {
