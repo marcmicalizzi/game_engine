@@ -582,6 +582,10 @@ bool GpuScene::bake_micromaps(gfx::ShaderLibrary& shaders, std::string* error) {
       gfx::destroy_opacity_micromaps(device, micromaps_);
       report.bake_entries = 0;
       report.share_hashed_bytes = 0;
+      // The capture held the shared assembly, which is not what this builds: none, not a wrong one.
+      report.captured_indices.clear();
+      report.captured_triangles.clear();
+      report.captured_data.clear();
       if (!gfx::bake_opacity_micromaps(device, shaders, bindless_, in, micromaps_, error)) {
         return false;
       }
