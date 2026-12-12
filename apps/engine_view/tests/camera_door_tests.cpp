@@ -177,6 +177,40 @@ TEST_CASE("camera door: a live session that flies takes a set at its next tick")
   CHECK(session.state().position == write.position);
 }
 
+TEST_CASE("camera door: a write taken and then withdrawn is never answered by a later teleport") {
+  view::SessionHeader header;
+  const input::ActionMap map = view::default_fly_map();  // outlives the session
+  view::FlySession session;
+  std::string error;
+  REQUIRE_MESSAGE(session.start(map, header, &error), error);
+  view::CameraDoor door;
+  view::DoorFrame frame(&door);
+
+  // Taken, then its handler's wait runs out (a teleport refused over nothing is never counted, so
+  // it waits for nothing): the next teleport the session counts — here the write's own landing,
+  // standing in for a game's — answers nothing, and camera.get's last answer stays at none (W310).
+  const u64 n = door.post(set_at(WorldPos{4.0, 3.0, 2.0}, 10.0f, 0.0f));
+  frame.before_ticks(session);
+  door.withdraw(n);
+  (void)session.run({}, 0, SimTick{1});
+  frame.drawn(session.camera(), 1, view::CameraMode::fly, session.teleports());
+  CHECK(session.teleports() == 1u);
+  CHECK(door.last_answer().number == 0u);
+  frame.drawn(session.camera(), 2, view::CameraMode::fly, session.teleports());
+  CHECK(door.last_answer().number == 0u);
+
+  // A write whose wait ran out before the frame took it (a run still loading) stays posted and is
+  // answered when its tick lands it, as before.
+  const u64 m = door.post(set_at(WorldPos{-4.0, 3.0, 2.0}, 20.0f, 0.0f));
+  door.withdraw(m);
+  frame.before_ticks(session);
+  (void)session.run({}, 0, SimTick{2});
+  frame.drawn(session.camera(), 3, view::CameraMode::fly, session.teleports());
+  CHECK(door.last_answer().number == m);
+  CHECK(door.last_answer().outcome == view::WriteOutcome::applied);
+  CHECK(door.last_answer().frame == 3u);
+}
+
 TEST_CASE("camera door: the methods through a dispatcher, their gates and their refusals") {
   view::CameraDoor door;
   protocol::Policy policy;
@@ -241,6 +275,7 @@ TEST_CASE("camera door: the methods through a dispatcher, their gates and their 
   REQUIRE(code_of(got) == 0);
   CHECK(got.find("result")->find("write")->as_int() == 1);
   CHECK_FALSE(got.find("result")->find("taken")->as_bool());
+  CHECK(door.withdrawn() == 1u);  // its wait ran out: withdrawn, still posted (W310)
   view::CameraWrite taken;
   REQUIRE(door.take(taken));
   CHECK(taken.position == WorldPos{1.0, 2.0, 3.0});

@@ -132,6 +132,11 @@ class CameraDoor {
   // later write's, which replaced it). False when none came.
   bool wait_answer(u64 number, i64 wait_ms, CameraAnswer& out) const;
   u64 posted() const noexcept { return posted_.load(std::memory_order_acquire); }
+  // A write whose wait ran out withdraws its number: a write the frame thread had taken by then is
+  // never answered after it, so a later teleport the session counts cannot answer a refused one
+  // `applied` (W310). A write taken after it is answered as before.
+  void withdraw(u64 number) noexcept { withdrawn_.store(number, std::memory_order_release); }
+  u64 withdrawn() const noexcept { return withdrawn_.load(std::memory_order_acquire); }
   CameraDrawn drawn() const noexcept;
   CameraAnswer last_answer() const noexcept;
 
@@ -147,6 +152,7 @@ class CameraDoor {
   bool path_holds_ = false;
   bool session_ = false;
   std::atomic<u64> posted_{0};
+  std::atomic<u64> withdrawn_{0};
   u64 taken_ = 0;  // the frame thread's alone
   Seqlocked<CameraWrite> slot_;
   Seqlocked<CameraAnswer> answer_;
@@ -185,6 +191,7 @@ class DoorFrame {
   bool pending_ = false;
   u64 pending_number_ = 0;
   u32 teleports_before_ = 0;
+  bool withdrawable_ = false;  // taken before its wait ran out (CameraDoor::withdraw)
 };
 
 // The camera a write asks for, from the camera it replaces (`current`'s field of view and near

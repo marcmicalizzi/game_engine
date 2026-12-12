@@ -120,6 +120,7 @@ bool write_camera(protocol::Context& ctx, const CameraWrite& write, protocol::Vi
     out.mode = camera_mode_name(drawn.mode);
     return true;
   }
+  door.withdraw(number);  // the handlers post one at a time: `number` is still the last posted
   const CameraDrawn drawn = door.drawn();
   out.camera = framed(drawn.camera);
   out.frame = drawn.frame;
@@ -336,6 +337,7 @@ void DoorFrame::before_ticks(FlySession& session) {
   session.request_teleport(write.position, yaw, pitch);
   pending_ = true;
   pending_number_ = write.number;
+  withdrawable_ = door_->withdrawn() != write.number;
 }
 
 void DoorFrame::before_camera(const renderer::Camera& current) {
@@ -350,6 +352,7 @@ void DoorFrame::before_camera(const renderer::Camera& current) {
   pending_ = true;
   pending_number_ = write.number;
   teleports_before_ = 0;
+  withdrawable_ = false;  // answered by the frame that draws it, this one
 }
 
 bool DoorFrame::await_first(const renderer::Camera& current, std::string& error) {
@@ -371,6 +374,9 @@ bool DoorFrame::await_first(const renderer::Camera& current, std::string& error)
 void DoorFrame::drawn(const renderer::Camera& camera, u64 frame, CameraMode mode, u32 teleports) {
   if (door_ == nullptr) return;
   door_->publish(camera, frame, mode);
+  // A write taken and then withdrawn is never answered: the teleport the session counts next may
+  // be a game's, after the write's own was refused over nothing (W310).
+  if (pending_ && withdrawable_ && door_->withdrawn() == pending_number_) pending_ = false;
   // A set with no session draws at once; a session's write when its tick has landed it.
   if (pending_ && (holds_ ? true : teleports > teleports_before_)) {
     door_->answer(CameraAnswer{pending_number_, WriteOutcome::applied, frame, camera});
