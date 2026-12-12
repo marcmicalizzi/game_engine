@@ -849,9 +849,9 @@ void ask_teleports(void* user, const view::FlySession& session, const input::Inp
   }
 }
 
-// A session over the stair scene from 5 m over the floor, started walking, with `asked`'s teleports.
-// `map` is the caller's and outlives the session: the session's input state keeps its address
-// (input.h `InputState::set_map`) and reads it every tick.
+// A session over the stair scene from 5 m over the floor, started walking, with `asked`'s
+// teleports. `map` is the caller's and outlives the session: the session's input state keeps its
+// address (input.h `InputState::set_map`) and reads it every tick.
 void start_on_floor(view::FlySession& session, view::Walker& walker, GameTeleports& asked,
                     const input::ActionMap& map) {
   view::SessionHeader header = walk_header();
