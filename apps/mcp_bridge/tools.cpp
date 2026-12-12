@@ -236,6 +236,17 @@ bool output_name(const JsonValue& args, const std::string& dir, std::string_view
 // the new one, never half of one. The directory is the caller's (`workspace_dir` makes it).
 bool write_file(const std::string& path, std::string_view text, ToolOutcome& out) {
   const io::Status written = io::write_file_atomic(path, text);
+  if (written == io::Status::PermissionDenied && io::exists(path)) {
+    // The name is there and the rename over it was refused: on Windows, another program holds the
+    // file open without sharing its deletion (a viewer, an editor). The file is replaced whole or
+    // not at all, so it is left as it was; never written in place, which is the fault T189 closed.
+    fail(out,
+         "cannot replace " + path +
+             ": permission denied; another program holds it open (or the file is read-only), "
+             "and it was left as it was",
+         "Close the program that has the file open, or name another output, and call again.");
+    return false;
+  }
   if (written != io::Status::Ok) {
     fail(out, "cannot write " + path + ": " + io::status_name(written),
          "Check that the workspace directory is writable.");
