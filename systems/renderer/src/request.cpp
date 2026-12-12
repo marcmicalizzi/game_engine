@@ -365,6 +365,8 @@ JsonValue runs_summary(const Stats& stats) {
   out.set("redraws", stats.run_redraws);
   out.set("measured", stats.run_measured);
   out.set("refusals", stats.run_refusals);
+  out.set("deferred", stats.run_deferred);  // F45: steps that waited for a busy frame
+  out.set("deferred_late", stats.run_deferred_late);
   return out;
 }
 

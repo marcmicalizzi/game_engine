@@ -191,7 +191,7 @@ Moving that step is a line in `step_runs`, which is not this row's to write, so 
 stays reported. The design (F45): a growth the policy asks for with no run dropped is headroom, not
 need, so it may wait, for at most a window of frames, for a frame whose own count is already above
 zero when the step is reached (an arrival's frame), and is taken at the window's end if none comes;
-a frame that drops runs grows at once, as it does today. The count is the frame thread's allocation count read at `step_runs` in `begin_frame` against its value at the frame's start: engine-view's world update and hand-over run in the flythrough's `before_frame` hook, before `begin_frame`, so an arrival's frame has counted before the step is asked. The window is not chosen; the policy's own `slope_frames` is the candidate. A frame inside it whose runs would not fit drops them, which loses their clusters from that one frame's picture and grows at once; today's growth, read back two frames late, allows the same, so a deferral costs at most one more such frame in a window, and the case that asserts the first flight must count drops as well. No arrival waits, since an arrival is what takes the step. The list of retired buffers becomes a member reserved at four. That part is the renderer's (`scene_renderer_runs.cpp`); the sward's bound, the generator's own most a tile, is `scene_gen`'s and `domain/flora`'s, and the two may be taken apart.
+a frame that drops runs grows at once, as it does today. The count is the frame thread's allocation count read at `step_runs` in `begin_frame` against its value at the frame's start: engine-view's world update and hand-over run in the flythrough's `before_frame` hook, before `begin_frame`, so an arrival's frame has counted before the step is asked. The window is not chosen; the policy's own `slope_frames` is the candidate (F45 took that less the read-back's two frames, 2026-12-11, [F45](#f45-2026-12-11)). A frame inside it whose runs would not fit drops them, which loses their clusters from that one frame's picture and grows at once; today's growth, read back two frames late, allows the same, so a deferral costs at most one more such frame in a window, and the case that asserts the first flight must count drops as well. No arrival waits, since an arrival is what takes the step. The list of retired buffers becomes a member reserved at four. That part is the renderer's (`scene_renderer_runs.cpp`); the sward's bound, the generator's own most a tile, is `scene_gen`'s and `domain/flora`'s, and the two may be taken apart.
 
 **The walk flown before and after** (release, 1920x1080, the trail, settings and derived-data root
 of F41's flights, offscreen, 2026-12-07 at 23:29 and 23:32; each waited behind another row's device
@@ -202,3 +202,84 @@ arrived that allocate were frame 152 before and frames 1 and 152 after, each the
 allocation, three buffers), landing by timing. The four fewer are the runs and engine-view's blocks of them, four on F41's count; the split lists' reserve takes nothing on the meadow; and since the runs' step landed once before and twice after, the figure moves by about one with timing. The debug flight of the same tip (93 allocations in 13 frames, its step once) named every site of its own 93: 45 in `split_near`, the sward's five lists, which no bound declares; 42 in `collect`, a tile's
 own instances on the frame it is collected, outside the rule; 2 the runs' steps' retired lists (its second step at frame 12, an arrival's frame); 3 the
 tables' room growing on an arrival (`TableRoom`, `fit_tables`); and 1 a job's slots in `start_job`. All 45 of `split_near`'s came through `finalize`, a built tile finished on the frame's thread; the stacks do not tell which of the five lists grew, nor a load-in from a later arrival, so whether some are the hand-off cells' own pushes at load-in is not known.
+
+## F45 (2026-12-11)
+
+Part (a) of F45, written in batch 92's day stage and built and flown that night: the runs' step that
+F43 named moved to a frame that allocates anyway, when one comes inside the window. Part (b), the
+sward's declared most instances a tile, is not taken up here.
+
+**The walk flown before and after** (the night of 2026-12-11, 23:45 to 23:47; release, the g237
+meadow and its derived-data root, `--terrain-far 0`, 1920x1080, `--raster rt --shadows rt`, the
+bounce with guide and memory, accumulation, micromaps, the sward's motion, the hour 15 held, a
+reconstruction of F28's trail along x = 0 from z -30 to 30 at 1.4 m/s, two flights of 1,287 frames
+after 12 of warm-up; one flight each, offscreen, under the GPU lock). The figures are counts, not
+times; the card was idle when each started (0 %, 17 to 19 W, 5.5 of 32.6 GB used) and 29 to 30 GB
+of physical memory were free; other rows were building. Binaries: the base is batch 91's gated
+`engine-view`, the tip this branch's `msvc-release` build.
+
+| flight | first flight: allocations, buffers (frames) | nothing arrived, made something | second flight | runs: `deferred`, `deferred_late` | `drop_frames`, `drops_total`, `redraws` |
+|---|---|---|---|---|---|
+| base | 107, 29 (10) | frame 497: 1 allocation, 3 buffers | 3, 0 (1) | (no keys) | 0, 0, 0 |
+| tip | 105, 29 (10) | frame 499: 0 allocations, 3 buffers | 3, 0 (1) | 2, 2 | 0, 0, 0 |
+| tip, `renderer.rt.slope_frames=0` | 105, 26 (9) | none | 3, 0 (1) | 0, 0 | 0, 0, 0 |
+
+Each flight had 155 arrival frames of 1,287. **The step the base took at frame 497 the tip asked on
+the same frame, found no busy frame in its two, and took at 499**: both of the tip's waiting steps
+ran their window out (`deferred_late` 2 of `deferred` 2) and none joined a busy frame. What moved is
+the retired list: the step makes its three buffers and no allocation now. No flight dropped a pair
+(the worst frame's drops are bounded by `drops_total`, 0 on both), and the tip took no step more
+than the base (both ended at 786,432 entries). The window-0 flight is not a pair with the base: the
+tunable that gives a window of 0 also takes the projection out of the runs' and the chain's growth,
+and that flight's runs stepped elsewhere (ending at 196,608) and none of its steps landed on a frame
+with nothing arrived. So on this walk **the rule held the picture and cost nothing, and did not
+move the step off a quiet frame**: an arrival here is about one frame in eight, and a window of two
+frames, the most that keeps every waiting frame inside the projection, often reaches none. A
+step that must never land on a quiet frame needs either a busy frame made for it (the step done
+beside the next hand-over, which is need waiting for arrivals) or the step's buffers made off the
+frame's thread as the ray-tracing chain's are through its worker; neither is this row's.
+
+**The rule** (`StepDeferral`, `systems/renderer`'s `rt_capacity.h`; [renderer](../subsystems/renderer.md#the-frame-loop-allocates-nothing)).
+A step the runs' policy asks for with no run dropped, a growth or a shrink, is headroom, not need,
+and waits for a **busy** frame: one whose host turn and `begin_frame` have counted an allocation or a
+device buffer on the frame's thread since the last submission ended (the flight's own count, less
+its bookkeeping), or one whose tables a hand-over left to write, which its record names an arrival
+(`table_slots`). It waits at most a window of frames and is taken at the window's end otherwise; a
+frame read back with a drop takes it at once, as before. The list of buffers a lay-out retires is a
+member reserved at four, which was the step's one allocation in F43's debug stacks.
+
+**Why a busy frame and not only an allocating one.** The design F43 wrote took the count alone. By
+F41's flights the reserves of F37, F41 and F43 left few arrival frames allocating at all (the
+frame-loop case's first flight: 4 allocations on 36 arrival frames of 96), so a step waiting for an
+allocating frame would mostly run out its window and land on a frame with nothing arrived. A frame
+with tables to write is an arrival in its record by the same test the frame-loop case uses, so it
+may take the step whatever it counted.
+
+**The window is what the policy's projection still covers: two frames** (`StepDeferral::window_for`,
+`slope_frames` less the frames the read-back is late; the coordinator's decision on the second
+read). A growth is asked when the demand projected `slope_frames` (4, `renderer.rt.slope_frames`)
+frames past the frame read back (`RtCapacity::ahead`) passes four fifths of the runs (half the 50 %
+headroom). With a steady rise of r a frame and two frames in flight, the look at frame R is taken in
+the `begin_frame` of frame R + 2; the look at R - 1 did not ask, so w(R-1) + 4r = w(R+3) is under
+four fifths, and that bounds the frames up to R + 3 and no further. A wait of W keeps frames R + 2
+to R + 1 + W at the old runs, so W = 4 - 2 = 2 keeps every waiting frame inside the bound. The day
+stage's window of four (the projection itself) left two waiting frames past it: R + 4 overfills on a
+steady rise above a fifth of the runs a frame and R + 5 above a tenth, and a frame drawn in flight
+that overfills loses pairs from its picture (counted in `drops_total`, but lost). A deferral never
+trades a picture for a hitch, so the window is the largest at which none is lost on a steady rise;
+a jump (an arrival's) drops at any window, as it does today. Derived in code from the policy's
+constant and the frames in flight, so `renderer.rt.slope_frames=0` (or 2) gives the rule before.
+**A shrink waits too**, for the same three buffers: while it waits the policy still judges a rising
+demand against the larger runs, so a shrink can land at a fit computed up to two frames before; a
+drop in those frames regrows at once.
+
+**The frame-loop case.** `engine_view.frame_loop`'s walk over a sward now holds its first flight's
+frames with nothing arrived at zero, and holds that no frame reached the picture with a pair dropped.
+**At that case's size the runs cannot step** (the night of 2026-12-11, `msvc-debug` on the RTX 5090):
+its runs ended at 36,864 entries, the pair stride, under the policy's one step of 65,536, which is the
+least the policy lays out while the stride is the most, so it passes on the base too, as F41's three
+runs did on 2026-12-06. The coordinator asked for a case that makes the runs step and fails on the
+base; the same walk with five times the sward's scatters, the cascaded maps and windows of 24 frames
+still ended at the stride, 49,152 entries, and stepped nothing, so no configuration the case's
+harness exposes steps the runs at its 160x96 size, and that case was taken out after its one build
+cycle. The runs' step is held by the CPU case of `StepDeferral` and by this walk's flights.

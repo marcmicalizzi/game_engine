@@ -473,4 +473,35 @@ void RtCapacity::resized(u32 capacity, f64 now) noexcept {
   capacity_ = next;
 }
 
+u32 StepDeferral::step(u32 asked, u32 held, bool dropped, bool busy, u32 window,
+                       Take& take) noexcept {
+  take = Take::None;
+  // Laid out past it by something else (a measured frame, a frame somebody waited for, an
+  // arrival's first bound): what waited was asked of runs that are gone.
+  if (pending_ != 0 && from_ != held) clear();
+  // The newest answer stands; a frame that read back a drop always answers (`grow_to`), and its
+  // answer replaces a waiting shrink.
+  if (dropped || asked != held) {
+    pending_ = asked;
+    from_ = held;
+  }
+  if (pending_ == 0 || pending_ == held) {
+    clear();
+    return held;
+  }
+  if (dropped) {
+    take = Take::Drop;
+  } else if (busy) {
+    take = Take::Busy;
+  } else if (waited_ >= window) {
+    take = waited_ > 0 ? Take::Late : Take::Unwaited;  // a window of 0: the rule before
+  } else {
+    ++waited_;
+    return held;
+  }
+  const u32 next = pending_;
+  clear();
+  return next;
+}
+
 }  // namespace engine::renderer

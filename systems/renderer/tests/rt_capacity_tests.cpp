@@ -587,6 +587,100 @@ TEST_CASE("rt capacity: a give-back stands until the caller has resized") {
   CHECK(policy.peak(t) == 12288);  // the guess is not remembered
 }
 
+// F45 (rt_capacity.h, `StepDeferral`; renderer.md, "The frame loop allocates nothing"): a step of
+// the visible list's runs asked with no run dropped waits, at most the window, for a busy frame; a
+// drop takes it at once; the newest answer stands and a later frame asking nothing keeps it; runs
+// laid out past it by something else forget it; a window of 0 is the rule before. Each part fails
+// a deferral written another way: one that never waits, one that waits past the window, one that
+// takes a waiting shrink on a drop, one that forgets a shrink the policy asked for once.
+TEST_CASE("runs' step: headroom waits for a busy frame, at most the window, and a drop does not") {
+  using Take = StepDeferral::Take;
+  // The window the renderer derives: the policy's projection (4 frames) less the read-back's two.
+  constexpr u32 k_window = StepDeferral::window_for(4, 2);
+  static_assert(k_window == 2);
+  static_assert(StepDeferral::window_for(0, 2) == 0);  // no projection: the rule before
+  static_assert(StepDeferral::window_for(2, 2) == 0);
+  constexpr u32 k_held = 65536;
+  constexpr u32 k_grown = 131072;
+  Take take = Take::None;
+  {
+    // Nothing asked: nothing waits.
+    StepDeferral d;
+    CHECK(d.step(k_held, k_held, false, false, k_window, take) == k_held);
+    CHECK(take == Take::None);
+    CHECK_FALSE(d.waiting());
+  }
+  {
+    // A growth with no busy frame waits the window, then is taken on the frame after it.
+    StepDeferral d;
+    for (u32 f = 0; f < k_window; ++f) {
+      CHECK(d.step(k_grown, k_held, false, false, k_window, take) == k_held);
+      CHECK(take == Take::None);
+      CHECK(d.waiting());
+      CHECK(d.waited() == f + 1);
+    }
+    CHECK(d.step(k_grown, k_held, false, false, k_window, take) == k_grown);
+    CHECK(take == Take::Late);
+    CHECK_FALSE(d.waiting());
+  }
+  {
+    // A busy frame inside the window takes it, and the frames before it laid nothing out.
+    StepDeferral d;
+    CHECK(d.step(k_grown, k_held, false, false, k_window, take) == k_held);
+    CHECK(d.step(k_grown, k_held, false, true, k_window, take) == k_grown);
+    CHECK(take == Take::Busy);
+    CHECK_FALSE(d.waiting());
+  }
+  {
+    // A busy frame takes a step asked on it at once.
+    StepDeferral d;
+    CHECK(d.step(k_grown, k_held, false, true, k_window, take) == k_grown);
+    CHECK(take == Take::Busy);
+  }
+  {
+    // A frame that read back a drop takes the policy's answer at once, and that answer replaces a
+    // waiting shrink even when it is the capacity held (a growth at the limit): no shrink on a
+    // drop.
+    StepDeferral d;
+    CHECK(d.step(k_held, k_grown, false, false, k_window, take) == k_grown);  // a shrink waits
+    CHECK(d.waiting());
+    CHECK(d.step(k_grown, k_grown, true, false, k_window, take) == k_grown);
+    CHECK(take == Take::None);
+    CHECK_FALSE(d.waiting());
+    CHECK(d.step(k_grown + 65536, k_grown, true, false, k_window, take) == k_grown + 65536);
+    CHECK(take == Take::Drop);
+  }
+  {
+    // A shrink is asked once (the policy's window then starts again): frames that ask nothing
+    // after it keep it, and the newest answer replaces it.
+    constexpr u32 k_large = 262144;
+    StepDeferral d;
+    CHECK(d.step(k_held, k_large, false, false, k_window, take) == k_large);
+    CHECK(d.step(k_large, k_large, false, false, k_window, take) == k_large);
+    CHECK(d.pending() == k_held);
+    CHECK(d.step(k_grown, k_large, false, true, k_window, take) == k_grown);  // not the shrink
+    CHECK(take == Take::Busy);
+    CHECK_FALSE(d.waiting());
+  }
+  {
+    // The runs laid out by something else while a step waited (a measured frame, a frame somebody
+    // waited for): the step was asked of runs that are gone.
+    constexpr u32 k_measured = k_grown + 65536;
+    StepDeferral d;
+    CHECK(d.step(k_grown, k_held, false, false, k_window, take) == k_held);
+    CHECK(d.step(k_measured, k_measured, false, true, k_window, take) == k_measured);
+    CHECK(take == Take::None);
+    CHECK_FALSE(d.waiting());
+  }
+  {
+    // A window of 0 is the rule before: every step at once.
+    StepDeferral d;
+    CHECK(d.step(k_grown, k_held, false, false, 0, take) == k_grown);
+    CHECK(take == Take::Unwaited);
+    CHECK_FALSE(d.waiting());
+  }
+}
+
 TEST_CASE("rt capacity: removing the last untraced tile restores the frame estimate") {
   gfx::Device device;
   std::string error;

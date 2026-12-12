@@ -11,9 +11,12 @@
 // gives the rest back within seconds.
 
 #include <core/log/log.h>
+#include <core/memory/memory.h>
 #include <core/time/time.h>
 #include <domain/gfx/frame.h>
+#include <domain/gfx/resources.h>
 #include <foundation/tunables/tunables.h>
+#include <systems/renderer/flythrough.h>
 #include <systems/renderer/scene_renderer.h>
 
 #include <algorithm>
@@ -141,11 +144,41 @@ void SceneRenderer::step_runs(i64 now_ns) {
   // it turned away; such a frame grows at once, past the window.
   const u32 dropped = stats_.run_drops + stats_.cascade_run_drops;
   const u32 wanted = stats_.run_high + dropped;
-  const u32 next =
+  const u32 asked =
       dropped != 0 ? run_policy_.grow_to(wanted, now) : run_policy_.observe(wanted, now);
   const u32 held = scene.run_capacity();
+  // **A step that is headroom waits for a frame that allocates anyway** (F45; rt_capacity.h,
+  // `StepDeferral`; renderer.md, "The frame loop allocates nothing"). Its three buffers on a frame
+  // that made nothing else were the one allocating frame with nothing arrived in a meadow walk's
+  // first flight (F43); a frame is busy when its host's turn and this `begin_frame` have already
+  // counted an allocation or a buffer since the last submission ended (the flight's count, less its
+  // bookkeeping) or a hand-over left the tables to write, which makes the frame an arrival in its
+  // record (`table_slots`). **The window is what the policy's projection still covers**
+  // (`StepDeferral::window_for`): its `slope_frames` less the frames the read-back is late, 2 at 4
+  // and two in flight, so every frame a wait keeps at the old runs is one a steady rise leaves
+  // under four fifths of them; only a jump (an arrival's) overfills one, and it drops today as well
+  // while the read-back catches up. A frame that dropped takes its step at once, as before.
+  const u64 allocations = mem::allocations_on_thread() - FlightBookkeeping::allocations_left_out();
+  const u64 buffers = gfx::buffers_created_on_thread() - FlightBookkeeping::buffers_left_out();
+  const bool busy = allocations != run_mark_allocations_ || buffers != run_mark_buffers_ ||
+                    scene.tables_pending();
+  const bool was_waiting = run_deferral_.waiting();
+  StepDeferral::Take take = StepDeferral::Take::None;
+  const u32 window =
+      StepDeferral::window_for(run_policy_.config().slope_frames, frames_in_flight());
+  const u32 next = run_deferral_.step(asked, held, dropped != 0, busy, window, take);
+  if (run_deferral_.waiting() && !was_waiting) ++stats_.run_deferred;
+  if (take == StepDeferral::Take::Late) ++stats_.run_deferred_late;
   if (next == held) return;
   (void)resize_runs(next, now);
+}
+
+// The frame's start for `step_runs` (F45): the frame thread's count as a flight takes it, at the
+// end of the last submission, so that what a host's turn and `begin_frame` add before the step is
+// read as this frame's.
+void SceneRenderer::mark_run_frame() noexcept {
+  run_mark_allocations_ = mem::allocations_on_thread() - FlightBookkeeping::allocations_left_out();
+  run_mark_buffers_ = gfx::buffers_created_on_thread() - FlightBookkeeping::buffers_left_out();
 }
 
 // The runs laid out at `capacity`, swapped in beside the frames in flight: everything they size —
@@ -157,7 +190,10 @@ bool SceneRenderer::resize_runs(u32 capacity, f64 now) {
   GpuScene& scene = *scene_;
   const u32 held = scene.run_capacity();
   std::string error;
-  Vector<gfx::BufferResource> retired;
+  // A member reserved at four when the renderer was made, the most `fit_runs` retires: a local
+  // list here was the step's one allocation (F43's debug flight, F45).
+  Vector<gfx::BufferResource>& retired = runs_retired_;
+  retired.clear();
   if (!scene.fit_runs(capacity, &retired, &error)) {
     ++stats_.run_refusals;
     ENGINE_LOG_WARN(log_renderer, "the visible list's runs could not be laid out again",
@@ -168,6 +204,8 @@ bool SceneRenderer::resize_runs(u32 capacity, f64 now) {
   }
   for (const gfx::BufferResource& buffer : retired)
     frames_.defer_destroy(buffer);
+  retired.clear();
+  run_deferral_.clear();  // laid out: nothing waits (`step_runs`)
   const u32 dropped = stats_.run_drops + stats_.cascade_run_drops;
   const u32 limit = scene.pair_stride();
   if (run_policy_set_) run_policy_.resized(scene.run_capacity(), now);
