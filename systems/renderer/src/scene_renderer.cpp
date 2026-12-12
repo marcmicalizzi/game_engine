@@ -1626,7 +1626,8 @@ bool SceneRenderer::create_pipelines(std::string* error, bool take_early) {
   // (scene_pipeline_list.h).
   const ResolvePipelineChoice resolve_choice =
       resolve_pipeline_choice(pipeline_facts(), resolved_.shadows, resolve_diagnose_);
-  const gfx::Shader* resolve = hiz != nullptr ? shaders_.get(resolve_choice.module, error) : nullptr;
+  const gfx::Shader* resolve =
+      hiz != nullptr ? shaders_.get(resolve_choice.module, error) : nullptr;
   if (resolve == nullptr || vertex == nullptr) return false;
   gfx::BindlessSet& bindless = scene_->bindless();
   if (resolved_.deform_pass) {

@@ -74,14 +74,15 @@ struct ScenePipelineOptions {
   // A frame pass the load registers, or an overlay's UI layer: the resolve's linear-format twin,
   // the encode, and the classes' linear twins (`SceneRenderer::linear_wanted`).
   bool frame_passes = false;
-  bool exposure = false;          // the eye's adaptation (`exposure_options_from_tunables`)
-  bool texture_feedback = false;  // `TextureFeedback::path_wanted` names a file
+  bool exposure = false;           // the eye's adaptation (`exposure_options_from_tunables`)
+  bool texture_feedback = false;   // `TextureFeedback::path_wanted` names a file
   bool texture_residency = false;  // the scene's textures have a ceiling (`texture_residency_run`)
   bool accumulation = false;       // the engine's own accumulation (`Accumulation` not off)
 };
 
 // One pipeline as the device's timings name it (`gfx::PipelineCreation`): the module's name, two
-// joined by '+' when a graphics pipeline's stages come from two, and the entry points joined by '/'.
+// joined by '+' when a graphics pipeline's stages come from two, and the entry points joined by
+// '/'.
 struct ScenePipeline {
   std::string shader;
   std::string entry;

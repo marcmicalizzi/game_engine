@@ -1235,9 +1235,9 @@ class SceneRenderer {
   bool poll_shaders(Vector<std::string>& changed, std::string* error = nullptr);
 
   // **The scene's pipelines as one list** (R377; scene_pipeline_list.h; renderer.md, "Where
-  // pipelines are created"): the facts this renderer's GPU scene declares, and the list those facts,
-  // its resolved settings and the settings read at its load give. What a case holds the device's
-  // creations equal to; nothing reads it on the frame's path.
+  // pipelines are created"): the facts this renderer's GPU scene declares, and the list those
+  // facts, its resolved settings and the settings read at its load give. What a case holds the
+  // device's creations equal to; nothing reads it on the frame's path.
   ScenePipelineFacts pipeline_facts() const;
   Vector<ScenePipeline> pipeline_list() const;
 

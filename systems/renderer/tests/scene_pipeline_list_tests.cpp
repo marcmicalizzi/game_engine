@@ -115,16 +115,16 @@ TEST_CASE("renderer: the resolve is chosen in one place") {
   CHECK(std::string(plain.module) == "visibility_resolve");
   CHECK(std::string(resolve_pipeline_choice(facts, true, 0).module) == "visibility_resolve_rt");
   facts.water = true;
-  CHECK(std::string(resolve_pipeline_choice(facts, true, 0).module) == "visibility_resolve_rt_water");
+  CHECK(std::string(resolve_pipeline_choice(facts, true, 0).module) ==
+        "visibility_resolve_rt_water");
   // A specialization fact moves the word and not the module.
   ScenePipelineFacts foliage;
   foliage.foliage = true;
   const ResolvePipelineChoice leaf = resolve_pipeline_choice(foliage, false, 0);
   CHECK(std::string(leaf.module) == "visibility_resolve");
-  const bool same_word =
-      leaf.specialization.count == plain.specialization.count &&
-      std::memcmp(leaf.specialization.values, plain.specialization.values,
-                  sizeof(u32) * plain.specialization.count) == 0;
+  const bool same_word = leaf.specialization.count == plain.specialization.count &&
+                         std::memcmp(leaf.specialization.values, plain.specialization.values,
+                                     sizeof(u32) * plain.specialization.count) == 0;
   CHECK_FALSE(same_word);
 }
 
@@ -194,9 +194,9 @@ TEST_CASE("renderer: a load creates its pipeline list, and none after the first 
   // A frame pass registered now is a late creation, counted by exactly what it adds to the list.
   const usize listed_before = listed.size();
   int user = 0;
-  REQUIRE_MESSAGE(renderer.add_frame_pass(FramePassStage::AfterResolve, &nothing, &user, "nothing",
-                                          &error),
-                  error);
+  REQUIRE_MESSAGE(
+      renderer.add_frame_pass(FramePassStage::AfterResolve, &nothing, &user, "nothing", &error),
+      error);
   const Vector<ScenePipeline> grown = renderer.pipeline_list();
   REQUIRE(grown.size() > listed_before);
   const gfx::PipelineLateCounts late = gfx::pipeline_late_counts(device);

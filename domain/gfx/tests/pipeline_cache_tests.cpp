@@ -914,8 +914,8 @@ TEST_CASE("shader salt: one debug instruction, every other word kept, new bytes 
   u32 at = 5;
   while (at < words.size()) {
     const u32 op = words[at] & 0xffffu;
-    const bool mode = op == 17u || op == 10u || op == 11u || op == 14u || op == 15u || op == 16u ||
-                      op == 331u;
+    const bool mode =
+        op == 17u || op == 10u || op == 11u || op == 14u || op == 15u || op == 16u || op == 331u;
     if (!mode) break;
     at += words[at] >> 16;
   }
@@ -938,8 +938,8 @@ TEST_CASE("shader salt: one debug instruction, every other word kept, new bytes 
   CHECK_FALSE(gfx::salt_spirv(std::span<const u32>(words.data(), 3), "one", refused, &error));
   Vector<u32> overrun = words;
   overrun[5] = (0xffffu << 16) | (overrun[5] & 0xffffu);
-  CHECK_FALSE(gfx::salt_spirv(std::span<const u32>(overrun.data(), overrun.size()), "one",
-                              refused, &error));
+  CHECK_FALSE(gfx::salt_spirv(std::span<const u32>(overrun.data(), overrun.size()), "one", refused,
+                              &error));
 }
 
 namespace {

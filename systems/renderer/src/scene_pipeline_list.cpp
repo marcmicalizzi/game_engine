@@ -3,12 +3,11 @@
 // sky's, the overlay's, the frame passes' and `create_motion`'s) read off the same facts and
 // settings; the renderer's case holds the device's creations equal to it on scenes that reach each
 // branch, so a pipeline added there and not here fails a case rather than a frame.
-#include <systems/renderer/scene_pipeline_list.h>
-
 #include "resolve_classes.h"
 
 #include <domain/gfx/resolve_classes.h>
 #include <domain/gfx/visibility_resolve.h>
+#include <systems/renderer/scene_pipeline_list.h>
 
 #include <string>
 #include <utility>
@@ -30,10 +29,10 @@ ResolvePipelineChoice resolve_pipeline_choice(const ScenePipelineFacts& facts, b
                                               u32 diagnose) noexcept {
   ResolvePipelineChoice out;
   out.module = resolve_module_name(shadows, facts.water, facts.terrain, facts.stochastic);
-  out.specialization = resolve_diagnosed(
-      resolve_specialization(facts.foliage, facts.light_cap, facts.specular, facts.reflect,
-                             facts.transmit, facts.projection),
-      diagnose);
+  out.specialization =
+      resolve_diagnosed(resolve_specialization(facts.foliage, facts.light_cap, facts.specular,
+                                               facts.reflect, facts.transmit, facts.projection),
+                        diagnose);
   return out;
 }
 
@@ -136,7 +135,8 @@ Vector<ScenePipeline> scene_pipeline_list(const ScenePipelineFacts& facts,
   }
   // What every renderer makes: the picture's vertex draw, the software rasterizer, the fold, the
   // cull pass's entries and the Hi-Z.
-  add(out, vertex, indexed ? "vs_cluster_indexed/fs_visibility_indexed" : "vs_cluster/fs_visibility");
+  add(out, vertex,
+      indexed ? "vs_cluster_indexed/fs_visibility_indexed" : "vs_cluster/fs_visibility");
   add(out, "cluster_sw_raster", "sw_raster_main");
   add(out, "fold_args", "fold_args_main");
   add(out, "cluster_cull", indexed ? "cull_vertex_main" : "cull_main");
@@ -150,12 +150,13 @@ Vector<ScenePipeline> scene_pipeline_list(const ScenePipelineFacts& facts,
   add(out, "hiz_build", "hiz_build_main");
   // The resolve: the one draw (made early on its worker or here), the class split's pipelines
   // (R151), and with a frame pass the same at the linear format, with the encode.
-  const ResolvePipelineChoice resolve = resolve_pipeline_choice(facts, resolved.shadows,
-                                                                options.diagnose);
+  const ResolvePipelineChoice resolve =
+      resolve_pipeline_choice(facts, resolved.shadows, options.diagnose);
   const ResolveClassMode mode = resolve_class_mode_for(options.classes, facts.masked);
   if (resolve_one_draw_built(mode) || direct) add(out, resolve.module, "vs_fullscreen/fs_resolve");
   if (mode != ResolveClassMode::Off && !direct) {
-    add(out, facts.water ? "resolve_classify_water" : "resolve_classify", "vs_classify/fs_classify");
+    add(out, facts.water ? "resolve_classify_water" : "resolve_classify",
+        "vs_classify/fs_classify");
     const char* plain =
         facts.water && mode != ResolveClassMode::Draws
             ? resolve_module_name(resolved.shadows, false, facts.terrain, facts.stochastic)

@@ -59,7 +59,7 @@ void append_entry(std::string& out, const std::string& entry, bool present) {
   out += entry;
 }
 
-// `PipelineReloadScope`s open on this thread (R377): a reload is the act of the thread that does it.
+// `PipelineReloadScope`s open on this thread (R377): a reload is the act of its own thread.
 thread_local u32 t_reload_depth = 0;
 
 }  // namespace
