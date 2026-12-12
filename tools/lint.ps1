@@ -219,6 +219,9 @@ $rules = @(
 
 $violations = New-Object System.Collections.Generic.List[string]
 $pending = New-Object System.Collections.Generic.List[string]
+# Which rule's Pending entries still have a hit (roadmap T248, T15): an entry with none is refused
+# after the scan, below, so a list only shrinks.
+$pendingHits = @{}
 $scanned = 0
 
 # A path is inside one of a rule's allowed roots. Compared on the repository-relative path with
@@ -283,6 +286,9 @@ foreach ($dir in $scanRoots) {
           $report = "{0}:{1}: [{2}] {3}`n    {4}" -f $rel, ($i + 1), $rule.Name, $message, $line.Trim()
           if ($rule.Pending -and (Test-AllowedPath $rel $rule.Pending)) {
             $pending.Add($report)
+            foreach ($entry in $rule.Pending) {
+              if (Test-AllowedPath $rel @($entry)) { $pendingHits["$($rule.Name)|$entry"] = $true }
+            }
           } else {
             $violations.Add($report)
           }
@@ -619,6 +625,26 @@ if (Test-Path -LiteralPath $toolsDir) {
         continue
       }
       $violations.Add(("{0}:{1}: [culture-format] {2}`n    {3}" -f $rel, ($i + 1), $cultureMessage, $lines[$i].Trim()))
+    }
+  }
+}
+
+# A Pending list must not rot (roadmap T248, T15; the exemption lists hold the same line). An
+# entry whose file is there and in which its rule finds nothing any more is refused: the file was
+# mended, and the entry would hide its next fault. An entry whose file is gone is refused too, but
+# only on the repository the lists are written for (the default root): a tree under -Root (the
+# fixtures tools/lint.Tests.ps1 builds) holds none of the listed files, and a missing file there
+# says nothing about the list.
+$ownRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..')).TrimEnd('\', '/')
+$checkGone = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/') -eq $ownRoot
+foreach ($rule in $rules) {
+  foreach ($entry in @($rule.Pending)) {
+    if (-not $entry -or $pendingHits.ContainsKey("$($rule.Name)|$entry")) { continue }
+    $there = Test-Path -LiteralPath (Join-Path $Root $entry)
+    if ($there) {
+      $violations.Add(("{0}: [{1}] is on the rule's Pending list and the rule finds nothing in it any more: take it off the list in tools/lint.ps1" -f $entry, $rule.Name))
+    } elseif ($checkGone) {
+      $violations.Add(("{0}: [{1}] is on the rule's Pending list and is not in the tree: take it off the list in tools/lint.ps1" -f $entry, $rule.Name))
     }
   }
 }

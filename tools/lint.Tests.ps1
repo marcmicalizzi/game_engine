@@ -726,6 +726,22 @@ void release(Body* b) { if (b->drop() == 0) delete b; }  // engine-lint: allow-r
   Test-That 'a raw new in a file on the Pending list is reported as known and does not fail' {
     $result.Code -eq 0 -and $result.Out.Contains('known violation') -and $result.Out.Contains('domain/nav/src/crowd.cpp:3: [raw-new]')
   }
+
+  # A Pending list only shrinks: an entry whose file the rule finds nothing in any more is refused,
+  # and on the repository the lists are written for (a copy of the lint run with its own root), an
+  # entry whose file is gone.
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/nav/src/crowd.cpp' "#include <memory>`nnamespace engine::nav {`nstruct Impl {};`nstd::unique_ptr<Impl> make() { return std::make_unique<Impl>(); }`n}`n"
+  Test-Reports 'a raw-new Pending entry whose file is mended is refused' $root 'domain/nav/src/crowd.cpp: [raw-new] is on the rule''s Pending list and the rule finds nothing in it any more'
+
+  $root = New-Fixture
+  New-Item -ItemType Directory -Force -Path (Join-Path $root 'tools') | Out-Null
+  Copy-Item -LiteralPath $lint -Destination (Join-Path $root 'tools/lint.ps1')
+  $out = (& (Join-Path $root 'tools/lint.ps1') *>&1 | Out-String)
+  $code = $LASTEXITCODE
+  Test-That 'on its own root, a raw-new Pending entry whose file is gone is refused' {
+    $code -eq 1 -and $out.Contains('domain/audio/src/backend.cpp: [raw-new] is on the rule''s Pending list and is not in the tree')
+  }
 } finally {
   foreach ($r in $roots) {
     if ($KeepTemp) {
