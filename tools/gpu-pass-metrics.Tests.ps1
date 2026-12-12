@@ -26,7 +26,16 @@
     -SampleAt (the default, start, included); the tie tied, shifted, refused past -MaxSkewMs, and
     "not checked" with its tables marked when nothing falls within reach (never "tied"); each
     label's instants by the zone they were dealt to; records with no zones named as recorded
-    without renderer.frame.zones; and the names `record` scrubs from the capture's environment.
+    without renderer.frame.zones; and the names `record` scrubs from the capture's environment;
+  - both forms of the records' zones (R289): FrameGpu version 4's (name indices into the file's
+    table, built from a record outside the window, and whole nanoseconds) read zone for zone as
+    version 3's; two files joined start a second table (segments); a file cut from its names refuses.
+  - what a read costs (T287): its last line and -ZonesJson's `reduction`, by phase, counted against
+    the export; the export's C# reader over rows at each of its rules' edges, keeping only what the
+    join reads whatever else the export holds; instants built by time, not file order; `nsys stats`
+    only under -Stats; record's seconds after the flight kept in state.txt. New-Starts makes the
+    fixture at any size (-FrameCount, -Filler, -Noise, -ExtraLabels), which is how bench.md's
+    "What a read costs" was timed.
 
       pwsh tools/gpu-pass-metrics.Tests.ps1 [-KeepTemp]
 #>
@@ -199,9 +208,17 @@ try {
   # -Inst (T341, with -Top): the GCC's instruction columns as two forest captures of 2026-12-10
   # exported them: requests 20 % (cull, trace, between) and 40 % (resolve, accumulate), misses 2 and
   # 10 %, the GB/s forms 100 times the shares (so the miss share is 10 % and 25 %), constant hit 90.
-  function New-Starts([string]$name, [double]$Skew = 0, [switch]$Uncalibrated, [switch]$Labels, [switch]$Top, [switch]$Inst) {
+  # The size (T287): -FrameCount frames of the same four zones (3 by default, the cases' fixture byte for
+  # byte), -Filler more rates sampled at every instant (`Filler Rate <i>`, valued i: a real general set
+  # samples 29 rates where the cases read 9), -Noise rows a instant of a table the reader does not read
+  # (`VULKAN_API`, its columns a stand-in: the bulk of a real labelled export is neither metrics nor
+  # labels), and -ExtraLabels labels a frame inside the cull zone (`extra.<i>`, the labelled capture's
+  # other passes). The timings of bench.md's "What a read costs" are of these.
+  function New-Starts([string]$name, [double]$Skew = 0, [switch]$Uncalibrated, [switch]$Labels, [switch]$Top, [switch]$Inst,
+                      [int]$FrameCount = 3, [int]$Filler = 0, [int]$Noise = 0, [int]$ExtraLabels = 0, [switch]$Version4) {
     $d = Join-Path $root $name; New-Item -ItemType Directory -Force $d | Out-Null
     $S = 5000000000000
+    $last = 20 * $FrameCount
     $rows = [System.Collections.Generic.List[string]]::new()
     $rows.Add(('{{"localTime":"2026-11-30T14:40:00","systemClockNs":{0},"table":"TARGET_INFO_SESSION_START_TIME","utcEpochNs":1,"utcTime":"2026-11-30T19:40:00"}}' -f $S))
     $setNames = if ($Top) { [ordered]@{ 8 = 'SM Issue Stage Throughput [Throughput %]'; 10 = 'Vertex/Tess/Geometry Warps [Occupancy %]'; 13 = 'Pixel Warps [Occupancy %]'
@@ -214,35 +231,58 @@ try {
       $setNames.Add(43, 'GCC Inst Miss Bandwidth [GB/s]'); $setNames.Add(44, 'GCC Constant Hit-Rate [Ratio %]') }
     foreach ($kv in $setNames.GetEnumerator()) { $rows.Add(('{{"metricId":{0},"metricName":"{1}","sourceId":{2},"table":"TARGET_INFO_GPU_METRICS","typeId":{2},"typeName":""}}' -f $kv.Key, $kv.Value, $type)) }
     $rows.Add('{"metricId":6,"metricName":"GR Active [Throughput %]","sourceId":281479271677952,"table":"TARGET_INFO_GPU_METRICS","typeId":281479271677952,"typeName":""}')
-    for ($k = 0; $k -le 60; $k++) {
+    for ($i = 0; $i -lt $Filler; $i++) { $rows.Add(('{{"metricId":{0},"metricName":"Filler Rate {1} [Throughput %]","sourceId":{2},"table":"TARGET_INFO_GPU_METRICS","typeId":{2},"typeName":""}}' -f (100 + $i), $i, $type)) }
+    for ($k = 0; $k -le $last; $k++) {
       $t = 1100000 + 500000 * ($k + 1); $l = $k % 20
       # issue, pixel, compute, GR active, the L1's local-and-global stage by zone: cull, trace, resolve, accumulate, between.
-      $v = if ($k -eq 60) { @(1, 0, 0, 5, 1) } elseif ($l -lt 2) { @(11, 0, 20, 81, 5) } elseif ($l -lt 6) { @(12, 0, 50, 82, 7) } elseif ($l -lt 16) { @(15, 20, 0, 83, 40) } elseif ($l -lt 19) { @(44, 0, 30, 84, 20) } else { @(1, 0, 0, 5, 1) }
+      $v = if ($k -eq $last) { @(1, 0, 0, 5, 1) } elseif ($l -lt 2) { @(11, 0, 20, 81, 5) } elseif ($l -lt 6) { @(12, 0, 50, 82, 7) } elseif ($l -lt 16) { @(15, 20, 0, 83, 40) } elseif ($l -lt 19) { @(44, 0, 30, 84, 20) } else { @(1, 0, 0, 5, 1) }
       $values = @(@(6, $v[3]), @(7, 90), @(8, $v[0]), @(10, 0), @(13, $v[1]), @(16, $v[2]), @(19, 4), @(20, 2))
       if ($Top) {
         $values = @($values | Where-Object { $_[0] -ne 7 }) + @(@(17, 3), @(30, $v[4]), @(31, (2 * $v[4])), @(32, 1), @(33, 90), @(34, 85),
-          @(35, $(if ($l -ge 2 -and $l -lt 6 -and $k -lt 60) { 60 } else { 0 })), @(36, $(if ($l -ge 6 -and $l -lt 16 -and $k -lt 60) { 50 } else { 0 })))
+          @(35, $(if ($l -ge 2 -and $l -lt 6 -and $k -lt $last) { 60 } else { 0 })), @(36, $(if ($l -ge 6 -and $l -lt 16 -and $k -lt $last) { 50 } else { 0 })))
       }
       if ($Inst) {
-        $big = $l -ge 6 -and $l -lt 19 -and $k -lt 60; $q = if ($big) { 40 } else { 20 }; $m = if ($big) { 10 } else { 2 }
+        $big = $l -ge 6 -and $l -lt 19 -and $k -lt $last; $q = if ($big) { 40 } else { 20 }; $m = if ($big) { 10 } else { 2 }
         $values = @($values) + @(@(40, $q), @(41, (100 * $q)), @(42, $m), @(43, (100 * $m)), @(44, 90))
       }
+      for ($i = 0; $i -lt $Filler; $i++) { $values += , @((100 + $i), $i) }
       foreach ($m in $values) {
         $rows.Add(('{{"metricId":{0},"rawTimestamp":{1},"table":"GPU_METRICS","timestamp":{1},"typeId":{2},"value":{3}.0}}' -f $m[0], $t, $type, $m[1]))
+      }
+      for ($i = 0; $i -lt $Noise; $i++) {
+        $rows.Add(('{{"callchainId":null,"correlationId":{0},"end":{1},"eventClass":34,"globalTid":281479271677952,"nameId":{2},"returnValue":0,"start":{3},"table":"VULKAN_API"}}' -f ($k * 100 + $i), ($t + 2000), (900 + $i), $t))
       }
     }
     if ($Labels) {
       $rows.Add('{"id":501,"table":"StringIds","value":"resolve"}'); $rows.Add('{"id":502,"table":"StringIds","value":"trace"}')
-      for ($f = 0; $f -lt 3; $f++) {
+      for ($i = 0; $i -lt $ExtraLabels; $i++) { $rows.Add(('{{"id":{0},"table":"StringIds","value":"extra.{1}"}}' -f (600 + $i), $i)) }
+      for ($f = 0; $f -lt $FrameCount; $f++) {
         $b = 1000000 + 10000000 * $f
         $rows.Add(('{{"end":{0},"globalPid":1,"start":{1},"table":"VULKAN_WORKLOAD","textId":501}}' -f ($b + 8000000), ($b + 3000000)))
         $rows.Add(('{{"end":{0},"globalPid":1,"start":{1},"table":"VULKAN_WORKLOAD","textId":502}}' -f ($b + 3000000), ($b + 1000000)))
+        for ($i = 0; $i -lt $ExtraLabels; $i++) {
+          # (`$at`, not `$s`: PowerShell's names are case-blind, and `$S` is the session's clock.)
+          $at = $b + [long](1000000 * $i / $ExtraLabels); $rows.Add(('{{"end":{0},"globalPid":1,"start":{1},"table":"VULKAN_WORKLOAD","textId":{2}}}' -f ($at + [long](1000000 / $ExtraLabels)), $at, (600 + $i)))
+        }
       }
     }
     [System.IO.File]::WriteAllLines((Join-Path $d 'profile.jsonl'), $rows)
-    $recs = for ($f = 0; $f -lt 3; $f++) {
+    $recs = for ($f = 0; $f -lt $FrameCount; $f++) {
       $first = if ($Uncalibrated) { 0 } else { $S + 1000000 + 10000000 * $f + [long]($Skew * 1e6) }
-      ('{{"frame":{0},"gpu_ms":{{"cull":1.0,"trace":2.0,"resolve":5.0,"total":9.5}},"gpu_frame":{{"span_ms":10.0,"idle_ms":0.0,"first_ns":{1},"zones":[{{"name":"cull","start_ms":0.0,"ms":1.0}},{{"name":"trace","start_ms":1.0,"ms":2.0}},{{"name":"resolve","start_ms":3.0,"ms":5.0}},{{"name":"accumulate","start_ms":8.0,"ms":1.5}}]}}}}' -f $f, $first)
+      if ($Version4) {
+        # FrameGpu version 4 (R289): the same zones as name indices, starts and lengths in whole
+        # nanoseconds (version 4 has no `zones`). The names joined the file's table in a
+        # record before these (below), so these add none and the table is in another order.
+        ('{{"frame":{0},"gpu_ms":{{"cull":1.0,"trace":2.0,"resolve":5.0,"total":9.5}},"gpu_frame":{{"span_ms":10.0,"idle_ms":0.0,"first_ns":{1},"zones_ns":{{"added":[],"name":[3,1,0,2],"start_ns":[0,1000000,3000000,8000000],"ns":[1000000,2000000,5000000,1500000],"dropped":0}}}}}}' -f $f, $first)
+      } else {
+        ('{{"frame":{0},"gpu_ms":{{"cull":1.0,"trace":2.0,"resolve":5.0,"total":9.5}},"gpu_frame":{{"span_ms":10.0,"idle_ms":0.0,"first_ns":{1},"zones":[{{"name":"cull","start_ms":0.0,"ms":1.0}},{{"name":"trace","start_ms":1.0,"ms":2.0}},{{"name":"resolve","start_ms":3.0,"ms":5.0}},{{"name":"accumulate","start_ms":8.0,"ms":1.5}}]}}}}' -f $f, $first)
+      }
+    }
+    if ($Version4) {
+      # The file's first record, a second before the capture and so outside the read's window: its
+      # names still join the table, and the three records the read takes name their zones by it.
+      $early = if ($Uncalibrated) { 0 } else { $S - 1000000000 }
+      $recs = @(('{{"frame":0,"repeat":0,"gpu_ms":{{"resolve":5.0,"total":5.0}},"gpu_frame":{{"span_ms":10.0,"idle_ms":0.0,"first_ns":{0},"zones_ns":{{"added":["resolve","trace","accumulate","cull"],"name":[0],"start_ns":[3000000],"ns":[5000000],"dropped":0}}}}}}' -f $early)) + @($recs)
     }
     [System.IO.File]::WriteAllLines((Join-Path $d 'frames.jsonl'), [string[]]$recs)
     return $d
@@ -304,6 +344,40 @@ try {
   [System.IO.File]::WriteAllLines((Join-Path $nz 'frames.jsonl'), @('{"frame":0,"gpu_ms":{"resolve":5.0,"total":9.5},"gpu_frame":{"span_ms":10.0,"first_ns":5000001000000,"zones":[]}}'))
   $r = Invoke-Read $nz
   Test-That 'records without zones say they were recorded without renderer.frame.zones' { $r.code -eq 0 -and $r.text -match '1 records with a GPU block and no zones: recorded without renderer\.frame\.zones' }
+
+  # R289, the two forms through one reader: the same capture beside FrameGpu version 4's records
+  # (a name index into the file's table, whose names joined it in a record outside the window, and
+  # whole nanoseconds) reads zone for zone as version 3's file does — the gate pairs a binary
+  # against a kept one of the older version, so neither form may read differently.
+  $zoneRows = { param($res) @($res.lines | Where-Object { $_ -match '^(cull|trace|resolve|accumulate|\(between (zones|frames)\)) \| ' }) }
+  $r3 = Invoke-Read (Join-Path $root 'starts') @('-SampleAt', 'mid')
+  $r4 = Invoke-Read (New-Starts 'starts-v4' -Version4) @('-SampleAt', 'mid')
+  Test-That 'version 4 records: four carry zones, the three in the window read, the clocks tied' { $r4.code -eq 0 -and $r4.text -match '3 frames of the records fall in the capture''s window \(4 carry zones\); the clocks tied' } { $r4.lines | Select-Object -First 30 }
+  Test-That 'version 4 records: every zone''s row as version 3''s file gives it' { $a = & $zoneRows $r3; $b = & $zoneRows $r4; $a.Count -ge 6 -and ($a -join "`n") -eq ($b -join "`n") } { & $zoneRows $r4 }
+  # A version 4 file whose names never joined its table (a file cut after its first record): an
+  # index no table names is a fault (the coordinator's decision on R289): the read refuses (exit 3),
+  # says which index, and names no zone, neither with another zone's name nor with one it invents.
+  $cut = Join-Path $root 'starts-v4-cut'; New-Item -ItemType Directory -Force $cut | Out-Null
+  Copy-Item (Join-Path $root 'starts\profile.jsonl') $cut
+  [System.IO.File]::WriteAllLines((Join-Path $cut 'frames.jsonl'), [string[]]@(Get-Content -LiteralPath (Join-Path $root 'starts-v4\frames.jsonl') | Select-Object -Skip 1))
+  $cutJson = Join-Path $cut 'occupancy.json'
+  $r = Invoke-Read $cut @('-SampleAt', 'mid', '-ZonesJson', $cutJson)
+  $cutOcc = if (Test-Path $cutJson) { Get-Content -Raw $cutJson | ConvertFrom-Json } else { $null }
+  Test-That 'version 4 records cut from their names: an index no table names refuses the read (exit 3), naming it' { $r.code -eq 3 -and $r.text -match 'The read by starts refuses: the record of frame 0 names zone index 3, which the file''s table does not hold \(it holds 0 names' -and $r.text -notmatch 'not in the file''s table\)' -and @(& $zoneRows $r).Count -eq 0 } { $r.lines | Select-Object -Last 12 }
+  Test-That 'and -ZonesJson says refused, with the why and no zone' { $null -ne $cutOcc -and $cutOcc.state -eq 'refused' -and $cutOcc.why -match 'names zone index 3' -and @($cutOcc.zones).Count -eq 0 } { Get-Content -Raw $cutJson }
+  # Two version 4 files joined into one: the first a single record (outside the window) naming the
+  # zones in another order, then the whole of starts-v4's. The second file's first record adds names
+  # the table holds, so it starts a new table: every zone reads as version 3's file gives it (by the
+  # first table they would read cull as trace and trace as cull), and the read counts two tables.
+  $joined = Join-Path $root 'starts-v4-joined'; New-Item -ItemType Directory -Force $joined | Out-Null
+  Copy-Item (Join-Path $root 'starts\profile.jsonl') $joined
+  $other = '{"frame":0,"repeat":0,"gpu_ms":{"resolve":5.0,"total":5.0},"gpu_frame":{"span_ms":10.0,"idle_ms":0.0,"first_ns":4998000000000,"zones_ns":{"added":["accumulate","cull","resolve","trace"],"name":[2],"start_ns":[3000000],"ns":[5000000],"dropped":0}}}'
+  [System.IO.File]::WriteAllLines((Join-Path $joined 'frames.jsonl'), [string[]](@($other) + @(Get-Content -LiteralPath (Join-Path $root 'starts-v4\frames.jsonl'))))
+  $joinedJson = Join-Path $joined 'occupancy.json'
+  $r = Invoke-Read $joined @('-SampleAt', 'mid', '-ZonesJson', $joinedJson)
+  $joinedOcc = if (Test-Path $joinedJson) { Get-Content -Raw $joinedJson | ConvertFrom-Json } else { $null }
+  Test-That 'two version 4 files joined: a name added again starts a new table, and every zone reads as version 3''s' { $r.code -eq 0 -and (((& $zoneRows $r3) -join "`n") -eq ((& $zoneRows $r) -join "`n")) } { & $zoneRows $r }
+  Test-That 'and the read counts the two tables (segments 2), in its text and in -ZonesJson' { $r.text -match 'name their zones in 2 tables' -and $null -ne $joinedOcc -and $joinedOcc.segments -eq 2 } { Get-Content -Raw $joinedJson }
 
   # -ZonesJson (T260): the read by starts as data, the gate's recorded column. The tied capture's
   # zones, numbers as the table prints them; the records without zones and the refusal say why.
@@ -426,6 +500,104 @@ try {
         (Test-Path (Join-Path $d 'frames.jsonl')) -and (Test-Path (Join-Path $d 'occupancy.json')) -and $r.text -match 'raw files deleted: .*profile\.nsys-rep \(3 bytes\)'
     }
   }
+
+  # T287: what a read costs, said as its last line and kept in -ZonesJson as `reduction`, counted
+  # against the export itself; on a refusal and on the labelled join's way out too.
+  $sp = Join-Path $root 'starts\profile.jsonl'; $sl = [System.IO.File]::ReadAllLines($sp)
+  $zj = Join-Path $root 'starts\occupancy-t287.json'
+  $r = Invoke-Read (Join-Path $root 'starts') @('-SampleAt', 'mid', '-ZonesJson', $zj)
+  $red = (Get-Content -LiteralPath $zj -Raw | ConvertFrom-Json).reduction
+  Test-That 'the read says what it cost as its last line, and -ZonesJson keeps it by phase, counted against the export (T287)' {
+    $r.code -eq 0 -and $r.lines[-1] -like 'read: the reduction took * s (export *, stats *, parse *, instants *, records *, deal *, zone tables *, label-free *); * bytes of export, * lines, * metric rows, 61 instants' -and
+      $red.seconds -gt 0 -and $red.export_bytes -eq (Get-Item -LiteralPath $sp).Length -and $red.lines -eq $sl.Count -and
+      $red.metric_rows -eq @($sl | Where-Object { $_.Contains('"table":"GPU_METRICS"') }).Count -and $red.instants -eq 61 -and
+      (@($red.phases.PSObject.Properties.Name) -join ',') -eq 'export,stats,parse,instants,records,deal,zone tables,label-free'
+  } { $r.lines[-1]; $red | ConvertTo-Json -Depth 3 -Compress }
+  $zj = Join-Path $root 'starts-refuse\occupancy-t287.json'
+  $r = Invoke-Read (Join-Path $root 'starts-refuse') @('-ZonesJson', $zj)
+  $o = Get-Content -LiteralPath $zj -Raw | ConvertFrom-Json
+  Test-That 'a refused read keeps its cost too, its phases to where it stopped (T287)' {
+    $r.code -eq 3 -and $o.state -eq 'refused' -and $o.reduction.seconds -gt 0 -and $r.lines[-1] -like 'read: the reduction took*' -and
+      (@($o.reduction.phases.PSObject.Properties.Name) -join ',') -eq 'export,stats,parse,instants,records,tie'
+  } { $r.lines[-1] }
+  $r = Invoke-Read (Join-Path $root 'join')
+  Test-That 'the labelled join says what it cost as its last line (T287)' { $r.code -eq 0 -and $r.lines[-1] -like 'read: the reduction took * s (export *, stats *, parse *, instants *, records *, labels *); *, 140 metric rows, 20 instants' } { $r.lines[-1] }
+
+  # T287: the export's reader, the tool's own C# taken from its text, over rows at each of the loop's
+  # edges: a second session start (counted, not kept), the first metric row parsed whole (an exponent
+  # value), one earlier in time later in the file, one with no typeId (its own metric), one with a null
+  # value (counted, not kept), a label, a workload with a null textId and one with none, a row with no
+  # table, an empty line, and rows of a table nobody reads (counted, columns listed, not kept).
+  $tast = [System.Management.Automation.Language.Parser]::ParseFile($tool, [ref]$null, [ref]$null)
+  $src = $tast.FindAll({ param($a) $a -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $a.Value -match 'namespace EngineNsys' }, $true) | Select-Object -First 1
+  if (-not ('EngineNsys.ExportReader' -as [type])) { Add-Type -TypeDefinition $src.Value }
+  $edge = Join-Path $root 'reader-edges.jsonl'
+  [System.IO.File]::WriteAllLines($edge, [string[]]@(
+    '{"localTime":"2026-11-30T14:40:00","systemClockNs":7,"table":"TARGET_INFO_SESSION_START_TIME"}',
+    '{"localTime":"2026-11-30T14:40:01","systemClockNs":8,"table":"TARGET_INFO_SESSION_START_TIME"}',
+    '{"metricId":8,"metricName":"SM Issue [Throughput %]","table":"TARGET_INFO_GPU_METRICS","typeId":5}',
+    '{"metricId":8,"table":"GPU_METRICS","timestamp":200,"typeId":5,"value":1.5e1}',
+    '{"metricId":8,"table":"GPU_METRICS","timestamp":100,"typeId":5,"value":-2}',
+    '{"metricId":9,"table":"GPU_METRICS","timestamp":100,"value":3.0}',
+    '{"metricId":8,"table":"GPU_METRICS","timestamp":300,"typeId":5,"value":null}',
+    '{"id":501,"table":"StringIds","value":"resolve"}',
+    '{"end":20,"start":10,"table":"VULKAN_WORKLOAD","textId":501}',
+    '{"end":20,"start":10,"table":"VULKAN_WORKLOAD","textId":null}',
+    '{"end":20,"start":10,"table":"VULKAN_WORKLOAD"}',
+    '{"x":1}', '',
+    '{"callchainId":null,"start":1,"table":"VULKAN_API"}', '{"callchainId":null,"start":2,"table":"VULKAN_API"}'))
+  $x = [EngineNsys.ExportReader]::Read($edge)
+  $tb = @{}; foreach ($t in $x.Tables) { $tb[$t.Name] = $t }
+  Test-That 'the reader: every line counted, every table counted in order with its first row''s columns (T287)' {
+    $x.Lines -eq 15 -and (@($x.Tables | ForEach-Object Name) -join ',') -eq 'TARGET_INFO_SESSION_START_TIME,TARGET_INFO_GPU_METRICS,GPU_METRICS,StringIds,VULKAN_WORKLOAD,(untagged),VULKAN_API' -and
+      $tb['TARGET_INFO_SESSION_START_TIME'].Count -eq 2 -and $tb['VULKAN_WORKLOAD'].Count -eq 3 -and $tb['VULKAN_API'].Count -eq 2 -and
+      (@($tb['(untagged)'].Columns) -join ',') -eq 'x' -and (@($tb['VULKAN_API'].Columns) -join ',') -eq 'callchainId,start,table'
+  } { $x | ConvertTo-Json -Depth 3 -Compress }
+  Test-That 'the reader: metric rows counted, kept with a timestamp, an id and a value, in file order, keyed by type and id (T287)' {
+    $x.MetricRows -eq 4 -and (@($x.Ts) -join ',') -eq '200,100,100' -and (@($x.Vs) -join ',') -eq '15,-2,3' -and (@($x.Ms) -join ',') -eq '0,0,1' -and
+      (@($x.MetricKeys) -join ',') -eq '5/8,/9'
+  } { $x | ConvertTo-Json -Depth 3 -Compress }
+  Test-That 'the reader: a label where the textId is there and not null, the rest workloads; only the names, strings and first session start kept (T287)' {
+    $x.LabelStart.Count -eq 1 -and $x.LabelStart[0] -eq 10 -and $x.LabelEnd[0] -eq 20 -and $x.LabelText[0] -eq '501' -and $x.Workloads -eq 2 -and
+      $x.Kept.Count -eq 3 -and $x.Kept[0] -match 'systemClockNs":7' -and $x.Kept[1] -match 'TARGET_INFO_GPU_METRICS' -and $x.Kept[2] -match 'StringIds'
+  } { $x.Kept }
+  # What the reader keeps does not grow with the rows it does not read: the labelled fixture with five
+  # rows of another table an instant (305) keeps what the plain one keeps, and reads the same zones.
+  $nd = New-Starts 'starts-noise' -Labels -Noise 5
+  $xn = [EngineNsys.ExportReader]::Read((Join-Path $nd 'profile.jsonl'))
+  $r = Invoke-Read $nd @('-SampleAt', 'mid')
+  Test-That 'rows the reader does not read are counted and not kept, and change no figure (T287)' {
+    $xn.Kept.Count -eq 1 + 8 + 2 -and @($xn.Tables | Where-Object Name -eq 'VULKAN_API')[0].Count -eq 305 -and $xn.Ts.Count -eq 61 * 8 -and
+      ($r.lines | Where-Object { $_ -like 'resolve | 5.00 | 50.0% | 30 | 15 (15-15) | 20 (20-20) | 20 | 0 | 0 | 90 | 4 | 2' }).Count -eq 1 -and
+      ($r.lines | Where-Object { $_ -like 'trace | 2.00 | 20.0% | 12 | 12 (12-12) | 50 (50-50) | 0 | 50 |*' }).Count -eq 1
+  } { $r.lines | Where-Object { $_ -like 'resolve | *' -or $_ -like 'trace | *' } }
+  # The instants are built by time, not by file order: the plain fixture's metric rows in reverse.
+  $rv = Join-Path $root 'starts-reversed'; New-Item -ItemType Directory -Force $rv | Out-Null
+  Copy-Item -LiteralPath (Join-Path $root 'starts\frames.jsonl') -Destination $rv
+  $metricLines = @($sl | Where-Object { $_.Contains('"table":"GPU_METRICS"') }); [array]::Reverse($metricLines)
+  [System.IO.File]::WriteAllLines((Join-Path $rv 'profile.jsonl'), [string[]](@($sl | Where-Object { -not $_.Contains('"table":"GPU_METRICS"') }) + $metricLines))
+  $r = Invoke-Read $rv @('-SampleAt', 'mid')
+  Test-That 'metric rows in reverse order read the same zones (T287)' {
+    ($r.lines | Where-Object { $_ -like 'resolve | 5.00 | 50.0% | 30 | 15 (15-15) | 20 (20-20) | 20 | 0 | 0 | 90 | 4 | 2' }).Count -eq 1 -and
+      ($r.lines | Where-Object { $_ -like 'accumulate | 1.50 | 15.0% | 9 | 44 (44-44) |*' }).Count -eq 1
+  } { $r.lines | Where-Object { $_ -like '* | *' } | Select-Object -First 8 }
+
+  # T287: `nsys stats` (a second export, to SQLite, that nothing reads) only under -Stats. A stand-in
+  # nsys (ENGINE_NSYS) that logs its calls; the export is already there, so only stats could be asked.
+  $sd = Join-Path $root 'stats-optin'; New-Item -ItemType Directory -Force $sd | Out-Null
+  Copy-Item -LiteralPath $sp, (Join-Path $root 'starts\frames.jsonl') -Destination $sd
+  Set-Content -LiteralPath (Join-Path $sd 'profile.nsys-rep') 'raw' -NoNewline
+  $standin = Join-Path $root 'nsys-standin.ps1'
+  Set-Content -LiteralPath $standin -Value 'Add-Content -LiteralPath (Join-Path $env:ENGINE_T287_CALLS ''calls.txt'') -Value (''nsys '' + $args[0]); exit 0'
+  $savedNsys = $env:ENGINE_NSYS
+  try {
+    $env:ENGINE_NSYS = $standin; $env:ENGINE_T287_CALLS = $sd
+    $null = & pwsh -NoProfile -File $tool read -Out $sd 2>&1; $c1 = $LASTEXITCODE
+    $calls1 = @(Get-Content -LiteralPath (Join-Path $sd 'calls.txt') -ErrorAction SilentlyContinue)
+    $null = & pwsh -NoProfile -File $tool read -Out $sd -Stats 2>&1; $c2 = $LASTEXITCODE
+    $calls2 = @(Get-Content -LiteralPath (Join-Path $sd 'calls.txt') -ErrorAction SilentlyContinue)
+  } finally { $env:ENGINE_NSYS = $savedNsys; Remove-Item Env:ENGINE_T287_CALLS -ErrorAction SilentlyContinue }
+  Test-That 'a read runs no nsys stats unless -Stats asks for it (T287)' { $c1 -eq 0 -and $calls1.Count -eq 0 -and $c2 -eq 0 -and ($calls2 -join ',') -eq 'nsys stats' } { "exit $c1, $c2; calls: $($calls2 -join ', ')" }
 
   # The capture's environment: the names `record` removes before nsys starts (names only; no test
   # reads or prints a value). The function is the tool's own, taken from its text.
@@ -678,6 +850,14 @@ try {
   } { @($srcNeeds | Where-Object { -not $src.Contains($_) } | ForEach-Object { "missing from the tool: $_" }) }
 
   Test-That 'record reads the summary with it, never Get-Content -Tail (T267)' { $src = Get-Content $tool -Raw; $src -match '\(Read-LastLine -Path "\$Out\\frames\.jsonl"\)\.Line' -and $src -notmatch 'frames\.jsonl"\s+-Tail' }
+  # T287: what record does after the flight is timed from before the summary's read to after the
+  # board's power, and kept in state.txt (record flies engine-view, so the text is what a case holds).
+  Test-That 'record times its work after the flight and keeps the seconds in state.txt (T287)' {
+    $src = Get-Content $tool -Raw
+    $a = $src.IndexOf('$reduce = [Diagnostics.Stopwatch]::StartNew()'); $b = $src.IndexOf('$summaryLine = if (Test-Path "$Out\frames.jsonl")'); $c = $src.IndexOf('$power | ConvertTo-Json -Depth 4 | Set-Content "$Out\power.json"')
+    $d = $src.IndexOf('$reduced = ''reduced in {0:F1} s after the flight'); $e = $src.IndexOf('if (Test-Path "$Out\state.txt") { $reduced | Add-Content "$Out\state.txt" }')
+    $a -gt 0 -and $a -lt $b -and $b -lt $c -and $c -lt $d -and $d -lt $e
+  }
 }
 finally {
   if ($KeepTemp) { Write-Host "kept $root" } else { Remove-Item -Recurse -Force -LiteralPath $root -ErrorAction SilentlyContinue }

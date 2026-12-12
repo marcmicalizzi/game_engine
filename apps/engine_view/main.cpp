@@ -1292,7 +1292,8 @@ void take_folded(const renderer::SceneRenderer& renderer, u64& folded,
     if (classify != nullptr) view::classify_folded(stats.last, p, *classify);
     return;
   }
-  scene::FrameRecord record = renderer::frame_record(stats.last, 0, p.frame, p.time);
+  static renderer::ZoneNames zone_names;  // the session's one file names each zone once (R289)
+  scene::FrameRecord record = renderer::frame_record(stats.last, 0, p.frame, p.time, &zone_names);
   view::fill_record(p, record);  // the loop's own numbers and its sections (frame_records.h)
   if (classify != nullptr) classify->add(record);
   records.push_back(std::move(record));

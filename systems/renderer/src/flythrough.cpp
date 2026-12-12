@@ -15,6 +15,7 @@
 #include <cstring>
 #include <limits>
 #include <renderer_log.h>
+#include <span>
 #include <string>
 #include <utility>
 
@@ -122,7 +123,75 @@ const scene::PassMs* record_pass_ms(const scene::FrameRecord& record) noexcept {
   return nullptr;
 }
 
-scene::FrameRecord frame_record(const FrameStats& stats, u32 repeat, u32 frame, f64 time) {
+bool ZoneNames::index(const char* zone_name, u32 place, u8& out, Vector<std::string>& added) {
+  if (place < k_hints && static_cast<u32>(hints_[place]) < names_.size() &&
+      names_[hints_[place]] == zone_name) {
+    out = hints_[place];
+    return true;
+  }
+  u32 found = names_.size();
+  for (u32 i = 0; i < names_.size(); ++i) {
+    if (names_[i] == zone_name) {
+      found = i;
+      break;
+    }
+  }
+  if (found == names_.size()) {
+    if (names_.size() >= k_max_zone_names) return false;
+    names_.push_back(std::string(zone_name));
+    added.push_back(std::string(zone_name));
+  }
+  out = static_cast<u8>(found);
+  if (place < k_hints) hints_[place] = out;
+  return true;
+}
+
+bool ZoneNames::first_drop() noexcept {
+  const bool first = !dropped_;
+  dropped_ = true;
+  return first;
+}
+
+namespace {
+
+// A frame's timer zones as the record carries them since FrameGpu version 4 (R289): a name index
+// into `names`, the file's table, a start and a length in the timer's own whole nanoseconds. A zone
+// whose start or length is past a `u32` (4.29 s), or whose name would be the table's 257th, is left
+// out and counted, and the file's first such zone is logged: never wrapped into a wrong number.
+scene::FrameZones carry_zones(std::span<const gfx::GpuTimer::Zone> zones, ZoneNames& names) {
+  constexpr u64 k_most = std::numeric_limits<u32>::max();
+  scene::FrameZones out;
+  const u32 count = static_cast<u32>(zones.size());
+  out.name.reserve(count);
+  out.start_ns.reserve(count);
+  out.ns.reserve(count);
+  const char* first_dropped = nullptr;
+  for (u32 z = 0; z < count; ++z) {
+    const gfx::GpuTimer::Zone& zone = zones[z];
+    u8 index = 0;
+    // The range first, so a zone left out for its numbers adds no name to the table.
+    const bool in_range = zone.start_ns <= k_most && zone.ns <= k_most;
+    if (!in_range || !names.index(zone.name, z, index, out.added)) {
+      if (first_dropped == nullptr) first_dropped = zone.name;
+      ++out.dropped;
+      continue;
+    }
+    out.name.push_back(index);
+    out.start_ns.push_back(static_cast<u32>(zone.start_ns));
+    out.ns.push_back(static_cast<u32>(zone.ns));
+  }
+  if (first_dropped != nullptr && names.first_drop()) {
+    ENGINE_LOG_WARN(log_renderer, "frame record: a zone left out of the record",
+                    log::field("zone", first_dropped), log::field("dropped", out.dropped),
+                    log::field("names", names.size()));
+  }
+  return out;
+}
+
+}  // namespace
+
+scene::FrameRecord frame_record(const FrameStats& stats, u32 repeat, u32 frame, f64 time,
+                                ZoneNames* zone_names) {
   scene::FrameRecord out;
   out.repeat = repeat;
   out.frame = frame;
@@ -232,18 +301,13 @@ scene::FrameRecord frame_record(const FrameStats& stats, u32 repeat, u32 frame, 
     gpu.idle_ms = stats.gpu.idle_ms;  // R228
     gpu.starved_ms = stats.gpu.starved_ms;
     // R285: the first mark on the host's clock and, when the renderer publishes them
-    // (`renderer.frame.zones`), every zone from it in recording order: a vector and a string a
-    // zone, on the frame's thread, outside the frame-loop count. Off, nothing is built here.
+    // (`renderer.frame.zones`), every zone from it in recording order — since FrameGpu version 4
+    // (R289) as three lists of integers and the names once a file, on the frame's thread, outside
+    // the frame-loop count. Off, nothing is built here.
     gpu.first_ns = stats.gpu.first_ns;
     if (!stats.gpu.zones.empty()) {
-      gpu.zones.reserve(static_cast<u32>(stats.gpu.zones.size()));
-      for (const gfx::GpuTimer::Zone& zone : stats.gpu.zones) {
-        scene::FrameZone z;
-        z.name = zone.name;
-        z.start_ms = zone.start_ms;
-        z.ms = zone.ms;
-        gpu.zones.push_back(std::move(z));
-      }
+      ZoneNames own;  // a record given no file's table names its zones itself
+      gpu.zones_ns = carry_zones(stats.gpu.zones, zone_names != nullptr ? *zone_names : own);
     }
     out.gpu_frame = std::move(gpu);
   }
@@ -407,6 +471,12 @@ bool fly_camera_path(SceneRenderer& renderer, const CameraPath& path, const Flig
   Vector<Submission> submissions;
   submissions.reserve(static_cast<u32>(flight_frames));
   out.records.reserve(frames * repeats);
+  // The flight's one table of zone names (R289): its records, in their order, name each zone once.
+  ZoneNames zone_names;
+  // What building each repeat's records allocated on this thread (R289): outside the frame-loop
+  // count by design, so counted here and put in that repeat's window (`MeasuredWindow`).
+  Vector<u64> record_allocations;
+  record_allocations.resize(repeats, 0);
   renderer.reset_stats();
   u64 folded = renderer.stats().folded;
   // The frame loop's allocations on this thread (AGENTS.md, "No allocations in the frame loop in
@@ -463,9 +533,11 @@ bool fly_camera_path(SceneRenderer& renderer, const CameraPath& path, const Flig
       if (stats.last.submission < submissions.size()) {
         const Submission& done = submissions[static_cast<u32>(stats.last.submission)];
         if (done.recorded) {
+          const u64 record_from = mem::allocations_on_thread();
           scene::FrameRecord record =
               frame_record(stats.last, done.repeat, done.frame,
-                           camera_path_frame_time(path, done.frame, frames));
+                           camera_path_frame_time(path, done.frame, frames), &zone_names);
+          record_allocations[done.repeat] += mem::allocations_on_thread() - record_from;
           record.cpu_ms = done.cpu_ms;
           record.allocations = static_cast<u32>(std::min<u64>(done.allocations, ~0u));
           record.buffers = static_cast<u32>(std::min<u64>(done.buffers, ~0u));
@@ -586,6 +658,8 @@ bool fly_camera_path(SceneRenderer& renderer, const CameraPath& path, const Flig
   for (u32 d = 0; d < options.frames_in_flight; ++d) {
     if (!submit(frames - 1, false, repeats - 1, ~0u)) return false;
   }
+  for (u32 r = 0; r < repeats; ++r)
+    out.windows[r].record_allocations = record_allocations[r];
   renderer.count_frames(true);
   renderer.wait_idle();
   out.submitted = submissions.size();

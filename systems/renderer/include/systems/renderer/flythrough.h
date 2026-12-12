@@ -43,7 +43,43 @@ namespace engine::renderer {
 // are its `gpu_ms` only when that is a native measurement (`Reconstruction::native`); otherwise
 // they are under `reconstructed` and `gpu_ms` is null. `summarize_frames` holds a summary to the
 // same rule over its records: one record that was not native and the summary has no `gpu_ms`.
-scene::FrameRecord frame_record(const FrameStats& stats, u32 repeat, u32 frame, f64 time);
+//
+// **The zones' names, once a file** (R289, `scene::FrameZones`;
+// docs/experiments/frame-waits-on-the-card.md, "17. The zones on every record"). With zones in
+// `stats` (`renderer.frame.zones`) the record carries each as an index into its file's table of
+// names, a start and a length in whole nanoseconds, and lists in `zones_ns.added` the names it is
+// the first of its file to use. `zone_names` is that file's table, kept by whoever writes the file:
+// a flight keeps one (`fly_camera_path`), a window session another. With none, the record keeps a
+// table of its own and lists every name it uses, so it reads alone.
+class ZoneNames;
+scene::FrameRecord frame_record(const FrameStats& stats, u32 repeat, u32 frame, f64 time,
+                                ZoneNames* zone_names = nullptr);
+
+// A file's table of zone names (above): at most `k_max_zone_names`, each a copy, so the table may
+// outlive the renderer whose timer named them. The table grows in the records' order, so a file's
+// records are written in the order `frame_record` built them, every one of them, or a reader meets
+// an index before the name it stands for.
+inline constexpr u32 k_max_zone_names = 256;
+class ZoneNames {
+ public:
+  ZoneNames() = default;
+  // `zone_name`'s index, `place` being the zone's place in its frame: a name not yet in the table
+  // is appended to it and to `added`. False, and nothing appended, when the table is full.
+  bool index(const char* zone_name, u32 place, u8& out, Vector<std::string>& added);
+  u32 size() const noexcept { return names_.size(); }
+  const std::string& name(u32 i) const noexcept { return names_[i]; }
+  // True the first time it is asked for a table, so a file's first dropped zone is logged once.
+  bool first_drop() noexcept;
+
+ private:
+  // The index the zone at each place of the last frame had: a frame's zones are mostly the last
+  // frame's in the same order, so a lookup is one comparison where it can be.
+  static constexpr u32 k_hints = 256;
+  Vector<std::string> names_;
+  u8 hints_[k_hints] = {};
+  bool dropped_ = false;
+};
+
 // The block a record and a summary carry for `state`.
 scene::Reconstruction reconstruction_block(const Reconstruction& state);
 // A record's times wherever it carries them: `gpu_ms`, or `reconstructed.gpu_ms`; null for neither.

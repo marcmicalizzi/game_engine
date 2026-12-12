@@ -109,6 +109,10 @@ struct Flown {
   std::string first;             // the first frames that allocated, for the message
   std::string allocation_sites;  // debug child output, printed only when zero is violated
   std::string provider;          // the last record's `reconstruction.provider`
+  // R289: the second flight's records whose `gpu_frame` carries `zones_ns`, and what building that
+  // flight's records allocated (the summary's `measured[].record_allocations`; ~0 when absent).
+  u32 zone_records = 0;
+  u64 record_allocations = ~u64{0};
   JsonValue summary;
 };
 
@@ -163,6 +167,10 @@ Flown fly(const test::TempDir& tmp, const std::string& name, const std::string& 
       if (const JsonValue* provider = rec->find("provider"); provider != nullptr)
         out.provider = provider->as_string();
     }
+    const JsonValue* gpu = value.find("gpu_frame");
+    const JsonValue* zones = gpu != nullptr && gpu->is_object() ? gpu->find("zones_ns") : nullptr;
+    if (zones != nullptr && zones->is_object() && number(value, "repeat") == k_repeats - 1)
+      ++out.zone_records;
     const u64 a = number(value, "allocations");
     const u64 b = number(value, "buffers");
     REQUIRE_MESSAGE(a != ~u64{0}, "a record without `allocations`: " << line.substr(0, 200));
@@ -194,6 +202,12 @@ Flown fly(const test::TempDir& tmp, const std::string& name, const std::string& 
   CHECK_MESSAGE(number(*load->find("pipelines"), "after_first_frame") == 0,
                 name << ": pipelines made after the first frame: "
                      << write_json(*load->find("pipelines"), JsonWriteOptions{.pretty = false}));
+  if (const JsonValue* windows = out.summary.find("measured"); windows != nullptr) {
+    for (usize w = 0; w < windows->size(); ++w) {
+      if (number((*windows)[w], "repeat") == k_repeats - 1)
+        out.record_allocations = number((*windows)[w], "record_allocations");
+    }
+  }
   const JsonValue* device = out.summary.find("device");
   REQUIRE(device != nullptr);
   CHECK_FALSE(device->as_string().empty());
@@ -280,6 +294,52 @@ TEST_CASE("frame loop: the desert overlook with a listener allocates nothing in 
   CHECK(flown.buffers == 0);
 }
 
+// Roadmap R289 (docs/experiments/frame-waits-on-the-card.md, "17. The zones on every record"):
+// what `renderer.frame.zones` costs a flight, the same flight with the switch off and on. The
+// record is built outside the frame-loop count by design, so the frame-loop count alone would hold
+// nothing of this row: the flight counts what building each repeat's records allocated
+// (`MeasuredWindow::record_allocations`), and of the second flight — the measured one, whose
+// records meet no zone name for the file's first time — this case holds: off, the records carry no
+// zones and building them allocates the figure below, which is what the base's `frame_record` made
+// (R289 adds one test of an empty span to that path and nothing else); on, every record carries
+// `zones_ns` and each costs exactly three allocations more (the three lists; the names are
+// `std::string`, outside the engine's count, and none is new to the file). Either way the frame
+// itself allocates nothing and makes no buffer. A device whose timer has no zones carries none and
+// says so; then the "on" figure is not judged.
+TEST_CASE(
+    "frame loop: the desert overlook with its zones on allocates nothing in its second flight" *
+    doctest::skip()) {
+  // Engine allocations building one record of the overlook's second flight with the zones off:
+  // none (2026-12-11, msvc-debug on the RTX 5090, R289's night: 0 for 96 records off, 288 on).
+  constexpr u64 k_record_allocations_off = 0;
+  const test::TempDir tmp("engine_view_frame_loop_zones");
+  const std::string file = overlook_scene(tmp);
+  if (file.empty()) return;
+  const std::string path = committed_dir("desert-overlook") + "/camera-path.json";
+  const Flown off = fly(tmp, "desert-overlook zones off", file, path,
+                        {"--tunable", "renderer.frame.zones=false"});
+  if (!off.ran) return;
+  const Flown on =
+      fly(tmp, "desert-overlook zones on", file, path, {"--tunable", "renderer.frame.zones=true"});
+  if (!on.ran) return;
+  MESSAGE("building the second flight's "
+          << k_frames << " records allocated " << off.record_allocations << " with the zones off, "
+          << on.record_allocations << " on; " << on.zone_records << " of them carried zones_ns");
+  for (const Flown* flown : {&off, &on}) {
+    CHECK_MESSAGE(flown->allocations == 0, flown->first << '\n' << flown->allocation_sites);
+    CHECK(flown->buffers == 0);
+    REQUIRE(flown->record_allocations != ~u64{0});  // the summary says what the records cost
+  }
+  CHECK(off.zone_records == 0u);
+  CHECK(off.record_allocations == k_frames * k_record_allocations_off);
+  if (on.zone_records == 0) {
+    MESSAGE(
+        "no record carries zones_ns: this device's timer has no zones; the on side stands alone");
+    return;
+  }
+  CHECK(on.zone_records == k_frames);
+  CHECK(on.record_allocations == off.record_allocations + 3 * u64{k_frames});
+}
 // Roadmap R158 (renderer.md, "Sampling over time: the accumulation"): with the engine's own
 // accumulation on, its images are made at load and at a resize and nothing in a frame, and its
 // inputs (the motion pass, last frame's buffers, the moved table) keep what they had. The same

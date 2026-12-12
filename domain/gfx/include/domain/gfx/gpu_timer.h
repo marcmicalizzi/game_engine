@@ -43,11 +43,15 @@ class GpuTimer {
   // milliseconds after the frame's first mark (R285: the begin mark is read back anyway, so a
   // counter sample taken on the host's clock can be dealt to the zone that holds it). `start_ms` is
   // 0 when the frame's span did not come back: the first mark is read with the last, in the span's
-  // one read, never alone.
+  // one read, never alone. `start_ns` and `ns` are the same two as whole nanoseconds, each rounded
+  // once from the ticks times the period (R289): what the frame record carries, exact to the timer,
+  // where the milliseconds are the same products divided by a million.
   struct Zone {
     const char* name = "";
     f64 ms = 0.0;
     f64 start_ms = 0.0;
+    u64 start_ns = 0;
+    u64 ns = 0;
   };
   // The frame `results()` describe, mark to mark (see "The frame's own span" above). `valid` when
   // both marks came back; `first_ns` and `last_ns` are on the host's clock and zero when the device

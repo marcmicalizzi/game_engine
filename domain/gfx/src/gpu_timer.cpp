@@ -4,6 +4,7 @@
 #include <domain/gfx/device.h>
 #include <domain/gfx/gpu_timer.h>
 
+#include <cmath>
 #include <cstring>
 
 namespace engine::gfx {
@@ -137,12 +138,18 @@ void GpuTimer::begin_frame(CommandList commands, u32 slot_index) {
         const u64 end_stamp = stamps[z * 2 + 1];
         Zone zone;
         zone.name = slot.names[z];
-        zone.ms = end_stamp > begin_stamp
-                      ? static_cast<f64>(end_stamp - begin_stamp) * period_ns_ / 1.0e6
-                      : 0.0;
-        zone.start_ms = have_first && begin_stamp > first_mark
-                            ? static_cast<f64>(begin_stamp - first_mark) * period_ns_ / 1.0e6
-                            : 0.0;
+        // The ticks times the period once, in nanoseconds: the milliseconds are that over a
+        // million, as they always were, and the whole nanoseconds (R289) that rounded, so the
+        // record's integers and the buckets' milliseconds are one measurement.
+        const f64 length_ns =
+            end_stamp > begin_stamp ? static_cast<f64>(end_stamp - begin_stamp) * period_ns_ : 0.0;
+        const f64 start_ns = have_first && begin_stamp > first_mark
+                                 ? static_cast<f64>(begin_stamp - first_mark) * period_ns_
+                                 : 0.0;
+        zone.ms = length_ns / 1.0e6;
+        zone.start_ms = start_ns / 1.0e6;
+        zone.ns = static_cast<u64>(std::llround(length_ns));
+        zone.start_ns = static_cast<u64>(std::llround(start_ns));
         results_.push_back(zone);
       }
     }

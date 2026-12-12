@@ -46,6 +46,8 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
+#include <span>
 #include <string>
 #include <thread>
 #include <vector>
@@ -1431,47 +1433,190 @@ struct ZonesTunable {
 
 }  // namespace
 
-// **Every zone, when it began** (R285, FrameGpu version 3; frame-waits-on-the-card.md §9): the
-// record carries the frame's first mark on the host's clock and the timer's zones in the order they
-// were recorded, each under the timer's own name with its start from that mark and its length, so a
-// counter sample on the host's clock falls in a named zone. Two zones of one name stay two.
+namespace {
+
+// A timer zone as `gfx::GpuTimer` gives it (R289): the milliseconds are the whole nanoseconds over
+// a million, as the timer's own are the same product before rounding.
+gfx::GpuTimer::Zone timer_zone(const char* name, u64 start_ns, u64 ns) {
+  gfx::GpuTimer::Zone zone;
+  zone.name = name;
+  zone.start_ns = start_ns;
+  zone.ns = ns;
+  zone.start_ms = static_cast<f64>(start_ns) / 1.0e6;
+  zone.ms = static_cast<f64>(ns) / 1.0e6;
+  return zone;
+}
+
+// The record as its file's line, read back through the schema as a reader of the file would.
+scene::FrameRecord through_json(const scene::FrameRecord& record) {
+  const std::string text = write_json(schema::to_json(record), JsonWriteOptions{.pretty = false});
+  JsonValue json;
+  REQUIRE(parse_json(text, json).ok);
+  scene::FrameRecord back;
+  schema::ReadContext ctx;
+  REQUIRE(schema::from_json(back, json, ctx));
+  REQUIRE(ctx.ok());
+  return back;
+}
+
+}  // namespace
+
+// **Every zone, when it began** (R285; since FrameGpu version 4, R289, frame-waits-on-the-card.md
+// §17): the record carries the frame's first mark on the host's clock and the timer's zones in the
+// order they were recorded, each as an index into its file's table of names with its start from
+// that mark and its length in the timer's own whole nanoseconds — read back from the record's JSON
+// equal to the timer's values to the nanosecond, a start past a signed 32-bit integer's range among
+// them. Two zones of one name stay two, under one index.
 TEST_CASE("flythrough: a record carries each zone's start from the frame's first mark") {
   const gfx::GpuTimer::Zone zones[] = {
-      {"cull", 0.25, 0.5}, {"trace", 1.5, 1.0}, {"resolve", 9.0, 2.5}, {"trace", 0.5, 11.5}};
+      timer_zone("cull", 500'000, 250'001), timer_zone("trace", 1'000'003, 1'500'007),
+      timer_zone("resolve", 2'500'011, 9'000'013), timer_zone("trace", 2'147'483'659, 499'999)};
   FrameStats stats;
   stats.gpu.valid = true;
-  stats.gpu.span_ms = 12.5;
+  stats.gpu.span_ms = 2'200.0;
   stats.gpu.first_ns = 7'000'000'123;
   stats.gpu.zones = zones;
-  const scene::FrameRecord record = frame_record(stats, 0, 0, 0.0);
+  const scene::FrameRecord record = through_json(frame_record(stats, 0, 0, 0.0));
   REQUIRE(record.gpu_frame.has_value());
   CHECK(record.gpu_frame->first_ns == 7'000'000'123);
-  REQUIRE(record.gpu_frame->zones.size() == 4u);
-  const char* names[] = {"cull", "trace", "resolve", "trace"};
-  for (u32 z = 0; z < 4; ++z) {
-    CAPTURE(z);
-    CHECK(record.gpu_frame->zones[z].name == names[z]);
-    CHECK(record.gpu_frame->zones[z].ms == zones[z].ms);
-    CHECK(record.gpu_frame->zones[z].start_ms == zones[z].start_ms);
+  REQUIRE(record.gpu_frame->zones_ns.has_value());
+  const scene::FrameZones& z = *record.gpu_frame->zones_ns;
+  // A record given no file's table names its zones itself: every name it uses, once, in order.
+  REQUIRE(z.added.size() == 3u);
+  CHECK(z.added[0] == "cull");
+  CHECK(z.added[1] == "trace");
+  CHECK(z.added[2] == "resolve");
+  REQUIRE(z.name.size() == 4u);
+  REQUIRE(z.start_ns.size() == 4u);
+  REQUIRE(z.ns.size() == 4u);
+  CHECK(z.dropped == 0u);
+  const u8 expected_index[] = {0, 1, 2, 1};
+  for (u32 k = 0; k < 4; ++k) {
+    CAPTURE(k);
+    CHECK(z.name[k] == expected_index[k]);
+    CHECK(z.added[z.name[k]] == zones[k].name);
+    CHECK(u64{z.start_ns[k]} == zones[k].start_ns);
+    CHECK(u64{z.ns[k]} == zones[k].ns);
   }
   // A frame whose span did not come back has no gpu_frame, and so no zones.
   stats.gpu.valid = false;
   CHECK_FALSE(frame_record(stats, 0, 0, 0.0).gpu_frame.has_value());
 }
 
-// **What the zones cost the frame's thread, counted** (R285; bench.md, "The read by starts"): a
-// frame the renderer publishes no zones for (`renderer.frame.zones` off, the default) builds
-// nothing for them in its record, so the GPU block allocates exactly what a record without one
-// does, which is the version-2 block's nothing; a frame of sixty zones, the forest's count, builds
-// a vector and every name past the library's small-string room. The counter sees the engine's own
-// allocations, the vector (1 in msvc-debug); the names are `std::string`, outside it. The count is
-// printed, not pinned past "more than none".
+// **The names once a file** (R289): a flight's records share one table, and each lists the names it
+// is the first of the file to use, in the order they join it — so a frame with a zone no earlier
+// frame had (a table update, a frame step) adds that name and no other, a frame with nothing new
+// adds none, and a reader building the table from the records in their order names every zone of
+// every record as the timer did. The two records below are read back from their lines.
+TEST_CASE("flythrough: a file's records name each zone once, a new zone where it first appears") {
+  const gfx::GpuTimer::Zone first[] = {timer_zone("cull", 0, 100), timer_zone("trace", 200, 300)};
+  const gfx::GpuTimer::Zone second[] = {
+      timer_zone("cull", 0, 110), timer_zone("table copy", 150, 20), timer_zone("trace", 210, 290)};
+  const gfx::GpuTimer::Zone third[] = {timer_zone("trace", 0, 280), timer_zone("cull", 300, 90)};
+  ZoneNames table;
+  FrameStats stats;
+  stats.gpu.valid = true;
+  stats.gpu.span_ms = 1.0;
+  stats.gpu.zones = first;
+  const scene::FrameRecord a = through_json(frame_record(stats, 0, 0, 0.0, &table));
+  stats.gpu.zones = second;
+  const scene::FrameRecord b = through_json(frame_record(stats, 0, 1, 0.0, &table));
+  stats.gpu.zones = third;
+  const scene::FrameRecord c = through_json(frame_record(stats, 0, 2, 0.0, &table));
+  REQUIRE(a.gpu_frame.has_value());
+  REQUIRE(b.gpu_frame.has_value());
+  REQUIRE(c.gpu_frame.has_value());
+  REQUIRE(a.gpu_frame->zones_ns.has_value());
+  REQUIRE(b.gpu_frame->zones_ns.has_value());
+  REQUIRE(c.gpu_frame->zones_ns.has_value());
+  CHECK(a.gpu_frame->zones_ns->added.size() == 2u);
+  REQUIRE(b.gpu_frame->zones_ns->added.size() == 1u);
+  CHECK(b.gpu_frame->zones_ns->added[0] == "table copy");
+  CHECK(c.gpu_frame->zones_ns->added.empty());
+  CHECK(table.size() == 3u);
+  // The reader's side: the table from the records in their order, then every zone by its index.
+  Vector<std::string> names;
+  const scene::FrameRecord* records[] = {&a, &b, &c};
+  const std::span<const gfx::GpuTimer::Zone> frames[] = {first, second, third};
+  for (u32 r = 0; r < 3; ++r) {
+    CAPTURE(r);
+    const scene::FrameZones& z = *records[r]->gpu_frame->zones_ns;
+    for (const std::string& n : z.added)
+      names.push_back(n);
+    REQUIRE(z.name.size() == frames[r].size());
+    for (u32 k = 0; k < z.name.size(); ++k) {
+      CAPTURE(k);
+      REQUIRE(u32{z.name[k]} < names.size());
+      CHECK(names[z.name[k]] == frames[r][k].name);
+      CHECK(u64{z.start_ns[k]} == frames[r][k].start_ns);
+      CHECK(u64{z.ns[k]} == frames[r][k].ns);
+    }
+  }
+}
+
+// **A zone the record cannot carry is counted, never wrapped** (R289): a start or a length past a
+// `u32` of nanoseconds (4.29 s), and a name past the table's 256, leave that zone out of the record
+// and add one to `dropped`; the zones beside it are carried as they were, and the left-out zone's
+// name does not join the table.
+TEST_CASE("flythrough: a zone past the record's range is counted in dropped, not wrapped") {
+  constexpr u64 k_past = u64{std::numeric_limits<u32>::max()} + 1;
+  const gfx::GpuTimer::Zone zones[] = {timer_zone("cull", 0, 100), timer_zone("late", k_past, 10),
+                                       timer_zone("long", 100, k_past),
+                                       timer_zone("trace", u64{4'294'967'290}, 5)};
+  FrameStats stats;
+  stats.gpu.valid = true;
+  stats.gpu.span_ms = 5'000.0;
+  stats.gpu.zones = zones;
+  ZoneNames table;
+  const scene::FrameRecord record = frame_record(stats, 0, 0, 0.0, &table);
+  REQUIRE(record.gpu_frame.has_value());
+  REQUIRE(record.gpu_frame->zones_ns.has_value());
+  const scene::FrameZones& z = *record.gpu_frame->zones_ns;
+  CHECK(z.dropped == 2u);
+  REQUIRE(z.name.size() == 2u);
+  REQUIRE(z.added.size() == 2u);
+  CHECK(z.added[0] == "cull");
+  CHECK(z.added[1] == "trace");
+  CHECK(z.start_ns[1] == 4'294'967'290u);  // the largest start a u32 holds less five, exact
+  CHECK(table.size() == 2u);
+  // A table full at 256 names takes no 257th: that zone is dropped, the known names still carried.
+  std::string spelled[k_max_zone_names];
+  gfx::GpuTimer::Zone many[k_max_zone_names + 1];
+  for (u32 i = 0; i < k_max_zone_names; ++i) {
+    spelled[i] = "zone " + std::to_string(i);
+    many[i] = timer_zone(spelled[i].c_str(), u64{i} * 10, 5);
+  }
+  many[k_max_zone_names] = timer_zone("one too many", 9'000, 5);
+  ZoneNames full;
+  stats.gpu.zones = many;
+  const scene::FrameRecord crowded = frame_record(stats, 0, 0, 0.0, &full);
+  REQUIRE(crowded.gpu_frame->zones_ns.has_value());
+  CHECK(crowded.gpu_frame->zones_ns->dropped == 1u);
+  CHECK(crowded.gpu_frame->zones_ns->name.size() == k_max_zone_names);
+  CHECK(u32{crowded.gpu_frame->zones_ns->name.back()} == 255u);
+  CHECK(full.size() == k_max_zone_names);
+}
+
+// **What the zones cost the frame's thread, counted, and the record's bytes** (R285, R289;
+// bench.md, "The read by starts"): a frame the renderer publishes no zones for
+// (`renderer.frame.zones` off) builds nothing for them in its record, so the GPU block allocates
+// exactly what a record without one does; a frame of sixty zones, the forest's count, builds three
+// lists (and, the first time a file meets them, its names), so a flight's steady record allocates
+// three more than one with no zones, where version 3's built a vector and a string a zone. The
+// counter sees the engine's own allocations; the names are `std::string`, outside it. And the
+// line's bytes, printed for the page: the same sixty zones as version 3 wrote them, and as version
+// 4 does.
 TEST_CASE("flythrough: a record allocates nothing for zones it was not given") {
   const char* const names[] = {"cull",      "cull instances", "resolve classify", "trace",
                                "gi sample", "gi fold",        "accumulate",       "resolve.1"};
+  // Sixty zones laid over a forest-sized 18 ms frame: every start from 0 to 17.7 ms, the lengths
+  // from 20 microseconds to 5 ms, odd nanoseconds so no number prints short.
   gfx::GpuTimer::Zone zones[60];
-  for (u32 z = 0; z < 60; ++z)
-    zones[z] = gfx::GpuTimer::Zone{names[z % 8], 0.1, 0.2 * static_cast<f64>(z)};
+  for (u32 z = 0; z < 60; ++z) {
+    const u64 start = u64{z} * 295'013 + 7;
+    const u64 length = z % 10 == 0 ? 4'987'651 : 20'011 + u64{z} * 3'001;
+    zones[z] = timer_zone(names[z % 8], start, length);
+  }
   FrameStats stats;
   stats.gpu.valid = false;
   (void)frame_record(stats, 0, 0, 0.0);  // whatever a first call settles, before any count
@@ -1479,25 +1624,59 @@ TEST_CASE("flythrough: a record allocates nothing for zones it was not given") {
   (void)frame_record(stats, 0, 0, 0.0);
   const u64 no_block = mem::allocations_on_thread() - before;
   stats.gpu.valid = true;
-  stats.gpu.span_ms = 12.0;
+  stats.gpu.span_ms = 18.0;
   stats.gpu.first_ns = 1'000'000;
   before = mem::allocations_on_thread();
   const scene::FrameRecord off = frame_record(stats, 0, 0, 0.0);
   const u64 block_no_zones = mem::allocations_on_thread() - before;
   REQUIRE(off.gpu_frame.has_value());
-  CHECK(off.gpu_frame->zones.empty());
+  CHECK_FALSE(off.gpu_frame->zones_ns.has_value());
   CHECK(off.gpu_frame->first_ns == 1'000'000);
   stats.gpu.zones = zones;
+  ZoneNames table;
   before = mem::allocations_on_thread();
-  const scene::FrameRecord on = frame_record(stats, 0, 0, 0.0);
-  const u64 block_sixty = mem::allocations_on_thread() - before;
-  REQUIRE(on.gpu_frame.has_value());
-  CHECK(on.gpu_frame->zones.size() == 60u);
+  const scene::FrameRecord first = frame_record(stats, 0, 0, 0.0, &table);
+  const u64 block_first = mem::allocations_on_thread() - before;
+  before = mem::allocations_on_thread();
+  const scene::FrameRecord steady = frame_record(stats, 0, 1, 0.0, &table);
+  const u64 block_steady = mem::allocations_on_thread() - before;
+  REQUIRE(steady.gpu_frame.has_value());
+  REQUIRE(steady.gpu_frame->zones_ns.has_value());
+  CHECK(steady.gpu_frame->zones_ns->name.size() == 60u);
+  CHECK(steady.gpu_frame->zones_ns->added.empty());
+  // The bytes: the record with no zones, version 3's form of the sixty (a JSON list built here by
+  // hand, `{"name", "start_ms", "ms"}` a zone, as `frame_record` wrote it until R289 removed the
+  // field), the file's first record and a steady one of version 4.
+  JsonValue old_form = schema::to_json(off);
+  JsonValue old_zones = JsonValue::array();
+  for (const gfx::GpuTimer::Zone& zone : zones) {
+    JsonValue z = JsonValue::object();
+    z.set("name", JsonValue(zone.name));
+    z.set("start_ms", JsonValue(zone.start_ms));
+    z.set("ms", JsonValue(zone.ms));
+    old_zones.push_back(std::move(z));
+  }
+  old_form["gpu_frame"].set("zones", std::move(old_zones));
+  const auto bytes = [](const scene::FrameRecord& r) {
+    return write_json(schema::to_json(r), JsonWriteOptions{.pretty = false}).size();
+  };
+  const usize bytes_off = bytes(off);
+  const usize bytes_old = write_json(old_form, JsonWriteOptions{.pretty = false}).size();
+  const usize bytes_first = bytes(first);
+  const usize bytes_steady = bytes(steady);
   MESSAGE("frame_record allocations: " << no_block << " with no GPU block, " << block_no_zones
-                                       << " with one and no zones, " << block_sixty
-                                       << " with sixty zones");
+                                       << " with one and no zones, " << block_first
+                                       << " with sixty zones the file's first time, "
+                                       << block_steady << " with sixty zones after");
+  MESSAGE("record bytes: " << bytes_off << " with no zones; sixty zones add "
+                           << bytes_old - bytes_off << " as version 3 wrote them, "
+                           << bytes_first - bytes_off << " in a file's first version 4 record, "
+                           << bytes_steady - bytes_off << " in a steady one");
   CHECK(block_no_zones == no_block);
-  CHECK(block_sixty > block_no_zones);
+  CHECK(block_steady == block_no_zones + 3);  // the three lists, and no name
+  CHECK(block_first >= block_steady);
+  CHECK(bytes_steady < bytes_first);
+  CHECK(bytes_steady - bytes_off < (bytes_old - bytes_off) / 2);
 }
 
 // **Every millisecond of a frame is named** (R130, roadmap T71 part 3; apps.md, "The frame record's
@@ -1583,6 +1762,7 @@ TEST_CASE("flythrough: a frame's sections sum to its wall time, and a slow host 
   u32 spans = 0;
   u32 split = 0;
   u32 calibrated = 0;
+  Vector<std::string> table;  // the flight's zone names, from its records in order (R289)
   for (const scene::FrameRecord& r : flight.records) {
     CAPTURE(r.frame);
     if (!r.gpu_frame.has_value()) continue;
@@ -1592,22 +1772,34 @@ TEST_CASE("flythrough: a frame's sections sum to its wall time, and a slow host 
     CHECK(g.span_ms + 1e-3 >= r.gpu_ms->total);
     CHECK(g.untimed_ms >= 0.0);
     CHECK(std::abs(g.untimed_ms - std::max(0.0, g.span_ms - r.gpu_ms->total)) < 1e-9);
-    // R285 (FrameGpu version 3): every zone the timer named, in recording order, each beginning
-    // inside the span, at or after the end of the zone before it (the timer writes each mark after
-    // every earlier command), and ending inside the span; their lengths are the buckets' total.
-    REQUIRE_FALSE(g.zones.empty());
-    f64 zones_ms = 0.0;
-    for (u32 z = 0; z < g.zones.size(); ++z) {
+    // R285 (since FrameGpu version 4 in whole nanoseconds, R289): every zone the timer named, in
+    // recording order, each beginning inside the span, at or after the end of the zone before it
+    // (the timer writes each mark after every earlier command), and ending inside the span; their
+    // lengths are the buckets' total, each rounded to the nanosecond once. Every name index is in
+    // the table the flight's records built so far, in their order.
+    REQUIRE(g.zones_ns.has_value());
+    const scene::FrameZones& zn = *g.zones_ns;
+    for (const std::string& n : zn.added) {
+      CHECK(std::find(table.begin(), table.end(), n) == table.end());  // a name joins once
+      table.push_back(n);
+    }
+    REQUIRE_FALSE(zn.name.empty());
+    REQUIRE(zn.start_ns.size() == zn.name.size());
+    REQUIRE(zn.ns.size() == zn.name.size());
+    CHECK(zn.dropped == 0u);
+    const f64 span_ns = g.span_ms * 1.0e6;
+    u64 sum_ns = 0;
+    for (u32 z = 0; z < zn.name.size(); ++z) {
       CAPTURE(z);
-      const scene::FrameZone& zone = g.zones[z];
-      CHECK(zone.start_ms >= 0.0);
-      CHECK(zone.start_ms + zone.ms <= g.span_ms + 1e-3);
-      if (z > 0) CHECK(zone.start_ms + 1e-3 >= g.zones[z - 1].start_ms + g.zones[z - 1].ms);
-      zones_ms += zone.ms;
+      CHECK(u32{zn.name[z]} < table.size());
+      CHECK(static_cast<f64>(zn.start_ns[z]) + static_cast<f64>(zn.ns[z]) <= span_ns + 1.0e3);
+      if (z > 0) CHECK(u64{zn.start_ns[z]} + 1'000 >= u64{zn.start_ns[z - 1]} + zn.ns[z - 1]);
+      sum_ns += zn.ns[z];
     }
     // The last zone ends past the first's start: the starts are read, not left at zero.
-    CHECK(g.zones.back().start_ms > g.zones.front().start_ms);
-    CHECK(std::abs(zones_ms - r.gpu_ms->total) < 1e-6);
+    CHECK(zn.start_ns.back() > zn.start_ns.front());
+    CHECK(std::abs(static_cast<f64>(sum_ns) / 1.0e6 - r.gpu_ms->total) <
+          1.0e-6 * static_cast<f64>(zn.name.size() + 1));
     if (g.calibrated) {
       ++calibrated;
       CHECK(g.first_ns != 0);
@@ -1699,7 +1891,7 @@ TEST_CASE("flythrough: a flight's records carry no zones unless renderer.frame.z
     CAPTURE(r.frame);
     if (!r.gpu_frame.has_value()) continue;
     ++spans;
-    CHECK(r.gpu_frame->zones.empty());
+    CHECK_FALSE(r.gpu_frame->zones_ns.has_value());
     if (r.gpu_frame->calibrated) CHECK(r.gpu_frame->first_ns != 0);
   }
   CHECK(spans == flight.records.size());

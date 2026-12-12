@@ -40,7 +40,7 @@ bench.gfx * 3  # b86-msvc-debug
 doc_scene * 29  # b86-msvc-debug
 engine_editor * 77  # b86-msvc-debug
 engine_host * 87  # b86-msvc-debug
-engine_view.frame_loop * 304  # b86-msvc-debug
+engine_view.frame_loop * 388  # b92-msvc-debug
 mcp_bridge * 23  # b86-msvc-debug
 mcp_bridge.mcp_check * 14  # b86-msvc-debug
 mcp_bridge.mcp_check_connect * 12  # b86-msvc-debug
