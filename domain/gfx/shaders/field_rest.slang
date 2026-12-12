@@ -4,7 +4,9 @@
 // poses a blade from it, and the pool's allocator (deform_alloc.slang) and the ray tracing chain's
 // records (clas_records.slang), which ask it whether an instance stands at rest. The cull pass
 // (cluster_cull.slang) includes it for the hand-off's keep alone (G285, below), which it shares
-// with the pool pass so the two can never disagree about a part.
+// with the pool pass. The two pipelines may still round the keep apart, so the cull asks it with
+// a slack towards keeping (`field_part_kept_within`): it drops a pair only when every part is
+// clearly collapsed, and a near tie keeps its pair for the pool to decide.
 //
 // **Past the rest distance a field does not sway, and the frame builds nothing for it.** A blade's
 // share of the wind falls to zero over a band that ends `k_field_rest_margin_m` short of the
