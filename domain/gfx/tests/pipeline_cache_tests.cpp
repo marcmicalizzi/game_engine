@@ -858,9 +858,16 @@ TEST_CASE("pipeline creations: counted after the first frame, and a reload apart
   {
     const gfx::PipelineReloadScope reloading;
     REQUIRE_MESSAGE(make(reloaded[0]), error);
+  }
+  {
+    // Asked inside the scope and compiled at an end outside it: the answer is the asker's, taken
+    // when it asked, never the thread's or the moment's that records the creation.
     gfx::PipelineBatch batch(device);
-    for (u32 i = 1; i < k_reloaded; ++i)
-      REQUIRE_MESSAGE(make(reloaded[i]), error);
+    {
+      const gfx::PipelineReloadScope reloading;
+      for (u32 i = 1; i < k_reloaded; ++i)
+        REQUIRE_MESSAGE(make(reloaded[i]), error);
+    }
     REQUIRE_MESSAGE(batch.end(&error), error);
   }
   for (const gfx::ComputePipeline& p : reloaded)
