@@ -5756,11 +5756,11 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
       (occlusion && targets.hiz_dirty) || (hiz_lod && (targets.hiz_dirty || !hiz_lod_built_));
   const bool fill_flags = occlusion && flags_dirty_;
   const bool cull_on = settings.cull;
-  // **A traced frame does not clear its visibility buffer** (R284; renderer.md, "The ray path writes
-  // every word"). The trace writes every word of every view's region, a miss as 0, and the regions
-  // tile the buffer exactly; between the reset and the trace no pass of a traced frame names the
-  // buffer (no rasterizer, no two-pass occlusion, the term's Hi-Z built after the trace). The fill
-  // was a write nobody read, and the trace's write is the frame's first use of the buffer.
+  // **A traced frame does not clear its visibility buffer** (R284; renderer.md, "The ray path
+  // writes every word"). The trace writes every word of every view's region, a miss as 0, and the
+  // regions tile the buffer exactly; between the reset and the trace no pass of a traced frame
+  // names the buffer (no rasterizer, no two-pass occlusion, the term's Hi-Z built after the trace).
+  // The fill was a write nobody read, and the trace's write is the frame's first use of the buffer.
   const bool fill_vis = !direct && !ray_path;
   const bool deform_on = resolved_.deform_pass;
   const u32 raster_width = targets.width;
@@ -7164,9 +7164,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     if (hiz_lod) add_hiz(0);
     hiz_lod_built_ = hiz_lod;
     if (csm) add_shadow_maps();
-    // The sky (sky.h, sky_luts.slang): the scene's two tables on its first frame, then every frame
-    // whose block moved the sky from the eye and the air to a surface, and the frame's sums — all four
-    // under one zone, "sky", which is the frame's and no view's. One small compute dispatch each.
+    // The sky (sky.h, sky_luts.slang): the scene's two tables on its first frame, then on a frame
+    // whose block moved the sky from the eye and the air to a surface, and the frame's sums: all
+    // four under one zone, "sky", the frame's and no view's. One small compute dispatch each.
     if (sky_on) {
       const u64* sky_push = &sky_address;
       auto add_sky = [&](const char* name, const gfx::ComputePipeline& pipeline, u32 gx, u32 gy,

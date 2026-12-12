@@ -152,8 +152,7 @@ bool SkyPass::take_frame_tables(const gfx::SkyParams& block) noexcept {
   static_assert(k_table_inputs == 368, "the block's fields in front of its views");
   // Bytes, not values: two blocks the same bit for bit are the same input to the passes, and a
   // sign of zero or a NaN that differs only records once more.
-  if (frame_tables_ && tables_built_ &&
-      std::memcmp(table_inputs_, &block, k_table_inputs) == 0) {
+  if (frame_tables_ && tables_built_ && std::memcmp(table_inputs_, &block, k_table_inputs) == 0) {
     return false;
   }
   std::memcpy(table_inputs_, &block, k_table_inputs);

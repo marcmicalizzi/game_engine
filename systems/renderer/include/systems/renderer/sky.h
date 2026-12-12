@@ -110,8 +110,8 @@ class SkyPass {
   // the tables' addresses — and the scene's two tables, so a frame whose block is, byte for byte,
   // the one the last recording read would write the same bytes, and records none. The first frame
   // after `create` (a scene's sky made, or made again on a new device) and a frame that builds the
-  // scene's two tables always record. True remembers `block` as what the tables hold from this frame
-  // on, as `set_tables_built` does for the two: the caller records them in the same frame.
+  // scene's two tables always record. True remembers `block` as what the tables hold from this
+  // frame on, as `set_tables_built` does for the two: the caller records them in the same frame.
   bool take_frame_tables(const gfx::SkyParams& block) noexcept;
   // A frame that took the tables and then never ran (its recording failed, or the queue refused
   // it) wrote none of them: the next frame records them whatever its block.

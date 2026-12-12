@@ -520,8 +520,8 @@ TEST_CASE("visibility ties: a tie between the two occlusion passes resolves as o
 
 // R284: a frame that traces its primaries does not clear the visibility buffer first, since the
 // trace writes every word of it, a miss as 0 (renderer.md, "The ray path writes every word"). Held
-// where a skipped clear would show: frames that cover every pixel, then one that looks away from the
-// box and covers none, which must be word for word what a renderer that drew nothing before it
+// where a skipped clear would show: frames that cover every pixel, then one that looks away from
+// the box and covers none, which must be word for word what a renderer that drew nothing before it
 // draws. Two covered frames first, so that a second buffer the motion pass keeps in turn is covered
 // too. The colour is reported and not held: a renderer's history may reach it, the words may not.
 TEST_CASE("visibility ties: a traced frame after a covered one leaves no word behind") {
