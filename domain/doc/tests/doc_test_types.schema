@@ -39,3 +39,9 @@ struct Marker @version(1) @kind(record) @alias("Beacon") {
 struct Fact @version(1) @kind(record) {
   claim: string
 }
+
+/// A record larger than the 1,024 bytes `Document::validate` builds a struct in on its stack
+/// (roadmap F35), so validating one builds it in the heap block instead.
+struct Ledger @version(1) @kind(record) {
+  entries: f64[160]
+}

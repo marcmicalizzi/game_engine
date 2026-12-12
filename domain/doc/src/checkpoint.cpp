@@ -234,7 +234,10 @@ std::string tar_string(const char* p, usize n) {
 // The regular files of a tar stream (ustar names, and a pax header's `path` when it has one). Every
 // other entry is skipped, a link entry among them: nothing is checked out over the document, so a
 // link another machine committed in a checkpoint is never followed or made, and a layer file
-// committed as one reads as absent (T174; doc.md, "Checkpoints").
+// committed as one reads as absent (T174; doc.md, "Checkpoints"). An entry's size is held to what
+// is left of the stream before any sum is made of it (roadmap F35): `at + size` wrapped for a size
+// near 2^64, so 2^64 - 512 passed the check and its step to the next header came back to the same
+// header, and the loop never ended. After the check `size + 511` cannot wrap either.
 bool parse_tar(std::string_view tar, Vector<std::pair<std::string, std::string>>& files,
                std::string* error) {
   usize at = 0;
@@ -252,8 +255,8 @@ bool parse_tar(std::string_view tar, Vector<std::pair<std::string, std::string>>
       const std::string prefix = tar_string(h + 345, 155);
       if (!prefix.empty()) name = prefix + "/" + name;
     }
-    at += 512;
-    if (at + size > tar.size()) return fail(error, "git archive: a truncated archive");
+    at += 512;  // the loop's condition keeps `at` at or below the stream's size
+    if (size > tar.size() - at) return fail(error, "git archive: a truncated archive");
     const std::string_view body = tar.substr(at, size);
     at += (size + 511) / 512 * 512;
     if (type == 'x') {
@@ -283,8 +286,19 @@ bool parse_tar(std::string_view tar, Vector<std::pair<std::string, std::string>>
   return true;
 }
 
+// `id` goes to git as an argument, so it is a whole commit name and nothing else (roadmap F35): not
+// one of git's options (`--output=<file>` would have `git archive` write a file), and not a
+// revision expression (`HEAD`, `<name>^`, a branch), which would read a tree no checkpoint names.
+// `find` is where an abbreviated name or a client's text becomes a full name.
+bool check_commit_name(std::string_view id, std::string* error) {
+  if (is_commit_name(id)) return true;
+  return fail(error, "'" + one_line(id) +
+                         "' is not a checkpoint's full commit name (find the checkpoint first)");
+}
+
 bool archive(const std::string& native, std::string_view id, std::span<const std::string> paths,
              Vector<std::pair<std::string, std::string>>& files, std::string* error) {
+  if (!check_commit_name(id, error)) return false;
   Vector<std::string> args;
   base_args(native, args);
   args.push_back("archive");
@@ -296,7 +310,7 @@ bool archive(const std::string& native, std::string_view id, std::span<const std
   std::string tar;
   // Standard error stays apart: the archive is binary.
   if (!run_git(args, {}, false, tar, error)) return false;
-  return parse_tar(tar, files, error);
+  return Checkpoints::parse_archive(tar, files, error);
 }
 
 const std::string* file_in(const Vector<std::pair<std::string, std::string>>& files,
@@ -367,6 +381,12 @@ std::string Checkpoints::git_executable() {
   if (const char* value = std::getenv("ENGINE_GIT"); value != nullptr) named = value;
 #endif
   return named.empty() ? std::string("git") : named;
+}
+
+bool Checkpoints::parse_archive(std::string_view tar,
+                                Vector<std::pair<std::string, std::string>>& files,
+                                std::string* error) {
+  return parse_tar(tar, files, error);
 }
 
 bool Checkpoints::available(std::string* version, std::string* error) {
@@ -632,6 +652,8 @@ bool Checkpoints::read_blobs(const io::Vfs& vfs, std::string_view dir, std::stri
                              Vector<std::pair<std::string, std::string>>& out, std::string* error) {
   out.clear();
   if (names.empty()) return true;
+  // Asked before `ls-tree` as well as by `archive`: both pass it to git.
+  if (!check_commit_name(id, error)) return false;
   std::string native;
   if (!native_dir(vfs, dir, false, native, error)) return false;
   // Only the names the checkpoint's tree holds can be archived: ask which first.

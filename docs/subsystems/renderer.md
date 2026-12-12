@@ -964,7 +964,15 @@ image the resolve samples — base colour, metallic-roughness, normal, occlusion
 `.tex` in `<ddc>/textures/` whose recorded identity matches: the container's records say where
 (`SourceMesh::textures`, section 32 of the `.clusters` file; [geometry](geometry.md#built-textures-where-each-images-texture-is)),
 an image the container carries by its recorded key and an image named by path by the file's bytes
-as they are now, so a repainted file finds its new texture or none. Those upload as stored, every
+as they are now, so a repainted file finds its new texture or none. **The file is the one beside
+the glTF the scene names, a cache hit's included** (F27): the key covers a glTF's bytes and its
+buffers' and never an image named by path ([assets](assets.md), "Source hash"), so a byte-identical
+glTF in another folder hits the entry the first one wrote, and that entry's recorded `source_path`
+names the first. Until batch 92 a hit took its image folder (`SourceMesh::image_dir`) from that
+record (`adopt_container`), so the second folder drew the first folder's images; now
+`load_source_mesh` sets it beside the glTF it was asked for, as the miss always did, and a container
+named outright keeps its record's folder (`imported_stochastic_tests.cpp`, "a byte-identical glTF
+in a second folder"). Those upload as stored, every
 level (`gfx::upload_image_2d_levels`), sample through mipmapping, anisotropic samplers ("Materials"
 below), and carry `k_material_mipped` — plus `k_material_normal_rg` for a BC5 normal map — so the
 resolve samples them with the UV derivatives it computes from the triangle
