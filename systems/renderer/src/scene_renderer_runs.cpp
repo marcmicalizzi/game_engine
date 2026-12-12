@@ -153,12 +153,10 @@ void SceneRenderer::step_runs(i64 now_ns) {
   // first flight (F43); a frame is busy when its host's turn and this `begin_frame` have already
   // counted an allocation or a buffer since the last submission ended (the flight's count, less its
   // bookkeeping) or a hand-over left the tables to write, which makes the frame an arrival in its
-  // record (`table_slots`). **The window is the policy's own `slope_frames`** (4): a growth is
-  // asked when the demand projected that many frames past the frame read back (`RtCapacity::ahead`)
-  // passes four fifths of the runs, and the runs are laid out in the `begin_frame` that takes it,
-  // so of the frames a wait keeps at the old runs all but the last are inside that projection,
-  // under four fifths, and the last overfills only if the demand rises by more than a fifth of the
-  // runs in that one frame — a jump, which an arrival makes and which drops today as well while
+  // record (`table_slots`). **The window is what the policy's projection still covers**
+  // (`StepDeferral::window`): its `slope_frames` less the frames the read-back is late, 2 at 4 and
+  // two in flight, so every frame a wait keeps at the old runs is one a steady rise leaves under
+  // four fifths of them; only a jump (an arrival's) overfills one, and it drops today as well while
   // the read-back catches up. A frame that dropped takes its step at once, as before.
   const u64 allocations = mem::allocations_on_thread() - FlightBookkeeping::allocations_left_out();
   const u64 buffers = gfx::buffers_created_on_thread() - FlightBookkeeping::buffers_left_out();
@@ -166,8 +164,8 @@ void SceneRenderer::step_runs(i64 now_ns) {
                     scene.tables_pending();
   const bool was_waiting = run_deferral_.waiting();
   StepDeferral::Take take = StepDeferral::Take::None;
-  const u32 next = run_deferral_.step(asked, held, dropped != 0, busy,
-                                      run_policy_.config().slope_frames, take);
+  const u32 window = StepDeferral::window(run_policy_.config().slope_frames, frames_in_flight());
+  const u32 next = run_deferral_.step(asked, held, dropped != 0, busy, window, take);
   if (run_deferral_.waiting() && !was_waiting) ++stats_.run_deferred;
   if (take == StepDeferral::Take::Late) ++stats_.run_deferred_late;
   if (next == held) return;

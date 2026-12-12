@@ -387,10 +387,22 @@ class RtCapacity {
 // newest answer stands: a later step replaces a waiting one, a later frame that asks for nothing
 // keeps it (a shrink is asked once, at its window's end), and a step the runs were laid out past
 // by something else (a measured frame, a frame somebody waited for, an arrival) is forgotten.
-// Arithmetic only, so it is tested on the CPU; the renderer reads the window from the runs'
-// policy (`RtCapacityConfig::slope_frames`), and a window of 0 is the rule before.
+// Arithmetic only, so it is tested on the CPU; the renderer derives the window from the runs'
+// policy (`window`, below), and a window of 0 is the rule before.
 class StepDeferral {
  public:
+  // **The window: the frames the policy's own projection still covers** (F45's decisions). A growth
+  // is asked in the `begin_frame` of frame R + `frames_late` reading frame R, because the demand
+  // projected `slope_frames` past R (`RtCapacity::ahead`) passed four fifths of the runs; frame
+  // R - 1's look did not ask, so on a steady rise every frame up to R - 1 + `slope_frames` is under
+  // four fifths. A wait of W keeps frames R + `frames_late` to R + `frames_late` + W - 1 at the old
+  // runs, so the largest W with every waiting frame inside that bound is `slope_frames` less
+  // `frames_late`: 2 at the renderer's 4 and two frames in flight. A wait past it would leave
+  // frames a steady rise overfills, and a frame drawn in flight that overfills loses pairs from its
+  // picture; 0 (no projection, or a read-back as late as it reaches) is the rule before.
+  static constexpr u32 window(u32 slope_frames, u32 frames_late) noexcept {
+    return slope_frames > frames_late ? slope_frames - frames_late : 0;
+  }
   // Why `step` answered what it did.
   enum class Take : u8 {
     None,      // nothing to lay out, or the step waits (`waiting()`)

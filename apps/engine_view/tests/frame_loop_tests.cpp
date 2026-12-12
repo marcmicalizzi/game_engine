@@ -759,8 +759,8 @@ TEST_CASE("frame loop: a streamed world's swaying trees round a standing camera 
 // first flight's frames with nothing arrived are held at zero too** (roadmap F45, 2026-12-11): the
 // one per-frame path F43 left there, the visible list's runs laid out again by their policy with no
 // run dropped (three buffers and one allocation, frame 152 of a debug flight of the meadow's
-// 1920x1080 walk, inferred for frames 7 and 162 of a release one), now waits up to the policy's
-// `slope_frames` for a frame already allocating or arriving and makes no list for what it retires
+// 1920x1080 walk, inferred for frames 7 and 162 of a release one), now waits up to two frames (what
+// the policy's projection covers) for a frame already allocating or arriving, retires into no list
 // (`StepDeferral`, renderer.md, "The frame loop allocates nothing"). At this case's size the runs
 // are not expected to step at all (they start at the pair stride, read here to be under one step
 // of 65,536 entries, and a first window of 240 frames would give it back, more than the run flies),

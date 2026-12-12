@@ -6001,11 +6001,11 @@ out again on the frame's thread, three buffers and one allocation on a frame wit
 release one, F43). Now such a step, a growth or a shrink, waits (`StepDeferral`, rt_capacity.h) for
 a **busy** frame — one whose host turn and `begin_frame` have already counted an allocation or a
 buffer since the last submission ended, less a flight's bookkeeping, or one with a hand-over's
-tables to write, which its record names an arrival (`table_slots`) — for at most the runs' policy's
-own `slope_frames` (4, `renderer.rt.slope_frames`), and is taken at the window's end otherwise; a
-frame read back with a drop grows at once, as before. That window keeps every waiting frame but the
-last inside the growth's own projection (why: [meadow walk](../experiments/meadow-walk-allocations-2026-12-05.md#f45-2026-12-11)),
-and a frame that does drop draws without those pairs once and grows at once. The list of buffers a lay-out retires is a member
+tables to write, which its record names an arrival (`table_slots`) — for at most the frames the
+policy's projection covers, its `slope_frames` less the two the read-back is late (2,
+`StepDeferral::window`), and is taken at the window's end otherwise; a frame read back with a drop
+grows at once. Every waiting frame stays where a steady rise keeps the runs under four
+fifths; a shrink can land two frames stale (why: [meadow walk](../experiments/meadow-walk-allocations-2026-12-05.md#f45-2026-12-11)). The list of buffers a lay-out retires is a member
 reserved at four (`runs_retired_`), which was the step's one allocation. The runs' summary block
 counts the steps that waited and those taken at the window's end (`deferred`, `deferred_late`). The tail's admission keeps its lists by the block as well (2026-12-06, F41):
 a byte a live block and a block handed over, and the changed blocks that take records, from

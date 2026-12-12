@@ -191,7 +191,7 @@ Moving that step is a line in `step_runs`, which is not this row's to write, so 
 stays reported. The design (F45): a growth the policy asks for with no run dropped is headroom, not
 need, so it may wait, for at most a window of frames, for a frame whose own count is already above
 zero when the step is reached (an arrival's frame), and is taken at the window's end if none comes;
-a frame that drops runs grows at once, as it does today. The count is the frame thread's allocation count read at `step_runs` in `begin_frame` against its value at the frame's start: engine-view's world update and hand-over run in the flythrough's `before_frame` hook, before `begin_frame`, so an arrival's frame has counted before the step is asked. The window is not chosen; the policy's own `slope_frames` is the candidate (chosen 2026-12-11, [F45](#f45-2026-12-11)). A frame inside it whose runs would not fit drops them, which loses their clusters from that one frame's picture and grows at once; today's growth, read back two frames late, allows the same, so a deferral costs at most one more such frame in a window, and the case that asserts the first flight must count drops as well. No arrival waits, since an arrival is what takes the step. The list of retired buffers becomes a member reserved at four. That part is the renderer's (`scene_renderer_runs.cpp`); the sward's bound, the generator's own most a tile, is `scene_gen`'s and `domain/flora`'s, and the two may be taken apart.
+a frame that drops runs grows at once, as it does today. The count is the frame thread's allocation count read at `step_runs` in `begin_frame` against its value at the frame's start: engine-view's world update and hand-over run in the flythrough's `before_frame` hook, before `begin_frame`, so an arrival's frame has counted before the step is asked. The window is not chosen; the policy's own `slope_frames` is the candidate (F45 took that less the read-back's two frames, 2026-12-11, [F45](#f45-2026-12-11)). A frame inside it whose runs would not fit drops them, which loses their clusters from that one frame's picture and grows at once; today's growth, read back two frames late, allows the same, so a deferral costs at most one more such frame in a window, and the case that asserts the first flight must count drops as well. No arrival waits, since an arrival is what takes the step. The list of retired buffers becomes a member reserved at four. That part is the renderer's (`scene_renderer_runs.cpp`); the sward's bound, the generator's own most a tile, is `scene_gen`'s and `domain/flora`'s, and the two may be taken apart.
 
 **The walk flown before and after** (release, 1920x1080, the trail, settings and derived-data root
 of F41's flights, offscreen, 2026-12-07 at 23:29 and 23:32; each waited behind another row's device
@@ -225,18 +225,23 @@ allocating frame would mostly run out its window and land on a frame with nothin
 with tables to write is an arrival in its record by the same test the frame-loop case uses, so it
 may take the step whatever it counted.
 
-**The window is the policy's own `slope_frames`** (4, `renderer.rt.slope_frames`; chosen by reading
-`RtCapacity`). A growth is asked when the demand projected `slope_frames` frames past the frame read
-back (`RtCapacity::ahead`, two frames late) passes four fifths of the runs (half the 50 % headroom),
-and the runs are laid out in the `begin_frame` that takes the step. Of the frames a wait of four
-keeps at the old runs, all but the last are inside that projection, under four fifths; the last
-overfills only if the demand rises by more than a fifth of the runs in one frame, which is about 30 %
-of what the runs were sized for. A walk's demand moves by a few percent a frame (the desert's path
-at most 1.7 %); a jump that size comes with an arrival, and today's two-frame read-back drops for it
-as well. A frame that does drop loses those pairs from that one frame's picture and grows at once.
-A shorter window (two frames) would stay wholly inside the projection but finds a busy frame less
-often; a longer one leaves frames past it. No tunable was added: the window follows the projection
-it rests on.
+**The window is what the policy's projection still covers: two frames** (`StepDeferral::window`,
+`slope_frames` less the frames the read-back is late; the coordinator's decision on the second
+read). A growth is asked when the demand projected `slope_frames` (4, `renderer.rt.slope_frames`)
+frames past the frame read back (`RtCapacity::ahead`) passes four fifths of the runs (half the 50 %
+headroom). With a steady rise of r a frame and two frames in flight, the look at frame R is taken in
+the `begin_frame` of frame R + 2; the look at R - 1 did not ask, so w(R-1) + 4r = w(R+3) is under
+four fifths, and that bounds the frames up to R + 3 and no further. A wait of W keeps frames R + 2
+to R + 1 + W at the old runs, so W = 4 - 2 = 2 keeps every waiting frame inside the bound. The day
+stage's window of four (the projection itself) left two waiting frames past it: R + 4 overfills on a
+steady rise above a fifth of the runs a frame and R + 5 above a tenth, and a frame drawn in flight
+that overfills loses pairs from its picture (counted in `drops_total`, but lost). A deferral never
+trades a picture for a hitch, so the window is the largest at which none is lost on a steady rise;
+a jump (an arrival's) drops at any window, as it does today. Derived in code from the policy's
+constant and the frames in flight, so `renderer.rt.slope_frames=0` (or 2) gives the rule before.
+**A shrink waits too**, for the same three buffers: while it waits the policy still judges a rising
+demand against the larger runs, so a shrink can land at a fit computed up to two frames before; a
+drop in those frames regrows at once.
 
 **The frame-loop case.** `engine_view.frame_loop`'s walk over a sward now holds its first flight's
 frames with nothing arrived at zero, and holds that no frame reached the picture with a pair dropped.

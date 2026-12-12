@@ -595,7 +595,11 @@ TEST_CASE("rt capacity: a give-back stands until the caller has resized") {
 // takes a waiting shrink on a drop, one that forgets a shrink the policy asked for once.
 TEST_CASE("runs' step: headroom waits for a busy frame, at most the window, and a drop does not") {
   using Take = StepDeferral::Take;
-  constexpr u32 k_window = 4;
+  // The window the renderer derives: the policy's projection (4 frames) less the read-back's two.
+  constexpr u32 k_window = StepDeferral::window(4, 2);
+  static_assert(k_window == 2);
+  static_assert(StepDeferral::window(0, 2) == 0);  // no projection: the rule before
+  static_assert(StepDeferral::window(2, 2) == 0);
   constexpr u32 k_held = 65536;
   constexpr u32 k_grown = 131072;
   Take take = Take::None;
@@ -622,7 +626,6 @@ TEST_CASE("runs' step: headroom waits for a busy frame, at most the window, and 
   {
     // A busy frame inside the window takes it, and the frames before it laid nothing out.
     StepDeferral d;
-    CHECK(d.step(k_grown, k_held, false, false, k_window, take) == k_held);
     CHECK(d.step(k_grown, k_held, false, false, k_window, take) == k_held);
     CHECK(d.step(k_grown, k_held, false, true, k_window, take) == k_grown);
     CHECK(take == Take::Busy);
@@ -654,10 +657,9 @@ TEST_CASE("runs' step: headroom waits for a busy frame, at most the window, and 
     CHECK(d.step(k_held, k_large, false, false, k_window, take) == k_large);
     CHECK(d.step(k_large, k_large, false, false, k_window, take) == k_large);
     CHECK(d.pending() == k_held);
-    CHECK(d.step(k_grown, k_large, false, false, k_window, take) == k_large);
-    CHECK(d.pending() == k_grown);
-    CHECK(d.step(k_large, k_large, false, true, k_window, take) == k_grown);
+    CHECK(d.step(k_grown, k_large, false, true, k_window, take) == k_grown);  // not the shrink
     CHECK(take == Take::Busy);
+    CHECK_FALSE(d.waiting());
   }
   {
     // The runs laid out by something else while a step waited (a measured frame, a frame somebody
