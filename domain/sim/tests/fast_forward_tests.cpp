@@ -209,3 +209,54 @@ TEST_CASE("fast-forward: counting stops as soon as the budget is exceeded") {
   CHECK(wheel.count_due(GameTime::from_hours(1), 10'000) == 61);
   CHECK(wheel.count_due(GameTime{0}, 10'000) == 0);
 }
+
+TEST_CASE("fast-forward: a periodic waiting past the horizon is counted at every firing") {
+  // How a periodic comes to wait in the far list: its next firing lies across the edge of the top
+  // level's block. Start the wheel on the last whole day inside its first block (day 1,024 at
+  // 60 Hz, where the block ends 0.02 days later), so a daily periodic at midnight first fires on
+  // day 1,025 and one at noon on day 1,024.5, both past the block (roadmap F35).
+  TimingWheel wheel;
+  const i64 day = GameTime::from_days(1).us;
+  const GameTime start{(wheel.horizon().us / day) * day};
+  wheel.reset(start);
+  HourCounter economy;
+  wheel.add_summarizer(summarizer_for(k_economy, economy, "economy"));
+  const TimerHandle midnight =
+      wheel.schedule_periodic(k_economy, GameTime::from_days(1), GameTime{0});
+  const TimerHandle noon =
+      wheel.schedule_periodic(k_economy, GameTime::from_days(1), GameTime::from_hours(12));
+  REQUIRE(wheel.far_count() == 2);
+
+  // Ten years on, each fires 3,650 times: (to - due) / day + 1, with to = start + 3,650 days, so
+  // 3,649 + 1 at midnight and the floor of 3,649.5 + 1 at noon. The far list used to count each
+  // once, 2 in all, which a budget of a year's days never exceeds.
+  const GameTime to = start + GameTime::from_days(3650);
+  CHECK(wheel.count_due(to, 1'000'000) == 7300);
+  // The limit still cuts the walk short: the first periodic visited passes 16 on its own.
+  CHECK(wheel.count_due(to, 16) > 16);
+  CHECK(wheel.count_due(to, 16) < 7300);
+  // Half a day on, only the noon periodic is due, and only its first firing.
+  CHECK(wheel.count_due(start + GameTime::from_hours(12), 1'000) == 1);
+
+  u32 fired = 0;
+  auto body = [&](const TimerEvent&) { ++fired; };
+  EventSink sink = make_sink(body);
+  const FastForwardResult result = wheel.advance(start, to, 365, sink);
+  CHECK(result.over_budget);
+  CHECK(result.due_estimate > 365);
+  CHECK(result.summarized == 1);
+  CHECK(result.coarsened == 2);
+  CHECK(result.delivered == 0);
+  CHECK(fired == 0);
+  CHECK(economy.summarize_calls == 1);
+  CHECK(economy.hours == 3650 * 24);
+  CHECK(wheel.now().us == to.us);
+
+  // Both are re-armed on phase for their first firing after the gap.
+  GameTime next;
+  REQUIRE(wheel.due_time(midnight, next));
+  CHECK(next.us == (to + GameTime::from_days(1)).us);
+  REQUIRE(wheel.due_time(noon, next));
+  CHECK(next.us == (to + GameTime::from_hours(12)).us);
+  CHECK(wheel.validate());
+}

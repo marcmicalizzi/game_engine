@@ -49,7 +49,23 @@ The read is a seventh of the bake. The resident micromap built from the store is
 
 Colour byte-equal (the PNG's bytes) between the no-store bake, the store and the read, here and on leaf-cards. **This scene's held parts do not depend on where it starts** (its tiles' meshes are the prefix's), so it shows a second start reading what the first stored, not a second start baking only what is new; that is the tree's case above, and the staging is the scene where it matters (below).
 
-**Sharing by bytes is the larger win, on disk and resident.** The first store wrote the bake's own entries: 52.5 MB for a micromap of 5.8 MB. The bake shares an entry only between triangles of one material *index* and the same UV words, and here the tiles' copies of a tree's cards are other material indices with the same contents, so the bake of all 1,822 parts held 92.9 MB resident where the same triangles' states, shared by their bytes, are 5.8 MB — sixteen times less, the picture the same bytes. So a pack is written with its entries shared by their bytes (the assembly's own rule, run over the bake's parts before the write): 52.5 MB became 5.3 MB, and the read went from 94 ms to 26. A load with no derived-data root still bakes as before and holds the bake's own entries (row R212).
+**Sharing by bytes is the larger win, on disk and resident.** The first store wrote the bake's own entries: 52.5 MB for a micromap of 5.8 MB. The bake shares an entry only between triangles of one material *index* and the same UV words, and here the tiles' copies of a tree's cards are other material indices with the same contents, so the bake of all 1,822 parts held 92.9 MB resident where the same triangles' states, shared by their bytes, are 5.8 MB — sixteen times less, the picture the same bytes. So a pack is written with its entries shared by their bytes (the assembly's own rule, run over the bake's parts before the write): 52.5 MB became 5.3 MB, and the read went from 94 ms to 26. A load with no derived-data root baked as before and held the bake's own entries until row R212, which shares them by their bytes the same way before it builds them ([renderer](../subsystems/renderer.md#the-bake-is-read-back)).
+
+## R212: the bake with no store, shared by its bytes (2026-12-11)
+
+The same scene and flags, loaded with the store's floor past the scene (`--tunable renderer.rt.micromap_store_min=1073741824`: the bake is unkeyed and never stored, the path a load with no derived-data root takes), into one root both sides shared, `--materials` named for both, both binaries copied out of their trees: batch 91's gated `engine-view` and the night tree's with R212. One flight a side after a first flight of R212's binary that filled the root cold (its figures read the same as the after side's, its peak 2,564 MB); on a machine with other agents building (26.8 to 32.6 GB of physical memory free before each flight), so the times are upper bounds, a single flight each, and the peaks one process each.
+
+| | before (b91) | after (R212) |
+|---|---:|---:|
+| `load.micromaps.resident_bytes` | 93,036,696 | 5,786,520 |
+| entries (the bake's / the micromap's) | 86,048 / 86,048 | 86,048 / 1,504 |
+| states (`data_bytes`) | 86,076,416 | 517,120 |
+| hashed by the sharing (`share_hashed_bytes`) | — | 86,076,416 |
+| `level_cap`, `levels_dropped` | 6, 0 | 6, 0 |
+| the stage (`load.micromaps.ms`) | 374 ms | 584 ms |
+| the process's peak private commit | 2,591,039,488 | 2,477,883,392 |
+
+The capture is the same bytes on both sides (and on the first flight). The micromap a load with no store holds is now the keyed one's: sixteen times less resident, the cap and every triangle's states the bake's. **It costs the stage about 210 ms** on this scene: the bake's states hashed once (all 86 MB of them, every entry being named), read back from host-visible memory, and the shared input built a second time. **The process's peak did not grow**: the load's peak is not at this stage (2.4 GiB against a micromap of 93 MB), and the two peaks are 113 MB apart the other way, about as far as the cold first flight was from the warm one, so no figure here says the stage moved it. What an unkeyed bake now holds in system memory at its own stage is its states, host-visible where they were device-local (86 MB here), and beside them the shared input (0.5 MB here; as large as the states again on a scene whose sharing finds nothing).
 
 ## A scene over its budget (the read's review, M1)
 

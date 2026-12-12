@@ -1,6 +1,7 @@
 // The opacity micromaps' bake at load, and its parts read back from the derived-data root (roadmap
-// R120, R207, R208; docs/subsystems/renderer.md, "Opacity micromaps" and "The bake is read back";
-// systems/renderer/micromap_cache.h says what a part is keyed by and why it names the device).
+// R120, R207, R208, R212; docs/subsystems/renderer.md, "Opacity micromaps" and
+// "The bake is read back"; systems/renderer/micromap_cache.h says what a part is keyed by and why
+// it names the device).
 
 #include <core/log/log.h>
 #include <core/profiling/startup_trace.h>
@@ -27,12 +28,20 @@ tunables::Bool micromap_capture{
     "records, states) is copied into the load's micromap report, keyed or baked, so two loads "
     "can be compared triangle by triangle (renderer.md, The bake is read back; read at load)"};
 
-// The bake's sections into the report (the unkeyed path's capture).
-void capture_sections(void* context, const gfx::MicromapSections& s) {
-  auto& r = *static_cast<MicromapCacheReport*>(context);
-  r.captured_indices.assign(s.indices.begin(), s.indices.end());
-  r.captured_triangles.assign(s.triangles.begin(), s.triangles.end());
-  r.captured_data.assign(s.data.begin(), s.data.end());
+// The input the restore builds from, laid out as the restore's fill lays it, into the report: a
+// keyed load's and, since R212, an unkeyed one's alike, since both build from an assembly.
+void capture_assembly(MicromapCacheReport& r, std::span<const MicromapPackView> sources,
+                      const MicromapAssembly& assembly) {
+  r.captured_indices = assembly.indices;
+  r.captured_triangles = assembly.triangles;
+  r.captured_data.assign(static_cast<u32>(assembly.stats.data_bytes / sizeof(u32)), 0u);
+  for (u32 e = 0; e < assembly.triangles.size(); ++e) {
+    const MicromapPackView& src = sources[assembly.entry_source[e]];
+    const gfx::MicromapTriangle& from = src.triangles[assembly.entry_index[e]];
+    std::memcpy(r.captured_data.data() + assembly.triangles[e].data_offset / sizeof(u32),
+                src.data.data() + from.data_offset / sizeof(u32),
+                static_cast<usize>(gfx::micromap_entry_bytes(from.level)));
+  }
 }
 
 // One part of the scene, as the scene lists it: a run of its masked clusters (`micromap_list_`'s
@@ -129,17 +138,8 @@ struct Assemble {
     }
     stats = assembly.stats;
     if (capture != nullptr) {
-      // The input the restore builds from, laid out as the restore's fill lays it.
-      capture->captured_indices = assembly.indices;
-      capture->captured_triangles = assembly.triangles;
-      capture->captured_data.assign(static_cast<u32>(assembly.stats.data_bytes / sizeof(u32)), 0u);
-      for (u32 e = 0; e < assembly.triangles.size(); ++e) {
-        const MicromapPackView& src = (*sources)[assembly.entry_source[e]];
-        const gfx::MicromapTriangle& from = src.triangles[assembly.entry_index[e]];
-        std::memcpy(capture->captured_data.data() + assembly.triangles[e].data_offset / sizeof(u32),
-                    src.data.data() + from.data_offset / sizeof(u32),
-                    static_cast<usize>(gfx::micromap_entry_bytes(from.level)));
-      }
+      capture_assembly(
+          *capture, std::span<const MicromapPackView>(sources->data(), sources->size()), assembly);
     }
     restored = restore_assembled_micromaps(
         *device, scene->cluster_count, scene->items, scene->triangle_counts,
@@ -209,6 +209,38 @@ struct Assemble {
     }
     (void)self.finish();
     self.sources->pop_back();
+  }
+};
+
+// **The sink of a bake with no store** (R212; micromap_cache.h, `share_micromap_sections`): the
+// bake's entries shared by their bytes, as a keyed load's assembly shares them, and the scene's
+// micromap built from that before the bake frees its sections. Nothing is stored.
+struct ShareBake {
+  const gfx::Device* device = nullptr;
+  const gfx::MicromapBakeInput* scene = nullptr;
+  MicromapCacheReport* report = nullptr;
+  bool capture = false;  // `renderer.rt.micromap_capture`
+  gfx::OpacityMicromapSet* out = nullptr;
+  // Out.
+  bool taken = false;
+  bool restored = false;
+  std::string error;
+
+  static void take(void* context, const gfx::MicromapSections& sections) {
+    auto& self = *static_cast<ShareBake*>(context);
+    self.taken = true;
+    MicromapShared shared;
+    if (!share_micromap_sections(sections, shared)) {
+      self.error = "the bake's indices name an entry its sections do not hold";
+      return;
+    }
+    self.report->bake_entries = shared.bake_entries;
+    self.report->share_hashed_bytes = shared.hashed_bytes;
+    const std::span<const MicromapPackView> sources(&shared.source, 1);
+    if (self.capture) capture_assembly(*self.report, sources, shared.assembly);
+    self.restored = restore_assembled_micromaps(*self.device, self.scene->cluster_count,
+                                                self.scene->items, self.scene->triangle_counts,
+                                                sources, shared.assembly, *self.out, &self.error);
   }
 };
 
@@ -451,8 +483,11 @@ bool micromaps_from_store(const gfx::Device& device, gfx::ShaderLibrary& shaders
 // R120): once, over the alpha-tested clusters `upload_materials` listed, blocking as every upload
 // of a scene's creation is — or, since R207 and R208, its parts read back from
 // `<ddc>/micromaps/<generation>/` where a load before this one on this device baked them, and only
-// the rest baked. Then the rigid forms' static structures, built at create before the shaders
-// existed, are built again naming the micromaps, before any frame references them.
+// the rest baked. A load with no store (no root, below the floor, a key it cannot make, a store
+// that failed) bakes the whole and, since R212, shares the bake's entries by their bytes before it
+// builds them, as the store's assembly does. Then the rigid forms' static structures, built at
+// create before the shaders existed, are built again naming the micromaps, before any frame
+// references them.
 bool GpuScene::bake_micromaps(gfx::ShaderLibrary& shaders, std::string* error) {
   if (micromaps_.address != 0 || micromap_list_.empty()) return true;
   ENGINE_STARTUP_STAGE("opacity micromaps");
@@ -519,13 +554,43 @@ bool GpuScene::bake_micromaps(gfx::ShaderLibrary& shaders, std::string* error) {
   }
   if (!done) {
     gfx::destroy_opacity_micromaps(device, micromaps_);
+    const i64 bake_start = time::monotonic_ns();
+    // R212: the bake's sections, not its build — its entries shared by their bytes and built as a
+    // keyed load's are (`ShareBake`), so a load with no root holds what a keyed load holds. The
+    // bake's budget is its own rule over its own entries, as before: the cap it lands on, and so
+    // every triangle's states and the picture, are what this load drew before R212.
+    ShareBake share;
+    share.device = &device;
+    share.scene = &in;
+    share.report = &report;
+    share.capture = micromap_capture.get();
+    share.out = &micromaps_;
+    gfx::MicromapBakeInput bake = in;
+    bake.build = false;
     gfx::MicromapSink sink;
-    if (micromap_capture.get()) {
-      sink.take = &capture_sections;
-      sink.context = &report;
-    }
-    if (!gfx::bake_opacity_micromaps(device, shaders, bindless_, in, sink, micromaps_, error)) {
+    sink.take = &ShareBake::take;
+    sink.context = &share;
+    gfx::OpacityMicromapSet unbuilt;  // the bake leaves it empty when it does not build
+    if (!gfx::bake_opacity_micromaps(device, shaders, bindless_, bake, sink, unbuilt, error)) {
       return false;
+    }
+    if (share.taken && !share.restored) {
+      // A sharing that failed is a cost, never a failed load: the bake's own entries, built.
+      ENGINE_LOG_WARN(log_renderer, "opacity micromaps' sharing failed; built as baked",
+                      log::field("reason", std::string_view{share.error}));
+      gfx::destroy_opacity_micromaps(device, micromaps_);
+      report.bake_entries = 0;
+      report.share_hashed_bytes = 0;
+      // The capture held the shared assembly, which is not what this builds: none, not a wrong one.
+      report.captured_indices.clear();
+      report.captured_triangles.clear();
+      report.captured_data.clear();
+      if (!gfx::bake_opacity_micromaps(device, shaders, bindless_, in, micromaps_, error)) {
+        return false;
+      }
+    } else if (share.restored) {
+      // The whole of it: the bake, the sharing and the build.
+      micromaps_.stats.bake_ms = static_cast<f64>(time::monotonic_ns() - bake_start) / 1e6;
     }
     // Every part baked, none stored.
     report.parts = 0;
@@ -578,6 +643,8 @@ bool GpuScene::bake_micromaps(gfx::ShaderLibrary& shaders, std::string* error) {
       log::field("packs_read", report.packs_read), log::field("read_bytes", report.read_bytes),
       log::field("written", report.stored), log::field("written_bytes", report.stored_bytes),
       log::field("pruned_packs", report.pruned_packs), log::field("swept", report.swept),
+      log::field("bake_entries", report.bake_entries),
+      log::field("share_hashed_bytes", report.share_hashed_bytes),
       log::field("unkeyed", std::string_view{report.unkeyed}));
   if (micromaps_.address != 0 && static_build_ && static_clusters_ > 0) {
     gfx::destroy_cluster_set(device, static_clas_);

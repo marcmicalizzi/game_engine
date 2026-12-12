@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R212",
+  "reason": "R212: the renderer page says how a load with no store shares its micromap's entries by their bytes, what it measured on streamed-forest, and names its three cases",
+  "date": "2026-12-11",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 2501
+  }
+}
