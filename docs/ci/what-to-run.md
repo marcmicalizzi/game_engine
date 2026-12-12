@@ -7,7 +7,7 @@ what it was measured against.
 
 | Where | Who | What runs | Why there |
 |---|---|---|---|
-| **Before a branch is handed over** | whoever wrote it | `tools/dev.ps1 test -Affected` in `msvc-debug`; `tools/dev.ps1 lint` and `docs` (both are in that run); `tools/linux-build.ps1 -Preset linux-clang-debug -Test -Filter <the same modules>` when C++ changed (Clang 18, the stricter of the two compilers for warnings: batch 74's first gate went red on a `-Wdouble-promotion` that a row built only in `linux-gcc-release` had not raised, T222), the same with `-Preset linux-gcc-release` as well where a pin or golden is added or moved (GCC's floats must reproduce it too), and then `tools/linux-build.ps1 -Prune` ([why](local-linux.md#volumes-that-outlive-their-checkout)) | It answers "did I break what I touched, and what is built from it". It does not answer "does the tree still pass", and is not asked to. |
+| **Before a branch is handed over** | whoever wrote it | `tools/dev.ps1 test -Affected` in `msvc-debug`; `tools/dev.ps1 lint` and `docs` (both are in that run); `tools/linux-build.ps1 -Preset linux-clang-debug -Test -Filter <the same modules>` when C++ changed (Clang 18, the stricter of the two compilers for warnings: batch 74's first gate went red on a `-Wdouble-promotion` that a row built only in `linux-gcc-release` had not raised, T222), the same with `-Preset linux-gcc-release` as well where a pin or golden is added or moved (GCC's floats must reproduce it too), and then `tools/linux-build.ps1 -Prune` ([why](local-linux.md#volumes-that-outlive-their-checkout)); and when the affected run says a change owes it (an engine-view case, or what one reads, changed: [T238](#an-engine-view-case-in-the-minimal-preset)), `tools/dev.ps1 test -Preset msvc-minimal -Affected` | It answers "did I break what I touched, and what is built from it". It does not answer "does the tree still pass", and is not asked to. |
 | **At the merge** | whoever merges | the three Windows suites (`msvc-debug`, `msvc-minimal`, `msvc-no-ecs`), the apps' end-to-end tests in `msvc-release` (`engine_view`, `engine_editor`, `engine_host`, `engine_cli`, `engine_content`: a debug build leaves a dead stack frame intact, so the editor's dangling action map passed the debug window test and crashed the release binary at startup, 2026-10-10), the three Linux containers the hosted matrix runs (`linux-gcc-release`, `linux-clang-debug`, `linux-clang-minimal`), and the frame budgets (`tools/frame-budget.ps1`, `msvc-release` on the RTX 5090; [below](#frame-budgets)), on the batch stacked onto `main` in the persistent gate worktree, whose build directories and container volumes stay warm between batches ([how long things take](#how-long-things-take)). **The GPU server** (`tools/remote-build.ps1 -Host titanxp -Preset linux-server -Test`, [remote Linux builds](remote-linux.md)) **runs on the same stack beside the merge and does not hold it** (the owner, 2026-11-09): it is there for the lower-end hardware (a Pascal card with no mesh shaders or ray queries, a v2 CPU) and a full build on a real Linux machine, and its suite runs serially for about four hours against two for the rest of the gate (gate b57), so the merge goes ahead when the Windows half and the containers are green, and a red server leg opens a fix row at the top of the next batch | It is the only place the integrated tree exists, the only place the capability graph's two off-configurations are exercised, and the only place a second GPU and a second compiler see the change. |
 
 A branch's author does not run the three suites. Until 2026-10-03 every agent did, as its last
@@ -183,7 +183,28 @@ path, not CMake; whichever it was, the build now says so instead of passing.
   - A script under `tools/` (`.ps1`, `.psm1`, `.sh`, `.cmd`, or a `.json` or `.txt` one reads)
     runs the tests whose command names it or names a file of `tools/` that names it, through any
     number of others (`affected.Tests.ps1` imports `lib/Affected.psm1`; `no-driver.Tests.ps1` runs
-    `dev.ps1`, which imports it too) — the commands are CTest's own (`ctest --show-only=json-v1`),
+    `dev.ps1`, which imports it too). **A file names another in code, as a path of its own**
+    (roadmap T314, `Get-ToolCodePaths`): in PowerShell, read by PowerShell's own tokenizer, a
+    string or bare word outside every comment, help block and here-string whose whole text is a
+    path ending in the name (`Join-Path $PSScriptRoot 'remote-build.ps1'`, gate.ps1's leg table's
+    `Script = 'tools/remote-build.ps1'`, `Import-Module (Join-Path $PSScriptRoot
+    'lib/Affected.psm1')`), or a word at a command's place in a command line held in a string
+    (the first, and each after `&&`, `;`, `|`, `-File`, `bash` and the like:
+    `bash -lc 'tools/docs-gate.sh ... && tools/docs-check.sh'`); in JSON a key or value that is a
+    path; elsewhere a word outside the comment (`%~dp0run-tests.ps1` in a `.cmd`). A comment, a
+    help block, a message ("build it first: tools/dev.ps1 build") or a test's title names a file
+    among other words and runs nothing, so the closure does not grow through it, and a hub every
+    script mentions — `dev.ps1`, a module of `tools/lib/` — is followed from the scripts that run
+    or import it. Until T314 every name counted: a change to `tools/remote-build.ps1` reached 79
+    files of `tools/` through `tools/lib/`'s comments, `dev.ps1` and `gate.ps1`, and with them every
+    tools test; now it reaches five (`gate.ps1` and `after-gate.ps1`, `gate.Tests.ps1`,
+    `linux-build.Tests.ps1`, and `affected.Tests.ps1`, whose own case names it) and selects
+    `tools.linux_build`, `tools.gate`, `tools.gate_scenarios` and `tools.affected`; a change to
+    `tools/dev.ps1` reaches 20 rather than 79. Read on the tree of 2026-12-11, the rule keeps 190
+    of the 295 names that tie one file of `tools/` to another and drops the rest, 28 of them a
+    name in a message, a title or a page's text, every one read by eye. A sentence that begins
+    with a script's name reads as a command line: a test too many, never too few. The
+    commands are CTest's own (`ctest --show-only=json-v1`),
     so a module's test that runs a script (`mcp_bridge.mcp_check`) is selected by its name; a
     script no test runs selects no tools test, and the run says so (roadmap T183: the tools' own
     tests had been about 1,100 s of a 1,839 s run for any change there). Anything else under
@@ -217,6 +238,8 @@ path, not CMake; whichever it was, the build now says so instead of passing.
   before them); `-AffectedRule all` selects everything.
 - Documentation selects nothing; the lint, the licence check (`lint.licenses`) and the
   documentation check run in every case.
+- **An engine-view case that changed is owed in `msvc-minimal` too** (roadmap T238; below).
+
 - `test -Filter` narrows CTest only; its default build still builds the whole preset. It cannot
   be combined with `-Affected`. On a fresh worktree whose affected targets alone were built,
   a filtered follow-up can therefore compile hundreds of unrelated targets (650 additional
@@ -336,6 +359,46 @@ reported passed counts across ranges. Preserve
 the default skip policy; separately registered cases such as engine_view.frame_loop still need
 their normal run. This changes process grouping only, not assertions, the GPU lock, or its queue
 budget. Do not wrap these runs in an outer GPU lock or report a skipped range as passed.
+
+### An engine-view case in the minimal preset
+
+Batch 77's first gate went red three hours in: a new end-to-end case wrote a scene with a sky,
+the minimal build's engine-view refuses such a scene (a build without a capability refuses a
+scene with its block, with the registry's sentence), no row had run the minimal preset, and the
+Linux minimal container skips every engine-view case, so the gate's
+`msvc-minimal` suite was the first to meet it. The row asked for one of two remedies: a lint that
+holds every test scene with a capability's block to the refusal's guard, or the affected run
+naming the minimal preset's engine-view tests when one changes. **The affected form was taken**,
+because the lint cannot be made exact: a case's scene is a raw string, a JSON builder, a helper
+of the file or a committed scene named by path; the blocks that need a capability are the scene
+generators' and the sky providers' registrations, known at run time and not to a text reader;
+and the guard takes at least three forms in the tree today (`if constexpr (ENGINE_VIEW_WATER_LIVE
+== 0)`, `#if ENGINE_VIEW_...`, and a run whose output carries the refusal's "which this build does
+not have", as `view_tests.cpp`'s exposure case does for the sky, which has no switch of its own).
+A lint that guessed would pass the next such case or fail a guarded one.
+
+So `Get-AffectedTests` returns `OffCases`: the modules of `$script:OffConfigurationCases`
+(`engine_view` alone) that it selected by their own test files — a test source, a test header,
+a committed scene or other content their files read — and `tools/dev.ps1 affected` and
+`test -Affected` print, in any preset but a minimal one, before the run and again after a green
+one, `owed in msvc-minimal too (T238): engine_view's cases changed, ...; run: tools/dev.ps1 test
+-Preset msvc-minimal -Affected -Base <base>`. A change that reaches engine-view only through what
+it links (the renderer, engine-view's own `main.cpp`) owes nothing: its cases are the same, and
+the merge's minimal suite runs them as before. `-Affected` rather than `-Filter`, because
+`test -Filter` builds the whole preset; the minimal run builds and runs what the change reaches
+there, which for a change to the cases alone is engine-view, its tests and the checks every run
+selects. `tools.affected` holds the rule: a case, a test header and a scene owe it, and engine-view's
+source, the renderer, another module's tests and the other two rules do not.
+
+**What it costs.** About one row in five (7 of the 35 rows merged from 2026-11-20 to 2026-12-11
+changed a file of `apps/engine_view/tests/`) owes the run; each pays an `msvc-minimal` configure
+where its checkout has none (211 s for a fresh tree's configure, measured for `msvc-debug` on
+2026-11-08 under load), the affected build in that tree (not measured: engine-view's tests link
+most of the tree that is not a capability, so expect the order of the 304 s a fresh worktree's
+`msvc-debug` affected build took with the compiler cache warm, and a few GB written), and
+engine-view's tests there, 293 s at gate b58 with the GPU lock's waits in it. About a quarter of
+an hour of the machine and one more build tree a row, against a minimal suite that went red three
+hours into a gate. The cases need a device: `-NoDriver` skips them.
 
 ## A shared buffer's layout and the cases that pin it
 

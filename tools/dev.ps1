@@ -49,6 +49,8 @@
                 all selects everything; $env:ENGINE_AFFECTED_RULE says the same. It is what a
                 change is tested with before it is handed over; the whole suites run at the merge.
                 It builds what those tests need and nothing else, as `build -Affected` does.
+                When engine-view's own cases (or what they read) changed, it names the run they
+                are owed in msvc-minimal, before and after a green run (roadmap T238).
                 -Jobs <n> runs <n> tests at once (`ctest -j`); without it a Windows preset runs
                 one at a time, as it always has, and a Linux preset as its test preset says.
                 The tests that can open a GPU device run as two chains (the resource locks
@@ -391,7 +393,19 @@ function Get-AffectedOnce {
                 $(if ($result.Modules.Count -gt 0) { $result.Modules -join ' ' } else { 'only the lint and the documentation check' })) -ForegroundColor Cyan
   }
   foreach ($note in $result.Notes) { Write-Host "  $note" -ForegroundColor Cyan }
+  $script:MinimalOwed = if (-not [bool]$json.minimal) { @($result.OffCases | Where-Object { $_ }) } else { @() }
+  Show-MinimalOwed
   return $result
+}
+
+# T238: a change to engine-view's cases (or what they read) is owed the same cases in the minimal
+# preset, which refuses a scene with a capability's block; said before the run and again after a
+# green one, since the merge is otherwise the first minimal build to meet it (docs/ci/what-to-run.md,
+# "What affected means").
+function Show-MinimalOwed {
+  if (@($script:MinimalOwed).Count -eq 0) { return }
+  Write-Host ("  owed in msvc-minimal too (T238): {0}'s cases changed, and a build without a capability refuses a scene with its block; run: tools/dev.ps1 test -Preset msvc-minimal -Affected -Base {1}" -f
+              ($script:MinimalOwed -join ', '), $Base) -ForegroundColor Yellow
 }
 
 function Show-Affected {
@@ -490,6 +504,7 @@ function Invoke-Test {
   $code = if ($code.Count -gt 0) { $code[0] } else { 0 }
   $skipped = @($lines | ForEach-Object { if ("$_" -match '^\s*\d+ - (\S+) \(Skipped\)') { $Matches[1] } })
   if ($code -ne 0) { throw "tests failed ($code)" }
+  if ($Affected) { Show-MinimalOwed }
   if ($skipped.Count -gt 0) {
     Write-Host ("{0} test(s) did not run: their processes gave up waiting for the machine-wide GPU lock ({1}). " -f $skipped.Count, ($skipped -join ', ')) -ForegroundColor Yellow
     # CTest keeps a skipped test's output out of the console; the line that says how long it
