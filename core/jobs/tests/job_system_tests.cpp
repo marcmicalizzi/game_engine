@@ -354,9 +354,7 @@ TEST_CASE("JobSystem: an outside thread's wait runs its group's jobs until none 
   while (!gate.started.load(std::memory_order_acquire))
     std::this_thread::yield();
 
-  const Job job{[](void* p) {
-                  static_cast<Gate*>(p)->ran.fetch_add(1, std::memory_order_release);
-                },
+  const Job job{[](void* p) { static_cast<Gate*>(p)->ran.fetch_add(1, std::memory_order_release); },
                 &gate, nullptr};
   std::vector<Job> jobs(k_jobs, job);
   const JobSystemStats before = js.stats();
