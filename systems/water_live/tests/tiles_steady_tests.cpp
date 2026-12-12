@@ -53,7 +53,7 @@ struct Counted {
   u64 changing_allocations = 0;
   u64 checks = 0;
   u32 most_pending = 0;  // the decisions waiting after a tick, at most
-  std::string first;  // the first steady ticks that allocated, for the message
+  std::string first;     // the first steady ticks that allocated, for the message
 };
 
 void run_ticks(TiledArea& tiles, u64 from, u64 to, std::span<const TileObserver> observers,

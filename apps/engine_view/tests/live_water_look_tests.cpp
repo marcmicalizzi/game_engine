@@ -255,11 +255,29 @@ TEST_CASE("engine-view: a steady flight with the look switch on allocates only a
     MESSAGE("this build has no live water: the switch is not registered");
   } else {
     REQUIRE(io::write_file(tmp.file("camera.json"), camera_text()) == io::Status::Ok);
-    const Run run =
-        run_view({"--scene", fixture(), "--camera-path", tmp.file("camera.json"), "--offscreen",
-                  "--benchmark", tmp.file("steady.jsonl"), "--frames", "96", "--repeat", "2",
-                  "--warmup", "12", "--warmup-seconds", "0", "--width", "160", "--height", "96",
-                  "--audio", "off", "--tunable", "water_live.mixed.look=true"});
+    const Run run = run_view({"--scene",
+                              fixture(),
+                              "--camera-path",
+                              tmp.file("camera.json"),
+                              "--offscreen",
+                              "--benchmark",
+                              tmp.file("steady.jsonl"),
+                              "--frames",
+                              "96",
+                              "--repeat",
+                              "2",
+                              "--warmup",
+                              "12",
+                              "--warmup-seconds",
+                              "0",
+                              "--width",
+                              "160",
+                              "--height",
+                              "96",
+                              "--audio",
+                              "off",
+                              "--tunable",
+                              "water_live.mixed.look=true"});
     if (run.exit_code == 3) {
       MESSAGE("engine-view unavailable here: " << run.output);
       return;
@@ -277,9 +295,9 @@ TEST_CASE("engine-view: a steady flight with the look switch on allocates only a
     std::string text;
     REQUIRE(io::read_file(tmp.file("steady.jsonl"), text) == io::Status::Ok);
     u32 records = 0;
-    f64 wake[2] = {0.0, 0.0};  // frame 0's allocations, by repeat
+    f64 wake[2] = {0.0, 0.0};   // frame 0's allocations, by repeat
     f64 other[2] = {0.0, 0.0};  // every other frame's
-    std::string listed;  // the first other frames that allocated, for the message
+    std::string listed;         // the first other frames that allocated, for the message
     u32 count = 0;
     usize begin = 0;
     while (begin < text.size()) {
@@ -309,10 +327,10 @@ TEST_CASE("engine-view: a steady flight with the look switch on allocates only a
                   std::to_string(static_cast<u32>(frame)) + ": " +
                   std::to_string(static_cast<u32>(made));
     }
-    MESSAGE("look steady: the wake's frame " << wake[0] << " and " << wake[1]
-                                             << " allocations, the other frames " << other[0]
-                                             << " and " << other[1] << " (repeats 0 and 1)"
-                                             << (listed.empty() ? "" : ": ") << listed);
+    MESSAGE("look steady: the wake's frame "
+            << wake[0] << " and " << wake[1] << " allocations, the other frames " << other[0]
+            << " and " << other[1] << " (repeats 0 and 1)" << (listed.empty() ? "" : ": ")
+            << listed);
     CHECK(records == 192u);
     CHECK(wake[1] > 0.0);  // the count sees the tiles: the wake makes their pages and grids
     CHECK_MESSAGE(other[1] == 0.0, listed << '\n' << run.output);
