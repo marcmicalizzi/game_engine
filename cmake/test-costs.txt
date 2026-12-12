@@ -78,10 +78,10 @@ engine_content channel_reach_tests.cpp 2  # b91-msvc-debug
 engine_content litter_tests.cpp 1  # b91-msvc-debug
 engine_view authored_view_tests.cpp 253  # b91-msvc-debug
 engine_view mesh_view_tests.cpp 248  # b91-msvc-debug
+engine_view live_water_look_tests.cpp 175  # W336-msvc-debug
 engine_view live_water_view_tests.cpp 157  # b91-msvc-debug
 engine_view game_view_tests.cpp 138  # b91-msvc-debug
 engine_view game_hud_hdr_view_tests.cpp 131  # b91-msvc-debug
-engine_view live_water_look_tests.cpp 126  # b91-msvc-debug
 engine_view walk_limb_view_tests.cpp 115  # b91-msvc-debug
 engine_view live_water_claim_tests.cpp 106  # b91-msvc-debug
 engine_view game_sound_view_tests.cpp 84  # b91-msvc-debug
