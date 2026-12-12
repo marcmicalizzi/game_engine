@@ -59,6 +59,16 @@
 
 ## 5. The modules
 
+**Status, 2026-12-11 (R382, after R373's read).** R373's outcome was this section's third case, and the class turned out not to be the cut. The ground by its own module compiles in 17.0 s against 17.5 by the constant; only the sky gains (2.34 s to 0.49 on the village). [R382](resolve-build-up-ladder.md#the-compiles-seconds-by-term) read the ladder's and R373's creations for seconds. The driver's time follows the bytes and not the term: about 1.15 · S^1.5 + 18.3 · B^1.4 s, with S the SPIR-V handed in and B the fragment binary made, in MB (7 % rms over eighteen contained creations). So a 5 s pipeline is about 0.37 MB of binary from about 0.54 MB of SPIR-V.
+
+Read against that, the predictions below fare as follows:
+
+- **The rigid, masked and deformed modules** stand at 4 to 5 s, at the line: the village's three are 0.32 to 0.33 MB.
+- **The ground** is 17 s measured as a module of 1.28 MB of SPIR-V. Below it is predicted at 0.75 MB, and R205 put about 40,000 instructions at 15 s.
+- **The water and the wet** are far over. The water tier alone on a bare floor is 4.4 MB of binary.
+
+The cut is therefore by declared facts (the water tier and the layered ground out wherever a scene's or a class's facts allow), not by class. The ground needs a split of its own (R384), and the water a division into passes by its parts (R380, recut). Roadmap rows R379 and R380 are reworded to that. The table and the paragraphs below are the design as it was written, kept as the record of what was predicted.
+
 **Classes and features, each a small module by define.** The resolve's seven pixel classes ([renderer](../subsystems/renderer.md#the-resolve-by-pixel-class)) are the split; within a class, only the features that class can meet are module axes, and the scene-wide switches stay specialization constants, which fold cheaply inside a small module:
 
 | Class | Module axes | Modules |
