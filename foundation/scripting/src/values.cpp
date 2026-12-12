@@ -357,8 +357,9 @@ bool convert(lua_State* L, Impl& impl, int index, JsonValue& out, std::string& e
       const f32* v = lua_tovector(L, index);
       for (int i = 0; i < 3; ++i) {
         if (!std::isfinite(static_cast<f64>(v[i]))) {
-          error = "a returned vector has a component that is not finite (nan or inf has no JSON "
-                  "form)";
+          error =
+              "a returned vector has a component that is not finite (nan or inf has no JSON "
+              "form)";
           return false;
         }
       }
