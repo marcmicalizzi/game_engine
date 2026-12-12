@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <iterator>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -290,6 +291,13 @@ Status write_file_atomic(std::string_view native_path, std::string_view data) {
 
 namespace {
 
+// `publish_file`'s waits between renames, short first (F33's decision): a brief hold, the common
+// one, costs what `write_file_atomic`'s 5 ms cadence cost, and the worst case (160 ms) is under its
+// 200 ms, since one caller publishes on the walker's tick (F52).
+constexpr u32 k_publish_waits_ms[] = {5, 5, 10, 20, 40, 80};
+static_assert(std::size(k_publish_waits_ms) + 1 == k_publish_tries,
+              "a publish tries one rename more than it waits");
+
 // Whether the file at `native_path` holds exactly `data`. Read through a `FileHandle`, which
 // shares reading, writing and deletion, so whoever holds the file does not stop the look; a file
 // that will not open, or is another length, is not it.
@@ -344,7 +352,7 @@ Status publish_file(std::string_view native_path, std::string_view data, Publish
       fs::remove(temp, ignored);
       return s;
     }
-    std::this_thread::sleep_for(std::chrono::milliseconds(k_publish_wait_ms));
+    std::this_thread::sleep_for(std::chrono::milliseconds(k_publish_waits_ms[attempt - 1]));
   }
 }
 

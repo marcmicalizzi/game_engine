@@ -92,14 +92,15 @@ Status write_file_atomic(std::string_view native_path, std::string_view data);
 // `data` is that answer. On Windows a rename over a file someone holds open without sharing its
 // deletion is refused (a scanner reading a file just written, a reader of another build, a second
 // copy of a test); then, when the file there is `data` byte for byte, the publish succeeds and
-// leaves it, and anything else is tried again `k_publish_tries` times in all, `k_publish_wait_ms`
-// apart, and fails with the rename's status. A refusal that is not a held file (a missing
-// directory, a directory in the way on POSIX) fails at once. No path leaves the temporary file. It
-// sleeps on the calling thread while it retries, so a caller on a frame's path does not call it.
-// The values are F30's for the micromap pack (6 tries 50 ms apart, about a quarter of a second, at
-// load), which a scanner's read of a file just written fits inside.
-inline constexpr u32 k_publish_tries = 6;
-inline constexpr u32 k_publish_wait_ms = 50;
+// leaves it, and anything else is tried again, `k_publish_tries` renames in all, and fails with
+// the rename's status. A refusal that is not a held file (a missing directory, a directory in the
+// way on POSIX) fails at once. The temporary is removed on every path where it can be; the one
+// where it cannot is a refusal of the temporary itself (a scanner on it) while the target already
+// holds `data`: the publish succeeds and the temporary may stay. It sleeps on the calling thread
+// between tries, short first: 5, 5, 10, 20, 40 and 80 ms (vfs.cpp, `k_publish_waits_ms`; 160 ms at
+// worst), because a brief hold is the common one and one caller is a tick's thread: the walker's,
+// when a collision tile builds a cluster-cache miss inline (roadmap F52 asks that it not wait).
+inline constexpr u32 k_publish_tries = 7;
 // What a publish did, for a caller or a test that asks.
 struct PublishReport {
   u32 renames = 0;    // renames tried: 0 when the temporary could not be written
