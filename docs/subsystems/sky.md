@@ -65,7 +65,7 @@ The sky has one observer and no tiers. The star table stops at magnitude 6.5, wh
 
 ## What is left open
 
-A real catalogue (licence first); the planets; the moon's parallax and libration; refraction's early sunrise and late sunset; a game's own calendar (W187); clouds, which are the participating-media field's far-field layer and not this module's.
+A real catalogue (licence first); the planets; the moon's parallax and libration; refraction's early sunrise and late sunset; a game's own calendar (W187); clouds, which are the participating-media field's far-field layer and not this module's. **A lit city's sky glow** (W203): nothing a scene emits reaches the air, so a city's night sky is the natural one's 202 µcd/m² where a measured city centre's is 50 to 65 times that; the grounding and the design — a declared clear zenith luminance as this module's model, drawn by a pass of the tables alone, `sky.slang` untouched — are on [city-sky-glow-grounding](../experiments/city-sky-glow-grounding.md), and the stages are W350 and W351.
 
 ## Capability contract (ADR-0027)
 
