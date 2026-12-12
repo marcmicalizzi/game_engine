@@ -1479,7 +1479,6 @@ TEST_CASE("flythrough: a record carries each zone's start from the frame's first
   const scene::FrameRecord record = through_json(frame_record(stats, 0, 0, 0.0));
   REQUIRE(record.gpu_frame.has_value());
   CHECK(record.gpu_frame->first_ns == 7'000'000'123);
-  CHECK(record.gpu_frame->zones.empty());  // version 3's list, written empty since version 4
   REQUIRE(record.gpu_frame->zones_ns.has_value());
   const scene::FrameZones& z = *record.gpu_frame->zones_ns;
   // A record given no file's table names its zones itself: every name it uses, once, in order.
@@ -1646,21 +1645,24 @@ TEST_CASE("flythrough: a record allocates nothing for zones it was not given") {
   REQUIRE(steady.gpu_frame->zones_ns.has_value());
   CHECK(steady.gpu_frame->zones_ns->name.size() == 60u);
   CHECK(steady.gpu_frame->zones_ns->added.empty());
-  // The bytes: the record with no zones, version 3's form of the sixty (built here by hand, as
-  // `frame_record` wrote it until R289), the file's first record and a steady one of version 4.
-  scene::FrameRecord old_form = off;
+  // The bytes: the record with no zones, version 3's form of the sixty (a JSON list built here by
+  // hand, `{"name", "start_ms", "ms"}` a zone, as `frame_record` wrote it until R289 removed the
+  // field), the file's first record and a steady one of version 4.
+  JsonValue old_form = schema::to_json(off);
+  JsonValue old_zones = JsonValue::array();
   for (const gfx::GpuTimer::Zone& zone : zones) {
-    scene::FrameZone z;
-    z.name = zone.name;
-    z.start_ms = zone.start_ms;
-    z.ms = zone.ms;
-    old_form.gpu_frame->zones.push_back(std::move(z));
+    JsonValue z = JsonValue::object();
+    z.set("name", JsonValue(zone.name));
+    z.set("start_ms", JsonValue(zone.start_ms));
+    z.set("ms", JsonValue(zone.ms));
+    old_zones.push_back(std::move(z));
   }
+  old_form["gpu_frame"].set("zones", std::move(old_zones));
   const auto bytes = [](const scene::FrameRecord& r) {
     return write_json(schema::to_json(r), JsonWriteOptions{.pretty = false}).size();
   };
   const usize bytes_off = bytes(off);
-  const usize bytes_old = bytes(old_form);
+  const usize bytes_old = write_json(old_form, JsonWriteOptions{.pretty = false}).size();
   const usize bytes_first = bytes(first);
   const usize bytes_steady = bytes(steady);
   MESSAGE("frame_record allocations: " << no_block << " with no GPU block, " << block_no_zones
@@ -1776,7 +1778,6 @@ TEST_CASE("flythrough: a frame's sections sum to its wall time, and a slow host 
     // (the timer writes each mark after every earlier command), and ending inside the span; their
     // lengths are the buckets' total, each rounded to the nanosecond once. Every name index is in
     // the table the flight's records built so far, in their order.
-    CHECK(g.zones.empty());  // version 3's list, written empty
     REQUIRE(g.zones_ns.has_value());
     const scene::FrameZones& zn = *g.zones_ns;
     for (const std::string& n : zn.added) {
@@ -1891,7 +1892,6 @@ TEST_CASE("flythrough: a flight's records carry no zones unless renderer.frame.z
     CAPTURE(r.frame);
     if (!r.gpu_frame.has_value()) continue;
     ++spans;
-    CHECK(r.gpu_frame->zones.empty());
     CHECK_FALSE(r.gpu_frame->zones_ns.has_value());
     if (r.gpu_frame->calibrated) CHECK(r.gpu_frame->first_ns != 0);
   }
