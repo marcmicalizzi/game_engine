@@ -240,6 +240,103 @@ TEST_CASE("engine-view: the look switch steps a mixed area's tiles and draws eac
   }
 }
 
+TEST_CASE("engine-view: a steady flight with the look switch on allocates only at its wake") {
+  // W336 (docs/experiments/water-tile-bodies.md, "What it costs"; renderer.md, "The frame loop
+  // allocates nothing"): with the switch on, W253's check every 30 ticks made three small lists,
+  // so frames 29, 59 and 89 of every repeat allocated. The flight is the fixture's over 96 frames,
+  // twice, after 12 warm-up frames each: a repeat starts the tiles again at its first warm-up
+  // frame, a warm-up frame steps no tick, and the first recorded frame's tick is the one where the
+  // stand-ins wake both tiles (the summary's `wakes`: 2, `retires`: 0, as the second case holds).
+  // So in each repeat frame 0 is the wake's, and every other frame's record must count no
+  // allocation on the frame's thread, read from the record's own `allocations`. The second repeat
+  // is held, as the frame-loop cases hold a second flight; the first is reported.
+  const test::TempDir tmp("live_water_look_steady");
+  if constexpr (!k_look) {
+    MESSAGE("this build has no live water: the switch is not registered");
+  } else {
+    REQUIRE(io::write_file(tmp.file("camera.json"), camera_text()) == io::Status::Ok);
+    const Run run = run_view({"--scene",
+                              fixture(),
+                              "--camera-path",
+                              tmp.file("camera.json"),
+                              "--offscreen",
+                              "--benchmark",
+                              tmp.file("steady.jsonl"),
+                              "--frames",
+                              "96",
+                              "--repeat",
+                              "2",
+                              "--warmup",
+                              "12",
+                              "--warmup-seconds",
+                              "0",
+                              "--width",
+                              "160",
+                              "--height",
+                              "96",
+                              "--audio",
+                              "off",
+                              "--tunable",
+                              "water_live.mixed.look=true"});
+    if (run.exit_code == 3) {
+      MESSAGE("engine-view unavailable here: " << run.output);
+      return;
+    }
+    REQUIRE_MESSAGE(run.exit_code == 0, run.output);
+    JsonValue summary;
+    REQUIRE_MESSAGE(summary_of(run, summary), run.output);
+    const JsonValue* block = summary.find("live_water");
+    REQUIRE_MESSAGE((block != nullptr && block->find("look") != nullptr), run.output);
+    const JsonValue& look = *block->find("look");
+    // The last repeat's: 96 ticks, three checks, both tiles woken once and never retired.
+    CHECK(number(look, "ticks") == 96.0);
+    CHECK(number(look, "wakes") == 2.0);
+    CHECK(number(look, "retires") == 0.0);
+    std::string text;
+    REQUIRE(io::read_file(tmp.file("steady.jsonl"), text) == io::Status::Ok);
+    u32 records = 0;
+    f64 wake[2] = {0.0, 0.0};   // frame 0's allocations, by repeat
+    f64 other[2] = {0.0, 0.0};  // every other frame's
+    std::string listed;         // the first other frames that allocated, for the message
+    u32 count = 0;
+    usize begin = 0;
+    while (begin < text.size()) {
+      usize end = text.find('\n', begin);
+      if (end == std::string::npos) end = text.size();
+      const std::string line = text.substr(begin, end - begin);
+      begin = end + 1;
+      if (line.empty()) continue;
+      JsonValue value;
+      REQUIRE_MESSAGE(parse_json(line, value).ok, line);
+      if (value.find("format") != nullptr) continue;  // the flight's summary
+      ++records;
+      const f64 repeat = number(value, "repeat");
+      const f64 frame = number(value, "frame");
+      const f64 made = number(value, "allocations");
+      REQUIRE_MESSAGE(made >= 0.0, "a record without `allocations`: " << line.substr(0, 200));
+      REQUIRE((repeat == 0.0 || repeat == 1.0));
+      const u32 r = repeat == 1.0 ? 1u : 0u;
+      if (frame == 0.0) {
+        wake[r] += made;
+        continue;
+      }
+      other[r] += made;
+      if (made > 0.0 && count < 8)
+        listed += (count++ > 0 ? ", " : "") + std::string("repeat ") +
+                  std::to_string(static_cast<u32>(repeat)) + " frame " +
+                  std::to_string(static_cast<u32>(frame)) + ": " +
+                  std::to_string(static_cast<u32>(made));
+    }
+    MESSAGE("look steady: the wake's frame " << wake[0] << " and " << wake[1]
+                                             << " allocations, the other frames " << other[0]
+                                             << " and " << other[1] << " (repeats 0 and 1)"
+                                             << (listed.empty() ? std::string() : ": " + listed));
+    CHECK(records == 192u);
+    CHECK(wake[1] > 0.0);  // the count sees the tiles: the wake makes their pages and grids
+    CHECK_MESSAGE(other[1] == 0.0, listed << '\n' << run.output);
+  }
+}
+
 TEST_CASE("engine-view: with the look switch on the tiles' bodies draw the brook") {
   // The fixture with the switch on against the same scene with its two grid bodies cut out, so no
   // tile has a body to draw it: the sheet is gone from both, and the pictures differ by what the
