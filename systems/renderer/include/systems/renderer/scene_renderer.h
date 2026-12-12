@@ -892,6 +892,7 @@ struct FrameDesc {
 };
 
 class EarlyPipelines;
+struct ResolveKey;
 
 class SceneRenderer {
  public:
@@ -1391,7 +1392,11 @@ class SceneRenderer {
     void destroy(const gfx::Device& device) noexcept;
   };
 
-  bool create_pipelines(std::string* error);
+  // `take_early` false (the load, R377): an early resolve the scene's key matches is left for
+  // `take_early_resolve`, which `create` calls once the load's batch has ended.
+  bool create_pipelines(std::string* error, bool take_early = true);
+  bool take_early_resolve(std::string* error);
+  ResolveKey early_resolve_key(const gfx::Shader& resolve) const;
   // Whether the renderer's settings read the Hi-Z (two-pass occlusion, the occlusion term of the
   // LOD threshold) and the depth image (the direct path, the resolve by pixel class while its
   // tunable names a mode and its pipelines are made) at a create or a resize.
@@ -1651,6 +1656,10 @@ class SceneRenderer {
   u64 submitted_ = 0;  // frames submitted; also the slot-warmup counter
   // R377: the device's first frame marked (`gfx::mark_first_frame`), at the second `begin_frame`.
   bool first_frame_marked_ = false;
+  // R377: the early resolve matched at the load and not yet taken, and the desc a failed take makes
+  // it from (`take_early_resolve`).
+  bool early_take_pending_ = false;
+  gfx::GraphicsPipelineDesc early_resolve_desc_;
   // When the frame being recorded passed its tables, its terrain, its passes' setup and its
   // graph: what a slow frame's line names (submit_frame).
   static constexpr i64 k_slow_frame_ns = 25'000'000;

@@ -1078,13 +1078,15 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
 
   graph_ = new gfx::RenderGraph(device);  // shared by the slots: its views retire by slot (F34)
   graph_->set_frames(&frames_);
-  bool recorded = create_pipelines(error) &&
+  bool recorded = create_pipelines(error, /*take_early=*/false) &&
                   overlay_.create(device, scene.bindless(), shaders_, desc_.color_format,
                                   desc_.frames_in_flight, error);
   if (recorded) {
-    // The compile itself, a stage of its own: "pipelines" is now the recording.
+    // The compile itself, a stage of its own: "pipelines" is now the recording. The early resolve
+    // is taken after it, so the batch compiled beside the early compile (renderer.md, "Where
+    // pipelines are created").
     ENGINE_STARTUP_STAGE("pipelines compile");
-    recorded = load_batch.end(error);
+    recorded = load_batch.end(error) && take_early_resolve(error);
   }
   if (!recorded || !scene.bake_shadow_coverage(shaders_, error) ||
       !scene.bake_micromaps(shaders_, error) ||
@@ -1589,7 +1591,7 @@ bool SceneRenderer::create_color_target(std::string* error) {
          gfx::create_image_view(*device_, color_, color_view_, error);  // the graph's (F34)
 }
 
-bool SceneRenderer::create_pipelines(std::string* error) {
+bool SceneRenderer::create_pipelines(std::string* error, bool take_early) {
   ENGINE_STARTUP_STAGE("pipelines");
   const gfx::Device& device = *device_;
   // **Every creation below is recorded and compiled at once, in parallel, at `batch.end`**
@@ -1961,22 +1963,17 @@ bool SceneRenderer::create_pipelines(std::string* error) {
   const bool one_draw = resolve_one_draw_built(resolve_class_mode_for(resolve_classes_tunable(),
                                                                       scene_->has_masked())) ||
                         resolved_.direct;
-  const ResolveKey key{resolve->name,
-                       resolve->hash,
-                       desc_.color_format,
-                       scene_->has_foliage_materials(),
-                       light_cap_,
-                       scene_->has_specular_materials(),
-                       bindless.capacity(),
-                       scene_->has_reflective_materials(),
-                       scene_->has_transmitting_materials(),
-                       scene_->has_projected_materials(),
-                       resolve_diagnose_};  // R283
+  const ResolveKey key = early_resolve_key(*resolve);
   const bool early = one_draw && desc_.early != nullptr && desc_.early->has(key);
   // Asked only where a compile was started and not taken: another key is then a wrong guess, and
   // is counted as one (a re-create after the take, or nothing started, is not).
   if (one_draw && desc_.early != nullptr && !early && desc_.early->stats().started)
     (void)desc_.early->take(key, pipelines_.resolve);
+  // R377: at a load the take waits for the load's batch to end (`create`), so that batch compiles
+  // on the pool while the early compile runs on its own thread, and the take waits only for what
+  // is left of it.
+  early_take_pending_ = early && !take_early;
+  if (early_take_pending_) early_resolve_desc_ = resolve_desc;
   return gfx::create_graphics_pipeline(device, vertex_desc, pipelines_.vertex, error) &&
          gfx::create_compute_pipeline(device, sw->module, "sw_raster_main", {},
                                       sizeof(gfx::ClusterDrawParams), pipelines_.software, error) &&
@@ -2007,8 +2004,35 @@ bool SceneRenderer::create_pipelines(std::string* error) {
           gfx::create_graphics_pipeline(device, resolve_desc, pipelines_.resolve, error)) &&
          create_resolve_class_pipelines(linear_wanted(), error) &&  // R151: in this batch
          batch.end(error) &&
-         (!early || desc_.early->take(key, pipelines_.resolve) ||
+         (!early || !take_early || desc_.early->take(key, pipelines_.resolve) ||
           gfx::create_graphics_pipeline(device, resolve_desc, pipelines_.resolve, error));
+}
+
+ResolveKey SceneRenderer::early_resolve_key(const gfx::Shader& resolve) const {
+  return ResolveKey{resolve.name,
+                    resolve.hash,
+                    desc_.color_format,
+                    scene_->has_foliage_materials(),
+                    light_cap_,
+                    scene_->has_specular_materials(),
+                    scene_->bindless().capacity(),
+                    scene_->has_reflective_materials(),
+                    scene_->has_transmitting_materials(),
+                    scene_->has_projected_materials(),
+                    resolve_diagnose_};  // R283
+}
+
+// R377: the early resolve taken after the load's batch (`create_pipelines`' `take_early`), or made
+// here, outside any batch, when the take finds nothing.
+bool SceneRenderer::take_early_resolve(std::string* error) {
+  if (!early_take_pending_) return true;
+  early_take_pending_ = false;
+  const gfx::Shader* resolve = shaders_.get(
+      resolve_pipeline_choice(pipeline_facts(), resolved_.shadows, resolve_diagnose_).module,
+      error);
+  if (resolve == nullptr) return false;
+  return desc_.early->take(early_resolve_key(*resolve), pipelines_.resolve) ||
+         gfx::create_graphics_pipeline(*device_, early_resolve_desc_, pipelines_.resolve, error);
 }
 
 void SceneRenderer::destroy() noexcept {
@@ -2128,7 +2152,8 @@ void SceneRenderer::destroy() noexcept {
   scene_ = nullptr;
   width_ = height_ = 0;
   submitted_ = 0;
-  first_frame_marked_ = false;  // the device keeps its own mark (pipeline_batch.h)
+  first_frame_marked_ = false;  // the next load clears the device's mark (pipeline_batch.h)
+  early_take_pending_ = false;
   rt_observed_ = false;
   run_policy_set_ = false;
   recorded_ = 0;
