@@ -847,7 +847,8 @@ TEST_CASE("sky scene: a frame that repeats the sky's block draws what a fresh re
                   held.error);
   REQUIRE(held.renderer.sky().active());
   for (u32 i = 0; i < 4; ++i) {
-    CAPTURE(names[i]);
+    const std::string name = names[i];  // a pointer would be captured as its address
+    CAPTURE(name);
     // The first frame again, so that each moved frame follows the block it moves one input of.
     (void)meter(held, base);
     const Metered drawn = meter(held, *frames[i]);
