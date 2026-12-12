@@ -193,6 +193,12 @@ $rules = @(
   @{ Name = 'libm'; Marker = 'allow-libm'; Scope = 'engine'; CodeOnly = $true; MarkerReason = $true; CaseSensitive = $true
      PathPattern = '^domain/(geometry|texture|wind_field)/'
      Pattern = '(?:(?<![\w:.>])|(?<=\bstd::)|(?<=(?<![\w>])::))(?:a?sinh?|a?cosh?|a?tanh?|atan2|sincos|pow|exp|exp2|expm1|log|log2|log10|log1p|hypot|cbrt|erfc?|tgamma|lgamma)[fl]?\s*\('
+     # The Loop limit operator's masks (seven lines) are a build output through the C library's
+     # cos, sin and tan. Enumerated against engine::det over every valence to 65,536 (the fans to
+     # 1,024), 63,695 of 1,901,054 values differ on MSVC by up to 7 ulp
+     # (domain/geometry/tests/limit_mask_libm_tests.cpp), so the move changes built bytes: a cache
+     # version and the determinism pins. Roadmap T370 makes it and empties this list.
+     Pending = @('domain/geometry/src/limit_surface.cpp')
      Message = 'a C library transcendental rounds differently on MSVC, glibc and LLVM''s libc, and these modules'' bytes are the same from every toolchain: call engine::det (<core/math/deterministic.h>) or sqrt, or mark a use that decides no byte with // engine-lint: allow-libm <reason>, see docs/subsystems/geometry.md "The same bytes from every toolchain"' },
   # Plan 08 §8.1's banned patterns, the first of three (roadmap T15, batch 92). A raw new or delete
   # is an owner the type system does not know about: a path that returns early leaks it, and a

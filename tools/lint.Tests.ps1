@@ -685,6 +685,19 @@ double sines(double x) { return explode(x) + cosine(x) + sincos_table[0] + Log(x
   Set-FixtureFile $root 'domain/geometry/src/stress_mesh.cpp' "#include <cmath>`n// engine-lint: allow-libm`nfloat x(float t) { return std::sin(t); }`n"
   Test-Reports 'and at a file''s head it opts nothing out' $root 'domain/geometry/src/stress_mesh.cpp:3: [libm]'
 
+  # The libm rule's Pending list (roadmap T370): the limit operator's masks are reported as known
+  # and do not fail; once the file calls nothing from the C library, its entry is refused.
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/geometry/src/limit_surface.cpp' "#include <cmath>`nnamespace engine::geometry {`ndouble beta(double n) { return std::cos(6.283185307179586 / n); }`n}`n"
+  $result = Invoke-Lint $root
+  Test-That 'a libm call in a file on the Pending list is reported as known and does not fail' {
+    $result.Code -eq 0 -and $result.Out.Contains('known violation') -and $result.Out.Contains('domain/geometry/src/limit_surface.cpp:3: [libm]')
+  }
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'domain/geometry/src/limit_surface.cpp' "#include <core/math/deterministic.h>`nnamespace engine::geometry {`ndouble beta(double n) { return det::cos(6.283185307179586 / n); }`n}`n"
+  Test-Reports 'a libm Pending entry whose file is mended is refused' $root 'domain/geometry/src/limit_surface.cpp: [libm] is on the rule''s Pending list and the rule finds nothing in it any more'
+
   # raw-new (plan 08 §8.1; roadmap T15): a new-expression or a delete-expression in engine code is
   # reported. What passes: a placement new, `= delete`, operator new and delete, an ops table's
   # context closed by `delete static_cast<T*>(context);`, the words in a string or a comment,

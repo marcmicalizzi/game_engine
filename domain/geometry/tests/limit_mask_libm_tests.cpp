@@ -17,6 +17,11 @@
 // a cache version and the determinism pins (T370). The libm side is printed, never asserted: it is
 // the platform's and differs between toolchains. What is asserted is the det side, whose hash is
 // the same bits on every toolchain and is what the operator computes once it is moved.
+//
+// Measured on MSVC on 2026-12-11: 63,695 of 1,901,054 values differ, by up to 7 ulp (beta and the
+// limit weights only from n = 51,497; at valences up to 64, 166 values of the cross-boundary masks
+// and the fans, by 1 to 4 ulp, the first at k = 3). The move changes built bytes, so the file stays
+// on the C library, on the libm rule's Pending list, until T370 moves it with a cache version.
 #include <core/hash/hash.h>
 #include <core/math/deterministic.h>
 
@@ -34,6 +39,8 @@ namespace {
 
 constexpr u32 k_scalar_cap = 65536;
 constexpr u32 k_fan_cap = 1024;
+// The valences a cage has in practice: the count of differences at or under it is printed apart.
+constexpr u32 k_small_cap = 64;
 
 u64 ulps(f64 a, f64 b) {
   if (std::bit_cast<u64>(a) == std::bit_cast<u64>(b)) return 0;
@@ -54,6 +61,7 @@ struct Tally {
   const char* name;
   u64 count = 0;
   u64 differ = 0;
+  u64 differ_small = 0;
   u64 max_ulps = 0;
   u32 first_n = 0;
   u32 first_i = 0;
@@ -69,14 +77,16 @@ struct Tally {
       first_i = i;
     }
     ++differ;
+    if (n <= k_small_cap) ++differ_small;
     if (d > max_ulps) max_ulps = d;
   }
 
   void report() const {
     std::printf(
-        "limit mask %-22s %9llu values, %7llu differ from the C library, max %llu ulp, "
-        "first at n = %u, i = %u; det hash 0x%016llx\n",
+        "limit mask %-22s %9llu values, %7llu differ from the C library (%llu at n <= %u), "
+        "max %llu ulp, first at n = %u, i = %u; det hash 0x%016llx\n",
         name, static_cast<unsigned long long>(count), static_cast<unsigned long long>(differ),
+        static_cast<unsigned long long>(differ_small), k_small_cap,
         static_cast<unsigned long long>(max_ulps), first_n, first_i,
         static_cast<unsigned long long>(hash));
   }
@@ -177,5 +187,8 @@ TEST_CASE("limit masks: engine::det against the C library over the operator's do
   std::printf("limit masks: %llu values, %llu differ from the C library; det hash 0x%016llx\n",
               static_cast<unsigned long long>(values), static_cast<unsigned long long>(differ),
               static_cast<unsigned long long>(hash));
-  CHECK(values > 0);
+  // The det side over the whole enumeration, taken on MSVC on 2026-12-11: what the operator
+  // computes once T370 moves it, the same bits on every toolchain (core/math/deterministic.h).
+  CHECK(values == 1901054);
+  CHECK(hash == 0x9fa676b3703aed9bull);
 }
