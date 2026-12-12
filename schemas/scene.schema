@@ -3770,11 +3770,16 @@ struct FlythroughSlow @version(1) {
 /// on the wall clock by one reading taken as the flight began, so the windows of one run never
 /// disagree with each other. The card finishes a window's last frames up to `frames_in_flight`
 /// frames after `end_unix_ms`, and was still drawing the warm-up's for as long after
-/// `start_unix_ms`: a sampler at 250 ms reads that as noise at its edges.
-struct MeasuredWindow @version(1) {
+/// `start_unix_ms`: a sampler at 250 ms reads that as noise at its edges. Version 2 (R289;
+/// docs/experiments/frame-waits-on-the-card.md §17): the engine allocations the frame's thread made
+/// building this repeat's records (`renderer::frame_record`, `record_allocations`), which the
+/// frame-loop count leaves out by design: what the zones in the record cost, a repeat at a time,
+/// so a second flight's count holds no file's first naming of its zones.
+struct MeasuredWindow @version(2) @additive(2) {
   repeat: u32 = 0
   start_unix_ms: i64 = 0
   end_unix_ms: i64 = 0
+  record_allocations: u64 = 0 @since(2)
 }
 
 /// **The frames that waited for the ground** (W248; docs/subsystems/tileset.md, "An offscreen

@@ -473,6 +473,10 @@ bool fly_camera_path(SceneRenderer& renderer, const CameraPath& path, const Flig
   out.records.reserve(frames * repeats);
   // The flight's one table of zone names (R289): its records, in their order, name each zone once.
   ZoneNames zone_names;
+  // What building each repeat's records allocated on this thread (R289): outside the frame-loop
+  // count by design, so counted here and put in that repeat's window (`MeasuredWindow`).
+  Vector<u64> record_allocations;
+  record_allocations.resize(repeats, 0);
   renderer.reset_stats();
   u64 folded = renderer.stats().folded;
   // The frame loop's allocations on this thread (AGENTS.md, "No allocations in the frame loop in
@@ -529,9 +533,11 @@ bool fly_camera_path(SceneRenderer& renderer, const CameraPath& path, const Flig
       if (stats.last.submission < submissions.size()) {
         const Submission& done = submissions[static_cast<u32>(stats.last.submission)];
         if (done.recorded) {
+          const u64 record_from = mem::allocations_on_thread();
           scene::FrameRecord record =
               frame_record(stats.last, done.repeat, done.frame,
                            camera_path_frame_time(path, done.frame, frames), &zone_names);
+          record_allocations[done.repeat] += mem::allocations_on_thread() - record_from;
           record.cpu_ms = done.cpu_ms;
           record.allocations = static_cast<u32>(std::min<u64>(done.allocations, ~0u));
           record.buffers = static_cast<u32>(std::min<u64>(done.buffers, ~0u));
@@ -652,6 +658,8 @@ bool fly_camera_path(SceneRenderer& renderer, const CameraPath& path, const Flig
   for (u32 d = 0; d < options.frames_in_flight; ++d) {
     if (!submit(frames - 1, false, repeats - 1, ~0u)) return false;
   }
+  for (u32 r = 0; r < repeats; ++r)
+    out.windows[r].record_allocations = record_allocations[r];
   renderer.count_frames(true);
   renderer.wait_idle();
   out.submitted = submissions.size();
