@@ -29,7 +29,7 @@
     without renderer.frame.zones; and the names `record` scrubs from the capture's environment;
   - both forms of the records' zones (R289): FrameGpu version 4's (name indices into the file's
     table, built from a record outside the window, and whole nanoseconds) read zone for zone as
-    version 3's, and a version 4 file cut from its names names no zone wrongly.
+    version 3's; two files joined start a second table (segments); a file cut from its names refuses.
   - what a read costs (T287): its last line and -ZonesJson's `reduction`, by phase, counted against
     the export; the export's C# reader over rows at each of its rules' edges, keeping only what the
     join reads whatever else the export holds; instants built by time, not file order; `nsys stats`
@@ -271,9 +271,9 @@ try {
       $first = if ($Uncalibrated) { 0 } else { $S + 1000000 + 10000000 * $f + [long]($Skew * 1e6) }
       if ($Version4) {
         # FrameGpu version 4 (R289): the same zones as name indices, starts and lengths in whole
-        # nanoseconds, the version-3 list written empty. The names joined the file's table in a
+        # nanoseconds (version 4 has no `zones`). The names joined the file's table in a
         # record before these (below), so these add none and the table is in another order.
-        ('{{"frame":{0},"gpu_ms":{{"cull":1.0,"trace":2.0,"resolve":5.0,"total":9.5}},"gpu_frame":{{"span_ms":10.0,"idle_ms":0.0,"first_ns":{1},"zones":[],"zones_ns":{{"added":[],"name":[3,1,0,2],"start_ns":[0,1000000,3000000,8000000],"ns":[1000000,2000000,5000000,1500000],"dropped":0}}}}}}' -f $f, $first)
+        ('{{"frame":{0},"gpu_ms":{{"cull":1.0,"trace":2.0,"resolve":5.0,"total":9.5}},"gpu_frame":{{"span_ms":10.0,"idle_ms":0.0,"first_ns":{1},"zones_ns":{{"added":[],"name":[3,1,0,2],"start_ns":[0,1000000,3000000,8000000],"ns":[1000000,2000000,5000000,1500000],"dropped":0}}}}}}' -f $f, $first)
       } else {
         ('{{"frame":{0},"gpu_ms":{{"cull":1.0,"trace":2.0,"resolve":5.0,"total":9.5}},"gpu_frame":{{"span_ms":10.0,"idle_ms":0.0,"first_ns":{1},"zones":[{{"name":"cull","start_ms":0.0,"ms":1.0}},{{"name":"trace","start_ms":1.0,"ms":2.0}},{{"name":"resolve","start_ms":3.0,"ms":5.0}},{{"name":"accumulate","start_ms":8.0,"ms":1.5}}]}}}}' -f $f, $first)
       }
@@ -282,7 +282,7 @@ try {
       # The file's first record, a second before the capture and so outside the read's window: its
       # names still join the table, and the three records the read takes name their zones by it.
       $early = if ($Uncalibrated) { 0 } else { $S - 1000000000 }
-      $recs = @(('{{"frame":0,"repeat":0,"gpu_ms":{{"resolve":5.0,"total":5.0}},"gpu_frame":{{"span_ms":10.0,"idle_ms":0.0,"first_ns":{0},"zones":[],"zones_ns":{{"added":["resolve","trace","accumulate","cull"],"name":[0],"start_ns":[3000000],"ns":[5000000],"dropped":0}}}}}}' -f $early)) + @($recs)
+      $recs = @(('{{"frame":0,"repeat":0,"gpu_ms":{{"resolve":5.0,"total":5.0}},"gpu_frame":{{"span_ms":10.0,"idle_ms":0.0,"first_ns":{0},"zones_ns":{{"added":["resolve","trace","accumulate","cull"],"name":[0],"start_ns":[3000000],"ns":[5000000],"dropped":0}}}}}}' -f $early)) + @($recs)
     }
     [System.IO.File]::WriteAllLines((Join-Path $d 'frames.jsonl'), [string[]]$recs)
     return $d
@@ -354,13 +354,30 @@ try {
   $r4 = Invoke-Read (New-Starts 'starts-v4' -Version4) @('-SampleAt', 'mid')
   Test-That 'version 4 records: four carry zones, the three in the window read, the clocks tied' { $r4.code -eq 0 -and $r4.text -match '3 frames of the records fall in the capture''s window \(4 carry zones\); the clocks tied' } { $r4.lines | Select-Object -First 30 }
   Test-That 'version 4 records: every zone''s row as version 3''s file gives it' { $a = & $zoneRows $r3; $b = & $zoneRows $r4; $a.Count -ge 6 -and ($a -join "`n") -eq ($b -join "`n") } { & $zoneRows $r4 }
-  # A version 4 file whose names never joined its table (a file cut after its first record): every
-  # zone is named as an index the table does not hold, never given another zone's name.
+  # A version 4 file whose names never joined its table (a file cut after its first record): an
+  # index no table names is a fault (the coordinator's decision on R289): the read refuses (exit 3),
+  # says which index, and names no zone, neither with another zone's name nor with one it invents.
   $cut = Join-Path $root 'starts-v4-cut'; New-Item -ItemType Directory -Force $cut | Out-Null
   Copy-Item (Join-Path $root 'starts\profile.jsonl') $cut
   [System.IO.File]::WriteAllLines((Join-Path $cut 'frames.jsonl'), [string[]]@(Get-Content -LiteralPath (Join-Path $root 'starts-v4\frames.jsonl') | Select-Object -Skip 1))
-  $r = Invoke-Read $cut @('-SampleAt', 'mid')
-  Test-That 'version 4 records cut from their names: the zones named as indices not in the table' { $r.code -eq 0 -and $r.text -match '\(name 3, not in the file''s table\)' -and @(& $zoneRows $r | Where-Object { $_ -match '^(cull|trace|resolve|accumulate) ' }).Count -eq 0 } { $r.lines | Select-Object -First 40 }
+  $cutJson = Join-Path $cut 'occupancy.json'
+  $r = Invoke-Read $cut @('-SampleAt', 'mid', '-ZonesJson', $cutJson)
+  $cutOcc = if (Test-Path $cutJson) { Get-Content -Raw $cutJson | ConvertFrom-Json } else { $null }
+  Test-That 'version 4 records cut from their names: an index no table names refuses the read (exit 3), naming it' { $r.code -eq 3 -and $r.text -match 'The read by starts refuses: the record of frame 0 names zone index 3, which the file''s table does not hold \(it holds 0 names' -and $r.text -notmatch 'not in the file''s table\)' -and @(& $zoneRows $r).Count -eq 0 } { $r.lines | Select-Object -Last 12 }
+  Test-That 'and -ZonesJson says refused, with the why and no zone' { $null -ne $cutOcc -and $cutOcc.state -eq 'refused' -and $cutOcc.why -match 'names zone index 3' -and @($cutOcc.zones).Count -eq 0 } { Get-Content -Raw $cutJson }
+  # Two version 4 files joined into one: the first a single record (outside the window) naming the
+  # zones in another order, then the whole of starts-v4's. The second file's first record adds names
+  # the table holds, so it starts a new table: every zone reads as version 3's file gives it (by the
+  # first table they would read cull as trace and trace as cull), and the read counts two tables.
+  $joined = Join-Path $root 'starts-v4-joined'; New-Item -ItemType Directory -Force $joined | Out-Null
+  Copy-Item (Join-Path $root 'starts\profile.jsonl') $joined
+  $other = '{"frame":0,"repeat":0,"gpu_ms":{"resolve":5.0,"total":5.0},"gpu_frame":{"span_ms":10.0,"idle_ms":0.0,"first_ns":4998000000000,"zones_ns":{"added":["accumulate","cull","resolve","trace"],"name":[2],"start_ns":[3000000],"ns":[5000000],"dropped":0}}}'
+  [System.IO.File]::WriteAllLines((Join-Path $joined 'frames.jsonl'), [string[]](@($other) + @(Get-Content -LiteralPath (Join-Path $root 'starts-v4\frames.jsonl'))))
+  $joinedJson = Join-Path $joined 'occupancy.json'
+  $r = Invoke-Read $joined @('-SampleAt', 'mid', '-ZonesJson', $joinedJson)
+  $joinedOcc = if (Test-Path $joinedJson) { Get-Content -Raw $joinedJson | ConvertFrom-Json } else { $null }
+  Test-That 'two version 4 files joined: a name added again starts a new table, and every zone reads as version 3''s' { $r.code -eq 0 -and (((& $zoneRows $r3) -join "`n") -eq ((& $zoneRows $r) -join "`n")) } { & $zoneRows $r }
+  Test-That 'and the read counts the two tables (segments 2), in its text and in -ZonesJson' { $r.text -match 'name their zones in 2 tables' -and $null -ne $joinedOcc -and $joinedOcc.segments -eq 2 } { Get-Content -Raw $joinedJson }
 
   # -ZonesJson (T260): the read by starts as data, the gate's recorded column. The tied capture's
   # zones, numbers as the table prints them; the records without zones and the refusal say why.

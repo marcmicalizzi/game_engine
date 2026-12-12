@@ -1220,27 +1220,37 @@ function Set-OccWhy([string]$text) { $script:occ.why = $text; return $text }
 # A record's zones in one shape, whichever version wrote them (R289; frame-waits-on-the-card.md
 # §17): FrameGpu version 4's `zones_ns` (each zone a name index into the file's table, `$Table`,
 # which every record's `added` builds in the records' order, and a start and a length in whole
-# nanoseconds) or version 3's `zones` (a name, `start_ms` and `ms` each). The gate pairs this
-# binary against a kept one of the older version, so both forms are read, here and nowhere else.
-# An index the table does not hold is named so, never guessed.
+# nanoseconds) or version 3's `zones` (a name, `start_ms` and `ms` each). Version 3's form is read
+# for a present need, not for compatibility: the kept binaries the gate and the after-merge flights
+# pair against (batch 90's and 91's gated copies) write it. When no kept binary that writes FrameGpu
+# version 3 is still a reference, the `zones` branch below goes (bench.md, "The read by starts").
+# An index the table does not hold is a fault: `$null` comes back, and the caller refuses the read
+# rather than invent a name.
 function Get-RecordZones($g, [Collections.Generic.List[string]]$Table) {
   if ($null -ne $g.PSObject.Properties['zones_ns'] -and $null -ne $g.zones_ns) {
     $zn = $g.zones_ns; $nm = @($zn.name); $st = @($zn.start_ns); $ln = @($zn.ns)
     $out = [Collections.Generic.List[object]]::new()
     for ($k = 0; $k -lt $nm.Count; $k++) {
       $i = [int]$nm[$k]
-      $name = if ($i -lt $Table.Count) { $Table[$i] } else { "(name $i, not in the file's table)" }
-      $out.Add([pscustomobject]@{ name = $name; start_ms = [double]$st[$k] / 1e6; ms = [double]$ln[$k] / 1e6 })
+      if ($i -ge $Table.Count) { $script:unnamedIndex = $i; return $null }
+      $out.Add([pscustomobject]@{ name = $Table[$i]; start_ms = [double]$st[$k] / 1e6; ms = [double]$ln[$k] / 1e6 })
     }
     return , $out.ToArray()
   }
   if ($null -ne $g.PSObject.Properties['zones'] -and $g.zones) { return , @($g.zones) }
   return , @()
 }
-# The names a version 4 line adds to its file's table, in order (none for any other line).
+# The names a version 4 line adds to its file's table, in order (none for any other line). The
+# writer adds a name to one file once (`renderer::ZoneNames`), so a name the table already holds
+# is a second file joined to the first: that line starts a new table. True when it did (the first
+# table included), so the caller counts the file's tables.
 function Add-ZoneNames([string]$Line, [Collections.Generic.List[string]]$Table) {
-  if (-not $Line.Contains('"zones_ns":{"added":[') -or $Line.Contains('"zones_ns":{"added":[]')) { return }
-  foreach ($n in @(($Line | ConvertFrom-Json -Depth 8).gpu_frame.zones_ns.added)) { $Table.Add([string]$n) }
+  if (-not $Line.Contains('"zones_ns":{"added":[') -or $Line.Contains('"zones_ns":{"added":[]')) { return $false }
+  $added = @(($Line | ConvertFrom-Json -Depth 8).gpu_frame.zones_ns.added)
+  $fresh = $Table.Count -eq 0
+  foreach ($n in $added) { if ($Table.Contains([string]$n)) { $Table.Clear(); $fresh = $true; break } }
+  foreach ($n in $added) { $Table.Add([string]$n) }
+  return $fresh
 }
 function Invoke-ByStarts {
   $framesFile = Join-Path $Out 'frames.jsonl'
@@ -1264,10 +1274,10 @@ function Invoke-ByStarts {
   $frames = [Collections.Generic.List[object]]::new(); $withZones = 0; $uncal = 0; $emptyZones = 0; $dropped = 0
   # The file's table of zone names (version 4, R289): every line's names join it in the lines'
   # order, a line outside the window included, so an index read later finds its name.
-  $zoneTable = [Collections.Generic.List[string]]::new()
+  $zoneTable = [Collections.Generic.List[string]]::new(); $segments = 0
   $lo = $sessionClockNs + $tLo - 100000000; $hi = $sessionClockNs + $tHi
   foreach ($l in [IO.File]::ReadLines($framesFile)) {
-    Add-ZoneNames $l $zoneTable
+    if (Add-ZoneNames $l $zoneTable) { $segments++ }
     if (-not $l.Contains('"zones":[{') -and -not $l.Contains('"zones_ns":{')) { if ($l.Contains('"gpu_frame"')) { $emptyZones++ }; continue }
     $m = $reFirst.Match($l); $f = if ($m.Success) { [long]$m.Groups[1].Value } else { 0L }
     $withZones++
@@ -1276,11 +1286,20 @@ function Invoke-ByStarts {
     if ($null -eq $j.PSObject.Properties['frame'] -or -not $j.gpu_frame) { continue }
     if ($null -ne $j.gpu_frame.PSObject.Properties['zones_ns'] -and $null -ne $j.gpu_frame.zones_ns) { $dropped += [int]$j.gpu_frame.zones_ns.dropped }
     $zones = Get-RecordZones $j.gpu_frame $zoneTable
+    if ($null -eq $zones) {
+      $script:occ.segments = $segments
+      $which = if ($null -ne $j.PSObject.Properties['repeat']) { "frame $($j.frame) of repeat $($j.repeat)" } else { "frame $($j.frame)" }
+      Set-OccWhy "The read by starts refuses: the record of $which names zone index $script:unnamedIndex, which the file's table does not hold (it holds $($zoneTable.Count) names, of $segments tables so far): the line that named it is missing or the file was cut. No name is guessed; nothing dealt."
+      $script:occ.state = 'refused'; Stop-Phase 'records'; Complete-Reduction
+      exit 3
+    }
     if ($zones.Count -eq 0) { continue }
     $frames.Add([pscustomobject]@{ first = $f; span = [double]$j.gpu_frame.span_ms; zones = $zones })
   }
   Stop-Phase 'records'
+  $script:occ.segments = $segments
   ''
+  if ($segments -gt 1) { "The read by starts: the records name their zones in $segments tables (a name added a second time starts a new one: files joined into one)." }
   if ($dropped -gt 0) { "The read by starts: $dropped zones of the frames read were left out of their records (FrameZones.dropped: a name past the file's 256, or a start or a length past 4.29 s); they are in no zone below." }
   if ($withZones -eq 0) { Set-OccWhy "The read by starts: the frame records carry no zone starts ($emptyZones records with a GPU block and no zones: recorded without renderer.frame.zones, which ``record`` turns on, or before FrameGpu version 3); nothing to deal by start."; return }
   # The resolve's runs of pixel warps (no vtg warps), as the label-free fold finds them.
