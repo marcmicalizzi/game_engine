@@ -166,7 +166,7 @@ struct MaskTables {
 };
 static_assert(sizeof(MaskTables) == 32);
 
-// Mirrors CullParams in cluster_cull.slang. 1856 bytes.
+// Mirrors CullParams in cluster_cull.slang. 1888 bytes.
 //
 // **Everything here is in the frame's space** (`eye`, above): the planes come from a
 // view-projection built with the frame's eye at the origin, `camera.xyz` is where this view's eye
@@ -404,8 +404,25 @@ struct CullParams {
   // test takes the whole `InstanceDesc::bounds_padding`. 0 is none, the LOD spheres taking the
   // whole padding as before; it took the block's last pad word, so the size is unchanged.
   u64 sway_lod = 0;
+  // **The pairs the keep drops whole** (G285; renderer.md, "The hand-off by distance";
+  // cluster_cull.slang, `field_pair_dropped`): with `field_cut` 1, a pair of a field instance the
+  // hand-off's keep thins (a role, or a band the density share or an edge thins) leaves the cut
+  // when the keep drops every part its cluster holds. The test is the pool pass's keep with a
+  // slack towards keeping (field_rest.slang, `field_part_kept_within`: the two pipelines may round
+  // it a few ulps apart) over the cluster's vertices, reading the frame's deform
+  // records (`field_deform`, the table the pool pass reads, `DeformDesc[]`) and the meshes' motion
+  // records (`field_motion`, a u32 per scene vertex, part | fraction << 16), at `eye` and
+  // `handoff_tick`, which are the field block's eye and clock. Such a pair is triangles of no area
+  // to every reader, so the cut changes no picture. The renderer sets it on a camera view's blocks
+  // in a frame whose pool pass poses the field (`SceneRenderer::field_cut`), never on a cascade's,
+  // which may draw an entry at its rest pose. 0 in any of the three drops nothing. Appended in two
+  // rows of their own, so the block is 1,888 bytes and every field before them keeps its offset.
+  u64 field_deform = 0;
+  u64 field_motion = 0;
+  u32 field_cut = 0;
+  u32 field_pad[3] = {};
 };
-static_assert(sizeof(CullParams) == 1856);
+static_assert(sizeof(CullParams) == 1888);
 static_assert(offsetof(CullParams, sky_facing) == 1752);
 static_assert(offsetof(CullParams, pairs) == 1760);
 static_assert(offsetof(CullParams, items) == 1768);
@@ -420,6 +437,9 @@ static_assert(offsetof(CullParams, run_capacity) == 1832);
 static_assert(offsetof(CullParams, sway_lod_count) == 1836);
 static_assert(offsetof(CullParams, run_drops) == 1840);
 static_assert(offsetof(CullParams, sway_lod) == 1848);
+static_assert(offsetof(CullParams, field_deform) == 1856);
+static_assert(offsetof(CullParams, field_motion) == 1864);
+static_assert(offsetof(CullParams, field_cut) == 1872);
 
 // **A node of the cull** (R188 stage 1; renderer.md, "Nodes before instances"): up to
 // `k_cull_node_slots` consecutive instance slots of one block of the layout. Mirrored once, in

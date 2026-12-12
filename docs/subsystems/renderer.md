@@ -7349,6 +7349,29 @@ fade in.**
   one holds: a cell that comes into reach as the walker moves is not faded in (its tile's load-in
   is long over, and its blades are past the band's end, where their share is nothing), and one
   that comes with its tile fades in with it, since the tile's block is handed, and stamped, first.
+- **A pair whose every part the keep drops leaves the cut** (G285, 2026-12-11; [the count, the cut
+  and its flight](../experiments/sward-pairs-dropped-whole.md)).
+  `handoff_outside` drops a pair by its sphere; inside the band, and on an edge's zero side, a
+  cluster can lie short of that test with every one of its parts collapsed by the pool pass, which
+  the walked meadow's count put at 5.5 % of its cut. The cull pass's `field_pair_dropped` runs the
+  pool pass's keep over the cluster's vertices — `field_rest.slang`'s `field_part_kept`, which
+  `field_vertex` calls, asked through `field_part_kept_within`, at the frame's eye and the
+  hand-off's clock, which the renderer writes into the field block and the cull blocks alike — and
+  leaves out a pair none of whose parts it keeps (`gfx::CullParams::field_deform`, `field_motion`,
+  `field_cut`). The one source is compiled into two pipelines whose rounding may differ by a few
+  ulps, so the cull's keep has a slack towards keeping, sixteen times the bound on that difference
+  and scaled as it is (the derivation is at the function): it drops only parts clearly collapsed,
+  and the pool still decides every part of a pair it keeps. The test sits behind the LOD selection,
+  before the Hi-Z test, so only the cut's own pairs pay its loop, a streamed scene's requests are
+  made as without it, and a dropped pair marks its page read. It
+  is set on a camera view's blocks in a frame whose pool pass poses the field, never on a cascade's,
+  which may draw an entry at rest. Every reader met such a pair as triangles of no area, so no
+  picture changes; `SceneRenderer::field_cut(false)` draws the same frame without the cut, which is
+  how `sward_cut_tests.cpp` holds that on every rasterizer and the ray path. The one difference is
+  the pool's budget: an entry it has no room for draws its rest pose, and a dropped pair is no
+  entry. A pair of an instance with no role and no thinned band pays one test of its flags and band.
+  On the walked meadow (one flight a side, 2026-12-11) it left out 236,089 - 223,059 pairs (5.5 %)
+  and took `clas` from 4.66 to 4.42 ms for 0.023 ms more of `cull`.
 
 **What it does not do.** The pool pass is what thins: an entry the deformed-vertex pool's budget
 had no block for, or a frame with the flora motion off, draws both forms whole across the band (8 m

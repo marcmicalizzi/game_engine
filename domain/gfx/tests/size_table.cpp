@@ -227,7 +227,11 @@ ENGINE_EXPECT_SIZE(32, 8, gfx::ClusterChunkParams);
 // own (a pad word, the counter's address, a pad to a whole float4 row). Still 1856: R206's LOD caps
 // took the last pad word for their table's address (`sway_lod`) and the pad word after
 // `run_capacity` for the table's count (`sway_lod_count`, R206-H1), so no pad word is left.
-ENGINE_EXPECT_SIZE(1856, 8, gfx::CullParams);
+// 1888, not 1856: the pairs the keep drops whole (G285, renderer.md, "The hand-off by distance")
+// — the frame's deform records, the meshes' motion records and the word that turns the test on,
+// with three pad words to a whole float4 row; appended, so every field before them keeps its
+// offset. The addresses are read only for a pair of an instance the keep thins.
+ENGINE_EXPECT_SIZE(1888, 8, gfx::CullParams);
 // R188's node (renderer.md, "Nodes before instances"): a sphere, its first slot, a packed span,
 // its terrain level and its anchor slot, read a thread a node by the node pass; mirrored in
 // scene.slang. And an entry of the measure list the CPU stages a frame.

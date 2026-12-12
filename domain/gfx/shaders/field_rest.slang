@@ -2,7 +2,11 @@
 // kind" and "The far field at rest"; gfx/flora_motion.h; R95, R152). No bindings and no entry
 // points: the three passes that read the block include this — the pool pass (deform.slang), which
 // poses a blade from it, and the pool's allocator (deform_alloc.slang) and the ray tracing chain's
-// records (clas_records.slang), which ask it whether an instance stands at rest.
+// records (clas_records.slang), which ask it whether an instance stands at rest. The cull pass
+// (cluster_cull.slang) includes it for the hand-off's keep alone (G285, below), which it shares
+// with the pool pass. The two pipelines may still round the keep apart, so the cull asks it with
+// a slack towards keeping (`field_part_kept_within`): it drops a pair only when every part is
+// clearly collapsed, and a near tie keeps its pair for the pool to decide.
 //
 // **Past the rest distance a field does not sway, and the frame builds nothing for it.** A blade's
 // share of the wind falls to zero over a band that ends `k_field_rest_margin_m` short of the
@@ -115,6 +119,107 @@ bool field_rests_at(uint64_t field, InstanceDesc instance) {
   if (instance.deform - block->field_first >= block->field_count) return false;
   const FloraFieldFrame frame = block[0];
   return field_rests(instance, instance_from_eye(instance, frame.eye), frame);
+}
+
+// ---- the hand-off's keep (G136, G272, G278; renderer.md, "The hand-off by distance") ------------
+//
+// **One copy, two readers** (G285; docs/experiments/sward-pairs-dropped-whole.md): the pool pass
+// (deform.slang, `field_vertex`) collapses every part the keep does not keep to its root, and the
+// cull pass (cluster_cull.slang, `field_pair_dropped`) leaves out a pair whose every part it would
+// collapse. Both call the functions below: the same blade hash, the same order stream,
+// `handoff_keep` at the same root's distance from the frame's eye and at the same clock. The
+// source is one, but it is compiled into two pipelines and its arithmetic is not `precise`, so the
+// two may round a keep differently by a few ulps; the cull therefore asks `field_part_kept_within`,
+// the keep with a slack towards keeping, and drops only parts that are clearly collapsed. The
+// picture is the pool's either way: a pair the cull keeps is still posed part by part by the pool.
+
+uint field_hash(uint x) {  // lowbias32, as flora_motion.cpp's hash32
+  x ^= x >> 16;
+  x *= 0x7feb352du;
+  x ^= x >> 15;
+  x *= 0x846ca68bu;
+  x ^= x >> 16;
+  return x;
+}
+
+// The instance's seed from its placement alone — its cell and its offset into it — so a whole read
+// and a streamed one, which place it at the same bits, give each blade the same phase.
+uint field_seed(InstanceDesc instance) {
+  uint h = field_hash(uint(instance.cell.x) * 0x9e3779b9u ^ asuint(instance.rows[0].w));
+  h = field_hash(h ^ (uint(instance.cell.z) * 0x85ebca6bu) ^ asuint(instance.rows[2].w));
+  return field_hash(h ^ asuint(instance.rows[1].w));
+}
+
+// The blade's own hash, from its root's bits (`blade.xyz`, mesh space, as the field part table
+// holds it) and its instance's seed: its phase in the pool pass, and its place in the keep's order.
+uint field_blade_hash(float4 blade, uint seed) {
+  return field_hash(field_hash(asuint(blade.x) * 0x9e3779b9u ^ asuint(blade.z)) ^ asuint(blade.y) ^
+                    seed);
+}
+
+// Whether the keep thins an instance at all: a hand-off role, or a band the density share or an
+// edge thins (G272, G278). Every other field instance keeps every part.
+bool field_keep_applies(InstanceDesc instance) {
+  return (instance.flags & k_instance_handoff_mask) != 0 || handoff_thinned(instance);
+}
+
+// Whether the pool pass poses a record's vertices as a field: its stages in `deform_main`'s order
+// (the terrain and the water stages come before the flora stage and return), the field bit, and a
+// part table, without which `field_vertex` returns every vertex at rest.
+bool field_posed(DeformDesc deform) {
+  if ((deform.stages & (k_deform_stage_terrain | k_deform_stage_water)) != 0) return false;
+  return (deform.stages & k_deform_stage_flora) != 0 &&
+         (deform.stages & k_deform_flora_field) != 0 && deform.joints != 0;
+}
+
+// Whether the part rooted at `blade.xyz` with hash `h` is kept: its order, an independent stream of
+// the hash, under `handoff_keep` at its root's distance from the frame's eye (`from_eye`, the
+// instance's translation from it) and its instance's age at the hand-off's clock `tick`.
+bool field_part_kept(InstanceDesc instance, float3 from_eye, uint tick, float4 blade, uint h) {
+  const float3 root_at = instance_point(instance, from_eye, blade.xyz);
+  const float keep = handoff_keep(instance, length(root_at), handoff_age(instance, tick), blade.xz);
+  const float order = float(field_hash(h ^ 0x68e31da4u) >> 8) * (1.0 / 16777216.0);
+  return order < keep;
+}
+
+// **The keep with a slack towards keeping**, the cull pass's (G285): true when the part is kept,
+// or within what the two pipelines' rounding could make of it. The pool pass keeps
+// `field_part_kept` above, which this leaves untouched, so its bits are the base's.
+//
+// The bound, with e = 2^-24 (the unit roundoff) and nothing assumed of either compile but that each
+// float operation is correctly rounded or fused (`instance_from_eye` is `precise`, so `from_eye` is
+// the same bits on both sides; `order`, `h` and the age are exact integer work):
+//  - `root_at`: a component is a dot of three products plus `from_eye`'s, four operations, so any
+//    two orders or fusions of it differ by at most 2 * 4e * S_i, S_i the sum of the terms' sizes;
+//    over the three components, |d root| <= 8e * S, S = sum_i (|row_i| . |blade| + |from_eye_i|).
+//  - `length`: a dot of three squares (2 * 3e * d^2 between two evaluations, half of it relative in
+//    d after the root) and a square root of a few ulps each side: within 10e * d. With S >= d, the
+//    distance's two values differ by at most 18e * S.
+//  - the rest of `handoff_keep` given d: the band's division, `grown`'s division, the edge's
+//    `0.5 + (along - line) * 2` (its doubling is exact) and two products, each within 2-4e of a
+//    value at most 1: within 16e for one evaluation, 32e between two.
+// `handoff_keep` is monotone in d for each role (a near form's falls, a far form's rises, the rest
+// do not read d), so the pool's keep, at a distance within 18e * S of the cull's, is at most the
+// larger of the cull's keeps at d -/+ that, plus 32e. The slack is sixteen times both: the distance
+// is moved by 288e * S (about 1 mm at 50 m of S) and the keep raised by 512e (about 3e-5). Both
+// scale as the error does, so the margin holds at any distance and for any band a scene declares,
+// a zero-width band's step included, which no slack on the keep alone would cover.
+static const float k_field_cut_distance_slack = 288.0 / 16777216.0;
+static const float k_field_cut_keep_slack = 512.0 / 16777216.0;
+bool field_part_kept_within(InstanceDesc instance, float3 from_eye, uint tick, float4 blade,
+                            uint h) {
+  const float3 root_at = instance_point(instance, from_eye, blade.xyz);
+  const float3 p = abs(blade.xyz);
+  const float s = dot(abs(instance.rows[0].xyz), p) + dot(abs(instance.rows[1].xyz), p) +
+                  dot(abs(instance.rows[2].xyz), p) + abs(from_eye.x) + abs(from_eye.y) +
+                  abs(from_eye.z);
+  const float d = length(root_at);
+  const float slack = k_field_cut_distance_slack * s;
+  const uint age = handoff_age(instance, tick);
+  const float keep = max(handoff_keep(instance, max(d - slack, 0.0), age, blade.xz),
+                         handoff_keep(instance, d + slack, age, blade.xz));
+  const float order = float(field_hash(h ^ 0x68e31da4u) >> 8) * (1.0 / 16777216.0);
+  return order < keep + k_field_cut_keep_slack;
 }
 
 #endif  // ENGINE_FIELD_REST_SLANG

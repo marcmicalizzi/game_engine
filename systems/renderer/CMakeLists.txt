@@ -103,6 +103,8 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     # The caster policy's untraced species under a traced picture (R110).
                     tests/untraced_tests.cpp
                     tests/handoff_tests.cpp
+                    # The pairs the keep drops whole leave the cut and change no picture (G285).
+                    tests/sward_cut_tests.cpp
                     # The steps between the sward's levels, measured (G236).
                     tests/sward_steps_tests.cpp
                     # The far field at rest: past a distance the sward stands still, takes no pool

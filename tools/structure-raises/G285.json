@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G285",
+  "reason": "G285's cut: the cull pass's field_pair_dropped and its slack, one bullet each on renderer.md and gfx.md with the walked meadow's figure, two lines in record_frame for the camera blocks' words",
+  "date": "2026-12-11",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.record_frame.lines": 2,
+    "page:docs/subsystems/renderer.md": 2160,
+    "page:docs/subsystems/gfx.md": 899
+  }
+}

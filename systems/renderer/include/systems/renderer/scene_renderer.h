@@ -984,6 +984,11 @@ class SceneRenderer {
   // sums cover the frames its records cover (G133: a dozen-frame run reported thousands of frames
   // past the budget, its seconds of warm-up). Every other number folds as before.
   void count_frames(bool counted) noexcept { count_frames_ = counted; }
+  // Whether the cull pass leaves out a field pair every part of which the pool pass collapses
+  // (default true; G285, renderer.md, "The hand-off by distance"; `gfx::CullParams::field_cut`).
+  // Nothing drawn depends on it: the frames recorded from now on draw the same pictures either way,
+  // and a test clears it to hold that.
+  void field_cut(bool on) noexcept { field_cut_ = on; }
   // The scene the renderer draws, for a host that has to turn a capture's instance slots back into
   // what it handed over (`GpuScene::tail_index`).
   const GpuScene& scene() const noexcept { return *scene_; }
@@ -1699,6 +1704,7 @@ class SceneRenderer {
   Vector<u64> rt_drop_folded_;   // per frame slot: the submission whose drop words were summed
   Vector<u8> slot_counted_;      // per frame slot: its frame counts in the drop sums
   bool count_frames_ = true;
+  bool field_cut_ = true;  // G285: `field_cut`
   bool rt_hold_ = false;  // render_offscreen is redrawing a frame it grew the chain for
   // The chain's retired buffers, released on a worker when their slot comes round (R128,
   // `renderer.rt.free_on_worker`): made on the first resize that retires anything.
