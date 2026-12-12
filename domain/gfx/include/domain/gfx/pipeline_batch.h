@@ -118,8 +118,9 @@ u64 pipeline_creation_count(const Device& device) noexcept;
 // after the mark is counted, by its kind:
 //   - `after_first_frame`: any creation but the two below. Held at zero by the frame-loop cases.
 //   - `reloaded`: a creation asked for inside a `PipelineReloadScope` on the asking thread — a
-//     shader hot reload, or a developer's change of a setting that keys a pipeline (the design's
-//     open question 1: counted apart, never in a measured run).
+//     shader hot reload (`SceneRenderer::poll_shaders`), or a developer's change of a setting
+//     that keys a pipeline (engine-host's rebuild for a call's new settings; the design's open
+//     question 1: counted apart, never in a measured run).
 // The first mark counts and later ones do nothing; a device never marked counts nothing late.
 void mark_first_frame(const Device& device) noexcept;
 bool first_frame_marked(const Device& device) noexcept;
