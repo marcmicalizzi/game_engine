@@ -59,11 +59,11 @@ inline constexpr u16 k_tls_handshake = 1015;  // never sent, like 1005 and 1006
 
 // **Two sets of close codes, not one** (net.md, "Which close codes"). What this end puts in a close
 // frame is a code with a meaning: 1000 to 1003 and 1007 to 1011 (RFC 6455 §7.4.1), 1012 to 1014
-// (registered since), and 3000 to 4999 for libraries and applications (§7.4.2). What it accepts from
-// a peer is wider: every code in 1000 to 4999 but the three §7.4.1 says no endpoint may set (1005,
-// 1006, 1015), so a code the registry assigns after this build — as it assigned 1012 to 1014 after
-// the RFC — is reported as itself rather than turned into a 1002 (roadmap A71). The engine's own
-// closes are held to the first in debug builds; the second is what `receive` checks.
+// (registered since), and 3000 to 4999 for libraries and applications (§7.4.2). What it accepts
+// from a peer is wider: every code in 1000 to 4999 but the three §7.4.1 says no endpoint may set
+// (1005, 1006, 1015), so a code the registry assigns after this build — as it assigned 1012 to 1014
+// after the RFC — is reported as itself rather than turned into a 1002 (roadmap A71). The engine's
+// own closes are held to the first in debug builds; the second is what `receive` checks.
 bool sendable_close_code(u16 code) noexcept;
 bool receivable_close_code(u16 code) noexcept;
 

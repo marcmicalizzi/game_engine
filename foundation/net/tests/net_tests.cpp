@@ -274,11 +274,11 @@ TEST_CASE("net: which close codes this end sends and which it takes from a peer"
     bool receive;
   };
   const Row rows[] = {
-      {0, false, false},     {999, false, false},  {1000, true, true},    {1003, true, true},
-      {1004, false, true},   {1005, false, false}, {1006, false, false},  {1007, true, true},
-      {1011, true, true},    {1012, true, true},   {1013, true, true},    {1014, true, true},
-      {1015, false, false},  {1016, false, true},  {2999, false, true},   {3000, true, true},
-      {4999, true, true},    {5000, false, false}, {65535, false, false},
+      {0, false, false},    {999, false, false},  {1000, true, true},    {1003, true, true},
+      {1004, false, true},  {1005, false, false}, {1006, false, false},  {1007, true, true},
+      {1011, true, true},   {1012, true, true},   {1013, true, true},    {1014, true, true},
+      {1015, false, false}, {1016, false, true},  {2999, false, true},   {3000, true, true},
+      {4999, true, true},   {5000, false, false}, {65535, false, false},
   };
   for (const Row& row : rows) {
     INFO("code " << row.code);
@@ -344,10 +344,14 @@ TEST_CASE("net: a peer's close code is refused only where RFC 6455 forbids it") 
     u16 seen;
   };
   const Row rows[] = {
-      {999, close_code::k_protocol_error},  {1004, 1004},
-      {1005, close_code::k_protocol_error}, {1006, close_code::k_protocol_error},
-      {1015, close_code::k_protocol_error}, {1016, 1016},
-      {2999, 2999},                         {5000, close_code::k_protocol_error},
+      {999, close_code::k_protocol_error},
+      {1004, 1004},
+      {1005, close_code::k_protocol_error},
+      {1006, close_code::k_protocol_error},
+      {1015, close_code::k_protocol_error},
+      {1016, 1016},
+      {2999, 2999},
+      {5000, close_code::k_protocol_error},
   };
   static constexpr u8 k_mask[4] = {0x0a, 0x1b, 0x2c, 0x3d};
   for (const Row& row : rows) {
