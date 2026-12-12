@@ -1854,7 +1854,7 @@ struct WaterBody @version(6) {
   wind_m_s: f32 = 0 @since(3) @unit("m/s")
   /// How far the wind has blown over open water before it reaches the body, km: JONSWAP's fetch,
   /// which sets how grown the sea is (a longer fetch, longer and higher waves), up to the fully
-  /// developed sea's (2.2e4 U^2 / g: 110 km at 7 m/s), past which it changes nothing. A closed
+  /// developed sea's (19,539 U^2 / g: 98 km at 7 m/s), past which it changes nothing. A closed
   /// body takes the smaller of this and its own longest reach along its wind: a wind cannot blow
   /// over more water than the lake holds.
   fetch_km: f32 = 100 @since(3) @unit(km)
