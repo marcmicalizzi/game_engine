@@ -301,8 +301,8 @@ TEST_CASE("frame loop: the desert overlook with a listener allocates nothing in 
 TEST_CASE(
     "frame loop: the desert overlook with its zones on allocates nothing in its second flight" *
     doctest::skip()) {
-  // Engine allocations building one record of the overlook's second flight with the zones off
-  // (2026-12-11, msvc-debug, R289's night: the run's MESSAGE).
+  // Engine allocations building one record of the overlook's second flight with the zones off:
+  // none (2026-12-11, msvc-debug on the RTX 5090, R289's night: 0 for 96 records off, 288 on).
   constexpr u64 k_record_allocations_off = 0;
   const test::TempDir tmp("engine_view_frame_loop_zones");
   const std::string file = overlook_scene(tmp);
