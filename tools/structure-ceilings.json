@@ -16,7 +16,7 @@
       "file": "systems/renderer/src/scene_renderer.cpp",
       "function": "SceneRenderer::record_frame",
       "why": "every pass and every feature flag of a frame",
-      "ceiling": 4105
+      "ceiling": 4108
     },
     {
       "id": "renderer.record_frame.add_pass",
@@ -107,19 +107,19 @@
       "id": "page:docs/subsystems/renderer.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/renderer.md",
-      "ceiling": 1722837
+      "ceiling": 1727057
     },
     {
       "id": "page:docs/subsystems/apps.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/apps.md",
-      "ceiling": 828974
+      "ceiling": 829567
     },
     {
       "id": "page:docs/subsystems/gfx.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/gfx.md",
-      "ceiling": 436276
+      "ceiling": 437129
     },
     {
       "id": "page:docs/subsystems/geometry.md",
@@ -155,7 +155,7 @@
       "id": "page:docs/subsystems/protocol.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/protocol.md",
-      "ceiling": 323612
+      "ceiling": 328505
     },
     {
       "id": "page:docs/experiments/e10-generated-props.md",
@@ -227,7 +227,7 @@
       "id": "page:docs/ci/what-to-run.md",
       "measure": "page-bytes",
       "file": "docs/ci/what-to-run.md",
-      "ceiling": 148166
+      "ceiling": 148941
     },
     {
       "id": "page:docs/subsystems/animation.md",
@@ -281,7 +281,7 @@
       "id": "page:docs/experiments/frame-waits-on-the-card.md",
       "measure": "page-bytes",
       "file": "docs/experiments/frame-waits-on-the-card.md",
-      "ceiling": 205820
+      "ceiling": 212409
     },
     {
       "id": "page:docs/experiments/resolve-in-passes.md",
@@ -8135,6 +8135,108 @@
           "id": "page:docs/subsystems/bench.md",
           "old": 101635,
           "new": 105469
+        }
+      ]
+    },
+    {
+      "date": "2026-12-13",
+      "by": "Marc Micalizzi",
+      "reason": "",
+      "commit": "a14b0ca5c",
+      "folded": [
+        {
+          "name": "A64",
+          "reason": "A64: protocol.md gains the ledger archive's paragraph (the thresholds, the archive first, the reserved ids, the read-only lists), and apps.md names the one bool the two lists take; then the high-water mark that keeps every write off the archive, why the archive needs no bound, and that archived work cannot be reopened",
+          "date": "2026-12-12",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/apps.md": 95,
+            "page:docs/subsystems/protocol.md": 4893
+          }
+        },
+        {
+          "name": "R361",
+          "reason": "R361: renderer.md says --no-lights now compiles the lamp walks out, in the lines that said it did not; and that the renderer's create and the early compile read the scene's lights through one function, with the case off a device that holds the create's form",
+          "date": "2026-12-12",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 1470
+          }
+        },
+        {
+          "name": "R362",
+          "reason": "R362's quiet pair of the motion pass's place and R395's reading of the gate's red, measured beside R359's section they continue",
+          "date": "2026-12-12",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/frame-waits-on-the-card.md": 6589
+          }
+        },
+        {
+          "name": "R391",
+          "reason": "R391's white balance: the encode's matrix address and its graph read in record_frame (3 lines), its sections on the renderer and gfx pages, and what the switch costs off beside another frame pass (the join's note)",
+          "date": "2026-12-12",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "renderer.record_frame.lines": 3,
+            "page:docs/subsystems/renderer.md": 2750,
+            "page:docs/subsystems/gfx.md": 853
+          }
+        },
+        {
+          "name": "T372",
+          "reason": "T372's lesson on what-to-run.md: a case made to fail once through CTest, never by hand, and a capture for someone to look at flown in release on a small scene (the join's note)",
+          "date": "2026-12-12",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/ci/what-to-run.md": 775
+          }
+        },
+        {
+          "name": "W353",
+          "reason": "W353: the door's refusal over nothing and its case, said on the apps page",
+          "date": "2026-12-12",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/apps.md": 498
+          }
+        }
+      ],
+      "changes": [
+        {
+          "id": "renderer.record_frame.lines",
+          "old": 4105,
+          "new": 4108
+        },
+        {
+          "id": "page:docs/subsystems/renderer.md",
+          "old": 1722837,
+          "new": 1727057
+        },
+        {
+          "id": "page:docs/subsystems/apps.md",
+          "old": 828974,
+          "new": 829567
+        },
+        {
+          "id": "page:docs/subsystems/gfx.md",
+          "old": 436276,
+          "new": 437129
+        },
+        {
+          "id": "page:docs/subsystems/protocol.md",
+          "old": 323612,
+          "new": 328505
+        },
+        {
+          "id": "page:docs/ci/what-to-run.md",
+          "old": 148166,
+          "new": 148941
+        },
+        {
+          "id": "page:docs/experiments/frame-waits-on-the-card.md",
+          "old": 205820,
+          "new": 212409
         }
       ]
     }
