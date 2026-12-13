@@ -448,28 +448,36 @@ float water_depth_sample(WaterDepthMap d, float2 p) {
   return d.bank > 0.0 ? max(signed_depth, 0.0) : signed_depth;
 }
 
-// **The open plane's depth, within its map's square and past it** (W190, 2026-12-13; water.md,
-// "To the horizon"): at body-local `p`, `hit_depth` the level less the height of the surface the
-// pixel would otherwise show and `has_hit` whether it shows one. Within the square (the map's UV in
-// [0, 1], `in_map`) it is the map, as the mesh reads it. **Past it the map still answers at the
-// square's edge** — the clamped sample, the ground the map took at its border — and hands over to
-// the ground the ray meets, or with none to `k_water_open_deep` (the bottom gone), over half the
-// square's side, smoothly and in the log of the depth less nothing past `k_water_calm_depth`: so
-// one source, the map's ground, answers on both sides of the square's edge, and a bottom metres
-// deep does not leap to a kilometre in a pixel. Until W190 the depth past the square was the ray's
-// ground at once (and 1,000 m where it met none), and the square drew as a straight-edged region
-// of lighter or darker water. The width is the map's own (half its side); no position the GPU sees
-// is a world coordinate. Mirrored by water_reference.h's `open_depth`.
-float water_open_depth(WaterDepthMap d, float2 p, bool has_hit, float hit_depth, out bool in_map) {
+// **The open plane's depth, and where the map hands it to the ray's ground** (W190, 2026-12-13;
+// water.md, "To the horizon"): at body-local `p`, `ground_depth` the level less the height of the
+// surface the pixel would otherwise show, or `k_water_open_deep` where it shows none (the caller's,
+// as it was before W190). `in_map` is the map's UV in [0, 1], the test it always was. **Past the
+// square the depth is `ground_depth` and nothing of the map is read.** Within it the map answers,
+// as the mesh reads it, out to its outermost texel centres; between those and the square's edge —
+// the half texel `set_water_depth_map`'s UV adds round them (`half_texel`) — it goes over to
+// `ground_depth`, smoothly in the distance past the centres and in the log of the depth (less
+// nothing past `k_water_calm_depth`, so a bottom metres deep and a kilometre's bottomless water
+// meet as a ramp and not a step). The band is no tuned width: `build_depth_map` squares the
+// bounding box of the mesh's outermost ring (the rim's first, a lattice's every vertex), so its
+// texel centres span that box exactly, and no vertex of the mesh reaches past them; the lift fades
+// to nothing at an open body's outline, so a lifted mesh reaches no further. The band is the
+// margin every map keeps, half a texel on the axis the outline spans and more on the other, and
+// inside it the two sides are the map's own ground and the ray's under the same pixel, which differ
+// by the ray's slant and the drawn ground's LOD (and by the whole of the deep where no ground is
+// drawn, which the map's side still reads as the map's border). Until W190 the depth stepped from
+// the one to the other at the square's edge. Mirrored by water_reference.h's `open_depth`.
+float water_open_depth(WaterDepthMap d, float2 p, float ground_depth, out bool in_map) {
   const float2 uv = d.uv_origin + p * d.uv_per_m;
-  const float2 past_uv = max(uv - float2(1.0, 1.0), float2(0.0, 0.0)) + max(-uv, float2(0.0, 0.0));
-  in_map = !(past_uv.x > 0.0) && !(past_uv.y > 0.0);
-  const float edge_depth = water_depth_sample(d, p);
-  if (in_map) return edge_depth;
-  const float far_depth = has_hit ? max(hit_depth, 0.0) : k_water_open_deep;
-  const float share = smoothstep(0.0, 0.5, length(past_uv));  // half the side, in the map's UV
+  in_map = all(uv >= float2(0.0, 0.0)) && all(uv <= float2(1.0, 1.0));
+  if (!in_map) return ground_depth;
+  const float map_depth = water_depth_sample(d, p);
+  const float h = d.half_texel;
+  const float2 past = max(uv - (1.0 - h), float2(0.0, 0.0)) + max(h - uv, float2(0.0, 0.0));
+  const float share = smoothstep(0.0, h, max(past.x, past.y));
+  if (!(share > 0.0)) return map_depth;
+  if (!(share < 1.0)) return ground_depth;
   const float c = k_water_calm_depth;
-  return exp(lerp(log(max(edge_depth, 0.0) + c), log(far_depth + c), share)) - c;
+  return exp(lerp(log(max(map_depth, 0.0) + c), log(max(ground_depth, 0.0) + c), share)) - c;
 }
 
 // The refracted view run down to the ground as a **height field**: `k_water_march_steps` fixed

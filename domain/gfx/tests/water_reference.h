@@ -818,25 +818,29 @@ inline Dvec3 open_join(Dvec3 plane, double plane_dropped, Dvec3 surface, double 
   return brdf_ref::normalize(brdf_ref::lerp(plane, surface, k));
 }
 
-// water.slang's `water_open_depth`: the plane's depth at body-local (x, z) — the map within its
-// square; past it the map's clamped edge handed to the ground the ray meets (`hit_depth`, or with
-// none `k_open_deep`) over half the square's side, by a smoothstep in the map's UV, in the log of
-// the depth plus `k_calm_depth`.
-inline double open_depth(const DepthMap& d, double x, double z, bool has_hit, double hit_depth,
+// water.slang's `water_open_depth`: the plane's depth at body-local (x, z), `ground_depth` the
+// ray's ground (the level less the surface the pixel would show, or `k_open_deep` with none).
+// Past the square (the map's UV outside [0, 1]) it is `ground_depth` and the map is not read;
+// within it the map out to its outermost texel centres, and between those and the square's edge
+// (`half_texel` in UV) the map handed to `ground_depth` by a smoothstep in the distance past the
+// centres, in the log of the depth plus `k_calm_depth`.
+inline double open_depth(const DepthMap& d, double x, double z, double ground_depth,
                          bool* in_map = nullptr) {
   const double u = d.u0 + x * d.uv_per_m;
   const double v = d.v0 + z * d.uv_per_m;
-  const double pu = std::max(u - 1.0, 0.0) + std::max(-u, 0.0);
-  const double pv = std::max(v - 1.0, 0.0) + std::max(-v, 0.0);
-  const bool inside = !(pu > 0.0) && !(pv > 0.0);
+  const bool inside = u >= 0.0 && u <= 1.0 && v >= 0.0 && v <= 1.0;
   if (in_map != nullptr) *in_map = inside;
-  const double edge_depth = depth_sample(d, x, z);
-  if (inside) return edge_depth;
-  const double far_depth = has_hit ? std::max(hit_depth, 0.0) : k_open_deep;
-  const double share = smoothstep(0.0, 0.5, std::sqrt(pu * pu + pv * pv));
+  if (!inside) return ground_depth;
+  const double map_depth = depth_sample(d, x, z);
+  const double h = d.half_texel;
+  const double pu = std::max(u - (1.0 - h), 0.0) + std::max(h - u, 0.0);
+  const double pv = std::max(v - (1.0 - h), 0.0) + std::max(h - v, 0.0);
+  const double share = smoothstep(0.0, h, std::max(pu, pv));
+  if (!(share > 0.0)) return map_depth;
+  if (!(share < 1.0)) return ground_depth;
   const double c = k_calm_depth;
-  const double a = std::log(std::max(edge_depth, 0.0) + c);
-  const double b = std::log(far_depth + c);
+  const double a = std::log(std::max(map_depth, 0.0) + c);
+  const double b = std::log(std::max(ground_depth, 0.0) + c);
   return std::exp(a + (b - a) * share) - c;
 }
 

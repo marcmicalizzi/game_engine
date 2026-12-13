@@ -1,19 +1,24 @@
 // An open body meets its own outline and its depth map's square without a line (roadmap W190,
 // 2026-12-13; docs/subsystems/water.md, "To the horizon"). Seen from far up, the plane past an open
-// body's outline was a straight-edged region of lighter or darker water at two places: the edge of
-// the depth map's square, where the plane's depth went from the map's ground under the plane's
-// point to the ground the ray meets past it (on a slope seen at a slant, metres apart), and the
-// mesh's own edge, where a lifted body's shading had faded flat with its displacement while the
-// plane's waves are whole, and its bed was wet where the plane's was dry.
+// body's outline drew a line at two places: the edge of the depth map's square, where the plane's
+// depth stepped from the map's ground under the plane's point to the ground the ray meets past it,
+// and the mesh's own edge, where a lifted body's shading had faded flat with its displacement while
+// the plane's waves are whole.
 //
-// The reference's half is checked with no device: `water_reference.h`'s `open_depth` is the map at
-// the square's edge on both sides and the far ground half a side out, and `open_join` is the plane
-// at the outline and the surface where the lift is whole. On a GPU, an open rectangle in a basin of
-// the renderer's ground is seen from 40 m up along +z; every pixel of the frame's middle column
-// meets the level at a body-local z the case computes from the camera alone (the column's rays have
-// no part along x), so the rows either side of each edge are known, and the colour of each row is
-// the mean over 96 columns, where the z is the same. Each edge's one-row step is held to what the
-// shading's own slope either side of it allows (`step_bound`).
+// The two cases with no device hold the CPU mirror only (`water_reference.h`'s `open_depth` and
+// `open_join`); the case on a device holds the shader. `open_depth` is checked against a map whose
+// border crosses a coast: past the square it is the ray's ground and nothing of the border, within
+// the outermost texel centres the map, and between them a ramp from one to the other. `open_join`
+// is the plane at the outline and the surface where the lift is whole. On a GPU, an open rectangle
+// in a basin of the renderer's ground is seen from 40 m up along +z; every pixel of the frame's
+// middle column meets the level at a body-local z the case computes from the camera alone (the
+// column's rays have no part along x), so the rows either side of the outline are known, and the
+// colour of each row is the mean over 96 columns, where the z is the same. The one-row step across
+// the outline is held to what the shading's own slope either side of it allows (`step_at`).
+//
+// The square's edge has no case on a device: the hand-over there is half a texel wide (the margin
+// every map keeps outside its mesh), under a row at any view a frame of this size takes of a map
+// this fine, so a row's step across it is the ray's slant whether the ramp is there or not.
 #include <core/math/math.h>
 #include <core/math/world.h>
 #include <domain/gfx/device.h>
@@ -24,6 +29,7 @@
 #include <systems/renderer/settings.h>
 
 #include <doctest/doctest.h>
+#include <test_device.h>  // systems/renderer/tests
 #include <test_temp_dir.h>
 
 #include <algorithm>
@@ -40,30 +46,33 @@ using namespace engine::renderer;
 namespace {
 
 // A depth map as gfx::set_water_depth_map frames it: `n` texels a side over a square of `side_m`
-// centred on the body, the ground sloping so the depth is 2 + 0.1 x.
+// centred on the body, the ground rising along z so the depth is 1 + 0.4 z, held at 0 on the dry
+// side: a coast crosses every edge of the square that runs along z, at z = -2.5 m.
 struct ReferenceMap {
   std::vector<u16> texels;
   water_ref::DepthMap map;
+  f64 origin = 0.0;
+  f64 texel = 0.0;
 };
 
-ReferenceMap reference_map(u32 n, f64 side_m) {
+ReferenceMap coast_map(u32 n, f64 side_m) {
   ReferenceMap r;
-  const f64 texel = side_m / static_cast<f64>(n - 1);
-  const f64 origin = -0.5 * side_m;
-  const f64 deepest = 2.0 + 0.1 * (0.5 * side_m);
+  r.texel = side_m / static_cast<f64>(n - 1);
+  r.origin = -0.5 * side_m;
+  const f64 deepest = 1.0 + 0.4 * (0.5 * side_m);
   r.texels.resize(static_cast<usize>(n) * n);
   for (u32 j = 0; j < n; ++j)
     for (u32 i = 0; i < n; ++i) {
-      const f64 x = origin + static_cast<f64>(i) * texel;
-      const f64 d = 2.0 + 0.1 * x;
+      const f64 z = r.origin + static_cast<f64>(j) * r.texel;
+      const f64 d = std::max(1.0 + 0.4 * z, 0.0);
       r.texels[static_cast<usize>(j) * n + i] =
           static_cast<u16>(std::clamp(std::floor(d / deepest * 65535.0 + 0.5), 0.0, 65535.0));
     }
   r.map.texels = r.texels.data();
   r.map.size = n;
-  r.map.u0 = (0.5 - origin / texel) / static_cast<f64>(n);
+  r.map.u0 = (0.5 - r.origin / r.texel) / static_cast<f64>(n);
   r.map.v0 = r.map.u0;
-  r.map.uv_per_m = 1.0 / (texel * static_cast<f64>(n));
+  r.map.uv_per_m = 1.0 / (r.texel * static_cast<f64>(n));
   r.map.half_texel = 0.5 / static_cast<f64>(n);
   r.map.depth_max = deepest;
   return r;
@@ -71,33 +80,40 @@ ReferenceMap reference_map(u32 n, f64 side_m) {
 
 }  // namespace
 
-TEST_CASE("water open seam: the reference's plane depth is the map at its square's edge") {
-  const ReferenceMap r = reference_map(64, 10.0);
-  // The square's +x edge in body-local metres: the map's UV reaches 1 there.
+TEST_CASE("water open seam: the reference's plane takes nothing of its map's border past the square") {
+  const ReferenceMap r = coast_map(64, 10.0);
+  // The +x side: the outermost texel centres at x = 5 m, the square's edge (UV 1) half a texel on.
+  const f64 centres_x = r.origin + 63.0 * r.texel;
   const f64 edge_x = (1.0 - r.map.u0) / r.map.uv_per_m;
-  const f64 half_side = 0.5 / r.map.uv_per_m;
-  for (const bool has_hit : {true, false}) {
-    // A ground the ray meets 3 m deeper than the map's border, or none.
-    const f64 border = water_ref::depth_sample(r.map, edge_x, 0.0);
-    const f64 hit = border + 3.0;
-    bool in_map = false;
-    const f64 inside = water_ref::open_depth(r.map, edge_x - 1e-6, 0.0, has_hit, hit, &in_map);
-    CHECK(in_map);
-    const f64 outside = water_ref::open_depth(r.map, edge_x + 1e-6, 0.0, has_hit, hit, &in_map);
-    CHECK_FALSE(in_map);
-    // One source either side: the map's clamped border, to the share a micrometre past it hands on.
-    CHECK(std::fabs(outside - inside) < 1e-6);
-    // Half a side out it is the far ground's whole.
-    const f64 far = has_hit ? hit : water_ref::k_open_deep;
-    const f64 there = water_ref::open_depth(r.map, edge_x + half_side, 0.0, has_hit, hit);
-    CHECK(std::fabs(there - far) <= 1e-9 * far);
-    // And between, it goes from one to the other without turning back.
-    f64 last = inside;
-    for (u32 k = 1; k <= 64; ++k) {
-      const f64 x = edge_x + half_side * static_cast<f64>(k) / 64.0;
-      const f64 d = water_ref::open_depth(r.map, x, 0.0, has_hit, hit);
-      CHECK(d >= last - 1e-12);
-      last = d;
+  REQUIRE(edge_x - centres_x == doctest::Approx(0.5 * r.texel).epsilon(1e-9));
+  // Grounds the ray might meet: the bank's (0), a bottom deeper than any border, and none at all.
+  for (const f64 ground : {0.0, 4.0, water_ref::k_open_deep}) {
+    for (u32 k = 0; k <= 40; ++k) {
+      const f64 z = -5.0 + 0.25 * static_cast<f64>(k);  // along the edge, across the coast
+      const f64 border = water_ref::depth_sample(r.map, centres_x, z);
+      bool in_map = true;
+      // Past the square: the ground, bit for bit, at every distance; the border's value, which runs
+      // from 0 on the dry side to 3 m, appears nowhere.
+      for (const f64 out : {1e-6, 0.01, 0.5, 50.0}) {
+        CHECK(water_ref::open_depth(r.map, edge_x + out, z, ground, &in_map) == ground);
+        CHECK_FALSE(in_map);
+      }
+      // Within the outermost texel centres: the map, bit for bit.
+      CHECK(water_ref::open_depth(r.map, centres_x - 1e-6, z, ground, &in_map) ==
+            water_ref::depth_sample(r.map, centres_x - 1e-6, z));
+      CHECK(in_map);
+      // Between: from the map's border to the ground without turning back.
+      const f64 lo = std::min(border, ground), hi = std::max(border, ground);
+      f64 last = border;
+      for (u32 s = 1; s < 16; ++s) {
+        const f64 x = centres_x + (edge_x - centres_x) * static_cast<f64>(s) / 16.0;
+        const f64 d = water_ref::open_depth(r.map, x, z, ground, &in_map);
+        CHECK(in_map);
+        CHECK(d >= lo - 1e-9 * (1.0 + hi));
+        CHECK(d <= hi + 1e-9 * (1.0 + hi));
+        CHECK(ground >= border ? d >= last - 1e-9 * (1.0 + hi) : d <= last + 1e-9 * (1.0 + hi));
+        last = d;
+      }
     }
   }
 }
@@ -129,9 +145,8 @@ TEST_CASE("water open seam: the reference's join is the plane at the outline, th
 namespace {
 
 // A basin of the renderer's ground (8 m deep, 60 m in radius, in a plain at 0) holding an open sea
-// at -1 m whose outline is a rectangle 24 m along x and 8 m along z: its depth map's square is 24 m
-// a side, so along z it reaches 8 m past the outline, and the plane is drawn on both sides of the
-// square's edge over the basin's slope. `extra` closes the body's fields.
+// at -1 m whose outline is a rectangle 24 m along x and 8 m along z, so the plane is drawn past the
+// outline's far side over the basin's floor. `extra` closes the body's fields.
 std::string seam_scene(const char* extra) {
   return std::string(R"({
   "format": "engine.scene.v1",
@@ -153,7 +168,7 @@ constexpr u32 k_columns = 96;  // the columns each row's colour is the mean of
 bool gpu_here() {
   gfx::Device probe;
   std::string why;
-  if (!probe.create(gfx::DeviceOptions{}, &why)) {
+  if (!probe.create(renderer_test::device_options(), &why)) {
     MESSAGE("renderer unavailable here: " << why);
     return false;
   }
@@ -167,10 +182,7 @@ struct SeamShot {
   CapturedFrame frame;
   u32 water_instance = ~0u;
   WorldPos origin{};  // the body's instance: its centroid at the level
-  // The depth map's frame (SceneWaterDepth's): texels a side, texel (0, 0)'s body-local z, spacing.
-  u32 map_size = 0;
-  f64 map_origin_z = 0.0;
-  f64 map_texel_m = 0.0;
+  bool lifted = false;  // the scene's water_lifted(): a body's mesh is displaced on the GPU
 };
 
 void shoot(const gfx::Device& device, const test::TempDir& tmp, const std::string& text,
@@ -194,6 +206,7 @@ void shoot(const gfx::Device& device, const test::TempDir& tmp, const std::strin
   GpuScene scene;
   REQUIRE_MESSAGE(scene.create(device, data, resolved, &error), error);
   REQUIRE(scene.water_open_instance() != gfx::k_no_water_open);
+  out.lifted = scene.water_lifted();
   SceneRenderer renderer;
   SceneRenderer::Desc rd;
   rd.width = 480;
@@ -212,14 +225,9 @@ void shoot(const gfx::Device& device, const test::TempDir& tmp, const std::strin
     if (mesh < data.mesh_info.size() && data.mesh_info[mesh].water.has_value()) {
       out.water_instance = i;
       out.origin = data.instances[i].origin;
-      const SceneWaterDepth& map = data.mesh_info[mesh].water->depth;
-      out.map_size = map.size;
-      out.map_origin_z = static_cast<f64>(map.origin.y);
-      out.map_texel_m = static_cast<f64>(map.texel_m);
     }
   }
   REQUIRE(out.water_instance != ~0u);
-  REQUIRE(out.map_size >= 2u);
   CapturedFrame warm;
   REQUIRE_MESSAGE(renderer.capture(frame, channels, warm, &error), error);
   REQUIRE_MESSAGE(renderer.capture(frame, channels, out.frame, &error), error);
@@ -274,16 +282,24 @@ Profile profile(const SeamShot& shot) {
 // sides are one surface, so the true change over row k to k + 1 is its slope across that row's
 // footprint, which lies between the slopes either side: at most the larger of the neighbouring
 // rows' changes, each scaled by the ratio of the straddling row's footprint along z to theirs
-// (perspective makes adjacent rows' footprints differ by a few percent). Each mean of 8-bit codes
-// is within half a code of its true value, so a measured change is within one code of the true
-// one: the bound is max((left + 1) r_l, (right + 1) r_r) + 1 codes, channel by channel. A line —
-// a jump of value — exceeds it by the jump.
+// (perspective makes adjacent rows' footprints differ by a few percent).
+//
+// What a row's mean measures: each pixel's stored code is its value plus the output's dither
+// (display.slang's `display_dithered`: triangular noise on [-1, 1) code, narrowed only near black
+// and white), rounded, so it is within 1 + 0.5 = 1.5 codes of the value, and so is the mean of
+// any number of them; the case takes that worst case and no averaging of the noise. Two rows'
+// means then differ by within 3 codes of the true change, which enters three times: the true
+// neighbouring changes are at most `left + 3` and `right + 3`, and the measured step at most the
+// true one plus 3. The bound is max((left + 3) r_l, (right + 3) r_r) + 3 codes, channel by
+// channel. A line — a jump of value — exceeds it by the jump.
 struct Step {
   bool found = false;
   usize k = 0;
   std::array<f64, 3> edge{};
   std::array<f64, 3> bound{};
 };
+
+constexpr f64 k_mean_codes = 1.5;  // a row's mean against its value: dither 1 plus rounding 0.5
 
 Step step_at(const Profile& p, f64 at) {
   Step s;
@@ -294,11 +310,12 @@ Step step_at(const Profile& p, f64 at) {
     const f64 dz_e = p.z[k + 1] - p.z[k];
     const f64 r_l = dz_e / (p.z[k] - p.z[k - 1]);
     const f64 r_r = dz_e / (p.z[k + 2] - p.z[k + 1]);
+    const f64 pair = 2.0 * k_mean_codes;  // two rows' means: 3 codes
     for (u32 ch = 0; ch < 3; ++ch) {
       const f64 left = std::fabs(p.color[k][ch] - p.color[k - 1][ch]);
       const f64 right = std::fabs(p.color[k + 2][ch] - p.color[k + 1][ch]);
       s.edge[ch] = std::fabs(p.color[k + 1][ch] - p.color[k][ch]);
-      s.bound[ch] = std::max((left + 1.0) * r_l, (right + 1.0) * r_r) + 1.0;
+      s.bound[ch] = std::max((left + pair) * r_l, (right + pair) * r_r) + pair;
     }
     break;
   }
@@ -322,48 +339,22 @@ void report(const char* what, const Step& s, const test::TempDir& tmp, const Sea
 
 }  // namespace
 
-// The square's edge, at the low tier, where the shade is the depth's alone (the body colour faded
-// over `depth_fade_m` and the slant's absorption; a still body, so no wave moves it). Until W190 the
-// plane past the square took the ground its ray meets: from 40 m up at this slant the ray runs on
-// about 0.9 m along z for every metre under the level, up the basin's side, so that ground stands
-// higher than the map's ground under the plane's point by the slope times that run.
-TEST_CASE("water open seam: the plane's shade is one surface across its depth map's square") {
-  if (!gpu_here()) return;
-  const test::TempDir tmp("water_open_seam_square");
-  gfx::Device device;
-  std::string error;
-  REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
-  SeamShot shot;
-  shoot(device, tmp, seam_scene(R"(, "wave_amplitude_m": 0)"), WaterQuality::Low, shot);
-  // The square's far edge along z, body-local: half a texel past the last texel's centre, where
-  // the map's UV reaches 1 (gfx::set_water_depth_map).
-  const f64 edge =
-      shot.map_origin_z + (static_cast<f64>(shot.map_size) - 0.5) * shot.map_texel_m;
-  const Profile p = profile(shot);
-  const Step s = step_at(p, edge);
-  REQUIRE(s.found);
-  // Both rows either side are the plane's, not the mesh's (the outline is 8 m nearer).
-  for (usize k = s.k - 1; k <= s.k + 2; ++k)
-    CHECK_FALSE(p.mesh[k]);
-  report("square", s, tmp, shot);
-  for (u32 ch = 0; ch < 3; ++ch)
-    CHECK(s.edge[ch] <= s.bound[ch]);
-  device.destroy();
-}
-
 // The mesh's edge, at the high tier, under a 5 m/s wind over a kilometre: the mesh is lifted, its
 // displacement fading to the flat plane over `fade_m` in from the outline, which stands in 7 m of
-// water (deep for these waves). Until W190 its normal faded flat with the lift while the plane's
-// waves stayed whole, and its bed was wet where the plane's was dry (W161's factor on the mesh
-// alone), so the outline drew as a line.
+// water (deep for these waves). The fade is `clamp(0.5 l0, 2, 30)` m (water_surf.cpp's
+// `water_surface_of`), l0 the peak's deep-water wavelength: about 1.7 m at this wind and fetch, so
+// 2 m, which at this view (about 0.2 m of z a row at the outline, 51 m off at 54 degrees down) is
+// about ten rows. Until W190 its normal faded flat with the lift while the plane's waves stayed
+// whole, so the outline drew as a line.
 TEST_CASE("water open seam: a lifted open body's mesh meets its plane as one surface") {
   if (!gpu_here()) return;
   const test::TempDir tmp("water_open_seam_mesh");
   gfx::Device device;
   std::string error;
-  REQUIRE_MESSAGE(device.create(gfx::DeviceOptions{}, &error), error);
+  REQUIRE_MESSAGE(device.create(renderer_test::device_options(), &error), error);
   SeamShot shot;
   shoot(device, tmp, seam_scene(R"(, "wind_m_s": 5, "fetch_km": 1)"), WaterQuality::High, shot);
+  REQUIRE(shot.lifted);  // else the join is never reached and the case holds nothing
   const Profile p = profile(shot);
   const Step s = step_at(p, 4.0);  // the outline's far side, body-local z = 4 m
   REQUIRE(s.found);

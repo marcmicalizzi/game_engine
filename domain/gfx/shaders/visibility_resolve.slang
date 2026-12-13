@@ -1614,10 +1614,11 @@ bool open_water_pixel(ResolveParams* params, float2 source, uint2 noise_pixel, b
   const ResolveMaterial material = materials[index];
   WaterParams w = water_of(material);
   // The depth under the plane: the body's depth map within its square, as the mesh reads it, so the
-  // shading is continuous across the outline; past it the map's edge handed over to the level less
-  // the height of the surface the pixel would otherwise show (the ground the ray meets under the
-  // water), or with none to deep, over half the square's side (W190; water.slang,
-  // `water_open_depth`), so the square's edge is no line.
+  // shading is continuous across the outline; past it the level less the height of the surface the
+  // pixel would otherwise show (the ground the ray meets under the water), or with none deep. The
+  // two meet inside the square, in its outer half texel, which no mesh reaches (W190; water.slang,
+  // `water_open_depth`): a ramp where that half texel spans pixels, the step it was where it does
+  // not. Past the square nothing of the map is read.
   const bool has_map = (material.flags & k_material_water_depth_map) != 0;
   WaterDepthMap map = {};
   bool in_map = false;
@@ -1625,7 +1626,7 @@ bool open_water_pixel(ResolveParams* params, float2 source, uint2 noise_pixel, b
   float depth = hit_depth;
   if (has_map) {
     map = water_depth_map_of(materials[index + 1]);
-    depth = water_open_depth(map, local.xz, has_surface, hit_depth, in_map);
+    depth = water_open_depth(map, local.xz, hit_depth, in_map);
   }
   float dropped = 0.0;
   float3 n = water_normal_of(w, material.flags, geo.materials, index, local.xz,
@@ -1642,13 +1643,8 @@ bool open_water_pixel(ResolveParams* params, float2 source, uint2 noise_pixel, b
   const float ray_bias = ray_offset(geo, instance, params->shadow_bias, params->shadow_bias_steps);
   float3 radiance;
   if ((material.flags & k_material_water_volume) != 0) {
-    // The bed under the plane is wet wherever the plane has depth, as the mesh's is (W161's rule,
-    // `water_pixel`'s `bottom_s`); until W190 the plane left it dry, a step of the bed's factor at
-    // the outline.
-    const float bottom_s = depth > 0.0 ? 1.0 : 0.0;
     radiance = water_pixel_volume(params, geo, instance, index, float2(0.0, 0.0), dp_dx, dp_dy, s,
-                                  local, n, view, w, ray_bias, depth, in_map, map, edge, 0.0,
-                                  bottom_s);
+                                  local, n, view, w, ray_bias, depth, in_map, map, edge, 0.0);
   } else {
     radiance = water_pixel_low(params, s, n, view, w, ray_bias, depth, edge, 0.0);
   }
