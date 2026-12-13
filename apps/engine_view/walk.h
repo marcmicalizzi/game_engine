@@ -180,9 +180,10 @@ inline f32 drawn_triangle(const f32 h[4], f32 u, f32 v) noexcept {
 // a step whose heading leads deeper (the depth a quarter metre ahead along it is greater than at
 // the feet) is not taken, so the walker stops there and wades back the way it came. No swimming
 // this stage (roadmap S86). The depth comes from whoever owns the water (engine-view asks the water
-// capability, `water::depth_at`), as a plain function of a position, so a walk through water
-// replays bit for bit; a walker with no depth function, or at a depth of 0, takes the speeds it
-// always did, to the bit (`x * 1.0f` is `x`).
+// capability, `water::depth_at` and `water::depth_over`), as a plain function of a position and of
+// what the feet stand on (`WadeFloor`, below), so a walk through water replays bit for bit; a
+// walker with no depth function, or at a depth of 0, takes the speeds it always did, to the bit
+// (`x * 1.0f` is `x`).
 inline constexpr f32 k_wade_ankle_m = 0.3f;
 inline constexpr f32 k_wade_waist_m = 1.0f;
 inline constexpr f32 k_wade_chest_m = 1.4f;
@@ -190,8 +191,22 @@ inline constexpr f32 k_wade_probe_m = 0.25f;  // how far ahead "deeper" is asked
 // The curve: 1 to the ankle, falling linearly to 0.5 at the waist and to 0.25 at the chest, and
 // 0.25 beyond (where only a step back is taken).
 f32 wade_scale(f32 depth) noexcept;
-// The depth of water at a world position, metres; 0 where there is none.
-using DepthFn = f32 (*)(const void* context, WorldPos at) noexcept;
+// **What the depth is measured to** (W307; water.md, "Wading"): the first surface of the walker's
+// collision straight down from just above the feet (`k_wade_lift_m`). Where that is the ground's
+// heightfield, where nothing is met over a terrain, and always for the ground-follow (which stands on
+// the terrain's own heights), `terrain`: the depth is the water's own, its level less the terrain's
+// surface (`water::depth_at`), the floats every walk before W307 waded. Where it is anything else
+// the collision holds (a scene's mesh, a streamed placement, a prop, a door), `terrain` is false and
+// `height_m` is that surface's height: the depth is the level less it, whatever the terrain under it.
+struct WadeFloor {
+  bool terrain = true;
+  f64 height_m = 0.0;
+};
+// How far over the feet the downward ray starts: over the backend's 2 cm padding under the feet and
+// the drop's own 2 cm, so the surface the feet stand on is met however the capsule rests on it.
+inline constexpr f32 k_wade_lift_m = 0.05f;
+// The depth of water at a world position over `floor`, metres; 0 where there is none.
+using DepthFn = f32 (*)(const void* context, WorldPos at, const WadeFloor& floor) noexcept;
 
 struct WalkStats {
   u64 ticks = 0;         // ticks walked
@@ -383,8 +398,8 @@ class Walker {
   f32 speed_scale() const noexcept;
   f32 sprint_scale() const noexcept;
   // **The water the walker wades in** (above, "Wading"): asked at the feet before every step, and a
-  // quarter metre ahead along the heading at the chest. `context` must outlive the walker. Null:
-  // no water, the walker as it always was.
+  // quarter metre ahead along the heading at the chest, each over the floor found there
+  // (`WadeFloor`). `context` must outlive the walker. Null: no water, the walker as it always was.
   void set_water(DepthFn depth, const void* context) noexcept;
   // **A game's props** (`WalkProp`, P45): asked at every tick the walker's collision is updated
   // (a step, a drop, a teleport), after its ring and before the step, so a prop a module set down

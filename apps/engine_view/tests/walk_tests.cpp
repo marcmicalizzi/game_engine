@@ -1070,11 +1070,18 @@ TEST_CASE("walk: with no terrain, a refused drop leaves no player, and the next 
 
 namespace {
 
-// Water deepening eastwards from x = 2 at half a metre a metre: the chest's 1.4 m at x = 4.8.
-f32 shelving(const void*, WorldPos at) noexcept {
+// Water deepening eastwards from x = 2 at half a metre a metre: the chest's 1.4 m at x = 4.8. A
+// function of the position alone, as every depth was before W307: what the feet stand on is not
+// read.
+f32 shelving(const void*, WorldPos at, const view::WadeFloor&) noexcept {
   return std::max(0.0f, 0.5f * (static_cast<f32>(at.x) - 2.0f));
 }
-f32 dry(const void*, WorldPos) noexcept { return 0.0f; }
+f32 dry(const void*, WorldPos, const view::WadeFloor&) noexcept { return 0.0f; }
+// The same shore where the walker says it stands on the terrain, and 9 m deep (past the chest)
+// where it says anything else: a walker on the heightfield that read a floor would stop at once.
+f32 shelving_on_terrain(const void* context, WorldPos at, const view::WadeFloor& under) noexcept {
+  return under.terrain ? shelving(context, at, under) : 9.0f;
+}
 
 struct Waded {
   WorldPos feet{};
@@ -1138,6 +1145,156 @@ TEST_CASE("walk: wading slows the walker by the declared curve, and the chest's 
   CHECK(zero.feet == none.feet);
   CHECK(zero.stats.hash == none.stats.hash);
   CHECK(none.stats.wading_ticks == 0u);
+}
+
+// **On the heightfield the water is the terrain's** (W307; water.md, "Wading"): a walker standing
+// on the terrain is told so, and wades the floats the old rule — the depth a function of the
+// position alone — gives: the same feet, the same hash, the same wading counts, in either walker.
+TEST_CASE("walk: on the heightfield the depth is the terrain's, the floats the old rule waded") {
+  const Waded old_rule = wade(&shelving, 4800, 960);
+  const Waded on_terrain = wade(&shelving_on_terrain, 4800, 960);
+  CHECK(on_terrain.feet == old_rule.feet);
+  CHECK(on_terrain.stats.hash == old_rule.stats.hash);
+  CHECK(on_terrain.stats.max_depth_m == old_rule.stats.max_depth_m);
+  CHECK(on_terrain.stats.wading_ticks == old_rule.stats.wading_ticks);
+  CHECK(on_terrain.stats.stopped_ticks == old_rule.stats.stopped_ticks);
+  CHECK(old_rule.stats.stopped_ticks > 0u);  // it did reach the chest, so the walk is a wade
+}
+
+namespace {
+
+// **The depth over what the feet stand on** (W307): a pond at `level_m` over a flat ground of the
+// double's own at `terrain_m`, answering as engine-view's water does — the level less that ground
+// where the walker says it stands on the terrain, less the floor's height where it says anything
+// else. Each case picks `terrain_m` so that reading it by mistake gives an answer the case refuses.
+struct Pond {
+  f64 level_m = 0.0;
+  f64 terrain_m = 0.0;
+};
+f32 pond_depth(const void* context, WorldPos, const view::WadeFloor& under) noexcept {
+  const Pond& pond = *static_cast<const Pond*>(context);
+  const f64 to = under.terrain ? pond.terrain_m : under.height_m;
+  return static_cast<f32>(std::max(0.0, pond.level_m - to));
+}
+
+// A 20 m floor of one declared box, its top at `top` (the stair scene's cube, as its floor is
+// built), over the waves' terrain — about a metre either side of 0 — or over no terrain.
+renderer::SceneData floor_scene(bool terrain, f32 top) {
+  renderer::SceneData scene = terrain ? waves_scene() : renderer::SceneData{};
+  const Vec3 corners[8] = {{-0.5f, -0.5f, -0.5f}, {0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, -0.5f},
+                           {-0.5f, 0.5f, -0.5f},  {-0.5f, -0.5f, 0.5f}, {0.5f, -0.5f, 0.5f},
+                           {0.5f, 0.5f, 0.5f},    {-0.5f, 0.5f, 0.5f}};
+  const u32 faces[36] = {0, 3, 2, 0, 2, 1, 4, 5, 6, 4, 6, 7, 0, 4, 7, 0, 7, 3,
+                         1, 2, 6, 1, 6, 5, 0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2};
+  std::string error;
+  geometry::ClusterLodMesh cube;
+  REQUIRE_MESSAGE(geometry::build_cluster_lod(std::span<const Vec3>(corners, 8),
+                                              std::span<const u32>(faces, 36),
+                                              geometry::ClusterLodOptions{}, cube, &error),
+                  error);
+  REQUIRE_MESSAGE(
+      geometry::merge_cluster_meshes(std::span<const geometry::ClusterLodMesh>(&cube, 1), scene.lod,
+                                     scene.parts, &error),
+      error);
+  scene.mesh_fit.resize(scene.parts.size(), Mat4::identity());
+  renderer::SceneInstance instance;
+  instance.transform.position = Vec3{0.0f, top - 1.0f, 0.0f};
+  gfx::InstanceDesc desc;
+  REQUIRE_MESSAGE(renderer::make_instance(scene, instance, 0, desc, &error), error);
+  scene.instances.push_back(desc);
+  renderer::PropCollider box;
+  box.shape = renderer::PropShape::box;
+  box.half_extents = Vec3{10.0f, 0.5f, 10.0f};
+  box.center = Vec3{0.0f, 0.5f, 0.0f};  // standing on its instance's origin: the top at `top`
+  scene.colliders.push_back(box);
+  scene.instance_colliders.push_back(static_cast<u16>(scene.colliders.size()));
+  scene.pair_count = scene.parts[0].cluster_count;
+  return scene;
+}
+
+struct PondWalk {
+  bool physical = false;
+  WorldPos feet{};
+  view::WalkStats stats;
+};
+
+// A walker over `scene` dropped from 5 m over its floor's middle, walking east for `ticks` in
+// `pond`. A build without physics has no floor to stand on (`physical` false): it follows the
+// terrain, or with none has no walker, and the depth is the terrain's as before.
+PondWalk walk_pond(const renderer::SceneData& scene, f32 top, const Pond& pond, u32 ticks) {
+  view::Walker walker;
+  std::string error;
+  REQUIRE_MESSAGE(walker.start(view::WalkParams{}, 240, scene, &error), error);
+  PondWalk out;
+  out.physical = std::string(walker.collision()) == "physics";
+  if (!out.physical) return out;
+  walker.set_water(&pond_depth, &pond);
+  (void)walker.drop(WorldPos{0.0, static_cast<f64>(top) + 5.0, 0.0});
+  REQUIRE_FALSE(walker.refused());
+  view::WalkInput in;
+  in.move = Vec2{0.0f, 1.0f};
+  in.yaw = -1.5707963f;  // +x
+  for (u32 t = 0; t < ticks; ++t)
+    (void)walker.step(in);
+  out.feet = walker.feet();
+  out.stats = walker.stats();
+  return out;
+}
+
+}  // namespace
+
+// **The depth is measured to the floor stood on** (W307; water.md, "Wading"; apps.md, "A scene with
+// no terrain"): a floor 0.5 m under a pond's level wades 0.5 m with the terrain 20 m below it, 20 m
+// above it, and with no terrain, two seconds east at every step. The bound: the floor's top is a
+// float sum of the instance's origin and its box (an ulp at 20 m is 1.9e-6 m) and the ray's hit is
+// its start plus 20 km times an f32 fraction near 3.5e-6 (an ulp of 2.3e-13, 5e-9 m), so 1e-5 m
+// holds both five times over and refuses the 2 cm the feet stand above the floor by.
+TEST_CASE("walk: the water is measured to the floor stood on, whatever the terrain under it") {
+  constexpr u32 k_ticks = 480;
+  struct Place {
+    bool terrain;
+    f32 top;
+    f64 double_terrain;  // read by mistake: 50.5 m, 20.5 m (both past the chest) and dry
+    const char* what;
+  };
+  const Place places[3] = {{false, 0.0f, -50.0, "no terrain"},
+                           {true, 20.0f, 0.0, "the terrain 20 m below"},
+                           {true, -20.0f, 0.0, "the terrain 20 m above"}};
+  for (const Place& place : places) {
+    INFO(place.what);
+    const renderer::SceneData scene = floor_scene(place.terrain, place.top);
+    const Pond pond{static_cast<f64>(place.top) + 0.5, place.double_terrain};
+    const PondWalk walked = walk_pond(scene, place.top, pond, k_ticks);
+    if (!walked.physical) {
+      MESSAGE("no physics in this build: no floor to stand on over " << place.what);
+      continue;
+    }
+    MESSAGE(place.what << ": feet (" << walked.feet.x << ", " << walked.feet.y << "), "
+                       << walked.stats.max_depth_m << " m deep, " << walked.stats.wading_ticks
+                       << " ticks wading");
+    CHECK(std::fabs(walked.feet.y - static_cast<f64>(place.top)) < static_cast<f64>(k_feet_slack));
+    CHECK(std::fabs(walked.stats.max_depth_m - 0.5f) < 1.0e-5f);
+    CHECK(walked.stats.wading_ticks == k_ticks);
+    CHECK(walked.stats.stopped_ticks == 0u);
+    // Slowed by the half metre (`wade_scale(0.5)`, 0.857) and no more: 2 s at 1.5 m/s is 3 m.
+    CHECK(walked.feet.x > 2.3);
+    CHECK(walked.feet.x < 2.9);
+  }
+}
+
+// **A floor over the level is dry** (W307): the floor 20 m over the waves, the pond's level 10 m
+// over the terrain under it, which the depth measured to the terrain would wade chest deep and stop.
+TEST_CASE("walk: a walker on a floor above the water's level stays dry over flooded terrain") {
+  const renderer::SceneData scene = floor_scene(true, 20.0f);
+  const Pond pond{10.0, 0.0};
+  const PondWalk walked = walk_pond(scene, 20.0f, pond, 480);
+  if (!walked.physical) {
+    MESSAGE("no physics in this build: the walker follows the terrain, under the pond");
+    return;
+  }
+  CHECK(walked.stats.wading_ticks == 0u);
+  CHECK(walked.stats.max_depth_m == 0.0f);
+  CHECK(walked.feet.x > 2.9);  // full speed: 3 m in 2 s
 }
 
 #if ENGINE_VIEW_WALK_PHYSICS

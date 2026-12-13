@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W307",
+  "reason": "W307: the walker's water measured to the floor it stands on, said on the walk's wading and the scene with no terrain (apps.md) and on Wading (water.md)",
+  "date": "2026-12-13",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/apps.md": 1405,
+    "page:docs/subsystems/water.md": 2841
+  }
+}
