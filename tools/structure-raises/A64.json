@@ -1,11 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "A64",
-  "reason": "A64: protocol.md gains the ledger archive's paragraph (the thresholds, the archive first, the reserved ids, the read-only lists), and apps.md names the one bool the two lists take",
+  "reason": "A64: protocol.md gains the ledger archive's paragraph (the thresholds, the archive first, the reserved ids, the read-only lists), and apps.md names the one bool the two lists take; then the high-water mark that keeps every write off the archive, why the archive needs no bound, and that archived work cannot be reopened",
   "date": "2026-12-12",
   "by": "Marc Micalizzi",
   "deltas": {
     "page:docs/subsystems/apps.md": 95,
-    "page:docs/subsystems/protocol.md": 3552
+    "page:docs/subsystems/protocol.md": 4893
   }
 }
