@@ -24,6 +24,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <shaders/fill.spv.h>
 #include <span>
 #include <string>
@@ -642,6 +643,57 @@ TEST_CASE("pipeline cache: a crash's temporary file is swept by its age, and not
   for (u32 i = 1; i < 4; ++i)
     CHECK(io::exists(io::join_path(dir, names[i])));
   CHECK(gfx::sweep_pipeline_cache_temps(tmp.file("missing"), 0) == 0);
+}
+
+// **A write over a held file** (F53; pipeline_cache.h, `write_pipeline_cache_file`; io.md, "Writing
+// a file"): the cache file publishes through `io::publish_file`. Held here as MSVC's runtime holds a
+// file (reading and writing shared, never deletion), which stops a rename on Windows: the same
+// bytes there are the answer and the write succeeds, where `write_file_atomic` failed after a fifth
+// of a second; other bytes are refused to `publish_file`'s bound and leave the file as it was, for
+// the device's end to put its cache in a part beside it (T292); let go, they replace it. No
+// temporary is left on any path. On POSIX a held file stops no rename. CPU only.
+TEST_CASE("pipeline cache: a write over a held file of the same bytes succeeds, of others waits") {
+  const test::TempDir tmp("gfx_pipeline_cache_held");
+  REQUIRE(tmp.ok());
+  const std::string dir = tmp.file("pipeline-cache");
+  const std::string path = io::join_path(dir, "10de-2b85-9b460000.bin");
+  std::string bytes(100000, '\0');
+  for (usize i = 0; i < bytes.size(); ++i)
+    bytes[i] = static_cast<char>(i * 7 % 251);
+  std::string other = bytes;
+  other[99000] = static_cast<char>(other[99000] + 1);  // the same length: only the bytes differ
+  REQUIRE(gfx::write_pipeline_cache_file(path, bytes));
+  const auto temps = [&dir] {
+    Vector<io::DirEntry> entries;
+    REQUIRE(io::list_directory(dir, entries) == io::Status::Ok);
+    u32 n = 0;
+    for (const io::DirEntry& e : entries) n += e.name.ends_with(".tmp") ? 1u : 0u;
+    return n;
+  };
+  {
+    std::ifstream holder(tmp.native_file("pipeline-cache/10de-2b85-9b460000.bin"),
+                         std::ios::binary);
+    REQUIRE(holder.is_open());
+    CHECK(gfx::write_pipeline_cache_file(path, bytes));
+    CHECK(temps() == 0);
+#if ENGINE_PLATFORM_WINDOWS
+    CHECK_FALSE(gfx::write_pipeline_cache_file(path, other));
+#else
+    CHECK(gfx::write_pipeline_cache_file(path, other));
+#endif
+    CHECK(temps() == 0);
+  }
+  std::string data;
+  REQUIRE(io::read_file(path, data) == io::Status::Ok);
+#if ENGINE_PLATFORM_WINDOWS
+  CHECK(data == bytes);
+#else
+  CHECK(data == other);
+#endif
+  CHECK(gfx::write_pipeline_cache_file(path, other));
+  REQUIRE(io::read_file(path, data) == io::Status::Ok);
+  CHECK(data == other);
+  CHECK(temps() == 0);
 }
 
 // **A part is its own name and nothing after** (T292; pipeline_cache.h, `pipeline_cache_parts`):

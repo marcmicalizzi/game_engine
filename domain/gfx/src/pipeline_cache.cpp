@@ -53,8 +53,9 @@ std::string effective_pipeline_cache_dir(std::string_view options_dir,
 }
 
 bool write_pipeline_cache_file(std::string_view path, std::string_view bytes) noexcept {
+  // A publish (F53): the caches' one rule for a held file (io.md, "Writing a file").
   return io::make_directories(io::parent_path(path)) == io::Status::Ok &&
-         io::write_file_atomic(path, bytes) == io::Status::Ok;
+         io::publish_file(path, bytes) == io::Status::Ok;
 }
 
 namespace {
@@ -69,7 +70,7 @@ bool is_part_digits(std::string_view digits) noexcept {
   return true;
 }
 
-// `<anything>.bin.<digits>.<digits>.tmp`: the name `io::write_file_atomic` gives a cache file's
+// `<anything>.bin.<digits>.<digits>.tmp`: the name `io::publish_file` gives a cache file's
 // temporary copy (its pid and a counter); and `<anything>.bin.part-<27 hex>.<digits>.<digits>.tmp`,
 // a part file's (T292), which a killed process leaves as readily.
 bool is_cache_temp(std::string_view name) noexcept {
