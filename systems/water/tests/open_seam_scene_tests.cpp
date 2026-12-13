@@ -16,9 +16,12 @@
 // colour of each row is the mean over 96 columns, where the z is the same. The one-row step across
 // the outline is held to what the shading's own slope either side of it allows (`step_at`).
 //
-// The square's edge has no case on a device: the hand-over there is half a texel wide (the margin
-// every map keeps outside its mesh), under a row at any view a frame of this size takes of a map
-// this fine, so a row's step across it is the ray's slant whether the ramp is there or not.
+// **Nothing on a device holds the open plane's depth.** Inside the square and past it the shader's
+// `water_open_depth` gives the base's bits, held only as the existing open-body pictures held them;
+// the band between (the map's outer half texel) is held in the mirror alone, since at any view a
+// frame of this size takes of a map this fine it is under a row. Roadmap W362, which widens that
+// band to a margin past the mesh's rim, brings the device case for the depth inside the square, in
+// the band and past it.
 #include <core/math/math.h>
 #include <core/math/world.h>
 #include <domain/gfx/device.h>
@@ -98,9 +101,16 @@ TEST_CASE("water open seam: the reference's plane takes nothing of its map's bor
         CHECK(water_ref::open_depth(r.map, edge_x + out, z, ground, &in_map) == ground);
         CHECK_FALSE(in_map);
       }
-      // Within the outermost texel centres: the map, bit for bit.
-      CHECK(water_ref::open_depth(r.map, centres_x - 1e-6, z, ground, &in_map) ==
-            water_ref::depth_sample(r.map, centres_x - 1e-6, z));
+      // Within the outermost texel centres: the map, bit for bit. At the two end samples (z = -5
+      // and 5 m) v sits on the outermost centre itself, and the rounding of `v0 + z uv_per_m` may
+      // land a hair past it, a share of about 1e-29 taken through the log: there the map is held
+      // to 1e-12 of the log's argument (the depth plus the calm depth) instead.
+      const f64 inner = water_ref::open_depth(r.map, centres_x - 1e-6, z, ground, &in_map);
+      const f64 sample = water_ref::depth_sample(r.map, centres_x - 1e-6, z);
+      if (k == 0 || k == 40)
+        CHECK(std::fabs(inner - sample) <= 1e-12 * (sample + water_ref::k_calm_depth));
+      else
+        CHECK(inner == sample);
       CHECK(in_map);
       // Between: from the map's border to the ground without turning back.
       const f64 lo = std::min(border, ground), hi = std::max(border, ground);
@@ -144,15 +154,15 @@ TEST_CASE("water open seam: the reference's join is the plane at the outline, th
 
 namespace {
 
-// A basin of the renderer's ground (8 m deep, 60 m in radius, in a plain at 0) holding an open sea
+// A basin of the renderer's ground (40 m deep, 60 m in radius, in a plain at 0) holding an open sea
 // at -1 m whose outline is a rectangle 24 m along x and 8 m along z, so the plane is drawn past the
-// outline's far side over the basin's floor. `extra` closes the body's fields.
+// outline's far side over the basin's floor, near 39 m down. `extra` closes the body's fields.
 std::string seam_scene(const char* extra) {
   return std::string(R"({
   "format": "engine.scene.v1",
   "name": "open-seam-test",
   "terrain": {"size": 129, "extent": 128, "seed": 2, "dune_height": 0,
-              "basins": [{"center": [0, 0], "radius": 60, "depth": 8}]},
+              "basins": [{"center": [0, 0], "radius": 60, "depth": 40}]},
   "water": [{"name": "sea", "level_m": -1, "open": true, "shore_m": 0, "depth_fade_m": 12,
              "shape": {"polygon": [[-12, 0, -4], [12, 0, -4], [12, 0, 4], [-12, 0, 4]]},
              "wind_follow": false, "direction_deg": 90)") +
@@ -339,34 +349,51 @@ void report(const char* what, const Step& s, const test::TempDir& tmp, const Sea
 
 }  // namespace
 
-// The mesh's edge, at the high tier, under a 5 m/s wind over a kilometre: the mesh is lifted, its
-// displacement fading to the flat plane over `fade_m` in from the outline, which stands in 7 m of
-// water (deep for these waves). The fade is `clamp(0.5 l0, 2, 30)` m (water_surf.cpp's
-// `water_surface_of`), l0 the peak's deep-water wavelength: about 1.7 m at this wind and fetch, so
-// 2 m, which at this view (about 0.2 m of z a row at the outline, 51 m off at 54 degrees down) is
-// about ten rows. Until W190 its normal faded flat with the lift while the plane's waves stayed
-// whole, so the outline drew as a line.
+// The mesh's edge, at both tiers, under a 5 m/s wind over a kilometre: the mesh is lifted, its
+// displacement fading to the flat plane over `fade_m` in from the outline, which stands in deep
+// water. The fade is `clamp(0.5 l0, 2, 30)` m (water_surf.cpp's `water_surface_of`), l0 the
+// peak's deep-water wavelength: about 1.7 m at this wind and fetch, so 2 m, which at this view
+// (about 0.2 m of z a row at the outline, 51 m off at 54 degrees down) is about ten rows. Until
+// W190 its normal faded flat with the lift while the plane's waves stayed whole, so the outline
+// drew as a line.
+//
+// **The bed's step is kept out of the measure.** At the high tier the bed under the mesh is wet
+// (W161's factor) and under the plane dry, a step this row leaves to W164. The water here is made
+// too deep and too dark for the bed to show: the floor is at least 30 m under the level at the
+// outline (the basin is 40 m deep and the outline 4 m from its centre, a fifteenth of its radius),
+// and `absorption` is at least 0.4 per metre in every channel, so light that reaches the bed and
+// comes back has crossed at least 60 m of water and kept at most exp(-0.4 * 60) = 3.8e-11 of
+// itself. Even a bed lit at 1,000 times the display's white (in linear, the exposure counted)
+// then adds at most 3.8e-8 to a pixel's linear value, and the encode x^(1/2.2) is subadditive, so
+// the code moves by at most 255 * (3.8e-8)^(1/2.2) = 0.11 of a code, wet or dry: under half a
+// code, a share of the bound's 3-code floor no larger than that. The low tier takes no bed factor.
 TEST_CASE("water open seam: a lifted open body's mesh meets its plane as one surface") {
   if (!gpu_here()) return;
   const test::TempDir tmp("water_open_seam_mesh");
   gfx::Device device;
   std::string error;
   REQUIRE_MESSAGE(device.create(renderer_test::device_options(), &error), error);
-  SeamShot shot;
-  shoot(device, tmp, seam_scene(R"(, "wind_m_s": 5, "fetch_km": 1)"), WaterQuality::High, shot);
-  REQUIRE(shot.lifted);  // else the join is never reached and the case holds nothing
-  const Profile p = profile(shot);
-  const Step s = step_at(p, 4.0);  // the outline's far side, body-local z = 4 m
-  REQUIRE(s.found);
-  // The mesh this side of the outline and the plane past it: the outline stands at the level
-  // there (the lift has faded to nothing in deep water), so the rows' z place it.
-  CHECK(p.mesh[s.k - 1]);
-  CHECK(p.mesh[s.k]);
-  CHECK_FALSE(p.mesh[s.k + 1]);
-  CHECK_FALSE(p.mesh[s.k + 2]);
-  report("outline", s, tmp, shot);
-  for (u32 ch = 0; ch < 3; ++ch)
-    CHECK(s.edge[ch] <= s.bound[ch]);
+  for (const WaterQuality quality : {WaterQuality::Low, WaterQuality::High}) {
+    const bool high = quality == WaterQuality::High;
+    INFO("tier: " << (high ? "high" : "low"));
+    SeamShot shot;
+    shoot(device, tmp,
+          seam_scene(R"(, "wind_m_s": 5, "fetch_km": 1, "absorption": [0.6, 0.4, 0.4])"), quality,
+          shot);
+    REQUIRE(shot.lifted);  // else the join is never reached and the case holds nothing
+    const Profile p = profile(shot);
+    const Step s = step_at(p, 4.0);  // the outline's far side, body-local z = 4 m
+    REQUIRE(s.found);
+    // The mesh this side of the outline and the plane past it: the outline stands at the level
+    // there (the lift has faded to nothing in deep water), so the rows' z place it.
+    CHECK(p.mesh[s.k - 1]);
+    CHECK(p.mesh[s.k]);
+    CHECK_FALSE(p.mesh[s.k + 1]);
+    CHECK_FALSE(p.mesh[s.k + 2]);
+    report(high ? "outline-high" : "outline-low", s, tmp, shot);
+    for (u32 ch = 0; ch < 3; ++ch)
+      CHECK(s.edge[ch] <= s.bound[ch]);
+  }
   device.destroy();
 }
 

@@ -297,7 +297,7 @@ water reflect_scene_tests.cpp 197  # b93-msvc-debug
 water swash_scene_tests.cpp 116  # b93-msvc-debug
 water wind_scene_tests.cpp 64  # b93-msvc-debug
 water water_scene_tests.cpp 53  # b93-msvc-debug
-water open_seam_scene_tests.cpp 15  # W190 estimate, 2026-12-13: one device case, one load and two captures, not yet measured
+water open_seam_scene_tests.cpp 30  # W190 estimate, 2026-12-13: one device case at two tiers, two loads and four captures, not yet measured
 water resolve_class_water_tests.cpp 13  # b93-msvc-debug
 water wet_ground_scene_tests.cpp 9  # b93-msvc-debug
 water refract_scene_tests.cpp 8  # b93-msvc-debug
