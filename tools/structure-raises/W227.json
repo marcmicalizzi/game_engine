@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W227",
+  "reason": "W227: a live domain's start body drawn baked when the device refuses the domain (the read's trial, what the load then reports, what it cannot foresee and costs), and the water generator's claimed body (water_live.md, Beside baked water; water.md, Why a capability)",
+  "date": "2026-12-13",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/water.md": 282,
+    "page:docs/subsystems/water_live.md": 2075
+  }
+}
