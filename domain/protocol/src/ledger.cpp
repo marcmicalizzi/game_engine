@@ -53,6 +53,17 @@ constexpr f64 k_claim_ttl_max = 7.0 * 24.0 * 3600.0;
 constexpr u32 k_open_tasks_per_actor = 256;
 constexpr u32 k_open_items_per_actor = 256;
 constexpr u64 k_ledger_bytes_max = 8u << 20;
+// **The archive** (A64; protocol.md, "The ledger's archive"): finished work — Done and Dropped
+// tasks, closed items — moves out of `ledger.json` into `ledger-archive.json` beside it, so every
+// call stops reading and rewriting a long-lived document's history. A write moves it once the live
+// file holds more than `k_archive_finished` finished tasks or closed items, or `k_archive_bytes`
+// of file, keeping the newest `k_archive_keep` of each (`k_archive_keep_full` past the bytes), so
+// it moves in steps and the archive is rewritten once a step, not on every call.
+constexpr std::string_view k_archive_file = "ledger-archive.json";
+constexpr u32 k_archive_finished = 256;
+constexpr u32 k_archive_keep = 128;
+constexpr u32 k_archive_keep_full = 16;
+constexpr u64 k_archive_bytes = k_ledger_bytes_max / 2;
 
 bool blank(std::string_view s) noexcept { return s.find_first_not_of(" \t") == s.npos; }
 
@@ -206,7 +217,8 @@ TaskInfo* find_task(LedgerFile& ledger, u64 id, RpcError& error) {
   }
   error = make_error(codes::k_not_found, "no task " + std::to_string(id) +
                                              " in this document's ledger: task.list "
-                                             "lists them");
+                                             "lists them, and with archive the finished work "
+                                             "moved out of it, which is read only");
   return nullptr;
 }
 
@@ -215,33 +227,47 @@ ReviewInfo* find_review(LedgerFile& ledger, u64 id, RpcError& error) {
     if (r.id == id) return &r;
   }
   error = make_error(codes::k_not_found, "no review item " + std::to_string(id) +
-                                             " in this document's ledger: review.list lists them");
+                                             " in this document's ledger: review.list lists them, "
+                                             "and with archive the closed items moved out of it, "
+                                             "which are read only");
   return nullptr;
 }
 
 // Ids are drawn, never counted (side_file.h): a ledger restored from a copy would count again from
 // where the copy stood, and its next id would name a task or item someone already knew by that
-// number as a different one. Drawn against the ledger as it is under the lock.
-u64 fresh_task_id(const LedgerFile& ledger) {
-  return fresh_side_file_id(
-      [](const void* l, u64 id) {
-        for (const TaskInfo& t : static_cast<const LedgerFile*>(l)->tasks) {
-          if (t.id == id) return true;
-        }
-        return false;
-      },
-      &ledger);
+// number as a different one. Drawn against the ledger as it is under the lock, and against its
+// archive (A64): an archived entry's id stays reserved, so no id ever names two pieces of work.
+struct LedgerAndArchive {
+  const LedgerFile* ledger = nullptr;
+  const LedgerFile* archive = nullptr;
+};
+
+template <class T>
+bool holds_id(const Vector<T>& all, u64 id) noexcept {
+  for (const T& e : all) {
+    if (e.id == id) return true;
+  }
+  return false;
 }
 
-u64 fresh_review_id(const LedgerFile& ledger) {
+u64 fresh_task_id(const LedgerFile& ledger, const LedgerFile& archive) {
+  const LedgerAndArchive both{&ledger, &archive};
   return fresh_side_file_id(
-      [](const void* l, u64 id) {
-        for (const ReviewInfo& r : static_cast<const LedgerFile*>(l)->reviews) {
-          if (r.id == id) return true;
-        }
-        return false;
+      [](const void* c, u64 id) {
+        const auto* b = static_cast<const LedgerAndArchive*>(c);
+        return holds_id(b->ledger->tasks, id) || holds_id(b->archive->tasks, id);
       },
-      &ledger);
+      &both);
+}
+
+u64 fresh_review_id(const LedgerFile& ledger, const LedgerFile& archive) {
+  const LedgerAndArchive both{&ledger, &archive};
+  return fresh_side_file_id(
+      [](const void* c, u64 id) {
+        const auto* b = static_cast<const LedgerAndArchive*>(c);
+        return holds_id(b->ledger->reviews, id) || holds_id(b->archive->reviews, id);
+      },
+      &both);
 }
 
 RpcError bound_error(std::string_view bound, u64 limit, std::string message) {
@@ -250,6 +276,159 @@ RpcError bound_error(std::string_view bound, u64 limit, std::string message) {
   data.set("bound", JsonValue(bound));
   data.set("limit", JsonValue(limit));
   return make_error(codes::k_invalid_argument, std::move(message), std::move(data));
+}
+
+// The order a list answers in (protocol.md, "The ledger's lists"): by last change, then by id, so
+// two reads of one ledger agree; `Newest` is that reversed. The archive moves by the same order.
+i64 changed_ms(const TaskInfo& t) noexcept {
+  return t.updated_unix_ms > t.created_unix_ms ? t.updated_unix_ms : t.created_unix_ms;
+}
+
+i64 changed_ms(const ReviewInfo& r) noexcept {
+  i64 at = r.raised_unix_ms > r.closed_unix_ms ? r.raised_unix_ms : r.closed_unix_ms;
+  if (!r.history.empty() && r.history.back().at_unix_ms > at) at = r.history.back().at_unix_ms;
+  return at;
+}
+
+// ---- the archive (protocol.md, "The ledger's archive") ----------------------------------------
+
+bool finished(const TaskInfo& t) noexcept {
+  return t.status == TaskStatus::Done || t.status == TaskStatus::Dropped;
+}
+bool finished(const ReviewInfo& r) noexcept { return r.state == ReviewState::Closed; }
+
+template <class T>
+u32 finished_count(const Vector<T>& all) noexcept {
+  u32 n = 0;
+  for (const T& e : all)
+    n += finished(e) ? 1u : 0u;
+  return n;
+}
+
+// The finished entries of `from` but its newest `keep` (by last change, then id) moved into `to`,
+// oldest first; one `to` already holds by id (a write that stopped between the archive's and the
+// ledger's) is replaced. Nothing open is ever moved. The number moved.
+template <class T>
+u32 move_finished(Vector<T>& from, Vector<T>& to, u32 keep) {
+  struct Key {
+    i64 at = 0;
+    u64 id = 0;
+    u32 index = 0;
+  };
+  Vector<Key> keys;
+  for (u32 i = 0; i < from.size(); ++i) {
+    if (finished(from[i])) keys.push_back(Key{changed_ms(from[i]), from[i].id, i});
+  }
+  if (keys.size() <= keep) return 0;
+  std::sort(keys.begin(), keys.end(), [](const Key& a, const Key& b) {
+    return a.at != b.at ? a.at < b.at : a.id < b.id;
+  });
+  const u32 moving = static_cast<u32>(keys.size()) - keep;
+  Vector<u8> moved;
+  moved.resize(from.size());
+  for (u32 k = 0; k < moving; ++k) {
+    const T& e = from[keys[k].index];
+    moved[keys[k].index] = 1;
+    bool replaced = false;
+    for (T& held_entry : to) {
+      if (held_entry.id == e.id) {
+        held_entry = e;
+        replaced = true;
+        break;
+      }
+    }
+    if (!replaced) to.push_back(e);
+  }
+  Vector<T> kept;
+  kept.reserve(from.size() - moving);
+  for (u32 i = 0; i < from.size(); ++i) {
+    if (moved[i] == 0) kept.push_back(std::move(from[i]));
+  }
+  from = std::move(kept);
+  return moving;
+}
+
+std::string archive_path_of(const Session& session) {
+  return doc::DocumentStore::path_of(session.dir(), k_archive_file);
+}
+
+// The archive as it is (empty when there is none). Read under `ledger.json.lock`, which every
+// writer of the archive holds, by every caller but a session that may not write its directory,
+// which reads it plainly as it reads the ledger.
+bool read_archive(io::Vfs& vfs, const Session& session, LedgerFile& archive, RpcError& error) {
+  bool present = false;
+  return read_side_file(vfs, archive_path_of(session), archive, present, error);
+}
+
+// For a list that reads the archive: the live entries, then every archived one the ledger does not
+// also hold (a write that stopped between the two files leaves an entry in both; the live one is
+// the one answered).
+template <class T>
+void join_entries(const Vector<T>& live, const Vector<T>& archived, Vector<T>& out) {
+  Vector<u64> ids;
+  ids.reserve(live.size());
+  for (const T& e : live)
+    ids.push_back(e.id);
+  std::sort(ids.begin(), ids.end());
+  out = live;
+  out.reserve(live.size() + archived.size());
+  for (const T& e : archived) {
+    if (!std::binary_search(ids.begin(), ids.end(), e.id)) out.push_back(e);
+  }
+}
+
+bool join_archive(io::Vfs& vfs, const Session& session, const Vector<TaskInfo>& live,
+                  Vector<TaskInfo>& out, RpcError& error) {
+  LedgerFile archive;
+  if (!read_archive(vfs, session, archive, error)) return false;
+  join_entries(live, archive.tasks, out);
+  return true;
+}
+
+bool join_archive(io::Vfs& vfs, const Session& session, const Vector<ReviewInfo>& live,
+                  Vector<ReviewInfo>& out, RpcError& error) {
+  LedgerFile archive;
+  if (!read_archive(vfs, session, archive, error)) return false;
+  join_entries(live, archive.reviews, out);
+  return true;
+}
+
+// Under `ledger.json.lock`, in a write (never a read, A64): when the live file passes a threshold,
+// its oldest finished work goes to the archive, which is written first, so a write that stops
+// between the two leaves an entry in both (a list prefers the live one, the next move replaces the
+// archived one) and never in neither. An archive that cannot be read or written moves nothing:
+// the call goes on and the next write tries again, said in the log.
+void archive_finished(io::Vfs& vfs, const Session& session, const std::string& ledger_path,
+                      LedgerFile& ledger) {
+  io::FileInfo info;
+  const bool full = vfs.stat(ledger_path, info) == io::Status::Ok && info.size >= k_archive_bytes;
+  const u32 tasks = finished_count(ledger.tasks);
+  const u32 reviews = finished_count(ledger.reviews);
+  if (!full && tasks <= k_archive_finished && reviews <= k_archive_finished) return;
+  const u32 keep = full ? k_archive_keep_full : k_archive_keep;
+  if (tasks <= keep && reviews <= keep) return;  // nothing to move: the archive is not read
+  LedgerFile archive;
+  RpcError error;
+  if (!read_archive(vfs, session, archive, error)) {
+    ENGINE_LOG_WARN(log_ledger, "ledger archive not read; finished work stays in the ledger",
+                    log::field("message", error.message));
+    return;
+  }
+  Vector<TaskInfo> live_tasks = ledger.tasks;
+  Vector<ReviewInfo> live_reviews = ledger.reviews;
+  const u32 moved = move_finished(live_tasks, archive.tasks, keep) +
+                    move_finished(live_reviews, archive.reviews, keep);
+  if (moved == 0) return;
+  ++archive.revision;
+  if (!write_side_file(vfs, archive_path_of(session), archive, error)) {
+    ENGINE_LOG_WARN(log_ledger, "ledger archive not written; finished work stays in the ledger",
+                    log::field("message", error.message));
+    return;
+  }
+  ledger.tasks = std::move(live_tasks);
+  ledger.reviews = std::move(live_reviews);
+  ENGINE_LOG_INFO(log_ledger, "finished work archived", log::field("entries", moved),
+                  log::field("archive_revision", archive.revision));
 }
 
 // ---- the store --------------------------------------------------------------------------------
@@ -317,6 +496,8 @@ bool update_ledger(io::Vfs& vfs, Session& session, bool read_only, bool grows, u
           return false;
         }
         const bool changed = change(l, write, error);
+        // A64: a write (never a read, which may only let claims lapse) moves finished work out.
+        if (write && !read_only) archive_finished(vfs, session, path, l);
         if (write) ++l.revision;
         revision = l.revision;
         return changed;
@@ -385,18 +566,6 @@ void changed_ids(const Vector<LedgerSeen::Entry>& from, const Vector<LedgerSeen:
       ++j;
     }
   }
-}
-
-// The order a list answers in (protocol.md, "The ledger's lists"): by last change, then by id, so
-// two reads of one ledger agree; `Newest` is that reversed.
-i64 changed_ms(const TaskInfo& t) noexcept {
-  return t.updated_unix_ms > t.created_unix_ms ? t.updated_unix_ms : t.created_unix_ms;
-}
-
-i64 changed_ms(const ReviewInfo& r) noexcept {
-  i64 at = r.raised_unix_ms > r.closed_unix_ms ? r.raised_unix_ms : r.closed_unix_ms;
-  if (!r.history.empty() && r.history.back().at_unix_ms > at) at = r.history.back().at_unix_ms;
-  return at;
 }
 
 // A list's `limit` past this is refused rather than clamped: a clamp answers fewer than were asked
@@ -507,8 +676,10 @@ bool task_create(Context& ctx, const TaskCreateParams& params, TasksResult& out,
                                   "finish or drop some before making more");
               return false;
             }
+            LedgerFile archive;  // its ids stay reserved (A64)
+            if (!read_archive(ctx.sessions->vfs(), *s, archive, e)) return false;
             TaskInfo t;
-            t.id = fresh_task_id(ledger);
+            t.id = fresh_task_id(ledger, archive);
             t.key = "task/" + std::to_string(t.id);
             t.title = params.title;
             t.goal = params.goal;
@@ -724,9 +895,17 @@ bool task_list(Context& ctx, const TaskListParams& params, TasksResult& out, Rpc
       [&](LedgerFile& ledger, bool& write, RpcError& e) {
         out.lapsed = lapse_claims(ledger, now);
         write = out.lapsed > 0;
-        if (params.task != 0 && find_task(ledger, params.task, e) == nullptr) return false;
+        // A64: with `archive`, the finished work moved out of the ledger beside what is in it.
+        Vector<TaskInfo> joined;
+        if (params.archive && !join_archive(ctx.sessions->vfs(), *s, ledger.tasks, joined, e))
+          return false;
+        const Vector<TaskInfo>& tasks = params.archive ? joined : ledger.tasks;
+        if (params.task != 0 && !holds_id(tasks, params.task)) {
+          (void)find_task(ledger, params.task, e);  // its refusal, naming the archive
+          return false;
+        }
         list_in_order(
-            ledger.tasks, params.order, params.limit, params.brief,
+            tasks, params.order, params.limit, params.brief,
             [&](const TaskInfo& t) {
               if (params.task != 0 && t.id != params.task) return false;
               if (!params.tasks.empty() && !contains(params.tasks, t.id)) return false;
@@ -1064,9 +1243,11 @@ bool review_raise(Context& ctx, const ReviewRaiseParams& params, ReviewsResult& 
           write = lapse_claims(ledger, now) > 0;
           if (!allowed(ledger, e2)) return false;
           TaskInfo* task = params.task != 0 ? find_task(ledger, params.task, e2) : nullptr;
+          LedgerFile archive;  // its ids stay reserved (A64)
+          if (!read_archive(vfs, session, archive, e2)) return false;
           {
             ReviewInfo r;
-            r.id = fresh_review_id(ledger);
+            r.id = fresh_review_id(ledger, archive);
             r.revision = 1;
             r.kind = params.kind;
             r.audience = params.audience;
@@ -1322,14 +1503,18 @@ bool review_list(Context& ctx, const ReviewListParams& params, ReviewsResult& ou
   // The detail form is one item by id: a list's selection beside it (ids, an order, a limit, a
   // state, an audience, a kind, a task) would either change nothing or hide the item it names, so
   // it is refused rather than ignored.
+  // An archived item is closed and decided (A64): its detail is opened from the ledger, never from
+  // the archive, so `archive` is a list's selection too.
   if (params.digest &&
       (!params.reviews.empty() || params.limit != 0 || params.order != LedgerOrder::Oldest ||
-       params.state || params.audience || !params.kind.empty() || params.task != 0)) {
+       params.state || params.audience || !params.kind.empty() || params.task != 0 ||
+       params.archive)) {
     JsonValue data = JsonValue::object();
     data.set("reason", JsonValue("detail form"));
     error = make_error(codes::k_invalid_argument,
                        "digest opens one item's detail (review): reviews, order, limit, state, "
-                       "audience, kind and task select a list's rows and are not given beside it",
+                       "audience, kind, task and archive select a list's rows and are not given "
+                       "beside it",
                        std::move(data));
     return false;
   }
@@ -1341,9 +1526,18 @@ bool review_list(Context& ctx, const ReviewListParams& params, ReviewsResult& ou
         ctx.sessions->vfs(), session, true, false, revision,
         [&](LedgerFile& ledger, bool& write, RpcError& e) {
           write = false;
-          if (params.review != 0 && find_review(ledger, params.review, e) == nullptr) return false;
+          // A64: with `archive`, the closed items moved out of the ledger beside what is in it.
+          Vector<ReviewInfo> joined;
+          if (params.archive &&
+              !join_archive(ctx.sessions->vfs(), session, ledger.reviews, joined, e))
+            return false;
+          const Vector<ReviewInfo>& reviews = params.archive ? joined : ledger.reviews;
+          if (params.review != 0 && !holds_id(reviews, params.review)) {
+            (void)find_review(ledger, params.review, e);  // its refusal, naming the archive
+            return false;
+          }
           list_in_order(
-              ledger.reviews, params.order, params.limit, params.brief,
+              reviews, params.order, params.limit, params.brief,
               [&](const ReviewInfo& r) {
                 if (params.review != 0 && r.id != params.review) return false;
                 if (!params.reviews.empty() && !contains(params.reviews, r.id)) return false;

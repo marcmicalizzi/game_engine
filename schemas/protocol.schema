@@ -2850,8 +2850,8 @@ struct TaskUpdateParams @version(1) {
 }
 
 /// Parameters of `task.list`. Version 2: `tasks`, `order` and `limit`, so a reader asks for the ids
-/// an event named, or the newest fifty, without reading everything.
-struct TaskListParams @version(2) @additive(2) {
+/// an event named, or the newest fifty, without reading everything. Version 3: `archive`.
+struct TaskListParams @version(3) @additive(2, 3) {
   session: string
   /// One task by id; 0 for every task that passes the filters below.
   task: u64 = 0
@@ -2870,6 +2870,10 @@ struct TaskListParams @version(2) @additive(2) {
   order: LedgerOrder = Oldest @since(2)
   /// At most this many tasks, 1 to 1,024; 0 for every match. `more` says how many matched past it.
   limit: u32 = 0 @since(2)
+  /// Read the archive too: the Done and Dropped tasks a write moved out of the ledger into
+  /// `ledger-archive.json` beside it (protocol.md, "The ledger's archive"), listed by the same
+  /// filters and order beside the ledger's own. They are read only: no call changes one.
+  archive: bool = false @since(3)
 }
 
 /// Result of `task.list`, and of the writes, which answer the task they changed in `tasks[0]`.
@@ -2925,8 +2929,8 @@ struct ReviewCloseParams @version(3) @additive(2, 3) {
 }
 
 /// Parameters of `review.list`. Version 2: `reviews`, `order` and `limit`, as `task.list`'s.
-/// Version 3: `digest`, one item's opened detail.
-struct ReviewListParams @version(3) @additive(2, 3) {
+/// Version 3: `digest`, one item's opened detail. Version 4: `archive`.
+struct ReviewListParams @version(4) @additive(2, 3, 4) {
   session: string
   /// One item by id; 0 for every item that passes the filters below.
   review: u64 = 0
@@ -2948,6 +2952,11 @@ struct ReviewListParams @version(3) @additive(2, 3) {
   /// Only with `review`, and with no `reviews`, no `order` but the default and no `limit`, which
   /// select a list's rows; refused (1004) otherwise, since a list's rows never compute one.
   digest: bool = false @since(3)
+  /// Read the archive too: the closed items a write moved out of the ledger into
+  /// `ledger-archive.json` beside it (protocol.md, "The ledger's archive"), listed by the same
+  /// filters and order beside the ledger's own. Read only, and a list's selection: refused beside
+  /// `digest` (an archived item is decided; its detail is not opened).
+  archive: bool = false @since(4)
 }
 
 /// Result of `review.list`, and of the writes, which answer the item they changed in `reviews[0]`.

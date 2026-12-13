@@ -39,6 +39,17 @@ std::filesystem::path native_of(std::string_view utf8) {
 // grows to a few looks a frame for a holder that is saving a large document.
 u32 next_pause(u32 pause_ms) noexcept { return pause_ms >= 16 ? 16 : pause_ms * 2; }
 
+// `detail::queue_side_file_ids_for_test`: the next draws, in order, before any random one.
+std::atomic<u64> g_queued_ids[2];  // zero: none (C++20 value-initializes an atomic)
+
+u64 queued_id() noexcept {
+  for (std::atomic<u64>& queued : g_queued_ids) {
+    const u64 id = queued.exchange(0);
+    if (id != 0) return id;
+  }
+  return 0;
+}
+
 }  // namespace
 
 bool SideFileLock::acquire(std::string_view native_path, i64 timeout_ms, std::string& message) {
@@ -158,11 +169,12 @@ u64 fresh_side_file_id(bool (*taken)(const void* context, u64 id), const void* c
   constexpr u64 k_range = u64{1} << 53;
   for (;;) {
     u8 bytes[8] = {};
-    u64 id = 0;
-    if (platform::secure_random(std::span<u8>(bytes, sizeof(bytes)))) {
+    // A case's own draw first (`detail::queue_side_file_ids_for_test`), held to the same test.
+    u64 id = queued_id();
+    if (id == 0 && platform::secure_random(std::span<u8>(bytes, sizeof(bytes)))) {
       for (const u8 b : bytes)
         id = (id << 8) | b;
-    } else {
+    } else if (id == 0) {
       // No secure source: the clock and the process's address space are still different in every
       // process, which is all an id here needs.
       id = (static_cast<u64>(time::monotonic_ns()) * 0x9E3779B97F4A7C15ull) ^
@@ -202,6 +214,11 @@ std::atomic<u32> g_fail_writes{0};  // fail_next_side_writes_for_test
 }  // namespace
 
 void fail_next_side_writes_for_test(u32 count) noexcept { g_fail_writes.store(count); }
+
+void queue_side_file_ids_for_test(u64 first, u64 second) noexcept {
+  g_queued_ids[0].store(first);
+  g_queued_ids[1].store(second);
+}
 
 bool write_side_json(const io::Vfs& vfs, std::string_view path, const JsonValue& value,
                      RpcError& error) {

@@ -81,6 +81,10 @@ bool map_side_json(const schema::TypeInfo& type, void* object, void (*reset)(voi
 // Tests only: the next `count` writes of any side file fail before they touch the disk, as a
 // rename a scanner holds past its retries or a full disk does.
 void fail_next_side_writes_for_test(u32 count) noexcept;
+// Tests only: the next two draws of `fresh_side_file_id`, anywhere in the process, are `first`
+// then `second` (0: none), each held to the caller's `taken` like any draw, so a case can hold
+// that an id is refused (A64: a task's id an archived task had).
+void queue_side_file_ids_for_test(u64 first, u64 second) noexcept;
 }  // namespace detail
 
 // Reads the side file at `path` into `out`: its type's default, with `present` false, when there
