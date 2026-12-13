@@ -3631,12 +3631,9 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
         claimed = area.start_body;
         // W227 (ADR-0081 decision 12): the host is asked whether it can run the domain before the
         // body is claimed, so a domain its device refuses leaves the body drawn baked. Asked only
-        // where a claim would be made (a grid body draws the domain; read_scene_water's rule).
-        bool live_grid_body = false;
-        for (const scene::WaterBody& water_body : file.water)
-          live_grid_body = live_grid_body || water_body.shape.grid.has_value();
+        // where a claim would be made: the read's own rule, `claimed_water_body`.
         const SceneFileOptions::LiveWaterTrial& live_trial = options.live_water_trial;
-        if (!claimed.empty() && live_grid_body && live_trial.runs != nullptr) {
+        if (claimed_water_body(file, claimed) < file.water.size() && live_trial.runs != nullptr) {
           std::string refusal;
           if (!live_trial.runs(live_trial.context, area, refusal)) {
             out.live_water_refused =

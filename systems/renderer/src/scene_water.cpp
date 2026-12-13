@@ -151,6 +151,18 @@ f64 closed_fetch_m(const SceneWaterDepth& map, Vec2 wind, f64 fetch_m) {
 
 }  // namespace
 
+u32 claimed_water_body(const scene::Scene& file, std::string_view start_body) noexcept {
+  const u32 none = static_cast<u32>(file.water.size());
+  if (start_body.empty()) return none;
+  bool grid = false;  // only a grid body draws the domain: with none, the pool stays drawn baked
+  for (const scene::WaterBody& body : file.water)
+    grid = grid || body.shape.grid.has_value();
+  u32 claim = none;
+  for (u32 k = 0; grid && k < file.water.size(); ++k)
+    if (file.water[k].name == start_body && !file.water[k].shape.grid.has_value()) claim = k;
+  return claim;
+}
+
 bool read_scene_water(const scene::Scene& file, const std::string& path, const std::string& dir,
                       const TerrainSampler& ground, std::string_view claimed, SceneDesc& out,
                       std::string& error) {
@@ -159,14 +171,7 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
   // the domain's water, so it is drawn by nothing baked: no mesh, no instance, no depth map, no
   // shore record. Its description stays, for the start state; the file's `water` stays whole for
   // every reader that takes an outline from it (a ground mask region's `water_body`).
-  u32 claim = file.water.size();
-  if (!claimed.empty()) {
-    bool grid = false;  // only a grid body draws the domain: with none, the pool stays drawn baked
-    for (const scene::WaterBody& body : file.water)
-      grid = grid || body.shape.grid.has_value();
-    for (u32 k = 0; grid && k < file.water.size(); ++k)
-      if (file.water[k].name == claimed && !file.water[k].shape.grid.has_value()) claim = k;
-  }
+  const u32 claim = claimed_water_body(file, claimed);
   // W227: every body goes to the generator, the claimed one named, so the capability reads and checks
   // it as a drawn one and numbers every body by its place in the file; it makes no mesh of it.
   if (claim < file.water.size()) out.live_water_start = file.water[claim];

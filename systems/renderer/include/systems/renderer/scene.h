@@ -876,7 +876,8 @@ struct SceneFileOptions {
   bool live_water = false;
   // **Whether the host can run that domain, asked before its body is claimed** (W227; water_live.md,
   // "Beside baked water"; ADR-0081 decision 12). With `live_water`, the water stage asks `runs`
-  // once, for the first `Live` area that names a start body when the file has a grid body to draw
+  // once, for the first `Live` area, where the read would claim its start body (a body of that
+  // name that is not a grid; the reader's one rule) because the file has a grid body to draw
   // it, before it decides the claim: no, with `why`, and the body is drawn baked and `why` kept as
   // `SceneDesc::live_water_refused`. The host's own answer (engine-view tries the domain's step on
   // its device), so the reader names no capability. Null: the body is claimed as R266 left it.

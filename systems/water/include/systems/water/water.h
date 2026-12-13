@@ -312,9 +312,10 @@ std::string body_file_stem(std::span<const u8> glb, std::span<const u8> map);
 
 // The generator's parameters, as the reader hands them: `{"bodies": [<WaterBody>...]}`, of which at
 // most one is open (a scene's sea is one plane at one level; `open` refuses a second with a
-// sentence). Its `expand` makes one mesh and one placement per body, in the block's order — mesh k
-// and instance k are body k, which is the contract the renderer's reader names a body's material by
-// — the instance at the body's centre and level, unrotated.
+// sentence). Its `expand` makes one mesh and one placement per body but a claimed one (below), in
+// the block's order — with none claimed, mesh k and instance k are body k, which is the contract
+// the renderer's reader names a body's material by — the instance at the body's centre and level,
+// unrotated.
 //
 // **A claimed body** (`claimed`, its index in `bodies`, as `"claimed"`; W227, water_live.md,
 // "Beside baked water"): the body a live domain starts from, which the domain draws. `open` reads

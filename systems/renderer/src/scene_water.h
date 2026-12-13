@@ -24,6 +24,12 @@ namespace engine::renderer {
 // generator named as claimed (W227), which reads and checks it as every body and makes no mesh and
 // no instance of it; its description goes to `out.live_water_start`. Every other body is read
 // exactly as with `claimed` empty, and every body's error names it by its place in the file.
+// R266, W227 (water_live.md, "Beside baked water"): the one rule that decides the claim, for the
+// reader's ask of the host and for the read itself: the index in `file.water` of the body named
+// `start_body` when it is not a grid body and the file has a grid body to draw the live domain,
+// else `file.water.size()` (nothing is claimed).
+u32 claimed_water_body(const scene::Scene& file, std::string_view start_body) noexcept;
+
 bool read_scene_water(const scene::Scene& file, const std::string& path, const std::string& dir,
                       const TerrainSampler& ground, std::string_view claimed, SceneDesc& out,
                       std::string& error);
