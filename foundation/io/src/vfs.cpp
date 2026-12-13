@@ -356,6 +356,43 @@ Status publish_file(std::string_view native_path, std::string_view data, Publish
   }
 }
 
+namespace {
+
+// `<name><suffix>.<digits>.<digits>.tmp` with `<name>` not empty: `temp_beside`'s shape for a
+// target whose name ends in `suffix`.
+bool is_publish_temp(std::string_view name, std::string_view suffix) noexcept {
+  constexpr std::string_view k_tail = ".tmp";
+  if (!name.ends_with(k_tail)) return false;
+  name.remove_suffix(k_tail.size());
+  for (u32 part = 0; part < 2; ++part) {
+    const usize dot = name.rfind('.');
+    if (dot == std::string_view::npos || dot + 1 == name.size()) return false;
+    for (const char c : name.substr(dot + 1)) {
+      if (c < '0' || c > '9') return false;
+    }
+    name = name.substr(0, dot);
+  }
+  return name.size() > suffix.size() && name.ends_with(suffix);
+}
+
+}  // namespace
+
+u32 sweep_publish_temps(std::string_view dir, std::string_view suffix, i64 now_unix_ms,
+                        i64 age_ms) {
+  Vector<DirEntry> entries;
+  if (dir.empty() || list_directory(dir, entries) != Status::Ok) return 0;
+  u32 removed = 0;
+  for (const DirEntry& entry : entries) {
+    if (entry.is_directory || !is_publish_temp(entry.name, suffix)) continue;
+    const std::string path = join_path(dir, entry.name);
+    FileInfo info;
+    if (stat_file(path, info) != Status::Ok) continue;
+    if (now_unix_ms - info.modified_unix_ms <= age_ms) continue;
+    if (remove_file(path) == Status::Ok) ++removed;
+  }
+  return removed;
+}
+
 Status append_file(std::string_view native_path, std::string_view data) {
   std::FILE* f = open_file(to_path(native_path), "ab");
   if (f == nullptr) return status_from_errno(errno);

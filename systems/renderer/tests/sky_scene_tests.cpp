@@ -927,6 +927,51 @@ TEST_CASE("sky scene: a frame that failed after taking the sky's tables leaves t
   CHECK(std::memcmp(after.color.data(), alone.color.data(), alone.color.size()) == 0);
 }
 
+// The scene's two tables follow the same rule (R394; renderer.md, "The sky's tables follow their
+// inputs"): the renderer's first frame builds the transmittance and multiscatter tables, and when
+// it fails before it runs the next frame builds them again, so it draws what a fresh renderer
+// draws. Without the forgetting the next frame reads two tables nothing wrote, and says nothing.
+TEST_CASE("sky scene: a first frame that failed after building the scene's tables leaves them") {
+  Gpu gpu;
+  if (!gpu.ok) {
+    MESSAGE("skipped: " << gpu.why);
+    return;
+  }
+  const scene::Sky entry = erg_sky();
+  RenderSettings settings;
+  settings.shadows = ShadowMode::Off;
+  constexpr u32 k_width = 96;
+  constexpr u32 k_height = 54;
+  FrameDesc base;
+  base.camera = aimed(Vec3{0.0f, 20.0f, 0.0f}, normalize(Vec3{1.0f, 0.25f, 0.5f}), 60.0f);
+  base.sky_time_s = 15.5 * 3600.0;
+
+  Rig held;
+  REQUIRE_MESSAGE(held.build(gpu.device, hills(entry), settings, k_width, k_height, false),
+                  held.error);
+  REQUIRE(held.renderer.sky().active());
+  REQUIRE_FALSE(held.renderer.sky().tables_built());
+  REQUIRE_MESSAGE(held.renderer.add_frame_pass(FramePassStage::AfterResolve, refuse_frame, nullptr,
+                                               "refuse", &held.error),
+                  held.error);
+  CapturedFrame failed;
+  CHECK_FALSE(held.renderer.capture(base, CaptureChannels{}, failed, &held.error));
+  CHECK_FALSE(held.renderer.sky().tables_built());
+  held.renderer.remove_frame_pass(refuse_frame, nullptr);
+  CapturedFrame after;
+  REQUIRE_MESSAGE(held.renderer.capture(base, CaptureChannels{}, after, &held.error), held.error);
+  CHECK(held.renderer.sky().tables_built());
+
+  Rig fresh;
+  REQUIRE_MESSAGE(fresh.build(gpu.device, hills(entry), settings, k_width, k_height, false),
+                  fresh.error);
+  CapturedFrame alone;
+  REQUIRE_MESSAGE(fresh.renderer.capture(base, CaptureChannels{}, alone, &fresh.error),
+                  fresh.error);
+  REQUIRE(after.color.size() == alone.color.size());
+  CHECK(std::memcmp(after.color.data(), alone.color.data(), alone.color.size()) == 0);
+}
+
 // **The run's exposure rules over the scene's** (R239; renderer.md, "Exposure"; the Toronto proof
 // of concept's G-T25 saw `--exposure-ev100 5` draw the picture of a sky that says `Fixed` at 7): a
 // sky fixed at 15 meters 15; the same scene with the run's fixed value (`RenderSettings::

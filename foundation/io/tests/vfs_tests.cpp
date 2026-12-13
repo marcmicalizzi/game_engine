@@ -275,6 +275,34 @@ TEST_CASE("io: publish_file over a held target of other bytes retries to its bou
   CHECK(temps_in(tmp.path()) == 0);
 }
 
+// **A publish's stale temporaries** (roadmap F53; io.md, "Writing a file"): the sweep removes
+// `temp_beside`'s shape for the suffix it is given, and only once it is older than the age; a
+// target, another suffix's temporary, a name with no stem, one counter or a counter that is not
+// digits are left. A shape read wrongly (the suffix ignored, one group taken for two) is caught
+// by the names kept; an age read the wrong way round by the first sweep.
+TEST_CASE("io: sweep_publish_temps removes a target's stale temporaries and nothing else") {
+  TempDir tmp("engine_io");
+  const char* removed[] = {"0123456789abcdef.clusters.4812.3.tmp", "a.clusters.7.80.tmp"};
+  const char* kept[] = {"0123456789abcdef.clusters", "0123456789abcdef.tex.4812.3.tmp",
+                        ".clusters.4812.3.tmp",      "0123456789abcdef.clusters.4812.tmp",
+                        "a.clusters.7.x0.tmp",       "a.clusters.7.80.tmp.part"};
+  for (const char* name : removed)
+    REQUIRE(write_file(join_path(tmp.path(), name), "x") == Status::Ok);
+  for (const char* name : kept)
+    REQUIRE(write_file(join_path(tmp.path(), name), "x") == Status::Ok);
+  FileInfo info;
+  REQUIRE(stat_file(join_path(tmp.path(), removed[0]), info) == Status::Ok);
+  // A minute old: another process's write may still be under way.
+  CHECK(sweep_publish_temps(tmp.path(), ".clusters", info.modified_unix_ms + 60 * 1000) == 0);
+  CHECK(sweep_publish_temps(tmp.path(), ".clusters",
+                            info.modified_unix_ms + k_publish_temp_age_ms + 60 * 1000) == 2);
+  for (const char* name : removed)
+    CHECK_FALSE(exists(join_path(tmp.path(), name)));
+  for (const char* name : kept)
+    CHECK(exists(join_path(tmp.path(), name)));
+  CHECK(sweep_publish_temps(join_path(tmp.path(), "missing"), ".clusters", 0) == 0);
+}
+
 // A publish that cannot write its temporary (no directory) tries no rename and leaves nothing.
 TEST_CASE("io: publish_file into a missing directory fails at once and leaves nothing") {
   TempDir tmp("engine_io");

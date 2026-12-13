@@ -109,6 +109,17 @@ struct PublishReport {
 Status publish_file(std::string_view native_path, std::string_view data,
                     PublishReport* report = nullptr);
 
+// **A publish's stale temporaries** (roadmap F53; io.md, "Writing a file"): a process killed
+// between the write and the rename, or a publish that kept a held target while its own temporary
+// was held, leaves `<target>.<pid>.<counter>.tmp` beside the target. Removes every file in `dir`
+// named so for a target whose name ends in `suffix` (`".clusters"`, `".tex"`) and is longer than
+// it, last written more than `age_ms` before `now_unix_ms` — by age, since a pid is reused and a
+// write in flight lasts well under a second — and returns how many. Nothing else in `dir` is
+// touched; a directory that cannot be listed is none.
+inline constexpr i64 k_publish_temp_age_ms = 10 * 60 * 1000;
+u32 sweep_publish_temps(std::string_view dir, std::string_view suffix, i64 now_unix_ms,
+                        i64 age_ms = k_publish_temp_age_ms);
+
 // Appends to the file, creating it when absent (journals and logs).
 Status append_file(std::string_view native_path, std::string_view data);
 
