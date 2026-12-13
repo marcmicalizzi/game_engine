@@ -1165,3 +1165,42 @@ TEST_CASE("hit lamps: a launch with the scene's lights out compiles neither lamp
     CHECK(same == lit);
   }
 }
+
+// R361, the renderer's own half: `SceneRenderer::create` reads its loaded scene's lights through
+// `scene_light_bits`' `SceneData` form, and the prediction above the file through the `SceneDesc`
+// one. Off any device, the loaded form of the same seven lamps and of the prop's lamp: both bits
+// with the lights in and neither out, the cap and the hits' lamps each as the prediction reads
+// them, so a create that read the cap from the file with the lights out (drawing the same bytes and
+// missing its early pipeline) fails here (renderer.md, "What a traced hit is lit by").
+TEST_CASE("hit lamps: the renderer reads its loaded scene's lights as the early compile does") {
+  const ScopedTunable hits("renderer.lights.hits", "shadowed");
+  const ScopedTunable rays("renderer.shadow.light_rays", "8");
+  SceneDesc lamps_file;
+  SceneData lamps_loaded;
+  for (u32 k = 0; k < 7; ++k) {
+    lamps_file.lamps.push_back(point_lamp(Vec3{static_cast<f32>(k), 2.0f, 0.0f}, 1.0f));
+    lamps_loaded.lamps.push_back(lamps_file.lamps.back());
+  }
+  SceneDesc prop_file;
+  prop_file.props.emplace_back();
+  prop_file.props.back().lamp = point_lamp(Vec3{0.0f, 2.0f, 0.0f}, 1.0f);
+  SceneData prop_loaded;
+  prop_loaded.props.push_back(prop_file.props.back());
+  const std::pair<const SceneDesc*, const SceneData*> scenes[] = {{&lamps_file, &lamps_loaded},
+                                                                  {&prop_file, &prop_loaded}};
+  for (const auto& [file, loaded] : scenes) {
+    for (const bool scene_lights : {true, false}) {
+      CAPTURE(scene_lights);
+      ResolvedSettings resolved;
+      resolved.shadows = true;  // the traced shadows, not `direct`
+      resolved.settings.scene_lights = scene_lights;
+      const SceneLightBits bits = scene_light_bits(resolved, *loaded);
+      CHECK(bits.light_cap == scene_lights);
+      CHECK(bits.hit_lamps == (scene_lights ? gfx::k_resolve_diagnose_hit_lamps : 0u));
+      const ResolveVariant predicted =
+          predict_resolve_variant(*file, resolved, gfx::Format::R8G8B8A8Unorm);
+      CHECK(bits.light_cap == predicted.light_cap);
+      CHECK(bits.hit_lamps == (predicted.diagnose & gfx::k_resolve_diagnose_hit_lamps));
+    }
+  }
+}

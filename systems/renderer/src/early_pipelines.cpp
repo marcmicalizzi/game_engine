@@ -871,12 +871,12 @@ ResolveVariant predict_resolve_variant(const SceneDesc& desc, const ResolvedSett
   // What only the generators know: a generated mesh that names no role takes the pack's default
   // ones (the rocks', the banks'), so a pack with a stochastic role is read as reaching a scene
   // that generates meshes. A guess, said on renderer.md with the cases it gets wrong.
-  // R213 and R347, as the renderer's: from the lights it will load, none with `scene_lights` off
-  // (R361), so a launch with `--no-lights` predicts the pipelines it makes.
-  const bool lit = resolved.settings.scene_lights;
-  v.light_cap = scene_light_cap(lit, desc.fires, desc.lamps, desc.props);
-  v.diagnose |= scene_hit_lamps(resolved.shadows && !resolved.direct, lit, desc.fires, desc.lamps,
-                                desc.props);
+  // R213 and R347, the renderer's own reading (`scene_light_bits`): from the lights it will load,
+  // none with `scene_lights` off (R361), so a launch with `--no-lights` predicts the pipelines it
+  // makes.
+  const SceneLightBits lit_bits = scene_light_bits(resolved, desc);
+  v.light_cap = lit_bits.light_cap;
+  v.diagnose |= lit_bits.hit_lamps;
   // R267, both ways round: a world's placement entry generates only where its tiles hand meshes or
   // one of its resident meshes is made at the load (a recipe, a generator's file); one that places
   // built containers (the meadow's sward families) generates nothing, and the worker reads those

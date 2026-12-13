@@ -68,7 +68,6 @@ gfx::Specialization resolve_diagnosed(gfx::Specialization spec, u32 diagnose) no
 // so with `scene_lights` off (`RenderSettings::scene_lights`, `--no-lights`) as a scene of none.
 bool scene_light_cap(bool scene_lights, std::span<const FireDesc> fires,
                      std::span<const FireDesc> lamps, std::span<const SceneProp> props) noexcept;
-bool scene_light_cap(bool scene_lights, const SceneData& data) noexcept;
 // R347: `gfx::k_resolve_diagnose_hit_lamps` where a resolve made with `diagnose` (the word above,
 // zero with `direct`) traces shadows and the file names a fire or a lamp (`hit_lamps_compiled`),
 // else 0; the renderer and the early compile both ask it, with the same file and the same

@@ -100,6 +100,20 @@ struct ResolveVariant {
 ResolveVariant predict_resolve_variant(const SceneDesc& desc, const ResolvedSettings& resolved,
                                        gfx::Format color_format);
 
+// **What the renderer reads of the scene's lights** (R213, R347, R361): whether the shadow rays'
+// cap is compiled into the resolve, and the diagnostic word's hits' lamps bit
+// (`gfx::k_resolve_diagnose_hit_lamps`, or 0), from the lights the frame will load — the scene's
+// fires, lamps and props, or none under `RenderSettings::scene_lights` off (`--no-lights`).
+// `SceneRenderer::create` reads its loaded scene through the `SceneData` form and
+// `predict_resolve_variant` the file through the `SceneDesc` one, with the same settings, so the
+// early key agrees with the pipelines the renderer makes.
+struct SceneLightBits {
+  bool light_cap = false;
+  u32 hit_lamps = 0;
+};
+SceneLightBits scene_light_bits(const ResolvedSettings& resolved, const SceneDesc& desc) noexcept;
+SceneLightBits scene_light_bits(const ResolvedSettings& resolved, const SceneData& data) noexcept;
+
 // **What a mesh file's own materials declare that selects the resolve** (R234; renderer.md, "The
 // resolve compiles from the scene file"). One field a fact; a fact added is a field here, its lines
 // in `read_mesh_declarations`, and a term in the worker's `known` test: the same files, the same
