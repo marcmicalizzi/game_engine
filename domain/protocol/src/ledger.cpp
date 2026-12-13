@@ -320,9 +320,8 @@ u32 move_finished(Vector<T>& from, Vector<T>& to, u32 keep) {
     if (finished(from[i])) keys.push_back(Key{changed_ms(from[i]), from[i].id, i});
   }
   if (keys.size() <= keep) return 0;
-  std::sort(keys.begin(), keys.end(), [](const Key& a, const Key& b) {
-    return a.at != b.at ? a.at < b.at : a.id < b.id;
-  });
+  std::sort(keys.begin(), keys.end(),
+            [](const Key& a, const Key& b) { return a.at != b.at ? a.at < b.at : a.id < b.id; });
   const u32 moving = static_cast<u32>(keys.size()) - keep;
   Vector<u8> moved;
   moved.resize(from.size());
@@ -1505,10 +1504,9 @@ bool review_list(Context& ctx, const ReviewListParams& params, ReviewsResult& ou
   // it is refused rather than ignored.
   // An archived item is closed and decided (A64): its detail is opened from the ledger, never from
   // the archive, so `archive` is a list's selection too.
-  if (params.digest &&
-      (!params.reviews.empty() || params.limit != 0 || params.order != LedgerOrder::Oldest ||
-       params.state || params.audience || !params.kind.empty() || params.task != 0 ||
-       params.archive)) {
+  if (params.digest && (!params.reviews.empty() || params.limit != 0 ||
+                        params.order != LedgerOrder::Oldest || params.state || params.audience ||
+                        !params.kind.empty() || params.task != 0 || params.archive)) {
     JsonValue data = JsonValue::object();
     data.set("reason", JsonValue("detail form"));
     error = make_error(codes::k_invalid_argument,

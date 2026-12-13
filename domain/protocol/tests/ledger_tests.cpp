@@ -845,9 +845,10 @@ TEST_CASE("ledger: a list answers in a stated order, to a limit, and by ids") {
   CHECK(num(at(at(r, "tasks")[0], "id")) == num(at(at(made, "tasks")[0], "id")));
 }
 
-// A64 (protocol.md, "The ledger's archive"): finished work moves out of `ledger.json` at a write and
-// never at a read, even a read that writes a lapsed claim; nothing open moves; an id an archived
-// entry had is never drawn again; and a list reads the archive when asked, by its filters and order.
+// A64 (protocol.md, "The ledger's archive"): finished work moves out of `ledger.json` at a write
+// and never at a read, even a read that writes a lapsed claim; nothing open moves; an id an
+// archived entry had is never drawn again; and a list reads the archive when asked, by its filters
+// and order.
 TEST_CASE("ledger: finished work moves to the archive, keeps its ids, and a list reads it") {
   test::TempDir tmp("protocol_ledger_archive");
   const std::string dir = tmp.file("doc");
@@ -956,9 +957,9 @@ TEST_CASE("ledger: finished work moves to the archive, keeps its ids, and a list
   // Under its thresholds again, a write leaves the archive's bytes as they were.
   std::string before;
   REQUIRE(h.vfs.read(archive, before) == io::Status::Ok);
-  (void)h.task("task.update", obj({{"task", at(first, "id")},
-                                   {"note", JsonValue("on")},
-                                   {"attribution", who("b")}}));
+  (void)h.task(
+      "task.update",
+      obj({{"task", at(first, "id")}, {"note", JsonValue("on")}, {"attribution", who("b")}}));
   std::string after;
   REQUIRE(h.vfs.read(archive, after) == io::Status::Ok);
   CHECK(after == before);

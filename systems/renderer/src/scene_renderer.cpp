@@ -432,8 +432,8 @@ gfx::Specialization resolve_diagnosed(gfx::Specialization spec, u32 diagnose) no
 }
 namespace {
 // R361: what the renderer will light of the file's fires, lamps and props — all of them, or with
-// `RenderSettings::scene_lights` off (`--no-lights`) none, since the frame then adds none of them to
-// the light array (`record_frame`, "The fires").
+// `RenderSettings::scene_lights` off (`--no-lights`) none, since the frame then adds none of them
+// to the light array (`record_frame`, "The fires").
 struct LitScene {
   u64 fires = 0;
   u64 lamps = 0;

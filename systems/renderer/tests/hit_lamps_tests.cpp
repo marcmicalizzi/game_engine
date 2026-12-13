@@ -1075,8 +1075,8 @@ TEST_CASE(
   // Four renderers of one device: the lamp's room off; the room with no lamp at unshadowed, whose
   // pipelines are made without the bit (no lamp to light a hit) and are the tree's without R347;
   // the lamp's room at unshadowed, with the bit; and (R361) the lamp's room at shadowed with the
-  // scene's lights out (`scene_lights` off, engine-view's `--no-lights`), whose light array holds no
-  // lamp, so the bit is not set and the pipelines are the base's again.
+  // scene's lights out (`scene_lights` off, engine-view's `--no-lights`), whose light array holds
+  // no lamp, so the bit is not set and the pipelines are the base's again.
   struct Made {
     const char* value;
     bool lamp;
