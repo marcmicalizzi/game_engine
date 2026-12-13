@@ -2602,9 +2602,10 @@ struct WorkNote @version(2) @additive(2) {
 
 /// One task of the ledger.
 struct TaskInfo @version(2) @additive(2) {
-  /// Drawn at random against the ledger's other tasks (side_file.h's `fresh_side_file_id`), never
-  /// counted: after a ledger is restored from a copy, a counter's next id would name a task
-  /// someone already knew by that number as a different one.
+  /// Drawn at random, never counted: after a ledger is restored from a copy, a counter's next id
+  /// would name a task someone already knew by that number as a different one. Drawn within 2^24
+  /// above the ledger's floor (side_file.h's `fresh_side_file_id_above`): `LedgerFile.id_high_water`
+  /// and every id the file holds, so an archived task's id is never drawn again (A64).
   id: u64 = 0
   /// What a call's `attribution.task` says while it does this work: "task/<id>". A journal entry,
   /// a lease or a transaction naming it can be found from the task, and the task from them.
@@ -2732,7 +2733,7 @@ struct SubjectState @version(1) {
 /// One review item of the ledger.
 /// Version 3: `raised_digest` and `decided_at`, the subject digests it was raised and decided at.
 struct ReviewInfo @version(3) @additive(2, 3) {
-  /// Drawn at random against the ledger's other items, as a task's is.
+  /// Drawn at random above the ledger's floor, as a task's is, from the same floor.
   id: u64 = 0
   /// What kind of check it is: data, not code. "classified content review" (plan 06 §6.10) is the
   /// one the engine names; "validation", "promotion" or a game's own are as good.
@@ -2789,7 +2790,8 @@ struct ReviewInfo @version(3) @additive(2, 3) {
 /// and gives every item revision 1. Version 3 adds the ledger's own `revision`. Version 4: its items
 /// are `ReviewInfo` 3 and their subjects `ReviewSubject` 2, whose fields are all additions; it adds
 /// no field of its own, so its step is registered (it has nothing to change), not declared additive.
-struct LedgerFile @version(4) @kind(document) @additive(3) {
+/// Version 5: `id_high_water`.
+struct LedgerFile @version(5) @kind(document) @additive(3, 5) {
   tasks: TaskInfo[]
   reviews: ReviewInfo[]
   /// Moves on every write the ledger takes (a call that changes nothing writes nothing, so it moves
@@ -2798,6 +2800,12 @@ struct LedgerFile @version(4) @kind(document) @additive(3) {
   /// ledger restored from a copy has a revision that went back (protocol.md, "The ledger's
   /// events").
   revision: u64 = 0 @since(3)
+  /// The largest id the ledger has drawn for a task or an item, or moved to its archive (A64):
+  /// raised by every draw and every step that archives, never lowered, so a new id, drawn above it
+  /// and above every id the file holds, is never one an archived entry had, and `task.create` and
+  /// `review.raise` read the live file alone (protocol.md, "The ledger's archive"). 0 in a ledger
+  /// written before it; the archive's own is unused.
+  id_high_water: u64 = 0 @since(5)
 }
 
 /// The order a ledger list answers in (protocol.md, "The ledger's lists"): by each entry's last

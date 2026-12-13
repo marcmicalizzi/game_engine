@@ -233,15 +233,6 @@ ReviewInfo* find_review(LedgerFile& ledger, u64 id, RpcError& error) {
   return nullptr;
 }
 
-// Ids are drawn, never counted (side_file.h): a ledger restored from a copy would count again from
-// where the copy stood, and its next id would name a task or item someone already knew by that
-// number as a different one. Drawn against the ledger as it is under the lock, and against its
-// archive (A64): an archived entry's id stays reserved, so no id ever names two pieces of work.
-struct LedgerAndArchive {
-  const LedgerFile* ledger = nullptr;
-  const LedgerFile* archive = nullptr;
-};
-
 template <class T>
 bool holds_id(const Vector<T>& all, u64 id) noexcept {
   for (const T& e : all) {
@@ -250,32 +241,41 @@ bool holds_id(const Vector<T>& all, u64 id) noexcept {
   return false;
 }
 
-u64 fresh_task_id(const LedgerFile& ledger, const LedgerFile& archive) {
-  const LedgerAndArchive both{&ledger, &archive};
-  return fresh_side_file_id(
-      [](const void* c, u64 id) {
-        const auto* b = static_cast<const LedgerAndArchive*>(c);
-        return holds_id(b->ledger->tasks, id) || holds_id(b->archive->tasks, id);
-      },
-      &both);
-}
-
-u64 fresh_review_id(const LedgerFile& ledger, const LedgerFile& archive) {
-  const LedgerAndArchive both{&ledger, &archive};
-  return fresh_side_file_id(
-      [](const void* c, u64 id) {
-        const auto* b = static_cast<const LedgerAndArchive*>(c);
-        return holds_id(b->ledger->reviews, id) || holds_id(b->archive->reviews, id);
-      },
-      &both);
-}
-
 RpcError bound_error(std::string_view bound, u64 limit, std::string message) {
   JsonValue data = JsonValue::object();
   data.set("reason", JsonValue("ledger bound"));
   data.set("bound", JsonValue(bound));
   data.set("limit", JsonValue(limit));
   return make_error(codes::k_invalid_argument, std::move(message), std::move(data));
+}
+
+// Ids are drawn, never counted (side_file.h): a ledger restored from a copy would count again from
+// where the copy stood, and its next id would name a task or item someone already knew by that
+// number as a different one. A64: drawn at random above the ledger's floor — its high-water mark
+// (`LedgerFile::id_high_water`, raised by every draw and by every step that archives, never
+// lowered) and every id it holds — so an archived entry's id is never drawn again and a draw reads
+// the live file alone, never the archive. Tasks and items share the one floor.
+u64 id_floor(const LedgerFile& ledger) noexcept {
+  u64 floor = ledger.id_high_water;
+  for (const TaskInfo& t : ledger.tasks)
+    floor = t.id > floor ? t.id : floor;
+  for (const ReviewInfo& r : ledger.reviews)
+    floor = r.id > floor ? r.id : floor;
+  return floor;
+}
+
+// A fresh id for a task or an item, the high-water mark raised to it; false with the bound's
+// refusal once no id is left under 2^53 (a billion draws past the floor at the least).
+bool draw_ledger_id(LedgerFile& ledger, u64& id, RpcError& error) {
+  id = fresh_side_file_id_above(id_floor(ledger));
+  if (id == 0) {
+    error = bound_error("ledger ids", (u64{1} << 53) - 1,
+                        "every id this ledger can draw has been drawn: make the work in a new "
+                        "document");
+    return false;
+  }
+  ledger.id_high_water = id;
+  return true;
 }
 
 // The order a list answers in (protocol.md, "The ledger's lists"): by last change, then by id, so
@@ -351,9 +351,10 @@ std::string archive_path_of(const Session& session) {
   return doc::DocumentStore::path_of(session.dir(), k_archive_file);
 }
 
-// The archive as it is (empty when there is none). Read under `ledger.json.lock`, which every
-// writer of the archive holds, by every caller but a session that may not write its directory,
-// which reads it plainly as it reads the ledger.
+// The archive as it is (empty when there is none). Read only by a step that archives and by a list
+// that asks for it, never by a draw (`id_floor`): under `ledger.json.lock`, which every writer of
+// the archive holds, by every caller but a session that may not write its directory, which reads
+// it plainly as it reads the ledger.
 bool read_archive(io::Vfs& vfs, const Session& session, LedgerFile& archive, RpcError& error) {
   bool present = false;
   return read_side_file(vfs, archive_path_of(session), archive, present, error);
@@ -424,6 +425,9 @@ void archive_finished(io::Vfs& vfs, const Session& session, const std::string& l
                     log::field("message", error.message));
     return;
   }
+  // Every id that moves stays reserved in the live file: the high-water mark is raised past it
+  // (a ledger written by hand, or before the mark, holds ids no draw raised it to).
+  ledger.id_high_water = id_floor(ledger);
   ledger.tasks = std::move(live_tasks);
   ledger.reviews = std::move(live_reviews);
   ENGINE_LOG_INFO(log_ledger, "finished work archived", log::field("entries", moved),
@@ -675,10 +679,8 @@ bool task_create(Context& ctx, const TaskCreateParams& params, TasksResult& out,
                                   "finish or drop some before making more");
               return false;
             }
-            LedgerFile archive;  // its ids stay reserved (A64)
-            if (!read_archive(ctx.sessions->vfs(), *s, archive, e)) return false;
             TaskInfo t;
-            t.id = fresh_task_id(ledger, archive);
+            if (!draw_ledger_id(ledger, t.id, e)) return false;
             t.key = "task/" + std::to_string(t.id);
             t.title = params.title;
             t.goal = params.goal;
@@ -1242,11 +1244,9 @@ bool review_raise(Context& ctx, const ReviewRaiseParams& params, ReviewsResult& 
           write = lapse_claims(ledger, now) > 0;
           if (!allowed(ledger, e2)) return false;
           TaskInfo* task = params.task != 0 ? find_task(ledger, params.task, e2) : nullptr;
-          LedgerFile archive;  // its ids stay reserved (A64)
-          if (!read_archive(vfs, session, archive, e2)) return false;
           {
             ReviewInfo r;
-            r.id = fresh_review_id(ledger, archive);
+            if (!draw_ledger_id(ledger, r.id, e2)) return false;
             r.revision = 1;
             r.kind = params.kind;
             r.audience = params.audience;

@@ -68,6 +68,16 @@ bool lock_side_file(const io::Vfs& vfs, std::string_view path, SideFileLock& loc
 // An id in [1, 2^53) that `taken(context, id)` refuses to call taken.
 u64 fresh_side_file_id(bool (*taken)(const void* context, u64 id), const void* context);
 
+// The span a draw above a floor is made in (`fresh_side_file_id_above`): 2^24, so a table that
+// draws a billion ids still has room under 2^53, and a table restored from a copy draws its next
+// ids at random over sixteen million values above the copy's floor rather than counting from it.
+inline constexpr u64 k_side_file_id_span = u64{1} << 24;
+
+// An id in (floor, floor + `k_side_file_id_span`], at most 2^53 - 1, at random; 0 when no id is
+// left above `floor`. For a table that reserves every id it ever held by a high-water mark it
+// keeps (the ledger's, A64), so a draw needs no look at what it no longer holds.
+u64 fresh_side_file_id_above(u64 floor);
+
 namespace detail {
 // The file's JSON; `present` false (and `value` null) when there is none.
 bool read_side_json(const io::Vfs& vfs, std::string_view path, JsonValue& value, bool& present,
@@ -81,9 +91,10 @@ bool map_side_json(const schema::TypeInfo& type, void* object, void (*reset)(voi
 // Tests only: the next `count` writes of any side file fail before they touch the disk, as a
 // rename a scanner holds past its retries or a full disk does.
 void fail_next_side_writes_for_test(u32 count) noexcept;
-// Tests only: the next two draws of `fresh_side_file_id`, anywhere in the process, are `first`
-// then `second` (0: none), each held to the caller's `taken` like any draw, so a case can hold
-// that an id is refused (A64: a task's id an archived task had).
+// Tests only: the next two draws of `fresh_side_file_id` or `fresh_side_file_id_above`, anywhere
+// in the process, are `first` then `second` (0: none), each held to the draw's own test like any
+// draw (the caller's `taken`, or above the floor), so a case can hold that an id is refused (A64:
+// a task's id an archived task had).
 void queue_side_file_ids_for_test(u64 first, u64 second) noexcept;
 }  // namespace detail
 
