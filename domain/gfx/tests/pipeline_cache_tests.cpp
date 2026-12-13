@@ -646,8 +646,8 @@ TEST_CASE("pipeline cache: a crash's temporary file is swept by its age, and not
 }
 
 // **A write over a held file** (F53; pipeline_cache.h, `write_pipeline_cache_file`; io.md, "Writing
-// a file"): the cache file publishes through `io::publish_file`. Held here as MSVC's runtime holds a
-// file (reading and writing shared, never deletion), which stops a rename on Windows: the same
+// a file"): the cache file publishes through `io::publish_file`. Held here as MSVC's runtime holds
+// a file (reading and writing shared, never deletion), which stops a rename on Windows: the same
 // bytes there are the answer and the write succeeds, where `write_file_atomic` failed after a fifth
 // of a second; other bytes are refused to `publish_file`'s bound and leave the file as it was, for
 // the device's end to put its cache in a part beside it (T292); let go, they replace it. No
@@ -667,7 +667,8 @@ TEST_CASE("pipeline cache: a write over a held file of the same bytes succeeds, 
     Vector<io::DirEntry> entries;
     REQUIRE(io::list_directory(dir, entries) == io::Status::Ok);
     u32 n = 0;
-    for (const io::DirEntry& e : entries) n += e.name.ends_with(".tmp") ? 1u : 0u;
+    for (const io::DirEntry& e : entries)
+      n += e.name.ends_with(".tmp") ? 1u : 0u;
     return n;
   };
   {

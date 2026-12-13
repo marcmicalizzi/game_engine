@@ -398,10 +398,9 @@ TEST_CASE("load: a cached load sweeps the cluster and texture caches' stale temp
   const std::string ddc = tmp.file("ddc");
   const char* old_names[] = {"clusters/00000000000000aa.clusters.4812.3.tmp",
                              "textures/00000000000000bb.tex.4812.4.tmp"};
-  const char* kept_names[] = {"clusters/00000000000000aa.clusters",
-                              "clusters/00000000000000cc.clusters.4812.5.tmp",
-                              "clusters/00000000000000bb.tex.4812.6.tmp",
-                              "textures/00000000000000aa.clusters.4812.7.tmp"};
+  const char* kept_names[] = {
+      "clusters/00000000000000aa.clusters", "clusters/00000000000000cc.clusters.4812.5.tmp",
+      "clusters/00000000000000bb.tex.4812.6.tmp", "textures/00000000000000aa.clusters.4812.7.tmp"};
   const auto plant = [&](const char* name, bool old) {
     const std::string path = io::join_path(ddc, name);
     REQUIRE(io::make_directories(io::parent_path(path)) == io::Status::Ok);
