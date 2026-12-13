@@ -308,6 +308,7 @@ water shore_scene_tests.cpp 5  # b93-msvc-debug
 water live_body_shore_tests.cpp 4  # b93-msvc-debug
 water dry_bank_scene_tests.cpp 3  # b93-msvc-debug
 water water_tests.cpp 3  # b93-msvc-debug
+water live_claim_trial_tests.cpp 3  # W227 estimate (2026-12-13, not measured): seven reads of a 65-point terrain
 water wind_street_tests.cpp 3  # b93-msvc-debug
 water channel_index_tests.cpp 2  # b93-msvc-debug
 water swash_tests.cpp 2  # b93-msvc-debug
