@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W190",
+  "reason": "W190: the open plane's depth past its map and the mesh's join to the plane, on the page that owns the water's shading",
+  "date": "2026-12-13",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/water.md": 2305
+  }
+}
