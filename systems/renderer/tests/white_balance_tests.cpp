@@ -8,8 +8,10 @@
 //      drawn without the switch (point 3).
 //   3. **A declared white** (`a`): drawn as the linear radiance, every pixel's light is the rows
 //      the pass wrote (the CPU's double matrix rounded once) times its light without the switch,
-//      within the half float's precision: the matrix is applied, and before any curve. Point 4's
-//      own form (a patch under a light of W's colour drawn neutral) is owed: the stand-in's sun
+//      within the half float's precision: the matrix is applied. The `Linear` encoding has no
+//      curve, so this does not tell before the curve from after it: point 4's above-the-knee case
+//      does, and is owed with point 4's own form (a patch under a light of W's colour drawn
+//      neutral), which the stand-in cannot give: the stand-in's sun
 //      and sky are not one colour, so no albedo makes a patch's light W's (measured 2026-12-12:
 //      CIE A's colour as albedo, balanced by `a`, came out blue by 24 codes).
 //   4. **`sky`**: the white the pass wrote is the CPU mirror's from the sky sums it read back, and
