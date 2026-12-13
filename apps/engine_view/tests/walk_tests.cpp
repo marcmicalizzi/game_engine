@@ -5,6 +5,7 @@
 // title. Where the build carries physics and scene collision the walker is a character on the
 // collision's heightfields; in the minimal build it follows the ground; the cases hold either.
 
+#include "../camera_door.h"
 #include "../crouch_pose.h"
 #include "../fly_camera.h"
 #include "../time_controls.h"
@@ -954,6 +955,65 @@ TEST_CASE("walk: with no terrain, a teleport over nothing keeps the view and is 
   CHECK(session.state().yaw == 0.5f);
   CHECK(session.state().pitch == -0.3f);
   CHECK(std::fabs(walker.feet().y - 1.26) < 0.05);
+}
+
+TEST_CASE("walk: with no terrain, a door's teleport over nothing is answered by its refusal") {
+  // W353: until it, the refusal above was counted nowhere the door reads, so `--listen`'s
+  // `camera.teleport` over nothing was answered `taken: false` after the handler's two seconds.
+  const renderer::SceneData scene = stair_scene();
+  view::Walker walker;
+  std::string error;
+  REQUIRE_MESSAGE(walker.start(view::WalkParams{}, 240, scene, &error), error);
+  if (std::string(walker.collision()) != "physics") {
+    CHECK_FALSE(walker.available());
+    return;
+  }
+  GameTeleports none;  // no game: the door's writes are the only teleports
+  const input::ActionMap map = view::default_fly_map();  // declared first: outlives the session
+  view::FlySession session;
+  start_on_floor(session, walker, none, map);
+  REQUIRE(session.walking());
+  const std::span<const input::RawEvent> no_events;
+  u32 cursor = 0;
+  for (u64 t = 1; t <= 9; ++t)
+    cursor = session.run(no_events, cursor, SimTick{t});
+  view::CameraDoor door;
+  door.configure(false, true);
+  view::DoorFrame frame(&door);
+
+  // 40 m past the floor's edge: nothing there. Answered at the frame that drew the tick, refused
+  // by name, and counted beside the teleports, not as one.
+  view::CameraWrite over;
+  over.kind = view::CameraWriteKind::teleport;
+  over.position = WorldPos{50.0, 5.0, 0.0};
+  const u64 n = door.post(over);
+  frame.before_ticks(session);
+  for (u64 t = 10; t <= 15; ++t)
+    cursor = session.run(no_events, cursor, SimTick{t});
+  frame.drawn(session.camera(), 1, view::CameraMode::walk, session.teleports());
+  CHECK(session.teleports() == 0);
+  CHECK(session.teleports_refused() == 1);
+  CHECK(door.last_answer().number == n);
+  CHECK(door.last_answer().outcome == view::WriteOutcome::refused_over_nothing);
+  const std::string said =
+      view::write_refusal_at(view::WriteOutcome::refused_over_nothing, over.position);
+  MESSAGE(said);
+  CHECK(said.find("(50.000, 5.000, 0.000)") != std::string::npos);
+  CHECK(said.find("nothing is under that place") != std::string::npos);
+
+  // Onto the landing: applied as before, and the refusal is not counted again.
+  view::CameraWrite onto = over;
+  onto.position = WorldPos{0.0, 5.0, -6.8};
+  const u64 m = door.post(onto);
+  frame.before_ticks(session);
+  for (u64 t = 16; t <= 30; ++t)
+    cursor = session.run(no_events, cursor, SimTick{t});
+  frame.drawn(session.camera(), 2, view::CameraMode::walk, session.teleports());
+  CHECK(session.teleports() == 1);
+  CHECK(session.teleports_refused() == 1);
+  CHECK(door.last_answer().number == m);
+  CHECK(door.last_answer().outcome == view::WriteOutcome::applied);
+  CHECK(door.last_answer().frame == 2u);
 }
 
 TEST_CASE("walk: with no terrain, a refused drop leaves no player, and the next drop stands") {

@@ -593,6 +593,9 @@ class FlySession {
   }
   // The teleports that moved the camera: a walker's refused over nothing (W303) is not one (W310).
   u32 teleports() const noexcept { return teleports_; }
+  // Beside them, the walker's teleports refused over nothing (W353): what `--listen`'s door reads
+  // to answer a `camera.teleport` with the refusal rather than wait for a count that never comes.
+  u32 teleports_refused() const noexcept { return teleports_refused_; }
   // **The live wind** (W151; wind_controls.h): started from the header's `wind` block, stepped on
   // every tick by the wind keys' presses and the gust key held — before the tick observer, so a
   // module reads this tick's wind and its `wind_set` lands on this tick. Nothing of it is hashed.
@@ -644,6 +647,7 @@ class FlySession {
   f32 teleport_heading_ = 0.0f;
   f32 teleport_pitch_ = 0.0f;
   u32 teleports_ = 0;
+  u32 teleports_refused_ = 0;
   Landing landing_;
   u32 landing_most_ = 0;           // ticks; 0 lands every jump at once
   bool landing_recorded_ = false;  // a replay of a recording: the header's `landings` rule
