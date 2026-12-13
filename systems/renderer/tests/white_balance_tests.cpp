@@ -6,10 +6,12 @@
 //      adds no pass to its one.
 //   2. **A declared D65** is the working space's own white: the picture within a code of the one
 //      drawn without the switch (point 3).
-//   3. **A declared white W**: a patch whose albedo is W's colour under the stand-in's white light
-//      — the light on a white surface under a light of colour W — is drawn neutral, every channel
-//      within one code of the others with the dither off, where without the switch it is warm
-//      (point 4, below the knee).
+//   3. **A declared white** (`a`): drawn as the linear radiance, every pixel's light is the rows
+//      the pass wrote (the CPU's double matrix rounded once) times its light without the switch,
+//      within the half float's precision: the matrix is applied, and before any curve. Point 4's
+//      own form (a patch under a light of W's colour drawn neutral) is owed: the stand-in's sun
+//      and sky are not one colour, so no albedo makes a patch's light W's (measured 2026-12-12:
+//      CIE A's colour as albedo, balanced by `a`, came out blue by 24 codes).
 //   4. **`sky`**: the white the pass wrote is the CPU mirror's from the sky sums it read back, and
 //      the matrix the mirror's (point 5's first half); and a grey ground under open sky at noon and
 //      at a low sun is drawn neutral within two codes (its second half).
@@ -187,7 +189,7 @@ struct Rig {
   SceneRenderer renderer;
   std::string error;
 
-  bool build(const gfx::Device& device, const SceneDesc& desc, bool dither) {
+  bool build(const gfx::Device& device, const SceneDesc& desc, bool dither, bool linear = false) {
     if (!load_scene(desc, data, error)) return false;
     RenderSettings settings;
     settings.shadows = ShadowMode::Auto;
@@ -203,6 +205,10 @@ struct Rig {
     SceneRenderer::Desc rd;
     rd.width = k_width;
     rd.height = k_height;
+    if (linear) {
+      rd.color_format = gfx::Format::R16G16B16A16Sfloat;
+      rd.display = gfx::DisplayEncoding::Linear;
+    }
     return renderer.create(device, scene, resolved, rd, &error);
   }
 };
@@ -235,7 +241,7 @@ Spread channel_spread(const CapturedFrame& c) {
   u32 n = 0;
   for (u32 y = c.height / 4; y < c.height * 3 / 4; ++y) {
     for (u32 x = c.width / 4; x < c.width * 3 / 4; ++x) {
-      const u8* p = &c.color[(static_cast<size_t>(y) * c.width + x) * 4];
+      const u8* p = &c.color[(y * c.width + x) * 4];
       const i32 r = p[0];
       const i32 g = p[1];
       const i32 b = p[2];
@@ -253,7 +259,8 @@ Spread channel_spread(const CapturedFrame& c) {
 
 i32 worst_difference(const CapturedFrame& a, const CapturedFrame& b) {
   i32 worst = 0;
-  for (size_t i = 0; i < a.color.size() && i < b.color.size(); ++i)
+  const u32 n = static_cast<u32>(std::min(a.color.size(), b.color.size()));
+  for (u32 i = 0; i < n; ++i)
     worst = std::max(worst, std::abs(static_cast<i32>(a.color[i]) - static_cast<i32>(b.color[i])));
   return worst;
 }
@@ -307,7 +314,7 @@ TEST_CASE("white balance: off registers no pass, and a declared D65 is the pictu
   }
 }
 
-TEST_CASE("white balance: a patch the colour of a declared white is drawn neutral") {
+TEST_CASE("white balance: a declared white's matrix is applied to the linear light") {
   Gpu gpu;
   if (!gpu.ok) {
     MESSAGE("skipped: " << gpu.why);
@@ -315,38 +322,61 @@ TEST_CASE("white balance: a patch the colour of a declared white is drawn neutra
   }
   const test::TempDir tmp("engine_white_declared");
   const ScopedTunable gi("renderer.gi.mode", "off");
-  // CIE A's colour in linear Rec. 709, scaled so its largest channel is 0.35: under the stand-in's
-  // white light, the light a white surface sends back under a light of A's colour.
-  f64 a[3];
-  gfx::display_white_rec709(gfx::DisplayWhite::A, a);
-  const f64 top = std::max({a[0], a[1], a[2]});
-  const Vec3 albedo{static_cast<f32>(0.35 * a[0] / top), static_cast<f32>(0.35 * a[1] / top),
-                    static_cast<f32>(0.35 * a[2] / top)};
-  const SceneDesc desc = ground_scene(tmp.native(), albedo, false);
+  // A grey ground under the stand-in's lights, drawn as the linear radiance (R79's `Linear`, half
+  // floats), so the picture's light is read back without a curve or 8-bit codes between: with
+  // `a`, every pixel's light is the matrix the pass wrote times the light without it.
+  const SceneDesc desc = ground_scene(tmp.native(), Vec3{0.35f, 0.35f, 0.35f}, false);
   const FrameDesc frame = down_frame(12.0);
-  CapturedFrame warm;
+  CaptureChannels channels;
+  channels.color = false;
+  channels.light = true;
+  CapturedFrame off;
   {
     Rig rig;
-    REQUIRE_MESSAGE(rig.build(gpu.device, desc, false), rig.error);
-    REQUIRE_MESSAGE(capture(rig, frame, warm), rig.error);
+    REQUIRE_MESSAGE(rig.build(gpu.device, desc, false, true), rig.error);
+    REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, off, &rig.error), rig.error);
   }
-  const Spread off = channel_spread(warm);
-  MESSAGE("off: mean " << off.mean[0] << ", " << off.mean[1] << ", " << off.mean[2]);
-  CHECK(off.mean[0] - off.mean[2] > 30.0);  // warm without the switch
   const ScopedTunable white("renderer.display.white", "a");
   Rig rig;
-  REQUIRE_MESSAGE(rig.build(gpu.device, desc, false), rig.error);
-  CapturedFrame balanced;
-  REQUIRE_MESSAGE(capture(rig, frame, balanced), rig.error);
-  const Spread on = channel_spread(balanced);
-  MESSAGE("a: mean " << on.mean[0] << ", " << on.mean[1] << ", " << on.mean[2] << "; worst spread "
-                     << on.worst << " codes");
-  // Below the knee and above black: a real test of neutrality, not a clip's.
-  CHECK(on.mean[1] > 20.0);
-  CHECK(on.mean[1] < 240.0);
-  CHECK(on.worst <= 1);
+  REQUIRE_MESSAGE(rig.build(gpu.device, desc, false, true), rig.error);
+  CapturedFrame on;
+  REQUIRE_MESSAGE(rig.renderer.capture(frame, channels, on, &rig.error), rig.error);
+  WhiteBalanceBlock block;
+  REQUIRE(rig.renderer.white_balance_state(block));
+  // The rows the GPU read are the CPU's double matrix rounded once.
+  f64 a[3];
+  gfx::display_white_rec709(gfx::DisplayWhite::A, a);
+  f32 rows[12];
+  gfx::display_mat3_rows(gfx::white_balance_rec709(a, 1.0), rows);
+  for (u32 i = 0; i < 12; ++i)
+    CHECK(block.rows[i] == rows[i]);
+  REQUIRE(on.light.size() == off.light.size());
+  REQUIRE(on.light.size() > 0);
+  f64 worst = 0.0;
+  f64 peak = 0.0;
+  f64 shift = 0.0;
+  const u32 pixels = static_cast<u32>(off.light.size() / 3);
+  for (u32 p = 0; p < pixels; ++p) {
+    const f32* l = &off.light[p * 3];
+    const f32* b = &on.light[p * 3];
+    for (u32 c = 0; c < 3; ++c) {
+      const f64 want = static_cast<f64>(rows[c * 4 + 0]) * l[0] +
+                       static_cast<f64>(rows[c * 4 + 1]) * l[1] +
+                       static_cast<f64>(rows[c * 4 + 2]) * l[2];
+      worst = std::max(worst, std::fabs(static_cast<f64>(b[c]) - want));
+      shift = std::max(shift, std::fabs(static_cast<f64>(b[c]) - l[c]));
+      peak = std::max(peak, static_cast<f64>(l[c]));
+    }
+  }
+  MESSAGE("a over linear light: worst " << worst << " against a peak of " << peak
+                                        << " (the balance moved a channel by up to " << shift
+                                        << ")");
+  CHECK(peak > 0.05);
+  // Half floats keep 11 bits: within 2^-9 of the peak, where the balance itself moved it by tens
+  // of percent.
+  CHECK(worst <= peak / 512.0);
+  CHECK(shift > peak * 0.1);
 }
-
 TEST_CASE("white balance: the sky's white is the CPU mirror's, and a grey ground is neutral") {
   Gpu gpu;
   if (!gpu.ok) {
