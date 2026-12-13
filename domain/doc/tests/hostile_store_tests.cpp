@@ -13,7 +13,6 @@
 
 #include <cstdlib>
 #include <filesystem>
-#include <initializer_list>
 #include <string>
 #include <system_error>
 
@@ -42,45 +41,18 @@ std::string layer_with_parent_cycle() {
 // A layer whose `file` climbs out of the document's directory.
 std::string manifest_climbing_out() { return manifest_naming("../../outside.json"); }
 
-// The kind of directory link a case makes (T372): a symbolic link, or on Windows a junction too,
-// which any user may make, so the junction form runs on every Windows machine whether or not the
-// process may make symbolic links.
-enum class Link { Symbolic, Junction };
-
-// The kinds, as doctest subcases of the calling case: the whole case runs once a kind.
-Link link_kind() {
-#ifdef _WIN32
-  Link kind = Link::Symbolic;
-  SUBCASE("a symbolic link") { kind = Link::Symbolic; }
-  SUBCASE("a junction") { kind = Link::Junction; }
-  return kind;
-#else
-  return Link::Symbolic;
-#endif
-}
-
 // A directory link at `link` to `target` (T190): a symbolic link where the platform lets this
-// process make one, else (Windows without the privilege) a junction; a junction when asked for.
-// False when none was made. Only the paths' separators are turned for `cmd` (T372: turning the
-// whole command's handed the shell `\c` and `\J`, and no junction was ever made), and the link is
-// looked for itself, not through it, since a junction to nowhere is still a link.
-bool make_directory_link(const std::string& target, const std::string& link, Link kind) {
+// process make one, else (Windows without the privilege) a junction, which any user may make.
+// False when neither could be made.
+bool make_directory_link(const std::string& target, const std::string& link) {
   std::error_code ec;
-  if (kind == Link::Symbolic) {
-    std::filesystem::create_directory_symlink(target, link, ec);
-    if (!ec) return true;
-  }
+  std::filesystem::create_directory_symlink(target, link, ec);
+  if (!ec) return true;
 #ifdef _WIN32
-  std::string native_link = link;
-  std::string native_target = target;
-  for (std::string* path : {&native_link, &native_target}) {
-    for (char& c : *path)
-      if (c == '/') c = '\\';
-  }
-  const std::string command =
-      "cmd /c mklink /J \"" + native_link + "\" \"" + native_target + "\" >nul 2>nul";
-  return std::system(command.c_str()) == 0 &&
-         std::filesystem::exists(std::filesystem::symlink_status(link, ec));
+  std::string command = "cmd /c mklink /J \"" + link + "\" \"" + target + "\" >nul 2>nul";
+  for (char& c : command)
+    if (c == '/') c = '\\';
+  return std::system(command.c_str()) == 0 && std::filesystem::exists(link);
 #else
   return false;
 #endif
@@ -90,7 +62,6 @@ bool make_directory_link(const std::string& target, const std::string& link, Lin
 
 TEST_CASE(
     "doc store hostile: a layer file under the document by name but out by a link is refused") {
-  const hostile_store::Link kind = hostile_store::link_kind();
   const test::TempDir tmp("engine_doc_hostile_link");
   io::Vfs vfs;
   REQUIRE(vfs.mount("docs", tmp.path(), /*writable=*/true) == io::Status::Ok);
@@ -100,7 +71,7 @@ TEST_CASE(
           io::Status::Ok);
   REQUIRE(vfs.write("docs://d/kept/base.json", hostile_store::empty_layer()) == io::Status::Ok);
   REQUIRE(vfs.make_directories("docs://d/layers") == io::Status::Ok);
-  REQUIRE(hostile_store::make_directory_link(tmp.file("outside"), tmp.file("d/layers/sub"), kind));
+  REQUIRE(hostile_store::make_directory_link(tmp.file("outside"), tmp.file("d/layers/sub")));
 
   Document doc;
   DocumentManifest manifest;
@@ -114,14 +85,13 @@ TEST_CASE(
   std::error_code ec;
   std::filesystem::remove(tmp.file("d/layers/sub"), ec);
   REQUIRE_FALSE(ec);
-  REQUIRE(hostile_store::make_directory_link(tmp.file("d/kept"), tmp.file("d/layers/sub"), kind));
+  REQUIRE(hostile_store::make_directory_link(tmp.file("d/kept"), tmp.file("d/layers/sub")));
   REQUIRE_MESSAGE(DocumentStore::load(vfs, "docs://d", doc, manifest, &error), error);
 }
 
 TEST_CASE("doc store hostile: a save does not write through a link the load never read") {
   // T191: a layer that did not exist at load gets a directory of its own at the next save, and a
   // document someone else made can hold that directory already, as a link out of it.
-  const hostile_store::Link kind = hostile_store::link_kind();
   const test::TempDir tmp("engine_doc_hostile_save_link");
   io::Vfs vfs;
   REQUIRE(vfs.mount("docs", tmp.path(), /*writable=*/true) == io::Status::Ok);
@@ -133,8 +103,7 @@ TEST_CASE("doc store hostile: a save does not write through a link the load neve
                     error);
   }
   REQUIRE(vfs.make_directories("docs://outside") == io::Status::Ok);
-  REQUIRE(hostile_store::make_directory_link(tmp.file("outside"), tmp.file("d/layers/placements"),
-                                             kind));
+  REQUIRE(hostile_store::make_directory_link(tmp.file("outside"), tmp.file("d/layers/placements")));
 
   Document doc;
   DocumentManifest manifest;

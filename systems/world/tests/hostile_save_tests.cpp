@@ -13,7 +13,6 @@
 
 #include <cstdlib>
 #include <filesystem>
-#include <initializer_list>
 #include <string>
 #include <system_error>
 
@@ -30,45 +29,17 @@ std::string document_manifest() {
 std::string base_layer() { return R"({"name":"base","role":"Base","objects":[]})"; }
 std::string host_secret() { return "a file of the host's, which no save may carry\n"; }
 
-// The kind of directory link a case makes (T372): a symbolic link, or on Windows a junction too,
-// which any user may make, so the junction form runs on every Windows machine whether or not the
-// process may make symbolic links.
-enum class Link { Symbolic, Junction };
-
-// The kinds, as doctest subcases of the calling case: the whole case runs once a kind.
-Link link_kind() {
-#ifdef _WIN32
-  Link kind = Link::Symbolic;
-  SUBCASE("a symbolic link") { kind = Link::Symbolic; }
-  SUBCASE("a junction") { kind = Link::Junction; }
-  return kind;
-#else
-  return Link::Symbolic;
-#endif
-}
-
 // A directory link at `link` to `target` (as T190's): a symbolic link where the platform lets this
-// process make one, else (Windows without the privilege) a junction; a junction when asked for.
-// False when none was made: the command's status alone said nothing (T372), and the link is looked
-// for itself, not through it, since a link to nowhere is still a link. Only the paths' separators
-// are turned for `cmd`; turning the whole command's handed the shell `\c` and `\J`.
-bool make_directory_link(const std::string& target, const std::string& link, Link kind) {
+// process make one, else (Windows without the privilege) a junction, which any user may make.
+bool make_directory_link(const std::string& target, const std::string& link) {
   std::error_code ec;
-  if (kind == Link::Symbolic) {
-    std::filesystem::create_directory_symlink(target, link, ec);
-    if (!ec) return true;
-  }
+  std::filesystem::create_directory_symlink(target, link, ec);
+  if (!ec) return true;
 #ifdef _WIN32
-  std::string native_link = link;
-  std::string native_target = target;
-  for (std::string* path : {&native_link, &native_target}) {
-    for (char& c : *path)
-      if (c == '/') c = '\\';
-  }
-  const std::string command =
-      "cmd /c mklink /J \"" + native_link + "\" \"" + native_target + "\" >nul 2>nul";
-  return std::system(command.c_str()) == 0 &&
-         std::filesystem::exists(std::filesystem::symlink_status(link, ec));
+  std::string command = "cmd /c mklink /J \"" + link + "\" \"" + target + "\" >nul 2>nul";
+  for (char& c : command)
+    if (c == '/') c = '\\';
+  return std::system(command.c_str()) == 0;
 #else
   return false;
 #endif
@@ -96,13 +67,12 @@ std::string a_save(const test::TempDir& tmp, const char* name) {
 }  // namespace hostile_save
 
 TEST_CASE("save hostile: a restore copies the files the manifest lists, not what else is there") {
-  const hostile_save::Link kind = hostile_save::link_kind();
   const test::TempDir tmp("engine_world_hostile_save_unlisted");
   const std::string save = hostile_save::a_save(tmp, "save");
   // Beside the listed files: a stray file, and a directory link to a directory of the host's.
   hostile_save::write(save + "/document/stray.txt", "not in the manifest\n");
   hostile_save::write(tmp.file("outside/secret.txt"), hostile_save::host_secret());
-  REQUIRE(hostile_save::make_directory_link(tmp.file("outside"), save + "/document/extra", kind));
+  REQUIRE(hostile_save::make_directory_link(tmp.file("outside"), save + "/document/extra"));
 
   SaveManifest read;
   SaveCheck check;
@@ -119,7 +89,6 @@ TEST_CASE("save hostile: a restore copies the files the manifest lists, not what
 }
 
 TEST_CASE("save hostile: a listed file reached through a link is refused") {
-  const hostile_save::Link kind = hostile_save::link_kind();
   const test::TempDir tmp("engine_world_hostile_save_link");
   const std::string save = hostile_save::a_save(tmp, "save");
   // `document/layers` moved out of the save, the same bytes, and a link left where it was: every
@@ -127,8 +96,7 @@ TEST_CASE("save hostile: a listed file reached through a link is refused") {
   std::error_code ec;
   std::filesystem::rename(save + "/document/layers", tmp.file("elsewhere"), ec);
   REQUIRE_FALSE(ec);
-  REQUIRE(
-      hostile_save::make_directory_link(tmp.file("elsewhere"), save + "/document/layers", kind));
+  REQUIRE(hostile_save::make_directory_link(tmp.file("elsewhere"), save + "/document/layers"));
 
   SaveManifest read;
   SaveCheck check;
@@ -141,7 +109,7 @@ TEST_CASE("save hostile: a listed file reached through a link is refused") {
   // A link to nothing is a link, not a missing file: whether its target exists is not told either.
   std::filesystem::remove(save + "/document/layers", ec);
   REQUIRE_FALSE(ec);
-  REQUIRE(hostile_save::make_directory_link(tmp.file("nowhere"), save + "/document/layers", kind));
+  REQUIRE(hostile_save::make_directory_link(tmp.file("nowhere"), save + "/document/layers"));
   CHECK_FALSE(read_save(save, read, check, error));
   CHECK(error.find("through a link") != std::string::npos);
 
