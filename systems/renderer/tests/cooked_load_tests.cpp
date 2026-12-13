@@ -18,10 +18,12 @@
 #include <test_environment.h>
 #include <test_temp_dir.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <span>
 #include <string>
+#include <system_error>
 
 using namespace engine;
 using namespace engine::renderer;
@@ -381,5 +383,55 @@ TEST_CASE("load: the material pack is resolved whatever the derived-data root, a
       CHECK(named.load.materials == tmp.file("pack"));
       CHECK(named.mesh_options.materials == tmp.file("pack"));
     }
+  }
+}
+
+// **The caches' stale temporaries** (roadmap F53; io.md, "Writing a file"): a load with the cache
+// on sweeps the cluster and texture caches of the temporaries a killed or held publish left, once
+// they are older than `io::k_publish_temp_age_ms`, and leaves a young one, an entry, and either
+// cache's file under the other's suffix. A sweep given the wrong directory or suffix leaves an old
+// one; a load with the cache off touches nothing.
+TEST_CASE("load: a cached load sweeps the cluster and texture caches' stale temporaries") {
+  namespace fs = std::filesystem;
+  const test::TempDir tmp("load_cache_temps");
+  REQUIRE(tmp.ok());
+  const std::string ddc = tmp.file("ddc");
+  const char* old_names[] = {"clusters/00000000000000aa.clusters.4812.3.tmp",
+                             "textures/00000000000000bb.tex.4812.4.tmp"};
+  const char* kept_names[] = {"clusters/00000000000000aa.clusters",
+                              "clusters/00000000000000cc.clusters.4812.5.tmp",
+                              "clusters/00000000000000bb.tex.4812.6.tmp",
+                              "textures/00000000000000aa.clusters.4812.7.tmp"};
+  const auto plant = [&](const char* name, bool old) {
+    const std::string path = io::join_path(ddc, name);
+    REQUIRE(io::make_directories(io::parent_path(path)) == io::Status::Ok);
+    REQUIRE(io::write_file(path, "x") == io::Status::Ok);
+    if (old) {
+      std::error_code ec;
+      fs::last_write_time(tmp.native_file(std::string("ddc/") + name),
+                          fs::file_time_type::clock::now() - std::chrono::hours(2), ec);
+      REQUIRE_FALSE(ec);
+    }
+  };
+  for (const char* name : old_names)
+    plant(name, true);
+  plant(kept_names[0], true);
+  plant(kept_names[1], false);
+  plant(kept_names[2], true);
+  plant(kept_names[3], true);
+  for (const bool cache : {false, true}) {
+    CAPTURE(cache);
+    SceneDesc desc;
+    desc.meshes.push_back(std::string());
+    desc.heightfield_grid = 33;
+    desc.cache = cache;
+    desc.ddc = ddc;
+    std::string error;
+    SceneData data;
+    REQUIRE_MESSAGE(load_scene(desc, data, error), error);
+    for (const char* name : old_names)
+      CHECK(io::exists(io::join_path(ddc, name)) == !cache);
+    for (const char* name : kept_names)
+      CHECK(io::exists(io::join_path(ddc, name)));
   }
 }

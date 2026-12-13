@@ -3740,6 +3740,17 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
                       log::field("from", platform::executable_directory()));
     }
   }
+  // The two caches' stale temporaries (F53; io.md, "Writing a file"): what a killed publish, or
+  // one that kept a held entry while its own temporary was held, left beside an entry.
+  if (resolved.cache) {
+    const i64 now_ms = time::wall_unix_ms();
+    const u32 swept =
+        io::sweep_publish_temps(io::join_path(resolved.ddc, "clusters"), ".clusters", now_ms) +
+        io::sweep_publish_temps(io::join_path(resolved.ddc, "textures"), ".tex", now_ms);
+    if (swept != 0)
+      ENGINE_LOG_INFO(log_renderer, "derived-data cache: stale temporary files removed",
+                      log::field("count", static_cast<u64>(swept)));
+  }
 
   const i64 build_start = time::monotonic_ns();
   // `heightfield` is what makes the GPU scene synthesize the ripple texture and the height-banded
