@@ -818,6 +818,9 @@ struct SceneDesc {
   // (`SceneFileOptions::live_water`, R266): its description as the file gave it, for the start
   // state, with no mesh and no instance made of it. Null otherwise: every body is drawn.
   std::optional<scene::WaterBody> live_water_start;
+  // Why the host cannot run that domain, when its answer to `SceneFileOptions::live_water_trial`
+  // was no (W227): the start body is then drawn baked, as every other body is. Empty otherwise.
+  std::string live_water_refused;
   // ---- content classes (C64; renderer.md, "Content classes at load") ---------------------------
   // **The policy the scene is made under** (ADR-0073 decision 5): every instance is decided on it
   // when it is admitted (`admit_instance`), before its mesh's geometry is read. `agent-default`
@@ -871,6 +874,17 @@ struct SceneFileOptions {
   // keeps its description in `SceneDesc::live_water_start`. False, and with a baked tier: every
   // body is drawn as it always was.
   bool live_water = false;
+  // **Whether the host can run that domain, asked before its body is claimed** (W227; water_live.md,
+  // "Beside baked water"; ADR-0081 decision 12). With `live_water`, the water stage asks `runs`
+  // once, for the first `Live` area that names a start body when the file has a grid body to draw
+  // it, before it decides the claim: no, with `why`, and the body is drawn baked and `why` kept as
+  // `SceneDesc::live_water_refused`. The host's own answer (engine-view tries the domain's step on
+  // its device), so the reader names no capability. Null: the body is claimed as R266 left it.
+  struct LiveWaterTrial {
+    bool (*runs)(const void* context, const scene::LiveWater& area, std::string& why) = nullptr;
+    const void* context = nullptr;
+  };
+  LiveWaterTrial live_water_trial;
   // **The host looks at a mixed area live** (W335; docs/experiments/water-tile-bodies.md): only
   // engine-view with `water_live.mixed.look` on says so. A channel with a point inside an area
   // whose tier is `Mixed` then has no instance (its mesh and description stay, for the walker's and
@@ -1316,6 +1330,7 @@ struct SceneData {
   // carries the capability; the renderer reads nothing of it.
   Vector<scene::LiveWater> live_water;
   std::optional<scene::WaterBody> live_water_start;  // `SceneDesc::live_water_start` (R266)
+  std::string live_water_refused;                    // `SceneDesc::live_water_refused` (W227)
   // ---- what the scene was made under (C64; docs/content-classes.md, "What decided at
   // instantiation means") -----------------------------------------------------------------------
   // The policy it was loaded with (`SceneDesc::view_policy`), its game caps resolved against

@@ -37,9 +37,11 @@ class FlySession;
 /// bed from the scene's drawn ground and its baked water from the same `scene` (W211,
 /// water_live.md, "A domain over a scene's own ground"). True with nothing made for a scene with
 /// none or a baked one; true with the domain running baked (one line on stderr, the summary saying
-/// why) when the device refuses it, unless the reader left its start body out of the drawing for it
-/// (`SceneData::live_water_start`, R266), which refuses the load naming both; false with a sentence
-/// for a block the capability refuses, or a live domain in a build without the capability.
+/// why) when the device refuses it, whether at the read's trial (`SceneData::live_water_refused`,
+/// W227: its start body then drawn baked) or here; false with a sentence for a block the capability
+/// refuses, a live domain in a build without the capability, or the one refusal the trial could not
+/// foresee, a device that made the domain's step at the read and refuses it here when the reader
+/// left its start body out of the drawing (`SceneData::live_water_start`, R266), naming both.
 bool live_water_load(const renderer::SceneData& scene, const std::string& scene_path,
                      const gfx::Device& device, renderer::SceneRenderer& renderer,
                      std::string* error);
@@ -47,13 +49,15 @@ bool live_water_load(const renderer::SceneData& scene, const std::string& scene_
 /// What the scene's read is told of the live water. `options.live_water` (R266): whether this run
 /// draws a scene's live domain, which is this build running it and the run lifting grid bodies
 /// (`lifts_grid`: not under `--stream`). A live block's start body is then the domain's water and
-/// the reader draws nothing baked of it, where the file has a grid body to draw the domain; a
-/// device that refuses the domain then refuses the load in `live_water_load`, naming the domain and
-/// the body. `options.live_water_look` (W335): the same, with `water_live.mixed.look` on, so a
-/// channel that runs into a mixed area is not drawn while the host draws its tiles
+/// the reader draws nothing baked of it, where the file has a grid body to draw the domain and
+/// `device` makes the domain's step when the reader asks (`options.live_water_trial`, W227; ADR-0081
+/// decision 12): a device that refuses it leaves the body drawn baked and the domain runs baked.
+/// `options.live_water_look` (W335): the same, with `water_live.mixed.look` on, so a channel that
+/// runs into a mixed area is not drawn while the host draws its tiles
 /// (docs/experiments/water-tile-bodies.md). Both false without the capability, where every body is
-/// drawn and a live block is refused.
-void live_water_claims(bool lifts_grid, renderer::SceneFileOptions& options) noexcept;
+/// drawn and a live block is refused. `device` must outlive the scene's read.
+void live_water_claims(bool lifts_grid, const gfx::Device& device,
+                       renderer::SceneFileOptions& options) noexcept;
 
 /// Once for each frame the host hands over, before the `submit_frame` (or the capture) that draws
 /// it: the scheduler is stepped up to `world_ticks` 60 Hz ticks since the run began (a frame drawn

@@ -420,4 +420,22 @@ class LiveWater {
   LiveStats stats_{};
 };
 
+/// **Whether this device can step a domain, asked before the scene's read decides what the domain
+/// claims** (W227; water_live.md, "Beside baked water"; ADR-0081 decision 12). The domain's step is
+/// made as `LiveWater::create` makes it, from the same grid, edges and options, and let go again:
+/// true when the device makes it, false with `DeviceStep::create`'s sentence when it refuses (an
+/// empty grid before the device is touched; an edge list that does not fit its side; a shader
+/// module, a pipeline or a buffer the device will not make). Nothing of the domain's water is
+/// written. A load, not a frame: it submits and waits as the step's creation does.
+bool try_live_step(const gfx::Device& device, const DomainDesc& domain, const LiveOptions& options,
+                   std::string* why = nullptr);
+
+/// The same trial from the scene's block, before the scene's water is read: the domain made by
+/// `domain_from_block` from the block's grid and edges alone, with no ground (the bed is a floor),
+/// no start body and no baked water asked, since the step is made from none of them. A block that
+/// `domain_from_block` refuses is refused with its sentence and the device is not touched; the load
+/// that reads the block again refuses it the same way.
+bool try_live_step(const gfx::Device& device, const scene::LiveWater& block,
+                   const LiveOptions& options, std::string* why = nullptr);
+
 }  // namespace engine::water_live
