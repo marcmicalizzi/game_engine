@@ -452,3 +452,95 @@ TEST_CASE("display: the linear encoding, BT.2020 back to Rec. 709, and the ramp"
   CHECK(gfx::display_ramp(0, 300, 1024, 400) == 1.0f);
   CHECK(gfx::display_ramp(1023, 399, 1024, 400) == 16.0f);
 }
+
+// ---- White balance (R391; docs/experiments/chromatic-adaptation-grounding.md, "The switch: R391's
+// acceptance", point 1) ---------------------------------------------------------------------------
+
+TEST_CASE(
+    "display: linear Bradford reproduces ICC's D65 to D50, and the balance is the reference's") {
+  // ICC Technical Note 02-2003: the Bradford D65-to-D50 matrix in XYZ from D65 = (95.04, 100,
+  // 108.89) and D50 = (96.42, 100, 82.49), printed to fifteen digits; its first row is on the
+  // grounding page.
+  const f64 d65[3] = {95.04, 100.0, 108.89};
+  const f64 d50[3] = {96.42, 100.0, 82.49};
+  const gfx::DisplayMat3 icc = gfx::display_adaptation_xyz(d65, d50, 1.0, gfx::k_bradford);
+  CHECK(std::fabs(icc.m[0][0] - 1.04790738171017) <= 1e-12);
+  CHECK(std::fabs(icc.m[0][1] - 0.0229333845542104) <= 1e-12);
+  CHECK(std::fabs(icc.m[0][2] - -0.0502016347980104) <= 1e-12);
+  // It takes D65 to D50.
+  f64 to[3];
+  gfx::display_mat3_apply(icc, d65, to);
+  for (u32 i = 0; i < 3; ++i)
+    CHECK(std::fabs(to[i] - d50[i]) <= 1e-9);
+  // Bradford's rows as transcribed sum to 1 within the printed figures' last digit (its first row
+  // is 1.0001): an equal-energy stimulus has equal responses, and no sign was lost.
+  for (u32 r = 0; r < 3; ++r) {
+    const f64 sum = gfx::k_bradford.m[r][0] + gfx::k_bradford.m[r][1] + gfx::k_bradford.m[r][2];
+    CHECK(std::fabs(sum - 1.0) <= 1e-4 + 1e-12);  // the page's 1e-4, and the sum's own rounding
+  }
+  // Equal whites: the identity.
+  const gfx::DisplayMat3 same = gfx::display_adaptation_xyz(d65, d65, 1.0, gfx::k_bradford);
+  for (u32 r = 0; r < 3; ++r)
+    for (u32 c = 0; c < 3; ++c)
+      CHECK(std::fabs(same.m[r][c] - (r == c ? 1.0 : 0.0)) <= 1e-12);
+
+  // In linear Rec. 709, from each declared white and a warm sky's: the source white to (1, 1, 1)
+  // at its luminance, the same matrix as the reference's chain through XYZ, D = 0 the identity, and
+  // the float rows the encode reads the double ones rounded.
+  const gfx::DisplayMat3 n = gfx::display_rec709_to_xyz();
+  f64 whites[5][3];
+  gfx::display_white_rec709(gfx::DisplayWhite::D50, whites[0]);
+  gfx::display_white_rec709(gfx::DisplayWhite::D55, whites[1]);
+  gfx::display_white_rec709(gfx::DisplayWhite::A, whites[2]);
+  gfx::display_white_rec709(gfx::DisplayWhite::D65, whites[3]);
+  whites[4][0] = 3.1;  // a low sun's card: warm, and not at Y = 1
+  whites[4][1] = 2.2;
+  whites[4][2] = 1.3;
+  for (u32 i = 0; i < 3; ++i)
+    CHECK(std::fabs(whites[3][i] - 1.0) <= 1e-12);  // D65 is the working space's own white
+  for (const f64* w : whites) {
+    const f64 lum = n.m[1][0] * w[0] + n.m[1][1] * w[1] + n.m[1][2] * w[2];
+    const gfx::DisplayMat3 m = gfx::white_balance_rec709(w, 1.0);
+    f64 out[3];
+    gfx::display_mat3_apply(m, w, out);
+    for (u32 c = 0; c < 3; ++c)
+      CHECK(std::fabs(out[c] - lum) <= 1e-6 * lum);
+    for (const f64 degree : {1.0, 0.6}) {
+      const gfx::DisplayMat3 engine = gfx::white_balance_rec709(w, degree);
+      f64 ref[3][3];
+      gfx::reference::white_balance(w, degree, ref);
+      for (u32 r = 0; r < 3; ++r)
+        for (u32 c = 0; c < 3; ++c)
+          CHECK(std::fabs(engine.m[r][c] - ref[r][c]) <= 1e-12);
+    }
+    const gfx::DisplayMat3 none = gfx::white_balance_rec709(w, 0.0);
+    for (u32 r = 0; r < 3; ++r)
+      for (u32 c = 0; c < 3; ++c)
+        CHECK(std::fabs(none.m[r][c] - (r == c ? 1.0 : 0.0)) <= 1e-12);
+    f32 rows[12];
+    gfx::display_mat3_rows(m, rows);
+    for (u32 r = 0; r < 3; ++r) {
+      for (u32 c = 0; c < 3; ++c)
+        CHECK(rows[r * 4 + c] == static_cast<f32>(m.m[r][c]));
+      CHECK(rows[r * 4 + 3] == 0.0f);
+    }
+  }
+  // A white with no light (a moonless sky's card) balances nothing.
+  const f64 dark[3] = {0.0, 0.0, 0.0};
+  const gfx::DisplayMat3 id = gfx::white_balance_rec709(dark, 1.0);
+  CHECK(id.m[0][0] == 1.0);
+  CHECK(id.m[0][1] == 0.0);
+  // The card's white from a sky's sums: the sun and moon by their sines (none below the horizon),
+  // and pi times the ambient at the up normal.
+  const f64 sun[4] = {2.0, 1.5, 1.0, 0.5};
+  const f64 moon[4] = {9.0, 9.0, 9.0, -0.2};
+  const f64 sh0[3] = {1.0, 1.0, 1.0};
+  const f64 sh1[3] = {0.5, 0.5, 0.5};
+  const f64 sh6[3] = {0.0, 0.1, 0.2};
+  f64 card[3];
+  gfx::display_sky_card_white(sun, moon, sh0, sh1, sh6, card);
+  const f64 pi = 3.14159265358979323846;
+  CHECK(std::fabs(card[0] - (1.0 + pi * (0.282095 + 0.5 * 0.488603))) <= 1e-12);
+  CHECK(std::fabs(card[2] - (0.5 + pi * (0.282095 + 0.5 * 0.488603 + 0.2 * 0.630784))) <= 1e-12);
+  CHECK(std::strcmp(gfx::display_white_name(gfx::DisplayWhite::Sky), "sky") == 0);
+}

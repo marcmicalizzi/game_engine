@@ -95,9 +95,20 @@ struct CameraWrite {
   f32 znear = 0.0f;
 };
 
-// What the frame thread made of a write.
-enum class WriteOutcome : u32 { applied = 1, refused_walking, refused_flying, refused_no_walker };
+// What the frame thread made of a write. `refused_over_nothing` is a walker's teleport to a place
+// with nothing under it to stand on, on a scene with no terrain (W310, W353): the walker stands
+// where it stood.
+enum class WriteOutcome : u32 {
+  applied = 1,
+  refused_walking,
+  refused_flying,
+  refused_no_walker,
+  refused_over_nothing
+};
 const char* write_refusal(WriteOutcome outcome) noexcept;
+// The refusal's sentence for a write to `position`: `write_refusal`'s, and for a teleport over
+// nothing the place it asked for, by name (W353).
+std::string write_refusal_at(WriteOutcome outcome, const WorldPos& position);
 
 struct CameraAnswer {
   u64 number = 0;
@@ -180,7 +191,9 @@ class DoorFrame {
   bool holds() const noexcept { return holds_; }
   const renderer::Camera& still() const noexcept { return still_; }
   // After the frame's camera is known: published for `camera.get`, and a write this frame drew
-  // answered. `teleports` is the session's count (FlySession::teleports), 0 with none.
+  // answered. `teleports` is the session's count (FlySession::teleports), 0 with none. A teleport
+  // the session refused over nothing since `before_ticks` took it (FlySession::teleports_refused,
+  // read from the session `before_ticks` was given) is answered `refused_over_nothing` (W353).
   void drawn(const renderer::Camera& camera, u64 frame, CameraMode mode, u32 teleports);
 
  private:
@@ -192,6 +205,9 @@ class DoorFrame {
   u64 pending_number_ = 0;
   u32 teleports_before_ = 0;
   bool withdrawable_ = false;  // taken before its wait ran out (CameraDoor::withdraw)
+  // The live session the pending write went to, and its refusals then (W353); null with none.
+  const FlySession* session_ = nullptr;
+  u32 refused_before_ = 0;
 };
 
 // The camera a write asks for, from the camera it replaces (`current`'s field of view and near

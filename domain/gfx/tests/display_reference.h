@@ -97,6 +97,52 @@ inline void bt709_to_bt2020(double out[3][3]) {
     }
 }
 
+// **The white balance by another route** (display.h's `white_balance_rec709`; R391): the
+// textbook chain in XYZ, `N^-1 * B^-1 * diag(g) * B * N`, with N Rec. 709's RGB to XYZ from its
+// primaries (`rgb_to_xyz` above), B linear Bradford as ICC.1 v4 prints it, and each gain
+// `degree * (dst / src) + 1 - degree` for the source white XYZ scaled to Y = 1 and D65 at Y = 1.
+// Where display.h folds N into Bradford's matrix and adapts in Rec. 709, this goes through XYZ.
+inline void white_balance(const double src_rgb[3], double degree, double out[3][3]) {
+  const double w[2] = {0.3127, 0.3290};
+  const double r709[2] = {0.64, 0.33}, g709[2] = {0.30, 0.60}, b709[2] = {0.15, 0.06};
+  const double bradford[3][3] = {
+      {0.8951, 0.2664, -0.1614}, {-0.7502, 1.7135, 0.0367}, {0.0389, -0.0685, 1.0296}};
+  double n[3][3], n_inv[3][3], b_inv[3][3];
+  rgb_to_xyz(r709, g709, b709, w, n);
+  invert3(n, n_inv);
+  invert3(bradford, b_inv);
+  double src[3] = {0.0, 0.0, 0.0};
+  for (int i = 0; i < 3; ++i)
+    for (int k = 0; k < 3; ++k)
+      src[i] += n[i][k] * src_rgb[k];
+  const double dst[3] = {w[0] / w[1], 1.0, (1.0 - w[0] - w[1]) / w[1]};
+  double rs[3] = {0.0, 0.0, 0.0};
+  double rd[3] = {0.0, 0.0, 0.0};
+  for (int i = 0; i < 3; ++i)
+    for (int k = 0; k < 3; ++k) {
+      rs[i] += bradford[i][k] * src[k] / src[1];
+      rd[i] += bradford[i][k] * dst[k];
+    }
+  // chain = n_inv * b_inv * diag(g) * bradford * n
+  double left[3][3], right[3][3];
+  for (int i = 0; i < 3; ++i)
+    for (int j = 0; j < 3; ++j) {
+      left[i][j] = 0.0;
+      right[i][j] = 0.0;
+      for (int k = 0; k < 3; ++k) {
+        left[i][j] += n_inv[i][k] * b_inv[k][j];
+        right[i][j] += bradford[i][k] * n[k][j];
+      }
+    }
+  for (int i = 0; i < 3; ++i)
+    for (int j = 0; j < 3; ++j) {
+      double s = 0.0;
+      for (int k = 0; k < 3; ++k)
+        s += left[i][k] * (degree * (rd[k] / rs[k]) + 1.0 - degree) * right[k][j];
+      out[i][j] = s;
+    }
+}
+
 // The display tone curve (display.h's `display_tone`).
 inline double display_tone(double x, double knee, double ceiling) {
   if (x <= knee || knee >= ceiling) return x;

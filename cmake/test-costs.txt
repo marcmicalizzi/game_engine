@@ -206,6 +206,7 @@ renderer accumulation_tests.cpp 61  # b92-msvc-debug
 renderer terrain_motion_tests.cpp 61  # b92-msvc-debug
 renderer world_translation_tests.cpp 54  # b92-msvc-debug
 renderer serialized_frame_tests.cpp 48  # b92-msvc-debug
+renderer white_balance_tests.cpp 38  # b93-R391-msvc-debug
 renderer dynamic_instances_tests.cpp 37  # b92-msvc-debug
 renderer rt_capacity_tests.cpp 37  # b92-msvc-debug
 renderer sky_scene_tests.cpp 36  # b92-msvc-debug

@@ -67,6 +67,16 @@ bool reference_available(const ResolvedSettings& resolved, const gfx::Device& de
     }
     return false;
   }
+  // R391: the path tracer's tonemap does not carry the white balance's matrix yet, so a reference
+  // beside a balanced frame would compare two whites.
+  if (resolved.white != gfx::DisplayWhite::Off) {
+    if (why != nullptr) {
+      *why =
+          "the white balance (renderer.display.white) is not in the path tracer's tonemap yet; "
+          "draw the reference with renderer.display.white=off";
+    }
+    return false;
+  }
   if (resolved.view_count != 1) {
     if (why != nullptr) {
       *why = "the reference renders one view; surround3 and panini are not supported yet";

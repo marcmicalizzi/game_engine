@@ -113,6 +113,11 @@ struct FramePassReport {
   // display's curve. Left invalid, the encode multiplies by nothing, as before.
   gfx::RgBuffer exposure;
   u64 exposure_address = 0;
+  // **The frame's white balance** (white_balance.h; R391): a pass that balanced the picture names
+  // the buffer and the address of three float4 rows, the 3x3 the encode applies to every pixel
+  // after the exposure and before the display's curve. Left invalid, the encode applies none.
+  gfx::RgBuffer white;
+  u64 white_address = 0;
 };
 
 struct FramePassContext {

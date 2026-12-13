@@ -272,6 +272,199 @@ inline constexpr f32 k_bt709_to_bt2020[3][3] = {{0.6274038959f, 0.3292830384f, 0
                                                 {0.0690972894f, 0.9195403951f, 0.0113623156f},
                                                 {0.0163914389f, 0.0880133079f, 0.8955952532f}};
 
+// ---- White balance: chromatic adaptation to the display's white (R391) -------------------------
+//
+// docs/experiments/chromatic-adaptation-grounding.md designs it; renderer.md, "White balance",
+// says where it runs. A 3x3 in linear Rec. 709 that takes the scene's white — the sky's light on an
+// up-facing white card, or a declared illuminant — to the display's white, D65 on every output the
+// engine has, at the white's own luminance: von Kries scaling in **linear Bradford**'s space (ICC.1
+// v4 Annex E; the page's recommendation, built ahead of the owner's answer), each gain
+// `D * (rho_d / rho_s) + 1 - D` with D the degree of adaptation (1, complete, a camera's white
+// balance). Computed here in double, once a run for a declared white; the sky's white is the GPU's
+// (shaders/white_balance.slang in systems/renderer), which takes `white_balance_cone` and its
+// inverse from here and does the same arithmetic in float. `tests/display_reference.h` mirrors it
+// by another route (through XYZ), in double.
+
+// What the scene's white is (`renderer.display.white`): none (the switch off), the sky's light on
+// an up-facing white card at the eye, or a declared CIE illuminant.
+enum class DisplayWhite : u8 { Off = 0, Sky, D50, D55, D65, A };
+
+inline const char* display_white_name(DisplayWhite white) noexcept {
+  switch (white) {
+    case DisplayWhite::Off: return "off";
+    case DisplayWhite::Sky: return "sky";
+    case DisplayWhite::D50: return "d50";
+    case DisplayWhite::D55: return "d55";
+    case DisplayWhite::D65: return "d65";
+    case DisplayWhite::A: return "a";
+  }
+  return "off";
+}
+
+// A 3x3 in double, rows.
+struct DisplayMat3 {
+  f64 m[3][3] = {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
+};
+
+inline DisplayMat3 display_mat3_mul(const DisplayMat3& a, const DisplayMat3& b) noexcept {
+  DisplayMat3 out;
+  for (u32 r = 0; r < 3; ++r)
+    for (u32 c = 0; c < 3; ++c)
+      out.m[r][c] = a.m[r][0] * b.m[0][c] + a.m[r][1] * b.m[1][c] + a.m[r][2] * b.m[2][c];
+  return out;
+}
+
+inline DisplayMat3 display_mat3_inverse(const DisplayMat3& a) noexcept {
+  const f64(&x)[3][3] = a.m;
+  const f64 det = x[0][0] * (x[1][1] * x[2][2] - x[1][2] * x[2][1]) -
+                  x[0][1] * (x[1][0] * x[2][2] - x[1][2] * x[2][0]) +
+                  x[0][2] * (x[1][0] * x[2][1] - x[1][1] * x[2][0]);
+  DisplayMat3 inv;
+  for (u32 r = 0; r < 3; ++r) {
+    for (u32 c = 0; c < 3; ++c) {
+      // The cofactor of x[c][r] (the transpose), over the determinant.
+      const u32 r0 = (c + 1) % 3, r1 = (c + 2) % 3, c0 = (r + 1) % 3, c1 = (r + 2) % 3;
+      inv.m[r][c] = (x[r0][c0] * x[r1][c1] - x[r0][c1] * x[r1][c0]) / det;
+    }
+  }
+  return inv;
+}
+
+inline void display_mat3_apply(const DisplayMat3& a, const f64 in[3], f64 out[3]) noexcept {
+  for (u32 r = 0; r < 3; ++r)
+    out[r] = a.m[r][0] * in[0] + a.m[r][1] * in[1] + a.m[r][2] * in[2];
+}
+
+// Linear Bradford, XYZ to its sharpened cone space: ICC.1 v4 Annex E §E1.2, as ICC Technical Note
+// 02-2003 prints it (the grounding page's table).
+inline constexpr DisplayMat3 k_bradford = {
+    {{0.8951, 0.2664, -0.1614}, {-0.7502, 1.7135, 0.0367}, {0.0389, -0.0685, 1.0296}}};
+
+// CIE chromaticities (x, y) of the whites a scene may declare: D65 (0.3127, 0.3290) is the working
+// space's own and gives the identity; D50 and D55 the daylights; A the incandescent lamp.
+inline void display_white_xy(DisplayWhite white, f64& x, f64& y) noexcept {
+  x = 0.3127;
+  y = 0.3290;
+  switch (white) {
+    case DisplayWhite::D50:
+      x = 0.3457;
+      y = 0.3585;
+      return;
+    case DisplayWhite::D55:
+      x = 0.3324;
+      y = 0.3474;
+      return;
+    case DisplayWhite::A:
+      x = 0.44757;
+      y = 0.40745;
+      return;
+    case DisplayWhite::Off:
+    case DisplayWhite::Sky:
+    case DisplayWhite::D65: return;
+  }
+}
+
+// Linear Rec. 709 (BT.709's primaries, D65) to XYZ, from the primaries and the white's chromaticity
+// in double, so the white (1, 1, 1) is D65 at Y = 1.
+inline DisplayMat3 display_rec709_to_xyz() noexcept {
+  const f64 xs[3] = {0.64, 0.30, 0.15};
+  const f64 ys[3] = {0.33, 0.60, 0.06};
+  DisplayMat3 p;  // columns: each primary's XYZ at Y = 1
+  for (u32 c = 0; c < 3; ++c) {
+    p.m[0][c] = xs[c] / ys[c];
+    p.m[1][c] = 1.0;
+    p.m[2][c] = (1.0 - xs[c] - ys[c]) / ys[c];
+  }
+  const f64 w[3] = {0.3127 / 0.3290, 1.0, (1.0 - 0.3127 - 0.3290) / 0.3290};
+  f64 s[3];
+  display_mat3_apply(display_mat3_inverse(p), w, s);
+  for (u32 r = 0; r < 3; ++r)
+    for (u32 c = 0; c < 3; ++c)
+      p.m[r][c] *= s[c];
+  return p;
+}
+
+// **The von Kries transform in `cat`'s space**, XYZ under the white `src` to XYZ under the white
+// `dst` (both XYZ), at the degree of adaptation `degree`: `cat^-1 diag(g) cat`, each gain
+// `degree * (dst's response / src's) + 1 - degree`.
+inline DisplayMat3 display_adaptation_xyz(const f64 src[3], const f64 dst[3], f64 degree,
+                                          const DisplayMat3& cat) noexcept {
+  f64 rs[3];
+  f64 rd[3];
+  display_mat3_apply(cat, src, rs);
+  display_mat3_apply(cat, dst, rd);
+  DisplayMat3 g;
+  for (u32 i = 0; i < 3; ++i)
+    g.m[i][i] = degree * (rd[i] / rs[i]) + 1.0 - degree;
+  return display_mat3_mul(display_mat3_inverse(cat), display_mat3_mul(g, cat));
+}
+
+// What the GPU's sky white is computed with: Bradford's space reached from linear Rec. 709
+// (`k_bradford` times `display_rec709_to_xyz`), its inverse, and the luminance row.
+inline DisplayMat3 white_balance_cone() noexcept {
+  return display_mat3_mul(k_bradford, display_rec709_to_xyz());
+}
+
+// **The white balance in linear Rec. 709**: the matrix that takes the white `src_rgb` (linear Rec.
+// 709, any positive scale) to the display's white at the same luminance, by linear Bradford at
+// `degree`. A white with no luminance, or one with a response not above zero, gives the identity:
+// a moonless night's sky has no colour to balance. Shared, step for step, by the sky's dispatch.
+inline DisplayMat3 white_balance_rec709(const f64 src_rgb[3], f64 degree) noexcept {
+  const DisplayMat3 n = display_rec709_to_xyz();
+  const f64 lum = n.m[1][0] * src_rgb[0] + n.m[1][1] * src_rgb[1] + n.m[1][2] * src_rgb[2];
+  if (!(lum > 1e-20)) return DisplayMat3{};
+  const DisplayMat3 a = white_balance_cone();
+  const f64 w[3] = {src_rgb[0] / lum, src_rgb[1] / lum, src_rgb[2] / lum};
+  const f64 d65[3] = {1.0, 1.0, 1.0};
+  f64 rs[3];
+  f64 rd[3];
+  display_mat3_apply(a, w, rs);
+  display_mat3_apply(a, d65, rd);
+  if (!(rs[0] > 0.0) || !(rs[1] > 0.0) || !(rs[2] > 0.0)) return DisplayMat3{};
+  DisplayMat3 g;
+  for (u32 i = 0; i < 3; ++i)
+    g.m[i][i] = degree * (rd[i] / rs[i]) + 1.0 - degree;
+  return display_mat3_mul(display_mat3_inverse(a), display_mat3_mul(g, a));
+}
+
+// The matrix as the encode reads it (frame_encode.slang): three float4 rows, each entry the double
+// rounded to float, the fourth of each row 0.
+inline void display_mat3_rows(const DisplayMat3& a, f32 out[12]) noexcept {
+  for (u32 r = 0; r < 3; ++r) {
+    for (u32 c = 0; c < 3; ++c)
+      out[r * 4 + c] = static_cast<f32>(a.m[r][c]);
+    out[r * 4 + 3] = 0.0f;
+  }
+}
+
+// A declared white's chromaticity as linear Rec. 709 at Y = 1.
+inline void display_white_rec709(DisplayWhite white, f64 out[3]) noexcept {
+  f64 x = 0.0;
+  f64 y = 0.0;
+  display_white_xy(white, x, y);
+  const f64 xyz[3] = {x / y, 1.0, (1.0 - x - y) / y};
+  display_mat3_apply(display_mat3_inverse(display_rec709_to_xyz()), xyz, out);
+}
+
+// **The sky's white**: the light on a white Lambertian card facing up at the eye, from the frame's
+// sky sums (`gfx::SkyFrame`'s sun and moon at the eye with their elevations' sines, and the ambient
+// harmonics at the up normal): `sun * max(sin, 0) + moon * max(sin, 0) + pi * max(E_sky(up), 0)`,
+// in linear Rec. 709. `sh` is `SkyFrame::sh`'s first, second and seventh rgb (the only terms the up
+// normal does not zero), `sun` and `moon` rgb with w the sine. white_balance.slang's
+// `sky_card_white` operation for operation.
+inline void display_sky_card_white(const f64 sun[4], const f64 moon[4], const f64 sh0[3],
+                                   const f64 sh1[3], const f64 sh6[3], f64 out[3]) noexcept {
+  const f64 pi = 3.14159265358979323846;
+  const f64 s = sun[3] > 0.0 ? sun[3] : 0.0;
+  const f64 m = moon[3] > 0.0 ? moon[3] : 0.0;
+  for (u32 c = 0; c < 3; ++c) {
+    // The basis at +y: 0.282095, 0.488603 y, 0.315392 (3 y^2 - 1); the rest are zero there.
+    f64 ambient = sh0[c] * 0.282095 + sh1[c] * 0.488603 + sh6[c] * (0.315392 * 2.0);
+    if (ambient < 0.0) ambient = 0.0;
+    out[c] = sun[c] * s + moon[c] * m + pi * ambient;
+  }
+}
+
 // **The display tone curve**, one channel, in units of paper white: `x` exposed radiance (1.0 is
 // a white Lambertian surface under the metered light), `knee` where the roll-off starts (the sky's
 // shoulder, 0.6; 1 for a scene without a sky, whose SDR picture clips), `ceiling` what it rolls off

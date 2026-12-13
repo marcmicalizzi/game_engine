@@ -193,6 +193,7 @@ Vector<ScenePipeline> scene_pipeline_list(const ScenePipelineFacts& facts,
     add(out, "exposure", "exposure_histogram_main");
     add(out, "exposure", "exposure_adapt_main");
   }
+  if (options.white_sky) add(out, "white_balance", "white_balance_main");  // R391
   if (options.texture_feedback) add(out, "texture_feedback", "texture_feedback_main");
   if (options.texture_residency) add(out, "texture_feedback", "texture_feedback_main");
   if (options.accumulation) add(out, "accumulate", "accumulate_main");
