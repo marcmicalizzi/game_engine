@@ -1,12 +1,12 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R391",
-  "reason": "R391's white balance: the encode's matrix address and its graph read in record_frame (3 lines), and its sections on the renderer and gfx pages",
+  "reason": "R391's white balance: the encode's matrix address and its graph read in record_frame (3 lines), its sections on the renderer and gfx pages, and what the switch costs off beside another frame pass (the join's note)",
   "date": "2026-12-12",
   "by": "Marc Micalizzi",
   "deltas": {
     "renderer.record_frame.lines": 3,
-    "page:docs/subsystems/renderer.md": 2235,
-    "page:docs/subsystems/gfx.md": 858
+    "page:docs/subsystems/renderer.md": 2750,
+    "page:docs/subsystems/gfx.md": 853
   }
 }

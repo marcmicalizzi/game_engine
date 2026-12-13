@@ -70,7 +70,7 @@ Three sources, each a white in linear Rec. 709 that the frame already has or a s
 - **On, beside another frame pass** (the owner's settings run the accumulation, so the linear path is already there): nine multiply-adds a pixel in an encode that is bound by reading 8 bytes and writing 4 a pixel, and 48 bytes of matrix read uniformly; for `sky`, one thread a frame. Expected to be inside the noise of the frame passes' zone (0.043 ms at 4K for the eye's histogram, step and encode together, [eye-adaptation](eye-adaptation.md#what-it-costs)); **not measured**: R391 flies the pair.
 - **On, alone**: the linear path itself, which the eye's adaptation measured at 0.006 to 0.030 ms a frame at 4K and a 66 MB half-float image (the same page), plus the above.
 - **Off**: nothing. No pass is registered, the encode's address is 0 and its branch is not taken, the resolve is untouched; **a capture taken with it off is the bytes it was**, on the direct path and on the frame passes' path alike. That is the switch's first acceptance.
-- **Memory**: 48 bytes a frame slot, the pass's pipeline for `sky`.
+- **Memory**: 416 bytes a frame slot as built, where this design said 48: the block's 272 (it carries a `SkyFrame` copy for `sky`) and 144 of the pass's parameters, which a declared white allocates too though nothing reads them (R391's second read, 2026-12-12; owed on its row); the pass's pipeline for `sky`.
 
 ## The switch: R391's acceptance
 
