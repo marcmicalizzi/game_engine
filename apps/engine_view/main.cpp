@@ -4806,8 +4806,7 @@ int run_view(int argc, char** argv) {
     renderer::SceneDesc desc;
     // **The load's CPU stages, on the load thread** (WindowLoad::run): the scene file, the clips,
     // the meshes, the settings against them and the ground's first layout. Nothing here touches the
-    // window or the device's queue (a live domain's trial is asked of the main thread through
-    // `load.calls`, W227); a failure says why and the session ends as it always did.
+    // window or the device's queue; a failure says why and the session ends as it always did.
     const auto load_cpu = [&]() -> bool {
       if (options.test_slow_load_ms != 0) {
         ENGINE_STARTUP_STAGE("test slow load");

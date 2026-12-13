@@ -1,11 +1,14 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W227",
-  "reason": "W227: a live domain's start body drawn baked when the device refuses the domain (the read's trial, what the load then reports, what it cannot foresee and costs), and the water generator's claimed body (water_live.md, Beside baked water; water.md, Why a capability)",
+  "reason": "W227: the live domain's trial asked of the main thread through a hand-over (engine-view's load), W360 opened for what a claimed body loses, and the pages that say so",
   "date": "2026-12-13",
   "by": "Marc Micalizzi",
   "deltas": {
+    "engine_view.main_cpp.lines": 5,
+    "engine_view.run_view.lines": 1,
+    "page:docs/subsystems/apps.md": 524,
     "page:docs/subsystems/water.md": 282,
-    "page:docs/subsystems/water_live.md": 2075
+    "page:docs/subsystems/water_live.md": 3449
   }
 }
