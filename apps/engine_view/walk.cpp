@@ -570,8 +570,6 @@ struct Walker::Impl {
   // The water (walk.h, "Wading"): null, none.
   DepthFn depth = nullptr;
   const void* depth_context = nullptr;
-  // This step's scale for the depth at the feet, and whether the chest's wall stops it: 1 and false
-  // with no water, which multiplies nothing.
   // **What the feet stand over** (W307; walk.h `WadeFloor`): the first surface the collision meets
   // straight down from `k_wade_lift_m` over `at` — the drop's own ray (`drop_at`), from the feet
   // rather than the camera — and the terrain's rule where that is the ground's heightfield, where
@@ -582,6 +580,8 @@ struct Walker::Impl {
     out = WadeFloor{};
     return physical_floor(at, out) || ground != nullptr;
   }
+  // This step's scale for the depth at the feet, and whether the chest's wall stops it: 1 and false
+  // with no water, which multiplies nothing.
   f32 wade(WorldPos at, Vec3 direction) {
     // The depth over what the feet stand on (W307): the terrain's rule on the heightfield, the
     // level less a mesh's surface on a mesh, with or without a terrain under it.
