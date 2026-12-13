@@ -1,14 +1,14 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W227",
-  "reason": "W227: the live domain's trial asked of the main thread through a hand-over (engine-view's load), W360 opened for what a claimed body loses, and the pages that say so",
+  "reason": "W227: the live domain's trial asked of the main thread through a hand-over (engine-view's load), its slice of the load's gap, W360 opened for what a claimed body loses, and the pages that say so",
   "date": "2026-12-13",
   "by": "Marc Micalizzi",
   "deltas": {
     "engine_view.main_cpp.lines": 5,
     "engine_view.run_view.lines": 1,
-    "page:docs/subsystems/apps.md": 524,
+    "page:docs/subsystems/apps.md": 905,
     "page:docs/subsystems/water.md": 282,
-    "page:docs/subsystems/water_live.md": 3449
+    "page:docs/subsystems/water_live.md": 3874
   }
 }
