@@ -100,7 +100,7 @@ class SkyPass {
             const ExposureRequest& exposure, gfx::SkyParams& out) const noexcept;
 
   // Whether the scene's two tables (transmittance, Psi_ms) have been built; the frame that builds
-  // them says so.
+  // them says so, and `forget_frame_tables` takes it back if that frame never runs.
   bool tables_built() const noexcept { return tables_built_; }
   void set_tables_built() noexcept { tables_built_ = true; }
 
@@ -114,8 +114,13 @@ class SkyPass {
   // frame on, as `set_tables_built` does for the two: the caller records them in the same frame.
   bool take_frame_tables(const gfx::SkyParams& block) noexcept;
   // A frame that took the tables and then never ran (its recording failed, or the queue refused
-  // it) wrote none of them: the next frame records them whatever its block.
-  void forget_frame_tables() noexcept { frame_tables_ = false; }
+  // it) wrote none of them: the next frame records them whatever its block. The scene's two tables
+  // are forgotten too (R394), since that frame may be the one that built them: nothing says which
+  // frame did, a failed frame is rare, and building the two again writes the same bytes.
+  void forget_frame_tables() noexcept {
+    frame_tables_ = false;
+    tables_built_ = false;
+  }
 
   // The buffers the passes write and the resolve and the reference read.
   gfx::BufferResource transmittance;
