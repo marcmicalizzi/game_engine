@@ -507,8 +507,13 @@ float3 water_sun_in(float3 sun_dir, float3 sun, float cos_l) {
 // passed by the transmission; plus the light the water scatters towards the eye along the path,
 // isotropically, from the sun's beam (`sun_surface`, its shadow at the pixel) and the sky's light
 // as they come down. Deep water is the second term alone: a colour the light makes, not one painted.
+// **`top`** (W164; water.md, "One count of the top"): the share of the pixel whose top this tier
+// draws, the shore's fade. The bottom's light comes in through the top's transmission in that share
+// and whole in the rest, where the bed's own albedo counts the top (`wet_ground_bed`); 0 is a bared
+// bottom, ground in air. The light the water scatters is the water's and keeps the transmission.
 float3 water_volume(WaterOptics o, WaterPath p, float3 n_b, float3 albedo, float3 sun_dir,
-                    float3 sun, float sun_surface, float sun_bottom, float3 ambient) {
+                    float3 sun, float sun_surface, float sun_bottom, float3 ambient,
+                    float top = 1.0) {
   float cos_l;
   const float3 l = water_sun_under(sun_dir, cos_l);
   // What the surface lets into the water: the sun's beam foreshortened at the level surface and
@@ -516,10 +521,13 @@ float3 water_volume(WaterOptics o, WaterPath p, float3 n_b, float3 albedo, float
   // incidence.
   const float3 sun_in = water_sun_in(sun_dir, sun, cos_l);
   const float3 sky_in = ambient * (1.0 - k_water_f0);
+  // The bottom's: the same in the top's share, and the beam and the sky whole in the rest.
+  const float3 sun_bed = lerp(sun * (max(sun_dir.y, 0.0) / cos_l), sun_in, saturate(top));
+  const float3 sky_bed = lerp(ambient, sky_in, saturate(top));
   const float3 down_sun = exp(-o.extinction * (p.depth / cos_l));
   const float3 down_sky = exp(-o.extinction * (p.depth * k_water_diffuse_path));
-  const float3 lit = sun_in * (sun_bottom * max(dot(n_b, l), 0.0) / k_brdf_pi) * down_sun +
-                     sky_in * down_sky;
+  const float3 lit = sun_bed * (sun_bottom * max(dot(n_b, l), 0.0) / k_brdf_pi) * down_sun +
+                     sky_bed * down_sky;
   const float3 bottom = albedo * lit * exp(-o.extinction * p.length) * o.transmission;
   // The view path from the surface (s = 0) to the bottom: at s the water is s * mu deep, the sun's
   // beam has come s * mu / cos_l through it and the sky's light s * mu * 1.25, and what is

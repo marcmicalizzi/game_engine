@@ -414,18 +414,23 @@ inline Dvec3 submerged_sun(Dvec3 extinction, Dvec3 sun_dir, Dvec3 sun, double de
   return sun_in(sun_dir, sun, cos_l) * exp3(extinction * -(std::max(depth, 0.0) / cos_l));
 }
 
-// water.slang's `water_volume`.
+// water.slang's `water_volume`; `top` the share of the pixel whose top the tier draws (W164): the
+// bottom's light comes in through the top there and whole in the rest.
 inline Dvec3 volume(const Optics& o, const Path& p, Dvec3 n_b, Dvec3 albedo, Dvec3 sun_dir,
-                    Dvec3 sun, double sun_surface, double sun_bottom, Dvec3 ambient) {
+                    Dvec3 sun, double sun_surface, double sun_bottom, Dvec3 ambient,
+                    double top = 1.0) {
   double cos_l = 1.0;
   const Dvec3 l = sun_under(sun_dir, cos_l);
   const Dvec3 beam = sun_in(sun_dir, sun, cos_l);
   const Dvec3 sky_in = ambient * (1.0 - k_f0);
+  const double t = brdf_ref::clamp01(top);
+  const Dvec3 beam_bed = sun * ((std::max(sun_dir.y, 0.0) / cos_l) * (1.0 - t)) + beam * t;
+  const Dvec3 sky_bed = ambient * (1.0 - t) + sky_in * t;
   const Dvec3 down_sun = exp3(o.extinction * (-p.depth / cos_l));
   const Dvec3 down_sky = exp3(o.extinction * (-p.depth * k_diffuse_path));
   const Dvec3 lit =
-      beam * (sun_bottom * std::max(brdf_ref::dot(n_b, l), 0.0) / brdf_ref::k_pi) * down_sun +
-      sky_in * down_sky;
+      beam_bed * (sun_bottom * std::max(brdf_ref::dot(n_b, l), 0.0) / brdf_ref::k_pi) * down_sun +
+      sky_bed * down_sky;
   const Dvec3 bottom = albedo * lit * exp3(o.extinction * (-p.length)) * o.transmission;
   const double mu = p.length > 0.0 ? p.depth / p.length : 1.0;
   const Dvec3 a_sun = o.extinction * (1.0 + mu / cos_l);

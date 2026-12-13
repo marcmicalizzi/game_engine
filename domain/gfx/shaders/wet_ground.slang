@@ -26,6 +26,18 @@
 //     the resolve adds along the mirrored view (water.md, "The swash"); the BSDF's direct lobe
 //     keeps its one dielectric F0 0.04 (brdf.slang has one), said on the page.
 //
+// **The water's top is counted once, by whoever draws it** (W164; water.md, "One count of the
+// top"; docs/experiments/wet-ground-grounding.md). Lekner and Dorf's factor above holds the top's
+// two transmissions, hemispherically: (1 - r_e)(1 - r_i) = (1 - r_e)^2 / n^2. Where water stands
+// on the grains (a film, a sheet, a body's bed) the bed is the factor without them,
+// a / (n^2 (1 - r_i a)) — the surface's n^2 law and its bounce, 1.146321 times the factor — and the
+// two transmissions are taken once, at the sun's and the view's angles through a level top: by the
+// volume tier in the share of the pixel it draws a top (`wet_ground_bed`'s `top`), and by the
+// albedo itself in the rest (`wet_ground_film_top`). **Porosity weighs nothing where water
+// stands**: Lekner and Dorf's Eq. 1 is a film over a rough surface and has no porosity in it, so the
+// film's share of the weight is whole whatever the layer; the porosity weights the damp grains
+// alone (`wet_ground_weight`).
+//
 // s = 0 returns its inputs untouched, so dry ground is the bytes it was.
 #ifndef ENGINE_WET_GROUND_SLANG
 #define ENGINE_WET_GROUND_SLANG
@@ -64,10 +76,62 @@ float wet_ground_roughness(float roughness, float s, float film) {
   return lerp(damp, min(damp, k_wet_film_roughness), wet_ground_film(sat, film));
 }
 
-// The albedo at saturation s over a substrate of `porosity`.
-float3 wet_ground_albedo(float3 albedo, float s, float porosity) {
-  const float weight = saturate(s) * saturate(porosity / k_wet_porosity_full);
+// The weight of Lekner and Dorf's factor (W164): the damp grains' share, saturation times the
+// porosity over sand's, combined with the water standing on them (`wet_ground_film`), whose share
+// is whole whatever the porosity — 1 - (1 - grains)(1 - film), the film's share of the pixel at the
+// factor and the rest at the grains'. Where no water stands it is S99's weight to the bit.
+float wet_ground_weight(float s, float porosity, float film) {
+  const float sat = saturate(s);
+  const float grains = sat * saturate(porosity / k_wet_porosity_full);
+  const float standing = wet_ground_film(sat, film);
+  return standing > 0.0 ? 1.0 - (1.0 - grains) * (1.0 - standing) : grains;
+}
+
+// The albedo at saturation s over a substrate of `porosity`, under a film of weight `film`.
+float3 wet_ground_albedo(float3 albedo, float s, float porosity, float film) {
+  if (!(s > 0.0)) return albedo;
+  const float weight = wet_ground_weight(s, porosity, film);
   return albedo * lerp(float3(1.0), wet_ground_darkening(albedo), weight);
+}
+
+// ---- the top, counted once (W164) -------------------------------------------------------------
+// 1 / (1 - r_e)^2: Lekner and Dorf's bed under a top the water draws over their factor.
+static const float k_wet_untop = 1.146321;
+
+// Schlick's reflectance of a level water top at cosine `c`, water's F0 (water.slang's Fresnel).
+float wet_ground_schlick(float c) {
+  const float m = 1.0 - saturate(c);
+  const float m2 = m * m;
+  return k_wet_film_f0 + (1.0 - k_wet_film_f0) * (m2 * m2 * m);
+}
+
+// The top's two transmissions at the sun's cosine with the vertical and the view's, through a
+// level surface: what the volume tier lets in at the sun's angle and out at the view's.
+float wet_ground_top(float cos_sun, float cos_view) {
+  return (1.0 - wet_ground_schlick(max(cos_sun, 0.0))) *
+         (1.0 - wet_ground_schlick(max(cos_view, 1e-4)));
+}
+
+// The film's share drawn in air (opaque ground, the bared bottom): `wet`, the albedo at the film's
+// weight `film_weight` (`wet_ground_albedo`), with that share's hemispherical top replaced by the
+// two directional transmissions. At a whole film, a / (n^2 (1 - r_i a)) through them.
+float3 wet_ground_film_top(float3 wet, float film_weight, float cos_sun, float cos_view) {
+  return wet * lerp(1.0, k_wet_untop * wet_ground_top(cos_sun, cos_view), saturate(film_weight));
+}
+
+// The film's share with its top taken out: what the volume tier lights, for the ground under a
+// lifted body's sheet (whose two transmissions `water_sheet_over_ground` applies). Exact where the
+// film is whole (under the front); see water.md, "One count of the top", for the draining share.
+float3 wet_ground_untop(float3 wet, float film_weight) {
+  return wet * lerp(1.0, k_wet_untop, saturate(film_weight));
+}
+
+// A bed under a body's water: `wet_full`, the ground's albedo at a whole weight (a times Lekner and
+// Dorf's factor), with its top drawn by the volume tier in the share `top` (the tier's shore fade)
+// and counted by the bed itself, at the two angles, in the rest — so a top faded out at the
+// waterline meets the filmed ground in air beside it.
+float3 wet_ground_bed(float3 wet_full, float top, float cos_sun, float cos_view) {
+  return wet_full * (k_wet_untop * lerp(wet_ground_top(cos_sun, cos_view), 1.0, saturate(top)));
 }
 
 // The capillary fringe above a still waterline (shore.md, "Wet ground"): the saturation `h` metres

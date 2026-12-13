@@ -31,14 +31,53 @@ inline double smoothstep(double e0, double e1, double x) {
 inline double darkening(double a) {
   return std::min(through() / (1.0 - internal() * saturate(a)), 1.0);
 }
-inline double albedo(double a, double s, double porosity) {
-  const double weight = saturate(s) * saturate(porosity / k_porosity_full);
-  return a * lerp(1.0, darkening(a), weight);
-}
 inline double film(double s, double f) {
   if (f < 0.0) return 0.0;  // no film at all: the resolve's k_shadow_wet_film_off
   const double standing = saturate((s - k_film_from) / (1.0 - k_film_from));
   return saturate(std::max(f, standing * standing));
+}
+// The factor's weight (W164): the damp grains' by porosity, the standing water's whole.
+inline double weight(double s, double porosity, double f) {
+  const double sat = saturate(s);
+  const double grains = sat * saturate(porosity / k_porosity_full);
+  const double standing = film(sat, f);
+  return standing > 0.0 ? 1.0 - (1.0 - grains) * (1.0 - standing) : grains;
+}
+inline double albedo(double a, double s, double porosity, double f) {
+  if (!(s > 0.0)) return a;
+  return a * lerp(1.0, darkening(a), weight(s, porosity, f));
+}
+
+// ---- the top, counted once (W164; wet_ground.slang's second half) ----
+// 1 / (1 - r_e)^2, the shader's k_wet_untop rounded to 7 figures (1.1463210...).
+inline double untop() { return 1.0 / ((1.0 - k_external) * (1.0 - k_external)); }
+inline constexpr double k_untop_shader = 1.146321;
+// Lekner and Dorf's bed under a top the water draws: a / (n^2 (1 - r_i a)).
+inline double bed_factor(double a) {
+  return 1.0 / (k_index * k_index * (1.0 - internal() * saturate(a)));
+}
+inline constexpr double k_film_f0 = 0.020059312;  // wet_ground.slang's k_wet_film_f0
+inline double schlick(double c) {
+  const double m = 1.0 - saturate(c);
+  return k_film_f0 + (1.0 - k_film_f0) * (m * m * m * m * m);
+}
+inline double top(double cos_sun, double cos_view) {
+  return (1.0 - schlick(std::max(cos_sun, 0.0))) * (1.0 - schlick(std::max(cos_view, 1e-4)));
+}
+// The shader's forms, on an albedo already wet (`wet`), with the shader's rounded constant.
+inline double film_top(double wet, double film_weight, double cos_sun, double cos_view) {
+  return wet * lerp(1.0, k_untop_shader * top(cos_sun, cos_view), saturate(film_weight));
+}
+inline double untop_of(double wet, double film_weight) {
+  return wet * lerp(1.0, k_untop_shader, saturate(film_weight));
+}
+inline double bed(double wet_full, double top_share, double cos_sun, double cos_view) {
+  return wet_full * (k_untop_shader * lerp(top(cos_sun, cos_view), 1.0, saturate(top_share)));
+}
+// A dry albedo's bed under a body's water, whole weight: the resolve's `wet_ground_bed` over
+// `wet_ground_albedo` at saturation 1 and a whole film.
+inline double bed_of_dry(double a, double top_share, double cos_sun, double cos_view) {
+  return bed(albedo(a, 1.0, 0.5, 1.0), top_share, cos_sun, cos_view);
 }
 inline double roughness(double r, double s, double f) {
   const double sat = saturate(s);

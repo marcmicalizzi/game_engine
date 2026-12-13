@@ -1020,9 +1020,23 @@ float3 water_pixel_volume(ResolveParams* params, SceneGeometry geo, InstanceDesc
                           uint index, float2 slope, float3 dp_dx, float3 dp_dy, Surface s,
                           float3 local, float3 n, float3 view, WaterParams w, float ray_bias,
                           float depth, bool has_map, WaterDepthMap map, float edge, float foam,
-                          float bared_s = 0.0) {
+                          float bared_s = 0.0, float bared_film = 0.0) {
   // `bared_s` (S99): a pixel the swash's backwash or the falling tide has bared is the ground's own
   // material at its saturation (wet_ground.slang), not a fixed sand's; 0 for every other pixel.
+  // `bared_film`: the film the clock leaves there, as the ground's own pixels beside it take it.
+  //
+  // **The water's top is counted once** (W164; water.md, "One count of the top"): a pixel with depth
+  // is a bed under standing water, its albedo the ground's at a whole weight whatever its porosity,
+  // and the top's two transmissions are the tier's in the share `top` it draws a top — the shore's
+  // fade, `water_radiance_volume`'s — and the bed's own, at the same two angles, in the rest; a bared
+  // pixel is ground in air, filmed as the ground beside the mesh is, with no transmission of the
+  // tier's at all.
+  const bool under_water = depth > 0.0;
+  const float top =
+      under_water ? (w.shore > 0.0 ? clamp(edge / w.shore, 0.0, 1.0) : 1.0) : 0.0;
+  const float wet_s = under_water ? 1.0 : bared_s;
+  const float wet_film = under_water ? 1.0 : bared_film;
+  const float cos_view = max(view.y, k_min_n_dot_v);
   ResolveMaterial* materials = (ResolveMaterial*)geo.materials;
   const WaterOptics o = water_optics_of(materials[index + 1]);
   WaterPath path;
@@ -1048,15 +1062,21 @@ float3 water_pixel_volume(ResolveParams* params, SceneGeometry geo, InstanceDesc
       const MaterialSample sampled = sample_terrain_material(
           geo, materials[o.ground], uv, dp_dx.xz * o.ground_uv_per_m,
           dp_dy.xz * o.ground_uv_per_m, point, n_b, dp_dx, dp_dy,
-          length(point - params->camera.xyz), true, bottom_normal, true, bared_s, 0.0);
+          length(point - params->camera.xyz), true, bottom_normal, true, wet_s, wet_film);
       albedo = sampled.albedo;
       n_b = bottom_normal;
       layered = true;
     }
 #endif
-    if (!layered && bared_s > 0.0) albedo = wet_ground_albedo(albedo, bared_s, 0.5);
-  } else if (bared_s > 0.0) {
-    albedo = wet_ground_albedo(albedo, bared_s, 0.5);
+    if (!layered) albedo = wet_ground_albedo(albedo, wet_s, 0.5, wet_film);
+  } else {
+    albedo = wet_ground_albedo(albedo, wet_s, 0.5, wet_film);
+  }
+  if (under_water) {
+    albedo = wet_ground_bed(albedo, top, params->sun.y, cos_view);
+  } else if (wet_s > 0.0) {
+    albedo =
+        wet_ground_film_top(albedo, wet_ground_film(wet_s, wet_film), params->sun.y, cos_view);
   }
   SkyParams* sky = (SkyParams*)params->sky_params;
   const bool has_sky = params->sky_params != 0;
@@ -1097,7 +1117,7 @@ float3 water_pixel_volume(ResolveParams* params, SceneGeometry geo, InstanceDesc
   reflected = water_reflection(params, s, r, ray_bias, reflected, true);
 #endif
   float3 under = water_volume(o, path, n_b, albedo, params->sun.xyz, sun, sun_surface,
-                              sun_bottom, ambient);
+                              sun_bottom, ambient, top);
 #ifdef RESOLVE_RAY_SHADOWS
   // S86: what stands in the water, met by the refracted view before the ground (water_refract.slang).
   under = water_refraction(params, geo, o, path, s, local, has_map, map, sun, sun_surface, ambient,
@@ -1339,6 +1359,7 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
   float edge = 0.0;
   float foam = 0.0;
   float bared_wet = -1.0;
+  float bared_film = 1.0;  // the bared bottom's film: whole where it is wet and the clock says none
   float2 slope = float2(0.0, 0.0);
   float white = 0.0;
   float white_shade = 1.0;
@@ -1482,8 +1503,9 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
       // W157-2: the two cross-faded over the still waterline (water.slang, `water_shore_foam`).
       foam = water_shore_foam(swash, place, local.xz, hh, t, footprint, params->water_white_tier);
       if (!(depth > 0.0)) {
-        float film;
+        float film = 1.0;
         bared_wet = water_swash_on(swash) ? water_swash_wetness(swash, place, t, hh, film) : 1.0;
+        bared_film = film;  // W164: the film the ground's own pixels beside it take
       }
     } else {
       edge = water_shore_distance(map, local.xz, depth);
@@ -1518,10 +1540,11 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
       // that of a surface under a layer of water, whatever the layer's depth — for a channel, a
       // windless body and a lifted body alike. S102's second pass wetted a lifted body's alone, so
       // a stream's bed was drawn as dry ground between banks drawn damp. A pixel with no depth is
-      // the bared bottom at the swash's saturation, or dry.
-      const float bottom_s = depth > 0.0 ? 1.0 : max(bared_wet, 0.0);
+      // the bared bottom at the swash's saturation and film, or dry; the water's top over either is
+      // counted once (W164, `water_pixel_volume`).
       color = water_pixel_volume(params, geo, instance, index, slope, dp_dx, dp_dy, s, local, n,
-                                 view, w, ray_bias, depth, has_map, map, edge, foam, bottom_s);
+                                 view, w, ray_bias, depth, has_map, map, edge, foam,
+                                 max(bared_wet, 0.0), bared_film);
     } else {
       color = water_pixel_low(params, s, n, view, w, ray_bias, depth, edge, foam);
     }
@@ -2117,8 +2140,20 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
   // A ground with no layers (the renderer's own terrain, a ground-detail material) takes the same
   // response here, over the schema's default porosity, after its detail.
   if (!wet_applied && wet_s > 0.0) {
-    albedo = wet_ground_albedo(albedo, wet_s, 0.5);
+    albedo = wet_ground_albedo(albedo, wet_s, 0.5, wet_film);
     roughness = wet_ground_roughness(roughness, wet_s, wet_film);
+  }
+  // **The film's top, counted once** (W164; water.md, "One count of the top"): the film's share of
+  // the albedo held the top's two transmissions hemispherically (Lekner and Dorf's factor); here
+  // they are taken at the sun's and the view's angles through a level top, as the sheet's water and
+  // the bared bottom inside the mesh take them, so a swash's front and the mesh's edge are one
+  // ground. `wet_bed` keeps the film's share without its top, for the sheet's water to light.
+  float3 wet_bed = albedo;
+  if (wet_s > 0.0) {
+    const float film_weight = wet_ground_film(wet_s, wet_film);
+    wet_bed = wet_ground_untop(albedo, film_weight);
+    albedo = wet_ground_film_top(albedo, film_weight, params->sun.y,
+                                 max(-from_eye.y / length(from_eye), k_min_n_dot_v));
   }
 #endif
   // Everything the material gave, so none of it is left out of the stage's time.
@@ -2643,7 +2678,7 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
             water_sheet_roughness(wet_sheet_smooth, wet_sheet_dropped, sheet_w.roughness);
         const float3 sheet = water_sheet_over_ground(
             sheet_w, water_optics_of(table[wet_body + 1u]), surface.view, sheet_n, surface.normal,
-            albedo, params->sun.xyz, sheet_sun, sun_visibility, sheet_ambient, sheet_reflected);
+            wet_bed, params->sun.xyz, sheet_sun, sun_visibility, sheet_ambient, sheet_reflected);
         color = lerp(color, sheet, wet_sheet);
         foam_ambient = lerp(ambient, sheet_ambient, wet_sheet);
       }

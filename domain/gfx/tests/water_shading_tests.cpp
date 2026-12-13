@@ -407,13 +407,13 @@ TEST_CASE("material resolve: the water branch matches its CPU reference") {
     const bool channel = (material.flags & gfx::k_material_water_channel) != 0;
     // **A bed under any water is wet** (W161; water.md, "Translucent by volume"): every volume
     // block has water over its bed, so the reference's bed is the dry one darkened by Lekner and
-    // Dorf's factor at saturation 1 (wet_reference.h, the mirror of wet_ground.slang; a plain
-    // ground has porosity 0.5, a whole share) — the channel's, the windless bodies' and the bed
-    // of no ground, the shallow colour, alike. `dry_worst` is the same pixels against the bed drawn
-    // dry: a resolve that kept a windless body's or a channel's bed dry meets the dry reference and
-    // misses the wet one. The factor is the whole one, the resolve's: under the tier it counts the
-    // water's top a second time, which W164 is to mend in every place at once (water.md,
-    // "Translucent by volume").
+    // Dorf's factor at a whole weight (wet_reference.h, the mirror of wet_ground.slang) — the
+    // channel's, the windless bodies' and the bed of no ground, the shallow colour, alike.
+    // `dry_worst` is the same pixels against the bed drawn dry: a resolve that kept a windless
+    // body's or a channel's bed dry meets the dry reference and misses the wet one. Since W164 the
+    // water's top is counted once (water.md, "One count of the top"): the bed is the factor
+    // without its two transmissions where the tier draws the top, and with them, at the sun's and
+    // the view's angles, where the shore's fade has taken the top away.
     int dry_worst = 0;
     const Vec2 uv = uv_of[block_of[b].attributes][0];
     const double slope = static_cast<double>(slope_of[block_of[b].attributes]);
@@ -474,16 +474,23 @@ TEST_CASE("material resolve: the water branch matches its CPU reference") {
           const ref::Dvec3 dry = optics.sampler == gfx::k_water_no_ground
                                      ? w.shallow
                                      : ref::dvec3(material_table[optics.sampler].albedo);
+          // W164: the top counted once — the tier's in the share it draws (the shore's fade), the
+          // bed's own at the sun's and the view's angles in the rest (wet_reference.h, `bed`).
           namespace wet = gfx::wet_reference;
-          const ref::Dvec3 albedo{wet::albedo(dry.x, 1.0, 0.5), wet::albedo(dry.y, 1.0, 0.5),
-                                  wet::albedo(dry.z, 1.0, 0.5)};
+          const double top =
+              depth > 0.0 ? (w.shore > 0.0 ? std::clamp(from_edge / w.shore, 0.0, 1.0) : 1.0) : 0.0;
+          const double cos_view = std::max(v.y, ref::k_min_n_dot_v);
+          const auto bed = [&](double a) {
+            return depth > 0.0 ? wet::bed_of_dry(a, top, sun_ref.y, cos_view) : a;
+          };
+          const ref::Dvec3 albedo{bed(dry.x), bed(dry.y), bed(dry.z)};
           const wref::Optics o = wref::optics_of(optics);
-          const ref::Dvec3 under =
-              wref::volume(o, path, n_b, albedo, sun_ref, ref::splat(1.0), 1.0, 1.0, ambient);
+          const ref::Dvec3 under = wref::volume(o, path, n_b, albedo, sun_ref, ref::splat(1.0), 1.0,
+                                                1.0, ambient, top);
           linear =
               wref::radiance_volume(w, n, v, from_edge, sun_ref, ref::splat(1.0), sky_ref, under);
-          const ref::Dvec3 under_dry =
-              wref::volume(o, path, n_b, dry, sun_ref, ref::splat(1.0), 1.0, 1.0, ambient);
+          const ref::Dvec3 under_dry = wref::volume(o, path, n_b, dry, sun_ref, ref::splat(1.0),
+                                                    1.0, 1.0, ambient, top);
           linear_dry = wref::radiance_volume(w, n, v, from_edge, sun_ref, ref::splat(1.0), sky_ref,
                                              under_dry);
         } else {
@@ -787,9 +794,11 @@ TEST_CASE("material resolve: a channel's reach is shaded by its vertices' normal
   const wref::Params w = wref::params_of(material_table[0]);
   const wref::Optics o = wref::optics_of(material_table[1]);
   const ref::Dvec3 sand = ref::dvec3(material_table[2].albedo);
+  // The bed under the reach's whole top: Lekner and Dorf's, the top counted by the tier (W164).
   namespace wet = gfx::wet_reference;
-  const ref::Dvec3 bed{wet::albedo(sand.x, 1.0, 0.5), wet::albedo(sand.y, 1.0, 0.5),
-                       wet::albedo(sand.z, 1.0, 0.5)};
+  const ref::Dvec3 bed{wet::bed_of_dry(sand.x, 1.0, 1.0, 1.0),
+                       wet::bed_of_dry(sand.y, 1.0, 1.0, 1.0),
+                       wet::bed_of_dry(sand.z, 1.0, 1.0, 1.0)};
   const ref::Dvec3 eye_d = ref::dvec3(eye);
   const u32 faces[2][3] = {{0, 2, 1}, {0, 3, 2}};
   // Two-pixel strips by the distance from the edge, on face A's side (0) and face B's (1).
@@ -1117,12 +1126,13 @@ TEST_CASE("material resolve: the sun under a centimetre of water is foreshortene
   // The beam under the surface: Snell's cosine with the vertical.
   const double cos_l = std::sqrt(1.0 - (cos_e / k_n) * (cos_e / k_n));
   const ref::Dvec3 sigma = ref::dvec3(clear.absorption);
-  // The bed's albedo: the shallow colour wetted at saturation 1 (Lekner and Dorf, held by
-  // wet_ground's own cases; a plain ground's porosity 0.5, a whole share).
+  // The bed's albedo: the shallow colour under standing water, Lekner and Dorf's a / (n^2 (1 - r_i
+  // a)) with the top's two transmissions left to the surface, which this case counts by hand
+  // (W164; held by wet_ground's own cases). The pool's top is whole, so no angle enters it.
   namespace wet = gfx::wet_reference;
-  const ref::Dvec3 bed{wet::albedo(static_cast<double>(pool.shallow.x), 1.0, 0.5),
-                       wet::albedo(static_cast<double>(pool.shallow.y), 1.0, 0.5),
-                       wet::albedo(static_cast<double>(pool.shallow.z), 1.0, 0.5)};
+  const ref::Dvec3 bed{wet::bed_of_dry(static_cast<double>(pool.shallow.x), 1.0, 1.0, 1.0),
+                       wet::bed_of_dry(static_cast<double>(pool.shallow.y), 1.0, 1.0, 1.0),
+                       wet::bed_of_dry(static_cast<double>(pool.shallow.z), 1.0, 1.0, 1.0)};
   // The irradiance on the level bed: E sin e through the surface and down d / cos θl.
   const double on_bed = k_sun * sin_e * (1.0 - fresnel(sin_e));
   // What the shader drew before R277: the beam's normal illuminance taken as already inside.
@@ -1393,9 +1403,9 @@ TEST_CASE("material resolve: a live body is shaded by its lifted surface's depth
   const wref::Params w = wref::params_of(material_table[0]);
   const wref::Optics o = wref::optics_of(material_table[1]);
   const ref::Dvec3 sand = ref::dvec3(material_table[2].albedo);
+  // W164: the film's top is the tier's in its share, `edge`, and the bed's own at the sun's and
+  // the view's angles in the rest, down to the bed with no water left, ground in air.
   namespace wet = gfx::wet_reference;
-  const ref::Dvec3 bed{wet::albedo(sand.x, 1.0, 0.5), wet::albedo(sand.y, 1.0, 0.5),
-                       wet::albedo(sand.z, 1.0, 0.5)};
   const ref::Dvec3 eye_d = ref::dvec3(eye);
   const ref::Dvec3 p0 = ref::dvec3(positions[0]);
   const ref::Dvec3 plane = ref::normalize(ref::cross(ref::dvec3(positions[3]) - p0,
@@ -1418,8 +1428,12 @@ TEST_CASE("material resolve: a live body is shaded by its lifted surface's depth
       const double edge = std::clamp(depth / k_film, 0.0, 1.0);
       const ref::Dvec3 v = ref::normalize(eye_d - p);
       const wref::Path path = wref::path(n_ref, v, depth, 0.0, 0.0);
-      const ref::Dvec3 under =
-          wref::volume(o, path, up_d, bed, sun_ref, ref::splat(k_sun), 1.0, 1.0, ref::splat(0.0));
+      const double cos_view = std::max(v.y, ref::k_min_n_dot_v);
+      const ref::Dvec3 bed{wet::bed_of_dry(sand.x, edge, sun_ref.y, cos_view),
+                           wet::bed_of_dry(sand.y, edge, sun_ref.y, cos_view),
+                           wet::bed_of_dry(sand.z, edge, sun_ref.y, cos_view)};
+      const ref::Dvec3 under = wref::volume(o, path, up_d, bed, sun_ref, ref::splat(k_sun), 1.0,
+                                            1.0, ref::splat(0.0), edge);
       const ref::Dvec3 linear = wref::radiance_volume(w, n_ref, v, edge * w.shore, sun_ref,
                                                       ref::splat(k_sun), ref::splat(0.0), under);
       const u8 expect[3] = {ref::display(linear.x), ref::display(linear.y), ref::display(linear.z)};
