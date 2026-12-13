@@ -13,8 +13,8 @@
 //     block. No pipeline, no dispatch.
 //   - **`sky`**: one thread a frame (`white_balance_main`) reads the frame's `SkyFrame` on the GPU,
 //     since the CPU sees it only frames late, and writes the matrix, the white and a copy of the
-//     sums into the slot's block. A scene with no sky has no such white: the stand-in's sun and sky are
-//     the working space's white, so the block holds the identity and nothing is dispatched.
+//     sums into the slot's block. A scene with no sky has no such white: the stand-in's sun and sky
+//     are the working space's white, so the block holds the identity and nothing is dispatched.
 //
 // **Off is nothing**: no pass registered, no pipeline made, the encode's address 0 and its branch
 // not taken, so a frame is the bytes it was on the direct path and with other frame passes alike.

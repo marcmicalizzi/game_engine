@@ -398,7 +398,8 @@ void DoorFrame::drawn(const renderer::Camera& camera, u64 frame, CameraMode mode
     pending_ = false;
   }
   // A walker's teleport refused over nothing is counted beside the teleports (W353): the write is
-  // answered with the refusal at once, by name, rather than `taken: false` after the handler's wait.
+  // answered with the refusal at once, by name, rather than `taken: false` after the handler's
+  // wait.
   if (pending_ && !holds_ && session_ != nullptr &&
       session_->teleports_refused() > refused_before_) {
     door_->answer(CameraAnswer{pending_number_, WriteOutcome::refused_over_nothing, frame, camera});
