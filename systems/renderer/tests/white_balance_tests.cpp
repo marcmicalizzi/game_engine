@@ -362,11 +362,11 @@ TEST_CASE("white balance: a declared white's matrix is applied to the linear lig
     const f32* l = &off.light[p * 3];
     const f32* b = &on.light[p * 3];
     for (u32 c = 0; c < 3; ++c) {
-      const f64 want = static_cast<f64>(rows[c * 4 + 0]) * l[0] +
-                       static_cast<f64>(rows[c * 4 + 1]) * l[1] +
-                       static_cast<f64>(rows[c * 4 + 2]) * l[2];
+      const f64 want = static_cast<f64>(rows[c * 4 + 0]) * static_cast<f64>(l[0]) +
+                       static_cast<f64>(rows[c * 4 + 1]) * static_cast<f64>(l[1]) +
+                       static_cast<f64>(rows[c * 4 + 2]) * static_cast<f64>(l[2]);
       worst = std::max(worst, std::fabs(static_cast<f64>(b[c]) - want));
-      shift = std::max(shift, std::fabs(static_cast<f64>(b[c]) - l[c]));
+      shift = std::max(shift, std::fabs(static_cast<f64>(b[c]) - static_cast<f64>(l[c])));
       peak = std::max(peak, static_cast<f64>(l[c]));
     }
   }
@@ -399,11 +399,14 @@ TEST_CASE("white balance: the sky's white is the CPU mirror's, and a grey ground
     REQUIRE(rig.renderer.white_balance_state(block));
     // The mirror, in double, from the sums the pass read.
     const gfx::SkyFrame& s = block.frame;
-    const f64 sun[4] = {s.sun_ground.x, s.sun_ground.y, s.sun_ground.z, s.sun_ground.w};
-    const f64 moon[4] = {s.moon_ground.x, s.moon_ground.y, s.moon_ground.z, s.moon_ground.w};
-    const f64 sh0[3] = {s.sh[0].x, s.sh[0].y, s.sh[0].z};
-    const f64 sh1[3] = {s.sh[1].x, s.sh[1].y, s.sh[1].z};
-    const f64 sh6[3] = {s.sh[6].x, s.sh[6].y, s.sh[6].z};
+    // Each widened by name: Clang and GCC refuse a float promoted to double without one.
+    const auto d = [](f32 v) { return static_cast<f64>(v); };
+    const f64 sun[4] = {d(s.sun_ground.x), d(s.sun_ground.y), d(s.sun_ground.z), d(s.sun_ground.w)};
+    const f64 moon[4] = {d(s.moon_ground.x), d(s.moon_ground.y), d(s.moon_ground.z),
+                         d(s.moon_ground.w)};
+    const f64 sh0[3] = {d(s.sh[0].x), d(s.sh[0].y), d(s.sh[0].z)};
+    const f64 sh1[3] = {d(s.sh[1].x), d(s.sh[1].y), d(s.sh[1].z)};
+    const f64 sh6[3] = {d(s.sh[6].x), d(s.sh[6].y), d(s.sh[6].z)};
     f64 card[3];
     gfx::display_sky_card_white(sun, moon, sh0, sh1, sh6, card);
     const gfx::DisplayMat3 m = gfx::white_balance_rec709(card, 1.0);
