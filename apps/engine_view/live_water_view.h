@@ -30,6 +30,7 @@ class LiveWater;
 namespace engine::view {
 
 class FlySession;
+class MainThreadCall;
 
 /// Takes the scene's `live_water` block as the renderer's read of the file carried it
 /// (`renderer::SceneData::live_water`; none for a scene with none, `scene_path` for the sentences)
@@ -55,8 +56,12 @@ bool live_water_load(const renderer::SceneData& scene, const std::string& scene_
 /// `options.live_water_look` (W335): the same, with `water_live.mixed.look` on, so a channel that
 /// runs into a mixed area is not drawn while the host draws its tiles
 /// (docs/experiments/water-tile-bodies.md). Both false without the capability, where every body is
-/// drawn and a live block is refused. `device` must outlive the scene's read.
-void live_water_claims(bool lifts_grid, const gfx::Device& device,
+/// drawn and a live block is refused. `device` must outlive the scene's read. **The trial uses the
+/// device's queue, so it runs on the main thread**: a read on the main thread passes no
+/// `main_thread` and the trial runs where it is asked; the window's background load passes its
+/// hand-over (main_thread_call.h), and the trial is handed to the main thread, which answers it
+/// between loading frames; a hand-over that has closed answers no, and the body is drawn baked.
+void live_water_claims(bool lifts_grid, const gfx::Device& device, MainThreadCall* main_thread,
                        renderer::SceneFileOptions& options) noexcept;
 
 /// Once for each frame the host hands over, before the `submit_frame` (or the capture) that draws

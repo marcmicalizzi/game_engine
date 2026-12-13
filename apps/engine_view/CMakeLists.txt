@@ -63,6 +63,8 @@ list(APPEND _view_tests tests/camera_door_tests.cpp tests/listen_view_tests.cpp 
 # The flags as one table (flags.h, T243): the parser and the usage walk it, and the case walks it
 # with no GPU in every configuration (tests/flags_tests.cpp).
 list(APPEND _view_tests tests/flags_tests.cpp flags.cpp)
+# The load thread's hand-over to the main thread (main_thread_call.h, W227): no window, no GPU.
+list(APPEND _view_tests tests/main_thread_call_tests.cpp)
 # A lost device's turn (session_records.h, T212): the synthetic fly session replayed offscreen with
 # the test seam making a frame wait answer "lost"; its records, report, trace and exit code.
 list(APPEND _view_tests tests/device_lost_view_tests.cpp)

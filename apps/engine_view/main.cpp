@@ -28,6 +28,7 @@
 #include "frame_records.h"
 #include "live_water_view.h"
 #include "loading.h"
+#include "main_thread_call.h"
 #include "memory_report.h"
 #include "pacing.h"
 #include "replay_ground.h"
@@ -2434,7 +2435,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
       file_options.world = options.world;
       file_options.world_instances = options.world_instances;
       renderer::scene_file_options(request_of(options), file_options);  // `--ground-time`
-      view::live_water_claims(!desc.stream, device, file_options);  // R266, W335, W227
+      view::live_water_claims(!desc.stream, device, nullptr, file_options);  // R266, W335, W227
       ENGINE_STARTUP_STAGE_DETAIL("scene file", options.scene);
       if (!renderer::read_scene_file(options.scene, file_options, desc, error)) {
         exit_code = fail("scene", error);
@@ -3625,6 +3626,7 @@ struct WindowLoad {
   i32 focus = 0;  // the last focus change while loading: 1 gained, -1 lost
   bool failed = false;
   std::string error;
+  view::MainThreadCall calls;  // W227: the load thread's questions for the device's thread
 
   static void pump_fn(void* self) { static_cast<WindowLoad*>(self)->pump(); }
 
@@ -3699,14 +3701,16 @@ struct WindowLoad {
     bool ok = false;
     const i64 start = time::monotonic_ns();
     in_job = true;
+    calls.open();  // W227: the work's questions for the device's thread, answered between frames
     std::thread job([&] {
       ok = work();
       done.store(true, std::memory_order_release);
     });
     while (!done.load(std::memory_order_acquire)) {
       pump();
-      std::this_thread::sleep_for(std::chrono::nanoseconds(k_loading_poll_ns));
+      if (!calls.serve()) std::this_thread::sleep_for(std::chrono::nanoseconds(k_loading_poll_ns));
     }
+    calls.close();  // nothing can ask now: the work is done
     job.join();
     in_job = false;
     job_ns += time::monotonic_ns() - start;
@@ -4802,7 +4806,8 @@ int run_view(int argc, char** argv) {
     renderer::SceneDesc desc;
     // **The load's CPU stages, on the load thread** (WindowLoad::run): the scene file, the clips,
     // the meshes, the settings against them and the ground's first layout. Nothing here touches the
-    // window or the device's queue; a failure says why and the session ends as it always did.
+    // window or the device's queue (a live domain's trial is asked of the main thread through
+    // `load.calls`, W227); a failure says why and the session ends as it always did.
     const auto load_cpu = [&]() -> bool {
       if (options.test_slow_load_ms != 0) {
         ENGINE_STARTUP_STAGE("test slow load");
@@ -4825,7 +4830,8 @@ int run_view(int argc, char** argv) {
         file_options.world = options.world;
         file_options.world_instances = options.world_instances;
         renderer::scene_file_options(request_of(options), file_options);  // `--ground-time`
-        view::live_water_claims(!desc.stream, device, file_options);  // R266, W335, W227
+        view::live_water_claims(!desc.stream, device, options.load_on_main ? nullptr : &load.calls,
+                                file_options);  // R266, W335, W227: asked on the main thread
         if (!renderer::read_scene_file(options.scene, file_options, desc, error)) {
           exit_code = fail("scene", error);
           return false;

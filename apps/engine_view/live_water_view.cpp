@@ -1,6 +1,7 @@
 #include "live_water_view.h"
 
 #include "fly_camera.h"
+#include "main_thread_call.h"
 #include "walk.h"
 
 #include <core/json/json.h>
@@ -800,18 +801,39 @@ JsonValue look_summary(const State& s) {
 
 // W227 (water_live.md, "Beside baked water"; ADR-0081 decision 12): the reader's question before
 // it claims a start body, answered by making the domain's step on this run's device and letting it
-// go. A refusal's sentence is the one `live_water_load` then prints and the summary carries.
+// go. A refusal's sentence is the one `live_water_load` then prints and the summary carries. The
+// step's making submits to the device's queue and waits, so it runs on the main thread: here when
+// the read runs there, else handed over (`main`, the window's load; main_thread_call.h).
+struct TrialHost {
+  const gfx::Device* device = nullptr;
+  MainThreadCall* main = nullptr;
+};
+TrialHost g_trial_host;  // set by `live_water_claims` before the read that asks it
+
+struct TrialAsk {
+  const gfx::Device* device;
+  const scene::LiveWater* area;
+};
+
+bool trial_on_this_thread(void* context, std::string& why) {
+  const TrialAsk& ask = *static_cast<const TrialAsk*>(context);
+  return water_live::try_live_step(*ask.device, *ask.area, water_live::LiveOptions{}, &why);
+}
+
 bool try_domain(const void* context, const scene::LiveWater& area, std::string& why) {
-  const gfx::Device& device = *static_cast<const gfx::Device*>(context);
-  return water_live::try_live_step(device, area, water_live::LiveOptions{}, &why);
+  const TrialHost& host = *static_cast<const TrialHost*>(context);
+  TrialAsk ask{host.device, &area};  // lives until the answer: `ask` waits for it
+  if (host.main == nullptr) return trial_on_this_thread(&ask, why);
+  return host.main->ask(&trial_on_this_thread, &ask, why);
 }
 
 }  // namespace
-void live_water_claims(bool lifts_grid, const gfx::Device& device,
+void live_water_claims(bool lifts_grid, const gfx::Device& device, MainThreadCall* main_thread,
                        renderer::SceneFileOptions& options) noexcept {
   options.live_water = lifts_grid;
-  // W227: asked by the reader only where it would claim a start body.
-  options.live_water_trial = {lifts_grid ? &try_domain : nullptr, &device};
+  // W227: asked by the reader only where it would claim a start body, on the main thread.
+  g_trial_host = TrialHost{&device, main_thread};
+  options.live_water_trial = {lifts_grid ? &try_domain : nullptr, &g_trial_host};
   g_look_claimed = lifts_grid && g_look.get();  // W335: read once; the load follows it
   options.live_water_look = g_look_claimed;
 }
@@ -1464,7 +1486,8 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
   return true;
 }
 
-void live_water_claims(bool, const gfx::Device&, renderer::SceneFileOptions& options) noexcept {
+void live_water_claims(bool, const gfx::Device&, MainThreadCall*,
+                       renderer::SceneFileOptions& options) noexcept {
   options.live_water = false;
   options.live_water_look = false;
 }
