@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R361",
+  "reason": "R361: renderer.md says --no-lights now compiles the lamp walks out, in the lines that said it did not",
+  "date": "2026-12-12",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 1179
+  }
+}
