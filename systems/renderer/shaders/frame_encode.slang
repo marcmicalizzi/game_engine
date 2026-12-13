@@ -23,7 +23,7 @@
 
 [[vk::binding(0, 0)]] Texture2D<float4> g_textures[];
 
-// Mirrors scene_renderer.cpp's FrameEncodePush (48 bytes).
+// Mirrors scene_renderer.cpp's FrameEncodePush (56 bytes).
 struct FrameEncodePush {
   uint view_x;  // the view's rectangle's corner in the target: the dither is the view's own
   uint view_y;
@@ -38,6 +38,10 @@ struct FrameEncodePush {
   // **The eye's adaptation** (FramePassReport::exposure; renderer.md, "Exposure: the eye's
   // adaptation"): one float the picture is multiplied by before the display's curve, or 0 for none.
   uint64_t exposure;
+  // **The white balance** (R391; white_balance.h; renderer.md, "White balance"): three float4 rows,
+  // the 3x3 in linear Rec. 709 from the scene's white to the display's, applied after the exposure
+  // and before the curve (so the UI, composited after the curve, is never balanced), or 0 for none.
+  uint64_t white;
 };
 
 static const uint k_no_ui = 0xFFFFFFFFu;
@@ -88,6 +92,10 @@ float4 fs_encode(EncodeOut in) : SV_Target {
   const uint2 pixel = uint2(in.position.xy);
   float4 value = g_textures[g_push.texture].Load(int3(int2(pixel), 0));
   if (g_push.exposure != 0) value.rgb *= ((float*)g_push.exposure)[0];
+  if (g_push.white != 0) {
+    float4* m = (float4*)g_push.white;
+    value.rgb = float3(dot(m[0].xyz, value.rgb), dot(m[1].xyz, value.rgb), dot(m[2].xyz, value.rgb));
+  }
   DisplayTarget target;
   target.encoding = g_push.encoding;
   target.steps = display_word_steps(g_push.steps);

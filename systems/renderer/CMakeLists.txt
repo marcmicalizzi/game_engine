@@ -45,6 +45,8 @@ engine_module(NAME renderer LAYER systems
           src/scene_ground_plan.cpp src/sway_forms.cpp src/source_images.cpp
           src/resolve_classes.cpp src/early_pipelines.cpp src/temporal_change.cpp src/texture_feedback.cpp
           src/exposure_pass.cpp
+          # R391: the white balance, a frame pass under renderer.display.white.
+          src/white_balance_pass.cpp
           # R377: a scene's pipelines as one list, the resolve chosen once (scene_pipeline_list.h).
           src/scene_pipeline_list.cpp
           # R252: the frame steps' registration, call and commit (frame_step.h, ADR-0081).
@@ -56,7 +58,7 @@ engine_module(NAME renderer LAYER systems
 # feedback (R172), which includes material.slang the same way; the eye's adaptation (R168), which
 # includes sky.slang for the sky's blocks.
 engine_shaders(NAME renderer SOURCES shaders/frame_encode.slang shaders/accumulate.slang
-               shaders/texture_feedback.slang shaders/exposure.slang)
+               shaders/texture_feedback.slang shaders/exposure.slang shaders/white_balance.slang)
 if(TARGET engine_shaders_renderer)
   target_link_libraries(engine_renderer PRIVATE engine_shaders_renderer)
 endif()
@@ -240,7 +242,9 @@ if(TARGET engine::sky)
        # erg's sky at its slowest hours in float, 8- and 10-bit targets, measured along its lines.
        tests/banding_tests.cpp
        # R168: the eye's adaptation walked from noon into a room with one door and out again.
-       tests/exposure_tests.cpp)
+       tests/exposure_tests.cpp
+       # R391: the white balance, off, declared and from the sky.
+       tests/white_balance_tests.cpp)
 endif()
 # Five CTest tests over the one executable (renderer.1 to renderer.5, the files dealt by
 # cmake/test-costs.txt's seconds and the rest by name): the whole suite outgrew one test's GPU work

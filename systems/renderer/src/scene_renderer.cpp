@@ -67,6 +67,7 @@
 #include <shaders/tlas_references.spv.h>
 #include <shaders/vertex_expand.spv.h>
 #include <texture_feedback.h>
+#include <white_balance_pass.h>
 
 namespace engine::renderer {
 
@@ -1440,6 +1441,17 @@ bool SceneRenderer::create_motion(std::string* error) {
       return false;
     }
   }
+  // **White balance** (white_balance_pass.h; renderer.md, "White balance"; R391): a frame pass of
+  // the renderer's own under `renderer.display.white`, and nothing at all when it is off.
+  if (resolved_.white != gfx::DisplayWhite::Off) {
+    white_balance_ = new WhiteBalancePass;
+    if (!white_balance_->create(*device_, *scene_, shaders_, desc_.frames_in_flight,
+                                resolved_.white, resolved_.white_degree, sky_.active(), error) ||
+        !add_frame_pass(FramePassStage::Exposure, &WhiteBalancePass::record_thunk, white_balance_,
+                        "white balance", error)) {
+      return false;
+    }
+  }
   // The texture feedback (texture_feedback.h; texture.md, "Levels resident by what the frame
   // samples"): a measurement, a frame pass of its own, only when the tunable names a file.
   if (const std::string feedback = TextureFeedback::path_wanted(); !feedback.empty()) {
@@ -1514,6 +1526,13 @@ bool SceneRenderer::exposure_state(ExposureState& out) {
   if (exposure_ == nullptr) return false;
   frames_.wait_idle();
   out = exposure_->latest();
+  return true;
+}
+
+bool SceneRenderer::white_balance_state(WhiteBalanceBlock& out) {
+  if (white_balance_ == nullptr) return false;
+  frames_.wait_idle();
+  out = white_balance_->latest();
   return true;
 }
 
@@ -2085,6 +2104,11 @@ void SceneRenderer::destroy() noexcept {
     delete exposure_;
     exposure_ = nullptr;
   }
+  if (white_balance_ != nullptr) {
+    white_balance_->destroy();
+    delete white_balance_;
+    white_balance_ = nullptr;
+  }
   if (texture_feedback_ != nullptr) {
     texture_feedback_->destroy();
     delete texture_feedback_;
@@ -2496,6 +2520,7 @@ Vector<ScenePipeline> SceneRenderer::pipeline_list() const {
   options.class_fold = resolve_class_fold_tunable();
   options.frame_passes = linear_wanted();
   options.exposure = exposure_options_from_tunables().adapt || facts.sky_adapted;
+  options.white_sky = resolved_.white == gfx::DisplayWhite::Sky && facts.sky;
   options.texture_feedback = !TextureFeedback::path_wanted().empty();
   u32 first = 0;
   u32 count = 0;
@@ -7657,8 +7682,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     u32 ui_texture = ~u32{0};  // the overlay's UI layer, or none
     u32 pad = 0;
     u64 exposure = 0;  // the eye's adaptation's scale (FramePassReport::exposure), or none
+    u64 white = 0;     // the white balance's rows (FramePassReport::white, R391), or none
   };
-  static_assert(sizeof(FrameEncodePush) == 48, "frame_encode.slang's FrameEncodePush");
+  static_assert(sizeof(FrameEncodePush) == 56, "frame_encode.slang's FrameEncodePush");
   FrameEncodePush encode_push[k_max_views];
   for (u32 v = 0; v < views && (frame_passes_on || texture_residency_ != nullptr); ++v) {
     const View& view = views_[v];
@@ -7751,6 +7777,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
       push.peak_nits = levels.peak_nits;
       if (ui_layer_on) push.ui_texture = ui_layer_slot_;
       push.exposure = pass_report.exposure_address;
+      push.white = pass_report.white_address;
     }
     if (exposure_ != nullptr) stats_.exposure = exposure_->reported();
     // **The overlay into its UI layer** (overlay.h, an HDR frame's): cleared to nothing, drawn with
@@ -7785,6 +7812,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
           b.read(rg_linear, gfx::Access::SampledRead);
           if (ui_layer_on) b.read(rg_ui, gfx::Access::SampledRead);
           if (pass_report.exposure.valid()) b.read(pass_report.exposure, gfx::Access::FragmentRead);
+          if (pass_report.white.valid()) b.read(pass_report.white, gfx::Access::FragmentRead);
         },
         [&](gfx::CommandList cb, gfx::RenderGraph&) {
           cb.bind_pipeline(gfx::BindPoint::Graphics, pipelines.encode);
