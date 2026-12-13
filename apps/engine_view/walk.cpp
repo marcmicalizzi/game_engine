@@ -351,7 +351,8 @@ bool walk_params_from_json(const JsonValue& value, WalkParams& out, std::string*
   if (!value.is_object()) return fail("not an object");
   u32 version = 0;
   if (!read_u32(value, "version", version)) return fail("no version");
-  // One version: a walk from before the doors is refused (walk.h, `k_walk_version` 3).
+  // One version: a walk from before the floor under the water is refused (walk.h, `k_walk_version`
+  // 4), and one from before the doors with it.
   if (version != k_walk_version) {
     return fail("recorded with walk integration version " + std::to_string(version) +
                 ", and this engine-view walks version " + std::to_string(k_walk_version) +

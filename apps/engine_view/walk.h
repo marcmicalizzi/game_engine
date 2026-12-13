@@ -66,7 +66,11 @@ namespace engine::view {
 // a ring change), a house's leaf is no longer part of its static proxy, and the interact (E)
 // opens the door in front. A version 2 or 1 walk over props or houses would go somewhere else
 // under these rules, so both are refused, as every other version is.
-inline constexpr u32 k_walk_version = 3;
+// **4** (2026-12-13, W307): the water is measured to what the feet stand over (`WadeFloor`). A
+// version 3 walk would wade elsewhere over a mesh, a placement, a prop or a door in a body on a
+// terrain, on a scene with no terrain that has water (version 3 did not ask there), and wherever
+// the chest's look a quarter metre ahead met a submerged mesh; so version 3 is refused too.
+inline constexpr u32 k_walk_version = 4;
 
 // The walker's numbers: the session header's `walk` block, read from the `view.walk.*` and
 // `walk.collision.*` tunables when a live session starts, so a replay walks with the recording's.

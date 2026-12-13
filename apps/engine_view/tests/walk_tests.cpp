@@ -279,10 +279,11 @@ TEST_CASE("walk: a session header's walk block reads back, and another walk vers
   future.set("walk", std::move(walk));
   CHECK_FALSE(view::session_from_json(future, back, &error));
   CHECK(error.find("walk integration version") != std::string::npos);
-  // So is one recorded before the doors (S91, walk version 3): a mesh prop's body twelve ticks
-  // after it appears, declared doors as kinematic bodies, E opening them. Version 2 walked a
-  // house's leaf as part of its wall and a prop's body at once, and version 1 before it.
-  for (const u64 before_doors : {u64{2}, u64{1}}) {
+  // So is one recorded before the water was measured to the floor stood on (W307, walk version 4),
+  // and one before the doors (S91, version 3): a mesh prop's body twelve ticks after it appears,
+  // declared doors as kinematic bodies, E opening them. Version 2 walked a house's leaf as part of
+  // its wall and a prop's body at once, and version 1 before it.
+  for (const u64 before_doors : {u64{3}, u64{2}, u64{1}}) {
     CAPTURE(before_doors);
     JsonValue past = json;
     JsonValue old_walk = *past.find("walk");
