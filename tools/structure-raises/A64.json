@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "A64",
+  "reason": "A64: protocol.md gains the ledger archive's paragraph (the thresholds, the archive first, the reserved ids, the read-only lists), and apps.md names the one bool the two lists take",
+  "date": "2026-12-12",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/apps.md": 95,
+    "page:docs/subsystems/protocol.md": 3552
+  }
+}
