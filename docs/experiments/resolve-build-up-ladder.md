@@ -175,3 +175,25 @@ What each outcome would mean:
 - R325's two rungs against the whole say what R380's pass returns. The prediction is under a tenth of the 91 s.
 - The two pairs without statistics settle the 95 s. Within a tenth, the ladder's seconds stand as read here. Three times quicker, every creation read with statistics on is that much long, this section's fit included.
 - Each point's measured seconds against the fit with its measured binary: within 15 %, the fit stands; otherwise it is fitted again with the new points.
+
+### The village half, flown 2026-12-12
+
+The chain above flew on Saturday 2026-12-12 from 05:53:17 to 06:18:43, on batch 91's gated binary (`155a1718c`; the tree's root at `5290759e5`, whose later commits are a ceilings fold and a test-cost table). It flew the village and stopped at `wind-street`'s first flight (below). Every creation was cold, with 14 to 44 cold creations beside each one but the warm-up's. The machine: 27.0 to 27.4 GB free physical; others' CPU at each start 1 to 15 % (V-bounce's 43 %), its sampled median during each flight 5 to 13 %; the card's use median 0 %; no flight recorded the machine as loaded. B is the fragment binary the driver reports, in bytes; every village module handed to the driver was 1,298,208 bytes of SPIR-V. "Expected" is the chain's own prediction; "the fit" is the refit below.
+
+| Flight (word) | B, bytes | Registers | Seconds | Beside it (cold) | Expected | Ratio | The fit |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| V-ddc, the warm-up, no point (123111) | 141440 | 89 | 2.89 | 0 | 2.4 | 1.19 | |
+| V-floor (123111) | 141440 | 89 | 3.06 | 14 | 2.4 | 1.26 | 2.86 |
+| V-sky (57575) | 155008 | 96 | 3.09 | 16 | 2.5 | 1.22 | 3.02 |
+| V-sun (123110) | 167296 | 96 | 3.30 | 17 | 2.5 | 1.30 | 3.18 |
+| V-bounce (90343) | 213760 | 96 | 3.63 | 19 | 3.2 | 1.12 | 3.79 |
+| V-tex (123079) | 230144 | 128 | 3.64 | 19 | 3.5 | 1.04 | 4.01 |
+| V-noground (8192) | 378752 | 128 | 5.68 | 37 | 5.6 | 1.02 | 6.36 |
+| V-ground (114887) | 749696 | 168 | 14.41 | 37 | 13.9 | 1.04 | 13.86 |
+| V-whole (0) | 891136 | 168 | 18.45 | 44 | 17.2 | 1.07 | 17.19 |
+| V-whole-ns, statistics off (0) | (not reported) | | 18.31 | 44 | 17.2 | 1.06 | |
+
+- **The fit stands.** Fitted again with the eight statistics-on village points added to R373's eighteen: t = 1.139 · S^1.50 + 18.22 · B^1.40 seconds, rms relative error 7.3 %, against this page's 1.15 / 18.3 and 7.4 %. Every new point is within 15 % of it; the largest miss is V-noground, 5.68 s measured against 6.36 s.
+- **The statistics change nothing** on the village: the whole read 18.45 s with them and 18.31 s without. `wind-street`'s pair is owed.
+- **Against the outcomes above:** the one-term rungs read 3.06 to 3.64 s, everything but the ground 5.68 s, and the ground's rung 14.41 s.
+- **Why `wind-street` was not flown.** Its warm-up (W-ddc: B 141952 bytes, 89 registers, 13.66 s against 12.2 expected, 37 cold beside it) created two cold water pipelines where R373's `A-w-c1` made one: `rt_water_stochastic` (5,023,456 bytes of SPIR-V, 13658 ms) and `rt_water` (4,632,152 bytes, 10807 ms). The chain's guard on the variant ended it there, as written, rather than measure a different program. So the eleven `wind-street` flights (W-floor to W-whole-ns) are owed, and before they fly, which of the two water variants is the scene's one draw has to be decided.
