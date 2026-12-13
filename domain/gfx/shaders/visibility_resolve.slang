@@ -1132,9 +1132,16 @@ float3 water_pixel_volume(ResolveParams* params, SceneGeometry geo, InstanceDesc
     reflected = params->sky.rgb;
   }
   ambient = water_scene_ambient(params, s, s.normal, ambient);  // W161
+  // The water's own top, reflection and glitter, weighs `water_radiance_volume`'s shore fade of
+  // this distance from the edge: the pixel's own under water, where the weight is `top`, and none
+  // on a bared bottom, which is filmed ground in air whatever its distance from the mesh's edge.
+  const float edge_top = under_water ? edge : 0.0;
+  const float reflect_w = w.shore > 0.0 ? clamp(edge_top / w.shore, 0.0, 1.0) : 1.0;
 #ifdef RESOLVE_RAY_SHADOWS
-  // R129: the scene, or the sky
-  reflected = water_reflection(params, s, r, ray_bias, reflected, true);
+  // R129: the scene, or the sky. Not traced where that weight is nothing (W164), so a bared pixel
+  // traces the film's mirror alone, as the filmed ground beside the mesh does, and a pixel of the
+  // fade traces both.
+  if (reflect_w > 0.0) reflected = water_reflection(params, s, r, ray_bias, reflected, true);
 #endif
   float3 under = water_volume(o, path, n_b, albedo, params->sun.xyz, sun, sun_surface,
                               sun_bottom, ambient, top);
@@ -1143,7 +1150,7 @@ float3 water_pixel_volume(ResolveParams* params, SceneGeometry geo, InstanceDesc
   under = water_refraction(params, geo, o, path, s, local, has_map, map, sun, sun_surface, ambient,
                            ray_bias, under);
 #endif
-  float3 radiance = water_radiance_volume(w, n, view, float2(edge, s.uv.y), params->sun.xyz,
+  float3 radiance = water_radiance_volume(w, n, view, float2(edge_top, s.uv.y), params->sun.xyz,
                                          sun * sun_surface, reflected, under);
   // The film's mirror in the share the tier draws no top (W164): whole on a bared bottom, as on the
   // filmed ground beside the mesh, and handing over to the water's own reflection as the shore's

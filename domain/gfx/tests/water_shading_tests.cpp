@@ -1491,14 +1491,23 @@ TEST_CASE("material resolve: a live body is shaded by its lifted surface's depth
 }
 
 // **The bared bed in the sun** (W164; water.md, "One count of the top"): the same body under a sun
-// of 3 at 20 degrees, where the bared bed (no depth, a whole film: the live arm's wetness) is lit
-// at a third of the range — filmed ground in air, its albedo carrying the way out at the bed's
-// normal and the diffuse way in, the sun's beam its own (1 - F(sun)) over (1 - r_e) — and the film
-// fades to it over its last 3 cm. Held to the same 2 of 255. The bared bed's view way out is 1.049
-// of the factor seen from straight above, about 4 codes there, so a bared bottom drawn with the
-// factor's own top goes red here; the sun's way in at 20 degrees is 0.92 of the diffuse one.
+// of 15 at 20 degrees, where the bared bed (no depth, a whole film: the live arm's wetness) is
+// filmed ground in air — its albedo carrying the way out at the bed's normal and the diffuse way
+// in, the sun's beam its own (1 - F(sun)) over (1 - r_e) — and the film fades to it over its last
+// 3 cm. Held to the same 2 of 255. The codes, derived: the sand's red 0.55 wet is 0.55 x 0.6642
+// (Lekner and Dorf) x 1.049 (the film's top seen from straight above) = 0.383, lit by
+// 15 x 0.859 (1 - F at sin 20 degrees) x 0.342 / 0.934 / pi = 1.501, so 0.575 linear, code 198
+// through `display`'s 2.2 power (green 0.443, code 176; blue 0.292, code 146). A bared bottom
+// drawn with the factor's own top is 1 / 1.049 of that, a code times 1 - 1.049^(-1 / 2.2) =
+// 0.0215: 4.3 codes in red, 3.8 in green, 3.1 in blue, so the case goes red on it at twice its
+// bound in red. Nothing clips, which is what bounds the sun: the quad is wet throughout and its
+// brightest pixel is the bed under the deepest water, 0.55 x 0.6642 x 1.146 x 15 x 0.859 x 0.342
+// / pi = 0.59 linear before 8 cm of clear water dims it and adds its own scattered light (the
+// fade between is flat, so no film pixel is brighter); the sky is black, so the mirrors add
+// nothing, and the water's glint, 35 degrees off a near-level normal at roughness 0.1, adds
+// under 1e-3.
 TEST_CASE("material resolve: a live body's bared bed is filmed ground in the sun") {
-  check_live_body(3.0, true);
+  check_live_body(15.0, true);
 }
 
 // ---- S100 stage B, on the CPU: the wind's sea, the lee and the shallows -------------------------

@@ -95,7 +95,8 @@ inline double bed(double wet_full, double top_share, double cos_view) {
 // `wet_ground_albedo` at saturation 1 and a whole film.
 inline double bed_of_dry(double a, double top_share, double cos_view) {
   return bed(albedo(a, 1.0, 0.5, 1.0), top_share, cos_view);
-}inline double roughness(double r, double s, double f) {
+}
+inline double roughness(double r, double s, double f) {
   const double sat = saturate(s);
   const double damp = r * lerp(1.0, k_damp_roughness, sat);
   return lerp(damp, std::min(damp, k_film_roughness), film(sat, f));
