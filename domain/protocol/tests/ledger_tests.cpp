@@ -934,7 +934,7 @@ TEST_CASE("ledger: finished work moves to the archive, keeps its ids, and a list
   // With `archive`, every task in the ledger's order: 9000 (changed at 1,000), 1 to 300, then the
   // two changed since.
   const std::vector<i64> all = ids(at(h.ok("task.list", with_archive), "tasks"));
-  REQUIRE(all.size() == 302);
+  REQUIRE(all.size() == 303);
   CHECK(all[0] == 9000);
   CHECK(all[1] == 1);
   CHECK(all[300] == 300);
