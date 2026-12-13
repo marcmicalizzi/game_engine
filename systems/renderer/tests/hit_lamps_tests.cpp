@@ -9,7 +9,8 @@
 // cache holds once it settles.
 // Then the bytes: a scene with no lamp, and the cascaded maps (a device with no ray queries), the
 // same at every value; and with the switch off the resolve's and the bounce's pipelines are the
-// ones made without the bit.
+// ones made without the bit, as they are with the scene's lights out (R361), whose prediction off
+// any device sets neither the bit nor the shadow rays' cap.
 
 #include "test_device.h"
 
@@ -20,6 +21,7 @@
 #include <foundation/io/vfs.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/capture.h>
+#include <systems/renderer/early_pipelines.h>
 #include <systems/renderer/fire.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
@@ -226,7 +228,7 @@ struct Rig {
 
   bool build(const gfx::Device& device, const std::string& room, ShadowMode shadows,
              const FireDesc* lamp, bool stand_in_lights = false,
-             const FireDesc* second_lamp = nullptr) {
+             const FireDesc* second_lamp = nullptr, bool scene_lights = true) {
     SceneDesc desc;
     desc.meshes.push_back(room);
     desc.cache = false;
@@ -236,6 +238,7 @@ struct Rig {
     RenderSettings settings;
     settings.shadows = shadows;
     settings.lights = stand_in_lights;
+    settings.scene_lights = scene_lights;  // off: `--no-lights` (R361)
     settings.dither = false;
     resolve_settings(settings, device.features(), &data, resolved);
     const RenderAvailability availability = check_availability(resolved, device.features());
@@ -1069,36 +1072,45 @@ TEST_CASE(
   REQUIRE(write_mirror_room(dir, true, room));
   const FireDesc lamp = point_lamp(k_mirror_lamp, 3.0f);
   const ScopedTunable mode("renderer.gi.mode", "bounce");
-  // Three renderers of one device: the lamp's room off; the room with no lamp at unshadowed, whose
+  // Four renderers of one device: the lamp's room off; the room with no lamp at unshadowed, whose
   // pipelines are made without the bit (no lamp to light a hit) and are the tree's without R347;
-  // and the lamp's room at unshadowed, with the bit.
+  // the lamp's room at unshadowed, with the bit; and (R361) the lamp's room at shadowed with the
+  // scene's lights out (`scene_lights` off, engine-view's `--no-lights`), whose light array holds no
+  // lamp, so the bit is not set and the pipelines are the base's again.
   struct Made {
     const char* value;
     bool lamp;
+    bool lit;
     size_t from = 0;
-  } made[] = {{"off", true, 0}, {"unshadowed", false, 0}, {"unshadowed", true, 0}};
+  } made[] = {{"off", true, true, 0},
+              {"unshadowed", false, true, 0},
+              {"unshadowed", true, true, 0},
+              {"shadowed", true, false, 0}};
   Vector<gfx::PipelineCreation> creations;
   for (Made& m : made) {
     gfx::pipeline_creations(device, creations);
     m.from = creations.size();
     const ScopedTunable hits("renderer.lights.hits", m.value);
     Rig rig;
-    if (!rig.build(device, room, ShadowMode::RayTraced, m.lamp ? &lamp : nullptr)) {
+    if (!rig.build(device, room, ShadowMode::RayTraced, m.lamp ? &lamp : nullptr, false, nullptr,
+                   m.lit)) {
       REQUIRE_MESSAGE(rig.error.rfind("unavailable", 0) == 0, rig.error);
       MESSAGE("skipped: " << rig.error);
       return;
     }
     const bool bit = (rig.renderer.resolve_diagnose() & gfx::k_resolve_diagnose_hit_lamps) != 0u;
-    CHECK(bit == (m.lamp && std::string(m.value) != "off"));
+    CHECK(bit == (m.lamp && m.lit && std::string(m.value) != "off"));
   }
   gfx::pipeline_creations(device, creations);
   for (const char* entry : {"fs_resolve", "gi_sample_main"}) {
     const Vector<gfx::PipelineStatistic>* off = statistics_of(creations, made[0].from, entry);
     const Vector<gfx::PipelineStatistic>* base = statistics_of(creations, made[1].from, entry);
     const Vector<gfx::PipelineStatistic>* on = statistics_of(creations, made[2].from, entry);
+    const Vector<gfx::PipelineStatistic>* out = statistics_of(creations, made[3].from, entry);
     REQUIRE_MESSAGE(off != nullptr, entry);
     REQUIRE_MESSAGE(base != nullptr, entry);
     REQUIRE_MESSAGE(on != nullptr, entry);
+    REQUIRE_MESSAGE(out != nullptr, entry);
     if (off->empty()) {
       MESSAGE(
           "the driver reports no statistics (no VK_KHR_pipeline_executable_properties): the "
@@ -1106,6 +1118,7 @@ TEST_CASE(
       return;
     }
     CHECK_MESSAGE(same_statistics(*off, *base), entry);
+    CHECK_MESSAGE(same_statistics(*out, *off), entry);  // R361: the lights out, the base's
     // And the bit reaches the pipeline: with it, the driver compiles more.
     CHECK_MESSAGE(!same_statistics(*on, *off), entry);
     for (const gfx::PipelineStatistic& s : *on) {
@@ -1116,5 +1129,39 @@ TEST_CASE(
         }
       }
     }
+  }
+}
+
+// R361 (renderer.md, "What a traced hit is lit by"): the hits' lamp walk and the shadow rays' cap
+// are compiled in from the lights the renderer will load, so a launch with the scene's lights out
+// (`scene_lights` off, `--no-lights`) compiles neither. Off any device, through the early compile's
+// prediction, which asks the renderer's own two functions with the same settings: seven lamps (two
+// leading lights and seven pass the default's eight rays) and, apart, one prop carrying a lamp,
+// each setting both bits lit and neither out. The GPU half is the statistics case above.
+TEST_CASE("hit lamps: a launch with the scene's lights out compiles neither lamp walk") {
+  const ScopedTunable hits("renderer.lights.hits", "shadowed");
+  const ScopedTunable rays("renderer.shadow.light_rays", "8");
+  SceneDesc lamps;
+  for (u32 k = 0; k < 7; ++k)
+    lamps.lamps.push_back(point_lamp(Vec3{static_cast<f32>(k), 2.0f, 0.0f}, 1.0f));
+  SceneDesc prop;
+  prop.props.emplace_back();
+  prop.props.back().lamp = point_lamp(Vec3{0.0f, 2.0f, 0.0f}, 1.0f);
+  for (const SceneDesc* desc : {&lamps, &prop}) {
+    ResolvedSettings resolved;
+    resolved.shadows = true;  // the traced shadows, not `direct`
+    resolved.settings.scene_lights = true;
+    const ResolveVariant lit = predict_resolve_variant(*desc, resolved, gfx::Format::R8G8B8A8Unorm);
+    CHECK(lit.light_cap);
+    CHECK((lit.diagnose & gfx::k_resolve_diagnose_hit_lamps) != 0u);
+    resolved.settings.scene_lights = false;
+    const ResolveVariant out = predict_resolve_variant(*desc, resolved, gfx::Format::R8G8B8A8Unorm);
+    CHECK_FALSE(out.light_cap);
+    CHECK((out.diagnose & gfx::k_resolve_diagnose_hit_lamps) == 0u);
+    // Everything else the variant says is the same: only the lights' reading moved.
+    ResolveVariant same = out;
+    same.light_cap = lit.light_cap;
+    same.diagnose = lit.diagnose;
+    CHECK(same == lit);
   }
 }

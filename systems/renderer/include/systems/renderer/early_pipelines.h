@@ -88,7 +88,8 @@ struct ResolveVariant {
 //     `Mesh.sampling` (T150) over a mesh no file of which is read (`apply_mesh_sampling` over plain
 //     materials). Over a mesh file, the scene's word is the worker's to apply, after its read;
 //   - light_cap: the file's fires, lamps and props (`shadow_light_cap_compiled`), which the load
-//     keeps as they are;
+//     keeps as they are, read as none under `RenderSettings::scene_lights` off (R361), as the
+//     renderer reads them; the diagnostic word's hits' lamps (R347) by the same reading;
 //   - specular: a generator's `tile_meshes_specular` under the mesh room (R234). What the mesh
 //     files' own materials declare is not read here: `EarlyPipelines`' worker reads the files
 //     (`mesh_files_to_read`, `read_mesh_declarations`) before it compiles, so the load starts at
