@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W164",
+  "reason": "W164: water.md's paragraph on what the factor counts becomes One count of the top, its own paragraph (the rule for the bed under the tier, the sheet's ground, the swash front and the bared bottom, and what porosity weighs under standing water), and the swash's bullet points at it; terrain.md's Wet ground gains the porosity clause",
+  "date": "2026-12-13",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/water.md": 566,
+    "page:docs/subsystems/terrain.md": 401
+  }
+}
