@@ -6,15 +6,19 @@
 // presents loading frames on the device's queue, and the stages that use the device's queue stay on
 // the main thread. A CPU stage that needs one answer from the device in the middle of its work (the
 // scene's read asking whether a live domain's step can be made) asks through this hand-over: the
-// load thread `ask`s and waits, the main thread `serve`s between loading frames, and the answer goes
-// back. Header-only and window-free, so its case needs neither a window nor a device.
+// load thread `ask`s and waits, the main thread `serve`s between loading frames, and the answer
+// goes back. Header-only and window-free, so its case needs neither a window nor a device.
 //
 // **No ask waits for an answer that never comes.** An `ask` made while the hand-over is not open
-// (never opened, or closed) answers no at once with `k_main_thread_closed`; `close` answers a request
-// that is waiting the same way, and refuses every later one. The window's load opens it before it
-// starts the load thread and closes it once the thread's work is done, and its main thread serves
-// it on every turn of the loop that waits for that work, so while the work can still ask, the main
-// thread is in that loop.
+// (never opened, or closed) answers no at once with `k_main_thread_closed`; `close` answers a
+// request that is waiting the same way, and refuses every later one. The window's load opens it
+// before it starts the load thread and closes it once the thread's work is done, and its main
+// thread serves it on every turn of the loop that waits for that work, so while the work can still
+// ask, the main thread is in that loop.
+//
+// **`open`, `serve` and `close` belong to one thread, the one that serves** (the main thread).
+// A `close` from another thread while `serve`'s function runs would tell the asker no while that
+// function still uses the asker's context, which the asker then lets go.
 
 #include <core/base/types.h>
 
@@ -37,8 +41,8 @@ class MainThreadCall {
     open_ = true;
   }
 
-  // On the main thread: a waiting request, if any, is refused with `k_main_thread_closed`, and so
-  // is every later one, until `open` again.
+  // On the serving thread, never another (the class comment says why): a waiting request, if any,
+  // is refused with `k_main_thread_closed`, and so is every later one, until `open` again.
   void close() {
     {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -48,8 +52,8 @@ class MainThreadCall {
     answered_.notify_all();
   }
 
-  // On the asking thread: `fn(context, why)` run on the main thread, and its answer. Waits until the
-  // main thread `serve`s it or `close`s. One request at a time: a second asker waits its turn.
+  // On the asking thread: `fn(context, why)` run on the main thread, and its answer. Waits until
+  // the main thread `serve`s it or `close`s. One request at a time: a second asker waits its turn.
   bool ask(Fn fn, void* context, std::string& why) {
     std::unique_lock<std::mutex> lock(mutex_);
     // Its turn: no request held and no answer still unread by the asker before it.
@@ -85,10 +89,17 @@ class MainThreadCall {
     const bool answer = fn(context, why);  // outside the lock: the asker is waiting, nothing races
     {
       std::lock_guard<std::mutex> lock(mutex_);
-      if (fn_ != nullptr) finish_locked(answer, why);  // unless `close` answered it meanwhile
+      if (fn_ != nullptr) finish_locked(answer, why);  // held still: `close` is this thread's
     }
     answered_.notify_all();
     return true;
+  }
+
+  // True while a request waits unserved. For a caller that must know one is waiting before it
+  // acts: the hand-over's case closes only once an ask waits, so the close meets it in every order.
+  bool pending() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return fn_ != nullptr;
   }
 
  private:

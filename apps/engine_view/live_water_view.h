@@ -51,10 +51,10 @@ bool live_water_load(const renderer::SceneData& scene, const std::string& scene_
 /// draws a scene's live domain, which is this build running it and the run lifting grid bodies
 /// (`lifts_grid`: not under `--stream`). A live block's start body is then the domain's water and
 /// the reader draws nothing baked of it, where the file has a grid body to draw the domain and
-/// `device` makes the domain's step when the reader asks (`options.live_water_trial`, W227; ADR-0081
-/// decision 12): a device that refuses it leaves the body drawn baked and the domain runs baked.
-/// `options.live_water_look` (W335): the same, with `water_live.mixed.look` on, so a channel that
-/// runs into a mixed area is not drawn while the host draws its tiles
+/// `device` makes the domain's step when the reader asks (`options.live_water_trial`, W227;
+/// ADR-0081 decision 12): a device that refuses it leaves the body drawn baked and the domain runs
+/// baked. `options.live_water_look` (W335): the same, with `water_live.mixed.look` on, so a channel
+/// that runs into a mixed area is not drawn while the host draws its tiles
 /// (docs/experiments/water-tile-bodies.md). Both false without the capability, where every body is
 /// drawn and a live block is refused. `device` must outlive the scene's read. **The trial uses the
 /// device's queue, so it runs on the main thread**: a read on the main thread passes no

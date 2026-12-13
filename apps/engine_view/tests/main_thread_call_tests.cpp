@@ -67,20 +67,26 @@ TEST_CASE("engine-view: a closed hand-over answers no with a sentence, never lea
   CHECK_FALSE(hand.ask(&run_question, &never, why));
   CHECK(why == view::k_main_thread_closed);
   CHECK(never.runs == 0u);
-  // Opened, and closed with a question asked and never served: whether the close comes before the
-  // ask or while it waits, the asker gets no and the sentence, and the question is not run.
+  // Opened, and closed while a question waits unserved: the close waits until the ask is held,
+  // so it meets a waiting request in every thread order; the asker gets no and the sentence, and
+  // the question is not run.
   hand.open();
   Question waiting;
   bool got = true;
   std::string closed_why;
   std::thread asker([&] { got = hand.ask(&run_question, &waiting, closed_why); });
+  while (!hand.pending()) std::this_thread::yield();
   hand.close();
   asker.join();
   CHECK_FALSE(got);
   CHECK(closed_why == view::k_main_thread_closed);
   CHECK(waiting.runs == 0u);
-  // Closed stays closed: a later ask answers no at once, and a serve runs nothing.
+  // Closed stays closed: a later ask answers no at once with the sentence; a serve runs nothing.
   CHECK_FALSE(hand.serve());
-  CHECK_FALSE(hand.ask(&run_question, &waiting, closed_why));
-  CHECK(waiting.runs == 0u);
+  Question later;
+  std::string later_why;
+  CHECK_FALSE(hand.ask(&run_question, &later, later_why));
+  CHECK(later_why == view::k_main_thread_closed);
+  CHECK(later.runs == 0u);
+  CHECK_FALSE(hand.pending());
 }

@@ -1,11 +1,11 @@
-// W227 (docs/subsystems/water_live.md, "Beside baked water"; ADR-0081 decision 12): the scene's read
-// asks the host whether it can run a live domain before it claims the domain's start body
+// W227 (docs/subsystems/water_live.md, "Beside baked water"; ADR-0081 decision 12): the scene's
+// read asks the host whether it can run a live domain before it claims the domain's start body
 // (`SceneFileOptions::live_water_trial`), and a host that cannot leaves the body drawn baked, its
 // sentence kept for the load to say. The host here is the case's own answer through that
 // registration point: engine-view's (which makes the domain's step on its device) is held by
-// systems/water_live/tests/live_water_trial_tests.cpp and its device file, since no valid block makes
-// this machine's device refuse a step. And the claimed body is read by the water capability as a
-// drawn one is, every body numbered by its place in the file (W227's third part). No device.
+// systems/water_live/tests/live_water_trial_tests.cpp and its device file, since no valid block
+// makes this machine's device refuse a step. And the claimed body is read by the water capability
+// as a drawn one is, every body numbered by its place in the file (W227's third part). No device.
 //
 // The scene is engine-view's claim scene (apps/engine_view/tests/live_water_claim_tests.cpp): a
 // circle pond of 4 m at the origin, a 64 x 64 grid body at 0.25 m to draw the domain, and a live

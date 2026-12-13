@@ -321,7 +321,7 @@ std::string body_file_stem(std::span<const u8> glb, std::span<const u8> map);
 // "Beside baked water"): the body a live domain starts from, which the domain draws. `open` reads
 // and checks it as every body (`read_body`, the one open body a scene), so every error names a body
 // by its place in the block; `expand` makes no mesh and no placement of it, so the meshes are the
-// other bodies' in the block's order, each placement naming its own mesh. `k_no_claimed_body`: none.
+// other bodies' in the block's order, each placement naming its mesh. `k_no_claimed_body`: none.
 inline constexpr u32 k_no_claimed_body = ~0u;
 JsonValue generator_params(std::span<const scene::WaterBody> bodies,
                            u32 claimed = k_no_claimed_body);

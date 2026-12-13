@@ -172,8 +172,8 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
   // shore record. Its description stays, for the start state; the file's `water` stays whole for
   // every reader that takes an outline from it (a ground mask region's `water_body`).
   const u32 claim = claimed_water_body(file, claimed);
-  // W227: every body goes to the generator, the claimed one named, so the capability reads and checks
-  // it as a drawn one and numbers every body by its place in the file; it makes no mesh of it.
+  // W227: every body goes to the generator, the claimed one named, so the capability reads and
+  // checks it as a drawn one and numbers every body by its place in the file; no mesh is made.
   if (claim < file.water.size()) out.live_water_start = file.water[claim];
   const u32 meshed = claim < file.water.size() ? file.water.size() - 1 : file.water.size();
   const scene_gen::GeneratorRegistry& registry = scene_gen::GeneratorRegistry::global();

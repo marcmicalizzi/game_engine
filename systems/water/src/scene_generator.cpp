@@ -2,11 +2,12 @@
 // capability"): the renderer's scene reader hands a scene's `water` block to the generator
 // named "water" (systems/renderer/src/scene_water.cpp), and `expand` makes one mesh and one
 // placement per body, in the block's order, but none of the body named `claimed` (a live domain's
-// start body, read and checked as every body is and drawn by the domain; W227). The meshes are GLB files written once, each under the
-// hash of its bytes, into the repository's derived-data root (`<repo>/ddc/water`, found from the
-// scene's directory as the renderer's cache is), or `water` beside a scene outside any checkout;
-// the renderer's derived-data cache clusters each like any mesh. Nothing else of the renderer is
-// named here, and the renderer names nothing of this capability but the generator's name.
+// start body, read and checked as every body is and drawn by the domain; W227). The meshes are GLB
+// files written once, each under the hash of its bytes, into the repository's derived-data root
+// (`<repo>/ddc/water`, found from the scene's directory as the renderer's cache is), or `water`
+// beside a scene outside any checkout; the renderer's derived-data cache clusters each like any
+// mesh. Nothing else of the renderer is named here, and the renderer names nothing of this
+// capability but the generator's name.
 #include <core/schema/json_reflect.h>
 #include <domain/geometry/cluster_file.h>
 #include <domain/scene_gen/scene_gen.h>
