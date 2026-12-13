@@ -1532,9 +1532,9 @@ struct Wading {
 
   static f32 depth(const void* self, WorldPos at, const view::WadeFloor& under) noexcept {
     const Wading& w = *static_cast<const Wading*>(self);
-    const std::span<const water::Body> bodies(w.bodies.data(), w.bodies.size());
-    return under.terrain ? water::depth_at(bodies, w.ground, at)  // the floats before W307
-                         : water::depth_over(bodies, w.ground, at, under.height_m);
+    const std::span<const water::Body> held(w.bodies.data(), w.bodies.size());
+    return under.terrain ? water::depth_at(held, w.ground, at)  // the floats before W307
+                         : water::depth_over(held, w.ground, at, under.height_m);
   }
   // **A game module's water at a point** (ABI 10, A43; water/query.h): the bodies with the depth
   // maps the reader cooked beside their meshes, and the channels' solved stations.
