@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W353",
+  "reason": "W353: the door's refusal over nothing and its case, said on the apps page",
+  "date": "2026-12-12",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/apps.md": 498
+  }
+}
