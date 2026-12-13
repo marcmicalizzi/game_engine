@@ -2602,9 +2602,10 @@ struct WorkNote @version(2) @additive(2) {
 
 /// One task of the ledger.
 struct TaskInfo @version(2) @additive(2) {
-  /// Drawn at random against the ledger's other tasks (side_file.h's `fresh_side_file_id`), never
-  /// counted: after a ledger is restored from a copy, a counter's next id would name a task
-  /// someone already knew by that number as a different one.
+  /// Drawn at random, never counted: after a ledger is restored from a copy, a counter's next id
+  /// would name a task someone already knew by that number as a different one. Drawn within 2^24
+  /// above the ledger's floor (side_file.h's `fresh_side_file_id_above`): `LedgerFile.id_high_water`
+  /// and every id the file holds, so an archived task's id is never drawn again (A64).
   id: u64 = 0
   /// What a call's `attribution.task` says while it does this work: "task/<id>". A journal entry,
   /// a lease or a transaction naming it can be found from the task, and the task from them.
@@ -2732,7 +2733,7 @@ struct SubjectState @version(1) {
 /// One review item of the ledger.
 /// Version 3: `raised_digest` and `decided_at`, the subject digests it was raised and decided at.
 struct ReviewInfo @version(3) @additive(2, 3) {
-  /// Drawn at random against the ledger's other items, as a task's is.
+  /// Drawn at random above the ledger's floor, as a task's is, from the same floor.
   id: u64 = 0
   /// What kind of check it is: data, not code. "classified content review" (plan 06 §6.10) is the
   /// one the engine names; "validation", "promotion" or a game's own are as good.
@@ -2789,7 +2790,8 @@ struct ReviewInfo @version(3) @additive(2, 3) {
 /// and gives every item revision 1. Version 3 adds the ledger's own `revision`. Version 4: its items
 /// are `ReviewInfo` 3 and their subjects `ReviewSubject` 2, whose fields are all additions; it adds
 /// no field of its own, so its step is registered (it has nothing to change), not declared additive.
-struct LedgerFile @version(4) @kind(document) @additive(3) {
+/// Version 5: `id_high_water`.
+struct LedgerFile @version(5) @kind(document) @additive(3, 5) {
   tasks: TaskInfo[]
   reviews: ReviewInfo[]
   /// Moves on every write the ledger takes (a call that changes nothing writes nothing, so it moves
@@ -2798,6 +2800,12 @@ struct LedgerFile @version(4) @kind(document) @additive(3) {
   /// ledger restored from a copy has a revision that went back (protocol.md, "The ledger's
   /// events").
   revision: u64 = 0 @since(3)
+  /// The largest id the ledger has drawn for a task or an item, or moved to its archive (A64):
+  /// raised by every draw and every step that archives, never lowered, so a new id, drawn above it
+  /// and above every id the file holds, is never one an archived entry had, and `task.create` and
+  /// `review.raise` read the live file alone (protocol.md, "The ledger's archive"). 0 in a ledger
+  /// written before it; the archive's own is unused.
+  id_high_water: u64 = 0 @since(5)
 }
 
 /// The order a ledger list answers in (protocol.md, "The ledger's lists"): by each entry's last
@@ -2850,8 +2858,8 @@ struct TaskUpdateParams @version(1) {
 }
 
 /// Parameters of `task.list`. Version 2: `tasks`, `order` and `limit`, so a reader asks for the ids
-/// an event named, or the newest fifty, without reading everything.
-struct TaskListParams @version(2) @additive(2) {
+/// an event named, or the newest fifty, without reading everything. Version 3: `archive`.
+struct TaskListParams @version(3) @additive(2, 3) {
   session: string
   /// One task by id; 0 for every task that passes the filters below.
   task: u64 = 0
@@ -2870,6 +2878,10 @@ struct TaskListParams @version(2) @additive(2) {
   order: LedgerOrder = Oldest @since(2)
   /// At most this many tasks, 1 to 1,024; 0 for every match. `more` says how many matched past it.
   limit: u32 = 0 @since(2)
+  /// Read the archive too: the Done and Dropped tasks a write moved out of the ledger into
+  /// `ledger-archive.json` beside it (protocol.md, "The ledger's archive"), listed by the same
+  /// filters and order beside the ledger's own. They are read only: no call changes one.
+  archive: bool = false @since(3)
 }
 
 /// Result of `task.list`, and of the writes, which answer the task they changed in `tasks[0]`.
@@ -2925,8 +2937,8 @@ struct ReviewCloseParams @version(3) @additive(2, 3) {
 }
 
 /// Parameters of `review.list`. Version 2: `reviews`, `order` and `limit`, as `task.list`'s.
-/// Version 3: `digest`, one item's opened detail.
-struct ReviewListParams @version(3) @additive(2, 3) {
+/// Version 3: `digest`, one item's opened detail. Version 4: `archive`.
+struct ReviewListParams @version(4) @additive(2, 3, 4) {
   session: string
   /// One item by id; 0 for every item that passes the filters below.
   review: u64 = 0
@@ -2948,6 +2960,11 @@ struct ReviewListParams @version(3) @additive(2, 3) {
   /// Only with `review`, and with no `reviews`, no `order` but the default and no `limit`, which
   /// select a list's rows; refused (1004) otherwise, since a list's rows never compute one.
   digest: bool = false @since(3)
+  /// Read the archive too: the closed items a write moved out of the ledger into
+  /// `ledger-archive.json` beside it (protocol.md, "The ledger's archive"), listed by the same
+  /// filters and order beside the ledger's own. Read only, and a list's selection: refused beside
+  /// `digest` (an archived item is decided; its detail is not opened).
+  archive: bool = false @since(4)
 }
 
 /// Result of `review.list`, and of the writes, which answer the item they changed in `reviews[0]`.

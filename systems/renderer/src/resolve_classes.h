@@ -64,15 +64,16 @@ gfx::Specialization resolve_specialization(bool foliage, bool light_cap, bool sp
 u32 resolve_diagnose_word(bool shadows) noexcept;
 gfx::Specialization resolve_diagnosed(gfx::Specialization spec, u32 diagnose) noexcept;
 // R213: whether a scene of these fires, lamps and props can light more lights than the cap
-// (`shadow_light_cap_compiled`, settings.h).
-bool scene_light_cap(std::span<const FireDesc> fires, std::span<const FireDesc> lamps,
-                     std::span<const SceneProp> props) noexcept;
-bool scene_light_cap(const SceneData& data) noexcept;
+// (`shadow_light_cap_compiled`, settings.h). R361: read from the lights the renderer will load,
+// so with `scene_lights` off (`RenderSettings::scene_lights`, `--no-lights`) as a scene of none.
+bool scene_light_cap(bool scene_lights, std::span<const FireDesc> fires,
+                     std::span<const FireDesc> lamps, std::span<const SceneProp> props) noexcept;
 // R347: `gfx::k_resolve_diagnose_hit_lamps` where a resolve made with `diagnose` (the word above,
 // zero with `direct`) traces shadows and the file names a fire or a lamp (`hit_lamps_compiled`),
-// else 0; the renderer and the early compile both ask it, with the same file.
-u32 scene_hit_lamps(bool traced, std::span<const FireDesc> fires, std::span<const FireDesc> lamps,
-                    std::span<const SceneProp> props) noexcept;
+// else 0; the renderer and the early compile both ask it, with the same file and the same
+// `scene_lights` (R361: off, nothing is lit, so no bit).
+u32 scene_hit_lamps(bool traced, bool scene_lights, std::span<const FireDesc> fires,
+                    std::span<const FireDesc> lamps, std::span<const SceneProp> props) noexcept;
 
 struct ResolveClassPlan {
   u32 classes = 0;  // gfx::ResolveClass bits the resolve draws; 0: the one fullscreen draw

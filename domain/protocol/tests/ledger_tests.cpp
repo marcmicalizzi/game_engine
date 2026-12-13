@@ -11,6 +11,7 @@
 #include <domain/protocol/policy.h>
 #include <domain/protocol/rpc.h>
 #include <domain/protocol/session.h>
+#include <domain/protocol/side_file.h>
 #include <foundation/io/roots.h>
 #include <foundation/io/vfs.h>
 #include <foundation/tunables/tunables.h>
@@ -842,6 +843,159 @@ TEST_CASE("ledger: a list answers in a stated order, to a limit, and by ids") {
   // The new task changed last, so it is the newest.
   r = h.ok("task.list", obj({{"order", JsonValue("Newest")}, {"limit", JsonValue(1)}}));
   CHECK(num(at(at(r, "tasks")[0], "id")) == num(at(at(made, "tasks")[0], "id")));
+}
+
+// A64 (protocol.md, "The ledger's archive"): finished work moves out of `ledger.json` at a write
+// and never at a read, even a read that writes a lapsed claim; nothing open moves; an id an
+// archived entry had is never drawn again, though a draw reads the live file alone (its high-water
+// mark); and a list reads the archive when asked, by its filters and order.
+TEST_CASE("ledger: finished work moves to the archive, keeps its ids, and a list reads it") {
+  test::TempDir tmp("protocol_ledger_archive");
+  const std::string dir = tmp.file("doc");
+  const std::string archive = dir + "/ledger-archive.json";
+  Host h;
+  h.open(dir, true);
+  // 300 Done tasks (ids 1 to 300, last changed at 1,000 plus the id) and one more, 9000, changed
+  // before them, so the id the archive takes is above every id left in the ledger; one open task
+  // changed before them all (1001) and one whose claim lapsed long ago (1002); 260 closed items
+  // (ids 1 to 260, the same way), closed item 9000 before them, and one open item (1001). Past 256
+  // finished of a kind, a write keeps the newest 128.
+  {
+    std::string tasks, items;
+    for (int i = 1; i <= 300; ++i) {
+      const std::string id = std::to_string(i);
+      const std::string at_ms = std::to_string(1000 + i);
+      tasks += R"({"id":)" + id + R"(,"key":"task/)" + id +
+               R"(","title":"t","status":"Done","updated_unix_ms":)" + at_ms +
+               R"(,"created_by":{"actor":"a"}},)";
+      if (i > 260) continue;
+      items += R"({"id":)" + id +
+               R"(,"kind":"validation","summary":"s","revision":2,"state":"Closed",)"
+               R"("resolution":"Accepted","closed_unix_ms":)" +
+               at_ms + R"(,"raised_by":{"actor":"a"}},)";
+    }
+    tasks += R"({"id":9000,"key":"task/9000","title":"t","status":"Done","updated_unix_ms":1000,)"
+             R"("created_by":{"actor":"a"}},)"
+             R"({"id":1001,"key":"task/1001","title":"open","updated_unix_ms":5,)"
+             R"("created_by":{"actor":"a"}},)"
+             R"({"id":1002,"key":"task/1002","title":"held","status":"Claimed","claimant":"c",)"
+             R"("claim_expires_unix_ms":1,"updated_unix_ms":6,"created_by":{"actor":"a"}})";
+    items += R"({"id":9000,"kind":"validation","summary":"s","revision":2,"state":"Closed",)"
+             R"("resolution":"Accepted","closed_unix_ms":1000,"raised_by":{"actor":"a"}},)"
+             R"({"id":1001,"kind":"validation","summary":"open","revision":1,)"
+             R"("raised_by":{"actor":"a"}})";
+    std::ofstream out(dir + "/ledger.json", std::ios::binary);
+    out << R"({"tasks":[)" << tasks << R"(],"reviews":[)" << items << "]}";
+  }
+  const auto ids = [](const JsonValue& list) {
+    std::vector<i64> out;
+    for (u32 i = 0; i < list.size(); ++i)
+      out.push_back(num(at(list[i], "id")));
+    return out;
+  };
+  const auto has = [](const std::vector<i64>& list, i64 id) {
+    return std::find(list.begin(), list.end(), id) != list.end();
+  };
+  const JsonValue brief = obj({{"brief", JsonValue(true)}});
+  const JsonValue with_archive = obj({{"brief", JsonValue(true)}, {"archive", JsonValue(true)}});
+  const JsonValue noted =
+      obj({{"task", JsonValue(u64{1001})}, {"note", JsonValue("on")}, {"attribution", who("a")}});
+
+  // A read moves nothing, however much is finished, though it writes the claim it let lapse.
+  JsonValue r = h.ok("task.list", brief);
+  CHECK(num(at(r, "lapsed")) == 1);
+  CHECK(at(r, "tasks").size() == 303);
+  CHECK_FALSE(h.vfs.exists(archive));
+
+  // The first write, a note that draws no id, moves the oldest finished, tasks 9000 and 1 to 172
+  // and items 9000 and 1 to 132, and nothing open; the ledger's high-water mark keeps 9000.
+  (void)h.task("task.update", noted);
+  REQUIRE(h.vfs.exists(archive));
+  const std::vector<i64> live = ids(at(h.ok("task.list", brief), "tasks"));
+  CHECK(live.size() == 130);  // 173 to 300 and the two not finished
+  CHECK(has(live, 1001));
+  CHECK(has(live, 1002));
+  CHECK_FALSE(has(live, 9000));
+  CHECK_FALSE(has(live, 172));
+  CHECK(has(live, 173));
+  const std::vector<i64> live_items = ids(at(h.ok("review.list", brief), "reviews"));
+  CHECK(live_items.size() == 129);  // 133 to 260 and the open one
+  CHECK(has(live_items, 1001));
+  CHECK_FALSE(has(live_items, 9000));
+  CHECK_FALSE(has(live_items, 132));
+  {
+    std::string text;
+    REQUIRE(h.vfs.read(dir + "/ledger.json", text) == io::Status::Ok);
+    JsonValue file;
+    REQUIRE(parse_json(text, file).ok);
+    CHECK(num(at(file, "id_high_water")) == 9000);
+  }
+
+  // With `archive`, every task in the ledger's order: 9000 (changed at 1,000), 1 to 300, then the
+  // two changed since.
+  const std::vector<i64> all = ids(at(h.ok("task.list", with_archive), "tasks"));
+  REQUIRE(all.size() == 303);
+  CHECK(all[0] == 9000);
+  CHECK(all[1] == 1);
+  CHECK(all[300] == 300);
+  CHECK(at(h.ok("review.list", with_archive), "reviews").size() == 262);
+  // Filters, the order and a limit hold across both files.
+  r = h.ok("task.list", obj({{"archive", JsonValue(true)},
+                             {"statuses", strings({"Done"})},
+                             {"limit", JsonValue(2)}}));
+  CHECK(ids(at(r, "tasks")) == std::vector<i64>{9000, 1});
+  CHECK(num(at(r, "more")) == 299);
+  // An archived task by id: read with `archive`, not found without, and never changed: a Done task
+  // archived is not reopened.
+  r = h.ok("task.list", obj({{"task", JsonValue(u64{5})}, {"archive", JsonValue(true)}}));
+  CHECK(ids(at(r, "tasks")) == std::vector<i64>{5});
+  CHECK(h.fails("task.list", obj({{"task", JsonValue(u64{5})}})) == codes::k_not_found);
+  CHECK(h.fails("task.update", obj({{"task", JsonValue(u64{5})},
+                                    {"status", JsonValue("Open")},
+                                    {"attribution", who("a")}})) == codes::k_not_found);
+  // An archived item is decided: its detail is not opened from the archive.
+  JsonValue error;
+  CHECK(h.fails("review.list",
+                obj({{"review", JsonValue(u64{1001})},
+                     {"digest", JsonValue(true)},
+                     {"archive", JsonValue(true)}}),
+                &error) == codes::k_invalid_argument);
+  CHECK(reason_of(error) == "detail form");
+
+  // An id an archived entry had is never drawn again, though it is above every id the ledger still
+  // holds: the draws are queued, the archived id first, for an item and then for a task.
+  detail::queue_side_file_ids_for_test(9000, 9001);
+  const JsonValue raised = h.review("review.raise", obj({{"kind", JsonValue("validation")},
+                                                         {"summary", JsonValue("s")},
+                                                         {"attribution", who("b")}}));
+  CHECK(num(at(raised, "id")) == 9001);
+  detail::queue_side_file_ids_for_test(9000, 9002);
+  const JsonValue second =
+      h.task("task.create", obj({{"title", JsonValue("second")}, {"attribution", who("b")}}));
+  CHECK(num(at(second, "id")) == 9002);
+
+  // Under its thresholds again, a write leaves the archive's bytes as they were.
+  std::string before;
+  REQUIRE(h.vfs.read(archive, before) == io::Status::Ok);
+  (void)h.task("task.update", noted);
+  std::string after;
+  REQUIRE(h.vfs.read(archive, after) == io::Status::Ok);
+  CHECK(after == before);
+
+  // A draw never reads the archive: with it unreadable, a task and an item are still made, above
+  // the floor, and only a list that asks for the archive is refused.
+  {
+    std::ofstream out(archive, std::ios::binary | std::ios::trunc);
+    out << "not a ledger";
+  }
+  const JsonValue third =
+      h.task("task.create", obj({{"title", JsonValue("third")}, {"attribution", who("b")}}));
+  CHECK(num(at(third, "id")) > 9002);
+  const JsonValue again = h.review("review.raise", obj({{"kind", JsonValue("validation")},
+                                                        {"summary", JsonValue("s")},
+                                                        {"attribution", who("b")}}));
+  CHECK(num(at(again, "id")) > num(at(third, "id")));
+  CHECK(h.fails("task.list", with_archive) == codes::k_io_error);
 }
 
 namespace {

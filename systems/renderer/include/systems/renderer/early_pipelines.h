@@ -88,7 +88,8 @@ struct ResolveVariant {
 //     `Mesh.sampling` (T150) over a mesh no file of which is read (`apply_mesh_sampling` over plain
 //     materials). Over a mesh file, the scene's word is the worker's to apply, after its read;
 //   - light_cap: the file's fires, lamps and props (`shadow_light_cap_compiled`), which the load
-//     keeps as they are;
+//     keeps as they are, read as none under `RenderSettings::scene_lights` off (R361), as the
+//     renderer reads them; the diagnostic word's hits' lamps (R347) by the same reading;
 //   - specular: a generator's `tile_meshes_specular` under the mesh room (R234). What the mesh
 //     files' own materials declare is not read here: `EarlyPipelines`' worker reads the files
 //     (`mesh_files_to_read`, `read_mesh_declarations`) before it compiles, so the load starts at
@@ -98,6 +99,20 @@ struct ResolveVariant {
 // Touches no file.
 ResolveVariant predict_resolve_variant(const SceneDesc& desc, const ResolvedSettings& resolved,
                                        gfx::Format color_format);
+
+// **What the renderer reads of the scene's lights** (R213, R347, R361): whether the shadow rays'
+// cap is compiled into the resolve, and the diagnostic word's hits' lamps bit
+// (`gfx::k_resolve_diagnose_hit_lamps`, or 0), from the lights the frame will load — the scene's
+// fires, lamps and props, or none under `RenderSettings::scene_lights` off (`--no-lights`).
+// `SceneRenderer::create` reads its loaded scene through the `SceneData` form and
+// `predict_resolve_variant` the file through the `SceneDesc` one, with the same settings, so the
+// early key agrees with the pipelines the renderer makes.
+struct SceneLightBits {
+  bool light_cap = false;
+  u32 hit_lamps = 0;
+};
+SceneLightBits scene_light_bits(const ResolvedSettings& resolved, const SceneDesc& desc) noexcept;
+SceneLightBits scene_light_bits(const ResolvedSettings& resolved, const SceneData& data) noexcept;
 
 // **What a mesh file's own materials declare that selects the resolve** (R234; renderer.md, "The
 // resolve compiles from the scene file"). One field a fact; a fact added is a field here, its lines

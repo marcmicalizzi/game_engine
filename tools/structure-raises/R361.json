@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R361",
+  "reason": "R361: renderer.md says --no-lights now compiles the lamp walks out, in the lines that said it did not; and that the renderer's create and the early compile read the scene's lights through one function, with the case off a device that holds the create's form",
+  "date": "2026-12-12",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 1470
+  }
+}

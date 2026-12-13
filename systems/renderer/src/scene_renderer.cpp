@@ -430,26 +430,60 @@ gfx::Specialization resolve_diagnosed(gfx::Specialization spec, u32 diagnose) no
   if (diagnose != 0u) spec.set(gfx::k_spec_resolve_diagnose, diagnose);  // R283
   return spec;
 }
-bool scene_light_cap(std::span<const FireDesc> fires, std::span<const FireDesc> lamps,
-                     std::span<const SceneProp> props) noexcept {
+namespace {
+// R361: what the renderer will light of the file's fires, lamps and props — all of them, or with
+// `RenderSettings::scene_lights` off (`--no-lights`) none, since the frame then adds none of them
+// to the light array (`record_frame`, "The fires").
+struct LitScene {
+  u64 fires = 0;
+  u64 lamps = 0;
   bool props_light = false;
+};
+LitScene lit_scene(bool scene_lights, std::span<const FireDesc> fires,
+                   std::span<const FireDesc> lamps, std::span<const SceneProp> props) noexcept {
+  LitScene lit;
+  if (!scene_lights) return lit;
+  lit.fires = fires.size();
+  lit.lamps = lamps.size();
   for (const SceneProp& prop : props)
-    props_light = props_light || prop.fire.has_value() || prop.lamp.has_value();
-  return shadow_light_cap_compiled(fires.size(), lamps.size(), props_light);
+    lit.props_light = lit.props_light || prop.fire.has_value() || prop.lamp.has_value();
+  return lit;
 }
-u32 scene_hit_lamps(bool traced, std::span<const FireDesc> fires, std::span<const FireDesc> lamps,
-                    std::span<const SceneProp> props) noexcept {
-  bool props_light = false;
-  for (const SceneProp& prop : props)
-    props_light = props_light || prop.fire.has_value() || prop.lamp.has_value();
-  return hit_lamps_compiled(traced, fires.size(), lamps.size(), props_light)
+}  // namespace
+
+bool scene_light_cap(bool scene_lights, std::span<const FireDesc> fires,
+                     std::span<const FireDesc> lamps, std::span<const SceneProp> props) noexcept {
+  const LitScene lit = lit_scene(scene_lights, fires, lamps, props);
+  return shadow_light_cap_compiled(lit.fires, lit.lamps, lit.props_light);
+}
+u32 scene_hit_lamps(bool traced, bool scene_lights, std::span<const FireDesc> fires,
+                    std::span<const FireDesc> lamps, std::span<const SceneProp> props) noexcept {
+  const LitScene lit = lit_scene(scene_lights, fires, lamps, props);
+  return hit_lamps_compiled(traced, lit.fires, lit.lamps, lit.props_light)
              ? gfx::k_resolve_diagnose_hit_lamps
              : 0u;
 }
-bool scene_light_cap(const SceneData& data) noexcept {
-  return scene_light_cap(std::span<const FireDesc>(data.fires.data(), data.fires.size()),
-                         std::span<const FireDesc>(data.lamps.data(), data.lamps.size()),
-                         std::span<const SceneProp>(data.props.data(), data.props.size()));
+namespace {
+SceneLightBits light_bits(const ResolvedSettings& resolved, std::span<const FireDesc> fires,
+                          std::span<const FireDesc> lamps,
+                          std::span<const SceneProp> props) noexcept {
+  const bool lit = resolved.settings.scene_lights;
+  SceneLightBits bits;
+  bits.light_cap = scene_light_cap(lit, fires, lamps, props);
+  bits.hit_lamps = scene_hit_lamps(resolved.shadows && !resolved.direct, lit, fires, lamps, props);
+  return bits;
+}
+}  // namespace
+
+SceneLightBits scene_light_bits(const ResolvedSettings& resolved, const SceneDesc& desc) noexcept {
+  return light_bits(resolved, std::span<const FireDesc>(desc.fires.data(), desc.fires.size()),
+                    std::span<const FireDesc>(desc.lamps.data(), desc.lamps.size()),
+                    std::span<const SceneProp>(desc.props.data(), desc.props.size()));
+}
+SceneLightBits scene_light_bits(const ResolvedSettings& resolved, const SceneData& data) noexcept {
+  return light_bits(resolved, std::span<const FireDesc>(data.fires.data(), data.fires.size()),
+                    std::span<const FireDesc>(data.lamps.data(), data.lamps.size()),
+                    std::span<const SceneProp>(data.props.data(), data.props.size()));
 }
 
 // **The retired set is freed on a worker** (R128; renderer.md, "A resize is swapped in, not waited
@@ -738,7 +772,11 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   scene_ = &scene;
   // The scene's fires (fire.h): its own, and the props' that a tail may place.
   fires_.reset(scene.data());
-  light_cap_ = scene_light_cap(scene.data());  // R213: the cap compiled into the resolve or not
+  // R213 and R347: the cap and the hits' lamp walk compiled into the resolve or not, from the
+  // lights the frame will load (R361), by the reading the early compile predicts
+  // (`scene_light_bits`)
+  const SceneLightBits lights_read = scene_light_bits(resolved, scene.data());
+  light_cap_ = lights_read.light_cap;
   far_forest_.reset(&scene.data().far_forest);
   frame_fires_.clear();
   frame_fires_.reserve(k_max_fires);
@@ -752,14 +790,7 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   // R283: the resolve's diagnostic word, and the sun pass wherever the resolve traces the sun's ray
   // (the rays, or the rays near and the maps far); refused, said once, where it traces none.
   resolve_diagnose_ = resolve_diagnose_of(resolved);
-  {  // R347: the lamps at a traced hit, compiled in only where a hit can meet one
-    const SceneData& data = scene.data();
-    resolve_diagnose_ |=
-        scene_hit_lamps(resolved.shadows && !resolved.direct,
-                        std::span<const FireDesc>(data.fires.data(), data.fires.size()),
-                        std::span<const FireDesc>(data.lamps.data(), data.lamps.size()),
-                        std::span<const SceneProp>(data.props.data(), data.props.size()));
-  }
+  resolve_diagnose_ |= lights_read.hit_lamps;  // R347: only where a traced hit can meet a lamp
   if (sun_pass_tunable() && (resolve_diagnose_ & gfx::k_resolve_diagnose_sun_pass) == 0u) {
     ENGINE_LOG_INFO(log_renderer, "sun pass refused: this resolve traces no sun ray",
                     log::field("shadows", resolved.shadows), log::field("direct", resolved.direct));
