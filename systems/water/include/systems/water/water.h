@@ -315,7 +315,15 @@ std::string body_file_stem(std::span<const u8> glb, std::span<const u8> map);
 // sentence). Its `expand` makes one mesh and one placement per body, in the block's order — mesh k
 // and instance k are body k, which is the contract the renderer's reader names a body's material by
 // — the instance at the body's centre and level, unrotated.
-JsonValue generator_params(std::span<const scene::WaterBody> bodies);
+//
+// **A claimed body** (`claimed`, its index in `bodies`, as `"claimed"`; W227, water_live.md,
+// "Beside baked water"): the body a live domain starts from, which the domain draws. `open` reads
+// and checks it as every body (`read_body`, the one open body a scene), so every error names a body
+// by its place in the block; `expand` makes no mesh and no placement of it, so the meshes are the
+// other bodies' in the block's order, each placement naming its own mesh. `k_no_claimed_body`: none.
+inline constexpr u32 k_no_claimed_body = ~0u;
+JsonValue generator_params(std::span<const scene::WaterBody> bodies,
+                           u32 claimed = k_no_claimed_body);
 
 // A sine and cosine in f64 from + - * / alone (a range reduction and a polynomial), so the circle's
 // points are the same bits on every toolchain; within 1e-15 of the true values.

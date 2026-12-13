@@ -127,4 +127,36 @@ TEST_CASE("water: a read whose host cannot run the live domain draws its start b
   CHECK(no_grid.live_water_refused.empty());
 }
 
+TEST_CASE("water: a claimed body is read as a drawn one, and the bodies after it keep the index") {
+  const test::TempDir tmp("water_live_claim_index");
+  std::string error;
+  // The claimed pond with a radius the capability refuses: the read is refused as it would be for
+  // the same body drawn baked, naming it by its place in the file, 0.
+  SceneDesc bad_pond;
+  CHECK_FALSE(read(tmp, claim_scene(true, "-1", ""), nullptr, bad_pond, error));
+  MESSAGE(error);
+  CHECK(error.find(": water 0: ") != std::string::npos);
+  CHECK(error.find("radius_m") != std::string::npos);
+  // A refused body after the claimed one is named by the file's index, 2, not by its place in the
+  // list the claimed body was taken out of (1, as it was until W227).
+  const std::string puddle =
+      R"({"name": "puddle", "level_m": 0.1, "shape": {"circle": {"center": [12, 0, 12], )"
+      R"("radius_m": -1}}})";
+  SceneDesc bad_puddle;
+  error.clear();
+  CHECK_FALSE(read(tmp, claim_scene(true, "4", puddle), nullptr, bad_puddle, error));
+  MESSAGE(error);
+  CHECK(error.find(": water 2: ") != std::string::npos);
+  CHECK(error.find(": water 1: ") == std::string::npos);
+  // The claimed pond read well and the puddle as well: the pond makes no mesh, the other two do.
+  const std::string good_puddle =
+      R"({"name": "puddle", "level_m": 0.1, "shape": {"circle": {"center": [12, 0, 12], )"
+      R"("radius_m": 2}}})";
+  SceneDesc read_well;
+  REQUIRE_MESSAGE(read(tmp, claim_scene(true, "4", good_puddle), nullptr, read_well, error), error);
+  CHECK(drawn(read_well, "pond") == 0u);
+  CHECK(drawn(read_well, "live") == 1u);
+  CHECK(drawn(read_well, "puddle") == 1u);
+}
+
 #endif

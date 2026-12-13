@@ -978,12 +978,13 @@ std::string body_file_stem(std::span<const u8> glb, std::span<const u8> map) {
   return name;
 }
 
-JsonValue generator_params(std::span<const scene::WaterBody> bodies) {
+JsonValue generator_params(std::span<const scene::WaterBody> bodies, u32 claimed) {
   JsonValue list = JsonValue::array();
   for (const scene::WaterBody& body : bodies)
     list.push_back(schema::to_json(body));
   JsonValue params = JsonValue::object();
   params.set("bodies", std::move(list));
+  if (claimed < bodies.size()) params.set("claimed", claimed);  // W227
   return params;
 }
 

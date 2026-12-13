@@ -1425,6 +1425,57 @@ TEST_CASE("water: the generator makes one mesh and one placement per body, in or
   CHECK(error.find("radius_m") != std::string::npos);
 }
 
+// **A claimed body** (W227; water.h, `generator_params`; water_live.md, "Beside baked water"): the
+// body a live domain starts from is read and checked as every body, named by its place in the
+// block, and given no mesh; the placements name their own meshes.
+TEST_CASE("water: the generator checks a claimed body, numbers by the block and meshes the rest") {
+  const test::TempDir tmp("water_generator_claimed");
+  const scene_gen::PlacementGeneratorDesc* generator =
+      scene_gen::GeneratorRegistry::global().find_placement(water::k_generator);
+  REQUIRE(generator != nullptr);
+  scene::WaterBody blocks[3] = {circle_block(100.0, 50.0, 12.0f, 0.0),
+                                circle_block(-40.0, 10.0, 4.0f, -1.5),
+                                circle_block(30.0, -20.0, 3.0f, -0.5)};
+  blocks[1].name = "claimed";
+  blocks[2].name = "third";
+  scene_gen::Context context;
+  context.ground = bowl_ground();
+  const std::string dir = tmp.path();
+  context.dir = dir;
+  context.where = "test";
+  void* state = nullptr;
+  std::string error;
+  REQUIRE_MESSAGE(generator->open(water::generator_params(blocks, 1u), context, &state, &error),
+                  error);
+  scene_gen::Placements placed;
+  REQUIRE_MESSAGE(generator->expand(state, context, placed, &error), error);
+  generator->close(state);
+  REQUIRE(placed.meshes.size() == 2);
+  REQUIRE(placed.instances.size() == 2);
+  CHECK(placed.meshes[0].name == "water/pool");
+  CHECK(placed.meshes[1].name == "water/third");
+  CHECK(placed.instances[0].mesh == 0u);
+  CHECK(placed.instances[1].mesh == 1u);
+  CHECK(placed.instances[1].position == WorldPos{30.0, -0.5, -20.0});
+  // The claimed body is checked as a drawn one: refused with the capability's sentence, by index 1.
+  scene::WaterBody bad[3] = {blocks[0], circle_block(-40.0, 10.0, -1.0f, -1.5), blocks[2]};
+  CHECK_FALSE(generator->open(water::generator_params(bad, 1u), context, &state, &error));
+  CHECK(error.find("test 1: ") != std::string::npos);
+  CHECK(error.find("radius_m") != std::string::npos);
+  // A refused body after the claimed one is named by its place in the block, 2.
+  bad[1] = blocks[1];
+  bad[2] = circle_block(30.0, -20.0, -1.0f, -0.5);
+  error.clear();
+  CHECK_FALSE(generator->open(water::generator_params(bad, 1u), context, &state, &error));
+  CHECK(error.find("test 2: ") != std::string::npos);
+  // A claim that names no body of the block is refused by name.
+  JsonValue params = water::generator_params(blocks);
+  params.set("claimed", 3u);
+  error.clear();
+  CHECK_FALSE(generator->open(params, context, &state, &error));
+  CHECK(error.find("\"claimed\" names no body") != std::string::npos);
+}
+
 // **Open water** (water.md, "To the horizon"; S93): an open body's mesh and depth map are the
 // closed body's bytes — what differs is what the resolve draws past the outline, and where
 // `depth_at` finds water — and a scene has at most one.
