@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T372",
+  "reason": "T372's lesson on what-to-run.md: a case made to fail once through CTest, never by hand, and a capture for someone to look at flown in release on a small scene (the join's note)",
+  "date": "2026-12-12",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/ci/what-to-run.md": 775
+  }
+}
