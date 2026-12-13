@@ -508,22 +508,26 @@ float3 water_sun_in(float3 sun_dir, float3 sun, float cos_l) {
 // isotropically, from the sun's beam (`sun_surface`, its shadow at the pixel) and the sky's light
 // as they come down. Deep water is the second term alone: a colour the light makes, not one painted.
 // **`top`** (W164; water.md, "One count of the top"): the share of the pixel whose top this tier
-// draws, the shore's fade. The bottom's light comes in through the top's transmission in that share
-// and whole in the rest, where the bed's own albedo counts the top (`wet_ground_bed`); 0 is a bared
-// bottom, ground in air. The light the water scatters is the water's and keeps the transmission.
+// draws, the shore's fade. In that share the bottom's light comes in through the top. In the rest
+// the bed's own albedo carries the top (`wet_ground_bed`), with the diffuse way in, (1 - r_e), that
+// every light shares: there the sky comes in whole and the sun's beam by its own way in over the
+// diffuse one, (1 - F(sun)) / (1 - r_e), so both meet the tier's at any share. 0 is a bared bottom,
+// ground in air under a film. The light the water scatters is the water's, through the top.
 float3 water_volume(WaterOptics o, WaterPath p, float3 n_b, float3 albedo, float3 sun_dir,
                     float3 sun, float sun_surface, float sun_bottom, float3 ambient,
                     float top = 1.0) {
   float cos_l;
   const float3 l = water_sun_under(sun_dir, cos_l);
   // What the surface lets into the water: the sun's beam foreshortened at the level surface and
-  // Schlick's share of it at the sun's angle (`water_sun_in`), and the sky's light at normal
-  // incidence.
+  // Schlick's share of it at the sun's angle (`water_sun_in`), and the sky's light, diffuse, at the
+  // top's hemispherical transmission 1 - r_e (W164: it was 1 - F0, normal incidence, which a sky
+  // spread over the hemisphere is not; wet-ground-grounding.md, "The count of the top").
   const float3 sun_in = water_sun_in(sun_dir, sun, cos_l);
-  const float3 sky_in = ambient * (1.0 - k_water_f0);
-  // The bottom's: the same in the top's share, and the beam and the sky whole in the rest.
-  const float3 sun_bed = lerp(sun * (max(sun_dir.y, 0.0) / cos_l), sun_in, saturate(top));
-  const float3 sky_bed = lerp(ambient, sky_in, saturate(top));
+  const float3 sky_in = ambient * k_wet_diffuse_in;
+  // The bottom's: the same in the top's share; in the rest the sky whole and the beam over the
+  // diffuse way in the bed's albedo holds.
+  const float3 sun_bed = sun_in * lerp(1.0 / k_wet_diffuse_in, 1.0, saturate(top));
+  const float3 sky_bed = ambient * lerp(1.0, k_wet_diffuse_in, saturate(top));
   const float3 down_sun = exp(-o.extinction * (p.depth / cos_l));
   const float3 down_sky = exp(-o.extinction * (p.depth * k_water_diffuse_path));
   const float3 lit = sun_bed * (sun_bottom * max(dot(n_b, l), 0.0) / k_brdf_pi) * down_sun +

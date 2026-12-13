@@ -474,25 +474,33 @@ TEST_CASE("material resolve: the water branch matches its CPU reference") {
           const ref::Dvec3 dry = optics.sampler == gfx::k_water_no_ground
                                      ? w.shallow
                                      : ref::dvec3(material_table[optics.sampler].albedo);
-          // W164: the top counted once — the tier's in the share it draws (the shore's fade), the
-          // bed's own at the sun's and the view's angles in the rest (wet_reference.h, `bed`).
+          // W164: the top counted once — the tier's in the share it draws (the shore's fade); in
+          // the rest a film's on the bed, its way out at the bed's normal in the bed's albedo
+          // (wet_reference.h, `bed`) and its mirror of the sky at the same normal.
           namespace wet = gfx::wet_reference;
           const double top =
               depth > 0.0 ? (w.shore > 0.0 ? std::clamp(from_edge / w.shore, 0.0, 1.0) : 1.0) : 0.0;
-          const double cos_view = std::max(v.y, ref::k_min_n_dot_v);
+          const double cos_bed = std::max(ref::dot(n_b, v), ref::k_min_n_dot_v);
           const auto bed = [&](double a) {
-            return depth > 0.0 ? wet::bed_of_dry(a, top, sun_ref.y, cos_view) : a;
+            return depth > 0.0 ? wet::bed_of_dry(a, top, cos_bed) : a;
           };
           const ref::Dvec3 albedo{bed(dry.x), bed(dry.y), bed(dry.z)};
+          const ref::Dvec3 mirror =
+              sky_ref * ((depth > 0.0 ? 1.0 - top : 0.0) *
+                         ref::env_specular(ref::splat(wet::k_film_f0), wet::k_film_roughness,
+                                           std::max(ref::dot(n_b, v), 0.0))
+                             .x);
           const wref::Optics o = wref::optics_of(optics);
           const ref::Dvec3 under = wref::volume(o, path, n_b, albedo, sun_ref, ref::splat(1.0), 1.0,
                                                 1.0, ambient, top);
-          linear =
-              wref::radiance_volume(w, n, v, from_edge, sun_ref, ref::splat(1.0), sky_ref, under);
+          linear = wref::radiance_volume(w, n, v, from_edge, sun_ref, ref::splat(1.0), sky_ref,
+                                         under) +
+                   mirror;
           const ref::Dvec3 under_dry = wref::volume(o, path, n_b, dry, sun_ref, ref::splat(1.0),
                                                     1.0, 1.0, ambient, top);
           linear_dry = wref::radiance_volume(w, n, v, from_edge, sun_ref, ref::splat(1.0), sky_ref,
-                                             under_dry);
+                                             under_dry) +
+                       mirror;
         } else {
           linear =
               wref::radiance(w, n, v, from_edge, depth, sun_ref, ref::splat(1.0), ambient, sky_ref);
@@ -796,9 +804,9 @@ TEST_CASE("material resolve: a channel's reach is shaded by its vertices' normal
   const ref::Dvec3 sand = ref::dvec3(material_table[2].albedo);
   // The bed under the reach's whole top: Lekner and Dorf's, the top counted by the tier (W164).
   namespace wet = gfx::wet_reference;
-  const ref::Dvec3 bed{wet::bed_of_dry(sand.x, 1.0, 1.0, 1.0),
-                       wet::bed_of_dry(sand.y, 1.0, 1.0, 1.0),
-                       wet::bed_of_dry(sand.z, 1.0, 1.0, 1.0)};
+  const ref::Dvec3 bed{wet::bed_of_dry(sand.x, 1.0, 1.0),
+                       wet::bed_of_dry(sand.y, 1.0, 1.0),
+                       wet::bed_of_dry(sand.z, 1.0, 1.0)};
   const ref::Dvec3 eye_d = ref::dvec3(eye);
   const u32 faces[2][3] = {{0, 2, 1}, {0, 3, 2}};
   // Two-pixel strips by the distance from the edge, on face A's side (0) and face B's (1).
@@ -1130,9 +1138,9 @@ TEST_CASE("material resolve: the sun under a centimetre of water is foreshortene
   // a)) with the top's two transmissions left to the surface, which this case counts by hand
   // (W164; held by wet_ground's own cases). The pool's top is whole, so no angle enters it.
   namespace wet = gfx::wet_reference;
-  const ref::Dvec3 bed{wet::bed_of_dry(static_cast<double>(pool.shallow.x), 1.0, 1.0, 1.0),
-                       wet::bed_of_dry(static_cast<double>(pool.shallow.y), 1.0, 1.0, 1.0),
-                       wet::bed_of_dry(static_cast<double>(pool.shallow.z), 1.0, 1.0, 1.0)};
+  const ref::Dvec3 bed{wet::bed_of_dry(static_cast<double>(pool.shallow.x), 1.0, 1.0),
+                       wet::bed_of_dry(static_cast<double>(pool.shallow.y), 1.0, 1.0),
+                       wet::bed_of_dry(static_cast<double>(pool.shallow.z), 1.0, 1.0)};
   // The irradiance on the level bed: E sin e through the surface and down d / cos θl.
   const double on_bed = k_sun * sin_e * (1.0 - fresnel(sin_e));
   // What the shader drew before R277: the beam's normal illuminance taken as already inside.
@@ -1203,13 +1211,14 @@ TEST_CASE("material resolve: the sun under a centimetre of water is foreshortene
 // that read them would miss the reference by far more than its tolerance. The quad leans so its
 // water runs from 8 cm deep through a film to nothing, over a bed that stays wet: the film fades
 // to the bed over its last 3 cm with no edge, and every pixel is held to the reference's volume.
-TEST_CASE("material resolve: a live body is shaded by its lifted surface's depth and normal") {
+// The harness, at a sun of `k_sun`: overhead at the surface's mirror (the glitter's peak, the first
+// case) or, with `low_sun`, 20 degrees up and away from it, where the bared bed's sunlit form shows.
+static void check_live_body(double k_sun, bool low_sun) {
   gfx::Device device;
   std::string error;
   if (!gfx_test::open_device(device)) return;
   if (!gfx_test::require(device, {gfx_test::Need::VisibilityBuffer})) return;
 
-  constexpr double k_sun = 0.05;
   // The still depth every vertex carries (a half's exact value) and the lean, metres a metre of x:
   // the depth is 0 at x = -1.25 m and 3 cm, the film's end, at x = 1.15 m.
   constexpr f32 k_still = 0.015625f;
@@ -1325,7 +1334,9 @@ TEST_CASE("material resolve: a live body is shaded by its lifted surface's depth
   // The sun where the eye overhead sees its mirror in the surface's normal: the glitter's peak, which
   // any other normal (a wave's) moves off by many times the lobe's width.
   const ref::Dvec3 up_d{0.0, 1.0, 0.0};
-  const ref::Dvec3 sun_ref = ref::normalize(n_ref * (2.0 * ref::dot(n_ref, up_d)) - up_d);
+  const ref::Dvec3 sun_ref =
+      low_sun ? ref::normalize(ref::Dvec3{0.9397, 0.3420, 0.0})
+              : ref::normalize(n_ref * (2.0 * ref::dot(n_ref, up_d)) - up_d);
   auto* block = static_cast<gfx::ResolveParams*>(params.mapped);
   *block = gfx::ResolveParams{};
   block->sky = Vec4{0.0f, 0.0f, 0.0f, 1.0f};
@@ -1429,9 +1440,9 @@ TEST_CASE("material resolve: a live body is shaded by its lifted surface's depth
       const ref::Dvec3 v = ref::normalize(eye_d - p);
       const wref::Path path = wref::path(n_ref, v, depth, 0.0, 0.0);
       const double cos_view = std::max(v.y, ref::k_min_n_dot_v);
-      const ref::Dvec3 bed{wet::bed_of_dry(sand.x, edge, sun_ref.y, cos_view),
-                           wet::bed_of_dry(sand.y, edge, sun_ref.y, cos_view),
-                           wet::bed_of_dry(sand.z, edge, sun_ref.y, cos_view)};
+      const ref::Dvec3 bed{wet::bed_of_dry(sand.x, edge, cos_view),
+                           wet::bed_of_dry(sand.y, edge, cos_view),
+                           wet::bed_of_dry(sand.z, edge, cos_view)};
       const ref::Dvec3 under = wref::volume(o, path, up_d, bed, sun_ref, ref::splat(k_sun), 1.0,
                                             1.0, ref::splat(0.0), edge);
       const ref::Dvec3 linear = wref::radiance_volume(w, n_ref, v, edge * w.shore, sun_ref,
@@ -1450,9 +1461,11 @@ TEST_CASE("material resolve: a live body is shaded by its lifted surface's depth
       }
     }
   }
-  MESSAGE("the live body: worst " << worst << " of 255 against the reference over " << compared
-                                  << " pixels (" << dry << " bed, " << film << " film, " << deep
-                                  << " deeper; " << std::string(raster.name()) << " path)");
+  MESSAGE("the live body at a sun of " << k_sun << ": worst " << worst
+                                       << " of 255 against the reference over " << compared
+                                       << " pixels (" << dry << " bed, " << film << " film, "
+                                       << deep << " deeper; " << std::string(raster.name())
+                                       << " path)");
   CHECK(compared > 10000);
   CHECK(dry > 1000);
   CHECK(film > 1000);
@@ -1471,6 +1484,21 @@ TEST_CASE("material resolve: a live body is shaded by its lifted surface's depth
   }
   frames.destroy();
   device.destroy();
+}
+
+TEST_CASE("material resolve: a live body is shaded by its lifted surface's depth and normal") {
+  check_live_body(0.05, false);
+}
+
+// **The bared bed in the sun** (W164; water.md, "One count of the top"): the same body under a sun
+// of 3 at 20 degrees, where the bared bed (no depth, a whole film: the live arm's wetness) is lit
+// at a third of the range — filmed ground in air, its albedo carrying the way out at the bed's
+// normal and the diffuse way in, the sun's beam its own (1 - F(sun)) over (1 - r_e) — and the film
+// fades to it over its last 3 cm. Held to the same 2 of 255. The bared bed's view way out is 1.049
+// of the factor seen from straight above, about 4 codes there, so a bared bottom drawn with the
+// factor's own top goes red here; the sun's way in at 20 degrees is 0.92 of the diffuse one.
+TEST_CASE("material resolve: a live body's bared bed is filmed ground in the sun") {
+  check_live_body(3.0, true);
 }
 
 // ---- S100 stage B, on the CPU: the wind's sea, the lee and the shallows -------------------------

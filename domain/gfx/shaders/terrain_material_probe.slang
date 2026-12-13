@@ -153,6 +153,27 @@ void wet_main(uint3 id : SV_DispatchThreadID) {
   output[3 * i + 2] = float4(identical ? 1.0 : 0.0, 0.0, 0.0, 0.0);
 }
 
+// W164's top, counted once (wet_ground.slang's second half) over a grid of film weight (5) x the
+// view's cosine (8) x a light's cosine (9, down to below the horizon) x the tier's share of the top
+// (3), one float4 a point, against wet_reference.h in wet_ground_tests.cpp: the film's top on a
+// unit albedo, a light's own way in over the diffuse one, the bed under a top, and the untopped
+// share.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void wet_top_main(uint3 id : SV_DispatchThreadID) {
+  if (id.x >= g_probe.count) return;
+  const uint i = id.x;
+  const float film = float(i % 5u) / 4.0;
+  const float cos_view = 0.05 + float((i / 5u) % 8u) * (0.95 / 7.0);
+  const float cos_light = -0.1 + float((i / 40u) % 9u) * (1.1 / 8.0);
+  const float top = float((i / 360u) % 3u) / 2.0;
+  float4* output = (float4*)g_probe.output;
+  output[i] = float4(wet_ground_film_top(float3(1.0), film, cos_view).x,
+                     wet_ground_film_light(film, cos_light, cos_view),
+                     wet_ground_bed(float3(1.0), top, cos_view).x,
+                     wet_ground_untop(float3(1.0), film).x);
+}
+
 // R136's footprint rules (renderer.md, "What a far pixel reads"): the projections kept on a plane
 // tilted from flat to vertical in 1/100 degree steps, past two cells (far 1) and under one (far 0),
 // in the first `count` points; then, in 512 more, the one-tile, flat-maps and layer-weight ramps

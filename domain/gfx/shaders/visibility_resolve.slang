@@ -1000,6 +1000,25 @@ float3 water_scene_ambient(ResolveParams* params, Surface s, float3 normal, floa
                        length(s.position - params->camera.xyz), normal, harmonics);
 }
 
+// **The film's mirror** (S99, W164; water.md, "One count of the top"): the light a film of water on
+// the ground reflects along the mirrored view, the sky there (or the scene, where the module
+// traces) by water's F0 at the film's roughness, the film lying on the ground's `normal`. One
+// function for the filmed ground in air and the bared bottom inside a body's mesh, so the pixel and
+// not only its bed is one at the mesh's edge; the film's way out (`wet_ground_top`) is taken at the
+// same normal and cosine, what is not reflected being what is transmitted. The caller weights it
+// by the film's share.
+float3 wet_film_mirror(ResolveParams* params, SkyParams* sky, bool has_sky, Surface s,
+                       float3 normal, float3 view, float roughness, float ray_bias) {
+  const float3 r = reflect(-view, normal);
+  float3 reflected = params->sky.rgb;
+  if (has_sky) reflected = sky_environment(sky, (SkyFrame*)sky->frame, r);
+#ifdef RESOLVE_RAY_SHADOWS
+  reflected = water_reflection(params, s, r, ray_bias, reflected, false);
+#endif
+  const float n_dot_v = max(dot(normal, view), 0.0);
+  return reflected * brdf_env_specular(float3(k_wet_film_f0), roughness, n_dot_v).x;
+}
+
 // **The volume tier** (`k_material_water_volume`; water.slang, "the volume tier"): what is under
 // the surface, seen through it. The refracted view is marched against the body's depth map, the
 // ground as a height field (`water_path_map`; water.md, "The depth map"), so it lands on the
@@ -1027,16 +1046,15 @@ float3 water_pixel_volume(ResolveParams* params, SceneGeometry geo, InstanceDesc
   //
   // **The water's top is counted once** (W164; water.md, "One count of the top"): a pixel with depth
   // is a bed under standing water, its albedo the ground's at a whole weight whatever its porosity,
-  // and the top's two transmissions are the tier's in the share `top` it draws a top — the shore's
-  // fade, `water_radiance_volume`'s — and the bed's own, at the same two angles, in the rest; a bared
-  // pixel is ground in air, filmed as the ground beside the mesh is, with no transmission of the
-  // tier's at all.
+  // and the top is the tier's (level, at the vertical) in the share `top` it draws one — the shore's
+  // fade, `water_radiance_volume`'s — and in the rest a film's on the bed: the way out at the bed's
+  // own normal in its albedo (`wet_ground_bed`), the way in by `water_volume`, and the film's mirror
+  // (`wet_film_mirror`). A bared pixel is that rest whole: filmed ground in air, as beside the mesh.
   const bool under_water = depth > 0.0;
   const float top =
       under_water ? (w.shore > 0.0 ? clamp(edge / w.shore, 0.0, 1.0) : 1.0) : 0.0;
   const float wet_s = under_water ? 1.0 : bared_s;
   const float wet_film = under_water ? 1.0 : bared_film;
-  const float cos_view = max(view.y, k_min_n_dot_v);
   ResolveMaterial* materials = (ResolveMaterial*)geo.materials;
   const WaterOptics o = water_optics_of(materials[index + 1]);
   WaterPath path;
@@ -1072,11 +1090,13 @@ float3 water_pixel_volume(ResolveParams* params, SceneGeometry geo, InstanceDesc
   } else {
     albedo = wet_ground_albedo(albedo, wet_s, 0.5, wet_film);
   }
+  // The film on the bed: its share, and the view's cosine with the bed's normal.
+  const float bed_film = wet_s > 0.0 ? wet_ground_film(wet_s, wet_film) : 0.0;
+  const float cos_bed = max(dot(n_b, view), k_min_n_dot_v);
   if (under_water) {
-    albedo = wet_ground_bed(albedo, top, params->sun.y, cos_view);
+    albedo = wet_ground_bed(albedo, top, cos_bed);
   } else if (wet_s > 0.0) {
-    albedo =
-        wet_ground_film_top(albedo, wet_ground_film(wet_s, wet_film), params->sun.y, cos_view);
+    albedo = wet_ground_film_top(albedo, bed_film, cos_bed);
   }
   SkyParams* sky = (SkyParams*)params->sky_params;
   const bool has_sky = params->sky_params != 0;
@@ -1123,8 +1143,16 @@ float3 water_pixel_volume(ResolveParams* params, SceneGeometry geo, InstanceDesc
   under = water_refraction(params, geo, o, path, s, local, has_map, map, sun, sun_surface, ambient,
                            ray_bias, under);
 #endif
-  const float3 radiance = water_radiance_volume(w, n, view, float2(edge, s.uv.y), params->sun.xyz,
-                                               sun * sun_surface, reflected, under);
+  float3 radiance = water_radiance_volume(w, n, view, float2(edge, s.uv.y), params->sun.xyz,
+                                         sun * sun_surface, reflected, under);
+  // The film's mirror in the share the tier draws no top (W164): whole on a bared bottom, as on the
+  // filmed ground beside the mesh, and handing over to the water's own reflection as the shore's
+  // fade does. A ray more on a pixel of the fade or a bared one, where the module traces.
+  const float mirror = bed_film * (1.0 - top);
+  if (mirror > 0.0) {
+    radiance += mirror * wet_film_mirror(params, sky, has_sky, s, n_b, view,
+                                         k_wet_film_roughness, ray_bias);
+  }
   return water_foam_over(radiance, foam, sun * sun_surface, params->sun.xyz, ambient);
 }
 
@@ -1795,6 +1823,19 @@ float4 empty_pixel(ResolveParams* params, float2 source, uint2 noise_pixel) {
 }
 #endif
 
+// **A light's own way into a film** (W164; water.md, "One count of the top"): `surface` with its
+// diffuse lobe given the film's share's way in at the light `l`'s own angle over the diffuse one the
+// albedo holds (`wet_ground_film_light`), so the sun, the moon and a lamp each come in through the
+// film at their own (1 - F(n.l)). The surface itself without a film, and in a module without the
+// water stage. One Schlick a light on a filmed pixel; the BSDF is untouched.
+BrdfSurface wet_lit(BrdfSurface surface, float film_light, float cos_view, float3 l) {
+#ifdef RESOLVE_WATER
+  if (film_light > 0.0)
+    surface.diffuse_keep *= wet_ground_film_light(film_light, dot(surface.normal, l), cos_view);
+#endif
+  return surface;
+}
+
 #ifndef RESOLVE_HALF_PASS
 #ifdef RESOLVE_RAY_SHADOWS
 #include "surface_reflect.slang"  // R71: a smooth surface reflects the scene
@@ -2136,6 +2177,10 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     roughness = ground.roughness;
   }
   if (params->mode == 9) return float4(0.0, 0.0, 0.0, 1.0);
+  // A film's share and the view's cosine with its normal, for each direct light's way in (W164,
+  // `wet_lit`): no film, a constant, in a module without the water stage.
+  float film_light = 0.0;
+  float film_cos_view = 1.0;
 #ifdef RESOLVE_WATER
   // A ground with no layers (the renderer's own terrain, a ground-detail material) takes the same
   // response here, over the schema's default porosity, after its detail.
@@ -2144,16 +2189,18 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
     roughness = wet_ground_roughness(roughness, wet_s, wet_film);
   }
   // **The film's top, counted once** (W164; water.md, "One count of the top"): the film's share of
-  // the albedo held the top's two transmissions hemispherically (Lekner and Dorf's factor); here
-  // they are taken at the sun's and the view's angles through a level top, as the sheet's water and
-  // the bared bottom inside the mesh take them, so a swash's front and the mesh's edge are one
-  // ground. `wet_bed` keeps the film's share without its top, for the sheet's water to light.
+  // the albedo held the top's two transmissions hemispherically (Lekner and Dorf's factor). The
+  // albedo every light shares now carries the way out at the view's cosine with the film's own
+  // normal, the one its mirror is taken at below, and the diffuse way in, (1 - r_e); each direct
+  // light's diffuse lobe takes its own way in at its own angle (`film_light`, `wet_lit`). So the
+  // sheet's water, the bared bottom inside the mesh and the filmed ground meet. `wet_bed` keeps the
+  // film's share without its top, for the sheet's water to light.
   float3 wet_bed = albedo;
   if (wet_s > 0.0) {
-    const float film_weight = wet_ground_film(wet_s, wet_film);
-    wet_bed = wet_ground_untop(albedo, film_weight);
-    albedo = wet_ground_film_top(albedo, film_weight, params->sun.y,
-                                 max(-from_eye.y / length(from_eye), k_min_n_dot_v));
+    film_light = wet_ground_film(wet_s, wet_film);
+    film_cos_view = max(dot(shading_normal, normalize(-from_eye)), k_min_n_dot_v);
+    wet_bed = wet_ground_untop(albedo, film_light);
+    albedo = wet_ground_film_top(albedo, film_light, film_cos_view);
   }
 #endif
   // Everything the material gave, so none of it is left out of the stage's time.
@@ -2312,7 +2359,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
         float3 sun = float3(params->sun.w);
         if (has_sky) sun = sky_light_at(sky, s.position, params->sun.xyz, sky->sun_illuminance.rgb);
         // Every pixel's sheet lobe, and foliage's diffuse added after it (R164-2).
-        color = brdf_direct(surface, params->sun.xyz, sun * v);
+        color = brdf_direct(wet_lit(surface, film_light, film_cos_view, params->sun.xyz),
+                            params->sun.xyz, sun * v);
         if (foliage) color = foliage_direct(material, surface, params->sun.xyz, sun * v, color);
       }
     }
@@ -2551,7 +2599,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
         radiance = sky_light_at(sky, s.position, light_dir, radiance);
       }
       // Every pixel's sheet lobe, and foliage's diffuse added after it (R164-2).
-      float3 lit = brdf_direct(surface, light_dir, radiance);
+      float3 lit =
+          brdf_direct(wet_lit(surface, film_light, film_cos_view, light_dir), light_dir, radiance);
       if (foliage) lit = foliage_direct(material, surface, light_dir, radiance, lit);
       float v = 1.0;
       if ((foliage ? foliage_lights(material, surface, light_dir)
@@ -2593,7 +2642,8 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       if (v >= 1.0) {
         color += lit;
       } else {
-        float3 shaded = brdf_direct(surface, light_dir, radiance * v);
+        float3 shaded = brdf_direct(wet_lit(surface, film_light, film_cos_view, light_dir),
+                                    light_dir, radiance * v);
         if (foliage) shaded = foliage_direct(material, surface, light_dir, radiance * v, shaded);
         color += shaded;
       }
@@ -2684,16 +2734,10 @@ float4 fs_resolve(FullscreenOut in) : SV_Target {
       }
     }
     if (!sheeted && film_w > 0.0) {
-      const float3 r = reflect(-surface.view, surface.normal);
-      float3 reflected = params->sky.rgb;
-      if (has_sky) reflected = sky_environment(sky, (SkyFrame*)sky->frame, r);
-#ifdef RESOLVE_RAY_SHADOWS
-      reflected = water_reflection(params, s, r, ray_bias, reflected, false);
-#endif
-      const float film_spec =
-          brdf_env_specular(float3(k_wet_film_f0), surface.roughness, n_dot_v).x;
+      const float3 mirrored = wet_film_mirror(params, sky, has_sky, s, surface.normal, surface.view,
+                                              surface.roughness, ray_bias);
       const float3 lobe_spec = brdf_env_specular_of(surface, n_dot_v);
-      color = max(color + film_w * (reflected * film_spec - ambient * lobe_spec), float3(0.0));
+      color = max(color + film_w * (mirrored - ambient * lobe_spec), float3(0.0));
     }
     if (wet_foam > 0.0) {
       float3 foam_light = foam_ambient;  // under a sheet, the level surface's, as the water's foam
