@@ -1,11 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W164",
-  "reason": "W164: water.md's One count of the top, its own paragraph: the single count, the per-light way in (the albedo's diffuse way in and view way out, each direct light's own way in), the tier's sky at 1 - r_e, one top and one cosine, the places, what still steps (a lamp at a mesh's edge, the low tier), what moves (every filmed ground in air, the open plane's bed) and the porosity clause, and the swash's bullet points at it; terrain.md's Wet ground gains the porosity clause and the film's way in",
+  "reason": "The water page states the count of the top once over a wet bed: the bed's factor, each light's own way in through a film, the bared bottom's one ray, and the costs to be measured",
   "date": "2026-12-13",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/water.md": 4345,
+    "page:docs/subsystems/water.md": 5384,
     "page:docs/subsystems/terrain.md": 528
   }
 }
