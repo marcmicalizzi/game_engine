@@ -1,11 +1,12 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W307",
-  "reason": "W307: the walker's water measured to the floor it stands on, said on the walk's wading, the session format and the scene with no terrain (apps.md) and on Wading (water.md)",
+  "reason": "W307: the walker's water measured to the floor it stands on, said on the walk's wading, the session format and the scene with no terrain (apps.md) and on Wading (water.md), with the walks measured (batch 94), and the format pass's one more line of the Wading comment in main.cpp",
   "date": "2026-12-13",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/apps.md": 2102,
-    "page:docs/subsystems/water.md": 3111
+    "engine_view.main_cpp.lines": 1,
+    "page:docs/subsystems/apps.md": 2153,
+    "page:docs/subsystems/water.md": 3540
   }
 }
