@@ -214,6 +214,7 @@ void shoot(const gfx::Device& device, const test::TempDir& tmp, const std::strin
   REQUIRE_MESSAGE(load_scene(desc, data, error), error);
   RenderSettings settings;
   settings.water_quality = quality;
+  settings.dither = false;  // each code its value rounded: the step's bound below
   ResolvedSettings resolved;
   resolve_settings(settings, device.features(), &data, resolved);
   REQUIRE(check_availability(resolved, device.features()) == RenderAvailability::Ok);
@@ -301,14 +302,15 @@ Profile profile(const SeamShot& shot) {
 // rows' changes, each scaled by the ratio of the straddling row's footprint along z to theirs
 // (perspective makes adjacent rows' footprints differ by a few percent).
 //
-// What a row's mean measures: each pixel's stored code is its value plus the output's dither
-// (display.slang's `display_dithered`: triangular noise on [-1, 1) code, narrowed only near black
-// and white), rounded, so it is within 1 + 0.5 = 1.5 codes of the value, and so is the mean of
-// any number of them; the case takes that worst case and no averaging of the noise. Two rows'
-// means then differ by within 3 codes of the true change, which enters three times: the true
-// neighbouring changes are at most `left + 3` and `right + 3`, and the measured step at most the
-// true one plus 3. The bound is max((left + 3) r_l, (right + 3) r_r) + 3 codes, channel by
-// channel. A line — a jump of value — exceeds it by the jump.
+// What a row's mean measures: the case draws with the output's dither off
+// (`RenderSettings::dither`), so each pixel's stored code is its value rounded to the nearest code
+// (display.slang's `display_stored`), within 0.5 of it, and so is the mean of any number of them.
+// Two rows' means then differ by within 1 code of the true change, which enters three times: the
+// true neighbouring changes are at most `left + 1` and `right + 1`, and the measured step at most
+// the true one plus 1. The bound is max((left + 1) r_l, (right + 1) r_r) + 1 codes, channel by
+// channel. A line — a jump of value — exceeds it by the jump. (With the dither on, its triangular
+// code of noise made each pixel's worst case 1.5 codes and the bound's floor 6, and the line this
+// case is for, about 5 codes across the outline with the join taken out, stayed under it.)
 struct Step {
   bool found = false;
   usize k = 0;
@@ -316,7 +318,7 @@ struct Step {
   std::array<f64, 3> bound{};
 };
 
-constexpr f64 k_mean_codes = 1.5;  // a row's mean against its value: dither 1 plus rounding 0.5
+constexpr f64 k_mean_codes = 0.5;  // a row's mean against its value: rounding, the dither off
 
 Step step_at(const Profile& p, f64 at) {
   Step s;
@@ -327,7 +329,7 @@ Step step_at(const Profile& p, f64 at) {
     const f64 dz_e = p.z[k + 1] - p.z[k];
     const f64 r_l = dz_e / (p.z[k] - p.z[k - 1]);
     const f64 r_r = dz_e / (p.z[k + 2] - p.z[k + 1]);
-    const f64 pair = 2.0 * k_mean_codes;  // two rows' means: 3 codes
+    const f64 pair = 2.0 * k_mean_codes;  // two rows' means: 1 code
     for (u32 ch = 0; ch < 3; ++ch) {
       const f64 left = std::fabs(p.color[k][ch] - p.color[k - 1][ch]);
       const f64 right = std::fabs(p.color[k + 2][ch] - p.color[k + 1][ch]);
@@ -373,7 +375,7 @@ void report(const char* what, const Step& s, const test::TempDir& tmp, const Sea
 // itself. Even a bed lit at 1,000 times the display's white (in linear, the exposure counted)
 // then adds at most 3.8e-8 to a pixel's linear value, and the encode x^(1/2.2) is subadditive, so
 // the code moves by at most 255 * (3.8e-8)^(1/2.2) = 0.11 of a code, wet or dry: under half a
-// code, a share of the bound's 3-code floor no larger than that. The low tier takes no bed factor.
+// code, a share of the bound's 1-code floor no larger than that. The low tier takes no bed factor.
 TEST_CASE("water open seam: a lifted open body's mesh meets its plane as one surface") {
   if (!gpu_here()) return;
   const test::TempDir tmp("water_open_seam_mesh");
