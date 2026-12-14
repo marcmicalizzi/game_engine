@@ -297,8 +297,15 @@ $session['recorded_by'] = 'synthetic: tools/export-game-sdk.ps1 (a walk for offs
 $session['scene'] = [ordered]@{ scene = ''; mesh = ''; procedural = ''; grid = 0; grid_instances = 0 }
 $session['start'] = [ordered]@{ position = @(0.0, 300.0, 0.0); yaw = 0.0; pitch = -0.2 }
 $session['ticks'] = 480
+# The walk block's version is the walker's own, read from its header: a recording at any other is
+# refused whole, and a number kept here went stale the first time the version moved without it
+# (W307, 2026-12-13: version 4, and this file still wrote 3).
+$walkHeaderFile = Join-Path $Root 'apps/engine_view/walk.h'
+if (-not (Test-Path -LiteralPath $walkHeaderFile)) { Refuse "no $walkHeaderFile to take the walk version from" }
+if ((Get-Content -LiteralPath $walkHeaderFile -Raw) -notmatch 'k_walk_version\s*=\s*(\d+)\s*;') { Refuse "$walkHeaderFile names no k_walk_version" }
+$walkVersion = [int]$Matches[1]
 $session['walk'] = [ordered]@{
-  version = 3; height = 1.8; radius = 0.3; eye_height = 1.65; speed = 1.5; sprint = 5.0
+  version = $walkVersion; height = 1.8; radius = 0.3; eye_height = 1.65; speed = 1.5; sprint = 5.0
   max_slope_deg = 40.0; step_height = 0.35; gravity = 9.81; jump_speed = 4.0
   collision = [ordered]@{ spacing_m = 1.0; radius_tiles = 1.5; max_tiles = 2; mesh_error_m = 0.05; ground_error_m = 0.05; max_refreshes = 2 }
   start_walking = $true
