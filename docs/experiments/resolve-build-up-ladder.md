@@ -194,6 +194,30 @@ The chain above flew on Saturday 2026-12-12 from 05:53:17 to 06:18:43, on batch 
 | V-whole-ns, statistics off (0) | (not reported) | | 18.31 | 44 | 17.2 | 1.06 | |
 
 - **The fit stands.** Fitted again with the eight statistics-on village points added to R373's eighteen: t = 1.139 · S^1.50 + 18.22 · B^1.40 seconds, rms relative error 7.3 %, against this page's 1.15 / 18.3 and 7.4 %. Every new point is within 15 % of it; the largest miss is V-noground, 5.68 s measured against 6.36 s.
-- **The statistics change nothing** on the village: the whole read 18.45 s with them and 18.31 s without. `wind-street`'s pair is owed.
+- **The statistics change nothing** on the village: the whole read 18.45 s with them and 18.31 s without. `wind-street`'s pair is in the next section.
 - **Against the outcomes above:** the one-term rungs read 3.06 to 3.64 s, everything but the ground 5.68 s, and the ground's rung 14.41 s.
 - **Why `wind-street` was not flown.** Its warm-up (W-ddc: B 141952 bytes, 89 registers, 13.66 s against 12.2 expected, 37 cold beside it) created two cold water pipelines where R373's `A-w-c1` made one: `rt_water_stochastic` (5,023,456 bytes of SPIR-V, 13658 ms) and `rt_water` (4,632,152 bytes, 10807 ms). The chain's guard on the variant ended it there, as written, rather than measure a different program. So the eleven `wind-street` flights (W-floor to W-whole-ns) are owed, and before they fly, which of the two water variants is the scene's one draw has to be decided.
+
+### `wind-street`, flown 2026-12-13
+
+The eleven flights flew on Sunday 2026-12-13 from 07:18:44 to 07:52:34, after the warm-up W-ddc, on batch 91's gated binary run in place, in the conditions above (640 × 360, one batch thread, the engine's cache off, the driver's disk cache in an empty directory a rung, statistics on, the classes off, the owner's settings, 15 h). The variant guard was made a recorded fact instead of a stop: **every rung created both water modules cold**, one after the other on the one thread, so both are points. The log says which is the scene's draw: `early pipeline not taken asked=visibility_resolve_rt_water started=visibility_resolve_rt_water_stochastic`. The early compile chose the stochastic module from the scene's mesh files and the load asked for the plain one, so the plain module is the one draw and the stochastic one is compiled and never drawn (R377's flights on batch 92's binary log the same). 51 creations were cold beside each rung's resolves. The machine: 20.8 to 21.7 GB free physical; others' CPU at each start 11 to 23 %, W-nowat's 40 % and W-whole-ns's 41 %; no flight was quiet, so each second is an upper bound. SPIR-V: 5,023,456 bytes for `rt_water_stochastic` and 4,632,152 for `rt_water`. B is the fragment binary, in bytes; "the refit" is the fit below.
+
+| Flight (word) | stochastic: B | registers | seconds | the refit | plain: B | registers | seconds | the refit |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| W-floor (123111) | 141952 | 89 | 16.26 | 15.39 | 140288 | 89 | 13.13 | 13.64 |
+| W-nowat, everything but water (128) | 408960 | 128 | 20.98 | 19.43 | 389504 | 128 | 18.17 | 17.36 |
+| W-sea, the open sea's test (516199) | 141952 | 89 | 16.63 | 15.39 | 140288 | 89 | 12.78 | 13.64 |
+| W-wet, the wet ground (778343) | 464896 | 168 | 21.31 | 20.46 | 443520 | 168 | 16.56 | 18.33 |
+| W-wpix, the water's own pixels (909415) | 890112 | 168 | 30.97 | 29.74 | 871168 | 168 | 28.15 | 27.55 |
+| W-water, the tier alone (122983) | 2007168 | 168 | 59.10 | 62.71 | 1920768 | 168 | 54.10 | 58.09 |
+| W-watray, the tier with its rays (122979) | 2306944 | 168 | 72.07 | 73.15 | 2185600 | 168 | 66.74 | 67.13 |
+| W-noreflect, R325's reflection not traced (1048576) | 2110720 | 168 | 65.43 | 66.25 | 2038656 | 168 | 62.86 | 62.05 |
+| W-rshade, its hit a constant (2097152) | 2209152 | 168 | 74.42 | 69.68 | 2138112 | 168 | 69.63 | 65.47 |
+| W-whole (0) | 3057408 | 168 | 109.56 | 101.65 | 2920576 | 168 | 102.18 | 94.49 |
+| W-whole-ns, statistics off (0) | (not reported) | | 107.74 | | (not reported) | | 100.35 | |
+
+- **The fit is fitted again.** Against the page's fit (1.139 / 18.22 at 1.5 and 1.4) three points miss by more than 15 %, all on the stochastic module's small programs: W-sea 1.19 times it, W-floor and W-nowat 1.16. With the twenty statistics-on points added to the twenty-six: **t = 1.073 · S^1.60 + 18.29 · B^1.40 seconds**, rms relative error 6.9 %. The B exponent is unchanged and the digestion term is a little steeper. Every `wind-street` point is within 10 % of it (0.90 to 1.08). The largest misses are still the village's sky, 1.17 and 1.16 times. A 4.6 to 5.0 MB module is now digested in 12.5 to 14.2 s by the fit, whatever its program keeps. The 5 s line of a module of its own stays at about 0.37 MB of binary.
+- **The statistics change nothing** here either: the whole read 109.56 and 102.18 s with them, 107.74 and 100.35 s without, under 2 % apart. The ladder's seconds stand as read.
+- **R319's three parts, each alone on the floor.** The open sea's test adds nothing to the floor's binary. The wet ground adds 0.32 MB (0.30 to the plain module), so its rung is 0.44 to 0.46 MB, over the 0.3 MB line: the wet class cannot meet 5 s as one piece. The water's own pixels add 0.73 to 0.75 MB. Together the three are 1.1 MB of the tier's 1.8 to 1.9 MB on the floor (W-water less W-floor). The rest is what the tier adds to the land's terms again.
+- **R325's two rungs against the whole return far more than predicted.** With the reflection not traced, the whole is 0.95 MB and 44 s smaller (2.11 against 3.06 MB, 65.4 against 109.6 s). With its hit a constant, 0.85 MB and 35 s smaller. Both are about four tenths of the whole's seconds. The prediction above was under a tenth of 91 s. So R380's pass for the reflected hit returns about 35 to 44 s of this scene's compile, and the whole without it is still 65 to 75 s.
+- **The variant.** Both modules compile in proportion to their own bytes. The plain one is 2.6 to 7.4 s quicker a rung, the most on the whole. The stochastic module is created cold beside it on every load of this scene and drawn on none of them (the log line above): 100 to 110 s of a cold start that nothing draws.
