@@ -28,6 +28,7 @@
 #include "frame_records.h"
 #include "live_water_view.h"
 #include "loading.h"
+#include "main_thread_call.h"
 #include "memory_report.h"
 #include "pacing.h"
 #include "replay_ground.h"
@@ -1522,19 +1523,20 @@ view::DrawnGround drawn_ground(const renderer::TerrainMotion& lapse,
 #if ENGINE_VIEW_WATER
 // ---- wading (brief-water: roadmap S63; docs/subsystems/water.md, "Wading") --------------------
 // The scene's water bodies, as the reader left them on their meshes' info, and the scene's ground
-// at its own time: the walker asks the depth at its feet each tick (walk.h, "Wading"), and the
-// water capability answers it (`water::depth_at`) — a function of the position and the scene, so a
-// walk through water replays bit for bit. A scene with no water attaches nothing, and its walker is
-// the one it always was. Declared before the walker, so it outlives it.
+// at its own time: the walker asks the depth at its feet over what they stand on each tick (walk.h,
+// "Wading"; W307), the water capability answers (`water::depth_at`, `depth_over`), so a walk
+// through water replays bit for bit. No water attaches nothing. Declared before the walker, to
+// outlive it.
 struct Wading {
   Vector<water::Body> bodies;
   std::unique_ptr<renderer::TerrainSampler> terrain;
   scene_gen::Ground ground;
 
-  static f32 depth(const void* self, WorldPos at) noexcept {
+  static f32 depth(const void* self, WorldPos at, const view::WadeFloor& under) noexcept {
     const Wading& w = *static_cast<const Wading*>(self);
-    return water::depth_at(std::span<const water::Body>(w.bodies.data(), w.bodies.size()), w.ground,
-                           at);
+    const std::span<const water::Body> held(w.bodies.data(), w.bodies.size());
+    return under.terrain ? water::depth_at(held, w.ground, at)  // the floats before W307
+                         : water::depth_over(held, w.ground, at, under.height_m);
   }
   // **A game module's water at a point** (ABI 10, A43; water/query.h): the bodies with the depth
   // maps the reader cooked beside their meshes, and the channels' solved stations.
@@ -2434,7 +2436,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
       file_options.world = options.world;
       file_options.world_instances = options.world_instances;
       renderer::scene_file_options(request_of(options), file_options);  // `--ground-time`
-      view::live_water_claims(!desc.stream, file_options);  // R266, W335
+      view::live_water_claims(!desc.stream, device, nullptr, file_options);  // R266, W335, W227
       ENGINE_STARTUP_STAGE_DETAIL("scene file", options.scene);
       if (!renderer::read_scene_file(options.scene, file_options, desc, error)) {
         exit_code = fail("scene", error);
@@ -3625,6 +3627,7 @@ struct WindowLoad {
   i32 focus = 0;  // the last focus change while loading: 1 gained, -1 lost
   bool failed = false;
   std::string error;
+  view::MainThreadCall calls;  // W227: the load thread's questions for the device's thread
 
   static void pump_fn(void* self) { static_cast<WindowLoad*>(self)->pump(); }
 
@@ -3699,14 +3702,16 @@ struct WindowLoad {
     bool ok = false;
     const i64 start = time::monotonic_ns();
     in_job = true;
+    calls.open();  // W227: the work's questions for the device's thread, answered between frames
     std::thread job([&] {
       ok = work();
       done.store(true, std::memory_order_release);
     });
     while (!done.load(std::memory_order_acquire)) {
       pump();
-      std::this_thread::sleep_for(std::chrono::nanoseconds(k_loading_poll_ns));
+      if (!calls.serve()) std::this_thread::sleep_for(std::chrono::nanoseconds(k_loading_poll_ns));
     }
+    calls.close();  // nothing can ask now: the work is done
     job.join();
     in_job = false;
     job_ns += time::monotonic_ns() - start;
@@ -4825,7 +4830,8 @@ int run_view(int argc, char** argv) {
         file_options.world = options.world;
         file_options.world_instances = options.world_instances;
         renderer::scene_file_options(request_of(options), file_options);  // `--ground-time`
-        view::live_water_claims(!desc.stream, file_options);  // R266, W335
+        view::live_water_claims(!desc.stream, device, options.load_on_main ? nullptr : &load.calls,
+                                file_options);  // R266, W335, W227: asked on the main thread
         if (!renderer::read_scene_file(options.scene, file_options, desc, error)) {
           exit_code = fail("scene", error);
           return false;

@@ -348,6 +348,22 @@ f32 depth_at(std::span<const Body> bodies, const scene_gen::Ground& ground, Worl
   return deepest;
 }
 
+f32 depth_over(std::span<const Body> bodies, const scene_gen::Ground& ground, WorldPos at,
+               f64 floor_m) noexcept {
+  f32 deepest = 0.0f;
+  for (const Body& body : bodies) {
+    const f32 x = static_cast<f32>(at.x - body.center.x);
+    const f32 z = static_cast<f32>(at.z - body.center.z);
+    // `depth_at`'s bodies (above): an open body past its outline only where its plane is drawn,
+    // over ground below its level; a floor under that level beside it is not the sea's.
+    const bool sea = !body.fill && body.open && ground.surface(at) < body.level_m;
+    if (!sea && !in_outline(body, x, z)) continue;
+    const f64 depth = body.level_m - floor_m;
+    if (depth > static_cast<f64>(deepest)) deepest = static_cast<f32>(depth);
+  }
+  return deepest;
+}
+
 f32 spacing_for(const Body& body) noexcept { return std::clamp(body.shore_m / 3.0f, 0.25f, 1.0f); }
 
 namespace {
@@ -978,12 +994,13 @@ std::string body_file_stem(std::span<const u8> glb, std::span<const u8> map) {
   return name;
 }
 
-JsonValue generator_params(std::span<const scene::WaterBody> bodies) {
+JsonValue generator_params(std::span<const scene::WaterBody> bodies, u32 claimed) {
   JsonValue list = JsonValue::array();
   for (const scene::WaterBody& body : bodies)
     list.push_back(schema::to_json(body));
   JsonValue params = JsonValue::object();
   params.set("bodies", std::move(list));
+  if (claimed < bodies.size()) params.set("claimed", claimed);  // W227
   return params;
 }
 

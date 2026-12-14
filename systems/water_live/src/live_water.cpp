@@ -758,13 +758,11 @@ u32 LiveWater::ticks_per_frame() const noexcept {
   return n == 0 ? 1 : (n > k_owed_capacity ? k_owed_capacity : n);
 }
 
-bool LiveWater::create(const gfx::Device& device, const DomainDesc& domain,
-                       const LiveOptions& options, std::string* error) {
-  destroy();
-  options_ = options;
-  if (options_.slots_per_tick == 0) options_.slots_per_tick = 1;
-  grid_ = domain.grid;
-  name_ = domain.name;
+namespace {
+
+// The step's grid and edges as a domain gives them, one function for `LiveWater::create` and for
+// the trial before the scene's read (W227), so the two make the same step.
+water_state::Config step_config(const DomainDesc& domain) noexcept {
   water_state::Config config;
   config.nx = domain.grid.nx;
   config.ny = domain.grid.ny;
@@ -773,6 +771,37 @@ bool LiveWater::create(const gfx::Device& device, const DomainDesc& domain,
   // A side split by cells (W305): the step copies the lists.
   for (u32 e = 0; e < water_state::k_edge_count; ++e)
     config.edge_runs[e] = {domain.edge_runs[e].data(), domain.edge_runs[e].size()};
+  return config;
+}
+
+}  // namespace
+
+bool try_live_step(const gfx::Device& device, const DomainDesc& domain, const LiveOptions& options,
+                   std::string* why) {
+  DeviceStep step;  // let go at the end of the scope: the trial keeps nothing on the device
+  return step.create(device, step_config(domain), options.step, why);
+}
+
+bool try_live_step(const gfx::Device& device, const scene::LiveWater& block,
+                   const LiveOptions& options, std::string* why) {
+  // Only what the step is made from: the grid and the edges. The bed's ground, the start body and
+  // the baked water beside the domain are the load's, read after this answer.
+  scene::LiveWater shape = block;
+  shape.bed_from_ground = false;
+  shape.start_body.clear();
+  DomainDesc domain;
+  if (!domain_from_block(shape, domain, why)) return false;
+  return try_live_step(device, domain, options, why);
+}
+
+bool LiveWater::create(const gfx::Device& device, const DomainDesc& domain,
+                       const LiveOptions& options, std::string* error) {
+  destroy();
+  options_ = options;
+  if (options_.slots_per_tick == 0) options_.slots_per_tick = 1;
+  grid_ = domain.grid;
+  name_ = domain.name;
+  const water_state::Config config = step_config(domain);
   const u32 cells = config.nx * config.ny;
   if (domain.bed_m.size() != cells || domain.depth_m.size() != cells ||
       (!domain.source_m_per_s.empty() && domain.source_m_per_s.size() != cells) ||

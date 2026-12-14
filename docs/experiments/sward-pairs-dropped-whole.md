@@ -215,3 +215,16 @@ the cull's rise takes a tenth of the saving: about 0.22 ms a frame net on this s
 a figure here, because the bounce ran at two levels in the two processes (R323's), as it did in the
 count; with the bounce's difference taken out the cut's flight is about 0.33 ms the cheaper. Pairs b
 and c, interleaved, are owed: they are for `clas` and the span on a quieter card.
+## Pairs b and c, 2026-12-13
+
+Batch 93's morning flew them (08:07 to 08:16) in the conditions of pair a, from two kept binaries in place: batch 92's gated binary, which holds the cut (with), and batch 91's, which does not (without), reading one derived-data root copied into the run's folder; each binary loaded twice first and those loads not read; then with, without, with, without, two minutes apart, each alone under the machine's GPU lock. **The two binaries differ by more than this row** (R377, R212, R284, R289, R382 and R346 are in the difference), so a difference of time here is not the cut's alone. No flight was quiet at both ends (others' CPU 4 to 26 % at the ends, 26.9 to 27.1 GB free physical before each), so **every figure is an upper bound**.
+
+| median of 900 frames | with, b | without, b | with, c | without, c |
+|---|---:|---:|---:|---:|
+| visible pairs | 223,059 | 236,089 | 223,059 | 236,089 |
+| shadow casters | 158 | 158 | 158 | 158 |
+| clusters built (`rt_built`) | 223,217 | 236,247 | 223,217 | 236,247 |
+| GPU span ms | 17.057 | 17.467 | 15.950 | 16.872 |
+| board W (median in the measured windows; samples) | 430.9 (26) | 429.2 (27) | 447.2 (24) | 432.9 (25) |
+
+The counts repeat pair a's to the pair: 13,030 fewer pairs drawn and built with the cut, the casters unchanged. The span is 0.409 and 0.923 ms lower with the cut in b and c, an upper bound on two binaries apart by more than the cut. **`clas`, `cull` and `gi sample` were not read**: both binaries' records carry the passes only as zones (`zones_ns` in batch 92's, `zones` in batch 91's) and leave the `gpu_ms` buckets the reducer reads empty, so its pass columns came back empty. Owed: those three read from each record's zones, and a pair of two binaries that differ by the cut alone.

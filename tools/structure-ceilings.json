@@ -46,7 +46,7 @@
       "measure": "file-lines",
       "file": "apps/engine_view/main.cpp",
       "why": "every play feature and every flag",
-      "ceiling": 6499
+      "ceiling": 6505
     },
     {
       "id": "engine_view.run_view.lines",
@@ -54,7 +54,7 @@
       "file": "apps/engine_view/main.cpp",
       "function": "run_view",
       "why": "the windowed loop",
-      "ceiling": 2682
+      "ceiling": 2683
     },
     {
       "id": "engine_view.run_offscreen.lines",
@@ -107,19 +107,19 @@
       "id": "page:docs/subsystems/renderer.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/renderer.md",
-      "ceiling": 1727057
+      "ceiling": 1728188
     },
     {
       "id": "page:docs/subsystems/apps.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/apps.md",
-      "ceiling": 829567
+      "ceiling": 832790
     },
     {
       "id": "page:docs/subsystems/gfx.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/gfx.md",
-      "ceiling": 437129
+      "ceiling": 437292
     },
     {
       "id": "page:docs/subsystems/geometry.md",
@@ -149,7 +149,7 @@
       "id": "page:docs/subsystems/water.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/water.md",
-      "ceiling": 346655
+      "ceiling": 355276
     },
     {
       "id": "page:docs/subsystems/protocol.md",
@@ -263,7 +263,7 @@
       "id": "page:docs/subsystems/water_live.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/water_live.md",
-      "ceiling": 137717
+      "ceiling": 142645
     },
     {
       "id": "page:docs/experiments/grass-kinds.md",
@@ -281,7 +281,7 @@
       "id": "page:docs/experiments/frame-waits-on-the-card.md",
       "measure": "page-bytes",
       "file": "docs/experiments/frame-waits-on-the-card.md",
-      "ceiling": 212409
+      "ceiling": 213450
     },
     {
       "id": "page:docs/experiments/resolve-in-passes.md",
@@ -293,7 +293,7 @@
       "id": "page:docs/experiments/grass-sward.md",
       "measure": "page-bytes",
       "file": "docs/experiments/grass-sward.md",
-      "ceiling": 127312
+      "ceiling": 127376
     },
     {
       "id": "page:docs/subsystems/bench.md",
@@ -8237,6 +8237,140 @@
           "id": "page:docs/experiments/frame-waits-on-the-card.md",
           "old": 205820,
           "new": 212409
+        }
+      ]
+    },
+    {
+      "date": "2026-12-14",
+      "by": "Marc Micalizzi",
+      "reason": "",
+      "commit": "c45ec1bb6",
+      "folded": [
+        {
+          "name": "G285",
+          "reason": "G285's pointer to its own page names pairs a to c, flown on batch 93's morning",
+          "date": "2026-12-13",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/grass-sward.md": 64
+          }
+        },
+        {
+          "name": "R212",
+          "reason": "R212's pair in both orders folded onto the renderer's micromap paragraph: the stage's added milliseconds restated from the pair",
+          "date": "2026-12-13",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 71
+          }
+        },
+        {
+          "name": "R284",
+          "reason": "R284's owed views and statistics folded onto the renderer's ray-query and sky-table paragraphs: what the statistics said and the one register count that moved",
+          "date": "2026-12-13",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 585
+          }
+        },
+        {
+          "name": "R289",
+          "reason": "R289's morning read folded onto frame-waits' section 17: the record's bytes and the read's time on three sides, the read over its figure",
+          "date": "2026-12-13",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/frame-waits-on-the-card.md": 1041
+          }
+        },
+        {
+          "name": "R377",
+          "reason": "R377's morning flights folded onto the renderer's and gfx's pipeline paragraphs: the lamp-room's salted and warm figures and wind-street's untaken early compile",
+          "date": "2026-12-13",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/renderer.md": 475,
+            "page:docs/subsystems/gfx.md": 163
+          }
+        },
+        {
+          "name": "W190",
+          "reason": "W190: the open plane's depth handed to the ray's ground inside its map's square, the mesh's join to the plane, and what is left to W362 and W164, on the page that owns the water's shading",
+          "date": "2026-12-13",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/water.md": 4093
+          }
+        },
+        {
+          "name": "W227",
+          "reason": "W227: the live domain's trial asked of the main thread through a hand-over (engine-view's load), its slice of the load's gap, W360 opened for what a claimed body loses, and the pages that say so, with the trial's measured cost (batch 94), and the second read's owed items: the case at the read's refusal, the step made twice",
+          "date": "2026-12-13",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "engine_view.main_cpp.lines": 5,
+            "engine_view.run_view.lines": 1,
+            "page:docs/subsystems/apps.md": 905,
+            "page:docs/subsystems/water.md": 282,
+            "page:docs/subsystems/water_live.md": 4928
+          }
+        },
+        {
+          "name": "W307",
+          "reason": "W307: the walker's water measured to the floor it stands on, said on the walk's wading, the session format and the scene with no terrain (apps.md) and on Wading (water.md), with the walks measured (batch 94) and the second read's owed items (a submerged slope, the ray's cost, version 3 recordings refused), and the format pass's one more line of the Wading comment in main.cpp",
+          "date": "2026-12-13",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "engine_view.main_cpp.lines": 1,
+            "page:docs/subsystems/apps.md": 2318,
+            "page:docs/subsystems/water.md": 4246
+          }
+        }
+      ],
+      "changes": [
+        {
+          "id": "engine_view.main_cpp.lines",
+          "old": 6499,
+          "new": 6505
+        },
+        {
+          "id": "engine_view.run_view.lines",
+          "old": 2682,
+          "new": 2683
+        },
+        {
+          "id": "page:docs/subsystems/renderer.md",
+          "old": 1727057,
+          "new": 1728188
+        },
+        {
+          "id": "page:docs/subsystems/apps.md",
+          "old": 829567,
+          "new": 832790
+        },
+        {
+          "id": "page:docs/subsystems/gfx.md",
+          "old": 437129,
+          "new": 437292
+        },
+        {
+          "id": "page:docs/subsystems/water.md",
+          "old": 346655,
+          "new": 355276
+        },
+        {
+          "id": "page:docs/subsystems/water_live.md",
+          "old": 137717,
+          "new": 142645
+        },
+        {
+          "id": "page:docs/experiments/frame-waits-on-the-card.md",
+          "old": 212409,
+          "new": 213450
+        },
+        {
+          "id": "page:docs/experiments/grass-sward.md",
+          "old": 127312,
+          "new": 127376
         }
       ]
     }

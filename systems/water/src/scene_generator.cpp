@@ -1,11 +1,13 @@
 // The water bodies as a placement generator (scene_gen.h; docs/subsystems/water.md, "Why a
 // capability"): the renderer's scene reader hands a scene's `water` block to the generator
 // named "water" (systems/renderer/src/scene_water.cpp), and `expand` makes one mesh and one
-// placement per body, in the block's order. The meshes are GLB files written once, each under the
-// hash of its bytes, into the repository's derived-data root (`<repo>/ddc/water`, found from the
-// scene's directory as the renderer's cache is), or `water` beside a scene outside any checkout;
-// the renderer's derived-data cache clusters each like any mesh. Nothing else of the renderer is
-// named here, and the renderer names nothing of this capability but the generator's name.
+// placement per body, in the block's order, but none of the body named `claimed` (a live domain's
+// start body, read and checked as every body is and drawn by the domain; W227). The meshes are GLB
+// files written once, each under the hash of its bytes, into the repository's derived-data root
+// (`<repo>/ddc/water`, found from the scene's directory as the renderer's cache is), or `water`
+// beside a scene outside any checkout; the renderer's derived-data cache clusters each like any
+// mesh. Nothing else of the renderer is named here, and the renderer names nothing of this
+// capability but the generator's name.
 #include <core/schema/json_reflect.h>
 #include <domain/geometry/cluster_file.h>
 #include <domain/scene_gen/scene_gen.h>
@@ -28,6 +30,7 @@ struct Entry {
   std::string dir;
   Vector<scene::WaterBody> blocks;
   Vector<Body> bodies;
+  u32 claimed = k_no_claimed_body;  // W227: read and checked, and given no mesh
 };
 
 std::string schema_errors(const schema::ReadContext& ctx) {
@@ -53,6 +56,17 @@ bool open(const JsonValue& params, const scene_gen::Context& context, void** sta
     if (error != nullptr)
       *error = entry->where + ": the water generator's params have no \"bodies\"";
     return false;
+  }
+  // W227 (water.h, `generator_params`): a body a live domain claims is read like the rest, so its
+  // errors and the errors of the bodies after it name each by its place in the scene's block.
+  if (const JsonValue* claimed = params.find("claimed"); claimed != nullptr) {
+    u64 index = 0;
+    if (!claimed->get_u64(index) || index >= bodies->size()) {
+      if (error != nullptr)
+        *error = entry->where + ": the water generator's \"claimed\" names no body of the block";
+      return false;
+    }
+    entry->claimed = static_cast<u32>(index);
   }
   for (usize i = 0; i < bodies->size(); ++i) {
     scene::WaterBody block;
@@ -110,6 +124,8 @@ bool expand(void* state, const scene_gen::Context& context, scene_gen::Placement
   // the depths of the read until the scene is read again (water.md, "The mesh").
   const scene_gen::Ground& ground = context.stand.present() ? context.stand : context.ground;
   for (u32 k = 0; k < entry.bodies.size(); ++k) {
+    // W227: the claimed body is the live domain's to draw; it was read and checked in `open`.
+    if (k == entry.claimed) continue;
     // A body that fills is flooded here, where the ground is known (water.md, "A body that
     // fills"); a flood that spills or a seed above the level refuses the scene with a sentence.
     Body body = entry.bodies[k];
@@ -162,7 +178,7 @@ bool expand(void* state, const scene_gen::Context& context, scene_gen::Placement
     out.meshes.push_back(std::move(placed));
     scene_gen::Placement placement;
     placement.position = body.center;
-    placement.mesh = k;
+    placement.mesh = out.meshes.size() - 1;  // body k's own mesh: k less a claimed body before it
     out.instances.push_back(placement);
   }
   return true;
