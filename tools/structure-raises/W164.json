@@ -1,11 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W164",
-  "reason": "The water page states the count of the top once over a wet bed: the bed's factor, each light's own way in through a film, the bared bottom's one ray, and the costs to be measured",
-  "date": "2026-12-13",
+  "reason": "The water page states the count of the top once over a wet bed: the bed's factor, each light's own way in through a film, the bared bottom's one ray, the costs to be measured, and one bed under an open body's mesh and plane",
+  "date": "2026-12-14",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/water.md": 5384,
+    "page:docs/subsystems/water.md": 5540,
     "page:docs/subsystems/terrain.md": 528
   }
 }
