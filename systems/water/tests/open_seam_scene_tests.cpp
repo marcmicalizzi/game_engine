@@ -340,9 +340,9 @@ Step step_at(const Profile& p, f64 at) {
 }
 
 void report(const char* what, const Step& s, const test::TempDir& tmp, const SeamShot& shot) {
-  MESSAGE(what << ": step " << s.edge[0] << ", " << s.edge[1] << ", " << s.edge[2] << " against "
-               << s.bound[0] << ", " << s.bound[1] << ", " << s.bound[2] << " (row " << s.k
-               << " from the bottom)");
+  MESSAGE(std::string(what) << ": step " << s.edge[0] << ", " << s.edge[1] << ", " << s.edge[2]
+                            << " against " << s.bound[0] << ", " << s.bound[1] << ", " << s.bound[2]
+                            << " (row " << s.k << " from the bottom)");
   bool over = false;
   for (u32 ch = 0; ch < 3; ++ch)
     over = over || s.edge[ch] > s.bound[ch];
@@ -382,7 +382,7 @@ TEST_CASE("water open seam: a lifted open body's mesh meets its plane as one sur
   REQUIRE_MESSAGE(device.create(renderer_test::device_options(), &error), error);
   for (const WaterQuality quality : {WaterQuality::Low, WaterQuality::High}) {
     const bool high = quality == WaterQuality::High;
-    INFO("tier: " << (high ? "high" : "low"));
+    INFO("tier: " << std::string(high ? "high" : "low"));
     SeamShot shot;
     shoot(device, tmp,
           seam_scene(R"(, "wind_m_s": 5, "fetch_km": 1, "absorption": [0.6, 0.4, 0.4])"), quality,
