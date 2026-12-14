@@ -468,17 +468,22 @@ constexpr u32 k_deep_basin_m = 40;  // seam_scene's: about 38 m, where the bed i
 //
 // **Which channel carries it, worked with the reference's terms.** The row is seen about 36
 // degrees from the vertical, 26 under the surface (sin 36 / 1.333); the stand-in sun is 53 degrees
-// up at 1, its sky (0.55, 0.70, 0.90), and its warm lamp reaches the bed at about 0.36. The bed,
-// 4.95 m down (the bowl's depth (1 - r^2)^2 at r = 4 / 60 is 5.947 m under the plain, the level
-// 1 m under it), is the floor's wet albedo times Lekner and Dorf's single count, 1.146: 0.244,
-// 0.278, 0.138; lit by the sun's 0.80 x 0.98 / pi and the sky at 0.934, it sends up 0.21, 0.28
-// and 0.16 before the water. Down and back is about 11 m, which at the absorption here (and
+// up at 1 and its sky (0.55, 0.70, 0.90); the bed under the tier is lit by the sun and the ambient
+// alone (no lamp reaches it, water.md). The bed, 4.95 m down (the bowl's depth (1 - r^2)^2 at
+// r = 4 / 60 is 5.947 m under the plain, the level 1 m under it), is the floor's wet albedo times
+// Lekner and Dorf's single count, 1.146: 0.244, 0.278, 0.138 (the ground's material factor is 1,
+// white, over the baked map, so the map's colour is the albedo); lit by the sun at the bed's
+// cosine, about 0.89, through 0.98 of the top, and the sky at 0.934, it sends up about 0.19, 0.25
+// and 0.15 before the water. Down and back is about 11 m, which at the absorption here (and
 // scattering of order 0.05 a metre) keeps about 0.012, 0.30 and 0.46, so the bed's share is about
-// 0.003, 0.083 and 0.073 linear; the surface's Fresnel of the sky (0.025 at 36 degrees) and the
-// in-scatter add about 0.04 more in each. Green: L near 0.12, code 97, and the revert's 0.65 x
-// 0.083 makes it 115, about 18 codes; blue near 0.115, code 95, and 0.82 x 0.073 makes it 115,
-// about 20 codes; red under a code. Twice a bound of 2.5 to 3 codes is 5 to 6: green and blue
-// carry it about three to one, red not at all.
+// 0.002, 0.075 and 0.069 linear; the surface's Fresnel of the sky (0.025 at 36 degrees) and the
+// in-scatter add about 0.04 more in each. Green: L near 0.115, code 95, and the revert's 0.65 x
+// 0.075 makes it 112, about 17 codes; blue near 0.109, code 93, and 0.82 x 0.069 makes it 113,
+// about 19 codes; red under a code. Twice a bound of 2.5 to 3 codes is 5 to 6, so the revert's
+// own move is about three times it in green and blue. The case's prediction sits under that:
+// L - L_deep is the bed's share less the in-scatter the 38 m column adds past 4.9 m (the most in
+// blue, whose extinction is the least), so expect it to clear twice the bound by about two to one
+// in green and by less in blue; red carries nothing.
 TEST_CASE("water open seam: a lifted open body's mesh and its plane stand on one wet bed") {
   if (!gpu_here()) return;
   const test::TempDir tmp("water_open_seam_bed");
