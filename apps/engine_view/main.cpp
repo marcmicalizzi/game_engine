@@ -1524,8 +1524,9 @@ view::DrawnGround drawn_ground(const renderer::TerrainMotion& lapse,
 // ---- wading (brief-water: roadmap S63; docs/subsystems/water.md, "Wading") --------------------
 // The scene's water bodies, as the reader left them on their meshes' info, and the scene's ground
 // at its own time: the walker asks the depth at its feet over what they stand on each tick (walk.h,
-// "Wading"; W307), the water capability answers (`water::depth_at`, `depth_over`), so a walk through
-// water replays bit for bit. No water attaches nothing. Declared before the walker, to outlive it.
+// "Wading"; W307), the water capability answers (`water::depth_at`, `depth_over`), so a walk
+// through water replays bit for bit. No water attaches nothing. Declared before the walker, to
+// outlive it.
 struct Wading {
   Vector<water::Body> bodies;
   std::unique_ptr<renderer::TerrainSampler> terrain;

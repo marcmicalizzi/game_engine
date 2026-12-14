@@ -161,9 +161,10 @@ f32 depth_at(std::span<const Body> bodies, const scene_gen::Ground& ground, Worl
 // point, of its level less `floor_m` — the height of what stands there, a walker's floor — never
 // below zero; 0 outside every body. A body holds the point as `depth_at` finds water: a closed body
 // in its outline, a body that fills in its region, and an open body in its outline or past it
-// where `ground`'s surface is below its level (the ground absent at 0, as `depth_at` reads it), which
-// is where the picture draws its plane. `depth_at` is this with `floor_m` the ground's surface at
-// the point; nothing else changes, and `depth_at`'s own answer is the one every other reader keeps.
+// where `ground`'s surface is below its level (the ground absent at 0, as `depth_at` reads it),
+// which is where the picture draws its plane. `depth_at` is this with `floor_m` the ground's
+// surface at the point; nothing else changes, and `depth_at`'s own answer is the one every other
+// reader keeps.
 f32 depth_over(std::span<const Body> bodies, const scene_gen::Ground& ground, WorldPos at,
                f64 floor_m) noexcept;
 

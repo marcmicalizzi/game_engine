@@ -1284,7 +1284,8 @@ TEST_CASE("walk: the water is measured to the floor stood on, whatever the terra
 }
 
 // **A floor over the level is dry** (W307): the floor 20 m over the waves, the pond's level 10 m
-// over the terrain under it, which the depth measured to the terrain would wade chest deep and stop.
+// over the terrain under it, which the depth measured to the terrain would wade chest deep and
+// stop.
 TEST_CASE("walk: a walker on a floor above the water's level stays dry over flooded terrain") {
   const renderer::SceneData scene = floor_scene(true, 20.0f);
   const Pond pond{10.0, 0.0};

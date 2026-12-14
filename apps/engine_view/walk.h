@@ -197,11 +197,12 @@ inline constexpr f32 k_wade_probe_m = 0.25f;  // how far ahead "deeper" is asked
 f32 wade_scale(f32 depth) noexcept;
 // **What the depth is measured to** (W307; water.md, "Wading"): the first surface of the walker's
 // collision straight down from just above the feet (`k_wade_lift_m`). Where that is the ground's
-// heightfield, where nothing is met over a terrain, and always for the ground-follow (which stands on
-// the terrain's own heights), `terrain`: the depth is the water's own, its level less the terrain's
-// surface (`water::depth_at`), the floats every walk before W307 waded. Where it is anything else
-// the collision holds (a scene's mesh, a streamed placement, a prop, a door), `terrain` is false and
-// `height_m` is that surface's height: the depth is the level less it, whatever the terrain under it.
+// heightfield, where nothing is met over a terrain, and always for the ground-follow (which stands
+// on the terrain's own heights), `terrain`: the depth is the water's own, its level less the
+// terrain's surface (`water::depth_at`), the floats every walk before W307 waded. Where it is
+// anything else the collision holds (a scene's mesh, a streamed placement, a prop, a door),
+// `terrain` is false and `height_m` is that surface's height: the depth is the level less it,
+// whatever the terrain under it.
 struct WadeFloor {
   bool terrain = true;
   f64 height_m = 0.0;
