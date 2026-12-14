@@ -1425,6 +1425,57 @@ TEST_CASE("water: the generator makes one mesh and one placement per body, in or
   CHECK(error.find("radius_m") != std::string::npos);
 }
 
+// **A claimed body** (W227; water.h, `generator_params`; water_live.md, "Beside baked water"): the
+// body a live domain starts from is read and checked as every body, named by its place in the
+// block, and given no mesh; the placements name their own meshes.
+TEST_CASE("water: the generator checks a claimed body, numbers by the block and meshes the rest") {
+  const test::TempDir tmp("water_generator_claimed");
+  const scene_gen::PlacementGeneratorDesc* generator =
+      scene_gen::GeneratorRegistry::global().find_placement(water::k_generator);
+  REQUIRE(generator != nullptr);
+  scene::WaterBody blocks[3] = {circle_block(100.0, 50.0, 12.0f, 0.0),
+                                circle_block(-40.0, 10.0, 4.0f, -1.5),
+                                circle_block(30.0, -20.0, 3.0f, -0.5)};
+  blocks[1].name = "claimed";
+  blocks[2].name = "third";
+  scene_gen::Context context;
+  context.ground = bowl_ground();
+  const std::string dir = tmp.path();
+  context.dir = dir;
+  context.where = "test";
+  void* state = nullptr;
+  std::string error;
+  REQUIRE_MESSAGE(generator->open(water::generator_params(blocks, 1u), context, &state, &error),
+                  error);
+  scene_gen::Placements placed;
+  REQUIRE_MESSAGE(generator->expand(state, context, placed, &error), error);
+  generator->close(state);
+  REQUIRE(placed.meshes.size() == 2);
+  REQUIRE(placed.instances.size() == 2);
+  CHECK(placed.meshes[0].name == "water/pool");
+  CHECK(placed.meshes[1].name == "water/third");
+  CHECK(placed.instances[0].mesh == 0u);
+  CHECK(placed.instances[1].mesh == 1u);
+  CHECK(placed.instances[1].position == WorldPos{30.0, -0.5, -20.0});
+  // The claimed body is checked as a drawn one: refused with the capability's sentence, by index 1.
+  scene::WaterBody bad[3] = {blocks[0], circle_block(-40.0, 10.0, -1.0f, -1.5), blocks[2]};
+  CHECK_FALSE(generator->open(water::generator_params(bad, 1u), context, &state, &error));
+  CHECK(error.find("test 1: ") != std::string::npos);
+  CHECK(error.find("radius_m") != std::string::npos);
+  // A refused body after the claimed one is named by its place in the block, 2.
+  bad[1] = blocks[1];
+  bad[2] = circle_block(30.0, -20.0, -1.0f, -0.5);
+  error.clear();
+  CHECK_FALSE(generator->open(water::generator_params(bad, 1u), context, &state, &error));
+  CHECK(error.find("test 2: ") != std::string::npos);
+  // A claim that names no body of the block is refused by name.
+  JsonValue params = water::generator_params(blocks);
+  params.set("claimed", 3u);
+  error.clear();
+  CHECK_FALSE(generator->open(params, context, &state, &error));
+  CHECK(error.find("\"claimed\" names no body") != std::string::npos);
+}
+
 // **Open water** (water.md, "To the horizon"; S93): an open body's mesh and depth map are the
 // closed body's bytes — what differs is what the resolve draws past the outline, and where
 // `depth_at` finds water — and a scene has at most one.
@@ -1501,6 +1552,40 @@ TEST_CASE("water: an open body is the closed one's mesh and map, and its sea goe
                       context, &state, &error),
       error);
   generator->close(state);
+}
+
+// **The depth over a floor** (W307; water.md, "Wading"): `depth_over` asks the bodies `depth_at`
+// asks and measures their level to the floor it is given, so a walker on a floor wades the water
+// over that floor and not the water over the ground beneath it.
+TEST_CASE("water: the depth over a floor is the level less it, in the bodies depth_at finds") {
+  const scene_gen::Ground ground = bowl_ground();
+  scene::WaterBody block = circle_block(100.0, 50.0, 6.0f, 0.0);
+  const water::Body closed_one[1] = {read(block)};
+  block.open = true;
+  const water::Body open_one[1] = {read(block)};
+  // In the pool 3 m from the centre, in the open sea 8 m out (the bowl under the level), and on
+  // the bank 12 m out (the bowl above it).
+  const WorldPos in_pool{103.0, 0.0, 50.0};
+  const WorldPos sea{108.0, 0.0, 50.0};
+  const WorldPos bank{112.0, 0.0, 50.0};
+  // Over the ground's own surface it is `depth_at`, to the bit, for both bodies at all three.
+  for (const WorldPos at : {in_pool, sea, bank}) {
+    CHECK(water::depth_over(closed_one, ground, at, ground.surface(at)) ==
+          water::depth_at(closed_one, ground, at));
+    CHECK(water::depth_over(open_one, ground, at, ground.surface(at)) ==
+          water::depth_at(open_one, ground, at));
+  }
+  // A floor 0.5 m under the level wades 0.5 m in the pool, though the bowl is 1.82 m deep there,
+  // and in the sea past the outline; it is dry on the bank, where the sea is not drawn, and past a
+  // closed pool's outline. 0 - (-0.5) is exact in f64 and in f32.
+  CHECK(water::depth_at(closed_one, ground, in_pool) > 1.8f);
+  CHECK(water::depth_over(closed_one, ground, in_pool, -0.5) == 0.5f);
+  CHECK(water::depth_over(open_one, ground, sea, -0.5) == 0.5f);
+  CHECK(water::depth_over(open_one, ground, bank, -0.5) == 0.0f);
+  CHECK(water::depth_over(closed_one, ground, sea, -0.5) == 0.0f);
+  // A floor over the level is dry over the pool's water beneath it.
+  CHECK(water::depth_over(closed_one, ground, in_pool, 0.25) == 0.0f);
+  CHECK(water::depth_over(open_one, ground, sea, 0.25) == 0.0f);
 }
 
 // **An open sea's waves from the spectrum** (gfx::water_spectrum; water.md, "The spectrum"; S93):

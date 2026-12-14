@@ -127,6 +127,7 @@ engine_view game_props_tests.cpp 1  # b93-msvc-debug
 engine_view ground_plan_tests.cpp 1  # b93-msvc-debug
 engine_view listen_view_tests.cpp 1  # b93-msvc-debug
 engine_view loading_view_tests.cpp 1  # b93-msvc-debug
+engine_view main_thread_call_tests.cpp 1  # W227 (2026-12-13, msvc-debug): its two cases 0.001 s
 engine_view replay_ground_tests.cpp 1  # b93-msvc-debug
 engine_view startup_feed_tests.cpp 1  # b93-msvc-debug
 engine_view test_device_tests.cpp 1  # b93-msvc-debug
@@ -308,6 +309,7 @@ water shore_scene_tests.cpp 5  # b93-msvc-debug
 water live_body_shore_tests.cpp 4  # b93-msvc-debug
 water dry_bank_scene_tests.cpp 3  # b93-msvc-debug
 water water_tests.cpp 3  # b93-msvc-debug
+water live_claim_trial_tests.cpp 1  # W227 (2026-12-13, msvc-debug): its two cases 0.32 s
 water wind_street_tests.cpp 3  # b93-msvc-debug
 water channel_index_tests.cpp 2  # b93-msvc-debug
 water swash_tests.cpp 2  # b93-msvc-debug

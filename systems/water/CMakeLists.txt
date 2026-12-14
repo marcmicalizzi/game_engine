@@ -54,6 +54,8 @@ engine_module_tests(NAME water PARTS 3
           tests/outline_index_tests.cpp
           # W249: the meshes the rings' plan lays, pinned by a hash; no device.
           tests/mesh_pin_tests.cpp
+          # W227: a read whose host cannot run a live domain draws its start body; no device.
+          tests/live_claim_trial_tests.cpp
   DEPS renderer gfx tunables)
 if(TARGET engine_water_tests)
   target_compile_definitions(engine_water_tests PRIVATE ENGINE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

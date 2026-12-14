@@ -29,13 +29,14 @@ namespace engine::renderer {
 namespace {
 
 // The water generator's parameters (systems/water's `generator_params`, which this module cannot
-// call): the block's bodies under "bodies".
-JsonValue water_params(const Vector<scene::WaterBody>& bodies) {
+// call): the block's bodies under "bodies", and the claimed body's index under "claimed" (W227).
+JsonValue water_params(const Vector<scene::WaterBody>& bodies, u32 claimed) {
   JsonValue list = JsonValue::array();
   for (const scene::WaterBody& body : bodies)
     list.push_back(schema::to_json(body));
   JsonValue params = JsonValue::object();
   params.set("bodies", std::move(list));
+  if (claimed < bodies.size()) params.set("claimed", claimed);
   return params;
 }
 
@@ -150,6 +151,18 @@ f64 closed_fetch_m(const SceneWaterDepth& map, Vec2 wind, f64 fetch_m) {
 
 }  // namespace
 
+u32 claimed_water_body(const scene::Scene& file, std::string_view start_body) noexcept {
+  const u32 none = static_cast<u32>(file.water.size());
+  if (start_body.empty()) return none;
+  bool grid = false;  // only a grid body draws the domain: with none, the pool stays drawn baked
+  for (const scene::WaterBody& body : file.water)
+    grid = grid || body.shape.grid.has_value();
+  u32 claim = none;
+  for (u32 k = 0; grid && k < file.water.size(); ++k)
+    if (file.water[k].name == start_body && !file.water[k].shape.grid.has_value()) claim = k;
+  return claim;
+}
+
 bool read_scene_water(const scene::Scene& file, const std::string& path, const std::string& dir,
                       const TerrainSampler& ground, std::string_view claimed, SceneDesc& out,
                       std::string& error) {
@@ -158,21 +171,11 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
   // the domain's water, so it is drawn by nothing baked: no mesh, no instance, no depth map, no
   // shore record. Its description stays, for the start state; the file's `water` stays whole for
   // every reader that takes an outline from it (a ground mask region's `water_body`).
-  u32 claim = file.water.size();
-  if (!claimed.empty()) {
-    bool grid = false;  // only a grid body draws the domain: with none, the pool stays drawn baked
-    for (const scene::WaterBody& body : file.water)
-      grid = grid || body.shape.grid.has_value();
-    for (u32 k = 0; grid && k < file.water.size(); ++k)
-      if (file.water[k].name == claimed && !file.water[k].shape.grid.has_value()) claim = k;
-  }
-  Vector<scene::WaterBody> drawn;
-  if (claim < file.water.size()) {
-    out.live_water_start = file.water[claim];
-    for (u32 k = 0; k < file.water.size(); ++k)
-      if (k != claim) drawn.push_back(file.water[k]);
-  }
-  const Vector<scene::WaterBody>& bodies = claim < file.water.size() ? drawn : file.water;
+  const u32 claim = claimed_water_body(file, claimed);
+  // W227: every body goes to the generator, the claimed one named, so the capability reads and
+  // checks it as a drawn one and numbers every body by its place in the file; no mesh is made.
+  if (claim < file.water.size()) out.live_water_start = file.water[claim];
+  const u32 meshed = claim < file.water.size() ? file.water.size() - 1 : file.water.size();
   const scene_gen::GeneratorRegistry& registry = scene_gen::GeneratorRegistry::global();
   const scene_gen::PlacementGeneratorDesc* generator = registry.find_placement("water");
   if (generator == nullptr) {
@@ -182,7 +185,6 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
             registry.unknown_placement("water");
     return false;
   }
-  if (bodies.empty()) return true;  // R266: the claimed body was the file's only one
   scene_gen::Context context;
   context.world_seed = out.terrain.enabled ? out.terrain.seed : 0;
   context.dir = dir;
@@ -195,7 +197,7 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
   context.ddc = root;
   if (out.terrain.enabled) context.ground = ground.provider().view();
   void* state = nullptr;
-  if (!generator->open(water_params(bodies), context, &state, &error)) return false;
+  if (!generator->open(water_params(file.water, claim), context, &state, &error)) return false;
   struct Close {
     const scene_gen::PlacementGeneratorDesc* generator;
     void* state;
@@ -203,10 +205,10 @@ bool read_scene_water(const scene::Scene& file, const std::string& path, const s
   } close{generator, state};
   scene_gen::Placements placed;
   if (!generator->expand(state, context, placed, &error)) return false;
-  // Mesh k and instance k are body k (systems/water, `generator_params`).
-  if (placed.meshes.size() != bodies.size() || placed.instances.size() != bodies.size()) {
+  // Mesh p and instance p are the p-th body not claimed (systems/water, `generator_params`).
+  if (placed.meshes.size() != meshed || placed.instances.size() != meshed) {
     error = where + ": the water generator made " + std::to_string(placed.meshes.size()) +
-            " meshes for " + std::to_string(bodies.size()) + " bodies";
+            " meshes for " + std::to_string(meshed) + " bodies";
     return false;
   }
   // After the authored meshes and instances, and that order is nothing a host may rely on or need

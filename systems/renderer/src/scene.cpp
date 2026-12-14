@@ -3629,6 +3629,18 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
     for (const scene::LiveWater& area : file.live_water)
       if (area.tier == scene::LiveWaterTier::Live) {
         claimed = area.start_body;
+        // W227 (ADR-0081 decision 12): the host is asked whether it can run the domain before the
+        // body is claimed, so a domain its device refuses leaves the body drawn baked. Asked only
+        // where a claim would be made: the read's own rule, `claimed_water_body`.
+        const SceneFileOptions::LiveWaterTrial& live_trial = options.live_water_trial;
+        if (claimed_water_body(file, claimed) < file.water.size() && live_trial.runs != nullptr) {
+          std::string refusal;
+          if (!live_trial.runs(live_trial.context, area, refusal)) {
+            out.live_water_refused =
+                refusal.empty() ? std::string("the host cannot run it") : refusal;
+            claimed = {};
+          }
+        }
         break;
       }
   }
@@ -4252,7 +4264,8 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   out.lamps = resolved.lamps;
   out.georeference = resolved.georeference;
   out.live_water = resolved.live_water;
-  out.live_water_start = resolved.live_water_start;  // R266
+  out.live_water_start = resolved.live_water_start;      // R266
+  out.live_water_refused = resolved.live_water_refused;  // W227
   // The drawn leaves, by the loaded instances: a leaf whose house or own instance the load did not
   // keep is left out (S91).
   out.leaves.clear();
