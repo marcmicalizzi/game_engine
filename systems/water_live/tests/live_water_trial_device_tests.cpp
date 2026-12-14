@@ -10,9 +10,16 @@
 
 #include <doctest/doctest.h>
 
+#include <chrono>
 #include <string>
 
 using namespace engine;
+
+namespace {
+f64 ms_since(std::chrono::steady_clock::time_point start) {
+  return std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - start).count();
+}
+}  // namespace
 
 TEST_CASE("water_live: the trial makes the domain's step on a device and lets it go") {
   gfx::Device device;
@@ -26,10 +33,16 @@ TEST_CASE("water_live: the trial makes the domain's step on a device and lets it
   block.manning = 0.03f;
   block.start_body = "pond";  // not the trial's: it makes the step from the grid and edges alone
   std::string why;
+  // Each trial timed: what a load pays for it at this size (water_live.md, "Beside baked water").
+  auto start = std::chrono::steady_clock::now();
   REQUIRE_MESSAGE(water_live::try_live_step(device, block, water_live::LiveOptions{}, &why), why);
+  const f64 first_ms = ms_since(start);
   CHECK(why.empty());
   // Twice: the first trial kept nothing that stops a second.
+  start = std::chrono::steady_clock::now();
   REQUIRE_MESSAGE(water_live::try_live_step(device, block, water_live::LiveOptions{}, &why), why);
+  MESSAGE("the trial at 64 x 64: " << first_ms << " ms the first, " << ms_since(start)
+                                   << " ms the second");
   // The domain proper is made after it, from the same grid, as the load makes it.
   block.start_body.clear();
   water_live::DomainDesc domain;
