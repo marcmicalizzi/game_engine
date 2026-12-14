@@ -764,6 +764,17 @@ inline double smoothstep(double a, double b, double v) {
   return x * x * (3.0 - 2.0 * x);
 }
 
+// `water_outline_fade` (S102): an open body's displacement fades in from its outline only where
+// the outline stands in deep water; 1 for every other body. Since W190 it is also the weight the
+// resolve joins a lifted open body's shading to its plane's by (`open_join`).
+inline double outline_fade(const gfx::WaterSurface& s, const float* field, const Field& f,
+                           double edge) {
+  if ((s.flags & gfx::k_water_surface_open) == 0 || !(s.fade_m > 0.0f)) return 1.0;
+  const double deep =
+      field != nullptr && s.k0 > 0.0f && s.height_m > 0.0f ? offshore_weight(s, f.depth) : 1.0;
+  return 1.0 - deep * (1.0 - smoothstep(0.0, static_cast<double>(s.fade_m), edge));
+}
+
 // `water_vertex_lift`: how far above the still level the pool puts a vertex at (x, z), `edge`
 // metres in from the outline, at the clock t and the tide's phase. The sheet's surface is
 // continuous through the front since S100 stage B, so float and double agree everywhere and no
@@ -773,14 +784,7 @@ inline double vertex_lift(const gfx::WaterSurface& s, const float* field, double
   const Field f = field_at(s, field, x, z);
   const double tide =
       s.tide_m > 0.0f ? static_cast<double>(s.tide_m) * std::sin(k_two_pi * tide_phase) : 0.0;
-  // `water_outline_fade` (S102): an open body's displacement fades in from its outline only where
-  // the outline stands in deep water.
-  double fade = 1.0;
-  if ((s.flags & gfx::k_water_surface_open) != 0 && s.fade_m > 0.0f) {
-    const double deep =
-        field != nullptr && s.k0 > 0.0f && s.height_m > 0.0f ? offshore_weight(s, f.depth) : 1.0;
-    fade = 1.0 - deep * (1.0 - smoothstep(0.0, static_cast<double>(s.fade_m), edge));
-  }
+  const double fade = outline_fade(s, field, f, edge);
   const double mesh_far = static_cast<double>(s.mesh_far_m);
   const double mesh_ring = std::min(
       static_cast<double>(s.mesh_near_m) + static_cast<double>(s.mesh_grade) * std::max(edge, 0.0),
@@ -797,6 +801,47 @@ inline double vertex_lift(const gfx::WaterSurface& s, const float* field, double
   const double bank = level + sheet_surface(r, -d, front(s, f, x, z, t));
   const double share = 1.0 - smoothstep(0.0, band, d);
   return water + (bank - water) * share;
+}
+
+// ---- the open plane and the mesh beside it (W190, 2026-12-13; water.md, "To the horizon") ------
+
+// water.slang's `k_water_open_deep`: the depth the plane takes where nothing is under it.
+inline constexpr double k_open_deep = 1000.0;
+
+// water.slang's `water_open_join`: a lifted open body's mesh shaded as the plane past its outline
+// where its displacement has faded to the plane's (`outline` 0) and as its own surface where it is
+// whole (1), the normals and the dropped slope variance lerped by that weight.
+inline Dvec3 open_join(Dvec3 plane, double plane_dropped, Dvec3 surface, double surface_dropped,
+                       double outline, double* dropped) {
+  const double k = brdf_ref::clamp01(outline);
+  if (dropped != nullptr) *dropped = plane_dropped + (surface_dropped - plane_dropped) * k;
+  return brdf_ref::normalize(brdf_ref::lerp(plane, surface, k));
+}
+
+// water.slang's `water_open_depth`: the plane's depth at body-local (x, z), `ground_depth` the
+// ray's ground (the level less the surface the pixel would show, or `k_open_deep` with none).
+// Past the square (the map's UV outside [0, 1]) it is `ground_depth` and the map is not read;
+// within it the map out to its outermost texel centres, and between those and the square's edge
+// (`half_texel` in UV) the map handed to `ground_depth` by a smoothstep in the distance past the
+// centres, in the log of the depth plus `k_calm_depth`.
+inline double open_depth(const DepthMap& d, double x, double z, double ground_depth,
+                         bool* in_map = nullptr) {
+  const double u = d.u0 + x * d.uv_per_m;
+  const double v = d.v0 + z * d.uv_per_m;
+  const bool inside = u >= 0.0 && u <= 1.0 && v >= 0.0 && v <= 1.0;
+  if (in_map != nullptr) *in_map = inside;
+  if (!inside) return ground_depth;
+  const double map_depth = depth_sample(d, x, z);
+  const double h = d.half_texel;
+  const double pu = std::max(u - (1.0 - h), 0.0) + std::max(h - u, 0.0);
+  const double pv = std::max(v - (1.0 - h), 0.0) + std::max(h - v, 0.0);
+  const double share = smoothstep(0.0, h, std::max(pu, pv));
+  if (!(share > 0.0)) return map_depth;
+  if (!(share < 1.0)) return ground_depth;
+  const double c = k_calm_depth;
+  const double a = std::log(std::max(map_depth, 0.0) + c);
+  const double b = std::log(std::max(ground_depth, 0.0) + c);
+  return std::exp(a + (b - a) * share) - c;
 }
 
 }  // namespace engine::water_ref

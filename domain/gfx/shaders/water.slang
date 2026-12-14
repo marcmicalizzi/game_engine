@@ -209,8 +209,8 @@ float3 water_normal_spectrum(WaterWave* waves, float2 p, float time, float footp
 // **The normal of a body with a surface** (S100): the gradient of the height the pool lifted the
 // mesh by (`water_height`, water_waves.slang) — every wave of it, where the lift took only what the
 // mesh carries — the Gerstner crests' sharpening with it, faded flat over the swash's band (the
-// sheet over the bank is a few centimetres on the ground's slope) and in from an open body's outline
-// as the lift is. The open fade's own gradient is left out.
+// sheet over the bank is a few centimetres on the ground's slope); in from an open body's outline
+// it is handed to the plane's by the weight the lift fades by (below, W190).
 //
 // **And the height itself** (S102, second pass): `height` is the same function's value at the
 // pixel, the tide and the setup in it — what the pool lifted the mesh to, with every wave — and
@@ -220,12 +220,21 @@ float3 water_normal_spectrum(WaterWave* waves, float2 p, float time, float footp
 // metres, so a crest that crosses the rings is a row of flat facets, and a colour that goes with
 // the depth under each facet drew the surf from above as dark shards with the mesh's straight
 // edges (in main too: "dark triangles beyond the surf").
+//
+// **The open fade is the caller's to join** (W190, 2026-12-13): `outline` is the weight an open
+// body's displacement fades by in from its outline (`water_outline_fade`, 1 for every other body),
+// and the normal and `dropped` here are the surface's whole, not faded by it. Until W190 they were
+// faded flat with the height, so a lifted open body's mesh drew a mirror band `fade_m` wide along
+// its outline beside a plane whose waves are whole: the line seen from 900 m. The resolve now
+// joins this normal to the plane's by `outline` (`water_open_join`), so the mesh's shading meets
+// the plane's where its surface does.
 float3 water_surface_normal(WaterSurface* s, float2 p, float edge, float time, float tide_phase,
                             float footprint, out float dropped, out float height,
-                            out float bank) {
+                            out float bank, out float outline) {
   const WaterField f = water_field_at(s, p);
   const WaterHeight w = water_height(s, p, f, time, footprint, float2(0.0, 0.0));
   const float fade = water_outline_fade(s, f, edge);
+  outline = fade;
   height = (water_surface_tide(s, tide_phase) + f.setup + w.height) * fade;
   float share = 0.0;
   if (s->field != 0) {
@@ -234,7 +243,7 @@ float3 water_surface_normal(WaterSurface* s, float2 p, float edge, float time, f
                                             water_place_level(s, f));
   }
   bank = share;
-  const float k = fade * (1.0 - share);
+  const float k = 1.0 - share;
   dropped = w.dropped * k * k;
   return normalize(
       float3(-w.grad.x * k, 1.0 - min(w.lift, k_water_max_lift) * k, -w.grad.y * k));
@@ -248,6 +257,21 @@ float3 water_normal_of(WaterParams w, uint flags, uint64_t materials, uint index
   if ((flags & k_material_water_spectrum) != 0)
     return water_normal_spectrum(water_waves(materials, index), p, time, footprint, depth, dropped);
   return water_normal(w, p, time, footprint, depth);
+}
+
+// **A lifted open body's mesh joined to its plane** (W190, 2026-12-13; water.md, "To the
+// horizon"): `outline` is the weight the mesh's displacement fades by in from the outline
+// (`water_surface_normal`'s), `surface` and `surface_dropped` the surface's own normal and the slope
+// variance its footprint left out, `plane` and `plane_dropped` what the plane past the outline is
+// shaded by at the same point (`water_normal_of`). The mesh's shading is the plane's where its
+// surface is the plane's (weight 0, at an outline in deep water) and the surface's where it is
+// whole (weight 1), so the two meet as the surface does. Mirrored by water_reference.h's
+// `open_join`.
+float3 water_open_join(float3 plane, float plane_dropped, float3 surface, float surface_dropped,
+                       float outline, out float dropped) {
+  const float k = clamp(outline, 0.0, 1.0);
+  dropped = lerp(plane_dropped, surface_dropped, k);
+  return normalize(lerp(plane, surface, k));
 }
 
 // **The lobe's roughness with the waves a pixel cannot hold** (S100 stage B; water.md, "The
@@ -422,6 +446,38 @@ float water_depth_signed(WaterDepthMap d, float2 p) {
 float water_depth_sample(WaterDepthMap d, float2 p) {
   const float signed_depth = water_depth_signed(d, p);
   return d.bank > 0.0 ? max(signed_depth, 0.0) : signed_depth;
+}
+
+// **The open plane's depth, and where the map hands it to the ray's ground** (W190, 2026-12-13;
+// water.md, "To the horizon"): at body-local `p`, `ground_depth` the level less the height of the
+// surface the pixel would otherwise show, or `k_water_open_deep` where it shows none (the caller's,
+// as it was before W190). `in_map` is the map's UV in [0, 1], the test it always was. **Past the
+// square the depth is `ground_depth` and nothing of the map is read.** Within it the map answers,
+// as the mesh reads it, out to its outermost texel centres; between those and the square's edge —
+// the half texel `set_water_depth_map`'s UV adds round them (`half_texel`) — it goes over to
+// `ground_depth`, smoothly in the distance past the centres and in the log of the depth (less
+// nothing past `k_water_calm_depth`, so a bottom metres deep and a kilometre's bottomless water
+// meet as a ramp and not a step). The band is no tuned width: `build_depth_map` squares the
+// bounding box of the mesh's outermost ring (the rim's first, a lattice's every vertex), so its
+// texel centres span that box exactly, and no vertex of the mesh reaches past them; the lift fades
+// to nothing at an open body's outline, so a lifted mesh reaches no further. The band is the
+// margin every map keeps, half a texel on the axis the outline spans and more on the other, and
+// inside it the two sides are the map's own ground and the ray's under the same pixel, which differ
+// by the ray's slant and the drawn ground's LOD (and by the whole of the deep where no ground is
+// drawn, which the map's side still reads as the map's border). Until W190 the depth stepped from
+// the one to the other at the square's edge. Mirrored by water_reference.h's `open_depth`.
+float water_open_depth(WaterDepthMap d, float2 p, float ground_depth, out bool in_map) {
+  const float2 uv = d.uv_origin + p * d.uv_per_m;
+  in_map = all(uv >= float2(0.0, 0.0)) && all(uv <= float2(1.0, 1.0));
+  if (!in_map) return ground_depth;
+  const float map_depth = water_depth_sample(d, p);
+  const float h = d.half_texel;
+  const float2 past = max(uv - (1.0 - h), float2(0.0, 0.0)) + max(h - uv, float2(0.0, 0.0));
+  const float share = smoothstep(0.0, h, max(past.x, past.y));
+  if (!(share > 0.0)) return map_depth;
+  if (!(share < 1.0)) return ground_depth;
+  const float c = k_water_calm_depth;
+  return exp(lerp(log(max(map_depth, 0.0) + c), log(max(ground_depth, 0.0) + c), share)) - c;
 }
 
 // The refracted view run down to the ground as a **height field**: `k_water_march_steps` fixed

@@ -1393,10 +1393,21 @@ float3 water_pixel(ResolveParams* params, SceneGeometry geo, InstanceDesc instan
   if (swash.surface != 0) {
     float wave_y = 0.0;
     float bank = 0.0;
+    float outline = 1.0;
     n = water_surface_normal((WaterSurface*)swash.surface, local.xz, s.uv.x, params->water_time_s,
-                             params->water_tide_phase, footprint, dropped, wave_y, bank);
+                             params->water_tide_phase, footprint, dropped, wave_y, bank, outline);
     surface_y = lerp(wave_y, local.y, bank);
     bank_share = bank;
+    // **An open body's mesh meets its plane as its surface does** (W190; water.slang,
+    // `water_open_join`): where the lift fades to the flat sea past the outline, the shading fades
+    // by the same weight to what `open_water_pixel` shades the plane by at this point.
+    if ((material.flags & k_material_water_open) != 0 && outline < 1.0) {
+      float plane_dropped = 0.0;
+      const float3 plane = water_normal_of(w, material.flags, geo.materials, index, local.xz,
+                                           params->water_time_s, footprint, depth, plane_dropped);
+      const float surface_dropped = dropped;
+      n = water_open_join(plane, plane_dropped, n, surface_dropped, outline, dropped);
+    }
   } else {
     n = water_normal_of(w, material.flags, geo.materials, index, local.xz, params->water_time_s,
                         footprint, depth, dropped);
@@ -1603,21 +1614,19 @@ bool open_water_pixel(ResolveParams* params, float2 source, uint2 noise_pixel, b
   const ResolveMaterial material = materials[index];
   WaterParams w = water_of(material);
   // The depth under the plane: the body's depth map within its square, as the mesh reads it, so the
-  // shading is continuous across the outline; past it, the level less the height of the surface
-  // the pixel would otherwise show (the ground the ray meets under the water); with none, deep.
+  // shading is continuous across the outline; past it the level less the height of the surface the
+  // pixel would otherwise show (the ground the ray meets under the water), or with none deep. The
+  // two meet inside the square, in its outer half texel, which no mesh reaches (W190; water.slang,
+  // `water_open_depth`): a ramp where that half texel spans pixels, the step it was where it does
+  // not. Past the square nothing of the map is read.
   const bool has_map = (material.flags & k_material_water_depth_map) != 0;
   WaterDepthMap map = {};
   bool in_map = false;
+  const float hit_depth = has_surface ? max(centre.y - surface.y, 0.0) : k_water_open_deep;
+  float depth = hit_depth;
   if (has_map) {
     map = water_depth_map_of(materials[index + 1]);
-    const float2 uv = map.uv_origin + local.xz * map.uv_per_m;
-    in_map = all(uv >= float2(0.0, 0.0)) && all(uv <= float2(1.0, 1.0));
-  }
-  float depth = k_water_open_deep;
-  if (in_map) {
-    depth = water_depth_sample(map, local.xz);
-  } else if (has_surface) {
-    depth = max(centre.y - surface.y, 0.0);
+    depth = water_open_depth(map, local.xz, hit_depth, in_map);
   }
   float dropped = 0.0;
   float3 n = water_normal_of(w, material.flags, geo.materials, index, local.xz,
