@@ -1073,8 +1073,7 @@ bool live_water_load(const renderer::SceneData& data, const std::string& scene_p
       state->baked = why;
       if (refused_at_read) state->start_baked = "the device refused the domain: " + why;
       std::fprintf(stderr, "engine-view: live water \"%s\" runs baked: %s%s%s%s\n",
-                   domain.name.c_str(), why.c_str(),
-                   refused_at_read ? "; the baked body \"" : "",
+                   domain.name.c_str(), why.c_str(), refused_at_read ? "; the baked body \"" : "",
                    refused_at_read ? domain.start_body.c_str() : "",
                    refused_at_read ? "\" it starts from is drawn baked" : "");
     } else {

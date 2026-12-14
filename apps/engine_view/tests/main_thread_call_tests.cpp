@@ -75,7 +75,8 @@ TEST_CASE("engine-view: a closed hand-over answers no with a sentence, never lea
   bool got = true;
   std::string closed_why;
   std::thread asker([&] { got = hand.ask(&run_question, &waiting, closed_why); });
-  while (!hand.pending()) std::this_thread::yield();
+  while (!hand.pending())
+    std::this_thread::yield();
   hand.close();
   asker.join();
   CHECK_FALSE(got);

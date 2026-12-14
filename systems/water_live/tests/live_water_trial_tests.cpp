@@ -14,7 +14,7 @@
 using namespace engine;
 
 TEST_CASE("water_live: the trial refuses an empty grid before it touches the device") {
-  gfx::Device never_opened;  // not const: a const object needs a user-given constructor
+  gfx::Device never_opened;       // not const: a const object needs a user-given constructor
   water_live::DomainDesc domain;  // a grid of no cells: DeviceStep::create's first refusal
   domain.name = "empty";
   domain.live = true;
