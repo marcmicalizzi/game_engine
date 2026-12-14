@@ -386,10 +386,27 @@ scene::WaterBody channel_body(const scene::WaterChannel& channel) {
 // description is checked before this reader sees it). A foot that lies inside a body — a texel of
 // the body's depth map under it holds water — and within a metre of the body's level lands in it,
 // and the body draws its white water (`SceneWater::plunges`).
+//
+// **A body drawn from a live state** (W360; docs/experiments/live-water-start-body.md, "The plunge")
+// has no level and no water of its own at load: its depth map holds the ground at the level it was
+// written with, and the water is the state's, which moves. So a grid body takes every fall whose
+// disc reaches its rectangle, with no level test and no texel test, and the resolve's live arm
+// draws the disc only where the state holds water at the pixel. Its foot stands on the domain's
+// edge or just outside it, since a channel drawn inside a live domain is refused at the load.
 constexpr f64 k_plunge_level_m = 1.0;
 constexpr f64 k_plunge_radius_share = 0.25;  // the disc's radius: the fall's height over four
 constexpr f64 k_plunge_radius_min_m = 1.0;
 constexpr f64 k_plunge_radius_max_m = 8.0;
+
+// Whether a disc of `radius` about body-local (x, z) reaches a grid body's rectangle, which is
+// centred on the body's place (`water::grid_vertex`: the grid's centre at its level).
+bool disc_meets_grid(const scene::WaterGrid& grid, f64 x, f64 z, f64 radius) {
+  const f64 hx = 0.5 * static_cast<f64>(grid.cell_m) * static_cast<f64>(grid.nx);
+  const f64 hz = 0.5 * static_cast<f64>(grid.cell_m) * static_cast<f64>(grid.nz);
+  const f64 dx = std::max(std::abs(x) - hx, 0.0);
+  const f64 dz = std::max(std::abs(z) - hz, 0.0);
+  return dx * dx + dz * dz < radius * radius;
+}
 
 bool stretch_falls_here(const scene::WaterChannel& c, u32 i) {
   if (i + 1 >= c.points.size() || i + 1 >= c.flags.size()) return false;
@@ -498,16 +515,22 @@ void find_plunges(const scene::Scene& file, SceneDesc& out) {
         --top;
       const WorldPos& foot = c.points[i + 1];
       const f64 height = c.points[top].y - foot.y;
+      const f64 radius =
+          std::clamp(k_plunge_radius_share * height, k_plunge_radius_min_m, k_plunge_radius_max_m);
       for (const BodyAt& body : bodies) {
         SceneWater& water = *out.mesh_info[body.mesh].water;
-        if (std::abs(foot.y - water.body.level_m) > k_plunge_level_m) continue;
         const f64 x = foot.x - body.origin.x;
         const f64 z = foot.z - body.origin.z;
-        if (!over_water(water.depth, x, z)) continue;
+        if (water.body.shape.grid.has_value()) {
+          // W360: the live state decides where the water is, per pixel (above).
+          if (!disc_meets_grid(*water.body.shape.grid, x, z, radius)) continue;
+        } else {
+          if (std::abs(foot.y - water.body.level_m) > k_plunge_level_m) continue;
+          if (!over_water(water.depth, x, z)) continue;
+        }
         gfx::WaterPlunge plunge;
         plunge.at = Vec2{static_cast<f32>(x), static_cast<f32>(z)};
-        plunge.radius_m = static_cast<f32>(std::clamp(
-            k_plunge_radius_share * height, k_plunge_radius_min_m, k_plunge_radius_max_m));
+        plunge.radius_m = static_cast<f32>(radius);
         plunge.speed_m_s = static_cast<f32>(std::sqrt(2.0 * 9.81 * height));
         water.plunges.push_back(plunge);
         break;

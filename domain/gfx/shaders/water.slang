@@ -2872,7 +2872,8 @@ WaterChannelSurface water_channel_surface(WaterChannelFlow f, float3 p, float3 g
 // ---- the plunge (gfx::k_material_water_plunge; water.md, "Channels", "The plunge"; S98) -------
 //
 // A body that a channel's fall lands in (the foot inside its depth map, within a metre of its
-// level) carries the falls' feet in the entry after its next one (after the spectrum's five where
+// level; for a body drawn from a live state, a disc that reaches its grid, W360) carries the
+// falls' feet in the entry after its next one (after the spectrum's five where
 // it has a spectrum): up to `k_water_plunges` 16-byte records, a radius of 0 ending the list.
 // Each draws a disc of white water at the foot, `radius` the fall's height over four, broken by
 // noise carried outwards from the foot by the two-copy flow map at a tenth of the impact speed.
