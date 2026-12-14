@@ -295,8 +295,9 @@ Change compare(const PlungeShot& with, const PlungeShot& without) {
 //
 // Over the film the same white is laid at a sixth of its share, so the film's mean lift is about a
 // sixth of the water's (the white against the wet bed there, against the bed through 0.3 m of water
-// there, which the steep view makes alike); the bound is a half. Without the film's cut the two
-// lifts are alike (a ratio near 1 against 0.5); with it, near 0.17 against 0.5.
+// there, which the steep view makes alike); the bound is a half, over at least 60 changed film
+// pixels. Without the film's cut the two lifts are alike (a ratio near 1 against 0.5, the count
+// unmoved); with it, near 0.17 against 0.5. Without the arm's call both counts go to 0.
 TEST_CASE("water: a fall's foot at a live body's edge draws white water on the live state") {
   if (!gpu_here()) return;
   const test::TempDir tmp("water_live_plunge_picture");
@@ -325,9 +326,13 @@ TEST_CASE("water: a fall's foot at a live body's edge draws white water on the l
   CHECK(wet.brighter * 10u > wet.changed * 9u);
   CHECK(wet.mean_lift() > 0.0);
   CHECK(film.elsewhere == 0u);
+  // The film half must have pixels to judge: a mean lift of nothing is under any bound. The same
+  // segment at a sixth of the white still changes a byte wherever the white is above a level's
+  // step over six, most of the 1,500; the bound is a fifth of the water's, 60.
+  CHECK(film.changed > 60u);
   const bool cut = film.mean_lift() < 0.5 * wet.mean_lift();
   CHECK(cut);
-  if (wet.changed <= 300u || wet.elsewhere != 0u || !cut) {
+  if (wet.changed <= 300u || wet.elsewhere != 0u || film.changed <= 60u || !cut) {
     tmp.keep();
     CaptureFiles files;
     std::string why;
