@@ -376,3 +376,5 @@ itself. Neither waits on R353, whose grid form they leave alone.
   changes, and an r-table is a material's row.
 - **The disc's shadow**: quadrant rays weighting the whole (recommended, and measured), or the disc
   shaded as its inscribed parts' polygons (exact parts, more shading).
+
+**The owner's answers (2026-12-14).** A shape carries its fixture's web: yes. The specular form: linearly transformed cosines. Real fixtures' files: none in the repository. The fallback's distance: eight to start, as a tunable, judged by the picture, since "it may be resolution dependent". A road material fitted to the r-tables: "not yet, but we will need to when we're ready for it" (roadmap R401). The disc's shadow: quadrant rays.

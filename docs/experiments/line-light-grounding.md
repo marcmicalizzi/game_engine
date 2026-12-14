@@ -551,3 +551,5 @@ read as lit rooms.
   the shading. An ADR records the choice when the build starts.
 - **`k_max`, the rays a tube may take**: 4 here (a penumbra in five levels, two strips in the cap's
   eight). 8 would give a penumbra in nine levels and let one strip take the whole cap.
+
+**The owner's answers (2026-12-14).** The specular form: linearly transformed cosines. The rays a tube may take: not chosen on paper; the count is built as a setting, and four and eight are both looked at and measured, "we'll need to see how both look and perform".

@@ -144,6 +144,8 @@ The first stage's cases, to be written with it (a case checks a count or a bound
 4. **The overcast city's sky** is where the gap's orange-grey is, and needs the clouds lit from below. Recommended: after the clouds' first stage (R337) is chosen, as W351's last part; until then a clear city sky is a few levels above black at a street exposure, as a photograph is.
 5. **Toronto's value.** Recommended: the Toronto scene author reads the 2016 atlas's ratio for the scene's place (or a meter's reading on a clear night) and writes it; Berlin's 11.3 mcd/m² is not Toronto's and is only a stand-in.
 
+**The owner's answers (2026-12-14).** 1: the glow is "a function of clouds, humidity, and ambient light": on a clear night the moisture and particulate in the air lit by the ground's street lights, screens and signs, under cloud the clouds lit by the bright ground as well, approximated cheaply and realistically (W351); the declared figure stays as "a lower cost simpler option, or to cover the average from currently culled areas" (W350). 2: yes for a first stage, the area's light averaged and applied uniformly, direction later. 3: not one rule for the scene: switching is a parameter of each light (always on, by the light level, by the clock; roadmap R399). 4: after more realistic clouds. 5: the atlas.
+
 ## Sources
 
 Each with how far it was read, its licence or terms, and what was taken. No source's code or data is used; every number below is from a paper's or a page's text.
