@@ -30,6 +30,7 @@
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_renderer.h>
 #include <systems/renderer/settings.h>
+#include <systems/renderer/terrain.h>
 
 #include <doctest/doctest.h>
 #include <test_device.h>  // systems/renderer/tests
@@ -443,27 +444,56 @@ constexpr u32 k_deep_basin_m = 40;  // seam_scene's: about 38 m, where the bed i
 // the case above has them), and the step across it is held to the same bound (`step_at`), the
 // output's dither off.
 //
-// **What the revert moves, derived from the frame.** The revert (`DRAFT`'s arm: the plane's bed
-// dry, the mesh's wet) multiplies the plane's bed by a / D(a) for a ground of albedo a — Lekner and
-// Dorf's wet albedo is D(a) = a (1 - r_e)(1 - r_i) / (1 - r_i a) at a whole film,
-// `wet_reference::albedo(a, 1, 0.5, 1)` — and leaves the water over it as it is, so it adds
-// k = a / D(a) - 1 of the bed's own share of the plane's light. k falls as a rises, so it is taken
-// at twice the brightest channel of the terrain's mean albedo (`SceneData::ground_albedo`): 0.36 at
-// a = 0.7. The bed's share is at least the plane's light here less the same plane's over the 38 m
-// basin (`k_deep_basin_m`): the deep shot has the same water over the first 4.9 m and adds only
-// light of its own past it (more water's in-scatter, a dimmer bed), so the difference is no more
-// than the bed's share. The move is then at least code(L + k (L - L_deep)) - code(L) in a channel,
-// L the plane row's light, with the encode's 2.2 power (display.slang's `display_encode`), and the
-// case requires it to reach twice the step's bound in at least one channel: a frame in which the
-// bed did not show enough to catch the revert fails here instead of passing with nothing held.
+// **What the revert moves, derived from the frame.** The revert is the form before W164:
+// `water_pixel_volume`'s `wet_s` its caller's `bared_s` alone, with the mesh's call in
+// `water_pixel` passing saturation 1 wherever it has depth, so the mesh's bed is wet and the
+// plane's dry. It multiplies the plane's bed, channel by channel, by a / D(a) for a ground of
+// albedo a — Lekner and Dorf's wet albedo at a whole film is D(a) = a (1 - r_e)(1 - r_i) /
+// (1 - r_i a), `wet_reference::albedo(a, 1, 0.5, 1)` — and leaves the water over it as it is, so it
+// adds k = a / D(a) - 1 of the bed's own share of the plane's light. The bed under the plane's row
+// (its points within 9 m of the middle in x and 4 to 7 m along z, all within 11 m of the basin's
+// centre) is the basin's floor, `terrain_surface` there: 0.36, 0.40, 0.22 linear. The case takes
+// the brightest of nine points over that patch, channel by channel, and lifts it by one whole code
+// of the 8-bit sRGB the terrain's colour is baked to (`bake_terrain_maps`): its half-code rounding
+// and half a code more for a block compressor's endpoint over a patch of one colour. k falls as a
+// rises, so that is the smallest k the drawn bed can have: 0.68, 0.65 and 0.82 (0.69, 0.65 and
+// 0.82 at the floor's own values). The bed's share is at least the plane's light here less the
+// same plane's over the 38 m basin (`k_deep_basin_m`): the deep shot has the same water over the
+// first 4.9 m and adds only light of its own past it (more water's in-scatter, a dimmer bed), so
+// the difference is no more than the bed's share. The move is then at least
+// code(L + k (L - L_deep)) - code(L) in a channel, L the plane row's light, with the encode's 2.2
+// power (display.slang's `display_encode`; with no sky the tone is the identity below its knee),
+// and the case requires it to reach twice the step's bound in at least one channel: a frame in
+// which the bed did not show enough to catch the revert fails here instead of holding nothing.
+//
+// **Which channel carries it, worked with the reference's terms.** The row is seen about 36
+// degrees from the vertical, 26 under the surface (sin 36 / 1.333); the stand-in sun is 53 degrees
+// up at 1, its sky (0.55, 0.70, 0.90), and its warm lamp reaches the bed at about 0.36. The bed,
+// 4.95 m down (the bowl's depth (1 - r^2)^2 at r = 4 / 60 is 5.947 m under the plain, the level
+// 1 m under it), is the floor's wet albedo times Lekner and Dorf's single count, 1.146: 0.244,
+// 0.278, 0.138; lit by the sun's 0.80 x 0.98 / pi and the sky at 0.934, it sends up 0.21, 0.28
+// and 0.16 before the water. Down and back is about 11 m, which at the absorption here (and
+// scattering of order 0.05 a metre) keeps about 0.012, 0.30 and 0.46, so the bed's share is about
+// 0.003, 0.083 and 0.073 linear; the surface's Fresnel of the sky (0.025 at 36 degrees) and the
+// in-scatter add about 0.04 more in each. Green: L near 0.12, code 97, and the revert's 0.65 x
+// 0.083 makes it 115, about 18 codes; blue near 0.115, code 95, and 0.82 x 0.073 makes it 115,
+// about 20 codes; red under a code. Twice a bound of 2.5 to 3 codes is 5 to 6: green and blue
+// carry it about three to one, red not at all.
 TEST_CASE("water open seam: a lifted open body's mesh and its plane stand on one wet bed") {
   if (!gpu_here()) return;
   const test::TempDir tmp("water_open_seam_bed");
   gfx::Device device;
   std::string error;
   REQUIRE_MESSAGE(device.create(renderer_test::device_options(), &error), error);
-  // The terrain's mean albedo, from the scene as it loads (the shots below load it the same way).
-  f64 a_hi = 1.0;
+  // The bed under the plane's row, channel by channel, from the scene as it loads (the shots below
+  // load it the same way): the brightest of nine points over the row's patch of the basin's floor,
+  // one whole code of the bake's 8-bit sRGB above it.
+  const auto one_code_up = [](f64 a) {
+    const f64 s = a <= 0.0031308 ? 12.92 * a : 1.055 * std::pow(a, 1.0 / 2.4) - 0.055;
+    const f64 up = std::min(s + 1.0 / 255.0, 1.0);
+    return up <= 0.04045 ? up / 12.92 : std::pow((up + 0.055) / 1.055, 2.4);
+  };
+  std::array<f64, 3> k_rev{};
   {
     const std::string path = tmp.file("bed.json");
     {
@@ -475,12 +505,22 @@ TEST_CASE("water open seam: a lifted open body's mesh and its plane stand on one
     desc.ddc = tmp.file("ddc");
     SceneData data;
     REQUIRE_MESSAGE(load_scene(desc, data, error), error);
-    const f32 brightest =
-        std::max(data.ground_albedo.x, std::max(data.ground_albedo.y, data.ground_albedo.z));
-    a_hi = std::min(1.0, 2.0 * static_cast<f64>(brightest));
+    const TerrainSampler field(data.terrain);
+    std::array<f64, 3> bed{0.0, 0.0, 0.0};
+    for (const f32 x : {-9.0f, 0.0f, 9.0f}) {
+      for (const f32 z : {4.0f, 5.5f, 7.0f}) {
+        const TerrainSurface ground = terrain_surface(field, x, z);
+        bed[0] = std::max(bed[0], static_cast<f64>(ground.albedo.x));
+        bed[1] = std::max(bed[1], static_cast<f64>(ground.albedo.y));
+        bed[2] = std::max(bed[2], static_cast<f64>(ground.albedo.z));
+      }
+    }
+    namespace wet = gfx::wet_reference;
+    for (u32 ch = 0; ch < 3; ++ch) {
+      const f64 a = one_code_up(bed[ch]);
+      k_rev[ch] = a / wet::albedo(a, 1.0, 0.5, 1.0) - 1.0;
+    }
   }
-  namespace wet = gfx::wet_reference;
-  const f64 k_rev = a_hi / wet::albedo(a_hi, 1.0, 0.5, 1.0) - 1.0;
   SeamShot clear;
   shoot(device, tmp, bed_scene(k_bed_basin_m), WaterQuality::High, clear);
   REQUIRE(clear.lifted);
@@ -500,11 +540,12 @@ TEST_CASE("water open seam: a lifted open body's mesh and its plane stand on one
     CHECK(s.edge[ch] <= s.bound[ch]);
     const f64 light = lin(p.color[plane][ch]);
     const f64 bed_share = light - lin(q.color[plane][ch]);
-    const f64 moved = code_of(light + k_rev * bed_share) - p.color[plane][ch];
+    const f64 moved = code_of(light + k_rev[ch] * bed_share) - p.color[plane][ch];
     MESSAGE("channel " << ch << ": a revert moves the plane's row by at least " << moved
                        << " codes against twice the bound, " << 2.0 * s.bound[ch] << " (k "
-                       << k_rev << " at a " << a_hi << ")");
-    catches = catches || moved >= 2.0 * s.bound[ch];
+                       << k_rev[ch] << ", the bed's share " << bed_share << " linear)");
+    const bool caught = moved >= 2.0 * s.bound[ch];
+    catches = catches || caught;
   }
   CHECK(catches);
   device.destroy();
