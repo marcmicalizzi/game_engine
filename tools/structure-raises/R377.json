@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R377",
+  "reason": "R377's morning flights folded onto the renderer's and gfx's pipeline paragraphs: the lamp-room's salted and warm figures and wind-street's untaken early compile",
+  "date": "2026-12-13",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 475,
+    "page:docs/subsystems/gfx.md": 163
+  }
+}

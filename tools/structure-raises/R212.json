@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R212",
+  "reason": "R212's pair in both orders folded onto the renderer's micromap paragraph: the stage's added milliseconds restated from the pair",
+  "date": "2026-12-13",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 71
+  }
+}
