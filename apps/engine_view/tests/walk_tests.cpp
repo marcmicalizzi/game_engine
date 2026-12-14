@@ -1262,17 +1262,17 @@ TEST_CASE("walk: the water is measured to the floor stood on, whatever the terra
                            {true, 20.0f, 0.0, "the terrain 20 m below"},
                            {true, -20.0f, 0.0, "the terrain 20 m above"}};
   for (const Place& place : places) {
-    INFO(place.what);
+    INFO(std::string(place.what));  // a char pointer is printed as its address
     const renderer::SceneData scene = floor_scene(place.terrain, place.top);
     const Pond pond{static_cast<f64>(place.top) + 0.5, place.double_terrain};
     const PondWalk walked = walk_pond(scene, place.top, pond, k_ticks);
     if (!walked.physical) {
-      MESSAGE("no physics in this build: no floor to stand on over " << place.what);
+      MESSAGE("no physics in this build: no floor to stand on over " << std::string(place.what));
       continue;
     }
-    MESSAGE(place.what << ": feet (" << walked.feet.x << ", " << walked.feet.y << "), "
-                       << walked.stats.max_depth_m << " m deep, " << walked.stats.wading_ticks
-                       << " ticks wading");
+    MESSAGE(std::string(place.what) << ": feet (" << walked.feet.x << ", " << walked.feet.y << "), "
+                                    << walked.stats.max_depth_m << " m deep, "
+                                    << walked.stats.wading_ticks << " ticks wading");
     CHECK(std::fabs(walked.feet.y - static_cast<f64>(place.top)) < static_cast<f64>(k_feet_slack));
     CHECK(std::fabs(walked.stats.max_depth_m - 0.5f) < 1.0e-5f);
     CHECK(walked.stats.wading_ticks == k_ticks);
@@ -1294,6 +1294,9 @@ TEST_CASE("walk: a walker on a floor above the water's level stays dry over floo
     MESSAGE("no physics in this build: the walker follows the terrain, under the pond");
     return;
   }
+  MESSAGE("over flooded terrain: feet (" << walked.feet.x << ", " << walked.feet.y << "), "
+                                         << walked.stats.max_depth_m << " m deep, "
+                                         << walked.stats.wading_ticks << " ticks wading");
   CHECK(walked.stats.wading_ticks == 0u);
   CHECK(walked.stats.max_depth_m == 0.0f);
   CHECK(walked.feet.x > 2.9);  // full speed: 3 m in 2 s
