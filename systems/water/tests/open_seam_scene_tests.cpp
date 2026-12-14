@@ -83,7 +83,8 @@ ReferenceMap coast_map(u32 n, f64 side_m) {
 
 }  // namespace
 
-TEST_CASE("water open seam: the reference's plane takes nothing of its map's border past the square") {
+TEST_CASE(
+    "water open seam: the reference's plane takes nothing of its map's border past the square") {
   const ReferenceMap r = coast_map(64, 10.0);
   // The +x side: the outermost texel centres at x = 5 m, the square's edge (UV 1) half a texel on.
   const f64 centres_x = r.origin + 63.0 * r.texel;
@@ -132,7 +133,8 @@ TEST_CASE("water open seam: the reference's join is the plane at the outline, th
   const brdf_ref::Dvec3 plane = brdf_ref::normalize(brdf_ref::Dvec3{0.2, 1.0, -0.1});
   const brdf_ref::Dvec3 surface = brdf_ref::normalize(brdf_ref::Dvec3{-0.05, 1.0, 0.15});
   f64 dropped = -1.0;
-  const brdf_ref::Dvec3 at_outline = water_ref::open_join(plane, 0.04, surface, 0.01, 0.0, &dropped);
+  const brdf_ref::Dvec3 at_outline =
+      water_ref::open_join(plane, 0.04, surface, 0.01, 0.0, &dropped);
   CHECK(brdf_ref::dot(at_outline, plane) == doctest::Approx(1.0).epsilon(1e-12));
   CHECK(dropped == doctest::Approx(0.04));
   const brdf_ref::Dvec3 whole = water_ref::open_join(plane, 0.04, surface, 0.01, 1.0, &dropped);
@@ -191,7 +193,7 @@ bool gpu_here() {
 struct SeamShot {
   CapturedFrame frame;
   u32 water_instance = ~0u;
-  WorldPos origin{};  // the body's instance: its centroid at the level
+  WorldPos origin{};    // the body's instance: its centroid at the level
   bool lifted = false;  // the scene's water_lifted(): a body's mesh is displaced on the GPU
 };
 
