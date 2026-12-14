@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R398",
+  "reason": "R398 (2026-12-14): the experiments index's line for the pipelines design says what the page now holds for a world that streams (the queue off the frame's thread, a region shown when its pipelines are ready, the warm and the release, section 8) and that ADR-0087 is accepted; the line had said none in play, which the rewrite replaced.",
+  "date": "2026-12-14",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/README.md": 197
+  }
+}
