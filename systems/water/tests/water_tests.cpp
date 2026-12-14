@@ -1554,6 +1554,40 @@ TEST_CASE("water: an open body is the closed one's mesh and map, and its sea goe
   generator->close(state);
 }
 
+// **The depth over a floor** (W307; water.md, "Wading"): `depth_over` asks the bodies `depth_at`
+// asks and measures their level to the floor it is given, so a walker on a floor wades the water
+// over that floor and not the water over the ground beneath it.
+TEST_CASE("water: the depth over a floor is the level less it, in the bodies depth_at finds") {
+  const scene_gen::Ground ground = bowl_ground();
+  scene::WaterBody block = circle_block(100.0, 50.0, 6.0f, 0.0);
+  const water::Body closed_one[1] = {read(block)};
+  block.open = true;
+  const water::Body open_one[1] = {read(block)};
+  // In the pool 3 m from the centre, in the open sea 8 m out (the bowl under the level), and on
+  // the bank 12 m out (the bowl above it).
+  const WorldPos in_pool{103.0, 0.0, 50.0};
+  const WorldPos sea{108.0, 0.0, 50.0};
+  const WorldPos bank{112.0, 0.0, 50.0};
+  // Over the ground's own surface it is `depth_at`, to the bit, for both bodies at all three.
+  for (const WorldPos at : {in_pool, sea, bank}) {
+    CHECK(water::depth_over(closed_one, ground, at, ground.surface(at)) ==
+          water::depth_at(closed_one, ground, at));
+    CHECK(water::depth_over(open_one, ground, at, ground.surface(at)) ==
+          water::depth_at(open_one, ground, at));
+  }
+  // A floor 0.5 m under the level wades 0.5 m in the pool, though the bowl is 1.82 m deep there,
+  // and in the sea past the outline; it is dry on the bank, where the sea is not drawn, and past a
+  // closed pool's outline. 0 - (-0.5) is exact in f64 and in f32.
+  CHECK(water::depth_at(closed_one, ground, in_pool) > 1.8f);
+  CHECK(water::depth_over(closed_one, ground, in_pool, -0.5) == 0.5f);
+  CHECK(water::depth_over(open_one, ground, sea, -0.5) == 0.5f);
+  CHECK(water::depth_over(open_one, ground, bank, -0.5) == 0.0f);
+  CHECK(water::depth_over(closed_one, ground, sea, -0.5) == 0.0f);
+  // A floor over the level is dry over the pool's water beneath it.
+  CHECK(water::depth_over(closed_one, ground, in_pool, 0.25) == 0.0f);
+  CHECK(water::depth_over(open_one, ground, sea, 0.25) == 0.0f);
+}
+
 // **An open sea's waves from the spectrum** (gfx::water_spectrum; water.md, "The spectrum"; S93):
 // the table's sixteen waves hold the variance JONSWAP puts in the band they are drawn from, centred
 // on the wind with Donelan-Banner's spread, each a whole number of cycles a period, the crests'

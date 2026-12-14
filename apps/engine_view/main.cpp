@@ -1523,19 +1523,19 @@ view::DrawnGround drawn_ground(const renderer::TerrainMotion& lapse,
 #if ENGINE_VIEW_WATER
 // ---- wading (brief-water: roadmap S63; docs/subsystems/water.md, "Wading") --------------------
 // The scene's water bodies, as the reader left them on their meshes' info, and the scene's ground
-// at its own time: the walker asks the depth at its feet each tick (walk.h, "Wading"), and the
-// water capability answers it (`water::depth_at`) — a function of the position and the scene, so a
-// walk through water replays bit for bit. A scene with no water attaches nothing, and its walker is
-// the one it always was. Declared before the walker, so it outlives it.
+// at its own time: the walker asks the depth at its feet over what they stand on each tick (walk.h,
+// "Wading"; W307), the water capability answers (`water::depth_at`, `depth_over`), so a walk through
+// water replays bit for bit. No water attaches nothing. Declared before the walker, to outlive it.
 struct Wading {
   Vector<water::Body> bodies;
   std::unique_ptr<renderer::TerrainSampler> terrain;
   scene_gen::Ground ground;
 
-  static f32 depth(const void* self, WorldPos at) noexcept {
+  static f32 depth(const void* self, WorldPos at, const view::WadeFloor& under) noexcept {
     const Wading& w = *static_cast<const Wading*>(self);
-    return water::depth_at(std::span<const water::Body>(w.bodies.data(), w.bodies.size()), w.ground,
-                           at);
+    const std::span<const water::Body> held(w.bodies.data(), w.bodies.size());
+    return under.terrain ? water::depth_at(held, w.ground, at)  // the floats before W307
+                         : water::depth_over(held, w.ground, at, under.height_m);
   }
   // **A game module's water at a point** (ABI 10, A43; water/query.h): the bodies with the depth
   // maps the reader cooked beside their meshes, and the channels' solved stations.

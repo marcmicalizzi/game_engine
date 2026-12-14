@@ -157,6 +157,16 @@ bool in_outline(const Body& body, f32 x, f32 z) noexcept;
 // ground is at 0.
 f32 depth_at(std::span<const Body> bodies, const scene_gen::Ground& ground, WorldPos at) noexcept;
 
+// **The depth over a floor** (W307; water.md, "Wading"): the deepest of the bodies that hold the
+// point, of its level less `floor_m` — the height of what stands there, a walker's floor — never
+// below zero; 0 outside every body. A body holds the point as `depth_at` finds water: a closed body
+// in its outline, a body that fills in its region, and an open body in its outline or past it
+// where `ground`'s surface is below its level (the ground absent at 0, as `depth_at` reads it), which
+// is where the picture draws its plane. `depth_at` is this with `floor_m` the ground's surface at
+// the point; nothing else changes, and `depth_at`'s own answer is the one every other reader keeps.
+f32 depth_over(std::span<const Body> bodies, const scene_gen::Ground& ground, WorldPos at,
+               f64 floor_m) noexcept;
+
 // **The surface as a mesh** (docs/subsystems/water.md, "The mesh"): the outline sampled every
 // `spacing` metres along its edge, and copies of it scaled towards the centre, `rings` of them
 // `spacing` apart along the ray through each sample, closed by a fan at the centre — so every ring
