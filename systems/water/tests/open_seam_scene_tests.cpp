@@ -122,7 +122,9 @@ TEST_CASE(
         CHECK(in_map);
         CHECK(d >= lo - 1e-9 * (1.0 + hi));
         CHECK(d <= hi + 1e-9 * (1.0 + hi));
-        CHECK(ground >= border ? d >= last - 1e-9 * (1.0 + hi) : d <= last + 1e-9 * (1.0 + hi));
+        const bool onward =
+            ground >= border ? d >= last - 1e-9 * (1.0 + hi) : d <= last + 1e-9 * (1.0 + hi);
+        CHECK(onward);
         last = d;
       }
     }
@@ -236,7 +238,10 @@ void shoot(const gfx::Device& device, const test::TempDir& tmp, const std::strin
     const u32 mesh = data.instances[i].mesh;
     if (mesh < data.mesh_info.size() && data.mesh_info[mesh].water.has_value()) {
       out.water_instance = i;
-      out.origin = data.instances[i].origin;
+      // The instance's place: its cell and the translation column, the cell's local.
+      const gfx::InstanceDesc& inst = data.instances[i];
+      out.origin =
+          to_world(WorldCell{inst.cell, Vec3{inst.rows[0].w, inst.rows[1].w, inst.rows[2].w}});
     }
   }
   REQUIRE(out.water_instance != ~0u);
@@ -279,11 +284,11 @@ Profile profile(const SeamShot& shot) {
     std::array<f64, 3> c{0.0, 0.0, 0.0};
     for (u32 x = x0; x < x0 + k_columns; ++x)
       for (u32 ch = 0; ch < 3; ++ch)
-        c[ch] += static_cast<f64>(f.color[(static_cast<usize>(row) * f.width + x) * 4 + ch]);
+        c[ch] += static_cast<f64>(f.color[(row * f.width + x) * 4 + ch]);
     for (f64& v : c)
       v /= static_cast<f64>(k_columns);
     p.color.push_back(c);
-    const usize mid = static_cast<usize>(row) * f.width + f.width / 2;
+    const u32 mid = row * f.width + f.width / 2;
     p.mesh.push_back(f.ids[mid * k_id_words] == shot.water_instance);
   }
   return p;
