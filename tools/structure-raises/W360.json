@@ -1,12 +1,12 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W360",
-  "reason": "W360: the plunge on a live grid body (water.md), what the claimed start body's losses come back as and what the decisions keep in the queries (water_live.md), and the row's grounding page indexed (experiments README)",
+  "reason": "W360: the plunge on a live grid body (water.md), what the claimed start body's losses come back as and what the decisions keep in the queries (water_live.md), and the row's grounding page indexed (experiments README); then its measured outcome on the card in batch 95's night (water.md, water_live.md)",
   "date": "2026-12-14",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/water.md": 2265,
+    "page:docs/subsystems/water.md": 2661,
     "page:docs/experiments/README.md": 652,
-    "page:docs/subsystems/water_live.md": 1257
+    "page:docs/subsystems/water_live.md": 1279
   }
 }
