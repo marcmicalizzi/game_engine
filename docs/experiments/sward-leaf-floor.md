@@ -103,7 +103,7 @@ triangles (`near_triangles`), with every rung's (`triangles_all_rungs`) as befor
 **The cook, counted by the cases** (`msvc-debug`, the tall sod's 1 m patch, `fit_lods` off;
 2026-12-14, 22:01 to 22:15): what the solver gives, read from the cases' messages. These are counts
 and areas of the cooked geometry, the same on any machine, and no frame, time or watt: nothing on
-this row did is measured yet (the frame figures below are G265's and the forest's).
+this row did was measured that night (the frames are [below](#measured)).
 
 | Floor | drawn wider by | near leaves | coarse blades | triangles, every rung | drawn LAI (species 1.806) | cover from above (species 0.689) |
 |---|---|---|---|---|---|---|
@@ -116,20 +116,68 @@ and 0.014 over. Against the row's acceptance (G265's 0.5 % and 0.011 on this fix
 area at 5 mm is within G265's figure, the cover from above 0.002 past it, inside the cases' 0.03. The near rung's triangles fall with the leaves (each leaf is the same strip), the
 coarse rung's hardly (its blades are a crown's summed width, already wide).
 
-**The frames are owed to the morning** (the brief of 2026-12-14: no flight at night). An
-argument-free script outside the repository flies, after the merge, `tall-sod-crown` cooked at
-2.5 mm by batch 94's binaries and at 2.5, 5 and 8 mm by batch 95's, standing at the walker's
-mark and crouched, at 3840 × 2160 under the owner's settings, interleaved, with the board's watts
-and the machine's state; and the meadow's cook on a ground of three times the relief (`vertical_mm_per_unit` 60 for
-20) as the dense fine-leaved slope, standing, at 2.5 and 5 mm. Until it has flown, the one measured figure is G265's on
-the same fixture: 16,384 near leaves a patch to 4,915 took the frame from 22.22 to 16.26 ms,
-nearly all of it primary rays (12.35 to 7.27 ms), the board 397 to 377 W (not quiet).
+The one frame figure from before this row is G265's on the same fixture: 16,384 near leaves a
+patch to 4,915 took the frame from 22.22 to 16.26 ms, nearly all of it primary rays (12.35 to
+7.27 ms), the board 397 to 377 W (not quiet).
+
+## Measured
+
+**Flown on the morning of 2026-12-15** (06:02 to 07:21, after the merge; an argument-free script
+outside the repository): `tall-sod-crown` cooked at 2.5 mm by batch 94's gated binaries and at
+2.5, 5 and 8 mm by batch 95's, standing at the walker's mark and crouched, and the same cook on a
+ground of three times the relief (`vertical_mm_per_unit` 60 for 20) as the dense fine-leaved
+slope, standing, at 2.5 and 5 mm. 3840 × 2160, `--raster rt --shadows rt`, the bounce with its
+guide and memory, accumulation on, micromaps and the flora's motion on, the hour held at 15; 150
+frames a flight, each after a warm flight of its binary and cook that is never compared; the
+2.5 mm pair interleaved (94, 95, 95, 94). Every measured flight started on a quiet machine
+(`--wait-quiet 20`; 23.2 GB free, the card otherwise idle at 58 W).
+
+| Cook | Pose | near leaves | visible pairs | frame, median | against 2.5 mm | primary rays, share of the drop | board, median |
+|---|---|---|---|---|---|---|---|
+| 2.5 mm, batch 94 | standing | 4,915 | 50,820 | 18.0 ms | | | 408 W |
+| 2.5 mm | standing | 4,915 | 50,820 | 18.2 ms | | | 410 W |
+| 5 mm | standing | 2,458 | 47,893 | 16.0 ms | −12 % | 79 % | 408 W |
+| 8 mm | standing | 1,536 | 44,686 | 15.2 ms | −16 % | 82 % | 402 W |
+| 2.5 mm, batch 94 | crouched | 4,915 | 47,806 | 23.4 ms | | | 398 W |
+| 2.5 mm | crouched | 4,915 | 47,806 | 23.4 ms | | | 404 W |
+| 5 mm | crouched | 2,458 | 44,388 | 18.5 ms | −21 % | 89 % | 403 W |
+| 8 mm | crouched | 1,536 | 41,041 | 16.4 ms | −30 % | 87 % | 401 W |
+| 2.5 mm, slope | standing | 4,915 | 50,794 | 19.8 ms | | | 406 W |
+| 5 mm, slope | standing | 2,458 | 47,693 | 17.3 ms | −13 % | 85 % | 404 W |
+
+The frame is the flight's wall time a frame with no window. The passes' own times are read with
+accumulation on, so they are `reconstructed.gpu_ms`, which is a comparison between rows and never
+a cost (ADR-0064); the share column is that comparison: of the passes' summed drop against
+2.5 mm, the part that is the primary rays' pass. The resolve gives 1 to 10 % of its own time and
+no other pass as much as 0.2 ms; the rest is the rays through fewer, wider leaves.
+
+**What the table says.**
+
+- **A wider floor is paid back almost wholly in primary rays, and most where the camera is
+  lowest**: a fifth of the frame at 5 mm and three tenths at 8 mm crouched, an eighth and a sixth
+  standing. The slope reads as level ground does.
+- **The field costs nothing where it is not named**: batch 95's 2.5 mm against batch 94's is the
+  same visible pairs and within 2 % of the frame, either pose.
+- **The card works as hard at every floor** (398 to 410 W): the time saved is not the card idling.
+
+**The captures, looked at** (kept in the local folder, `game_engine_local\coordinator\b95\morning\G298\`,
+never committed). At native pixels, crouched: at 2.5 mm the near leaves read as threads, dark and
+wiry against the ground; at 5 mm as narrow blades; at 8 mm as broad ones, a coarser grass than the
+species. Standing, the three differ in the nearest part of the picture only (2.5 mm an even fine
+texture, 5 mm blades in its lowest third, 8 mm broad blades over its lower half) and read alike
+further up the path. Batch 94's and batch 95's 2.5 mm are the same picture to the eye.
+
+**A fault the slope showed, not this row's**: on the ground of three times the relief the far
+bank's grass stands in rows of steps, at 2.5 and 5 mm alike. It is the placement's tilt cap
+([flora](../subsystems/flora.md#grass-sward-g90): a patch tips to the ground by at most
+`max_tilt_deg`, 15), which the gentler ground never reaches; grounding each blade's base is
+roadmap G301.
 
 ## For the owner
 
 **The default is not raised.** Whether the engine's floor itself rises from 2.5 mm is the
-owner's choice (the brief's rule: the default draws what it drew), put to them with the morning's
-figures and a standing and a crouched capture at each floor. Until then a recipe that wants wider
+owner's choice (the brief's rule: the default draws what it drew), put to them on 2026-12-15 with
+the figures above and a standing and a crouched capture at each floor. Until then a recipe that wants wider
 grass names its floor: `"leaf_floor_mm": 5` in its `sward` block.
 
 **Open.** The forest's two trials (its hillside's recipes at 5 and 8 mm) are the forest session's
