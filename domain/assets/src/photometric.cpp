@@ -272,6 +272,7 @@ bool parse_eulumdat(std::string_view text, PhotometricWeb& out, std::string* err
   u32 isym = 0;
   if (!as_count(isym_value, 0, 4, isym))
     return fail(error, "EULUMDAT: a symmetry indicator Isym outside 0 to 4");
+  out.eulumdat_isym = isym;
   u32 mc = 0, ng = 0;
   if (!number("Mc", v)) return false;
   if (!as_count(v, 1, k_web_max_angles, mc))
@@ -303,20 +304,22 @@ bool parse_eulumdat(std::string_view text, PhotometricWeb& out, std::string* err
   if (!number("the number of lamp sets", v)) return false;
   if (!as_count(v, 1, 20, sets))
     return fail(error, "EULUMDAT: the number of lamp sets is not a count in [1, 20]");
-  // Each set's six lines together (count, type, flux, colour, rendering, watts); the first set's
-  // count says absolute photometry by its sign, and its flux scales cd/klm to candela.
+  // The sets field by field (26a to 26f, each `n` values wide): every set's count, every set's
+  // type, every set's flux, their colours, their rendering and their watts. The first set's count
+  // says absolute photometry by its sign, and its flux scales cd/klm to candela.
   f64 lamps = 0.0, flux = 0.0;
   for (u32 s = 0; s < sets; ++s) {
-    f64 count = 0.0, set_flux = 0.0;
-    if (!number("a lamp set's number of lamps", count)) return false;
-    skip(1);  // the lamp's type, text
-    if (!number("a lamp set's flux", set_flux)) return false;
-    skip(2);  // colour appearance and rendering, text
-    if (!number("a lamp set's wattage", v)) return false;
-    if (s == 0) {
-      lamps = count;
-      flux = set_flux;
-    }
+    if (!number("a lamp set's number of lamps (26a)", v)) return false;
+    if (s == 0) lamps = v;
+  }
+  skip(sets);  // 26b, the lamps' types, text
+  for (u32 s = 0; s < sets; ++s) {
+    if (!number("a lamp set's flux (26c)", v)) return false;
+    if (s == 0) flux = v;
+  }
+  skip(2 * sets);  // 26d and 26e, colour appearance and rendering, text
+  for (u32 s = 0; s < sets; ++s) {
+    if (!number("a lamp set's wattage (26f)", v)) return false;
   }
   out.absolute = lamps < 0.0;
   const f64 scale = conversion * std::fabs(flux) / 1000.0;
@@ -473,6 +476,18 @@ f64 web_flux_lm(const PhotometricWeb& web) noexcept {
 
 bool resample_web(const PhotometricWeb& web, WebImage& out, std::string* error) {
   out = WebImage{};
+  // The image is in LM-63's angles (photometric.h, "The web's image"): an EULUMDAT web is read a
+  // quarter turn on, its C90 onto C0, where that turn's sign decides nothing the definitions
+  // leave open.
+  const bool eulumdat = web.format == PhotometricFormat::Eulumdat;
+  if (eulumdat && (web.eulumdat_isym == 0 || web.eulumdat_isym == 3)) {
+    return fail(error, "EULUMDAT: Isym " + std::to_string(web.eulumdat_isym) +
+                           " is refused: its C0 lies on the luminaire's short axis and LM-63's on "
+                           "its length, and no definition read says which end of the length is "
+                           "LM-63's C0, which for this symmetry turns the front to the back; "
+                           "write the file as LM-63, or with Isym 1, 2 or 4");
+  }
+  const f64 turn = eulumdat ? 90.0 : 0.0;
   Vector<f64> texels;
   texels.resize(k_web_rows * k_web_columns, 0.0);
   f64 peak = 0.0;
@@ -480,7 +495,7 @@ bool resample_web(const PhotometricWeb& web, WebImage& out, std::string* error) 
     const f64 gamma = static_cast<f64>(r) * (180.0 / 128.0);  // exact: 1.40625 a row
     for (u32 j = 0; j < k_web_columns; ++j) {
       const f64 c = static_cast<f64>(j) * (360.0 / 128.0);  // exact: 2.8125 a column
-      const f64 v = web_candela(web, gamma, c);
+      const f64 v = web_candela(web, gamma, c + turn);  // exact: a sum of multiples of 2^-6
       texels[r * k_web_columns + j] = v;
       peak = std::max(peak, v);
     }

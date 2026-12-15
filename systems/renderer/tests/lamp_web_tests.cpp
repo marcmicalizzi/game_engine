@@ -84,6 +84,15 @@ f64 street_head(f64 gamma, f64 c) {
   return 100.0 * (1.0 - gamma / 90.0) * (1.0 + 4.0 * s * s * along * along);
 }
 
+// A lopsided head: the same downlight, raised towards C90 (up to 3.25 times at 60 degrees) and
+// plain from C180 round through C270 to C360, so which way C turns and where C0 lies both show.
+f64 lopsided_head(f64 gamma, f64 c) {
+  if (gamma >= 90.0) return 0.0;
+  const f64 s = std::sin(gamma * k_pi_d / 180.0);
+  const f64 side = std::max(0.0, std::sin(c * k_pi_d / 180.0));
+  return 100.0 * (1.0 - gamma / 90.0) * (1.0 + 3.0 * s * s * side);
+}
+
 std::string scene_json(const std::string& lamps) {
   return R"({"format":"engine.scene.v1","name":"webs","terrain":{"size":17,"extent":16,"seed":1},
       "lamps":[)" +
@@ -420,8 +429,10 @@ std::vector<f32> decode(const LampWeb& web) {
 }
 
 // **A webbed lamp on the floor** against the reference, within R86's allowance (2 % and 0.002):
-// one head 3 m up throwing along +x, so the floor's light is not round; under traced shadows and
-// the maps alike, since nothing stands between it and the floor.
+// one lopsided head 3 m up, its C0 axis along +z, a quarter turn from the basis, so its raised
+// side (C90) is the floor's +x half and a shader that turned C the other way, or read C0 from the
+// basis, would light the -x half instead; under traced shadows and the maps alike, since nothing
+// stands between it and the floor.
 void web_on_the_floor(ShadowMode shadows, const char* name) {
   gfx::Device device;
   if (!open_device(device)) return;
@@ -429,8 +440,9 @@ void web_on_the_floor(ShadowMode shadows, const char* name) {
   std::string floor_gltf;
   REQUIRE(write_floor(dir, 8.0f, 8.0f, floor_gltf));
   LampWeb web;
-  REQUIRE(make_web(dir, ies_text(90.0, 5.0, 180.0, 15.0, street_head), web));
-  FireDesc lamp = head_at(0.0, 3.0f, web, 0.04f);  // a peak of about 6 in the stand-in's units
+  REQUIRE(make_web(dir, ies_text(90.0, 5.0, 360.0, 15.0, lopsided_head), web));
+  FireDesc lamp = head_at(0.0, 3.0f, web, 0.04f);  // a peak of about 5 in the stand-in's units
+  lamp.c0_axis = Vec3{0.0f, 0.0f, 1.0f};
   lamp.reach_m = 12.0f;
   WebRig lit, dark;
   if (!lit.build(device, floor_gltf, shadows, std::span<const FireDesc>(&lamp, 1),
@@ -458,7 +470,7 @@ void web_on_the_floor(ShadowMode shadows, const char* name) {
   REQUIRE(a.light.size() == size_t{k_width} * k_height * 3);
   REQUIRE(b.light.size() == a.light.size());
   const std::vector<f32> decoded = decode(web);
-  u32 checked = 0, along = 0;
+  u32 checked = 0, raised = 0;
   f64 worst = 0.0;
   for (u32 py = 2; py < k_height; py += 3) {
     for (u32 px = 2; px < k_width; px += 3) {
@@ -480,17 +492,64 @@ void web_on_the_floor(ShadowMode shadows, const char* name) {
         CHECK(err <= 1.0);
       }
       ++checked;
-      along += std::fabs(p.x) > 2.0 * std::fabs(p.z) ? 1u : 0u;
+      raised += p.x > 1.0 ? 1u : 0u;
     }
   }
   MESSAGE(std::string(name) << ": " << checked << " floor pixels held to the web's reference ("
-                            << along << " along its throw), worst at " << worst
+                            << raised << " on its raised side), worst at " << worst
                             << " of the allowance");
   CHECK(checked > 1000);
-  CHECK(along > 100);
+  CHECK(raised > 100);
+  // The reference itself lights +x the more: 3 m out each way, 45 degrees from the nadir, where
+  // the raised side's factor is 1 + 3 sin^2 45 = 2.5.
+  const brdf_ref::Dvec3 up{0.0, 1.0, 0.0};
+  const brdf_ref::Dvec3 east =
+      floor_light(brdf_ref::Dvec3{3.0, 0.0, 0.0}, up, std::span<const FireDesc>(&lamp, 1), decoded,
+                  false);
+  const brdf_ref::Dvec3 west =
+      floor_light(brdf_ref::Dvec3{-3.0, 0.0, 0.0}, up, std::span<const FireDesc>(&lamp, 1),
+                  decoded, false);
+  CHECK(east.y > 2.0 * west.y);
 }
 
 }  // namespace
+
+// **C turns from the lamp's C0 axis to C90 = C0 x nadir**, on the CPU reference: the lopsided
+// head hung straight down with its C0 axis along +z, a quarter turn from the basis's +x, puts
+// C90 at +z x -y = +x. Its light 60 degrees out towards +x is the raised side's and towards -x,
+// +z and -z the plain one's, alike. The ratio is not the function's 3.25 at 60 degrees but the
+// image's: rows 42 and 43 (59.1 and 60.5 degrees), each read from the table's 5-degree nodes,
+// hold 3.20 and 3.27, and the reading between them lies between those.
+TEST_CASE("lamp web: the reference turns C from the lamp's C0 axis, its raised side at C90") {
+  const test::TempDir dir("renderer_lamp_web_turn");
+  LampWeb web;
+  REQUIRE(make_web(dir, ies_text(90.0, 5.0, 360.0, 15.0, lopsided_head), web));
+  const std::vector<f32> decoded = decode(web);
+  const Vec3 nadir{0.0f, -1.0f, 0.0f};
+  const u32 turns = gfx::web_axis_turns16(nadir, Vec3{0.0f, 0.0f, 1.0f});
+  REQUIRE(turns == 16384u);
+  const f64 s60 = std::sqrt(3.0) / 2.0;
+  const auto read = [&](brdf_ref::Dvec3 to_surface) {
+    return brdf_ref::web_attenuation(to_surface, brdf_ref::dvec3(nadir), turns, decoded.data());
+  };
+  const f64 plus_x = read(brdf_ref::Dvec3{s60, -0.5, 0.0});
+  const f64 minus_x = read(brdf_ref::Dvec3{-s60, -0.5, 0.0});
+  const f64 plus_z = read(brdf_ref::Dvec3{0.0, -0.5, s60});
+  const f64 minus_z = read(brdf_ref::Dvec3{0.0, -0.5, -s60});
+  MESSAGE("60 degrees out: +x " << plus_x << ", -x " << minus_x << ", +z " << plus_z << ", -z "
+                                << minus_z);
+  REQUIRE(minus_x > 0.0);
+  const f64 ratio = plus_x / minus_x;
+  CHECK(ratio > 3.19);
+  CHECK(ratio < 3.28);
+  // The plain side's three directions read one column each of the same plain values.
+  CHECK(plus_z == doctest::Approx(minus_x).epsilon(1e-4));
+  CHECK(minus_z == doctest::Approx(minus_x).epsilon(1e-4));
+  // The same head with no named axis (C0 the basis's +x) has its raised side at +x x -y = -z.
+  const f64 turned = brdf_ref::web_attenuation(brdf_ref::Dvec3{0.0, -0.5, -s60},
+                                               brdf_ref::dvec3(nadir), 0u, decoded.data());
+  CHECK(turned == doctest::Approx(plus_x).epsilon(1e-4));
+}
 
 TEST_CASE("lamp web: a webbed lamp's floor is the reference's, rays") {
   web_on_the_floor(ShadowMode::RayTraced, "rays");

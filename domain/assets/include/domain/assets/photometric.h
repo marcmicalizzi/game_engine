@@ -7,7 +7,12 @@
 //
 // Both formats are the C-γ system: γ from the nadir (0° straight down the luminaire's axis, 180°
 // straight up), C round that axis from the luminaire's C0 plane, counter-clockwise seen from the
-// luminaire's back, looking along its nadir. A file stores the planes its symmetry needs and the
+// luminaire's back, looking along its nadir (a direction no definition read states: the
+// experiment page, "Which way C turns"). **The two put C0 on different axes**: LM-63's horizontal
+// 0° lies along the luminaire's length, EULUMDAT's C0 along its short axis (the experiment page,
+// "Where C0 lies"). A web is kept in its file's own angles; its image is in LM-63's, so an
+// EULUMDAT web is read a quarter turn on (`resample_web`), and one image means one thing
+// whichever format it came from. A file stores the planes its symmetry needs and the
 // reader unfolds them to the whole circle; between the file's angles the web is piecewise linear in
 // γ and in C (C wrapping at 360°), and outside its range of γ it is zero (a downlight's file that
 // ends at 90° throws nothing above its horizontal). Every value comes to candela by one product read
@@ -47,6 +52,9 @@ struct PhotometricWeb {
   Vector<f64> candela;
   // The file said its values are absolute (LM-63's lumens −1, EULUMDAT's negative lamp count).
   bool absolute = false;
+  // EULUMDAT's symmetry indicator `Isym` (0 to 4), which decides whether the quarter turn onto
+  // LM-63's angles has a sign to settle (`resample_web`). 0 and unread for an LM-63 file.
+  u32 eulumdat_isym = 0;
   // The luminous opening the file names, metres (0 where it names none). Not used by the light:
   // a web is a far-field table (the experiment page, "The opening").
   f64 opening_length_m = 0.0;
@@ -61,7 +69,9 @@ inline constexpr u32 k_web_max_angles = 1024;
 // type other than C (1), and horizontal angles that do not start at 0 are refused by name.
 bool parse_lm63(std::string_view text, PhotometricWeb& out, std::string* error = nullptr);
 // EULUMDAT: one field a line, every symmetry indicator (`Isym` 0 to 4). The planes each indicator
-// stores (`Mc1` to `Mc2`, wrapping past `Mc` for `Isym` 3) are the format's.
+// stores (`Mc1` to `Mc2`, wrapping past `Mc` for `Isym` 3) are the format's. The lamp sets' six
+// fields (26a to 26f) are laid out field by field, every set's count and then every set's type
+// and so on; the first set's flux scales cd/klm to candela.
 bool parse_eulumdat(std::string_view text, PhotometricWeb& out, std::string* error = nullptr);
 // Either, by the file's extension (`.ies` or `.ldt`, any case): false naming the path and why.
 bool read_photometric_web(std::string_view path, PhotometricWeb& out,
@@ -80,13 +90,21 @@ f64 web_flux_lm(const PhotometricWeb& web) noexcept;
 // texel's, as an IEEE half (round to nearest even); the largest is `peak_cd`, which the lamp's
 // intensity carries. 33,024 bytes. Mirrored by gfx's `k_web_rows`/`k_web_columns` and read by
 // `light_web` in material.slang.
+//
+// Column j is LM-63's C_j, its C0 along the luminaire's length. An EULUMDAT web's column j reads
+// the file at C_j + 90°, taking its C90 (one end of the length) onto C0. For `Isym` 1 and 4 that
+// turn has no sign to choose; for `Isym` 2 the other sign is the image mirrored about its C0
+// plane, the same open question as which way C turns; for `Isym` 0 and 3 the other sign is the
+// luminaire's front turned to its back, and no definition read says which end of the length
+// LM-63's C0 is, so those are refused by name rather than guessed.
 inline constexpr u32 k_web_columns = 128;
 inline constexpr u32 k_web_rows = 129;
 struct WebImage {
   Vector<u16> halves;  // k_web_rows * k_web_columns, row-major: halves[row * k_web_columns + col]
   f32 peak_cd = 0.0f;
 };
-// False for a web that is zero at every texel (nothing to normalise by).
+// False for a web that is zero at every texel (nothing to normalise by), and for an EULUMDAT web
+// of `Isym` 0 or 3 (above).
 bool resample_web(const PhotometricWeb& web, WebImage& out, std::string* error = nullptr);
 
 }  // namespace engine::assets
