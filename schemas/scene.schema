@@ -1544,6 +1544,33 @@ struct SkyDate @version(1) {
   day: u32 = 1
 }
 
+/// **A lit region's glow in the night sky** (`Sky.glow`; W350; docs/subsystems/sky.md, "A city's
+/// glow"; docs/experiments/city-sky-glow-grounding.md): the air over a lit city scattering the
+/// light its ground sends up, declared by the clear sky's artificial zenith luminance at the
+/// scene's centre (an atlas's ratio times its natural reference, or a meter's reading less the
+/// natural sky) and drawn by the renderer as Garstang's emission from a disc round the scene's
+/// origin, scattered by the sky's own air and scaled so its zenith is the declared value. The same
+/// in every direction in this first form (the eye at the disc's centre). On while the sun is below
+/// the elevation at which the engine's own clear sky gives the level ground 16 lux (a street
+/// lamp's photocontrol), with a ramp of a degree. Refused with a sentence: a zenith out of
+/// (0, 1000] mcd/m^2, a radius out of [0.5, 200] km, an uplight out of [0, 0.5], a reflectance out
+/// of [0, 1], a colour with a negative or non-finite channel or no luminance.
+struct SkyGlow @version(1) {
+  /// The clear sky's artificial zenith luminance at the ground at the scene's centre, mcd/m^2,
+  /// (0, 1000]: a large European centre measured 11.3 (Berlin), its outskirts 2 to 6.
+  zenith_mcd_m2: f32 = 0
+  /// The lit region's radius round the scene's origin, km, [0.5, 200].
+  radius_km: f32 = 10 @unit(km)
+  /// Garstang's F: the share of the emitted light the fittings send straight up, [0, 0.5]. 0.15 the
+  /// atlases' average city, 0.10 a typical community, near 0.03 a shielded one.
+  uplight: f32 = 0.15
+  /// Garstang's G: the lit ground's reflectance, [0, 1].
+  reflectance: f32 = 0.15
+  /// The light's colour as it leaves the ground, linear Rec. 709 (scaled to a luminance of 1 when
+  /// read). Null: a 4,000 K blackbody, a white LED city; about 2,100 K is high-pressure sodium.
+  color: vec3? = null
+}
+
 /// A scene's sky (docs/subsystems/sky.md, ADR-0048): a physical atmosphere lit by a sun and a moon
 /// that a sky provider places on the world's calendar at the scene's latitude, from the one clock the
 /// ground's wind reads (game time since the world's epoch, which is midnight), with stars over it.
@@ -1558,7 +1585,7 @@ struct SkyDate @version(1) {
 /// also a `day_of_year` or a `moon_age_days` other than its default is refused with a sentence
 /// naming the field to drop, as is a scene whose terrain gives a `time` (its hour by hand) beside a
 /// civil sky. With none of the four, the sky draws exactly what it drew.
-struct Sky @version(4) @additive(4) {
+struct Sky @version(5) @additive(4, 5) {
   /// The sky provider that draws it, by the name it registered under (docs/subsystems/scene_gen.md):
   /// "earth", the sky capability's. Empty: "earth". A name the executable does not carry is refused
   /// with a sentence naming it.
@@ -1618,6 +1645,9 @@ struct Sky @version(4) @additive(4) {
   /// The civil form: the clock's offset from UTC, hours in [-14, 14], east positive: -4 is Toronto
   /// in summer (EDT), -5 in winter (EST), 0 UTC, 11 Sydney in summer (AEDT).
   utc_offset_h: f64? = null @since(4)
+  /// **A lit region's glow** (W350; `SkyGlow`): the night sky over a city. Null, the default: no
+  /// glow, and the sky's tables are the bytes they were.
+  glow: SkyGlow? @since(5)
 }
 
 /// A fire's smoke (docs/subsystems/volumetrics.md, "Fire"): a plume leaving the flame's top, rising

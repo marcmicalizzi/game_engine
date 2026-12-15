@@ -11,6 +11,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 
@@ -512,4 +513,108 @@ TEST_CASE("sky: the provider takes a sky by place and civil time, and refuses a 
   bad.longitude_deg = 200.0;
   CHECK_FALSE(desc->make(bad, refused, &error));
   CHECK(error.find("sky.longitude_deg") != std::string::npos);
+}
+
+// W350 (sky.md, "A city's glow"): the switch's ramp, as a function of the sun's height alone. The
+// elevation itself is the engine's clear sky's 16 lux, which domain/gfx's sky_glow_tests.cpp finds
+// and holds `k_glow_switch_elevation_deg` to.
+TEST_CASE("sky: a declared glow is off above the switch's elevation and on a degree below") {
+  const f64 e = k_glow_switch_elevation_deg;
+  CHECK(glow_on_share(e + 10.0) == 0.0);
+  CHECK(glow_on_share(e) == 0.0);
+  CHECK(glow_on_share(e - 0.5 * k_glow_switch_ramp_deg) == doctest::Approx(0.5));
+  CHECK(glow_on_share(e - k_glow_switch_ramp_deg) == 1.0);
+  CHECK(glow_on_share(-90.0) == 1.0);
+  // Monotone through the ramp: a sun that sinks never switches a lamp off.
+  f64 last = 0.0;
+  for (u32 i = 0; i <= 40; ++i) {
+    const f64 on = glow_on_share(e + 1.0 - 0.05 * static_cast<f64>(i));
+    CHECK(on >= last);
+    last = on;
+  }
+}
+
+TEST_CASE("sky: the provider reads a declared glow, switches it by the sun, refuses a bad one") {
+  const scene_gen::SkyProviderDesc* desc =
+      scene_gen::GeneratorRegistry::global().find_sky(scene_gen::k_default_sky);
+  REQUIRE(desc != nullptr);
+  scene::Sky entry;
+  entry.latitude_deg = 43.65f;
+  entry.day_of_year = 172.0f;
+  entry.stars = false;
+  std::string error;
+  // No glow: no model, and nothing switched at any hour.
+  scene_gen::SkyProvider plain;
+  REQUIRE_MESSAGE(desc->make(entry, plain, &error), error);
+  CHECK(plain.glow() == nullptr);
+  for (const f64 hour : {0.0, 12.0, 21.0}) {
+    scene_gen::SkyState s;
+    plain.state(hour * 3600.0, s);
+    CHECK(s.glow_on == 0.0f);
+  }
+  // Berlin's centre, by the default colour.
+  entry.glow = scene::SkyGlow{};
+  entry.glow->zenith_mcd_m2 = 11.3f;
+  scene_gen::SkyProvider lit;
+  REQUIRE_MESSAGE(desc->make(entry, lit, &error), error);
+  const scene_gen::SkyGlowModel* model = lit.glow();
+  REQUIRE(model != nullptr);
+  // 11.3 mcd/m^2 is 8.83e-8 sun units a steradian (luminance over 128,000 cd/m^2).
+  CHECK(static_cast<f64>(model->zenith) == doctest::Approx(11.3e-3 / k_sun_lux).epsilon(1e-6));
+  CHECK(model->radius_km == 10.0f);
+  CHECK(model->uplight == 0.15f);
+  CHECK(model->reflectance == 0.15f);
+  const Vec3 white = blackbody_color(k_glow_default_kelvin);
+  CHECK(model->color.x == white.x);
+  CHECK(model->color.z == white.z);
+  // A 4,000 K white is warmer than the 6,500 K reference: more red than blue.
+  CHECK(white.x > white.z);
+  const f64 lum = 0.2126 * static_cast<f64>(white.x) + 0.7152 * static_cast<f64>(white.y) +
+                  0.0722 * static_cast<f64>(white.z);
+  CHECK(lum == doctest::Approx(1.0).epsilon(1e-6));
+  // The switch: at noon off, at midnight on, and the share follows the sun's elevation.
+  for (const f64 hour : {0.0, 3.0, 12.0, 20.0, 21.0, 22.0}) {
+    scene_gen::SkyState s;
+    lit.state(hour * 3600.0, s);
+    const f64 elevation =
+        std::asin(std::clamp(static_cast<f64>(s.sun.y), -1.0, 1.0)) * (180.0 / 3.14159265358979);
+    CHECK(static_cast<f64>(s.glow_on) == doctest::Approx(glow_on_share(elevation)).epsilon(1e-4));
+  }
+  scene_gen::SkyState noon;
+  lit.state(12.0 * 3600.0, noon);
+  CHECK(noon.glow_on == 0.0f);
+  scene_gen::SkyState midnight;
+  lit.state(0.0, midnight);
+  CHECK(midnight.glow_on == 1.0f);
+  // A colour of its own is taken to a luminance of 1.
+  entry.glow->color = Vec3{2.0f, 1.0f, 0.5f};
+  scene_gen::SkyProvider sodium;
+  REQUIRE_MESSAGE(desc->make(entry, sodium, &error), error);
+  const Vec3 c = sodium.glow()->color;
+  const f64 c_lum = 0.2126 * static_cast<f64>(c.x) + 0.7152 * static_cast<f64>(c.y) +
+                    0.0722 * static_cast<f64>(c.z);
+  CHECK(c_lum == doctest::Approx(1.0).epsilon(1e-6));
+  CHECK(c.x == doctest::Approx(2.0f * c.y));
+  // Refusals name the field.
+  scene_gen::SkyProvider refused;
+  scene::Sky bad = entry;
+  bad.glow->zenith_mcd_m2 = 0.0f;
+  CHECK_FALSE(desc->make(bad, refused, &error));
+  CHECK(error.find("sky.glow.zenith_mcd_m2") != std::string::npos);
+  bad = entry;
+  bad.glow->radius_km = 0.1f;
+  CHECK_FALSE(desc->make(bad, refused, &error));
+  CHECK(error.find("sky.glow.radius_km") != std::string::npos);
+  bad = entry;
+  bad.glow->uplight = 0.6f;
+  CHECK_FALSE(desc->make(bad, refused, &error));
+  CHECK(error.find("sky.glow.uplight") != std::string::npos);
+  bad = entry;
+  bad.glow->reflectance = -0.1f;
+  CHECK_FALSE(desc->make(bad, refused, &error));
+  CHECK(error.find("sky.glow.reflectance") != std::string::npos);
+  bad = entry;
+  bad.glow->color = Vec3{0.0f, 0.0f, 0.0f};
+  CHECK_FALSE(desc->make(bad, refused, &error));
+  CHECK(error.find("sky.glow.color") != std::string::npos);
 }
