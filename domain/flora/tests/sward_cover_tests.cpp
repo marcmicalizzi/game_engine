@@ -678,8 +678,8 @@ TEST_CASE("sward floor: the tall sod at 5 mm keeps its leaf area and cover with 
     MESSAGE((x.mm == 0.0f ? 2.5f : x.mm)
             << " mm: drawn " << scale << " times the species' width, near leaves " << x.near
             << ", coarse blades " << x.coarse << ", triangles all rungs " << x.triangles
-            << ", drawn LAI " << x.cover.lai << " (species " << reference.lai << "), cover from above "
-            << x.cover.blade << " (species " << reference.blade << ")");
+            << ", drawn LAI " << x.cover.lai << " (species " << reference.lai
+            << "), cover from above " << x.cover.blade << " (species " << reference.blade << ")");
   }
   CHECK(at[0].near == 4915);
   // At 5 mm about half the engine floor's near leaves...

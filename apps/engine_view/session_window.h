@@ -2,8 +2,8 @@
 
 // **The session's frames on the wall clock** (roadmap T373; docs/subsystems/apps.md, "--report:
 // what a tester sends back", and bench.md, "The card's watts beside a window session"). A flight's
-// summary names the wall-clock window of each repeat's frames (`measured`, T257) so a sampler of the
-// card's watts beside it is reduced over the frames and not the load; a window session's report
+// summary names the wall-clock window of each repeat's frames (`measured`, T257) so a sampler of
+// the card's watts beside it is reduced over the frames and not the load; a window session's report
 // names its own the same way, one window from the first live frame's start to the last one's, so
 // `tools/session-power.ps1` reduces a walk's watts over the walk.
 //
