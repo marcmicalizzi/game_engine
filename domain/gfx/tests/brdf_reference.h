@@ -78,6 +78,11 @@ struct Light {
   double cos_inner = 1.0;
   double cos_outer = 0.0;
   bool shadowed = false;
+  // R389: a spot's photometric web, in place of its cone — the image's halves decoded to floats
+  // (`k_ref_web_rows` x `k_ref_web_columns`, a row a γ), and the word's C0 angle in turns of 2^-16
+  // (gfx::web_light_word). Null: the cone.
+  const f32* web = nullptr;
+  u32 web_turns16 = 0;
 };
 
 inline double alpha_of(double roughness) {
@@ -331,6 +336,44 @@ inline double spot_attenuation(Dvec3 to_surface, Dvec3 direction, double cos_inn
   return t * t;
 }
 
+// **A lamp's photometric web** (R389): material.slang's `web_axis_basis` and `light_web` in double,
+// from the same decoded texels. The shader's f32 angle and weights move a value by about 1e-6 of
+// the peak against this between nodes, and nothing at a node; the texels are the same halves.
+inline constexpr u32 k_ref_web_columns = 128;
+inline constexpr u32 k_ref_web_rows = 129;
+inline void web_axis_basis(Dvec3 nadir, Dvec3& e1, Dvec3& e2) {
+  const Dvec3 ref = std::fabs(nadir.x) < 0.9 ? Dvec3{1.0, 0.0, 0.0} : Dvec3{0.0, 0.0, 1.0};
+  e1 = normalize(ref - nadir * dot(ref, nadir));
+  e2 = cross(nadir, e1);
+}
+inline double web_attenuation(Dvec3 to_surface, Dvec3 nadir_in, u32 turns16, const f32* web) {
+  const Dvec3 nadir = normalize(nadir_in);
+  Dvec3 e1;
+  Dvec3 e2;
+  web_axis_basis(nadir, e1, e2);
+  const double phi = static_cast<double>(turns16) * (2.0 * k_pi / 65536.0);
+  const Dvec3 c0 = e1 * std::cos(phi) + e2 * std::sin(phi);
+  const Dvec3 c90 = cross(c0, nadir);
+  const double along = dot(to_surface, nadir);
+  const double gamma = std::acos(along < -1.0 ? -1.0 : (along > 1.0 ? 1.0 : along));
+  double c = std::atan2(dot(to_surface, c90), dot(to_surface, c0));
+  if (c < 0.0) c += 2.0 * k_pi;
+  const double u = gamma * (128.0 / k_pi);
+  const double v = c * (128.0 / (2.0 * k_pi));
+  constexpr u32 k_last_row = k_ref_web_rows - 2;
+  constexpr u32 k_last_column = k_ref_web_columns - 1;
+  const u32 r0 = u >= static_cast<double>(k_last_row) ? k_last_row : static_cast<u32>(u);
+  const u32 j0 = v >= static_cast<double>(k_last_column) ? k_last_column : static_cast<u32>(v);
+  const u32 j1 = (j0 + 1) % k_ref_web_columns;
+  const double tr = clamp01(u - static_cast<double>(r0));
+  const double tc = clamp01(v - static_cast<double>(j0));
+  const auto at = [&](u32 r, u32 j) { return static_cast<double>(web[r * k_ref_web_columns + j]); };
+  const double top = at(r0, j0) + (at(r0, j1) - at(r0, j0)) * tc;
+  const double bottom = at(r0 + 1, j0) + (at(r0 + 1, j1) - at(r0 + 1, j0)) * tc;
+  const double value = top + (bottom - top) * tr;
+  return value > 0.0 ? value : 0.0;
+}
+
 // The tangent frame of one triangle, from its own positions and UVs: the CPU mirror of
 // `tangent_frame` in visibility_resolve.slang. Solves dp1 = T du1 + B dv1, dp2 = T du2 + B dv2,
 // then Gram-Schmidt orthonormalizes against the shading normal, and turns the bitangent over:
@@ -463,7 +506,9 @@ inline Dvec3 shade(const Surface& s, Dvec3 sun_dir, double sun_intensity, Dvec3 
     double attenuation = distance_attenuation(distance_sq, light.radius);
     if (attenuation <= 0.0) continue;
     const Dvec3 light_dir = normalize(to_light);
-    if (light.spot) {
+    if (light.spot && light.web != nullptr) {
+      attenuation *= web_attenuation(-light_dir, light.direction, light.web_turns16, light.web);
+    } else if (light.spot) {
       attenuation *= spot_attenuation(-light_dir, normalize(light.direction), light.cos_inner,
                                       light.cos_outer);
     }

@@ -153,8 +153,59 @@ struct ResolveLight {
   float4 direction_type;   // xyz spot direction (towards the lit surface), w 0 point, 1 spot,
                            // 2 directional (position_radius.xyz then points towards the light)
   float4 spot;             // x cos inner, y cos outer, z the emitter's radius (shadow rays
-                           // stop that far short of the light: a lamp's globe, R86), w unused
+                           // stop that far short of the light: a lamp's globe, R86), w 0 or a
+                           // photometric web's word (R389, `light_web`)
 };
+
+// **A lamp's photometric web** (R389; renderer.md, "A lamp's photometric web";
+// gfx::k_spec_scene_webs): set true by the renderer where the scene's lamps name a profile, so a
+// pipeline made for any other scene folds `light_web` out and is the one it was before R389.
+[vk::constant_id(389)] const bool k_scene_webs = false;
+static const uint k_web_columns = 128u;  // gfx::k_web_columns: C from 0, wrapping
+static const uint k_web_rows = 129u;     // gfx::k_web_rows: gamma from 0 to 180 inclusive
+// gfx::web_axis_basis, the same arithmetic.
+void web_axis_basis(float3 nadir, out float3 e1, out float3 e2) {
+  const float3 ref = abs(nadir.x) < 0.9 ? float3(1.0, 0.0, 0.0) : float3(0.0, 0.0, 1.0);
+  const float along = ref.x * nadir.x + ref.y * nadir.y + ref.z * nadir.z;
+  const float3 p = float3(ref.x - nadir.x * along, ref.y - nadir.y * along,
+                          ref.z - nadir.z * along);
+  e1 = p / sqrt(p.x * p.x + p.y * p.y + p.z * p.z);
+  e2 = float3(nadir.y * e1.z - nadir.z * e1.y, nadir.z * e1.x - nadir.x * e1.z,
+              nadir.x * e1.y - nadir.y * e1.x);
+}
+// The web's share of its peak towards `to_surface` (unit, from the light): γ from the nadir, C
+// round it from the C0 axis towards C90 = C0 x nadir, and the image read bilinearly by hand —
+// four texel loads, the weights in f32, never a sampler's 8-bit fraction — on its grid, where a
+// node is read exactly. brdf_reference.h's `web_attenuation` is the same in double.
+float light_web(ResolveLight light, float3 to_surface) {
+  const uint word = asuint(light.spot.w);
+  const uint slot = (word & 0xffffu) - 1u;
+  const float phi = float(word >> 16u) * (6.28318530717958647692 / 65536.0);
+  const float3 nadir = normalize(light.direction_type.xyz);
+  float3 e1;
+  float3 e2;
+  web_axis_basis(nadir, e1, e2);
+  const float3 c0 = cos(phi) * e1 + sin(phi) * e2;
+  const float3 c90 = cross(c0, nadir);
+  const float gamma = acos(clamp(dot(to_surface, nadir), -1.0, 1.0));
+  float c = atan2(dot(to_surface, c90), dot(to_surface, c0));
+  if (c < 0.0) c += 6.28318530717958647692;
+  const float u = gamma * (128.0 / 3.14159265358979323846);  // rows, 0 to 128
+  const float v = c * (128.0 / 6.28318530717958647692);       // columns, 0 to 128
+  const uint r0 = min(uint(u), k_web_rows - 2u);
+  const uint j0 = min(uint(v), k_web_columns - 1u);
+  const uint j1 = (j0 + 1u) % k_web_columns;
+  const float tr = clamp(u - float(r0), 0.0, 1.0);
+  const float tc = clamp(v - float(j0), 0.0, 1.0);
+  Texture2D<float4> web = g_textures[NonUniformResourceIndex(slot)];
+  const float a00 = web.Load(int3(int(j0), int(r0), 0)).r;
+  const float a01 = web.Load(int3(int(j1), int(r0), 0)).r;
+  const float a10 = web.Load(int3(int(j0), int(r0 + 1u), 0)).r;
+  const float a11 = web.Load(int3(int(j1), int(r0 + 1u), 0)).r;
+  const float top = a00 + (a01 - a00) * tc;
+  const float bottom = a10 + (a11 - a10) * tc;
+  return max(top + (bottom - top) * tr, 0.0);
+}
 
 // The addresses of the scene both integrators read a hit through. One struct instead of eight
 // arguments, because the resolve pulls them out of `ResolveParams` and the path tracer out of
@@ -1216,8 +1267,15 @@ bool light_sample(ResolveLight light, float3 position, out float3 direction, out
   if (attenuation <= 0.0) return false;
   direction = normalize(to_light);
   if (light.direction_type.w >= 0.5) {
-    attenuation *= brdf_spot_attenuation(-direction, normalize(light.direction_type.xyz),
-                                         light.spot.x, light.spot.y);
+    // R389: a spot with a web reads it in place of its cone, so the cap's ranking, the faint
+    // light's test, the shadow ray and the traced hits, which all take their light from here, see
+    // the web. Without `k_scene_webs` the cone stands, which for a webbed lamp bounds its web.
+    if (k_scene_webs && asuint(light.spot.w) != 0u) {
+      attenuation *= light_web(light, -direction);
+    } else {
+      attenuation *= brdf_spot_attenuation(-direction, normalize(light.direction_type.xyz),
+                                           light.spot.x, light.spot.y);
+    }
   }
   radiance = light.color_intensity.rgb * (light.color_intensity.w * attenuation);
   distance = sqrt(distance_sq);
