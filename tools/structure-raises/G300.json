@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G300",
+  "reason": "G300's grounding page: its index line in the experiments README and one pointer sentence in flora's Not yet",
+  "date": "2026-12-14",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/flora.md": 205,
+    "page:docs/experiments/README.md": 523
+  }
+}
