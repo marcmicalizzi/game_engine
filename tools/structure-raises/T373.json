@@ -1,0 +1,13 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T373",
+  "reason": "T373: engine-view's report names its frames' window (the window loop's call changed in place; one line added in run_offscreen, for the replay's window) and the report table's row, bench's section on a window session's watts",
+  "date": "2026-12-14",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "engine_view.main_cpp.lines": 1,
+    "engine_view.run_offscreen.lines": 1,
+    "page:docs/subsystems/apps.md": 492,
+    "page:docs/subsystems/bench.md": 1908
+  }
+}

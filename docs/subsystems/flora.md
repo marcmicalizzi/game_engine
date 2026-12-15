@@ -196,6 +196,9 @@ leaf, so the hand-off stays where it was) and its blades (a shoot's or a crown's
 every other profile solves the geometry it did (its key moves with the version). `species_width` (off, left out of the key when off)
 draws the species' own width as a reference
 ([the floor and the trade](../experiments/grass-kinds.md#8-a-near-blade-no-finer-than-the-eye-can-hold-g265)).
+**A recipe names its own floor (G298)**: `leaf_floor_mm`, 2.5 to 16 mm, 0 (left out of the key)
+for the engine's; under 2.5 is refused, and so is a floor beside `species_width`
+([the recipe's floor](../experiments/sward-leaf-floor.md)).
 The 2400/m² default budget still counts every emitted level and refuses an insufficient cap.
 Uncut default patches cost 1280 near + 768 coarse + at most 96 card triangles. Dense candidate
 recipes explicitly request a larger cap; no default quality tier silently spends that budget.

@@ -8,6 +8,7 @@
 #include "../frame_records.h"
 #include "../long_frames.h"
 #include "../session_records.h"
+#include "../session_window.h"
 
 #include <core/json/json.h>
 #include <core/memory/memory.h>
@@ -599,4 +600,45 @@ TEST_CASE(
   CHECK(verify.find("assertion")->find("expression")->as_string() == "g_never != 0");
   CHECK(verify.find("marks")->size() == 0);
   CHECK(verify.find("last_recorded_frame")->is_null());
+}
+
+// T373 (session_window.h; bench.md, "The card's watts beside a window session"): the report names
+// its frames' wall-clock window as a flight's summary names its repeats, so a sampler's watts are
+// reduced over a walk's frames and not its load. Driven with the clock given, as the window loop
+// hands it each frame's start-to-start milliseconds; the clock is read on the first frame only.
+TEST_CASE("engine-view: a session's report names its frames' window on the wall clock (T373)") {
+  view::SessionWindow none;
+  CHECK(none.empty());
+  CHECK(none.json().size() == 0);  // no frame timed: no window, and the watts say so
+  view::SessionWindow live;
+  live.add_at(16.0, 1'000'016);  // the first frame's: it started 16 ms before now
+  live.add_at(-1.0, 0);          // not a time: left out
+  live.add_at(17.0, 0);          // the clock is not read again
+  live.add_at(15.0, 0);
+  CHECK(live.start_unix_ms() == 1'000'000);
+  CHECK(live.end_unix_ms() == 1'000'048);
+  const JsonValue measured = live.json();
+  REQUIRE(measured.size() == 1);
+  u64 value = 99;
+  const JsonValue& first = measured[static_cast<usize>(0)];
+  REQUIRE(first.find("repeat")->get_u64(value));
+  CHECK(value == 0);
+  REQUIRE(first.find("start_unix_ms")->get_u64(value));
+  CHECK(value == 1'000'000);
+  REQUIRE(first.find("end_unix_ms")->get_u64(value));
+  CHECK(value == 1'000'048);
+  // An offscreen replay names its timed pass once, when it ends.
+  view::SessionWindow replay;
+  replay.ended_at(2'500.0, 2'000'000);
+  CHECK(replay.start_unix_ms() == 1'997'500);
+  CHECK(replay.end_unix_ms() == 2'000'000);
+  CHECK(replay.json().size() == 1);
+  // On the real clock: the first frame's window starts its own milliseconds before the read.
+  const i64 before = view::SessionWindow::wall_now_ms();
+  view::SessionWindow clocked;
+  clocked.add(10.0);
+  const i64 after = view::SessionWindow::wall_now_ms();
+  CHECK(clocked.start_unix_ms() >= before - 10);
+  CHECK(clocked.start_unix_ms() <= after - 10);
+  CHECK(clocked.end_unix_ms() == clocked.start_unix_ms() + 10);
 }

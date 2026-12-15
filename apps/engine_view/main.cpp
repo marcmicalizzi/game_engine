@@ -2969,6 +2969,7 @@ int run_offscreen(Options& options, Interactive& interactive) {
       }
       view_renderer.wait_idle();
       timed_seconds = static_cast<f64>(time::monotonic_ns() - started) / 1.0e9;
+      g_report.frame_window.ended(timed_seconds * 1000.0);  // T373: the replay's window
       if (!options.benchmark.empty()) {
         view_renderer.sample_gpu_memory();
         machine_end = bench::sample_machine_state_after_own_gpu_work(bench::k_sample_window_ms);
@@ -5494,9 +5495,9 @@ int run_view(int argc, char** argv) {
         }
       }
       const i64 frame_start = time::monotonic_ns();
-      // `--report`'s frame times: the last frame's own, start to start (no-op unasked).
+      // `--report`'s frame times and their window (T373): start to start (no-op unasked).
       if (last_frame_start_ns != 0)
-        g_report.frames.add(static_cast<f64>(frame_start - last_frame_start_ns) / 1.0e6);
+        g_report.add_live_frame(static_cast<f64>(frame_start - last_frame_start_ns) / 1.0e6);
 #if ENGINE_VIEW_GAME
       if (g_game != nullptr && last_frame_start_ns != 0)
         g_game->note_render_frame(static_cast<f64>(frame_start - last_frame_start_ns) / 1.0e6);

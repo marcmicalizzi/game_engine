@@ -244,14 +244,20 @@ const SwardProfile* sward_profile(std::string_view name) noexcept {
     if (p.name == name) return &p;
   return nullptr;
 }
-f64 sward_drawn_width_scale(const SwardProfile& profile) noexcept {
+f64 sward_leaf_floor_m(const Sward& params) noexcept {
+  return params.leaf_floor_mm > 0 ? static_cast<f64>(params.leaf_floor_mm) / 1000.0
+                                  : k_sward_leaf_floor_m;
+}
+f64 sward_drawn_width_scale(const SwardProfile& profile, f64 floor_m) noexcept {
   const f64 mean =
       .5 * (static_cast<f64>(profile.width_min_m) + static_cast<f64>(profile.width_max_m));
-  return mean > 0 && mean < k_sward_leaf_floor_m ? k_sward_leaf_floor_m / mean : 1.0;
+  return mean > 0 && mean < floor_m ? floor_m / mean : 1.0;
 }
 f64 sward_drawn_width_scale(const Sward& params) noexcept {
   const SwardProfile* profile = sward_profile(params.species);
-  return params.species_width || profile == nullptr ? 1.0 : sward_drawn_width_scale(*profile);
+  return params.species_width || profile == nullptr
+             ? 1.0
+             : sward_drawn_width_scale(*profile, sward_leaf_floor_m(params));
 }
 namespace {
 // G265: whether leaf `i` of a sward drawn `widen` times its species' width is one of those drawn:
@@ -278,6 +284,10 @@ bool sward_in_range(const Sward& p, std::string& error) {
     field = "coarse_crown and shared_base (each needs sliver)";
   else if (p.species_habit && sward_habit(p.species) == nullptr)
     field = "species_habit (red_fescue, bent or mat_grass)";
+  else if (!(p.leaf_floor_mm == 0 || (p.leaf_floor_mm >= 2.5f && p.leaf_floor_mm <= 16.0f)))
+    field = "leaf_floor_mm (0, or 2.5..16)";  // G298: under the owner's floor is refused
+  else if (p.leaf_floor_mm > 0 && p.species_width)
+    field = "leaf_floor_mm and species_width (one or the other)";
   else if (!(p.density >= .0625f && p.density <= 1))
     field = "density (0.0625..1)";
   else if (!(p.growth >= 0 && p.growth <= 1))

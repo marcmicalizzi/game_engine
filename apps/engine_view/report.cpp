@@ -93,7 +93,7 @@ std::string os_version() {
 JsonValue report_json(const RunReport& report) {
   JsonValue out = JsonValue::object();
   out.set("format", "engine.view.report");
-  out.set("version", static_cast<u32>(4));
+  out.set("version", static_cast<u32>(5));
 
   JsonValue exit = JsonValue::object();
   exit.set("code", static_cast<i64>(report.exit_code));
@@ -125,6 +125,9 @@ JsonValue report_json(const RunReport& report) {
   frames.set("height", report.height);
   out.set("frames", std::move(frames));
   out.set("long_frames", report.long_frames.json());  // version 3 (T212)
+  // Version 5 (T373): the frames on the wall clock, as a flight's summary names its repeats, for
+  // tools/session-power.ps1's watts; empty when no frame was timed here.
+  out.set("measured", report.frame_window.json());
 
   JsonValue walk = JsonValue::object();
   walk.set("walked", report.have_walk);
