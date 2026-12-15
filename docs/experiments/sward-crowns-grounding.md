@@ -196,13 +196,14 @@ root, no transcendental, so the same bits on every toolchain under the tree's co
    wide along it. Within `d` of the edge on both sides, that band is filled from the stream `(seed, a, b,
    orientation)`, each crown kept against both corners' patterns and the seam's own crowns, to the band's
    share of the count. Both cells of the edge draw the same seam. Eight seams at `C = 2`.
-3. **The tile's own cross.** What is left is the cross of the two bands through the cell's middle, short
-   of the edges' seams by `d`: filled from the stream `(seed, the four colours)`, each crown kept against
+3. **The tile's own cross.** What is left is the part of the two bands through the cell's middle that is
+   more than `d` from every edge (the seams hold the rest): filled from the stream `(seed, the four colours)`, each crown kept against
    everything already placed in the cell. Nothing near an edge depends on this step, so it may differ
    from tile to tile freely.
-4. **Clumps, if asked.** Before step 3's fill, `crown_clump_share` of each step's count is drawn instead as
-   offspring: a crown placed within `crown_clump_m` of an earlier one of the same step, kept against the
-   hard core `2 clump_radius_m` only, not against `d`. With the share at 0 the pattern is regular at `d` and
+4. **Clumps, if asked.** In each of the three steps, `crown_clump_share` of that step's count is drawn as
+   offspring: a crown placed within `crown_clump_m` of an earlier one of the same step, inside that step's
+   own region (a corner's margin stays empty), kept against the hard core `2 clump_radius_m` only, not
+   against `d`. With the share at 0 the pattern is regular at `d` and
    random past it.
 
 A crown holds `per_crown` blades as today (the count the recipe's `blades_m2` gives at the mean density),
