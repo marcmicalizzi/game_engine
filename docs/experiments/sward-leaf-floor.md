@@ -173,13 +173,37 @@ bank's grass stands in rows of steps, at 2.5 and 5 mm alike. It is the placement
 `max_tilt_deg`, 15), which the gentler ground never reaches; grounding each blade's base is
 roadmap G301.
 
-## For the owner
+## The owner's decision: 8 mm
 
-**The default is not raised.** Whether the engine's floor itself rises from 2.5 mm is the
-owner's choice (the brief's rule: the default draws what it drew), put to them on 2026-12-15 with
-the figures above and a standing and a crouched capture at each floor. Until then a recipe that wants wider
-grass names its floor: `"leaf_floor_mm": 5` in its `sward` block.
+**Walked on 2026-12-15** at 3840 × 2160 in a window, the tall sod at 2.5, 5 and 8 mm from the same
+start, under the forest launcher's settings (the rays, the bounce, accumulation on, near blades
+casting to 12 m, contact shadows to 0.5 m, the walker's trail). The owner: "5mm is our floor for
+cases where we want very fine grass, 2.5mm is too fine (although if we did an ant-perspective game,
+2.5mm would become usable), and practically i think almost all cases 8mm is very acceptable and
+appearance wise ends up being the best and should become our default". So:
 
-**Open.** The forest's two trials (its hillside's recipes at 5 and 8 mm) are the forest session's
-to cook; R397 asks what the primary rays pay for on a dense fine sward, which this row's counts
-bound and do not settle.
+- **8 mm is the engine's default**, for its look first and its frame second.
+- **5 mm is the narrowest a recipe names for a person's view**, where a scene wants very fine grass.
+- **2.5 mm stays allowed**, for a view from the ground itself. The range a recipe may name does not
+  move (2.5 to 16 mm).
+
+**Not in the code yet** (roadmap G302): until it is, a recipe that names no floor still draws
+2.5 mm, and one that wants the decision today says `"leaf_floor_mm": 8` in its `sward` block.
+
+**What the row has to look at before it lands.** The owner walked one grass, the tall red fescue,
+whose leaf 8 mm draws 10.7 times its width. 8 mm is also the mean of the broadest profile of the
+table, so at that floor **every profile's leaf is drawn 8 mm across at its mean**, and the grasses
+differ by length, stance, density and colour alone; and a short sward's leaf turns stubby: ryegrass
+mown or trodden to 3.5 to 5 cm is drawn four to six times as long as it is wide, the short sod's
+bent (4 to 8.5 cm) five to eleven, where the tall sod the owner walked is about thirty to fifty.
+Each profile and each of the
+[meadow's recipes](../../content/test-scenes/meadow/README.md) is drawn at 8 mm and looked at, and
+one that reads wrong names 5 mm in its own recipe, which the decision allows for.
+
+**What the scripted walk and the windows read** (2026-12-15, the same settings; the machine in
+use, one run each, so they say nothing [the table](#measured) does not say better): 22 m walked and
+sprinted offscreen, the frame's median 22.9, 18.6 and 17.0 ms at 2.5, 5 and 8 mm; the owner's three
+windows 27.5, 22.4 and 18.2 ms, over three different walks.
+
+**Open.** The forest's recipes at 5 and 8 mm are the forest session's to cook; R397 asks what the
+primary rays pay for on a dense fine sward, which this row's counts bound and do not settle.
