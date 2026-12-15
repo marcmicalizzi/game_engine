@@ -1,13 +1,13 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "W350",
-  "reason": "W350: a city's sky glow; record_frame imports the glow table and records its transfer and rows, and the sky, gfx, renderer and scene_gen pages describe the glow",
+  "reason": "A lit region's sky glow: its passes and graph declarations in record_frame, its sections and format line in renderer.md and gfx.md",
   "date": "2026-12-14",
   "by": "Marc Micalizzi",
   "deltas": {
-    "renderer.record_frame.lines": 21,
-    "page:docs/subsystems/renderer.md": 1076,
-    "page:docs/subsystems/gfx.md": 3286,
+    "renderer.record_frame.lines": 32,
+    "page:docs/subsystems/renderer.md": 1350,
+    "page:docs/subsystems/gfx.md": 3741,
     "page:docs/subsystems/scene_gen.md": 379
   }
 }
