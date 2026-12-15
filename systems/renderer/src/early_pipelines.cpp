@@ -1034,7 +1034,6 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
       stats_.reflect_record = reads.reflect_record;        // R263: removed if proven wrong
       stats_.facts = scene_facts_state_name(with_facts.state);  // R378
       stats_.facts_record = with_facts.path;
-      stats_.facts_taken = with_facts.taken;
       stats_.mesh_files_read = opened;
       stats_.read = true;
     }
@@ -1133,20 +1132,20 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
                           log::field("record", std::string_view(stats_.reflect_record)),
                           log::field("status", io::status_name(removed)));
       }
-      // R378: a facts record that was taken and claimed a fact the renderer then did not ask for
-      // is wrong for this load (an input its key does not cover changed: a generator's code, a
-      // map an R263 record names since). It goes, as the reflect record does, so the next load
-      // reads the files and writes it again; left, it would mislead every later load. A fact the
-      // record lacks and the renderer asks for proves nothing of it: the scene file says facts too.
-      const u32 said = stats_.facts_taken;
-      const bool over_claimed =
-          ((said & k_scene_fact_stochastic) != 0 && !part_of(key.module, "_stochastic")) ||
-          ((said & k_scene_fact_foliage) != 0 && !key.foliage) ||
-          ((said & k_scene_fact_specular) != 0 && !key.specular) ||
-          ((said & k_scene_fact_reflect) != 0 && !key.reflect) ||
-          ((said & k_scene_fact_transmit) != 0 && !key.transmit) ||
-          ((said & k_scene_fact_projection) != 0 && !key.projection);
-      if (over_claimed && stats_.facts == "read" && !stats_.facts_record.empty()) {
+      // R378: a facts record that was taken, in a load whose key differs in a fact the mesh files
+      // may say, may be what was wrong: claiming more than the files now say, or less (an input
+      // its key does not cover changed: a generator's code, a reading rule, a map). It goes, as
+      // the reflect record does, so the next load reads the files and writes it again; left, a
+      // wrong one would mislead every later load. When the scene file's own prediction was the
+      // wrong part the record goes all the same, which costs that next load the files' reads,
+      // and its `undeclared` facts go with it
+      // (renderer.md, "The scene's facts at the content build").
+      const bool fact_differs =
+          part_of(key.module, "_stochastic") != part_of(stats_.key.module, "_stochastic") ||
+          key.foliage != stats_.key.foliage || key.specular != stats_.key.specular ||
+          key.reflect != stats_.key.reflect || key.transmit != stats_.key.transmit ||
+          key.projection != stats_.key.projection;
+      if (fact_differs && stats_.facts == "read" && !stats_.facts_record.empty()) {
         const io::Status removed = io::remove_file(stats_.facts_record);
         ENGINE_LOG_INFO(log_renderer, "a wrong scene facts record was removed",
                         log::field("record", std::string_view(stats_.facts_record)),
@@ -1205,7 +1204,8 @@ void start_early_resolve(EarlyPipelines& early, const gfx::Device& device, const
   const SceneFactsLookup lookup = scene_facts_lookup(desc, room);
   // No argument reads a mesh file: the mesh files (and the facts record, and each file's identity
   // for its key) are read on the worker, after `start`'s refusals, so a refused start reads none of
-  // them, and the load's thread reads none at all.
+  // them. The load's thread reads the identities again for the undeclared facts of a scene whose
+  // tiles hand meshes (`read_undeclared_facts`), and never writes the record.
   if (!early.start(device, predict_resolve_variant(desc, resolved, color_format), shader_manifest,
                    &why, mesh_files_to_read(desc), reflect_records_of(desc), &lookup)) {
     ENGINE_LOG_INFO(log_renderer, "early pipeline not started", log::field("reason", why));

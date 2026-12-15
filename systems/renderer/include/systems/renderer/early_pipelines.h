@@ -170,7 +170,7 @@ void record_reflecting_mesh(const SceneData& data, const Vector<u32>& mesh_base,
                             const Vector<u8>& table_material);
 // R378: the records under the root `records` names, by name, sorted (a listing, none read), and
 // whether a listed one holds the identity of the file at `path` now: the worker's test for a mesh
-// file, for a caller that reads each file on its own (`build_scene_facts`, scene_facts.h).
+// file, for a caller that takes the files' facts from elsewhere (`read_declarations_with_facts`).
 Vector<u64> reflect_record_names(const ReflectRecords& records);
 bool reflect_record_confirms(const ReflectRecords& records, const Vector<u64>& names,
                              const std::string& path);
@@ -292,11 +292,10 @@ class EarlyPipelines {
     // made wrong by an input its identity does not cover misleads one load, never every later one.
     std::string reflect_record;
     // R378: what became of the scene's facts record (`scene_facts_state_name`: "off", "read",
-    // "written", "unwritten") and its path. A record that was read and named a mesh-file fact the
-    // renderer then asked otherwise is removed by `take`, as a wrong reflect record is.
+    // "written", "unwritten") and its path. A record that was read, in a load whose key differs
+    // in a mesh-file fact, is removed by `take`, as a wrong reflect record is.
     std::string facts = "off";
     std::string facts_record;
-    u32 facts_taken = 0;  // the record's facts the worker declared (`k_scene_fact_*`), when read
   };
 
   EarlyPipelines() noexcept = default;
@@ -314,7 +313,8 @@ class EarlyPipelines {
   // `records` (`reflect_records_of`) is where the worker looks for what an earlier load found may
   // reflect (R263): listed once, a record read only for a mesh file it reads. `facts_lookup`
   // (R378, `scene_facts_lookup`), when given, is where the scene's facts record is: found, the
-  // worker takes the mesh files' facts from it and opens none of `mesh_files`; not found, it reads
+  // worker takes the mesh files' facts from it and parses none of `mesh_files` (it reads their
+  // identities for the key, and R263's records for a listed one); not found, it reads
   // each once and writes it (`read_declarations_with_facts`, scene_facts.h). Copied: the caller's
   // may go.
   bool start(const gfx::Device& device, const ResolveVariant& variant,

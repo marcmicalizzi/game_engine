@@ -21,7 +21,6 @@
 #include <core/platform/process.h>
 #include <domain/geometry/cluster_file.h>
 #include <foundation/io/vfs.h>
-#include <systems/renderer/early_pipelines.h>
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_facts.h>
@@ -89,11 +88,8 @@ int facts_command(int argc, char** argv) {
   if (!renderer::scene_facts_key(input, blades, key))
     return failed("a mesh file the scene names cannot be read for its identity");
   const std::string path = renderer::scene_facts_path(ddc, key);
-  renderer::ReflectRecords records = renderer::reflect_records_of(desc);
-  records.ddc = ddc;
   u32 opened = 0;
-  const renderer::SceneFactsRecord record =
-      renderer::build_scene_facts(input, records, blades, &opened);
+  const renderer::SceneFactsRecord record = renderer::build_scene_facts(input, blades, &opened);
   const u64 writes_before = renderer::scene_facts_writes();
   if (!renderer::write_scene_facts(path, record)) return failed("the record was not written");
 

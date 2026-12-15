@@ -2,10 +2,12 @@
 // the content build"). What must hold, held by counts and bytes, never by a clock: the record is
 // the same bytes for the same facts and reads back; its key follows the mesh files' bytes and the
 // scene's own and nothing else; a worker with no record reads each file once and writes it, and
-// one with the record opens no mesh file and declares what the files would have; a streamed
-// world's own instances are filed by region, floor-divided on both sides of zero; and a tile's mesh
+// one with the record parses no mesh file and declares what the files would have, R263's reflect
+// records read beside it; its undeclared facts apply under a mesh room alone; a load whose tiles
+// hand meshes reads the record the worker writes and builds none; a streamed world's own
+// instances are filed by region, floor-divided on both sides of zero; and a tile's mesh
 // whose stochastic material the scene was not made for is counted once, recorded, and made by the
-// next load before its first frame. The first four open no device.
+// next load before its first frame. All but the last open no device.
 
 #include "test_device.h"
 
@@ -15,6 +17,7 @@
 #include <domain/gfx/pipeline_batch.h>
 #include <foundation/io/vfs.h>
 #include <systems/renderer/early_pipelines.h>
+#include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
 #include <systems/renderer/scene_facts.h>
@@ -24,6 +27,7 @@
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
+#include <cstdio>
 #include <string>
 #include <tile_mesh_fixture.h>
 
@@ -35,6 +39,18 @@ namespace {
 // A glTF's JSON with the materials `materials` and nothing to draw: what the worker reads.
 std::string gltf_with(const char* materials) {
   return std::string(R"({"asset": {"version": "2.0"}, "materials": [)") + materials + "]}";
+}
+// One plain triangle a load can build (early_pipelines_tests.cpp's `triangle_gltf`).
+std::string triangle_gltf() {
+  return std::string(R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],)") +
+         R"("nodes":[{"mesh":0}],"materials":[{}],)" +
+         R"("meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]}],)"
+         R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3",)"
+         R"("min":[0,0,0],"max":[1,1,0]},{"bufferView":1,"componentType":5123,"count":3,)"
+         R"("type":"SCALAR"}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},)"
+         R"({"buffer":0,"byteOffset":36,"byteLength":6}],)"
+         R"("buffers":[{"byteLength":44,"uri":"data:application/octet-stream;base64,)"
+         R"(AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAABAAIAAAA="}]})";
 }
 constexpr const char* k_plain = "{}";
 constexpr const char* k_stochastic = R"({"extras": {"sampling": "stochastic"}})";
@@ -135,9 +151,11 @@ TEST_CASE("renderer: a scene's facts key follows its mesh files' bytes and its o
 }
 
 // The acceptance's "a load with it opens no mesh file for its prediction and mismatches nothing",
-// off any device: the worker's reads with the record are its reads without one, with no file
-// opened. Taken out (`read_declarations_with_facts` building whenever it is called), the second
-// call opens the two files again and `opened` is 2, not 0.
+// off any device, as far as it is true: the worker's reads with the record are its reads without
+// one, with no file parsed for its declarations; what it still reads is each file's identity for
+// the key, one read of each `.gltf` whole, which the byte reads hold to exactly that. Taken out
+// (`read_declarations_with_facts` building whenever it is called), the second call opens the three
+// files again and `opened` is 3, not 0.
 TEST_CASE("renderer: with its facts record the early compile opens no mesh file") {
   const test::TempDir tmp{"renderer_scene_facts_reads"};
   SceneDesc desc;
@@ -167,18 +185,20 @@ TEST_CASE("renderer: with its facts record the early compile opens no mesh file"
 
   const u64 reads_before = scene_facts_reads();
   const u64 second_before = mesh_declaration_reads();
+  const u64 bytes_before = mesh_declaration_byte_reads();
   const SceneFactsReads second =
       read_declarations_with_facts(files, ReflectRecords{}, {}, true, false, lookup);
   CHECK(second.state == SceneFactsState::read);
   CHECK(second.reads.opened == 0);
   CHECK(mesh_declaration_reads() == second_before);
+  CHECK(mesh_declaration_byte_reads() - bytes_before == 3);  // the key's three identities alone
   CHECK(scene_facts_reads() - reads_before == 1);
   CHECK(second.reads.declared == plain.declared);
   CHECK(second.path == first.path);
   // The record on disk is the content build's bytes: one builder, one spelling.
   std::string held;
   REQUIRE(io::read_file(first.path, held) == io::Status::Ok);
-  CHECK(held == scene_facts_json(build_scene_facts(lookup.input, ReflectRecords{}, false)));
+  CHECK(held == scene_facts_json(build_scene_facts(lookup.input, false)));
 
   // The switch gates transmission where the record is read, never in it: with it off a record that
   // says `transmit` declares none.
@@ -198,11 +218,141 @@ TEST_CASE("renderer: with its facts record the early compile opens no mesh file"
   CHECK(off.path.empty());
 }
 
+// R263's records with a facts record (the R378 read's finding, 2026-12-14): the first load writes
+// the facts record before the load finds that a map makes a material reflect and writes the reflect
+// record, so a facts record holding R263's answer would miss it on every later load. The record is
+// read beside the facts on every load instead, as the worker read it without facts: the second
+// load declares what reading the files with the record declares (R263's own path, the one that
+// matched the load), names the record so `take` can remove it if it proves wrong, and the facts
+// record itself never says `reflect`. Taken out (the loop after `read_declarations` in
+// `read_declarations_with_facts`), `second.reads.declared.reflect` is false.
+TEST_CASE("renderer: a reflect record written after the facts record is read beside it") {
+  const test::TempDir tmp{"renderer_scene_facts_reflect"};
+  SceneDesc desc;
+  desc.meshes.push_back(write(tmp, "plain.gltf", gltf_with(k_plain)));
+  desc.meshes.push_back(write(tmp, "mapped.gltf", gltf_with(k_plain)));
+  desc.file_hash = 13;
+  desc.cache = true;
+  desc.ddc = tmp.file("ddc");
+  const SceneFactsLookup lookup = scene_facts_lookup(desc, false);
+  const Vector<MeshFileToRead> files = mesh_files_to_read(desc);
+  REQUIRE(files.size() == 2);
+  const ReflectRecords records = reflect_records_of(desc);
+  const SceneFactsReads first =
+      read_declarations_with_facts(files, records, {}, true, false, lookup);
+  CHECK(first.state == SceneFactsState::written);
+  CHECK_FALSE(first.reads.declared.reflect);
+
+  // The load's half, as `record_reflecting_mesh` writes it: the record of the second file, holding
+  // the file's identity now (early_pipelines.cpp's `record_bytes`).
+  u64 identity = 0;
+  REQUIRE(mesh_file_identity(files[1].path, identity));
+  char hex[17];
+  std::snprintf(hex, sizeof hex, "%016llx", static_cast<unsigned long long>(identity));
+  const std::string reflect = reflect_record_path(desc.ddc, files[1].path);
+  const usize slash = reflect.find_last_of("/\\");
+  REQUIRE(slash != std::string::npos);
+  REQUIRE(io::make_directories(std::string_view(reflect).substr(0, slash)) == io::Status::Ok);
+  REQUIRE(io::write_file(reflect, std::string("engine.early.reflect/1\n") + hex + "\n") ==
+          io::Status::Ok);
+
+  const DeclarationReads with_record = read_declarations(files, records, {}, true, false);
+  REQUIRE(with_record.declared.reflect);  // R263's path sees it: the fixture is right
+  const SceneFactsReads second =
+      read_declarations_with_facts(files, records, {}, true, false, lookup);
+  CHECK(second.state == SceneFactsState::read);
+  CHECK(second.reads.opened == 0);
+  CHECK(second.reads.declared == with_record.declared);
+  CHECK(second.reads.reflect_from == files[1].path);
+  CHECK(second.reads.reflect_record == reflect);
+  SceneFactsRecord held;
+  REQUIRE(read_scene_facts(second.path, 2, held));
+  CHECK((held.facts & k_scene_fact_reflect) == 0u);
+}
+
+// A record's `undeclared` facts are made only by a scene with a mesh room, on the worker as on the
+// GPU scene (`GpuScene::take_undeclared_facts`), so the two keys agree; a scene the prediction
+// reads without a room takes the union alone.
+TEST_CASE("renderer: a record's undeclared facts are taken under a mesh room alone") {
+  const test::TempDir tmp{"renderer_scene_facts_room"};
+  SceneDesc desc;
+  desc.meshes.push_back(write(tmp, "plain.gltf", gltf_with(k_plain)));
+  desc.file_hash = 17;
+  desc.cache = true;
+  desc.ddc = tmp.file("ddc");
+  const Vector<MeshFileToRead> files = mesh_files_to_read(desc);
+  const SceneFactsLookup without = scene_facts_lookup(desc, false);
+  const SceneFactsLookup with = scene_facts_lookup(desc, true);
+  const SceneFactsReads built =
+      read_declarations_with_facts(files, ReflectRecords{}, {}, true, false, without);
+  REQUIRE(built.state == SceneFactsState::written);
+  CHECK_FALSE(built.reads.declared.stochastic);
+  REQUIRE(record_undeclared_facts(built.path, k_scene_fact_stochastic));
+  // Writing the same bits again writes nothing.
+  const u64 writes_before = scene_facts_writes();
+  CHECK(record_undeclared_facts(built.path, k_scene_fact_stochastic));
+  CHECK(scene_facts_writes() == writes_before);
+
+  const SceneFactsReads no_room =
+      read_declarations_with_facts(files, ReflectRecords{}, {}, true, false, without);
+  CHECK(no_room.state == SceneFactsState::read);
+  CHECK_FALSE(no_room.reads.declared.stochastic);
+  const SceneFactsReads room =
+      read_declarations_with_facts(files, ReflectRecords{}, {}, true, false, with);
+  CHECK(room.state == SceneFactsState::read);
+  CHECK(room.reads.declared.stochastic);
+  // A content build of the same key keeps them.
+  SceneFactsRecord rebuilt = build_scene_facts(with.input, false);
+  REQUIRE(write_scene_facts(built.path, rebuilt));
+  SceneFactsRecord held;
+  REQUIRE(read_scene_facts(built.path, 1, held));
+  CHECK(held.undeclared == k_scene_fact_stochastic);
+}
+
+// `load_scene`'s own call (scene.cpp): a scene one of whose streamed entries hands meshes with its
+// tiles keys the record the early compile's worker writes, reads its undeclared facts, and builds
+// none itself (the worker is the one builder). Taken out (the call, or its `tile_meshes` test),
+// `data.facts_record` is empty and the second load's `undeclared_facts` is 0.
+TEST_CASE("renderer: a load whose tiles hand meshes reads the record the early compile writes") {
+  const test::TempDir tmp{"renderer_scene_facts_load"};
+  SceneDesc desc;
+  desc.meshes.push_back(write(tmp, "triangle.gltf", triangle_gltf()));
+  desc.instances.push_back(SceneInstance{});
+  StreamedPlacements entry;
+  entry.generator = "test";
+  entry.meshes.push_back(0);
+  entry.tile_meshes = true;
+  desc.streamed.push_back(std::move(entry));
+  desc.file_hash = 19;
+  desc.cache = true;
+  desc.ddc = tmp.file("ddc");
+
+  SceneData before;
+  std::string error;
+  REQUIRE_MESSAGE(load_scene(desc, before, error), error);
+  REQUIRE(before.tile_meshes);
+  REQUIRE_FALSE(before.facts_record.empty());
+  CHECK(before.undeclared_facts == 0u);
+  CHECK_FALSE(io::exists(before.facts_record));  // read, never built, on the load's thread
+
+  // The worker's record, at the same path from the same description.
+  const SceneFactsReads worker = read_declarations_with_facts(
+      mesh_files_to_read(desc), ReflectRecords{}, {}, true, sward_transmission_tunable(),
+      scene_facts_lookup(desc, true));
+  CHECK(worker.path == before.facts_record);
+  REQUIRE(record_undeclared_facts(worker.path, k_scene_fact_stochastic));
+
+  SceneData after;
+  REQUIRE_MESSAGE(load_scene(desc, after, error), error);
+  CHECK(after.facts_record == before.facts_record);
+  CHECK(after.undeclared_facts == k_scene_fact_stochastic);
+}
+
 // R398's first stage: a streamed world's own instances filed by region, each region's facts the
 // union of the meshes its instances place, the rest of the scene's meshes the start's. The tile at
 // x = -0.5 m is tile -1 and region -1 (a floor on both axes, as `authored::anchor_tile`'s); a
-// truncating division would file it in region 0 with the plain mesh, and the list would read
-// (-1,-1), (0,0), (1,0) instead.
+// truncating division would file it, and the specular tile (-2, -1), in region (0, 0) with the
+// plain mesh, and the list would read (0,0), (1,0) instead.
 TEST_CASE("renderer: a streamed world's facts are declared by region as well as their union") {
   const test::TempDir tmp{"renderer_scene_facts_regions"};
   SceneDesc desc;
@@ -225,7 +375,7 @@ TEST_CASE("renderer: a streamed world's facts are declared by region as well as 
   CHECK(input.streams);
   CHECK(input.tile_mm == 32000);
   u32 opened = 0;
-  const SceneFactsRecord record = build_scene_facts(input, ReflectRecords{}, false, &opened);
+  const SceneFactsRecord record = build_scene_facts(input, false, &opened);
   CHECK(opened == 4);
   CHECK(record.facts == (k_scene_fact_specular | k_scene_fact_stochastic));
   CHECK(record.region_tiles == k_scene_facts_region_tiles);
@@ -241,7 +391,7 @@ TEST_CASE("renderer: a streamed world's facts are declared by region as well as 
   // The world not streaming its own instances: no region, every mesh the start's.
   SceneDesc whole = desc;
   whole.authored.enabled = false;
-  const SceneFactsRecord read_whole = build_scene_facts(scene_facts_input(whole), {}, false);
+  const SceneFactsRecord read_whole = build_scene_facts(scene_facts_input(whole), false);
   CHECK(read_whole.regions.empty());
   CHECK(read_whole.region_tiles == 0);
   CHECK(read_whole.resident == read_whole.facts);
@@ -331,7 +481,7 @@ struct Rig {
     data.dynamic = true;
     data.tile_meshes = true;
     if (!read_undeclared_facts(desc, desc.ddc, data)) {
-      error = "no facts record under the scene's root";
+      error = "no key for the scene's facts record";
       return false;
     }
     RenderSettings settings;
@@ -374,6 +524,12 @@ TEST_CASE("renderer: a tile's undeclared stochastic material is counted once and
   }
   const test::TempDir tmp{"renderer_scene_facts_undeclared"};
   const SceneDesc desc = slab_scene(tmp);
+  // The record the early compile's worker writes at the load (its one builder): a load's own
+  // thread only reads it (`read_undeclared_facts`).
+  const SceneFactsReads worker =
+      read_declarations_with_facts(mesh_files_to_read(desc), reflect_records_of(desc), {}, true,
+                                   sward_transmission_tunable(), scene_facts_lookup(desc, true));
+  REQUIRE(worker.state == SceneFactsState::written);
   std::string record;
   {
     Rig first;
@@ -382,6 +538,7 @@ TEST_CASE("renderer: a tile's undeclared stochastic material is counted once and
     CHECK_FALSE(first.scene.has_stochastic_materials());
     CHECK(first.data.undeclared_facts == 0);
     record = first.data.facts_record;
+    CHECK(record == worker.path);  // the load keys the record the worker wrote
     REQUIRE_FALSE(record.empty());
     REQUIRE_MESSAGE(first.admit_stochastic(0), first.error);
     CHECK(first.scene.undeclared_count() == 1);

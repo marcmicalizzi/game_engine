@@ -7,8 +7,9 @@
 // What a scene's mesh files declare that keys its pipelines — a stochastic, projected, specular,
 // seen-through or smooth material, foliage optics, a water body — is what the early compile's
 // worker opens every mesh file for (`read_declarations`, early_pipelines.h). This record keeps the
-// answer under the derived-data root, so a load that finds it opens no mesh file for its
-// prediction:
+// answer under the derived-data root, so a load that finds it parses no mesh file for its
+// prediction. It still reads each file's identity for the key (below): a container's header, but a
+// `.gltf` or a generator's file whole, on the worker; making that cheaper is owed (R378):
 //
 //     <ddc>/scene-facts/<16 hex>.json
 //
@@ -19,17 +20,19 @@
 // blades' switch the files were read under (`sward_transmission_tunable`, G237), which changes what
 // a container's records say of foliage.
 //
-// **What it holds and what it does not.** Only what the mesh files say: the facts the scene file
-// itself names (its water blocks, its terrain's materials, its lights, its recipes and the pack's
-// roles) are read from the file on every load as `predict_resolve_variant` always has, since they
-// cost no mesh file. A fact is a bit (`k_scene_fact_*`), written as its name; the record is
-// canonical JSON (`engine.scene_facts/1`: the object's keys sorted, integers, names and booleans
-// only, no float and no path), so two writers of one key write the same bytes on every toolchain.
+// **What it holds and what it does not.** What the mesh files say, and which meshes are a water
+// body's (`SceneMeshInfo::water`, the one bit from the scene file, kept per region). The facts
+// the scene file itself names (its water blocks, its terrain's materials, its lights, its recipes
+// and the pack's roles) are read from the file on every load as `predict_resolve_variant` always
+// has, since they cost no mesh file. A fact is a bit (`k_scene_fact_*`), written as its name;
+// the record is canonical JSON (`engine.scene_facts/1`: the object's keys sorted, integers,
+// names and booleans only, no float and no path), so two writers of one key write the same bytes
+// on every toolchain.
 // The format is append-only: a field and a fact name a build does not know are ignored.
 //
-//   - `facts`: the union over every mesh file the worker would read, R263's reflect records
-//     included (`reflect_record_confirms`), so a load that takes the record predicts what reading
-//     the files would have.
+//   - `facts`: the union over every mesh file the worker would read. R263's reflect records are
+//     never in it: the load writes one after this record is written and `take` removes a wrong
+//     one, so they are read on every load beside it (`read_declarations_with_facts`).
 //   - `resident`: the facts of meshes some instance outside a streamed world's own run places (the
 //     prefix's), or of every mesh when the world does not stream its instances: what a streamed
 //     world's start always needs (R402 reads it).
@@ -42,12 +45,15 @@
 //     made for (`GpuScene::undeclared_facts`), recorded by the session that met them so the next
 //     load makes them before its first frame. A content build of the same key keeps them.
 //
-// **Who writes it**: `engine-content facts <scene.json>`, and a load whose worker found none (the
-// worker then reads every mesh file once, a file at a time, and writes what it read). **Who reads
-// it**: the early compile's worker (`EarlyPipelines::start` with a `SceneFactsLookup`), and the
-// load for its undeclared facts (`read_undeclared_facts`). **A wrong record misleads one load**:
-// the renderer that asks the early compile for another key removes it (`EarlyPipelines::take`),
-// as a wrong reflect record is removed, and the next load reads the files and writes it again.
+// **Who writes it**: `engine-content facts <scene.json>`, and the early compile's worker when it
+// found none (it then reads every mesh file once, a file at a time, and writes what it read); the
+// GPU scene adds `undeclared` at its end (`record_undeclared_facts`). **Who reads it**: the worker
+// (`EarlyPipelines::start` with a `SceneFactsLookup`), and the load's thread for its undeclared
+// facts (`read_undeclared_facts`), which reads and never builds, so the worker is its one
+// builder. **A wrong record misleads one load**: the renderer that asks the early compile for
+// another key in any mesh-file fact removes it (`EarlyPipelines::take`), as a wrong reflect record
+// is removed, and the next load reads the files and writes it again; the removal loses its
+// `undeclared` facts, which the next session that meets them records again.
 
 #include <core/base/types.h>
 #include <core/containers/vector.h>
@@ -140,11 +146,11 @@ bool scene_facts_key(const SceneFactsInput& input, bool blades, u64& out);
 
 // Reads every mesh file of `input` once, a file at a time and each from nothing (so a file's facts
 // are its own, for its regions), by the worker's own rules: `read_mesh_declarations` with the
-// mesh's `sampling` and `projection`, a water body's file saying nothing of reflection, and R263's
-// records through `reflect_record_confirms` (`records`). Transmission is read as declared: the
+// mesh's `sampling` and `projection`, a water body's file saying nothing of reflection; R263's
+// records are not read (see `facts` above). Transmission is read as declared: the
 // switch is applied when it is read (`apply_scene_fact_bits`). `opened` counts the files opened.
-SceneFactsRecord build_scene_facts(const SceneFactsInput& input, const ReflectRecords& records,
-                                   bool blades, u32* opened = nullptr);
+SceneFactsRecord build_scene_facts(const SceneFactsInput& input, bool blades,
+                                   u32* opened = nullptr);
 
 // Reads and parses the record at `path`, held to `meshes` (its mesh count). False when there is
 // none, it does not parse, or it is another scene's.
@@ -177,7 +183,7 @@ SceneFactsLookup scene_facts_lookup(const SceneDesc& desc, bool room);
 // What became of the record on the worker.
 enum class SceneFactsState : u8 {
   off,      // no root, or a mesh file whose identity could not be read: the files read as before
-  read,     // found and taken: no mesh file opened
+  read,     // found and taken: no mesh file parsed (each file's identity read for the key)
   written,  // none found: every file read once, and the record written
   unwritten,  // none found, every file read, and the write failed (said in the log)
 };
@@ -187,14 +193,13 @@ struct SceneFactsReads {
   DeclarationReads reads;  // what `read_declarations` returns: the facts and the files opened
   SceneFactsState state = SceneFactsState::off;
   std::string path;  // the record's, when there is a root and a key
-  u32 taken = 0;     // the bits ORed into the declarations (transmit only where `through`)
 };
 // **The worker's reads with a record** (off any device, for the cases): with `lookup.root` empty
 // or no key, `read_declarations` as before. Otherwise the record at the key: found, its union (and
-// its `undeclared` facts where `lookup.room`) ORed into `declared` and no mesh file opened; not
-// found, `build_scene_facts`, the record written, and its union taken the same way. Either way a
-// handed recipe's reflect record is still read (`read_declarations` with no file), since a
-// recipe's bytes are not a file the record covers.
+// its `undeclared` facts where `lookup.room`) ORed into `declared` and no mesh file parsed; not
+// found, `build_scene_facts`, the record written, and its union taken the same way. Either way
+// R263's records are read as `read_declarations` reads them: a handed recipe's, and a listed
+// file's by its identity now, so a record the load wrote after this one was is never missed.
 SceneFactsReads read_declarations_with_facts(const Vector<MeshFileToRead>& files,
                                              const ReflectRecords& records,
                                              MeshDeclarations declared, bool through, bool blades,
@@ -204,8 +209,10 @@ SceneFactsReads read_declarations_with_facts(const Vector<MeshFileToRead>& files
 // the record of `desc` under `ddc` (empty: none), its `undeclared` facts into
 // `data.undeclared_facts` and its path into `data.facts_record`, so the GPU scene makes the
 // pipelines a tile needed in the session before (`GpuScene::create`) and records what a tile brings
-// undeclared in this one. Reads each mesh file's identity for the key, and with no record yet
-// builds and writes it (each file read once); false when there is no key or it was not written.
+// undeclared in this one. Runs on the load's thread while the early compile's worker may be
+// writing the same record, so it reads each mesh file's identity for the key (an owed cost on a
+// scene of many glTF files) and the record if it is there, and never builds one: with none yet,
+// the path is kept for the worker's record and `undeclared_facts` is zero. False with no key.
 bool read_undeclared_facts(const SceneDesc& desc, const std::string& ddc, SceneData& data);
 
 }  // namespace engine::renderer

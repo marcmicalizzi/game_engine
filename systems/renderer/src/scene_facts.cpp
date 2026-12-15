@@ -92,6 +92,14 @@ u64 region_key(i32 x, i32 z) noexcept {
 i32 region_x(u64 key) noexcept { return static_cast<i32>(static_cast<u32>(key >> 32)); }
 i32 region_z(u64 key) noexcept { return static_cast<i32>(static_cast<u32>(key & 0xffffffffu)); }
 
+// The root R263's records are under, by `early_pipelines.cpp`'s `record_root` rule: `records.ddc`,
+// or the one above the executable; empty when the load reads no cache.
+std::string reflect_root(const ReflectRecords& records) {
+  if (!records.cache) return {};
+  return records.ddc.empty() ? geometry::find_ddc_root(platform::executable_directory())
+                             : records.ddc;
+}
+
 // The record at `path`, parsed, without counting it as a read (the writers' look at what is there).
 bool load_record(const std::string& path, SceneFactsRecord& out) {
   std::string text;
@@ -342,24 +350,22 @@ bool scene_facts_key(const SceneFactsInput& in, bool blades, u64& out) {
   return true;
 }
 
-SceneFactsRecord build_scene_facts(const SceneFactsInput& in, const ReflectRecords& records,
-                                   bool blades, u32* opened) {
+SceneFactsRecord build_scene_facts(const SceneFactsInput& in, bool blades, u32* opened) {
   SceneFactsRecord record;
   record.blades = blades;
   record.meshes = in.meshes.size();
   Vector<u32> bits;
   bits.resize(in.meshes.size(), 0u);
-  const Vector<u64> names = reflect_record_names(records);  // one listing, none read
   u32 count = 0;
   for (u32 f = 0; f < in.files.size(); ++f) {
     const MeshFileToRead& file = in.files[f];
     MeshDeclarations d;
     if (read_mesh_declarations(file.path, d, file.sampling, file.projection, blades)) ++count;
-    // A water body's file is the water class at the load: nothing it says may reflect, its own or
-    // through a record (`read_declarations`' rule).
+    // A water body's file is the water class at the load: nothing it says may reflect
+    // (`read_declarations`' rule). What an R263 record says is never part of the facts: a record
+    // is written after this one is, and removed when proven wrong, so it is read on every load
+    // (`read_declarations_with_facts`).
     if (file.water) d.reflect = false;
-    if (!file.water && !d.reflect && reflect_record_confirms(records, names, file.path))
-      d.reflect = true;
     const u32 m = f < in.file_mesh.size() ? in.file_mesh[f] : ~0u;
     if (m < bits.size()) bits[m] |= scene_fact_bits(d);
     record.facts |= scene_fact_bits(d);
@@ -465,41 +471,54 @@ SceneFactsReads read_declarations_with_facts(const Vector<MeshFileToRead>& files
   if (read_scene_facts(out.path, lookup.input.meshes.size(), record) && record.blades == blades) {
     out.state = SceneFactsState::read;
   } else {
-    record = build_scene_facts(lookup.input, records, blades, &opened);
+    record = build_scene_facts(lookup.input, blades, &opened);
     const bool wrote = write_scene_facts(out.path, record);
     out.state = wrote ? SceneFactsState::written : SceneFactsState::unwritten;
     if (!wrote)
       ENGINE_LOG_INFO(log_renderer, "a scene facts record was not written",
                       log::field("record", std::string_view(out.path)));
   }
-  const u32 bits = record.facts | (lookup.room ? record.undeclared : 0u);
-  apply_scene_fact_bits(bits, through, declared);
-  out.taken = through ? bits : bits & ~k_scene_fact_transmit;
+  apply_scene_fact_bits(record.facts | (lookup.room ? record.undeclared : 0u), through, declared);
   // A handed recipe's reflect record still: a recipe's bytes are no file the record read.
   out.reads = read_declarations(Vector<MeshFileToRead>{}, records, declared, through, blades);
   out.reads.opened = opened;
+  // **R263's records, read on every load and never taken into the facts**: the load writes one for
+  // a mesh whose map made a material reflect only after this record was written, and `take` removes
+  // one proven wrong, so a facts record holding it would mispredict every later load (R378's read,
+  // 2026-12-14). As `read_declarations` reads them: one listing, and a record read only for a file
+  // it names, by the file's identity now (a header, or the file whole); a water body's never.
+  if (!out.reads.declared.reflect) {
+    const Vector<u64> names = reflect_record_names(records);
+    for (const MeshFileToRead& file : files) {
+      if (file.water || !reflect_record_confirms(records, names, file.path)) continue;
+      out.reads.declared.reflect = true;
+      out.reads.reflect_from = file.path;
+      out.reads.reflect_record = reflect_record_path(reflect_root(records), file.path);
+      break;
+    }
+  }
   return out;
 }
 
 bool read_undeclared_facts(const SceneDesc& desc, const std::string& ddc, SceneData& data) {
   if (ddc.empty()) return false;
   const bool blades = sward_transmission_tunable();
-  SceneFactsInput input = scene_facts_input(desc, false);
+  const SceneFactsInput input = scene_facts_input(desc, false);
   u64 key = 0;
   if (!scene_facts_key(input, blades, key)) return false;
+  // **Only the early compile's worker writes a record**: this runs on the load's thread while the
+  // worker may be building the same one, so it reads and never builds. With no record yet the path
+  // is still kept, so a tile's undeclared facts go into the record the worker writes during this
+  // load (`GpuScene::destroy`, long after); with no worker (a host that started no early compile,
+  // or a root it did not find) nothing writes one until `engine-content facts` does, and they are
+  // not recorded (`record_undeclared_facts` false, said in the log).
   const std::string path = scene_facts_path(ddc, key);
   SceneFactsRecord record;
-  if (!read_scene_facts(path, input.meshes.size(), record)) {
-    // None yet (no early compile ran, or it had no root): the load writes it, regions and all, as
-    // the worker would have, so what a tile brings undeclared has a record to go into.
-    input = scene_facts_input(desc, true);
-    ReflectRecords records = reflect_records_of(desc);
-    records.ddc = ddc;
-    record = build_scene_facts(input, records, blades);
-    if (!write_scene_facts(path, record)) return false;
-  }
   data.facts_record = path;
-  data.undeclared_facts = record.undeclared;
+  data.undeclared_facts =
+      read_scene_facts(path, input.meshes.size(), record) && record.blades == blades
+          ? record.undeclared
+          : 0u;
   return true;
 }
 
