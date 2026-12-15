@@ -3107,7 +3107,8 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
     if (prop.lamp.has_value()) {  // fire.h: every placed instance carries it (R86)
       FireDesc lamp;
       std::string why;
-      if (!read_lamp(*prop.lamp, lamp, &why)) {
+      if (!read_lamp(*prop.lamp, lamp, &why) ||
+          !read_lamp_web(*prop.lamp, dir, out.lamp_webs, lamp, &why)) {  // R389
         error = where + " (\"" + prop.name + "\"): lamp: " + why;
         return false;
       }
@@ -4262,6 +4263,7 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
   out.props = resolved.props;
   out.fires = resolved.fires;
   out.lamps = resolved.lamps;
+  out.lamp_webs = resolved.lamp_webs;  // R389
   out.georeference = resolved.georeference;
   out.live_water = resolved.live_water;
   out.live_water_start = resolved.live_water_start;      // R266

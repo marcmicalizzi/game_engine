@@ -42,6 +42,8 @@ or opened**: every figure for a fixture below is derived here or is the Toronto 
 | A secondary guide on IES files (lighting.exchange) and an ANSI webstore listing | **Secondary** (a search engine's account); the standard itself, ANSI/IES LM-63-19, **not read** (sold by IES; the 2002 preview is a PDF) | — | Width is across the opening in the 90–270 plane, length in the 0–180 plane; **a negative width names a circular opening**; LM-63-19 is the fifth and stated last revision, TM-33 (XML) its successor. Nothing taken as a rule: the engine names a lamp's shape itself (below) |
 | AGi32 Photometric Toolbox help, "EULUMDAT file format" | Through the fetch tool, whole | Page states none | Cites Stockmar's proposal (*Licht '90*, 1990) and EULUMDAT/2 (CIBSE 1998). Fields in order: type `Ityp` (0 point no symmetry, 1 symmetric about the vertical axis, 2 linear, 3 point other), symmetry `Isym` (0 none, 1 vertical axis, 2 the C0–C180 plane, 3 the C90–C270 plane, 4 both), `Mc` C-planes over 0–360 (usually 24 interior, 36 road), `Dc` their spacing (0 uneven), `Ng` and `Dg` the γ angles; luminaire and **luminous area** length (or diameter) and width (**0 for circular**), the luminous area's heights at C0, C90, C180, C270, in mm; downward flux fraction, light output ratio, a conversion factor, the tilt during measurement; lamp sets (a **negative count for absolute photometry**, total flux, colour, CRI, watts); direct ratios; the C angles; the γ angles; **intensities in cd/klm**. Which C-planes each `Isym` stores: not stated |
 | Wikipedia, "EULUMDAT" | Through the fetch tool, whole | CC BY-SA 4.0 (footer read); nothing copied | Stockmar (Light Consult, Berlin), 1990, as Europe's counterpart to LM-63; no DIN, EN or CIE standing |
+| Wikipedia (German), "EULUMDAT" | Through the fetch tool, whole, 2026-12-14 (R389) | CC BY-SA 4.0 (footer read); the layout taken, no text | The thirty fields one a line in order, the lamp sets' six lines each, and which planes each symmetry indicator stores (`Mc1` and `Mc2` for `Isym` 0 to 4, Isym 3's run wrapping past `Mc` from C270 to C90): the rule `parse_eulumdat` follows. It does not say in which order the intensities run (assumed a plane at a time, γ ascending) nor how several lamp sets are laid out (assumed set after set) |
+| Paul Bourke's pages on lighting file formats | Through the fetch tool, 2026-12-14 (R389) | — | No EULUMDAT layout on the page read; nothing taken |
 | A Rust crate that reads both formats (`eulumdat`, docs.rs) | **Its licence read: AGPL-3.0-or-later**; its code **not read** | Excluded by [ADR-0014](../adr/0014-apache-2-license-and-dependency-policy.md) | Nothing taken; it is the crate R239 met |
 | Filament, "Physically Based Rendering in Filament", §5.2.3 "Photometric lights" and §5.2.4 | Through the fetch tool, the part from character 100,000 to 200,000 | Page states none here | A profile is a **1D** texture of the mean over horizontal angles at each vertical angle, indexed by `acos(l·axis)/π`, **horizontal asymmetry dropped** ("most measured lights are … mostly symmetric"), normalised by its maximum, and as a mask scaled by the wanted intensity over the profile's integral (Monte Carlo over the sphere); punctual lights only. §5.2.4, area lights, is a placeholder |
 | pbrt, fourth edition, §12.2.3 "Goniophotometric Diagram Lights" | Through the fetch tool, whole | Text CC BY-NC-ND 4.0 (footer read): **the idea cited, nothing copied** | A distribution as an image over an **equal-area** mapping of the sphere, looked up nearest-neighbour; its power the image's mean times 4π (every texel the same solid angle); colour from the light, the image one channel |
@@ -275,6 +277,14 @@ plus its half-diagonal** about its centre, its window taken on the distance to t
 point, zero outside that sphere — so neither form of the grid's builder changes, and a tighter box
 is a later refinement against whichever form `main` then has.
 
+**As R389 wrote it (2026-12-14, not yet compiled or run), two departures from this paragraph**:
+the γ axis has **129 rows**, so that every step is exact in binary and 90° and both poles are
+rows — a full cut-off's horizontal a node rather than a blend of the light below it and the dark
+above — and the image is **filtered by hand**, four texel loads and f32 weights, so a node is read
+exactly and no sampler's few bits of fraction move an edge; the texels are R32 floats holding the
+halves' values (64 KiB a fixture). [assets](../subsystems/assets.md#photometric-webs) and
+[renderer](../subsystems/renderer.md#a-lamps-photometric-web) have the rest.
+
 **The web's image.** Resampled at the load into **128 × 128 halves, γ from 0 to 180° and C from 0
 to 360°** (1.4° and 2.8° a texel, finer than the files' usual 2.5° to 10° steps), normalised by the
 web's maximum with the maximum folded into the light's intensity, **32 KiB a fixture**, a bindless
@@ -318,7 +328,7 @@ and 5.2 ps a pixel** — upper bounds, flown on a machine that was not quiet.
 | Shading, a light | 2.7 ps a pixel | **+0.3 to 0.6 of a point's** (an `acos`, an `atan2`, a frame, one bilinear fetch): 3.5 to 4.3 ps | the diffuse clip and edge sum, the LTC sum over the transformed corners (the table's fetches shared): **4 to 8 times a point's** where it reaches, 11 to 22 ps; a penumbra pixel up to 4 times that again | two LTC ellipse evaluations (a cubic each), the sphere table: **4 to 7 times a point's** |
 | Rays | 1 | 1 | K = 4 within eight dimensions, 1 beyond | the same |
 | Registers | — | a handful (the frame and the fetch) | **20 to 30 more at its peak**, as R333 estimated the tube's; folded out where the bit is 0 | the same |
-| Memory | 64 bytes a light | the same; **32 KiB a fixture's web** | the same 64 bytes; R333's 64 KiB table, shared | the same |
+| Memory | 64 bytes a light | the same; **32 KiB a fixture's web** (64 KiB as R389 built it: R32 texels of the halves' values, since the RHI names no 16-bit single-channel format) | the same 64 bytes; R333's 64 KiB table, shared | the same |
 | The grid's CPU | one sphere | unchanged | one sphere, grown by the half-diagonal | the same |
 | A scene with none | — | nothing: the bit is 0 | nothing | nothing |
 

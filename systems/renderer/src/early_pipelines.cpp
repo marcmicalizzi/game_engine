@@ -877,6 +877,7 @@ ResolveVariant predict_resolve_variant(const SceneDesc& desc, const ResolvedSett
   const SceneLightBits lit_bits = scene_light_bits(resolved, desc);
   v.light_cap = lit_bits.light_cap;
   v.diagnose |= lit_bits.hit_lamps;
+  v.diagnose |= lit_bits.webs;  // R389: the lamps' webs, read from the file as the renderer reads
   // R267, both ways round: a world's placement entry generates only where its tiles hand meshes or
   // one of its resident meshes is made at the load (a recipe, a generator's file); one that places
   // built containers (the meadow's sward families) generates nothing, and the worker reads those

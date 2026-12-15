@@ -3,6 +3,7 @@
 #include <domain/gfx/path_trace.h>
 #include <domain/gfx/pipeline_batch.h>
 #include <domain/gfx/requirements.h>
+#include <domain/gfx/visibility_resolve.h>
 #include <foundation/io/vfs.h>
 #include <systems/renderer/lighting.h>
 #include <systems/renderer/reference.h>
@@ -144,8 +145,16 @@ bool ReferenceRenderer::create_pipelines(std::string* error) {
   const gfx::DescriptorSetLayoutHandle set_layout = scene_->bindless().layout();
   const std::span<const gfx::DescriptorSetLayoutHandle> layouts(&set_layout, 1);
   gfx::PipelineBatch batch(*device_);  // the two side by side (pipeline_batch.h)
-  return gfx::create_compute_pipeline(*device_, shader->module, "path_trace_main", layouts,
-                                      sizeof(u64), trace_, error) &&
+  // R389: the lamps' webs, where the renderer read one; unset, the tracer is the one it was.
+  gfx::Specialization spec;
+  spec.set(gfx::k_spec_scene_webs, 1u);
+  const bool webs = (renderer_->resolve_diagnose() & gfx::k_resolve_diagnose_webs) != 0u;
+  const bool traced =
+      webs ? gfx::create_compute_pipeline(*device_, shader->module, "path_trace_main", layouts,
+                                          sizeof(u64), spec, trace_, error)
+           : gfx::create_compute_pipeline(*device_, shader->module, "path_trace_main", layouts,
+                                          sizeof(u64), trace_, error);
+  return traced &&
          gfx::create_compute_pipeline(*device_, shader->module, "tonemap_main", layouts,
                                       sizeof(u64), tonemap_, error) &&
          batch.end(error);
