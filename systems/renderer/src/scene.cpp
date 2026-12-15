@@ -41,6 +41,7 @@
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gpu_scene.h>  // k_max_pairs: the bound a scatter's count is held to
 #include <systems/renderer/scene.h>
+#include <systems/renderer/scene_facts.h>  // R378: a tile's undeclared facts from a session before
 #include <systems/renderer/scene_text.h>
 #include <systems/renderer/scene_wind.h>
 #include <systems/renderer/sway_forms.h>
@@ -4255,6 +4256,11 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
     out.tile_meshes_masked = out.tile_meshes_masked || entry.tile_meshes_masked;
     out.tile_meshes_specular = out.tile_meshes_specular || entry.tile_meshes_specular;
   }
+  // R378: what a tile brought undeclared in a session before (scene_facts.h), for the GPU scene to
+  // make before its first frame; the key is the host's description's, as the early compile's is.
+  out.facts_record.clear();
+  out.undeclared_facts = 0;
+  if (out.tile_meshes && resolved.cache) (void)read_undeclared_facts(desc, resolved.ddc, out);
   out.dynamic = world_is_dynamic(resolved.world, !out.streamed.empty());
   out.sky = resolved.sky;
   out.wind = resolved.wind;

@@ -5511,6 +5511,7 @@ bool GpuScene::upload_materials(const ResolvedSettings& resolved, std::string* e
   has_stochastic_materials_ = stochastic != 0;
   if (stochastic != 0)
     ENGINE_LOG_INFO(log_renderer, "stochastic materials", log::field("materials", stochastic));
+  take_undeclared_facts();  // R378: what a tile brought undeclared before, made from the start
   // The open sea (water.md, "To the horizon"): the instance of the scene's open body and its water
   // material — the mesh's one material, at the mesh's base — which the resolve's water modules draw
   // the plane past its outline by. The water generator lets a scene have one.
@@ -6913,6 +6914,7 @@ bool GpuScene::water_refract_body(const WorldEye& eye, f32& level, f32& floor,
 }
 
 void GpuScene::destroy() noexcept {
+  record_undeclared();  // R378: what a tile brought undeclared, for the next load
   ground_.reset();
   ground_time_s_ = 0.0;
   ground_previous_s_ = 0.0;
