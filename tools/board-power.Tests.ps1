@@ -314,7 +314,8 @@ try {
   $session = Join-Path $scratch 'session-stub.ps1'
   @(
     '$i = [array]::IndexOf($args, ''--report''); $report = $args[$i + 1]'
-    '$csv = Join-Path (Split-Path -Parent $report) (([IO.Path]::GetFileNameWithoutExtension($report)) + ''.power.csv'')'
+    '$args | Set-Content ($report + ''.argv'')'
+    '$csv =Join-Path (Split-Path -Parent $report) (([IO.Path]::GetFileNameWithoutExtension($report)) + ''.power.csv'')'
     '$mode = $env:ENGINE_SESSION_POWER_TEST_MODE'
     '$now = { [DateTimeOffset]::Now.ToUnixTimeMilliseconds() }'
     '$after = { param([long]$ms)'
@@ -380,6 +381,41 @@ try {
   $other = Invoke-Session 'other' '' @('--report', (Join-Path $scratch 'session/elsewhere.json'))
   Test-That 'a command whose --report names another file is refused, and not run' {
     $other.Code -eq 2 -and $other.Said -match 'refused' -and -not (Test-Path (Join-Path $scratch 'session/elsewhere.json')) -and $null -eq $other.Out
+  }
+  # engine-view's flag table reads `--report <file>` and refuses `--report=<file>` as an unknown
+  # argument (flags.cpp, parse_flags), so the tool passes the spaced form only (T373 review, c4).
+  $argvSeen = @(Get-Content -LiteralPath "$($walk.Report).argv")
+  $at = [Array]::IndexOf([string[]]$argvSeen, '--report')
+  Test-That 'the tool adds --report and the file as two arguments, the one spelling engine-view reads' {
+    $at -ge 0 -and $at + 1 -lt $argvSeen.Count -and [IO.Path]::GetFullPath($argvSeen[$at + 1]) -eq [IO.Path]::GetFullPath($walk.Report) -and
+    @($argvSeen | Where-Object { $_ -like '--report=*' }).Count -eq 0
+  }
+  $eq = Invoke-Session 'equals' '' @("--report=$(Join-Path $scratch 'session/equals.json')")
+  Test-That 'a --report=<file> among the arguments is refused, and the command not run' {
+    $eq.Code -eq 2 -and -not (Test-Path "$($eq.Report).argv") -and $null -eq $eq.Out
+  }
+  # A command that cannot be started (T373 review, c2): exit 2 with the reason on stderr, no throw,
+  # no sampler left. In its own pwsh, so stderr is the process's; no array of arguments is passed.
+  $missingErr = Join-Path $scratch 'session/missing.err'
+  & $pwshExe -NoProfile -File $sessionTool -Report (Join-Path $scratch 'session/missing.json') -Command "no-such-program-$tag" 2> $missingErr | Out-Null
+  $missingCode = $LASTEXITCODE
+  Test-That 'a command that is not found: exit 2, the reason on stderr, no sampler left and no file' {
+    $missingCode -eq 2 -and (Get-Content -Raw $missingErr) -match 'not a program or a script' -and
+    -not (Test-Path (Join-Path $scratch 'session/missing.power.json')) -and (Get-Stubs).Count -eq 0
+  }
+  # Relative paths are read against $PWD, where the session runs and writes (T373 review, c3); the
+  # process's own directory stays where the test started.
+  $here = Join-Path $scratch 'session-here'
+  New-Item -ItemType Directory -Force -Path $here | Out-Null
+  Push-Location -LiteralPath $here
+  try {
+    & $sessionTool -Report 'here.json' -Command $pwshExe -ArgumentList @('-NoProfile', '-File', $session, '--report', 'here.json') *>&1 | Out-Null
+    $hereCode = $LASTEXITCODE
+  } finally { Pop-Location }
+  $hereOut = if (Test-Path (Join-Path $here 'here.power.json')) { Get-Content (Join-Path $here 'here.power.json') -Raw | ConvertFrom-Json } else { $null }
+  Test-That 'from a changed location, a relative -Report and --report are one file in it, read where the session wrote it' {
+    $hereCode -eq 0 -and $null -ne $hereOut -and $hereOut.report -eq (Join-Path $here 'here.json') -and
+    $hereOut.windows.source -eq 'report' -and -not $hereOut.board_power.absent
   }
 } finally {
   $env:ENGINE_BOARD_POWER_SMI = $savedSmi
