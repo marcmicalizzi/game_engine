@@ -497,7 +497,7 @@ TEST_CASE("lamp web: a webbed lamp's floor is the reference's, rays") {
 }
 
 TEST_CASE("lamp web: a webbed lamp's floor is the reference's, maps") {
-  web_on_the_floor(ShadowMode::CascadedMaps, "maps");
+  web_on_the_floor(ShadowMode::Cascaded, "maps");
 }
 
 // **A street of poles** (the roadmap's acceptance): three heads 8 m up and 35 m apart along +x,

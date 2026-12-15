@@ -502,14 +502,14 @@ struct PropCollider {
   Quat turn{};
   u16 parts = 1;
 };
-// **A lamp's photometric web** (R389; fire.h's ead_lamp_web; renderer.md, "A lamp's
+// **A lamp's photometric web** (R389; fire.h's `read_lamp_web`; renderer.md, "A lamp's
 // photometric web"): one fixture's file as a scene's lamps name it, read and resampled once
-// however many lamps name it, and uploaded by the renderer as one image. path is the file as
+// however many lamps name it, and uploaded by the renderer as one image. `path` is the file as
 // resolved against the scene's directory, which is what makes two names of one file one web.
 struct LampWeb {
   std::string path;
   assets::WebImage image;
-  f64 flux_lm = 0.0;  // the file's own flux, which a lamp's lux_lm scales to
+  f64 flux_lm = 0.0;  // the file's own flux, which a lamp's `flux_lm` scales to
   f64 cut_deg = 180.0;  // the γ past which the image is dark: the bounding cone's outer angle
 };
 
