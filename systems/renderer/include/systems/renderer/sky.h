@@ -119,7 +119,7 @@ class SkyPass {
   // scene's two tables always record. True remembers `block` as what the tables hold from this
   // frame on, as `set_tables_built` does for the two: the caller records them in the same frame.
   // The frame's glow is one more input (W350): the same rule over its bytes.
-  bool take_frame_tables(const gfx::SkyParams& block, const gfx::SkyGlow& glow) noexcept;
+  bool take_frame_tables(const gfx::SkyParams& block, const gfx::SkyGlow& frame_glow) noexcept;
   // A frame that took the tables and then never ran (its recording failed, or the queue refused
   // it) wrote none of them: the next frame records them whatever its block. The scene's two tables
   // are forgotten too (R394), since that frame may be the one that built them: nothing says which

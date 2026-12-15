@@ -147,7 +147,8 @@ void SkyPass::destroy() noexcept {
   frame_tables_ = false;
 }
 
-bool SkyPass::take_frame_tables(const gfx::SkyParams& block, const gfx::SkyGlow& glow_in) noexcept {
+bool SkyPass::take_frame_tables(const gfx::SkyParams& block,
+                                const gfx::SkyGlow& frame_glow) noexcept {
   // Everything in front of the views (gfx::SkyParams): 18 rows, the eight addresses, the flags,
   // the view count, the shoulder and the pad, all explicit, so the bytes compared are the fields.
   static_assert(k_table_inputs == 368, "the block's fields in front of its views");
@@ -156,11 +157,11 @@ bool SkyPass::take_frame_tables(const gfx::SkyParams& block, const gfx::SkyGlow&
   // The glow (W350) is explicit too: two rows, the table's address and a zeroed pad.
   static_assert(sizeof(gfx::SkyGlow) == 48, "the glow's fields");
   if (frame_tables_ && tables_built_ && std::memcmp(table_inputs_, &block, k_table_inputs) == 0 &&
-      std::memcmp(&glow_inputs_, &glow_in, sizeof(gfx::SkyGlow)) == 0) {
+      std::memcmp(&glow_inputs_, &frame_glow, sizeof(gfx::SkyGlow)) == 0) {
     return false;
   }
   std::memcpy(table_inputs_, &block, k_table_inputs);
-  std::memcpy(&glow_inputs_, &glow_in, sizeof(gfx::SkyGlow));
+  std::memcpy(&glow_inputs_, &frame_glow, sizeof(gfx::SkyGlow));
   frame_tables_ = true;
   return true;
 }
