@@ -37,8 +37,8 @@
                   a two-second recorded walk for offscreen runs; content/materials/, the material
                   pack with its LICENSES.md, when this checkout has one fetched
                   (tools/fetch-materials.ps1)
-    tools/        build-module.ps1, run-game.ps1 and package-game.ps1 (the tree's own script,
-                  which runs from this layout) with tools/lib/
+    tools/        build-module.ps1, run-game.ps1, package-game.ps1 (the tree's own script,
+                  which runs from this layout) and session-power.ps1 (T373) with tools/lib/
     sdk.json      the engine commit and whether it was dirty, the preset, the CPU baseline, the
                   hotload ABI version, the export date, the scenes carried
     README.md     what the folder is, the three commands, where the contract is documented
@@ -322,6 +322,10 @@ Copy-Item -LiteralPath (Join-Path $Root 'tools/sdk/build-module.ps1') -Destinati
 Copy-Item -LiteralPath (Join-Path $Root 'tools/sdk/run-game.ps1') -Destination (Join-Path $OutDir 'tools') -Force
 Copy-Item -LiteralPath (Join-Path $Root 'tools/package-game.ps1') -Destination (Join-Path $OutDir 'tools') -Force
 Copy-Item -LiteralPath (Join-Path $Root 'tools/lib/GameContent.psm1') -Destination (Join-Path $OutDir 'tools/lib') -Force
+# T373: the card's watts beside a session, for a game's launcher (bench.md, "The card's watts beside a
+# window session").
+Copy-Item -LiteralPath (Join-Path $Root 'tools/session-power.ps1') -Destination (Join-Path $OutDir 'tools') -Force
+Copy-Item -LiteralPath (Join-Path $Root 'tools/lib/BoardPower.psm1') -Destination (Join-Path $OutDir 'tools/lib') -Force
 
 # ---- sdk.json: what this SDK is --------------------------------------------------------------
 
@@ -395,6 +399,7 @@ at the commit above. The headers in ``include/foundation/hotload/`` are the cont
 tools/build-module.ps1 -Source <dir of .cpp and .schema> -Out <file.dll>
 tools/run-game.ps1     -Module <file.dll> -Scene content/test-scenes/desert-endless/scene.json [-Report report.json] [-Offscreen [-Frames n]]
 tools/package-game.ps1 -ModuleDll <file.dll> -Scene <scene.json> [-Out <zip>]
+& tools/session-power.ps1 -Report <report.json> -Command <engine-view> -ArgumentList @(...)   # the card's watts over a session's frames
 `````
 
 Run the worked example first: ``tools/run-game.ps1 -Module bin/game/walk_poc.dll -Scene content/test-scenes/desert-endless/scene.json``

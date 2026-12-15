@@ -126,7 +126,8 @@ try {
                      'include/foundation/hotload/module_abi.h', 'include/core/base/types.h', 'schemas/README.md',
                      'content/test-scenes/desert-endless/scene.json', 'content/test-scenes/ruins-walk/kit/kit.json',
                      'content/sessions/walk-synthetic.jsonl', 'tools/build-module.ps1', 'tools/run-game.ps1',
-                     'tools/package-game.ps1', 'tools/lib/GameContent.psm1')) {
+                     'tools/package-game.ps1', 'tools/lib/GameContent.psm1', 'tools/session-power.ps1',
+                     'tools/lib/BoardPower.psm1')) {
     Check (Test-Path -LiteralPath (Join-Path $sdk $rel) -PathType Leaf) "the SDK has $rel"
   }
   Check (-not (Test-Path -LiteralPath (Join-Path $sdk 'include/foundation/hotload/src'))) 'and nothing from a src/ directory'
@@ -304,6 +305,9 @@ int sdk_common_names_check() {
         Check ($null -ne $r.exit -and $r.exit.code -eq 0) "the report's exit is 0 ($($r.exit.reason))"
         Check ($null -ne $r.machine -and $r.machine.adapter.Length -gt 0) "the report names the machine ($($r.machine.adapter))"
         Check ($null -ne $r.frames -and $r.frames.count -eq 20) "the report counts 20 frames ($($r.frames.count))"
+        # T373: the replay's frames on the wall clock, one window, for tools/session-power.ps1's watts.
+        $w = @($r.measured | Where-Object { $null -ne $_ })
+        Check ($w.Count -eq 1 -and $w[0].start_unix_ms -gt 1600000000000 -and $w[0].end_unix_ms -gt $w[0].start_unix_ms) "the report names its frames' window ($($r.version): $($w | ConvertTo-Json -Compress))"
         Check ($null -ne $r.game -and $r.game.ticks -gt 0 -and $r.game.name -eq $name) "the game block names $name, ticked $($r.game.ticks) times"
         Check ($null -ne $r.game.hud -and $r.game.hud.lines.Count -ge 1 -and $r.game.hud.meters.Count -ge 1) "the HUD said a line and a meter: $($r.game.hud.lines -join ' / ')"
         # E at tick 40 reaches the module through the exported map's `interact`; with the first
