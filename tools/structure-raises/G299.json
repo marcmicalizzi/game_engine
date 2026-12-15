@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G299",
+  "reason": "G299 (2026-12-14): the experiments index gains the line for the new grounding and design page of crowns that stand on no lattice, and grass-sward.md and flora.md one pointer sentence each to it, where the tussock spacing is described.",
+  "date": "2026-12-14",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/flora.md": 153,
+    "page:docs/experiments/README.md": 566,
+    "page:docs/experiments/grass-sward.md": 124
+  }
+}

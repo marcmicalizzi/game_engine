@@ -107,7 +107,7 @@ Every blade is inside its profile's source range (the forms tests hold it); noth
 raised base. No field measurement of tussock spacing or base height was found for either species
 (Davy 1980's *Biological Flora* account of *D. cespitosa*, J. Ecol. 68:1075–1096, likely has one
 and was not retrievable); the values are chosen so a tussock reads as a crown with ground around it
-at 1 m cells, and are the first numbers to replace when a source turns up.
+at 1 m cells, and are the first numbers to replace when a source turns up. Crowns placed by a stand's grounded pattern rather than a lattice are designed on [G299's page](sward-crowns-grounding.md).
 
 **The stature rule** (`sward_site_form`, `SwardStature`): per cell, two scores — tall against
 short, tussock against sod — each a bias plus weighted site terms plus a value noise; positive
