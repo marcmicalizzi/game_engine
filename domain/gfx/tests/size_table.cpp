@@ -370,6 +370,10 @@ ENGINE_EXPECT_SIZE(64, 8, gfx::WaterLiveGrid);
 ENGINE_EXPECT_SIZE(80, 4, gfx::SkyView);
 ENGINE_EXPECT_SIZE(1008, 8, gfx::SkyParams);
 ENGINE_EXPECT_SIZE(208, 4, gfx::SkyFrame);
+// W350: a lit region's glow, read by the tables' passes in their push block (two rows, the table's
+// address and a pad), and that block (the parameters' address, a pad, the glow).
+ENGINE_EXPECT_SIZE(48, 8, gfx::SkyGlow);
+ENGINE_EXPECT_SIZE(64, 8, gfx::SkyPush);
 
 // The ground's detail (ground_detail.h, docs/subsystems/gfx.md "The ground's detail"): the wind,
 // the ripples' shape and the kernels' lattice, the filter's slope variance, the slope fade and the
