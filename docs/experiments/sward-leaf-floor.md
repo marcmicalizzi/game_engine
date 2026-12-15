@@ -47,7 +47,12 @@ floor/mean by index at floor/mean times its width, so the leaf area and the cove
 every leaf is still solved, so a drawn leaf is the leaf it was (root, axis, length, hue, age),
 wider; the coarse rung keeps its error (twice the species' widest leaf, so the near leaves hand
 over where they did) and its blades (a shoot's or a crown's summed drawn width). A profile whose
-mean is at or over the floor draws what it did. At a wider floor more profiles widen:
+mean is at or over the floor draws what it did. At a wider floor more profiles widen. The mean
+widths are the midpoints of the profiles' leaf-width ranges in `sward.cpp` (`width_min_m`,
+`width_max_m`), taken from the floras' published blade widths that
+[grass sward, "Sources and chosen bounds"](grass-sward.md#sources-and-chosen-bounds) cites (Kew
+GrassBase for red fescue, wavy hair-grass and mat-grass); this row reads them and moves none, and
+each factor below is the floor over that midpoint:
 
 | Profile (mean width) | drawn wider by at 2.5 mm | at 5 mm | at 8 mm |
 |---|---|---|---|
@@ -93,10 +98,12 @@ triangles (`near_triangles`), with every rung's (`triangles_all_rungs`) as befor
 - `engine-content flora: a sward cook's provenance holds its cover target (G255)` holds the four
   report keys against flora's own helpers.
 
-## Measured
+## Counted, not measured
 
-**The cook, from the cases** (`msvc-debug`, the tall sod's 1 m patch, `fit_lods` off; 2026-12-14,
-22:01 to 22:15, beside other slots' builds and tests: counts, no times):
+**The cook, counted by the cases** (`msvc-debug`, the tall sod's 1 m patch, `fit_lods` off;
+2026-12-14, 22:01 to 22:15): what the solver gives, read from the cases' messages. These are counts
+and areas of the cooked geometry, the same on any machine, and no frame, time or watt: nothing on
+this row did is measured yet (the frame figures below are G265's and the forest's).
 
 | Floor | drawn wider by | near leaves | coarse blades | triangles, every rung | drawn LAI (species 1.806) | cover from above (species 0.689) |
 |---|---|---|---|---|---|---|
@@ -105,7 +112,8 @@ triangles (`near_triangles`), with every rung's (`triangles_all_rungs`) as befor
 | 8 mm | 10.67 | 1,536 | 1,377 | 3,009 | 1.810 | 0.703 |
 
 At 5 mm the drawn leaf area is 0.4 % under the species' and the cover 0.013 over; at 8 mm 0.2 % over
-and 0.014 over. The near rung's triangles fall with the leaves (each leaf is the same strip), the
+and 0.014 over. Against the row's acceptance (G265's 0.5 % and 0.011 on this fixture): the leaf
+area at 5 mm is within G265's figure, the cover from above 0.002 past it, inside the cases' 0.03. The near rung's triangles fall with the leaves (each leaf is the same strip), the
 coarse rung's hardly (its blades are a crown's summed width, already wide).
 
 **The frames are owed to the morning** (the brief of 2026-12-14: no flight at night). An
