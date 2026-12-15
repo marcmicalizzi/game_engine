@@ -267,6 +267,7 @@ engine-content terrain-synth <out.json> --kind ridge|basin|steps|flat|mountain|t
 engine-content terrain-tiles <heightfield.json> [<out dir>] [--ddc <root>] [--cells <n>] [--ring-spacing-mm <s>] [--far-ratio <r>] [--far-levels <n>] [--vertical-scale <v>] [--offset-mm <x,y,z>] [--force]
 engine-content terrain-masks <scene.json> [<out dir>] [--ddc <root>] [--force] [--jobs <n>] [--write-priors <dir>]
 engine-content masks check <scene.json> [--ddc <root>]
+engine-content facts <scene.json> [--ddc <root>] [--world]
 engine-content ground sample <scene.json> (--point <x,z[,radius]> ... | --points <file.jsonl>) [--skirt <m>] [--uncut] [--placements] [--ddc <root>]
 engine-content flow solve <scene.json> <out.json> [--ddc <dir>] [--entry <i>] [--lattice <m>] [--resistance jarrett|manning] [--manning-n <n>] [--reach <m>] [--jobs <n>] [--scene-out <scene.json>] [--under-water <list.json>] [--line-stats <lines.json>]
 engine-content flow fixture <dir>
@@ -406,6 +407,10 @@ A 4 km × 4 km ridge at 1 m (4001 points a side, 64 MB of float32) builds in 7.2
 engine-content terrain-synth mountain.json --kind ridge --size 4001 --spacing-mm 1000 --origin-mm -2000000,-2000000
 engine-content terrain-tiles mountain.json --ddc ddc
 ```
+
+## engine-content facts
+
+**A scene's facts record at the content build** (R378, 2026-12-14, written and not yet compiled or run; [renderer](renderer.md), "The scene's facts at the content build"; [ADR-0087](../adr/0087-a-scenes-pipelines-are-made-before-its-first-frame.md) decision 2): `engine-content facts <scene.json> [--ddc <root>] [--world]` reads the scene as engine-view reads it (`--world` as engine-view's), reads each mesh file it names once, and writes `<ddc>/scene-facts/<key>.json`, the record a load's early compile then reads instead of opening a mesh file, with each region's facts for a world that streams its own instances. It prints one line: `facts` (the union's names), `key` (16 hex digits), `meshes`, `opened` (the files read), `record` (the path), `regions` (how many hold a fact) and `written` (false when the same bytes were already there). `--ddc` is the host's root; without it, the one above the executable, as a load finds it. The key is the scene's description under these options, so a load with others (an overlay, no world instances) keys a record of its own and writes it on its first start. Exit 1 for a scene that does not read, a mesh file whose identity cannot be read, or a record that cannot be written; 2 for usage. `tests/facts_tests.cpp` writes the committed `content/test-scenes/scene-facts/` scene's record under a scratch root and holds its union, its two regions and a second run's same bytes and no write.
 
 ## engine-content ground sample
 
