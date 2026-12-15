@@ -4997,7 +4997,7 @@ The stand-in sun has a day (2026-09-27, lighting.h; engine-view's `--sun-rate` a
 
 **What a scene says** (`engine.scene.Sky`, `Scene` version 6, absent by default): `latitude_deg` (30), `day_of_year` the world's epoch begins on (80, the March equinox), `moon_age_days` at the epoch (0, new; 14.8 is full), `turbidity` (2: very clear; a desert is 2.5–4), `ground_albedo` of the region the sky sees below its horizon (0.3; its hue is the scene's own ground's, its brightness this), `moon` and `stars` (on), and the exposure: `exposure` `Auto` or `Fixed`, `exposure_compensation_ev` (0), `exposure_ev100` (15). The erg and the storm erg name one; their READMEs say what to look at.
 
-**Or by place and civil time** (`Sky` version 4, W185): `longitude_deg`, `date`, `time_of_day_h` and `utc_offset_h`, all four or none, in place of `day_of_year` and `moon_age_days`; the moment starts the sky's clock and `--time-of-day` is that clock's hour ([sky](sky.md#the-sky-by-place-and-civil-time) has the rules and the refusals).
+**Or by place and civil time** (`Sky` version 4, W185): `longitude_deg`, `date`, `time_of_day_h` and `utc_offset_h`, all four or none, in place of `day_of_year` and `moon_age_days`; the moment starts the sky's clock and `--time-of-day` is that clock's hour ([sky](sky.md#the-sky-by-place-and-civil-time) has the rules and the refusals). **And a lit region's glow** (`Sky` version 5, `glow`, `engine.scene.SkyGlow`, W350): the clear zenith's artificial luminance, the region's radius, Garstang's uplight and reflectance and a colour; absent, nothing changes ([below](#a-citys-glow), [sky](sky.md#a-citys-glow)).
 
 ### What a frame does with it
 

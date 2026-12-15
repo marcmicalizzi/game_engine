@@ -1550,9 +1550,9 @@ struct SkyDate @version(1) {
 /// scene's centre (an atlas's ratio times its natural reference, or a meter's reading less the
 /// natural sky) and drawn by the renderer as Garstang's emission from a disc round the scene's
 /// origin, scattered by the sky's own air and scaled so its zenith is the declared value. The same
-/// in every direction in this first form (the eye at the disc's centre). On while the sun is below
-/// the elevation at which the engine's own clear sky gives the level ground 16 lux (a street
-/// lamp's photocontrol), with a ramp of a degree. Refused with a sentence: a zenith out of
+/// in every direction in this first form (the eye at the disc's centre). Off with the sun at or
+/// above the elevation at which the engine's own clear sky gives the level ground 16 lux (a street
+/// lamp's photocontrol), fully on a degree below it. Refused with a sentence: a zenith out of
 /// (0, 1000] mcd/m^2, a radius out of [0.5, 200] km, an uplight out of [0, 0.5], a reflectance out
 /// of [0, 1], a colour with a negative or non-finite channel or no luminance.
 struct SkyGlow @version(1) {

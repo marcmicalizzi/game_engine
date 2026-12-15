@@ -168,10 +168,11 @@ bool SkyPass::take_frame_tables(const gfx::SkyParams& block,
 
 void SkyPass::fill_glow(const FrameSky& sky, gfx::SkyGlow& out) const noexcept {
   out = gfx::SkyGlow{};
-  const scene_gen::SkyGlowModel* model = provider_.glow();
   // Off is zeros, not a zero target: a frame whose lamps are off draws the tables it drew with no
   // glow at all, byte for byte, and records no glow pass.
-  if (!active() || model == nullptr || !(sky.state.glow_on > 0.0f)) return;
+  if (!active()) return;
+  const scene_gen::SkyGlowModel* model = provider_.glow();
+  if (model == nullptr || !(sky.state.glow_on > 0.0f)) return;
   out.color = vec4(model->color, model->zenith * sky.state.glow_on);
   out.disc =
       Vec4{model->radius_km, model->uplight, model->reflectance, gfx::k_sky_min_altitude_km};

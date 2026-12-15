@@ -211,9 +211,12 @@ static_assert(sizeof(SkyFrame) == 208);
 // row of in-scattered light per elevation of the sky-view table and per elevation and slice of the
 // aerial table — the eye at the disc's centre, so the glow has no azimuth — for a unit
 // emission, and `sky_view_main` and `aerial_main` add each row times the scale that makes the
-// zenith at `k_sky_min_altitude_km` the declared value. So `SkyParams` and `sky.slang` do not change, the
-// resolve, the ray path and the path tracer are the same SPIR-V, and a sky with no glow builds the
-// tables it built, instruction for instruction.
+// zenith at `k_sky_min_altitude_km` the declared value. So `SkyParams` and `sky.slang` do not
+// change, and the resolve, the ray path and the path tracer are the same SPIR-V. The tables'
+// entry points are not (their push type and the two branches are new), so that a sky with no glow
+// builds the bytes it built is not a claim about instructions: with zeros in the push the branches
+// store what the old code stored, and the renderer's `sky_no_glow_bytes_tests.cpp` holds a frame's
+// bytes to the ones taken at the commit before the glow.
 //
 // The glow's table, float4 texels: the transfer f_ms by height first (`glow_transfer_main`, once a
 // scene, the share of isotropically scattered light the air round a point sends back to it, which

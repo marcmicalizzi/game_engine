@@ -5926,8 +5926,16 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     sb_sky.view = graph.import_buffer("sky view", sky_.sky_view, kept_stage, kept_access);
     sb_sky.aerial = graph.import_buffer("sky aerial", sky_.aerial, kept_stage, kept_access);
     sb_sky.frame = graph.import_buffer("sky frame", sky_.frame, kept_stage, kept_access);
-    // The glow's table (W350) is read only in a frame that writes its rows first.
-    if (sky_.has_glow()) sb_sky.glow = graph.import_buffer("sky glow", sky_.glow);
+    // The glow's table (W350): its rows are written in every frame that reads them, but its
+    // transfer only in the frame that builds the scene's tables, so any later frame names that
+    // write, as the three tables above do.
+    if (sky_.has_glow()) {
+      const bool built = sky_.tables_built();
+      sb_sky.glow = graph.import_buffer(
+          "sky glow", sky_.glow,
+          built ? gfx::PipelineStage::ComputeShader : gfx::PipelineStage::None,
+          built ? gfx::MemoryAccess::ShaderWrite : gfx::MemoryAccess::None);
+    }
   }
   // The term's Hi-Z (R118) starts empty — everything far, nothing hidden — on a frame whose last
   // one built none, so its first frame reads no stale pyramid.
@@ -7348,16 +7356,19 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     // four under one zone, "sky", the frame's and no view's. One small compute dispatch each. A sky
     // with a glow (W350) adds its transfer to the first frame and its rows before the view.
     if (sky_on) {
+      // `reads_back`: the pass reads what it writes (the glow's rows read its transfer).
       auto add_sky = [&](const char* name, const gfx::SkyPush* push,
                          const gfx::ComputePipeline& pipeline, u32 gx, u32 gy, gfx::RgBuffer write,
-                         gfx::RgBuffer read_a, gfx::RgBuffer read_b, gfx::RgBuffer read_c) {
+                         gfx::RgBuffer read_a, gfx::RgBuffer read_b, gfx::RgBuffer read_c,
+                         bool reads_back) {
         graph.add_pass(
             name, gfx::PassKind::Compute,
-            [&, write, read_a, read_b, read_c](gfx::PassBuilder& b) {
+            [&, write, read_a, read_b, read_c, reads_back](gfx::PassBuilder& b) {
               if (read_a.valid()) b.read(read_a, gfx::Access::ComputeRead);
               if (read_b.valid()) b.read(read_b, gfx::Access::ComputeRead);
               if (read_c.valid()) b.read(read_c, gfx::Access::ComputeRead);
-              b.write(write, gfx::Access::ComputeWrite);
+              b.write(write,
+                      reads_back ? gfx::Access::ComputeReadWrite : gfx::Access::ComputeWrite);
             },
             [&, gx, gy, push, p = &pipeline](gfx::CommandList cb, gfx::RenderGraph&) {
               timer.begin(cb, "sky");
@@ -7372,28 +7383,28 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
       if (!sky_.tables_built()) {
         add_sky("sky transmittance", &sky_push, sky_.transmittance_pipeline,
                 groups(gfx::k_sky_transmittance_width), groups(gfx::k_sky_transmittance_height),
-                sb_sky.transmittance, {}, {}, {});
+                sb_sky.transmittance, {}, {}, {}, false);
         add_sky("sky multiscatter", &sky_push, sky_.multiscatter_pipeline,
                 groups(gfx::k_sky_multiscatter_size), groups(gfx::k_sky_multiscatter_size),
-                sb_sky.multiscatter, sb_sky.transmittance, {}, {});
+                sb_sky.multiscatter, sb_sky.transmittance, {}, {}, false);
         if (sky_.has_glow())
           add_sky("sky glow transfer", &transfer_push, sky_.glow_transfer_pipeline, 1, 1,
-                  sb_sky.glow, sb_sky.transmittance, {}, {});
+                  sb_sky.glow, sb_sky.transmittance, {}, {}, false);
         sky_.set_tables_built();
       }
       if (sky_tables) {  // R284: only when their block moved (sky.h, `take_frame_tables`)
         if (sky_push.glow.table != 0)
           add_sky("sky glow", &sky_push, sky_.glow_pipeline,
                   (gfx::k_sky_glow_threads + gfx::k_sky_glow_group - 1) / gfx::k_sky_glow_group, 1,
-                  sb_sky.glow, sb_sky.transmittance, {}, {});
+                  sb_sky.glow, sb_sky.transmittance, {}, {}, true);
         add_sky("sky view", &sky_push, sky_.view_pipeline, groups(gfx::k_sky_view_width),
                 groups(gfx::k_sky_view_height), sb_sky.view, sb_sky.transmittance,
-                sb_sky.multiscatter, sb_sky.glow);
+                sb_sky.multiscatter, sb_sky.glow, false);
         add_sky("sky aerial", &sky_push, sky_.aerial_pipeline, groups(gfx::k_sky_aerial_width),
                 groups(gfx::k_sky_aerial_height), sb_sky.aerial, sb_sky.transmittance,
-                sb_sky.multiscatter, sb_sky.glow);
+                sb_sky.multiscatter, sb_sky.glow, false);
         add_sky("sky frame", &sky_push, sky_.frame_pipeline, 1, 1, sb_sky.frame, sb_sky.view,
-                sb_sky.transmittance, {});
+                sb_sky.transmittance, {}, false);
       }
     }
     // **The motion pass** (motion_pass.h; gfx.md, "Motion from the visibility buffer"; R154): one
