@@ -129,12 +129,13 @@ void SkyPass::destroy() noexcept {
   if (device_ != nullptr) {
     const gfx::Device& device = *device_;
     for (gfx::BufferResource* b : {&transmittance, &multiscatter, &sky_view, &aerial, &frame,
-                                   &star_list, &star_cells, &star_index}) {
+                                   &star_list, &star_cells, &star_index, &glow}) {
       if (b->buffer.valid()) gfx::destroy_buffer(device, *b);
       *b = gfx::BufferResource{};
     }
-    for (gfx::ComputePipeline* p : {&transmittance_pipeline, &multiscatter_pipeline, &view_pipeline,
-                                    &aerial_pipeline, &frame_pipeline}) {
+    for (gfx::ComputePipeline* p :
+         {&transmittance_pipeline, &multiscatter_pipeline, &view_pipeline, &aerial_pipeline,
+          &frame_pipeline, &glow_transfer_pipeline, &glow_pipeline}) {
       if (p->pipeline.valid()) gfx::destroy_compute_pipeline(device, *p);
       *p = gfx::ComputePipeline{};
     }
@@ -146,18 +147,34 @@ void SkyPass::destroy() noexcept {
   frame_tables_ = false;
 }
 
-bool SkyPass::take_frame_tables(const gfx::SkyParams& block) noexcept {
+bool SkyPass::take_frame_tables(const gfx::SkyParams& block, const gfx::SkyGlow& glow_in) noexcept {
   // Everything in front of the views (gfx::SkyParams): 18 rows, the eight addresses, the flags,
   // the view count, the shoulder and the pad, all explicit, so the bytes compared are the fields.
   static_assert(k_table_inputs == 368, "the block's fields in front of its views");
   // Bytes, not values: two blocks the same bit for bit are the same input to the passes, and a
   // sign of zero or a NaN that differs only records once more.
-  if (frame_tables_ && tables_built_ && std::memcmp(table_inputs_, &block, k_table_inputs) == 0) {
+  // The glow (W350) is explicit too: two rows, the table's address and a zeroed pad.
+  static_assert(sizeof(gfx::SkyGlow) == 48, "the glow's fields");
+  if (frame_tables_ && tables_built_ && std::memcmp(table_inputs_, &block, k_table_inputs) == 0 &&
+      std::memcmp(&glow_inputs_, &glow_in, sizeof(gfx::SkyGlow)) == 0) {
     return false;
   }
   std::memcpy(table_inputs_, &block, k_table_inputs);
+  std::memcpy(&glow_inputs_, &glow_in, sizeof(gfx::SkyGlow));
   frame_tables_ = true;
   return true;
+}
+
+void SkyPass::fill_glow(const FrameSky& sky, gfx::SkyGlow& out) const noexcept {
+  out = gfx::SkyGlow{};
+  const scene_gen::SkyGlowModel* model = provider_.glow();
+  // Off is zeros, not a zero target: a frame whose lamps are off draws the tables it drew with no
+  // glow at all, byte for byte, and records no glow pass.
+  if (!active() || model == nullptr || !(sky.state.glow_on > 0.0f)) return;
+  out.color = vec4(model->color, model->zenith * sky.state.glow_on);
+  out.disc =
+      Vec4{model->radius_km, model->uplight, model->reflectance, gfx::k_sky_min_altitude_km};
+  out.table = glow.address;
 }
 
 bool SkyPass::create(const gfx::Device& device, const SceneData& scene, gfx::ShaderLibrary& shaders,
@@ -203,6 +220,16 @@ bool SkyPass::create(const gfx::Device& device, const SceneData& scene, gfx::Sha
       return false;
     }
   }
+  // A sky that declares a glow (W350): its table, which the glow passes write and the view and
+  // aerial passes read. None for a sky without one, which keeps its five pipelines' work as it was.
+  if (provider_.glow() != nullptr &&
+      !gfx::create_buffer(device, k_texel * gfx::k_sky_glow_texels, k_address, false, glow,
+                          error)) {
+    for (gfx::BufferResource* b : targets) gfx::destroy_buffer(device, *b);
+    for (gfx::BufferResource* b : targets) *b = gfx::BufferResource{};
+    provider_.reset();
+    return false;
+  }
   device_ = &device;
 
   // The star table: each star's celestial direction and irradiance, and the cells that list them.
@@ -235,19 +262,37 @@ bool SkyPass::create(const gfx::Device& device, const SceneData& scene, gfx::Sha
 
   shaders.add_embedded("sky_luts", shaders::k_sky_luts_spirv, shaders::k_sky_luts_spirv_size);
   const gfx::Shader* luts = shaders.get("sky_luts", error);
+  // Every entry point declares the whole push block, the glow with it (gfx::SkyPush, W350).
+  constexpr u32 k_push = sizeof(gfx::SkyPush);
   if (luts == nullptr ||
-      !gfx::create_compute_pipeline(device, luts->module, "transmittance_main", {}, sizeof(u64),
+      !gfx::create_compute_pipeline(device, luts->module, "transmittance_main", {}, k_push,
                                     transmittance_pipeline, error) ||
-      !gfx::create_compute_pipeline(device, luts->module, "multiscatter_main", {}, sizeof(u64),
+      !gfx::create_compute_pipeline(device, luts->module, "multiscatter_main", {}, k_push,
                                     multiscatter_pipeline, error) ||
-      !gfx::create_compute_pipeline(device, luts->module, "sky_view_main", {}, sizeof(u64),
+      !gfx::create_compute_pipeline(device, luts->module, "sky_view_main", {}, k_push,
                                     view_pipeline, error) ||
-      !gfx::create_compute_pipeline(device, luts->module, "aerial_main", {}, sizeof(u64),
+      !gfx::create_compute_pipeline(device, luts->module, "aerial_main", {}, k_push,
                                     aerial_pipeline, error) ||
-      !gfx::create_compute_pipeline(device, luts->module, "sky_frame_main", {}, sizeof(u64),
+      !gfx::create_compute_pipeline(device, luts->module, "sky_frame_main", {}, k_push,
                                     frame_pipeline, error)) {
     destroy();
     return false;
+  }
+  const scene_gen::SkyGlowModel* glow_model = provider_.glow();
+  if (glow_model != nullptr &&
+      (!gfx::create_compute_pipeline(device, luts->module, "glow_transfer_main", {}, k_push,
+                                     glow_transfer_pipeline, error) ||
+       !gfx::create_compute_pipeline(device, luts->module, "glow_main", {}, k_push, glow_pipeline,
+                                     error))) {
+    destroy();
+    return false;
+  }
+  if (glow_model != nullptr) {
+    ENGINE_LOG_INFO(log_renderer, "sky glow",
+                    log::field("zenith_mcd_m2", static_cast<f64>(entry_.glow->zenith_mcd_m2)),
+                    log::field("radius_km", static_cast<f64>(glow_model->radius_km)),
+                    log::field("uplight", static_cast<f64>(glow_model->uplight)),
+                    log::field("reflectance", static_cast<f64>(glow_model->reflectance)));
   }
   if (entry_.date.has_value()) {  // a sky by place and civil time (W185): its own fields
     ENGINE_LOG_INFO(log_renderer, "sky", log::field("provider", std::string(name)),

@@ -98,6 +98,12 @@ class SkyPass {
   // addresses.
   void fill(const FrameSky& sky, const ViewSet& views, const Camera& camera,
             const ExposureRequest& exposure, gfx::SkyParams& out) const noexcept;
+  // The frame's glow (W350; renderer.md, "A city's glow"): the provider's declared glow at the
+  // frame's on-share, with the glow table's address; zeros, which every table reads as no glow, for
+  // a sky with none and a frame whose lamps are off.
+  void fill_glow(const FrameSky& sky, gfx::SkyGlow& out) const noexcept;
+  // Whether the scene's sky declares a glow, so has the glow's table and two pipelines.
+  bool has_glow() const noexcept { return provider_.glow() != nullptr; }
 
   // Whether the scene's two tables (transmittance, Psi_ms) have been built; the frame that builds
   // them says so, and `forget_frame_tables` takes it back if that frame never runs.
@@ -112,7 +118,8 @@ class SkyPass {
   // after `create` (a scene's sky made, or made again on a new device) and a frame that builds the
   // scene's two tables always record. True remembers `block` as what the tables hold from this
   // frame on, as `set_tables_built` does for the two: the caller records them in the same frame.
-  bool take_frame_tables(const gfx::SkyParams& block) noexcept;
+  // The frame's glow is one more input (W350): the same rule over its bytes.
+  bool take_frame_tables(const gfx::SkyParams& block, const gfx::SkyGlow& glow) noexcept;
   // A frame that took the tables and then never ran (its recording failed, or the queue refused
   // it) wrote none of them: the next frame records them whatever its block. The scene's two tables
   // are forgotten too (R394), since that frame may be the one that built them: nothing says which
@@ -131,12 +138,16 @@ class SkyPass {
   gfx::BufferResource star_list;
   gfx::BufferResource star_cells;
   gfx::BufferResource star_index;
-  // sky_luts.slang's five entry points.
+  // The glow's table, `gfx::k_sky_glow_texels` float4s; made only for a sky that declares a glow.
+  gfx::BufferResource glow;
+  // sky_luts.slang's seven entry points; the two glow pipelines only for a sky with a glow.
   gfx::ComputePipeline transmittance_pipeline;
   gfx::ComputePipeline multiscatter_pipeline;
   gfx::ComputePipeline view_pipeline;
   gfx::ComputePipeline aerial_pipeline;
   gfx::ComputePipeline frame_pipeline;
+  gfx::ComputePipeline glow_transfer_pipeline;
+  gfx::ComputePipeline glow_pipeline;
 
   u32 star_count() const noexcept { return star_count_; }
   const scene::Sky& entry() const noexcept { return entry_; }
@@ -152,6 +163,7 @@ class SkyPass {
   // last frame that recorded the three tables wrote them; valid once `frame_tables_` is set.
   static constexpr std::size_t k_table_inputs = offsetof(gfx::SkyParams, views);
   u8 table_inputs_[k_table_inputs] = {};
+  gfx::SkyGlow glow_inputs_{};
   bool frame_tables_ = false;
 };
 
