@@ -95,15 +95,25 @@ triangles (`near_triangles`), with every rung's (`triangles_all_rungs`) as befor
 
 ## Measured
 
-**The cook, from the cases** (`msvc-debug`, the tall sod's 1 m patch, `fit_lods` off):
-owed to the build of 2026-12-14 (filled from its run).
+**The cook, from the cases** (`msvc-debug`, the tall sod's 1 m patch, `fit_lods` off; 2026-12-14,
+22:01 to 22:15, beside other slots' builds and tests: counts, no times):
+
+| Floor | drawn wider by | near leaves | coarse blades | triangles, every rung | drawn LAI (species 1.806) | cover from above (species 0.689) |
+|---|---|---|---|---|---|---|
+| 2.5 mm (today) | 3.33 | 4,915 | 1,479 | 6,490 | 1.797 | 0.698 |
+| 5 mm | 6.67 | 2,458 | 1,416 | 3,970 | 1.799 | 0.701 |
+| 8 mm | 10.67 | 1,536 | 1,377 | 3,009 | 1.810 | 0.703 |
+
+At 5 mm the drawn leaf area is 0.4 % under the species' and the cover 0.013 over; at 8 mm 0.2 % over
+and 0.014 over. The near rung's triangles fall with the leaves (each leaf is the same strip), the
+coarse rung's hardly (its blades are a crown's summed width, already wide).
 
 **The frames are owed to the morning** (the brief of 2026-12-14: no flight at night). An
 argument-free script outside the repository flies, after the merge, `tall-sod-crown` cooked at
 2.5 mm by batch 94's binaries and at 2.5, 5 and 8 mm by batch 95's, standing at the walker's
 mark and crouched, at 3840 × 2160 under the owner's settings, interleaved, with the board's watts
-and the machine's state; and the meadow's cook with its ground raised fivefold as the dense
-fine-leaved slope, at the same floors. Until it has flown, the one measured figure is G265's on
+and the machine's state; and the meadow's cook on a ground of three times the relief (`vertical_mm_per_unit` 60 for
+20) as the dense fine-leaved slope, standing, at 2.5 and 5 mm. Until it has flown, the one measured figure is G265's on
 the same fixture: 16,384 near leaves a patch to 4,915 took the frame from 22.22 to 16.26 ms,
 nearly all of it primary rays (12.35 to 7.27 ms), the board 397 to 377 W (not quiet).
 
