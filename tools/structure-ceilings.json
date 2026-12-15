@@ -46,7 +46,7 @@
       "measure": "file-lines",
       "file": "apps/engine_view/main.cpp",
       "why": "every play feature and every flag",
-      "ceiling": 6505
+      "ceiling": 6506
     },
     {
       "id": "engine_view.run_view.lines",
@@ -62,7 +62,7 @@
       "file": "apps/engine_view/main.cpp",
       "function": "run_offscreen",
       "why": "the offscreen loop",
-      "ceiling": 1259
+      "ceiling": 1260
     },
     {
       "id": "gfx.resolve_modules",
@@ -113,7 +113,7 @@
       "id": "page:docs/subsystems/apps.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/apps.md",
-      "ceiling": 832790
+      "ceiling": 833282
     },
     {
       "id": "page:docs/subsystems/gfx.md",
@@ -131,7 +131,7 @@
       "id": "page:docs/subsystems/flora.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/flora.md",
-      "ceiling": 277468
+      "ceiling": 278063
     },
     {
       "id": "page:docs/plan/05-simulation.md",
@@ -257,7 +257,7 @@
       "id": "page:docs/experiments/README.md",
       "measure": "page-bytes",
       "file": "docs/experiments/README.md",
-      "ceiling": 126256
+      "ceiling": 127858
     },
     {
       "id": "page:docs/subsystems/water_live.md",
@@ -293,13 +293,13 @@
       "id": "page:docs/experiments/grass-sward.md",
       "measure": "page-bytes",
       "file": "docs/experiments/grass-sward.md",
-      "ceiling": 127376
+      "ceiling": 127500
     },
     {
       "id": "page:docs/subsystems/bench.md",
       "measure": "page-bytes",
       "file": "docs/subsystems/bench.md",
-      "ceiling": 105469
+      "ceiling": 108127
     }
   ],
   "rebaselines": [
@@ -8371,6 +8371,103 @@
           "id": "page:docs/experiments/grass-sward.md",
           "old": 127312,
           "new": 127376
+        }
+      ]
+    },
+    {
+      "date": "2026-12-15",
+      "by": "Marc Micalizzi",
+      "reason": "",
+      "commit": "e48e91056",
+      "folded": [
+        {
+          "name": "G298",
+          "reason": "G298: a sward's leaf floor named by its recipe, its rule, the page it is measured on and the index row",
+          "date": "2026-12-14",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/flora.md": 237,
+            "page:docs/experiments/README.md": 316
+          }
+        },
+        {
+          "name": "G299",
+          "reason": "G299 (2026-12-14): the experiments index gains the line for the new grounding and design page of crowns that stand on no lattice, and grass-sward.md and flora.md one pointer sentence each to it, where the tussock spacing is described.",
+          "date": "2026-12-14",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/flora.md": 153,
+            "page:docs/experiments/README.md": 566,
+            "page:docs/experiments/grass-sward.md": 124
+          }
+        },
+        {
+          "name": "G300",
+          "reason": "G300's grounding page: its index line in the experiments README and one pointer sentence in flora's Not yet",
+          "date": "2026-12-14",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/subsystems/flora.md": 205,
+            "page:docs/experiments/README.md": 523
+          }
+        },
+        {
+          "name": "R398",
+          "reason": "R398 (2026-12-14): the experiments index's line for the pipelines design says what the page now holds for a world that streams (the queue off the frame's thread, a region shown when its pipelines are ready, the warm and the release, section 8) and that ADR-0087 is accepted; the line had said none in play, which the rewrite replaced.",
+          "date": "2026-12-14",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "page:docs/experiments/README.md": 197
+          }
+        },
+        {
+          "name": "T373",
+          "reason": "T373: engine-view's report names its frames' window (the window loop's call changed in place; one line added in run_offscreen, for the replay's window) and the report table's row, bench's section on a window session's watts; then the review's mends said on bench.md (the tool's refusals and exit codes, relative paths, the Linux sampler, the offscreen clock read)",
+          "date": "2026-12-14",
+          "by": "Marc Micalizzi",
+          "deltas": {
+            "engine_view.main_cpp.lines": 1,
+            "engine_view.run_offscreen.lines": 1,
+            "page:docs/subsystems/apps.md": 492,
+            "page:docs/subsystems/bench.md": 2658
+          }
+        }
+      ],
+      "changes": [
+        {
+          "id": "engine_view.main_cpp.lines",
+          "old": 6505,
+          "new": 6506
+        },
+        {
+          "id": "engine_view.run_offscreen.lines",
+          "old": 1259,
+          "new": 1260
+        },
+        {
+          "id": "page:docs/subsystems/apps.md",
+          "old": 832790,
+          "new": 833282
+        },
+        {
+          "id": "page:docs/subsystems/flora.md",
+          "old": 277468,
+          "new": 278063
+        },
+        {
+          "id": "page:docs/experiments/README.md",
+          "old": 126256,
+          "new": 127858
+        },
+        {
+          "id": "page:docs/experiments/grass-sward.md",
+          "old": 127376,
+          "new": 127500
+        },
+        {
+          "id": "page:docs/subsystems/bench.md",
+          "old": 105469,
+          "new": 108127
         }
       ]
     }
