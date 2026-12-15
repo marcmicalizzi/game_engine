@@ -1917,13 +1917,17 @@ bool SceneRenderer::create_pipelines(std::string* error, bool take_early) {
             std::span<const gfx::DescriptorSetLayoutHandle>(&set_layout, 1),
             sizeof(gfx::GiStepPush),
             // R347: the one bit of the resolve's word the bounce reads, the lamps at its hits, and
-            // R389's, their webs; without them the word is unset and the pipeline is the one it
-            // was.
+            // R389's, their webs, only where the hits are lit by lamps at all (with them off the
+            // bounce reads no lamp, so the web's constant would only cost a compile); without
+            // them the word is unset and the pipeline is the one it was.
             resolve_diagnosed(resolve_specialization(scene_->has_foliage_materials(), light_cap_,
                                                      scene_->has_specular_materials(), false, false,
                                                      scene_->has_projected_materials()),
-                              resolve_diagnose_ & (gfx::k_resolve_diagnose_hit_lamps |
-                                                   gfx::k_resolve_diagnose_webs)),
+                              resolve_diagnose_ &
+                                  ((resolve_diagnose_ & gfx::k_resolve_diagnose_hit_lamps) != 0u
+                                       ? (gfx::k_resolve_diagnose_hit_lamps |
+                                          gfx::k_resolve_diagnose_webs)
+                                       : 0u)),
             pipelines_.gi_sample, error) ||
         !gfx::create_compute_pipeline(
             device, gi->module, "gi_fold_main",
