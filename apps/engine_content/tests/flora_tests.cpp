@@ -307,6 +307,13 @@ TEST_CASE("engine-content flora: a sward cook's provenance holds its cover targe
   CHECK(written("blade_cover_from_above") == doctest::Approx(ground.blade_cover).epsilon(1e-12));
   CHECK(written("target_cover_from_above") == doctest::Approx(ground.target_cover).epsilon(1e-12));
   CHECK(written("blades_m2_for_target_cover") == doctest::Approx(needed).epsilon(1e-12));
+  // G298 (docs/experiments/sward-leaf-floor.md): the leaves and triangles a patch beside the
+  // cover, and the floor they were drawn to (the engine's, for a recipe that names none).
+  CHECK(written("rendered_blades") == static_cast<f64>(report.sprays));
+  CHECK(written("near_triangles") == static_cast<f64>(levels.leaf_index_end / 3));
+  CHECK(written("leaf_floor_m") == doctest::Approx(flora::k_sward_leaf_floor_m).epsilon(1e-12));
+  CHECK(written("drawn_width_scale") ==
+        doctest::Approx(flora::sward_drawn_width_scale(file.sward)).epsilon(1e-12));
 }
 
 #else
