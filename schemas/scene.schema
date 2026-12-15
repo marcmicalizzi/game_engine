@@ -1707,7 +1707,10 @@ struct Lamp @version(3) @additive(2, 3) {
   /// down) and `c0_axis` its C0 plane. With a profile, `intensity` and the cone are not read and
   /// are refused unless left at their defaults: the web is both. Empty: the lamp as before.
   profile: string @since(3)
-  /// The web's C0 direction ("along the street"), any length, perpendicular to `direction` within
+  /// The luminaire's length: the direction of LM-63's C0 (its horizontal 0°), for a road head the
+  /// way it faces across the road. An EULUMDAT file's C0 lies on the short axis and is turned a
+  /// quarter onto this one as the web is read (assets.md, "Photometric webs"), so the field means
+  /// the same whichever format the profile is. Any length, perpendicular to `direction` within
   /// a degree (then made exactly so); in the world on a scene's `lamps`, in the prop's frame on a
   /// prop's, turned with each placed instance. Absent (all zero): the world's +x made
   /// perpendicular to the nadir (+z where the nadir is along x). Read only with a `profile`.

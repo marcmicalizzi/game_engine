@@ -42,7 +42,11 @@ or opened**: every figure for a fixture below is derived here or is the Toronto 
 | A secondary guide on IES files (lighting.exchange) and an ANSI webstore listing | **Secondary** (a search engine's account); the standard itself, ANSI/IES LM-63-19, **not read** (sold by IES; the 2002 preview is a PDF) | — | Width is across the opening in the 90–270 plane, length in the 0–180 plane; **a negative width names a circular opening**; LM-63-19 is the fifth and stated last revision, TM-33 (XML) its successor. Nothing taken as a rule: the engine names a lamp's shape itself (below) |
 | AGi32 Photometric Toolbox help, "EULUMDAT file format" | Through the fetch tool, whole | Page states none | Cites Stockmar's proposal (*Licht '90*, 1990) and EULUMDAT/2 (CIBSE 1998). Fields in order: type `Ityp` (0 point no symmetry, 1 symmetric about the vertical axis, 2 linear, 3 point other), symmetry `Isym` (0 none, 1 vertical axis, 2 the C0–C180 plane, 3 the C90–C270 plane, 4 both), `Mc` C-planes over 0–360 (usually 24 interior, 36 road), `Dc` their spacing (0 uneven), `Ng` and `Dg` the γ angles; luminaire and **luminous area** length (or diameter) and width (**0 for circular**), the luminous area's heights at C0, C90, C180, C270, in mm; downward flux fraction, light output ratio, a conversion factor, the tilt during measurement; lamp sets (a **negative count for absolute photometry**, total flux, colour, CRI, watts); direct ratios; the C angles; the γ angles; **intensities in cd/klm**. Which C-planes each `Isym` stores: not stated |
 | Wikipedia, "EULUMDAT" | Through the fetch tool, whole | CC BY-SA 4.0 (footer read); nothing copied | Stockmar (Light Consult, Berlin), 1990, as Europe's counterpart to LM-63; no DIN, EN or CIE standing |
-| Wikipedia (German), "EULUMDAT" | Through the fetch tool, whole, 2026-12-14 (R389) | CC BY-SA 4.0 (footer read); the layout taken, no text | The thirty fields one a line in order, the lamp sets' six lines each, and which planes each symmetry indicator stores (`Mc1` and `Mc2` for `Isym` 0 to 4, Isym 3's run wrapping past `Mc` from C270 to C90): the rule `parse_eulumdat` follows. It does not say in which order the intensities run (assumed a plane at a time, γ ascending) nor how several lamp sets are laid out (assumed set after set) |
+| Wikipedia (German), "EULUMDAT" | Through the fetch tool, whole, 2026-12-14 (R389) | CC BY-SA 4.0 (footer read); the layout taken, no text | The thirty fields one a line in order, the lamp-set lines 26a to 26f each `n` values wide as AGi32's table gives them (so the sets come field by field), and which planes each symmetry indicator stores (`Mc1` and `Mc2` for `Isym` 0 to 4, Isym 3's run wrapping past `Mc` from C270 to C90): the rule `parse_eulumdat` follows. It does not say in which order the intensities run (assumed a plane at a time, γ ascending) |
+| AGi32 Photometric Toolbox help, "EULUMDAT file format", read again 2026-12-14 (R389) | Through the fetch tool, whole | Page states none | Lines 26a to 26f sized `n × 4`, `n × 24`, `n × 12`, `n × 16`, `n × 6`, `n × 8`: each field's `n` values together, every set's count before any set's type. Nothing on which axis C0 lies on, the direction C turns, or the intensities' order beyond the size `(Mc2 − Mc1 + 1) × Ng × 6` |
+| Autodesk AutoCAD 2023 help, "About IES Standard File Format" | Through the fetch tool, whole, 2026-12-14 (R389) | Autodesk's; nothing copied | Horizontal angle 0 "is oriented parallel to the length of the luminaire"; the values a horizontal angle at a time, vertical angles ascending. Nothing on the direction horizontal angles turn |
+| schorsch.com, "Help – Online Converter for Luminaire Data Files" (lumconv) | Through the fetch tool, whole, 2026-12-14 (R389) | The site's; nothing copied | EULUMDAT's C0 plane lies along the luminaire's short axis and IESNA's along its long one; the converter turns every file onto the long axis. No angle or sign for the turn, nothing on the direction C turns |
+| AGi32 help, "Photometric File Type C – Concepts" | Through the fetch tool, whole, 2026-12-14 (R389) | © Lighting Analysts | A road head's street side is 270° to 90°, its house side 90° to 270°, "this assumes counterclockwise rotation", with no viewpoint named. Nothing on which axis 0° lies on |
 | Paul Bourke's pages on lighting file formats | Through the fetch tool, 2026-12-14 (R389) | — | No EULUMDAT layout on the page read; nothing taken |
 | A Rust crate that reads both formats (`eulumdat`, docs.rs) | **Its licence read: AGPL-3.0-or-later**; its code **not read** | Excluded by [ADR-0014](../adr/0014-apache-2-license-and-dependency-policy.md) | Nothing taken; it is the crate R239 met |
 | Filament, "Physically Based Rendering in Filament", §5.2.3 "Photometric lights" and §5.2.4 | Through the fetch tool, the part from character 100,000 to 200,000 | Page states none here | A profile is a **1D** texture of the mean over horizontal angles at each vertical angle, indexed by `acos(l·axis)/π`, **horizontal asymmetry dropped** ("most measured lights are … mostly symmetric"), normalised by its maximum, and as a mask scaled by the wanted intensity over the profile's integral (Monte Carlo over the sphere); punctual lights only. §5.2.4, area lights, is a placeholder |
@@ -62,12 +66,28 @@ or opened**: every figure for a fixture below is derived here or is the Toronto 
 **The web.** Both formats are a table of **luminous intensity (candela) over two angles** about
 the luminaire: a **vertical angle γ from the nadir** (0° straight down, 180° straight up) and a
 **horizontal angle C round the vertical axis** (the C-γ system: C0 is the luminaire's reference
-direction, in a road head conventionally along the road, C90 across it). LM-63 calls its planes
+direction, and the two formats do not put it on the same axis: below). LM-63 calls its planes
 horizontal angles and its photometric type C the same system; types A and B (a horizontal or a
 tilted polar axis, for floodlights) exist and are not read here. **A lamp with a web is a point
 light whose intensity is the table's at the direction to the receiver**: everything the resolve
 does with a point lamp (falloff, shadow ray, cap, faint test, grid) stays, and the cone's term is
 replaced by a lookup.
+
+**Where C0 lies.** LM-63's horizontal 0° lies along the luminaire's length (Autodesk's help);
+EULUMDAT's C0 plane along its short axis, LM-63's along its long one (the lumconv help, which turns
+every file onto the long axis). For a road head, whose length reaches from the pole over the road,
+LM-63's C0 is across the road — AGi32 puts the street side at 270° to 90°, centred on 0° — and
+EULUMDAT's along it. So the engine keeps one meaning: a lamp's `c0_axis` is the luminaire's length,
+LM-63's C0, and an EULUMDAT web is read a quarter turn on, its C90 onto C0 (as R389 built it,
+2026-12-14: [assets](../subsystems/assets.md#photometric-webs)). Which end of the length LM-63's C0
+is, no page read says; for EULUMDAT's `Isym` 0 and 3 that end turns the luminaire's front to its
+back, and those files are refused by name until a definition settles it.
+
+**Which way C turns.** No page read states it: AGi32's "this assumes counterclockwise rotation"
+names no viewpoint, and a lecture found in a search's summary (not opened) says LM-35's figures draw
+it both ways. The engine's convention is C90 = C0 × nadir, counter-clockwise seen from behind the
+luminaire looking along its nadir; the image, the CPU reference and the shader hold it alike, and the
+first maker's asymmetric file read against its own polar plot confirms it or turns it.
 
 **Units.** LM-63's values are candela times the multiplier (and the ballast factor, which a maker
 sets to scale a measured lamp to a ballast's), for the rated lamp lumens the file names, or
@@ -236,10 +256,11 @@ drop lens) is taken as its face; a box is a later question.
 
 ## The engine's side
 
-**Where it enters the lamp.** `engine.scene.Lamp` (version 2 today; R333 proposes 3 for a tube):
-the next version, additive, gains **`profile`** (a path to a `.ies` or `.ldt` beside the scene's
-file; a lamp with none is what it was, to the byte), **`c0_axis`** (the web's C0 direction, "along
-the street", any length; `direction` becomes the web's nadir, γ = 0), and **`opening`** (absent: a
+**Where it enters the lamp.** `engine.scene.Lamp` (version 2 when this was written; R389 made it 3,
+with `profile`, `c0_axis` and `flux_lm`, so R333's tube takes the next): the next version, additive,
+gains **`profile`** (a path to a `.ies` or `.ldt` beside the scene's
+file; a lamp with none is what it was, to the byte), **`c0_axis`** (the luminaire's length, LM-63's
+C0: "Where C0 lies", above; any length; `direction` becomes the web's nadir, γ = 0), and **`opening`** (absent: a
 point; `{ "rect": [length_m, width_m] }` with its length along `c0_axis`; `{ "disc": diameter_m }`).
 With a profile, `intensity` is refused and **`flux_lm`** may scale the web to a flux (the web's own
 candela otherwise); a profile with a cone is refused (the web is the cone), as is a `c0_axis` not
@@ -277,12 +298,16 @@ plus its half-diagonal** about its centre, its window taken on the distance to t
 point, zero outside that sphere — so neither form of the grid's builder changes, and a tighter box
 is a later refinement against whichever form `main` then has.
 
-**As R389 wrote it (2026-12-14, not yet compiled or run), two departures from this paragraph**:
+**As R389 wrote it (2026-12-14, not yet compiled or run), the C0 axis is not in `spot.xy`**: it
+travels as its angle round the nadir, 16 bits in `spot.w`'s high half beside the image's slot in
+the low half (`gfx::web_light_word`), so `spot.xy` keeps a cone that bounds the web, which a
+pipeline made without the web's constant reads; [renderer](../subsystems/renderer.md#a-lamps-photometric-web)
+has why. **And two departures from the paragraph below**:
 the γ axis has **129 rows**, so that every step is exact in binary and 90° and both poles are
 rows — a full cut-off's horizontal a node rather than a blend of the light below it and the dark
 above — and the image is **filtered by hand**, four texel loads and f32 weights, so a node is read
 exactly and no sampler's few bits of fraction move an edge; the texels are R32 floats holding the
-halves' values (64 KiB a fixture). [assets](../subsystems/assets.md#photometric-webs) and
+halves' values (66,048 bytes a fixture, the halves 33,024). [assets](../subsystems/assets.md#photometric-webs) and
 [renderer](../subsystems/renderer.md#a-lamps-photometric-web) have the rest.
 
 **The web's image.** Resampled at the load into **128 × 128 halves, γ from 0 to 180° and C from 0

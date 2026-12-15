@@ -1,10 +1,11 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R389",
-  "reason": "R389 adds the renderer page's section on a lamp's photometric web: how the light carries it, where it is read, why a scene without one keeps its pipelines, and its cases",
+  "reason": "R389's photometric web: renderer.md's section gains the C direction, the cost still to measure and the eighth specialization slot; gfx.md's constant list names 283 and 389 and says the eight slots are used",
   "date": "2026-12-14",
   "by": "Marc Micalizzi",
   "deltas": {
-    "page:docs/subsystems/renderer.md": 4711
+    "page:docs/subsystems/renderer.md": 6929,
+    "page:docs/subsystems/gfx.md": 400
   }
 }
