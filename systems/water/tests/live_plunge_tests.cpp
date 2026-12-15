@@ -95,8 +95,8 @@ TEST_CASE("water: a fall whose disc reaches a live grid body is that body's plun
   std::string error;
   // The grid's level 1.5 m: the depth map's reference, which any level within its range draws the
   // same water from (water.md, "A body drawn from the live state"), 1.2 m over the foot. The rule
-  // before W360 read it as the water's level and refused the fall (`k_plunge_level_m`, a metre), and
-  // its texel test met no texel 0.5 m outside the grid: this case is red with the old records.
+  // before W360 read it as the water's level and refused the fall (`k_plunge_level_m`, a metre),
+  // and its texel test met no texel 0.5 m outside the grid: this case is red with the old records.
   SceneDesc desc;
   REQUIRE_MESSAGE(read_text(tmp, plunge_scene("1.5", 0.0, ""), desc, error), error);
   const u32 grid = body_mesh(desc, true);
@@ -126,8 +126,8 @@ TEST_CASE("water: a fall whose disc reaches a live grid body is that body's plun
 
 // **A still pool keeps its plunge whatever the block's order.** A host that draws the start pool
 // baked (engine-host, a baked tier, a run whose live domain is refused) has both the pool and the
-// grid; the fall lands in the pool (its foot over the pool's water at the pool's level) and its disc
-// reaches the grid too. The pool is listed after the grid, so the body loop's first body in
+// grid; the fall lands in the pool (its foot over the pool's water at the pool's level) and its
+// disc reaches the grid too. The pool is listed after the grid, so the body loop's first body in
 // instance order was the grid: before the still bodies were asked first, the grid took the fall
 // and the pool drew none.
 TEST_CASE("water: a fall into a still pool stays the pool's when a grid body is listed first") {
@@ -207,12 +207,12 @@ void shoot(const gfx::Device& device, const test::TempDir& tmp, f32 depth_m, boo
       gfx::BufferUsage::Storage | gfx::BufferUsage::ShaderDeviceAddress;
   gfx::BufferResource state_buffer;
   gfx::BufferResource bed_buffer;
-  REQUIRE_MESSAGE(gfx::upload_buffer(device, h.data(), h.size() * sizeof(f32), k_usage,
-                                     state_buffer, &error),
-                  error);
-  REQUIRE_MESSAGE(gfx::upload_buffer(device, bed.data(), bed.size() * sizeof(f32), k_usage,
-                                     bed_buffer, &error),
-                  error);
+  REQUIRE_MESSAGE(
+      gfx::upload_buffer(device, h.data(), h.size() * sizeof(f32), k_usage, state_buffer, &error),
+      error);
+  REQUIRE_MESSAGE(
+      gfx::upload_buffer(device, bed.data(), bed.size() * sizeof(f32), k_usage, bed_buffer, &error),
+      error);
   bool ok = false;
   {
     GpuScene scene;

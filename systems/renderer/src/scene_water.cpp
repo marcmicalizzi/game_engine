@@ -387,14 +387,14 @@ scene::WaterBody channel_body(const scene::WaterChannel& channel) {
 // the body's depth map under it holds water — and within a metre of the body's level lands in it,
 // and the body draws its white water (`SceneWater::plunges`).
 //
-// **A body drawn from a live state** (W360; docs/experiments/live-water-start-body.md, "The plunge")
-// has no level and no water of its own at load: its depth map holds the ground at the level it was
-// written with, and the water is the state's, which moves. So a grid body takes a fall no still
-// body took whose disc reaches its drawn rectangle, with no level test and no texel test (a host
-// that draws the start pool baked has the pool and its grid both, and the pool keeps its plunge
-// however the block orders them), and the resolve's live arm
-// draws the disc only where the state holds water at the pixel. Its foot stands on the domain's
-// edge or just outside it, since a channel drawn inside a live domain is refused at the load.
+// **A body drawn from a live state** (W360; docs/experiments/live-water-start-body.md, "The
+// plunge") has no level and no water of its own at load: its depth map holds the ground at the
+// level it was written with, and the water is the state's, which moves. So a grid body takes a fall
+// no still body took whose disc reaches its drawn rectangle, with no level test and no texel test
+// (a host that draws the start pool baked has the pool and its grid both, and the pool keeps its
+// plunge however the block orders them), and the resolve's live arm draws the disc only where the
+// state holds water at the pixel. Its foot stands on the domain's edge or just outside it, since a
+// channel drawn inside a live domain is refused at the load.
 constexpr f64 k_plunge_level_m = 1.0;
 constexpr f64 k_plunge_radius_share = 0.25;  // the disc's radius: the fall's height over four
 constexpr f64 k_plunge_radius_min_m = 1.0;
