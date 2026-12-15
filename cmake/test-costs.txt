@@ -226,6 +226,7 @@ renderer streaming_tests.cpp 23  # b94-msvc-debug
 renderer projected_material_tests.cpp 22  # b94-msvc-debug
 renderer trail_field_tests.cpp 21  # b94-msvc-debug
 renderer lamp_tests.cpp 20  # b94-msvc-debug
+renderer lamp_web_tests.cpp 30  # R389 estimate, 2026-12-14: written, not run; the build measures it
 renderer surface_transmit_tests.cpp 19  # b94-msvc-debug
 renderer ground_detail_tests.cpp 15  # b94-msvc-debug
 renderer tail_budget_tests.cpp 15  # b94-msvc-debug
