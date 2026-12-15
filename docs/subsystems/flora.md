@@ -2679,6 +2679,7 @@ threshold that knows a strip's width — not more tuning of the solver.
   `herb/leaf` and `herb/flower` have no sets yet ([content/materials/README.md](../../content/materials/README.md)
   says what each must be); a pinna, a blade and a petal want an alpha mask (R65) to lose their
   polygon's outline.
+- **A species' leaf sets made by the engine** (G300): designed for the wetland's eight, the later stages shrubs, ferns, the meadow and the trees ([wetland leaf sets](../experiments/wetland-leaf-sets.md)).
 - **The understory's placement** (G77): ferns under the canopy and grass in its gaps is a density
   field from the trees' light, which the scatter generator does not compute yet; the understory
   scene places by hand where its rules cannot.
