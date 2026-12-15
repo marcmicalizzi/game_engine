@@ -430,7 +430,7 @@ void web_on_the_floor(ShadowMode shadows, const char* name) {
   REQUIRE(write_floor(dir, 8.0f, 8.0f, floor_gltf));
   LampWeb web;
   REQUIRE(make_web(dir, ies_text(90.0, 5.0, 180.0, 15.0, street_head), web));
-  FireDesc lamp = head_at(0.0, 3.0f, web, 0.04f);  // a peak of about 20 in the stand-in's units
+  FireDesc lamp = head_at(0.0, 3.0f, web, 0.04f);  // a peak of about 6 in the stand-in's units
   lamp.reach_m = 12.0f;
   WebRig lit, dark;
   if (!lit.build(device, floor_gltf, shadows, std::span<const FireDesc>(&lamp, 1),
@@ -518,7 +518,9 @@ TEST_CASE("lamp web: a street of poles under a head thrown along it, beside R239
   FireDesc heads[3];
   FireDesc cones[3];
   for (u32 k = 0; k < 3; ++k) {
-    heads[k] = head_at(-35.0 + 35.0 * k, 8.0f, web, 1.0f);
+    // A hundred times the file's candela: the middle span's least light then stands well above
+    // the stand-in sun's, which the dark rig takes away again in halves (2^-11 of the sun's).
+    heads[k] = head_at(-35.0 + 35.0 * k, 8.0f, web, 100.0f);
     cones[k] = heads[k];
     cones[k].web = 0u;
     cones[k].cos_inner = 1.0f;
@@ -550,8 +552,8 @@ TEST_CASE("lamp web: a street of poles under a head thrown along it, beside R239
     CapturedFrame a, b;
     REQUIRE_MESSAGE(lit.renderer.capture(frame, channels, a, &lit.error), lit.error);
     REQUIRE_MESSAGE(dark.renderer.capture(frame, channels, b, &dark.error), dark.error);
-    for (u32 py = 1; py < k_height; py += 2) {
-      for (u32 px = 1; px < k_width; px += 2) {
+    for (u32 py = 0; py < k_height; ++py) {
+      for (u32 px = 0; px < k_width; ++px) {
         brdf_ref::Dvec3 p, view;
         if (!floor_point(eye, px, py, p, view)) continue;
         if (std::fabs(p.x) > 35.0 || std::fabs(p.z) > 4.0) continue;
@@ -575,7 +577,7 @@ TEST_CASE("lamp web: a street of poles under a head thrown along it, beside R239
     return;
   }
   REQUIRE(fly(std::span<const FireDesc>(cones, 3), true, coned));
-  REQUIRE(webbed.n > 2000);
+  REQUIRE(webbed.n > 1500);  // about 180 by 19 pixels of the street's middle span
   REQUIRE(webbed.min > 0.0);
   REQUIRE(coned.min > 0.0);
   const f64 ratio = webbed.avg / webbed.min;
