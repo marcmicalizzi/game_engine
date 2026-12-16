@@ -369,6 +369,22 @@ each: the resolve's median on a fixture of webs and of shapes at 4K, interleaved
 binary, the watts beside it; `ENGINE_PIPELINE_STATISTICS=1` for the registers; the frame record's
 `light_cap_pixels` for the rays.
 
+## What the cases measured
+
+R389's cases (`systems/renderer/tests/lamp_web_tests.cpp`), on the RTX 5090 in msvc-debug on
+2026-12-16, the lock shared with two other agents' runs, so the seconds are not costs:
+
+| Case | Measured |
+|---|---|
+| The reference's lopsided head, 60 degrees out | 0.8649 of the peak on its raised side (+x), 0.2666 on the other three: 3.24 times |
+| The floor under traced shadows | 3,306 pixels held to the reference (1,432 on the raised side), the worst at 0.120 of R86's allowance |
+| The floor under the cascaded maps | the same 3,306 and 1,432, the worst at 0.120 |
+| The street, its middle span under the web | average 11.4697 against the CPU meter's 11.4739 (0.04 %); average over least 3.1705 against 3.1704 |
+| The street under R239's 70-degree cone at the same peak | average 7.8266; average over least 160.3 |
+
+Not yet run: the same cases on a card with no ray queries (the titanxp profile), and the costs
+above, which a flight measures (the webbed lantern-street against the plain one at 4K).
+
 ## The stages
 
 - **R389 — a lamp's photometric web.** The reader of LM-63 (1995 to 2019 headers; TILT=NONE, and
