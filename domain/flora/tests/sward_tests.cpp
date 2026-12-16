@@ -1189,7 +1189,8 @@ TEST_CASE("sward: a patch tips onto the slope, capped, and a cap of zero keeps i
   }
 }
 
-// ---- G301: a patch's base on ground steeper than its cap (docs/experiments/sward-on-steep-slopes.md)
+// ---- G301: a patch's base on ground steeper than its cap
+// (docs/experiments/sward-on-steep-slopes.md)
 namespace {
 constexpr f64 k_tan15 = 0.2679491924311227;
 constexpr f64 k_tan30 = 0.5773502691896257;

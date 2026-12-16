@@ -153,9 +153,15 @@ WorldPos instance_translation(const SceneInstance& source, const Mat4& fit) noex
 // `(|l| + sqrt(|l|^2 + 4)) / 2` (the bound `still_lean_record` takes for its own shear) and the
 // uniform-scale bit cleared, so the cull's spheres hold the sheared form and no cone is tested.
 // With no lift it is `set_instance_placement`'s call, to the bit. What every place an instance
-// record is made from a `SceneInstance` calls: the load, the tail and a move.
+// record is made from a `SceneInstance` calls: the load, the tail, a move and the host's moved
+// records (`render.*`).
 void place_scene_instance(gfx::InstanceDesc& out, const SceneInstance& source,
                           const Mat4& fit) noexcept;
+// The linear part and the translation `place_scene_instance` places the record by: transform
+// times fit and `instance_translation`, sheared and raised by the lift when there is one. For a
+// reader that needs the drawn placement without a record (the editor's selection box).
+void lifted_placement(const SceneInstance& source, const Mat4& fit, Mat4& linear,
+                      WorldPos& at) noexcept;
 
 struct TerrainDesc;
 struct SourceMesh;

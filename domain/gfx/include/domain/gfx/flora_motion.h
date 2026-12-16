@@ -192,7 +192,7 @@ inline bool field_rests(const InstanceDesc& instance, Vec3 from_eye,
   return true;
 }
 
-// ---- a patch lifted onto ground past its tilt cap (G301; docs/experiments/sward-on-steep-slopes.md)
+// ---- a patch lifted onto ground past its tilt cap (G301; experiments/sward-on-steep-slopes.md)
 //
 // **The record shears the patch; the pool stands each blade back up.** A sward patch on ground
 // steeper than its tilt cap is placed turned by the cap and then sheared vertically by the rest of
@@ -214,8 +214,9 @@ inline bool field_rests(const InstanceDesc& instance, Vec3 from_eye,
 // `s R`'s: `u = (row2 x row0) / s^2` and `h = row1 / s - u`. The bit that says so is the 3x3's
 // shape, not a flag (every bit of `InstanceDesc::flags` is taken): an instance whose uniform-scale
 // bit is clear, whose rows 0 and 2 are orthogonal and of one length to a part in 10^4, and whose
-// row 1 over `s` has a unit component along `u` (to 10^-3); a non-uniform scale or a mirror fails
-// the last. deform.slang's `field_lift`, `field_lift_position` and `field_lift_normal`, operation for
+// rise `h` is across `u` to a part in 10^3 of its own length; a mirror fails the last, and so does
+// a turn stretched along its up, whose `h` lies along `u`. deform.slang's `field_lift`,
+// `field_lift_position` and `field_lift_normal`, operation for
 // operation.
 //
 // The least rise it acts on, squared: 1e-7, a lift of 3.2e-4 (under three of the lift's words,
@@ -243,7 +244,8 @@ inline FieldLift field_lift(const InstanceDesc& instance) noexcept {
   const f32 s = std::sqrt(s2);
   const Vec3 u = cross(r2, r0) * (1.0f / s2);
   const Vec3 h = r1 * (1.0f / s) - u;
-  if (!(std::fabs(dot(h, u)) <= 1.0e-3f) || !(dot(h, h) > k_field_lift_min2)) return result;
+  const f32 across = dot(h, u);
+  if (!(across * across <= 1.0e-6f * dot(h, h)) || !(dot(h, h) > k_field_lift_min2)) return result;
   result.on = true;
   result.up = u;
   result.rise = h;

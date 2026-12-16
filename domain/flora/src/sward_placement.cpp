@@ -485,7 +485,8 @@ f64 unit_of(u64 random, u64 stream) {
 // each side (the scale the patch covers), so a patch follows the ground it stands on and not a
 // bump a few millimetres wide. The tip is about the axis up x normal, so it leans downhill.
 //
-// **Past the cap the base still meets the ground** (G301; docs/experiments/sward-on-steep-slopes.md):
+// **Past the cap the base still meets the ground** (G301;
+// docs/experiments/sward-on-steep-slopes.md):
 // with `lift` named, a slope steeper than the cap writes the rest of the ground's gradient there,
 // `(|g| - tan cap)` along the gradient, which the host draws as a vertical shear after the turn, so
 // the patch's base lies on the ground's plane while its blades lean by the cap and no further (the

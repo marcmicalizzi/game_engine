@@ -690,7 +690,8 @@ float2 trail_lean(FloraFieldFrame field, float3 root) {
 // ---- a patch lifted onto ground past its tilt cap (G301; gfx/flora_motion.h, `field_lift`, the
 // CPU mirror operation for operation; docs/experiments/sward-on-steep-slopes.md). The record is
 // `s W R`, a vertical shear of a turn, so its roots lie on the ground; a posed blade is written as
-// `s R` alone would draw it on its sheared root: p = v - u (h . (v - root)) f, n' = n + h (u . n) f.
+// `s R` alone would draw it on its sheared root:
+// p = v - u (h . (v - root)) f, n' = n + h (u . n) f.
 // Read from the rows alone; an instance that is not of that shape is not lifted.
 struct FieldLift {
   bool on;
@@ -720,7 +721,8 @@ FieldLift field_lift(InstanceDesc instance) {
   const float3 u = cross(r2, r0) * (1.0 / s2);
   const float3 h = r1 * (1.0 / s) - u;
   // The least rise, squared: gfx::k_field_lift_min2.
-  if (!(abs(dot(h, u)) <= 1.0e-3) || !(dot(h, h) > 1.0e-7)) return result;
+  const float across = dot(h, u);
+  if (!(across * across <= 1.0e-6 * dot(h, h)) || !(dot(h, h) > 1.0e-7)) return result;
   result.on = true;
   result.up = u;
   result.rise = h;

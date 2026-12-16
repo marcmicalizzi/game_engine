@@ -178,9 +178,10 @@ bool Viewport::instance_box(u32 instance, WorldPos corners[8]) const noexcept {
   const Mat4& fit = data_.mesh_fit[source.mesh];
   // Placed as `load_scene` places it: the linear part of transform-then-fit about the instance's
   // translation, which is the origin plus the fit's own offset carried through (scene.h,
-  // `instance_translation`).
-  const Mat4 linear = mat4_from_transform(source.transform) * fit;
-  const WorldPos at = renderer::instance_translation(source, fit);
+  // `instance_translation`), and sheared by a sward patch's lift (G301, `lifted_placement`).
+  Mat4 linear;
+  WorldPos at;
+  renderer::lifted_placement(source, fit, linear, at);
   const Vec3 lo = mesh_lo_[source.mesh];
   const Vec3 hi = mesh_hi_[source.mesh];
   for (u32 c = 0; c < 8; ++c) {

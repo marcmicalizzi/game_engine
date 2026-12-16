@@ -21,11 +21,21 @@ summary, the paper not opened). For grasses the shoot's version is the tiller an
 from the direction opposite gravity (Roychoudhry and Kepinski 2015, *Current Opinion in Plant
 Biology*, doi 10.1016/j.pbi.2014.12.004, a review of branch angle control; its definitions as
 search results quote them, the text itself not readable here). The organ that keeps the angle in
-a grass is the pulvinus at the base of the leaf sheath: a stem laid horizontal bends back up at
-the node within the hour and by some 40 to 50 degrees over two days (oat, Dayanandan and Kaufman
-1984; Chang and Kaufman 2000; both read only as search summaries, the papers not opened, so no
-number of theirs is pinned here). On a slope the sod follows the ground, because the roots and
-the tiller bases are in it, and the shoots above it turn back toward the vertical.
+a grass is the pulvinus at the base of the leaf sheath, which bends a stem laid over back up at
+the node (oat, Dayanandan and Kaufman 1984; Chang and Kaufman 2000; both read only as search
+summaries, the papers not opened, and no figure of theirs is used: their timings and angles are
+unverified here). On a slope the sod follows the ground, because the roots and the tiller bases
+are in it, and the shoots above it turn back toward the vertical.
+
+**How far a tiller leans is open.** A published tiller angle in degrees for the meadow's grasses
+was looked for (2026-12-15, a handful of searches) and not found: the forage grasses' descriptor
+scores growth habit as the mean tiller angle from the vertical on an ordinal 1 to 9 scale, not in
+degrees, and studies of ryegrass shoot zenith angles report that tillers stand more erect at high
+plant density without a figure in what could be read. The nearest figure found is rice's, a
+maximum tiller angle near 10 degrees at heading in one cultivar (a search summary of a mutant
+study; the paper not opened, and rice is no meadow species), so it is not pinned either. The cap's
+default of 15 stays main's, unsourced; a measured tiller angle for the meadow's species would set
+it, and is the open item.
 
 **Canopy models of sloping ground say the same.** The turbid-medium canopy models extended to
 sloping terrain keep the stand vertical (Combal et al. 2000, as cited by Li et al. 2026), and the
@@ -68,8 +78,8 @@ each blade as `s R` alone would draw it on its sheared root (below), so near bla
 and are not stretched. Past it the record is drawn sheared by the residual, which is the smaller
 shear: a leaf leaning 30 degrees uphill reads about 19 % longer at 35 degrees and 42 % at 50, a
 downhill one about 18 % and 36 % shorter (taken from the vertical, the cap's 15 degree tip left
-out), from 120 m on, where a 0.3 m leaf is some ten pixels tall at 4K and
-under a centimetre wide (below a pixel). The bound on the record's scale is the residual shear's
+out), from 120 m on, where a 0.3 m leaf is about five pixels tall at 4K at the renderer's 55
+degree vertical field of view (a pixel is 5.8 cm there) and about a centimetre wide (below a pixel). The bound on the record's scale is the residual shear's
 norm, `(|l| + sqrt(|l|^2 + 4)) / 2`: 1.24 at 35 degrees, 1.56 at 50.
 
 ## The stand-up, exactly
@@ -112,12 +122,12 @@ inverse, which would tilt it by the slope and weaken the bend by up to `cos a`.
   bare ground than a 15 degree slope does. The tiller density per area of slope is the plan's
   times `cos a`: a 50 degree bank holds 64 % of the level's leaves per square metre of its
   surface. A density per area of slope is not this row's.
-- **The 8 mm leaf.** Near, exactly the level's leaf turned by the cap. Far, widened across the
-  gradient by the residual shear: 8.7 mm at 35 degrees and 10.9 mm at 50, at a range where it is
-  under a pixel.
-- **The cull.** The sphere is padded by `|l|` times the scene's longest blade, which is how far
-  the stand-up moves a vertex from where the record puts it, and the scale bound by the shear's
-  norm; a lifted instance is not of uniform scale, so the cone test skips it. All three only on
+- **The 8 mm leaf.** Near, exactly the level's leaf turned by the cap. Far, a width along the
+  gradient is drawn through the cap's turn and the residual shear together, `8 cos 15 / cos a`:
+  9.4 mm at 35 degrees and 12.0 mm at 50, at a range where a pixel is 5.8 cm.
+- **The cull.** The sphere is padded by the sway's bound **plus** `|l|` times the mesh's longest
+  blade, which is how far the stand-up moves a vertex after the wind has turned it (a sum, not a
+  max: the two moves add; `field_slot_padding`), and the scale bound by the shear's norm; a lifted instance is not of uniform scale, so the cone test skips it. All three only on
   ground past the cap; level ground and every slope under it pay nothing.
 
 ## The cap
@@ -148,12 +158,17 @@ every picture of one.
 - `gfx: the pool stands a lifted blade back up whole on its root, and nothing else`: the CPU
   mirror at scale 1 and 2, the blade drawn as the turn alone to 0.1 mm where the sheared one is
   4 cm off, the normal through the cofactors the rest normal turned, a share of 0 the vertex's
-  bits, and a turn with no lift, a non-uniform scale and a mirror refused.
+  bits, and a turn with no lift, a non-uniform scale, a mirror and a turn stretched along its up
+  refused.
+- `renderer: a lifted field slot pads by the sway plus the stand-up, and every record lifts`: the
+  longest blade from the mesh, the padding the sway's bound plus the stand-up's reach (0.156 m on
+  a 35 degree bank with 0.36 m blades), no lift the sway's max to the bit, and `place_instance`'s
+  record the lifted one.
 
 ## The cost, to be measured
 
 The pool pass runs `field_lift` once a vertex of every field instance: one bit test where it is
-not lifted, some forty multiplies, a `field_fade` and two square roots where it is. The cull pads
+of uniform scale (every unlifted sward patch), some forty multiplies, a `field_fade` and two square roots where it is. The cull pads
 a lifted instance's spheres. The frame is measured by a pair on the meadow's ground at three times
 its relief (owner's settings, `--terrain-far 0`, offscreen), main's tip against this one's, and a
 capture at the walker's standing pose on the bank, looked at for steps.

@@ -4406,27 +4406,34 @@ WorldPos instance_translation(const SceneInstance& source, const Mat4& fit) noex
   return source.origin + DVec3{source.transform.position} + DVec3{placed.c[3].xyz()};
 }
 
-void place_scene_instance(gfx::InstanceDesc& out, const SceneInstance& source,
-                          const Mat4& fit) noexcept {
-  const Mat4 linear = mat4_from_transform(source.transform) * fit;
-  WorldPos at = instance_translation(source, fit);
-  if (source.lift == scene_gen::GroundSlope{}) {
-    gfx::set_instance_placement(out, linear, at);
-    return;
-  }
+void lifted_placement(const SceneInstance& source, const Mat4& fit, Mat4& linear,
+                      WorldPos& at) noexcept {
+  linear = mat4_from_transform(source.transform) * fit;
+  at = instance_translation(source, fit);
+  if (source.lift == scene_gen::GroundSlope{}) return;
   // G301 (docs/experiments/sward-on-steep-slopes.md): y += lx x + lz z of every column, so a point
   // keeps its x and z and rises by the ground's rest along them; the fit's offset (the translation
   // `instance_translation` added through the rotation and scale) rises with it, in f64.
   const f32 lx = static_cast<f32>(source.lift.x());
   const f32 lz = static_cast<f32>(source.lift.z());
-  Mat4 sheared = linear;
   for (u32 c = 0; c < 3; ++c)
-    sheared.c[c].y = linear.c[c].y + lx * linear.c[c].x + lz * linear.c[c].z;
+    linear.c[c].y = linear.c[c].y + lx * linear.c[c].x + lz * linear.c[c].z;
   Transform3 turn = source.transform;
   turn.position = Vec3{};
   const Vec3 offset = (mat4_from_transform(turn) * fit).c[3].xyz();
   at.y += static_cast<f64>(lx * offset.x + lz * offset.z);
+}
+
+void place_scene_instance(gfx::InstanceDesc& out, const SceneInstance& source,
+                          const Mat4& fit) noexcept {
+  Mat4 sheared;
+  WorldPos at;
+  lifted_placement(source, fit, sheared, at);
   gfx::set_instance_placement(out, sheared, at);
+  if (source.lift == scene_gen::GroundSlope{}) return;
+  const Mat4 linear = mat4_from_transform(source.transform) * fit;
+  const f32 lx = static_cast<f32>(source.lift.x());
+  const f32 lz = static_cast<f32>(source.lift.z());
   // The bound the unsheared columns give, times the shear's norm: |I + e_y l^T| is
   // (|l| + sqrt(|l|^2 + 4)) / 2, which the longest sheared column (sqrt(1 + |l|^2) at most) is not.
   const f32 sx = length(linear.c[0].xyz());

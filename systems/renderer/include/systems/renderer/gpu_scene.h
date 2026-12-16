@@ -2300,13 +2300,14 @@ class GpuScene {
     u32 slot = 0;
     u32 mesh = 0;
     f32 base = 0.0f;
+    f32 lift = 0.0f;  // G301: the stand-up's reach, added after the sway (`field_slot_padding`)
   };
   Vector<FieldSlot> field_slots_;
   Vector<u32> field_at_;  // per slot, its place in `field_slots_` (~0: none)
   f32 sway_padding_of(u32 mesh, f32 base);
   bool repad_tree(u32 at);
   bool repad_field(u32 at);
-  void add_field_slot(u32 slot, u32 mesh, f32 base);
+  void add_field_slot(u32 slot, u32 mesh, f32 base, f32 lift);
   void drop_field_slot(u32 slot) noexcept;
   // The far forest leans (W154-2; flora_motion.h, `still_lean_record`): every tail slot that holds
   // a still form, with its record at rest; the lean each still mesh takes at the walk's wind; and a

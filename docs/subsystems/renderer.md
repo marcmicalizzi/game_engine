@@ -7307,8 +7307,11 @@ shear's norm and its uniform-scale bit is clear. `field_vertex` reads the shear 
 (`gfx::field_lift`, no flag bit) and, by the wind's share (`field_fade`), writes each blade as the
 turn alone would draw it on its sheared root, at every way out past the keep, with the wind's axis
 taken through the turn rather than the sheared 3x3. At a share of 0 it writes nothing, so the rest
-distance hands over with no change of state; an instance with no lift pays one bit test. The load
-and the tail pad a lifted field instance's spheres by its rise times the scene's longest blade.
+distance hands over with no change of state; an instance of uniform scale (every unlifted patch)
+pays one bit test. The load, the tail and the sway's repad pad a lifted field instance's spheres
+by the sway's bound **plus** its rise times the mesh's longest blade (`field_slot_padding`): the
+pool turns a vertex by the wind and then stands it up, so the two add. The host's moved records
+and the editor's selection box take the lift too (`place_scene_instance`, `lifted_placement`).
 
 ### The hand-off by distance
 

@@ -6,6 +6,7 @@
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/flora_motion.h>
 #include <domain/scene_gen/seat.h>
+#include <systems/renderer/flora_motion.h>
 #include <systems/renderer/scene.h>
 
 #include <doctest/doctest.h>
@@ -155,8 +156,50 @@ TEST_CASE("gfx: the pool stands a lifted blade back up whole on its root, and no
   mirrored.transform.scale = Vec3{-1.0f, 1.0f, 1.0f};
   place_scene_instance(record, mirrored, Mat4::identity());
   CHECK_FALSE(gfx::field_lift(record).on);  // a mirror: the rise is not across up
+  // A turn stretched along its up by 5e-4: its rise lies along u (h = 5e-4 u, past the least rise),
+  // which a test of |h . u| against a fixed 1e-3 would take for a lift; the relative one refuses.
+  SceneInstance tall{0, Transform3{}};
+  tall.transform.scale = Vec3{1.0f, 1.0005f, 1.0f};
+  place_scene_instance(record, tall, Mat4::identity());
+  REQUIRE((record.flags & gfx::k_instance_uniform_scale) == 0u);
+  CHECK_FALSE(gfx::field_lift(record).on);
   // And a lifted one pads by its rise, which is the lift's length at scale 1.
   place_scene_instance(record, steep_patch(1.0f), Mat4::identity());
   CHECK(gfx::field_lift_reach(record) ==
         doctest::Approx(k_tan35 - k_tan15).epsilon(1e-3));
+}
+
+TEST_CASE(
+    "renderer: a lifted field slot pads by the sway plus the stand-up, and every record lifts") {
+  // The padding a field slot's spheres take (gpu_scene.cpp's load and tail, scene_wind.cpp's
+  // repad): the pool turns a vertex by the wind (the sway's bound) and then stands it up (the
+  // rise times the blade), so the two add. On a 35 degree bank the rise is tan 35 - tan 15 =
+  // 0.432; with a 0.36 m blade the stand-up reaches 0.156 m. With a sway bound of 0.30 m the slot
+  // pads by 0.456 m; a max of the two (or of the sway and base + lift) gives 0.30, short by 0.156,
+  // past the 1e-6 tolerance a hundred thousand times.
+  FloraMesh grass;
+  for (const f32 length_m : {.2f, .36f, .1f}) {
+    geometry::ClusterFileMotionPart part{};
+    part.length = length_m;
+    grass.parts.push_back(part);
+  }
+  CHECK(flora_blade_max(grass) == .36f);
+  const SceneInstance lifted = steep_patch(1.0f);
+  gfx::InstanceDesc record{};
+  place_scene_instance(record, lifted, Mat4::identity());
+  const f32 lift = gfx::field_lift_reach(record) * flora_blade_max(grass);
+  CHECK(lift == doctest::Approx(0.156).epsilon(0.01));
+  CHECK(field_slot_padding(.30f, .05f, lift) == doctest::Approx(.30 + 0.156).epsilon(0.01));
+  CHECK(field_slot_padding(.30f, .05f, lift) - .30f == doctest::Approx(lift).epsilon(1e-5));
+  // No lift: the sway's max as `sway_padding_of` took it, to the bit.
+  CHECK(field_slot_padding(.30f, .05f, 0.0f) == .30f);
+  CHECK(field_slot_padding(.02f, .05f, 0.0f) == .05f);
+
+  // `place_instance` (the GPU scene's record for a mesh that came after the load) carries the lift
+  // too: its rows are `place_scene_instance`'s, and its uniform bit is clear.
+  gfx::InstanceDesc placed{};
+  place_instance(lifted, Mat4::identity(), 0, placed);
+  CHECK(std::memcmp(placed.rows, record.rows, sizeof(record.rows)) == 0);
+  CHECK(placed.scale_max == record.scale_max);
+  CHECK((placed.flags & gfx::k_instance_uniform_scale) == 0u);
 }

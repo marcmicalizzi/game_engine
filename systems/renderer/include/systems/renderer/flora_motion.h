@@ -330,6 +330,23 @@ struct FloraFieldRest {
 // `records` each one's field record, or ~0 for a mesh with none (`GpuScene::field_deform_`).
 FloraFieldRest flora_field_rest_of(std::span<const FloraMesh> meshes,
                                    std::span<const u32> records) noexcept;
+// ---- a patch lifted onto ground past its tilt cap (G301; experiments/sward-on-steep-slopes.md)
+// A field mesh's longest blade, mesh space: per unit of a lifted instance's rise
+// (`gfx::field_lift_reach`), the most the pool's stand-up moves a vertex from where the sheared
+// record puts it. Read from the mesh itself, not from `FloraFieldRest::blade_max`, which the rest
+// rule clears when the field records are not one run.
+inline f32 flora_blade_max(const FloraMesh& mesh) noexcept {
+  f32 longest = 0.0f;
+  for (const geometry::ClusterFileMotionPart& part : mesh.parts)
+    longest = part.length > longest ? part.length : longest;
+  return longest;
+}
+// A field slot's padding: the sway's bound or the slot's own base, whichever is more, **plus** the
+// stand-up's reach of a lifted instance. A sum, not a third term of the max: the pool turns a
+// vertex by the wind and then stands it up, so the two moves add. An instance with no lift adds 0.
+inline f32 field_slot_padding(f32 sway, f32 base, f32 lift) noexcept {
+  return (sway > base ? sway : base) + lift;
+}
 // The tunables: metres from the eye (0: off, the field sways at every distance), and the band.
 f32 flora_field_rest_m_tunable() noexcept;
 f32 flora_field_rest_fade_m_tunable() noexcept;
