@@ -382,8 +382,31 @@ R389's cases (`systems/renderer/tests/lamp_web_tests.cpp`), on the RTX 5090 in m
 | The street, its middle span under the web | average 11.4697 against the CPU meter's 11.4739 (0.04 %); average over least 3.1705 against 3.1704 |
 | The street under R239's 70-degree cone at the same peak | average 7.8266; average over least 160.3 |
 
-Not yet run: the same cases on a card with no ray queries (the titanxp profile), and the costs
-above, which a flight measures (the webbed lantern-street against the plain one at 4K).
+The same cases ran at the merge on the gate's weaker card (no ray queries): the floor under the
+cascaded maps green, the cases that trace skipped.
+
+**The cost, flown 2026-12-16** from batch 96's gated release binary: lantern-street with a synthetic
+head's web on every lamp (503 lm each, the 40 cd point lamp's own flux) against the same street with
+none, 3840 × 2160, `--raster rt --shadows rt`, along its camera path, plain, webbed, webbed, plain,
+1,800 frames each, the machine in use (16 to 61 % of the CPU others'):
+
+| Median, ms | plain | webbed | webbed | plain | web |
+|---|---|---|---|---|---|
+| Resolve | 0.594 | 0.640 | 0.637 | 0.595 | **+0.044** |
+| The resolve's rays (`trace`) | 0.359 | 0.359 | 0.359 | 0.359 | 0.000 |
+| Frame | 1.067 | 1.113 | 1.109 | 1.067 | **+0.044** |
+
+So a street whose every lamp has a web pays 7 % of its resolve, nothing on its rays, inside the
+estimate above. A scene that names no profile drew the same PNG bytes from the binary before R389
+and this one (lantern-street at 1920 × 1080, the elder grove at 3840 × 2160, each from its default
+camera, which stands far back).
+
+**What the look showed.** The heads throw down and along the street and the walls' tops go dark above
+the lamp, as a downlight's should. On a wall close in front of a lamp a thin vertical crease stands
+where the web has its least: the synthetic table has a row every 15° of C and the lookup is linear
+between rows, so a smooth minimum is drawn as a corner. A maker's file with rows as coarse will show
+the same one; a smoother interpolation over C at the resample, which costs a pixel nothing, is R389's
+to weigh against reading the maker's table as the standard's linear one.
 
 ## The stages
 
