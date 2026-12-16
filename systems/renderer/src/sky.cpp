@@ -174,8 +174,7 @@ void SkyPass::fill_glow(const FrameSky& sky, gfx::SkyGlow& out) const noexcept {
   const scene_gen::SkyGlowModel* model = provider_.glow();
   if (model == nullptr || !(sky.state.glow_on > 0.0f)) return;
   out.color = vec4(model->color, model->zenith * sky.state.glow_on);
-  out.disc =
-      Vec4{model->radius_km, model->uplight, model->reflectance, gfx::k_sky_min_altitude_km};
+  out.disc = Vec4{model->radius_km, model->uplight, model->reflectance, gfx::k_sky_min_altitude_km};
   out.table = glow.address;
 }
 
@@ -224,11 +223,12 @@ bool SkyPass::create(const gfx::Device& device, const SceneData& scene, gfx::Sha
   }
   // A sky that declares a glow (W350): its table, which the glow passes write and the view and
   // aerial passes read. None for a sky without one, which keeps its five pipelines' work as it was.
-  if (provider_.glow() != nullptr &&
-      !gfx::create_buffer(device, k_texel * gfx::k_sky_glow_texels, k_address, false, glow,
-                          error)) {
-    for (gfx::BufferResource* b : targets) gfx::destroy_buffer(device, *b);
-    for (gfx::BufferResource* b : targets) *b = gfx::BufferResource{};
+  if (provider_.glow() != nullptr && !gfx::create_buffer(device, k_texel * gfx::k_sky_glow_texels,
+                                                         k_address, false, glow, error)) {
+    for (gfx::BufferResource* b : targets)
+      gfx::destroy_buffer(device, *b);
+    for (gfx::BufferResource* b : targets)
+      *b = gfx::BufferResource{};
     provider_.reset();
     return false;
   }

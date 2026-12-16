@@ -641,21 +641,20 @@ inline Table build_glow(const Sky& s, const Tables& tables, const Glow& g) {
         const double hc = std::max(height_along(s.bottom, r0, h0, dir.y, ts), 0.0);
         const Medium m = medium(s, hc);
         const Dvec3 in_s = glow_scattering(s, tables, g, m, dir.x * ts, dir.z * ts, hc, dir);
-        radiance = radiance + throughput * in_s *
-                                  div3(absorbed(m.extinction * dt), max3(m.extinction, 1e-9));
+        radiance = radiance +
+                   throughput * in_s * div3(absorbed(m.extinction * dt), max3(m.extinction, 1e-9));
         throughput = throughput * exp3(m.extinction * -dt);
       }
       t_prev = t_end;
       out.texels[gfx::k_sky_glow_aerial_row - base + (k - 1) * hgt + y] = {radiance.x, radiance.y,
-                                                                         radiance.z, 1.0};
+                                                                           radiance.z, 1.0};
     }
   }
   const double hr = g.reference_height;
   const double rr = s.bottom + hr;
   Dvec3 throughput = splat(1.0);
-  const Dvec3 zenith =
-      glow_march(s, tables, g, rr, hr, Dvec3{0.0, 1.0, 0.0},
-                 distance_to_top(s.bottom, s.top, rr, hr, 1.0), 32, throughput);
+  const Dvec3 zenith = glow_march(s, tables, g, rr, hr, Dvec3{0.0, 1.0, 0.0},
+                                  distance_to_top(s.bottom, s.top, rr, hr, 1.0), 32, throughput);
   out.texels[gfx::k_sky_glow_reference_row - base] = {zenith.x, zenith.y, zenith.z, 1.0};
   return out;
 }
@@ -761,8 +760,8 @@ inline Table build_aerial(const Sky& s, const Tables& tables, const Glow* glow =
         t_prev = t_end;
         Dvec3 written = radiance;
         if (glow != nullptr)
-          written = radiance +
-                    glow_row(tables, gfx::k_sky_glow_aerial_row + (k - 1) * hgt + y) * scale;
+          written =
+              radiance + glow_row(tables, gfx::k_sky_glow_aerial_row + (k - 1) * hgt + y) * scale;
         out.texels[(static_cast<usize>(k - 1) * hgt + y) * w + x] = {
             written.x, written.y, written.z, (throughput.x + throughput.y + throughput.z) / 3.0};
       }

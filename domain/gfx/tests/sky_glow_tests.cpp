@@ -8,6 +8,7 @@
 #include "sky_reference.h"
 
 #include <domain/gfx/sky.h>
+
 #include <doctest/doctest.h>
 
 #include <algorithm>
@@ -257,10 +258,9 @@ TEST_CASE("sky glow: a city's dome brightens towards its horizon, Posch's ratio 
   for (const DomeRow& r : rows)
     darkest = std::min(darkest, r.luminance);
   const f64 ratio = level_from_rows(rows) / zenith;
-  MESSAGE("a 15 km city: Posch's ratio " << ratio << " sr (pi is " << k_pi64
-                                         << ", Berlin's measured about " << 2.0 * k_pi64
-                                         << "); horizon over zenith "
-                                         << rows.front().luminance / zenith);
+  MESSAGE("a 15 km city: Posch's ratio "
+          << ratio << " sr (pi is " << k_pi64 << ", Berlin's measured about " << 2.0 * k_pi64
+          << "); horizon over zenith " << rows.front().luminance / zenith);
   CHECK(darkest >= zenith * (1.0 - 1e-3));
   CHECK(ratio >= k_pi64 * (1.0 - 2e-3));
 }

@@ -175,9 +175,9 @@ struct GpuSky {
   }
 
   void destroy(const gfx::Device& device) {
-    for (gfx::BufferResource* b : {&params, &transmittance, &multiscatter, &sky_view, &aerial,
-                                   &frame, &star_list, &star_cells, &star_index, &queries, &out,
-                                   &glow})
+    for (gfx::BufferResource* b :
+         {&params, &transmittance, &multiscatter, &sky_view, &aerial, &frame, &star_list,
+          &star_cells, &star_index, &queries, &out, &glow})
       gfx::destroy_buffer(device, *b);
     for (gfx::ComputePipeline& p : pipelines)
       gfx::destroy_compute_pipeline(device, p);

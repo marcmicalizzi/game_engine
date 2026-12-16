@@ -73,8 +73,8 @@ struct SkyGlowModel {
   Vec3 color{1.0f, 1.0f, 1.0f};  // linear Rec. 709, a luminance of 1
   f32 zenith = 0.0f;             // the clear zenith's artificial luminance, sun units / sr
   f32 radius_km = 10.0f;
-  f32 uplight = 0.15f;           // Garstang's F
-  f32 reflectance = 0.15f;       // Garstang's G
+  f32 uplight = 0.15f;      // Garstang's F
+  f32 reflectance = 0.15f;  // Garstang's G
 };
 
 // The air (Bruneton and Neyret 2008, Hillaire 2020): kilometres and inverse kilometres. Rayleigh

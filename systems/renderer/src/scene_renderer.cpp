@@ -5932,10 +5932,10 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     // write, as the three tables above do.
     if (sky_.has_glow()) {
       const bool built = sky_.tables_built();
-      sb_sky.glow = graph.import_buffer(
-          "sky glow", sky_.glow,
-          built ? gfx::PipelineStage::ComputeShader : gfx::PipelineStage::None,
-          built ? gfx::MemoryAccess::ShaderWrite : gfx::MemoryAccess::None);
+      sb_sky.glow =
+          graph.import_buffer("sky glow", sky_.glow,
+                              built ? gfx::PipelineStage::ComputeShader : gfx::PipelineStage::None,
+                              built ? gfx::MemoryAccess::ShaderWrite : gfx::MemoryAccess::None);
     }
   }
   // The term's Hi-Z (R118) starts empty — everything far, nothing hidden — on a frame whose last
