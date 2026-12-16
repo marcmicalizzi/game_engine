@@ -1257,6 +1257,13 @@ struct SceneData {
   // ... or declare their own reflectance (`tile_meshes_specular`, R234): the resolve keeps its
   // declared lines from the first frame, as the masked pipelines are kept.
   bool tile_meshes_specular = false;
+  // **What a tile's mesh brought undeclared in a session before** (R378; scene_facts.h): the
+  // facts record's `undeclared` bits (`k_scene_fact_*`), which a GPU scene with a mesh room makes
+  // its pipelines for from its first frame, and the record's path, where it records what a tile
+  // brings undeclared in this one (`GpuScene::undeclared_facts`). Set by `load_scene` for a scene
+  // whose generators hand meshes (`read_undeclared_facts`); empty and zero otherwise.
+  std::string facts_record;
+  u32 undeclared_facts = 0;
   // A streamed world's own instances (`AuthoredStreaming`): what was streamed and what kept, and
   // the most pairs one tile of them holds in its innermost form — the least room a tail must have,
   // which `GpuScene::create` accounts with the prefix and the terrain rings' slots before anything

@@ -24,6 +24,7 @@
 #include <systems/renderer/flora_motion.h>
 #include <systems/renderer/gpu_scene.h>
 #include <systems/renderer/scene.h>
+#include <systems/renderer/scene_facts.h>
 #include <systems/renderer/scene_pipeline_list.h>
 #include <systems/renderer/settings.h>
 #include <systems/renderer/surface_reflect.h>
@@ -733,6 +734,18 @@ void record_reflecting_mesh(const SceneData& data, const Vector<u32>& mesh_base,
   }
 }
 
+Vector<u64> reflect_record_names(const ReflectRecords& records) {
+  return listed_records(record_root(records));
+}
+
+bool reflect_record_confirms(const ReflectRecords& records, const Vector<u64>& names,
+                             const std::string& path) {
+  if (names.empty() || !std::binary_search(names.begin(), names.end(), record_name_hash(path)))
+    return false;
+  const std::string root = record_root(records);
+  return !root.empty() && record_confirms(root, path);
+}
+
 u64 reflect_record_reads() noexcept {
   return g_reflect_record_reads.load(std::memory_order_relaxed);
 }
@@ -908,7 +921,8 @@ void EarlyPipelines::wait_for_reads(std::unique_lock<std::mutex>& lock) const {
 
 bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& variant,
                            const std::string& shader_manifest, std::string* error,
-                           Vector<MeshFileToRead> mesh_files, ReflectRecords records) {
+                           Vector<MeshFileToRead> mesh_files, ReflectRecords records,
+                           const SceneFactsLookup* facts_lookup) {
   const auto fail = [&](std::string sentence) {
     stats_.reason = sentence;
     if (error != nullptr) *error = std::move(sentence);
@@ -959,8 +973,11 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
   const bool through = surface_transmit_enabled();
   // G237: the blades' switch the same way, as the load will read it.
   const bool blades = sward_transmission_tunable();
+  // R378: the scene's facts record, where the caller named one (scene_facts.h).
+  SceneFactsLookup lookup;
+  if (facts_lookup != nullptr) lookup = *facts_lookup;
   worker_ = std::thread([this, files = std::move(mesh_files), predicted = variant, through, blades,
-                         records = std::move(records)] {
+                         records = std::move(records), lookup = std::move(lookup)] {
     // The mesh files' declarations (`read_declarations`), from what the scene file said.
     MeshDeclarations predicted_facts;
     predicted_facts.specular = predicted.specular;
@@ -970,9 +987,14 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
     predicted_facts.transmit = through && predicted.transmit;  // R235
     predicted_facts.reflect = predicted.reflect;               // R263
     DeclarationReads reads;
+    SceneFactsReads with_facts;
     {
       ENGINE_STARTUP_STAGE("early resolve mesh reads");
-      reads = read_declarations(files, records, predicted_facts, through, blades);
+      // R378: from the scene's facts record where there is one (no mesh file opened), else the
+      // files, and then the record written; with no root, the files as before.
+      with_facts =
+          read_declarations_with_facts(files, records, predicted_facts, through, blades, lookup);
+      reads = with_facts.reads;
       profiling::trace_items(reads.opened);
     }
     const MeshDeclarations& declared = reads.declared;
@@ -1011,6 +1033,8 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
       stats_.key.projection = declared.projection;         // R236
       stats_.key.reflect = declared.reflect;               // R263
       stats_.reflect_record = reads.reflect_record;        // R263: removed if proven wrong
+      stats_.facts = scene_facts_state_name(with_facts.state);  // R378
+      stats_.facts_record = with_facts.path;
       stats_.mesh_files_read = opened;
       stats_.read = true;
     }
@@ -1109,6 +1133,25 @@ bool EarlyPipelines::take(const ResolveKey& key, gfx::PipelineHandle& out) {
                           log::field("record", std::string_view(stats_.reflect_record)),
                           log::field("status", io::status_name(removed)));
       }
+      // R378: a facts record that was taken, in a load whose key differs in a fact the mesh files
+      // may say, may be what was wrong: claiming more than the files now say, or less (an input
+      // its key does not cover changed: a generator's code, a reading rule, a map). It goes, as
+      // the reflect record does, so the next load reads the files and writes it again; left, a
+      // wrong one would mislead every later load. When the scene file's own prediction was the
+      // wrong part the record goes all the same, which costs that next load the files' reads,
+      // and its `undeclared` facts go with it
+      // (renderer.md, "The scene's facts at the content build").
+      const bool fact_differs =
+          part_of(key.module, "_stochastic") != part_of(stats_.key.module, "_stochastic") ||
+          key.foliage != stats_.key.foliage || key.specular != stats_.key.specular ||
+          key.reflect != stats_.key.reflect || key.transmit != stats_.key.transmit ||
+          key.projection != stats_.key.projection;
+      if (fact_differs && stats_.facts == "read" && !stats_.facts_record.empty()) {
+        const io::Status removed = io::remove_file(stats_.facts_record);
+        ENGINE_LOG_INFO(log_renderer, "a wrong scene facts record was removed",
+                        log::field("record", std::string_view(stats_.facts_record)),
+                        log::field("status", io::status_name(removed)));
+      }
       return false;
     }
   }
@@ -1152,10 +1195,20 @@ void start_early_resolve(EarlyPipelines& early, const gfx::Device& device, const
   ResolvedSettings resolved;
   resolve_settings(settings, device.features(), nullptr, resolved);
   std::string why;
-  // Neither argument touches a file: the mesh files are read on the worker, after `start`'s
-  // refusals, so a refused start reads none of them, and the load's thread reads none at all.
+  // R378: where the scene's facts record is, and whether the GPU scene will make a mesh room (the
+  // rule `predict_resolve_variant` asks it by), which is when a record's undeclared facts apply.
+  bool tile_meshes = false;
+  for (const StreamedPlacements& entry : desc.streamed)
+    tile_meshes = tile_meshes || entry.tile_meshes;
+  const bool room = GpuScene::wants_mesh_room(world_is_dynamic(desc.world, !desc.streamed.empty()),
+                                              resolved.stream, tile_meshes);
+  const SceneFactsLookup lookup = scene_facts_lookup(desc, room);
+  // No argument reads a mesh file: the mesh files (and the facts record, and each file's identity
+  // for its key) are read on the worker, after `start`'s refusals, so a refused start reads none of
+  // them. The load's thread reads the identities again for the undeclared facts of a scene whose
+  // tiles hand meshes (`read_undeclared_facts`), and never writes the record.
   if (!early.start(device, predict_resolve_variant(desc, resolved, color_format), shader_manifest,
-                   &why, mesh_files_to_read(desc), reflect_records_of(desc))) {
+                   &why, mesh_files_to_read(desc), reflect_records_of(desc), &lookup)) {
     ENGINE_LOG_INFO(log_renderer, "early pipeline not started", log::field("reason", why));
   }
 }
@@ -1175,6 +1228,10 @@ JsonValue early_summary(const EarlyPipelines* early) {
   out.set("seconds", JsonValue(s.seconds));
   if (s.started) out.set("shader", JsonValue(s.key.module));
   if (!s.reason.empty()) out.set("reason", JsonValue(s.reason));
+  // R378: whether the mesh files' facts came from the scene's record ("read": no file opened), and
+  // how many files the worker opened.
+  out.set("facts", JsonValue(s.facts));
+  out.set("mesh_files_read", JsonValue(s.mesh_files_read));
   return out;
 }
 
