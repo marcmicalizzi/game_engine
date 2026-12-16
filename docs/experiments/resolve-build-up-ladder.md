@@ -69,15 +69,40 @@ The question left open above was whether the land's shader alone is already past
 
 † The tie between the capture's clock and the records' was not checked on these three, whose resolve is too short for the reader's test; the zones are dealt on the session clock alone.
 
-1. **The land's own shader is past the card's instruction caches.** It is 0.89 MB of driver binary, and [the reference loads](occupancy-reference-loads.md) found the GPC's cache missing by 462 KB. On `wind-street` the same word leaves 0.39 to 0.41 MB, (batch 91's binary), and there the resolve asks at 22 %, misses at 1 % and issues on 39 % (25 % with the water in). Two scenes, so a correlation: a resolve issues well where what is left of it is about 0.4 MB, and not at 0.9. In the reference loads a path grown past both caches took a quarter more cycles for the same work, so fitting them is a bounded gain and not the whole distance to the floor's 42 %.
+1. **The land's own shader is past the card's instruction caches.** It is 0.89 MB of driver binary, and [the reference loads](occupancy-reference-loads.md) found the GPC's cache missing by 462 KB. On `wind-street` the same word leaves 0.39 to 0.41 MB, (batch 91's binary), and there the resolve asks at 22 %, misses at 1 % and issues on 39 % (25 % with the water in). Two scenes, so a correlation: a resolve issues well where what is left of it is about 0.4 MB, and not at 0.9. (It did not hold on the forest when the land's terms were flown later that evening: [the next section](#the-lands-own-terms-flown-2026-12-15), point 2.) In the reference loads a path grown past both caches took a quarter more cycles for the same work, so fitting them is a bounded gain and not the whole distance to the floor's 42 %.
 2. **The reflection is the largest piece of work in the frame: 3.9 ms of the resolve and 4.2 ms of the frame.** Tracing it is 1.1 ms of the resolve and shading what it hits 2.8 ms, as R325's sweep read them (1.11 and 2.66).
 3. **The one program costs about half a millisecond for being one.** Drawn by class the frame is 0.48 ms shorter after paying for its classify pass, with the bounce's sampling at the same level on both sides (1.00 and 0.99 ms), and the board draws about 12 W more; R361's four flights of the same evening range over 0.12 ms. The issue rate does not move, because each class's program is still large. The other sign of it: the land's 3.30 ms, what the water's own pixels and the wet ground each add to the floor (1.28 and 1.00) and what the reflection takes out of the whole (3.91) add to 9.5 ms against the whole's 9.0, so the parts are not dearer together than apart. This is one flight a side, standing; the walk was slower by class when it was last flown (R311 has the pairs).
 4. **The wet ground waits for something other than its code.** Alone on the floor it is 1.0 ms at 17 % issue with 3 % instruction requests and 12 % of the warp slots in flight against the floor's 31. What it waits for these columns do not say: its L2 hit rate, 66 %, is near the floor's own 57, and no set on this card gives a stall reason.
 5. **The open sea's test costs nothing**, in milliseconds here as in bytes on `wind-street`.
 
+## The land's own terms, flown 2026-12-15
+
+Which term of the land's shader takes it past the instruction caches, and does the issue rate follow when that term is out? **The layered ground does it, and the issue rate follows only a little way**: from 19 % to 23, where `wind-street`'s land issues at 39 and the floor at 42.
+
+**Conditions.** The section above's binary, staging, pose and settings, the same evening between 22:16 and 23:00: seven captures of twelve seconds, the whole water tier out of every one (bit 128) and one term more out of each, one flight a rung and no repeat. 32 GB of memory free, the CPU at 6 to 28 % at each start, the card to itself. Watts are outside the capture's window, as above. The first row is the section above's "Everything but water" flown again: its frame is 0.01 ms from that one's, its resolve 0.11 and its issue one point, which is the only measure here of what two flights differ by.
+
+| Out, besides the water (word) | Frame ms | Resolve ms | SM issue (p10 to p90) | Warps in flight | Instruction requests | Instruction misses | Board W |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Nothing (128) | 9.89 | 3.41 | 19 (16 to 21) | 20 | 46 | 16 | 459 |
+| The layered ground (8320) | 8.41 | 2.05 | 23 (17 to 29) | 25 | 35 | 3 | 478 |
+| Every texture and layer (160) | 8.41 | 1.87 | 24 (18 to 30) | 24 | 33 | 1 | 472 |
+| The bounce's read (32896) | 8.56 | 2.27 | 15 (14 to 21) | 19 | 48 | 16 | 475 |
+| The ground and the bounce's read (41088) † | 7.92 | 1.34 | 18 (14 to 32) | 20 | 25 | 1 | 477 |
+| The sun's rays (129) | 9.11 | 2.64 | 23 (18 to 25) | 20 | 50 | 18 | 458 |
+| Foliage's optics and the sky's terms (82048) | 9.86 | 2.99 | 19 (16 to 21) | 19 | 42 | 13 | 453 |
+
+† The tie between the clocks was not checked, as above. Compare the resolve and not the frame between rows: the bounce's sampling pass ran between 0.75 and 1.35 ms over the seven, which is its own level moving and not the term.
+
+1. **The layered ground is what overflows the caches.** With it out the misses fall from 16 % to 3, and no other single term that leaves it in moves them by more than 3 points. These flights did not record the binaries; an older text of the module read 0.75 MB whole, 0.38 without the ground, 0.29 without the textures and layers and 0.71 without the bounce's read ([R297's rungs](resolve-in-passes.md#the-rungs)), which is the same order.
+2. **Fitting the caches is worth 4 or 5 points of issue here, not 20.** Two scenes had suggested that a resolve issues well once it is about 0.4 MB (the section above, point 1). The forest's land without its ground is about that size and misses at 3 %, and it issues at 23. So the size is one limit of several, and what else holds this resolve is not its code's misses.
+3. **The sun's rays hold it by about as much.** Out, they return 0.77 ms and the same 4 points, with the misses where they were.
+4. **The bounce's read is dearer for sharing a program with the ground.** It is 1.14 ms with the ground in and 0.71 with the ground out; the ground is 1.36 ms with the read in and 0.93 without it. So about 0.4 ms is paid for the two being together and by neither alone. The ladder at the top of this page found the same from the other end on 2026-12-10: 0.73 ms for the read on the bare floor, 1.37 inside the land's shader. Four single flights make that figure, so it is good to about 0.2 ms.
+5. **What a division of the land can return is therefore about 0.4 ms at this stand**, less what carrying the ground's material between two passes costs, which is not measured. The rest of both terms is work that a division keeps.
+
 ## What is not here yet
 
-- **The land's own terms between 0.14 and 0.89 MB**, captured one at a time with the water out: which of them takes the land under about 0.4 MB, and whether the issue rate follows there as it does on `wind-street`. Flights of the binary that exists; no build (R316).
+- The driver binaries of the land's rungs on the binary that was flown, and the ground's own parts: its layers' blend, its detail and its projection (R384).
+- What holds the land's resolve at 23 % once neither its misses nor the sun's rays do. No set on this card gives a stall reason.
 - A class's draw is not a zone of its own, so the classes' figures are read together (R406).
 
 ## Reading these numbers on other hardware
