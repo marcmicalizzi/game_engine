@@ -75,12 +75,12 @@ ResolveClassPlan plan_resolve_classes(const ResolveClassFrame& frame, gfx::Pipel
 namespace {
 // R406: a class's draw's zone by view, as the resolve's own are named (scene_renderer.cpp's
 // `k_zone_names`): the timer keys zones by name, so a view's draw needs a name of its own.
-#define ENGINE_RESOLVE_CLASS_ZONES(c)                                                             \
-  {"resolve " c, "resolve " c ".1", "resolve " c ".2", "resolve " c ".3", "resolve " c ".4", \
-   "resolve " c ".5", "resolve " c ".6", "resolve " c ".7"}
+#define ENGINE_RESOLVE_CLASS_ZONES(c)                                          \
+  {"resolve " c,      "resolve " c ".1", "resolve " c ".2", "resolve " c ".3", \
+   "resolve " c ".4", "resolve " c ".5", "resolve " c ".6", "resolve " c ".7"}
 constexpr const char* k_class_zone_names[gfx::k_resolve_classes][k_max_views] = {
-    ENGINE_RESOLVE_CLASS_ZONES("sky"),    ENGINE_RESOLVE_CLASS_ZONES("rigid"),
-    ENGINE_RESOLVE_CLASS_ZONES("ground"), ENGINE_RESOLVE_CLASS_ZONES("masked"),
+    ENGINE_RESOLVE_CLASS_ZONES("sky"),      ENGINE_RESOLVE_CLASS_ZONES("rigid"),
+    ENGINE_RESOLVE_CLASS_ZONES("ground"),   ENGINE_RESOLVE_CLASS_ZONES("masked"),
     ENGINE_RESOLVE_CLASS_ZONES("deformed"), ENGINE_RESOLVE_CLASS_ZONES("water"),
     ENGINE_RESOLVE_CLASS_ZONES("wet")};
 #undef ENGINE_RESOLVE_CLASS_ZONES
