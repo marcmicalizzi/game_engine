@@ -85,8 +85,13 @@ back, and those files are refused by name until a definition settles it.
 
 **Which way C turns.** No page read states it: AGi32's "this assumes counterclockwise rotation"
 names no viewpoint, and a lecture found in a search's summary (not opened) says LM-35's figures draw
-it both ways. The engine's convention is C90 = C0 × nadir, counter-clockwise seen from behind the
-luminaire looking along its nadir; the image, the CPU reference and the shader hold it alike, and the
+it both ways. Searched again on 2026-12-15 (R389's build): CIE's vocabulary entry for the (C, γ)
+system (ILV 17-25-090, read whole through the fetch tool) defines the half-planes and γ and names
+no direction, pointing to CIE 121 (not read); LM-63-2002's own text was not reached (the ANSI
+preview refused the fetch), and a public issue tracker's quotation of it, "measured counterclockwise
+in a horizontal plane" with no viewpoint, is secondary and taken as no more than AGi32's line. So
+the question stays open. The engine's convention is C90 = C0 × nadir, counter-clockwise seen from
+behind the luminaire looking along its nadir; the image, the CPU reference and the shader hold it alike, and the
 first maker's asymmetric file read against its own polar plot confirms it or turns it.
 
 **Units.** LM-63's values are candela times the multiplier (and the ballast factor, which a maker
