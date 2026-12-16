@@ -466,7 +466,7 @@ void web_on_the_floor(ShadowMode shadows, const char* name) {
   CHECK((dark.renderer.resolve_diagnose() & gfx::k_resolve_diagnose_webs) == 0u);
   const Eye eye{Vec3{0.0f, 9.0f, 7.0f}, Vec3{0.0f, 0.0f, 0.0f}, 70.0f * 3.14159265f / 180.0f};
   FrameDesc frame;
-  frame.camera.position = WorldPos{eye.at.x, eye.at.y, eye.at.z};
+  frame.camera.position = absolute(WorldPos::origin(), eye.at);
   frame.camera.target = WorldPos{0.0, 0.0, 0.0};
   frame.camera.fov_y = eye.fov_y;
   frame.camera.znear = 0.05f;
@@ -595,7 +595,7 @@ TEST_CASE("lamp web: a street of poles under a head thrown along it, beside R239
   }
   const Eye eye{Vec3{0.0f, 45.0f, 30.0f}, Vec3{0.0f, 0.0f, 0.0f}, 70.0f * 3.14159265f / 180.0f};
   FrameDesc frame;
-  frame.camera.position = WorldPos{eye.at.x, eye.at.y, eye.at.z};
+  frame.camera.position = absolute(WorldPos::origin(), eye.at);
   frame.camera.target = WorldPos{0.0, 0.0, 0.0};
   frame.camera.fov_y = eye.fov_y;
   frame.camera.znear = 0.1f;
