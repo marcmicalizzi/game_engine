@@ -104,8 +104,8 @@ struct SceneFactsRecord {
   u32 facts = 0;        // the union
   u32 resident = 0;
   u32 undeclared = 0;
-  u32 region_tiles = 0;  // 0: no region (the world does not stream its own instances)
-  u64 tile_mm = 0;       // the world's tile, in whole millimetres; 0 with no region
+  u32 region_tiles = 0;              // 0: no region (the world does not stream its own instances)
+  u64 tile_mm = 0;                   // the world's tile, in whole millimetres; 0 with no region
   Vector<SceneFactsRegion> regions;  // sorted by (x, z); only regions with a fact
   bool operator==(const SceneFactsRecord&) const noexcept = default;
 };
@@ -122,14 +122,14 @@ std::string scene_facts_path(std::string_view ddc, u64 key);
 // What the key and the build need of a scene, formed from its description on the calling thread
 // without touching a file (`scene_facts_input`), so a worker can take it.
 struct SceneFactsInput {
-  u64 scene = 0;                // `SceneDesc::file_hash`
-  Vector<std::string> meshes;   // `SceneDesc::meshes`, in order
-  Vector<u64> recipes;          // each handed recipe's path and bytes, hashed, in order
+  u64 scene = 0;                 // `SceneDesc::file_hash`
+  Vector<std::string> meshes;    // `SceneDesc::meshes`, in order
+  Vector<u64> recipes;           // each handed recipe's path and bytes, hashed, in order
   Vector<MeshFileToRead> files;  // `mesh_files_to_read`
   Vector<u32> file_mesh;         // each file's index in `meshes`
   Vector<u8> water;              // per mesh: 1 for a water body's (`SceneMeshInfo::water`)
-  bool streams = false;  // the world streams its own instances (`authored.enabled`)
-  u64 tile_mm = 0;       // `WorldDesc::tile_size` in whole millimetres when `streams`
+  bool streams = false;          // the world streams its own instances (`authored.enabled`)
+  u64 tile_mm = 0;               // `WorldDesc::tile_size` in whole millimetres when `streams`
   // (region, mesh) for every instance of the streamed run, sorted and unique: a region's key is
   // its x in the high word and z in the low, each as u32.
   Vector<std::pair<u64, u32>> placed;
@@ -182,9 +182,9 @@ SceneFactsLookup scene_facts_lookup(const SceneDesc& desc, bool room);
 
 // What became of the record on the worker.
 enum class SceneFactsState : u8 {
-  off,      // no root, or a mesh file whose identity could not be read: the files read as before
-  read,     // found and taken: no mesh file parsed (each file's identity read for the key)
-  written,  // none found: every file read once, and the record written
+  off,        // no root, or a mesh file whose identity could not be read: the files read as before
+  read,       // found and taken: no mesh file parsed (each file's identity read for the key)
+  written,    // none found: every file read once, and the record written
   unwritten,  // none found, every file read, and the write failed (said in the log)
 };
 const char* scene_facts_state_name(SceneFactsState state) noexcept;

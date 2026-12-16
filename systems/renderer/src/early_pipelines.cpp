@@ -991,8 +991,8 @@ bool EarlyPipelines::start(const gfx::Device& device, const ResolveVariant& vari
       ENGINE_STARTUP_STAGE("early resolve mesh reads");
       // R378: from the scene's facts record where there is one (no mesh file opened), else the
       // files, and then the record written; with no root, the files as before.
-      with_facts = read_declarations_with_facts(files, records, predicted_facts, through, blades,
-                                                lookup);
+      with_facts =
+          read_declarations_with_facts(files, records, predicted_facts, through, blades, lookup);
       reads = with_facts.reads;
       profiling::trace_items(reads.opened);
     }
