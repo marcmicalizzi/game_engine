@@ -294,6 +294,7 @@ renderer terrain_holes_tests.cpp 1  # b95-msvc-debug
 renderer terrain_rings_tests.cpp 1  # b95-msvc-debug
 renderer vertex_id_tests.cpp 1  # b95-msvc-debug
 renderer white_balance_tests.cpp 1  # b95-msvc-debug
+renderer lamp_web_tests.cpp 30  # R389 estimate, 2026-12-14: the gate's logs measure it
 water reflect_scene_tests.cpp 384  # b95-msvc-debug
 water resolve_class_water_tests.cpp 247  # b95-msvc-debug
 water swash_scene_tests.cpp 126  # b95-msvc-debug

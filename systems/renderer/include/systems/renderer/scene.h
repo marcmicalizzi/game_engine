@@ -18,6 +18,7 @@
 #include <core/json/json_value.h>
 #include <core/math/math.h>
 #include <domain/assets/gltf.h>
+#include <domain/assets/photometric.h>
 #include <domain/content_build/class_reads.h>
 #include <domain/geometry/cluster_file.h>
 #include <domain/geometry/cluster_lod.h>
@@ -501,6 +502,17 @@ struct PropCollider {
   Quat turn{};
   u16 parts = 1;
 };
+// **A lamp's photometric web** (R389; fire.h's `read_lamp_web`; renderer.md, "A lamp's
+// photometric web"): one fixture's file as a scene's lamps name it, read and resampled once
+// however many lamps name it, and uploaded by the renderer as one image. `path` is the file as
+// resolved against the scene's directory, which is what makes two names of one file one web.
+struct LampWeb {
+  std::string path;
+  assets::WebImage image;
+  f64 flux_lm = 0.0;    // the file's own flux, which a lamp's `flux_lm` scales to
+  f64 cut_deg = 180.0;  // the γ past which the image is dark: the bounding cone's outer angle
+};
+
 struct SceneProp {
   std::string name;
   u32 mesh = 0;
@@ -805,6 +817,9 @@ struct SceneDesc {
   // The file's `lamps` (`engine.scene.Lamp`, fire.h's `read_lamp`), at their world positions, at
   // most `k_max_lamps`. Empty: none.
   Vector<FireDesc> lamps;
+  // The photometric webs the file's lamps and its props' lamps name (R389), each once; a lamp's
+  // `FireDesc::web` is its index here plus one. Empty: no lamp names a profile.
+  Vector<LampWeb> lamp_webs;
   // Where on the Earth the scene is (`engine.scene.Georeference`, W186; scene_gen's
   // georeference.h), its form checked and nothing in it read. Null: the file says nothing of it.
   std::optional<scene::Georeference> georeference;
@@ -1324,6 +1339,7 @@ struct SceneData {
   // `FireSet`.
   Vector<FireDesc> fires;
   Vector<FireDesc> lamps;
+  Vector<LampWeb> lamp_webs;  // R389: the webs they name, uploaded by `SceneRenderer::create`
   // Carried from the `SceneDesc`: where on the Earth the scene is (W186), for `render.scenes` and
   // tools; the picture never reads it.
   std::optional<scene::Georeference> georeference;
