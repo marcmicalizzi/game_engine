@@ -604,12 +604,12 @@ void GpuScene::note_undeclared(u64 mesh_identity, u32 fact) {
   u32 bit = 0;
   while (bit < k_scene_fact_count && fact != (1u << bit))
     ++bit;
-  ENGINE_LOG_WARN(log_renderer, "a tile's mesh needs a pipeline the scene was not made with",
-                  log::field("fact", std::string_view(scene_fact_name(bit) != nullptr
-                                                          ? scene_fact_name(bit)
-                                                          : "unknown")),
-                  log::field("count", static_cast<u64>(undeclared_count_)),
-                  log::field("record", std::string_view(facts_record_)));
+  ENGINE_LOG_WARN(
+      log_renderer, "a tile's mesh needs a pipeline the scene was not made with",
+      log::field("fact", std::string_view(scene_fact_name(bit) != nullptr ? scene_fact_name(bit)
+                                                                          : "unknown")),
+      log::field("count", static_cast<u64>(undeclared_count_)),
+      log::field("record", std::string_view(facts_record_)));
 }
 
 void GpuScene::record_undeclared() noexcept {

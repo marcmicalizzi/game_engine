@@ -131,8 +131,8 @@ TEST_CASE("engine-content facts: the scene's union and its regions, written once
   REQUIRE(format != nullptr);
   REQUIRE(format->is_string());
   CHECK(format->as_string() == "engine.scene_facts/1");
-  const bool names_a_file = bytes.find(".gltf") != std::string::npos ||
-                            bytes.find("scene.json") != std::string::npos;
+  const bool names_a_file =
+      bytes.find(".gltf") != std::string::npos || bytes.find("scene.json") != std::string::npos;
   CHECK_FALSE(names_a_file);
 
   // Again: the same key, the same bytes, and nothing written.

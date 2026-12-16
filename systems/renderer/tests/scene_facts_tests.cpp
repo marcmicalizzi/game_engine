@@ -336,9 +336,9 @@ TEST_CASE("renderer: a load whose tiles hand meshes reads the record the early c
   CHECK_FALSE(io::exists(before.facts_record));  // read, never built, on the load's thread
 
   // The worker's record, at the same path from the same description.
-  const SceneFactsReads worker = read_declarations_with_facts(
-      mesh_files_to_read(desc), ReflectRecords{}, {}, true, sward_transmission_tunable(),
-      scene_facts_lookup(desc, true));
+  const SceneFactsReads worker =
+      read_declarations_with_facts(mesh_files_to_read(desc), ReflectRecords{}, {}, true,
+                                   sward_transmission_tunable(), scene_facts_lookup(desc, true));
   CHECK(worker.path == before.facts_record);
   REQUIRE(record_undeclared_facts(worker.path, k_scene_fact_stochastic));
 
@@ -363,8 +363,8 @@ TEST_CASE("renderer: a streamed world's facts are declared by region as well as 
   desc.world.enabled = true;
   desc.world.tile_size = 32.0f;
   desc.authored.enabled = true;
-  desc.instances.push_back(at(3, 0.0, 0.0));    // before the run: the start's
-  desc.instances.push_back(at(1, 200.0, 40.0));  // tile (6, 1), region (1, 0)
+  desc.instances.push_back(at(3, 0.0, 0.0));      // before the run: the start's
+  desc.instances.push_back(at(1, 200.0, 40.0));   // tile (6, 1), region (1, 0)
   desc.instances.push_back(at(2, -40.0, -10.0));  // tile (-2, -1), region (-1, -1)
   desc.instances.push_back(at(0, 100.0, 100.0));  // tile (3, 3), region (0, 0): no fact
   desc.instances.push_back(at(1, -0.5, 0.5));     // tile (-1, 0), region (-1, 0)

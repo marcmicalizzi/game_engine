@@ -252,9 +252,9 @@ SceneFactsInput scene_facts_input(const SceneDesc& desc, bool with_regions) {
   }
   in.streams = desc.world.enabled && desc.authored.enabled && desc.authored_count > 0 &&
                desc.world.tile_size > 0.0f;
-  in.tile_mm =
-      in.streams ? static_cast<u64>(std::llround(static_cast<f64>(desc.world.tile_size) * 1000.0))
-                 : 0u;
+  in.tile_mm = in.streams
+                   ? static_cast<u64>(std::llround(static_cast<f64>(desc.world.tile_size) * 1000.0))
+                   : 0u;
   in.regions = with_regions;
   if (!with_regions) return in;
   // Every mesh is the start's (`resident`) unless the streamed run alone places it: a prop, a leaf,
