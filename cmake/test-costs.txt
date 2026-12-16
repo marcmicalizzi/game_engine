@@ -251,7 +251,7 @@ renderer frame_targets_tests.cpp 5  # b95-msvc-debug
 renderer light_terrain_tests.cpp 5  # b95-msvc-debug
 renderer terrain_clock_tests.cpp 5  # b95-msvc-debug
 renderer hdr_output_tests.cpp 4  # b95-msvc-debug
-renderer reference_lamps_tests.cpp 4  # b95-msvc-debug
+renderer reference_lamps_tests.cpp 24  # R407 estimate: b95-msvc-debug 4 plus about 20 for its new case
 renderer authored_scene_tests.cpp 3  # b95-msvc-debug
 renderer ground_motion_tests.cpp 3  # b95-msvc-debug
 renderer mesh_room_tests.cpp 3  # b95-msvc-debug
