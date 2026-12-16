@@ -479,7 +479,8 @@ SceneLightBits light_bits(const ResolvedSettings& resolved, std::span<const Fire
   // index on a scene read and on a loaded one alike (`bind_webs` changes the fire set's copy), so
   // the two forms agree, as the early compile needs.
   bool webbed = false;
-  for (const FireDesc& lamp : lamps) webbed = webbed || lamp.web != 0u;
+  for (const FireDesc& lamp : lamps)
+    webbed = webbed || lamp.web != 0u;
   for (const SceneProp& prop : props)
     webbed = webbed || (prop.lamp.has_value() && prop.lamp->web != 0u);
   bits.webs = lit && webbed ? gfx::k_resolve_diagnose_webs : 0u;
@@ -1406,12 +1407,13 @@ bool SceneRenderer::create_lamp_webs(std::string* error) {
       destroy_lamp_webs();
       return false;
     }
-    for (u32 i = 0; i < k_texels; ++i) texels[i] = geometry::f16_to_f32(web.image.halves[i]);
+    for (u32 i = 0; i < k_texels; ++i)
+      texels[i] = geometry::f16_to_f32(web.image.halves[i]);
     lamp_web_images_.push_back(LampWebImage{});
     LampWebImage& made = lamp_web_images_.back();
     const u64 bytes = u64{k_texels} * sizeof(f32);
-    if (!gfx::upload_image_2d(*device_, gfx::k_web_columns, gfx::k_web_rows,
-                              gfx::Format::R32Sfloat, texels.data(), bytes, made.image, error) ||
+    if (!gfx::upload_image_2d(*device_, gfx::k_web_columns, gfx::k_web_rows, gfx::Format::R32Sfloat,
+                              texels.data(), bytes, made.image, error) ||
         !gfx::create_image_view(*device_, made.image, made.view, error)) {
       destroy_lamp_webs();
       return false;
@@ -1920,14 +1922,14 @@ bool SceneRenderer::create_pipelines(std::string* error, bool take_early) {
             // R389's, their webs, only where the hits are lit by lamps at all (with them off the
             // bounce reads no lamp, so the web's constant would only cost a compile); without
             // them the word is unset and the pipeline is the one it was.
-            resolve_diagnosed(resolve_specialization(scene_->has_foliage_materials(), light_cap_,
-                                                     scene_->has_specular_materials(), false, false,
-                                                     scene_->has_projected_materials()),
-                              resolve_diagnose_ &
-                                  ((resolve_diagnose_ & gfx::k_resolve_diagnose_hit_lamps) != 0u
-                                       ? (gfx::k_resolve_diagnose_hit_lamps |
-                                          gfx::k_resolve_diagnose_webs)
-                                       : 0u)),
+            resolve_diagnosed(
+                resolve_specialization(scene_->has_foliage_materials(), light_cap_,
+                                       scene_->has_specular_materials(), false, false,
+                                       scene_->has_projected_materials()),
+                resolve_diagnose_ &
+                    ((resolve_diagnose_ & gfx::k_resolve_diagnose_hit_lamps) != 0u
+                         ? (gfx::k_resolve_diagnose_hit_lamps | gfx::k_resolve_diagnose_webs)
+                         : 0u)),
             pipelines_.gi_sample, error) ||
         !gfx::create_compute_pipeline(
             device, gi->module, "gi_fold_main",

@@ -32,8 +32,10 @@ bool fail(std::string* error, std::string what) {
 bool is_space(char c) noexcept { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
 
 std::string_view trim(std::string_view s) noexcept {
-  while (!s.empty() && is_space(s.front())) s.remove_prefix(1);
-  while (!s.empty() && is_space(s.back())) s.remove_suffix(1);
+  while (!s.empty() && is_space(s.front()))
+    s.remove_prefix(1);
+  while (!s.empty() && is_space(s.back()))
+    s.remove_suffix(1);
   return s;
 }
 
@@ -73,16 +75,18 @@ void split_lines(std::string_view text, Vector<std::string_view>& out) {
 
 // How a file's stored planes unfold to the circle.
 enum class Symmetry : u8 {
-  axial,     // one plane, the same at every C
-  quadrant,  // about the C0-C180 plane and the C90-C270 plane
-  plane_c0,  // about the C0-C180 plane: I(C) = I(360 - C)
-  plane_c90, // about the C90-C270 plane: I(C) = I(180 - C)
-  none,      // every plane stored
+  axial,      // one plane, the same at every C
+  quadrant,   // about the C0-C180 plane and the C90-C270 plane
+  plane_c0,   // about the C0-C180 plane: I(C) = I(360 - C)
+  plane_c90,  // about the C90-C270 plane: I(C) = I(180 - C)
+  none,       // every plane stored
 };
 
 f64 wrap_360(f64 c) noexcept {
-  while (c < 0.0) c += 360.0;
-  while (c >= 360.0) c -= 360.0;
+  while (c < 0.0)
+    c += 360.0;
+  while (c >= 360.0)
+    c -= 360.0;
   return c;
 }
 
@@ -100,12 +104,14 @@ void unfold(const Vector<f64>& stored_c, const Vector<f64>& stored_values, u32 g
   out.candela.clear();
   if (symmetry == Symmetry::axial) {
     out.c_deg.push_back(0.0);
-    for (u32 g = 0; g < gammas; ++g) out.candela.push_back(stored_values[g]);
+    for (u32 g = 0; g < gammas; ++g)
+      out.candela.push_back(stored_values[g]);
     return;
   }
   Vector<Image> images;
   const u32 planes = static_cast<u32>(stored_c.size());
-  for (u32 p = 0; p < planes; ++p) images.push_back(Image{wrap_360(stored_c[p]), p});
+  for (u32 p = 0; p < planes; ++p)
+    images.push_back(Image{wrap_360(stored_c[p]), p});
   for (u32 p = 0; p < planes; ++p) {
     const f64 c = stored_c[p];
     if (symmetry == Symmetry::quadrant) {
@@ -126,7 +132,8 @@ void unfold(const Vector<f64>& stored_c, const Vector<f64>& stored_values, u32 g
     out.c_deg.push_back(image.c);
     last = image.c;
     const u32 base = image.plane * gammas;
-    for (u32 g = 0; g < gammas; ++g) out.candela.push_back(stored_values[base + g]);
+    for (u32 g = 0; g < gammas; ++g)
+      out.candela.push_back(stored_values[base + g]);
   }
 }
 
@@ -169,8 +176,9 @@ bool parse_lm63(std::string_view text, PhotometricWeb& out, std::string* error) 
   if (tilt == lines.size()) return fail(error, "LM-63: no TILT= line");
   const std::string_view tilt_value = trim(trim(lines[tilt]).substr(5));
   if (tilt_value == "INCLUDE")
-    return fail(error, "LM-63: TILT=INCLUDE is not read (a lamp whose output changes with its "
-                       "tilt; only TILT=NONE)");
+    return fail(error,
+                "LM-63: TILT=INCLUDE is not read (a lamp whose output changes with its "
+                "tilt; only TILT=NONE)");
   if (tilt_value != "NONE")
     return fail(error, "LM-63: a tilt file (TILT=" + std::string(tilt_value) +
                            ") is not read; only TILT=NONE");
@@ -180,9 +188,11 @@ bool parse_lm63(std::string_view text, PhotometricWeb& out, std::string* error) 
     std::string_view line = lines[i];
     size_t at = 0;
     while (at < line.size()) {
-      while (at < line.size() && (is_space(line[at]) || line[at] == ',')) ++at;
+      while (at < line.size() && (is_space(line[at]) || line[at] == ','))
+        ++at;
       size_t end = at;
-      while (end < line.size() && !is_space(line[end]) && line[end] != ',') ++end;
+      while (end < line.size() && !is_space(line[end]) && line[end] != ',')
+        ++end;
       if (end > at) {
         f64 v = 0.0;
         if (!parse_number(line.substr(at, end - at), v))
@@ -221,9 +231,11 @@ bool parse_lm63(std::string_view text, PhotometricWeb& out, std::string* error) 
   if (numbers.size() > need)
     return fail(error, "LM-63: more numbers than the angles and values the lamp line counts");
   u32 at = 13;
-  for (u32 i = 0; i < n_vertical; ++i) out.gamma_deg.push_back(numbers[at++]);
+  for (u32 i = 0; i < n_vertical; ++i)
+    out.gamma_deg.push_back(numbers[at++]);
   Vector<f64> horizontal;
-  for (u32 i = 0; i < n_horizontal; ++i) horizontal.push_back(numbers[at++]);
+  for (u32 i = 0; i < n_horizontal; ++i)
+    horizontal.push_back(numbers[at++]);
   if (horizontal[0] != 0.0)
     return fail(error, "LM-63: horizontal angles that start at " + std::to_string(horizontal[0]) +
                            " are not read; only those starting at 0");
@@ -283,8 +295,8 @@ bool parse_eulumdat(std::string_view text, PhotometricWeb& out, std::string* err
     return fail(error, "EULUMDAT: Ng is not a count of intensities a plane in [1, 1024]");
   if (!number("Dg", v)) return false;
   skip(5);  // the report number, the luminaire's name and number, the file name, date and user
-  for (const char* field : {"the luminaire's length", "the luminaire's width",
-                            "the luminaire's height"}) {
+  for (const char* field :
+       {"the luminaire's length", "the luminaire's width", "the luminaire's height"}) {
     if (!number(field, v)) return false;
   }
   f64 area_length = 0.0, area_width = 0.0;
@@ -292,9 +304,9 @@ bool parse_eulumdat(std::string_view text, PhotometricWeb& out, std::string* err
   if (!number("the luminous area's width", area_width)) return false;
   out.opening_length_m = std::fabs(area_length) * 0.001;
   out.opening_width_m = std::fabs(area_width) * 0.001;
-  for (const char* field : {"the luminous area's height at C0", "its height at C90",
-                            "its height at C180", "its height at C270",
-                            "the downward flux fraction", "the light output ratio"}) {
+  for (const char* field :
+       {"the luminous area's height at C0", "its height at C90", "its height at C180",
+        "its height at C270", "the downward flux fraction", "the light output ratio"}) {
     if (!number(field, v)) return false;
   }
   f64 conversion = 0.0;
@@ -324,8 +336,9 @@ bool parse_eulumdat(std::string_view text, PhotometricWeb& out, std::string* err
   out.absolute = lamps < 0.0;
   const f64 scale = conversion * std::fabs(flux) / 1000.0;
   if (!(scale > 0.0) || !std::isfinite(scale))
-    return fail(error, "EULUMDAT: the conversion factor times the first lamp set's flux is not "
-                       "positive");
+    return fail(error,
+                "EULUMDAT: the conversion factor times the first lamp set's flux is not "
+                "positive");
   skip(10);  // the direct ratios
   Vector<f64> c_angles;
   for (u32 i = 0; i < mc; ++i) {
@@ -343,8 +356,7 @@ bool parse_eulumdat(std::string_view text, PhotometricWeb& out, std::string* err
   u32 mc1 = 1, mc2 = mc;
   Symmetry symmetry = Symmetry::none;
   switch (isym) {
-    case 0:
-      break;
+    case 0: break;
     case 1:
       mc2 = 1;
       symmetry = Symmetry::axial;
@@ -415,10 +427,10 @@ f64 web_candela(const PhotometricWeb& web, f64 gamma_deg, f64 c_deg) noexcept {
   if (!(gamma_deg >= web.gamma_deg[0] && gamma_deg <= web.gamma_deg[ng - 1])) return 0.0;
   // The largest node at or below each angle, so a node is read exactly (t = 0).
   u32 g = 0;
-  while (g + 1 < ng && web.gamma_deg[g + 1] <= gamma_deg) ++g;
-  const f64 tg = g + 1 < ng ? (gamma_deg - web.gamma_deg[g]) /
-                                  (web.gamma_deg[g + 1] - web.gamma_deg[g])
-                            : 0.0;
+  while (g + 1 < ng && web.gamma_deg[g + 1] <= gamma_deg)
+    ++g;
+  const f64 tg =
+      g + 1 < ng ? (gamma_deg - web.gamma_deg[g]) / (web.gamma_deg[g + 1] - web.gamma_deg[g]) : 0.0;
   const u32 g1 = g + 1 < ng ? g + 1 : g;
   const auto plane = [&](u32 p) {
     const f64 a = web.candela[p * ng + g];
@@ -428,7 +440,8 @@ f64 web_candela(const PhotometricWeb& web, f64 gamma_deg, f64 c_deg) noexcept {
   if (nc == 1) return plane(0);
   const f64 c = c_deg - 360.0 * std::floor(c_deg / 360.0);
   u32 p = 0;
-  while (p + 1 < nc && web.c_deg[p + 1] <= c) ++p;
+  while (p + 1 < nc && web.c_deg[p + 1] <= c)
+    ++p;
   const u32 p1 = p + 1 < nc ? p + 1 : 0;
   const f64 c1 = p + 1 < nc ? web.c_deg[p + 1] : 360.0;
   const f64 tc = (c - web.c_deg[p]) / (c1 - web.c_deg[p]);
@@ -462,7 +475,8 @@ f64 web_flux_lm(const PhotometricWeb& web) noexcept {
   f64 w_prev = 0.0;
   for (u32 g = 0; g < ng; ++g) {
     f64 w = 0.0;
-    for (u32 p = 0; p < nc; ++p) w += weight[p] * web.candela[p * ng + g];
+    for (u32 p = 0; p < nc; ++p)
+      w += weight[p] * web.candela[p * ng + g];
     if (g > 0) {
       const f64 a = web.gamma_deg[g - 1] * k_degree;
       const f64 b = web.gamma_deg[g] * k_degree;
@@ -495,7 +509,7 @@ bool resample_web(const PhotometricWeb& web, WebImage& out, std::string* error) 
     const f64 gamma = static_cast<f64>(r) * (180.0 / 128.0);  // exact: 1.40625 a row
     for (u32 j = 0; j < k_web_columns; ++j) {
       const f64 c = static_cast<f64>(j) * (360.0 / 128.0);  // exact: 2.8125 a column
-      const f64 v = web_candela(web, gamma, c + turn);  // exact: a sum of multiples of 2^-6
+      const f64 v = web_candela(web, gamma, c + turn);      // exact: a sum of multiples of 2^-6
       texels[r * k_web_columns + j] = v;
       peak = std::max(peak, v);
     }

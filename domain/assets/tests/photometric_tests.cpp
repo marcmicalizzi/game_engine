@@ -95,16 +95,19 @@ std::string ldt_text(const Ldt& f) {
   line(f.c_angles.size() > 1 ? num(f.c_angles[1] - f.c_angles[0]) : "0");
   line(std::to_string(f.gammas.size()));
   line(f.gammas.size() > 1 ? num(f.gammas[1] - f.gammas[0]) : "0");
-  for (const char* text : {"report", "luminaire", "number", "file", "date"}) line(text);
-  for (const char* mm : {"600", "300", "100", "500", "250", "0", "0", "0", "0"}) line(mm);
+  for (const char* text : {"report", "luminaire", "number", "file", "date"})
+    line(text);
+  for (const char* mm : {"600", "300", "100", "500", "250", "0", "0", "0", "0"})
+    line(mm);
   line("100");  // downward flux fraction
   line("80");   // light output ratio
   line(num(f.conversion));
-  line("0");  // tilt
+  line("0");                                // tilt
   line(std::to_string(1u + f.extra_sets));  // 26, the number of lamp sets
   const auto field = [&](const std::string& first, const char* extra) {
     line(first);
-    for (u32 s = 0; s < f.extra_sets; ++s) line(extra);
+    for (u32 k = 0; k < f.extra_sets; ++k)
+      line(extra);
   };
   field(num(f.lamps), "2");      // 26a
   field("LED", "LED B");         // 26b
@@ -112,10 +115,14 @@ std::string ldt_text(const Ldt& f) {
   field("4000K", "3000K");       // 26d
   field("80", "90");             // 26e
   field("40", "25");             // 26f
-  for (int i = 0; i < 10; ++i) line("0.5");
-  for (const f64 c : f.c_angles) line(num(c));
-  for (const f64 g : f.gammas) line(num(g));
-  for (const f64 v : f.values) line(num(v));
+  for (int i = 0; i < 10; ++i)
+    line("0.5");
+  for (const f64 c : f.c_angles)
+    line(num(c));
+  for (const f64 g : f.gammas)
+    line(num(g));
+  for (const f64 v : f.values)
+    line(num(v));
   return s;
 }
 
@@ -129,7 +136,8 @@ PhotometricWeb parse_ok(const std::string& text, bool lm63) {
 
 std::vector<f64> gammas_0_to(f64 last, f64 step) {
   std::vector<f64> g;
-  for (f64 v = 0.0; v <= last; v += step) g.push_back(v);
+  for (f64 v = 0.0; v <= last; v += step)
+    g.push_back(v);
   return g;
 }
 
@@ -138,7 +146,8 @@ std::vector<f64> gammas_0_to(f64 last, f64 step) {
 // images (an EULUMDAT web of `Isym` 3 has none: photometric.h, "The web's image").
 void same_web(const PhotometricWeb& a, const PhotometricWeb& b, bool images = true) {
   REQUIRE(a.c_deg.size() == b.c_deg.size());
-  for (u32 p = 0; p < a.c_deg.size(); ++p) CHECK(a.c_deg[p] == b.c_deg[p]);
+  for (u32 p = 0; p < a.c_deg.size(); ++p)
+    CHECK(a.c_deg[p] == b.c_deg[p]);
   u32 probes = 0;
   for (f64 g = 0.0; g <= 180.0; g += 2.5) {
     for (f64 c = -45.0; c <= 400.0; c += 7.5) {
@@ -167,10 +176,8 @@ f64 stored_value(u32 g, f64 c) { return 10.0 + static_cast<f64>(g) + 0.25 * c; }
 // (the formats' definitions of the symmetries; Isym 3's stored run is C270 through C0 to C90).
 f64 reduce(u32 isym, f64 c) {
   switch (isym) {
-    case 1:
-      return 0.0;
-    case 2:
-      return c <= 180.0 ? c : 360.0 - c;
+    case 1: return 0.0;
+    case 2: return c <= 180.0 ? c : 360.0 - c;
     case 3: {
       if (c > 90.0 && c < 270.0) {
         const f64 m = 180.0 - c;  // in (-90, 90)
@@ -182,8 +189,7 @@ f64 reduce(u32 isym, f64 c) {
       const f64 h = c <= 180.0 ? c : 360.0 - c;
       return h <= 90.0 ? h : 180.0 - h;
     }
-    default:
-      return c;
+    default: return c;
   }
 }
 
@@ -193,7 +199,8 @@ TEST_CASE("photometric: each EULUMDAT symmetry unfolds to the table written whol
   const std::vector<f64> gammas = gammas_0_to(180.0, 15.0);
   const u32 ng = static_cast<u32>(gammas.size());
   std::vector<f64> c_angles;
-  for (f64 c = 0.0; c < 360.0; c += 15.0) c_angles.push_back(c);  // Mc = 24
+  for (f64 c = 0.0; c < 360.0; c += 15.0)
+    c_angles.push_back(c);  // Mc = 24
   const u32 mc = static_cast<u32>(c_angles.size());
   for (const u32 isym : {1u, 2u, 3u, 4u}) {
     CAPTURE(isym);
@@ -203,7 +210,8 @@ TEST_CASE("photometric: each EULUMDAT symmetry unfolds to the table written whol
     whole.c_angles = c_angles;
     whole.gammas = gammas;
     for (const f64 c : c_angles) {
-      for (u32 g = 0; g < ng; ++g) whole.values.push_back(stored_value(g, reduce(isym, c)));
+      for (u32 g = 0; g < ng; ++g)
+        whole.values.push_back(stored_value(g, reduce(isym, c)));
     }
     // The symmetric file: the planes Mc1 to Mc2 its indicator stores, wrapping past Mc.
     Ldt part = whole;
@@ -219,7 +227,8 @@ TEST_CASE("photometric: each EULUMDAT symmetry unfolds to the table written whol
     if (isym == 4) mc2 = mc / 4 + 1;
     for (u32 k = mc1; k <= mc2; ++k) {
       const f64 c = c_angles[(k - 1) % mc];
-      for (u32 g = 0; g < ng; ++g) part.values.push_back(stored_value(g, reduce(isym, c)));
+      for (u32 g = 0; g < ng; ++g)
+        part.values.push_back(stored_value(g, reduce(isym, c)));
     }
     PhotometricWeb a = parse_ok(ldt_text(whole), false);
     const PhotometricWeb b = parse_ok(ldt_text(part), false);
@@ -237,7 +246,8 @@ TEST_CASE("photometric: each EULUMDAT symmetry unfolds to the table written whol
       // An axial web is one plane; the whole table's planes are all that plane.
       REQUIRE(b.c_deg.size() == 1);
       for (f64 g = 0.0; g <= 180.0; g += 2.5) {
-        for (f64 c = 0.0; c < 360.0; c += 7.5) CHECK(web_candela(a, g, c) == web_candela(b, g, 0.0));
+        for (f64 c = 0.0; c < 360.0; c += 7.5)
+          CHECK(web_candela(a, g, c) == web_candela(b, g, 0.0));
       }
     } else {
       same_web(a, b, isym != 3);
@@ -273,8 +283,8 @@ TEST_CASE("photometric: an EULUMDAT file of two lamp sets reads its sets field b
 
 // **Where C0 lies**: LM-63's horizontal 0° along the luminaire's length, EULUMDAT's C0 along its
 // short axis (the experiment page, "Where C0 lies"). One luminaire with quadrant symmetry, written
-// in each format's own angles — the EULUMDAT file's plane at C' the LM-63 file's at C' - 90° — makes
-// one image, to the bit, though the two files' tables differ at every C but the diagonals. A
+// in each format's own angles — the EULUMDAT file's plane at C' the LM-63 file's at C' - 90° —
+// makes one image, to the bit, though the two files' tables differ at every C but the diagonals. A
 // reader that took the two C0s for one axis would make the image turned a quarter.
 TEST_CASE("photometric: the two formats' C0 axes are a quarter turn apart, and one image") {
   const std::vector<f64> gammas = gammas_0_to(180.0, 15.0);
@@ -284,16 +294,19 @@ TEST_CASE("photometric: the two formats' C0 axes are a quarter turn apart, and o
   ies.gammas = gammas;
   for (f64 c = 0.0; c <= 90.0; c += 15.0) {
     ies.horizontals.push_back(c);
-    for (u32 g = 0; g < ng; ++g) ies.values.push_back(stored_value(g, 90.0 - c));
+    for (u32 g = 0; g < ng; ++g)
+      ies.values.push_back(stored_value(g, 90.0 - c));
   }
   // EULUMDAT, Isym 4: the stored quadrant C' in 0..90 is the LM-63 luminaire's C' - 90, which its
   // mirror about C0 takes to 90 - C'.
   Ldt ldt;
   ldt.isym = 4;
-  for (f64 c = 0.0; c < 360.0; c += 15.0) ldt.c_angles.push_back(c);
+  for (f64 c = 0.0; c < 360.0; c += 15.0)
+    ldt.c_angles.push_back(c);
   ldt.gammas = gammas;
   for (f64 c = 0.0; c <= 90.0; c += 15.0) {
-    for (u32 g = 0; g < ng; ++g) ldt.values.push_back(stored_value(g, c));
+    for (u32 g = 0; g < ng; ++g)
+      ldt.values.push_back(stored_value(g, c));
   }
   const PhotometricWeb a = parse_ok(lm63_text(ies), true);
   const PhotometricWeb b = parse_ok(ldt_text(ldt), false);
@@ -319,9 +332,11 @@ TEST_CASE("photometric: the image's columns are the web's C, its lopsided side w
   const auto tent = [](f64 c) { return c <= 180.0 ? 0.25 * std::min(c, 180.0 - c) : 0.0; };
   Lm63 f;
   f.gammas = gammas_0_to(180.0, 10.0);
-  for (f64 c = 0.0; c <= 360.0; c += 15.0) f.horizontals.push_back(c);
+  for (f64 c = 0.0; c <= 360.0; c += 15.0)
+    f.horizontals.push_back(c);
   for (const f64 c : f.horizontals) {
-    for (const f64 g : f.gammas) f.values.push_back(10.0 + g / 10.0 + tent(c));
+    for (const f64 g : f.gammas)
+      f.values.push_back(10.0 + g / 10.0 + tent(c));
   }
   const PhotometricWeb web = parse_ok(lm63_text(f), true);
   WebImage image;
@@ -359,17 +374,20 @@ TEST_CASE("photometric: each LM-63 symmetry unfolds to the table written whole")
     CAPTURE(k.last);
     Lm63 whole;
     whole.gammas = gammas;
-    for (f64 c = 0.0; c <= 360.0; c += 15.0) whole.horizontals.push_back(c);
+    for (f64 c = 0.0; c <= 360.0; c += 15.0)
+      whole.horizontals.push_back(c);
     for (const f64 c : whole.horizontals) {
       const f64 r = reduce(k.isym, c >= 360.0 ? c - 360.0 : c);
-      for (u32 g = 0; g < ng; ++g) whole.values.push_back(stored_value(g, r));
+      for (u32 g = 0; g < ng; ++g)
+        whole.values.push_back(stored_value(g, r));
     }
     Lm63 part = whole;
     part.horizontals.clear();
     part.values.clear();
     for (f64 c = 0.0; c <= k.last; c += 15.0) {
       part.horizontals.push_back(c);
-      for (u32 g = 0; g < ng; ++g) part.values.push_back(stored_value(g, reduce(k.isym, c)));
+      for (u32 g = 0; g < ng; ++g)
+        part.values.push_back(stored_value(g, reduce(k.isym, c)));
     }
     const PhotometricWeb a = parse_ok(lm63_text(whole), true);
     const PhotometricWeb b = parse_ok(lm63_text(part), true);
@@ -378,7 +396,8 @@ TEST_CASE("photometric: each LM-63 symmetry unfolds to the table written whole")
     if (k.last == 0.0) {
       REQUIRE(b.c_deg.size() == 1);
       for (f64 g = 0.0; g <= 90.0; g += 2.5) {
-        for (f64 c = 0.0; c < 360.0; c += 7.5) CHECK(web_candela(a, g, c) == web_candela(b, g, 0.0));
+        for (f64 c = 0.0; c < 360.0; c += 7.5)
+          CHECK(web_candela(a, g, c) == web_candela(b, g, 0.0));
       }
     } else {
       same_web(a, b);
@@ -402,7 +421,8 @@ TEST_CASE("photometric: the flux is the closed form's, for an isotropic web and 
   ramp.gammas = gammas_0_to(90.0, 10.0);
   ramp.horizontals = {0.0, 90.0, 180.0, 270.0, 360.0};
   for (size_t p = 0; p < ramp.horizontals.size(); ++p) {
-    for (const f64 g : ramp.gammas) ramp.values.push_back(1000.0 * (1.0 - g / 90.0));
+    for (const f64 g : ramp.gammas)
+      ramp.values.push_back(1000.0 * (1.0 - g / 90.0));
   }
   const PhotometricWeb b = parse_ok(lm63_text(ramp), true);
   CHECK(web_flux_lm(b) == doctest::Approx(1000.0 * (2.0 * k_pi - 4.0)).epsilon(1e-12));
@@ -445,7 +465,8 @@ TEST_CASE("photometric: the image's texels are the web's, normalised by its peak
   Lm63 ramp;
   ramp.gammas = gammas_0_to(90.0, 10.0);
   ramp.horizontals = {0.0};
-  for (const f64 g : ramp.gammas) ramp.values.push_back(1000.0 * (1.0 - g / 90.0));
+  for (const f64 g : ramp.gammas)
+    ramp.values.push_back(1000.0 * (1.0 - g / 90.0));
   const PhotometricWeb web = parse_ok(lm63_text(ramp), true);
   WebImage image;
   REQUIRE(resample_web(web, image));
@@ -461,7 +482,8 @@ TEST_CASE("photometric: the image's texels are the web's, normalised by its peak
   }
   // An all-zero web has no peak and is refused.
   Lm63 dark = ramp;
-  for (f64& v : dark.values) v = 0.0;
+  for (f64& v : dark.values)
+    v = 0.0;
   WebImage none;
   std::string error;
   CHECK_FALSE(resample_web(parse_ok(lm63_text(dark), true), none, &error));
@@ -475,7 +497,8 @@ TEST_CASE("photometric: a file read twice from disk is the same web and the same
   const test::TempDir dir("assets_photometric_twice");
   Lm63 f;
   f.gammas = gammas_0_to(180.0, 2.5);
-  for (f64 c = 0.0; c <= 180.0; c += 10.0) f.horizontals.push_back(c);
+  for (f64 c = 0.0; c <= 180.0; c += 10.0)
+    f.horizontals.push_back(c);
   for (size_t p = 0; p < f.horizontals.size(); ++p) {
     for (size_t g = 0; g < f.gammas.size(); ++g)
       f.values.push_back(static_cast<f64>((p * 37 + g * 11) % 97) + 0.125);

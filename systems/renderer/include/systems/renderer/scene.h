@@ -509,7 +509,7 @@ struct PropCollider {
 struct LampWeb {
   std::string path;
   assets::WebImage image;
-  f64 flux_lm = 0.0;  // the file's own flux, which a lamp's `flux_lm` scales to
+  f64 flux_lm = 0.0;    // the file's own flux, which a lamp's `flux_lm` scales to
   f64 cut_deg = 180.0;  // the γ past which the image is dark: the bounding cone's outer angle
 };
 

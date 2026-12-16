@@ -58,17 +58,22 @@ std::string num(f64 v) {
 template <class F>
 std::string ies_text(f64 last_gamma, f64 step, f64 last_c, f64 c_step, F candela) {
   std::vector<f64> gammas, cs;
-  for (f64 g = 0.0; g <= last_gamma + 1e-9; g += step) gammas.push_back(g);
-  for (f64 c = 0.0; c <= last_c + 1e-9; c += c_step) cs.push_back(c);
+  for (f64 g = 0.0; g <= last_gamma + 1e-9; g += step)
+    gammas.push_back(g);
+  for (f64 c = 0.0; c <= last_c + 1e-9; c += c_step)
+    cs.push_back(c);
   std::string s = "IESNA:LM-63-2002\n[TEST] synthetic, written by the case\nTILT=NONE\n";
   s += "1 -1 1 " + std::to_string(gammas.size()) + " " + std::to_string(cs.size()) +
        " 1 2 0.3 0.3 0.05\n1 1 60\n";
-  for (const f64 g : gammas) s += num(g) + " ";
+  for (const f64 g : gammas)
+    s += num(g) + " ";
   s += "\n";
-  for (const f64 c : cs) s += num(c) + " ";
+  for (const f64 c : cs)
+    s += num(c) + " ";
   s += "\n";
   for (const f64 c : cs) {
-    for (const f64 g : gammas) s += num(candela(g, c)) + " ";
+    for (const f64 g : gammas)
+      s += num(candela(g, c)) + " ";
     s += "\n";
   }
   return s;
@@ -245,8 +250,8 @@ void put_f32(std::string& bytes, f32 v) {
 // fully rough: one quad, written as a glTF with its buffer beside it.
 bool write_floor(const test::TempDir& dir, f32 half_x, f32 half_z, std::string& gltf_path) {
   std::string bytes;
-  const f32 corners[4][2] = {{-half_x, -half_z}, {half_x, -half_z}, {half_x, half_z},
-                             {-half_x, half_z}};
+  const f32 corners[4][2] = {
+      {-half_x, -half_z}, {half_x, -half_z}, {half_x, half_z}, {-half_x, half_z}};
   // Counter-clockwise seen from above (+y): -x-z, -x+z, +x+z, +x-z by the index order below.
   for (const auto& c : corners) {
     put_f32(bytes, c[0]);
@@ -258,7 +263,8 @@ bool write_floor(const test::TempDir& dir, f32 half_x, f32 half_z, std::string& 
     put_f32(bytes, 1.0f);
     put_f32(bytes, 0.0f);
   }
-  for (u32 i = 0; i < 8; ++i) put_f32(bytes, 0.0f);
+  for (u32 i = 0; i < 8; ++i)
+    put_f32(bytes, 0.0f);
   for (const u32 i : {0u, 3u, 2u, 0u, 2u, 1u}) {
     char b[4];
     std::memcpy(b, &i, 4);
@@ -281,7 +287,8 @@ bool write_floor(const test::TempDir& dir, f32 half_x, f32 half_z, std::string& 
     {"buffer": 0, "byteOffset": 128, "byteLength": 24}],
   "accessors": [
     {"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3",
-     "min": [-)" + hx + R"(, 0, -)" + hz + R"(], "max": [)" + hx + R"(, 0, )" + hz + R"(]},
+     "min": [-)" +
+      hx + R"(, 0, -)" + hz + R"(], "max": [)" + hx + R"(, 0, )" + hz + R"(]},
     {"bufferView": 1, "componentType": 5126, "count": 4, "type": "VEC3"},
     {"bufferView": 2, "componentType": 5126, "count": 4, "type": "VEC2"},
     {"bufferView": 3, "componentType": 5125, "count": 6, "type": "SCALAR"}]})";
@@ -302,8 +309,10 @@ struct WebRig {
     desc.meshes.push_back(mesh);
     desc.cache = false;
     if (!load_scene(desc, data, error)) return false;
-    for (const FireDesc& lamp : lamps) data.lamps.push_back(lamp);
-    for (const LampWeb& web : webs) data.lamp_webs.push_back(web);
+    for (const FireDesc& lamp : lamps)
+      data.lamps.push_back(lamp);
+    for (const LampWeb& web : webs)
+      data.lamp_webs.push_back(web);
     RenderSettings settings;
     settings.shadows = shadows;
     settings.lights = false;  // the stand-in's two lights out: the lamps are the only ones
@@ -415,7 +424,8 @@ brdf_ref::Dvec3 floor_light(brdf_ref::Dvec3 p, brdf_ref::Dvec3 view,
       const u32 turns = gfx::web_axis_turns16(lamp.direction, lamp.c0_axis);
       a *= brdf_ref::web_attenuation(-l, brdf_ref::dvec3(lamp.direction), turns, decoded.data());
     }
-    const brdf_ref::Dvec3 radiance = brdf_ref::dvec3(lamp.color) * (lamp.intensity * a);
+    const brdf_ref::Dvec3 radiance =
+        brdf_ref::dvec3(lamp.color) * (static_cast<f64>(lamp.intensity) * a);
     sum = sum + brdf_ref::direct(surface, l, radiance);
   }
   return sum;
@@ -503,12 +513,10 @@ void web_on_the_floor(ShadowMode shadows, const char* name) {
   // The reference itself lights +x the more: 3 m out each way, 45 degrees from the nadir, where
   // the raised side's factor is 1 + 3 sin^2 45 = 2.5.
   const brdf_ref::Dvec3 up{0.0, 1.0, 0.0};
-  const brdf_ref::Dvec3 east =
-      floor_light(brdf_ref::Dvec3{3.0, 0.0, 0.0}, up, std::span<const FireDesc>(&lamp, 1), decoded,
-                  false);
-  const brdf_ref::Dvec3 west =
-      floor_light(brdf_ref::Dvec3{-3.0, 0.0, 0.0}, up, std::span<const FireDesc>(&lamp, 1),
-                  decoded, false);
+  const brdf_ref::Dvec3 east = floor_light(brdf_ref::Dvec3{3.0, 0.0, 0.0}, up,
+                                           std::span<const FireDesc>(&lamp, 1), decoded, false);
+  const brdf_ref::Dvec3 west = floor_light(brdf_ref::Dvec3{-3.0, 0.0, 0.0}, up,
+                                           std::span<const FireDesc>(&lamp, 1), decoded, false);
   CHECK(east.y > 2.0 * west.y);
 }
 

@@ -3,7 +3,8 @@
 // **A fixture's photometric web** (roadmap R389; docs/subsystems/assets.md, "Photometric webs";
 // docs/experiments/photometric-fixtures-grounding.md): the table of luminous intensity a maker
 // measures round a luminaire, read from an IES LM-63 file (`.ies`, TILT=NONE) or a EULUMDAT file
-// (`.ldt`), unfolded to the whole sphere and resampled once onto the even grid a lamp's light reads.
+// (`.ldt`), unfolded to the whole sphere and resampled once onto the even grid a lamp's light
+// reads.
 //
 // Both formats are the C-γ system: γ from the nadir (0° straight down the luminaire's axis, 180°
 // straight up), C round that axis from the luminaire's C0 plane, counter-clockwise seen from the
@@ -15,11 +16,11 @@
 // whichever format it came from. A file stores the planes its symmetry needs and the
 // reader unfolds them to the whole circle; between the file's angles the web is piecewise linear in
 // γ and in C (C wrapping at 360°), and outside its range of γ it is zero (a downlight's file that
-// ends at 90° throws nothing above its horizontal). Every value comes to candela by one product read
-// from the file: LM-63's multiplier and ballast factors, or EULUMDAT's cd/klm times its conversion
-// factor and its first lamp set's flux over 1,000 (the flux is the luminaire's where the count is
-// negative, absolute photometry, and the lamps' otherwise: the values are per kilolumen of it
-// either way).
+// ends at 90° throws nothing above its horizontal). Every value comes to candela by one product
+// read from the file: LM-63's multiplier and ballast factors, or EULUMDAT's cd/klm times its
+// conversion factor and its first lamp set's flux over 1,000 (the flux is the luminaire's where the
+// count is negative, absolute photometry, and the lamps' otherwise: the values are per kilolumen of
+// it either way).
 //
 // Determinism: the parse reads numbers with `std::from_chars` (correctly rounded, no locale), the
 // unfold and the resample are additions, products and divisions, and the flux's integral takes its
@@ -74,8 +75,7 @@ bool parse_lm63(std::string_view text, PhotometricWeb& out, std::string* error =
 // and so on; the first set's flux scales cd/klm to candela.
 bool parse_eulumdat(std::string_view text, PhotometricWeb& out, std::string* error = nullptr);
 // Either, by the file's extension (`.ies` or `.ldt`, any case): false naming the path and why.
-bool read_photometric_web(std::string_view path, PhotometricWeb& out,
-                          std::string* error = nullptr);
+bool read_photometric_web(std::string_view path, PhotometricWeb& out, std::string* error = nullptr);
 
 // The web's candela at (γ, C) in degrees, piecewise linear on its own grid; C any angle (taken
 // modulo 360), γ outside the file's range zero.

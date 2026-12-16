@@ -1779,8 +1779,8 @@ inline constexpr u32 k_resolve_diagnose_webs = 33554432u;
 static_assert((k_resolve_diagnose_webs &
                (k_resolve_diagnose_measure | k_resolve_diagnose_sweep |
                 k_resolve_diagnose_sun_pass | k_resolve_diagnose_pass_water | (15u << 8u) |
-                k_resolve_diagnose_water_reflect_lite | 8388608u |
-                k_resolve_diagnose_hit_lamps)) == 0u,
+                k_resolve_diagnose_water_reflect_lite | 8388608u | k_resolve_diagnose_hit_lamps)) ==
+                  0u,
               "R389's bit is its own");
 // The terms the sweep steps through after the word 0, in order (R316's row): every ray, the sun's
 // ray, the bounce's read, the layered ground, every material texture, the lights loop, foliage's

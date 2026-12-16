@@ -103,8 +103,7 @@ bool read_lamp(const scene::Lamp& in, FireDesc& out, std::string* error) {
   // names either is refused rather than one of the two silently ignored; and the web's own fields
   // on a lamp without one are an author's slip, as a cone on a point lamp is.
   const bool webbed = !in.profile.empty();
-  if (!std::isfinite(in.c0_axis.x) || !std::isfinite(in.c0_axis.y) ||
-      !std::isfinite(in.c0_axis.z))
+  if (!std::isfinite(in.c0_axis.x) || !std::isfinite(in.c0_axis.y) || !std::isfinite(in.c0_axis.z))
     return fail("c0_axis is not three finite numbers");
   const f64 cx = static_cast<f64>(in.c0_axis.x);
   const f64 cy = static_cast<f64>(in.c0_axis.y);
@@ -114,11 +113,13 @@ bool read_lamp(const scene::Lamp& in, FireDesc& out, std::string* error) {
     return fail("c0_axis and flux_lm are read only with a profile");
   if (webbed) {
     if (in.intensity != 40.0f)
-      return fail("intensity is not read with a profile (the web gives the candela): leave it "
-                  "out, or name flux_lm");
+      return fail(
+          "intensity is not read with a profile (the web gives the candela): leave it "
+          "out, or name flux_lm");
     if (in.inner_cone_deg != 0.0f || in.outer_cone_deg != 45.0f)
-      return fail("inner_cone_deg and outer_cone_deg are not read with a profile (the web is "
-                  "the cone): leave them out");
+      return fail(
+          "inner_cone_deg and outer_cone_deg are not read with a profile (the web is "
+          "the cone): leave them out");
     if (!in_range(in.flux_lm, 0.0f, 1.0e7f)) return fail("flux_lm is not in [0, 1e7]");
   }
   out = FireDesc{};
@@ -586,8 +587,10 @@ void FireSet::bind_webs(std::span<const u32> slots) noexcept {
     const bool held = index < slots.size() && slots[index] <= gfx::k_web_max_slot;
     lamp.web = held ? slots[index] + 1u : 0u;
   };
-  for (FireDesc& lamp : fixed_lamps_) bind(lamp);
-  for (FireDesc& lamp : prop_lamps_) bind(lamp);
+  for (FireDesc& lamp : fixed_lamps_)
+    bind(lamp);
+  for (FireDesc& lamp : prop_lamps_)
+    bind(lamp);
 }
 
 }  // namespace engine::renderer
