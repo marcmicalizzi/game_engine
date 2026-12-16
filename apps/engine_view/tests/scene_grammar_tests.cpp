@@ -6,7 +6,8 @@
 // read by its shape or one fault, and each was answered two ways before F55: a one-object
 // `live_water` refused by the actor read and the sound stage ("live_water: expected an array"); an
 // old water channel block refused by every reader but the load; a key given twice taken by the
-// actor read and the sound stage, the last one winning, and refused by the load. Here, in
+// actor read and the sound stage, the last one winning, and refused by the load; a format other
+// than engine.scene.v1 taken by every reader but the load. Here, in
 // engine-view's tests, because they are the one target that links the renderer, the game runner's
 // reads and the world sound together.
 
@@ -109,6 +110,12 @@ TEST_CASE("scene grammar: every reader of a scene file gives one answer") {
                                               ",\"water_channels\":[" + k_channel + "]")) ==
           io::Status::Ok);
   REQUIRE(io::write_file(twice_path, scene_text(",\"name\":\"again\"")) == io::Status::Ok);
+  // A format this build does not read: the load alone refused it before F55.
+  const std::string v2_path = tmp.file("v2.json");
+  std::string v2 = scene_text("");
+  const std::string v1_name = "engine.scene.v1";
+  v2.replace(v2.find(v1_name), v1_name.size(), "engine.scene.v2");
+  REQUIRE(io::write_file(v2_path, v2) == io::Status::Ok);
 
   // Accepted by all: the one-object `live_water` (Scene version 15) and the list (16), an old
   // channel block (WaterChannel 3 to 5, read through its migration) and the current one.
@@ -144,4 +151,16 @@ TEST_CASE("scene grammar: every reader of a scene file gives one answer") {
   std::string error;
   CHECK_FALSE(renderer::read_scene_file(twice_path, desc, error));
   CHECK_MESSAGE(error.find("'name' is given twice in one object") != std::string::npos, error);
+
+  // Refused by all: a format other than engine.scene.v1, in the load's words.
+  const Answers other_format = read_all(v2_path);
+  const bool none_read_v2 = !other_format.grammar && !other_format.props && !other_format.actors &&
+                            !other_format.sound;
+  CHECK_MESSAGE(none_read_v2, other_format.why);
+  renderer::SceneDesc v2_desc;
+  std::string v2_error;
+  CHECK_FALSE(renderer::read_scene_file(v2_path, v2_desc, v2_error));
+  CHECK_MESSAGE(v2_error.find("format is 'engine.scene.v2', not engine.scene.v1") !=
+                    std::string::npos,
+                v2_error);
 }

@@ -394,18 +394,25 @@ foreach ($dir in $scanRoots) {
 # parse, the fields read by their shape and the format, made once. Five readers each made their own
 # until 2026-12-15, and a file the renderer took was refused by a walk ("live_water: expected an
 # array"), so a new reader that goes round the home is refused here. A lint cannot know a type, so
-# the rule reads what it can, per C++ file, comments dropped: the names the file declares with the
-# type `scene::Scene` (or `engine::scene::Scene`), and a `read_json_text(` or `from_json(` whose
-# first argument is one of them; or `type_of<scene::Scene>` on the line of such a call. Not seen: a
-# name given by `auto` or an alias, a template parameter, the type found by its name at run time.
-# A false report (another variable of the same name in the same file) is answered by the marker.
+# the rule reads what it can, per C++ file, comments dropped and the lines joined (so a call broken
+# after its parenthesis is one call, reported at the line it starts on): the names the file declares
+# with the type `scene::Scene` (or `engine::scene::Scene`, `const` before or after it), and a
+# `read_json_text(` or `from_json(` whose first argument is one of them; or a `type_of<scene::Scene>`
+# inside such a call's arguments, or before it on its line. Not seen: an unqualified `Scene` (inside
+# `namespace engine::scene` or after a using-directive), a member or an element as the first argument
+# (`from_json(fragment.scene, ...)`, `from_json(scenes[i], ...)`), a name given by `auto` or an
+# alias, a template parameter, and the type found by its name at run time. A false report (another
+# variable of the same name in the same file) is answered by the marker.
 # An in-memory round trip that is not a file's reading (a fragment a test made, through its JSON and
 # back) carries `engine-lint: allow-scene-read <reason>` on its line or the line above, the reason
 # required. The home itself is the one file not read.
 $sceneHome = @('domain/scene_gen/src/scene_text.cpp')
-$sceneDecl = '(?<![\w:])(?:engine::)?scene::Scene\b\s*[&*]?\s*(?:const\s+)?([A-Za-z_]\w*)'
+$sceneDecl = '(?<![\w:])(?:engine::)?scene::Scene\b(?:\s*const\b)?\s*[&*]?\s*(?:const\s+)?(?!const\b)([A-Za-z_]\w*)'
 $sceneTypeOf = 'type_of\s*<\s*(?:engine::)?scene::Scene\s*>'
 $sceneCall = '\b(?:read_json_text|from_json)\s*\('
+# A type_of<scene::Scene> among a call's arguments (up to its statement's end, across lines), or
+# before the call on its own line.
+$sceneTypeOfRead = $sceneCall + '[^;]*?' + $sceneTypeOf + '|' + $sceneTypeOf + '[^;\n]*?' + $sceneCall
 $sceneMarker = 'engine-lint:\s*allow-scene-read\b(.*)$'
 $sceneMessage = 'a scene file is read through its one grammar, scene_gen::read_scene_text or read_scene_file_text (<domain/scene_gen/scene_text.h>), never by a read_json_text or from_json of an engine.scene.Scene of its own; an in-memory round trip that is not a file''s reading says so with // engine-lint: allow-scene-read <reason> on its line or the line above, see docs/subsystems/scene_gen.md "A scene file''s one grammar"'
 foreach ($dir in $scanRoots) {
@@ -421,17 +428,22 @@ foreach ($dir in $scanRoots) {
       $c = $line -replace '/\*.*?\*/', '' -replace '//.*$', ''
       if ($c -match '^\s*(\*|/\*)') { '' } else { $c }
     })
+    $joined = $code -join "`n"
     $names = @{}
-    foreach ($m in [regex]::Matches(($code -join "`n"), $sceneDecl)) { $names[$m.Groups[1].Value] = $true }
-    $readOfName = '(?!)'
+    foreach ($m in [regex]::Matches($joined, $sceneDecl)) { $names[$m.Groups[1].Value] = $true }
+    $patterns = @($sceneTypeOfRead)
     if ($names.Count -gt 0) {
       $alternatives = ($names.Keys | ForEach-Object { [regex]::Escape($_) }) -join '|'
-      $readOfName = '\b(?:read_json_text|from_json)\s*\(\s*&?\s*(?:' + $alternatives + ')\b'
+      $patterns += '\b(?:read_json_text|from_json)\s*\(\s*&?\s*(?:' + $alternatives + ')\b'
     }
-    for ($i = 0; $i -lt $code.Count; $i++) {
-      $c = $code[$i]
-      $hit = ($c -cmatch $readOfName) -or (($c -cmatch $sceneTypeOf) -and ($c -cmatch $sceneCall))
-      if (-not $hit) { continue }
+    # Each match is mapped back to the line it starts on: the count of line breaks before it.
+    $hitLines = [System.Collections.Generic.SortedSet[int]]::new()
+    foreach ($pattern in $patterns) {
+      foreach ($m in [regex]::Matches($joined, $pattern)) {
+        [void]$hitLines.Add(([regex]::Matches($joined.Substring(0, $m.Index), "`n")).Count)
+      }
+    }
+    foreach ($i in $hitLines) {
       $marked = $null
       if ($lines[$i] -match $sceneMarker) { $marked = $Matches[1] }
       elseif ($i -gt 0 -and $lines[$i - 1] -match $sceneMarker) { $marked = $Matches[1] }

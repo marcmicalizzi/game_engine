@@ -792,6 +792,21 @@ void release(Body* b) { if (b->drop() == 0) delete b; }  // engine-lint: allow-r
   $root = New-Fixture
   Set-FixtureFile $root 'systems/renderer/src/camera_path.cpp' "// scene::Scene file; schema::from_json(file, root, ctx) was the old way`nscene::SceneProp prop;`nCameraPath path;`nbool a = schema::from_json(path, json, ctx);`nbool b = view::session_from_json(prop, header, &error);`nbool c = schema::write_json_text(schema::type_of<scene::Scene>(), &s, out);`n"
   Test-That 'a comment, another type, a session_from_json and a write are not scene reads' { (Invoke-Lint $root).Code -eq 0 }
+
+  # The lines are joined before they are read: a call broken after its parenthesis, as clang-format
+  # breaks one at 100 columns, is reported at the line it starts on, and so is a type_of on the next.
+  $root = New-Fixture
+  Set-FixtureFile $root 'apps/engine_content/terrain_commands.cpp' "scene::Scene file;`nconst bool ok = schema::read_json_text(`n    file, text, ctx, parsed, options);`n"
+  Test-Reports 'a read broken after its parenthesis is reported at its first line' $root 'apps/engine_content/terrain_commands.cpp:2: [scene-read]'
+
+  $root = New-Fixture
+  Set-FixtureFile $root 'systems/water/src/cook.cpp' "int x = 0;`nbool ok = schema::read_json_text(`n    schema::type_of<scene::Scene>(), &object, text, ctx, parsed);`n"
+  Test-Reports 'a type_of<scene::Scene> on the line after its read is reported' $root 'systems/water/src/cook.cpp:2: [scene-read]'
+
+  # `const` after the type is not a name: a from_json(const ...) of something else is not a read.
+  $root = New-Fixture
+  Set-FixtureFile $root 'apps/engine_view/game_props.cpp' "void show(scene::Scene const& shown);`nbool GameProps::from_json(const JsonValue& root, std::string& error);`n"
+  Test-That 'a scene::Scene const& parameter names no const, and from_json(const is not a read' { (Invoke-Lint $root).Code -eq 0 }
 } finally {
   foreach ($r in $roots) {
     if ($KeepTemp) {
