@@ -1,0 +1,16 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "F55",
+  "reason": "F55: a scene file's one grammar (scene_gen.md's section; a sentence on each reader's page; AGENTS.md's checked rule; engine-view's case of every reader, the world sound's half behind its switch)",
+  "date": "2026-12-15",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "engine_view.if_engine_view": 2,
+    "page:docs/subsystems/renderer.md": 112,
+    "page:docs/subsystems/apps.md": 91,
+    "page:AGENTS.md": 628,
+    "page:docs/subsystems/scene_gen.md": 5463,
+    "page:docs/subsystems/world_sound.md": 459,
+    "page:docs/subsystems/water_live.md": 101
+  }
+}

@@ -4,6 +4,7 @@
 // mappings and for a system of either axis order, and a scene with no block unchanged.
 #include <core/schema/json_text.h>
 #include <domain/scene_gen/georeference.h>
+#include <domain/scene_gen/scene_text.h>
 
 #include <doctest/doctest.h>
 
@@ -18,13 +19,12 @@ using namespace engine::scene_gen;
 
 namespace {
 
+// Through the scene file's one grammar (F55; scene_text.h), as every reader of a scene file reads it.
 bool read_scene(std::string_view text, scene::Scene& out, std::string* error = nullptr) {
-  schema::ReadContext ctx;
-  JsonParseResult parsed;
-  const bool read = schema::read_json_text(out, text, ctx, parsed);
-  if (error != nullptr && (!parsed.ok || !read || !ctx.ok()))
-    *error = parsed.ok ? std::string("schema") : parsed.message;
-  return parsed.ok && read && ctx.ok();
+  std::string why;
+  const bool read = read_scene_text(text, "scene", SceneTextOptions{}, out, why);
+  if (error != nullptr && !read) *error = why;
+  return read;
 }
 
 // The Toronto proof of concept's (G-T6): NAD83(CSRS) / MTM zone 10, CGVD2013 heights.

@@ -27,6 +27,7 @@
 #include <core/json/json_value.h>
 #include <core/schema/json_reflect.h>
 #include <core/time/time.h>
+#include <domain/scene_gen/scene_text.h>
 #include <domain/terrain/stats.h>
 #include <domain/terrain/terrain.h>
 #include <foundation/io/vfs.h>
@@ -100,30 +101,11 @@ bool parse_tile(std::string_view text, i32& x, i32& z) {
          ra.ptr == a.data() + a.size() && rb.ptr == b.data() + b.size();
 }
 
+// The scene file through its one grammar (F55; scene_gen/scene_text.h), as the renderer reads it.
 bool read_scene_terrain(const std::string& path, scene::Terrain& out, std::string& error) {
-  std::string text;
-  const io::Status status = io::read_file(path, text);
-  if (status != io::Status::Ok) {
-    error = "cannot read " + path + ": " + io::status_name(status);
-    return false;
-  }
-  JsonValue root;
-  const JsonParseResult parsed = parse_json(text, root);
-  if (!parsed.ok) {
-    error = path + ":" + std::to_string(parsed.line) + ": " + parsed.message;
-    return false;
-  }
   scene::Scene file;
-  schema::ReadContext ctx;
-  if (!schema::from_json(file, root, ctx) || !ctx.ok()) {
-    std::string messages;
-    for (const schema::Diagnostic& d : ctx.diagnostics) {
-      if (!messages.empty()) messages += "; ";
-      messages += d.path.empty() ? d.message : d.path + ": " + d.message;
-    }
-    error = path + ": " + (messages.empty() ? std::string("not a scene") : messages);
+  if (!scene_gen::read_scene_file_text(path, scene_gen::SceneTextOptions{}, file, error))
     return false;
-  }
   if (!file.terrain.has_value()) {
     error = path + ": the scene has no terrain";
     return false;
