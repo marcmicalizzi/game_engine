@@ -22,7 +22,7 @@ using namespace engine::assets;
 
 namespace {
 
-constexpr f64 k_pi = 3.14159265358979323846;
+constexpr f64 k_pi_d = 3.14159265358979323846;
 
 // A double as its shortest round-trip text: `from_chars` reads back the very same double.
 std::string num(f64 v) {
@@ -415,7 +415,7 @@ TEST_CASE("photometric: the flux is the closed form's, for an isotropic web and 
   iso.values.assign(iso.gammas.size(), 100.0);
   const PhotometricWeb a = parse_ok(lm63_text(iso), true);
   const f64 flux_iso = web_flux_lm(a);
-  CHECK(flux_iso == doctest::Approx(4.0 * k_pi * 100.0).epsilon(1e-12));
+  CHECK(flux_iso == doctest::Approx(4.0 * k_pi_d * 100.0).epsilon(1e-12));
 
   Lm63 ramp;
   ramp.gammas = gammas_0_to(90.0, 10.0);
@@ -425,7 +425,7 @@ TEST_CASE("photometric: the flux is the closed form's, for an isotropic web and 
       ramp.values.push_back(1000.0 * (1.0 - g / 90.0));
   }
   const PhotometricWeb b = parse_ok(lm63_text(ramp), true);
-  CHECK(web_flux_lm(b) == doctest::Approx(1000.0 * (2.0 * k_pi - 4.0)).epsilon(1e-12));
+  CHECK(web_flux_lm(b) == doctest::Approx(1000.0 * (2.0 * k_pi_d - 4.0)).epsilon(1e-12));
   // Above its last vertical angle the web throws nothing.
   CHECK(web_candela(b, 95.0, 0.0) == 0.0);
   CHECK(web_candela(b, 90.0, 0.0) == 0.0);
@@ -444,7 +444,7 @@ TEST_CASE("photometric: the flux is the closed form's, for an isotropic web and 
   const PhotometricWeb c = parse_ok(ldt_text(ldt), false);
   CHECK_FALSE(c.absolute);
   CHECK(web_candela(c, 37.0, 0.0) == doctest::Approx(300.0).epsilon(1e-15));
-  CHECK(web_flux_lm(c) == doctest::Approx(4.0 * k_pi * 300.0).epsilon(1e-12));
+  CHECK(web_flux_lm(c) == doctest::Approx(4.0 * k_pi_d * 300.0).epsilon(1e-12));
   ldt.lamps = -1.0;
   const PhotometricWeb d = parse_ok(ldt_text(ldt), false);
   CHECK(d.absolute);

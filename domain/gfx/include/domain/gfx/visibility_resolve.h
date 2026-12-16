@@ -1184,8 +1184,8 @@ inline u32 web_axis_turns16(Vec3 nadir, Vec3 c0) noexcept {
   web_axis_basis(nadir, e1, e2);
   const f64 x = static_cast<f64>(c0.x * e1.x + c0.y * e1.y + c0.z * e1.z);
   const f64 y = static_cast<f64>(c0.x * e2.x + c0.y * e2.y + c0.z * e2.z);
-  constexpr f64 k_two_pi = 6.283185307179586476925;
-  f64 turns = std::atan2(y, x) / k_two_pi;
+  constexpr f64 k_radians_a_turn = 6.283185307179586476925;
+  f64 turns = std::atan2(y, x) / k_radians_a_turn;
   if (turns < 0.0) turns += 1.0;
   return static_cast<u32>(std::llround(turns * 65536.0)) & 0xffffu;
 }
