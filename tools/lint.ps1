@@ -470,6 +470,32 @@ foreach ($rel in $tracked) {
     $violations.Add(("{0}:{1}: [machine-path] {2}`n    {3}" -f $rel, ($i + 1), $machineMessage, $line.Trim()))
   }
 }
+# `control-char` (roadmap T374). No tracked text file holds a control character but a tab and a
+# line's end: a byte under 0x20 other than a tab, a line feed and a carriage return before a line
+# feed, or 0x7F. A compiler does not mind one, but a diff, a search and a reader each see different
+# text; the ones found (W158's two form feeds, and three more like them) were a code span's opening
+# mark and the letter after it read as an escape by the PowerShell string that wrote the line
+# (`f is a form feed, `v a vertical tab). The same files as `machine-path` (the tracked ones that
+# are not binary). A file that means one says so anywhere in it with
+# `engine-lint: allow-control-char <reason>`, the reason required.
+$controlRegex = [regex]::new('[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]|\r(?!\n)', [Text.RegularExpressions.RegexOptions]'CultureInvariant, Compiled')
+$controlMarker = [regex]::new('engine-lint:[ \t]*allow-control-char[ \t]+\S', [Text.RegularExpressions.RegexOptions]'CultureInvariant')
+foreach ($rel in $tracked) {
+  $full = Join-Path $Root $rel
+  if (-not [IO.File]::Exists($full)) { continue }
+  $text = [IO.File]::ReadAllText($full)
+  if ($text.IndexOf([char]0, 0, [Math]::Min($text.Length, 8000)) -ge 0) { continue }
+  $found = $controlRegex.Match($text)
+  if (-not $found.Success -or $controlMarker.IsMatch($text)) { continue }
+  for (; $found.Success; $found = $found.NextMatch()) {
+    $before = $text.Substring(0, $found.Index)
+    $lineNo = ([regex]::Matches($before, "`n")).Count + 1
+    $start = $before.LastIndexOf("`n") + 1
+    $end = $text.IndexOf("`n", $found.Index); if ($end -lt 0) { $end = $text.Length }
+    $shown = $text.Substring($start, $end - $start) -replace '[\x00-\x1F\x7F]', { '<0x{0:X2}>' -f [int][char]$_.Value }
+    $violations.Add(("{0}:{1}: [control-char] 0x{2:X2} in a text file, where only a tab and a line's end are written; it is most often a PowerShell escape (``f, ``v, ``r) that ate a code span's mark and a letter: write the line with an editor, or mark a file that means one with engine-lint: allow-control-char <reason>`n    {3}" -f $rel, $lineNo, [int][char]$found.Value[0], $shown.Trim()))
+  }
+}
 foreach ($rel in $machineExempt.Keys) {
   if ($tracked -notcontains $rel) {
     $violations.Add("${machineExemptRel}:$($machineExempt[$rel]): [machine-path] $rel is not a file of the tree; remove the line")
