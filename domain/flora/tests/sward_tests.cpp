@@ -240,7 +240,7 @@ TEST_CASE("sward: section 41 survives container roundtrip in cluster vertex orde
   CHECK(pin_at(flora::k_sward_leaf_floor_min_mm) == 17776286994892990127ull);
   // G302 moved this value from 17776286994892990127 (the 2.5 mm one above): the default patch's
   // 32 leaves drawn as 16 at twice the width. Taken on MSVC.
-  CHECK(pin == 0ull);
+  CHECK(pin == 14609510320605866024ull);
   // Before G302 (the pin above at 2.5 mm):
   // G90 v5: tillered arched blades, coarse curve rung and remapped card vertices.
   // v4: 17839441404926445449; new arc stations change the flex/AO bytes and cluster ordering.
@@ -362,7 +362,7 @@ TEST_CASE("sward: eight-variant geometry and attribute family is deterministic")
   CHECK(least == 2792296357357641801ull);
   // At the engine's 8 mm since G302 (the default ryegrass one leaf in two at twice the width),
   // moved from the value above by G302 alone. Taken on MSVC.
-  CHECK(family_pin(0) == 0ull);
+  CHECK(family_pin(0) == 21275750413617169ull);
 }
 TEST_CASE("sward: palette density, stable IDs across tile order and empty outer rings") {
   MaskGround ground;
@@ -1437,7 +1437,7 @@ TEST_CASE("sward ground: the bake is the same bytes, pinned") {
   CHECK(pin_at(flora::k_sward_leaf_floor_min_mm) == 10277562883828389569ull);
   // At the engine's 8 mm since G302 (the mat-grass one leaf in 10.67 at 10.67 the width), moved
   // from the value above by G302 alone. Taken on MSVC.
-  CHECK(pin_at(0) == 0ull);
+  CHECK(pin_at(0) == 12246179189817845708ull);
 }
 
 // G257 (grass-sward.md, "Cells that tile and a ground image that wraps"): the ground image repeats

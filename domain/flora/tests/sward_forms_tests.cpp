@@ -173,7 +173,8 @@ TEST_CASE("sward forms: the same form from the same seed twice, another from ano
   // 8 mm, which widens every form's leaves here (was 7660456025237579292, 8745277581405426160,
   // 2444956417515254200 and 4366970459328953326; sward_tests.cpp holds the old floor's bytes at
   // 2.5 mm named). Taken on MSVC.
-  constexpr u64 k_pins[] = {0ull, 0ull, 0ull, 0ull};
+  constexpr u64 k_pins[] = {9834275389114051663ull, 14172111160598860830ull,
+                            1876063906287294165ull, 14507553073941486112ull};
   for (u32 i = 0; i < 4; ++i) {
     const auto& form = k_forms[i];
     INFO(form.file);
