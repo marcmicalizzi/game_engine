@@ -1,0 +1,159 @@
+# A sward on ground steeper than its tilt cap (G301)
+
+Roadmap G301, 2026-12-15. Written, not yet compiled, run or measured: every number below is
+arithmetic on the geometry, and the frames and the capture are owed. What was seen
+([sward-leaf-floor.md](sward-leaf-floor.md), the morning captures of the meadow's ground at three
+times its relief): the far bank's grass stands in rows of steps, at a 2.5 and a 5 mm floor alike.
+The sward's placement tips each patch to the ground's normal by at most `max_tilt_deg`, 15 degrees
+by default ([flora](../subsystems/flora.md#grass-sward-g90)); on steeper ground a 1 m patch is a
+tile tipped by 15 degrees and hung on the slope at its centre, so its downhill edge stands
+`(tan a - tan 15) * 0.5 m` over the ground and its uphill edge as far under it: 0.16 m on a 30
+degree bank, 0.22 m at 35, 0.46 m at 50. Between two neighbours a metre apart the planes step by
+twice that.
+
+## How grass stands on a slope
+
+**A shoot's angle is held against gravity, not against the ground.** The architecture of a
+shoot or a tiller is set by its gravitropic set-point angle, the angle to the vertical at which
+an organ grows with no net gravitropic response (Digby and Firn 1995, *Plant, Cell and
+Environment* 18:1434-1440, the definition as its abstract gives it; read through a search index's
+summary, the paper not opened). For grasses the shoot's version is the tiller angle, measured
+from the direction opposite gravity (Roychoudhry and Kepinski 2015, *Current Opinion in Plant
+Biology*, doi 10.1016/j.pbi.2014.12.004, a review of branch angle control; its definitions as
+search results quote them, the text itself not readable here). The organ that keeps the angle in
+a grass is the pulvinus at the base of the leaf sheath: a stem laid horizontal bends back up at
+the node within the hour and by some 40 to 50 degrees over two days (oat, Dayanandan and Kaufman
+1984; Chang and Kaufman 2000; both read only as search summaries, the papers not opened, so no
+number of theirs is pinned here). On a slope the sod follows the ground, because the roots and
+the tiller bases are in it, and the shoots above it turn back toward the vertical.
+
+**Canopy models of sloping ground say the same.** The turbid-medium canopy models extended to
+sloping terrain keep the stand vertical (Combal et al. 2000, as cited by Li et al. 2026), and the
+geometric-optical model that lets its trees grow perpendicular to the ground names that as a
+limitation of its own (Li, X. et al., 2026, "GSV-SRTS", *Geoscientific Model Development*
+19:3531-3549, doi 10.5194/gmd-19-3531-2026, CC BY 4.0, read). The SCS topographic correction of
+satellite reflectance (Gu and Gillespie 1998, *Remote Sensing of Environment*) is built on the
+same assumption, vegetation standing vertical on the slope (read only as a search summary). No
+number is taken from any of them: what they settle is the form, a vertical stand on a sloped
+base.
+
+**So the right sward on a slope** has its base, the roots and the sod, on the ground's plane,
+and its leaves standing as they do on the level, leaning from the vertical as far as the species
+leans and no further. Main's cap is half of that: it tips the leaves with the ground (by up to the
+cap) and leaves the base off it past the cap.
+
+## The forms weighed
+
+Four forms, on a 1 m patch. "Free" means the instance's record changes and no vertex does: the
+acceleration structures the chain keeps resident for a mesh, the far field at rest (renderer.md,
+"The far field at rest", R152), the cascades' rest pose and the cards all draw a record's change
+as it is, while a changed vertex is drawn only where the pool poses the instance (inside
+`renderer.flora.field_rest_m`, 120 m, faded over 40).
+
+| Form | Base on the ground | Blades | Gaps from above | Structures | Far rings |
+|---|---|---|---|---|---|
+| (a) The cap raised, a rotation by the whole slope | yes, every patch | lean with the slope, by up to 50 degrees: against the grounding | a rotated square covers `cos a` of its plan cell: 13 % bare at 30 degrees, 18 % at 35, 36 % at 50, rows wider than the leaves' overhang | free | free |
+| (b) A pure vertical shear by the whole gradient, no rotation | yes | upright, but stretched: a leaf leaning 30 degrees uphill is 31 % longer at 35 degrees and 54 % at 50, one leaning downhill 28 % and 43 % shorter, and a width along the gradient `1 / cos a` wider (an 8 mm leaf reads 9.8 mm at 35 degrees, 12.4 mm at 50) | none: a shear keeps x and z, so the plan cell is tiled exactly | free; the scale bound is the shear's norm, 1.41 at 35 degrees and 1.76 at 50 | free |
+| (c) Rotate by the whole slope and stand each blade up in the pool | yes | upright near; leaning by the slope past the rest distance, a change of state at its boundary | as (a) | the pool's | as (a), leaning |
+| (d) Each blade raised by its root's ground height in the pool (the row's first wording) | near only | upright | none near | the pool's, and the ground's gradient a new input to the pass | stepped again past the rest distance and in every cascade |
+
+**(e), chosen: the cap's turn, then a vertical shear by the rest of the gradient, and each blade
+stood back up where the pool poses it.** The placement keeps main's rotation, capped, and names
+the gradient the rotation did not take, `l = (|g| - tan cap) * g / |g|`, as a lift; the renderer
+draws the record `s W R`, with `W = I + e_y l^T`, so a point keeps its x and z and rises by
+`l . (x, z)`. Every root is on the ground's plane, the plan footprint is the cap's own `cos cap`
+(97 % at 15 degrees, what main covers at the cap today, so nothing changes at it), and every
+reader that draws the record draws a base with no step. Inside the rest distance the pool writes
+each blade as `s R` alone would draw it on its sheared root (below), so near blades lean by the cap
+and are not stretched. Past it the record is drawn sheared by the residual, which is the smaller
+shear: a leaf leaning 30 degrees uphill reads about 19 % longer at 35 degrees and 42 % at 50, a
+downhill one about 18 % and 36 % shorter (taken from the vertical, the cap's 15 degree tip left
+out), from 120 m on, where a 0.3 m leaf is some ten pixels tall at 4K and
+under a centimetre wide (below a pixel). The bound on the record's scale is the residual shear's
+norm, `(|l| + sqrt(|l|^2 + 4)) / 2`: 1.24 at 35 degrees, 1.56 at 50.
+
+## The stand-up, exactly
+
+With `M = s W R` the record's 3x3, `u = R^T e_y` (world up in the mesh's frame) and
+`h = R^T l` (the lift in the mesh's frame), the pool writes a blade's vertex `v` with root `r` as
+
+    p = v - u (h . (v - r)) f
+
+and its normal as `n' = n + h (u . n) f`, with `f` the share the wind's fade gives the root's
+distance (`field_fade`). At `f = 1`, `M (p - r) = s R (v - r)`, because `W R = R + e_y h^T` and
+`W R u = e_y`: the blade whole, rotated and scaled, standing on its root, which `M` put on the
+ground. The normal through the record's cofactors (the resolve's) comes out `R n` for the same
+reason. At `f = 0` nothing is written and the record's own vertex is drawn: the hand-over at the
+rest distance has no state change. Both vectors are read from the record's rows, because the
+rows 0 and 2 of `s W R` are `s R`'s: `u = (row2 x row0) / s^2`, `h = row1 / s - u`. No flag bit
+is free in `gfx::InstanceDesc::flags`, so the instance says it is lifted by its shape: the
+uniform-scale bit clear, rows 0 and 2 orthogonal and of one length to a part in 10^4, row 1 over
+`s` with a unit component along `u` (to 10^-3), and a rise past `k_field_lift_min2`. A
+non-uniform scale fails the second test, a mirror the third, an unlifted turn the fourth. The
+wind's axis goes into the mesh through `R^T` too (`k = R^T w`), not through the sheared 3x3's
+inverse, which would tilt it by the slope and weaken the bend by up to `cos a`.
+
+## What each reader sees
+
+- **The near patches' ray structures.** The pool's positions build the per-frame CLAS, so the
+  rays meet the stood-up blades the rasterizers draw. An instance at rest references the mesh's
+  resident structures through its TLAS row, which carries the sheared record: the same form the
+  rasterizers draw for it. Nothing is rebuilt for a lift.
+- **The far rings.** The cards and the cover beneath an edge carry the same lift as the near
+  form, so the hand-off by distance hands one base to the other. Past the rest distance the
+  sheared form is drawn, with no steps. The cascades cast the rest pose, now sheared: the shadow
+  of a bank's grass leans by the residual, as the far draw does.
+- **The wind's bend.** Applied about `R^T w` at the blade's root and then stood up, so a gust
+  bends a blade on a bank as on the level.
+- **The trail and the walker's push.** Both read the root in the frame's space, which is now on
+  the ground: on main a downhill root of a 50 degree bank hung up to 0.46 m over it, out of a
+  walker's capsule.
+- **The cover from above.** The plan cell is covered as it is at the cap, so a bank shows no more
+  bare ground than a 15 degree slope does. The tiller density per area of slope is the plan's
+  times `cos a`: a 50 degree bank holds 64 % of the level's leaves per square metre of its
+  surface. A density per area of slope is not this row's.
+- **The 8 mm leaf.** Near, exactly the level's leaf turned by the cap. Far, widened across the
+  gradient by the residual shear: 8.7 mm at 35 degrees and 10.9 mm at 50, at a range where it is
+  under a pixel.
+- **The cull.** The sphere is padded by `|l|` times the scene's longest blade, which is how far
+  the stand-up moves a vertex from where the record puts it, and the scale bound by the shear's
+  norm; a lifted instance is not of uniform scale, so the cone test skips it. All three only on
+  ground past the cap; level ground and every slope under it pay nothing.
+
+## The cap
+
+**The cap is the recipe's lean.** With the lift, `max_tilt_deg` no longer buys a base on the
+ground (the lift does, at every slope); it says how far the recipe's leaves lean with the ground.
+The grounding says a grass stands vertical, which is a cap of 0; main's default stays 15 so the
+bytes of every sward at and under 15 degrees stay main's. A recipe that names its own cap keeps
+it. Whether the default becomes 0 is the owner's: it would re-place every sloped sward and change
+every picture of one.
+
+## The cases
+
+- `sward: past its cap a patch's base meets the ground with no step between neighbours`
+  (`domain/flora/tests/sward_tests.cpp`): on 30, 35 and 50 degree planes, every patch tipped by
+  the cap and lifted by `tan a - tan 15` to half a word, every corner of its square on the ground
+  to 2 mm, and the step between neighbours' base planes at their midpoint under 2 mm (a patch's
+  height is read at the nearest millimetre of its x, 0.6 mm off the plane at 50 degrees), where
+  the turn alone steps by more than `(tan a - tan 15) / 2`.
+- `sward: at and under its cap a patch is not lifted, and a cap of 0 lifts it whole`: no lift on
+  the level, at 10 and at 15 degrees (so the placements are main's), the near form and its card
+  with one lift, and a cap of 0 an upright patch lifted by the whole gradient.
+- `renderer: a lifted placement is its turn sheared, and no lift is main's record`
+  (`systems/renderer/tests/sward_lift_tests.cpp`): with no lift the record is
+  `set_instance_placement`'s, byte for byte; with one, the square's corners on the 35 degree
+  plane, and the scale bound past the widest stretch a quarter-degree sweep finds, which the
+  column-length rule alone would not be.
+- `gfx: the pool stands a lifted blade back up whole on its root, and nothing else`: the CPU
+  mirror at scale 1 and 2, the blade drawn as the turn alone to 0.1 mm where the sheared one is
+  4 cm off, the normal through the cofactors the rest normal turned, a share of 0 the vertex's
+  bits, and a turn with no lift, a non-uniform scale and a mirror refused.
+
+## The cost, to be measured
+
+The pool pass runs `field_lift` once a vertex of every field instance: one bit test where it is
+not lifted, some forty multiplies, a `field_fade` and two square roots where it is. The cull pads
+a lifted instance's spheres. The frame is measured by a pair on the meadow's ground at three times
+its relief (owner's settings, `--terrain-far 0`, offscreen), main's tip against this one's, and a
+capture at the walker's standing pose on the bank, looked at for steps.

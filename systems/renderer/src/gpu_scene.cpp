@@ -11,6 +11,7 @@
 #include <domain/geometry/material_sampling.h>
 #include <domain/gfx/bindless.h>
 #include <domain/gfx/commands.h>
+#include <domain/gfx/flora_motion.h>  // G301: a lifted field instance's reach (`field_lift_reach`)
 #include <domain/gfx/image_chunks.h>
 #include <domain/gfx/pipeline.h>
 #include <domain/gfx/water_flux.h>
@@ -1273,6 +1274,7 @@ void GpuScene::acquire_tail_tree(u32 slot, const SceneInstance& source) {
     // written again, and nothing the poser runs. A tile of a meadow costs the room nothing.
     gfx::InstanceDesc& placed = instance_table_[slot];
     placed.deform = field_deform_[mesh];
+    placed.bounds_padding += gfx::field_lift_reach(placed) * field_rest_.blade_max;  // G301
     add_field_slot(slot, mesh, placed.bounds_padding);
     placed.bounds_padding = sway_padding_of(mesh, placed.bounds_padding);
     flora_stats_.max_padding =
@@ -2870,6 +2872,9 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
       if (flora_level && flora_meshes_[mesh_index].field) {
         // Grass: its mesh's shared record, its spheres padded by the sway's bound as a tree's are.
         gfx::InstanceDesc& placed = instance_table_[i];
+        // G301: the pool stands a lifted patch's blades back up, a vertex at most the lift times
+        // its blade's length from where the sheared record puts it (gfx::field_lift_reach).
+        placed.bounds_padding += gfx::field_lift_reach(placed) * field_rest_.blade_max;
         add_field_slot(i, mesh_index, placed.bounds_padding);
         placed.bounds_padding = sway_padding_of(mesh_index, placed.bounds_padding);
         placed.deform = field_deform_[mesh_index];
@@ -7264,8 +7269,7 @@ bool GpuScene::place_instances(std::span<const u32> indices,
     // 2026-10-31 a moved instance lost them (an untraced one became traced, a static form was built
     // per frame); found by R111, whose tile hand-off moves instances.
     const u32 kept = entry.flags & ~gfx::k_instance_uniform_scale;
-    gfx::set_instance_placement(entry, mat4_from_transform(placements[i].transform) * fit,
-                                instance_translation(placements[i], fit));
+    place_scene_instance(entry, placements[i], fit);  // G301: with its lift, if it has one
     entry.flags |= kept;
   }
   // **A move rides the next frame** (renderer.md, "Moving an instance"). In a dynamic scene the

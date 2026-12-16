@@ -484,10 +484,20 @@ f64 unit_of(u64 random, u64 stream) {
 // capped at `max_tilt_deg`. The normal is from central differences of the ground half a cell to
 // each side (the scale the patch covers), so a patch follows the ground it stands on and not a
 // bump a few millimetres wide. The tip is about the axis up x normal, so it leans downhill.
+//
+// **Past the cap the base still meets the ground** (G301; docs/experiments/sward-on-steep-slopes.md):
+// with `lift` named, a slope steeper than the cap writes the rest of the ground's gradient there,
+// `(|g| - tan cap)` along the gradient, which the host draws as a vertical shear after the turn, so
+// the patch's base lies on the ground's plane while its blades lean by the cap and no further (the
+// shoot's lean is the recipe's, the base's plane the ground's). At and under the cap, and with no
+// slope, `lift` is zero and the turn is the bits it always was. A cap of 0 turns nothing and lifts
+// by the whole gradient: blades upright, base on the ground.
 Quat patch_rotation(const scene_gen::Ground& ground, i64 x_mm, i64 z_mm, f64 cell_m,
-                    f32 max_tilt_deg, f64 yaw) {
+                    f32 max_tilt_deg, f64 yaw, scene_gen::GroundSlope* lift = nullptr) {
+  if (lift != nullptr) *lift = scene_gen::GroundSlope{};
   const Quat turn = quat_from_axis_angle(Vec3::unit_y(), static_cast<f32>(yaw));
-  if (!(max_tilt_deg > 0)) return turn;
+  const bool tilts = max_tilt_deg > 0;
+  if (!tilts && lift == nullptr) return turn;
   const i64 d = std::max<i64>(1, scene_gen::nearest_mm(.5 * cell_m));
   const f64 gx = (ground.surface_mm(x_mm + d, z_mm) - ground.surface_mm(x_mm - d, z_mm)) /
                  static_cast<f64>(2 * d) * 1000.0;
@@ -495,8 +505,18 @@ Quat patch_rotation(const scene_gen::Ground& ground, i64 x_mm, i64 z_mm, f64 cel
                  static_cast<f64>(2 * d) * 1000.0;
   const f64 slope = std::sqrt(gx * gx + gz * gz);
   if (!(slope > 1e-9)) return turn;
-  const f64 cap = static_cast<f64>(max_tilt_deg) * 0.017453292519943295;
-  const f64 angle = std::min(sward_atan(slope), cap);
+  const f64 cap = tilts ? static_cast<f64>(max_tilt_deg) * 0.017453292519943295 : 0.0;
+  const f64 full = sward_atan(slope);
+  if (lift != nullptr && full > cap) {
+    // The plane the cap tips the base onto rises tan(cap) along the gradient; the ground rises
+    // |g|. The rest is the shear's, along the same direction. `det` for the tangent, so the lift's
+    // words are the same on every toolchain, as the angle's are (`sward_atan`).
+    const f64 tan_cap = cap > 0.0 ? det::sin(cap) / det::cos(cap) : 0.0;
+    const f64 rest = slope - tan_cap;
+    if (rest > 0.0) *lift = scene_gen::quantize_slope(gx / slope * rest, gz / slope * rest);
+  }
+  if (!tilts) return turn;
+  const f64 angle = std::min(full, cap);
   // The normal's horizontal part points downhill, -grad/|grad|; up x n = (n.z, 0, -n.x).
   const Vec3 axis{static_cast<f32>(-gz / slope), 0.0f, static_cast<f32>(gx / slope)};
   return quat_from_axis_angle(axis, static_cast<f32>(angle)) * turn;
@@ -1299,8 +1319,10 @@ bool tile(void* state, scene_gen::TileCoord at, const scene_gen::Context& contex
         // whole, and the gaps a free turn leaves are the near band's fault, not the card's.
         const f64 free_yaw = unit_of(random, 3) * 6.283185307179586;
         const f64 yaw = settled ? static_cast<f64>(quarter) * 1.5707963267948966 : free_yaw;
-        const Quat free_turn =
-            patch_rotation(context.ground, px_mm, pz_mm, cell, p.max_tilt_deg, free_yaw);
+        // G301: the lift is the place's, not the turn's, so the free turn's call writes it for the
+        // near form, its card and the cover beneath an edge alike.
+        const Quat free_turn = patch_rotation(context.ground, px_mm, pz_mm, cell, p.max_tilt_deg,
+                                              free_yaw, &placed.lift);
         placed.rotation = !settled || out.kind == 1 ? free_turn
                                                     : patch_rotation(context.ground, px_mm, pz_mm,
                                                                      cell, p.max_tilt_deg, yaw);

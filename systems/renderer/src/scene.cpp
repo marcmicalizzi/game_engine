@@ -1582,6 +1582,7 @@ bool expand_placements(const scene::Scene& file, const std::string& path, const 
       instance.transform = p.turn();
       instance.origin = p.position;
       instance.handoff = p.handoff;  // the near and far forms' hand-off (G136)
+      instance.lift = p.lift;        // its base on ground past its tilt cap (G301)
       // A generator's placement stands on `context.ground`: the load seats it (G201 stage 2).
       instance.grounded = true;
       out.instances.push_back(instance);
@@ -4182,9 +4183,7 @@ bool load_scene(const SceneDesc& desc, SceneData& out, std::string& error) {
       return false;
     }
     gfx::InstanceDesc instance{};
-    gfx::set_instance_placement(instance,
-                                mat4_from_transform(source.transform) * fit_of_mesh[source.mesh],
-                                instance_translation(source, fit_of_mesh[source.mesh]));
+    place_scene_instance(instance, source, fit_of_mesh[source.mesh]);
     instance.mesh = source.mesh;
     instance.first_pair = pair_count;
     // The cull pass inflates every sphere of a deformed instance by this, in the instance's own
@@ -4338,8 +4337,7 @@ bool make_instance(const SceneData& scene, const SceneInstance& source, u32 firs
 void place_instance(const SceneInstance& source, const Mat4& fit, u32 first_pair,
                     gfx::InstanceDesc& out) {
   out = gfx::InstanceDesc{};
-  gfx::set_instance_placement(out, mat4_from_transform(source.transform) * fit,
-                              instance_translation(source, fit));
+  place_scene_instance(out, source, fit);
   out.mesh = source.mesh;
   out.first_pair = first_pair;
   out.bounds_padding = source.bounds_padding;
@@ -4406,6 +4404,38 @@ WorldPos instance_translation(const SceneInstance& source, const Mat4& fit) noex
   local.position = Vec3{};
   const Mat4 placed = mat4_from_transform(local) * fit;
   return source.origin + DVec3{source.transform.position} + DVec3{placed.c[3].xyz()};
+}
+
+void place_scene_instance(gfx::InstanceDesc& out, const SceneInstance& source,
+                          const Mat4& fit) noexcept {
+  const Mat4 linear = mat4_from_transform(source.transform) * fit;
+  WorldPos at = instance_translation(source, fit);
+  if (source.lift == scene_gen::GroundSlope{}) {
+    gfx::set_instance_placement(out, linear, at);
+    return;
+  }
+  // G301 (docs/experiments/sward-on-steep-slopes.md): y += lx x + lz z of every column, so a point
+  // keeps its x and z and rises by the ground's rest along them; the fit's offset (the translation
+  // `instance_translation` added through the rotation and scale) rises with it, in f64.
+  const f32 lx = static_cast<f32>(source.lift.x());
+  const f32 lz = static_cast<f32>(source.lift.z());
+  Mat4 sheared = linear;
+  for (u32 c = 0; c < 3; ++c)
+    sheared.c[c].y = linear.c[c].y + lx * linear.c[c].x + lz * linear.c[c].z;
+  Transform3 turn = source.transform;
+  turn.position = Vec3{};
+  const Vec3 offset = (mat4_from_transform(turn) * fit).c[3].xyz();
+  at.y += static_cast<f64>(lx * offset.x + lz * offset.z);
+  gfx::set_instance_placement(out, sheared, at);
+  // The bound the unsheared columns give, times the shear's norm: |I + e_y l^T| is
+  // (|l| + sqrt(|l|^2 + 4)) / 2, which the longest sheared column (sqrt(1 + |l|^2) at most) is not.
+  const f32 sx = length(linear.c[0].xyz());
+  const f32 sy = length(linear.c[1].xyz());
+  const f32 sz = length(linear.c[2].xyz());
+  const f32 hi = sx > sy ? (sx > sz ? sx : sz) : (sy > sz ? sy : sz);
+  const f32 l = std::sqrt(lx * lx + lz * lz);
+  out.scale_max = hi * (0.5f * (l + std::sqrt(l * l + 4.0f)));
+  out.flags &= ~gfx::k_instance_uniform_scale;
 }
 
 void update_scene_bounds(SceneData& out) {

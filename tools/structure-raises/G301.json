@@ -1,0 +1,13 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G301",
+  "reason": "G301: a sward patch past its tilt cap is lifted onto the ground; the pool's stand-up, the padding of a lifted field instance, and the pages that say so",
+  "date": "2026-12-15",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_cpp.lines": 4,
+    "page:docs/subsystems/renderer.md": 952,
+    "page:docs/subsystems/flora.md": 1211,
+    "page:docs/experiments/README.md": 321
+  }
+}

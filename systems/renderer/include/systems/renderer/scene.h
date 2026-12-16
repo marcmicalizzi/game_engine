@@ -82,6 +82,12 @@ struct SceneInstance {
   Transform3 transform;
   u32 joints = 0;             // bone matrices this instance is skinned by; 0 is rigid
   f32 bounds_padding = 0.0f;  // mesh-space slack on every sphere the cull pass tests it by
+  // **Its base lifted onto the ground** (G301; `scene_gen::Placement::lift`, which a placement
+  // hands here): a vertical shear after the rotation and scale, a point raised by `lift.x()` times
+  // its x offset and `lift.z()` times its z offset from the instance's origin. Zero for everything
+  // but a sward patch on ground steeper than its tilt cap. Four bytes in what was the padding
+  // before `animation`, so the struct is no larger (`place_scene_instance` draws it).
+  scene_gen::GroundSlope lift{};
   // Braced, like every other member's default above it: a member of class type with no
   // initializer of its own makes every aggregate initialization that stops short of it a
   // -Wmissing-field-initializers error on Clang, and `SceneInstance{mesh, transform}` is the
@@ -139,6 +145,17 @@ inline constexpr u32 k_motion_key_load = ~0u;
 // scale: `origin + transform.position + (R S)(fit's translation)`, in f64. What `load_scene` and
 // `make_instance` place an instance at.
 WorldPos instance_translation(const SceneInstance& source, const Mat4& fit) noexcept;
+
+// **An instance's record placed by its transform, its fit and its lift** (G301;
+// docs/experiments/sward-on-steep-slopes.md): `gfx::set_instance_placement` of the transform times
+// the fit at `instance_translation`, and with a lift the 3x3 sheared by `I + e_y (lift.x, 0,
+// lift.z)^T`, the fit's offset raised with it, the scale bound widened by the shear's norm
+// `(|l| + sqrt(|l|^2 + 4)) / 2` (the bound `still_lean_record` takes for its own shear) and the
+// uniform-scale bit cleared, so the cull's spheres hold the sheared form and no cone is tested.
+// With no lift it is `set_instance_placement`'s call, to the bit. What every place an instance
+// record is made from a `SceneInstance` calls: the load, the tail and a move.
+void place_scene_instance(gfx::InstanceDesc& out, const SceneInstance& source,
+                          const Mat4& fit) noexcept;
 
 struct TerrainDesc;
 struct SourceMesh;

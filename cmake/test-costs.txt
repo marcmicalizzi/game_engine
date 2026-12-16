@@ -285,6 +285,7 @@ renderer scene_georeference_tests.cpp 1  # b95-msvc-debug
 renderer seat_scene_tests.cpp 1  # b95-msvc-debug
 renderer sun_arc_tests.cpp 1  # b95-msvc-debug
 renderer sward_cut_tests.cpp 1  # b95-msvc-debug
+renderer sward_lift_tests.cpp 1  # an estimate (G301, 2026-12-15): CPU cases, no device
 renderer sway_forms_load_tests.cpp 1  # b95-msvc-debug
 renderer sway_forms_tests.cpp 1  # b95-msvc-debug
 renderer table_room_tests.cpp 1  # b95-msvc-debug
