@@ -59,13 +59,10 @@ inline constexpr f64 k_star_magnitude_limit = 6.5;
 // surface, at turbidity 2, the scene schema's default) gives 16 lux of horizontal illuminance,
 // found by bisection in the renderer's `sky_glow_scene_tests.cpp` ("sky glow scene: the lamps
 // switch at the clear sky's 16 lux on the level"), which reads this constant and
-// holds it to what it finds within 0.05 degrees. That case is the source of the number.
-//
-// **NOT YET PINNED: -4.0 is a stand-in** (2026-12-14), written before any run, and that case is red
-// until the build writes the elevation it prints here. Nothing else may treat it as a fact: the
-// provider's cases are relative to it.
+// holds it to what it finds within 0.05 degrees. That case is the source of the number: it found
+// -5.316 degrees on 2026-12-15 (msvc-debug), written here to two decimals.
 inline constexpr f64 k_glow_switch_lux = 16.0;
-inline constexpr f64 k_glow_switch_elevation_deg = -4.0;  // STAND-IN, not measured (above)
+inline constexpr f64 k_glow_switch_elevation_deg = -5.32;
 inline constexpr f64 k_glow_switch_ramp_deg = 1.0;
 // A glow that names no colour: a white LED city's correlated colour temperature.
 inline constexpr f64 k_glow_default_kelvin = 4000.0;

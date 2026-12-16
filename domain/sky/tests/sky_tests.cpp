@@ -517,8 +517,7 @@ TEST_CASE("sky: the provider takes a sky by place and civil time, and refuses a 
 
 // W350 (sky.md, "A city's glow"): the switch's ramp, as a function of the sun's height alone. The
 // elevation itself is the engine's clear sky's 16 lux on the level, which the renderer's
-// sky_glow_scene_tests.cpp finds and holds `k_glow_switch_elevation_deg` to (a stand-in until
-// then).
+// sky_glow_scene_tests.cpp finds and holds `k_glow_switch_elevation_deg` to.
 TEST_CASE("sky: a declared glow is off above the switch's elevation and on a degree below") {
   const f64 e = k_glow_switch_elevation_deg;
   CHECK(glow_on_share(e + 10.0) == 0.0);

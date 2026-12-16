@@ -183,8 +183,8 @@ TEST_CASE("sky glow scene: the lamps switch at the clear sky's 16 lux on the lev
   // domain/sky's constant is read, never copied: the provider switches by it, and this case finds
   // on the mirror the elevation at which the sun's light and the clear sky's on level ground come
   // to 16 lux, by bisection between the horizon and 10 degrees down (twelve halvings, a quarter of
-  // a hundredth of a degree), and holds the constant to it within 0.05 degrees. Red until the build
-  // writes the elevation it prints into domain/sky's sky.h, where -4 is marked a stand-in.
+  // a hundredth of a degree), and holds the constant to it within 0.05 degrees (it found -5.316 on
+  // 2026-12-15, written there as -5.32).
   f64 above = 0.0;
   f64 below = -10.0;
   const f64 lux = engine::sky::k_glow_switch_lux;
