@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "T374",
+  "reason": "T374: the checked rules name the control-char lint beside machine-path, its marker, and why a tracked file is never written through a double-quoted PowerShell string",
+  "date": "2026-12-15",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:AGENTS.md": 346
+  }
+}
