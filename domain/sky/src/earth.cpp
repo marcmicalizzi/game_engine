@@ -44,19 +44,21 @@ f64 planck(f64 nm, f64 kelvin) noexcept {
   return 1.0 / (l * l * l * l * l * (std::exp(1.4388e-2 / (l * kelvin)) - 1.0));
 }
 
-// A B - V colour index's colour: its temperature (Ballesteros 2012), then a blackbody at the three
-// wavelengths the renderer's channels stand for, relative to a 6,500 K one (white), with a
-// luminance of 1.
+// A B - V colour index's colour: its temperature (Ballesteros 2012), then `blackbody_color`.
 Vec3 star_color(f64 bv) noexcept {
   const f64 t = 4600.0 * (1.0 / (0.92 * bv + 1.7) + 1.0 / (0.92 * bv + 0.62));
-  const f64 r = planck(610.0, t) / planck(610.0, 6500.0);
-  const f64 g = planck(550.0, t) / planck(550.0, 6500.0);
-  const f64 b = planck(465.0, t) / planck(465.0, 6500.0);
-  const f64 lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return Vec3{static_cast<f32>(r / lum), static_cast<f32>(g / lum), static_cast<f32>(b / lum)};
+  return blackbody_color(t);
 }
 
 }  // namespace
+
+Vec3 blackbody_color(f64 kelvin) noexcept {
+  const f64 r = planck(610.0, kelvin) / planck(610.0, 6500.0);
+  const f64 g = planck(550.0, kelvin) / planck(550.0, 6500.0);
+  const f64 b = planck(465.0, kelvin) / planck(465.0, 6500.0);
+  const f64 lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return Vec3{static_cast<f32>(r / lum), static_cast<f32>(g / lum), static_cast<f32>(b / lum)};
+}
 
 scene_gen::Atmosphere earth_atmosphere(f64 turbidity) noexcept {
   scene_gen::Atmosphere air;

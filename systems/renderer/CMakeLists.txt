@@ -249,7 +249,12 @@ if(TARGET engine::sky)
        # R168: the eye's adaptation walked from noon into a room with one door and out again.
        tests/exposure_tests.cpp
        # R391: the white balance, off, declared and from the sky.
-       tests/white_balance_tests.cpp)
+       tests/white_balance_tests.cpp
+       # W350: a lit region's glow through the renderer, and its switch's elevation on the mirror
+       # held to domain/sky's constant.
+       tests/sky_glow_scene_tests.cpp
+       # W350: a scene with no glow draws the bytes the commit before the glow drew.
+       tests/sky_no_glow_bytes_tests.cpp)
 endif()
 # Five CTest tests over the one executable (renderer.1 to renderer.5, the files dealt by
 # cmake/test-costs.txt's seconds and the rest by name): the whole suite outgrew one test's GPU work

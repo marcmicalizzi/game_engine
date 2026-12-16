@@ -32,4 +32,10 @@ u32 star_count_for_magnitude(f64 magnitude_limit) noexcept;
 // A star's irradiance in sun units from its visual magnitude: the sun's is -26.74.
 f64 star_irradiance(f64 magnitude) noexcept;
 
+// A blackbody's colour at `kelvin`, in the renderer's three channels: its radiance at 610, 550 and
+// 465 nm relative to a 6,500 K one (white), with a luminance of 1. What a star's colour is, and a
+// lit region's glow where the scene names no colour (W350: 4,000 K, a white LED city). A lamp's
+// spectrum is not a blackbody's; this is its correlated colour temperature's stand-in.
+Vec3 blackbody_color(f64 kelvin) noexcept;
+
 }  // namespace engine::sky

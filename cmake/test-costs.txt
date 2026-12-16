@@ -188,6 +188,7 @@ gfx scene_tests.cpp 1  # b94-msvc-debug
 gfx shader_library_tests.cpp 1  # b94-msvc-debug
 gfx skin_tests.cpp 1  # b94-msvc-debug
 gfx sky_balance_tests.cpp 1  # b94-msvc-debug
+gfx sky_glow_tests.cpp 25  # W350 estimate, not measured: seven builds of the mirror's tables
 gfx transmission_tests.cpp 1  # b94-msvc-debug
 gfx visibility_tests.cpp 1  # b94-msvc-debug
 gfx wet_ground_tests.cpp 1  # b94-msvc-debug
@@ -213,6 +214,8 @@ renderer texture_tests.cpp 48  # b94-msvc-debug
 renderer reflect_city_tests.cpp 47  # b94-msvc-debug
 renderer rt_capacity_tests.cpp 47  # b94-msvc-debug
 renderer sky_scene_tests.cpp 46  # b94-msvc-debug
+renderer sky_glow_scene_tests.cpp 70  # W350 estimate, not measured: 14 mirror builds, 7 renderers
+renderer sky_no_glow_bytes_tests.cpp 10  # W350 estimate, not measured
 renderer serialized_frame_tests.cpp 43  # b94-msvc-debug
 renderer terrain_materials_tests.cpp 36  # b94-msvc-debug
 renderer hit_lamps_tests.cpp 35  # b94-msvc-debug
