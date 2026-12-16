@@ -389,6 +389,63 @@ foreach ($dir in $scanRoots) {
   }
 }
 
+# `scene-read` (F55; docs/subsystems/scene_gen.md, "A scene file's one grammar"). A scene file is
+# read in one place, `scene_gen::read_scene_text` (domain/scene_gen/src/scene_text.cpp): the strict
+# parse, the fields read by their shape and the format, made once. Five readers each made their own
+# until 2026-12-15, and a file the renderer took was refused by a walk ("live_water: expected an
+# array"), so a new reader that goes round the home is refused here. A lint cannot know a type, so
+# the rule reads what it can, per C++ file, comments dropped: the names the file declares with the
+# type `scene::Scene` (or `engine::scene::Scene`), and a `read_json_text(` or `from_json(` whose
+# first argument is one of them; or `type_of<scene::Scene>` on the line of such a call. Not seen: a
+# name given by `auto` or an alias, a template parameter, the type found by its name at run time.
+# A false report (another variable of the same name in the same file) is answered by the marker.
+# An in-memory round trip that is not a file's reading (a fragment a test made, through its JSON and
+# back) carries `engine-lint: allow-scene-read <reason>` on its line or the line above, the reason
+# required. The home itself is the one file not read.
+$sceneHome = @('domain/scene_gen/src/scene_text.cpp')
+$sceneDecl = '(?<![\w:])(?:engine::)?scene::Scene\b\s*[&*]?\s*(?:const\s+)?([A-Za-z_]\w*)'
+$sceneTypeOf = 'type_of\s*<\s*(?:engine::)?scene::Scene\s*>'
+$sceneCall = '\b(?:read_json_text|from_json)\s*\('
+$sceneMarker = 'engine-lint:\s*allow-scene-read\b(.*)$'
+$sceneMessage = 'a scene file is read through its one grammar, scene_gen::read_scene_text or read_scene_file_text (<domain/scene_gen/scene_text.h>), never by a read_json_text or from_json of an engine.scene.Scene of its own; an in-memory round trip that is not a file''s reading says so with // engine-lint: allow-scene-read <reason> on its line or the line above, see docs/subsystems/scene_gen.md "A scene file''s one grammar"'
+foreach ($dir in $scanRoots) {
+  $sources = Get-ChildItem -Path $dir -Recurse -Include *.h, *.hpp, *.cpp, *.inl -File |
+    Where-Object { $_.FullName -notmatch '[\\/](third_party|build|_deps)[\\/]' }
+  foreach ($file in $sources) {
+    $rel = ([IO.Path]::GetRelativePath($Root, $file.FullName)) -replace '\\', '/'
+    if ($rel -in $sceneHome) { continue }
+    $raw = [IO.File]::ReadAllText($file.FullName)
+    if (-not $raw.Contains('scene::Scene')) { continue }
+    $lines = $raw.Replace("`r`n", "`n") -split "`n"
+    $code = @(foreach ($line in $lines) {
+      $c = $line -replace '/\*.*?\*/', '' -replace '//.*$', ''
+      if ($c -match '^\s*(\*|/\*)') { '' } else { $c }
+    })
+    $names = @{}
+    foreach ($m in [regex]::Matches(($code -join "`n"), $sceneDecl)) { $names[$m.Groups[1].Value] = $true }
+    $readOfName = '(?!)'
+    if ($names.Count -gt 0) {
+      $alternatives = ($names.Keys | ForEach-Object { [regex]::Escape($_) }) -join '|'
+      $readOfName = '\b(?:read_json_text|from_json)\s*\(\s*&?\s*(?:' + $alternatives + ')\b'
+    }
+    for ($i = 0; $i -lt $code.Count; $i++) {
+      $c = $code[$i]
+      $hit = ($c -cmatch $readOfName) -or (($c -cmatch $sceneTypeOf) -and ($c -cmatch $sceneCall))
+      if (-not $hit) { continue }
+      $marked = $null
+      if ($lines[$i] -match $sceneMarker) { $marked = $Matches[1] }
+      elseif ($i -gt 0 -and $lines[$i - 1] -match $sceneMarker) { $marked = $Matches[1] }
+      if ($null -ne $marked) {
+        if ($marked.Trim() -eq '') {
+          $violations.Add(("{0}:{1}: [scene-read] an allow-scene-read marker says why: engine-lint: allow-scene-read <reason>`n    {2}" -f $rel, ($i + 1), $lines[$i].Trim()))
+        }
+        continue
+      }
+      $violations.Add(("{0}:{1}: [scene-read] {2}`n    {3}" -f $rel, ($i + 1), $sceneMessage, $lines[$i].Trim()))
+    }
+  }
+}
+
 # `machine-path` (docs/ci/machine-paths.md; roadmap T175). The repository is public and outlives
 # every checkout, so no tracked text file names a path of the machine it was written on: a user's
 # profile (`<drive>:\Users\<name>`, `/home/<name>`, `/Users/<name>`, and their Git Bash and WSL
