@@ -861,17 +861,18 @@ struct Sward @version(8) @additive(5, 6, 7, 8) {
   /// "A shoot that stands as its species does (G261)".
   species_habit: bool = false @since(6)
   /// G265: draw every leaf at its species' measured width even where that is finer than the near
-  /// leaf's floor (the short sod's leaf, `k_sward_leaf_floor_m`), as a reference or for a view that
-  /// resolves it. Off by default: a profile whose mean width is under the floor is drawn as fewer,
-  /// wider leaves at the same leaf area (grass-kinds.md, "A near blade no finer than the eye can
-  /// hold (G265)"). Left out of the key when off.
+  /// leaf's floor (`k_sward_leaf_floor_m`, or the recipe's `leaf_floor_mm`), as a reference or
+  /// for a view that resolves it. Off by default: a profile whose mean width is under the floor
+  /// is drawn as fewer, wider leaves at the same leaf area (grass-kinds.md, "A near blade no finer
+  /// than the eye can hold (G265)"). Left out of the key when off.
   species_width: bool = false @since(7)
   /// G298: the near leaf's floor this recipe draws to, millimetres: 0 for the engine's
-  /// (`k_sward_leaf_floor_m`, 2.5), or 2.5..16. G265's rule at this floor: a profile whose mean
-  /// width is under it draws one leaf in floor/mean at that many times its width, the leaf area and
-  /// the cover from above held. Under 2.5 is refused (the owner's finest; `species_width` is the
-  /// reference), and so is a floor with `species_width`. Left out of the key at 0
-  /// (docs/experiments/sward-leaf-floor.md).
+  /// (`k_sward_leaf_floor_m`, 8 since G302, the owner's default), or 2.5..16; 5 is the owner's
+  /// floor for very fine grass. G265's rule at this floor: a profile whose mean width is under it
+  /// draws one leaf in floor/mean at that many times its width, the leaf area and the cover from
+  /// above held. Under 2.5 (`k_sward_leaf_floor_min_mm`, the owner's finest) is refused
+  /// (`species_width` is the reference), and so is a floor with `species_width`. Left out of the
+  /// key at 0 (docs/experiments/sward-leaf-floor.md).
   leaf_floor_mm: f32 = 0.0 @unit(mm) @since(8)
 }
 

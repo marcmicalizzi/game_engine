@@ -186,7 +186,7 @@ whose stance was read (mat-grass; red fescue, whose angles are chosen, since its
 flag leaf's) and bent, which takes red fescue's, and left out of
 the canonical text when off ([the reading](../experiments/grass-kinds.md#a-shoot-that-stands-as-its-species-does-g261)).
 **The near leaf's floor (G265, `k_sward_version` 10)**: a drawn leaf's mean width is never under
-`k_sward_leaf_floor_m`, the short sod's (bent's) 2.5 mm, which the owner took as the finest leaf
+the floor, G265's the short sod's (bent's) 2.5 mm, which the owner took as the finest leaf
 that reads as grass (1.6 px where a standing eye first sees the ground at 3840 x 2160). A profile
 whose mean width is under it (red fescue and mat-grass, 10/3; wavy hair-grass, 50/11) draws one leaf
 in that many by index at that many times its width (`sward_drawn_width_scale`), so its leaf area and
@@ -197,10 +197,17 @@ every other profile solves the geometry it did (its key moves with the version).
 draws the species' own width as a reference
 ([the floor and the trade](../experiments/grass-kinds.md#8-a-near-blade-no-finer-than-the-eye-can-hold-g265)).
 **A recipe names its own floor (G298)**: `leaf_floor_mm`, 2.5 to 16 mm, 0 (left out of the key)
-for the engine's; under 2.5 is refused, and so is a floor beside `species_width`
-([the recipe's floor](../experiments/sward-leaf-floor.md)).
+for the engine's; under 2.5 (`k_sward_leaf_floor_min_mm`) is refused, and so is a floor beside
+`species_width` ([the recipe's floor](../experiments/sward-leaf-floor.md)).
+**The engine's floor is 8 mm (G302, `k_sward_version` 11)**, the owner's default after walking 2.5,
+5 and 8 mm ([the decision](../experiments/sward-leaf-floor.md#the-owners-decision-8-mm)): a recipe
+that names none cooks the bytes one naming 8 cooks, and G265's 2.5 mm, now the least a recipe names,
+cooks what the engine's floor cooked before. At 8 mm every profile but tall fescue and cocksfoot
+(8 mm at their means) is widened, so the kinds differ by length, stance, density and colour, and
+5 mm is the floor a recipe names for very fine grass.
 The 2400/m² default budget still counts every emitted level and refuses an insufficient cap.
-Uncut default patches cost 1280 near + 768 coarse + at most 96 card triangles. Dense candidate
+Uncut default patches cost 1280 near + 768 coarse + at most 96 card triangles at G265's 2.5 mm
+(the default ryegrass unwidened); at the engine's 8 mm it draws one leaf in two. Dense candidate
 recipes explicitly request a larger cap; no default quality tier silently spends that budget.
 [Meadow recipes](../../content/test-scenes/meadow/README.md) cover dense/tall, sparse crowns,
 mown, grazed and authored worn areas. `tools/sward-showcase.ps1` cooks their small isolated stands

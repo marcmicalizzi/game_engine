@@ -131,10 +131,12 @@ TEST_CASE("sward cover: the ceiling's cover from above, and the leaves the targe
     CHECK(c.blade < .12);
     CHECK(c.target > .5);
     CHECK(c.needed > 10 * 1024);
-    // G265: the default path draws these at the near leaf's floor, fewer and wider; their drawn
-    // leaf area and cover from above are the species' own within the floor case's margins.
+    // G265: drawn at G265's near leaf's floor (2.5 mm, the engine's until G302), fewer and wider;
+    // their drawn leaf area and cover from above are the species' own within the floor case's
+    // margins. The engine's floor since G302 is held for every profile by its own case below.
     flora::Sward at_floor = ceiling_recipe(fine);
     at_floor.species_width = false;
+    at_floor.leaf_floor_mm = flora::k_sward_leaf_floor_min_mm;
     const Cover drawn = cover_of(at_floor);
     CHECK(drawn.lai == doctest::Approx(c.lai).epsilon(.03));
     CHECK(std::abs(drawn.blade - c.blade) < .03);
@@ -215,10 +217,12 @@ TEST_CASE("sward cover: sliver leaves, one triangle each, and a coarse blade a s
     CHECK(coarse > .7 * near);
     CHECK(coarse < 1.3 * near);
   }
-  // G265: on the default path the near leaves are one in 10/3 at 10/3 the width and a coarse
-  // blade is its shoot's summed drawn width; the near rung covers what the species' did within a
-  // tenth, and the coarse rung what the near rung does within the bounds above, from every view.
+  // G265: at its floor (2.5 mm, named since G302 made the engine's 8 mm) the near leaves are one
+  // in 10/3 at 10/3 the width and a coarse blade is its shoot's summed drawn width; the near rung
+  // covers what the species' did within a tenth, and the coarse rung what the near rung does
+  // within the bounds above, from every view.
   p.species_width = false;
+  p.leaf_floor_mm = flora::k_sward_leaf_floor_min_mm;
   REQUIRE_MESSAGE(flora::solve_sward(p, mesh, &report, &error, nullptr, &levels), error);
   CHECK(report.sprays == 4915);
   const auto at_floor = flora::measure_sward_coverage(mesh, levels);
@@ -418,11 +422,14 @@ std::vector<f64> near_leaf_widths(const assets::MeshData& mesh, const flora::Mot
 }  // namespace
 
 TEST_CASE("sward floor: no profile's drawn near leaf is finer than the short sod's (G265)") {
-  // The floor is the short sod's leaf as drawn (bent's mean, 2.5 mm), so bent is drawn as it was;
-  // the field that asks for the species' own width enters the key only when on.
+  // G265's floor is the short sod's leaf as drawn (bent's mean, 2.5 mm), so bent is drawn as it
+  // was; the field that asks for the species' own width enters the key only when on. Since G302
+  // the engine's floor is 8 mm and G265's is the least a recipe names, so this case names it.
+  const f64 floor_m = static_cast<f64>(flora::k_sward_leaf_floor_min_mm) / 1000.0;
+  CHECK(floor_m == .0025);
   const flora::SwardProfile* bent = flora::sward_profile("bent");
   REQUIRE(bent != nullptr);
-  CHECK(flora::sward_drawn_width_scale(*bent) == 1.0);
+  CHECK(flora::sward_drawn_width_scale(*bent, floor_m) == 1.0);
   flora::FloraFile file;
   file.species = "sward";
   file.sward.species = "red_fescue";
@@ -434,19 +441,20 @@ TEST_CASE("sward floor: no profile's drawn near leaf is finer than the short sod
   // drawn one in that many by index (the first, then the first past each multiple of the scale).
   u32 widened = 0;
   for (const flora::SwardProfile& profile : flora::sward_profiles()) {
-    const f64 scale = flora::sward_drawn_width_scale(profile);
+    const f64 scale = flora::sward_drawn_width_scale(profile, floor_m);
     const f64 mean_m =
         .5 * (static_cast<f64>(profile.width_min_m) + static_cast<f64>(profile.width_max_m));
     INFO(profile.name << ": scale " << scale);
-    CHECK(scale * mean_m >= flora::k_sward_leaf_floor_m * (1 - 1e-12));
+    CHECK(scale * mean_m >= floor_m * (1 - 1e-12));
     CHECK(scale >= 1.0);
     if (scale > 1) {
       ++widened;
-      CHECK(scale * mean_m == doctest::Approx(flora::k_sward_leaf_floor_m).epsilon(1e-12));
+      CHECK(scale * mean_m == doctest::Approx(floor_m).epsilon(1e-12));
     }
     for (const bool sliver : {false, true}) {
       flora::Sward p;
       p.species = std::string(profile.name);
+      p.leaf_floor_mm = flora::k_sward_leaf_floor_min_mm;
       p.seed = 26501;
       p.blades_m2 = 1024;
       p.leaves_per_tiller = 3;
@@ -470,13 +478,14 @@ TEST_CASE("sward floor: no profile's drawn near leaf is finer than the short sod
       const f64 mean = sum / static_cast<f64>(widths.size());
       MESSAGE(profile.name << (sliver ? " slivers" : " ribbons") << ": " << widths.size()
                            << " leaves drawn, mean width " << mean * 1000 << " mm");
-      CHECK(mean > .95 * flora::k_sward_leaf_floor_m);
+      CHECK(mean > .95 * floor_m);
       if (!sliver || scale <= 1) continue;
       // Each drawn leaf is the species' leaf at its kept index, where it was: the same tip and
       // base midpoint, its base `scale` times as wide (an uncut sliver is one triangle, base
       // first, the near leaves first and in order).
       flora::Sward species = p;
       species.species_width = true;
+      species.leaf_floor_mm = 0;  // a floor beside `species_width` is refused
       assets::MeshData reference;
       flora::TreeReport reference_report;
       REQUIRE_MESSAGE(flora::solve_sward(species, reference, &reference_report, &error, nullptr),
@@ -530,6 +539,8 @@ TEST_CASE("sward floor: the tall sod's fewer, wider leaves keep its leaf area an
   p.fit_lods = false;  // the ground bakes the near form, which the fit does not move
   flora::Sward species = p;
   species.species_width = true;
+  // G265's floor, named since G302 made the engine's 8 mm (the case below holds 8 mm).
+  p.leaf_floor_mm = flora::k_sward_leaf_floor_min_mm;
   const Cover before = cover_of(species);
   const Cover after = cover_of(p);
   assets::MeshData mesh_before, mesh_after;
@@ -625,16 +636,24 @@ TEST_CASE("sward floor: a recipe names its floor, never under the owner's, out o
   CHECK_FALSE(flora::sward_in_range(p, error));
   CHECK(error.find("species_width") != std::string::npos);
 
-  // 2.5 mm named is the engine's floor to the bit, so it draws the bytes no floor draws.
+  // G302: 8 mm named is the engine's floor to the bit, so it draws the bytes no floor draws; the
+  // least a recipe names is G265's 2.5 mm, the engine's floor before G302, to the bit as well (the
+  // bytes that floor draws are the old default's, held by the pins of sward_tests.cpp).
   flora::Sward none = tall_sod_crown();
   flora::Sward named = none;
-  named.leaf_floor_mm = 2.5f;
+  named.leaf_floor_mm = 8;
+  CHECK(flora::k_sward_leaf_floor_m == .008);
+  CHECK(flora::k_sward_leaf_floor_min_mm == 2.5f);
   CHECK(flora::sward_leaf_floor_m(none) == flora::k_sward_leaf_floor_m);
   CHECK(flora::sward_leaf_floor_m(named) == flora::k_sward_leaf_floor_m);
+  flora::Sward least = none;
+  least.leaf_floor_mm = flora::k_sward_leaf_floor_min_mm;
+  CHECK(flora::sward_leaf_floor_m(least) == .0025);
   assets::MeshData a, b;
   flora::TreeReport report;
   REQUIRE_MESSAGE(flora::solve_sward(none, a, &report, &error, nullptr), error);
   REQUIRE_MESSAGE(flora::solve_sward(named, b, &report, &error, nullptr), error);
+  CHECK(report.sprays == 1536);  // one leaf in 10.67 of 16,384 (sward-leaf-floor.md)
   REQUIRE(a.positions.size() == b.positions.size());
   REQUIRE(a.indices.size() == b.indices.size());
   CHECK(std::equal(a.indices.begin(), a.indices.end(), b.indices.begin()));
@@ -646,8 +665,9 @@ TEST_CASE("sward floor: a recipe names its floor, never under the owner's, out o
 }
 
 TEST_CASE("sward floor: the tall sod at 5 mm keeps its leaf area and cover with half the leaves") {
-  // G298: G265's rule at a recipe's floor. The tall sod against its species' own leaves at the
-  // engine's floor (G265's figures), at 5 mm (the row's acceptance) and at 8 mm (reported).
+  // G298: G265's rule at a recipe's floor. The tall sod against its species' own leaves at G265's
+  // floor (2.5 mm, G265's figures), at 5 mm (the row's acceptance) and at 8 mm, which is the
+  // engine's since G302 (named, and not named).
   flora::Sward species = tall_sod_crown();
   species.species_width = true;
   const Cover reference = cover_of(species);
@@ -656,9 +676,11 @@ TEST_CASE("sward floor: the tall sod at 5 mm keeps its leaf area and cover with 
     Cover cover;
     u32 near = 0, coarse = 0, triangles = 0;
   };
-  At at[3];
+  At at[4];
+  at[0].mm = flora::k_sward_leaf_floor_min_mm;
   at[1].mm = 5;
   at[2].mm = 8;
+  at[3].mm = 0;
   for (At& x : at) {
     flora::Sward p = tall_sod_crown();
     p.leaf_floor_mm = x.mm;
@@ -675,8 +697,8 @@ TEST_CASE("sward floor: the tall sod at 5 mm keeps its leaf area and cover with 
     // One leaf in floor/mean, a triangle each (uncut slivers), by G265's rule.
     const f64 scale = flora::sward_drawn_width_scale(p);
     CHECK(x.near == static_cast<u32>(std::floor(16383 / scale)) + 1);
-    MESSAGE((x.mm == 0.0f ? 2.5f : x.mm)
-            << " mm: drawn " << scale << " times the species' width, near leaves " << x.near
+    MESSAGE((x.mm == 0.0f ? "the engine's " : "") << flora::sward_leaf_floor_m(p) * 1000
+                                                   << " mm: drawn " << scale << " times the species' width, near leaves " << x.near
             << ", coarse blades " << x.coarse << ", triangles all rungs " << x.triangles
             << ", drawn LAI " << x.cover.lai << " (species " << reference.lai
             << "), cover from above " << x.cover.blade << " (species " << reference.blade << ")");
@@ -693,4 +715,49 @@ TEST_CASE("sward floor: the tall sod at 5 mm keeps its leaf area and cover with 
   // widest leaf's at every floor, so the hand-off stays where it was).
   CHECK(at[1].coarse <= at[0].coarse);
   CHECK(at[2].near < at[1].near);
+  // G302: at the engine's floor, 8 mm, G265's bounds hold too (the page's 0.2 % and 0.014), and a
+  // recipe that names no floor draws what one naming 8 mm draws.
+  CHECK(at[2].cover.lai == doctest::Approx(reference.lai).epsilon(.03));
+  CHECK(std::abs(at[2].cover.blade - reference.blade) < .03);
+  CHECK(at[2].coarse <= at[1].coarse);
+  CHECK(at[3].near == at[2].near);
+  CHECK(at[3].coarse == at[2].coarse);
+  CHECK(at[3].triangles == at[2].triangles);
+  CHECK(at[3].cover.lai == at[2].cover.lai);
+  CHECK(at[3].cover.blade == at[2].cover.blade);
+}
+
+TEST_CASE("sward floor: every profile at the engine's 8 mm keeps its leaf area and cover (G302)") {
+  // The owner's default (sward-leaf-floor.md, "The owner's decision: 8 mm"): every profile but the
+  // two broadest (8 mm at their means) is drawn wider at 8 mm, by up to 14.5 times (wavy
+  // hair-grass), and G265's bounds hold for each against its species' own leaves: the drawn leaf
+  // area within 3 % and the cover from above within 0.03. The ceiling's recipe, ribbons and slivers.
+  u32 widened = 0;
+  for (const flora::SwardProfile& profile : flora::sward_profiles()) {
+    const f64 scale = flora::sward_drawn_width_scale(profile);
+    const f64 mean_m =
+        .5 * (static_cast<f64>(profile.width_min_m) + static_cast<f64>(profile.width_max_m));
+    INFO(profile.name << ": drawn " << scale << " times its width");
+    CHECK(scale * mean_m >= flora::k_sward_leaf_floor_m * (1 - 1e-12));
+    if (scale > 1) {
+      ++widened;
+      CHECK(scale * mean_m == doctest::Approx(flora::k_sward_leaf_floor_m).epsilon(1e-12));
+    }
+    for (const bool sliver : {false, true}) {
+      INFO((sliver ? "slivers" : "ribbons"));
+      flora::Sward species = ceiling_recipe(std::string(profile.name).c_str());
+      species.sliver = sliver;
+      flora::Sward drawn = species;
+      drawn.species_width = false;
+      CHECK(flora::sward_drawn_width_scale(drawn) == scale);
+      const Cover own = cover_of(species);
+      const Cover at = cover_of(drawn);
+      MESSAGE(profile.name << (sliver ? " slivers" : " ribbons") << " at 8 mm: drawn LAI "
+                           << at.lai << " (species " << own.lai << "), cover from above "
+                           << at.blade << " (species " << own.blade << ")");
+      CHECK(at.lai == doctest::Approx(own.lai).epsilon(.03));
+      CHECK(std::abs(at.blade - own.blade) < .03);
+    }
+  }
+  CHECK(widened == 8);  // all but tall fescue and cocksfoot
 }

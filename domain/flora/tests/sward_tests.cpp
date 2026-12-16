@@ -226,6 +226,22 @@ TEST_CASE("sward: section 41 survives container roundtrip in cluster vertex orde
   CHECK(std::memcmp(back.sward_vertices.data(), data.sward_vertices.data(),
                     data.sward_vertices.size() * sizeof(geometry::ClusterFileSwardVertex)) == 0);
   const u64 pin = hash_bytes(data.sward_vertices.data(), data.sward_vertices.size() * 4);
+  // G302: the default patch (perennial ryegrass, 4 mm at its mean) is drawn at the engine's 8 mm
+  // floor since G302, one leaf in two at twice the width, and the same bytes as 8 mm named; at G265's
+  // 2.5 mm, named, it draws the bytes the engine's floor drew before (ryegrass was not widened).
+  const auto pin_at = [&](f32 mm) {
+    flora::FloraFile at = file;
+    at.sward.leaf_floor_mm = mm;
+    geometry::ClusterFileData d;
+    REQUIRE_MESSAGE(flora::build_flora_container(at, {}, 0, d, nullptr, error), error);
+    return hash_bytes(d.sward_vertices.data(), d.sward_vertices.size() * 4);
+  };
+  CHECK(pin_at(8) == pin);
+  CHECK(pin_at(flora::k_sward_leaf_floor_min_mm) == 17776286994892990127ull);
+  // G302 moved this value from 17776286994892990127 (the 2.5 mm one above): the default patch's
+  // 32 leaves drawn as 16 at twice the width. Taken on MSVC.
+  CHECK(pin == 0ull);
+  // Before G302 (the pin above at 2.5 mm):
   // G90 v5: tillered arched blades, coarse curve rung and remapped card vertices.
   // v4: 17839441404926445449; new arc stations change the flex/AO bytes and cluster ordering.
   // v9 (G236): 8707601967473198806 until the levels nested by bake group. The patch was
@@ -234,7 +250,6 @@ TEST_CASE("sward: section 41 survives container roundtrip in cluster vertex orde
   // are the new clusters' vertices'; each is still its source vertex's ao, thickness, hue and age.
   // The cards as one element (G236's mend, four card clusters to three) moved only card vertices,
   // whose records repeat card by card, and left this value as it was.
-  CHECK(pin == 17776286994892990127ull);
 }
 
 // G236 (grass-sward.md, "The steps between the sward's levels (G236)"): the default patch's DAG is
@@ -297,11 +312,12 @@ TEST_CASE("sward: the levels nest, and the coarse rung's coverage is five times 
 }
 
 namespace {
-u64 family_pin() {
+u64 family_pin(f32 leaf_floor_mm) {
   u64 pin = k_hash_seed;
   for (u32 variant = 0; variant < 8; ++variant) {
     flora::Sward p;
     p.variant = variant;
+    p.leaf_floor_mm = leaf_floor_mm;
     assets::MeshData mesh;
     flora::Motion motion;
     flora::TreeLevels levels;
@@ -339,10 +355,14 @@ const scene_gen::GroundMaskOps k_masks{
         }};
 }  // namespace
 TEST_CASE("sward: eight-variant geometry and attribute family is deterministic") {
-  const u64 pin = family_pin();
+  // G302: at G265's 2.5 mm, named, the family is the bytes the engine's floor drew before G302.
+  const u64 least = family_pin(flora::k_sward_leaf_floor_min_mm);
   // V5 adds fitted card cutoff to positions, all three index streams and source attributes.
   // v4 before the tiller/fan model and LOD fit: 3702055350956951526.
-  CHECK(pin == 2792296357357641801ull);
+  CHECK(least == 2792296357357641801ull);
+  // At the engine's 8 mm since G302 (the default ryegrass one leaf in two at twice the width),
+  // moved from the value above by G302 alone. Taken on MSVC.
+  CHECK(family_pin(0) == 0ull);
 }
 TEST_CASE("sward: palette density, stable IDs across tile order and empty outer rings") {
   MaskGround ground;
@@ -1396,20 +1416,28 @@ TEST_CASE("sward ground: the undrawn leaves cover by the gap law, and far is the
 }
 
 TEST_CASE("sward ground: the bake is the same bytes, pinned") {
-  GroundCase g;
-  bake_case(ground_recipe(true), flora::SwardForm::short_tussock, g);
-  const auto& gr = g.ground;
-  u64 pin = hash_bytes(gr.colour.data(), gr.colour.size());
-  pin = hash_combine(pin, hash_bytes(gr.normal.data(), gr.normal.size()));
-  pin = hash_combine(pin, hash_bytes(gr.roughness.data(), gr.roughness.size()));
-  pin = hash_combine(pin, hash_bytes(gr.height.data(), gr.height.size()));
-  pin = hash_combine(pin, hash_bytes(&gr.far_colour, sizeof(gr.far_colour)));
+  const auto pin_at = [](f32 leaf_floor_mm) {
+    flora::Sward p = ground_recipe(true);
+    p.leaf_floor_mm = leaf_floor_mm;
+    GroundCase g;
+    bake_case(p, flora::SwardForm::short_tussock, g);
+    const auto& gr = g.ground;
+    u64 pin = hash_bytes(gr.colour.data(), gr.colour.size());
+    pin = hash_combine(pin, hash_bytes(gr.normal.data(), gr.normal.size()));
+    pin = hash_combine(pin, hash_bytes(gr.roughness.data(), gr.roughness.size()));
+    pin = hash_combine(pin, hash_bytes(gr.height.data(), gr.height.size()));
+    return hash_combine(pin, hash_bytes(&gr.far_colour, sizeof(gr.far_colour)));
+  };
+  // At G265's 2.5 mm, named since G302: the bytes the engine's floor drew before G302.
   // Taken on MSVC; GCC 13 and Clang 18 at v3 reproduce it. G265's floor and G257's wrap together:
   // the fixture's mat-grass tussock draws one leaf in 10/3 at 10/3 the width (G265), and the bake's
   // top view draws those wider leaves from the patch's nine copies a cell apart (G257), so both
   // moves land in every ground image's bytes (was 1602608573147903650; G265 alone
   // 9849303406984237110, G257 alone 15315237599497476793).
-  CHECK(pin == 10277562883828389569ull);
+  CHECK(pin_at(flora::k_sward_leaf_floor_min_mm) == 10277562883828389569ull);
+  // At the engine's 8 mm since G302 (the mat-grass one leaf in 10.67 at 10.67 the width), moved
+  // from the value above by G302 alone. Taken on MSVC.
+  CHECK(pin_at(0) == 0ull);
 }
 
 // G257 (grass-sward.md, "Cells that tile and a ground image that wraps"): the ground image repeats

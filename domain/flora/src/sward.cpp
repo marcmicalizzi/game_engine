@@ -284,8 +284,9 @@ bool sward_in_range(const Sward& p, std::string& error) {
     field = "coarse_crown and shared_base (each needs sliver)";
   else if (p.species_habit && sward_habit(p.species) == nullptr)
     field = "species_habit (red_fescue, bent or mat_grass)";
-  else if (!(p.leaf_floor_mm == 0 || (p.leaf_floor_mm >= 2.5f && p.leaf_floor_mm <= 16.0f)))
-    field = "leaf_floor_mm (0, or 2.5..16)";  // G298: under the owner's floor is refused
+  else if (!(p.leaf_floor_mm == 0 ||
+             (p.leaf_floor_mm >= k_sward_leaf_floor_min_mm && p.leaf_floor_mm <= 16.0f)))
+    field = "leaf_floor_mm (0, or 2.5..16)";  // G298: under the owner's finest leaf is refused
   else if (p.leaf_floor_mm > 0 && p.species_width)
     field = "leaf_floor_mm and species_width (one or the other)";
   else if (!(p.density >= .0625f && p.density <= 1))

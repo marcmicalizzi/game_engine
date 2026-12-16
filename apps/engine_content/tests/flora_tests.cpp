@@ -13,6 +13,7 @@
 #include <test_paths.h>
 #include <test_temp_dir.h>
 
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -314,6 +315,82 @@ TEST_CASE("engine-content flora: a sward cook's provenance holds its cover targe
   CHECK(written("leaf_floor_m") == doctest::Approx(flora::k_sward_leaf_floor_m).epsilon(1e-12));
   CHECK(written("drawn_width_scale") ==
         doctest::Approx(flora::sward_drawn_width_scale(file.sward)).epsilon(1e-12));
+}
+
+namespace {
+struct SectionHash {
+  u32 kind;
+  u64 hash;
+};
+// A cooked container's sections as `info` hashes them, less the two that name the build rather
+// than its bytes: the source path (14) and the source's hash with the build key over it (15),
+// which differ whenever the recipe's text does.
+std::vector<SectionHash> cooked_sections(const test::TempDir& tmp, const char* name,
+                                         const std::string& recipe) {
+  const std::string params = tmp.file(std::string(name) + ".flora.json");
+  const std::string out = tmp.file(std::string(name) + ".clusters");
+  write_text(params, recipe);
+  const Output built = run({"flora", params, out, "--no-materials"});
+  REQUIRE_MESSAGE(built.exit_code == 0, built.text);
+  const Output info = run({"info", out});
+  REQUIRE_MESSAGE(info.exit_code == 0, info.text);
+  const JsonValue summary = line_of(info);
+  const JsonValue* sections = summary.find("sections");
+  REQUIRE(sections != nullptr);
+  REQUIRE(sections->is_array());
+  std::vector<SectionHash> got;
+  for (usize i = 0; i < sections->size(); ++i) {
+    const u64 kind = number((*sections)[i], "kind");
+    const u64 hash = number((*sections)[i], "hash");
+    REQUIRE(kind != ~u64{0});
+    if (kind == 14 || kind == 15) continue;
+    got.push_back(SectionHash{static_cast<u32>(kind), hash});
+  }
+  return got;
+}
+std::string section_table(const std::vector<SectionHash>& sections) {
+  std::string table;
+  for (const SectionHash& s : sections) {
+    char line[64];
+    std::snprintf(line, sizeof(line), "    {%u, 0x%016llxull},\n", s.kind,
+                  static_cast<unsigned long long>(s.hash));
+    table += line;
+  }
+  return table;
+}
+bool same_sections(const std::vector<SectionHash>& a, const std::vector<SectionHash>& b) {
+  bool same = a.size() == b.size();
+  for (usize i = 0; same && i < a.size(); ++i)
+    same = a[i].kind == b[i].kind && a[i].hash == b[i].hash;
+  return same;
+}
+}  // namespace
+
+// G302 (docs/experiments/sward-leaf-floor.md, "The owner's decision: 8 mm"): the engine's near-leaf
+// floor is 8 mm, so a recipe that names no floor cooks the bytes one naming 8 mm cooks, and one
+// naming G265's 2.5 mm, the least a recipe may name, cooks the bytes the engine's floor cooked
+// before G302. Red fescue (0.75 mm at its mean) is widened at either floor, 3.33 and 10.67 times.
+TEST_CASE("engine-content flora: a sward naming no floor cooks 8 mm's bytes, 2.5 mm the old (G302)") {
+  const test::TempDir tmp("engine_content_sward_floor");
+  REQUIRE(tmp.ok());
+  const auto recipe = [](const char* floor) {
+    return std::string(R"({"species":"sward","sward":{"species":"red_fescue","seed":8801,)") +
+           R"("blades_m2":256,"card_px":32)" + floor + "}}";
+  };
+  const auto none = cooked_sections(tmp, "none", recipe(""));
+  const auto eight = cooked_sections(tmp, "eight", recipe(R"(,"leaf_floor_mm":8)"));
+  const auto least = cooked_sections(tmp, "least", recipe(R"(,"leaf_floor_mm":2.5)"));
+  REQUIRE(!none.empty());
+  CHECK_MESSAGE(same_sections(none, eight), "no floor:\n"
+                                                << section_table(none) << "8 mm:\n"
+                                                << section_table(eight));
+  CHECK_FALSE(same_sections(none, least));
+  // The recipe that names no floor, cooked by batch 95's gated engine-content (main 08f994c3a,
+  // the engine's floor 2.5 mm) on 2026-12-15 and read by its `info`: every section but 14 and 15.
+  const std::vector<SectionHash> before_g302 = {
+      {0, 0ull},
+  };
+  CHECK_MESSAGE(same_sections(least, before_g302), "2.5 mm named:\n" << section_table(least));
 }
 
 #else

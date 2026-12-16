@@ -18,7 +18,8 @@ namespace engine::flora {
 // 10 (G265): a profile finer than the near leaf's floor drawn as fewer, wider leaves.
 // 10 (G257, the same release): the ground image's top view of the drawn leaves wraps at the cell's
 //    edges.
-inline constexpr u32 k_sward_version = 10;
+// 11 (G302): the engine's near-leaf floor 8 mm, so a recipe that names none draws other leaves.
+inline constexpr u32 k_sward_version = 11;
 struct SwardProfile {
   std::string_view name;
   f32 length_min_m, length_max_m, width_min_m, width_max_m;
@@ -33,13 +34,21 @@ const SwardProfile* sward_profile(std::string_view name) noexcept;
 // 1-4 mm, 2.5 mm at its mean) as the finest that reads as grass and red fescue's (0.75 mm at its
 // mean) as "random static" near. The floor is a drawn leaf's mean width in projected size at the
 // near band: 1.59 px at 3840 x 2160 and the renderer's 55 degrees vertical, where a standing eye
-// (1.7 m) on a level view first sees the ground (3.27 m), which is 2.5 mm there.
-inline constexpr f64 k_sward_leaf_floor_m = .0025;
-// G298 (docs/experiments/sward-leaf-floor.md): a recipe may name a wider floor, `leaf_floor_mm`,
-// 2.5 to 16 mm (`sward_in_range`); under the engine's floor is refused.
+// (1.7 m) on a level view first sees the ground (3.27 m), which is 2.5 mm there. That finest leaf
+// is now the least a recipe may name (below); the engine's own floor is the owner's default.
+// G302 (sward-leaf-floor.md, "The owner's decision: 8 mm"): walked at 2.5, 5 and 8 mm, 8 mm read
+// best in almost every case, so a recipe that names no floor draws to 8 mm (5.08 px at that eye).
+// At 8 mm every profile but the two broadest (tall fescue's and cocksfoot's 8 mm means) is widened.
+inline constexpr f64 k_sward_leaf_floor_m = .008;
+// The least floor a recipe may name, millimetres (G265's finest leaf that reads as grass, the
+// engine's floor until G302); the most is 16 mm. 5 mm is the owner's floor for very fine grass.
+inline constexpr f32 k_sward_leaf_floor_min_mm = 2.5f;
+// G298 (docs/experiments/sward-leaf-floor.md): a recipe may name its floor, `leaf_floor_mm`,
+// 2.5 to 16 mm (`sward_in_range`); under `k_sward_leaf_floor_min_mm` is refused.
 // The floor a recipe draws to, metres: its `leaf_floor_mm` over 1000 where it names one, else the
-// engine's. 2.5 mm named is the engine's floor to the bit (2.5 and 1000 are exact and the division
-// rounds once), so a recipe that names it draws the bytes one that names none does.
+// engine's. 8 mm named is the engine's floor to the bit (8 and 1000 are exact and the division
+// rounds once), so a recipe that names it draws the bytes one that names none does; 2.5 mm named
+// draws what the engine's floor drew before G302.
 f64 sward_leaf_floor_m(const Sward& params) noexcept;
 // What a profile's leaves are drawn wider by: the floor over the profile's mean width, or 1 where
 // that mean is at the floor or over it. Its leaves are then drawn at that many times their measured

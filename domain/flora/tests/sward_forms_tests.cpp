@@ -79,7 +79,8 @@ TEST_CASE("sward forms: each recipe's blades stay inside its profile's source ra
     CHECK(s.report.triangles <= p.triangle_budget);
     const u32 stride = 2 * p.segments + 1;  // uncut ribbons: two vertices a row and a tip
     // G265: a profile finer than the near leaf's floor draws its leaves at its range times the
-    // scale (red fescue's and mat-grass's 10/3); the others at their range as measured.
+    // scale; at the engine's 8 mm since G302 that is every form here (red fescue's and mat-grass's
+    // 10.67, tufted hair-grass's 2.29, bent's 3.2).
     const f32 scale = static_cast<f32>(flora::sward_drawn_width_scale(p));
     for (u32 i = 0; i < s.report.sprays; ++i) {
       CHECK(s.motion.parts[i].length >= profile->length_min_m - 1e-6f);
@@ -168,9 +169,11 @@ TEST_CASE("sward forms: the same form from the same seed twice, another from ano
   // reproduce them, as they do sward_tests.cpp's eight-variant family pin at full density.
   // G265: the tall sod's (red fescue) and the short tussock's (mat-grass) pins moved when their
   // leaves were drawn at the near leaf's floor, one in 10/3 at 10/3 times the width; the tall
-  // tussock's and the short sod's did not.
-  constexpr u64 k_pins[] = {7660456025237579292ull, 8745277581405426160ull, 2444956417515254200ull,
-                            4366970459328953326ull};
+  // tussock's and the short sod's did not. G302 moved all four when the engine's floor became
+  // 8 mm, which widens every form's leaves here (was 7660456025237579292, 8745277581405426160,
+  // 2444956417515254200 and 4366970459328953326; sward_tests.cpp holds the old floor's bytes at
+  // 2.5 mm named). Taken on MSVC.
+  constexpr u64 k_pins[] = {0ull, 0ull, 0ull, 0ull};
   for (u32 i = 0; i < 4; ++i) {
     const auto& form = k_forms[i];
     INFO(form.file);

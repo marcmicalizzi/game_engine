@@ -15,7 +15,8 @@ scale, not a grass's (G265's trade), and the species' measured widths stay in th
 
 `engine.flora.Sward` version 8 adds `leaf_floor_mm` (`f32`, millimetres, `@since(8)`, additive):
 
-- **0, the default: the engine's floor**, 2.5 mm, as G265 built it. `canonical_flora_json` leaves
+- **0, the default: the engine's floor**, 2.5 mm, as G265 built it (8 mm since G302,
+  [below](#the-owners-decision-8-mm)). `canonical_flora_json` leaves
   the field out at 0, so **a recipe that names none keeps its key and its bytes**: the case below
   holds the canonical text of the patch the walked `g265-crown` cook wrote on 2026-12-05 word for
   word, and `k_sward_version` (10) does not move.
@@ -187,8 +188,26 @@ appearance wise ends up being the best and should become our default". So:
 - **2.5 mm stays allowed**, for a view from the ground itself. The range a recipe may name does not
   move (2.5 to 16 mm).
 
-**Not in the code yet** (roadmap G302): until it is, a recipe that names no floor still draws
-2.5 mm, and one that wants the decision today says `"leaf_floor_mm": 8` in its `sward` block.
+**In the code (G302, 2026-12-15)**: `k_sward_leaf_floor_m` is 8 mm and the least a recipe names
+is a constant of its own, `k_sward_leaf_floor_min_mm`, 2.5; 0 still means the engine's floor and
+is still left out of the key. `k_sward_version` moved from 10 to 11, since a recipe that names no
+floor keeps its text and draws other bytes: every cooked sward, the forest's with them, is cooked
+again at the next migration. 8 mm named is the engine's floor to the bit (8 and 1000 exact, the
+division rounding once), and 2.5 mm named is the old engine's floor to the bit, so:
+
+- a recipe that names no floor draws the bytes one naming 8 mm draws, from `solve_sward` to the
+  cooked container (`sward floor: a recipe names its floor, never under the owner's, out of the
+  key at 0` and `sward floor: the tall sod at 5 mm keeps its leaf area and cover with half the
+  leaves`, `domain/flora/tests/sward_cover_tests.cpp`; `engine-content flora: a sward naming no
+  floor cooks 8 mm's bytes, 2.5 mm the old (G302)`, whose 2.5 mm table was read from batch 95's
+  gated engine-content cooking the same recipe with no floor named);
+- one naming 2.5 mm draws the bytes the old default drew: the pins `sward_tests.cpp` held before
+  this row (the section-41 records, the eight-variant family, the ground bake) hold at 2.5 mm
+  named, and each takes a second pin at the engine's floor, moved by this row alone, as do the
+  four meadow forms' fitted pins in `sward_forms_tests.cpp`;
+- G265's bounds hold at 8 mm for every profile of the table, ribbons and slivers at the ceiling's
+  recipe (`sward floor: every profile at the engine's 8 mm keeps its leaf area and cover (G302)`):
+  the drawn leaf area within 3 % of the species' and the cover from above within 0.03.
 
 **What the row has to look at before it lands.** The owner walked one grass, the tall red fescue,
 whose leaf 8 mm draws 10.7 times its width. 8 mm is also the mean of the broadest profile of the
