@@ -5252,6 +5252,11 @@ instance's opaque parts: trunks, blades), and in a scene with water **water** an
 because they are what R148's census could tell apart and what the modules differ by; every class
 the scene's classify variant can write is drawn each frame, since a class with no pixel costs its
 triangle's rejection (0.002 to 0.008 ms measured) and a class left out leaves its pixels the clear.
+**Each class's draw is a timer zone of its own** (R406) under `renderer.frame.zones`, nested in
+the view's `resolve` zone (`gfx::GpuTimer` zones nest, `Zone::depth` 1) and named by its class and
+view, `resolve sky`, `resolve rigid.1` (`resolve_class_zone_name`), so a capture reads each class's
+milliseconds by starts (bench.md, "The read by starts": an instant goes to the innermost zone).
+With the zones off or the classes off nothing is recorded.
 
 **The class exit.** A fixed-function depth test rejects **quads, not pixels**: a 2 × 2 quad the
 test keeps runs all four of its lanes, and a lane whose pixel failed the test still runs *its own
