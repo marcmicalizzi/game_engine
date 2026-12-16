@@ -206,6 +206,9 @@ if(TARGET engine::hotload)
                           tests/player_boom_tests.cpp tests/player_orbit_tests.cpp
                           tests/player_gait_tests.cpp
                           game_runner.cpp game_props.cpp)
+  # Every reader of a scene file gives one answer (F55; scene_gen.md, "A scene file's one
+  # grammar"): the load, the props read, the actor read and the world sound's, linked together here.
+  list(APPEND _view_tests tests/scene_grammar_tests.cpp)
   # How a run ends and what clock its frames are drawn by (roadmap P44): the result panel, the new
   # run, and the drawn sun on the runner's clock, end to end (tests/game_end_tests.cpp). The HUD's
   # sizing (tests/game_hud_tests.cpp) lays ImGui's frame out with no device, so the overlay is

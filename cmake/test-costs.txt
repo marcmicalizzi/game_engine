@@ -128,6 +128,7 @@ engine_view live_water_areas_tests.cpp 1  # b95-msvc-debug
 engine_view main_thread_call_tests.cpp 1  # b95-msvc-debug
 engine_view player_boom_tests.cpp 1  # b95-msvc-debug
 engine_view player_look_tests.cpp 1  # b95-msvc-debug
+engine_view scene_grammar_tests.cpp 1  # F55 estimate: five small files read, no device
 engine_view startup_feed_tests.cpp 1  # b95-msvc-debug
 engine_view test_device_tests.cpp 1  # b95-msvc-debug
 engine_view time_controls_tests.cpp 1  # b95-msvc-debug
