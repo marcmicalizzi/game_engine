@@ -968,10 +968,11 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
       // add five (the mesh bounds, two a cull pass) and two with the cascades; R168's exposure is
       // one of the frame passes' eight, beside the volumetrics' four, the collision's and the
       // accumulation's. One view with every feature on and four cascades opens about 57 of the 67;
-      // not raised.
+      // not raised. R406: and with the frame's zones, a zone a class's draw a view.
       !timer_.create(device, desc.frames_in_flight,
                      63 + 16 * (views - 1) + (resolved.reconstruction_inputs ? 4 : 0) +
-                         k_max_frame_steps,  // a zone a frame step (frame_step.h)
+                         k_max_frame_steps +  // a zone a frame step (frame_step.h)
+                         (frame_zones_ ? gfx::k_resolve_classes * views : 0u),
                      error)) {
     destroy();
     return false;
@@ -7766,7 +7767,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
                               &view_frames[v].resolve_address);
             if (class_plan.classes != 0) {  // a draw per class, depth-equal (R151)
               record_resolve_class_draws(cb, class_plan, view.rect.x, view.rect.y, view.rect.width,
-                                         view.rect.height);
+                                         view.rect.height, frame_zones_ ? &timer : nullptr, v);
             } else {
               cb.draw(3, 1, 0, 0);
             }

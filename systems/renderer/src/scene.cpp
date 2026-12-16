@@ -2100,7 +2100,7 @@ bool stream_authored(SceneDesc& resolved, Vector<SourceMesh>& sources,
     }
   }
   // **Each swaying mesh's mean lean under a unit load** (W158; renderer.md, "The far forest
-  // leans"), m per m, by the measure a placements' still form takes (lora_mean_lean): what its
+  // leans"), m per m, by the measure a placements' still form takes (flora_mean_lean): what its
   // rigid ring forms (below) and the far tiles its trees merge into lean by in a storm, so a tree
   // drawn rigid leans as the swaying tree beside it does on the mean. Only in a session that poses
   // a tail: with no sway there is no lean to agree with.

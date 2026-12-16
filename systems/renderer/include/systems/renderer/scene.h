@@ -1299,7 +1299,7 @@ struct SceneData {
   // `still_wind`.
   Vector<f32> still_from;
   // Per source mesh, its mean lean at each of k_flora_lean_curve_points loads, its parts held as
-  // the pose holds them (lora_lean_curve): what a from-calm form and a far tile lean by. Empty:
+  // the pose holds them (flora_lean_curve): what a from-calm form and a far tile lean by. Empty:
   // none.
   Vector<f32> lean_curve;
   // Per loaded instance, the plane under its rim its seat fitted (`SceneInstance::slope`, G201

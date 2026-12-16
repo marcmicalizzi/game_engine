@@ -37,6 +37,7 @@ bool GpuTimer::create(const Device& device, u32 frames_in_flight, u32 max_zones,
   results_.reserve(max_zones);
   for (Slot& slot : slots_) {
     slot.names.reserve(max_zones);
+    slot.depths.reserve(max_zones);
     VkQueryPoolCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
     info.queryType = VK_QUERY_TYPE_TIMESTAMP;
@@ -91,13 +92,13 @@ void GpuTimer::destroy() noexcept {
   results_.clear();
   stamps_.clear();
   device_ = nullptr;
-  open_ = false;
+  depth_ = 0;
 }
 
 void GpuTimer::begin_frame(CommandList commands, u32 slot_index) {
   ENGINE_VERIFY(device_ != nullptr && slot_index < slots_.size(),
                 "GpuTimer::begin_frame: bad slot");
-  ENGINE_VERIFY(!open_, "GpuTimer::begin_frame: a zone is still open");
+  ENGINE_VERIFY(depth_ == 0, "GpuTimer::begin_frame: a zone is still open");
   Slot& slot = slots_[slot_index];
   const Handles& h = device_->handles();
   results_.clear();
@@ -138,6 +139,7 @@ void GpuTimer::begin_frame(CommandList commands, u32 slot_index) {
         const u64 end_stamp = stamps[z * 2 + 1];
         Zone zone;
         zone.name = slot.names[z];
+        zone.depth = slot.depths[z];
         // The ticks times the period once, in nanoseconds: the milliseconds are that over a
         // million, as they always were, and the whole nanoseconds (R289) that rounded, so the
         // record's integers and the buckets' milliseconds are one measurement.
@@ -159,6 +161,7 @@ void GpuTimer::begin_frame(CommandList commands, u32 slot_index) {
   slot.marks = 0;
   slot.used = 0;
   slot.names.clear();
+  slot.depths.clear();
   current_ = slot_index;
   // The frame's first mark, at the head of its commands.
   vkCmdWriteTimestamp2(vk::native(commands), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
@@ -167,7 +170,7 @@ void GpuTimer::begin_frame(CommandList commands, u32 slot_index) {
 }
 
 void GpuTimer::end_frame(CommandList commands) {
-  if (device_ == nullptr || open_) return;
+  if (device_ == nullptr || depth_ != 0) return;
   Slot& slot = slots_[current_];
   if (slot.marks != 1) return;
   vkCmdWriteTimestamp2(vk::native(commands), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
@@ -175,30 +178,36 @@ void GpuTimer::end_frame(CommandList commands) {
   slot.marks = 3;
 }
 
+// A zone takes its two queries when it begins, its end's kept until `end` writes it (R406), so a
+// zone opened inside another still reads its pair at 2z and 2z + 1 however the two interleave.
 void GpuTimer::begin(CommandList commands, const char* name) {
-  ENGINE_VERIFY(device_ != nullptr && !open_, "GpuTimer::begin: not created or a zone is open");
+  ENGINE_VERIFY(device_ != nullptr && depth_ < k_max_depth,
+                "GpuTimer::begin: not created or zones nested too deep");
   Slot& slot = slots_[current_];
-  if (slot.used + 2 > max_zones_ * 2) return;  // out of queries: silently drop the zone
-  slot.names.push_back(name);
-  vkCmdWriteTimestamp2(vk::native(commands), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-                       vk::native(slot.pool), slot.used);
-  ++slot.used;
-  open_ = true;
+  u32 end_query = k_no_query;  // out of queries: the zone is silently dropped, its end too
+  if (slot.used + 2 <= max_zones_ * 2) {
+    slot.names.push_back(name);
+    slot.depths.push_back(depth_);
+    vkCmdWriteTimestamp2(vk::native(commands), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                         vk::native(slot.pool), slot.used);
+    end_query = slot.used + 1;
+    slot.used += 2;
+  }
+  open_ends_[depth_++] = end_query;
 }
 
 void GpuTimer::end(CommandList commands) {
-  if (!open_) return;
-  Slot& slot = slots_[current_];
+  if (depth_ == 0) return;
+  const u32 end_query = open_ends_[--depth_];
+  if (end_query == k_no_query) return;
   vkCmdWriteTimestamp2(vk::native(commands), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-                       vk::native(slot.pool), slot.used);
-  ++slot.used;
-  open_ = false;
+                       vk::native(slots_[current_].pool), end_query);
 }
 
 f64 GpuTimer::total_ms() const noexcept {
   f64 total = 0.0;
   for (const Zone& z : results_)
-    total += z.ms;
+    total += z.depth == 0 ? z.ms : 0.0;  // a nested zone is inside one already counted
   return total;
 }
 

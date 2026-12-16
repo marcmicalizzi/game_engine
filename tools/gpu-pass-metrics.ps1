@@ -1397,9 +1397,16 @@ function Invoke-ByStarts {
     $h = [double]$times[$k] - $shift
     while ($zi -lt $zo.Length -and $ze[$zo[$zi]] -le $h) { $zi++ }
     $name = $null
-    # Zones of one frame do not overlap; a later zone can start before an earlier one ends only
-    # across frames, so look at the next few.
-    for ($q = $zi; $q -lt [math]::Min($zo.Length, $zi + 4); $q++) { if ($zs[$zo[$q]] -le $h -and $h -lt $ze[$zo[$q]]) { $name = $zn[$zo[$q]]; break } }
+    # Zones of one frame do not overlap but where one holds others (R406: each class's draw inside
+    # the resolve's zone), and then the instant goes to the innermost that holds it; a later zone
+    # can start before an earlier one ends otherwise only across frames, so look at the next few.
+    $held = -1
+    for ($q = $zi; $q -lt [math]::Min($zo.Length, $zi + 12); $q++) {
+      $c = $zo[$q]
+      if ($zs[$c] -gt $h) { break }
+      if ($h -lt $ze[$c] -and ($held -lt 0 -or $ze[$c] -le $ze[$held])) { $held = $c }
+    }
+    if ($held -ge 0) { $name = $zn[$held] }
     if (-not $name) {
       while ($fi -lt $fs.Count -and $fe[$fi] -le $h) { $fi++ }
       $name = if ($fi -lt $fs.Count -and $fs[$fi] -le $h) { '(between zones)' } else { '(between frames)' }
