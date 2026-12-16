@@ -184,8 +184,7 @@ endif()
 if(TARGET engine::terrain)
   target_compile_definitions(engine_engine_content PRIVATE ENGINE_CONTENT_TERRAIN=1)
   if(TARGET engine_engine_content_tests)
-    target_compile_definitions(engine_engine_content_tests PRIVATE ENGINE_CONTENT_TERRAIN=1
-      ENGINE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+    target_compile_definitions(engine_engine_content_tests PRIVATE ENGINE_CONTENT_TERRAIN=1)
   endif()
 endif()
 if(TARGET engine::tileset)
@@ -210,8 +209,10 @@ if(TARGET engine::audio)
   endif()
 endif()
 # The end-to-end tests write their own glTF fixtures, with PNGs that foundation/image encodes, so
-# nothing binary lives in the tree; the texture test reads a built `.tex` back.
+# nothing binary lives in the tree; the texture test reads a built `.tex` back. The committed scenes
+# are found from the source directory in every configuration: the facts test needs no capability.
 if(TARGET engine_engine_content_tests)
+  target_compile_definitions(engine_engine_content_tests PRIVATE ENGINE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
   target_link_libraries(engine_engine_content_tests PRIVATE engine::image engine::texture)
 endif()
 # engine-view's mesh end-to-end test drives this app, which sits beside engine-view in bin/, to
