@@ -20,7 +20,7 @@
 //    mean (the variance its choice has, computed from the model);
 //  - with no fire and no lamp both estimators give the same picture, and a fire and a lamp the
 //    frame does not light (`scene_lights` off) give the picture of none;
-//  - `ReferenceFrame::trace_ms` a sample rises with 256 lamps as the wall slope does (R407).
+//  - `ReferenceFrame::trace_ms` a sample rises with 256 lamps, the wall slope printed (R407).
 // No case holds a lamp past the first vertex, a globe's radius, foliage or a sky.
 // Every case needs the reference, which needs cluster acceleration structures and ray queries; a
 // device without them (the vertex path's tier) skips with the reason.
@@ -833,18 +833,19 @@ TEST_CASE(
 //    shadow ray at every vertex, so the many scene traces 256 rays more at each floor vertex where
 //    the none scene traces at most four there (the primary, the bounce, a leading light's): some
 //    64 times the rays. Four is a sixteenth of that, for a card whose rays do not cost alike.
-//  - T is at least half the wall's ratio W = w_many / w_none. The o / 64 in both slopes pulls W
-//    toward 1: with t <= w on each scene and o / 64 <= w_none, T >= (w_many - o / 64) / w_none >=
-//    W - 1, which is at least W / 2 wherever W >= 2 (below 2 the floor of 4 rules). The wall
-//    understates the integrator's ratio and never overstates it; the half is the processor's
-//    jitter, which the smaller of two renders a count already narrows.
 //  - the field is not over the wall: trace_ms <= 1000 * seconds on both scenes (the GPU's zones
 //    cannot outlast the host's wait on them; a sum that counted a batch twice could).
-// R346's flights read T about 1 with W about 11: missed by max(4, 5.5) to 1, past two to one.
-// No bound is a card's: two ratios and an inequality. The test holds the machine's GPU lock while
+// The wall's ratio W = w_many / w_none is printed and holds nothing. With t <= w on each scene and
+// o / 64 <= w_none, T >= W - 1 for true values, so W says whether the field followed the wall; but
+// w_none is the noisiest number here (1,024 samples of a floor at 128 x 96 are a few milliseconds
+// of card beside the processor's jitter round render()'s fixed debug costs), and a floor riding on
+// it could go red where the field is right. So the floor is T's own, from the rays.
+// R346's fault put in (the field flat, 0.005 ms a sample on both scenes): T = 1 against 4, missed
+// four to one, past two to one; the fault arm of the hand-over does exactly that.
+// No bound is a card's: a ratio and an inequality. The test holds the machine's GPU lock while
 // its device is open, so the card is the case's own; the processor is not, which is why each count
 // is rendered twice and the smaller kept. About 20 s in msvc-debug, most of it the two rigs.
-TEST_CASE("reference lamps: trace_ms a sample rises with the lamps as the wall slope does") {
+TEST_CASE("reference lamps: trace_ms a sample rises with the lamps") {
   gfx::Device device;
   if (!open_device(device)) return;
   const test::TempDir dir("renderer_reference_lamps_cost");
@@ -911,14 +912,13 @@ TEST_CASE("reference lamps: trace_ms a sample rises with the lamps as the wall s
   MESSAGE("ms a sample, 256 lamps: trace_ms " << trace_many << ", wall slope " << wall_many
                                               << "; none: trace_ms " << trace_none
                                               << ", wall slope " << wall_none);
-  REQUIRE(wall_none > 0.0);
   REQUIRE(trace_none > 0.0);
-  const f64 wall_ratio = wall_many / wall_none;
+  // Printed only: a jittered w_none at or under zero prints as such and decides nothing.
+  const f64 wall_ratio = wall_none > 0.0 ? wall_many / wall_none : 0.0;
   const f64 trace_ratio = trace_many / trace_none;
-  const f64 least = std::max(4.0, 0.5 * wall_ratio);
-  MESSAGE("the lamps' ratio: trace_ms " << trace_ratio << ", wall slope " << wall_ratio
-                                        << ", held to at least " << least);
-  CHECK(trace_ratio >= least);
+  MESSAGE("the lamps' ratio: trace_ms " << trace_ratio << " (held to at least 4), wall slope "
+                                        << wall_ratio << " (printed)");
+  CHECK(trace_ratio >= 4.0);
   CHECK(many_high.trace_ms <= 1000.0 * many_high.seconds);
   CHECK(none_high.trace_ms <= 1000.0 * none_high.seconds);
 }

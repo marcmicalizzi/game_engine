@@ -396,11 +396,13 @@ flown on a quiet machine after 2026-12-11's merge rather than beside the night's
 card. Until then nothing here says what a lamp costs a sample; the cases above are what hold the
 stage. **2026-12-15:** the two mornings' figures for `trace_ms` (R346's row: 0.0045 to 0.0061 ms
 a sample at 640 × 360, every scene, both builds, flat from no lamp to 256) are kept there as taken,
-and they are not the integrator's time: the wall slope between two sample counts of one load moved
-from 0.02 to 0.23 ms a sample with the lamps while they did not. The code as read leaves two causes
-(the figure taken from the reply's other `trace_ms`, the real-time frame's primary rays, or the
-zone's marks written without the dispatch between them), and R407 tells them apart and re-measures
-this paragraph's figures ([renderer](../subsystems/renderer.md#reference-renderer), "Cost.").
+and they are not the integrator's time: each is the reply's top-level `trace_ms` over its
+`samples` (2026-12-14: 64 samples in batches of 8; 2026-12-15: 576 in batches of 32), flat in the
+batch's size as in the lamps, while the wall slope between 64 and 576 samples of one load moved from
+0.02 to 0.23 ms a sample with the lamps. The code as read times each batch's dispatch, so no reading
+of it gives that figure; R407's measurement finds why (the zone, the submission's span and the
+host's wait, batch by batch) and re-measures this paragraph's figures
+([renderer](../subsystems/renderer.md#reference-renderer), "Cost.").
 
 **The picture** is not measured yet either. What will be, in the same flights: the no-lamp scene
 (`lamps-0`) and the glass street, this stage against the build before it, where the same bytes are
