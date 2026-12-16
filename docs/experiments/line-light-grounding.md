@@ -394,7 +394,13 @@ over the samples in engine-view's `--reference` summary, 64 samples of 640 × 36
 256 lamps, against the build before this stage at 0 and 256, each flight with its `machine_state`,
 flown on a quiet machine after 2026-12-11's merge rather than beside the night's other work on the
 card. Until then nothing here says what a lamp costs a sample; the cases above are what hold the
-stage.
+stage. **2026-12-15:** the two mornings' figures for `trace_ms` (R346's row: 0.0045 to 0.0061 ms
+a sample at 640 × 360, every scene, both builds, flat from no lamp to 256) are kept there as taken,
+and they are not the integrator's time: the wall slope between two sample counts of one load moved
+from 0.02 to 0.23 ms a sample with the lamps while they did not. The code as read leaves two causes
+(the figure taken from the reply's other `trace_ms`, the real-time frame's primary rays, or the
+zone's marks written without the dispatch between them), and R407 tells them apart and re-measures
+this paragraph's figures ([renderer](../subsystems/renderer.md#reference-renderer), "Cost.").
 
 **The picture** is not measured yet either. What will be, in the same flights: the no-lamp scene
 (`lamps-0`) and the glass street, this stage against the build before it, where the same bytes are
