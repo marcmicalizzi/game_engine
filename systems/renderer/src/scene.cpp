@@ -2792,9 +2792,9 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
   scene_gen::SceneTextOptions grammar;
   grammar.without_water_channels = options.without_water_channels;
   profiling::TraceStage read_stage("schema read");
-  const bool read = scene_gen::read_scene_text(text, path, grammar, file, error);
+  const bool text_read = scene_gen::read_scene_text(text, path, grammar, file, error);
   read_stage.end();
-  if (!read) return false;
+  if (!text_read) return false;
   ENGINE_STARTUP_STAGE("scene expand");  // the providers, the placements, the instances
   if (file.meshes.empty() && !file.terrain.has_value() && file.ruins.empty() &&
       file.placements.empty()) {
