@@ -49,11 +49,36 @@ The resolve's pixel registers are 83 % of the register file and its L2 hit rate 
 
 What the two say together: **instruction traffic follows the size of the shader a pass runs**. The whole resolve and the bounce's sampling pass, the two largest shaders of the frame, both ask for instructions at about 44 % of the column's peak and both issue at 15 %; the small passes that issue well (the medium, the accumulation, the cluster passes) ask at 1 or 2 %; and the same resolve folded to its floor asks at 1 % and issues at 42. The trace's low issue is a different thing, the RT core at 73 %. This is a correlation across passes and one before-and-after, not yet a cause: the floor also has half the registers and none of the texture and ray waits. The direct test is R290's reference load that grows a shader's code with its registers and reads held equal ([the reference loads](occupancy-reference-loads.md)).
 
+## Between the ends, flown 2026-12-15
+
+The question left open above was whether the land's shader alone is already past what the card fetches cheaply. **It is.** With the whole water tier compiled out, the resolve still asks for instructions at 46 % and misses at 16 %, and it issues on 18 % of its cycles against 16 % with the water in. The water costs the frame 5.8 ms by the work it does; it is not what holds the card's occupancy down here.
+
+**Conditions.** Batch 94's gated `engine-view`, the same staging, pose and settings as above, nine captures of thirty seconds between 18:25 and 20:41, one flight a rung and no repeat. 30 to 31 GB of memory free, the CPU at 3 to 18 % at each start, the card to itself. Milliseconds are the frame record's zones inside the capture. Watts are `nvidia-smi`'s board power outside the capture's window: inside it every flight drew 41 to 53 W more, as [frame waits](frame-waits-on-the-card.md) found in §7, so a capture's own watts are not a rung's.
+
+| Rung (word) | Frame ms | Resolve ms | SM issue | Warps in flight | Instruction requests | Instruction misses | Board W |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| The whole (0) | 15.68 | 8.97 | 16 | 21 | 45 | 20 | 444 |
+| Drawn by class, the fold on (0) | 15.20 | 8.11, and 0.27 of classify | 16 | 22 | 46 | 21 | 455 |
+| The reflection traced, its hit a constant (2097152) | 12.70 | 6.15 | 16 | 20 | 40 | 17 | 455 |
+| The reflection not traced (1048576) | 11.49 | 5.06 | 18 | 20 | 40 | 17 | 457 |
+| Everything but water (128) | 9.88 | 3.30 | 18 | 20 | 46 | 16 | 458 |
+| The floor and the water's own pixels, no ray (909415) | 7.97 | 1.57 | 29 | 22 | 11 | 4 | 468 |
+| The floor and the wet ground (778343) † | 7.66 | 1.29 | 17 | 12 | 3 | 1 | 442 |
+| The floor and the open sea's test (516199) † | 6.87 | 0.29 | 42 | 33 | 1 | 1 | 466 |
+| The floor (123111) † | 6.72 | 0.29 | 42 | 31 | 1 | 1 | 471 |
+
+† The tie between the capture's clock and the records' was not checked on these three, whose resolve is too short for the reader's test; the zones are dealt on the session clock alone.
+
+1. **The land's own shader is past the card's instruction caches.** It is 0.89 MB of driver binary, and [the reference loads](occupancy-reference-loads.md) found the GPC's cache missing by 462 KB. On `wind-street` the same word leaves 0.39 to 0.41 MB, (batch 91's binary), and there the resolve asks at 22 %, misses at 1 % and issues on 39 % (25 % with the water in). Two scenes, so a correlation: a resolve issues well where what is left of it is about 0.4 MB, and not at 0.9. In the reference loads a path grown past both caches took a quarter more cycles for the same work, so fitting them is a bounded gain and not the whole distance to the floor's 42 %.
+2. **The reflection is the largest piece of work in the frame: 3.9 ms of the resolve and 4.2 ms of the frame.** Tracing it is 1.1 ms of the resolve and shading what it hits 2.8 ms, as R325's sweep read them (1.11 and 2.66).
+3. **The one program costs about half a millisecond for being one.** Drawn by class the frame is 0.48 ms shorter after paying for its classify pass, with the bounce's sampling at the same level on both sides (1.00 and 0.99 ms), and the board draws about 12 W more; R361's four flights of the same evening range over 0.12 ms. The issue rate does not move, because each class's program is still large. The other sign of it: the land's 3.30 ms, what the water's own pixels and the wet ground each add to the floor (1.28 and 1.00) and what the reflection takes out of the whole (3.91) add to 9.5 ms against the whole's 9.0, so the parts are not dearer together than apart. This is one flight a side, standing; the walk was slower by class when it was last flown (R311 has the pairs).
+4. **The wet ground waits for something other than its code.** Alone on the floor it is 1.0 ms at 17 % issue with 3 % instruction requests and 12 % of the warp slots in flight against the floor's 31. What it waits for these columns do not say: its L2 hit rate, 66 %, is near the floor's own 57, and no set on this card gives a stall reason.
+5. **The open sea's test costs nothing**, in milliseconds here as in bytes on `wind-street`.
+
 ## What is not here yet
 
-- **The capture between the ends**, everything but water (0.89 MB of driver binary, 3.40 ms): it says whether the land's shader alone is already past what the card fetches cheaply. The chain's own time limit ended before it flew.
-- **Five rungs inside the water** (its pixels' terms one at a time, and the reflected hit's shading apart from its trace), which split the 5.9 ms.
-- A capture is thirty seconds here and its read forty minutes; ten seconds and one read is the next one's shape.
+- **The land's own terms between 0.14 and 0.89 MB**, captured one at a time with the water out: which of them takes the land under about 0.4 MB, and whether the issue rate follows there as it does on `wind-street`. Flights of the binary that exists; no build (R316).
+- A class's draw is not a zone of its own, so the classes' figures are read together (R406).
 
 ## Reading these numbers on other hardware
 
