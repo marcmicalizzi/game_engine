@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R407",
+  "reason": "R407: the reference's Cost paragraph says what trace_ms and seconds each time, which trace_ms of a capture's reply is the integrator's, and the two causes left standing; evaluate's reference_trace_ms now both renders",
+  "date": "2026-12-15",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 1482,
+    "page:docs/subsystems/apps.md": 100
+  }
+}
