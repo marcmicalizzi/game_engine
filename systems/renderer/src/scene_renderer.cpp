@@ -2539,6 +2539,7 @@ ScenePipelineFacts SceneRenderer::pipeline_facts() const {
   facts.rt_cache = scene_->rt_cache();
   facts.sky = sky_.active();
   facts.sky_adapted = sky_.active() && sky_.entry().exposure == scene::SkyExposure::Adapted;
+  facts.sky_glow = sky_.active() && sky_.has_glow();
   return facts;
 }
 
