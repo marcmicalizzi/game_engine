@@ -841,7 +841,7 @@ TEST_CASE(
 // of card beside the processor's jitter round render()'s fixed debug costs), and a floor riding on
 // it could go red where the field is right. So the floor is T's own, from the rays.
 // R346's fault put in (the field flat, 0.005 ms a sample on both scenes): T = 1 against 4, missed
-// four to one, past two to one; the fault arm of the hand-over does exactly that.
+// four to one, past two to one; a revert that puts the flat figure in the field does exactly that.
 // No bound is a card's: a ratio and an inequality. The test holds the machine's GPU lock while
 // its device is open, so the card is the case's own; the processor is not, which is why each count
 // is rendered twice and the smaller kept. About 20 s in msvc-debug, most of it the two rigs.
