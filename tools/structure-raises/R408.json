@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R408",
+  "reason": "R408: the renderer page says how the class zones' sum is held from both sides and how the frame capture's trace nests a class inside its resolve; bench.md says the read by starts takes a nested zone's milliseconds out of its holder's",
+  "date": "2026-12-16",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 538,
+    "page:docs/subsystems/bench.md": 554
+  }
+}

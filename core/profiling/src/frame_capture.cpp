@@ -259,7 +259,7 @@ void frame_event(CaptureKind kind, u64 index) noexcept {
 void capture_frame(u64 index) noexcept { frame_event(CaptureKind::frame, index); }
 void capture_frame_end(u64 index) noexcept { frame_event(CaptureKind::frame_end, index); }
 
-void capture_value(CaptureTrack track, const char* name, u64 index, f64 ms) noexcept {
+void capture_value(CaptureTrack track, const char* name, u64 index, f64 ms, u32 depth) noexcept {
   if (!capture_enabled()) return;
   u32 generation = 0;
   std::atomic<u32>& word = writer_word();
@@ -270,6 +270,7 @@ void capture_value(CaptureTrack track, const char* name, u64 index, f64 ms) noex
   e.track = track;
   e.frame = index;
   e.ms = ms;
+  e.depth = depth;
   e.begin_ns = trace_now_ns() - g_origin_ns;
   e.end_ns = e.begin_ns;
   publish(e, generation);

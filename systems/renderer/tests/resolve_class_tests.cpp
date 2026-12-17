@@ -438,6 +438,11 @@ TEST_CASE("resolve classes: each class's draw is a timer zone inside the resolve
       CHECK(nested == 5u);
       CHECK(named == k_five);  // a zone each class drawn, by its name
       CHECK(sum_ns <= resolve->ns + 5'000);
+      // R408: and from below. What the resolve's zone holds outside its classes' is the pass's
+      // begin and end and the stamps between the draws, no draw's work, so the classes hold at
+      // least half of it; zones round less than their draws, or a draw outside every class's
+      // zone, read short of that.
+      CHECK(sum_ns * 2 >= resolve->ns);
     }
   }
 }

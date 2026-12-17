@@ -5259,7 +5259,9 @@ triangle's rejection (0.002 to 0.008 ms measured) and a class left out leaves it
 the view's `resolve` zone (`gfx::GpuTimer` zones nest, `Zone::depth` 1) and named by its class and
 view, `resolve sky`, `resolve rigid.1` (`resolve_class_zone_name`), so a capture reads each class's
 milliseconds by starts (bench.md, "The read by starts": an instant goes to the innermost zone).
-With the zones off or the classes off nothing is recorded.
+With the zones off or the classes off nothing is recorded. Its case holds the classes' sum inside
+the resolve's zone from both sides (R408): at most the resolve's, and at least half of it, since
+what the resolve holds outside its classes is the pass's begin and end and the stamps, no draw.
 
 **The class exit.** A fixed-function depth test rejects **quads, not pixels**: a 2 × 2 quad the
 test keeps runs all four of its lanes, and a lane whose pixel failed the test still runs *its own
@@ -5896,7 +5898,7 @@ Depth is an 8-bit gray PNG normalized over the frame's own covered range (black 
 
 ## The frame capture
 
-While a host has [core/profiling](profiling.md#the-frame-capture)'s frame capture on (`profile.start`, [protocol](protocol.md#profile-the-frame-capture-over-the-protocol)), every `SceneRenderer` frame records itself into it (roadmap A10): `begin_frame` marks the frame's start — before its wait for the slot — under a number from one process-wide sequence (so two renderers' frames in one capture never share one), kept with the slot (`slot_capture_`), and the end of `submit_frame` marks its end. When the slot comes around, `collect_slot` (`record_capture`) records **every GPU timer zone of that frame under the timer's own name** — the passes as `gfx::GpuTimer` names them, finer than `FrameStats`' buckets, one per view where the zone is per view — and its eight CPU spans (`FrameCpu`: `renderer.wait`, `renderer.begin`, `renderer.tables`, `renderer.terrain`, `renderer.passes`, `renderer.compile`, `renderer.record`, `renderer.submit`) against that number, which is how a GPU time measured `frames_in_flight` frames later lands on the frame that drew it. Off, it is a relaxed load at each of the three points; on, it allocates nothing. Nothing about a frame changes.
+While a host has [core/profiling](profiling.md#the-frame-capture)'s frame capture on (`profile.start`, [protocol](protocol.md#profile-the-frame-capture-over-the-protocol)), every `SceneRenderer` frame records itself into it (roadmap A10): `begin_frame` marks the frame's start — before its wait for the slot — under a number from one process-wide sequence (so two renderers' frames in one capture never share one), kept with the slot (`slot_capture_`), and the end of `submit_frame` marks its end. When the slot comes around, `collect_slot` (`record_capture`) records **every GPU timer zone of that frame under the timer's own name** — the passes as `gfx::GpuTimer` names them, finer than `FrameStats`' buckets, one per view where the zone is per view — and its eight CPU spans (`FrameCpu`: `renderer.wait`, `renderer.begin`, `renderer.tables`, `renderer.terrain`, `renderer.passes`, `renderer.compile`, `renderer.record`, `renderer.submit`) against that number, which is how a GPU time measured `frames_in_flight` frames later lands on the frame that drew it. A nested zone (a resolve class's draw, R406) goes in with its `Zone::depth`, so the trace lays it inside its `resolve` and the GPU track runs as long as the frame's top-level zones (R408; [profiler](profiler.md#the-trace)); before, the classes were laid after the resolve and the track ran past the frame. Off, it is a relaxed load at each of the three points; on, it allocates nothing. Nothing about a frame changes.
 
 ## Statistics
 

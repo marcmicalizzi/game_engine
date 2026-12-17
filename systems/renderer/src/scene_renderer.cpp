@@ -2897,11 +2897,12 @@ std::atomic<u64> g_capture_frames{0};
 // The frame that last used `slot` into the frame capture, when it began with the capture on:
 // every GPU timer zone under its own name, and the frame's CPU spans (`FrameCpu`), against the
 // number the frame began with (renderer.md, "The frame capture"). Nothing when the capture is off.
+// A nested zone (a resolve class's) carries its depth, so the trace lays it inside its holder.
 void SceneRenderer::record_capture(u32 slot) const {
   const u64 frame = slot < slot_capture_.size() ? slot_capture_[slot] : 0;
   if (frame == 0 || !profiling::capture_enabled()) return;
   for (const gfx::GpuTimer::Zone& zone : timer_.results())
-    profiling::capture_value(profiling::CaptureTrack::gpu, zone.name, frame, zone.ms);
+    profiling::capture_value(profiling::CaptureTrack::gpu, zone.name, frame, zone.ms, zone.depth);
   if (slot >= slot_cpu_.size()) return;
   const FrameCpu& cpu = slot_cpu_[slot];
   const struct {
