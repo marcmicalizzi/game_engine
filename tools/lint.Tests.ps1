@@ -525,6 +525,9 @@ $editor = Join-Path $bin 'engine-editor.exe'
   Test-That 'culture-format finds nothing in the tree today' {
     -not [string]::IsNullOrEmpty($tree.Out) -and -not $tree.Out.Contains('[culture-format]')
   }
+  Test-That 'control-char finds nothing in the tree today (T374 mended the five it found)' {
+    -not [string]::IsNullOrEmpty($tree.Out) -and -not $tree.Out.Contains('[control-char]')
+  }
 
   # machine-path (docs/ci/machine-paths.md, roadmap T175): every tracked text file, whatever its
   # kind, names no path of the machine it was written on. The samples are put together from pieces
@@ -613,6 +616,41 @@ $editor = Join-Path $bin 'engine-editor.exe'
   Set-FixtureFile $root 'docs/notes.md' "under ``$ws\game_engine_local``"
   $result = Invoke-Lint $root -Untracked
   Test-That 'a tree that is no checkout skips the rule, and says so' { $result.Code -eq 0 -and $result.Out.Contains('machine-path skipped') }
+
+  # control-char (roadmap T374): no tracked text file holds a byte under 0x20 but a tab, a line feed
+  # and a carriage return before one, nor 0x7F. The samples are written as bytes, so this file holds
+  # none itself: W158's form feed where a code span's mark and the `f` of a name were, a vertical
+  # tab, a lone carriage return, an escape and a delete.
+  function Set-FixtureBytes([string]$root, [string]$rel, [string]$before, [byte[]]$bytes, [string]$after) {
+    $path = Join-Path $root $rel
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $path) | Out-Null
+    $utf8 = [Text.Encoding]::UTF8
+    [IO.File]::WriteAllBytes($path, [byte[]]($utf8.GetBytes($before) + $bytes + $utf8.GetBytes($after)))
+  }
+  $controls = [ordered]@{
+    'a form feed inside a header''s comment' = @('systems/r/include/systems/r/scene.h', 0x0C)
+    'a vertical tab in a test'               = @('domain/g/tests/g_tests.cpp', 0x0B)
+    'a lone carriage return in a page'       = @('docs/notes.md', 0x0D)
+    'an escape in a script'                  = @('tools/x.ps1', 0x1B)
+    'a delete in a shader'                   = @('domain/g/shaders/g.slang', 0x7F)
+  }
+  foreach ($case in $controls.GetEnumerator()) {
+    $root = New-Fixture
+    Set-FixtureBytes $root $case.Value[0] "#pragma once`n// the pose holds them (" ([byte[]]@($case.Value[1])) "lora_lean_curve)`n"
+    Test-Reports "$($case.Key) is reported" $root ("{0}:2: [control-char] 0x{1:X2}" -f $case.Value[0], $case.Value[1])
+  }
+  $root = New-Fixture
+  Set-FixtureBytes $root 'docs/crlf.md' "a line`r`n`tand a tab`r`n" ([byte[]]@()) "the last`r`n"
+  Test-That 'a tab, line feeds, and carriage returns before them pass' { (Invoke-Lint $root).Code -eq 0 }
+  $root = New-Fixture
+  Set-FixtureBytes $root 'content/x/page.txt' "// engine-lint: allow-control-char a printer's page breaks`nsection one`n" ([byte[]]@(0x0C)) "section two`n"
+  Test-That 'a file that means one says so with its reason, and passes' { (Invoke-Lint $root).Code -eq 0 }
+  $root = New-Fixture
+  Set-FixtureBytes $root 'content/x/page.txt' "// engine-lint: allow-control-char`nsection one`n" ([byte[]]@(0x0C)) "section two`n"
+  Test-Reports 'a marker with no reason does not let a file through' $root 'content/x/page.txt:3: [control-char] 0x0C'
+  $root = New-Fixture
+  Set-FixtureBytes $root 'content/x/blob.bin' "" ([byte[]]@(0, 0x0C, 0x1B, 0x7F)) ""
+  Test-That 'a binary file is not read' { (Invoke-Lint $root).Code -eq 0 }
 
   # human-flag (docs/subsystems/protocol.md, "The task ledger and review items"): a role's `human`
   # flag is read in domain/protocol/src/policy.cpp alone, and every other check that a caller is a

@@ -33,6 +33,7 @@
 
 #include <span>
 #include <string>
+#include <string_view>
 
 namespace engine::scene {
 struct Fire;
@@ -42,6 +43,7 @@ struct Lamp;
 namespace engine::renderer {
 
 struct FrameLighting;
+struct LampWeb;
 struct SceneData;
 struct SceneInstance;
 
@@ -72,6 +74,14 @@ struct FireDesc {
   Vec3 direction{};
   f32 cos_inner = 1.0f;
   f32 cos_outer = 0.70710678f;
+  // **A lamp's photometric web** (R389; renderer.md, "A lamp's photometric web"): its index in
+  // the scene's `lamp_webs` plus one, or 0 for none; when set, `direction` is the web's nadir
+  // (never zero), `c0_axis` its C0 axis at unit length perpendicular to it (in the same frame as
+  // `direction`), `intensity` the web's peak in candela (scaled to `flux_lm` where the block named
+  // one), and the cone's cosines the cone that bounds the web, which only a pipeline made without
+  // the web's constant reads. `FireSet::bind_webs` turns the index into the image's slot.
+  u32 web = 0;
+  Vec3 c0_axis{};
 };
 
 // The block's numbers checked: false with a sentence naming the field for a size, an intensity, a
@@ -81,8 +91,18 @@ bool read_fire(const scene::Fire& in, FireDesc& out, std::string* error);
 // [0, 1e7], a reach outside [0, 400], a direction that is not three finite numbers or is too short
 // to have one, a cone's outer half-angle outside (0, 180) or an inner one outside [0, outer]) into
 // a `FireDesc` with `lamp` set: its colour taken to a luminance of 1 (all zero: white), its
-// direction to unit length (all zero: a point), its flicker and smoke 0.
+// direction to unit length (all zero: a point), its flicker and smoke 0. A block naming a
+// `profile` (R389) is checked here for what a web forbids — an intensity or a cone of its own
+// (the web is both), a `c0_axis` that is not within a degree of perpendicular to the nadir, a
+// `flux_lm` outside [0, 1e7] — and its nadir (the direction, or straight down) and C0 axis set;
+// the file itself is read by the caller (`read_lamp_web`), which knows where the scene is.
 bool read_lamp(const scene::Lamp& in, FireDesc& out, std::string* error);
+// The profile a lamp names, read relative to `scene_dir` (or as given, if absolute), resampled,
+// and added to `webs` unless an entry of the same resolved path is there already; `out.web` set to
+// its index plus one, `out.intensity` to its peak (or the peak scaled so the web carries
+// `flux_lm`), and `out`'s cone to the one bounding the web. False with the file's refusal.
+bool read_lamp_web(const scene::Lamp& in, std::string_view scene_dir, Vector<LampWeb>& webs,
+                   FireDesc& out, std::string* error);
 
 // **One fire of one frame**: where it stands in the world and how its light burns at the frame's
 // clock. The medium reads it (frame_pass.h); the light array is filled from it.
@@ -110,6 +130,10 @@ struct FrameFire {
   Vec3 direction{};
   f32 cos_inner = 1.0f;
   f32 cos_outer = 0.70710678f;
+  // A lamp's web (R389; `FireDesc::web`): after `FireSet::bind_webs`, its image's bindless slot
+  // plus one (0: none), and its C0 axis in the world, turned with a placed prop as `direction` is.
+  u32 web = 0;
+  Vec3 c0_axis{};
 };
 
 // A frame's fires, the scene's and its placed props' together, and the light array's room for
@@ -201,6 +225,11 @@ class FireSet {
   }
   // The placed props' lamps the last `place` found no room for, past `k_max_lamps`.
   u32 lamps_refused() const noexcept { return lamps_refused_; }
+  // R389: the scene's webs' bindless slots, one for each of `SceneData::lamp_webs` in its order;
+  // every lamp's `web` (an index plus one since `reset`) becomes that slot plus one. Called once,
+  // after `reset`, by whoever uploaded the images; a slot past `gfx::k_web_max_slot` or an index
+  // past `slots` is put out (0: the lamp draws its bounding cone). Allocates nothing.
+  void bind_webs(std::span<const u32> slots) noexcept;
 
  private:
   struct Placed {
@@ -208,6 +237,7 @@ class FireSet {
     WorldPos base{};
     f32 scale = 1.0f;
     Vec3 direction{};  // a lamp's cone axis turned with the instance (R239); zero: a point
+    Vec3 c0_axis{};    // a webbed lamp's C0 axis turned the same way (R389)
   };
   Vector<FireDesc> fixed_;       // the scene's own, at their world positions
   Vector<FireDesc> prop_fires_;  // one per prop that declares one

@@ -6,6 +6,7 @@
 #include <core/profiling/frame_capture.h>
 #include <core/profiling/startup_trace.h>
 #include <core/time/time.h>
+#include <domain/geometry/cluster.h>
 #include <domain/gfx/capture.h>
 #include <domain/gfx/dispatch.h>
 #include <domain/gfx/display.h>
@@ -429,6 +430,8 @@ u32 resolve_diagnose_of(const ResolvedSettings& resolved) noexcept {
 }
 gfx::Specialization resolve_diagnosed(gfx::Specialization spec, u32 diagnose) noexcept {
   if (diagnose != 0u) spec.set(gfx::k_spec_resolve_diagnose, diagnose);  // R283
+  // R389: the lamps' webs read in material.slang's `light_sample`; unset, folded out.
+  if ((diagnose & gfx::k_resolve_diagnose_webs) != 0u) spec.set(gfx::k_spec_scene_webs, 1u);
   return spec;
 }
 namespace {
@@ -472,6 +475,15 @@ SceneLightBits light_bits(const ResolvedSettings& resolved, std::span<const Fire
   SceneLightBits bits;
   bits.light_cap = scene_light_cap(lit, fires, lamps, props);
   bits.hit_lamps = scene_hit_lamps(resolved.shadows && !resolved.direct, lit, fires, lamps, props);
+  // R389: a lamp's web, the scene's or a prop's, wherever the frame lights them. `web` is an
+  // index on a scene read and on a loaded one alike (`bind_webs` changes the fire set's copy), so
+  // the two forms agree, as the early compile needs.
+  bool webbed = false;
+  for (const FireDesc& lamp : lamps)
+    webbed = webbed || lamp.web != 0u;
+  for (const SceneProp& prop : props)
+    webbed = webbed || (prop.lamp.has_value() && prop.lamp->web != 0u);
+  bits.webs = lit && webbed ? gfx::k_resolve_diagnose_webs : 0u;
   return bits;
 }
 }  // namespace
@@ -773,6 +785,8 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   scene_ = &scene;
   // The scene's fires (fire.h): its own, and the props' that a tail may place.
   fires_.reset(scene.data());
+  // R389: the lamps' webs as images, and the fire set's lamps bound to their slots.
+  if (!create_lamp_webs(error)) return false;
   // R213 and R347: the cap and the hits' lamp walk compiled into the resolve or not, from the
   // lights the frame will load (R361), by the reading the early compile predicts
   // (`scene_light_bits`)
@@ -792,6 +806,7 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   // (the rays, or the rays near and the maps far); refused, said once, where it traces none.
   resolve_diagnose_ = resolve_diagnose_of(resolved);
   resolve_diagnose_ |= lights_read.hit_lamps;  // R347: only where a traced hit can meet a lamp
+  resolve_diagnose_ |= lights_read.webs;       // R389: only where a lamp names a profile
   if (sun_pass_tunable() && (resolve_diagnose_ & gfx::k_resolve_diagnose_sun_pass) == 0u) {
     ENGINE_LOG_INFO(log_renderer, "sun pass refused: this resolve traces no sun ray",
                     log::field("shadows", resolved.shadows), log::field("direct", resolved.direct));
@@ -953,10 +968,11 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
       // add five (the mesh bounds, two a cull pass) and two with the cascades; R168's exposure is
       // one of the frame passes' eight, beside the volumetrics' four, the collision's and the
       // accumulation's. One view with every feature on and four cascades opens about 57 of the 67;
-      // not raised.
+      // not raised. R406: and with the frame's zones, a zone a class's draw a view.
       !timer_.create(device, desc.frames_in_flight,
                      63 + 16 * (views - 1) + (resolved.reconstruction_inputs ? 4 : 0) +
-                         k_max_frame_steps,  // a zone a frame step (frame_step.h)
+                         k_max_frame_steps +  // a zone a frame step (frame_step.h)
+                         (frame_zones_ ? gfx::k_resolve_classes * views : 0u),
                      error)) {
     destroy();
     return false;
@@ -1371,6 +1387,67 @@ void SceneRenderer::destroy_ui_layer() noexcept {
   if (ui_layer_.image.valid()) gfx::destroy_image(*device_, ui_layer_);
   ui_layer_view_ = {};
   ui_layer_ = gfx::ImageResource{};
+}
+
+// R389: the scene's webs as images, one each at its own bindless slot, and the fire set's lamps
+// bound to them. A texel is the half `resample_web` rounded, widened to a float exactly — the RHI
+// names no single-channel 16-bit format, and the 64 KiB a fixture this costs over the halves'
+// 32 KiB buys the same values. Nothing in flight reads them (they did not exist).
+bool SceneRenderer::create_lamp_webs(std::string* error) {
+  destroy_lamp_webs();
+  const Vector<LampWeb>& webs = scene_->data().lamp_webs;
+  if (webs.empty()) return true;
+  constexpr u32 k_texels = gfx::k_web_rows * gfx::k_web_columns;
+  Vector<f32> texels;
+  texels.resize(k_texels, 0.0f);
+  lamp_web_images_.reserve(webs.size());
+  lamp_web_slots_.reserve(webs.size());
+  for (const LampWeb& web : webs) {
+    if (web.image.halves.size() != k_texels) {
+      if (error != nullptr) *error = web.path + ": a web's image is not 129 x 128";
+      destroy_lamp_webs();
+      return false;
+    }
+    for (u32 i = 0; i < k_texels; ++i)
+      texels[i] = geometry::f16_to_f32(web.image.halves[i]);
+    lamp_web_images_.push_back(LampWebImage{});
+    LampWebImage& made = lamp_web_images_.back();
+    const u64 bytes = u64{k_texels} * sizeof(f32);
+    if (!gfx::upload_image_2d(*device_, gfx::k_web_columns, gfx::k_web_rows, gfx::Format::R32Sfloat,
+                              texels.data(), bytes, made.image, error) ||
+        !gfx::create_image_view(*device_, made.image, made.view, error)) {
+      destroy_lamp_webs();
+      return false;
+    }
+    made.slot = scene_->bindless().add_sampled_image(made.view, gfx::ImageLayout::ShaderReadOnly);
+    if (made.slot == gfx::BindlessSet::k_invalid_slot || made.slot > gfx::k_web_max_slot) {
+      if (error != nullptr) *error = web.path + ": no bindless slot for a lamp's web";
+      destroy_lamp_webs();
+      return false;
+    }
+    lamp_web_slots_.push_back(made.slot);
+  }
+  fires_.bind_webs(std::span<const u32>(lamp_web_slots_.data(), lamp_web_slots_.size()));
+  return true;
+}
+
+// Every caller has waited for the device, or no frame read the webs.
+void SceneRenderer::destroy_lamp_webs() noexcept {
+  if (device_ != nullptr) {
+    const bool bound = scene_ != nullptr && scene_->valid();
+    bool released = false;
+    for (LampWebImage& made : lamp_web_images_) {
+      if (made.slot != gfx::BindlessSet::k_invalid_slot && bound) {
+        scene_->bindless().release_sampled_image(made.slot, 0);
+        released = true;
+      }
+      gfx::destroy_image_view(*device_, made.view);
+      if (made.image.image.valid()) gfx::destroy_image(*device_, made.image);
+    }
+    if (released) scene_->bindless().recycle(0);
+  }
+  lamp_web_images_.clear();
+  lamp_web_slots_.clear();
 }
 
 // The first HDR frame with an overlay makes what its composite needs: the UI layer, and the frame
@@ -1842,12 +1919,18 @@ bool SceneRenderer::create_pipelines(std::string* error, bool take_early) {
             device, gi->module, "gi_sample_main",
             std::span<const gfx::DescriptorSetLayoutHandle>(&set_layout, 1),
             sizeof(gfx::GiStepPush),
-            // R347: the one bit of the resolve's word the bounce reads, the lamps at its hits;
-            // without it the word is unset and the pipeline is the one it was.
-            resolve_diagnosed(resolve_specialization(scene_->has_foliage_materials(), light_cap_,
-                                                     scene_->has_specular_materials(), false, false,
-                                                     scene_->has_projected_materials()),
-                              resolve_diagnose_ & gfx::k_resolve_diagnose_hit_lamps),
+            // R347: the one bit of the resolve's word the bounce reads, the lamps at its hits, and
+            // R389's, their webs, only where the hits are lit by lamps at all (with them off the
+            // bounce reads no lamp, so the web's constant would only cost a compile); without
+            // them the word is unset and the pipeline is the one it was.
+            resolve_diagnosed(
+                resolve_specialization(scene_->has_foliage_materials(), light_cap_,
+                                       scene_->has_specular_materials(), false, false,
+                                       scene_->has_projected_materials()),
+                resolve_diagnose_ &
+                    ((resolve_diagnose_ & gfx::k_resolve_diagnose_hit_lamps) != 0u
+                         ? (gfx::k_resolve_diagnose_hit_lamps | gfx::k_resolve_diagnose_webs)
+                         : 0u)),
             pipelines_.gi_sample, error) ||
         !gfx::create_compute_pipeline(
             device, gi->module, "gi_fold_main",
@@ -2166,6 +2249,7 @@ void SceneRenderer::destroy() noexcept {
     graph_ = nullptr;
   }
   destroy_ui_layer();
+  destroy_lamp_webs();  // R389
   destroy_linear_target();
   frame_pass_count_ = 0;
   frame_step_count_ = 0;
@@ -7683,7 +7767,7 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
                               &view_frames[v].resolve_address);
             if (class_plan.classes != 0) {  // a draw per class, depth-equal (R151)
               record_resolve_class_draws(cb, class_plan, view.rect.x, view.rect.y, view.rect.width,
-                                         view.rect.height);
+                                         view.rect.height, frame_zones_ ? &timer : nullptr, v);
             } else {
               cb.draw(3, 1, 0, 0);
             }
