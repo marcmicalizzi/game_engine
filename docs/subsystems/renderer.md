@@ -5262,6 +5262,9 @@ milliseconds by starts (bench.md, "The read by starts": an instant goes to the i
 With the zones off or the classes off nothing is recorded. Its case holds the classes' sum inside
 the resolve's zone from both sides (R408): at most the resolve's, and at least half of it, since
 what the resolve holds outside its classes is the pass's begin and end and the stamps, no draw.
+Measured 2026-12-17 on the RTX 5090, 66 of 66 assertions on each tier: the five classes' zones
+were 98.3 % of the resolve on the card's own tier (19,840 of 20,192 ns) and 98.4 % under the
+titanxp profile (20,320 of 20,640 ns), so the lower bound holds with a margin of about two.
 
 **The class exit.** A fixed-function depth test rejects **quads, not pixels**: a 2 × 2 quad the
 test keeps runs all four of its lanes, and a lane whose pixel failed the test still runs *its own
