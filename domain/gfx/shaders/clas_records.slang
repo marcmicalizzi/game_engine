@@ -163,7 +163,7 @@ struct RecordParams {
   uint caster_offset;
 };
 
-// Mirrors gfx::ClusterCacheTables (120 bytes).
+// Mirrors gfx::ClusterCacheTables (136 bytes: R268's `other`, `small_most`, `class_index`).
 struct CacheTables {
   uint64_t bases;              // uint per mesh: its first cluster's key / 3, or ~0
   uint64_t keys;               // uint per key: its slot, or a mark
@@ -175,8 +175,8 @@ struct CacheTables {
   uint64_t miss_destinations;  // uint64_t per slot
   uint64_t references;         // uint64_t per cached reference
   uint64_t reference_keys;     // uint per cached reference: the pending ones' dense indices
-  // uint[4 + k_cache_ages + 1]: free count, threshold, quota, taken, ages, then the slots occupied
-  // (kept from frame to frame)
+  // uint[4 + k_cache_ages + 3]: free count, threshold, quota, taken, ages, the slots occupied
+  // (kept from frame to frame), then the class's claims and its assigned count (R268)
   uint64_t scratch;
   uint64_t slot_base;
   uint64_t args;  // uint[k_cache_args_words]: the cache passes' dispatches, then the pending count
@@ -566,7 +566,10 @@ void ranges_count<let kCache : int>(uint group, uint t) {
         record_count[k_count_misses + t] =
             t == 4 ? scratch[k_scratch_occupied] + small_occupied : 0u;
       }
-      if (t < k_scratch_cleared || t == k_scratch_claimed) {
+      // The claims and the assigned count too (R268): the assigned count is each class's explicit
+      // build's count with two classes, and only a frame with a miss writes it, so left standing
+      // an idle frame would build the last miss frame's records into their slots again.
+      if (t < k_scratch_cleared || t == k_scratch_claimed || t == k_scratch_assigned) {
         scratch[t] = 0;
         if (tables->other != 0) small_scratch[t] = 0;
       }

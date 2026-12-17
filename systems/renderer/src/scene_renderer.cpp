@@ -7205,7 +7205,9 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
                 b.write(rt.cache_references, gfx::Access::ComputeReadWrite);
               }
             },
-            [&, k, small_class, args_offset, small_cache](gfx::CommandList cb, gfx::RenderGraph&) {
+            // By value: the body runs at the graph's execute, after these locals' block has closed.
+            [&, k, small_class, args_offset, small_cache,
+             two_classes](gfx::CommandList cb, gfx::RenderGraph&) {
               gfx::ClusterRecordParams params = record_params;
               if (small_class) params.cache = small_cache;
               // The "cache" zones as before, over both classes' passes where there are two (R268):

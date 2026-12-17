@@ -9,6 +9,8 @@
 
 #include <renderer_log.h>
 
+#include <algorithm>
+
 namespace engine::renderer {
 
 bool GpuScene::plan_rt_cache_classes(const gfx::ClusterSetLimits& limits, u64 large_bytes,
@@ -24,14 +26,14 @@ bool GpuScene::plan_rt_cache_classes(const gfx::ClusterSetLimits& limits, u64 la
   u64 bins[k_rt_cache_class_bins] = {};
   u64 small = 0;
   u64 large = 0;
-  const Vector<geometry::ClusterDesc>& clusters = data.lod.mesh.clusters;
+  const Vector<geometry::ClusterDesc>& lod_clusters = data.lod.mesh.clusters;
   for (u32 m = 0; m < rt_cache_base_.size(); ++m) {
     if (rt_cache_base_[m] == ~0u) continue;
     const geometry::ClusterMeshPart& part = data.parts[m];
     for (u32 c = 0; c < part.cluster_count; ++c) {
-      const u32 triangles = clusters[part.first_cluster + c].triangle_count;
-      ++bins[rt_cache_class_bin(triangles)];
-      if (small_most != 0 && triangles <= small_most) {
+      const u32 count = lod_clusters[part.first_cluster + c].triangle_count;
+      ++bins[rt_cache_class_bin(count)];
+      if (small_most != 0 && count <= small_most) {
         ++small;
       } else {
         ++large;

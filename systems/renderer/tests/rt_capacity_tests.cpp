@@ -859,8 +859,9 @@ TEST_CASE("rt capacity: the cache's two slot classes share a ceiling by their ne
   CHECK(fits.small_slots == 201);
   CHECK(fits.large_slots == 101);
   // Past 256 MiB: the need is 80,001 small and 40,001 large slots, 558,091,392 bytes, so the
-  // factor is 268,435,456 / 558,091,392 = 0.4809955: 38,479.1 and 19,240.3 slots, floored (a unit
-  // either way for the doubles), 268,433,920 bytes. One class at 8,832 bytes holds 30,393.
+  // factor is 268,435,456 / 558,091,392 = 0.4809883: 38,479.55 and 19,240.01 slots, floored (a
+  // unit either way for the doubles), 268,433,920 bytes. One class at 8,832 bytes holds 30,393, so
+  // the two hold more than 1.8 times as many.
   constexpr u64 k_256 = u64{256} << 20;
   const RtCacheClassPlan cut = rt_cache_class_plan(40000, 20000, k_small, k_large, k_256, k_none);
   CHECK(cut.small_slots >= 38478);
@@ -868,7 +869,7 @@ TEST_CASE("rt capacity: the cache's two slot classes share a ceiling by their ne
   CHECK(cut.large_slots >= 19239);
   CHECK(cut.large_slots <= 19240);
   CHECK(u64{cut.small_slots} * k_small + u64{cut.large_slots} * k_large <= k_256);
-  CHECK(u64{cut.small_slots} + cut.large_slots > k_256 / k_large * 18 / 10);  // 1.9 times
+  CHECK(u64{cut.small_slots} + cut.large_slots > k_256 / k_large * 18 / 10);
   // The slot ceiling binds alike, slot 0s included.
   const RtCacheClassPlan slots = rt_cache_class_plan(100, 100, k_small, k_large, u64{1} << 30, 101);
   CHECK(u64{slots.small_slots} + slots.large_slots <= 101);

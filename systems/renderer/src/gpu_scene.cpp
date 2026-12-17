@@ -6357,11 +6357,11 @@ void GpuScene::write_rt_cache_tables(u32 copy) noexcept {
   const bool classed = rt_cache_small_slots_ != 0;
   gfx::ClusterCacheTables small = tables;
   if (classed) {
-    const u64 slots = tables.slot_count;
+    const u64 first_slot_count = tables.slot_count;
     const u64 refs = tables.reference_capacity;
-    small.owners = c.owners.address + slots * sizeof(u32);
-    small.stamps = c.stamps.address + slots * sizeof(u32);
-    small.free_list = c.free_list.address + slots * sizeof(u32);
+    small.owners = c.owners.address + first_slot_count * sizeof(u32);
+    small.stamps = c.stamps.address + first_slot_count * sizeof(u32);
+    small.free_list = c.free_list.address + first_slot_count * sizeof(u32);
     small.misses = c.misses.address != 0 ? c.misses.address + refs * gfx::k_cluster_cache_miss_bytes
                                          : 0;
     small.miss_records = rt_cache_small_records;
@@ -6736,8 +6736,10 @@ bool GpuScene::lay_out_ray_tracing(std::string* error, RelayoutRetired* retired)
     const u64 before = blas_probe.data_bytes + blas_probe.scratch_bytes;
     const u64 after = blas_sizes.data_bytes + blas_sizes.scratch_bytes;
     const u64 blas_growth = after > before ? after - before : 0;
-    rt_bytes_per_reference_ = (blas_growth + k_probe - 1) / k_probe + sizeof(u64) + sizeof(u32) +
-                              gfx::k_cluster_cache_miss_bytes;
+    // A reference key and a misses entry a slot class (R268: two lists with the small class).
+    const u64 lists = rt_cache_small_slots_ != 0 ? 2 : 1;
+    rt_bytes_per_reference_ = (blas_growth + k_probe - 1) / k_probe + sizeof(u64) +
+                              lists * (sizeof(u32) + gfx::k_cluster_cache_miss_bytes);
     rt_reference_limit_ = static_cast<u32>(std::max<u64>(
         1, std::min(u64{rt_reference_mib_tunable()} * 1024 * 1024 / rt_bytes_per_reference_,
                     u64{rt_union_clusters_})));

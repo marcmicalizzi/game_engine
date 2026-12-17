@@ -22,7 +22,7 @@ A structure built and then packed to its real size (`create_packed_cluster_set`)
 | 48 | 6,272 (1.41×) | 4,992 (1.77×) | 4,224 (2.09×) |
 | 64 | 6,784 (1.30×) | 5,760 (1.53×) | 5,146 (1.72×) |
 
-(the times are slots a MiB over one size's 118.7). **What Toronto's frame needs**: 65,478 / 60,074 = **1.09×** on the RTX 5090, which any of these reaches; on a 12 GB card's 256 MiB, 65,478 / 30,393 = **2.15×**, which needs *s* ≥ 0.75 at 32 triangles or *s* ≥ 0.92 at 48. **Growing the cache** instead buys no slot a MiB: Toronto's frame at one size is 65,478 × 8,832 = 552 MiB, a twenty-second of a 12 GB card beside the chain's sixteenth.
+(the times are slots a MiB over one size's 118.7). **What Toronto's frame needs**: 65,478 / 60,074 = **1.09×** on the RTX 5090, which any of these reaches; on a 12 GB card's 256 MiB, 65,478 / 30,393 = **2.15×**, which needs *s* ≥ 0.755 at 32 triangles or *s* ≥ 0.924 at 48. **Growing the cache** instead buys no slot a MiB: Toronto's frame at one size is 65,478 × 8,832 = 552 MiB, a twenty-second of a 12 GB card beside the chain's sixteenth.
 
 **What decides it is the population, which no page has yet.** The city of unique facades (59 buildings, 680,902 triangles in 33,884 clusters over its DAG: about 20 a cluster on average) suggests most are small, and a forest's leaf cards hold 28 to 41 (R143); but an average is not a share. So the load now says it: "cluster structure cache by size" counts **the served clusters** by bins of 32, 48, 64, 96 and more, and gives the driver's bytes a slot at each bound beside the set's most (`bytes_32` … `bytes_most`). The share *s* and the table above then say what a class buys on any scene, from its log.
 
@@ -34,6 +34,6 @@ A structure built and then packed to its real size (`create_packed_cluster_set`)
 
 **What it does not do**: a small miss never takes a free large slot, nor a large miss a small one; each class evicts its own least recently drawn. That is a cost where the frame's population differs from the scene's (a class full while the other has room), and it is counted by the classes' overflow, which the flight reads.
 
-## How it is flown (owed: not yet run)
+## How it is flown
 
 On the city of unique facades, written out by `reflect city: the city written out for a flight` with `ENGINE_REFLECT_CITY_KEEP`, the walk's limits at Toronto's ratio (the cache's slots at 0.917 of the first frame's misses) and at a 12 GB card's (`renderer.rt.cache_mib=256`), each with `renderer.rt.cache_small_triangles` at 0, 32 and 48: the load's two lines, then per flight `cache_overflow` and `cache_unbuilt` over the walk, the frame's `clas`, `clas cache` and `rt` medians and p99, the cache's bytes and the process's device memory. Text the build writes: the population by bin, the table filled, and which bound the rule picks.
