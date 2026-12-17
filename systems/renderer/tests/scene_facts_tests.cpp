@@ -680,3 +680,58 @@ TEST_CASE("renderer: a reload while the queue makes a set makes it again for the
   CHECK(rig.renderer.drawn_resolve_pipeline() != plain);
   REQUIRE_MESSAGE(rig.admit_stochastic(0), rig.error);
 }
+
+// R383: an alpha-tested material and morph targets are facts of the record, read from a glTF's
+// JSON as the import reads them: `alphaMode` "MASK", or "BLEND" over a base colour image
+// (`blend_read_as_mask`), and any primitive's non-empty `targets`. With either line of
+// `read_gltf_json` taken out its CHECK goes red; the glass (BLEND with no image) holds the
+// image's half. Off any device.
+TEST_CASE("renderer: a scene's facts carry its masked and morphed meshes") {
+  const test::TempDir tmp{"renderer_scene_facts_masked"};
+  const auto declared = [&tmp](const char* name, const std::string& json) {
+    const std::string path = tmp.file(name);
+    REQUIRE(io::write_file(path, json) == io::Status::Ok);
+    MeshDeclarations d;
+    CHECK(read_mesh_declarations(path, d));
+    return d;
+  };
+  const std::string head = R"({"asset":{"version":"2.0"},)";
+  const MeshDeclarations mask =
+      declared("mask.gltf", head + R"("materials":[{"alphaMode":"MASK"}]})");
+  CHECK(mask.masked);
+  CHECK_FALSE(mask.morphed);
+  const MeshDeclarations leaf =
+      declared("leaf.gltf", head + R"("materials":[{"alphaMode":"BLEND",)"
+                                   R"("pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}]})");
+  CHECK(leaf.masked);
+  const MeshDeclarations glass =
+      declared("glass.gltf", head + R"("materials":[{"alphaMode":"BLEND"}]})");
+  CHECK_FALSE(glass.masked);
+  const MeshDeclarations morph =
+      declared("morph.gltf", head + R"("meshes":[{"primitives":[{"attributes":{"POSITION":0},)"
+                                    R"("targets":[{"POSITION":1}]}]}]})");
+  CHECK(morph.morphed);
+  CHECK_FALSE(morph.masked);
+  const MeshDeclarations still =
+      declared("still.gltf", head + R"("meshes":[{"primitives":[{"attributes":{"POSITION":0},)"
+                                    R"("targets":[]}]}],"materials":[{}]})");
+  CHECK_FALSE(still.masked);
+  CHECK_FALSE(still.morphed);
+
+  // Through the record: the bits, their names in order, and back.
+  const u32 bits = scene_fact_bits(mask) | scene_fact_bits(morph);
+  CHECK(bits == (k_scene_fact_masked | k_scene_fact_morphed));
+  SceneFactsRecord record;
+  record.meshes = 2;
+  record.facts = bits;
+  const std::string text = scene_facts_json(record);
+  CHECK(text.find(R"("facts":["masked","morphed"])") != std::string::npos);
+  SceneFactsRecord back;
+  std::string error;
+  REQUIRE_MESSAGE(parse_scene_facts(text, back, error), error);
+  CHECK(back.facts == bits);
+  MeshDeclarations applied;
+  apply_scene_fact_bits(back.facts, false, applied);
+  CHECK(applied.masked);
+  CHECK(applied.morphed);
+}

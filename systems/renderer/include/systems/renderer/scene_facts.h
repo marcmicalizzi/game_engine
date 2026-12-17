@@ -68,20 +68,23 @@ namespace engine::renderer {
 
 // Bumped when a record written before means something else now (a fact read by another rule, the
 // region's side, the key's terms). Part of the key, so an old record is never found, not refused.
-inline constexpr u32 k_scene_facts_version = 1;
+// 2 (R383): `masked` and `morphed` added, the bits renumbered to keep the names in order.
+inline constexpr u32 k_scene_facts_version = 2;
 // A region's side in world tiles (ADR-0087 decision 2: "a set of its tiles"). Part of the key
 // through the version, and written into the record for whoever reads it.
 inline constexpr u32 k_scene_facts_region_tiles = 4;
 
 // One fact a bit, in the order of their names (so a record's lists are sorted by construction).
 inline constexpr u32 k_scene_fact_foliage = 1u << 0;     // `MeshDeclarations::foliage`
-inline constexpr u32 k_scene_fact_projection = 1u << 1;  // `MeshDeclarations::projection`
-inline constexpr u32 k_scene_fact_reflect = 1u << 2;     // `MeshDeclarations::reflect`
-inline constexpr u32 k_scene_fact_specular = 1u << 3;    // `MeshDeclarations::specular`
-inline constexpr u32 k_scene_fact_stochastic = 1u << 4;  // `MeshDeclarations::stochastic`
-inline constexpr u32 k_scene_fact_transmit = 1u << 5;    // as read, before the switch (R235)
-inline constexpr u32 k_scene_fact_water = 1u << 6;       // a water body's (`SceneMeshInfo::water`)
-inline constexpr u32 k_scene_fact_count = 7;
+inline constexpr u32 k_scene_fact_masked = 1u << 1;      // `MeshDeclarations::masked` (R383)
+inline constexpr u32 k_scene_fact_morphed = 1u << 2;     // `MeshDeclarations::morphed` (R383)
+inline constexpr u32 k_scene_fact_projection = 1u << 3;  // `MeshDeclarations::projection`
+inline constexpr u32 k_scene_fact_reflect = 1u << 4;     // `MeshDeclarations::reflect`
+inline constexpr u32 k_scene_fact_specular = 1u << 5;    // `MeshDeclarations::specular`
+inline constexpr u32 k_scene_fact_stochastic = 1u << 6;  // `MeshDeclarations::stochastic`
+inline constexpr u32 k_scene_fact_transmit = 1u << 7;    // as read, before the switch (R235)
+inline constexpr u32 k_scene_fact_water = 1u << 8;       // a water body's (`SceneMeshInfo::water`)
+inline constexpr u32 k_scene_fact_count = 9;
 // A fact's name in the record, or null past the last.
 const char* scene_fact_name(u32 bit_index) noexcept;
 

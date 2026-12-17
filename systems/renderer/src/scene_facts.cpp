@@ -28,7 +28,8 @@ namespace {
 constexpr std::string_view k_format = "engine.scene_facts/1";
 // In the order of the bits, which is the order of the names.
 constexpr const char* k_fact_names[k_scene_fact_count] = {
-    "foliage", "projection", "reflect", "specular", "stochastic", "transmit", "water"};
+    "foliage",  "masked",     "morphed",  "projection", "reflect",
+    "specular", "stochastic", "transmit", "water"};
 
 std::atomic<u64> g_facts_reads{0};
 std::atomic<u64> g_facts_writes{0};
@@ -129,13 +130,16 @@ const char* scene_fact_name(u32 bit_index) noexcept {
 }
 
 u32 scene_fact_bits(const MeshDeclarations& d) noexcept {
-  return (d.foliage ? k_scene_fact_foliage : 0u) | (d.projection ? k_scene_fact_projection : 0u) |
+  return (d.foliage ? k_scene_fact_foliage : 0u) | (d.masked ? k_scene_fact_masked : 0u) |
+         (d.morphed ? k_scene_fact_morphed : 0u) | (d.projection ? k_scene_fact_projection : 0u) |
          (d.reflect ? k_scene_fact_reflect : 0u) | (d.specular ? k_scene_fact_specular : 0u) |
          (d.stochastic ? k_scene_fact_stochastic : 0u) | (d.transmit ? k_scene_fact_transmit : 0u);
 }
 
 void apply_scene_fact_bits(u32 bits, bool through, MeshDeclarations& d) noexcept {
   d.foliage = d.foliage || (bits & k_scene_fact_foliage) != 0;
+  d.masked = d.masked || (bits & k_scene_fact_masked) != 0;    // R383
+  d.morphed = d.morphed || (bits & k_scene_fact_morphed) != 0;  // R383
   d.projection = d.projection || (bits & k_scene_fact_projection) != 0;
   d.reflect = d.reflect || (bits & k_scene_fact_reflect) != 0;
   d.specular = d.specular || (bits & k_scene_fact_specular) != 0;

@@ -134,6 +134,13 @@ struct MeshDeclarations {
   // material of the surface class whose roughness factor alone is under the reflection's end, with
   // no roughness map; a map's least is the load's to find, and the worker's from a record.
   bool reflect = false;
+  // R383: what the scene's pipeline list reads beyond the resolve (`ScenePipelineFacts::masked`,
+  // `morphed`): an alpha-tested material (a glTF's `alphaMode` "MASK", a container's alpha word
+  // in mask mode) and morph targets (a glTF primitive's `targets`, a container's channels). Not
+  // the resolve's key, so neither holds the worker's reads open (`read_declarations`); the
+  // scene's facts record carries them (scene_facts.h).
+  bool masked = false;
+  bool morphed = false;
   bool operator==(const MeshDeclarations&) const noexcept = default;
 };
 
