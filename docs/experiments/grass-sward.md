@@ -1645,18 +1645,32 @@ between the sun's and the eye's horizontal directions, the mean of the lit cosin
 φ(π - Δ). It depends on the sun and the eye and **not on the patch's turn**: the blades are turned
 every way in every patch.
 
-**The card form's.** A patch's two upright cards stand at a right angle, turned ψ from the eye. With
-the sun behind the eye (Δ = 0) their area-weighted lit cosine is cos e / (|cos ψ| + |sin ψ|): cos e
-for a patch square to the eye and 0.707 cos e for one at 45 degrees, **a ratio of 1.41 between two
-patches by their turn alone**, where the near form has none. Its mean over every turn is 0.794
-cos e against the near form's 0.785 cos e, so the turn moves the tone from cell to cell far more
-than it moves the field's mean: the sun's share of a cell's luminance changes by a contrast of
-(1 - 0.707) / (1 + 0.707) = 0.17 between a square cell and a diagonal one, of the order of G257's
-0.197 to 0.215 between neighbouring squares (a different measure, of the whole pixel and not the
-sun's share). Free turns (G257's cards) make a mosaic of it; quarter turns made it banding, which
-is why the free turn was added (`sward_placement.cpp`). This is G266's first term, and by this
-count the largest; the field's mean darkness that G236 measured is not explained by it, and is
-left to G236's case to separate (below).
+**The card form's.** A patch bakes three cards (`sward.cpp`): two upright at a right angle, turned
+ψ from the eye, and a level one at the blades' mid-height. With the sun at elevation e behind the
+eye and the eye looking down at a depression δ, the uprights show their area A times cos δ |cos ψ|
+and cos δ |sin ψ| lit by cos e |cos ψ| and cos e |sin ψ|, and the level card its footprint s²
+times sin δ lit by sin e, so the sun's share of the patch's tone is
+
+  [cos δ cos e + r sin δ sin e] / [cos δ (|cos ψ| + |sin ψ|) + r sin δ],   r = s² / A = s / h,
+
+s the patch's side (a quarter of a metre: `group_side` is four a metre) and h the blades' height,
+the coverages of the three taken equal. The uprights alone (r = 0) give cos e / (|cos ψ| + |sin ψ|):
+cos e for a patch square to the eye and 0.707 cos e at 45 degrees, **a ratio of 1.41 by the turn
+alone**, where the near form has none, and a mean over every turn of 0.794 cos e against the near
+form's 0.785 cos e. The level card's term does not turn, so it lowers the ratio, which comes to
+(1.414 cos δ + r sin δ) / (cos δ + r sin δ) whatever the sun. At G236's eye (1.7 m, H2 about 25 m
+out, δ = 3.9 degrees) it is **1.31 on 5 cm turf** (G302's mown sod, r = 5), 1.35 at 10 cm and
+1.38 at 20 cm: a contrast in the sun's share of 0.13 to 0.16 between a square cell and a diagonal
+one, of the order of G257's 0.197 to 0.215 between neighbouring squares (a different measure, of
+the whole pixel and not the sun's share). Against the near form's ratio of 1, the bound is what
+the eye cannot see: about 1 L* at a turf's L* of 40 is a ratio of 1.08 if the sun's share were the
+whole tone, and the level card reaches it only at r sin δ = 4.2, r = 61, a sward 4 mm high on
+25 cm patches; at 1.31 the same reading is about 3.8 L*, the size of the darkening G247 was opened
+for. So the level card does not save the card form: the turn stays in its tone. Free turns (G257's
+cards) make a mosaic of it; quarter turns made it banding, which is why the free turn was added
+(`sward_placement.cpp`). This is G266's first term, and by this count the largest; the field's
+mean darkness that G236 measured is not explained by it, and is left to G236's case to separate
+(below).
 
 **Why G247's form fails the check.** A baked normal rides its card: whatever part of it lies across
 the vertical axis turns with the patch, so every baked normal with a horizontal part keeps the turn
