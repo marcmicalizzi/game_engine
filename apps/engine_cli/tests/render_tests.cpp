@@ -585,6 +585,27 @@ TEST_CASE("render: a camera path flown over the protocol") {
   REQUIRE(total != nullptr);
   CHECK(real(*total, "median") > 0.0);
   CHECK(real(*total, "p99") >= real(*total, "median"));
+  // The run's own means carry every bucket the summary does (R258): the summary's `gpu_ms` has one
+  // field per `engine.scene.PassMs` bucket, and `stats.gpu_ms` the same names and `frames` beside
+  // them, all from the renderer's pass list. Until R258 it had fourteen hand-picked ones.
+  const JsonValue* run_stats = bench.find("stats");
+  REQUIRE(run_stats != nullptr);
+  const JsonValue* run_gpu = run_stats->find("gpu_ms");
+  REQUIRE(run_gpu != nullptr);
+  REQUIRE(run_gpu->find("frames") != nullptr);
+  CHECK(number(*run_gpu, "frames") > 0);
+  REQUIRE(gpu->is_object());
+  for (u32 i = 0; i < gpu->as_object().size(); ++i) {
+    const std::string& pass = gpu->as_object().key_at(i);
+    const JsonValue* ms = run_gpu->find(pass);
+    REQUIRE_MESSAGE(ms != nullptr, pass);
+    f64 value = 0.0;
+    CHECK_MESSAGE(ms->get_f64(value), pass);
+    // Filled, not only named: a bucket some flown frame timed is in the run's mean too.
+    if (real(gpu->as_object().value_at(i), "max") > 0.0) CHECK_MESSAGE(value > 0.0, pass);
+  }
+  CHECK(run_gpu->size() == gpu->size() + 1);  // and nothing but the buckets and `frames`
+  CHECK(real(*run_gpu, "total") > 0.0);
   const JsonValue* markers = summary->find("markers");
   REQUIRE(markers != nullptr);
   REQUIRE(markers->size() == 1);
