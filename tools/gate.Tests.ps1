@@ -1104,13 +1104,17 @@ foreach ($e in 'flora', 'tools.lint', 'renderer.1@gpu;config_invariant', 'engine
     ($s.Calls -match 'barrier-(timeout|abandoned)').Count -eq 0 -and
       (Get-CallTime $s.Calls 'test-start msvc-minimal 1$') -gt $waveOneEnd -and (Get-CallTime $s.Calls 'test-start msvc-release 0$') -gt $waveOneEnd
   }
+  # T291: the device half's second look also carries its tag, and the merge keeps it in the one record.
   Test-That 'a give-up in the device half is looked at alone once wave two has ended, and the suite''s record is both halves'' (T286)' {
     $m = $s.Verdict.suites.'msvc-minimal'
     $s.Out -match 'RERUN msvc-minimal engine_view\.1: passed' -and
       (Get-CallTime $s.Calls 'test-start msvc-minimal 2$') -gt (Get-CallTime $s.Calls 'test-end msvc-(release 0|minimal 1)$' -Last) -and
       $m.ok -and $m.tests -eq 5 -and $m.filter -eq '^(b|tools\.lint|renderer\.1)$ ; ^(engine_view\.1|water\.2)$' -and @($m.exits).Count -eq 3 -and
       $m.reruns -contains 'engine_view.1: passed' -and $s.Verdict.suites.'msvc-no-ecs'.tests -eq 2 -and @($s.Verdict.suites.PSObject.Properties).Count -eq 4 -and
-      (Test-Path -LiteralPath (Join-Path $s.Logs 'lineSplit-msvc-minimal-device.log')) -and (Test-Path -LiteralPath (Join-Path $s.Logs 'lineSplit-msvc-minimal-suite.log'))
+      (Test-Path -LiteralPath (Join-Path $s.Logs 'lineSplit-msvc-minimal-device.log')) -and (Test-Path -LiteralPath (Join-Path $s.Logs 'lineSplit-msvc-minimal-suite.log')) -and
+      @($m.rerun_logs).Count -eq 1 -and @($m.rerun_logs)[0].tag -eq 'device-rerun-engine_view.1' -and
+      (Split-Path -Leaf @($m.rerun_logs)[0].console) -eq 'lineSplit-msvc-minimal-device-rerun-engine_view.1.log' -and
+      (Test-Path -LiteralPath (Join-Path $s.Logs 'lineSplit-msvc-minimal-device-rerun-engine_view.1.log'))
   }
   # The same split, but the device half's run exits 0 and keeps no CTest log: its tests never ran,
   # and its first half's records must not stand for them.
