@@ -447,7 +447,7 @@ inline scene::LiveWater hollow_block() {
   block.cell_m = 0.25f;
   block.manning = 0.04f;
   block.bed_from_ground = true;
-  block.open_east = true;
+  block.east.kind = scene::LiveWaterEdgeKind::Open;
   scene::LiveWaterSource source;
   source.min = Vec2{3.0f, 13.0f};
   source.max = Vec2{5.0f, 15.0f};

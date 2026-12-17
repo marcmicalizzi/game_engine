@@ -194,8 +194,8 @@ TEST_CASE("water_live: a version 1 block is walls with no source, the bed its ow
 
 TEST_CASE("water_live: a block's open edges and sources reach the domain") {
   scene::LiveWater block = basin_block();
-  block.open_east = true;
-  block.open_north = true;
+  block.east.kind = scene::LiveWaterEdgeKind::Open;
+  block.north.kind = scene::LiveWaterEdgeKind::Open;
   scene::LiveWaterSource a;
   a.min = Vec2{0.0f, 0.0f};
   a.max = Vec2{1.0f, 1.0f};  // four cells of 0.25 m^2

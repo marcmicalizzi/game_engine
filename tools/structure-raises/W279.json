@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "W279",
+  "reason": "W279: a live domain's edges named by kind is the change's point: water_live.md's paragraph An edge's kind (every kind, its value, the refusals, the migration from the open flags, the case) and scene_gen.md's line on the grammar reading the old flags",
+  "date": "2026-12-16",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/scene_gen.md": 281,
+    "page:docs/subsystems/water_live.md": 3025
+  }
+}
