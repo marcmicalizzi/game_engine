@@ -179,7 +179,7 @@ gfx mesh_shader_tests.cpp 1  # b96-msvc-debug
 gfx occlusion_lod_tests.cpp 1  # b96-msvc-debug
 gfx occlusion_tests.cpp 1  # b96-msvc-debug
 gfx opacity_micromap_tests.cpp 1  # b96-msvc-debug
-gfx pipeline_queue_tests.cpp 1  # R402, estimated 2026-12-16 (no device): to be measured
+gfx pipeline_queue_tests.cpp 1  # R402, measured 2026-12-17 msvc-debug (14 cases, 0.006 s, no device)
 gfx raster_tests.cpp 1  # b96-msvc-debug
 gfx reconstruct_tests.cpp 1  # b96-msvc-debug
 gfx render_graph_tests.cpp 1  # b96-msvc-debug
