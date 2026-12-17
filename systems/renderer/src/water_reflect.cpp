@@ -23,13 +23,17 @@ tunables::Int water_reflect_shadow{
     "2x2 block), 2 one ray every pixel; 3 the diagnostic, each water pixel a colour saying what "
     "its rays met: red the rippled ray met nothing, green it met a surface, blue added where the "
     "flat mirror's ray met one (water.md, Reflections of the scene; R129)"};
-tunables::Bool water_reflect_lite{
-    "renderer.water.reflect_lite", false,
+// R329: the shortcut by halves. The choices `false` and `true` keep R325's two values; `ambient`
+// and `root` draw one half each, so the owner can judge each by eye.
+enum class WaterReflectLite : u32 { Off, Both, Ambient, Root };
+constexpr const char* k_water_reflect_lite_choices[] = {"false", "true", "ambient", "root"};
+tunables::Enum<WaterReflectLite> water_reflect_lite{
+    "renderer.water.reflect_lite", WaterReflectLite::Off, k_water_reflect_lite_choices,
     "A shortcut, off until the owner has judged its picture by eye, and read when the renderer "
     "is made (on is a second resolve pipeline): what a water pixel's reflection meets is shaded "
-    "by fewer terms, the sky's harmonics without the bounce's cache and the ground's root "
-    "material without its layers or the shore's wet band (resolve-in-passes.md, "
-    "The water's own rays; R325)"};
+    "by fewer terms. true: both halves, R325's; ambient: the sky's harmonics without the bounce's "
+    "cache; root: the ground's root material without its layers or the shore's wet band "
+    "(resolve-in-passes.md, The water's own rays; R325, R329)"};
 
 }  // namespace
 
@@ -65,7 +69,15 @@ bool water_reflect_tunable(u64 frame_index) noexcept {
 
 bool water_reflect_volume_tunable() noexcept { return water_reflect_volume.get(); }
 
-bool water_reflect_lite_tunable() noexcept { return water_reflect_lite.get(); }
+u32 water_reflect_lite_word() noexcept {
+  switch (water_reflect_lite.get()) {
+    case WaterReflectLite::Off: return 0u;
+    case WaterReflectLite::Both: return gfx::k_resolve_diagnose_water_reflect_lite;
+    case WaterReflectLite::Ambient: return gfx::k_resolve_diagnose_water_reflect_lite_ambient;
+    case WaterReflectLite::Root: return gfx::k_resolve_diagnose_water_reflect_lite_root;
+  }
+  return 0u;
+}
 
 u32 water_reflect_shadow_flags(u64 frame_index) noexcept {
   const i64 rate = water_reflect.get() == 3 ? static_cast<i64>(frame_index & 3u) - 1

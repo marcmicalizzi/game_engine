@@ -64,6 +64,8 @@ u32 water_reflect_shadow_flags(u64 frame_index) noexcept;
 // own rays"): a water pixel's reflected hit shaded by fewer terms, a shortcut the owner judges —
 // as `gfx::k_resolve_diagnose_water_reflect_lite` in the word that keys the resolve's pipeline
 // (`resolve_diagnose_of`), read when the renderer is made, so off is the pipeline without it.
-bool water_reflect_lite_tunable() noexcept;
+// R329: by halves — `true` both (R325's), `ambient` or `root` one each — so the word is 0, both
+// bits, `..._lite_ambient` or `..._lite_root`.
+u32 water_reflect_lite_word() noexcept;
 
 }  // namespace engine::renderer

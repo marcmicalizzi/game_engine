@@ -78,6 +78,9 @@ struct RunReport {
   // R283: the resolve's diagnostic word (`renderer::resolve_diagnose_of`); not 0 with a
   // measurement bit, a wrong picture by design.
   u32 resolve_diagnose = 0;
+  // R321: the field kinds left out of the drawn structures (`renderer.trace.field_out`), a wrong
+  // picture by design.
+  bool trace_field_out = false;
   u32 width = 0;
   u32 height = 0;
   FrameTimes frames;

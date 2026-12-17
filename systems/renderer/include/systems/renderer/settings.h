@@ -410,6 +410,9 @@ struct ResolvedSettings {
   // The ray path's second look at a hit's distance (`renderer.trace.tie_scan`, R293; gfx.md, "The
   // tie rule"): false traces no second query, a wrong tie by design, for measurement only.
   bool trace_tie_scan = true;
+  // The field kinds out of the ray path's primary structures (`renderer.trace.field_out`, R321;
+  // frame-waits-on-the-card.md, "The walk without the sward"): a wrong picture by design.
+  bool trace_field_out = false;
   // The frame draws the sun's cascaded shadow maps and the resolve filters them: `Cascaded`, or
   // `Auto` on a device without ray queries, on a path that rasterizes the picture into the
   // visibility buffer in one list per pass (hw, vertex). Together with `shadows` only in the

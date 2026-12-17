@@ -255,11 +255,14 @@ float3 hit_lamps(ResolveParams* params, BrdfSurface surface, float3 position, fl
 // The hit's radiance towards the ray's origin (above). `footprint_m` is the ray's width at the hit,
 // metres, which picks the base colour's mip; `shadow` asks one shadow ray towards the sun from the
 // hit, and without it the sun reaches the hit unshadowed (the caller's half rate). `lite` (R325's
-// shortcut, water_reflect.slang; false from every other caller, where it folds away) shades it by
-// fewer terms: the ground's root material at the mesh's UV instead of the layers' blend and the
-// shore's wet band, and the hemisphere's harmonics without the bounce's cache or a crown's prior.
+// shortcut, water_reflect.slang; 0 from every other caller, where it folds away) shades it by
+// fewer terms, a bit a half since R329: `k_hit_lite_root`, the ground's root material at the mesh's
+// UV instead of the layers' blend and the shore's wet band; `k_hit_lite_ambient`, the hemisphere's
+// harmonics without the bounce's cache or a crown's prior.
+static const uint k_hit_lite_ambient = 1u;
+static const uint k_hit_lite_root = 2u;
 float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footprint_m, bool shadow,
-                 bool lite) {
+                 uint lite) {
   const SceneGeometry geo = geometry_of(params);
   InstanceDesc* instances = (InstanceDesc*)params->instances;
   const uint visible_index =
@@ -280,7 +283,7 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
   float3 emissive = float3(0.0);
   bool sampled_here = true;
 #ifdef MATERIAL_TERRAIN
-  if ((material.flags & k_material_terrain_layers) != 0 && !lite) {
+  if ((material.flags & k_material_terrain_layers) != 0 && (lite & k_hit_lite_root) == 0u) {
     // The shore's wet band (S99) where the bank meets the water, as the resolve finds it for a
     // ground pixel: the first thing a reflection of a shore shows. Only in the water modules, which
     // are the ones that hold the scene's shore records.
@@ -401,11 +404,12 @@ float3 shade_hit(ResolveParams* params, RayDesc ray, SceneHit hit, float footpri
   const float3 raw_front = ambient;
   // Foliage reads its tree's own shade as a prior, as the resolve does (R69 stage 7).
   float crown = -1.0;
-  if ((material.flags & k_material_masked) != 0u && !lite) {
+  const bool ambient_full = (lite & k_hit_lite_ambient) == 0u;
+  if ((material.flags & k_material_masked) != 0u && ambient_full) {
     crown = gi_crown_prior(params->gi_crowns, params->gi_crown_count, instance, params->eye,
                            surf.position, n);
   }
-  if (!lite) {
+  if (ambient_full) {
     ambient = scene_ambient(params->gi_cells, params->gi_flags, params->gi_count,
                             params->gi_cell_scale, params->eye, surf.position,
                             length(surf.position - params->camera.xyz), n, ambient, crown);

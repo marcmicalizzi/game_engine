@@ -62,7 +62,9 @@ Vector<ScenePipeline> scene_pipeline_list(const ScenePipelineFacts& facts,
     add(out, "clas_chunks", "clas_chunks_main");
     add(out, "tlas_references", "tlas_references_main");
     add(out, "tlas_references", "blas_compact_main");
-    add(out, records, "records_main");
+    // R321 (measurement only): the bucketing pass from the module without the field kinds.
+    const char* bucket = facts.trail ? "clas_records_trail_field_out" : "clas_records_field_out";
+    add(out, resolved.trace_field_out ? bucket : records, "records_main");
     const u32 variants = facts.rt_cache ? 2u : 1u;
     for (u32 v = 0; v < variants; ++v) {
       add(out, records, v == 0 ? "ranges_count_main" : "ranges_count_cached_main");

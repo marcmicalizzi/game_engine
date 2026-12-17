@@ -42,7 +42,9 @@
 #include <shaders/alpha_coverage.spv.h>
 #include <shaders/clas_chunks.spv.h>
 #include <shaders/clas_records.spv.h>
+#include <shaders/clas_records_field_out.spv.h>
 #include <shaders/clas_records_trail.spv.h>
+#include <shaders/clas_records_trail_field_out.spv.h>
 #include <shaders/cluster_cull.spv.h>
 #include <shaders/cluster_mesh.spv.h>
 #include <shaders/cluster_sw_raster.spv.h>
@@ -420,10 +422,11 @@ gfx::Specialization resolve_specialization(bool foliage, bool light_cap, bool sp
 u32 resolve_diagnose_word(bool shadows) noexcept {
   // R316: the measurement form wherever the switch is on; its rays' terms do nothing untraced.
   const u32 sweep = resolve_sweep_tunable() ? gfx::k_resolve_diagnose_sweep : 0u;
-  if (!shadows) return sweep;
+  // R330's count asks no ray, so it is the one measurement kept on the untraced tier.
+  if (!shadows) return sweep | (resolve_diagnose_tunable() & gfx::k_resolve_diagnose_wet_count);
   return (resolve_diagnose_tunable() & gfx::k_resolve_diagnose_measure) |
          (sun_pass_tunable() ? gfx::k_resolve_diagnose_sun_pass : 0u) | sweep |
-         (water_reflect_lite_tunable() ? gfx::k_resolve_diagnose_water_reflect_lite : 0u);  // R325
+         water_reflect_lite_word();  // R325, by halves since R329
 }
 u32 resolve_diagnose_of(const ResolvedSettings& resolved) noexcept {
   return resolved.direct ? 0u : resolve_diagnose_word(resolved.shadows);
@@ -816,6 +819,11 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
     ENGINE_LOG_WARN(log_renderer, "resolve diagnostic word: a wrong picture by design",
                     log::field("word", resolve_diagnose_));
   }
+  if (resolved.trace_field_out) {  // R321: said once, as the word is
+    ENGINE_LOG_WARN(log_renderer,
+                    "field kinds out of the drawn structures: a wrong picture by design",
+                    log::field("switch", "renderer.trace.field_out"));
+  }
   height_ = desc.height;
   // R283 S2: a Panini view samples its source off the pixel's centre, which the pass cannot know,
   // so the switch is refused under one (below, once the views are built).
@@ -1085,6 +1093,12 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
                         shaders::k_deform_alloc_trail_spirv_size);
   shaders_.add_embedded("clas_records_trail", shaders::k_clas_records_trail_spirv,
                         shaders::k_clas_records_trail_spirv_size);
+  // R321: the bucketing pass without the field kinds, loaded only with renderer.trace.field_out.
+  shaders_.add_embedded("clas_records_field_out", shaders::k_clas_records_field_out_spirv,
+                        shaders::k_clas_records_field_out_spirv_size);
+  shaders_.add_embedded("clas_records_trail_field_out",
+                        shaders::k_clas_records_trail_field_out_spirv,
+                        shaders::k_clas_records_trail_field_out_spirv_size);
   shaders_.add_embedded("pair_expand", shaders::k_pair_expand_spirv,
                         shaders::k_pair_expand_spirv_size);
   shaders_.add_embedded("motion", shaders::k_motion_spirv, shaders::k_motion_spirv_size);
@@ -1791,10 +1805,14 @@ bool SceneRenderer::create_pipelines(std::string* error, bool take_early) {
     }
   }
   if (resolved_.rt_chain) {
-    const gfx::Shader* records =
-        shaders_.get(scene_->trail().on() ? "clas_records_trail" : "clas_records", error);
+    const bool trail = scene_->trail().on();
+    const gfx::Shader* records = shaders_.get(trail ? "clas_records_trail" : "clas_records", error);
+    // R321 (measurement only): the bucketing pass from the module that leaves the field kinds out.
+    const char* field_out = trail ? "clas_records_trail_field_out" : "clas_records_field_out";
+    const gfx::Shader* bucket =
+        records != nullptr && resolved_.trace_field_out ? shaders_.get(field_out, error) : records;
     const gfx::Shader* references =
-        records != nullptr ? shaders_.get("tlas_references", error) : nullptr;
+        bucket != nullptr ? shaders_.get("tlas_references", error) : nullptr;
     const gfx::Shader* chunks =
         references != nullptr ? shaders_.get("clas_chunks", error) : nullptr;
     if (chunks == nullptr) return false;
@@ -1807,7 +1825,7 @@ bool SceneRenderer::create_pipelines(std::string* error, bool take_early) {
         !gfx::create_compute_pipeline(device, references->module, "blas_compact_main", {},
                                       sizeof(gfx::TlasReferenceParams), pipelines_.blas_compact,
                                       error) ||
-        !gfx::create_compute_pipeline(device, records->module, "records_main", {},
+        !gfx::create_compute_pipeline(device, bucket->module, "records_main", {},
                                       sizeof(gfx::ClusterRecordParams), pipelines_.records,
                                       error)) {
       return false;
