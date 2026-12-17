@@ -655,7 +655,7 @@ constexpr gfx::BufferUsage k_target_buffer_usage =
 // exactly the size and layout they have always been. The pyramid and the depth image are laid out
 // here and made only when wanted (`ensure`).
 bool SceneRenderer::Targets::create(const gfx::Device& device, const ViewSet& set, bool want_hiz,
-                                    bool want_depth, std::string* error) {
+                                    bool want_depth, bool want_sun_mask, std::string* error) {
   destroy(device);
   width = set.source_width();
   height = set.source_height();
@@ -697,10 +697,11 @@ bool SceneRenderer::Targets::create(const gfx::Device& device, const ViewSet& se
   half_words = 0;
   for (u32 v = 0; v < set.size(); ++v) {
     views[v].half_offset = half_words;
-    // R283, R288: and behind them the sun pass's mask, a bit a pixel, so a frame that runs both
-    // keeps both answers (`sun_pass_mask` in visibility_resolve.slang finds it from the region).
-    half_words += gfx::half_rate_blocks(views[v].width, views[v].height) +
-                  gfx::sun_pass_words(views[v].width, views[v].height);
+    // R283, R288: and behind them the sun pass's mask, a bit a pixel, where the renderer runs the
+    // sun pass, so a frame that runs both keeps both answers (`sun_pass_mask` in
+    // visibility_resolve.slang finds it from the region); without the switch, the blocks alone.
+    half_words += gfx::half_rate_blocks(views[v].width, views[v].height);
+    if (want_sun_mask) half_words += gfx::sun_pass_words(views[v].width, views[v].height);
   }
   hiz_levels.resize(level_base);
   hiz_words = hiz_elements;
@@ -1143,7 +1144,8 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
   }
   if (!recorded || !scene.bake_shadow_coverage(shaders_, error) ||
       !scene.bake_micromaps(shaders_, error) ||
-      !targets_.create(device, views_, targets_hiz_wanted(), targets_depth_wanted(), error) ||
+      !targets_.create(device, views_, targets_hiz_wanted(), targets_depth_wanted(),
+                       (resolve_diagnose_ & gfx::k_resolve_diagnose_sun_pass) != 0u, error) ||
       !create_color_target(error) || !create_shadow_maps(error) || !create_motion(error)) {
     destroy();
     return false;
@@ -2345,7 +2347,8 @@ bool SceneRenderer::resize(u32 width, u32 height, std::string* error) {
   if (!views_.build(desc_.views, width_, height_, error)) return false;
   fill_view_layout();
   // What the current settings read (a frame that asks for more makes it then: `Targets::ensure`).
-  if (!targets_.create(*device_, views_, targets_hiz_wanted(), targets_depth_wanted(), error) ||
+  if (!targets_.create(*device_, views_, targets_hiz_wanted(), targets_depth_wanted(),
+                       (resolve_diagnose_ & gfx::k_resolve_diagnose_sun_pass) != 0u, error) ||
       !create_color_target(error)) {
     return false;
   }

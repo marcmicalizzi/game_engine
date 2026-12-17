@@ -1,13 +1,13 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R288",
-  "reason": "R288: the sun pass beside the half pass is a second graph pass after it, since it reads the blocks the half pass wrote; and the pages say how the two answers share one buffer",
+  "reason": "R288: the sun pass beside the half pass is a second graph pass after it, since it reads the blocks the half pass wrote; and the pages say how the two answers share one buffer and what it costs with the switch on and off",
   "date": "2026-12-16",
   "by": "Marc Micalizzi",
   "deltas": {
     "renderer.record_frame.lines": 40,
     "renderer.record_frame.add_pass": 1,
-    "page:docs/subsystems/renderer.md": 1503,
-    "page:docs/experiments/resolve-in-passes.md": 789
+    "page:docs/subsystems/renderer.md": 1744,
+    "page:docs/experiments/resolve-in-passes.md": 953
   }
 }
