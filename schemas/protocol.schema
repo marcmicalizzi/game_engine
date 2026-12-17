@@ -1035,7 +1035,7 @@ struct RenderCaptureParams @version(4) {
 /// R258; docs/subsystems/renderer.md, "The pass list"): one field a bucket, of the same name and
 /// meaning as `engine.scene.PassMs`'s, filled from the same list, so a bucket the list gains and
 /// this type lacks does not compile.
-struct RenderGpuMs @version(4) {
+struct RenderGpuMs @version(4) @additive(3, 4) {
   cull: f64 = 0
   hw: f64 = 0
   sw: f64 = 0
