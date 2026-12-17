@@ -172,9 +172,18 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
     }
     if (flux_cells[e] != 0) flux_sides_ |= 1u << e;
     edges_ |= (one ? first : k_edge_by_cell) << (4 * e);
-    by_cell_ = by_cell_ || !one;
+    // A side whose list holds two flux runs or two stage runs may be given a value a run (W316):
+    // the runs' block is made for it, though its nibble stays its kind's until set_edges is.
+    u32 flux_runs = 0;
+    u32 stage_runs = 0;
+    for (const water_state::EdgeRun& run : config_.edge_runs[e]) {
+      flux_runs += run.kind == water_state::Edge::flux ? 1u : 0u;
+      stage_runs += run.kind == water_state::Edge::stage ? 1u : 0u;
+    }
+    by_cell_ = by_cell_ || !one || flux_runs >= 2 || stage_runs >= 2;
     base += count;
   }
+  edges_made_ = edges_;
   // A split side's cells are read in the edges' pass and at every edge face, so its buffer is the
   // whole one even with no ghost among them.
   ghost_edges_ = ghost_edges_ || by_cell_;
@@ -215,9 +224,13 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
   // The edges' values, the ghosts' speeds and a ghost an edge cell, four floats each; a token 16
   // bytes without a flux, stage or critical edge or a side split by cells. With a split side, the
   // kinds after them: each edge's count of flux cells, each split edge's level (set_edges), then a
-  // kind an edge cell, four bytes each (the shader's cell_kind).
+  // kind an edge cell, four bytes each (the shader's cell_kind); then the runs' block (W316, the
+  // shader's runs_word): each side's valued bits, first run and run count, a run an edge cell, and
+  // a value and a flux count a run.
   const u64 ghost_floats = (2 + u64{edge_cells}) * 16;
-  const u64 kinds_bytes = by_cell_ ? (2 * k_edge_count + u64{edge_cells}) * sizeof(u32) : 0;
+  const u64 runs_words = 3 * u64{k_edge_count} + edge_cells + 2 * u64{listed};
+  const u64 kinds_bytes =
+      by_cell_ ? (2 * k_edge_count + u64{edge_cells} + runs_words) * sizeof(u32) : 0;
   const u64 ghost_bytes = ghost_edges_ ? ghost_floats + kinds_bytes : 16;
   if (!gfx::create_buffer(device, ghost_bytes, k_state_usage, false, ghosts_, error) ||
       !gfx::create_buffer(device, planes, k_state_usage, false, state_[0], error) ||
@@ -287,6 +300,30 @@ bool DeviceStep::create(const gfx::Device& device, const water_state::Config& co
     block[e] = flux_cells[e];
   for (u32 k = 0; k < edge_cells; ++k)
     block[2 * k_edge_count + k] = static_cast<u32>(kinds[k]);
+  // The runs' block (W316): no side valued until set_edges says so; each side's first run and run
+  // count, each edge cell's run in its side's list, and each run's flux cells (its values are
+  // set_edges'). Kept here as well, since set_edges writes it whole.
+  u32* tail = block + 2 * k_edge_count + edge_cells;
+  for (u32 e = 0, base = 0, first_run = 0; e < k_edge_count; ++e) {
+    const u32 count = e < 2 ? config.ny : config.nx;
+    const std::span<const water_state::EdgeRun> list = config_.edge_runs[e];
+    const u32 length = static_cast<u32>(list.size());
+    tail[k_edge_count + e] = first_run;
+    tail[2 * k_edge_count + e] = length;
+    u32 along = 0;  // the list fits (edge_kinds above), so this stays within the side
+    for (u32 r = 0; r < length; ++r) {
+      for (u32 k = 0; k < list[r].cells; ++k)
+        tail[3 * k_edge_count + base + along + k] = r;
+      along += list[r].cells;
+      tail[3 * k_edge_count + edge_cells + 2 * (first_run + r) + 1] =
+          list[r].kind == water_state::Edge::flux ? list[r].cells : 0u;
+    }
+    first_run += length;
+    base += count;
+  }
+  run_block_.resize(static_cast<u32>(runs_words), 0u);
+  for (u32 k = 0; k < static_cast<u32>(runs_words); ++k)
+    run_block_[k] = tail[k];
   if (!upload(ghosts_, image.data(), ghost_bytes, error)) {
     destroy();  // no kinds: a step that reads them would read the clear's zeros as walls
     return false;
@@ -344,32 +381,106 @@ StepParams DeviceStep::params(u32 from) const noexcept {
 
 bool DeviceStep::set_edges(const std::array<f64, water_state::k_edge_count>& discharge_m3_per_s,
                            const std::array<f64, water_state::k_edge_count>& level_m, f64 datum_m,
-                           std::string* error) {
+                           const EdgeRunValues& runs, std::string* error) {
   if (!valid()) return fail(error, "water_live: no device");
   // A side of one kind has one value, its discharge or its level, at the buffer's head. A side
   // split by cells (W305) may hold flux and stage cells together, as the reference's may: its
   // discharge stays at the head and its level goes behind the flux cells' counts.
+  //
+  // A value a run (W316): a side whose list holds one flux run takes that run's discharge as its
+  // own (and one stage run its level), which is the reference's sharing over that run and the
+  // bytes of the side given it; a side holding two or more is valued (bit 1 its discharges, bit 2
+  // its levels), reads each cell's run's value from the runs' block, and takes the split side's
+  // nibble. Everything is checked before anything is kept, so a refusal changes nothing.
   f32 values[k_edge_count] = {};
   f32 levels[k_edge_count] = {};
+  u32 valued[k_edge_count] = {};
+  u32 edges = edges_made_;
   for (u32 e = 0; e < k_edge_count; ++e) {
+    const std::span<const water_state::EdgeRun> list = config_.edge_runs[e];
+    const std::span<const f64> run_q = runs.discharge_m3_per_s[e];
+    const std::span<const f64> run_level = runs.level_m[e];
+    if ((!run_q.empty() && run_q.size() != list.size()) ||
+        (!run_level.empty() && run_level.size() != list.size()))
+      return fail(error, "water_live: an edge's values a run that do not fit its list");
+    u32 flux_runs = 0;
+    u32 stage_runs = 0;
+    usize flux_run = 0;  // the last flux run, the side's one where it has one
+    usize stage_run = 0;
+    for (usize r = 0; r < list.size(); ++r) {
+      if (list[r].kind == water_state::Edge::flux) {
+        ++flux_runs;
+        flux_run = r;
+        if (!run_q.empty() && (!(run_q[r] >= 0.0) || !std::isfinite(run_q[r])))
+          return fail(error, "water_live: a flux run's discharge is negative or unbounded");
+      } else if (list[r].kind == water_state::Edge::stage) {
+        ++stage_runs;
+        stage_run = r;
+        if (!run_level.empty() && !std::isfinite(run_level[r]))
+          return fail(error, "water_live: a stage run's unbounded level");
+      }
+    }
+    // A valued side's one value is not read, so it is not checked, as in the reference.
     if ((flux_sides_ >> e) & 1u) {
-      const f64 q = discharge_m3_per_s[e];
+      f64 q = discharge_m3_per_s[e];
+      if (!run_q.empty() && flux_runs == 1) q = run_q[flux_run];
+      if (!run_q.empty() && flux_runs >= 2) {
+        valued[e] |= 1u;
+        q = 0.0;
+      }
       if (!(q >= 0.0) || !std::isfinite(q))
         return fail(error, "water_live: a flux edge's discharge is negative or unbounded");
       values[e] = static_cast<f32>(q);
     }
+    f64 level = level_m[e];
     if ((stage_sides_ >> e) & 1u) {
-      if (!std::isfinite(level_m[e]))
-        return fail(error, "water_live: a stage edge's unbounded level");
-      (((edges_ >> (4 * e)) & 15u) == k_edge_by_cell ? levels : values)[e] =
-          static_cast<f32>(level_m[e] - datum_m);
+      if (!run_level.empty() && stage_runs == 1) level = run_level[stage_run];
+      if (!run_level.empty() && stage_runs >= 2) {
+        valued[e] |= 2u;
+        level = datum_m;  // not read: zero on the card
+      }
+      if (!std::isfinite(level)) return fail(error, "water_live: a stage edge's unbounded level");
+    }
+    if (valued[e] != 0u) {
+      // Two flux or two stage runs made the runs' block at create (by_cell_), and the edges' pass
+      // keeps a run's conveyance in one of a workgroup's 256 slots.
+      if (!by_cell_ || list.size() > 256u)
+        return fail(error, "water_live: an edge of more runs than the edges' pass sums");
+      edges = (edges & ~(15u << (4 * e))) | (k_edge_by_cell << (4 * e));
+    }
+    if ((stage_sides_ >> e) & 1u)
+      (((edges >> (4 * e)) & 15u) == k_edge_by_cell ? levels : values)[e] =
+          static_cast<f32>(level - datum_m);
+  }
+  // The runs' values, written into the block create made: a valued side's flux runs' discharges
+  // and stage runs' levels (less the datum), zero elsewhere.
+  if (by_cell_) {
+    u32* tail = run_block_.data();
+    const u32 edge_cells = 2 * (config_.nx + config_.ny);
+    for (u32 e = 0; e < k_edge_count; ++e) {
+      tail[e] = valued[e];
+      const std::span<const water_state::EdgeRun> list = config_.edge_runs[e];
+      const u32 first_run = tail[k_edge_count + e];
+      for (u32 r = 0; r < static_cast<u32>(list.size()); ++r) {
+        f32 value = 0.0f;
+        if ((valued[e] & 1u) != 0u && list[r].kind == water_state::Edge::flux)
+          value = static_cast<f32>(runs.discharge_m3_per_s[e][r]);
+        if ((valued[e] & 2u) != 0u && list[r].kind == water_state::Edge::stage)
+          value = static_cast<f32>(runs.level_m[e][r] - datum_m);
+        u32 bits = 0;
+        std::memcpy(&bits, &value, sizeof bits);
+        tail[3 * k_edge_count + edge_cells + 2 * (first_run + r)] = bits;
+      }
     }
   }
+  edges_ = edges;
   if (!ghost_edges_) return true;  // no edge reads a value
   if (!upload(ghosts_, values, sizeof values, error)) return false;
   if (!by_cell_) return true;
   const u64 behind = (2 + 2 * u64{config_.nx + config_.ny}) * 16 + k_edge_count * sizeof(u32);
-  return upload(ghosts_, levels, sizeof levels, error, behind);
+  if (!upload(ghosts_, levels, sizeof levels, error, behind)) return false;
+  const u64 runs_at = behind + (k_edge_count + 2 * u64{config_.nx + config_.ny}) * sizeof(u32);
+  return upload(ghosts_, run_block_.data(), u64{run_block_.size()} * sizeof(u32), error, runs_at);
 }
 
 bool DeviceStep::upload(const gfx::BufferResource& target, const void* data, u64 bytes,

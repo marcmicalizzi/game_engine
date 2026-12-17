@@ -133,8 +133,9 @@ struct Config {
   /// kind, the same bytes. A list fits its side when every run has a known kind and at least one
   /// cell and the runs add up to the side's cells (ny for west and east, nx for south and north);
   /// with a list that does not, step() and advance() refuse (0), as for inputs that do not fit. A
-  /// side's discharge and level (Inputs) are its flux and stage cells' alike. Read at construction:
-  /// a Solver or a card's step keeps its own copy, and its config() names that copy.
+  /// side's discharge and level (Inputs) are its flux and stage cells' alike, unless the inputs give
+  /// its runs values of their own (Inputs::edge_run_discharge_m3_per_s, W316). Read at
+  /// construction: a Solver or a card's step keeps its own copy, and its config() names that copy.
   std::array<std::span<const EdgeRun>, k_edge_count> edge_runs{};
   u32 rows_per_job = 16;  // rows a job takes when a JobSystem is given; does not change the bytes
 };
@@ -171,6 +172,17 @@ struct Inputs {
   /// steps (a date, a re-solve), so these are inputs and not the configuration.
   std::array<f64, k_edge_count> edge_discharge_m3_per_s{};
   std::array<f64, k_edge_count> edge_level_m{};
+  /// Per edge, a value a run of Config::edge_runs[e] (W316;
+  /// docs/subsystems/water_state.md, "A value a run"): empty, or exactly that list's length. A flux
+  /// run's discharge into the rectangle over the run, m^3/s, finite and not negative, shared over
+  /// that run's flux cells alone; a stage run's level in the bed's datum, m, finite, held at that
+  /// run's cells. A run of another kind's
+  /// value is not read. A side given its runs' discharges reads them in place of its one discharge
+  /// above, which is then not read, and the same for its levels; a side named by Config::edges alone
+  /// has no runs, so a value given to it does not fit. A side of one flux run (or one stage run)
+  /// given that run's value steps the bytes of the side given the same value.
+  std::array<std::span<const f64>, k_edge_count> edge_run_discharge_m3_per_s{};
+  std::array<std::span<const f64>, k_edge_count> edge_run_level_m{};
 };
 
 /// The water's account since construction or reset_ledger(), in cubic metres, summed in a fixed
@@ -347,6 +359,14 @@ class Solver {
   std::array<bool, k_edge_count> edge_stage_{};
   std::array<u32, k_edge_count> flux_cells_{};
   bool edges_fit_ = true;
+  // A value a run (W316): each edge cell's run, its index in its side's list (0 for a side with no
+  // list, which takes no run values); each side's first run in runs_; each run's flux cells (its
+  // cells for a flux run, 0 otherwise); and each run's conveyance this step, scratch for
+  // ghost_edges() when a side's runs carry their own discharges.
+  Vector<u32> edge_run_;
+  std::array<u32, k_edge_count> run_first_{};
+  Vector<u32> run_flux_cells_;
+  Vector<f64> run_conveyance_;
 };
 
 }  // namespace engine::water_state

@@ -205,7 +205,7 @@ same bytes. The ghosts were per cell already; now the kind is too: a face reads 
 kind, a side's discharge is shared over its flux cells alone (by conveyance, evenly over the flux
 cells when none is wet), its level is held at its stage cells, and its sum counts every cell that
 is not a wall. A side keeps one discharge and one level (`Inputs`), its flux cells' and its stage
-cells' alike: two stations on one side would need a value a run, which no case asks yet. A
+cells' alike, unless its runs carry values of their own ("A value a run", below). A
 discharge given to a side with no flux cell, or a level to one with no stage cell, is not read, as
 neither is on a side of another kind today: a caller may fill all four sides' inputs, and refusing
 an unread value would make that a fault, which the inputs' check keeps for values it would use.
@@ -236,6 +236,50 @@ forms, its balance within 1.3e-7 m³ against a bound of 4.8e-4, and its depth an
 momentum within 2.8e-7 and 3.6e-7 in L1 against 7.1e-5; the across momentum is reported (8e-7),
 as the baked edges' case reports it. Read cell by cell wrong (a cell's kind taken from its
 neighbour's), the reference's stream and the card's split case fail.
+
+**A value a run** (W316). Two stations may meet one side (two streams leaving one tile's side),
+so a side's runs may carry their own values: `Inputs::edge_run_discharge_m3_per_s` and
+`edge_run_level_m`, a span a side, empty or one value a run of that side's list. A flux run's
+discharge is shared over that run's flux cells alone, by conveyance summed over the run in the
+side's order (evenly over the run's cells when none is wet), and a stage run's level is held at
+that run's cells; a run of another kind's value is not read. A side given its runs' discharges
+does not read its one discharge, nor its one level when given its runs' levels, so neither is
+checked; the runs' values are checked as the side's are (a flux run's finite and not negative, a
+stage run's finite), and a span whose length is not its list's, or a value for a side named by
+`Config::edges` alone (which has no runs), is refused. A side of one flux run (or one stage run)
+given that run's value steps the bytes of the side given it: the run's sum is the same additions in
+the same order. **The card** takes the same spans through `DeviceStep::set_edges(..., EdgeRunValues,
+...)`: a side of one flux run (one stage run) folds its run's value into its one value, so it runs
+the path and the bytes it ran; a side of two or more is *valued*, reads each cell's run's value
+from a block behind the kinds (each side's valued bits, first run and run count, a run an edge
+cell, a value and a flux count a run; the shader's `runs_word`), and takes `k_edge_by_cell`'s path
+even when its runs are all one kind. `create` makes that block wherever a side's list holds two flux
+runs or two stage runs, beside the split sides' kinds, so a list of several runs of one kind now
+carries the block (and its graph reads the ghosts' buffer) while its nibble, and so its arithmetic,
+stays its kind's until values a run are set. The edges' pass sums a valued side's flux runs one
+after another, each in the order the side's sum takes (a thread's stretch of the side's cells, then
+the threads in order, counting the run's flux cells alone), into a workgroup slot a run, so
+`set_edges` refuses values a run for a side of more than 256 runs. Nothing changes for a domain
+whose sides carry no values a run: no case before W316 moves (the one that reads a list of several
+runs of one kind, `edge_runs_device_tests.cpp`'s, keeps its kind's nibble and bytes).
+
+The cases (`edge_run_values_tests.cpp`, and water_live's `edge_run_values_device_tests.cpp`), not
+yet run. The stream above, its north discharge and its south level given as its runs' values (the
+other runs' values and the sides' one values NaN, none read), is the stream given them as the
+sides' to the bit (the hash, the steps and every sum), and so is a north side of one flux run of the
+whole side; on the card the split case given its west discharge and its east level as runs' values
+is the same bytes after 10 s. Values that do not fit are refused, on the reference (one short, a
+flux run's negative, NaN or unbounded discharge, a stage run's unbounded level, a value for a side
+with no list) and on the card. **Two streams over one side**: a 32 × 32 grid of 0.25 m cells holds
+two L-shaped grooves, each entering over a flux run of the north side (0.02 and 0.05 m³/s) and
+leaving by a stage run of its own side (west, east), so the ledger's west and east sums are the two
+streams apart; over 240 s the account closes to 1e-12 of the water involved, the banks stay dry to
+the bit, and over the last 60 s each side passes its own run's discharge to 2 % (at a steady state a
+flux face passes its share exactly; the settling is the stream's, damped over about 26 s). Read as
+the side's one discharge shared over both runs, the two inlets take near 0.035 each, +75 % and
+−30 %. The card holds the two streams, and a west side of two flux runs of one kind given 0.02 and
+0.06, to the reference at W175's bounds as the split case is (the depth in L1; the momenta reported,
+since the streams turn).
 
 **The bed and its roughness.** `Inputs::bed_m` and `Inputs::manning` are read at every step and
 nothing derived from either is kept, so a step may find them changed: a bed raised or scoured, a bed
@@ -533,9 +577,6 @@ device and need nothing.
   and lets reflected waves leave through it (a generating-absorbing boundary); the baked edges (W251)
   take a discharge or a level and keep the outgoing characteristic, which passes a long wave out but
   generates none.
-- **A value a run**: a side split by cells (W280) has one discharge and one level, so two stations
-  meeting one side (two streams leaving one tile's side) would share them; a run's own value is
-  the change, when a case asks for it.
 - A second-order form (in space, with a limiter, and in time), and a reconstruction that keeps a
   moving steady state across a bed step ("The hollow").
 - **The bumps held to their closed forms**: built and reported since 2026-11-26 ("Moving water over a

@@ -35,6 +35,7 @@
 #include <domain/gfx/resources.h>
 #include <domain/water_state/water_state.h>
 
+#include <array>
 #include <span>
 #include <string>
 
@@ -91,7 +92,8 @@ struct StepParams {
 
 /// StepParams::edges' nibble for a side whose kinds differ along it (W305): its cells' kinds are
 /// read from the ghosts' buffer, behind the ghosts (shaders/water_step.slang, `cell_kind`). A side
-/// of one kind keeps that kind's nibble, so it runs as it ran before sides were split.
+/// of one kind keeps that kind's nibble, so it runs as it ran before sides were split, unless
+/// set_edges gives two or more of its runs values of their own (W316).
 inline constexpr u32 k_edge_by_cell = 15u;
 
 inline constexpr u32 k_flag_manning = 16u;
@@ -110,6 +112,13 @@ struct StepOptions {
   /// false: each cell computes its own four faces (one pass); true: every face is computed once
   /// into a buffer and the update reads it (three passes). The two give the same bytes.
   bool stored_faces = false;
+};
+
+/// A value a run of each side's list (W316; water_state::Inputs' two spans of the same names):
+/// per side, empty, or one value a run of the list DeviceStep::create was given.
+struct EdgeRunValues {
+  std::array<std::span<const f64>, water_state::k_edge_count> discharge_m3_per_s{};
+  std::array<std::span<const f64>, water_state::k_edge_count> level_m{};
 };
 
 /// The edges' sums are kept one an edge (W228), in this order: west (least x), east, south (least
@@ -219,7 +228,19 @@ class DeviceStep {
   /// negative or unbounded discharge, an unbounded level). Both start at zero.
   bool set_edges(const std::array<f64, water_state::k_edge_count>& discharge_m3_per_s,
                  const std::array<f64, water_state::k_edge_count>& level_m, f64 datum_m,
-                 std::string* error = nullptr);
+                 std::string* error = nullptr) {
+    return set_edges(discharge_m3_per_s, level_m, datum_m, EdgeRunValues{}, error);
+  }
+  /// The same with a value a run (W316): water_state::Inputs' edge_run_discharge_m3_per_s and
+  /// edge_run_level_m, each side's span empty or one value a run of its list, read and refused as
+  /// the reference reads and refuses them (a level, as above, less `datum_m`). A side whose list
+  /// holds one flux run (one stage run) takes that run's value as its one value, the bytes of the
+  /// side given it; a side holding two or more (create made room for it) reads its runs' values
+  /// cell by cell, and runs the split side's path even where its runs are all one kind. Refused for
+  /// a side of more than 256 runs (the edges' pass sums a run's conveyance in a workgroup's slot).
+  bool set_edges(const std::array<f64, water_state::k_edge_count>& discharge_m3_per_s,
+                 const std::array<f64, water_state::k_edge_count>& level_m, f64 datum_m,
+                 const EdgeRunValues& runs, std::string* error = nullptr);
 
   /// Adds `count` steps of min(stable step, max_dt) seconds to `graph`: per step a pass choosing
   /// the step's length and the ledger's sums (one workgroup) and a pass stepping every cell. Once
@@ -289,10 +310,16 @@ class DeviceStep {
   u32 edges_ = 0;             // StepParams::edges
   bool ghost_edges_ = false;  // a flux, stage or critical edge or a side split by cells: edges_main
                               // runs each step
-  bool by_cell_ = false;      // a side split by cells (W305): its kinds behind the ghosts
+  bool by_cell_ = false;      // a side split by cells (W305), or one that may carry a value a run
+                              // (W316): its kinds and runs behind the ghosts
   u32 flux_sides_ = 0;        // the sides holding a flux cell, a bit a side (set_edges)
   u32 stage_sides_ = 0;       // the sides holding a stage cell
+  u32 edges_made_ = 0;        // StepParams::edges as create chose it, before set_edges' values a run
   Vector<water_state::EdgeRun> runs_;  // the edges' lists; config_.edge_runs names this copy
+  // A value a run (W316): the runs' block behind the kinds as the card holds it (each side's
+  // valued bits, first run and run count, each edge cell's run, a value and a flux count a run),
+  // which set_edges updates and uploads whole.
+  Vector<u32> run_block_;
   u32 current_ = 0;                    // the state copy that holds the state
   gfx::ShaderModuleHandle module_;
   gfx::ComputePipeline prime_;
