@@ -3221,6 +3221,15 @@ bool validate_cluster_lod(const ClusterLodMesh& mesh, std::span<const u32> sourc
   f32 max_finite_error = 0.0f;
   for (u32 i = 0; i < mesh.lod.size(); ++i) {
     const ClusterLodDesc& lod = mesh.lod[i];
+    // G274 (geometry.md, "A rung the picture never draws"): a caster rung's cluster states its
+    // error and its parent's negated; the cut below never selects it.
+    if (lod_caster_only(lod)) {
+      if (!(lod.own_error > 0.0f) || !(lod.own_error < -lod.parent_error) ||
+          !(-lod.parent_error < k_lod_terminal_error) || lod.level != 0)
+        return fail("caster rung cluster needs level 0 and 0 < own error < -parent error");
+      if (lod.group >= mesh.group_count) return fail("group index out of range");
+      continue;
+    }
     if (!(lod.own_error <= lod.parent_error)) return fail("own error exceeds parent error");
     if (lod.level == 0 && lod.own_error != 0.0f)
       return fail("level 0 cluster with nonzero own error");

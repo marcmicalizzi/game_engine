@@ -148,6 +148,11 @@ struct TreeLevels {
   Vector<u32> caster_indices;
   f32 caster_error = 0.0f;
   f32 caster_parent_error = 0.0f;
+  // What the cook found whether or not it built the rung, for its provenance: the leaves kept and
+  // the largest distance, metres, from a drawn leaf to the kept one standing for it (with half the
+  // width added), before the lift over the coarse rung's error.
+  u32 caster_kept = 0;
+  f32 caster_measured_m = 0.0f;
 };
 
 // How finely the chain is baked: a branch-group card's tile and a whole-tree view's, in texels;

@@ -200,17 +200,23 @@ draws the species' own width as a reference
 for the engine's; under 2.5 is refused, and so is a floor beside `species_width`
 ([the recipe's floor](../experiments/sward-leaf-floor.md)).
 **The near sward's caster rung** (G274): `caster_leaves`, 0 (left out of the key, today's
-container) or 2 to 8, cooks a rung that no picture draws, for the sun's rays through the near
-blades alone: one ribbon (a sliver with `sliver`) a run of that many consecutive near leaves of one
-shoot and one bake group, on the run's first leaf's axis at the run's summed width, posed by that
-leaf's part. Its error is measured at the cook (each leaf's axis from the first's at the same fine
-sample, plus half the width the rung adds over the leaf's own), lifted just over the coarse rung's,
-and a rung that cannot stand under the cards' error is not built. It is a part of its own in the
-container, its clusters marked by geometry's `make_caster_rung`
-([geometry](geometry.md#a-rung-the-picture-never-draws)); `renderer.sward.caster_error_m` at or past
-its error and under the cards' casts it in place of the coarse ribbons
+container) or 2 to 8 without `sliver`, cooks a rung that no picture draws, for the sun's rays
+through the near blades alone. It is a pruned stand: one drawn leaf in that many kept on its own
+axis at two segments and widened to carry the leaf area of the leaves it stands for, posed by its
+own part. The kept leaves are chosen farthest first by the distance a sun ray sees between two
+leaves (the most their fine axes lie apart at one row), so a leaf stands for its likes nearby on
+any shoot; consecutive leaves of one shoot stand in opposite ranks and would lie most of a leaf
+apart. Its error is measured at the cook (the largest distance from a drawn leaf to the kept one
+standing for it, plus half the width the ribbon adds), lifted just over the coarse rung's, and a
+rung that cannot stand under the cards' error is not built: on G237's recipe one in three stands
+at about 0.24 m against the cards' 0.35, on the default recipe only one in two does. The cook's
+provenance says whether it was built, its leaves, triangles and error. It is a part of its own in
+the container, its clusters marked by geometry's `make_caster_rung`
+([geometry](geometry.md#a-rung-the-picture-never-draws)); `renderer.sward.caster_error_m` at or
+past its error and under the cards' casts it in place of the coarse ribbons
 ([grass shadows, section 10](../experiments/grass-shadows-g249.md#10-a-rung-for-the-suns-rays-g274)).
-It is not counted in the report's triangles or the budget: it is never drawn.The 2400/m² default budget still counts every emitted level and refuses an insufficient cap.
+It is not counted in the report's triangles or the budget, since it is never drawn.
+The 2400/m² default budget still counts every emitted level and refuses an insufficient cap.
 Uncut default patches cost 1280 near + 768 coarse + at most 96 card triangles. Dense candidate
 recipes explicitly request a larger cap; no default quality tier silently spends that budget.
 [Meadow recipes](../../content/test-scenes/meadow/README.md) cover dense/tall, sparse crowns,

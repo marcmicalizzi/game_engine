@@ -1484,8 +1484,16 @@ TEST_CASE(
 // wrongly (the rung left in the near primitive's indices, or the chain's errors moved by it) the
 // first checks fail; the sign or the part lost, the container's.
 TEST_CASE("sward: a caster rung is cooked only where the recipe asks, between ribbons and cards") {
+  // G237's meadow recipe (content/test-scenes/meadow/dense.flora.json): at the default 256 leaves
+  // a square metre the nearest like leaf stands too far for any rung under the cards (grass
+  // shadows, section 10's table), and the build is the meadow's.
   flora::Sward off;
   off.species = "tall_fescue";
+  off.blades_m2 = 1024;
+  off.clumpiness = 0.2f;
+  off.growth_min = 0.45f;
+  off.triangle_budget = 8500;
+  off.seed = 8801;
   flora::Sward on = off;
   on.caster_leaves = 3;
   assets::MeshData mesh_off, mesh_on;
@@ -1529,6 +1537,30 @@ TEST_CASE("sward: a caster rung is cooked only where the recipe asks, between ri
     CHECK(lod.parent_error == -cards);
   }
   CHECK(rung > 0u);
+  // The container passes the validator a host runs on content, its source taken back through
+  // `vertex_source` from level 0 as `content.lod` takes it (apps/engine_host/ops_methods.cpp).
+  Vector<u32> source_indices;
+  const geometry::ClusterMesh& clusters = data.mesh.mesh;
+  for (u32 c = 0; c < clusters.clusters.size(); ++c) {
+    if (data.mesh.lod[c].level != 0) continue;
+    const geometry::ClusterDesc& desc = clusters.clusters[c];
+    for (u32 t = 0; t < desc.triangle_count; ++t) {
+      const u32 packed = clusters.triangles[desc.triangle_offset + t];
+      for (u32 k = 0; k < 3; ++k)
+        source_indices.push_back(
+            clusters.vertex_source[desc.vertex_offset + geometry::ClusterMesh::unpack(packed, k)]);
+    }
+  }
+  CHECK_MESSAGE(geometry::validate_cluster_lod(data.mesh, source_indices, &error), error);
+  // The recipe's range: 1 and 9 refused, and a rung beside slivers.
+  flora::Sward refused = on;
+  refused.caster_leaves = 1;
+  CHECK_FALSE(flora::solve_sward(refused, mesh_off, nullptr, &error, nullptr, nullptr));
+  refused.caster_leaves = 9;
+  CHECK_FALSE(flora::solve_sward(refused, mesh_off, nullptr, &error, nullptr, nullptr));
+  refused.caster_leaves = 3;
+  refused.sliver = true;
+  CHECK_FALSE(flora::solve_sward(refused, mesh_off, nullptr, &error, nullptr, nullptr));
   file.sward = off;
   geometry::ClusterFileData plain;
   REQUIRE_MESSAGE(flora::build_flora_container(file, {}, 0, plain, nullptr, error), error);

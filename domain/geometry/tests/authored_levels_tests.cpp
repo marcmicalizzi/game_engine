@@ -375,8 +375,9 @@ TEST_CASE(
 
 // G274 (geometry.md, "A rung the picture never draws"): a part built at one level and marked as a
 // caster rung's is drawn by no cut at any distance, carries the errors it was given, and a part that
-// is not one level and terminal is refused, changing nothing. Done wrongly (the sign kept positive,
-// or the parent error left terminal) the far views below select every cluster.
+// is not one level and terminal is refused, changing nothing; `validate_cluster_lod` accepts the
+// marked part and refuses one whose errors are out of order. Done wrongly (the sign kept positive)
+// the view at 100 m selects every cluster: own 0.03 m projects to 0.56 px there and +0.1 m to 1.9.
 TEST_CASE("geometry: a caster rung's clusters are drawn by no cut") {
   Vector<Vec3> positions;
   Vector<u32> indices;
@@ -401,7 +402,7 @@ TEST_CASE("geometry: a caster rung's clusters are drawn by no cut") {
   // From the near side to a kilometre away, the picture's test never selects one: at every
   // distance the negative parent error projects under any threshold.
   u32 selected = 0;
-  for (const f32 distance : {0.5f, 2.0f, 10.0f, 50.0f, 300.0f, 1000.0f}) {
+  for (const f32 distance : {0.5f, 2.0f, 10.0f, 50.0f, 100.0f, 300.0f, 1000.0f}) {
     LodView view;
     view.camera = Vec3{0.0f, 0.0f, distance};
     view.znear = 0.1f;
@@ -411,4 +412,26 @@ TEST_CASE("geometry: a caster rung's clusters are drawn by no cut") {
       selected += lod_selects(lod, view) ? 1u : 0u;
   }
   CHECK(selected == 0u);
+}
+
+// G274: the validator a host runs on content (`content.lod`) takes a caster rung's clusters as
+// what they are, and still refuses one whose errors are out of order or above level 0.
+TEST_CASE("geometry: validate_cluster_lod accepts a caster rung and refuses a broken one") {
+  Vector<Vec3> positions;
+  Vector<u32> indices;
+  append_terrain(24, 4.0f, positions, indices);
+  ClusterLodOptions options;
+  options.finest_only = true;
+  ClusterLodMesh part;
+  std::string why;
+  REQUIRE_MESSAGE(build_cluster_lod(positions, indices, options, part, &why), why);
+  REQUIRE_MESSAGE(validate_cluster_lod(part, indices, &why), why);
+  REQUIRE_MESSAGE(make_caster_rung(part, 0.03f, 0.1f, &why), why);
+  CHECK_MESSAGE(validate_cluster_lod(part, indices, &why), why);
+  ClusterLodMesh swapped = part;
+  swapped.lod[0].own_error = 0.2f;  // over the negated parent's 0.1
+  CHECK_FALSE(validate_cluster_lod(swapped, indices, &why));
+  ClusterLodMesh raised = part;
+  raised.lod[0].level = 1;
+  CHECK_FALSE(validate_cluster_lod(raised, indices, &why));
 }

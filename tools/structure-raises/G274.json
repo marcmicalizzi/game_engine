@@ -1,13 +1,15 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "G274",
-  "reason": "G274: the caster rungs' table measured at the upload (two members and two accessors in gpu_scene.h); geometry.md and flora.md each gain the rung's section",
+  "reason": "G274: the caster rung's sections in geometry.md, flora.md (the pruned stand and its measured error), renderer.md and gfx.md (the cull block's table); gpu_scene.h and record_frame as before",
   "date": "2026-12-16",
   "by": "Marc Micalizzi",
   "deltas": {
     "renderer.record_frame.lines": 1,
     "renderer.gpu_scene_h.lines": 5,
-    "page:docs/subsystems/geometry.md": 1394,
-    "page:docs/subsystems/flora.md": 1093
+    "page:docs/subsystems/renderer.md": 514,
+    "page:docs/subsystems/gfx.md": 440,
+    "page:docs/subsystems/geometry.md": 1719,
+    "page:docs/subsystems/flora.md": 1578
   }
 }

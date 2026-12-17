@@ -288,8 +288,8 @@ bool sward_in_range(const Sward& p, std::string& error) {
     field = "leaf_floor_mm (0, or 2.5..16)";  // G298: under the owner's floor is refused
   else if (p.leaf_floor_mm > 0 && p.species_width)
     field = "leaf_floor_mm and species_width (one or the other)";
-  else if (p.caster_leaves == 1 || p.caster_leaves > 8)
-    field = "caster_leaves (0, or 2..8)";  // G274
+  else if (p.caster_leaves == 1 || p.caster_leaves > 8 || (p.caster_leaves != 0 && p.sliver))
+    field = "caster_leaves (0, or 2..8 without sliver)";  // G274
   else if (!(p.density >= .0625f && p.density <= 1))
     field = "density (0.0625..1)";
   else if (!(p.growth >= 0 && p.growth <= 1))
@@ -763,46 +763,76 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
   chain.levels.push_back(std::move(cards));
   if (p.fit_lods) fit_lods(out, chain, coarse_first_vertex, shapes);
   // G274 (flora.md, "The near sward's caster rung"; grass-shadows-g249.md, section 10): a rung no
-  // picture draws, for the near field's caster cut alone. One ribbon (a sliver with `sliver`) a run
-  // of `caster_leaves` consecutive near leaves of one shoot and one bake group, on the run's first
-  // leaf's axis at the run's summed width, so the cover from above holds as the coarse rung's
-  // shoots hold it, posed by the first leaf's part. Its error is measured, not chosen: for each leaf
-  // of a run, the farthest its axis lies from the first leaf's at the same row of the fine samples,
-  // plus half the width the rung adds over that leaf's own. Lifted just over the coarse rung's error
-  // (the caster cut needs the rung strictly between the coarse ribbons and the cards); a run that
-  // cannot stand under the cards' error builds no rung. Built after the chain is fitted, so a recipe
-  // without it cooks the bytes it did.
+  // picture draws, for the near field's caster cut alone. A pruned stand: one drawn leaf in
+  // `caster_leaves` kept on its own axis at two segments, widened so that it carries the leaf area
+  // of those it stands for. The kept leaves are chosen farthest first by the distance a sun ray
+  // sees between two leaves (the most their fine axes lie apart at one row), the first drawn leaf
+  // first, so a leaf stands for its likes nearby whatever shoot they grow on; every dropped leaf
+  // goes to its nearest kept. The rung's error is that distance, the largest over the patch, plus
+  // half the width the ribbon adds over the leaf's own; lifted just over the coarse rung's, and a
+  // rung that cannot stand under the cards' error is not built. Built after the chain is fitted,
+  // so a recipe without it cooks the bytes it did.
   if (p.caster_leaves >= 2 && chain.levels.size() >= 2) {
-    const f64 coarse_error = chain.levels.front().error;
-    const f64 cards_error = chain.levels.back().error;
-    const u32 caster_first = out.indices.size();
-    f64 measured = 0;
-    for (u32 i = 0; i < drawn;) {
-      u32 end = i + 1;
-      while (end < drawn && end - i < p.caster_leaves && blades[end].shoot == blades[i].shoot &&
-             blades[end].group == blades[i].group)
-        ++end;
-      f64 run_width = 0;
-      for (u32 j = i; j < end; ++j)
-        run_width += blades[j].width;
-      const Axis& first_axis = axes[i];
-      for (u32 j = i; j < end; ++j) {
-        const Axis& leaf_axis = axes[j];
-        const u32 samples = std::max(first_axis.point.size(), leaf_axis.point.size());
-        f64 apart = 0;
-        for (u32 r = 0; r < samples; ++r) {
-          const D3 a = first_axis.point[std::min(r, first_axis.point.size() - 1)];
-          const D3 b = leaf_axis.point[std::min(r, leaf_axis.point.size() - 1)];
-          apart = std::max(apart, length_of(b - a));
-        }
-        measured = std::max(measured, apart + (run_width - blades[j].width) * .5);
+    const f64 coarse_error = static_cast<f64>(chain.levels.front().error);
+    const f64 cards_error = static_cast<f64>(chain.levels.back().error);
+    Vector<u32> leaves;  // the drawn leaves, by blade
+    for (u32 i = 0; i < count; ++i)
+      if (sward_leaf_kept(i, widen)) leaves.push_back(i);
+    const u32 n = leaves.size();
+    const u32 keep = (n + p.caster_leaves - 1) / p.caster_leaves;
+    const auto apart = [&](u32 first_leaf, u32 second_leaf) {
+      const Axis& x = axes[first_leaf];
+      const Axis& y = axes[second_leaf];
+      const u32 rows = std::max(x.point.size(), y.point.size());
+      f64 most = 0;
+      for (u32 r = 0; r < rows; ++r) {
+        const D3 d =
+            x.point[std::min(r, x.point.size() - 1)] - y.point[std::min(r, y.point.size() - 1)];
+        most = std::max(most, length_of(d));
       }
+      return most;
+    };
+    Vector<u32> kept;          // indices into `leaves`
+    Vector<u32> nearest_kept;  // each drawn leaf's, as an index into `kept`
+    Vector<f64> nearest_m;     // and how far it lies from it
+    nearest_kept.resize(n, 0u);
+    nearest_m.resize(n, 0.0);
+    if (n > 0) kept.push_back(0);
+    for (u32 k = 0; k < n; ++k)
+      nearest_m[k] = apart(leaves[k], leaves[0]);
+    while (n > 0 && kept.size() < keep) {
+      u32 farthest = 0;
+      for (u32 k = 1; k < n; ++k)
+        if (nearest_m[k] > nearest_m[farthest]) farthest = k;
+      if (!(nearest_m[farthest] > 0)) break;  // every leaf stands on a kept one already
+      const u32 slot = kept.size();
+      kept.push_back(farthest);
+      for (u32 k = 0; k < n; ++k) {
+        const f64 d = apart(leaves[k], leaves[farthest]);
+        if (d < nearest_m[k]) {
+          nearest_m[k] = d;
+          nearest_kept[k] = slot;
+        }
+      }
+    }
+    // The leaf area each kept leaf stands for, its own included, and the width that carries it.
+    Vector<f64> stands_for;
+    stands_for.resize(kept.size(), 0.0);
+    for (u32 k = 0; k < n; ++k)
+      stands_for[nearest_kept[k]] += blades[leaves[k]].width * axes[leaves[k]].arc.back();
+    const auto kept_width = [&](u32 slot) {
+      return stands_for[slot] / axes[leaves[kept[slot]]].arc.back();
+    };
+    f64 measured = 0;
+    for (u32 k = 0; k < n; ++k) {
+      const f64 added = (kept_width(nearest_kept[k]) - blades[leaves[k]].width) * widen;
+      measured = std::max(measured, nearest_m[k] + std::max(0.0, added) * .5);
+    }
+    const u32 caster_first = out.indices.size();
+    for (u32 slot = 0; slot < kept.size(); ++slot) {
+      const u32 i = leaves[kept[slot]];
       emit.part = i;
-      if (p.sliver)
-        sliver(blades[i], first_axis, run_width, emit);
-      else
-        ribbon(blades[i], first_axis, 2, run_width / blades[i].width, emit);
-      i = end;
+      ribbon(blades[i], axes[i], 2, widen * kept_width(slot) / blades[i].width, emit);
     }
     const f32 rung_error = static_cast<f32>(std::max(measured, coarse_error * (1 + 1.0 / 1024)));
     if (rung_error < static_cast<f32>(cards_error)) {
@@ -811,6 +841,8 @@ bool solve_sward(const Sward& p, assets::MeshData& out, TreeReport* report, std:
       chain.caster_error = rung_error;
       chain.caster_parent_error = static_cast<f32>(cards_error);
     }
+    chain.caster_kept = kept.size();
+    chain.caster_measured_m = static_cast<f32>(measured);
     out.indices.resize(caster_first);
   }
   if (attributes != nullptr) {
