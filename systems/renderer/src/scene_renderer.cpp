@@ -5548,7 +5548,8 @@ bool SceneRenderer::record_frame(const FrameDesc& frame, gfx::RgImage color_hand
     // half after every slot, and a caster is built as a drawn entry.
     record_params.mode =
         gfx::cluster_records_mode(views, settings.rt_templates && !scene.has_masked(),
-                                  untraced_drawn, ray_path, caster_instances);
+                                  untraced_drawn, ray_path, caster_instances,
+                                  ray_path && resolved_.trace_field_out);  // R321
     record_params.caster_offset = caster_instances ? scene.rt_instance_slots() : 0u;
     tlas_references.caster_records = record_params.caster_offset;
     // What the frame's structures hold room for: the records pass keeps no more, dropping whole

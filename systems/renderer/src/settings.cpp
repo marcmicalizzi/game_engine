@@ -523,6 +523,15 @@ tunables::Bool trace_tie_scan{
     "larger (pair, triangle), as every rasterizer gives it. Measurement only when false: no "
     "second query, so a tie goes to whichever surface the traversal met first, a wrong tie by "
     "design (R293; docs/experiments/primary-rays-second-look.md; read when a renderer is made)"};
+// R321: the sward out of the primary rays (frame-waits-on-the-card.md, "The walk without the
+// sward").
+tunables::Bool trace_field_out{
+    "renderer.trace.field_out", false,
+    "Measurement only, a wrong picture by design: with --raster rt, the field kinds (instances "
+    "untraced and shadowed at rest: the sward, the litter) are left out of the frame's drawn "
+    "structures, so the primary rays and every other ray that reads them pass through where the "
+    "sward stands; their casters are kept. What the sward costs the trace (R321; "
+    "docs/experiments/frame-waits-on-the-card.md; read when a renderer is made)"};
 tunables::Bool shadow_micromap_2state{
     "renderer.shadow.micromap_2state", true,
     "With opacity micromaps on, the shadow rays read them two-state "
@@ -1185,6 +1194,7 @@ void resolve_settings(const RenderSettings& requested, const gfx::DeviceFeatures
   out.vertex_path = s.raster == RasterMode::Vertex;
   out.ray_path = s.raster == RasterMode::RayTrace;
   out.trace_tie_scan = trace_tie_scan.get();  // R293: false is a wrong tie, for measurement
+  out.trace_field_out = out.ray_path && trace_field_out.get();  // R321: measurement only
 
   // Ray-traced shadows want the same per-frame structures --raster rt builds, so they need the
   // same device and the same cull output. The resolve is where they are shaded, which rules out

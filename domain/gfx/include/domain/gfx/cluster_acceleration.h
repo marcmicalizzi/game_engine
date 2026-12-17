@@ -653,6 +653,12 @@ inline constexpr u32 k_cluster_blas_none = 0xffffffffu;
 inline constexpr u32 k_tlas_references_workgroup = 64;
 inline constexpr u32 k_cluster_records_workgroup = 64;
 inline constexpr u32 k_cluster_records_instantiate = 1u << 16;  // ClusterRecordParams::mode
+// ClusterRecordParams::mode: **the field kinds out of the drawn structures** (R321, measurement
+// only; renderer.md, "The caster policy"). With it a drawn entry of an instance untraced and
+// shadowed at rest (the sward, the litter: `k_instance_untraced | k_instance_shadow_rest`) is left
+// out of the records, so a traced-primary frame's rays pass through it; its casters are kept. A
+// wrong picture by design, set only with the ray path (`renderer.trace.field_out`).
+inline constexpr u32 k_cluster_records_field_out = 1u << 17;
 // ClusterRecordParams::mode: **a traced-primary frame** (R110; renderer.md, "The caster policy").
 // An instance flagged `k_instance_untraced` is left out of the records — no slot, no count — in a
 // frame without this bit, which is every frame whose picture is rasterized; with it, the
@@ -715,13 +721,16 @@ constexpr u64 cluster_instance_count_words(u32 instance_count) noexcept {
 inline constexpr u32 k_cluster_record_count_blas = 12;
 inline constexpr u32 k_cluster_record_count_words = 13;
 constexpr u32 cluster_records_mode(u32 views, bool instantiate, bool untraced_drawn = false,
-                                   bool drawn_first = false,
-                                   bool caster_instances = false) noexcept {
+                                   bool drawn_first = false, bool caster_instances = false,
+                                   bool field_out = false) noexcept {
   return (views & 0xffffu) | (instantiate ? k_cluster_records_instantiate : 0u) |
+         (field_out ? k_cluster_records_field_out : 0u) |
          (untraced_drawn ? k_cluster_records_untraced_drawn : 0u) |
          (drawn_first ? k_cluster_records_drawn_first : 0u) |
          (caster_instances ? k_cluster_records_caster_instances : 0u);
 }
+static_assert((cluster_records_mode(0xffffu, true, true, true, true) &
+               k_cluster_records_field_out) == 0);  // R321's bit is no other mode's
 
 // Every instance's cluster bottom-level structure, built by **one** command into one buffer
 // (implicit destinations), with each structure's address written to `addresses` by the build.
