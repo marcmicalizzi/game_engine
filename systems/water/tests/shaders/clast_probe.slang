@@ -38,7 +38,7 @@ void clast_probe_main(uint3 thread_id : SV_DispatchThreadID) {
 void relief_probe_main(uint3 thread_id : SV_DispatchThreadID) {
   const uint i = thread_id.x;
   if (i >= g_params.count) return;
-  const float4* c = (const float4*)g_params.cases;
+  const float4* c = (float4*)g_params.cases;
   const float4 a = c[3 * i];
   const float4 b = c[3 * i + 1];
   const float4 d = c[3 * i + 2];
