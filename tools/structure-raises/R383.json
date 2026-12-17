@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R383",
+  "reason": "R383: the pipeline list as descriptions, and the facts record's masked and morphed, said where pipelines are created and in the record's paragraph",
+  "date": "2026-12-16",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 1270
+  }
+}
