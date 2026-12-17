@@ -684,9 +684,12 @@ a busy over's inconclusive is settled by one.
   column (`occupancy.recorded` and `.state`, written by `tools/after-gate.ps1`), and
   `Read-KeptBinary`'s `OccupancyOk` is false when that state was `red`, or when the record keeps no
   column (one written before T328, which cannot say it was not red; a gate whose kept binary was
-  recorded before T328 pairs no occupancy over for that reason). Until T328 batch 88's binary, merged past its occupancy
-  red, would have been a reference. A column that judged nothing (skipped, failed, no limits) or was
-  inconclusive is not refused, and the budgets' pair reads none of it.
+  recorded before T328 pairs no occupancy over for that reason: the limit's own state stands, so that
+  gate is unmeasured there, never newly red, and the next merge's `tools/after-gate.ps1` heals it,
+  provided it is the merged tree's copy that runs, since an older copy writes no column again). Until T328 batch 88's binary, merged past its occupancy
+  red, would have been a reference. A column with no state (skipped, not run, no limits) or an
+  inconclusive one is not refused; a step that threw after judging keeps the state it judged, so a
+  `failed` record holding `red` is refused, and the budgets' pair reads none of it.
 - **The verdict**: each paired entry's `pair` holds `against` (the kept binary as `Read-KeptBinary`
   says it), `kept_sha256`, `verdict`, `why`, `chain`, `rows` (line, statistic, the kept and tip
   numbers, the difference, the floor, the state), `flights` (each flight's state, why, session,

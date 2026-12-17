@@ -637,7 +637,7 @@ function Read-KeptBinary {
   $occ = $k.PSObject.Properties['occupancy']
   $occState = if ($null -ne $occ -and $null -ne $occ.Value) { "$($occ.Value.state)" } else { '' }
   $occWhy = if ($null -eq $occ -or $null -eq $occ.Value) {
-              "kept.json in $Dir records no occupancy column (written before T328): the occupancy pair takes only a binary whose column is known not to have been red"
+              "kept.json in $Dir records no occupancy column (written before T328): the occupancy pair takes only a binary whose column is known not to have been red; the next merge's tools/after-gate.ps1, run from the merged tree, writes a record that has one"
             } elseif ($occState -eq 'red') {
               "the binary kept in $Dir had its occupancy column red: a binary merged past an occupancy red is no reference for the occupancy pair"
             } else { '' }
