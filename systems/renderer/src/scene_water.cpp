@@ -184,8 +184,8 @@ bool check_live_mask_regions(const scene::Scene& file, const scene::TerrainMasks
     if (options.live_water_cells.cells == nullptr) {
       error = where +
               "\", whose wet cells at tick 0 are its outline, and this host does not make the "
-              "live water's start state: load it where the live water capability is carried "
-              "(engine-view), or give the region an outline of its own";
+              "live water's start state: load it in a host built with the live water "
+              "capability (ENGINE_WITH_WATER_LIVE), or give the region an outline of its own";
       return false;
     }
   }

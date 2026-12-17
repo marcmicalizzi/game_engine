@@ -434,6 +434,140 @@ TEST_CASE("engine-view: a ground mask region naming a live area takes its wet ce
   }
 }
 
+namespace {
+
+// W224: the outline a mask region took at the read, held by the load against the domain it made
+// (`mask_cells` in the summary's `live_water`): its wet cells, and whether it is the domain's
+// water at tick 0 cell for cell. False when the summary names none.
+bool mask_cells_of(const Run& run, u64& wet, bool& matches) {
+  JsonValue summary;
+  if (!summary_of(run, summary)) return false;
+  const JsonValue* block = summary.find("live_water");
+  const JsonValue* cells = block != nullptr ? block->find("mask_cells") : nullptr;
+  if (cells == nullptr || cells->find("wet_cells") == nullptr ||
+      cells->find("matches_start") == nullptr)
+    return false;
+  wet = cells->find("wet_cells")->as_uint();
+  matches = cells->find("matches_start")->as_bool();
+  return true;
+}
+
+// The masks block both cases below give their ground: a floor of soil, and a mud bed whose
+// outline is the live area's water at tick 0.
+std::string live_masks(const char* area) {
+  std::string text = R"("materials": {"layer_budget": 4, "layers": [
+      {"name": "soil", "tint": [0.22, 0.17, 0.12], "roughness_factor": 0.9},
+      {"name": "mud", "tint": [0.1, 0.08, 0.05], "roughness_factor": 0.9}]},
+    "masks": {"spacing_mm": 1000, "tile_cells": 16, "regions": [
+      {"name": "floor", "polygon": [[-16, 0, -16], [16, 0, -16], [16, 0, 16], [-16, 0, 16]],
+       "base": "soil", "feather_m": 0},
+      {"name": "pond bed", "live_water": ")";
+  text += area;
+  text += R"(", "bed": "mud", "margin": "soil", "margin_m": 1,
+       "feather_m": 0.5, "wet_m": 2}]})";
+  return text;
+}
+
+}  // namespace
+
+TEST_CASE("engine-view: a live mask region beside a village's plan loads (W224)") {
+  // A placement entry that plans the ground (the village) builds a sampler of the unedited ground
+  // before the region is resolved; that sampler is made without the masks, so the region naming
+  // the live area does not refuse the read there. The area's bed is the ground, flat, at 0.
+  const test::TempDir tmp("live_water_mask_village");
+  const std::filesystem::path view(test::app_path(ENGINE_APP_PATH));
+  const std::string content =
+      (view.parent_path() / ("engine-content" + view.extension().string())).generic_string();
+  std::string synth_output;
+  {
+    const std::vector<std::string_view> argv = {
+        content, "terrain-synth", tmp.file("ground.json"), "--kind", "flat", "--size", "129",
+        "--spacing-mm", "500", "--origin-mm", "-32000,-32000"};
+    (void)view_test::run_program(std::span<const std::string_view>(argv.data(), argv.size()),
+                                 synth_output);
+  }
+  std::string text = R"({"format": "engine.scene.v1", "name": "village pond",
+  "terrain": {"size": 17, "extent": 32, "provider": "tiles",
+    "tiles": {"heightfield": "ground.json", "cells": 32}, )";
+  text += live_masks("pond");
+  text += R"(},
+  "placements": [{"generator": "village", "params": {
+    "name": "test", "seed": 7, "houses": 2, "storeys": 2, "depth_perches": 3, "green_m": 0,
+    "lanes": [{"name": "street", "waypoints": [[-28, 0, 0], [28, 0, 0]]}]}}],
+  "live_water": [{"name": "pond", "tier": "Live", "origin": [-8, -0.5, 22], "size": [8, 8],
+    "cell_m": 0.25, "manning": 0.03, "bed_from_ground": true,
+    "water": [{"min": [0, 0], "max": [8, 8], "level_m": 0.7}]}]}
+)";
+  REQUIRE(io::write_file(tmp.file("scene.json"), text) == io::Status::Ok);
+  const Run run =
+      run_view({"--scene", tmp.file("scene.json"), "--offscreen", "--frames", "2", "--width",
+                "64", "--height", "36", "--audio", "off", "--ddc", tmp.file("ddc")});
+  CHECK(run.output.find("still names live water") == std::string::npos);
+  if constexpr (!k_claim_both) {
+    if (run.exit_code != 3) CHECK(run.exit_code == 1);
+  } else if (run.exit_code == 3) {
+    MESSAGE("engine-view unavailable here: " << run.output);
+  } else if (run.exit_code == 1 &&
+             run.output.find("which this build does not have") != std::string::npos) {
+    MESSAGE("no village generator in this build: " << run.output);
+  } else {
+    REQUIRE_MESSAGE(run.exit_code == 0, synth_output << run.output);
+    u64 wet = 0;
+    bool matches = false;
+    REQUIRE_MESSAGE(mask_cells_of(run, wet, matches), run.output);
+    CHECK(wet > 0);  // flat ground at 0 under water at 0.2 m, less any plot the village raised
+    CHECK(matches);
+  }
+}
+
+TEST_CASE("engine-view: a live mask region under a world block takes the load's bed (W224)") {
+  // A basin's lake, its bed from a tiles ground, with a `world` block whose ring draws the ground
+  // at 0.25 m where the world's default would draw it coarser: the read fills the world before it
+  // resolves the region, so the outline's bed is on the lattice the load's is, and the outline is
+  // the load's water at tick 0 cell for cell. (Resolved on the default world, the shore's cells
+  // differ and `matches_start` is false.)
+  const test::TempDir tmp("live_water_mask_world");
+  const std::filesystem::path view(test::app_path(ENGINE_APP_PATH));
+  const std::string content =
+      (view.parent_path() / ("engine-content" + view.extension().string())).generic_string();
+  std::string synth_output;
+  {
+    const std::vector<std::string_view> argv = {
+        content,        "terrain-synth", tmp.file("basin.json"), "--kind", "basin", "--size",
+        "33",           "--spacing-mm",  "1000",                 "--seed", "0",     "--origin-mm",
+        "-16000,-16000"};
+    (void)view_test::run_program(std::span<const std::string_view>(argv.data(), argv.size()),
+                                 synth_output);
+  }
+  std::string text = R"({"format": "engine.scene.v1", "name": "world lake",
+  "terrain": {"size": 33, "extent": 16, "provider": "tiles",
+    "tiles": {"heightfield": "basin.json", "cells": 16}, )";
+  text += live_masks("lake");
+  text += R"(},
+  "world": {"tile_size": 16, "rings": [{"radius": 24, "ground_cells": 64}]},
+  "live_water": [{"name": "lake", "tier": "Live", "origin": [-8, -16, -8], "size": [16, 16],
+    "cell_m": 0.25, "manning": 0.03, "bed_from_ground": true,
+    "water": [{"min": [0, 0], "max": [16, 16], "level_m": 4}]}]}
+)";
+  REQUIRE(io::write_file(tmp.file("scene.json"), text) == io::Status::Ok);
+  const Run run =
+      run_view({"--scene", tmp.file("scene.json"), "--offscreen", "--frames", "2", "--width",
+                "64", "--height", "36", "--audio", "off", "--ddc", tmp.file("ddc")});
+  if constexpr (!k_claim_both) {
+    if (run.exit_code != 3) CHECK(run.exit_code == 1);
+  } else if (run.exit_code == 3) {
+    MESSAGE("engine-view unavailable here: " << run.output);
+  } else {
+    REQUIRE_MESSAGE(run.exit_code == 0, synth_output << run.output);
+    u64 wet = 0;
+    bool matches = false;
+    REQUIRE_MESSAGE(mask_cells_of(run, wet, matches), run.output);
+    CHECK(wet > 0);
+    CHECK(wet < 64 * 64);  // a lake in the basin, not the whole area
+    CHECK(matches);
+  }
+}
+
 TEST_CASE("engine-view: a baked body named by a baked domain draws as with no domain") {
   // The same pond with its domain's tier baked (and no grid body, which a baked tier would park),
   // against the scene with no `live_water` block: the two captures are the same bytes.

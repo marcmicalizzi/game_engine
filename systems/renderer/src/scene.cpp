@@ -3314,6 +3314,34 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
   // **Before it**, what every placement reads of the scene besides the ground (the exclusion, the
   // site), and what the placement entries plan for the ground — their edits and their openings,
   // added to the scene's own, so the ground made here is the edited one (scene_ground_plan.h).
+  // A streamed world (the file's `world` block, or the caller's `SceneFileOptions::world`): the
+  // ring's parameters, carried for the world capability, and the ruins entries left for it to
+  // assemble a tile at a time. **Filled before the ground is planned** (W224, 2026-12-16): a mask
+  // region naming a live area finds the area's bed on the lattice the world's tiles give it
+  // (`resolve_live_mask_regions`, below), and the load finds it on that lattice too. Nothing
+  // between here and the placements reads it otherwise.
+  if (file.world.has_value() || options.world) {
+    const scene::WorldRings rings = file.world.has_value() ? *file.world : scene::WorldRings{};
+    out.world.enabled = true;
+    out.world.tile_size = rings.tile_size;
+    out.world.hysteresis = rings.hysteresis;
+    out.world.simulated = rings.simulated;
+    if (rings.rings.size() > 7) {
+      error = path + ": a world has at most 7 rings";
+      return false;
+    }
+    out.world.ring_count = rings.rings.size();
+    out.world.ground = rings.ground;
+    for (u32 r = 0; r < rings.rings.size(); ++r) {
+      out.world.radius[r] = rings.rings[r].radius;
+      out.world.ruins[r] = static_cast<u8>(rings.rings[r].ruins);
+      out.world.ground_cells[r] = rings.rings[r].ground_cells;
+    }
+    if (!(out.world.tile_size > 0.0f)) {
+      error = path + ": the world's tile_size must be positive";
+      return false;
+    }
+  }
   const Vector<PlacementRef> placements = placement_entries(file, path);
   if (!plan_scene_ground(file, path, dir, {placements.data(), placements.size()},
                          file.world.has_value() || options.world, out, error))
@@ -3567,31 +3595,7 @@ bool read_scene_file(const std::string& path, const SceneFileOptions& options, S
       out.instances.push_back(instance);
     }
   }
-  // A streamed world (the file's `world` block, or the caller's `SceneFileOptions::world`): the
-  // ring's parameters, carried for the world capability, and the ruins entries left for it to
-  // assemble a tile at a time.
-  if (file.world.has_value() || options.world) {
-    const scene::WorldRings rings = file.world.has_value() ? *file.world : scene::WorldRings{};
-    out.world.enabled = true;
-    out.world.tile_size = rings.tile_size;
-    out.world.hysteresis = rings.hysteresis;
-    out.world.simulated = rings.simulated;
-    if (rings.rings.size() > 7) {
-      error = path + ": a world has at most 7 rings";
-      return false;
-    }
-    out.world.ring_count = rings.rings.size();
-    out.world.ground = rings.ground;
-    for (u32 r = 0; r < rings.rings.size(); ++r) {
-      out.world.radius[r] = rings.rings[r].radius;
-      out.world.ruins[r] = static_cast<u8>(rings.rings[r].ruins);
-      out.world.ground_cells[r] = rings.rings[r].ground_cells;
-    }
-    if (!(out.world.tile_size > 0.0f)) {
-      error = path + ": the world's tile_size must be positive";
-      return false;
-    }
-  }
+  // The streamed world's parameters were filled before the ground was planned (above).
   // The file's own instances and its scatters' are the run a streamed world may stream.
   out.authored_count = out.instances.size() - out.authored_first;
   // The placement entries — the ruins, and any generator by name — through the scene-generator

@@ -46,7 +46,7 @@ TEST_CASE("water_live: a domain's wet cells at tick 0 are a mask outline's runs 
   CHECK(cells.corner.x == -3.0);
   CHECK(cells.corner.z == 7.0);
   // Row by row from the corner: out, in, out, ... A depth taken as wet at zero would mark every
-  // cell in ({0, 48}); the box's cells taken as wet would close the hole ({9, 5, 3, 5, 3, 5, 10}).
+  // cell in ({0, 48}); the box's cells taken as wet would close the hole ({9, 5, 3, 5, 3, 5, 3, 5, 10}).
   const std::vector<u32> expected = {9, 5, 3, 1, 2, 2, 3, 1, 2, 2, 3, 5, 10};
   const std::vector<u32> runs(cells.runs.begin(), cells.runs.end());
   CHECK(runs == expected);
