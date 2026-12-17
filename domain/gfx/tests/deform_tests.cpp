@@ -30,6 +30,7 @@
 #include <domain/gfx/cluster_acceleration.h>
 #include <domain/gfx/cluster_cull.h>
 #include <domain/gfx/device.h>
+#include <domain/gfx/flora_motion.h>
 #include <domain/gfx/frame.h>
 #include <domain/gfx/gpu_timer.h>
 #include <domain/gfx/ray_visibility.h>
@@ -1968,6 +1969,157 @@ TEST_CASE("deform: a live water body stands at the bed plus the depth its state 
     gfx::destroy_buffer(device, *b);
   gfx::destroy_compute_pipeline(device, deform_pipeline);
   gfx::destroy_shader_module(device, deform_module);
+  frames.destroy();
+  scene.destroy(device);
+  device.destroy();
+}
+
+// G301 (docs/experiments/sward-on-steep-slopes.md): **the pool stands a lifted field's blades back
+// up on their roots**, on the device. The grid's cut drawn as a field instance whose record is a
+// turn sheared vertically by the ground's rest past the cap, calm, with no rest distance (a share
+// of the wind of 1 at every root): every vertex the pool writes is `gfx::field_lift_position` of
+// its rest position about its part's root, the CPU mirror of deform.slang's `field_lift_apply`,
+// which every way out of `field_vertex` past the keep calls. A vertex at a fraction of 0 (a root)
+// and one above it take the same path in a calm, so both are here. sward_lift_tests.cpp holds the
+// mirror to the record's own linear map off the device.
+TEST_CASE("deform: a lifted field's pool stands every blade up on its root, as the CPU mirror") {
+  gfx::Device device;
+  std::string error;
+  if (!gfx_test::open_device(device)) return;
+
+  DeformScene scene;
+  REQUIRE_MESSAGE(scene.create(device, 33, gfx::k_deform_identity, &error), error);
+  const u32 cut_count = scene.cut_count();
+  constexpr gfx::BufferUsage k_storage = gfx::BufferUsage::Storage;
+  constexpr gfx::BufferUsage k_address = k_storage | gfx::BufferUsage::ShaderDeviceAddress;
+
+  // The record: a yaw of 0.4 rad, its row 1 sheared by the ground's rise past the cap.
+  const f32 c = std::cos(0.4f);
+  const f32 s = std::sin(0.4f);
+  Mat4 world = Mat4::identity();
+  world.at(0, 0) = c;
+  world.at(0, 2) = s;
+  world.at(2, 0) = -s;
+  world.at(2, 2) = c;
+  world.at(1, 0) = 0.45f;
+  world.at(1, 2) = -0.2f;
+  gfx::InstanceDesc record;
+  gfx::set_instance_transform(record, world);
+  record.flags &= ~gfx::k_instance_uniform_scale;
+  record.deform = 0;
+  const gfx::FieldLift lift = gfx::field_lift(record);
+  REQUIRE(lift.on);
+
+  // Three blades, their roots across the grid; every vertex a part of one, a fifth of them roots.
+  const Vec4 blades[3] = {Vec4{0.0f, 0.0f, 0.0f, 0.3f}, Vec4{2.0f, 0.5f, -1.0f, 0.3f},
+                          Vec4{-3.0f, 0.0f, 2.0f, 0.3f}};
+  const u32 vertex_count = static_cast<u32>(scene.lod.mesh.quantized.size() / 3);
+  Vector<u32> motion(vertex_count);
+  for (u32 v = 0; v < vertex_count; ++v)
+    motion[v] = (v % 3) | ((v % 5 == 0 ? 0u : 40000u) << 16);
+  Vector<u8> flora(static_cast<u32>(gfx::k_flora_field_frame_bytes + 256), u8{0});  // calm
+  const gfx::FloraFieldFrame calm{};
+  const f32 share = gfx::field_fade(calm, 0.0f);
+  REQUIRE(share == 1.0f);
+
+  gfx::BufferResource instances, blade_buffer, motion_buffer, flora_buffer, table, host;
+  gfx::DeformDesc desc{};
+  desc.stages = gfx::k_deform_stage_flora | gfx::k_deform_flora_field;
+  desc.joint_count = 3;
+  desc.first_channel = std::bit_cast<u32>(1.0f);  // the compliance; the calm takes no share of it
+  REQUIRE(gfx::upload_buffer(device, &record, sizeof(record), k_address, instances, &error));
+  REQUIRE(gfx::upload_buffer(device, blades, sizeof(blades), k_address, blade_buffer, &error));
+  desc.joints = blade_buffer.address;
+  REQUIRE(gfx::upload_buffer(device, motion.data(), motion.size() * sizeof(u32), k_address,
+                             motion_buffer, &error));
+  REQUIRE(gfx::upload_buffer(device, flora.data(), flora.size(), k_address, flora_buffer, &error));
+  REQUIRE(gfx::upload_buffer(device, &desc, sizeof(desc), k_address, table, &error));
+  const u64 pool_bytes = u64{scene.pool_vertices} * 3 * sizeof(f32);
+  REQUIRE(
+      gfx::create_buffer(device, pool_bytes, gfx::BufferUsage::TransferDst, true, host, &error));
+
+  gfx::FrameContext frames;
+  REQUIRE(frames.create(device, 1, &error));
+  gfx::ShaderModuleHandle module = gfx::create_shader_module(device, shaders::k_deform_spirv,
+                                                             shaders::k_deform_spirv_size, &error);
+  REQUIRE(module.valid());
+  gfx::ComputePipeline pipeline;
+  REQUIRE_MESSAGE(gfx::create_compute_pipeline(device, module, "deform_main", {},
+                                               sizeof(gfx::DeformParams), pipeline, &error),
+                  error);
+  gfx::DeformParams params = scene.params(0.0f);
+  params.instances = instances.address;
+  params.deform = table.address;
+  params.motion = motion_buffer.address;
+  params.flora = flora_buffer.address + gfx::k_flora_field_frame_bytes;
+
+  gfx::RenderGraph graph(device);
+  const gfx::RgBuffer rg_pool = graph.import_buffer("pool", scene.pool);
+  const gfx::RgBuffer rg_host = graph.import_buffer("host", host);
+  graph.add_pass(
+      "reset", gfx::PassKind::Transfer,
+      [&](gfx::PassBuilder& b) { b.write(rg_pool, gfx::Access::TransferWrite); },
+      [&](gfx::CommandList cb, gfx::RenderGraph&) {
+        cb.fill_buffer(scene.pool.buffer, 0, gfx::k_whole_size, k_sentinel);
+      });
+  graph.add_pass(
+      "deform", gfx::PassKind::Compute,
+      [&](gfx::PassBuilder& b) { b.write(rg_pool, gfx::Access::ComputeWrite); },
+      [&](gfx::CommandList cb, gfx::RenderGraph&) {
+        cb.bind_pipeline(gfx::BindPoint::Compute, pipeline.pipeline);
+        cb.push_constants(pipeline.layout, gfx::ShaderStage::Compute, 0, sizeof(params), &params);
+        cb.dispatch(cut_count, 1, 1);
+      });
+  graph.add_pass(
+      "readback", gfx::PassKind::Transfer,
+      [&](gfx::PassBuilder& b) {
+        b.read(rg_pool, gfx::Access::TransferRead);
+        b.write(rg_host, gfx::Access::TransferWrite);
+      },
+      [&](gfx::CommandList cb, gfx::RenderGraph&) {
+        cb.copy_buffer(scene.pool.buffer, host.buffer, gfx::BufferCopy{0, 0, pool_bytes});
+      });
+  REQUIRE_MESSAGE(graph.compile(&error), error);
+  gfx::CommandList commands = frames.begin_frame();
+  graph.execute(commands);
+  REQUIRE(frames.wait(frames.end_frame()));
+  const auto* pool = static_cast<const f32*>(host.mapped);
+
+  const Vec3 origin = scene.lod.mesh.quant_origin;
+  const f32 step = scene.lod.mesh.quant_scale;
+  u32 checked = 0, wrong = 0, moved = 0;
+  f32 worst = 0.0f;
+  for (u32 e = 0; e < cut_count; ++e) {
+    const geometry::ClusterDesc& cluster = scene.lod.mesh.clusters[scene.cut[e]];
+    for (u32 v = 0; v < cluster.vertex_count; ++v) {
+      const u32 vertex = cluster.vertex_offset + v;
+      const u32 slot = scene.slot_table[e] + v;
+      const Vec3 rest{origin.x + static_cast<f32>(scene.lod.mesh.quantized[vertex * 3]) * step,
+                      origin.y + static_cast<f32>(scene.lod.mesh.quantized[vertex * 3 + 1]) * step,
+                      origin.z + static_cast<f32>(scene.lod.mesh.quantized[vertex * 3 + 2]) * step};
+      const Vec3 root = blades[vertex % 3].xyz();
+      const Vec3 want = gfx::field_lift_position(lift, rest, root, share);
+      const Vec3 got{pool[slot * 3], pool[slot * 3 + 1], pool[slot * 3 + 2]};
+      const f32 err = length(got - want);
+      worst = std::max(worst, err);
+      ++checked;
+      if (err > 1.0e-5f * (1.0f + length(want))) ++wrong;
+      if (length(want - rest) > 1.0e-3f) ++moved;
+    }
+  }
+  MESSAGE("a lifted field's pool: " << checked << " vertices checked against the CPU mirror, "
+                                    << moved << " stood up from their rest, " << wrong
+                                    << " wrong, the worst " << worst << " m");
+  CHECK(checked == scene.cut_vertices);
+  CHECK(moved * 2 > checked);  // the stand-up is not a no-op for this record
+  CHECK(wrong == 0);
+
+  graph.reset();
+  for (gfx::BufferResource* b :
+       {&instances, &blade_buffer, &motion_buffer, &flora_buffer, &table, &host})
+    gfx::destroy_buffer(device, *b);
+  gfx::destroy_compute_pipeline(device, pipeline);
+  gfx::destroy_shader_module(device, module);
   frames.destroy();
   scene.destroy(device);
   device.destroy();
