@@ -240,7 +240,7 @@ struct ResolveParams {
   // The canopy's own attenuation (gfx::ResolveParams::sward_motion, canopy_*; G250): 0 is off.
   uint64_t sward_motion;
   float canopy_lai_over_d;
-  float canopy_chi;
+  uint sward_motion_vertices;
 };
 // gfx::k_max_light_cap_rays: the most `light_cap_rays` names, the ranking's registers (R213).
 static const uint k_max_light_cap_rays = 8u;
@@ -948,6 +948,9 @@ float sward_canopy(ResolveParams* params, InstanceDesc instance, TriangleFetch t
   if (!(params->canopy_lai_over_d > 0.0) || params->sward_motion == 0) return 1.0;
   const uint field = k_instance_untraced | k_instance_shadow_rest;
   if ((instance.flags & field) != field) return 1.0;
+  // A vertex past the stream's records (one the load did not upload) reads as no contract.
+  const uint last = max(tri.local[0], max(tri.local[1], tri.local[2]));
+  if (last >= params->sward_motion_vertices) return 1.0;
   uint* motion = (uint*)params->sward_motion;
   const uint r0 = motion[tri.local[0]];
   const uint r1 = motion[tri.local[1]];
@@ -959,7 +962,7 @@ float sward_canopy(ResolveParams* params, InstanceDesc instance, TriangleFetch t
   const float share = handoff_density_at(instance, in_mesh.xz);
   const float3 up =
       normalize(float3(instance.rows[0].y, instance.rows[1].y, instance.rows[2].y));
-  return canopy_gap(params->canopy_lai_over_d * share, params->canopy_chi,
+  return canopy_gap(params->canopy_lai_over_d * share, k_canopy_chi,
                     dot(up, params->sun.xyz), saturate(1.0 - height));
 }
 

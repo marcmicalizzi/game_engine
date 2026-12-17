@@ -332,7 +332,7 @@ ENGINE_EXPECT_SIZE(48, 8, gfx::HizParams);
 // contact shadow in the grass (G249 candidate c), a row of its own after R260's (the two rows
 // were written apart on one base and laid in the order batch 80's join carried them). 672, not
 // 656: the canopy's own attenuation (G250) — the motion stream's address, the canopy's leaf area
-// over Campbell's denominator, and chi — a row of its own.
+// over Campbell's denominator, and the stream's record count — a row of its own.
 ENGINE_EXPECT_SIZE(672, 8, gfx::ResolveParams);
 // One per mesh of a scene with crowns, mirrored on the GPU (gi_cache.slang, `CrownPrior`): where
 // the mesh's grid of its own shade is, in mesh space and in the table's bytes (crown_prior.h).

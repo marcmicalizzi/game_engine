@@ -1,0 +1,11 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G250",
+  "reason": "G250: the canopy law's bound on the motion stream (GpuScene::flora_motion_vertices) and its line in the sward-shadows bullet",
+  "date": "2026-12-16",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "renderer.gpu_scene_h.lines": 4,
+    "page:docs/subsystems/renderer.md": 341
+  }
+}

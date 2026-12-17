@@ -17,6 +17,7 @@
 // this camera, so its clusters are all casters and the picture has none of it to draw.
 #include "shadow_fixture.h"
 
+#include <canopy_reference.h>
 #include <domain/gfx/cluster_acceleration.h>
 #include <domain/gfx/device.h>
 #include <domain/gfx/gi_cache.h>
@@ -138,6 +139,10 @@ Picture draw(const gfx::Device& device, const Options& options) {
   REQUIRE_MESSAGE(make_scene(options.caster, data, error, 0.0f, Vec3{}, options.level_shift),
                   error);
   const ScopedTunable canopy("renderer.sward.canopy_lai", std::to_string(options.canopy_lai));
+  // A cube given a field's contract is posed by the field stage: with no wind it stands at rest to
+  // the bit (deform.slang's field pose), so every canopy run draws the same pixels; 1 is the default.
+  const ScopedTunable calm("renderer.flora.wind_strength",
+                           options.canopy_fraction >= 0.0f ? "0" : "1");
   data.sources[k_cube].species = "sward";  // the field species' policy: never met by a light's ray
   if (options.ground_field) data.sources[k_ground].species = "sward";
   if (options.canopy_fraction >= 0.0f) {
@@ -958,13 +963,49 @@ TEST_CASE("renderer: renderer.sward.canopy_lai darkens a field pixel by its dept
                                     << ", at the tip " << tip_changed << "; darker at mid-depth "
                                     << mid_darker << ", darker at the root than mid-depth "
                                     << root_darker);
-  // At 53 degrees, chi 0.5 and a leaf area of 2: T = 0.59 at mid-depth and 0.35 at the root
-  // (canopy_reference.h), 104 and 166 codes below 255 in a linear view and dozens in any encode,
-  // against a 255 the off run's pixels hold exactly; no bound is needed beyond "changed".
+  // Every run draws the same pixels (the wind held at 0), so a pose that moved fails here by name.
+  CHECK(id_differences_of(p_root, none) == 0);
+  CHECK(id_differences_of(p_mid, none) == 0);
+  CHECK(id_differences_of(p_tip, none) == 0);
+  CHECK(id_differences_of(p_bare, none) == 0);
   CHECK(asked > 200);
   CHECK(bare_changed == 0);
   CHECK(tip_changed == 0);
   CHECK(mid_darker == asked);
   CHECK(root_darker == asked);
-  CHECK(id_differences_of(p_root, none) == 0);
+  // **The shader against the mirror**: the shadow view returns the sun term T as its colour
+  // (visibility_resolve.slang, mode 6), which the capture stores as round(255 T) on a linear target
+  // or through the sRGB curve on an sRGB one; this case does not assume which, and requires every
+  // pixel at both depths to meet the reference through the same one (the two disagree by 50 codes
+  // or more at these T, so neither passes for the other at both depths). The fixture's sun is
+  // normalize(0.4, 0.8, 0.45) (shadow_fixture.h), the cube rotated about +y alone, so the elevation
+  // over the patch's plane is asin of that y, 53.0 degrees; chi 0.5, Omega 1, the share above
+  // 1 - weight / 65535. T = 0.590 at mid-depth and 0.348 at the root: codes 150 and 89 linear, 202
+  // and 159 through the curve. The bound,
+  // 2 codes: the rounding's half, the f32 law's 3e-5 T (0.01 code), a code for a dither the view
+  // may carry, and the rest spare; a slip in the shader's law (chi once, not squared; the wrong
+  // elevation; the depth's sign) moves the root by 13 codes or more.
+  const double sin_beta = 0.8 / std::sqrt(0.4 * 0.4 + 0.8 * 0.8 + 0.45 * 0.45);
+  const double beta = std::asin(sin_beta);
+  const double mid_w = std::floor(0.5 * 65535.0 + 0.5) / 65535.0;
+  const double root_w = 1.0 / 65535.0;
+  const double t_mid = gfx::canopy_reference::gap(2.0, 1.0, 0.5, beta, 1.0 - mid_w);
+  const double t_root = gfx::canopy_reference::gap(2.0, 1.0, 0.5, beta, 1.0 - root_w);
+  const auto srgb = [](double t) {
+    return t <= 0.0031308 ? 12.92 * t : 1.055 * std::pow(t, 1.0 / 2.4) - 0.055;
+  };
+  const auto off_by = [](u8 code, double want) {
+    return std::abs(static_cast<double>(code) - 255.0 * want) > 2.0 ? 1u : 0u;
+  };
+  u32 linear_off = 0, curve_off = 0;
+  for (u32 px = 0; px < k_width * k_height; ++px) {
+    if (instance_at(none, px) != k_cube || none.frame.color[u64{px} * 4] != 255) continue;
+    const u64 r = u64{px} * 4;
+    linear_off += off_by(p_mid.frame.color[r], t_mid) + off_by(p_root.frame.color[r], t_root);
+    curve_off += off_by(p_mid.frame.color[r], srgb(t_mid)) +
+                 off_by(p_root.frame.color[r], srgb(t_root));
+  }
+  MESSAGE("T mid " << t_mid << ", root " << t_root << "; codes off by more than 2, linear "
+                   << linear_off << ", through the curve " << curve_off);
+  CHECK((linear_off == 0 || curve_off == 0));
 }

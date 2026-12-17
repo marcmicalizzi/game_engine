@@ -818,14 +818,34 @@ the shadow views alike, multiplied into the sun's visibility beside the contact 
 - **k** is Campbell's ellipsoidal coefficient with χ = 0.5 (erect grass: wheat at flag-leaf
   ligulation, section 1), Ω = 1 (random placement: a sward is not sown in rows), at the sun's
   elevation over the patch's own plane (its mesh's +y through the instance). Section 1's constants
-  and table, read on 2026-11-29 (Campbell's form secondary, through Albasha 2020), were not opened
-  again on 2026-12-16: the next reading of the sources checks them.
+  and table were read on 2026-11-29. **Campbell's constants (1.774, 1.182, −0.733) are quoted from
+  the paper that cites them**, Albasha 2020 (eq. 12): the original, Campbell 1986, "Extinction
+  coefficients for radiation in plant canopies calculated using an ellipsoidal inclination angle
+  distribution", *Agric. For. Meteorol.* 36:317–321, was looked for again on 2026-12-16 and not
+  opened (a search found its citation and a radiative-transfer toolkit's page naming it without the
+  formula; the SunScan manual's different-looking approximation, 1.702 / 1.12 / −0.708, stands
+  unread). At χ = 1 they give D = 2.0013, so k = 0.4997 / sin β, not exactly section 1's 0.5.
 - **The cards** take the same law through their own records (the sward's bake groups are motion
   parts), so a card's lower half darkens as the blades it stands for do. A card mesh with no
   contract asks nothing.
 - **What asks nothing**: the switch at 0; a scene with no motion stream; a triangle whose three
   records are all zero (a rigid field species: litter; and the one root triangle of a patch's first
   blade, whose records are zero too). Each returns exactly 1, so the sun keeps its bytes.
+
+**With G245's occlusion byte.** The sward vertex's `ao` byte (section 41, `89 + 166 · arc`, baked
+at the cook) is the same depth darkening for light from every side, and the resolve does not read
+it yet (G245, open). The two compose by kind: **the law takes the sun alone, the ao byte the sky's
+and the bounce's light alone**; G245 must not multiply the sun, or the base's sun is taken twice.
+Until G245 lands the base's sky light stays unattenuated, so at a low sun a base reads as lit by
+the sky and not the sun. The law takes the whole canopy's leaf area, the drawn 1–2 % included,
+where the cook's ground takes only the undrawn (`canopy − drawn`): the drawn blades' own shadows
+count twice at most by `exp(−k · 0.08)`, 0.77 at 10° on a law already near 2e-4 at the root, and
+under 0.96 above 30°.
+
+**The floor beside the roots.** The sward's floor folds `exp(−0.5 · canopy LAI)` (about 0.29 at
+2.5) into its albedo for all its light and is not under the law, so with the switch on at a low sun
+the floor between the roots reads brighter than the roots beside it. The owner will see it on the
+walk; it is the far ground's item below.
 
 **What it does not do yet.** *The far ground* (the sward's terrain layer, whose far colour is the
 canopy at 10°, and whose near image already folds `exp(−0.5 · canopy LAI)` into the floor's albedo)
@@ -837,7 +857,11 @@ it, which is why it is a candidate. *Per mesh*: the canopy's leaf area is one va
 forms carry 1.5 to 4 (flora.md, "Near and far"), and a cooked sward declaring its own is the
 follow-on that lets the switch become a default.
 
-**Its cost** (to be measured): with the switch at 0, one uniform test a sun-lit pixel; on, three
+**Its cost** (to be measured): with the switch at 0, one uniform test a sun-lit pixel in all
+sixteen resolve modules, and the triangle and its barycentrics kept live past the sun's query to
+reach it — not free by construction (R234's test on a material word cost 0.12 ms until a
+specialization constant folded it out; gfx.md). If the off pair shows it, the call goes behind a
+specialization constant set from the scene (a field mesh with a contract); on, three
 u32 reads of the motion stream, one square root and one exponential a field-kind pixel. Measured as
 a pair on G237's meadow at the owner's settings at 3840 x 2160, the switch at 0 against 2.5, with
 the resolve's milliseconds and the board's watts.
@@ -845,4 +869,5 @@ the resolve's milliseconds and the board's watts.
 **Held by** `domain/gfx/tests/canopy_tests.cpp` (no device: the mirror `canopy_reference.h` against
 section 1's table; the f32 form against the mirror) and `systems/renderer/tests/untraced_tests.cpp`
 ("renderer.sward.canopy_lai darkens a field pixel by its depth in the canopy": off, no contract and
-a tip keep their bytes; mid-depth and root darken, the root more).
+a tip keep their bytes; mid-depth and root darken, the root more, and the shader's factor at both
+is the double mirror's within 2 of 255 on the shadow view: the case that holds the shader).

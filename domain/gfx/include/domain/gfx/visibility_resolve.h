@@ -1611,11 +1611,13 @@ struct ResolveParams {
   // height in its blade (the motion record's arc fraction) and its patch's density share.
   // `sward_motion`: the scene's motion vertex stream (`GpuScene::flora_motion_address`, u32 a
   // scene-wide vertex), 0 for none; `canopy_lai_over_d`: Omega L / D(chi), 0, the default, is off
-  // and multiplies nothing; `canopy_chi`: Campbell's chi. A new 16-byte row: the block grew from
+  // and multiplies nothing; `sward_motion_vertices`: how many records the stream holds, past which
+  // a vertex reads as no contract (a vertex the load did not upload, never past the buffer). Chi is
+  // `k_canopy_chi` on both sides (canopy.h, canopy.slang). A new 16-byte row: the block grew from
   // 656 to 672 bytes.
   u64 sward_motion = 0;
   f32 canopy_lai_over_d = 0.0f;
-  f32 canopy_chi = 0.0f;
+  u32 sward_motion_vertices = 0;
 };
 // The most `ResolveParams::light_cap_rays` can name: the resolve's ranking is this many registers.
 inline constexpr u32 k_max_light_cap_rays = 8;
