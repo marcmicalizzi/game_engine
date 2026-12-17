@@ -71,9 +71,13 @@ void PipelineRunner::run(PipelineRunner* self, u32 index) {
     self->busy_[index] = 1;
     self->boosted_[index] = job.raised ? 1 : 0;
     if (job.raised) ++self->priority_raises_;
-    lock.unlock();
+    // The thread sets its own priority *before* it unlocks. `wait` raises a busy thread under
+    // the same lock, so in this order a raise either sees `boosted_` already set (and this set is
+    // the raise) or comes after it; set after the unlock, a `wait` landing between the two would
+    // raise the thread and this line would lower it again, losing the raise.
     (void)platform::set_current_thread_priority(job.raised ? platform::ThreadPriority::Normal
                                                            : platform::ThreadPriority::Low);
+    lock.unlock();
     PipelineJobResult result;
     {
       const PipelineJobScope scope(job.kind == PipelineJobKind::cache_only);
