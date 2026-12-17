@@ -854,9 +854,9 @@ TEST_CASE("reference lamps: trace_ms a sample rises with the lamps") {
   std::vector<FireDesc> lamps;
   for (u32 i = 0; i < 16; ++i) {
     for (u32 j = 0; j < 16; ++j) {
-      FireDesc lamp = point_lamp(Vec3{-5.25f + 0.7f * static_cast<f32>(i), 2.5f,
-                                      -3.75f + 0.7f * static_cast<f32>(j)},
-                                 0.05f, Vec3{1.0f, 1.0f, 1.0f});
+      FireDesc lamp = point_lamp(
+          Vec3{-5.25f + 0.7f * static_cast<f32>(i), 2.5f, -3.75f + 0.7f * static_cast<f32>(j)},
+          0.05f, Vec3{1.0f, 1.0f, 1.0f});
       lamp.reach_m = 20.0f;  // past the floor's diagonal: a ray each at every floor vertex
       lamps.push_back(lamp);
     }
@@ -887,8 +887,8 @@ TEST_CASE("reference lamps: trace_ms a sample rises with the lamps") {
       ReferenceFrame frame;
       if (!rig.reference.render(look().camera, settings, frame, &rig.error)) return false;
       if (frame.samples != spp) {
-        rig.error = "accumulated " + std::to_string(frame.samples) + " samples, not " +
-                    std::to_string(spp);
+        rig.error =
+            "accumulated " + std::to_string(frame.samples) + " samples, not " + std::to_string(spp);
         return false;
       }
       cost.trace_ms = std::min(cost.trace_ms, frame.trace_ms);

@@ -94,9 +94,9 @@ struct ReferenceSettings {
 struct ReferenceFrame {
   u32 width = 0;
   u32 height = 0;
-  u32 samples = 0;        // samples per pixel actually accumulated
-  Vector<f32> hdr;        // 4 per pixel: linear rgb, then the sample count
-  Vector<u8> color;       // 4 per pixel, RGBA8
+  u32 samples = 0;   // samples per pixel actually accumulated
+  Vector<f32> hdr;   // 4 per pixel: linear rgb, then the sample count
+  Vector<u8> color;  // 4 per pixel, RGBA8
   // GPU milliseconds of the integrator alone, summed over the batches: each batch's one dispatch
   // between two timestamps of `timer_`, read at the head of the next submission (renderer.md,
   // "Cost."). Not the real-time frame's `Stats::trace_ms()`, the primary rays' pass of the frame
