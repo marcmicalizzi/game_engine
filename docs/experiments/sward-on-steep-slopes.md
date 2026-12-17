@@ -1,7 +1,7 @@
 # A sward on ground steeper than its tilt cap (G301)
 
-Roadmap G301, 2026-12-15. Written, not yet compiled, run or measured: every number below is
-arithmetic on the geometry, and the frames and the capture are owed. What was seen
+Roadmap G301, 2026-12-15; built and its cases run 2026-12-16 (batch 97), not yet measured: every
+number below is arithmetic on the geometry, and the frames and the capture are owed. What was seen
 ([sward-leaf-floor.md](sward-leaf-floor.md), the morning captures of the meadow's ground at three
 times its relief): the far bank's grass stands in rows of steps, at a 2.5 and a 5 mm floor alike.
 The sward's placement tips each patch to the ground's normal by at most `max_tilt_deg`, 15 degrees
