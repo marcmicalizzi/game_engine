@@ -1082,7 +1082,7 @@ twice its widest leaf (G236), is a pixel: about 2 w_max f.
 | tall fescue, cocksfoot | 3–13, 2–14 (8) | 5.08 | 1.66 | 54–58 m | 1 | 8 |
 
 So the floor is **1.59 px**, the short sod's mean leaf where a standing eye first sees the ground at
-3840 × 2160, which is **2.5 mm** (`flora::k_sward_leaf_floor_m`). Red fescue's leaf is 0.48 px
+3840 × 2160, which is **2.5 mm** (`k_sward_leaf_floor_min_mm`). Red fescue's leaf is 0.48 px
 there and under half a pixel across its whole near band (to 4.15 m): every near leaf the owner saw
 on `tall-sod-crown` was a sub-pixel line some 20 to 40 cm long, which is the static. Bent's is 1.6 px
 there and 0.3 px at its band's end, but its leaves are 4 to 9.5 cm long as the meadow grows them:
