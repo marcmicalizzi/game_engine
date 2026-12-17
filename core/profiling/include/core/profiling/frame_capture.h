@@ -52,7 +52,9 @@ struct CaptureEvent {
   u16 thread = 0;    // the capture's own thread index, in order of first event (0 = first)
   CaptureKind kind = CaptureKind::zone;
   CaptureTrack track = CaptureTrack::cpu;
-  u32 reserved = 0;
+  // A value's nesting (R408): 0 at the top, d inside the last value of its frame and track
+  // recorded at d - 1 before it (a resolve class's GPU zone inside the resolve's); 0 for the rest.
+  u32 depth = 0;
 
   i64 duration_ns() const noexcept { return end_ns >= begin_ns ? end_ns - begin_ns : 0; }
 };
@@ -99,8 +101,10 @@ void capture_frame(u64 index) noexcept;
 // so the wait for the next request is not counted as the last frame's time.
 void capture_frame_end(u64 index) noexcept;
 // A time measured elsewhere for frame `index` — a GPU pass, a frame loop's span. Several values of
-// one name for one frame add up.
-void capture_value(CaptureTrack track, const char* name, u64 index, f64 ms) noexcept;
+// one name for one frame add up. `depth` (R408) says the value is inside another: a nested GPU
+// timer zone's (`gfx::GpuTimer::Zone::depth`), recorded after the zone round it, so a trace lays it
+// inside that zone and not after it.
+void capture_value(CaptureTrack track, const char* name, u64 index, f64 ms, u32 depth = 0) noexcept;
 // Names the calling thread in captures (copied, `k_capture_thread_name_bytes` - 1 at most). Costs
 // nothing a frame: the name is kept on the thread and read when its first event is recorded.
 void capture_name_thread(const char* name) noexcept;

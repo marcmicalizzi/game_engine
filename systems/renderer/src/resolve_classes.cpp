@@ -85,6 +85,9 @@ constexpr const char* k_class_zone_names[gfx::k_resolve_classes][k_max_views] = 
     ENGINE_RESOLVE_CLASS_ZONES("wet")};
 #undef ENGINE_RESOLVE_CLASS_ZONES
 static_assert(k_max_views == 8, "a class's zone names, one a view");
+// R408: seven rows are written above; an eighth class would leave its row's names null, which the
+// timer compares by name.
+static_assert(gfx::k_resolve_classes == 7, "a class's zone names, one row a class");
 }  // namespace
 
 const char* resolve_class_zone_name(u32 resolve_class, u32 view) noexcept {

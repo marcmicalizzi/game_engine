@@ -5,6 +5,7 @@
 #include <doctest/doctest.h>
 #include <test_temp_dir.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -455,4 +456,61 @@ TEST_CASE("profiler: a filled capture's last value burst and values that are not
   CHECK(trace.find("inf\"") == std::string::npos);
   CHECK(trace.find("\"bad\"") == std::string::npos);
   CHECK(trace.find("\"big\"") == std::string::npos);
+}
+
+// R408 (profiler.md, "The trace"): a nested GPU value, a resolve class's zone inside the resolve's,
+// is laid inside the value round it, from its start and end to end with its siblings, so the GPU
+// track runs as long as the top level's values and no longer. Before, the two classes were laid
+// after the resolve and the track ran 4.5 ms past the frame's own 7.5.
+TEST_CASE("profiler: a nested GPU value is laid inside the value round it") {
+  CaptureEvent cull = value(CaptureTrack::gpu, "cull", 1, 1.0);
+  CaptureEvent resolve = value(CaptureTrack::gpu, "resolve", 1, 5.0);
+  CaptureEvent sky = value(CaptureTrack::gpu, "resolve sky", 1, 2.0);
+  CaptureEvent rigid = value(CaptureTrack::gpu, "resolve rigid", 1, 2.5);
+  CaptureEvent accumulate = value(CaptureTrack::gpu, "accumulate", 1, 1.5);
+  sky.depth = rigid.depth = 1;
+  for (CaptureEvent* e : {&cull, &resolve, &sky, &rigid, &accumulate})
+    e->begin_ns = e->end_ns = 12 * k_ms;  // recorded when the slot came round, after the frame
+  CaptureCopy copy;
+  for (const CaptureEvent& e : {mark(1, 0), mark_end(1, 10), cull, resolve, sky, rigid, accumulate})
+    copy.events.push_back(e);
+  copy.info.stopped_ns = 20 * k_ms;
+  const FrameReport report = build_report(copy.events, copy.info);
+  REQUIRE(find(report.gpu, "resolve sky") != nullptr);
+  CHECK(find(report.gpu, "resolve sky")->median_ms == doctest::Approx(2.0));
+  const std::string trace = chrome_trace_json(copy);
+  JsonValue json;
+  REQUIRE(parse_json(trace, json).ok);
+  const JsonValue* list = json.find("traceEvents");
+  REQUIRE(list != nullptr);
+  struct Laid {
+    const char* name;
+    f64 ts_us;
+    f64 dur_us;
+    bool found;
+  } laid[] = {{"cull", 0.0, 1000.0, false},
+              {"resolve", 1000.0, 5000.0, false},
+              {"resolve sky", 1000.0, 2000.0, false},
+              {"resolve rigid", 3000.0, 2500.0, false},
+              {"accumulate", 6000.0, 1500.0, false}};
+  f64 track_end_us = 0.0;
+  for (const JsonValue& e : list->as_array()) {
+    const JsonValue* cat = e.find("cat");
+    if (cat == nullptr || cat->as_string() != "gpu") continue;
+    const f64 ts = e.find("ts")->as_float();
+    const f64 dur = e.find("dur")->as_float();
+    track_end_us = std::max(track_end_us, ts + dur);
+    for (Laid& l : laid) {
+      if (e.find("name")->as_string() != l.name) continue;
+      CAPTURE(std::string(l.name));
+      l.found = true;
+      CHECK(ts == doctest::Approx(l.ts_us));
+      CHECK(dur == doctest::Approx(l.dur_us));
+    }
+  }
+  for (const Laid& l : laid) {
+    CAPTURE(std::string(l.name));
+    CHECK(l.found);
+  }
+  CHECK(track_end_us == doctest::Approx(7500.0));
 }
