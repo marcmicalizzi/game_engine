@@ -45,7 +45,6 @@ constexpr FallCase k_tall{"a 10 m fall at 1 m^3/s", 1.0, 3.0, 12, 10.0, 1.5};
 // cases' clock counts exactly and only its conversion to seconds rounds.
 f64 seconds(u64 units) { return static_cast<f64>(units) / 120.0; }
 
-// Knuth's two-sum: whether a + b is s with nothing lost, in real arithmetic.
 // What a + b - s is, to the double nearest: the two-sum's rounded sum less s (exact when the two
 // are near) plus what the sum's rounding lost.
 f64 two_sum_residual(f64 a, f64 b, f64 s) {
@@ -55,6 +54,7 @@ f64 two_sum_residual(f64 a, f64 b, f64 s) {
   return (t - s) + ((a - a_part) + (b - b_part));
 }
 
+// Knuth's two-sum: whether a + b is s with nothing lost, in real arithmetic.
 bool sums_exactly(f64 a, f64 b, f64 s) {
   const f64 t = a + b;
   const f64 b_part = t - a;
