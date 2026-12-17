@@ -1593,6 +1593,119 @@ TEST_CASE("rt cache: a full cache evicts the least recently drawn and the pictur
   device.destroy();
 }
 
+// **The cache's two slot classes** (R268; renderer.md, "The cache's slots by size"): with
+// `renderer.rt.cache_small_triangles` between the scene's smallest and largest cluster, both
+// classes hold slots, the first frame misses into each, the flight evicts and overflows, and every
+// picture is the one-size cache's and the per-frame build's, colour and ids, word for word. A frame
+// that misses nothing after one that missed builds nothing (`cache_misses`, `cache_built` 0). Off
+// (0) is the one-size cache, which the other cases here hold to today's bytes.
+TEST_CASE("rt cache: two slot classes trace the one-size cache's picture") {
+  ScopedTunable on("renderer.rt.cache", "true");
+  gfx::Device device;
+  std::string error;
+  if (!device.create(renderer_test::device_options(), &error) || !traces(device)) {
+    MESSAGE("tracing unavailable: " << error);
+    return;
+  }
+  {  // the scenes and renderers go before the device they were made on
+    RenderSettings settings;
+    settings.raster = RasterMode::Hardware;
+    settings.shadows = ShadowMode::RayTraced;
+    settings.lights = false;
+    const f32 near_at = 0.8f;
+    const f32 far_at = 9.0f;
+    Rig per_frame;
+    {
+      ScopedTunable off("renderer.rt.cache", "false");
+      REQUIRE_MESSAGE(per_frame.build(device, settings, error), error);
+    }
+    // The bound: halfway between the scene's smallest and largest cluster, so each class has some.
+    u32 fewest = ~0u;
+    u32 most = 0;
+    for (const geometry::ClusterDesc& cluster : per_frame.data.lod.mesh.clusters) {
+      fewest = std::min<u32>(fewest, cluster.triangle_count);
+      most = std::max<u32>(most, cluster.triangle_count);
+    }
+    MESSAGE("the scene's clusters hold " << fewest << " to " << most << " triangles");
+    REQUIRE(fewest < most);
+    const std::string bound = std::to_string((fewest + most) / 2);
+    // Room for under half the near cut: both classes evict, and the first frame overflows.
+    u32 near_alone = 0;
+    {
+      Rig probe;
+      REQUIRE_MESSAGE(probe.build(device, settings, error), error);
+      for (u64 index = 0; index < 2; ++index)
+        REQUIRE_MESSAGE(
+            probe.renderer.render_offscreen(frame_at(probe.data, near_at, index), &error), error);
+      near_alone = probe.renderer.stats().rt.cache_occupied;
+    }
+    REQUIRE(near_alone > 8);
+    const std::string slots = std::to_string(near_alone / 2);
+    Rig one_size;
+    Rig classed;
+    {
+      ScopedTunable tight("renderer.rt.cache_slots", slots.c_str());
+      REQUIRE_MESSAGE(one_size.build(device, settings, error), error);
+      ScopedTunable two("renderer.rt.cache_small_triangles", bound.c_str());
+      REQUIRE_MESSAGE(classed.build(device, settings, error), error);
+    }
+    REQUIRE(classed.scene.rt_cache());
+    REQUIRE(classed.scene.rt_cache_small_slots() >= 2);  // both classes hold slots
+    CHECK(one_size.scene.rt_cache_small_slots() == 0);
+    const f32 distances[] = {near_at, far_at, near_at, far_at, near_at, near_at};
+    u64 frame_index = 0;
+    Pictures against_one;
+    Pictures against_frame;
+    for (const f32 distance : distances) {
+      for (u32 k = 0; k < 2; ++k, ++frame_index) {
+        for (Rig* rig : {&per_frame, &one_size, &classed})
+          REQUIRE_MESSAGE(
+              rig->renderer.render_offscreen(frame_at(rig->data, distance, frame_index), &error),
+              error);
+      }
+      const u32 shadow_view = static_cast<u32>(gfx::ResolveMode::Shadow);
+      CapturedFrame a;
+      CapturedFrame b;
+      CapturedFrame c;
+      REQUIRE_MESSAGE(
+          per_frame.renderer.capture(frame_at(per_frame.data, distance, frame_index, shadow_view),
+                                     {.color = true, .ids = true}, a, &error),
+          error);
+      REQUIRE_MESSAGE(
+          one_size.renderer.capture(frame_at(one_size.data, distance, frame_index, shadow_view),
+                                    {.color = true, .ids = true}, b, &error),
+          error);
+      REQUIRE_MESSAGE(
+          classed.renderer.capture(frame_at(classed.data, distance, frame_index, shadow_view),
+                                   {.color = true, .ids = true}, c, &error),
+          error);
+      ++frame_index;
+      const Pictures one = compare(b, c);
+      const Pictures frame = compare(a, c);
+      against_one.colour += one.colour;
+      against_one.ids += one.ids;
+      against_frame.colour += frame.colour;
+      against_frame.ids += frame.ids;
+      const RtStats& rt = classed.renderer.stats().rt;
+      MESSAGE("at " << distance << " radii: " << rt.cache_misses << " misses, " << rt.cache_built
+                    << " built, " << rt.cache_occupied << " slots occupied, "
+                    << rt.cache_evictions << " evictions and " << rt.cache_overflow
+                    << " overflowed so far");
+    }
+    // The last stop repeats the one before it: its frames miss nothing and build nothing.
+    const RtStats& rt = classed.renderer.stats().rt;
+    CHECK(rt.cache_misses == 0);
+    CHECK(rt.cache_built == 0);
+    CHECK(rt.cache_evictions > 0);
+    CHECK(rt.cache_overflow > 0);
+    CHECK(against_one.colour == 0);
+    CHECK(against_one.ids == 0);
+    CHECK(against_frame.colour == 0);
+    CHECK(against_frame.ids == 0);
+  }
+  device.destroy();
+}
+
 // **A frame that wants more than the cache holds** (R114): the case the eviction test does not
 // cover. One frame's cut has more distinct cached clusters than the cache has slots, so no eviction
 // makes room — the forest proof of concept's v24 walk, whose 53,000 to 55,000 cached clusters a
