@@ -164,6 +164,11 @@ every picture of one.
   longest blade from the mesh, the padding the sway's bound plus the stand-up's reach (0.156 m on
   a 35 degree bank with 0.36 m blades), no lift the sway's max to the bit, and `place_instance`'s
   record the lifted one.
+- On the device: `deform: a lifted field's pool stands every blade up on its root, as the CPU
+  mirror` (`domain/gfx/tests/deform_tests.cpp`), every pool word of a calm lifted field at a share
+  of 1 within 1e-5 of `gfx::field_lift_position` (1,111 vertices, the worst 1.4e-6 m; with the
+  shader's calls dropped 1,109 wrong); and `renderer: a lifted field patch draws the same ids
+  culled and unculled (G301)` (`handoff_tests.cpp`), occlusion and cones on and off.
 
 ## The cost, to be measured
 
