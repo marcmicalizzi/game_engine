@@ -216,7 +216,7 @@ try {
   # other passes). The timings of bench.md's "What a read costs" are of these.
   function New-Starts([string]$name, [double]$Skew = 0, [switch]$Uncalibrated, [switch]$Labels, [switch]$Top, [switch]$Inst,
                       [int]$FrameCount = 3, [int]$Filler = 0, [int]$Noise = 0, [int]$ExtraLabels = 0, [switch]$Version4,
-                      [switch]$Nested, [switch]$NestedGap, [switch]$NestedTie) {
+                      [switch]$Nested, [switch]$NestedGap, [switch]$NestedTie, [switch]$NestedVary) {
     $d = Join-Path $root $name; New-Item -ItemType Directory -Force $d | Out-Null
     $S = 5000000000000
     $last = 20 * $FrameCount
@@ -283,6 +283,13 @@ try {
         # R408: the classes leave part of the resolve's zone, sky [3, 4) and rigid [5, 7) ms of its
         # [3, 8): the resolve's own two milliseconds are [4, 5) and [7, 8).
         ('{{"frame":{0},"gpu_ms":{{"cull":1.0,"trace":2.0,"resolve":5.0,"total":9.5}},"gpu_frame":{{"span_ms":10.0,"idle_ms":0.0,"first_ns":{1},"zones":[{{"name":"cull","start_ms":0.0,"ms":1.0}},{{"name":"trace","start_ms":1.0,"ms":2.0}},{{"name":"resolve","start_ms":3.0,"ms":5.0}},{{"name":"resolve sky","start_ms":3.0,"ms":1.0}},{{"name":"resolve rigid","start_ms":5.0,"ms":2.0}},{{"name":"accumulate","start_ms":8.0,"ms":1.5}}]}}}}' -f $f, $first)
+      } elseif ($NestedVary) {
+        # R408: a class inside the resolve in every frame, the two varying by frame (frame modulo 3):
+        # the resolve [3, 8), [3, 7), [3, 7); the sky [6, 8), [3, 7), [6, 7). The sky's median start
+        # (6) plus its median length (2) ends at 8, past the resolve's median end (7); its median end
+        # is 7.
+        $rl = @(5.0, 4.0, 4.0)[$f % 3]; $ss = @(6.0, 3.0, 6.0)[$f % 3]; $sl = @(2.0, 4.0, 1.0)[$f % 3]
+        ('{{"frame":{0},"gpu_ms":{{"cull":1.0,"trace":2.0,"resolve":{2},"total":9.5}},"gpu_frame":{{"span_ms":10.0,"idle_ms":0.0,"first_ns":{1},"zones":[{{"name":"cull","start_ms":0.0,"ms":1.0}},{{"name":"trace","start_ms":1.0,"ms":2.0}},{{"name":"resolve","start_ms":3.0,"ms":{2}}},{{"name":"resolve sky","start_ms":{3},"ms":{4}}},{{"name":"accumulate","start_ms":8.0,"ms":1.5}}]}}}}' -f $f, $first, $rl, $ss, $sl)
       } elseif ($NestedTie) {
         # R408: one class drawn, its zone the resolve's own two stamps, listed after the resolve's.
         ('{{"frame":{0},"gpu_ms":{{"cull":1.0,"trace":2.0,"resolve":5.0,"total":9.5}},"gpu_frame":{{"span_ms":10.0,"idle_ms":0.0,"first_ns":{1},"zones":[{{"name":"cull","start_ms":0.0,"ms":1.0}},{{"name":"trace","start_ms":1.0,"ms":2.0}},{{"name":"resolve","start_ms":3.0,"ms":5.0}},{{"name":"resolve sky","start_ms":3.0,"ms":5.0}},{{"name":"accumulate","start_ms":8.0,"ms":1.5}}]}}}}' -f $f, $first)
@@ -325,6 +332,17 @@ try {
   # and every millisecond the class's, the resolve's none (it reads under the table's 0.05 ms floor).
   $r = Invoke-Read (New-Starts 'starts-nested-tie' -NestedTie) @('-SampleAt', 'mid')
   Test-That 'by starts: a class zone on its resolve''s own stamps is the inner one' { $r.code -eq 0 -and ($r.lines | Where-Object { $_ -like 'resolve sky | 5.00 | 50.0% | 30 | 15 (15-15) |*' }).Count -eq 1 -and ($r.lines | Where-Object { $_ -like 'resolve | *' }).Count -eq 0 -and [math]::Abs((& $sumMs $r.lines) - 9.5) -lt 1e-9 }
+
+  # The same over eight frames, forty zones: past sixteen [Array]::Sort partitions, which does not
+  # keep a tie in its order, so this is what holds the re-sort of a run of equal starts (R408, its
+  # second reading: three frames are sorted by insertion, which keeps it anyway).
+  $r = Invoke-Read (New-Starts 'starts-nested-tie-8' -NestedTie -FrameCount 8) @('-SampleAt', 'mid')
+  Test-That 'by starts: over forty zones a class on its resolve''s stamps is still the inner one' { $r.code -eq 0 -and ($r.lines | Where-Object { $_ -like 'resolve sky | 5.00 | 50.0% |*' }).Count -eq 1 -and ($r.lines | Where-Object { $_ -like 'resolve | *' }).Count -eq 0 -and [math]::Abs((& $sumMs $r.lines) - 9.5) -lt 1e-9 }
+  # With no clock tie one frame's layout is the zones' medians (R408, its second reading): a class
+  # inside the resolve in every frame stays inside at the median start and the median end, where
+  # the median start plus the median length ended a millisecond past the resolve's.
+  $r = Invoke-Read (New-Starts 'starts-nested-vary' -NestedVary -Uncalibrated) @('-SampleAt', 'mid')
+  Test-That 'with no clock tie a class inside the resolve in every frame stays inside the layout''s' { $r.code -eq 0 -and $r.text -match 'anchored on the resolve''s runs' -and ($r.lines | Where-Object { $_ -like 'resolve | 3.00 |*' }).Count -eq 1 -and ($r.lines | Where-Object { $_ -like 'resolve sky | 1.00 |*' }).Count -eq 1 }
 
   $r = Invoke-Read (New-Starts 'starts-skew' -Skew 3 -Labels) @('-SampleAt', 'mid')
   Test-That 'clocks 3 ms apart are found by the labels and the zones shifted by it' { $r.text -match 'the check, the labels: each resolve label''s start less the nearest resolve zone''s start, -3\.000 ms at the median' -and $r.text -match 'anchored: the clocks disagree by -3\.000 ms by the labels'' resolve ranges' }

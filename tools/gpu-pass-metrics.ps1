@@ -1374,9 +1374,12 @@ function Invoke-ByStarts {
     $same = @($frames | Where-Object { $_.zones.Count -eq $modal -and @($_.zones | Where-Object { & $isResolve $_.name }).Count -gt 0 })
     if ($same.Count -eq 0 -or $runs.Count -eq 0) { Set-OccWhy "The read by starts: no clock tie (session clock $sessionClockNs, $uncal of $withZones records with no first mark) and no layout to anchor ($($same.Count) frames with a resolve zone, $($runs.Count) runs): nothing dealt."; return }
     $tmpl = for ($k = 0; $k -lt $modal; $k++) {
-      $off = [Collections.Generic.List[double]]::new(); $len = [Collections.Generic.List[double]]::new()
-      foreach ($f in $same) { $r0 = [double](@($f.zones | Where-Object { & $isResolve $_.name })[0].start_ms); $off.Add([double]$f.zones[$k].start_ms - $r0); $len.Add([double]$f.zones[$k].ms) }
-      $off.Sort(); $len.Sort(); [pscustomobject]@{ name = [string]$same[0].zones[$k].name; off = Get-Q $off 0.5; ms = Get-Q $len 0.5 }
+      # The median start and the median end, not the median length (R408): a zone inside another in
+      # every frame starts no earlier and ends no later than it at the median too, so the layout
+      # keeps the nesting, where a median start plus a median length can end past the holder.
+      $off = [Collections.Generic.List[double]]::new(); $end = [Collections.Generic.List[double]]::new()
+      foreach ($f in $same) { $r0 = [double](@($f.zones | Where-Object { & $isResolve $_.name })[0].start_ms); $o = [double]$f.zones[$k].start_ms - $r0; $off.Add($o); $end.Add($o + [double]$f.zones[$k].ms) }
+      $off.Sort(); $end.Sort(); $o = Get-Q $off 0.5; [pscustomobject]@{ name = [string]$same[0].zones[$k].name; off = $o; ms = (Get-Q $end 0.5) - $o }
     }
     $spanL = [Collections.Generic.List[double]]::new(); foreach ($f in $same) { $spanL.Add($f.span) }; $spanL.Sort(); $spanM = Get-Q $spanL 0.5
     $first = ($tmpl | Measure-Object off -Minimum).Minimum
