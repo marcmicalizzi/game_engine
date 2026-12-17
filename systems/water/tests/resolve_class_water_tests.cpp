@@ -748,7 +748,7 @@ TEST_CASE("resolve: the wet ground's walk counted over a banks' tree and a swash
   u32 stretched = 0;       // more boxes with the tree walked than without: a stretch's square
   u32 swashed = 0;         // green's low bits: a swash asked
   for (u32 p = 0; p < pixels; ++p) {
-    const u64 at = u64{p} * 4;
+    const u32 at = p * 4u;
     ground += walked.color[at + 2] >= gfx::k_wet_count_ground ? 1u : 0u;
     tested += walked.color[at + 2] > gfx::k_wet_count_ground ? 1u : 0u;
     tested_skipped += skipped.color[at + 2] > gfx::k_wet_count_ground ? 1u : 0u;
