@@ -607,11 +607,14 @@ inline SeaState sea_state(const WindDesc& w, f64 time_s, f64 fetch_m,
 // The sea state's spectral density at `omega` (m² s): the wind sea's at its own shape and the
 // swell's at JONSWAP's mean shape scaled to its variance H² / 16 — what the table draws its bands
 // from, and what shares the sea between the shore's two trains (W136-2; gfx.md, "The shore's train
-// follows the sea").
+// follows the sea"). The wind sea's term is the drawn sea's (W338 stage 1): its energy times the
+// onset's share squared (`SeaState::sea_share`, 1 without the ripples), so the trains' split and
+// the whitecaps read the sea the picture draws.
 inline f64 sea_density(const SeaState& s, f64 omega) noexcept {
   f64 d = 0.0;
   if (s.sea_height_m > 0.0 && s.sea_fetch_m > 0.0 && s.wind_m_s > 0.0)
-    d += jonswap(omega, jonswap_shape(s.wind_m_s, s.sea_fetch_m),
+    d += s.sea_share * s.sea_share *
+         jonswap(omega, jonswap_shape(s.wind_m_s, s.sea_fetch_m),
                  jonswap_peak(s.wind_m_s, s.sea_fetch_m));
   if (s.swell_height_m > 0.0 && s.swell_period_s > 0.0) {
     const f64 p = 2.0 * k_wind_pi / s.swell_period_s;
@@ -815,7 +818,7 @@ inline WaterWindRange water_wind_range(const WindDesc& w, f64 fetch_m,
     if (s.height_m() > r.max_height_m) {
       r.max_state = s;
       r.max_height_m = s.height_m();
-      r.max_period_s = s.sea_height_m >= s.swell_height_m ? s.sea_period_s : s.swell_period_s;
+      r.max_period_s = s.drawn_sea_m() >= s.swell_height_m ? s.sea_period_s : s.swell_period_s;
     }
   };
   if (!w.sea_varies()) {

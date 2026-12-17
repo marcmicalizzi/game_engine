@@ -274,8 +274,9 @@ void water_surface_follow(const WaterWindBody& b, const gfx::SeaState& state, u3
   const bool swell_train = b.sky_swell || (b.swell && swell_here);
   if (swell_train) {
     const f64 hs = state.groundswell_height_m;
-    const f64 hw = std::sqrt(state.sea_height_m * state.sea_height_m +
-                             state.swell_height_m * state.swell_height_m);
+    // The drawn sea (W338 stage 1: the onset's share of it; the whole sea without the ripples).
+    const f64 sea = state.drawn_sea_m();
+    const f64 hw = std::sqrt(sea * sea + state.swell_height_m * state.swell_height_m);
     const f64 h = std::sqrt(hs * hs + hw * hw);
     const f64 p1 = static_cast<f64>(load.period_s);
     const f64 p2 = load.cross_period_s > 0.0f ? static_cast<f64>(load.cross_period_s) : p1;
@@ -396,7 +397,7 @@ void water_wind_frame(std::span<WaterWindBody> bodies, f64 sky_time_s,
       } else {
         gfx::sea_add_groundswell(state, b.sea, quantum);
       }
-      const f64 now[5]{state.sea_height_m, state.sea_period_s, state.swell_height_m,
+      const f64 now[5]{state.drawn_sea_m(), state.sea_period_s, state.swell_height_m,
                        state.groundswell_height_m, static_cast<f64>(state.sea_to.x)};
       if (b.key_kind == 3 && !live_moved(b.live_key, now)) continue;
       for (u32 i = 0; i < 5; ++i)

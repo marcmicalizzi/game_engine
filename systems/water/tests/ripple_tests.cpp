@@ -575,3 +575,130 @@ TEST_CASE("water ripples: a live redraw takes the body's switch") {
     CHECK(on_waves[i].amplitude <= off_waves[i].amplitude);
   }
 }
+
+// **The shore reads the drawn sea** (wind.h, `sea_density`; scene_wind.cpp, the trains' split and
+// the swell train's height): at 0.8 m/s over a 2 km pond beside a 0.3 m swell of 8 s, the wind
+// sea's density is the onset's share squared of the whole sea's, the trains' two heights add to
+// the drawn height and the whitecaps are no more than the whole sea's; off, at 3 m/s, the density
+// is the sum it was before W338, to the bit.
+TEST_CASE("water ripples: the shore's trains and whitecaps take the drawn sea") {
+  const f64 fetch = 2000.0;
+  const auto state_at = [&](f64 u, bool ripples) {
+    gfx::WindDesc w;
+    w.kind = gfx::WindKind::fixed;
+    w.speed_m_s = u;
+    gfx::SeaState s = gfx::sea_state(w, 0.0, fetch, ripples);
+    s.swell_height_m = 0.3;
+    s.swell_period_s = 8.0;
+    return s;
+  };
+  const auto wind_term = [](const gfx::SeaState& s, f64 omega) {
+    return gfx::jonswap(omega, gfx::jonswap_shape(s.wind_m_s, s.sea_fetch_m),
+                        gfx::jonswap_peak(s.wind_m_s, s.sea_fetch_m));
+  };
+  const auto swell_term = [](const gfx::SeaState& s, f64 omega) {
+    const f64 p = 2.0 * gfx::k_wind_pi / s.swell_period_s;
+    return gfx::jonswap(omega,
+                        s.swell_height_m * s.swell_height_m / 16.0 * (p * p * p * p) /
+                            gfx::sea_jonswap_unit(),
+                        p);
+  };
+  const gfx::SeaState light = state_at(0.8, true);
+  REQUIRE(light.sea_height_m > 0.0);
+  const f64 share = gfx::water_ripple_share(0.8);
+  CHECK(light.sea_share == doctest::Approx(share).epsilon(1e-12));
+  gfx::SeaState whole = light;
+  whole.sea_share = 1.0;
+  const f64 peak = gfx::jonswap_peak(light.wind_m_s, light.sea_fetch_m);
+  for (u32 i = 0; i <= 8; ++i) {
+    const f64 omega = peak * (0.5 + 0.25 * static_cast<f64>(i));
+    const f64 sea = gfx::sea_density(light, omega) - swell_term(light, omega);
+    CHECK(sea == doctest::Approx(share * share * wind_term(light, omega)).epsilon(1e-9));
+  }
+  CHECK(gfx::sea_breaking_probability(light) <= gfx::sea_breaking_probability(whole));
+  f64 h1 = 0.0;
+  f64 h2 = 0.0;
+  f64 period = 0.0;
+  REQUIRE(water_train_heights(light, 8.0, 1.0, h1, h2, period));
+  CHECK(std::sqrt(h1 * h1 + h2 * h2) == doctest::Approx(light.height_m()).epsilon(1e-9));
+  CHECK(light.height_m() < whole.height_m());
+
+  const gfx::SeaState off = state_at(3.0, false);
+  REQUIRE(off.sea_height_m > 0.0);
+  CHECK(off.sea_share == 1.0);
+  for (u32 i = 0; i <= 8; ++i) {
+    const f64 omega = 0.5 + 0.5 * static_cast<f64>(i);
+    CHECK(gfx::sea_density(off, omega) == wind_term(off, omega) + swell_term(off, omega));
+  }
+}
+
+// **The reader's switch reaches the body and its surface** (scene_water.cpp: `SceneWater::ripples`;
+// water_surf.cpp: `k_water_surface_capillary`): the pool at 1.2 m/s read with the switch carries
+// it on its water and its surface's flags, and without the switch carries neither. (The
+// material's bit, gpu_scene.cpp's `set_water_spectrum` call, needs a device: not seen here.)
+TEST_CASE("water ripples: the switch reaches the body's water and its surface flags") {
+  test::TempDir tmp("water-ripples-flags");
+  const std::string path = tmp.file("breath.json");
+  REQUIRE(write_pool_scene(path, 1.2));
+  ScopedTunable ripples("renderer.water.ripples", "false");
+  for (u32 pass = 0; pass < 2; ++pass) {
+    const bool on = pass == 1;
+    if (on) ripples.set("true");
+    SceneDesc desc;
+    std::string error;
+    REQUIRE_MESSAGE(read_scene_file(path, desc, error), error);
+    u32 body = ~0u;
+    for (u32 i = 0; i < desc.mesh_info.size(); ++i)
+      if (desc.mesh_info[i].water.has_value()) body = i;
+    REQUIRE(body != ~0u);
+    const SceneWater& water = *desc.mesh_info[body].water;
+    CHECK(water.ripples == on);
+    REQUIRE(water.waves.size() == gfx::k_water_waves);
+    gfx::WaterSurface surface;
+    Vector<f32> field;
+    water_surface_of(water, water_swash_numbers(water), surface, field);
+    const bool capillary = (surface.flags & gfx::k_water_surface_capillary) != 0;
+    CHECK(capillary == on);
+  }
+}
+
+// **A varying wind over the onset draws the relation's bands at the load** (scene_water.cpp, the
+// varying branch): a scene track between 0.8 and 1.4 m/s over a 400 m fetch gives the pool a grid
+// table either way; with the switch some band's wavenumber is under gravity's at its frequency
+// (the capillary-gravity root), without it every band's is gravity's.
+TEST_CASE("water ripples: a varying wind over the onset loads the relation's bands") {
+  test::TempDir tmp("water-ripples-varying");
+  const std::string path = tmp.file("track.json");
+  {
+    std::ofstream out(path, std::ios::binary);
+    out << R"({
+  "format": "engine.scene.v1",
+  "name": "ripple-varying",
+  "terrain": {"size": 65, "extent": 32, "seed": 4, "dune_height": 0.6, "dune_wavelength": 12},
+  "wind": {"track": [{"hour": 0, "speed_m_s": 0.8, "to_deg": 30},
+                     {"hour": 12, "speed_m_s": 1.4, "to_deg": 30}]},
+  "water": [{"name": "pool", "level_m": 0.2, "fetch_km": 0.4,
+    "shape": {"circle": {"center": [3, 0, -6], "radius_m": 4}}, "wind_m_s": 1.2}]
+}
+)";
+    REQUIRE(static_cast<bool>(out));
+  }
+  const auto under_gravity = [](const Vector<gfx::WaterWave>& waves) {
+    u32 n = 0;
+    for (const gfx::WaterWave& w : waves) {
+      if (!(w.amplitude > 0.0f)) continue;
+      const f64 omega = static_cast<f64>(w.cycles) * k_full_turn / gfx::k_water_period_s;
+      const f64 gravity_k = omega * omega / gfx::k_water_spectrum_g;
+      if (static_cast<f64>(w.k) < gravity_k * (1.0 - 1e-3)) ++n;
+    }
+    return n;
+  };
+  ScopedTunable ripples("renderer.water.ripples", "false");
+  const Vector<gfx::WaterWave> off = pool_table(path);
+  ripples.set("true");
+  const Vector<gfx::WaterWave> on = pool_table(path);
+  REQUIRE(off.size() == gfx::k_water_waves);
+  REQUIRE(on.size() == gfx::k_water_waves);
+  CHECK(under_gravity(off) == 0u);
+  CHECK(under_gravity(on) > 0u);
+}
