@@ -1553,6 +1553,24 @@ struct Wading {
     out.index = p.index;
     return true;
   }
+  // **The trees' water** (W182; renderer/flora_water.h): the same query at a swaying tree's foot,
+  // and an open body's swell as the wave its plants feel (a channel's flow has none). The query's
+  // bodies are `bodies`, in order. Asked only with `renderer.flora.water` on.
+  static bool flora(const void* self, WorldPos at, renderer::FloraWaterPoint& out) noexcept {
+    const Wading& w = *static_cast<const Wading*>(self);
+    water::WaterPoint p;
+    w.query.sample(at, p);
+    out = renderer::FloraWaterPoint{};
+    out.wet = p.wet;
+    out.level = p.level;
+    out.depth = p.depth;
+    out.current = p.velocity;
+    if (p.wet && p.source == 1 && p.index < w.bodies.size()) {
+      out.wave_height_m = w.bodies[p.index].swell_height_m;
+      out.wave_period_s = w.bodies[p.index].swell_period_s;
+    }
+    return true;
+  }
   void attach(const renderer::SceneData& scene, view::Walker& walker) {
     bodies.clear();
 #if ENGINE_VIEW_GAME
@@ -2884,6 +2902,10 @@ int run_offscreen(Options& options, Interactive& interactive) {
             player_camera(session, session.state(), session.camera(), session.third_person());
         frame.frame_index = session.frame_index();
         view::set_frame_walker(walker, session.walking(), frame.flora);  // the trees' push
+#if ENGINE_VIEW_WATER
+        frame.flora.water = &Wading::flora;  // the trees' water (W182), asked when it is on
+        frame.flora.water_user = &wading;
+#endif
 #if ENGINE_VIEW_WALK_PHYSICS
         if (collision_draw.draw
                 .valid()) {  // P62: the walker's capsule, and its ring round the feet
@@ -5862,6 +5884,10 @@ int run_view(int argc, char** argv) {
                    session.walking() ? view::CameraMode::walk : view::CameraMode::fly,
                    session.teleports());
         view::set_frame_walker(walker, session.walking(), frame.flora);  // the trees' push
+#if ENGINE_VIEW_WATER
+        frame.flora.water = &Wading::flora;  // the trees' water (W182), asked when it is on
+        frame.flora.water_user = &wading;
+#endif
 #if ENGINE_VIEW_WALK_PHYSICS
         if (collision_draw.draw
                 .valid()) {  // P62: the walker's capsule, and its ring round the feet
