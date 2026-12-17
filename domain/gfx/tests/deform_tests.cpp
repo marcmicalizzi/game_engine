@@ -1474,8 +1474,11 @@ TEST_CASE(
   const f64 omega_min = std::sqrt(2.0 * gfx::k_water_spectrum_g * k_min);
   fast.waves[0].k = static_cast<f32>(k_min);
   fast.waves[0].amplitude = 0.05f;
-  fast.waves[0].cycles =
-      static_cast<f32>(std::floor(omega_min * gfx::k_water_period_s / 6.283185307179586 + 0.5));
+  // One cycle under the clock's nearest (13826): odd, so cycles × 2 × ratio / 8 is 3456.25 and the
+  // shader's float ratio and the reference's double one round the cells alike, where 13826 would
+  // put them on a half.
+  fast.waves[0].cycles = static_cast<f32>(
+      std::floor(omega_min * gfx::k_water_period_s / 6.283185307179586 + 0.5) - 1.0);
   fast.waves[0].phase = 0.375f;
   fast.mesh_far_m = 0.002f;
   fast.mesh_near_m = 0.002f;
