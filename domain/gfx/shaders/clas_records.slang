@@ -315,7 +315,6 @@ static const uint k_geometry_opaque = 4;
 static const uint k_draw_args_bytes = 16;  // gfx::k_draw_args_bytes: one block per view
 static const uint k_caster_run = 2;        // gfx::k_caster_run: the casters' run of the list
 static const uint k_instantiate = 0x10000;  // gfx::k_cluster_records_instantiate
-static const uint k_field_out = 0x20000;    // gfx::k_cluster_records_field_out (R321)
 static const uint k_untraced_drawn = 0x40000;  // gfx::k_cluster_records_untraced_drawn
 static const uint k_drawn_first = 0x80000;     // gfx::k_cluster_records_drawn_first
 static const uint k_caster_instances = 0x100000;  // gfx::k_cluster_records_caster_instances
@@ -401,8 +400,11 @@ void records_main(uint3 thread_id : SV_DispatchThreadID) {
     const uint field = k_instance_untraced | k_instance_shadow_rest;
     if (!untraced_drawn() || (caster && ((instance.flags & field) != field || !caster_instances())))
       return;
-    // R321 (measurement only): the field kinds' drawn entries out, their casters kept.
-    if (!caster && (g_params.mode & k_field_out) != 0 && (instance.flags & field) == field) return;
+#ifdef RECORDS_FIELD_OUT
+    // R321 (measurement only; clas_records_field_out.slang): the field kinds' drawn entries out,
+    // their casters kept. A module of its own, so the plain module's bytes are as they were.
+    if (!caster && (instance.flags & field) == field) return;
+#endif
   }
   uint* slots = (uint*)g_params.slots;
   if (caster) {

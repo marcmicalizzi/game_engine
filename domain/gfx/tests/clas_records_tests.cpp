@@ -28,6 +28,7 @@
 
 #include <cstring>
 #include <shaders/clas_records.spv.h>
+#include <shaders/clas_records_field_out.spv.h>
 #include <shaders/tlas_references.spv.h>
 #include <string>
 #include <vector>
@@ -177,14 +178,15 @@ struct RecordsFixture {
   u32 untraced = ~0u;
   bool untraced_drawn = false;
   // R321: the untraced instance is a field kind as well (`k_instance_shadow_rest`), and the frame
-  // leaves the field kinds' drawn entries out (`k_cluster_records_field_out`).
+  // runs the bucketing pass of the module that leaves the field kinds' drawn entries out
+  // (clas_records_field_out.slang).
   bool field = false;
   bool field_out = false;
   gfx::BufferResource clusters, vertices, index8, instances, visible_buffer, count_buffer,
       caster_count_buffer, slots, instance_counts, records, record_count, blas_records, meshes,
       deform_table, deform_slots, pool;
-  gfx::ShaderModuleHandle module = {};
-  gfx::ComputePipeline bucket, emit;
+  gfx::ShaderModuleHandle module = {}, module_out = {};
+  gfx::ComputePipeline bucket, bucket_out, emit;
   RangesPasses ranges;
   bool ready = false;
 
@@ -317,6 +319,13 @@ struct RecordsFixture {
         error);
     REQUIRE_MESSAGE(ranges.create(device, module, false, &error), error);
     REQUIRE(gfx::create_compute_pipeline(device, module, "emit_main", {}, push, emit, &error));
+    // R321: the bucketing pass of the module that leaves the field kinds out.
+    module_out = gfx::create_shader_module(device, shaders::k_clas_records_field_out_spirv,
+                                           shaders::k_clas_records_field_out_spirv_size, &error);
+    REQUIRE(module_out.valid());
+    REQUIRE_MESSAGE(gfx::create_compute_pipeline(device, module_out, "records_main", {}, push,
+                                                 bucket_out, &error),
+                    error);
     ready = true;
     return true;
   }
@@ -345,7 +354,7 @@ struct RecordsFixture {
     params.pair_count = pair_count;
     // One view: the run is the whole list and its count word is the first; past the capacity, the
     // cut's passes.
-    params.mode = gfx::cluster_records_mode(1, false, untraced_drawn, false, false, field_out);
+    params.mode = gfx::cluster_records_mode(1, false, untraced_drawn);
     params.capacity = capacity;
     REQUIRE(gfx::submit_immediate(
         device,
@@ -353,7 +362,7 @@ struct RecordsFixture {
           cb.fill_buffer(instance_counts.buffer, 0, gfx::k_whole_size, 0);
           // The bucketing pass covers the drawn run and the caster run; the ranges the blocks of
           // instances; the emit pass the slots.
-          const gfx::ComputePipeline* passes[2] = {&bucket, &emit};
+          const gfx::ComputePipeline* passes[2] = {field_out ? &bucket_out : &bucket, &emit};
           const u32 groups[2] = {(2 * pair_count + 63) / 64, (pair_count + 63) / 64};
           for (u32 p = 0; p < 2; ++p) {
             if (p == 1) ranges.record(cb, params, instance_counts);
@@ -481,9 +490,11 @@ struct RecordsFixture {
   ~RecordsFixture() {
     if (!device.valid()) return;
     gfx::destroy_compute_pipeline(device, bucket);
+    gfx::destroy_compute_pipeline(device, bucket_out);
     ranges.destroy(device);
     gfx::destroy_compute_pipeline(device, emit);
     if (module.valid()) gfx::destroy_shader_module(device, module);
+    if (module_out.valid()) gfx::destroy_shader_module(device, module_out);
     for (gfx::BufferResource* b :
          {&clusters, &vertices, &index8, &instances, &visible_buffer, &count_buffer,
           &caster_count_buffer, &slots, &instance_counts, &records, &record_count, &blas_records,
@@ -615,7 +626,7 @@ TEST_CASE(
 }
 
 TEST_CASE("clas records: the field kinds' drawn entries left out under R321's switch alone") {
-  // **R321's measurement switch** (`k_cluster_records_field_out`; frame-waits-on-the-card.md, "The
+  // **R321's measurement switch** (clas_records_field_out.slang; frame-waits-on-the-card.md, "The
   // walk without the sward"). In a traced-primary frame the untraced instance's drawn entries are
   // built (above); flagged a field kind as well (`k_instance_shadow_rest`) they are left out with
   // the switch, and only then: the switch on an instance that is untraced and no field kind, or a

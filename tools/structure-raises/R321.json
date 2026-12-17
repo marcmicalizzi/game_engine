@@ -1,11 +1,12 @@
 {
   "format": "engine.structure-raise.v1",
   "name": "R321",
-  "reason": "R321: the records pass's mode takes the field-out switch (one line of record_frame), and the switch's paragraph on frame-waits-on-the-card.md",
+  "reason": "R321: the switch's paragraph on frame-waits-on-the-card.md (a module of its own, the WARN, the report's field), the report's field set in engine-view's main.cpp (one line) and named on apps.md; record_frame back at main's",
   "date": "2026-12-16",
   "by": "Marc Micalizzi",
   "deltas": {
-    "renderer.record_frame.lines": 1,
-    "page:docs/experiments/frame-waits-on-the-card.md": 1828
+    "engine_view.main_cpp.lines": 1,
+    "page:docs/subsystems/apps.md": 151,
+    "page:docs/experiments/frame-waits-on-the-card.md": 2408
   }
 }
