@@ -73,7 +73,8 @@ One question to the host a swaying instance a frame, with the tunable on: a body
 and four texels, or a channel's index cell and its stretches (`water::WaterQuery::sample`), and the
 wave's Newton steps (twelve `tanh` in double). The forest staging poses 4,358 trees; the poser's
 own cost there is in [the forest's CPU](forest-cpu-2026-10-21.md). The sampling is on the frame's
-thread before the poser's pool. Its cost is measured on a scene with water and trees beside it and
+thread before the poser's pool, inside the span the flora statistics time, so engine-view's report
+counts it in `flora.pose_ms_mean`. Its cost is measured on a scene with water and trees beside it and
 on the forest staging, both sides with the tunable off and on, at native resolution with no
 upscaler, the machine's state quoted. Off, nothing is asked and nothing runs.
 

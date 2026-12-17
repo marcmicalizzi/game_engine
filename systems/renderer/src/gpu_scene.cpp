@@ -3818,7 +3818,6 @@ u64 GpuScene::flora_frame(u32 slot, const FrameFlora& frame, u64 frame_index, f6
   pose_frame.frame_index = frame_index;
   pose_frame.flora = &frame;
   wind_places_pose(pose_frame, sky_time_s, live);  // each tree's place, in a field (W215)
-  flora_water_pose(pose_frame, frame);  // each tree's water at its foot (W182; off by default)
   FloraPoseInputs inputs;
   inputs.instances = std::span<FloraInstance>(flora_instances_.data(), flora_instances_.size());
   inputs.meshes = std::span<const FloraMesh>(flora_meshes_.data(), flora_meshes_.size());
@@ -3828,6 +3827,7 @@ u64 GpuScene::flora_frame(u32 slot, const FrameFlora& frame, u64 frame_index, f6
   inputs.state = std::span<FloraPartState>(flora_state_.data(), flora_state_.size());
   inputs.region = reinterpret_cast<gfx::FloraPartPose*>(region + gfx::k_flora_field_frame_bytes);
   const i64 pose_start = time::monotonic_ns();
+  flora_water_pose(pose_frame, frame);  // each tree's water at its foot (W182; off by default)
   const FloraPoseResult posed = flora_poser_.pose(inputs, pose_frame);
   const i64 pose_ns = time::monotonic_ns() - pose_start;
   flora_stats_.pose_ns_sum += static_cast<u64>(pose_ns);
