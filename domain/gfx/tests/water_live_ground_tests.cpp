@@ -865,6 +865,92 @@ TEST_CASE("material resolve: thin live water's slope keeps its rules at dry cent
   device.destroy();
 }
 
+// The lobe case's strip: a uniform 5 mm film on the reach's plane rising towards a sun 60° up.
+constexpr double k_lobe_sun = 3.0;
+constexpr f32 k_lobe_film = 0.005f;
+
+struct LobeParting {
+  u32 sheeted = 0;
+  u32 parted = 0;  // pixels where the references with and without the flow's lobe part by over 2
+};
+
+// Over the lobe case's strip at Manning's n `n`, both references on the processor: the sheet with
+// the flow's variance joined to its lobe and the sheet as a mirror, counted where they part by more
+// than 2 of 255, the bound a drawn picture is held to against either.
+LobeParting lobe_parting(f32 n) {
+  const double rise = reach_rise();
+  const Strip strip = make_strip([rise](double x) { return static_cast<f32>(rise * x); },
+                                 [rise](double) { return rise; });
+  gfx::WaterShading still;
+  still.shallow = Vec3{0.30f, 0.55f, 0.50f};
+  still.deep = Vec3{0.02f, 0.06f, 0.08f};
+  still.roughness = 0.06f;
+  still.depth_fade_m = 1.0f;
+  const StripMaterials materials = strip_materials(still);
+  const std::vector<f32> depths(k_cells * k_cells, k_lobe_film);
+  std::vector<f32> beds(k_cells * k_cells, 0.0f);
+  for (u32 z = 0; z < k_cells; ++z) {
+    for (u32 x = 0; x < k_cells; ++x)
+      beds[z * k_cells + x] = static_cast<f32>(rise * cell_centre(x));
+  }
+  const ref::Dvec3 sun_ref{-std::cos(k_reach_elevation), std::sin(k_reach_elevation), 0.0};
+  const wref::Params body = wref::params_of(materials.table[1]);
+  const wref::Optics o = wref::optics_of(materials.table[2]);
+  const ref::Dvec3 wetted = wetted_soil(materials);
+  const ref::Dvec3 eye_d = ref::dvec3(k_eye);
+  gfx::WaterLiveGrid grid = strip_grid();
+  grid.manning_n = n;
+  LobeParting out;
+  for (u32 y = 0; y < k_frame; ++y) {
+    for (u32 x = 0; x < k_frame; ++x) {
+      const ref::Dvec3 p = strip.point(x, y);
+      if (std::abs(p.x) > 4.2 || std::abs(p.z) > 4.2) continue;
+      const wref::LiveSample a = wref::live_sample(grid, depths.data(), beds.data(), p.x, p.z);
+      if (!a.inside) continue;
+      const ref::Dvec3 n_sheet = ref::normalize(ref::Dvec3{-a.slope_x, 1.0, -a.slope_z});
+      const ref::Dvec3 v = ref::normalize(eye_d - p);
+      wref::Params w = body;
+      w.roughness = wref::roughness_with(w.roughness,
+                                         wref::live_dropped(grid, a.depth, a.slope_x, a.slope_z));
+      wref::Params w0 = body;
+      w0.roughness = wref::roughness_with(w0.roughness, 0.0);
+      const ref::Dvec3 lobe =
+          wref::sheet_over_ground(w, o, v, n_sheet, strip.normal(p.x), wetted, sun_ref,
+                                  ref::splat(k_lobe_sun), 1.0, ref::splat(0.0), ref::splat(0.0));
+      const ref::Dvec3 mirror =
+          wref::sheet_over_ground(w0, o, v, n_sheet, strip.normal(p.x), wetted, sun_ref,
+                                  ref::splat(k_lobe_sun), 1.0, ref::splat(0.0), ref::splat(0.0));
+      const int parts =
+          std::max({std::abs(int{ref::display(lobe.x)} - int{ref::display(mirror.x)}),
+                    std::abs(int{ref::display(lobe.y)} - int{ref::display(mirror.y)}),
+                    std::abs(int{ref::display(lobe.z)} - int{ref::display(mirror.z)})});
+      if (parts > 2) ++out.parted;
+      ++out.sheeted;
+    }
+  }
+  return out;
+}
+
+// **The lobe case's slow film is chosen by the references, not by hand** (R273, 2026-12-17). Its
+// two earlier films, n 0.1 (Froude 0.68) and n 0.055 (Froude 1.24), were guesses whose lobe parted
+// from the mirror's on none of the strip's pixels, so the device case could not tell them from a
+// mirror. Swept from 0.055 to 0.04 the references part on none at 0.055 and on every pixel from
+// 0.052; the case takes 0.05, one step of the sweep clear of that edge, and this case holds it
+// there with no device, so a change of the law that moves the edge past it shows here first.
+constexpr f32 k_lobe_slow_n = 0.05f;
+
+TEST_CASE("water reference: the lobe case's slow film parts from the mirror") {
+  for (const f32 n : {0.055f, 0.052f, 0.05f, 0.048f, 0.046f, 0.044f, 0.042f, 0.04f}) {
+    const LobeParting at = lobe_parting(n);
+    MESSAGE("n " << n << ": " << at.parted << " of " << at.sheeted << " pixels part by over 2");
+  }
+  for (const f32 n : {k_lobe_slow_n, 0.04f}) {
+    const LobeParting at = lobe_parting(n);
+    CHECK(at.sheeted > 8000);
+    CHECK(u64{at.parted} * 4 > u64{at.sheeted} * 3);
+  }
+}
+
 // **The lobe by the flow, by hand** (R273, 2026-12-16; water.slang, `water_live_slope_rms` and
 // `water_live_dropped`; the policy a judgement call until W365), with no device:
 // - the rms slope is nothing at rest, the calm sheet's 0.015 at Froude 1, linear under it, the
@@ -928,11 +1014,11 @@ TEST_CASE("water: thin live water's lobe by its flow, and its film by the ground
 // rising along x towards a sun 60° up, the half vector at its normal at x = 0 with the eye
 // overhead, under a uniform film of 5 mm, so the level's slope is the plane's (0.268) and every
 // pixel is the body's sheet (roughness 0.06, a mirror) over the ground wetted to saturation 1:
-// - drawn with the grid's Manning's n 0.055 (Froude 1.24) and again with 0.04 (Froude 1.71), each
-//   is the reference with the flow's variance joined to the lobe (`water_ref::live_dropped`) within
-//   2 of 255 and differs from the reference without it over most of the strip, and the two differ
-//   (under Froude 1 the lobe, under 0.015 of slope, stays within 2 of 255 of the mirror's on this
-//   strip, so it would tell nothing apart: n 0.1, Froude 0.68, drew none of its pixels off it);
+// - drawn with the grid's Manning's n 0.05 (Froude 1.37, chosen by the references with no device,
+//   above) and again with 0.04 (Froude 1.71), each is the reference with the flow's variance joined
+//   to the lobe (`water_ref::live_dropped`) within 2 of 255 and differs from the mirror's over most
+//   of the strip, and the two differ (n 0.1, Froude 0.68, and n 0.055, Froude 1.24, drew none of
+//   their pixels off the mirror's on both tiers, as the references say);
 // - a level film of the same depth over level ground, with n 0.04, draws the bytes it draws with no
 //   n: still water has no speed and its lobe is the body's own.
 TEST_CASE("material resolve: thin live water's lobe widens with its flow") {
@@ -964,7 +1050,7 @@ TEST_CASE("material resolve: thin live water's lobe widens with its flow") {
   const ref::Dvec3 eye_d = ref::dvec3(k_eye);
 
   std::vector<u8> pictures[2];
-  const f32 speeds[2] = {0.055f, 0.04f};
+  const f32 speeds[2] = {k_lobe_slow_n, 0.04f};
   for (u32 k = 0; k < 2; ++k) {
     gfx::WaterLiveGrid grid = strip_grid();
     grid.manning_n = speeds[k];
