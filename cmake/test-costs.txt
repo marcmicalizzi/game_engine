@@ -154,6 +154,7 @@ gfx rt_cluster_tests.cpp 3  # b96-msvc-debug
 gfx sampling_tests.cpp 3  # b96-msvc-debug
 gfx swapchain_tests.cpp 3  # b96-msvc-debug
 gfx foliage_reference_tests.cpp 2  # b96-msvc-debug
+gfx canopy_tests.cpp 2  # estimate, G250 (no device): the build measures it
 gfx frame_tests.cpp 2  # b96-msvc-debug
 gfx gi_cache_key_tests.cpp 2  # b96-msvc-debug
 gfx light_grid_tests.cpp 2  # b96-msvc-debug
@@ -239,7 +240,7 @@ renderer early_pipelines_tests.cpp 12  # b96-msvc-debug
 renderer sward_cut_tests.cpp 12  # b96-msvc-debug
 renderer banding_tests.cpp 11  # b96-msvc-debug
 renderer mesh_texture_tests.cpp 11  # b96-msvc-debug
-renderer untraced_tests.cpp 11  # b96-msvc-debug
+renderer untraced_tests.cpp 15  # estimate, G250 adds five draws: the build measures it
 renderer flythrough_tests.cpp 9  # b96-msvc-debug
 renderer frame_step_tests.cpp 8  # b96-msvc-debug
 renderer frame_targets_tests.cpp 8  # b96-msvc-debug
