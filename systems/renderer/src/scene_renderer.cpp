@@ -431,7 +431,9 @@ gfx::Specialization resolve_specialization(bool foliage, bool light_cap, bool sp
 }
 u32 resolve_diagnose_word(bool shadows) noexcept {
   // R316: the measurement form wherever the switch is on; its rays' terms do nothing untraced.
-  const u32 sweep = resolve_sweep_tunable() ? gfx::k_resolve_diagnose_sweep : 0u;
+  // G250: the canopy's term in the pipeline only where its leaf area is above 0, on every tier.
+  const u32 sweep = (resolve_sweep_tunable() ? gfx::k_resolve_diagnose_sweep : 0u) |
+                    (sward_canopy_lai_tunable() > 0.0f ? gfx::k_resolve_diagnose_canopy : 0u);
   if (!shadows) return sweep;
   return (resolve_diagnose_tunable() & gfx::k_resolve_diagnose_measure) |
          (sun_pass_tunable() ? gfx::k_resolve_diagnose_sun_pass : 0u) | sweep |

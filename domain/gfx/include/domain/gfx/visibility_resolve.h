@@ -1795,6 +1795,20 @@ static_assert((k_resolve_diagnose_webs &
                 k_resolve_diagnose_water_reflect_lite | 8388608u | k_resolve_diagnose_hit_lamps)) ==
                   0u,
               "R389's bit is its own");
+// **G250: the canopy's own attenuation** (`renderer.sward.canopy_lai`, off; grass-shadows-g249.md,
+// "10. The canopy's own attenuation (G250)"): bit 26, set where the leaf area is above 0 when the
+// renderer is made, whatever the shadows, and read by `sward_canopy` in visibility_resolve.slang.
+// A bit of the pipeline's key, as R325's is, and not a ninth constant (`Specialization` holds
+// eight and the family sets eight; gfx.md, "Specialization constants"): off, the driver folds
+// the term, its loads and the triangle it keeps live out, and the pipeline is the one the tree
+// compiles without it. Neither a measurement bit nor the sweep's.
+inline constexpr u32 k_resolve_diagnose_canopy = 67108864u;
+static_assert((k_resolve_diagnose_canopy &
+               (k_resolve_diagnose_measure | k_resolve_diagnose_sweep |
+                k_resolve_diagnose_sun_pass | k_resolve_diagnose_pass_water | (15u << 8u) |
+                k_resolve_diagnose_water_reflect_lite | 8388608u | k_resolve_diagnose_hit_lamps |
+                k_resolve_diagnose_webs)) == 0u,
+              "G250's bit is its own: not R273's 23, not R389's 25");
 // The terms the sweep steps through after the word 0, in order (R316's row): every ray, the sun's
 // ray, the bounce's read, the layered ground, every material texture, the lights loop, foliage's
 // optics, the sky's terms, the water tier; then R319's split of the tier: the water's own pixels,

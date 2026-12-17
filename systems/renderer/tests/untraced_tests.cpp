@@ -974,38 +974,36 @@ TEST_CASE("renderer: renderer.sward.canopy_lai darkens a field pixel by its dept
   CHECK(mid_darker == asked);
   CHECK(root_darker == asked);
   // **The shader against the mirror**: the shadow view returns the sun term T as its colour
-  // (visibility_resolve.slang, mode 6), which the capture stores as round(255 T) on a linear target
-  // or through the sRGB curve on an sRGB one; this case does not assume which, and requires every
-  // pixel at both depths to meet the reference through the same one (the two disagree by 50 codes
-  // or more at these T, so neither passes for the other at both depths). The fixture's sun is
-  // normalize(0.4, 0.8, 0.45) (shadow_fixture.h), the cube rotated about +y alone, so the elevation
-  // over the patch's plane is asin of that y, 53.0 degrees; chi 0.5, Omega 1, the share above
-  // 1 - weight / 65535. T = 0.590 at mid-depth and 0.348 at the root: codes 150 and 89 linear, 202
-  // and 159 through the curve. The bound,
-  // 2 codes: the rounding's half, the f32 law's 3e-5 T (0.01 code), a code for a dither the view
-  // may carry, and the rest spare; a slip in the shader's law (chi once, not squared; the wrong
-  // elevation; the depth's sign) moves the root by 13 codes or more.
+  // (visibility_resolve.slang, mode 6) before any display encode or dither; the frame's encode
+  // pass runs for the shaded mode alone, so the view draws straight into the case's colour target,
+  // `SceneRenderer::Desc`'s default R8G8B8A8Unorm, and the capture copies those bytes: a pixel
+  // reads round(255 T), as this fixture's other shadow-view cases read 255 lit, 0 blocked and 128
+  // facing away. The fixture's sun is normalize(0.4, 0.8, 0.45) (shadow_fixture.h), the cube
+  // rotated about +y alone, so the elevation over the patch's plane is asin of that y, 53.0
+  // degrees; chi 0.5, Omega 1, share 1 (no band word), the share above 1 - weight / 65535.
+  // T = 0.590 at mid-depth and 0.348 at the root: codes 150.4 and 88.7. The bound, 2 codes: the
+  // rounding's half, the f32 law's 3e-5 T (0.01 code), and the rest spare; a slip in the
+  // shader's law (chi once, not squared; the wrong elevation; the depth's sign) moves the root by
+  // 12 codes or more.
   const double sin_beta = 0.8 / std::sqrt(0.4 * 0.4 + 0.8 * 0.8 + 0.45 * 0.45);
   const double beta = std::asin(sin_beta);
   const double mid_w = std::floor(0.5 * 65535.0 + 0.5) / 65535.0;
   const double root_w = 1.0 / 65535.0;
   const double t_mid = gfx::canopy_reference::gap(2.0, 1.0, 0.5, beta, 1.0 - mid_w);
   const double t_root = gfx::canopy_reference::gap(2.0, 1.0, 0.5, beta, 1.0 - root_w);
-  const auto srgb = [](double t) {
-    return t <= 0.0031308 ? 12.92 * t : 1.055 * std::pow(t, 1.0 / 2.4) - 0.055;
-  };
   const auto off_by = [](u8 code, double want) {
     return std::abs(static_cast<double>(code) - 255.0 * want) > 2.0 ? 1u : 0u;
   };
-  u32 linear_off = 0, curve_off = 0;
+  u32 mid_off = 0, root_off = 0;
   for (u32 px = 0; px < k_width * k_height; ++px) {
     if (instance_at(none, px) != k_cube || none.frame.color[u64{px} * 4] != 255) continue;
     const u64 r = u64{px} * 4;
-    linear_off += off_by(p_mid.frame.color[r], t_mid) + off_by(p_root.frame.color[r], t_root);
-    curve_off += off_by(p_mid.frame.color[r], srgb(t_mid)) +
-                 off_by(p_root.frame.color[r], srgb(t_root));
+    mid_off += off_by(p_mid.frame.color[r], t_mid);
+    root_off += off_by(p_root.frame.color[r], t_root);
   }
-  MESSAGE("T mid " << t_mid << ", root " << t_root << "; codes off by more than 2, linear "
-                   << linear_off << ", through the curve " << curve_off);
-  CHECK((linear_off == 0 || curve_off == 0));
+  MESSAGE("T mid " << t_mid << " (" << 255.0 * t_mid << " codes), root " << t_root << " ("
+                   << 255.0 * t_root << "); pixels off by more than 2: " << mid_off << ", "
+                   << root_off);
+  CHECK(mid_off == 0);
+  CHECK(root_off == 0);
 }

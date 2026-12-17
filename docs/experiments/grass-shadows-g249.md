@@ -857,11 +857,19 @@ it, which is why it is a candidate. *Per mesh*: the canopy's leaf area is one va
 forms carry 1.5 to 4 (flora.md, "Near and far"), and a cooked sward declaring its own is the
 follow-on that lets the switch become a default.
 
-**Its cost** (to be measured): with the switch at 0, one uniform test a sun-lit pixel in all
-sixteen resolve modules, and the triangle and its barycentrics kept live past the sun's query to
-reach it — not free by construction (R234's test on a material word cost 0.12 ms until a
-specialization constant folded it out; gfx.md). If the off pair shows it, the call goes behind a
-specialization constant set from the scene (a field mesh with a contract); on, three
+**Its cost** (on, to be measured): **off, nothing**. The switch is read when the renderer is
+made and keys the resolve's pipelines through bit 26 of the diagnostic word
+(`gfx::k_resolve_diagnose_canopy`, set by `resolve_diagnose_word` on every tier), so a renderer made
+with the leaf area at 0 draws from pipelines the driver has folded the term out of — no test, no
+load, no triangle kept live past the sun's query — as `k_scene_specular` gave back R234's 0.12 ms
+(gfx.md, "Specialization constants"). It is a bit of that word and not a ninth constant because
+`Specialization` holds eight and the resolve's family sets all eight. The SPIR-V still changes
+(the struct's row, the include), so every resolve module compiles anew once. **Raised after the
+renderer was made**, the leaf area writes its words each frame into pipelines without the term and
+nothing changes until the renderer is made again (a reload, as the other bits of the word); lowered
+to 0 after, the words go to 0 and the term returns 1 from its first test. The early compile
+predicts the bit from the same tunable (`resolve_diagnose_of`), so a load that keeps it finds its
+pipelines compiled. On, three
 u32 reads of the motion stream, one square root and one exponential a field-kind pixel. Measured as
 a pair on G237's meadow at the owner's settings at 3840 x 2160, the switch at 0 against 2.5, with
 the resolve's milliseconds and the board's watts.

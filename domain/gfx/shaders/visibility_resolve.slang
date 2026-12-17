@@ -315,6 +315,8 @@ static const uint k_diagnose_water_reflect_shade = 2097152u;
 // alone and the driver folds the run-time half away with the rest.
 static const uint k_diagnose_sweep = 4096u;
 static const uint k_diagnose_sweep_shift = 10u;
+// gfx::k_resolve_diagnose_canopy (G250): the canopy's own attenuation, a bit of the pipeline's key.
+static const uint k_diagnose_canopy = 67108864u;
 static uint g_sweep = 0u;
 bool diagnosed(uint bit) {
   if ((k_resolve_diagnose & bit) != 0u) return true;
@@ -945,6 +947,8 @@ float sward_contact(ResolveParams* params, InstanceDesc instance, uint material_
 // only for the point's place in the patch; the share above is the rest record's, which travels
 // with the blade as it bends.
 float sward_canopy(ResolveParams* params, InstanceDesc instance, TriangleFetch tri, float3 b) {
+  // gfx::k_resolve_diagnose_canopy: a pipeline made with the leaf area at 0 folds all of this out.
+  if ((k_resolve_diagnose & k_diagnose_canopy) == 0u) return 1.0;
   if (!(params->canopy_lai_over_d > 0.0) || params->sward_motion == 0) return 1.0;
   const uint field = k_instance_untraced | k_instance_shadow_rest;
   if ((instance.flags & field) != field) return 1.0;
