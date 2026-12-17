@@ -444,7 +444,8 @@ struct Room {
     return true;
   }
   TileMeshSink sink() {
-    return TileMeshSink{this, &Room::fits, &Room::admit, &Room::retire, nullptr, nullptr, nullptr};
+    return TileMeshSink{this,    &Room::fits, &Room::admit, &Room::retire,
+                        nullptr, nullptr,     nullptr,      nullptr};
   }
 };
 

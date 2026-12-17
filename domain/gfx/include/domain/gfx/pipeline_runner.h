@@ -32,8 +32,8 @@
 // later job, and the entries and regions it holds stay failed with no reset but `made()`; part 3
 // owns what a host does then. `drain` blocks until nothing is pending, for the cases and for a
 // host's loading screen (decision 7's warm run to its end), never for the frame's thread.
-// `want`, `made` and `release` allocate (copies of names, list growth): part 3 calls them from the
-// streamer, not from the frame's thread.
+// `want`, `made` and `release` allocate (copies of names, list growth): the renderer (R402) calls
+// `want` and `release` on the frame's thread between frames, once a set, never every frame.
 
 #include <core/base/macros.h>
 #include <core/base/types.h>

@@ -282,6 +282,10 @@ namespace {
 // search: a card at idle clocks"): off from batch 66, when one locked 1080p budget read it slower;
 // on since R173 (2026-11-17), which flew it faster than the search locked and unlocked from 1 to
 // 16.7 M pairs. It matters only to a run over every pair: the instance pass looks nothing up.
+tunables::Bool cull_pair_table{
+    "renderer.cull.pair_table", true,
+    "The cull and the cascades' cull read a pair's instance from the pair table instead of "
+    "searching first_pair (W6); false searches, as before W6"};
 // **The pipeline queue** (R402; renderer.md, "A tile's mesh waits for its pipelines"): read once,
 // at the load (`SceneRenderer::create`). Off: a tile's mesh that brings a fact the load's
 // pipelines lack draws by its fallback and the fact is recorded for the next load (R378).
@@ -290,10 +294,6 @@ tunables::Bool pipelines_queue{
     "A tile's mesh that needs pipelines the load did not make is held, its tile drawing what it "
     "drew, while a queue on a thread of its own makes them (R402); false draws it by its "
     "fallback, as before"};
-tunables::Bool cull_pair_table{
-    "renderer.cull.pair_table", true,
-    "The cull and the cascades' cull read a pair's instance from the pair table instead of "
-    "searching first_pair (W6); false searches, as before W6"};
 // **Instances culled before their pairs** (R16, R173; renderer.md, "The cull culls instances
 // first"): read once a frame in `record_frame`.
 tunables::Bool cull_instances{

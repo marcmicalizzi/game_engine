@@ -248,7 +248,7 @@ renderer surface_reflect_tests.cpp 8  # b96-msvc-debug
 renderer flora_storm_tests.cpp 7  # b96-msvc-debug
 renderer imported_stochastic_tests.cpp 7  # b96-msvc-debug
 renderer projected_material_tests.cpp 7  # b96-msvc-debug
-renderer scene_facts_tests.cpp 7  # b96-msvc-debug
+renderer scene_facts_tests.cpp 30  # R402, estimated 2026-12-16 (no device): to be measured
 renderer terrain_materials_tests.cpp 7  # b96-msvc-debug
 renderer atlas_lod_tests.cpp 6  # b96-msvc-debug
 renderer terrain_clock_tests.cpp 5  # b96-msvc-debug

@@ -1069,10 +1069,14 @@ class SceneRenderer {
   // puts it in at a frame's boundary, after which the mesh is admitted as the load's own would
   // be. Off: the mesh draws by its fallback (R378), as before, and nothing here is made.
   bool pipeline_queue_on() const noexcept { return runner_ != nullptr; }
-  // True while `mesh` (the same mesh as `data`, by its source) was held by `admit_mesh` and the set
-  // being made covers what it lacks: asked before an admission, so a held mesh costs a commit a
-  // comparison and no allocation. False once its pipelines are in, or when a new request is due.
+  // True while `mesh` (the same mesh as `data`, by its source) was held by `admit_mesh` and a set
+  // is being made — one that covers what it lacks, or any set still alive: the mesh is asked once
+  // that set is in. Asked before an admission, so a held mesh costs a commit a comparison and no
+  // allocation. False once its pipelines are in, when a new request is due, and when the set
+  // before it could not be made and does not cover it (its fallback draws it, R378).
   bool mesh_held(u32 mesh, const PlacementMeshData& data) const noexcept;
+  // The resolve's pipeline the next frame draws with: for the cases, to see a set put in.
+  gfx::PipelineHandle drawn_resolve_pipeline() const noexcept { return pipelines_.resolve; }
   // Blocks until the queue has nothing pending: for the cases and a host's loading screen, never
   // the frame's thread. Nothing with the queue off.
   void drain_pipeline_queue();
@@ -1275,6 +1279,9 @@ class SceneRenderer {
   // fatal for the caller; a shader that does not compile is not a failure — it keeps its last
   // good version and its diagnostics land in `error`.
   bool poll_shaders(Vector<std::string>& changed, std::string* error = nullptr);
+  // What `poll_shaders` does once a shader changed: the pipelines made again from the modules as
+  // they are, a set the queue is making forgotten first (R402). Public for the cases.
+  bool reload_pipelines(std::string* error = nullptr);
 
   // **The scene's pipelines as one list** (R377; scene_pipeline_list.h; renderer.md, "Where
   // pipelines are created"): the facts this renderer's GPU scene declares, and the list those
@@ -1536,6 +1543,8 @@ class SceneRenderer {
     bool one_draw = false;
     bool linear = false;
     bool refused = false;  // a module could not be had: held for good, said once
+    bool failed = false;   // its region failed: the same
+    bool fallback_said = false;  // a later fact it does not cover draws its fallback: said once
     bool said = false;
     FactPipelines made;
     std::string error;  // the maker's
@@ -1561,7 +1570,9 @@ class SceneRenderer {
   std::unique_ptr<gfx::PipelineRunner> runner_;
   FactSet pending_;
   FactPipelines retired_;  // the set a swap took out, until the frames that drew with it are done
-  u64 retired_at_ = 0;     // `submitted_` at that swap
+  u64 retired_at_ = 0;     // `frames_ever_` at that swap
+  u64 frames_ever_ = 0;    // frames submitted, never reset: `submitted_` is the stats' and resets
+  u64 fact_generation_ = 0;  // one more at every `drop_fact_set`: a set asked again is a new key
   bool retired_held_ = false;
   u32 made_facts_ = 0;  // the facts adopted over the load's
   u32 swaps_ = 0;

@@ -501,6 +501,13 @@ TileMeshes::Admit TileMeshes::admit(u32 slot) {
     collect_entry(entry);
     if (entry.state.load(std::memory_order_acquire) == State::failed) return Admit::failed;
   }
+  // R402: held for its pipelines, as it was at the last commit: asked before its textures, the
+  // allowance and the room, so a held mesh takes none of them, makes no room by letting another
+  // mesh go, and costs the sink a comparison.
+  if (sink_.held != nullptr && sink_.held(sink_.context, scene_mesh(slot), entry.data)) {
+    ++stats_.held;
+    return Admit::not_ready;
+  }
   if (entry.clusters != 0 && entry.clusters <= config_.max_clusters && !admit_textures(entry))
     return Admit::deferred;
   // The allowance (a budgeted commit's): a count, and bytes — a mesh larger than all of it goes
@@ -533,12 +540,6 @@ TileMeshes::Admit TileMeshes::admit(u32 slot) {
   if (!room_for(entry)) {
     entry.refused = commit_;
     return Admit::no_room;
-  }
-  // R402: held for its pipelines, as it was at the last commit: asked before its reservation is
-  // let go, so a held mesh keeps what it holds and costs the sink a comparison.
-  if (sink_.held != nullptr && sink_.held(sink_.context, scene_mesh(slot), entry.data)) {
-    ++stats_.held;
-    return Admit::not_ready;
   }
   const i64 start = time::monotonic_ns();
   std::string why;

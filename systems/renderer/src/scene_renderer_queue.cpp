@@ -83,15 +83,15 @@ gfx::Specialization SceneRenderer::gi_sample_specialization(const ScenePipelineF
 }
 
 // At the load, after its own list: only with the tunable on and a mesh room (the one way a fact
-// arrives after the load), and only where the resolve is one draw — the resolve by pixel class
-// (R151, a diagnostic) makes pipelines this set does not name, so the queue stays off under it.
+// arrives after the load), and only where the resolve is one draw and nothing else — the resolve
+// by pixel class (R151, a diagnostic) makes pipelines this set does not name, `cycle` among them
+// (it draws them every few blocks of frames), so the queue stays off under every mode but `off`.
 bool SceneRenderer::create_pipeline_queue(std::string* error) {
   (void)error;  // nothing here fails: a runner that cannot start a thread is the platform's abort
   if (!pipeline_queue_tunable() || scene_ == nullptr || scene_->mesh_room().slots == 0) return true;
-  const bool one_draw =
-      resolve_one_draw_built(resolve_class_mode_for(resolve_classes_tunable(),
-                                                    scene_->has_masked())) ||
-      resolved_.direct;
+  const bool one_draw = resolve_class_mode_for(resolve_classes_tunable(), scene_->has_masked()) ==
+                            ResolveClassMode::Off ||
+                        resolved_.direct;
   if (!one_draw) {
     ENGINE_LOG_INFO(log_renderer, "the pipeline queue stays off",
                     log::field("reason", "renderer.resolve.classes draws the resolve by class, "
@@ -120,6 +120,18 @@ bool SceneRenderer::hold_for_facts(void* context, u32 facts) {
   if (self.runner_ == nullptr) return false;
   const u32 lack = facts & ~self.made_facts_;
   if (lack == 0) return false;  // adopted already: the scene's flags say so, and this is not asked
+  const FactSet& before = self.pending_;
+  if ((before.refused || before.failed) && (lack & ~before.facts) != 0) {
+    // A set that could not be made holds what it covers for good (decision 6) and nothing more:
+    // a fact it does not cover draws by its fallback, as with the queue off (R378).
+    if (!before.fallback_said) {
+      self.pending_.fallback_said = true;
+      ENGINE_LOG_WARN(log_renderer, "a tile's mesh draws its fallback: the set before it failed",
+                      log::field("facts", static_cast<u64>(facts)),
+                      log::field("failed_set", static_cast<u64>(before.facts)));
+    }
+    return false;
+  }
   ++self.holds_;
   if (self.pending_.facts == 0) self.request_fact_set(lack);
   return true;
@@ -152,7 +164,12 @@ void SceneRenderer::request_fact_set(u32 lack) {
     set.error = why;
     return;
   }
-  set.key = hash_combine(set.resolve->hash, static_cast<u64>(set.facts));
+  // Every module the set makes from, the facts, and the drops so far: a set asked again after a
+  // reload is a new entry, never the forgotten one's, which may stand `ready` with nothing made.
+  set.key = hash_combine(set.resolve->hash, set.half != nullptr ? set.half->hash : 0u);
+  set.key = hash_combine(set.key, set.gi != nullptr ? set.gi->hash : 0u);
+  set.key = hash_combine(set.key, static_cast<u64>(set.facts));
+  set.key = hash_combine(set.key, fact_generation_);
   gfx::PipelineQueueEntryDesc entry;
   entry.key = set.key;
   entry.spirv_bytes = static_cast<u64>(set.resolve->spirv.size()) * sizeof(u32);
@@ -175,7 +192,7 @@ void SceneRenderer::request_fact_set(u32 lack) {
 bool SceneRenderer::make_fact_set(void* context, const gfx::PipelineJob& job) {
   SceneRenderer& self = *static_cast<SceneRenderer*>(context);
   FactSet& set = self.pending_;
-  if (job.key != set.key) return false;  // never: `drop_fact_set` drains before it forgets a set
+  if (job.key != set.key) return false;  // never: `drop_fact_set` waits before it forgets a set
   // A cache-only ask the driver refused part-way leaves what it made before the refusal; the cold
   // job that follows makes the whole set again (those come from the cache).
   set.made.destroy(*self.device_);
@@ -231,7 +248,7 @@ bool SceneRenderer::make_fact_pipelines(FactSet& set) const {
 // took out go once the frames that drew with them are done, and a set made since is put in.
 void SceneRenderer::adopt_fact_set() {
   if (runner_ == nullptr) return;
-  if (retired_held_ && submitted_ >= retired_at_ + frames_.frames_in_flight()) {
+  if (retired_held_ && frames_ever_ >= retired_at_ + frames_.frames_in_flight()) {
     retired_.destroy(*device_);
     retired_held_ = false;
   }
@@ -247,6 +264,7 @@ void SceneRenderer::adopt_fact_set() {
   }
   const gfx::PipelineRegionState state = runner_->region_state(pending_.facts);
   if (state == gfx::PipelineRegionState::failed) {
+    pending_.failed = true;
     if (!pending_.said) {
       pending_.said = true;
       ENGINE_LOG_WARN(log_renderer, "a tile's pipelines failed; its meshes stay held",
@@ -268,7 +286,7 @@ void SceneRenderer::adopt_fact_set() {
   if (pending_.gi != nullptr) std::swap(pipelines_.gi_sample, made.gi_sample);
   retired_ = made;
   made = FactPipelines{};
-  retired_at_ = submitted_;
+  retired_at_ = frames_ever_;
   retired_held_ = true;
   scene_->adopt_facts(pending_.facts & ~made_facts_);
   made_facts_ = pending_.facts;
@@ -283,15 +301,19 @@ void SceneRenderer::adopt_fact_set() {
   pending_ = FactSet{};
 }
 
-// Before the pipelines are made again (a shader reload) and at `destroy`: a job in flight ends
-// first, since it makes from modules a reload replaces; the set is forgotten, and a mesh still held
-// asks again at its next admission, under the new modules.
+// Before the pipelines are made again (a shader reload) and at `destroy`: the set's region is let
+// go first, so an entry not yet started (a cache-only ask the driver refused and the cold compile
+// it would start among them) is never started; then the job in flight ends, since it makes from
+// modules a reload replaces and on the device `destroy` ends — the longest wait is that one job,
+// a cold compile at worst, which cannot be cut short. The set is forgotten and its key with it
+// (`fact_generation_`), and a mesh still held asks again at its next admission.
 void SceneRenderer::drop_fact_set() noexcept {
   if (runner_ == nullptr) return;
-  runner_->drain();
   if (pending_.facts != 0 && !pending_.refused) runner_->release(pending_.facts);
+  runner_->drain();  // released: what is pending is the job in flight, if any
   pending_.made.destroy(*device_);
   pending_ = FactSet{};
+  ++fact_generation_;
 }
 
 bool SceneRenderer::mesh_held(u32 mesh, const PlacementMeshData& data) const noexcept {
@@ -301,9 +323,11 @@ bool SceneRenderer::mesh_held(u32 mesh, const PlacementMeshData& data) const noe
   const HeldMesh& held = held_[mesh - first];
   if (held.facts == 0 || held.source != data.source.source_hash) return false;
   const u32 lack = held.facts & ~made_facts_;
-  // Held while the set being made covers it; otherwise the admission runs and asks (or is held
-  // again by the gate behind a set that does not cover it, until that set is in).
-  return lack != 0 && pending_.facts != 0 && (lack & ~pending_.facts) == 0;
+  // Held while a set is alive (the mesh is asked once it is in), or behind one that failed and
+  // covers it; behind a failed set that does not, the admission runs and the gate lets it draw
+  // by its fallback.
+  if (lack == 0 || pending_.facts == 0) return false;
+  return !(pending_.refused || pending_.failed) || (lack & ~pending_.facts) == 0;
 }
 
 void SceneRenderer::drain_pipeline_queue() {
@@ -328,6 +352,9 @@ JsonValue SceneRenderer::pipeline_queue_json() const {
   out.set("pending", JsonValue(runner_->pending()));
   out.set("swaps", JsonValue(swaps_));
   out.set("holds", JsonValue(holds_));
+  // The slots whose last admission was held for facts not adopted yet: a slot whose mesh left with
+  // its tile before it came in is counted until the slot is admitted or retired again, and a mesh
+  // whose facts are in is not, though its own admission comes at the next commit.
   u32 held = 0;
   for (const HeldMesh& h : held_)
     held += (h.facts & ~made_facts_) != 0 ? 1u : 0u;

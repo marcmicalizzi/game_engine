@@ -532,7 +532,8 @@ TEST_CASE("handoff cells: a tile the mesh room yields lists nothing of its own a
   meshes.cluster_bytes = 3000;
   meshes.linger = 0;
   placements.set_meshes(meshes, TileMeshSink{&room, &ThreeRocks::fits, &ThreeRocks::admit,
-                                             &ThreeRocks::retire, nullptr, nullptr, nullptr});
+                                             &ThreeRocks::retire, nullptr, nullptr, nullptr,
+                                             nullptr});
   placements.set_run_sink(&take_runs, nullptr);
   RingParams ring;
   ring.ring_count = 1;

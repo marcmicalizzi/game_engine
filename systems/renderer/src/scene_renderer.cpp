@@ -2155,8 +2155,10 @@ void SceneRenderer::destroy() noexcept {
   restore_frame_priority();  // R228: what it changed of a thread, put back
   if (device_ == nullptr) return;
   const gfx::Device& device = *device_;
-  // R402: the queue's thread ends first (a job in flight finishes): it creates on this device and
-  // reads the scene's set, and the gate goes with it.
+  // R402: the queue's thread ends first: it creates on this device and reads the scene's set, and
+  // the gate goes with it. The set is let go before the wait, so the wait is for the one job in
+  // flight, never for a cold compile nobody needs (renderer.md, "A tile's mesh waits for its
+  // pipelines").
   drop_fact_set();
   runner_.reset();
   if (scene_ != nullptr) scene_->set_fact_gate(GpuScene::FactGate{});
@@ -2598,6 +2600,10 @@ bool SceneRenderer::set_dynamic_instances(std::span<const SceneInstance> tail,
 
 bool SceneRenderer::poll_shaders(Vector<std::string>& changed, std::string* error) {
   if (shaders_.poll_changes(changed, error) == 0) return true;
+  return reload_pipelines(error);
+}
+
+bool SceneRenderer::reload_pipelines(std::string* error) {
   // R377: a developer's reload, counted apart from a pipeline made in play.
   const gfx::PipelineReloadScope reloading;
   drop_fact_set();  // R402: a set being made is made from the modules a reload replaces
@@ -3730,6 +3736,7 @@ u64 SceneRenderer::submit_recorded(const FrameDesc& frame, std::string* error) {
   }
   ++recorded_;
   ++submitted_;
+  ++frames_ever_;
   ++stats_.frames;
   targets_.hiz_dirty = false;
   flags_dirty_ = false;
