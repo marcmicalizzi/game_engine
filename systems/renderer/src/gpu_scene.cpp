@@ -2696,6 +2696,7 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
       }
     }
     flora_instances_.clear();
+    flora_water_.clear();  // W182: the new trees are asked again
     field_slots_.clear();
     field_at_.clear();
     still_slots_.clear();
@@ -2773,6 +2774,7 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
     water_surface_of_.assign(instance_count_, ~0u);
     water_deforms_.clear();
     water_surf_.clear();  // S113: the ears' surf records, once a body mesh (`surf_table`)
+    flora_trains_.clear();  // W182: the drawn trains the trees in water feel
     water_surf_first_.assign(data_->mesh_info.size(), 0u);
     water_surf_count_.assign(data_->mesh_info.size(), 0u);
     {
@@ -2790,6 +2792,9 @@ bool GpuScene::upload_geometry(const ResolvedSettings& resolved, std::string* er
         gfx::WaterSurface surface;
         Vector<f32> field;
         water_surface_of(water, n, surface, field);
+        flora_trains_.emplace_back();  // W182: the train as drawn, for the trees standing in it
+        flora_drawn_train(i, surface, {field.data(), field.size()}, flora_trains_.back());
+        if (flora_trains_.back().size == 0) flora_trains_.pop_back();
         if (data_->heard && surf_scanned[m] == 0) {  // the field in hand, not a second build
           surf_scanned[m] = 1;
           const i64 scan_start = time::monotonic_ns();
@@ -7091,6 +7096,8 @@ void GpuScene::destroy() noexcept {
   flora_meshes_.clear();
   flora_bounds_.clear();
   flora_instances_.clear();
+  flora_water_.clear();  // W182: asked again for the next load's trees
+  flora_trains_.clear();
   field_slots_.clear();
   field_at_.clear();
   still_slots_.clear();

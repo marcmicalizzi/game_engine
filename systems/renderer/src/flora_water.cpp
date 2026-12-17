@@ -1,4 +1,5 @@
 // Plants under water move with it (flora_water.h; flora.md, "Motion under water"; roadmap W182).
+#include <domain/gfx/water_swash.h>
 #include <foundation/tunables/tunables.h>
 #include <systems/renderer/flora_poser.h>
 #include <systems/renderer/flora_water.h>
@@ -27,6 +28,12 @@ FloraWaveOrbit flora_wave_orbit(f32 height_m, f32 period_s, f32 depth_m) noexcep
   FloraWaveOrbit out;
   if (!(height_m > 0.0f) || !(period_s > 0.0f) || !(depth_m > 0.0f)) return out;
   const f64 h = static_cast<f64>(depth_m);
+  // A wave higher than 0.78 of the depth has broken (McCowan's index, the one the water's own
+  // train breaks by: `gfx::k_water_breaking_gamma`; water.md, "The mesh moves"), so the height the
+  // orbit is worked from is held there: without it the shallow limit's (H / 2) sqrt(g / h) grows
+  // without bound as the depth goes to nothing (a 0.9 m swell over 0.3 m: 2.6 m/s, against 0.66).
+  const f64 most = gfx::k_water_breaking_gamma * h;
+  const f64 wave = static_cast<f64>(height_m) < most ? static_cast<f64>(height_m) : most;
   const f64 omega = k_two_pi / static_cast<f64>(period_s);
   // omega^2 h / g = x tanh x, x = k h: Newton from the larger of the deep and shallow limits
   // answers (y and sqrt(y); x tanh x is under both x and x^2, so the root is above each), twelve
@@ -42,7 +49,7 @@ FloraWaveOrbit flora_wave_orbit(f32 height_m, f32 period_s, f32 depth_m) noexcep
     x = next;
   }
   const f64 k = x / h;
-  const f64 velocity = omega * 0.5 * static_cast<f64>(height_m) / std::sinh(x);
+  const f64 velocity = omega * 0.5 * wave / std::sinh(x);
   out.k = k;
   out.omega = omega;
   out.velocity = static_cast<f32>(velocity);
@@ -100,10 +107,12 @@ Vec3 flora_water_turn(const FloraWaterAt& water, Vec3 direction, f32 part_length
     angle = angle < most ? angle : most;
   }
   // The turn's axis as the wind's (`flora_part_poses`): the part's rest direction towards where
-  // the water goes. A part lying along the flow is not turned by it.
+  // the water goes. The drag that bends a part is the flow across it, so the angle goes as the
+  // cross-flow share `pl`: nothing along the flow, and no step as the flow swings past the axis.
   const Vec3 perp = to - direction * dot(direction, to);
   const f32 pl = length(perp);
-  if (pl < 0.2f) return Vec3{};
+  if (pl < 1.0e-4f) return Vec3{};
+  angle *= pl > 1.0f ? 1.0f : pl;
   const Vec3 k = cross(direction, perp * (1.0f / pl));
   const f32 kl = length(k);
   if (kl < 1.0e-4f) return Vec3{};
@@ -116,7 +125,7 @@ Vec3 flora_water_turn(const FloraWaterAt& water, Vec3 direction, f32 part_length
 }
 
 void flora_water_at(const FloraWaterPoint& point, const Vec4 (&rows)[3], const Vec3 (&inverse)[3],
-                    WorldPos origin, Vec2 wind_to, FloraWaterAt& out) noexcept {
+                    WorldPos origin, FloraWaterAt& out) noexcept {
   out = FloraWaterAt{};
   if (!point.wet) return;
   auto to_mesh = [&](Vec3 v) {
@@ -139,43 +148,152 @@ void flora_water_at(const FloraWaterPoint& point, const Vec4 (&rows)[3], const V
   const FloraWaveOrbit orbit =
       flora_wave_orbit(point.wave_height_m, point.wave_period_s, point.depth);
   if (orbit.velocity > 0.0f) {
-    const Vec2 way = length(point.wave_to) > 0.0f ? point.wave_to : wind_to;
-    const f32 way_length = length(way);
+    const f32 way_length = length(point.wave_to);
     if (way_length > 0.0f) {
-      const Vec2 w = way * (1.0f / way_length);
+      const Vec2 w = point.wave_to * (1.0f / way_length);
       out.wave_to = unit_in_mesh(w);
       out.wave_velocity = orbit.velocity;
       out.wave_excursion = orbit.excursion;
       out.wave_omega = orbit.omega;
-      // u = U cos(k x - omega t) travelling along w: cos(omega t + phase), phase = -k x, reduced.
-      const f64 along = origin.x * static_cast<f64>(w.x) + origin.z * static_cast<f64>(w.y);
-      out.wave_phase = -std::fmod(orbit.k * along, k_two_pi);
+      // u = U cos(omega (t - arrival)) along w: a drawn train's crest stands at its arrival plus
+      // whole periods on the water's clock, as the surface draws it (`water_vertex_lift`); a host's
+      // own wave, cos(k x - omega t), its phase -k x along w. Both reduced in double.
+      if (point.wave_drawn) {
+        out.wave_phase = -std::fmod(orbit.omega * static_cast<f64>(point.wave_arrival_s), k_two_pi);
+      } else {
+        const f64 along = origin.x * static_cast<f64>(w.x) + origin.z * static_cast<f64>(w.y);
+        out.wave_phase = -std::fmod(orbit.k * along, k_two_pi);
+      }
     }
   }
+}
+
+void flora_drawn_train(u32 instance, const gfx::WaterSurface& surface, std::span<const f32> field,
+                       FloraDrawnTrain& out) {
+  out = FloraDrawnTrain{};
+  const u64 texels = u64{surface.size} * surface.size;
+  if (surface.size < 2 || !(surface.height_m > 0.0f) || !(surface.period_s > 0.0f) ||
+      field.size() < texels * gfx::k_water_field_channels)
+    return;
+  out.instance = instance;
+  out.origin = surface.origin;
+  out.texel_m = surface.texel_m;
+  out.size = surface.size;
+  out.height_m = surface.height_m;
+  out.period_s = surface.period_s;
+  out.direction = surface.direction;
+  out.texels.resize(static_cast<u32>(texels * 4));
+  for (u64 t = 0; t < texels; ++t) {
+    const f32* f = field.data() + t * gfx::k_water_field_channels;
+    f32* o = out.texels.data() + t * 4;
+    o[0] = f[0];  // the signed depth
+    o[1] = f[1];  // the train's arrival
+    o[2] = f[5];  // incident
+    o[3] = f[6];  // kept
+  }
+}
+
+bool flora_drawn_wave(const FloraDrawnTrain& train, Vec2 local, FloraWaterPoint& out) noexcept {
+  if (train.size < 2 || !(train.texel_m > 0.0f)) return false;
+  const f32 fx = (local.x - train.origin.x) / train.texel_m;
+  const f32 fz = (local.y - train.origin.y) / train.texel_m;
+  const f32 last = static_cast<f32>(train.size - 1);
+  if (!(fx >= 0.0f) || !(fz >= 0.0f) || !(fx <= last) || !(fz <= last)) return false;
+  const u32 i0 = fx >= last ? train.size - 2 : static_cast<u32>(fx);
+  const u32 j0 = fz >= last ? train.size - 2 : static_cast<u32>(fz);
+  const f32 a = fx - static_cast<f32>(i0);
+  const f32 b = fz - static_cast<f32>(j0);
+  auto at = [&](u32 i, u32 j, u32 c) { return train.texels[(j * train.size + i) * 4 + c]; };
+  auto texel_mix = [&](u32 c) {
+    const f32 lo = at(i0, j0, c) * (1.0f - a) + at(i0 + 1, j0, c) * a;
+    const f32 hi = at(i0, j0 + 1, c) * (1.0f - a) + at(i0 + 1, j0 + 1, c) * a;
+    return lo * (1.0f - b) + hi * b;
+  };
+  const f32 depth = texel_mix(0);
+  if (!(depth > 0.0f)) return false;
+  // The height the picture has here: shoaled by linear theory from the offshore height, broken at
+  // 0.78 d (`gfx::water_wave_height`), times what refraction and breaking upwind left (a texel
+  // whose two shares are 0 carries none, and reads as 1).
+  const f64 omega = k_two_pi / static_cast<f64>(train.period_s);
+  const f64 k0 = omega * omega / k_flora_gravity_m_s2;
+  f32 incident = texel_mix(2);
+  f32 kept = texel_mix(3);
+  if (!(incident > 0.0f) && !(kept > 0.0f)) incident = kept = 1.0f;
+  const f64 height = gfx::water_wave_height(static_cast<f64>(train.height_m), k0,
+                                            static_cast<f64>(depth)) *
+                     static_cast<f64>(incident) * static_cast<f64>(kept);
+  if (!(height > 0.0)) return false;
+  // The way it travels: up the arrival's slope (the cell's own differences), the deep-water way
+  // where the arrival is flat.
+  const f32 dx = (at(i0 + 1, j0, 1) - at(i0, j0, 1)) * (1.0f - b) +
+                 (at(i0 + 1, j0 + 1, 1) - at(i0, j0 + 1, 1)) * b;
+  const f32 dz = (at(i0, j0 + 1, 1) - at(i0, j0, 1)) * (1.0f - a) +
+                 (at(i0 + 1, j0 + 1, 1) - at(i0 + 1, j0, 1)) * a;
+  const f32 slope = std::sqrt(dx * dx + dz * dz);
+  out.wave_to = slope > 1.0e-6f ? Vec2{dx / slope, dz / slope} : train.direction;
+  out.wave_height_m = static_cast<f32>(height);
+  out.wave_period_s = train.period_s;
+  out.wave_drawn = true;
+  out.wave_arrival_s = texel_mix(1);
+  return true;
 }
 
 // ---- the GPU scene's half
 // ------------------------------------------------------------------------
 
-// Each swaying instance's water at its foot, once a frame, when the host asks and the tunable is
-// on; else the frame names none and every pose is the wind's alone.
+namespace {
+
+WorldPos instance_origin(const gfx::InstanceDesc& placed) noexcept {
+  return WorldPos{
+      static_cast<f64>(placed.cell.x) * k_world_cell_m + static_cast<f64>(placed.rows[0].w),
+      static_cast<f64>(placed.cell.y) * k_world_cell_m + static_cast<f64>(placed.rows[1].w),
+      static_cast<f64>(placed.cell.z) * k_world_cell_m + static_cast<f64>(placed.rows[2].w)};
+}
+
+}  // namespace
+
+// Each swaying instance's water at its foot, asked once a tree: when the trees are loaded, when a
+// streamed tile adds some (only those), or when the host changes; kept otherwise, since nothing it
+// says moves until a live state does. Off, or no host: the frame names none and every pose is the
+// wind's alone. The trees' count and the questions are the frame's statistics, so a flight that
+// asked nothing says so.
 void GpuScene::flora_water_pose(FloraPoseFrame& pose, const FrameFlora& frame) {
   if (frame.water == nullptr || !flora_water_tunable()) return;
   const u32 n = flora_instances_.size();
-  // Sized when the trees' count changes (a load, a streamed world's tiles): never in a steady
-  // state.
-  if (flora_water_.size() != n) flora_water_.resize(n);
-  for (u32 i = 0; i < n; ++i) {
+  if (frame.water_user != flora_water_user_ || flora_water_.size() > n) {
+    flora_water_.clear();
+    flora_water_user_ = frame.water_user;
+  }
+  const u32 first = flora_water_.size();
+  if (first == 0) {  // every tree asked again: a load, or another host
+    flora_stats_.water_wet = 0;
+    flora_stats_.water_drawn = 0;
+  }
+  if (first < n) flora_water_.resize(n);  // only as trees are added, never in a steady state
+  for (u32 i = first; i < n; ++i) {
     const FloraInstance& fi = flora_instances_[i];
     const gfx::InstanceDesc& placed = instance_table_[fi.instance];
-    const WorldPos origin{
-        static_cast<f64>(placed.cell.x) * k_world_cell_m + static_cast<f64>(placed.rows[0].w),
-        static_cast<f64>(placed.cell.y) * k_world_cell_m + static_cast<f64>(placed.rows[1].w),
-        static_cast<f64>(placed.cell.z) * k_world_cell_m + static_cast<f64>(placed.rows[2].w)};
+    const WorldPos origin = instance_origin(placed);
     FloraWaterPoint point;
     if (!frame.water(frame.water_user, origin, point)) point.wet = false;
-    flora_water_at(point, placed.rows, fi.inverse, origin, pose.wind_to, flora_water_[i]);
+    // The drawn train where the tree stands in a body that draws one: the body is unrotated at its
+    // centre and level (water.md, "The mesh moves"), so its local (x, z) is the difference.
+    for (u32 t = 0; point.wet && t < flora_trains_.size(); ++t) {
+      const FloraDrawnTrain& train = flora_trains_[t];
+      const WorldPos body = instance_origin(instance_table_[train.instance]);
+      const Vec2 local{static_cast<f32>(origin.x - body.x), static_cast<f32>(origin.z - body.z)};
+      if (flora_drawn_wave(train, local, point)) break;
+    }
+    flora_water_at(point, placed.rows, fi.inverse, origin, flora_water_[i]);
+    flora_stats_.water_wet += flora_water_[i].wet ? 1u : 0u;
+    flora_stats_.water_drawn += point.wave_drawn ? 1u : 0u;
   }
+  const u32 asked = n - first;
+  flora_stats_.water_trees = n;
+  flora_stats_.water_trains = flora_trains_.size();
+  flora_stats_.water_asks += asked;
+  if (asked > flora_stats_.water_asks_max) flora_stats_.water_asks_max = asked;
+  ++flora_stats_.water_frames;
   pose.water = flora_water_.data();
 }
 

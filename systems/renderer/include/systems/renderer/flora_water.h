@@ -10,9 +10,16 @@
 // optional and the renderer is not), so the host hands it a question (`FrameFlora::water`, a
 // function pointer and its context): the water at a point, as `FloraWaterPoint` says. A host with a
 // water query answers it from the state where one runs and from the bodies and channels where none
-// does; the waves' near-bed motion is the closed form of linear wave theory over the depth the
-// answer gives (`flora_wave_orbit`). No question, or `renderer.flora.water` false (the default),
-// and nothing here runs: every pose is the bytes it was.
+// does: wet or dry, the level, the depth and the current. **The waves are the drawn ones**: where
+// a tree stands in a body whose shore train the GPU scene draws, its swell is that train as the
+// picture has it at the tree's place (`FloraDrawnTrain`): its height there, shoaled by linear
+// theory and broken at 0.78 of the depth (McCowan, the water's own breaker index), the way it
+// travels there and its phase from the arrival field the surface's crests stand by, so a branch
+// and the crest beside it move together. The near-bed motion under it is the closed form of linear
+// wave theory (`flora_wave_orbit`). **Asked once a tree**: none of this moves until a live state
+// does (W182's part 3), so a tree is asked when it is placed and kept; a frame asks only for the
+// trees added since the last. No question, or `renderer.flora.water` false (the default), and
+// nothing here runs: every pose is the bytes it was.
 //
 // **The load.** Drag is in proportion to the fluid's density times the speed squared (and past a
 // mean day's load, the speed to the species' streamlining exponent: `flora_storm_load`), so a
@@ -45,6 +52,10 @@
 
 #include <span>
 
+namespace engine::gfx {
+struct WaterSurface;
+}
+
 namespace engine::renderer {
 
 // 5 m/s (the mean day the compliance table is a lean at) times sqrt(rho_air / rho_water), with
@@ -55,8 +66,10 @@ inline constexpr f32 k_flora_water_ref_m_s = 0.17320508f;
 inline constexpr f64 k_flora_gravity_m_s2 = 9.80665;
 
 // What the host's water says at a point, in the world's frame: whether it is wet, the surface's
-// height, the depth to the bed, the current in the ground plane (x, z), and the waves there (a
-// height and a period; `wave_to` where they travel to, zero for the frame's wind direction). Dry
+// height, the depth to the bed, the current in the ground plane (x, z), and any waves the host
+// names there (a height, a period and `wave_to` where they travel to: zero, no wave). The GPU
+// scene puts its drawn train in the wave's fields (`wave_drawn`, the arrival in seconds) where a
+// tree stands in a body that draws one, over whatever the host named. Dry
 // is an answer: `wet` false and the rest ignored.
 struct FloraWaterPoint {
   bool wet = false;
@@ -66,7 +79,34 @@ struct FloraWaterPoint {
   f32 wave_height_m = 0.0f;
   f32 wave_period_s = 0.0f;
   Vec2 wave_to{};
+  bool wave_drawn = false;    // the wave is a drawn train's: its phase is its arrival's
+  f32 wave_arrival_s = 0.0f;  // the drawn train's arrival at the point, on the water's clock
 };
+
+// **A body's drawn train, kept for the trees** (`GpuScene`, at the load that builds its height
+// function): the body's instance, its depth map's grid, the train's offshore height and its
+// period on the water's clock, its deep-water direction, and four floats a texel of the field the
+// GPU draws from (`gfx::WaterSurface`; water_swash.h, `k_water_field_channels`): the signed depth,
+// the train's arrival, and the flux's `incident` and `kept` shares. 16 bytes a texel.
+struct FloraDrawnTrain {
+  u32 instance = 0;
+  Vec2 origin{};  // body-local (x, z) of texel (0, 0)'s centre
+  f32 texel_m = 0.0f;
+  u32 size = 0;
+  f32 height_m = 0.0f;
+  f32 period_s = 0.0f;
+  Vec2 direction{1.0f, 0.0f};
+  Vector<f32> texels;
+};
+// The train of a body whose height function `surface` and `field` are (the GPU scene's, in hand
+// at the load); `out.size` 0 when the body draws none.
+void flora_drawn_train(u32 instance, const gfx::WaterSurface& surface, std::span<const f32> field,
+                       FloraDrawnTrain& out);
+// The train at a body-local point (x, z): its height there (shoaled, broken at 0.78 d, times the
+// field's `incident` and `kept`), its period, the way it travels (the arrival's gradient; the
+// deep-water direction where that is flat) and its arrival, into `out`'s wave fields. False, and
+// `out` untouched, off the grid, on the bank or where the train has no height.
+bool flora_drawn_wave(const FloraDrawnTrain& train, Vec2 local, FloraWaterPoint& out) noexcept;
 
 // `renderer.flora.water`, read once a frame: false, the default, asks the host nothing and poses
 // every tree as before W182.
@@ -116,8 +156,9 @@ Vec3 flora_water_turn(const FloraWaterAt& water, Vec3 direction, f32 part_length
 
 // One instance's `FloraWaterAt` from the host's answer at its origin: `rows` the instance's 3x4
 // rows (mesh to world, translation in w), `inverse` its 3x3 inverted (world to mesh, rows),
-// `origin` its foot in the world, `wind_to` the frame's wind (x, z) for a wave that names no way.
+// `origin` its foot in the world. A drawn wave's phase is its arrival's, -omega times it; a wave a
+// host names, -k times the foot's distance along its way, which holds only over a level bed.
 void flora_water_at(const FloraWaterPoint& point, const Vec4 (&rows)[3], const Vec3 (&inverse)[3],
-                    WorldPos origin, Vec2 wind_to, FloraWaterAt& out) noexcept;
+                    WorldPos origin, FloraWaterAt& out) noexcept;
 
 }  // namespace engine::renderer

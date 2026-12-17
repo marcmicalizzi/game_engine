@@ -195,7 +195,8 @@ struct FrameFlora {
   // Whether the walker's feet are on the ground: a walker in the air lays no trail (W222).
   bool walker_grounded = true;
   // **The water at a point** (W182; flora_water.h): the host's question, asked at each swaying
-  // instance's foot once a frame with `renderer.flora.water` on. Null asks nothing.
+  // instance's foot once, when the tree is placed, with `renderer.flora.water` on. Null asks
+  // nothing.
   FloraWaterFn water = nullptr;
   const void* water_user = nullptr;
 };

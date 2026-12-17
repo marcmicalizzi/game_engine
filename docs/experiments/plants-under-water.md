@@ -49,7 +49,18 @@ times that share plus the wind's times the rest, so a part crossing the surface 
 the level and a dry part is the wind's to the bit. A uniform load is the engine's choice: the
 velocity profile over the depth and the part's width along its length are not modelled.
 
-**The waves.** The host gives a height H and a period T (an open body's swell today); the near-bed
+**The waves.** The wave a tree feels is the train its body draws (`FloraDrawnTrain`, read at the
+tree's foot from the field the GPU scene builds at the load): H is the train's offshore height
+shoaled by linear theory's coefficient to the depth there and **held at 0.78 of the depth**,
+McCowan's (1894) breaker index, the one the water's own train breaks by (water.md, "The mesh
+moves", which cites it; the 1894 paper is not read here), times what refraction and breaking upwind
+left of it (the field's `incident` and `kept`); T is the train's period on the water's clock; its
+way is the arrival field's gradient and its phase −ω times the arrival, so a crest the picture
+draws over a tree is the crest the tree feels, and two trees the crest reaches together swing
+together whatever their depths (a phase of −k x with k at each tree's own depth would scramble
+neighbours over hundreds of metres). Without the breaking hold the shallow limit (H / 2) √(g / h)
+grows without bound: a 0.9 m, 10 s swell over 0.3 m gives 2.6 m/s where a broken one gives 0.67
+(`flora_wave_orbit` holds any wave there). The near-bed
 orbital velocity is ω (H / 2) / sinh(k h), its excursion that over ω, with k from the dispersion
 relation by Newton's method in double (`flora_wave_orbit`). The velocity is taken **at the bed**
 for every part of the plant: for a plant short against the depth that is its own; for a tall one
@@ -58,25 +69,35 @@ The source gives two limits and no blend: a part short against the excursion (L 
 velocity, one long against it (L ≫ 1) the displacement, a quarter period later. The engine blends
 the two phases by L² / (1 + L²) and holds the wave's share of the angle to atan(A_w / l) at every
 L, the long blade's tip going as far as the water does; at L ≪ 1 that hold is near 90 degrees and
-the drag's angle and the bend cap rule.
+the drag's angle and the bend cap rule. The drag that bends a part is the flow across it, so the
+angle goes as the cross-flow share (the sine of the angle between the flow and the part's axis):
+nothing along the axis and no step as a wave swings the flow past it.
 
 **What a part's angle may reach.** The water's angle is the compliance times the load held at the
 frame's padding load (`FloraWind::max_load`), exactly as the wind's is, so a submerged part never
 leaves the spheres its instance is culled by. That hold is chosen by the **wind's** ceiling today
-(the padding ladder, renderer.md, "What a storm costs"): in a calm a stream's 2.3 is held at the
-calm rung's 2. The water's demand on the ladder is part 7 of the row's hand-over and a later
-row's.
+(the padding ladder, renderer.md, "What a storm costs"): in a calm a 0.37 m/s stream, whose load
+by the broadleaf law is (0.37 / 0.173)^1.1 = 2.3, is held at the calm rung's 2. The ladder does
+not yet climb for the water.
 
 ## What it costs, to be measured
 
-One question to the host a swaying instance a frame, with the tunable on: a body's bounding test
-and four texels, or a channel's index cell and its stretches (`water::WaterQuery::sample`), and the
-wave's Newton steps (twelve `tanh` in double). The forest staging poses 4,358 trees; the poser's
-own cost there is in [the forest's CPU](forest-cpu-2026-10-21.md). The sampling is on the frame's
-thread before the poser's pool, inside the span the flora statistics time, so engine-view's report
-counts it in `flora.pose_ms_mean`. Its cost is measured on a scene with water and trees beside it and
-on the forest staging, both sides with the tunable off and on, at native resolution with no
-upscaler, the machine's state quoted. Off, nothing is asked and nothing runs.
+**One question a tree, once.** Nothing the answer holds moves until the water has a live state,
+so a tree is asked when it is placed and its answer kept: a body's outline tests (and, for an
+open body past its map, a terrain sample), a channel's index cell, the drawn trains' texels, and
+the wave's Newton steps (twelve `tanh` in double). On the forest staging, 4,358 swaying trees,
+that is 4,358 questions in the first frame with the tunable on and none in a steady frame after
+it, by count; a streamed tile's trees are asked as it lands. A frame with water then costs the
+poser one blend a wet part (the poser's own cost there is in
+[the forest's CPU](forest-cpu-2026-10-21.md)). The kept trains are 16 bytes a texel of each
+body's depth map that draws one. The questions are on the frame's thread before the poser's pool,
+inside the span the flora statistics time, so engine-view's report counts them in
+`flora.pose_ms_mean`, and its `flora.water` block says how many were asked (the trees, the wet,
+those under a drawn train, the questions, the most in one frame), so a flight that asked nothing
+cannot pass for a cheap one. Measured on `content/test-scenes/willow-shallows` (twelve willows
+across a shore under a swell) and on the forest staging, both with the tunable off and on, at
+native resolution with no upscaler, the machine's state quoted. Off, nothing is asked and nothing
+runs.
 
 ## Not built
 
@@ -88,3 +109,11 @@ upscaler, the machine's state quoted. Off, nothing is asked and nothing runs.
   and the current's turbulence: a submerged part in a steady stream leans and does not flutter.
 - Buoyancy, and a plant's own submerged species with its blade's properties from the table above.
 - The water's demand on the padding ladder.
+- Water that moves during a session: a live state's flow and level, a swell set by hand or a
+  sky's track changing the train (the kept field is the load's), a tide.
+- A tree whose foot is dry and whose limbs hang over water (a bank's willow): only the foot is
+  asked, so its limbs stay the wind's.
+- engine-host's answer: its `render.*` sessions name no water question, so they draw every tree
+  dry.
+- The velocity's profile over the depth: a channel's speed is its surface speed, used for every
+  part, the bed's included.

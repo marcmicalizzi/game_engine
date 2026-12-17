@@ -637,6 +637,16 @@ JsonValue flora_summary(const renderer::GpuScene& scene) {
           JsonValue(f.posed_frames > 0 ? static_cast<f64>(f.pose_ns_sum) / frames / 1.0e6 : 0.0));
   out.set("pose_ms_max", JsonValue(static_cast<f64>(f.pose_ns_max) / 1.0e6));
   out.set("posed_frames", JsonValue(f.posed_frames));
+  // The trees' water (W182): what was asked, so a flight that asked nothing says so.
+  JsonValue water = JsonValue::object();
+  water.set("trees", JsonValue(static_cast<u64>(f.water_trees)));
+  water.set("wet", JsonValue(static_cast<u64>(f.water_wet)));
+  water.set("drawn", JsonValue(static_cast<u64>(f.water_drawn)));
+  water.set("trains", JsonValue(static_cast<u64>(f.water_trains)));
+  water.set("asks", JsonValue(f.water_asks));
+  water.set("asks_max", JsonValue(static_cast<u64>(f.water_asks_max)));
+  water.set("frames", JsonValue(f.water_frames));
+  out.set("water", std::move(water));
   return out;
 }
 
@@ -1554,8 +1564,9 @@ struct Wading {
     return true;
   }
   // **The trees' water** (W182; renderer/flora_water.h): the same query at a swaying tree's foot,
-  // and an open body's swell as the wave its plants feel (a channel's flow has none). The query's
-  // bodies are `bodies`, in order. Asked only with `renderer.flora.water` on.
+  // once a tree: wet or dry, the level, the depth and the current. The swell its plants feel is
+  // the train the GPU scene draws there, which it adds itself. Asked only with
+  // `renderer.flora.water` on.
   static bool flora(const void* self, WorldPos at, renderer::FloraWaterPoint& out) noexcept {
     const Wading& w = *static_cast<const Wading*>(self);
     water::WaterPoint p;
@@ -1564,11 +1575,7 @@ struct Wading {
     out.wet = p.wet;
     out.level = p.level;
     out.depth = p.depth;
-    out.current = p.velocity;
-    if (p.wet && p.source == 1 && p.index < w.bodies.size()) {
-      out.wave_height_m = w.bodies[p.index].swell_height_m;
-      out.wave_period_s = w.bodies[p.index].swell_period_s;
-    }
+    out.current = p.velocity;  // the waves are the GPU scene's drawn train, not asked here
     return true;
   }
   void attach(const renderer::SceneData& scene, view::Walker& walker) {
