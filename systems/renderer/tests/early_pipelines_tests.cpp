@@ -35,6 +35,7 @@
 #include <test_temp_dir.h>
 
 #include <cstring>
+#include <span>
 #include <string>
 #include <utility>
 
@@ -1406,9 +1407,28 @@ TEST_CASE("renderer: a sward's blades are the early compile's foliage when they 
   CHECK(read_declarations(files, ReflectRecords{}, {}, false, true).declared.foliage);
 }
 
+// A generator registered by the case alone that declares no roles (`takes_role` null), as the
+// rocks' does: its files may take any role of the pack (R396). Never built from.
+namespace {
+bool no_roles_hash(std::span<const u8>, u64& out, std::string&) {
+  out = 0;
+  return true;
+}
+bool no_roles_build(std::span<const u8>, const assets::MeshGeneratorInputs&,
+                    const geometry::ClusterLodOptions&, u32, geometry::ClusterFileData&,
+                    std::string& error) {
+  error = "the case's generator builds nothing";
+  return false;
+}
+const assets::MeshGeneratorDesc k_no_roles{
+    .name = "r396noroles", .source_hash = no_roles_hash, .build = no_roles_build};
+}  // namespace
+
 // R267, the meadow's way round: a world's placement of built containers (the meadow's sward
 // families) generates nothing, so the pack's stochastic role is not guessed to reach it; a
-// placement whose tiles hand meshes, or a generator's file the scene names, still is.
+// placement whose tiles hand meshes still is, and so is a generator's file whose generator does
+// not say which roles its files take (an unknown one, the rocks'). Since R396 a generator that
+// says (flora's `<species>/<part>`) is reached by those roles alone.
 TEST_CASE("renderer: the stochastic guess reaches generated meshes and not placed containers") {
   const test::TempDir tmp{"renderer_early_r267"};
   const std::string pack = stochastic_pack(tmp);
@@ -1429,6 +1449,15 @@ TEST_CASE("renderer: the stochastic guess reaches generated meshes and not place
   SceneDesc handed = placed;
   handed.recipes.push_back(MeshRecipe{"rocks/0.unknown.json", "{}"});
   CHECK(predict_resolve_variant(handed, resolved, gfx::Format::R8G8B8A8Unorm).stochastic);
+  // A generator this build carries that declares no roles (the rocks'): any, the guess as it was.
+  REQUIRE(assets::MeshGeneratorRegistry::global().add(k_no_roles));
+  SceneDesc silent = placed;
+  silent.recipes.push_back(MeshRecipe{"rocks/0.r396noroles.json", "{}"});
+  CHECK(predict_resolve_variant(silent, resolved, gfx::Format::R8G8B8A8Unorm).stochastic);
+  SceneDesc silent_named = hills();
+  silent_named.materials = pack;
+  silent_named.meshes.push_back(tmp.file("boulder.r396noroles.json"));
+  CHECK(predict_resolve_variant(silent_named, resolved, gfx::Format::R8G8B8A8Unorm).stochastic);
 #if ENGINE_RENDERER_TESTS_FLORA
   // R396: a flora file, named or handed, takes `<species>/<part>` roles alone
   // (`MeshGeneratorDesc::takes_role`), so the pack's rock never reaches it (wind-street's oaks)...
