@@ -325,3 +325,26 @@ water mesh_pin_tests.cpp 1  # b96-msvc-debug
 water outline_index_tests.cpp 1  # b96-msvc-debug
 water tileset_ground_tests.cpp 1  # b96-msvc-debug
 water wet_ground_scene_tests.cpp 1  # b96-msvc-debug
+# flora in three parts (G302, b97-s3): its whole run was 1,226 s of its 1,500 s timeout on a loaded
+# machine. Measured by tools/test-costs.ps1 from b97-s3's msvc-debug run of flora at G302's tip,
+# 2026-12-16 21:49 (the machine shared with other rows' builds, so upper bounds); size_table.cpp
+# unmeasured (under a second), dealt by name.
+flora impostor_tests.cpp 218  # b97-s3-msvc-debug
+flora sward_cover_tests.cpp 180  # b97-s3-msvc-debug
+flora species_tests.cpp 177  # b97-s3-msvc-debug
+flora sward_tests.cpp 174  # b97-s3-msvc-debug
+flora flora_tests.cpp 138  # b97-s3-msvc-debug
+flora allometry_tests.cpp 89  # b97-s3-msvc-debug
+flora growth_rules_tests.cpp 71  # b97-s3-msvc-debug
+flora maturity_tests.cpp 47  # b97-s3-msvc-debug
+flora shrub_far_form_tests.cpp 43  # b97-s3-msvc-debug
+flora sward_forms_tests.cpp 37  # b97-s3-msvc-debug
+flora skirt_tests.cpp 12  # b97-s3-msvc-debug
+flora determinism_tests.cpp 10  # b97-s3-msvc-debug
+flora shrub_growth_tests.cpp 9  # b97-s3-msvc-debug
+flora alpine_tests.cpp 5  # b97-s3-msvc-debug
+flora regeneration_tests.cpp 4  # b97-s3-msvc-debug
+flora roots_tests.cpp 4  # b97-s3-msvc-debug
+flora axis_taper_tests.cpp 3  # b97-s3-msvc-debug
+flora sward_exclusion_tests.cpp 1  # b97-s3-msvc-debug
+flora understory_tests.cpp 1  # b97-s3-msvc-debug
