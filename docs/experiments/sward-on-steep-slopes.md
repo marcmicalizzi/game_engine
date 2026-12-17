@@ -1,7 +1,8 @@
 # A sward on ground steeper than its tilt cap (G301)
 
 Roadmap G301, 2026-12-15; built and its cases run 2026-12-16 (batch 97), not yet measured: every
-number below is arithmetic on the geometry, and the frames and the capture are owed. What was seen
+number below is arithmetic on the geometry, and the frames are owed (the capture was looked at on
+2026-12-17: [the look](#the-look-2026-12-17)). What was seen
 ([sward-leaf-floor.md](sward-leaf-floor.md), the morning captures of the meadow's ground at three
 times its relief): the far bank's grass stands in rows of steps, at a 2.5 and a 5 mm floor alike.
 The sward's placement tips each patch to the ground's normal by at most `max_tilt_deg`, 15 degrees
@@ -170,10 +171,17 @@ every picture of one.
   shader's calls dropped 1,109 wrong); and `renderer: a lifted field patch draws the same ids
   culled and unculled (G301)` (`handoff_tests.cpp`), occlusion and cones on and off.
 
+## The look, 2026-12-17
+
+The far bank of the meadow's ground at three times its relief, batch 97's gated binary beside the
+one before it, at the walker's standing and crouched eyes: **the rows of steps are gone at both**,
+the grass stands upright out of the bank and follows its curve with no edge between patches. The
+pictures are kept in the local folder (`game_engine_local\coordinator\b97\morning\G301\`), never
+committed.
+
 ## The cost, to be measured
 
 The pool pass runs `field_lift` once a vertex of every field instance: one bit test where it is
 of uniform scale (every unlifted sward patch), some forty multiplies, a `field_fade` and two square roots where it is. The cull pads
 a lifted instance's spheres. The frame is measured by a pair on the meadow's ground at three times
-its relief (owner's settings, `--terrain-far 0`, offscreen), main's tip against this one's, and a
-capture at the walker's standing pose on the bank, looked at for steps.
+its relief (owner's settings, `--terrain-far 0`, offscreen), main's tip against this one's.

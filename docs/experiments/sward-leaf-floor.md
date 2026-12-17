@@ -281,6 +281,13 @@ wood melick 16.6, red fescue 31.7 and wavy hair-grass 16.6, 8 mm; ryegrass mown 
 and trodden 3.5 cm and the short bent 6.2 cm, 5 mm. The two nearest the step are the default
 recipe's ryegrass (11.5 cm, 8 mm) and bent (8.5 cm, 5 mm), neither of which the owner looked at.
 
+**The nine, drawn by the rule and looked at** (2026-12-17, the coordinator, batch 97's gated
+binary, no floor named, one standing pose each; kept in the local folder,
+`game_engine_local\coordinator\b97\morning\G302\`): each takes the floor the owner took, and the
+near field reads well on eight. Two faults, neither the floor's: the red fescue's near blades carry
+pale single pixels (roadmap G303), and the mown and the grazed turf turn past some 15 m into a
+tiled, striped field behind a visible line (roadmap G266).
+
 **G265's bounds, measured on turf at real density.** The cover from above stays within **0.03** of
 the species' own leaves and the drawn leaf area within 3 % (`sward floor: every profile's turf at
 real density keeps its leaf area and cover (G302)`), each profile on its dense recipe of the
