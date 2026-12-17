@@ -264,6 +264,7 @@ renderer exposure_tests.cpp 2  # b96-msvc-debug
 renderer fire_tests.cpp 2  # b96-msvc-debug
 renderer frame_pass_tests.cpp 2  # b96-msvc-debug
 renderer ground_motion_tests.cpp 2  # b96-msvc-debug
+renderer ground_parts_tests.cpp 1  # estimate, R384 2026-12-16: CPU only, a source read
 renderer overlay_tests.cpp 2  # b96-msvc-debug
 renderer reference_lamps_tests.cpp 2  # b96-msvc-debug
 renderer ruins_scene_tests.cpp 2  # b96-msvc-debug

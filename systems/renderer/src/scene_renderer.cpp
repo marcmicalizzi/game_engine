@@ -421,7 +421,8 @@ u32 resolve_diagnose_word(bool shadows) noexcept {
   // R316: the measurement form wherever the switch is on; its rays' terms do nothing untraced.
   const u32 sweep = resolve_sweep_tunable() ? gfx::k_resolve_diagnose_sweep : 0u;
   if (!shadows) return sweep;
-  return (resolve_diagnose_tunable() & gfx::k_resolve_diagnose_measure) |
+  const u32 measured = gfx::k_resolve_diagnose_measure | gfx::k_resolve_diagnose_ground_parts;
+  return (resolve_diagnose_tunable() & measured) |  // R384: the ground's parts as well
          (sun_pass_tunable() ? gfx::k_resolve_diagnose_sun_pass : 0u) | sweep |
          (water_reflect_lite_tunable() ? gfx::k_resolve_diagnose_water_reflect_lite : 0u);  // R325
 }
@@ -811,7 +812,8 @@ bool SceneRenderer::create(const gfx::Device& device, GpuScene& scene,
     ENGINE_LOG_INFO(log_renderer, "sun pass refused: this resolve traces no sun ray",
                     log::field("shadows", resolved.shadows), log::field("direct", resolved.direct));
   }
-  const u32 measured = gfx::k_resolve_diagnose_measure | gfx::k_resolve_diagnose_sweep;  // R316
+  const u32 measured = gfx::k_resolve_diagnose_measure | gfx::k_resolve_diagnose_sweep |  // R316
+                       gfx::k_resolve_diagnose_ground_parts;                            // R384
   if ((resolve_diagnose_ & measured) != 0u) {  // R283 M5: said once
     ENGINE_LOG_WARN(log_renderer, "resolve diagnostic word: a wrong picture by design",
                     log::field("word", resolve_diagnose_));

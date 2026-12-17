@@ -153,6 +153,9 @@ set(_renderer_tests tests/renderer_tests.cpp tests/reference_tests.cpp tests/str
                     tests/seat_scene_tests.cpp
                     # The sand's detail on the renderer's own ground, the waves.
                     tests/ground_detail_tests.cpp
+                    # R384: the layered ground's parts reach the resolve's word, and are compiled
+                    # into the measurement module alone.
+                    tests/ground_parts_tests.cpp
                     # The world's tiles on the CPU: the first fill, a tile's mesh and its seams,
                     # the set's keys, rebuilds and windows, from a tile source of the test's own.
                     tests/terrain_tiles_tests.cpp
