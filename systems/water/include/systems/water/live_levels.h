@@ -7,10 +7,11 @@
 // body is built at one level and a far body draws every cell. This is the rule that gives a DAG
 // of the body errors the state cannot break: every transition's error is the larger of the
 // builder's and the **span of heights the pool's water stage can stand a vertex at** over the
-// transition's sphere, read this frame from the state. A coarse cluster's surface interpolates original
-// vertices, each standing within that span, and so does the finest surface over the same ground,
-// so the two differ by no more than the span: a still lake's open water spans its level's
-// rounding and coarsens to the levels its shore allows, and a bank or a front keeps its cells.
+// transition's sphere, read this frame from the state. A coarse cluster's surface interpolates
+// original vertices, each standing within that span, and so does the finest surface over the
+// same ground, so the two differ by no more than the span: a still lake's open water spans its
+// level's rounding and coarsens to the levels its shore allows, and a bank or a front keeps its
+// cells.
 //
 // The rule is the CPU half, with no device: the per-cell range mirrors `live_water_vertex`
 // (domain/gfx/shaders/deform.slang) operation for operation, a min/max pyramid over the cells, a
@@ -106,15 +107,39 @@ f32 live_level_span(const LiveLevelPyramid& pyramid, const LiveLevelCover& cover
 f32 live_transition_error(const LiveLevelGrid& grid, const LiveLevelPyramid& pyramid, Vec4 sphere,
                           f32 built_error) noexcept;
 
+// One transition of a built table: its children, a run of `LiveLevelIndex::children`; the clusters
+// it made, a run of `LiveLevelIndex::made`; and the deepest child's level, which orders the runs.
+struct LiveLevelRun {
+  u32 first;
+  u32 end;
+  u32 made_first;
+  u32 made_end;
+  u32 depth;
+};
+
+// The transitions of a built table, found once where the table is built, so the fit a frame runs
+// allocates nothing. A transition is named by its bound's bits (sphere and error), which its
+// children carry as their parent and the clusters it made as their own. Two groups whose bounds
+// match to the bit share a run and both take the larger error: still in order, a little coarse.
+struct LiveLevelIndex {
+  u32 cluster_count = 0;      // the table it was built from
+  Vector<u32> children;       // clusters with a parent, by their parent bound's bits
+  Vector<u32> made;           // clusters above level 0, by their own bound's bits
+  Vector<LiveLevelRun> runs;  // one a transition, children first
+};
+
+// Builds `out` from a built table, replacing what it held.
+void build_live_level_index(std::span<const geometry::ClusterLodDesc> built, LiveLevelIndex& out);
+
 // The builder's table with every transition's error fitted to the state: each cluster's parent
 // error from its parent sphere, and its own error from its own sphere unless it is original
 // geometry (level 0, own error the builder's 0); then every transition, children first, is raised
 // to its children's own errors where the span left it under them, on both its sides. Spheres,
-// levels and groups are copied as they are.
-// `built` and `fitted` are the same length and may not overlap. A table built at one level
-// (`ClusterLodOptions::finest_only`) comes back the same bytes: every parent terminal, every own 0.
+// levels and groups are copied as they are. `index` is `built`'s (a table of another length is
+// left untouched); `built` and `fitted` are the same length and may not overlap. Allocates nothing.
+// A table built at one level (`ClusterLodOptions::finest_only`) comes back the same bytes: every
+// parent terminal, every own 0.
 void fit_live_levels(const LiveLevelGrid& grid, const LiveLevelPyramid& pyramid,
-                     std::span<const geometry::ClusterLodDesc> built,
+                     const LiveLevelIndex& index, std::span<const geometry::ClusterLodDesc> built,
                      std::span<geometry::ClusterLodDesc> fitted) noexcept;
-
 }  // namespace engine::water

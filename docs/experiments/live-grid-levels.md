@@ -37,11 +37,17 @@ the resolve and the total; from engine-view's summary line `visible_pairs_last`,
 table** is one row a distance: A, B and A less B for each field, from two pairs flown A B, A B,
 each flight three repeats, with one unmeasured warm flight before them.
 
-**The rule that reads it**: the fitted levels are built (the pass and its switch, below) when at
-480 m the body takes more than a twentieth of the pool's default budget (A less B of
-`deform_pool_used_bytes` over 0.4 MiB), or more than 0.05 ms of the frame's GPU total, both on the
-mean of the two pairs; otherwise the row is closed with the table, the CPU rule kept for when a
-world asks for more bodies. A twentieth, because the pool is the constraint the row was opened for:
+**The rule that reads it** reads what the pass would save, not what the finest level costs: the
+body's A less B at 480 m times **the share of its finest clusters the fitted levels drop there**,
+0.52 on this scene (the estimate under "The fitted form": 48 % stay fine, the annulus round the
+shore). The fitted levels are built (the pass and its switch, below) when that saving is more than
+a twentieth of the pool's default budget (0.52 × A less B of `deform_pool_used_bytes` over 0.4 MiB,
+so A less B over 0.77 MiB) or more than 0.05 ms of the frame's GPU total (A less B over 0.096 ms),
+both on the mean of the two pairs; otherwise the row is closed with the table, the CPU rule kept
+for when a world asks for more bodies. The share is an estimate until the pass's own case counts
+the cut on this scene's state. The finest clusters hold about the same vertices each and the pool
+holds a block a cluster, so the share of clusters is the share of the pool's bytes and, near
+enough, of the body's milliseconds; the coarse clusters that replace them are few. A twentieth, because the pool is the constraint the row was opened for:
 a world with twenty such bodies in view would fill it with nothing else deforming. 0.05 ms, because
 under that a pass of its own is not worth a frame's attention; the row's point is the pool, and the
 milliseconds are recorded for the page.

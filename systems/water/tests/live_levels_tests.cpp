@@ -285,6 +285,11 @@ TEST_CASE("live levels: a grid's DAG with its errors fitted stays a DAG under an
   };
   const State states[3] = {
       {"still", &bed, &still}, {"dam", &bed, &dam}, {"bowl", &bowl_bed, &bowl}};
+  const std::span<const geometry::ClusterLodDesc> built_table(built.lod.data(), built.lod.size());
+  LiveLevelIndex index;  // built once, where the table is, and read by every fit below
+  build_live_level_index(built_table, index);
+  REQUIRE(index.cluster_count == built.lod.size());
+  CHECK_FALSE(index.runs.empty());
   u32 triangles_at[3] = {0, 0, 0};
   for (u32 s = 0; s < 3; ++s) {
     INFO(std::string(states[s].name));
@@ -296,9 +301,13 @@ TEST_CASE("live levels: a grid's DAG with its errors fitted stays a DAG under an
                                                 fitted, &error),
                     error);
     REQUIRE(fitted.lod.size() == built.lod.size());
-    fit_live_levels(grid, pyramid,
-                    std::span<const geometry::ClusterLodDesc>(built.lod.data(), built.lod.size()),
+    fit_live_levels(grid, pyramid, index, built_table,
                     std::span<geometry::ClusterLodDesc>(fitted.lod.data(), fitted.lod.size()));
+    // One index serves every fit: a second fit from it is the same bytes.
+    std::vector<geometry::ClusterLodDesc> again(fitted.lod.size());
+    fit_live_levels(grid, pyramid, index, built_table, again);
+    CHECK(std::memcmp(again.data(), fitted.lod.data(),
+                      sizeof(geometry::ClusterLodDesc) * again.size()) == 0);
     // The geometry's own check: level 0 covers the mesh once, own <= parent everywhere, a cut
     // for every threshold, and the cut's triangles never grow with it.
     CHECK_MESSAGE(geometry::validate_cluster_lod(fitted, indices, &error), error);
@@ -359,9 +368,10 @@ TEST_CASE("live levels: a still lake keeps the builder's errors; one level is un
                                               built, &error),
                   error);
   std::vector<geometry::ClusterLodDesc> fitted(built.lod.size());
-  fit_live_levels(grid, pyramid,
-                  std::span<const geometry::ClusterLodDesc>(built.lod.data(), built.lod.size()),
-                  fitted);
+  const std::span<const geometry::ClusterLodDesc> built_table(built.lod.data(), built.lod.size());
+  LiveLevelIndex index;
+  build_live_level_index(built_table, index);
+  fit_live_levels(grid, pyramid, index, built_table, fitted);
   CHECK(std::memcmp(fitted.data(), built.lod.data(),
                     fitted.size() * sizeof(geometry::ClusterLodDesc)) == 0);
 
@@ -377,9 +387,12 @@ TEST_CASE("live levels: a still lake keeps the builder's errors; one level is un
   geometry::ClusterLodMesh finest;
   REQUIRE_MESSAGE(geometry::build_cluster_lod(positions, indices, one, finest, &error), error);
   std::vector<geometry::ClusterLodDesc> fitted_finest(finest.lod.size());
-  fit_live_levels(grid, pyramid,
-                  std::span<const geometry::ClusterLodDesc>(finest.lod.data(), finest.lod.size()),
-                  fitted_finest);
+  const std::span<const geometry::ClusterLodDesc> finest_table(finest.lod.data(),
+                                                              finest.lod.size());
+  LiveLevelIndex finest_index;
+  build_live_level_index(finest_table, finest_index);
+  CHECK(finest_index.runs.empty());  // every parent terminal: no transition
+  fit_live_levels(grid, pyramid, finest_index, finest_table, fitted_finest);
   CHECK(std::memcmp(fitted_finest.data(), finest.lod.data(),
                     fitted_finest.size() * sizeof(geometry::ClusterLodDesc)) == 0);
 }
@@ -409,9 +422,10 @@ TEST_CASE("live levels: a coarse cluster lies within its fitted error of the fin
   LiveLevelPyramid pyramid;
   REQUIRE_MESSAGE(build_live_level_pyramid(grid, bed, depth, pyramid, &error), error);
   std::vector<geometry::ClusterLodDesc> fitted(lod.lod.size());
-  fit_live_levels(grid, pyramid,
-                  std::span<const geometry::ClusterLodDesc>(lod.lod.data(), lod.lod.size()),
-                  fitted);
+  const std::span<const geometry::ClusterLodDesc> table(lod.lod.data(), lod.lod.size());
+  LiveLevelIndex index;
+  build_live_level_index(table, index);
+  fit_live_levels(grid, pyramid, index, table, fitted);
   // Over every triangle of every coarser cluster, at every cell centre (a finest vertex) its
   // footprint holds: the coarse surface, interpolated in f64 from its corners' levels, against the
   // finest vertex's level. The slack is the f32 span's rounding (half an ulp of 0.3 m, 1.5e-8 m)
