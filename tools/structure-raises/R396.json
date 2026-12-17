@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "R396",
+  "reason": "R396: the early compile's stochastic guess and the generator's declared roles, on renderer.md's early-compile paragraph",
+  "date": "2026-12-16",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/renderer.md": 379
+  }
+}
