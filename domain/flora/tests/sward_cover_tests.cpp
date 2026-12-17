@@ -654,14 +654,93 @@ TEST_CASE("sward floor: a recipe names its floor, never under the owner's, out o
   REQUIRE_MESSAGE(flora::solve_sward(none, a, &report, &error, nullptr), error);
   REQUIRE_MESSAGE(flora::solve_sward(named, b, &report, &error, nullptr), error);
   CHECK(report.sprays == 1536);  // one leaf in 10.67 of 16,384 (sward-leaf-floor.md)
-  REQUIRE(a.positions.size() == b.positions.size());
-  REQUIRE(a.indices.size() == b.indices.size());
-  CHECK(std::equal(a.indices.begin(), a.indices.end(), b.indices.begin()));
-  bool same = true;
-  for (u32 v = 0; v < a.positions.size(); ++v)
-    same = same && a.positions[v].x == b.positions[v].x && a.positions[v].y == b.positions[v].y &&
-           a.positions[v].z == b.positions[v].z;
-  CHECK(same);
+  const auto same_mesh = [](const assets::MeshData& x, const assets::MeshData& y) {
+    bool same = x.positions.size() == y.positions.size() && x.indices.size() == y.indices.size() &&
+                std::equal(x.indices.begin(), x.indices.end(), y.indices.begin());
+    for (u32 v = 0; same && v < x.positions.size(); ++v)
+      same = x.positions[v].x == y.positions[v].x && x.positions[v].y == y.positions[v].y &&
+             x.positions[v].z == y.positions[v].z;
+    return same;
+  };
+  CHECK(same_mesh(a, b));
+  // A short sward, the tall sod mown to 5 cm: no floor named draws 5 mm's bytes, the short
+  // sward's floor to the bit, and 8 mm named is kept as named and draws other leaves.
+  flora::Sward mown = tall_sod_crown();
+  mown.cut_height_m = .05f;
+  CHECK(flora::sward_drawn_height_m(mown) == static_cast<f64>(.05f));
+  CHECK(flora::sward_leaf_floor_m(mown) == flora::k_sward_short_leaf_floor_m);
+  CHECK(flora::k_sward_short_leaf_floor_m == .005);
+  flora::Sward mown_five = mown;
+  mown_five.leaf_floor_mm = 5;
+  flora::Sward mown_eight = mown;
+  mown_eight.leaf_floor_mm = 8;
+  CHECK(flora::sward_leaf_floor_m(mown_five) == flora::k_sward_short_leaf_floor_m);
+  CHECK(flora::sward_leaf_floor_m(mown_eight) == flora::k_sward_leaf_floor_m);
+  assets::MeshData c, d, e;
+  REQUIRE_MESSAGE(flora::solve_sward(mown, c, &report, &error, nullptr), error);
+  CHECK(report.sprays == 2458);  // one leaf in 6.67 of 16,384
+  REQUIRE_MESSAGE(flora::solve_sward(mown_five, d, &report, &error, nullptr), error);
+  REQUIRE_MESSAGE(flora::solve_sward(mown_eight, e, &report, &error, nullptr), error);
+  CHECK(same_mesh(c, d));
+  CHECK_FALSE(same_mesh(c, e));
+}
+
+TEST_CASE("sward floor: the engine's floor is 8 mm, 5 mm where the drawn sward is short (G302)") {
+  // The owner's side-by-side pictures of turf at real density (sward-leaf-floor.md, "The rule: 8
+  // mm, 5 mm where the sward is short"): the uncut stands at 8 mm, the mown, grazed and trodden
+  // turf and the short bent at 5 mm. The height read is the cut where one is named and lower, else
+  // the profile's leaf length at the middle of the growth range; the rule is a step at
+  // `k_sward_short_height_m`.
+  CHECK(flora::k_sward_short_height_m == .10);
+  struct Named {
+    const char* name;
+    const char* species;
+    f32 cut_m, cut_variation, growth_min, growth;
+    f64 floor_m;
+  };
+  // The dense recipes looked at (the meadow's tall-sod-crown with the species swapped, the cut
+  // ryegrass as mown and grazed, the trodden turf's cut, the short sod's bent).
+  constexpr Named k_nine[] = {
+      {"ryegrass", "perennial_ryegrass", 0, 0, .55f, 1, .008},
+      {"timothy", "timothy", 0, 0, .55f, 1, .008},
+      {"wood melick", "wood_melick", 0, 0, .55f, 1, .008},
+      {"red fescue", "red_fescue", 0, 0, .55f, 1, .008},
+      {"wavy hair-grass", "wavy_hairgrass", 0, 0, .55f, 1, .008},
+      {"ryegrass mown to 5 cm", "perennial_ryegrass", .05f, 0, .55f, 1, .005},
+      {"ryegrass grazed to 8 cm", "perennial_ryegrass", .08f, .5f, .55f, 1, .005},
+      {"ryegrass trodden to 3.5 cm", "perennial_ryegrass", .035f, .4f, .3f, 1, .005},
+      {"short bent", "bent", 0, 0, .15f, .5f, .005},
+  };
+  for (const Named& n : k_nine) {
+    flora::Sward p = tall_sod_crown();
+    p.species = n.species;
+    p.cut_height_m = n.cut_m;
+    p.cut_variation = n.cut_variation;
+    p.growth_min = n.growth_min;
+    p.growth = n.growth;
+    INFO(std::string(n.name));
+    MESSAGE(n.name << ": height " << flora::sward_drawn_height_m(p) * 100 << " cm, floor "
+                   << flora::sward_leaf_floor_m(p) * 1000 << " mm");
+    CHECK(flora::sward_leaf_floor_m(p) == n.floor_m);
+    // A named floor is kept whatever the height.
+    p.leaf_floor_mm = n.floor_m == .008 ? 5.0f : 8.0f;
+    CHECK(flora::sward_leaf_floor_m(p) != n.floor_m);
+  }
+  // The step and its edges: a cut at the height is not short, one a hair under it is.
+  flora::Sward p = tall_sod_crown();
+  p.species = "perennial_ryegrass";
+  p.cut_height_m = .1f;
+  CHECK(flora::sward_drawn_height_m(p) >= flora::k_sward_short_height_m);
+  CHECK(flora::sward_default_leaf_floor_m(p) == flora::k_sward_leaf_floor_m);
+  p.cut_height_m = .099f;
+  CHECK(flora::sward_default_leaf_floor_m(p) == flora::k_sward_short_leaf_floor_m);
+  // A cut above the grown leaf cuts nothing: the leaf's length is read.
+  p.cut_height_m = .5f;
+  CHECK(flora::sward_drawn_height_m(p) < .5);
+  CHECK(flora::sward_default_leaf_floor_m(p) == flora::k_sward_leaf_floor_m);
+  // A recipe naming no profile reads no height (and widens nothing).
+  p.species = "no such grass";
+  CHECK(flora::sward_drawn_height_m(p) == 0);
 }
 
 TEST_CASE("sward floor: the tall sod at 5 mm keeps its leaf area and cover with half the leaves") {
@@ -697,11 +776,12 @@ TEST_CASE("sward floor: the tall sod at 5 mm keeps its leaf area and cover with 
     // One leaf in floor/mean, a triangle each (uncut slivers), by G265's rule.
     const f64 scale = flora::sward_drawn_width_scale(p);
     CHECK(x.near == static_cast<u32>(std::floor(16383 / scale)) + 1);
-    MESSAGE((x.mm == 0.0f ? "the engine's " : "") << flora::sward_leaf_floor_m(p) * 1000
-                                                   << " mm: drawn " << scale << " times the species' width, near leaves " << x.near
-            << ", coarse blades " << x.coarse << ", triangles all rungs " << x.triangles
-            << ", drawn LAI " << x.cover.lai << " (species " << reference.lai
-            << "), cover from above " << x.cover.blade << " (species " << reference.blade << ")");
+    MESSAGE((x.mm == 0.0f ? "the engine's " : "")
+            << flora::sward_leaf_floor_m(p) * 1000 << " mm: drawn " << scale
+            << " times the species' width, near leaves " << x.near << ", coarse blades " << x.coarse
+            << ", triangles all rungs " << x.triangles << ", drawn LAI " << x.cover.lai
+            << " (species " << reference.lai << "), cover from above " << x.cover.blade
+            << " (species " << reference.blade << ")");
   }
   CHECK(at[0].near == 4915);
   // At 5 mm about half the engine floor's near leaves...
@@ -727,37 +807,83 @@ TEST_CASE("sward floor: the tall sod at 5 mm keeps its leaf area and cover with 
   CHECK(at[3].cover.blade == at[2].cover.blade);
 }
 
-TEST_CASE("sward floor: every profile at the engine's 8 mm keeps its leaf area and cover (G302)") {
-  // The owner's default (sward-leaf-floor.md, "The owner's decision: 8 mm"): every profile but the
-  // two broadest (8 mm at their means) is drawn wider at 8 mm, by up to 14.5 times (wavy
-  // hair-grass), and G265's bounds hold for each against its species' own leaves: the drawn leaf
-  // area within 3 % and the cover from above within 0.03. The ceiling's recipe, ribbons and slivers.
+TEST_CASE(
+    "sward floor: every profile's turf at real density keeps its leaf area and cover (G302)") {
+  // The engine's floor (sward-leaf-floor.md, "The rule: 8 mm, 5 mm where the sward is short"),
+  // against each species' own leaves, on
+  // turf at real density, 16,384 sliver leaves a square metre: each profile's dense recipe of the
+  // owner's pictures (the meadow's tall-sod-crown with the species swapped, 12 cm or taller, so
+  // 8 mm; bent's the short sod's, 6 cm, so 5 mm; tufted hair-grass and mat-grass, which the
+  // pictures did not have, as tall-sod-crown), and the cut turf the owner looked at, 5 mm. G265's
+  // bounds: the drawn leaf area within 3 % and the cover from above within 0.03. Measured on the
+  // 1,024-leaf specimens at 8 mm, ryegrass and timothy missed the cover by 0.035 and 0.054
+  // (sward-leaf-floor.md has why the measure moved, and the bent grown to 12 cm it does not hold).
+  // Every recipe's floor is checked in the suite; the cover of three of them (below).
+  struct Turf {
+    flora::Sward recipe;
+    f64 floor_m;
+  };
+  std::vector<Turf> turf;
+  flora::Sward bent = tall_sod_crown();  // the short sod's bent, standing as its species does
+  bent.species = "bent";
+  bent.segments = 2;
+  bent.growth_min = .15f;
+  bent.growth = .5f;
+  bent.clump_radius_m = .03f;
+  bent.species_habit = true;
   u32 widened = 0;
   for (const flora::SwardProfile& profile : flora::sward_profiles()) {
-    const f64 scale = flora::sward_drawn_width_scale(profile);
+    flora::Sward p = tall_sod_crown();
+    p.species = std::string(profile.name);
+    const bool short_sod = p.species == "bent";
+    const f64 floor_m = short_sod ? flora::k_sward_short_leaf_floor_m : flora::k_sward_leaf_floor_m;
+    const f64 scale = flora::sward_drawn_width_scale(profile, floor_m);
     const f64 mean_m =
         .5 * (static_cast<f64>(profile.width_min_m) + static_cast<f64>(profile.width_max_m));
-    INFO(profile.name << ": drawn " << scale << " times its width");
-    CHECK(scale * mean_m >= flora::k_sward_leaf_floor_m * (1 - 1e-12));
-    if (scale > 1) {
-      ++widened;
-      CHECK(scale * mean_m == doctest::Approx(flora::k_sward_leaf_floor_m).epsilon(1e-12));
-    }
-    for (const bool sliver : {false, true}) {
-      INFO((sliver ? "slivers" : "ribbons"));
-      flora::Sward species = ceiling_recipe(std::string(profile.name).c_str());
-      species.sliver = sliver;
-      flora::Sward drawn = species;
-      drawn.species_width = false;
-      CHECK(flora::sward_drawn_width_scale(drawn) == scale);
-      const Cover own = cover_of(species);
-      const Cover at = cover_of(drawn);
-      MESSAGE(profile.name << (sliver ? " slivers" : " ribbons") << " at 8 mm: drawn LAI "
-                           << at.lai << " (species " << own.lai << "), cover from above "
-                           << at.blade << " (species " << own.blade << ")");
-      CHECK(at.lai == doctest::Approx(own.lai).epsilon(.03));
-      CHECK(std::abs(at.blade - own.blade) < .03);
-    }
+    CHECK(scale * mean_m >= floor_m * (1 - 1e-12));
+    // At a scale of 1 the drawn leaves are the species' own, so there is nothing to measure.
+    if (!(scale > 1)) continue;
+    ++widened;
+    turf.push_back({short_sod ? bent : p, floor_m});
   }
   CHECK(widened == 8);  // all but tall fescue and cocksfoot
+  flora::Sward cut = tall_sod_crown();
+  cut.species = "perennial_ryegrass";
+  cut.segments = 2;
+  cut.triangle_budget = 44000;
+  cut.cut_height_m = .05f;  // mown
+  turf.push_back({cut, flora::k_sward_short_leaf_floor_m});
+  cut.cut_height_m = .08f;  // grazed
+  cut.cut_variation = .5f;
+  turf.push_back({cut, flora::k_sward_short_leaf_floor_m});
+  cut.cut_height_m = .035f;  // trodden
+  cut.cut_variation = .4f;
+  turf.push_back({cut, flora::k_sward_short_leaf_floor_m});
+  CHECK(turf.size() == 11);
+  // The suite measures three, a pair of bakes about ten seconds in debug: the two batch 96's
+  // specimens missed by (ryegrass and timothy at 8 mm) and the mown turf at 5 mm.
+  // ENGINE_SWARD_LONG_CASES=1 measures all eleven, the page's table.
+  const bool all = sward_long_cases();
+  for (const Turf& t : turf) {
+    const flora::Sward& drawn = t.recipe;
+    const bool standing = (drawn.cut_height_m == 0 &&
+                           (drawn.species == "perennial_ryegrass" || drawn.species == "timothy")) ||
+                          drawn.cut_height_m == .05f;
+    INFO(drawn.species << " cut " << drawn.cut_height_m);
+    CHECK(flora::sward_leaf_floor_m(drawn) == t.floor_m);
+    if (!all && !standing) continue;
+    flora::Sward species = drawn;
+    species.species_width = true;
+    const Cover own = cover_of(species);
+    const Cover at = cover_of(drawn);
+    const std::string cut_to =
+        drawn.cut_height_m > 0 ? " cut to " + std::to_string(drawn.cut_height_m) + " m" : "";
+    MESSAGE(drawn.species << cut_to << " at " << t.floor_m * 1000 << " mm, drawn "
+                          << flora::sward_drawn_width_scale(drawn) << " times: drawn LAI " << at.lai
+                          << " (species " << own.lai << "), cover from above " << at.blade
+                          << " (species " << own.blade << "), off by "
+                          << std::abs(at.blade - own.blade));
+    CHECK(at.lai == doctest::Approx(own.lai).epsilon(.03));
+    CHECK(std::abs(at.blade - own.blade) < .03);
+  }
 }

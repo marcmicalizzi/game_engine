@@ -32,13 +32,17 @@ to compare. `tall-sod-crown` (G256) is the same stand with one coarse sliver a c
 crown, each leaf standing on its sheath at its species' angle (`species_habit`,
 [the reading](../../../docs/experiments/grass-kinds.md#a-shoot-that-stands-as-its-species-does-g261)).
 Since G265 a recipe draws its near leaves no finer than a floor, as fewer, wider leaves at the
-same leaf area; since G302 the engine's floor is 8 mm, the owner's default, so every recipe here
-but the tall fescue and cocksfoot ones (`dense`, `dense-low`, `tall`, `tall_fescue`, `cocksfoot`,
-`clumps`) draws wider leaves than its species'. Add `"leaf_floor_mm": 5` to a recipe for the
-owner's floor for very fine grass, `2.5` for G265's (the default before G302), or
-`"species_width": true` to cook its species' own widths beside it
+same leaf area; since G302 the engine's floor is the owner's default: 8 mm, or 5 mm where the
+sward is short, its height under 10 cm (its `cut_height_m` where it names one, else its species'
+leaf length at the middle of its growth range). So `mown`, `grazed`, `trodden`, `short-sod`,
+`short-sod-habit` and the quarter-grown `bent` and `red_fescue` draw 5 mm and the rest 8 mm, and
+every recipe here but the tall fescue and cocksfoot ones (`dense`, `dense-low`, `tall`,
+`tall_fescue`, `cocksfoot`, `clumps`) draws wider leaves than its species'. A recipe that names
+`"leaf_floor_mm"` keeps it: `5` or `8` for the other of the two, `2.5` for G265's (the default
+before G302), or `"species_width": true` to cook its species' own widths beside it
 ([the floor](../../../docs/experiments/grass-kinds.md#8-a-near-blade-no-finer-than-the-eye-can-hold-g265),
-[the recipe's floor and the decision](../../../docs/experiments/sward-leaf-floor.md#the-owners-decision-8-mm)).
+[the recipe's floor and the decision](../../../docs/experiments/sward-leaf-floor.md#the-owners-decision-8-mm),
+[the rule and its table](../../../docs/experiments/sward-leaf-floor.md#the-rule-8-mm-5-mm-where-the-sward-is-short)).
 
 ## Dense cover and managed grass candidates
 

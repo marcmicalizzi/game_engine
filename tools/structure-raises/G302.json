@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G302",
+  "reason": "G302: the engine's sward leaf floor is a rule of the recipe (8 mm, 5 mm under 10 cm), described where the floor is; the detail is on the experiment page",
+  "date": "2026-12-16",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/flora.md": 566
+  }
+}

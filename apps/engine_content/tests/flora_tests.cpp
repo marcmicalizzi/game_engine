@@ -367,11 +367,13 @@ bool same_sections(const std::vector<SectionHash>& a, const std::vector<SectionH
 }
 }  // namespace
 
-// G302 (docs/experiments/sward-leaf-floor.md, "The owner's decision: 8 mm"): the engine's near-leaf
-// floor is 8 mm, so a recipe that names no floor cooks the bytes one naming 8 mm cooks, and one
-// naming G265's 2.5 mm, the least a recipe may name, cooks the bytes the engine's floor cooked
-// before G302. Red fescue (0.75 mm at its mean) is widened at either floor, 3.33 and 10.67 times.
-TEST_CASE("engine-content flora: a sward naming no floor cooks 8 mm's bytes, 2.5 mm the old (G302)") {
+// G302 (docs/experiments/sward-leaf-floor.md, "The rule: 8 mm, 5 mm where the sward is short"):
+// the engine's near-leaf floor is 8 mm, or 5 mm for a sward under 10 cm, so a recipe that names no
+// floor cooks the bytes one naming the floor the rule chose cooks, and one naming G265's 2.5 mm,
+// the least a recipe may name, cooks the bytes the engine's floor cooked before G302. Red fescue
+// (0.75 mm at its mean, grown to 21.5 cm here) is widened at every floor, 3.33, 6.67 and 10.67
+// times; mown to 5 cm it is short.
+TEST_CASE("engine-content flora: a sward naming no floor cooks the rule's bytes, 2.5 mm the old") {
   const test::TempDir tmp("engine_content_sward_floor");
   REQUIRE(tmp.ok());
   const auto recipe = [](const char* floor) {
@@ -386,6 +388,18 @@ TEST_CASE("engine-content flora: a sward naming no floor cooks 8 mm's bytes, 2.5
                                                 << section_table(none) << "8 mm:\n"
                                                 << section_table(eight));
   CHECK_FALSE(same_sections(none, least));
+  // The mown ones with the cook's coverage fit off, which is most of a cook's time and decides
+  // nothing the floor does.
+  const auto mown =
+      cooked_sections(tmp, "mown", recipe(R"(,"fit_lods":false,"cut_height_m":0.05)"));
+  const auto mown_five = cooked_sections(
+      tmp, "mown_five", recipe(R"(,"fit_lods":false,"cut_height_m":0.05,"leaf_floor_mm":5)"));
+  const auto mown_eight = cooked_sections(
+      tmp, "mown_eight", recipe(R"(,"fit_lods":false,"cut_height_m":0.05,"leaf_floor_mm":8)"));
+  CHECK_MESSAGE(same_sections(mown, mown_five), "mown, no floor:\n"
+                                                    << section_table(mown) << "5 mm:\n"
+                                                    << section_table(mown_five));
+  CHECK_FALSE(same_sections(mown, mown_eight));
   // The recipe that names no floor, cooked by batch 95's gated engine-content (main 08f994c3a,
   // the engine's floor 2.5 mm) on 2026-12-15 and read by its `info`: every section but 14, 15
   // and 34 (<L>\coordinator\b96\G302\scripts\before.ps1, outside the repository).

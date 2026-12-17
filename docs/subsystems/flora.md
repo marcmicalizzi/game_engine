@@ -199,15 +199,14 @@ draws the species' own width as a reference
 **A recipe names its own floor (G298)**: `leaf_floor_mm`, 2.5 to 16 mm, 0 (left out of the key)
 for the engine's; under 2.5 (`k_sward_leaf_floor_min_mm`) is refused, and so is a floor beside
 `species_width` ([the recipe's floor](../experiments/sward-leaf-floor.md)).
-**The engine's floor is 8 mm (G302, `k_sward_version` 11)**, the owner's default after walking 2.5,
-5 and 8 mm ([the decision](../experiments/sward-leaf-floor.md#the-owners-decision-8-mm)): a recipe
-that names none cooks the bytes one naming 8 cooks, and G265's 2.5 mm, now the least a recipe names,
-cooks what the engine's floor cooked before. At 8 mm every profile but tall fescue and cocksfoot
-(8 mm at their means) is widened, so the kinds differ by length, stance, density and colour, and
-5 mm is the floor a recipe names for very fine grass.
+**The engine's floor is 8 mm, 5 mm where the sward is short (G302, `k_sward_version` 11)**
+([the rule](../experiments/sward-leaf-floor.md#the-rule-8-mm-5-mm-where-the-sward-is-short)): a
+recipe naming no floor draws to `sward_default_leaf_floor_m`, 5 mm where `sward_drawn_height_m`
+(its lower cut, else its leaf at mid-growth) is under 10 cm, else 8 mm. A floor named is kept; no
+floor named cooks the bytes of naming the rule's, and 2.5 mm named the old default's.
 The 2400/m² default budget still counts every emitted level and refuses an insufficient cap.
-Uncut default patches cost 1280 near + 768 coarse + at most 96 card triangles at G265's 2.5 mm
-(the default ryegrass unwidened); at the engine's 8 mm it draws one leaf in two. Dense candidate
+Uncut default patches cost 1280 near + 768 coarse + at most 96 card triangles at 2.5 mm; at the
+engine's 8 mm the default ryegrass draws one leaf in two. Dense candidate
 recipes explicitly request a larger cap; no default quality tier silently spends that budget.
 [Meadow recipes](../../content/test-scenes/meadow/README.md) cover dense/tall, sparse crowns,
 mown, grazed and authored worn areas. `tools/sward-showcase.ps1` cooks their small isolated stands

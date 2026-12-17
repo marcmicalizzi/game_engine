@@ -866,9 +866,11 @@ struct Sward @version(8) @additive(5, 6, 7, 8) {
   /// is drawn as fewer, wider leaves at the same leaf area (grass-kinds.md, "A near blade no finer
   /// than the eye can hold (G265)"). Left out of the key when off.
   species_width: bool = false @since(7)
-  /// G298: the near leaf's floor this recipe draws to, millimetres: 0 for the engine's
-  /// (`k_sward_leaf_floor_m`, 8 since G302, the owner's default), or 2.5..16; 5 is the owner's
-  /// floor for very fine grass. G265's rule at this floor: a profile whose mean width is under it
+  /// G298: the near leaf's floor this recipe draws to, millimetres: 0 for the engine's, or
+  /// 2.5..16, kept as named. The engine's (G302, the owner's default, `sward_default_leaf_floor_m`)
+  /// is 8, or 5 where the sward is short: its height under 10 cm (`k_sward_short_height_m`), the
+  /// height being `cut_height_m` where named and lower, else the profile's leaf length at the
+  /// middle of growth_min..growth. G265's rule at this floor: a profile whose mean width is under it
   /// draws one leaf in floor/mean at that many times its width, the leaf area and the cover from
   /// above held. Under 2.5 (`k_sward_leaf_floor_min_mm`, the owner's finest) is refused
   /// (`species_width` is the reference), and so is a floor with `species_width`. Left out of the

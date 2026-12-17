@@ -50,8 +50,8 @@ TEST_CASE("sward: source dimensions, finite cell bounds, budget and parentless m
     CHECK(report.triangles <= 2400);
     // G265: a profile finer than the near leaf's floor draws one leaf in its scale, the first and
     // then the first past each multiple, at its range times the scale; the others all 256 as
-    // measured.
-    const f64 scale = flora::sward_drawn_width_scale(profile);
+    // measured. G302: the floor is the recipe's (bent's default recipe is short, so 5 mm).
+    const f64 scale = flora::sward_drawn_width_scale(p);
     CHECK(report.sprays == (scale > 1 ? static_cast<u32>(std::floor(255 / scale)) + 1 : 256u));
     REQUIRE(levels.levels.size() == 2);
     REQUIRE(attrs.size() == mesh.positions.size());
@@ -227,8 +227,9 @@ TEST_CASE("sward: section 41 survives container roundtrip in cluster vertex orde
                     data.sward_vertices.size() * sizeof(geometry::ClusterFileSwardVertex)) == 0);
   const u64 pin = hash_bytes(data.sward_vertices.data(), data.sward_vertices.size() * 4);
   // G302: the default patch (perennial ryegrass, 4 mm at its mean) is drawn at the engine's 8 mm
-  // floor since G302, one leaf in two at twice the width, and the same bytes as 8 mm named; at G265's
-  // 2.5 mm, named, it draws the bytes the engine's floor drew before (ryegrass was not widened).
+  // floor since G302, one leaf in two at twice the width, and the same bytes as 8 mm named; at
+  // G265's 2.5 mm, named, it draws the bytes the engine's floor drew before (ryegrass was not
+  // widened).
   const auto pin_at = [&](f32 mm) {
     flora::FloraFile at = file;
     at.sward.leaf_floor_mm = mm;
