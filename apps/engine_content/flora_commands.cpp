@@ -152,7 +152,6 @@ bool sward_assets(const flora::FloraFile& file, const geometry::ClusterFileData&
                                      static_cast<f64>(report.leaf_area_index), floor_parts, pixels,
                                      ground, &error))
     return false;
-  const auto* profile = flora::sward_profile(file.sward.species);
   for (const auto& item : {std::pair{"ground-colour.png", &ground.colour},
                            std::pair{"ground-normal.png", &ground.normal}}) {
     if (image::write_png(path(item.first), pixels, pixels, 4, *item.second) != io::Status::Ok) {
@@ -216,7 +215,8 @@ bool sward_assets(const flora::FloraFile& file, const geometry::ClusterFileData&
   provenance.set("foliage_px", JsonValue(static_cast<f64>(cut.foliage_px)));
   provenance.set("form_policy",
                  JsonValue("authored clump cards only; transition acceptance pending"));
-  provenance.set("ground_height_scale_m", JsonValue(static_cast<f64>(profile->length_max_m)));
+  // G238: the longest kind's leaf, which the ground's height image is scaled to.
+  provenance.set("ground_height_scale_m", JsonValue(flora::sward_height_scale_m(file.sward)));
   // G141: what the ground was composed over, and its two colours (flora.md, "Near and far").
   JsonValue under = JsonValue::object();
   under.set("form", JsonValue(std::string(form_names[static_cast<u32>(floor_form)])));

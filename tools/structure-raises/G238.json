@@ -1,0 +1,12 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G238",
+  "reason": "G238: five lawn profiles and a seed mix, grounded on grass-kinds.md section 9 and described on flora.md",
+  "date": "2026-12-16",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/subsystems/flora.md": 1062,
+    "page:docs/experiments/README.md": 25,
+    "page:docs/experiments/grass-kinds.md": 8678
+  }
+}

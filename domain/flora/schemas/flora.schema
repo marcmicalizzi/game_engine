@@ -782,11 +782,22 @@ struct Tree @version(3) {
   impostor_px: u32 = 256
 }
 
+/// G238: one kind of a sward's seed mix beside its lead `species`, and its share of the patch's
+/// shoots (docs/experiments/grass-kinds.md, "A lawn of several kinds (G238)").
+struct SwardShare {
+  /// A profile's name, as `Sward.species` takes it; not the lead's, and named once in a mix.
+  species: string = ""
+  /// The kind's share of the patch's crowns, and so of its shoots (its tillers, not its seed's
+  /// weight on a label), 0.01..0.99.
+  share: f32 = 0.0
+}
+
 /// Grass ground cover (G90, docs/experiments/grass-sward.md). Dimensions come from the named
 /// species profile; budget controls sampled blades, never silently enlarges their near width.
-struct Sward @version(8) @additive(5, 6, 7, 8) {
+struct Sward @version(9) @additive(5, 6, 7, 8, 9) {
   /// tall_fescue, perennial_ryegrass, timothy, cocksfoot, wood_melick, wavy_hairgrass, bent, red_fescue,
-  /// tufted_hairgrass, mat_grass (G137).
+  /// tufted_hairgrass, mat_grass (G137); kentucky_bluegrass, creeping_bentgrass, chewings_fescue,
+  /// hard_fescue, annual_bluegrass (G238, a lawn's).
   species: string = "perennial_ryegrass"
   /// Independent family seed. Variant uses a separate stream, 0..15.
   seed: u64 = 1
@@ -876,6 +887,14 @@ struct Sward @version(8) @additive(5, 6, 7, 8) {
   /// (`species_width` is the reference), and so is a floor with `species_width`. Left out of the
   /// key at 0 (docs/experiments/sward-leaf-floor.md).
   leaf_floor_mm: f32 = 0.0 @unit(mm) @since(8)
+  /// G238, a seed mix: up to three kinds beside `species`, each with its share of the patch's
+  /// crowns; `species` takes what they leave (at least 0.01) and still sets the patch's height for
+  /// the floor's rule. A crown is one kind; each kind draws its own profile's leaves at its own
+  /// width against the floor, and the levels' errors are the widest and longest kind's. A sod's
+  /// only (refused with tussock_spacing_m). Empty, which every recipe before G238 is: the patch
+  /// it drew, and left out of the key (docs/experiments/grass-kinds.md, "A lawn of several kinds
+  /// (G238)").
+  mix: SwardShare[] = [] @since(9)
 }
 
 

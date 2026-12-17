@@ -835,7 +835,10 @@ TEST_CASE(
   for (const flora::SwardProfile& profile : flora::sward_profiles()) {
     flora::Sward p = tall_sod_crown();
     p.species = std::string(profile.name);
-    const bool short_sod = p.species == "bent";
+    // Bent is drawn by its own short recipe; G238's two short lawn kinds (creeping bentgrass at
+    // 8.2 cm and annual bluegrass at 8.0 cm in this recipe) fall under the rule's 10 cm as well.
+    const flora::Sward& recipe = p.species == "bent" ? bent : p;
+    const bool short_sod = flora::sward_drawn_height_m(recipe) < flora::k_sward_short_height_m;
     const f64 floor_m = short_sod ? flora::k_sward_short_leaf_floor_m : flora::k_sward_leaf_floor_m;
     const f64 scale = flora::sward_drawn_width_scale(profile, floor_m);
     const f64 mean_m =
@@ -844,9 +847,9 @@ TEST_CASE(
     // At a scale of 1 the drawn leaves are the species' own, so there is nothing to measure.
     if (!(scale > 1)) continue;
     ++widened;
-    turf.push_back({short_sod ? bent : p, floor_m});
+    turf.push_back({recipe, floor_m});
   }
-  CHECK(widened == 8);  // all but tall fescue and cocksfoot
+  CHECK(widened == 13);  // all but tall fescue and cocksfoot (G238's five lawn kinds among them)
   flora::Sward cut = tall_sod_crown();
   cut.species = "perennial_ryegrass";
   cut.segments = 2;
@@ -859,10 +862,10 @@ TEST_CASE(
   cut.cut_height_m = .035f;  // trodden
   cut.cut_variation = .4f;
   turf.push_back({cut, flora::k_sward_short_leaf_floor_m});
-  CHECK(turf.size() == 11);
+  CHECK(turf.size() == 16);
   // The suite measures three, a pair of bakes about ten seconds in debug: the two batch 96's
   // specimens missed by (ryegrass and timothy at 8 mm) and the mown turf at 5 mm.
-  // ENGINE_SWARD_LONG_CASES=1 measures all eleven, the page's table.
+  // ENGINE_SWARD_LONG_CASES=1 measures all sixteen (the page's table's eleven and G238's five).
   const bool all = sward_long_cases();
   for (const Turf& t : turf) {
     const flora::Sward& drawn = t.recipe;

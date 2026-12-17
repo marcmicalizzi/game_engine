@@ -426,7 +426,8 @@ std::string canonical_flora_json(const FloraFile& file) {
            (name == "shared_base" && !file.sward.shared_base) ||
            (name == "species_habit" && !file.sward.species_habit) ||
            (name == "species_width" && !file.sward.species_width) ||
-           (name == "leaf_floor_mm" && file.sward.leaf_floor_mm == 0);  // G298
+           (name == "leaf_floor_mm" && file.sward.leaf_floor_mm == 0) ||  // G298
+           (name == "mix" && file.sward.mix.empty());                    // G238
   };
   if (JsonValue* sward = canonical.find("sward"); sward != nullptr) {
     JsonValue kept = JsonValue::object();

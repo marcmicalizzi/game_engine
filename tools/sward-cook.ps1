@@ -10,7 +10,9 @@ param(
   [ValidateRange(1,16)][int]$Variants = 8,
   [string]$Recipe = (Join-Path $PSScriptRoot '../content/test-scenes/meadow/dense.flora.json'),
   [ValidateSet('tall_fescue','perennial_ryegrass','timothy','cocksfoot','wood_melick',
-               'wavy_hairgrass','bent','red_fescue','tufted_hairgrass','mat_grass')][string]$Species,
+               'wavy_hairgrass','bent','red_fescue','tufted_hairgrass','mat_grass',
+               'kentucky_bluegrass','creeping_bentgrass','chewings_fescue','hard_fescue',
+               'annual_bluegrass')][string]$Species,
   # G141: the floor the ground bake is composed over (default: the recipe's own form).
   [ValidateSet('','tall_sod','tall_tussock','short_sod','short_tussock')][string]$Form = '',
   # G141: the ground's near colour holds to DetailNearM and is the far colour past DetailFarM,
@@ -102,5 +104,5 @@ Copy-Item -LiteralPath (Join-Path $swardRoot 'content/test-scenes/meadow/camera-
 if ($LASTEXITCODE -ne 0) { throw 'Meadow mask cook failed.' }
 @{generator='tools/sward-cook.ps1';species=$swardSource.sward.species;recipe=$swardSource;variants=$Variants;seed=8801;
   density='linear R, authoritative cooked palette weight';shade='authored LAI=3, extinction k=0.6; POC proxy, not irradiance';
-  source='content/test-scenes/meadow';runtime_paint=$false} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $swardOut 'cook-provenance.json')
+  source='content/test-scenes/meadow';runtime_paint=$false} | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $swardOut 'cook-provenance.json')
 Write-Output (Join-Path $swardOut 'scene.json')

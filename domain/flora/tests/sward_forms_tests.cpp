@@ -1306,7 +1306,9 @@ TEST_CASE("sward forms: the floor the rule chooses for every profile and meadow 
     p.species = std::string(profile.name);
     if (row("default recipe", p) == flora::k_sward_short_leaf_floor_m) ++short_profiles;
   }
-  CHECK(short_profiles == 1);  // bent, 8.5 cm at the default recipe's growth
+  // bent, 8.5 cm at the default recipe's growth; G238's creeping bentgrass (2 to 10 cm, 6 cm) and
+  // annual bluegrass (1 to 10 cm, 5.5 cm)
+  CHECK(short_profiles == 3);
   const std::string dir = test::data_path(ENGINE_SOURCE_DIR "/content/test-scenes/meadow",
                                           "content/test-scenes/meadow");
   std::vector<std::string> files;
