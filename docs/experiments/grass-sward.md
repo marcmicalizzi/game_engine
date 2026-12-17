@@ -1618,3 +1618,70 @@ at level 1 and nothing below); per-tile filtering keeps the stored texels clean,
 recipe's `card_tile_coverage` on and off; the case's sward is built in the test, so the switch is
 the test's): the coverage ratio and the top edge's drop, before and after. The figures are the
 build's to write here.
+
+## The card's tone and the way it faces (G247, G266)
+
+2026-12-16, roadmaps G247 and G266. The owner on G261's `short-sod-habit` (2026-12-04): past the
+hand-off the field "looks very blocky and patchy at distance with the different colours based on
+orientation"; G236's measure: the card is 2 to 3.5 L\* darker than the blades at noon and with a
+low sun behind, lighter against it. Worked by hand before any code, from the bake and the resolve as
+they are; nothing here is measured yet.
+
+**What a card shades with.** `bake_level` stores in each texel the mean of its covered samples' face
+normals, each first turned to the card's front, renormalized; the texture build renormalizes them
+again down the chain. The card is one quad whose vertex normal is its plane's, and seen from its
+back the resolve turns the whole shading normal to the eye (`dot(shading, geometric) < 0`). Far
+off, then, an upright card shades as a sheet facing the eye along its own plane's normal, whatever
+way the blades it stands for face, with whatever lean the bake kept along its plane.
+
+**The near form's mean.** Blades upright and turned every way, two-sided, each seen on the face
+toward the eye and weighted by its area toward it: with the sun at elevation e and Δ the angle
+between the sun's and the eye's horizontal directions, the mean of the lit cosine is
+
+  (1/4) cos e [(π - Δ) cos Δ + sin Δ] = (π/4) cos e φ(Δ),
+
+φ Lambert's phase law, and the light through the blades (R164's transmittance share) takes
+φ(π - Δ). It depends on the sun and the eye and **not on the patch's turn**: the blades are turned
+every way in every patch.
+
+**The card form's.** A patch's two upright cards stand at a right angle, turned ψ from the eye. With
+the sun behind the eye (Δ = 0) their area-weighted lit cosine is cos e / (|cos ψ| + |sin ψ|): cos e
+for a patch square to the eye and 0.707 cos e for one at 45 degrees, **a ratio of 1.41 between two
+patches by their turn alone**, where the near form has none. Its mean over every turn is 0.794
+cos e against the near form's 0.785 cos e, so the turn moves the tone from cell to cell far more
+than it moves the field's mean: the sun's share of a cell's luminance changes by a contrast of
+(1 - 0.707) / (1 + 0.707) = 0.17 between a square cell and a diagonal one, of the order of G257's
+0.197 to 0.215 between neighbouring squares (a different measure, of the whole pixel and not the
+sun's share). Free turns (G257's cards) make a mosaic of it; quarter turns made it banding, which
+is why the free turn was added (`sward_placement.cpp`). This is G266's first term, and by this
+count the largest; the field's mean darkness that G236 measured is not explained by it, and is
+left to G236's case to separate (below).
+
+**Why G247's form fails the check.** A baked normal rides its card: whatever part of it lies across
+the vertical axis turns with the patch, so every baked normal with a horizontal part keeps the turn
+in the tone, and one with none makes the card a level sheet, whose lit cosine is sin e and has no Δ
+at all (and whose up part the back-face turn flips to down wherever the stored normal keeps any
+part along the plane's normal, which 8-bit and BC5 rounding leave). No baked normal is the near
+form's mean under the three suns of G236's case, so G247 as its line words it is not written.
+
+**The form that passes.** The near form's law itself, as a shading law of the card's material: the
+foliage response's share of normals that are not the sheet's (R164's `spread`, today a sphere's)
+taken about the instance's up axis instead, (π/4) |l_h| [φ(Δ) + share φ(π - Δ)], l_h the light's
+part across that axis. It is the near form's mean by construction and owes nothing to the card's
+plane. The sphere that exists would take the turn out with no shader change (the card material's
+foliage byte), but its mean is the wrong canopy's: (2/3) φ(α), α the angle between the sun and the
+eye, gives 0.657 with a 10 degree sun behind the eye where the upright blades give 0.773 (-15 %),
+0.406 against 0.393 with a 60 degree sun behind (+3 %), and 0.212 against 0.125 with a 60 degree
+sun to the side (+70 %). The upright law is a term of `brdf.slang` beside the sphere's, mirrored in
+`brdf_reference.h`, given its axis by the resolve, the traced hit's shading and the path tracer,
+chosen by a bit of the card's material and compiled out where no material of the scene has it
+(`k_scene_foliage` already gates every foliage line). It changes files the resolve includes, so it
+is a change of its own, measured on G236's case at the three suns against these numbers.
+
+**G266's other terms**, each to be switched alone on G236's case and on the owner's view: the
+variants of a density class differing in tone (draw one variant), the density classes changing by
+whole cells (G257, at the card level), and the card's coverage on each tile (G248, written above
+behind `card_tile_coverage`; G236's case takes `ENGINE_SWARD_STEPS_CARD_TILE=1`). G302's look at
+mown turf (2026-12-16: ryegrass at 5 cm and 16,384 blades a square metre, a visible line where the
+far form starts and a woven pattern of rows on the hill past it) is the case the mend is judged on,
+with a meadow of several patches beside it, since one repeated patch makes the rows plainer.

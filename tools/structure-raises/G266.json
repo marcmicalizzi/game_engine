@@ -1,0 +1,10 @@
+{
+  "format": "engine.structure-raise.v1",
+  "name": "G266",
+  "reason": "G247 and G266: the card's tone worked by hand against the near form's mean on grass-sward.md",
+  "date": "2026-12-16",
+  "by": "Marc Micalizzi",
+  "deltas": {
+    "page:docs/experiments/grass-sward.md": 5282
+  }
+}
