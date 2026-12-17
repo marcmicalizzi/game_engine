@@ -52,8 +52,8 @@ bool water_reflect_diagnostic(uint flags) {
 // **By halves** (R329): bit 22 the ambient half, bit 26 the root material half, R325's whole
 // shortcut both; and R329's measurement words (`k_diagnose_water_reflect_ambient`, `_root`)
 // draw one half each from the sweep's run-time word, so the two are timed apart in one load.
-static const uint k_diagnose_water_reflect_lite = 4194304u;       // the ambient half
-static const uint k_diagnose_water_reflect_lite_root = 67108864u;  // the root material half
+static const uint k_diagnose_water_reflect_lite_ambient = 4194304u;  // the ambient half alone
+static const uint k_diagnose_water_reflect_lite_root = 67108864u;     // the root half alone
 // The colour a reflected hit draws under R325's measurement word: a mid grey, never the sky.
 static const float k_water_reflect_measure_grey = 0.25;
 
@@ -108,7 +108,7 @@ float3 water_reflection(ResolveParams* params, Surface s, float3 r, float ray_bi
   const float angle = 2.0 / max(p11 * float(params->height), 1e-6);
   const float footprint_m = angle * (length(s.position - params->camera.xyz) + hit.t);
   uint lite = 0u;  // R329: shade_hit's halves
-  if (own && ((k_resolve_diagnose & k_diagnose_water_reflect_lite) != 0u ||
+  if (own && ((k_resolve_diagnose & k_diagnose_water_reflect_lite_ambient) != 0u ||
               diagnosed(k_diagnose_water_reflect_ambient))) {
     lite |= k_hit_lite_ambient;
   }
