@@ -1782,6 +1782,29 @@ static_assert((k_resolve_diagnose_webs &
                 k_resolve_diagnose_water_reflect_lite | 8388608u | k_resolve_diagnose_hit_lamps)) ==
                   0u,
               "R389's bit is its own");
+// **R384: the layered ground by its parts** (docs/experiments/resolve-build-up-ladder.md, "The
+// layered ground by its parts"): bits 27 to 30 of this word, measurement bits as R316's (a wrong
+// picture by design each, set by `renderer.resolve.diagnose` where the resolve traces shadows), read
+// only by the measurement module `visibility_resolve_rt_terrain_stochastic_parts`
+// (terrain_material.slang under TERRAIN_PARTS_OUT), which a flight draws in its variant's place
+// through a `--shaders` manifest: every module the engine draws is compiled without them, and they
+// fold nothing there. Taken out at the driver: the mask's slots but the first (and W68's layers
+// past the first), every map read of a layer (each at its means), the side planes of a layer's
+// projection (the top plane alone), and a stochastic layer's lattice tiles but the first. Not the
+// sweep's: its run-time word holds bits 0 to 21 alone. The shader's copies are held to these.
+inline constexpr u32 k_resolve_diagnose_ground_blend = 134217728u;
+inline constexpr u32 k_resolve_diagnose_ground_detail = 268435456u;
+inline constexpr u32 k_resolve_diagnose_ground_projection = 536870912u;
+inline constexpr u32 k_resolve_diagnose_ground_tiles = 1073741824u;
+inline constexpr u32 k_resolve_diagnose_ground_parts =
+    k_resolve_diagnose_ground_blend | k_resolve_diagnose_ground_detail |
+    k_resolve_diagnose_ground_projection | k_resolve_diagnose_ground_tiles;
+static_assert((k_resolve_diagnose_ground_parts &
+               (k_resolve_diagnose_measure | k_resolve_diagnose_sweep |
+                k_resolve_diagnose_sun_pass | k_resolve_diagnose_pass_water | (15u << 8u) |
+                k_resolve_diagnose_water_reflect_lite | 8388608u | k_resolve_diagnose_hit_lamps |
+                k_resolve_diagnose_webs)) == 0u,
+              "R384's bits are their own: not R273's 23, R347's 24 or R389's 25");
 // The terms the sweep steps through after the word 0, in order (R316's row): every ray, the sun's
 // ray, the bounce's read, the layered ground, every material texture, the lights loop, foliage's
 // optics, the sky's terms, the water tier; then R319's split of the tier: the water's own pixels,
