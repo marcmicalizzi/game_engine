@@ -12,6 +12,7 @@
 #include <core/json/json.h>
 #include <core/schema/json_text.h>
 #include <domain/scene_gen/scene_gen.h>
+#include <domain/scene_gen/scene_text.h>
 #include <domain/tileset/tileset.h>
 #include <foundation/bench/bench.h>
 #include <foundation/io/vfs.h>
@@ -65,13 +66,12 @@ tileset::Heightfield rolling(u32 side) {
   return f;
 }
 
+// The scene through its one grammar (F55; scene_gen/scene_text.h), as the scene's load reads it.
 bool real_points(const std::string& scene_path, Fixture& f) {
-  std::string text;
-  if (io::read_file(scene_path, text) != io::Status::Ok) return false;
   scene::Scene file;
-  schema::ReadContext ctx;
-  JsonParseResult parsed;
-  if (!schema::read_json_text(file, text, ctx, parsed) || !parsed.ok) return false;
+  std::string error;
+  if (!scene_gen::read_scene_file_text(scene_path, scene_gen::SceneTextOptions{}, file, error))
+    return false;
   for (const scene::Instance& i : file.instances) {
     f.x_mm.push_back(scene_gen::nearest_mm(i.translation.x));
     f.z_mm.push_back(scene_gen::nearest_mm(i.translation.z));

@@ -8,6 +8,7 @@
 #include <core/schema/json_reflect.h>
 #include <core/schema/json_text.h>
 #include <domain/audio/audio.h>
+#include <domain/scene_gen/scene_text.h>
 #include <foundation/io/vfs.h>
 #include <systems/world_sound/path.h>
 #include <systems/world_sound/world_sound.h>
@@ -200,26 +201,12 @@ bool read_scene_sound(const std::string& scene_path, scene::Sound& out, bool& pr
                       std::string* error) {
   out = scene::Sound{};
   present = false;
-  std::string text;
-  const io::Status status = io::read_file(scene_path, text);
-  if (status != io::Status::Ok) {
-    if (error != nullptr) *error = "cannot read " + scene_path + ": " + io::status_name(status);
-    return false;
-  }
+  // The file's one grammar (F55; scene_gen/scene_text.h): a file the scene's load takes, this
+  // takes, and a file it refuses (a key given twice, a field it does not know) this refuses.
   scene::Scene file;
-  schema::ReadContext ctx;
-  JsonParseResult parsed;
-  const bool read = schema::read_json_text(file, text, ctx, parsed);
-  if (!parsed.ok) {
-    if (error != nullptr)
-      *error = scene_path + ":" + std::to_string(parsed.line) + ": " + parsed.message;
-    return false;
-  }
-  if (!read || !ctx.ok()) {
-    std::string why;
-    for (const schema::Diagnostic& d : ctx.diagnostics)
-      why += (why.empty() ? "" : "; ") + (d.path.empty() ? d.message : d.path + ": " + d.message);
-    if (error != nullptr) *error = scene_path + ": " + (why.empty() ? "not a valid scene" : why);
+  std::string refused;
+  if (!scene_gen::read_scene_file_text(scene_path, scene_gen::SceneTextOptions{}, file, refused)) {
+    if (error != nullptr) *error = std::move(refused);
     return false;
   }
   if (!file.sound.has_value()) return true;

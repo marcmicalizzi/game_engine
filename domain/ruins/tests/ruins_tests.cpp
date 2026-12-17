@@ -630,6 +630,7 @@ TEST_CASE("ruins: a fragment is a scene with every piece, its tag, its site and 
   const JsonValue json = schema::to_json(scene);
   scene::Scene back;
   schema::ReadContext ctx;
+  // engine-lint: allow-scene-read the fragment this case made, through its JSON and back
   REQUIRE(schema::from_json(back, json, ctx));
   CHECK(ctx.ok());
   CHECK(back == scene);
@@ -702,6 +703,7 @@ TEST_CASE("ruins: a wall's drift far out is its twin by the origin, moved by who
     make_fragment(kit, far, "", "far ruins", scene);
     scene::Scene back;
     schema::ReadContext ctx;
+    // engine-lint: allow-scene-read the far tier's fragment, through its JSON and back
     REQUIRE(schema::from_json(back, schema::to_json(scene), ctx));
     REQUIRE(back.sand_drifts.size() == far.drifts.size());
     u32 read_wrong = 0;

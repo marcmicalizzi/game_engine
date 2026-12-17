@@ -341,7 +341,7 @@ TEST_CASE("water_live: a source on the ground's slope leaves through the open ed
   block.size = Vec2{8.0f, 4.0f};
   block.cell_m = 0.25f;
   block.bed_from_ground = true;
-  block.open_east = true;
+  block.east.kind = scene::LiveWaterEdgeKind::Open;
   scene::LiveWaterSource source;
   source.min = Vec2{0.0f, 1.0f};
   source.max = Vec2{1.0f, 3.0f};

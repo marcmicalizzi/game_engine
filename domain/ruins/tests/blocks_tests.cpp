@@ -689,6 +689,7 @@ TEST_CASE("ruins blocks: a block fragment is a scene of every block with its tag
   const JsonValue json = schema::to_json(scene);
   scene::Scene back;
   schema::ReadContext ctx;
+  // engine-lint: allow-scene-read the fragment this case made, through its JSON and back
   REQUIRE(schema::from_json(back, json, ctx));
   CHECK(ctx.ok());
   CHECK(back == scene);
